@@ -164,9 +164,8 @@ def _write_rows(conn, user_id: str, runs: list[PageRunRow]) -> list[ActivityOut]
         asked = None if row is None or idle else row.content.get("asked")
         out.append(ActivityOut(
             trigger_id=None, run_id=r.run_id, kind="idle_write" if idle else "user_write",
-            title=(tr("Creating page: {title}" if writing else "Created page: {title}",
-                      lang=current_language(), title=title) if current_language() == "en" else
-                   f"正在创建「{title}」页面" if writing else f"创建了「{title}」页面"), reason=title,
+            title=tr("Creating page: {title}" if writing else "Created page: {title}",
+                     lang=current_language(), title=title), reason=title,
             at=r.began_at or r.started_at, gate_outcome=None, gate_reason=None, gate_detail=None,
             result="writing" if writing else "written", suggestion_title=None,
             suggestion_status=None, cost_usd=cost,

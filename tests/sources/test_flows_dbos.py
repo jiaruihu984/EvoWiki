@@ -193,11 +193,13 @@ def test_dbos_start_runs_in_an_empty_context_even_where_threads_inherit_it(pool,
     monkeypatch.setattr(dbos, "SetWorkflowID", lambda _wid: contextlib.nullcontext())
     monkeypatch.setattr(runs_mod, "source_queue", lambda _name: SimpleNamespace(
         enqueue=lambda *_a, **_k: seen.append(caller.get())))
-    real_submit = runs_mod.ThreadPoolExecutor.submit
+    from evowiki.agent import durable
+    real_thread = durable.threading.Thread
 
-    def inheriting_submit(self, fn, *args, **kwargs):     # what an inheriting build would do
-        return real_submit(self, contextvars.copy_context().run, fn, *args, **kwargs)
-    monkeypatch.setattr(runs_mod.ThreadPoolExecutor, "submit", inheriting_submit)
+    def inheriting_thread(*, target, **kwargs):           # what an inheriting build would do
+        return real_thread(target=contextvars.copy_context().run, args=(target, *kwargs.pop("args", ())),
+                           **kwargs)
+    monkeypatch.setattr(durable.threading, "Thread", inheriting_thread)
     caller.set("inside a step")
     DbosSourceRuns(pool).start(ImportJob(user_id="u1", source_id="s1"))
     assert seen == [None]

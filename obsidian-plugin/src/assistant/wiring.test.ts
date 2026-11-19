@@ -35,7 +35,7 @@ type Item = { title: string; click: () => void };
 type MenuFn = (m: unknown, e: unknown, i: unknown) => void;
 
 async function loaded(settings: Record<string, unknown> = {}) {
-  vi.spyOn(AssistantClient.prototype, "listModels").mockResolvedValue({ models: [], current: null, reasoning: null });
+  vi.spyOn(AssistantClient.prototype, "listModels").mockResolvedValue({ models: [], current: null, reasoning: null, areas: [] });
   const p = new EvoWikiPlugin(...([] as unknown as ConstructorParameters<typeof EvoWikiPlugin>));
   const menus: MenuFn[] = [];
   const active = { path: "ML/PCA.md", basename: "PCA", extension: "md" };

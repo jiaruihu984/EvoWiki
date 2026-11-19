@@ -67,6 +67,43 @@ def test_no_model_call_after_a_tool_that_finished_before_the_stop(tmp_path):
     assert out[-1].stopped
 
 
+def test_stop_during_a_tool_cancels_the_workflow_it_is_waiting_for(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from dbos import DBOS
+
+    from evowiki.agent import durable
+    from evowiki.agent.tools import ToolResult
+
+    deps, prov, ts = setup(tmp_path, [ChatTurn(tool_calls=(call("read_k"),))])
+    stopped, cancelled = [], []
+
+    class Handle:
+        workflow_id = "child-of-this-turn"
+        polls = 0
+
+        def get_status(self):
+            stopped.append(True)     # the learner stops while the tool waits
+            self.polls += 1
+            return SimpleNamespace(status="PENDING" if self.polls < 3 else "SUCCESS")
+
+        def get_result(self):
+            return "finished without being cancelled"
+
+    monkeypatch.setattr(DBOS, "cancel_workflow", cancelled.append)
+    monkeypatch.setattr(durable, "RESULT_POLL_S", 0)
+
+    def wait(args, ctx):
+        return ToolResult(content=durable.outside_dbos(lambda: durable.result_of(Handle())))
+
+    monkeypatch.setattr(ts[0], "run", wait)
+    out = list(run_turn(deps, INFO, MessageIn(text="问"), stop=lambda: bool(stopped)))
+    assert cancelled == ["child-of-this-turn"]
+    assert out[-1].type == "done" and out[-1].stopped
+    assert len(prov.chat_calls) == 1
+    assert not cancel_requested()   # this turn's cancellation does not escape its scope
+
+
 def stream_until_stopped(tmp_path, then=()):
     """A model that streams three pieces, then waits to be cut (`RequestCancelled`, as the real
     providers do between two chunks); later calls answer from `then`."""

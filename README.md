@@ -91,6 +91,7 @@ Evowiki具有强大的记忆系统，可以记住你的阅读偏好
 Evowiki配有RSI自进化系统，让整个系统从各个维度上越用越懂你！
 
 ![反馈抽象讲解、确认添加矩阵计算例子并提出讲解偏好](docs/media/feedback-improvement/feedback-improvement.gif)
+
 ## 技术简介
 
 ### 🎛️ EvoUI：让 AI 生成可以操作的教材
@@ -133,7 +134,7 @@ K 让教学决策建立在持续积累的学习证据上，而不只是模型对
 
 经过几十次学习、数百道练习后，重要信息可能散落在大量会话中。全部塞进上下文既昂贵，也容易引入无关信息；简单截断又会丢失关键经历。
 
-EvoWik为 Agent 增加了后台记忆整理机制。
+EvoWiki 为 Agent 增加了后台记忆整理机制。
 
 - **记住学习经历。** 跨会话整理知识掌握的变化、曾经的误解、尚未解决的问题。新会话读取相关概要，需要时再追溯原始记录。
 - **记住系统改进经历。** 整理每次修改的原因、测试、效果和回滚结果，让后续改进能够参考过去的经验。
@@ -145,7 +146,7 @@ EvoWik为 Agent 增加了后台记忆整理机制。
 
 普通 AI 收到负反馈，通常只会调整当前回答。下一次遇到类似问题，背后的提示词、工具和执行策略可能完全没变。
 
-EvoWiki构建了受控的 RSI机制。
+EvoWiki 构建了受控的 RSI 机制。
 
 改进者可以读取执行轨迹、用户反馈、当前配置和历史实验，分析问题究竟出在提示词、工具、上下文还是执行流程。
 
@@ -163,7 +164,7 @@ EvoWiki构建了受控的 RSI机制。
 
 **阅读、写作、练习、记忆整理和系统改进，其实不需要五套 Agent。**
 
-EvoWiki将核心执行统一为：
+EvoWiki 将核心执行统一为：
 
 **模型判断 → 工具调用 → 获取结果 → 继续执行**
 
@@ -186,42 +187,6 @@ Bot 不是独立的 Agent 架构，而是同一套运行机制的主动模式。
 
 **同一套 Agent，既能响应你的问题，也能根据学习状态主动决定下一步行动。**
 
-## 首次安装
-
-先安装 [Git for Windows](https://git-scm.com/install/windows)、[uv](https://docs.astral.sh/uv/getting-started/installation/)、[Node.js 22 或更新的受支持 LTS 版（含 npm）](https://nodejs.org/en/download)和 [Obsidian 桌面版 1.15.0 或更新版](https://obsidian.md/download)。重新打开 PowerShell，确认 `git --version`、`uv --version`、`node --version`、`npm --version` 均能运行。不需要手动安装 Python 或 PostgreSQL。依赖、浏览器、数据库组件和向量模型会占数 GB，笔记、资料及备份另算。
-
-请使用完整的官方 Git for Windows 安装版：本地 PostgreSQL 也需要它提供的 `libwinpthread-1.dll` 运行库。启动器通过 `git --exec-path` 定位实际目录，仅传给本实例的数据库进程，不修改系统 PATH、不复制其他应用的 DLL。doctor 会检查运行库；缺少时重新安装完整 Git，并重新打开终端。
-
-还需安装 [Microsoft Visual C++ v14 x64 运行库](https://aka.ms/vc14/vc_redist.x64.exe)，这是 [ONNX Runtime 的 Windows 前置要求](https://onnxruntime.ai/docs/install/)，CPU 向量模型也需要。运行微软安装程序并接受管理员批准；没有管理员权限时请联系管理员安装。重新打开终端后，doctor 会检查系统运行库，缺少时给出具体 DLL 名称和官方下载地址，不会自动提权或复制其他应用的 DLL。
-
-在希望保存项目的位置打开 PowerShell，例如 D 盘的 Apps 目录：
-
-```powershell
-git clone https://github.com/jiaruihu984/EvoWiki.git EvoWiki
-cd EvoWiki
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py init
-```
-
-路径可以有中文或空格。`init` 创建 `.env` 和独立空白库 `.evowiki-vault`，已有文件不覆盖。独立的轻量启动环境用于避免启动前更新正在运行的项目依赖。
-
-无需先填密钥：直接启动本地服务，在 Obsidian 的“首次设置”中选择语言、填写模型 API，并确认背景、预算和自动化权限。检查配置不调用付费模型；没有模型密钥时本地组件仍可就绪，学习能力显示未配置。设置由本机启动器保存到当前实例主 `.env`，保存后按正常排空流程重启后端；留空保留密钥，不会回显旧密钥。不要把密钥发到聊天、截图、issue 或 Git。也可事先在主 `.env` 配置供应商；具体字段见下文和 `.env.example`。[本机配置协议与恢复](docs/first-use-setup.en.md)。
-
-OpenAI、Gemini、Kimi 和 GLM 通过 OpenAI 兼容接口访问，默认地址见 `.env.example`；如需自己的代理地址，可分别设置 `OPENAI_BASE_URL`、`GEMINI_BASE_URL`、`MOONSHOT_BASE_URL`、`ZAI_BASE_URL`。自定义服务使用 `EVOWIKI_RUNTIME_PROVIDER=openai_compatible`，同时填写 `EVOWIKI_COMPATIBLE_API_KEY`、`EVOWIKI_COMPATIBLE_BASE_URL` 和 `EVOWIKI_COMPATIBLE_MODEL`。API key 会发给配置的服务地址，务必确认地址可信。
-
-对话输入框下方可分别选择厂商、具体模型和思考强度。用 `EVOWIKI_<供应商>_MODELS` 配置逗号分隔的模型清单（Kimi 使用 `KIMI`，GLM 使用 `GLM`，自定义服务使用 `COMPATIBLE`）；用对应的 `_MODEL` 设置默认模型。未配置密钥的厂商会显示为不可选。旧的 `claude`、`deepseek` 选择需要重新选择具体模型，不会自动替换。未知型号只提供 API 默认思考；自定义兼容模型确认支持图片后才设置 `EVOWIKI_COMPATIBLE_VISION=true`。聊天图片按模型能力处理，扫描页仍需 Claude 视觉或本地 OCR。配置、思考限制及价格文件见 [多厂商模型说明](docs/multi-api.md)。
-
-添加额外或自定义模型时，除了在 `_MODELS` 中列出模型名，还需提供价格。设置 `EVOWIKI_PRICES_FILE` 为 UTF-8 TOML 文件路径，按照仓库 `src/evowiki/llm/prices.toml` 的 `[models."供应商:模型名"]` 格式填写实际价格（每百万 token 美元价格）。供应商用上述规范 ID。未提供价格时，选择器会显示不可用的具体原因。
-
-```powershell
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py doctor
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py up
-```
-
-以后可双击 **EvoWiki.exe**，启动后在 Windows 右下角托盘管理服务。右键图标可打开笔记库、查看状态和日志、启动、停止或重启；选择“停止服务并退出”会正常停止后端及本实例拥有的数据库。doctor 缺必需项时返回非零；配置检查不付费，也不验证密钥余额或模型权限。首次 up 按锁文件下载 Python 依赖、PostgreSQL 和 Chromium，并检查内置组件；CPU 向量模型在首次检索或生成需要向量时下载。按终端进度等待，失败按提示处理后重试，会复用已完成资源。
-
-看到“已就绪”，在 Obsidian 打开打印的笔记库路径，允许社区插件并确认 EvoWiki 已启用。默认端口 8002 占用时会另选并更新插件地址。安装或升级时 Obsidian 已打开，请重启或重新加载插件。
-
-
 ## 数据安全
 
 服务只供本机使用，不会暴露到公网。本地用户名用于区分记录，并非云端登录认证。
@@ -237,88 +202,53 @@ uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowik
 
 遗忘清理对应本地记录及派生内容，外部账本防止旧备份复活它们；不能撤回供应商已收到的数据，也不删除用户另存笔记或第三方备份。供应商的数据保留由其政策规定。
 
-## 日常操作与升级
+## 安装
 
-启动双击 EvoWiki.exe；程序显示在右下角托盘，同版本健康服务会复用。右键托盘可停止或重启服务，也可运行下方的 down 命令停止。查询状态：
+适用于 Windows 11 x64。需要至少一家模型服务的 API Key。首次启动会下载数 GB 依赖。
 
-```powershell
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py status
-```
-
-停止先等待请求和持久任务结束，无法安全排空时明确报错。`down --db` 还停止独立拥有的 PostgreSQL 进程，保留可能共用的 Windows 数据库服务。
-
-普通升级：
+**1. 安装依赖**（已安装的会自动跳过；安装完成后重新打开 PowerShell）
 
 ```powershell
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py down
-git pull --ff-only
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py up
+winget install Git.Git astral-sh.uv OpenJS.NodeJS.LTS Obsidian.Obsidian Microsoft.VCRedist.2015+.x64
 ```
 
-再重启 Obsidian 或重载插件。启动器先核对归属、停止旧后端，再备份、迁移并安装配套后端和插件，失败不报成功。协议不匹配会要求升级。pull 因本地改动失败时先保存自己的改动，不要强制重置。数据库升级后不能直接运行不认识它的旧代码，回退数据走新库恢复。普通升级不需要 live 监督器。
-
-排错入口：doctor 检查安装，status 显示实例、提交、端口和插件构建；`<服务地址>/health/ready` 检查数据库迁移、运行时及遗忘恢复，503 时不能使用；`/health/capabilities` 显示选配条件。插件设置可看备份成功/失败并重试。日志为 `.evowiki-run/backend.log`，下载错误先看终端。issue 只附必要的脱敏错误、版本和阶段，不上传 .env、完整日志、数据库、原对话或资料。
-
-## 备份和恢复
-
-默认每 24 小时备份一次，保留最近 14 份，迁移前也备份：
+**2. 下载并启动**
 
 ```powershell
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py backup
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py backups
+git clone https://github.com/jiaruihu984/EvoWiki.git
+cd EvoWiki
+.\EvoWiki.exe
 ```
 
-一份完整备份包含同名 `.dump`、`.ledger.jsonl`、`.manifest.json`，一起保存。默认位置 `.evowiki-run/backups`，可用 EVOWIKI_BACKUP_DIR 修改，设为 off 关闭；关闭不会显示成已保护。备份含私人内容，应保存到可信位置。
+EvoWiki 图标出现在右下角托盘后，会自动创建配置和笔记库并下载依赖。首次启动需要几分钟，完成后托盘会弹出通知。
 
-**数据库备份不是整机备份。** vault 中的笔记和附件、.env、最新 `.evowiki-run/forget-ledger.jsonl`（或 EVOWIKI_FORGET_LEDGER 指定文件）独立备份；最新遗忘账本不能被旧版覆盖。模型缓存可以重下。
+**3. 在 Obsidian 中完成首次设置**
 
-先恢复检查，替换实际路径和名称：
+右键托盘图标，选择「在 Obsidian 打开笔记库」。在 Obsidian 中允许社区插件，然后在「首次设置」里选择语言、填写模型 API Key。
 
-```powershell
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py restore-check --backup "D:/Backups/选定备份.dump" --database evowiki_restore_check --target-dir "D:/EvoWiki-restore-check" --ledger "D:/Backups/最新-forget-ledger.jsonl"
-```
+以后双击 `EvoWiki.exe` 即可启动。启动失败时运行 `.\evowiki-cli doctor`，它会逐项列出缺少的组件和修复方法。
 
-它创建新库和新目录，校验文件、迁移和内容，重放最新遗忘账本并验证应用读取，不切换配置，保留检查库供核对。正式恢复另选尚不存在的新库和目录，显式确认：
+## 日常使用
 
-```powershell
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py restore --backup "D:/Backups/选定备份.dump" --database evowiki_restored --target-dir "D:/EvoWiki-restored" --ledger "D:/Backups/最新-forget-ledger.jsonl" --confirm
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py up
-```
+| 操作 | 方法 |
+|---|---|
+| 启动、停止、重启，查看日志 | 右键托盘图标 |
+| 升级 | `.\evowiki-cli down`，`git pull --ff-only`，`.\evowiki-cli up` |
+| 查看状态、备份、卸载 | `.\evowiki-cli status` / `backup` / `uninstall` |
 
-正式恢复先停本实例，验证成功才修改 .env，指向新库和合并后账本，保留原数据库和 vault。账本缺失/损坏、版本或扩展不支持时失败。支持已应用 `0082` 及之后迁移、迁移历史为当前代码完整前缀的备份升级到当前代码，不支持 PostgreSQL 降级；首次安装迁移前的空库快照没有用户数据，不作为产品恢复备份。目标需要 pgvector 和有创建角色/新库权限的管理员连接，一键创建的本地集群已具备。换机还需独立还原 vault 和配置。
+备份恢复、卸载、排错和开机自启动见 [运维手册](docs/operations.md)。
 
-## 数据位置与卸载
+## 配置
 
-以下路径均相对于项目目录；可以自行选择安装位置。
+- **模型**：在「首次设置」中配置，也可以参照 `.env.example` 编辑 `.env`。支持 Claude、DeepSeek、OpenAI、Gemini、Kimi、GLM 和 OpenAI 兼容接口；自定义模型和价格见 [模型配置](docs/multi-api.md)。
+- **选配**：
+  - 联网搜索：填写 `TAVILY_API_KEY`；
+  - GPU 向量：设置 `EVOWIKI_EMBED_PROVIDERS=cuda`；
+  - 本地 OCR 和其他平台：见 [运行说明](docs/runtime.md)。
+- 密钥只保存在本机 `.env` 中，不要发到聊天、截图、issue 或 Git。
 
-| 内容 | 默认位置 | 默认卸载 |
-|---|---|---|
-| 密钥配置 | .env | 保留 |
-| 数据库和组件 | .pgdata、.pg18 / 下载缓存 | 保留 |
-| 笔记库 | .evowiki-vault 或 EVOWIKI_VAULT | 保留 |
-| 备份、遗忘账本 | .evowiki-run/backups、.evowiki-run/forget-ledger.jsonl | 保留 |
-| Python/npm 环境 | .venv、obsidian-plugin/node_modules | 可显式删除 |
-| 插件配置 | vault/.obsidian/plugins/evowiki/data.json | 保留 |
+## 开发与许可
 
-先关闭正在使用此库的 Obsidian，避免插件仍在保存配置或笔记，再预览并执行：
+开发校验：Ruff、相关 pytest，插件 `npm ci`、lint、typecheck、test、build。Windows 干净 checkout 检查在 `.github/workflows/product-windows.yml`；`uv run --no-sync python scripts/check_secrets.py --download` 扫描拟提交文件和全部可达历史。实测范围见 [Windows 产品验证记录](docs/product-verification.md)，插件说明见 [obsidian-plugin/README.md](obsidian-plugin/README.md)。
 
-```powershell
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py uninstall
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py uninstall --apply
-```
-
-移除本实例拥有且未被外部替换的插件文件、自启动及已启用插件列表中的 EvoWiki，保留其他插件，停止本实例后端。文件被其他安装替换时保留整套插件及启用状态。加 `--remove-runtime` 可清理项目 Python/npm 环境，并先停止本实例拥有的独立 PostgreSQL 进程；运行环境仍被其他进程使用时拒绝删除。须用上述独立命令以免删除执行中的解释器。
-
-彻底删除默认库、配置和独立数据库：先备份、`down --db`，再预览 `uninstall --delete-data --confirm-delete-root "仓库绝对路径"`，核对后加 --apply。缺所有权记录、仍运行或由 Windows 服务管理的数据库会拒绝删除。自己指定的 vault、共享缓存、备份和账本保留，由用户另行决定。普通卸载后重新 up 可接回保留数据，并重新启用本实例创建的默认库中的 EvoWiki；自己指定的已有库需要在 Obsidian 中手动重新允许、启用插件。
-
-## 选配、开发与许可
-
-搜索填写 TAVILY_API_KEY。GPU 向量需 NVIDIA 驱动，停止服务后改 EVOWIKI_EMBED_PROVIDERS=cuda 并重启，会实际检查 CUDA 会话。本地 OCR 需独立环境，见 [运行说明](docs/runtime.md)。WASI 工具需明确启用后执行 `uv run --no-sync python scripts/fetch_wasi_python.py`。
-
-自启动：`powershell -ExecutionPolicy Bypass -File scripts/evowiki_autostart.ps1 -Enable`，关闭用 -Disable。跨平台手动运行见 [docs/runtime.md](docs/runtime.md)，插件操作见 [插件说明](obsidian-plugin/README.md)。非 Windows 不声称同等一键验收。
-
-开发校验：Ruff、相关 pytest，插件 npm ci、lint、typecheck、test、build。Windows 干净 checkout 检查在 .github/workflows/product-windows.yml；`uv run --no-sync python scripts/check_secrets.py --download` 扫描拟提交文件和全部可达历史，仅报告脱敏元数据。真实学习另需真实 Obsidian 和授权模型验证，实测范围见 [Windows 产品验证记录](docs/product-verification.md)。
-
-自有代码按 [MIT](LICENSE) 授权，允许商业使用；第三方代码遵循各自许可证，见 [第三方声明](THIRD_PARTY_NOTICES.md)。不包含 Obsidian 或模型服务授权。
-
-桌面入口的源码、构建方法及文件哈希见 [desktop/README.md](desktop/README.md)。`EvoWiki.exe` 尚未签名；请按正常安全检查流程使用，不要关闭防护或添加排除项。
+自有代码按 [MIT](LICENSE) 授权，第三方代码见 [第三方声明](THIRD_PARTY_NOTICES.md)。不包含 Obsidian 或模型服务授权。`EvoWiki.exe` 尚未签名，源码、构建方法和文件哈希见 [desktop/README.md](desktop/README.md)。

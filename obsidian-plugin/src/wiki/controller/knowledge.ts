@@ -112,10 +112,16 @@ export class Knowledge {
         if (!this.core.deps.configured()) throw new Error("not configured");
         const [k, catalog] = await Promise.all([
           this.core.call(() => this.core.deps.api.kGrid()),
-          this.core.call(() => this.core.deps.api.catalog()).catch((): CatalogOut | null => null),
+          this.core.call(() => this.core.deps.api.catalog()).catch((e: unknown): CatalogOut | null => {
+            console.warn("EvoWiki wiki: the star map could not read the catalog (no learning paths shown)", e);
+            return null;
+          }),
         ]);
         const paths = Array.isArray(catalog?.paths) ? catalog.paths.slice(0, MAX_STAR_PATHS) : [];
-        const plans = await Promise.all(paths.map((p) => this.core.call(() => this.core.deps.api.getPath(p.path_id)).catch(() => null)));
+        const plans = await Promise.all(paths.map((p) => this.core.call(() => this.core.deps.api.getPath(p.path_id)).catch((e: unknown) => {
+          console.warn(`EvoWiki wiki: the star map could not read learning path ${p.path_id}`, e);
+          return null;
+        })));
         const goals: GoalMembership = { goals: [], membership: {} };
         plans.forEach((plan, i) => {
           if (plan === null) return;

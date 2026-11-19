@@ -23,6 +23,7 @@ import { SetupService } from "./setup-service";
 import { setupText } from "./setup-copy";
 import { localizedText } from "./i18n";
 import { MaintenanceClient } from "./maintenance";
+import type { ModelPort } from "./model-section";
 import { headingAt } from "./selection-ask";
 import { quoteArtifactId } from "./assistant/quote-artifact";
 import type { Quote } from "./assistant/turn";
@@ -61,6 +62,7 @@ import type { PathEditIn } from "./wiki/schema";
 import type { GoalProgressHost } from "./wiki/cloud/goal-progress";
 import { MiniCloud } from "./wiki/cloud/mini-cloud";
 import { NoteActivation } from "./wiki/tab-rules";
+import { WritesRelay } from "./wiki/writes-watcher";
 import { STARMAP_VIEW_TYPE, StarMapView } from "./wiki/starmap/starmap-view";
 import { FakeGoalApi, FixtureGoalApi } from "./wiki/learn/goal-fake";
 import { type GoalApi, HttpGoalApi } from "./wiki/learn/goal-api";
@@ -112,6 +114,8 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   /** The personal-wiki controller (created on first use); wikiDemo says whether it runs on the fake client. */
   private wiki: WikiController | null = null;
   private wikiDemo = false;
+  /** The chat's page writes follow the wiki controller's writes clock (its watcher) while there is one. */
+  private readonly writesRelay = new WritesRelay();
 
   /** The active note's selection as the chat's live quote. */
   private selectionToChat(): void {
@@ -211,7 +215,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
         if (registered) registered.name = command.name;
       }
     }));
-    this.fixture = this.data.fixture === DEMO_FIXTURE ? createDemoFixture({ delayMs: 120 }) : null;
+    this.fixture = __EVOWIKI_DEV__ && this.data.fixture === DEMO_FIXTURE ? createDemoFixture({ delayMs: 120 }) : null;
     this.fixture?.seedSessions(this.data.assistantSessions, { server: this.data.settings.serverUrl, user: this.data.settings.userId });
     this.fixture?.seedSeen(this.data.seenDots);
     this.client = new EvoWikiClient(() => ({ baseUrl: this.data.settings.serverUrl, userId: this.data.settings.userId }),
@@ -291,8 +295,8 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
         void this.syncProfile();
         this.afterWrapup();
       },
-      // The wiki's writes watcher already reads the live writes: the cards use that read while it is fresh.
-      sharedWrites: () => this.wiki?.writesSnapshot() ?? null,
+      // The cards' pages are read on the wiki's writes clock, from its read of the live writes while it holds them.
+      writes: this.writesRelay,
       // A goal confirmed in the chat goes on in the chat: its diagnosis, the first block, the first page (as 学点新的's).
       goals: {
         api: () => this.goalApi(), writeFirstPage: (t, onPage) => this.writeFirstPage(t, onPage),
@@ -685,6 +689,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   }
 
   override onunload(): void {
+    this.writesRelay.dispose();
     for (const t of this.wrapupReads.splice(0)) window.clearTimeout(t);
     // The session is NOT ended here (R4): it stays persisted and the next load resumes it.
     if (this.notStarted) return;
@@ -1110,6 +1115,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
         },
       }, this.wikiDemo);
       this.wiki = c;
+      this.writesRelay.use(c.writesFeed());
       // The chat's review card is the same round: it follows when the round moves.
       let round: unknown[] = [];
       c.subscribe(() => {
@@ -1194,6 +1200,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     this.checkHub.set(null);
     this.wiki?.dispose();
     this.wiki = null;
+    this.writesRelay.use(null);
     this.wikiDemo = false;
     this.lastActivePath = null;
     this.pendingFollow = null;
@@ -1211,6 +1218,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     if (this.wiki !== c || !this.wikiDemo) return;
     c.dispose();
     this.wiki = null;
+    this.writesRelay.use(null);
     this.wikiDemo = false;
   }
 
@@ -1283,6 +1291,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
       this.checkHub.set(null);
       this.wiki?.dispose();
       this.wiki = null;
+      this.writesRelay.use(null);
       this.wikiDemo = demo;
     }
     const existing = this.app.workspace.getLeavesOfType(WIKI_VIEW_TYPE)[0];
@@ -1357,7 +1366,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
 
   private goalApi(): GoalApi {
     const http = new HttpGoalApi(() => ({ baseUrl: this.data.settings.serverUrl, userId: this.data.settings.userId }), obsidianWikiHttp);
-    return this.fixture !== null ? new FixtureGoalApi(new FakeGoalApi(), http) : http;
+    return __EVOWIKI_DEV__ && this.fixture !== null ? new FixtureGoalApi(new FakeGoalApi(), http) : http;
   }
 
   /**
@@ -1585,6 +1594,12 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   maintenanceClient(): MaintenanceClient | null {
     return this.fixture !== null ? null : new MaintenanceClient(
       () => ({ baseUrl: this.data.settings.serverUrl, userId: this.data.settings.userId }), obsidianWikiHttp,
+    );
+  }
+  /** SettingsHost: 模型 talks to the identity in force at call time; the demo fixture has no such section. */
+  modelClient(): ModelPort | null {
+    return this.fixture !== null ? null : new AssistantClient(
+      () => ({ baseUrl: this.data.settings.serverUrl, userId: this.data.settings.userId }), obsidianWikiHttp, nodeStreamTransport,
     );
   }
   /** SettingsHost: the demo fixture's 用量 answers without a server; otherwise a server and user id must be set. */

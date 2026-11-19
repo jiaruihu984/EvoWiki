@@ -730,7 +730,7 @@ describe("page writes in 最近做了什么", () => {
     expect(writesCalls(s)).toEqual([]);
   });
 
-  it("a running write is read every 1100 ms and painted in place; a new section does not redraw", async () => {
+  it("a running write is read every 1100 ms (the watcher's read: no request of its own) and painted in place; a new section does not redraw", async () => {
     vi.useFakeTimers();
     const s = setup();
     makeWriting(s);
@@ -744,13 +744,13 @@ describe("page writes in 最近做了什么", () => {
     document.body.append(root);
     s.c.setTab("engine");
     await vi.advanceTimersByTimeAsync(1100);
-    expect(writesCalls(s)).toEqual([[["p2"]]]);
+    expect(writesCalls(s)).toEqual([]);
     expect(s.c.state.bot.writes.p2?.state).toBe("writing");   // the first status lands as a redraw (a row may now be writing)
     let draws = 0;
     s.c.subscribe(() => { draws++; });
     running(s, { section: 2, cost_usd: 0.034 });
     await vi.advanceTimersByTimeAsync(1100);
-    expect(writesCalls(s)).toHaveLength(2);
+    expect(writesCalls(s)).toEqual([]);
     expect(draws).toBe(0);
     expect(s.c.state.bot.writes.p2?.section).toBe(2);
     expect(root.querySelector(".ew-cost")?.textContent).toBe("$0.034");
@@ -798,13 +798,18 @@ describe("page writes in 最近做了什么", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const s = setup();
     makeWriting(s);
-    running(s);
-    s.api.failNext("writes", new ApiError(500, "boom"));
+    running(s, { state: "done" });                // not live: 参数 asks for it by id
+    const orig = s.api.writes.bind(s.api);
+    const byId = vi.spyOn(s.api, "writes").mockImplementation((ids?: string[]) => (ids !== undefined && byId.mock.calls.filter((c) => c[0] !== undefined).length === 1
+      ? Promise.reject(new ApiError(500, "boom")) : orig(ids)));
+    const asked = (): number => byId.mock.calls.filter((c) => c[0] !== undefined).length;
     s.c.setTab("engine");
     await vi.advanceTimersByTimeAsync(1100);
-    expect(writesCalls(s)).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(writesCalls(s)).toHaveLength(2);
+    expect(asked()).toBe(1);
+    await vi.advanceTimersByTimeAsync(4900);
+    expect(asked()).toBe(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(asked()).toBe(2);
     expect(s.notices).toEqual([]);
     warn.mockRestore();
   });

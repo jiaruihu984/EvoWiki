@@ -3,3 +3,4 @@ tests/e2e/*.json text eol=lf
 desktop/*.cs text eol=lf
 desktop/*.manifest text eol=lf
 desktop/icons/*.svg text eol=lf
+*.cmd text eol=crlf

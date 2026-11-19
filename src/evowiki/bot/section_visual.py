@@ -116,7 +116,7 @@ def compose(job: VisualJob, *, repo, writing, on_dbos: bool, new_id) -> Revision
         if on_dbos:
             with SetWorkflowID(f"section-visual:{job.key}"):
                 handle = DBOS.start_workflow(visual_workflow, job.model_dump(mode="json"))
-            return handle.get_result()
+            return durable.result_of(handle)
         with durable.virtual_workflow(f"section-visual:{job.key}"):
             return {"draft": compose_body(job, repo, writing, new_id)}
     out = durable.outside_dbos(run)

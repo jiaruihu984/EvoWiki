@@ -204,16 +204,12 @@ def _a_phrase(moves: Sequence[tuple[str, bool]]) -> str:
 
 def _a_why(moves: Sequence[tuple[str, bool]], failure: str) -> str:
     """The plain reason of a track-A move: from the direction, never from the fit statistics."""
-    if current_language() == "en":
-        if len(moves) == 1 and moves[0][0] == "forgetting_scale":
-            return "You usually recalled the material after a few days." if moves[0][1] else "You often forgot the material after a few days."
-        return ("Previous mastery estimates were too confident; this adjusts them."
-                if failure == "overconfident" else "Previous mastery estimates were too low; this adjusts them.")
+    lang = current_language()
     if len(moves) == 1 and moves[0][0] == "forgetting_scale":
-        return "你隔几天复习大多还记得" if moves[0][1] else "你隔几天复习常常已经忘了"
-    if failure == "overconfident":
-        return "之前总觉得你比实际更会，这样调一下更准"
-    return "之前总觉得你比实际更不会，这样调一下更准"
+        return tr("You usually recalled the material after a few days." if moves[0][1]
+                  else "You often forgot the material after a few days.", lang=lang)
+    return tr("Previous mastery estimates were too confident; this adjusts them."
+              if failure == "overconfident" else "Previous mastery estimates were too low; this adjusts them.", lang=lang)
 
 
 def _unprefixed(why: str) -> str:
@@ -1269,8 +1265,8 @@ class RsiCycle:
         p = rec.patch
         before = after = ""
         if m is not None and m.entry.gate.utility_before is not None and m.entry.gate.utility_after is not None:
-            before = (f"Confirmation prediction error {-m.entry.gate.utility_before:.2f}" if current_language() == "en"
-                      else f"确认题预测误差 {-m.entry.gate.utility_before:.2f}")
+            before = tr("Confirmation prediction error {value}", lang=current_language(),
+                        value=f"{-m.entry.gate.utility_before:.2f}")
             after = f"{-m.entry.gate.utility_after:.2f}"
         reason = p.localization.reason
         if isinstance(p.body, FitPatchOp):
@@ -1291,13 +1287,15 @@ class RsiCycle:
                 reason = reason.replace(f"领域 {domain} 中", f"领域「{data.domain_label[domain]}」中")
         why = _a_why(moves, p.localization.failure)
         return ChangeOut(patch_id=p.patch_id, track="A", status=p.status, summary=summary, why=why,
-                         signals=(reason, f"{len(p.localization.signals)} questions" if current_language() == "en" else
-                                  f"{len(p.localization.signals)} 道题"), before=before,
+                         signals=(reason, tr("{count} questions", lang=current_language(),
+                                                count=len(p.localization.signals))), before=before,
                          after=after, at=rec.updated_at or p.created_at,
                          can_undo=p.status == "personal_accepted" and not held)
 
 
 _TARGET: Mapping[str, str] = {"A": "学习状态评估", "A2": "估计方法"}
+_TARGET_NAMES = {"学习状态评估": "Mastery estimation", "估计方法": "Estimation method",
+                 "讲解规则": "Teaching rules", "提议方法": "Proposal method"}
 _EVER_APPLIED = frozenset({"personal_accepted", "rolled_back"})
 
 
@@ -1315,9 +1313,8 @@ def _with_effect(row: ChangeOut, layer: int, target: str, points: Sequence[Outco
         line = effect_line(OutcomeOut(change_id=row.patch_id, at=row.at, verdict="pending"),
                            n_now=n_now, unit=unit)
     return row.model_copy(update={
-        "layer": layer, "target": ({"学习状态评估": "Mastery estimation", "估计方法": "Estimation method",
-                                     "讲解规则": "Teaching rules", "提议方法": "Proposal method"}.get(target, target)
-                                    if current_language() == "en" else target), "effect": tuple(points[-MAX_SHOWN_POINTS:]),
+        "layer": layer, "target": tr(_TARGET_NAMES.get(target, target), lang=current_language()),
+        "effect": tuple(points[-MAX_SHOWN_POINTS:]),
         "outcome": points[-1].verdict if points and row.status in _EVER_APPLIED else "pending",
         "effect_line": line})
 

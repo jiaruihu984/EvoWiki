@@ -36,7 +36,7 @@ from psycopg_pool import ConnectionPool
 from evowiki.harness import forge_entries, forging, tool_labels
 from evowiki.harness.diff import PackDiff, diff_from_json, h12_tool
 from evowiki.harness.keys import h12_tool_key, is_forged_opt_in, key_of
-from evowiki.i18n import current_language
+from evowiki.i18n import current_language, tr
 from evowiki.llm.prompt_steps import STEP_BY_KEY
 from evowiki.rules import authority
 from evowiki.store import harness as store
@@ -59,7 +59,6 @@ from evowiki.teach.spec_registry import SpecRegistry
 log = logging.getLogger("evowiki.harness.change_source")
 
 PREFIX = "h_"
-TARGET = "运行设置"
 LIMIT = 200
 STATUS: dict[str, PatchStatus] = {"applied": "personal_accepted", "undone": "rolled_back",
                                   "rolled_back": "rolled_back"}
@@ -291,10 +290,8 @@ def summary(diff: dict, cost_before: float | None, cost_after: float | None,
              for o in d.ops if not folded(d, o.name)]
     rules = [s for s in d.spec_ops if not isinstance(s, ParamPatchOp)]
     if rules:
-        parts.append(f"Updated {len(rules)} teaching rules" if current_language() == "en"
-                     else f"改了 {len(rules)} 条讲解规则")
-    parts += [f"Future pages: {param_effect(s.path, int(s.value))}" if current_language() == "en" else
-              f"以后的页面：{param_effect(s.path, int(s.value))}"
+        parts.append(tr("Updated {count} teaching rules", lang=current_language(), count=len(rules)))
+    parts += [tr("Future pages: {effect}", lang=current_language(), effect=param_effect(s.path, int(s.value)))
               for s in d.spec_ops if isinstance(s, ParamPatchOp)]
     return ("; ".join(parts) or "No changes") if current_language() == "en" else "；".join(parts) or "没有改动"
 
@@ -353,7 +350,7 @@ def change_out(row: harness_rsi.ChangeRow, can_undo: bool,
                      summary=summary(row.diff, row.cost_before, row.cost_after, titles),
                      why=_why(row, titles),
                      signals=(), at=row.settled_at or row.created_at,
-                     can_undo=can_undo, layer=0, target="Runtime settings" if current_language() == "en" else TARGET, kind="harness",
+                     can_undo=can_undo, layer=0, target=tr("Runtime settings", lang=current_language()), kind="harness",
                      tool_live=row.status == "applied"
                      and h12_tool(diff_from_json(row.diff)[0]) is not None,
                      outcome=pts[-1].verdict if pts else "pending",

@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  define: { __EVOWIKI_DEV__: "true" },
   resolve: { alias: [
     { find: "obsidian", replacement: fileURLToPath(new URL("./test/obsidian-mock.ts", import.meta.url)) },
     // the frame's script as text comes from the build (esbuild.config.mjs); jsdom runs no iframe, tests use frame/inline-transport.ts

@@ -14,8 +14,8 @@ import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from evowiki.llm.usage import Account, BudgetExceededError, PurposeGroup, Usage
-from evowiki.llm.usage_control import DEFAULT_TIERS, GROUPS, PICK_KEY, TIERS, Tier
+from evowiki.llm.usage import Account, Area, BudgetExceededError, PurposeGroup, Usage, area_of
+from evowiki.llm.usage_control import DEFAULT_TIERS, GROUPS, TIERS, Tier
 from evowiki.store.db import fetch_all, fetch_one
 from evowiki.store.users import UnknownUser
 
@@ -212,14 +212,14 @@ class PgUsageMeter:
             return chosen_tiers(conn, account.user_id).get(account.group)
 
     def chosen_model(self, account: Account) -> str | None:
-        """The user's model (the composer picker; one for all their calls), None when never chosen."""
+        """The user's model for the account's area (设置 · 模型), None when never chosen."""
         with self._pool.connection() as conn:
-            return chosen_models(conn, account.user_id).get(PICK_KEY)
+            return chosen_models(conn, account.user_id).get(area_of(account.group))
 
     def chosen_reasoning(self, account: Account) -> str | None:
-        """The explicit reasoning selection stored atomically with the concrete model."""
+        """The explicit reasoning selection stored atomically with the area's concrete model."""
         with self._pool.connection() as conn:
-            return chosen_models(conn, account.user_id).get("reasoning")
+            return chosen_models(conn, account.user_id).get(reasoning_key(area_of(account.group)))
 
 
 def chosen_tiers(conn: psycopg.Connection, user_id: str) -> dict[str, Tier]:
@@ -228,22 +228,31 @@ def chosen_tiers(conn: psycopg.Connection, user_id: str) -> dict[str, Tier]:
     return {} if row is None else dict(row["tiers"])
 
 
+def reasoning_key(area: Area) -> str:
+    return f"{area}.reasoning"
+
+
 def chosen_models(conn: psycopg.Connection, user_id: str) -> dict[str, str]:
-    """The user's model choices by purpose group (absent group = the server's default model)."""
+    """The user's picks: {area: model id, "<area>.reasoning": level} (absent area = the server's
+    default model)."""
     row = fetch_one(conn, "select models from usage_settings where user_id = %s", (user_id,))
     return {} if row is None else dict(row["models"])
 
 
-def set_model_choice(conn: psycopg.Connection, user_id: str, model: str,
+def set_model_choice(conn: psycopg.Connection, user_id: str, areas: Sequence[Area], model: str,
                      reasoning: str, *, now: datetime) -> None:
-    """Persist the validated concrete model and reasoning in one JSON update."""
-    if not model or not reasoning:
-        raise ValueError("model and reasoning must be non-empty")
+    """Persist the validated concrete model and reasoning of `areas` in one JSON update."""
+    if not model or not reasoning or not areas:
+        raise ValueError("areas, model and reasoning must be non-empty")
+    picks: dict[str, str] = {}
+    for area in areas:
+        picks[area] = model
+        picks[reasoning_key(area)] = reasoning
     with conn.transaction():
         conn.execute("insert into usage_settings (user_id, updated_at) values (%s, %s) "
                      "on conflict (user_id) do nothing", (user_id, now))
         conn.execute("update usage_settings set models = models || %s, updated_at = %s "
-                     "where user_id = %s", (Jsonb({PICK_KEY: model, "reasoning": reasoning}), now, user_id))
+                     "where user_id = %s", (Jsonb(picks), now, user_id))
 
 
 def latest_attempt(conn: psycopg.Connection, providers: Sequence[str],

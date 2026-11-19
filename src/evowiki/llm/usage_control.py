@@ -51,10 +51,9 @@ def check_prices(configs: Iterable[GatewayConfig], prices: PriceTable) -> None:
                          "price file (spending limits cannot hold for unpriced models)")
 
 
-# The user's model (the assistant composer's picker) is one per user, stored under this key of
-# usage_settings.models: every call made for the user (chat, the tasks a chat starts, the Bot's own
-# work) routes to it (D27, 2026-10-27: 「选的模型就是模型」); each group keeps its own tier.
-PICK_KEY = "assistant"
+# The user's model and reasoning level are picked per area (llm.usage.Area: 设置 · 模型; the assistant
+# composer's picker sets the assistant's): every call routes to the pick of its group's area; each
+# group keeps its own tier.
 
 
 def with_reasoning(config: GatewayConfig, effort: str) -> GatewayConfig:
@@ -77,7 +76,7 @@ class TierSource(Protocol):
 
 class ModelSource(Protocol):
     def chosen_model(self, account: Account) -> str | None:
-        """The user's picked model (one per user, whatever account.group), None when never picked."""
+        """The model the user picked for account.group's area, None when never picked."""
         ...
 
 

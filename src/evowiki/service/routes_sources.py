@@ -9,9 +9,7 @@ source bump the source's run generation and start the next run (`sources.uses.ne
 summarized is reused, not paid again.
 Every upload ends with the 30-day sweep of chat attachments nobody kept (Q7)."""
 
-import hashlib
 import logging
-import mimetypes
 from collections.abc import Iterator
 from typing import Annotated, get_args
 from urllib.parse import quote
@@ -24,7 +22,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 
 from evowiki.assistant.tools.fetch_url import Fetcher
-from evowiki.service.deps import Services, check_user, current_user, get_services
+from evowiki.service.deps import Services, current_user, get_services
 from evowiki.service.routes_wiki import Events, item_events
 from evowiki.service.source_schemas import (
     SectionEditIn,
@@ -36,20 +34,20 @@ from evowiki.service.source_schemas import (
     source_detail,
     source_out,
 )
-from evowiki.sources import config, events, store
+from evowiki.sources import config, store
 from evowiki.sources import uses as material_uses
-from evowiki.sources.arxiv import arxiv_pdf_url, arxiv_title
-from evowiki.sources.cleanup import sweep_ask_attachments
-from evowiki.sources.importer import ImportJob, image_pages_of
-from evowiki.sources.models import SourceKind, SourceRow, Use
-from evowiki.sources.parse import (
-    default_fetcher,
-    detect_kind,
-    fetch_and_parse,
-    parse_text,
+from evowiki.sources.add_source import (
+    UNTITLED,
+    AddRefused,
+    TooLarge,
+    UnsupportedFile,
+    add_source,
+    too_large_detail,
 )
-from evowiki.sources.parse_pdf import check_pdf, pdf_title
-from evowiki.sources.parsed import ParseError
+from evowiki.sources.cleanup import sweep_ask_attachments
+from evowiki.sources.importer import ImportJob
+from evowiki.sources.models import SourceRow, Use
+from evowiki.sources.parse import default_fetcher
 from evowiki.sources.titles import clean_title
 from evowiki.store.locks import user_writer
 from evowiki.wikiapp.exam_view import exam_summary
@@ -59,7 +57,6 @@ User = Annotated[str, Depends(current_user)]
 router = APIRouter(prefix="/wiki")
 
 MSG_NOT_FOUND = "找不到这份资料"
-MSG_ONE_INPUT = "文件、网址、文字三选一"
 MSG_BAD_FORM = "上传的内容读不了，请重新添加"
 MSG_BAD_USE = "不认识这种用途"
 MSG_STILL_READING = "资料还在读，读完再改目录"
@@ -67,7 +64,6 @@ MSG_NO_SECTION = "目录里没有这一节"
 MSG_NO_RETRY = "这份资料不需要重试"
 _FORM_OVERHEAD = 1 << 20      # multipart framing and the small fields, on top of the cap
 log = logging.getLogger(__name__)
-UNTITLED = "未命名资料"
 _EXT_BY_MIME = {
     "application/pdf": ".pdf", "text/markdown": ".md", "text/plain": ".txt",
     "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp",
@@ -75,7 +71,6 @@ _EXT_BY_MIME = {
     "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx"}
-_MIME_BY_KIND = {"pdf": "application/pdf", "md": "text/markdown", "text": "text/plain"}
 
 
 def get_fetcher(request: Request) -> Fetcher:
@@ -84,12 +79,7 @@ def get_fetcher(request: Request) -> Fetcher:
 
 
 def _too_big() -> HTTPException:
-    return HTTPException(413, {"code": "upload_too_large", "params": {"limit": config.max_bytes() // 1024 // 1024},
-                                      "message": "The file is too large. The limit is {limit} MB."})
-
-
-def _mime(kind: SourceKind, filename: str) -> str:
-    return _MIME_BY_KIND.get(kind) or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    return HTTPException(413, too_large_detail())
 
 
 def _live(conn, uid: str, source_id: str) -> SourceRow:
@@ -97,12 +87,6 @@ def _live(conn, uid: str, source_id: str) -> SourceRow:
     if row is None or row.deleted_at is not None:
         raise HTTPException(404, MSG_NOT_FOUND)
     return row
-
-
-def _stem(name: str) -> str:
-    base = name.replace("\\", "/").rsplit("/", 1)[-1]
-    dot = base.rfind(".")
-    return (base[:dot] if dot > 0 else base).strip() or UNTITLED
 
 
 @router.post("/sources", response_model=SourceOut, status_code=201)
@@ -144,91 +128,19 @@ async def post_source(request: Request, response: Response, svc: Svc, uid: User,
 
 
 def _import(svc: Services, uid: str, fetcher: Fetcher, file: UploadFile | None,
-            fields: dict[str, str], use: str | None,
-            named_by: str = "given") -> tuple[SourceRow, bool]:
-    """`named_by`: what a `title` field counts as, "document" when the assistant chose it."""
-    check_user(svc, uid)
-    url, text = fields.get("url"), fields.get("text")
-    title = (fields.get("title") or "").strip() or None
-    origin = fields.get("origin") or None
-    if (file is not None) + bool(url) + bool(text) != 1:
-        raise HTTPException(422, MSG_ONE_INPUT)
-    cap = config.max_bytes()
+            fields: dict[str, str], use: str | None) -> tuple[SourceRow, bool]:
+    """`add_source` with its refusals as HTTP errors (`routes_revise` imports through it too)."""
     try:
-        if file is not None:
-            data = file.file.read(cap + 1)
-            if len(data) > cap:
-                raise _too_big()
-            filename = file.filename or ""
-            try:
-                kind = detect_kind(filename, data)
-            except ParseError as e:
-                raise HTTPException(415, str(e)) from e
-            if kind == "pdf":
-                check_pdf(data)        # locked or broken: said now, not after a queue of books
-            # a PDF the user did not name: its own title (metadata / first bookmark) over the
-            # file name (follow-up B: "lecture" / "big" told the model nothing)
-            own = pdf_title(data) if kind == "pdf" and title is None else None
-            mime, name, src_origin = _mime(kind, filename), title or own or _stem(filename), origin
-            title_source = named_by if title else "document" if own else "fallback"
-        elif url:
-            url = arxiv_pdf_url(url)
-            doc, data, mime = fetch_and_parse(url, fetcher)
-            own = (title is None and doc.kind == "pdf" and pdf_title(data)) or None
-            if title is None and own is None:
-                own = arxiv_title(url, fetcher)
-            # a fetched PDF is a PDF to the learner too; `origin` says where it came from
-            kind = "pdf" if doc.kind == "pdf" else "url"
-            name, src_origin = title or own or doc.title, url.strip()
-            title_source = (named_by if title
-                            else "document" if own or doc.kind != "pdf" else "fallback")
-        else:
-            data = (text or "").encode("utf-8")
-            if len(data) > cap:
-                raise _too_big()
-            doc = parse_text(text or "", title_hint=title)
-            kind, mime, name, src_origin = "text", "text/plain", title or doc.title, origin
-            title_source = named_by if title else "document"
-    except ParseError as e:
-        raise HTTPException(422, str(e)) from e
-    sha = hashlib.sha256(data).hexdigest()
-    now = svc.clock()
-    created = False
-    rerun: ImportJob | None = None
-    with user_writer(svc.pool, uid) as tx:
-        row = store.find_by_sha(tx.conn, uid, sha)
-        before = [] if row is None else store.uses_of(tx.conn, uid, row.source_id)
-        if row is None:
-            row = SourceRow(source_id=svc.new_id("src"), user_id=uid, kind=kind,
-                            title=clean_title(name) or UNTITLED, sha256=sha, bytes=len(data),
-                            pages=None, status="reading", error=None, unreadable_pages=(),
-                            toc_mode=None, progress={}, origin=src_origin, created_at=now,
-                            updated_at=now, deleted_at=None, title_source=title_source)
-            store.insert_source(tx.conn, row, data, mime)
-            created = True
-        pictured = image_pages_of(kind, data) if not created and kind in ("pdf", "pptx") else None
-        if pictured is not None:                           # the check may be newer than the row
-            store.set_text_first(tx.conn, uid, row.source_id, text_first=row.text_first,
-                                 imprecise_pages=list(row.imprecise_pages), image_pages=pictured)
-        if use is None and not created and material_uses.ask_only(before):
-            # a chat attachment added again without a use (参数 → 资料): kept now, like a plain
-            # add (listed, matched, imported in full) instead of staying ask-only
-            use = "supplement"
-        if use is not None:
-            events.source_added(tx.conn, uid, row.source_id, use, now,
-                                goal_id=fields.get("goal_id") or None,
-                                page_id=fields.get("page_id") or None,
-                                session_id=fields.get("session_id") or None)
-            if not created and material_uses.needs_full_run(row, before, use):
-                rerun = material_uses.next_run(tx.conn, uid, row, mode="full")
-    if rerun is not None:              # the same file again, now to learn from: read it all
-        _start_next(svc, rerun)
-    if created:     # retried durably when it cannot start; never a "reading" row with no run
-        _start_next(svc, ImportJob(user_id=uid, source_id=row.source_id,
-                                   mode="ask" if use == "ask" else "full"))
-    with svc.pool.connection() as conn:     # an inline run has progressed already
-        row = store.get_source(conn, uid, row.source_id) or row
-    return row, created
+        return add_source(svc.pool, svc.sources, uid, fetcher=fetcher, upload=file,
+                          fields=fields, use=use, clock=svc.clock, new_id=svc.new_id)
+    except TooLarge as e:
+        raise HTTPException(413, e.detail) from e
+    except UnsupportedFile as e:
+        raise HTTPException(415, e.detail) from e
+    except AddRefused as e:
+        raise HTTPException(422, e.detail) from e
+    except material_uses.RunNotStarted as e:
+        raise HTTPException(503, e.detail) from e
 
 
 @router.get("/sources", response_model=list[SourceOut])

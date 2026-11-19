@@ -598,7 +598,7 @@ export class LearnView extends ItemView {
     }, topic);
     this.goalText = topic !== "" ? topic : api.live ? "" : LEARN_COPY.demoGoal;
     // the screenshot fixture: a demo topic's own background (big-goal-demo.html TOPICS[…].bg), as the demo prefills it
-    this.bgText = !api.live && this.goalText !== "" ? TOPICS[pickTopic(this.goalText)]?.bg ?? "" : "";
+    this.bgText = __EVOWIKI_DEV__ && !api.live && this.goalText !== "" ? TOPICS[pickTopic(this.goalText)]?.bg ?? "" : "";
     this.menuKey = null; this.editKey = null; this.addText = { b: "", p: "" };
     this.shownGoal = null;
     this.dropMat();
@@ -729,8 +729,9 @@ export class LearnView extends ItemView {
 
   /**
    * The entered block's page cards fill with their pages' writing: while a row's page is not read yet or is being written
-   * (or 生成第一页 runs and the first page is not made yet: the path is read again to learn it), /wiki/writes is read every
-   * PAGE_PROGRESS_POLL_MS and the titles are painted in place (no redraw: a drag or an open menu stays).
+   * (or 生成第一页 runs and the first page is not made yet: the path is read again to learn it), the path is read every
+   * PAGE_PROGRESS_POLL_MS (its rows carry each page's state and progress, and the id of a page just made, which
+   * /wiki/writes does not) and the titles are painted in place (no redraw: a drag or an open menu stays).
    */
   private schedulePages(): void {
     const e = this.flow?.state.entered;

@@ -12,7 +12,7 @@ import type { WikiApi } from "../api";
 import { WIKI_COPY } from "../copy";
 import { decideErrorText, errorText } from "../format";
 import type { WikiState } from "../state";
-import { sharedWritesFor, type WritesSnapshot } from "../writes-watcher";
+import { sharedWritesFor, type WritesFeed, type WritesSnapshot, type WritesTracker } from "../writes-watcher";
 import { BOT_COPY, BOT_KIND, SETTINGS_COPY } from "./bot-copy";
 import { changeKey } from "./change-rows";
 import type { BotAction, BotSettings, PauseUntil, Reaction, SettingsPatch, SourceReviseOut, SuggestionOut } from "./bot-schema";
@@ -43,13 +43,13 @@ export interface BotHost {
   engineShown(): boolean;
   /** Paints the running writes' status and cost into the 最近做了什么 rows in place (no redraw). */
   paintWrites(writes: ReadonlyMap<string, WriteOut>): void;
-  /** The writes watcher's last read of the live writes (GET /wiki/writes, no ids), so 个性化 does not poll a second time. */
-  sharedWrites?(): WritesSnapshot | null;
+  /** The writes watcher: its clock reads the rows' writes, from its own read of the live writes when it has them. */
+  writes?: WritesFeed;
   /** Re-read 个性化 · 活动记录 (a decided action may have rolled a change row back). */
   reloadRsi(): Promise<void> | void;
 }
 
-/** While a visible write row is running, /wiki/writes is read this often (ms); after a failed read, this late. */
+/** While a visible write row is running, its write is read this often (ms); after a failed read, this late. */
 export const WRITES_POLL_MS = 1100;
 const REVISE_POLL_MS = 1500;
 const WRITES_RETRY_MS = 5000;
@@ -165,7 +165,13 @@ export class BotController {
 
   // ---------------- live page writes (个性化 · 活动记录) ----------------
 
-  private poll: ReturnType<typeof setTimeout> | null = null;
+  /** When the rows' writes are read next (a Date.now() time; null: no read due). */
+  private pollAt: number | null = null;
+  private untrack: (() => void) | null = null;
+  private readonly tracker: WritesTracker = {
+    due: () => this.pollAt,
+    poll: (snap) => { this.pollAt = null; void this.readWrites(snap); },
+  };
   private disposed = false;
 
   /** The pages whose write the rows show: every write row that was running when it was read or is now (a page with no status read yet is asked once). */
@@ -176,16 +182,24 @@ export class BotController {
   }
 
   /**
-   * /wiki/writes is read every WRITES_POLL_MS while a visible 最近做了什么 row is writing (queued / planning / writing) and 个性化 is
-   * on screen; with nothing writing the timer stops. Cost and the 「生成中 n/m」 line are painted in place; the panel is redrawn
+   * The rows' writes are read every WRITES_POLL_MS (on the writes watcher's clock) while a visible 最近做了什么 row is writing
+   * (queued / planning / writing) and 个性化 is on screen; with nothing writing no read is due. Cost and the 「生成中 n/m」 line are painted in place; the panel is redrawn
    * only when a write starts, ends or changes state (then the rows are read again: cost, 撤销 and the page's final state come from them).
    */
   schedulePoll(): void {
-    if (this.poll !== null || this.disposed || this.writePages().length === 0) return;
-    this.poll = setTimeout(() => { this.poll = null; void this.readWrites(); }, WRITES_POLL_MS);
+    if (this.pollAt !== null || this.disposed || this.writePages().length === 0) return;
+    this.pollIn(WRITES_POLL_MS);
   }
 
-  private async readWrites(): Promise<void> {
+  private pollIn(ms: number): void {
+    const feed = this.host.writes;
+    if (feed === undefined) return;
+    this.pollAt = Date.now() + ms;
+    this.untrack ??= feed.track(this.tracker);
+    feed.wake();
+  }
+
+  private async readWrites(snap: WritesSnapshot | null): Promise<void> {
     const ids = this.writePages();
     if (ids.length === 0 || this.disposed) return;
     if (!this.canRead() || !this.host.engineShown() || (typeof document !== "undefined" && document.visibilityState === "hidden")) {
@@ -195,13 +209,13 @@ export class BotController {
     let out: WriteOut[];
     // The watcher read the live writes a moment ago and every page asked for is still live: use that read. A page that is not
     // live any more (done, failed, undone) is asked for, so its final state comes from the server.
-    const shared = sharedWritesFor(this.host.sharedWrites?.() ?? null, ids);
+    const shared = sharedWritesFor(snap, ids);
     if (shared !== null) out = shared;
     else try {
       out = await this.host.call(() => this.host.api.writes(ids));
     } catch (e) {
       console.warn("EvoWiki: could not read the writing status", e);
-      this.poll = setTimeout(() => { this.poll = null; void this.readWrites(); }, WRITES_RETRY_MS);
+      if (!this.disposed) this.pollIn(WRITES_RETRY_MS);
       return;
     }
     if (this.disposed) return;
@@ -229,7 +243,8 @@ export class BotController {
   /** The owner is closing: the poll ends. */
   dispose(): void {
     this.disposed = true;
-    if (this.poll !== null) { clearTimeout(this.poll); this.poll = null; }
+    this.pollAt = null;
+    this.untrack?.(); this.untrack = null;
     if (this.revisePoll !== null) { clearTimeout(this.revisePoll); this.revisePoll = null; }
   }
 

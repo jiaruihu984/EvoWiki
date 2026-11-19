@@ -318,6 +318,8 @@ def main() -> int:
     uv = shutil.which("uv")
     if uv is None:
         raise RuntimeError("找不到 uv；请按 README 安装后重试")
+    # The isolated launcher environment is not the project's; child `uv run` would warn about it.
+    os.environ.pop("VIRTUAL_ENV", None)
     if parsed.cmd == "up":
         if os.name != "nt":
             raise RuntimeError("一键后台启动目前支持 Windows；其他系统请按 docs/runtime.md 手动运行服务")
@@ -380,7 +382,7 @@ def main() -> int:
     options = runtime_args(env, main_root) if parsed.cmd == "up" and not reuse else ["--no-sync"]
     remove_runtime = parsed.cmd == "uninstall" and parsed.remove_runtime
     if remove_runtime and Path(sys.prefix).resolve() == (main_root / ".venv").resolve():
-        raise RuntimeError("删除运行环境请使用独立解释器：uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py uninstall --remove-runtime（确认预览后加 --apply）")
+        raise RuntimeError("删除运行环境请使用独立解释器：.\\evowiki-cli uninstall --remove-runtime（确认预览后加 --apply）")
     rc = subprocess.call([uv, "run", "--directory", main_root.as_posix(), *options,
                           "python", str(main_root / "scripts" / "evowiki_ctl.py"), *args])
     if rc == 0 and remove_runtime and parsed.apply:

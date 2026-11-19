@@ -38,9 +38,10 @@ from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Protocol
 
 from dbos import DBOS, SetWorkflowID
-from dbos._error import DBOSException
+from dbos import error as dbos_error
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
+from evowiki.agent import dbos_app
 from evowiki.assistant.contracts import AssistantEvent, ErrorEv, MessageIn, StatusLine, TextDelta
 from evowiki.assistant.durable import durable_turn_deps
 from evowiki.assistant.live import BUS, LiveBus
@@ -139,7 +140,7 @@ def execute(job: TurnJob, deps: TurnDeps, emit: Callable[[AssistantEvent], None]
             emit(ev)
             last = ev.type
     except Exception as exc:        # fail closed: the follower gets an error event
-        if isinstance(exc, DBOSException):
+        if isinstance(exc, dbos_error.DBOSException):
             raise                   # DBOS control flow / nondeterminism: never masked as a turn error
         log.exception("assistant turn %s crashed", job.workflow_id)
         if last not in END_TYPES:
@@ -217,8 +218,7 @@ class InlineTurnRuns:
 
 
 def _app_version() -> str:
-    from dbos._utils import GlobalParams  # the same source B1b's `_unfinishable` reads
-    return GlobalParams.app_version
+    return dbos_app.app_version()   # the same source B1b's `_unfinishable` reads
 
 
 def _await_settled(wid: str, timeout: float = 10.0, poll: float = 0.02) -> None:
@@ -258,7 +258,6 @@ def _sweep_foreign_turns() -> int:
 
 
 def _require_launched() -> None:
-    from evowiki.agent import dbos_app
     if not dbos_app.launched():     # fail closed: never run a turn inline in the service
         raise AssistantUnavailable("DBOS is not launched: assistant turns need the durable runtime")
 
@@ -370,7 +369,6 @@ class Follower:
 
     def _read(self) -> None:
         """Reader thread: the stream from the cursor into the queue (no event loop here)."""
-        from dbos._error import DBOSStreamTimeoutError
         i, failed = self.cursor, 0
         while not self._stop.is_set():
             try:
@@ -382,7 +380,7 @@ class Follower:
                     failed = 0
                     if self._stop.is_set():
                         return
-            except DBOSStreamTimeoutError:
+            except dbos_error.DBOSStreamTimeoutError:
                 continue                    # nothing new: check whether we are still wanted
             except Exception as exc:  # noqa: BLE001 - the turn runs on; past the retries: an error event
                 failed += 1

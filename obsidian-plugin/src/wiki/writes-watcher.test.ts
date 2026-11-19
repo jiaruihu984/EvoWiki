@@ -121,6 +121,23 @@ describe("WritesWatcher", () => {
     expect(r.calls.writes).toBe(n + 3);
   });
 
+  it("a panel's tracker reads on the watcher's tick, at its own due time, with that tick's snapshot", async () => {
+    vi.useFakeTimers();
+    const r = rig();
+    r.live.out = [w("writing")];
+    let at: number | null = null;
+    const seen: (WriteOut[] | null)[] = [];
+    r.watcher.track({ due: () => at, poll: (snap) => { at = null; seen.push(snap === null ? null : [...snap.writes]); } });
+    await tick(0);
+    expect(r.calls.writes).toBe(1);
+    at = Date.now() + 2000;                          // e.g. a goal run's writing card
+    r.watcher.wake();
+    await tick(2000);
+    expect(seen).toEqual([[w("writing")]]);           // the watcher's own read, no second one for the tracker
+    expect(r.calls.writes).toBe(3);                   // 0, POLL_MS (1100), then 2000 (the tracker's due)
+    r.watcher.stop();
+  });
+
   it("queued has no file; planning creates it at once (and reads the page's file data once)", async () => {
     vi.useFakeTimers();
     const r = rig({ events: [] });

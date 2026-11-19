@@ -17,13 +17,11 @@ A follower always gets an end item: when the stream has none (the run stopped be
 source was deleted, the workflow is unknown, the log is gone after a restart) the end is told
 from the source's stored state (`settled`)."""
 
-import contextvars
 import logging
 import time
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
 from threading import Condition, Lock
-from typing import Any, Protocol
+from typing import Protocol
 
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
@@ -248,10 +246,6 @@ class InlineSourceRuns:
 
 # ---- DBOS -------------------------------------------------------------------------------------
 
-_queues: dict[str, Any] = {}     # the DBOS queues of the launch they were registered on
-_queue_owner: object = None
-
-
 def source_queue(name: str = SOURCE_QUEUE):
     """A queue imports go through: one run at a time, globally (across users and processes;
     imports are heavy: OCR, vision, embedding, the GPU). Chat attachments have their own
@@ -259,15 +253,8 @@ def source_queue(name: str = SOURCE_QUEUE):
     with no page images (`TEXT_QUEUE`: a web page behind a book it does not share anything with). The
     GPU stays one at a time (`sources.gpu`). Registered right after the DBOS launch (`register_queue`); a
     launch that did not register them (tests) gets them here, once."""
-    global _queue_owner
-    from dbos import DBOS
-    from dbos._dbos import _dbos_global_instance
-    if _queue_owner is not _dbos_global_instance:
-        _queues.clear()
-        _queue_owner = _dbos_global_instance
-    if name not in _queues:
-        _queues[name] = DBOS.register_queue(name, global_concurrency=1)
-    return _queues[name]
+    from evowiki.agent import dbos_app
+    return dbos_app.queue(name, global_concurrency=1)
 
 
 def register_queue() -> None:
@@ -299,30 +286,20 @@ class DbosSourceRuns:
         return SOURCE_QUEUE if row is None or row.kind in ("pdf", "image") else TEXT_QUEUE
 
     def start(self, job: ImportJob) -> str:
-        from dbos import SetWorkflowID
-
         from evowiki.agent import dbos_app
         from evowiki.sources.flows import source_workflow
         if not dbos_app.launched():     # fail closed: never import inline in the service
             raise RuntimeError("DBOS is not launched: source imports need the durable runtime")
         wid = workflow_id(job.user_id, job.source_id, job.gen)
-        queue = source_queue(self._queue(job))
-
-        def start() -> None:
-            with SetWorkflowID(wid):    # an existing id returns its workflow, nothing reruns
-                queue.enqueue(source_workflow, job.model_dump(mode="json"))
-        # On a thread of its own, in an empty context: no DBOS context there, so the import is a
-        # top-level workflow also when the caller runs inside a step (a durable assistant turn's
-        # action executor, where DBOS refuses to start a workflow). The context is fresh on
-        # purpose: a build whose threads inherit the caller's context would carry the step's.
-        # A replayed caller gets the same id: no rerun.
-        with ThreadPoolExecutor(max_workers=1) as ex:
-            ex.submit(contextvars.Context().run, start).result()
+        # a top-level workflow also when the caller runs inside a step (a durable assistant
+        # turn's action executor); a replayed caller gets the same id: no rerun
+        durable.start_root(source_workflow, wid, job.model_dump(mode="json"),
+                           queue=source_queue(self._queue(job)))
         return wid
 
     def follow(self, user_id: str, source_id: str) -> Iterator[Item]:
         from dbos import DBOS
-        from dbos._error import DBOSNonExistentWorkflowError
+        from dbos import error as dbos_error
 
         from evowiki.sources.flows import STREAM_KEY
         give_up = time.monotonic() + START_WAIT_S
@@ -341,7 +318,7 @@ class DbosSourceRuns:
                     yield name, payload
                     if name in END_EVENTS:
                         return
-            except DBOSNonExistentWorkflowError:
+            except dbos_error.DBOSNonExistentWorkflowError:
                 # a route bumps the generation, then starts its run: wait for it a little
                 if time.monotonic() < give_up and starting(self.pool, user_id, source_id):
                     time.sleep(0.1)
@@ -357,17 +334,12 @@ class DbosSourceRuns:
     def start_later(self, job: ImportJob) -> None:
         """Starts `evowiki.source_start` for the run (id `start:<run id>`: one per run, a second
         call returns the first), outside any DBOS context like `start`."""
-        from dbos import DBOS, SetWorkflowID
-
         from evowiki.agent import dbos_app
         from evowiki.sources.flows import source_start_workflow
         if not dbos_app.launched():
             raise RuntimeError("DBOS is not launched: no durable retries")
-
-        def go() -> None:
-            with SetWorkflowID(start_workflow_id(job)):
-                DBOS.start_workflow(source_start_workflow, job.model_dump(mode="json"))
-        durable.outside_dbos(go)
+        durable.start_root(source_start_workflow, start_workflow_id(job),
+                           job.model_dump(mode="json"))
 
     @staticmethod
     def _status(wid: str) -> str | None:

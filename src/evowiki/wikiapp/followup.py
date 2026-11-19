@@ -63,7 +63,7 @@ from evowiki.goals.diagnostic import (
 from evowiki.goals.guardrails import section_of
 from evowiki.goals.itemflaws import ITEM_RULES_ZH, flaws_prompt, judge_check, near_duplicate
 from evowiki.goals.language import language_rule
-from evowiki.i18n import current_language
+from evowiki.i18n import current_language, tr
 from evowiki.llm.run_context import traced_entry
 from evowiki.wikiapp.events import (
     Followup,
@@ -165,20 +165,16 @@ def _target(state: WikiState, rec: PageRecord, s: OutlineSection | None,
 
 def _quote(item: CheckItem | None, chosen: str, cue: str, heading: str | None,
            block: str | None = None) -> AssistantQuoteOut:
+    lang = current_language()
     if block is not None:                   # an EvoUI block question: its note label
         text = block
     elif item is not None:
         options = "\n".join(f"{j + 1}) {o}" for j, o in enumerate(item.options))
-        text = (f"题目：{item.stem}\n选项：\n{options}\n我选的：{chosen or IDK_TEXT}\n"
-                f"正确答案：{item.options[item.answer]}")
+        text = tr("Question: {stem}\nOptions:\n{options}\nMy answer: {chosen}\nCorrect answer: {answer}", lang=lang,
+                  stem=item.stem, options=options, chosen=chosen or tr("I do not know", lang=lang),
+                  answer=item.options[item.answer])
     else:                                   # a cue card: the recall cue and the self-grade
-        text = f"回想提示：{cue}\n我的回想：{chosen}"
-    if current_language() == "en" and block is None:
-        if item is not None:
-            text = (f"Question: {item.stem}\nOptions:\n{options}\nMy answer: {chosen or 'I do not know'}\n"
-                    f"Correct answer: {item.options[item.answer]}")
-        else:
-            text = f"Recall prompt: {cue}\nMy recall: {chosen}"
+        text = tr("Recall prompt: {cue}\nMy recall: {chosen}", lang=lang, cue=cue, chosen=chosen)
     return AssistantQuoteOut(kind="wrong_answer" if item is not None else "text", text=text[:4000], heading=(heading or None) and heading[:300])
 
 

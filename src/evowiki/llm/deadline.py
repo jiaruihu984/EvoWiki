@@ -112,6 +112,16 @@ def cancel_scope(check: Callable[[], bool] | None) -> Iterator[None]:
         _cancel_checks.reset(token)
 
 
+def carried_cancel() -> Callable[[], bool] | None:
+    """The current scope's checks as one check, for work the caller hands to another thread
+    (`agent.durable.outside_dbos`): `cancel_scope(carried)` there cancels what the caller's scope
+    would. None outside any scope."""
+    checks = _cancel_checks.get()
+    if not checks:
+        return None
+    return lambda: any(check() for check in checks)
+
+
 def cancel_requested() -> bool:
     """Whether a check of the current scope says the run was cancelled. A check that raises is
     logged and counts as no (the run's own next step still sees a cancellation)."""

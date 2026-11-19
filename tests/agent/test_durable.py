@@ -155,3 +155,51 @@ def test_non_json_exception_attributes_are_none_on_the_rebuilt_exception(caplog)
         durable.step("boom", lambda: (_ for _ in ()).throw(exc))
     assert got.value.code == "x" and got.value.draft is None     # no AttributeError
     assert any(r.exc_info and r.exc_info[1] is exc for r in caplog.records)   # original logged
+
+
+def test_outside_dbos_leaves_the_workflow_and_keeps_the_callers_run_language_and_cancel():
+    from evowiki.i18n import current_language, language_context
+    from evowiki.llm import run_context
+    from evowiki.llm.deadline import cancel_requested, cancel_scope
+
+    class Sink:
+        def call(self, *a, **k): ...
+        def chat(self, *a, **k): ...
+        def reject(self, *a, **k): ...
+
+    run = run_context.loop_run("run-1", "u1", "assistant", Sink())
+    stop = []
+
+    def seen() -> dict:
+        return {"workflow": durable.in_workflow(), "run": run_context.current_run_id(),
+                "language": current_language(), "cancelled": cancel_requested()}
+
+    with (durable.virtual_workflow("wf-1"), language_context("en"), run_context.binding(run),
+          cancel_scope(lambda: bool(stop))):
+        assert durable.outside_dbos(seen) == {"workflow": False, "run": "run-1",
+                                              "language": "en", "cancelled": False}
+        stop.append(1)
+        assert durable.outside_dbos(cancel_requested) is True
+    with pytest.raises(WikiConflict):
+        durable.outside_dbos(lambda: (_ for _ in ()).throw(WikiConflict("x")))
+
+
+def test_dbos_a_cancelled_caller_stops_waiting_and_cancels_the_started_workflow(dbos_db):
+    from dbos import DBOS
+
+    from evowiki.llm.deadline import RequestCancelled, cancel_scope
+
+    @DBOS.workflow(name="test_durable_waited")
+    def waited(seconds: float) -> str:
+        durable.sleep(seconds)
+        return "done"
+
+    dbos_app.launch(dbos_db, app_version="t")
+    assert durable.result_of(durable.start_root(waited, "wait-1", 0.0)) == "done"   # no scope
+    stop: list[int] = []
+    handle = durable.start_root(waited, "wait-2", 60.0)
+    with cancel_scope(lambda: bool(stop)):
+        stop.append(1)
+        with pytest.raises(RequestCancelled):
+            durable.result_of(handle)
+    assert DBOS.get_workflow_status("wait-2").status == "CANCELLED"

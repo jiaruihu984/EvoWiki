@@ -280,13 +280,17 @@ def test_a_node_he_names_is_in_the_turn_as_it_is_now(tmp_path):
 
 def test_system_prompt_is_the_core_prompt_without_standard_sections(tmp_path):
     from evowiki.assistant.loop import PROMPT_VERSION
+    from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, STYLE_END, STYLE_HEADER
     from evowiki.teach.standard import marker
 
     deps, prov, _ = setup(tmp_path, [ChatTurn(text="答")])
     list(run_turn(deps, INFO, MessageIn(text="问")))
     system = prov.chat_calls[0].system
     assert PROMPT_VERSION == "assistant@v80" and prov.chat_calls[0].prompt_version == PROMPT_VERSION
-    assert system.startswith("你是 EvoWiki 的陪读助手")
+    assert system.startswith(STYLE_HEADER + "\n")
+    style, core = system.split(STYLE_END + "\n\n", 1)
+    assert DEFAULT_LANGUAGE_STYLE in style
+    assert core.startswith("你是 EvoWiki 的陪读助手")
     assert "K 是对掌握情况的估计，不是绝对事实" in system
     assert "公式用 LaTeX" in system and "反引号里的纯文本" not in system   # the plugin typesets $…$
     # assistant@v55: the user's core prompt replaces the teaching practices and standard excerpts

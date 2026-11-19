@@ -11,6 +11,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 PurposeGroup = Literal["page", "assistant", "curator", "diagnostic", "review", "other",
                       "proactive", "rsi"]
+# The four places a user picks a model and reasoning level for (设置 · 模型): writing pages, answering in
+# the assistant, the background work (materials, diagnosis, review, grouping, the Bot's own calls) and
+# the RSI improver. Every purpose group belongs to exactly one.
+Area = Literal["page", "assistant", "background", "rsi"]
+AREAS: tuple[Area, ...] = ("page", "assistant", "background", "rsi")
+
+
+def area_of(group: PurposeGroup) -> Area:
+    return group if group in ("page", "assistant", "rsi") else "background"  # type: ignore[return-value]
 
 
 class Account(BaseModel):

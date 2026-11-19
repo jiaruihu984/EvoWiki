@@ -365,21 +365,12 @@ class InlinePageRuns:
 
 # ---- DBOS -------------------------------------------------------------------------------------
 
-_queue = None                   # the DBOS queue `pages` of the launch it was registered on
-_queue_owner: object = None
-
-
 def page_queue():
     """The queue every page run goes through: partitioned by user, one run at a time per user.
     Registered right after the DBOS launch (`DurableRuntime.start`); a launch that did not
     register it (tests) gets it here, once."""
-    global _queue, _queue_owner
-    from dbos import DBOS
-    from dbos._dbos import _dbos_global_instance
-    if _queue is None or _queue_owner is not _dbos_global_instance:
-        _queue = DBOS.register_queue(PAGE_QUEUE, partition_concurrency=1)
-        _queue_owner = _dbos_global_instance
-    return _queue
+    from evowiki.agent import dbos_app
+    return dbos_app.queue(PAGE_QUEUE, partition_concurrency=1)
 
 
 def register_queue() -> None:
@@ -428,11 +419,12 @@ class DbosPageRuns:
         is older than `NO_WORKFLOW_GRACE` (see there). Fail closed: those rows become `failed`;
         a younger row without a workflow is a concurrent request that is about to start it."""
         from dbos import DBOS
-        from dbos._utils import GlobalParams
+
+        from evowiki.agent import dbos_app
         st = DBOS.get_workflow_status(row.run_id)
         if st is None:
             return datetime.now(UTC) - row.started_at > NO_WORKFLOW_GRACE
-        return st.status in TERMINAL or st.app_version != GlobalParams.app_version
+        return st.status in TERMINAL or st.app_version != dbos_app.app_version()
 
     def sweep(self) -> int:
         """After launch (and its recovery): closes every `writing` row that can never finish.

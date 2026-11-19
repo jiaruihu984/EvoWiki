@@ -5050,3 +5050,77 @@ msgstr "The model could not organize this goal. Switch models and try again."
 
 msgid "Checking deletion records. Try again shortly."
 msgstr "Checking deletion records. Try again shortly."
+
+msgid "You usually recalled the material after a few days."
+msgstr "You usually recalled the material after a few days."
+
+msgid "You often forgot the material after a few days."
+msgstr "You often forgot the material after a few days."
+
+msgid "Previous mastery estimates were too confident; this adjusts them."
+msgstr "Previous mastery estimates were too confident; this adjusts them."
+
+msgid "Previous mastery estimates were too low; this adjusts them."
+msgstr "Previous mastery estimates were too low; this adjusts them."
+
+#, python-brace-format
+msgid "Confirmation prediction error {value}"
+msgstr "Confirmation prediction error {value}"
+
+#, python-brace-format
+msgid "{count} questions"
+msgstr "{count} questions"
+
+msgid "Mastery estimation"
+msgstr "Mastery estimation"
+
+msgid "Estimation method"
+msgstr "Estimation method"
+
+msgid "Teaching rules"
+msgstr "Teaching rules"
+
+msgid "Proposal method"
+msgstr "Proposal method"
+
+#, python-brace-format
+msgid "Updated {count} teaching rules"
+msgstr "Updated {count} teaching rules"
+
+#, python-brace-format
+msgid "Future pages: {effect}"
+msgstr "Future pages: {effect}"
+
+msgid "Runtime settings"
+msgstr "Runtime settings"
+
+#, python-brace-format
+msgid "Before: {order}"
+msgstr "Before: {order}"
+
+#, python-brace-format
+msgid "After: {order}"
+msgstr "After: {order}"
+
+#, python-brace-format
+msgid "Creating page: {title}"
+msgstr "Creating page: {title}"
+
+#, python-brace-format
+msgid "Created page: {title}"
+msgstr "Created page: {title}"
+
+#, python-brace-format
+msgid "Sections {a}–{b}"
+msgstr "Sections {a}–{b}"
+
+msgid "I do not know"
+msgstr "I do not know"
+
+#, python-brace-format
+msgid "Question: {stem}\nOptions:\n{options}\nMy answer: {chosen}\nCorrect answer: {answer}"
+msgstr "Question: {stem}\nOptions:\n{options}\nMy answer: {chosen}\nCorrect answer: {answer}"
+
+#, python-brace-format
+msgid "Recall prompt: {cue}\nMy recall: {chosen}"
+msgstr "Recall prompt: {cue}\nMy recall: {chosen}"

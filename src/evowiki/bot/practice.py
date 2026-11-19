@@ -228,7 +228,7 @@ def run_practice(job: PracticeJob, *, on_dbos: bool, repo: Repo, writing: "Writi
         def go() -> dict[str, Any]:
             with SetWorkflowID(wid):
                 handle = DBOS.start_workflow(practice_workflow, job.model_dump(mode="json"))
-            return handle.get_result()
+            return durable.result_of(handle)
         return durable.outside_dbos(go)
 
     def inline() -> dict[str, Any]:

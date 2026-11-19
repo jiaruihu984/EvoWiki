@@ -4982,3 +4982,77 @@ msgstr "模型这次没分好，没法拆这个目标，请切换模型重试"
 
 msgid "Checking deletion records. Try again shortly."
 msgstr "正在核对删除记录"
+
+msgid "You usually recalled the material after a few days."
+msgstr "你隔几天复习大多还记得"
+
+msgid "You often forgot the material after a few days."
+msgstr "你隔几天复习常常已经忘了"
+
+msgid "Previous mastery estimates were too confident; this adjusts them."
+msgstr "之前总觉得你比实际更会，这样调一下更准"
+
+msgid "Previous mastery estimates were too low; this adjusts them."
+msgstr "之前总觉得你比实际更不会，这样调一下更准"
+
+#, python-brace-format
+msgid "Confirmation prediction error {value}"
+msgstr "确认题预测误差 {value}"
+
+#, python-brace-format
+msgid "{count} questions"
+msgstr "{count} 道题"
+
+msgid "Mastery estimation"
+msgstr "学习状态评估"
+
+msgid "Estimation method"
+msgstr "估计方法"
+
+msgid "Teaching rules"
+msgstr "讲解规则"
+
+msgid "Proposal method"
+msgstr "提议方法"
+
+#, python-brace-format
+msgid "Updated {count} teaching rules"
+msgstr "改了 {count} 条讲解规则"
+
+#, python-brace-format
+msgid "Future pages: {effect}"
+msgstr "以后的页面：{effect}"
+
+msgid "Runtime settings"
+msgstr "运行设置"
+
+#, python-brace-format
+msgid "Before: {order}"
+msgstr "之前：{order}"
+
+#, python-brace-format
+msgid "After: {order}"
+msgstr "之后：{order}"
+
+#, python-brace-format
+msgid "Creating page: {title}"
+msgstr "正在创建「{title}」页面"
+
+#, python-brace-format
+msgid "Created page: {title}"
+msgstr "创建了「{title}」页面"
+
+#, python-brace-format
+msgid "Sections {a}–{b}"
+msgstr "第 {a} 到第 {b} 节"
+
+msgid "I do not know"
+msgstr "不知道"
+
+#, python-brace-format
+msgid "Question: {stem}\nOptions:\n{options}\nMy answer: {chosen}\nCorrect answer: {answer}"
+msgstr "题目：{stem}\n选项：\n{options}\n我选的：{chosen}\n正确答案：{answer}"
+
+#, python-brace-format
+msgid "Recall prompt: {cue}\nMy recall: {chosen}"
+msgstr "回想提示：{cue}\n我的回想：{chosen}"

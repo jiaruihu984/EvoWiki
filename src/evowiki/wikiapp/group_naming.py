@@ -152,16 +152,10 @@ def workflow_id(user_id: str, keys: list[str]) -> str:
 
 
 def _enqueue(wid: str, user_id: str) -> None:
-    from dbos import SetEnqueueOptions, SetWorkflowID
-    queue = _queue
-    if queue is None:
+    if _queue is None:
         raise RuntimeError("the graph-groups queue is not registered")
-
-    def go() -> None:
-        with SetWorkflowID(wid), SetEnqueueOptions(queue_partition_key=user_id):
-            queue.enqueue(naming_workflow, user_id)
     # the commit may run inside a page run's step: a workflow cannot be started from there
-    durable.outside_dbos(go)
+    durable.start_root(naming_workflow, wid, user_id, queue=_queue, partition=user_id)
 
 
 def request_naming(user_id: str, state: WikiState) -> None:

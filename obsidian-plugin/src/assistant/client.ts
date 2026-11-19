@@ -7,6 +7,7 @@ import { ContractError, parseDecisionOut, parseEvent, parseKnownAnswerOut, parse
 import { type ActionDraft, type AssistantEvent, type ModelIn, type ModelsOut, type KnownAnswerOut, type KnownItemOut, type MessageIn, type ProposalDecisionOut,
   type RatingIn, type RatingOut, type SessionCreateIn, type SessionCreateOut, type SessionOut, type SessionSummaryOut } from "./types";
 import { WRITE_STATES, type WriteOut } from "../wiki/schema";
+import { MODEL_AREAS, type Area } from "../generated/service";
 import { parseForgetOut, parseForgetPending, parseForgetPreviewOut, type ForgetPicks } from "./forget";
 import type { ForgetOut, ForgetPendingOut, ForgetPreviewOut } from "./types";
 
@@ -46,7 +47,7 @@ export interface AssistantApi {
   rate(sessionId: string, messageId: string, body: RatingIn): Promise<RatingOut>;
   /** The composer's model picker (GET /assistant/models). Optional: a fake without it has no picker. */
   listModels?(): Promise<ModelsOut>;
-  /** The user's pick for their turns (POST /assistant/model): a concrete model, a reasoning level, or both; a 409 (ApiError,
+  /** The user's pick (POST /assistant/model) for an area (default: the assistant's turns) or all areas: a concrete model, a reasoning level, or both; a 409 (ApiError,
    *  its detail the reason) when the model cannot be used now. */
   pickModel?(pick: ModelIn): Promise<ModelsOut>;
   /** 删除对话: what the dialog lists (GET …/forget-preview), the delete (DELETE /assistant/sessions/{id}: `committed`, or
@@ -102,6 +103,8 @@ export function parseModelsOut(x: unknown): ModelsOut {
   }
   if (o.current !== null && typeof o.current !== "string") throw new ContractError("ModelsOut.current must be a string or null");
   if (o.reasoning !== null && (typeof o.reasoning !== "string" || !["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"].includes(o.reasoning))) throw new ContractError("ModelsOut.reasoning has an unknown value");
+  if (!Array.isArray(o.areas) || o.areas.some((a) => { const v = (a ?? {}) as Record<string, unknown>; return !MODEL_AREAS.includes(v.area as Area) || (v.current !== null && typeof v.current !== "string") || (v.reasoning !== null && typeof v.reasoning !== "string"); }))
+    throw new ContractError("ModelsOut.areas is malformed");
   return x as ModelsOut;
 }
 
@@ -182,6 +185,7 @@ export class AssistantClient implements AssistantApi {
 
   async pickModel(pick: ModelIn): Promise<ModelsOut> {
     const body: ModelIn = {};
+    if (pick.area) body.area = pick.area;
     if (pick.model) body.model = pick.model;
     if (pick.reasoning) body.reasoning = pick.reasoning;
     return parseModelsOut(await this.call("POST", "/assistant/model", body));

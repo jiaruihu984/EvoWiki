@@ -18,6 +18,7 @@ from evowiki.agent.tools import (
     Source,
     ToolEffect,
 )
+from evowiki.llm.usage import Area
 from evowiki.store.artifacts import ARTIFACT_PATTERN
 
 # ---- streamed events (SSE `event:` = type) ----
@@ -675,20 +676,31 @@ class ModelOut(BaseModel):
     levels: tuple[LevelOut, ...] = ()   # the thinking levels it has (the picker's second section)
 
 
+class AreaModelOut(BaseModel):
+    """One area's pick (设置 · 模型): the model its calls use and their thinking level."""
+
+    area: Area
+    current: str | None
+    reasoning: str | None
+
+
 class ModelsOut(BaseModel):
-    """GET /assistant/models: every model the server knows, the one this user's turns use and their
-    thinking level (`tier`: the user's assistant tier, the same setting as the usage tiers)."""
+    """GET /assistant/models: every model the server knows; `current` / `reasoning`: the requested
+    area's (the assistant's by default: the composer's picker); `areas`: every area's."""
 
     models: tuple[ModelOut, ...]
     current: str | None          # None: no model can be routed at all
     reasoning: str | None
+    areas: tuple[AreaModelOut, ...] = ()
 
 
 class ModelIn(BaseModel):
-    """A pick: the model, the thinking level, or both (at least one)."""
+    """A pick for one area, or for every area (`all`: 首次设置): the model, the thinking level, or
+    both (at least one). With `all`, the assistant's current model is the base of a level-only pick."""
 
     model_config = ConfigDict(extra="forbid")
 
+    area: Area | Literal["all"] = "assistant"
     model: str | None = Field(default=None, min_length=1, max_length=256)
     reasoning: str | None = Field(default=None, min_length=1, max_length=32)
 

@@ -406,7 +406,8 @@ export class Notes {
   private async takeHandEdit(sync: NoteSync, input: WikiNoteInput, evenOpen = false, overServer = false, valid?: () => boolean): Promise<{ input: WikiNoteInput; accepted?: string }> {
     if (input.trashed === true || input.placeOnly === true || !this.handEditsOn()) return { input };
     const pageId = input.pageId;
-    const read = await sync.handEdit(input).catch(() => null);
+    // a failed read changes nothing, like a failed request (the next trigger tries again); null = no note claims the page
+    const read = await sync.handEdit(input).catch((e: unknown) => { console.warn("EvoWiki wiki: could not read the note's hand edit", e); return null; });
     if (valid?.() === false || read === null || (!evenOpen && sync.isOpen(read.path))) return { input };
     const { plan, text } = read;
     if (plan.kind === "none") {       // no edit, or only blank lines moved: the note is written as usual
@@ -461,8 +462,12 @@ export class Notes {
     if (sync === null || !this.handEditsOn()) return true;
     let input: WikiNoteInput;
     try { input = this.noteInput(await this.core.call(() => this.core.deps.api.getPage(pageId))); } catch { return false; }
-    const read = await sync.handEdit(input).catch(() => null);
-    if (read === null || read.plan.kind === "none") return true;
+    let read: Awaited<ReturnType<NoteSync["handEdit"]>>;
+    try { read = await sync.handEdit(input); } catch (e) {
+      console.warn("EvoWiki wiki: could not read the note's hand edit", e);
+      return false;
+    }
+    if (read === null || read.plan.kind === "none") return true;      // no note claims the page, or nothing was edited
     const up = await this.takeHandEdit(sync, input, true);
     if (up.accepted === undefined) return false;
     await sync.run(up.input, { accepted: up.accepted });

@@ -4,7 +4,7 @@ Obsidian 桌面端的个人学习 Wiki：提出目标、生成讲解、操作互
 
 ## 安装
 
-按照 [项目 README](../README.md#首次安装) 执行 `init`、`doctor`、`up`，然后在 Obsidian 打开启动器打印的库路径，允许社区插件并启用 EvoWiki。首次设置可选择中文或英文，填写模型配置并确认预算。
+按照 [项目 README](../README.md#安装) 启动 EvoWiki，然后右键托盘图标在 Obsidian 打开笔记库，允许社区插件并启用 EvoWiki。首次设置可选择中文或英文，填写模型配置并确认预算。
 
 启动器自动构建并安装版本配套的插件。安装或升级时 Obsidian 已打开，请重新加载插件或重启 Obsidian。
 

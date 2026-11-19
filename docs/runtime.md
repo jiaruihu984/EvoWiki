@@ -1,23 +1,23 @@
 # 运行与配置
 
-Windows 11 x64 推荐使用 [README 的安装流程](../README.md#首次安装)。启动器准备锁定依赖、本地 PostgreSQL、浏览器和 Obsidian 插件。
+Windows 11 x64 推荐使用 [README 的安装流程](../README.md#安装)。启动器准备锁定依赖、本地 PostgreSQL、浏览器和 Obsidian 插件。
 
 ## 常用命令
 
 在项目目录的 PowerShell 中运行：
 
 ```powershell
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py doctor
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py up
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py status
-uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py down
+.\evowiki-cli doctor
+.\evowiki-cli up
+.\evowiki-cli status
+.\evowiki-cli down
 ```
 
-`down --db` 同时停止本实例拥有的独立数据库进程。停止服务不会删除笔记、数据库或配置。升级、备份、恢复与卸载见 [README](../README.md)。
+`down --db` 同时停止本实例拥有的独立数据库进程。停止服务不会删除笔记、数据库或配置。升级、备份、恢复与卸载见 [运维手册](operations.md)。
 
 ## 配置和数据
 
-`init` 创建项目目录中的 `.env`。可以先启动，然后在 Obsidian 的“首次设置”中配置语言、模型和预算。也可按 `.env.example` 手动填写。不要提交或分享 `.env`。
+首次 `up` 会在项目目录中创建 `.env`。可以先启动，然后在 Obsidian 的“首次设置”中配置语言、模型和预算。也可按 `.env.example` 手动填写。不要提交或分享 `.env`。
 
 默认笔记库为 `.evowiki-vault`。要接入已有 Obsidian 库，先用 Obsidian 打开一次，再设置 `EVOWIKI_VAULT` 为绝对路径并重启服务。插件会保留个人笔记；不会覆盖归属另一个实例的托管插件。
 

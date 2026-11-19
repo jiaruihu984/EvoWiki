@@ -3,6 +3,8 @@
 
 export const PURPOSE_GROUPS = ["page", "assistant", "curator", "diagnostic", "review", "other", "proactive", "rsi"] as const;
 export type PurposeGroup = (typeof PURPOSE_GROUPS)[number];
+export const MODEL_AREAS = ["page", "assistant", "background", "rsi"] as const;
+export type Area = (typeof MODEL_AREAS)[number];
 
 /** content/models.py Lang */
 export type Lang = "en" | "zh";

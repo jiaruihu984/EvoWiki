@@ -11,9 +11,9 @@ Confirmed against dbos 3.2.0: DBOSConfig has no `serialization_type` key; JSON i
 from collections.abc import Sequence
 from typing import Any
 
-from dbos import DBOSPortableJSONSerializer
+# dbos and SQLAlchemy are imported where they are used: `agent.durable` imports this module, and
+# the agent loop also runs in offline tools that never launch DBOS
 from psycopg.conninfo import conninfo_to_dict
-from sqlalchemy.engine import URL
 
 SYSTEM_SCHEMA = "dbos"
 # b3-10: a turn's first message no longer closes the last session in its own steps (user decision
@@ -29,6 +29,7 @@ def _database_url(database_url: str) -> str:
     conninfo string instead, e.g. `user=postgres dbname=x host=h port=1`."""
     if "://" in database_url:
         return database_url
+    from sqlalchemy.engine import URL
     c = conninfo_to_dict(database_url)
     extra = sorted(set(c) - _CONNINFO_KEYS)
     if extra:
@@ -44,6 +45,7 @@ def dbos_config(database_url: str, *, app_version: str, executor_id: str = "loca
                 name: str = "evowiki") -> dict[str, Any]:
     if not app_version:
         raise ValueError("app_version must be set explicitly")
+    from dbos import DBOSPortableJSONSerializer
     return {
         "name": name,
         "system_database_url": _database_url(database_url),
@@ -135,6 +137,58 @@ def shutdown() -> None:
         _release_executor()
 
 
-def launched() -> bool:
+# ---- DBOS internals -----------------------------------------------------------------------------
+# What DBOS 3 has no public API for is read here and nowhere else (an upgrade is checked in this
+# file): the launched instance, the workflow / step context of the current thread, a workflow's
+# status read past the step API, the application version of this process. `_launch` above replaces
+# the scheduler loop. DBOS's exceptions are public: `dbos.error`.
+
+def instance() -> Any:
+    """The DBOS instance of this process (None before the first, after `shutdown`): what a queue
+    handle registered on one launch is compared with."""
     from dbos._dbos import _dbos_global_instance
-    return _dbos_global_instance is not None and _dbos_global_instance._launched
+    return _dbos_global_instance
+
+
+def launched() -> bool:
+    dbos = instance()
+    return dbos is not None and dbos._launched
+
+
+def context() -> Any:
+    """DBOS's context of the current thread: `is_workflow()` in a workflow body,
+    `is_within_workflow()` in a body or a step; None outside DBOS."""
+    from dbos._context import get_local_dbos_context
+    return get_local_dbos_context()
+
+
+def workflow_status(workflow_id: str) -> str | None:
+    """A workflow's status ("PENDING", "CANCELLED", ...) read from the system database, not
+    through `DBOS.get_workflow_status`: its caller polls for a workflow whose body would record
+    a step."""
+    from dbos._dbos import _get_dbos_instance
+    st = _get_dbos_instance()._sys_db.get_workflow_status(workflow_id)
+    return None if st is None else st["status"]
+
+
+def app_version() -> str:
+    """The application version this process runs its workflows under."""
+    from dbos._utils import GlobalParams
+    return GlobalParams.app_version
+
+
+_queues: dict[str, Any] = {}     # the queues registered on `_queues_of`, by name
+_queues_of: Any = None
+
+
+def queue(name: str, **limits: Any) -> Any:
+    """The DBOS queue `name`, registered once per launch with `limits`
+    (`DBOS.register_queue`'s): a handle of an earlier launch (tests relaunch) is not reused."""
+    global _queues_of
+    from dbos import DBOS
+    if _queues_of is not instance():
+        _queues.clear()
+        _queues_of = instance()
+    if name not in _queues:
+        _queues[name] = DBOS.register_queue(name, **limits)
+    return _queues[name]

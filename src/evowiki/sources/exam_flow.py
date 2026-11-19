@@ -139,12 +139,7 @@ def imported_in_full(progress: Mapping[str, Any]) -> bool:
 
 
 def _start(wid: str, user_id: str, source_id: str) -> None:
-    from dbos import SetWorkflowID
-
-    def go() -> None:
-        with SetWorkflowID(wid):        # an existing id returns its workflow, nothing reruns
-            DBOS.start_workflow(exam_workflow, user_id, source_id)
-    durable.outside_dbos(go)
+    durable.start_root(exam_workflow, wid, user_id, source_id)
 
 
 def start_exam(user_id: str, source_id: str, *, use_id: str | None = None) -> None:

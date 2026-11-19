@@ -13,15 +13,74 @@ from fastapi import Header, Request
 from psycopg_pool import ConnectionPool
 
 from evowiki.agent import dbos_app
+from evowiki.agent.tools import ToolContext
+from evowiki.assistant.attachments import PgAttachmentReader
+from evowiki.assistant.citations import PgCitationReader
+from evowiki.assistant.edit_executor import KIND as ASSISTANT_EDIT
+from evowiki.assistant.edit_executor import AssistantEditExecutor
+from evowiki.assistant.loop import PURPOSE as ASSISTANT_PURPOSE
+from evowiki.assistant.loop import TurnDeps
+from evowiki.assistant.pg_store import PgSessionStore
+from evowiki.assistant.rating_gaps import RatingGaps
+from evowiki.assistant.service import AssistantService
+from evowiki.assistant.tools.actions import ActionDeps, Imported, ImportFailed, ImportRequest
+from evowiki.assistant.turn_runs import DbosTurnRuns, TurnRuns
+from evowiki.assistant.wiki import PooledContentSearch, WikiApplier, WikiData, WikiTools
+from evowiki.bot import prompts
+from evowiki.bot.actions import ActionLedger, ActionRefused, ActionRow
+from evowiki.bot.change_source import LedgerChangeSource
+from evowiki.bot.diffs import Names
+from evowiki.bot.executors import PreferenceExecutor, PromptOverrideExecutor, RsiExecutor
+from evowiki.bot.executors_assistant import register_assistant_executors
+from evowiki.bot.executors_hand import HandEditExecutor
+from evowiki.bot.executors_profile import (
+    FORGET_KIND,
+    KNOWN_RETRACT,
+    KnownRetractExecutor,
+    KnownRetractLog,
+    ProfileFactExecutor,
+    ProfileForgetExecutor,
+)
+from evowiki.bot.executors_profile import (
+    KIND as PROFILE_FACT,
+)
+from evowiki.bot.executors_revise import PageReviseExecutor
+from evowiki.bot.executors_write import BotWriteExecutor
+from evowiki.bot.path_actions import KIND as PATH_EDIT
+from evowiki.bot.path_actions import PathEditExecutor
+from evowiki.bot.practice import DeepPracticeWriter, PracticeDraft
+from evowiki.bot.revise_schemas import revise_source_ids
+from evowiki.bot.settings import effective_paused
 from evowiki.clock import Clock, SystemClock
 from evowiki.content.loaded import LoadedContent
+from evowiki.deep.images import HttpxHttp, OpenImages
+from evowiki.deep.llm import DeepLLM
+from evowiki.deep.render import PlaywrightChecker
+from evowiki.deep.store import AssetStore, PgAssetStore, PgJobStore, PgLibrary
+from evowiki.deep.writer import PageWriter
+from evowiki.harness.change_source import HarnessChanges, HarnessForgeFilter
+from evowiki.harness.pack import HarnessPack
 from evowiki.harness.source import HarnessSource
+from evowiki.harness.source import reader as harness_reader
 from evowiki.llm.catalog import model_specs, supports_images
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.prices import PriceTable, load_prices
-from evowiki.llm.usage import UsageMeter
+from evowiki.llm.usage import Account, Area, UsageMeter
 from evowiki.llm.usage_control import UsageControl, check_prices
+from evowiki.memory.anchors import AnchorMemory
+from evowiki.memory.conflicts import RESOLVE_KIND, ConflictResolveExecutor, ConflictService
+from evowiki.memory.forget import ForgetService, RsiHarnessForget, S3SpecForget
+from evowiki.memory.forget_fact import KIND as MEMORY_FORGET
+from evowiki.memory.forget_fact import MemoryForgetExecutor
+from evowiki.memory.lander import AutoRuleGuard, S3PreferenceLander
+from evowiki.memory.ports import MemoryPorts
+from evowiki.memory.search import authority_status
+from evowiki.memory.store import PgMemoryStore
+from evowiki.memory.tombstone import Ledger, ledger_path
+from evowiki.profile.note import owned_lines
+from evowiki.profile.service import ProfileService
+from evowiki.profile.store import PgProfileStore
 from evowiki.retrieval.embed import Embedder, FastEmbedEmbedder, embedder_from_env
 from evowiki.runtime.context import RuntimeContext, prepare_runtime
 from evowiki.runtime.llm import (
@@ -31,6 +90,12 @@ from evowiki.runtime.llm import (
     runtime_gateway_config,
     runtime_providers,
 )
+from evowiki.runtime.models import (
+    ModelChoice,
+    default_model,
+    runtime_model_configs,
+    runtime_writer_configs,
+)
 from evowiki.runtime.policy import PolicyBundle
 from evowiki.runtime.usage import (
     runtime_deep_config,
@@ -38,41 +103,66 @@ from evowiki.runtime.usage import (
     runtime_tier_configs,
     runtime_visual_config,
 )
-from evowiki.sources.runs import DbosSourceRuns, NoSourceRuns, SourceRuns
+from evowiki.sources.add_source import AddRefused, NotOneInput, Unreadable, add_source
+from evowiki.sources.claude_pages import ClaudePages, vision_model
+from evowiki.sources.cleanup import sweep_ask_attachments
+from evowiki.sources.exam_flow import ExamDeps
+from evowiki.sources.excerpts import PooledSourceExcerpts
+from evowiki.sources.importer import ImportDeps, LayoutParser
+from evowiki.sources.layout_client import ENV_BACKEND, ENV_PYTHON, LayoutWorker
+from evowiki.sources.parse import default_fetcher
+from evowiki.sources.reader import PooledSourceReader
+from evowiki.sources.runs import (
+    ASK_QUEUE,
+    SOURCE_QUEUE,
+    TEXT_QUEUE,
+    DbosSourceRuns,
+    NoSourceRuns,
+    SourceRuns,
+)
+from evowiki.sources.runs import (
+    register_queue as register_source_queue,
+)
+from evowiki.sources.uses import RunNotStarted, await_layout, start_unstarted
+from evowiki.sources.vision import NoVision, VisionReader
+from evowiki.store import bot as bot_store
 from evowiki.store.content import initialize_content
 from evowiki.store.db import database_url, make_pool
 from evowiki.store.llm_logs import PgAttemptLog, PgCallLog
+from evowiki.store.retention import RetentionPolicy
 from evowiki.store.trace import PgRequestLog, PgTraceSink
-from evowiki.store.usage import PgUsageMeter, usage_tz
+from evowiki.store.usage import PgUsageMeter, chosen_models, reasoning_key, usage_tz
 from evowiki.store.users import UnknownUser, get_user
-from evowiki.wikiapp.page_runs import DbosPageRuns, NoPageRuns, PageRuns
+from evowiki.teach.rule_judge import GatewayRuleJudge
+from evowiki.wikiapp import progress
+from evowiki.wikiapp.graph_changes import GraphChanges
+from evowiki.wikiapp.hand_edit import KIND as HAND_EDIT
+from evowiki.wikiapp.llm import CountingGateway, GatewayJsonLLM, require
+from evowiki.wikiapp.organize import Writing
+from evowiki.wikiapp.page_run_store import PgPageRunStore
+from evowiki.wikiapp.page_runs import PAGE_QUEUE, DbosPageRuns, NoPageRuns, PageRuns, register_queue
+from evowiki.wikiapp.path_edits import off_path_changed, on_path_changed
+from evowiki.wikiapp.preferences import land_preference
+from evowiki.wikiapp.reading import reanchor_readings
+from evowiki.wikiapp.refine_service import DeepService
+from evowiki.wikiapp.refine_spec import WikiSpecSource
+from evowiki.wikiapp.repo import PgRepo, TurnRepo
+from evowiki.wikiapp.revise import KIND as PAGE_REVISE
+from evowiki.wikiapp.source_revise import start_revise
+from evowiki.wikiapp.spec_store import RepoSpecRegistry
+from evowiki.wikiapp.stale import stale_counts
+from evowiki.wikiapp.write_queue import PgIdleEnv, WriteQueue
 
+# Imported where used, not here: the DBOS workflow modules (registered by `DurableRuntime.start`,
+# not loaded by the app before), the forge (optional, lazy WASI sandbox), `service.rsi_runs`
+# (it imports this module) and `agent.durable` (its `durable` is also a local name below).
 if TYPE_CHECKING:
-    from evowiki.assistant.service import AssistantService
-    from evowiki.assistant.tools.actions import Imported, ImportRequest
-    from evowiki.assistant.turn_runs import TurnRuns
-    from evowiki.bot.actions import ActionLedger, ActionRow
-    from evowiki.bot.diffs import Names
-    from evowiki.bot.practice import DeepPracticeWriter, PracticeDraft
     from evowiki.deep.library import ComponentLibrary
-    from evowiki.deep.store import AssetStore
     from evowiki.forge.run import ForgeRuntime
-    from evowiki.memory.conflicts import ConflictService
-    from evowiki.memory.forget import ForgetService
-    from evowiki.memory.tombstone import Ledger
-    from evowiki.profile.service import ProfileService
-    from evowiki.runtime.models import ModelChoice
-    from evowiki.sources.claude_pages import ClaudePages
-    from evowiki.sources.exam_flow import ExamDeps
-    from evowiki.sources.importer import ImportDeps, LayoutParser
     from evowiki.sources.match_flow import MatchDeps
-    from evowiki.sources.vision import VisionReader
     from evowiki.teach.change_source import ChangeSource
     from evowiki.wikiapp.group_naming import NamingDeps
-    from evowiki.wikiapp.organize import Writing
     from evowiki.wikiapp.page_flows import PageDeps
-    from evowiki.wikiapp.refine_service import DeepService
-    from evowiki.wikiapp.write_queue import WriteQueue
 
 log = logging.getLogger("evowiki.service")
 
@@ -136,8 +226,6 @@ class Services:
             return self.page_writing
         if self.deep is None:
             return None
-        from evowiki.deep.writer import PageWriter
-        from evowiki.wikiapp.organize import Writing
         return Writing(writer=PageWriter(llm=self.deep.llm, checker=self.deep.checker,
                                          library=self.deep.library, forge=self.deep.forge,
                                          images=self.deep.images),
@@ -147,8 +235,6 @@ class Services:
 
 def ledger_stale(pool: ConnectionPool) -> Callable[[str], tuple[Counter[str], Counter[str]]]:
     """The ledger rows' stale-page counts (a rule row marks the pages it outdated by its action id)."""
-    from evowiki.wikiapp.repo import PgRepo
-    from evowiki.wikiapp.stale import stale_counts
     repo = PgRepo(pool)
     return lambda user_id: stale_counts(repo.load(user_id).state)
 
@@ -156,9 +242,6 @@ def ledger_stale(pool: ConnectionPool) -> Callable[[str], tuple[Counter[str], Co
 def ledger_names(pool: ConnectionPool) -> "Callable[[str], Names]":
     """The names a ledger row's words need (a page revision's page title, its draft's sections
     against the current page)."""
-    from evowiki.bot.diffs import Names
-    from evowiki.deep.store import PgAssetStore
-    from evowiki.wikiapp.repo import PgRepo
     repo = PgRepo(pool)
     assets = PgAssetStore(pool)
     return lambda user_id: Names(repo.load(user_id).state, asset_title(assets, user_id))
@@ -179,8 +262,6 @@ def graph_change_sources(pool: ConnectionPool,
                          new_id: Callable[[str], str]) -> "tuple[ChangeSource, ...]":
     """The RSI change sources of the wiki: the knowledge graph's splits / merges (track G,
     ids "g_…", `wikiapp.graph_changes`)."""
-    from evowiki.wikiapp.graph_changes import GraphChanges
-    from evowiki.wikiapp.repo import PgRepo
     return (GraphChanges(PgRepo(pool), new_id),)
 
 
@@ -188,9 +269,6 @@ def harness_change_sources(pool: ConnectionPool,
                            new_id: Callable[[str], str]) -> "tuple[ChangeSource, ...]":
     """The harness pack's changes (track H, ids "h_…", `harness.change_source`); their teaching-spec
     ops are undone through the teaching-spec registry (`wikiapp.spec_store`)."""
-    from evowiki.harness.change_source import HarnessChanges
-    from evowiki.wikiapp.repo import PgRepo
-    from evowiki.wikiapp.spec_store import RepoSpecRegistry
     return (HarnessChanges(pool, RepoSpecRegistry(PgRepo(pool), new_id), new_id),)
 
 
@@ -342,10 +420,7 @@ class DurableRuntime:
 def page_deps(svc: Services) -> "PageDeps":
     """What the page workflows need from the service (`page_flows.install`; recovery uses it too).
     The writing kit is fixed here, at launch; the gateway is read live."""
-    from evowiki.sources.reader import PooledSourceReader
-    from evowiki.wikiapp.llm import require
     from evowiki.wikiapp.page_flows import PageDeps
-    from evowiki.wikiapp.repo import PgRepo
 
     return PageDeps(
         repo=PgRepo(svc.pool),
@@ -367,12 +442,10 @@ def import_deps(svc: Services, *, local: "VisionReader | None" = None,
     to Anthropic for that user. With a durable runtime a finished import starts the supplement
     match (`match_flow.start_match`) and the exam extraction (`exam_flow.start_exam`), each on
     its own (one failing to start never keeps the other from starting)."""
-    from evowiki.assistant.loop import PURPOSE as ASSISTANT_PURPOSE
-    from evowiki.llm.usage import Account
-    from evowiki.sources.exam_flow import start_exam
-    from evowiki.sources.importer import ImportDeps
+    from evowiki.sources.exam_flow import (
+        start_exam,  # workflow modules: read when the deps are built
+    )
     from evowiki.sources.match_flow import start_match
-    from evowiki.sources.vision import NoVision
 
     def assistant_sees_images(uid: str) -> bool:
         gw = svc.gateway
@@ -392,8 +465,6 @@ def import_deps(svc: Services, *, local: "VisionReader | None" = None,
                               name)
 
     def on_text_changed(uid: str, sid: str, changed: list[str]) -> None:
-        from evowiki.wikiapp.reading import reanchor_readings
-        from evowiki.wikiapp.repo import PgRepo
         reanchor_readings(PgRepo(svc.pool), svc.pool, uid, sid, changed, now=svc.clock(),
                           new_id=svc.new_id)
 
@@ -407,7 +478,6 @@ def import_deps(svc: Services, *, local: "VisionReader | None" = None,
 
 def _sources_llm(svc: Services) -> Callable[[str], Any]:
     """user_id -> the materials' JsonLLM over the live gateway (None: no LLM)."""
-    from evowiki.wikiapp.llm import GatewayJsonLLM, require
 
     def llm_for(uid: str):
         gw = svc.gateway
@@ -419,7 +489,6 @@ def match_deps(svc: Services) -> "MatchDeps":
     """What the supplement match needs (`match_flow.install`); the gateway and the Bot's wake-up
     (`svc.bot_notify`, on once the Bot is registered) are read live."""
     from evowiki.sources.match_flow import MatchDeps
-    from evowiki.wikiapp.repo import PgRepo
 
     def notify(uid: str) -> None:
         if svc.bot_notify is not None:
@@ -434,9 +503,6 @@ def exam_deps(svc: Services, *, claude: "VisionReader | None" = None) -> "ExamDe
     (an end-to-end backend scripts only it), the gateway read live. `claude`: the import's
     Claude page reader (None: NoVision), which re-reads pages whose items the model could not
     trust."""
-    from evowiki.sources.exam_flow import ExamDeps
-    from evowiki.sources.vision import NoVision
-    from evowiki.wikiapp.repo import PgRepo
 
     return ExamDeps(pool=svc.pool, repo=PgRepo(svc.pool), embedder=svc.embedder,
                     llm_for=_sources_llm(svc), clock=svc.clock, new_id=svc.new_id,
@@ -447,8 +513,6 @@ def naming_deps(svc: Services) -> "NamingDeps":
     """What the background group naming needs (`group_naming.install`); the gateway is read live
     (None: no LLM, a naming run logs the failure and the groups keep their fallback names)."""
     from evowiki.wikiapp.group_naming import NamingDeps
-    from evowiki.wikiapp.llm import require
-    from evowiki.wikiapp.repo import PgRepo
 
     return NamingDeps(
         repo=PgRepo(svc.pool),
@@ -464,9 +528,6 @@ def build_eyes_gateway(env: Mapping[str, str], pool: ConnectionPool, meter: Usag
     Anthropic provider (whether or not the main generator is Anthropic), metered to the user's
     account without tiers (as the deep tier is), every call logged. None without an Anthropic
     key. An unpriced vision model fails startup (`check_prices`)."""
-    from evowiki.harness.source import reader
-    from evowiki.llm.models import ModelRef
-    from evowiki.sources.claude_pages import vision_model
 
     anthropic = providers.get("anthropic")
     if anthropic is None:
@@ -476,7 +537,7 @@ def build_eyes_gateway(env: Mapping[str, str], pool: ConnectionPool, meter: Usag
     check_prices([config], prices)
     return Gateway(config, PgCallLog(pool), mode="record", providers={"anthropic": anthropic},
                    attempts=PgAttemptLog(pool), clock=clock, record_max_attempts=1,
-                   usage=UsageControl(meter, prices), profile=profile, harness=reader(pool))
+                   usage=UsageControl(meter, prices), profile=profile, harness=harness_reader(pool))
 
 
 def build_page_readers(env: Mapping[str, str], pool: ConnectionPool, meter: UsageMeter,
@@ -487,9 +548,6 @@ def build_page_readers(env: Mapping[str, str], pool: ConnectionPool, meter: Usag
     the local page reader and the layout parser when EVOWIKI_LAYOUT_PYTHON is set (NoVision and
     None otherwise); ClaudePages over `build_eyes_gateway` when there is an Anthropic key,
     NoVision otherwise."""
-    from evowiki.sources.claude_pages import ClaudePages
-    from evowiki.sources.layout_client import ENV_BACKEND, ENV_PYTHON, LayoutWorker
-    from evowiki.sources.vision import NoVision
 
     worker = (LayoutWorker(env[ENV_PYTHON], backend=env.get(ENV_BACKEND) or None)
               if env.get(ENV_PYTHON) else None)
@@ -541,13 +599,11 @@ class ForgeToolFactory:
 
     def __call__(self, info: Any, started: Any) -> Sequence[Any]:
         """Without a pack (callers outside a turn): the default pack's opt-in only."""
-        from evowiki.harness.pack import HarnessPack
         return self.with_pack(info, started, HarnessPack(0, {}))
 
     def with_pack(self, info: Any, started: Any, pack: Any,
                   charge: Callable[[float | None], None] | None = None) -> Sequence[Any]:
         """`charge`: told what each request_tool build cost (the turn adds it to `spent_usd`)."""
-        from evowiki.agent.tools import ToolContext
         base = tuple(self.base(info, started))
         run = self.runtime.for_run(
             user_id=info.user_id, agent="assistant",
@@ -566,7 +622,6 @@ def forge_factory(base: Callable[..., Sequence[Any]], runtime: "ForgeRuntime | N
 
 
 def durable_turns(runs: "TurnRuns | None") -> bool:
-    from evowiki.assistant.turn_runs import DbosTurnRuns
     return isinstance(runs, DbosTurnRuns)
 
 
@@ -613,28 +668,7 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
     `wikiapp.preferences.land_preference` (`S3PreferenceLander`: pending until he confirms it). History search labels a preference / fact
     by its authority now (`authority_status` over the wiki state and `profile_sections`, the
     profile's `sections`; None: a ProfileService of its own)."""
-    from evowiki.assistant.attachments import PgAttachmentReader
-    from evowiki.assistant.citations import PgCitationReader
-    from evowiki.assistant.loop import PURPOSE, TurnDeps
-    from evowiki.assistant.pg_store import PgSessionStore
-    from evowiki.assistant.service import AssistantService
-    from evowiki.assistant.tools.actions import ActionDeps
-    from evowiki.assistant.wiki import (
-        PooledContentSearch,
-        WikiApplier,
-        WikiData,
-        WikiTools,
-    )
     from evowiki.forge.registry import _LazyWasi
-    from evowiki.memory.lander import AutoRuleGuard, S3PreferenceLander
-    from evowiki.memory.ports import MemoryPorts
-    from evowiki.memory.search import authority_status
-    from evowiki.memory.store import PgMemoryStore
-    from evowiki.sources.reader import PooledSourceReader
-    from evowiki.teach.rule_judge import GatewayRuleJudge
-    from evowiki.wikiapp.llm import CountingGateway, require
-    from evowiki.wikiapp.preferences import land_preference
-    from evowiki.wikiapp.repo import PgRepo, TurnRepo
 
     # one snapshot per turn for every wiki port below (`TurnRepo`; `TurnDeps.turn_scope` opens it)
     repo = TurnRepo(PgRepo(pool))
@@ -652,7 +686,6 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
     sources = PooledSourceReader(pool, embedder, page_reader, clock)
 
     def zone(uid: str) -> str:
-        from evowiki.store import bot as bot_store
         with pool.connection() as conn:
             return bot_store.get_settings(conn, uid).timezone
     fresh = PgRepo(pool)
@@ -666,7 +699,6 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
         profile = sections(uid)
 
         def draft(action_id: str) -> str | None:     # S3's pending card: its ledger row
-            from evowiki.store import bot as bot_store
             with pool.connection() as conn:
                 row = bot_store.get_action(conn, action_id)
             return row.status if row is not None and row.user_id == uid else None
@@ -674,7 +706,6 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
                              if state is not None or item.kind == "about_me" else "gone")
 
     def undone(session_id: str, message_id: str) -> list[str]:
-        from evowiki.store import bot as bot_store
         ids, turn = [], None
         for e in store.entries(session_id):
             if e.type == "user":
@@ -694,10 +725,7 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
                              CountingGateway(gateway, uid), subject=uid)),
                          authority=authority, undone=undone, new_id=new_id,
                          conflicts=build_conflicts(pool, clock, new_id))
-    from evowiki.memory.anchors import AnchorMemory
     def memory_background_allowed(uid: str) -> bool:
-        from evowiki.bot.settings import effective_paused
-        from evowiki.store import bot as bot_store
         with pool.connection() as conn:
             return not effective_paused(bot_store.get_settings(conn, uid), clock())
     memory = replace(memory, anchors=AnchorMemory(pool, store, memory.store, repo=repo),
@@ -706,8 +734,6 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
     if ledger is not None:       # the read / action tools need the ledger (and its executors)
         def counting(uid: str):
             return require(gateway, uid)
-        from evowiki.profile.note import owned_lines
-        from evowiki.profile.store import PgProfileStore
         from evowiki.service.rsi_feedback import notify as feedback_notify
         actions = ActionDeps(repo=repo, ledger=ledger, clock=clock, new_id=new_id,
                              gateway=counting, import_source=import_source, revise=revise,
@@ -735,13 +761,11 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
                     attachments=PgAttachmentReader(pool),
                     citations=PgCitationReader(pool),
                     sees_images=lambda account: (vision or (lambda ref: supports_images(ref.provider, ref.model)))(
-                        gateway.route_ref("generator", account, PURPOSE)),
+                        gateway.route_ref("generator", account, ASSISTANT_PURPOSE)),
                     eyes=eyes, turn_scope=repo.turn, ledger=ledger, memory=memory)
     applier = WikiApplier(repo, clock, new_id)
     if ledger is not None:
-        from evowiki.assistant.edit_executor import KIND, AssistantEditExecutor
-        ledger.register(KIND, AssistantEditExecutor(applier, deps.store, clock, new_id))
-    from evowiki.assistant.rating_gaps import RatingGaps
+        ledger.register(ASSISTANT_EDIT, AssistantEditExecutor(applier, deps.store, clock, new_id))
     if durable_turns(runs):
         from evowiki.assistant.wrapup import DbosWrapups
         plain = deps
@@ -752,26 +776,22 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
 
 
 def user_model(pool: ConnectionPool, configs: Mapping[str, Any],
-               default: str) -> Callable[[str], str | None]:
-    """user id -> the model their calls use: their pick when it routes, else `default`."""
-    from evowiki.llm.usage_control import PICK_KEY
-    from evowiki.runtime.models import ModelChoice
-    from evowiki.store.usage import chosen_models
+               default: str, area: Area) -> Callable[[str], str | None]:
+    """user id -> the model their `area` calls use: their pick when it routes, else `default`."""
 
     choice = ModelChoice(configs, default)
 
     def pick(user_id: str) -> str | None:
         with pool.connection() as conn:
-            return choice.current(chosen_models(conn, user_id).get(PICK_KEY))
+            return choice.current(chosen_models(conn, user_id).get(area))
     return pick
 
 
-def user_reasoning(pool: ConnectionPool) -> Callable[[str], str | None]:
-    from evowiki.store.usage import chosen_models
+def user_reasoning(pool: ConnectionPool, area: Area) -> Callable[[str], str | None]:
 
     def read(user_id: str) -> str | None:
         with pool.connection() as conn:
-            return chosen_models(conn, user_id).get("reasoning")
+            return chosen_models(conn, user_id).get(reasoning_key(area))
     return read
 
 
@@ -800,12 +820,6 @@ def build_deep(pool: ConnectionPool, config: GatewayConfig, providers: Mapping[s
     `pick` / `writers` / `model_tiers`: the user's model (the composer picker, D27) picks their
     writer and step tiers (`DeepLLM`); a writer whose provider is missing is left out (that user
     then gets `config`)."""
-    from evowiki.deep.llm import DeepLLM
-    from evowiki.deep.render import PlaywrightChecker
-    from evowiki.deep.store import PgAssetStore, PgJobStore
-    from evowiki.wikiapp.refine_service import DeepService
-    from evowiki.wikiapp.refine_spec import WikiSpecSource
-    from evowiki.wikiapp.repo import PgRepo
 
     llm = None
     own_writers = {m: c for m, c in (writers or {}).items()
@@ -836,9 +850,6 @@ def build_deep(pool: ConnectionPool, config: GatewayConfig, providers: Mapping[s
     repo = PgRepo(pool)
     # the page writer reads the material sections its page maps to (materials Task 6); the
     # reader's search needs the embedder (without one: no material tools, sections still given)
-    from evowiki.deep.images import HttpxHttp, OpenImages
-    from evowiki.sources.excerpts import PooledSourceExcerpts
-    from evowiki.sources.reader import PooledSourceReader
     return DeepService(repo=repo, jobs=PgJobStore(pool), assets=PgAssetStore(pool),
                        specs=WikiSpecSource(repo), checker=PlaywrightChecker(), llm=llm,
                        clock=clock, new_id=new_id, library=library,
@@ -850,11 +861,6 @@ def build_deep(pool: ConnectionPool, config: GatewayConfig, providers: Mapping[s
 def build_profile(pool: ConnectionPool, clock: Clock) -> "ProfileService":
     """The learner profile over Postgres; its 学到哪了 reads the pages' write runs as GET
     /wiki/progress does."""
-    from evowiki.profile.service import ProfileService
-    from evowiki.profile.store import PgProfileStore
-    from evowiki.wikiapp import progress
-    from evowiki.wikiapp.page_run_store import PgPageRunStore
-    from evowiki.wikiapp.repo import PgRepo
     runs = PgPageRunStore(pool)
     return ProfileService(PgRepo(pool), PgProfileStore(pool, clock), clock=clock,
                           new_id=default_new_id,
@@ -863,9 +869,6 @@ def build_profile(pool: ConnectionPool, clock: Clock) -> "ProfileService":
 
 def build_conflicts(pool: ConnectionPool, clock: Clock,
                     new_id: Callable[[str], str] = default_new_id) -> "ConflictService":
-    from evowiki.memory.conflicts import ConflictService
-    from evowiki.profile.store import PgProfileStore
-    from evowiki.wikiapp.repo import PgRepo
     return ConflictService(pool, PgRepo(pool), PgProfileStore(pool, clock), clock=clock,
                            new_id=new_id)
 
@@ -874,10 +877,6 @@ def build_forget(env: Mapping[str, str], pool: ConnectionPool,
                  clock: Clock) -> "tuple[Ledger, ForgetService]":
     """The delete flow: RSI's `forget_session` and S3's preference steps, the ledger at
     `EVOWIKI_FORGET_LEDGER` (default `.evowiki-run/forget-ledger.jsonl`)."""
-    from evowiki.memory.forget import ForgetService, RsiHarnessForget, S3SpecForget
-    from evowiki.memory.tombstone import Ledger, ledger_path
-    from evowiki.profile.store import PgProfileStore
-    from evowiki.wikiapp.repo import PgRepo
     ledger = Ledger(ledger_path(env))
     spec = S3SpecForget(PgRepo(pool), PgProfileStore(pool, clock), pool, default_new_id)
     return ledger, ForgetService(pool, ledger, harness=RsiHarnessForget(), spec=spec,
@@ -891,15 +890,9 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
     # Fast / good tiers route when the resolved provider is DeepSeek (auto or explicit);
     # in anthropic mode every account keeps the one runtime config (behaviour unchanged).
     tiers = runtime_tier_configs(env) if config.generator.provider == "deepseek" else None
-    from evowiki.runtime.models import (
-        ModelChoice,
-        default_model,
-        runtime_model_configs,
-    )
     model_configs = runtime_model_configs(env)     # the assistant composer's picker
     deep_config = runtime_deep_config(env)
     deep_fallback = runtime_deep_fallback_config(env)
-    from evowiki.runtime.models import runtime_writer_configs
     writer_configs = runtime_writer_configs(env)          # the writer of each pickable model
     prices = load_prices()
     if env.get("EVOWIKI_PRICES_FILE"):
@@ -926,42 +919,18 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
     except BaseException:
         pool.close()
         raise
-    from evowiki.bot.actions import ActionLedger
     ledger = ActionLedger(pool, clock, default_new_id, executors={})
-    from evowiki.bot.change_source import LedgerChangeSource
-    from evowiki.bot.executors import PreferenceExecutor
     from evowiki.forge.change_source import forge_change_sources
-    from evowiki.harness.change_source import HarnessForgeFilter
-    from evowiki.wikiapp.repo import PgRepo
     ledger.register("preference", PreferenceExecutor(pool, clock))
-    from evowiki.bot.path_actions import KIND as PATH_EDIT
-    from evowiki.bot.path_actions import PathEditExecutor
     ledger.register(PATH_EDIT, PathEditExecutor(PgRepo(pool), clock, default_new_id))
-    from evowiki.bot import prompts
-    from evowiki.bot.executors import PromptOverrideExecutor
     ledger.register(prompts.KIND, PromptOverrideExecutor(pool, clock))
-    from evowiki.harness.source import reader
-    harness = reader(pool)                            # the user's pack: read per marked call
+    harness = harness_reader(pool)                            # the user's pack: read per marked call
     profile = build_profile(pool, clock)
-    from evowiki.bot.executors_profile import (
-        FORGET_KIND,
-        KNOWN_RETRACT,
-        KnownRetractExecutor,
-        KnownRetractLog,
-        ProfileFactExecutor,
-        ProfileForgetExecutor,
-    )
-    from evowiki.bot.executors_profile import KIND as PROFILE_FACT
-    from evowiki.profile.store import PgProfileStore
     ledger.register(PROFILE_FACT, ProfileFactExecutor(PgProfileStore(pool, clock), pool))
     ledger.register(FORGET_KIND, ProfileForgetExecutor(PgProfileStore(pool, clock), pool))
     ledger.register(KNOWN_RETRACT, KnownRetractExecutor(PgRepo(pool), PgProfileStore(pool, clock), clock,
                                                         default_new_id))
-    from evowiki.memory.forget_fact import KIND as MEMORY_FORGET
-    from evowiki.memory.forget_fact import MemoryForgetExecutor
-    from evowiki.memory.store import PgMemoryStore as _MemStore
-    ledger.register(MEMORY_FORGET, MemoryForgetExecutor(pool, _MemStore(pool), ledger, clock))
-    from evowiki.memory.conflicts import RESOLVE_KIND, ConflictResolveExecutor
+    ledger.register(MEMORY_FORGET, MemoryForgetExecutor(pool, PgMemoryStore(pool), ledger, clock))
     ledger.register(RESOLVE_KIND, ConflictResolveExecutor(  # 「保留这条」's undo (memory conflicts)
         pool, PgRepo(pool), PgProfileStore(pool, clock), clock=clock, new_id=default_new_id))
     providers = runtime_providers(env)
@@ -1014,8 +983,6 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
     local, claude, layout = build_page_readers(env, pool, PgUsageMeter(pool, clock=clock, tz=tz),
                                                prices, providers, clock)
     if gateway is not None:
-        from evowiki.assistant.turn_runs import DbosTurnRuns
-        from evowiki.sources.claude_pages import ClaudePages
         # pictures the main model cannot get go to Claude (same meter, the user's assistant
         # account); not needed when the main generator is Anthropic already
         eyes = (None if config.generator.provider == "anthropic"
@@ -1036,7 +1003,6 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
                 svc, uid, pid, sid, request, key),
             profile_sections=profile.sections,
             vision=lambda ref: supports_images(ref.provider, ref.model, env))
-    from evowiki.deep.store import PgLibrary
     library = PgLibrary(pool)
     deep = build_deep(pool, deep_config, runtime_deep_providers(env),
                       PgUsageMeter(pool, clock=clock, tz=tz), prices, clock, library=library,
@@ -1046,20 +1012,17 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
                       # routes to that config)
                       tiers=tiers if tiers is not None else {"fast": config, "good": config},
                       tier_providers=providers, forge=forge,
-                      # D27: the user's model writes their pages too (and its levels are the
+                      # the user's 页面撰写 model writes their pages (and its levels are the
                       # pack's step tiers); Claude falls back to DeepSeek, a DeepSeek pick stays
-                      pick=user_model(pool, routable, default_model(config)),
-                      reasoning=user_reasoning(pool),
+                      pick=user_model(pool, routable, default_model(config), "page"),
+                      reasoning=user_reasoning(pool, "page"),
                       writers=writer_configs, model_tiers=routable, profile=profile.context,
                       visual=runtime_visual_config(env))
     # with the Bot off this process must not take the `bot` queue's workflows that a Bot-on
     # process enqueued (they would be skipped here and, under their deterministic ids, never run)
     from evowiki.assistant.wrapup import QUEUE as WRAPUP_QUEUE
     from evowiki.service.rsi_feedback import QUEUE as RSI_FEEDBACK_QUEUE
-    from evowiki.sources.runs import ASK_QUEUE, SOURCE_QUEUE, TEXT_QUEUE
     from evowiki.wikiapp.group_naming import QUEUE as GROUPS_QUEUE
-    from evowiki.wikiapp.page_run_store import PgPageRunStore
-    from evowiki.wikiapp.page_runs import PAGE_QUEUE
     # EVOWIKI_DBOS_APP_VERSION (dev only): a live-run server on the shared dev DB takes only the
     # workflows it enqueued itself (DBOS dequeues by application version), never another server's
     durable = DurableRuntime(database_url(env), executor_id=env.get("EVOWIKI_DBOS_EXECUTOR", "web"),
@@ -1071,7 +1034,6 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
         durable.forget_retry = forget.retry_user
     if durable.schedules:          # the daily trace retention (0092) rides the same scheduler
         from evowiki.service import retention_job
-        from evowiki.store.retention import RetentionPolicy
         retention_job.add_hook(durable, pool, RetentionPolicy.from_env(env))
     profile.known_log = KnownRetractLog(ledger)
     svc = Services(pool, ctx, clock, embedder, gateway,
@@ -1096,7 +1058,6 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
 
     def sweep_attachments() -> None:
         """Q7 at start-up (after launch: cancelling a run needs DBOS); never fails the start."""
-        from evowiki.sources.cleanup import sweep_ask_attachments
         try:
             sweep_ask_attachments(pool, svc.sources, clock())
         except Exception:
@@ -1106,22 +1067,18 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
     def start_unstarted_runs() -> None:
         """Import runs recorded but never started (a crash between the two) start now: the
         user asked for them, nobody has to ask again."""
-        from evowiki.sources.uses import start_unstarted
         try:
             start_unstarted(pool, svc.sources)
         except Exception:
             log.exception("starting unstarted import runs at start-up failed")
     durable.after_launch.append(start_unstarted_runs)
     # the user's page runs go through the queue `pages`; a restart recovers the queued ones
-    from evowiki.wikiapp.page_runs import register_queue
     durable.after_launch.append(register_queue)
     # source imports go through the queue `source-imports`, one at a time
-    from evowiki.sources.runs import register_queue as register_source_queue
     durable.after_launch.append(register_source_queue)
     # rsi_patch / rsi_method rows: mirrors of applied RSI changes, and the changes the user is
     # asked about (teaching_params / rsi = ask), approved / rejected through the user's RSI cycle,
     # which needs the services
-    from evowiki.bot.executors import RsiExecutor
 
     def rsi_cycle_for(uid: str, lock: bool):
         from evowiki.service.rsi_runs import rsi_decider  # rsi_runs imports this module (Services)
@@ -1132,8 +1089,6 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
     rsi = RsiExecutor(pool, rsi_cycle_for, clock, rsi_undo)
     ledger.register("rsi_patch", rsi)
     ledger.register("rsi_method", rsi)
-    from evowiki.wikiapp.repo import PgRepo
-    from evowiki.wikiapp.write_queue import PgIdleEnv, WriteQueue
     assistant_service = svc.assistant
     svc.write_queue = WriteQueue(
         svc.runs, lambda: page_deps(svc), PgRepo(pool), clock, default_new_id,
@@ -1169,7 +1124,6 @@ _cancel_hook = None
 def _cancel_on_path_changes(queue: "WriteQueue") -> None:
     """A row taken off a path (by the learner, the assistant or the Bot) cancels its page's write."""
     global _cancel_hook
-    from evowiki.wikiapp.path_edits import off_path_changed, on_path_changed
     if _cancel_hook is not None:
         off_path_changed(_cancel_hook)
     _cancel_hook = on_path_changed(queue.path_changed)
@@ -1179,7 +1133,6 @@ def _kick_on_path_changes(queue: "WriteQueue") -> None:
     """Every committed path change (the learner's edit, a split, 我会了 / 我想学这个, the
     assistant's and the Bot's path edits all end in `save_paths`) lets the idle Bot pick again."""
     global _path_hook
-    from evowiki.wikiapp.path_edits import off_path_changed, on_path_changed
     if _path_hook is not None:
         off_path_changed(_path_hook)
 
@@ -1190,7 +1143,6 @@ def _kick_on_path_changes(queue: "WriteQueue") -> None:
 
 def _merged(svc: "Services", user_id: str, page_id: str) -> bool:
     """The page is the result of an executed merge (its undo is the merge's own)."""
-    from evowiki.store import bot as bot_store
     with svc.pool.connection() as conn:
         return bot_store.merge_making(conn, user_id, page_id) is not None
 
@@ -1200,11 +1152,6 @@ def register_page_actions(svc: Services, ledger: "ActionLedger") -> None:
     writes (`bot_write`). Body writes go to the user's write queue (`wikiapp.write_queue`: one page
     at a time, the user's own requests first); cancelling discards the page's live runs. A merge's
     originals go to the trash when its merged page is committed."""
-    from evowiki.bot.executors_assistant import register_assistant_executors
-    from evowiki.bot.executors_write import BotWriteExecutor
-    from evowiki.store import bot as bot_store
-    from evowiki.wikiapp.llm import require
-    from evowiki.wikiapp.repo import PgRepo
 
     queue = svc.write_queue
     if queue is None:
@@ -1220,14 +1167,13 @@ def register_page_actions(svc: Services, ledger: "ActionLedger") -> None:
         return require(svc.gateway, uid) if svc.gateway is not None else None
 
     practice = practice_writer(svc)
-    from evowiki.bot.path_actions import PathEditExecutor as BotPathEditExecutor
     executors = register_assistant_executors(
         ledger, PgRepo(svc.pool), svc.clock, svc.new_id,
         request_write=request_write, cancel_writes=cancel_writes, gateway=gateway,
         pool=svc.pool,
         practice=practice,
         source_runs=lambda: svc.sources,     # read at use: tests set their runner later
-        bot_path=BotPathEditExecutor(PgRepo(svc.pool), svc.clock, svc.new_id))  # B5b, same kind
+        bot_path=PathEditExecutor(PgRepo(svc.pool), svc.clock, svc.new_id))  # B5b, same kind
     write_exec = BotWriteExecutor(
         PgRepo(svc.pool), svc.clock, svc.new_id,
         lambda uid, picks: queue.write_batch(uid, picks), queue.cancel, queue.forget,
@@ -1250,37 +1196,32 @@ def register_revise(svc: Services, ledger: "ActionLedger") -> None:
     """`page_revise` (materials spec §7 D): a whole-page draft from materials, swapped in when the
     learner confirms it; its interactives go to the deep tier's asset store (none without one: a
     draft with interactives is then refused)."""
-    from evowiki.bot.executors_revise import PageReviseExecutor
-    from evowiki.wikiapp.repo import PgRepo
-    from evowiki.wikiapp.revise import KIND
     assets = svc.deep.assets if svc.deep is not None else None
-    ledger.register(KIND, PageReviseExecutor(PgRepo(svc.pool), assets, svc.clock, svc.new_id))
-    from evowiki.bot.executors_hand import HandEditExecutor
-    from evowiki.wikiapp.hand_edit import KIND as HAND_EDIT
+    ledger.register(PAGE_REVISE, PageReviseExecutor(PgRepo(svc.pool), assets, svc.clock, svc.new_id))
     ledger.register(HAND_EDIT, HandEditExecutor(PgRepo(svc.pool), svc.clock, svc.new_id))
 
 
 def assistant_import(svc: Services, user_id: str, req: "ImportRequest") -> "Imported":
-    """The assistant's add_source: the `/wiki/sources` import (`routes_sources._import`: stored,
-    deduplicated by content, the use recorded, the `ImportJob` started) with the guarded fetcher.
-    A refusal is `ImportFailed` (a URL that cannot be read: `fetch=True`). The tool runs inside
-    the turn's DBOS step, where no workflow can start: the import runs `durable.outside_dbos`."""
-    from fastapi import HTTPException
-
+    """The assistant's add_source: `sources.add_source` (stored, deduplicated by content, the use
+    recorded, the `ImportJob` started), as the `/wiki/sources` upload does, with the guarded
+    fetcher. A refusal is `ImportFailed` (a URL that cannot be read: `fetch=True`). The tool runs
+    inside the turn's DBOS step, where no workflow can start: the import runs
+    `durable.outside_dbos`."""
     from evowiki.agent import durable
-    from evowiki.assistant.tools.actions import Imported, ImportFailed
-    from evowiki.service.routes_sources import _import  # routes_sources imports this module
-    from evowiki.sources.parse import default_fetcher
 
     fields = {"url": req.url} if req.url else {"text": req.text or ""}
     fields.update({k: v for k, v in (("title", req.title), ("page_id", req.page_id),
                                       ("session_id", req.session_id)) if v})
     try:
         row, _created = durable.outside_dbos(
-            lambda: _import(svc, user_id, default_fetcher(), None, fields, req.use,
-                            named_by="document"))
-    except HTTPException as e:
-        raise ImportFailed(str(e.detail), fetch=bool(req.url) and e.status_code == 422) from e
+            lambda: add_source(svc.pool, svc.sources, user_id, fetcher=default_fetcher(),
+                               upload=None, fields=fields, use=req.use, clock=svc.clock,
+                               new_id=svc.new_id, named_by="document"))
+    except AddRefused as e:
+        raise ImportFailed(str(e.detail), fetch=bool(req.url)
+                           and isinstance(e, NotOneInput | Unreadable)) from e
+    except RunNotStarted as e:
+        raise ImportFailed(e.detail) from e
     return Imported(source_id=row.source_id, title=row.title, status=row.status, error=row.error)
 
 
@@ -1290,7 +1231,6 @@ def assistant_await_materials(svc: Services, layout: Any, user_id: str,
     """new_goal's wait for its materials (`uses.await_layout`): no parse without a parser. The
     tool runs inside the turn's DBOS step, where no workflow can start."""
     from evowiki.agent import durable
-    from evowiki.sources.uses import await_layout
 
     durable.outside_dbos(lambda: await_layout(
         svc.pool, svc.sources, user_id, source_ids,
@@ -1302,8 +1242,6 @@ def assistant_revise(svc: Services, user_id: str, page_id: str, source_ids: "Seq
     """The assistant's revise_page: `start_revise` with source "assistant" (raises as it does),
     `durable.outside_dbos` like `assistant_import` (the page run is a workflow)."""
     from evowiki.agent import durable
-    from evowiki.wikiapp.repo import PgRepo
-    from evowiki.wikiapp.source_revise import start_revise
     ledger = svc.actions
     if ledger is None:
         raise LookupError("没有账本，不能出草稿")
@@ -1319,9 +1257,6 @@ def restart_revise(svc: Services, user_id: str, row: "ActionRow") -> "ActionRow"
     waits) and a new one is written from the same materials against the page as it is now (a new
     `page_revise` row, being written). Raises as `start_revise`."""
     from evowiki.agent import durable
-    from evowiki.bot.revise_schemas import revise_source_ids
-    from evowiki.wikiapp.repo import PgRepo
-    from evowiki.wikiapp.source_revise import start_revise
     ledger = svc.actions
     if ledger is None:
         raise LookupError("没有账本，不能出草稿")
@@ -1330,7 +1265,6 @@ def restart_revise(svc: Services, user_id: str, row: "ActionRow") -> "ActionRow"
     page_id = str(row.content.get("page_id") or row.page_id or "")
     illustration = row.content.get("illustration")
     if isinstance(illustration, dict):
-        from evowiki.store import bot as bot_store
         key = f"section-visual:{page_id}:{svc.new_id('rv')}"
         draft = assistant_illustrate(svc, user_id, page_id, str(illustration["section_id"]),
                                      str(illustration["request"]), key)
@@ -1342,7 +1276,6 @@ def restart_revise(svc: Services, user_id: str, row: "ActionRow") -> "ActionRow"
                                   "draft": draft.model_dump(mode="json")},
             key=key, page_id=page_id, page_version=draft.base_version, level="ask")
         if not created:
-            from evowiki.bot.actions import ActionRefused
             raise ActionRefused("这一页已经有一份草稿，请先确认或取消")
         return new
     new, _ = durable.outside_dbos(lambda: start_revise(
@@ -1358,8 +1291,6 @@ def practice_writer(svc: Services) -> "DeepPracticeWriter | None":
     deep tier."""
     if svc.deep is None:
         return None
-    from evowiki.bot.practice import DeepPracticeWriter
-    from evowiki.wikiapp.repo import PgRepo
     return DeepPracticeWriter(PgRepo(svc.pool), svc.writing, svc.deep.assets, svc.clock,
                               svc.new_id, on_dbos=svc.durable is not None)
 
@@ -1370,7 +1301,6 @@ def assistant_practice(svc: Services, user_id: str, page_id: str, kind: str, cov
     practice run, keyed by the tool step's `key`), so the draft shows in the page before the
     learner decides. ActionRefused as `compose` raises it; without the deep tier there is no
     writer, so nothing is composed."""
-    from evowiki.bot.actions import ActionRefused
     writer = practice_writer(svc)
     if writer is None:
         raise ActionRefused("加练习的写作还没有接上")
@@ -1380,7 +1310,6 @@ def assistant_practice(svc: Services, user_id: str, page_id: str, kind: str, cov
 def assistant_illustrate(svc: Services, user_id: str, page_id: str, section_id: str,
                         request: str, key: str):
     from evowiki.bot.section_visual import VisualJob, compose
-    from evowiki.wikiapp.repo import PgRepo
     return compose(VisualJob(user_id=user_id, page_id=page_id, section_id=section_id,
                              request=request, key=key, now=svc.clock()),
                    repo=PgRepo(svc.pool), writing=svc.writing(), on_dbos=svc.durable is not None,

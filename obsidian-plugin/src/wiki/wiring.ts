@@ -126,7 +126,8 @@ export function makeWikiController(d: WikiWiringDeps, demo: boolean): WikiContro
   const openPrompt = d.openPrompt;
   const openProfile = d.openProfile;
   const openSettings = (): void => openEvoWikiSettings(d.app);
-  if (demo) {
+  if (demo && !__EVOWIKI_DEV__) throw new Error("The demo wiki is not part of this build");
+  if (__EVOWIKI_DEV__ && demo) {
     return new WikiController({ blockEventStore: null, blockProgressStore: null, api: new FakeWikiApi({ delayMs: 120 }), conn: DEMO_CONN, sync: null,
       openNote: d.openExisting, configured: () => true, demo: true, notice, noticeActions, openSettings,
       ...(revealChange ? { revealChange } : {}), ...(openPrompt ? { openPrompt } : {}), ...(openProfile ? { openProfile } : {}),

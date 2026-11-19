@@ -282,7 +282,7 @@ def _material_names(titles: list[str], *, short: bool) -> str:
     extension is not part of the name (the plugin's revise/rows.ts `sourceNames`)."""
     t = [n for n in (re.sub(r"\.[A-Za-z0-9]{1,5}$", "", x).strip() for x in titles) if n]
     if not t:
-        return tr("Materials", lang=current_language()) if current_language() == "en" else "资料"
+        return tr("Materials", lang=current_language())
     if short and len(t) > 1:
         return f"《{t[0]}》等 {len(t)} 份资料"
     return "".join(f"《{x}》" for x in t)
@@ -370,6 +370,6 @@ def path_edit(row: ActionRow) -> list[Line]:
     before, after = row.content.get("order_before"), row.content.get("order_after")
     if not before or not after:
         return [ctx(row.summary)]
-    return ([rem(f"Before: {order(before)}"), add(f"After: {order(after)}")]
-            if current_language() == "en" else
-            [rem(f"之前：{order(before)}"), add(f"之后：{order(after)}")])
+    lang = current_language()
+    return [rem(tr("Before: {order}", lang=lang, order=order(before))),
+            add(tr("After: {order}", lang=lang, order=order(after)))]

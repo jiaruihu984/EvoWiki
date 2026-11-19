@@ -233,6 +233,30 @@ def test_cancelled_before_any_call():
     assert script.requests == []
 
 
+def test_a_stop_while_a_tool_runs_reaches_what_the_tool_waits_for():
+    from evowiki.agent import durable
+    from evowiki.llm.deadline import cancel_requested
+
+    stopped: list[int] = []
+    seen: list[bool] = []
+
+    class Waits:
+        spec = ToolSpec(name="waits", description="w", parameters={"type": "object"}, effect="read")
+
+        def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+            seen.append(cancel_requested())
+            stopped.append(1)                       # he stops while the tool runs
+            seen.append(durable.outside_dbos(cancel_requested))   # also off the tool's thread
+            return ToolResult(content="done")
+
+    spec, _ = make_spec(cancelled=lambda: bool(stopped))
+    spec.tools = [Waits()]
+    script = Script(reply(tc("waits")), reply(text="never asked"))
+    with pytest.raises(Cancelled):
+        run(spec, script)
+    assert seen == [False, True] and len(script.requests) == 1
+
+
 def test_after_tool_replaces_result_and_adds_events():
     def after(call, tool, result):
         assert tool is not None and result.content == "abc"

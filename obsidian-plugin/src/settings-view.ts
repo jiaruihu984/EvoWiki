@@ -1,7 +1,7 @@
 /**
  * 设置 = app.js renderSettings, built once by renderSettingsInto for both places it shows: the main-area 设置 view
  * (SettingsView: `.ew` > `.ew-scroll` > `.ew-set`) and Obsidian's settings tab (settings-tab.ts: `.ew` > `.ew-set`).
- * h1 「EvoWiki 设置」, then notes folder, 学习 / 样板页 / 用量 / 其他 and the Bot, prompt and assessment sections.
+ * h1 「EvoWiki 设置」, then notes folder, 学习 / 模型 / 样板页 / 用量 / 其他 and the Bot, prompt and assessment sections.
  * Every row works on the real setting it names: identity and local settings through the plugin's updateSettings (identity
  * fields commit on change, never per keystroke; an invalid value is flagged aria-invalid and not saved), the wiki
  * settings through the wiki controller's hosts, 样板页 on a TeachModel, 用量 on the usage API. A new server or
@@ -24,6 +24,7 @@ import type { UsageClient } from "./wiki/usage";
 import { renderUsageSection } from "./wiki/usage-section";
 import { type EngineSettingsHost, mountEngineSettings } from "./wiki/engine-settings";
 import { setupText } from "./setup-copy";
+import { modelText, renderModelSection, type ModelPort } from "./model-section";
 import { btn } from "./ui/ew";
 
 export const SETTINGS_VIEW_TYPE = "evowiki-settings";
@@ -42,6 +43,8 @@ export interface SettingsHost {
   reviewLimitHost(): ReviewLimitHost;
   teachHost(): TeachPort;
   usageClient(): UsageClient;
+  /** 模型 (each area's model and reasoning level); absent or null: no such section. */
+  modelClient?(): ModelPort | null;
   maintenanceClient?(): MaintenanceClient | null;
   engineSettingsHost(): EngineSettingsHost;
   /** 用量 has something to ask (default: a server and user id are set; the demo fixture answers without them). */
@@ -147,6 +150,7 @@ export function renderSettingsInto(parent: HTMLElement, host: SettingsHost): Dis
   const parts: Disposable[] = [];
   const slots = {
     learn: s.appendChild(sec(() => SETTINGS_COPY.learnHeading)),
+    ...(host.modelClient ? { models: s.appendChild(sec(() => modelText("heading"))) } : {}),
     exemplars: s.appendChild(sec(() => SETTINGS_COPY.exemplarsHeading)),
     usage: s.appendChild(sec(() => SETTINGS_COPY.usageHeading)),
     ...(host.maintenanceClient ? { maintenance: s.appendChild(sec(() => MAINTENANCE_COPY.heading)) } : {}),
@@ -157,7 +161,7 @@ export function renderSettingsInto(parent: HTMLElement, host: SettingsHost): Dis
     for (const p of parts.splice(0)) p.dispose();
     drawnFor = identity(host.currentSettings());
     for (const [k, old] of Object.entries(slots) as [keyof typeof slots, HTMLElement][]) {
-      const fresh = sec(() => k === "learn" ? SETTINGS_COPY.learnHeading : k === "exemplars" ? SETTINGS_COPY.exemplarsHeading : k === "usage" ? SETTINGS_COPY.usageHeading : MAINTENANCE_COPY.heading);
+      const fresh = sec(() => k === "learn" ? SETTINGS_COPY.learnHeading : k === "models" ? modelText("heading") : k === "exemplars" ? SETTINGS_COPY.exemplarsHeading : k === "usage" ? SETTINGS_COPY.usageHeading : MAINTENANCE_COPY.heading);
       old.replaceWith(fresh);
       slots[k] = fresh;
     }
@@ -173,8 +177,13 @@ export function renderSettingsInto(parent: HTMLElement, host: SettingsHost): Dis
       });
     });
     settingRow(slots.learn, () => (SETTINGS_COPY.selectionName), null, ask).left.append(askLine);
-    parts.push(mountExemplarSection(slots.exemplars, host.teachHost()));
     const st = host.currentSettings();
+    if (slots.models) {
+      const models = host.modelClient?.() ?? null;
+      slots.models.hidden = models === null;
+      if (models) parts.push(renderModelSection(slots.models, { client: models, configured: () => st.serverUrl !== "" && st.userId !== "" }));
+    }
+    parts.push(mountExemplarSection(slots.exemplars, host.teachHost()));
     parts.push(renderUsageSection(slots.usage, {
       client: host.usageClient(),
       configured: () => host.usageConfigured?.() ?? (st.serverUrl !== "" && st.userId !== ""),

@@ -115,12 +115,7 @@ def _uses(pool: ConnectionPool, user_id: str, source_id: str) -> list[str]:
 
 
 def _start(wid: str, user_id: str, source_id: str) -> None:
-    from dbos import SetWorkflowID
-
-    def go() -> None:
-        with SetWorkflowID(wid):        # an existing id returns its workflow, nothing reruns
-            DBOS.start_workflow(match_workflow, user_id, source_id)
-    durable.outside_dbos(go)
+    durable.start_root(match_workflow, wid, user_id, source_id)
 
 
 def start_match(user_id: str, source_id: str) -> None:

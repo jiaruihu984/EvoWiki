@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import { AssistantController, type AssistantDeps } from "../src/assistant/controller";
 import { FakeAssistantApi } from "../src/assistant/fake-api";
+import { WritesClock } from "../src/wiki/writes-watcher";
 import { AssistantRenderer, type AssistantActions } from "../src/assistant/render";
 import type { AssistantSessionStore, Target } from "../src/assistant/session-store";
 import type { AssistantEvent } from "../src/assistant/types";
@@ -24,7 +25,7 @@ export function cardRig(extra: { showPage?: (id: string) => void; showInParams?:
   const api = extra.api ?? new FakeAssistantApi();
   const store: AssistantSessionStore = extra.store ?? { get: () => null, set: () => Promise.resolve() };
   let n = 0;
-  const ctl = new AssistantController({ api, store, identity: () => ID, newId: () => `t${++n}`, ...(extra.goals ? { goals: extra.goals } : {}),
+  const ctl = new AssistantController({ api, store, identity: () => ID, newId: () => `t${++n}`, writes: new WritesClock(), ...(extra.goals ? { goals: extra.goals } : {}),
     ...(extra.decisions ? { decisions: extra.decisions } : {}), ...(extra.results ? { results: extra.results } : {}) });
   const spies = { showPage: extra.showPage ?? vi.fn(), showInParams: extra.showInParams ?? vi.fn() };
   const actions: AssistantActions = {

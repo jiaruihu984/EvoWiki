@@ -1,0 +1,67 @@
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { clearEwNotices, ewNotices } from "../test/ew-notices";
+import { ApiError } from "./api/errors";
+import type { ModelIn, ModelsOut } from "./generated/assistant";
+import { renderModelSection, type ModelPort } from "./model-section";
+
+const LEVELS = [{ reasoning: "low", name: "低" }, { reasoning: "high", name: "高" }];
+const CATALOG = [
+  { id: "deepseek/deepseek-v4-pro", name: "deepseek-v4-pro", provider: "deepseek", provider_name: "DeepSeek", available: true, reason: "", levels: LEVELS },
+  { id: "openai/gpt-5.2", name: "gpt-5.2", provider: "openai", provider_name: "OpenAI", available: true, reason: "", levels: LEVELS },
+];
+const AREA = ["page", "assistant", "background", "rsi"] as const;
+
+/** A tiny server: one pick per area, as /assistant/models and /assistant/model keep them. */
+function fakeServer() {
+  const picks = new Map<string, [string, string]>(AREA.map((a) => [a, ["deepseek/deepseek-v4-pro", "low"]]));
+  const sent: ModelIn[] = [];
+  let refuse = false;
+  const out = (): ModelsOut => ({ models: CATALOG, current: picks.get("assistant")![0], reasoning: picks.get("assistant")![1],
+    areas: AREA.map((area) => ({ area, current: picks.get(area)![0], reasoning: picks.get(area)![1] })) });
+  const client: ModelPort = {
+    listModels: () => Promise.resolve(out()),
+    pickModel: (pick) => {
+      sent.push(pick);
+      if (refuse) return Promise.reject(new ApiError(409, "这个模型现在不能用"));
+      const area = pick.area ?? "assistant";
+      const [model, reasoning] = picks.get(area === "all" ? "assistant" : area)!;
+      for (const a of area === "all" ? AREA : [area]) picks.set(a, [pick.model ?? model, pick.reasoning ?? reasoning]);
+      return Promise.resolve(out());
+    },
+  };
+  return { client, sent, picks, refuse: () => { refuse = true; } };
+}
+
+let sec: HTMLElement;
+beforeEach(() => { sec = document.createElement("section"); document.body.append(sec); clearEwNotices(); });
+afterEach(() => { sec.remove(); });
+
+it("shows one row per area and saves a change for that area only", async () => {
+  const s = fakeServer();
+  const h = renderModelSection(sec, { client: s.client, configured: () => true });
+  await h.settled();
+  expect([...sec.querySelectorAll(".ew-srow .ew-n")].map((n) => n.textContent)).toEqual(["页面撰写", "助手回答", "后台处理", "RSI 自我改进"]);
+  const page = sec.querySelector<HTMLSelectElement>('[data-area="page"]')!;
+  page.value = "openai/gpt-5.2"; page.dispatchEvent(new Event("change"));
+  await h.settled();
+  expect(s.sent).toEqual([{ area: "page", model: "openai/gpt-5.2" }]);
+  expect(s.picks.get("page")![0]).toBe("openai/gpt-5.2");
+  expect(s.picks.get("assistant")![0]).toBe("deepseek/deepseek-v4-pro");
+  expect(sec.querySelector<HTMLSelectElement>('[data-area="page"]')!.value).toBe("openai/gpt-5.2");
+  const rsi = sec.querySelector<HTMLSelectElement>('[data-area-reasoning="rsi"]')!;
+  rsi.value = "high"; rsi.dispatchEvent(new Event("change"));
+  await h.settled();
+  expect(s.sent[s.sent.length - 1]).toEqual({ area: "rsi", reasoning: "high" });
+});
+
+it("a refused pick says why and keeps what the server has", async () => {
+  const s = fakeServer();
+  const h = renderModelSection(sec, { client: s.client, configured: () => true });
+  await h.settled();
+  s.refuse();
+  const bg = sec.querySelector<HTMLSelectElement>('[data-area="background"]')!;
+  bg.value = "openai/gpt-5.2"; bg.dispatchEvent(new Event("change"));
+  await h.settled();
+  expect(ewNotices()).toContain("这个模型现在不能用");
+  expect(sec.querySelector<HTMLSelectElement>('[data-area="background"]')!.value).toBe("deepseek/deepseek-v4-pro");
+});

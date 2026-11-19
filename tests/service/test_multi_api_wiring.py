@@ -31,7 +31,12 @@ def test_deleted_default_key_can_be_repaired_by_explicitly_selecting_another_ava
             assert client.post("/assistant/model", headers=H("learner"),
                                json={"model": "deepseek/deepseek-v4-pro"}).status_code == 200
             assert svc.gateway.route_ref("generator", account).provider == "deepseek"
+            with pytest.raises(ValueError, match="所选模型"):   # 页面撰写 keeps its own (broken) pick
+                svc.deep.llm.writer_config("learner")
+            assert client.post("/assistant/model", headers=H("learner"),
+                               json={"area": "all", "model": "deepseek/deepseek-v4-pro"}).status_code == 200
             assert svc.deep.llm.writer_config("learner").generator.provider == "deepseek"
+            assert svc.gateway.route_ref("generator", Account(user_id="learner", group="rsi")).provider == "deepseek"
             # This is routing inspection, with zero provider calls and no budget confirmation.
             assert client.get("/usage/settings", headers=H("learner")).json()["budget_confirmed"] is False
     finally:

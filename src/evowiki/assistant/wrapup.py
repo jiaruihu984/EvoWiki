@@ -14,8 +14,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from dbos import DBOS, SetEnqueueOptions, SetWorkflowID
-from dbos._error import DBOSException
+from dbos import DBOS
+from dbos import error as dbos_error
 from pydantic import BaseModel, ConfigDict
 
 from evowiki.agent import durable
@@ -65,7 +65,8 @@ class Wrapups(Protocol):
 # ---- what a run does (each function is one step: reads and writes outside the turn's records) ---
 
 def _account(deps: Any, user_id: str) -> Account | None:
-    return Account(user_id=user_id, group="assistant") if deps.gateway.metered else None
+    # background work (设置 · 模型 · 后台处理), not the answer itself
+    return Account(user_id=user_id, group="other") if deps.gateway.metered else None
 
 
 def _attempts(entries: list[Entry], version: int) -> list[Entry]:
@@ -163,7 +164,7 @@ def run_job(deps: Any, job: Job, retry: Callable[[Job, float], None] | None = No
         durable.step("wrapup.conflicts", lambda: _conflicts(deps, job))
         if not durable.step("wrapup.summarise", lambda: _summarise(deps, job)):
             return "gone"
-    except DBOSException:
+    except dbos_error.DBOSException:
         raise
     except Exception as exc:  # noqa: BLE001 - every failure is recorded and tried again
         reason: Reason = ("postponed" if isinstance(exc, Postponed)
@@ -274,14 +275,8 @@ def _installed() -> Any:
 def _enqueue(fn: Any, wid: str, user_id: str, *args: Any, delay: float | None = None) -> None:
     if _queue is None:
         raise RuntimeError("the assistant-wrapup queue is not registered")
-    queue = _queue
-
-    def go() -> None:
-        with SetWorkflowID(wid), SetEnqueueOptions(queue_partition_key=user_id,
-                                                   delay_seconds=delay):
-            queue.enqueue(fn, *args)
     # may run inside a turn's step: a workflow cannot be started from there, and these are roots
-    durable.outside_dbos(go)
+    durable.start_root(fn, wid, *args, queue=_queue, partition=user_id, delay=delay)
 
 
 def _enqueue_job(job: Job, delay: float | None = None) -> None:

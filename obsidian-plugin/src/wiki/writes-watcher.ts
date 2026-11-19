@@ -13,6 +13,10 @@
  * after an action that may have started a write). File synchronization continues while the app is hidden and stops with `stop()`.
  * The same snapshot feeds 参数's rows (`snapshot()`), so nothing polls twice. Pages the user's own foreground stream is
  * writing are left to that stream.
+ *
+ * It is also the one clock of every panel that shows a page's write (the chat's cards, a goal run's writing card, 个性化's
+ * rows): each `track()`s with the time it next wants a read and reads right after the watcher's, from that snapshot or,
+ * for a page not in it, from its own lookup. Without a watcher (the demo) a `WritesClock` ticks the trackers alone.
  */
 import type { WriteOut } from "./schema";
 import type { WikiApi } from "./api";
@@ -75,11 +79,142 @@ export function skeleton(f: FileOut): PageOut {
   };
 }
 
-export class WritesWatcher {
+/**
+ * A panel that shows page writes. `due`: when it next wants a read (a `Date.now()` time; null: nothing now, e.g. while its
+ * last read runs). `poll`: called once it is due, right after the watcher's read (`snap`: that read; null without one).
+ * After a read, or whenever what it shows changes, it calls the feed's `wake()`.
+ */
+export interface WritesTracker {
+  due(): number | null;
+  poll(snap: WritesSnapshot | null): void;
+}
+
+/** Where a panel tracks page writes. */
+export interface WritesFeed {
+  /** Adds the tracker (and starts the clock); returns the remover. */
+  track(t: WritesTracker): () => void;
+  /** A tracker's due time changed: the next tick is brought forward when needed. */
+  wake(): void;
+}
+
+/** The trackers' clock: ticks at the earliest due time; the watcher adds its own read of the live writes to each tick. */
+export class WritesClock implements WritesFeed {
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private stopped = true;
+  private timerAt = 0;
+  protected stopped = true;
   private ticking = false;
   private again = false;
+  private readonly trackers = new Set<WritesTracker>();
+
+  constructor(protected readonly now: () => number = () => Date.now()) {}
+
+  start(): void {
+    if (!this.stopped) return;
+    this.stopped = false;
+    this.schedule(0);
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
+  }
+
+  /** An action that may have started a write (approve, confirm, 看不懂, a path edit...): look now. */
+  kick(): void {
+    if (this.stopped) return;
+    if (this.ticking) { this.again = true; return; }
+    this.schedule(0);
+  }
+
+  track(t: WritesTracker): () => void {
+    this.trackers.add(t);
+    this.start();
+    this.wake();
+    return () => { this.trackers.delete(t); };
+  }
+
+  wake(): void {
+    if (this.stopped || this.ticking) return;
+    const due = this.earliestDue();
+    if (due === null) return;
+    const ms = Math.max(0, due - this.now());
+    if (this.timer === null || this.timerAt > this.now() + ms) this.schedule(ms);
+  }
+
+  /** The last read of GET /wiki/writes (the live writes); none for the clock alone. */
+  snapshot(): WritesSnapshot | null { return null; }
+
+  /** The tick's own work before the trackers read; resolves to when the next one is due (ms), null = only for trackers. */
+  protected beat(): Promise<number | null> { return Promise.resolve(null); }
+
+  private earliestDue(): number | null {
+    let due: number | null = null;
+    for (const t of this.trackers) { const d = t.due(); if (d !== null && (due === null || d < due)) due = d; }
+    return due;
+  }
+
+  protected schedule(ms: number): void {
+    if (this.stopped) return;
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timerAt = this.now() + ms;
+    this.timer = setTimeout(() => { this.timer = null; void this.tick(); }, ms);
+  }
+
+  /** When the tick's own work comes again after it threw (ms; null: only for trackers). */
+  protected afterThrow(): number | null { return null; }
+
+  private async tick(): Promise<void> {
+    if (this.stopped || this.ticking) return;
+    this.ticking = true;
+    let next = this.afterThrow();
+    try {
+      next = await this.beat();
+    } finally {
+      // the trackers read on every tick, also one whose own read threw (else a due tracker would bring it back at once)
+      const now = this.now();
+      for (const t of [...this.trackers]) {
+        const d = t.due();
+        if (d === null || d > now) continue;
+        try { t.poll(this.snapshot()); } catch (e) { console.warn("EvoWiki: a writes tracker failed", e); }
+      }
+      this.ticking = false;
+      if (this.again) { this.again = false; next = 0; }
+      const due = this.earliestDue();
+      const forTrackers = due === null ? null : Math.max(0, due - this.now());
+      const ms = next === null ? forTrackers : forTrackers === null ? next : Math.min(next, forTrackers);
+      if (ms !== null) this.schedule(ms);
+    }
+  }
+}
+
+/**
+ * The plugin's own trackers (the chat's) across wiki controllers, which come and go: they follow the current controller's
+ * clock (`use`), else a clock of their own, so nothing builds a wiki controller just to follow a card's page.
+ */
+export class WritesRelay implements WritesFeed {
+  private readonly offs = new Map<WritesTracker, () => void>();
+  private readonly own = new WritesClock();
+  private feed: WritesFeed = this.own;
+
+  use(feed: WritesFeed | null): void {
+    const next = feed ?? this.own;
+    if (next === this.feed) return;
+    this.feed = next;
+    for (const [t, off] of this.offs) { off(); this.offs.set(t, next.track(t)); }
+  }
+
+  track(t: WritesTracker): () => void {
+    this.offs.get(t)?.();
+    this.offs.set(t, this.feed.track(t));
+    return () => { this.offs.get(t)?.(); this.offs.delete(t); };
+  }
+
+  wake(): void { this.feed.wake(); }
+
+  dispose(): void { this.own.stop(); }
+}
+
+export class WritesWatcher extends WritesClock {
   private snap: { at: number; writes: WriteOut[] } | null = null;
   private live = new Map<string, WriteOut>();
   private readonly follows = new Map<string, Follow>();
@@ -100,32 +235,18 @@ export class WritesWatcher {
   private recovering = false;
   private readonly subs = new Set<() => void>();
 
-  constructor(private readonly host: WatcherHost, private readonly now: () => number = Date.now) {}
+  constructor(private readonly host: WatcherHost, now: () => number = () => Date.now()) { super(now); }
 
-  start(): void {
-    if (!this.stopped) return;
-    this.stopped = false;
-    this.schedule(0);
-  }
-
-  stop(): void {
-    this.stopped = true;
+  override stop(): void {
+    super.stop();
     this.generation++;
     this.identities.clear();
-    if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
     for (const f of this.follows.values()) f.ac.abort();
     this.follows.clear();
   }
 
-  /** An action that may have started a write (approve, confirm, 看不懂, a path edit...): look now. */
-  kick(): void {
-    if (this.stopped) return;
-    if (this.ticking) { this.again = true; return; }
-    this.schedule(0);
-  }
-
   /** The last read of GET /wiki/writes (the live writes) and when it was read; null before the first. */
-  snapshot(): WritesSnapshot | null { return this.snap; }
+  override snapshot(): WritesSnapshot | null { return this.snap; }
 
   /** Called after every read of GET /wiki/writes (the 知识图谱 rows paint their status from the same snapshot). */
   subscribe(fn: () => void): () => void {
@@ -133,25 +254,19 @@ export class WritesWatcher {
     return () => { this.subs.delete(fn); };
   }
 
-  private schedule(ms: number): void {
-    if (this.stopped) return;
-    if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = setTimeout(() => { this.timer = null; void this.tick(); }, ms);
-  }
+  /** One read of the live writes: the files follow it; resolves to when the next read is due (ms). */
+  protected override afterThrow(): number { return IDLE_MS; }
 
-  private async tick(): Promise<void> {
-    if (this.stopped || this.ticking) return;
-    if (!this.host.active()) { this.schedule(POLL_MS); return; }
-    this.ticking = true;
+  protected override async beat(): Promise<number> {
+    if (!this.host.active()) return POLL_MS;
     const generation = this.generation;
-    let next = IDLE_MS;
-    try {
-      let out: WriteOut[];
-      try { out = await this.host.call(() => this.host.api.writes()); } catch (e) {
-        console.warn("EvoWiki: could not read the page writes", e);
-        return;
-      }
-      if (this.stopped || generation !== this.generation) return;
+    let out: WriteOut[];
+    try { out = await this.host.call(() => this.host.api.writes()); } catch (e) {
+      console.warn("EvoWiki: could not read the page writes", e);
+      return IDLE_MS;
+    }
+    if (this.stopped || generation !== this.generation) return IDLE_MS;
+    {
       const cur = new Map(out.filter((w) => LIVE.has(w.state)).map((w) => [w.page_id, w] as const));
       this.snap = { at: this.now(), writes: out };
       for (const fn of [...this.subs]) {
@@ -194,11 +309,7 @@ export class WritesWatcher {
           && !this.finished.has(id) && !this.skipped.has(id)) void this.follow(id);
       }
       this.runEnds();
-      if (cur.size > 0 || this.skipped.size > 0 || this.pendingEnd.size > 0 || this.ending.size > 0) next = POLL_MS;
-    } finally {
-      this.ticking = false;
-      if (this.again) { this.again = false; next = 0; }
-      this.schedule(next);
+      return cur.size > 0 || this.skipped.size > 0 || this.pendingEnd.size > 0 || this.ending.size > 0 ? POLL_MS : IDLE_MS;
     }
   }
 

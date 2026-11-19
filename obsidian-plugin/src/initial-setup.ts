@@ -226,7 +226,7 @@ export class InitialSetupModal extends Modal {
     const select = selectBox(models.models.map((m) => [m.id, `${m.provider_name} · ${m.name}`] as const), models.current, () => text("model"));
     select.dataset.setupModel = "model";
     for (const option of select.options) option.disabled = !models.models.find((m) => m.id === option.value)?.available;
-    select.onchange = () => { void this.run(async () => { this.models = await this.deps.assistant.pickModel({ model: select.value }); }); };
+    select.onchange = () => { void this.run(async () => { this.models = await this.deps.assistant.pickModel({ area: "all", model: select.value }); }); };
     settingRow(target, () => text("model"), null, select);
     this.reasoningSelection(target);
   }
@@ -236,7 +236,7 @@ export class InitialSetupModal extends Modal {
     if (selected?.levels.length) {
       const level = selectBox(selected.levels.map((l) => [l.reasoning, l.name] as const), models.reasoning, () => text("reasoning"));
       level.dataset.setupModel = "reasoning";
-      level.onchange = () => { void this.run(async () => { this.models = await this.deps.assistant.pickModel({ reasoning: level.value }); }); };
+      level.onchange = () => { void this.run(async () => { this.models = await this.deps.assistant.pickModel({ area: "all", reasoning: level.value }); }); };
       settingRow(target, () => text("reasoning"), null, level);
     }
   }
@@ -271,7 +271,7 @@ export class InitialSetupModal extends Modal {
         this.nativeStatus = saved;
         const provider = saved.providers?.find((provider) => provider.id === this.provider);
         [this.models, this.snapshot] = await Promise.all([
-          provider?.configured ? this.deps.assistant.pickModel({ model: `${provider.id}/${provider.model}` }) : this.deps.assistant.listModels(),
+          provider?.configured ? this.deps.assistant.pickModel({ area: "all", model: `${provider.id}/${provider.model}` }) : this.deps.assistant.listModels(),
           this.deps.setup.get(),
         ]);
         this.revalidateChoices(); this.fillProvider();

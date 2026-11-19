@@ -37,7 +37,7 @@ import {
   type SessionOut, type SessionRecapOut, type SessionSummaryOut,
 } from "./types";
 import type { StepOut, WriteOut } from "../wiki/schema";
-import { sharedWritesFor, type WritesSnapshot } from "../wiki/writes-watcher";
+import { sharedWritesFor, type WritesFeed, type WritesSnapshot, type WritesTracker } from "../wiki/writes-watcher";
 
 export interface Conversation {
   key: string; target: ConvTarget; sessionId: string | null; turns: Turn[];
@@ -134,8 +134,11 @@ export interface AssistantDeps {
     /** 停止 on the chat's writing card: page `pageId` stopped (the wiki controller's stream, else its server run). */
     stopPage?: (pageId: string) => Promise<boolean>;
   };
-  /** The wiki's writes watcher's last read of the live writes (GET /wiki/writes), so the cards do not poll a second time. */
-  sharedWrites?: () => WritesSnapshot | null;
+  /**
+   * The wiki's writes watcher: the cards' pages (and a goal run's writing card) are read on its clock, from its read of the
+   * live writes while it holds them. Absent: their writing status is not followed.
+   */
+  writes?: WritesFeed;
 }
 
 /** What a chat diagnosis keeps (plugin data goalRuns): where it is, and the goal's ids to rebuild it after a reload. */
@@ -151,7 +154,7 @@ onLanguageChange(() => { CONFLICTS_MESSAGE = tr("wiki.memory-conflicts.CONFLICT_
 export const GOAL_SKIP_WORDS = ["跳过", "直接开始", "跳过，直接开始", "跳过,直接开始", "跳过直接开始", "skip", "start now", "skip and start", "skip, start now"];
 /** The typed message, as GOAL_SKIP_WORDS lists it: trimmed, one trailing 。/！/!/. dropped. */
 export const isGoalSkip = (text: string): boolean => GOAL_SKIP_WORDS.includes(text.trim().replace(/[。！!.]$/, "").trim().toLowerCase());
-/** While a visible card's page is queued / writing, /wiki/writes is read this often (ms). */
+/** While a visible card's page is queued / writing, its write is read this often (ms). */
 export const WRITES_POLL_MS = 1100;
 const UNWRITTEN_POLL_MS = 10_000;
 /** After a failed read of /wiki/writes the next try comes this late (ms). */
@@ -292,7 +295,13 @@ export class AssistantController {
   private readonly writes = new Map<string, WriteOut>();
   /** Page ids whose status was read at least once (one read even when nothing is writing). */
   private readonly written = new Set<string>();
-  private poll: ReturnType<typeof setTimeout> | null = null;
+  /** When the cards' writes are read next (a Date.now() time on the writes clock; null: no read due). */
+  private pollAt: number | null = null;
+  private untrack: (() => void) | null = null;
+  private readonly tracker: WritesTracker = {
+    due: () => this.pollAt,
+    poll: (snap) => { this.pollAt = null; void this.readWrites(snap); },
+  };
   /** Pages a card made in this session: asked for until they have a run, then until the run ends. */
   private readonly fresh = new Set<string>();
   private readonly misses = new Map<string, number>();
@@ -458,6 +467,7 @@ export class AssistantController {
       changed: () => { this.keepMap(id); this.runChanged(id); },
       ...(goals.stoppedWrite ? { stoppedWrite: goals.stoppedWrite } : {}), ...(goals.restartWrite ? { restartWrite: goals.restartWrite } : {}),
       ...(goals.stopPage ? { stopPage: goals.stopPage } : {}),
+      ...(this.deps.writes ? { writes: this.deps.writes } : {}),
       diagnose: (draftId, back) => this.diagnoseIn(id, draftId, back === true),
     }, id, result, auto);
     this.goalRuns.set(id, run);
@@ -1692,17 +1702,25 @@ export class AssistantController {
   }
 
   /**
-   * /wiki/writes is read while a visible card has a page that is queued / planning / writing (and once for a page never read);
-   * when nothing is, the timer stops. Nothing else re-renders the cards: the renderer paints the status in place.
+   * The cards' writes are read (on the writes clock) while a visible card has a page that is queued / planning / writing (and
+   * once for a page never read); when nothing is, no read is due. Nothing else re-renders the cards: the renderer paints the status in place.
    */
   private schedulePoll(): void {
-    if (this.poll !== null || !this.live()) return;
+    if (this.pollAt !== null || !this.live()) return;
     const ids = this.pollIds();
     const first = ids.some((id) => !this.written.has(id));
     const moving = ids.some((id) => this.pending(id));
     // a page still 未生成 starts when he opens it, from anywhere: looked at again now and then
     if (!first && !moving && !ids.some((id) => this.writes.get(id)?.state === "unwritten")) return;
-    this.poll = setTimeout(() => { this.poll = null; void this.readWrites(); }, first ? 0 : moving ? WRITES_POLL_MS : UNWRITTEN_POLL_MS);
+    this.pollIn(first ? 0 : moving ? WRITES_POLL_MS : UNWRITTEN_POLL_MS);
+  }
+
+  private pollIn(ms: number): void {
+    const feed = this.deps.writes;
+    if (feed === undefined) return;
+    this.pollAt = Date.now() + ms;
+    this.untrack ??= feed.track(this.tracker);
+    feed.wake();
   }
 
   /** A page still to ask about: queued / planning / writing, or one this session made that has no run yet (a few tries). */
@@ -1720,13 +1738,13 @@ export class AssistantController {
   }
   private shown(): boolean { return this.probes.size === 0 || [...this.probes].some((p) => p()); }
 
-  private async readWrites(): Promise<void> {
+  private async readWrites(snap: WritesSnapshot | null): Promise<void> {
     const ids = this.pollIds();
     if (ids.length === 0 || !this.live()) return;
-    // Hidden panel: nothing is asked; a cheap timer looks again until it is on screen.
-    if (!this.shown()) { this.poll = setTimeout(() => { this.poll = null; void this.readWrites(); }, WRITES_POLL_MS); return; }
+    // Hidden panel: nothing is asked; the clock looks again until it is on screen.
+    if (!this.shown()) { this.pollIn(WRITES_POLL_MS); return; }
     try {
-      const out = sharedWritesFor(this.deps.sharedWrites?.() ?? null, ids) ?? await this.deps.api.writes(ids);
+      const out = sharedWritesFor(snap, ids) ?? await this.deps.api.writes(ids);
       for (const id of ids) {
         const w = out.find((x) => x.page_id === id);
         if (w) this.writes.set(id, w); else this.writes.delete(id);
@@ -1735,7 +1753,7 @@ export class AssistantController {
       }
     } catch (e) {
       console.warn("EvoWiki assistant: could not read the writing status", e);
-      if (this.live() && this.poll === null) this.poll = setTimeout(() => { this.poll = null; void this.readWrites(); }, WRITES_RETRY_MS);
+      if (this.live() && this.pollAt === null) this.pollIn(WRITES_RETRY_MS);
       return;
     }
     this.notify();
@@ -1974,7 +1992,8 @@ export class AssistantController {
 
   dispose(): void {
     this.modelsSeq++;
-    if (this.poll !== null) { clearTimeout(this.poll); this.poll = null; }
+    this.pollAt = null;
+    this.untrack?.(); this.untrack = null;
     this.abort.abort();
     for (const ctl of this.follows.values()) ctl.abort();
     this.follows.clear();

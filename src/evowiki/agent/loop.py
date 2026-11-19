@@ -230,10 +230,12 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
         if tool.spec.category in ("read", "action") and durable.in_workflow():
             # recorded: a replay returns what the tool read / did, never runs it again
             def once() -> dict:
-                with run_context.binding(bound):
+                with cancel_scope(spec.cancelled), run_context.binding(bound):
                     return run().model_dump(mode="json")
             return ToolResult.model_validate(durable.step(name, once))
-        with run_context.binding(bound):
+        # the spec's cancel also reaches what the tool waits for (a model call of its own, a
+        # workflow it started: `durable.result_of`), not only the loop's next model call
+        with cancel_scope(spec.cancelled), run_context.binding(bound):
             return run()
 
     def pausing(tool: Tool | None, name: str) -> PausingTool:
@@ -327,6 +329,8 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
             result = yield from execute(tc)
             if paused:                # the run ends on this card, no model call: his message resumes
                 break
+            if result.error is not None and spec.cancelled():   # stopped while the tool ran
+                raise Cancelled("cancelled")
             if result.error is not None:
                 raise FirstToolRefused(tc.name, result.error)
             notes.append(first_note(tc, result))

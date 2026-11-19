@@ -20,7 +20,8 @@ the rest of the app is unchanged.
 `outside_dbos(fn)`: DBOS cannot start a workflow inside a step (it asserts), and a start from a
 workflow body is recorded as a child of it. Code that may run in either and has to start a root
 workflow (the supplement match, the assistant's add_source / revise_page, whose tools run inside
-the turn's step) calls it: `fn` runs on a short joined thread with an empty context."""
+the turn's step) calls it: `fn` runs on a short joined thread outside the caller's DBOS context,
+with the caller's traced run, language and cancel checks."""
 
 import builtins
 import contextvars
@@ -35,6 +36,17 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+
+from evowiki.agent import dbos_app
+from evowiki.i18n import current_language, language_context
+from evowiki.llm import run_context
+from evowiki.llm.deadline import (
+    BackgroundPoll,
+    RequestCancelled,
+    cancel_requested,
+    cancel_scope,
+    carried_cancel,
+)
 
 log = logging.getLogger("evowiki.agent.durable")
 
@@ -53,13 +65,8 @@ _virtual: ContextVar[_Virtual | None] = ContextVar("durable_virtual", default=No
 _step_key: ContextVar[str | None] = ContextVar("durable_step_key", default=None)
 
 
-def _dbos_ctx() -> Any:
-    from dbos._context import get_local_dbos_context
-    return get_local_dbos_context()
-
-
 def _dbos_body() -> bool:
-    ctx = _dbos_ctx()
+    ctx = dbos_app.context()
     return bool(ctx is not None and ctx.is_workflow())
 
 
@@ -87,7 +94,7 @@ def workflow_id() -> str:
     v = _virtual.get()
     if v is not None:
         return v.workflow_id
-    ctx = _dbos_ctx()
+    ctx = dbos_app.context()
     if ctx is not None and ctx.is_within_workflow():
         from dbos import DBOS
         return str(DBOS.workflow_id)
@@ -106,16 +113,8 @@ def workflow_cancel_check() -> Callable[[], bool] | None:
     if not on_dbos():
         return None
     from dbos import DBOS
-    from dbos._dbos import _get_dbos_instance
-
-    from evowiki.llm.deadline import BackgroundPoll
     wid = str(DBOS.workflow_id)
-    sys_db = _get_dbos_instance()._sys_db
-
-    def cancelled() -> bool:
-        st = sys_db.get_workflow_status(wid)
-        return st is not None and st["status"] == "CANCELLED"
-    return BackgroundPoll(cancelled, CANCEL_POLL_S)
+    return BackgroundPoll(lambda: dbos_app.workflow_status(wid) == "CANCELLED", CANCEL_POLL_S)
 
 
 def step_key() -> str:
@@ -126,14 +125,19 @@ def step_key() -> str:
 
 
 def outside_dbos[T](fn: Callable[[], T]) -> T:
-    """`fn()` on a short thread with an empty context (no DBOS workflow / step, no durable step
-    key), joined; its value returned, its exception re-raised here."""
+    """`fn()` on a short thread without the caller's DBOS workflow / step and durable step key,
+    joined; its value returned, its exception re-raised here. The thread starts from an empty
+    context and takes over what is the caller's own, not DBOS's: the traced run (a model call
+    made inside is a step of the caller's run, not a run of its own), the language, and the
+    cancel checks."""
+    run, lang, cancel = run_context.current(), current_language(), carried_cancel()
     out: list[T] = []
     errors: list[Exception] = []
 
     def body() -> None:
         try:
-            out.append(fn())
+            with language_context(lang), cancel_scope(cancel), run_context.binding(run):
+                out.append(fn())
         except Exception as exc:  # noqa: BLE001 - handed to the caller
             errors.append(exc)
     t = threading.Thread(target=contextvars.Context().run, args=(body,), name="outside-dbos",
@@ -143,6 +147,42 @@ def outside_dbos[T](fn: Callable[[], T]) -> T:
     if errors:
         raise errors[0]
     return out[0]
+
+
+def start_root(workflow: Callable[..., Any], workflow_id: str, *args: Any, queue: Any = None,
+               partition: str | None = None, delay: float | None = None) -> Any:
+    """Start `workflow(*args)` as a root workflow with this id, from anywhere (a step, a
+    workflow body, a plain call): at once, or on `queue` (its `partition` key, after `delay`
+    seconds). An id that exists returns that workflow, nothing runs twice: a replayed caller may
+    call again. Returns the handle."""
+    from dbos import DBOS, SetEnqueueOptions, SetWorkflowID
+
+    def go() -> Any:
+        with SetWorkflowID(workflow_id):
+            if queue is None:
+                return DBOS.start_workflow(workflow, *args)
+            with SetEnqueueOptions(queue_partition_key=partition, delay_seconds=delay):
+                return queue.enqueue(workflow, *args)
+    return outside_dbos(go)
+
+
+RESULT_POLL_S = 0.5
+
+
+def result_of(handle: Any) -> Any:
+    """Wait for a started workflow's result. A caller that is cancelled meanwhile (its cancel
+    scope, `llm.deadline`) does not wait on: the workflow is cancelled (its model call in flight is
+    aborted, `workflow_cancel_check`) and RequestCancelled is raised. Outside any cancel scope
+    this is `handle.get_result()`."""
+    from dbos import DBOS
+    if carried_cancel() is None:
+        return handle.get_result()
+    while handle.get_status().status in ("PENDING", "ENQUEUED", "DELAYED"):
+        if cancel_requested():
+            DBOS.cancel_workflow(handle.workflow_id)
+            raise RequestCancelled()
+        time.sleep(RESULT_POLL_S)
+    return handle.get_result()
 
 
 # ---- exceptions ----

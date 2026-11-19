@@ -72,7 +72,46 @@ def test_pick_persists_model_and_reasoning_for_only_this_user(api, services):
     assert meter.chosen_reasoning(account) == "xhigh"
     assert meter.chosen_reasoning(Account(user_id="u2", group="assistant")) is None
     with services.pool.connection() as conn:
-        assert chosen_models(conn, "u1") == {"assistant": OPENAI, "reasoning": "xhigh"}
+        assert chosen_models(conn, "u1") == {"assistant": OPENAI, "assistant.reasoning": "xhigh"}
+
+
+def test_each_area_routes_its_own_pick(api, services):
+    assert api.post("/assistant/model", json={"area": "page", "model": OPENAI, "reasoning": "high"},
+                    headers=H("u1")).status_code == 200
+    assert api.post("/assistant/model", json={"area": "rsi", "model": CLAUDE}, headers=H("u1")).status_code == 200
+    body = api.get("/assistant/models", headers=H("u1")).json()
+    assert (body["current"], body["reasoning"]) == (DS, "low")
+    assert {a["area"]: (a["current"], a["reasoning"]) for a in body["areas"]} == {
+        "page": (OPENAI, "high"), "assistant": (DS, "low"), "background": (DS, "low"), "rsi": (CLAUDE, "low")}
+    page = api.get("/assistant/models", params={"area": "page"}, headers=H("u1")).json()
+    assert (page["current"], page["reasoning"]) == (OPENAI, "high")
+    meter = PgUsageMeter(services.pool, clock=FixedClock(T0), tz=UTC)
+    routed = {group: meter.chosen_model(Account(user_id="u1", group=group))
+              for group in ("page", "assistant", "diagnostic", "proactive", "rsi")}
+    assert routed == {"page": OPENAI, "assistant": None, "diagnostic": None, "proactive": None, "rsi": CLAUDE}
+    assert meter.chosen_reasoning(Account(user_id="u1", group="page")) == "high"
+
+
+def test_all_sets_every_area_from_the_assistant_pick(api):
+    assert api.post("/assistant/model", json={"area": "page", "model": CLAUDE}, headers=H("u1")).status_code == 200
+    body = api.post("/assistant/model", json={"area": "all", "reasoning": "high"}, headers=H("u1")).json()
+    assert {a["area"]: (a["current"], a["reasoning"]) for a in body["areas"]} == dict.fromkeys(
+        ("page", "assistant", "background", "rsi"), (DS, "high"))
+
+
+def test_migration_gives_every_area_the_former_single_pick(services):
+    from pathlib import Path
+
+    import evowiki.store
+    sql = (Path(evowiki.store.__file__).parent / "migrations" / "0122_model_areas.sql").read_text(encoding="utf-8")
+    with services.pool.connection() as conn:
+        conn.execute("insert into usage_settings (user_id, updated_at, models) values (%s, %s, %s)",
+                     ("old", T0, Jsonb({"assistant": OPENAI, "reasoning": "high"})))
+        conn.execute(sql)
+        assert chosen_models(conn, "old") == {
+            **dict.fromkeys(("page", "assistant", "background", "rsi"), OPENAI),
+            **dict.fromkeys(("page.reasoning", "assistant.reasoning", "background.reasoning",
+                             "rsi.reasoning"), "high")}
 
 
 def test_reasoning_only_validates_current_and_model_switch_resets_unsupported_level(api):
@@ -91,7 +130,7 @@ def test_invalid_request_never_half_writes_choice(api, services, body, status):
     response = api.post("/assistant/model", json=body, headers=H("u1"))
     assert response.status_code == status, response.text
     with services.pool.connection() as conn:
-        assert chosen_models(conn, "u1") == {"assistant": CLAUDE, "reasoning": "high"}
+        assert chosen_models(conn, "u1") == {"assistant": CLAUDE, "assistant.reasoning": "high"}
 
 
 def test_refusal_is_scoped_to_concrete_model_and_later_success_clears_it(api, services):
@@ -118,7 +157,7 @@ def test_unconfigured_and_unpriced_models_are_disabled_with_reasons(api, service
 
 def test_removed_explicit_choice_never_silently_switches_provider(api, services):
     with services.pool.connection() as conn:
-        set_model_choice(conn, "u1", "claude", "high", now=T0)
+        set_model_choice(conn, "u1", ("assistant",), "claude", "high", now=T0)
     body = api.get("/assistant/models", headers=H("u1")).json()
     assert body["current"] == "claude" and body["reasoning"] is None
     assert api.post("/assistant/model", json={"reasoning": "low"}, headers=H("u1")).status_code == 409
@@ -131,7 +170,7 @@ def test_reasoning_only_rejects_disabled_current_model_without_writing(api, serv
     response = api.post("/assistant/model", json={"reasoning": "high"}, headers=H("u1"))
     assert response.status_code == 409
     with services.pool.connection() as conn:
-        assert chosen_models(conn, "u1") == {"assistant": CLAUDE, "reasoning": "low"}
+        assert chosen_models(conn, "u1") == {"assistant": CLAUDE, "assistant.reasoning": "low"}
 
 
 def test_configuration_restart_releases_old_bad_key_but_new_refusal_still_blocks(api, services):

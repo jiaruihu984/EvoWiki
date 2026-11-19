@@ -433,6 +433,20 @@ describe("a hand edit goes up before the sync writes the note", () => {
     expect(s.sync.accepted).toContain("the note");
   });
 
+  it("before a card: a note that could not be read stops the card; no note or no edit lets it go", async () => {
+    const s = setup();
+    await firstPage(s.c);
+    await settle();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(s.sync, "handEdit").mockRejectedValueOnce(new Error("vault read failed"));
+    await expect(s.c.handEditFirst("p1")).resolves.toBe(false);
+    s.sync.hand = null;
+    await expect(s.c.handEditFirst("p1")).resolves.toBe(true);
+    s.sync.hand = { path: NOTE, text: "the note", plan: { kind: "none" } };
+    await expect(s.c.handEditFirst("p1")).resolves.toBe(true);
+    expect(sends(s)).toEqual([]);
+  });
+
   it("恢复 EvoWiki 的版本: the note is written from the page over the text the line read", async () => {
     const s = setup();
     s.sync.hand = { path: NOTE, text: "the note", plan: { kind: "unsafe", why: "fence", label: "公式" } };

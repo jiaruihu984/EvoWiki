@@ -36,7 +36,7 @@ import { SourcesController, type SourceUpdate } from "./sources/sources-controll
 import type { StarMapSource, StarMapStore } from "./starmap/store";
 import { type Feel, type LegacyTab, type PageEnd, type PersonalUi, type RetryAction, type Tab, type WikiState, landTab } from "./state";
 import type { TeachPort } from "./teach/model";
-import { WritesWatcher, type WritesSnapshot } from "./writes-watcher";
+import { WritesClock, WritesWatcher, type WritesFeed, type WritesSnapshot } from "./writes-watcher";
 import { Blocks } from "./controller/blocks";
 import { Catalog } from "./controller/catalog";
 import { WikiCore } from "./controller/core";
@@ -167,7 +167,7 @@ export class WikiController {
       },
       reloadRsi: () => this.rereadRsi(),
       engineShown: () => this._state.tab === "engine",
-      sharedWrites: () => this.core.watcher?.snapshot() ?? null,
+      writes: this.writesFeed(),
       paintWrites: (w) => { if (typeof document !== "undefined") paintRunWrites(document, w); },
     });
     this.core.watcher?.subscribe(() => this.revise.followReviseRuns());
@@ -218,6 +218,7 @@ export class WikiController {
     this.unsubConn();
     this.bot.dispose();
     this.core.watcher?.stop();
+    this.clock?.stop();
     this.core.listeners.clear();
     this.progressListeners.clear();
     this.sources.leave();
@@ -672,8 +673,11 @@ export class WikiController {
   declareSectionDont(sid: string): Promise<void> { return this.knowledge.declareSectionDont(sid); }
   starMapSource(): StarMapSource { return this.knowledge.starMapSource(); }
   graphSource(): GraphSource { return this.knowledge.graphSource(); }
-  /** The writes watcher's last read (null in the demo or before the first read): the assistant's cards use it too. */
+  /** The writes watcher's last read (null in the demo or before the first read). */
   writesSnapshot(): WritesSnapshot | null { return this.core.watcher?.snapshot() ?? null; }
+  /** The one clock of the panels that show page writes: the writes watcher, else (the demo) a clock of their own. */
+  writesFeed(): WritesFeed { return this.core.watcher ?? (this.clock ??= new WritesClock()); }
+  private clock: WritesClock | null = null;
   onWritesChanged(fn: () => void): () => void { return this.core.watcher?.subscribe(fn) ?? (() => undefined); }
   noteWriteProgress(pageId: string): { pass: number | null; section: number | null; of: number | null } | undefined {
     const p = this.core.noteWriteProgress;

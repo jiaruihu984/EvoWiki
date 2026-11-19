@@ -10,7 +10,7 @@ import pytest
 from evowiki.llm.providers import ProviderRejectedError
 from evowiki.service import routes_sources
 from evowiki.service.deps import import_deps
-from evowiki.sources import events, store
+from evowiki.sources import add_source, events, store
 from evowiki.sources.models import SourceRow
 from evowiki.sources.runs import InlineSourceRuns
 from evowiki.wikiapp.llm import PROVIDER_REJECTED_DETAIL
@@ -84,7 +84,7 @@ def test_retry_after_a_402_while_summarizing_pays_only_for_what_is_missing(c, bo
 
 
 def test_retry_of_a_failed_import_runs_again(c, monkeypatch):
-    monkeypatch.setattr(routes_sources, "check_pdf", lambda _data: None)   # past the upload's look
+    monkeypatch.setattr(add_source, "check_pdf", lambda _data: None)   # past the upload's look
     sid = post(c, (FIX / "encrypted.pdf").read_bytes(), "e.pdf").json()["id"]
     assert row(c, sid).status == "failed"
     r = c.post(f"/wiki/sources/{sid}/retry", headers=H("u1"))

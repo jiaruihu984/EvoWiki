@@ -3,7 +3,7 @@
 import logging
 from typing import TYPE_CHECKING, Any
 
-from dbos import DBOS, SetEnqueueOptions, SetWorkflowID
+from dbos import DBOS
 
 from evowiki.agent import durable, lifecycle
 from evowiki.store import dreaming
@@ -148,15 +148,8 @@ def wake_pending() -> None:
         settings = PgRsiStore(svc.pool).settings(uid)
         if settings.cycle == 'manual' or not settings.harness:
             continue
-
-        def enqueue(uid=uid):
-            with (
-                SetWorkflowID(f"rsi-feedback:{uid}:{slot}"),
-                SetEnqueueOptions(queue_partition_key=uid),
-            ):
-                queue.enqueue(feedback_workflow, uid)
-
-        durable.outside_dbos(enqueue)
+        durable.start_root(feedback_workflow, f"rsi-feedback:{uid}:{slot}", uid,
+                           queue=queue, partition=uid)
 
 
 def notify(uid: str) -> None:
@@ -164,11 +157,9 @@ def notify(uid: str) -> None:
     svc, queue = _svc, _queue
     if svc is None or queue is None or lifecycle.drained():
         return
-    def enqueue():
-        with SetWorkflowID(f'rsi-feedback:{uid}:{svc.new_id("wake")}'), SetEnqueueOptions(queue_partition_key=uid):
-            queue.enqueue(feedback_workflow, uid)
     try:
-        durable.outside_dbos(enqueue)
+        durable.start_root(feedback_workflow, f'rsi-feedback:{uid}:{svc.new_id("wake")}', uid,
+                           queue=queue, partition=uid)
     except Exception:
         log.exception('could not wake RSI for %s; committed feedback remains pending', uid)
 

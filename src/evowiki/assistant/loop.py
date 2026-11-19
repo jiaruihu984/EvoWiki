@@ -61,7 +61,7 @@ summary (which may reach the next session). A restart cannot run a stopped turn 
 is durable and an ended workflow is not recovered."""
 
 import logging
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -74,6 +74,7 @@ from evowiki.agent.compact import CompactPolicy
 from evowiki.agent.durable import CANCEL_POLL_S
 from evowiki.agent.errors import Cancelled, FirstToolRefused, ToolLimitExceeded, classify
 from evowiki.agent.loop import (
+    LoopResult,
     Paused,
     Resume,
     ToolFinished,
@@ -171,6 +172,7 @@ from evowiki.goals.language import language_rule
 from evowiki.harness import apply
 from evowiki.harness.apply import AssistantContext, pack_for_run
 from evowiki.harness.pack import HarnessPack
+from evowiki.harness.steps import HookStep
 from evowiki.i18n import language_context
 from evowiki.llm import run_context
 from evowiki.llm.chat import (
@@ -1159,6 +1161,253 @@ def run_turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, *,
             gen.close()               # a closed consumer closes the turn (GeneratorExit there)
 
 
+@dataclass
+class _TurnLog:
+    """What the turn has logged and handed out so far: every way it ends (answered, paused,
+    stopped, error, generator closed) reads it to write its closing entries."""
+    deps: TurnDeps
+    sid: str
+    pos: _Pos
+    live: LiveSource | None
+    cite: TurnCitations
+    mid: str | None = None
+    logged: bool = False              # the user entry is in the log: observe on any exit
+    answered: bool = False            # the assistant entry is in the log
+    failed: bool = False              # the error path ran (its turn_error is attempted there)
+    confirmed: bool = False           # the turn ran `confirm` (Done.confirmed)
+    tools_done: int = 0
+    pending: list[TextDelta] = field(default_factory=list)   # committed text not yet handed out
+    # what record_evidence wrote this turn (ToolResult.observed)
+    evidence: list[dict[str, Any]] = field(default_factory=list)
+    observed_logged: bool = False
+
+    def put(self, type_: EntryType, payload: dict[str, Any]) -> None:
+        self.deps.store.append(self.sid, self.deps.new_id("ent"), type_, payload,
+                               self.deps.clock())
+
+    def observed_entry(self, mid: str) -> Observed | None:
+        """This turn's evidence as one `observed` entry (logged once), or None."""
+        if self.observed_logged or not self.evidence:
+            return None
+        self.observed_logged = True
+        first: dict[str, str] = {}
+        last: dict[str, str] = {}
+        for e in self.evidence:
+            for c in e.get("changes", ()):
+                first.setdefault(c["cell"], c["from_band"])
+                last[c["cell"]] = c["to_band"]
+        out = Observed(observations=sum(int(e.get("observations", 0)) for e in self.evidence),
+                       changes=tuple(CellChange(cell=c, from_band=first[c], to_band=last[c])
+                                     for c in first if first[c] != last[c]))
+        try:
+            self.put("observed", {"message_id": mid,
+                                  **out.model_dump(mode="json", exclude={"type"})})
+        except Exception:  # the evidence is in K already; only the log line is missing
+            log.warning("could not log the observation of %s/%s", self.sid, mid, exc_info=True)
+        return out
+
+    def observe(self, mid: str) -> Iterator[AssistantEvent]:
+        out = self.observed_entry(mid)
+        if out is not None:
+            yield out
+
+    def checked(self, text: str) -> str:
+        """The text with its citations checked: a recorded step, so a replay keeps the result even
+        if a material was deleted since."""
+        return (durable.step("assistant.citations", lambda: self.cite(text))
+                if needs_check(text) else text)
+
+    def flush(self) -> Iterator[AssistantEvent]:
+        while self.pending:
+            yield self.pending.pop(0)
+
+    def cut_text(self, partial: object, asked: bool) -> Iterator[AssistantEvent]:
+        """A model call that did not finish: what it streamed stays the turn's text. `asked`: a
+        model call of the turn was started."""
+        pos = self.pos
+        if isinstance(partial, str) and partial.strip():
+            seg = (SEGMENT_SEP if pos.at else "") + without_open_mark(self.checked(partial))
+            yield TextDelta(at=pos.at, text=seg)
+            pos.parts.append(seg)
+            pos.at += len(seg)
+        elif asked and self.live is not None:
+            yield TextDelta(at=pos.at, text="")      # drops live text nobody committed
+
+    def failed_turn(self, exc: Exception, *, eyes: bool, asked: bool
+                    ) -> Iterator[AssistantEvent]:
+        """The error path: mapped to an ErrorEv code, logged as `turn_error`, the last event."""
+        err = _error(exc, eyes=eyes)
+        self.failed = True
+        pos = self.pos
+        # text already handed out (or streamed live) stays: the rest of the committed text,
+        # then what the failed call streamed, then the error marked interrupted
+        yield from self.flush()
+        yield from self.cut_text(getattr(exc, "partial_text", None), asked)
+        if pos.at:
+            err = err.model_copy(update={"interrupted": True})
+        if self.logged and self.mid is not None:
+            yield from self.observe(self.mid)                  # the question is still evidence
+            try:
+                self.put("turn_error", {"message_id": self.mid, "code": err.code,
+                                        "detail": err.detail,
+                                        **({"partial": "".join(pos.parts)} if pos.at else {})})
+            except Exception:
+                log.exception("could not log turn_error for %s/%s", self.sid, self.mid)
+        yield err
+
+    def closed(self) -> None:
+        """The client went away (gen.close()): nothing may be yielded here. The question is
+        still evidence, and a turn that never answered is closed in the log as cancelled
+        ("cancelled" is a session-log code only, never an ErrorEv)."""
+        if self.logged and self.mid is not None:
+            self.observed_entry(self.mid)
+            if not self.answered and not self.failed:
+                try:
+                    self.put("turn_error", {"message_id": self.mid, "code": "cancelled",
+                                            "detail": "client disconnected"})
+                except Exception:
+                    log.warning("could not log cancelled turn for %s/%s", self.sid, self.mid,
+                                exc_info=True)
+
+
+@dataclass(frozen=True)
+class _Prepared:
+    """A turn's harness settings and session state, read before its question is logged."""
+    pack: HarnessPack
+    turn_account: Account | None
+    hooks: tuple[HookStep, ...]
+    policy: CompactPolicy
+    sizes: AssistantContext
+    limits: LoopLimits
+    state: SessionState
+    pend: PendingAsk | None
+    carry: CarryOver
+    ctx: ToolContext
+
+
+def _prepare(deps: TurnDeps, info: SessionInfo, msg: MessageIn, account: Account | None,
+             ctx: ToolContext, calls: list[LLMCall],
+             put: Callable[[EntryType, dict[str, Any]], None]) -> _Prepared:
+    """1. state, compacted first if the history has outgrown its budget (before the question is
+    logged, so an omitted-turns notice precedes it)."""
+    sid = info.session_id
+    # the user's harness pack, read once per turn: limits, context sizes, compaction, tool texts
+    pack = pack_for_run(deps.gateway, info.user_id)
+    # the turn's own model calls carry the H10 tier pin; compaction / carry-over keep `account`
+    turn_account = apply.account_for(pack, "assistant.turn", account)
+    hooks = apply.hook_steps(pack, "assistant.before_answer")
+    apply.check_hook_tools(pack, "assistant", hooks)    # fail closed before any model call
+    policy = apply.compact_policy(pack, deps.compaction)
+    sizes = apply.assistant_context(pack, CONTEXT_DEFAULTS)
+    limits = turn_limits(pack)
+    # what he confirmed forgetting reaches no prompt of this turn (assistant/forgotten.py)
+    forgotten = forgotten_of(deps.memory.store, info.user_id) if deps.memory is not None else NOTHING
+    state = forgotten.view(fold(info, deps.store.entries(sid)))
+    # the question the last turn ended on, which this message resumes (None: a new request)
+    pend = resumes(state, msg)
+    asked_in = tuple(t.user_text for t in state.turns
+                     if pend is not None and t.message_id == pend.message_id)
+    # what a quote of his words is checked against: this message (and, resuming, the one
+    # the question was asked in), then his earlier ones
+    ctx = ctx.model_copy(update={"user_words": (
+        msg.text, *(t.user_text for t in reversed(state.turns[-USER_WORDS_TURNS:]))),
+        "past_messages": tuple((t.message_id, t.user_text)
+                                for t in reversed(state.turns[-USER_WORDS_TURNS:])),
+        "current_words": (msg.text, *asked_in)})
+    lang = deps.data.language(info.user_id)
+    wrapups = deps.wrapups
+
+    def folded(st: SessionState, first: int, through: int) -> list[LLMCall]:
+        if wrapups is not None:
+            wrapups.compacted(st.info)
+        return []
+    state, cs = maintain(state, deps.gateway, account, policy=policy, language=lang,
+                         append=lambda p: put("compaction", p),
+                         refold=lambda: forgotten.view(fold(info, deps.store.entries(sid))),
+                         consolidate=folded)
+    calls.extend(cs)
+    if not state.turns and wrapups is not None:
+        wrapups.opened(info)      # the last sessions wrap up in the background, never here
+    carry = carry_over(deps.store, info, forgotten,
+                       anchors=deps.memory.anchors if deps.memory else None,
+                       hidden=deps.memory.store.hidden(info.user_id) if deps.memory else None,
+                       question=msg.text)
+    return _Prepared(pack=pack, turn_account=turn_account, hooks=hooks, policy=policy,
+                     sizes=sizes, limits=limits, state=state, pend=pend, carry=carry, ctx=ctx)
+
+
+def _before_answer(deps: TurnDeps, info: SessionInfo, pack: HarnessPack,
+                   hooks: Sequence[HookStep], account: Account | None, asked: _Asked,
+                   tools: tuple[Tool, ...], ctx: ToolContext, calls: list[LLMCall],
+                   mid: str) -> list[str]:
+    """4b. H9 before-answer steps: internal (not streamed, not logged as tool entries; each
+    is its own traced run). A failure fails the turn like a turn call (R7)."""
+    notes: list[str] = []
+    for i, step in enumerate(hooks):
+        hook_account = apply.account_for_tier(account, step.tier)
+
+        def hook_converse(req: ChatRequest, _acc: Account | None = hook_account
+                          ) -> tuple[ChatTurn, LLMCall]:
+            turn, c = deps.gateway.converse("generator", req, account=_acc)
+            calls.append(c)
+            return turn, c
+
+        out = apply.run_hook(
+            step, brief=asked.brief(), tools=tools, converse=hook_converse, ctx=ctx,
+            sent=lambda r, _acc=hook_account: deps.gateway.as_sent(
+                r, _acc, pack.guidance()),
+            trace=deps.trace, run_id=f"assistant:{info.session_id}:{mid}:hook:{i}",
+            user_id=info.user_id, pack_version=pack.version)
+        notes.extend(out.notes)
+    return notes
+
+
+def _drive(gen: Generator[object, None, LoopResult], t: _TurnLog, mid: str,
+           effects: dict[str, str | None], pausing: frozenset[str], names: StatusNames
+           ) -> Generator[AssistantEvent, None, LoopResult]:
+    """The agent loop's events as the turn's: committed text first, a question as its card (the
+    turn ends on it), the other tools' lines; a stop request before a tool ends the turn."""
+    started: dict[str, dict[str, Any]] = {}
+    while True:
+        try:
+            ev = next(gen)
+        except StopIteration as stop:
+            return stop.value
+        yield from t.flush()    # a call's text comes before the tools it called
+        if isinstance(ev, ToolStarted) and t.deps.store.stop_requested(t.sid, mid):
+            raise Cancelled("stopped")
+        t.tools_done += isinstance(ev, ToolFinished)
+        if isinstance(ev, Paused):    # the turn ends on this question (its card)
+            tc = ev.call
+            t.put("tool", {"message_id": mid, "call_id": tc.id, "name": tc.name,
+                           "effect": effects.get(tc.name), "args": tc.args,
+                           "ok": True,
+                           "summary": str(ev.pause.payload.get("question", ""))[:200],
+                           "content": "", "sources": [],
+                           "ask": ev.pause.model_dump(mode="json")})
+            yield AskEvent(call_id=tc.id, kind=ev.pause.kind,
+                           payload=ev.pause.payload)
+        elif not (isinstance(ev, ToolStarted | ToolFinished) and ev.name in pausing):
+            yield from _translate(ev, started, names)   # an ask is its card only
+
+
+def _attachment_cards(deps: TurnDeps, user_id: str, msg: MessageIn,
+                      attached: _Attached | None, acted: bool
+                      ) -> tuple[tuple[AttachmentOut, ...], tuple[AttachmentOut, ...]]:
+    """8. this message's attachments as cards, and (a turn that acted) the session's earlier ones
+    with their current uses."""
+    atts = {} if attached is None else attached.atts
+    earlier: tuple[AttachmentOut, ...] = ()
+    if attached is not None and acted:
+        atts = _with_current_uses(deps, user_id, atts, list(atts))
+        earlier = tuple(attachment_out(a) for i, a in atts.items()
+                        if i not in msg.attachments)
+    cards = () if attached is None else tuple(
+        attachment_out(atts[i], attached.plan.reads.get(i))
+        for i in msg.attachments)
+    return cards, earlier
+
+
 def _turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, message_id: str | None,
           live: LiveSource | None, pos: _Pos,
           progress: Callable[[str], None] | None = None,
@@ -1183,127 +1432,30 @@ def _turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, message_id: str | N
                       selection_text=sel.text if sel else None,
                       selection_heading=sel.heading if sel else None, spent_usd=spent,
                       charge=forged.append, progress=progress)
+    tlog = _TurnLog(deps=deps, sid=sid, pos=pos, live=live,
+                    cite=TurnCitations(deps.citations, info.user_id))
+    put = tlog.put
+    pending = tlog.pending
 
-    def put(type_: EntryType, payload: dict[str, Any]) -> None:
-        deps.store.append(sid, deps.new_id("ent"), type_, payload, deps.clock())
-
-    # 1. state, compacted first if the history has outgrown its budget (before the question is
-    # logged, so an omitted-turns notice precedes it)
     try:
-        # the user's harness pack, read once per turn: limits, context sizes, compaction, tool texts
-        pack = pack_for_run(deps.gateway, info.user_id)
-        # the turn's own model calls carry the H10 tier pin; compaction / carry-over keep `account`
-        turn_account = apply.account_for(pack, "assistant.turn", account)
-        hooks = apply.hook_steps(pack, "assistant.before_answer")
-        apply.check_hook_tools(pack, "assistant", hooks)    # fail closed before any model call
-        policy = apply.compact_policy(pack, deps.compaction)
-        sizes = apply.assistant_context(pack, CONTEXT_DEFAULTS)
-        limits = turn_limits(pack)
-        # what he confirmed forgetting reaches no prompt of this turn (assistant/forgotten.py)
-        forgotten = forgotten_of(deps.memory.store, info.user_id) if deps.memory is not None else NOTHING
-        state = forgotten.view(fold(info, deps.store.entries(sid)))
-        # the question the last turn ended on, which this message resumes (None: a new request)
-        pend = resumes(state, msg)
-        asked_in = tuple(t.user_text for t in state.turns
-                         if pend is not None and t.message_id == pend.message_id)
-        # what a quote of his words is checked against: this message (and, resuming, the one
-        # the question was asked in), then his earlier ones
-        ctx = ctx.model_copy(update={"user_words": (
-            msg.text, *(t.user_text for t in reversed(state.turns[-USER_WORDS_TURNS:]))),
-            "past_messages": tuple((t.message_id, t.user_text)
-                                    for t in reversed(state.turns[-USER_WORDS_TURNS:])),
-            "current_words": (msg.text, *asked_in)})
-        lang = deps.data.language(info.user_id)
-        wrapups = deps.wrapups
-
-        def folded(st: SessionState, first: int, through: int) -> list[LLMCall]:
-            if wrapups is not None:
-                wrapups.compacted(st.info)
-            return []
-        state, cs = maintain(state, deps.gateway, account, policy=policy, language=lang,
-                             append=lambda p: put("compaction", p),
-                             refold=lambda: forgotten.view(fold(info, deps.store.entries(sid))),
-                             consolidate=folded)
-        calls.extend(cs)
-        if not state.turns and wrapups is not None:
-            wrapups.opened(info)      # the last sessions wrap up in the background, never here
-        carry = carry_over(deps.store, info, forgotten,
-                           anchors=deps.memory.anchors if deps.memory else None,
-                           hidden=deps.memory.store.hidden(info.user_id) if deps.memory else None,
-                           question=msg.text)
+        p = _prepare(deps, info, msg, account, ctx, calls, put)
     except Exception as exc:  # noqa: BLE001 - nothing of this turn is logged; no observation
         yield _error(exc)
         return
-
-    answered = False                  # the assistant entry is in the log
-    failed = False                    # the error path ran (its turn_error is attempted there)
+    pack, turn_account, hooks, policy = p.pack, p.turn_account, p.hooks, p.policy
+    sizes, limits, state, pend, carry, ctx = p.sizes, p.limits, p.state, p.pend, p.carry, p.ctx
 
     learn = msg.intent == "learn_goal"  # 学点新的 → 开始: the turn runs new_goal itself
-    evidence: list[dict[str, Any]] = []  # what record_evidence wrote this turn (ToolResult.observed)
     drafted: dict[tuple[str, str, str | None], str] = {}   # this turn's page-edit drafts by what they change
-    observed_logged = False
-
-    def observed_entry(mid: str) -> Observed | None:
-        """This turn's evidence as one `observed` entry (logged once), or None."""
-        nonlocal observed_logged
-        if observed_logged or not evidence:
-            return None
-        observed_logged = True
-        first: dict[str, str] = {}
-        last: dict[str, str] = {}
-        for e in evidence:
-            for c in e.get("changes", ()):
-                first.setdefault(c["cell"], c["from_band"])
-                last[c["cell"]] = c["to_band"]
-        out = Observed(observations=sum(int(e.get("observations", 0)) for e in evidence),
-                       changes=tuple(CellChange(cell=c, from_band=first[c], to_band=last[c])
-                                     for c in first if first[c] != last[c]))
-        try:
-            put("observed", {"message_id": mid, **out.model_dump(mode="json", exclude={"type"})})
-        except Exception:  # the evidence is in K already; only the log line is missing
-            log.warning("could not log the observation of %s/%s", sid, mid, exc_info=True)
-        return out
-
-    def observe(mid: str) -> Iterator[AssistantEvent]:
-        out = observed_entry(mid)
-        if out is not None:
-            yield out
-
-    mid: str | None = None
-    logged = False                    # the user entry is in the log: observe on any exit
-    pending: list[TextDelta] = []     # committed text not yet handed out
     asked = False                     # a model call of the turn was started
     attached: _Attached | None = None
-    cite = TurnCitations(deps.citations, info.user_id)
-
-    confirmed = [False]              # the turn ran `confirm` (Done.confirmed)
-
-    def checked(text: str) -> str:
-        """The text with its citations checked: a recorded step, so a replay keeps the result even
-        if a material was deleted since."""
-        return durable.step("assistant.citations", lambda: cite(text)) if needs_check(text) else text
-
     gateway = deps.gateway            # `eyes` (and its own account) for a picture turn
-
     stopped = False                   # he stopped the turn (module doc)
-
-    def flush() -> Iterator[AssistantEvent]:
-        while pending:
-            yield pending.pop(0)
-
-    def cut_text(partial: object) -> Iterator[AssistantEvent]:
-        """A model call that did not finish: what it streamed stays the turn's text."""
-        if isinstance(partial, str) and partial.strip():
-            seg = (SEGMENT_SEP if pos.at else "") + without_open_mark(checked(partial))
-            yield TextDelta(at=pos.at, text=seg)
-            pos.parts.append(seg)
-            pos.at += len(seg)
-        elif asked and live is not None:
-            yield TextDelta(at=pos.at, text="")      # drops live text nobody committed
     try:
         try:
             # 2. the question
             mid = message_id if message_id is not None else deps.new_id("msg")
+            tlog.mid = mid
             ctx = ctx.model_copy(update={"message_id": mid})
             put("user", {"message_id": mid, "text": msg.text,
                          "selection": sel.model_dump(mode="json") if sel else None,
@@ -1311,13 +1463,13 @@ def _turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, message_id: str | N
                          **({"intent": msg.intent} if msg.intent != "chat" else {}),
                          **({"draft_id": msg.draft_id} if msg.draft_id else {}),
                          **({"resumes": pend.call.id} if pend is not None else {})})
-            logged = True
+            tlog.logged = True
             ctx = ctx.model_copy(update={"message_id": mid})
 
             # 3–4. attachments and context, once per turn
             attached = _attach(deps, info, msg, state, mid, turn_account)
             if attached is not None:
-                cite = TurnCitations(deps.citations, info.user_id, list(attached.atts))
+                tlog.cite = TurnCitations(deps.citations, info.user_id, list(attached.atts))
             if attached is not None:
                 gateway, turn_account = attached.gateway, attached.account
             built = turn_tools_of(deps.tools, info, started, pack, forged.append)
@@ -1336,6 +1488,7 @@ def _turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, message_id: str | N
             eyes = attached is not None and attached.eyes
             if sk is not None:
                 sk.bind(turn_tools, exposure=_exposure(gateway, turn_account, pack, eyes))
+            # NB `asked` is rebound here to the turn's _Asked (always truthy), not the flag
             system, history, asked, names = _context(
                 deps, info, msg, state, carry, sizes, policy,
                 attached.plan if attached else None,
@@ -1367,25 +1520,9 @@ def _turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, message_id: str | N
             # Skills are loaded: HOOKS names which of them a step may use
             hook_tools = tuple(t for t in turn_tools if t.spec.tier == "read")
 
-            # 4b. H9 before-answer steps: internal (not streamed, not logged as tool entries; each
-            # is its own traced run). A failure fails the turn like a turn call (R7).
-            notes: list[str] = []
-            for i, step in enumerate(() if pend is not None else hooks):  # a resume: ran already
-                hook_account = apply.account_for_tier(account, step.tier)
-
-                def hook_converse(req: ChatRequest, _acc: Account | None = hook_account
-                                  ) -> tuple[ChatTurn, LLMCall]:
-                    turn, c = deps.gateway.converse("generator", req, account=_acc)
-                    calls.append(c)
-                    return turn, c
-
-                out = apply.run_hook(
-                    step, brief=asked.brief(), tools=hook_tools, converse=hook_converse, ctx=ctx,
-                    sent=lambda r, _acc=hook_account: deps.gateway.as_sent(
-                        r, _acc, pack.guidance()),
-                    trace=deps.trace, run_id=f"assistant:{sid}:{mid}:hook:{i}",
-                    user_id=info.user_id, pack_version=pack.version)
-                notes.extend(out.notes)
+            # 4b. H9 before-answer steps (a resume: ran already)
+            notes = _before_answer(deps, info, pack, () if pend is not None else hooks, account,
+                                   asked, hook_tools, ctx, calls, mid)
             asked_text = asked.text(notes)
 
             # 5. model ↔ tools
@@ -1462,7 +1599,7 @@ def _turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, message_id: str | N
             def commit(text: str) -> None:
                 """One segment of the answer: a model call's text, or a tool result's lead
                 (handed out with the next event, before it)."""
-                seg = (SEGMENT_SEP if pos.at else "") + plain(checked(text))
+                seg = (SEGMENT_SEP if pos.at else "") + plain(tlog.checked(text))
                 pending.append(TextDelta(at=pos.at, text=seg))
                 pos.parts.append(seg)
                 pos.at += len(seg)
@@ -1487,7 +1624,7 @@ def _turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, message_id: str | N
                            result: ToolResult) -> tuple[ToolResult, list[object]]:
                 extra: list[object] = []
                 claims.saw(tool, result)
-                confirmed[0] = confirmed[0] or tc.name == "confirm"
+                tlog.confirmed = tlog.confirmed or tc.name == "confirm"
                 if isinstance(on_page := tc.args.get("page_id") or tc.args.get("page"), str):
                     about_page[0] = on_page
                 effect = tool.spec.effect if tool is not None else None
@@ -1538,7 +1675,7 @@ def _turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, message_id: str | N
                 if sk is not None:    # Skills loaded, ops proposed / confirmed, tools used
                     result = sk.after_tool(tc, tool, result)
                 if tool is not None and result.error is None and result.observed is not None:
-                    evidence.append(result.observed)
+                    tlog.evidence.append(result.observed)
                 logged_extra: dict[str, Any] = {}
                 if pend is not None and tc.id == pend.call.id:
                     logged_extra["resumed"] = True    # the question's result: no row of its own
@@ -1584,9 +1721,9 @@ def _turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, message_id: str | N
                 if deps.store.stop_requested(sid, mid):
                     raise RequestCancelled()
                 asked = True
-                cite.saw(req)
+                tlog.cite.saw(req)
                 sep = SEGMENT_SEP if pos.at else ""
-                sink = (HeldSink(live(pos.index + len(pending), pos.at, sep), cite)
+                sink = (HeldSink(live(pos.index + len(pending), pos.at, sep), tlog.cite)
                         if live is not None else None)
                 kw = {"stream": sink} if sink is not None else {}   # only when streaming
                 with cancel_scope(cut):
@@ -1615,7 +1752,7 @@ def _turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, message_id: str | N
                             *([claims.ids_nudge(ids)] if ids else []),
                             *([claims.unbacked_nudge(said)] if said is not None else []),
                             *(["不要用字符方框、竖线拼示意图。需要配图时载入 edit-wiki/pages，调用 illustrate_section；否则用普通文字讲清楚。代码、公式和 Markdown 表格可以保留。"] if diagram else [])))))})
-                    sink = (HeldSink(live(pos.index + len(pending), pos.at, sep), cite)
+                    sink = (HeldSink(live(pos.index + len(pending), pos.at, sep), tlog.cite)
                             if live is not None else None)
                     kw = {"stream": sink} if sink is not None else {}
                     with cancel_scope(cut):
@@ -1661,14 +1798,13 @@ def _turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, message_id: str | N
                             for t in turn_tools),
                 fence_reads=True, unfenced=NEVER_ELIDED,
                 limits=limits, request=request, after_tool=after_tool,
+                cancelled=cut,
                 elide=turn_elide(pack, turn_tools),
                 sent=lambda r: deps.gateway.as_sent(r, turn_account, pack.guidance()),
                 trace=deps.trace, run_id=f"assistant:{sid}:{mid}",
                 allowed=sk.allowed if sk is not None else None,
                 **({"not_loaded": sk.not_loaded} if sk is not None else {}),
                 restart=sk.restart() if sk is not None else None)
-            started: dict[str, dict[str, Any]] = {}
-            tools_done = 0
             deps.trace.start(spec.run_id, user_id=info.user_id, agent=PURPOSE, subject=sid,
                              pack_version=pack.version,
                              input={"session_id": sid, "page_id": ctx.page_id,
@@ -1685,28 +1821,7 @@ def _turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, message_id: str | N
                                    [*history, *([recall.message] if recall.message else []),
                                     ChatMessage(role="user", text=asked_text, parts=asked_parts)],
                                    first=first, first_note=learn_goal_note)
-                while True:
-                    try:
-                        ev = next(gen)
-                    except StopIteration as stop:
-                        result = stop.value
-                        break
-                    yield from flush()    # a call's text comes before the tools it called
-                    if isinstance(ev, ToolStarted) and deps.store.stop_requested(sid, mid):
-                        raise Cancelled("stopped")
-                    tools_done += isinstance(ev, ToolFinished)
-                    if isinstance(ev, Paused):    # the turn ends on this question (its card)
-                        tc = ev.call
-                        put("tool", {"message_id": mid, "call_id": tc.id, "name": tc.name,
-                                     "effect": effects.get(tc.name), "args": tc.args,
-                                     "ok": True,
-                                     "summary": str(ev.pause.payload.get("question", ""))[:200],
-                                     "content": "", "sources": [],
-                                     "ask": ev.pause.model_dump(mode="json")})
-                        yield AskEvent(call_id=tc.id, kind=ev.pause.kind,
-                                       payload=ev.pause.payload)
-                    elif not (isinstance(ev, ToolStarted | ToolFinished) and ev.name in pausing):
-                        yield from _translate(ev, started, names)   # an ask is its card only
+                result = yield from _drive(gen, tlog, mid, effects, pausing, names)
             except BaseException as exc:  # a disconnect (GeneratorExit) included
                 finish_failed(deps.trace, spec.run_id, exc)
                 raise
@@ -1734,60 +1849,26 @@ def _turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, message_id: str | N
                                        concept_ids=concepts, at=deps.clock())
             if deps.wrapups is not None:
                 deps.wrapups.opened(info)
-            answered = True
-            yield from flush()
+            tlog.answered = True
+            yield from tlog.flush()
         except Cancelled as exc:      # he stopped it (module doc)
-            yield from flush()
-            yield from cut_text(getattr(exc.__cause__, "partial_text", None))
-            answer_id, executed, stopped = deps.new_id("msg"), tools_done, True
+            yield from tlog.flush()
+            yield from tlog.cut_text(getattr(exc.__cause__, "partial_text", None), bool(asked))
+            answer_id, executed, stopped = deps.new_id("msg"), tlog.tools_done, True
             put("assistant", answer_entry(answer_id, "".join(pos.parts), executed, {"stopped": True}))
-            answered = True
+            tlog.answered = True
         except Exception as exc:  # noqa: BLE001 - mapped to an ErrorEv code
-            err = _error(exc, eyes=attached is not None and attached.eyes)
-            failed = True
-            # text already handed out (or streamed live) stays: the rest of the committed text,
-            # then what the failed call streamed, then the error marked interrupted
-            yield from flush()
-            yield from cut_text(getattr(exc, "partial_text", None))
-            if pos.at:
-                err = err.model_copy(update={"interrupted": True})
-            if logged and mid is not None:
-                yield from observe(mid)                  # the question is still evidence
-                try:
-                    put("turn_error", {"message_id": mid, "code": err.code,
-                                       "detail": err.detail,
-                                       **({"partial": "".join(pos.parts)} if pos.at else {})})
-                except Exception:
-                    log.exception("could not log turn_error for %s/%s", sid, mid)
-            yield err
+            yield from tlog.failed_turn(exc, eyes=attached is not None and attached.eyes,
+                                     asked=bool(asked))
             return
 
         # 7. question as evidence, once
-        yield from observe(mid)
+        yield from tlog.observe(mid)
         # 8.
-        atts = {} if attached is None else attached.atts
-        earlier: tuple[AttachmentOut, ...] = ()
-        if attached is not None and actions:
-            atts = _with_current_uses(deps, info.user_id, atts, list(atts))
-            earlier = tuple(attachment_out(a) for i, a in atts.items()
-                            if i not in msg.attachments)
-        cards = () if attached is None else tuple(
-            attachment_out(atts[i], attached.plan.reads.get(i))
-            for i in msg.attachments)
-        yield Done(message_id=answer_id, tool_calls=executed, llm_calls=len(calls), confirmed=confirmed[0],
+        cards, earlier = _attachment_cards(deps, info.user_id, msg, attached, bool(actions))
+        yield Done(message_id=answer_id, tool_calls=executed, llm_calls=len(calls), confirmed=tlog.confirmed,
                    cost_usd=spent(), attachments=cards, session_attachments=earlier,
                    stopped=stopped)
     except GeneratorExit:
-        # the client went away (gen.close()): nothing may be yielded here. The question is
-        # still evidence, and a turn that never answered is closed in the log as cancelled
-        # ("cancelled" is a session-log code only, never an ErrorEv).
-        if logged and mid is not None:
-            observed_entry(mid)
-            if not answered and not failed:
-                try:
-                    put("turn_error", {"message_id": mid, "code": "cancelled",
-                                       "detail": "client disconnected"})
-                except Exception:
-                    log.warning("could not log cancelled turn for %s/%s", sid, mid,
-                                exc_info=True)
+        tlog.closed()
         raise

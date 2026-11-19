@@ -8,7 +8,7 @@ targets stay as written, and a token he said, the page says or the answer's code
 import re
 from collections.abc import Collection, Mapping, Sequence
 
-from evowiki.i18n import current_language
+from evowiki.i18n import current_language, tr
 
 _NODE_ID = r"(?:c\d+|n_[0-9a-f]{6,})"
 _ID = re.compile(rf"(?<![A-Za-z0-9_.])(?:{_NODE_ID}|s\d+|pg_[0-9a-f]{{6,}})(?![A-Za-z0-9_.])")
@@ -74,8 +74,7 @@ def _words(text: str, nodes: Mapping[str, str], sections: Sequence[tuple[str, st
 
     def span(m: re.Match[str]) -> str:
         a, b = order.get(m.group(1)), order.get(m.group(2))
-        return m.group(0) if a is None or b is None else (f"Sections {a}–{b}" if current_language() == "en"
-                                                      else f"第 {a} 到第 {b} 节")
+        return m.group(0) if a is None or b is None else tr("Sections {a}–{b}", lang=current_language(), a=a, b=b)
 
     def section(m: re.Match[str]) -> str:
         name = heading.get(m.group(1))

@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from evowiki.assistant.attachments import GONE_DETAIL, AttachmentGone, AttachmentUnusable
 from evowiki.assistant.contracts import (
+    AreaModelOut,
     ErrorEv,
     ForgetFactOut,
     ForgetIn,
@@ -54,7 +55,7 @@ from evowiki.assistant.contracts import (
 from evowiki.assistant.service import AssistantService
 from evowiki.bot.actions import ActionRefused
 from evowiki.i18n import current_language, tr
-from evowiki.llm.usage_control import PICK_KEY
+from evowiki.llm.usage import AREAS, Area
 from evowiki.memory.forget import ELSEWHERE, RETRY_DETAIL, UNAVAILABLE, ForgetService
 from evowiki.service.deps import Services, current_user, get_services
 from evowiki.service.rsi_runs import rsi_tick
@@ -78,8 +79,6 @@ def create_session(body: SessionCreateIn, svc: Svc, uid: User) -> SessionCreateO
     return _assistant(svc).create_session(uid, body)
 
 
-# Model and reasoning share one persisted choice across the user's calls.
-MODEL_GROUP = PICK_KEY
 MODEL_OFF = "这个模型现在不能用"
 
 
@@ -92,7 +91,7 @@ def model_error(code: str, message: str, *, missing: bool = False, invalid: bool
     return exc
 
 
-def _models(svc: Svc, uid: str) -> ModelsOut:
+def _models(svc: Svc, uid: str, area: Area = "assistant") -> ModelsOut:
     from evowiki.llm.catalog import LEVEL_NAMES
     from evowiki.wikiapp.repo import PgRepo, UnknownUser
     try:
@@ -100,7 +99,7 @@ def _models(svc: Svc, uid: str) -> ModelsOut:
     except UnknownUser:
         lang = current_language()  # Model catalog is also available before account creation.
     from evowiki.runtime.models import model_states
-    from evowiki.store.usage import chosen_models, latest_attempt
+    from evowiki.store.usage import chosen_models, latest_attempt, reasoning_key
 
     choice = svc.models
     with svc.pool.connection() as conn:
@@ -110,28 +109,36 @@ def _models(svc: Svc, uid: str) -> ModelsOut:
                                   conn, providers, model, since=choice.health_since if choice else None),
                               choice.catalog if choice else None,
                               choice.unavailable if choice else None)
-    current = choice.current(picked.get(MODEL_GROUP)) if choice else picked.get(MODEL_GROUP)
-    reasoning = choice.reasoning(current, picked.get("reasoning")) if choice and current else None
+
+    def pick(of: Area) -> AreaModelOut:
+        current = choice.current(picked.get(of)) if choice else picked.get(of)
+        reasoning = choice.reasoning(current, picked.get(reasoning_key(of))) if choice and current else None
+        return AreaModelOut(area=of, current=current, reasoning=reasoning)
+
+    areas = tuple(pick(of) for of in AREAS)
+    own = next(a for a in areas if a.area == area)
     return ModelsOut(models=tuple(ModelOut(
         id=m.id, name=m.name, provider=m.provider, provider_name=m.provider_name,
         available=m.available, reason=tr({"pricing_missing": "Model pricing is not configured. Open model settings.",
                                         "provider_unavailable": "The model connection is not ready. Check its API key and SDK."}.get(m.reason, m.reason), lang=lang),
         levels=tuple(LevelOut(reasoning=level, name=tr(LEVEL_NAMES[level], lang=lang)) for level in m.levels))
-        for m in states), current=current, reasoning=reasoning)
+        for m in states), current=own.current, reasoning=own.reasoning, areas=areas)
 
 
 @router.get("/models")
-def list_models(svc: Svc, uid: User) -> ModelsOut:
-    """Configured catalog and this user's concrete model/reasoning choice; no model probes."""
-    return _models(svc, uid)
+def list_models(svc: Svc, uid: User, area: Area = "assistant") -> ModelsOut:
+    """Configured catalog and this user's concrete model/reasoning choices; no model probes."""
+    return _models(svc, uid, area)
 
 
 @router.post("/model")
 def pick_model(body: ModelIn, svc: Svc, uid: User) -> ModelsOut:
-    """Validate the complete choice before atomically persisting model and reasoning."""
+    """Validate the complete choice before atomically persisting model and reasoning (of one area,
+    or of every area for `all`, based on the assistant's)."""
     from evowiki.store.usage import set_model_choice
 
-    out = _models(svc, uid)
+    area: Area = "assistant" if body.area == "all" else body.area
+    out = _models(svc, uid, area)
     model = body.model or out.current
     state = next((m for m in out.models if m.id == model), None)
     if state is None:
@@ -145,8 +152,9 @@ def pick_model(body: ModelIn, svc: Svc, uid: User) -> ModelsOut:
     if reasoning not in spec.levels:
         raise model_error("reasoning_unsupported", "This model does not support this reasoning level.", invalid=True)
     with svc.pool.connection() as conn:
-        set_model_choice(conn, uid, model, reasoning, now=svc.clock())
-    return _models(svc, uid)
+        set_model_choice(conn, uid, AREAS if body.area == "all" else (area,), model, reasoning,
+                         now=svc.clock())
+    return _models(svc, uid, area)
 
 
 @router.get("/sessions")

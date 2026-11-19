@@ -333,9 +333,10 @@ def test_file_extension_from_mime(c):
         sid = upload(c, name=name).json()["id"]
         cd = c.get(f"/wiki/sources/{sid}/file", headers=H("u1")).headers["content-disposition"]
         assert cd.endswith(ext)
-    from evowiki.service.routes_sources import _EXT_BY_MIME, _mime
-    assert _EXT_BY_MIME[_mime("image", "a.jpeg")] == ".jpg"
-    assert _EXT_BY_MIME[_mime("image", "a.webp")] == ".webp"
+    from evowiki.service.routes_sources import _EXT_BY_MIME
+    from evowiki.sources.add_source import mime_of
+    assert _EXT_BY_MIME[mime_of("image", "a.jpeg")] == ".jpg"
+    assert _EXT_BY_MIME[mime_of("image", "a.webp")] == ".webp"
 
 
 def test_failed_start_marks_failed_and_503(c, services):

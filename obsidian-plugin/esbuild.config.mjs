@@ -18,6 +18,20 @@ const evouiFrame = {
 };
 
 const prod = process.argv[2] === "production";
+
+// Production: the dev-only fakes and demo data count as free of side effects, so once `__EVOWIKI_DEV__` (false) has
+// removed the demo branches nothing keeps them in the bundle.
+const devOnly = {
+  name: "dev-only",
+  setup(build) {
+    if (!prod) return;
+    build.onResolve({ filter: /(^|\/)(fake|fake-[\w-]+|fixtures-demo[\w-]*|goal-fake)$/ }, async (args) => {
+      if (args.pluginData === devOnly.name) return undefined;
+      const r = await build.resolve(args.path, { resolveDir: args.resolveDir, kind: args.kind, importer: args.importer, pluginData: devOnly.name });
+      return r.errors.length > 0 ? { errors: r.errors } : { path: r.path, sideEffects: false };
+    });
+  },
+};
 const ctx = await esbuild.context({
   entryPoints: ["src/main.ts"],
   bundle: true,
@@ -27,8 +41,11 @@ const ctx = await esbuild.context({
   target: "es2021",
   sourcemap: prod ? false : "inline",
   treeShaking: true,
+  // Dev builds only: the demo fixture and the demo wiki (fakes and their data) are dropped from the production bundle.
+  define: { __EVOWIKI_DEV__: prod ? "false" : "true" },
+  minifySyntax: prod,
   outfile: "main.js",
   logLevel: "info",
-  plugins: [evouiFrame],
+  plugins: [evouiFrame, devOnly],
 });
 if (prod) { await ctx.rebuild(); await ctx.dispose(); } else { await ctx.watch(); }

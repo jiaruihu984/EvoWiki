@@ -19,7 +19,7 @@
   "构建提交：{p0}": "Build commit: {p0}",
   "EVOWIKI_EMBED_PROVIDERS 必须是 cpu 或 cuda": "EVOWIKI_EMBED_PROVIDERS must be cpu or cuda",
   "找不到 uv；请按 README 安装后重试": "uv was not found. Install it as described in the README and retry.",
-  "删除运行环境请使用独立解释器：uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py uninstall --remove-runtime（确认预览后加 --apply）": "Use an independent interpreter to remove the runtime: uv run --isolated --no-project --with python-dotenv==1.2.4 python scripts/evowiki_run.py uninstall --remove-runtime (review the preview before adding --apply)",
+  "删除运行环境请使用独立解释器：.\\evowiki-cli uninstall --remove-runtime（确认预览后加 --apply）": "Use an independent interpreter to remove the runtime: .\\evowiki-cli uninstall --remove-runtime (review the preview before adding --apply)",
   "必需 {p0}：未安装；按 README 安装后重试 doctor": "Required {p0}: not installed. Follow the README, then retry doctor.",
   "无法读取版本": "Could not read version",
   "必需 {p0}：{p1}{p2}": "Required {p0}: {p1}{p2}",

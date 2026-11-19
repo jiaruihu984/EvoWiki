@@ -20,7 +20,6 @@ LISTED_SOURCES = ("assistant", "bot", "user")   # user: a page revision it asked
 # (rsi-changes.ts `isShown`: an attempt that never took effect is internal process, not a change
 # the user has to know about)
 LISTED_STATUSES = ("executed", "undone", "failed", "rejected")
-TARGET = "知识库"
 LIMIT = 500
 # the simulator imports `PatchStatus`, so the ledger's statuses map onto it
 STATUS: dict[str, PatchStatus] = {
@@ -45,7 +44,7 @@ def change_out(row: ActionRow, stale: StaleCounts | None = None,
     return ChangeOut(
         patch_id=row.action_id, track="G", status=STATUS[row.status], summary=summary,
         why=why, signals=(), at=row.decided_at or row.created_at,
-        can_undo=can_undo(row, superseded), target=tr("Knowledge base", lang="en") if current_language() == "en" else TARGET, kind=row.scope,
+        can_undo=can_undo(row, superseded), target=tr("Knowledge base", lang=current_language()), kind=row.scope,
         pages_waiting=waiting[row.action_id], pages_failed=failed[row.action_id])
 
 

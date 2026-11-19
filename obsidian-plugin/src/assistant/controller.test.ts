@@ -6,6 +6,7 @@ import { sessionKey, type AssistantSessionStore, type Identity, type Target } fr
 import { MAX_ATTACHMENTS, type SessionOut, type SessionSummaryOut } from "./types";
 import type { AttachmentPort, AttachProgress } from "./attachments";
 import type { SourceOut, WriteOut } from "../wiki/schema";
+import { WritesClock, type WritesSnapshot } from "../wiki/writes-watcher";
 /** A stored call's row fields when the test does not care about them. */
 const NO_ROW = { label: "", group: "", group_label: "", items: [], refs: [] };
 /** The same as the restored turn's row (no label: no row is drawn). */
@@ -25,7 +26,7 @@ function rig(stored: Record<string, string> = {}, start: Identity = JERRY, pageE
   };
   let n = 0;
   const who = { id: start };
-  const ctl = new AssistantController({ api, store, identity: () => who.id, newId: () => `t${++n}`, pageEdited });
+  const ctl = new AssistantController({ api, store, identity: () => who.id, newId: () => `t${++n}`, pageEdited, writes: new WritesClock() });
   return { api, mem, writes, who, ctl };
 }
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -1458,11 +1459,12 @@ describe("action cards in a stored session (replay with the live ledger status)"
   });
 
   it("the wiki watcher's fresh read is used when it has every card page; a stale one or a missing page is asked for", async () => {
-    const run = async (snap: { at: number; writes: WriteOut[] } | null) => {
+    const run = async (snap: WritesSnapshot | null) => {
       const api = new FakeAssistantApi();
       api.sessionOuts.set("ses_cards", STORED);
+      const watcher = new (class extends WritesClock { override snapshot(): WritesSnapshot | null { return snap; } })();
       const ctl = new AssistantController({ api, store: { get: () => "ses_cards", set: () => Promise.resolve() }, identity: () => JERRY,
-        newId: () => "t", sharedWrites: () => snap });
+        newId: () => "t", writes: watcher });
       ctl.show(PAGE); await flush(); await flush();
       const asked = api.actionCalls.filter((c) => c.op === "writes").length;
       ctl.dispose();

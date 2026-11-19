@@ -11,7 +11,7 @@ import type { AssistantSessionStore, Target } from "./session-store";
 import type { ModelIn, ModelsOut } from "./types";
 
 const LEVELS = [{ reasoning: "none", name: "关闭" }, { reasoning: "high", name: "高" }] as const;
-const MODELS: ModelsOut = { current: "deepseek/deepseek-v4-pro", reasoning: "high", models: [
+const MODELS: ModelsOut = { current: "deepseek/deepseek-v4-pro", reasoning: "high", areas: [], models: [
   { id: "deepseek/deepseek-v4-pro", name: "DeepSeek V4 Pro", provider: "deepseek", provider_name: "DeepSeek", available: true, reason: "", levels: [...LEVELS] },
   { id: "openai/gpt-5.4", name: "GPT-5.4", provider: "openai", provider_name: "OpenAI", available: true, reason: "", levels: [{ reasoning: "medium", name: "中" }] },
   { id: "anthropic/claude-opus-4-6", name: "Claude Opus 4.6", provider: "anthropic", provider_name: "Claude", available: false, reason: "未配置 API key", levels: [] }] };

@@ -23,6 +23,7 @@ import { LearnFlow, learnErrorText, nodeOf, partsOf, topRegions, type Entered, t
 import { nextUnit, unknownUses } from "../wiki/learn/reading";
 import type { GoalApi } from "../wiki/learn/goal-api";
 import type { ProgressOut, StepOut, WriteProgressOut } from "../wiki/schema";
+import { sharedWritesFor, type WritesFeed, type WritesSnapshot, type WritesTracker } from "../wiki/writes-watcher";
 import type { GoalResult } from "./goal-chat";
 
 /** The first page to write: the entered block's path (or its single page), the first row's title, the goal. */
@@ -48,6 +49,8 @@ export interface GoalRunHost {
   restartWrite?(pageId: string): Promise<void>;
   /** Something the card shows changed. */
   changed(): void;
+  /** The writes watcher's clock: a page being written is read on it (absent: its writing card is not followed). */
+  writes?: WritesFeed;
   /**
    * The diagnosis's questions are asked in the chat (stage 3 T11: the assistant writes each with ask_check): a message
    * that starts draft `draftId`'s (this run's, the card the learner clicked) in the conversation showing this run;
@@ -57,7 +60,7 @@ export interface GoalRunHost {
   diagnose?(draftId: string, back?: boolean): Promise<boolean | void>;
 }
 
-/** While a page is being written, GET /wiki/progress is read this often (ms) for its writing card. */
+/** While a page is being written, its status is read this often (ms) for its writing card. */
 export const WRITING_POLL_MS = 2000;
 
 export type GoalRunView =
@@ -119,7 +122,13 @@ export class GoalRun {
   private stopped: { pageId: string; title: string } | null = null;
   private step: (() => Promise<void>) | null = null;
   private unsub: () => void;
-  private poll: ReturnType<typeof setTimeout> | null = null;
+  /** The page followed on the writes clock, and when it is read next (null: no read due). */
+  private tracked: { pageId: string; restored: boolean; at: number } | null = null;
+  private untrack: (() => void) | null = null;
+  private readonly tracker: WritesTracker = {
+    due: () => this.tracked?.at ?? null,
+    poll: (snap) => { const t = this.tracked; this.tracked = null; if (t !== null) void this.readTracked(t.pageId, t.restored, snap); },
+  };
   private disposed = false;
 
   constructor(private readonly host: GoalRunHost, readonly actionId: string, private readonly result: GoalResult,
@@ -183,39 +192,44 @@ export class GoalRun {
   }
 
   /**
-   * The page being written: GET /wiki/progress read every WRITING_POLL_MS for its card. `restored`: no write of this
-   * plugin waits for it, so the page's step leaving 写作中 ends it here (written: the link; failed: the line + 重试).
+   * The page being written: its status read every WRITING_POLL_MS (on the writes clock) for its card. `restored`: no write
+   * of this plugin waits for it, so the page's step leaving 写作中 ends it here (written: the link; failed: the line + 重试).
    */
   private track(pageId: string, restored: boolean): void {
-    if (this.poll !== null || (!this.host.api.writes && !this.host.api.progress)) return;
-    this.poll = setTimeout(() => {
-      this.poll = null;
-      void (async () => {
-        const status = await this.pageStatus(pageId);
-        if (this.disposed || this.writing === "" || this.writingId !== pageId) return;
-        if (status.state === "unknown" || status.state === "writing") {
-          this.progress = status.progress; this.host.changed();
-          this.track(pageId, restored);
-          return;
-        }
-        if (!restored) { this.track(pageId, restored); return; }
-        const title = this.writing;
-        this.writing = ""; this.writingId = null; this.progress = null;
-        if (status.state === "failed") {
-          this.failure = GOAL_RUN_COPY.notWritten;
-          this.step = this.write({ pathId: null, pageId, title, goal: this.flow.state.goal });
-        } else this.land(pageId, title);
-        this.host.changed();
-      })();
-    }, WRITING_POLL_MS);
+    const feed = this.host.writes;
+    if (this.tracked !== null || feed === undefined || this.disposed || (!this.host.api.writes && !this.host.api.progress)) return;
+    this.tracked = { pageId, restored, at: Date.now() + WRITING_POLL_MS };
+    this.untrack ??= feed.track(this.tracker);
+    feed.wake();
   }
 
-  /** The page's durable write, rather than whichever page the goal currently suggests. */
-  private async pageStatus(pageId: string): Promise<{ state: "writing" | "written" | "failed" | "unknown"; progress: WriteProgressOut | null }> {
+  private async readTracked(pageId: string, restored: boolean, snap: WritesSnapshot | null): Promise<void> {
+    const status = await this.pageStatus(pageId, snap);
+    if (this.disposed || this.writing === "" || this.writingId !== pageId) return;
+    if (status.state === "unknown" || status.state === "writing") {
+      this.progress = status.progress; this.host.changed();
+      this.track(pageId, restored);
+      return;
+    }
+    if (!restored) { this.track(pageId, restored); return; }
+    const title = this.writing;
+    this.writing = ""; this.writingId = null; this.progress = null;
+    if (status.state === "failed") {
+      this.failure = GOAL_RUN_COPY.notWritten;
+      this.step = this.write({ pathId: null, pageId, title, goal: this.flow.state.goal });
+    } else this.land(pageId, title);
+    this.host.changed();
+  }
+
+  /**
+   * The page's durable write, rather than whichever page the goal currently suggests. `snap`: the writes watcher's read of
+   * the live writes, used while the page is in it.
+   */
+  private async pageStatus(pageId: string, snap: WritesSnapshot | null = null): Promise<{ state: "writing" | "written" | "failed" | "unknown"; progress: WriteProgressOut | null }> {
     const api = this.host.api;
     try {
       if (api.writes) {
-        const write = (await api.writes([pageId])).find((w) => w.page_id === pageId);
+        const write = (sharedWritesFor(snap, [pageId]) ?? await api.writes([pageId])).find((w) => w.page_id === pageId);
         if (!write) return { state: "unknown", progress: null };
         if (write.state === "done") return { state: "written", progress: null };
         if (write.state === "failed" || write.state === "undone" || write.state === "unwritten") return { state: "failed", progress: null };
@@ -230,7 +244,7 @@ export class GoalRun {
   }
 
   private stopTracking(): void {
-    if (this.poll !== null) { clearTimeout(this.poll); this.poll = null; }
+    this.tracked = null;
     this.writingId = null; this.progress = null;
   }
 
@@ -300,7 +314,8 @@ export class GoalRun {
 
   dispose(): void {
     this.disposed = true;
-    if (this.poll !== null) { clearTimeout(this.poll); this.poll = null; }
+    this.tracked = null;
+    this.untrack?.(); this.untrack = null;
     this.unsub(); this.flow.dispose();
   }
 

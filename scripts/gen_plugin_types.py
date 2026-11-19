@@ -310,6 +310,7 @@ def _consts() -> list[Table | Value]:
         v("MAX_ATTACHMENTS", AC.MAX_ATTACHMENTS, "assistant"),
         # ---- service ----
         t("PURPOSE_GROUPS", LU.PurposeGroup, "PurposeGroup", "service"),
+    t("MODEL_AREAS", LU.Area, "Area", "service"),
     ]
 
 

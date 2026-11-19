@@ -703,6 +703,46 @@
    ],
    "type": "object"
   },
+  "AreaModelOut": {
+   "additionalProperties": false,
+   "properties": {
+    "area": {
+     "enum": [
+      "page",
+      "assistant",
+      "background",
+      "rsi"
+     ],
+     "type": "string"
+    },
+    "current": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "reasoning": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "area",
+    "current",
+    "reasoning"
+   ],
+   "type": "object"
+  },
   "AskCardOut": {
    "additionalProperties": false,
    "properties": {
@@ -5444,6 +5484,12 @@
   "ModelsOut": {
    "additionalProperties": false,
    "properties": {
+    "areas": {
+     "items": {
+      "$ref": "#/$defs/AreaModelOut"
+     },
+     "type": "array"
+    },
     "current": {
      "anyOf": [
       {
@@ -5474,7 +5520,8 @@
    "required": [
     "models",
     "current",
-    "reasoning"
+    "reasoning",
+    "areas"
    ],
    "type": "object"
   },
