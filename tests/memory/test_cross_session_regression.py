@@ -9,7 +9,7 @@ from evowiki.agent.compact import CompactPolicy
 from evowiki.assistant.compact import COMPACT_PURPOSE
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import TurnDeps, run_turn
-from evowiki.assistant.session import MemorySessionStore, SessionInfo
+from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.llm.chat import ChatTurn
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog

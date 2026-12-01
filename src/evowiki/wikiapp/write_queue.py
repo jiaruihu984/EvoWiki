@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from evowiki.bot.settings import BotSettings, bot_serves
+from evowiki.contracts.bot_settings import BotSettings, bot_serves
 from evowiki.llm.offpeak import off_peak_through
 from evowiki.wikiapp import path_order
 from evowiki.wikiapp.events import PageMarkedStale, PathRecord, WikiEvent
@@ -49,7 +49,7 @@ from evowiki.wikiapp.state import WikiState
 if TYPE_CHECKING:
     from pydantic import BaseModel
 
-    from evowiki.bot.actions import ActionLedger
+    from evowiki.actions.ledger import ActionLedger
     from evowiki.wikiapp.page_flows import PageDeps
 
 log = logging.getLogger("evowiki.wikiapp.write_queue")
@@ -122,7 +122,7 @@ def next_idle(snap: Snapshot, user_id: str, settings: BotSettings, *,
 class IdleEnv(Protocol):
     def settings(self, user_id: str) -> BotSettings: ...
     def last_seen(self, user_id: str) -> datetime | None:
-        """When his client was last in front of him (`bot.settings.bot_serves`)."""
+        """When his client was last in front of him (`contracts.bot_settings.bot_serves`)."""
         ...
     def parked(self, user_id: str) -> Collection[str]:
         """Path ids of the goals the learner / the Bot paused (B5)."""

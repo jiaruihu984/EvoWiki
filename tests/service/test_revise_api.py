@@ -7,7 +7,7 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from evowiki.bot.actions import ActionLedger
+from evowiki.actions.ledger import ActionLedger
 from evowiki.bot.change_source import LISTED_SOURCES
 from evowiki.deep.store import MemoryAssetStore
 from evowiki.service.app import create_app

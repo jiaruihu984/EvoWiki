@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from evowiki.deep.render import ASSET_CSP
-from evowiki.wikiapp.llm import (
+from evowiki.runtime.llm_calls import (
     LLM_FAILED_DETAIL,
     LLM_FAILURES,
     LLM_UNAVAILABLE,

@@ -31,9 +31,9 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from evowiki.agent.compact import CompactPolicy, choose_cut, overflow_drop
-from evowiki.assistant.forgotten import MASKED
-from evowiki.assistant.session import SessionState, Turn
-from evowiki.assistant.summary import (
+from evowiki.conversation.forgotten import MASKED
+from evowiki.conversation.session import SessionState, Turn
+from evowiki.conversation.summary import (
     EVIDENCE_PARAM,
     CompactReply,
     Recap,

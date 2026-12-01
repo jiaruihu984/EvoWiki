@@ -20,6 +20,12 @@ TESTS_NEW_ONLY = "tests/**"
 # research code, and repo configuration.
 DENIED: tuple[str, ...] = (
     "src/evowiki/harness/**",
+    "src/evowiki/contracts/**",
+    "src/evowiki/behavior/**",
+    "src/evowiki/actions/**",
+    "src/evowiki/deep/pack_apply.py",
+    "src/evowiki/goals/profile_note.py",
+    "src/evowiki/sources/agent_tools.py",
     "src/evowiki/teach/**",
     "src/evowiki/belief/**",
     "src/evowiki/evaluation/**",

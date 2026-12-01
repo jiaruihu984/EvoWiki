@@ -13,9 +13,9 @@ import re
 from pathlib import Path
 
 from evowiki.belief.aspects import AspectEventAdapter
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import WikiEvent
 from evowiki.wikiapp.goal import enter_region
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.repo import MemoryRepo
 from tests.wikiapp.goal_script import PROBE
 from tests.wikiapp.script import Script

@@ -3,14 +3,14 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from evowiki.agent.tools import ToolContext
-from evowiki.assistant.session import MemorySessionStore, SessionInfo
 from evowiki.assistant.tools.memory import (
     NOT_FOUND,
     ReadPastTurnTool,
     SearchMemoryTool,
 )
+from evowiki.contracts.memory import EvidenceRef
+from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.llm.chat import MEMORY_FENCE_HEAD
-from evowiki.memory.contracts import EvidenceRef
 from evowiki.memory.ports import MemoryPorts
 from evowiki.memory.store import Episode, InMemoryMemoryStore, Item
 from evowiki.retrieval.embed import HashingEmbedder

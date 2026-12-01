@@ -426,9 +426,9 @@ def _rows(ledger: Any, info: Any, state: Any, mid: str, data: Any = None
                       if r["status"] == "executed" and r["can_undo"]], [], []
 
     def read() -> dict[str, Any]:
-        from evowiki.assistant.forgotten import prompt_title
+        from evowiki.actions.ledger import can_undo
         from evowiki.assistant.tools.actions import session_of, undoable
-        from evowiki.bot.actions import can_undo
+        from evowiki.conversation.forgotten import prompt_title
         out: dict[str, dict[str, Any]] = {}
         drafts: dict[str, str] = {}     # draft id -> the title of the goal confirmed here
         for c in cards:

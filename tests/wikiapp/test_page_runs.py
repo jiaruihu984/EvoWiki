@@ -8,8 +8,8 @@ import threading
 import pytest
 
 from evowiki.agent import durable
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp import durable_repo, page_flows
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.organize import organize_stream
 from evowiki.wikiapp.page_flows import PageDeps
 from evowiki.wikiapp.page_runs import (

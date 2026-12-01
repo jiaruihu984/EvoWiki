@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import TypeAdapter
 
-from evowiki.goals.intake import QUESTION_RULE, IntakeError
+from evowiki.contracts.intake import IntakeError
+from evowiki.goals.intake import QUESTION_RULE
 from evowiki.goals.path_edit import (
     AddEdit,
     MoveEdit,
@@ -15,8 +16,9 @@ from evowiki.goals.path_edit import (
     ReplaceEdit,
     ReplaceItem,
 )
+from evowiki.runtime.llm_calls import LLMUnavailable
 from evowiki.wikiapp.events import WikiEvent
-from evowiki.wikiapp.llm import LLMUnavailable, require
+from evowiki.wikiapp.llm import require
 from evowiki.wikiapp.node_state import atomic_of
 from evowiki.wikiapp.path_edits import (
     ROWS_UNDO,

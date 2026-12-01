@@ -5,8 +5,8 @@ executors): a backfilled preference is pending (in no page's rules) until he con
 then active; the same candidate retried never makes a second card; a backfilled fact follows its
 ledger row. Scripted consolidation model, no paid call."""
 
+from evowiki.contracts.memory import EvidenceRef, MemoryScope
 from evowiki.memory.consolidate import retry_pending_landings
-from evowiki.memory.contracts import EvidenceRef, MemoryScope
 from evowiki.memory.lander import AutoRuleGuard, NullPreferenceLander, S3PreferenceLander
 from evowiki.memory.search import authority_status
 from evowiki.teach.rule_judge import Verdict

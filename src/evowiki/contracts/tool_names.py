@@ -3,7 +3,7 @@
 is read) without importing an agent; tests/harness/test_tool_names.py keeps it equal to the tools
 the agents really build. A run offers a subset (place_component only with components, the
 assistant"s tools per turn), so an H2 key for a tool absent from one run is skipped there
-(harness/apply.py), while a name outside this registry is never stored, except a forged tool's
+(behavior/apply.py), while a name outside this registry is never stored, except a forged tool's
 (phase 3b P3)."""
 
 import re

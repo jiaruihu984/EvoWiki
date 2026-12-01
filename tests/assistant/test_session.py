@@ -2,14 +2,14 @@ from datetime import timedelta
 
 import pytest
 
-from evowiki.assistant.session import (
+from evowiki.conversation.session import (
     EntryConflict,
     MemorySessionStore,
     SessionInfo,
     fold,
     session_out,
 )
-from evowiki.assistant.summary import render_handoff
+from evowiki.conversation.summary import render_handoff
 from tests.assistant.fakes import INFO, T0, run
 
 
@@ -158,7 +158,7 @@ def test_a_restored_remember_about_me_row_says_what_happened_to_the_fact():
 
 
 def test_conversation_title_rule():
-    from evowiki.assistant.session import conversation_title
+    from evowiki.conversation.session import conversation_title
     assert conversation_title("  什么是 z 分数？ ") == "什么是 z 分数"
     assert conversation_title("what is z?") == "what is z"
     assert conversation_title("讲讲这个。") == "讲讲这个"
@@ -170,7 +170,7 @@ def test_conversation_title_rule():
 
 
 def test_user_sessions_only_owner_and_non_empty():
-    from evowiki.assistant.session import SessionInfo
+    from evowiki.conversation.session import SessionInfo
     store = run(MemorySessionStore())
     store.create(SessionInfo(session_id="s2", user_id="u1", page_id=None, note_concept_id=None,
                              created_at=T0))                      # no entries -> not listed

@@ -12,7 +12,6 @@ from evowiki.assistant.contracts import Done, ErrorEv, MessageIn, TextDelta
 from evowiki.assistant.durable import durable_turn_deps
 from evowiki.assistant.loop import TurnDeps
 from evowiki.assistant.service import AssistantService, SessionBusy
-from evowiki.assistant.session import MemorySessionStore
 from evowiki.assistant.turn_runs import (
     DbosTurnRuns,
     InlineTurnRuns,
@@ -20,6 +19,7 @@ from evowiki.assistant.turn_runs import (
     decode_event,
     encode_event,
 )
+from evowiki.conversation.session import MemorySessionStore
 from evowiki.llm.chat import ChatTurn
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog

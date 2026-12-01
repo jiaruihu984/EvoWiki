@@ -11,13 +11,13 @@ import pytest
 from evowiki.rules.authority import RuleAuthorityError, check
 from evowiki.rules.decisions import Decisions
 from evowiki.rules.drafted import drafted_authority
+from evowiki.rules.events import RuleDecided
 from evowiki.rules.guard import Candidate, check_rule
 from evowiki.teach import spec_ops
 from evowiki.teach.contracts import SpecItem, SpecPatchOp, TeachingSpec
 from evowiki.teach.rule_judge import Verdict
 from evowiki.teach.spec_registry import MemoryRegistry
 from evowiki.wikiapp import teachspec as tspec
-from evowiki.wikiapp.events import RuleDecided
 from evowiki.wikiapp.repo import MemoryRepo
 from evowiki.wikiapp.spec_store import RepoSpecRegistry
 from evowiki.wikiapp.teach import (

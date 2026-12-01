@@ -5,15 +5,16 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
+from evowiki.contracts.prompt_steps import strip_marks
 from evowiki.deep import agent as deep_agent
 from evowiki.llm.models import ModelRef
-from evowiki.llm.prompt_steps import strip_marks
+from evowiki.runtime.llm_calls import PURPOSE_GROUPS
 from evowiki.service import engine
 from evowiki.teach import infer_paths as ip
 from evowiki.teach.contracts import InferParams, Localization, ParamPatchOp, Patch
 from evowiki.teach.rsi_store import PatchRecord
 from evowiki.wikiapp import followup, review_cards, understand
-from evowiki.wikiapp.llm import JSON_PROMPT_VERSION, PURPOSE_GROUPS
+from evowiki.wikiapp.llm import JSON_PROMPT_VERSION
 
 ANTHROPIC = {"ANTHROPIC_API_KEY": "x", "DEEPSEEK_API_KEY": "y"}   # presence only
 DEEPSEEK = {"EVOWIKI_RUNTIME_PROVIDER": "deepseek", "DEEPSEEK_API_KEY": "y"}

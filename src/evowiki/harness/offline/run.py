@@ -10,11 +10,11 @@ silently replaced; a judge error stops the round (fail closed)."""
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.harness.diff import PackDiff
 from evowiki.harness.judge import Comparison, compare
 from evowiki.harness.offline.evalset import OfflineCase, signals_text
 from evowiki.harness.offline.stats import HELD_LOW, CaseResult, Verdict, aa_check, decide
-from evowiki.harness.pack import HarnessPack
 from evowiki.harness.replay import Case, ReplayDeps, ReplayResult, replay, run_all
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.usage import Account

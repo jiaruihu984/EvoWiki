@@ -1,8 +1,8 @@
 import dataclasses
 
+from evowiki.runtime.llm_calls import LLMUnavailable
 from evowiki.sources.document import Block, DocPage, SourceDocument
 from evowiki.sources.toc import build_toc, candidate_lines, heading_lines
-from evowiki.wikiapp.llm import LLMUnavailable
 from tests.sources._fakes import id_gen as ids
 
 

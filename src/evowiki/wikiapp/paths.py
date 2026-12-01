@@ -31,12 +31,13 @@ from evowiki.goals.intake import IntakeConcept, IntakeResult, Subitem
 from evowiki.goals.path import LearningPath, PageStatus, page_spec, plan_path
 from evowiki.goals.path_edit import Item, merge_replan
 from evowiki.llm.run_context import traced_step
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources.exam_store import EXAM_FREQUENT
 from evowiki.wikiapp import progress
 from evowiki.wikiapp.events import PathRecord, PathSaved, WikiEvent
 from evowiki.wikiapp.goal import _existing_lines, _taught, order_relations, page_events_for
 from evowiki.wikiapp.kwrite import Ids, concept_name
-from evowiki.wikiapp.llm import CountingGateway, GatewayJsonLLM
+from evowiki.wikiapp.llm import GatewayJsonLLM
 from evowiki.wikiapp.page_folder import goal_folder
 from evowiki.wikiapp.page_run_store import PageRunRow, PageRunStore
 from evowiki.wikiapp.path_order import shown

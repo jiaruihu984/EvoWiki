@@ -49,12 +49,12 @@ from datetime import datetime
 import psycopg
 
 from evowiki.agent.trace import NotReplayable
+from evowiki.contracts.harness_pack import HarnessInvalid
 from evowiki.deep.agent import SnapshotSeqs
 from evowiki.goals.contracts import SectionRole
 from evowiki.goals.fold import Page
 from evowiki.harness.anchors import MAX_EXEMPLARS, MAX_PROBLEM_CASES
 from evowiki.harness.observe import JOB_SEP
-from evowiki.harness.pack import HarnessInvalid
 from evowiki.harness.replay import NO_SEQS, Case
 from evowiki.harness.replay_assistant import ReplaySourceMissing
 from evowiki.store.trace import deep_runs_for_page

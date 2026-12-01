@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from evowiki.assistant.tools.fetch_url import Fetched, FetchError
 from evowiki.sources import config
+from evowiki.sources.fetch_url import Fetched, FetchError
 from tests.service.conftest import H, parse_sse, signup
 
 FIX = Path(__file__).parent.parent / "fixtures" / "sources"

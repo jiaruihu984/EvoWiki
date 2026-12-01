@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from typing import Literal
 
 from evowiki.bot.facts_types import GoalWeek, PageFacts, UserFacts, WrongAnswer
-from evowiki.bot.settings import BotSettings, TriggerKind
+from evowiki.contracts.bot_settings import BotSettings, TriggerKind
 from evowiki.teach.signal_kinds import HARMFUL_KINDS
 
 log = logging.getLogger(__name__)

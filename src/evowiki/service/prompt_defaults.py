@@ -8,16 +8,15 @@ from functools import cache
 
 from evowiki.assistant import compact as compact_mod
 from evowiki.assistant import loop as loop_mod
+from evowiki.contracts.prompt_steps import STEPS, marked
 from evowiki.deep import agent as deep_agent
 from evowiki.deep.visual import VISUAL_GUIDE
 from evowiki.goals import path
 from evowiki.goals.intake import IntakeConcept, IntakeResult
-from evowiki.llm.prompt_steps import STEPS, marked
 from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE
 from evowiki.service import engine
-from evowiki.sources import match
 from evowiki.sources.summary import SUMMARY_GUIDE
-from evowiki.wikiapp import graph_groups
+from evowiki.wikiapp import graph_groups, source_match
 from evowiki.wikiapp.group_domains import DOMAIN_NAMING_GUIDE
 
 
@@ -31,9 +30,9 @@ def _path() -> str:
 
 
 def _source_match() -> str:
-    cand = match.Candidate(page_id="p1", title="〈页面标题〉", text="〈页面的开头〉", score=0.5,
+    cand = source_match.Candidate(page_id="p1", title="〈页面标题〉", text="〈页面的开头〉", score=0.5,
                            sections=(("s1", "〈资料的一节〉", "〈这一节的开头〉"),))
-    return match._prompt("〈资料的标题〉", [cand])
+    return source_match._prompt("〈资料的标题〉", [cand])
 
 
 RENDER: dict[str, Callable[[], str]] = {

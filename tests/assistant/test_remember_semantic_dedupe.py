@@ -9,7 +9,7 @@ import logging
 from dataclasses import replace
 
 from evowiki.assistant.tools.actions import ALREADY_IN_FORCE, RememberPreferenceTool
-from evowiki.memory.contracts import EvidenceRef, MemoryScope
+from evowiki.contracts.memory import EvidenceRef, MemoryScope
 from evowiki.teach.rule_judge import Verdict
 from evowiki.wikiapp.preferences import land_preference
 from tests.assistant.test_stated_preferences import ctx, env, own_items  # noqa: F401

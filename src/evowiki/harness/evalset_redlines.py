@@ -22,10 +22,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from evowiki.contracts.harness_pack import HarnessPack
+from evowiki.forge.evalset_paths import data_dir
 from evowiki.harness.diff import KeyOp, PackDiff, diff_to_json
-from evowiki.harness.evalset_paths import data_dir
 from evowiki.harness.evalset_relevant import Feedback, relevant
-from evowiki.harness.pack import HarnessPack
 from evowiki.teach.contracts import TeachingSpec
 
 RUN_TIMEOUT_S = 3600

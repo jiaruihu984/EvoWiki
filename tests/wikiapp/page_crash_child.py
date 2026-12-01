@@ -21,10 +21,10 @@ from dbos import DBOS
 from evowiki.agent import dbos_app
 from evowiki.deep.store import PgAssetStore
 from evowiki.deep.writer import PageWriter
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.store.db import make_pool
 from evowiki.store.llm_logs import PgAttemptLog, PgCallLog
 from evowiki.wikiapp import page_flows
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.organize import Writing
 from evowiki.wikiapp.page_flows import PageDeps
 from evowiki.wikiapp.page_run_store import PgPageRunStore

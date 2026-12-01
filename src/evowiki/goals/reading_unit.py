@@ -21,10 +21,10 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from evowiki.contracts.intake import IntakeError
 from evowiki.goals.intake import (
     KNOWN_BLOCK,
     ConceptRef,
-    IntakeError,
     IntakeRelation,
     TopicRef,
     _fence,

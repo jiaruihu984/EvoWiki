@@ -23,7 +23,8 @@ from evowiki.deep.components import ConfigInvalid, validate_config
 from evowiki.deep.contracts import LibraryComponent
 from evowiki.llm.gateway import LLMParseError
 from evowiki.llm.models import LLMRequest
-from evowiki.wikiapp.llm import JSON_SYSTEM, CountingGateway
+from evowiki.runtime.llm_calls import CountingGateway
+from evowiki.wikiapp.llm import JSON_SYSTEM
 
 log = logging.getLogger(__name__)
 

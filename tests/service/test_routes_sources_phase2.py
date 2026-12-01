@@ -8,12 +8,13 @@ from pathlib import Path
 import pytest
 
 from evowiki.llm.providers import ProviderRejectedError
+from evowiki.runtime.llm_calls import PROVIDER_REJECTED_DETAIL
 from evowiki.service import routes_sources
 from evowiki.service.deps import import_deps
-from evowiki.sources import add_source, events, store
+from evowiki.sources import add_source, store
 from evowiki.sources.models import SourceRow
 from evowiki.sources.runs import InlineSourceRuns
-from evowiki.wikiapp.llm import PROVIDER_REJECTED_DETAIL
+from evowiki.wikiapp import source_events
 from tests.runtime.helpers import T0
 from tests.service.conftest import H, parse_sse, signup
 from tests.sources.test_importer import CountingLLM
@@ -120,12 +121,12 @@ def test_ask_upload_then_learn_starts_a_full_import_once(c, box, monkeypatch):
     sid = post(c, TEXT, "a.md", use="ask", session_id="chat1").json()["id"]
     assert started(c) == [f"source:u1:{sid}"]
     calls = []
-    real = events.source_added
+    real = source_events.source_added
 
     def spy(*a, **kw):
         calls.append(a[3])
         return real(*a, **kw)
-    monkeypatch.setattr(events, "source_added", spy)
+    monkeypatch.setattr(source_events, "source_added", spy)
     r = c.post(f"/wiki/sources/{sid}/uses", headers=H("u1"), json={"use": "learn"})
     assert r.status_code == 201 and r.json()["use"] == "learn"
     assert calls == ["learn"]

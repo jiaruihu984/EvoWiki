@@ -453,12 +453,13 @@ def assistant_answer(gateway, case: Case, *, language: Language, user_id: str,
     the session (no explanation: no earlier turn, the question and the follow-up are sent as one
     message); a wrong-answer quote goes in as the selection (Bridge order). `tools` None: the
     real six tools over an empty page store, network disabled."""
-    from evowiki.assistant.contracts import MessageIn, Selection
+    from evowiki.assistant.contracts import MessageIn
     from evowiki.assistant.loop import TurnDeps, run_turn
-    from evowiki.assistant.session import MemorySessionStore, SessionInfo
     from evowiki.assistant.tools import build_tools
     from evowiki.belief.aspects import AspectConfig, AspectK, AspectKView
-    from evowiki.wikiapp.page_reader import InMemoryPageStore
+    from evowiki.conversation.contracts import Selection
+    from evowiki.conversation.session import MemorySessionStore, SessionInfo
+    from evowiki.goals.page_reader import InMemoryPageStore
     from tests.assistant.fakes import T0, Ids
 
     net = NoNetwork()

@@ -21,11 +21,11 @@ import pytest
 
 from evowiki.belief.aspects import Declare
 from evowiki.deep.store import MemoryAssetStore
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.teach.contracts import PageFeedbackIn
 from evowiki.wikiapp.events import PageMarksCleared, PageSaved, WikiEvent
 from evowiki.wikiapp.feedback_loop import READ_TRIES, page_feedback_loop
 from evowiki.wikiapp.kchange import feedback_know
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.organize import PageChanged
 from evowiki.wikiapp.repo import BENIGN_WIKI_EVENTS, Commit, MemoryRepo, WikiConflict
 from evowiki.wikiapp.understand import PURPOSE

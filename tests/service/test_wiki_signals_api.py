@@ -6,11 +6,11 @@ from datetime import timedelta
 
 import pytest
 
+from evowiki.actions.ledger import ActionLedger
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import SessionInfo
-from evowiki.bot.actions import ActionLedger
 from evowiki.bot.change_source import LedgerChangeSource
 from evowiki.bot.executors_hand import HandEditExecutor
+from evowiki.conversation.session import SessionInfo
 from evowiki.teach.contracts import PageFeedbackIn
 from evowiki.teach.signal_kinds import polarity
 from evowiki.wikiapp.feedback import page_feedback_flow

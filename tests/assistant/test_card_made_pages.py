@@ -7,9 +7,9 @@ from datetime import UTC, datetime
 
 import pytest
 
+from evowiki.actions.ledger import ActionRow, made_of
 from evowiki.assistant.contracts import ActionEvent
 from evowiki.assistant.tools.actions import card_of
-from evowiki.bot.actions import ActionRow, made_of
 from evowiki.bot.bot_schemas import ActionOut
 
 NOW = datetime(2026, 10, 15, 9, 0, tzinfo=UTC)

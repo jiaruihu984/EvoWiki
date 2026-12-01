@@ -1,4 +1,4 @@
-"""The match workflow body (`sources.match_flow.run_match`) in a virtual workflow: real Postgres,
+"""The match workflow body (`wikiapp.source_match_flow.run_match`) in a virtual workflow: real Postgres,
 HashingEmbedder, a scripted JsonLLM. No model is ever called."""
 
 from datetime import UTC, datetime
@@ -11,10 +11,9 @@ from evowiki.goals.fold import Page
 from evowiki.llm.gateway import LLMParseError
 from evowiki.llm.usage import Account, BudgetExceededError
 from evowiki.retrieval.embed import HashingEmbedder
-from evowiki.sources import match_flow, store
+from evowiki.sources import store
 from evowiki.sources.document import Block, DocPage, SourceDocument
-from evowiki.sources.match import MatchPlan, MatchVerdict
-from evowiki.sources.match_flow import MatchDeps, run_match, start_match, workflow_id
+from evowiki.wikiapp import source_match_flow
 from evowiki.wikiapp.events import (
     PageRecord,
     PageSaved,
@@ -24,6 +23,8 @@ from evowiki.wikiapp.events import (
     WikiEvent,
 )
 from evowiki.wikiapp.repo import Commit, PgRepo
+from evowiki.wikiapp.source_match import MatchPlan, MatchVerdict
+from evowiki.wikiapp.source_match_flow import MatchDeps, run_match, start_match, workflow_id
 from tests.sources._fakes import FakeLLM
 from tests.sources.test_importer import (
     add_source,
@@ -190,7 +191,7 @@ def test_no_section_vectors_under_the_embedder_fails_without_an_event(flow, capl
     _pool, repo, deps, box = flow
     box["llm"] = llm = FakeLLM()
     other = dataclasses.replace(deps, embedder=HashingEmbedder(dim=64))   # another tag
-    with caplog.at_level("WARNING", logger=match_flow.log.name):
+    with caplog.at_level("WARNING", logger=source_match_flow.log.name):
         assert go(other) == "failed"
     assert "no section vectors" in caplog.text
     assert matched(repo) == [] and box["notified"] == [] and llm.calls == []
@@ -209,8 +210,8 @@ def test_a_deleted_source_is_not_matched(flow):
 def test_start_match_starts_only_for_supplements(flow, monkeypatch):
     pool, _repo, deps, _box = flow
     started: list[str] = []
-    monkeypatch.setattr(match_flow, "_start", lambda wid, u, s: started.append(wid))
-    match_flow.install(deps)
+    monkeypatch.setattr(source_match_flow, "_start", lambda wid, u, s: started.append(wid))
+    source_match_flow.install(deps)
     try:
         start_match("u1", "s1")                          # no use yet: a supplement
         use(pool, "learn")
@@ -219,12 +220,12 @@ def test_start_match_starts_only_for_supplements(flow, monkeypatch):
         use(pool, "supplement", "s3")
         start_match("u1", "s3")
     finally:
-        match_flow.uninstall()
+        source_match_flow.uninstall()
     assert started == ["source_match:u1:s1", "source_match:u1:s3"]
 
 
 def test_start_match_never_raises(monkeypatch):
-    match_flow.uninstall()
+    source_match_flow.uninstall()
     start_match("u1", "s1")                              # no deps installed: logged only
 
 
@@ -255,15 +256,15 @@ def test_a_supplement_use_starts_the_match_once_committed(flow, monkeypatch):
     """C's 资料加入 hook: a supplement use on a material whose import is done starts the match,
     but only after the use's transaction committed (a workflow reading the uses earlier could
     end for good under its fixed id)."""
-    from evowiki.sources import events
+    from evowiki.wikiapp import source_events
     pool, _repo, deps, _box = flow
     use(pool, "learn")                                   # not matched on its own
     started: list[tuple[str, str]] = []
-    monkeypatch.setattr(match_flow, "start_match", lambda u, s: started.append((u, s)))
-    match_flow.install(deps)
+    monkeypatch.setattr(source_match_flow, "start_match", lambda u, s: started.append((u, s)))
+    source_match_flow.install(deps)
     try:
         with pool.connection() as conn:
-            events.source_added(conn, "u1", "s1", "supplement", NOW)
+            source_events.source_added(conn, "u1", "s1", "supplement", NOW)
             import time
             time.sleep(0.3)
             assert started == []                         # not committed yet
@@ -272,40 +273,40 @@ def test_a_supplement_use_starts_the_match_once_committed(flow, monkeypatch):
         # a material still importing: its own on_ready starts the match later, not the hook
         add_source(pool, "s3", b"x", kind="text")
         with pool.connection() as conn:
-            events.source_added(conn, "u1", "s3", "supplement", NOW)
+            source_events.source_added(conn, "u1", "s3", "supplement", NOW)
         _hook_threads_done()
         # other uses start nothing
         with pool.connection() as conn:
-            events.source_added(conn, "u1", "s1", "exam", NOW)
+            source_events.source_added(conn, "u1", "s1", "exam", NOW)
         _hook_threads_done()
     finally:
-        match_flow.uninstall()
+        source_match_flow.uninstall()
     assert started == [("u1", "s1")]
 
 
 def test_a_rolled_back_supplement_use_starts_nothing(flow, monkeypatch, caplog):
-    from evowiki.sources import events
+    from evowiki.wikiapp import source_events
     pool, _repo, deps, _box = flow
     started: list[tuple[str, str]] = []
-    monkeypatch.setattr(match_flow, "start_match", lambda u, s: started.append((u, s)))
-    monkeypatch.setattr(match_flow, "USE_WAIT_S", 0.3)
-    match_flow.install(deps)
+    monkeypatch.setattr(source_match_flow, "start_match", lambda u, s: started.append((u, s)))
+    monkeypatch.setattr(source_match_flow, "USE_WAIT_S", 0.3)
+    source_match_flow.install(deps)
     try:
         with pytest.raises(RuntimeError), pool.connection() as conn:
-            events.source_added(conn, "u1", "s1", "supplement", NOW)
+            source_events.source_added(conn, "u1", "s1", "supplement", NOW)
             raise RuntimeError("the caller failed after the use")
         _hook_threads_done()
     finally:
-        match_flow.uninstall()
+        source_match_flow.uninstall()
     assert started == [] and "never became visible" in caplog.text
 
 
 def test_without_a_match_runtime_the_hook_does_nothing(flow):
-    from evowiki.sources import events
+    from evowiki.wikiapp import source_events
     pool, *_ = flow
-    match_flow.uninstall()
+    source_match_flow.uninstall()
     with pool.connection() as conn:
-        events.source_added(conn, "u1", "s1", "supplement", NOW)
+        source_events.source_added(conn, "u1", "s1", "supplement", NOW)
     _hook_threads_done(0.5)
 
 

@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict
 
 from evowiki.agent import durable
 from evowiki.assistant.carryover import RECENT_SESSIONS, is_idle
-from evowiki.assistant.session import Entry, SessionInfo, fold, session_version
+from evowiki.conversation.session import Entry, SessionInfo, fold, session_version
 from evowiki.llm.usage import Account, BudgetExceededError
 from evowiki.memory.consolidate import unconsolidated
 from evowiki.memory.forget import wrapup_workflow_prefix

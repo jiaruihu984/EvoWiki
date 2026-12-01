@@ -52,12 +52,12 @@ from typing import Any
 
 from psycopg_pool import ConnectionPool
 
+from evowiki.contracts.harness_pack import HarnessInvalid, HarnessPack, Value
 from evowiki.forge.patch import replay as forge_replay
 from evowiki.forge.patch.replay import ReplayResult as ChildResult
 from evowiki.harness import gate as gate_mod
 from evowiki.harness.diff import PackDiff
 from evowiki.harness.judge import Comparison, JudgeUnavailable
-from evowiki.harness.pack import HarnessInvalid, HarnessPack, Value
 from evowiki.harness.replay import Case, ReplayDeps, ReplayResult, replay
 from evowiki.harness.replay_cases import (
     CaseNotEncodable,

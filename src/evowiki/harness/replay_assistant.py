@@ -71,9 +71,10 @@ from evowiki.agent.trace import (
     TraceSink,
     finish_failed,
 )
-from evowiki.harness import apply
+from evowiki.behavior import apply
+from evowiki.contracts.harness_pack import HarnessInvalid, HarnessPack
+from evowiki.contracts.prompt_steps import apply_marks
 from evowiki.harness.diff import PackDiff, apply_diff, unmeasured
-from evowiki.harness.pack import HarnessInvalid, HarnessPack
 from evowiki.harness.replay import Case, ReplayResult, candidate_ref
 from evowiki.harness.replay_cases import (
     MISSING_RECORD,
@@ -85,7 +86,6 @@ from evowiki.harness.snapshot import SnapshotBoundary, recorded_at
 from evowiki.llm.chat import ChatRequest, ChatTurn, ToolDef
 from evowiki.llm.gateway import USER_VERSION, Gateway
 from evowiki.llm.models import LLMCall, ModelRef
-from evowiki.llm.prompt_steps import apply_marks
 from evowiki.llm.usage import Account
 from evowiki.wikiapp.refine_service import ReplayFailed
 

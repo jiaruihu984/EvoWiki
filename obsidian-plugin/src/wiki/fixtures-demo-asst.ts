@@ -71,7 +71,7 @@ function flow(f: DemoFlow, now: Date): FlowSpec {
   }
 }
 
-/** The row the server sends as each demo tool starts (assistant/status_line.py's wording for these tools). */
+/** The row the server sends as each demo tool starts (conversation/status_line.py's wording for these tools). */
 function demoStatus(name: string, summary: string | undefined): string {
   switch (name) {
     case "read_page": return summary ? `正在读《${summary}》` : "正在读页面";
@@ -83,7 +83,7 @@ function demoStatus(name: string, summary: string | undefined): string {
   }
 }
 
-/** assistant/tool_rows.py `_past`: what a running line says once done (正在看学习路径 → 看了学习路径). */
+/** conversation/tool_rows.py `_past`: what a running line says once done (正在看学习路径 → 看了学习路径). */
 function demoDone(running: string): string {
   return running.startsWith("正在") && running.length > 3 ? `${running[2]}了${running.slice(3)}` : running;
 }

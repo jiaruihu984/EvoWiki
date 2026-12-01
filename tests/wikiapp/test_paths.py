@@ -7,8 +7,9 @@ import pytest
 from evowiki.belief.aspects import Declare
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.usage import BudgetExceededError
+from evowiki.runtime.llm_calls import PURPOSE_GROUPS, CountingGateway
 from evowiki.wikiapp.kwrite import concept_roles
-from evowiki.wikiapp.llm import JSON_PROMPT_VERSION, PURPOSE_GROUPS, CountingGateway
+from evowiki.wikiapp.llm import JSON_PROMPT_VERSION
 from evowiki.wikiapp.paths import next_path_page, path_out, path_page_done
 from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict
 from evowiki.wikiapp.views import catalog_out, goal_draft_out

@@ -124,7 +124,7 @@ def test_activate_orders_core_then_catalog_and_keeps_only_built_tools(tmp_path):
 
 def test_the_assistant_library_loads_and_every_assistant_tool_has_a_home():
     from evowiki.assistant.skills import CORE, UNDO, library
-    from evowiki.harness.tool_names import TOOLS
+    from evowiki.contracts.tool_names import TOOLS
     lib = library()
     homes = {*CORE, *lib.all_tools(), UNDO}
     assert set(TOOLS["assistant"]) <= homes

@@ -251,7 +251,7 @@ def source_queue(name: str = SOURCE_QUEUE):
     imports are heavy: OCR, vision, embedding, the GPU). Chat attachments have their own
     (`ASK_QUEUE`): the chat waits on them, and a book's import takes many minutes. So has a material
     with no page images (`TEXT_QUEUE`: a web page behind a book it does not share anything with). The
-    GPU stays one at a time (`sources.gpu`). Registered right after the DBOS launch (`register_queue`); a
+    GPU stays one at a time (`evowiki.gpu`). Registered right after the DBOS launch (`register_queue`); a
     launch that did not register them (tests) gets them here, once."""
     from evowiki.agent import dbos_app
     return dbos_app.queue(name, global_concurrency=1)

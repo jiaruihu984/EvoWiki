@@ -424,7 +424,7 @@ def test_forget_removes_request_committed_before_call_log_failure(world, monkeyp
 
 
 def test_request_log_cannot_publish_quote_after_its_source_was_forgotten(world):
-    from evowiki.memory.forget import ForgetBusy
+    from evowiki.contracts.memory import ForgetBusy
     from evowiki.store.trace import PgRequestLog
 
     assert world.service.forget_session("u1", "D", requested_by="test").state == "committed"

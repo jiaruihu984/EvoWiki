@@ -9,8 +9,9 @@ from datetime import timedelta
 
 import pytest
 
+from evowiki.contracts.memory import EvidenceRef, MemoryScope
+from evowiki.goals.profile_note import HOW
 from evowiki.memory.consolidate import Candidate, retry_pending_landings
-from evowiki.memory.contracts import EvidenceRef, MemoryScope
 from evowiki.memory.lander import (
     AutoRuleGuard,
     Deferred,
@@ -20,7 +21,6 @@ from evowiki.memory.lander import (
     S3PreferenceLander,
 )
 from evowiki.profile.derive import derived
-from evowiki.profile.note import HOW
 from evowiki.teach.rule_judge import Verdict
 from evowiki.wikiapp import teachspec as tspec
 from evowiki.wikiapp.repo import MemoryRepo

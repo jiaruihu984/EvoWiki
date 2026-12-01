@@ -41,7 +41,7 @@ the section that introduces the example (FakeChecker).
 add_practice(kind=interactive) on the seeded page; the practice run writes a pairing block (an EvoUI
 `sentence`) after the page's last text section, checked by the FakeChecker; 确认替换 writes it with the
 page_practice executor.
-There is no DBOS here: `exam_flow`'s workflow start is replaced by the same body on a thread
+There is no DBOS here: `source_exam_flow`'s workflow start is replaced by the same body on a thread
 (`install_inline_exams`, test only) and the import's `on_ready` starts it, as in production.
 Assets live in Postgres (the exam / results routes read them); GET /wiki/assets/{id} is served by
 a deep service without a model. GET /test/exam?user=… lists the items, the self-reports and the
@@ -73,8 +73,8 @@ from threading import Event
 
 import uvicorn
 
+from evowiki.actions.ledger import ActionLedger
 from evowiki.agent import durable
-from evowiki.bot.actions import ActionLedger
 from evowiki.bot.executors_assistant import PagePracticeExecutor, SourceUseExecutor
 from evowiki.bot.practice import DeepPracticeWriter
 from evowiki.clock import SystemClock
@@ -101,21 +101,21 @@ from evowiki.service.deps import (
     exam_deps,
     import_deps,
 )
-from evowiki.sources import exam_flow
 from evowiki.sources.config import PAGE_MARK_RE
-from evowiki.sources.exam_flow import ExamDeps
 from evowiki.sources.excerpts import PooledSourceExcerpts, SourceExcerpt
 from evowiki.sources.runs import InlineSourceRuns
 from evowiki.sources.vision import NoVision
 from evowiki.store.db import make_pool
 from evowiki.store.rsi import PgRsiStore
 from evowiki.teach.contracts import RsiSettings
+from evowiki.wikiapp import source_exam_flow
 from evowiki.wikiapp.organize import Writing
 from evowiki.wikiapp.page_run_store import PgPageRunStore
 from evowiki.wikiapp.page_runs import InlinePageRuns, spawn_thread
 from evowiki.wikiapp.refine_service import DeepService
 from evowiki.wikiapp.refine_spec import WikiSpecSource
 from evowiki.wikiapp.repo import PgRepo
+from evowiki.wikiapp.source_exam_flow import ExamDeps
 from tests.deep.fakes import DEEP_CONFIG, FakeChecker
 from tests.e2e.wiki_backend import FailClosedScript, Unscripted, mount_script_status
 from tests.pg import build_template, fresh_database, start_admin_url
@@ -633,8 +633,8 @@ def assistant_gateway(script: FailClosedScript) -> Gateway:
 
 
 def install_inline_exams(deps: ExamDeps) -> None:
-    """TEST ONLY: this backend has no DBOS, so `exam_flow`'s workflow start is replaced by the same
-    body (`run_exam`) on a thread in a virtual workflow, one run per workflow id (as DBOS would)."""
+    """TEST ONLY: this backend has no DBOS, so `source_exam_flow`'s workflow start is replaced by the
+    same body (`run_exam`) on a thread in a virtual workflow, one run per workflow id (as DBOS would)."""
     started: set[str] = set()
     lock = threading.Lock()
 
@@ -647,15 +647,15 @@ def install_inline_exams(deps: ExamDeps) -> None:
         def body() -> None:
             try:
                 with durable.virtual_workflow(wid):
-                    out = exam_flow.run_exam(deps, user_id, source_id)
+                    out = source_exam_flow.run_exam(deps, user_id, source_id)
                 print(f"[materials_backend] exam run {wid}: {out}", file=sys.stderr, flush=True)
             except BaseException as exc:  # noqa: BLE001 - a test backend: say it and go on
                 print(f"[materials_backend] exam run {wid} crashed: {exc!r}", file=sys.stderr,
                       flush=True)
         threading.Thread(target=contextvars.Context().run, args=(body,), name="exam-run",
                          daemon=True).start()
-    exam_flow.install(deps)
-    exam_flow._start = start
+    source_exam_flow.install(deps)
+    source_exam_flow._start = start
 
 
 def seed_goal(app, user: str) -> dict:
@@ -845,7 +845,7 @@ def main(argv: list[str] | None = None) -> None:
     install_inline_exams(exams)
 
     def on_ready(uid: str, sid: str) -> None:   # import_deps' hook (it sets none without DBOS)
-        exam_flow.start_exam(uid, sid)
+        source_exam_flow.start_exam(uid, sid)
     svc.sources = InlineSourceRuns(dataclasses.replace(import_deps(svc), llm_for=lambda _uid: None,
                                                        on_ready=on_ready))
     # the assistant (chat attachments, mark_source_use) over the scripted chat turn, its actions

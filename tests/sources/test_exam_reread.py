@@ -13,10 +13,10 @@ from evowiki.llm.providers import ProviderRejectedError
 from evowiki.retrieval.embed import HashingEmbedder
 from evowiki.sources import exam_store, store
 from evowiki.sources.exam import ExamPlan, RawItem
-from evowiki.sources.exam_flow import ExamDeps, reread_candidates, run_exam
 from evowiki.sources.models import ExamItem, PageRead
 from evowiki.sources.vision import PageImageRead
 from evowiki.wikiapp.repo import PgRepo
+from evowiki.wikiapp.source_exam_flow import ExamDeps, reread_candidates, run_exam
 from tests.sources._fakes import FakeLLM
 from tests.sources.test_importer import add_source
 from tests.sources.test_importer_vision import Reader, go, make_env, make_pdf, sections
@@ -78,7 +78,7 @@ def reads(pool):
 
 @pytest.mark.parametrize("change", ["rerun", "delete"])
 def test_generation_changed_during_exam_vision_cannot_save_old_read(env, change):
-    from evowiki.sources.exam_flow import _reread
+    from evowiki.wikiapp.source_exam_flow import _reread
 
     pool, deps, _, claude, _ = env
 
@@ -98,14 +98,14 @@ def test_generation_changed_during_exam_vision_cannot_save_old_read(env, change)
 
 
 def test_exam_patch_carries_its_generation_to_the_actual_source_write(env, monkeypatch):
-    from evowiki.sources import exam_flow
     from evowiki.sources.importer import _Deleted
+    from evowiki.wikiapp import source_exam_flow
 
     pool, deps, _, _, _ = env
     before = sections(pool, "s1")
     with pool.connection() as conn:
         store.put_page_reads(conn, "u1", "s1", [PageRead(1, "old exam result", "claude", False)], NOW)
-    live = exam_flow._live_row
+    live = source_exam_flow._live_row
 
     def changed(*args):
         row = live(*args)
@@ -113,9 +113,9 @@ def test_exam_patch_carries_its_generation_to_the_actual_source_write(env, monke
             store.bump_run(conn, "u1", "s1")
         return row
 
-    monkeypatch.setattr(exam_flow, "_live_row", changed)
+    monkeypatch.setattr(source_exam_flow, "_live_row", changed)
     with pytest.raises(_Deleted):
-        exam_flow._patch(deps, "u1", "s1", 0, [1])
+        source_exam_flow._patch(deps, "u1", "s1", 0, [1])
     assert sections(pool, "s1") == before
 
 

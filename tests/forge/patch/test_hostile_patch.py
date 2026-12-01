@@ -22,7 +22,7 @@ def tree() -> tuple[frozenset[str], frozenset[str]]:
 
 
 @pytest.mark.parametrize("path", [
-    "src/evowiki/harness/keys.py", "src/evowiki/harness/anchors.py", "src/evowiki/harness/judge_prompt.py",
+    "src/evowiki/contracts/harness_keys.py", "src/evowiki/harness/anchors.py", "src/evowiki/harness/judge_prompt.py",
     "src/evowiki/harness/improver_prompt.py", "src/evowiki/harness/gate.py", "src/evowiki/teach/anchors.py",
     "src/evowiki/store/migrations/0200_x.sql", "src/evowiki/experiments/x.py", "src/evowiki/rsib/x.py",
     "CLAUDE.md", ".claude/settings.json", ".env", "pyproject.toml",

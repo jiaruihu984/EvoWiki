@@ -42,8 +42,7 @@ os.environ.setdefault("EVOWIKI_EMBEDDER", "hash")
 import uvicorn
 
 from evowiki.assistant.turn_runs import DbosTurnRuns
-from evowiki.bot.settings import BotSettings
-from evowiki.harness.source import reader
+from evowiki.contracts.bot_settings import BotSettings
 from evowiki.llm.chat import ChatRequest, ChatTurn, ToolCall
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.scripted import ScriptedChatProvider
@@ -58,6 +57,7 @@ from evowiki.service.deps import (
 )
 from evowiki.store import bot as bot_store
 from evowiki.store.db import make_pool
+from evowiki.store.harness import pack_reader
 from evowiki.store.rsi import PgRsiStore
 from evowiki.teach.contracts import RsiSettings
 from evowiki.wikiapp.repo import Commit, PgRepo
@@ -281,7 +281,7 @@ def build(url: str, pool) -> tuple[Any, Any, Any]:
     svc.page_writing.writer.before_write = model.reset
     svc.assistant = build_assistant(
         # the user's harness pack read per turn, as the service's gateway does (H9 of check 10)
-        svc.pool, assistant_gateway(script).with_harness(reader(svc.pool)), svc.ctx.content,
+        svc.pool, assistant_gateway(script).with_harness(pack_reader(svc.pool)), svc.ctx.content,
         svc.embedder, svc.clock, svc.new_id,
         runs=DbosTurnRuns(), ledger=svc.actions,
         import_source=lambda uid, req: assistant_import(svc, uid, req),

@@ -10,6 +10,7 @@ import pytest
 from evowiki.llm.providers import ProviderRejectedError
 from evowiki.llm.usage import Account, BudgetExceededError
 from evowiki.retrieval.embed import HashingEmbedder
+from evowiki.runtime.llm_calls import LLMUnavailable
 from evowiki.sources import store
 from evowiki.sources.glossary import GlossaryEntry, GlossaryPlan
 from evowiki.sources.importer import (
@@ -24,7 +25,6 @@ from evowiki.sources.models import SourceRow
 from evowiki.sources.runs import InlineSourceRuns, decode_item, encode_item, workflow_id
 from evowiki.sources.summary import SectionSummary
 from evowiki.sources.vision import NoVision
-from evowiki.wikiapp.llm import LLMUnavailable
 from tests.runtime.helpers import make_user
 
 NOW = datetime(2026, 10, 21, 9, 0, tzinfo=UTC)

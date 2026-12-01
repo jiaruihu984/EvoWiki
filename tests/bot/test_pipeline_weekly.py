@@ -9,8 +9,8 @@ import pytest
 from evowiki.bot import pipeline
 from evowiki.bot.pipeline import dispatch, run_daily
 from evowiki.bot.schedule import Slot
-from evowiki.bot.settings import DEFAULT_SETTINGS
 from evowiki.bot.why import recent
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
 from evowiki.store import bot as store
 from evowiki.store import bot_goals
 from evowiki.wikiapp.repo import Commit

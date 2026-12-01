@@ -35,10 +35,10 @@ from evowiki.goals.review import (
     schedule,
     sources_from_page,
 )
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.kchange import _require_cell, k_changed
 from evowiki.wikiapp.kwrite import Ids, apply_in_memory, concept_name, observation_events
 from evowiki.wikiapp.lineage import card_artifact, followup_artifact
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.repo import Commit, Repo, WikiInvalid
 from evowiki.wikiapp.signals import GRADE_OUTCOME, GRADE_TEXT, IDK_TEXT, signal_event
 from evowiki.wikiapp.state import WikiState

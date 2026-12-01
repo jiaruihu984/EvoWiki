@@ -5,7 +5,7 @@ LLM)."""
 
 from datetime import timedelta
 
-from evowiki.bot.actions import ActionLedger
+from evowiki.actions.ledger import ActionLedger
 from evowiki.bot.rsi_approvals import BOT_TRIGGER, LedgerApprovals
 from evowiki.service import rsi_runs
 from evowiki.service.rsi_runs import bot_rsi_runner, cycle_lock

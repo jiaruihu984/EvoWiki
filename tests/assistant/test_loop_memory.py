@@ -10,14 +10,14 @@ from evowiki.agent.tools import ToolResult
 from evowiki.assistant import loop as loop_mod
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import TurnDeps, run_turn
-from evowiki.assistant.session import MemorySessionStore, SessionInfo
 from evowiki.assistant.tools.actions import Grounded, UndoArgs
+from evowiki.contracts.memory import EvidenceRef
+from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.scripted import ScriptedChatProvider
-from evowiki.memory.contracts import EvidenceRef
 from evowiki.memory.ports import MemoryPorts
 from evowiki.memory.recall import RETRIEVAL_VERSION
 from evowiki.memory.store import Episode, InMemoryMemoryStore, Item

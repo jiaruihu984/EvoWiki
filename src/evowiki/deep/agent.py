@@ -61,11 +61,18 @@ from uuid import uuid4
 
 from evowiki.agent import durable
 from evowiki.agent.errors import Cancelled, classify
+from evowiki.agent.fence import fence
 from evowiki.agent.loop import LoopResult, elide, run_loop, run_tool
 from evowiki.agent.spec import AgentSpec, ElidePolicy, LoopLimits, RequestState
 from evowiki.agent.tools import Tool, ToolContext, ToolResult
 from evowiki.agent.trace import NO_TRACE, TraceSink, finish_failed
-from evowiki.deep import skill
+from evowiki.behavior import apply
+from evowiki.behavior.apply import pack_for_run
+from evowiki.contracts.harness_keys import HOOKS, STEPS_H10
+from evowiki.contracts.harness_pack import HarnessInvalid, HarnessPack
+from evowiki.contracts.harness_steps import HookStep, Preset
+from evowiki.contracts.prompt_steps import apply_marks
+from evowiki.deep import pack_apply, skill
 from evowiki.deep.contracts import (
     DroppedInteractive,
     ImageDraft,
@@ -115,13 +122,10 @@ from evowiki.goals.outline_context import (
     k_summary,
     other_pages_text,
 )
+from evowiki.goals.page_reader import WikiPage
 from evowiki.goals.reading import UnitSpan
 from evowiki.goals.scope import ConceptScope
-from evowiki.harness import apply
-from evowiki.harness.apply import pack_for_run
-from evowiki.harness.keys import HOOKS, STEPS_H10
-from evowiki.harness.pack import HarnessInvalid, HarnessPack
-from evowiki.harness.steps import HookStep, Preset
+from evowiki.goals.series import SeriesUpdate
 from evowiki.i18n import language_context
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, ToolDef
 from evowiki.llm.gateway import (
@@ -132,17 +136,13 @@ from evowiki.llm.gateway import (
     ProviderUnavailableError,
 )
 from evowiki.llm.models import LLMCall
-from evowiki.llm.prompt_steps import apply_marks
 from evowiki.llm.providers import notice_error
 from evowiki.llm.usage import Account, BudgetExceededError
-from evowiki.sources.config import fence
 from evowiki.sources.excerpts import SourceExcerpt
 from evowiki.sources.labels import pages_text
 from evowiki.teach.contracts import TeachingSpec
 from evowiki.teach.render import param_lines
 from evowiki.teach.standard import marker
-from evowiki.wikiapp.page_reader import WikiPage
-from evowiki.wikiapp.series import SeriesUpdate
 
 if TYPE_CHECKING:
     from evowiki.sources.reader import SourceReader
@@ -249,7 +249,7 @@ SELF_CHECK_FIX = "自查："       # an H11 after-write note as a must-fix line
 # the user-visible text when the pack picks a model tier this deployment cannot route to (D2);
 # the detail (step, tier) goes only to the log
 UNROUTABLE_TEXT = "这一页现在写不了"
-# every tier any step or hook may name (harness/keys.py anchors): tells a bad stored value apart
+# every tier any step or hook may name (contracts/harness_keys.py anchors): tells a bad stored value apart
 # from a tier this deployment lacks (step_chain)
 # the teaching-standard parts the write step reads up front when the pack sets none (H8
 # wikiapp.refine_spec.write; H8.deep.spec.plan is a dead knob since the plan call is gone)
@@ -1191,7 +1191,7 @@ def refine(inp: RefineInput, gw: Gateway, account: Account | None, checker: Chec
         apply.check_hook_tools(pack, "deep", (*before, *after))
         before_gws = [hook_chain(s) for s in before]     # fail closed before any call
         after_gws = [hook_chain(s) for s in after]
-        evoui_extra = apply.evoui_examples(pack)
+        evoui_extra = pack_apply.evoui_examples(pack)
         catalog: tuple[Mapping[str, str], Mapping[str, tuple[Preset, ...]]] = ({}, {})
         drawing_with: Mapping[str, LibraryComponent] = {}
         # with a visualization step of its own the writer only says what to show: the step sees the library
@@ -1201,7 +1201,7 @@ def refine(inp: RefineInput, gw: Gateway, account: Account | None, checker: Chec
             comps = library.list()
             if apply.toolset(pack, "deep", (PlaceComponentTool(ws),)):   # R2: off = empty library
                 ws.components = {c.component_id: c for c in comps}
-                catalog = apply.components(pack, comps)
+                catalog = pack_apply.components(pack, comps)
         skills = PackSkills(catalog_notes=catalog[0], catalog_presets=catalog[1],
                             evoui_extra=evoui_extra,
                             write_parts=apply.spec_parts(pack, "deep.write", WRITE_SPEC_PARTS))
@@ -1385,9 +1385,9 @@ def practice(inp: RefineInput, gw: Gateway, account: Account | None, checker: Ch
             comps = library.list()
             if apply.toolset(pack, "deep", (PlaceComponentTool(ws),)):   # R2: off = empty library
                 ws.components = {c.component_id: c for c in comps}
-                catalog = apply.components(pack, comps)
+                catalog = pack_apply.components(pack, comps)
         skills = PackSkills(catalog_notes=catalog[0], catalog_presets=catalog[1],
-                            evoui_extra=apply.evoui_examples(pack))
+                            evoui_extra=pack_apply.evoui_examples(pack))
         ws.evoui_extra = skills.evoui_extra
         ws.visual = _visual_step(inp, roster or {}, chain[0], account, checker, images, calls, cancel, drawing_with)
         on_writer(model_of(chain[0]), False, "")

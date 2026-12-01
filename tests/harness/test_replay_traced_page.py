@@ -9,16 +9,16 @@ from datetime import timedelta
 
 import pytest
 
+from evowiki.contracts.harness_pack import EMPTY
 from evowiki.deep.store import MemoryAssetStore, PgAssetStore, PgJobStore
 from evowiki.deep.writer import PageWriter
 from evowiki.harness.cases import select_cases
 from evowiki.harness.diff import PackDiff
-from evowiki.harness.pack import EMPTY
 from evowiki.harness.replay import ReplayDeps, replay
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.store import trace
 from evowiki.teach.contracts import Signal, TeachingSpec
 from evowiki.wikiapp.kchange import feedback_rewrite_stream
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.organize import Writing, organize_stream
 from evowiki.wikiapp.refine_service import DeepService
 from evowiki.wikiapp.refine_spec import WikiSpecSource

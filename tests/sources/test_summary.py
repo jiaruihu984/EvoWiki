@@ -3,9 +3,9 @@ import pytest
 from evowiki.llm.providers import ProviderRejectedError
 from evowiki.llm.usage import Account
 from evowiki.llm.usage_control import DEFAULT_PURPOSE_TIERS, tier_for
+from evowiki.runtime.llm_calls import PURPOSE_GROUPS, LLMUnavailable
 from evowiki.sources.models import SectionRow
 from evowiki.sources.summary import SectionSummary, needs_summaries, summarize, text_hash
-from evowiki.wikiapp.llm import PURPOSE_GROUPS, LLMUnavailable
 from tests.sources._fakes import FakeLLM
 
 

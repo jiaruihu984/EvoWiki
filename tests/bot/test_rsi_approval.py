@@ -6,7 +6,7 @@ it with a reason. Real Postgres, no LLM (track A is a statistical fit; no gatewa
 
 import pytest
 
-from evowiki.bot.actions import ActionLedger
+from evowiki.actions.ledger import ActionLedger
 from evowiki.bot.change_source import LedgerChangeSource
 from evowiki.bot.executors import RsiExecutor
 from evowiki.service import rsi_runs

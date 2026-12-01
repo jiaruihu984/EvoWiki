@@ -6,7 +6,7 @@ The line says what is being done, never how: no tool names, ids, model or prompt
 from the call's arguments, resolved against what the turn already has at hand (`StatusNames`:
 the titles the context pack read, the turn's attachments); an id that is not there gives the
 generic line (「正在读页面」), never the raw id. Every built-in assistant tool has a line
-(`tests/assistant/test_status_line.py` keeps `LINES` equal to harness/tool_names.py's assistant
+(`tests/assistant/test_status_line.py` keeps `LINES` equal to contracts/tool_names.py's assistant
 tools); anything else (a forged tool, the forge's own tools, an unknown name) says `FALLBACK`."""
 
 from collections.abc import Callable, Mapping, Sequence

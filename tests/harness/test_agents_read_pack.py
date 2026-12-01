@@ -1,6 +1,7 @@
 """The three agents read their limits, context sizes, compaction policy and tool texts from the
 user's harness pack (Task 5): an empty pack sends exactly today's requests, a set value takes
-effect, a bad one fails the run, and agent code reads the pack only through `harness.apply`.
+effect, a bad one fails the run, and agent code reads the pack only through the accessors in
+`behavior.apply` and `deep.pack_apply`.
 Scripted providers only: no paid API."""
 
 from dataclasses import replace
@@ -11,12 +12,12 @@ import pytest
 from evowiki.agent import durable
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import TurnDeps, run_turn
-from evowiki.assistant.session import MemorySessionStore
+from evowiki.behavior import apply as harness_apply
+from evowiki.behavior.apply import pack_for_run
+from evowiki.contracts.harness_pack import EMPTY, HarnessPack
+from evowiki.conversation.session import MemorySessionStore
 from evowiki.deep.agent import RefineFailed
 from evowiki.deep.writer import PageWriter, WriteFailed
-from evowiki.harness import apply as harness_apply
-from evowiki.harness.apply import pack_for_run
-from evowiki.harness.pack import EMPTY, HarnessPack
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
@@ -206,6 +207,7 @@ def test_pack_for_run_step_value_is_json(tmp_path):
 @pytest.mark.parametrize("package", ["deep", "assistant", "bot"])
 def test_agent_code_reads_the_pack_only_through_apply(package):
     bad = [f"{p.relative_to(SRC)}: {needle}" for p in (SRC / package).rglob("*.py")
+           if p != SRC / "deep" / "pack_apply.py"
            for needle in ("pack.int(", "pack.text(", "pack.get(", "pack.values",
                           "pack.with_prefix(", "pack.flag(", "pack.choice(", "pack.items(")
            if needle in p.read_text(encoding="utf-8")]

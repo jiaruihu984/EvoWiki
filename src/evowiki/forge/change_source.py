@@ -82,7 +82,7 @@ class ForgePatchChangeSource:
     def _out(conn: Any, user_id: str, row: dict[str, Any]) -> ChangeOut:
         """A patch a harness round evaluated carries its observation points like an h_ row, so a
         patch the system reverted as harmful reads 已自动撤销, not as the learner's undo."""
-        from evowiki.harness.change_source import outcome_fields
+        from evowiki.runtime.harness_outcomes import outcome_fields
         from evowiki.store.harness_rsi import patch_observations
         out = _out(row)
         cid = row["change_id"].removeprefix(forge_undo.PATCH_PREFIX)

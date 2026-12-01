@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from evowiki.goals.intake import IntakeError
+from evowiki.contracts.intake import IntakeError
 from evowiki.goals.path import LearningPath, PathViolation
 from evowiki.llm import run_context
 from evowiki.wikiapp.llm import require

@@ -7,13 +7,13 @@ different records, so neither gets a 409 any more."""
 import pytest
 
 from evowiki.goals.contracts import SectionRole
+from evowiki.goals.series import SeriesUpdate
 from evowiki.teach.contracts import SectionLog
 from evowiki.wikiapp.events import PageSaved, SectionLogsSaved, SeriesUpdated, WikiEvent
 from evowiki.wikiapp.page import mark_done
 from evowiki.wikiapp.path_order import startable
 from evowiki.wikiapp.paths import next_path_page, plan_page
 from evowiki.wikiapp.repo import Commit, MemoryRepo
-from evowiki.wikiapp.series import SeriesUpdate
 from tests.wikiapp.goal_script import auto_probe
 from tests.wikiapp.script import Script
 from tests.wikiapp.test_goal import NOW, Ids

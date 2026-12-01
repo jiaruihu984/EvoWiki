@@ -12,9 +12,9 @@ distinct parts with no `keep`: asked once more, then IntakeError)."""
 
 import pytest
 
+from evowiki.contracts.intake import IntakeError
 from evowiki.goals.intake import (
     ENTER_PURPOSE,
-    IntakeError,
     IntakeScope,
     SplitTrigger,
     _outline_prompt,

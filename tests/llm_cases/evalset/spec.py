@@ -26,7 +26,7 @@ from typing import Any
 
 import yaml
 
-from evowiki.harness.evalset_paths import data_dir, sealed_dir
+from evowiki.forge.evalset_paths import data_dir, sealed_dir
 
 HERE = Path(__file__).resolve().parent
 CASES = HERE / "cases"

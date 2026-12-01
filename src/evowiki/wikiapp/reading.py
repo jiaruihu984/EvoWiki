@@ -57,6 +57,7 @@ from typing import Any
 from psycopg_pool import ConnectionPool
 
 from evowiki.belief.aspects import AspectKView
+from evowiki.contracts.intake import IntakeError
 from evowiki.goals import reading_unit
 from evowiki.goals.blocks import Block
 from evowiki.goals.contracts import cell_id
@@ -64,7 +65,6 @@ from evowiki.goals.guardrails import PageConcept
 from evowiki.goals.intake import (
     DEFAULT_ASPECTS,
     IntakeConcept,
-    IntakeError,
     IntakeResult,
     SourceToc,
 )
@@ -81,6 +81,7 @@ from evowiki.goals.reading import (
 from evowiki.goals.reading_unit import UnitAnalysis, UnitInput, UnitPoint, UnitRow
 from evowiki.goals.regions import GoalMap, MapNode
 from evowiki.llm.run_context import traced_entry
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources import store as source_store
 from evowiki.sources import uses as material_uses
 from evowiki.sources.excerpts import PooledSourceExcerpts, SourceExcerpt
@@ -88,6 +89,7 @@ from evowiki.sources.importer import ImportJob
 from evowiki.sources.labels import source_toc
 from evowiki.sources.models import LinkRow
 from evowiki.sources.runs import SourceRuns
+from evowiki.wikiapp import source_events
 from evowiki.wikiapp.events import GoalMapSaved, PathRecord, PathSaved, ReadingSaved
 from evowiki.wikiapp.goal import (
     DraftResult,
@@ -115,7 +117,6 @@ from evowiki.wikiapp.goal_sources import (
     load_materials,
 )
 from evowiki.wikiapp.kwrite import concept_name, existing_refs
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.page_folder import goal_folder
 from evowiki.wikiapp.reading_view import reading_path_id
 from evowiki.wikiapp.repo import Repo, WikiInvalid
@@ -209,7 +210,8 @@ def understand_use(user_id: str, source_id: str, now: datetime, reruns: list[Imp
         reruns.clear()                 # a retried commit writes (and collects) again
         try:
             _added, rerun = material_uses.record_use(conn, user_id, source_id, "understand",
-                                                     now, goal_id=_goal_id(res))
+                                                     now, source_events.source_added,
+                                                     goal_id=_goal_id(res))
         except LookupError as exc:
             raise GoalSourceError(404, MSG_SOURCE_NOT_FOUND) from exc
         except material_uses.StillReading as exc:

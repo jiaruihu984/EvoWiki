@@ -6,13 +6,13 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from evowiki.actions.ledger import ActionLedger
 from evowiki.agent.tools import ToolResult
 from evowiki.bot import prompts
-from evowiki.bot.actions import ActionLedger
 from evowiki.bot.change_source import LedgerChangeSource
 from evowiki.bot.executors import PromptOverrideExecutor
+from evowiki.contracts.harness_keys import KEYS
 from evowiki.harness import round as hround
-from evowiki.harness.keys import KEYS
 from evowiki.service import routes_harness
 from evowiki.service.app import create_app
 from evowiki.service.harness_defaults import defaults

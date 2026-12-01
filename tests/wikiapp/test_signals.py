@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
-from evowiki.assistant.session import MemorySessionStore, SessionInfo
+from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.goals.diagnostic import IDK
 from evowiki.teach.contracts import PageFeedbackIn, Signal
 from evowiki.wikiapp.events import SignalRecorded, UsageAdded
@@ -239,7 +239,7 @@ def test_page_feedback_validation(env):
 # ---- assistant selections (derived at read time) ----
 
 def test_the_end_of_page_chips_reach_the_round_as_his_words_and_their_chip():
-    from evowiki.assistant.session import Entry, SessionInfo
+    from evowiki.conversation.session import Entry, SessionInfo
     from evowiki.teach.localize import classes_of
     from evowiki.wikiapp.state import WikiState
     at = datetime(2026, 11, 4, tzinfo=UTC)

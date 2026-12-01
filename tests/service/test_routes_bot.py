@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from evowiki.bot.settings import DEFAULT_SETTINGS
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
 from evowiki.store import bot as store
 from tests.runtime.helpers import T0
 from tests.service.conftest import H, signup
@@ -128,7 +128,7 @@ class _Ex:
 
 
 def test_action_routes(client, services):
-    from evowiki.bot.actions import ActionLedger
+    from evowiki.actions.ledger import ActionLedger
     signup(client)
     h = H("u1")
     assert client.get("/wiki/bot/actions", headers=h).status_code == 503
@@ -163,7 +163,7 @@ def test_action_routes(client, services):
 def test_page_suggestions_make_no_chat_chips(client, services):
     """Page chips were removed from the UI 2026-10-21: the list stays empty."""
     from evowiki.assistant.pg_store import PgSessionStore
-    from evowiki.assistant.session import SessionInfo
+    from evowiki.conversation.session import SessionInfo
     signup(client)
     h = H("u1")
     add_page(services, "pg1")
@@ -180,7 +180,7 @@ def test_page_suggestions_make_no_chat_chips(client, services):
 
 
 def test_not_interested_gives_a_preference_row_that_undoes_through_the_ledger(client, services):
-    from evowiki.bot.actions import ActionLedger
+    from evowiki.actions.ledger import ActionLedger
     from evowiki.bot.executors import PreferenceExecutor
     signup(client)
     h = H("u1")
@@ -204,7 +204,7 @@ def test_not_interested_gives_a_preference_row_that_undoes_through_the_ledger(cl
 
 
 def test_actions_carry_their_diff(client, services):
-    from evowiki.bot.actions import ActionLedger
+    from evowiki.actions.ledger import ActionLedger
     signup(client)
     h = H("u1")
     add_page(services, "pg1")
@@ -225,7 +225,7 @@ def test_actions_carry_their_diff(client, services):
 
 class _Revising(_Ex):
     def revise(self, action, draft):
-        from evowiki.bot.actions import ActionRefused
+        from evowiki.actions.ledger import ActionRefused
         if draft.get("bad"):
             raise ActionRefused("已经有这一块了")
         return {**action.content, **draft}
@@ -235,7 +235,7 @@ def test_action_draft_route_keeps_a_card_edit_without_approving(client, services
     """POST /wiki/bot/actions/{id}/draft (H3): the executor's revise stores the edit on the
     waiting row (still proposed); a refused edit is 409 with its text and stores nothing; a row
     that is not waiting, or a kind without revise, is 409; another user's row 404."""
-    from evowiki.bot.actions import ActionLedger
+    from evowiki.actions.ledger import ActionLedger
     signup(client)
     h = H("u1")
     ledger = ActionLedger(services.pool, services.clock, services.new_id,
@@ -264,7 +264,7 @@ def test_action_draft_route_keeps_a_card_edit_without_approving(client, services
 
 
 def test_review_reminder_routes(client, services):
-    from evowiki.bot.actions import ActionLedger
+    from evowiki.actions.ledger import ActionLedger
     from evowiki.bot.executors import PreferenceExecutor
     signup(client)
     h = H("u1")
@@ -295,7 +295,7 @@ def test_his_window_in_front_of_him_is_what_the_bot_goes_by(client, services):
 
 
 def test_reading_the_ledger_takes_a_settled_goal_draft_off_the_waiting_list(client, services):
-    from evowiki.bot.actions import ActionLedger
+    from evowiki.actions.ledger import ActionLedger
     signup(client)
     h = H("u1")
     ledger = ActionLedger(services.pool, services.clock, services.new_id, {"goal_new": _Ex()})

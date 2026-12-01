@@ -27,6 +27,12 @@ from evowiki.goals.guardrails import page_bands, section_of
 from evowiki.goals.page_update import feedback, feedback_observations, feedback_outline
 from evowiki.goals.rewrite_knobs import feedback_instruction
 from evowiki.llm.budget import JobBudget
+from evowiki.runtime.llm_calls import (
+    LLM_BUDGET,
+    LLM_FAILURES,
+    LLM_UNAVAILABLE,
+    CountingGateway,
+)
 from evowiki.sources.cite import CiteIssue
 from evowiki.teach.contracts import SectionLog
 from evowiki.wikiapp.events import (
@@ -44,12 +50,6 @@ from evowiki.wikiapp.kwrite import (
     apply_in_memory,
     observation_events,
     page_spec,
-)
-from evowiki.wikiapp.llm import (
-    LLM_BUDGET,
-    LLM_FAILURES,
-    LLM_UNAVAILABLE,
-    CountingGateway,
 )
 from evowiki.wikiapp.organize import (
     OrganizeItem,

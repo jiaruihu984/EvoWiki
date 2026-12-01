@@ -7,9 +7,9 @@ from itertools import count
 
 import pytest
 
+from evowiki.goals.profile_note import WHO, line_key
 from evowiki.memory.forget import ForgetService, S3SpecForget
 from evowiki.memory.tombstone import Ledger
-from evowiki.profile.note import WHO, line_key
 from evowiki.wikiapp.preferences import REDACTED
 from tests.assistant.test_stated_preferences import LIKES, RULE, ctx, own_items, prefs_env, remember
 from tests.memory.forget_world import FakeHarness

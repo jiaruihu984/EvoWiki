@@ -3,12 +3,12 @@
 import pytest
 
 from evowiki.goals.path import LearningPath, PathPage
+from evowiki.runtime.llm_calls import LLMFailed, LLMUnavailable
 from evowiki.store.locks import session_lock
 from evowiki.wikiapp.events import PathRecord, PathSaved, WikiEvent
 from evowiki.wikiapp.followup import PURPOSE
 from evowiki.wikiapp.goal_check import PREFIX, complete_page, goal_cells
 from evowiki.wikiapp.kchange import answer_check
-from evowiki.wikiapp.llm import LLMFailed, LLMUnavailable
 from evowiki.wikiapp.page import mark_done
 from evowiki.wikiapp.repo import Commit, PgRepo, WikiConflict
 from tests.runtime.helpers import make_user

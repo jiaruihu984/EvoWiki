@@ -113,8 +113,6 @@ def publish(conn: Any, user_id: str, kind: str, key: str, *, expected_version: i
 
 
 def invalidate_sources(conn: Any, user_id: str, nodes: Sequence[str]) -> int:
-    from evowiki.memory.lexical import invalidate
-    invalidate(user_id)
     if not nodes:
         return 0
     conn.execute("update dream_pending set revision=revision+1,processed=0 where user_id=%s "

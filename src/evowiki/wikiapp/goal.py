@@ -112,6 +112,7 @@ from evowiki.llm.deadline import on_reply_started
 from evowiki.llm.run_context import traced_entry
 from evowiki.nodes.model import NodeRec, Relation
 from evowiki.plain_text import norm_name
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import (
     ConceptName,
     ConceptsNamed,
@@ -141,7 +142,7 @@ from evowiki.wikiapp.kwrite import (
     existing_refs,
     observation_events,
 )
-from evowiki.wikiapp.llm import CountingGateway, GatewayJsonLLM, require
+from evowiki.wikiapp.llm import GatewayJsonLLM, require
 from evowiki.wikiapp.node_state import child_nodes as node_children
 from evowiki.wikiapp.node_state import (
     enter_kind,

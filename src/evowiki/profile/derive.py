@@ -5,7 +5,7 @@
 - 已经会的: K only. Per point, the aspects K holds as 确定会 / 可能会, and the lines he wrote here
   himself that K keeps as his self-reports (`profile.known`: the K note of each, verbatim).
 - 还不会的: points with an aspect he got wrong or is shaky on, in plain words. Only K: a chat
-  summary (assistant/summary.py) is never mastery or preference evidence — its learning items are
+  summary (conversation/summary.py) is never mastery or preference evidence — its learning items are
   his own words or answers as one session saw them, and its requests hold for that session only.
 - 怎么学比较好: his own teaching-spec rules (stated in the chat or typed, and adopted ones):
   `guidelines.said_rules`; the spec is their one store.
@@ -18,8 +18,8 @@ from datetime import datetime
 
 from evowiki.belief.aspects import AspectKView
 from evowiki.goals.contracts import Aspect, Band
+from evowiki.goals.profile_note import GAPS, HOW, KNOWN, WANT, WHERE
 from evowiki.profile.known import PLAIN, PROFILE_REF
-from evowiki.profile.note import GAPS, HOW, KNOWN, WANT, WHERE
 from evowiki.wikiapp.guidelines import said_rules
 from evowiki.wikiapp.kwrite import concept_name
 from evowiki.wikiapp.page_run_store import PageRunRow

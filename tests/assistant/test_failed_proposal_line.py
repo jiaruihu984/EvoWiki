@@ -2,8 +2,8 @@
 from types import SimpleNamespace
 
 from evowiki.agent.tools import ProposalDraft
-from evowiki.assistant.contracts import ProposalOut, ProposalStateOut
 from evowiki.assistant.turn_skills import TurnSkills
+from evowiki.conversation.contracts import ProposalOut, ProposalStateOut
 
 
 def lines(status):

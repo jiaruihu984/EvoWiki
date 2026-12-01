@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from evowiki.bot.actions import ActionLedger, NotDecidable
+from evowiki.actions.ledger import ActionLedger, NotDecidable
 from evowiki.bot.executors import PreferenceExecutor
 from evowiki.bot.pipeline import dispatch
 from evowiki.bot.suggestions import (
@@ -15,8 +15,8 @@ from evowiki.bot.suggestions import (
     review_react,
     review_reminder,
 )
-from evowiki.bot.suppression import suppressed_until
 from evowiki.bot.why import recent, why
+from evowiki.contracts.bot_suppression import suppressed_until
 from evowiki.store import bot as store
 from tests.runtime.helpers import make_user
 

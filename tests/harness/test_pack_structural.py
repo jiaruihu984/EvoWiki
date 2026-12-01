@@ -1,7 +1,7 @@
 import pytest
 
-from evowiki.harness.keys import HOOKS
-from evowiki.harness.pack import EMPTY, HarnessInvalid, HarnessPack, validate
+from evowiki.contracts.harness_keys import HOOKS
+from evowiki.contracts.harness_pack import EMPTY, HarnessInvalid, HarnessPack, validate
 
 
 def _step(at="deep.before_write"):

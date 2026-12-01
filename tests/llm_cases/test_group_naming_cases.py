@@ -9,8 +9,9 @@ answer. The call's subject is the user (its call log, and so its cache, is the u
 
 import pytest
 
-from evowiki.llm.prompt_steps import STEP_BY_KEY, marked, step_of, strip_marks
+from evowiki.contracts.prompt_steps import STEP_BY_KEY, marked, step_of, strip_marks
 from evowiki.nodes import NodeGraph, NodeRec, Relation, cluster
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp import graph_groups
 from evowiki.wikiapp.graph_groups import (
     GroupAsk,
@@ -22,7 +23,6 @@ from evowiki.wikiapp.graph_groups import (
     settle,
     to_name,
 )
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.state import WikiState
 from tests.llm_cases.graph_demo import ML_NODES, ml_graph
 from tests.wikiapp.script import Script

@@ -4,8 +4,8 @@ material put to an `exam` use has finished its full import, extract its question
 them (`sources.exam_store.replace_items`) with a summary in the material's progress record
 (`progress.exam`: state extracting / done / failed and the counts the card shows).
 
-Two hooks start it, like `match_flow`: `start_exam` is the import's `on_ready` (the use came
-first), `start_exam_after_use` the 资料加入 hook (`sources.events.source_added`) for an exam use
+Two hooks start it, like `source_match_flow`: `start_exam` is the import's `on_ready` (the use came
+first), `start_exam_after_use` the 资料加入 hook (`wikiapp.source_events.source_added`) for an exam use
 added after the import ended. The workflow id is `source_exam:<user>:<source>:<run_gen>` for the
 import's start (a second start of the same import run returns the first workflow, a re-import
 extracts again) and `...:<run_gen>:<use_id>` for a use's start (a new exam use, e.g. 「这是往年题」
@@ -61,6 +61,7 @@ from evowiki.goals.observe import JsonLLM
 from evowiki.llm.providers import ProviderRejectedError
 from evowiki.llm.run_context import traced_entry
 from evowiki.retrieval.embed import Embedder
+from evowiki.runtime.llm_calls import LLM_BUDGET
 from evowiki.sources import exam_store, store
 from evowiki.sources.exam import REREAD_CODES, Previous, extract_items, problem_code
 from evowiki.sources.exam_attach import NodeChoice, attach_items
@@ -70,12 +71,11 @@ from evowiki.sources.summary import text_hash
 from evowiki.sources.vision import NoVision, VisionReader
 from evowiki.store.locks import user_writer
 from evowiki.wikiapp import kwrite
-from evowiki.wikiapp.llm import LLM_BUDGET
 from evowiki.wikiapp.path_order import shown
 from evowiki.wikiapp.repo import Repo, Snapshot
 from evowiki.wikiapp.source_view import _goal_nodes
 
-log = logging.getLogger("evowiki.sources.exam_flow")
+log = logging.getLogger("evowiki.wikiapp.source_exam_flow")
 
 DETAIL_FAILED = "题目没抽出来，请重试"
 DETAIL_PENDING = "题目没挂上，请重试"

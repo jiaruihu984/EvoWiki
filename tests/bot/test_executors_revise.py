@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from evowiki.bot.actions import STALE_DETAIL, ActionLedger, NotDecidable, can_undo
+from evowiki.actions.ledger import STALE_DETAIL, ActionLedger, NotDecidable, can_undo
 from evowiki.bot.executors_revise import PageReviseExecutor
 from evowiki.deep.contracts import InteractiveDraft, Probe, RenderCheck
 from evowiki.deep.store import MemoryAssetStore

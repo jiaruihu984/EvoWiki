@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
 from evowiki.localday import local_date
 
 

@@ -34,8 +34,8 @@ from typing import TYPE_CHECKING, Any, Literal
 from dbos import DBOS
 from pydantic import BaseModel, ConfigDict
 
+from evowiki.actions.ledger import ActionRefused
 from evowiki.agent import durable
-from evowiki.bot.actions import ActionRefused
 from evowiki.deep.contracts import AssetMeta, RenderCheck, embed_block
 from evowiki.deep.evoui import asset_fence, block_fence, block_json
 from evowiki.deep.evoui.contracts import EvoUIBlock

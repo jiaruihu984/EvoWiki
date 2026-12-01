@@ -9,8 +9,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from evowiki.assistant.forgotten import NOTHING, Forgotten
-from evowiki.assistant.session import Entry, SessionInfo, SessionState, SessionStore, fold
+from evowiki.conversation.forgotten import NOTHING, Forgotten
+from evowiki.conversation.session import Entry, SessionInfo, SessionState, SessionStore, fold
 from evowiki.goals.context import Part, assemble, estimate_tokens
 from evowiki.llm.chat import memory_fenced
 
@@ -35,7 +35,7 @@ class CarryOver:
     page_summary: str
     page_recent: tuple[str, ...] = ()      # newest first
     recalled: tuple[dict, ...] = ()
-    forgot: bool = False                   # he has confirmed forgetting something (assistant/forgotten.py)
+    forgot: bool = False                   # he has confirmed forgetting something (conversation/forgotten.py)
 
 
 def _state(store: SessionStore, info: SessionInfo) -> SessionState | None:

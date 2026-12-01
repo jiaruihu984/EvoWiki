@@ -1,14 +1,14 @@
-"""P0 (RSI permission audit 2026-10-28) on master's anchor marks (`llm.prompt_steps.Step.anchor`,
+"""P0 (RSI permission audit 2026-10-28) on master's anchor marks (`contracts.prompt_steps.Step.anchor`,
 harness/anchors.H1_CLOSED_STEPS, diff.closed_h1): the harness improver (track H) never rewrites
 the feedback reader nor the teaching import (RSI-B's own prompts retired with it on 2026-10-29). diff.refuse refuses them, read_pack does not list them, and the re-check at apply
 (round._check) refuses them. The user still sets them. Fake models only."""
 
 import pytest
 
+from evowiki.contracts.harness_pack import EMPTY
 from evowiki.harness import round as round_mod
 from evowiki.harness.anchors import H1_CLOSED_STEPS
 from evowiki.harness.diff import KeyOp, PackDiff, closed_h1, refuse
-from evowiki.harness.pack import EMPTY
 from evowiki.service.harness_defaults import defaults
 from evowiki.store import harness as pack_store
 from tests.harness.test_improver_3b import KEY_ROW, _pack

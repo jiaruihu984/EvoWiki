@@ -72,15 +72,15 @@ from evowiki.goals.contracts import (
 )
 from evowiki.goals.fold import Page, k_snapshot, states_for
 from evowiki.goals.guardrails import RETIRED_ROLES, DraftOutline, PageSpec
+from evowiki.goals.outline_checks import accept_outline_checks
 from evowiki.goals.outline_context import accept_draft
+from evowiki.goals.page_reader import InMemoryPageStore, WikiPage
+from evowiki.goals.series import SeriesUpdate
 from evowiki.llm.chat import ImagePart
 from evowiki.llm.run_context import reject
 from evowiki.teach.contracts import TeachingSpec
 from evowiki.teach.render import item_text
 from evowiki.teach.standard import CHECKLIST
-from evowiki.wikiapp.checks import accept_outline_checks
-from evowiki.wikiapp.page_reader import InMemoryPageStore, WikiPage
-from evowiki.wikiapp.series import SeriesUpdate
 
 if TYPE_CHECKING:   # the material tools are the assistant's: imported where they are built
     from evowiki.sources.reader import SourceReader
@@ -1391,7 +1391,7 @@ def build_tools(ws: Workspace, *, user_id: str, page_id: str, title: str, kview:
     only as EvoUI blocks, never as HTML). `sources`: the user's materials — list_sources /
     read_source / search_source (shared read tools; the loop fences their results as
     material); None = none of them."""
-    from evowiki.agent.source_tools import ListSourcesTool, ReadSourceTool, SearchSourceTool
+    from evowiki.sources.agent_tools import ListSourcesTool, ReadSourceTool, SearchSourceTool
     pages = DraftPageStore(ws, user_id, page_id, title, other_pages)
     place: list[Tool] = [PlaceComponentTool(ws, checker)] if ws.components else []
     material: list[Tool] = ([ListSourcesTool(sources), ReadSourceTool(sources),

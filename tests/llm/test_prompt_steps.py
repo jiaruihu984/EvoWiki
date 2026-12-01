@@ -11,17 +11,8 @@ from pydantic import BaseModel
 
 from evowiki.assistant import compact as compact_mod
 from evowiki.assistant import loop as loop_mod
-from evowiki.deep import agent as deep_agent
-from evowiki.deep import skill as write_skill
-from evowiki.goals import path
-from evowiki.goals.itemflaws import ITEM_RULES_ZH
-from evowiki.harness.pack import HarnessPack
-from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn
-from evowiki.llm.gateway import Gateway
-from evowiki.llm.log import CallLog
-from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef
-from evowiki.llm.prices import PriceTable
-from evowiki.llm.prompt_steps import (
+from evowiki.contracts.harness_pack import HarnessPack
+from evowiki.contracts.prompt_steps import (
     MARK_CLOSE,
     STEPS,
     apply_marks,
@@ -30,6 +21,15 @@ from evowiki.llm.prompt_steps import (
     step_of,
     strip_marks,
 )
+from evowiki.deep import agent as deep_agent
+from evowiki.deep import skill as write_skill
+from evowiki.goals import path
+from evowiki.goals.itemflaws import ITEM_RULES_ZH
+from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn
+from evowiki.llm.gateway import Gateway
+from evowiki.llm.log import CallLog
+from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef
+from evowiki.llm.prices import PriceTable
 from evowiki.llm.scripted import ScriptedChatProvider, ScriptedProvider
 from evowiki.llm.usage import Account
 from evowiki.llm.usage_control import UsageControl

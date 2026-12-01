@@ -45,9 +45,9 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from evowiki.actions.ledger import ActionRefused, ActionRow, strictest
 from evowiki.agent.effects import payload_hash
 from evowiki.belief.aspects import AspectEvent, Declare, Observe, RetireNote, note_id
-from evowiki.bot.actions import ActionRefused, ActionRow, strictest
 from evowiki.bot.executors_assistant import (
     Ids,
     _Base,
@@ -55,14 +55,23 @@ from evowiki.bot.executors_assistant import (
     _write_undo,
     revise_pages,
 )
-from evowiki.bot.settings import BotSettings, Scope
+from evowiki.contracts.bot_settings import BotSettings, Scope
+from evowiki.contracts.intake import IntakeError
 from evowiki.goals.contracts import CheckItem, OutlineSection, SectionRole, cell_id
 from evowiki.goals.diagnostic import IDK, answer_observation
 from evowiki.goals.fold import Page
-from evowiki.goals.intake import IntakeError, IntakeResult
+from evowiki.goals.intake import IntakeResult
 from evowiki.goals.review import fading
 from evowiki.nodes import GraphError, NodeGraph, Relation, UndoConflict, restore_relations, rewire
 from evowiki.nodes import undo as graph_undo
+from evowiki.runtime.llm_calls import (
+    LLM_BUDGET,
+    LLM_FAILURES,
+    LLM_UNAVAILABLE,
+    CountingGateway,
+    LLMFailed,
+    LLMUnavailable,
+)
 from evowiki.store import bot as store
 from evowiki.wikiapp import teachspec as tspec
 from evowiki.wikiapp.events import (
@@ -77,14 +86,6 @@ from evowiki.wikiapp.graph_changes import NOT_UNDOABLE
 from evowiki.wikiapp.graph_sync import graph_events
 from evowiki.wikiapp.kchange import k_changed
 from evowiki.wikiapp.kwrite import apply_in_memory, observation_events
-from evowiki.wikiapp.llm import (
-    LLM_BUDGET,
-    LLM_FAILURES,
-    LLM_UNAVAILABLE,
-    CountingGateway,
-    LLMFailed,
-    LLMUnavailable,
-)
 from evowiki.wikiapp.node_split import WHY as SPLIT_WHY
 from evowiki.wikiapp.node_split import ask_split, named_split, split_events, split_step
 from evowiki.wikiapp.path_edits import commit_paths, skip_plan
@@ -858,7 +859,7 @@ class ReviewPostponeExecutor(_Graph):
 # --- settings (teaching preferences and restyling: bot.executors_prefs) -------------------------
 
 class SettingsExecutor(_Graph):
-    """`settings`: `bot.settings.BotSettings` fields (「今天别提醒了」「卡少一点」), stored through
+    """`settings`: `contracts.bot_settings.BotSettings` fields (「今天别提醒了」「卡少一点」), stored through
     `store.put_settings` in the effect's transaction. The approval `levels` are the learner's own:
     only a stricter level is accepted (「新建页面先问我」), a loosening one is refused. Undo puts the old values back (refused when a field changed since)."""
 

@@ -8,7 +8,7 @@ The parser lives in its own venv (Python 3.12, torch + `mineru[full]` or `doclin
 request. `EVOWIKI_LAYOUT_PYTHON` names that venv's python (unset = no local reader);
 `EVOWIKI_LAYOUT_BACKEND` picks "mineru" (default) or "docling". The models take most of the card's
 VRAM, so one lock serializes every request and the worker is stopped after IDLE_EXIT_S without
-work. Each read / parse also holds the process's GPU (`sources.gpu.exclusive`, shared with a GPU
+work. Each read / parse also holds the process's GPU (`evowiki.gpu.exclusive`, shared with a GPU
 embedder): it waits while an embedding batch runs, and a GPU embedder stops the idle worker before
 its batch (`release_gpu`; it starts again lazily).
 
@@ -37,7 +37,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
-from evowiki.sources import gpu
+from evowiki import gpu
 from evowiki.sources.document import SourceDocument
 from evowiki.sources.layout_adapt import concat, from_docling, from_mineru
 from evowiki.sources.vision import PageImageRead, has_figure_block, needs_eyes

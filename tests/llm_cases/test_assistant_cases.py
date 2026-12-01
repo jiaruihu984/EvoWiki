@@ -53,7 +53,7 @@ from evowiki.assistant.compact import (
     history_tokens,
     plan_cut,
 )
-from evowiki.assistant.contracts import MessageIn, Selection
+from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import (
     PROMPT_VERSION,
     PURPOSE,
@@ -62,20 +62,28 @@ from evowiki.assistant.loop import (
     quotes_wrong_answer,
     run_turn,
 )
-from evowiki.assistant.session import MemorySessionStore, SessionState, Turn, fold
-from evowiki.assistant.summary import Evidence, Handoff, Learning, Recap, render_handoff, reply_json
 from evowiki.assistant.tools import build_tools
 from evowiki.belief.aspects import AspectConfig, AspectK, AspectKView, DefineConcept
+from evowiki.contracts.prompt_steps import strip_marks
+from evowiki.conversation.contracts import Selection
+from evowiki.conversation.session import MemorySessionStore, SessionState, Turn, fold
+from evowiki.conversation.summary import (
+    Evidence,
+    Handoff,
+    Learning,
+    Recap,
+    render_handoff,
+    reply_json,
+)
 from evowiki.goals.contracts import Aspect
 from evowiki.goals.language import language_rule
+from evowiki.goals.page_reader import InMemoryPageStore
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import Gateway, ProviderOutputError
 from evowiki.llm.log import CallLog
-from evowiki.llm.prompt_steps import strip_marks
 from evowiki.llm.providers import ProviderEmptyOutputError, ProviderTransientError
 from evowiki.llm.scripted import ScriptedChatProvider
 from evowiki.teach.standard import section
-from evowiki.wikiapp.page_reader import InMemoryPageStore
 from tests.assistant.fakes import T0, Data, FakeTool, Ids
 from tests.assistant.test_loop import CFG, INFO, call, setup
 from tests.assistant.tools.conftest import make_page
@@ -643,7 +651,7 @@ def test_v6_regression_commands_are_not_questions():
     the schema refuses one."""
     assert "问了什么" not in COMPACT_SYSTEM
     with pytest.raises(ValueError):                # a stray question list does not fit the schema
-        from evowiki.assistant.summary import CompactReply
+        from evowiki.conversation.summary import CompactReply
         CompactReply.model_validate_json('{"handoff": {}, "learning": {}, "questions": ["好"]}')
 
 
@@ -712,8 +720,8 @@ def test_v6_regression_a_lone_greeting_costs_no_summary_call(tmp_path):
     from datetime import timedelta
     from types import SimpleNamespace
 
-    from evowiki.assistant.session import SessionInfo
     from evowiki.assistant.wrapup import InlineWrapups
+    from evowiki.conversation.session import SessionInfo
 
     store = MemorySessionStore()
     prev = INFO.model_copy(update={"session_id": "s0", "created_at": T0 - timedelta(days=1)})

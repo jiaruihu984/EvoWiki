@@ -36,10 +36,10 @@ from typing import Any
 from fastapi import Request
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import SessionInfo
-from evowiki.memory.contracts import EvidenceRef, MemoryScope
+from evowiki.contracts.memory import EvidenceRef, MemoryScope
+from evowiki.conversation.session import SessionInfo
+from evowiki.goals.profile_note import WANT
 from evowiki.memory.tombstone import FORGET_LEDGER_ENV
-from evowiki.profile.note import WANT
 from evowiki.profile.store import PgProfileStore
 from evowiki.sources.models import SourceRow
 from evowiki.sources.store import add_use, insert_source

@@ -6,13 +6,13 @@ that is no longer valid, or a stored name that is no longer a key, raises Harnes
 closed, never a silent default)."""
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
-from evowiki.harness import tool_names
-from evowiki.harness.keys import Key, key_of
+from evowiki.contracts import tool_names
+from evowiki.contracts.harness_keys import Key, key_of
 
 Value = str | int | bool | list[Any] | dict[str, Any]
 
@@ -44,7 +44,7 @@ def validate(name: str, value: object) -> Value:
         raise HarnessInvalid(f"{name} 不能是空的")
     if len(t) > k.hi:  # type: ignore[operator]
         raise HarnessInvalid(f"{name} 最多 {k.hi} 个字")
-    if "⟦" in t or "⟧" in t:     # guidance marker brackets (llm/prompt_steps.py)
+    if "⟦" in t or "⟧" in t:     # guidance marker brackets (contracts/prompt_steps.py)
         raise HarnessInvalid(f"{name} 里不能有 ⟦ 或 ⟧")
     return t
 
@@ -75,12 +75,14 @@ def _list(k: Key, value: object) -> Value:
 
 
 def _steps(k: Key, value: object) -> Value:
-    from evowiki.harness.steps import parse_steps  # steps imports HarnessInvalid from here
+    from evowiki.contracts.harness_steps import (
+        parse_steps,  # steps imports HarnessInvalid from here
+    )
     return [s.model_dump(mode="json") for s in parse_steps(k.name, value)]
 
 
 def _json(k: Key, value: object) -> Value:
-    from evowiki.harness.steps import parse_examples, parse_presets
+    from evowiki.contracts.harness_steps import parse_examples, parse_presets
     if k.dim == "H12":
         return _h12(k.name, value)
     if k.name == "H8.deep.evoui_examples":
@@ -173,3 +175,6 @@ class HarnessPack:
 
 
 EMPTY = HarnessPack(0, {})
+
+
+HarnessSource = Callable[[str], HarnessPack]

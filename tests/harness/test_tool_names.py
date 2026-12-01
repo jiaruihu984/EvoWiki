@@ -1,4 +1,4 @@
-"""harness/tool_names.TOOLS is static (a pack is checked without importing an agent); this keeps it
+"""contracts/tool_names.TOOLS is static (a pack is checked without importing an agent); this keeps it
 equal to the tools and arguments the agents really build, with every optional tool present."""
 
 from unittest.mock import MagicMock
@@ -10,9 +10,9 @@ from evowiki.assistant.tools.evidence import RecordEvidenceTool
 from evowiki.assistant.tools.read_more import ReadDeps, build_read_tools
 from evowiki.assistant.tools.rough import AskRoughTool, SkipDiagnosisTool
 from evowiki.assistant.turn_skills import inert_tools
+from evowiki.contracts.tool_names import TOOLS
 from evowiki.deep.contracts import RefinePlan
 from evowiki.deep.tools import Workspace, build_tools
-from evowiki.harness.tool_names import TOOLS
 from evowiki.wikiapp.refine_spec import TeachingSpec
 from tests.deep.fakes import PLAN, FakeChecker
 from tests.deep.test_series_prompt import _page

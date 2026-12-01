@@ -24,8 +24,8 @@ from evowiki.agent import lifecycle
 from evowiki.bot import pipeline, runs
 from evowiki.bot.gate import allow_check
 from evowiki.bot.schedule import Slot, daily_slots, slot_decision
-from evowiki.bot.settings import bot_serves
 from evowiki.clock import Clock
+from evowiki.contracts.bot_settings import bot_serves
 from evowiki.store import bot as store_bot
 from evowiki.store.db import fetch_one
 

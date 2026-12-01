@@ -7,7 +7,7 @@ from datetime import datetime
 
 import psycopg
 
-from evowiki.harness.keys import h1_key
+from evowiki.contracts.harness_keys import h1_key
 from evowiki.store import harness
 from evowiki.store.db import fetch_all, fetch_one
 

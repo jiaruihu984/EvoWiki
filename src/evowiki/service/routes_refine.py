@@ -15,10 +15,10 @@ from fastapi.responses import JSONResponse
 
 from evowiki.deep.contracts import AssetMeta, RefineJobOut
 from evowiki.deep.evoui import CSS_PATH, JS_PATH, harness_html, spec_text
+from evowiki.runtime.llm_calls import LLMUnavailable
 from evowiki.service.deps import Services, current_user, get_services
 from evowiki.service.http_common import ASSET_HEADERS
 from evowiki.service.refine_runs import start_refine, start_refine_run
-from evowiki.wikiapp.llm import LLMUnavailable
 from evowiki.wikiapp.refine_service import DeepService
 
 router = APIRouter(prefix="/wiki")

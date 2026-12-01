@@ -7,6 +7,7 @@ from evowiki.llm.gateway import LLMParseError
 from evowiki.llm.providers import ProviderRejectedError
 from evowiki.llm.usage import BudgetExceededError
 from evowiki.retrieval.embed import HashingEmbedder
+from evowiki.runtime.llm_calls import LLMUnavailable
 from evowiki.sources.exam_attach import (
     ATTACH_BATCH,
     ATTACH_CANDIDATES,
@@ -17,7 +18,6 @@ from evowiki.sources.exam_attach import (
     item_text,
 )
 from evowiki.sources.models import ExamItem
-from evowiki.wikiapp.llm import LLMUnavailable
 from tests.sources._fakes import FakeLLM
 
 ASPECTS = ("term", "procedure")

@@ -3,8 +3,9 @@ import json
 import pytest
 
 from evowiki.agent import durable
+from evowiki.contracts.harness_keys import CODER_MAX_TOOL_CALLS
 from evowiki.forge.coder import PROMPT_VERSION, START_FILES, run_coder
-from evowiki.forge.limits import CODER_MAX_NUDGES, CODER_MAX_TOOL_CALLS
+from evowiki.forge.limits import CODER_MAX_NUDGES
 from evowiki.forge.models import ToolExample, ToolRequest
 from evowiki.llm.chat import ChatTurn, ToolCall
 from tests.forge.fakes import InProcessSandbox, ScriptedConverse

@@ -1,4 +1,4 @@
-"""The exam workflow body (`sources.exam_flow.run_exam`) in a virtual workflow, its start hooks
+"""The exam workflow body (`wikiapp.source_exam_flow.run_exam`) in a virtual workflow, its start hooks
 and the 资料加入 trigger: real Postgres, HashingEmbedder, a scripted JsonLLM. No model is ever
 called."""
 
@@ -16,11 +16,15 @@ from evowiki.llm.gateway import LLMParseError
 from evowiki.llm.providers import ProviderRejectedError
 from evowiki.llm.usage import Account, BudgetExceededError
 from evowiki.retrieval.embed import HashingEmbedder
-from evowiki.sources import exam_flow, exam_store, store
+from evowiki.sources import exam_store, store
 from evowiki.sources.document import Block, DocPage, SourceDocument
 from evowiki.sources.exam import ExamPlan, RawItem
 from evowiki.sources.exam_attach import AttachPick, AttachPlan
-from evowiki.sources.exam_flow import (
+from evowiki.sources.models import LinkRow
+from evowiki.wikiapp import source_exam_flow
+from evowiki.wikiapp.events import GoalMapSaved, WikiEvent
+from evowiki.wikiapp.repo import Commit, PgRepo
+from evowiki.wikiapp.source_exam_flow import (
     DETAIL_FAILED,
     ExamDeps,
     run_exam,
@@ -28,9 +32,6 @@ from evowiki.sources.exam_flow import (
     wanted,
     workflow_id,
 )
-from evowiki.sources.models import LinkRow
-from evowiki.wikiapp.events import GoalMapSaved, WikiEvent
-from evowiki.wikiapp.repo import Commit, PgRepo
 from tests.sources._fakes import FakeLLM
 from tests.sources.test_importer import (
     add_source,
@@ -215,7 +216,7 @@ def test_failures_end_failed_with_the_learner_detail(flow, script):
     assert go(deps) == {"state": "failed"}
     # only a passing failure is tried again (after the waits); no model / 402 / the cap are not
     passing = len(script) == 3
-    assert box["slept"] == (list(exam_flow.RETRY_WAITS_S) if passing else [])
+    assert box["slept"] == (list(source_exam_flow.RETRY_WAITS_S) if passing else [])
     assert "再跟我说" not in DETAIL_FAILED
     progress = row(pool).progress
     assert progress["exam"] == {"state": "failed", "detail": DETAIL_FAILED}
@@ -252,14 +253,14 @@ def test_a_material_without_question_text_is_done_with_no_items(flow):
 def test_a_reimport_meanwhile_stores_nothing(flow, monkeypatch):
     pool, _repo, deps, box = flow
     use(pool, "exam")
-    real = exam_flow.attach_items
+    real = source_exam_flow.attach_items
 
     def attach_then_reimport(*a, **kw):
         out = real(*a, **kw)
         with pool.connection() as conn:
             store.bump_run(conn, "u1", "s1")
         return out
-    monkeypatch.setattr(exam_flow, "attach_items", attach_then_reimport)
+    monkeypatch.setattr(source_exam_flow, "attach_items", attach_then_reimport)
     box["llm"] = FakeLLM(ITEMS, PICKS)
     assert go(deps) == {"state": "skipped"}
     assert items(pool) == []
@@ -275,8 +276,8 @@ def test_wanted_needs_an_exam_use():
 def test_start_exam_starts_only_exam_materials_imported_in_full(flow, monkeypatch):
     pool, _repo, deps, _box = flow
     started: list[str] = []
-    monkeypatch.setattr(exam_flow, "_start", lambda wid, u, s: started.append(wid))
-    exam_flow.install(deps)
+    monkeypatch.setattr(source_exam_flow, "_start", lambda wid, u, s: started.append(wid))
+    source_exam_flow.install(deps)
     try:
         start_exam("u1", "s1")                           # no exam use
         use(pool, "exam")
@@ -286,13 +287,13 @@ def test_start_exam_starts_only_exam_materials_imported_in_full(flow, monkeypatc
         start_exam("u1", "s3")
         start_exam("u1", "nope")
     finally:
-        exam_flow.uninstall()
+        source_exam_flow.uninstall()
     assert started == [workflow_id("u1", "s1", row(pool).run_gen)]
     assert started[0].startswith("source_exam:u1:s1:")
 
 
 def test_start_exam_never_raises():
-    exam_flow.uninstall()
+    source_exam_flow.uninstall()
     start_exam("u1", "s1")                               # no deps installed: logged only
 
 
@@ -304,24 +305,24 @@ def _hook_threads_done(timeout: float = 5.0) -> None:
 
 
 def test_an_exam_use_starts_the_extraction_once_committed(flow, monkeypatch):
-    from evowiki.sources import events
+    from evowiki.wikiapp import source_events
     pool, _repo, deps, _box = flow
     started: list[tuple[str, str]] = []
-    monkeypatch.setattr(exam_flow, "start_exam",
+    monkeypatch.setattr(source_exam_flow, "start_exam",
                         lambda u, s, *, use_id=None: started.append((u, s, use_id)))
-    exam_flow.install(deps)
+    source_exam_flow.install(deps)
     try:
         with pool.connection() as conn:
-            uid = events.source_added(conn, "u1", "s1", "exam", NOW, goal_id="m1")
+            uid = source_events.source_added(conn, "u1", "s1", "exam", NOW, goal_id="m1")
             time.sleep(0.3)
             assert started == []                         # not committed yet
         _hook_threads_done()
         assert started == [("u1", "s1", uid)]
         with pool.connection() as conn:                  # other uses start nothing here
-            events.source_added(conn, "u1", "s1", "learn", NOW)
+            source_events.source_added(conn, "u1", "s1", "learn", NOW)
         _hook_threads_done()
     finally:
-        exam_flow.uninstall()
+        source_exam_flow.uninstall()
     assert started == [("u1", "s1", uid)]
 
 
@@ -333,8 +334,8 @@ def test_a_second_exam_use_after_a_failed_run_starts_a_new_run(flow, monkeypatch
     box["llm"] = FakeLLM(BUDGET)
     assert go(deps) == {"state": "failed"}
     started: list[str] = []
-    monkeypatch.setattr(exam_flow, "_start", lambda wid, u, s: started.append(wid))
-    exam_flow.install(deps)
+    monkeypatch.setattr(source_exam_flow, "_start", lambda wid, u, s: started.append(wid))
+    source_exam_flow.install(deps)
     try:
         gen = row(pool).run_gen
         start_exam("u1", "s1")                           # the import's start: the old id
@@ -344,7 +345,7 @@ def test_a_second_exam_use_after_a_failed_run_starts_a_new_run(flow, monkeypatch
                                {**row(pool).progress, "exam": {"state": "extracting"}})
         start_exam("u1", "s1", use_id="use-3")
     finally:
-        exam_flow.uninstall()
+        source_exam_flow.uninstall()
     assert started == [workflow_id("u1", "s1", gen), f"source_exam:u1:s1:{gen}:use-2"]
     with pool.connection() as conn:
         store.set_progress(conn, "u1", "s1", {**row(pool).progress, "exam": {"state": "failed"}})
@@ -358,14 +359,14 @@ def test_on_ready_starts_the_match_and_the_exam_apart(monkeypatch):
     from types import SimpleNamespace
 
     from evowiki.service import deps as service_deps
-    from evowiki.sources import match_flow
+    from evowiki.wikiapp import source_match_flow
     calls: list[str] = []
 
     def boom(_u, _s):
         calls.append("match")
         raise RuntimeError("match down")
-    monkeypatch.setattr(match_flow, "start_match", boom)
-    monkeypatch.setattr(exam_flow, "start_exam", lambda _u, _s: calls.append("exam"))
+    monkeypatch.setattr(source_match_flow, "start_match", boom)
+    monkeypatch.setattr(source_exam_flow, "start_exam", lambda _u, _s: calls.append("exam"))
     svc = SimpleNamespace(pool=None, embedder=HashingEmbedder(), gateway=None, clock=lambda: NOW,
                           durable=object())
     d = service_deps.import_deps(svc)
@@ -397,7 +398,7 @@ def test_a_passing_extraction_failure_is_tried_again_by_itself(flow):
     box["llm"] = FakeLLM(LLMParseError("not json"), ITEMS, PICKS)
     out = go(deps)
     assert out["state"] == "done" and out["attached"] == 2
-    assert box["slept"] == [exam_flow.RETRY_WAITS_S[0]]
+    assert box["slept"] == [source_exam_flow.RETRY_WAITS_S[0]]
 
 
 def test_pending_questions_are_attached_again_by_themselves(flow):
@@ -406,7 +407,7 @@ def test_pending_questions_are_attached_again_by_themselves(flow):
     box["llm"] = llm = FakeLLM(ITEMS, LLMParseError("not json"), PICKS)
     out = go(deps)
     assert out["state"] == "done" and out["attached"] == 2 and out["pending"] == 0
-    assert "detail" not in out and box["slept"] == [exam_flow.RETRY_WAITS_S[0]]
+    assert "detail" not in out and box["slept"] == [source_exam_flow.RETRY_WAITS_S[0]]
     assert [p for _r, p, _t in llm.calls].count("sources.exam_attach") == 2
 
 
@@ -415,10 +416,10 @@ def test_every_attach_batch_failing_keeps_the_items_with_a_pending_detail(flow):
     use(pool, "exam")
     box["llm"] = FakeLLM(ITEMS, *[LLMParseError("not json")] * 3)
     out = go(deps)
-    assert box["slept"] == list(exam_flow.RETRY_WAITS_S)
+    assert box["slept"] == list(source_exam_flow.RETRY_WAITS_S)
     assert out["state"] == "done" and out["pending"] == 3 and out["attached"] == 0
     assert out["unattached"] == 0
-    assert out["detail"] == exam_flow.DETAIL_PENDING
+    assert out["detail"] == source_exam_flow.DETAIL_PENDING
     assert row(pool).progress["exam"] == out
     assert len(items(pool)) == 5
     box["llm"] = FakeLLM(PICKS)                          # said again: attached, no extraction
@@ -429,14 +430,14 @@ def test_every_attach_batch_failing_keeps_the_items_with_a_pending_detail(flow):
 def test_a_material_deleted_before_attaching_makes_no_attach_call(flow, monkeypatch):
     pool, _repo, deps, box = flow
     use(pool, "exam")
-    real = exam_flow._extract
+    real = source_exam_flow._extract
 
     def extract_then_delete(*a):
         out = real(*a)
         with pool.connection() as conn:
             store.soft_delete(conn, "u1", "s1", NOW)
         return out
-    monkeypatch.setattr(exam_flow, "_extract", extract_then_delete)
+    monkeypatch.setattr(source_exam_flow, "_extract", extract_then_delete)
     box["llm"] = llm = FakeLLM(ITEMS)
     assert go(deps) == {"state": "skipped"}
     assert [p for _r, p, _t in llm.calls] == ["sources.exam"]

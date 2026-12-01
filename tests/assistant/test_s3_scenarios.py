@@ -25,7 +25,6 @@ from evowiki.agent.tools import ActionCard, ProposalDraft, ToolResult, ToolSpec
 from evowiki.assistant import loop as loop_mod
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import TurnDeps, run_turn
-from evowiki.assistant.session import MemorySessionStore, fold
 from evowiki.assistant.tools.actions import (
     ActionDeps,
     Grounded,
@@ -34,7 +33,8 @@ from evowiki.assistant.tools.actions import (
 )
 from evowiki.bot.executors_profile import KIND as PROFILE_FACT
 from evowiki.bot.executors_profile import ProfileFactExecutor
-from evowiki.harness.pack import HarnessPack
+from evowiki.contracts.harness_pack import HarnessPack
+from evowiki.conversation.session import MemorySessionStore, fold
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.exposure import ToolExposure
 from evowiki.llm.gateway import Gateway
@@ -436,7 +436,7 @@ def test_s3_4_a_bare_undo_acts_only_on_this_sessions_row(tmp_path):
     """Live S3 run: 「撤销」 in session B undid session A's split. A bare undo finds nothing in a
     session that changed nothing; the other session's row is listed with its session and undone
     only when named."""
-    from evowiki.assistant.session import SessionInfo
+    from evowiki.conversation.session import SessionInfo
     w = World(tmp_path, [
         call("load_skill", 1, skills=["remember"]),
         call("remember_about_me", 2, applies="lasting", section="我是谁", quote="我是护士",
@@ -625,10 +625,10 @@ def test_s3_5_i_know_this_records_self_evidence_only(tmp_path):
     """「我会这个」 on a page: the scripted model records ONE typed self-report (can_do) on the cell it
     names; no Declare, no cell becomes known, the other aspects get nothing, no path is touched,
     and no other model call is made (stage 3 T9 / T10)."""
-    from evowiki.assistant.session import SessionInfo
     from evowiki.assistant.tools.evidence import RecordEvidenceTool
     from evowiki.assistant.wiki import WikiData, WikiTools
     from evowiki.belief.aspects import Declare, Observe
+    from evowiki.conversation.session import SessionInfo
     from evowiki.goals.contracts import Band
     from evowiki.goals.selfreport import SELF_CLAIM
     from evowiki.wikiapp.repo import MemoryRepo

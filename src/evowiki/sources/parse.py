@@ -1,6 +1,7 @@
 """Parse dispatcher: file name / bytes / pasted text / URL -> ParsedDoc."""
 
-from evowiki.assistant.tools.fetch_url import (
+from evowiki.sources import config
+from evowiki.sources.fetch_url import (
     TEXT_TYPES,
     Fetched,
     Fetcher,
@@ -8,7 +9,6 @@ from evowiki.assistant.tools.fetch_url import (
     UrlBlocked,
     UrlFetcher,
 )
-from evowiki.sources import config
 from evowiki.sources.models import SourceKind
 from evowiki.sources.parse_other import (
     MSG_EMPTY,

@@ -14,11 +14,11 @@ from pathlib import Path
 
 import pytest
 
+from evowiki.contracts.intake import IntakeError
 from evowiki.goals.blocks import blocks_prompt, plan_blocks
 from evowiki.goals.contracts import Aspect
 from evowiki.goals.intake import (
     ConceptRef,
-    IntakeError,
     IntakeScope,
     SourceToc,
     TocSection,

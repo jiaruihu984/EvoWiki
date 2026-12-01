@@ -156,7 +156,7 @@ def test_reversible_suppression_hides_paraphrases_and_late_descendants(pool, tmp
         assert conn.execute("select payload from dream_summary where user_id='u1'").fetchone()['payload'] == {}
 
 def test_hard_delete_scrubs_round_that_only_read_a_derived_summary(pool, tmp_path):
-    from evowiki.harness.forget import REDACTED
+    from evowiki.memory.forget_rsi import REDACTED
     from evowiki.store.dreaming import publish, register_consumption
     from tests.harness.test_forget import _call, _round, _run
 

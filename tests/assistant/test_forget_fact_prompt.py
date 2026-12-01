@@ -6,16 +6,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from evowiki.actions.ledger import ActionLedger
 from evowiki.assistant.carryover import carry_over
 from evowiki.assistant.compact import DEFAULT_POLICY, compact_request
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.forgotten import FORGOT_LINE, MASKED
 from evowiki.assistant.loop import TurnDeps, run_turn
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import SessionInfo, fold
 from evowiki.assistant.wrapup import Job, _summarise
-from evowiki.bot.actions import ActionLedger
 from evowiki.bot.facts import _open_questions
+from evowiki.conversation.forgotten import FORGOT_LINE, MASKED
+from evowiki.conversation.session import SessionInfo, fold
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
@@ -132,7 +132,7 @@ def test_a_new_conversation_on_the_page_does_not_inherit_it_and_undo_brings_it_b
 
 
 def test_carry_over_drops_a_kept_turn_it_names(world):
-    from evowiki.assistant.forgotten import NOTHING, forgotten_of
+    from evowiki.conversation.forgotten import NOTHING, forgotten_of
     world.forget()
     got = carry_over(world.sessions, _info("cur"), forgotten_of(world.mem, "u1"))
     assert WORD not in got.page_summary and not any(WORD in r for r in got.page_recent)
@@ -141,7 +141,7 @@ def test_carry_over_drops_a_kept_turn_it_names(world):
 
 
 def test_a_later_summary_is_not_fed_it_at_a_merge_or_a_wrap_up(world):
-    from evowiki.assistant.forgotten import forgotten_of
+    from evowiki.conversation.forgotten import forgotten_of
     world.forget()
     state = forgotten_of(world.mem, "u1").view(fold(_info("old"), world.sessions.entries("old")))
     req = compact_request(state, cut=len(state.turns))
@@ -213,7 +213,7 @@ def test_what_he_said_earlier_in_this_conversation_is_found_only_the_asking_mess
 
 
 def test_what_he_says_again_after_forgetting_stays(world):
-    from evowiki.assistant.forgotten import forgotten_of
+    from evowiki.conversation.forgotten import forgotten_of
     world.forget()
     _turn(world.sessions, "old", 20, "old_m4", "其实年糕今天生病了", "年糕要去看医生")
     _turn(world.sessions, "old", 22, "old_m5", "好的", "已忘掉年糕。还要讲 z 分数吗")
@@ -224,7 +224,7 @@ def test_what_he_says_again_after_forgetting_stays(world):
 
 
 def test_the_ops_line_and_undo_list_do_not_name_it(world):
-    from evowiki.assistant.forgotten import prompt_title
+    from evowiki.conversation.forgotten import prompt_title
     act = world.forget()
     assert WORD not in prompt_title(world.ledger.get("u1", act))
     world.undo(act)

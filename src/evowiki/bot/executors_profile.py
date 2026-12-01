@@ -6,7 +6,7 @@ message, or inferred) is the same kind as a proposed `ask` row; confirming it ex
 
 The row's content is its own undo data: `{section, quote, text, old_line, meta}` (`meta`: the
 fact's provenance, kept in `Profile.fact_meta`). Executing adds the line
-(`profile.note.add_fact`: `old_line` names the owned line it updates, the tool's `replaces`);
+(`goals.profile_note.add_fact`: `old_line` names the owned line it updates, the tool's `replaces`);
 undoing takes the line out and puts `old_line` back. The profile write and the row's status commit in one transaction (`effect`)
 when the store writes to the database (`update_in`); an in-memory store (tests) has no connection."""
 
@@ -14,9 +14,9 @@ from collections.abc import Callable
 from contextlib import nullcontext
 from typing import Any
 
-from evowiki.bot.actions import ActionRefused, register_undo
+from evowiki.actions.ledger import ActionRefused, register_undo
+from evowiki.goals.profile_note import FACT_SECTIONS, KNOWN, FactMeta, Profile, add_fact, line_key
 from evowiki.profile import known as kn
-from evowiki.profile.note import FACT_SECTIONS, KNOWN, FactMeta, Profile, add_fact, line_key
 from evowiki.store.bot import ActionRow
 from evowiki.wikiapp.kchange import k_changed
 from evowiki.wikiapp.kwrite import apply_in_memory

@@ -6,13 +6,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from evowiki.actions.ledger import ActionLedger
 from evowiki.bot import prompts
-from evowiki.bot.actions import ActionLedger
-from evowiki.harness.source import reader
+from evowiki.contracts.prompt_steps import STEPS, Step
 from evowiki.harness.understand_format import format_note
-from evowiki.llm.prompt_steps import STEPS, Step
 from evowiki.service.deps import Services, check_user, current_user, get_services
 from evowiki.service.prompt_defaults import default_texts
+from evowiki.store.harness import pack_reader
 from evowiki.wikiapp.wiki_schemas import PromptIn, PromptStepOut
 
 router = APIRouter(prefix="/wiki/prompts")
@@ -39,7 +39,7 @@ def _ledger(svc: Services) -> ActionLedger:
 @router.get("", response_model=list[PromptStepOut])
 def list_prompts(svc: Svc, uid: User):
     check_user(svc, uid)
-    mine = reader(svc.pool)(uid).guidance()
+    mine = pack_reader(svc.pool)(uid).guidance()
     defaults = default_texts()
     return [_out(s, mine.get(s.key), defaults[s.key]) for s in STEPS]
 

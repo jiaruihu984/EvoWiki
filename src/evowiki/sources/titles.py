@@ -10,7 +10,7 @@ defusing (`prompt_title`): a title is the material's own words, untrusted like i
 import re
 import unicodedata
 
-from evowiki.sources.config import defuse
+from evowiki.agent.fence import defuse
 
 TITLE_MAX = 80
 

@@ -8,8 +8,8 @@ from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_state_machine_as_test
 
 from evowiki.goals.blocks import Block
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.goal import answer_check, create_goal_from_blocks, enter_region, stop_draft
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.map_edits import edit_map
 from evowiki.wikiapp.repo import MemoryRepo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.state import replay

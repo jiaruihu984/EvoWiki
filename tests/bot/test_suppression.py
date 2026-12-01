@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from evowiki.bot.suppression import Counters, react, suppressed_until
+from evowiki.contracts.bot_suppression import Counters, react, suppressed_until
 
 NOW = datetime(2026, 10, 14, 8, 0, tzinfo=UTC)
 BASE = timedelta(hours=20)

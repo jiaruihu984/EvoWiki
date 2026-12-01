@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 
-from evowiki.bot.actions import ActionLedger
+from evowiki.actions.ledger import ActionLedger
 from evowiki.bot.change_source import LedgerChangeSource
 from evowiki.bot.executors import RsiMirrorExecutor
 from evowiki.store.db import fetch_all

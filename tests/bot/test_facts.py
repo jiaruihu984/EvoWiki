@@ -4,10 +4,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import SessionInfo
 from evowiki.belief.aspects import AddNote, Claim, DefineConcept, Observe, ResolveClaim
 from evowiki.bot.facts import load_facts, new_event_ids, question_key
-from evowiki.bot.settings import DEFAULT_SETTINGS
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
+from evowiki.conversation.session import SessionInfo
 from evowiki.deep.contracts import AssetMeta, RenderCheck
 from evowiki.deep.evoui import block_json
 from evowiki.deep.store import PgAssetStore, StoredAsset, sha256
@@ -163,7 +163,7 @@ def test_new_event_ids_after_cursor(pool, repo):
 
 
 def _v7(unclear=(), pending=()):
-    """A compact@v7 compaction payload (assistant/summary.py)."""
+    """A compact@v7 compaction payload (conversation/summary.py)."""
     return {"version": "compact@v7",
             "handoff": {"summary": "聊了 z", "pending": [{"task": t} for t in pending]},
             "learning": {"unclear": [{"concept": c, "evidence_id": f"m{i}"}

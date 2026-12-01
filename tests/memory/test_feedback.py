@@ -5,8 +5,8 @@ item. In-memory stores and the hashing embedder; no database, no model call."""
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
-from evowiki.assistant.contracts import RatingIn
-from evowiki.assistant.session import MemorySessionStore, SessionInfo, fold, rating_payload
+from evowiki.conversation.contracts import RatingIn
+from evowiki.conversation.session import MemorySessionStore, SessionInfo, fold, rating_payload
 from evowiki.llm.chat import ChatTurn
 from evowiki.memory.index import FEEDBACK_HEAD, backfill_vectors, feedback_line, index_turn
 from evowiki.memory.ports import MemoryPorts

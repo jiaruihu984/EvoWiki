@@ -47,14 +47,14 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from evowiki.assistant.contracts import (
+from evowiki.contracts.memory import (
     MemoryConflictItemOut,
     MemoryConflictOut,
     MemoryConflictSource,
 )
+from evowiki.goals.profile_note import STORED
 from evowiki.llm.models import THINKING_PARAM, LLMCall, LLMRequest
 from evowiki.llm.usage import Account
-from evowiki.profile.note import STORED
 from evowiki.store.db import fetch_all, fetch_one
 
 CONFLICTS_PURPOSE = "memory.conflicts"
@@ -82,7 +82,7 @@ class Replacement:
     section: str | None = None
     domain: str | None = None
 CATEGORY_ZH = {"rule": "规则", "profile": "档案", "decision": "决定"}
-# the profile sections that hold what he wrote himself (profile.note.STORED: 我是谁 / 想学什么;
+# the profile sections that hold what he wrote himself (goals.profile_note.STORED: 我是谁 / 想学什么;
 # 怎么学比较好 is a view of his rules, 已经会的 of K)
 PROFILE_SECTIONS = STORED
 RESOLVE_KIND = "memory_conflict_resolve"      # the ledger row of 「保留这条」 (undo puts back)
@@ -122,7 +122,7 @@ def library(state: Any, profile: Any, decisions: Iterable[Any],
     """His memory library (module doc), in a stable order: rules, profile lines,
     decisions. `state`: his wiki state (None: no wiki); `profile`: his Profile (None: none);
     `decisions`: his active decision items; `rule_dates`: spec item id -> when it first saved."""
-    from evowiki.profile.note import line_key
+    from evowiki.goals.profile_note import line_key
     from evowiki.wikiapp.teachspec import effective_spec
 
     out: list[MemoryConflictItemOut] = []
@@ -264,7 +264,7 @@ def _groups(conn, user_id: str, statuses: Sequence[Status]) -> list[dict[str, An
 def _titles(conn, user_id: str, entries: Sequence[MemoryConflictItemOut]) -> dict[str, str]:
     """session id -> its conversation title (`conversation_title` of its first message), for the
     sessions the entries' words came from that are still his."""
-    from evowiki.assistant.session import conversation_title
+    from evowiki.conversation.session import conversation_title
     sids = sorted({(e.origin_ref or "").partition("/")[0] for e in entries
                    if e.origin_ref and not e.origin_deleted} - {""})
     if not sids:
@@ -426,8 +426,8 @@ class ConflictService:
         in), in one commit. Returns the row's action id."""
         from evowiki.agent.effects import payload_hash
         from evowiki.bot.executors_profile import _without
+        from evowiki.goals.profile_note import FactMeta, add_fact, line_key
         from evowiki.memory.store import set_status_sql
-        from evowiki.profile.note import FactMeta, add_fact, line_key
         from evowiki.store import bot as ledger_store
         from evowiki.store.bot import ActionRow
         from evowiki.wikiapp import teachspec as tspec
@@ -528,16 +528,16 @@ class ConflictResolveExecutor:
         self._clock, self._new_id = clock, new_id
 
     def execute(self, user_id: str, action: Any, effect: Callable[[Any], None]) -> dict:
-        from evowiki.bot.actions import ActionRefused
+        from evowiki.actions.ledger import ActionRefused
         raise ActionRefused("这条已经做过了")
 
     def rejected(self, user_id: str, action: Any) -> None:
         return None
 
     def undo(self, user_id: str, action: Any) -> dict:
-        from evowiki.bot.actions import ActionRefused
+        from evowiki.actions.ledger import ActionRefused
+        from evowiki.goals.profile_note import FactMeta, line_key
         from evowiki.memory.store import set_status_sql
-        from evowiki.profile.note import FactMeta, line_key
         from evowiki.store import bot as ledger_store
         from evowiki.teach.contracts import SpecItem
         from evowiki.wikiapp import teachspec as tspec

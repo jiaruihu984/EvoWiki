@@ -77,21 +77,7 @@ from evowiki.agent.loop import run_loop
 from evowiki.agent.spec import AgentSpec, LoopLimits, RequestState
 from evowiki.agent.tools import ToolCategory, ToolContext, ToolResult, ToolSpec
 from evowiki.agent.trace import NO_TRACE, NotReplayable, TraceSink, finish_failed
-from evowiki.deep.library import ComponentLibrary
-from evowiki.forge.models import ForgeDisabled, ForgeMisconfigured, PatchRequest, ToolRequest
-from evowiki.harness import experience
-from evowiki.harness import judge as judge_mod
-from evowiki.harness.anchors import (
-    IMPROVER_DIMS,
-    IMPROVER_MAX_TOOL_CALLS,
-    MAX_PROBES,
-)
-from evowiki.harness.cases import CaseSet
-from evowiki.harness.diff import KeyOp, PackDiff, assistant_refusal, closed_h1, op_key, refuse
-from evowiki.harness.forging import FORGE_PER_ROUND, candidate_schema, forge_tool, tool_docs
-from evowiki.harness.improver_prompt import NUDGE, PROMPT_VERSION, PURPOSE, REFUSED, SYSTEM
-from evowiki.harness.judge import Comparison, JudgeConfigs
-from evowiki.harness.keys import (
+from evowiki.contracts.harness_keys import (
     HOOK_MAX_TOOL_CALLS,
     HOOK_TEXT_MAX,
     HOOKS,
@@ -106,8 +92,23 @@ from evowiki.harness.keys import (
     is_forged_opt_in,
     key_of,
 )
+from evowiki.contracts.harness_pack import HarnessInvalid, HarnessPack, Value
+from evowiki.contracts.tool_names import RESERVED, TOOLS, is_builtin
+from evowiki.deep.library import ComponentLibrary
+from evowiki.forge.models import ForgeDisabled, ForgeMisconfigured, PatchRequest, ToolRequest
+from evowiki.harness import experience
+from evowiki.harness import judge as judge_mod
+from evowiki.harness.anchors import (
+    IMPROVER_DIMS,
+    IMPROVER_MAX_TOOL_CALLS,
+    MAX_PROBES,
+)
+from evowiki.harness.cases import CaseSet
+from evowiki.harness.diff import KeyOp, PackDiff, assistant_refusal, closed_h1, op_key, refuse
+from evowiki.harness.forging import FORGE_PER_ROUND, candidate_schema, forge_tool, tool_docs
+from evowiki.harness.improver_prompt import NUDGE, PROMPT_VERSION, PURPOSE, REFUSED, SYSTEM
+from evowiki.harness.judge import Comparison, JudgeConfigs
 from evowiki.harness.leak import CaseWords, leaks
-from evowiki.harness.pack import HarnessInvalid, HarnessPack, Value
 from evowiki.harness.patching import PatchProposal
 from evowiki.harness.replay import (
     Case,
@@ -118,7 +119,6 @@ from evowiki.harness.replay import (
     run_all,
 )
 from evowiki.harness.snapshot import SnapshotBoundary
-from evowiki.harness.tool_names import RESERVED, TOOLS, is_builtin
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, ToolDef
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.models import LLMCall, ModelRef

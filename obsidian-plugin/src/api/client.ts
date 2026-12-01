@@ -45,7 +45,7 @@ export class EvoWikiClient {
     await this.call("GET", "/health/ready");
   }
   createUser(body: CreateUserIn): Promise<UserOut> { return this.call("POST", "/users", body); }
-  /** His window is in front of him: the Bot works only for someone who is there (bot.settings.bot_serves). */
+  /** His window is in front of him: the Bot works only for someone who is there (contracts.bot_settings.bot_serves). */
   seen(): Promise<void> { return this.call("POST", "/me/seen"); }
 
   private call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {

@@ -16,8 +16,8 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ValidationError
 
-from evowiki.harness.pack import EMPTY, HarnessPack
-from evowiki.harness.source import HarnessSource
+from evowiki.contracts.harness_pack import EMPTY, HarnessPack, HarnessSource
+from evowiki.contracts.prompt_steps import apply_marks
 from evowiki.llm import budget, run_context
 from evowiki.llm.chat import ChatRequest, ChatResponse, ChatTurn, StreamSink, chat_input_hash
 from evowiki.llm.deadline import (
@@ -39,7 +39,6 @@ from evowiki.llm.models import (
     ProviderResponse,
     Role,
 )
-from evowiki.llm.prompt_steps import apply_marks
 from evowiki.llm.usage import Account, Usage
 from evowiki.llm.usage_control import UsageControl
 from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style, uses_language_style
@@ -47,7 +46,7 @@ from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style, use
 log = logging.getLogger(__name__)
 
 Mode = Literal["replay", "record"]
-# user id -> {step key: that user's guidance text} (llm/prompt_steps.py); built by the service
+# user id -> {step key: that user's guidance text} (contracts/prompt_steps.py); built by the service
 Overrides = Callable[[str], Mapping[str, str]]
 USER_VERSION = "+user"     # appended to prompt_version when a user's guidance replaced a default
 
@@ -433,7 +432,7 @@ class Gateway:
     id, just before the call is appended; a cache replay records nothing (the input is already
     there).
 
-    Guidance markers (llm/prompt_steps.py): before a request is hashed, logged or sent, every
+    Guidance markers (contracts/prompt_steps.py): before a request is hashed, logged or sent, every
     marked span in a `call` request's system and prompt, and in a `converse` request's system only,
     is replaced by the account's guidance for that step (the user's harness pack, `harness`, or
     the plain `overrides` mapping; one of them, consulted only with an account) and the markers there are removed; an applied override adds USER_VERSION to the

@@ -10,11 +10,12 @@ from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Qu
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from evowiki.belief.aspects import AspectKView
+from evowiki.contracts.intake import IntakeError
 from evowiki.deep.evoui import stored_form
 from evowiki.deep.store import PgAssetStore, sha256
-from evowiki.goals.intake import IntakeError
 from evowiki.goals.reading import ReadingRefused, refused_text
 from evowiki.profile.service import ProfileService
+from evowiki.runtime.llm_calls import LLM_FAILED_DETAIL, CountingGateway, LLMFailed
 from evowiki.service.deps import Services, check_user, current_user, get_services
 from evowiki.service.engine import params_out, prompts_out
 from evowiki.service.http_common import llm_flow
@@ -63,12 +64,7 @@ from evowiki.wikiapp.kchange import (
     declare_flow,
     feedback_know,
 )
-from evowiki.wikiapp.llm import (
-    LLM_FAILED_DETAIL,
-    CountingGateway,
-    LLMFailed,
-    require,
-)
+from evowiki.wikiapp.llm import require
 from evowiki.wikiapp.map_edits import edit_map
 from evowiki.wikiapp.maps import map_out
 from evowiki.wikiapp.node_split import split_node

@@ -19,8 +19,8 @@ import json
 
 import pytest
 
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.teach.contracts import PageFeedbackIn
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.understand import (
     MAX_ADDS,
     MAX_ASPECTS,

@@ -12,7 +12,7 @@ from evowiki.bot.facts import (
     UserFacts,
 )
 from evowiki.bot.rules import RULES, RuleInput, _chat, evaluate
-from evowiki.bot.settings import DEFAULT_SETTINGS
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
 
 NOW = datetime(2026, 10, 14, 8, 0, tzinfo=UTC)
 

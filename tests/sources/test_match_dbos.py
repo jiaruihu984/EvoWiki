@@ -6,14 +6,15 @@ from itertools import count
 import pytest
 
 from evowiki.retrieval.embed import HashingEmbedder
-from evowiki.sources import flows, match_flow
+from evowiki.sources import flows
 from evowiki.sources.importer import ImportDeps, ImportJob
-from evowiki.sources.match import MatchPlan, MatchVerdict
-from evowiki.sources.match_flow import MatchDeps, start_match, workflow_id
 from evowiki.sources.runs import DbosSourceRuns
 from evowiki.sources.vision import NoVision
+from evowiki.wikiapp import source_match_flow
 from evowiki.wikiapp.events import PageSaved
 from evowiki.wikiapp.repo import PgRepo
+from evowiki.wikiapp.source_match import MatchPlan, MatchVerdict
+from evowiki.wikiapp.source_match_flow import MatchDeps, start_match, workflow_id
 from tests.runtime.helpers import make_user
 from tests.sources._fakes import FakeLLM
 from tests.sources.test_importer import NOW, add_source
@@ -36,14 +37,14 @@ def dbos_env(db_url, pool):
                              local=NoVision(), claude=NoVision(),
                              assistant_sees_images=lambda _u: False, clock=lambda: NOW,
                              new_id=lambda: f"d{next(c):05d}", on_ready=start_match))
-    match_flow.install(MatchDeps(pool=pool, repo=repo, embedder=HashingEmbedder(),
+    source_match_flow.install(MatchDeps(pool=pool, repo=repo, embedder=HashingEmbedder(),
                                  llm_for=lambda _u: box["llm"], clock=lambda: NOW,
                                  notify=box["notified"].append))
     dbos_app.launch(db_url, app_version="t")
     yield pool, repo, box
     dbos_app.shutdown()
     flows.uninstall()
-    match_flow.uninstall()
+    source_match_flow.uninstall()
 
 
 def test_a_finished_import_starts_the_match_once(dbos_env):
@@ -80,13 +81,13 @@ def test_the_durable_runtime_installs_the_match_deps_before_launch(db_url, pool,
     real = dbos_app.launch
 
     def spy(*a, **kw):             # recovery runs at launch: the deps must be there already
-        seen.append(match_flow._deps)
+        seen.append(source_match_flow._deps)
         real(*a, **kw)
     monkeypatch.setattr(dbos_app, "launch", spy)
     try:
         rt.start(object())          # type: ignore[arg-type]
-        assert seen == [deps] and match_flow.installed() is deps
+        assert seen == [deps] and source_match_flow.installed() is deps
     finally:
         rt.stop()
         page_flows._deps = None
-    assert match_flow._deps is None and not dbos_app.launched()
+    assert source_match_flow._deps is None and not dbos_app.launched()

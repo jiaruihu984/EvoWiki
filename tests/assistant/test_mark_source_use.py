@@ -4,9 +4,9 @@ full import of a chat attachment. Fake source runs; nothing here calls a paid AP
 
 import pytest
 
+from evowiki.actions.ledger import ActionLedger
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.tools.actions import ActionDeps, build_action_tools
-from evowiki.bot.actions import ActionLedger
 from evowiki.bot.executors_assistant import SourceUseExecutor
 from evowiki.sources import store, uses
 from evowiki.sources.reader import PooledSourceReader
@@ -122,7 +122,7 @@ def test_undo_deletes_that_use_and_the_import_stays(env):
 
 
 def test_undo_after_the_use_is_gone_is_refused_with_the_reason(env):
-    from evowiki.bot.actions import NotDecidable
+    from evowiki.actions.ledger import NotDecidable
     res = env.run(source_id="att", use="learn")
     row = env.ledger.get("u1", res.action.action_id)
     with env.pool.connection() as conn, conn.transaction():

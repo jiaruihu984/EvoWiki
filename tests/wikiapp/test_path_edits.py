@@ -8,13 +8,13 @@ import pytest
 from pydantic import TypeAdapter
 
 from evowiki.belief.aspects import DefineConcept
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
 from evowiki.goals.guardrails import PageConcept
 from evowiki.goals.path import LearningPath, PathPage
 from evowiki.goals.regions import GoalMap, MapNode
 from evowiki.nodes import NodeGraph, NodeRec, Relation
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import GoalMapSaved, GraphSaved, PathRecord, PathSaved, WikiEvent
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.path_edits import edit_path, want_node
 from evowiki.wikiapp.paths import (
     next_path_page,

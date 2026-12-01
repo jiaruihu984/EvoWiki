@@ -136,9 +136,9 @@ def test_new_test_outside_tests_refused(git_repo, tmp_path):
 
 def test_too_many_selected_files_narrow_to_the_changed_packages():
     files = ["tests/assistant/test_a.py", "tests/bot/test_b.py", "tests/wiki/test_c.py", "tests/zz/test_d.py"]
-    got = swe.nearest(files, ["src/evowiki/bot/actions.py"], 2)
+    got = swe.nearest(files, ["src/evowiki/bot/practice.py"], 2)
     assert "tests/bot/test_b.py" in got and len(got) == 2
-    assert swe.nearest(files, ["src/evowiki/bot/actions.py"], 9) == tuple(files)
+    assert swe.nearest(files, ["src/evowiki/bot/practice.py"], 9) == tuple(files)
 
 
 def test_select_p2p_includes_importers_and_smoke(git_repo):

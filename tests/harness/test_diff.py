@@ -1,5 +1,7 @@
 import pytest
 
+from evowiki.contracts.harness_pack import EMPTY, HarnessPack
+from evowiki.contracts.prompt_steps import STEPS
 from evowiki.harness.anchors import (
     H1_CLOSED_STEPS,
     H1_EVIDENCE_STEPS,
@@ -17,8 +19,6 @@ from evowiki.harness.diff import (
     diff_to_json,
     refuse,
 )
-from evowiki.harness.pack import EMPTY, HarnessPack
-from evowiki.llm.prompt_steps import STEPS
 from evowiki.teach.contracts import SpecPatchOp
 
 H4 = "H4.deep.max_tool_calls"
@@ -143,9 +143,9 @@ def test_evaluation_prompts_carry_no_guidance_marks():
     # marked span at all
     import inspect
 
+    from evowiki.contracts.prompt_steps import apply_marks, marked
     from evowiki.evaluation import page as page_eval
     from evowiki.harness import judge_prompt
-    from evowiki.llm.prompt_steps import apply_marks, marked
 
     texts = (inspect.getsource(judge_prompt), inspect.getsource(page_eval))
     assert not {k for t in texts for k in marked(t)}

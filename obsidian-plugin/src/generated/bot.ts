@@ -10,13 +10,13 @@ export type Scope = (typeof SCOPES)[number];
 export const LEVELS = ["never", "ask", "auto_undo", "auto"] as const;
 export type Level = (typeof LEVELS)[number];
 
-/** bot/suppression.py Reaction */
+/** contracts/bot_suppression.py Reaction */
 export type Reaction = "accepted" | "not_interested" | "done";
 
 /** bot/suggestions.py ReviewReaction */
 export type ReviewReaction = "accepted" | "not_interested";
 
-/** bot/settings.py Paused */
+/** contracts/bot_settings.py Paused */
 export type Paused = "no" | "until" | "always";
 
 /** bot/diffs.py SectionStatus */
@@ -137,7 +137,7 @@ export interface BotGoalOut {
   reading_minutes: number | null;
 }
 
-/** bot/settings.py BotSettings */
+/** contracts/bot_settings.py BotSettings */
 export interface BotSettings {
   timezone: string;
   paused: Paused;
@@ -163,7 +163,7 @@ export interface BotSettings {
   levels: Partial<Record<Scope, Level>>;
 }
 
-/** bot/settings.py BotSettings (request body) */
+/** contracts/bot_settings.py BotSettings (request body) */
 export interface BotSettingsInput {
   timezone?: string;
   paused?: Paused;

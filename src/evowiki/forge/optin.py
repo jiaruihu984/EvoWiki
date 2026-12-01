@@ -13,9 +13,9 @@ from typing import Any
 
 import psycopg
 
+from evowiki.contracts.tool_names import TOOLS
 from evowiki.forge import ids
 from evowiki.forge.models import NAME
-from evowiki.harness.tool_names import TOOLS
 from evowiki.store import forge as store
 
 META = "request_tool"                     # opt-in name of the mid-run forging tool

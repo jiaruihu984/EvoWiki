@@ -1,8 +1,8 @@
-"""活动记录 hides 撤销 of a rule that moved on (PreferenceExecutor.superseded, bot.actions.can_undo)."""
+"""活动记录 hides 撤销 of a rule that moved on (PreferenceExecutor.superseded, actions.ledger.can_undo)."""
 
 from types import SimpleNamespace
 
-from evowiki.bot.actions import can_undo
+from evowiki.actions.ledger import can_undo
 from evowiki.bot.executors_prefs import PreferenceExecutor
 from evowiki.wikiapp import teachspec as tspec
 

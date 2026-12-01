@@ -56,6 +56,12 @@ from evowiki.deep.contracts import RefineDraft
 from evowiki.goals.contracts import SectionRole
 from evowiki.llm.budget import JobBudget
 from evowiki.llm.providers import ProviderRejectedError
+from evowiki.runtime.llm_calls import (
+    LLM_BUDGET,
+    LLM_FAILURES,
+    LLM_UNAVAILABLE,
+    PROVIDER_REJECTED_DETAIL,
+)
 from evowiki.sources.cite import CiteIssue
 from evowiki.sources.config import full_text_tokens
 from evowiki.sources.excerpts import DocumentSource, SourceExcerpt, excerpts_for, pages_of
@@ -63,7 +69,6 @@ from evowiki.sources.models import LinkRow
 from evowiki.store import bot as bot_store
 from evowiki.wikiapp.durable_repo import DurableRepo
 from evowiki.wikiapp.kwrite import concept_name
-from evowiki.wikiapp.llm import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, PROVIDER_REJECTED_DETAIL
 from evowiki.wikiapp.organize import PageChanged, SourcesFailed, WriterMissing, _error, _Stream
 from evowiki.wikiapp.page_runs import PageJob, PageRun, ReviseArgs
 from evowiki.wikiapp.page_version import page_fingerprint
@@ -83,7 +88,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from datetime import datetime
 
-    from evowiki.bot.actions import ActionLedger
+    from evowiki.actions.ledger import ActionLedger
     from evowiki.sources.excerpts import SourceExcerpts
     from evowiki.sources.models import SectionRow
     from evowiki.sources.reader import SourceReader

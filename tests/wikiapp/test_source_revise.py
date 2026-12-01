@@ -7,19 +7,19 @@ from datetime import timedelta
 
 import pytest
 
-from evowiki.bot.actions import ActionLedger
+from evowiki.actions.ledger import ActionLedger
+from evowiki.agent.fence import DATA_BEGIN, DATA_END
 from evowiki.deep.agent import RefineFailed, RefineInput, RefineOutcome, revise_block, sources_block
 from evowiki.deep.contracts import RefinedSection, RefinePlan
 from evowiki.deep.store import MemoryAssetStore
 from evowiki.deep.tools import Workspace
 from evowiki.deep.writer import WriteFailed, WriteResult
 from evowiki.retrieval.embed import HashingEmbedder
-from evowiki.sources.config import DATA_BEGIN, DATA_END
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources.excerpts import MemorySourceExcerpts
 from evowiki.sources.models import LinkRow
 from evowiki.sources.reader import MemorySourceReader, PooledSourceReader
 from evowiki.wikiapp.events import PageSaved, WikiEvent
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.organize import Writing
 from evowiki.wikiapp.page_flows import PageDeps
 from evowiki.wikiapp.page_runs import PageJob, ReviseArgs

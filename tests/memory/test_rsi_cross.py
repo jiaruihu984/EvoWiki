@@ -13,17 +13,17 @@ import pytest
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import TurnDeps, run_turn
 from evowiki.assistant.service import AssistantService
-from evowiki.assistant.session import MemorySessionStore
+from evowiki.contracts.harness_keys import KEYS
+from evowiki.contracts.harness_pack import EMPTY, HarnessPack
+from evowiki.contracts.memory import EvidenceRef
+from evowiki.conversation.session import MemorySessionStore
 from evowiki.goals.context import estimate_tokens
-from evowiki.harness.keys import KEYS
-from evowiki.harness.pack import EMPTY, HarnessPack
 from evowiki.llm.chat import ChatTurn, memory_fenced
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.scripted import ScriptedChatProvider
 from evowiki.memory import recall as recall_mod
-from evowiki.memory.contracts import EvidenceRef
 from evowiki.memory.ports import MemoryPorts
 from evowiki.memory.recall import RECALL_BUDGET, RECALL_MAX_ITEMS, RETRIEVAL_VERSION
 from evowiki.memory.search import episode_text, search
@@ -225,5 +225,5 @@ def test_dbos_replay_recalls_what_the_first_run_recalled(dbos_memory_turn, monke
 
 
 def _empty_state():
-    from evowiki.assistant.session import fold
+    from evowiki.conversation.session import fold
     return fold(INFO, [])

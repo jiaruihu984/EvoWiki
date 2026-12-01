@@ -4,8 +4,8 @@ right answer, else fail closed), every kind records a card_feedback signal."""
 
 import pytest
 
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import SignalRecorded
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.repo import MemoryRepo
 from evowiki.wikiapp.review import card_id, review_today
 from evowiki.wikiapp.review_cards import KIND_LABEL, PURPOSE, card_feedback

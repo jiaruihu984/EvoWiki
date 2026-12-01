@@ -15,8 +15,8 @@ flawed twice → LLMFailed with the reasons, nothing recorded; 看不懂 makes n
 import pytest
 
 from evowiki.goals.itemflaws import ITEM_RULES_ZH
+from evowiki.runtime.llm_calls import LLM_FAILURES, LLMFailed
 from evowiki.wikiapp.followup import CLAIM_ZH, PURPOSE
-from evowiki.wikiapp.llm import LLM_FAILURES, LLMFailed
 from evowiki.wikiapp.repo import MemoryRepo
 from tests.wikiapp.script import Script
 from tests.wikiapp.test_followup import CELL, NEW_Q, fu, item_of, script_question, wrong

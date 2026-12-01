@@ -39,6 +39,7 @@ from typing import Any, Literal
 
 from evowiki.agent import durable
 from evowiki.agent.errors import Cancelled, FirstToolRefused, PauseUnavailable, ToolLimitExceeded
+from evowiki.agent.fence import fence
 from evowiki.agent.spec import AgentSpec, ElidePolicy, RequestState, Restart
 from evowiki.agent.tools import Pause, PausingTool, Reply, Tool, ToolContext, ToolResult
 from evowiki.llm import run_context
@@ -47,7 +48,6 @@ from evowiki.llm.deadline import RequestCancelled, cancel_scope
 from evowiki.llm.gateway import ProviderOutputError
 from evowiki.llm.models import LLMCall
 from evowiki.llm.usage import BudgetExceededError
-from evowiki.sources.config import fence
 
 log = logging.getLogger(__name__)
 

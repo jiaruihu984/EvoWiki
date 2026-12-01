@@ -19,7 +19,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from evowiki.bot.actions import ActionRefused, ActionRow, AlreadyExecuted, NotDecidable
+from evowiki.actions.ledger import ActionRefused, ActionRow, AlreadyExecuted, NotDecidable
 from evowiki.deep.store import AssetStore
 from evowiki.store import bot as store
 from evowiki.wikiapp.events import PageRecord, PageSaved, UsageAdded, UsageRecord, WikiEvent

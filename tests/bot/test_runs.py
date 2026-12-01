@@ -7,7 +7,7 @@ from dbos import DBOS
 from evowiki.agent import dbos_app
 from evowiki.bot import durable, runs
 from evowiki.bot.durable import BotRuntime
-from evowiki.bot.settings import DEFAULT_SETTINGS
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
 from evowiki.store import bot as store
 from tests.runtime.helpers import make_user
 

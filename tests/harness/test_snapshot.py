@@ -17,7 +17,7 @@ def test_cutoff_and_heldout_generation_dependencies():
 def test_historical_tool_schema_does_not_follow_todays_builtin():
     import pytest
 
-    from evowiki.harness.pack import EMPTY, HarnessPack
+    from evowiki.contracts.harness_pack import EMPTY, HarnessPack
     from evowiki.harness.replay_assistant import ReplaySourceMissing, tool_specs
     from evowiki.llm.chat import ChatMessage, ChatRequest, ToolDef
 

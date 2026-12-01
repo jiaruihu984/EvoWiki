@@ -9,16 +9,16 @@ import pytest
 from dbos import DBOS, SetWorkflowID
 from fastapi.testclient import TestClient
 
+from evowiki.actions.ledger import ActionLedger
 from evowiki.agent import dbos_app
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import SessionInfo
 from evowiki.belief.aspects import DefineConcept, Observe
 from evowiki.bot import durable
-from evowiki.bot.actions import ActionLedger
 from evowiki.bot.bot_schemas import ActivityOut, SuggestionOut, WhyOut
 from evowiki.bot.change_source import LedgerChangeSource
 from evowiki.bot.durable import BotRuntime
 from evowiki.bot.executors import PreferenceExecutor
+from evowiki.conversation.session import SessionInfo
 from evowiki.goals.contracts import (
     Aspect,
     Observation,

@@ -39,10 +39,10 @@ from evowiki.deep.durable import DurableChecker, DurableImages, DurableLibrary
 from evowiki.deep.writer import PageWriter
 from evowiki.llm.providers import BUSY_TEXT, TIMEOUT_TEXT
 from evowiki.llm.run_context import traced_entry
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.durable_repo import DurableRepo
 from evowiki.wikiapp.events import PageRewriteFailed, WikiEvent
 from evowiki.wikiapp.kchange import _feedback_target, _rewrite
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.organize import Writing, write_page
 from evowiki.wikiapp.page_run_store import PageRunStore, RunStatus
 from evowiki.wikiapp.page_runs import END_EVENTS, STREAM_KEY, PageJob, PageRun, encode_item
@@ -51,7 +51,7 @@ from evowiki.wikiapp.repo import Commit, Repo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.wiki_schemas import ErrorEvent, RewriteDoneEvent
 
 if TYPE_CHECKING:
-    from evowiki.bot.actions import ActionLedger
+    from evowiki.actions.ledger import ActionLedger
     from evowiki.sources.reader import SourceReader
     from evowiki.wikiapp.refine_service import DeepService
 

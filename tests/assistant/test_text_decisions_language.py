@@ -1,7 +1,8 @@
-from evowiki.assistant.contracts import MessageIn, Selection
+from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import quotes_wrong_answer
 from evowiki.assistant.tools.propose import _SHORTER
 from evowiki.assistant.turn_skills import _ABOUT_WAITING
+from evowiki.conversation.contracts import Selection
 from evowiki.goals.path import _topic_of
 from evowiki.goals.regions import GOAL_ASK
 from evowiki.harness.evidence import _REFUSAL

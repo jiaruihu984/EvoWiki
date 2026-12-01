@@ -8,11 +8,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from evowiki.bot.actions import ActionRefused
+from evowiki.actions.ledger import ActionRefused
 from evowiki.bot.executors_write import BotWriteExecutor
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import PagesTrashed, WikiEvent
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.organize import organize_stream
 from evowiki.wikiapp.page import mark_done
 from evowiki.wikiapp.page_flows import PageDeps

@@ -1,7 +1,8 @@
 import pytest
 
-from evowiki.harness import keys, tool_names
-from evowiki.harness.pack import HarnessInvalid, validate
+from evowiki.contracts import harness_keys as keys
+from evowiki.contracts import tool_names
+from evowiki.contracts.harness_pack import HarnessInvalid, validate
 
 
 def test_forged_opt_in_is_auto_bool():
@@ -50,8 +51,6 @@ def test_h12_values():
 
 
 def test_forge_limit_keys_only_lower():
-    # The equality with forge/limits.py (CODER_MAX_TOOL_CALLS / L2_MAX_TOOL_CALLS) is asserted
-    # once the forge package lands on master.
     k = keys.key_of("H4.forge.max_tool_calls")
     assert (k.lo, k.hi) == (1, keys.FORGE_CAP)
     k = keys.key_of("H4.forge.patch.max_tool_calls")

@@ -11,11 +11,11 @@ from evowiki.goals.blocks import Block
 from evowiki.goals.contracts import Band, Observation
 from evowiki.goals.observe import SELF_DEFAULT_STRENGTH
 from evowiki.goals.path_edit import MoveEdit
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp import progress
 from evowiki.wikiapp.events import PageSaved, PagesTrashed, WikiEvent, WritingMark
 from evowiki.wikiapp.goal import _taught, create_goal_from_blocks, enter_region, stop_draft
 from evowiki.wikiapp.kwrite import observation_events, page_spec
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.page import mark_done
 from evowiki.wikiapp.page_run_store import PageRunRow
 from evowiki.wikiapp.path_edits import commit_path_edit

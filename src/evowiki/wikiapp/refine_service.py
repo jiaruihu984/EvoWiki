@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from evowiki.agent import durable
 from evowiki.agent.tools import ToolResult
 from evowiki.agent.trace import REPLAY_RUN_PREFIX, REPLAY_TRIGGER, TraceSink
+from evowiki.contracts.harness_pack import HarnessSource
 from evowiki.deep.agent import (
     RefineFailed,
     RefineOutcome,
@@ -59,7 +60,6 @@ from evowiki.deep.llm import FORGE_UNAVAILABLE, GROUP, DeepLLM, JobMeter, forge_
 from evowiki.deep.store import AssetStore, JobStore, StoredAsset
 from evowiki.goals.fold import Page
 from evowiki.goals.page_update import recheck, writer_instruction
-from evowiki.harness.source import HarnessSource
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.models import ModelRef
 from evowiki.llm.usage import Account

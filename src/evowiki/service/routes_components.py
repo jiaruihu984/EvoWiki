@@ -11,8 +11,8 @@ from pydantic import BaseModel
 
 from evowiki.deep.contracts import LibraryComponent
 from evowiki.i18n import current_language, tr
+from evowiki.runtime.llm_calls import LLMUnavailable
 from evowiki.service.deps import Services, current_user, get_services
-from evowiki.wikiapp.llm import LLMUnavailable
 
 router = APIRouter(prefix="/wiki")
 Svc = Annotated[Services, Depends(get_services)]

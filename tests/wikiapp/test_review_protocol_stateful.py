@@ -9,9 +9,9 @@ from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_state_machine_as_test
 
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.followup import PURPOSE, confirm_answer, followup
 from evowiki.wikiapp.kchange import answer_check
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.repo import MemoryRepo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.review import grade_review, review_today
 from evowiki.wikiapp.settings import put_settings

@@ -39,7 +39,8 @@ from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from psycopg_pool import ConnectionPool
 
-from evowiki.memory.forget import ForgetBusy, Hidden, generation_guard, hidden_of
+from evowiki.contracts.memory import ForgetBusy
+from evowiki.memory.forget import Hidden, generation_guard, hidden_of
 from evowiki.obs import spans as sp
 from evowiki.obs.phoenix import Deleter, PhoenixDeleter, PhoenixError
 from evowiki.store import otel_export as store

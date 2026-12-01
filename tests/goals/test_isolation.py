@@ -12,7 +12,7 @@ from pathlib import Path
 GOALS = Path(__file__).resolve().parents[2] / "src" / "evowiki" / "goals"
 ALLOWED = ("evowiki.goals", "evowiki.content", "evowiki.schema", "evowiki.belief", "evowiki.view.roles",
            "evowiki.view.constraints", "evowiki.teach.standard", "evowiki.tokens",
-           "evowiki.plain_text", "evowiki.teach.textsim")
+           "evowiki.plain_text", "evowiki.teach.textsim", "evowiki.contracts.intake")
 BANNED_AT_RUNTIME = ("evowiki.llm", "evowiki.simulator", "evowiki.experiments", "evowiki.store",
                      "evowiki.service", "evowiki.runtime", "evowiki.pipeline", "evowiki.rsib",
                      "evowiki.render")

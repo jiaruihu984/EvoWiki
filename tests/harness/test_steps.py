@@ -1,8 +1,8 @@
 import pytest
 
-from evowiki.harness.keys import HOOK_MAX_TOOL_CALLS, HOOKS
-from evowiki.harness.pack import HarnessInvalid
-from evowiki.harness.steps import parse_examples, parse_presets, parse_steps
+from evowiki.contracts.harness_keys import HOOK_MAX_TOOL_CALLS, HOOKS
+from evowiki.contracts.harness_pack import HarnessInvalid
+from evowiki.contracts.harness_steps import parse_examples, parse_presets, parse_steps
 
 KEY = {"deep.before_write": "H9.deep.before_write", "deep.after_write": "H11.deep.after_write",
        "assistant.before_answer": "H9.assistant.before_answer"}
@@ -79,7 +79,7 @@ def test_reason_of_a_foreign_validator_is_plain_chinese():
     """A model whose validators are not ours (English messages): the reason names the field."""
     from pydantic import BaseModel, ValidationError, field_validator
 
-    from evowiki.harness.steps import _reason
+    from evowiki.contracts.harness_steps import _reason
 
     class Foreign(BaseModel):
         name: str

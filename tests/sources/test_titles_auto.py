@@ -4,9 +4,9 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from evowiki.assistant.tools.fetch_url import Fetched
 from evowiki.sources.arxiv import arxiv_id, arxiv_pdf_url, arxiv_title
 from evowiki.sources.chat_cite import ChatSource, check_marks
+from evowiki.sources.fetch_url import Fetched
 from evowiki.sources.titles import looks_like_title
 
 FEED = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry>

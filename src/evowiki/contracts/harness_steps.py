@@ -1,5 +1,5 @@
 """Structured pack values (design 2026-10-21 §3.3 / §3.4): H9 / H11 hook steps, H8 component
-presets and extra EvoUI examples. Pure: shapes and allow-lists only (harness/keys.py anchors).
+presets and extra EvoUI examples. Pure: shapes and allow-lists only (contracts/harness_keys.py anchors).
 Whether a component exists, or a preset config / example block is valid EvoUI, is checked where the
 value is applied. Every refusal is HarnessInvalid with a plain reason (fail closed)."""
 
@@ -7,14 +7,14 @@ from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator
 
-from evowiki.harness.keys import (
+from evowiki.contracts.harness_keys import (
     HOOK_MAX_TOOL_CALLS,
     HOOK_TEXT_MAX,
     HOOKS,
     SKILL_NAME_MAX,
     SKILL_USE_MAX,
 )
-from evowiki.harness.pack import HarnessInvalid
+from evowiki.contracts.harness_pack import HarnessInvalid
 
 
 class _M(BaseModel):

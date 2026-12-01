@@ -8,7 +8,7 @@ import pytest
 from evowiki.bot.facts import DueReview, UserFacts
 from evowiki.bot.facts_types import GoalWeek, StuckPage, WeakPrereq
 from evowiki.bot.rules import RuleInput, evaluate, iso_week, situation
-from evowiki.bot.settings import DEFAULT_SETTINGS
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
 
 NOW = datetime(2026, 10, 19, 0, 30, tzinfo=UTC)
 TODAY = date(2026, 10, 19)

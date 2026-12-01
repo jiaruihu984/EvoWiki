@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from evowiki.assistant.tools.fetch_url import Fetched, FetchError, UrlBlocked, UrlFetcher
 from evowiki.sources import parse as parse_mod
+from evowiki.sources.fetch_url import Fetched, FetchError, UrlBlocked, UrlFetcher
 from evowiki.sources.parse import (
     detect_kind,
     fetch_and_parse,

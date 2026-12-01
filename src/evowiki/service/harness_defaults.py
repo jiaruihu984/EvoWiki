@@ -1,14 +1,14 @@
 """What each harness key is when the pack sets nothing (design 2026-10-21 §3.1), for display next
 to the user's value. Every default is read from the constant of the module that uses it — never
-copied — so a changed constant shows up here; harness/keys.py holds the bounds, and a test checks
+copied — so a changed constant shows up here; contracts/harness_keys.py holds the bounds, and a test checks
 that no bound sits below today's default."""
 
 from evowiki.agent.compact import CompactPolicy
 from evowiki.assistant import loop as assistant_loop
+from evowiki.contracts import harness_keys as hk
+from evowiki.contracts.harness_keys import KEYS
+from evowiki.contracts.harness_pack import Value
 from evowiki.deep import agent as deep_agent
-from evowiki.harness import keys as hk
-from evowiki.harness.keys import KEYS
-from evowiki.harness.pack import Value
 from evowiki.llm.usage import Account
 from evowiki.llm.usage_control import tier_for
 from evowiki.service.prompt_defaults import default_texts
@@ -36,7 +36,7 @@ def defaults() -> dict[str, Value]:
         "H4.deep.max_nudges": deep_agent.MAX_NUDGES,
         "H4.deep.max_truncated": deep_agent.MAX_TRUNCATED,
         "H4.assistant.max_tool_calls": assistant_loop.MAX_TOOL_CALLS,
-        # the Bot has no model loop any more (the planner is gone), but harness/keys.py still
+        # the Bot has no model loop any more (the planner is gone), but contracts/harness_keys.py still
         # lists the three Bot keys, so each needs a shown default: the last values the planner had
         "H4.bot.max_tool_calls": 4,
         "H4.bot.max_nudges": 1,
@@ -57,7 +57,7 @@ def defaults() -> dict[str, Value]:
         # test_forging.py keeps the two equal
         "H4.forge.max_tool_calls": hk.FORGE_CAP,
         "H4.forge.patch.max_tool_calls": hk.FORGE_PATCH_CAP,
-        # dead knobs (deep.plan is gone, LLM-call consolidation stage 4): harness/keys.py still
+        # dead knobs (deep.plan is gone, LLM-call consolidation stage 4): contracts/harness_keys.py still
         # defines them and keys need a shown default; nothing reads them any more
         "H8.deep.spec.plan": ["items"],
         "H8.deep.spec.write": list(deep_agent.WRITE_SPEC_PARTS),

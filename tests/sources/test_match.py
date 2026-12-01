@@ -1,15 +1,16 @@
-"""Matching a supplement material to the user's pages (`sources.match`): vector candidates, the
+"""Matching a supplement material to the user's pages (`wikiapp.source_match`): vector candidates, the
 page text, the one same-concept judgement. Pure; a scripted JsonLLM, no model is ever called."""
 
 from datetime import UTC, datetime
 
 import pytest
 
+from evowiki.agent.fence import DATA_BEGIN, DATA_END, DATA_NOTE
 from evowiki.goals.contracts import OutlineSection, PageOutline, SectionRole, SectionText
 from evowiki.goals.fold import Page
 from evowiki.llm.gateway import LLMParseError
-from evowiki.sources.config import DATA_BEGIN, DATA_END, DATA_NOTE
-from evowiki.sources.match import (
+from evowiki.wikiapp.events import PageRecord
+from evowiki.wikiapp.source_match import (
     MAX_PAGES,
     Candidate,
     MatchFailed,
@@ -19,7 +20,6 @@ from evowiki.sources.match import (
     judge,
     page_text,
 )
-from evowiki.wikiapp.events import PageRecord
 from tests.sources._fakes import FakeLLM
 
 NOW = datetime(2026, 10, 21, 9, 0, tzinfo=UTC)

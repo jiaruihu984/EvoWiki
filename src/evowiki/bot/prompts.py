@@ -1,14 +1,14 @@
 """Per-user prompt guidance (plan 2026-10-21 参数 redesign, D1 / D3): the user's own wording for a
-model step's guidance span (llm/prompt_steps.py). Every change also writes an already-executed
+model step's guidance span (contracts/prompt_steps.py). Every change also writes an already-executed
 ledger row (kind `prompt_override`, scope `teaching_params`), so it shows in 最近改了什么 under
 讲解习惯 and is undone there (`bot.executors.PromptOverrideExecutor`). The gateway reads them
-through the user's harness pack (`harness.source.reader`)."""
+through the user's harness pack (`store.harness.pack_reader`)."""
 
 from collections.abc import Callable
 from datetime import datetime
 
-from evowiki.bot.actions import ActionLedger
-from evowiki.llm.prompt_steps import STEP_BY_KEY, Step
+from evowiki.actions.ledger import ActionLedger
+from evowiki.contracts.prompt_steps import STEP_BY_KEY, Step
 from evowiki.store import prompts as store
 
 KIND = "prompt_override"

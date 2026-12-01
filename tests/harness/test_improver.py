@@ -9,13 +9,13 @@ from datetime import timedelta
 
 import pytest
 
+from evowiki.contracts.harness_pack import EMPTY
 from evowiki.harness import improver as improver_mod
 from evowiki.harness.cases import CaseSet
 from evowiki.harness.diff import KeyOp, PackDiff
 from evowiki.harness.improver import Candidate, Composition, ImproverDeps, run_improver
 from evowiki.harness.improver_prompt import PROMPT_VERSION, PURPOSE
 from evowiki.harness.judge import JudgeConfigs
-from evowiki.harness.pack import EMPTY
 from evowiki.harness.replay import Case, ReplayDeps, ReplayResult
 from evowiki.llm.chat import ChatRequest
 from evowiki.llm.gateway import Gateway

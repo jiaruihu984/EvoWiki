@@ -1,7 +1,7 @@
 import pytest
 
-from evowiki.harness import tool_names
-from evowiki.harness.keys import (
+from evowiki.contracts import tool_names
+from evowiki.contracts.harness_keys import (
     HOOKS,
     KEY_BY_NAME,
     LOCKED_TOOLS,

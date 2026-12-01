@@ -65,6 +65,7 @@ from evowiki.goals.itemflaws import ITEM_RULES_ZH, flaws_prompt, judge_check, ne
 from evowiki.goals.language import language_rule
 from evowiki.i18n import current_language, tr
 from evowiki.llm.run_context import traced_entry
+from evowiki.runtime.llm_calls import CountingGateway, LLMFailed, LLMUnavailable
 from evowiki.wikiapp.events import (
     Followup,
     FollowupResolved,
@@ -74,12 +75,7 @@ from evowiki.wikiapp.events import (
 )
 from evowiki.wikiapp.kchange import k_changed
 from evowiki.wikiapp.kwrite import Ids, apply_in_memory, concept_name, observation_events
-from evowiki.wikiapp.llm import (
-    CountingGateway,
-    GatewayJsonLLM,
-    LLMFailed,
-    LLMUnavailable,
-)
+from evowiki.wikiapp.llm import GatewayJsonLLM
 from evowiki.wikiapp.repo import Commit, Repo, Snapshot, WikiConflict, WikiInvalid
 from evowiki.wikiapp.review_cards import _CheckOut, cell_evidence
 from evowiki.wikiapp.signals import IDK_TEXT, signal_event

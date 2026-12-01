@@ -3,7 +3,8 @@
 import re
 from pathlib import Path
 
-from evowiki.wikiapp.llm import JSON_PROMPT_VERSION, PURPOSE_GROUPS
+from evowiki.runtime.llm_calls import PURPOSE_GROUPS
+from evowiki.wikiapp.llm import JSON_PROMPT_VERSION
 from tests.llm_cases.inventory import INVENTORY, PRODUCT_DIRS, REMOVED_PURPOSES
 
 ROOT = Path(__file__).resolve().parents[2]

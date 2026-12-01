@@ -28,20 +28,20 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from evowiki.agent.fence import fence
 from evowiki.goals.context import estimate_tokens
 from evowiki.goals.observe import JsonLLM
 from evowiki.llm.providers import ProviderRejectedError
 from evowiki.runtime.deadline import DeadlineExceeded
+from evowiki.runtime.llm_calls import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
 from evowiki.sources.config import (
     FALLBACK_NOTE,
     LEADING_TITLE,
     PAGE_MARK,
     PAGES_PER_FALLBACK_SECTION,
-    fence,
 )
 from evowiki.sources.models import ReadBy, SectionRow
 from evowiki.sources.parsed import PageText, ParsedDoc
-from evowiki.wikiapp.llm import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
 
 log = logging.getLogger(__name__)
 

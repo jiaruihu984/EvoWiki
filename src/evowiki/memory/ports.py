@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from evowiki.agent import durable
-from evowiki.assistant.session import SessionInfo, SessionState, SessionStore
+from evowiki.conversation.session import SessionInfo, SessionState, SessionStore
 from evowiki.llm.chat import ChatMessage
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.models import LLMCall

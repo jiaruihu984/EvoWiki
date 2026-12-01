@@ -8,7 +8,7 @@ from evowiki.bot.schedule import (
     nominal_time,
     slot_decision,
 )
-from evowiki.bot.settings import DEFAULT_SETTINGS
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
 
 
 def test_daily_slots_shanghai_morning():

@@ -7,11 +7,11 @@ from datetime import timedelta
 
 import pytest
 
+from evowiki.contracts.harness_pack import EMPTY, HarnessPack
 from evowiki.deep.agent import SnapshotSeqs
 from evowiki.deep.contracts import RefineScope
 from evowiki.deep.store import PgAssetStore, PgJobStore
 from evowiki.harness.diff import KeyOp, PackDiff
-from evowiki.harness.pack import EMPTY, HarnessPack
 from evowiki.harness.replay import Case, ReplayDeps, ReplayResult, candidate_spec, replay
 from evowiki.llm.chat import ChatRequest
 from evowiki.store import trace

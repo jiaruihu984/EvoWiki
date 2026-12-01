@@ -3,7 +3,12 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from evowiki.bot.settings import DEFAULT_SETTINGS, OFF_BY_DEFAULT, BotSettings, effective_paused
+from evowiki.contracts.bot_settings import (
+    DEFAULT_SETTINGS,
+    OFF_BY_DEFAULT,
+    BotSettings,
+    effective_paused,
+)
 
 
 def test_defaults_match_spec():

@@ -16,7 +16,7 @@ Adapter rules:
 - Due review: the numbers `wikiapp.review.review_today` computes, on the snapshot `load_in` read.
 - Goals: learning paths with a page not done (`review.goal_concepts` rule).
 - Open questions: the checked `learning.unclear` of each page-bound assistant session's newest
-  compaction (compact@v7, `assistant.summary.read_recap`: only items whose evidence is one of his
+  compaction (compact@v7, `conversation.summary.read_recap`: only items whose evidence is one of his
   messages), concepts joined with "；". Never its to-dos, and nothing from an entry before v7
   (their 还没懂的 mixed in to-dos and the assistant's own questions).
 
@@ -35,7 +35,6 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
-from evowiki.assistant.summary import read_recap
 from evowiki.belief.aspects import Claim, Observe, ResolveClaim
 from evowiki.bot.facts_types import (
     DueReview,
@@ -50,7 +49,8 @@ from evowiki.bot.facts_types import (
     question_key,
 )
 from evowiki.bot.rules import TEACHING_KINDS
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
+from evowiki.conversation.summary import read_recap
 from evowiki.deep.evoui import node_keys, quizzes
 from evowiki.goals.contracts import split_cell
 from evowiki.goals.guardrails import ASPECT_ZH

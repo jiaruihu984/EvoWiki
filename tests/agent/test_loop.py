@@ -4,13 +4,13 @@ from typing import Any
 import pytest
 
 from evowiki.agent.errors import Cancelled, ToolLimitExceeded
+from evowiki.agent.fence import DATA_NOTE, fence
 from evowiki.agent.loop import LoopResult, ToolFinished, ToolStarted, elide, run_loop
 from evowiki.agent.spec import AgentSpec, ElidePolicy, LoopLimits, RequestState
 from evowiki.agent.tools import ToolContext, ToolResult, ToolSpec
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, ToolCall
 from evowiki.llm.gateway import ProviderOutputError
 from evowiki.llm.models import LLMCall
-from evowiki.sources.config import DATA_NOTE, fence
 
 CTX = ToolContext(user_id="u", session_id="s")
 

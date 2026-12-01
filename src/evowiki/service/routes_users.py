@@ -84,7 +84,7 @@ def create(body: CreateUserIn, svc: Svc) -> UserOut:
 
 @router.post("/me/seen", status_code=204)
 def seen(svc: Svc, uid: User) -> None:
-    """His Obsidian window is in front of him (`bot.settings.bot_serves`)."""
+    """His Obsidian window is in front of him (`contracts.bot_settings.bot_serves`)."""
     with svc.pool.connection() as conn:
         if not mark_seen(conn, uid, svc.clock()):
             raise UnknownUser(f"unknown user {uid}")

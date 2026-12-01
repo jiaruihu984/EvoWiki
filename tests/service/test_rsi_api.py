@@ -5,13 +5,14 @@ import logging
 
 import pytest
 
+from evowiki.runtime.llm_calls import PURPOSE_GROUPS
 from evowiki.service import routes_wiki, rsi_runs
 from evowiki.service.rsi_runs import BUSY_DETAIL, cycle_lock, rsi_tick
 from evowiki.store.rsi import PgRsiStore
 from evowiki.teach import infer_paths as ip
 from evowiki.teach.contracts import ChangeOut, InferParams, RsiSettings
 from evowiki.teach.cycle import RsiCycle
-from evowiki.wikiapp.llm import ASPECT_CONFIG_V1, JSON_PROMPT_VERSION, PURPOSE_GROUPS
+from evowiki.wikiapp.llm import ASPECT_CONFIG_V1, JSON_PROMPT_VERSION
 from evowiki.wikiapp.repo import Commit, PgRepo
 from tests.service.conftest import H, signup
 from tests.service.test_wiki_api import organized_page

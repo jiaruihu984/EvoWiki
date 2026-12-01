@@ -41,6 +41,7 @@ from evowiki.agent.spec import AgentSpec, LoopLimits, RequestState
 from evowiki.agent.tools import ToolContext, ToolResult, ToolSpec
 from evowiki.agent.trace import request_from
 from evowiki.belief.aspects import AspectEvent, AspectEventAdapter
+from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.deep.agent import PlanAnswers, SnapshotSeqs
 from evowiki.deep.contracts import LibraryComponent
 from evowiki.deep.library import ComponentLibrary, MemoryLibrary
@@ -49,7 +50,6 @@ from evowiki.deep.store import MemoryAssetStore, MemoryJobStore
 from evowiki.forge.binding import ForgeConverse
 from evowiki.forge.patch.replay import REPLAY_PURPOSE, SUBJECT_MAX
 from evowiki.goals.fold import Page
-from evowiki.harness.pack import HarnessPack
 from evowiki.harness.replay import Case, text_of
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatResponse, ChatTurn, StreamSink
 from evowiki.llm.gateway import Gateway
@@ -81,7 +81,7 @@ SCHEMA_PARAM = "json_schema"    # a JSON call's schema, carried in ChatRequest.p
 JSON_CALLS: Mapping[str, type[BaseModel]] = MappingProxyType({"deep.plan": PlanAnswers})
 
 # the request purposes each entry's code really sends (forge.replay_entries.PURPOSES): the deep
-# writer's plan and write steps (deep/agent.py) and its H9 / H11 hook steps (harness/hooks.py,
+# writer's plan and write steps (deep/agent.py) and its H9 / H11 hook steps (behavior/hooks.py,
 # `hook.<at>`); the assistant entry replays the turn's own calls only (no hooks, compaction or
 # carry-over: the traced first request already holds their results)
 DEEP_PURPOSES = frozenset({"deep.plan", "deep.write", "hook.deep.before_write",

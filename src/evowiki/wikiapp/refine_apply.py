@@ -51,7 +51,9 @@ from evowiki.goals.contracts import (
 )
 from evowiki.goals.fold import Page, keep_locked
 from evowiki.goals.guardrails import BAND_ZH, PageSpec, cell_label
+from evowiki.goals.page_reader import WikiPage
 from evowiki.goals.scope import ConceptScope
+from evowiki.goals.series import render
 from evowiki.sources.cite import (
     DIFFERS_RE,
     CiteIssue,
@@ -73,10 +75,8 @@ from evowiki.wikiapp.events import (
     WriteMark,
 )
 from evowiki.wikiapp.kwrite import concept_name, page_spec
-from evowiki.wikiapp.page_reader import WikiPage
 from evowiki.wikiapp.refine_spec import SpecSource, with_exemplar
 from evowiki.wikiapp.repo import Snapshot
-from evowiki.wikiapp.series import render
 from evowiki.wikiapp.state import WikiState
 from evowiki.wikiapp.teachspec import applicable, page_kind
 

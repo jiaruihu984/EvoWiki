@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
+from evowiki.actions.ledger import ActionRefused
 from evowiki.assistant.contracts import KnownAnswerOut, KnownItemOut
-from evowiki.bot.actions import ActionRefused
 from evowiki.service.app import create_app
 
 U1 = {"X-EvoWiki-User": "u1"}

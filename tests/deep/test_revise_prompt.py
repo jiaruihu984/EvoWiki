@@ -7,8 +7,8 @@ from dataclasses import replace
 
 import pytest
 
+from evowiki.agent.fence import DATA_BEGIN, DATA_END
 from evowiki.deep.agent import ReviseContext, write_prompt
-from evowiki.sources.config import DATA_BEGIN, DATA_END
 from evowiki.sources.excerpts import SourceExcerpt
 from evowiki.wikiapp.repo import MemoryRepo
 from tests.deep.fakes import planned

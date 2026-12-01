@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from evowiki.bot.actions import NotDecidable
+from evowiki.actions.ledger import NotDecidable
 from evowiki.service import rsi_runs
 from evowiki.service.deps import Services, check_user, current_user, get_services
 from evowiki.store.rsi import PgRsiStore

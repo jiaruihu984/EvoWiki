@@ -201,6 +201,7 @@ def check_many(spec: TeachingSpec, decisions: Decisions, cands: Sequence[Candida
 
 
 def check_auto_rule(state, text: str, scope: SpecScope = "any", domain: str | None = None, *,
+                    effective_spec: Callable[[Any], TeachingSpec],
                     actor: Literal["user", "rsi", "system"] = "rsi",
                     judge: RuleJudge | None = None,
                     embedder: Embedder | None = None) -> GuardResult:
@@ -208,7 +209,6 @@ def check_auto_rule(state, text: str, scope: SpecScope = "any", domain: str | No
     own action always passes."""
     if actor == "user":
         return PASS
-    from evowiki.wikiapp.teachspec import effective_spec
     return check_rule(effective_spec(state), Decisions.of(state),
                       Candidate(text, scope, domain, "rule"), judge=judge, embedder=embedder)
 
@@ -247,14 +247,14 @@ def edited_items(diff: Any) -> frozenset[str]:
                      if op.op in ("edit_item", "remove_item") and op.item_id)
 
 
-def harness_guard(repo: Any, gateway: Any) -> Callable[[str, Any], GuardResult]:
+def harness_guard(repo: Any, gateway: Any,
+                  effective_spec: Callable[[Any], TeachingSpec]) -> Callable[[str, Any], GuardResult]:
     """The harness round's guard (`RoundDeps.guard`): the user's effective spec and decisions read
     now, RSI's own / the default rules included (`rsi_rules`, minus `edited_items`), the judge
-    using EVOWIKI_IMPROVER_MODEL, metered to the user (`wikiapp.llm.CountingGateway`; no gateway → no judge, so anything to
+    using EVOWIKI_IMPROVER_MODEL, metered to the user (`runtime.llm_calls.CountingGateway`; no gateway → no judge, so anything to
     compare against is asked)."""
+    from evowiki.runtime.llm_calls import CountingGateway
     from evowiki.runtime.usage import runtime_improver_ref
-    from evowiki.wikiapp.llm import CountingGateway
-    from evowiki.wikiapp.teachspec import effective_spec
 
     ref = runtime_improver_ref()
     if gateway is not None and ref is not None:

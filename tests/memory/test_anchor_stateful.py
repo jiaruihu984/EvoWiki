@@ -17,7 +17,7 @@ from hypothesis.stateful import (
 )
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import SessionInfo
+from evowiki.conversation.session import SessionInfo
 from evowiki.memory.anchors import AnchorMemory
 from evowiki.memory.forget import suppress_sources
 from evowiki.memory.store import PgMemoryStore

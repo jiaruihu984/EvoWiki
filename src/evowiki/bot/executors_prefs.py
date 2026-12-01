@@ -20,7 +20,7 @@ on. Restyling old pages is its own draft:
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from evowiki.bot.actions import ActionRefused
+from evowiki.actions.ledger import ActionRefused
 from evowiki.bot.executors_assistant import _write_undo
 from evowiki.bot.executors_graph import _Graph, _refusing
 from evowiki.store.bot import ActionRow

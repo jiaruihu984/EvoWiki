@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 
-from evowiki.sources.config import DATA_BEGIN, DATA_END, defuse, fence
+from evowiki.agent.fence import DATA_BEGIN, DATA_END, defuse, fence
 from evowiki.sources.excerpts import MemorySourceExcerpts
 from evowiki.sources.labels import source_toc
 from evowiki.sources.models import LinkRow

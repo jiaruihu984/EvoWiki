@@ -1,7 +1,7 @@
 import pytest
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import MemorySessionStore, SessionInfo
+from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.memory.turns import read_turn, verify_quote
 from tests.memory.conftest import T, seed_user_and_session
 

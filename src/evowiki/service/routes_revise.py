@@ -19,8 +19,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 
-from evowiki.assistant.tools.fetch_url import Fetcher
-from evowiki.bot.actions import ActionLedger
+from evowiki.actions.ledger import ActionLedger
 from evowiki.bot.revise_schemas import (
     ReviseIn,
     ReviseStarted,
@@ -30,6 +29,7 @@ from evowiki.bot.revise_schemas import (
 from evowiki.service.deps import Services, check_user, current_user, get_services, page_deps
 from evowiki.service.routes_sources import MSG_NOT_FOUND, _import, get_fetcher
 from evowiki.sources import store as source_store
+from evowiki.sources.fetch_url import Fetcher
 from evowiki.wikiapp.repo import PgRepo, WikiInvalid
 from evowiki.wikiapp.source_revise import RevisePending, revisable, start_revise
 

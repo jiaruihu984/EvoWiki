@@ -39,9 +39,18 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from evowiki.actions.ledger import (
+    SPLIT_FRESH,
+    TURN_COST,
+    ActionLedger,
+    ActionRefused,
+    ActionRow,
+    NotDecidable,
+    can_undo,
+    made_of,
+)
 from evowiki.agent import durable
 from evowiki.agent.effects import EffectConflict
-from evowiki.agent.source_tools import SOURCE_CONTENT_NOTE
 from evowiki.agent.tool_helpers import (
     TITLE_CHARS,
     clip,
@@ -52,26 +61,17 @@ from evowiki.agent.tool_helpers import (
 from evowiki.agent.tools import ActionCard, ActionItem, Source, ToolContext, ToolResult
 from evowiki.assistant.tools.grounding import ASKED, current_words, grounded_spec, quoted_now
 from evowiki.assistant.tools.items import ItemArg, ItemRefused, checked_item
-from evowiki.bot.actions import (
-    SPLIT_FRESH,
-    TURN_COST,
-    ActionLedger,
-    ActionRefused,
-    ActionRow,
-    NotDecidable,
-    can_undo,
-    made_of,
-)
 from evowiki.bot.bot_schemas import GOAL_RESULT, section_of
 from evowiki.bot.executors_assistant import GOAL_NOT_STARTED, SCOPES, path_fingerprint
 from evowiki.bot.executors_graph import graph_fingerprint
 from evowiki.goals.itemflaws import near_duplicate
+from evowiki.goals.profile_note import FACT_SECTIONS, scoped_line
 from evowiki.i18n import tr
 from evowiki.nodes.model import Relation
-from evowiki.profile.note import FACT_SECTIONS, scoped_line
+from evowiki.runtime.llm_calls import CountingGateway
+from evowiki.sources.agent_tools import SOURCE_CONTENT_NOTE
 from evowiki.sources.reader import SourceReader
 from evowiki.store.usage import usage_tz
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.map_edits import PathBlockOp, fold_blocks
 from evowiki.wikiapp.page_version import page_fingerprint
 from evowiki.wikiapp.path_edits import map_paths
@@ -897,7 +897,7 @@ def _blocks_progress(ctx: ToolContext, titles: Sequence[str], understand: bool =
     `understand`: the 读懂这篇 line (reading_step_line)."""
     if ctx.progress is None:
         return None
-    from evowiki.assistant.status_line import blocks_step_line, reading_step_line
+    from evowiki.conversation.status_line import blocks_step_line, reading_step_line
     say = ctx.progress
 
     def tell(step: str) -> None:
@@ -917,9 +917,9 @@ def _plan_blocks(snap: Snapshot, ctx: ToolContext, d: ActionDeps, goal: str,
     calls too); every model failure is a `Refused` with the learner-language reason (no row).
     `understand`: S1's understand mode over the one material (its units' ids from
     `ActionDeps.new_id`), the reply lines on as for a learning goal (reading-mode spec §3.2)."""
-    from evowiki.goals.intake import IntakeError
+    from evowiki.contracts.intake import IntakeError
+    from evowiki.runtime.llm_calls import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
     from evowiki.wikiapp.goal import plan_goal_blocks
-    from evowiki.wikiapp.llm import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
     try:
         gw = d.gateway(ctx.user_id)
     except LLMUnavailable:
@@ -1509,7 +1509,7 @@ def _split_node(a: SplitNodeArgs, snap: Snapshot, ctx: ToolContext, d: ActionDep
     """A request in chat to split a node, reason requested, source chat. With `parts` (he named
     them) the card lists them, editable, and the graph gets exactly those; without, the shared
     one-level split decides after his confirmation (it may leave the node whole)."""
-    from evowiki.goals.intake import IntakeError
+    from evowiki.contracts.intake import IntakeError
     from evowiki.wikiapp.guidelines import quoted_in
     from evowiki.wikiapp.node_split import named_split
     n = _node(snap, a.node)
@@ -1812,7 +1812,7 @@ class BotSettingsArgs(_A):
 
 
 def _bot_settings(a: BotSettingsArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) -> Plan:
-    from evowiki.bot.actions import ActionRefused
+    from evowiki.actions.ledger import ActionRefused
     from evowiki.bot.executors_graph import SettingsExecutor
     if "page_cap" in a.changes:     # its rule is off: a change would show as done and do nothing
         raise Refused("没有这个设置")
@@ -1856,7 +1856,7 @@ class SetExemplarArgs(_A):
 
 
 def _set_exemplar(a: SetExemplarArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) -> Plan:
-    from evowiki.bot.actions import ActionRefused
+    from evowiki.actions.ledger import ActionRefused
     from evowiki.bot.executors_graph import exemplar_in
     if a.page_id is not None and a.source_id is not None:
         raise Refused("页面和笔记只能给一个")
@@ -1886,7 +1886,7 @@ def remember_route(quote: str, ctx: ToolContext) -> tuple[Any, Any, Any] | str:
     in THIS message → explicit_current; in an earlier message of the session → explicit_history
     (waits for his confirmation); no quote → inferred (waits too). A quote found nowhere → the
     tool error."""
-    from evowiki.memory.contracts import EvidenceRef
+    from evowiki.contracts.memory import EvidenceRef
     from evowiki.wikiapp.preferences import CurrentMessage
     if ctx.message_id is None:
         return NO_MESSAGE
@@ -1958,7 +1958,7 @@ class RememberPreferenceTool:
         return drafted_authority(quote=quote, text=text, words=current_words(ctx))
 
     def _run(self, a: RememberPreferenceArgs, ctx: ToolContext) -> ToolResult:
-        from evowiki.memory.contracts import MemoryScope
+        from evowiki.contracts.memory import MemoryScope
         from evowiki.rules.authority import RuleAuthorityError
         from evowiki.wikiapp.preferences import land_preference
         from evowiki.wikiapp.repo import WikiConflict
@@ -2192,7 +2192,7 @@ class RememberAboutMeTool(_ActionTool):
     into his profile note through a ledger row (kind `profile_fact`, recorded and executed at once,
     undoable with `undo`: `bot.executors_profile.ProfileFactExecutor`). The quote must be his own
     words of the session (the rule of `remember_preference`), so nothing he did not say is written
-    about him. The chat shows its quiet row (assistant.tool_rows QUIET_ROWS), not a card: the loop
+    about him. The chat shows its quiet row (conversation.tool_rows QUIET_ROWS), not a card: the loop
     logs the row as `quiet_action` and sends no action event (a new card kind would be a UI
     change); the session still knows the row (the undo line, `undo`)."""
 
@@ -2226,7 +2226,7 @@ class RememberAboutMeTool(_ActionTool):
     def _pending(self, a: "RememberAboutMeArgs", route: tuple, ctx: ToolContext) -> ToolResult:
         """Words from an earlier message, or inferred: a card he confirms
         (`wikiapp.preferences.land_preference`, kind about_me)."""
-        from evowiki.memory.contracts import MemoryScope
+        from evowiki.contracts.memory import MemoryScope
         from evowiki.wikiapp.preferences import land_preference
         prov, ev, cur = route
         d = self._deps
@@ -2283,7 +2283,7 @@ UNDO_LISTED = 10                  # other sessions' rows `other_sessions` lists
 
 def _other_line(row: Any) -> str:
     at = (row.decided_at or row.created_at).astimezone(usage_tz())
-    from evowiki.assistant.forgotten import prompt_title
+    from evowiki.conversation.forgotten import prompt_title
     return (f"- {row.action_id}「{prompt_title(row)}」（对话 {session_of(row) or '不明'}，"
             f"{at:%m-%d %H:%M} 执行）")
 
@@ -2345,7 +2345,7 @@ class AddSourceArgs(_A):
 class AddSourceTool:
     """`add_source(url | text, title?)`: imports the material for real (`ActionDeps.import_source`,
     use "supplement" of the current page / session); the import runs in the background and its
-    end starts the supplement match (sources.match_flow). The result gives the material's id for
+    end starts the supplement match (wikiapp.source_match_flow). The result gives the material's id for
     `revise_page`."""
 
     def __init__(self, deps: ActionDeps):

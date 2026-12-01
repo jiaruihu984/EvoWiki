@@ -10,8 +10,8 @@ from evowiki.assistant.compact import _answered
 from evowiki.assistant.contracts import Done, ErrorEv, MessageIn, TextDelta
 from evowiki.assistant.loop import STOPPED_NOTE, TurnDeps, run_turn
 from evowiki.assistant.service import AssistantService
-from evowiki.assistant.session import MemorySessionStore, fold
 from evowiki.assistant.turn_runs import DbosTurnRuns, InlineTurnRuns
+from evowiki.conversation.session import MemorySessionStore, fold
 from evowiki.llm.chat import ChatTurn
 from evowiki.llm.deadline import RequestCancelled, cancel_requested
 from evowiki.llm.gateway import Gateway

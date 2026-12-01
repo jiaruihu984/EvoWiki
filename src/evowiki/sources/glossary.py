@@ -23,9 +23,10 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel
 
+from evowiki.agent.fence import fence
 from evowiki.goals.observe import JsonLLM
 from evowiki.llm.usage import BudgetExceededError
-from evowiki.sources.config import PAGE_MARK_RE, fence, full_text_tokens
+from evowiki.sources.config import PAGE_MARK_RE, full_text_tokens
 from evowiki.sources.document import SourceDocument
 from evowiki.sources.locate import locate_json
 from evowiki.sources.models import SectionRow

@@ -24,10 +24,10 @@ from evowiki.deep.agent import SnapshotSeqs
 from evowiki.goals.contracts import Aspect, OutlineSection, PageOutline, SectionRole, SectionText
 from evowiki.goals.fold import Page, states_for
 from evowiki.goals.page_update import feedback_outline
+from evowiki.goals.profile_note import WHO
 from evowiki.goals.rewrite_knobs import feedback_instruction
 from evowiki.harness.replay import Case
 from evowiki.profile.context import context_for
-from evowiki.profile.note import WHO
 from evowiki.wikiapp.events import (
     ConceptName,
     ConceptsNamed,

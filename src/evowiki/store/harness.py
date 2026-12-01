@@ -9,7 +9,7 @@ from typing import Any, Literal
 import psycopg
 from psycopg.types.json import Jsonb
 
-from evowiki.harness.pack import HarnessPack, Value, validate
+from evowiki.contracts.harness_pack import HarnessPack, HarnessSource, Value, validate
 from evowiki.store.db import fetch_all, fetch_one
 from evowiki.store.locks import xact_lock
 
@@ -40,6 +40,13 @@ def _version(conn: psycopg.Connection, user_id: str) -> int:
 def load_pack(conn: psycopg.Connection, user_id: str) -> HarnessPack:
     rows = fetch_all(conn, "select key, value from harness_value where user_id = %s", (user_id,))
     return HarnessPack(_version(conn, user_id), {r["key"]: r["value"] for r in rows})
+
+
+def pack_reader(pool) -> HarnessSource:
+    def read(user_id: str) -> HarnessPack:
+        with pool.connection() as conn:
+            return load_pack(conn, user_id)
+    return read
 
 
 def source_of(conn: psycopg.Connection, user_id: str) -> dict[str, str]:

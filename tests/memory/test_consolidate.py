@@ -6,8 +6,10 @@ from itertools import count
 import pytest
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import MemorySessionStore, SessionInfo, fold
 from evowiki.content.models import Lang
+from evowiki.contracts.memory import EvidenceRef
+from evowiki.conversation.session import MemorySessionStore, SessionInfo, fold
+from evowiki.goals.profile_note import scoped_line
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
@@ -20,11 +22,9 @@ from evowiki.memory.consolidate import (
     consolidate,
     retry_pending_landings,
 )
-from evowiki.memory.contracts import EvidenceRef
 from evowiki.memory.index import CORRECTED_ANSWER
 from evowiki.memory.lander import Deferred, Landed, NullPreferenceLander, NullRuleGuard, Refused
 from evowiki.memory.store import Episode, InMemoryMemoryStore, Item, PgMemoryStore, Suppression
-from evowiki.profile.note import scoped_line
 from evowiki.store.users import UserRow, create_user
 
 T = datetime(2026, 10, 27, 9, tzinfo=UTC)
@@ -471,13 +471,13 @@ def test_pg_settled_key_is_refused_under_the_lock(pg_world):
 
 
 def test_pg_crash_before_commit_keeps_watermark(pg_world, monkeypatch):
-    from evowiki.assistant import pg_store
+    from evowiki.conversation import pg
 
     w = pg_world
 
     def boom(*a, **kw):
         raise RuntimeError("crash while committing")
-    monkeypatch.setattr(pg_store, "insert_entry", boom)
+    monkeypatch.setattr(pg, "insert_entry", boom)
     with pytest.raises(RuntimeError):
         w.run([DECISION])
     assert w.mem.items("u1") == [] and w.entries() == []
@@ -524,7 +524,7 @@ def test_an_old_answer_he_was_reminded_of_is_shown_for_correcting_only(tmp_path)
 def test_what_the_turns_remember_tool_wrote_gets_no_card():
     from datetime import UTC, datetime
 
-    from evowiki.assistant.session import Entry
+    from evowiki.conversation.session import Entry
     from evowiki.memory.consolidate import EvidenceIn, _already_landed, _Ev
 
     at = datetime(2026, 11, 4, tzinfo=UTC)
@@ -544,7 +544,7 @@ def test_what_the_turns_remember_tool_wrote_gets_no_card():
 
 @pytest.mark.parametrize("forget_during_guard", [False, True])
 def test_pending_retry_respects_fact_forget_until_undo(pool, tmp_path, forget_during_guard):
-    from evowiki.bot.actions import ActionLedger
+    from evowiki.actions.ledger import ActionLedger
     from evowiki.memory.forget_fact import KIND, MemoryForgetExecutor
     from evowiki.memory.lander import S3PreferenceLander
     from evowiki.wikiapp.preferences import land_preference
@@ -586,7 +586,7 @@ def test_pending_retry_respects_fact_forget_until_undo(pool, tmp_path, forget_du
 
 
 def test_overlapping_fact_forgets_keep_waiting_rule_rejected(pool, tmp_path):
-    from evowiki.bot.actions import ActionLedger
+    from evowiki.actions.ledger import ActionLedger
     from evowiki.memory.forget_fact import KIND, MemoryForgetExecutor
     from evowiki.memory.lander import S3PreferenceLander
     from evowiki.wikiapp.preferences import land_preference

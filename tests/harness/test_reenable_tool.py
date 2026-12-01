@@ -14,6 +14,7 @@ from datetime import timedelta
 import psycopg
 import pytest
 
+from evowiki.contracts.harness_pack import EMPTY, HarnessPack
 from evowiki.forge import optin, registry, switch
 from evowiki.harness import forge_entries
 from evowiki.harness import round as round_mod
@@ -21,7 +22,6 @@ from evowiki.harness.change_source import HarnessChanges, candidate_ids, load_ti
 from evowiki.harness.diff import KeyOp, PackDiff, diff_to_json, refuse
 from evowiki.harness.forging import harness_promotes
 from evowiki.harness.improver import Composition, ImproverRun
-from evowiki.harness.pack import EMPTY, HarnessPack
 from evowiki.harness.replay import ReplayDeps, replay
 from evowiki.harness.round import HarnessRounds
 from evowiki.harness.tool_labels import FORGED_TOOL

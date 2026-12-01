@@ -12,12 +12,13 @@ from collections.abc import Callable, Sequence
 
 from pydantic import BaseModel
 
+from evowiki.agent.fence import fence
 from evowiki.goals.observe import JsonLLM
 from evowiki.llm.providers import ProviderRejectedError
 from evowiki.runtime.deadline import DeadlineExceeded
-from evowiki.sources.config import SUMMARY_MAX_CHARS, fence, full_text_tokens
+from evowiki.runtime.llm_calls import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
+from evowiki.sources.config import SUMMARY_MAX_CHARS, full_text_tokens
 from evowiki.sources.models import SectionRow
-from evowiki.wikiapp.llm import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
 
 log = logging.getLogger(__name__)
 

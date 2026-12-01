@@ -15,10 +15,10 @@ from typing import Any
 
 from evowiki.rules.authority import Actor, settle
 from evowiki.rules.decisions import Decisions
+from evowiki.rules.events import DecisionVia
 from evowiki.teach.contracts import Exemplar, RepParams, TeachingSpec
 from evowiki.wikiapp import teachspec as tspec
 from evowiki.wikiapp.events import (
-    DecisionVia,
     PageRecord,
     SpecAction,
     TeachingSpecSaved,

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.deep.agent import SnapshotSeqs
 from evowiki.forge import switch
 from evowiki.forge.models import BuildReport, Evidence, ForgeResult, PatchRequest, SandboxStats
@@ -19,7 +20,6 @@ from evowiki.harness import patch_gate as pg
 from evowiki.harness import round as round_mod
 from evowiki.harness.evalset_redlines import Regression
 from evowiki.harness.judge import Comparison, JudgeUnavailable
-from evowiki.harness.pack import HarnessPack
 from evowiki.harness.patch_gate import HarnessPatchGate, deep_route_pack, forge_child
 from evowiki.harness.replay import Case, ReplayResult
 from evowiki.harness.replay_cases import CaseNotEncodable
@@ -339,7 +339,7 @@ def test_both_arms_run_the_pack_without_h10_and_hooks_on_the_deep_tier(pool, rou
 
 
 def test_deep_route_pack_keeps_valid_hook_steps():
-    from evowiki.harness.steps import parse_steps
+    from evowiki.contracts.harness_steps import parse_steps
     out = deep_route_pack(PACK)
     assert [s.tier for s in parse_steps("H9.deep.before_write",
                                         out.values["H9.deep.before_write"])] == ["deep"]

@@ -2,7 +2,7 @@
 no mark, a model failure is no marks. live/test_live_rough_typed.py is the live side."""
 
 from evowiki.assistant.tools.rough import TYPED_PURPOSE, typed_marks
-from evowiki.wikiapp.llm import CountingGateway
+from evowiki.runtime.llm_calls import CountingGateway
 from tests.wikiapp.script import Script
 
 BLOCKS = [("c1", "习性"), ("c2", "鱼缸与水质"), ("c3", "日常照顾")]

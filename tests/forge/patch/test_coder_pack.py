@@ -6,30 +6,30 @@ import dataclasses
 
 import pytest
 
-from evowiki.forge import limits
+from evowiki.contracts.harness_keys import L2_MAX_TOOL_CALLS
+from evowiki.contracts.harness_pack import EMPTY, HarnessPack
 from evowiki.forge.models import PatchRequest
 from evowiki.forge.patch import coder
 from evowiki.forge.patch.coder import LIMITS, limits_for
-from evowiki.harness.pack import EMPTY, HarnessPack
 
 REQ = PatchRequest(goal="修好加法", title="修好加法", failing_case="add(1,2)==3")
 
 
 def test_without_a_pack_the_forge_limits_apply():
     assert limits_for(None) is LIMITS
-    assert LIMITS.max_tool_calls == limits.L2_MAX_TOOL_CALLS
-    assert limits_for(EMPTY).max_tool_calls == limits.L2_MAX_TOOL_CALLS
+    assert LIMITS.max_tool_calls == L2_MAX_TOOL_CALLS
+    assert limits_for(EMPTY).max_tool_calls == L2_MAX_TOOL_CALLS
 
 
 def test_the_pack_may_only_lower_the_cap():
     low = limits_for(HarnessPack(2, {"H4.forge.patch.max_tool_calls": 20}))
     assert low.max_tool_calls == 20
     assert dataclasses.replace(low, max_tool_calls=LIMITS.max_tool_calls) == LIMITS
-    top = HarnessPack(2, {"H4.forge.patch.max_tool_calls": limits.L2_MAX_TOOL_CALLS})
-    assert limits_for(top).max_tool_calls == limits.L2_MAX_TOOL_CALLS
+    top = HarnessPack(2, {"H4.forge.patch.max_tool_calls": L2_MAX_TOOL_CALLS})
+    assert limits_for(top).max_tool_calls == L2_MAX_TOOL_CALLS
     # the L1 key does not touch the L2 coder
     assert limits_for(HarnessPack(2, {"H4.forge.max_tool_calls": 5})).max_tool_calls == \
-        limits.L2_MAX_TOOL_CALLS
+        L2_MAX_TOOL_CALLS
 
 
 def test_run_patch_coder_runs_with_the_packs_cap(monkeypatch):
@@ -47,7 +47,7 @@ def test_run_patch_coder_runs_with_the_packs_cap(monkeypatch):
                           user_id="u1", pack=HarnessPack(1, {"H4.forge.patch.max_tool_calls": 12}))
     coder.run_patch_coder(REQ, lambda r: None, holder=holder, trace=None, run_id="",  # type: ignore[arg-type]
                           user_id="u1")
-    assert [lim.max_tool_calls for lim in seen] == [12, limits.L2_MAX_TOOL_CALLS]
+    assert [lim.max_tool_calls for lim in seen] == [12, L2_MAX_TOOL_CALLS]
 
 
 def test_patch_deps_carry_an_optional_pack():

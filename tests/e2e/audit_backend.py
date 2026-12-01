@@ -48,7 +48,7 @@ from fastapi import Request
 
 from evowiki.agent import dbos_app, durable
 from evowiki.assistant.turn_runs import DbosTurnRuns
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
 from evowiki.goals.intake import OUTLINE_PURPOSE
 from evowiki.goals.path import PURPOSE as PATH
 from evowiki.llm.chat import ChatRequest, ChatTurn, TextPart, ToolCall

@@ -9,7 +9,6 @@ from evowiki.agent.tools import ToolContext
 from evowiki.assistant.contracts import MessageIn, SessionCreateIn
 from evowiki.assistant.loop import TurnDeps
 from evowiki.assistant.service import AssistantService
-from evowiki.assistant.session import MemorySessionStore
 from evowiki.assistant.wiki import (
     WikiApplier,
     WikiData,
@@ -17,6 +16,7 @@ from evowiki.assistant.wiki import (
     WikiTools,
 )
 from evowiki.belief.aspects import Declare
+from evowiki.conversation.session import MemorySessionStore
 from evowiki.goals.context import page_summary_of
 from evowiki.goals.observe import k_text
 from evowiki.llm.chat import ChatTurn, ToolCall
@@ -120,8 +120,8 @@ def test_check_state_uses_the_same_page_snapshot_in_reads_and_context(wiki, env,
     from evowiki.agent.read_page import ReadPageTool
     from evowiki.assistant.loop import _page_part
     from evowiki.goals.contracts import SectionText
+    from evowiki.goals.page_reader import READ_SCOPE
     from evowiki.wikiapp.events import PageSaved
-    from evowiki.wikiapp.page_reader import READ_SCOPE
 
     repo, pid, _ = wiki
     rec = repo.load("u1").state.pages[pid]

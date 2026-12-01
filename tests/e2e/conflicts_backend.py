@@ -30,12 +30,12 @@ from typing import Any
 from fastapi import Request
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import SessionInfo
 from evowiki.assistant.tools.ask_user import REPLIED
 from evowiki.assistant.tools.conflicts import NONE_OPEN
+from evowiki.contracts.memory import EvidenceRef, MemoryScope
+from evowiki.conversation.session import SessionInfo
+from evowiki.goals.profile_note import WHO
 from evowiki.llm.chat import ChatRequest, ChatTurn, ToolCall
-from evowiki.memory.contracts import EvidenceRef, MemoryScope
-from evowiki.profile.note import WHO
 from evowiki.profile.store import PgProfileStore
 from evowiki.store.db import fetch_all, fetch_one
 from evowiki.wikiapp import teachspec as tspec

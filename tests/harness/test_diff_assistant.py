@@ -3,6 +3,9 @@ assistant-turn replay rebuilds are open; every other assistant key and every H6 
 
 import pytest
 
+from evowiki.contracts.harness_keys import KEYS, TOGGLE_TOOLS, key_of, needs_approval
+from evowiki.contracts.harness_pack import HarnessPack
+from evowiki.contracts.tool_names import TOOLS
 from evowiki.harness.anchors import IMPROVER_AGENTS
 from evowiki.harness.diff import (
     ASSISTANT_MEASURED,
@@ -13,9 +16,6 @@ from evowiki.harness.diff import (
     needs_ask,
     refuse,
 )
-from evowiki.harness.keys import KEYS, TOGGLE_TOOLS, key_of, needs_approval
-from evowiki.harness.pack import HarnessPack
-from evowiki.harness.tool_names import TOOLS
 from evowiki.service.harness_defaults import defaults
 
 D = defaults()

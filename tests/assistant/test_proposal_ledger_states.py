@@ -4,9 +4,9 @@
 from types import SimpleNamespace
 
 from evowiki.agent.tools import ProposalDraft
-from evowiki.assistant.contracts import ProposalOut, ProposalStateOut, SessionOut
 from evowiki.assistant.edit_executor import assistant_key
 from evowiki.assistant.service import AssistantService
+from evowiki.conversation.contracts import ProposalOut, ProposalStateOut, SessionOut
 
 
 class _Ledger:

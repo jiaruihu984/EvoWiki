@@ -40,7 +40,7 @@ from evowiki.assistant.attachments import (
 )
 from evowiki.assistant.loop import TurnDeps
 from evowiki.assistant.ports import AssistantData, PageView
-from evowiki.assistant.session import Entry, EntryType, SessionInfo, SessionStore
+from evowiki.conversation.session import Entry, EntryType, SessionInfo, SessionStore
 from evowiki.goals.context import PageDigest
 from evowiki.goals.language import Language
 from evowiki.llm.usage import Account

@@ -11,15 +11,15 @@ import json
 import pytest
 
 from evowiki.belief.aspects import AspectKView, Declare
+from evowiki.contracts.intake import IntakeError
 from evowiki.goals.blocks import Block
-from evowiki.goals.intake import IntakeError
 from evowiki.goals.regions import GoalMap, MapNode
 from evowiki.goals.split_check import Part, check_split
 from evowiki.nodes.model import NodeRec, Relation
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import ConceptName, ConceptsNamed, GoalMapSaved, WikiEvent
 from evowiki.wikiapp.goal import create_goal_from_blocks, enter_region, stop_draft
 from evowiki.wikiapp.graph_sync import graph_events
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.maps import map_out
 from evowiki.wikiapp.node_split import split_node
 from evowiki.wikiapp.node_state import enter_kind

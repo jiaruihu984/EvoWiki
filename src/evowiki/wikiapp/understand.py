@@ -35,6 +35,7 @@ from evowiki.goals.guardrails import BAND_ZH, page_bands
 from evowiki.llm.gateway import LLMParseError
 from evowiki.llm.models import LLMRequest
 from evowiki.llm.run_context import reject
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.teach.contracts import (
     CHIP_LABEL,
     FeedbackReading,
@@ -46,7 +47,7 @@ from evowiki.teach.contracts import (
 from evowiki.teach.standard import section, sections
 from evowiki.wikiapp.component_fill import fill_config
 from evowiki.wikiapp.kwrite import concept_name, page_spec
-from evowiki.wikiapp.llm import JSON_PROMPT_VERSION, CountingGateway
+from evowiki.wikiapp.llm import JSON_PROMPT_VERSION
 from evowiki.wikiapp.repo import Snapshot
 from evowiki.wikiapp.teachspec import page_teach
 

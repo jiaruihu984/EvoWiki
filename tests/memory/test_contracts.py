@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from evowiki.memory.contracts import EvidenceRef, MemoryScope
+from evowiki.contracts.memory import EvidenceRef, MemoryScope
 
 
 def test_evidence_is_exactly_one_of_message_or_event():

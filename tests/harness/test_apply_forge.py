@@ -1,5 +1,5 @@
-from evowiki.harness import apply
-from evowiki.harness.pack import HarnessPack
+from evowiki.behavior import apply
+from evowiki.contracts.harness_pack import HarnessPack
 
 
 def test_forge_limits_default_and_lowered():

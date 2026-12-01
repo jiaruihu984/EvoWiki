@@ -4,9 +4,9 @@ session store registers answers / compactions."""
 
 from datetime import UTC, datetime
 
-from evowiki.assistant.lineage import answer_artifact, compaction_artifact
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import SessionInfo
+from evowiki.conversation.lineage import answer_artifact, compaction_artifact
+from evowiki.conversation.session import SessionInfo
 from evowiki.store.artifacts import (
     Artifact,
     Dependency,

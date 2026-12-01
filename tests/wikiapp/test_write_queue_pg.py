@@ -4,8 +4,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from evowiki.bot.settings import BotSettings
 from evowiki.bot.why import recent
+from evowiki.contracts.bot_settings import BotSettings
 from evowiki.llm.usage import Account, Usage
 from evowiki.store import bot as bot_store
 from evowiki.store import bot_goals

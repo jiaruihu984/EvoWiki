@@ -9,15 +9,9 @@ from evowiki.llm.prices import PriceTable
 from evowiki.llm.scripted import ScriptedProvider
 from evowiki.llm.usage import Account
 from evowiki.llm.usage_control import UsageControl
-from evowiki.wikiapp.llm import (
-    ASPECT_CONFIG_V1,
-    JSON_PROMPT_VERSION,
-    CountingGateway,
-    GatewayJsonLLM,
-    LLMUnavailable,
-    purpose_group,
-    require,
-)
+from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style
+from evowiki.runtime.llm_calls import CountingGateway, LLMUnavailable, purpose_group
+from evowiki.wikiapp.llm import ASPECT_CONFIG_V1, JSON_PROMPT_VERSION, GatewayJsonLLM, require
 from tests.runtime.helpers import T0
 from tests.runtime.llm_helpers import MemoryCallLog
 from tests.wikiapp.script import Script
@@ -36,7 +30,8 @@ def test_verifier_goes_to_deepseek_and_generator_to_anthropic():
     assert s.roles("other.check") == ["deepseek"]
     req = s.requests("goals.enter")[0]
     assert req.prompt_version == JSON_PROMPT_VERSION["goals.enter"] == "enter@v5"
-    assert req.subject == "u1" and req.system == "只回复 JSON。" and req.prompt == "p1"
+    assert req.subject == "u1" and req.prompt == "p1"
+    assert req.system == prepend_style("只回复 JSON。", DEFAULT_LANGUAGE_STYLE)
     assert "goals.diagnostic.verify" not in JSON_PROMPT_VERSION      # no verification call
     assert "goals.diagnostic.generate" not in JSON_PROMPT_VERSION    # no item generator
 

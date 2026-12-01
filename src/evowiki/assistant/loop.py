@@ -73,6 +73,7 @@ from evowiki.agent import durable
 from evowiki.agent.compact import CompactPolicy
 from evowiki.agent.durable import CANCEL_POLL_S
 from evowiki.agent.errors import Cancelled, FirstToolRefused, ToolLimitExceeded, classify
+from evowiki.agent.fence import fence
 from evowiki.agent.loop import (
     LoopResult,
     Paused,
@@ -118,20 +119,17 @@ from evowiki.assistant.contracts import (
     ActionEvent,
     AskEvent,
     AssistantEvent,
-    AttachmentOut,
     CellChange,
     Done,
     ErrorEv,
     MessageIn,
     Observed,
-    ProposalChange,
     ProposalEvent,
     StatusLine,
     TextDelta,
     ToolEnd,
     ToolStart,
 )
-from evowiki.assistant.forgotten import FORGOT_LINE, MASKED, NOTHING, forgotten_of
 from evowiki.assistant.plain_ids import any_id_word, id_tokens, leaked_ids, plain_ids, unquoted_ids
 from evowiki.assistant.ports import (
     AssistantData,
@@ -139,7 +137,18 @@ from evowiki.assistant.ports import (
     page_version_of,
     section_version_of,
 )
-from evowiki.assistant.session import (
+from evowiki.assistant.tools.ask_user import NAME as ASK_USER
+from evowiki.assistant.tools.ask_user import AskUserTool
+from evowiki.assistant.tools.propose import OK as PROPOSAL_OK
+from evowiki.assistant.turn_skills import TurnSkills as _TurnSkills
+from evowiki.behavior import apply
+from evowiki.behavior.apply import AssistantContext, pack_for_run
+from evowiki.bot.diffs import proposal_change
+from evowiki.contracts.harness_pack import HarnessPack
+from evowiki.contracts.harness_steps import HookStep
+from evowiki.conversation.contracts import AttachmentOut, ProposalChange
+from evowiki.conversation.forgotten import FORGOT_LINE, MASKED, NOTHING, forgotten_of
+from evowiki.conversation.session import (
     EntryType,
     PendingAsk,
     SessionInfo,
@@ -149,18 +158,13 @@ from evowiki.assistant.session import (
     fold,
     log_decision,
 )
-from evowiki.assistant.status_line import (
+from evowiki.conversation.status_line import (
     NO_NAMES,
     StatusNames,
     attachments_line,
     status_line,
 )
-from evowiki.assistant.tool_rows import HIDDEN_ROWS, QUIET_ROWS, done_row
-from evowiki.assistant.tools.ask_user import NAME as ASK_USER
-from evowiki.assistant.tools.ask_user import AskUserTool
-from evowiki.assistant.tools.propose import OK as PROPOSAL_OK
-from evowiki.assistant.turn_skills import TurnSkills as _TurnSkills
-from evowiki.bot.diffs import proposal_change
+from evowiki.conversation.tool_rows import HIDDEN_ROWS, QUIET_ROWS, done_row
 from evowiki.goals.context import (
     ContextOverBudget,
     Part,
@@ -169,10 +173,7 @@ from evowiki.goals.context import (
     rank_pages,
 )
 from evowiki.goals.language import language_rule
-from evowiki.harness import apply
-from evowiki.harness.apply import AssistantContext, pack_for_run
-from evowiki.harness.pack import HarnessPack
-from evowiki.harness.steps import HookStep
+from evowiki.goals.page_reader import READ_SCOPE
 from evowiki.i18n import language_context
 from evowiki.llm import run_context
 from evowiki.llm.chat import (
@@ -195,15 +196,13 @@ from evowiki.memory.ports import MemoryPorts
 from evowiki.memory.recall import NO_RECALL, RETRIEVAL_VERSION
 from evowiki.plain_text import why_rule
 from evowiki.sources.chat_cite import needs_check, plain_marks, without_open_mark
-from evowiki.sources.config import fence
 from evowiki.store.usage import BudgetNotConfirmed
-from evowiki.wikiapp.page_reader import READ_SCOPE
 
 log = logging.getLogger(__name__)
 
 # A runaway guard, not a budget: how many tools a turn needs is the prompt's business (reads plus
 # actions of a multi-step request fit well inside it). 20 = the upper bound of the harness key
-# H4.assistant.max_tool_calls (harness/keys.py, an anchor only the user changes).
+# H4.assistant.max_tool_calls (contracts/harness_keys.py, an anchor only the user changes).
 MAX_TOOL_CALLS = 20
 PURPOSE = "assistant.turn"
 REPLACED_DRAFT = "replaced"      # a page-edit draft's decision detail: a later draft took its place
@@ -578,7 +577,7 @@ class TurnDeps:
     memory: MemoryPorts | None = None
     # a session's closing summary and memory, in the background (assistant/wrapup.py); None: none
     wrapups: Any = None
-    # the action ledger (bot.actions.ActionLedger) a 「好」 confirms a draft card through, and the
+    # the action ledger (actions.ledger.ActionLedger) a 「好」 confirms a draft card through, and the
     # undo / pending line reads (stage 3); None: no draft can be confirmed from chat
     ledger: Any = None
     timezone: Callable[[str], str] = lambda _uid: "Asia/Shanghai"   # user id -> his zone
@@ -794,7 +793,7 @@ def _context(deps: TurnDeps, info: SessionInfo, msg: MessageIn,
     digests = data.pages(uid)
     ranked = rank_pages(digests, concepts, data.prereqs(uid, concepts),
                         exclude=(page.page_id,) if page is not None else ())
-    # what the status line can name without another read (assistant/status_line.py)
+    # what the status line can name without another read (conversation/status_line.py)
     names = StatusNames(
         language=lang,
         pages={**{d.page_id: d.title for d in digests},
@@ -1002,7 +1001,7 @@ def _restored(pend: PendingAsk, attached: "_Attached | None") -> list[ChatMessag
 
 def _translate(ev: object, args: dict[str, dict[str, Any]],
                names: StatusNames = NO_NAMES) -> list[AssistantEvent]:
-    """A loop event as the client sees it (the tool rows, assistant/tool_rows.py): a read or
+    """A loop event as the client sees it (the tool rows, conversation/tool_rows.py): a read or
     network call is a row from its start (`tool_start`, labelled with what is being done) to its
     end (`tool_end`, labelled with what was done, its result titles and citable sources). Propose
     and action tools say what they do on the status line and then show their own card; whatever
@@ -1300,7 +1299,7 @@ def _prepare(deps: TurnDeps, info: SessionInfo, msg: MessageIn, account: Account
     policy = apply.compact_policy(pack, deps.compaction)
     sizes = apply.assistant_context(pack, CONTEXT_DEFAULTS)
     limits = turn_limits(pack)
-    # what he confirmed forgetting reaches no prompt of this turn (assistant/forgotten.py)
+    # what he confirmed forgetting reaches no prompt of this turn (conversation/forgotten.py)
     forgotten = forgotten_of(deps.memory.store, info.user_id) if deps.memory is not None else NOTHING
     state = forgotten.view(fold(info, deps.store.entries(sid)))
     # the question the last turn ended on, which this message resumes (None: a new request)

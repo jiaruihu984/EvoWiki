@@ -4,16 +4,17 @@ and rating twice records once. Memory repo, scripted chat; nothing paid."""
 
 import pytest
 
-from evowiki.assistant.contracts import MessageIn, RatingIn
+from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import TurnDeps, run_turn
 from evowiki.assistant.rating_gaps import RatingGaps, says_gap
 from evowiki.assistant.service import AssistantService
-from evowiki.assistant.session import MemorySessionStore, SessionInfo
 from evowiki.assistant.tools.check import open_pick
 from evowiki.assistant.wiki import WikiData
 from evowiki.belief.aspects import Observe
+from evowiki.conversation.contracts import RatingIn
+from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.llm.chat import ChatTurn, ToolCall
-from evowiki.wikiapp.llm import CountingGateway
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.repo import MemoryRepo
 from tests.assistant.test_check_tools import quiz, tools
 from tests.wikiapp.flat_goal import flat_goal

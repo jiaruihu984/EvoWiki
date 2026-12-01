@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 
 from evowiki.belief.aspects import DefineConcept, Observe
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
 from evowiki.goals.contracts import Aspect, Observation
 from evowiki.service.app import create_app
 from evowiki.store import bot as store

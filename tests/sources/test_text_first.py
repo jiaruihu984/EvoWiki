@@ -5,10 +5,10 @@ and readers."""
 import pytest
 
 from evowiki.agent import durable
-from evowiki.agent.source_tools import ReadSourceTool, SearchSourceTool
 from evowiki.agent.tools import ToolContext
 from evowiki.retrieval.embed import HashingEmbedder
 from evowiki.sources import store
+from evowiki.sources.agent_tools import ReadSourceTool, SearchSourceTool
 from evowiki.sources.importer import ImportJob, execute
 from evowiki.sources.models import LinkRow
 from evowiki.sources.precise import read_precise

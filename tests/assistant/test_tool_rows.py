@@ -1,6 +1,6 @@
 from evowiki.agent.tools import Source, ToolResult
-from evowiki.assistant.status_line import NO_NAMES, StatusNames
-from evowiki.assistant.tool_rows import done_row
+from evowiki.conversation.status_line import NO_NAMES, StatusNames
+from evowiki.conversation.tool_rows import done_row
 
 NAMES = StatusNames(pages={"p1": "均值和方差"}, current_page="p2", sections={"s2": 2})
 

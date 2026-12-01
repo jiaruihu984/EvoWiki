@@ -5,6 +5,7 @@ Scripted providers only: no paid API."""
 
 from dataclasses import replace
 
+from evowiki.contracts.harness_pack import EMPTY, HarnessPack
 from evowiki.deep.agent import (
     NOTES_HEAD,
     RESUME_NOTE,
@@ -15,7 +16,6 @@ from evowiki.deep.agent import (
 from evowiki.deep.contracts import RefineScope
 from evowiki.deep.library import MemoryLibrary
 from evowiki.deep.store import MemoryAssetStore, MemoryJobStore
-from evowiki.harness.pack import EMPTY, HarnessPack
 from evowiki.llm.models import THINKING_PARAM, GatewayConfig, ModelRef
 from evowiki.llm.providers import ProviderTransientError
 from evowiki.llm.scripted import ScriptedChatProvider
@@ -295,8 +295,8 @@ def test_after_write_check_unavailable_keeps_the_accepted_draft(caplog):
 
 
 def test_after_write_check_raising_harness_invalid_keeps_the_accepted_draft(caplog, monkeypatch):
-    from evowiki.harness import apply
-    from evowiki.harness.pack import HarnessInvalid
+    from evowiki.behavior import apply
+    from evowiki.contracts.harness_pack import HarnessInvalid
 
     def broken(step, **kw):
         raise HarnessInvalid("bad hook step")
@@ -309,7 +309,7 @@ def test_after_write_check_raising_harness_invalid_keeps_the_accepted_draft(capl
 
 
 def test_after_write_check_over_budget_still_fails_the_refine(monkeypatch):
-    from evowiki.harness import apply
+    from evowiki.behavior import apply
     from evowiki.llm.usage import BudgetExceededError
 
     def over(step, **kw):

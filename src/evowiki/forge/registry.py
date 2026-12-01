@@ -18,6 +18,7 @@ import psycopg
 
 from evowiki.agent.tool_helpers import clip, fail
 from evowiki.agent.tools import ToolContext, ToolResult, ToolSpec
+from evowiki.contracts.tool_names import TOOLS
 from evowiki.forge import ids
 from evowiki.forge.limits import HOST_READ_TOOLS
 from evowiki.forge.models import (
@@ -30,7 +31,6 @@ from evowiki.forge.models import (
     TestReport,
 )
 from evowiki.forge.sandbox import HostPort, HostSpec, Sandbox, SandboxUnavailable
-from evowiki.harness.tool_names import TOOLS
 from evowiki.store import forge as store
 
 GLOBAL = ids.GLOBAL
@@ -146,7 +146,7 @@ class RegistryView:
         return [SandboxedTool(self.tools[n], self.sandbox) for n in names]
 
     def tool_names(self, agent: str) -> Mapping[str, tuple[str, ...]]:
-        """{tool: sorted argument names} for harness/tool_names (H2/H3 keys)."""
+        """{tool: sorted argument names} for contracts/tool_names (H2/H3 keys)."""
         builtin = _builtin(agent)
         if not self.enabled:
             return MappingProxyType({})

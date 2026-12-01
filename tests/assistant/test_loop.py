@@ -3,10 +3,12 @@ import json
 import pytest
 
 from evowiki.agent.compact import CompactPolicy, tool_pairs_intact
+from evowiki.agent.fence import DATA_BEGIN, DATA_END, DATA_NOTE, fence
 from evowiki.agent.tools import ProposalDraft, ToolResult
-from evowiki.assistant.contracts import MessageIn, Selection
+from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import MAX_TOOL_CALLS, READ_STUB, TurnDeps, run_turn
-from evowiki.assistant.session import MemorySessionStore, SessionInfo, fold
+from evowiki.conversation.contracts import Selection
+from evowiki.conversation.session import MemorySessionStore, SessionInfo, fold
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
@@ -15,7 +17,6 @@ from evowiki.llm.prices import PriceTable
 from evowiki.llm.scripted import ScriptedChatProvider
 from evowiki.llm.usage import Account, BudgetExceededError
 from evowiki.llm.usage_control import UsageControl
-from evowiki.sources.config import DATA_BEGIN, DATA_END, DATA_NOTE, fence
 from tests.assistant.fakes import T0, Data, FakeTool, Ids, tools
 
 REF = ModelRef(provider="scripted", model="m")
@@ -559,7 +560,7 @@ def test_first_turn_carries_raw_history_without_closing_compaction(tmp_path, pag
 
 
 def test_search_source_then_answer_puts_the_result_in_the_messages(tmp_path):
-    from evowiki.agent.source_tools import SearchSourceTool
+    from evowiki.sources.agent_tools import SearchSourceTool
     from evowiki.sources.reader import MemorySourceReader
     from tests.assistant.tools._source_fakes import sec as _sec
     from tests.assistant.tools._source_fakes import src as _src
@@ -628,7 +629,7 @@ def test_the_current_page_is_in_the_message_as_material_so_a_question_about_it_n
     list(run_turn(deps, INFO, MessageIn(text="这页理解有困难")))
     msg = prov.chat_calls[0].messages[-1]
     from evowiki.assistant.loop import PAGE_HEAD
-    from evowiki.wikiapp.page_reader import READ_SCOPE
+    from evowiki.goals.page_reader import READ_SCOPE
     page = next(p.text for p in msg.parts if p.text.startswith(PAGE_HEAD))
     assert READ_SCOPE in page
     assert "<<<资料内容开始>>>" in page                          # fenced: nothing in it is his words

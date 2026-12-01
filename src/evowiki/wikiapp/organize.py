@@ -60,6 +60,13 @@ from evowiki.llm.budget import JobBudget
 from evowiki.llm.providers import ProviderTransientError, notice_error
 from evowiki.llm.usage import BudgetExceededError
 from evowiki.retrieval.embed import Embedder
+from evowiki.runtime.llm_calls import (
+    LLM_BUDGET,
+    LLM_FAILURES,
+    LLM_UNAVAILABLE,
+    CountingGateway,
+    retryable,
+)
 from evowiki.sources.cite import CiteIssue
 from evowiki.sources.excerpts import SourceExcerpts
 from evowiki.sources.reader import SourceReader
@@ -73,13 +80,6 @@ from evowiki.wikiapp.events import (
     WritingMark,
 )
 from evowiki.wikiapp.kwrite import Ids, page_spec
-from evowiki.wikiapp.llm import (
-    LLM_BUDGET,
-    LLM_FAILURES,
-    LLM_UNAVAILABLE,
-    CountingGateway,
-    retryable,
-)
 from evowiki.wikiapp.page_merge import merge_instruction, merge_spec
 from evowiki.wikiapp.page_runs import PageJob, PageRun, PageRuns
 from evowiki.wikiapp.refine_apply import (

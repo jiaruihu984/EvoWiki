@@ -5,8 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from evowiki.forge import evalset_paths
 from evowiki.forge.patch.commands import child_env
-from evowiki.harness import evalset_paths, evalset_redlines
+from evowiki.harness import evalset_redlines
 from tests.llm_cases.evalset import run
 
 

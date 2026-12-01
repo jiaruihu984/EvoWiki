@@ -1,4 +1,4 @@
-"""harness/hooks.run_hook: an H9 delegate / H11 self-check step run as a small agent on
+"""behavior/hooks.run_hook: an H9 delegate / H11 self-check step run as a small agent on
 agent.loop (spec §3.3, rulings R7 / R8)."""
 
 from typing import Any
@@ -6,10 +6,10 @@ from typing import Any
 import pytest
 
 from evowiki.agent.tools import ToolContext, ToolResult, ToolSpec
-from evowiki.harness.hooks import CLIP_MARK, HOOK_SYSTEM, PROMPT_VERSION, report_tool, run_hook
-from evowiki.harness.keys import HOOK_OUTPUT_MAX
-from evowiki.harness.pack import HarnessInvalid
-from evowiki.harness.steps import HookStep
+from evowiki.behavior.hooks import CLIP_MARK, HOOK_SYSTEM, PROMPT_VERSION, report_tool, run_hook
+from evowiki.contracts.harness_keys import HOOK_OUTPUT_MAX
+from evowiki.contracts.harness_pack import HarnessInvalid
+from evowiki.contracts.harness_steps import HookStep
 from evowiki.llm.chat import ChatTurn
 from evowiki.llm.gateway import ProviderUnavailableError
 from tests.agent.test_loop import Script

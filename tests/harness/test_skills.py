@@ -6,13 +6,13 @@ from datetime import UTC, datetime
 import pytest
 
 from evowiki.content.models import Lang
+from evowiki.contracts.harness_pack import HarnessInvalid
+from evowiki.contracts.harness_steps import Example, Preset
 from evowiki.deep.evoui import spec_for_prompt, spec_text, templates
 from evowiki.deep.evoui import validate as validate_block
 from evowiki.deep.library import MemoryLibrary, catalog_line, catalog_text
 from evowiki.deep.tools import preread_spec, spec_part_text
 from evowiki.harness import skills
-from evowiki.harness.pack import HarnessInvalid
-from evowiki.harness.steps import Example, Preset
 from evowiki.store import harness as store
 from evowiki.store.users import UserRow, create_user
 from evowiki.teach.contracts import Exemplar, SpecItem, TeachingSpec

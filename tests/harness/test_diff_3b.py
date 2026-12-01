@@ -2,6 +2,7 @@
 
 import pytest
 
+from evowiki.contracts.harness_pack import EMPTY, HarnessPack
 from evowiki.harness.diff import (
     NO_PATCH,
     UNMEASURABLE,
@@ -14,7 +15,6 @@ from evowiki.harness.diff import (
     needs_ask,
     refuse,
 )
-from evowiki.harness.pack import EMPTY, HarnessPack
 
 D = {"H4.deep.max_tool_calls": 60}
 STEP = {"at": "deep.before_write", "kind": "delegate", "tier": "fast", "tools": ["read_page"],

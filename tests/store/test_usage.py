@@ -247,7 +247,7 @@ def test_proactive_group_is_recorded_and_the_check_constraint_allows_it(pool, me
 
 def test_rsi_group_is_recorded_and_the_check_constraint_allows_it(pool, meter):
     """The harness round's own calls (rsi.h.*: improver, judge) are metered in group "rsi"."""
-    from evowiki.wikiapp.llm import purpose_group
+    from evowiki.runtime.llm_calls import purpose_group
     assert "rsi" in GROUPS and DEFAULT_TIERS["rsi"] == "good"
     assert purpose_group("rsi.h.improve") == purpose_group("rsi.h.judge") == "rsi"
     meter.record(Account(user_id="u1", group="rsi"), "rsi.h.improve", U(0.003), replayed=False)

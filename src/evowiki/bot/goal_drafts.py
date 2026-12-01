@@ -1,6 +1,6 @@
 """A goal draft whose question is settled stops waiting; one nobody settled waits for his 取消.
 
-A `goal_new` draft has no clock (a pending item never expires, `bot.actions`: nothing of his is dropped
+A `goal_new` draft has no clock (a pending item never expires, `actions.ledger`: nothing of his is dropped
 behind his back). It is settled when the goal it would make exists (`goal.same_goal`, as its 确认 refuses:
 「已经有这个目标了」) or a newer draft asks for the same goal, whichever conversation wrote it. A draft made
 from materials or with 「重新分块」 (`again`) asks for something new on purpose: an existing goal does not
@@ -8,7 +8,7 @@ settle it. Done when the ledger is read, so it holds however the goal came to ex
 
 from collections.abc import Sequence
 
-from evowiki.bot.actions import ActionLedger, ActionRow, NotDecidable
+from evowiki.actions.ledger import ActionLedger, ActionRow, NotDecidable
 from evowiki.wikiapp.goal import GOAL_LEAD, norm_name, same_goal
 from evowiki.wikiapp.repo import Repo
 from evowiki.wikiapp.state import WikiState

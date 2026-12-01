@@ -42,9 +42,6 @@ from evowiki.deep.store import AssetStore, StoredAsset, sha256
 from evowiki.goals.contracts import Observation
 from evowiki.localday import local_date
 from evowiki.sources import exam_store, store
-from evowiki.sources.exam_flow import DETAIL_FAILED, imported_in_full
-from evowiki.sources.exam_flow import summary as exam_summary_counts
-from evowiki.sources.exam_flow import wanted as has_exam_use
 from evowiki.sources.models import ExamItem, SourceRow
 from evowiki.sources.printed import printed_page
 from evowiki.store import bot as bot_store
@@ -53,6 +50,9 @@ from evowiki.wikiapp.kchange import k_changed
 from evowiki.wikiapp.kwrite import Ids, apply_in_memory, observation_events
 from evowiki.wikiapp.repo import Commit, Repo, Snapshot, WikiConflict, WikiInvalid
 from evowiki.wikiapp.signals import signal_event
+from evowiki.wikiapp.source_exam_flow import DETAIL_FAILED, imported_in_full
+from evowiki.wikiapp.source_exam_flow import summary as exam_summary_counts
+from evowiki.wikiapp.source_exam_flow import wanted as has_exam_use
 from evowiki.wikiapp.wiki_schemas import (
     ExamOpenItemOut,
     ExamSelfOut,

@@ -8,8 +8,8 @@ from evowiki.llm.prices import Price, PriceTable
 from evowiki.llm.scripted import ScriptedProvider
 from evowiki.llm.usage import NullMeter
 from evowiki.llm.usage_control import UsageControl
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import RefineSettingsSet, WikiEvent
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.repo import Commit
 from tests.runtime.llm_helpers import GW_CONFIG
 from tests.wikiapp.fake_writer import ScriptWriter, writing

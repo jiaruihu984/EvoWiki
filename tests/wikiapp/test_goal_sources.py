@@ -7,7 +7,7 @@ blocks have no links (stage 2 brings them back on entry). Scripted LLM only."""
 import pytest
 
 from evowiki.goals.intake import SourceToc, TocSection
-from evowiki.wikiapp.llm import CountingGateway
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.repo import MemoryRepo
 from tests.wikiapp.goal_script import auto_probe, plan_and_make, push_no_question
 from tests.wikiapp.script import Script

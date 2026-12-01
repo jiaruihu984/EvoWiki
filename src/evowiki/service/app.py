@@ -12,11 +12,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from evowiki.actions.ledger import NotDecidable
 from evowiki.agent.effects import EffectConflict
 from evowiki.agent.lifecycle import DRAINED
 from evowiki.assistant.service import SessionBusy
 from evowiki.assistant.turn_runs import AssistantUnavailable
-from evowiki.bot.actions import NotDecidable
 from evowiki.bot.prompts import PromptInvalid
 from evowiki.bot.suggestions import BotConflict
 from evowiki.i18n import language_context, tr
@@ -26,6 +26,7 @@ from evowiki.llm.usage import BudgetExceededError
 from evowiki.memory.forget import ForgetUnavailable
 from evowiki.memory.tombstone import LedgerError
 from evowiki.rules.authority import RuleAuthorityError
+from evowiki.runtime.llm_calls import LLMFailed, LLMUnavailable
 from evowiki.service import (
     routes_assistant,
     routes_bot,
@@ -52,7 +53,6 @@ from evowiki.service.rsi_runs import CycleBusy, NotUndoable
 from evowiki.service.sse import Answered
 from evowiki.store.trace import PgTraceSink
 from evowiki.store.users import UserExists
-from evowiki.wikiapp.llm import LLMFailed, LLMUnavailable
 from evowiki.wikiapp.repo import WikiConflict, WikiInvalid
 from evowiki.wikiapp.teachspec import SpecInvalid
 

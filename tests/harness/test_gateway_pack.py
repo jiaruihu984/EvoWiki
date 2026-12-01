@@ -5,7 +5,7 @@ import pytest
 from evowiki.agent.loop import run_loop
 from evowiki.agent.spec import AgentSpec, LoopLimits
 from evowiki.agent.tools import ToolContext
-from evowiki.harness.pack import EMPTY, HarnessPack
+from evowiki.contracts.harness_pack import EMPTY, HarnessPack
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog

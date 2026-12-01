@@ -70,8 +70,8 @@ from pathlib import Path
 
 import uvicorn
 
+from evowiki.actions.ledger import ActionLedger
 from evowiki.assistant.loop import LEARN_GOAL_HEAD
-from evowiki.bot.actions import ActionLedger
 from evowiki.bot.change_source import LedgerChangeSource
 from evowiki.bot.executors_assistant import GoalNewExecutor
 from evowiki.clock import SystemClock

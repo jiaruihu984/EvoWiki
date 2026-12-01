@@ -27,6 +27,7 @@ from evowiki.goals.contracts import (
 from evowiki.goals.fold import Page, states_for
 from evowiki.goals.guardrails import PageConcept
 from evowiki.goals.path import LearningPath, PageStatus, PathPage, goal_key
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources import store as source_store
 from evowiki.sources.excerpts import PooledSourceExcerpts
 from evowiki.sources.models import LinkRow
@@ -34,7 +35,6 @@ from evowiki.store.db import fetch_all
 from evowiki.store.wiki import wiki_events, wiki_snapshot
 from evowiki.wikiapp.events import GoalMapSaved, PageSaved, PathRecord, PathSaved, WikiEvent
 from evowiki.wikiapp.goal import create_goal_from_blocks, page_events_for
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.maps import map_out
 from evowiki.wikiapp.page import open_page_flow
 from evowiki.wikiapp.paths import path_out

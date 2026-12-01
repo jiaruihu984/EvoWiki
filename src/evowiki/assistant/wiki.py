@@ -21,17 +21,16 @@ from typing import TYPE_CHECKING, Any
 
 from psycopg_pool import ConnectionPool
 
+from evowiki.actions.ledger import STALE_DETAIL
 from evowiki.agent import durable
 from evowiki.agent.tools import ProposalDraft, Tool
 from evowiki.assistant.ports import PageSectionView, PageView
-from evowiki.assistant.session import SessionInfo
 from evowiki.assistant.tools import VectorContentSearch, build_tools
-from evowiki.assistant.tools.fetch_url import Fetcher
 from evowiki.assistant.tools.search_wiki import ContentSearch, SegmentHit
 from evowiki.assistant.tools.web_search import SearchProvider
 from evowiki.belief.aspects import AspectK
-from evowiki.bot.actions import STALE_DETAIL
 from evowiki.content.loaded import LoadedContent
+from evowiki.conversation.session import SessionInfo
 from evowiki.goals.context import PageDigest, page_summary_of
 from evowiki.goals.contracts import Band, PageOutline, SectionRole, SectionText
 from evowiki.goals.guardrails import (
@@ -48,9 +47,11 @@ from evowiki.goals.guardrails import (
 )
 from evowiki.goals.language import Language
 from evowiki.goals.observe import k_text
+from evowiki.goals.page_reader import UnwrittenPage, WikiPage, check_status_lines
 from evowiki.goals.page_update import DraftOp, _keep_untouched, apply_ops
 from evowiki.plain_text import norm_name
 from evowiki.retrieval.embed import Embedder
+from evowiki.sources.fetch_url import Fetcher
 from evowiki.sources.reader import SourceReader
 from evowiki.store.users import UnknownUser
 from evowiki.wikiapp.durable_repo import DurableRepo
@@ -63,7 +64,6 @@ from evowiki.wikiapp.events import (
     WriteMark,
 )
 from evowiki.wikiapp.kwrite import page_spec
-from evowiki.wikiapp.page_reader import UnwrittenPage, WikiPage, check_status_lines
 from evowiki.wikiapp.page_version import page_fingerprint, section_fingerprint
 from evowiki.wikiapp.repo import CONFLICT_DETAIL, Commit, Repo, Snapshot, WikiConflict
 from evowiki.wikiapp.sectionlog import partial_write

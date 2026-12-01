@@ -29,7 +29,7 @@ Payloads are plain JSON (pydantic values go in as `model_dump(mode="json")`). Pe
   compaction  compact@v7: {"version": "compact@v7", "handoff", "learning", "edits",
                "dropped" (optional: learning items whose evidence did not check), "first_kept":
                message_id | None, "omitted": int (optional), "reason": "summary_failed" (with
-               omitted)} (assistant/summary.py); before v7: {"summary", "fields"?, "first_kept",
+               omitted)} (conversation/summary.py); before v7: {"summary", "fields"?, "first_kept",
                ...}, read back as text only
               first_kept = the user message_id of the first turn kept; None = every turn so far
               is folded. omitted > 0 = that many old turns were dropped without a new summary
@@ -73,7 +73,7 @@ from typing import Any, Literal, Protocol
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from evowiki.agent.tools import ActionCard, Pause, ProposalDraft, Source, ToolResult
-from evowiki.assistant.contracts import (
+from evowiki.conversation.contracts import (
     DECISION_INTERNAL,
     RATING_NOTE_MAX,
     AskCardOut,
@@ -89,9 +89,9 @@ from evowiki.assistant.contracts import (
     SessionRecapOut,
     ToolCallOut,
 )
-from evowiki.assistant.status_line import StatusNames
-from evowiki.assistant.summary import Recap, read_recap, render_handoff
-from evowiki.assistant.tool_rows import HIDDEN_ROWS, QUIET_ROWS, done_row
+from evowiki.conversation.status_line import StatusNames
+from evowiki.conversation.summary import Recap, read_recap, render_handoff
+from evowiki.conversation.tool_rows import HIDDEN_ROWS, QUIET_ROWS, done_row
 from evowiki.llm.chat import ChatMessage, ToolCall
 
 OMITTED_TEXT = "更早的 {n} 轮对话已省略（摘要生成失败）"
@@ -260,7 +260,7 @@ class MemorySessionStore:
         self._order.append(entry)
         self._entry_ids.add(entry_id)
         if type in ("assistant", "compaction"):      # artifacts (0091), as PgSessionStore does
-            from evowiki.assistant.lineage import entry_lineage
+            from evowiki.conversation.lineage import entry_lineage
             self.artifacts.put(entry_lineage(self._infos[session_id].user_id, entry,
                                              prev if type == "compaction" else None))
         return entry

@@ -8,7 +8,7 @@ from datetime import timedelta
 import pytest
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import fold
+from evowiki.conversation.session import fold
 from evowiki.memory.consolidate import consolidate
 from evowiki.memory.forget import PLACEHOLDER
 from evowiki.memory.lander import NullPreferenceLander, NullRuleGuard

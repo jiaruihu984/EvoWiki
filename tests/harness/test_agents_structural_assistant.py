@@ -4,8 +4,8 @@ today's requests on today's models. Scripted providers only: no paid API."""
 
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import NOTES_HEAD, TurnDeps, run_turn
-from evowiki.assistant.session import MemorySessionStore
-from evowiki.harness.pack import EMPTY, HarnessPack
+from evowiki.contracts.harness_pack import EMPTY, HarnessPack
+from evowiki.conversation.session import MemorySessionStore
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import Gateway, ProviderUnavailableError
 from evowiki.llm.log import CallLog

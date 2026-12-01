@@ -71,7 +71,7 @@ from evowiki.retrieval.embed import Embedder
 from evowiki.store import forge as store
 
 if TYPE_CHECKING:
-    from evowiki.harness.pack import HarnessPack
+    from evowiki.contracts.harness_pack import HarnessPack
 
 log = logging.getLogger("evowiki.forge.run")
 
@@ -133,7 +133,7 @@ class ForgeRuntime:
         had no price), on a fresh run and again from the recording on replay, so the caller adds
         it to the page's `cost_usd` / the turn's `spent_usd` (the forge's calls go through its own
         gateway, not the run's). `pack`: the run's harness pack, read here (agent code reads the pack
-        only through `harness.apply`); else `pack_values`, its values."""
+        only through `behavior.apply`); else `pack_values`, its values."""
         values = dict(pack.values if pack is not None else (pack_values or {}))
         try:
             pin = durable.step("forge.pin", lambda: self._pin(
@@ -245,7 +245,7 @@ class ForgeRun:
         on, `find_tool` when reachable > first-class, `request_tool` when on. Never changes
         during the run (prompt cache: tool defs head the cached prefix). Fail closed: a forged or
         meta name equal to one of the agent's actual built-ins (the pin only knows the static
-        `harness.tool_names.TOOLS`, which can lag) → no forged tools at all, logged at error level;
+        `contracts.tool_names.TOOLS`, which can lag) → no forged tools at all, logged at error level;
         the same built-ins give the same answer every round, so the list stays fixed."""
         names = {t.spec.name for t in builtins}
         clash = sorted(names & (self._pinned | {CALL_TOOL, FIND_TOOL, REQUEST_TOOL}))

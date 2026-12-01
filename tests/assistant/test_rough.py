@@ -8,14 +8,14 @@ import pytest
 from evowiki.agent.tools import Pause, Reply, ToolContext
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import TurnDeps, run_turn
-from evowiki.assistant.session import MemorySessionStore, SessionInfo
 from evowiki.assistant.tools.check import block_of, open_pick
 from evowiki.assistant.tools.rough import NO_DIAGNOSIS, AskRoughTool
 from evowiki.assistant.wiki import WikiData
 from evowiki.belief.aspects import Observe
+from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.goals.selfreport import SELF_CLAIM
 from evowiki.llm.chat import ChatTurn, ToolCall
-from evowiki.wikiapp.llm import CountingGateway
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.repo import MemoryRepo
 from tests.assistant.test_wiki_adapter import gateway
 from tests.wikiapp.goal_script import auto_probe, push_one_page
@@ -244,7 +244,7 @@ def test_the_grid_end_to_end_a_pause_then_a_message_with_reply_data(env, tmp_pat
 
 def test_reply_data_is_given_only_to_the_ask_rough_it_resumes():
     from evowiki.assistant.loop import _reply
-    from evowiki.assistant.session import PendingAsk
+    from evowiki.conversation.session import PendingAsk
     from evowiki.llm.chat import ChatMessage
     msg = MessageIn(text="好", reply_data={"marks": {"b1": "know"}})
     pend = lambda name: PendingAsk(

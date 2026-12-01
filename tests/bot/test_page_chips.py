@@ -5,11 +5,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import SessionInfo
 from evowiki.belief.aspects import DefineConcept, Observe
 from evowiki.bot.facts import UnknownPage, load_page_facts
 from evowiki.bot.pipeline import page_chips
-from evowiki.bot.settings import DEFAULT_SETTINGS
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
+from evowiki.conversation.session import SessionInfo
 from evowiki.goals.contracts import Aspect, Observation, OutlineSection, PageOutline, SectionRole
 from evowiki.goals.fold import Page
 from evowiki.store import bot as store

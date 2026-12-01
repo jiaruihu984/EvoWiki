@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from evowiki.memory.contracts import EvidenceRef, MemoryScope, Provenance
+from evowiki.contracts.memory import EvidenceRef, MemoryScope, Provenance
 
 if TYPE_CHECKING:
     from evowiki.memory.consolidate import Candidate
@@ -170,12 +170,14 @@ class AutoRuleGuard:
 
     def check(self, user_id, text, scope) -> str | Same | None:
         from evowiki.rules.guard import check_auto_rule
+        from evowiki.wikiapp.teachspec import effective_spec
 
         try:
             state = self._repo.load(user_id).state
         except LookupError:
             return None
-        r = check_auto_rule(state, text, "any", None, actor="system", judge=self._judge(user_id))
+        r = check_auto_rule(state, text, "any", None, effective_spec=effective_spec,
+                            actor="system", judge=self._judge(user_id))
         if r.outcome == "block":
             return "blocked_rule"
         if r.outcome == "confirm":

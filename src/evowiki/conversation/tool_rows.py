@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from evowiki.agent.tools import Source, ToolResult
-from evowiki.assistant.status_line import FALLBACK, StatusNames, english_operation, status_line
+from evowiki.conversation.status_line import FALLBACK, StatusNames, english_operation, status_line
 
 SECTION_SEP = " › "           # read_page / search_wiki write 「页 › 节」 into a source title
 # action tools shown as a quiet row like a read (no card): what they did is one line

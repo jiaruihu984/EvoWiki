@@ -24,7 +24,7 @@ from evowiki.bot.rules import (
     situation,
 )
 from evowiki.bot.schedule import Slot, local_day_bounds, nominal_time
-from evowiki.bot.settings import BotSettings, effective_paused
+from evowiki.contracts.bot_settings import BotSettings, effective_paused
 from evowiki.localday import local_date
 from evowiki.store import bot as store_bot
 from evowiki.store import bot_goals

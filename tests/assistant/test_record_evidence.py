@@ -7,10 +7,10 @@ import pytest
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import TurnDeps, run_turn
-from evowiki.assistant.session import MemorySessionStore, SessionInfo
 from evowiki.assistant.tools.evidence import MAX_EVENTS, RecordEvidenceTool
 from evowiki.assistant.wiki import WikiData, WikiTools
 from evowiki.belief.aspects import AddNote, Declare, Observe
+from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.goals.contracts import Band
 from evowiki.goals.selfreport import SELF_CLAIM
 from evowiki.llm.chat import ChatTurn, ToolCall

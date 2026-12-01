@@ -5,6 +5,7 @@ import pytest
 from evowiki.belief.aspects import AddNote, Declare, DefineConcept, Observe
 from evowiki.goals.contracts import Aspect, CheckItem
 from evowiki.goals.diagnostic import IDK
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.teach.contracts import RepParams
 from evowiki.teach.render import param_lines
 from evowiki.wikiapp.events import (
@@ -25,7 +26,6 @@ from evowiki.wikiapp.kwrite import (
     observation_events,
     page_spec,
 )
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.teachspec import page_teach
 from evowiki.wikiapp.views import goal_draft_out

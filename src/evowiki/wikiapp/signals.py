@@ -33,8 +33,8 @@ from collections.abc import Callable, Collection, Iterable
 from datetime import datetime
 from typing import Any, NamedTuple, Protocol, get_args
 
-from evowiki.assistant.lineage import answer_artifact
-from evowiki.assistant.session import PAGE_TAPS, Entry, SessionInfo, SessionStore, latest_ratings
+from evowiki.conversation.lineage import answer_artifact
+from evowiki.conversation.session import PAGE_TAPS, Entry, SessionInfo, SessionStore, latest_ratings
 from evowiki.goals.review import Grade
 from evowiki.store.artifacts import is_artifact_id
 from evowiki.teach.contracts import FeedbackChip, Signal, SignalKind
@@ -90,7 +90,7 @@ def record_complaint(repo: Repo, user_id: str, *, problem: str, quote: str,
                      now: datetime) -> str:
     """Commits one `user_complaint` signal (the harness round's improver reads it); returns its
     id. An unknown page is recorded without one (the signal is about the system, not a page)."""
-    from evowiki.memory.forget import ForgetBusy
+    from evowiki.contracts.memory import ForgetBusy
     from evowiki.store.dreaming import sources_visible
     from evowiki.store.wiki import WikiEventConflict
     sources = [f'session:{session_id}', f'turn:{session_id}/{message_id}']
@@ -191,7 +191,7 @@ _TURN_KEY = re.compile(r"assistant:turn:([^:]+):([^:]+):\d+")
 
 
 class ActionLedgerView(Protocol):
-    """What `assistant_rejections` reads of the action ledger (`bot.actions.ActionLedger`)."""
+    """What `assistant_rejections` reads of the action ledger (`actions.ledger.ActionLedger`)."""
 
     def list(self, user_id: str, *, status: str | None = None, limit: int = 100,
              writes: bool = False) -> list[Any]: ...

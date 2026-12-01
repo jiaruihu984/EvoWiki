@@ -9,13 +9,13 @@ import pytest
 
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import run_turn
-from evowiki.assistant.session import fold
 from evowiki.assistant.tools.actions import ActionDeps, RememberAboutMeTool, build_action_tools
 from evowiki.bot.executors_profile import KIND as PROFILE_FACT
 from evowiki.bot.executors_profile import ProfileFactExecutor
+from evowiki.conversation.session import fold
+from evowiki.goals.profile_note import Profile
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.scripted import ScriptedChatProvider
-from evowiki.profile.note import Profile
 from evowiki.profile.store import PgProfileStore
 from evowiki.wikiapp.path_order import shown
 from tests.assistant.test_action_tools import CTX as _CTX

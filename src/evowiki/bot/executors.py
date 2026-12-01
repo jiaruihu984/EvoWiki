@@ -7,8 +7,8 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from evowiki.bot.actions import ActionRefused, ActionRow
-from evowiki.llm.prompt_steps import STEP_BY_KEY
+from evowiki.actions.ledger import ActionRefused, ActionRow
+from evowiki.contracts.prompt_steps import STEP_BY_KEY
 from evowiki.store import bot as store
 from evowiki.store import pinned
 from evowiki.store import prompts as prompt_store

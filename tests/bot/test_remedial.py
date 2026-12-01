@@ -8,8 +8,8 @@ from evowiki.belief.aspects import Claim, DefineConcept, Observe
 from evowiki.bot.facts import load_facts
 from evowiki.bot.pipeline import dispatch, run_daily, scan_events
 from evowiki.bot.schedule import Slot
-from evowiki.bot.settings import DEFAULT_SETTINGS
 from evowiki.bot.suggestions import BotConflict, list_suggestions, react
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
 from evowiki.goals.contracts import Aspect, Observation, OutlineSection, PageOutline, SectionRole
 from evowiki.goals.fold import Page
 from evowiki.store import bot as store

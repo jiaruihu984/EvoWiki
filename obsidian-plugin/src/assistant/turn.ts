@@ -17,7 +17,7 @@ export function quoteIsQuestion(q: Quote): boolean {
   return q.kind === "wrong_answer";
 }
 /**
- * One tool call as a row (assistant/tool_rows.py): `label` while it runs (正在搜索：协方差), `done` once finished (在 Wiki 里
+ * One tool call as a row (conversation/tool_rows.py): `label` while it runs (正在搜索：协方差), `done` once finished (在 Wiki 里
  * 搜了「协方差」 · 5 页); consecutive finished rows of one `group` fold into `groupLabel` ({n} calls, {k} different items);
  * `items`: the result titles behind a click; `refs`: what the answer can cite (listed under it). `sources`: the raw ones.
  */

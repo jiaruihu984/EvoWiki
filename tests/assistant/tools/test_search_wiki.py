@@ -46,7 +46,7 @@ def test_only_this_users_pages(store, ctx):
 
 
 def test_title_only_match_surfaces_page(ctx):
-    from evowiki.wikiapp.page_reader import InMemoryPageStore
+    from evowiki.goals.page_reader import InMemoryPageStore
     from tests.assistant.tools.conftest import make_page
     pages = InMemoryPageStore({"u1": [make_page("p5", "复习傅里叶变换")]})
     r = SearchWikiTool(pages).run({"query": "傅里叶"}, ctx)
@@ -57,7 +57,7 @@ def test_title_only_match_surfaces_page(ctx):
 
 def test_content_down_tail_survives_clipping(ctx):
     from evowiki.agent.tool_helpers import SEARCH_CHARS
-    from evowiki.wikiapp.page_reader import InMemoryPageStore
+    from evowiki.goals.page_reader import InMemoryPageStore
     from tests.assistant.tools.conftest import make_page
     many = InMemoryPageStore({"u1": [make_page(f"p{i}", "z-score " + "长标题" * 300,
                                                body2="z-score " * 200) for i in range(8)]})
@@ -72,7 +72,7 @@ def test_content_down_tail_survives_clipping(ctx):
 
 def test_sources_only_for_blocks_shown(ctx):
     from evowiki.agent.tool_helpers import SEARCH_CHARS
-    from evowiki.wikiapp.page_reader import InMemoryPageStore
+    from evowiki.goals.page_reader import InMemoryPageStore
     from tests.assistant.tools.conftest import make_page
     many = InMemoryPageStore({"u1": [make_page(f"p{i}", "z-score " + "长标题" * 300,
                                                body2="z-score " * 200) for i in range(8)]})
@@ -96,7 +96,7 @@ def test_single_latin_letter_matches_whole_word_only(store, ctx):
 
 
 def test_single_letter_does_not_match_inside_words(ctx):
-    from evowiki.wikiapp.page_reader import InMemoryPageStore
+    from evowiki.goals.page_reader import InMemoryPageStore
     from tests.assistant.tools.conftest import make_page
     wp = make_page("p7", "动物", body2="zebra 斑马")
     outline = wp.page.outline.model_copy(update={"sections": tuple(
@@ -108,7 +108,7 @@ def test_single_letter_does_not_match_inside_words(ctx):
 
 
 def test_empty_titles_fall_back_to_ids(ctx):
-    from evowiki.wikiapp.page_reader import InMemoryPageStore
+    from evowiki.goals.page_reader import InMemoryPageStore
     from tests.assistant.tools.conftest import make_page
     wp = make_page().model_copy(update={"title": ""})
     content = FakeContent([SegmentHit(segment_id="seg1", title="", text="z-score 定义", score=0.8)])
@@ -118,7 +118,7 @@ def test_empty_titles_fall_back_to_ids(ctx):
 
 
 def test_spec_states_limit_and_limit_described():
-    from evowiki.wikiapp.page_reader import InMemoryPageStore
+    from evowiki.goals.page_reader import InMemoryPageStore
     s = SearchWikiTool(InMemoryPageStore({})).spec
     assert "8" in s.description and "4000" in s.description and len(s.description) <= 300
     assert s.parameters["properties"]["limit"].get("description")
@@ -169,7 +169,7 @@ def test_page_store_failure_is_error(ctx):
 
 
 def test_limits(ctx):
-    from evowiki.wikiapp.page_reader import InMemoryPageStore
+    from evowiki.goals.page_reader import InMemoryPageStore
     from tests.assistant.tools.conftest import make_page
     many = InMemoryPageStore({"u1": [make_page(f"p{i}", f"z-score 第{i}页",
                                                body2="z-score " * 2000) for i in range(20)]})

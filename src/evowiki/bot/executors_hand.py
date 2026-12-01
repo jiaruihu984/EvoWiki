@@ -4,7 +4,7 @@
 from collections.abc import Callable
 from datetime import datetime
 
-from evowiki.bot.actions import ActionRefused, ActionRow
+from evowiki.actions.ledger import ActionRefused, ActionRow
 from evowiki.bot.executors import RsiMirrorExecutor
 from evowiki.wikiapp.hand_edit import undo_hand_edit
 from evowiki.wikiapp.repo import Repo, WikiConflict

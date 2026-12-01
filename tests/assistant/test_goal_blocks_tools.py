@@ -22,9 +22,9 @@ from evowiki.assistant.tools.actions import (
 )
 from evowiki.bot.bot_schemas import ActionOut
 from evowiki.goals.intake import OUTLINE_PURPOSE
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources.reader import MemorySourceReader
 from evowiki.store import bot as store
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.repo import Commit, PgRepo
 from tests.assistant.fakes import ungrounded
 from tests.assistant.test_action_tools import ALL_ASK, CTX, Env
@@ -191,7 +191,7 @@ class _PricedGateway(CountingGateway):
 def test_the_blocks_calls_are_charged_to_the_turn_and_the_card(env):
     """M3: the tool's own gateway (the blocks call) is added to the turn's spend, so the row's
     turn cost (the card's cost_usd) includes them."""
-    from evowiki.bot.actions import TURN_COST
+    from evowiki.actions.ledger import TURN_COST
     charged: list = []
     ctx = CTX.model_copy(update={"spent_usd": lambda: 0.1 + sum(charged),
                                  "charge": charged.append})
@@ -226,7 +226,7 @@ def test_only_the_replaced_draft_is_named_on_the_new_card(env):
 def test_card_edits_are_kept_on_the_waiting_row_and_a_chat_edit_starts_from_them(env):
     """H3: each card edit (move / × / 加一块) is stored on the proposed row without approving
     (`ActionLedger.edit_draft`); edit_goal_blocks then starts from the stored blocks."""
-    from evowiki.bot.actions import ActionRefused, NotDecidable
+    from evowiki.actions.ledger import ActionRefused, NotDecidable
     _, row = propose(env)
     kept = env.ledger.edit_draft("u1", row.action_id, {"pages": [
         {"key": "b3"}, {"key": "b1"}, {"title": "造景"}]})
@@ -251,7 +251,7 @@ def test_card_edits_are_kept_on_the_waiting_row_and_a_chat_edit_starts_from_them
 def test_a_card_rename_keeps_the_rows_key_level_covers_and_said(env):
     """{key, title} on the waiting goal card renames that block: its key, level, covers and said
     stay; an empty name is refused at the edit."""
-    from evowiki.bot.actions import ActionRefused
+    from evowiki.actions.ledger import ActionRefused
     _, row = propose(env)
     before = {b["key"]: b for b in row.content["blocks"]}
     kept = env.ledger.edit_draft("u1", row.action_id, {"pages": [
@@ -268,8 +268,8 @@ def test_a_card_rename_keeps_the_rows_key_level_covers_and_said(env):
 
 def test_confirming_the_same_goal_while_it_is_being_learned_fails_the_row(env):
     """H4 (b) through the executor: the row fails with the refusal text."""
+    from evowiki.runtime.llm_calls import CountingGateway
     from evowiki.wikiapp.goal import GOAL_IN_PROGRESS, enter_region, stop_draft
-    from evowiki.wikiapp.llm import CountingGateway
     _, row = propose(env)
     done = env.ledger.approve("u1", row.action_id)
     assert done.status == "executed", done.detail
@@ -590,7 +590,7 @@ def test_a_first_turn_leads_with_the_blocks_framing_then_the_card_then_the_tail(
     assert f"卡片前已经替你对他说了：「{LEAD}」" in told and "- 开头" not in told
     assert "「黑壳虾」是俗称。" in env.scripts["s"].requests(OUTLINE_PURPOSE)[0].prompt
     # a reload keeps the card's place: text[:card_at] is the lead, said once
-    from evowiki.assistant.session import fold, session_out
+    from evowiki.conversation.session import fold, session_out
     msg = fold(INFO, deps.store.entries("s1")).messages[-1]
     assert msg.card_at == len(LEAD) and msg.text == LEAD + "\n\n" + TAIL
     out = session_out(fold(INFO, deps.store.entries("s1")))
@@ -605,7 +605,7 @@ def test_a_replayed_first_turn_leads_once_with_the_same_card_at(tmp_path, env):
     from evowiki.agent import durable
     from evowiki.assistant.contracts import MessageIn
     from evowiki.assistant.loop import run_turn
-    from evowiki.assistant.session import fold
+    from evowiki.conversation.session import fold
     from tests.assistant.test_action_tools import INFO
     script(env)
     runs, answers = [], []
@@ -627,7 +627,7 @@ def test_a_replayed_first_turn_leads_once_with_the_same_card_at(tmp_path, env):
 def test_card_at_is_none_without_a_lead_or_text_before_the_card(tmp_path, env):
     from evowiki.assistant.contracts import MessageIn
     from evowiki.assistant.loop import run_turn
-    from evowiki.assistant.session import fold
+    from evowiki.conversation.session import fold
     from tests.assistant.test_action_tools import INFO
     script(env, blocks={**BLOCKS, "framing": "", "caveat": ""})
     _, deps = first_turn(tmp_path, env)
@@ -662,7 +662,7 @@ def test_a_learn_goal_message_makes_the_blocks_card_with_no_routing_call(tmp_pat
     its user message; the lead streams before the card; card_at is the lead's length."""
     from evowiki.assistant.contracts import MessageIn
     from evowiki.assistant.loop import LEARN_GOAL_HEAD, PROMPT_VERSION, run_turn
-    from evowiki.assistant.session import fold, session_out
+    from evowiki.conversation.session import fold, session_out
     from tests.assistant.test_action_tools import INFO
     script(env)
     prov, deps = learn_turn(tmp_path, env)
@@ -702,7 +702,7 @@ def test_a_replayed_learn_goal_turn_emits_the_card_once(tmp_path, env):
     ledger finds its row: no second blocks call), the same events, one card, the same card_at."""
     from evowiki.assistant.contracts import MessageIn
     from evowiki.assistant.loop import run_turn
-    from evowiki.assistant.session import fold
+    from evowiki.conversation.session import fold
     from tests.assistant.test_action_tools import INFO
     script(env)
     runs, answers = [], []
@@ -749,7 +749,8 @@ def test_a_learn_goal_turn_without_the_new_goal_tool_is_refused(tmp_path, env):
 
 
 def test_message_in_learn_goal_shape():
-    from evowiki.assistant.contracts import MessageIn, Selection
+    from evowiki.assistant.contracts import MessageIn
+    from evowiki.conversation.contracts import Selection
     assert MessageIn(text="x").intent == "chat"
     for bad in ({"text": "x", "intent": "learn_goal"},                       # no goal
                 {"text": "x", "intent": "learn_goal", "goal": "g", "attachments": ["s"]},
@@ -774,7 +775,7 @@ def test_goal_and_background_have_no_caps_of_their_own():
 
 
 def test_new_goal_says_which_step_it_is_on():
-    from evowiki.assistant.status_line import blocks_step_line
+    from evowiki.conversation.status_line import blocks_step_line
     from evowiki.goals.blocks import BLOCKS_STEP
     assert blocks_step_line(BLOCKS_STEP) == "正在拆解学习路径"
     assert blocks_step_line(BLOCKS_STEP, ["蛋白互作"]) == "正在看《蛋白互作》，拆解学习路径"
@@ -804,7 +805,7 @@ def test_a_card_edit_keeps_what_the_model_wrote_as_the_blocks_definition():
 
 def test_goal_plan_failure_is_localized_and_coded_without_rewriting_history(env, monkeypatch):
     from evowiki.assistant.tools.actions import Refused, _plan_blocks
-    from evowiki.goals.intake import IntakeError
+    from evowiki.contracts.intake import IntakeError
     from evowiki.wikiapp import goal as goal_module
 
     def refuse(*args, **kwargs):

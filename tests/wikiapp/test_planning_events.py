@@ -4,7 +4,7 @@ its own loop): `planning{pass:1}` → `outline` → sections, written from the w
 
 import pytest
 
-from evowiki.wikiapp.llm import CountingGateway
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.organize import organize_stream
 from evowiki.wikiapp.page_run_store import MemoryPageRunStore, PageRunRow
 from evowiki.wikiapp.page_runs import InlinePageRuns, decode_item, encode_item

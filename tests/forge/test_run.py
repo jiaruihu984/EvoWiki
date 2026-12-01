@@ -354,7 +354,7 @@ def test_collision_with_a_builtin_fails_closed_and_loudly(pool, users, caplog):
 
 def test_collision_with_an_actual_builtin_the_static_list_misses_fails_closed(pool, users,
                                                                                caplog):
-    """`harness.tool_names.TOOLS` can lag the tools an agent really builds: the run checks the
+    """`contracts.tool_names.TOOLS` can lag the tools an agent really builds: the run checks the
     actual built-ins too and then offers no forged tools at all."""
     live(pool, "fc_x", "mark_source_use", DOUBLE)
     request_on(pool)

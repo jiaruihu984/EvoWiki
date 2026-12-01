@@ -9,11 +9,11 @@ from dataclasses import replace
 
 import pytest
 
+from evowiki.contracts.harness_pack import EMPTY
 from evowiki.harness import improver as improver_mod
 from evowiki.harness import replay as replay_mod
 from evowiki.harness.diff import PackDiff
 from evowiki.harness.improver import run_improver
-from evowiki.harness.pack import EMPTY
 from evowiki.harness.replay import (
     MODEL_MIXED,
     MODEL_UNKNOWN,

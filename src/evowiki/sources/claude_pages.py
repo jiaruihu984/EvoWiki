@@ -46,7 +46,7 @@ class ClaudePages:
 
     def for_user(self, user_id: str) -> "ClaudePages":
         """The same reader with every page metered to `user_id` (imports read for one user)."""
-        from evowiki.wikiapp.llm import purpose_group
+        from evowiki.runtime.llm_calls import purpose_group
         account = Account(user_id=user_id, group=purpose_group(PURPOSE))
         return ClaudePages(self._gateway, lambda: account, printed=self.printed)
 

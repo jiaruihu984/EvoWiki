@@ -10,10 +10,10 @@ import json
 
 import pytest
 
+from evowiki.contracts.intake import IntakeError
 from evowiki.goals.contracts import Aspect
 from evowiki.goals.intake import (
     ConceptRef,
-    IntakeError,
     IntakeRelation,
     IntakeScope,
     TopicRef,
@@ -181,7 +181,7 @@ def test_without_his_words_nothing_is_estimated_or_asked(tmp_path):
     res = run(llm)
     p = calls.of(OUTLINE)[0].prompt
     assert ESTIMATE_MARK not in p and '"known"' not in p and res.observations == ()
-    from evowiki.llm.prompt_steps import strip_marks
+    from evowiki.contracts.prompt_steps import strip_marks
     assert p == strip_marks(_outline_prompt(SCOPE.goal, [], SCOPE))   # the v32 split text
     assert "known" not in _OneLevelOut.model_json_schema()["properties"]
     assert "known" in _EnterOut.model_json_schema()["properties"]

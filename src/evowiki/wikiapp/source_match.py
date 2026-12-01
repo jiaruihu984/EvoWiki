@@ -1,6 +1,6 @@
 """Which of the user's pages a supplement material covers (materials design §7 D): local vectors
 pick candidates, one fast-tier call judges "same concept?". Pure logic plus that one call; the
-workflow around it is `sources.match_flow`.
+workflow around it is `wikiapp.source_match_flow`.
 
 Candidates: every page against every section of the material (cosine); a page scores with its
 most similar section and brings its top sections along. Pages are not embedded anywhere, so the
@@ -18,10 +18,11 @@ from dataclasses import dataclass
 import numpy as np
 from pydantic import BaseModel
 
+from evowiki.agent.fence import fence
 from evowiki.goals.observe import JsonLLM
-from evowiki.sources.config import PAGE_MARK_RE, fence
+from evowiki.runtime.llm_calls import LLM_FAILURES
+from evowiki.sources.config import PAGE_MARK_RE
 from evowiki.wikiapp.events import MatchedPage, PageRecord
-from evowiki.wikiapp.llm import LLM_FAILURES
 
 CANDIDATES = 6                   # candidate pages taken by the vectors
 MAX_PAGES = 3

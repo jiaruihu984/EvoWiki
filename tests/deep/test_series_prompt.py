@@ -10,12 +10,12 @@ from evowiki.deep.tools import Workspace, build_tools
 from evowiki.goals.contracts import OutlineSection, PageOutline, SectionRole
 from evowiki.goals.fold import Page, states_for
 from evowiki.goals.outline_context import other_pages_text
+from evowiki.goals.series import SeriesNote, SeriesPage, SeriesUpdate, merge, render
 from evowiki.wikiapp.kwrite import page_spec
 from evowiki.wikiapp.paths import next_path_page
 from evowiki.wikiapp.refine_apply import refine_input
 from evowiki.wikiapp.refine_spec import WikiSpecSource
 from evowiki.wikiapp.repo import MemoryRepo
-from evowiki.wikiapp.series import SeriesNote, SeriesPage, SeriesUpdate, merge, render
 from tests.deep.fakes import FakeChecker, planned
 from tests.deep.test_writer import outline_input
 from tests.wikiapp.script import Script

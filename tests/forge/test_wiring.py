@@ -5,15 +5,15 @@ import json
 
 import pytest
 
+from evowiki.agent.fence import DATA_BEGIN, DATA_END
 from evowiki.agent.tools import ToolResult, ToolSpec
 from evowiki.content.models import Lang
+from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.forge import switch
 from evowiki.forge.run import UNAVAILABLE
 from evowiki.forge.sandbox import SandboxUnavailable
-from evowiki.harness.pack import HarnessPack
 from evowiki.retrieval.embed import HashingEmbedder
 from evowiki.service.deps import ForgeToolFactory, build_forge, forge_factory
-from evowiki.sources.config import DATA_BEGIN, DATA_END
 from evowiki.store import forge as store
 from evowiki.store.users import UserRow, create_user
 from tests.deep.fakes import DeepScript, call, finish, section, self_check, turn

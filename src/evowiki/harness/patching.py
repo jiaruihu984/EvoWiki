@@ -27,9 +27,9 @@ if TYPE_CHECKING:
     from psycopg_pool import ConnectionPool
 
     from evowiki.agent.trace import TraceSink
+    from evowiki.contracts.harness_pack import HarnessPack
     from evowiki.forge.api import PatchDeps
     from evowiki.forge.patch.replay import ReplayResult as ChildResult
-    from evowiki.harness.pack import HarnessPack
     from evowiki.harness.replay import Case
 
 log = logging.getLogger("evowiki.harness.patching")

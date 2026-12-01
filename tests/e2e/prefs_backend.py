@@ -13,7 +13,7 @@ import sys
 
 import uvicorn
 
-from evowiki.bot.actions import ActionLedger
+from evowiki.actions.ledger import ActionLedger
 from evowiki.bot.change_source import LedgerChangeSource
 from evowiki.bot.executors_prefs import PreferenceExecutor
 from evowiki.clock import SystemClock

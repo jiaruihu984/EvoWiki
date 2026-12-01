@@ -3,10 +3,10 @@ outcome, refused (draft not frozen) when a field breaks the limits. Scripted gat
 
 from evowiki.deep.writer import PageWriter
 from evowiki.goals.fold import Page, states_for
+from evowiki.goals.series import SeriesUpdate
 from evowiki.wikiapp.refine_apply import refine_input
 from evowiki.wikiapp.refine_spec import WikiSpecSource
 from evowiki.wikiapp.repo import MemoryRepo
-from evowiki.wikiapp.series import SeriesUpdate
 from tests.deep.fakes import DeepScript, FakeChecker, call, library, section, self_check, turn
 from tests.wikiapp.script import Script
 from tests.wikiapp.test_goal import NOW, Ids

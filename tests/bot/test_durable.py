@@ -11,7 +11,7 @@ from evowiki.agent import dbos_app
 from evowiki.belief.aspects import DefineConcept, Observe
 from evowiki.bot import durable
 from evowiki.bot.durable import BotRuntime
-from evowiki.bot.settings import ACTIVE_WINDOW
+from evowiki.contracts.bot_settings import ACTIVE_WINDOW
 from evowiki.goals.contracts import Aspect, Observation
 from evowiki.store import bot as store
 from evowiki.wikiapp.events import PageOpened, PathRecord, PathSaved, WikiEvent
@@ -302,7 +302,7 @@ def test_an_account_nobody_has_in_front_of_him_gets_no_bot(bot, pool, clock):
 
 
 def test_paused_user_gets_no_daily_slot_and_no_sweep_check(bot, pool, clock):
-    from evowiki.bot.settings import BotSettings
+    from evowiki.contracts.bot_settings import BotSettings
     with pool.connection() as conn:
         store.put_settings(conn, "u1", BotSettings(paused="always"), NOW)
     at = NOW.replace(minute=10)

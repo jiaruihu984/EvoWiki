@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from evowiki.contracts.harness_pack import EMPTY
 from evowiki.deep.llm import FORGE_UNAVAILABLE, ForgeCandidateUnavailable, forge_opener
-from evowiki.harness.pack import EMPTY
 from evowiki.wikiapp.refine_service import DeepService, ReplayFailed
 
 

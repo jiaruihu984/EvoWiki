@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
 from evowiki.service import routes_setup as routes
 from evowiki.teach.contracts import RSI_SWITCH_OFF
 

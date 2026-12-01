@@ -1,6 +1,6 @@
 """Putting a material to a use (design §8): one place for `POST /wiki/sources/{id}/uses` and the
 assistant's tool. `auto` lets the material decide (`use.guess_material_use`: exam, paper, else
-learn); the use is recorded through `events.source_added`, and a learning use starts the next
+learn); the use is recorded through `source_added`, and a learning use starts the next
 import run, in mode full (summaries, every page read), when the material has no full import yet:
 the first learning use of a chat attachment (ask only so far), or one after a full import that
 could not start or ended with an error (`needs_full_run`). That run keeps the sections the source
@@ -25,7 +25,7 @@ from typing import Literal
 
 from psycopg_pool import ConnectionPool
 
-from evowiki.sources import events, store
+from evowiki.sources import store
 from evowiki.sources.importer import MSG_LAYOUT_START, MSG_TOC, ImportJob, SourceProgress
 from evowiki.sources.models import SourceRow, Use
 from evowiki.sources.runs import SourceRuns
@@ -163,8 +163,9 @@ def start_next(pool: ConnectionPool, runs: SourceRuns, job: ImportJob) -> None:
 
 
 def apply_use(pool: ConnectionPool, runs: SourceRuns, user_id: str, source_id: str,
-              use: Use | Literal["auto"], now: datetime, *, goal_id: str | None = None,
-              page_id: str | None = None, session_id: str | None = None,
+              use: Use | Literal["auto"], now: datetime, source_added: Callable[..., str], *,
+              goal_id: str | None = None, page_id: str | None = None,
+              session_id: str | None = None,
               effect: Callable[[object, str], None] | None = None) -> UseAdded:
     """Records the use (`auto`: guessed from the material's title and sections) and starts the
     full import when a learning use finds none done yet (`needs_full_run`). Unknown, foreign or
@@ -174,16 +175,17 @@ def apply_use(pool: ConnectionPool, runs: SourceRuns, user_id: str, source_id: s
     `effect(conn, use_id)`: run in the same transaction as the use (the assistant's ledger row is
     marked executed, with the use as its undo data, together with it)."""
     with user_writer(pool, user_id) as tx:
-        added, rerun = record_use(tx.conn, user_id, source_id, use, now, goal_id=goal_id,
-                                  page_id=page_id, session_id=session_id, effect=effect)
+        added, rerun = record_use(tx.conn, user_id, source_id, use, now, source_added,
+                                  goal_id=goal_id, page_id=page_id, session_id=session_id,
+                                  effect=effect)
     if rerun is not None:
         start_next(pool, runs, rerun)
     return added
 
 
 def record_use(conn, user_id: str, source_id: str, use: Use | Literal["auto"], now: datetime,
-               *, goal_id: str | None = None, page_id: str | None = None,
-               session_id: str | None = None,
+               source_added: Callable[..., str], *, goal_id: str | None = None,
+               page_id: str | None = None, session_id: str | None = None,
                effect: Callable[[object, str], None] | None = None,
                ) -> tuple[UseAdded, ImportJob | None]:
     """`apply_use`'s writes, in the caller's transaction (which holds the user's writer lock): the
@@ -202,8 +204,8 @@ def record_use(conn, user_id: str, source_id: str, use: Use | Literal["auto"], n
         use = guess_material_use(row, sections)
         log.info("source %s/%s: auto use is %s", user_id, source_id, use)
     before = store.uses_of(conn, user_id, source_id)
-    use_id = events.source_added(conn, user_id, source_id, use, now, goal_id=goal_id,
-                                 page_id=page_id, session_id=session_id)
+    use_id = source_added(conn, user_id, source_id, use, now, goal_id=goal_id,
+                          page_id=page_id, session_id=session_id)
     if effect is not None:
         effect(conn, use_id)
     rerun = next_run(conn, user_id, row, mode="full") if needs_full_run(row, before, use) else None

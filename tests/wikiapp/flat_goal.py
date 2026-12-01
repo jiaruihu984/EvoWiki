@@ -16,13 +16,13 @@ import json
 from datetime import datetime
 
 from evowiki.belief.aspects import AspectKView
+from evowiki.contracts.intake import IntakeError
 from evowiki.goals.contracts import Aspect
 from evowiki.goals.intake import (
     DEFAULT_ASPECTS,
     ENTER_PURPOSE,
     ConceptRef,
     IntakeConcept,
-    IntakeError,
     IntakeRegion,
     IntakeRelation,
     IntakeResult,
@@ -38,10 +38,10 @@ from evowiki.goals.intake import (
 from evowiki.goals.path import goal_key
 from evowiki.goals.regions import GoalMap, MapNode
 from evowiki.plain_text import norm_name
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp import goal as g
 from evowiki.wikiapp.events import DraftClosed, GoalMapSaved
 from evowiki.wikiapp.kwrite import existing_refs
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.repo import Commit, Repo
 from tests.goals.fakes_intake import _NEW_ID, known_from_mapper, to_nodes
 

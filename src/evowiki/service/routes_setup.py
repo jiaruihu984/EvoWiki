@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from evowiki.bot.settings import effective_paused
+from evowiki.contracts.bot_settings import effective_paused
 from evowiki.forge import switch
 from evowiki.service.backup import EVERY_S, KEEP, BackupConfig
 from evowiki.service.deps import Services, check_user, current_user, get_services

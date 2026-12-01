@@ -7,9 +7,9 @@ from datetime import UTC, datetime
 import pytest
 
 from evowiki.belief.aspects import Observe
-from evowiki.memory.contracts import EvidenceRef, MemoryScope
+from evowiki.contracts.memory import EvidenceRef, MemoryScope
+from evowiki.goals.profile_note import GAPS, HOW, KNOWN, WANT, WHERE, WHO, Profile, parse, shown
 from evowiki.profile.context import context_for
-from evowiki.profile.note import GAPS, HOW, KNOWN, WANT, WHERE, WHO, Profile, parse, shown
 from evowiki.profile.service import ProfileService
 from evowiki.profile.store import MemoryProfileStore
 from evowiki.wikiapp.guidelines import add_guideline, said_rules

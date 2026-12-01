@@ -60,7 +60,10 @@ def test_rsi_forge_uses_improver_even_with_product_tier_and_picker(gateway, purp
 def test_harness_rule_guard_uses_improver_and_records_its_model(gateway, monkeypatch):
     state = SimpleNamespace(rule_decisions=(), rejected_guidelines=())
     repo = SimpleNamespace(load=lambda uid: SimpleNamespace(state=state))
-    monkeypatch.setattr("evowiki.wikiapp.teachspec.effective_spec", lambda s: TeachingSpec(version=1, items=()))
+
+    def effective_spec(state):
+        return TeachingSpec(version=1, items=())
+
     monkeypatch.setattr(guard, "harness_candidates", lambda d: [guard.Candidate("新的规则")])
     seen = []
 
@@ -70,7 +73,7 @@ def test_harness_rule_guard_uses_improver_and_records_its_model(gateway, monkeyp
         return guard.PASS
 
     monkeypatch.setattr(guard, "check_many", check)
-    assert guard.harness_guard(repo, gateway)("u", SimpleNamespace(spec_ops=())).passed
+    assert guard.harness_guard(repo, gateway, effective_spec)("u", SimpleNamespace(spec_ops=())).passed
     assert seen == ["anthropic-think/opus-test"]
 
 

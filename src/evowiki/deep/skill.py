@@ -14,10 +14,10 @@ from functools import cache
 from typing import Any
 
 from evowiki.agent.skills import Includes, ReadRefTool, Skill, load_skill, read_ref
+from evowiki.contracts.prompt_steps import apply_marks
 from evowiki.deep.evoui import GROUPS, group_templates
 from evowiki.goals.itemflaws import ITEM_RULES_ZH
 from evowiki.goals.outline_context import PLAIN_CHECK
-from evowiki.llm.prompt_steps import apply_marks
 from evowiki.teach.standard import sections
 
 NAME = "write-page"

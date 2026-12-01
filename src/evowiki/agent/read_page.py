@@ -16,7 +16,7 @@ from evowiki.agent.tool_helpers import (
     spec,
 )
 from evowiki.agent.tools import Source, ToolContext, ToolResult
-from evowiki.wikiapp.page_reader import (
+from evowiki.goals.page_reader import (
     READ_SCOPE,
     PageStore,
     UnwrittenPage,

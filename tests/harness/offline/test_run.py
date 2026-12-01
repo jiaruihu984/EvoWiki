@@ -4,12 +4,12 @@ the harness's real replay + blind judge with scripted providers (no real model).
 import hashlib
 import re
 
+from evowiki.contracts.harness_pack import EMPTY
 from evowiki.harness import replay as replay_module
 from evowiki.harness.diff import KeyOp, PackDiff
 from evowiki.harness.judge import Comparison
 from evowiki.harness.offline.evalset import split, world
 from evowiki.harness.offline.run import harness_judge, harness_write, markdown, run_offline
-from evowiki.harness.pack import EMPTY
 from evowiki.harness.replay import ReplayDeps, ReplayResult
 from evowiki.wikiapp.refine_spec import WikiSpecSource
 from tests.deep.fakes import DeepScript

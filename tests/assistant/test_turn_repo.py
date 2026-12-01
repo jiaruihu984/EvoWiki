@@ -9,9 +9,9 @@ import pytest
 from evowiki.agent.tools import ProposalDraft
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import TurnDeps, run_turn
-from evowiki.assistant.session import MemorySessionStore, SessionInfo
 from evowiki.assistant.tools.evidence import RecordEvidenceTool
 from evowiki.assistant.wiki import WikiApplier, WikiData, WikiTools
+from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.wikiapp.events import Guideline, GuidelineAdded, WikiEvent
 from evowiki.wikiapp.repo import Commit, MemoryRepo, TurnRepo

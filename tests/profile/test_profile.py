@@ -10,14 +10,7 @@ from pydantic import BaseModel
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.tools.actions import ActionDeps, RememberAboutMeTool
 from evowiki.goals.path import LearningPath, PathPage
-from evowiki.llm.gateway import Gateway
-from evowiki.llm.log import CallLog
-from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef, ProviderResponse
-from evowiki.llm.prices import PriceTable
-from evowiki.llm.usage import Account
-from evowiki.llm.usage_control import UsageControl
-from evowiki.profile.context import RULE, context_for
-from evowiki.profile.note import (
+from evowiki.goals.profile_note import (
     GAPS,
     HOW,
     KNOWN,
@@ -32,6 +25,14 @@ from evowiki.profile.note import (
     shown,
     with_sent,
 )
+from evowiki.llm.gateway import Gateway
+from evowiki.llm.log import CallLog
+from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef, ProviderResponse
+from evowiki.llm.prices import PriceTable
+from evowiki.llm.usage import Account
+from evowiki.llm.usage_control import UsageControl
+from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style
+from evowiki.profile.context import RULE, context_for
 from evowiki.profile.service import ProfileService
 from evowiki.profile.store import MemoryProfileStore
 from evowiki.wikiapp.events import PathRecord, PathSaved, UsageAdded, UsageRecord, WikiEvent
@@ -84,7 +85,7 @@ def test_parse_skips_frontmatter_and_bullets():
 
 
 def test_translated_generated_lines_keep_their_sources_when_a_stale_copy_is_saved():
-    from evowiki.profile.note import note_version, render_note
+    from evowiki.goals.profile_note import note_version, render_note
 
     canonical = {WHERE: ("PCA：还没开始",), HOW: ("Use examples first",)}
     p = with_sent(Profile(), canonical, "old")
@@ -103,7 +104,7 @@ def test_translated_generated_lines_keep_their_sources_when_a_stale_copy_is_save
 
 
 def test_editing_a_translated_progress_line_preserves_the_users_actual_words():
-    from evowiki.profile.note import render_note
+    from evowiki.goals.profile_note import render_note
 
     d = {WHERE: ("PCA：还没开始",)}
     p = with_sent(Profile(), d, "v")
@@ -114,7 +115,7 @@ def test_editing_a_translated_progress_line_preserves_the_users_actual_words():
 
 
 def test_moving_an_unchanged_translated_status_does_not_assert_a_rule_or_self_report():
-    from evowiki.profile.note import render_note
+    from evowiki.goals.profile_note import render_note
 
     d = {WHERE: ("PCA：还没开始",)}
     p = with_sent(Profile(), d, "v")
@@ -337,10 +338,11 @@ def test_said_in_chat_then_edited_reaches_the_next_intake_and_page_write(tmp_pat
     _call(gw, "graph.group_naming")
     _call(gw, "goals.intake", account=None)
     intake, write, naming, anonymous = rec.systems
+    static = prepend_style("静态规则", DEFAULT_LANGUAGE_STYLE)
     for s in (intake, write):
-        assert s.startswith("静态规则\n\n") and "线性代数学过一点，忘得差不多了" in s
+        assert s.startswith(static + "\n\n") and "线性代数学过一点，忘得差不多了" in s
         assert "线性代数零基础" not in s
-    assert naming == "静态规则" and anonymous == "静态规则"
+    assert naming == anonymous == static
 
 
 @pytest.mark.parametrize("section", [HOW, KNOWN])

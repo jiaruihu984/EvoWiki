@@ -1,7 +1,7 @@
 """The profile over the wiki: the note as the vault gets it, his edits of it, facts from the chat,
 and `context` (user id, purpose) -> the block the gateway appends to that call's system prompt.
 
-Each thing has one store (`profile.note`'s module doc). 怎么学比较好 is the teaching spec's own items:
+Each thing has one store (`goals.profile_note`'s module doc). 怎么学比较好 is the teaching spec's own items:
 deleting a line there revokes that item, a line he types there adds one (origin user_ui,
 `wikiapp.guidelines`), so the note and what the writer follows never differ. 已经会的 is K: a line he
 types there is a self-report in K (`profile.known`); one that matches no point comes back in the
@@ -15,10 +15,7 @@ from datetime import datetime
 from threading import Lock
 from typing import Any, Literal, Protocol
 
-from evowiki.profile import known as kn
-from evowiki.profile.context import context_for
-from evowiki.profile.derive import derive_view
-from evowiki.profile.note import (
+from evowiki.goals.profile_note import (
     HOW,
     KNOWN,
     Edit,
@@ -31,6 +28,9 @@ from evowiki.profile.note import (
     shown,
     with_sent,
 )
+from evowiki.profile import known as kn
+from evowiki.profile.context import context_for
+from evowiki.profile.derive import derive_view
 from evowiki.profile.store import ProfileStore
 from evowiki.wikiapp.guidelines import add_guideline, remove_guideline, said_rules
 from evowiki.wikiapp.kchange import k_changed

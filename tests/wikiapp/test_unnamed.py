@@ -7,9 +7,9 @@ import pytest
 
 from evowiki.belief.aspects import AspectKView, DefineConcept
 from evowiki.goals.contracts import Aspect
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wiki.catalog import UNNAMED_CONCEPT
 from evowiki.wikiapp.kwrite import page_spec
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.repo import Commit, MemoryRepo
 from evowiki.wikiapp.views import catalog_out, cell_out, k_grid_out
 from tests.wikiapp.flat_goal import flat_goal

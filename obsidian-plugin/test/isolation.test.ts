@@ -15,7 +15,7 @@ it("no V wire fields or /view endpoints anywhere (the concept-era personal view 
   // wiki/ has its own isolation test, and `mode` there is the review mode (ReviewItemOut.mode), so wiki/ is exempt from the
   // `mode` alternative only; every other V token still applies to it.
   const V_NO_MODE = /\/view\/|primary_hub|perspective_segment_id|also_belongs_to|axis_kind|\brole_anchor\b/;
-  // generated/ holds the wire types generated from the pydantic models: contracts.py's AttachmentRead `mode` (how a chat
+  // generated/ holds the wire types generated from the pydantic models: conversation/contracts.py's AttachmentRead `mode` (how a chat
   // attachment was read: full / toc / image …) and ReviewItemOut.mode, not V's mode: exempt from the `mode` alternative only,
   // as wiki/ is.
   const noMode = (p: string) => p.startsWith("wiki/") || p.startsWith("generated/");

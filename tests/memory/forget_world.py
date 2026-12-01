@@ -18,7 +18,7 @@ from itertools import count
 from typing import Any
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.memory.contracts import EvidenceRef
+from evowiki.contracts.memory import EvidenceRef
 from evowiki.memory.forget import ForgetService, RuleRow, SessionPrefs
 from evowiki.memory.store import Episode, Item, PgMemoryStore
 from evowiki.memory.tombstone import Ledger

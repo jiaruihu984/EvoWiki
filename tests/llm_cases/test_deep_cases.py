@@ -27,12 +27,12 @@ from dataclasses import replace
 import pytest
 
 from evowiki.agent.tools import ToolContext
+from evowiki.contracts.prompt_steps import strip_marks
 from evowiki.deep.agent import WRITE_SYSTEM, write_prompt
 from evowiki.deep.tools import Workspace, build_tools, check_rules
 from evowiki.deep.writer import PageWriter, WriteFailed
 from evowiki.goals.contracts import OutlineSection, PageOutline, SectionRole
 from evowiki.goals.fold import Page, states_for
-from evowiki.llm.prompt_steps import strip_marks
 from evowiki.wikiapp.paths import next_path_page
 from evowiki.wikiapp.refine_apply import path_context, refine_input
 from evowiki.wikiapp.refine_spec import WikiSpecSource

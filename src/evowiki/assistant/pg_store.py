@@ -10,20 +10,17 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from evowiki.assistant.session import (
+from evowiki.conversation import pg
+from evowiki.conversation.session import (
     PAGE_TAPS,
     Entry,
-    EntryConflict,
     EntryType,
     SessionInfo,
-    same_entry,
 )
 from evowiki.store.db import fetch_all, fetch_one
 
-_ENTRY_COLS = "session_id, seq, entry_id, type, payload, occurred_at as at"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _US = timedelta(microseconds=1)
 _POSITION = re.compile(r"(\d+)-((?:[0-9a-f]{2})+)")
@@ -47,50 +44,11 @@ def _parse_position(pos: str | None) -> tuple[datetime, str] | None:
 
 
 if TYPE_CHECKING:
-    from evowiki.bot.actions import ActionLedger
+    from evowiki.actions.ledger import ActionLedger
     from evowiki.memory.forget import Hidden
 
 
 log = logging.getLogger(__name__)
-
-
-def lock_consolidation(conn, session_id: str) -> None:
-    """What a background write about a session and a forget request of it serialise on (inside the
-    caller's transaction): whichever comes second sees the other's commit."""
-    conn.execute("select pg_advisory_xact_lock(hashtext('consolidate:' || %s))", (session_id,))
-
-
-def lock_session(conn, session_id: str) -> dict:
-    """The session row lock (inside the caller's transaction): it serialises appenders, so
-    max(seq) + 1 stays dense."""
-    locked = fetch_one(conn, "select user_id from assistant_session "
-                             "where session_id = %s for update", (session_id,))
-    if locked is None:
-        raise LookupError(f"unknown assistant session {session_id}")
-    return locked
-
-
-def insert_entry(conn, session_id: str, entry_id: str, type: EntryType, payload: dict[str, Any],
-                 at: datetime) -> tuple[Entry, bool]:
-    """Insert one entry at seq = last + 1, under the session row lock the caller holds; (entry,
-    True) when stored now, (the stored entry, False) for a retry of the same entry. Raises
-    EntryConflict for the same id with other content. Shared by `PgSessionStore.append` and the
-    memory consolidation commit (memory/store.py)."""
-    r = fetch_one(
-        conn,
-        "insert into assistant_entry (session_id, seq, entry_id, type, payload, "
-        "occurred_at) select %s, coalesce(max(seq), 0) + 1, %s, %s, %s, %s "
-        "from assistant_entry where session_id = %s "
-        f"on conflict (entry_id) do nothing returning {_ENTRY_COLS}",
-        (session_id, entry_id, type, Jsonb(payload), at, session_id))
-    if r is not None:
-        return Entry.model_validate(r), True
-    r = fetch_one(conn, f"select {_ENTRY_COLS} from assistant_entry where entry_id = %s",
-                  (entry_id,))
-    stored = Entry.model_validate(r)
-    if not same_entry(stored, session_id, type, payload):
-        raise EntryConflict(f"entry id {entry_id} is already stored with other content")
-    return stored, False
 
 
 class PgSessionStore:
@@ -135,8 +93,8 @@ class PgSessionStore:
                           payload: dict[str, Any], at: datetime, *, version: int) -> bool:
         from evowiki.memory.forget import hidden_of
         with self._pool.connection() as conn, conn.transaction():
-            lock_consolidation(conn, session_id)
-            uid = lock_session(conn, session_id)["user_id"]
+            pg.lock_consolidation(conn, session_id)
+            uid = pg.lock_session(conn, session_id)["user_id"]
             h = hidden_of(conn, uid)
             if h.paused or h.session(session_id):
                 return False
@@ -175,20 +133,20 @@ class PgSessionStore:
 
     @staticmethod
     def _lock(conn, session_id: str) -> dict:
-        return lock_session(conn, session_id)
+        return pg.lock_session(conn, session_id)
 
     def _append(self, conn, session_id: str, entry_id: str, type: EntryType,
                 payload: dict[str, Any], at: datetime, title: str | None = None) -> Entry:
-        locked = lock_session(conn, session_id)
-        entry, new = insert_entry(conn, session_id, entry_id, type, payload, at)
+        locked = pg.lock_session(conn, session_id)
+        entry, new = pg.insert_entry(conn, session_id, entry_id, type, payload, at)
         if not new:
             return entry         # a retry (a durable step re-run): its side effects already ran
         if type in ("assistant", "compaction"):      # artifacts (0091), in this transaction
-            from evowiki.assistant.lineage import entry_lineage
+            from evowiki.conversation.lineage import entry_lineage
             from evowiki.store.artifacts import put_lineage
             prev = None
             if type == "compaction":
-                r = fetch_one(conn, f"select {_ENTRY_COLS} from assistant_entry where "
+                r = fetch_one(conn, f"select {pg._ENTRY_COLS} from assistant_entry where "
                                     "session_id = %s and type = 'compaction' and seq < %s "
                                     "order by seq desc limit 1", (session_id, entry.seq))
                 prev = Entry.model_validate(r) if r is not None else None
@@ -220,7 +178,7 @@ class PgSessionStore:
         with self._pool.connection() as conn:
             owner = fetch_one(conn, "select user_id from assistant_session where session_id = %s",
                               (session_id,))
-            rows = fetch_all(conn, f"select {_ENTRY_COLS} from assistant_entry "
+            rows = fetch_all(conn, f"select {pg._ENTRY_COLS} from assistant_entry "
                                    "where session_id = %s order by seq", (session_id,))
         entries = [Entry.model_validate(r) for r in rows]
         if owner is None:
@@ -230,7 +188,7 @@ class PgSessionStore:
 
     def find_proposal(self, proposal_id: str) -> tuple[SessionInfo, Entry]:
         with self._pool.connection() as conn:
-            r = fetch_one(conn, f"select {_ENTRY_COLS} from assistant_entry "
+            r = fetch_one(conn, f"select {pg._ENTRY_COLS} from assistant_entry "
                                 "where type = 'proposal' and payload ->> 'proposal_id' = %s",
                           (proposal_id,))
         if r is None:
@@ -240,7 +198,7 @@ class PgSessionStore:
 
     def find_message(self, session_id: str, message_id: str) -> tuple[SessionInfo, Entry] | None:
         with self._pool.connection() as conn:
-            r = fetch_one(conn, f"select {_ENTRY_COLS} from assistant_entry "
+            r = fetch_one(conn, f"select {pg._ENTRY_COLS} from assistant_entry "
                                 "where session_id = %s and type in ('user', 'assistant') "
                                 "and payload ->> 'message_id' = %s order by seq limit 1",
                           (session_id, message_id))

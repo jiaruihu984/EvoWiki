@@ -73,7 +73,7 @@ export function cardResult(c: ActionCardState): CardResult | null {
  * `state`: writing / ready / failed; `n`: the sections it changes; `newer`: the page has a newer draft than this one (the card
  * then keeps one line, 有新的草稿).
  */
-/** The ledger's fixed detail of a row refused because its page moved (bot/actions.py STALE_DETAIL). */
+/** The ledger's fixed detail of a row refused because its page moved (actions/ledger.py STALE_DETAIL). */
 export const LEDGER_STALE = "ledger_stale";
 
 /** `stale`: the page changed where the draft goes, it cannot be put in as it is (the card offers 重试, not 确认替换). */

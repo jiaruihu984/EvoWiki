@@ -16,8 +16,8 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-from evowiki.assistant.session import Entry
 from evowiki.assistant.tools.check import ASK, AskCheckArgs, AskCheckTool, open_pick
+from evowiki.conversation.session import Entry
 from evowiki.goals.diagnostic import IDK
 from evowiki.wikiapp.repo import Repo, WikiConflict, WikiInvalid
 

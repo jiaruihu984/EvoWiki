@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from evowiki.bot.actions import STALE_DETAIL, ActionLedger, ActionRefused, NotDecidable, can_undo
+from evowiki.actions.ledger import STALE_DETAIL, ActionLedger, ActionRefused, NotDecidable, can_undo
 from evowiki.bot.executors_assistant import (
     NO_BLOCKS,
     SCOPES,
@@ -19,15 +19,15 @@ from evowiki.bot.executors_assistant import (
 from evowiki.bot.executors_profile import FORGET_KIND
 from evowiki.bot.executors_profile import KIND as PROFILE_FACT
 from evowiki.bot.practice import DeepPracticeWriter
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
 from evowiki.deep.store import MemoryAssetStore
 from evowiki.deep.writer import PageWriter
 from evowiki.goals.path_edit import AddEdit, MoveEdit
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.store import bot as store
 from evowiki.wikiapp.events import PageSaved, PagesTrashed, PathSaved, WikiEvent, WritingMark
 from evowiki.wikiapp.goal import page_events_for
 from evowiki.wikiapp.kwrite import page_spec
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.organize import Writing
 from evowiki.wikiapp.page_version import page_fingerprint
 from evowiki.wikiapp.path_order import shown

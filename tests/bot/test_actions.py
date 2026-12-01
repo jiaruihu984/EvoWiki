@@ -3,8 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from evowiki.agent.effects import EffectConflict
-from evowiki.bot.actions import (
+from evowiki.actions.ledger import (
     STALE_DETAIL,
     ActionLedger,
     ActionRefused,
@@ -12,7 +11,8 @@ from evowiki.bot.actions import (
     NotDecidable,
     level_for,
 )
-from evowiki.bot.settings import DEFAULT_SETTINGS, BotSettings
+from evowiki.agent.effects import EffectConflict
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS, BotSettings
 from evowiki.store import bot as store
 from evowiki.wikiapp.events import UsageAdded, UsageRecord, WikiEvent
 from evowiki.wikiapp.repo import Commit, PgRepo
@@ -433,7 +433,7 @@ def _row(kind, *, status="executed", level="auto_undo", content=None, undo=None)
     ("something_else", {}, None, False),
 ])
 def test_can_undo_by_kind(kind, content, undo, expected):
-    from evowiki.bot.actions import can_undo
+    from evowiki.actions.ledger import can_undo
     for level in ("ask", "auto_undo"):          # the level plays no part
         assert can_undo(_row(kind, level=level, content=content, undo=undo)) is expected
     for status in ("proposed", "approved", "rejected", "failed", "undone"):
@@ -461,7 +461,7 @@ def test_action_out_section_id_is_where_the_change_is():
 
 
 def can_undo_of(r):
-    from evowiki.bot.actions import can_undo
+    from evowiki.actions.ledger import can_undo
     return can_undo(r)
 
 

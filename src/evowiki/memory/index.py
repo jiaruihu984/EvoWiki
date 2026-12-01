@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-from evowiki.assistant.session import Entry, SessionInfo
+from evowiki.conversation.session import Entry, SessionInfo
 from evowiki.memory.store import Episode, MemoryStore, tag
 from evowiki.retrieval.embed import Embedder
 

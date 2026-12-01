@@ -89,6 +89,7 @@ from evowiki.goals.contracts import Aspect, Band, ConceptRole, SectionRole
 from evowiki.goals.language import Language
 from evowiki.goals.regions import MapNode
 from evowiki.goals.review import Grade, Period
+from evowiki.rules.events import DecisionVia
 from evowiki.sources.models import SourceKind
 from evowiki.store.artifacts import ARTIFACT_PATTERN
 from evowiki.teach.contracts import (
@@ -101,7 +102,7 @@ from evowiki.teach.contracts import (
     SpecItem,
     SpecScope,
 )
-from evowiki.wikiapp.events import DecisionVia, SpecAction
+from evowiki.wikiapp.events import SpecAction
 
 Changed = Literal["cached", "rewritten", "inserted", "folded", "unfolded"]  # 缓存/改了/新加/已折叠/已展开
 IDK = -1                                                          # 「不知道」
@@ -1989,7 +1990,7 @@ class PromptIn(_In):
 
 
 class PromptStepOut(BaseModel):
-    """One model step (llm/prompt_steps.STEPS order): its key, learner-facing name, the guidance
+    """One model step (contracts/prompt_steps.STEPS order): its key, learner-facing name, the guidance
     the model reads now (`text`: the user's override, else the default), the default wording
     (per-call parts as 〈…〉 placeholders) and whether the user changed it. `format_note`: on
     `understand` when his own wording was kept as 拿不准 by the old-format rules

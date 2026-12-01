@@ -5,7 +5,7 @@ from evowiki.agent.tools import ToolResult
 from evowiki.assistant.compact import COMPACT_PURPOSE, DEFAULT_POLICY, history_tokens, turn_tokens
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import TurnDeps, run_turn
-from evowiki.assistant.session import MemorySessionStore, fold, session_out
+from evowiki.conversation.session import MemorySessionStore, fold, session_out
 from evowiki.goals.context import estimate_tokens
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import Gateway

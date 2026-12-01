@@ -8,7 +8,7 @@ from typing import Protocol
 from psycopg.errors import ForeignKeyViolation
 from psycopg.types.json import Jsonb
 
-from evowiki.profile.note import Profile
+from evowiki.goals.profile_note import Profile
 from evowiki.store.users import UnknownUser
 
 

@@ -59,15 +59,18 @@ AREA_DOC = {
     "wiki": "/wiki/* (wikiapp/wiki_schemas.py and the modules it builds on: goals, wiki, teach, deep, ...).",
     "sources": "/wiki/sources (service/source_schemas.py, sources/*).",
     "bot": "/wiki/bot/*, /wiki/reading, revise (bot/*).",
-    "assistant": "/assistant/* and its SSE events (assistant/contracts.py, agent/tools.py).",
+    "assistant": ("/assistant/* and its SSE events (assistant/contracts.py, conversation/contracts.py, "
+                  "contracts/memory.py, agent/tools.py)."),
     "service": "/me, /users, /usage (service/routes_users.py, routes_usage.py, llm/*, content/models.py).",
 }
 
 
 def area_of(module: str) -> str:
-    if module.startswith(("evowiki.assistant", "evowiki.agent")) or module == "evowiki.service.routes_assistant":
+    if module.startswith(("evowiki.assistant", "evowiki.agent")) or module in (
+        "evowiki.conversation.contracts", "evowiki.contracts.memory", "evowiki.service.routes_assistant",
+    ):
         return "assistant"
-    if module.startswith("evowiki.bot"):
+    if module.startswith("evowiki.bot") or module in ("evowiki.contracts.bot_settings", "evowiki.contracts.bot_suppression"):
         return "bot"
     if module == "evowiki.service.source_schemas" or module.startswith("evowiki.sources"):
         return "sources"
@@ -92,7 +95,7 @@ RENAMES: dict[tuple[str, str], str] = {
     ("evowiki.sources.importer", "Stage"): "SourceStage",
     ("evowiki.bot.goals", "GoalOut"): "BotGoalOut",                   # wiki_schemas.GoalOut
     ("evowiki.bot.reading", "ReadingOut"): "BotReadingOut",           # wiki_schemas.ReadingOut (读懂)
-    ("evowiki.bot.settings", "TriggerKind"): "BotKind",
+    ("evowiki.contracts.bot_settings", "TriggerKind"): "BotKind",
     ("evowiki.goals.contracts", "Declaration"): "Declared",
     ("evowiki.service.routes_usage", "SettingsOut"): "UsageSettingsOut",   # vs wiki SettingsIO / bot settings
     ("evowiki.service.routes_usage", "SettingsIn"): "UsageSettingsIn",
@@ -212,13 +215,14 @@ def _consts() -> list[Table | Value]:
     from evowiki.agent import tools as AT
     from evowiki.assistant import contracts as AC
     from evowiki.bot import prompts as BP
-    from evowiki.bot import settings as BS
+    from evowiki.contracts import bot_settings as BS
+    from evowiki.contracts.prompt_steps import STEPS
+    from evowiki.conversation import contracts as CC
     from evowiki.deep import contracts as D
     from evowiki.goals import contracts as GC
     from evowiki.goals import language as GL
     from evowiki.goals import review as GR
     from evowiki.llm import usage as LU
-    from evowiki.llm.prompt_steps import STEPS
     from evowiki.service import source_schemas as SS
     from evowiki.sources import importer as SI
     from evowiki.sources import models as SM
@@ -277,7 +281,7 @@ def _consts() -> list[Table | Value]:
         t("WRITE_STATES", ftype(W.WriteOut, "state"), "WriteState"),
         v("MAX_PROMPT_CHARS", BP.MAX_CHARS, doc="The longest saved prompt (bot/prompts.py MAX_CHARS)."),
         v("PROMPT_STEP_INFO", lambda: {s.key: {"name": s.name, "description": s.description, "category": s.category} for s in STEPS},
-          doc="Learner-facing prompt step names and help, from llm/prompt_steps.STEPS."),
+          doc="Learner-facing prompt step names and help, from contracts/prompt_steps.STEPS."),
         v("INFER_PARAM_INFO", lambda: {p: {"label": IP.PATH_LABEL[p], "description": IP.PATH_DESCRIPTION[p]} for p in IP.PATHS},
           doc="Learner-facing assessment parameter labels and help, from teach/infer_paths."),
         # ---- sources ----
@@ -293,20 +297,20 @@ def _consts() -> list[Table | Value]:
         # ---- assistant ----
         t("TOOL_EFFECTS", AT.ToolEffect, "ToolEffect", "assistant"),
         t("PROPOSAL_KINDS", ftype(AT.ProposalDraft, "kind"), None, "assistant"),
-        t("ATTACHMENT_READ_MODES", ftype(AC.AttachmentRead, "mode"), None, "assistant"),
+        t("ATTACHMENT_READ_MODES", ftype(CC.AttachmentRead, "mode"), None, "assistant"),
         t("ERROR_CODES", ftype(AC.ErrorEv, "code"), "ErrorCode", "assistant"),
-        t("MESSAGE_ROLES", ftype(AC.MessageOut, "role"), None, "assistant"),
-        t("RATING_VALUES", ftype(AC.RatingOut, "value"), "RatingValue", "assistant"),
-        t("RATING_CHIPS", AC.RatingChip, "RatingChip", "assistant"),
-        t("ANSWER_CHIPS", AC.AnswerChip, None, "assistant"),
-        t("QUESTION_CHIPS", AC.QuestionChip, None, "assistant"),
-        v("RATING_NOTE_MAX", AC.RATING_NOTE_MAX, "assistant",
+        t("MESSAGE_ROLES", ftype(CC.MessageOut, "role"), None, "assistant"),
+        t("RATING_VALUES", ftype(CC.RatingOut, "value"), "RatingValue", "assistant"),
+        t("RATING_CHIPS", CC.RatingChip, "RatingChip", "assistant"),
+        t("ANSWER_CHIPS", CC.AnswerChip, None, "assistant"),
+        t("QUESTION_CHIPS", CC.QuestionChip, None, "assistant"),
+        v("RATING_NOTE_MAX", CC.RATING_NOTE_MAX, "assistant",
           doc="The server collapses the note's whitespace and clips it to this many characters."),
-        t("PROPOSAL_STATE_STATUSES", ftype(AC.ProposalStateOut, "status"), None, "assistant"),
+        t("PROPOSAL_STATE_STATUSES", ftype(CC.ProposalStateOut, "status"), None, "assistant"),
         t("DECISION_STATUSES", ftype(AC.ProposalDecisionOut, "status"), "DecisionStatus", "assistant"),
         v("MAX_MESSAGE_CHARS", lambda: constraint(AC.MessageIn, "text", "max_length"), "assistant"),
-        v("MAX_QUOTE_CHARS", lambda: constraint(AC.Selection, "text", "max_length"), "assistant"),
-        v("MAX_HEADING_CHARS", lambda: constraint(AC.Selection, "heading", "max_length"), "assistant"),
+        v("MAX_QUOTE_CHARS", lambda: constraint(CC.Selection, "text", "max_length"), "assistant"),
+        v("MAX_HEADING_CHARS", lambda: constraint(CC.Selection, "heading", "max_length"), "assistant"),
         v("MAX_ATTACHMENTS", AC.MAX_ATTACHMENTS, "assistant"),
         # ---- service ----
         t("PURPOSE_GROUPS", LU.PurposeGroup, "PurposeGroup", "service"),
@@ -318,13 +322,14 @@ def _field_tables() -> list[tuple[str, str, list[type[BaseModel]], str]]:
     """(const name, area, models, doc): `{Model: [wire field names, declaration order]}` for a runtime parser."""
     from evowiki.agent import tools as AT
     from evowiki.assistant import contracts as AC
+    from evowiki.conversation import contracts as CC
     models = [AT.Source, AT.ProposalDraft, AC.TextDelta, AC.StatusLine, AC.ToolStart, AC.ToolEnd, AC.ProposalEvent, AT.ActionItem,
               AT.ActionCard, AC.ActionEvent, AC.AskEvent, AC.CellChange,
-              AC.Observed, AC.AttachmentRead, AC.AttachmentOut, AC.Done, AC.ErrorEv, AC.SessionCreateIn, AC.SessionCreateOut,
-              AC.Selection, AC.MessageIn, AC.ToolCallOut, AC.AskCardOut,
-              AC.MessageOut, AC.RatingIn, AC.RatingOut, AC.SessionOut,
+              AC.Observed, CC.AttachmentRead, CC.AttachmentOut, AC.Done, AC.ErrorEv, AC.SessionCreateIn, AC.SessionCreateOut,
+              CC.Selection, AC.MessageIn, CC.ToolCallOut, CC.AskCardOut,
+              CC.MessageOut, CC.RatingIn, CC.RatingOut, CC.SessionOut,
 
-              AC.KnownItemOut, AC.KnownAnswerOut, AC.ProposalOut, AC.ProposalStateOut, AC.SessionSummaryOut,
+              AC.KnownItemOut, AC.KnownAnswerOut, CC.ProposalOut, CC.ProposalStateOut, AC.SessionSummaryOut,
               AC.SessionListOut, AC.ProposalDecisionOut]
     return [("CONTRACT_FIELDS", "assistant", models,
              "Field names per assistant contract class (declaration order): the parser's allowed keys.")]

@@ -14,7 +14,7 @@ from evowiki.assistant.durable import (
     durable_turn_deps,
 )
 from evowiki.assistant.loop import run_turn
-from evowiki.assistant.session import EntryConflict, MemorySessionStore, fold
+from evowiki.conversation.session import EntryConflict, MemorySessionStore, fold
 from evowiki.llm.chat import ChatTurn
 from tests.assistant.fakes import INFO, T0, Data
 from tests.assistant.test_loop import call, setup

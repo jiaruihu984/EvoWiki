@@ -17,15 +17,16 @@ from evowiki.agent.spec import AgentSpec, LoopLimits, RequestState
 from evowiki.agent.tool_helpers import fail
 from evowiki.agent.tools import Tool, ToolContext, ToolResult
 from evowiki.agent.trace import TraceSink, finish_failed
+from evowiki.contracts.harness_keys import CODER_MAX_TOOL_CALLS
 from evowiki.forge.coding_tools import WorkspaceHolder, build_tools
-from evowiki.forge.limits import CODER_MAX_NUDGES, CODER_MAX_TOOL_CALLS
+from evowiki.forge.limits import CODER_MAX_NUDGES
 from evowiki.forge.models import ToolExample, ToolRequest
 from evowiki.forge.sandbox import Sandbox
 from evowiki.forge.workspace import Workspace
 from evowiki.llm.chat import ChatMessage, ChatRequest, ToolDef
 
 if TYPE_CHECKING:
-    from evowiki.harness.pack import HarnessPack
+    from evowiki.contracts.harness_pack import HarnessPack
 
 PROMPT_VERSION = "forge-tool@v2"   # v2: host-call section + cassettes in examples.json (P2 T5)
 PURPOSE = "forge.tool"
@@ -141,10 +142,10 @@ def first_message(request: ToolRequest, ws: Workspace,
 
 def limits_for(pack: "HarnessPack | None") -> LoopLimits:
     """LIMITS, with the tool-call cap from the user's harness pack when one is given: its
-    `H4.forge.max_tool_calls` may only lower CODER_MAX_TOOL_CALLS (`harness.apply.forge_limits`)."""
+    `H4.forge.max_tool_calls` may only lower CODER_MAX_TOOL_CALLS (`behavior.apply.forge_limits`)."""
     if pack is None:
         return LIMITS
-    from evowiki.harness.apply import forge_limits
+    from evowiki.behavior.apply import forge_limits
     return replace(LIMITS, max_tool_calls=forge_limits(pack, "tool", CODER_MAX_TOOL_CALLS))
 
 

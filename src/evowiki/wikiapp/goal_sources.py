@@ -28,6 +28,7 @@ from psycopg_pool import ConnectionPool
 
 from evowiki.goals.blocks import Block
 from evowiki.goals.intake import GoalUse, SourceToc, SourceUse
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources import labels
 from evowiki.sources import store as source_store
 from evowiki.sources import uses as material_uses
@@ -35,8 +36,8 @@ from evowiki.sources.importer import ImportJob
 from evowiki.sources.models import LinkRow, SectionRow, SourceRow, Use
 from evowiki.sources.runs import SourceRuns
 from evowiki.sources.use import guess_material_use, guess_text_use
+from evowiki.wikiapp import source_events
 from evowiki.wikiapp.goal import DraftResult, Ids, create_goal_from_blocks
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.repo import Repo
 
 MSG_SOURCE_NOT_FOUND = "找不到这份资料"
@@ -176,6 +177,7 @@ def _record(user_id: str, materials: Sequence[Material], use: SourceUse, now: da
         for m in materials:
             _added, rerun = material_uses.record_use(conn, user_id, m.row.source_id,
                                                      recorded_use(use, m), now,
+                                                     source_events.source_added,
                                                      goal_id=_goal_ref(res), page_id=res.page_id)
             if rerun is not None:
                 reruns.append(rerun)

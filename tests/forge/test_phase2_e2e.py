@@ -20,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from evowiki.agent import durable
+from evowiki.agent.fence import DATA_BEGIN, DATA_END
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.durable import durable_turn_deps
@@ -38,7 +39,6 @@ from evowiki.llm.usage import Account
 from evowiki.retrieval.embed import HashingEmbedder
 from evowiki.service.app import create_app
 from evowiki.service.deps import build_assistant
-from evowiki.sources.config import DATA_BEGIN, DATA_END
 from evowiki.store import forge as store
 from evowiki.store.db import fetch_all
 from evowiki.teach.change_source import source_for

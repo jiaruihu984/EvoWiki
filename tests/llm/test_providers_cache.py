@@ -436,8 +436,9 @@ def test_a_truncated_write_retry_keeps_the_system_and_appends_the_note(tmp_path)
 
 
 def test_assistant_turns_share_one_system_prompt(tmp_path):
-    from evowiki.assistant.contracts import MessageIn, Selection
+    from evowiki.assistant.contracts import MessageIn
     from evowiki.assistant.loop import run_turn
+    from evowiki.conversation.contracts import Selection
     from tests.assistant.fakes import INFO
     from tests.assistant.test_loop import setup
 

@@ -9,7 +9,7 @@ import logging
 import re
 import xml.etree.ElementTree as ET
 
-from evowiki.assistant.tools.fetch_url import Fetcher
+from evowiki.sources.fetch_url import Fetcher
 
 log = logging.getLogger(__name__)
 

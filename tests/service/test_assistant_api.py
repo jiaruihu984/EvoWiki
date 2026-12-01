@@ -4,11 +4,12 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from evowiki.assistant.contracts import DECISION_INTERNAL, MessageIn, SessionCreateIn
+from evowiki.assistant.contracts import MessageIn, SessionCreateIn
 from evowiki.assistant.loop import TurnDeps
 from evowiki.assistant.service import AssistantService, SessionBusy
-from evowiki.assistant.session import MemorySessionStore
 from evowiki.assistant.wiki import STALE_DETAIL, ApplyRefused
+from evowiki.conversation.contracts import DECISION_INTERNAL
+from evowiki.conversation.session import MemorySessionStore
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
@@ -320,7 +321,7 @@ def test_turn_iterator_ending_without_done_gets_error_event():
 def _fill(store, sid, uid, page_id, texts, base_s, selection=None):
     from datetime import timedelta
 
-    from evowiki.assistant.session import SessionInfo
+    from evowiki.conversation.session import SessionInfo
     store.create(SessionInfo(session_id=sid, user_id=uid, page_id=page_id, note_concept_id=None,
                              created_at=T0 + timedelta(seconds=base_s)))
     n = 0
@@ -333,7 +334,7 @@ def _fill(store, sid, uid, page_id, texts, base_s, selection=None):
 
 
 def test_list_sessions_order_filters_and_fields(tmp_path):
-    from evowiki.assistant.session import SessionInfo
+    from evowiki.conversation.session import SessionInfo
     c = make(tmp_path, [])
     st = c.app.state.services.assistant._deps.store
     _fill(st, "a", "u1", "p1", ["什么是 z 分数？"], 0)

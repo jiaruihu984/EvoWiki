@@ -14,7 +14,7 @@ from evowiki.goals.contracts import (
     SectionText,
 )
 from evowiki.goals.fold import Page
-from evowiki.wikiapp.page_reader import InMemoryPageStore, WikiPage
+from evowiki.goals.page_reader import InMemoryPageStore, WikiPage
 
 T0 = datetime(2026, 10, 8, 9, 0, tzinfo=UTC)
 

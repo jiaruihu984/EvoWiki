@@ -1,4 +1,4 @@
-"""An in-memory stand-in for `bot.actions.ActionLedger`: the calls the assistant's action tools,
+"""An in-memory stand-in for `actions.ledger.ActionLedger`: the calls the assistant's action tools,
 `confirm` and `undo` make, with the real executors' `execute` / `undo` (no database: the effect
 gets no connection). For tests of the stage 3 flow without Postgres."""
 
@@ -6,8 +6,8 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
+from evowiki.actions.ledger import NotDecidable, can_undo
 from evowiki.agent.effects import payload_hash
-from evowiki.bot.actions import NotDecidable, can_undo
 from evowiki.store.bot import ActionRow
 from tests.assistant.fakes import T0
 

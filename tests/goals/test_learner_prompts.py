@@ -3,8 +3,9 @@ path) carry exactly the teaching-standard sections their step needs — fake LLM
 
 import pytest
 
+from evowiki.contracts.intake import IntakeError
 from evowiki.goals.blocks import blocks_prompt
-from evowiki.goals.intake import IntakeError, IntakeScope
+from evowiki.goals.intake import IntakeScope
 from evowiki.goals.intake import _outline_prompt as intake_prompt
 from evowiki.goals.path import path_prompt
 from evowiki.teach.standard import SECTION_KEYS, marker

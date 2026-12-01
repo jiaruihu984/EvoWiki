@@ -136,7 +136,7 @@ def test_a_read_or_a_failed_tool_is_no_evidence(seen):
 
 
 def test_after_a_draft_saying_so_is_fine_saying_done_is_not():
-    from evowiki.assistant.contracts import ActionCard
+    from evowiki.agent.tools import ActionCard
 
     card = ActionCard(action_id="a", kind="k", title="t", status="proposed")
     check = ClaimCheck()

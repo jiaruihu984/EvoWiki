@@ -26,7 +26,7 @@ redacted, its trace and model calls are deleted, a compaction that folded it is 
 
 The session's own rows go: memory rows, traces and model calls, its non-preference ledger rows,
 then S3 redacts its words in the preferences (the rules he ticked are revoked through S3's normal
-path, in the same commit), harness RSI forgets it (`harness.forget.forget_session`, with the
+path, in the same commit), harness RSI forgets it (`memory.forget_rsi.forget_session`, with the
 closure's user words as quotes, before the entries go), and the entries and the session row
 are deleted and `forgotten_session` written. Before closing, the integrity check: every node of
 the closure was handled and every untainted entry of the touched sessions is byte for byte as it
@@ -45,8 +45,10 @@ from typing import Any, Literal, Protocol
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from evowiki.assistant.pg_store import lock_consolidation
-from evowiki.assistant.session import Entry, SessionInfo, conversation_title, fold
+from evowiki.contracts.memory import ForgetBusy
+from evowiki.conversation.pg import lock_consolidation
+from evowiki.conversation.session import Entry, SessionInfo, conversation_title, fold
+from evowiki.memory import forget_rsi
 from evowiki.store.db import fetch_all, fetch_one
 
 PLACEHOLDER = "这条回答引用了已删除的会话内容，已移除"
@@ -59,7 +61,7 @@ UNAVAILABLE = "删除没完成，请再试一次"
 RETRY_DETAIL = "删除没有完成，会自动重试"
 KEEP_NOTE = "没有勾选的规则和档案会继续生效，只是不再显示它们来自这段对话的原话。"
 ELSEWHERE = "这条在参数或档案里，请在那里删除"
-# what a voided compaction loses: every summary part (assistant/summary.py, and older texts)
+# what a voided compaction loses: every summary part (conversation/summary.py, and older texts)
 VOIDED_KEYS = ("version", "summary", "fields", "handoff", "learning", "edits", "dropped")
 
 log = logging.getLogger(__name__)
@@ -73,11 +75,6 @@ class ForgetUnavailable(RuntimeError):
 
 class ForgetIntegrityError(RuntimeError):
     """The pre-commit check found a node not handled or an untainted entry changed."""
-
-
-class ForgetBusy(RuntimeError):
-    """A DBOS workflow of what is being forgotten is still running or queued: deleting it now
-    would let it write again. The request fails and is retried."""
 
 
 # ---------- the closure ----------
@@ -161,9 +158,11 @@ class Taint:
 
 
 def _invalidate_derived(conn, user_id: str, nodes: Sequence[str], *, purge: bool = False) -> None:
+    from evowiki.memory.lexical import invalidate
     from evowiki.store.dreaming import invalidate_sources
 
     invalidate_sources(conn, user_id, nodes)
+    invalidate(user_id)
     if purge:
         signals = [n.removeprefix('signal:') for n in nodes if n.startswith('signal:')]
         if signals:
@@ -180,10 +179,8 @@ def _invalidate_derived(conn, user_id: str, nodes: Sequence[str], *, purge: bool
             conn.execute("delete from llm_attempt where id=any(%s)", (attempts,))
         rounds = [n.removeprefix("round:") for n in nodes if n.startswith("round:")]
         if rounds:
-            from evowiki.harness.forget import forget_rounds
-
             rid = fetch_one(conn, "select current_setting('evowiki.forget') as rid")["rid"]
-            for table, count in forget_rounds(conn, user_id, rounds).items():
+            for table, count in forget_rsi.forget_rounds(conn, user_id, rounds).items():
                 _note(conn, rid, "derived round." + table, count)
         sessions = [n.removeprefix("session:") for n in nodes if n.startswith("session:")]
         conn.execute("delete from dream_pending where user_id=%s and session_id=any(%s)",
@@ -492,11 +489,10 @@ class LedgerPort(Protocol):
 
 
 class RsiHarnessForget:
-    """`harness.forget.forget_session`."""
+    """`memory.forget_rsi.forget_session`."""
 
     def forget(self, conn, user_id, session_id, *, quotes) -> dict[str, int]:
-        from evowiki.harness.forget import forget_session
-        return forget_session(conn, user_id, session_id, quotes=quotes)
+        return forget_rsi.forget_session(conn, user_id, session_id, quotes=quotes)
 
 
 class S3SpecForget:
@@ -522,7 +518,7 @@ class S3SpecForget:
 
     def revoking(self, user_id, rule_ids, fact_keys, body, *, now) -> None:
         from evowiki.bot.executors_profile import _without
-        from evowiki.profile.note import line_key
+        from evowiki.goals.profile_note import line_key
         from evowiki.wikiapp import teachspec as tspec
         from evowiki.wikiapp.preferences import close_pending
         from evowiki.wikiapp.teach import commit_spec
@@ -739,7 +735,7 @@ def forget_candidates(conn, user_id: str, ids: Sequence[str], *, cites: str,
     (the spec's purpose / goal / failing case, the evidence note, a patch's reason) is redacted.
     Its examples stay, minus the learner's words: `quotes` (the closure's user messages) cut
     into fragments and replaced where an example string holds one, as harness RSI does
-    (`harness.forget.fragments` / `scrub`); a changed spec gets `examples_redacted: true`.
+    (`memory.forget_rsi.fragments` / `scrub`); a changed spec gets `examples_redacted: true`.
     Every other one is deleted with its vectors and patch row. The build traces of both go."""
     ids = sorted(set(ids))
     if not ids:
@@ -752,15 +748,14 @@ def forget_candidates(conn, user_id: str, ids: Sequence[str], *, cites: str,
               "or exists (select 1 from forge_candidate k where k.parent_id = x.cid "
               "and k.id <> all(%s::text[]))", (ids, ids)))
     gone = [i for i in ids if i not in used]
-    from evowiki.harness.forget import fragments, scrub
-    frags = fragments(quotes)
+    frags = forget_rsi.fragments(quotes)
     n = delete_runs(conn, user_id, [f"forge:{i}" for i in ids])
     for r in fetch_all(conn, "select id, origin, spec, evidence from forge_candidate "
                              "where id = any(%s)", (used,)):
         spec = {k: (ACTION_REDACTED if k in _SPEC_TEXT and isinstance(v, str) else v)
                 for k, v in (r["spec"] or {}).items()}
         for k in ("examples", "holdout"):
-            if k in spec and (new := scrub(spec[k], frags)) != spec[k]:
+            if k in spec and (new := forget_rsi.scrub(spec[k], frags)) != spec[k]:
                 spec[k] = new
                 spec["examples_redacted"] = True
         ev = dict(r["evidence"] or {})
@@ -1216,7 +1211,7 @@ class ForgetService:
     def _treat_tainted(self, conn, rid: str, uid: str, t: Taint, now: datetime) -> set[str]:
         """Placeholder answers, redacted tool results, deleted episodes / traces of the tainted
         turns; void the compactions that folded one. Returns the entry ids changed."""
-        from evowiki.assistant.pg_store import insert_entry, lock_session
+        from evowiki.conversation.pg import insert_entry, lock_session
 
         gone = frozenset({f"ep:{e}" for e in t.episodes} | {f"item:{i}" for i in t.items})
         changed: set[str] = set()

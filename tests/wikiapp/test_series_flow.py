@@ -5,10 +5,10 @@ from datetime import UTC, datetime
 
 import pytest
 
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
 from evowiki.deep.store import MemoryAssetStore
 from evowiki.deep.writer import PageWriter
-from evowiki.wikiapp.llm import CountingGateway
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.organize import Writing, organize_stream
 from evowiki.wikiapp.page_flows import PageDeps
 from evowiki.wikiapp.page_run_store import MemoryPageRunStore

@@ -12,22 +12,23 @@ from dataclasses import dataclass
 from datetime import tzinfo
 from types import SimpleNamespace
 
+from evowiki.contracts.prompt_steps import strip_marks
 from evowiki.deep import agent as deep_agent
 from evowiki.goals import blocks, intake, page_fit, reading_unit
 from evowiki.goals.contracts import CellBelief
 from evowiki.goals.guardrails import PageConcept, PageSpec
 from evowiki.llm.models import ModelRef
-from evowiki.llm.prompt_steps import strip_marks
 from evowiki.llm.usage import Account, PurposeGroup
 from evowiki.llm.usage_control import Tier, tier_for
 from evowiki.runtime.llm import DEEPSEEK_NOTHINK, runtime_gateway_config
+from evowiki.runtime.llm_calls import purpose_group
 from evowiki.runtime.usage import runtime_deep_config, runtime_tier_configs
 from evowiki.teach import infer_paths
 from evowiki.teach.contracts import InferParams, PageFeedbackIn, ParamPatchOp
 from evowiki.teach.rsi_store import PatchRecord
 from evowiki.wikiapp import followup as followup_mod
 from evowiki.wikiapp import review_cards, understand
-from evowiki.wikiapp.llm import JSON_PROMPT_VERSION, purpose_group
+from evowiki.wikiapp.llm import JSON_PROMPT_VERSION
 from evowiki.wikiapp.wiki_schemas import CardFeedbackIn, EngineParamOut, EnginePromptOut
 
 Role = str                       # "generator" | "verifier"
@@ -267,7 +268,7 @@ def steps() -> tuple[Step, ...]:
 def step_text(s: Step) -> str:
     """One prompt: its text. Several: each under a one-line header 【<ver>[ · <part>]】, separated
     by a blank line. A call with no text (shown elsewhere) prints the step's note instead. Guidance
-    markers (llm/prompt_steps.py) are removed: the text is what the model reads by default."""
+    markers (contracts/prompt_steps.py) are removed: the text is what the model reads by default."""
     blocks = [(c.ver + (f" · {c.part}" if c.part else ""), strip_marks(c.text) or s.note)
               for c in s.calls]
     if len(blocks) == 1:

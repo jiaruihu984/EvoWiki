@@ -10,8 +10,8 @@ import pytest
 from evowiki.assistant.compact import DEFAULT_POLICY
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import run_turn
-from evowiki.assistant.session import MemorySessionStore
 from evowiki.assistant.wrapup import MAX_FAILED, InlineWrapups, Job, job_of, run_job
+from evowiki.conversation.session import MemorySessionStore
 from evowiki.llm.chat import ChatTurn
 from evowiki.llm.usage import Account, BudgetExceededError
 from tests.assistant.fakes import INFO, T0, Ids

@@ -4,8 +4,8 @@ import psycopg
 import pytest
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import EntryConflict, MemorySessionStore, SessionInfo, fold
 from evowiki.content.models import Lang
+from evowiki.conversation.session import EntryConflict, MemorySessionStore, SessionInfo, fold
 from evowiki.store.users import UserRow, create_user
 from tests.assistant.fakes import DRAFT, INFO, T0, run
 

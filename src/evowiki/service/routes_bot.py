@@ -4,9 +4,9 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 
+from evowiki.actions.ledger import ActionLedger, ActionRefused
 from evowiki.bot import suggestions as sugg
 from evowiki.bot import why as why_mod
-from evowiki.bot.actions import ActionLedger, ActionRefused
 from evowiki.bot.bot_schemas import (
     ActionOut,
     ActivityOut,
@@ -28,7 +28,7 @@ from evowiki.bot.pipeline import page_chips
 from evowiki.bot.presentation import trigger_text
 from evowiki.bot.revise_schemas import revise_out, revise_source_ids
 from evowiki.bot.schedule import next_daily_slot
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
 from evowiki.i18n import current_language, tr
 from evowiki.service.deps import (
     Services,

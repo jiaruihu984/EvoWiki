@@ -181,7 +181,7 @@ export function errorText(e: unknown): string {
 }
 
 /**
- * A refused ledger decision (批准 / 不用 / 撤销): a 409 carries the executor's own plain Chinese reason (bot/actions.py
+ * A refused ledger decision (批准 / 不用 / 撤销): a 409 carries the executor's own plain Chinese reason (actions/ledger.py
  * ActionRefused → NotDecidable, e.g. 这条改动已撤销，不能撤销), which is what really happened; anything else as errorText.
  */
 export function decideErrorText(e: unknown): string {

@@ -13,7 +13,7 @@ R2's `rsi_policy_version`."""
 from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 
-from evowiki.assistant.session import SessionStore
+from evowiki.conversation.session import SessionStore
 from evowiki.rules.authority import Actor
 from evowiki.teach.contracts import PolicyVersion, SectionLog, Signal, TeachingSpec
 from evowiki.wikiapp.events import SectionLogsSaved

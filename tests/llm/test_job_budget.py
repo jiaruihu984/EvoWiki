@@ -15,7 +15,7 @@ from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef, ProviderResp
 from evowiki.llm.prices import Price, PriceTable
 from evowiki.llm.usage import Account, NullMeter
 from evowiki.llm.usage_control import UsageControl
-from evowiki.wikiapp.llm import CountingGateway
+from evowiki.runtime.llm_calls import CountingGateway
 
 REF = ModelRef(provider="fake", model="m")
 CFG = GatewayConfig(generator=REF, verifier=REF, allow_single_provider=True)

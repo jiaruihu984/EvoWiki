@@ -18,10 +18,10 @@ clean check, 2 calls; flawed twice → not_verified, the old card kept."""
 import pytest
 
 from evowiki.belief.aspects import AddNote, AspectKView
+from evowiki.contracts.prompt_steps import strip_marks
 from evowiki.goals.contracts import CheckItem
 from evowiki.goals.guardrails import BAND_ZH
 from evowiki.goals.itemflaws import ITEM_RULES_ZH, item_flaws, near_duplicate
-from evowiki.llm.prompt_steps import strip_marks
 from evowiki.wikiapp.repo import Commit, MemoryRepo
 from evowiki.wikiapp.review import card_id
 from evowiki.wikiapp.review_cards import CUE_MAX, PURPOSE

@@ -12,8 +12,8 @@ from evowiki.assistant.contracts import MessageIn, TextDelta
 from evowiki.assistant.live import LiveBus
 from evowiki.assistant.loop import BUSY_SWITCH, TurnDeps, run_turn
 from evowiki.assistant.service import AssistantService
-from evowiki.assistant.session import MemorySessionStore
 from evowiki.assistant.turn_runs import DbosTurnRuns, Follower
+from evowiki.conversation.session import MemorySessionStore
 from evowiki.llm.chat import ChatTurn
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog

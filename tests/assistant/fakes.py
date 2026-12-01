@@ -6,7 +6,7 @@ from typing import Any
 
 from evowiki.agent.tools import ProposalDraft, Source, ToolContext, ToolResult, ToolSpec
 from evowiki.assistant.ports import PageSectionView, PageView
-from evowiki.assistant.session import SessionInfo, SessionStore
+from evowiki.conversation.session import SessionInfo, SessionStore
 from evowiki.goals.context import PageDigest
 
 T0 = datetime(2026, 10, 8, 9, tzinfo=UTC)

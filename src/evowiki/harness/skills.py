@@ -9,13 +9,13 @@ from datetime import datetime
 import psycopg
 from pydantic import ValidationError
 
+from evowiki.contracts.harness_pack import HarnessInvalid
+from evowiki.contracts.harness_steps import Example, Preset, _reason, parse_examples, parse_presets
 from evowiki.deep.components import ConfigInvalid, instantiate
 from evowiki.deep.contracts import BlockChecker, InteractiveDraft, RenderChecker
 from evowiki.deep.evoui import validate as validate_block
 from evowiki.deep.evoui.contracts import EvoUIBlock
 from evowiki.deep.library import LIBRARY_SECTION, ComponentLibrary
-from evowiki.harness.pack import HarnessInvalid
-from evowiki.harness.steps import Example, Preset, _reason, parse_examples, parse_presets
 from evowiki.store import harness as store
 from evowiki.store.harness import Source
 

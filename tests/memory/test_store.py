@@ -2,7 +2,7 @@ from datetime import timedelta
 
 import pytest
 
-from evowiki.memory.contracts import EvidenceRef
+from evowiki.contracts.memory import EvidenceRef
 from evowiki.memory.store import Episode, InMemoryMemoryStore, Item, PgMemoryStore, tag
 from evowiki.retrieval.embed import HashingEmbedder
 from tests.memory.conftest import T, seed_user_and_session

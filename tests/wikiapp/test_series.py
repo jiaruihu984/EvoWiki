@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from evowiki.wikiapp.series import (
+from evowiki.goals.series import (
     SERIES_MAX_CHARS,
     SeriesNote,
     SeriesPage,

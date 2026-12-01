@@ -1,6 +1,6 @@
 import pytest
 
-from evowiki.harness.pack import EMPTY, HarnessInvalid, HarnessPack, validate
+from evowiki.contracts.harness_pack import EMPTY, HarnessInvalid, HarnessPack, validate
 
 
 def test_empty_pack_returns_defaults():

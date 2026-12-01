@@ -14,7 +14,7 @@ from evowiki.assistant.tools.ask_user import AskUserTool
 from evowiki.assistant.tools.grounding import SELF_CHECKING
 from evowiki.assistant.tools.read_more import ReadDeps, build_read_tools
 from evowiki.assistant.turn_skills import inert_tools
-from evowiki.harness.pack import HarnessPack
+from evowiki.contracts.harness_pack import HarnessPack
 from tests.assistant.test_grounded_actions import Undo
 
 

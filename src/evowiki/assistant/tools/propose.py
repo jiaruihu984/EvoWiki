@@ -25,7 +25,7 @@ from evowiki.agent.tool_helpers import (
 from evowiki.agent.tools import ProposalDraft, ToolContext, ToolResult
 from evowiki.goals.contracts import SectionRole, split_cell
 from evowiki.goals.guardrails import section_of
-from evowiki.wikiapp.page_reader import PageStore
+from evowiki.goals.page_reader import PageStore
 
 DESCRIPTION = ("提议修改用户的 Wiki 页面：add_section 在某一节后加一节，rewrite_section 重写某一节或其中几段。"
                "不会直接改，返回一张提议卡片给用户看，由用户在卡片上确认或拒绝。用户说「把这个"

@@ -116,7 +116,7 @@ def test_forget_session_deletes_it_and_propagates_twice(w):
     assert comps[0] == {"summary": "", "first_kept": "b3"}    # every summary part is gone
     assert comps[-1] == {"summary": "", "first_kept": "b2"}
     state = PgSessionStore(w.pool)
-    from evowiki.assistant.session import fold
+    from evowiki.conversation.session import fold
     folded = fold(state.info("B"), state.entries("B"))
     assert folded.summary == "" and folded.turns[folded.first_kept].message_id == "b2"
 
@@ -269,7 +269,7 @@ def test_forget_item_suppresses_without_text(w):
 
 
 def test_forgotten_item_does_not_come_back_from_consolidation(w, tmp_path):
-    from evowiki.assistant.session import fold
+    from evowiki.conversation.session import fold
     from evowiki.memory.consolidate import consolidate
     from evowiki.memory.lander import NullPreferenceLander, NullRuleGuard
     from tests.memory.test_consolidate import _gateway, cand, ev

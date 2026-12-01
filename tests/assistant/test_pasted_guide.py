@@ -9,9 +9,9 @@ import pytest
 
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import run_turn
-from evowiki.assistant.session import fold
 from evowiki.assistant.skills import library
 from evowiki.assistant.tools.actions import NOT_QUOTED_ANY, PASTED_NO_QUOTE
+from evowiki.conversation.session import fold
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.wikiapp.teachspec import page_teach
 from tests.assistant.test_action_tools import INFO, chat_turns, turn_deps

@@ -45,18 +45,13 @@ from evowiki.goals.itemflaws import ITEM_RULES_ZH, flaws_prompt, item_flaws, nea
 from evowiki.goals.language import language_rule
 from evowiki.goals.text import ANSWER_MAX, CUE_MAX
 from evowiki.llm.run_context import traced_entry
+from evowiki.runtime.llm_calls import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, CountingGateway
 from evowiki.teach.contracts import CardFeedbackKind
 from evowiki.teach.standard import section
 from evowiki.wikiapp.events import PageRecord, PageSaved, ReviewCardHidden, WikiEvent
 from evowiki.wikiapp.kwrite import Ids, concept_name
 from evowiki.wikiapp.lineage import card_artifact
-from evowiki.wikiapp.llm import (
-    LLM_BUDGET,
-    LLM_FAILURES,
-    LLM_UNAVAILABLE,
-    CountingGateway,
-    GatewayJsonLLM,
-)
+from evowiki.wikiapp.llm import GatewayJsonLLM
 from evowiki.wikiapp.repo import Commit, Repo, WikiConflict, commit_signal
 from evowiki.wikiapp.review import card_id, goal_concepts
 from evowiki.wikiapp.sectionlog import partial_write

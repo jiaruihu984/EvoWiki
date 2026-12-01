@@ -7,14 +7,14 @@ import pytest
 from evowiki.agent.tools import Reply, ToolContext
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import TurnDeps, run_turn
-from evowiki.assistant.session import MemorySessionStore, SessionInfo
 from evowiki.assistant.tools.check import AskCheckTool, open_pick
 from evowiki.assistant.tools.rough import AskRoughTool
 from evowiki.assistant.wiki import WikiData
 from evowiki.belief.aspects import Declare, Observe
+from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.goals.selfreport import SELF_CLAIM
 from evowiki.llm.chat import ChatTurn, ToolCall
-from evowiki.wikiapp.llm import CountingGateway
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.repo import MemoryRepo
 from tests.assistant.test_wiki_adapter import gateway
 from tests.wikiapp.flat_goal import flat_goal

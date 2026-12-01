@@ -67,7 +67,7 @@ INVENTORY: dict[str, Entry] = {
     "sources.summary": _e("src/evowiki/sources/summary.py", (), "sources"),
     "sources.glossary": _e("src/evowiki/sources/glossary.py", (), "sources"),
     # a supplement material against the user's pages (materials phase 6 §7 D)
-    "sources.match": _e("src/evowiki/sources/match.py", (), "sources"),
+    "sources.match": _e("src/evowiki/wikiapp/source_match.py", (), "sources"),
     # exam items (真题) extracted from an exam material (materials phase 5 F)
     "sources.exam": _e("src/evowiki/sources/exam.py", (), "sources"),
     # exam items attached to goal nodes (materials phase 5 F)

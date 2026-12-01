@@ -11,14 +11,14 @@ from pydantic import ValidationError
 from evowiki.agent.tools import ActionCard, ToolContext
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import DIAGNOSE_HEAD, TurnDeps, run_turn
-from evowiki.assistant.session import MemorySessionStore, SessionInfo
 from evowiki.assistant.tools.check import AskCheckTool, open_pick
 from evowiki.assistant.tools.rough import NO_DIAGNOSIS, NO_GRID, TYPED_PURPOSE, AskRoughTool
 from evowiki.assistant.turn_skills import WAITING_LINE
 from evowiki.assistant.wiki import WikiData
+from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.llm.chat import ChatTurn, ToolCall
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.goal import rough_blocks, stop_draft
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.map_edits import PathBlockOp, edit_blocks, edit_map
 from evowiki.wikiapp.repo import MemoryRepo
 from tests.assistant.test_wiki_adapter import gateway

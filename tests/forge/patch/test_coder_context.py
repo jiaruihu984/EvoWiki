@@ -2,12 +2,12 @@
 
 import pytest
 
-from evowiki.forge import limits
+from evowiki.contracts import harness_keys as keys
+from evowiki.contracts.harness_keys import L2_MAX_TOOL_CALLS
+from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.forge.models import Evidence, PatchRequest
 from evowiki.forge.patch.coder import run_patch_coder
-from evowiki.harness import keys
 from evowiki.harness.improver_prompt import SYSTEM
-from evowiki.harness.pack import HarnessPack
 from evowiki.llm.chat import ChatTurn, ToolCall
 from tests.forge.fakes import ScriptedConverse
 from tests.forge.patch.test_patch_tools import _holder
@@ -27,7 +27,7 @@ def _first(git_repo, tmp_path, *, pack=None, request=None):
 def test_fake_coder_sees_actual_budget(git_repo, tmp_path, cap):
     pack = None if cap is None else HarnessPack(1, {"H4.forge.patch.max_tool_calls": cap})
     first = _first(git_repo, tmp_path, pack=pack)
-    assert limits.L2_MAX_TOOL_CALLS == keys.FORGE_PATCH_CAP == 200
+    assert L2_MAX_TOOL_CALLS == keys.FORGE_PATCH_CAP == 200
     assert f"工具调用最多 {cap or 200} 次" in first.messages[0].text
     assert "没提交的都算白做" not in first.messages[0].text
 

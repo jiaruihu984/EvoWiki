@@ -192,7 +192,7 @@ function botCanUndo(a: ActionOut): boolean {
 const BOT_APPROVED_STALE_MS = 2 * 60_000;
 /** Fixed scopes: user_notes never, suggestion auto, preference auto_undo. */
 const BOT_FIXED: Readonly<Record<string, string>> = { user_notes: "never", suggestion: "auto", preference: "auto_undo" };
-/** bot/settings.py Field bounds [lo, hi]. */
+/** contracts/bot_settings.py Field bounds [lo, hi]. */
 const BOT_BOUNDS = { today_cap: [0, 50], page_cap: [0, 20], wrong_count: [2, 20], wrong_days: [1, 60], idle_days: [1, 60],
   open_question_days: [1, 60], daily_hour: [0, 23], daily_minute: [0, 59], cooldown_hours: [0.001, 720], failure_streak: [1, 20] } as const;
 /** schedule.local_day_bounds(now, tz)[1]: the next local midnight, as an ISO instant. */
@@ -1360,7 +1360,7 @@ export class FakeWikiApi implements WikiApi {
   botSettings(): Promise<BotSettings> { return this.run("botSettings", [], () => this.bot.settings); }
 
   /**
-   * 422 for a number outside bot/settings.py's bounds, an unknown time zone, paused=until without a time, or a level the scope does not allow
+   * 422 for a number outside contracts/bot_settings.py's bounds, an unknown time zone, paused=until without a time, or a level the scope does not allow
    * (the texts B3 sends in `detail[0].msg`, without pydantic's "Value error, " prefix).
    */
   putBotSettings(s: BotSettings): Promise<BotSettings> {

@@ -47,9 +47,9 @@ UNDO = "undo"
 
 
 def registry() -> frozenset[str]:
-    """Every tool name a Skill may name: the built-in assistant tools (harness/tool_names, kept
+    """Every tool name a Skill may name: the built-in assistant tools (contracts/tool_names, kept
     equal to what the agents build by its test), ask_user, the S3 tools, the pending ones."""
-    from evowiki.harness.tool_names import TOOLS
+    from evowiki.contracts.tool_names import TOOLS
     return frozenset({*TOOLS["assistant"], "ask_user", *S3_TOOLS, *PENDING_TOOLS})
 
 

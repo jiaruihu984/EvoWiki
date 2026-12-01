@@ -1,8 +1,8 @@
 from datetime import UTC, date, datetime, timedelta
 
-from evowiki.bot.settings import DEFAULT_SETTINGS
-from evowiki.bot.suppression import Counters
 from evowiki.content.models import Lang
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
+from evowiki.contracts.bot_suppression import Counters
 from evowiki.store import bot as store
 from evowiki.store.users import UserRow, create_user
 

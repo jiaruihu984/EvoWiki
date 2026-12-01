@@ -6,8 +6,8 @@ from datetime import timedelta
 import pytest
 from pydantic import ValidationError
 
-from evowiki.assistant.lineage import answer_artifact, compaction_artifact
-from evowiki.assistant.session import MemorySessionStore, SessionInfo
+from evowiki.conversation.lineage import answer_artifact, compaction_artifact
+from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.goals.review import sources_from_page
 from evowiki.nodes.model import GraphChange, NodeGraph, NodeRec
 from evowiki.store.artifacts import MemoryArtifacts, artifact_id, is_artifact_id

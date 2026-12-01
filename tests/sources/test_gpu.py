@@ -10,6 +10,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
+from evowiki import gpu
 from evowiki.retrieval import embed
 from evowiki.retrieval.embed import (
     DEFAULT_EMBED_MODEL,
@@ -17,7 +18,7 @@ from evowiki.retrieval.embed import (
     FastEmbedEmbedder,
     embedder_from_env,
 )
-from evowiki.sources import gpu, layout_client
+from evowiki.sources import layout_client
 from evowiki.sources.layout_client import LayoutWorker
 from evowiki.sources.vision import PageImageRead
 

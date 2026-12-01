@@ -60,6 +60,7 @@ from evowiki.deep.tools import Checker
 from evowiki.goals.contracts import OutlineSection, PageOutline, SectionRole, SectionText, cell_id
 from evowiki.goals.fold import Page, states_for
 from evowiki.llm.run_context import traced_entry
+from evowiki.runtime.llm_calls import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, CountingGateway
 from evowiki.teach.contracts import FeedbackReading, PageFeedbackIn
 from evowiki.wikiapp.events import (
     FeedbackApplied,
@@ -81,7 +82,6 @@ from evowiki.wikiapp.kchange import (
     section_content,
 )
 from evowiki.wikiapp.kwrite import Ids, apply_in_memory, concept_name
-from evowiki.wikiapp.llm import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, CountingGateway
 from evowiki.wikiapp.organize import PageChanged
 from evowiki.wikiapp.refine_apply import asset_src
 from evowiki.wikiapp.repo import Commit, Repo, Snapshot, WikiConflict

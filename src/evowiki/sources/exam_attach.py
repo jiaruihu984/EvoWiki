@@ -16,13 +16,13 @@ from dataclasses import dataclass, replace
 
 from pydantic import BaseModel, ConfigDict
 
+from evowiki.agent.fence import fence
 from evowiki.goals.contracts import Aspect, cell_id
 from evowiki.goals.observe import JsonLLM
 from evowiki.llm.providers import ProviderRejectedError
 from evowiki.retrieval.embed import Embedder
-from evowiki.sources.config import fence
+from evowiki.runtime.llm_calls import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
 from evowiki.sources.models import ExamItem
-from evowiki.wikiapp.llm import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
 
 log = logging.getLogger(__name__)
 

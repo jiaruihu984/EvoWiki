@@ -8,6 +8,7 @@ import pytest
 from evowiki.llm.gateway import LLMParseError
 from evowiki.llm.providers import ProviderRejectedError
 from evowiki.llm.usage import BudgetExceededError
+from evowiki.runtime.llm_calls import LLMUnavailable
 from evowiki.sources.exam import (
     EXAM_BATCH_CHARS,
     ExamPlan,
@@ -21,7 +22,6 @@ from evowiki.sources.exam import (
     problem_code,
 )
 from evowiki.sources.models import SectionRow
-from evowiki.wikiapp.llm import LLMUnavailable
 from tests.sources._fakes import FakeLLM
 
 

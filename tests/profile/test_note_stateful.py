@@ -4,7 +4,16 @@ from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
-from evowiki.profile.note import GAPS, WHO, Profile, add_fact, merge_edit, render, shown, with_sent
+from evowiki.goals.profile_note import (
+    GAPS,
+    WHO,
+    Profile,
+    add_fact,
+    merge_edit,
+    render,
+    shown,
+    with_sent,
+)
 
 
 class ProfileCopies(RuleBasedStateMachine):

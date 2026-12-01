@@ -9,13 +9,13 @@ import re
 import pytest
 
 from evowiki.nodes import NodeRec, Relation
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.store.wiki import wiki_events
 from evowiki.wikiapp import group_naming
 from evowiki.wikiapp.events import GraphSaved, LanguageSet, WikiEvent
 from evowiki.wikiapp.graph_groups import PURPOSE as NAMING
 from evowiki.wikiapp.graph_sync import same_structure
 from evowiki.wikiapp.group_naming import NamingDeps, run_naming, unnamed_keys
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.repo import Commit, PgRepo, listen_graph
 from tests.llm_cases.graph_demo import ml_graph
 from tests.runtime.helpers import make_user

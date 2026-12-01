@@ -51,7 +51,7 @@ from evowiki.agent import durable
 from evowiki.agent.tool_helpers import fail, run_guarded, spec
 from evowiki.agent.tools import ActionCard, Pause, Reply, Tool, ToolContext, ToolResult
 from evowiki.assistant.tools.grounding import negated, quoted_now
-from evowiki.memory.contracts import EvidenceRef, MemoryScope
+from evowiki.contracts.memory import EvidenceRef, MemoryScope
 
 OFFER = "offer"
 CONFIRM = "confirm"
@@ -123,7 +123,7 @@ def proposed(ops: Sequence[PendingOp], answer_id: str) -> list[dict[str, Any]]:
 
 
 class LedgerPort(Protocol):
-    """The part of `bot.actions.ActionLedger` confirm needs."""
+    """The part of `actions.ledger.ActionLedger` confirm needs."""
 
     def get(self, user_id: str, action_id: str) -> Any: ...
 
@@ -364,7 +364,7 @@ class ConfirmTool:
             from evowiki.assistant.tools.actions import card_of
             if self._ledger is None or op.action_id is None:
                 return fail("现在确认不了这张卡片，请他在卡片上点确认")
-            from evowiki.bot.actions import NotDecidable
+            from evowiki.actions.ledger import NotDecidable
             try:
                 # as a card click does it: off the turn's DBOS step, so an executor that starts
                 # work on approve (a split's page writes, an import) can start its workflows

@@ -31,7 +31,7 @@ from evowiki.agent.tool_helpers import fail, run_guarded, spec
 from evowiki.agent.tools import Pause, Reply, ToolContext, ToolResult
 from evowiki.assistant.tools.check import NO_PICK, next_line, open_pick, start_line
 from evowiki.llm.models import LLMRequest
-from evowiki.wikiapp.llm import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
+from evowiki.runtime.llm_calls import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
 from evowiki.wikiapp.repo import Repo, WikiConflict, WikiInvalid
 
 log = logging.getLogger(__name__)

@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import pytest
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import SessionInfo
+from evowiki.contracts.memory import EvidenceRef
+from evowiki.conversation.session import SessionInfo
 from evowiki.memory.anchors import BATCH_TURNS, AnchorMemory, covered_turns
-from evowiki.memory.contracts import EvidenceRef
 from evowiki.memory.store import Item, PgMemoryStore
 from evowiki.store import dreaming
 from tests.runtime.helpers import make_user

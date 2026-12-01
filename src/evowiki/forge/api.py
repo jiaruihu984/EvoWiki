@@ -57,7 +57,7 @@ from evowiki.store import forge as store
 from evowiki.store import forge_patch as patch_store
 
 if TYPE_CHECKING:
-    from evowiki.harness.pack import HarnessPack
+    from evowiki.contracts.harness_pack import HarnessPack
 
 __all__ = ["ExampleSplit", "ForgeDeps", "PatchDeps", "propose", "split_examples"]
 

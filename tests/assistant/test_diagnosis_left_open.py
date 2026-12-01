@@ -10,10 +10,10 @@ from evowiki.assistant.loop import run_turn
 from evowiki.assistant.tools.check import CheckPayload
 from evowiki.assistant.tools.read_more import ReadDeps, build_read_tools
 from evowiki.assistant.tools.rough import AskRoughTool, SkipDiagnosisTool
-from evowiki.harness.tool_names import TOOLS
+from evowiki.contracts.tool_names import TOOLS
 from evowiki.llm.chat import ChatTurn, ToolCall
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.goal import enter_region, record_rough, rough_blocks, stop_draft
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.repo import WikiConflict
 from tests.assistant.test_confirm_starts_diagnosis import (  # noqa: F401
     ask_check_of,

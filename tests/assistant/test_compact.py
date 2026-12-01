@@ -16,8 +16,9 @@ from evowiki.assistant.compact import (
     turn_tokens,
     worth_summarising,
 )
-from evowiki.assistant.session import MemorySessionStore, SessionInfo, SessionState, Turn, fold
-from evowiki.assistant.summary import (
+from evowiki.contracts.prompt_steps import strip_marks
+from evowiki.conversation.session import MemorySessionStore, SessionInfo, SessionState, Turn, fold
+from evowiki.conversation.summary import (
     CompactReply,
     Evidence,
     Handoff,
@@ -29,7 +30,6 @@ from evowiki.assistant.summary import (
 from evowiki.llm.gateway import Gateway, LLMParseError, ProviderUnavailableError
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import TEMPERATURE_PARAM, THINKING_PARAM, GatewayConfig, ModelRef
-from evowiki.llm.prompt_steps import strip_marks
 from evowiki.llm.providers import (
     ProviderRefusalError,
     ProviderRejectedError,
@@ -491,7 +491,7 @@ def test_maintain_skips_a_reply_that_does_not_fit_the_schema(tmp_path, caplog):
 
 def test_a_summary_has_no_field_for_what_waits_and_keeps_his_words():
     """User ruling 2026-11-04: structure, no literal rule: 「草稿」 in what he studies stays."""
-    from evowiki.assistant.summary import Handoff, tidy_handoff
+    from evowiki.conversation.summary import Handoff, tidy_handoff
 
     assert "pending" not in Handoff.model_fields
     h = tidy_handoff(Handoff.model_validate(

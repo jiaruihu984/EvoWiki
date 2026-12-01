@@ -10,7 +10,7 @@ from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import AttemptLog, CallLog
 from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef
 from evowiki.llm.scripted import ScriptedProvider
-from evowiki.wikiapp.llm import CountingGateway
+from evowiki.runtime.llm_calls import CountingGateway
 
 N = 64
 

@@ -8,9 +8,9 @@ from datetime import timedelta
 import pytest
 
 from evowiki.forge.patch import land as forge_land
-from evowiki.harness.change_source import ROLLBACK_REFUSED
 from evowiki.harness.observe import ObserveDeps, observe_changes
 from evowiki.harness.round import observation_row
+from evowiki.runtime.harness_outcomes import ROLLBACK_REFUSED
 from evowiki.store import forge as fstore
 from evowiki.store import forge_patch as ps
 from evowiki.store import harness_rsi as hr

@@ -6,7 +6,7 @@ when the entry is saved (its own transaction in Postgres).
   compaction  → the compaction entry id; parent: the session's previous compaction (`previous`),
                 whose summary the new one folds in"""
 
-from evowiki.assistant.session import Entry
+from evowiki.conversation.session import Entry
 from evowiki.store.artifacts import Artifact, Dependency, Lineage, artifact_id, current_run_id
 
 

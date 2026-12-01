@@ -115,8 +115,8 @@ def test_lifespan_installs_the_assistant_and_a_turn_streams_on_dbos(durable_svc,
     from evowiki.assistant import turn_runs
     from evowiki.assistant.loop import TurnDeps
     from evowiki.assistant.service import AssistantService
-    from evowiki.assistant.session import MemorySessionStore
     from evowiki.assistant.turn_runs import DbosTurnRuns
+    from evowiki.conversation.session import MemorySessionStore
     from evowiki.llm.chat import ChatTurn
     from evowiki.llm.gateway import Gateway
     from evowiki.llm.log import CallLog

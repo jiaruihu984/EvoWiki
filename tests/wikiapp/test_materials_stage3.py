@@ -11,11 +11,11 @@ import pytest
 
 from evowiki.goals.blocks import Block, block_links, blocks_prompt
 from evowiki.goals.intake import NodeSectionLink, SourceToc, TocSection
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources.excerpts import MemorySourceExcerpts, with_parents
 from evowiki.sources.models import LinkRow, SectionRow, SourceRow
 from evowiki.wikiapp.goal import create_goal_from_blocks, enter_region, stop_draft
 from evowiki.wikiapp.goal_sources import Material, material_use, trimmed_toc
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.refine_apply import concept_ancestors
 from evowiki.wikiapp.repo import MemoryRepo
 from tests.wikiapp.goal_script import auto_probe, plan_and_make, push_no_question

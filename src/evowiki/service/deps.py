@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 from fastapi import Header, Request
 from psycopg_pool import ConnectionPool
 
+from evowiki.actions.ledger import ActionLedger, ActionRefused, ActionRow
 from evowiki.agent import dbos_app
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.attachments import PgAttachmentReader
@@ -27,7 +28,6 @@ from evowiki.assistant.tools.actions import ActionDeps, Imported, ImportFailed, 
 from evowiki.assistant.turn_runs import DbosTurnRuns, TurnRuns
 from evowiki.assistant.wiki import PooledContentSearch, WikiApplier, WikiData, WikiTools
 from evowiki.bot import prompts
-from evowiki.bot.actions import ActionLedger, ActionRefused, ActionRow
 from evowiki.bot.change_source import LedgerChangeSource
 from evowiki.bot.diffs import Names
 from evowiki.bot.executors import PreferenceExecutor, PromptOverrideExecutor, RsiExecutor
@@ -50,18 +50,17 @@ from evowiki.bot.path_actions import KIND as PATH_EDIT
 from evowiki.bot.path_actions import PathEditExecutor
 from evowiki.bot.practice import DeepPracticeWriter, PracticeDraft
 from evowiki.bot.revise_schemas import revise_source_ids
-from evowiki.bot.settings import effective_paused
 from evowiki.clock import Clock, SystemClock
 from evowiki.content.loaded import LoadedContent
+from evowiki.contracts.bot_settings import effective_paused
+from evowiki.contracts.harness_pack import HarnessPack, HarnessSource
 from evowiki.deep.images import HttpxHttp, OpenImages
 from evowiki.deep.llm import DeepLLM
 from evowiki.deep.render import PlaywrightChecker
 from evowiki.deep.store import AssetStore, PgAssetStore, PgJobStore, PgLibrary
 from evowiki.deep.writer import PageWriter
+from evowiki.goals.profile_note import owned_lines
 from evowiki.harness.change_source import HarnessChanges, HarnessForgeFilter
-from evowiki.harness.pack import HarnessPack
-from evowiki.harness.source import HarnessSource
-from evowiki.harness.source import reader as harness_reader
 from evowiki.llm.catalog import model_specs, supports_images
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.models import GatewayConfig, ModelRef
@@ -78,7 +77,6 @@ from evowiki.memory.ports import MemoryPorts
 from evowiki.memory.search import authority_status
 from evowiki.memory.store import PgMemoryStore
 from evowiki.memory.tombstone import Ledger, ledger_path
-from evowiki.profile.note import owned_lines
 from evowiki.profile.service import ProfileService
 from evowiki.profile.store import PgProfileStore
 from evowiki.retrieval.embed import Embedder, FastEmbedEmbedder, embedder_from_env
@@ -90,6 +88,7 @@ from evowiki.runtime.llm import (
     runtime_gateway_config,
     runtime_providers,
 )
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.runtime.models import (
     ModelChoice,
     default_model,
@@ -106,7 +105,6 @@ from evowiki.runtime.usage import (
 from evowiki.sources.add_source import AddRefused, NotOneInput, Unreadable, add_source
 from evowiki.sources.claude_pages import ClaudePages, vision_model
 from evowiki.sources.cleanup import sweep_ask_attachments
-from evowiki.sources.exam_flow import ExamDeps
 from evowiki.sources.excerpts import PooledSourceExcerpts
 from evowiki.sources.importer import ImportDeps, LayoutParser
 from evowiki.sources.layout_client import ENV_BACKEND, ENV_PYTHON, LayoutWorker
@@ -128,16 +126,17 @@ from evowiki.sources.vision import NoVision, VisionReader
 from evowiki.store import bot as bot_store
 from evowiki.store.content import initialize_content
 from evowiki.store.db import database_url, make_pool
+from evowiki.store.harness import pack_reader
 from evowiki.store.llm_logs import PgAttemptLog, PgCallLog
 from evowiki.store.retention import RetentionPolicy
 from evowiki.store.trace import PgRequestLog, PgTraceSink
 from evowiki.store.usage import PgUsageMeter, chosen_models, reasoning_key, usage_tz
 from evowiki.store.users import UnknownUser, get_user
 from evowiki.teach.rule_judge import GatewayRuleJudge
-from evowiki.wikiapp import progress
+from evowiki.wikiapp import progress, source_events
 from evowiki.wikiapp.graph_changes import GraphChanges
 from evowiki.wikiapp.hand_edit import KIND as HAND_EDIT
-from evowiki.wikiapp.llm import CountingGateway, GatewayJsonLLM, require
+from evowiki.wikiapp.llm import GatewayJsonLLM, require
 from evowiki.wikiapp.organize import Writing
 from evowiki.wikiapp.page_run_store import PgPageRunStore
 from evowiki.wikiapp.page_runs import PAGE_QUEUE, DbosPageRuns, NoPageRuns, PageRuns, register_queue
@@ -148,6 +147,7 @@ from evowiki.wikiapp.refine_service import DeepService
 from evowiki.wikiapp.refine_spec import WikiSpecSource
 from evowiki.wikiapp.repo import PgRepo, TurnRepo
 from evowiki.wikiapp.revise import KIND as PAGE_REVISE
+from evowiki.wikiapp.source_exam_flow import ExamDeps
 from evowiki.wikiapp.source_revise import start_revise
 from evowiki.wikiapp.spec_store import RepoSpecRegistry
 from evowiki.wikiapp.stale import stale_counts
@@ -159,10 +159,10 @@ from evowiki.wikiapp.write_queue import PgIdleEnv, WriteQueue
 if TYPE_CHECKING:
     from evowiki.deep.library import ComponentLibrary
     from evowiki.forge.run import ForgeRuntime
-    from evowiki.sources.match_flow import MatchDeps
     from evowiki.teach.change_source import ChangeSource
     from evowiki.wikiapp.group_naming import NamingDeps
     from evowiki.wikiapp.page_flows import PageDeps
+    from evowiki.wikiapp.source_match_flow import MatchDeps
 
 log = logging.getLogger("evowiki.service")
 
@@ -296,11 +296,11 @@ class DurableRuntime:
         # the source-import deps (`sources.flows.install`, before launch: recovery needs them);
         # None: imports recovered at launch fail closed (`flows.installed` raises)
         self.sources: ImportDeps | None = None
-        # the supplement-match deps (`sources.match_flow.install`, before launch, like `sources`);
-        # None: matches recovered at launch fail closed (`match_flow.installed` raises)
+        # the supplement-match deps (`wikiapp.source_match_flow.install`, before launch);
+        # None: matches recovered at launch fail closed (`source_match_flow.installed` raises)
         self.matches: MatchDeps | None = None
-        # the exam-extraction deps (`sources.exam_flow.install`, before launch, like `sources`);
-        # None: extractions recovered at launch fail closed (`exam_flow.installed` raises)
+        # the exam-extraction deps (`wikiapp.source_exam_flow.install`, before launch);
+        # None: extractions recovered at launch fail closed (`source_exam_flow.installed` raises)
         self.exams: ExamDeps | None = None
         # the graph-group naming deps (`wikiapp.group_naming.install`, before launch, like
         # `sources`); None: no naming queue and no graph listener (graph changes name nothing)
@@ -323,9 +323,13 @@ class DurableRuntime:
             retention_job,  # noqa: F401 - registers the retention workflow
             rsi_feedback,
         )
-        from evowiki.sources import exam_flow, match_flow  # register exam / supplement workflows
         from evowiki.sources import flows as source_flows  # registers the import workflow
-        from evowiki.wikiapp import group_naming, page_flows  # group naming's workflow too
+        from evowiki.wikiapp import (  # register page, naming, exam and supplement workflows
+            group_naming,
+            page_flows,
+            source_exam_flow,
+            source_match_flow,
+        )
         try:
             if self.rsi_services is not None:
                 rsi_feedback.install(self.rsi_services)
@@ -333,9 +337,9 @@ class DurableRuntime:
             if self.sources is not None:
                 source_flows.install(self.sources)
             if self.matches is not None:
-                match_flow.install(self.matches)
+                source_match_flow.install(self.matches)
             if self.exams is not None:
-                exam_flow.install(self.exams)
+                source_exam_flow.install(self.exams)
             if self.groups is not None:
                 group_naming.install(self.groups)
             if assistant is not None:
@@ -371,9 +375,8 @@ class DurableRuntime:
     def stop(self) -> None:
         from evowiki.assistant import turn_runs, wrapup
         from evowiki.service import rsi_feedback
-        from evowiki.sources import exam_flow, match_flow
         from evowiki.sources import flows as source_flows
-        from evowiki.wikiapp import group_naming, page_flows
+        from evowiki.wikiapp import group_naming, page_flows, source_exam_flow, source_match_flow
         try:
             rsi_feedback.uninstall()
             group_naming.uninstall()    # no graph change enqueues on a DBOS that is going away
@@ -390,10 +393,10 @@ class DurableRuntime:
                         source_flows.uninstall()
                     finally:
                         try:
-                            match_flow.uninstall()
+                            source_match_flow.uninstall()
                         finally:
                             try:
-                                exam_flow.uninstall()
+                                source_exam_flow.uninstall()
                             finally:
                                 self._close_readers()
 
@@ -440,12 +443,12 @@ def import_deps(svc: Services, *, local: "VisionReader | None" = None,
     read pages from their images (None: NoVision; `build_services` passes the LayoutWorker and
     ClaudePages when they are configured); `layout` parses whole PDFs (None: no layout step). The assistant sees images when its turns are routed
     to Anthropic for that user. With a durable runtime a finished import starts the supplement
-    match (`match_flow.start_match`) and the exam extraction (`exam_flow.start_exam`), each on
-    its own (one failing to start never keeps the other from starting)."""
-    from evowiki.sources.exam_flow import (
+    match (`source_match_flow.start_match`) and the exam extraction (`source_exam_flow.start_exam`), each
+    on its own (one failing to start never keeps the other from starting)."""
+    from evowiki.wikiapp.source_exam_flow import (
         start_exam,  # workflow modules: read when the deps are built
     )
-    from evowiki.sources.match_flow import start_match
+    from evowiki.wikiapp.source_match_flow import start_match
 
     def assistant_sees_images(uid: str) -> bool:
         gw = svc.gateway
@@ -486,9 +489,9 @@ def _sources_llm(svc: Services) -> Callable[[str], Any]:
 
 
 def match_deps(svc: Services) -> "MatchDeps":
-    """What the supplement match needs (`match_flow.install`); the gateway and the Bot's wake-up
-    (`svc.bot_notify`, on once the Bot is registered) are read live."""
-    from evowiki.sources.match_flow import MatchDeps
+    """What the supplement match needs (`source_match_flow.install`); the gateway and the Bot's
+    wake-up (`svc.bot_notify`, on once the Bot is registered) are read live."""
+    from evowiki.wikiapp.source_match_flow import MatchDeps
 
     def notify(uid: str) -> None:
         if svc.bot_notify is not None:
@@ -499,7 +502,7 @@ def match_deps(svc: Services) -> "MatchDeps":
 
 
 def exam_deps(svc: Services, *, claude: "VisionReader | None" = None) -> "ExamDeps":
-    """What the exam extraction needs (`exam_flow.install`); its own fast-tier JsonLLM field
+    """What the exam extraction needs (`source_exam_flow.install`); its own fast-tier JsonLLM field
     (an end-to-end backend scripts only it), the gateway read live. `claude`: the import's
     Claude page reader (None: NoVision), which re-reads pages whose items the model could not
     trust."""
@@ -537,7 +540,7 @@ def build_eyes_gateway(env: Mapping[str, str], pool: ConnectionPool, meter: Usag
     check_prices([config], prices)
     return Gateway(config, PgCallLog(pool), mode="record", providers={"anthropic": anthropic},
                    attempts=PgAttemptLog(pool), clock=clock, record_max_attempts=1,
-                   usage=UsageControl(meter, prices), profile=profile, harness=harness_reader(pool))
+                   usage=UsageControl(meter, prices), profile=profile, harness=pack_reader(pool))
 
 
 def build_page_readers(env: Mapping[str, str], pool: ConnectionPool, meter: UsageMeter,
@@ -924,7 +927,7 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
     ledger.register("preference", PreferenceExecutor(pool, clock))
     ledger.register(PATH_EDIT, PathEditExecutor(PgRepo(pool), clock, default_new_id))
     ledger.register(prompts.KIND, PromptOverrideExecutor(pool, clock))
-    harness = harness_reader(pool)                            # the user's pack: read per marked call
+    harness = pack_reader(pool)                            # the user's pack: read per marked call
     profile = build_profile(pool, clock)
     ledger.register(PROFILE_FACT, ProfileFactExecutor(PgProfileStore(pool, clock), pool))
     ledger.register(FORGET_KIND, ProfileForgetExecutor(PgProfileStore(pool, clock), pool))
@@ -1216,7 +1219,8 @@ def assistant_import(svc: Services, user_id: str, req: "ImportRequest") -> "Impo
         row, _created = durable.outside_dbos(
             lambda: add_source(svc.pool, svc.sources, user_id, fetcher=default_fetcher(),
                                upload=None, fields=fields, use=req.use, clock=svc.clock,
-                               new_id=svc.new_id, named_by="document"))
+                               new_id=svc.new_id, source_added=source_events.source_added,
+                               named_by="document"))
     except AddRefused as e:
         raise ImportFailed(str(e.detail), fetch=bool(req.url)
                            and isinstance(e, NotOneInput | Unreadable)) from e

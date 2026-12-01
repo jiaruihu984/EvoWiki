@@ -1,7 +1,8 @@
 /**
  * The plugin's view of the assistant's HTTP shapes and SSE events: the wire types generated from
- * assistant/contracts.py and agent/tools.py (src/generated/assistant.ts, by scripts/gen_plugin_types.py; CONTRACT_FIELDS
- * there gives the parser its allowed keys), plus the plugin-side shapes below.
+ * assistant/contracts.py, conversation/contracts.py, contracts/memory.py and agent/tools.py
+ * (src/generated/assistant.ts, by scripts/gen_plugin_types.py; CONTRACT_FIELDS there gives the parser
+ * its allowed keys), plus the plugin-side shapes below.
  */
 export * from "../generated/assistant";
 

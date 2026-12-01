@@ -15,10 +15,10 @@ import re
 
 import pytest
 
+from evowiki.agent.fence import DATA_BEGIN, DATA_END
 from evowiki.deep.store import MemoryAssetStore
 from evowiki.deep.writer import PageWriter
 from evowiki.sources import store
-from evowiki.sources.config import DATA_BEGIN, DATA_END
 from evowiki.sources.excerpts import PooledSourceExcerpts
 from evowiki.sources.models import LinkRow
 from evowiki.wikiapp.organize import Writing
@@ -233,12 +233,12 @@ UNIT = {"teaches": [{"name": "新结构", "summary": "这篇提出的模型", "a
 def chat_reading_goal(client, s, svc, sid: str, args: dict) -> tuple[dict, dict]:
     """The chat's new_goal (over the materials in the DB) and the card's 确认 through
     /wiki/bot/actions: the draft's content and the executed row's result."""
+    from evowiki.actions.ledger import ActionLedger
     from evowiki.assistant.tools.actions import ActionDeps, build_action_tools
-    from evowiki.bot.actions import ActionLedger
     from evowiki.bot.executors_assistant import register_assistant_executors
     from evowiki.retrieval.embed import HashingEmbedder
+    from evowiki.runtime.llm_calls import CountingGateway
     from evowiki.sources.reader import PooledSourceReader
-    from evowiki.wikiapp.llm import CountingGateway
     from tests.assistant.fakes import ungrounded
     from tests.assistant.test_action_tools import CTX
     repo = PgRepo(svc.pool)

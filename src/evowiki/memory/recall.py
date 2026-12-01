@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from evowiki.assistant.session import SessionInfo, SessionState
+from evowiki.conversation.session import SessionInfo, SessionState
 from evowiki.goals.context import Part, assemble, estimate_tokens
 from evowiki.llm.chat import MEMORY_FENCE_HEAD, ChatMessage, memory_fenced
 from evowiki.memory.index import FEEDBACK_HEAD

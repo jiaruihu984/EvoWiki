@@ -4,7 +4,7 @@ file (same rule as teach/anchors.py). Defaults are not here: each stays the cons
 that uses it (service/harness_defaults.py lists them for display), so this module imports no agent.
 
 H2 (tool and argument descriptions) has one key per tool / argument of each agent; its names are
-checked by pattern here and against the real tools where they are applied (harness/apply.py)."""
+checked by pattern here and against the real tools where they are applied (behavior/apply.py)."""
 
 import re
 from collections.abc import Mapping
@@ -12,9 +12,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
 
-from evowiki.forge.limits import CODER_MAX_TOOL_CALLS, L2_MAX_TOOL_CALLS
-from evowiki.harness import tool_names
-from evowiki.llm.prompt_steps import STEPS
+from evowiki.contracts import tool_names
+from evowiki.contracts.prompt_steps import STEPS
 
 Dim = Literal["H1", "H2", "H3", "H4", "H5", "H6", "H8", "H9", "H10", "H11", "H12"]
 Kind = Literal["text", "int", "bool", "enum", "list", "steps", "json"]
@@ -24,7 +23,8 @@ TEXT_MAX = {"H1": 4000, "H2": 1000}     # H1: bot/prompts.MAX_CHARS; H2: ToolSpe
 AGENTS = ("deep", "assistant", "bot")
 _H2 = re.compile(r"^H2\.(deep|assistant|bot)\.[a-z][a-z0-9_]{1,40}(\.[a-z][a-z0-9_]{0,40})?$")
 
-# One definition in forge/limits.py; H4.forge.* may only lower these caps.
+CODER_MAX_TOOL_CALLS = 60          # hard ceiling; the pack's H4.forge.* may only lower it (phase 2)
+L2_MAX_TOOL_CALLS = 200            # coder ceiling; H4 forge.patch.max_tool_calls may only lower it
 FORGE_CAP = CODER_MAX_TOOL_CALLS
 FORGE_PATCH_CAP = L2_MAX_TOOL_CALLS
 FORGED_NAME = re.compile(r"^[a-z][a-z0-9_]{1,40}$")    # a forged tool's name (phase 3b P3)

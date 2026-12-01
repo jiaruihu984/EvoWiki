@@ -4,9 +4,9 @@ import json
 
 import pytest
 
+from evowiki.contracts.harness_pack import EMPTY
 from evowiki.harness.diff import PackDiff
 from evowiki.harness.offline.evalset import OfflineCase, load, profiles, split, stand_in, world
-from evowiki.harness.pack import EMPTY
 from evowiki.harness.replay import ReplayDeps, replay
 from evowiki.wikiapp.refine_spec import WikiSpecSource
 from tests.deep.fakes import DeepScript

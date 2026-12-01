@@ -1,7 +1,7 @@
 """Fixed numbers of the harness-RSI loop (design 2026-10-21 §4–§8). Only the user changes this
 file (same rule as teach/anchors.py); no improver output and no pack value reads or moves them."""
 
-from evowiki.llm.prompt_steps import STEPS
+from evowiki.contracts.prompt_steps import STEPS
 
 MIN_CASES = 3                 # fewest failing sections worth a replay
 MAX_PROBLEM_CASES = 5         # most failing sections the improver sees per round
@@ -28,7 +28,7 @@ IMPROVER_AGENTS = frozenset({"deep", "assistant"})   # assistant: only what a re
 # the loop that is judged must not rewrite them (no STEPS step is one since RSI-B's gate and
 # reviewer retired on 2026-10-29; the harness judge and the page evaluator have no guidance marks).
 # The user still edits them in Prompt 设置 (source "user"); only automatic edits are refused.
-# The marks sit on the steps (llm/prompt_steps.Step.anchor): feedback is the evidence (the
+# The marks sit on the steps (contracts/prompt_steps.Step.anchor): feedback is the evidence (the
 # feedback reader makes the signals RSI learns from).
 H1_JUDGE_STEPS = frozenset(s.key for s in STEPS if s.anchor == "judge")
 H1_EVIDENCE_STEPS = frozenset(s.key for s in STEPS if s.anchor == "evidence")

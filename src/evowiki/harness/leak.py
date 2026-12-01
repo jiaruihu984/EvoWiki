@@ -15,8 +15,8 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
+from evowiki.contracts.harness_pack import Value
 from evowiki.harness.diff import KeyOp, PackDiff
-from evowiki.harness.pack import Value
 
 COPIED_CHARS = 12          # this many consecutive characters of his words = a copied sentence
 QUOTED_CHARS = 4           # a quoted fragment shorter than this is a word, not an item

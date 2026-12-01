@@ -47,12 +47,13 @@ from evowiki.goals.regions import GoalMap
 from evowiki.llm.run_context import StepRun, traced_step
 from evowiki.nodes import ops
 from evowiki.nodes.model import GraphChange, NodeGraph, NodeRec, Relation
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import GoalMapSaved, WikiEvent
 from evowiki.wikiapp.goal import _annotations, _graph_relations, _scope_for, _topics
 from evowiki.wikiapp.goal_nodes import entered_nodes
 from evowiki.wikiapp.graph_sync import graph_events
 from evowiki.wikiapp.kwrite import Ids, existing_refs
-from evowiki.wikiapp.llm import CountingGateway, GatewayJsonLLM
+from evowiki.wikiapp.llm import GatewayJsonLLM
 from evowiki.wikiapp.node_state import child_nodes, marked
 from evowiki.wikiapp.node_view import node_view
 from evowiki.wikiapp.repo import Commit, Repo, Snapshot

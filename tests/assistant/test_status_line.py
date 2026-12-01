@@ -4,7 +4,8 @@ import re
 
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import run_turn
-from evowiki.assistant.status_line import (
+from evowiki.contracts.tool_names import TOOLS
+from evowiki.conversation.status_line import (
     FALLBACK,
     LINES,
     NO_NAMES,
@@ -12,7 +13,6 @@ from evowiki.assistant.status_line import (
     attachments_line,
     status_line,
 )
-from evowiki.harness.tool_names import TOOLS
 from evowiki.llm.chat import ChatTurn, ToolCall
 from tests.assistant.fakes import FakeTool
 from tests.assistant.test_loop import INFO, setup

@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
-from evowiki.memory.contracts import EvidenceRef, ItemKind, ItemStatus, Provenance, ScopeType
+from evowiki.contracts.memory import EvidenceRef, ItemKind, ItemStatus, Provenance, ScopeType
 from evowiki.retrieval.embed import Embedder
 from evowiki.store.db import fetch_all, fetch_one
 
@@ -459,7 +459,7 @@ class PgMemoryStore:
 
     @contextmanager
     def unless_forgotten(self, user_id, session_id, *, evidence=(), kind=None) -> Iterator[bool]:
-        from evowiki.assistant.pg_store import lock_consolidation
+        from evowiki.conversation.pg import lock_consolidation
         from evowiki.memory.forget import hidden_of
         with self._pool.connection() as conn, conn.transaction():
             lock_consolidation(conn, session_id)
@@ -619,7 +619,7 @@ class PgMemoryStore:
 
     def commit_consolidation(self, sessions, *, session_id, entry_id, payload, items,
                              status_changes, at, read_watermark=None) -> bool:
-        from evowiki.assistant.pg_store import insert_entry, lock_consolidation, lock_session
+        from evowiki.conversation.pg import insert_entry, lock_consolidation, lock_session
         from evowiki.memory.forget import hidden_of
 
         with self._pool.connection() as conn, conn.transaction():

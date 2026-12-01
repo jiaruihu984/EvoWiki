@@ -11,7 +11,7 @@ server's derived lines fill what is left, so a long 还不会的 never pushes ou
 from collections.abc import Mapping, Sequence
 
 from evowiki.goals.context import Part, assemble
-from evowiki.profile.note import GAPS, HOW, WANT, WHERE, WHO
+from evowiki.goals.profile_note import GAPS, HOW, WANT, WHERE, WHO
 
 HEADER = "关于这位学习者（他的档案「我」，他自己能改）"
 # D10: a want is not an experience; only his own words say what he did or can do

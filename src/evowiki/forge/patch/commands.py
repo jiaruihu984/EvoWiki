@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from typing import Literal
 from uuid import uuid4
 
-from evowiki.harness.evalset_paths import sealed_dir
+from evowiki.forge.evalset_paths import sealed_dir
 
 ALLOWED_TEXT = ("只能运行：pytest <tests/ 下的文件或用例> [-x] [-q] [-v] [-k 表达式] [--tb=short|line|no]；"
                 "ruff check [路径]；git diff [--stat|--name-only] [路径]；git status [--short]；"

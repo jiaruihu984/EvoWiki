@@ -1,4 +1,4 @@
-"""`harness.forget.forget_session` inside the 0082 forget gate: what one session leaves in the
+"""`memory.forget_rsi.forget_session` inside the 0082 forget gate: what one session leaves in the
 harness-RSI records is deleted or redacted, nothing of another session or round moves, and a second
 run (the memory side's reconcile) changes nothing. `pool` connects as evowiki_app, as the service."""
 
@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import psycopg
 import pytest
 
-from evowiki.harness.forget import DELETED, REDACTED, forget_session
+from evowiki.memory.forget_rsi import DELETED, REDACTED, forget_session
 
 T0 = datetime(2026, 10, 28, 9, 0, tzinfo=UTC)
 TURN = "turn:assistant:s1:m1"
@@ -204,7 +204,7 @@ def _texts(pool) -> str:
 
 def test_copied_words_are_removed_everywhere_and_that_change_can_no_longer_be_undone(quoted):
     from evowiki.harness.change_source import SOURCE_DELETED, undo_change
-    from evowiki.harness.forget import LIVE_WHY, PLACEHOLDER
+    from evowiki.memory.forget_rsi import LIVE_WHY, PLACEHOLDER
     assert QUOTE in _texts(quoted)
     out = _forget(quoted)
     left = _texts(quoted)
@@ -235,7 +235,7 @@ def test_explicit_quotes_win_over_the_session_entries(quoted):
 
 
 def test_short_pieces_are_not_matched():
-    from evowiki.harness.forget import fragments
+    from evowiki.memory.forget_rsi import fragments
     assert fragments(["好的，谢谢。先讲符号，再讲公式的推导过程吧"]) == ("再讲公式的推导过程吧",)
 
 

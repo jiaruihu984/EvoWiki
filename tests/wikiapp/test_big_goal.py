@@ -18,6 +18,7 @@ from evowiki.goals.path import goal_key
 from evowiki.goals.selfreport import SELF_CLAIM
 from evowiki.nodes.ksync import DEFAULT_ASPECTS, in_step
 from evowiki.nodes.model import NodeGraph, NodeRec
+from evowiki.runtime.llm_calls import PURPOSE_GROUPS, CountingGateway
 from evowiki.wikiapp.events import (
     DraftClosed,
     DraftCreated,
@@ -27,7 +28,7 @@ from evowiki.wikiapp.events import (
 )
 from evowiki.wikiapp.goal import enter_region, stop_draft
 from evowiki.wikiapp.kwrite import observation_events
-from evowiki.wikiapp.llm import JSON_PROMPT_VERSION, PURPOSE_GROUPS, CountingGateway
+from evowiki.wikiapp.llm import JSON_PROMPT_VERSION
 from evowiki.wikiapp.maps import map_cards, map_out
 from evowiki.wikiapp.paths import next_path_page, path_folder, path_out
 from evowiki.wikiapp.progress import progress

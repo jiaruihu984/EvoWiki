@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
 
+from evowiki.actions.ledger import ActionRefused
 from evowiki.assistant.attachments import GONE_DETAIL, AttachmentGone, AttachmentUnusable
 from evowiki.assistant.contracts import (
     AreaModelOut,
@@ -44,16 +45,13 @@ from evowiki.assistant.contracts import (
     ModelOut,
     ModelsOut,
     ProposalDecisionOut,
-    RatingIn,
-    RatingOut,
     SessionCreateIn,
     SessionCreateOut,
     SessionListOut,
-    SessionOut,
     StatusLine,
 )
 from evowiki.assistant.service import AssistantService
-from evowiki.bot.actions import ActionRefused
+from evowiki.conversation.contracts import RatingIn, RatingOut, SessionOut
 from evowiki.i18n import current_language, tr
 from evowiki.llm.usage import AREAS, Area
 from evowiki.memory.forget import ELSEWHERE, RETRY_DETAIL, UNAVAILABLE, ForgetService

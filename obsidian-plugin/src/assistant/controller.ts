@@ -211,7 +211,7 @@ const textFile = (text: string, name: string): File => new File([text], name, { 
 const KNOWN_KIND = "node_known";
 const KNOWN_QUIZ = "known:";
 
-/** The id prefix of the server's 「更早的 N 轮对话已省略」 notice (assistant/session.py fold): a notice, not an answer. */
+/** The id prefix of the server's 「更早的 N 轮对话已省略」 notice (conversation/session.py fold): a notice, not an answer. */
 const OMIT_PREFIX = "omit_";
 
 const FREE: ConvTarget = { kind: "free" };

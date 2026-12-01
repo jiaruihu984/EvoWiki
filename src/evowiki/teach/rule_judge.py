@@ -4,7 +4,7 @@ decisions. (Whether a rule the assistant drafted from his words is his is decide
 a model: `rules.drafted`.)
 
 The prompts and the criteria live here, in `teach/`, and are not harness steps: no H1 key reaches
-them (`llm.prompt_steps` has no step for these purposes, so the gateway applies no guidance
+them (`contracts.prompt_steps` has no step for these purposes, so the gateway applies no guidance
 override). The model is whatever the user's gateway routes the purpose to (no model is fixed
 here); every verdict carries the model that gave it and the rule versions it was shown, and the
 call itself is in the call log. Tests use a fake judge or a scripted gateway."""

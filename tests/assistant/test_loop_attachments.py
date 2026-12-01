@@ -22,8 +22,8 @@ from evowiki.assistant.attachments import (
 from evowiki.assistant.contracts import MAX_ATTACHMENTS, MessageIn
 from evowiki.assistant.loop import SYSTEM, TurnDeps, run_turn
 from evowiki.assistant.service import AssistantService
-from evowiki.assistant.session import MemorySessionStore
 from evowiki.assistant.turn_runs import AssistantUnavailable
+from evowiki.conversation.session import MemorySessionStore
 from evowiki.llm.chat import ChatTurn
 from evowiki.llm.gateway import Gateway, ProviderUnavailableError
 from evowiki.llm.log import CallLog

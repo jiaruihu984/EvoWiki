@@ -8,7 +8,7 @@ import pytest
 from evowiki.belief.aspects import Claim, Declare, DefineConcept, Observe
 from evowiki.bot.facts import load_facts
 from evowiki.bot.goal_week import load_goal_week, window
-from evowiki.bot.settings import DEFAULT_SETTINGS
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
 from evowiki.goals.contracts import Aspect, Observation
 from evowiki.goals.path import LearningPath, PathPage
 from evowiki.goals.path_edit import MoveEdit, RemoveEdit

@@ -8,6 +8,7 @@ import pytest
 from evowiki.belief.aspects import AddNote, Declare, DefineConcept, Observe
 from evowiki.goals.contracts import Aspect, Band, Observation, SectionRole
 from evowiki.goals.diagnostic import IDK
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import PageOpened, PageSaved, UsageAdded
 from evowiki.wikiapp.kchange import (
     answer_check,
@@ -17,7 +18,6 @@ from evowiki.wikiapp.kchange import (
     k_changed,
 )
 from evowiki.wikiapp.kwrite import apply_in_memory
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.page import set_pin
 from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.stale import patch_pending

@@ -22,10 +22,10 @@ from typing import Any
 
 from pydantic import Field
 
+from evowiki.actions.ledger import ActionRow
 from evowiki.agent.tool_helpers import fail, run_guarded, spec
 from evowiki.agent.tools import ToolContext, ToolResult
 from evowiki.assistant.tools.actions import _A, ActionDeps, _step_key, card_of
-from evowiki.bot.actions import ActionRow
 from evowiki.wikiapp.repo import WikiInvalid
 from evowiki.wikiapp.source_revise import NOT_STARTED, RevisePending
 

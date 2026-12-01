@@ -8,6 +8,8 @@ import json
 
 import pytest
 
+from evowiki.contracts.intake import IntakeError
+from evowiki.contracts.prompt_steps import strip_marks
 from evowiki.goals.blocks import (
     REPAIR_PURPOSE,
     Block,
@@ -19,7 +21,6 @@ from evowiki.goals.blocks import (
 )
 from evowiki.goals.intake import (
     ConceptRef,
-    IntakeError,
     IntakeScope,
     SourceToc,
     TocSection,
@@ -30,10 +31,10 @@ from evowiki.goals.intake import (
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
-from evowiki.llm.prompt_steps import strip_marks
 from evowiki.llm.scripted import ScriptedProvider
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources.labels import paragraphs
-from evowiki.wikiapp.llm import CountingGateway, GatewayJsonLLM
+from evowiki.wikiapp.llm import GatewayJsonLLM
 
 from .fakes_intake import ESTIMATE_MARK, scripted_llm
 

@@ -7,14 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from evowiki.actions.ledger import ActionLedger
 from evowiki.agent import durable
-from evowiki.agent.source_tools import SOURCE_CONTENT_NOTE
 from evowiki.agent.tool_helpers import TITLE_CHARS
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import TurnDeps, run_turn
 from evowiki.assistant.service import AssistantService
-from evowiki.assistant.session import MemorySessionStore, SessionInfo, fold, session_out
 from evowiki.assistant.tools.actions import (
     URL_FAILED,
     ActionDeps,
@@ -23,12 +22,12 @@ from evowiki.assistant.tools.actions import (
     build_action_tools,
 )
 from evowiki.assistant.tools.read_more import ReadDeps, build_read_tools
-from evowiki.bot.actions import ActionLedger
 from evowiki.bot.diffs import Names
 from evowiki.bot.executors_assistant import SCOPES, path_fingerprint, register_assistant_executors
 from evowiki.bot.practice import DeepPracticeWriter
 from evowiki.bot.revise_schemas import revise_out
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
+from evowiki.conversation.session import MemorySessionStore, SessionInfo, fold, session_out
 from evowiki.deep.store import MemoryAssetStore
 from evowiki.deep.writer import PageWriter
 from evowiki.llm.chat import ChatTurn, ToolCall
@@ -36,10 +35,11 @@ from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.scripted import ScriptedChatProvider
+from evowiki.runtime.llm_calls import CountingGateway
+from evowiki.sources.agent_tools import SOURCE_CONTENT_NOTE
 from evowiki.store import bot as store
 from evowiki.wikiapp.events import PageSaved, PathSaved, WikiEvent
 from evowiki.wikiapp.followup import PURPOSE as CONFIRM_PURPOSE
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.organize import Writing
 from evowiki.wikiapp.path_order import shown
 from evowiki.wikiapp.refine_spec import WikiSpecSource

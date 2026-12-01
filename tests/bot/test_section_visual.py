@@ -4,10 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from evowiki.actions.ledger import ActionRefused
 from evowiki.agent.text_visuals import has_character_diagram
 from evowiki.agent.tools import ToolContext, ToolResult
 from evowiki.assistant.tools.actions import ActionDeps, build_action_tools
-from evowiki.bot.actions import ActionRefused
 from evowiki.bot.diffs import Names
 from evowiki.bot.revise_schemas import revise_out
 from evowiki.bot.section_visual import VisualJob, compose_body

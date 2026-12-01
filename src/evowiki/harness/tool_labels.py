@@ -10,7 +10,7 @@ library name) cover the other values 3b's improver writes."""
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from evowiki.assistant.status_line import EN_OPERATIONS
+from evowiki.conversation.status_line import EN_OPERATIONS
 from evowiki.i18n import current_language
 
 FORGED_TOOL = "一个自己做的工具"

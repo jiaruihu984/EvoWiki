@@ -8,8 +8,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from evowiki.assistant.forgotten import forgotten_of
-from evowiki.assistant.session import fold
+from evowiki.conversation.forgotten import forgotten_of
+from evowiki.conversation.session import fold
 from evowiki.llm.models import LLMRequest
 from evowiki.memory.forget import generation_guard
 from evowiki.memory.lexical import rank

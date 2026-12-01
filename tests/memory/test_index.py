@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from evowiki.assistant.session import SessionInfo
+from evowiki.conversation.session import SessionInfo
 from evowiki.memory.index import TEXT_MAX, backfill_vectors, index_turn
 from evowiki.memory.store import InMemoryMemoryStore, tag
 from evowiki.retrieval.embed import HashingEmbedder

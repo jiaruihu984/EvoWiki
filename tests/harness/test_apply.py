@@ -5,9 +5,9 @@ from evowiki.agent.compact import CompactPolicy
 from evowiki.agent.spec import ElidePolicy, LoopLimits
 from evowiki.agent.tool_helpers import spec as args_spec
 from evowiki.agent.tools import ToolResult, ToolSpec
-from evowiki.harness import apply
-from evowiki.harness.apply import AssistantContext
-from evowiki.harness.pack import EMPTY, HarnessInvalid, HarnessPack
+from evowiki.behavior import apply
+from evowiki.behavior.apply import AssistantContext
+from evowiki.contracts.harness_pack import EMPTY, HarnessInvalid, HarnessPack
 
 BASE = LoopLimits(max_tool_calls=80, on_cap="stop", text_is_answer=False, max_nudges=2,
                   nudge_text="继续", max_truncated=1, truncated_text="少写", tool_error_max=2000)
@@ -79,7 +79,7 @@ class _Inner(BaseModel):
     x: int = 0
 
 
-class _Args(BaseModel):          # field names: arguments place_component has (harness/tool_names)
+class _Args(BaseModel):          # field names: arguments place_component has (contracts/tool_names)
     why: str = Field(description="原文")
     config: _Inner = Field(default_factory=_Inner, description="嵌套")
     placement_id: str | None = Field(default=None, description="可省略")

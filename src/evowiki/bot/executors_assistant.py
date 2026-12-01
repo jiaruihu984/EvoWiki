@@ -39,9 +39,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import TypeAdapter, ValidationError
 
-from evowiki.agent.effects import payload_hash
-from evowiki.belief.aspects import AspectEvent
-from evowiki.bot.actions import (
+from evowiki.actions.ledger import (
     SPLIT_FRESH,
     ActionExecutor,
     ActionLedger,
@@ -50,7 +48,9 @@ from evowiki.bot.actions import (
     NotDecidable,
     strictest,
 )
-from evowiki.bot.settings import Level, Scope
+from evowiki.agent.effects import payload_hash
+from evowiki.belief.aspects import AspectEvent
+from evowiki.contracts.bot_settings import Level, Scope
 from evowiki.goals.blocks import LEVELS, block_of
 from evowiki.goals.path_edit import (
     AddEdit,
@@ -67,6 +67,7 @@ from evowiki.goals.path_edit import (
 from evowiki.goals.reading import ReadingPlan
 from evowiki.nodes.model import NodeGraph, NodeRec
 from evowiki.plain_text import norm_name
+from evowiki.runtime.llm_calls import CountingGateway, LLMUnavailable
 from evowiki.store import bot as store
 from evowiki.store import bot_goals
 from evowiki.wikiapp.events import (
@@ -88,7 +89,6 @@ from evowiki.wikiapp.goal_sources import (
 )
 from evowiki.wikiapp.graph_sync import graph_events
 from evowiki.wikiapp.kwrite import apply_in_memory
-from evowiki.wikiapp.llm import CountingGateway, LLMUnavailable
 from evowiki.wikiapp.map_edits import PathBlockOp, edit_blocks, edit_map
 from evowiki.wikiapp.page_merge import merged_text
 from evowiki.wikiapp.page_version import page_fingerprint
@@ -1545,6 +1545,7 @@ class SourceUseExecutor:
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
         from evowiki.sources import uses  # heavy import side: only this kind needs it
+        from evowiki.wikiapp import source_events
         c = action.content
         source_id, use = c.get("source_id"), c.get("use")
         if not isinstance(source_id, str) or use not in ("exam", "learn", "understand"):
@@ -1554,7 +1555,8 @@ class SourceUseExecutor:
             effect(conn)
         try:
             added = uses.apply_use(self._pool, self._runs(), user_id, source_id, use,
-                                   self._clock(), session_id=c.get("session_id"), effect=write)
+                                   self._clock(), source_events.source_added,
+                                   session_id=c.get("session_id"), effect=write)
         except LookupError as e:
             raise ActionRefused("没有这份资料，或者已经删掉了") from e
         except (uses.StillReading, uses.ReadFailed) as e:

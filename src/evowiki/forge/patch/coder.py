@@ -13,21 +13,21 @@ from evowiki.agent.loop import Converse, LoopResult, run_loop
 from evowiki.agent.spec import AgentSpec, LoopLimits, RequestState
 from evowiki.agent.tools import ToolContext
 from evowiki.agent.trace import TraceSink, finish_failed
-from evowiki.forge import limits
+from evowiki.contracts.harness_keys import L2_MAX_TOOL_CALLS
 from evowiki.forge.models import Evidence, PatchRequest
 from evowiki.forge.patch.tools import PatchHolder, build_tools
 from evowiki.forge.project_context import PROJECT_CONTEXT
 from evowiki.llm.chat import ChatMessage, ChatRequest, ToolDef
 
 if TYPE_CHECKING:
-    from evowiki.harness.pack import HarnessPack
+    from evowiki.contracts.harness_pack import HarnessPack
 
 PROMPT_VERSION = "forge-patch@v3"
 PURPOSE = "forge.patch"
 AGENT = "forge"
 NUDGE = "请继续用工具完成，做完调用 submit。"
 
-LIMITS = LoopLimits(max_tool_calls=limits.L2_MAX_TOOL_CALLS, on_cap="stop", text_is_answer=False,
+LIMITS = LoopLimits(max_tool_calls=L2_MAX_TOOL_CALLS, on_cap="stop", text_is_answer=False,
                     max_nudges=2, nudge_text=NUDGE, tool_error_max=2000)
 
 SYSTEM = """你是 EvoWiki 的代码修复工程师。你在一个 git 工作区里修 EvoWiki 的 Python 代码里的一个问题，\
@@ -57,15 +57,15 @@ SYSTEM = """你是 EvoWiki 的代码修复工程师。你在一个 git 工作区
 
 def limits_for(pack: "HarnessPack | None") -> LoopLimits:
     """LIMITS, with the tool-call cap from the user's harness pack when one is given: its
-    `H4.forge.patch.max_tool_calls` may only lower L2_MAX_TOOL_CALLS (`harness.apply.forge_limits`)."""
+    `H4.forge.patch.max_tool_calls` may only lower L2_MAX_TOOL_CALLS (`behavior.apply.forge_limits`)."""
     if pack is None:
         return LIMITS
-    from evowiki.harness.apply import forge_limits
-    return replace(LIMITS, max_tool_calls=forge_limits(pack, "patch", limits.L2_MAX_TOOL_CALLS))
+    from evowiki.behavior.apply import forge_limits
+    return replace(LIMITS, max_tool_calls=forge_limits(pack, "patch", L2_MAX_TOOL_CALLS))
 
 
 def first_message(request: PatchRequest, evidence: Evidence | None = None, *,
-                  max_tool_calls: int = limits.L2_MAX_TOOL_CALLS) -> ChatMessage:
+                  max_tool_calls: int = L2_MAX_TOOL_CALLS) -> ChatMessage:
     hints = "\n".join(f"- {p}" for p in request.paths_hint)
     parts = [f"## 要解决的问题和已诊断的根因\n{request.goal}",
              f"## 出错的情况和轨迹结论\n{request.failing_case}"]

@@ -20,8 +20,8 @@ from fastapi.sse import ServerSentEvent
 from starlette.responses import Response
 
 from evowiki.llm.providers import notice_error
+from evowiki.runtime.llm_calls import LLM_FAILURES, LLM_UNAVAILABLE, retryable
 from evowiki.store.usage import BudgetNotConfirmed
-from evowiki.wikiapp.llm import LLM_FAILURES, LLM_UNAVAILABLE, retryable
 
 
 def event(name: str, data: Mapping[str, Any], id: str | None = None) -> ServerSentEvent:

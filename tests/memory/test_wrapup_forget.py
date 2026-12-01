@@ -12,9 +12,9 @@ import pytest
 from evowiki.agent import dbos_app
 from evowiki.assistant import wrapup
 from evowiki.assistant.compact import DEFAULT_POLICY
-from evowiki.assistant.session import session_version
 from evowiki.assistant.turn_runs import DbosTurnRuns
 from evowiki.assistant.wrapup import Job, run_job
+from evowiki.conversation.session import session_version
 from evowiki.memory import forget as forget_mod
 from evowiki.memory.anchors import AnchorMemory
 from evowiki.memory.lander import Landed, NullRuleGuard

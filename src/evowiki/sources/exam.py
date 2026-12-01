@@ -35,11 +35,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from evowiki.agent.fence import fence
 from evowiki.goals.observe import JsonLLM
 from evowiki.llm.providers import ProviderRejectedError
-from evowiki.sources.config import PAGE_MARK_RE, fence
+from evowiki.runtime.llm_calls import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
+from evowiki.sources.config import PAGE_MARK_RE
 from evowiki.sources.models import ExamItem, SectionRow
-from evowiki.wikiapp.llm import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
 
 log = logging.getLogger(__name__)
 

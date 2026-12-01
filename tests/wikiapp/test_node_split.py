@@ -8,10 +8,11 @@ from datetime import timedelta
 
 import pytest
 
+from evowiki.contracts.intake import IntakeError
 from evowiki.goals.contracts import Aspect, Band, cell_id
-from evowiki.goals.intake import IntakeError
 from evowiki.nodes import UndoConflict, undo
-from evowiki.wikiapp.llm import LLM_FAILURES, require
+from evowiki.runtime.llm_calls import LLM_FAILURES
+from evowiki.wikiapp.llm import require
 from evowiki.wikiapp.node_split import ask_split, split_events, split_node
 from tests.wikiapp.graph_seed import DET, LA, MM, NOW, VEC, mixed_answers, replays_equal, seed
 from tests.wikiapp.script import Script

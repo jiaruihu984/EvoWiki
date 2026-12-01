@@ -40,6 +40,13 @@ from dbos import DBOS
 from evowiki.agent import durable
 from evowiki.llm.run_context import traced_step
 from evowiki.nodes import member_key
+from evowiki.runtime.llm_calls import (
+    LLM_BUDGET,
+    LLM_FAILURES,
+    LLM_UNAVAILABLE,
+    CountingGateway,
+    LLMUnavailable,
+)
 from evowiki.wikiapp.events import DomainsGrouped, WikiEvent
 from evowiki.wikiapp.graph_groups import (
     STEP,
@@ -51,13 +58,6 @@ from evowiki.wikiapp.graph_groups import (
     to_name,
 )
 from evowiki.wikiapp.group_domains import group_domains, needs_grouping, tops_now
-from evowiki.wikiapp.llm import (
-    LLM_BUDGET,
-    LLM_FAILURES,
-    LLM_UNAVAILABLE,
-    CountingGateway,
-    LLMUnavailable,
-)
 from evowiki.wikiapp.repo import Commit, Repo, WikiConflict, listen_graph
 from evowiki.wikiapp.state import WikiState
 

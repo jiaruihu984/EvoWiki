@@ -8,7 +8,7 @@ import pytest
 from evowiki.assistant.citations import HeldSink, MemoryCitations, TurnCitations
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import run_turn
-from evowiki.assistant.session import fold as fold_session
+from evowiki.conversation.session import fold as fold_session
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, memory_fenced
 from evowiki.llm.providers import ProviderTransientError
 from evowiki.llm.scripted import ScriptedStreamFailure

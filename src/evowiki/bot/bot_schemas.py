@@ -6,10 +6,10 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from evowiki.bot.actions import TURN_COST, can_undo, made_of
+from evowiki.actions.ledger import TURN_COST, can_undo, made_of
 from evowiki.bot.revise_schemas import ReviseOut
 from evowiki.bot.suggestions import ReviewReaction
-from evowiki.bot.suppression import Reaction
+from evowiki.contracts.bot_suppression import Reaction
 from evowiki.store.bot import ActionRow, SuggestionRow
 
 

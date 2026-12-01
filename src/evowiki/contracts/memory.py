@@ -1,6 +1,7 @@
 """The memory layer's shared contract (S3 imports it): where a remembered thing came from, what
 it applies to, and the evidence that backs it. Shapes only; no I/O."""
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, model_validator
@@ -10,6 +11,11 @@ ScopeType = Literal["global", "goal", "page", "concept"]
 ItemKind = Literal["preference", "about_me", "decision", "open_question"]
 ItemStatus = Literal["active", "superseded", "resolved"]   # decision / open_question only
 Role = Literal["user", "assistant"]
+
+
+class ForgetBusy(RuntimeError):
+    """A DBOS workflow of what is being forgotten is still running or queued: deleting it now
+    would let it write again. The request fails and is retried."""
 
 
 class _M(BaseModel):
@@ -57,3 +63,42 @@ class PastTurn(_M):
     page_id: str | None
     user_text: str
     answer_text: str
+
+
+MemoryConflictCategory = Literal["rule", "profile", "decision"]
+# 聊天里说的 / 从对话里整理的 / 规则页手写的 / 档案里写的
+MemoryConflictSource = Literal["chat", "consolidation", "rule_page", "profile"]
+
+
+class MemoryConflictItemOut(BaseModel):
+    """One entry of his memory library (what is in force for him): a rule of his (`rule`), a
+    line he wrote in his profile (`profile`), a decision from a chat (`decision`).
+    `id`: the spec item id / profile line key / memory item id.
+    `where` / `where_kind`: what it is limited to — a rule's domain (`domain`, the bare name: 数学),
+    a decision's page (`page`, its title), goal or concept (`goal` / `concept`, the id); both None
+    for everything (a profile line too; its column is `section`). `origin_ref`:
+    `<session>/<message>` of his words when known (`deleted:…` once that session was deleted:
+    `origin_deleted`); `origin_title`: that conversation's title (None when deleted or unknown);
+    `quote`: his words (or 「你说过「…」」)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    category: MemoryConflictCategory
+    text: str
+    date: datetime | None = None
+    source: MemoryConflictSource
+    where: str | None = None
+    where_kind: Literal["domain", "page", "goal", "concept"] | None = None
+    section: str | None = None
+    origin_ref: str | None = None
+    origin_title: str | None = None
+    origin_deleted: bool = False
+    quote: str | None = None
+
+
+class MemoryConflictOut(BaseModel):
+    conflict_id: str
+    why: str
+    detected_at: datetime
+    items: list[MemoryConflictItemOut]

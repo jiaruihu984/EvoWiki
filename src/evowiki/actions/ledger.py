@@ -1,6 +1,6 @@
 """Action ledger (spec 2026-10-14 §4): one table for every knowledge-base change an agent makes.
 Approval levels follow the actual side effect and are the user's setting (`BotSettings.levels`,
-defaults `bot.settings.LEVELS`); `ask` actions wait for the user (a pending item never expires),
+defaults `contracts.bot_settings.LEVELS`); `ask` actions wait for the user (a pending item never expires),
 `auto_undo` / `auto` ones are mirrored here after they happened. Approval is exactly-once:
 the `executed` status is written with `apply_once` inside the wiki commit itself."""
 
@@ -12,7 +12,7 @@ from typing import Any, Protocol
 from psycopg.types.json import Jsonb
 
 from evowiki.agent.effects import EffectConflict, apply_once, payload_hash
-from evowiki.bot.settings import BotSettings, Level, Scope
+from evowiki.contracts.bot_settings import BotSettings, Level, Scope
 from evowiki.store import bot as store
 from evowiki.store import prompts as prompt_store
 from evowiki.store.bot import ActionRow

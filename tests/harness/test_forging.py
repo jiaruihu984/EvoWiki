@@ -12,7 +12,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from evowiki.forge import limits, registry, switch
+from evowiki.contracts import harness_keys as keys
+from evowiki.contracts.harness_pack import EMPTY, HarnessPack
+from evowiki.forge import registry, switch
 from evowiki.forge.models import (
     BuildReport,
     ForgeDisabled,
@@ -20,11 +22,10 @@ from evowiki.forge.models import (
     PromoteRefused,
     SandboxStats,
 )
-from evowiki.harness import forging, keys
+from evowiki.harness import forging
 from evowiki.harness.diff import KeyOp, PackDiff, refuse
 from evowiki.harness.forging import ForgeHooks, build_hooks, harness_promotes, promote_for
 from evowiki.harness.improver import FORGE_ONCE, FORGE_UNKNOWN, ImproverRun, run_improver
-from evowiki.harness.pack import EMPTY, HarnessPack
 from evowiki.harness.replay import ReplayDeps, replay
 from evowiki.llm.usage import Account
 from evowiki.store import forge as fstore
@@ -322,17 +323,20 @@ def test_dropping_the_h12_record_while_the_opt_in_stays_on_is_refused():
 # ---- forge anchors mirrored in keys (Task 1 review) --------------------------------------------
 
 def test_the_forge_caps_keys_mirror_are_the_forges():
-    assert keys.FORGE_CAP == limits.CODER_MAX_TOOL_CALLS
-    assert keys.FORGE_PATCH_CAP == limits.L2_MAX_TOOL_CALLS
+    from evowiki.forge.coder import LIMITS as tool_limits
+    from evowiki.forge.patch.coder import LIMITS as patch_limits
+
+    assert keys.FORGE_CAP == tool_limits.max_tool_calls
+    assert keys.FORGE_PATCH_CAP == patch_limits.max_tool_calls
 
 
 def test_the_tool_coder_cap_is_lowered_by_the_pack():
     from evowiki.forge.coder import LIMITS, limits_for
     assert limits_for(None) is LIMITS
-    assert limits_for(EMPTY).max_tool_calls == limits.CODER_MAX_TOOL_CALLS
+    assert limits_for(EMPTY).max_tool_calls == keys.CODER_MAX_TOOL_CALLS
     assert limits_for(HarnessPack(1, {"H4.forge.max_tool_calls": 7})).max_tool_calls == 7
     assert limits_for(HarnessPack(1, {"H4.forge.patch.max_tool_calls": 7})).max_tool_calls == \
-        limits.CODER_MAX_TOOL_CALLS
+        keys.CODER_MAX_TOOL_CALLS
 
 
 # ---- the replay overlay (Task 6 target) --------------------------------------------------------

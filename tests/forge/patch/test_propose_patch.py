@@ -9,6 +9,7 @@ import pytest
 
 from evowiki.agent.tool_helpers import fail
 from evowiki.content.models import Lang
+from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.forge import limits, switch
 from evowiki.forge.api import PatchDeps, propose
 from evowiki.forge.models import (
@@ -21,7 +22,6 @@ from evowiki.forge.models import (
 from evowiki.forge.patch.coder import PROMPT_VERSION, PURPOSE
 from evowiki.forge.patch.git import Git
 from evowiki.forge.patch.tools import SubmitTool
-from evowiki.harness.pack import HarnessPack
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.store import forge as store
 from evowiki.store import forge_patch as patch_store

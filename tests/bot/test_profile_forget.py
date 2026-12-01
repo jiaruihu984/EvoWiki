@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from evowiki.bot.actions import ActionRefused
+from evowiki.actions.ledger import ActionRefused
 from evowiki.bot.executors_profile import ProfileForgetExecutor
-from evowiki.profile.note import FactMeta, Profile, line_key
+from evowiki.goals.profile_note import FactMeta, Profile, line_key
 
 
 class _Store:

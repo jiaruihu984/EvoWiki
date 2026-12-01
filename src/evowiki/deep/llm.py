@@ -8,9 +8,8 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from evowiki.agent.trace import NO_TRACE, TraceSink
+from evowiki.contracts.harness_pack import HarnessPack, HarnessSource
 from evowiki.deep.agent import VISUAL_TIER, ForgeHook, ForgeOpener, RefineInput
-from evowiki.harness.pack import HarnessPack
-from evowiki.harness.source import HarnessSource
 from evowiki.llm.budget import JobBudget, JobMeter, PageBudgetExceeded
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import AttemptStore, CallStore, RequestLog

@@ -11,11 +11,11 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from evowiki.actions.ledger import STALE_DETAIL, ActionLedger
 from evowiki.assistant.loop import _replace_proposal
 from evowiki.assistant.pg_store import PgSessionStore
 from evowiki.assistant.service import AssistantService
-from evowiki.bot.actions import STALE_DETAIL, ActionLedger
-from evowiki.bot.settings import DEFAULT_SETTINGS, BotSettings
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS, BotSettings
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog

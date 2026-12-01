@@ -5,9 +5,7 @@ from collections.abc import Mapping, Sequence
 
 from evowiki.agent.read_k import ReadKTool
 from evowiki.agent.read_page import ReadPageTool
-from evowiki.agent.source_tools import ListSourcesTool, ReadSourceTool, SearchSourceTool
 from evowiki.agent.tools import Tool
-from evowiki.assistant.tools.fetch_url import Fetcher, FetchUrlTool
 from evowiki.assistant.tools.memory import ReadPastTurnTool, SearchMemoryTool
 from evowiki.assistant.tools.propose import ProposePageEditTool
 from evowiki.assistant.tools.run_python import RunPythonTool
@@ -15,9 +13,11 @@ from evowiki.assistant.tools.search_wiki import ContentSearch, SearchWikiTool, V
 from evowiki.assistant.tools.web_search import SearchProvider, TavilyProvider, WebSearchTool
 from evowiki.forge.sandbox import Sandbox
 from evowiki.goals.contracts import KView
+from evowiki.goals.page_reader import PageStore
 from evowiki.memory.ports import MemoryPorts
+from evowiki.sources.agent_tools import ListSourcesTool, ReadSourceTool, SearchSourceTool
+from evowiki.sources.fetch_url import Fetcher, FetchUrlTool
 from evowiki.sources.reader import SourceReader
-from evowiki.wikiapp.page_reader import PageStore
 
 __all__ = [
     "VectorContentSearch",

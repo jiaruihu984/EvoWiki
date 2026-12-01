@@ -11,14 +11,15 @@ from dataclasses import replace
 import pytest
 
 from evowiki.belief.aspects import Observe
+from evowiki.contracts.intake import IntakeError
 from evowiki.deep import agent as deep_agent
 from evowiki.deep.contracts import RefineDraft, RefinedSection
 from evowiki.goals.blocks import Block
 from evowiki.goals.contracts import CheckItem, OutlineSection, PageOutline, SectionRole
 from evowiki.goals.fold import Page, states_for
-from evowiki.goals.intake import IntakeError
 from evowiki.goals.reading import ReadingPlan, ReadingRefused, ReadingUnit, skip_unit, span_of
 from evowiki.goals.reading_unit import PURPOSE
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources.excerpts import MemorySourceExcerpts
 from evowiki.sources.labels import paragraphs, source_toc
 from evowiki.wikiapp import goal as goal_mod
@@ -33,7 +34,6 @@ from evowiki.wikiapp.events import (
 )
 from evowiki.wikiapp.kchange import answer_check
 from evowiki.wikiapp.kwrite import page_spec
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.page import mark_done
 from evowiki.wikiapp.reading import (
     MSG_USE_IS_TAUGHT,

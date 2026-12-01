@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.deep.agent import PlanAnswers, SnapshotSeqs
 from evowiki.deep.store import MemoryAssetStore, MemoryJobStore
 from evowiki.forge import policy, replay_child, replay_entries
@@ -19,7 +20,6 @@ from evowiki.forge.binding import accounted
 from evowiki.forge.patch import replay as forge_replay
 from evowiki.harness import replay_cases
 from evowiki.harness.diff import PackDiff
-from evowiki.harness.pack import HarnessPack
 from evowiki.harness.replay import Case, ReplayDeps, replay
 from evowiki.harness.replay_cases import (
     MISSING_RECORD,

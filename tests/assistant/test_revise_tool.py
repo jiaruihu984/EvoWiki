@@ -6,11 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from evowiki.actions.ledger import ActionLedger
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.tools import revise as revise_mod
 from evowiki.assistant.tools.actions import ActionDeps, build_action_tools
 from evowiki.assistant.tools.revise import NO_PAGE, NO_REVISE, RevisePageTool
-from evowiki.bot.actions import ActionLedger
 from evowiki.sources.reader import MemorySourceReader
 from evowiki.wikiapp.events import PageSaved, WikiEvent
 from evowiki.wikiapp.repo import Commit, MemoryRepo

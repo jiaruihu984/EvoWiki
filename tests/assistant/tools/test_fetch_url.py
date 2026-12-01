@@ -4,8 +4,8 @@ import threading
 
 import pytest
 
-from evowiki.assistant.tools import fetch_url as fetch_mod
-from evowiki.assistant.tools.fetch_url import (
+from evowiki.sources import fetch_url as fetch_mod
+from evowiki.sources.fetch_url import (
     Fetched,
     FetchError,
     FetchUrlTool,

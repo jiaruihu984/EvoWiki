@@ -1,7 +1,7 @@
 from datetime import timedelta
 from types import SimpleNamespace
 
-from evowiki.assistant.session import MemorySessionStore
+from evowiki.conversation.session import MemorySessionStore
 from evowiki.wikiapp.signals import assistant_rejections
 from tests.assistant.fakes import DRAFT, INFO, T0, run
 

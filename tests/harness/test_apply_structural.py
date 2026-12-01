@@ -4,8 +4,9 @@ from pathlib import Path
 import pytest
 
 from evowiki.agent.tools import ToolResult, ToolSpec
-from evowiki.harness import apply
-from evowiki.harness.pack import EMPTY, HarnessInvalid, HarnessPack
+from evowiki.behavior import apply
+from evowiki.contracts.harness_pack import EMPTY, HarnessInvalid, HarnessPack
+from evowiki.deep import pack_apply
 from evowiki.llm.models import THINKING_PARAM
 from evowiki.llm.usage import Account
 from tests.deep.fakes import component, library
@@ -41,8 +42,8 @@ def test_empty_pack_returns_every_input_object():
     assert apply.hook_steps(EMPTY, "deep.before_write") == ()
     default = ("items",)
     assert apply.spec_parts(EMPTY, "deep.plan", default) is default
-    assert apply.components(EMPTY, [component()]) == ({}, {})
-    assert apply.evoui_examples(EMPTY) == ()
+    assert pack_apply.components(EMPTY, [component()]) == ({}, {})
+    assert pack_apply.evoui_examples(EMPTY) == ()
 
 
 def test_toolset_drops_an_off_tool_and_keeps_order():
@@ -89,7 +90,7 @@ def test_hook_steps_and_spec_parts():
 def test_components_notes_and_presets():
     comps = [component("fixed-one"), configurable()]
     preset = {"name": "复制", "use": "讲复制", "config": CFG}
-    notes, presets = apply.components(P({
+    notes, presets = pack_apply.components(P({
         "H8.component.fixed-one.note": "点按钮看计数",
         "H8.component.steps-demo.presets": [preset]}), comps)
     assert notes == {"fixed-one": "点按钮看计数"}
@@ -100,21 +101,21 @@ def test_components_refuse_the_three_bad_cases():
     comps = [component("fixed-one"), configurable()]
     preset = {"name": "复制", "use": "讲复制", "config": CFG}
     with pytest.raises(HarnessInvalid, match="ghost"):
-        apply.components(P({"H8.component.ghost.note": "x"}), comps)
+        pack_apply.components(P({"H8.component.ghost.note": "x"}), comps)
     with pytest.raises(HarnessInvalid, match="ghost"):
-        apply.components(P({"H8.component.ghost.presets": [preset]}), comps)
+        pack_apply.components(P({"H8.component.ghost.presets": [preset]}), comps)
     with pytest.raises(HarnessInvalid, match="固定内容"):
-        apply.components(P({"H8.component.fixed-one.presets": [preset]}), comps)
+        pack_apply.components(P({"H8.component.fixed-one.presets": [preset]}), comps)
     bad = {**preset, "config": {**CFG, "steps": 1}}
     with pytest.raises(HarnessInvalid, match="^组件 steps-demo 的预设「复制」配置不合法$"):
-        apply.components(P({"H8.component.steps-demo.presets": [bad]}), comps)
+        pack_apply.components(P({"H8.component.steps-demo.presets": [bad]}), comps)
     assert library("pair-demo").get("pair-demo")
 
 
 def test_evoui_examples_returns_valid_and_refuses_invalid():
     ex = json.loads(EXAMPLES.read_text(encoding="utf-8"))[0]
-    got = apply.evoui_examples(P({"H8.deep.evoui_examples": [ex]}))
+    got = pack_apply.evoui_examples(P({"H8.deep.evoui_examples": [ex]}))
     assert got == ({"name": ex["name"], "use": ex["use"], "block": ex["block"], "group": ex["group"]},)
     bad = {**ex, "block": {"nonsense": True}}
     with pytest.raises(HarnessInvalid, match="块不合法"):
-        apply.evoui_examples(P({"H8.deep.evoui_examples": [bad]}))
+        pack_apply.evoui_examples(P({"H8.deep.evoui_examples": [bad]}))

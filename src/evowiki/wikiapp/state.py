@@ -14,7 +14,10 @@ from evowiki.goals.page_fit import PageFit
 from evowiki.goals.reading import Reading
 from evowiki.goals.regions import GoalMap
 from evowiki.goals.review import ReviewSettings
+from evowiki.goals.series import SeriesNote
+from evowiki.goals.series import merge as merge_series
 from evowiki.nodes.model import NodeGraph
+from evowiki.rules.events import RuleDecided
 from evowiki.teach.contracts import SectionLog, TeachingSpec
 from evowiki.wikiapp.events import (
     WHOLE_PAGE_WRITES,
@@ -68,7 +71,6 @@ from evowiki.wikiapp.events import (
     ReviewPostponed,
     ReviewSettingsSet,
     RoughMarked,
-    RuleDecided,
     SectionLogsSaved,
     SeriesUpdated,
     SignalRecorded,
@@ -81,8 +83,6 @@ from evowiki.wikiapp.events import (
     WikiEvent,
     WikiStarted,
 )
-from evowiki.wikiapp.series import SeriesNote
-from evowiki.wikiapp.series import merge as merge_series
 
 ASPECT_CONFIG_VERSION = "aspect-config@v1"
 USAGE_KEEP = 50

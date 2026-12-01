@@ -23,6 +23,7 @@ from evowiki.goals.fold import (
 )
 from evowiki.goals.guardrails import PageSpec
 from evowiki.goals.page_update import UpdateResult, after_k_change, open_page
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.teach.contracts import SectionLog
 from evowiki.wikiapp.events import (
     CellChange,
@@ -40,7 +41,6 @@ from evowiki.wikiapp.kwrite import (
     is_page_stale,  # noqa: F401  (re-export, Task 8 API)
     page_spec,
 )
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.repo import K_SCOPE, Commit, Repo, Snapshot, WikiConflict, WikiInvalid
 from evowiki.wikiapp.sectionlog import logs_event, section_logs
 from evowiki.wikiapp.signals import signal_event

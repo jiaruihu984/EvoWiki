@@ -4,7 +4,7 @@ stores."""
 
 from datetime import timedelta
 
-from evowiki.memory.contracts import EvidenceRef
+from evowiki.contracts.memory import EvidenceRef
 from evowiki.memory.search import authority_status, search
 from evowiki.memory.store import InMemoryMemoryStore, Item
 from evowiki.wikiapp import teachspec as tspec

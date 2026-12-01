@@ -3,10 +3,10 @@ no internal identifier in any row kind phase 3b renders: H3, H8, H9, H10, H11, H
 
 import re
 
+from evowiki.contracts.harness_keys import TOGGLE_TOOLS
 from evowiki.harness import tool_labels
 from evowiki.harness.change_source import before_note, summary
 from evowiki.harness.diff import KeyOp, PackDiff, diff_to_json
-from evowiki.harness.keys import TOGGLE_TOOLS
 from evowiki.harness.round import _lines
 
 IDENT = re.compile(r"(?<![A-Za-z])[a-z_]{3,}")   # a word like Wiki is not an identifier

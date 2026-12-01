@@ -15,8 +15,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from evowiki.assistant.compact import compact_request, worth_summarising
-from evowiki.assistant.session import SessionInfo, SessionState, Turn
-from evowiki.assistant.summary import read_recap, render_handoff
+from evowiki.conversation.session import SessionInfo, SessionState, Turn
+from evowiki.conversation.summary import read_recap, render_handoff
 from evowiki.llm.models import LLMRequest
 
 __all__ = ["CASES", "CompactCase", "case_request", "case_state", "check_case", "false_learning",

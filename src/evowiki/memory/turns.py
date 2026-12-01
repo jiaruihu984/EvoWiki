@@ -1,8 +1,8 @@
 """Reads of the session log by id: the only source of a learner's own words (a recall block, a
 tool result or a rendered profile is never his words)."""
 
-from evowiki.assistant.session import SessionStore, fold
-from evowiki.memory.contracts import PastTurn
+from evowiki.contracts.memory import PastTurn
+from evowiki.conversation.session import SessionStore, fold
 from evowiki.teach.textsim import squash  # wikiapp.guidelines.quoted_in uses the same squash
 
 QUOTE_MIN = 4

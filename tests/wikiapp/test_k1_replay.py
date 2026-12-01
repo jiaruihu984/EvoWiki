@@ -10,7 +10,7 @@ import pytest
 
 from evowiki.belief.aspects import Observe
 from evowiki.goals.contracts import Observation
-from evowiki.wikiapp.llm import CountingGateway
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.organize import organize_stream
 from evowiki.wikiapp.paths import next_path_page, path_page_done
 from evowiki.wikiapp.repo import Commit, MemoryRepo, PgRepo, Repo

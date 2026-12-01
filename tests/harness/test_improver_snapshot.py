@@ -114,7 +114,7 @@ def test_signal_text_and_citation_ids_obey_cutoff_and_heldout_sources(pool, stat
 
 
 def test_read_pack_uses_the_frozen_round_pack_even_when_current_pack_changes(pool, state):
-    from evowiki.harness.pack import HarnessPack
+    from evowiki.contracts.harness_pack import HarnessPack
     from evowiki.store import harness
 
     frozen = HarnessPack(1, {'H1.assistant': 'FROZEN GUIDANCE'})
@@ -147,7 +147,7 @@ def test_recording_clock_excludes_a_round_finished_late_with_an_old_logical_date
 
 def test_same_session_only_actual_preceding_heldout_history_blocks_trace_and_signal(pool, state):
     from evowiki.assistant.pg_store import PgSessionStore
-    from evowiki.assistant.session import SessionInfo
+    from evowiki.conversation.session import SessionInfo
     from evowiki.teach.contracts import Signal
 
     sessions = PgSessionStore(pool)

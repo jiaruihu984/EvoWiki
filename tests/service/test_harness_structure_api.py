@@ -4,8 +4,8 @@ options; GET /wiki/harness/structure lists the static allow-lists. Real Postgres
 import pytest
 from fastapi.testclient import TestClient
 
+from evowiki.contracts import harness_keys as hk
 from evowiki.deep.store import PgLibrary
-from evowiki.harness import keys as hk
 from evowiki.service.app import create_app
 from evowiki.service.harness_defaults import defaults
 from evowiki.store import harness as store

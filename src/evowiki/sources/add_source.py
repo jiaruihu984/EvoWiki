@@ -10,11 +10,11 @@ from typing import IO, Protocol
 
 from psycopg_pool import ConnectionPool
 
-from evowiki.assistant.tools.fetch_url import Fetcher
 from evowiki.clock import Clock
-from evowiki.sources import config, events, store
+from evowiki.sources import config, store
 from evowiki.sources import uses as material_uses
 from evowiki.sources.arxiv import arxiv_pdf_url, arxiv_title
+from evowiki.sources.fetch_url import Fetcher
 from evowiki.sources.importer import ImportJob, image_pages_of
 from evowiki.sources.models import SourceKind, SourceRow
 from evowiki.sources.parse import detect_kind, fetch_and_parse, parse_text
@@ -80,7 +80,7 @@ def file_stem(name: str) -> str:
 
 def add_source(pool: ConnectionPool, runs: SourceRuns, uid: str, *, fetcher: Fetcher,
                upload: Upload | None, fields: Mapping[str, str], use: str | None,
-               clock: Clock, new_id: Callable[[str], str],
+               clock: Clock, new_id: Callable[[str], str], source_added: Callable[..., str],
                named_by: str = "given") -> tuple[SourceRow, bool]:
     """(the source, whether it is new). `fields`: url / text (one of them, or `upload`), title,
     origin, goal_id, page_id, session_id. `named_by`: what a `title` field counts as, "document"
@@ -156,10 +156,10 @@ def add_source(pool: ConnectionPool, runs: SourceRuns, uid: str, *, fetcher: Fet
             # add (listed, matched, imported in full) instead of staying ask-only
             use = "supplement"
         if use is not None:
-            events.source_added(tx.conn, uid, row.source_id, use, now,
-                                goal_id=fields.get("goal_id") or None,
-                                page_id=fields.get("page_id") or None,
-                                session_id=fields.get("session_id") or None)
+            source_added(tx.conn, uid, row.source_id, use, now,
+                         goal_id=fields.get("goal_id") or None,
+                         page_id=fields.get("page_id") or None,
+                         session_id=fields.get("session_id") or None)
             if not created and material_uses.needs_full_run(row, before, use):
                 rerun = material_uses.next_run(tx.conn, uid, row, mode="full")
     if rerun is not None:              # the same file again, now to learn from: read it all

@@ -71,6 +71,7 @@ dev = [
     "httpx>=0.28",
     "reportlab>=4.2",
     "pytest-socket>=0.7",
+    "import-linter>=2.3",
 ]
 
 [tool.uv]
@@ -102,3 +103,38 @@ markers = [
 [tool.ruff]
 line-length = 100
 target-version = "py313"
+
+[tool.importlinter]
+root_package = "evowiki"
+
+[[tool.importlinter.contracts]]
+name = "Product packages import only downward"
+type = "layers"
+containers = ["evowiki"]
+# top first; ":" joins packages of one layer that may import each other. Research-side packages
+# (content, evidence, rep, view, render, pipeline, simulator, rsib, experiments, evaluation) and
+# the top-level modules (clock, i18n, ...) are outside the layers.
+layers = [
+    "service",
+    "harness",
+    "assistant",
+    "obs",
+    "memory",
+    "bot",
+    "profile",
+    "wikiapp",
+    "rules",
+    "deep",
+    "sources",
+    "forge",
+    "conversation",
+    "actions",
+    "behavior",
+    "runtime",
+    "store",
+    "agent",
+    "belief : goals : nodes : teach : wiki",
+    "retrieval",
+    "llm",
+    "contracts",
+]

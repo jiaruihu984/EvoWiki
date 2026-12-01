@@ -2,7 +2,8 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from evowiki.agent.tools import ProposalDraft, ToolSpec
-from evowiki.assistant.contracts import AssistantEvent, Done, MessageIn, MessageOut
+from evowiki.assistant.contracts import AssistantEvent, Done, MessageIn
+from evowiki.conversation.contracts import MessageOut
 
 
 def test_tool_names_are_snake_case():
@@ -40,7 +41,7 @@ def test_message_out_selection_defaults_to_none_and_round_trips():
 
 
 def test_session_out_decisions_default_empty_and_serializes():
-    from evowiki.assistant.contracts import DECISION_INTERNAL, ProposalStateOut, SessionOut
+    from evowiki.conversation.contracts import DECISION_INTERNAL, ProposalStateOut, SessionOut
 
     s = SessionOut(session_id="s", page_id=None, messages=())
     assert s.decisions == ()
@@ -52,7 +53,7 @@ def test_session_out_decisions_default_empty_and_serializes():
 
 
 def test_proposal_state_status_excludes_already_decided():
-    from evowiki.assistant.contracts import ProposalStateOut
+    from evowiki.conversation.contracts import ProposalStateOut
 
     with pytest.raises(ValidationError):
         ProposalStateOut(proposal_id="p", status="already_decided")

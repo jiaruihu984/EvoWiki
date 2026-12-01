@@ -21,10 +21,10 @@ from evowiki.agent.tool_helpers import (
 from evowiki.agent.tools import Source, ToolContext, ToolResult
 from evowiki.content.loaded import LoadedContent
 from evowiki.goals.contracts import OutlineSection
+from evowiki.goals.page_reader import PageStore, WikiPage
 from evowiki.retrieval.embed import Embedder
 from evowiki.schema import PUBLISHABLE
 from evowiki.store.vectors import search_segments
-from evowiki.wikiapp.page_reader import PageStore, WikiPage
 
 DESCRIPTION = ("在用户自己的 Wiki 页面和已审核的内容库里找相关内容。用户问「我之前学过的…」、"
                "或回答前想先看他的 Wiki 里怎么讲时用。返回编号片段和出处（页面段 / 内容库段），"

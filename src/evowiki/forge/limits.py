@@ -16,7 +16,6 @@ L1 = SandboxLimits(wall_s=10.0, fuel=2_000_000_000, memory_bytes=256 << 20, outp
 WS_MAX_FILES = 200
 WS_MAX_BYTES = 1 << 20
 WS_ALLOWED = (r"^[a-z0-9_]+\.py$", r"^schema\.json$", r"^examples\.json$", r"^README\.md$")
-CODER_MAX_TOOL_CALLS = 60          # hard ceiling; the pack's H4.forge.* may only lower it (phase 2)
 CODER_MAX_NUDGES = 2
 GREP_TIMEOUT_S = 0.5               # per line; a model-written regex must not hang the host (spec §10)
 # Repeated-work detector (AWM / ASI; plan P2 T9): read fan-out in successful traces.
@@ -45,7 +44,6 @@ HOST_TOTAL_WALL_S = 30.0           # all executions of one tool run together
 L2 = SandboxLimits(wall_s=600.0, fuel=0, memory_bytes=2 << 30, output_bytes=64 << 10)  # fuel unused
 L2_MAX_PROCESSES = 16              # Job Object active-process cap (pytest + git + ruff, no servers)
 L2_CMD_WALL_S = 600.0              # one run_cmd / one SWE pytest run
-L2_MAX_TOOL_CALLS = 200            # coder ceiling; H4 forge.patch.max_tool_calls may only lower it
 L2_MAX_CHANGED_FILES = 12          # a patch touching more files is refused (reviewability)
 L2_MAX_DIFF_LINES = 600            # added + removed lines
 L2_P2P_MAX_FILES = 60              # selected PASS_TO_PASS test files (import graph); over -> the nearest ones

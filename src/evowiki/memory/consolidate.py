@@ -60,14 +60,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from evowiki.assistant.forgotten import MASKED, Forgotten, forgotten_of
-from evowiki.assistant.session import Entry, SessionState, SessionStore
+from evowiki.contracts.memory import EvidenceRef, ItemKind, MemoryScope, ScopeType
+from evowiki.conversation.forgotten import MASKED, Forgotten, forgotten_of
+from evowiki.conversation.session import Entry, SessionState, SessionStore
 from evowiki.goals.language import Language, language_rule
+from evowiki.goals.profile_note import scoped_line
 from evowiki.llm.gateway import Gateway, ProviderOutputError, ProviderUnavailableError
 from evowiki.llm.models import THINKING_PARAM, LLMCall, LLMRequest
 from evowiki.llm.usage import Account
 from evowiki.memory import forget
-from evowiki.memory.contracts import EvidenceRef, ItemKind, MemoryScope, ScopeType
 from evowiki.memory.index import CORRECTED_ANSWER, mark_answer_corrected
 from evowiki.memory.lander import (
     Deferred,
@@ -81,7 +82,6 @@ from evowiki.memory.lander import (
 from evowiki.memory.search import UNDONE_NOTE, UndoneOf
 from evowiki.memory.store import Episode, Item, MemoryStore, StatusChange, tag, watermark_seq
 from evowiki.memory.turns import verify_quote
-from evowiki.profile.note import scoped_line
 from evowiki.retrieval.embed import Embedder
 from evowiki.teach.textsim import bigram_jaccard, jaccard, normalize
 

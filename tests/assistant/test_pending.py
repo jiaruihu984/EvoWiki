@@ -15,7 +15,7 @@ from evowiki.assistant.pending import (
     args_hash,
 )
 from evowiki.assistant.tools.actions import Grounded
-from evowiki.memory.contracts import EvidenceRef, MemoryScope
+from evowiki.contracts.memory import EvidenceRef, MemoryScope
 from tests.assistant.test_grounded_actions import Undo
 
 

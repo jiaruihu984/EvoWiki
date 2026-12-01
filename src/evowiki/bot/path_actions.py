@@ -15,7 +15,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
-from evowiki.bot.actions import ActionRefused, ActionRow
+from evowiki.actions.ledger import ActionRefused, ActionRow
 from evowiki.store import bot as store
 from evowiki.wikiapp.events import PathRecord
 from evowiki.wikiapp.path_edits import bot_edited, save_path

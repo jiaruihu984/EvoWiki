@@ -5,11 +5,11 @@ from datetime import timedelta
 
 import pytest
 
-from evowiki.bot.actions import ActionLedger, NotDecidable
+from evowiki.actions.ledger import ActionLedger, NotDecidable
 from evowiki.bot.diffs import Names, diff_for
 from evowiki.bot.path_actions import STALE, UNDO_STALE, PathEditExecutor, path_version
 from evowiki.bot.pipeline import dispatch, execute_path_edit, run_daily, stale_path_edits
-from evowiki.bot.settings import DEFAULT_SETTINGS
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
 from evowiki.goals.path_edit import MoveEdit
 from evowiki.store import bot as store
 from evowiki.wikiapp.path_edits import bot_edited, save_path

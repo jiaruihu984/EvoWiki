@@ -4,8 +4,8 @@ from types import SimpleNamespace
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.carryover import CARRY_BUDGET, carry_over, render_carry
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.session import MemorySessionStore, SessionInfo, fold
 from evowiki.assistant.tools.memory import ReadPastTurnTool
+from evowiki.conversation.session import MemorySessionStore, SessionInfo, fold
 from evowiki.goals.context import estimate_tokens
 from evowiki.llm.chat import memory_fenced
 from evowiki.memory.ports import MemoryPorts

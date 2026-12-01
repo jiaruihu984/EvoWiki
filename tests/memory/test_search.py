@@ -3,7 +3,7 @@ from itertools import count
 
 import pytest
 
-from evowiki.memory.contracts import EvidenceRef
+from evowiki.contracts.memory import EvidenceRef
 from evowiki.memory.search import search
 from evowiki.memory.store import Episode, InMemoryMemoryStore, Item
 from evowiki.retrieval.embed import HashingEmbedder

@@ -2,7 +2,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from evowiki.agent import durable
-from evowiki.assistant.session import MemorySessionStore, SessionInfo, fold
+from evowiki.conversation.session import MemorySessionStore, SessionInfo, fold
 from evowiki.goals.context import estimate_tokens
 from evowiki.memory.ports import MemoryPorts
 from evowiki.memory.recall import (

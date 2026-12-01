@@ -7,11 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.forge.binding import accounted
 from evowiki.forge.patch import testdb
 from evowiki.forge.sandbox import SandboxUnavailable
 from evowiki.harness import patching
-from evowiki.harness.pack import HarnessPack
 from evowiki.llm.usage import Account
 
 ACC = Account(user_id="u1", group="rsi")

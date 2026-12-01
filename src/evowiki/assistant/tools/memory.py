@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from evowiki.agent.tool_helpers import SEARCH_CHARS, clip, fail, run_guarded, spec
 from evowiki.agent.tools import ToolContext, ToolResult
-from evowiki.assistant.forgotten import forgotten_of
+from evowiki.conversation.forgotten import forgotten_of
 from evowiki.llm.chat import memory_fenced
 from evowiki.memory.ports import MemoryPorts
 from evowiki.memory.recall import RECALLED_NOTE, recalled_answer

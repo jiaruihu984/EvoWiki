@@ -1,11 +1,11 @@
 """sources/uses.py apply_use: `auto` lets the material decide (via use.guess_material_use) and
-goes through events.source_added and the full import exactly like an explicit use."""
+goes through source_events.source_added and the full import exactly like an explicit use."""
 
 from datetime import UTC, datetime
 
 import pytest
 
-from evowiki.sources import events, store
+from evowiki.sources import store
 from evowiki.sources.flows import START_WAITS_S, retry_start
 from evowiki.sources.models import SectionRow, SourceRow
 from evowiki.sources.runs import MSG_INTERRUPTED
@@ -18,6 +18,7 @@ from evowiki.sources.uses import (
     record_not_started,
     start_unstarted,
 )
+from evowiki.wikiapp import source_events
 from tests.runtime.helpers import make_user
 from tests.sources.test_use import BOOK, PAPER
 
@@ -85,11 +86,11 @@ def test_auto_guesses_paper_exam_and_lecture_notes(users, monkeypatch):
     add(pool, "exam", "2023 年期末考试", ("一、选择题",), text=exam_text())
     add(pool, "notes", "线性代数讲义", BOOK, pages=120)
     seen = []
-    real = events.source_added
-    monkeypatch.setattr(events, "source_added",
+    real = source_events.source_added
+    monkeypatch.setattr(source_events, "source_added",
                         lambda *a, **kw: seen.append(a[3]) or real(*a, **kw))
     runs = Runs()
-    got = {sid: apply_use(pool, runs, "u1", sid, "auto", NOW).use
+    got = {sid: apply_use(pool, runs, "u1", sid, "auto", NOW, source_events.source_added).use
            for sid in ("paper", "exam", "notes")}
     assert got == {"paper": "understand", "exam": "exam", "notes": "learn"}
     assert seen == ["understand", "exam", "learn"]
@@ -104,8 +105,10 @@ def test_auto_is_the_same_as_the_explicit_use(users):
     add(pool, "a", "讲义", BOOK)
     add(pool, "b", "讲义", BOOK)
     runs = Runs()
-    auto = apply_use(pool, runs, "u1", "a", "auto", NOW, session_id="s1")
-    explicit = apply_use(pool, runs, "u1", "b", "learn", NOW, session_id="s1")
+    auto = apply_use(pool, runs, "u1", "a", "auto", NOW, source_events.source_added,
+                     session_id="s1")
+    explicit = apply_use(pool, runs, "u1", "b", "learn", NOW, source_events.source_added,
+                     session_id="s1")
     assert auto.use == explicit.use == "learn"
     assert [j.gen for j in runs.started] == [1, 1]
     with pool.connection() as conn:
@@ -117,7 +120,7 @@ def test_auto_while_still_reading_is_refused_and_records_nothing(users):
     add(pool, "r", "讲义")                         # no sections yet
     runs = Runs()
     with pytest.raises(StillReading) as e:
-        apply_use(pool, runs, "u1", "r", "auto", NOW)
+        apply_use(pool, runs, "u1", "r", "auto", NOW, source_events.source_added)
     assert e.value.detail == "资料还在读"
     assert recorded(pool, "r") == ["ask"] and runs.started == []
 
@@ -130,8 +133,8 @@ def test_a_second_learning_use_starts_nothing_once_the_full_import_is_done(users
         store.set_progress(conn, "u1", "a", {"end": "done", "mode": "full"})
         store.set_progress(conn, "u1", "old", {"end": "done"})
     runs = Runs()
-    assert apply_use(pool, runs, "u1", "a", "auto", NOW).use == "learn"
-    apply_use(pool, runs, "u1", "old", "exam", NOW)
+    assert apply_use(pool, runs, "u1", "a", "auto", NOW, source_events.source_added).use == "learn"
+    apply_use(pool, runs, "u1", "old", "exam", NOW, source_events.source_added)
     assert runs.started == []
 
 
@@ -139,7 +142,7 @@ def test_a_learning_use_while_the_full_run_is_going_starts_nothing(users):
     pool = users
     add(pool, "a", "讲义", BOOK, uses=("ask", "learn"))      # progress {}: a run is going
     runs = Runs()
-    apply_use(pool, runs, "u1", "a", "learn", NOW)
+    apply_use(pool, runs, "u1", "a", "learn", NOW, source_events.source_added)
     assert runs.started == []
 
 
@@ -148,9 +151,9 @@ def test_saying_it_again_after_the_full_run_could_not_start_starts_it(users):
     pool = users
     add(pool, "a", "讲义", BOOK)
     with pytest.raises(RunNotStarted):
-        apply_use(pool, Runs(fail=True), "u1", "a", "learn", NOW)
+        apply_use(pool, Runs(fail=True), "u1", "a", "learn", NOW, source_events.source_added)
     runs = Runs()
-    apply_use(pool, runs, "u1", "a", "learn", NOW)
+    apply_use(pool, runs, "u1", "a", "learn", NOW, source_events.source_added)
     assert [(j.mode, j.gen) for j in runs.started] == [("full", 2)]
     assert recorded(pool, "a") == ["ask", "learn", "learn"]
 
@@ -163,8 +166,8 @@ def test_a_learning_use_after_an_interrupted_or_ask_mode_run_starts_the_full_run
         store.set_progress(conn, "u1", "cut", {"end": "error", "detail": MSG_INTERRUPTED})
         store.set_progress(conn, "u1", "asked", {"end": "done", "mode": "ask"})
     runs = Runs()
-    apply_use(pool, runs, "u1", "cut", "learn", NOW)
-    apply_use(pool, runs, "u1", "asked", "understand", NOW)
+    apply_use(pool, runs, "u1", "cut", "learn", NOW, source_events.source_added)
+    apply_use(pool, runs, "u1", "asked", "understand", NOW, source_events.source_added)
     assert [(j.source_id, j.mode) for j in runs.started] == [("cut", "full"), ("asked", "full")]
 
 
@@ -176,14 +179,14 @@ def test_foreign_unknown_and_deleted_sources_are_not_found(users):
     add(pool, "b", "讲义", BOOK, user="u2")
     for sid in ("a", "b", "nope"):
         with pytest.raises(LookupError):
-            apply_use(pool, Runs(), "u1", sid, "auto", NOW)
+            apply_use(pool, Runs(), "u1", sid, "auto", NOW, source_events.source_added)
 
 
 def test_a_run_that_cannot_start_keeps_the_use_and_says_so(users):
     pool = users
     add(pool, "a", "讲义", BOOK)
     with pytest.raises(RunNotStarted) as e:
-        apply_use(pool, Runs(fail=True), "u1", "a", "auto", NOW)
+        apply_use(pool, Runs(fail=True), "u1", "a", "auto", NOW, source_events.source_added)
     assert recorded(pool, "a") == ["ask", "learn"]
     with pool.connection() as conn:
         progress = store.get_source(conn, "u1", "a").progress
@@ -196,7 +199,7 @@ def test_a_run_that_cannot_start_now_goes_to_the_durable_retries(users):
     pool = users
     add(pool, "a", "讲义", BOOK)
     runs = Runs(fail=True, later=True)
-    apply_use(pool, runs, "u1", "a", "learn", NOW)             # no error: it is retried
+    apply_use(pool, runs, "u1", "a", "learn", NOW, source_events.source_added)   # retried
     assert [(j.source_id, j.gen, j.mode) for j in runs.later] == [("a", 1, "full")]
     with pool.connection() as conn:
         assert "end" not in store.get_source(conn, "u1", "a").progress
@@ -231,7 +234,7 @@ def test_auto_on_a_failed_import_is_its_own_error(users):
     with pool.connection() as conn:
         store.set_status(conn, "u1", "f", status="failed", error="加密，打不开")
     with pytest.raises(ReadFailed) as e:
-        apply_use(pool, Runs(), "u1", "f", "auto", NOW)
+        apply_use(pool, Runs(), "u1", "f", "auto", NOW, source_events.source_added)
     assert e.value.detail == "资料没有读出来" and recorded(pool, "f") == ["ask"]
 
 

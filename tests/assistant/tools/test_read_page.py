@@ -25,7 +25,7 @@ def test_outline_shows_concept_and_cell_ids(store, ctx):
 
 
 def test_empty_title_falls_back_to_page_id(ctx):
-    from evowiki.wikiapp.page_reader import InMemoryPageStore
+    from evowiki.goals.page_reader import InMemoryPageStore
     from tests.assistant.tools.conftest import make_page
     wp = make_page().model_copy(update={"title": ""})
     r = ReadPageTool(InMemoryPageStore({"u1": [wp]})).run({}, ctx)
@@ -35,7 +35,7 @@ def test_empty_title_falls_back_to_page_id(ctx):
 
 
 def test_args_are_described():
-    from evowiki.wikiapp.page_reader import InMemoryPageStore
+    from evowiki.goals.page_reader import InMemoryPageStore
     props = ReadPageTool(InMemoryPageStore({})).spec.parameters["properties"]
     assert props["page_id"].get("description") and props["section_id"].get("description")
 
@@ -63,7 +63,7 @@ def test_errors(store, ctx):
 
 
 def test_long_section_is_clipped(ctx):
-    from evowiki.wikiapp.page_reader import InMemoryPageStore
+    from evowiki.goals.page_reader import InMemoryPageStore
     from tests.assistant.tools.conftest import make_page
     big = InMemoryPageStore({"u1": [make_page(body2="长" * 20000)]})
     r = ReadPageTool(big).run({"section_id": "s2"}, ctx)
@@ -71,7 +71,7 @@ def test_long_section_is_clipped(ctx):
 
 
 def test_spec():
-    from evowiki.wikiapp.page_reader import InMemoryPageStore
+    from evowiki.goals.page_reader import InMemoryPageStore
     s = ReadPageTool(InMemoryPageStore({})).spec
     assert s.name == "read_page" and s.effect == "read" and len(s.description) <= 300
 
@@ -82,7 +82,7 @@ def test_spec():
 ])
 def test_structured_check_without_prose_has_safe_state(page, ctx, answers, status):
     from evowiki.goals.contracts import CheckItem, OutlineSection, SectionRole, SectionText
-    from evowiki.wikiapp.page_reader import READ_SCOPE, InMemoryPageStore
+    from evowiki.goals.page_reader import READ_SCOPE, InMemoryPageStore
 
     check = OutlineSection(id="s5", heading="确认一下", role=SectionRole.CHECK,
                            check=CheckItem(cell="zscore.procedure", stem="Which expression gives a z-score?",
@@ -110,7 +110,7 @@ def test_structured_check_without_prose_has_safe_state(page, ctx, answers, statu
 
 def test_an_unverified_check_is_not_claimed_to_be_generated(page, ctx):
     from evowiki.goals.contracts import CheckItem, OutlineSection, SectionRole
-    from evowiki.wikiapp.page_reader import InMemoryPageStore
+    from evowiki.goals.page_reader import InMemoryPageStore
 
     section = OutlineSection(id="s5", heading="确认一下", role=SectionRole.CHECK,
                              check=CheckItem(cell="zscore.procedure", stem="question",

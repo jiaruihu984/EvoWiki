@@ -80,7 +80,7 @@ def test_ask_user_ends_the_turn_with_its_card_and_no_further_model_call(tmp_path
     assert ask.payload == {"question": QUESTION, "options": ["学过", "没学过"]}
     assert len(prov.chat_calls) == 1
     st = svc._deps.store
-    from evowiki.assistant.session import fold
+    from evowiki.conversation.session import fold
     state = fold(st.info("s1"), st.entries("s1"))
     assert state.pending is not None and state.pending.call.id == "c1"
     # the session is free: nothing holds it (the next send is accepted below)
@@ -158,7 +158,7 @@ def test_history_shows_what_was_asked_and_what_he_replied(tmp_path):
     assert hist[3] == ("assistant", "那从头讲。")
     # an unanswered question at the end: asked, and no 「没有回答」 sent as if he had said it
     _send(svc, "再考考我")
-    from evowiki.assistant.session import fold
+    from evowiki.conversation.session import fold
     st = svc._deps.store
     state = fold(st.info("s1"), st.entries("s1"))
     assert state.turns[-1].asks == (QUESTION,) and state.pending is not None
@@ -170,7 +170,7 @@ def test_a_message_with_files_or_a_quote_is_a_new_request(tmp_path):
     _send(svc, "帮我学 PCA")
     list(svc.send("u1", "s1", MessageIn(text="看这段", selection={"text": "协方差矩阵"})))
     assert not any(m.role == "tool" for m in prov.chat_calls[1].messages)
-    from evowiki.assistant.session import fold
+    from evowiki.conversation.session import fold
     st = svc._deps.store
     assert fold(st.info("s1"), st.entries("s1")).pending is None
 
@@ -203,7 +203,7 @@ def test_the_ask_backend_scripts_both_variants():
 def test_a_rating_of_a_question_names_the_question_in_its_signal(tmp_path):
     """👍 / 👎 on a turn that ended on a question (the question card's own thumbs) is the same
     rating of that turn's message; the stored entry and the harness signal carry the question."""
-    from evowiki.assistant.contracts import RatingIn
+    from evowiki.conversation.contracts import RatingIn
     from evowiki.wikiapp.signals import assistant_feedback, assistant_ratings, rated_answers
     svc, _ = _svc(tmp_path, [ASK])
     _send(svc, "帮我学 PCA")
@@ -241,7 +241,7 @@ def test_the_words_a_question_comes_with_are_the_turns_text(tmp_path):
     types = [e.type for e in evs]
     shown = "".join(e.text for e in evs if e.type == "text_delta")
     assert shown == words and types.index("text_delta") < types.index("ask")
-    from evowiki.assistant.session import fold
+    from evowiki.conversation.session import fold
     st = svc._deps.store
     state = fold(st.info("s1"), st.entries("s1"))
     assert state.messages[-1].text.count(words) == 1

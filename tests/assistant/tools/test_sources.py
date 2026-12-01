@@ -1,16 +1,16 @@
 import pytest
 
-from evowiki.agent.source_tools import (
-    READ_DESCRIPTION,
-    ListSourcesTool,
-    ReadSourceTool,
-    SearchSourceTool,
-)
 from evowiki.agent.tool_helpers import SECTION_CHARS
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.tools import build_tools
 from evowiki.belief.aspects import AspectKView
 from evowiki.retrieval.embed import HashingEmbedder
+from evowiki.sources.agent_tools import (
+    READ_DESCRIPTION,
+    ListSourcesTool,
+    ReadSourceTool,
+    SearchSourceTool,
+)
 from evowiki.sources.reader import MemorySourceReader, PooledSourceReader
 from tests.assistant.tools._source_fakes import INJECT, seed_pg
 from tests.assistant.tools._source_fakes import page_text as _pages

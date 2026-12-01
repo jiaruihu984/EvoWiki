@@ -15,6 +15,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
+from evowiki.contracts.harness_steps import Preset
 from evowiki.deep.components import check_schema, instantiate
 from evowiki.deep.contracts import (
     InteractiveDraft,
@@ -23,7 +24,6 @@ from evowiki.deep.contracts import (
     RenderCheck,
     RenderChecker,
 )
-from evowiki.harness.steps import Preset
 from evowiki.i18n import current_language, tr
 
 LIBRARY_SECTION = "library"       # InteractiveDraft needs a section id; a library component has none

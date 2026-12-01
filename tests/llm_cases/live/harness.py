@@ -26,8 +26,9 @@ from evowiki.runtime.llm import (
     runtime_gateway_config,
     runtime_providers,
 )
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.runtime.usage import runtime_tier_configs
-from evowiki.wikiapp.llm import CountingGateway, GatewayJsonLLM
+from evowiki.wikiapp.llm import GatewayJsonLLM
 from tests.runtime.llm_helpers import MemoryAttemptLog, MemoryCallLog
 
 ENV_FILE = Path(os.environ.get("EVOWIKI_ENV_FILE") or Path(__file__).resolve().parents[3] / ".env")

@@ -48,12 +48,12 @@ from evowiki.deep.components import graded_config
 from evowiki.deep.evoui import node_keys, quizzes
 from evowiki.deep.store import AssetStore, StoredAsset
 from evowiki.goals.contracts import Observation
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.block_progress import Progress, ProgressStore
 from evowiki.wikiapp.block_visibility import guard_asset_write
 from evowiki.wikiapp.kchange import k_changed
 from evowiki.wikiapp.kwrite import Ids, apply_in_memory, observation_events
 from evowiki.wikiapp.lineage import asset_artifact
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.repo import Commit, Repo, Snapshot, WikiInvalid
 from evowiki.wikiapp.signals import signal_event
 from evowiki.wikiapp.wiki_schemas import (

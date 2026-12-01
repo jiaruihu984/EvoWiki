@@ -41,7 +41,7 @@ from evowiki.wikiapp.views import page_out
 from evowiki.wikiapp.wiki_schemas import HandEditIn, HandEditOut, HandEditSectionIn
 
 if TYPE_CHECKING:
-    from evowiki.bot.actions import ActionLedger
+    from evowiki.actions.ledger import ActionLedger
 
 KIND = "hand_edit"                # the ledger row
 SAVE_ACTION = "hand_edit"

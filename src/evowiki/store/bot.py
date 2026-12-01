@@ -12,8 +12,8 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from evowiki.agent.effects import payload_hash
-from evowiki.bot.settings import DEFAULT_SETTINGS, BotSettings
-from evowiki.bot.suppression import Counters
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS, BotSettings
+from evowiki.contracts.bot_suppression import Counters
 from evowiki.store.db import fetch_all, fetch_one
 
 MEMORY_FORGET_KIND = "memory_forget"    # memory/forget_fact.py
@@ -336,7 +336,7 @@ def all_user_ids(conn: psycopg.Connection) -> list[str]:
 
 
 def last_seen(conn: psycopg.Connection) -> dict[str, datetime | None]:
-    """Every user with when his client was last in front of him (`bot.settings.bot_serves`)."""
+    """Every user with when his client was last in front of him (`contracts.bot_settings.bot_serves`)."""
     return {r["user_id"]: r["last_seen_at"]
             for r in fetch_all(conn, "select user_id, last_seen_at from app_user order by user_id")}
 

@@ -1,9 +1,9 @@
 from types import SimpleNamespace
 
+from evowiki.contracts.harness_pack import EMPTY
 from evowiki.harness import evalset_redlines
 from evowiki.harness.diff import PackDiff
 from evowiki.harness.improver import ImproverRun
-from evowiki.harness.pack import EMPTY
 
 
 def result(passed, dollars, seconds, calls):

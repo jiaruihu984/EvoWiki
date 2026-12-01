@@ -40,10 +40,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
+from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.deep.agent import SnapshotSeqs
 from evowiki.goals.fold import Page
 from evowiki.harness.diff import PackDiff, apply_diff, diff_to_json, h12_tool
-from evowiki.harness.pack import HarnessPack
 from evowiki.llm.models import ModelRef
 from evowiki.teach import spec_ops
 from evowiki.teach.contracts import ParamPatchOp, SpecPatchOp, TeachingSpec

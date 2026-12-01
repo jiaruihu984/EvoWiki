@@ -12,8 +12,8 @@ from typing import Literal
 
 from evowiki.bot.labels import kind_zh, md, md_hm
 from evowiki.bot.rules import Intent
-from evowiki.bot.settings import BotSettings, effective_paused
-from evowiki.bot.suppression import Counters, suppressed_until
+from evowiki.contracts.bot_settings import BotSettings, effective_paused
+from evowiki.contracts.bot_suppression import Counters, suppressed_until
 
 SkipReason = Literal["paused", "kind_off", "cap_reached", "cooldown", "suppressed", "empty", "busy"]
 SKIP_REASONS: tuple[SkipReason, ...] = ("paused", "kind_off", "cap_reached", "cooldown",

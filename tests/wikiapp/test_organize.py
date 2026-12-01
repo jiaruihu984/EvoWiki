@@ -4,6 +4,7 @@ from evowiki.belief.aspects import Declare
 from evowiki.goals.contracts import FOLDABLE_ROLES, Band, CheckItem
 from evowiki.goals.diagnostic import _shuffled
 from evowiki.goals.fold import set_pinned
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import (
     PageOpened,
     PageRecord,
@@ -12,7 +13,6 @@ from evowiki.wikiapp.events import (
     WikiEvent,
 )
 from evowiki.wikiapp.goal import _taught
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.organize import organize_stream
 from evowiki.wikiapp.page import mark_done, open_page_flow
 from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict

@@ -1,6 +1,6 @@
 from evowiki.agent.tools import Source, ToolResult
-from evowiki.assistant.status_line import EN_OPERATIONS, LINES, StatusNames, status_line
-from evowiki.assistant.tool_rows import done_row
+from evowiki.conversation.status_line import EN_OPERATIONS, LINES, StatusNames, status_line
+from evowiki.conversation.tool_rows import done_row
 
 
 def test_all_builtin_tools_have_semantic_english_operations():

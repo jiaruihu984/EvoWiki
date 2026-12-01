@@ -250,7 +250,7 @@ def test_flow_second_goal_sees_started_page_and_unstarted_path_pages():
     """A 3-page path whose first page was created, then a second goal: the second path prompt
     lists the started page (as a page, with its status: no body yet) and only the not-started path
     pages."""
-    from evowiki.wikiapp.llm import CountingGateway
+    from evowiki.runtime.llm_calls import CountingGateway
     from evowiki.wikiapp.paths import next_path_page
     from evowiki.wikiapp.repo import MemoryRepo
     from tests.wikiapp.goal_script import push_no_question

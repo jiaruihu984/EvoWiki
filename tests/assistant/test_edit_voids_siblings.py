@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from evowiki.assistant.edit_executor import AssistantEditExecutor, assistant_key
-from evowiki.assistant.session import MemorySessionStore, SessionInfo
+from evowiki.conversation.session import MemorySessionStore, SessionInfo
 
 T = datetime(2026, 11, 4, tzinfo=UTC)
 

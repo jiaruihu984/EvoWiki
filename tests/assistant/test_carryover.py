@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from evowiki.assistant.carryover import RECENT_CHARS, RECENT_TURNS, CarryOver, carry_over
 from evowiki.assistant.compact import CLOSE_MIN_TOKENS
-from evowiki.assistant.session import MemorySessionStore, SessionInfo
+from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef

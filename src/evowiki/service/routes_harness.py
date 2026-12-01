@@ -13,8 +13,8 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from evowiki.harness import keys as hk
-from evowiki.harness.keys import KEYS
+from evowiki.contracts import harness_keys as hk
+from evowiki.contracts.harness_keys import KEYS
 from evowiki.harness.round import HRound, run_round
 from evowiki.memory.forget import hidden_of
 from evowiki.obs.exporter import hidden_run
@@ -106,7 +106,7 @@ class HarnessStructureOut(BaseModel):
 
 @router.get("/harness/structure", response_model=HarnessStructureOut)
 def get_structure(svc: Svc, uid: User):
-    """The static allow-lists behind the structural keys (anchors in harness/keys.py)."""
+    """The static allow-lists behind the structural keys (anchors in contracts/harness_keys.py)."""
     check_user(svc, uid)
     tools = [ToolToggleOut(agent=a, tool=t, locked=False)
              for a, ts in hk.TOGGLE_TOOLS.items() for t in ts]

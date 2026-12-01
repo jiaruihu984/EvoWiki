@@ -1,9 +1,9 @@
 """The DBOS workflow `evowiki.source_match` (materials design §7 D): when a supplement material
-has finished importing, find the user's pages it covers (`sources.match`), record the wiki
+has finished importing, find the user's pages it covers (`wikiapp.source_match`), record the wiki
 event `SourceMatched` and wake the Bot, which turns it into a 资料更新 suggestion.
 
 `start_match` is the import's `on_ready` hook; `start_match_after_use` is the 资料加入 hook
-(`sources.events.source_added`) for a `supplement` use added after the import ended. Both look at
+(`wikiapp.source_events.source_added`) for a `supplement` use added after the import ended. Both look at
 the material's uses before starting anything: only a material with no use yet or a `supplement`
 use is matched; one that is only a chat attachment (`ask`) or was added to learn / understand /
 prepare an exam returns without a workflow, so its id `source_match:<user>:<source>` stays free
@@ -44,9 +44,13 @@ from evowiki.clock import Clock
 from evowiki.goals.observe import JsonLLM
 from evowiki.llm.run_context import traced_entry
 from evowiki.retrieval.embed import Embedder
+from evowiki.runtime.llm_calls import LLM_BUDGET, LLM_UNAVAILABLE, LLMUnavailable
 from evowiki.sources import store
 from evowiki.sources.locate import locate_json
-from evowiki.sources.match import (
+from evowiki.store.wiki import WikiEventConflict
+from evowiki.wikiapp.events import MatchedPage, SourceMatched, WikiEvent
+from evowiki.wikiapp.repo import Commit, Repo, WikiConflict
+from evowiki.wikiapp.source_match import (
     CANDIDATES,
     MIN_SCORE,
     Candidate,
@@ -56,12 +60,8 @@ from evowiki.sources.match import (
     page_text,
     section_head,
 )
-from evowiki.store.wiki import WikiEventConflict
-from evowiki.wikiapp.events import MatchedPage, SourceMatched, WikiEvent
-from evowiki.wikiapp.llm import LLM_BUDGET, LLM_UNAVAILABLE, LLMUnavailable
-from evowiki.wikiapp.repo import Commit, Repo, WikiConflict
 
-log = logging.getLogger("evowiki.sources.match_flow")
+log = logging.getLogger("evowiki.wikiapp.source_match_flow")
 
 EMBED_BATCH = 64
 COMMIT_TRIES = 3
@@ -130,7 +130,7 @@ def start_match(user_id: str, source_id: str) -> None:
 
 
 def start_match_after_use(user_id: str, source_id: str, use_id: str) -> None:
-    """The 资料加入 hook (`sources.events.source_added`) for a `supplement` use. That use is
+    """The 资料加入 hook (`wikiapp.source_events.source_added`) for a `supplement` use. That use is
     written in the caller's transaction, not committed yet: a workflow started now could read the
     uses without it and end for good under its fixed id. So a short thread waits until the use
     row is visible (at most USE_WAIT_S; a rolled-back use is logged and nothing starts), then

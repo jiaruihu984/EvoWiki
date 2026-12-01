@@ -46,7 +46,7 @@ def test_build_services_wires_the_assistant_only_with_a_gateway(db_url, pool, mo
         assert svc.gateway is not None and isinstance(svc.assistant, AssistantService)
         # cross-session memory is wired: the turn's ports and the three tools
         from evowiki.assistant.durable import durable_turn_deps
-        from evowiki.assistant.session import SessionInfo
+        from evowiki.conversation.session import SessionInfo
         from evowiki.memory.lander import AutoRuleGuard, S3PreferenceLander
         from evowiki.memory.store import PgMemoryStore
 

@@ -90,7 +90,8 @@ from psycopg_pool import ConnectionPool
 from evowiki.agent.trace import REPLAY_RUN_PREFIX, REPLAY_TRIGGER
 from evowiki.forge.patch import land as forge_land
 from evowiki.harness import diff as diff_mod
-from evowiki.harness.change_source import ROLLBACK_REFUSED, undo_change
+from evowiki.harness.change_source import undo_change
+from evowiki.runtime.harness_outcomes import ROLLBACK_REFUSED
 from evowiki.store import forge_patch as patch_store
 from evowiki.store import harness as pack_store
 from evowiki.store import harness_rsi, pinned

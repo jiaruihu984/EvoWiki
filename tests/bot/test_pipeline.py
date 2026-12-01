@@ -7,8 +7,8 @@ from evowiki.bot import pipeline
 from evowiki.bot.facts import new_event_ids
 from evowiki.bot.pipeline import dispatch, run_daily, scan_events, undispatched
 from evowiki.bot.schedule import Slot
-from evowiki.bot.settings import DEFAULT_SETTINGS
-from evowiki.bot.suppression import Counters
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
+from evowiki.contracts.bot_suppression import Counters
 from evowiki.goals.contracts import Aspect, Observation
 from evowiki.store import bot as store
 from evowiki.wikiapp.events import PageOpened, PathRecord, PathSaved, WikiEvent

@@ -54,12 +54,12 @@ from evowiki.goals.path_edit import (
 )
 from evowiki.nodes import UndoConflict
 from evowiki.nodes.model import NodeGraph, NodeRec, Relation
+from evowiki.runtime.llm_calls import CountingGateway, LLMUnavailable
 from evowiki.wikiapp.events import PageSaved, PathRecord, PathSaved, WikiEvent
 from evowiki.wikiapp.graph_changes import NOT_UNDOABLE, undo_split
 from evowiki.wikiapp.graph_sync import graph_events
 from evowiki.wikiapp.kchange import k_changed
 from evowiki.wikiapp.kwrite import Ids, apply_in_memory
-from evowiki.wikiapp.llm import CountingGateway, LLMUnavailable
 from evowiki.wikiapp.node_split import ask_split, split_events, split_step
 from evowiki.wikiapp.path_order import page_needs, stored_index
 from evowiki.wikiapp.paths import _record, path_items, shown

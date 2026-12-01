@@ -10,8 +10,8 @@ from evowiki.agent.effects import payload_hash
 from evowiki.bot.facts import remedial_is_current
 from evowiki.bot.labels import md_hm
 from evowiki.bot.schedule import local_day_bounds
-from evowiki.bot.suppression import Reaction, suppressed_until
-from evowiki.bot.suppression import react as react_counters
+from evowiki.contracts.bot_suppression import Reaction, suppressed_until
+from evowiki.contracts.bot_suppression import react as react_counters
 from evowiki.store import bot as store
 from evowiki.store.bot import ActionRow, SuggestionRow
 

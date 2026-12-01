@@ -9,6 +9,7 @@ import pytest
 from evowiki.goals.blocks import Block
 from evowiki.goals.path import goal_key
 from evowiki.nodes.model import NodeRec
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import GoalMapSaved, GraphSaved
 from evowiki.wikiapp.goal import (
     create_goal_from_blocks,
@@ -16,7 +17,6 @@ from evowiki.wikiapp.goal import (
     enter_region,
     stop_draft,
 )
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.map_edits import edit_map
 from evowiki.wikiapp.maps import map_out
 from evowiki.wikiapp.repo import MemoryRepo, WikiConflict, WikiInvalid

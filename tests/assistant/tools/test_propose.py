@@ -8,7 +8,7 @@ from evowiki.assistant.tools.propose import (
     without_heading,
 )
 from evowiki.goals.contracts import SectionState
-from evowiki.wikiapp.page_reader import InMemoryPageStore
+from evowiki.goals.page_reader import InMemoryPageStore
 
 ADD = {"kind": "add_section", "section_id": "s2", "heading": "一个例子",
        "text": "身高 180，均值 170，标准差 5，z=2。", "why": "用户刚问过怎么算",

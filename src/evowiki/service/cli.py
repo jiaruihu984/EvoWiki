@@ -220,7 +220,7 @@ def _add_bot_hook(svc, clock) -> None:
         raise RuntimeError("no durable runtime (DBOS) to register the Bot on")
 
     # the runtime must exist before DBOS launches: launch recovers pending workflows (a bot_tick)
-    from evowiki.wikiapp.llm import CountingGateway
+    from evowiki.runtime.llm_calls import CountingGateway
     durable.install(durable.BotRuntime(svc.pool, clock, svc.new_id,
                                        rsi=bot_rsi_runner(svc),
                                        actions=getattr(svc, "actions", None),

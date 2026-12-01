@@ -4,7 +4,7 @@ about the learner live in the teaching spec and the profile, this package only p
 
 
 def __getattr__(name: str):
-    # lazy: `memory.contracts` is imported by modules that must not load the store / assistant
+    # lazy: `contracts.memory` is imported by modules that must not load the store / assistant
     if name == "MemoryPorts":
         from evowiki.memory.ports import MemoryPorts
         return MemoryPorts

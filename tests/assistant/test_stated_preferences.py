@@ -11,7 +11,6 @@ import pytest
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import run_turn
-from evowiki.assistant.session import MemorySessionStore, SessionInfo, fold, session_out
 from evowiki.assistant.skills import library
 from evowiki.assistant.tools.actions import (
     ALREADY_IN_FORCE,
@@ -21,12 +20,13 @@ from evowiki.assistant.tools.actions import (
 )
 from evowiki.assistant.wiki import WikiData
 from evowiki.bot.executors_profile import ProfileFactExecutor
+from evowiki.contracts.memory import EvidenceRef, MemoryScope
+from evowiki.conversation.session import MemorySessionStore, SessionInfo, fold, session_out
 from evowiki.deep.tools import preread_spec
+from evowiki.goals.profile_note import HOW, WHO, line_key
 from evowiki.llm.chat import ChatTurn, ToolCall
-from evowiki.memory.contracts import EvidenceRef, MemoryScope
 from evowiki.profile.context import context_for
 from evowiki.profile.derive import derived
-from evowiki.profile.note import HOW, WHO, line_key
 from evowiki.profile.store import PgProfileStore
 from evowiki.wikiapp import teachspec as tspec
 from evowiki.wikiapp.events import PageSaved, WikiEvent

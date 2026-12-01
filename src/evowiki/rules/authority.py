@@ -27,10 +27,10 @@ Per item:
 from collections.abc import Callable
 
 from evowiki.rules.decisions import NO_DECISIONS, Decisions
+from evowiki.rules.events import DecisionVia, RuleDecided
 from evowiki.teach.contracts import TeachingSpec
 from evowiki.teach.rule_authority import Actor, RuleAuthorityError, settle_items
 from evowiki.teach.textsim import normalize
-from evowiki.wikiapp.events import DecisionVia, RuleDecided
 
 __all__ = ["Actor", "RuleAuthorityError", "check", "settle"]
 

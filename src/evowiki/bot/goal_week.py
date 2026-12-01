@@ -32,7 +32,7 @@ from zoneinfo import ZoneInfo
 from evowiki.belief.aspects import AspectKView, Observe
 from evowiki.bot.facts import _wrong_answers
 from evowiki.bot.facts_types import GoalWeek, StuckPage, WeakPrereq
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
 from evowiki.goals.contracts import Band, split_cell
 from evowiki.goals.guardrails import ASPECT_ZH
 from evowiki.goals.path_edit import Item, apply_edits

@@ -3,7 +3,7 @@ activity list. Read-only."""
 
 from datetime import datetime, timedelta
 
-from evowiki.bot.actions import can_undo
+from evowiki.actions.ledger import can_undo
 from evowiki.bot.bot_schemas import (
     ActivityOut,
     WhyGate,

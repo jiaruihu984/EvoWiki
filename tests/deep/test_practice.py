@@ -13,6 +13,7 @@ from evowiki.deep.tools import SubmitTool, Workspace
 from evowiki.deep.writer import PageWriter, WriteFailed
 from evowiki.goals.contracts import SectionRole
 from evowiki.llm.budget import JobBudget
+from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style
 from evowiki.wikiapp.refine_apply import refine_input
 from evowiki.wikiapp.refine_spec import WikiSpecSource
 from tests.deep.fakes import (
@@ -63,7 +64,7 @@ def test_a_card_practice_writes_one_block_without_a_plan_and_submits_it(env):  #
     assert ds.count("deep.write") == 2 and res.calls == 2
     first = ds.requests[0]
     assert first.purpose == "deep.write" and first.prompt_version == agent.PROMPT_VERSION
-    assert first.system.startswith(PRACTICE_SYSTEM)
+    assert first.system.startswith(prepend_style(PRACTICE_SYSTEM, DEFAULT_LANGUAGE_STYLE))
     names = {t.name for t in first.tools}
     assert names == {"read_k", "read_page", "read_spec", "read_ref", "draw_visual", "write_block", "render_check",
                      "finish"}

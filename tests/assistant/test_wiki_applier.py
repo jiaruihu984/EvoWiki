@@ -9,10 +9,10 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from evowiki.actions.ledger import STALE_DETAIL
 from evowiki.agent.tools import ProposalDraft
 from evowiki.assistant.loop import TurnDeps
 from evowiki.assistant.service import AssistantService
-from evowiki.assistant.session import MemorySessionStore
 from evowiki.assistant.wiki import (
     APPLY_ACTION,
     NOT_ORGANIZED,
@@ -23,7 +23,7 @@ from evowiki.assistant.wiki import (
     added_role,
 )
 from evowiki.belief.aspects import Declare
-from evowiki.bot.actions import STALE_DETAIL
+from evowiki.conversation.session import MemorySessionStore
 from evowiki.goals.contracts import Band, SectionRole
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.service.app import create_app

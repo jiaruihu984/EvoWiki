@@ -16,26 +16,36 @@ from typing import TYPE_CHECKING, Any
 from evowiki.agent.tools import ProposalDraft, Tool
 from evowiki.assistant.attachments import AttachmentGone, attachment_out, ensure_usable
 from evowiki.assistant.contracts import (
-    DECISION_INTERNAL,
     DETAIL_MAX,
     AssistantEvent,
-    AttachmentOut,
     KnownAnswerOut,
     KnownItemOut,
     MessageIn,
     ProposalDecisionOut,
-    ProposalStateOut,
-    RatingIn,
-    RatingOut,
     SessionCreateIn,
     SessionCreateOut,
     SessionListOut,
-    SessionOut,
     SessionSummaryOut,
 )
 from evowiki.assistant.loop import TurnDeps, turn_tools_of
 from evowiki.assistant.ports import ProposalApplier
-from evowiki.assistant.session import (
+from evowiki.assistant.turn_runs import (
+    AssistantUnavailable,
+    DbosTurnRuns,
+    InlineTurnRuns,
+    TurnJob,
+    TurnRuns,
+)
+from evowiki.assistant.wiki import ApplyRefused
+from evowiki.conversation.contracts import (
+    DECISION_INTERNAL,
+    AttachmentOut,
+    ProposalStateOut,
+    RatingIn,
+    RatingOut,
+    SessionOut,
+)
+from evowiki.conversation.session import (
     SessionInfo,
     answer_turn,
     conversation_title,
@@ -47,19 +57,11 @@ from evowiki.assistant.session import (
     session_out,
     turn_asks,
 )
-from evowiki.assistant.turn_runs import (
-    AssistantUnavailable,
-    DbosTurnRuns,
-    InlineTurnRuns,
-    TurnJob,
-    TurnRuns,
-)
-from evowiki.assistant.wiki import ApplyRefused
 from evowiki.llm.usage import BudgetExceededError
 from evowiki.sources.chat_cite import cited_ids
 
 if TYPE_CHECKING:
-    from evowiki.bot.actions import ActionLedger
+    from evowiki.actions.ledger import ActionLedger
 
 log = logging.getLogger(__name__)
 
@@ -217,8 +219,8 @@ class AssistantService:
         if self._ledger is None:
             return out
         out = self._with_action_cards(user_id, out)
+        from evowiki.actions.ledger import can_undo
         from evowiki.assistant.edit_executor import assistant_key
-        from evowiki.bot.actions import can_undo
         decisions = list(out.decisions)
         at = {d.proposal_id: i for i, d in enumerate(decisions)}
         extra: list[ProposalStateOut] = []
@@ -311,7 +313,7 @@ class AssistantService:
     def read_tools(self, session_id: str) -> dict[str, Tool]:
         """This session's read-only tools as a turn would build them now, by name (a harness replay
         answers a read the traced turn never made with them, `harness.replay_assistant`)."""
-        from evowiki.harness.pack import EMPTY
+        from evowiki.contracts.harness_pack import EMPTY
         tools = turn_tools_of(self._deps.tools, self._deps.store.info(session_id), self._deps.clock(), EMPTY)
         return {t.spec.name: t for t in tools if t.spec.effect == "read"}
 
@@ -446,8 +448,8 @@ class AssistantService:
         page_version: no check); `auto_undo` -> the click is the approval: a row is created
         approved and executed at once (undoable), and a decline leaves no row. A pending row
         never expires."""
+        from evowiki.actions.ledger import NotDecidable, can_undo
         from evowiki.assistant.edit_executor import assistant_key, proposal_action
-        from evowiki.bot.actions import NotDecidable, can_undo
         ledger = self._ledger
         assert ledger is not None
         key = assistant_key(proposal_id)

@@ -11,6 +11,7 @@ import pytest
 from evowiki.goals.blocks import Block
 from evowiki.goals.intake import SourceToc, TocSection
 from evowiki.goals.reading import ReadingPlan, ReadingUnit, UnitSpan
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources.labels import paragraphs
 from evowiki.wikiapp import goal as goal_mod
 from evowiki.wikiapp import goal_sources
@@ -21,7 +22,6 @@ from evowiki.wikiapp.events import (
     ReadingSaved,
 )
 from evowiki.wikiapp.goal import GOAL_IN_PROGRESS, DraftResult
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.reading import (
     MSG_PLAN_NOT_FRESH,
     MSG_PLAN_OTHER_SOURCE,

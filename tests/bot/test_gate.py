@@ -2,8 +2,8 @@ from datetime import UTC, datetime, timedelta
 
 from evowiki.bot.gate import SKIP_REASONS, GateContext, GateDecision, allow_check, gate
 from evowiki.bot.rules import Intent
-from evowiki.bot.settings import DEFAULT_SETTINGS
-from evowiki.bot.suppression import Counters
+from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
+from evowiki.contracts.bot_suppression import Counters
 
 NOW = datetime(2026, 10, 14, 8, 0, tzinfo=UTC)
 

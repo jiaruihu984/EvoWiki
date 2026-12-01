@@ -14,8 +14,9 @@ import json
 
 import pytest
 
-from evowiki.assistant.contracts import MessageIn, Selection
+from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import quotes_wrong_answer
+from evowiki.conversation.contracts import Selection
 from evowiki.goals.language import language_rule
 from evowiki.goals.rewrite_knobs import REWRITE_KNOBS, feedback_instruction
 from evowiki.llm.chat import ChatTurn

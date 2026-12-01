@@ -21,7 +21,6 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 
-from evowiki.assistant.tools.fetch_url import Fetcher
 from evowiki.service.deps import Services, current_user, get_services
 from evowiki.service.routes_wiki import Events, item_events
 from evowiki.service.source_schemas import (
@@ -45,11 +44,13 @@ from evowiki.sources.add_source import (
     too_large_detail,
 )
 from evowiki.sources.cleanup import sweep_ask_attachments
+from evowiki.sources.fetch_url import Fetcher
 from evowiki.sources.importer import ImportJob
 from evowiki.sources.models import SourceRow, Use
 from evowiki.sources.parse import default_fetcher
 from evowiki.sources.titles import clean_title
 from evowiki.store.locks import user_writer
+from evowiki.wikiapp import source_events
 from evowiki.wikiapp.exam_view import exam_summary
 
 Svc = Annotated[Services, Depends(get_services)]
@@ -132,7 +133,8 @@ def _import(svc: Services, uid: str, fetcher: Fetcher, file: UploadFile | None,
     """`add_source` with its refusals as HTTP errors (`routes_revise` imports through it too)."""
     try:
         return add_source(svc.pool, svc.sources, uid, fetcher=fetcher, upload=file,
-                          fields=fields, use=use, clock=svc.clock, new_id=svc.new_id)
+                          fields=fields, use=use, clock=svc.clock, new_id=svc.new_id,
+                          source_added=source_events.source_added)
     except TooLarge as e:
         raise HTTPException(413, e.detail) from e
     except UnsupportedFile as e:
@@ -233,7 +235,8 @@ def post_use(source_id: str, body: UseIn, svc: Svc, uid: User) -> UseOut:
     an error. See `sources.uses.needs_full_run`."""
     try:
         added = material_uses.apply_use(svc.pool, svc.sources, uid, source_id, body.use,
-                                        svc.clock(), goal_id=body.goal_id, page_id=body.page_id,
+                                        svc.clock(), source_events.source_added,
+                                        goal_id=body.goal_id, page_id=body.page_id,
                                         session_id=body.session_id)
     except (material_uses.StillReading, material_uses.ReadFailed) as e:
         raise HTTPException(409, e.detail) from e

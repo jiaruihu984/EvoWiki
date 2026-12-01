@@ -15,8 +15,8 @@ from typing import Any
 from evowiki.belief.aspects import AspectEvent
 from evowiki.goals.contracts import cell_id
 from evowiki.llm.gateway import Gateway
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.kchange import feedback_know
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.organize import Writing, organize_stream
 from evowiki.wikiapp.page import open_page_flow
 from evowiki.wikiapp.paths import next_path_page

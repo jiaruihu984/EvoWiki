@@ -40,7 +40,7 @@ function askBody(o: O, c: string): void {
   if (o.payload === null || typeof o.payload !== "object" || Array.isArray(o.payload)) throw new ContractError(`${c}.payload must be an object`);
 }
 
-/** A finished tool row's fields (ToolEnd, ToolCallOut; assistant/tool_rows.py): each optional (an older server sends none). */
+/** A finished tool row's fields (ToolEnd, ToolCallOut; conversation/tool_rows.py): each optional (an older server sends none). */
 function toolRow(o: O, c: string): void {
   for (const k of ["label", "group", "group_label"]) if (o[k] !== undefined) str(o, k, c);
   optArr(o, "items", c, strItem(c)); optArr(o, "refs", c, source);

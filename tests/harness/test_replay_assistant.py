@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from evowiki.agent.fence import fence
 from evowiki.agent.tools import (
     ActionCard,
     ActionItem,
@@ -22,20 +23,19 @@ from evowiki.agent.tools import (
 from evowiki.agent.trace import REPLAY_RUN_PREFIX, REPLAY_TRIGGER
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import READ_STUB, REFUSED, SYSTEM, run_turn
+from evowiki.contracts.harness_pack import EMPTY, HarnessInvalid, HarnessPack
+from evowiki.contracts.prompt_steps import apply_marks
 from evowiki.deep.agent import SnapshotSeqs
 from evowiki.harness import replay_assistant as ra
 from evowiki.harness.diff import KeyOp, PackDiff
-from evowiki.harness.pack import EMPTY, HarnessInvalid, HarnessPack
 from evowiki.harness.replay import Case
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import USER_VERSION, Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.prices import Price, PriceTable
-from evowiki.llm.prompt_steps import apply_marks
 from evowiki.llm.scripted import ScriptedChatProvider
 from evowiki.llm.usage_control import UsageControl
-from evowiki.sources.config import fence
 from evowiki.store import harness as store_harness
 from evowiki.store.db import fetch_all, fetch_one
 from evowiki.store.llm_logs import PgCallLog
@@ -138,7 +138,7 @@ def world(pool, tmp_path, every_skill):
     gw, _ = gateway(tmp_path, "rec", [all_four(), ChatTurn(tool_calls=(tc("read_k", 5),)),
                                       answer("原来的回答")], log=PgCallLog(pool))
     from evowiki.assistant.loop import TurnDeps
-    from evowiki.assistant.session import MemorySessionStore
+    from evowiki.conversation.session import MemorySessionStore
     store = MemorySessionStore()
     store.create(INFO)
     deps = TurnDeps(gateway=gw.with_harness(lambda uid: pack), tools=recording_tools(),
@@ -459,7 +459,7 @@ def skill_world(pool, tmp_path):
         pack = store_harness.load_pack(conn, "u1")
     gw, _ = gateway(tmp_path, "rec", _skill_script(), log=PgCallLog(pool))
     from evowiki.assistant.loop import TurnDeps
-    from evowiki.assistant.session import MemorySessionStore
+    from evowiki.conversation.session import MemorySessionStore
     store = MemorySessionStore()
     store.create(INFO)
     deps = TurnDeps(gateway=gw.with_harness(lambda uid: pack), tools=recording_tools(),
@@ -502,8 +502,8 @@ def test_a_changed_skill_read_cannot_load_todays_skill(skill_world):
 
 def test_a_replay_ends_on_a_question_and_the_text_shows_it(pool, tmp_path):
     from evowiki.assistant.loop import TurnDeps
-    from evowiki.assistant.session import MemorySessionStore
     from evowiki.assistant.tools.ask_user import AskUserTool
+    from evowiki.conversation.session import MemorySessionStore
     make_user(pool, "u1")
     ask = [ChatTurn(tool_calls=(tc("ask_user", 1, question="你想用它做什么？"),))]
     gw, _ = gateway(tmp_path, "rec", ask, log=PgCallLog(pool))

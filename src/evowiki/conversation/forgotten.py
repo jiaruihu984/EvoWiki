@@ -14,8 +14,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from evowiki.assistant.session import SessionState, Turn
-from evowiki.assistant.summary import Evidence, Recap, render_handoff
+from evowiki.conversation.session import SessionState, Turn
+from evowiki.conversation.summary import Evidence, Recap, render_handoff
 from evowiki.store.bot import MEMORY_FORGET_KIND
 
 MASKED = "（这部分内容他要求忘掉，这里不再提供）"

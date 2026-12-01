@@ -8,6 +8,7 @@ from dataclasses import replace
 
 import pytest
 
+from evowiki.contracts.harness_pack import EMPTY as EMPTY_PACK
 from evowiki.harness.change_source import spec_ops_of, summary, undo_change
 from evowiki.harness.diff import (
     KeyOp,
@@ -20,7 +21,6 @@ from evowiki.harness.diff import (
     refused_keys,
 )
 from evowiki.harness.improver import BANNED, ImproverRun
-from evowiki.harness.pack import EMPTY as EMPTY_PACK
 from evowiki.harness.round import RULE_LOCKED, STALE_SPEC, HarnessRounds
 from evowiki.rules.guard import PASS, GuardResult
 from evowiki.service.harness_defaults import defaults

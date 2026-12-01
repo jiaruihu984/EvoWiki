@@ -14,6 +14,7 @@ import json
 
 import pytest
 
+from evowiki.contracts.prompt_steps import STEPS
 from evowiki.evaluation.compact import (
     COMPRESSION_MIN_INPUT,
     EVAL_PURPOSE,
@@ -33,7 +34,6 @@ from evowiki.forge.policy import violation
 from evowiki.llm.gateway import Gateway, LLMParseError
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef
-from evowiki.llm.prompt_steps import STEPS
 from evowiki.llm.scripted import ScriptedChatProvider
 
 GEN, JUDGE = ModelRef(provider="scripted", model="writer"), ModelRef(provider="scripted", model="judge")

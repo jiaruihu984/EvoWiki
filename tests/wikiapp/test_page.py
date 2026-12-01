@@ -5,6 +5,7 @@ import pytest
 from evowiki.belief.aspects import Declare, Observe
 from evowiki.goals.contracts import Band, Observation
 from evowiki.llm.gateway import Gateway
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import (
     DiffNote,
     PageOpened,
@@ -13,7 +14,6 @@ from evowiki.wikiapp.events import (
     UsageAdded,
     WikiEvent,
 )
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.page import (
     is_page_stale,
     mark_done,

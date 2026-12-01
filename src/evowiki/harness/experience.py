@@ -339,7 +339,7 @@ def _object_publisher(pool, user_id: str, key: str):
 
 def update_object_digests(pool, user_id: str, gateway, account, *, now: datetime) -> int:
     """Coalesce writes by object and content fingerprint; no query-specific model cache."""
-    from evowiki.bot.settings import effective_paused
+    from evowiki.contracts.bot_settings import effective_paused
     from evowiki.memory.forget import generation_guard
     from evowiki.store import dreaming
     from evowiki.store.bot import get_settings

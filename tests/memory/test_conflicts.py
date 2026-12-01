@@ -8,6 +8,8 @@ from datetime import timedelta
 import pytest
 
 from evowiki.assistant.contracts import MemoryConflictResolveIn
+from evowiki.contracts.memory import EvidenceRef, MemoryScope
+from evowiki.goals.profile_note import WHO, line_key
 from evowiki.llm.gateway import LLMParseError
 from evowiki.memory.conflicts import (
     CONFLICTS_PURPOSE,
@@ -18,9 +20,7 @@ from evowiki.memory.conflicts import (
     checked,
     drop_with,
 )
-from evowiki.memory.contracts import EvidenceRef, MemoryScope
 from evowiki.memory.store import Item, PgMemoryStore
-from evowiki.profile.note import WHO, line_key
 from evowiki.wikiapp import teachspec as tspec
 from evowiki.wikiapp.preferences import land_preference
 from tests.assistant.test_stated_preferences import ctx, own_items, prefs_env, remember
@@ -187,7 +187,7 @@ def test_keeping_a_decision_revokes_his_rule(lib):
 
 
 def test_an_undo_after_a_later_change_is_refused(lib):
-    from evowiki.bot.actions import NotDecidable
+    from evowiki.actions.ledger import NotDecidable
     svc = _service(lib)
     svc.check("u1", _script([{"ids": ["mem_d1", lib.line], "why": "x"}]).gateway(), None)
     [g] = svc.open("u1")
@@ -268,8 +268,8 @@ class _Checker:
 
 
 def test_replace_with_a_profile_line_lands_it_and_undo_takes_it_back(lib):
+    from evowiki.goals.profile_note import WANT
     from evowiki.memory.conflicts import Replacement
-    from evowiki.profile.note import WANT
 
     svc = _service(lib)
     svc.check("u1", _script([{"ids": [lib.line, "mem_d1"], "why": "时间对不上"}]).gateway(), None)
@@ -295,7 +295,7 @@ def test_replace_with_a_profile_line_lands_it_and_undo_takes_it_back(lib):
 
 
 def test_only_who_and_want_lines_are_profile_entries(lib):
-    from evowiki.profile.note import HOW, WANT
+    from evowiki.goals.profile_note import HOW, WANT
     lib.profile.update("u1", lambda p: p.model_copy(update={"owned": {
         WHO: (LINE,), WANT: ("想学统计",), HOW: ("喜欢先看例子",), "已经会的": ("会求导",)}}))
     lines = {e.text: e.section for e in _service(lib).library("u1") if e.category == "profile"}
@@ -305,7 +305,7 @@ def test_only_who_and_want_lines_are_profile_entries(lib):
 def test_where_is_the_bare_domain_or_the_page_title_and_the_source_names_its_chat(lib, pool):
     from psycopg.types.json import Jsonb
 
-    from evowiki.profile.note import FactMeta
+    from evowiki.goals.profile_note import FactMeta
     from evowiki.wikiapp.preferences import DELETED
     assert remember(lib, ctx("数学题都先解释符号", mid="m4"), quote="数学题都先解释符号",
                     text="数学题都先解释符号", domain="数学").error is None

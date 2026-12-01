@@ -33,26 +33,26 @@ from typing import Any, Literal
 
 from psycopg_pool import ConnectionPool
 
+from evowiki.contracts.harness_keys import h12_tool_key, is_forged_opt_in, key_of
+from evowiki.contracts.prompt_steps import STEP_BY_KEY
 from evowiki.harness import forge_entries, forging, tool_labels
 from evowiki.harness.diff import PackDiff, diff_from_json, h12_tool
-from evowiki.harness.keys import h12_tool_key, is_forged_opt_in, key_of
 from evowiki.i18n import current_language, tr
-from evowiki.llm.prompt_steps import STEP_BY_KEY
 from evowiki.rules import authority
+from evowiki.runtime.harness_outcomes import MAX_SHOWN_POINTS, points
 from evowiki.store import harness as store
 from evowiki.store import harness_rsi
 from evowiki.store.db import fetch_all, fetch_one
 from evowiki.teach import spec_ops
 from evowiki.teach.contracts import (
     HARNESS_REF,
-    AnchorDelta,
     ChangeOut,
     OutcomeOut,
     ParamPatchOp,
     PatchBody,
     PatchStatus,
 )
-from evowiki.teach.layer2.outcomes import NOTE_ROLLBACK_BLOCKED, UNIT_B, effect_line
+from evowiki.teach.layer2.outcomes import UNIT_B, effect_line
 from evowiki.teach.render import param_effect
 from evowiki.teach.spec_registry import SpecRegistry
 
@@ -65,10 +65,8 @@ STATUS: dict[str, PatchStatus] = {"applied": "personal_accepted", "undone": "rol
 UNDO_WHY = "撤销了这次改动"
 NEWER = "这次改动之后，同一个设置又被改过了，要先撤销后面那次"
 ROLLBACK_LOCKED = "这次改动碰到的讲解规则现在是你的了，不能自动撤回"
-ROLLBACK_REFUSED = "rollback_refused"     # observation note: confirmed harmful, its undo was refused
 FORGE_ROW = "这次改动在运行设置的改动里撤销"
 SOURCE_DELETED = "来源会话已删除，这次改动不能撤销"
-MAX_SHOWN_POINTS = 20
 
 
 def _cost_note(before: float | None, after: float | None) -> str:
@@ -316,15 +314,6 @@ def _rows(conn, user_id: str) -> list[harness_rsi.ChangeRow]:
         (user_id, LIMIT))]
 
 
-def points(obs: list[harness_rsi.ObsRow], prefix: str = PREFIX) -> list[OutcomeOut]:
-    """The observation points as outcome points, oldest first; a refused rollback reads as one a
-    newer change held back (`effect_line`'s NOTE_ROLLBACK_BLOCKED). `prefix`: the row id's."""
-    return [OutcomeOut(change_id=prefix + o.change_id, at=o.at, verdict=o.verdict,
-                       deltas=tuple(AnchorDelta.model_validate(d) for d in o.deltas),
-                       note=NOTE_ROLLBACK_BLOCKED if o.note == ROLLBACK_REFUSED else o.note)
-            for o in obs]
-
-
 def _why(row: harness_rsi.ChangeRow, titles: Mapping[str, str] | None = None) -> str:
     """The round's reason, then (H3 ops) what the tool did before."""
     reason, note = row.reason or "", before_note(row.diff, titles)
@@ -337,7 +326,7 @@ def change_out(row: harness_rsi.ChangeRow, can_undo: bool,
                obs: list[harness_rsi.ObsRow] | None = None,
                titles: Mapping[str, str] | None = None) -> ChangeOut:
     """`obs`: the change's observation points (oldest first); the outcome is the newest one's."""
-    pts = points(obs or [])
+    pts = points(obs or [], PREFIX)
     status = STATUS[row.status]
     gone = status == "rolled_back"
     if pts:
@@ -355,17 +344,6 @@ def change_out(row: harness_rsi.ChangeRow, can_undo: bool,
                      and h12_tool(diff_from_json(row.diff)[0]) is not None,
                      outcome=pts[-1].verdict if pts else "pending",
                      effect=tuple(pts[-MAX_SHOWN_POINTS:]), effect_line=line)
-
-
-def outcome_fields(obs: list[harness_rsi.ObsRow], *, prefix: str, rolled_back: bool
-                   ) -> dict[str, Any]:
-    """ChangeOut's outcome / effect / effect_line from observation points (none: {}), as the h_
-    rows carry them; a code patch row (`forgep:`) uses it for its harness observation points."""
-    pts = points(obs, prefix)
-    if not pts:
-        return {}
-    return {"outcome": pts[-1].verdict, "effect": tuple(pts[-MAX_SHOWN_POINTS:]),
-            "effect_line": effect_line(pts[-1], rolled_back=rolled_back, unit=UNIT_B)}
 
 
 def _obs(conn, user_id: str, rows: list[harness_rsi.ChangeRow]) -> dict[str, list[harness_rsi.ObsRow]]:
@@ -431,7 +409,7 @@ def undo_change(conn, user_id: str, change_id: str, *, registry: SpecRegistry | 
     row = harness_rsi.ChangeRow(**row)
     if row.status != "applied":
         raise ValueError("这次改动已经不在生效中，不能再撤销")
-    if row.diff.get("source_deleted"):        # harness.forget: its quoted words were removed
+    if row.diff.get("source_deleted"):        # memory.forget_rsi: its quoted words were removed
         raise ValueError(SOURCE_DELETED)
     if _newer_touch(_rows(conn, user_id), row):
         raise ValueError(NEWER)

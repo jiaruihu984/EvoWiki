@@ -77,6 +77,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from evowiki.contracts.intake import IntakeError
 from evowiki.goals.intake import (
     _PREFIX,
     DATA_NOTE,
@@ -85,7 +86,6 @@ from evowiki.goals.intake import (
     SOURCE_OUTLINE_BLOCK,
     SOURCE_REFERENCE_BLOCK,
     ConceptRef,
-    IntakeError,
     IntakeRelation,
     LinkRole,
     SourceToc,

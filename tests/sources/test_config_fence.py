@@ -1,8 +1,8 @@
-"""sources/config.fence: material text is untrusted data — neither the data markers nor the
-prompt-guidance markers (llm/prompt_steps ⟦g:…⟧ / ⟦/g⟧) inside it keep their meaning."""
+"""agent/fence.fence: material text is untrusted data — neither the data markers nor the
+prompt-guidance markers (contracts/prompt_steps ⟦g:…⟧ / ⟦/g⟧) inside it keep their meaning."""
 
-from evowiki.llm.prompt_steps import apply_marks
-from evowiki.sources.config import DATA_BEGIN, DATA_END, DATA_NOTE, fence
+from evowiki.agent.fence import DATA_BEGIN, DATA_END, DATA_NOTE, fence
+from evowiki.contracts.prompt_steps import apply_marks
 
 
 def test_fence_wraps_the_text_after_the_note():

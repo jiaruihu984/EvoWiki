@@ -17,9 +17,9 @@ from evowiki.agent.loop import Converse, LoopResult, run_loop
 from evowiki.agent.spec import AgentSpec, LoopLimits, RequestState
 from evowiki.agent.tools import Tool, ToolContext, ToolResult, ToolSpec
 from evowiki.agent.trace import NO_TRACE, TraceSink, finish_failed
-from evowiki.harness.keys import HOOK_OUTPUT_MAX, REPORT_NOTE_MAX
-from evowiki.harness.pack import HarnessInvalid
-from evowiki.harness.steps import HookStep
+from evowiki.contracts.harness_keys import HOOK_OUTPUT_MAX, REPORT_NOTE_MAX
+from evowiki.contracts.harness_pack import HarnessInvalid
+from evowiki.contracts.harness_steps import HookStep
 from evowiki.llm.chat import ChatMessage, ChatRequest, ToolDef
 from evowiki.llm.models import LLMCall
 

@@ -181,6 +181,7 @@ def _harness(svc: Services) -> "HarnessRounds":
     from evowiki.store.trace import PgTraceSink
     from evowiki.store.usage import usage_tz
     from evowiki.wikiapp.spec_store import RepoSignals, RepoSpecRegistry
+    from evowiki.wikiapp.teachspec import effective_spec
 
     repo = PgRepo(svc.pool)
     sessions = PgSessionStore(svc.pool)
@@ -207,7 +208,7 @@ def _harness(svc: Services) -> "HarnessRounds":
         library=getattr(svc.deep, "library", None),
         render=getattr(svc.deep, "checker", None),
         patch=_patch_hooks(svc), forge=_forge_hooks(svc),
-        sessions=sessions, ledger=svc.actions, guard=harness_guard(repo, svc.gateway),
+        sessions=sessions, ledger=svc.actions, guard=harness_guard(repo, svc.gateway, effective_spec),
         assistant_replay=lambda gw: pg_deps(svc.pool, gw, trace=trace),
         evidence=evaluate, propose_only=not JUDGE_CALIBRATED, redlines=harness_redlines(),
         regression=harness_regression(), evals=harness_evals(), relevant=harness_relevant(), patch_regression=harness_patch_regression(),

@@ -18,8 +18,7 @@ from typing import Annotated
 
 from pydantic import Field, TypeAdapter
 
-from evowiki.harness.anchors import H1_CLOSED_STEPS, H4_MAX_RAISE, IMPROVER_AGENTS, IMPROVER_DIMS
-from evowiki.harness.keys import (
+from evowiki.contracts.harness_keys import (
     Key,
     h2_key,
     h12_tool_key,
@@ -27,9 +26,10 @@ from evowiki.harness.keys import (
     key_of,
     needs_approval,
 )
-from evowiki.harness.pack import HarnessInvalid, HarnessPack, Value, validate
-from evowiki.harness.tool_names import is_builtin
-from evowiki.llm.prompt_steps import STEP_BY_KEY
+from evowiki.contracts.harness_pack import HarnessInvalid, HarnessPack, Value, validate
+from evowiki.contracts.prompt_steps import STEP_BY_KEY
+from evowiki.contracts.tool_names import is_builtin
+from evowiki.harness.anchors import H1_CLOSED_STEPS, H4_MAX_RAISE, IMPROVER_AGENTS, IMPROVER_DIMS
 from evowiki.teach.contracts import ParamPatchOp, SpecPatchOp
 from evowiki.teach.spec_ops import body_key
 
@@ -271,7 +271,7 @@ _PURPOSE_AGENT = {"deep.": "deep", "assistant.": "assistant"}
 
 def _step_agents(step_key: str) -> frozenset[str]:
     """The case agents whose runs an H1 step's guidance reaches (by its purposes, and the purpose
-    whose prompt carries it: `llm.prompt_steps`); a step used by both → both."""
+    whose prompt carries it: `contracts.prompt_steps`); a step used by both → both."""
     step = STEP_BY_KEY.get(step_key)
     if step is None:
         return frozenset()

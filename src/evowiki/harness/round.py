@@ -117,6 +117,10 @@ from typing import TYPE_CHECKING, Any, Literal
 from psycopg_pool import ConnectionPool
 
 from evowiki.agent.trace import NO_TRACE, NotReplayable, TraceSink
+from evowiki.behavior.apply import forge_tier
+from evowiki.contracts.harness_keys import key_of
+from evowiki.contracts.harness_pack import HarnessInvalid, HarnessPack, Value
+from evowiki.contracts.harness_steps import parse_examples, parse_presets
 from evowiki.deep.contracts import RenderChecker
 from evowiki.deep.library import ComponentLibrary
 from evowiki.deep.llm import DeepLLM
@@ -126,7 +130,6 @@ from evowiki.harness import forge_entries, skills
 from evowiki.harness import gate as gate_mod
 from evowiki.harness import judge as judge_mod
 from evowiki.harness.anchors import MIN_CASES, SMOKE_CASES, THIN_NOTICE_AFTER
-from evowiki.harness.apply import forge_tier
 from evowiki.harness.cases import CaseSet, assistant_cases, select_cases, with_assistant
 from evowiki.harness.change_source import (
     _cost_note,
@@ -163,10 +166,8 @@ from evowiki.harness.fast_check import FastDeps, FastResult, fast_check
 from evowiki.harness.forging import ForgeHooks, promote_for
 from evowiki.harness.improver import Composition, ImproverDeps, _said, component_infos, run_improver
 from evowiki.harness.judge import Comparison, JudgeConfigs, JudgeUnavailable
-from evowiki.harness.keys import key_of
 from evowiki.harness.leak import CaseWords, added_only, added_text, leaks
 from evowiki.harness.observe import ObserveDeps, ObserveResult, observe_changes
-from evowiki.harness.pack import HarnessInvalid, HarnessPack, Value
 from evowiki.harness.patch_gate import HarnessPatchGate, deep_encoder
 from evowiki.harness.patching import PatchHooks, PatchProposal
 from evowiki.harness.replay import (
@@ -178,7 +179,6 @@ from evowiki.harness.replay import (
 )
 from evowiki.harness.replay_assistant import AssistantReplayDeps, check_turn, pg_deps
 from evowiki.harness.snapshot import SnapshotBoundary
-from evowiki.harness.steps import parse_examples, parse_presets
 from evowiki.harness.triage import worth_a_round
 from evowiki.llm.gateway import RECORD_MAX_ATTEMPTS, Gateway
 from evowiki.llm.log import CallStore
@@ -212,7 +212,7 @@ from evowiki.wikiapp.signals import (
 )
 
 if TYPE_CHECKING:
-    from evowiki.assistant.session import SessionStore
+    from evowiki.conversation.session import SessionStore
     from evowiki.harness.evalset_redlines import Regression
 
 log = logging.getLogger("evowiki.harness.round")

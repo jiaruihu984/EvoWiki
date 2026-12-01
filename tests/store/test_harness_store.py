@@ -6,7 +6,7 @@ import psycopg
 import pytest
 
 from evowiki.content.models import Lang
-from evowiki.harness.pack import HarnessInvalid
+from evowiki.contracts.harness_pack import HarnessInvalid
 from evowiki.store import harness as store
 from evowiki.store import prompts
 from evowiki.store.db import fetch_all

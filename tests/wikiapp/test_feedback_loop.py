@@ -4,9 +4,9 @@ import pytest
 
 from evowiki.deep.contracts import LibraryComponent, Probe, RenderCheck
 from evowiki.deep.store import MemoryAssetStore
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.teach.contracts import PageFeedbackIn
 from evowiki.wikiapp.feedback_loop import page_feedback_loop, undo_feedback
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.page import set_fold
 from evowiki.wikiapp.repo import WikiConflict
 from evowiki.wikiapp.understand import PURPOSE, REPAIR_TURNS, restates

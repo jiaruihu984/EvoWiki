@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from evowiki.agent.tool_helpers import fail, run_guarded, spec
 from evowiki.agent.tools import ToolContext, ToolResult
-from evowiki.assistant.contracts import MemoryConflictOut
+from evowiki.contracts.memory import MemoryConflictOut
 from evowiki.memory.conflicts import CATEGORY_ZH, where_text
 
 SOURCE_ZH = {"chat": "聊天里说的", "consolidation": "从对话里整理的", "rule_page": "规则页手写的",

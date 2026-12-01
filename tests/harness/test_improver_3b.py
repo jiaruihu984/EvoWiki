@@ -8,19 +8,19 @@ from dataclasses import replace
 
 import pytest
 
-from evowiki.deep.library import MemoryLibrary
-from evowiki.harness import improver as improver_mod
-from evowiki.harness import improver_prompt
-from evowiki.harness.diff import KeyOp, PackDiff, refuse
-from evowiki.harness.improver import ImproverRun, component_infos, run_improver
-from evowiki.harness.keys import (
+from evowiki.contracts.harness_keys import (
     HOOK_MAX_TOOL_CALLS,
     HOOK_TEXT_MAX,
     HOOKS,
     LOCKED_TOOLS,
     TOGGLE_TOOLS,
 )
-from evowiki.harness.pack import EMPTY
+from evowiki.contracts.harness_pack import EMPTY
+from evowiki.deep.library import MemoryLibrary
+from evowiki.harness import improver as improver_mod
+from evowiki.harness import improver_prompt
+from evowiki.harness.diff import KeyOp, PackDiff, refuse
+from evowiki.harness.improver import ImproverRun, component_infos, run_improver
 from evowiki.service.harness_defaults import defaults
 from tests.deep.fakes import component
 from tests.deep.test_components import CFG, configurable
@@ -97,8 +97,8 @@ def test_read_pack_lists_exactly_the_measured_assistant_keys(pool):
     """Harness 3b follow-up 3 (rule R1): the assistant keys read_pack lists are exactly those an
     assistant replay measures: H1.assistant, the built-in tools' H2 texts, H3 switch-offs, H4
     max_tool_calls and the two H5 elide keys."""
+    from evowiki.contracts.tool_names import TOOLS
     from evowiki.harness.diff import ASSISTANT_MEASURED
-    from evowiki.harness.tool_names import TOOLS
     text = _pack(pool)
     names = set(KEY_ROW.findall(text))
     listed = {n for n in names if n.split(".")[1] == "assistant" or n == "H1.assistant"}

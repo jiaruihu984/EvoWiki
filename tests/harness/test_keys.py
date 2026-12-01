@@ -1,5 +1,5 @@
-from evowiki.harness.keys import KEY_BY_NAME, KEYS, h1_key, h2_key, is_h2
-from evowiki.llm.prompt_steps import STEPS
+from evowiki.contracts.harness_keys import KEY_BY_NAME, KEYS, h1_key, h2_key, is_h2
+from evowiki.contracts.prompt_steps import STEPS
 
 
 def test_every_step_has_an_h1_key():

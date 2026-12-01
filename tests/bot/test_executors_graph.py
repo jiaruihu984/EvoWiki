@@ -6,20 +6,20 @@ from datetime import timedelta
 
 import pytest
 
-from evowiki.bot.actions import STALE_DETAIL, ActionLedger, NotDecidable, can_undo
+from evowiki.actions.ledger import STALE_DETAIL, ActionLedger, NotDecidable, can_undo
 from evowiki.bot.bot_schemas import ActionOut
 from evowiki.bot.executors_assistant import SCOPES, action_level, register_assistant_executors
 from evowiki.bot.executors_graph import GRAPH_SCOPES, MOVED, graph_fingerprint
 from evowiki.bot.executors_profile import FORGET_KIND
 from evowiki.bot.executors_profile import KIND as PROFILE_FACT
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
 from evowiki.goals.contracts import CheckItem
 from evowiki.goals.review import schedule
 from evowiki.nodes import Relation
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.store import bot as store
 from evowiki.wikiapp.events import PageSaved, WikiEvent
 from evowiki.wikiapp.followup import PURPOSE as CONFIRM_PURPOSE
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.node_state import atomic_of
 from evowiki.wikiapp.path_order import shown
 from evowiki.wikiapp.repo import Commit, PgRepo, WikiConflict
@@ -425,7 +425,7 @@ def test_known_confirm_right_keeps_it_and_answers_only_once(env):
     assert res["correct"] and not res["undone"]
     assert env.ledger.get_by_key(out.idempotency_key).status == "executed"
     assert not shown(state(env).paths[PATH_ID])[0].skipped           # the path is never skipped
-    from evowiki.bot.actions import ActionRefused
+    from evowiki.actions.ledger import ActionRefused
     with pytest.raises(ActionRefused, match="已经答过"):
         ex.confirm("u1", out, 0)
 

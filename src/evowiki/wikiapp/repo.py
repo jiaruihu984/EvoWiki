@@ -50,6 +50,7 @@ from evowiki.belief.aspects import (
     AspectKView,
     TrustedPrereqs,
 )
+from evowiki.rules.events import RuleDecided
 from evowiki.runtime.aspect_beliefs import load_aspects, record_aspect_events, replay_aspects
 from evowiki.store.artifacts import MemoryArtifacts, current_run_id, put_lineage
 from evowiki.store.aspects import AspectEventConflict, last_aspect_seq
@@ -104,7 +105,6 @@ from evowiki.wikiapp.events import (
     ReviewPostponed,
     ReviewSettingsSet,
     RoughMarked,
-    RuleDecided,
     SectionLogsSaved,
     SeriesUpdated,
     TeachingSpecSaved,

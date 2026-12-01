@@ -58,8 +58,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from evowiki.agent.effects import payload_hash
-from evowiki.memory.contracts import EvidenceRef, MemoryScope, Provenance
-from evowiki.profile.note import FACT_SECTIONS, WHO, add_fact, line_key
+from evowiki.contracts.memory import EvidenceRef, MemoryScope, Provenance
+from evowiki.goals.profile_note import FACT_SECTIONS, WHO, add_fact, line_key
 from evowiki.store import bot as ledger_store
 from evowiki.store.bot import ActionRow
 from evowiki.teach.rule_judge import Against
@@ -415,7 +415,7 @@ def _land_fact(repo: Repo, snap: Snapshot, *, text: str, section: str | None, ol
         row = _row(snap.user_id, kind=FACT_KIND, scope=FACT_SCOPE, summary=STATED_TITLE + text,
                    why=why, content=content, key=key, now=now, new_id=new_id, executed=True,
                    undo=dict(content))
-        from evowiki.profile.note import FactMeta
+        from evowiki.goals.profile_note import FactMeta
         m = FactMeta.model_validate({**meta, "action_id": row.action_id})
         with pool.connection() as conn, conn.transaction():
             got = _insert(conn, row)

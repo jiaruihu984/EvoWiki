@@ -389,7 +389,7 @@ def test_scopes_table():
     assert scopes(wev(PageMarksCleared(job_id="h_1"))) == {ANY}
     assert scopes(guideline("g")) == {"guidelines"}
     # a rule decision lands in its spec save's commit and is what the spec checkpoint reads
-    from evowiki.wikiapp.events import RuleDecided
+    from evowiki.rules.events import RuleDecided
     assert scopes(wev(RuleDecided(decision_id="rd1", rule_id="si1", text="t", text_key="t",
                                   action="revoked", via="ui"))) == {"spec"}
 

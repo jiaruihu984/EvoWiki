@@ -3,9 +3,10 @@ from pathlib import Path
 
 import pytest
 
+from evowiki.agent.fence import DATA_BEGIN, DATA_END
 from evowiki.llm.providers import ProviderRejectedError
 from evowiki.llm.usage import Account, BudgetExceededError
-from evowiki.sources.config import DATA_BEGIN, DATA_END
+from evowiki.runtime.llm_calls import PURPOSE_GROUPS, LLMUnavailable
 from evowiki.sources.glossary import (
     HEAD_CHARS,
     GlossaryEntry,
@@ -17,7 +18,7 @@ from evowiki.sources.glossary import (
     is_tautology,
 )
 from evowiki.sources.models import SectionRow
-from evowiki.wikiapp.llm import JSON_PROMPT_VERSION, PURPOSE_GROUPS, LLMUnavailable
+from evowiki.wikiapp.llm import JSON_PROMPT_VERSION
 from tests.sources._fakes import FakeLLM
 
 RECORDED = Path(__file__).parents[1] / "fixtures" / "sources" / "recorded"

@@ -10,9 +10,9 @@ guard's semantic check (`rules.guard`). Pure."""
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from evowiki.rules.events import RuleDecided
 from evowiki.teach.contracts import SpecItem, SpecScope
 from evowiki.teach.textsim import near_duplicate
-from evowiki.wikiapp.events import RuleDecided
 
 BLOCKING = ("rejected", "revoked")
 CLEARING = ("reaccepted", "taken_over")

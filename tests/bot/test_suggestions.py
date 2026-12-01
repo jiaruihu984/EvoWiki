@@ -4,7 +4,7 @@ import pytest
 
 from evowiki.bot.pipeline import dispatch
 from evowiki.bot.suggestions import BotConflict, badge, list_suggestions, react
-from evowiki.bot.suppression import Counters
+from evowiki.contracts.bot_suppression import Counters
 from evowiki.store import bot as store
 from tests.runtime.helpers import make_user
 

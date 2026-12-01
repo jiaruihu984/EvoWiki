@@ -174,8 +174,8 @@ def test_blocks_entered_one_level_then_a_point_opened_over_http(wiki, services):
     path, hung on that point; 继续拆细 (POST /wiki/nodes/{id}/split with map_id) adds the
     point's parts to that map only."""
     from evowiki.goals.blocks import Block
+    from evowiki.runtime.llm_calls import CountingGateway
     from evowiki.wikiapp.goal import create_goal_from_blocks, stop_draft
-    from evowiki.wikiapp.llm import CountingGateway
     from evowiki.wikiapp.repo import PgRepo
 
     client, s = wiki

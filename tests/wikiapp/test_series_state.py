@@ -3,9 +3,9 @@ not depend on the order in which pages commit."""
 
 import pytest
 
+from evowiki.goals.series import SeriesUpdate, merge
 from evowiki.wikiapp.events import SeriesUpdated, WikiEvent
 from evowiki.wikiapp.repo import MemoryRepo
-from evowiki.wikiapp.series import SeriesUpdate, merge
 from evowiki.wikiapp.state import apply_event, replay
 from tests.runtime.helpers import T0
 from tests.wikiapp.test_paths import big_goal

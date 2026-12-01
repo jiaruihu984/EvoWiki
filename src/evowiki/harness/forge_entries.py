@@ -21,9 +21,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from evowiki.contracts.tool_names import TOOLS
 from evowiki.forge import ids, registry
 from evowiki.forge.models import ForgeNotFound
-from evowiki.harness.tool_names import TOOLS
 from evowiki.store import forge as forge_store
 
 log = logging.getLogger("evowiki.harness.forge_entries")

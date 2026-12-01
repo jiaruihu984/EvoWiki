@@ -7,14 +7,14 @@ from datetime import UTC, datetime
 
 import pytest
 
-from evowiki.bot.actions import ActionLedger, NotDecidable, can_undo
+from evowiki.actions.ledger import ActionLedger, NotDecidable, can_undo
 from evowiki.bot.diffs import diff_for
 from evowiki.bot.executors_write import BotWriteExecutor
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
+from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.store import bot as store
 from evowiki.wikiapp.events import PagesTrashed, WikiEvent
 from evowiki.wikiapp.goal import page_events_for
-from evowiki.wikiapp.llm import CountingGateway
 from evowiki.wikiapp.page_flows import PageDeps
 from evowiki.wikiapp.page_run_store import MemoryPageRunStore
 from evowiki.wikiapp.page_runs import InlinePageRuns

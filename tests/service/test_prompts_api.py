@@ -8,16 +8,15 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
+from evowiki.actions.ledger import ActionLedger, can_undo
 from evowiki.bot import prompts
-from evowiki.bot.actions import ActionLedger, can_undo
 from evowiki.bot.change_source import LedgerChangeSource
 from evowiki.bot.executors import PromptOverrideExecutor
-from evowiki.harness.source import reader
+from evowiki.contracts.prompt_steps import STEPS, marked
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef
 from evowiki.llm.prices import PriceTable
-from evowiki.llm.prompt_steps import STEPS, marked
 from evowiki.llm.scripted import ScriptedProvider
 from evowiki.llm.usage import Account
 from evowiki.llm.usage_control import UsageControl
@@ -26,6 +25,7 @@ from evowiki.service.app import create_app
 from evowiki.service.prompt_defaults import default_texts
 from evowiki.store import bot as bot_store
 from evowiki.store.db import fetch_all
+from evowiki.store.harness import pack_reader
 from evowiki.wikiapp.wiki_schemas import PromptStepOut
 from tests.service.conftest import H, signup
 
@@ -84,7 +84,7 @@ def test_put_stores_and_returns_edited(client, services):
     assert not got["blocks"].edited
     signup(client, "u2")
     assert not get_all(client, uid="u2")["write"].edited          # another user's are untouched
-    assert reader(services.pool)("u1").guidance() == {"write": NEW}
+    assert pack_reader(services.pool)("u1").guidance() == {"write": NEW}
 
 
 @pytest.mark.parametrize(("text", "reason"), [
@@ -101,7 +101,7 @@ def test_put_refuses_with_the_plain_reason(client, services, text, reason):
     r = put(client, "write", text)
     assert r.status_code == 422
     assert r.json()["detail"] == reason
-    assert reader(services.pool)("u1").guidance() == {} and rows(services) == []
+    assert pack_reader(services.pool)("u1").guidance() == {} and rows(services) == []
 
 
 def test_format_reason_wording():
@@ -221,7 +221,7 @@ def test_gateway_applies_the_stored_override(client, services, tmp_path):
     g = Gateway(GatewayConfig(generator=REF, verifier=REF, allow_single_provider=True),
                 CallLog(tmp_path / "calls.jsonl"), mode="record", providers={"scripted": prov},
                 usage=UsageControl(meter=_Meter(), prices=PriceTable({})),
-                harness=reader(services.pool),
+                harness=pack_reader(services.pool),
                 clock=lambda: datetime(2026, 10, 21, tzinfo=UTC))
     req = LLMRequest(purpose="goals.intake", prompt_version="intake@v30",
                      subject="s", system="只回复 JSON。", prompt=engine._blocks())
@@ -322,14 +322,14 @@ def test_a_kept_unsure_understand_wording_carries_the_format_note(client):
 
 
 def test_language_style_blank_reset_and_undo_preserve_distinct_states(client, services):
-    from evowiki.harness.pack import HarnessInvalid, validate
+    from evowiki.contracts.harness_pack import HarnessInvalid, validate
     from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE
 
     default = get_all(client)["language_style"]
     assert default.category == "global" and default.text == DEFAULT_LANGUAGE_STYLE
     assert put(client, "language_style", "  ").json()["text"] == ""
     assert get_all(client)["language_style"].edited
-    assert reader(services.pool)("u1").guidance()["language_style"] == ""
+    assert pack_reader(services.pool)("u1").guidance()["language_style"] == ""
     assert validate("H1.language_style", "") == ""
     with pytest.raises(HarnessInvalid):
         validate("H1.write", "")

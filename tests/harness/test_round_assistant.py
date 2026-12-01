@@ -13,14 +13,14 @@ from datetime import timedelta
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import PURPOSE as TURN
 from evowiki.assistant.loop import TurnDeps, run_turn
-from evowiki.assistant.session import MemorySessionStore
+from evowiki.contracts.harness_pack import HarnessPack
+from evowiki.conversation.session import MemorySessionStore
 from evowiki.harness import replay as replay_mod
 from evowiki.harness import replay_assistant as ra
 from evowiki.harness.anchors import LENGTH_RATIO, SMOKE_CASES
 from evowiki.harness.cases import ASSISTANT_FINDING, CaseSet, assistant_cases
 from evowiki.harness.diff import UNMEASURABLE, KeyOp, PackDiff
 from evowiki.harness.improver import ImproverRun
-from evowiki.harness.pack import HarnessPack
 from evowiki.harness.replay import ReplayDeps
 from evowiki.harness.round import (
     NOT_AFFECTED,

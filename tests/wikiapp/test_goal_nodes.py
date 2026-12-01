@@ -7,10 +7,10 @@ import pytest
 
 from evowiki.goals.blocks import blocks_prompt
 from evowiki.goals.intake import ConceptRef, IntakeRelation, IntakeScope, _outline_prompt
+from evowiki.goals.profile_note import GAPS, HOW, WANT, WHERE, WHO
 from evowiki.goals.regions import GoalMap, MapNode
 from evowiki.nodes.model import NodeGraph, NodeRec, Relation
 from evowiki.profile.context import RULE, context_for
-from evowiki.profile.note import GAPS, HOW, WANT, WHERE, WHO
 from evowiki.wikiapp.events import ConceptName
 from evowiki.wikiapp.goal_nodes import entered_nodes, related_nodes
 from evowiki.wikiapp.state import WikiState

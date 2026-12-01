@@ -157,7 +157,7 @@ class PgRequestLog:
         s, p = text_hash(system), text_hash(prompt)
         with self._pool.connection() as conn:
             if source_nodes:
-                from evowiki.memory.forget import ForgetBusy
+                from evowiki.contracts.memory import ForgetBusy
                 from evowiki.store.dreaming import sources_visible
                 if source_user_id is None:
                     raise ValueError('request provenance needs its user')

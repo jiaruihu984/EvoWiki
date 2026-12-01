@@ -69,7 +69,7 @@ class FastEmbedEmbedder:
     the CUDA execution provider, batches of GPU_BATCH. ONNX Runtime falls back to the CPU silently
     when the CUDA libraries do not load (e.g. CUDA 12 wheels under onnxruntime-gpu 1.31), so the
     loaded session is checked and a session without CUDAExecutionProvider is an error, never a
-    slow CPU embedder. On the GPU every call holds `sources.gpu.exclusive` (it evicts an idle
+    slow CPU embedder. On the GPU every call holds `evowiki.gpu.exclusive` (it evicts an idle
     local OCR worker first) and the session is dropped when another GPU user takes the card
     (`release_gpu`); it loads again on the next call. A query (`embed_query`, at search time)
     follows the same rule: while a local OCR read runs it waits for that page (~9 s); an idle,
@@ -89,7 +89,7 @@ class FastEmbedEmbedder:
         self._version: str | None = None
         self._dim: int | None = None
         if self.on_gpu:
-            from evowiki.sources import gpu
+            from evowiki import gpu
             gpu.register(self)
 
     def _meta(self) -> None:
@@ -141,13 +141,13 @@ class FastEmbedEmbedder:
         """Service start: load the model once so a CUDA session that fell back to the CPU
         fails here (raises), then free the VRAM again. No-op on the CPU."""
         if self.on_gpu:
-            from evowiki.sources import gpu
+            from evowiki import gpu
             with gpu.exclusive(self):
                 self._load()
                 self.release_gpu()
 
     def release_gpu(self) -> None:
-        """Drop the CUDA session (frees its VRAM); called under the GPU lock (`sources.gpu`)."""
+        """Drop the CUDA session (frees its VRAM); called under the GPU lock (`evowiki.gpu`)."""
         if self._model is not None:
             self._model = None
             gc.collect()
@@ -166,7 +166,7 @@ class FastEmbedEmbedder:
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         if not self.on_gpu:
             return [[float(x) for x in v] for v in self._load().passage_embed(list(texts))]
-        from evowiki.sources import gpu
+        from evowiki import gpu
         with gpu.exclusive(self):
             return [[float(x) for x in v]
                     for v in self._load().passage_embed(list(texts), batch_size=GPU_BATCH)]
@@ -174,7 +174,7 @@ class FastEmbedEmbedder:
     def embed_query(self, text: str) -> list[float]:
         if not self.on_gpu:
             return [float(x) for x in next(iter(self._load().query_embed([text])))]
-        from evowiki.sources import gpu
+        from evowiki import gpu
         with gpu.exclusive(self):
             return [float(x) for x in next(iter(self._load().query_embed([text])))]
 
@@ -185,7 +185,7 @@ _SHARED: dict[tuple[str, str | None, int | None], "FastEmbedEmbedder"] = {}
 def embedder_from_env(env: Mapping[str, str] = os.environ) -> Embedder:
     """The embedder the environment names. One FastEmbedEmbedder per configuration per process
     (the service, the curator's candidate search and the CLI share it): one model load, and on the
-    GPU one session and one `sources.gpu` tenant instead of several that evict each other."""
+    GPU one session and one `evowiki.gpu` tenant instead of several that evict each other."""
     kind = env.get("EVOWIKI_EMBEDDER", "fastembed")
     if kind == "hash":
         return HashingEmbedder()

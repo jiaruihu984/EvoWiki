@@ -7,7 +7,7 @@ from datetime import datetime
 
 from evowiki.bot import labels
 from evowiki.bot.schedule import next_daily_slot
-from evowiki.bot.settings import BotSettings
+from evowiki.contracts.bot_settings import BotSettings
 from evowiki.store import bot as store
 from evowiki.store.locks import xact_lock
 

@@ -164,7 +164,7 @@ def test_trial_1011_offline_replay_terminates():
     """The 2026-10-11 trial through the goal flow (ML map, 「…都忘得差不多了」): the learner
     always picks option 0 after the shuffle. It ran 45 rounds on probe@v3's loop; here every
     node is asked at most once and the diagnosis ends."""
-    from evowiki.wikiapp.llm import CountingGateway
+    from evowiki.runtime.llm_calls import CountingGateway
     from evowiki.wikiapp.repo import MemoryRepo
     from tests.wikiapp.goal_script import answer_round, auto_probe, question_of
     from tests.wikiapp.script import Script
@@ -200,7 +200,7 @@ def test_flow_background_observations_become_described_and_reach_the_probe():
     """create_goal: the description's observations (「都忘得差不多了」 → ~ on the 线性代数
     members) are `Draft.described` with their polarity; the probe prompt carries the description
     and marks them; 线性代数 gets no self-report."""
-    from evowiki.wikiapp.llm import CountingGateway
+    from evowiki.runtime.llm_calls import CountingGateway
     from evowiki.wikiapp.repo import MemoryRepo
     from tests.wikiapp.goal_script import auto_probe
     from tests.wikiapp.script import Script

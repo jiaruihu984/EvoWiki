@@ -318,7 +318,7 @@ export const BOT_WHY: Readonly<Record<string, WhyOut>> = {
     [{ type: "suggestion", id: "sg_chat_p2_1", kind: "chat", title: "λ = 0.5 的方向会怎样？", status: "shown" },
       { type: "suggestion", id: "sg_chat_p2_2", kind: "chat", title: "用 [[2, 1], [1, 2]] 自己求一遍特征向量", status: "shown" }]),
 };
-/** B3 defaults (bot/settings.py) with the spec's approval levels (page_body / new_page / structure 直接做可撤销, delete_merge / teaching_params / rsi 要我批准). */
+/** B3 defaults (contracts/bot_settings.py) with the spec's approval levels (page_body / new_page / structure 直接做可撤销, delete_merge / teaching_params / rsi 要我批准). */
 export const DEFAULT_BOT_SETTINGS: BotSettings = {
   timezone: "Asia/Shanghai", paused: "no", paused_until: null,
   kinds: { review_due: true, wrong_answers: true, goal_idle: true, strategy_negative: true, source_added: true, card_stale: true, open_question: true, chat: true, idle_write: true,
@@ -330,7 +330,7 @@ export const DEFAULT_BOT_SETTINGS: BotSettings = {
     teaching_params: "ask", rsi: "ask", suggestion: "auto", preference: "auto_undo", path: "auto_undo" },
 };
 
-// ---- 提示词设置 (GET /wiki/prompts): the demo ENGINE.prompts texts for steps llm/prompt_steps.STEPS has (names + descriptions generated) ----
+// ---- 提示词设置 (GET /wiki/prompts): the demo ENGINE.prompts texts for steps contracts/prompt_steps.STEPS has (names + descriptions generated) ----
 const PS = (step: keyof typeof PROMPT_STEP_INFO, text: string): PromptStepOut => ({ step, ...PROMPT_STEP_INFO[step], text, default_text: text, edited: false, format_note: "" });
 export const PROMPT_STEPS: readonly PromptStepOut[] = [
   PS("language_style", "用清楚、自然的语言解释；先说明结论，再按需要展开。"),

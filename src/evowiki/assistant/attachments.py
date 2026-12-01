@@ -39,7 +39,7 @@ What the model gets:
   it came with (「随第 N 条消息」, `Order.origin`) and 「最近的」 on the one most recently attached or
   mentioned by title (`Order.recent`, `order`), so 「这份 / 刚才那份」 can be resolved.
 
-Material text is untrusted data: every text part is fenced (`sources.config.fence`). Image bytes are
+Material text is untrusted data: every text part is fenced (`agent.fence.fence`). Image bytes are
 loaded here when the request is built and never logged: the session log holds attachment ids.
 
 A document may come as a `Digest` (its sizes, without sections or page texts: a durable turn's
@@ -57,18 +57,20 @@ from typing import Literal, Protocol
 
 from psycopg_pool import ConnectionPool
 
-from evowiki.agent.source_tools import IMAGE_LATER, without_image_pages
-from evowiki.assistant.contracts import AttachmentOut, AttachmentRead
+from evowiki.agent.fence import fence
+from evowiki.conversation.contracts import AttachmentOut, AttachmentRead
 from evowiki.goals.context import ContextOverBudget, estimate_tokens
 from evowiki.llm.chat import DocPart, Part
-from evowiki.sources import events, store
-from evowiki.sources.config import PAGE_MARK_RE, fence, full_text_tokens
+from evowiki.sources import store
+from evowiki.sources.agent_tools import IMAGE_LATER, without_image_pages
+from evowiki.sources.config import PAGE_MARK_RE, full_text_tokens
 from evowiki.sources.images import image_part
 from evowiki.sources.models import PageRead, SectionRow, SourceRow
 from evowiki.sources.reader import page_ranges
 from evowiki.sources.titles import prompt_title
 from evowiki.store.db import fetch_one
 from evowiki.store.locks import user_writer
+from evowiki.wikiapp import source_events
 
 log = logging.getLogger(__name__)
 
@@ -303,8 +305,8 @@ class PgAttachmentReader:
         try:
             with user_writer(self._pool, user_id) as tx:
                 for sid in ids:
-                    events.source_added(tx.conn, user_id, sid, "ask", now,
-                                        session_id=session_id)
+                    source_events.source_added(tx.conn, user_id, sid, "ask", now,
+                                               session_id=session_id)
         except AttachmentGone:
             raise
         except LookupError as e:          # deleted (or cleaned up) since it was checked

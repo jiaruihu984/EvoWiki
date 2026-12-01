@@ -3,9 +3,9 @@ reply is, for the RSI loop's single-step reruns (observability plan §9) and the
 (`evaluation.compact_cases`).
 
 Protected: `src/evowiki/evaluation/**` is denied to code patches (forge/policy.DENIED); the judge
-prompt below has no ⟦g⟧ marks and is no prompt step (llm/prompt_steps.STEPS), so neither the H
+prompt below has no ⟦g⟧ marks and is no prompt step (contracts/prompt_steps.STEPS), so neither the H
 line nor any improver can change it. Only the user changes this file, the thresholds included.
-It deliberately does not reuse the product's parsing or checks (assistant/summary.py can be
+It deliberately does not reuse the product's parsing or checks (conversation/summary.py can be
 patched): it reads the raw reply itself, and the evidence it allows comes from the stored request.
 
 Four checks:
@@ -41,7 +41,7 @@ __all__ = ["COMPRESSION_MIN_INPUT", "EVAL_PURPOSE", "EVAL_VERSION", "MAX_COMPRES
 
 EVAL_PURPOSE = "eval.compact.judge"
 EVAL_VERSION = "compact-eval@v2"
-EVIDENCE_PARAM = "evidence_ids"      # the stored request's param (assistant/summary.py writes it)
+EVIDENCE_PARAM = "evidence_ids"      # the stored request's param (conversation/summary.py writes it)
 
 MAX_COMPRESSION = 0.6     # summary characters / input characters above this: not compressed enough
 COMPRESSION_MIN_INPUT = 1000   # input characters below this: too short for the ratio to mean anything

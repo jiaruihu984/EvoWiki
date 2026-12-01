@@ -9,10 +9,10 @@ import pytest
 from evowiki.belief.aspects import Claim, Observe, ResolveClaim
 from evowiki.goals.contracts import CheckItem
 from evowiki.goals.diagnostic import IDK, _shuffled
+from evowiki.runtime.llm_calls import CountingGateway, LLMFailed, LLMUnavailable
 from evowiki.wikiapp.events import PageOpened, SignalRecorded, WikiEvent
 from evowiki.wikiapp.followup import CONFIRM_DELAY, PURPOSE, confirm_answer, followup
 from evowiki.wikiapp.kchange import answer_check
-from evowiki.wikiapp.llm import CountingGateway, LLMFailed, LLMUnavailable
 from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.review import grade_review, review_today
 from evowiki.wikiapp.state import replay

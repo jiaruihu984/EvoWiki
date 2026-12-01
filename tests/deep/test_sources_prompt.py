@@ -6,12 +6,12 @@ from dataclasses import replace
 
 import pytest
 
+from evowiki.agent.fence import DATA_BEGIN, DATA_END, DATA_NOTE
+from evowiki.contracts.prompt_steps import apply_marks
 from evowiki.deep import agent
 from evowiki.deep.agent import write_message, write_prompt
 from evowiki.deep.tools import Workspace, build_tools
 from evowiki.deep.writer import PageWriter
-from evowiki.llm.prompt_steps import apply_marks
-from evowiki.sources.config import DATA_BEGIN, DATA_END, DATA_NOTE
 from evowiki.sources.excerpts import SourceExcerpt
 from evowiki.sources.reader import MemorySourceReader
 from evowiki.teach import standard

@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from evowiki.contracts.harness_keys import h2_key
 from evowiki.forge import registry
 from evowiki.forge.models import (
     Evidence,
@@ -32,16 +33,15 @@ from evowiki.forge.models import (
 )
 from evowiki.harness.diff import KeyOp, PackDiff, h12_tool
 from evowiki.harness.forge_entries import ForgedTools, read_all
-from evowiki.harness.keys import h2_key
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.usage import Account
 from evowiki.store import forge as forge_store
 from evowiki.store import harness_rsi
 
 if TYPE_CHECKING:
+    from evowiki.contracts.harness_pack import HarnessPack
     from evowiki.forge.api import ForgeDeps
     from evowiki.forge.run import ForgeRuntime
-    from evowiki.harness.pack import HarnessPack
 
 log = logging.getLogger("evowiki.harness.forging")
 

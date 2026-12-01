@@ -1,9 +1,9 @@
 import pytest
 
 from evowiki.llm.providers import ProviderRejectedError
+from evowiki.runtime.llm_calls import LLMUnavailable
 from evowiki.sources.parsed import OutlineEntry, PageText, ParsedDoc
 from evowiki.sources.toc import TocEntry, TocPlan, build_toc
-from evowiki.wikiapp.llm import LLMUnavailable
 from tests.sources._fakes import FakeLLM, fixture_doc, id_gen, pdf
 
 OUTLINE = [("A", 0, 1), ("A.1", 1, 3), ("B", 0, 5), ("C", 0, 8), ("D", 0, 10), ("E", 0, 12)]

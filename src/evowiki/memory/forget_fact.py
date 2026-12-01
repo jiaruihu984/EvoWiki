@@ -5,7 +5,7 @@ session; this takes what names the words he gave, across sessions.
 `memory_suppression` is the one record: an item goes in under its id (as a forgotten item does),
 an episode under `ep:<session>/<message>` with kind "episode". `search.search` hides both,
 `read_past_turn` refuses the episode, consolidation skips its message (any kind of candidate resting
-on it is dropped). A prompt built from a session goes through `assistant.forgotten`: such a turn is
+on it is dropped). A prompt built from a session goes through `conversation.forgotten`: such a turn is
 masked, and a compaction summary loses what names the words (the row's own words, read while it is
 `executed`). Nothing is deleted, so undo restores it all, except that a compaction written while it
 was in force was not fed the fact (its turns come back through search and read_past_turn).
@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from evowiki.bot.actions import ActionRefused, register_undo
+from evowiki.actions.ledger import ActionRefused, register_undo
 from evowiki.store.bot import MEMORY_FORGET_KIND, ActionRow
 
 KIND = MEMORY_FORGET_KIND

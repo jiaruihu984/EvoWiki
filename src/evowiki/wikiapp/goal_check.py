@@ -3,9 +3,10 @@
 from datetime import datetime
 
 from evowiki.goals.contracts import OutlineSection, SectionRole, split_cell
+from evowiki.runtime.llm_calls import LLMFailed
 from evowiki.wikiapp.followup import node_confirm_item
 from evowiki.wikiapp.kwrite import Ids
-from evowiki.wikiapp.llm import LLMFailed, require
+from evowiki.wikiapp.llm import require
 from evowiki.wikiapp.page import mark_done
 from evowiki.wikiapp.progress import Ctx, goal_of_page, map_paths, page_progress, path_rows
 from evowiki.wikiapp.repo import Repo, Snapshot, WikiConflict

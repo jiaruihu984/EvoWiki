@@ -13,7 +13,7 @@ the prompt's to fix (v3 gives the example); code keeps what the model says."""
 
 from datetime import timedelta
 
-from evowiki.assistant.session import MemorySessionStore, fold
+from evowiki.conversation.session import MemorySessionStore, fold
 from evowiki.memory.consolidate import CONSOLIDATE_PROMPT_VERSION, CONSOLIDATE_PURPOSE, consolidate
 from evowiki.memory.lander import Landed, NullPreferenceLander, NullRuleGuard, Refused
 from evowiki.memory.store import InMemoryMemoryStore

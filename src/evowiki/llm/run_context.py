@@ -42,9 +42,9 @@ from functools import cache
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
+from evowiki.contracts.prompt_steps import step_of
 from evowiki.llm.chat import ChatRequest, ChatTurn
 from evowiki.llm.models import LLMCall, LLMRequest
-from evowiki.llm.prompt_steps import step_of
 
 F = TypeVar("F", bound=Callable[..., Any])
 COMMIT_ENV = "EVOWIKI_COMMIT"

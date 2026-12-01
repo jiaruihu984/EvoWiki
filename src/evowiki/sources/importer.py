@@ -107,6 +107,7 @@ from evowiki.llm.providers import ProviderRejectedError
 from evowiki.llm.run_context import traced_entry
 from evowiki.llm.usage import BudgetExceededError
 from evowiki.retrieval.embed import Embedder
+from evowiki.runtime.llm_calls import LLM_BUDGET, PROVIDER_REJECTED_DETAIL
 from evowiki.sources import store
 from evowiki.sources.chunk import chunk_section
 from evowiki.sources.config import PAGE_MARK, PAGE_MARK_RE
@@ -122,7 +123,6 @@ from evowiki.sources.toc import build_toc
 from evowiki.sources.unreadable import DRAWN_MARKS, OCR_HINTS, PICTURE_AREA, wants_ocr
 from evowiki.sources.vision import FIGURE_MIN_AREA, VisionReader, strip_markup
 from evowiki.store.bot import renamed_in_drafts
-from evowiki.wikiapp.llm import LLM_BUDGET, PROVIDER_REJECTED_DETAIL
 
 log = logging.getLogger("evowiki.sources.importer")
 
@@ -213,7 +213,7 @@ class ImportDeps:
     clock: Clock
     new_id: Callable[[], str]
     # (user_id, source_id) once the import has finished well: the supplement match
-    # (`sources.match_flow.start_match`); None: nothing follows an import
+    # (`wikiapp.source_match_flow.start_match`); None: nothing follows an import
     on_ready: Callable[[str, str], None] | None = None
     # (user_id, source_id, changed section ids) once page reads changed sections' text: the
     # readings of the material are re-anchored (`wikiapp.reading.reanchor_readings`; raising

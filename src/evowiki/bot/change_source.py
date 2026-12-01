@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Callable, Collection
 from datetime import datetime
 
-from evowiki.bot.actions import ActionLedger, ActionRow, can_undo
+from evowiki.actions.ledger import ActionLedger, ActionRow, can_undo
 from evowiki.bot.diffs import Names, revise_label
 from evowiki.bot.presentation import action_summary
 from evowiki.i18n import current_language, tr

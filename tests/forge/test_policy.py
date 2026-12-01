@@ -32,7 +32,9 @@ def test_tests_are_add_only():
 
 
 def test_policy_and_limits_are_denied_anchors():
-    for anchor in ("src/evowiki/forge/policy.py", "src/evowiki/forge/limits.py"):
+    for anchor in ("src/evowiki/forge/policy.py", "src/evowiki/forge/limits.py",
+                   "src/evowiki/contracts/harness_keys.py", "src/evowiki/behavior/apply.py",
+                   "src/evowiki/actions/ledger.py", "src/evowiki/deep/pack_apply.py"):
         assert "禁止" in policy.violation(anchor, exists=True)
 
 
