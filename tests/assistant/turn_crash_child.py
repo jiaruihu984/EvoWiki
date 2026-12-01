@@ -111,7 +111,7 @@ def main() -> None:
     ts = [LoggedTool(t.name, t.effect, t.result) for t in tools()]
     deps = TurnDeps(gateway=gw, tools=ts, store=CrashStore(pool), data=Data(),
                     new_id=Ids(), clock=lambda: NOW)
-    svc = AssistantService(deps, Applier(), DbosTurnRuns())
+    svc = AssistantService(deps, Applier(), DbosTurnRuns(DB))
     turn_runs.install(svc)                        # before launch: recovery runs at launch
     dbos_app.launch(DB, app_version=APP_VERSION, executor_id=EXECUTOR)
     if MODE == "crash":

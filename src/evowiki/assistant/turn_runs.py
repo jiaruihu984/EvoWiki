@@ -35,8 +35,10 @@ import queue
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import TYPE_CHECKING, Protocol
 
+import psycopg
 from dbos import DBOS, SetWorkflowID
 from dbos import error as dbos_error
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
@@ -46,6 +48,7 @@ from evowiki.assistant.contracts import AssistantEvent, ErrorEv, MessageIn, Stat
 from evowiki.assistant.durable import durable_turn_deps
 from evowiki.assistant.live import BUS, LiveBus
 from evowiki.assistant.loop import TurnDeps, run_turn
+from evowiki.store.locks import xact_lock
 
 if TYPE_CHECKING:
     from evowiki.assistant.service import AssistantService
@@ -171,6 +174,10 @@ def turn_workflow(job: dict) -> str:
 # ---- runners --------------------------------------------------------------------------------
 
 class TurnRuns(Protocol):
+    def start_lock(self, session_id: str) -> AbstractContextManager[None]: ...
+
+    def exists(self, workflow_id: str) -> bool: ...
+
     def start(self, job: TurnJob) -> None: ...
 
     def follow(self, user_id: str, job: TurnJob) -> Iterator[AssistantEvent]: ...
@@ -196,6 +203,12 @@ class InlineTurnRuns:
 
     def __init__(self, deps: TurnDeps):
         self._deps = deps
+
+    def start_lock(self, session_id: str) -> AbstractContextManager[None]:
+        return nullcontext()
+
+    def exists(self, workflow_id: str) -> bool:
+        return False  # Inline turns have no recorded workflow to follow.
 
     def start(self, job: TurnJob) -> None:
         return None
@@ -267,11 +280,25 @@ class DbosTurnRuns:
     the service that sends must be that one: `AssistantService` binds itself here, `start`
     refuses (fail closed) when another service is installed."""
 
-    def __init__(self) -> None:
+    def __init__(self, database_url: str) -> None:
+        self._database_url = database_url
         self._service: AssistantService | None = None
 
     def bind(self, service: "AssistantService") -> None:
         self._service = service
+
+    @contextmanager
+    def start_lock(self, session_id: str) -> Iterator[None]:
+        """Serialize admission until DBOS.start_workflow has committed its status row."""
+        _require_launched()
+        with psycopg.connect(self._database_url) as conn:
+            xact_lock(conn, f"assistant.turn:{session_id}")
+            yield
+
+    @staticmethod
+    def exists(workflow_id: str) -> bool:
+        _require_launched()
+        return DBOS.get_workflow_status(workflow_id) is not None
 
     def start(self, job: TurnJob) -> None:
         _require_launched()
@@ -289,8 +316,7 @@ class DbosTurnRuns:
         """Follow a turn again from stream position `after` (the cursor the client last saw).
         LookupError when there is no such turn (a turn of another session is never named: the
         workflow id carries the session)."""
-        _require_launched()
-        if DBOS.get_workflow_status(workflow_id) is None:
+        if not DbosTurnRuns.exists(workflow_id):
             raise LookupError(f"no assistant turn {workflow_id}")
         return Follower(workflow_id, after=after)
 
@@ -340,6 +366,7 @@ class Follower:
 
     def __init__(self, wid: str, *, after: int = 0, bus: LiveBus = BUS,
                  min_interval: float = LIVE_MIN_INTERVAL_S):
+        self.message_id = wid.rsplit(":", 1)[-1]
         self.workflow_id = wid
         self.cursor = after
         self._bus = bus

@@ -24,7 +24,7 @@ def test_the_line_goes_and_comes_back_with_its_provenance():
     row = SimpleNamespace(content={"section": "我是谁", "text": "大三学生"}, result=None)
     row.result = ex.execute("u", row, lambda conn: None)
     assert store.p.owned["我是谁"] == ("会 C",) and not store.p.fact_meta
-    ex.undo("u", row)
+    ex.undo(None, "u", row)
     assert set(store.p.owned["我是谁"]) == {"大三学生", "会 C"}
     assert store.p.fact_meta[line_key("我是谁", "大三学生")].evidence == "我是大三"
 

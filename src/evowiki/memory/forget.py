@@ -50,6 +50,7 @@ from evowiki.conversation.pg import lock_consolidation
 from evowiki.conversation.session import Entry, SessionInfo, conversation_title, fold
 from evowiki.memory import forget_rsi
 from evowiki.store.db import fetch_all, fetch_one
+from evowiki.store.locks import lock_connection
 
 PLACEHOLDER = "这条回答引用了已删除的会话内容，已移除"
 TOOL_PLACEHOLDER = "（引用了已删除的会话内容，已移除）"
@@ -228,18 +229,14 @@ def generation_guard(pool: ConnectionPool, user_id: str) -> Iterator[None]:
     any generation still has content or provenance to persist.
     """
     key = "memory:generation:" + user_id
-    with pool.connection() as conn:
+    with lock_connection(pool) as conn:
         conn.execute("select pg_advisory_lock_shared(hashtext(%s))", (key,))
-        conn.commit()
         try:
             if memory_reads_paused(conn, user_id):
                 raise ForgetBusy("memory generation paused while forgetting")
-            conn.commit()
             yield
         finally:
-            conn.rollback()
             conn.execute("select pg_advisory_unlock_shared(hashtext(%s))", (key,))
-            conn.commit()
 
 
 def memory_reads_paused(conn, user_id: str) -> bool:

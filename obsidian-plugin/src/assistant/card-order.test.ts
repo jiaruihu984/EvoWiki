@@ -22,7 +22,7 @@ const st = (c: Conversation): AssistantState =>
 
 const HEAD = "这份大纲不是一份养虾教程。\n\n先提醒一句：「黑壳虾」是俗称。";
 const TAIL = "\n\n主线是 分类与鉴别 → 水质与环境。\n\n你是想自己把虾养好，还是把它当成一种生物来研究？";
-const ACTION: AssistantEvent = { type: "action", goal_title: "黑壳虾", replaces: "", page_id: null, action_id: "a1", kind: "goal_new", title: "「黑壳虾」分成 2 块", status: "proposed", confirm: true, can_undo: false,
+const ACTION: AssistantEvent = { type: "action", goal_title: "黑壳虾", replaces: "", page_id: null, content_hash: "v1", action_id: "a1", kind: "goal_new", title: "「黑壳虾」分成 2 块", status: "proposed", confirm: true, can_undo: false,
   items: [{ key: "id", title: "分类与鉴别", page_id: null, covers: "俗称指哪种虾", n: null, level: "基础" },
     { key: "wq", title: "水质与环境", page_id: null, covers: "水温", n: null, level: "基础" }] };
 const DONE: AssistantEvent = { type: "done", message_id: "m1", tool_calls: 1, llm_calls: 2, cost_usd: null, attachments: [], session_attachments: [], stopped: false, confirmed: false };

@@ -130,7 +130,7 @@ describe("查看 a change, 去确认, a rule's result", () => {
     const [id] = s.c.state.bot.revise.sg_rv!.actionIds;
     const revise = { state: "ready" as const, page_id: "p1", run_id: "r1", detail: "", sources: [], sections: [], unchanged: 0, rebuild: false,
       cite_issues: 0, stale: false, practice: null };
-    vi.spyOn(s.api, "botActions").mockResolvedValue([ledger({ action_id: id!, kind: "page_revise", scope: "page_body", revise })]);
+    vi.spyOn(s.api, "botActions").mockResolvedValue([ledger({ content_hash: "v1", action_id: id!, kind: "page_revise", scope: "page_body", revise })]);
     await s.c.refreshToday(true);
     const open = vi.spyOn(s.c, "openRevise").mockResolvedValue();
     s.c.botGoConfirm("sg_rv");
@@ -141,7 +141,7 @@ describe("查看 a change, 去确认, a rule's result", () => {
 });
 
 // ---- a ledger action waiting for a yes / no: on its page, else on 知识图谱 (page-waits.ts) ----
-const ledger = (o: Partial<ActionOut> & Pick<ActionOut, "action_id">): ActionOut => ({
+const ledger = (o: Partial<ActionOut> & Pick<ActionOut, "action_id">): ActionOut => ({ content_hash: "v1",
   kind: "page_merge", scope: "delete_merge", level: "ask", status: "proposed", source: "assistant", summary: "把「方差（旧）」并进这一页", why: "两页内容重复",
   content: {}, page_id: "p1", detail: "", created_at: "2026-10-10T08:00:00Z", decided_at: null, expires_at: null, can_undo: false, diff: [], confirm: false,
   cost_usd: null, made: [], revise: null, result: {}, section_id: null, ...o });
@@ -164,7 +164,7 @@ describe("a wait on its page", () => {
     expect([...b.querySelectorAll(".ew-rb-acts > button")].map((x) => x.textContent)).toEqual(["确认合并", "取消"]);
     b.querySelector<HTMLButtonElement>("[data-action=bot-approve]")!.click();
     b.querySelector<HTMLButtonElement>("[data-action=bot-reject]")!.click();
-    expect(decide.mock.calls).toEqual([["w1", "approve"], ["w1", "reject"]]);
+    expect(decide.mock.calls).toEqual([["w1", "approve", "v1"], ["w1", "reject", "v1"]]);
     // 知识图谱: the wait with no page
     expect(waitBars(s.c.state, null, { botDecide: vi.fn() }).map((x) => x.dataset.wait)).toEqual(["w3"]);
     expect(pageWaitActions(s.c.state, "p2").map((x) => x.action_id)).toEqual(["w2"]);

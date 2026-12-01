@@ -83,7 +83,7 @@ class MemoryLedger:
         row = self.get(user_id, action_id)
         if row is None or row.status != "executed" or not can_undo(row):
             raise NotDecidable("不能撤销")
-        self._ex[row.kind].undo(user_id, row)
+        self._ex[row.kind].undo(None, user_id, row)
         row = replace(row, status="undone")
         self.rows[action_id] = row
         return row
@@ -111,6 +111,6 @@ class RecordingExecutor:
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         self.undone.append(action.action_id)
         return {}

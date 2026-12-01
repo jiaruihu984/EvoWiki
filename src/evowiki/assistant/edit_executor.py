@@ -109,7 +109,7 @@ class AssistantEditExecutor:
     def rejected(self, user_id: str, action: ActionRow) -> None:
         self.mirror(action, "rejected", detail=action.detail[:DETAIL_MAX])
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         """Restores the edited section from the undo data stored when the edit was executed;
         refused when the page changed since."""
         if not action.undo:

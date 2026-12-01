@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from evowiki.llm.usage import Account, Area, BudgetExceededError, PurposeGroup, Usage, area_of
-from evowiki.llm.usage_control import DEFAULT_TIERS, GROUPS, TIERS, Tier
+from evowiki.llm.usage_control import DEFAULT_TIERS, GROUPS, TIERS, ModelPick, Tier
 from evowiki.store.db import fetch_all, fetch_one
 from evowiki.store.users import UnknownUser
 
@@ -211,15 +211,9 @@ class PgUsageMeter:
         with self._pool.connection() as conn:
             return chosen_tiers(conn, account.user_id).get(account.group)
 
-    def chosen_model(self, account: Account) -> str | None:
-        """The user's model for the account's area (设置 · 模型), None when never chosen."""
+    def model_pick(self, account: Account) -> ModelPick:
         with self._pool.connection() as conn:
-            return chosen_models(conn, account.user_id).get(area_of(account.group))
-
-    def chosen_reasoning(self, account: Account) -> str | None:
-        """The explicit reasoning selection stored atomically with the area's concrete model."""
-        with self._pool.connection() as conn:
-            return chosen_models(conn, account.user_id).get(reasoning_key(area_of(account.group)))
+            return area_model_pick(conn, account.user_id, area_of(account.group))
 
 
 def chosen_tiers(conn: psycopg.Connection, user_id: str) -> dict[str, Tier]:
@@ -237,6 +231,12 @@ def chosen_models(conn: psycopg.Connection, user_id: str) -> dict[str, str]:
     default model)."""
     row = fetch_one(conn, "select models from usage_settings where user_id = %s", (user_id,))
     return {} if row is None else dict(row["models"])
+
+
+def area_model_pick(conn: psycopg.Connection, user_id: str, area: Area) -> ModelPick:
+    """Read both settings from the same revision, even if the user switches models mid-call."""
+    picks = chosen_models(conn, user_id)
+    return picks.get(area), picks.get(reasoning_key(area))
 
 
 def set_model_choice(conn: psycopg.Connection, user_id: str, areas: Sequence[Area], model: str,

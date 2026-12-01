@@ -282,7 +282,7 @@ class Product:
     def confirm(self, card: dict) -> dict:
         """确认 on the goal card, then what the chat shows under it (goal-run.ts start():
         LearnFlow.openGoal reads the draft's round, or the map)."""
-        row = self.post(f"/wiki/bot/actions/{card['action_id']}/approve", {})
+        row = self.post(f"/wiki/bot/actions/{card['action_id']}/approve", {"expected_hash": card["content_hash"]})
         result = row["result"]
         if result.get("draft_id"):
             return self.get(f"/wiki/goals/{result['draft_id']}")

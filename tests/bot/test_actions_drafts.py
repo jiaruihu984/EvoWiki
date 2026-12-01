@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import pytest
 
 from evowiki.actions.ledger import (
+    ActionChanged,
     ActionLedger,
     ActionRefused,
     ActionRow,
@@ -52,7 +53,7 @@ class DraftExecutor:
 
     def rejected(self, user_id, action): ...
 
-    def undo(self, user_id, action):
+    def undo(self, conn, user_id, action):
         return {}
 
 
@@ -144,3 +145,38 @@ def test_can_undo_uses_the_registered_rule():
     assert can_undo(ActionRow(**{**row("t1_new_kind").__dict__, "content": {"ok": True}})) is True
     assert can_undo(ActionRow(**{**row("t1_new_kind").__dict__, "content": {"ok": True},
                                  "status": "proposed"})) is False
+
+
+def test_approve_only_executes_the_displayed_version(env):
+    _, ledger, ex, _ = env
+    row = propose(ledger)
+    aid, v1 = row.action_id, row.content_hash
+    assert ledger.update_pending("u1", aid, summary="v2", content={"text": "new"}, expected_hash=v1)
+    with pytest.raises(ActionChanged):
+        ledger.approve("u1", aid, expected_hash=v1)
+    assert not ex.executed_with
+    v2 = ledger.get("u1", aid).content_hash
+    assert ledger.approve("u1", aid, expected_hash=v2).status == "executed"
+    assert not ledger.set_content_keys("u1", aid, {"run_id": "late"})
+    assert ledger.approve("u1", aid, expected_hash=v2).status == "executed"
+    with pytest.raises(ActionChanged):
+        ledger.approve("u1", aid, expected_hash=v1)
+    assert ex.executed_with == [{"text": "new"}]
+
+
+def test_edit_during_redraft_wins_over_both_background_writers(env, monkeypatch):
+    _, ledger, ex, _ = env
+    row = propose(ledger)
+
+    def compose(uid, base, key):
+        ledger.edit_draft(uid, base.action_id, {"text": "mine"}, expected_hash=base.content_hash)
+        return {"text": "generated"}, "v2"
+
+    monkeypatch.setattr(ex, "redraft", compose, raising=False)
+    with pytest.raises(ActionChanged):
+        ledger.redraft("u1", row.action_id, expected_hash=row.content_hash)
+    assert not ledger.update_pending("u1", row.action_id, summary="tick", content={"text": "tick"},
+                                     expected_hash=row.content_hash)
+    with pytest.raises(ActionChanged):
+        ledger.edit_draft("u1", row.action_id, {"text": "stale"}, expected_hash=row.content_hash)
+    assert ledger.get("u1", row.action_id).content == {"text": "mine"}

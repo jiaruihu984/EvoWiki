@@ -35,7 +35,7 @@ def client(services):
     ledger = ActionLedger(services.pool, services.clock, services.new_id, {})
     rsi = RsiExecutor(services.pool,
                       lambda uid, lock: rsi_runs.rsi_decider(services, uid, lock),
-                      services.clock, lambda uid, ref: rsi_runs.ledger_undo(services, uid, ref))
+                      services.clock)
     ledger.register("rsi_patch", rsi)
     ledger.register("rsi_method", rsi)
     services.actions = ledger
@@ -86,7 +86,7 @@ def test_ask_waits_then_approve_applies_once(services, client):
     (row,) = [c for c in changes(client) if c.patch_id == pid]
     assert row.status == "awaiting_user" and not row.can_undo
 
-    r = client.post(f"/wiki/bot/actions/{act['action_id']}/approve", headers=H("u1"))
+    r = client.post(f"/wiki/bot/actions/{act['action_id']}/approve", json={"expected_hash": act["content_hash"]}, headers=H("u1"))
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "executed" and r.json()["detail"] == ""
     n = _a_versions(services)
@@ -100,7 +100,7 @@ def test_ask_waits_then_approve_applies_once(services, client):
         assert fetch_one(conn, "select count(*) as n from effect_applied where key = %s",
                          (f"action:{patch_key('u1', pid)}",))["n"] == 1
     # approving again is a no-op
-    r = client.post(f"/wiki/bot/actions/{act['action_id']}/approve", headers=H("u1"))
+    r = client.post(f"/wiki/bot/actions/{act['action_id']}/approve", json={"expected_hash": act["content_hash"]}, headers=H("u1"))
     assert r.status_code == 200 and r.json()["status"] == "executed"
     assert _a_versions(services) == n
     assert client.get("/wiki/bot/badge", headers=H("u1")).json()["pending_actions"] == 0
@@ -113,7 +113,7 @@ def test_the_ledger_row_undo_undoes_the_rsi_change_itself(services, client):
     """Chat-first: 撤销 on the chat card (the ledger row) undoes the fit, no detour via 参数."""
     pid, act = _proposed(services, client)
     assert client.post(f"/wiki/bot/actions/{act['action_id']}/approve",
-                       headers=H("u1")).status_code == 200
+                       json={"expected_hash": act["content_hash"]}, headers=H("u1")).status_code == 200
     r = client.post(f"/wiki/bot/actions/{act['action_id']}/undo", headers=H("u1"))
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "undone"
@@ -128,11 +128,11 @@ def test_a_running_cycle_answers_409_and_the_row_can_be_approved_again(services,
     pid, act = _proposed(services, client)
     with rsi_runs.cycle_lock(services, "u1") as got:
         assert got
-        r = client.post(f"/wiki/bot/actions/{act['action_id']}/approve", headers=H("u1"))
+        r = client.post(f"/wiki/bot/actions/{act['action_id']}/approve", json={"expected_hash": act["content_hash"]}, headers=H("u1"))
         assert r.status_code == 409
     assert _ledger_rows(services)[0]["status"] == "approved"
     assert [c.status for c in changes(client) if c.patch_id == pid] == ["awaiting_user"]
-    r = client.post(f"/wiki/bot/actions/{act['action_id']}/approve", headers=H("u1"))
+    r = client.post(f"/wiki/bot/actions/{act['action_id']}/approve", json={"expected_hash": act["content_hash"]}, headers=H("u1"))
     assert r.status_code == 200 and r.json()["status"] == "executed"
 
 
@@ -145,7 +145,7 @@ def test_reject_closes_it(services, client):
     assert row.status == "rejected" and "还有几项也调了" in row.summary   # at most three moves are named (_a_phrase)
     assert self_weight(services) == before and _a_versions(services) == 0
     assert client.post(f"/wiki/bot/actions/{act['action_id']}/approve",
-                       headers=H("u1")).status_code == 409
+                       json={"expected_hash": act["content_hash"]}, headers=H("u1")).status_code == 409
     # the track is free: the next run proposes again
     assert rsi_run(client)["a"].startswith("awaiting_user ")
 
@@ -155,7 +155,7 @@ def test_a_theta_that_moved_since_the_proposal_fails_with_a_reason(services, cli
     registry.commit(PgRsiStore(services.pool), "u1", "A", infer=InferParams(), patch_id=None,
                     now=services.clock())                       # e.g. another change: v2
     n = _a_versions(services)
-    r = client.post(f"/wiki/bot/actions/{act['action_id']}/approve", headers=H("u1"))
+    r = client.post(f"/wiki/bot/actions/{act['action_id']}/approve", json={"expected_hash": act["content_hash"]}, headers=H("u1"))
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "failed" and r.json()["detail"] == STALE_A
     assert _a_versions(services) == n
@@ -172,3 +172,36 @@ def test_auto_undo_applies_at_once_as_before(services, client):
                       headers=H("u1")).json() == []
     (led,) = _ledger_rows(services)
     assert (led["status"], led["level"]) == ("executed", "auto_undo")
+
+
+def test_harness_ledger_undo_rolls_back_its_registered_change_source(services, client, monkeypatch):
+    from evowiki.harness.change_source import HarnessChanges
+    from evowiki.harness.diff import KeyOp
+    from evowiki.store import bot, harness, harness_rsi
+    from tests.harness.test_change_source import H4, T0, _apply
+    from tests.service.conftest import signup
+
+    signup(client, "u1")
+    services.change_sources = (HarnessChanges(services.pool),)
+    with services.pool.connection() as conn:
+        rid = harness_rsi.start_round(conn, "u1", finding=None, now=T0)
+        cid = _apply(conn, rid, [KeyOp(H4, 100)], {H4: 80}, 1)
+        key = f"harness:u1:{cid}"
+        bot.mirror_action(conn, user_id="u1", kind="rsi_method", scope="rsi", source="rsi",
+                          key=key, status="executed", summary="s", why="w",
+                          content={"change_id": "h_" + cid}, created_at=T0, decided_at=T0)
+        aid = bot.get_action_by_key(conn, key).action_id
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("final ledger update failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bot, "set_action_status", fail)
+        with pytest.raises(RuntimeError, match="final ledger update failed"):
+            services.actions.undo("u1", aid)
+    with services.pool.connection() as conn:
+        assert bot.get_action(conn, aid).status == "executed"
+        assert harness.load_pack(conn, "u1").values[H4] == 100
+    assert services.actions.undo("u1", aid).status == "undone"
+    with services.pool.connection() as conn:
+        assert harness.load_pack(conn, "u1").values[H4] == 80

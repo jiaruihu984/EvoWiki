@@ -142,8 +142,8 @@ class Picks:
     def chosen_tier(self, account):
         return self.tier
 
-    def chosen_model(self, account):
-        return self.model
+    def model_pick(self, account):
+        return self.model, None
 
 
 CLAUDE = GatewayConfig(generator=ModelRef(provider="anthropic", model="claude-sonnet-5-5"),
@@ -159,13 +159,13 @@ def test_a_picked_model_routes_every_group_by_its_own_tier():
                       model_configs=models)
     assistant = Account(user_id="u", group="assistant")
     assert uc.config_for(assistant, GOOD) == CLAUDE                   # assistant: good tier
-    assert uc.picked_model(assistant) == "claude"
+    assert uc.model_pick(assistant) == ("claude", None)
     fast = UsageControl(NullMeter(), PRICES, tier_configs=TIER_CONFIGS,
                         tiers=Picks("claude", "fast"), model_configs=models)
     assert fast.config_for(assistant, GOOD) == CLAUDE_FAST             # the tier still applies
     # D27: every group follows the user's pick, each at its own tier (curator: fast by default)
     for group in ("page", "diagnostic", "review", "proactive", "rsi", "other"):
-        assert uc.picked_model(Account(user_id="u", group=group)) == "claude"
+        assert uc.model_pick(Account(user_id="u", group=group)) == ("claude", None)
     assert uc.config_for(Account(user_id="u", group="page"), GOOD) == CLAUDE
     assert uc.config_for(Account(user_id="u", group="curator"), GOOD) == CLAUDE_FAST
 
@@ -182,7 +182,7 @@ def test_a_removed_explicit_pick_fails_closed():
                         model_configs=ds).config_for(a, CLAUDE) == GOOD
     assert UsageControl(NullMeter(), PRICES, tiers=Picks(None),
                         model_configs=ds).config_for(a, CLAUDE) is CLAUDE
-    # a tier source without chosen_model (DefaultTiers) is never asked for one
+    # a tier source without model_pick (DefaultTiers) is never asked for one
     assert UsageControl(NullMeter(), PRICES, model_configs=ds).config_for(a, CLAUDE) is CLAUDE
 
 
@@ -196,7 +196,7 @@ def test_without_a_pick_the_default_model_routes_by_the_users_tier():
     a = Account(user_id="u", group="assistant")
     uc = UsageControl(NullMeter(), PRICES, tiers=Picks(None, "fast"), model_configs=models,
                       default_model="claude")
-    assert uc.picked_model(a) == "claude" and uc.config_for(a, GOOD) == CLAUDE_FAST
+    assert uc.model_pick(a) == ("claude", None) and uc.config_for(a, GOOD) == CLAUDE_FAST
     with pytest.raises(ValueError, match="默认模型"):
         UsageControl(NullMeter(), PRICES, tiers=Picks(None, "fast"), model_configs=models,
                      default_model="deepseek").config_for(a, GOOD)

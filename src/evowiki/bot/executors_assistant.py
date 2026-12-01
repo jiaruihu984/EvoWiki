@@ -594,7 +594,7 @@ class PageSplitExecutor(_Base):
                "wiki_event_ids": [e.event_id for e in new.wiki], "note": SPLIT_FRESH}
         return out      # no write request: each new page is written when the learner opens it
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = self._undo_data(action)
         try:
             snap = self._repo.load(user_id)
@@ -675,7 +675,7 @@ class PageNewExecutor(_Base):
                 "wiki_event_ids": [e.event_id for e in new.wiki],
                 **self._request(user_id, _order_of(after[path_id], set(undo["keys"])))}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = self._undo_data(action)
         try:
             snap = self._repo.load(user_id)
@@ -849,7 +849,7 @@ class PageMergeExecutor(_Base):
                          "edits_after": len(built.edits), "edits_prefix": _prefix(built)})
         return changes, undo
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         """The merged page to the trash, the originals this merge trashed back, and the path rows
         it replaced back in place (refused when a later path edit touched them)."""
         u = self._undo_data(action)
@@ -958,7 +958,7 @@ class PagePracticeExecutor:
             raise ActionRefused(str(exc)) from exc
         return {"page_id": page_id, "kind": kind, "block_id": out.get("block_id", draft.block_id)}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         if not action.undo:
             raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
         if self._practice is None:
@@ -1033,7 +1033,7 @@ class PathEditExecutor(_Base):
             raise ActionRefused(str(exc)) from exc
         return {"path_id": c["path_id"], "order": target}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = self._undo_data(action)
         try:
             snap = self._repo.load(user_id)
@@ -1138,7 +1138,7 @@ class GoalDeadlineExecutor(_GoalBase):
         return {"goal_id": c.get("goal_id"), "deadline": deadline.isoformat(),
                 "paths": list(goals)}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         if not action.undo:
             raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
         try:
@@ -1192,7 +1192,7 @@ class GoalLimitsExecutor(_GoalBase):
         self._save(user_id, c.get("goal_id"), None, after, [effect], undo=action)
         return {"goal_id": c.get("goal_id"), "limits": list(after)}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         if not action.undo:
             raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
         u = action.undo
@@ -1220,7 +1220,7 @@ class PathBlocksExecutor(_GoalBase):
         return {"goal_id": c.get("goal_id"), "done": list(got.done),
                 **({"note": "；".join(got.refused)} if got.refused else {})}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         if not action.undo:
             raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
         u = action.undo
@@ -1261,17 +1261,16 @@ class GoalPauseExecutor(_GoalBase):
             effect(conn)
         return {"goal_id": c.get("goal_id"), "paused": paused, "paths": todo}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         if not action.undo:
             raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
         u, now = action.undo, self._clock()
-        with self._pool.connection() as conn, conn.transaction():
-            parked = bot_goals.parked(conn, user_id)
-            if any((g in parked) != u["paused"] for g in u["goals"]):
-                raise ActionRefused("这个目标之后又改过了，不能撤销")
-            for g in u["goals"]:
-                (bot_goals.resume if u["paused"] else bot_goals.park)(conn, user_id, g, now)
-            self._mark(action)(conn)
+        parked = bot_goals.parked(conn, user_id)
+        if any((g in parked) != u["paused"] for g in u["goals"]):
+            raise ActionRefused("这个目标之后又改过了，不能撤销")
+        for g in u["goals"]:
+            (bot_goals.resume if u["paused"] else bot_goals.park)(conn, user_id, g, now)
+        self._mark(action)(conn)
         return {"restored": u["goals"]}
 
 
@@ -1437,7 +1436,7 @@ class GoalNewExecutor(_GoalBase):
             out["note"] = "目标建好了，但资料没能开始整理"
         return out
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         if not action.undo:
             raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
         draft_id = action.undo["draft_id"]
@@ -1513,8 +1512,8 @@ class PathEditRouter:
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return self._for(action).rejected(user_id, action)
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
-        return self._for(action).undo(user_id, action)
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
+        return self._for(action).undo(conn, user_id, action)
 
     def revise(self, action: ActionRow, draft: Any) -> dict[str, Any]:
         revise = getattr(self._for(action), "revise", None)
@@ -1570,7 +1569,7 @@ class SourceUseExecutor:
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         from evowiki.sources import store as sources_store
         from evowiki.store.locks import user_writer
         if not action.undo:

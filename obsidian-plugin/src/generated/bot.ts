@@ -57,6 +57,7 @@ export interface ReviewReactIn {
 
 /** bot/bot_schemas.py ActionOut */
 export interface ActionOut {
+  content_hash: string;
   action_id: string;
   kind: string;
   scope: string;
@@ -83,6 +84,7 @@ export interface ActionOut {
 
 /** bot/bot_schemas.py ApproveIn: `draft`: the user's edited version of the proposal, applied before it executes. */
 export interface ApproveIn {
+  expected_hash: string;
   draft?: Record<string, unknown> | null;
 }
 
@@ -91,7 +93,18 @@ export interface ApproveIn {
  * (POST /wiki/bot/actions/{id}/draft).
  */
 export interface DraftIn {
+  expected_hash: string;
   draft: Record<string, unknown>;
+}
+
+/** bot/bot_schemas.py ExpectedHashIn */
+export interface ExpectedHashIn {
+  expected_hash: string;
+}
+
+/** bot/bot_schemas.py RejectIn */
+export interface RejectIn {
+  expected_hash?: string | null;
 }
 
 /** bot/bot_schemas.py WhyOut */

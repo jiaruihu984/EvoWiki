@@ -473,6 +473,16 @@ describe("Bot re-reads of the change list", () => {
     expect(kinds).not.toContain("loading");
   });
 
+  it("refreshes a changed card without approving its replacement", async () => {
+    const s = setup();
+    await s.c.refreshToday(true);
+    const reads = s.api.calls.filter((x) => x.method === "botActions").length;
+    await s.c.botDecide("act_merge1", "approve", "previous-version");
+    const shown = s.c.state.bot.actions;
+    expect(shown.kind === "ready" && shown.value.find((x) => x.action_id === "act_merge1")?.status).toBe("proposed");
+    expect(s.api.calls.filter((x) => x.method === "botActions")).toHaveLength(reads + 1);
+  });
+
   it("a failed quiet re-read keeps the list shown", async () => {
     const s = setup();
     await s.c.refreshToday(true);

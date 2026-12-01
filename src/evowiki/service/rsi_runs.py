@@ -140,6 +140,15 @@ def _approvals(svc: Services) -> LedgerApprovals | None:
 def rsi_decider(svc: Services, uid: str, lock: bool) -> Iterator[RsiCycle]:
     """The user's cycle for the ledger's `RsiExecutor`. `lock`: under the user's cycle lock
     (CycleBusy when a cycle runs)."""
+    from evowiki.store import pinned
+    if lock and pinned.wiki_is_pinned(svc.pool):
+        # Ledger undo holds this until its final status commits, including native RSI writes.
+        with pinned.connection(svc.pool) as conn:
+            if not fetch_one(conn, "select pg_try_advisory_xact_lock(hashtextextended(%s, 0)) as ok",
+                             (_lock_key(uid),))["ok"]:
+                raise CycleBusy()
+            yield _cycle(svc, uid)
+        return
     if not lock:
         yield _cycle(svc, uid)
         return
@@ -473,8 +482,7 @@ def rsi_tick(svc: Services, uid: str) -> None:
 
 
 def undo_rsi_change(svc: Services, uid: str, patch_id: str) -> ChangeOut:
-    """Undo one RSI change under the user's cycle lock (POST /wiki/rsi/patches/{id}/undo, and the
-    chat's undo of an RSI ledger row, `bot.executors.RsiExecutor.undo`): an id with a registered
+    """Undo one RSI change under the user's cycle lock (POST /wiki/rsi/patches/{id}/undo): an id with a registered
     source prefix goes to that source; else a track-A patch; else a layer-2 method change (its
     registry rolls back to from_version). LookupError unknown id (or another user's), NotUndoable
     not undoable, CycleBusy a cycle running (only for what a round changes: `rsi_related`)."""
@@ -511,15 +519,6 @@ def undo_rsi_change(svc: Services, uid: str, patch_id: str) -> ChangeOut:
     if out is None:
         raise LookupError(f"patch {patch_id} missing from the change list")
     return out
-
-
-def ledger_undo(svc: Services, uid: str, patch_id: str) -> ChangeOut:
-    """`undo_rsi_change` for `bot.executors.RsiExecutor.undo` (a chat undo of an RSI ledger row):
-    NotUndoable becomes the executor contract's ValueError (refused, with the reason)."""
-    try:
-        return undo_rsi_change(svc, uid, patch_id)
-    except NotUndoable as e:
-        raise ValueError(str(e)) from e
 
 
 def _undo_method(svc: Services, uid: str, change_id: str) -> ChangeOut:

@@ -109,7 +109,7 @@ def main() -> None:
                  providers={"scripted": ScriptedChatProvider("scripted", answer)})
     deps = TurnDeps(gateway=gw, tools=[Grounded(DropCard())], store=PgSessionStore(pool),
                     data=Data(), new_id=Ids(), clock=lambda: NOW)
-    svc = AssistantService(deps, Applier(), DbosTurnRuns())
+    svc = AssistantService(deps, Applier(), DbosTurnRuns(DB))
     turn_runs.install(svc)
     dbos_app.launch(DB, app_version="confirm-crash", executor_id="confirm-exec")
     if MODE == "crash":

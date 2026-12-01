@@ -139,6 +139,7 @@ export type TrackPart = { kind: "h2"; ops: DiffOp[] } | { kind: "p"; old: string
 export type Anchor = { kind: "replace"; from: number; to: number } | { kind: "after"; line: number };
 export interface TrackPiece { at: Anchor; parts: TrackPart[] }
 export interface RevisePlan {
+  contentHash: string;
   actionId: string; pageId: string; revise: ReviseOut; why: string;
   /** Who asked for the draft (the ?'s default reason). */
   source: ActionOut["source"];
@@ -292,7 +293,7 @@ export function revisePlan(s: WikiState, pageId: string, text: string): RevisePl
     sectionPieces(c, lines, r, last, cites, put);
   }
   const sorted = pieces.sort((a, b) => (a.at.kind === "after" ? a.at.line + 0.5 : a.at.from) - (b.at.kind === "after" ? b.at.line + 0.5 : b.at.from));
-  return { actionId: row.action_id, pageId, revise: row.revise, why: row.why, source: row.source, pieces: sorted };
+  return { actionId: row.action_id, contentHash: row.content_hash, pageId, revise: row.revise, why: row.why, source: row.source, pieces: sorted };
 }
 
 /** The marks of one changed section: its heading if renamed, then each changed / dropped / added paragraph in place. */

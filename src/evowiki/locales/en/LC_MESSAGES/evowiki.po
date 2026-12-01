@@ -5124,3 +5124,9 @@ msgstr "Question: {stem}\nOptions:\n{options}\nMy answer: {chosen}\nCorrect answ
 #, python-brace-format
 msgid "Recall prompt: {cue}\nMy recall: {chosen}"
 msgstr "Recall prompt: {cue}\nMy recall: {chosen}"
+
+msgid "The service restarted before this build finished."
+msgstr "The service restarted before this build finished."
+
+msgid "The service restarted before this round finished."
+msgstr "The service restarted before this round finished."

@@ -155,10 +155,10 @@ function factsCard(b: HTMLElement, s: WikiState, a: WikiActions): void {
     r.dataset.wait = f.action_id;
     const t = el("div", "pz-t", factText(f));
     const acts = el("div", "pz-acts");
-    const ok = btn(() => (C.factOk), "pz-pill primary", () => a.botDecide(f.action_id, "approve"));
+    const ok = btn(() => (C.factOk), "pz-pill primary", () => a.botDecide(f.action_id, "approve", f.content_hash));
     ok.dataset.action = "bot-approve";
     ok.disabled = off;
-    const no = btn(() => (C.factNo), "pz-pill", () => a.botDecide(f.action_id, "reject"));
+    const no = btn(() => (C.factNo), "pz-pill", () => a.botDecide(f.action_id, "reject", f.content_hash));
     no.dataset.action = "bot-reject";
     no.disabled = off;
     acts.append(ok, no);
@@ -283,10 +283,10 @@ function waitItem(s: WikiState, it: Extract<ActivityItem, { type: "wait" }>, a: 
   }
   t.append(lines);
   const acts = el("div", "pz-acts");
-  const ok = btn(() => (WIKI_COPY.rsiAdopt), "pz-pill primary", () => a.botDecide(it.action.action_id, "approve"));
+  const ok = btn(() => (WIKI_COPY.rsiAdopt), "pz-pill primary", () => a.botDecide(it.action.action_id, "approve", it.action.content_hash));
   ok.dataset.action = "rsi-approve";
   ok.disabled = off;
-  const no = btn(() => (WIKI_COPY.rsiDiscard), "pz-pill", () => a.botDecide(it.action.action_id, "reject"));
+  const no = btn(() => (WIKI_COPY.rsiDiscard), "pz-pill", () => a.botDecide(it.action.action_id, "reject", it.action.content_hash));
   no.dataset.action = "rsi-reject";
   no.disabled = off;
   acts.append(ok, no);

@@ -110,6 +110,8 @@ def test_begin_progress_and_finish_with_cost_and_failure(store):
     got = store.get(r.run_id)
     assert (got.status, got.cost_usd, got.llm_calls, got.failure) == ("done", 0.03, 7, None)
     store.finish(r.run_id, "failed", T0, failure="x")          # only a `writing` row moves
+    store.set_progress(r.run_id, {"section": 3, "of": 4})
+    assert store.get(r.run_id).progress == {"section": 2, "of": 4}
     assert store.get(r.run_id).status == "done"
     f, _ = open_(store, page="p2")
     store.finish(f.run_id, "failed", T0, failure="llm_unavailable")
@@ -131,9 +133,10 @@ def test_live_latest_and_finished_since(store):
     latest = store.latest_of("u1", ["p1", "p2", "p9"])
     assert {p: r.run_id for p, r in latest.items()} == {"p1": a2.run_id, "p2": b.run_id}
     assert store.latest_of("u1", []) == {}
-    assert [r.run_id for r in store.finished_since("u1", T0, origin="idle")] == [a2.run_id, a.run_id]
+    assert [r.run_id for r in store.finished_since("u1", T0, origin="idle")] == [
+        a2.run_id, a.run_id, c.run_id]
     assert store.finished_since("u1", T0 + timedelta(minutes=3), origin="idle")[0].run_id == a2.run_id
-    assert store.finished_since("u1", T0, origin="open")[0].run_id == b.run_id
+    assert [r.run_id for r in store.finished_since("u1", T0, origin="open")] == [b.run_id]
     assert store.latest_of("u2", ["p1"])["p1"].run_id == other.run_id
 
 
@@ -156,7 +159,7 @@ def test_discard_acts_once(store):
     assert store.discard(q.run_id, T0) is True and store.discard(q.run_id, T0) is False
     store.finish(q.run_id, "done", T0)
     store.finish(q.run_id, "failed", T0)                  # only a `writing` row moves
-    assert store.get(q.run_id).status == "done"
+    assert (store.get(q.run_id).status, store.get(q.run_id).failure) == ("failed", "cancelled")
 
 
 def test_queued_only_discard_spares_a_run_that_began(store):

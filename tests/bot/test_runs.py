@@ -1,5 +1,6 @@
 """Run records, the failure pause, and the DBOS workflows that write them. Fakes only."""
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from dbos import DBOS
@@ -74,6 +75,37 @@ def test_three_failures_pause_the_kind_until_the_next_daily_slot(pool, caplog):
     assert cards(pool) == []                                          # nothing shown to the user
 
 
+def test_tick_closes_only_orphaned_runs_after_grace(bot, pool, monkeypatch):
+    from tests.bot.test_durable import tick
+
+    now = durable._rt().clock()
+    old = now - durable.RUN_LOST_AFTER - timedelta(minutes=1)
+    statuses = {"cancelled": "CANCELLED", "success": "SUCCESS", "error": "ERROR",
+                "exhausted": "MAX_RECOVERY_ATTEMPTS_EXCEEDED", "queued": "ENQUEUED",
+                "pending": "PENDING", "foreign": "PENDING"}
+    for rid in [*statuses, "missing", "finished", "young"]:
+        runs.start_run(pool, run_id=rid, user_id="u1", kind="rsi", trigger_id=None,
+                       now=now if rid == "young" else old)
+
+    def listing(*, workflow_ids, **kw):
+        runs.finish_run(pool, "finished", status="ok", now=now, calls=3, detail="completed")
+        return [SimpleNamespace(workflow_id=rid, status=statuses[rid],
+                                app_version="old" if rid == "foreign" else dbos_app.app_version())
+                for rid in workflow_ids if rid in statuses]
+
+    monkeypatch.setattr(DBOS, "list_workflows", listing)
+    tick("sweep-orphaned-bot-runs", now)
+    with pool.connection() as conn:
+        for rid in ("cancelled", "success", "error", "exhausted", "foreign", "missing"):
+            row = store.get_run(conn, rid)
+            assert row.status == "failed" and row.finished_at >= now
+            assert statuses.get(rid, "missing") in row.detail
+        for rid in ("queued", "pending", "young"):
+            assert store.get_run(conn, rid).status == "running"
+        winner = store.get_run(conn, "finished")
+        assert (winner.status, winner.calls, winner.detail) == ("ok", 3, "completed")
+
+
 def test_the_pause_ends_at_the_next_slot_whichever_side_of_todays_it_is(pool):
     s1 = DEFAULT_SETTINGS.model_copy(update={"failure_streak": 1})
     run(pool, "r0", "failed", 0)
@@ -140,6 +172,7 @@ def bot(db_url, pool):
     dbos_app.launch(db_url, app_version=dbos_app.APP_VERSION)
     durable.register(BotRuntime(pool, Clock(), new_id), schedule=False)
     yield
+    durable.uninstall()
     dbos_app.shutdown()
 
 
@@ -150,9 +183,10 @@ def all_runs(pool):
 
 
 def test_workflows_record_ok_and_no_action(bot, pool):
-    durable.enqueue(durable.bot_check, "u1", "bot:check:u1:a", "u1").get_result()
+    wid = durable.workflow_id("check", "u1", "a")
+    durable.enqueue(durable.bot_check, "u1", wid, "u1").get_result()
     [r] = all_runs(pool)
-    assert (r["run_id"], r["kind"], r["status"]) == ("bot:check:u1:a", "check", "no_action")
+    assert (r["run_id"], r["kind"], r["status"]) == (wid, "check", "no_action")
     assert r["finished_at"] is not None
 
 
@@ -166,10 +200,11 @@ def test_failing_workflow_records_failed_then_pauses_after_the_streak(bot, pool,
 
     monkeypatch.setattr(durable.pipeline, "scan_events", boom)
     for i in range(3):
-        h = durable.enqueue(durable.bot_check, "u1", f"bot:check:u1:f{i}", "u1")
+        wid = durable.workflow_id("check", "u1", f"f{i}")
+        h = durable.enqueue(durable.bot_check, "u1", wid, "u1")
         with pytest.raises(Exception, match="scan exploded"):
             h.get_result()
-        assert DBOS.retrieve_workflow(f"bot:check:u1:f{i}").get_status().status == "ERROR"
+        assert DBOS.retrieve_workflow(wid).get_status().status == "ERROR"
     rows = all_runs(pool)
     assert [r["status"] for r in rows] == ["failed"] * 3
     assert "scan exploded" in rows[0]["detail"]
@@ -177,7 +212,7 @@ def test_failing_workflow_records_failed_then_pauses_after_the_streak(bot, pool,
     with pool.connection() as conn:
         assert store.kind_paused_until(conn, "u1", "check", datetime(2026, 10, 14, 1, tzinfo=UTC))
     # the paused kind records no_action, does nothing, and logs a warning
-    durable.enqueue(durable.bot_check, "u1", "bot:check:u1:paused", "u1").get_result()
+    durable.enqueue(durable.bot_check, "u1", durable.workflow_id("check", "u1", "paused"), "u1").get_result()
     last = all_runs(pool)[-1]
     assert (last["status"], last["detail"]) == ("no_action", runs.PAUSED_DETAIL)
     assert len(calls) == 3
@@ -191,8 +226,9 @@ def test_dispatch_workflow_records_its_trigger(bot, pool):
         payload={"count": 2}, priority=50, reason="r", created_at=NOW)
     with pool.connection() as conn:
         store.insert_trigger(conn, t)
-    durable.enqueue(durable.bot_dispatch, "u1", "bot:dispatch:t1:x", "t1").get_result()
+    wid = durable.workflow_id("dispatch", "t1", "x")
+    durable.enqueue(durable.bot_dispatch, "u1", wid, "t1").get_result()
     [r] = all_runs(pool)
     assert (r["kind"], r["status"]) == ("dispatch", "ok")
     with pool.connection() as conn:
-        assert store.get_run(conn, "bot:dispatch:t1:x").trigger_id == "t1"
+        assert store.get_run(conn, wid).trigger_id == "t1"

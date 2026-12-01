@@ -10,6 +10,7 @@ raising a false `WikiConflict` (the exactly-once effect, `agent.effects`). Event
 returned as JSON and re-validated in the body."""
 
 from collections.abc import Collection
+from dataclasses import replace
 
 from pydantic import TypeAdapter
 
@@ -26,8 +27,9 @@ def _seqs(s: Snapshot) -> list[int]:
 
 
 class DurableRepo:
-    def __init__(self, inner: Repo) -> None:
+    def __init__(self, inner: Repo, *, page_run_id: str | None = None) -> None:
         self.inner = inner
+        self.page_run_id = page_run_id
 
     def _snapshot(self, user_id: str, name: str, make) -> Snapshot:
         live: list[Snapshot] = []
@@ -51,6 +53,8 @@ class DurableRepo:
         return self.inner.load_at(user_id, wiki_seq, aspect_seq, infer_version)
 
     def commit(self, snap: Snapshot, c: Commit, *, once: str | None = None) -> Snapshot:
+        if self.page_run_id is not None:
+            c = replace(c, page_run_id=self.page_run_id)
         if not in_workflow():
             return self.inner.commit(snap, c, once=once)
         return self._snapshot(snap.user_id, "repo.commit",

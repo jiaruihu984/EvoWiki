@@ -256,7 +256,7 @@ export const BOT_SUGGESTIONS: readonly SuggestionOut[] = [
     trigger_id: "tr_chat_p2" }),
 ];
 const action = (part: Pick<ActionOut, "action_id" | "kind" | "scope" | "level" | "status" | "source" | "summary" | "why"> & Partial<ActionOut>): ActionOut => (
-  { content: {}, page_id: null, detail: "", created_at: BOT_AT, decided_at: null, expires_at: null, can_undo: false, diff: [], confirm: false, cost_usd: null, made: [], revise: null, result: {}, section_id: null, ...part });
+  { content_hash: "v1", content: {}, page_id: null, detail: "", created_at: BOT_AT, decided_at: null, expires_at: null, can_undo: false, diff: [], confirm: false, cost_usd: null, made: [], revise: null, result: {}, section_id: null, ...part });
 /** One proposed page merge (diff) and one executed Bot page edit (diff, undoable). */
 export const BOT_ACTIONS: readonly ActionOut[] = [
   action({ action_id: "act_merge1", kind: "page_merge", scope: "delete_merge", level: "ask", status: "proposed", source: "assistant",

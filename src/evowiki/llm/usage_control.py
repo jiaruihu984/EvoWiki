@@ -12,6 +12,7 @@ from evowiki.llm.offpeak import off_peak_through
 from evowiki.llm.prices import PriceTable
 from evowiki.llm.usage import Account, PurposeGroup, Usage, UsageMeter
 
+ModelPick = tuple[str | None, str | None]  # model and reasoning from one settings row
 Tier = Literal["fast", "good"]
 TIERS: tuple[Tier, ...] = get_args(Tier)
 GROUPS: tuple[PurposeGroup, ...] = get_args(PurposeGroup)
@@ -75,8 +76,8 @@ class TierSource(Protocol):
 
 
 class ModelSource(Protocol):
-    def chosen_model(self, account: Account) -> str | None:
-        """The model the user picked for account.group's area, None when never picked."""
+    def model_pick(self, account: Account) -> ModelPick:
+        """The user's model and reasoning for the account's area."""
         ...
 
 
@@ -110,7 +111,7 @@ class UsageControl:
     model_configs: model id -> its tier configs: every account whose user picked a model listed
     here routes to that model's config for the account's tier (planning purposes: the thinking
     tier); a pick that is not listed (its key is gone) routes as if none were made. `tiers` is
-    then also asked `chosen_model` (a ModelSource)."""
+    then also asked `model_pick` (a ModelSource)."""
 
     meter: UsageMeter
     prices: PriceTable
@@ -133,12 +134,10 @@ class UsageControl:
 
     def config_for(self, account: Account, default: GatewayConfig,
                    purpose: str | None = None) -> GatewayConfig:
-        picked = self.picked_model(account)
+        picked, effort = self.model_pick(account)
         if picked is not None:
             assert self.model_configs is not None
             config = self.model_configs[picked][tier_for(account, purpose, self.tiers.chosen_tier(account))]
-            read = getattr(self.tiers, "chosen_reasoning", None)
-            effort = read(account) if read is not None else None
             if purpose in THINKING_PURPOSES and (effort or config.generator.reasoning_effort) == "none":
                 from evowiki.llm.catalog import reasoning_levels
 
@@ -149,22 +148,19 @@ class UsageControl:
             return default
         return self.tier_configs[tier_for(account, purpose, self.tiers.chosen_tier(account))]
 
-    def picked_model(self, account: Account) -> str | None:
-        """The model the account's user picked, when it routes here (listed in model_configs);
-        else the default model when listed; else None."""
+    def model_pick(self, account: Account) -> ModelPick:
+        """Resolve the chosen model against the available configs, keeping its reasoning level."""
         if self.model_configs is None:
-            return None
-        chosen = getattr(self.tiers, "chosen_model", None)
-        model = chosen(account) if chosen is not None else None
-        if model is not None and model not in self.model_configs:
-            raise ValueError("所选模型已不可用，请重新选择模型")
-        if model in self.model_configs:
-            return model
-        if self.default_model is not None:
-            if self.default_model not in self.model_configs:
-                raise ValueError("默认模型未配置完整或缺少价格，请选择可用模型")
-            return self.default_model
-        return None
+            return None, None
+        read = getattr(self.tiers, "model_pick", None)
+        model, effort = read(account) if read is not None else (None, None)
+        if model is not None:
+            if model not in self.model_configs:
+                raise ValueError("所选模型已不可用，请重新选择模型")
+            return model, effort
+        if self.default_model is not None and self.default_model not in self.model_configs:
+            raise ValueError("默认模型未配置完整或缺少价格，请选择可用模型")
+        return self.default_model, effort
 
     def usage_of(self, provider: str, model: str, model_version: str | None,
                  input_tokens: int | None, output_tokens: int | None,

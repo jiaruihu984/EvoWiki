@@ -119,27 +119,26 @@ class MemoryForgetExecutor:
     def rejected(self, user_id: str, action: ActionRow) -> None:
         pass
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         res = action.result or {}
-        with self._pool.connection() as conn, conn.transaction():
-            from evowiki.memory.forget import _invalidate_derived
-            from evowiki.store.db import fetch_all
+        from evowiki.memory.forget import _invalidate_derived
+        from evowiki.store.db import fetch_all
 
-            conn.execute("select pg_advisory_xact_lock(hashtext('memory:user:' || %s))", (user_id,))
-            nodes = [r["node"] for r in fetch_all(conn,
-                "delete from memory_suppression_closure where user_id=%s and owner=%s returning node",
-                (user_id, action.action_id))]
-            _invalidate_derived(conn, user_id, nodes)
-            conn.execute("delete from memory_suppression s where user_id = %s and item_id = any(%s) "
-                         "and not exists (select 1 from memory_suppression_closure c "
-                         "where c.user_id=s.user_id and c.node = case when s.kind='episode' "
-                         "then s.item_id else 'item:' || s.item_id end)",
-                         (user_id, list(res.get("keys") or ())))
-            conn.execute("update agent_action set status = 'proposed', decided_at = null "
-                         "where user_id = %s and action_id = any(%s) and status = 'rejected' "
-                         "and not exists (select 1 from agent_action owner "
-                         "where owner.user_id=agent_action.user_id and owner.kind=%s "
-                         "and owner.status='executed' and owner.action_id<>%s "
-                         "and owner.result -> 'cards' ? agent_action.action_id)",
-                         (user_id, list(res.get("cards") or ()), KIND, action.action_id))
+        conn.execute("select pg_advisory_xact_lock(hashtext('memory:user:' || %s))", (user_id,))
+        nodes = [r["node"] for r in fetch_all(conn,
+            "delete from memory_suppression_closure where user_id=%s and owner=%s returning node",
+            (user_id, action.action_id))]
+        _invalidate_derived(conn, user_id, nodes)
+        conn.execute("delete from memory_suppression s where user_id = %s and item_id = any(%s) "
+                     "and not exists (select 1 from memory_suppression_closure c "
+                     "where c.user_id=s.user_id and c.node = case when s.kind='episode' "
+                     "then s.item_id else 'item:' || s.item_id end)",
+                     (user_id, list(res.get("keys") or ())))
+        conn.execute("update agent_action set status = 'proposed', decided_at = null "
+                     "where user_id = %s and action_id = any(%s) and status = 'rejected' "
+                     "and not exists (select 1 from agent_action owner "
+                     "where owner.user_id=agent_action.user_id and owner.kind=%s "
+                     "and owner.status='executed' and owner.action_id<>%s "
+                     "and owner.result -> 'cards' ? agent_action.action_id)",
+                     (user_id, list(res.get("cards") or ()), KIND, action.action_id))
         return {"restored": len(res.get("keys") or ())}

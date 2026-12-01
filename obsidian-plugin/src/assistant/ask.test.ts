@@ -83,7 +83,7 @@ describe("ask_user in the controller", () => {
     api.messageReplies.push(GOES_ON("好。"));
     await ctl.answerAsk("c1", "没学过");
     expect(api.calls.sendMessage.map((s) => s.body)).toEqual([
-      { text: "讲讲 PCA" }, { text: "没学过" }]);
+      { message_id: c.turns[0]!.messageId, text: "讲讲 PCA" }, { message_id: c.turns[1]!.messageId, text: "没学过" }]);
     expect(c.turns[1]!.question).toBe("没学过");
     expect(c.turns[0]!.asks[0]!.status).toBe("answered");
     expect(c.draft).toBe("还没写完的话");

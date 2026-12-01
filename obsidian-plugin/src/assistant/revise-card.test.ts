@@ -9,9 +9,9 @@ import type { ActionOut } from "../wiki/bot/bot-schema";
 import { DraftDecisions } from "../wiki/revise/decisions";
 import type { ActionEvent } from "./types";
 
-const EV: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, action_id: "rv1", kind: "page_revise", title: "按资料改「主成分分析」", status: "proposed", confirm: true, can_undo: false, items: [] };
+const EV: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "rv1", kind: "page_revise", title: "按资料改「主成分分析」", status: "proposed", confirm: true, can_undo: false, items: [] };
 const row = (over: Partial<ActionOut> = {}, state: "writing" | "ready" | "failed" = "ready", pageId = PAGE.kind === "page" ? PAGE.pageId : "p"): ActionOut => ({
-  action_id: "rv1", kind: "page_revise", scope: "page_body", level: "ask", status: "proposed", source: "assistant", summary: "按资料改「主成分分析」",
+  content_hash: "v1", action_id: "rv1", kind: "page_revise", scope: "page_body", level: "ask", status: "proposed", source: "assistant", summary: "按资料改「主成分分析」",
   why: "", content: {}, page_id: pageId, detail: "", created_at: "2026-10-21T08:00:00Z", decided_at: null, expires_at: null, can_undo: false,
   diff: [], confirm: true, cost_usd: null, made: [], section_id: null,
   revise: { state, page_id: pageId, run_id: "run1", detail: "", sources: [{ source_id: "s1", title: "线性代数讲义.pdf", deleted: false }],
@@ -103,7 +103,7 @@ describe("the materials draft card in the chat", () => {
 });
 
 describe("the practice draft card in the chat (app.js actCard a.prac)", () => {
-  const PEV: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, action_id: "pr1", kind: "page_practice", title: "给「主成分分析」加交互", status: "proposed", confirm: true, can_undo: false, items: [] };
+  const PEV: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "pr1", kind: "page_practice", title: "给「主成分分析」加交互", status: "proposed", confirm: true, can_undo: false, items: [] };
   const prow = (over: Partial<ActionOut> = {}): ActionOut => row({ action_id: "pr1", kind: "page_practice", summary: "给「主成分分析」加交互",
     revise: { ...row().revise!, run_id: null, sources: [], sections: [row().revise!.sections[0]!], practice: "interactive" }, ...over });
 

@@ -26,11 +26,10 @@ class Picks:
     def chosen_tier(self, account):
         return "fast"
 
-    def chosen_model(self, account):
-        return self.model(account.user_id) if callable(self.model) else self.model
-
-    def chosen_reasoning(self, account):
-        return self.reasoning(account.user_id) if callable(self.reasoning) else self.reasoning
+    def model_pick(self, account):
+        model = self.model(account.user_id) if callable(self.model) else self.model
+        effort = self.reasoning(account.user_id) if callable(self.reasoning) else self.reasoning
+        return model, effort
 
 
 @pytest.mark.parametrize("mode", ["anthropic", "deepseek", "openai"])
@@ -86,18 +85,17 @@ def test_persisted_removed_choice_fails_closed_for_product_calls(configs):
         uc.config_for(Account(user_id="u", group="assistant"), runtime_gateway_config(ENV), "assistant.turn")
 
 
-def _deep(pick, reasoning=None):
+def _deep(pick):
     configs, writers = runtime_model_configs(ENV), runtime_writer_configs(ENV)
     providers = dict.fromkeys(("anthropic", "deepseek", "openai"), object())
     return DeepLLM(config=runtime_deep_config(ENV), providers=providers, log=MemoryCallLog(),
                    prices=PriceTable({}), meter=NullMeter(), fallback=writers[PICKS[0][0]],
-                   tiers=configs[PICKS[1][0]], pick=pick, writers=writers, model_tiers=configs,
-                   reasoning=reasoning)
+                   tiers=configs[PICKS[1][0]], pick=pick, writers=writers, model_tiers=configs)
 
 
 @pytest.mark.parametrize("picked,provider,model", PICKS)
 def test_writer_and_all_step_tiers_follow_exact_pick_without_cross_vendor_fallback(picked, provider, model):
-    llm = _deep(lambda uid: picked, lambda uid: "high")
+    llm = _deep(lambda uid: (picked, "high"))
     roster, _ = llm.roster(None, "u")
     assert set(roster) == {"deep", "fast", "good"}
     for gateways in roster.values():
@@ -108,14 +106,14 @@ def test_writer_and_all_step_tiers_follow_exact_pick_without_cross_vendor_fallba
 
 
 def test_writer_without_explicit_pick_retains_server_fallback():
-    llm = _deep(lambda uid: None)
+    llm = _deep(lambda uid: (None, None))
     gateways, _ = llm.gateways(None, "u")
     assert [g.config.generator.provider for g in gateways] == ["anthropic", "deepseek"]
     assert gateways[0].config == llm.config
 
 
 def test_removed_writer_choice_cannot_silently_use_default_writer_or_tier():
-    llm = _deep(lambda uid: "openai/removed")
+    llm = _deep(lambda uid: ("openai/removed", None))
     with pytest.raises(ValueError, match="所选模型"):
         llm.gateways(None, "u")
     from evowiki.llm.budget import JobMeter

@@ -36,7 +36,7 @@ NEW = "先给一个能算出结果的小例子，再讲定义。"
 def client(services) -> TestClient:
     """The app with the ledger wired the way `build_services` does it for prompt overrides."""
     ledger = ActionLedger(services.pool, services.clock, services.new_id, {})
-    ledger.register(prompts.KIND, PromptOverrideExecutor(services.pool, services.clock))
+    ledger.register(prompts.KIND, PromptOverrideExecutor(services.clock))
     services.actions = ledger
     services.change_sources = (LedgerChangeSource(ledger),)
     c = TestClient(create_app(services), base_url="http://127.0.0.1")

@@ -547,12 +547,12 @@ export class BotController {
   // ---------------- ledger ----------------
 
   /** 批准 / 不用 / 撤销 a ledger action; then the ledger and the change list are re-read. */
-  async decide(id: string, op: "approve" | "reject" | "undo"): Promise<void> {
+  async decide(id: string, op: "approve" | "reject" | "undo", expectedHash?: string): Promise<void> {
     await this.once(`act:${id}`, async () => {
       const why = this.blocked();
       if (why !== null) { this.host.notice(why); return; }
       try {
-        const a = await this.host.call(() => this.host.api.botDecide(id, op));
+        const a = await this.host.call(() => this.host.api.botDecide(id, op, expectedHash));
         this.host.notice(op === "approve" ? BOT_COPY.approved(a.detail) : op === "reject" ? BOT_COPY.rejected
           : a.kind === "bot_write" ? BOT_COPY.writeUndone : BOT_COPY.undone);
       } catch (e) {

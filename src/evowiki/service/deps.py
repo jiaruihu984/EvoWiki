@@ -66,7 +66,7 @@ from evowiki.llm.gateway import Gateway
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.prices import PriceTable, load_prices
 from evowiki.llm.usage import Account, Area, UsageMeter
-from evowiki.llm.usage_control import UsageControl, check_prices
+from evowiki.llm.usage_control import ModelPick, UsageControl, check_prices
 from evowiki.memory.anchors import AnchorMemory
 from evowiki.memory.conflicts import RESOLVE_KIND, ConflictResolveExecutor, ConflictService
 from evowiki.memory.forget import ForgetService, RsiHarnessForget, S3SpecForget
@@ -124,13 +124,14 @@ from evowiki.sources.runs import (
 from evowiki.sources.uses import RunNotStarted, await_layout, start_unstarted
 from evowiki.sources.vision import NoVision, VisionReader
 from evowiki.store import bot as bot_store
+from evowiki.store import pinned
 from evowiki.store.content import initialize_content
 from evowiki.store.db import database_url, make_pool
 from evowiki.store.harness import pack_reader
 from evowiki.store.llm_logs import PgAttemptLog, PgCallLog
 from evowiki.store.retention import RetentionPolicy
 from evowiki.store.trace import PgRequestLog, PgTraceSink
-from evowiki.store.usage import PgUsageMeter, chosen_models, reasoning_key, usage_tz
+from evowiki.store.usage import PgUsageMeter, area_model_pick, usage_tz
 from evowiki.store.users import UnknownUser, get_user
 from evowiki.teach.rule_judge import GatewayRuleJudge
 from evowiki.wikiapp import progress, source_events
@@ -315,9 +316,7 @@ class DurableRuntime:
         rows whose workflow can never finish. `assistant` (when its turns run on DBOS) is installed
         with the page deps, before launch: recovery of a pending turn runs over its deps."""
         from evowiki.assistant import turn_runs, wrapup  # register the turn / wrap-up workflows
-        from evowiki.bot import (
-            durable as bot_durable,  # noqa: F401 - retained Bot schedules may still fire
-        )
+        from evowiki.bot import durable as bot_durable
         from evowiki.bot import practice, section_visual  # noqa: F401 - registers draft workflows
         from evowiki.service import (
             retention_job,  # noqa: F401 - registers the retention workflow
@@ -352,6 +351,14 @@ class DurableRuntime:
                 sweep()
             if assistant is not None:
                 turn_runs.sweep_foreign_turns()
+            if bot_durable.installed():
+                bot_durable.sweep_foreign_bot()
+            if self.rsi_services is not None:
+                from evowiki.forge.api import sweep_stale_candidates
+                from evowiki.store.harness_rsi import sweep_interrupted_rounds
+                now = self.rsi_services.clock()
+                sweep_stale_candidates(self.rsi_services.pool, now=now)
+                sweep_interrupted_rounds(self.rsi_services.pool, now=now)
             if assistant is not None:
                 wrapup.register()
             if self.groups is not None:
@@ -779,23 +786,16 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
 
 
 def user_model(pool: ConnectionPool, configs: Mapping[str, Any],
-               default: str, area: Area) -> Callable[[str], str | None]:
+               default: str, area: Area) -> Callable[[str], ModelPick]:
     """user id -> the model their `area` calls use: their pick when it routes, else `default`."""
 
     choice = ModelChoice(configs, default)
 
-    def pick(user_id: str) -> str | None:
+    def pick(user_id: str) -> ModelPick:
         with pool.connection() as conn:
-            return choice.current(chosen_models(conn, user_id).get(area))
+            model, effort = area_model_pick(conn, user_id, area)
+        return choice.current(model), effort
     return pick
-
-
-def user_reasoning(pool: ConnectionPool, area: Area) -> Callable[[str], str | None]:
-
-    def read(user_id: str) -> str | None:
-        with pool.connection() as conn:
-            return chosen_models(conn, user_id).get(reasoning_key(area))
-    return read
 
 
 def build_deep(pool: ConnectionPool, config: GatewayConfig, providers: Mapping[str, Any],
@@ -808,12 +808,11 @@ def build_deep(pool: ConnectionPool, config: GatewayConfig, providers: Mapping[s
                tiers: Mapping[str, GatewayConfig] | None = None,
                tier_providers: Mapping[str, Any] | None = None,
                forge: "ForgeRuntime | None" = None,
-               pick: Callable[[str], str | None] | None = None,
+               pick: Callable[[str], ModelPick] | None = None,
                writers: Mapping[str, GatewayConfig] | None = None,
                model_tiers: Mapping[str, Mapping[str, GatewayConfig]] | None = None,
                profile: Callable[[str, str], str] | None = None,
-               visual: GatewayConfig | None = None,
-               reasoning: Callable[[str], str | None] | None = None) -> "DeepService":
+               visual: GatewayConfig | None = None) -> "DeepService":
     """Deep refine over Postgres: E1's wiki (PgRepo), jobs and assets (migration 0022), the default
     user's teaching spec (R1, `WikiSpecSource`), headless Chromium for the render check.
     Without every provider the deep tier needs, jobs fail with `llm_unavailable` (fail closed).
@@ -848,8 +847,7 @@ def build_deep(pool: ConnectionPool, config: GatewayConfig, providers: Mapping[s
                       harness=harness, trace=PgTraceSink(pool, clock),
                       requests=PgRequestLog(pool), tiers=usable, pick=pick,
                       writers=own_writers or None, model_tiers=model_tiers, profile=profile,
-                      visual=visual if visual is not None and not provider_config_problem(visual, providers) else None,
-                      reasoning=reasoning)
+                      visual=visual if visual is not None and not provider_config_problem(visual, providers) else None)
     repo = PgRepo(pool)
     # the page writer reads the material sections its page maps to (materials Task 6); the
     # reader's search needs the embedder (without one: no material tools, sections still given)
@@ -924,9 +922,9 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
         raise
     ledger = ActionLedger(pool, clock, default_new_id, executors={})
     from evowiki.forge.change_source import forge_change_sources
-    ledger.register("preference", PreferenceExecutor(pool, clock))
+    ledger.register("preference", PreferenceExecutor(clock))
     ledger.register(PATH_EDIT, PathEditExecutor(PgRepo(pool), clock, default_new_id))
-    ledger.register(prompts.KIND, PromptOverrideExecutor(pool, clock))
+    ledger.register(prompts.KIND, PromptOverrideExecutor(clock))
     harness = pack_reader(pool)                            # the user's pack: read per marked call
     profile = build_profile(pool, clock)
     ledger.register(PROFILE_FACT, ProfileFactExecutor(PgProfileStore(pool, clock), pool))
@@ -993,7 +991,7 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
                                         profile=profile.context))
         # add_source / revise_page go through the services, built below (read at call time)
         assistant = build_assistant(
-            pool, gateway, ctx.content, embedder, clock, runs=DbosTurnRuns(),  # turns: DBOS
+            pool, gateway, ctx.content, embedder, clock, runs=DbosTurnRuns(pool.conninfo),  # turns: DBOS
             ledger=ledger, eyes=eyes, forge=forge, forget=forget,
             import_source=lambda uid, req: assistant_import(svc, uid, req),
             await_materials=lambda uid, ids, parse, say: assistant_await_materials(
@@ -1018,7 +1016,6 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
                       # the user's 页面撰写 model writes their pages (and its levels are the
                       # pack's step tiers); Claude falls back to DeepSeek, a DeepSeek pick stays
                       pick=user_model(pool, routable, default_model(config), "page"),
-                      reasoning=user_reasoning(pool, "page"),
                       writers=writer_configs, model_tiers=routable, profile=profile.context,
                       visual=runtime_visual_config(env))
     # with the Bot off this process must not take the `bot` queue's workflows that a Bot-on
@@ -1086,10 +1083,7 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
     def rsi_cycle_for(uid: str, lock: bool):
         from evowiki.service.rsi_runs import rsi_decider  # rsi_runs imports this module (Services)
         return rsi_decider(svc, uid, lock)
-    def rsi_undo(uid: str, ref: str):
-        from evowiki.service.rsi_runs import ledger_undo
-        return ledger_undo(svc, uid, ref)
-    rsi = RsiExecutor(pool, rsi_cycle_for, clock, rsi_undo)
+    rsi = RsiExecutor(pool, rsi_cycle_for, clock)
     ledger.register("rsi_patch", rsi)
     ledger.register("rsi_method", rsi)
     assistant_service = svc.assistant
@@ -1146,7 +1140,7 @@ def _kick_on_path_changes(queue: "WriteQueue") -> None:
 
 def _merged(svc: "Services", user_id: str, page_id: str) -> bool:
     """The page is the result of an executed merge (its undo is the merge's own)."""
-    with svc.pool.connection() as conn:
+    with pinned.wiki_connection(svc.pool) as conn:
         return bot_store.merge_making(conn, user_id, page_id) is not None
 
 
@@ -1166,6 +1160,9 @@ def register_page_actions(svc: Services, ledger: "ActionLedger") -> None:
     def cancel_writes(user_id: str, page_ids: list[str]) -> None:
         queue.cancel(user_id, page_ids)
 
+    def forget_write(user_id: str, page_id: str) -> None:
+        queue.forget(user_id, page_id)
+
     def gateway(uid):
         return require(svc.gateway, uid) if svc.gateway is not None else None
 
@@ -1179,7 +1176,7 @@ def register_page_actions(svc: Services, ledger: "ActionLedger") -> None:
         bot_path=PathEditExecutor(PgRepo(svc.pool), svc.clock, svc.new_id))  # B5b, same kind
     write_exec = BotWriteExecutor(
         PgRepo(svc.pool), svc.clock, svc.new_id,
-        lambda uid, picks: queue.write_batch(uid, picks), queue.cancel, queue.forget,
+        lambda uid, picks: queue.write_batch(uid, picks), cancel_writes, forget_write,
         merged_by=lambda uid, pid: _merged(svc, uid, pid))
     ledger.register("bot_write", write_exec)
     ledger.register("user_write", write_exec)       # one page written for the learner: same undo
@@ -1265,7 +1262,7 @@ def restart_revise(svc: Services, user_id: str, row: "ActionRow") -> "ActionRow"
     if ledger is None:
         raise LookupError("没有账本，不能出草稿")
     if row.status == "proposed":
-        ledger.reject(user_id, row.action_id)
+        ledger.reject(user_id, row.action_id, expected_hash=row.content_hash)
     page_id = str(row.content.get("page_id") or row.page_id or "")
     illustration = row.content.get("illustration")
     if isinstance(illustration, dict):

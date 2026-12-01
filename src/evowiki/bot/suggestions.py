@@ -12,6 +12,7 @@ from evowiki.bot.labels import md_hm
 from evowiki.bot.schedule import local_day_bounds
 from evowiki.contracts.bot_suppression import Reaction, suppressed_until
 from evowiki.contracts.bot_suppression import react as react_counters
+from evowiki.localday import local_date
 from evowiki.store import bot as store
 from evowiki.store.bot import ActionRow, SuggestionRow
 
@@ -39,7 +40,7 @@ def list_suggestions(pool, user_id: str, *, placement: Literal["today", "page"],
         for r in store.open_suggestions(conn, user_id, placement=placement, page_id=page_id,
                                         now=now):
             if not _remedial_current(conn, r, now):
-                store.set_suggestion(conn, r.suggestion_id, status="expired", at=now)
+                store.set_suggestion(conn, r.suggestion_id, status="expired", at=now, expected=OPEN)
                 continue
             if r.status == "pending":
                 store.mark_shown(conn, r.suggestion_id)      # a reaction that won stays
@@ -68,8 +69,9 @@ def react(pool, user_id: str, suggestion_id: str, reaction: Reaction, *,
                 raise BotConflict("这张卡片已经处理过了")
             if row.expires_at <= now:
                 raise BotConflict("这张卡片已过期")
-        store.set_suggestion(conn, suggestion_id, status=reaction, at=now)
-        counters = store.get_counters(conn, user_id, row.dedup_key)
+        store.set_suggestion(conn, suggestion_id, status=reaction, at=now,
+                             expected=("accepted",) if reaction == "done" else OPEN)
+        counters = store.lock_counters(conn, user_id, row.dedup_key)
         updated = react_counters(counters, reaction, now)
         if updated != counters:
             store.put_counters(conn, user_id, row.dedup_key, updated)
@@ -147,15 +149,26 @@ def review_reminder(pool, user_id: str, *, now: datetime) -> ReviewReminder:
 
 def review_react(pool, user_id: str, reaction: ReviewReaction, *, now: datetime) -> ReviewReminder:
     """开始复习 or 减少提醒, with or without a review_due suggestion today: the counters always
-    move; an open suggestion takes the same reaction. 减少提醒 writes one ledger row per click,
+    move on a new reaction. 减少提醒 writes one ledger row per reminder,
     with what its undo needs (`PreferenceExecutor`)."""
     with pool.connection() as conn, conn.transaction():
-        rows = store.open_suggestions(conn, user_id, placement="today", page_id=None, now=now)
-        linked = next((r.suggestion_id for r in rows
-                       if r.dedup_key == REVIEW_DEDUP_KEY and r.status in OPEN), None)
+        card = store.review_card(conn, user_id, REVIEW_DEDUP_KEY, now,
+                                 include_declined=reaction == "not_interested")
+        linked = card.suggestion_id if card else None
         if linked is not None:
-            store.set_suggestion(conn, linked, status=reaction, at=now)
-        before = store.get_counters(conn, user_id, REVIEW_DEDUP_KEY)
+            store.lock_suggestion(conn, linked)
+        before = store.lock_counters(conn, user_id, REVIEW_DEDUP_KEY)
+        if reaction == "not_interested":
+            # The ledger's unique key is global, including for days without a suggestion.
+            reminder = linked or f"{user_id}:{local_date(now, store.get_settings(conn, user_id).timezone)}"
+            key = f"pref:{REVIEW_DEDUP_KEY}:{reminder}"
+            prior = store.get_action_by_key(conn, key)
+            if prior is not None:
+                return ReviewReminder(_review_until(conn, user_id, before, now) is not None,
+                                      prior.action_id if prior.status == "executed" else None)
+        if linked is not None and not store.set_suggestion(
+                conn, linked, status=reaction, at=now, expected=OPEN):
+            raise BotConflict("这张卡片已经处理过了")
         counters = react_counters(before, reaction, now)
         store.put_counters(conn, user_id, REVIEW_DEDUP_KEY, counters)
         action_id = None
@@ -166,7 +179,7 @@ def review_react(pool, user_id: str, reaction: ReviewReaction, *, now: datetime)
                 content={"suggestion_id": linked, "dedup_key": REVIEW_DEDUP_KEY,
                          "accepted": before.accepted,
                          "previous_at": last.isoformat() if last is not None else None},
-                key=f"pref:{REVIEW_DEDUP_KEY}:{store.new_action_id()}", now=now)
+                key=key, now=now)
             store.upsert_action_row(conn, row)
             action_id = row.action_id
         return ReviewReminder(_review_until(conn, user_id, counters, now) is not None, action_id)

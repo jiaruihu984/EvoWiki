@@ -82,7 +82,7 @@ from evowiki.wikiapp.refine_apply import (
     written_record,
 )
 from evowiki.wikiapp.refine_spec import OnlySpec, SpecSource, WikiSpecSource
-from evowiki.wikiapp.repo import Commit, Repo, Snapshot, WikiConflict
+from evowiki.wikiapp.repo import Commit, PageRunStopped, Repo, Snapshot, WikiConflict
 from evowiki.wikiapp.sectionlog import logs_event, section_logs
 from evowiki.wikiapp.teachspec import PageTeach
 
@@ -159,7 +159,7 @@ def pinned_writer(llm: DeepLLM, user_id: str, want: ModelRef) -> DeepLLM:
         return base
     for m, cfg in (llm.writers or {}).items():
         if wanted(cfg):
-            return replace(base, pick=lambda _uid, m=m: m)
+            return replace(base, pick=lambda _uid, m=m: (m, want.reasoning_effort))
     if wanted(llm.config):
         return replace(base, pick=None)
     log.info("replay for %s: the past run wrote with %s:%s, no writer config routes to it",
@@ -240,12 +240,12 @@ class DeepService:
 
     # ---- start / run ----
 
-    def durable_copy(self) -> "DeepService":
+    def durable_copy(self, *, page_run_id: str | None = None) -> "DeepService":
         """The service for a page workflow body: repo reads and the commit, job saves, render
         checks, library reads, the clock and ids are steps, so `run` replays to where a crash
         stopped. Model calls are steps in the gateways `llm` builds. Outside a workflow every
         wrapper is a plain delegate."""
-        repo = DurableRepo(self.repo)
+        repo = DurableRepo(self.repo, page_run_id=page_run_id)
         specs = WikiSpecSource(repo) if isinstance(self.specs, WikiSpecSource) else self.specs
         return dataclasses.replace(
             self, repo=repo, specs=specs, jobs=DurableJobStore(self.jobs),
@@ -455,6 +455,9 @@ class DeepService:
                                   model=writer["model"], reason=writer["reason"],
                                   cost_usd=meter.spent, sources=page_sources(inp),
                                   cite_issues=cite_issues)
+        except PageRunStopped:
+            return RefineResult(job=save(stage="cancelled", failure="cancelled",
+                                         finished_at=self.clock(), **rounds))
         except _PageChanged as exc:
             return fail("page_changed", str(exc), meter, outcome.draft)
         except Exception as exc:

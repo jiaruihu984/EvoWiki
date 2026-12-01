@@ -283,7 +283,7 @@ def build(url: str, pool) -> tuple[Any, Any, Any]:
         # the user's harness pack read per turn, as the service's gateway does (H9 of check 10)
         svc.pool, assistant_gateway(script).with_harness(pack_reader(svc.pool)), svc.ctx.content,
         svc.embedder, svc.clock, svc.new_id,
-        runs=DbosTurnRuns(), ledger=svc.actions,
+        runs=DbosTurnRuns(url), ledger=svc.actions,
         import_source=lambda uid, req: assistant_import(svc, uid, req),
         revise=lambda uid, pid, sids, key: assistant_revise(svc, uid, pid, sids, key),
         practice=lambda uid, pid, kind, covers, key: assistant_practice(svc, uid, pid, kind, covers,

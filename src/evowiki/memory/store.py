@@ -22,7 +22,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from evowiki.contracts.memory import EvidenceRef, ItemKind, ItemStatus, Provenance, ScopeType
 from evowiki.retrieval.embed import Embedder
-from evowiki.store.db import fetch_all, fetch_one
+from evowiki.store.db import StateConflict, fetch_all, fetch_one
 
 if TYPE_CHECKING:
     from evowiki.memory.forget import Hidden
@@ -439,12 +439,15 @@ def insert_item_sql(conn, item: Item) -> None:
 
 
 def set_status_sql(conn, item_id: str, status: str, *, at: datetime, by: str,
-                   superseded_by: str | None) -> None:
+                   superseded_by: str | None, expected: str | None) -> None:
     cur = conn.execute(
         "update memory_item set status = %s, superseded_by = %s, "
-        "status_history = status_history || %s where item_id = %s and status is not null",
-        (status, superseded_by, Jsonb([_history_entry(status, at, by, superseded_by)]), item_id))
+        "status_history = status_history || %s where item_id = %s and status = coalesce(%s, status)",
+        (status, superseded_by, Jsonb([_history_entry(status, at, by, superseded_by)]), item_id,
+         expected))
     if cur.rowcount != 1:
+        if expected is not None:
+            raise StateConflict(f"memory item {item_id} no longer {expected}")
         raise LookupError(f"no memory item {item_id} with a status")
 
 
@@ -573,7 +576,8 @@ class PgMemoryStore:
 
     def set_item_status(self, item_id, status, *, at, by, superseded_by=None) -> None:
         with self._pool.connection() as conn:
-            set_status_sql(conn, item_id, status, at=at, by=by, superseded_by=superseded_by)
+            set_status_sql(conn, item_id, status, at=at, by=by, superseded_by=superseded_by,
+                           expected=None)
 
     def set_item_vector(self, item_id, vec, embedder) -> None:
         with self._pool.connection() as conn:
@@ -663,7 +667,7 @@ class PgMemoryStore:
             for it in items:
                 insert_item_sql(conn, it)
             for c in status_changes:
-                set_status_sql(conn, c.item_id, c.status, at=at, by=c.by,
+                set_status_sql(conn, c.item_id, c.status, expected="active", at=at, by=c.by,
                                superseded_by=c.superseded_by)
             insert_entry(conn, session_id, entry_id, "consolidation", payload, at)
             return True

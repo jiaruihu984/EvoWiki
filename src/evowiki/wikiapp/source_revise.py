@@ -315,11 +315,11 @@ def run_revise(job: PageJob, run: PageRun, deps: "PageDeps", *,
             or row["page_id"] != job.page_id or row["content"].get("state") != "writing"):
         run.emit("error", ErrorEvent(code="internal", retryable=False, detail=NOT_WAITING))
         return
-    content: dict[str, Any] = row["content"]
 
     def fill(update: dict[str, Any]) -> bool:
-        new = {**content, **update}
-        return bool(durable.step("revise.fill", lambda: ledger.fill_draft(uid, aid, new)))
+        # A fast worker may finish before the starter attaches the run id.
+        return bool(durable.step("revise.fill", lambda: ledger.fill_draft(
+            uid, aid, {**update, "run_id": run.run_id})))
 
     try:
         done = _write(job, run, deps, reader, args, row["page_version"])

@@ -95,7 +95,7 @@ from evowiki.wikiapp.refine_apply import (
     written_record,
 )
 from evowiki.wikiapp.refine_spec import SpecSource
-from evowiki.wikiapp.repo import Commit, Repo, WikiConflict
+from evowiki.wikiapp.repo import Commit, PageChanged, PageRunStopped, Repo, WikiConflict
 from evowiki.wikiapp.sectionlog import logs_event, section_logs
 from evowiki.wikiapp.state import WikiState
 from evowiki.wikiapp.teach_domain import pick_domain
@@ -158,10 +158,6 @@ class Writing:
     embedder: Embedder | None = None
     sources: SourceExcerpts | None = None
     reader: SourceReader | None = None
-
-
-class PageChanged(RuntimeError):
-    """The page's content moved while it was being written: nothing is committed."""
 
 
 class WriterMissing(RuntimeError):
@@ -416,7 +412,7 @@ class _Progress:
         # (a DBOS cancellation is a BaseException: it is not caught here and stops the run)
         try:
             self._try(update, action, untrash)
-        except (WikiConflict, PageChanged) as exc:
+        except (WikiConflict, PageChanged, PageRunStopped) as exc:
             self.fail(exc)
         except Exception as exc:     # any store failure stops the write (fail closed)
             log.exception("write run %s: commit %s failed", self.mark.job_id, action)

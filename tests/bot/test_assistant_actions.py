@@ -163,7 +163,7 @@ def test_accept_executes_once_then_already_decided(flow):
 def test_approve_from_the_parameters_page_logs_the_session_decision(flow):
     f = flow
     [row] = _rows(f.services)
-    r = f.client.post(f"/wiki/bot/actions/{row['action_id']}/approve", headers=H("u1"))
+    r = f.client.post(f"/wiki/bot/actions/{row['action_id']}/approve", json={"expected_hash": row['content_hash']}, headers=H("u1"))
     assert r.status_code == 200 and r.json()["status"] == "executed", r.text
     sec, page = _last_section(f.repo, f.page_id)
     assert page.texts[sec].body == NEW_TEXT
@@ -383,8 +383,8 @@ class _RaceExecutor:
     def rejected(self, user_id, action):
         self.real.rejected(user_id, action)
 
-    def undo(self, user_id, action):
-        return self.real.undo(user_id, action)
+    def undo(self, conn, user_id, action):
+        return self.real.undo(conn, user_id, action)
 
 
 def test_racing_approve_that_loses_does_not_write_a_failed_session_decision(flow):

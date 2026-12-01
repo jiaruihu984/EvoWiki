@@ -110,7 +110,9 @@ def test_approve_refused_when_patches_are_switched_off(conn, monkeypatch):
 
 @pytest.mark.parametrize("state", ["built", "awaiting_approval"])
 def test_discard_withdraws_a_patch_under_review(conn, state):
-    seed(conn, state=state)
+    seed(conn)
+    if state == "awaiting_approval":
+        promote(conn)
     land.discard(conn, "p1", by="u2", now=T)
     assert ps.get_patch(conn, "p1").state == "withdrawn"
     assert ps.get_patch(conn, "p1").reason == land.DISCARDED

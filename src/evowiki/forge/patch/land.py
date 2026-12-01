@@ -37,7 +37,7 @@ def promote_patch(conn: psycopg.Connection, candidate_id: str, *, gate_ref: str,
     if not gate_ref or not gate_ref.strip():
         raise PromoteRefused("no gate record given")
     cand = store.get_candidate(conn, candidate_id)
-    row = ps.get_patch(conn, candidate_id)
+    row = ps.lock_patch(conn, candidate_id)
     if cand is None or row is None:
         raise ForgeNotFound(f"no patch candidate {candidate_id!r}")
     if cand.kind != "patch" or cand.status != "built" or row.state != "built":
@@ -47,8 +47,8 @@ def promote_patch(conn: psycopg.Connection, candidate_id: str, *, gate_ref: str,
     if not switch.enabled(conn, row.user_id, "patch"):
         raise PromoteRefused("代码自动修改已关闭")
     state = "awaiting_approval"            # review mode: never queued without the user (`approve`)
-    store.set_status(conn, candidate_id, "promoted", now)
-    ps.set_state(conn, candidate_id, state, now=now, gate_ref=gate_ref)
+    store.set_status(conn, candidate_id, "promoted", now, expected="built")
+    ps.set_state(conn, candidate_id, state, expected=("built",), now=now, gate_ref=gate_ref)
     ps.log_event(conn, "promote", candidate_id=candidate_id,
                  detail={"by": by, "why": why, "state": state}, now=now)
     return state
@@ -58,15 +58,16 @@ def approve(conn: psycopg.Connection, candidate_id: str, *, by: str, now: dateti
     """The user's explicit approval: a patch under review (built, or awaiting_approval after a
     gate) → queued; its candidate → promoted. The supervisor lands it at its next tick. Refused
     (`PromoteRefused`) when the patch is not under review or patches are switched off."""
-    row = ps.get_patch(conn, candidate_id)
+    row = ps.lock_patch(conn, candidate_id)
     if row is None:
         raise ForgeNotFound(f"no patch candidate {candidate_id!r}")
     if row.state not in _UNDER_REVIEW:
         raise PromoteRefused("这项改动不在等你审阅")
     if not switch.enabled(conn, row.user_id, "patch"):
         raise PatchesOff("代码修改已关闭")
-    store.set_status(conn, candidate_id, "promoted", now)
-    ps.set_state(conn, candidate_id, "queued", now=now)
+    store.set_status(conn, candidate_id, "promoted", now,
+                     expected="built" if row.state == "built" else "promoted")
+    ps.set_state(conn, candidate_id, "queued", expected=(row.state,), now=now)
     ps.log_event(conn, "approve", candidate_id=candidate_id,
                  detail={"by": by, "from": row.state}, now=now)
 
@@ -74,13 +75,14 @@ def approve(conn: psycopg.Connection, candidate_id: str, *, by: str, now: dateti
 def discard(conn: psycopg.Connection, candidate_id: str, *, by: str, now: datetime) -> None:
     """The user does not take a patch under review: it → withdrawn (reason `DISCARDED`), its
     candidate → withdrawn. Its branch stays in the archive. Refused once approved or landed."""
-    row = ps.get_patch(conn, candidate_id)
+    row = ps.lock_patch(conn, candidate_id)
     if row is None:
         raise ForgeNotFound(f"no patch candidate {candidate_id!r}")
     if row.state not in _UNDER_REVIEW:
         raise PromoteRefused("这项改动不在等你审阅")
-    store.set_status(conn, candidate_id, "withdrawn", now)
-    ps.set_state(conn, candidate_id, "withdrawn", now=now, reason=DISCARDED)
+    store.set_status(conn, candidate_id, "withdrawn", now,
+                     expected="built" if row.state == "built" else "promoted")
+    ps.set_state(conn, candidate_id, "withdrawn", expected=(row.state,), now=now, reason=DISCARDED)
     ps.log_event(conn, "discard", candidate_id=candidate_id,
                  detail={"by": by, "from": row.state}, now=now)
 
@@ -90,12 +92,12 @@ def revert_patch(conn: psycopg.Connection, user_id: str, candidate_id: str, *, b
     """landed → revert_queued. Every user sees every patch row, so any user may undo it; the
     supervisor executes the revert at the next idle point."""
     ids.check_user(user_id)
-    row = ps.get_patch(conn, candidate_id)
+    row = ps.lock_patch(conn, candidate_id)
     if row is None:
         raise ForgeNotFound(f"no patch candidate {candidate_id!r}")
     if row.state != "landed":
         raise ValueError("这次改动已经撤销过了")
-    ps.set_state(conn, candidate_id, "revert_queued", now=now)
+    ps.set_state(conn, candidate_id, "revert_queued", expected=("landed",), now=now)
     ps.log_event(conn, "revert_requested", candidate_id=candidate_id,
                  detail={"by": by, "user": user_id}, now=now)
 

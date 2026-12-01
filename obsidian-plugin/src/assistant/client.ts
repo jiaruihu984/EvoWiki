@@ -26,16 +26,16 @@ export interface AssistantApi {
   /** The user's conversations with at least one question, newest activity first; `q` is a server-side search ("" = all). */
   listSessions(q: string, limit?: number): Promise<SessionSummaryOut[]>;
   /** The Bot ledger (/wiki/bot/actions): 确认 (with the edited `draft` when the list was changed), 取消, 撤销. A 409 is an ApiError. */
-  approveAction(actionId: string, draft?: ActionDraft): Promise<ActionOut>;
-  rejectAction(actionId: string): Promise<ActionOut>;
+  approveAction(actionId: string, draft: ActionDraft | undefined, expectedHash: string): Promise<ActionOut>;
+  rejectAction(actionId: string, expectedHash: string): Promise<ActionOut>;
   undoAction(actionId: string): Promise<ActionOut>;
   /** 重试 on an in-page draft that no longer fits its page (POST …/redraft; see WikiApi.botRedraft). Optional: no 重试 without it. */
-  redraftAction?(actionId: string): Promise<ActionOut>;
+  redraftAction?(actionId: string, expectedHash: string): Promise<ActionOut>;
   /**
    * A waiting draft's card edit kept on its row without approving (POST /wiki/bot/actions/{id}/draft: a goal's blocks, each
    * move / × / 加一块). A refusal is an ApiError (409, its detail the reason). Optional: a fake without it keeps edits local.
    */
-  editDraft?(actionId: string, draft: ActionDraft): Promise<ActionOut>;
+  editDraft?(actionId: string, draft: ActionDraft, expectedHash: string): Promise<ActionOut>;
   /** The ledger rows (newest first), optionally of one status: a card's 改动对比 and its state when 个性化 is not loaded. */
   listActions(status?: string): Promise<ActionOut[]>;
   /** Where each page's write is (GET /wiki/writes); a card polls it while one of its rows is queued / planning / writing. */
@@ -68,7 +68,7 @@ export const MEMORY_CONFLICTS_PATH = "/assistant/memory/conflicts";
 function actionOut(x: unknown): ActionOut {
   if (x === null || typeof x !== "object" || Array.isArray(x)) throw new ContractError("ActionOut is not an object");
   const o = x as Record<string, unknown>;
-  for (const k of ["action_id", "kind", "status", "summary", "detail"]) if (typeof o[k] !== "string") throw new ContractError(`ActionOut.${k} must be a string`);
+  for (const k of ["action_id", "content_hash", "kind", "status", "summary", "detail"]) if (typeof o[k] !== "string") throw new ContractError(`ActionOut.${k} must be a string`);
   if (typeof o.can_undo !== "boolean") throw new ContractError("ActionOut.can_undo must be a boolean");
   if (o.made !== undefined && !(Array.isArray(o.made) && o.made.every((m) => m !== null && typeof m === "object" && typeof (m as { page_id?: unknown }).page_id === "string")))
     throw new ContractError("ActionOut.made must be a list of made pages");
@@ -132,20 +132,20 @@ export class AssistantClient implements AssistantApi {
     return parseDecisionOut(await this.call("POST", `/assistant/proposals/${enc(proposalId)}/${decision}`, {}));
   }
 
-  async approveAction(actionId: string, draft?: ActionDraft): Promise<ActionOut> {
-    return actionOut(await this.call("POST", `/wiki/bot/actions/${enc(actionId)}/approve`, draft ? { draft } : {}));
+  async approveAction(actionId: string, draft: ActionDraft | undefined, expectedHash: string): Promise<ActionOut> {
+    return actionOut(await this.call("POST", `/wiki/bot/actions/${enc(actionId)}/approve`, { draft, expected_hash: expectedHash }));
   }
 
-  async editDraft(actionId: string, draft: ActionDraft): Promise<ActionOut> {
-    return actionOut(await this.call("POST", `/wiki/bot/actions/${enc(actionId)}/draft`, { draft }));
+  async editDraft(actionId: string, draft: ActionDraft, expectedHash: string): Promise<ActionOut> {
+    return actionOut(await this.call("POST", `/wiki/bot/actions/${enc(actionId)}/draft`, { draft, expected_hash: expectedHash }));
   }
 
-  async rejectAction(actionId: string): Promise<ActionOut> {
-    return actionOut(await this.call("POST", `/wiki/bot/actions/${enc(actionId)}/reject`, {}));
+  async rejectAction(actionId: string, expectedHash: string): Promise<ActionOut> {
+    return actionOut(await this.call("POST", `/wiki/bot/actions/${enc(actionId)}/reject`, { expected_hash: expectedHash }));
   }
 
-  async redraftAction(actionId: string): Promise<ActionOut> {
-    return actionOut(await this.call("POST", `/wiki/bot/actions/${enc(actionId)}/redraft`, {}));
+  async redraftAction(actionId: string, expectedHash: string): Promise<ActionOut> {
+    return actionOut(await this.call("POST", `/wiki/bot/actions/${enc(actionId)}/redraft`, { expected_hash: expectedHash }));
   }
 
   async undoAction(actionId: string): Promise<ActionOut> {
@@ -211,7 +211,7 @@ export class AssistantClient implements AssistantApi {
   /** One POST; its events stream through `events`. */
   async sendMessage(sessionId: string, body: MessageIn, onEvent: (e: AssistantEvent) => void, signal?: AbortSignal,
     onId?: (id: string) => void): Promise<void> {
-    const out: MessageIn = { text: body.text };
+    const out: MessageIn = { message_id: body.message_id, text: body.text };
     if (body.selection) {
       const q = body.selection;
       out.selection = { kind: q.kind, text: q.text, ...(q.heading ? { heading: q.heading } : {}), ...(q.artifact_id ? { artifact_id: q.artifact_id } : {}) };

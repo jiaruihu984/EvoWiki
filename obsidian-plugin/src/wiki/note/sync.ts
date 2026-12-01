@@ -1,7 +1,7 @@
 import { tr } from "../../i18n";
 import { randomBytes } from "node:crypto";
 import type { App, TAbstractFile } from "obsidian";
-import { TFile } from "obsidian";
+import { MarkdownView, TFile } from "obsidian";
 import { validateNotesFolder } from "../../notes/note-format";
 import { type NoteVault, ObsidianNoteVault } from "../../notes/note-service";
 import { ewNotice } from "../../ui/ew-notice";
@@ -12,10 +12,10 @@ import { keepWritten, type WrittenStore } from "./written";
 import { obsidianBackupStore } from "../../notes/backup-store";
 import { pruneBackups, type BackupStore } from "../profile-backup";
 
-export type SyncResult = "superseded" | "created" | "updated" | "unchanged" | "user_edited" | "backup_failed" | "trashed"
+export type SyncResult = "dirty" | "superseded" | "created" | "updated" | "unchanged" | "user_edited" | "backup_failed" | "trashed"
   /** A page in the trash whose note held the user's own text: the note stays with that text only (trashNote). */
   | "kept_mine"
-  /** A placeOnly run whose rename / move did not happen (the reason was told). */
+  /** Placement failed, so the feed must retry even if the body was updated. */
   | "move_failed";
 
 /**
@@ -31,6 +31,7 @@ export interface WikiNoteVault extends NoteVault, WrittenStore, BackupStore {
   trash(path: string): Promise<void>;
 }
 export interface SyncDeps {
+  dirty?: (path: string, disk: string) => boolean;
   valid?: () => boolean;
   store: WikiNoteVault; now: () => Date; rand: () => string;
   /** Says why a rename or a move did not happen (the note stays where it is). */
@@ -43,8 +44,23 @@ export interface SyncDeps {
 const stamp = (d: Date) => d.toISOString().replace(/[-:.]/g, "");
 const noteBase = (path: string) => path.replace(/^.*\//, "").replace(/\.md$/i, "");
 
-/** R7–R9. Every read and check finishes before the first write. */
+/** Throwing inside vault.process aborts its write when typing starts during the backup. */
+class DirtyNote extends Error {}
+
+function checkEditor(d: SyncDeps, path: string, disk: string): void {
+  if (d.dirty?.(path, disk)) throw new DirtyNote();
+}
+
 export async function syncWithVault(d: SyncDeps, folderSetting: string, input: WikiNoteInput, accepted?: string): Promise<SyncResult> {
+  try {
+    return await writeNote(d, folderSetting, input, accepted);
+  } catch (e) {
+    if (e instanceof DirtyNote) return "dirty";
+    throw e;
+  }
+}
+
+async function writeNote(d: SyncDeps, folderSetting: string, input: WikiNoteInput, accepted?: string): Promise<SyncResult> {
   const v = validateNotesFolder(folderSetting);
   if (!v.ok) throw new Error(`EvoWiki: invalid notes folder: ${v.reason}`);
   if (d.valid?.() === false) return "superseded";
@@ -60,6 +76,7 @@ export async function syncWithVault(d: SyncDeps, folderSetting: string, input: W
   }
   if (d.valid?.() === false) return "superseded";
   const own = claimants[0] ?? null;
+  if (own !== null) checkEditor(d, own.path, own.text);
   if (input.trashed === true) {
     d.onPath?.("", "no");
     return own === null ? "unchanged" : trashNote(d, own);
@@ -72,7 +89,7 @@ export async function syncWithVault(d: SyncDeps, folderSetting: string, input: W
     // The file follows the page's title and folder (even when its text is the user's); a failed move is told, never hidden.
     if (path === own.path) d.onPath?.(own.path, "no");
     else if (await move(d, own.path, path, v.folder, input)) d.onPath?.(path, "yes");
-    else { d.onPath?.(own.path, "failed"); if (input.placeOnly === true) return "move_failed"; }
+    else { d.onPath?.(own.path, "failed"); return "move_failed"; }
     return r;
   }
   if (input.placeOnly === true) { d.onPath?.("", "no"); return "unchanged"; }
@@ -89,10 +106,12 @@ export async function syncWithVault(d: SyncDeps, folderSetting: string, input: W
 async function move(d: SyncDeps, from: string, to: string, root: string, input: WikiNoteInput): Promise<boolean> {
   try {
     await d.store.ensureFolder(placementFolder(root, input.folder));
+    checkEditor(d, from, await d.store.read(from));
     if (d.valid?.() === false) return false;
     await d.store.rename(from, to);
     return true;
   } catch (e) {
+    if (e instanceof DirtyNote) throw e;
     d.notify?.(tr("note.renameFailed", { title: input.title, detail: e instanceof Error ? e.message : String(e) }));
     return false;
   }
@@ -114,6 +133,7 @@ async function trashNote(d: SyncDeps, note: { path: string; text: string }): Pro
   }
   let changed = false;
   await d.store.process(note.path, (data) => {
+    checkEditor(d, note.path, data);
     if (d.valid?.() === false || data !== note.text) { changed = true; return data; }
     return kept;
   });
@@ -152,6 +172,7 @@ async function update(d: SyncDeps, note: { path: string; text: string }, input: 
   let changed = false;
   await d.store.process(note.path, (data) => {
     // The file must be exactly what was backed up; any concurrent edit, inside or outside the markers, aborts.
+    checkEditor(d, note.path, data);
     if (d.valid?.() === false || data !== note.text) { changed = true; return data; }
     return u.text;
   });
@@ -210,5 +231,7 @@ export function syncWikiNote(app: App, folder: string, input: WikiNoteInput,
   onPath?: SyncDeps["onPath"], accepted?: string, valid?: () => boolean): Promise<SyncResult> {
   return serialized(input.pageId, () => syncWithVault(
     { ...(valid ? { valid } : {}), store: obsidianWikiNoteVault(app), now: () => new Date(), rand: () => randomBytes(4).toString("hex"),
+      dirty: (path, disk) => app.workspace.getLeavesOfType("markdown").some(({ view }) =>
+        view instanceof MarkdownView && view.file?.path === path && view.editor.getValue() !== disk),
       notify: (t) => { ewNotice(t); }, ...(onPath ? { onPath } : {}) }, folder, input, accepted));
 }

@@ -759,7 +759,7 @@ export class DemoWikiApi implements WikiApi {
   botReviewReminder(): Promise<ReviewReminderOut> { return this.rest.botReviewReminder(); }
   botReviewReact(reaction: ReviewReaction): Promise<ReviewReminderOut> { return this.rest.botReviewReact(reaction); }
   botActions(status?: string): Promise<ActionOut[]> { return this.rest.botActions(status); }
-  botDecide(id: string, op: "approve" | "reject" | "undo"): Promise<ActionOut> { return this.rest.botDecide(id, op); }
+  botDecide(id: string, op: "approve" | "reject" | "undo", expectedHash?: string): Promise<ActionOut> { return this.rest.botDecide(id, op, expectedHash); }
   botWhy(q: { triggerId: string } | { suggestionId: string }): Promise<WhyOut> { return this.rest.botWhy(q); }
   botRecent(skipped: boolean): Promise<ActivityOut[]> { return this.rest.botRecent(skipped); }
   writes(pageIds?: string[]): Promise<WriteOut[]> { return this.rest.writes(pageIds); }
@@ -1090,7 +1090,8 @@ export class DemoAssistantApi extends FakeAssistantApi {
     if (action !== null) { this.actionRows.set(action.action_id, action); this.wiki.putBotAction(action); }
     return { events };
   }
-  override approveAction(actionId: string, draft?: ActionDraft): Promise<ActionOut> {
+  override async approveAction(actionId: string, draft: ActionDraft | undefined, expectedHash: string): Promise<ActionOut> {
+    this.checkVersion(actionId, expectedHash);
     const a = this.actionRows.get(actionId);
     const conv = [...this.blocks.values()].find((c) => c.act.action_id === actionId);
     if (a !== undefined && a.status === "proposed" && conv !== undefined) {
@@ -1104,7 +1105,7 @@ export class DemoAssistantApi extends FakeAssistantApi {
       this.opened.set(actionId, ids.draftId);
       this.actionReplies.unshift(out);
       this.wiki.putBotAction(out);
-      return super.approveAction(actionId, draft);
+      return super.approveAction(actionId, draft, expectedHash);
     }
     if (a !== undefined && a.status === "proposed" && a.source === "assistant") {
       const out = demoApprove(a, draft, new Date());
@@ -1112,10 +1113,10 @@ export class DemoAssistantApi extends FakeAssistantApi {
       // asst.js ruleFlow `pg: 4`: the written pages the rule left out of date (change_source: stale_counts)
       this.wiki.putBotAction(out, out.kind === "rule" ? { pages_waiting: 4 } : {});
     }
-    return super.approveAction(actionId, draft);
+    return super.approveAction(actionId, draft, expectedHash);
   }
-  override async rejectAction(actionId: string): Promise<ActionOut> {
-    const out = await super.rejectAction(actionId);
+  override async rejectAction(actionId: string, expectedHash: string): Promise<ActionOut> {
+    const out = await super.rejectAction(actionId, expectedHash);
     // 取消 of a blocks draft: that conversation is over (a new 开始 starts another)
     for (const [sid, c] of this.blocks) if (c.act.action_id === actionId) this.blocks.delete(sid);
     this.wiki.putBotAction(out);

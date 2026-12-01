@@ -1,5 +1,6 @@
 # tests/store/test_harness_rsi_store.py
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -58,11 +59,11 @@ def test_round_status_transitions(pool):
     with pool.connection() as conn:
         rid = s.start_round(conn, "u1", finding=None, now=T0)
         s.finish_round(conn, rid, "thin", reason="x", now=T0)
-    with pool.connection() as conn, pytest.raises(psycopg.errors.RaiseException, match="forbidden"):
+    with pool.connection() as conn, pytest.raises(s.HarnessStateChanged):
         s.finish_round(conn, rid, "applied", reason="again", now=T0)
     with pool.connection() as conn:
         rid = s.start_round(conn, "u1", finding=None, now=T0)
-        with pytest.raises(psycopg.errors.RaiseException, match="forbidden"):
+        with pytest.raises(s.HarnessStateChanged):
             s.finish_round(conn, rid, "running", reason="x", now=T0)
     with pool.connection() as conn:
         rid = s.start_round(conn, "u1", finding=None, now=T0)
@@ -71,6 +72,25 @@ def test_round_status_transitions(pool):
                          "finished_at = now() where round_id = %s", (rid,))
     with pool.connection() as conn, pytest.raises(psycopg.errors.RaiseException, match="append-only"):
         conn.execute("delete from harness_round")
+
+
+def test_restart_closes_only_interrupted_rounds(pool):
+    from evowiki.service.rsi_runs import cycle_lock
+
+    _user(pool)
+    _user(pool, "live")
+    with pool.connection() as conn:
+        orphan = s.start_round(conn, "u1", finding="unfinished", now=T0)
+        active = s.start_round(conn, "live", finding=None, now=T0)
+    with cycle_lock(SimpleNamespace(pool=pool), "live") as acquired:
+        assert acquired
+        assert s.sweep_interrupted_rounds(pool, now=T0) == 1
+        assert s.sweep_interrupted_rounds(pool, now=T0) == 0
+    with pool.connection() as conn:
+        assert s.get_round(conn, "live", active).status == "running"
+        closed = s.get_round(conn, "u1", orphan)
+        assert closed.status == "error" and closed.finished_at == T0
+        assert closed.finding == "unfinished" and "restarted" in closed.reason
 
 
 def test_change_lifecycle(pool):
@@ -100,7 +120,7 @@ def test_change_forbidden_transitions(pool):
         s.settle_change(conn, a, "rejected", now=T0)
         s.settle_change(conn, b, "rolled_back", now=T0)
     for cid, to in ((a, "applied"), (b, "applied"), (b, "undone")):
-        with pool.connection() as conn, pytest.raises(psycopg.errors.RaiseException, match="forbidden"):
+        with pool.connection() as conn, pytest.raises(s.HarnessStateChanged):
             s.settle_change(conn, cid, to, now=T0)
     with pool.connection() as conn:
         c = s.record_change(conn, "u1", rid, {}, "applied", version=1, now=T0)

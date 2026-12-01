@@ -1,8 +1,8 @@
 """Harness RSI rounds, pack changes and the experience book in Postgres (migration 0065, design
 2026-10-21 §4–§8). Plain functions over a connection; the caller owns the transaction.
 
-A round starts `running` (with the finding it works on) and is finished once, by `finish_round`;
-a change is recorded `asked` or `applied` and settled once, by `settle_change`. Triggers refuse
+A round starts `running` and finishes once. A change starts `asked` or `applied`;
+`settle_change` records approval, rejection, undo or rollback. Triggers refuse
 every other UPDATE and every DELETE. The experience book is append-only; `experience` only ranks."""
 
 import uuid
@@ -13,8 +13,10 @@ from typing import Any, Literal
 
 import psycopg
 from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 
-from evowiki.store.db import fetch_all, fetch_one
+from evowiki.i18n import tr
+from evowiki.store.db import StateConflict, fetch_all, fetch_one
 from evowiki.store.usage import month_start
 from evowiki.teach.memory import HALF_LIFE_DAYS
 
@@ -90,12 +92,37 @@ def start_round(conn: psycopg.Connection, user_id: str, *, finding: str | None,
     return rid
 
 
+class HarnessStateChanged(StateConflict):
+    """A round was already finished or a change has already been settled."""
+
+
+def sweep_interrupted_rounds(pool: ConnectionPool, *, now: datetime) -> int:
+    # Feedback recovery starts a new round. A different executor may still hold the user's
+    # cycle lock (service.rsi_runs.cycle_lock), so only finish rows whose lock is free.
+    with pool.connection() as conn:
+        rows = fetch_all(conn, "select distinct r.user_id, u.lang from harness_round r "
+                               "join app_user u using (user_id) where r.status = 'running'")
+        count = 0
+        for row in rows:
+            uid = row["user_id"]
+            got = fetch_one(conn, "select pg_try_advisory_xact_lock(hashtextextended(%s, 0)) as ok",
+                            (f"evowiki.rsi:{uid}",))
+            if got["ok"]:
+                count += conn.execute("update harness_round set status = 'error', reason = %s, "
+                                      "finished_at = %s where user_id = %s and status = 'running'",
+                                      (tr("The service restarted before this round finished.",
+                                          lang=row["lang"]), now, uid)).rowcount
+        return count
+
+
 def finish_round(conn: psycopg.Connection, round_id: str, status: RoundStatus, *, reason: str,
                  signal_ids: Any = None, cases: Any = None, candidates: Any = None,
                  comparisons: Any = None, decision: Any = None, diff: Any = None,
                  cost: float | None = None, improver_run_id: str | None = None,
                  now: datetime) -> None:
     """The one allowed update: running -> a final status, with the result columns."""
+    if status == "running":
+        raise HarnessStateChanged(f"harness round {round_id} requires a final status")
     if status in ("applied", "asked") and diff is not None:
         # Freeze the intended effect before any online observations. Approval keeps this
         # immutable round record; outcomes go to the existing append-only observations.
@@ -107,11 +134,11 @@ def finish_round(conn: psycopg.Connection, round_id: str, status: RoundStatus, *
     cur = conn.execute(
         "update harness_round set status = %s, reason = %s, finished_at = %s, signal_ids = %s, "
         "cases = %s, candidates = %s, comparisons = %s, decision = %s, diff = %s, cost = %s, "
-        "improver_run_id = %s where round_id = %s",
+        "improver_run_id = %s where round_id = %s and status = 'running'",
         (status, reason, now, _json(signal_ids), _json(cases), _json(candidates),
          _json(comparisons), _json(decision), _json(diff), cost, improver_run_id, round_id))
     if cur.rowcount != 1:
-        raise LookupError(f"harness round {round_id} not found")
+        raise HarnessStateChanged(f"harness round {round_id} no longer running")
 
 
 def rounds(conn: psycopg.Connection, user_id: str, limit: int) -> list[RoundRow]:
@@ -161,10 +188,13 @@ def record_change(conn: psycopg.Connection, user_id: str, round_id: str, diff: A
 def settle_change(conn: psycopg.Connection, change_id: str, status: ChangeStatus, *,
                   version: int | None = None, now: datetime) -> None:
     """asked -> applied | rejected, applied -> undone | rolled_back; `version` only on apply."""
+    expected = {"applied": "asked", "rejected": "asked",
+                "undone": "applied", "rolled_back": "applied"}.get(status)
     cur = conn.execute("update harness_change set status = %s, version = coalesce(%s, version), "
-                       "settled_at = %s where change_id = %s", (status, version, now, change_id))
+                       "settled_at = %s where change_id = %s and status = %s",
+                       (status, version, now, change_id, expected))
     if cur.rowcount != 1:
-        raise LookupError(f"harness change {change_id} not found")
+        raise HarnessStateChanged(f"harness change {change_id} cannot become {status}")
 
 
 def get_round(conn: psycopg.Connection, user_id: str, round_id: str) -> RoundRow | None:

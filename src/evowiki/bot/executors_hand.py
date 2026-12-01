@@ -14,7 +14,7 @@ class HandEditExecutor(RsiMirrorExecutor):
     def __init__(self, repo: Repo, clock: Callable[[], datetime], new_id: Callable[[str], str]):
         self._repo, self._clock, self._new_id = repo, clock, new_id
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         try:
             undo_hand_edit(self._repo, user_id, action.page_id or "", action.undo["edit_id"],
                            now=self._clock(), new_id=self._new_id)

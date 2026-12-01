@@ -105,9 +105,9 @@ def test_a_revision_writes_a_draft_the_page_shows_as_track_changes(env):
 def test_approve_takes_no_draft_then_swaps_the_page_and_undo_puts_it_back(env):
     aid = env.revise(source_ids=["src1"]).json()["action_id"]
     before = env.rec().page
-    r = env.client.post(f"/wiki/bot/actions/{aid}/approve", json={"draft": {"x": 1}}, headers=U)
+    r = env.client.post(f"/wiki/bot/actions/{aid}/approve", json={"expected_hash": env.action(aid)["content_hash"], "draft": {"x": 1}}, headers=U)
     assert r.status_code == 409                            # the draft is not editable
-    r = env.client.post(f"/wiki/bot/actions/{aid}/approve", headers=U)
+    r = env.client.post(f"/wiki/bot/actions/{aid}/approve", json={"expected_hash": env.action(aid)["content_hash"]}, headers=U)
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "executed" and r.json()["can_undo"] is True
     assert env.rec().page.texts["s2"].body == "新的s2"
@@ -128,7 +128,7 @@ def test_a_ready_draft_of_a_page_changed_since_is_stale(env):
     env.repo.commit(snap, Commit(wiki=[WikiEvent(event_id=env.svc.new_id("wev"), ts=T0, body=PageSaved(
         record=rec.model_copy(update={"page": page}), action="t"))]))
     assert env.action(aid)["revise"]["stale"] is True
-    r = env.client.post(f"/wiki/bot/actions/{aid}/approve", headers=U)   # what the bar spares
+    r = env.client.post(f"/wiki/bot/actions/{aid}/approve", json={"expected_hash": env.action(aid)["content_hash"]}, headers=U)   # what the bar spares
     assert r.json()["status"] == "failed"
 
 
@@ -142,7 +142,7 @@ def test_redraft_writes_a_new_draft_from_the_same_materials_against_the_page_now
                                                  .model_copy(update={"body": "别处改过"})}})
     env.repo.commit(snap, Commit(wiki=[WikiEvent(event_id=env.svc.new_id("wev"), ts=T0, body=PageSaved(
         record=rec.model_copy(update={"page": page}), action="t"))]))
-    r = env.client.post(f"/wiki/bot/actions/{aid}/redraft", headers=U)
+    r = env.client.post(f"/wiki/bot/actions/{aid}/redraft", json={"expected_hash": env.action(aid)["content_hash"]}, headers=U)
     assert r.status_code == 200, r.text
     new = r.json()
     assert new["action_id"] != aid and new["kind"] == KIND and new["source"] == "user"
@@ -150,9 +150,9 @@ def test_redraft_writes_a_new_draft_from_the_same_materials_against_the_page_now
     fresh = env.action(new["action_id"])                  # inline run: written already
     assert fresh["revise"]["state"] == "ready" and fresh["revise"]["stale"] is False
     assert [s["source_id"] for s in fresh["revise"]["sources"]] == ["src1"]
-    r = env.client.post(f"/wiki/bot/actions/{new['action_id']}/approve", headers=U)
+    r = env.client.post(f"/wiki/bot/actions/{new['action_id']}/approve", json={"expected_hash": fresh["content_hash"]}, headers=U)
     assert r.json()["status"] == "executed"
-    r = env.client.post(f"/wiki/bot/actions/{aid}/redraft", headers=U)   # decided otherwise
+    r = env.client.post(f"/wiki/bot/actions/{aid}/redraft", json={"expected_hash": env.action(aid)["content_hash"]}, headers=U)   # decided otherwise
     assert r.status_code == 409
 
 
@@ -297,7 +297,7 @@ def test_an_executed_revision_is_listed_in_the_demos_words(env):
     from evowiki.service.deps import ledger_names
     aid = env.revise(source_ids=["src1"]).json()["action_id"]
     title = env.rec().title
-    assert env.client.post(f"/wiki/bot/actions/{aid}/approve", headers=U).status_code == 200
+    assert env.client.post(f"/wiki/bot/actions/{aid}/approve", json={"expected_hash": env.action(aid)["content_hash"]}, headers=U).status_code == 200
     n = len(env.action(aid)["revise"]["sections"])
     src = env.action(aid)["revise"]["sources"][0]["title"]
     rows = LedgerChangeSource(env.svc.actions, names=ledger_names(env.svc.pool)).list("u1")

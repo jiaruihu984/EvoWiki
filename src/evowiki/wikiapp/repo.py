@@ -52,6 +52,7 @@ from evowiki.belief.aspects import (
 )
 from evowiki.rules.events import RuleDecided
 from evowiki.runtime.aspect_beliefs import load_aspects, record_aspect_events, replay_aspects
+from evowiki.store import pinned
 from evowiki.store.artifacts import MemoryArtifacts, current_run_id, put_lineage
 from evowiki.store.aspects import AspectEventConflict, last_aspect_seq
 from evowiki.store.aspects import aspect_events as stored_aspect_events
@@ -140,6 +141,14 @@ def inference_trust(state: WikiState) -> TrustedPrereqs:
     return state.graph.trusted_pairs()
 
 
+class PageChanged(RuntimeError):
+    """The page's content moved while it was being written: nothing is committed."""
+
+
+class PageRunStopped(RuntimeError):
+    """The page run no longer owns the right to commit."""
+
+
 class WikiInvalid(ValueError):
     """A wiki request the flow refuses (422), e.g. answers that do not fit the draft's questions.
     Its own type so only wiki routes map ValueError-like failures to 422."""
@@ -178,6 +187,7 @@ class Commit:
     wiki: list[WikiEvent] = field(default_factory=list)
     extra: list[Callable[[Any], None]] = field(default_factory=list)
     depends: frozenset[str] = frozenset()
+    page_run_id: str | None = None
 
     def empty(self) -> bool:
         return not self.aspect and not self.wiki
@@ -620,13 +630,13 @@ class PgRepo:
         self.pool = pool
 
     def aspect_events(self, user_id: str) -> list[AspectEvent]:
-        with self.pool.connection() as conn:
+        with pinned.wiki_connection(self.pool) as conn:
             if get_user(conn, user_id) is None:
                 raise UnknownUser(f"unknown user {user_id}")
             return [s.event for s in stored_aspect_events(conn, user_id)]
 
     def wiki_events_of(self, user_id: str, types: Collection[str]) -> list[WikiEvent]:
-        with self.pool.connection() as conn:
+        with pinned.wiki_connection(self.pool) as conn:
             if get_user(conn, user_id) is None:
                 raise UnknownUser(f"unknown user {user_id}")
             return [_from_row(s.event_id, s.occurred_at, s.payload)
@@ -634,7 +644,7 @@ class PgRepo:
 
     def wiki_events_since(self, user_id: str, types: Collection[str],
                           after_seq: int = 0) -> list[tuple[int, WikiEvent]]:
-        with self.pool.connection() as conn:
+        with pinned.wiki_connection(self.pool) as conn:
             if get_user(conn, user_id) is None:
                 raise UnknownUser(f"unknown user {user_id}")
             return [(s.seq, _from_row(s.event_id, s.occurred_at, s.payload))
@@ -642,22 +652,30 @@ class PgRepo:
                                                  after_seq=after_seq)]
 
     def latest_graph_action(self, user_id: str) -> str | None:
-        with self.pool.connection() as conn:
+        with pinned.wiki_connection(self.pool) as conn:
             if get_user(conn, user_id) is None:
                 raise UnknownUser(f"unknown user {user_id}")
             return latest_graph_action(conn, user_id)
 
+    @contextmanager
+    def _snapshot(self, user_id: str):
+        if pinned.wiki_is_pinned(self.pool):
+            # Undo already began its transaction. Serialize both log reads with wiki writers.
+            with user_writer(self.pool, user_id) as tx:
+                yield tx.conn
+        else:
+            with self.pool.connection() as conn, conn.transaction():
+                conn.execute("set transaction isolation level repeatable read")
+                yield conn
+
     def load(self, user_id: str) -> Snapshot:
-        with self.pool.connection() as conn, conn.transaction():
-            # one repeatable-read transaction: both logs and both seqs are one consistent view
-            conn.execute("set transaction isolation level repeatable read")
+        with self._snapshot(user_id) as conn:
             return load_in(conn, user_id)
 
     def head(self, user_id: str) -> tuple[int, int, int]:
         """(wiki seq, aspect seq, infer version) a `load` now would report, without replaying
         (three small reads; `TurnRepo` checks its snapshot with it)."""
-        with self.pool.connection() as conn, conn.transaction():
-            conn.execute("set transaction isolation level repeatable read")
+        with self._snapshot(user_id) as conn:
             if get_user(conn, user_id) is None:
                 raise UnknownUser(f"unknown user {user_id}")
             return (last_wiki_seq(conn, user_id), last_aspect_seq(conn, user_id),
@@ -665,8 +683,7 @@ class PgRepo:
 
     def load_at(self, user_id: str, wiki_seq: int, aspect_seq: int,
                 infer_version: int) -> Snapshot:
-        with self.pool.connection() as conn, conn.transaction():
-            conn.execute("set transaction isolation level repeatable read")
+        with self._snapshot(user_id) as conn:
             if get_user(conn, user_id) is None:
                 raise UnknownUser(f"unknown user {user_id}")
             state = replay(_from_row(s.event_id, s.occurred_at, s.payload)
@@ -680,6 +697,13 @@ class PgRepo:
         built: list[Snapshot] = []
         recorded: dict = {}
         with user_writer(self.pool, uid) as tx:
+            if c.page_run_id is not None:
+                # Hold the row through commit so discard and page writes have a single order.
+                row = tx.conn.execute(
+                    "select discarded_at, status from page_run where run_id = %s for share",
+                    (c.page_run_id,)).fetchone()
+                if row is None or row["discarded_at"] is not None or row["status"] != "writing":
+                    raise PageRunStopped(c.page_run_id)
             if get_user(tx.conn, uid) is None:
                 raise UnknownUser(f"unknown user {uid}")
             if once is None:
@@ -696,7 +720,8 @@ class PgRepo:
                 recorded = apply_once(tx.conn, once, commit_payload(c), fn)
         if not built:                   # an applied `once` replayed: nothing new was written
             return self.load_at(uid, **recorded)
-        _after_commit(built[0], c)      # after the transaction: a job started now sees the commit
+        if _graph_listener is not None and _graph_changed(c):
+            pinned.after_commit(lambda: _after_commit(built[0], c), pool=self.pool)
         return built[0]
 
     def _commit(self, tx, snap: Snapshot, c: Commit) -> Snapshot:

@@ -301,7 +301,7 @@ describe("5. send", () => {
     ctl.attachQuote(NOTE, { text: "一段", heading: "推导" }); ctl.setDraft("什么意思");
     await ctl.send();
     expect(api.calls.createSession).toEqual([{ note_concept_id: "pca" }]);
-    expect(api.calls.sendMessage[0]!.body).toEqual({ text: "什么意思", selection: { kind: "text", text: "一段", heading: "推导" } });
+    expect(api.calls.sendMessage[0]!.body).toEqual({ message_id: expect.any(String), text: "什么意思", selection: { kind: "text", text: "一段", heading: "推导" } });
     expect(mem).toEqual({ [sessionKey(JERRY, NOTE)]: "ses_fake_1" });
     const c = ctl.state.conv!;
     expect(c).toMatchObject({ draft: "", quote: null, busy: false, sessionId: "ses_fake_1" });
@@ -311,7 +311,7 @@ describe("5. send", () => {
     const { api, ctl } = rig();
     ctl.attachQuote(PAGE, { text: "题目：x\n我选的：a\n正确答案：b", heading: null, kind: "wrong_answer" }); ctl.setDraft("  ");
     await ctl.send();
-    expect(api.calls.sendMessage[0]!.body).toEqual({ text: "这里我不太理解。", selection: { kind: "wrong_answer", text: "题目：x\n我选的：a\n正确答案：b" }, page_id: "page_pca" });
+    expect(api.calls.sendMessage[0]!.body).toEqual({ message_id: expect.any(String), text: "这里我不太理解。", selection: { kind: "wrong_answer", text: "题目：x\n我选的：a\n正确答案：b" }, page_id: "page_pca" });
     expect(ctl.state.conv!.turns[0]).toMatchObject({ question: "这里我不太理解。", quote: { kind: "wrong_answer" } });
     expect(ctl.state.conv).toMatchObject({ draft: "", quote: null });
   });
@@ -319,7 +319,7 @@ describe("5. send", () => {
     const { api, ctl } = rig();
     ctl.attachQuote(PAGE, { text: "一段", heading: null }); ctl.setDraft("q");
     await ctl.send();
-    expect(api.calls.sendMessage[0]!.body).toEqual({ text: "q", selection: { kind: "text", text: "一段" }, page_id: "page_pca" });
+    expect(api.calls.sendMessage[0]!.body).toEqual({ message_id: expect.any(String), text: "q", selection: { kind: "text", text: "一段" }, page_id: "page_pca" });
   });
   it("blank, over-long, busy → no-op", async () => {
     const { api, ctl } = rig();
@@ -357,14 +357,14 @@ describe("6. quote lifetime", () => {
     const { api, ctl } = rig();
     ctl.attachQuote(PAGE, { text: "一段", heading: null }); ctl.removeQuote(); ctl.setDraft("q");
     await ctl.send();
-    expect(api.calls.sendMessage[0]!.body).toEqual({ text: "q", page_id: "page_pca" });
+    expect(api.calls.sendMessage[0]!.body).toEqual({ message_id: expect.any(String), text: "q", page_id: "page_pca" });
     expect(api.calls.createSession).toEqual([{ page_id: "page_pca" }]);
   });
   it("the second send after a quoted one has no selection and reuses the session", async () => {
     const { api, ctl } = rig();
     ctl.attachQuote(NOTE, { text: "一段", heading: "推导" }); ctl.setDraft("什么意思"); await ctl.send();
     ctl.setDraft("再说说"); await ctl.send();
-    expect(api.calls.sendMessage[1]!.body).toEqual({ text: "再说说" });
+    expect(api.calls.sendMessage[1]!.body).toEqual({ message_id: expect.any(String), text: "再说说" });
     expect(api.calls.sendMessage[1]!.sessionId).toBe("ses_fake_1");
     expect(api.calls.createSession).toHaveLength(1);
   });
@@ -469,7 +469,10 @@ describe("8. retry", () => {
     api.messageReplies.push({ throws: new OfflineError() });
     ctl.show(NOTE); ctl.setDraft("还没发出去"); await ctl.send();
     expect(ctl.state.conv!.turns[0]!.error).toEqual({ kind: "offline" });
+    const messageId = api.calls.sendMessage[0]!.body.message_id;
+    expect(messageId).toMatch(/^msg_[0-9a-f]{20}$/);
     await ctl.resendOffline();
+    expect(api.calls.sendMessage[1]!.body.message_id).toBe(messageId);
     expect(api.calls.sendMessage.map((c) => c.body.text)).toEqual(["还没发出去", "还没发出去"]);
     expect(ctl.state.conv!.turns).toHaveLength(1);
     expect(ctl.state.conv!.turns[0]!.status).toBe("done");
@@ -494,6 +497,14 @@ describe("8. retry", () => {
     await ctl.retry(ctl.state.conv!.turns[0]!.id);
     expect(api.calls.sendMessage).toHaveLength(1);
   });
+  it("retrying a recorded model error starts a fresh attempt", async () => {
+    const { api, ctl } = rig();
+    api.messageReplies.push({ events: [{ type: "error", code: "llm_busy", retryable: true, detail: "", interrupted: false }] });
+    ctl.show(NOTE); ctl.setDraft("q"); await ctl.send();
+    await ctl.retry(ctl.state.conv!.turns[0]!.id);
+    const [first, retry] = api.calls.sendMessage;
+    expect(retry!.body.message_id).not.toBe(first!.body.message_id);
+  });
   it("retry resets the turn, sends one message on the existing session and is not busy-concurrent", async () => {
     const { api, ctl } = rig();
     api.messageReplies.push({ eventsThenThrow: [{ type: "text_delta", text: "半", at: null }], error: new ApiError(502, "bad gateway") });
@@ -513,7 +524,7 @@ describe("8. retry", () => {
     api.messageReplies.push({ throws: new OfflineError() });
     ctl.attachQuote(NOTE, { text: "一段", heading: null }); ctl.setDraft("q"); await ctl.send();
     await ctl.retry(ctl.state.conv!.turns[0]!.id);
-    expect(api.calls.sendMessage[1]!.body).toEqual({ text: "q", selection: { kind: "text", text: "一段" } });
+    expect(api.calls.sendMessage[1]!.body).toEqual({ message_id: expect.any(String), text: "q", selection: { kind: "text", text: "一段" } });
   });
 });
 
@@ -559,7 +570,7 @@ describe("9. proposal clicks", () => {
     const edited: string[] = [];
     const { api, ctl } = rig({}, JERRY, (p) => { edited.push(p); });
     api.messageReplies.push({ events: [
-      { type: "action", goal_title: null, replaces: "", page_id: "page_pca", action_id: "a1", kind: "assistant_edit", title: "改了一段", status: "undone", confirm: false, can_undo: false, items: [] },
+      { type: "action", goal_title: null, replaces: "", page_id: "page_pca", content_hash: "v1", action_id: "a1", kind: "assistant_edit", title: "改了一段", status: "undone", confirm: false, can_undo: false, items: [] },
       { type: "done", message_id: "m1", tool_calls: 1, llm_calls: 1 },
     ] as never });
     ctl.show(PAGE); ctl.setDraft("撤销"); await ctl.send();
@@ -1038,7 +1049,7 @@ describe("15. sendText (a page chip)", () => {
     const { api, ctl } = rig();
     ctl.show(PAGE); ctl.setDraft("草稿"); ctl.attachQuote(PAGE, { text: "一段", heading: null });
     expect(await ctl.sendText("特征值是什么？")).toBe(true);
-    expect(api.calls.sendMessage[0]!.body).toEqual({ text: "特征值是什么？", page_id: "page_pca" });
+    expect(api.calls.sendMessage[0]!.body).toEqual({ message_id: expect.any(String), text: "特征值是什么？", page_id: "page_pca" });
     expect(ctl.state.conv).toMatchObject({ draft: "草稿", quote: { text: "一段", heading: null } });
     expect(ctl.state.conv!.turns.map((t) => t.question)).toEqual(["特征值是什么？"]);
   });
@@ -1118,7 +1129,7 @@ describe("12. chat attachments", () => {
     expect(conv().attachments[0]).toMatchObject({ status: "ready" });
     await ctl.send();
     expect(api.calls.createSession).toHaveLength(1);
-    expect(api.calls.sendMessage).toEqual([{ sessionId: "ses_fake_1", body: { text: "这份讲义讲什么", attachments: ["src_1"], page_id: "page_pca" } }]);
+    expect(api.calls.sendMessage).toEqual([{ sessionId: "ses_fake_1", body: { message_id: expect.any(String), text: "这份讲义讲什么", attachments: ["src_1"], page_id: "page_pca" } }]);
     expect(conv().attachments).toEqual([]);
     expect(conv().turns[0]!.attachments.map((a) => [a.sourceId, a.title, a.progress])).toEqual([["src_1", "讲义.pdf", null]]);
   });
@@ -1134,7 +1145,7 @@ describe("12. chat attachments", () => {
     await ctl.addPastedText("贴" + long);
     expect(port.uploads[1]!.name).toBe("粘贴的文字.txt");
     await ctl.send();
-    expect(api.calls.sendMessage[0]!.body).toEqual({ text: "理解有困难", attachments: ["s1", "s2"], page_id: "page_pca" });
+    expect(api.calls.sendMessage[0]!.body).toEqual({ message_id: expect.any(String), text: "理解有困难", attachments: ["s1", "s2"], page_id: "page_pca" });
   });
 
   it("a dropped web link goes into the draft after what is typed", () => {
@@ -1162,7 +1173,7 @@ describe("12. chat attachments", () => {
     expect(port.uploads[0]!.sessionId).toBe("ses_old");
     await ctl.send();
     expect(api.calls.createSession).toEqual([]);
-    expect(api.calls.sendMessage).toEqual([{ sessionId: "ses_old", body: { text: "", attachments: ["src_1"], page_id: "page_pca" } }]);
+    expect(api.calls.sendMessage).toEqual([{ sessionId: "ses_old", body: { message_id: expect.any(String), text: "", attachments: ["src_1"], page_id: "page_pca" } }]);
   });
 
   it("a failed reading shows the reason; the words go without it and its card leaves the composer", async () => {
@@ -1174,7 +1185,7 @@ describe("12. chat attachments", () => {
     await adding;
     expect(conv().attachments[0]).toMatchObject({ status: "failed", error: "读不出这份 PDF" });
     ctl.setDraft("问"); await ctl.send();
-    expect(api.calls.sendMessage.map((c) => c.body)).toEqual([{ text: "问", page_id: "page_pca" }]);
+    expect(api.calls.sendMessage.map((c) => c.body)).toEqual([{ message_id: expect.any(String), text: "问", page_id: "page_pca" }]);
     expect(conv().attachments).toEqual([]);
   });
 
@@ -1331,7 +1342,7 @@ describe("12. chat attachments", () => {
     await ctl.send();
     const t = ctl.state.conv!.turns[0]!;
     await ctl.retry(t.id);
-    expect(api.calls.sendMessage.map((c) => c.body)).toEqual([{ text: "", attachments: ["src_1"], page_id: "page_pca" }, { text: "", attachments: ["src_1"], page_id: "page_pca" }]);
+    expect(api.calls.sendMessage.map((c) => c.body)).toEqual([{ message_id: expect.any(String), text: "", attachments: ["src_1"], page_id: "page_pca" }, { message_id: expect.any(String), text: "", attachments: ["src_1"], page_id: "page_pca" }]);
   });
 
   it("a reading stream that breaks (offline) says the attachment was not read through, not that it did not upload", async () => {
@@ -1369,7 +1380,7 @@ describe("12. chat attachments", () => {
     await ctl.addFiles([file()]);
     expect(conv().attachments.map((a) => a.sourceId)).toEqual(["src_1"]);
     await ctl.send();
-    expect(api.calls.sendMessage[0]!.body).toEqual({ text: "", attachments: ["src_1"], page_id: "page_pca" });
+    expect(api.calls.sendMessage[0]!.body).toEqual({ message_id: expect.any(String), text: "", attachments: ["src_1"], page_id: "page_pca" });
   });
 
   it("a switched server / user drops an upload in flight: no upload goes out under the new identity", async () => {
@@ -1400,7 +1411,7 @@ describe("12. chat attachments", () => {
     // The user takes the bad one out and sends again.
     ctl.removeAttachment(conv().attachments[0]!.localId);
     await ctl.send();
-    expect(api.calls.sendMessage[1]!.body).toEqual({ text: "这两份讲什么", attachments: ["src_2"], page_id: "page_pca" });
+    expect(api.calls.sendMessage[1]!.body).toEqual({ message_id: expect.any(String), text: "这两份讲什么", attachments: ["src_2"], page_id: "page_pca" });
   });
 
   it("a 409 busy (code session_busy, Chinese detail) with attachments stays busy and retryable", async () => {
@@ -1432,7 +1443,7 @@ describe("action cards in a stored session (replay with the live ledger status)"
       { message_id: "m5", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "撤销刚才那个", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
       { message_id: "m6", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "撤销了", actions: ["a1"], sources: [], proposals: [], selection: null, tools: [], attachments: [], rating: null },
     ],
-    actions: [{ action_id: "a1", goal_title: null, kind: "page_split", title: "拆成 2 页", status: "executed", confirm: true, can_undo: true, detail: "", replaces: "", result: {}, page_id: null, section_id: null,
+    actions: [{ content_hash: "v1", action_id: "a1", goal_title: null, kind: "page_split", title: "拆成 2 页", status: "executed", confirm: true, can_undo: true, detail: "", replaces: "", result: {}, page_id: null, section_id: null,
       items: [{ key: "k1", title: "甲", page_id: "pg1", covers: null, n: null, level: null }, { key: "k2", title: "乙", page_id: "pg2", covers: null, n: null, level: null }] }], recap: null, decisions: [], proposals: [],
   };
   const restored = async () => {
@@ -1480,7 +1491,7 @@ describe("action cards in a stored session (replay with the live ledger status)"
     const { api, ctl } = await restored();
     ctl.setDraft("再来一次");
     api.messageReplies.push({ events: [
-      { type: "action", goal_title: null, replaces: "", page_id: null, action_id: "a1", kind: "page_split", title: "拆成 2 页", status: "undone", confirm: true, can_undo: false, items: [] },
+      { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "a1", kind: "page_split", title: "拆成 2 页", status: "undone", confirm: true, can_undo: false, items: [] },
       { type: "done", message_id: "m7", tool_calls: 1, llm_calls: 1, cost_usd: null, attachments: [], session_attachments: [], stopped: false, confirmed: false }] });
     await ctl.send();
     const turns = ctl.state.conv!.turns;
@@ -1528,10 +1539,10 @@ describe("action cards in a stored session (replay with the live ledger status)"
     ctl.show(PAGE); await flush();
     api.messageReplies.push({ events: [
       { type: "text_delta", text: "拆成两页。", at: null },
-      { type: "action", goal_title: null, replaces: "", page_id: null, action_id: "a9", kind: "page_split", title: "拆成 2 页", status: "proposed", confirm: true, can_undo: false,
+      { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "a9", kind: "page_split", title: "拆成 2 页", status: "proposed", confirm: true, can_undo: false,
         items: [{ key: "k1", title: "一", page_id: null, covers: null, n: null, level: null }, { key: "k2", title: "二", page_id: null, covers: null, n: null, level: null }] },
       // the same row re-sent with the same status: no second read
-      { type: "action", goal_title: null, replaces: "", page_id: null, action_id: "a9", kind: "page_split", title: "拆成 2 页", status: "proposed", confirm: true, can_undo: false,
+      { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "a9", kind: "page_split", title: "拆成 2 页", status: "proposed", confirm: true, can_undo: false,
         items: [{ key: "k1", title: "一", page_id: null, covers: null, n: null, level: null }, { key: "k2", title: "二", page_id: null, covers: null, n: null, level: null }] },
       { type: "done", message_id: "m9", tool_calls: 1, llm_calls: 1, cost_usd: null, attachments: [], session_attachments: [], stopped: false, confirmed: false }] });
     ctl.setDraft("这一页太笼统了");

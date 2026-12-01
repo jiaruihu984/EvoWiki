@@ -3,6 +3,7 @@ import type { BlockProgressStore } from "../evoui/progress-store";
 import type { BlockEventStore } from "../evoui/event-store";
 import type { ConnState } from "../../connection";
 import type { WikiApi } from "../api";
+import type { NoteChanges } from "../writes-watcher";
 import type { EwNoticeAction } from "../../ui/ew-notice";
 import type { SourcePort } from "../sources/ports";
 import type { NoteSync } from "../note-port";
@@ -16,6 +17,7 @@ export type NoteLocator = (text: string) => number | null;
 export interface PageRoundMemo { pageId: string; answered: string[] }
 
 export interface WikiControllerDeps {
+  noteChanges?: NoteChanges;
   api: WikiApi;
   /** Null only for demo/test wiring; real controllers always have account-scoped durable storage. */
   blockEventStore: BlockEventStore | null;

@@ -257,3 +257,21 @@ def test_overlapping_forgets_keep_old_turn_hidden_until_last_undo(pool, tmp_path
     assert SAID not in w.turn("old", "讲下一个")
     w.undo(remaining)
     assert SAID in w.turn("old", "再讲下一个")
+
+
+def test_failed_ledger_undo_keeps_the_fact_hidden(world, monkeypatch):
+    from evowiki.store import bot as store
+
+    aid = world.forget()
+    original = store.set_action_status
+
+    def fail_final(conn, action_id, **kw):
+        if action_id == aid and kw["status"] == "undone":
+            raise RuntimeError("final ledger update failed")
+        return original(conn, action_id, **kw)
+
+    monkeypatch.setattr(store, "set_action_status", fail_final)
+    with pytest.raises(RuntimeError, match="final ledger update failed"):
+        world.undo(aid)
+    assert world.ledger.get("u1", aid).status == "executed"
+    assert WORD not in world.turn("old", "我家猫叫什么")

@@ -1,6 +1,9 @@
 """The out-of-database forget ledger and the startup reconcile (plan Task 14). Postgres; fakes for
 RSI's and S3's steps (tests/memory/forget_world.py); no model call."""
 
+import multiprocessing
+import os
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -44,6 +47,52 @@ def test_ledger_rows_are_appended_and_read_back(tmp_path):
     assert len((tmp_path / "sub" / "l.jsonl").read_text(encoding="utf-8").splitlines()) == 3
     assert ledger_path({"EVOWIKI_FORGET_LEDGER": str(tmp_path / "x")}) == tmp_path / "x"
     assert ledger_path({}).name == "forget-ledger.jsonl"
+
+
+def _append_rows(path, writer, start, flushing, overlap):
+    # Slow storage makes overlapping appends observable even on systems with atomic small writes.
+    fsync = os.fsync
+
+    def slow_fsync(fd):
+        with flushing.get_lock():
+            flushing.value += 1
+            if flushing.value > 1:
+                overlap.set()
+        try:
+            time.sleep(0.005)
+            fsync(fd)
+        finally:
+            with flushing.get_lock():
+                flushing.value -= 1
+
+    os.fsync = slow_fsync
+    ledger = Ledger(path)
+    start.wait(timeout=30)
+    for n in range(40):
+        ledger.append(f"{writer}-{n}", "用户", "session", None, "requested")
+
+
+def test_concurrent_processes_append_complete_ledger_rows(tmp_path):
+    ctx = multiprocessing.get_context("spawn")
+    path = tmp_path / "ledger.jsonl"
+    start, flushing, overlap = ctx.Barrier(2), ctx.Value("i", 0), ctx.Event()
+    writers = [ctx.Process(target=_append_rows, args=(path, i, start, flushing, overlap))
+               for i in range(2)]
+    try:
+        for proc in writers:
+            proc.start()
+        for proc in writers:
+            proc.join(timeout=60)
+            assert proc.exitcode == 0
+    finally:
+        for proc in writers:
+            if proc.is_alive():
+                proc.terminate()
+                proc.join()
+    rows = Ledger(path).rows()
+    assert len(rows) == 80
+    assert {r.request_id for r in rows} == {f"{w}-{n}" for w in range(2) for n in range(40)}
+    assert not overlap.is_set()
 
 
 def test_a_corrupt_ledger_fails_closed(tmp_path, pool):

@@ -148,7 +148,8 @@ def test_reversible_suppression_hides_paraphrases_and_late_descendants(pool, tmp
         summary = conn.execute("select payload,dirty from dream_summary where user_id='u1'").fetchone()
         assert summary['dirty'] and summary['payload'] == {}
         assert conn.execute("select 1 from assistant_session where session_id='A'").fetchone()
-    executor.undo('u1', replace(action, result=result))
+    with pool.connection() as conn:
+        executor.undo(conn, 'u1', replace(action, result=result))
     answers = [e.payload.get('text') for e in w.sessions.entries('D') if e.type == 'assistant']
     assert answers[-1] == 'An unnamed learned preference'
     with pool.connection() as conn:

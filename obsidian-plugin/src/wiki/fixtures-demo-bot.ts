@@ -107,7 +107,7 @@ export function demoBotData(now: Date): DemoBotData {
 
   // ENGINE.log rows 1–2: the Bot's page edit (done, undoable) and the page merge waiting for approval
   const row = (p: Pick<ActionOut, "action_id" | "kind" | "scope" | "level" | "status" | "source" | "summary" | "why"> & Partial<ActionOut>): ActionOut => (
-    { content: {}, page_id: null, detail: "", created_at: today, decided_at: null, expires_at: null, can_undo: false, diff: [], confirm: false, cost_usd: null, made: [], revise: null, result: {}, section_id: null, ...p });
+    { content_hash: "v1", content: {}, page_id: null, detail: "", created_at: today, decided_at: null, expires_at: null, can_undo: false, diff: [], confirm: false, cost_usd: null, made: [], revise: null, result: {}, section_id: null, ...p });
   const actions: ActionOut[] = [
     row({ action_id: "act_merge1", kind: "page_merge", scope: "delete_merge", level: "ask", status: "proposed", source: "assistant",
       summary: "把「方差（旧）」并进 pca（1/4）", why: "两页都在讲方差在量什么，旧页 9月20日 以后没打开过", page_id: "p1",

@@ -59,8 +59,20 @@ def dispatch_card_stale(pool: Any, row: store_bot.TriggerRow, *, now: datetime, 
     swapped: list[str] = []
     for sid in row.payload.get("sections", ()):
         sec = next((s for s in rec.page.outline.sections if s.id == sid), None)
+        if sec is None:
+            continue
+        key = f"card_stale:{trigger_id}:{sid}"
+        # After a crash the replacement itself changes the prompt. Resume the recorded verdict.
+        act = ledger.get_by_key(key)
+        if act is not None:
+            if act.status == "approved":
+                act = ledger.approve(row.user_id, act.action_id)
+                rec = load_state_page(pool, row.user_id, rec.page_id)
+            if act.status == "executed":
+                swapped.append(sec.heading)
+            continue
         t = rec.page.texts.get(sid)
-        if sec is None or t is None or not t.cue.strip() or not t.answer.strip():
+        if t is None or not t.cue.strip() or not t.answer.strip():
             continue
         v, _ = gw.call("generator", stale_request(sec.heading, t.body, t.cue, t.answer, row.user_id), Verdict)
         if v.holds or not v.cue.strip() or not v.answer.strip() or len(v.cue) > CUE_MAX or summary_cue(v.cue):
@@ -69,10 +81,10 @@ def dispatch_card_stale(pool: Any, row: store_bot.TriggerRow, *, now: datetime, 
                              summary=f"手改后换了「{sec.heading}」的复习卡", why="原来的题按改后的正文不再成立",
                              content={"op": "fix", "card_id": card_id(rec.page_id, sid, "cue"),
                                       "cue": v.cue.strip(), "answer": v.answer.strip(), "opinion": ""},
-                             key=f"card_stale:{trigger_id}:{sid}", page_id=rec.page_id,
+                             key=key, page_id=rec.page_id,
                              page_version=page_fingerprint(rec), trigger_id=trigger_id, approved_now=True, level="auto_undo")
-        ledger.approve(row.user_id, act.action_id)
-        swapped.append(sec.heading)
+        if ledger.approve(row.user_id, act.action_id).status == "executed":
+            swapped.append(sec.heading)
         rec = load_state_page(pool, row.user_id, rec.page_id)
     with pool.connection() as conn, conn.transaction():
         if swapped:

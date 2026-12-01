@@ -18,7 +18,7 @@ export interface DraftRow { key: string | null; title: string; covers: string; l
 /** What the card shows: a draft waiting for 确认, a done action, or the result line of a cancelled / undone / failed one. */
 export type CardPhase = "wait" | "live" | "rejected" | "undone" | "failed";
 export interface ActionCardState {
-  actionId: string; kind: string; title: string; items: ActionItem[]; status: string; confirm: boolean; canUndo: boolean;
+  actionId: string; contentHash: string; kind: string; title: string; items: ActionItem[]; status: string; confirm: boolean; canUndo: boolean;
   /** goal_new's summarized topic, separate from the action card's formatted heading. */
   goalTitle: string | null;
   /** The ledger's reason for a failed row ("" otherwise). */
@@ -105,7 +105,7 @@ const itemsOf = (x: { items?: ActionItem[] }): ActionItem[] => (x.items ?? []).m
 export function newActionCard(e: ActionEvent | ActionCard): ActionCardState {
   const items = itemsOf(e);
   return {
-    actionId: e.action_id, kind: e.kind, title: e.title, goalTitle: e.goal_title, items, status: e.status ?? "proposed", confirm: e.confirm ?? false,
+    actionId: e.action_id, contentHash: e.content_hash, kind: e.kind, title: e.title, goalTitle: e.goal_title, items, status: e.status ?? "proposed", confirm: e.confirm ?? false,
     canUndo: e.can_undo ?? false, detail: "detail" in e ? e.detail ?? "" : "", replaces: e.replaces ?? "", draft: items.map(rowOf), edited: false, diff: [], busy: null, error: "",
     retry: null, revise: null, ruleText: null,
     // a card read back with its conversation knows where its change is (ActionCard.page_id / section_id / result)
@@ -170,11 +170,16 @@ export function forward(from: string, to: string): boolean {
 
 /** What the card shows of a row, as a string: equal strings = nothing to redraw. */
 export function cardSig(c: ActionCardState): string {
-  return JSON.stringify([c.title, c.goalTitle, c.status, c.canUndo, c.detail, c.items.map((i) => [i.key, i.title, i.page_id ?? null, i.n ?? null, i.covers ?? null, i.level ?? null]), c.diff.length, c.revise, c.ruleText]);
+  return JSON.stringify([c.contentHash, c.title, c.goalTitle, c.status, c.canUndo, c.detail, c.items.map((i) => [i.key, i.title, i.page_id ?? null, i.n ?? null, i.covers ?? null, i.level ?? null]), c.diff.length, c.revise, c.ruleText]);
 }
 
 /** The ledger row after a decision (or as 活动记录 has it now): status, undo, reason (also on a done row: e.g. a merge that stopped), the revised list, the pages made. */
 export function applyActionOut(c: ActionCardState, o: ActionOut): void {
+  if (c.contentHash !== o.content_hash) {
+    c.title = o.summary;
+    c.diff = [];
+  }
+  c.contentHash = o.content_hash;
   const items = itemsOfContent(o.content) ?? c.items;
   if (o.kind === "rule" && (cardPhase(o.status) !== "wait" || !c.edited)) {
     c.ruleText = typeof o.content.text === "string" ? o.content.text : null;
@@ -239,6 +244,7 @@ export function wholeDraft(c: ActionCardState): ActionDraft {
 }
 /** A kept card edit came back: the row's list is the card's list now (nothing left to send at 确认). */
 export function keptDraft(c: ActionCardState, o: ActionOut): void {
+  c.contentHash = o.content_hash;
   c.items = itemsOfContent(o.content) ?? c.items;
   c.draft = c.items.map(rowOf); c.edited = false;
 }

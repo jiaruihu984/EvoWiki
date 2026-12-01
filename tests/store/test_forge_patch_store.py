@@ -27,11 +27,20 @@ def test_roundtrip_and_states(pool):
     with pool.connection() as conn:
         _cand(conn)
         ps.insert_patch(conn, _row())
-        ps.set_state(conn, "fc_p1", "queued", now=T, gate_ref="g1")
-        ps.set_state(conn, "fc_p1", "landed", now=T, live_commit="c" * 40)
+        ps.set_state(conn, "fc_p1", "queued", expected=("built",), now=T, gate_ref="g1")
+        ps.set_state(conn, "fc_p1", "landed", expected=("queued",), now=T, live_commit="c" * 40)
         got = ps.get_patch(conn, "fc_p1")
         assert got.state == "landed" and got.live_commit == "c" * 40 and got.gate_ref == "g1"
         assert [p.candidate_id for p in ps.patches(conn, states=["landed"])] == ["fc_p1"]
+
+
+def test_stale_writer_cannot_replace_pending_revert(pool):
+    with pool.connection() as conn:
+        _cand(conn)
+        ps.insert_patch(conn, _row(state="revert_queued"))
+        with pytest.raises(ps.PatchStateChanged):
+            ps.set_state(conn, "fc_p1", "landed", expected=("landed",), now=T)
+        assert ps.get_patch(conn, "fc_p1").state == "revert_queued"
 
 
 def test_bad_state_rejected(pool):

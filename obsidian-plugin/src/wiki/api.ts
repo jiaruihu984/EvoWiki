@@ -4,7 +4,7 @@ import { ApiError, apiErrorOf } from "../api/errors";
 import { SseDecoder, type SseMessage } from "../api/sse";
 import { MEMORY_CONFLICTS_PATH, writeOut } from "../assistant/client";
 import { ContractError } from "../assistant/parse";
-import type { WriteOut } from "./schema";
+import type { PageChangesOut, WriteOut } from "./schema";
 import type { BlockEvent, BlockProgressIn, BlockProgressOut } from "./evoui/block-event";
 import type {
   ActionOut, ActivityOut, BadgeOut, BotSettings, BotGoalOut, PauseUntil, Reaction, ReadingEntry, ReviewReaction, ReviewReminderOut, BotReadingOut, SourceReviseOut, SuggestionOut, WhyOut,
@@ -164,13 +164,13 @@ export interface WikiApi {
   /** POST /wiki/sources/{id}/revise: a draft per page (a page with an open draft is skipped). */
   reviseFromSource(sourceId: string, pageIds: string[]): Promise<SourceReviseOut>;
   /** approve / reject repeated returns the row (idempotent); 409 for any other state (e.g. reject after executed, approve after rejected / undone / failed); 404 unknown. */
-  botDecide(id: string, op: "approve" | "reject" | "undo"): Promise<ActionOut>;
+  botDecide(id: string, op: "approve" | "reject" | "undo", expectedHash?: string): Promise<ActionOut>;
   /**
    * 重试 on an in-page draft that no longer fits its page (POST /wiki/bot/actions/{id}/redraft): written again for the same
    * request against the page as it is now (a practice: the same row with a new draft; a materials draft: a new row being
    * written). A refusal is an ApiError (409, its detail the reason). Optional: a fake without it offers no 重试.
    */
-  botRedraft?(id: string): Promise<ActionOut>;
+  botRedraft?(id: string, expectedHash: string): Promise<ActionOut>;
   botWhy(q: { triggerId: string } | { suggestionId: string }): Promise<WhyOut>;
   /** The last 14 days of what the Bot did; `skipped` also lists the silent ones. */
   botRecent(skipped: boolean): Promise<ActivityOut[]>;
@@ -393,11 +393,11 @@ export class HttpWikiClient implements WikiApi {
   botActions(status?: string): Promise<ActionOut[]> {
     return this.call("GET", status === undefined ? "/wiki/bot/actions" : `/wiki/bot/actions?${new URLSearchParams({ status }).toString()}`);
   }
-  botDecide(id: string, op: "approve" | "reject" | "undo"): Promise<ActionOut> {
-    return this.call("POST", `/wiki/bot/actions/${enc(id)}/${op}`);
+  botDecide(id: string, op: "approve" | "reject" | "undo", expectedHash?: string): Promise<ActionOut> {
+    return this.call("POST", `/wiki/bot/actions/${enc(id)}/${op}`, op === "undo" ? undefined : { expected_hash: expectedHash });
   }
-  botRedraft(id: string): Promise<ActionOut> {
-    return this.call("POST", `/wiki/bot/actions/${enc(id)}/redraft`);
+  botRedraft(id: string, expectedHash: string): Promise<ActionOut> {
+    return this.call("POST", `/wiki/bot/actions/${enc(id)}/redraft`, { expected_hash: expectedHash });
   }
   botWhy(q: { triggerId: string } | { suggestionId: string }): Promise<WhyOut> {
     const p = "triggerId" in q ? new URLSearchParams({ trigger_id: q.triggerId }) : new URLSearchParams({ suggestion_id: q.suggestionId });
@@ -405,6 +405,9 @@ export class HttpWikiClient implements WikiApi {
   }
   botRecent(skipped: boolean): Promise<ActivityOut[]> {
     return this.call("GET", `/wiki/bot/recent?${new URLSearchParams({ days: "14", skipped: String(skipped) }).toString()}`);
+  }
+  changes(since: number): Promise<PageChangesOut> {
+    return this.call("GET", `/wiki/changes?since=${since}`);
   }
   async writes(pageIds?: string[]): Promise<WriteOut[]> {
     const q = pageIds === undefined ? "" : `?${new URLSearchParams({ page_ids: pageIds.join(",") }).toString()}`;

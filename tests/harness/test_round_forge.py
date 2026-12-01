@@ -132,7 +132,7 @@ def test_an_approved_tool_no_longer_built_is_stale(pool):
     env, _ = env_with(pool, [*PAIR, ASK], approvals=FakeApprovals(ask=False))
     r = env.run()
     with pool.connection() as conn:
-        fstore.set_status(conn, CID, "rolled_back", NOW)
+        fstore.set_status(conn, CID, "rolled_back", NOW, expected="built")
     with pytest.raises(PendingStale, match=round_mod.TOOL_GONE):
         HarnessRounds(env.deps).approve(U, "h_" + r.change_id, now=NOW, on_accept=Effect())
     (ch,) = env.changes()
@@ -193,7 +193,7 @@ def test_gate_fail_never_promotes(pool):
 def test_a_candidate_gone_before_the_apply_fails_closed(pool):
     def gone(p):
         with p.connection() as conn:
-            fstore.set_status(conn, CID, "build_failed", NOW)
+            fstore.set_status(conn, CID, "build_failed", NOW, expected="built")
     env, _ = env_with(pool, PAIR, after=gone)
     r = env.run()
     assert (r.status, r.reason) == ("failed", round_mod.TOOL_NOT_PROMOTED)

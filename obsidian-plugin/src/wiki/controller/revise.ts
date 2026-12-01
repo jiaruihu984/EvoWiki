@@ -92,7 +92,7 @@ export class Revise {
    * undo the note is brought to the page as the server now has it (pageEditedElsewhere: the same sync as any page save);
    * before 确认替换 nothing is ever written to the note. A failure says why in a notice and changes nothing.
    */
-  async reviseDecide(actionId: string, op: "approve" | "reject" | "undo"): Promise<void> {
+  async reviseDecide(actionId: string, op: "approve" | "reject" | "undo", expectedHash?: string): Promise<void> {
     if (this.core.disposed || this.reviseBusy.has(actionId)) return;
     if (!this.core.deps.configured()) { this.core.deps.notice?.(WIKI_COPY.needsSettings); return; }
     // 确认替换 / 取消 are one decision with the chat's card (revise/decisions.ts): claimed there, its outcome shown in both
@@ -110,7 +110,7 @@ export class Revise {
     if (own) this.core.set({ busy: { what: "rsi", sid: actionId, abortable: false } });
     let done = false;
     try {
-      const out = await this.core.call(() => this.core.deps.api.botDecide(actionId, op));
+      const out = await this.core.call(() => this.core.deps.api.botDecide(actionId, op, expectedHash));
       done = true;
       if (shared !== undefined) shared.settle(actionId, out);
       if (op === "undo") this.core.deps.notice?.(REVISE_COPY.undone);
@@ -135,7 +135,7 @@ export class Revise {
    * decision with the chat's card (revise/decisions.ts): both wait while it is out; not through → 请重试 in both; a
    * refusal (no usable draft came back) says why in a notice.
    */
-  async reviseRedraft(actionId: string): Promise<void> {
+  async reviseRedraft(actionId: string, expectedHash: string): Promise<void> {
     const api = this.core.deps.api;
     if (this.core.disposed || this.reviseBusy.has(actionId)) return;
     if (!this.core.deps.configured()) { this.core.deps.notice?.(WIKI_COPY.needsSettings); return; }
@@ -148,7 +148,7 @@ export class Revise {
     }
     this.reviseBusy.add(actionId);
     try {
-      await this.core.call(() => api.botRedraft!(actionId));
+      await this.core.call(() => api.botRedraft!(actionId, expectedHash));
       shared?.clear(actionId);
     } catch (e) {
       if (shared !== undefined && retryable(e)) shared.fail(actionId, "redraft");

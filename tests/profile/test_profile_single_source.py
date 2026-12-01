@@ -97,7 +97,7 @@ def test_deleting_a_known_line_takes_the_self_report_back_and_undo_says_it_again
                     level="auto", status="executed", source="user", summary="s",
                     content={"lines": list(r.lines)}, content_hash="h", idempotency_key=key,
                     created_at=T, undo=r.undo)
-    KnownRetractExecutor(repo, svc._store, lambda: T, svc._new_id).undo("u1", row)
+    KnownRetractExecutor(repo, svc._store, lambda: T, svc._new_id).undo(None, "u1", row)
     assert _bands(repo, "c1.procedure", "c1.interpret", "c2.term") == with_it
     assert "z 分数：会怎么算" in svc.note("u1")
 

@@ -72,7 +72,7 @@ export function ratingOf(r: RatingOut | null | undefined): Rating {
   return { value: r.value, chips: r.value === "down" ? [...(r.chips ?? [])] : [], note: r.value === "down" ? r.note ?? "" : "" };
 }
 export interface Turn {
-  id: string; rev: number; question: string; quote: Quote | null;
+  id: string; messageId: string; rev: number; question: string; quote: Quote | null;
   answer: string; tools: ToolLine[]; proposals: ProposalCard[]; observed: Observed | null;
   /** The ledger rows and quizzes the turn's tools made (shown after the proposals, in this order). */
   actions: ActionCardState[]; quizzes: QuizState[];
@@ -180,9 +180,13 @@ export const fromConflicts = (t: Pick<Turn, "conflicts" | "intent">): boolean =>
 /** The goal and background 学点新的's 开始 sends with its first message. */
 export interface LearnGoal { goal: string; background: string }
 
+export function newMessageId(): string {
+  return "msg_" + crypto.randomUUID().replace(/-/g, "").slice(0, 20);
+}
+
 export function newTurn(id: string, question: string, quote: Quote | null, attachments: TurnAttachment[] = []): Turn {
   return {
-    id, rev: 0, question, quote, answer: "", tools: [], proposals: [], observed: null, actions: [], quizzes: [],
+    id, messageId: newMessageId(), rev: 0, question, quote, answer: "", tools: [], proposals: [], observed: null, actions: [], quizzes: [],
     status: "streaming", error: null, restored: null, interrupted: false, stopping: false, stopped: false, thinking: true, statusLine: "", statusSince: 0, sentAt: Date.now(), attachments,
     answerId: null, rating: { ...NO_RATING, chips: [] }, cardAt: null, asks: [], askAt: null,
   };

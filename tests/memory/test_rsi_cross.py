@@ -162,7 +162,7 @@ def dbos_memory_turn(db_url, tmp_path):
         deps = TurnDeps(gateway=gw, tools=tools(), store=store, data=Data(),
                         new_id=Ids(), clock=lambda: T0,
                         memory=MemoryPorts(store=mem, embedder=E, sessions=store))
-        svc = AssistantService(deps, Applier(), DbosTurnRuns())
+        svc = AssistantService(deps, Applier(), DbosTurnRuns(db_url))
         turn_runs.install(svc)
         return svc
 

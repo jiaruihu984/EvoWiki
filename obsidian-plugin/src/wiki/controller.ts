@@ -138,6 +138,8 @@ export class WikiController {
     const sync = deps.sync;
     if (sync !== null && !deps.demo) {
       this.core.watcher = new WritesWatcher({
+        ...(deps.noteChanges ? { changes: { ...deps.noteChanges,
+          sync: async (id, valid) => await this.notes.syncEdited(id, false, false, valid, true) === "done" } } : {}),
         api: deps.api, call: (f) => this.core.call(f),
         active: () => !this.disposed && deps.configured() && deps.conn.state !== "offline",
         foreground: (id) => this.notes.streamingPage === id,
@@ -418,10 +420,10 @@ export class WikiController {
   botStart(key: string): Promise<void> { return this.disposed ? Promise.resolve() : this.bot.startKey(key); }
   botGoConfirm(key: string): void { if (!this.disposed) this.bot.goConfirm(key); }
   botNotInterested(key: string): Promise<void> { return this.disposed ? Promise.resolve() : this.bot.notInterestedKey(key); }
-  botDecide(id: string, op: "approve" | "reject" | "undo"): Promise<void> {
+  botDecide(id: string, op: "approve" | "reject" | "undo", expectedHash?: string): Promise<void> {
     if (this.disposed) return Promise.resolve();
     // a materials draft decided in 个性化 (撤销 of a confirmed one): the same path as the page's own buttons
-    return this.revise.reviseRow(id) !== null ? this.reviseDecide(id, op) : this.bot.decide(id, op);
+    return this.revise.reviseRow(id) !== null ? this.reviseDecide(id, op, expectedHash) : this.bot.decide(id, op, expectedHash);
   }
   /** A ledger action was decided or undone (a merge undone restores pages and trashes one): the files follow too. */
   /** A background wrap-up may have left a preference, a fact or a memory group waiting: what 个性化's count reads, again. */
@@ -659,9 +661,9 @@ export class WikiController {
 
   // ---------------- materials drafts (controller/revise.ts) ----------------
 
-  reviseDecide(actionId: string, op: "approve" | "reject" | "undo"): Promise<void> { return this.revise.reviseDecide(actionId, op); }
+  reviseDecide(actionId: string, op: "approve" | "reject" | "undo", expectedHash?: string): Promise<void> { return this.revise.reviseDecide(actionId, op, expectedHash); }
   /** 重试 of an in-page draft that no longer fits its page (revise.ts). */
-  reviseRedraft(actionId: string): Promise<void> { return this.revise.reviseRedraft(actionId); }
+  reviseRedraft(actionId: string, expectedHash: string): Promise<void> { return this.revise.reviseRedraft(actionId, expectedHash); }
   /** The in-page drafts' decisions shared with the chat's cards (the page's bar reads them). */
   get draftDecisions(): DraftDecisions | undefined { return this.core.deps.decisions; }
   openRevise(pageId: string): Promise<void> { return this.revise.openRevise(pageId); }

@@ -14,6 +14,12 @@ ADMIN_ENV_VAR = "EVOWIKI_ADMIN_DATABASE_URL"
 APP_ROLE = "evowiki_app"
 
 
+class StateConflict(RuntimeError):
+    """The row no longer has the state required by the operation."""
+
+    public_message = "This content changed elsewhere. Refresh and try again."
+
+
 def database_url(env: Mapping[str, str] = os.environ) -> str:
     url = env.get(ENV_VAR)
     if not url:

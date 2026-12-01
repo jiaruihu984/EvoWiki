@@ -27,7 +27,7 @@ import type { ModelPort } from "./model-section";
 import { headingAt } from "./selection-ask";
 import { quoteArtifactId } from "./assistant/quote-artifact";
 import type { Quote } from "./assistant/turn";
-import { type EvoWikiSettings, loadPluginData, MAX_GOAL_RUNS, MAX_PROFILE_BASES, parsePluginData, type PluginData } from "./settings";
+import { type EvoWikiSettings, loadPluginData, MAX_GOAL_RUNS, MAX_PROFILE_BASES, noteCursor, parsePluginData, type PluginData } from "./settings";
 import { EvoWikiSettingTab } from "./settings-tab";
 import { detachRemovedViews } from "./removed-views";
 import { SETTINGS_VIEW_TYPE, type SettingsHost, SettingsView } from "./settings-view";
@@ -421,7 +421,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
       },
       // a ledger action waiting with no page: its bar at the top of the panel (page-waits.ts)
       waits: {
-        bars: () => { const c = this.wikiController(); return waitBars(c.state, null, { botDecide: (id, op) => { void c.botDecide(id, op); } }); },
+        bars: () => { const c = this.wikiController(); return waitBars(c.state, null, { botDecide: (id, op, hash) => { void c.botDecide(id, op, hash); } }); },
         sig: () => waitSig(this.wikiController().state, null),
         subscribe: (fn) => this.wikiController().subscribe(fn),
       },
@@ -1060,6 +1060,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   private wikiController(): WikiController {
     if (this.wiki === null) {
       const c = makeWikiController({
+        changeCursor: noteCursor(this.data, () => this.saveData(this.data)),
         app: this.app, settings: () => this.data.settings, conn: this.conn, http: obsidianWikiHttp, sse: nodeStreamTransport,
         syncWikiNote, folderReady: () => this.folderReady, openExisting: (p, at, frame) => this.openIfExists(p, at, frame),
         openWikiNote: () => this.editWatch?.path ?? null,

@@ -5,6 +5,8 @@ import os
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 from functools import lru_cache, partial
 from typing import Any
 
@@ -30,7 +32,7 @@ from evowiki.llm.deadline import (
     reply_started,
 )
 from evowiki.llm.exposure import DROPS_STALE_THINKING
-from evowiki.llm.gateway import Provider, ProviderOutputError
+from evowiki.llm.gateway import Provider, ProviderOutputError, bound_retry_timeout
 from evowiki.llm.models import (
     TEMPERATURE_PARAM,
     THINKING_PARAM,
@@ -80,12 +82,11 @@ class ProviderEmptyOutputError(ProviderOutputError):
 
 
 class ProviderTransientError(ProviderOutputError):
-    """The SDK call timed out (per-phase SDK timeout or the total deadline of
-    `llm.deadline`), could not connect, or got an HTTP 5xx: no response to bill.
-    Audited as "provider_error"; callers treat it as one failed attempt (never retried by the
-    SDK or, at runtime, the Gateway)."""
+    """A temporary provider failure, audited as provider_error. Before visible output the
+    gateway retries twice within the request deadline. A 429 has its own wait policy."""
 
     default_status = "provider_error"
+    retry_transient = True
 
 
 def _first_choice(resp: Any, where: str) -> Any:
@@ -126,6 +127,7 @@ class ProviderBusyError(ProviderNoticeError):
 
     code = "llm_busy"
     text = BUSY_TEXT
+    retry_transient = False  # a queued stream used up its watchdog; only a 429 can retry
 
 
 class ProviderTimeoutError(ProviderNoticeError):
@@ -231,11 +233,21 @@ def _is_credit_balance_error(exc: BaseException, code: int | None) -> bool:
 
 
 def _retry_after(exc: BaseException) -> float | None:
-    """The Retry-After of an SDK's HTTP error, in seconds; None when absent or a date."""
+    """Seconds until the provider allows a retry, from a delay or an HTTP-date."""
     headers = getattr(getattr(exc, "response", None), "headers", None)
+    value = headers.get("retry-after") if headers is not None else None
+    if value is None:
+        return None
     try:
-        return float(headers.get("retry-after")) if headers is not None else None
-    except (TypeError, ValueError):
+        return float(value)
+    except ValueError:
+        pass
+    try:
+        date = parsedate_to_datetime(value)
+        if date.tzinfo is None:  # the HTTP asctime form omits GMT
+            date = date.replace(tzinfo=UTC)
+        return max(0.0, date.timestamp() - time.time())
+    except (ValueError, OverflowError, OSError):
         return None
 
 
@@ -254,8 +266,9 @@ def _sdk_call(provider: str, request: Any, create: Callable[..., Any], **kwargs:
             raise busy from exc
         if isinstance(exc, DeadlineExceeded) or _is_timeout(exc):
             why = f"{type(exc).__name__} ({exc})"
-            raise ProviderTimeoutError(f"{TIMEOUT_TEXT}: {where}: {why}",
-                                       provider=provider) from exc
+            timeout = ProviderTimeoutError(f"{TIMEOUT_TEXT}: {where}: {why}", provider=provider)
+            timeout.retry_transient = not isinstance(exc, DeadlineExceeded)
+            raise timeout from exc
         if _is_transient(exc):
             raise ProviderTransientError(
                 f"{provider} request failed for {request.purpose}/{request.subject}: "
@@ -640,12 +653,15 @@ def _bounded_create(provider: str, client: Any, request: Any,
     if timeout_for is None:
         return _sdk_call(provider, request, pick(client), **kwargs)
     seconds = timeout_for(request.purpose)
+    timeout = bound_retry_timeout(seconds) if progress is None else seconds
 
     def create(**kw: Any) -> Any:
-        return bounded_sdk_call(client, lambda c: pick(c)(**kw), seconds, http_client_factory,
+        if timeout <= 0 < seconds:
+            raise DeadlineExceeded(seconds)
+        return bounded_sdk_call(client, lambda c: pick(c)(**kw), timeout, http_client_factory,
                                 progress)
 
-    return _sdk_call(provider, request, create, timeout=seconds, **kwargs)
+    return _sdk_call(provider, request, create, timeout=timeout, **kwargs)
 
 
 class StreamCut(Exception):

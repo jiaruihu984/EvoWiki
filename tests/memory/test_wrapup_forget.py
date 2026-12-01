@@ -222,7 +222,7 @@ def test_two_new_sessions_ask_for_one_run_and_the_old_session_stays_free(w, queu
     for _ in range(2):                  # the same ask twice: two sessions starting together
         queue.wrapups.opened(new)
     assert _wait(queue.entered.is_set)
-    assert not DbosTurnRuns().busy("D")   # no 上一轮还没结束 for him in the old chat
+    assert not DbosTurnRuns(w.pool.conninfo).busy("D")   # no 上一轮还没结束 for him in the old chat
     w.sessions.append("D", "D-back", "user", {"message_id": "d9", "text": "接着说",
                                               "selection": None}, T0 + timedelta(days=1, hours=1))
     queue.release.set()

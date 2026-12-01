@@ -1,3 +1,4 @@
+import { ApiError } from "../api/errors";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OfflineError } from "../api/errors";
 import { cardRig, ID, PAGE } from "../../test/card-rig";
@@ -14,7 +15,7 @@ import type { ActionEvent, SessionOut } from "./types";
 
 /** The goal_new row new_goal writes for 「我要学黑壳虾」 (content pages = the blocks). */
 const blocks = (id: string, names: [string, string, string][]): ActionEvent => ({
-  type: "action", goal_title: "黑壳虾", replaces: "", page_id: null, action_id: id, kind: "goal_new", title: `「黑壳虾」分成 ${names.length} 块`, status: "proposed", confirm: true, can_undo: false,
+  type: "action", goal_title: "黑壳虾", replaces: "", page_id: null, content_hash: "v1", action_id: id, kind: "goal_new", title: `「黑壳虾」分成 ${names.length} 块`, status: "proposed", confirm: true, can_undo: false,
   items: names.map(([key, title, covers]) => ({ key, title, covers, page_id: null, n: null, level: null })),
 });
 const FIVE = blocks("g1", [["id", "认识黑壳虾", "它是什么虾、身体结构和蜕皮、怎么分公母"], ["wq", "水质", "水温、pH 和硬度"], ["keep", "养起来", "开缸、喂什么喂多少"],
@@ -23,7 +24,7 @@ const FIVE = blocks("g1", [["id", "认识黑壳虾", "它是什么虾、身体�
 const FOUR = { ...blocks("g2", [["id", "认识黑壳虾", "它是什么虾"], ["keep", "养起来", "水温、开缸"], ["br", "繁殖", "公母比例"], ["sick", "生病和出问题", "常见病"]]),
   replaces: "g1" };
 const row = (id: string, status: string, over: Partial<ActionOut> = {}): ActionOut => ({
-  action_id: id, kind: "goal_new", scope: "goal", level: "ask", status, source: "assistant", summary: "", why: "", content: {}, page_id: null, detail: "",
+  content_hash: "v1", action_id: id, kind: "goal_new", scope: "goal", level: "ask", status, source: "assistant", summary: "", why: "", content: {}, page_id: null, detail: "",
   created_at: "2026-10-23T09:00:00Z", decided_at: null, expires_at: null, can_undo: status === "executed", confirm: true, cost_usd: null, diff: [], made: [],
   revise: null, result: {}, section_id: null, ...over });
 
@@ -127,6 +128,21 @@ describe("the goal_new card (asst.js draftList a.unit = 块, app.js blocksAct)",
     rig.dispose();
   });
 
+  it("a confirmation waiting on a stale goal edit leaves the refreshed card proposed", async () => {
+    const rig = cardRig();
+    await rig.ask([FIVE]);
+    rig.api.actionRows.set("g1", row("g1", "proposed", { content_hash: "v2" }));
+    rig.api.editDraft = async (_id, _draft, hash) => {
+      expect(hash).toBe("v1");
+      throw new ApiError(409, "", "action_changed");
+    };
+    rig.ctl.removeDraft("g1", 3);
+    await rig.ctl.confirmAction("g1");
+    expect(rig.api.actionCalls.some((c) => c.op === "approve")).toBe(false);
+    expect(rig.api.actionCalls.some((c) => c.op === "list")).toBe(true);
+    rig.dispose();
+  });
+
   it("学点新的's 改名 of a block is kept on the row as {key, title} (its key, level and covers stay on the server)", async () => {
     const rig = cardRig();
     const sent: unknown[] = [];
@@ -141,7 +157,6 @@ describe("the goal_new card (asst.js draftList a.unit = 块, app.js blocksAct)",
   });
 
   it("a refused card edit shows the server's text and the card goes back to the row as stored", async () => {
-    const { ApiError } = await import("../api/errors");
     const { clearEwNotices, ewNotices } = await import("../../test/ew-notices");
     clearEwNotices();
     const rig = cardRig();
@@ -201,7 +216,7 @@ describe("the goal_new card (asst.js draftList a.unit = 块, app.js blocksAct)",
     expect(chat.key).toBe(rig.ctl.state.conv!.key);
     expect(rig.ctl.state.conv!.target).toEqual({ kind: "free" });
     expect(await chat.done).toBe(true);
-    expect(rig.api.calls.sendMessage.slice(-1)[0]!.body).toEqual({ text: "我要学黑壳虾\n背景：学过高中生物", intent: "learn_goal", goal: "我要学黑壳虾" });
+    expect(rig.api.calls.sendMessage.slice(-1)[0]!.body).toEqual({ message_id: expect.any(String), text: "我要学黑壳虾\n背景：学过高中生物", intent: "learn_goal", goal: "我要学黑壳虾" });
     expect(rig.ctl.state.conv!.turns.map((t) => t.question)).toEqual(["我要学黑壳虾\n背景：学过高中生物"]);
     rig.ctl.show({ kind: "page", pageId: "page_pca", title: "主成分分析" });          // the panel re-reports the open note
     expect(rig.ctl.state.conv!.target).toEqual({ kind: "free" });
@@ -452,7 +467,7 @@ describe("a goal confirmed in the chat goes on in the chat (D3a)", () => {
     expect(JSON.parse(Object.values(progress.rec)[0]!)).toMatchObject({ draftId: out.draft_id });
     first.dispose();
     // a new controller (the reload) reads the stored session back: the card carries the row's result
-    const card = { action_id: "g1", kind: "goal_new", goal_title: "黑壳虾", title: "为「黑壳虾」拆解学习路径", status: "executed", confirm: true, can_undo: true, detail: "", replaces: "",
+    const card = { content_hash: "v1", action_id: "g1", kind: "goal_new", goal_title: "黑壳虾", title: "为「黑壳虾」拆解学习路径", status: "executed", confirm: true, can_undo: true, detail: "", replaces: "",
       result: { draft_id: out.draft_id, map_id: out.map_id }, items: FIVE.items, page_id: null, section_id: null };
     const session: SessionOut = { gone_sources: [], session_id: "ses_g", page_id: null, recap: null, decisions: [], proposals: [], actions: [card], messages: [
       { message_id: "m1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, text: "帮我整理这一篇", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null, asks: [] },
@@ -469,7 +484,7 @@ describe("a goal confirmed in the chat goes on in the chat (D3a)", () => {
   });
 
   it("after a reload, a conversation 学点新的 started (its message stored with intent learn_goal) shows its waiting draft in the chat: nothing else shows it now", async () => {
-    const card = { action_id: "g1", kind: "goal_new", goal_title: "黑壳虾", title: "为「黑壳虾」拆解学习路径", status: "proposed", confirm: true, can_undo: false, detail: "", replaces: "",
+    const card = { content_hash: "v1", action_id: "g1", kind: "goal_new", goal_title: "黑壳虾", title: "为「黑壳虾」拆解学习路径", status: "proposed", confirm: true, can_undo: false, detail: "", replaces: "",
       result: {}, items: FIVE.items, page_id: null, section_id: null };
     const msgs = (intent: "learn_goal" | null): SessionOut => ({ gone_sources: [], session_id: "ses_l", page_id: null, recap: null, decisions: [], proposals: [], actions: [card], messages: [
       { draft_id: null, message_id: "m1", role: "user", card_at: null, stopped: false, intent, text: "我要学黑壳虾", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null, asks: [] },
@@ -573,7 +588,7 @@ describe("a goal confirmed in the chat goes on in the chat (D3a)", () => {
     const MOLINO = { kind: "page", pageId: "pg_grinder", title: "磨豆机" } as const;
     const storedGoal = (out: { draft_id: string | null; map_id: string | null }): SessionOut => ({
       gone_sources: [], session_id: "ses_g", page_id: null, recap: null, decisions: [], proposals: [],
-      actions: [{ action_id: "g1", kind: "goal_new", goal_title: "手冲咖啡", title: "「手冲咖啡」分成 5 块", status: "executed", confirm: true, can_undo: true, detail: "", replaces: "",
+      actions: [{ content_hash: "v1", action_id: "g1", kind: "goal_new", goal_title: "手冲咖啡", title: "「手冲咖啡」分成 5 块", status: "executed", confirm: true, can_undo: true, detail: "", replaces: "",
         result: { draft_id: out.draft_id, map_id: out.map_id }, items: FIVE.items, page_id: null, section_id: null }],
       messages: [
         { message_id: "m1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, text: "我要学手冲咖啡", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null, asks: [] },

@@ -132,6 +132,7 @@ def test_a_busy_failure_before_any_text_is_not_interrupted_and_clears_live_text(
     assert "partial" not in logged(deps, "turn_error")[0]
 
 
+@pytest.mark.usefixtures("no_transient_retry")
 def test_a_timeout_is_its_own_error_with_its_line_not_busy(tmp_path):
     deps = build(tmp_path, [ProviderTimeoutError("stalled", provider="deepseek")])
     ev = list(run_turn(deps, INFO, MSG, live=Recorder()))
@@ -190,7 +191,7 @@ def dbos_env(db_url, tmp_path):
         class Applier:
             def apply(self, user_id, draft):
                 return ()
-        svc = AssistantService(deps, Applier(), DbosTurnRuns())
+        svc = AssistantService(deps, Applier(), DbosTurnRuns(db_url))
         turn_runs.install(svc)
         return svc
 

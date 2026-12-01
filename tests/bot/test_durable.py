@@ -48,11 +48,12 @@ def bot(db_url, pool, clock):
     dbos_app.launch(db_url, app_version=dbos_app.APP_VERSION)
     durable.register(BotRuntime(pool, clock, new_id), schedule=False)
     yield
+    durable.uninstall()
     dbos_app.shutdown()
 
 
-def result(wid):
-    return DBOS.retrieve_workflow(wid).get_result()
+def result(*parts):
+    return DBOS.retrieve_workflow(durable.workflow_id(*parts)).get_result()
 
 
 def tick(wid, at):
@@ -98,10 +99,11 @@ def test_same_slot_twice_is_one_slot_and_one_set_of_triggers(bot, pool):
     first = tick("bot-test-tick-1", NOW)
     assert first == [["u1", "2026-10-13", "missed"], ["u1", "2026-10-14", "enqueued"]]
     assert tick("bot-test-tick-2", NOW) == []               # same scheduled_at, new workflow id
-    done = result("bot:slot:daily:u1:2026-10-14")
+    wid = f"bot:slot:daily:u1:2026-10-14@{dbos_app.app_version()}"
+    done = DBOS.retrieve_workflow(wid).get_result()
     assert len(done) == 2 and n_triggers(pool) == 2     # goal_idle + the weekly review (B5a)
     # the same workflow id enqueued again hands back the first result, nothing re-runs
-    h = durable.enqueue(durable.bot_daily, "u1", "bot:slot:daily:u1:2026-10-14",
+    h = durable.enqueue(durable.bot_daily, "u1", wid,
                         "u1", "2026-10-14", NOW.isoformat())
     assert h.get_result() == done and n_triggers(pool) == 2
     assert [s for s in slots(pool) if s[0] == "2026-10-14"] == [("2026-10-14", "enqueued", "")]
@@ -113,7 +115,7 @@ def test_down_for_more_than_a_day_runs_today_and_marks_yesterday_missed(bot, poo
     assert out == [["u1", "2026-10-15", "missed"], ["u1", "2026-10-16", "enqueued"]]
     assert slots(pool) == [("2026-10-15", "missed", "past_date"),
                            ("2026-10-16", "enqueued", "")]
-    result("bot:slot:daily:u1:2026-10-16")
+    result("slot", "daily", "u1", "2026-10-16")
     assert DBOS.list_workflows(workflow_id_prefix="bot:slot:daily:u1:2026-10-15") == []
 
 
@@ -129,7 +131,7 @@ def test_first_start_late_in_the_day_runs_today_once_and_next_morning_is_not_coo
     clock.now = datetime(2026, 10, 14, 13, 0, tzinfo=UTC)   # local 2026-10-14 21:00, slot was 08:00
     assert tick("bot-test-evening", clock.now) == [["u1", "2026-10-13", "missed"],
                                                    ["u1", "2026-10-14", "enqueued"]]
-    result("bot:slot:daily:u1:2026-10-14")
+    result("slot", "daily", "u1", "2026-10-14")
     n = n_triggers(pool)
     assert idle_cards(pool) == 1
     clock.now = datetime(2026, 10, 14, 13, 30, tzinfo=UTC)
@@ -137,7 +139,7 @@ def test_first_start_late_in_the_day_runs_today_once_and_next_morning_is_not_coo
 
     clock.now = datetime(2026, 10, 15, 0, 1, tzinfo=UTC)    # 08:01 next morning: 11 h later
     tick("bot-test-next-morning", clock.now)
-    result("bot:slot:daily:u1:2026-10-15")
+    result("slot", "daily", "u1", "2026-10-15")
     assert idle_cards(pool) == 2
 
 
@@ -153,7 +155,7 @@ def test_one_users_checks_never_overlap(bot, pool, monkeypatch):
         return []
 
     monkeypatch.setattr(durable.pipeline, "scan_events", slow_scan)
-    hs = [durable.enqueue(durable.bot_check, u, f"bot:check:{u}:{i}", u)
+    hs = [durable.enqueue(durable.bot_check, u, durable.workflow_id("check", u, i), u)
           for i, u in enumerate(("u1", "u1", "u1", "u2"))]
     for h in hs:
         h.get_result()
@@ -169,10 +171,11 @@ def test_step_error_marks_the_workflow_error(bot, monkeypatch):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(durable.pipeline, "scan_events", boom)
-    h = durable.enqueue(durable.bot_check, "u1", "bot:check:u1:err", "u1")
+    wid = durable.workflow_id("check", "u1", "err")
+    h = durable.enqueue(durable.bot_check, "u1", wid, "u1")
     with pytest.raises(Exception, match="db down"):
         h.get_result()
-    assert DBOS.retrieve_workflow("bot:check:u1:err").get_status().status == "ERROR"
+    assert DBOS.retrieve_workflow(wid).get_status().status == "ERROR"
 
 
 def test_notify_enqueues_once_per_state(bot, pool):
@@ -209,8 +212,8 @@ def test_tick_every_ten_minutes_sweeps(bot, pool, clock):
             evidence=[], payload={"count": 2, "cells": [], "page_id": None}, priority=50,
             reason="原因", created_at=at - timedelta(minutes=5)))
     tick("bot-test-sweep-1", at)
-    assert result("bot:sweep:u1:20261014T0310") == []
-    result("bot:dispatch:t_new:20261014T0310")
+    assert result("sweep", "u1", "20261014T0310") == []
+    result("dispatch", "t_new", "20261014T0310")
     with pool.connection() as conn:
         assert store.get_trigger(conn, "t_new").status == "gated"
 
@@ -248,7 +251,7 @@ def test_tick_enqueues_a_daily_whose_slot_row_exists_without_a_workflow(bot, poo
                           datetime(2026, 10, 14, 0, 0, tzinfo=UTC), NOW)
     assert DBOS.list_workflows(workflow_id_prefix="bot:slot:daily:") == []
     assert tick("bot-test-lost", NOW) == [["u1", "2026-10-13", "missed"]]
-    result("bot:slot:daily:u1:2026-10-14")
+    result("slot", "daily", "u1", "2026-10-14")
     assert [s for s in slots(pool) if s[0] == "2026-10-14"] == [("2026-10-14", "enqueued", "")]
 
 

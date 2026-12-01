@@ -37,6 +37,15 @@ def test_candidate_round_trip_and_set_build(pool):
     assert c.build == {"ok": True} and c.cost_usd == 0.01
 
 
+def test_stale_promotion_preserves_rolled_back_candidate(pool):
+    _user(pool)
+    with pool.connection() as conn:
+        store.insert_candidate(conn, _cand("c1", status="rolled_back"))
+        with pytest.raises(store.CandidateStateChanged):
+            store.set_status(conn, "c1", "promoted", T0, expected="built")
+        assert store.get_candidate(conn, "c1").status == "rolled_back"
+
+
 def test_registry_append_and_history(pool):
     with pool.connection() as conn:
         assert store.registry_head(conn, "global") == (0, {})

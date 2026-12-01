@@ -37,13 +37,13 @@ export type OwnedRender = (md: string, into: HTMLElement, owner: Component) => P
 /** What the overlay reads and calls: WikiController satisfies it. */
 export interface ReviseSource {
   readonly state: WikiState;
-  reviseDecide(actionId: string, op: "approve" | "reject" | "undo"): unknown;
+  reviseDecide(actionId: string, op: "approve" | "reject" | "undo", expectedHash?: string): unknown;
   /** 重试 of a draft that no longer fits the page (written again for the page as it is now); absent = no 重试. */
-  reviseRedraft?(actionId: string): unknown;
+  reviseRedraft?(actionId: string, expectedHash: string): unknown;
   /** The decisions shared with the chat's cards (one decision, two places); absent = the bar keeps its own busy. */
   readonly draftDecisions?: DraftDecisions | undefined;
   /** A ledger action waiting on this page (page-waits.ts): 确认… / 取消; absent = those bars are not drawn. */
-  botDecide?(actionId: string, op: "approve" | "reject"): unknown;
+  botDecide?(actionId: string, op: "approve" | "reject", expectedHash?: string): unknown;
 }
 export interface ReviseHub {
   readonly current: ReviseSource | null; subscribe(fn: () => void): () => void;
@@ -182,13 +182,13 @@ export function createBar(pageId: () => string | null, hub: ReviseHub, text: () 
     const acts = src === null || pid === null || src.botDecide === undefined ? [] : pageWaitActions(src.state, pid);
     const off = src === null || writeBlocked(src.state) || src.state.demo;
     const waiting = row === null ? false : dec !== null ? dec.busy !== null : busy === row.actionId, failed = dec?.failed ?? null;
-    const sig = JSON.stringify([row === null ? null : [row.actionId, row.revise.sections.length, row.revise.rebuild, row.revise.sources, row.revise.stale, row.why, waiting, failed],
-      acts.map((x) => [x.action_id, x.status, x.summary, x.why]), acts.length > 0 && off]);
+    const sig = JSON.stringify([row === null ? null : [row.actionId, row.contentHash, row.revise.sections.length, row.revise.rebuild, row.revise.sources, row.revise.stale, row.why, waiting, failed],
+      acts.map((x) => [x.action_id, x.content_hash, x.status, x.summary, x.why]), acts.length > 0 && off]);
     if (sig === shown) return;
     shown = sig;
-    const waits = acts.map((x) => waitBar(x, off, (id, op) => { void src?.botDecide?.(id, op); }));
+    const waits = acts.map((x) => waitBar(x, off, (id, op, hash) => { void src?.botDecide?.(id, op, hash); }));
     if (row === null) { host.replaceChildren(...waits); return; }
-    const send = (op: DraftOp): unknown => (op === "redraft" ? src!.reviseRedraft?.(row.actionId) : src!.reviseDecide(row.actionId, op));
+    const send = (op: DraftOp): unknown => (op === "redraft" ? src!.reviseRedraft?.(row.actionId, row.contentHash) : src!.reviseDecide(row.actionId, op, row.contentHash));
     host.replaceChildren(buildBar(row, waiting, (op) => {
       if (shared !== undefined) { void send(op); return; }
       if (busy !== null) return;

@@ -129,7 +129,7 @@ describe("待确认的记忆 · the controller", () => {
 describe("待确认的记忆 · 处理 in the 助手 (app.js startMemories / cfAnswer)", () => {
   const ASK: AskEvent = { type: "ask", call_id: "c1", kind: "ask_user",
     payload: { question: "你想保留哪条？也可以直接告诉我怎么改。", options: ["保留「以后讲公式先举例子」", "保留「以后直接给公式，别举例了」", "两条都保留"] } };
-  const KEPT: ActionEvent = { type: "action", goal_title: null, page_id: null, action_id: "act9", kind: "memory_conflict_resolve", title: "保留「以后讲公式先举例子」，撤下另外 1 条",
+  const KEPT: ActionEvent = { type: "action", goal_title: null, page_id: null, content_hash: "v1", action_id: "act9", kind: "memory_conflict_resolve", title: "保留「以后讲公式先举例子」，撤下另外 1 条",
     items: [], status: "executed", confirm: false, can_undo: true, replaces: "" };
 
   it("a new chat without a page, its message sent with intent resolve_memory_conflicts and no bubble; the title says what it is", async () => {
@@ -140,7 +140,7 @@ describe("待确认的记忆 · 处理 in the 助手 (app.js startMemories / cfA
     const chat = rig.ctl.startConflictsChat()!;
     expect(rig.ctl.state.conv!.target).toEqual({ kind: "free" });
     expect(await chat.done).toBe(true);
-    expect(rig.api.calls.sendMessage.slice(-1)[0]!.body).toEqual({ text: "处理待确认的记忆", intent: "resolve_memory_conflicts" });
+    expect(rig.api.calls.sendMessage.slice(-1)[0]!.body).toEqual({ message_id: expect.stringMatching(/^msg_[0-9a-f]{20}$/), text: "处理待确认的记忆", intent: "resolve_memory_conflicts" });
     expect(rig.ctl.state.conv!.turns).toHaveLength(1);
     expect(rig.q(".ew-ubub")).toBeNull();
     expect(rig.q(".ew-umsg")).toBeNull();

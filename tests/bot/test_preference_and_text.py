@@ -41,7 +41,7 @@ def env(pool):
     make_user(pool, "u1")
     make_user(pool, "u2")
     clock = Clock()
-    ledger = ActionLedger(pool, clock, new_id, {"preference": PreferenceExecutor(pool, clock)})
+    ledger = ActionLedger(pool, clock, new_id, {"preference": PreferenceExecutor(clock)})
     return pool, ledger, clock
 
 
@@ -307,7 +307,7 @@ def test_undo_of_an_older_click_leaves_the_newest_in_force(env):
 def test_undo_of_a_click_from_before_a_started_review_takes_nothing_from_a_later_one(env):
     pool, ledger, _ = env
     old = review_react(pool, "u1", "not_interested", now=NOW).preference_action_id
-    t1 = NOW + timedelta(hours=1)
+    t1 = NOW + timedelta(days=1)
     review_react(pool, "u1", "accepted", now=t1)
     review_react(pool, "u1", "not_interested", now=t1)
     assert ledger.undo("u1", old).status == "undone"
@@ -320,3 +320,55 @@ def test_the_bot_gate_reads_the_same_counter(env):
     with pool.connection() as conn:
         c = store.get_counters(conn, "u1", "review_due")
     assert suppressed_until(c, BASE) == NOW + 2 * BASE
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_retry_review_less_moves_counter_once(env, linked):
+    pool, _, _ = env
+    if linked:
+        put(pool, "a")
+    first = review_react(pool, "u1", "not_interested", now=NOW)
+    assert review_react(pool, "u1", "not_interested", now=NOW + timedelta(minutes=1)) == first
+    assert less_rows(pool) == [first.preference_action_id]
+    assert counters(pool).not_interested == 1
+
+
+def test_expiry_after_decline_leaves_preference_undoable(env, monkeypatch):
+    from evowiki.bot import suggestions
+
+    pool, ledger, _ = env
+    put(pool, "a")
+
+    def became_stale(conn, row, now):
+        react(pool, "u1", row.suggestion_id, "not_interested", now=now)
+        return False
+
+    monkeypatch.setattr(suggestions, "_remedial_current", became_stale)
+    assert list_suggestions(pool, "u1", placement="today", page_id=None, now=NOW) == []
+    assert card(pool, "a").status == "not_interested"
+    ledger.undo("u1", pref_row(pool, "a").action_id)
+    assert card(pool, "a").status == "shown"
+
+
+def test_reaction_increments_the_counter_committed_while_it_waited(env):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+
+    pool, _, _ = env
+    put(pool, "a")
+    with pool.connection() as conn:
+        store.put_counters(conn, "u1", "review_due", counters(pool))
+    with ThreadPoolExecutor(max_workers=1) as worker, pool.connection() as conn:
+        with conn.transaction():
+            store.put_counters(conn, "u1", "review_due", replace(counters(pool), accepted=7))
+            other = worker.submit(react, pool, "u1", "a", "accepted", now=NOW)
+            # Both implementations block on this transaction. Only the locked read sees 7.
+            deadline = time.monotonic() + 10
+            while not conn.execute(
+                "select exists(select 1 from pg_stat_activity where "
+                "pg_backend_pid() = any(pg_blocking_pids(pid))) as blocked"
+            ).fetchone()["blocked"]:
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+        assert other.result(timeout=10).status == "accepted"
+    assert counters(pool).accepted == 8

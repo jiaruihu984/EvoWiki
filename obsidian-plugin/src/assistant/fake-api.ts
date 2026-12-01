@@ -87,7 +87,7 @@ export class FakeAssistantApi implements AssistantApi {
   knownReplies: (KnownAnswerOut | { throws: unknown })[] = [];
 
   private decided(id: string, status: string, over: Partial<ActionOut> = {}): ActionOut {
-    const row = this.actionRows.get(id) ?? { action_id: id, kind: "page_split", scope: "new_page", level: "ask", status: "proposed", source: "assistant" as const,
+    const row = this.actionRows.get(id) ?? { content_hash: "v1", action_id: id, kind: "page_split", scope: "new_page", level: "ask", status: "proposed", source: "assistant" as const,
       summary: "", why: "", content: {}, page_id: null, detail: "", created_at: "2026-10-15T09:00:00Z", decided_at: null, expires_at: null,
       can_undo: false, diff: [], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null };
     const next: ActionOut = { ...row, status, can_undo: status === "executed", ...over };
@@ -101,10 +101,16 @@ export class FakeAssistantApi implements AssistantApi {
   }
 
   /** POST …/draft (a goal card's kept edits): unset = the card keeps its edits until 确认 (as the demo fixture does). */
-  editDraft?: (actionId: string, draft: ActionDraft) => Promise<ActionOut>;
+  editDraft?: (actionId: string, draft: ActionDraft, expectedHash: string) => Promise<ActionOut>;
 
-  approveAction(actionId: string, draft?: ActionDraft): Promise<ActionOut> {
+  protected checkVersion(id: string, expectedHash: string): void {
+    const row = this.actionRows.get(id);
+    if (row && row.content_hash !== expectedHash) throw new ApiError(409, "", "action_changed");
+  }
+
+  approveAction(actionId: string, draft: ActionDraft | undefined, expectedHash: string): Promise<ActionOut> {
     return settle(() => {
+      this.checkVersion(actionId, expectedHash);
       this.actionCalls.push({ op: "approve", id: actionId, ...(draft ? { draft: clone(draft) } : {}) });
       const rule = draft && "text" in draft ? this.actionRows.get(actionId) : undefined;
       return this.actionReply(actionId, "executed", { made: this.actionMade.get(actionId) ?? [],
@@ -112,8 +118,9 @@ export class FakeAssistantApi implements AssistantApi {
     });
   }
   /** 重试: the row waits again (status proposed, its draft fitting the page now); `actionReplies` first, like the others. */
-  redraftAction(actionId: string): Promise<ActionOut> {
+  redraftAction(actionId: string, expectedHash: string): Promise<ActionOut> {
     return settle(() => {
+      this.checkVersion(actionId, expectedHash);
       this.actionCalls.push({ op: "redraft", id: actionId });
       const r = this.actionReplies.shift();
       if (r !== undefined) { if (isThrow(r)) throw r.throws; this.actionRows.set(actionId, clone(r)); return clone(r); }
@@ -122,8 +129,8 @@ export class FakeAssistantApi implements AssistantApi {
         ...(row?.revise ? { revise: { ...row.revise, stale: false } } : {}) });
     });
   }
-  rejectAction(actionId: string): Promise<ActionOut> {
-    return settle(() => { this.actionCalls.push({ op: "reject", id: actionId }); return this.actionReply(actionId, "rejected"); });
+  rejectAction(actionId: string, expectedHash: string): Promise<ActionOut> {
+    return settle(() => { this.checkVersion(actionId, expectedHash); this.actionCalls.push({ op: "reject", id: actionId }); return this.actionReply(actionId, "rejected"); });
   }
   undoAction(actionId: string): Promise<ActionOut> {
     return settle(() => { this.actionCalls.push({ op: "undo", id: actionId }); return this.actionReply(actionId, "undone", { made: [] }); });

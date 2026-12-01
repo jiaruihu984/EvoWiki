@@ -16,6 +16,8 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict
 
+from evowiki.store import pinned
+
 # (prefetch: old rows)
 RunKind = Literal["organize", "prefetch", "feedback", "refine", "rsi_rewrite", "reorder_rewrite",
                   "source_revise", "harness_rewrite", "patch_rewrite"]
@@ -69,7 +71,8 @@ class PageRunStore(Protocol):
     def finish(self, run_id: str, status: RunStatus, at: datetime, *, cost_usd: float | None = None,
                llm_calls: int | None = None, failure: str | None = None) -> None: ...
     def consume(self, run_id: str, at: datetime) -> None: ...
-    def discard(self, run_id: str, at: datetime, *, queued_only: bool = False) -> bool:
+    def discard(self, run_id: str, at: datetime, *, queued_only: bool = False,
+                failure: str = "cancelled") -> bool:
         """Marks the run discarded unless it was discarded already; True = it took effect.
         `queued_only`: only a run that has not begun (False if it began meanwhile)."""
         ...
@@ -160,7 +163,8 @@ class MemoryPageRunStore:
 
     def set_progress(self, run_id, progress):
         with self._lock:
-            self._update(run_id, progress=dict(progress))
+            if self._rows[run_id].status == "writing":
+                self._update(run_id, progress=dict(progress))
 
     def finish(self, run_id, status, at, *, cost_usd=None, llm_calls=None, failure=None):
         with self._lock:
@@ -177,11 +181,13 @@ class MemoryPageRunStore:
             return any(r.user_id == user_id and r.page_id == page_id and r.n < n
                        and r.began_at is not None for r in self._rows.values())
 
-    def discard(self, run_id, at, *, queued_only=False):
+    def discard(self, run_id, at, *, queued_only=False, failure="cancelled"):
         with self._lock:
             if self._rows[run_id].discarded_at is not None or (
                     queued_only and self._rows[run_id].began_at is not None):
                 return False
+            if self._rows[run_id].status == "writing":
+                self._update(run_id, status="failed", failure=failure, finished_at=at)
             self._update(run_id, discarded_at=at)
             return True
 
@@ -197,7 +203,7 @@ class PgPageRunStore:
         self._pool = pool
 
     def _rows(self, sql: str, params: tuple) -> list[PageRunRow]:
-        with self._pool.connection() as conn:
+        with pinned.wiki_connection(self._pool) as conn:
             return [PageRunRow.model_validate(d) for d in conn.execute(sql, params).fetchall()]
 
     def get(self, run_id):
@@ -255,7 +261,7 @@ class PgPageRunStore:
             return row, True
 
     def _set(self, sql: str, params: tuple) -> None:
-        with self._pool.connection() as conn:
+        with pinned.wiki_connection(self._pool) as conn:
             conn.execute(sql, params)
 
     def begin(self, run_id, at):
@@ -263,7 +269,8 @@ class PgPageRunStore:
                   (at, run_id))
 
     def set_progress(self, run_id, progress):
-        self._set("update page_run set progress = %s where run_id = %s", (Jsonb(progress), run_id))
+        self._set("update page_run set progress = %s where run_id = %s and status = 'writing'",
+                  (Jsonb(progress), run_id))
 
     def finish(self, run_id, status, at, *, cost_usd=None, llm_calls=None, failure=None):
         self._set("update page_run set status = %s, finished_at = %s, cost_usd = %s, "
@@ -280,10 +287,15 @@ class PgPageRunStore:
                                (user_id, page_id, n)).fetchone()
             return row is not None
 
-    def discard(self, run_id, at, *, queued_only=False):
-        with self._pool.connection() as conn:
+    def discard(self, run_id, at, *, queued_only=False, failure="cancelled"):
+        with pinned.wiki_connection(self._pool) as conn:
             cur = conn.execute("update page_run set discarded_at = %s where run_id = %s "
                                "and discarded_at is null" + (" and began_at is null"
                                                               if queued_only else ""),
                                (at, run_id))
-            return cur.rowcount == 1
+            if cur.rowcount == 0:
+                return False
+            # Record the stop reason before a fenced worker can race to finish the row.
+            conn.execute("update page_run set status = 'failed', finished_at = %s, failure = %s "
+                         "where run_id = %s and status = 'writing'", (at, failure, run_id))
+            return True

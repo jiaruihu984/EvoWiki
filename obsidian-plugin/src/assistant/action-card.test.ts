@@ -10,7 +10,7 @@ import { cardResult, newActionCard, type ActionCardState } from "./card-state";
 import type { WriteOut } from "../wiki/schema";
 
 const SPLIT: ActionEvent = {
-  type: "action", goal_title: null, replaces: "", page_id: null, action_id: "act1", kind: "page_split", title: "把「特征值与特征向量」拆成 3 页", status: "proposed", confirm: true, can_undo: false,
+  type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "act1", kind: "page_split", title: "把「特征值与特征向量」拆成 3 页", status: "proposed", confirm: true, can_undo: false,
   items: [
     { key: "q1", title: "特征向量：不被掰弯的方向", covers: "先用拉伸照片的例子看哪些方向不转", page_id: null, n: null, level: null },
     { key: "q2", title: "特征值：拉长了几倍", covers: "λ 是多少、正负和 0 各说明什么", page_id: null, n: null, level: null },
@@ -141,7 +141,7 @@ describe("确认 / 取消 (the Bot ledger)", () => {
     const rig = cardRig();
     rig.api.actionMade.set("act1", [{ key: "q1", page_id: "pg_a", n: 2, folder: "" }, { key: "q3", page_id: "pg_c", n: 3, folder: "" },
       { key: "new-0", page_id: "pg_new", n: 4, folder: "" }]);
-    rig.api.actionRows.set("act1", { action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status: "proposed", source: "assistant",
+    rig.api.actionRows.set("act1", { content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status: "proposed", source: "assistant",
       summary: SPLIT.title, why: "", content: { pages: [{ key: "q1", title: "特征向量：不被掰弯的方向" }, { key: "q3", title: "怎么求：det(A − λI) = 0" },
         { key: "new-0", title: "特征值的和" }] }, page_id: null, detail: "", created_at: "", decided_at: null, expires_at: null, can_undo: false,
       diff: [], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null });
@@ -322,7 +322,7 @@ describe("a done card: the pages and their writing status", () => {
     const rig = cardRig();
     rig.api.writesReplies.push({ throws: new OfflineError() }, { throws: new OfflineError() });
     rig.api.listActions = () => Promise.reject(new OfflineError());
-    await rig.ask([DONE, { type: "action", goal_title: null, replaces: "", page_id: null, action_id: "act9", kind: "rule", title: "规则", status: "proposed", confirm: true, can_undo: false, items: [] }]);
+    await rig.ask([DONE, { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "act9", kind: "rule", title: "规则", status: "proposed", confirm: true, can_undo: false, items: [] }]);
     await vi.advanceTimersByTimeAsync(5000);
     expect(rig.all(".ew-ws").map((e) => e.textContent)).toEqual(["", "", ""]);
     const rule = rig.q<HTMLElement>(".ew-propcard[data-action=act9]")!;
@@ -344,10 +344,10 @@ describe("a done card: the pages and their writing status", () => {
 });
 
 describe("kinds without a page list", () => {
-  const RULE: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, action_id: "act2", kind: "rule", title: "「先给一个能算出结果的小例子，再给定义和公式」改成所有页面都适用",
+  const RULE: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "act2", kind: "rule", title: "「先给一个能算出结果的小例子，再给定义和公式」改成所有页面都适用",
     status: "proposed", confirm: true, can_undo: false, items: [] };
 
-  const ruleRow = () => ({ action_id: "act2", kind: "rule", scope: "teaching_params", level: "ask", status: "proposed", source: "assistant" as const,
+  const ruleRow = () => ({ content_hash: "v1", action_id: "act2", kind: "rule", scope: "teaching_params", level: "ask", status: "proposed", source: "assistant" as const,
     summary: RULE.title, why: "", content: { text: "每章先给例子，再解释公式" }, page_id: null, detail: "", created_at: "", decided_at: null,
     expires_at: null, can_undo: false, diff: [], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null });
 
@@ -416,7 +416,7 @@ describe("kinds without a page list", () => {
 
   it("a waiting rule shows 改动对比 from the ledger (no list, no 添加页面) and 确认 / 取消", async () => {
     const rig = cardRig();
-    rig.api.actionRows.set("act2", { action_id: "act2", kind: "rule", scope: "teaching_params", level: "ask", status: "proposed", source: "assistant",
+    rig.api.actionRows.set("act2", { content_hash: "v1", action_id: "act2", kind: "rule", scope: "teaching_params", level: "ask", status: "proposed", source: "assistant",
       summary: RULE.title, why: "", content: {}, page_id: null, detail: "", created_at: "", decided_at: null, expires_at: null, can_undo: false,
       diff: [{ kind: "del", text: "只在讲概念时" }, { kind: "add", text: "所有页面都适用" }], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null });
     await rig.ask([RULE]);
@@ -445,7 +445,7 @@ describe("the ledger changed in 参数 (the same row)", () => {
   it("the card follows a status it did not decide itself, in place", async () => {
     const rig = cardRig();
     await rig.ask([SPLIT]);
-    const row = (status: string, extra: object = {}) => ({ action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status, source: "assistant" as const,
+    const row = (status: string, extra: object = {}) => ({ content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status, source: "assistant" as const,
       summary: SPLIT.title, why: "", content: { pages: [{ key: "q1", title: "特征向量：不被掰弯的方向", page_id: "pg_x" }] }, page_id: null, detail: "",
       created_at: "", decided_at: null, expires_at: null, can_undo: status === "executed", diff: [], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null, ...extra });
     rig.ctl.syncLedger([row("executed", { made: [{ key: "q1", page_id: "pg_x", n: 1, folder: "" }] })]);
@@ -459,7 +459,7 @@ describe("the ledger changed in 参数 (the same row)", () => {
   it("a done row that later says why it stopped (a merge whose original changed) shows that line, 撤销 kept", async () => {
     const rig = cardRig();
     await rig.ask([SPLIT]);
-    const done = { action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status: "executed", source: "assistant" as const,
+    const done = { content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status: "executed", source: "assistant" as const,
       summary: SPLIT.title, why: "", content: { pages: [{ key: "q1", title: "特征向量：不被掰弯的方向", page_id: "pg_x" }] }, page_id: null, detail: "",
       created_at: "", decided_at: null, expires_at: null, can_undo: true, diff: [], confirm: true, cost_usd: null, made: [{ key: "q1", page_id: "pg_x", n: 1, folder: "" }],
       revise: null, result: {}, section_id: null };
@@ -475,7 +475,7 @@ describe("the ledger changed in 参数 (the same row)", () => {
     const rig = cardRig();
     await rig.ask([SPLIT]);
     rig.all<HTMLButtonElement>(".ew-alist .ew-x")[0]!.click();
-    rig.ctl.syncLedger([{ action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status: "proposed", source: "assistant", summary: "", why: "",
+    rig.ctl.syncLedger([{ content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status: "proposed", source: "assistant", summary: "", why: "",
       content: {}, page_id: null, detail: "", created_at: "", decided_at: null, expires_at: null, can_undo: false, diff: [], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null }]);
     expect(titles(rig)).toHaveLength(2);
     rig.dispose();
@@ -503,7 +503,7 @@ describe("a row decided in 参数 (WikiController.botDecide) and the chat card a
 });
 
 describe("「这个我早会了」: the one confirm question", () => {
-  const KNOWN: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, action_id: "k1", kind: "node_known", title: "「抽样」记成会了", status: "proposed", confirm: true, can_undo: false, items: [] };
+  const KNOWN: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "k1", kind: "node_known", title: "「抽样」记成会了", status: "proposed", confirm: true, can_undo: false, items: [] };
   it("after 确认 the question shows as a one-question quiz; a wrong answer goes to /confirm and its message is shown", async () => {
     const { clearEwNotices, ewNotices } = await import("../../test/ew-notices");
     clearEwNotices();
@@ -530,7 +530,7 @@ describe("「这个我早会了」: the one confirm question", () => {
 });
 
 describe("round 1 fixes", () => {
-  const row = (status: string, extra: object = {}) => ({ action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status, source: "assistant" as const,
+  const row = (status: string, extra: object = {}) => ({ content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status, source: "assistant" as const,
     summary: SPLIT.title, why: "", content: { pages: SPLIT.items.map((i) => ({ key: i.key, title: i.title })) }, page_id: null, detail: "", created_at: "",
     decided_at: null, expires_at: null, can_undo: status === "executed", diff: [], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null, ...extra });
   const made = [{ key: "q1", page_id: "pg_a", n: 2, folder: "" }, { key: "q2", page_id: "pg_b", n: 3, folder: "" }, { key: "q3", page_id: "pg_c", n: 4, folder: "" }];
@@ -631,7 +631,7 @@ describe("round 1 fixes", () => {
       made: [{ key: null, page_id: "pg_m", n: null, folder: "统计" }] }));
     rig.api.actionReplies.push(row("executed", { action_id: "m1", kind: "page_merge", content: { title: "方差和协方差", pages: [{ key: "pv" }, { key: "pc" }] },
       made: [{ key: null, page_id: "pg_m", n: null, folder: "统计" }] }));
-    await rig.ask([{ type: "action", goal_title: null, replaces: "", page_id: null, action_id: "m1", kind: "page_merge", title: "把「方差」和「协方差」合成一页「方差和协方差」", status: "proposed", confirm: true,
+    await rig.ask([{ type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "m1", kind: "page_merge", title: "把「方差」和「协方差」合成一页「方差和协方差」", status: "proposed", confirm: true,
       items: [{ key: "pv", title: "方差", page_id: null, covers: null, n: null, level: null }, { key: "pc", title: "协方差", page_id: null, covers: null, n: null, level: null }], can_undo: false }]);
     rig.q<HTMLButtonElement>(".ew-propcard > .ew-row .ew-primary")!.click();
     await flush();
@@ -646,7 +646,7 @@ describe("round 1 fixes", () => {
 });
 
 describe("a preference the assistant recorded (kind stated_rule): one quiet line, not a card", () => {
-  const NOTE: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, action_id: "act7", kind: "stated_rule", title: "记下了：页面里多配几个能动手的交互组件",
+  const NOTE: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "act7", kind: "stated_rule", title: "记下了：页面里多配几个能动手的交互组件",
     status: "executed", confirm: false, can_undo: true, items: [] };
 
   it("reads 记下了：<principle> with a 撤销 link; 撤销 undoes it and the line says 已撤销：<principle>", async () => {
@@ -671,7 +671,7 @@ describe("a preference the assistant recorded (kind stated_rule): one quiet line
 
 describe("查看详情 opens the action's result (user 2026-10-28: 「那肯定是看这个操作的结果」)", () => {
   const card = (kind: string, over: Partial<ActionCardState> = {}): ActionCardState => ({
-    ...newActionCard({ goal_title: null, action_id: "a1", kind, title: "t", status: "executed", confirm: false, can_undo: true, detail: "", replaces: "", items: [] } as unknown as ActionEvent),
+    ...newActionCard({ goal_title: null, content_hash: "v1", action_id: "a1", kind, title: "t", status: "executed", confirm: false, can_undo: true, detail: "", replaces: "", items: [] } as unknown as ActionEvent),
     ...over });
   it("cardResult: a goal → its run; a rule → 讲解方式; an RSI row → 参数; a page (at its section) / the first new page; else none", () => {
     expect(cardResult(card("goal_new", { at: { pageId: null, sectionId: null, mapId: "m1" } }))).toEqual({ kind: "goal", actionId: "a1", mapId: "m1" });
@@ -685,7 +685,7 @@ describe("查看详情 opens the action's result (user 2026-10-28: 「那肯定�
     for (const k of ["settings", "review_postpone", "node_known", "goal_deadline"]) expect(cardResult(card(k, { at: { pageId: null, sectionId: null, mapId: null } }))).toBeNull();
   });
   it("a card read back with its conversation (ActionCard page_id / section_id) opens its page at that section", () => {
-    const back = newActionCard({ goal_title: null, action_id: "a2", kind: "page_practice", title: "已修改「节点与边」", status: "executed", confirm: true, can_undo: true,
+    const back = newActionCard({ goal_title: null, content_hash: "v1", action_id: "a2", kind: "page_practice", title: "已修改「节点与边」", status: "executed", confirm: true, can_undo: true,
       detail: "", replaces: "", items: [], result: {}, page_id: "pg1", section_id: "s3" });
     expect(cardResult(back)).toEqual({ kind: "page", pageId: "pg1", sectionId: "s3" });
   });
@@ -703,7 +703,7 @@ describe("查看详情 opens the action's result (user 2026-10-28: 「那肯定�
 
 describe("a split of a graph point (node_split)", () => {
   const hooks = { confirm: () => {}, cancel: () => {}, undo: () => {}, remove: () => {}, move: () => {}, add: () => {}, showPage: () => {}, showInParams: () => {} } as never;
-  const event = (over: object = {}) => ({ type: "action", goal_title: null, replaces: "", page_id: null, action_id: "s1", kind: "node_split", title: "把「磨豆机」拆成 2 个点", status: "proposed", confirm: true, can_undo: false,
+  const event = (over: object = {}) => ({ type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "s1", kind: "node_split", title: "把「磨豆机」拆成 2 个点", status: "proposed", confirm: true, can_undo: false,
     items: [{ key: "p1", title: "刀片磨", page_id: null, covers: "靠刀片打碎", n: null, level: null }, { key: "p2", title: "刀盘磨", page_id: null, covers: null, n: null, level: null }], ...over }) as never;
   const yes = (c: HTMLElement) => [...c.querySelectorAll("button")].find((b) => b.textContent === "确认拆分")!;
 
@@ -730,7 +730,7 @@ describe("a split of a graph point (node_split)", () => {
 describe("a change that took effect at once", () => {
   it("is not labelled 内容建议", async () => {
     const rig = cardRig();
-    const done: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, action_id: "act9", kind: "path_blocks", title: "改名", status: "executed", confirm: false, can_undo: true, items: [] };
+    const done: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "act9", kind: "path_blocks", title: "改名", status: "executed", confirm: false, can_undo: true, items: [] };
     await rig.ask([done], "把最后一块改名");
     expect(rig.q(".ew-asec")).toBeNull();
   });

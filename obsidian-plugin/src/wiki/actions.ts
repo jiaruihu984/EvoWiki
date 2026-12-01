@@ -72,7 +72,7 @@ export interface WikiActions {
   botNotInterested(key: string): void;
   /** 去确认 on a 资料更新 card: opens the page of the first draft waiting for 确认替换, in review mode. */
   botGoConfirm(key: string): void;
-  botDecide(id: string, op: "approve" | "reject" | "undo"): void;
+  botDecide(id: string, op: "approve" | "reject" | "undo", expectedHash?: string): void;
   /** 在页面里看 on a materials draft row: open the page in review mode at its first marked section. */
   openRevise(pageId: string): void;
   /** A click on a 活动记录 change: open the page the change is in, at its section (framed) when known. */

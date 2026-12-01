@@ -35,10 +35,10 @@ export const CONTRACT_FIELDS = {
   ToolEnd: ["type", "call_id", "ok", "sources", "label", "group", "group_label", "items", "refs"],
   ProposalEvent: ["type", "proposal_id", "draft", "change"],
   ActionItem: ["key", "title", "page_id", "covers", "n", "level"],
-  ActionCard: ["action_id", "kind", "title", "goal_title", "items", "status", "confirm", "can_undo", "detail",
-    "replaces", "result", "page_id", "section_id"],
-  ActionEvent: ["type", "action_id", "kind", "title", "goal_title", "items", "status", "confirm", "can_undo",
-    "replaces", "page_id"],
+  ActionCard: ["content_hash", "action_id", "kind", "title", "goal_title", "items", "status", "confirm", "can_undo",
+    "detail", "replaces", "result", "page_id", "section_id"],
+  ActionEvent: ["type", "content_hash", "action_id", "kind", "title", "goal_title", "items", "status", "confirm",
+    "can_undo", "replaces", "page_id"],
   AskEvent: ["type", "call_id", "kind", "payload"],
   CellChange: ["cell", "from_band", "to_band"],
   Observed: ["type", "observations", "changes"],
@@ -51,7 +51,7 @@ export const CONTRACT_FIELDS = {
   SessionCreateIn: ["page_id", "note_concept_id"],
   SessionCreateOut: ["session_id"],
   Selection: ["kind", "text", "heading", "artifact_id"],
-  MessageIn: ["text", "selection", "page_id", "attachments", "intent", "goal", "draft_id", "reply_data"],
+  MessageIn: ["message_id", "text", "selection", "page_id", "attachments", "intent", "goal", "draft_id", "reply_data"],
   ToolCallOut: ["call_id", "name", "effect", "summary", "ok", "sources", "label", "group", "group_label", "items",
     "refs"],
   AskCardOut: ["call_id", "kind", "payload", "status"],
@@ -196,6 +196,7 @@ export interface MemoryConflictResolveOut {
  * needs a goal and takes no selection or attachments (422 otherwise).
  */
 export interface MessageIn {
+  message_id?: string | null;
   text?: string;
   selection?: SelectionInput | null;
   page_id?: string | null;
@@ -333,6 +334,7 @@ export interface ProposalEvent {
  */
 export interface ActionEvent {
   type: "action";
+  content_hash: string;
   action_id: string;
   kind: string;
   title: string;
@@ -563,6 +565,7 @@ export interface ProposalOut {
  * confirms (确认 / 取消); `status` is the ledger's word at the time the card was made.
  */
 export interface ActionCard {
+  content_hash: string;
   action_id: string;
   kind: string;
   title: string;

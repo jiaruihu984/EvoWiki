@@ -51,6 +51,7 @@ from evowiki.service.drain import DrainMiddleware, RequestGate
 from evowiki.service.request_boundary import LOCAL_HOSTS, OriginMiddleware
 from evowiki.service.rsi_runs import CycleBusy, NotUndoable
 from evowiki.service.sse import Answered
+from evowiki.store.db import StateConflict
 from evowiki.store.trace import PgTraceSink
 from evowiki.store.users import UserExists
 from evowiki.wikiapp.repo import WikiConflict, WikiInvalid
@@ -63,7 +64,7 @@ log = logging.getLogger(__name__)
 _STATUS: tuple[tuple[type[BaseException], int], ...] = (
     (WikiConflict, 409), (LLMUnavailable, 503), (LLMFailed, 502), (WikiInvalid, 422),
     (SpecInvalid, 422), (PromptInvalid, 422), (RuleAuthorityError, 409),
-    (UserExists, 409),
+    (UserExists, 409), (StateConflict, 409),
     (SessionBusy, 409), (AssistantUnavailable, 503), (NotUndoable, 409), (CycleBusy, 409),
     (BotConflict, 409), (NotDecidable, 409), (EffectConflict, 409),
     (PermissionError, 403),
@@ -130,11 +131,10 @@ def _request_language(request: Request) -> str:
     uid = request.headers.get("x-evowiki-user")
     pool = getattr(request.app.state.services, "pool", None)
     if uid and pool is not None:  # router-only applications have no account store
-        from evowiki.wikiapp.repo import PgRepo
-        try:
-            return PgRepo(pool).load(uid).state.language
-        except LookupError:
-            pass  # No account language exists for an unknown identity.
+        from evowiki.store.wiki import wiki_language
+        with pool.connection() as conn:
+            if locale := wiki_language(conn, uid):
+                return locale
     return "en" if request.headers.get("accept-language", "").lower().startswith("en") else "zh"
 
 

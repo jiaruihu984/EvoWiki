@@ -478,7 +478,8 @@ class ConflictService:
 
         def offline(conn) -> None:
             for d in decisions:
-                set_status_sql(conn, d, "superseded", at=now, by="conflict", superseded_by=by)
+                set_status_sql(conn, d, "superseded", expected="active", at=now,
+                               by="conflict", superseded_by=by)
             if lines:
                 def change(p):
                     for sec, owned in list(p.owned.items()):
@@ -534,7 +535,7 @@ class ConflictResolveExecutor:
     def rejected(self, user_id: str, action: Any) -> None:
         return None
 
-    def undo(self, user_id: str, action: Any) -> dict:
+    def undo(self, conn, user_id: str, action: Any) -> dict:
         from evowiki.actions.ledger import ActionRefused
         from evowiki.goals.profile_note import FactMeta, line_key
         from evowiki.memory.store import set_status_sql
@@ -566,7 +567,8 @@ class ConflictResolveExecutor:
                                     "and item_id = %s", (user_id, d))
                 if r is None or r["status"] != "superseded":
                     raise ActionRefused(UNDO_CHANGED)
-                set_status_sql(conn, d, "active", at=now, by="conflict_undo", superseded_by=None)
+                set_status_sql(conn, d, "active", expected="superseded", at=now,
+                               by="conflict_undo", superseded_by=None)
             if "line" in added:
                 from evowiki.bot.executors_profile import _without
                 sec, text = added["line"]
@@ -597,8 +599,7 @@ class ConflictResolveExecutor:
                                            from_statuses=("executed",))
 
         if snap is None:
-            with self._pool.connection() as conn, conn.transaction():
-                back(conn)
+            back(conn)
         else:
             def restore(s):
                 base = s

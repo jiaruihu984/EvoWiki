@@ -50,7 +50,7 @@ class _Deep:
     ran: list = field(default_factory=list)
     running: set = field(default_factory=set)
 
-    def durable_copy(self):
+    def durable_copy(self, *, page_run_id=None):
         return self
 
     def start(self, uid, page_id, trigger):

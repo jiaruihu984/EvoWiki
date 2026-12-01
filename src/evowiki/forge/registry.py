@@ -265,7 +265,7 @@ def promote(conn: psycopg.Connection, candidate_id: str, *, gate_ref: str, by: s
     version = store.append_registry(
         conn, scope, {**entries, c.name: c.id},
         {"op": "promote", "candidate_id": c.id, "by": by, "why": why, "gate_ref": gate_ref}, stamp)
-    store.set_status(conn, c.id, "promoted", stamp)
+    store.set_status(conn, c.id, "promoted", stamp, expected="built")
     return version
 
 
@@ -340,5 +340,5 @@ def rollback(conn: psycopg.Connection, user_id: str, change_id: str, *, by: str,
         conn, scope, entries,
         {"op": "rollback", "of_change": change_id, "candidate_id": cand or None, "by": by}, stamp)
     if cand:
-        store.set_status(conn, cand, "rolled_back", stamp)
+        store.set_status(conn, cand, "rolled_back", stamp, expected="promoted")
     return new

@@ -113,7 +113,7 @@ class PreferenceExecutor(_Graph):
             return cur is None or cur.text != u.get("text")
         return {r.action_id for r in rows if gone(r.undo)}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = self._undo_data(action)
         with _refusing():
             snap = self._repo.load(user_id)
@@ -153,7 +153,7 @@ class RestyleExecutor(_Graph):
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = self._undo_data(action)
         with _refusing():
             snap = self._repo.load(user_id)

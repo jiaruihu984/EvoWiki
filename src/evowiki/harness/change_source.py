@@ -41,7 +41,7 @@ from evowiki.i18n import current_language, tr
 from evowiki.rules import authority
 from evowiki.runtime.harness_outcomes import MAX_SHOWN_POINTS, points
 from evowiki.store import harness as store
-from evowiki.store import harness_rsi
+from evowiki.store import harness_rsi, pinned
 from evowiki.store.db import fetch_all, fetch_one
 from evowiki.teach import spec_ops
 from evowiki.teach.contracts import (
@@ -503,7 +503,7 @@ def spec_ops_of(pool: ConnectionPool) -> Callable[[str, str], tuple[PatchBody, .
     def ops_of(user_id: str, origin: str) -> tuple[PatchBody, ...] | None:
         if not origin.startswith(HARNESS_REF):
             return None
-        with pool.connection() as conn:
+        with pinned.wiki_connection(pool) as conn:
             row = harness_rsi.change_of_round(conn, user_id, origin.removeprefix(HARNESS_REF))
         return None if row is None else diff_from_json(row.diff)[0].spec_ops
     return ops_of
@@ -546,7 +546,7 @@ class HarnessChanges:
 
     def undo(self, user_id: str, change_id: str, *, now: datetime) -> ChangeOut:
         bare = change_id.removeprefix(PREFIX)
-        with self.pool.connection() as conn:
+        with pinned.wiki_connection(self.pool) as conn:
             undo_change(conn, user_id, bare, registry=self.registry, now=now)
             rows = _rows(conn, user_id)
             out = next(r for r in rows if r.change_id == bare)
@@ -554,7 +554,7 @@ class HarnessChanges:
             titles = load_titles(conn, candidate_ids([out.diff]), user_id)
         from evowiki.wikiapp.repo import PgRepo
         repo = PgRepo(self.pool)
-        clear_marks(repo, self.new_id, user_id, bare, now)   # after the undo commits
+        clear_marks(repo, self.new_id, user_id, bare, now)
         if diff_from_json(out.diff)[0].spec_ops:
             mark_rule_pages(repo, self.pool, self.new_id, user_id, now)
         return change_out(out, False, obs.get(bare), titles)

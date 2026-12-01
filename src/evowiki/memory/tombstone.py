@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from evowiki.file_lock import file_lock
 from evowiki.memory.forget import ForgetService, residue
 from evowiki.store.db import fetch_all, fetch_one
 
@@ -63,6 +64,7 @@ class Ledger:
     def __init__(self, path: Path):
         self._path = path
         self._lock = threading.Lock()
+        self._lock_path = path.with_name(path.name + ".lock")
 
     @property
     def path(self) -> Path:
@@ -84,12 +86,11 @@ class Ledger:
             row["replaces"] = replaces
         line = json.dumps(row, ensure_ascii=False) + "\n"
         try:
-            with self._lock:
-                self._path.parent.mkdir(parents=True, exist_ok=True)
-                with open(self._path, "a", encoding="utf-8") as f:
-                    f.write(line)
-                    f.flush()
-                    os.fsync(f.fileno())
+            with (self._lock, file_lock(self._lock_path, wait=True),
+                  self._path.open("a", encoding="utf-8") as f):
+                f.write(line)
+                f.flush()
+                os.fsync(f.fileno())
         except OSError as exc:
             raise LedgerError(f"forget ledger {self._path} not written: {exc}") from exc
 
@@ -97,7 +98,7 @@ class Ledger:
         if not self._path.exists():
             return []
         out = []
-        with self._lock, open(self._path, encoding="utf-8") as f:
+        with self._lock, file_lock(self._lock_path, wait=True), open(self._path, encoding="utf-8") as f:
             for n, line in enumerate(f, 1):
                 if not line.strip():
                     continue

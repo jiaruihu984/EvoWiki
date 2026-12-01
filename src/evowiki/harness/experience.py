@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from evowiki.llm.models import LLMRequest
 from evowiki.memory.lexical import rank as lexical_rank
 from evowiki.store.db import fetch_all, fetch_one
+from evowiki.store.locks import lock_connection
 
 
 def dump(value: Any) -> str:
@@ -325,16 +326,13 @@ def comparison_batches(records: Sequence[dict], size: int = 8):
 def _object_publisher(pool, user_id: str, key: str):
     """Serialize model work without an open transaction across the provider request."""
     lock_key = f"dream:object:{user_id}:{key}"
-    with pool.connection() as conn:
+    with lock_connection(pool) as conn:
         locked = fetch_one(conn, "select pg_try_advisory_lock(hashtext(%s)) as locked", (lock_key,))["locked"]
-        conn.commit()
         try:
             yield locked
         finally:
             if locked:
-                conn.rollback()
                 conn.execute("select pg_advisory_unlock(hashtext(%s))", (lock_key,))
-                conn.commit()
 
 
 def update_object_digests(pool, user_id: str, gateway, account, *, now: datetime) -> int:

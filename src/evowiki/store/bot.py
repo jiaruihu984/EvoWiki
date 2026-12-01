@@ -3,7 +3,7 @@ suggestions, learned suppression and runs. Plain functions over a connection; th
 the transaction. Bot state never goes into the wiki event log."""
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -230,6 +230,17 @@ def open_suggestions(conn: psycopg.Connection, user_id: str, *, placement: str,
     return [_row(SuggestionRow, r) for r in rows]
 
 
+def review_card(conn: psycopg.Connection, user_id: str, dedup_key: str, now: datetime,
+                *, include_declined: bool) -> SuggestionRow | None:
+    # A retry must still find the card its first click removed from the open list.
+    states = ["pending", "shown"] + (["not_interested"] if include_declined else [])
+    row = fetch_one(conn, "select * from bot_suggestion where user_id = %s and dedup_key = %s "
+                          "and placement = 'today' and expires_at > %s and status = any(%s) "
+                          "order by (status = 'not_interested'), priority desc, created_at, "
+                          "suggestion_id limit 1", (user_id, dedup_key, now, states))
+    return None if row is None else _row(SuggestionRow, row)
+
+
 def mark_shown(conn: psycopg.Connection, suggestion_id: str) -> bool:
     """pending -> shown, only if it is still pending (a concurrent reaction wins)."""
     r = fetch_one(conn, "update bot_suggestion set status = 'shown' where suggestion_id = %s "
@@ -247,15 +258,16 @@ REACTION_STATUSES = ("accepted", "not_interested")
 
 
 def set_suggestion(conn: psycopg.Connection, suggestion_id: str, *, status: str,
-                   at: datetime) -> None:
+                   at: datetime, expected: Collection[str]) -> bool:
     """Change the status. `reacted_at` is stamped only by a user reaction (shown / expired / done
     are not)."""
     sets, params = ["status = %s"], [status]
     if status in REACTION_STATUSES:
         sets.append("reacted_at = %s")
         params.append(at)
-    conn.execute(f"update bot_suggestion set {', '.join(sets)} where suggestion_id = %s",
-                 (*params, suggestion_id))
+    return bool(conn.execute(
+        f"update bot_suggestion set {', '.join(sets)} where suggestion_id = %s and status = any(%s)",
+        (*params, suggestion_id, list(expected))).rowcount)
 
 
 def append_suggestion_why(conn: psycopg.Connection, suggestion_id: str, tail: str) -> None:
@@ -319,6 +331,15 @@ def get_counters(conn: psycopg.Connection, user_id: str, dedup_key: str) -> Coun
                         "from bot_suppression where user_id = %s and dedup_key = %s",
                   (user_id, dedup_key))
     return Counters() if r is None else Counters(**r)
+
+
+def lock_counters(conn: psycopg.Connection, user_id: str, dedup_key: str) -> Counters:
+    conn.execute("insert into bot_suppression (user_id, dedup_key) values (%s, %s) "
+                 "on conflict do nothing", (user_id, dedup_key))
+    row = fetch_one(conn, "select accepted, not_interested, later, last_not_interested_at "
+                          "from bot_suppression where user_id = %s and dedup_key = %s for update",
+                    (user_id, dedup_key))
+    return Counters(**row)
 
 
 def put_counters(conn: psycopg.Connection, user_id: str, dedup_key: str, c: Counters) -> None:
@@ -699,6 +720,19 @@ def get_run(conn: psycopg.Connection, run_id: str) -> RunRow | None:
     return None if r is None else _row(RunRow, r)
 
 
+def running_run_ids(conn: psycopg.Connection, older_than: datetime) -> list[str]:
+    return [r["run_id"] for r in fetch_all(conn, "select run_id from bot_run "
+                                           "where status = 'running' and started_at < %s",
+                                           (older_than,))]
+
+
+def fail_running_run(conn: psycopg.Connection, run_id: str, now: datetime, detail: str) -> bool:
+    """Keep any result committed while the sweep was looking up workflow statuses."""
+    return conn.execute(
+        "update bot_run set status = 'failed', finished_at = %s, detail = %s "
+        "where run_id = %s and status = 'running'", (now, detail, run_id)).rowcount > 0
+
+
 def last_runs(conn: psycopg.Connection, user_id: str, kind: str, limit: int) -> list[RunRow]:
     """The newest `limit` runs of a kind (by started_at, newest first)."""
     rows = fetch_all(conn, "select * from bot_run where user_id = %s and kind = %s "
@@ -746,8 +780,8 @@ def count_runs(conn: psycopg.Connection, trigger_id: str, kind: str) -> int:
 def awaiting_rsi_triggers(conn: psycopg.Connection, older_than: datetime,
                           limit: int = 200) -> list[TriggerRow]:
     """Triggers waiting for their RSI run since before `older_than`. Whether a run is still alive
-    is DBOS's to say (durable._rsi_live: a queued / pending workflow), not a `running` bot_run row,
-    which can be left behind by a cancelled or crashed run."""
+    is DBOS's to say (durable._rsi_live checks the current version); the periodic sweep closes
+    orphaned `running` rows after their grace period."""
     rows = fetch_all(conn, "select * from bot_trigger where status = 'awaiting_rsi' "
                            "and coalesce(gated_at, created_at) < %s "
                            "order by created_at limit %s", (older_than, limit))

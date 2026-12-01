@@ -6,7 +6,8 @@ LookupError, someone else's -> PermissionError), so the routes answer 404 / 403 
 failing inside a stream. One turn or decision at a time per session: a second one while the
 session's lock is held raises `SessionBusy` (HTTP 409) rather than waiting.
 
-Locks are in-process; one service process per deployment (v1, localhost)."""
+The in-process lock gives a quick 409. A Postgres advisory lock serializes durable turn
+admission across processes."""
 
 import logging
 import threading
@@ -344,30 +345,42 @@ class AssistantService:
         return rating_out(entry.payload) or RatingOut(message_id=message_id, value=None)
 
     def send(self, user_id: str, session_id: str, msg: MessageIn) -> Iterator[AssistantEvent]:
-        """Checks ownership and takes the session lock *now* (errors raise here, before any
-        event); the returned iterator runs the turn and releases the lock when it ends or is
-        closed. New attachments must be this user's and readable now: unknown / someone else's /
-        deleted -> AttachmentGone (HTTP 409 at send), still reading or failed -> AttachmentUnusable (409)."""
+        """Check ownership before streaming. A repeated message id follows the recorded turn
+        from its first event. A new turn checks attachment ownership and readiness (409 on
+        refusal) and holds the session lock until its stream ends or closes."""
         self._own(user_id, session_id)
-        attached = list(dict.fromkeys(msg.attachments))
-        reader = self._deps.attachments
-        if attached:
-            if reader is None:
-                raise AssistantUnavailable("this assistant has no attachment reader wired")
-            ensure_usable(reader.load(user_id, attached, content=False))
-        if self._runs.busy(session_id):
-            raise SessionBusy(f"assistant session {session_id} is busy")
-        lock = self._acquire(session_id)
+        message_id = msg.message_id or self._deps.new_id("msg")
+        job = TurnJob(session_id=session_id, user_id=user_id, message_id=message_id, msg=msg)
+        runs = self._runs
         try:
-            if attached:     # this question uses them: each is young again for the cleanup (D20)
-                reader.asked(user_id, session_id, attached, self._deps.clock())  # type: ignore[union-attr]
-            job = TurnJob(session_id=session_id, user_id=user_id,
-                          message_id=self._deps.new_id("msg"), msg=msg)
-            self._runs.start(job)
-            return _Locked(self._runs.follow(user_id, job), lock, job.message_id)
+            lock = self._acquire(session_id)
+        except SessionBusy:
+            if msg.message_id is not None and runs.exists(job.workflow_id):
+                return runs.follow(user_id, job)
+            raise
+
+        try:
+            with runs.start_lock(session_id):
+                replay = runs.exists(job.workflow_id)
+                if not replay:
+                    if runs.busy(session_id):
+                        raise SessionBusy(f"assistant session {session_id} is busy")
+                    attached = list(dict.fromkeys(msg.attachments))
+                    if attached:
+                        reader = self._deps.attachments
+                        if reader is None:
+                            raise AssistantUnavailable("this assistant has no attachment reader wired")
+                        ensure_usable(reader.load(user_id, attached, content=False))
+                        reader.asked(user_id, session_id, attached, self._deps.clock())
+                    runs.start(job)
+            follower = runs.follow(user_id, job)
         except BaseException:
             lock.release()
             raise
+        if replay:
+            lock.release()
+            return follower
+        return _Locked(follower, lock, message_id)
 
     def resume(self, user_id: str, session_id: str, message_id: str,
                after: int) -> Iterator[AssistantEvent]:

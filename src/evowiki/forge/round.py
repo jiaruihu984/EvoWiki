@@ -17,7 +17,7 @@ from typing import Protocol
 import psycopg
 
 from evowiki.forge import detect, ids, index, optin, registry, switch
-from evowiki.forge.api import ForgeDeps, propose
+from evowiki.forge.api import ForgeDeps, close_stale_builds, propose
 from evowiki.forge.limits import REUSE_SIM, ROUND_MAX_PROPOSALS
 from evowiki.forge.models import Evidence, ForgeDisabled, ToolRequest
 from evowiki.retrieval.embed import Embedder
@@ -61,6 +61,8 @@ def _plan(conn: psycopg.Connection, user_id: str, *, now: datetime, embedder: Em
     found = detect.find(detect.load(conn, user_id, now=now))
     if not found:
         return [], []
+    # A build orphaned just before startup can outlive the startup sweep's grace.
+    close_stale_builds(conn, now=now, user_id=user_id)
     reachable = registry.view(conn, user_id, enabled=True).tools
     kept: list[tuple[ToolRequest, Evidence]] = []
     skipped: list[str] = []

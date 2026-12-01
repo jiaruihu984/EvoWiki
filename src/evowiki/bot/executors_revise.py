@@ -155,7 +155,7 @@ class PageReviseExecutor:
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None                # the draft is dropped with the row; the page never changed
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         """The page back to what it was before the swap, while the page is still the swap's
         result (refused otherwise: nothing newer is overwritten). Page and ledger row move in one
         commit."""

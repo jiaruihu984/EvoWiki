@@ -5,6 +5,8 @@ Scripted providers only: no paid API."""
 
 from dataclasses import replace
 
+import pytest
+
 from evowiki.contracts.harness_pack import EMPTY, HarnessPack
 from evowiki.deep.agent import (
     NOTES_HEAD,
@@ -274,6 +276,7 @@ def problem_draft(s):
     return two_rounds(s)
 
 
+@pytest.mark.usefixtures("no_transient_retry")
 def test_after_write_check_unavailable_keeps_the_accepted_draft(caplog):
     from tests.agent.test_loop_trace import Recorder
     sink = Recorder()
@@ -320,6 +323,7 @@ def test_after_write_check_over_budget_still_fails_the_refine(monkeypatch):
     assert ds.count("deep.write") == 5
 
 
+@pytest.mark.usefixtures("no_transient_retry")
 def test_before_write_delegate_unavailable_still_fails_the_refine():
     ds, out, failed, _ = run(
         HarnessPack(1, {"H9.deep.before_write": [DELEGATE]}),
@@ -383,6 +387,7 @@ DEEPSEEK_PRO = GatewayConfig(generator=ModelRef(provider="deepseek", model="deep
                              allow_single_provider=True)
 
 
+@pytest.mark.usefixtures("no_transient_retry")
 def test_primary_failing_on_plan_page_falls_back_exactly_as_before():
     """The first write turn (plan_page) switches to the fallback and the rest stay on it; round 0
     is no resume (nothing written). Same requests as without a roster."""
@@ -442,6 +447,7 @@ FLASH = GatewayConfig(generator=ModelRef(provider="deepseek", model="deepseek-v4
                       allow_single_provider=True)
 
 
+@pytest.mark.usefixtures("no_transient_retry")
 def test_deep_tier_hook_switches_the_writer_fallback_and_the_writes_follow():
     from tests.agent.test_loop_trace import Recorder
     sink = Recorder()

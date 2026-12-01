@@ -145,7 +145,7 @@ function draftRow(h: Harness, over: Partial<ActionOut> = {}, rv: Partial<ReviseO
   const old = paragraphs(sec.body);
   const nb = [NEW_LINE, ...old.slice(1), `⟦和资料不同：${NOTE}⟧`].join("\n\n");
   return {
-    action_id: "rv1", kind: "page_revise", scope: "page_body", level: "ask", status: "proposed", source: "assistant",
+    content_hash: "v1", action_id: "rv1", kind: "page_revise", scope: "page_body", level: "ask", status: "proposed", source: "assistant",
     summary: `按资料改「${page.title}」`, why: "", content: {}, page_id: page.page_id, detail: "", created_at: "2026-10-21T08:00:00Z",
     decided_at: null, expires_at: null, can_undo: false, diff: [], confirm: true, cost_usd: null, made: [], section_id: null,
     revise: { state: "ready", page_id: page.page_id, run_id: "run1", detail: "", sources: [{ source_id: "src1", title: "线性代数讲义.pdf", deleted: false }],

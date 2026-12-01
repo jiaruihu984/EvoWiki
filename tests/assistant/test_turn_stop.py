@@ -135,7 +135,7 @@ def dbos_env(db_url, tmp_path):
     from evowiki.agent import dbos_app
 
     deps, prov = stream_until_stopped(tmp_path, [ChatTurn(text="好，换个说法。")])
-    svc = AssistantService(deps, Applier(), DbosTurnRuns())
+    svc = AssistantService(deps, Applier(), DbosTurnRuns(db_url))
     turn_runs.install(svc)
     dbos_app.launch(db_url, app_version="t")
     yield svc, prov

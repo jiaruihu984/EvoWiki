@@ -28,7 +28,7 @@ const state = (o: Partial<WikiState> = {}, p: Partial<PersonalUi> = {}): WikiSta
   ...INITIAL_WIKI_STATE, conn: "online", tab: "engine", prefs: { kind: "ready", value: SPEC }, rsi: { kind: "ready", value: [] },
   personal: { ...INITIAL_PERSONAL, rules: true, ...p }, ...o,
 });
-const fact = { action_id: "f1", kind: "profile_fact", status: "proposed", summary: "记进档案：「我是谁」我是护士", why: "你说的", created_at: "2026-11-04T00:00:00Z", page_id: null } as unknown as ActionOut;
+const fact = { content_hash: "v1", action_id: "f1", kind: "profile_fact", status: "proposed", summary: "记进档案：「我是谁」我是护士", why: "你说的", created_at: "2026-11-04T00:00:00Z", page_id: null } as unknown as ActionOut;
 const draw = (s: WikiState, a = fakeActions()) => { const b = document.createElement("div"); renderPersonal(b, s, a, NOW); return { a, b }; };
 const tip = (r: Element): string[] => [...r.querySelectorAll(":scope > .ew-qtip .ew-tipbox > span")].map((e) => e.textContent ?? "");
 const rows = (box: Element): HTMLElement[] => [...box.querySelectorAll<HTMLElement>(":scope > .ew-pz-it")];
@@ -41,7 +41,7 @@ describe("待确认的档案内容", () => {
     expect(card.querySelector(".ew-pz-t")?.firstChild?.textContent).toBe(fact.summary);
     card.querySelector<HTMLButtonElement>("[data-action=bot-approve]")!.click();
     card.querySelector<HTMLButtonElement>("[data-action=bot-reject]")!.click();
-    expect(vi.mocked(a.botDecide).mock.calls).toEqual([["f1", "approve"], ["f1", "reject"]]);
+    expect(vi.mocked(a.botDecide).mock.calls).toEqual([["f1", "approve", "v1"], ["f1", "reject", "v1"]]);
     expect(pageWaitActions(st, null)).toEqual([]);
   });
 });
@@ -142,7 +142,7 @@ const change = (patch_id: string, o: Partial<RsiChangeOut>): RsiChangeOut => ({
 const run = (o: Partial<ActivityOut>): ActivityOut => ({
   trigger_id: "t1", run_id: null, kind: "review_due", title: "复习 5 张", reason: "到期", at: iso(0, 8), gate_outcome: "pass", gate_reason: null,
   gate_detail: null, result: "suggested", suggestion_title: null, suggestion_status: null, cost_usd: 0, write: null, page_id: null, ...o });
-const ledger = (o: Partial<ActionOut> & Pick<ActionOut, "action_id">): ActionOut => ({
+const ledger = (o: Partial<ActionOut> & Pick<ActionOut, "action_id">): ActionOut => ({ content_hash: "v1",
   kind: "assistant_edit", scope: "page_body", level: "auto_undo", status: "executed", source: "bot", summary: "s", why: "w", content: {}, page_id: "p2",
   detail: "", created_at: iso(0), decided_at: iso(0), expires_at: null, can_undo: true, diff: [], confirm: false, cost_usd: null, made: [], revise: null,
   result: {}, section_id: "s3", ...o });

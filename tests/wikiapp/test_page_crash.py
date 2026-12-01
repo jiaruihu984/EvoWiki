@@ -206,7 +206,7 @@ def test_idle_write_commits_its_page_at_once_with_its_interactive(seeded, db_url
     from tests.wikiapp.test_k1_replay import PAGE1
     from tests.wikiapp.test_page_runs import script_outline, stream
     script_outline(s, PAGE1)
-    list(stream(env, p1, InlinePageRuns()))                  # page 1 written in-process
+    list(stream(env, p1, InlinePageRuns(store=PgPageRunStore(pool))))                  # page 1 written in-process
     p2 = next_path_page(repo, "u1", path_id, now=NOW, new_id=ids).page_id
     log = tmp_path / "log"
     assert run_child("idle", "crash", db_url, log, p2) == 0     # the Bot's write runs to done
@@ -232,7 +232,7 @@ def test_idle_write_crashing_after_its_commit_commits_once(seeded, db_url, pool,
     from tests.wikiapp.test_k1_replay import PAGE1
     from tests.wikiapp.test_page_runs import script_outline, stream
     script_outline(s, PAGE1)
-    list(stream(env, p1, InlinePageRuns()))
+    list(stream(env, p1, InlinePageRuns(store=PgPageRunStore(pool))))
     p2 = next_path_page(repo, "u1", path_id, now=NOW, new_id=ids).page_id
     log = tmp_path / "log"
     assert run_child("idle", "crash", db_url, log, p2, "after_commit") == 1

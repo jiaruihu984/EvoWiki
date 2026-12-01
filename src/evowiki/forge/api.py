@@ -14,7 +14,7 @@ import shutil
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -51,10 +51,12 @@ from evowiki.forge.patch.tools import PatchHolder
 from evowiki.forge.patch.workspace import PatchWorkspace
 from evowiki.forge.sandbox import Sandbox
 from evowiki.forge.sandbox.jobs import Runner
+from evowiki.i18n import tr
 from evowiki.llm.chat import ChatRequest, ChatTurn
 from evowiki.llm.models import LLMCall
 from evowiki.store import forge as store
 from evowiki.store import forge_patch as patch_store
+from evowiki.store.db import fetch_all
 
 if TYPE_CHECKING:
     from evowiki.contracts.harness_pack import HarnessPack
@@ -115,6 +117,39 @@ def _failed(reason: str, run_id: str, cost: float | None) -> BuildReport:
                        examples_failed=0, lint_ok=False, schema_ok=False,
                        sandbox=SandboxStats(wall_s=0.0, exit="error"), run_id=run_id,
                        cost_usd=cost, reason=reason)
+
+
+# Executor locks are per ID. Allow time for another executor's full coder and build:
+# forge.limits allows 60 tool calls (L1) or 200 commands of 600 s (L2). Runtime forge
+# requests use the 180 s good-tier deadline, with up to three 429 retries plus backoff.
+# L1 builds also run every supplied example and holdout (forge.build._run_example).
+_BUILD_GRACE = {"tool": timedelta(days=2), "patch": timedelta(days=7)}
+
+
+def close_stale_builds(conn: psycopg.Connection, *, now: datetime, user_id: str | None = None) -> int:
+    sql = ("select c.id, c.run_id, c.cost_usd, c.files, coalesce(u.lang, 'zh') as lang "
+           "from forge_candidate c left join app_user u using (user_id) where c.status = 'building' "
+           "and ((kind = 'tool' and updated_at < %s - %s::interval * "
+           "(coalesce(jsonb_array_length(spec->'examples'), 0) + "
+           "coalesce(jsonb_array_length(spec->'holdout'), 0))) or "
+           "(kind = 'patch' and updated_at < %s))")
+    params: list[object] = [now - _BUILD_GRACE["tool"], timedelta(seconds=limits.HOST_TOTAL_WALL_S),
+                            now - _BUILD_GRACE["patch"]]
+    if user_id is not None:
+        sql += " and c.user_id = %s"
+        params.append(user_id)
+    rows = fetch_all(conn, sql + " order by c.id for update of c", params)
+    for row in rows:
+        reason = tr("The service restarted before this build finished.", lang=row["lang"])
+        report = _failed(reason, row["run_id"] or "", row["cost_usd"])
+        store.set_build(conn, row["id"], build=report.model_dump(mode="json"), files=row["files"],
+                        status="build_failed", cost_usd=row["cost_usd"], now=now)
+    return len(rows)
+
+
+def sweep_stale_candidates(pool: ConnectionPool, *, now: datetime) -> int:
+    with pool.connection() as conn:
+        return close_stale_builds(conn, now=now)
 
 
 def _parent_files(conn: psycopg.Connection, parent: str, user_id: str) -> dict[str, str]:

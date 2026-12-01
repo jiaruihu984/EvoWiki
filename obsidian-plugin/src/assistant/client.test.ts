@@ -115,22 +115,22 @@ describe("AssistantClient", () => {
 });
 
 describe("AssistantClient: action cards, writes", () => {
-  const row = { action_id: "a 1", kind: "page_split", scope: "new_page", level: "ask", status: "executed", source: "assistant", summary: "s", why: "", content: {},
+  const row = { content_hash: "v1", action_id: "a 1", kind: "page_split", scope: "new_page", level: "ask", status: "executed", source: "assistant", summary: "s", why: "", content: {},
     page_id: null, detail: "", created_at: "", decided_at: null, expires_at: null, can_undo: true, diff: [], confirm: true, cost_usd: null, new_pages: ["p1"] };
   const calls = (h: JsonTransport): HttpRequest[] => ((h.request as ReturnType<typeof vi.fn>).mock.calls as [HttpRequest][]).map((c) => c[0]);
 
-  it("approve posts the edited draft to /wiki/bot/actions/{id}/approve ({} without one); reject and undo post {}", async () => {
+  it("approve and reject send the displayed version, including with an edited draft", async () => {
     const http = json(200, row);
     const c = new AssistantClient(cfg, http, sse([]));
     const draft = { pages: [{ key: "q1" }, { title: "新页", isNew: true }] };
-    await expect(c.approveAction("a 1", draft)).resolves.toEqual(row);
-    await c.approveAction("a 1");
-    await c.rejectAction("a 1");
+    await expect(c.approveAction("a 1", draft, "v1")).resolves.toEqual(row);
+    await c.approveAction("a 1", undefined, "v1");
+    await c.rejectAction("a 1", "v1");
     await c.undoAction("a 1");
     expect(calls(http).map((r) => [r.method, r.url, r.body])).toEqual([
-      ["POST", "http://127.0.0.1:8000/wiki/bot/actions/a%201/approve", JSON.stringify({ draft })],
-      ["POST", "http://127.0.0.1:8000/wiki/bot/actions/a%201/approve", "{}"],
-      ["POST", "http://127.0.0.1:8000/wiki/bot/actions/a%201/reject", "{}"],
+      ["POST", "http://127.0.0.1:8000/wiki/bot/actions/a%201/approve", JSON.stringify({ draft, expected_hash: "v1" })],
+      ["POST", "http://127.0.0.1:8000/wiki/bot/actions/a%201/approve", JSON.stringify({ expected_hash: "v1" })],
+      ["POST", "http://127.0.0.1:8000/wiki/bot/actions/a%201/reject", JSON.stringify({ expected_hash: "v1" })],
       ["POST", "http://127.0.0.1:8000/wiki/bot/actions/a%201/undo", "{}"],
     ]);
   });
@@ -158,7 +158,7 @@ describe("AssistantClient: action cards, writes", () => {
   });
   it("a refused click is an ApiError with the server's reason", async () => {
     const c = new AssistantClient(cfg, json(409, { detail: "动作已经是 undone，不能批准" }), sse([]));
-    await expect(c.approveAction("a1")).rejects.toMatchObject({ status: 409, detail: "动作已经是 undone，不能批准" });
+    await expect(c.approveAction("a1", undefined, "v1")).rejects.toMatchObject({ status: 409, detail: "动作已经是 undone，不能批准" });
   });
 });
 

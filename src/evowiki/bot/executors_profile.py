@@ -86,10 +86,9 @@ class ProfileFactExecutor:
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         section, text, old = _fields(action)
-        with self._tx() as conn:
-            self._store.update_in(conn, user_id, lambda p: _without(p, section, text, old))
+        self._store.update_in(conn, user_id, lambda p: _without(p, section, text, old))
         return {"removed": text}
 
 
@@ -111,12 +110,11 @@ class ProfileForgetExecutor(ProfileFactExecutor):
             effect(conn)
         return {"section": section, "text": text, "meta": meta}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         section, text, _ = _fields(action)
         raw = (action.result or {}).get("meta")
         meta = FactMeta.model_validate(raw) if raw else None
-        with self._tx() as conn:
-            self._store.update_in(conn, user_id, lambda p: add_fact(p, section, text, "", meta))
+        self._store.update_in(conn, user_id, lambda p: add_fact(p, section, text, "", meta))
         return {"restored": text}
 
 
@@ -152,7 +150,7 @@ class KnownRetractExecutor:
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = action.undo or {}
         for attempt in (1, 2, 3):
             snap, now = self._repo.load(user_id), self._clock()

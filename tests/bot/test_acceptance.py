@@ -51,8 +51,8 @@ from tests.wikiapp.test_k1_state import lp
 services = _services_fixture
 DAY1 = datetime(2026, 10, 14, 0, 30, tzinfo=UTC)         # 08:30 in Asia/Shanghai: inside the window
 DAY2 = DAY1 + timedelta(days=1)
-SLOT1 = "bot:slot:daily:u1:2026-10-14"
-SLOT2 = "bot:slot:daily:u1:2026-10-15"
+SLOT1 = f"bot:slot:daily:u1:2026-10-14@{dbos_app.APP_VERSION}"
+SLOT2 = f"bot:slot:daily:u1:2026-10-15@{dbos_app.APP_VERSION}"
 
 
 def seed_rest(pool) -> None:
@@ -143,7 +143,7 @@ def world(services, db_url, tmp_path):
     with pool.connection() as conn:           # he is there on every day of this world
         store.mark_seen(conn, "u1", DAY1 + timedelta(days=60))
     ledger = ActionLedger(pool, services.clock, services.new_id,
-                          {"preference": PreferenceExecutor(pool, services.clock)})
+                          {"preference": PreferenceExecutor(services.clock)})
     services.actions = ledger
     services.change_sources = (LedgerChangeSource(ledger),)
     w = World(services, TestClient(create_app(services), base_url="http://127.0.0.1"), tmp_path)
@@ -151,12 +151,13 @@ def world(services, db_url, tmp_path):
     durable.register(BotRuntime(pool, services.clock, services.new_id,
                                 rsi=bot_rsi_runner(services)), schedule=False)
     yield w
+    durable.uninstall()
     dbos_app.shutdown()
 
 
 def day1(w: World) -> dict:
     """bot_check (events) then the daily slot; returns the trigger ids by kind."""
-    ids = durable.enqueue(durable.bot_check, "u1", "bot:check:u1:acc", "u1").get_result()
+    ids = durable.enqueue(durable.bot_check, "u1", durable.workflow_id("check", "u1", "acc"), "u1").get_result()
     for tid in ids:
         if DBOS.list_workflows(workflow_id_prefix=durable.rsi_id(tid, 0)):
             DBOS.retrieve_workflow(durable.rsi_id(tid, 0)).get_result()
@@ -251,12 +252,12 @@ def test_the_same_slot_twice_changes_nothing(world):
     assert w.tick("acc-tick-2", DAY1) == []                       # same scheduled_at, new workflow id
     h = durable.enqueue(durable.bot_daily, "u1", SLOT1, "u1", "2026-10-14", DAY1.isoformat())
     assert len(h.get_result()) == 4                               # the first run's result, nothing re-ran
-    again = durable.enqueue(durable.bot_check, "u1", "bot:check:u1:acc-2", "u1").get_result()
+    again = durable.enqueue(durable.bot_check, "u1", durable.workflow_id("check", "u1", "acc-2"), "u1").get_result()
     assert again == []                                            # the cursor is past every event
     assert (w.n_rows()[:2], [c.suggestion_id for c in w.cards()]) == (before[0][:2], before[1])
     # one more daily for the same local date under another workflow id: the triggers' source keys
     # dedup, so no trigger and no card is added
-    extra = durable.enqueue(durable.bot_daily, "u1", "bot:slot:daily:u1:again", "u1",
+    extra = durable.enqueue(durable.bot_daily, "u1", durable.workflow_id("slot", "daily", "u1", "again"), "u1",
                             "2026-10-14", DAY1.isoformat()).get_result()
     assert extra == [] and w.n_rows()[:2] == before[0][:2]
 

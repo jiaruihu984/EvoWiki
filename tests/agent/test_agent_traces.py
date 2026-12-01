@@ -100,6 +100,7 @@ def test_a_failed_assistant_turn_finishes_with_the_error(tmp_path):
     assert finish == ("finish", start[1], None, "ProviderUnavailableError")
 
 
+@pytest.mark.usefixtures("no_transient_retry")
 def test_each_writer_of_a_round_is_its_own_run():
     env, pid = _env()
     sink = Recorder()
@@ -124,6 +125,7 @@ def test_each_writer_of_a_round_is_its_own_run():
     assert f[-1] == ("finish", fallback, "finished", None)
 
 
+@pytest.mark.usefixtures("no_transient_retry")
 def test_a_failed_finish_never_hides_the_writer_s_error(caplog):
     with (caplog.at_level(logging.ERROR, logger="evowiki.agent.trace"),
           pytest.raises(RefineFailed) as e):

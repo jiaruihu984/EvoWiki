@@ -13,6 +13,9 @@
     "confirm": {
      "type": "boolean"
     },
+    "content_hash": {
+     "type": "string"
+    },
     "detail": {
      "type": "string"
     },
@@ -82,6 +85,7 @@
     }
    },
    "required": [
+    "content_hash",
     "action_id",
     "kind",
     "title",
@@ -109,6 +113,9 @@
     },
     "confirm": {
      "type": "boolean"
+    },
+    "content_hash": {
+     "type": "string"
     },
     "goal_title": {
      "anyOf": [
@@ -155,6 +162,7 @@
    },
    "required": [
     "type",
+    "content_hash",
     "action_id",
     "kind",
     "title",
@@ -243,6 +251,9 @@
     "content": {
      "additionalProperties": true,
      "type": "object"
+    },
+    "content_hash": {
+     "type": "string"
     },
     "cost_usd": {
      "anyOf": [
@@ -364,6 +375,7 @@
     }
    },
    "required": [
+    "content_hash",
     "action_id",
     "kind",
     "scope",
@@ -5774,6 +5786,29 @@
     "stale",
     "done",
     "organized"
+   ],
+   "type": "object"
+  },
+  "PageChangesOut": {
+   "additionalProperties": false,
+   "properties": {
+    "pages": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "seq": {
+     "type": "integer"
+    },
+    "truncated": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "seq",
+    "pages",
+    "truncated"
    ],
    "type": "object"
   },

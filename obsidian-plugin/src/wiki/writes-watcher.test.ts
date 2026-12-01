@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
+import { loadPluginData, noteCursor } from "../settings";
 import type { WriteOut } from "./schema";
 import type { FileOut, OrganizeEvent, PageOut, SectionOut } from "./schema";
 import { IDLE_MS, POLL_MS, WritesWatcher, type WatcherHost } from "./writes-watcher";
@@ -59,6 +60,50 @@ const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 afterEach(() => { vi.useRealTimers(); });
 
 describe("WritesWatcher", () => {
+  it("catches up known notes, retries failed batches and resumes from the saved account cursor", async () => {
+    vi.useFakeTimers();
+    let disk = "{}";
+    function start() {
+      const r = rig();
+      const data = loadPluginData(JSON.parse(disk));
+      const cursor = noteCursor(data, async () => { disk = JSON.stringify(data); });
+      const read = vi.fn(async (_since: number) => ({ seq: 8, pages: ["b", "no-file"], truncated: false }));
+      const sync = vi.fn(async (_id: string) => true);
+      r.host.changes = { ...cursor, changesSince: read, sync, dirty: new Set(), known: async () => ["a", "b", "fg", "p1"] };
+      r.state.foreground.add("fg");
+      r.live.out = [w("writing")];
+      // Keep the followed run open throughout the batch.
+      r.host.api.runStream = () => new Promise<void>(() => undefined);
+      r.watcher.start();
+      return { r, read, sync, cursor };
+    }
+    const first = start();
+    let recovered!: () => void;
+    first.r.host.started = () => new Promise<boolean>((resolve) => { recovered = () => resolve(true); });
+    await tick(0);
+    expect(first.sync).not.toHaveBeenCalled();
+    recovered();
+    await tick(0);
+    expect(first.sync.mock.calls.map(([id]) => id)).toEqual(["a", "b"]);
+    expect(first.cursor.load()).toBe(8);
+    first.r.watcher.stop();
+
+    const next = start();
+    next.read.mockResolvedValue({ seq: 10, pages: ["b", "no-file"], truncated: false });
+    next.sync.mockResolvedValueOnce(false);
+    await tick(0);
+    expect(next.read).toHaveBeenLastCalledWith(8);
+    expect(next.cursor.load()).toBe(8);
+    await tick(POLL_MS);
+    expect(next.read).toHaveBeenLastCalledWith(8);
+    expect(next.sync.mock.calls.map(([id]) => id)).toEqual(["b", "b"]);
+    expect(next.cursor.load()).toBe(10);
+    next.read.mockResolvedValue({ seq: 12, pages: [], truncated: true });
+    await tick(POLL_MS);
+    expect(next.sync.mock.calls.map(([id]) => id)).toEqual(["b", "b", "a", "b"]);
+    next.r.watcher.stop();
+  });
+
   it("retries restart recovery when the first stale-file sync fails", async () => {
     vi.useFakeTimers();
     const r = rig();

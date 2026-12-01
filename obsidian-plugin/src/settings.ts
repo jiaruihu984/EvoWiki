@@ -35,6 +35,8 @@ export interface PluginData {
   localSetup?: LocalSetupMetadata;
   /** UI bookmark per identity; no credentials or authoritative service settings. */
   setupSteps?: Record<string, string>;
+  /** Last fully synced wiki event sequence per [serverUrl, userId]. */
+  noteCursors?: Record<string, number>;
   /** The one-time rename of the old 「X（i-n）」 wiki files to the page titles and folders has run (Task 13). */
   wikiFilesMigrated?: true;
   /**
@@ -46,6 +48,23 @@ export interface PluginData {
 }
 
 const USER_ID = /^[A-Za-z0-9_.-]{1,64}$/; // CreateUserIn.user_id
+/** The controller keeps the identity it started with, even if a later settings save switches accounts. */
+export function noteCursor(data: PluginData, persist: () => Promise<void>) {
+  const key = JSON.stringify([data.settings.serverUrl, data.settings.userId]);
+  return {
+    load: () => data.noteCursors?.[key],
+    save: async (seq: number) => {
+      const cursors = data.noteCursors ??= {};
+      const previous = cursors[key];
+      cursors[key] = seq;
+      try { await persist(); } catch (e) {
+        if (previous === undefined) delete cursors[key]; else cursors[key] = previous;
+        throw e;
+      }
+    },
+  };
+}
+
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 export const isValidUserId = (s: string): boolean => USER_ID.test(s);
@@ -81,6 +100,8 @@ export function loadPluginData(raw: unknown): PluginData {
   const profilePaths = recentStrings(r.profilePaths, MAX_PROFILE_BASES);
   const noteFolders = recentStrings(r.noteFolders, Number.MAX_SAFE_INTEGER);
   const setupSteps = recentStrings(r.setupSteps, MAX_PROFILE_BASES);
+  const noteCursors = Object.fromEntries(Object.entries(obj(r.noteCursors))
+    .filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isSafeInteger(entry[1]) && entry[1] >= 0));
   const localSetup = parseLocalSetup(r.localSetup);
   const settings: EvoWikiSettings = {
     serverUrl: typeof s.serverUrl === "string" ? s.serverUrl : DEFAULT_SETTINGS.serverUrl,
@@ -95,6 +116,7 @@ export function loadPluginData(raw: unknown): PluginData {
     ...(Object.keys(noteFolders).length ? { noteFolders } : {}),
     ...(localSetup ? { localSetup } : {}),
     ...(Object.keys(setupSteps).length ? { setupSteps } : {}),
+    ...(Object.keys(noteCursors).length ? { noteCursors } : {}),
     goalRuns: recentStrings(r.goalRuns, MAX_GOAL_RUNS),
     profileBases: recentStrings(r.profileBases, MAX_PROFILE_BASES),
     seenDots: Array.isArray(r.seenDots) ? r.seenDots.filter((x): x is string => typeof x === "string").slice(-MAX_SEEN_DOTS) : [],

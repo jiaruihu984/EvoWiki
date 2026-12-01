@@ -39,7 +39,7 @@ def test_landed_row(pool):
 def test_finished_rows_are_rolled_back(pool, state, status):
     with pool.connection() as conn:
         seed(conn, state=state, status="rolled_back")
-        ps.set_state(conn, "p1", state, now=T, reason="代码改动导致启动失败，已撤回")
+        ps.set_state(conn, "p1", state, expected=(state,), now=T, reason="代码改动导致启动失败，已撤回")
     [row] = _src(pool).list("u1")
     assert row.status == status and row.can_undo is False
     assert "代码改动导致启动失败，已撤回" in row.why
@@ -61,7 +61,7 @@ def test_a_patch_the_harness_reverted_as_harmful_carries_its_points(pool):
 @pytest.mark.parametrize("state", ["built", "awaiting_approval"])
 def test_patches_under_review_show_as_awaiting_the_user(pool, state):
     with pool.connection() as conn:
-        seed(conn, state=state)
+        seed(conn, state=state, status="built" if state == "built" else "promoted")
     [row] = _src(pool).list("u2")
     assert row.patch_id == "forgep:p1" and row.status == "awaiting_user"
     assert row.summary == "等你审阅的代码改动：修好加法" and row.can_undo is False

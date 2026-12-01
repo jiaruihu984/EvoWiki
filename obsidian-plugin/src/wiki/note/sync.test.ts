@@ -82,6 +82,32 @@ const BAK = ".evowiki/backups/20261008T080000123Z-abcd1234";
 const kept = (input: WikiNoteInput) => writtenPath(input.pageId, writtenFrom(input).hash)!;
 
 describe("syncWithVault", () => {
+  it("defers open editors with unsaved typing and rechecks the saved file on retry", async () => {
+    const v = new FakeVault();
+    await syncWithVault(deps(v), "Wiki", page());
+    const path = v.listMarkdown("Wiki")[0]!;
+    const disk = v.files.get(path)!;
+    let editor = disk.replace("正文e", "my edit");
+    const d = { ...deps(v), dirty: (p: string, text: string) => p === path && editor !== text };
+    v.writes = [];
+    expect(await syncWithVault(d, "Wiki", changed({ writing: true }))).toBe("dirty");
+    expect(await syncWithVault(d, "Wiki", changed())).toBe("dirty");
+    expect(await syncWithVault(d, "Wiki", changed({ trashed: true }))).toBe("dirty");
+    expect(v.writes).toEqual([]);
+    v.files.set(path, editor); // Obsidian flushes the editor before the next watcher tick
+    expect(await syncWithVault(d, "Wiki", changed())).toBe("user_edited");
+    expect(v.files.get(path)).toBe(editor);
+    editor = disk;
+    v.files.set(path, editor);
+    expect(await syncWithVault(d, "Wiki", changed())).toBe("updated");
+    expect(v.files.get(path)).toContain("新正文");
+    // Typing can also begin during the async backup, just before vault.process runs.
+    editor = v.files.get(path)!;
+    v.beforeProcess = () => { editor += "!"; };
+    expect(await syncWithVault({ ...d, rand: () => "next" }, "Wiki", page())).toBe("dirty");
+    expect(v.files.get(path)).toContain("新正文");
+  });
+
   it("rejects an old run at the actual file update callback after its queued sync started", async () => {
     const v = new FakeVault();
     await syncWithVault(deps(v), "Wiki", page());
@@ -341,7 +367,8 @@ describe("syncWithVault", () => {
     await syncWithVault(deps(v), "EvoWiki", page());
     v.rename = () => Promise.reject(new Error("文件被占用"));
     const told: string[] = [];
-    expect(await syncWithVault({ ...deps(v), notify: (t) => told.push(t) }, "EvoWiki", changed({ title: "新名字" }))).toBe("updated");
+    expect(await syncWithVault({ ...deps(v), notify: (t) => told.push(t) }, "EvoWiki", changed({ title: "新名字" }))).toBe("move_failed");
+    expect(v.files.get("EvoWiki/z-score 标准化.md")).toContain("新正文");
     expect(v.files.has("EvoWiki/z-score 标准化.md")).toBe(true);
     expect(told).toHaveLength(1);
     expect(told[0]).toContain("文件被占用");

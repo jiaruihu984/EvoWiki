@@ -70,6 +70,7 @@ from evowiki.wikiapp.maps import map_out
 from evowiki.wikiapp.node_split import split_node
 from evowiki.wikiapp.organize import OrganizeItem, PageChanged, organize_stream
 from evowiki.wikiapp.page import open_page_flow, set_fold, set_pin
+from evowiki.wikiapp.page_changes import page_changes
 from evowiki.wikiapp.path_edits import edit_path, split_row, undo_split_row, want_node
 from evowiki.wikiapp.paths import (
     ahead_pages,
@@ -85,7 +86,7 @@ from evowiki.wikiapp.reading import (
     start_unit_page,
 )
 from evowiki.wikiapp.reading_view import unit_out
-from evowiki.wikiapp.repo import PgRepo, Snapshot, WikiConflict, WikiInvalid
+from evowiki.wikiapp.repo import PageRunStopped, PgRepo, Snapshot, WikiConflict, WikiInvalid
 from evowiki.wikiapp.review import grade_review, review_page, review_today
 from evowiki.wikiapp.settings import get_settings, put_settings
 from evowiki.wikiapp.source_view import page_sources_out, read_source_info, reading_labels
@@ -130,6 +131,7 @@ from evowiki.wikiapp.wiki_schemas import (
     MapEditOut,
     NodeActionOut,
     NodeWantIn,
+    PageChangesOut,
     PageOut,
     PathEditIn,
     PathEditOut,
@@ -177,13 +179,14 @@ Events = Iterator[ServerSentEvent]
 
 
 def _events(items: Iterator[OrganizeItem]) -> Events:
-    """Frames the stream and guarantees it ends with `done` or `error`: an exception from the
-    iterator, or an iterator that just stops, becomes an `internal` error event."""
+    """A discarded page stream closes quietly. An unexpected end is reported to the follower."""
     last = None
     try:
         for name, payload in items:
             last = name
             yield event(name, payload.model_dump(mode="json"))
+    except PageRunStopped:
+        return
     except Exception as exc:
         log.exception("SSE stream failed")
         err = ErrorEvent(code="internal", retryable=True,
@@ -446,6 +449,12 @@ def kick_writes(svc: Services, uid: str) -> None:
         svc.write_queue.kick_soon(uid)
 
 
+@router.get("/changes")
+def get_changes(svc: Svc, uid: User, since: Annotated[int, Query(ge=0)]) -> PageChangesOut:
+    with svc.pool.connection() as conn:
+        return page_changes(conn, uid, since)
+
+
 @router.get("/writes")
 def get_writes(svc: Svc, uid: User,
                page_ids: Annotated[str | None, Query(description="comma separated")] = None,
@@ -513,9 +522,10 @@ def get_run_stream(events: Annotated[Events, Depends(_run_events)]) -> Events:
 @router.post("/pages/{page_id}/run/cancel", status_code=204)
 def post_run_cancel(page_id: str, svc: Svc, uid: User) -> Response:
     """「停止」: cancels the page's live write runs (queued or running). A running one stops before
-    its next model or tool call (its DBOS workflow is cancelled); nothing it wrote is committed, the
-    row ends `failed` with failure `cancelled`, and the idle Bot does not pick the page up again
-    (`WriteQueue`). A follower leaving does not do this. 404 unknown page or no live run."""
+    its next DBOS step. Discard refuses later page commits. A rewrite replaces the page in one
+    final transaction. On a first write, outline and section commits completed before the stop
+    stay on the page. The row ends `failed` with failure `cancelled`, and the idle Bot does not
+    pick the page up again (`WriteQueue`). A follower leaving does not do this. 404 unknown page or no live run."""
     state = PgRepo(svc.pool).load(uid).state
     if page_id not in state.pages:
         raise HTTPException(status_code=404, detail="This page was not found.")

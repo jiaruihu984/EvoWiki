@@ -9,7 +9,7 @@ import type { ForgetPendingOut, ModelIn, ModelOut, ModelsOut } from "./types";
 import type { ForgetDialog } from "./forget";
 import { sessionKey, type ActiveNote, type AssistantSessionStore, type ConvTarget, type Identity, type Target } from "./session-store";
 import { type ProposalCard,
-  applyEvent, askOf, OPEN_REVIEW, reviewTurnOf, attachmentRefusal, closeAsks, canRetry, cardOpen, classifyError, failTurn, newTurn, ratingOf, resetForRetry, rowFields,
+  applyEvent, askOf, OPEN_REVIEW, reviewTurnOf, attachmentRefusal, closeAsks, canRetry, cardOpen, classifyError, failTurn, newMessageId, newTurn, ratingOf, resetForRetry, rowFields,
   waitingAsk, type LearnGoal, type Phase, type Quote, type Rating, type Turn,
 } from "./turn";
 import { ewNotice } from "../ui/ew-notice";
@@ -175,8 +175,8 @@ function selectionOf(q: Quote): NonNullable<MessageIn["selection"]> {
 
 function messageBody(turn: Turn, pageId: string | null): MessageIn {
   const quote = turn.quote;
-  const body: MessageIn = !quote ? { text: turn.question }
-    : { text: turn.question, selection: selectionOf(quote) };
+  const body: MessageIn = !quote ? { message_id: turn.messageId, text: turn.question }
+    : { message_id: turn.messageId, text: turn.question, selection: selectionOf(quote) };
   if (pageId !== null) body.page_id = pageId;
   if (turn.attachments.length > 0) body.attachments = turn.attachments.map((a) => a.sourceId);
   // 开始's goal: the server runs new_goal with it itself (no model decides whether to)
@@ -314,7 +314,7 @@ export class AssistantController {
   /** 学点新的 follows the goal_new rows (onGoalRow). */
   private readonly goalSubs = new Set<(row: GoalChatRow) => void>();
   /** Per goal draft card: its kept edits in flight, one after another, and how many edits were made (the newest wins). */
-  private readonly keeping = new Map<string, { chain: Promise<void>; seq: number }>();
+  private readonly keeping = new Map<string, { chain: Promise<boolean>; seq: number; hash: string }>();
 
   /** The composer's model picker (the models route, client.ts): null until read (then no picker shows). */
   private models: ModelsOut | null = null;
@@ -1210,6 +1210,8 @@ export class AssistantController {
     const turn = c.turns[c.turns.length - 1];
     if (!turn || turn.id !== turnId || turn.status !== "error" || !turn.error || !canRetry(turn.error)) return;
     if (turn.lost) { await this.restoreConv(c); return; }
+    // A terminal error is already recorded. An explicit retry asks for a new attempt.
+    if (turn.error.kind === "event") turn.messageId = newMessageId();
     resetForRetry(turn);
     await this.run(c, turn);
   }
@@ -1392,7 +1394,7 @@ export class AssistantController {
     card.busy = "redraft"; card.error = ""; card.retry = null;
     this.changed(turn);
     try {
-      const out = await api.redraftAction(actionId);
+      const out = await api.redraftAction(actionId, card.contentHash);
       if (out.action_id === actionId) applyActionOut(card, out); else card.busy = null;
       this.deciding.delete(actionId);
       shared?.clear(actionId);
@@ -1400,6 +1402,7 @@ export class AssistantController {
       card.busy = null;
       card.error = ACTION_COPY.error(e);
       card.retry = retryable(e) ? "redraft" : null;
+      await this.reloadChangedCard(e, card);
       this.deciding.delete(actionId);
       if (shared !== undefined) { if (card.retry !== null) shared.fail(actionId, "redraft"); else shared.clear(actionId); }
     } finally {
@@ -1411,6 +1414,16 @@ export class AssistantController {
   /** 撤销 of a done action. */
   async undoAction(actionId: string): Promise<void> { await this.decideAction(actionId, "undo"); }
 
+  private async reloadChangedCard(error: unknown, card: ActionCardState): Promise<void> {
+    if (!(error instanceof ApiError && error.status === 409 && error.code === "action_changed")) return;
+    try {
+      const rows = await this.deps.api.listActions();
+      if (rows.some((r) => r.action_id === card.actionId)) card.edited = false;
+      this.syncLedger(rows);
+    }
+    catch (e) { console.warn("EvoWiki assistant: could not reload the changed card", e); }
+  }
+
   private async decideAction(actionId: string, op: "approve" | "reject" | "undo"): Promise<void> {
     const found = this.cardOf(this.conv(), actionId);
     if (!found || !this.live()) return;
@@ -1419,7 +1432,9 @@ export class AssistantController {
     if (card.busy !== null || (op === "undo" ? phase !== "live" : phase !== "wait")) return;
     if (op === "approve" && card.kind === "rule" && !card.ruleText?.trim()) return;
     if (op === "approve" && draftable(card) && card.draft.length === 0) return;
-    await this.keeping.get(actionId)?.chain;          // the card's kept edits land first (确认 then sends no list)
+    const saving = this.keeping.get(actionId);
+    if (saving && !await saving.chain) return;       // a refused edit must never approve the reloaded row
+    const expectedHash = saving?.hash ?? card.contentHash;
     if (card.busy !== null || cardPhase(card.status) !== (op === "undo" ? "live" : "wait")) return;
     // an in-page draft: one decision with the page's bar (claimed there; the bar follows its outcome)
     const dop = op === "undo" ? null : op;
@@ -1435,8 +1450,8 @@ export class AssistantController {
     try {
       const api = this.deps.api;
       const sent = op === "approve" ? draftPayload(card) : null, rows = card.draft.map((d) => ({ ...d }));
-      const out = op === "approve" ? await api.approveAction(actionId, sent ?? undefined)
-        : op === "reject" ? await api.rejectAction(actionId) : await api.undoAction(actionId);
+      const out = op === "approve" ? await api.approveAction(actionId, sent ?? undefined, expectedHash)
+        : op === "reject" ? await api.rejectAction(actionId, expectedHash) : await api.undoAction(actionId);
       decided = out;
       applyActionOut(card, out);
       if (shared !== undefined) { this.deciding.delete(actionId); shared.settle(actionId, out); }
@@ -1457,6 +1472,7 @@ export class AssistantController {
       card.error = ACTION_COPY.error(e);
       // did not go through: only a quiet 请重试 (the card draws it in place of the text)
       card.retry = retryable(e) ? op : null;
+      await this.reloadChangedCard(e, card);
       if (shared !== undefined) {
         this.deciding.delete(actionId);
         if (dop !== null && card.retry !== null) shared.fail(actionId, dop); else shared.clear(actionId);
@@ -1495,15 +1511,18 @@ export class AssistantController {
     this.goalRow(c, card);
     const api = this.deps.api;
     if (card.kind !== GOAL_KIND || !api.editDraft || !this.live()) return;
-    const k = this.keeping.get(card.actionId) ?? { chain: Promise.resolve(), seq: 0 };
+    const k = this.keeping.get(card.actionId) ?? { chain: Promise.resolve(true), seq: 0, hash: card.contentHash };
     const seq = ++k.seq;
     this.keeping.set(card.actionId, k);
     k.chain = k.chain.then(async () => {
-      if (seq !== k.seq || cardPhase(card.status) !== "wait") return;      // a newer edit sends the newest list
+      if (seq !== k.seq || cardPhase(card.status) !== "wait") return false;      // a newer edit sends the newest list
       try {
-        const out = await api.editDraft!(card.actionId, wholeDraft(card));
+        const out = await api.editDraft!(card.actionId, wholeDraft(card), k.hash);
+        k.hash = out.content_hash;
+        card.contentHash = k.hash;
         if (seq === k.seq && cardPhase(card.status) === "wait") keptDraft(card, out);
       } catch (e) {
+        ++k.seq;  // queued edits also came from the refused version
         // refused (e.g. 已经有这一块了) or the row is no longer waiting: the server's text, and the card as the row is
         ewNotice(e instanceof ApiError && e.status === 409 && e.detail.trim() !== "" ? e.detail : ACTION_COPY.error(e));
         if (cardPhase(card.status) === "wait") revertDraft(card);
@@ -1514,7 +1533,10 @@ export class AssistantController {
       }
       this.changed(turn);
       this.goalRow(c, card);
+      return seq === k.seq;
     });
+    const saved = k.chain;
+    void saved.finally(() => { if (k.chain === saved) this.keeping.delete(card.actionId); });
   }
 
   /**
@@ -1539,7 +1561,14 @@ export class AssistantController {
         if (row.status !== card.status) {
           if (!forward(card.status, row.status)) continue;
         } else if (cardPhase(row.status) === "wait") {
-          if (card.kind === "rule") {
+          if (this.keeping.has(card.actionId) || (card.edited && card.contentHash !== row.content_hash)) continue;
+          if (card.contentHash !== row.content_hash) {
+            card.edited = false;
+            applyActionOut(card, row);
+            revertDraft(card);
+            turn.rev++; any = true;
+            this.goalRow(c, card, row);
+          } else if (card.kind === "rule") {
             const before = cardSig(card);
             applyActionOut(card, row);
             if (cardSig(card) !== before) { turn.rev++; any = true; }
@@ -2287,6 +2316,7 @@ export class AssistantController {
         const q = m.selection;
         const quote: Quote | null = q ? { kind: q.kind, text: q.text, heading: q.heading ?? null } : null;
         open = newTurn(this.deps.newId(), m.text, quote, (m.attachments ?? []).map((a) => fromOut(a)));
+        open.messageId = m.message_id;
         open.status = "done";
         // how it was sent, as the session log stored it (学点新的's 开始 / 确认): its cards show as when it was live
         if (m.intent === "learn_goal" || m.intent === "diagnose" || m.intent === "resolve_memory_conflicts") open.intent = m.intent;

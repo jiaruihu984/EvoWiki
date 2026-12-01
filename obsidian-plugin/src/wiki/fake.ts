@@ -1040,7 +1040,7 @@ export class FakeWikiApi implements WikiApi {
   private promptChange(step: string, before: string | null, after: string | null): void {
     const name = (PROMPT_STEPS.find((p) => p.step === step) as PromptStepOut).name;
     const at = this.now().toISOString();
-    const a: ActionOut = { action_id: `act_prompt_${++this.promptSeq}`, kind: "prompt_override", scope: "teaching_params", level: "auto_undo", status: "executed",
+    const a: ActionOut = { content_hash: "v1", action_id: `act_prompt_${++this.promptSeq}`, kind: "prompt_override", scope: "teaching_params", level: "auto_undo", status: "executed",
       source: "bot", summary: after === null ? `「${name}」恢复了默认写法` : `改了「${name}」的写法`, why: "你在 Prompt 设置里改的",
       content: { step, before, after }, page_id: null, detail: "", created_at: at, decided_at: at, expires_at: null, can_undo: true, diff: [],
       confirm: false, cost_usd: null, made: [], revise: null, result: {}, section_id: null };
@@ -1205,7 +1205,7 @@ export class FakeWikiApi implements WikiApi {
         const summary = `以后少提醒「${s.title}」`;     // bot/suggestions.py: the ledger row's own summary and why
         this.bot.actions = this.bot.actions.filter((x) => x.action_id !== actionId);
         this.rsi = this.rsi.filter((x) => x.patch_id !== actionId);
-        this.bot.actions.push({ action_id: actionId, kind: "preference", scope: "preference", level: "auto_undo", status: "executed", source: "bot",
+        this.bot.actions.push({ content_hash: "v1", action_id: actionId, kind: "preference", scope: "preference", level: "auto_undo", status: "executed", source: "bot",
           summary, why: "你点了不感兴趣",
           content: { dedup_key: dedup, suggestion_id: id }, page_id: null, detail: "", created_at: at, decided_at: at, expires_at: null, can_undo: true, diff: [], confirm: false, cost_usd: null, made: [], revise: null, result: {}, section_id: null });
         // The ledger row as the change list shows it (change_source.change_out: the action's own summary and why).
@@ -1245,7 +1245,7 @@ export class FakeWikiApi implements WikiApi {
       this.bot.reviewLessAt = at.getTime();
       const actionId = `act_pref_review_${++this.bot.seq}`;
       const summary = "以后少提醒复习", why = "你点了「减少提醒」";
-      this.bot.actions.push({ action_id: actionId, kind: "preference", scope: "preference", level: "auto_undo", status: "executed", source: "bot",
+      this.bot.actions.push({ content_hash: "v1", action_id: actionId, kind: "preference", scope: "preference", level: "auto_undo", status: "executed", source: "bot",
         summary, why, content: { dedup_key: "review_due", suggestion_id: linked?.suggestion_id ?? null, previous_at: previous },
         page_id: null, detail: "", created_at: stamp, decided_at: stamp, expires_at: null, can_undo: true, diff: [], confirm: false, cost_usd: null, made: [], revise: null, result: {}, section_id: null });
       this.rsi.push({ patch_id: actionId, track: "G", status: "personal_accepted", summary, why, signals: [], before: "", after: "", at: stamp, can_undo: true, reading: "", kind: "preference", rule_before: "", rule_after: "",
@@ -1278,10 +1278,11 @@ export class FakeWikiApi implements WikiApi {
    * approve / reject: a proposed row (approve also finishes a transient approved one); the same op again returns the row; a cross-state op is a 409 (`动作已经是 <status>，不能批准|拒绝`).
    * undo: executed rows only (409 `这类动作不需要撤销` for level auto); 404 unknown.
    */
-  botDecide(id: string, op: "approve" | "reject" | "undo"): Promise<ActionOut> {
+  botDecide(id: string, op: "approve" | "reject" | "undo", expectedHash?: string): Promise<ActionOut> {
     return this.run("botDecide", [id, op], () => {
       const a = this.botAction(id);
       if (op === "undo") return this.undoBotAction(a);
+      if (expectedHash !== undefined && a.content_hash !== expectedHash) throw new ApiError(409, "", "action_changed");
       // actions.py: the same op again returns the row (executed / rejected); reject is only for proposed rows; approve also finishes an approved one.
       if (a.status === (op === "approve" ? "executed" : "rejected")) return a;
       if (a.status !== "proposed" && !(op === "approve" && a.status === "approved")) throw http(409, `动作已经是 ${a.status}，不能${op === "approve" ? "批准" : "拒绝"}`);
@@ -1294,9 +1295,10 @@ export class FakeWikiApi implements WikiApi {
   }
 
   /** 重试 of a draft that no longer fits: the same row waits again with its draft fitting the page now (stale off). */
-  botRedraft(id: string): Promise<ActionOut> {
+  botRedraft(id: string, expectedHash: string): Promise<ActionOut> {
     return this.run("botRedraft", [id], () => {
       const a = this.botAction(id);
+      if (a.content_hash !== expectedHash) throw new ApiError(409, "", "action_changed");
       if (a.status !== "proposed" && a.status !== "failed") throw http(409, `动作已经是 ${a.status}，不能重新生成`);
       a.status = "proposed"; a.detail = ""; a.decided_at = null;
       if (a.revise) a.revise = { ...a.revise, stale: false };

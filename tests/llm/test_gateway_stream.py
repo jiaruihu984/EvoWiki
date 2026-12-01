@@ -45,7 +45,7 @@ def gw(tmp_path, script, *, chunk=2, usage=None, attempts=1):
     prov = ScriptedChatProvider("scripted", answer, stream_chunk=chunk)
     g = Gateway(CFG, CallLog(tmp_path / "c.jsonl"), mode="record",
                 providers={"scripted": prov}, attempts=AttemptLog(tmp_path / "a.jsonl"),
-                record_max_attempts=attempts, usage=usage)
+                record_max_attempts=attempts, usage=usage, sleep=lambda _: None)
     return g, prov
 
 
@@ -113,14 +113,15 @@ def test_a_failure_before_any_text_is_still_retried(tmp_path):
 
 
 def test_a_failure_carries_what_it_streamed(tmp_path):
-    g, _ = gw(tmp_path, [ScriptedStreamFailure("说到一半", ProviderTransientError("cut"))])
+    g, prov = gw(tmp_path, [ScriptedStreamFailure("说到一半", ProviderTransientError("cut")),
+                            ChatTurn(text="重来")])
     with pytest.raises(ProviderTransientError) as info:
         g.converse("generator", REQ, stream=Sink())
-    assert info.value.partial_text == "说到一半"
+    assert info.value.partial_text == "说到一半" and len(prov.chat_calls) == 1
 
 
 def test_a_failure_before_any_text_carries_none(tmp_path):
-    g, _ = gw(tmp_path, [ProviderTransientError("down")])
+    g, _ = gw(tmp_path, [ProviderTransientError("down") for _ in range(3)])
     with pytest.raises(ProviderTransientError) as info:
         g.converse("generator", REQ, stream=Sink())
     assert getattr(info.value, "partial_text", None) is None

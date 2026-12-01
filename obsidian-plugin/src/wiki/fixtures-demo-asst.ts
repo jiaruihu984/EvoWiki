@@ -31,7 +31,7 @@ const PATH_ORDER: readonly (keyof typeof T)[] = ["p1", "p2", "p3", "p5", "p6", "
 
 interface FlowSpec { tools: [string, string, string?][]; text: string; action?: ActionOut }
 
-const row = (o: Pick<ActionOut, "action_id" | "kind" | "scope" | "summary" | "why"> & Partial<ActionOut>, now: Date): ActionOut => ({
+const row = (o: Pick<ActionOut, "action_id" | "kind" | "scope" | "summary" | "why"> & Partial<ActionOut>, now: Date): ActionOut => ({ content_hash: "v1",
   level: "ask", status: "proposed", source: "assistant", content: {}, page_id: null, detail: "", created_at: now.toISOString(), decided_at: null,
   expires_at: null, can_undo: false, diff: [], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null, ...o,
 });
@@ -103,7 +103,7 @@ export function demoFlowEvents(f: DemoFlow, n: number, now: Date): { events: Ass
   if (s.action) {
     const a = s.action;
     const items = (a.content.pages as ActionItem[] | undefined) ?? [];
-    ev.push({ type: "action", goal_title: a.kind === "goal_new" && typeof a.content.title === "string" ? a.content.title : null, page_id: null, action_id: a.action_id, kind: a.kind, title: a.summary, items: items.map((i) => ({ key: i.key, title: i.title,
+    ev.push({ type: "action", goal_title: a.kind === "goal_new" && typeof a.content.title === "string" ? a.content.title : null, page_id: null, content_hash: a.content_hash, action_id: a.action_id, kind: a.kind, title: a.summary, items: items.map((i) => ({ key: i.key, title: i.title,
       page_id: i.page_id ? i.page_id : null, covers: i.covers ? i.covers : null, n: null, level: null })), status: "proposed", confirm: true, can_undo: false,
       replaces: "" });
   }
@@ -202,7 +202,7 @@ function blocksEvents(n: number, tools: [string, string, string?][], text: strin
   ev.push({ type: "text_delta", text, at: null });
   if (a !== null) {
     const pages = a.content.pages as { key: string; title: string; covers: string; level: string }[];
-    ev.push({ type: "action", goal_title: a.kind === "goal_new" && typeof a.content.title === "string" ? a.content.title : null, page_id: null, action_id: a.action_id, kind: a.kind, title: a.summary, items: pages.map((p) => ({ key: p.key, title: p.title,
+    ev.push({ type: "action", goal_title: a.kind === "goal_new" && typeof a.content.title === "string" ? a.content.title : null, page_id: null, content_hash: a.content_hash, action_id: a.action_id, kind: a.kind, title: a.summary, items: pages.map((p) => ({ key: p.key, title: p.title,
       page_id: null, covers: p.covers !== "" ? p.covers : null, n: null, level: p.level !== "" ? p.level : null })), status: "proposed", confirm: true, can_undo: false,
       replaces: typeof a.content.replaces === "string" ? a.content.replaces : "" });
   }

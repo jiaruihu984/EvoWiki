@@ -723,6 +723,41 @@ def test_dbos_discarding_a_running_run_stops_it_before_its_commit(dbos_env, monk
     assert repo.load("u1").state.pages[pid].page is None    # back to unwritten
 
 
+def test_discard_after_the_last_writer_step_fences_the_commit(dbos_env, pool, monkeypatch):
+    from dbos import DBOS
+
+    from evowiki.service.routes_wiki import _events
+    from evowiki.wikiapp.page_runs import DbosPageRuns
+
+    repo, s, ids, _, store = dbos_env
+    pid = page1((repo, s, ids))
+    job = PageJob(kind="organize", user_id="u1", page_id=pid, now=NOW)
+    runs = DbosPageRuns(store)
+    script_page(s)
+    first, _ = runs.start(job, page_flows.installed(), attach=False)
+    assert list(runs.follow(first))[-1][0] == "done"
+    before = repo.load("u1")
+    commit = repo.commit
+
+    def stop_then_commit(snap, change, **kwargs):
+        # Inside the final DBOS step: cooperative cancellation cannot interrupt this write.
+        [row] = store.live_of("u1")
+        with pool.connection() as conn:
+            conn.execute("update page_run set discarded_at = %s where run_id = %s",
+                         (NOW, row.run_id))
+        return commit(snap, change, **kwargs)
+
+    monkeypatch.setattr(repo, "commit", stop_then_commit)
+    script_page(s)
+    rid, _ = runs.start(job, page_flows.installed(), attach=False)
+    assert DBOS.retrieve_workflow(rid).get_result() == "failed"
+    assert not {"done", "error"}.intersection(e.event for e in _events(runs.follow(rid)))
+    row = store.get(rid)
+    assert (row.discarded_at, row.status, row.failure) == (NOW, "failed", "cancelled")
+    after = repo.load("u1")
+    assert (after.wiki_seq, after.state.pages[pid]) == (before.wiki_seq, before.state.pages[pid])
+
+
 def test_a_feedback_page_that_changed_since_the_check_is_a_retryable_conflict(env):
     """`_feedback_target` raising (section gone / page changed after the eager check) is a
     conflict the client may retry, not an llm failure."""
@@ -751,7 +786,7 @@ class _Deep:
     def __init__(self, stage="done", failure=None, raises=False):
         self.stage, self.failure, self.raises, self.ran = stage, failure, raises, []
 
-    def durable_copy(self):
+    def durable_copy(self, *, page_run_id=None):
         return self
 
     def run(self, uid, job, scope=None):

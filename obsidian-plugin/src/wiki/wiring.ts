@@ -30,8 +30,10 @@ import { obsidianSourcePort } from "./sources/obsidian-sources";
 import { localBlockProgressStore } from "./evoui/progress-store";
 import { localBlockEventStore } from "./evoui/event-store";
 import { userFolder } from "./note/user-folder";
+import type { ChangeCursor } from "./writes-watcher";
 
 export interface WikiWiringDeps {
+  changeCursor?: ChangeCursor;
   app: App;
   settings: () => { serverUrl: string; userId: string; notesFolder: string };
   /** Resolves once the account root is ready (main.ts); notes are read and written only after. */
@@ -137,6 +139,8 @@ export function makeWikiController(d: WikiWiringDeps, demo: boolean): WikiContro
   // P2: the wiki notes live in the active account's notes root. Read per call, like the client's server URL and user id; never
   // before the account root is ready (main.ts).
   const folder = async (): Promise<string> => { await d.folderReady?.(); return wikiNotesFolder(d.settings()); };
+  const known = async (): Promise<string[]> => notePageIds(obsidianWikiNoteVault(d.app), await folder());
+  const dirty = new Set<string>();
   const fixture = d.fixture;
   const marker = d.treeMarker ?? new TreeMarker();
   // a page whose writing starts: the file explorer opens down to it (once per write; explorer-reveal.ts)
@@ -150,6 +154,8 @@ export function makeWikiController(d: WikiWiringDeps, demo: boolean): WikiContro
     try {
       const r = await d.syncWikiNote(d.app, await folder(), partial ? { ...i, writing: true } : i, (path, moved) => { at.path = path; at.moved = moved; }, opts?.accepted, opts?.valid);
       if (r === "superseded" || opts?.valid?.() === false) return "superseded";
+      if (r === "dirty") { dirty.add(i.pageId); return r; }
+      if (!partial && !i.placeOnly && r !== "backup_failed" && r !== "move_failed") dirty.delete(i.pageId);
       if (partial && at.path !== "") { marker.set(i.pageId, at.path); reveal.started(i.pageId, at.path); }
       else if (i.placeOnly !== true) { marker.clear(i.pageId); reveal.ended(i.pageId); }   // a reconcile pass does not end a write
       const key = JSON.stringify([i.folder ?? "", i.title, i.parentName ?? null]);
@@ -164,15 +170,17 @@ export function makeWikiController(d: WikiWiringDeps, demo: boolean): WikiContro
       throw e;
     }
   };
-  const api = fixture?.api ?? new HttpWikiClient(() => ({ baseUrl: d.settings().serverUrl, userId: d.settings().userId }), d.http, d.sse);
+  const client = new HttpWikiClient(() => ({ baseUrl: d.settings().serverUrl, userId: d.settings().userId }), d.http, d.sse);
+  const api = fixture?.api ?? client;
   const identity = d.settings();
   return new WikiController({
+    ...(!fixture && d.changeCursor ? { noteChanges: { ...d.changeCursor, known, dirty, changesSince: (since) => client.changes(since) } } : {}),
     blockProgressStore: fixture ? null : localBlockProgressStore(window.localStorage, { server: identity.serverUrl, user: identity.userId }),
     blockEventStore: fixture ? null : localBlockEventStore(window.localStorage, { server: identity.serverUrl, user: identity.userId }),
     api,
     conn: fixture ? DEMO_CONN : d.conn,
     sync: { run: runSync, find: async (id) => findWikiNote(d.app, await folder(), id),
-      listPages: async () => notePageIds(obsidianWikiNoteVault(d.app), await folder()),
+      listPages: known,
       listWriting: async () => writingPageIds(obsidianWikiNoteVault(d.app), await folder()),
       handEdit: async (i) => wikiHandEdit(obsidianWikiNoteVault(d.app), await folder(), i),
       edited: async (path, id) => wikiNoteEdited(obsidianWikiNoteVault(d.app), await folder(), path, id),
@@ -322,7 +330,7 @@ export function wikiActions(c: () => WikiController, reconnect?: () => Promise<v
     botStart: (key) => void c().botStart(key),
     botNotInterested: (key) => void c().botNotInterested(key),
     botGoConfirm: (key) => c().botGoConfirm(key),
-    botDecide: (id, op) => void c().botDecide(id, op),
+    botDecide: (id, op, hash) => void c().botDecide(id, op, hash),
     openRevise: (pageId) => void c().openRevise(pageId),
     goToChange: (pageId, sid) => void c().goToChange(pageId, sid),
     botToggleWhy: (key) => void c().botToggleWhy(key),

@@ -28,7 +28,7 @@ NEW = "先给一个能算出结果的小例子，再讲定义。"
 @pytest.fixture
 def client(services) -> TestClient:
     ledger = ActionLedger(services.pool, services.clock, services.new_id, {})
-    ledger.register(prompts.KIND, PromptOverrideExecutor(services.pool, services.clock))
+    ledger.register(prompts.KIND, PromptOverrideExecutor(services.clock))
     services.actions = ledger
     services.change_sources = (LedgerChangeSource(ledger),)
     c = TestClient(create_app(services), base_url="http://127.0.0.1")

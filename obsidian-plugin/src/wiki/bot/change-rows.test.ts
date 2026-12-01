@@ -4,7 +4,7 @@ import { INITIAL_WIKI_STATE, type WikiState } from "../state";
 import type { ActionOut } from "./bot-schema";
 import { changeRows, waiting } from "./change-rows";
 
-const act = (o: Partial<ActionOut> & Pick<ActionOut, "action_id" | "scope" | "source" | "status">): ActionOut => ({
+const act = (o: Partial<ActionOut> & Pick<ActionOut, "action_id" | "scope" | "source" | "status">): ActionOut => ({ content_hash: "v1",
   kind: "x", level: "ask", summary: "s", why: "w", content: {}, page_id: null, detail: "", created_at: "2026-10-10T08:00:00Z",
   decided_at: null, expires_at: null, can_undo: false, diff: [], confirm: false, cost_usd: null, made: [], revise: null, result: {}, section_id: null, ...o });
 const NOW = new Date(2026, 9, 10, 12);

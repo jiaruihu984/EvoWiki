@@ -77,10 +77,12 @@ class Git:
     def merge_base(self, a: str, b: str) -> str:
         return self.run("merge-base", "--end-of-options", _ref(a), _ref(b)).strip()
 
-    def commits_since(self, base: str, head: str = "HEAD") -> list[tuple[str, str]]:
-        """(sha, message) of `base..head`, oldest first."""
-        out = self.run("log", "--reverse", "--format=%H%x00%B%x01", "--end-of-options",
-                       f"{_ref(base)}..{_ref(head)}")
+    def commits_since(self, base: str | None, head: str = "HEAD", *,
+                      grep: str | None = None) -> list[tuple[str, str]]:
+        """(sha, message) oldest first. Without a base, include all history reachable from head."""
+        ref = _ref(head) if base is None else f"{_ref(base)}..{_ref(head)}"
+        filters = () if grep is None else (f"--grep={grep}",)
+        out = self.run("log", "--reverse", "--format=%H%x00%B%x01", *filters, "--end-of-options", ref)
         res: list[tuple[str, str]] = []
         for rec in out.split("\x01"):
             rec = rec.lstrip("\n")

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from evowiki.forge import limits
+from evowiki.forge.patch import land
 from evowiki.forge.patch import live as live_mod
 from evowiki.forge.patch.git import Git
 from evowiki.store import forge as fstore
@@ -25,9 +26,10 @@ class Setup:
     cids: list[str]
     tmp: Path
 
-    def step(self):
+    def step(self, *, landings=True):
         return live_mod.step(self.pool, live=self.live, main=self.main, backend=self.backend,
-                             now=lambda: T, sleep=self.backend.sleep, clock=self.backend.clock)
+                             now=lambda: T, sleep=self.backend.sleep, clock=self.backend.clock,
+                             landings=landings)
 
     def row(self, cid):
         with self.pool.connection() as conn:
@@ -35,7 +37,7 @@ class Setup:
 
     def set_state(self, cid, state):
         with self.pool.connection() as conn:
-            ps.set_state(conn, cid, state, now=T)
+            ps.set_state(conn, cid, state, expected=(ps.get_patch(conn, cid).state,), now=T)
 
     def events(self):
         with self.pool.connection() as conn:
@@ -103,6 +105,74 @@ def test_lands_queued_patch_and_canary_ok(live_setup):
     assert (s.live.root / "src/evowiki/deep/new0.py").exists()
     assert s.backend.restarts == 1 and s.backend.drains == [True, False]
     assert "land" in s.events() and "canary_ok" in s.events()
+
+
+@pytest.mark.parametrize("after_idle", [False, True])
+def test_rebase_honors_concurrent_revert(live_setup, monkeypatch, after_idle):
+    s = live_setup()
+    cid, = s.cids
+    s.step()
+    (s.main.root / "README.md").write_text("new master", encoding="utf-8")
+    s.main.add_all()
+    s.main.commit("master moved", author="Dev <dev@x>")
+    def undo():
+        with s.pool.connection() as conn:
+            land.revert_patch(conn, "u1", cid, by="user", now=T)
+
+    if after_idle:
+        check = live_mod._check
+
+        def finish_during_rebase(*args):
+            undo()
+            return check(*args)
+
+        monkeypatch.setattr(live_mod, "_check", finish_during_rebase)
+    else:
+        drain = s.backend.drain
+
+        def finish_during_drain(on):
+            drain(on)
+            if on:
+                undo()
+
+        monkeypatch.setattr(s.backend, "drain", finish_during_drain)
+    s.step()
+    if after_idle:
+        assert s.row(cid).state == "revert_queued"
+        s.step()
+    assert s.row(cid).state == "reverted"
+    assert not (s.live.root / "src/evowiki/deep/new0.py").exists()
+
+
+@pytest.mark.parametrize(("revert", "absorbed"), [(False, False), (False, True), (True, False)])
+def test_recovers_git_commit_after_crash_before_database_write(live_setup, revert, absorbed):
+    s = live_setup()
+    cid, = s.cids
+    if revert:
+        s.step()
+        s.set_state(cid, "revert_queued")
+        head = s.live.revert(s.live.head(), f"undo\n\nForge-Revert: {cid}", author=limits.FORGE_AUTHOR)
+    else:
+        assert s.live.cherry_pick(s.row(cid).commit)
+        head = s.live.head()
+    if absorbed:
+        s.main.run("merge", "--ff-only", head)
+    s.step(landings=not absorbed)
+    p = s.row(cid)
+    assert s.live.head() == s.backend.serving == head
+    assert (p.state, p.revert_commit if revert else p.live_commit) == (
+        "reverted" if revert else "landed", head)
+    with s.pool.connection() as conn:
+        assert fstore.get_candidate(conn, cid).status == ("rolled_back" if revert else "promoted")
+
+
+def test_recovered_pick_that_cannot_boot_runs_the_canary_rollback(live_setup):
+    s = live_setup(boots=["down", "ok"])
+    cid, = s.cids
+    assert s.live.cherry_pick(s.row(cid).commit)
+    assert s.step().did == "canary_failed"
+    assert s.row(cid).state == "canary_failed"
+    assert not (s.live.root / "src/evowiki/deep/new0.py").exists()
 
 
 def test_lands_fifo(live_setup):
@@ -319,24 +389,29 @@ def test_revert_that_breaks_start_is_restored(live_setup):
     p = s.row(cid)
     assert p.state == "landed" and p.live_commit == s.live.head() and "已恢复" in p.reason
     # the re-applied change is a forge commit again: a later revert-all still finds it
-    eff, _ = live_mod._effective(s.live, "master")
-    assert [c for c, _ in eff] == [cid]
+    eff, _, _ = live_mod._effective(s.live, "master")
+    assert list(eff) == [cid]
 
 
-def test_unexpected_git_error_resets_and_restores(live_setup, monkeypatch):
+@pytest.mark.parametrize("undo_requested", [False, True])
+def test_unexpected_git_error_resets_and_restores(live_setup, monkeypatch, undo_requested):
     s = live_setup(queued=1)
     before = s.live.head()
 
     def land_then_fail(t, live, queued):
         live.cherry_pick(queued[0].commit)
-        t.write(queued[0].candidate_id, "landed", live_commit=live.head())
+        t.write(queued[0].candidate_id, "landed", expected=("queued",), live_commit=live.head())
+        if undo_requested:
+            t.landed.append(queued[0].candidate_id)
+            with t.pool.connection() as conn:
+                land.revert_patch(conn, "u1", queued[0].candidate_id, by="user", now=T)
         raise live_mod.GitError("boom")
 
     monkeypatch.setattr(live_mod, "_land", land_then_fail)
     with pytest.raises(live_mod.GitError):
         s.step()
     assert s.live.head() == before
-    assert s.row(s.cids[0]).state == "queued"
+    assert s.row(s.cids[0]).state == ("revert_queued" if undo_requested else "queued")
     assert s.backend.drains == [True, False] and s.backend.restarts == 0
 
 

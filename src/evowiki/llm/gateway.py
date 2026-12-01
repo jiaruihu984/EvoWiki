@@ -72,15 +72,20 @@ def _reasoned[T: LLMRequest | ChatRequest](request: T, ref: ModelRef) -> T:
     params.setdefault(THINKING_PARAM, effort != "none")
     return request.model_copy(update={"params": params})
 
-RECORD_MAX_ATTEMPTS = 3  # provider calls per input in record mode (incl. the first)
+RECORD_MAX_ATTEMPTS = 3  # output attempts per input in record mode (incl. the first)
 RETRYABLE_STATUSES: frozenset[AttemptStatus] = frozenset(
     {"parse_error", "truncated", "empty_output"})
-# HTTP 429 (`Gateway._past_rate_limit`), as the official SDKs do it (max_retries there is 0 so that every
-# attempt is audited here and nothing is resent after streaming): Retry-After when it is short, else
-# exponential backoff with jitter. A longer Retry-After fails at once: he should not sit through it.
+# SDK retries are off so the gateway can audit each send and stop once text is visible.
+# Honour short Retry-After hints and give up on long ones. Without a hint, back off with jitter.
+# Per output attempt: up to 3 sends for transient failures, 4 for 429s, or 6 if mixed.
+# Only an output problem starts another such group (up to 3 groups by default, 4 with
+# the structured thinking-off retry). An exhausted transport retry ends the call.
 RATE_LIMIT_RETRIES = 3
 RATE_LIMIT_BACKOFF_S = 1.0
 RATE_LIMIT_WAIT_MAX_S = 30.0
+TRANSIENT_RETRIES = 2
+TRANSIENT_BACKOFF_S = 1.0
+
 # A structured reply cut at max_tokens or empty: with a thinking model, the hidden reasoning ate
 # the output budget. Retried once with thinking off, never as the same request (`_thinking_off`).
 STARVED_STATUSES: frozenset[AttemptStatus] = frozenset({"truncated", "empty_output"})
@@ -108,6 +113,19 @@ def _workflow_durable() -> Any:
 
 # Costs charged by the metered path of the durable step that is running (None outside one).
 _charged: ContextVar[list[float] | None] = ContextVar("gateway_charged", default=None)
+
+# Pipelines without a timeout and progress-bounded streams leave the retry window open.
+_retry_deadline = ContextVar[float]("llm_retry_deadline")
+
+
+def bound_retry_timeout(seconds: float) -> float:
+    """Keep one non-streamed deadline across sends, even through a metering wrapper."""
+    end = _retry_deadline.get(None)
+    if end is None:  # direct provider call, outside a gateway retry loop
+        return seconds
+    now = time.monotonic()
+    _retry_deadline.set(min(end, now + seconds))
+    return min(seconds, end - now)
 
 
 def _needles(needles: Iterable[str]) -> tuple[str, ...]:
@@ -167,7 +185,8 @@ class ProviderOutputError(RuntimeError):
     (possibly paid) response so the attempt audit can record it."""
 
     default_status: AttemptStatus = "empty_output"
-    rate_limited = False               # HTTP 429: worth waiting for (`Gateway._past_rate_limit`)
+    rate_limited = False               # HTTP 429 has its own retry budget
+    retry_transient = False
     retry_after: float | None = None   # its Retry-After header, in seconds
 
     def __init__(self, message: str = "", *, raw_output: str | None = None,
@@ -412,8 +431,8 @@ class Gateway:
     (only outputs that parse are logged, so a failed call can be retried). In record mode
     every provider call, failed or not, is also appended to the optional attempt log.
     Record mode retries parse_error / truncated / empty_output outcomes up to
-    record_max_attempts provider calls in total (default RECORD_MAX_ATTEMPTS); refusals and
-    other errors are not retried. Two exceptions: a `call` reply that is truncated or empty is
+    record_max_attempts output attempts (default RECORD_MAX_ATTEMPTS). Each may resend after
+    a 429 or transient failure before any text was shown. A `call` reply that is truncated or empty is
     retried once with thinking off, then fails (`_record_attempts`); a `converse` attempt that
     streamed text is never retried (`converse`).
 
@@ -708,37 +727,49 @@ class Gateway:
                            Usage(provider=ref.provider, model=ref.model, input_tokens=0,
                                  output_tokens=0, call_id=call_id), replayed=True)
 
-    def _past_rate_limit(self, send: Callable[[], Any], ref: ModelRef, h: str,
-                         request: LLMRequest | ChatRequest, *, rec: "_Streamed | None" = None,
-                         persisted: tuple[str, ...] = ()) -> Any:
-        """`send()`, again after a wait when the provider answers HTTP 429: a moment's limit, not a failure of
-        this turn. Each 429 is an audited attempt; only a reply that went through reaches the call log, so a
-        turn has one llm_call however many tries it took. Waiting holds the call's single-flight lock, which
-        is right: whoever else wants this call wants the same answer. The per-request deadline starts anew
-        with each send and a stopped run ends the wait. Never after text was shown (it would repeat)."""
-        for retry in range(RATE_LIMIT_RETRIES + 1):
-            start = time.perf_counter()
-            try:
-                return send()
-            except ProviderOutputError as exc:
-                wait = self._rate_limit_wait(exc, retry)
-                if wait is None or _shown(rec):
-                    raise
-                self._audit(ref, h, request, "provider_error", start=start, error=exc, persisted=persisted)
-                log.info("%s:%s HTTP 429 for %s, retry %d in %.1f s", ref.provider, ref.model,
-                         request.purpose, retry + 1, wait)
-                self._sleep(wait)
-        raise AssertionError("unreachable: the last retry returns or raises")
+    def _past_transient(self, send: Callable[[], Any], ref: ModelRef, h: str,
+                        request: LLMRequest | ChatRequest, *, rec: "_Streamed | None" = None,
+                        persisted: tuple[str, ...] = ()) -> Any:
+        """Audit each failed send while the single-flight lock holds. A stopped run ends the wait."""
+        rate_limits = transients = 0
+        token = _retry_deadline.set(float("inf"))
+        try:
+            while True:
+                start = time.perf_counter()
+                try:
+                    return send()
+                except ProviderOutputError as exc:
+                    self._audit(ref, h, request, exc.status, start=start, raw_output=exc.raw_output,
+                                model_version=exc.model_version, cost=exc.cost, error=exc,
+                                persisted=persisted)
+                    if _shown(rec):
+                        raise
+                    if exc.rate_limited and rate_limits < RATE_LIMIT_RETRIES:
+                        wait = exc.retry_after
+                        if wait is None:
+                            wait = self._backoff(RATE_LIMIT_BACKOFF_S, rate_limits)
+                        elif not 0 <= wait <= RATE_LIMIT_WAIT_MAX_S:
+                            raise
+                        rate_limits += 1
+                    elif exc.retry_transient and transients < TRANSIENT_RETRIES:
+                        wait = self._backoff(TRANSIENT_BACKOFF_S, transients)
+                        transients += 1
+                    else:
+                        raise
+                    end = _retry_deadline.get()
+                    if time.monotonic() + wait >= end:
+                        raise
+                    log.info("%s:%s %s for %s, retry in %.1f s", ref.provider, ref.model,
+                             type(exc).__name__, request.purpose, wait)
+                    self._sleep(wait)
+                    if time.monotonic() >= end:
+                        raise
+        finally:
+            _retry_deadline.reset(token)
 
     @staticmethod
-    def _rate_limit_wait(exc: "ProviderOutputError", retry: int) -> float | None:
-        """Seconds before the next try; None: give up."""
-        if not exc.rate_limited or retry >= RATE_LIMIT_RETRIES:
-            return None
-        if exc.retry_after is not None:
-            return exc.retry_after if 0 <= exc.retry_after <= RATE_LIMIT_WAIT_MAX_S else None
-        backoff = RATE_LIMIT_BACKOFF_S * 2 ** retry
-        return backoff * (1 - random.random() / 4)
+    def _backoff(base: float, retry: int) -> float:
+        return base * 2 ** retry * (1 - random.random() / 4)
 
     def _audit(self, ref: ModelRef, h: str, request: LLMRequest | ChatRequest,
                status: AttemptStatus, *, start: float, raw_output: str | None = None,
@@ -913,12 +944,9 @@ class Gateway:
             start = time.perf_counter()
             last = attempt >= self._record_max_attempts
             try:
-                resp = self._past_rate_limit(lambda sent=sent: provider.complete(ref.model, sent, json_schema),
-                                             ref, h, sent, persisted=persisted)
+                resp = self._past_transient(lambda sent=sent: provider.complete(ref.model, sent, json_schema),
+                                            ref, h, sent, persisted=persisted)
             except ProviderOutputError as exc:
-                self._audit(ref, h, sent, exc.status, start=start, raw_output=exc.raw_output,
-                            model_version=exc.model_version, cost=exc.cost, error=exc,
-                            persisted=persisted)
                 if exc.status in STARVED_STATUSES:
                     if lowered or sent.params.get(THINKING_PARAM) is False:
                         raise
@@ -1101,7 +1129,7 @@ class Gateway:
                 rec = _Streamed(stream)
             try:
                 try:
-                    resp = self._past_rate_limit(
+                    resp = self._past_transient(
                         (lambda rec=rec: provider.chat(ref.model, request, stream=rec)) if live
                         else (lambda: provider.chat(ref.model, request)), ref, h, request, rec=rec)
                 except Exception as exc:
@@ -1109,8 +1137,6 @@ class Gateway:
                         exc.partial_text = rec.streamed    # type: ignore[attr-defined]
                     raise
             except ProviderOutputError as exc:
-                self._audit(ref, h, request, exc.status, start=start, raw_output=exc.raw_output,
-                            model_version=exc.model_version, cost=exc.cost, error=exc)
                 if last or exc.status not in RETRYABLE_STATUSES or _shown(rec):
                     raise
                 continue

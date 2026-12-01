@@ -9,11 +9,15 @@ from typing import Any, Literal
 import psycopg
 from psycopg.types.json import Jsonb
 
-from evowiki.store.db import fetch_all, fetch_one
+from evowiki.store.db import StateConflict, fetch_all, fetch_one
 from evowiki.store.locks import xact_lock
 
 Kind = Literal["tool", "patch"]
 Status = Literal["building", "built", "build_failed", "promoted", "rolled_back", "withdrawn"]
+
+
+class CandidateStateChanged(StateConflict):
+    """The candidate moved since its build or review began."""
 
 
 @dataclass(frozen=True)
@@ -66,16 +70,20 @@ def get_candidate(conn: psycopg.Connection, candidate_id: str) -> CandidateRow |
 def set_build(conn: psycopg.Connection, candidate_id: str, *, build: Any,
               files: dict[str, str], status: Status, cost_usd: float | None,
               now: datetime) -> None:
-    conn.execute(
+    cur = conn.execute(
         "update forge_candidate set build = %s, files = %s, status = %s, cost_usd = %s, "
-        "updated_at = %s where id = %s",
+        "updated_at = %s where id = %s and status = 'building'",
         (Jsonb(build), Jsonb(files), status, cost_usd, now, candidate_id))
+    if not cur.rowcount:
+        raise CandidateStateChanged(f"candidate {candidate_id} no longer building")
 
 
 def set_status(conn: psycopg.Connection, candidate_id: str, status: Status,
-               now: datetime) -> None:
-    conn.execute("update forge_candidate set status = %s, updated_at = %s where id = %s",
-                 (status, now, candidate_id))
+               now: datetime, *, expected: Status) -> None:
+    cur = conn.execute("update forge_candidate set status = %s, updated_at = %s "
+                       "where id = %s and status = %s", (status, now, candidate_id, expected))
+    if not cur.rowcount:
+        raise CandidateStateChanged(f"candidate {candidate_id} no longer {expected}")
 
 
 def archive(conn: psycopg.Connection, user_id: str | None, name: str | None = None,

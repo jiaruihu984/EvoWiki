@@ -99,7 +99,7 @@ def test_suggestions_and_counters(pool):
         assert store.last_suggested_at(conn, "u1", "d") == T0 + timedelta(hours=1)
         assert store.last_suggested_at(conn, "u1", "zz") is None
         assert store.lock_suggestion(conn, "s1") == _suggestion("s1")
-        store.set_suggestion(conn, "s1", status="accepted", at=T0)
+        store.set_suggestion(conn, "s1", status="accepted", expected=("pending", "shown"), at=T0)
         got = store.lock_suggestion(conn, "s1")
         assert got.status == "accepted" and got.reacted_at == T0
         assert store.get_counters(conn, "u1", "d") == Counters()
@@ -113,10 +113,10 @@ def test_set_suggestion_stamps_reacted_at_only_for_reactions(pool):
     _user(pool)
     with pool.connection() as conn:
         store.insert_suggestion(conn, _suggestion("s1"))
-        store.set_suggestion(conn, "s1", status="shown", at=T0 + timedelta(minutes=1))
+        store.set_suggestion(conn, "s1", status="shown", expected=("pending",), at=T0 + timedelta(minutes=1))
         got = store.lock_suggestion(conn, "s1")
         assert got.status == "shown" and got.reacted_at is None
-        store.set_suggestion(conn, "s1", status="accepted", at=T0 + timedelta(minutes=2))
-        store.set_suggestion(conn, "s1", status="done", at=T0 + timedelta(days=2))
+        store.set_suggestion(conn, "s1", status="accepted", expected=("pending", "shown"), at=T0 + timedelta(minutes=2))
+        store.set_suggestion(conn, "s1", status="done", expected=("accepted",), at=T0 + timedelta(days=2))
         got = store.lock_suggestion(conn, "s1")
         assert got.status == "done" and got.reacted_at == T0 + timedelta(minutes=2)

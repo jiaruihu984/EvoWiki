@@ -255,7 +255,7 @@ def chat_reading_goal(client, s, svc, sid: str, args: dict) -> tuple[dict, dict]
     res = tools["new_goal"].run({"source_ids": [sid], **args}, CTX)
     assert res.error is None, res.content
     content = ledger.get("u1", res.action.action_id).content
-    r = client.post(f"/wiki/bot/actions/{res.action.action_id}/approve", headers=H("u1"))
+    r = client.post(f"/wiki/bot/actions/{res.action.action_id}/approve", json={"expected_hash": res.action.content_hash}, headers=H("u1"))
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "executed", r.text
     return content, ledger.get("u1", res.action.action_id).result

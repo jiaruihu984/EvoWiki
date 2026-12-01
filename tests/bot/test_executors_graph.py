@@ -524,6 +524,50 @@ def test_card_fix_puts_the_rows_cue_with_no_call_and_undo_puts_it_back(cards):
     assert _cue(cards, "s2") == old
 
 
+@pytest.mark.parametrize("executed", [True, False], ids=["after-approval", "before-execution"])
+def test_card_stale_resumes_without_rechecking_a_section(cards, monkeypatch, executed):
+    from evowiki.bot import card_stale, pipeline
+
+    sid, tid = "s2", "stale-edit"
+    heading = next(s.heading for s in state(cards).pages[cards.pid].page.outline.sections if s.id == sid)
+    with cards.pool.connection() as conn:
+        store.insert_trigger(conn, store.TriggerRow(
+            trigger_id=tid, user_id="u1", kind="card_stale", rule_id="card_stale", rule_version=1,
+            source_key=tid, dedup_key=tid, route="direct", evidence=[], payload={"sections": [sid]},
+            priority=30, reason="手改", created_at=LATER, page_id=cards.pid))
+
+    def dispatch(script):
+        return pipeline.dispatch(cards.pool, tid, now=LATER, new_id=cards.ids, ledger=cards.ledger,
+                                 gateway=lambda uid: CountingGateway(script.gateway()))
+
+    approve = cards.ledger.approve
+
+    def crash(uid, aid):
+        if executed:
+            assert approve(uid, aid).status == "executed"
+        raise RuntimeError("interrupted")
+
+    first = Script()
+    first.push(card_stale.PURPOSE, {"holds": False, "cue": "标准差的单位是什么", "answer": "和原量相同"})
+    with monkeypatch.context() as m:
+        m.setattr(cards.ledger, "approve", crash)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            dispatch(first)
+    assert first.calls(card_stale.PURPOSE) == 1
+    with cards.pool.connection() as conn:
+        assert store.get_trigger(conn, tid).status == "new"
+
+    retry = Script()
+    retry.push(card_stale.PURPOSE, {"holds": False, "cue": "方差怎么计算", "answer": "求离差平方的均值"})
+    assert dispatch(retry).status == "gated"
+    assert retry.calls(card_stale.PURPOSE) == 0
+    assert _cue(cards, sid) == "标准差的单位是什么"
+    with cards.pool.connection() as conn:
+        assert store.get_trigger(conn, tid).gate_outcome == "pass"
+        [card] = store.suggestions_of_trigger(conn, tid)
+        assert card.placement == "today" and heading in card.title
+
+
 def test_card_fix_check_card_resets_the_answer_and_undo_restores_both(cards):
     cid = card_id(cards.pid, "s4", "check")
     rec = state(cards).pages[cards.pid]

@@ -252,7 +252,7 @@ def main(argv: list[str] | None = None) -> None:
     svc.page_writing.writer.before_write = model.reset
     svc.assistant = build_assistant(
         svc.pool, assistant_gateway(script), svc.ctx.content, svc.embedder, svc.clock, svc.new_id,
-        runs=DbosTurnRuns(), ledger=svc.actions,
+        runs=DbosTurnRuns(url), ledger=svc.actions,
         import_source=lambda uid, req: assistant_import(svc, uid, req),
         revise=lambda uid, pid, sids, key: assistant_revise(svc, uid, pid, sids, key),
         practice=lambda uid, pid, kind, covers, key: assistant_practice(svc, uid, pid, kind, covers,

@@ -119,6 +119,7 @@ class ActionCard(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    content_hash: str = ""
     action_id: str
     kind: str
     title: str

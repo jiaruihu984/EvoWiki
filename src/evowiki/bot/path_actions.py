@@ -109,7 +109,7 @@ class PathEditExecutor:
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = action.undo
         if not u:
             raise ActionRefused("这条调整没有保存撤销数据，不能撤销")

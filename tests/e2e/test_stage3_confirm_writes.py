@@ -78,7 +78,8 @@ def test_a_split_approved_on_its_card_writes_nothing_until_a_page_is_opened(db_u
     with TestClient(app, base_url="http://127.0.0.1") as client:
         before = _runs(pool)
         _sid, action_id = _proposed(client, pool, sb.SPLIT, "page_split")
-        r = client.post(f"/wiki/bot/actions/{action_id}/approve", headers=H)
+        card = next(r for r in client.get("/wiki/bot/actions", headers=H).json() if r["action_id"] == action_id)
+        r = client.post(f"/wiki/bot/actions/{action_id}/approve", headers=H, json={"expected_hash": card["content_hash"]})
         assert r.status_code == 200, r.text
         done = _done(pool, action_id)
         result = done["result"] or {}

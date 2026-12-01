@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from evowiki.agent.effects import EffectConflict, apply_once, payload_hash
 from evowiki.contracts.bot_settings import BotSettings, Level, Scope
 from evowiki.store import bot as store
+from evowiki.store import pinned
 from evowiki.store import prompts as prompt_store
 from evowiki.store.bot import ActionRow
 from evowiki.store.locks import xact_lock
@@ -22,6 +23,7 @@ __all__ = [
     "SPLIT_FRESH",
     "STALE_DETAIL",
     "TURN_COST",
+    "ActionChanged",
     "ActionExecutor",
     "ActionLedger",
     "ActionRefused",
@@ -90,6 +92,14 @@ class NotDecidable(ValueError):
         if error_code == "patches_off":
             self.public_message = "Code changes are disabled. Enable them in settings before approving."
             self.params = {}
+
+
+class ActionChanged(NotDecidable):
+    """The card changed since it was shown or the redraft started."""
+
+    def __init__(self) -> None:
+        super().__init__(error_code="action_changed",
+                         public_message="This content changed elsewhere. Refresh and try again.")
 
 
 _UNDO_RULES: dict[str, Callable[[ActionRow], bool]] = {}
@@ -179,7 +189,7 @@ class ActionExecutor(Protocol):
 
     def rejected(self, user_id: str, action: ActionRow) -> None: ...
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         """Raises ActionRefused / LookupError."""
 
     # Optional: `revise(action, draft) -> dict` - the user edited the draft before 确认; returns the
@@ -286,13 +296,15 @@ class ActionLedger:
         return None if row is None else row.summary
 
     def update_pending(self, user_id: str, action_id: str, *, summary: str,
-                       content: dict) -> bool:
+                       content: dict, expected_hash: str) -> bool:
         """A proposal the Bot made that still waits changes its mind (the pages it would write
-        changed): summary and content are replaced, the row stays the one pending item. False:
-        the row is not the user's, or is not waiting any more."""
+        changed): replace its summary and content only if the same version still waits."""
         with self._pool.connection() as conn, conn.transaction():
             row = store.lock_action(conn, action_id)
             if row is None or row.user_id != user_id or row.status != "proposed":
+                return False
+            if row.content_hash != expected_hash:
+                log.info("Skipping changed pending action %s", action_id)
                 return False
             conn.execute("update agent_action set summary = %s, content = %s, content_hash = %s "
                          "where action_id = %s", (summary, Jsonb(content), payload_hash(content),
@@ -315,7 +327,8 @@ class ActionLedger:
                          "where action_id = %s", (Jsonb(merged), payload_hash(merged), action_id))
             return True
 
-    def edit_draft(self, user_id: str, action_id: str, draft: dict) -> ActionRow:
+    def edit_draft(self, user_id: str, action_id: str, draft: dict, *,
+                   expected_hash: str | None = None) -> ActionRow:
         """The learner's edit of a waiting draft on its card, kept as it happens (a goal's
         blocks: each move / × / 加一块), WITHOUT approving: the executor's `revise(row, draft)`
         makes the new content, stored with its hash on the same row, which stays `proposed`
@@ -323,47 +336,49 @@ class ActionLedger:
         `proposed` (NotDecidable otherwise, nothing written); a kind without `revise` →
         NotDecidable; another user's row → LookupError; a refused revision → ActionRefused
         (nothing written: the card shows why and reloads the row)."""
-        with self._pool.connection() as conn:
-            executor = self._executor(self._owned_plain(conn, user_id, action_id).kind)
-        revise = getattr(executor, "revise", None)
-        if revise is None:
-            raise NotDecidable("这类改动的草稿不能修改")
         with self._pool.connection() as conn, conn.transaction():
-            row = self._owned(conn, user_id, action_id)
+            row = self._owned(conn, user_id, action_id, expected_hash)
+            revise = getattr(self._executor(row.kind), "revise", None)
+            if revise is None:
+                raise NotDecidable("这类改动的草稿不能修改")
             if row.status != "proposed":
                 raise NotDecidable(f"这条改动{_status_zh(row.status)}，草稿不能再改")
             content = revise(row, draft)
             store.set_action_content(conn, action_id, content, payload_hash(content))
-        return self._get(action_id)
+            return store.get_action(conn, action_id)
 
-    def redraft(self, user_id: str, action_id: str) -> ActionRow:
+    def redraft_base(self, user_id: str, action_id: str, expected_hash: str | None) -> ActionRow:
+        with self._pool.connection() as conn, conn.transaction():
+            row = self._owned(conn, user_id, action_id, expected_hash)
+            if not _redraftable(row):
+                raise NotDecidable(f"这条改动{_status_zh(row.status)}，不能重新生成")
+            return row
+
+    def redraft(self, user_id: str, action_id: str, *, expected_hash: str | None = None) -> ActionRow:
         """重试 on a draft that no longer fits the page (it waits, or its 确认 failed as stale): the
         executor's `redraft(user_id, row, key)` composes the same request again against the page as
         it is now (a model call, outside any lock) -> (content, page_version), stored on the SAME
         row, which waits for the learner again. NotDecidable for a kind without `redraft` or a row
         that was decided otherwise (also when that happened while composing); another user's row
         -> LookupError; the executor's ActionRefused passes through (nothing written)."""
-        with self._pool.connection() as conn:
-            row = self._owned_plain(conn, user_id, action_id)
+        row = self.redraft_base(user_id, action_id, expected_hash)
         fn = getattr(self._executor(row.kind), "redraft", None)
         if fn is None:
             raise NotDecidable("这类改动不能重新生成草稿")
-        if not _redraftable(row):
-            raise NotDecidable(f"这条改动{_status_zh(row.status)}，不能重新生成")
         content, version = fn(user_id, row, f"redraft:{action_id}:{self._new_id('rd')}")
         with self._pool.connection() as conn, conn.transaction():
-            row = self._owned(conn, user_id, action_id)
+            row = self._owned(conn, user_id, action_id, row.content_hash)
             if not _redraftable(row):
                 raise NotDecidable(f"这条改动{_status_zh(row.status)}，不能重新生成")
             store.set_action_redrafted(conn, action_id, content, payload_hash(content), version)
-        return self._get(action_id)
+            return store.get_action(conn, action_id)
 
     def set_content_keys(self, user_id: str, action_id: str, keys: dict) -> bool:
         """Merges `keys` into the user's row's content (e.g. the run id of a `page_revise` row,
-        known only once its run started), whatever its status. False: no such row."""
+        known only once its run started). Decisions freeze the content hash."""
         with self._pool.connection() as conn, conn.transaction():
             row = store.lock_action(conn, action_id)
-            if row is None or row.user_id != user_id:
+            if row is None or row.user_id != user_id or row.status != "proposed":
                 return False
             merged = {**row.content, **keys}
             conn.execute("update agent_action set content = %s, content_hash = %s "
@@ -494,10 +509,12 @@ class ActionLedger:
 
     # --- decisions ------------------------------------------------------------------------
 
-    def _owned(self, conn, user_id: str, action_id: str) -> ActionRow:
+    def _owned(self, conn, user_id: str, action_id: str, expected_hash: str | None = None) -> ActionRow:
         row = store.lock_action(conn, action_id)
         if row is None or row.user_id != user_id:
             raise LookupError("没有找到这条改动")
+        if expected_hash is not None and row.content_hash != expected_hash:
+            raise ActionChanged()
         return row
 
     def _owned_plain(self, conn, user_id: str, action_id: str) -> ActionRow:
@@ -517,7 +534,7 @@ class ActionLedger:
             return store.get_action(conn, action_id)
 
     def approve(self, user_id: str, action_id: str, *,
-                draft: dict | None = None) -> ActionRow:
+                draft: dict | None = None, expected_hash: str | None = None) -> ActionRow:
         """Exactly-once approval. With `draft` (the user's edited version) a `proposed` row is first
         revised by its executor (content + hash, same transaction as the approval); a refused
         revision makes the row `failed` and nothing is executed.
@@ -536,16 +553,15 @@ class ActionLedger:
         5. A crash between 1 and 3 leaves `approved`; approving again re-runs 2-4 (safe: the
            apply_once key makes the effect run at most once)."""
         now = self._clock()
-        with self._pool.connection() as conn:
-            executor = self._executor(self._owned_plain(conn, user_id, action_id).kind)
-        revise = getattr(executor, "revise", None)
-        if draft is not None and revise is None:
-            raise NotDecidable("这类改动不能带修改后的草稿确认")
         revise_refused = False
         with self._pool.connection() as conn, conn.transaction():
-            row = self._owned(conn, user_id, action_id)
+            row = self._owned(conn, user_id, action_id, expected_hash)
             if row.status == "executed":
                 return row
+            executor = self._executor(row.kind)
+            revise = getattr(executor, "revise", None)
+            if draft is not None and revise is None:
+                raise NotDecidable("这类改动不能带修改后的草稿确认")
             check = getattr(executor, "check_approvable", None)
             if check is not None and row.status in ("proposed", "approved"):
                 check(row)            # NotDecidable rolls this transaction back: nothing moves
@@ -659,9 +675,10 @@ class ActionLedger:
                 return
         ex.decided(user_id, self._get(got.action_id))
 
-    def reject(self, user_id: str, action_id: str, *, detail: str = "") -> ActionRow:
+    def reject(self, user_id: str, action_id: str, *, detail: str = "",
+               expected_hash: str | None = None) -> ActionRow:
         with self._pool.connection() as conn, conn.transaction():
-            row = self._owned(conn, user_id, action_id)
+            row = self._owned(conn, user_id, action_id, expected_hash)
             if row.status == "rejected":
                 return row
             if row.status != "proposed":
@@ -680,11 +697,9 @@ class ActionLedger:
     def undo(self, user_id: str, action_id: str) -> ActionRow:
         """Executed `auto_undo` and `ask` rows go to the executor (ActionRefused -> NotDecidable);
         an `auto` row only when it has undo data and its kind's rule allows it (`can_undo`: the
-        assistant's suggestion actions), otherwise it has nothing to undo. One transaction under a transaction-scoped advisory
-        lock serializes concurrent undos of the same action (the lock is released at commit or
-        rollback, so it cannot leak; not a row lock: executors may touch the mirror row
-        themselves). The executor's return value is not stored."""
-        with self._pool.connection() as conn, conn.transaction():
+        assistant's suggestion actions). The undo advisory lock serializes attempts on the same
+        row. The executor and the final status write share its transaction."""
+        with pinned.wiki_transaction(self._pool) as conn:
             xact_lock(conn, f"undo:{action_id}")
             row = self._owned_plain(conn, user_id, action_id)
             ex = self._executor(row.kind)
@@ -695,14 +710,15 @@ class ActionLedger:
             if row.level == "auto" and not can_undo(row):
                 raise NotDecidable("这类改动不需要撤销")
             try:
-                ex.undo(user_id, row)
+                ex.undo(conn, user_id, row)
             except ActionRefused as e:
                 raise NotDecidable(e.detail, error_code=e.error_code,
                                    public_message=e.public_message or "This change cannot be undone now.",
                                    params=e.params) from e
-            # an executor may already have moved the row in its own commit (page + ledger atomic)
-            store.set_action_status(conn, action_id, status="undone", at=self._clock(),
-                                    from_statuses=("executed", "undone"))
+            if not store.set_action_status(conn, action_id, status="undone", at=self._clock(),
+                                           from_statuses=("executed", "undone")):
+                raise NotDecidable(error_code="undo_unavailable",
+                                   public_message="This change cannot be undone now.")
             return store.get_action(conn, action_id)
 
     def superseded(self, user_id: str, rows: Sequence[ActionRow]) -> frozenset[str]:

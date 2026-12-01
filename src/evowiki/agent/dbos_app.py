@@ -20,7 +20,8 @@ SYSTEM_SCHEMA = "dbos"
 #       11: assistant/wrapup.py); b3-9: every page / turn run records forge.pin (the turn's tool factory gets the turn's one
 #       harness.pack read): coding-agent RSI phase 2; b3-8: harness phase 1 (traces) on top of
 #       b3-7 page-write-speed. Bump only when a workflow's step structure changes (spec §1).
-APP_VERSION = "b3-10"
+# b3-11: bot_tick records its skip decision, orphan cleanup and idle-write kick as steps.
+APP_VERSION = "b3-11"
 _CONNINFO_KEYS = {"user", "password", "host", "port", "dbname"}
 
 

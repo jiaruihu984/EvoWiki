@@ -163,7 +163,7 @@ def dbos_env(db_url, tmp_path):
 
     def make(script, **kw):
         deps = build(tmp_path, script, **kw)
-        svc = AssistantService(deps, Applier(), DbosTurnRuns())
+        svc = AssistantService(deps, Applier(), DbosTurnRuns(db_url))
         turn_runs.install(svc)
         made["svc"] = svc
         return svc
@@ -214,6 +214,80 @@ def test_dbos_turn_streams_the_inline_events_and_logs_the_same_session(dbos_env,
     steps = [s["function_name"] for s in DBOS.list_workflow_steps(wid)]
     assert "llm.converse:assistant.turn" in steps and "assistant.append" in steps
     assert steps.count("llm.converse:assistant.turn") == 2
+
+
+def test_resending_a_finished_message_replays_its_stream_once(dbos_env):
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from evowiki.service.app import create_app
+    from tests.service.conftest import parse_sse
+
+    calls = []
+    svc = dbos_env([ChatTurn(text="original answer")], counter=calls)
+    client = TestClient(create_app(SimpleNamespace(assistant=svc)), base_url="http://127.0.0.1")
+    url = "/assistant/sessions/s1/messages"
+    headers = {"X-EvoWiki-User": "u1"}
+    message_id = "msg_00000000000000000001"
+    body = {"message_id": message_id, "text": "first"}
+    first = client.post(url, headers=headers, json=body)
+    again = client.post(url, headers=headers, json=body)
+    assert first.status_code == again.status_code == 200
+    events = parse_sse(first.text)
+    assert events[-1][0] == "done" and parse_sse(again.text) == events
+    assert f"id: {message_id}:0" in again.text
+    assert calls == [1] and workflow_id(svc) == f"turn:s1:{message_id}"
+    assert [e.payload["message_id"] for e in svc.turn_deps.store.entries("s1")
+            if e.type == "user"] == [message_id]
+
+
+@pytest.mark.parametrize("resend", [False, True], ids=["competing-service", "identical-post"])
+def test_concurrent_sends_admit_only_one_turn(dbos_env, db_url, monkeypatch, resend):
+    from concurrent.futures import ThreadPoolExecutor
+
+    import psycopg
+
+    model_gate = threading.Event()
+    svc = dbos_env([ChatTurn(text="one answer")], blocker=model_gate)
+    other = AssistantService(svc.turn_deps, Applier(), DbosTurnRuns(db_url))
+    before_start, release = threading.Event(), threading.Event()
+    start = svc._runs.start
+
+    def hold_start(job):
+        before_start.set()
+        assert release.wait(20)
+        start(job)
+
+    monkeypatch.setattr(svc._runs, "start", hold_start)
+    msg = MessageIn(message_id="msg_00000000000000000001", text="first")
+    second = msg if resend else MessageIn(message_id="msg_00000000000000000002", text="second")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(svc.send, "u1", "s1", msg)
+        try:
+            assert before_start.wait(10)
+            rival = pool.submit(other.send, "u1", "s1", second)
+            with psycopg.connect(db_url, autocommit=True) as conn:
+                # Wait until the rival reaches the database before publishing the first workflow.
+                wait_until(lambda: rival.done() or conn.execute(
+                    "select 1 from pg_locks where locktype = 'advisory' and not granted "
+                    "and database = (select oid from pg_database where datname = current_database())"
+                ).fetchone(), timeout=10)
+            release.set()
+            if resend:
+                replay = rival.result(timeout=10)
+            else:
+                with pytest.raises(SessionBusy):
+                    rival.result(timeout=10)
+        finally:
+            release.set()
+            model_gate.set()
+        result = list(first.result(timeout=10))[-1]
+        assert result.type == "done"
+        if resend:
+            assert list(replay)[-1] == result
+    assert workflow_id(svc) == f"turn:s1:{msg.message_id}"
+    assert sum(e.type == "user" for e in svc.turn_deps.store.entries("s1")) == 1
 
 
 def test_dbos_second_send_is_busy_while_the_turn_is_pending(dbos_env):
@@ -290,7 +364,7 @@ def test_dbos_a_follower_that_stops_early_does_not_cancel_the_turn(dbos_env):
 
 
 def test_dbos_start_fails_closed_when_dbos_is_not_launched(tmp_path):
-    svc = AssistantService(build(tmp_path, SCRIPT), Applier(), DbosTurnRuns())
+    svc = AssistantService(build(tmp_path, SCRIPT), Applier(), DbosTurnRuns(""))
     with pytest.raises(RuntimeError, match="not launched"):
         svc.send("u1", "s1", MSG)
     # the in-process lock was released
@@ -327,20 +401,20 @@ def test_dbos_replay_from_recorded_steps_does_not_rerun_them_or_duplicate_the_lo
 def test_dbos_start_called_directly_fails_closed_when_not_launched():
     job = TurnJob(session_id="s1", user_id="u1", message_id="m1", msg=MSG)
     with pytest.raises(turn_runs.AssistantUnavailable, match="not launched"):
-        DbosTurnRuns().start(job)
+        DbosTurnRuns("").start(job)
     with pytest.raises(turn_runs.AssistantUnavailable, match="not launched"):
-        DbosTurnRuns().busy("s1")
+        DbosTurnRuns("").busy("s1")
 
 
-def test_dbos_start_refuses_a_service_that_is_not_the_installed_one(dbos_env, tmp_path):
+def test_dbos_start_refuses_a_service_that_is_not_the_installed_one(dbos_env, tmp_path, db_url):
     svc = dbos_env(SCRIPT)                              # installed and bound
-    other = AssistantService(build(tmp_path, SCRIPT), Applier(), DbosTurnRuns())
+    other = AssistantService(build(tmp_path, SCRIPT), Applier(), DbosTurnRuns(db_url))
     with pytest.raises(RuntimeError, match="not the one sending"):
         other.send("u1", "s1", MSG)
     # and a runner nobody bound refuses too
     job = TurnJob(session_id="s1", user_id="u1", message_id="m1", msg=MSG)
     with pytest.raises(RuntimeError, match="not the one sending"):
-        DbosTurnRuns().start(job)
+        DbosTurnRuns(db_url).start(job)
     assert [e.type for e in svc.send("u1", "s1", MSG)][-1] == "done"     # the installed one works
 
 

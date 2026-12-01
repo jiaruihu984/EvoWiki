@@ -133,7 +133,7 @@ def test_lifespan_installs_the_assistant_and_a_turn_streams_on_dbos(durable_svc,
                           "scripted", lambda m, r: ChatTurn(text="答" * 100))})
     deps = TurnDeps(gateway=gateway, tools=tools(), store=MemorySessionStore(), data=Data(),
                     new_id=Ids(), clock=lambda: T0)
-    svc.assistant = AssistantService(deps, Applier(), DbosTurnRuns())
+    svc.assistant = AssistantService(deps, Applier(), DbosTurnRuns(svc.pool.conninfo))
     h = {"X-EvoWiki-User": "u1"}
     at_launch = {}
     real_launch = dbos_app.launch

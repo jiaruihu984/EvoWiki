@@ -55,7 +55,7 @@ class FakeExecutor:
     def rejected(self, user_id, action):
         self.rejects.append(action.action_id)
 
-    def undo(self, user_id, action):
+    def undo(self, conn, user_id, action):
         self.undos.append(action.action_id)
         return {}
 
@@ -242,7 +242,7 @@ def test_undo_refused_is_409_and_proposed_not_undoable(env):
     pool, clock, _, _ = env
 
     class NoUndo(FakeExecutor):
-        def undo(self, user_id, action):
+        def undo(self, conn, user_id, action):
             raise ActionRefused("已经改过了")
 
     ledger = ActionLedger(pool, clock, new_id, {"assistant_edit": NoUndo(pool)})
@@ -314,10 +314,10 @@ def test_concurrent_undos_run_the_executor_once(env):
             super().__init__(pool)
             self.entered = threading.Event()
 
-        def undo(self, user_id, action):
+        def undo(self, conn, user_id, action):
             self.entered.set()
             assert release.wait(10)
-            return super().undo(user_id, action)
+            return super().undo(conn, user_id, action)
 
     ex = Slow(pool)
     ledger = ActionLedger(pool, clock, new_id, {"assistant_edit": ex})

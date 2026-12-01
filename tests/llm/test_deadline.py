@@ -203,13 +203,15 @@ def test_runtime_providers_get_the_abortable_http_client(monkeypatch):
 def test_gateway_audits_the_deadline_as_a_provider_error_with_latency():
     ref = ModelRef(provider="deepseek-nothink", model="deepseek-v4-pro")
     attempts = MemoryAttemptLog()
+    waits = []
     with server("trickle") as srv:
         gw = Gateway(GatewayConfig(generator=ref, verifier=ref, allow_single_provider=True),
                      MemoryCallLog(), mode="record", attempts=attempts, record_max_attempts=3,
+                     sleep=waits.append,
                      providers={"deepseek-nothink": deepseek(srv.url, 0.5)})
         with pytest.raises(ProviderTransientError):
             gw.call("generator", REQ, Answer)
-        assert srv.requests == 1     # a transient error is never retried by the gateway
+        assert srv.requests == 1 and waits == []
     [row] = attempts.attempts()
     # a non-streamed request at its total deadline may be queued or still working: a timeout
     assert row.status == "provider_error" and row.error_type == "ProviderTimeoutError"

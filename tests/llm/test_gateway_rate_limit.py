@@ -1,6 +1,8 @@
-"""HTTP 429 at the gateway (RATE_LIMIT_*): waited out, one llm_call however many tries, every try audited,
-never after text was shown, never past the limit. Scripted provider, no paid call."""
+"""Gateway retries before visible output. Each send is audited and one success is recorded."""
 
+import time
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +13,13 @@ from evowiki.llm.deadline import RequestCancelled, cancel_scope, cancellable_sle
 from evowiki.llm.gateway import RATE_LIMIT_RETRIES, RATE_LIMIT_WAIT_MAX_S, Gateway
 from evowiki.llm.log import AttemptLog, CallLog
 from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef, ProviderResponse
-from evowiki.llm.providers import ProviderBusyError, _sdk_call
+from evowiki.llm.providers import (
+    DeepSeekProvider,
+    ProviderBusyError,
+    ProviderTransientError,
+    _sdk_call,
+)
+from tests.llm.test_providers_transient import _http_error, _Recorder
 
 REF = ModelRef(provider="p", model="m")
 CFG = GatewayConfig(generator=REF, verifier=REF, allow_single_provider=True)
@@ -53,10 +61,10 @@ class Fake:
         return ProviderResponse(raw_output=self._next(), model_version="v", cost=0.001)
 
 
-def gateway(tmp_path, fake):
+def gateway(tmp_path, fake, *, record_max_attempts=1):
     waits, calls, attempts = [], CallLog(tmp_path / "c.jsonl"), AttemptLog(tmp_path / "a.jsonl")
     g = Gateway(CFG, calls, mode="record", providers={"p": fake}, attempts=attempts,
-                record_max_attempts=1, sleep=waits.append)
+                record_max_attempts=record_max_attempts, sleep=waits.append)
     return g, waits, calls, attempts
 
 
@@ -75,6 +83,41 @@ def test_the_structured_call_takes_the_same_path(tmp_path):
     g, waits, calls, _ = gateway(tmp_path, fake)
     assert g.call("generator", ASK, Out)[0].a == 1
     assert fake.sends == 2 and len(waits) == 1 and len(calls.calls()) == 1
+
+
+def test_transient_failure_then_success_is_one_result_and_two_audited_sends(tmp_path):
+    fake = Fake(ProviderTransientError("HTTP 529", model_version="v", cost=0.01), ChatTurn(text="答"))
+    g, waits, calls, attempts = gateway(tmp_path, fake)
+    turn, call = g.converse("generator", CHAT)
+    assert turn.text == "答" and [c.id for c in calls.calls()] == [call.id]
+    assert fake.sends == 2 and len(waits) == 1 and 0.75 <= waits[0] <= 1
+    failed, accepted = attempts.attempts()
+    assert (failed.status, failed.model_version, failed.cost) == ("provider_error", "v", 0.01)
+    assert accepted.status == "accepted" and failed.input_hash == accepted.input_hash == call.input_hash
+
+
+def test_record_mode_stops_after_three_transient_failures(tmp_path):
+    fake = Fake(*(ProviderTransientError("down") for _ in range(3)), '{"a": 1}')
+    g, waits, calls, attempts = gateway(tmp_path, fake, record_max_attempts=3)
+    with pytest.raises(ProviderTransientError):
+        g.call("generator", ASK, Out)
+    assert fake.sends == 3 and calls.calls() == []
+    assert [a.status for a in attempts.attempts()] == ["provider_error"] * 3
+    assert len(waits) == 2 and 0.75 <= waits[0] <= 1 and 1.5 <= waits[1] <= 2
+
+
+def test_phase_timeout_retries_only_while_backoff_fits_the_total_deadline(tmp_path, monkeypatch):
+    client = _Recorder(_http_error("openai", "timeout"))
+    provider = DeepSeekProvider(client=client, env={}, timeout_for=lambda _: 2.5)
+    g, waits, _, attempts = gateway(tmp_path, provider)
+    monkeypatch.setattr("evowiki.llm.gateway.time",
+                        SimpleNamespace(monotonic=lambda: sum(waits), perf_counter=time.perf_counter))
+    monkeypatch.setattr("evowiki.llm.gateway.random.random", lambda: 0.0)
+    with pytest.raises(ProviderTransientError):
+        g.converse("generator", CHAT)
+    assert waits == [1.0]  # 1.5 s remain, too short for the second backoff
+    assert [call["timeout"] for call in client.calls] == [2.5, 1.5]
+    assert [a.status for a in attempts.attempts()] == ["provider_error"] * 2
 
 
 def test_retry_after_is_honoured(tmp_path):
@@ -123,13 +166,34 @@ def test_a_stopped_run_ends_the_wait():
         cancellable_sleep(30)
 
 
-def test_the_provider_reads_retry_after():
+def sdk_rate_limit(header):
     class TooMany(Exception):
         status_code = 429
-        response = SimpleNamespace(headers={"retry-after": "4"})
+        response = SimpleNamespace(headers={"retry-after": header})
 
     def send(**_):
         raise TooMany("x")
     with pytest.raises(ProviderBusyError) as e:
         _sdk_call("p", SimpleNamespace(purpose="t", subject="s"), send)
-    assert e.value.rate_limited and e.value.retry_after == 4.0
+    return e.value
+
+
+def test_the_provider_reads_retry_after():
+    error = sdk_rate_limit("4")
+    assert error.rate_limited and error.retry_after == 4.0
+
+
+@pytest.mark.parametrize("delay", [-5, 7, 30, 31])
+def test_http_date_retry_after_controls_the_gateway_wait(tmp_path, monkeypatch, delay):
+    now = datetime(2026, 11, 27, tzinfo=UTC)
+    monkeypatch.setattr("evowiki.llm.providers.time.time", now.timestamp)
+    date = format_datetime(now + timedelta(seconds=delay), usegmt=True)
+    fake = Fake(sdk_rate_limit(date), ChatTurn(text="答"))
+    g, waits, _, _ = gateway(tmp_path, fake)
+    if delay > RATE_LIMIT_WAIT_MAX_S:
+        with pytest.raises(ProviderBusyError):
+            g.converse("generator", CHAT)
+        assert waits == [] and fake.sends == 1
+    else:
+        turn, _ = g.converse("generator", CHAT)
+        assert waits == [max(0, delay)] and fake.sends == 2 and turn.text == "答"

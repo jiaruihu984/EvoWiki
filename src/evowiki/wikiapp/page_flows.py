@@ -47,7 +47,7 @@ from evowiki.wikiapp.organize import Writing, write_page
 from evowiki.wikiapp.page_run_store import PageRunStore, RunStatus
 from evowiki.wikiapp.page_runs import END_EVENTS, STREAM_KEY, PageJob, PageRun, encode_item
 from evowiki.wikiapp.refine_spec import WikiSpecSource
-from evowiki.wikiapp.repo import Commit, Repo, WikiConflict, WikiInvalid
+from evowiki.wikiapp.repo import Commit, PageRunStopped, Repo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.wiki_schemas import ErrorEvent, RewriteDoneEvent
 
 if TYPE_CHECKING:
@@ -125,7 +125,7 @@ def _write(job: PageJob, run_id: str, emit: Callable[[str, BaseModel], None],
     if gw is None:
         emit("error", ErrorEvent(code="llm_unavailable", retryable=False, detail="请切换模型重试"))
         return 0.0
-    repo = DurableRepo(deps.repo)
+    repo = DurableRepo(deps.repo, page_run_id=run_id)
     run = PageRun(run_id, job.user_id, job.page_id, job.origin, emit,
                   on_spend=None if progress is None else progress.spend)
     write_page(run, repo, gw, now=job.now, new_id=durable.ids(deps.new_id),
@@ -143,7 +143,7 @@ def _feedback(job: PageJob, run_id: str, emit: Callable[[str, BaseModel], None],
     if gw is None:
         emit("error", ErrorEvent(code="llm_unavailable", retryable=False, detail="请切换模型重试"))
         return
-    repo = DurableRepo(deps.repo)
+    repo = DurableRepo(deps.repo, page_run_id=run_id)
     run = PageRun(run_id, job.user_id, job.page_id, job.origin, emit)
     fb = job.feedback
     snap = repo.load(job.user_id)
@@ -192,6 +192,8 @@ def _record_rewrite_failure(repo: Repo, uid: str, page_id: str, version: int, fa
         except WikiConflict:
             if attempt == FAILURE_TRIES - 1:
                 log.error("failed rsi rewrite of %s/%s not recorded (conflicts)", uid, page_id)
+        except PageRunStopped:
+            raise
         except Exception:  # broad on purpose: a background run must end with its own result
             log.exception("failed rsi rewrite of %s/%s not recorded", uid, page_id)
             return
@@ -217,7 +219,7 @@ def _refine(job: PageJob, run_id: str, emit: Callable[[str, BaseModel], None],
     out: ErrorEvent | None = None
     res = None
     try:
-        res = deep.durable_copy().run(job.user_id, rj, scope)
+        res = deep.durable_copy(page_run_id=run_id).run(job.user_id, rj, scope)
         if res.job.stage == "failed":
             failure = str(res.job.failure or "failed")
             if failure in ("llm_busy", "llm_timeout"):     # the detail is the line shown
@@ -234,12 +236,14 @@ def _refine(job: PageJob, run_id: str, emit: Callable[[str, BaseModel], None],
         failure = "error"
         out = ErrorEvent(code="internal", retryable=True,
                          detail=f"{type(exc).__name__}: {exc}"[:500])
+    if res is not None and res.job.stage == "cancelled":
+        raise PageRunStopped(run_id)
     if failure is not None and job.kind in REWRITE_KINDS:
         log.warning("%s rewrite of %s/%s failed (%s)", job.kind.split("_")[0], job.user_id,
                     job.page_id, failure)
         if args.spec_version is None:
             raise ValueError("a lazy rewrite carries the spec version it ran under")
-        _record_rewrite_failure(DurableRepo(deps.repo), job.user_id, job.page_id,
+        _record_rewrite_failure(DurableRepo(deps.repo, page_run_id=run_id), job.user_id, job.page_id,
                                 args.spec_version, failure, kind=_MARK_OF[job.kind],
                                 sections=scope.sections if scope is not None else (),
                                 now=durable.now(deps.clock),
@@ -359,8 +363,8 @@ def _with_predecessors(job: PageJob, deps: PageDeps) -> PageJob:
               user=lambda a: a["job"].user_id, input=lambda a: {"job_id": a["run_id"]})
 def execute(job: PageJob, run_id: str, emit: Callable[[str, BaseModel], None],
             deps: PageDeps) -> RunStatus:
-    """Runs the job; returns its final status (`done` when the last item was `done`). Always ends
-    the item stream with `done` or `error` (an unexpected exception becomes `internal`)."""
+    """Runs the job; returns its final status (`done` when the last item was `done`). Ends
+    the item stream with `done` or `error` except when a stop fences the commit."""
     last: list[str] = []
     held: list[tuple[str, BaseModel]] = []    # the first end event and anything after it
     progress = _Progress(deps.store, run_id)
@@ -398,6 +402,11 @@ def execute(job: PageJob, run_id: str, emit: Callable[[str, BaseModel], None],
         if ended() is None:
             tee("error", ErrorEvent(code="internal", retryable=True,
                                     detail="write run ended without done"))
+    except PageRunStopped:
+        finished = durable.now(deps.clock)
+        durable.step("run.finish", lambda: deps.store.finish(
+            run_id, "failed", finished, failure="cancelled") or True)
+        return "failed"
     except Exception as exc:    # fail closed: the follower gets an error event, the row `failed`
         log.exception("page run %s for %s/%s crashed", run_id, job.user_id, job.page_id)
         if ended() is None:

@@ -1170,9 +1170,10 @@ def test_path_actions_use_the_path_scope_and_the_router_refuses_unknown_ops(env)
     assert action_level(env.ledger, "u1", "goal_deadline") == ("ask", "path")
     router = PathEditRouter(env.ex["path_edit"], object())
     row = type("R", (), {"content": {"op": "shuffle"}})()
-    for call in (lambda: router.execute("u1", row, None), lambda: router.undo("u1", row)):
-        with pytest.raises(ActionRefused, match="不认识"):
-            call()
+    with env.pool.connection() as conn:
+        for call in (lambda: router.execute("u1", row, None), lambda: router.undo(conn, "u1", row)):
+            with pytest.raises(ActionRefused, match="不认识"):
+                call()
 
 
 # --- the row's question (`covers` of the assistant's page spec) ----------------------------

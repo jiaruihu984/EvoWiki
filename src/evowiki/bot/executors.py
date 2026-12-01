@@ -13,6 +13,7 @@ from evowiki.store import bot as store
 from evowiki.store import pinned
 from evowiki.store import prompts as prompt_store
 from evowiki.teach.approval import PendingGone, PendingStale
+from evowiki.teach.change_source import source_for
 
 log = logging.getLogger(__name__)
 
@@ -26,7 +27,7 @@ class RsiMirrorExecutor:
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         raise ActionRefused(UNDO_REFUSED)
 
 
@@ -36,7 +37,7 @@ UNDO_GONE = "这条调整已经不在了"
 
 
 class RsiExecutor(RsiMirrorExecutor):
-    """`rsi_patch` / `rsi_method` rows. An executed row is a mirror (undone in the RSI list); a
+    """`rsi_patch` / `rsi_method` rows. An executed row mirrors a native change and undo restores it; a
     `proposed` row is a change the RSI cycle left waiting for the user (their teaching_params /
     rsi level was ask, `teach.approval`): approve applies it through `RsiCycle.approve_pending`
     with the ledger's effect inside the transaction that commits it (`store.pinned`: the RSI
@@ -50,22 +51,21 @@ class RsiExecutor(RsiMirrorExecutor):
     reject); if closing the record fails, the next cycle closes it from the ledger's rejected
     row (`RsiCycle._close_rejected`)."""
 
-    def __init__(self, pool, cycle_for: Callable[[str, bool], Any], clock: Callable[[], datetime],
-                 undo_for: Callable[[str, str], Any] | None = None):
+    def __init__(self, pool, cycle_for: Callable[[str, bool], Any], clock: Callable[[], datetime]):
         self._pool, self._cycle_for, self._clock = pool, cycle_for, clock
-        self._undo_for = undo_for
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
-        """An executed mirror: the RSI change itself is undone (`undo_for(user, change id)`, the
-        RSI list's own undo: `service.rsi_runs.undo_rsi_change`; LookupError gone, ValueError
-        refused), so a chat undo needs no detour through 参数; its store moves this mirror row to
-        `undone`. Refusal diagnostics stay in the audit; explicit public fields cross the
-        error boundary. A busy cycle (409) propagates."""
-        if self._undo_for is None:
-            raise ActionRefused(UNDO_REFUSED)
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
+        """The native RSI stores join the ledger transaction through the pool pin."""
         ref = self._ref(action)
         try:
-            self._undo_for(user_id, ref)
+            with self._cycle_for(user_id, True) as cycle:
+                source = source_for(cycle.sources, ref)
+                if source is not None:
+                    source.undo(user_id, ref, now=self._clock())
+                elif action.kind == "rsi_method":
+                    cycle.undo_method(user_id, ref, now=self._clock())
+                else:
+                    cycle.undo(user_id, ref, now=self._clock())
         except LookupError as exc:
             raise ActionRefused(UNDO_GONE) from exc
         except ValueError as exc:
@@ -119,8 +119,8 @@ class PreferenceExecutor:
     the counter this click added: nothing to take back). Counter, card and ledger status move in
     one transaction."""
 
-    def __init__(self, pool, clock: Callable[[], datetime]):
-        self._pool, self._clock = pool, clock
+    def __init__(self, clock: Callable[[], datetime]):
+        self._clock = clock
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
         raise ActionRefused("这条偏好已经记录了")
@@ -128,24 +128,21 @@ class PreferenceExecutor:
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         now = self._clock()
-        with self._pool.connection() as conn, conn.transaction():
-            key = action.content["dedup_key"]
-            c = store.get_counters(conn, user_id, key)
-            n = c.not_interested
-            if action.content.get("accepted", c.accepted) == c.accepted:
-                n = max(0, n - 1)
-                last = c.last_not_interested_at if n else None
-                previous = action.content.get("previous_at")
-                if n and previous and last == action.created_at:
-                    last = datetime.fromisoformat(previous)
-                store.put_counters(conn, user_id, key, replace(
-                    c, not_interested=n, last_not_interested_at=last))
-            sid = action.content.get("suggestion_id")
-            restored = sid is not None and store.restore_shown(conn, sid, now)
-            store.set_action_status(conn, action.action_id, status="undone", at=now,
-                                    from_statuses=("executed",))
+        key = action.content["dedup_key"]
+        sid = action.content.get("suggestion_id")
+        restored = sid is not None and store.restore_shown(conn, sid, now)
+        c = store.lock_counters(conn, user_id, key)
+        n = c.not_interested
+        if action.content.get("accepted", c.accepted) == c.accepted:
+            n = max(0, n - 1)
+            last = c.last_not_interested_at if n else None
+            previous = action.content.get("previous_at")
+            if n and previous and last == action.created_at:
+                last = datetime.fromisoformat(previous)
+            store.put_counters(conn, user_id, key, replace(
+                c, not_interested=n, last_not_interested_at=last))
         return {"counter": n, "card_restored": restored}
 
 
@@ -160,8 +157,8 @@ class PromptOverrideExecutor:
     when the step's wording changed again since: undo the later change first. Override and ledger
     status move in one transaction."""
 
-    def __init__(self, pool, clock: Callable[[], datetime]):
-        self._pool, self._clock = pool, clock
+    def __init__(self, clock: Callable[[], datetime]):
+        self._clock = clock
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
         raise ActionRefused("这条修改已经生效了")
@@ -169,7 +166,7 @@ class PromptOverrideExecutor:
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         content = action.content if isinstance(action.content, dict) else {}
         key, before, after = content.get("step"), content.get("before"), content.get("after")
         if (not isinstance(key, str) or key not in STEP_BY_KEY or "before" not in content
@@ -178,22 +175,21 @@ class PromptOverrideExecutor:
             raise ActionRefused(PROMPT_BROKEN, public_message=PROMPT_BROKEN, code="prompt_record_incomplete")          # a malformed row: 409, never a crash
         name = STEP_BY_KEY[key].name
         now = self._clock()
-        with self._pool.connection() as conn, conn.transaction():
-            prompt_store.lock_step(conn, user_id, key)
-            # a later change of the same step (even one that came back to this text: A→B→A) must
-            # be undone first; the text check also covers anything written outside the ledger
-            if prompt_store.newer_change(conn, user_id, key, action.created_at,
-                                         action.action_id):
-                raise ActionRefused(PROMPT_CHANGED.format(name=name), public_message=PROMPT_CHANGED,
-                                    code="prompt_changed", params={"name": name})
-            if prompt_store.get_override(conn, user_id, key) != after:
-                # the old-format cleanup (reading-mode spec §7 item 1) is no ledger row to undo
-                message = PROMPT_RETIRED if prompt_store.retired(conn, user_id, key) else PROMPT_CHANGED
-                raise ActionRefused(message.format(name=name), public_message=message,
-                                    code="prompt_retired" if message == PROMPT_RETIRED else "prompt_changed",
-                                    params={"name": name})
-            prompt_store.set_override(conn, user_id, key, before, now, source=prompt_store.source_before(
-                conn, user_id, key, before, action.created_at))
-            store.set_action_status(conn, action.action_id, status="undone", at=now,
-                                    from_statuses=("executed",))
+        prompt_store.lock_step(conn, user_id, key)
+        # a later change of the same step (even one that came back to this text: A→B→A) must
+        # be undone first; the text check also covers anything written outside the ledger
+        if prompt_store.newer_change(conn, user_id, key, action.created_at,
+                                     action.action_id):
+            raise ActionRefused(PROMPT_CHANGED.format(name=name), public_message=PROMPT_CHANGED,
+                                code="prompt_changed", params={"name": name})
+        if prompt_store.get_override(conn, user_id, key) != after:
+            # the old-format cleanup (reading-mode spec §7 item 1) is no ledger row to undo
+            message = PROMPT_RETIRED if prompt_store.retired(conn, user_id, key) else PROMPT_CHANGED
+            raise ActionRefused(message.format(name=name), public_message=message,
+                                code="prompt_retired" if message == PROMPT_RETIRED else "prompt_changed",
+                                params={"name": name})
+        prompt_store.set_override(conn, user_id, key, before, now, source=prompt_store.source_before(
+            conn, user_id, key, before, action.created_at))
+        store.set_action_status(conn, action.action_id, status="undone", at=now,
+                                from_statuses=("executed",))
         return {"step": key, "restored": before}

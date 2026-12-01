@@ -48,6 +48,14 @@ def _a2_off(monkeypatch):
 
 
 @pytest.fixture
+def no_transient_retry(monkeypatch):
+    """One scripted transient failure stands for a provider that stays down."""
+    from evowiki.llm import gateway
+
+    monkeypatch.setattr(gateway, "TRANSIENT_RETRIES", 0)
+
+
+@pytest.fixture
 def graph() -> ContentGraph:
     return load_graph(FIXTURES / "seed_graph.json")
 

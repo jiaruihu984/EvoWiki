@@ -13,8 +13,10 @@ from evowiki.bot.bot_schemas import (
     ApproveIn,
     BadgeOut,
     DraftIn,
+    ExpectedHashIn,
     PauseIn,
     ReactIn,
+    RejectIn,
     ReviewReactIn,
     ReviewReminderOut,
     SuggestionOut,
@@ -154,10 +156,10 @@ def list_actions(svc: Svc, uid: User, status: ActionStatus | None = None):
 
 
 @router.post("/actions/{action_id}/approve", response_model=ActionOut)
-def approve_action(action_id: str, svc: Svc, uid: User, body: ApproveIn | None = None):
+def approve_action(action_id: str, svc: Svc, uid: User, body: ApproveIn):
     check_user(svc, uid)
-    draft = body.draft if body is not None else None
-    return _out_of(svc, uid, [_ledger(svc).approve(uid, action_id, draft=draft)])[0]
+    row = _ledger(svc).approve(uid, action_id, draft=body.draft, expected_hash=body.expected_hash)
+    return _out_of(svc, uid, [row])[0]
 
 
 @router.post("/actions/{action_id}/draft", response_model=ActionOut)
@@ -167,14 +169,14 @@ def edit_draft(action_id: str, body: DraftIn, svc: Svc, uid: User):
     waiting any more, or the edit is refused (its text); 404: not the user's row."""
     check_user(svc, uid)
     try:
-        row = _ledger(svc).edit_draft(uid, action_id, body.draft)
+        row = _ledger(svc).edit_draft(uid, action_id, body.draft, expected_hash=body.expected_hash)
     except ActionRefused as exc:
         raise HTTPException(status_code=409, detail=exc.detail) from exc
     return _out_of(svc, uid, [row])[0]
 
 
 @router.post("/actions/{action_id}/redraft", response_model=ActionOut)
-def redraft_action(action_id: str, svc: Svc, uid: User):
+def redraft_action(action_id: str, svc: Svc, uid: User, body: ExpectedHashIn):
     """重试 on an in-page draft that no longer fits its page (the page changed where the draft goes):
     composed again for the same request against the page as it is now. A practice (加交互): the
     same row with a new draft, waiting again (a model call, answered when it is done). A materials
@@ -183,16 +185,12 @@ def redraft_action(action_id: str, svc: Svc, uid: User):
     404: not the user's row."""
     check_user(svc, uid)
     ledger = _ledger(svc)
-    row = ledger.get(uid, action_id)
-    if row is None:
-        raise LookupError(f"没有这条改动：{action_id}")
+    row = ledger.redraft_base(uid, action_id, body.expected_hash)
     try:
         if row.kind == PAGE_REVISE:
-            if not (row.status == "proposed" or row.status == "failed"):
-                raise HTTPException(status_code=409, detail="这份草稿已经处理过了")
             out = restart_revise(svc, uid, row)
         else:
-            out = ledger.redraft(uid, action_id)
+            out = ledger.redraft(uid, action_id, expected_hash=body.expected_hash)
     except ActionRefused as exc:
         raise HTTPException(status_code=409, detail=exc.detail) from exc
     except RevisePending as exc:
@@ -201,9 +199,9 @@ def redraft_action(action_id: str, svc: Svc, uid: User):
 
 
 @router.post("/actions/{action_id}/reject", response_model=ActionOut)
-def reject_action(action_id: str, svc: Svc, uid: User, tasks: BackgroundTasks):
+def reject_action(action_id: str, svc: Svc, uid: User, tasks: BackgroundTasks, body: RejectIn | None = None):
     check_user(svc, uid)
-    row = _ledger(svc).reject(uid, action_id)
+    row = _ledger(svc).reject(uid, action_id, expected_hash=body.expected_hash if body else None)
     _tick_if_assistant(svc, uid, row, tasks)
     return _out_of(svc, uid, [row])[0]
 

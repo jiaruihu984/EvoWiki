@@ -1219,6 +1219,12 @@ class FileOut(BaseModel):
     organized: bool                          # False: the page has no text (yet)
 
 
+class PageChangesOut(BaseModel):
+    seq: int
+    pages: list[str]
+    truncated: bool
+
+
 class WriteOut(BaseModel):
     """GET /wiki/writes: where one page's write is (spec 2026-10-15 §4). `queued`: behind the
     user's other page run; `planning`: running, no outline yet; `writing`: `section` of `of`

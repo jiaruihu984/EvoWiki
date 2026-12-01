@@ -1,5 +1,5 @@
 /**
- * The writes watcher (assistant-actions Task 13): ONE background poll of GET /wiki/writes (no ids), independent of which
+ * The writes watcher polls GET /wiki/writes and the note change feed on one clock, independent of which
  * panel or tab is open. It makes the wiki files follow the Bot's (and the assistant's) page writes:
  *
  * - a page enters planning -> its file appears (frontmatter `evowiki-status: writing`) and the file tree shows 「正在写」;
@@ -18,7 +18,7 @@
  * rows): each `track()`s with the time it next wants a read and reads right after the watcher's, from that snapshot or,
  * for a page not in it, from its own lookup. Without a watcher (the demo) a `WritesClock` ticks the trackers alone.
  */
-import type { WriteOut } from "./schema";
+import type { PageChangesOut, WriteOut } from "./schema";
 import type { WikiApi } from "./api";
 import type { FileOut, OrganizeEvent, PageOut, SectionOut } from "./schema";
 
@@ -43,7 +43,19 @@ const LIVE = new Set(["queued", "planning", "writing"]);
 /** The kinds whose run stream is the organize events (a section rewrite has its own events and no file to create). */
 const ORGANIZE_KINDS = new Set(["organize", "prefetch"]);
 
+export interface ChangeCursor {
+  load(): number | undefined;
+  save(seq: number): Promise<void>;
+}
+
+export interface NoteChanges extends ChangeCursor {
+  changesSince(since: number): Promise<PageChangesOut>;
+  known(): Promise<string[]>;
+  dirty: Set<string>;
+}
+
 export interface WatcherHost {
+  changes?: NoteChanges & { sync(id: string, valid: () => boolean): Promise<boolean> };
   api: Pick<WikiApi, "writes" | "files" | "runStream">;
   /** Conn-tracked, like WikiController.call. */
   call<T>(f: () => Promise<T>): Promise<T>;
@@ -232,7 +244,8 @@ export class WritesWatcher extends WritesClock {
   private readonly identities = new Map<string, { runId: string }>();
   private generation = 0;
   private first = true;
-  private recovering = false;
+  private recovering: Promise<void> | null = null;
+  private readingChanges = false;
   private readonly subs = new Set<() => void>();
 
   constructor(private readonly host: WatcherHost, now: () => number = () => Date.now()) { super(now); }
@@ -290,13 +303,12 @@ export class WritesWatcher extends WritesClock {
       // The server can finish before a disconnected foreground stream releases ownership. Keep its end pending
       // until the stream's outcome is known instead of forgetting the page when it first leaves the live list.
       for (const id of this.skipped) if (!cur.has(id) && !this.host.foreground(id)) this.left(id);
-      if (this.first && !this.recovering) {
-        this.recovering = true;
+      if (this.first && this.recovering === null) {
         const valid = (id: string): boolean => !this.stopped && this.generation === generation && !this.live.has(id) && !this.host.foreground(id);
-        void Promise.resolve().then(async () => this.host.started?.(new Set(cur.keys()), valid))
+        this.recovering = Promise.resolve().then(async () => this.host.started?.(new Set(cur.keys()), valid))
           .then((ok) => { if (this.generation !== generation) return; if (ok !== false) this.first = false; else this.schedule(POLL_MS); },
             (e: unknown) => { console.warn("EvoWiki: could not recover unfinished file syncs", e); this.schedule(POLL_MS); })
-          .finally(() => { this.recovering = false; });
+          .finally(() => { this.recovering = null; });
       }
       for (const [id, w] of cur) {
         // 停止 or a failed foreground stream while the server's run goes on: the watcher takes the page back
@@ -309,8 +321,43 @@ export class WritesWatcher extends WritesClock {
           && !this.finished.has(id) && !this.skipped.has(id)) void this.follow(id);
       }
       this.runEnds();
+      // A busy foreground action can delay a note read. Keep following live streams meanwhile.
+      if (this.host.changes && !this.readingChanges) {
+        this.readingChanges = true;
+        void this.syncChanges(this.host.changes, generation)
+          .catch((e: unknown) => console.warn("EvoWiki: could not sync changed pages", e))
+          .finally(() => { this.readingChanges = false; });
+      }
       return cur.size > 0 || this.skipped.size > 0 || this.pendingEnd.size > 0 || this.ending.size > 0 ? POLL_MS : IDLE_MS;
     }
+  }
+
+  private async syncChanges(feed: NonNullable<WatcherHost["changes"]>, generation: number): Promise<void> {
+    const active = (): boolean => !this.stopped && generation === this.generation && this.host.active();
+    const since = feed.load();
+    const batch = await this.host.call(() => feed.changesSince(since ?? 0));
+    // Recovery may remove an empty, half-written note. Let it finish before listing or syncing its file.
+    if (this.recovering) await this.recovering;
+    if (!active()) return;
+    const full = since === undefined || batch.truncated;
+    if (full || batch.pages.length || feed.dirty.size) {
+      const known = new Set(await feed.known());
+      for (const id of feed.dirty) if (!known.has(id)) feed.dirty.delete(id);
+      const ids = full ? known : new Set([...batch.pages, ...feed.dirty]);
+      let ok = true;
+      for (const id of ids) {
+        if (!active()) return;
+        const owned = (): boolean => this.follows.has(id) || this.host.foreground(id);
+        if (!known.has(id) || owned()) continue;
+        // An end read already underway might predate this event. Retry after it settles.
+        if (this.pendingEnd.has(id)) { ok = false; continue; }
+        const run = this.identities.get(id);
+        const valid = (): boolean => active() && !owned() && this.identities.get(id) === run;
+        if (!(await feed.sync(id, valid)) || !valid()) ok = false;
+      }
+      if (!ok) return;
+    }
+    if (active() && since !== batch.seq) await feed.save(batch.seq);
   }
 
   /** The write left the live list: a followed one gets its end sync once (unless the stream's done already got it). */

@@ -48,6 +48,35 @@ def meter(pool, clock):
     return PgUsageMeter(pool, clock=clock, tz=UTC)
 
 
+def test_model_change_during_routing_applies_to_the_next_call(pool, meter, monkeypatch):
+    from evowiki.llm.prices import PriceTable
+    from evowiki.llm.usage_control import UsageControl
+    from evowiki.runtime.models import runtime_model_configs
+    from evowiki.store import usage
+
+    old, new = "deepseek/deepseek-v4-pro", "openai/gpt-5.2"
+    configs = runtime_model_configs({"OPENAI_API_KEY": "fake", "DEEPSEEK_API_KEY": "fake"})
+    router = UsageControl(meter, PriceTable({}), tiers=meter, model_configs=configs)
+    with pool.connection() as conn:
+        usage.set_model_choice(conn, "u1", ["page"], old, "low", now=NOW)
+    read = usage.chosen_models
+    reads = []
+
+    def switch_after_read(conn, uid):
+        picks = read(conn, uid)
+        reads.append(picks["page"])
+        if len(reads) == 1:
+            with pool.connection() as writer:
+                usage.set_model_choice(writer, uid, ["page"], new, "xhigh", now=NOW)
+        return picks
+
+    monkeypatch.setattr(usage, "chosen_models", switch_after_read)
+    for expected in [(old, "low"), (new, "xhigh")]:
+        ref = router.config_for(PAGE, configs[old]["good"]).generator
+        assert (f"{ref.provider}/{ref.model}", ref.reasoning_effort) == expected
+    assert reads == [old, new]
+
+
 def test_record_and_spend_by_group(pool, meter):
     meter.record(PAGE, "page.write", U(0.0014), replayed=False)
     meter.record(PAGE, "page.write", U(0.0014), replayed=False)

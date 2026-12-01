@@ -50,7 +50,7 @@ function waitText(act: ActionOut): string {
 }
 
 /** One wait's bar. `off`: its buttons are disabled (a write is out, offline, not set up, the demo). */
-export function waitBar(act: ActionOut, off: boolean, decide: (id: string, op: "approve" | "reject") => void): HTMLDivElement {
+export function waitBar(act: ActionOut, off: boolean, decide: (id: string, op: "approve" | "reject", hash: string) => void): HTMLDivElement {
   const b = el("div", "revbar");
   b.setAttribute("role", "region");
   localizedAttribute(b, "aria-label", () => (C.waitAria));
@@ -59,13 +59,13 @@ export function waitBar(act: ActionOut, off: boolean, decide: (id: string, op: "
   const why = act.why.trim();
   if (why !== "") b.append(qTip(why, () => (C.waitWhy)));
   const acts = el("span", "rb-acts");
-  const ok = btn(approveText(act), "primary sm", () => decide(act.action_id, "approve"));
+  const ok = btn(approveText(act), "primary sm", () => decide(act.action_id, "approve", act.content_hash));
   ok.dataset.action = "bot-approve";
   ok.disabled = off;
   acts.append(ok);
   // B3 refuses a reject on an approved row (a 429 left it there): only the yes button (retry) is offered.
   if (act.status !== "approved") {
-    const no = btn(() => (ENGINE_COPY.logReject), "sm", () => decide(act.action_id, "reject"));
+    const no = btn(() => (ENGINE_COPY.logReject), "sm", () => decide(act.action_id, "reject", act.content_hash));
     no.dataset.action = "bot-reject";
     no.disabled = off;
     acts.append(no);
@@ -77,11 +77,11 @@ export function waitBar(act: ActionOut, off: boolean, decide: (id: string, op: "
 /** The bars of one page (or of 知识图谱 when `pageId` is null). */
 export function waitBars(s: WikiState, pageId: string | null, a: Pick<WikiActions, "botDecide">): HTMLDivElement[] {
   const off = writeBlocked(s) || s.demo;
-  return pageWaitActions(s, pageId).map((act) => waitBar(act, off, (id, op) => a.botDecide(id, op)));
+  return pageWaitActions(s, pageId).map((act) => waitBar(act, off, (id, op, hash) => a.botDecide(id, op, hash)));
 }
 
 /** What the bars of `pageId` show (a view redraws them only when it changed). */
 export function waitSig(s: WikiState, pageId: string | null): string {
   const acts = pageWaitActions(s, pageId);
-  return JSON.stringify([acts.map((x) => [x.action_id, x.status, x.summary, x.why]), acts.length > 0 && (writeBlocked(s) || s.demo)]);
+  return JSON.stringify([acts.map((x) => [x.action_id, x.content_hash, x.status, x.summary, x.why]), acts.length > 0 && (writeBlocked(s) || s.demo)]);
 }

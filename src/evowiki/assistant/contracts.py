@@ -84,6 +84,7 @@ class ActionEvent(_Ev):
     shows. Re-sent with a new `status` when a later tool changes that row (undo)."""
 
     type: Literal["action"] = "action"
+    content_hash: str = ""
     action_id: str
     kind: str
     title: str
@@ -209,6 +210,7 @@ class MessageIn(BaseModel):
     edit-wiki's page reference first, so 重讲 comes out as a draft of the quoted section). `goal` belongs to learn_goal only, which
     needs a goal and takes no selection or attachments (422 otherwise)."""
 
+    message_id: str | None = Field(default=None, pattern=r"^msg_[0-9a-f]{20}$")
     text: str = Field(default="", max_length=4000)
     selection: Selection | None = None
     # the EvoWiki page whose note is open in the editor as he sends (any session: a free chat read back from 历史对话

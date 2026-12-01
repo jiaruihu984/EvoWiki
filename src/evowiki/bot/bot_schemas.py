@@ -74,6 +74,7 @@ GOAL_RESULT = ("draft_id", "map_id", "path_id", "page_id", "open")
 
 
 class ActionOut(BaseModel):
+    content_hash: str
     action_id: str
     kind: str
     scope: str
@@ -141,12 +142,20 @@ def section_of(r: ActionRow) -> str | None:
     return None
 
 
-class ApproveIn(BaseModel):
+class ExpectedHashIn(BaseModel):
+    expected_hash: str
+
+
+class RejectIn(BaseModel):
+    expected_hash: str | None = None
+
+
+class ApproveIn(ExpectedHashIn):
     """`draft`: the user's edited version of the proposal, applied before it executes."""
     draft: dict | None = None
 
 
-class DraftIn(BaseModel):
+class DraftIn(ExpectedHashIn):
     """`draft`: the user's edited version of a waiting proposal, kept without approving it
     (POST /wiki/bot/actions/{id}/draft)."""
     draft: dict

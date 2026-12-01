@@ -3,8 +3,16 @@ from datetime import timedelta
 import pytest
 
 from evowiki.contracts.memory import EvidenceRef
-from evowiki.memory.store import Episode, InMemoryMemoryStore, Item, PgMemoryStore, tag
+from evowiki.memory.store import (
+    Episode,
+    InMemoryMemoryStore,
+    Item,
+    PgMemoryStore,
+    StatusChange,
+    tag,
+)
 from evowiki.retrieval.embed import HashingEmbedder
+from evowiki.store.db import StateConflict
 from tests.memory.conftest import T, seed_user_and_session
 
 
@@ -72,6 +80,20 @@ def test_vectors_are_tagged_and_per_user(store):
     store.set_item_vector("i1", e.embed_query("z"), e)
     assert list(store.item_vectors("u1", tag(e))) == ["i1"]
     assert store.item_vectors("u2", tag(e)) == {}
+
+
+def test_stale_consolidation_preserves_newer_status_and_history(pool):
+    seed_user_and_session(pool, "u1", "s1")
+    store = PgMemoryStore(pool)
+    store.put_item(item("d"))
+    store.set_item_status("d", "resolved", at=T, by="user")
+    change = StatusChange("d", "superseded", by="consolidation", superseded_by="new")
+    with pytest.raises(StateConflict):
+        store.commit_consolidation(None, session_id="s1", entry_id="r1", payload={},
+                                   items=[item("new")], status_changes=[change], at=T)
+    assert store.get_item("u1", "new") is None
+    saved = store.get_item("u1", "d")
+    assert saved.status == "resolved" and len(saved.status_history) == 2
 
 
 def test_creation_supersede_and_resolve_rebuild_with_as_of(store):

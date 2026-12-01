@@ -6,7 +6,7 @@ import pytest
 from evowiki.agent.tools import ToolResult
 from evowiki.content.models import Lang
 from evowiki.forge import optin, round, switch
-from evowiki.forge.api import ForgeDeps
+from evowiki.forge.api import ForgeDeps, sweep_stale_candidates
 from evowiki.forge.models import ForgeDisabled
 from evowiki.forge.round import NoGate, run_round
 from evowiki.llm.chat import ChatTurn, ToolCall
@@ -126,6 +126,30 @@ def test_second_round_skips_the_duplicate_without_a_model_call(pool, traced):
     assert len(res.skipped) == 1 and "一次读多页" in res.skipped[0]
     with pool.connection() as conn:
         assert round.requests(conn, "u1", now=NOW, embedder=HashingEmbedder()) == []
+
+
+@pytest.mark.parametrize("expired_at_startup", [False, True])
+def test_restart_releases_stale_tool_name_for_next_round(pool, traced, expired_at_startup):
+    emb = HashingEmbedder()
+    later = NOW + timedelta(days=3)
+    with pool.connection() as conn:
+        (req, _), = round.requests(conn, "u1", now=NOW, embedder=emb)
+        for cid, name, stamp in [("orphan", req.name, NOW), ("fresh", "other", later)]:
+            store.insert_candidate(conn, store.CandidateRow(
+                id=cid, user_id="u1", kind="tool", name=name, parent_id=None, spec={},
+                evidence={}, files={}, build=None, status="building", run_id=f"forge:{cid}",
+                cost_usd=None, created_at=stamp, updated_at=stamp))
+        assert round.requests(conn, "u1", now=NOW, embedder=emb) == []
+    startup = later if expired_at_startup else NOW
+    assert sweep_stale_candidates(pool, now=startup) == int(expired_at_startup)
+    assert sweep_stale_candidates(pool, now=startup) == 0
+    assert run_round("u1", deps=deps(pool, coder()), gate=NoGate(), embedder=emb,
+                     now=later).built == ("fc_r1",)
+    with pool.connection() as conn:
+        c = store.get_candidate(conn, "orphan")
+        assert c.status == "build_failed" and c.build["run_id"] == "forge:orphan"
+        assert "restarted" in c.build["reason"]
+        assert store.get_candidate(conn, "fresh").status == "building"
 
 
 def test_promoted_tool_is_a_duplicate_too(pool, traced):

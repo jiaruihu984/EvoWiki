@@ -106,7 +106,8 @@ export class Notes {
         if (!file.trashed) this.trashedSeen.delete(id); else this.trashedSeen.add(id);
         const input = { ...this.noteInput(skeleton(file)), placeOnly: true };
         this.lastPlaced.set(id, placementKey(input));
-        if (await sync.run(input) === "move_failed") ok = false;
+        const result = await sync.run(input);
+        if (result === "move_failed" || result === "dirty") ok = false;
       } catch (e) {
         ok = false;
         console.warn("EvoWiki wiki: could not put a wiki file where its page belongs", e);
@@ -206,24 +207,28 @@ export class Notes {
   }
 
   /** pageEditedElsewhere's outcome: done, deferred (a write started while the GET was out: 待同步), or failed (the GET). */
-  async syncEdited(pageId: string, partial = false, discardEmpty = false, valid?: () => boolean): Promise<EditedSync> {
+  async syncEdited(pageId: string, partial = false, discardEmpty = false, valid?: () => boolean, fromFeed = false): Promise<EditedSync> {
     const sync = this.core.deps.sync;
     if (sync === null || this.core.disposed || !this.core.deps.configured()) return "done";
     const seq = (this.editSeq.get(pageId) ?? 0) + 1;
     this.editSeq.set(pageId, seq);
     // Re-checked after waking: a write may begin between busy clearing and this continuation.
     while (this.core.state.busy !== null && !this.core.disposed) await this.core.whenIdle();
-    if (this.core.disposed || this.editSeq.get(pageId) !== seq || valid?.() === false) return "done";
+    if (this.core.disposed || valid?.() === false) return "done";
+    if (this.editSeq.get(pageId) !== seq) return fromFeed ? "deferred" : "done";
     const epoch = this.core.writeEpoch;
     const token = this.core.pageToken;
     let page: PageOut;
     try {
       page = await this.core.call(() => this.core.deps.api.getPage(pageId));
     } catch (e) {
+      // A full pass after a database reset may find local notes for pages the server no longer has.
+      if (fromFeed && e instanceof ApiError && e.status === 404) return "done";
       if (!this.core.disposed) console.warn("EvoWiki wiki: could not re-read a page the reading assistant edited", e);
       return "failed";
     }
-    if (this.core.disposed || this.editSeq.get(pageId) !== seq || valid?.() === false) return "done";
+    if (this.core.disposed || valid?.() === false) return "done";
+    if (this.editSeq.get(pageId) !== seq) return fromFeed ? "deferred" : "done";
     if (this.core.writeEpoch !== epoch) { this.pendingSync.add(pageId); return "deferred"; }
     const s = this.core.state.page;
     if (token === this.core.pageToken && s.kind === "open" && s.page.page_id === pageId) this.land(page, false);
@@ -235,7 +240,8 @@ export class Notes {
     const input = gone ? { ...this.noteInput(page), trashed: true } : this.noteInput(page);
     const json = JSON.stringify(input);
     // A note that holds a streamed write is always brought to the landed page (it takes the 「正在写」 mark off).
-    if (this.lastSynced.get(pageId) === json && !(this.streamedNotes.has(pageId) && !partial)) return "done";
+    // The cache also contains queued writes. A feed cursor acknowledges the actual vault result.
+    if (!fromFeed && this.lastSynced.get(pageId) === json && !(this.streamedNotes.has(pageId) && !partial)) return "done";
     let synced = false;
     await this.enqueueSync(sync, pageId, input, json, partial, false, valid, (ok) => { synced = ok; });
     return synced ? "done" : "failed";
@@ -347,7 +353,7 @@ export class Notes {
             for (const w of job.waiters) w(false);
             continue;
           }
-          completed = ns.kind === "done" && !["backup_failed", "move_failed", "superseded"].includes(ns.result);
+          completed = ns.kind === "done" && !["backup_failed", "move_failed", "superseded", "dirty"].includes(ns.result);
           if (!this.syncQueue.has(job.pageId)) this.core.patchView(job.pageId, () => ({ noteSync: ns }));
           // the page has no status area of its own any more (the note is the page): a failed write says so here
           if (ns.kind === "error") this.core.deps.notice?.(WIKI_COPY.noteSyncFailed);

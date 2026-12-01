@@ -105,6 +105,7 @@ def test_read_page_shows_what_the_writer_just_wrote(env):
     assert "还没写" not in read
 
 
+@pytest.mark.usefixtures("no_transient_retry")
 def test_unavailable_primary_falls_back_in_the_same_workspace(env):
     pid = organized(env)
     notes = []
@@ -127,6 +128,7 @@ def test_unavailable_primary_falls_back_in_the_same_workspace(env):
     assert "EvoUI 索引" in resumed
 
 
+@pytest.mark.usefixtures("no_transient_retry")
 def test_no_fallback_left_fails_closed(env):
     pid = organized(env)
     ds = DeepScript().plan().write(ProviderTransientError("503"))

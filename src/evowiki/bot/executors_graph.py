@@ -293,7 +293,7 @@ class NodeSplitExecutor(_Graph):
                 "summary": change.summary if change is not None else ev.kept, "kept": ev.kept,
                 "wiki_event_ids": [e.event_id for e in ev.wiki]}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = self._undo_data(action)
         with _refusing():
             snap = self._repo.load(user_id)
@@ -339,7 +339,7 @@ class _Rewire(_Graph):
         return {"added": undo["added"], "removed": undo["removed"],
                 "wiki_event_ids": [e.event_id for e in wiki]}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = self._undo_data(action)
         with _refusing():
             snap = self._repo.load(user_id)
@@ -465,7 +465,7 @@ class NodeKnownExecutor(_Graph):
         commit_paths(self._repo, snap, {}, now=now, new_id=self._new_id, source="assistant",
                      aspect=tuple(aspect), wiki=tuple(kc.wiki), extra=[self._mark(action)])
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         with _refusing():
             self._retract(user_id, action)
         return {"restored": action.undo["node_id"]}
@@ -645,7 +645,7 @@ class CardNewExecutor(_Graph):
         return page.model_copy(update={"outline": page.outline.model_copy(
             update={"sections": tuple(sections)})})
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = self._undo_data(action)
         with _refusing():
             snap = self._repo.load(user_id)
@@ -747,7 +747,7 @@ class CardFixExecutor(_Graph):
                 "old": card.section.check.model_dump(mode="json"),
                 "new": new.model_dump(mode="json"), "old_answer": card.rec.checks.get(sid)}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = self._undo_data(action)
         with _refusing():
             snap = self._repo.load(user_id)
@@ -838,7 +838,7 @@ class ReviewPostponeExecutor(_Graph):
                 extra=[effect, _write_undo(action, undo)]))
         return {"cells": cells, "until": until.isoformat(), "days": days}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = self._undo_data(action)
         with _refusing():
             snap = self._repo.load(user_id)
@@ -910,17 +910,16 @@ class SettingsExecutor(_Graph):
             effect(conn)
         return {"changed": sorted(new), "old": undo["old"], "new": new}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = self._undo_data(action)
         now = self._clock()
-        with self._pool.connection() as conn, conn.transaction():
-            cur = store.get_settings(conn, user_id)
-            base = cur.model_dump(mode="json")
-            if any(base[k] != v for k, v in u["new"].items()):
-                raise ActionRefused("这些设置之后又改过了，不能撤销")
-            store.put_settings(conn, user_id, BotSettings.model_validate({**base, **u["old"]}),
-                               now)
-            self._mark(action)(conn)
+        cur = store.get_settings(conn, user_id)
+        base = cur.model_dump(mode="json")
+        if any(base[k] != v for k, v in u["new"].items()):
+            raise ActionRefused("这些设置之后又改过了，不能撤销")
+        store.put_settings(conn, user_id, BotSettings.model_validate({**base, **u["old"]}),
+                           now)
+        self._mark(action)(conn)
         return {"restored": sorted(u["old"])}
 
 
@@ -1028,7 +1027,7 @@ class ExemplarExecutor(_GoalBase):
                                   effect, _write_undo(action, {"exemplar_id": exemplar_id})])
         return {"exemplar_id": exemplar_id, "title": title}
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = _Base._undo_data(action)
         spec = tspec.effective_spec(self._repo.load(user_id).state)
         if all(e.exemplar_id != u["exemplar_id"] for e in spec.exemplars):

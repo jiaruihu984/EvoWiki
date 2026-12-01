@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 from pydantic import BaseModel, ConfigDict
 
 from evowiki.agent import durable
+from evowiki.store import pinned
 from evowiki.wikiapp.page_run_store import (
     KEEP_FINISHED,
     MemoryPageRunStore,
@@ -38,6 +39,7 @@ from evowiki.wikiapp.page_run_store import (
     PageRunStore,
     RunKind,
 )
+from evowiki.wikiapp.repo import PageRunStopped
 from evowiki.wikiapp.wiki_schemas import ORGANIZE_PAYLOADS, REWRITE_PAYLOADS, ErrorEvent
 
 if TYPE_CHECKING:
@@ -131,6 +133,13 @@ def _ended_early() -> Item:
                                detail="write run ended without done")
 
 
+def _unfinished_run(store: PageRunStore, run_id: str) -> Item:
+    row = store.get(run_id)
+    if row is not None and row.discarded_at is not None:
+        raise PageRunStopped(run_id)
+    return _ended_early()
+
+
 @dataclass(frozen=True)
 class PageRun:
     """What the body sees of its run."""
@@ -160,7 +169,8 @@ class PageRuns(Protocol):
 
     def follow(self, run_id: str, *, consume: bool = True) -> Iterator[Item]:
         """Replays the run's items from the first, then follows them to `done` / `error`. A `done`
-        read to the end marks the run consumed unless `consume` is False (a watcher: it only looks)."""
+        read to the end marks the run consumed unless `consume` is False. A discarded stream that
+        ended without a terminal item raises PageRunStopped."""
         ...
 
     def discard(self, run_id: str, at: datetime, *, queued_only: bool = False,
@@ -188,7 +198,8 @@ def _preempt_idle(runs: "PageRuns", job: PageJob) -> None:
     """The user asks for a page (origin `open`: he waits for it) while the Bot writes another page
     ahead (an idle run that has begun): the queue runs one write per user and never reorders a
     begun run, so the Bot's run is stopped (DBOS cancel; failure `preempted`) and the user's starts
-    at once. What it committed stays under the writing mark; the Bot writes that page again later
+    at once. Discard fences every later page commit. An unfinished first write keeps its already
+    committed outline and sections under the writing mark. The Bot writes that page again later
     (`WriteQueue._stopped` does not count a preempted run as the learner's 「停止」). A run of the
     same page is joined, not stopped; a write the user waits for is never stopped."""
     if job.origin != "open":
@@ -231,11 +242,9 @@ class _Log:
             self._cond.notify_all()
 
     def close(self) -> None:
-        """Ends the log; a run whose work never said done / error gets an `internal` error."""
         with self._cond:
             if self.closed:
                 return
-            self.items.append(_ended_early())
             self.closed = True
             self._cond.notify_all()
 
@@ -288,9 +297,6 @@ class InlinePageRuns:
                 current = self.store.get(run_id)
                 if current is not None and current.discarded_at is not None:
                     # dropped while it was queued: it never runs
-                    self.store.finish(run_id, "failed", datetime.now(UTC), failure="cancelled")
-                    items.emit("error", ErrorEvent(code="internal", retryable=True,
-                                                   detail="write run cancelled"))
                     return
                 with durable.virtual_workflow(run_id):
                     page_flows.execute(job, run_id, items.emit, deps)
@@ -347,7 +353,7 @@ class InlinePageRuns:
     def follow(self, run_id: str, *, consume: bool = True) -> Iterator[Item]:
         items = self._logs.get(run_id)
         if items is None:                  # a row from another process / store: nothing to replay
-            yield _ended_early()
+            yield _unfinished_run(self.store, run_id)
             return
         last = None
         for name, payload in items.read():
@@ -355,12 +361,14 @@ class InlinePageRuns:
             yield name, payload
             if name in END_EVENTS:
                 break
+        if last not in END_EVENTS:
+            yield _unfinished_run(self.store, run_id)
         if last == "done" and consume:
             self.store.consume(run_id, datetime.now(UTC))
 
     def discard(self, run_id: str, at: datetime, *, queued_only: bool = False,
                 failure: str = "cancelled") -> bool:
-        return self.store.discard(run_id, at, queued_only=queued_only)
+        return self.store.discard(run_id, at, queued_only=queued_only, failure=failure)
 
 
 # ---- DBOS -------------------------------------------------------------------------------------
@@ -452,27 +460,27 @@ class DbosPageRuns:
             if name in END_EVENTS:
                 break
         if last not in END_EVENTS:
-            yield _ended_early()
+            yield _unfinished_run(self.store, run_id)
             return
         if last == "done" and consume:
             self.store.consume(run_id, datetime.now(UTC))
 
     def discard(self, run_id: str, at: datetime, *, queued_only: bool = False,
                 failure: str = "cancelled") -> bool:
-        """A discarded run stops spending: the workflow is cancelled while it is still pending /
-        enqueued (it stops at its next step; the row then stays `writing`, so it is closed as
-        `failed` with `failure` here)."""
-        if not self.store.discard(run_id, at, queued_only=queued_only):
+        """Fence commits and record the stop reason before asking DBOS to stop at its next step."""
+        if not self.store.discard(run_id, at, queued_only=queued_only, failure=failure):
             return False
+        pinned.after_commit(lambda: self._cancel_workflow(run_id, at, failure))
+        return True
+
+    def _cancel_workflow(self, run_id: str, at: datetime, failure: str) -> None:
         from dbos import DBOS
         try:
             st = DBOS.get_workflow_status(run_id)
             if st is not None and st.status in ("PENDING", "ENQUEUED"):
                 DBOS.cancel_workflow(run_id)
-                self.store.finish(run_id, "failed", at, failure=failure)
         except Exception:
             log.warning("could not cancel workflow %s", run_id, exc_info=True)
-        return True
 
 
 # ---- no runner ------------------------------------------------------------------------------

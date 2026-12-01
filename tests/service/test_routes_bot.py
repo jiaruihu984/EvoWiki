@@ -146,17 +146,26 @@ def test_action_routes(client, services):
     assert set(row) == {"action_id", "kind", "scope", "level", "status", "source", "summary",
                         "why", "content", "page_id", "detail", "created_at", "decided_at",
                         "expires_at", "can_undo", "confirm", "cost_usd", "diff", "made", "revise",
-                        "result", "section_id"}
+                        "result", "section_id", "content_hash"}
     assert client.get("/wiki/bot/actions?status=executed", headers=h).json() == []
-    r = client.post(f"/wiki/bot/actions/{a.action_id}/reject", headers=h)
+    base = f"/wiki/bot/actions/{a.action_id}"
+    assert client.post(f"{base}/draft", headers=h, json={"draft": {}}).status_code == 422
+    assert client.post(f"{base}/redraft", headers=h).status_code == 422
+    stale = client.post(f"{base}/reject", headers=h, json={"expected_hash": "older"})
+    assert stale.status_code == 409 and stale.json()["code"] == "action_changed"
+    r = client.post(f"{base}/reject", headers=h)
     assert r.status_code == 200 and r.json()["status"] == "rejected"
-    assert client.post(f"/wiki/bot/actions/{a.action_id}/approve", headers=h).status_code == 409
+    url = f"/wiki/bot/actions/{a.action_id}/approve"
+    assert client.post(url, headers=h).status_code == 422
+    changed = client.post(url, headers=h, json={"expected_hash": "older"})
+    assert changed.status_code == 409 and changed.json()["code"] == "action_changed"
+    assert client.post(url, headers=h, json={"expected_hash": a.content_hash}).status_code == 409
     assert client.post("/wiki/bot/actions/nope/undo", headers=h).status_code == 404
     assert client.get("/wiki/bot/badge", headers=h).json()["pending_actions"] == 0
     b = ledger.propose("u1", kind="assistant_edit", scope="page_body", source="assistant",
                        summary="再改", why="", content={"x": 2}, key="k2")
     r = client.post(f"/wiki/bot/actions/{b.action_id}/approve", headers=h,
-                    json={"draft": {"x": 3}})        # this executor has no `revise`
+                    json={"expected_hash": b.content_hash, "draft": {"x": 3}})        # this executor has no `revise`
     assert r.status_code == 409
 
 
@@ -185,8 +194,7 @@ def test_not_interested_gives_a_preference_row_that_undoes_through_the_ledger(cl
     signup(client)
     h = H("u1")
     services.actions = ActionLedger(services.pool, services.clock, services.new_id,
-                                    {"preference": PreferenceExecutor(services.pool,
-                                                                      services.clock)})
+                                    {"preference": PreferenceExecutor(services.clock)})
     put(services, "a")
     r = client.post("/wiki/bot/suggestions/a/react", json={"reaction": "not_interested"},
                     headers=h)
@@ -244,23 +252,23 @@ def test_action_draft_route_keeps_a_card_edit_without_approving(client, services
     a = ledger.propose("u1", kind="goal_new", scope="structure", source="assistant",
                        summary="分块", why="", content={"x": 1, "confirm": True}, key="kd1",
                        level="ask")
-    r = client.post(f"/wiki/bot/actions/{a.action_id}/draft", headers=h, json={"draft": {"x": 2}})
+    r = client.post(f"/wiki/bot/actions/{a.action_id}/draft", headers=h, json={"expected_hash": a.content_hash, "draft": {"x": 2}})
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "proposed" and r.json()["content"]["x"] == 2
     assert ledger.get("u1", a.action_id).content == {"x": 2, "confirm": True}
     r = client.post(f"/wiki/bot/actions/{a.action_id}/draft", headers=h,
-                    json={"draft": {"bad": True}})
+                    json={"expected_hash": r.json()["content_hash"], "draft": {"bad": True}})
     assert r.status_code == 409 and r.json()["detail"] == "已经有这一块了"
     assert ledger.get("u1", a.action_id).content == {"x": 2, "confirm": True}
     b = ledger.propose("u1", kind="assistant_edit", scope="page_body", source="assistant",
                        summary="改", why="", content={"x": 1}, key="kd2", level="ask")
     assert client.post(f"/wiki/bot/actions/{b.action_id}/draft", headers=h,
-                       json={"draft": {"x": 2}}).status_code == 409
+                       json={"expected_hash": b.content_hash, "draft": {"x": 2}}).status_code == 409
     client.post(f"/wiki/bot/actions/{a.action_id}/reject", headers=h)
     assert client.post(f"/wiki/bot/actions/{a.action_id}/draft", headers=h,
-                       json={"draft": {"x": 3}}).status_code == 409
+                       json={"expected_hash": "older", "draft": {"x": 3}}).status_code == 409
     assert client.post("/wiki/bot/actions/nope/draft", headers=h,
-                       json={"draft": {"x": 3}}).status_code == 404
+                       json={"expected_hash": "older", "draft": {"x": 3}}).status_code == 404
 
 
 def test_review_reminder_routes(client, services):
@@ -269,8 +277,7 @@ def test_review_reminder_routes(client, services):
     signup(client)
     h = H("u1")
     services.actions = ActionLedger(services.pool, services.clock, services.new_id,
-                                    {"preference": PreferenceExecutor(services.pool,
-                                                                      services.clock)})
+                                    {"preference": PreferenceExecutor(services.clock)})
     assert client.get("/wiki/bot/review-reminder", headers=h).json() == {
         "hidden": False, "preference_action_id": None}
     r = client.post("/wiki/bot/review-reminder", json={"reaction": "not_interested"},

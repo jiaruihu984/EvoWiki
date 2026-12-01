@@ -231,7 +231,7 @@ def card_of(row: ActionRow, items: Sequence[ActionItem] | None = None, *,
     from evowiki.bot.presentation import action_detail, action_summary
     res = row.result or {}
     return ActionCard(
-        action_id=row.action_id, kind=row.kind, title=action_summary(row, language=language),
+        action_id=row.action_id, content_hash=row.content_hash, kind=row.kind, title=action_summary(row, language=language),
         goal_title=(str(row.content.get("title") or "").strip() or None)
         if row.kind == "goal_new" else None,
         # a split shows the points it made (a model may have chosen them after 确认)

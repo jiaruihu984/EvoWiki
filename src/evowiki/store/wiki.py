@@ -36,6 +36,16 @@ def last_wiki_seq(conn: psycopg.Connection, user_id: str) -> int:
     return r["s"]
 
 
+def wiki_language(conn: psycopg.Connection, user_id: str) -> str | None:
+    """Request locale without replaying unrelated (possibly newer) events before a feed read."""
+    row = fetch_one(conn, """
+        select coalesce((select payload->>'language' from wiki_event where user_id = u.user_id
+                         and type = 'language_set' order by seq desc limit 1), 'zh') as lang
+        from app_user u where u.user_id = %s
+        """, (user_id,))
+    return row["lang"] if row else None
+
+
 def append_wiki_events(tx: UserTx,
                        rows: Sequence[tuple[str, datetime, str, dict]]) -> list[int]:
     """Append (event_id, occurred_at, type, payload) rows under the user's lock, numbered from

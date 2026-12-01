@@ -348,7 +348,7 @@ class WriteQueue:
             keep, *extra = pending
             if pick_set(keep.content) != want:
                 self._ledger.update_pending(user_id, keep.action_id, summary=summary,
-                                            content=content)
+                                            content=content, expected_hash=keep.content_hash)
             for r in extra:              # (a leftover duplicate)
                 self._ledger.reject(user_id, r.action_id)
             return

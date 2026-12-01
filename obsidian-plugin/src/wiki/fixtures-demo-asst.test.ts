@@ -25,7 +25,7 @@ describe("the demo fixture's assistant flows (asst.js replyFor)", () => {
     expect(card?.type === "action" ? card.items?.map((i) => i.title) : []).toEqual(["特征向量", "特征值", "求特征值"]);
     expect((await fx.wiki.botActions("proposed")).find((a) => a.action_id === "act_asst_split")).toMatchObject({ confirm: true, source: "assistant" });
     // 确认 with an edited draft: the pages in the draft's order take path places 2, 3, …
-    const out = await fx.assistant.approveAction("act_asst_split", { pages: [{ key: "q3" }, { key: "q1" }, { title: "举个例子再说", isNew: true }] });
+    const out = await fx.assistant.approveAction("act_asst_split", { pages: [{ key: "q3" }, { key: "q1" }, { title: "举个例子再说", isNew: true }] }, "v1");
     expect(out.status).toBe("executed");
     expect(out.made?.map((m) => [m.key, m.n])).toEqual([["q3", 2], ["q1", 3], ["new2", 4]]);
     expect((await fx.wiki.botActions()).find((a) => a.action_id === "act_asst_split")?.status).toBe("executed");
@@ -75,7 +75,7 @@ describe("the demo fixture's 学点新的 blocks (app.js startBlocks / blocksRep
     const e3 = await go("繁殖先不学");
     expect(text(e3)).toBe("可以，「生长与繁殖」先不学，以后想学再加回来。");
     const id = card(e3)!.action_id;
-    const out = await fx.assistant.approveAction(id);
+    const out = await fx.assistant.approveAction(id, undefined, "v1");
     expect(out).toMatchObject({ status: "executed", can_undo: true });
     const draftId = out.result.draft_id as string;
     const api = new FakeGoalApi({ roundMs: 0 });

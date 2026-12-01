@@ -8,7 +8,7 @@ savepoints. Outside a block, `connection(pool)` is a plain pooled connection (co
 exit, rolled back on error)."""
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 import psycopg
@@ -23,20 +23,61 @@ def _held(pool: ConnectionPool) -> psycopg.Connection | None:
 
 
 @contextmanager
-def transaction(pool: ConnectionPool) -> Iterator[None]:
+def transaction(pool: ConnectionPool) -> Iterator[psycopg.Connection]:
     held = _held(pool)
     if held is not None:
-        with held.transaction():
-            yield
+        callbacks = _local.callbacks[id(pool)]
+        start = len(callbacks)
+        try:
+            with held.transaction():
+                yield held
+        except BaseException:
+            del callbacks[start:]
+            raise
         return
     if getattr(_local, "pinned", None) is None:
         _local.pinned = {}
+        _local.callbacks = {}
+    callbacks: list[Callable[[], None]] = []
     with pool.connection() as conn, conn.transaction():
+        _local.callbacks[id(pool)] = callbacks
         _local.pinned[id(pool)] = conn
         try:
-            yield
+            yield conn
         finally:
             _local.pinned.pop(id(pool), None)
+            _local.callbacks.pop(id(pool), None)
+    for callback in callbacks:
+        callback()
+
+
+@contextmanager
+def wiki_transaction(pool: ConnectionPool) -> Iterator[psycopg.Connection]:
+    """Ledger undo enlists the wiki repo as well as native RSI stores."""
+    previous = getattr(_local, "wiki_pool", None)
+    with transaction(pool) as conn:
+        _local.wiki_pool = pool
+        try:
+            yield conn
+        finally:
+            _local.wiki_pool = previous
+
+
+def wiki_is_pinned(pool: ConnectionPool) -> bool:
+    return getattr(_local, "wiki_pool", None) is pool
+
+
+def wiki_connection(pool: ConnectionPool):
+    return connection(pool) if wiki_is_pinned(pool) else pool.connection()
+
+
+def after_commit(callback: Callable[[], None], *, pool: ConnectionPool | None = None) -> None:
+    """External notifications and workflow cancellation must see the committed wiki state."""
+    pool = pool or getattr(_local, "wiki_pool", None)
+    if pool is not None and wiki_is_pinned(pool):
+        _local.callbacks[id(pool)].append(callback)
+    else:
+        callback()
 
 
 @contextmanager

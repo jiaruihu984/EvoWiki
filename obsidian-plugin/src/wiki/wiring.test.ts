@@ -13,6 +13,7 @@ import {
   findClaimingNote, findWikiNote, makeAssetFetcher, makeWikiController, type WikiWiringDeps, wikiActions, wikiHandEdit, wikiNoteEdited, openEvoWikiSettings, OPEN_SETTINGS_COMMAND,
 } from "./wiring";
 import { syncWithVault, type WikiNoteVault } from "./note/sync";
+import { IDLE_MS, skeleton } from "./writes-watcher";
 
 const claim = (id: string) => `intro\n<!-- EVOWIKI:WIKI:START\npage_id=${id}\nformat=evowiki-wiki-note/1\n-->\nbody\n<!-- EVOWIKI:WIKI:END -->\n`;
 /** v2 claim: the frontmatter evowiki_page_id property. */
@@ -74,6 +75,30 @@ const INPUT: WikiNoteInput = { pageId: "p1", title: "T", goal: "g", diffText: nu
 
 describe("the note's tree row", () => {
   afterEach(() => { vi.useRealTimers(); });
+
+  it("retries a dirty partial on the idle tick as a full sync, even with no new server events", async () => {
+    vi.useFakeTimers();
+    const r = rig({ files: { "EvoWiki/T.md": renderWikiNote(INPUT).markdown } });
+    const page = skeleton({ page_id: "p1", title: "T", folder: "", parent_name: "", trashed: false, organized: true });
+    const syncWikiNote = vi.fn<WikiWiringDeps["syncWikiNote"]>().mockResolvedValueOnce("dirty").mockResolvedValue("updated");
+    const http: WikiHttp = { request: async ({ url }) => {
+      const path = new URL(url);
+      let out: unknown;
+      if (path.pathname === "/wiki/writes") out = [];
+      else if (path.pathname === "/wiki/pages/p1") out = page;
+      else if (path.pathname === "/wiki/changes" && path.search === "?since=4") out = { seq: 4, pages: [], truncated: false };
+      else throw new Error(url);
+      return { status: 200, text: JSON.stringify(out) };
+    } };
+    const c = makeWikiController({ ...r.d, http, syncWikiNote, changeCursor: { load: () => 4, save: vi.fn() } }, false);
+    try {
+      expect(await depsOf(c).sync!.run(INPUT, { partial: true })).toBe("dirty");
+      c.writesFeed().track({ due: () => null, poll: () => undefined });
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(IDLE_MS);
+      expect(syncWikiNote.mock.calls.map(([, , input]) => [input.pageId, input.writing])).toEqual([["p1", true], ["p1", undefined]]);
+    } finally { c.dispose(); }
+  });
 
   it("a streamed sync carries writing: true and marks the file's tree row; the full sync clears it", async () => {
     document.body.replaceChildren();
@@ -361,7 +386,7 @@ describe("wikiActions", () => {
     toggleFold: ["s1"], togglePin: ["s1"], answerCheck: ["s1", 0], done: [], expand: [],
     retry: [{ kind: "organize" }], jumpToSection: ["s1"], setRsiSwitch: [true], reloadRsi: [], undoPatch: ["pb3"], approvePatch: ["forgep:c1"], discardPatch: ["forgep:c1"],selectCell: ["c|a"], declareCell: ["c|a", "know"],
     sourcesAdd: [[]], loadEngine: [], openSettings: [], openPrompt: ["rules"], openProfile: [], moreReview: [],
-    botStart: ["review"], botNotInterested: ["sg1"], botGoConfirm: ["sg1"], botDecide: ["act1", "approve"], botToggleWhy: ["s:sg1"],
+    botStart: ["review"], botNotInterested: ["sg1"], botGoConfirm: ["sg1"], botDecide: ["act1", "approve", "v1"], botToggleWhy: ["s:sg1"],
     botSaveSettings: [{ today_cap: 3 }], botPause: ["tomorrow"], botChip: ["sg_chat"], closeCelebrate: [],
     sourceStartRename: ["s1"], sourceSetRenameDraft: ["x"], sourceCommitRename: [],
     sourceCancelRename: [], sourceAskDelete: ["s1"], sourceCancelDelete: [], sourceConfirmDelete: ["s1"], sourceOpen: ["s1"], sourceRetryFollow: ["s1"], sourceRetryImport: ["s1"], sourcesReload: [],

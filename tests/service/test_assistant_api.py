@@ -184,6 +184,15 @@ def test_other_users_get_403_unknown_gets_404(tmp_path):
     assert c.post("/assistant/sessions", json={"page_id": "nope"}, headers=U1).status_code == 404
 
 
+def test_message_id_is_optional_but_must_be_well_formed(tmp_path):
+    c = make(tmp_path, [ChatTurn(text="answer")])
+    sid = c.post("/assistant/sessions", json={}, headers=U1).json()["session_id"]
+    url = f"/assistant/sessions/{sid}/messages"
+    assert c.post(url, json={"text": "q", "message_id": "msg_bad:id"}, headers=U1).status_code == 422
+    response = c.post(url, json={"text": "q"}, headers=U1)
+    assert response.status_code == 200 and events(response)[-1][0] == "done"
+
+
 def test_bad_body_is_422_and_missing_assistant_is_503(tmp_path):
     c = make(tmp_path, [])
     sid = c.post("/assistant/sessions", json={}, headers=U1).json()["session_id"]
@@ -271,6 +280,7 @@ def test_client_disconnect_mid_stream_closes_the_turn_and_frees_the_session(tmp_
     assert entries.count("assistant") == 2
 
 
+@pytest.mark.usefixtures("no_transient_retry")
 def test_provider_transient_error_ends_turn_with_retryable_llm_unavailable(tmp_path):
     from evowiki.llm.providers import ProviderTransientError
     c = make(tmp_path, [ProviderTransientError("deepseek request failed: APITimeoutError")])
@@ -388,7 +398,7 @@ def test_list_sessions_quote_only_title_and_503(tmp_path):
 def test_a_durable_assistant_without_a_launched_dbos_is_503(tmp_path):
     from evowiki.assistant.turn_runs import DbosTurnRuns
     svc = service(tmp_path, [ChatTurn(text="答")])
-    svc = AssistantService(svc.turn_deps, Applier(), DbosTurnRuns())
+    svc = AssistantService(svc.turn_deps, Applier(), DbosTurnRuns(""))
     c = TestClient(create_app(SimpleNamespace(assistant=svc)), base_url="http://127.0.0.1")
     sid = c.post("/assistant/sessions", json={"page_id": "p1"}, headers=U1).json()["session_id"]
     r = c.post(f"/assistant/sessions/{sid}/messages", json={"text": "问"}, headers=U1)

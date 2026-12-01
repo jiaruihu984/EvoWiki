@@ -35,7 +35,7 @@ def _setup(pool, *, subject=f"patch:{CID}", gate_user=U, land_event=True):
                         decision={"improver": "none"}, now=APPLIED - timedelta(days=1))
         ref = hr.record_gate(conn, gate_user, rid, subject, "pass", [], {},
                              now=APPLIED - timedelta(days=1))
-        ps.set_state(conn, CID, "landed", now=LANDED, gate_ref=ref, live_commit="l1")
+        ps.set_state(conn, CID, "landed", expected=("landed",), now=LANDED, gate_ref=ref, live_commit="l1")
         if land_event:
             ps.log_event(conn, "land", candidate_id=CID, detail={"commit": "l1"}, now=LANDED)
     sig = Signals()
@@ -162,7 +162,7 @@ def _gated_patch(conn, cid, at):
                            "unusable": [], "finding": "讲得太浅：页一"},
                     decision={"improver": "none"}, now=at - timedelta(days=1))
     ref = hr.record_gate(conn, U, rid, f"patch:{cid}", "pass", [], {}, now=at - timedelta(days=1))
-    ps.set_state(conn, cid, "landed", now=at, gate_ref=ref, live_commit="l1")
+    ps.set_state(conn, cid, "landed", expected=("landed",), now=at, gate_ref=ref, live_commit="l1")
     ps.log_event(conn, "land", candidate_id=cid, detail={"commit": "l1"}, now=at)
 
 

@@ -55,7 +55,7 @@ class BotWriteExecutor:
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None
 
-    def undo(self, user_id: str, action: ActionRow) -> dict:
+    def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         page_id = (action.undo or {}).get("page_id")
         if not isinstance(page_id, str):
             raise ActionRefused("这条记录没有保存撤销数据，不能撤销")

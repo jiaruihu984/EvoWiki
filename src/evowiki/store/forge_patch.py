@@ -2,7 +2,7 @@
 forge_patch / forge_live_event / forge_live_request. Plain functions over a connection; the caller
 owns the transaction. forge_live_event is append-only (trigger)."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -10,10 +10,14 @@ from typing import Any, Literal
 import psycopg
 from psycopg.types.json import Jsonb
 
-from evowiki.store.db import fetch_all, fetch_one
+from evowiki.store.db import StateConflict, fetch_all, fetch_one
 
 PatchState = Literal["built", "awaiting_approval", "queued", "landed", "canary_failed",
                      "revert_queued", "reverted", "withdrawn"]
+
+
+class PatchStateChanged(StateConflict):
+    """Another writer moved the patch."""
 
 
 @dataclass(frozen=True)
@@ -49,20 +53,28 @@ def get_patch(conn: psycopg.Connection, candidate_id: str) -> PatchRow | None:
     return None if r is None else PatchRow(**r)
 
 
+def lock_patch(conn: psycopg.Connection, candidate_id: str) -> PatchRow | None:
+    row = fetch_one(conn, "select * from forge_patch where candidate_id = %s for update",
+                    (candidate_id,))
+    return PatchRow(**row) if row else None
+
+
 def set_state(conn: psycopg.Connection, candidate_id: str, state: PatchState, *,
-              now: datetime, reason: str = "", live_commit: str | None = None,
+              expected: Collection[str], now: datetime, reason: str = "", live_commit: str | None = None,
               revert_commit: str | None = None, gate_ref: str | None = None) -> None:
     """Move to `state`. reason is replaced each time; the commit / gate_ref columns keep their old
     value unless a new one is given."""
-    conn.execute(
+    cur = conn.execute(
         "update forge_patch set state = %s, reason = %s, updated_at = %s, "
         "live_commit = coalesce(%s, live_commit), revert_commit = coalesce(%s, revert_commit), "
-        "gate_ref = coalesce(%s, gate_ref) where candidate_id = %s",
-        (state, reason, now, live_commit, revert_commit, gate_ref, candidate_id))
+        "gate_ref = coalesce(%s, gate_ref) where candidate_id = %s and state = any(%s)",
+        (state, reason, now, live_commit, revert_commit, gate_ref, candidate_id, list(expected)))
+    if not cur.rowcount:
+        raise PatchStateChanged(f"patch {candidate_id} no longer in {expected}")
 
 
 def patches(conn: psycopg.Connection, *, states: Sequence[PatchState] | None = None,
-            user_id: str | None = None, limit: int = 200) -> list[PatchRow]:
+            user_id: str | None = None, limit: int | None = 200) -> list[PatchRow]:
     """Oldest first."""
     where, params = [], []
     if states is not None:
@@ -103,6 +115,10 @@ def set_live_request(conn: psycopg.Connection, op: Literal["revert_all", "rebase
                      by: str, now: datetime) -> None:
     conn.execute("insert into forge_live_request (op, by_user, created_at) values (%s, %s, %s)",
                  (op, by, now))
+
+
+def has_live_requests(conn: psycopg.Connection) -> bool:
+    return fetch_one(conn, "select 1 from forge_live_request where not taken limit 1") is not None
 
 
 def take_live_requests(conn: psycopg.Connection) -> list[dict]:

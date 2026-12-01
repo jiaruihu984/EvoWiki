@@ -37,7 +37,8 @@ def boot(db_url, pool, clock, runner):
 
 @pytest.fixture
 def clock():
-    return Clock(NOW)
+    yield Clock(NOW)
+    durable.uninstall()
 
 
 def seed_unclear(pool, kind="section_deeper", n=3):
@@ -56,6 +57,11 @@ def trigger(pool, tid):
         return store.get_trigger(conn, tid)
 
 
+def check(suffix):
+    return durable.enqueue(durable.bot_check, "u1", durable.workflow_id("check", "u1", suffix),
+                           "u1").get_result()
+
+
 def rsi_runs(pool):
     with pool.connection() as conn:
         rows = conn.execute("select run_id, status from bot_run where kind = 'rsi' "
@@ -68,7 +74,7 @@ def test_three_unclear_signals_run_one_rsi_cycle(db_url, pool, clock):
     boot(db_url, pool, clock, runner)
     try:
         seed_unclear(pool)
-        [tid] = durable.enqueue(durable.bot_check, "u1", "bot:check:u1:t", "u1").get_result()
+        [tid] = check("t")
         assert DBOS.retrieve_workflow(durable.rsi_id(tid, 0)).get_result() == [tid]
         assert runner.calls == [("u1", tid)]
         t = trigger(pool, tid)
@@ -76,7 +82,7 @@ def test_three_unclear_signals_run_one_rsi_cycle(db_url, pool, clock):
             "strategy_negative", "handed_off", "改了一条讲解规则", durable.rsi_id(tid, 0))
         assert rsi_runs(pool) == [(durable.rsi_id(tid, 0), "ok")]
         # the same signals never start a second cycle
-        assert durable.enqueue(durable.bot_check, "u1", "bot:check:u1:t2", "u1").get_result() == []
+        assert check("t2") == []
     finally:
         dbos_app.shutdown()
 
@@ -86,7 +92,7 @@ def test_three_wrong_answers_do_not_reach_rsi(db_url, pool, clock):
     boot(db_url, pool, clock, runner)
     try:
         seed_unclear(pool, kind="check_answer")
-        assert durable.enqueue(durable.bot_check, "u1", "bot:check:u1:t", "u1").get_result() == []
+        assert check("t") == []
         assert runner.calls == []
     finally:
         dbos_app.shutdown()
@@ -97,14 +103,14 @@ def test_busy_lock_defers_and_the_sweep_retries(db_url, pool, clock):
     boot(db_url, pool, clock, runner)
     try:
         seed_unclear(pool)
-        [tid] = durable.enqueue(durable.bot_check, "u1", "bot:check:u1:t", "u1").get_result()
+        [tid] = check("t")
         assert DBOS.retrieve_workflow(durable.rsi_id(tid, 0)).get_result() == []
         t = trigger(pool, tid)
         assert (t.status, t.gate_outcome, t.gate_reason) == ("new", "defer", "busy")
         at = datetime(2026, 10, 14, 3, 10, tzinfo=UTC)
         clock.now = at
         tick("bot-rsi-sweep", at)
-        DBOS.retrieve_workflow(f"bot:dispatch:{tid}:20261014T0310").get_result()
+        DBOS.retrieve_workflow(durable.workflow_id("dispatch", tid, "20261014T0310")).get_result()
         assert DBOS.retrieve_workflow(durable.rsi_id(tid, 1)).get_result() == [tid]
         assert trigger(pool, tid).status == "handed_off" and len(runner.calls) == 2
         assert rsi_runs(pool) == [(durable.rsi_id(tid, 0), "no_action"),
@@ -148,7 +154,7 @@ def test_a_gate_error_records_a_failed_run_not_a_handed_off_rejection(db_url, po
     boot(db_url, pool, clock, runner)
     try:
         seed_unclear(pool)
-        [tid] = durable.enqueue(durable.bot_check, "u1", "bot:check:u1:t", "u1").get_result()
+        [tid] = check("t")
         with pytest.raises(Exception, match="复核时模型调用失败"):
             DBOS.retrieve_workflow(durable.rsi_id(tid, 0)).get_result()
         t = trigger(pool, tid)

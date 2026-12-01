@@ -68,9 +68,8 @@ def test_pick_persists_model_and_reasoning_for_only_this_user(api, services):
     assert (other["current"], other["reasoning"]) == (DS, "low")
     meter = PgUsageMeter(services.pool, clock=FixedClock(T0), tz=UTC)
     account = Account(user_id="u1", group="assistant")
-    assert meter.chosen_model(account) == OPENAI
-    assert meter.chosen_reasoning(account) == "xhigh"
-    assert meter.chosen_reasoning(Account(user_id="u2", group="assistant")) is None
+    assert meter.model_pick(account) == (OPENAI, "xhigh")
+    assert meter.model_pick(Account(user_id="u2", group="assistant")) == (None, None)
     with services.pool.connection() as conn:
         assert chosen_models(conn, "u1") == {"assistant": OPENAI, "assistant.reasoning": "xhigh"}
 
@@ -86,10 +85,10 @@ def test_each_area_routes_its_own_pick(api, services):
     page = api.get("/assistant/models", params={"area": "page"}, headers=H("u1")).json()
     assert (page["current"], page["reasoning"]) == (OPENAI, "high")
     meter = PgUsageMeter(services.pool, clock=FixedClock(T0), tz=UTC)
-    routed = {group: meter.chosen_model(Account(user_id="u1", group=group))
+    routed = {group: meter.model_pick(Account(user_id="u1", group=group))
               for group in ("page", "assistant", "diagnostic", "proactive", "rsi")}
-    assert routed == {"page": OPENAI, "assistant": None, "diagnostic": None, "proactive": None, "rsi": CLAUDE}
-    assert meter.chosen_reasoning(Account(user_id="u1", group="page")) == "high"
+    assert routed == {"page": (OPENAI, "high"), "assistant": (None, None),
+                      "diagnostic": (None, None), "proactive": (None, None), "rsi": (CLAUDE, "low")}
 
 
 def test_all_sets_every_area_from_the_assistant_pick(api):

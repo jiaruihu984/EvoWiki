@@ -33,6 +33,10 @@ class FakeDBOS:
     def delete_schedule(self, name):
         self._call("delete_schedule")
 
+    def list_workflows(self, **kw):
+        self._call("list_workflows")
+        return []
+
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
@@ -45,6 +49,30 @@ def clean(monkeypatch):
 
 def _rt():
     return durable.BotRuntime(pool=None, clock=lambda: None, new_id=lambda p: p)
+
+
+def test_foreign_bot_work_cannot_block_the_new_version(monkeypatch):
+    monkeypatch.setattr(dbos_app, "app_version", lambda: "v1")
+    old_rsi = durable.rsi_id("t1", 0)
+    monkeypatch.setattr(dbos_app, "app_version", lambda: "v2")
+    current_rsi = durable.rsi_id("t1", 0)
+    assert "v2" in current_rsi and current_rsi != old_rsi
+    rows = [(old_rsi, "v1", "ENQUEUED"), ("bot:legacy", "v1", "PENDING"),
+            ("bot:finished", "v1", "SUCCESS"), ("turn:old", "v1", "PENDING"),
+            ("bot:current", "v2", "PENDING")]
+
+    def listing(*, workflow_id_prefix, status, **kw):
+        return [SimpleNamespace(workflow_id=wid, status=s, app_version=v)
+                for wid, v, s in rows if wid.startswith(workflow_id_prefix) and s in status]
+
+    cancelled = []
+    monkeypatch.setattr(durable.DBOS, "list_workflows", listing)
+    monkeypatch.setattr(durable.DBOS, "cancel_workflow", cancelled.append)
+    assert not durable._rsi_live("t1")
+    rows.append((current_rsi, "v2", "ENQUEUED"))
+    assert durable._rsi_live("t1")
+    assert durable.sweep_foreign_bot() == 2
+    assert set(cancelled) == {old_rsi, "bot:legacy"}
 
 
 @pytest.mark.parametrize("fail_on", ["register_queue", "apply_schedules"])
@@ -96,7 +124,7 @@ def test_a_hook_failing_after_the_bot_registered_undoes_the_bot_install(monkeypa
     assert seen == [True]
     assert svc.bot_notify is None
     assert durable._runtime is None and durable._queue is None
-    assert fake.calls == ["register_queue", "apply_schedules", "delete_schedule"]
+    assert fake.calls == ["list_workflows", "register_queue", "apply_schedules", "delete_schedule"]
     # undone while DBOS was still up, then DBOS shut down
     assert events == ["launch", "shutdown(bot runtime gone)"]
 

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from evowiki.actions.ledger import ActionRefused
+from evowiki.agent.effects import payload_hash
 from evowiki.bot.executors_write import BotWriteExecutor
 from evowiki.contracts.bot_settings import BotSettings
 from evowiki.runtime.llm_calls import CountingGateway
@@ -101,7 +102,8 @@ class FakeLedger:
         self.proposals.append(kw)
         self.keys[kw["key"]] = kw
         self.all.append(SimpleNamespace(action_id=f"a{len(self.proposals)}", kind=kw["kind"],
-                                        content=kw["content"], status="proposed"))
+                                        content=kw["content"], content_hash=payload_hash(kw["content"]),
+                                        status="proposed"))
 
     @property
     def pending(self):
@@ -115,8 +117,11 @@ class FakeLedger:
     def batches(self, user_id):
         return [r for r in reversed(self.all) if r.kind == "bot_write" and "picks" in r.content]
 
-    def update_pending(self, user_id, action_id, *, summary, content):
+    def update_pending(self, user_id, action_id, *, summary, content, expected_hash):
         row = next(r for r in self.all if r.action_id == action_id)
+        if row.content_hash != expected_hash:
+            return False
+        row.content_hash = payload_hash(content)
         row.content = content
         self.updates.append(summary)
         return True
@@ -495,7 +500,7 @@ def test_undoing_a_bot_write_puts_the_page_back_and_it_is_not_written_again(worl
     monkeypatch.setattr("evowiki.bot.executors_write.store.set_action_status",
                         lambda conn, aid, **kw: marks.append(aid))
     ex = BotWriteExecutor(repo, lambda: NOW, ids, lambda u, picks: [], q.cancel)
-    ex.undo("u1", SimpleNamespace(action_id="a1", undo={"page_id": p1}))
+    ex.undo(None, "u1", SimpleNamespace(action_id="a1", undo={"page_id": p1}))
     st = repo.load("u1").state
     assert p1 in st.trashed_pages and marks == ["a1"]
     assert [c.index for c in idle_candidates(st)] == [2, 3]          # `no_auto`: page 1 is skipped
@@ -515,7 +520,7 @@ def test_undo_of_a_finished_page_is_refused(world):
     mark_done(repo, "u1", p1, now=NOW, new_id=ids)
     ex = BotWriteExecutor(repo, lambda: NOW, ids, lambda u, picks: [], q.cancel)
     with pytest.raises(ActionRefused, match="学完"):
-        ex.undo("u1", SimpleNamespace(action_id="a1", undo={"page_id": p1}))
+        ex.undo(None, "u1", SimpleNamespace(action_id="a1", undo={"page_id": p1}))
 
 
 def test_ask_level_proposes_one_batch_and_waits_then_the_approval_writes_them(world):
@@ -861,7 +866,7 @@ def test_undoing_a_bot_write_drops_its_unread_run_so_the_trashed_page_is_not_rep
     monkeypatch.setattr("evowiki.bot.executors_write.store.set_action_status",
                         lambda conn, aid, **kw: None)
     ex = BotWriteExecutor(repo, lambda: NOW, ids, lambda u, picks: [], q.cancel, q.forget)
-    ex.undo("u1", SimpleNamespace(action_id="a1", undo={"page_id": p1}))
+    ex.undo(None, "u1", SimpleNamespace(action_id="a1", undo={"page_id": p1}))
     assert runs.store.get(run_id).consumed_at is not None
     script_page(s, PAGE1)
     items = list(organize_stream(repo, CountingGateway(s.gateway()), "u1", p1, now=NOW,

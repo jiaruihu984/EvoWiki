@@ -16,7 +16,7 @@ from evowiki.llm.log import AttemptStore, CallStore, RequestLog
 from evowiki.llm.models import GatewayConfig
 from evowiki.llm.prices import PriceTable
 from evowiki.llm.usage import UsageMeter
-from evowiki.llm.usage_control import UsageControl, with_reasoning
+from evowiki.llm.usage_control import ModelPick, UsageControl, with_reasoning
 
 if TYPE_CHECKING:
     from evowiki.forge.run import ForgeRuntime
@@ -58,7 +58,7 @@ class DeepLLM:
     # model's writer config and fast / good configs. With them a user's writer is their model's
     # (`config` otherwise), the fallback only when it is another provider, and the pack's step
     # tiers that model's levels. None = `config` / `tiers` for everyone.
-    pick: Callable[[str], str | None] | None = None
+    pick: Callable[[str], ModelPick] | None = None
     writers: Mapping[str, GatewayConfig] | None = None
     model_tiers: Mapping[str, Mapping[str, GatewayConfig]] | None = None
     # the learner profile per (user id, purpose) (`profile.service.ProfileService.context`), appended
@@ -66,22 +66,23 @@ class DeepLLM:
     profile: Callable[[str, str], str] | None = None
     # the visualization step's own model (`deep.visual`, EVOWIKI_VISUAL_MODEL); None = the writer's
     visual: GatewayConfig | None = None
-    reasoning: Callable[[str], str | None] | None = None
 
-    def _picked(self, user_id: str | None) -> str | None:
+    def _picked(self, user_id: str | None) -> ModelPick:
         if user_id is None or self.pick is None:
-            return None
+            return None, None
         return self.pick(user_id)
 
     def writer_config(self, user_id: str | None = None) -> GatewayConfig:
         """The writer for `user_id`: their model's writer, else `config`."""
-        m = self._picked(user_id)
+        return self._writer_config(self._picked(user_id))
+
+    def _writer_config(self, pick: ModelPick) -> GatewayConfig:
+        m, effort = pick
         if m is None:
             return self.config
         if m not in (self.writers or {}):
             raise ValueError("所选模型已不可用，请重新选择模型")
         config = self.writers[m]
-        effort = self.reasoning(user_id) if self.reasoning is not None and user_id is not None else None
         return with_reasoning(config, effort) if effort is not None else config
 
     def _gateway(self, config: GatewayConfig, meter: JobMeter) -> Gateway:
@@ -108,9 +109,10 @@ class DeepLLM:
         cover both). `budget`: the job's own (the page job's, shared with its planning calls);
         None = a new one with `limit_usd`."""
         meter = JobMeter(self.meter, limit_usd, budget=budget)
-        primary = self.writer_config(user_id)
+        pick = self._picked(user_id)
+        primary = self._writer_config(pick)
         out = [self._gateway(primary, meter)]
-        if (self._picked(user_id) is None and self.fallback is not None
+        if (pick[0] is None and self.fallback is not None
                 and self.fallback.generator.provider != primary.generator.provider):
             out.append(self._gateway(self.fallback, meter))
         return out, meter
@@ -122,12 +124,11 @@ class DeepLLM:
         `meter` (the writers' own JobMeter). KeyError for a tier this deep tier has no config for."""
         if self.tiers is None or tier not in self.tiers:
             raise KeyError(tier)
-        m = self._picked(user_id)
+        m, effort = self._picked(user_id)
         own = (self.model_tiers or {}).get(m, {}) if m is not None else {}
         if m is not None and not own:
             raise ValueError("所选模型已不可用，请重新选择模型")
         config = own.get(tier, self.tiers[tier])
-        effort = self.reasoning(user_id) if self.reasoning is not None and user_id is not None else None
         return self._gateway(with_reasoning(config, effort) if effort is not None else config, meter)
 
     def roster(self, limit_usd: float | None, user_id: str | None = None, *,
