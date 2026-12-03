@@ -256,7 +256,12 @@ export const componentEvent = (c: ComponentItem): BlockEvent =>
  * shape, or the gate's report of a navigation. All it can do is set that frame's height within REPORTED_MIN/MAX_HEIGHT,
  * post an EvoWiki asset's result in a wiki note for the server to grade, or take that frame away.
  */
-function frame(b: EmbedBlock, html: string, theme: string): HTMLIFrameElement {
+/** The height each asset (by vault path) last reported: a remount draws its frame at that height, not the block's. */
+const reportedHeights = new Map<string, number>();
+/** Tests only: forget the reported heights. */
+export function forgetEmbedHeightsForTests(): void { reportedHeights.clear(); }
+
+function frame(b: EmbedBlock, html: string, theme: string, height: number): HTMLIFrameElement {
   const f = document.createElement("iframe");
   f.className = "evowiki-embed-frame";
   // allow-scripts only: never allow-same-origin (it would hand the interactive Obsidian's origin), nor any other token.
@@ -264,9 +269,9 @@ function frame(b: EmbedBlock, html: string, theme: string): HTMLIFrameElement {
   f.setAttribute("referrerpolicy", "no-referrer");
   f.setAttribute("loading", "lazy");
   f.setAttribute("title", b.title);
-  f.setAttribute("height", String(b.height));
+  f.setAttribute("height", String(height));
   f.style.width = "100%";
-  f.style.height = `${b.height}px`;
+  f.style.height = `${String(height)}px`;
   f.setAttribute("srcdoc", gateSrcdoc(buildSrcdoc(html, theme)));
   return f;
 }
@@ -291,6 +296,10 @@ export function mountEmbedBlock(el: HTMLElement, source: string, notePath: strin
     root.replaceChildren(line(WIKI_COPY.embedUnreadable));
     return () => undefined;
   }
+  const height = (): number => reportedHeights.get(path) ?? b.height;
+  // While it reads and asks, the block keeps the frame's height, so a remount (every note switch) does not jump.
+  root.style.minHeight = `${String(height())}px`;
+  const release = (): void => { root.style.minHeight = ""; };
   let gen = 0;
   let fetching = false;
   let triedFetch = false;
@@ -319,11 +328,13 @@ export function mountEmbedBlock(el: HTMLElement, source: string, notePath: strin
       if (plainObject(ev.data) && ev.data.evowikiFrameNavigated === true) {
         stopListening?.();
         shown = { kind: "none" };
+        release();
         root.replaceChildren(line(WIKI_COPY.embedPaused));
         return;
       }
       const px = frameHeightOf(ev.data);
       if (px !== null) {
+        reportedHeights.set(path, px);
         cur.setAttribute("height", String(px));
         cur.style.height = `${String(px)}px`;
         return;
@@ -337,6 +348,7 @@ export function mountEmbedBlock(el: HTMLElement, source: string, notePath: strin
   };
   const head = (): HTMLElement => h("div", { class: "evowiki-embed-title" }, b.title);
   const missing = (): HTMLElement => {
+    release();
     const target = assetId === null ? null : port.assetPath(assetId);
     const button = assetId !== null && target === path && port.canFetch()
       ? h("button", { class: "evowiki-embed-fetch", disabled: fetching, onclick: () => void fetchNow(assetId) }, () => (fetching ? WIKI_COPY.embedFetching : WIKI_COPY.embedFetch))
@@ -359,7 +371,8 @@ export function mountEmbedBlock(el: HTMLElement, source: string, notePath: strin
         cleared = html;
         const theme = currentTheme(port, root);
         shown = { kind: "frame", theme };
-        const f = frame(b, html, theme);
+        const f = frame(b, html, theme, height());
+        release();
         root.replaceChildren(f);
         listen(f);
         if (html.includes("data-evowiki-locale")) {
@@ -376,7 +389,7 @@ export function mountEmbedBlock(el: HTMLElement, source: string, notePath: strin
       let pressed = false;
       const run = (): void => { if (!pressed && !stopped && mine === gen) { pressed = true; show(); } };
       // a server just started or gone answers in seconds: the offer does not wait for it
-      const offer = window.setTimeout(() => { if (!pressed && !stopped && mine === gen) root.replaceChildren(head(), runOffer(run)); }, OFFER_AFTER_MS);
+      const offer = window.setTimeout(() => { if (!pressed && !stopped && mine === gen) { release(); root.replaceChildren(head(), runOffer(run)); } }, OFFER_AFTER_MS);
       void (port.isGenerated?.(html) ?? Promise.resolve(false)).catch((e: unknown) => {
         console.warn("EvoWiki: could not ask where an interactive came from", e);
         return false;
@@ -384,7 +397,7 @@ export function mountEmbedBlock(el: HTMLElement, source: string, notePath: strin
         window.clearTimeout(offer);
         if (stopped || mine !== gen || pressed) return;
         if (generated) run();
-        else root.replaceChildren(head(), runOffer(run));
+        else { release(); root.replaceChildren(head(), runOffer(run)); }
       });
     }, (e: unknown) => {
       if (stopped || mine !== gen) return;

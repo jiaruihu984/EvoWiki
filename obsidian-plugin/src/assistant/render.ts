@@ -103,7 +103,8 @@ export interface ChipSettings { kinds: Partial<Record<string, boolean>>; page_ca
 
 /** renderMarkdown replaces el's children with the rendered Markdown (possibly later: el keeps its placeholder until then). */
 export interface RenderHooks {
-  renderMarkdown(el: HTMLElement, md: string): void | Promise<void>; conceptName(id: string): string;
+  /** waitMs: a streamed answer's re-render waits less for slow parts (an image) than a finished one. */
+  renderMarkdown(el: HTMLElement, md: string, waitMs?: number): void | Promise<void>; conceptName(id: string): string;
   /** The clock for the history list's times and groups (tests inject one). */
   now?: () => Date;
 }
@@ -114,6 +115,8 @@ export const SEARCH_DEBOUNCE_MS = 200;
 const FOLLOW_PX = 32;
 /** A streaming answer's Markdown is rendered again at most this often. */
 const STREAM_RENDER_MS = 120;
+/** A streamed re-render waits at most this long for the renderer (an image never resolves off-screen). */
+const STREAM_WAIT_MS = 150;
 /** A part of an answer still streaming: its element, the text so far and what was last rendered. */
 interface LiveAnswer { body: HTMLElement; text: string; rendered: string; at: number; busy: boolean; timer: ReturnType<typeof setTimeout> | undefined }
 /** app.js grow(): the textarea grows with its text up to this height. */
@@ -205,6 +208,14 @@ export class AssistantRenderer {
   /** Each finished answer's rating row, kept across rebuilds of its turn (repainted in place, never rebuilt). */
   private readonly rows = new Map<string, RatingRow>();
   private readonly liveAnswers = new Map<string, LiveAnswer>();
+  /** Finished answers' rendered bodies (`turn id|start`): a rebuilt turn reuses them, so its Markdown never blinks back to plain text. */
+  private readonly doneBodies = new Map<string, { text: string; body: HTMLElement }>();
+  private readonly userEls = new Map<string, { key: string; el: HTMLElement }>();
+  /** Whether the thread follows its end: false once he scrolls up, true again at the bottom. */
+  private stick = true;
+  private threadTop = 0;
+  /** The conversation the thread drew last: only a turn that comes while he is in it enters with an animation. */
+  private threadKey: string | null = null;
   private summaryText: string | null = null;
   private statusKey: string | null = null;
   private chipKey: string | null = null;
@@ -292,6 +303,11 @@ export class AssistantRenderer {
     this.composer.append(this.box);
     this.root = el("div", "asst");
     this.root.append(this.head, this.thread, this.composer);
+    this.thread.addEventListener("scroll", () => { this.stick = this.atEnd(); }, { passive: true });
+    // an entrance plays once: a node moved later (re-inserted) must not play it again
+    this.root.addEventListener("animationend", (e) => { if (e.target instanceof HTMLElement) e.target.classList.remove("ew-enter", "ew-fade"); });
+    // an image (or other media) that loads late grows the thread: a thread that follows its end keeps following it
+    this.thread.addEventListener("load", () => { this.pin(); }, true);
     this.dropTarget(this.root);
   }
 
@@ -361,7 +377,13 @@ export class AssistantRenderer {
     this.histBtn.disabled = !s.configured;
     const body: HTMLElement[] = open ? [this.hist] : [this.thread, this.composer];
     const cur = [...this.root.children].slice(1);
-    if (cur.length !== body.length || cur.some((e, i) => e !== body[i])) this.root.replaceChildren(this.head, ...body);
+    if (cur.length !== body.length || cur.some((e, i) => e !== body[i])) {
+      // a detached thread loses its scroll position: closing the history list puts it back where he left it
+      if (open) this.threadTop = this.thread.scrollTop;
+      this.root.replaceChildren(this.head, ...body);
+      for (const e of body) { e.classList.remove("ew-fade"); void e.offsetWidth; e.classList.add("ew-fade"); }
+      if (!open) { if (this.stick) this.thread.scrollTop = this.thread.scrollHeight; else this.thread.scrollTop = this.threadTop; }
+    }
     if (open) this.renderHistory(s, h);
     if (open && !this.wasOpen && visible(this.search)) this.search.focus();
     this.wasOpen = open;
@@ -381,7 +403,8 @@ export class AssistantRenderer {
     this.closeRowMenu(false);
     const out: HTMLElement[] = [];
     if (h.notice) out.push(el("div", "hempty", h.notice));
-    if (h.status === "loading") out.push(el("div", "hempty", () => (C.historyLoading)));
+    // a reload keeps the rows it has (a search keystroke must not blank the list); the loading line only stands in for none
+    if (h.status === "loading" && h.items.length === 0 && deleting.length === 0) out.push(el("div", "hempty", () => (C.historyLoading)));
     else if (h.status === "error") {
       const e = el("div", "hempty", () => (C.historyFailed));
       e.append(btn(() => (C.retry), "link", () => this.actions.reloadHistory()));
@@ -658,15 +681,29 @@ export class AssistantRenderer {
     this.summary.replaceChildren(det);
   }
 
+  private atEnd(): boolean {
+    const box = this.thread;
+    return box.scrollHeight - box.scrollTop - box.clientHeight <= FOLLOW_PX;
+  }
+
+  /** Keeps a following thread at its end (after a late render or load changed its height). */
+  private pin(): void {
+    if (this.stick && this.thread.clientHeight > 0) this.thread.scrollTop = this.thread.scrollHeight;
+  }
+
   private renderThread(c: Conversation | null): void {
     const list = c ? c.turns : [];
     const box = this.thread;
-    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight <= FOLLOW_PX;
+    // a thread off screen (the history list is open) has no geometry: it keeps what it last knew
+    const atBottom = box.clientHeight > 0 ? this.atEnd() : this.stick;
+    this.stick = atBottom;
     const seen = new Set<string>();
     const els: HTMLElement[] = [];
     if (this.summaryText) els.push(this.summary);
     if (this.status.childNodes.length > 0 && this.status.textContent !== "") els.push(this.status);
     let newTurn = false;
+    const sameConv = c !== null && c.key === this.threadKey;
+    this.threadKey = c?.key ?? null;
     // app.js lastAi: the latest answer (one still being written does not count) always shows its rating row.
     let last = -1;
     list.forEach((t, i) => { if (t.status !== "streaming") last = i; });
@@ -680,10 +717,13 @@ export class AssistantRenderer {
       // a materials draft card says 打开这一页 only when another page is open: its turn follows the active page
       const key = `${t.rev}|${showRetry ? 1 : 0}|${[...this.openRows].filter((k) => k.startsWith(`${t.id}|`)).join(",")}|${t.actions.some((x) => x.kind === "page_revise") ? this.activePage ?? "" : ""}|${t.id === this.reviewTurn ? `r${this.reviewTick}` : ""}`;
       let cached = this.cache.get(t.id);
+      const entering = !cached && sameConv;
       if (!cached) newTurn = true;
       if (!cached || cached.key !== key) {
         const old = cached?.els;
         cached = { key, els: this.buildTurn(t, showRetry) };
+        // once, when the turn first appears (a rebuild of the same turn and a conversation opened from history do not animate)
+        if (entering) for (const e of cached.els) e.classList.add("ew-enter");
         if (old) this.keepAddBoxes(old, cached.els);
         const box = cached.els.flatMap((e) => [...e.querySelectorAll<HTMLElement>(".ew-goalrun")]).pop();
         if (box !== undefined) cached.run = { home: box.parentElement!, box };
@@ -707,12 +747,19 @@ export class AssistantRenderer {
     }
     for (const id of [...this.cache.keys()]) if (!seen.has(id)) this.cache.delete(id);
     for (const [k, live] of this.liveAnswers) if (!seen.has(k.split("|")[0]!)) { clearTimeout(live.timer); this.liveAnswers.delete(k); }
+    for (const k of [...this.doneBodies.keys()]) if (!seen.has(k.split("|")[0]!)) this.doneBodies.delete(k);
+    for (const id of [...this.userEls.keys()]) if (!seen.has(id)) this.userEls.delete(id);
     for (const id of [...this.rows.keys()]) if (!seen.has(id)) this.rows.delete(id);
-    const current = [...box.children];
-    if (current.length !== els.length || current.some((e, i) => e !== els[i])) {
-      box.replaceChildren(...els);
-      if (atBottom || newTurn) box.scrollTop = box.scrollHeight;
-    }
+    // only the nodes that changed move: the turns around them stay put (their selection, focus and animations survive)
+    let moved = false;
+    els.forEach((e, i) => {
+      const at = box.children[i];
+      if (at === e) return;
+      box.insertBefore(e, at ?? null);
+      moved = true;
+    });
+    while (box.children.length > els.length) { box.lastElementChild!.remove(); moved = true; }
+    if (moved && (atBottom || newTurn)) { this.stick = true; box.scrollTop = box.scrollHeight; }
   }
 
   /**
@@ -769,12 +816,23 @@ export class AssistantRenderer {
   }
 
   /** app.js: `.ew-umsg` (quote above the bubble), then `.ew-amsg` (tools, paragraphs, sources, proposal cards). */
-  private buildTurn(t: Turn, showRetry: boolean): HTMLElement[] {
+  /** His side of a turn, kept while what it shows is the same: a streamed answer rebuilds its turn on every token, and
+   * the question, its quote and the attachment thumbnails must not be re-created (selection kept, no image flash). */
+  private userSide(t: Turn): HTMLElement {
+    const key = JSON.stringify([t.quote, t.attachments, t.question, fromConflicts(t), new Date().toDateString()]);
+    const kept = this.userEls.get(t.id);
+    if (kept?.key === key) return kept.el;
     const u = el("div", "umsg");
     if (t.quote) { const uq = el("div", "uquote", quoteLabel(t.quote)); uq.title = t.quote.text; u.append(uq); }
     for (const att of t.attachments) u.append(this.sentCard(att));
     // 待确认的记忆 · 处理: the chat opens on the assistant's first group (app.js startMemories), no bubble of his
     if (t.question !== "" && !fromConflicts(t)) u.append(el("div", "ubub", t.question));
+    this.userEls.set(t.id, { key, el: u });
+    return u;
+  }
+
+  private buildTurn(t: Turn, showRetry: boolean): HTMLElement[] {
+    const u = this.userSide(t);
     const a = el("div", "amsg");
     const thinking = t.status === "streaming" && t.thinking;
     // asst.js: the paragraphs, the cards, then what the reply says after its card (`m.tail`). The text the stream sent
@@ -961,14 +1019,21 @@ export class AssistantRenderer {
     if (t.status !== "streaming" && live) {     // the same element: the end of the stream does not flash raw text
       clearTimeout(live.timer);
       this.liveAnswers.delete(key);
-      void this.renderMarkdown(live.body, this.cited(text));
+      // the full wait once more (the last streamed render may have cut a slow part short)
+      void Promise.resolve(this.renderMarkdown(live.body, this.cited(text))).then(() => { this.pin(); }, () => undefined);
+      if (t.status === "done") this.doneBodies.set(key, { text, body: live.body });
       return live.body;
     }
+    const done = this.doneBodies.get(key);
+    if (t.status === "done" && done?.text === text) return done.body;
     if (live) { live.text = text; this.renderLive(key, live); return live.body; }
     const body = el("div", "answer");
     body.addEventListener("click", (e) => { this.citationClick(e); });
     for (const line of plainCitations(text).split(/\n+/)) if (line.trim() !== "") body.append(el("p", null, line));
-    if (t.status === "done") void this.renderMarkdown(body, this.cited(text));
+    if (t.status === "done") {
+      this.doneBodies.set(key, { text, body });
+      void Promise.resolve(this.renderMarkdown(body, this.cited(text))).then(() => { this.pin(); }, () => undefined);
+    }
     if (t.status === "streaming") {
       const fresh: LiveAnswer = { body, text, rendered: "", at: 0, busy: false, timer: undefined };
       this.liveAnswers.set(key, fresh);
@@ -985,23 +1050,21 @@ export class AssistantRenderer {
       live.timer = setTimeout(() => { live.timer = undefined; this.renderLive(key, live); }, wait);
       return;
     }
-    const box = this.thread;
-    const following = box.scrollHeight - box.scrollTop - box.clientHeight <= FOLLOW_PX;
     live.rendered = live.text; live.at = Date.now(); live.busy = true;
     const after = (): void => {
       live.busy = false;
       if (this.liveAnswers.get(key) !== live) return;
-      if (following) box.scrollTop = box.scrollHeight;
+      this.pin();     // read now, not before the render: he may have scrolled up meanwhile
       this.renderLive(key, live);
     };
-    void Promise.resolve(this.renderMarkdown(live.body, this.cited(live.text))).then(after, after);
+    void Promise.resolve(this.renderMarkdown(live.body, this.cited(live.text), STREAM_WAIT_MS)).then(after, after);
   }
 
   private cited(text: string): string {
     return citationsToMarkdown(text, (id) => this.actions.citationGone?.(id) ?? false);
   }
-  private renderMarkdown(body: HTMLElement, markdown: string): void | Promise<void> {
-    const result = this.hooks.renderMarkdown(body, markdown);
+  private renderMarkdown(body: HTMLElement, markdown: string, waitMs?: number): void | Promise<void> {
+    const result = waitMs === undefined ? this.hooks.renderMarkdown(body, markdown) : this.hooks.renderMarkdown(body, markdown, waitMs);
     if (result) return result.then(() => { bindCitationLabels(body); });
     bindCitationLabels(body);
   }

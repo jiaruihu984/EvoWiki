@@ -53,11 +53,14 @@ export class WikiRenderer {
   readonly root: HTMLDivElement = el("div");
   private readonly side: HTMLElement = el("aside", "side");
   private readonly tabs = new Map<Tab, HTMLButtonElement>();
+  private shownTab: Tab | null = null;
   /** shell.html `<div id="side" style="min-height:0">`: the shown tab's body. */
   private readonly slot: HTMLDivElement = el("div");
   private body: HTMLElement | null = null;
   private bodyTab: Tab | null = null;
   private todayKeys = { next: "", learn: "", demo: false };
+  /** What the 参数 body shown was drawn from (null: another tab). */
+  private engineKey: string | null = null;
   /**
    * The one offline line of the whole sidebar (今天 / 助手 / 参数): 未连接到服务器 + 重试, last in the header, hidden
    * while connected. The tab bodies say nothing about being offline (their failed reads stay empty).
@@ -97,6 +100,8 @@ export class WikiRenderer {
     this.slot.style.minWidth = "0";
     if (assistant) { assistant.style.display = "none"; this.slot.append(assistant); }
     this.side.append(head, this.slot);
+    // a tab he switches to fades in once (a redraw of the same tab does not)
+    this.slot.addEventListener("animationend", (e) => { if (e.target instanceof HTMLElement) e.target.classList.remove("ew-fade"); });
     this.root.append(this.side);
   }
 
@@ -149,6 +154,11 @@ export class WikiRenderer {
       if (focus && !this.body.contains(document.activeElement)) this.restoreFocus(focus);
       return;
     }
+    // 参数 is drawn from the state, the day (活动记录's 今天 / 昨天), the language and the new-tools count only (its actions
+    // return nothing): a notification that changed none of them keeps the body, its open ? tooltip, hover and selection.
+    const engineKey = tab === "engine" ? JSON.stringify([uiLanguage(), new Date().toDateString(), counts.log, engineFields(s)]) : null;
+    if (engineKey !== null && engineKey === this.engineKey && this.bodyTab === "engine" && this.body !== null) return;
+    this.engineKey = engineKey;
     this.todayKeys = keys;
     const focus = this.captureFocus();
     if (this.body !== null) for (const d of this.body.querySelectorAll("details")) this.details.set(detailsKey(d), d.open);
@@ -157,12 +167,16 @@ export class WikiRenderer {
     this.body = null;
     this.bodyTab = null;
 
+    const switched = this.shownTab !== null && this.shownTab !== tab;
+    this.shownTab = tab;
     if (this.assistant) this.assistant.style.display = tab === "assistant" ? "" : "none";
+    if (switched && tab === "assistant" && this.assistant) { this.assistant.classList.remove("ew-fade"); void this.assistant.offsetWidth; this.assistant.classList.add("ew-fade"); }
     if (tab !== "assistant") {
       const body = tab === "engine" ? renderEngine(s, this.actions, counts.log) : renderToday(s, this.actions, ctx);
       this.slot.insertBefore(body, this.assistant && this.assistant.parentElement === this.slot ? this.assistant : null);
       this.body = body;
       this.bodyTab = tab;
+      if (switched) body.classList.add("ew-fade");
       for (const d of body.querySelectorAll("details")) {
         const open = this.details.get(detailsKey(d));
         if (open !== undefined) d.open = open;
@@ -203,4 +217,14 @@ export class WikiRenderer {
       try { e.setSelectionRange(f.start, f.end); } catch { /* no selection on this input type */ }
     }
   }
+}
+
+/**
+ * The state 参数 reads: all of it but the 今天 / page fields it never reads (they change with the page and review polls).
+ * Leaving a field in only costs a redraw; leaving out one it reads would show a stale panel.
+ */
+const NOT_ENGINE = new Set<keyof WikiState>(["tab", "page", "pageEnd", "path", "pathPlans", "review", "k", "kSelected", "kNote",
+  "followups", "recommendations", "progress", "learnTopic", "stopped", "pageGoal"]);
+function engineFields(s: WikiState): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(s).filter(([k]) => !NOT_ENGINE.has(k as keyof WikiState)));
 }

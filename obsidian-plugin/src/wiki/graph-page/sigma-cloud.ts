@@ -720,8 +720,10 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
     return true;
   };
   const drift = (t: number): void => {
+    // the box hidden (another tab, the sidebar closed): the loop stops; the ResizeObserver below starts it when it shows
+    if (!container.isConnected || container.offsetWidth === 0) { raf = 0; return; }
     raf = requestAnimationFrame(drift);
-    if (t - last < 1000 / FLOAT_FPS || document.hidden || !container.isConnected || container.offsetWidth === 0) return;
+    if (t - last < 1000 / FLOAT_FPS || document.hidden) return;
     last = t;
     const growing = born.size;
     const moving = animate(performance.now());
@@ -753,6 +755,7 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
     // the titles and leave every canvas empty, with a small missing-image box in the corner, though the canvases hold their
     // picture. Taking them out of the layout once, when the box has settled, makes it show them.
     const shown = container.clientWidth > 0 && container.clientHeight > 0;
+    if (shown && raf === 0 && typeof requestAnimationFrame === "function") raf = requestAnimationFrame(drift);
     if (shown && (!wasShown || showing !== 0)) {
       window.clearTimeout(showing);
       showing = window.setTimeout(() => {

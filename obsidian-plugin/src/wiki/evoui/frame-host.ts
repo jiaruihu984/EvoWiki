@@ -145,6 +145,8 @@ export interface BlockFrame { retheme(): void; stop(): Promise<void> }
 
 const heights = new Map<string, number>();
 const strikes = new Map<string, number>();
+/** The height this block's frame last reported (by fence text), null when it never drew: a remount reserves it. */
+export const knownHeight = (source: string): number | null => heights.get(source) ?? null;
 
 class Session implements BlockFrame {
   private offLanguage: (() => void) | null = null;
@@ -250,8 +252,8 @@ class Session implements BlockFrame {
         this.end(m.why);
         break;
       case "height":
-        if (m.h > 0) heights.set(this.o.source, m.h);     // 0: drawn in a view that is not showing
-        this.transport.setHeight(m.h);
+        // 0: drawn in a view that is not showing; keeping the last height spares a jump when it shows again
+        if (m.h > 0) { heights.set(this.o.source, m.h); this.transport.setHeight(m.h); }
         break;
       case "event":
         if (this.o.blockId === null || ++this.events > MAX_EVENTS) break;     // an inline block has no stored copy to grade against
@@ -266,8 +268,13 @@ class Session implements BlockFrame {
         if (++this.mathRequests > MAX_MATH_REQUESTS) break;
         void typeset(m.tex, m.display, this.o.root.ownerDocument).then((r) => {
           if (this.generation !== generation || this.stopped) return;
-          const css = r !== null && r.css !== this.lastCss ? r.css : null;
-          if (css !== null) this.lastCss = css;
+          // MathJax's sheet grows as formulas need new glyphs: only the new rules go, so the frame does not re-read
+          // (and re-decode the inline fonts of) the whole sheet for each formula.
+          const last = this.lastCss;
+          const css = r === null || r.css === last ? null
+            : last !== null && last.trimEnd().endsWith("}") && r.css.startsWith(last) ? { text: r.css.slice(last.length), append: true }
+            : { text: r.css, append: false };
+          if (r !== null) this.lastCss = r.css;
           this.post({ t: "math", id: m.id, html: r?.html ?? null, css });
         });
         break;

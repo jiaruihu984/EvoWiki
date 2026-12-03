@@ -70,7 +70,11 @@ describe("buildHeader / ensureHeader", () => {
     expect(header.querySelector(".ew-ws")).toBeNull();
     expect(header.querySelector(".ew-topline")?.textContent).toBe("生成中 · 第 2 轮 · 1 / 4 节停止");
     expect(header.querySelector(".ew-spin")).not.toBeNull();
-    expect(ensureHeader(parent, { ...writing, progress: { pass: 2, section: 3, of: 4 } }, null, hooks)).toBe(true);
+    const spin = header.querySelector(".ew-spin");
+    // new progress changes the text in place: the same header, the spinner keeps turning
+    expect(ensureHeader(parent, { ...writing, progress: { pass: 2, section: 3, of: 4 } }, null, hooks)).toBe(false);
+    expect(parent.firstElementChild).toBe(header);
+    expect(header.querySelector(".ew-spin")).toBe(spin);
     expect(parent.querySelector(".ew-topline")?.textContent).toBe("生成中 · 第 2 轮 · 3 / 4 节停止");
     const background = buildHeader({ ...info, writing: true, progress: { pass: null, section: 0, of: 3 } }, hooks);
     expect(background.querySelector(".ew-topline")?.textContent).toBe("生成中 · 0 / 3 节");

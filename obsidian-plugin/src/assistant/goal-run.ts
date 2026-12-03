@@ -221,7 +221,8 @@ export class GoalRun {
     }
     if (this.disposed || this.writing === "" || this.writingId !== pageId) return;
     if (status.state === "unknown" || status.state === "writing") {
-      this.progress = status.progress; this.host.changed();
+      // an unchanged poll redraws nothing (every 2 s the card would be rebuilt for the same numbers)
+      if (JSON.stringify(status.progress) !== JSON.stringify(this.progress)) { this.progress = status.progress; this.host.changed(); }
       this.track(pageId, restored);
       return;
     }

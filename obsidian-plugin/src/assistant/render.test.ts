@@ -58,7 +58,7 @@ describe("the demo's DOM (app.js assistantView)", () => {
   it("root .ew-asst > .ew-ahead + .ew-thread + .ew-composer > .ew-cbox > textarea + .ew-cbar(span, 问)", () => {
     const r = new AssistantRenderer(actions(), hooks); r.update(st(conv()));
     expect(r.root.className).toBe("ew-asst");
-    expect([...r.root.children].map((c) => c.className)).toEqual(["ew-ahead", "ew-thread", "ew-composer"]);
+    expect([...r.root.children].map((c) => c.classList[0])).toEqual(["ew-ahead", "ew-thread", "ew-composer"]);
     const box = q(r, ".ew-composer > .ew-cbox")!;
     expect([...box.children].map((c) => c.tagName === "TEXTAREA" ? "textarea" : c.className).filter((c) => c !== "ew-muted"))
       .toEqual(["ew-atts", "textarea", "ew-cbar"]);
@@ -559,12 +559,12 @@ describe("header and history view (app.js assistantView / historyView)", () => {
   it("history open: .ew-hist (search + .ew-hlist) replaces the thread and composer; closing brings them back", () => {
     const r = new AssistantRenderer(actions(), hooks);
     r.update(st(conv(), { history: open({ items: [row("a", "t", iso(14, 9, 5))] }) }));
-    expect([...r.root.children].map((c) => c.className)).toEqual(["ew-ahead", "ew-hist"]);
+    expect([...r.root.children].map((c) => c.classList[0])).toEqual(["ew-ahead", "ew-hist"]);
     const inp = q(r, ".ew-hist > input") as HTMLInputElement;
     expect([inp.type, inp.placeholder]).toEqual(["text", "搜索对话"]);
     expect(q(r, ".ew-hist > .ew-hlist")).not.toBeNull();
     r.update(st(conv()));
-    expect([...r.root.children].map((c) => c.className)).toEqual(["ew-ahead", "ew-thread", "ew-composer"]);
+    expect([...r.root.children].map((c) => c.classList[0])).toEqual(["ew-ahead", "ew-thread", "ew-composer"]);
   });
   it("rows are grouped 今天 / 昨天 / 更早 (only non-empty), each a button with title and `page · time`; the current one is .ew-on", () => {
     const r = new AssistantRenderer(actions(), clockHooks);

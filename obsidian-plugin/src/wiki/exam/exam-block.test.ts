@@ -119,6 +119,16 @@ const press = (el: HTMLElement, id: string, label: string) => btns(el, id).find(
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 describe("the 真题练习 block = app.js examBlock", () => {
+  it("a block mounted again (a note switch) draws the page's last read at once, then reads it again", async () => {
+    const h = harness(demoPageExam());
+    await createExamBlock("p1", h.port).refresh();
+    const again = createExamBlock("p1", h.port);
+    expect(again.el.querySelector(".ew-examb .ew-exi")).not.toBeNull();
+    await again.refresh();
+    expect(h.pe).toHaveBeenCalledTimes(2);
+    expect(createExamBlock("p2", h.port).el.childElementCount).toBe(0);
+  });
+
   it("draws nothing while there is nothing to show (and reads the page once)", async () => {
     const h = harness(null);
     const b = createExamBlock("p1", h.port);

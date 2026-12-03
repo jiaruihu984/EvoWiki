@@ -32,6 +32,7 @@ import { EvoWikiSettingTab } from "./settings-tab";
 import { detachRemovedViews } from "./removed-views";
 import { SETTINGS_VIEW_TYPE, type SettingsHost, SettingsView } from "./settings-view";
 import { ewNotice } from "./ui/ew-notice";
+import { phaseLockLoops } from "./ui/anim";
 import { SettingsUpdater } from "./settings-updater";
 import { CheckBlockHub, mountCheckBlock } from "./wiki/check-block";
 import { COMMAND_COPY, WIKI_COPY } from "./wiki/copy";
@@ -198,6 +199,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
       new Notice(COPY.dataUnreadable(`${this.manifest.dir}/data.json`), 0);
       return;
     }
+    this.register(phaseLockLoops(document.body));
     // Dev only (plugin data `fixture: "demo"`): the real wiki, assistant and usage section on the demo's data.
     setUiLanguage(this.data.bootstrapLanguage ?? localeOf(obsidianLocale()));
     this.register(onLanguageChange(() => {

@@ -21,7 +21,8 @@ export type ToFrame =
   | { t: "init"; locale: "zh" | "en"; block: unknown; blockId: string | null; progress: BlockProgressData | null; theme: FrameTheme }
   | { t: "locale"; locale: "zh" | "en" }
   | { t: "theme"; theme: FrameTheme }
-  | { t: "math"; id: number; html: string | null; css: string | null }
+  /** `css`: MathJax's styles, sent only when they changed; `append`: only the rules after those sent before. */
+  | { t: "math"; id: number; html: string | null; css: { text: string; append: boolean } | null }
   | { t: "image"; id: number; bytes: ArrayBuffer | null }
   | { t: "ping"; n: number };
 

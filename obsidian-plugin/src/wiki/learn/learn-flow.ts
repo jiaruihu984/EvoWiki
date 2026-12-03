@@ -231,6 +231,8 @@ const plainDetail = (d: string): boolean => d.trim() !== "" && !/^\s*[[{]/.test(
 export class LearnFlow {
   private _state: LearnState;
   private readonly subs = new Set<() => void>();
+  /** Told when a path read moved only the pages' writing progress (the view paints its fills in place, no redraw). */
+  private readonly progressSubs = new Set<() => void>();
   private epoch = 0;
   private mapVersion = 0;
   private mapRead = 0;
@@ -250,7 +252,8 @@ export class LearnFlow {
   get state(): LearnState { return this._state; }
   get live(): boolean { return this.api.live; }
   subscribe(fn: () => void): () => void { this.subs.add(fn); return () => this.subs.delete(fn); }
-  dispose(): void { this.epoch++; this.subs.clear(); }
+  onProgress(fn: () => void): () => void { this.progressSubs.add(fn); return () => this.progressSubs.delete(fn); }
+  dispose(): void { this.epoch++; this.subs.clear(); this.progressSubs.clear(); }
 
   private set(p: Partial<LearnState>): void {
     if (p.map !== undefined) this.mapVersion++;
@@ -739,7 +742,18 @@ export class LearnFlow {
     const cur = this._state.entered;
     if (cur === null || cur.path?.path_id !== id) return false;
     const aim = new Map(cur.rows.map((r) => [r.key, r.aim]));
-    this.set({ entered: { ...cur, path, rows: pathRows(path).map((r) => ({ ...r, aim: aim.get(r.key) ?? r.aim })) } });
+    const rows = pathRows(path).map((r) => ({ ...r, aim: aim.get(r.key) ?? r.aim }));
+    // A poll while a page writes mostly reads the same path, or one whose progress alone moved: a redraw would drop the
+    // typed rename, the focus, a drag and the hover every tick, so only a real change notifies the subscribers.
+    const was = JSON.stringify([cur.path, cur.rows]), now = JSON.stringify([path, rows]);
+    if (now === was) return true;
+    if (JSON.stringify([withoutProgress(path), rows.map((r) => ({ ...r, progress: null }))])
+      === JSON.stringify([withoutProgress(cur.path), cur.rows.map((r) => ({ ...r, progress: null }))])) {
+      this._state = { ...this._state, entered: { ...cur, path, rows } };
+      for (const f of [...this.progressSubs]) f();
+      return true;
+    }
+    this.set({ entered: { ...cur, path, rows } });
     return true;
   }
 
@@ -866,6 +880,10 @@ function enteredOf(region: string, name: string, path: PathOut | null, pageId: s
 }
 
 /** A path's pages as rows, keyed by the server's row key (PathPageOut.key). */
+function withoutProgress(path: PathOut | null): PathOut | null {
+  return path === null ? null : { ...path, pages: path.pages.map((p) => ({ ...p, progress: null })) };
+}
+
 export function pathRows(path: PathOut): PageRow[] {
   return path.pages.map((p) => ({ key: p.key, title: p.title !== "" ? p.title : pageHeading(p), aim: pageAim(p.aim),
     exam: p.exam, sections: p.sections, canSplit: p.concepts.some((c) => c.target) && p.page_id === null, pageId: p.page_id,

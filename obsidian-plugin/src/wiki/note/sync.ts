@@ -25,6 +25,8 @@ export type SyncResult = "dirty" | "superseded" | "created" | "updated" | "uncha
 export interface WikiNoteVault extends NoteVault, WrittenStore, BackupStore {
   /** Markdown file paths at or below `folder` (case-insensitive prefix), sorted. */
   listMarkdown(folder: string): string[];
+  /** Markdown files at or below `folder` whose indexed frontmatter names `pageId` (metadataCache: no file read); absent = not known. */
+  claimedBy?(folder: string, pageId: string): string[];
   /** fileManager.renameFile: renames or moves a note and keeps the [[links]] to it (the target folder exists). Rejects on a clash or a busy file. */
   rename(from: string, to: string): Promise<void>;
   /** Into Obsidian's trash, the way the user set it (system trash or .trash). */
@@ -60,17 +62,25 @@ export async function syncWithVault(d: SyncDeps, folderSetting: string, input: W
   }
 }
 
+async function claimantsIn(store: WikiNoteVault, paths: readonly string[], pageId: string): Promise<{ path: string; text: string }[]> {
+  const out: { path: string; text: string }[] = [];
+  for (const path of paths) {
+    const text = await store.read(path);
+    if (claimsPage(text, pageId)) out.push({ path, text });
+  }
+  return out;
+}
+
 async function writeNote(d: SyncDeps, folderSetting: string, input: WikiNoteInput, accepted?: string): Promise<SyncResult> {
   const v = validateNotesFolder(folderSetting);
   if (!v.ok) throw new Error(`EvoWiki: invalid notes folder: ${v.reason}`);
   if (d.valid?.() === false) return "superseded";
   const now = d.now();
   const fresh = renderWikiNote(input, now); // throws on an unwritable page id
-  const claimants: { path: string; text: string }[] = [];
-  for (const path of d.store.listMarkdown(v.folder)) {
-    const text = await d.store.read(path);
-    if (claimsPage(text, input.pageId)) claimants.push({ path, text });
-  }
+  // Each streamed section syncs: the index names the note at once; only a note it does not know yet (or a v1 note) needs
+  // every file in the folder read.
+  const claimants = await claimantsIn(d.store, d.store.claimedBy?.(v.folder, input.pageId) ?? [], input.pageId);
+  if (claimants.length === 0) claimants.push(...await claimantsIn(d.store, d.store.listMarkdown(v.folder), input.pageId));
   if (claimants.length > 1) {
     throw new Error(`EvoWiki: ${claimants.length} notes claim page ${input.pageId}: ${claimants.map((c) => c.path).join(", ")}`);
   }
@@ -162,11 +172,14 @@ async function update(d: SyncDeps, note: { path: string; text: string }, input: 
   } catch {
     return "backup_failed";
   }
-  await pruneBackups(d.store, async (file) => {
-    if (!/\/[^/]+\.md\.bak$/.test(file)) return false;
-    const text = await d.store.readHidden(file);
-    return text !== null && claimsPage(text, input.pageId);
-  });
+  // Pruning reads every backup: once per full sync, not for each streamed section.
+  if (input.writing !== true) {
+    await pruneBackups(d.store, async (file) => {
+      if (!/\/[^/]+\.md\.bak$/.test(file)) return false;
+      const text = await d.store.readHidden(file);
+      return text !== null && claimsPage(text, input.pageId);
+    });
+  }
 
   await keepWritten(d.store, input);
   let changed = false;
@@ -212,6 +225,11 @@ export function obsidianWikiNoteVault(app: App): WikiNoteVault {
     listMarkdown: (folder) => {
       const pre = folder.toLowerCase() + "/";
       return app.vault.getMarkdownFiles().map((f) => f.path).filter((p) => p.toLowerCase().startsWith(pre)).sort();
+    },
+    claimedBy: (folder, pageId) => {
+      const pre = folder.toLowerCase() + "/";
+      return app.vault.getMarkdownFiles().filter((f) => f.path.toLowerCase().startsWith(pre)
+        && app.metadataCache.getFileCache(f)?.frontmatter?.evowiki_page_id === pageId).map((f) => f.path).sort();
     },
   };
 }

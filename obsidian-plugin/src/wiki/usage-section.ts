@@ -14,6 +14,9 @@ import { errorText } from "./format";
 import { formatUsd, GROUP_LABEL, parseLimit, type UsageClient } from "./usage";
 import { PURPOSE_GROUPS, type UsageOut, type UsageSettingsIn, type UsageSettingsOut } from "../generated/service";
 
+/** How long the read may take before 加载中 shows. */
+const LOADING_DELAY_MS = 150;
+
 export interface UsageSectionDeps { client: UsageClient; configured: () => boolean; confirmed?: () => void; deferConfirmation?: boolean }
 type LimitField = "daily_limit_usd" | "monthly_limit_usd";
 
@@ -126,9 +129,10 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
   };
 
   const load = (): void => {
-    body.replaceChildren(el("div", "muted", () => (USAGE_COPY.loading)));
-    Promise.all([client.usage(), client.settings()]).then(([u, s]) => { if (alive) drawForm(u, s); },
-      (e: unknown) => { if (alive) readFailed(body, e, load); });
+    // 加载中 only for a slow read: shown at once, it made the section jump on every 设置 open (the read is usually quick)
+    const slow = setTimeout(() => { if (alive) body.replaceChildren(el("div", "muted", () => (USAGE_COPY.loading))); }, LOADING_DELAY_MS);
+    Promise.all([client.usage(), client.settings()]).then(([u, s]) => { clearTimeout(slow); if (alive) drawForm(u, s); },
+      (e: unknown) => { clearTimeout(slow); if (alive) readFailed(body, e, load); });
   };
   load();
   return handle;

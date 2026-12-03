@@ -46,6 +46,15 @@ describe("the end block = app.js endBlock", () => {
     expect(line(el)).toBeNull();
   });
 
+  it("a note opened again draws its block at once from the page's last read, while the page loads", async () => {
+    const h = await harness();
+    await newGoal(h.c, "另一页");
+    const loading = h.c.followPage("p1");
+    expect(h.c.state.page.kind).toBe("loading");
+    expect(createEndBlock("p1", h.hub).el.querySelector(".ew-endb")).not.toBeNull();
+    await loading;
+  });
+
   it("one choice with aria-pressed; 内容太简单 / 理解有困难 are sent to the assistant, 基本合适 is not", async () => {
     const { el, sentFresh, api } = await block();
     const n = api.calls.length;

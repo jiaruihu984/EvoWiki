@@ -223,7 +223,8 @@ export function makeAssetFetcher(d: Pick<WikiWiringDeps, "app" | "settings" | "h
   onWritten: (assetId: string) => void): AssetFetcher {
   // The dev-only demo fixture fetches from its fake client (fixtures-demo.ts), never the server.
   const api = d.fixtureApi ?? new HttpWikiClient(() => ({ baseUrl: d.settings().serverUrl, userId: d.settings().userId }), d.http, d.sse);
-  return new AssetFetcher(() => api, obsidianAssetStore(d.app), () => wikiNotesFolder(d.settings()), onWritten);
+  return new AssetFetcher(() => api, obsidianAssetStore(d.app), () => wikiNotesFolder(d.settings()), onWritten,
+    () => `${d.settings().serverUrl} ${d.settings().userId}`);
 }
 
 /** The read side of E3a's WikiNoteVault that finding a note needs. */

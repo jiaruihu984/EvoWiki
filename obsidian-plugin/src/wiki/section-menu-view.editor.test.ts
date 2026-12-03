@@ -11,16 +11,16 @@ import type { WikiController } from "./controller";
 import { firstPage, setup } from "./controller-test-kit";
 import { renderWikiNote, WIKI_END } from "./note/format";
 import { toWikiNoteInput } from "./note-input";
-import { noteHeadings } from "./section-menu";
+import { docHeadings } from "./section-menu";
 import { sectionMenuExtension } from "./section-menu-view";
 
 vi.mock("./section-menu", async (importOriginal) => {
   const m = await importOriginal<typeof import("./section-menu")>();
-  return { ...m, noteHeadings: vi.fn(m.noteHeadings) };
+  return { ...m, docHeadings: vi.fn(m.docHeadings) };
 });
 
 const views: EditorView[] = [];
-afterEach(() => { for (const v of views.splice(0)) v.destroy(); vi.mocked(noteHeadings).mockClear(); });
+afterEach(() => { for (const v of views.splice(0)) v.destroy(); vi.mocked(docHeadings).mockClear(); });
 
 async function editor() {
   const s = setup();
@@ -54,18 +54,18 @@ describe("section menu in Live Preview", () => {
   it("typing in 我的笔记 (below the END line) keeps the buttons and does not re-read the note", async () => {
     const { buttons, type, endTo, view } = await editor();
     const before = buttons();
-    vi.mocked(noteHeadings).mockClear();
+    vi.mocked(docHeadings).mockClear();
     for (const ch of "我今天读完了这一页") type(view.state.doc.length, ch);
     type(endTo() + 1, "\n新的一行\n");
-    expect(noteHeadings).not.toHaveBeenCalled();
+    expect(docHeadings).not.toHaveBeenCalled();
     expect(buttons()).toEqual(before);
   });
 
   it("typing a marker line below the block re-reads it (two END lines: no buttons)", async () => {
     const { buttons, type, view } = await editor();
-    vi.mocked(noteHeadings).mockClear();
+    vi.mocked(docHeadings).mockClear();
     type(view.state.doc.length, `\n${WIKI_END}\n`);
-    expect(noteHeadings).toHaveBeenCalled();
+    expect(docHeadings).toHaveBeenCalled();
     expect(buttons()).toEqual([]);
   });
 
@@ -73,9 +73,9 @@ describe("section menu in Live Preview", () => {
     const { buttons, type, view } = await editor();
     const before = buttons();
     const line = [...Array(view.state.doc.lines).keys()].map((i) => view.state.doc.line(i + 1)).find((l) => l.text === "## z = ±1 是什么意思")!;
-    vi.mocked(noteHeadings).mockClear();
+    vi.mocked(docHeadings).mockClear();
     type(line.to, "（改）");
-    expect(noteHeadings).toHaveBeenCalled();
+    expect(docHeadings).toHaveBeenCalled();
     expect(buttons()).toEqual(before.filter((t) => t !== "## z = ±1 是什么意思"));
     type(line.to, "", line.to + "（改）".length);   // undo the edit: the button is back
     expect(buttons()).toEqual(before);
@@ -84,9 +84,9 @@ describe("section menu in Live Preview", () => {
   it("an edit that joins the END line with the next one re-reads the note", async () => {
     const { buttons, type, endTo, view } = await editor();
     type(view.state.doc.length, "\n我的一行");
-    vi.mocked(noteHeadings).mockClear();
+    vi.mocked(docHeadings).mockClear();
     type(endTo(), "", endTo() + 1);               // delete the newline after the END line
-    expect(noteHeadings).toHaveBeenCalled();
+    expect(docHeadings).toHaveBeenCalled();
     expect(buttons().every((t) => t.startsWith("## "))).toBe(true);
   });
 });

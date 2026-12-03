@@ -4,12 +4,12 @@
  * to the note file. Built once; `update()` redraws it from the controller's state. The section tags (已更新 /
  * 已锁定) are drawn with the heading's other parts (section-menu.ts createHeadingParts).
  */
-import { labelNode, tr } from "../../i18n/index";
+import { tr } from "../../i18n/index";
 import { el } from "../../ui/ew";
 import { writeBlockedReason } from "../actions";
 import { WIKI_COPY } from "../copy";
 import { REVISE_COPY } from "../revise/copy";
-import type { EndHub } from "./end-block";
+import { type EndHub, hubState } from "./end-block";
 import { pageReuse, topLine } from "./model";
 
 export interface Drawn { el: HTMLElement; update(): void }
@@ -37,8 +37,8 @@ export function createTopLine(pageId: string, hub: EndHub): Drawn {
   const noteBox = el("div", "goalnote");
   /** A page another goal reuses: where it was written and what that goal adds, under the line; never in the note's text. */
   function drawNotes(): void {
-    const src = hub.current;
-    const r = src === null ? null : pageReuse(src.state, pageId);
+    const s = hubState(hub, pageId);
+    const r = s === null ? null : pageReuse(s, pageId);
     if (r === null) { noteBox.remove(); return; }
     noteBox.replaceChildren(el("div", "goalnote-from", () => (WIKI_COPY.pageWrittenFor(r.writtenFor))), ...r.notes.map((n) => {
       const it = el("div", "goalnote-item");
@@ -49,7 +49,8 @@ export function createTopLine(pageId: string, hub: EndHub): Drawn {
   }
   function update(): void {
     const src = hub.current;
-    const t = src === null ? null : topLine(src.state, pageId);
+    const s = hubState(hub, pageId);
+    const t = s === null ? null : topLine(s, pageId);
     if (t === null) { line.remove(); drawNotes(); return; }
     line.dataset.kind = t.kind;
     line.replaceChildren();

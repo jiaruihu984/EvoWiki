@@ -24,6 +24,7 @@ class FakeVault implements WikiNoteVault {
   removeFile(p: string) { this.files.delete(p); return Promise.resolve(); }
   removeEmptyDir(p: string) { this.folders.delete(p); return Promise.resolve(); }
   writes: string[] = [];
+  claimedBy?: (folder: string, pageId: string) => string[];
   failCreate: RegExp | null = null;
   /** Simulates an edit that lands between the backup and process. */
   beforeProcess: ((path: string) => void) | null = null;
@@ -170,6 +171,24 @@ describe("syncWithVault", () => {
     const k = kept(page());
     expect(v.writes).toEqual(["folder .evowiki", "folder .evowiki/written", `folder ${k.dir}`, `create ${k.path}`,
       "folder EvoWiki", "create EvoWiki/z-score 标准化.md"]);
+  });
+
+  it("the note the index names is the only one read; a streamed write keeps its backup and leaves the old ones", async () => {
+    const v = new FakeVault();
+    await syncWithVault(deps(v), "EvoWiki", page());
+    const path = "EvoWiki/z-score 标准化.md";
+    v.files.set("EvoWiki/other.md", "other");
+    v.files.set(".evowiki/backups/20200101T000000000Z-old00001/z-score 标准化.md.bak", v.files.get(path)!);
+    v.folders.add(".evowiki/backups/20200101T000000000Z-old00001");
+    const reads: string[] = [];
+    const read = v.read.bind(v);
+    v.read = (p: string) => { reads.push(p); return read(p); };
+    v.claimedBy = () => [path];
+    const list = vi.spyOn(v, "list");
+    expect(await syncWithVault(deps(v), "EvoWiki", changed({ writing: true }))).toBe("updated");
+    expect(reads).toEqual([path]);
+    expect(list).not.toHaveBeenCalled();
+    expect([...v.files.keys()].filter((f) => f.endsWith(".md.bak"))).toHaveLength(2);
   });
 
   it("same input again → unchanged, zero writes", async () => {

@@ -376,7 +376,7 @@ export class LearnView extends ItemView {
     if (this.run === null) this.flow?.dispose();
     this.run = run; this.flow = run.flow;
     this.menuKey = null; this.editKey = null;
-    this.unsub = run.flow.subscribe(() => { this.render(); });
+    this.unsub = this.follow(run.flow);
     if (run.flow.state.map === null) void run.flow.refreshMap();
     this.render();
     this.app?.workspace.requestSaveLayout?.();
@@ -603,7 +603,7 @@ export class LearnView extends ItemView {
     this.shownGoal = null;
     this.dropMat();
     this.lastEntered = null;
-    this.unsub = this.flow.subscribe(() => { this.render(); });
+    this.unsub = this.follow(this.flow);
     if (this.els) this.els.tip.hidden = true;
     this.render();
   }
@@ -700,6 +700,11 @@ export class LearnView extends ItemView {
     const els = this.els, flow = this.flow;
     if (!els || !flow) return;
     const S = flow.state, panel = els.panel;
+    // A redraw (a real path change while a page writes) keeps the box being typed in: its focus and caret, and a rename's
+    // text (the other boxes draw theirs from goalText / bgText / addText).
+    const a = document.activeElement;
+    const typing = (a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement) && panel.contains(a) && a.dataset.focus
+      ? { key: a.dataset.focus, value: a.value, start: a.selectionStart, end: a.selectionEnd } : null;
     panel.replaceChildren();
     panel.append(this.goalCard());
     if (S.stage === "thinking-map") panel.append(this.spinLine(S.chat !== null ? LEARN_COPY.thinkingBlocks(goalTopic(S.goal)) : this.thinkingMapLine(S.goal)));
@@ -715,14 +720,20 @@ export class LearnView extends ItemView {
     // the entered node opens under its row; a goal without a map (or a node no row shows) keeps a card of its own
     if (S.entered && !this.inTree()) panel.append(this.enterCard());
     // What the entered node opened is brought into view when it appears and again when it fills in (its pages arrive after
-    // the path is read; the demo's list is complete at once).
+    // the path is read; the demo's list is complete at once). Keyed on its rows, not its text: a writing page's % changes
+    // the text every tick and would scroll the panel by itself.
     const last = panel.querySelector<HTMLElement>("[data-entered]") ?? panel.lastElementChild as HTMLElement | null;
-    const entered = S.entered ? `${S.entered.region}:${last?.textContent?.length ?? 0}` : null;
+    const entered = S.entered ? `${S.entered.region}:${S.entered.path !== null}:${S.entered.rows.length}` : null;
     if (entered !== null && entered !== this.lastEntered) {
       const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (last && typeof last.scrollIntoView === "function") last.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "nearest" });
     }
     this.lastEntered = entered;
+    const box = typing === null ? null : panel.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-focus="${typing.key}"]`);
+    if (typing !== null && box) {
+      if (typing.key.startsWith("rename:")) box.value = typing.value;
+      box.focus(); box.setSelectionRange(typing.start, typing.end);
+    }
     this.schedulePages();
     this.syncCloud();
   }
@@ -746,15 +757,22 @@ export class LearnView extends ItemView {
     this.pgTimer = window.setTimeout(() => { this.pgTimer = null; void this.readPages(); }, PAGE_PROGRESS_POLL_MS);
   }
 
+  /** The flow's changes redraw the panel; a path read that moved only the writing progress paints the fills in place. */
+  private follow(flow: LearnFlow): () => void {
+    const offState = flow.subscribe(() => { this.render(); });
+    const offProgress = flow.onProgress(() => { this.paintPages(); });
+    return () => { offState(); offProgress(); };
+  }
+
   /** The entered path read again: its rows carry the server's state and writing progress (a re-render paints them). */
   private async readPages(): Promise<void> {
     const flow = this.flow;
     if (!flow) return;
-    const read = await flow.readPath();
+    await flow.readPath();
     if (this.flow !== flow) return;
     const known = new Set(flow.state.entered?.rows.flatMap((r) => (r.pageId !== null ? [r.pageId] : [])) ?? []);
     for (const id of this.pgStream.keys()) if (!known.has(id)) this.pgOther.add(id);   // not this block's page
-    if (!read) this.schedulePages();                         // a failed read: asked again
+    this.schedulePages();                                    // a failed or unchanged read (no redraw): asked again
   }
 
   /** A page card's fill: its stream here when there is one (streamProgress), else the row's server state; never backwards. */
@@ -802,9 +820,9 @@ export class LearnView extends ItemView {
     this.matSlot = null; this.startBtn = null; this.overLine = null;
     if (S.stage === "goal") {
       const g = el("label", "field"); g.append(labelNode(() => (LEARN_COPY.goalLabel)));
-      const gi = el("input"); gi.type = "text"; gi.value = this.goalText; gi.oninput = () => { this.goalText = gi.value; this.syncStart(); }; g.append(gi);
+      const gi = el("input"); gi.type = "text"; gi.value = this.goalText; gi.dataset.focus = "goal"; gi.oninput = () => { this.goalText = gi.value; this.syncStart(); }; g.append(gi);
       const b = el("label", "field"); b.append(labelNode(() => (LEARN_COPY.backgroundLabel)));
-      const bi = el("textarea"); bi.value = this.bgText; bi.oninput = () => { this.bgText = bi.value; this.syncStart(); }; b.append(bi);
+      const bi = el("textarea"); bi.value = this.bgText; bi.dataset.focus = "bg"; bi.oninput = () => { this.bgText = bi.value; this.syncStart(); }; b.append(bi);
       // over the message's limit (goal + 背景, as the 助手 shows it): n/4000, as the chat's composer says it
       const over = el("div", "muted"); over.dataset.role = "over"; over.hidden = true; this.overLine = over;
       c.append(g, b, over);
@@ -1059,7 +1077,7 @@ export class LearnView extends ItemView {
 
   /** The demo's renameBox: `div.edit` > `div.row` (nowrap): the name, 保存, 取消; Enter saves. */
   private renameBox(value: string, save: (v: string) => void): HTMLElement {
-    const box = el("div", "edit"), inp = el("input"); inp.type = "text"; inp.value = value; localizedAttribute(inp, "aria-label", () => (LEARN_COPY.nameLabel));
+    const box = el("div", "edit"), inp = el("input"); inp.type = "text"; inp.value = value; inp.dataset.focus = "rename:" + (this.editKey ?? ""); localizedAttribute(inp, "aria-label", () => (LEARN_COPY.nameLabel));
     const ok = (): void => { const v = inp.value.trim(); this.editKey = null; if (v) save(v); this.render(); };
     inp.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) ok(); };
     const r = el("div", "row"); r.style.flexWrap = "nowrap";
@@ -1072,7 +1090,7 @@ export class LearnView extends ItemView {
   /** The demo's addRow: `div.row.add` (nowrap): the box (placeholder = its label) and 加上; Enter adds. */
   private addRow(list: "b" | "p", ph: string, fn: (v: string) => Promise<boolean>): HTMLElement {
     const r = el("div", "row add"); r.style.flexWrap = "nowrap";
-    const inp = el("input"); inp.type = "text"; inp.placeholder = ph; inp.setAttribute("aria-label", ph); inp.value = this.addText[list];
+    const inp = el("input"); inp.type = "text"; inp.placeholder = ph; inp.setAttribute("aria-label", ph); inp.value = this.addText[list]; inp.dataset.focus = "add-" + list;
     inp.oninput = () => { this.addText[list] = inp.value; };
     const go = (): void => {
       const v = inp.value.trim();

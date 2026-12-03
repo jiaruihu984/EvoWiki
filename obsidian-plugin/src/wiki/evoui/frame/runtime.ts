@@ -139,9 +139,12 @@ export function startFrame(win: Window, mount: HTMLElement, post: (m: FromFrame)
         const slot = slots.get(m.id);
         slots.delete(m.id);
         if (m.css !== null) {
-          let style = doc.getElementById("evoui-mathjax");
-          if (style === null) { style = doc.createElement("style"); style.id = "evoui-mathjax"; doc.head.append(style); }
-          style.textContent = m.css;
+          // new rules go in a sheet of their own: the sheets already parsed (their fonts loaded) stay as they are
+          if (!m.css.append) for (const old of doc.querySelectorAll("style.evoui-mathjax")) old.remove();
+          const style = doc.createElement("style");
+          style.className = "evoui-mathjax";
+          style.textContent = m.css.text;
+          doc.head.append(style);
         }
         if (slot !== undefined && m.html !== null) {
           const typeset = new DOMParser().parseFromString(m.html, "text/html").body;

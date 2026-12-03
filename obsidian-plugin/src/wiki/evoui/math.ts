@@ -10,6 +10,8 @@ import { finishRenderMath, loadMathJax, renderMath } from "obsidian";
 let ready: Promise<void> | null = null;
 const fonts = new Map<string, string>();
 let styles: { source: string; inlined: string } | null = null;
+/** Typeset HTML by `${display}:${tex}`: a block drawn again (every note switch) gets its formulas without MathJax's pass. */
+const done = new Map<string, string>();
 
 function mathJax(): Promise<void> {
   ready ??= loadMathJax().catch((e: unknown) => { ready = null; throw e; });   // a failed load is tried again next time
@@ -46,10 +48,14 @@ export interface Typeset { html: string; css: string }
 /** `tex` typeset by Obsidian's MathJax (display = its own line), or null. Never throws. */
 export async function typeset(tex: string, display: boolean, doc: Document): Promise<Typeset | null> {
   try {
+    const key = `${String(display)}:${tex}`;
+    const known = done.get(key);
+    if (known !== undefined) return { html: known, css: await mathStyles(doc) };
     await mathJax();
     const el = renderMath(tex, display);
     if (el.querySelector("mjx-merror")) { console.warn("EvoWiki: MathJax could not read a formula; its LaTeX is shown", tex); return null; }
     await finishRenderMath();
+    done.set(key, el.outerHTML);
     return { html: el.outerHTML, css: await mathStyles(doc) };
   } catch (e) {
     console.warn("EvoWiki: a formula could not be typeset; its LaTeX is shown", e);
@@ -61,4 +67,5 @@ export async function typeset(tex: string, display: boolean, doc: Document): Pro
 export function resetMathForTests(): void {
   ready = null;
   styles = null;
+  done.clear();
 }

@@ -55,6 +55,9 @@ export class CheckBlockHub<T extends CheckSource = CheckSource> {
   private source: T | null = null;
   private unsub: (() => void) | null = null;
   private readonly listeners = new Set<() => void>();
+  /** A frame is pending after the last notification; changes until then are told once, at that frame. */
+  private framePending = false;
+  private dirty = false;
   /** Read views survive navigation and Markdown remounts; account/controller replacement clears them. */
   private readonly pages = new Map<string, OpenPageView>();
   /** Whether a note (its vault path; null when not known) is the current user's: another user's note gets no blocks (main.ts). */
@@ -69,7 +72,8 @@ export class CheckBlockHub<T extends CheckSource = CheckSource> {
     this.pages.clear();
     this.source = source;
     if (source) this.unsub = source.subscribe(() => this.emit());
-    this.emit();
+    this.record();
+    this.notify();
   }
 
   subscribe(fn: () => void): () => void {
@@ -79,10 +83,39 @@ export class CheckBlockHub<T extends CheckSource = CheckSource> {
 
   page(pageId: string): OpenPageView | null { return this.pages.get(pageId) ?? null; }
 
-  private emit(): void {
+  private record(): void {
     const p = this.source?.state.page;
     if (p?.kind === "open") this.pages.set(p.page.page_id, p);
+  }
+
+  /**
+   * A streamed section changes the state many times a frame (every section_delta), and every block and menu redraws on
+   * each: while one streams, the first change is told at once and the rest of that frame once at the next. Any other
+   * change (and the one that ends the stream) is told at once.
+   */
+  private emit(): void {
+    this.record();
+    const p = this.source?.state.page;
+    const streaming = p?.kind === "open" && Object.keys(p.streaming).length > 0;
+    if (streaming && this.framePending) { this.dirty = true; return; }
+    this.notify();
+    if (streaming) this.nextFrame();
+  }
+
+  private notify(): void {
+    this.dirty = false;
     for (const fn of [...this.listeners]) fn();
+  }
+
+  private nextFrame(): void {
+    if (this.framePending || typeof requestAnimationFrame !== "function") return;
+    this.framePending = true;
+    requestAnimationFrame(() => {
+      this.framePending = false;
+      if (!this.dirty) return;
+      this.notify();
+      this.nextFrame();
+    });
   }
 }
 
@@ -97,6 +130,8 @@ function card(ref: CheckRef, pageTitle: string, c: CheckOut, s: WikiState, error
   const disabled = answered || s.busy !== null;
   const box = el("div", "check");
   box.dataset.answered = String(answered);
+  // the question its buttons answer: part of the card's markup, so a redraw sees a replaced question (mountCheckBlock)
+  box.dataset.artifact = String(c.artifact_id);
   const head = el("div", "h");
   head.append(questionIcon(), labelNode(() => (WIKI_COPY.checkTitle)));
   box.append(head, el("div", "stem", c.stem));
@@ -178,8 +213,13 @@ export function mountCheckBlock(host: HTMLElement, source: string, hub: CheckBlo
   root.className = "ew ew-inline evowiki-check";
   host.replaceChildren(root);
   const ref = parseCheckBlock(source);
+  let shown: string | null = null;
   const draw = () => {
     const content = renderCheckBlock(source, hub.current, open, ref === null ? null : hub.page(ref.pageId));
+    // Every state change redraws (each streamed section of the page): an unchanged card stays, with its focus and hover.
+    const key = content.hidden ? "" : content.outerHTML;
+    if (key === shown) return;
+    shown = key;
     host.hidden = content.hidden;
     root.replaceChildren(...(content.hidden ? [] : [content]));
   };

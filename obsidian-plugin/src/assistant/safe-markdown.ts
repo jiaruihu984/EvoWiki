@@ -149,7 +149,7 @@ function watch(el: HTMLElement): void {
 
 /** Renders md through `render` off-screen, sanitizes it, then moves the result into el, replacing what el held
  * (a placeholder such as the streamed plain text stays until the Markdown is ready). */
-export async function renderMarkdownSafely(render: MarkdownRender, el: HTMLElement, md: string): Promise<void> {
+export async function renderMarkdownSafely(render: MarkdownRender, el: HTMLElement, md: string, waitMs = RENDER_WAIT_MS): Promise<void> {
   const mine = (latest.get(el) ?? 0) + 1;   // a streaming answer renders again and again: only the newest lands
   latest.set(el, mine);
   watchers.get(el)?.disconnect();
@@ -162,7 +162,7 @@ export async function renderMarkdownSafely(render: MarkdownRender, el: HTMLEleme
     // RENDER_WAIT_MS the result is sanitized as it stands; whatever a processor adds later is caught by watch().
     const rendering = render(md, into);
     rendering.catch(() => undefined);
-    await Promise.race([rendering, new Promise<void>((r) => { timer = setTimeout(r, RENDER_WAIT_MS); })]);
+    await Promise.race([rendering, new Promise<void>((r) => { timer = setTimeout(r, waitMs); })]);
   } catch {
     into.replaceChildren(md); // fail closed to plain text
   } finally { clearTimeout(timer); }

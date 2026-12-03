@@ -88,6 +88,11 @@ export class LiveRows {
     const key = line === null ? "" : line.key;
     if (e.dataset.state === key) return;
     e.dataset.state = key;
+    // Only the text changes while the dot and 重试 stay: a new <i> would restart its breathing every second (规划中 Ns).
+    const shape = line === null ? "" : `${line.pulse}:${line.retry}`;
+    const text = [...e.childNodes].find((n) => n.nodeType === Node.TEXT_NODE);
+    if (line !== null && e.dataset.shape === shape && text !== undefined) { text.textContent = line.text; return; }
+    e.dataset.shape = shape;
     e.replaceChildren();
     if (line === null) return;
     if (line.pulse) e.append(el("i"));

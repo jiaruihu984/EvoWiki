@@ -67,6 +67,17 @@ export function noteHeadings(text: string): NoteHeadings | null {
   return out;
 }
 
+/** An editor's document (immutable: a change makes a new one) → its headings, without joining its text again. */
+const byDoc = new WeakMap<object, NoteHeadings | null>();
+
+/** noteHeadings of an editor document; the menus and the end block both ask, and again on every state change. */
+export function docHeadings(doc: { toString(): string }): NoteHeadings | null {
+  if (byDoc.has(doc)) return byDoc.get(doc)!;
+  const out = noteHeadings(doc.toString());
+  byDoc.set(doc, out);
+  return out;
+}
+
 /** A cheap first look: only a text with a START line can be a wiki note (the editor asks for every open note). */
 export const mayBeWikiNote = (text: string): boolean => text.includes(WIKI_START);
 

@@ -17,7 +17,7 @@ import { WIKI_COPY } from "../copy";
 import type { EmbedHub } from "../embed/embed-block";
 import { fallbackOf, parseEvouiSource } from "./block";
 import { OFFER_AFTER_MS, runOffer } from "../run-offer";
-import { type BlockFrame, hasAppNode, openBlockFrame } from "./frame-host";
+import { type BlockFrame, hasAppNode, knownHeight, openBlockFrame } from "./frame-host";
 import type { BlockEvent, BlockProgressData } from "./block-event";
 
 export type { BlockEvent };
@@ -50,6 +50,10 @@ const line = (text: string, cls = "evowiki-embed-hint"): HTMLElement => h("div",
 /** Draws the block into `el`; returns the cleanup. */
 export function mountEvouiBlock(el: HTMLElement, source: string, port: EvouiPort, hub: EmbedHub): () => void {
   const root = h("div", { class: "evowiki-evoui" });
+  // A remount (every note switch) keeps the frame's last height while it reads and asks, so the note does not jump.
+  const reserved = knownHeight(source);
+  if (reserved !== null) root.style.minHeight = `${String(reserved)}px`;
+  const release = (): void => { root.style.minHeight = ""; };
   el.replaceChildren(root);
   let stopped = false;
   let gen = 0;
@@ -79,6 +83,7 @@ export function mountEvouiBlock(el: HTMLElement, source: string, port: EvouiPort
 
   /** The block's text with 运行这个交互. */
   const offerRun = (raw: unknown, run: () => void): void => {
+    release();
     showFallback(raw);
     root.append(runOffer(run));
   };
@@ -125,8 +130,8 @@ export function mountEvouiBlock(el: HTMLElement, source: string, port: EvouiPort
         try { port.onProgress?.(assetId, p); } catch (e) { console.warn("EvoWiki: block progress not delivered", e); }
       },
       image: (asset) => port.image?.(asset) ?? Promise.resolve(null),
-      onStart: () => { root.replaceChildren(host); },
-      onFallback: () => { showFallback(raw); },
+      onStart: () => { release(); root.replaceChildren(host); },
+      onFallback: () => { release(); showFallback(raw); },
     });
   };
 
@@ -148,9 +153,12 @@ export function mountEvouiBlock(el: HTMLElement, source: string, port: EvouiPort
     root.replaceChildren(line(WIKI_COPY.evouiUnreadable));
     return () => undefined;
   }
-  const missing = (): HTMLElement => h("div", { class: "evowiki-embed-missing" }, line(WIKI_COPY.evouiMissing), port.canFetch()
+  const missing = (): HTMLElement => {
+    release();
+    return h("div", { class: "evowiki-embed-missing" }, line(WIKI_COPY.evouiMissing), port.canFetch()
       ? h("button", { class: "evowiki-embed-fetch", disabled: fetching, onclick: () => void fetchNow() }, () => (fetching ? WIKI_COPY.embedFetching : WIKI_COPY.embedFetch))
       : null, failed ? line(WIKI_COPY.embedFetchFailed, "evowiki-embed-error") : null);
+  };
   const load = (): void => {
     const mine = ++gen;
     void port.read(path).then((text) => {
@@ -161,7 +169,7 @@ export function mountEvouiBlock(el: HTMLElement, source: string, port: EvouiPort
         return;
       }
       let raw: unknown;
-      try { raw = JSON.parse(text) as unknown; } catch { root.replaceChildren(line(WIKI_COPY.evouiUnreadable)); return; }
+      try { raw = JSON.parse(text) as unknown; } catch { release(); root.replaceChildren(line(WIKI_COPY.evouiUnreadable)); return; }
       if (port.progress === undefined) { draw(raw, text, id); return; }
       void (pendingStops.get(id) ?? Promise.resolve()).then(() => port.progress!(id)).catch(() => null).then((saved) => {
         if (stopped || mine !== gen) return;

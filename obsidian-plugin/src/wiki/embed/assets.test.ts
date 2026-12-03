@@ -66,6 +66,19 @@ describe("assetIdsIn", () => {
 });
 
 describe("AssetFetcher", () => {
+  it("isGenerated asks once per content, server and user once the answer is yes; a no is asked again", async () => {
+    const asked: string[] = [];
+    const api: AssetSource = { ...source({}, ""), assetGenerated: (text) => { asked.push(text); return Promise.resolve({ generated: text === "yes" }); } };
+    let scope = "a";
+    const f = new AssetFetcher(() => api, memStore().store, () => "EvoWiki", () => undefined, () => scope);
+    for (let i = 0; i < 2; i++) { expect(await f.isGenerated("yes", "html")).toBe(true); expect(await f.isGenerated("no", "html")).toBe(false); }
+    expect(asked).toEqual(["yes", "no", "no"]);
+    scope = "b";
+    expect(await f.isGenerated("yes", "html")).toBe(true);
+    expect(await f.isGenerated("yes", "evoui")).toBe(true);
+    expect(asked).toEqual(["yes", "no", "no", "yes", "yes"]);
+  });
+
   it("the fake's demo interactive: meta, html, sha256 matches → written to <notes>/assets/<id>.html only", async () => {
     const api = new FakeWikiApi();
     const r = fetcher(api);

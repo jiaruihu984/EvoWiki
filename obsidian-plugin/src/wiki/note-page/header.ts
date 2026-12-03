@@ -59,7 +59,27 @@ export function headerInfo(fm: unknown, basename: string): HeaderInfo | null {
     ...(str(f[FM_KEYS.status]) === STATUS_WRITING ? { writing: true } : {}) };
 }
 
-const keyOf = (i: HeaderInfo): string => JSON.stringify([i.pageId, i.title, i.goal, i.updated, i.writing, i.run, i.progress]);
+/** What the header's shape follows; 更新于 and the write progress change in place (refresh), so the spinner keeps turning. */
+const keyOf = (i: HeaderInfo): string => JSON.stringify([i.pageId, i.title, i.goal, i.updated !== "", i.writing, i.run]);
+/** A drawn header's info and the nodes refresh changes. */
+interface Drawn { info: HeaderInfo; updated: HTMLElement | null; progress: Text | null }
+const drawn = new WeakMap<HTMLElement, Drawn>();
+
+/** The progress text, read from the header's current info (a language change redraws it too). */
+function progressNode(d: Drawn): Text {
+  d.progress = labelNode(() => progressLabel(d.info));
+  return d.progress;
+}
+
+/** A header of the same shape: only 更新于 and the progress text change. */
+function refresh(host: HTMLElement, info: HeaderInfo): void {
+  const d = drawn.get(host);
+  if (d === undefined) return;
+  d.info = info;
+  if (d.updated !== null && d.updated.textContent !== info.updated) d.updated.textContent = info.updated;
+  const label = progressLabel(info);
+  if (d.progress !== null && d.progress.data !== label) d.progress.data = label;
+}
 
 function progressLabel(i: HeaderInfo): string {
   const p = i.progress;
@@ -73,14 +93,14 @@ function progressLabel(i: HeaderInfo): string {
  * One gray progress strip below the metadata: spinner + real write progress + 停止 for the local stream;
  * 已停止 + 重新写 after 停止; spinner + real progress without controls for background writes.
  */
-function writeLine(i: HeaderInfo, hooks: HeaderHooks | null): HTMLElement | null {
+function writeLine(i: HeaderInfo, hooks: HeaderHooks | null, d: Drawn): HTMLElement | null {
   const ws = el("div", "topline note-write-progress");
   ws.setAttribute("role", "status");
   ws.setAttribute("aria-live", "polite");
   if (i.run === "writing" && hooks !== null) {
     const b = btn(() => (WIKI_COPY.stop), "xs", () => hooks.stop());
     b.dataset.action = "stop";
-    ws.append(el("i", "spin"), labelNode(() => progressLabel(i)), b);
+    ws.append(el("i", "spin"), progressNode(d), b);
     return ws;
   }
   if (i.run === "stopped" && hooks !== null) {
@@ -89,7 +109,7 @@ function writeLine(i: HeaderInfo, hooks: HeaderHooks | null): HTMLElement | null
     ws.append(labelNode(() => (WIKI_COPY.stopped)), b);
     return ws;
   }
-  if (i.writing === true) { ws.append(el("i", "spin"), labelNode(() => progressLabel(i))); return ws; }
+  if (i.writing === true) { ws.append(el("i", "spin"), progressNode(d)); return ws; }
   return null;
 }
 
@@ -103,10 +123,13 @@ export function buildHeader(i: HeaderInfo, hooks: HeaderHooks | null = null): HT
   host.dataset.key = keyOf(i);
   const m = el("dl", "meta");
   if (i.goal !== "") m.append(el("dt", "", () => tr("note.header.goal")), el("dd", "", i.goal));
-  if (i.updated !== "") m.append(el("dt", "", () => tr("note.header.updated")), el("dd", "", i.updated));
+  const updated = i.updated === "" ? null : el("dd", "", i.updated);
+  if (updated !== null) m.append(el("dt", "", () => tr("note.header.updated")), updated);
   host.append(el("h1", "", i.title));
   host.append(m);
-  const line = writeLine(i, hooks);
+  const d: Drawn = { info: i, updated, progress: null };
+  drawn.set(host, d);
+  const line = writeLine(i, hooks, d);
   if (line !== null) host.append(line);
   return host;
 }
@@ -124,7 +147,7 @@ export function ensureHeader(parent: HTMLElement, info: HeaderInfo | null, befor
   while (isBar(next)) next = next.nextSibling;
   const ok = found.length === 1 && (found[0] as HTMLElement).dataset.key === keyOf(info)
     && (before === null || next === before);
-  if (ok) return false;
+  if (ok) { refresh(found[0] as HTMLElement, info); return false; }
   found.forEach((c) => c.remove());
   // a new header goes above any bar right before `before`, so the bar never has to move for it
   let at = before !== null && before.parentNode === parent ? before : null;

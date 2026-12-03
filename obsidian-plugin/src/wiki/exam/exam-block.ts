@@ -33,13 +33,22 @@ export interface ExamPort {
 
 export interface ExamBlock { el: HTMLElement; refresh(): Promise<void>; destroy(): void }
 
-/** Builds the block for `pageId` (empty until refresh() has read it). */
+/** The last read of each page, per controller: a remounted block (every note switch) draws it at once, then reads again. */
+const lastRead = new WeakMap<ExamSource, Map<string, PageExamOut | null>>();
+const readsOf = (src: ExamSource): Map<string, PageExamOut | null> => {
+  let m = lastRead.get(src);
+  if (m === undefined) { m = new Map(); lastRead.set(src, m); }
+  return m;
+};
+
+/** Builds the block for `pageId` (its last read, else empty until refresh() has read it). */
 export function createExamBlock(pageId: string, port: ExamPort): ExamBlock {
   const host = el("div");
   host.className = "ew ew-inline evowiki-exam-host";
   host.dataset.page = pageId;
   const b = el("div", "examb");
-  let data: PageExamOut | null = null;
+  const first = port.hub.current;
+  let data: PageExamOut | null = first === null ? null : readsOf(first).get(pageId) ?? null;
   let quizId: string | null = null;
   let quizBox: HTMLElement | null = null;
   let unmountQuiz: (() => void) | null = null;
@@ -154,6 +163,7 @@ export function createExamBlock(pageId: string, port: ExamPort): ExamBlock {
       const got = await src.pageExam(pageId);
       if (stopped || mine !== seq) return;
       data = got;
+      readsOf(src).set(pageId, got);
       // The server's done is per (local) day: a pick from an earlier day, or one it no longer has, is dropped.
       for (const it of got?.open_items ?? []) {
         const u = port.ui.get(it.item_id);
@@ -166,6 +176,7 @@ export function createExamBlock(pageId: string, port: ExamPort): ExamBlock {
     draw();
   }
 
+  if (data !== null) draw();
   return { el: host, refresh, destroy: () => { stopped = true; dropQuiz(); host.remove(); } };
 }
 

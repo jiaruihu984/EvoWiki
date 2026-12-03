@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WIKI_COPY } from "../copy";
 import { DEMO_ASSET, embedBlock } from "../fixtures";
 import {
-  assetIdOfSrc, buildSrcdoc, componentItemOf, EMBED_CSP, EmbedHub, type EmbedPort, frameHeightOf, mountEmbedBlock, parseEmbedBlock, resolveSrc, safeSrc,
+  assetIdOfSrc, buildSrcdoc, componentItemOf, EMBED_CSP, EmbedHub, type EmbedPort, forgetEmbedHeightsForTests, frameHeightOf, mountEmbedBlock, parseEmbedBlock, resolveSrc, safeSrc,
   THEME_VARS, themeStyle,
 } from "./embed-block";
 
@@ -356,7 +356,7 @@ describe("mountEmbedBlock: a graded component's report", () => {
 });
 
 describe("mountEmbedBlock: the height handshake", () => {
-  afterEach(() => { document.body.replaceChildren(); });
+  afterEach(() => { document.body.replaceChildren(); forgetEmbedHeightsForTests(); });
   const mounted = async () => {
     const el = document.createElement("div");
     document.body.append(el);
@@ -380,6 +380,18 @@ describe("mountEmbedBlock: the height handshake", () => {
     expect(f.style.height).toBe("80px");
     send({ evowikiFrameHeight: 5000 });
     expect(f.style.height).toBe("1600px");
+  });
+
+  it("a remount (a note switch) draws the frame at its reported height and keeps that height while it reads", async () => {
+    const { send, cleanup } = await mounted();
+    send({ evowikiFrameHeight: 130 });
+    cleanup();
+    const el = document.createElement("div");
+    mountEmbedBlock(el, SRC, NOTE, port({}, { [ASSET]: "<p>hi</p>" }), new EmbedHub());
+    expect((el.firstElementChild as HTMLElement).style.minHeight).toBe("130px");
+    await flush();
+    expect(el.querySelector("iframe")!.style.height).toBe("130px");
+    expect((el.firstElementChild as HTMLElement).style.minHeight).toBe("");
   });
 
   it("a message from any other window (the host, another frame, none) is ignored", async () => {

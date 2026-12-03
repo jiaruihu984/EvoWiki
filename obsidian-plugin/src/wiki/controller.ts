@@ -243,9 +243,11 @@ export class WikiController {
       return;
     }
     const s = this._state;
-    this.set({ catalog: { kind: "loading" } });
+    // reopening the sidebar: the catalog shown stays while it is read again (quietly, as refreshToday does)
+    const ready = s.catalog.kind === "ready";
+    if (!ready) this.set({ catalog: { kind: "loading" } });
     await Promise.all([
-      this.reads.loadCatalog(null),
+      this.reads.loadCatalog(ready ? () => undefined : null),
       s.k.kind === "ready" ? Promise.resolve() : this.reads.loadK(null),
       s.review.today.kind === "ready" ? Promise.resolve() : this.reads.loadReview(null),
       s.rsi.kind === "ready" ? Promise.resolve() : this.reads.loadRsi(null),

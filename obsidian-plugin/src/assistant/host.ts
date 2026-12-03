@@ -17,7 +17,8 @@ export interface AssistantHost {
   activeNote(): Promise<ActiveNote>;
   onActiveChange(cb: () => void): () => void;
   /** owner = the view (MarkdownRenderer needs a Component); the view binds it into RenderHooks.renderMarkdown(el, md). */
-  renderMarkdown(el: HTMLElement, md: string, owner: Component): Promise<void>;
+  /** waitMs: how long to wait for the renderer before sanitizing what is there (a streamed answer waits less). */
+  renderMarkdown(el: HTMLElement, md: string, owner: Component, waitMs?: number): Promise<void>;
   conceptName(id: string): string;
   /** A source chip in an answer: a wiki page (page_id) opens in the wiki, an http(s) url in the browser. */
   openSource?(src: Source): void;
@@ -67,7 +68,7 @@ export function createObsidianHost(app: App, conceptName: (id: string) => string
       return () => { app.workspace.offref(opened); app.workspace.offref(leaf); app.metadataCache.offref(changed); };
     },
     // Remote media (images, frames, audio/video) never load: see safe-markdown.ts.
-    renderMarkdown(el, md, owner) { return renderMarkdownSafely((m, into) => MarkdownRenderer.render(app, m, into, "", owner), el, md); },
+    renderMarkdown(el, md, owner, waitMs) { return renderMarkdownSafely((m, into) => MarkdownRenderer.render(app, m, into, "", owner), el, md, waitMs); },
     conceptName,
     async readDropped(text) {
       const ref = droppedVaultPath(text);

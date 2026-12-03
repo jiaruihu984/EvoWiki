@@ -90,16 +90,25 @@ const sha256Hex = (text: string): string => createHash("sha256").update(text, "u
 
 export class AssetFetcher {
   private readonly inFlight = new Map<string, Promise<FetchResult>>();
+  /** Content the server confirmed, per server and user: a block remounted on every note switch does not ask again. */
+  private readonly generated = new Set<string>();
 
   /**
    * `wikiFolder` is read per call (the notes folder setting); `onWritten` runs after a file was written (main.ts
-   * redraws the blocks waiting for it).
+   * redraws the blocks waiting for it); `scope` names the server and user the answers belong to.
    */
   constructor(private readonly api: () => AssetSource, private readonly store: AssetStore,
-    private readonly wikiFolder: () => string, private readonly onWritten: (assetId: string) => void = () => undefined) {}
+    private readonly wikiFolder: () => string, private readonly onWritten: (assetId: string) => void = () => undefined,
+    private readonly scope: () => string = () => "") {}
 
-  /** Whether the server stored this content; a failing request rejects. */
-  async isGenerated(text: string, kind: "evoui" | "html"): Promise<boolean> { return (await this.api().assetGenerated(text, kind)).generated; }
+  /** Whether the server stored this content; a failing request rejects. Only a yes is kept: a no may turn into one. */
+  async isGenerated(text: string, kind: "evoui" | "html"): Promise<boolean> {
+    const key = `${this.scope()} ${kind}:${sha256Hex(text)}`;
+    if (this.generated.has(key)) return true;
+    const { generated } = await this.api().assetGenerated(text, kind);
+    if (generated) this.generated.add(key);
+    return generated;
+  }
 
   /** The vault path an asset is written to; null for an invalid id or wiki folder. */
   pathFor(assetId: string, kind: AssetKind = "html"): string | null {

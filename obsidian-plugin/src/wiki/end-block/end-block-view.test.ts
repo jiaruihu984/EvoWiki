@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { editorLivePreviewField } from "../../../test/obsidian-mock";
 import { WIKI_COPY } from "../copy";
 import { MINE_HEADING } from "../note/format";
-import { noteHeadings } from "../section-menu";
+import { docHeadings } from "../section-menu";
 import { endBlockExtension, endBlockPostProcessor } from "./end-block-view";
 import { harness, type Harness } from "./test-kit";
 import type { ExamPort } from "../exam/exam-block";
@@ -16,12 +16,12 @@ import { demoPageExam } from "../exam/exam-fixture";
 
 vi.mock("../section-menu", async (importOriginal) => {
   const m = await importOriginal<typeof import("../section-menu")>();
-  return { ...m, noteHeadings: vi.fn(m.noteHeadings) };
+  return { ...m, docHeadings: vi.fn(m.docHeadings) };
 });
 
 type Ctx = Parameters<ReturnType<typeof endBlockPostProcessor>>[1];
 const views: EditorView[] = [];
-afterEach(() => { for (const v of views.splice(0)) v.destroy(); vi.mocked(noteHeadings).mockClear(); });
+afterEach(() => { for (const v of views.splice(0)) v.destroy(); vi.mocked(docHeadings).mockClear(); });
 
 /** The strings only the plugin-drawn parts say; none may ever be in the file. */
 const DRAWN = [WIKI_COPY.endTitle, WIKI_COPY.feelShallow, WIKI_COPY.feelHard, WIKI_COPY.sectionTag,
@@ -229,13 +229,13 @@ describe("Live Preview", () => {
     const h = await harness();
     const v = editor(h);
     const host = v.dom.querySelector(".evowiki-end-widget");
-    vi.mocked(noteHeadings).mockClear();
+    vi.mocked(docHeadings).mockClear();
     for (const ch of "今天读完了") v.dispatch({ changes: { from: v.state.doc.length, insert: ch } });
-    expect(noteHeadings).not.toHaveBeenCalled();
+    expect(docHeadings).not.toHaveBeenCalled();
     expect(v.dom.querySelector(".evowiki-end-widget")).toBe(host);
     const at = v.state.doc.toString().indexOf("## ") + 3;
     v.dispatch({ changes: { from: at, insert: "x" } });
-    expect(noteHeadings).toHaveBeenCalled();
+    expect(docHeadings).toHaveBeenCalled();
   });
 
   it("the widget works in the editor: a chip click reaches the controller; the document is untouched", async () => {

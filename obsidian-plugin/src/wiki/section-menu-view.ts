@@ -10,7 +10,7 @@ import { editorLivePreviewField, type MarkdownPostProcessorContext, MarkdownRend
 import { el } from "../ui/ew";
 import { openMenuAt } from "../ui/floating";
 import {
-  createHeadingParts, type HeadingRef, type MenuEntry, menuKey, mountSectionMenu, noteHeadings, type OpenMenu, runSectionAction, sectionMenu,
+  createHeadingParts, type HeadingRef, type MenuEntry, menuKey, mountSectionMenu, noteHeadings, docHeadings, type OpenMenu, runSectionAction, sectionMenu,
   type SectionHub, type SectionSource,
 } from "./section-menu";
 import { belowBlock, endLineTo, hasStart, ownedNote } from "./note-doc";
@@ -132,7 +132,7 @@ function decorations(view: EditorView, hub: SectionHub, open: OpenMenu): Built {
   const from = hub.current;
   if (from === null || !view.state.field(editorLivePreviewField, false)) return NOTHING;
   const doc = view.state.doc;
-  const nh = noteHeadings(doc.toString());
+  const nh = docHeadings(doc);
   if (nh === null) return NOTHING;
   const b = new RangeSetBuilder<Decoration>();
   for (const [n, ref] of [...nh.byLine].sort((x, y) => x[0] - y[0])) {

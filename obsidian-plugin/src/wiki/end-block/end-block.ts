@@ -12,7 +12,7 @@ import { WIKI_COPY } from "../copy";
 import { FEELS, type Feel, type WikiState } from "../state";
 import { reviewFirstRow, type ReviewFirstChoice } from "../review-first";
 import type { ReviewFirstOut } from "../schema";
-import { endModel } from "./model";
+import { endModel, shownState } from "./model";
 import { renderCheckBlock } from "../check-block";
 import { isGoalCheck, isMasteredCheck } from "../goal-checks";
 import { tr } from "../../i18n/index";
@@ -42,6 +42,14 @@ export interface EndHub {
   readonly current: EndSource | null; subscribe(fn: () => void): () => void;
   /** Whether a note (its vault path) is the current user's (CheckBlockHub.owns); absent = every note. */
   owns?(notePath: string | null): boolean;
+  /** The last read view of a page (CheckBlockHub.page); absent = none kept. */
+  page?(pageId: string): Extract<WikiState["page"], { kind: "open" }> | null;
+}
+
+/** The state `pageId`'s parts draw from (model.ts shownState), null before the wiki is used. */
+export function hubState(hub: EndHub, pageId: string): WikiState | null {
+  const src = hub.current;
+  return src === null ? null : shownState(src.state, pageId, hub.page?.(pageId) ?? null);
 }
 
 const CHIP_LABEL: Record<Feel, string> = { get shallow() { return WIKI_COPY.feelShallow; }, get right() { return WIKI_COPY.feelRight; }, get hard() { return WIKI_COPY.feelHard; } };
@@ -80,12 +88,14 @@ export function createEndBlock(pageId: string, hub: EndHub): EndBlock {
   saved.setAttribute("role", "status");
   let hintRow: HTMLElement | null = null;
   let hintFor = "";
+  let checksShown = "";
   b.append(el("h3", "", () => (WIKI_COPY.endTitle)), chips, el("hr"), act);
 
   function update(): void {
     const src = hub.current;
-    const m = src === null ? null : endModel(src.state, pageId);
-    if (m === null) { host.replaceChildren(); return; }
+    const s = hubState(hub, pageId);
+    const m = s === null ? null : endModel(s, pageId);
+    if (src === null || s === null || m === null) { host.replaceChildren(); return; }
     if (b.parentElement !== host) host.replaceChildren(b);
     pills.forEach((p, i) => { p.setAttribute("aria-pressed", String(m.chips.includes(FEELS[i]!))); });
     const hint = m.reviewFirst;
@@ -114,16 +124,19 @@ export function createEndBlock(pageId: string, hub: EndHub): EndBlock {
     const line = m.phase.kind === "error" ? m.phase.text : m.blocked ?? (m.phase.kind === "saved" && !m.completed ? m.phase.text : null);
     saved.textContent = line ?? "";
     if (line !== null) b.append(saved); else saved.remove();
-    const page = src!.state.page;
+    const page = s.page;
     const questions = page.kind === "open" && page.page.done ? page.page.sections.filter(isGoalCheck) : [];
     if (m.completed && m.primary.kind === "goal-done" && questions.length === 0) {
       startChecks.disabled = m.blocked !== null;
       b.append(startChecks);
     } else startChecks.remove();
     const visibleQuestions = questions.filter((section) => !isMasteredCheck(section) && !section.folded && !(page.kind === "open" && page.page.collapsed && !section.pinned));
-    checks.replaceChildren(...visibleQuestions.map((section) => renderCheckBlock(
-      `page: ${pageId}\nsection: ${section.id}`, src,
-    )));
+    const cards = visibleQuestions.map((section) => renderCheckBlock(
+      `page: ${pageId}\nsection: ${section.id}`, src, undefined, page.kind === "open" ? page : null,
+    ));
+    // redrawn only when a card changed (check-block.ts mountCheckBlock): each streamed section is a state change
+    const key = cards.map((c) => c.outerHTML).join("");
+    if (key !== checksShown) { checksShown = key; checks.replaceChildren(...cards); }
     if (visibleQuestions.length > 0) b.append(checks); else checks.remove();
   }
   update();

@@ -9,6 +9,14 @@ import { localizedText, tr } from "../../i18n";
 export const WRITING_CLASS = "ew-writing";
 export const WRITING_MARK_CLASS = "ew-writing-mark";
 
+const ROW = ".nav-file-title";
+/** A change inside the file tree, or rows added (a folder opened, the explorer drawn again). */
+function touchesTree(r: MutationRecord): boolean {
+  const at = r.target.nodeType === 1 ? r.target as Element : r.target.parentElement;
+  if (at?.closest(".nav-files-container") != null) return true;
+  return [...r.addedNodes].some((n) => n.nodeType === 1 && ((n as Element).matches(ROW) || (n as Element).querySelector(ROW) !== null));
+}
+
 export class TreeMarker {
   private readonly paths = new Map<string, string>();
   private obs: MutationObserver | null = null;
@@ -65,8 +73,9 @@ export class TreeMarker {
   private watch(): void {
     const win = this.doc.defaultView;
     if (this.obs !== null || win === null || typeof win.MutationObserver !== "function" || this.doc.body === null) return;
-    this.obs = new win.MutationObserver(() => {
-      if (this.frame !== null) return;
+    this.obs = new win.MutationObserver((records) => {
+      // the note being written changes the body many times a second: only a change to the file tree's rows counts
+      if (this.frame !== null || !records.some(touchesTree)) return;
       this.frame = win.requestAnimationFrame(() => { this.frame = null; this.apply(); });
     });
     this.obs.observe(this.doc.body, { childList: true, subtree: true });

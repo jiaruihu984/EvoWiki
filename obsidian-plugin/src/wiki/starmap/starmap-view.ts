@@ -292,9 +292,14 @@ export class StarMapView extends ItemView {
     if (show && s.graph !== this.graph) {
       this.graph = s.graph;
       this.baseScene = buildScene(s.graph!);
-      this.goalScene = null; this.goalScenes.clear(); this.sceneKey = null;
-      this.scene = this.baseScene;
-      this.canvasH?.setScene(this.scene);
+      this.sceneKey = null;
+      // The goals' composed scene stays on screen until readGoalScene composes the new graph's: swapping in the base
+      // scene meanwhile made the goals' points vanish and grow back on every change.
+      if (this.goalScene === null || s.graph!.goals.length === 0) {
+        this.goalScene = null; this.goalScenes.clear();
+        this.scene = this.baseScene;
+        this.canvasH?.setScene(this.scene);
+      }
       if (this.initialFrame) {
         this.initialFrame = false;
         if (this.pendingFocus === null && this.focus === null && s.graph!.goals.length === 1) this.pendingFocus = s.graph!.goals[0]!.map_id;

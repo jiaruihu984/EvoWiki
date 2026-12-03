@@ -122,7 +122,8 @@ export function mountEngineSettings(box: HTMLElement, host: EngineSettingsHost):
   const refresh = (): void => {
     if (!alive) return;
     const s = host.state(), p = previous;
-    const gateChanged = p === null || s.conn !== p.conn || s.configured !== p.configured || s.busy !== p.busy;
+    // the sections read only whether a write runs (writeBlocked), not which: a new busy object of the same write redraws nothing
+    const gateChanged = p === null || s.conn !== p.conn || s.configured !== p.configured || (s.busy !== null) !== (p.busy !== null);
     if (gateChanged || s.bot.settings !== p?.bot.settings) {
       const focused = document.activeElement instanceof HTMLInputElement && bot.contains(document.activeElement) ? document.activeElement : null;
       const id = focused?.id, start = focused?.selectionStart ?? null, end = focused?.selectionEnd ?? null;

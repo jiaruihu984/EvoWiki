@@ -11,7 +11,7 @@ import { editorLivePreviewField, type MarkdownPostProcessorContext, MarkdownRend
 import { h } from "../../ui/dom";
 import { isMineHeading, WIKI_END, WIKI_START } from "../note/format";
 import { belowBlock, endLineTo, hasMineAfter, hasStart, ownedNote, startLineTo } from "../note-doc";
-import { noteHeadings } from "../section-menu";
+import { docHeadings, noteHeadings } from "../section-menu";
 import { type ExamPort, mountExamBlock } from "../exam/exam-block";
 import { type EndHub, mountEndBlock } from "./end-block";
 import { createFreshnessLine, createTopLine, mountDrawn } from "./page-lines";
@@ -95,7 +95,7 @@ function build(state: EditorState, hub: EndHub, exam: ExamPort | null): Built {
   const doc = state.doc;
   if (!ownedNote(state, hub)) return NOTHING;
   if (!state.field(editorLivePreviewField, false) || !hasStart(doc)) return { ...NOTHING, wiki: hasStart(doc) };
-  const nh = noteHeadings(doc.toString());
+  const nh = docHeadings(doc);
   const endTo = endLineTo(doc);
   const startTo = startLineTo(doc);
   if (nh === null || endTo === null || startTo === null) return { ...NOTHING, wiki: true };

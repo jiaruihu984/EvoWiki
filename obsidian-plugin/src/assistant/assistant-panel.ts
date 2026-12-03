@@ -86,7 +86,7 @@ export class AssistantPanel {
       openForget: (id) => void ctl.openForget(id), pickForget: (kind, id, on) => ctl.pickForget(kind, id, on),
       closeForget: () => ctl.closeForget(), confirmForget: () => void ctl.confirmForget(),
     }, {
-      renderMarkdown: (el, md) => host.renderMarkdown(el, md, owner),
+      renderMarkdown: (el, md, waitMs) => host.renderMarkdown(el, md, owner, waitMs),
       conceptName: (id) => host.conceptName(id),
     });
     this.root = this.renderer.root;

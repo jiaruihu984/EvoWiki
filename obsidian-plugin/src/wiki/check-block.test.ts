@@ -159,6 +159,35 @@ describe("marks edge cases (a fixed check on the open page)", () => {
 });
 
 describe("CheckBlockHub / mountCheckBlock", () => {
+  it("while a section streams, changes in one frame are told once at the next; an unchanged card is not rebuilt", async () => {
+    const { c } = await opened();
+    const open = view(c);
+    let state: WikiState = c.state;
+    const fns = new Set<() => void>();
+    const change = (streaming: boolean): void => {
+      state = { ...state, page: { ...open, kind: "open", streaming: streaming ? { s1: { cue: "", body: String(Math.random()), heading: null } } : {} } };
+      for (const fn of fns) fn();
+    };
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
+    try {
+      const hub = new CheckBlockHub();
+      hub.set({ get state() { return state; }, subscribe: (fn) => { fns.add(fn); return () => fns.delete(fn); }, answerCheck: vi.fn() });
+      const el = document.createElement("div");
+      mountCheckBlock(el, SRC, hub);
+      const card = el.querySelector(".ew-check");
+      let told = 0;
+      hub.subscribe(() => { told++; });
+      change(true); change(true); change(true);
+      expect(told).toBe(1);
+      frames.shift()!(0);
+      expect(told).toBe(2);
+      change(false);
+      expect(told).toBe(3);
+      expect(el.querySelector(".ew-check")).toBe(card);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("fully hides an explicitly mastered check, including its host, without an opener or empty card", async () => {
     const { c } = await opened();
     const p = view(c);

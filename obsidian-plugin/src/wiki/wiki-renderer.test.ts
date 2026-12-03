@@ -50,7 +50,7 @@ describe("WikiRenderer: the shell (shell.html aside.side)", () => {
     expect(a.setTab).toHaveBeenCalledWith("engine");
     r.update({ ...base, tab: "engine" });
     expect(tabs(r).map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "false", "true"]);
-    expect(body(r).className).toBe("ew-side-body ew-pz");
+    expect([...body(r).classList].filter((c) => c !== "ew-fade")).toEqual(["ew-side-body", "ew-pz"]);
   });
 
   it("the red counts: label, then .ew-cnt with the number (> 0) and an aria-label; 助手 never", () => {

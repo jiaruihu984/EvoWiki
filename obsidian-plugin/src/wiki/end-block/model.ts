@@ -37,6 +37,16 @@ export interface EndModel {
   shelve: { busy: boolean } | null;
 }
 
+type OpenPage = Extract<WikiState["page"], { kind: "open" }>;
+
+/**
+ * The state the page's parts draw from: while `pageId` is loading again (every note open and switch), its last read view
+ * (CheckBlockHub.page) stands in, so the end block and the top line stay instead of vanishing until the GET lands.
+ */
+export function shownState(s: WikiState, pageId: string, retained: OpenPage | null): WikiState {
+  return retained !== null && s.page.kind === "loading" && s.page.pageId === pageId ? { ...s, page: retained } : s;
+}
+
 /**
  * The block's view-model for `pageId`; the page must be the open, organized one (else null: no block). No block while
  * the page is being written here (its outline makes the streamed copy organized before any section is in) or after

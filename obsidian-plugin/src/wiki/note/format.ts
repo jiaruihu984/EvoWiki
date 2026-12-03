@@ -467,7 +467,8 @@ function mergeFrontmatter(fm: Frontmatter | null, i: WikiNoteInput, hash: string
     entries.splice(to, 0, e);
   };
   for (const [k, v] of displayValues(i)) set(k, v === null ? null : scalarEntry(k, v));
-  if (now) set(FM_KEYS.updated, scalarEntry(FM_KEYS.updated, updatedAtText(now)));
+  // A streamed section is not an update: 更新于 is stamped by the full write after it (and the header does not redraw per section).
+  if (now && i.writing !== true) set(FM_KEYS.updated, scalarEntry(FM_KEYS.updated, updatedAtText(now)));
   set(FM_KEYS.status, i.writing === true ? scalarEntry(FM_KEYS.status, STATUS_WRITING) : null);
   set(FM_KEYS.pageId, scalarEntry(FM_KEYS.pageId, i.pageId));
   set(FM_KEYS.format, scalarEntry(FM_KEYS.format, WIKI_FORMAT));

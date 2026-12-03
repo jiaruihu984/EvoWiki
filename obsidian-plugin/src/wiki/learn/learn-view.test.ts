@@ -1241,6 +1241,20 @@ describe("a block's page cards fill with their pages' writing, from the rows' se
     expect([fill().dataset.state, fill().style.width]).toEqual(["done", "100%"]);
   });
 
+  it("a poll that moves only the progress paints the fill in place: the 添加页面 box being typed in stays, focused", async () => {
+    vi.useFakeTimers();
+    const { m, st, fill } = await entered();
+    st.row = { state: "writing", progress: { section: 0, of: 3, pass: 1 } };
+    await m.runFlow!.readPath(); await flush();
+    const box = m.cards().pop()!.querySelector<HTMLInputElement>(".ew-row.ew-add input")!;
+    box.focus(); box.value = "新页";
+    st.row = { state: "writing", progress: { section: 1, of: 3, pass: 1 } };
+    await vi.advanceTimersByTimeAsync(PAGE_PROGRESS_POLL_MS); await flush();
+    expect(fill().style.width).toBe("calc(33% + 4px)");
+    expect(m.cards().pop()!.querySelector(".ew-row.ew-add input")).toBe(box);
+    expect([document.activeElement, box.value]).toEqual([box, "新页"]);
+  });
+
   it("a page the chat's run writes here: its stream names it, and its steps fill 4px → 1/3 → 2/3 → full", async () => {
     let emit: ((p: { pageId: string; done: number; of: number; ended: boolean; ok: boolean }) => void) | null = null;
     const { st, fill } = await entered({ writeProgress: (fn) => { emit = fn; return () => { emit = null; }; } });
