@@ -11,6 +11,8 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from evowiki.goals.reading_annotations import ReadingAnnotations
+
 
 class Aspect(StrEnum):
     """Fixed aspect list of a concept (plan §8.B). LLM observations may only use these."""
@@ -149,6 +151,8 @@ class CheckItem(BaseModel):
     options: tuple[str, ...] = Field(min_length=2, max_length=8)
     answer: int = Field(ge=0)
     verified: bool = False
+    misconceptions: tuple[str, ...] = Field(default=(), description=(
+        "每个错误选项对应的错误想法，简短中文（约 80 字以内）；正确选项留空，未知可留空"))
 
     @model_validator(mode="after")
     def _key_in_range(self) -> "CheckItem":
@@ -157,6 +161,11 @@ class CheckItem(BaseModel):
             raise ValueError("answer index out of range")
         if len({" ".join(o.split()).casefold() for o in self.options}) != len(self.options):
             raise ValueError("options repeat")
+        if self.misconceptions:
+            if len(self.misconceptions) != len(self.options):
+                raise ValueError("misconceptions must align with options")
+            if self.misconceptions[self.answer]:
+                raise ValueError("the correct option must have no misconception")
         return self
 
 
@@ -233,6 +242,7 @@ class SectionText(BaseModel):
     # and escapes). The note shows this; `body` is the same text as everything else reads it. Any
     # write of a new body drops it.
     note_body: str | None = None
+    reading_annotations: ReadingAnnotations | None = None
 
 
 class SectionState(BaseModel):

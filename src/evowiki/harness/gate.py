@@ -88,21 +88,28 @@ class TaskLayer:
 
 NOT_RUN = "没有跑真实回归"
 ACTS_UNPROVEN = "重放里的动作变了（{what}），重放不执行写操作，只有真实回归修好才算证明，证据不足"
-WORSE = "任务修好了，但内容输给现行版本"
 
 
-def layers(task: TaskLayer, content: GateDecision, *, acted: Sequence[str] = ()) -> GateDecision:
+def content_loss(content: GateDecision) -> bool:
+    return content.verdict == "fail" and (content.anchor_losses > 0 or content.losses > content.wins)
+
+
+def layers(task: TaskLayer, content: GateDecision, *, acted: Sequence[str] = (),
+           failed_validation: bool = False) -> GateDecision:
     """The gate's verdict from its two layers. A task code confirmed failing never wins on its words;
     a replay that acts differently proves nothing until real turns do; with the task settled, the
     judge decides on content, and its loss on content stands against a task restored."""
     if task.outcome == "broken":
         verdict: Literal["pass", "thin", "fail"] = "fail"
         why = task.says
+    elif failed_validation:
+        verdict, why = content.verdict, "；".join(content.reasons)
+    elif content_loss(content):
+        verdict, why = "fail", "；".join(content.reasons)
     elif task.outcome == "unknown":
         verdict, why = "thin", f"证据不足：{task.says}"
     elif task.outcome == "restored":
-        lost = content.verdict == "fail" and content.losses > content.wins
-        verdict, why = ("fail", WORSE) if lost else ("pass", task.says)
+        verdict, why = "pass", task.says
     elif content.verdict == "fail":
         verdict, why = "fail", "；".join(content.reasons)
     elif acted:

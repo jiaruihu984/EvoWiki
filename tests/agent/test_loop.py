@@ -251,10 +251,44 @@ def test_a_stop_while_a_tool_runs_reaches_what_the_tool_waits_for():
 
     spec, _ = make_spec(cancelled=lambda: bool(stopped))
     spec.tools = [Waits()]
-    script = Script(reply(tc("waits")), reply(text="never asked"))
+    script = Script(reply(tc("waits", 1), tc("waits", 2)), reply(text="never asked"))
     with pytest.raises(Cancelled):
         run(spec, script)
     assert seen == [False, True] and len(script.requests) == 1
+
+
+def test_cancelled_before_first_tool_does_not_start_it():
+    spec, _ = make_spec(cancelled=lambda: True)
+    script = Script(reply(text="never asked"))
+    gen = run_loop(spec, script, CTX, [ChatMessage(role="user", text="hi")],
+                   first=[tc("echo")], first_note=lambda *_: "the tool ran")
+    with pytest.raises(Cancelled):
+        next(gen)
+
+
+def test_duplicate_tool_ids_in_a_model_batch_fail_before_any_tool_starts():
+    spec, _ = make_spec()
+    script = Script(reply(tc("echo", text="one"), tc("echo", text="duplicate")))
+    gen = run_loop(spec, script, CTX, [ChatMessage(role="user", text="hi")])
+    with pytest.raises(ProviderOutputError, match="duplicate tool call IDs"):
+        next(gen)
+
+
+def test_tool_that_reports_cancellation_is_not_reported_as_tool_failure():
+    from evowiki.llm.deadline import RequestCancelled
+
+    class Cut(Echo):
+        def run(self, args, ctx):
+            raise RequestCancelled()
+
+    spec, _ = make_spec()
+    spec.tools = [Cut()]
+    script = Script(reply(tc("echo")), reply(text="never asked"))
+    gen = run_loop(spec, script, CTX, [ChatMessage(role="user", text="hi")])
+    assert isinstance(next(gen), ToolStarted)
+    with pytest.raises(Cancelled):
+        next(gen)
+    assert len(script.requests) == 1
 
 
 def test_after_tool_replaces_result_and_adds_events():
@@ -308,10 +342,12 @@ def test_read_tools_run_as_steps_in_a_workflow_draft_tools_in_the_body(monkeypat
     spec, _ = make_spec()
     with durable.virtual_workflow("loop-1"):
         _, res = run(spec, Script(reply(tc("echo", text="a")), reply(text="ok")))
-        assert names == ["tool:echo"] and res.text == "ok"
+        assert names == ["agent.cancelled", "agent.cancelled", "tool:echo", "agent.cancelled"]
+        assert res.text == "ok"
         names.clear()
         run(spec, Script(reply(tc("draft")), reply(text="ok")))
-        assert names == []
+        assert names == ["agent.cancelled"] * 3
+    names.clear()
     run(spec, Script(reply(tc("echo", text="a")), reply(text="ok")))   # outside: no step
     assert names == []
 
@@ -359,10 +395,10 @@ def _empty() -> ProviderOutputError:
     return ProviderOutputError("empty turn", raw_output="", model_version=None, cost=None, status="empty_output")
 
 
-def test_an_empty_reply_after_text_and_a_tool_ends_the_turn():
+def test_an_empty_reply_after_intermediate_text_and_a_tool_is_not_success():
     spec, _ = make_spec()
-    _, res = run(spec, Script(reply(tc("echo", text="x"), text="这是回答"), _empty()))
-    assert res.stop == "answered"
+    with pytest.raises(ProviderOutputError):
+        run(spec, Script(reply(tc("echo", text="x"), text="这是中间文字"), _empty()))
 
 
 def test_an_empty_reply_with_nothing_said_still_fails():

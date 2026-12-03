@@ -21,7 +21,7 @@ pytestmark = pytest.mark.usefixtures("every_skill")
 @pytest.fixture
 def env(pool, tmp_path):
     e = prefs_env(pool)
-    remember(e, ctx(LIKES), quote="我喜欢组件多一点的页面", text=RULE)
+    remember(e, ctx(LIKES), quote=RULE, text=RULE)
     e.tools["remember_about_me"].run({"applies": "lasting", "section": WHO, "quote": "我是护士",
                                       "text": "是护士"}, ctx("我是护士", mid="m2"))
     with pool.connection() as conn:
@@ -29,7 +29,7 @@ def env(pool, tmp_path):
                      "values ('s1', 'u1', %s) on conflict do nothing", (LATER,))
         conn.execute("insert into assistant_entry (session_id, seq, entry_id, type, payload, "
                      "occurred_at) values ('s1', 1, 'e1', 'user', %s, %s)",
-                     ('{"message_id": "m1", "text": "我喜欢组件多一点的页面"}', LATER))
+                     ('{"message_id": "m1", "text": "以后所有页面都多放一些组件"}', LATER))
     ids = count(1)
     e.forget = ForgetService(
         pool, Ledger(tmp_path / "l.jsonl"), harness=FakeHarness(),

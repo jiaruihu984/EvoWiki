@@ -51,7 +51,7 @@ from evowiki.wikiapp.wiki_schemas import (
 
 INHERIT_JACCARD = 0.6
 DECLARE_LINE = {"know": "你说：我会", "dont": "你说：我不会"}
-REVIEW_LINE = {"recalled": "复习：想起来了", "fuzzy": "复习：有点模糊", "forgot": "复习：没想起来"}
+REVIEW_LINE = {"recalled": "复习：熟悉", "fuzzy": "复习：模糊", "forgot": "复习：忘了"}
 
 
 def evidence_line(note: NoteEntry) -> str | None:

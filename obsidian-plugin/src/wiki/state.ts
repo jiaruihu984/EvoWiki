@@ -48,6 +48,8 @@ export interface PageView {
   streaming: Record<string, StreamingSection>;
   status: ResultNote | null;           // page-level status line
   sectionNotes: Record<string, ResultNote>;
+  /** The picked wrong option's misconception, by check section id (only from this visit's answer). */
+  misconceptions?: Record<string, string>;
   noteSync: NoteSyncState;
   /**
    * 「改了」 markers: what this visit did to each section (web PageView `touched`). Display only; the backend's
@@ -69,6 +71,8 @@ export interface PathSlot { pathId: string | null; view: Load<PathOut>; note: Re
  */
 export interface ReviewResult {
   band: CellChangeOut; grade: Grade | null; correct: boolean | null; correctIndex: number | null; choice: number | null; line: ResultNote;
+  /** The picked wrong option's misconception (check mode), shown inside that option. */
+  misconception?: string | null;
 }
 /** One answered confirmation question (by followup_id): what was picked, the server's verdict and its plain result line. */
 /** `line`: only the reason a card closed (gone / already answered); an answered card has no verdict sentence. */

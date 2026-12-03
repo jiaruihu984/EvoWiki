@@ -379,6 +379,7 @@ describe("openEvoWikiSettings (个性化 · 去设置里改)", () => {
 
 describe("wikiActions", () => {
   const ARGS: Record<keyof WikiActions, unknown[]> = {
+    inspectSource: ["s1", "Paper"],
     followup: [{ kind: "check", pageId: "p", pageTitle: "t", sid: "s", idk: false }, "slip"],
     answerConfirm: ["fu1", 2], reteach: ["fu1"], confirmUnclear: ["fu1"],
     setTab: ["k"], retryConnection: [], continueLearning: [], answerReviewFirst: [{ node_id: "n", name: "x", page_id: null, page_title: "" }, "skip"], setLearnTopic: ["t"], openLearnNew: ["y"], openWikiPage: ["p1"], openRevise: ["p1"], goToChange: ["p1", "s2"], openPath: ["path1"], pathNext: [], pathDone: [2], revealCue: ["c|a"], gradeReview: ["c|a", "fuzzy"],
@@ -408,12 +409,16 @@ describe("wikiActions", () => {
     expect(Object.keys(a).sort()).toEqual(Object.keys(ARGS).sort());
   });
 
-  it("a self-grade moves on to the next card once it is recorded", async () => {
+  it("熟悉 moves on to the next card once it is recorded; 模糊 stays for its follow-ups", async () => {
     const ctrl = { gradeReview: vi.fn(() => Promise.resolve()), nextReview: vi.fn() };
-    wikiActions(() => ctrl as unknown as WikiController).gradeReview("c|a", "fuzzy");
+    wikiActions(() => ctrl as unknown as WikiController).gradeReview("c|a", "recalled");
     expect(ctrl.nextReview).not.toHaveBeenCalled();
     await Promise.resolve();
     expect(ctrl.nextReview).toHaveBeenCalledWith("c|a");
+    ctrl.nextReview.mockClear();
+    wikiActions(() => ctrl as unknown as WikiController).gradeReview("c|b", "fuzzy");
+    await Promise.resolve();
+    expect(ctrl.nextReview).not.toHaveBeenCalled();
   });
 
   it("retryConnection with reconnect: conn.retryNow runs first, then the controller retry, even with nothing in error", async () => {

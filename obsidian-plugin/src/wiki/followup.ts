@@ -7,7 +7,7 @@
 import { btn, el } from "../ui/ew";
 import { MAX_QUOTE_CHARS } from "../assistant/types";
 import { WIKI_COPY } from "./copy";
-import { FOLLOWUP_CHOICES, type FollowupChoice, type FollowupTarget } from "./schema";
+import { CONFIDENCE_CHOICES, WRONG_CHOICES, type FollowupChoice, type FollowupTarget } from "./schema";
 
 /** Where one follow-up stands. `idle` is simply absent from the controller's map. */
 export type FollowupView =
@@ -32,6 +32,14 @@ export const clip = (text: string): string => [...text].slice(0, MAX_QUOTE_CHARS
 
 const LABEL: Record<FollowupChoice, string> = {
   get slip() { return WIKI_COPY.followupSlip; }, get learned() { return WIKI_COPY.followupLearned; }, get unclear() { return WIKI_COPY.followupUnclear; },
+  get sure() { return WIKI_COPY.followupSure; }, get vague() { return WIKI_COPY.followupVague; }, get guess() { return WIKI_COPY.followupGuess; },
+};
+
+/** Which row a question gets: after a right answer 完全掌握 / 有点印象 / 全凭直觉; after a wrong one 粗心答错 / 现在会了 /
+ * 还没掌握; after 不知道 or a missed cue card no 粗心答错. */
+export type FollowupRow = "right" | "wrong" | "miss";
+const ROW_CHOICES: Record<FollowupRow, readonly FollowupChoice[]> = {
+  right: CONFIDENCE_CHOICES, wrong: WRONG_CHOICES, miss: WRONG_CHOICES.filter((c) => c !== "slip"),
 };
 
 /**
@@ -43,7 +51,7 @@ const LABEL: Record<FollowupChoice, string> = {
  * Blocked / failed: one `.ew-muted` line under the row (fail closed, in the demo's language).
  * `marks`: the review card's data-* hooks (data-role / data-action / data-choice); the note's card draws none.
  */
-export function renderCheckFollow(host: FollowupHost, target: FollowupTarget, marks = false): HTMLElement {
+export function renderCheckFollow(host: FollowupHost, target: FollowupTarget, marks = false, kind: FollowupRow = target.idk ? "miss" : "wrong"): HTMLElement {
   const key = followupKey(target);
   const v = host.followupView(key);
   const mark = <T extends HTMLElement>(e: T, attr: "role" | "action", value: string): T => {
@@ -55,7 +63,7 @@ export function renderCheckFollow(host: FollowupHost, target: FollowupTarget, ma
   const why = v.kind === "done" ? null : host.followupBlockedWhy();
   const off = why !== null || v.kind === "sending";
   const row = el("div", "row");
-  for (const c of FOLLOWUP_CHOICES.filter((x) => !(target.idk && x === "slip"))) {
+  for (const c of ROW_CHOICES[kind]) {
     const b = mark(btn(() => (LABEL[c]), "", () => { if (host.followupView(key).kind === "idle") void host.followup(target, c); }), "action", "followup");
     if (marks) b.dataset.choice = c;
     if (v.kind === "done") {

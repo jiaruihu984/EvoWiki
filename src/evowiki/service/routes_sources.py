@@ -11,11 +11,13 @@ Every upload ends with the 30-day sweep of chat attachments nobody kept (Q7)."""
 
 import logging
 from collections.abc import Iterator
+from dataclasses import asdict
 from typing import Annotated, get_args
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.sse import EventSourceResponse
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -28,6 +30,7 @@ from evowiki.service.source_schemas import (
     SourceDetail,
     SourceOut,
     SourcePatchIn,
+    SourcePreview,
     UseIn,
     UseOut,
     source_detail,
@@ -48,6 +51,7 @@ from evowiki.sources.fetch_url import Fetcher
 from evowiki.sources.importer import ImportJob
 from evowiki.sources.models import SourceRow, Use
 from evowiki.sources.parse import default_fetcher
+from evowiki.sources.search import diagnose_search
 from evowiki.sources.titles import clean_title
 from evowiki.store.locks import user_writer
 from evowiki.wikiapp import source_events
@@ -154,6 +158,46 @@ def list_sources(svc: Svc, uid: User) -> list[SourceOut]:
     return [source_out(r, u) for r, u in rows if not material_uses.ask_only(u)]
 
 
+class SourceSearchIn(BaseModel):
+    query: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+    source_ids: list[str] | None = Field(default=None, max_length=500)
+    k: int = Field(default=8, ge=1, le=30)
+
+
+class SourceSearchHit(BaseModel):
+    chunk_id: str
+    source_id: str
+    section_id: str
+    page: int | None
+    text: str
+    score: float
+
+
+class SourceSearchDiagnostics(BaseModel):
+    cache_hit: bool
+    source_count: int
+    chunk_count: int
+    vector_hits: int
+    lexical_hits: int
+    elapsed_ms: float
+    embedder_id: str
+    model_version: str
+    dim: int
+
+
+class SourceSearchOut(BaseModel):
+    hits: list[SourceSearchHit]
+    diagnostics: SourceSearchDiagnostics
+
+
+@router.post("/sources/search", response_model=SourceSearchOut)
+def search_materials(body: SourceSearchIn, svc: Svc, uid: User) -> SourceSearchOut:
+    """Search the caller's material and expose retrieval coverage and cache diagnostics."""
+    result = diagnose_search(svc.pool, uid, body.query, embedder=svc.material_embedder,
+                             source_ids=body.source_ids, k=body.k)
+    return SourceSearchOut.model_validate(asdict(result))
+
+
 @router.get("/sources/{source_id}", response_model=SourceDetail)
 def get_source(source_id: str, svc: Svc, uid: User) -> SourceDetail:
     with svc.pool.connection() as conn:
@@ -162,6 +206,16 @@ def get_source(source_id: str, svc: Svc, uid: User) -> SourceDetail:
         uses = store.uses_of(conn, uid, source_id)
         exam = exam_summary(conn, uid, source_id)
     return source_detail(row, uses, secs, exam)
+
+
+@router.get("/sources/{source_id}/preview")
+def preview_source(source_id: str, svc: Svc, uid: User,
+                   offset: Annotated[int, Query(ge=0)] = 0) -> SourcePreview:
+    limit = 10
+    with svc.pool.connection() as conn:
+        _live(conn, uid, source_id)
+        rows = store.preview_chunks(conn, uid, source_id, offset, limit + 1)
+    return SourcePreview(chunks=rows[:limit], next_offset=offset + limit if len(rows) > limit else None)
 
 
 @router.patch("/sources/{source_id}", response_model=SourceOut)
@@ -179,20 +233,27 @@ def patch_source(source_id: str, body: SourcePatchIn, svc: Svc, uid: User) -> So
 
 @router.patch("/sources/{source_id}/sections", response_model=SourceDetail)
 def patch_sections(source_id: str, body: list[SectionEditIn], svc: Svc,
-                   uid: User) -> SourceDetail:
+                   uid: User, background: BackgroundTasks) -> SourceDetail:
     """Rename / relevel the material's sections (its 目录). Structure only: nothing is re-cut."""
     with user_writer(svc.pool, uid) as tx:
         row = _live(tx.conn, uid, source_id)
         if row.status not in ("ready", "partial"):
             raise HTTPException(409, MSG_STILL_READING)
         try:
-            store.edit_sections(tx.conn, uid, source_id,
-                                [(e.id, e.title, e.depth) for e in body])
+            changed = store.edit_sections(tx.conn, uid, source_id,
+                                          [(e.id, e.title, e.depth) for e in body])
         except KeyError as e:
             raise HTTPException(422, MSG_NO_SECTION) from e
         secs = store.sections(tx.conn, uid, source_id)
         uses = store.uses_of(tx.conn, uid, source_id)
         exam = exam_summary(tx.conn, uid, source_id)
+    if changed:
+        from evowiki.retrieval.embed import PassageEmbedder
+        from evowiki.sources.reembed import reembed_source
+
+        if isinstance(svc.material_embedder, PassageEmbedder):
+            background.add_task(reembed_source, svc.pool, uid, source_id,
+                                svc.material_embedder, gen=row.run_gen)
     return source_detail(row, uses, secs, exam)
 
 

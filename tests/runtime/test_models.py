@@ -71,6 +71,26 @@ def test_unknown_models_only_offer_provider_default_reasoning_and_no_false_visio
     assert supports_images("openai_compatible", "custom", {"EVOWIKI_COMPATIBLE_VISION": "true"})
 
 
+@pytest.mark.parametrize("provider,model", [("anthropic", "claude-private"),
+    ("openai", "gpt-5-private"), ("openai", "gpt-4o-audio-preview"),
+    ("gemini", "gemini-3-private"), ("kimi", "kimi-k2-private"), ("glm", "glm-4.6v-private")])
+def test_vendor_prefix_does_not_claim_image_support(provider, model):
+    assert not supports_images(provider, model)
+    assert reasoning_levels(provider, model) == ("default",)
+
+
+def test_family_prefix_entries_in_prices_toml_cover_new_variants():
+    assert supports_images("openai", "gpt-6.2") and supports_images("kimi", "kimi-k3-private")
+    assert reasoning_levels("kimi", "kimi-k3.2") == ("low", "high", "max")
+
+
+@pytest.mark.parametrize("provider,model", [("anthropic", "claude-sonnet-5-5-20261001"),
+    ("openai", "gpt-5.2-2025-12-11")])
+def test_known_model_snapshots_keep_confirmed_capabilities(provider, model):
+    assert supports_images(provider, model)
+    assert "high" in reasoning_levels(provider, model)
+
+
 def test_default_is_canonical_and_explicit_removed_choice_is_preserved_for_rejection():
     config = runtime_gateway_config({**BOTH, "EVOWIKI_RUNTIME_PROVIDER": "deepseek"})
     assert default_model(config) == f"deepseek/{config.generator.model}"
@@ -112,6 +132,8 @@ def test_availability_keeps_missing_keys_and_matches_refusals_to_concrete_model(
     assert not states["openai/gpt-5.2"].available
     assert all(providers[0] in {"anthropic", "deepseek"} for providers, _ in seen)
     assert states["openai/gpt-5.2"].provider_name == "OpenAI"
+    assert states["openai/gpt-5.2"].vision
+    assert not states[rejected_id].vision
 
 
 def test_every_configured_model_has_the_same_concrete_writer():

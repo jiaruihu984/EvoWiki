@@ -14,12 +14,12 @@ export type FakeStep = ({ events: AssistantEvent[] } | { throws: unknown } | { e
 /** A realistic answer: two tool calls (each a row: running, then done) with sources, streamed text, one proposal, one observation, done. */
 export const FAKE_ANSWER: AssistantEvent[] = [
   { type: "tool_start", call_id: "c1", name: "web_search", effect: "network", summary: "PCA 为什么要最大化方差", label: "正在网上搜索：PCA 为什么要最大化方差" },
-  { type: "tool_end", call_id: "c1", ok: true, sources: [{ title: "Principal component analysis - Wikipedia", url: "https://en.wikipedia.org/wiki/Principal_component_analysis", page_id: null, segment_id: null }],
+  { type: "tool_end", call_id: "c1", ok: true, sources: [{ title: "Principal component analysis - Wikipedia", url: "https://en.wikipedia.org/wiki/Principal_component_analysis", page_id: null, segment_id: null, source_id: null, source_page: null }],
     label: "联网搜了「PCA 为什么要最大化方差」 · 1 条", group: "web_search", group_label: "联网搜了 {n} 次", items: ["Principal component analysis - Wikipedia"], refs: [] },
   { type: "tool_start", call_id: "c2", name: "read_page", effect: "read", summary: "主成分分析 · 直观理解", label: "正在读《主成分分析》第 2 节" },
-  { type: "tool_end", call_id: "c2", ok: true, sources: [{ title: "主成分分析", page_id: "page_pca", url: null, segment_id: null }],
+  { type: "tool_end", call_id: "c2", ok: true, sources: [{ title: "主成分分析", page_id: "page_pca", url: null, segment_id: null, source_id: null, source_page: null }],
     label: "读了《主成分分析》第 2 节", group: "read_page", group_label: "读了 {k} 页", items: ["主成分分析"],
-    refs: [{ title: "主成分分析", page_id: "page_pca", url: null, segment_id: null }] },
+    refs: [{ title: "主成分分析", page_id: "page_pca", url: null, segment_id: null, source_id: null, source_page: null }] },
   { type: "text_delta", text: "方差大的方向，", at: null },
   { type: "text_delta", text: "保留的信息最多。", at: null },
   { type: "text_delta", text: "\n\n可以把它想成**找一条最能把点分开的直线**。", at: null },

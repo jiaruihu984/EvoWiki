@@ -22,7 +22,7 @@ from evowiki.retrieval.embed import Embedder
 
 if TYPE_CHECKING:
     from evowiki.memory.recall import Recall
-    from evowiki.memory.search import AuthorityOf, UndoneOf
+    from evowiki.memory.search import AuthorityOf, AutoMemory, UndoneOf
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +91,7 @@ class MemoryPorts:
                state: SessionState, now: datetime,
                page_titles: Mapping[str, str] = {},
                live_from: int | None = None,
+               auto_memory: "AutoMemory | None" = None,
                excluded_sources: frozenset[str] = frozenset()) -> "Recall":
         """The turn's recall message; NO_RECALL (warning) on any failure: the turn answers
         without it. One recorded step: a replay uses what the first run recalled."""
@@ -102,7 +103,7 @@ class MemoryPorts:
             r = recall_block(self, info=info, query=query, page_id=info.page_id,
                              concept_ids=concept_ids, state=state, known_concepts=known,
                              now=now, page_titles=page_titles, live_from=live_from,
-                             excluded_sources=excluded_sources)
+                             excluded_sources=excluded_sources, auto_memory=auto_memory)
             return {"message": None if r.message is None else r.message.model_dump(mode="json"),
                     "recalled": list(r.recalled)}
         try:

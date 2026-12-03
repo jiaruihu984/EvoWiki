@@ -8,7 +8,7 @@ indexes nothing of it. Status changes of an item are appended to its
 stood at T. `InMemoryMemoryStore` has the same semantics as `PgMemoryStore`."""
 
 import threading
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -177,6 +177,10 @@ class MemoryStore(Protocol):
         context}: that session's turns from there on are left out, its folded turns stay."""
         ...
 
+    def episodes_by_key(self, user_id: str, keys: Collection[str]) -> list[Episode]:
+        """Look up visible, owned episodes by `session_id/message_id`, in episode order."""
+        ...
+
     def episode_vectors(self, user_id: str, embedder_tag: Tag) -> dict[str, list[float]]:
         """`session_id/message_id` -> vector, only vectors of this same tag."""
         ...
@@ -224,7 +228,8 @@ class MemoryStore(Protocol):
     def commit_consolidation(self, sessions: Any, *, session_id: str, entry_id: str,
                              payload: dict[str, Any], items: Sequence[Item],
                              status_changes: Sequence[StatusChange], at: datetime,
-                             read_watermark: int | None = None) -> bool:
+                             read_watermark: int | None = None,
+                             expected_items: Sequence[Item] = ()) -> bool:
         """One transaction under the session's consolidation lock. A consolidation (payload
         with through_message_id): re-read the watermark (`watermark_seq`); when it is not the
         `read_watermark` the run started from (another run committed meanwhile, whatever range
@@ -233,7 +238,8 @@ class MemoryStore(Protocol):
         settled in the session, write nothing and return False. Else insert `items`,
         apply `status_changes` (appended to status_history) and append the `consolidation`
         entry, all or nothing. `sessions` is the session store of the in-memory pair (Postgres
-        writes the entry itself)."""
+        writes the entry itself). `expected_items` are the target snapshots read before the
+        model call; if another session changed one, the whole commit is refused."""
         ...
 
 
@@ -290,6 +296,12 @@ class InMemoryMemoryStore:
                and _keep_episode(e, since=since, until=until, as_of=as_of,
                                  exclude_sessions_from=exclude_sessions_from)]
         return sorted(out, key=lambda e: (e.at, e.key))
+
+    def episodes_by_key(self, user_id: str, keys: Collection[str]) -> list[Episode]:
+        hidden = self.hidden(user_id)
+        found = [e for key in set(keys) if (e := self._episodes.get(key)) is not None
+                 and e.user_id == user_id and not hidden.episode(e.session_id, e.message_id)]
+        return sorted(found, key=lambda e: (e.at, e.key))
 
     def episode_vectors(self, user_id, embedder_tag) -> dict[str, list[float]]:
         return {k: v for k, (t, v) in self._ep_vec.items()
@@ -372,8 +384,12 @@ class InMemoryMemoryStore:
                                for s in self.suppressions(user_id)))
 
     def commit_consolidation(self, sessions, *, session_id, entry_id, payload, items,
-                             status_changes, at, read_watermark=None) -> bool:
+                             status_changes, at, read_watermark=None, expected_items=()) -> bool:
         with self.lock:
+            uid = sessions.info(session_id).user_id
+            if any(self.get_item(uid, old.item_id) != old or old.user_id != uid
+                   for old in expected_items):
+                return False
             entries = sessions.entries(session_id)
             if "through_message_id" in payload:
                 through = next((e.seq for e in entries if e.type == "user" and
@@ -526,6 +542,18 @@ class PgMemoryStore:
                                  exclude_sessions_from=exclude_sessions_from)
                 and (include_hidden or not h.episode(e.session_id, e.message_id))]
 
+    def episodes_by_key(self, user_id: str, keys: Collection[str]) -> list[Episode]:
+        pairs = [key.split("/", 1) for key in keys if "/" in key]
+        if not pairs:
+            return []
+        sessions, messages = zip(*pairs, strict=True)
+        with self._pool.connection() as conn:
+            rows = fetch_all(conn, f"select {_EP_COLS} from memory_episode where user_id = %s "
+                             "and (session_id, message_id) in (select * from unnest(%s::text[], %s::text[])) "
+                             "order by at, session_id, message_id", (user_id, list(sessions), list(messages)))
+        hidden = self.hidden(user_id)
+        return [_episode(row) for row in rows if not hidden.episode(row["session_id"], row["message_id"])]
+
     def episode_vectors(self, user_id, embedder_tag) -> dict[str, list[float]]:
         eid, ver, dim = embedder_tag
         with self._pool.connection() as conn:
@@ -622,7 +650,7 @@ class PgMemoryStore:
             return True
 
     def commit_consolidation(self, sessions, *, session_id, entry_id, payload, items,
-                             status_changes, at, read_watermark=None) -> bool:
+                             status_changes, at, read_watermark=None, expected_items=()) -> bool:
         from evowiki.conversation.pg import insert_entry, lock_consolidation, lock_session
         from evowiki.memory.forget import hidden_of
 
@@ -638,6 +666,11 @@ class PgMemoryStore:
             h = hidden_of(conn, uid)
             if h.paused or h.session(session_id) or any(h.item(it) for it in items):
                 return False       # a forget request came in while the model call ran
+            for old in sorted(expected_items, key=lambda it: it.item_id):
+                current = fetch_one(conn, "select * from memory_item where user_id=%s and item_id=%s for update",
+                                    (uid, old.item_id))
+                if old.user_id != uid or current is None or _item(current) != old or h.item(old):
+                    return False
             r = None if "through_message_id" not in payload else fetch_one(
                 conn,
                 "select (select seq from assistant_entry where session_id = %(s)s "

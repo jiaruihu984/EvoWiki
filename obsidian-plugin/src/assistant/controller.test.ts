@@ -16,6 +16,7 @@ const PAGE: Target = { kind: "page", pageId: "page_pca", title: "主成分分析
 const NOTE: Target = { kind: "note", path: "ML/PCA.md", conceptId: "pca", title: "PCA" };
 const JERRY: Identity = { server: "http://127.0.0.1:8000", user: "jerry" };
 const EMPTY = { createSession: [], sendMessage: [], decide: [], getSession: [], listSessions: [] };
+const connectionRefused = () => new OfflineError({ code: "ECONNREFUSED", syscall: "connect" });
 
 function rig(stored: Record<string, string> = {}, start: Identity = JERRY, pageEdited?: (pageId: string, applied: string[]) => void) {
   const api = new FakeAssistantApi(); const mem = { ...stored };
@@ -35,7 +36,7 @@ const RESTORED: SessionOut = {
   gone_sources: [], session_id: "ses_old", page_id: null, recap: { understood: ["方差"], unclear: [], edits: [] },
   messages: [
     { message_id: "m1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "为什么最大方差", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
-    { message_id: "m2", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "因为信息多", sources: [{ title: "主成分分析", page_id: "page_pca", url: null, segment_id: null }], proposals: ["pr_a", "pr_b"], actions: [], selection: null, tools: [], attachments: [], rating: null },
+    { message_id: "m2", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "因为信息多", sources: [{ title: "主成分分析", page_id: "page_pca", url: null, segment_id: null, source_id: null, source_page: null }], proposals: ["pr_a", "pr_b"], actions: [], selection: null, tools: [], attachments: [], rating: null },
     { message_id: "m3", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "还有吗", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
   ], decisions: [], proposals: [], actions: [],
 };
@@ -117,7 +118,7 @@ describe("3. restore", () => {
     const c = ctl.state.conv!;
     expect(c).toMatchObject({ restore: "none", sessionId: "ses_old", recap: { understood: ["方差"], unclear: [], edits: [] } });
     expect(c.turns.map((t) => [t.question, t.answer, t.status, t.restored])).toEqual([
-      ["为什么最大方差", "因为信息多", "done", { sources: [{ title: "主成分分析", page_id: "page_pca", url: null, segment_id: null }], proposalCount: 2 }],
+      ["为什么最大方差", "因为信息多", "done", { sources: [{ title: "主成分分析", page_id: "page_pca", url: null, segment_id: null, source_id: null, source_page: null }], proposalCount: 2 }],
       ["还有吗", "", "done", null],
     ]);
   });
@@ -335,6 +336,37 @@ describe("5. send", () => {
     expect(api.calls.sendMessage).toHaveLength(1);
     expect(ctl.state.conv?.draft).toBe("again");
   });
+  it("reserves the turn while the page's note edit is being synced", async () => {
+    const { api, ctl } = rig();
+    let finish = (_ok: boolean): void => {};
+    const synched = new Promise<boolean>((resolve) => { finish = resolve; });
+    (ctl as unknown as { deps: { handEditFirst: () => Promise<boolean> } }).deps.handEditFirst = () => synched;
+    ctl.show(PAGE); ctl.setDraft("first");
+    const first = ctl.send();
+    ctl.setDraft("second");
+    const second = ctl.send();
+    finish(true);
+    await Promise.all([first, second]);
+
+    expect(api.calls.sendMessage.map(({ body }) => body.text)).toEqual(["first"]);
+    expect(ctl.state.conv?.draft).toBe("second");
+    expect(ctl.state.conv?.busy).toBe(false);
+  });
+  it("does not send a queued question under a different identity after note sync", async () => {
+    const { api, ctl, who } = rig();
+    let finish = (_ok: boolean): void => {};
+    const synced = new Promise<boolean>((resolve) => { finish = resolve; });
+    (ctl as unknown as { deps: { handEditFirst: () => Promise<boolean> } }).deps.handEditFirst = () => synced;
+    ctl.show(PAGE); ctl.setDraft("old account's question");
+    const sent = ctl.send();
+    who.id = { ...JERRY, user: "next" };
+    ctl.identityChanged();
+    finish(true);
+    await sent;
+
+    expect(api.calls.sendMessage).toHaveLength(0);
+    expect(api.calls.createSession).toHaveLength(0);
+  });
   it("busy is true while streaming and subscribers are notified", async () => {
     const { ctl } = rig();
     const seen: boolean[] = [];
@@ -455,18 +487,35 @@ describe("7. errors", () => {
     expect(ctl.state.conv!.turns[0]!.error).toEqual({ kind: "broken" });
     expect(api.calls.sendMessage).toHaveLength(1);
   });
-  it("offline on the message before any event → offline", async () => {
+  it.each([
+    { throws: new OfflineError({ code: "ECONNRESET" }) },
+    { events: [] },
+    { throws: new ApiError(502, "Bad Gateway") },
+  ])("checks history when the send ends before the first event (%j)", async (reply) => {
     const { api, ctl } = rig();
-    api.messageReplies.push({ throws: new OfflineError() });
+    api.messageReplies.push(reply);
     ctl.show(NOTE); ctl.setDraft("q"); await ctl.send();
-    expect(ctl.state.conv!.turns[0]!.error).toEqual({ kind: "offline" });
+    const turn = ctl.state.conv!.turns[0]!;
+    expect(turn.error).toEqual({ kind: "delivery_unknown" });
+    await ctl.retry(turn.id);
+    expect(api.calls.getSession).toEqual(["ses_fake_1"]);
+    expect(api.calls.sendMessage).toHaveLength(1);
   });
 });
 
 describe("8. retry", () => {
+  it("reconnecting after a reset before the first frame reads the accepted question from history", async () => {
+    const { api, ctl } = rig();
+    api.messageReplies.push({ throws: new OfflineError({ code: "ECONNRESET" }) });
+    api.sessionOuts.set("ses_fake_1", { ...RESTORED, messages: RESTORED.messages.slice(0, 2) });
+    ctl.show(NOTE); ctl.setDraft("为什么最大方差"); await ctl.send();
+    await ctl.resendOffline();
+    expect(api.calls.sendMessage).toHaveLength(1);
+    expect(ctl.state.conv!.turns[0]).toMatchObject({ question: "为什么最大方差", answer: "因为信息多", status: "done" });
+  });
   it("back online: a message that could not be sent goes out again (the panel's 重试 / a reconnect), once", async () => {
     const { api, ctl } = rig();
-    api.messageReplies.push({ throws: new OfflineError() });
+    api.messageReplies.push({ throws: connectionRefused() });
     ctl.show(NOTE); ctl.setDraft("还没发出去"); await ctl.send();
     expect(ctl.state.conv!.turns[0]!.error).toEqual({ kind: "offline" });
     const messageId = api.calls.sendMessage[0]!.body.message_id;
@@ -521,7 +570,7 @@ describe("8. retry", () => {
   });
   it("retry resends the turn's own quote", async () => {
     const { api, ctl } = rig();
-    api.messageReplies.push({ throws: new OfflineError() });
+    api.messageReplies.push({ throws: connectionRefused() });
     ctl.attachQuote(NOTE, { text: "一段", heading: null }); ctl.setDraft("q"); await ctl.send();
     await ctl.retry(ctl.state.conv!.turns[0]!.id);
     expect(api.calls.sendMessage[1]!.body).toEqual({ message_id: expect.any(String), text: "q", selection: { kind: "text", text: "一段" } });
@@ -1338,7 +1387,7 @@ describe("12. chat attachments", () => {
     const { ctl, api, port } = attachRig();
     port.replies = [srcOut({ status: "ready", progress: null })];
     await ctl.addFiles([file()]);
-    api.messageReplies = [{ throws: new OfflineError() }];
+    api.messageReplies = [{ throws: connectionRefused() }];
     await ctl.send();
     const t = ctl.state.conv!.turns[0]!;
     await ctl.retry(t.id);

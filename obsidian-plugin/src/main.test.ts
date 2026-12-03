@@ -2,13 +2,18 @@ import { setUiLanguage } from "./i18n";
 import { HttpWikiClient } from "./wiki/api";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MarkdownView, Notice, TFile } from "obsidian";
+import { type MarkdownPostProcessorContext, type MarkdownRenderChild, MarkdownView, Notice, TFile } from "obsidian";
 import { describe, expect, it, vi } from "vitest";
 import { clearEwNotices, ewNotices } from "../test/ew-notices";
 import { ApiError } from "./api/errors";
 import { COPY } from "./copy";
 import EvoWikiPlugin from "./main";
 import { WikiController } from "./wiki/controller";
+import { CheckBlockHub } from "./wiki/check-block";
+import { firstPage, setup, view } from "./wiki/controller-test-kit";
+import { toWikiNoteInput } from "./wiki/note-input";
+import { renderWikiNote } from "./wiki/note/format";
+import { obsidianWikiHttp } from "./wiki/transport";
 import { SETTINGS_FIXTURE, UsageClient } from "./wiki/usage";
 
 it("exports the plugin class", () => {
@@ -408,12 +413,67 @@ describe("personal wiki wiring", () => {
     expect(priv.openIfExists("Gone.md", at)).toBe(false);
   });
 
-  it("registers the four wiki processors plus managed note hints and their editor extensions", async () => {
+  it("registers reading-view processors and the four editor extensions", async () => {
     const r = loadRig();
     await r.p.onload();
     const p = r.p as unknown as { registerMarkdownPostProcessor: ReturnType<typeof vi.fn>; registerEditorExtension: ReturnType<typeof vi.fn> };
-    expect(p.registerMarkdownPostProcessor).toHaveBeenCalledTimes(5);
+    expect(p.registerMarkdownPostProcessor).toHaveBeenCalledTimes(7);
     expect(p.registerEditorExtension).toHaveBeenCalledTimes(4);
+  });
+
+  it("previews a rendered PDF link on hover through the processors registered by onload", async () => {
+    const { c } = setup();
+    await firstPage(c);
+    const page = view(c).page;
+    const section = page.sections.find((s) => s.role === "explain")!;
+    const mark = "〔讲义 p.2｜12〕";
+    const quote = "这段原文解释了标准差。";
+    section.body = "参见" + mark;
+    section.citations = [{ id: "cite", mark, passages: [{ source_id: "src", source_title: "讲义",
+      page: 12, printed_page: "2", quote, has_locator: true, deleted: false }] }];
+    page.sources = [{ id: "src", title: "讲义", current_title: "讲义", kind: "pdf", origin: "资料/讲义.pdf", deleted: false }];
+    const text = renderWikiNote(toWikiNoteInput(page, c.names)).markdown;
+    const line = text.split("\n").findIndex((s) => s.includes("[[资料/讲义.pdf#page=12|讲义 p.2]]"));
+    expect(line).toBeGreaterThan(0);
+
+    const { p } = loadRig({ settings: { serverUrl: "http://localhost:8002", userId: "reader" } });
+    const registered = vi.spyOn(p, "registerMarkdownPostProcessor");
+    const image = vi.spyOn(obsidianWikiHttp, "request").mockResolvedValue({ status: 422, text: "" });
+    const open = vi.spyOn(c, "openSourceAt").mockResolvedValue("opened");
+    const children: MarkdownRenderChild[] = [];
+    const root = document.createElement("div");
+    const link = document.createElement("a");
+    link.className = "internal-link"; link.dataset.href = "资料/讲义.pdf#page=12";
+    link.href = link.dataset.href; link.textContent = "讲义 p.2";
+    const paragraph = document.createElement("p"); paragraph.append("参见", link);
+    root.className = "markdown-preview-section"; root.append(paragraph); document.body.append(root);
+    const ctx: MarkdownPostProcessorContext = { sourcePath: "EvoWiki/概念.md", docId: "reading", frontmatter: null,
+      getSectionInfo: () => ({ text, lineStart: line, lineEnd: line }), addChild: (child) => children.push(child) };
+    try {
+      await p.onload();
+      Object.assign(p, { wiki: c });
+      (p as unknown as { checkHub: CheckBlockHub<WikiController> }).checkHub.set(c);
+      for (const [process] of registered.mock.calls) await process(root, ctx);
+
+      link.dispatchEvent(new MouseEvent("mouseenter"));
+      const card = await vi.waitFor(() => {
+        const preview = document.querySelector<HTMLElement>(".evowiki-citation-preview");
+        expect(preview?.querySelector("blockquote")?.textContent).toBe(quote);
+        return preview!;
+      });
+      expect(image).toHaveBeenCalledWith({ method: "GET", binary: true, headers: { "X-EvoWiki-User": "reader" },
+        url: `http://localhost:8002/wiki/pages/${page.page_id}/sections/${section.id}/citations/cite/passages/0/image` });
+      expect(open).not.toHaveBeenCalled();
+      card.querySelector("button")!.click();
+      await vi.waitFor(() => expect(open).toHaveBeenCalledWith("src", 12));
+      link.focus();
+      expect(document.querySelector(".evowiki-citation-preview")).not.toBeNull();
+      p.onunload();
+      expect(document.querySelector(".evowiki-citation-preview")).toBeNull();
+    } finally {
+      children.forEach((child) => child.unload()); root.remove();
+      image.mockRestore(); open.mockRestore(); registered.mockRestore();
+    }
   });
 
   it("the wiki follows the active EvoWiki note: builds the real controller if needed, follows only real file changes, never the demo", async () => {

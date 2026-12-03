@@ -72,7 +72,7 @@ def area_of(module: str) -> str:
         return "assistant"
     if module.startswith("evowiki.bot") or module in ("evowiki.contracts.bot_settings", "evowiki.contracts.bot_suppression"):
         return "bot"
-    if module == "evowiki.service.source_schemas" or module.startswith("evowiki.sources"):
+    if module in ("evowiki.service.source_schemas", "evowiki.service.routes_sources") or module.startswith("evowiki.sources"):
         return "sources"
     if module in ("evowiki.service.routes_users", "evowiki.service.routes_usage", "evowiki.content.models") \
             or module.startswith("evowiki.llm"):
@@ -278,6 +278,10 @@ def _consts() -> list[Table | Value]:
         v("INTERACTIVE_MAX_HEIGHT", lambda: constraint(D.AssetMeta, "height", "le")),
         v("INTERACTIVE_MAX_BYTES", D.INTERACTIVE_MAX_BYTES),
         t("FOLLOWUP_CHOICES", W.FollowupChoice, "FollowupChoice"),
+        t("WRONG_CHOICES", W.WrongChoice, "WrongChoice", doc="Follow-up choices after a wrong answer."),
+        t("CONFIDENCE_CHOICES", W.ConfidenceChoice, "ConfidenceChoice",
+          doc="Follow-up choices after a right check answer (page check or check-mode review card)."),
+        v("CONFIDENCE_LABEL", dict(W.CONFIDENCE_LABEL)),
         t("WRITE_STATES", ftype(W.WriteOut, "state"), "WriteState"),
         v("MAX_PROMPT_CHARS", BP.MAX_CHARS, doc="The longest saved prompt (bot/prompts.py MAX_CHARS)."),
         v("PROMPT_STEP_INFO", lambda: {s.key: {"name": s.name, "description": s.description, "category": s.category} for s in STEPS},

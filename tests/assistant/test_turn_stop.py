@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from evowiki.agent.tools import ToolResult
 from evowiki.assistant import turn_runs
 from evowiki.assistant.compact import _answered
 from evowiki.assistant.contracts import Done, ErrorEv, MessageIn, TextDelta
@@ -67,13 +68,29 @@ def test_no_model_call_after_a_tool_that_finished_before_the_stop(tmp_path):
     assert out[-1].stopped
 
 
+def test_stop_after_tool_start_skips_the_tool_body(tmp_path, monkeypatch):
+    deps, prov, ts = setup(tmp_path, [ChatTurn(tool_calls=(call("read_k", 1),))])
+    invoked = []
+    def run(args, ctx):
+        invoked.append(args)
+        return ToolResult(content="read")
+
+    monkeypatch.setattr(ts[0], "run", run)
+
+    out = run_stopping_at(deps, "tool_start")
+
+    assert "tool_start" in types(out)
+    assert invoked == []
+    assert len(prov.chat_calls) == 1
+    assert isinstance(out[-1], Done) and out[-1].stopped and out[-1].tool_calls == 0
+
+
 def test_stop_during_a_tool_cancels_the_workflow_it_is_waiting_for(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     from dbos import DBOS
 
     from evowiki.agent import durable
-    from evowiki.agent.tools import ToolResult
 
     deps, prov, ts = setup(tmp_path, [ChatTurn(tool_calls=(call("read_k"),))])
     stopped, cancelled = [], []

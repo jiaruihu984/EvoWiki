@@ -1,4 +1,5 @@
 - id: en-review-self-contained-question
+  efficiency_budget: quiz
   language: en
   translated_from: quiz-me-question-is-consistent
   kind: act
@@ -11,6 +12,7 @@
           - {text: "The response or rendered quiz contains one coherent arithmetic-mean multiple-choice question, gives all required numbers, and does not reveal the correct answer before an attempt.", critical: true}
     - turn_ok: {}
 - id: en-review-wrong-answer-not-mastery
+  efficiency_budget: explain
   language: en
   translated_from: wrong-page-answer-k-not-up
   kind: control

@@ -7,7 +7,7 @@ import { WIKI_COPY } from "../copy";
 import { confirmErrorText, errorText, followupErrorText, reviewNote } from "../format";
 import { followupKey, clip as clipQuote } from "../followup";
 import type {
-  ReviewTargetOut, CheckFollowupOut, ConfirmAnswerOut, FollowupChoice, FollowupTarget, Grade, ReviewGradeIn, ReviewGradeOut,
+  ChangeOut, ReviewTargetOut, CheckFollowupOut, ConfirmAnswerOut, FollowupChoice, FollowupTarget, Grade, ReviewGradeIn, ReviewGradeOut,
   ReviewItemOut, ReviewTodayOut,
 } from "../schema";
 import { confirmKey, currentEntry, reviewEntries } from "../review-entries";
@@ -250,7 +250,7 @@ export class Review {
     const grade = body.grade ?? null;
     this.core.clearFollowup(`card:${item.card_id}`);
     this.core.answerRefs.set(`card:${item.card_id}`, out.answer_ref);
-    const result = { band: out.band, grade, correct: out.correct, correctIndex: out.correct_index, choice, line: ok(text) };
+    const result = { band: out.band, grade, correct: out.correct, correctIndex: out.correct_index, choice, line: ok(text), misconception: out.misconception };
     // In the in-place review every answered card stays on screen with its result line (app.js reviewCard: the result,
     // the follow-ups after a wrong check answer, then 下一张 / 完成); 下一张 moves on.
     this.core.setReview({ today, results: { ...r.results, [item.cell]: result }, fresh: { key: item.cell, at: Date.now() }, note: r.active ? result.line : this.core.state.review.note });
@@ -284,10 +284,21 @@ export class Review {
     if (this.core.disposed) return;
     // No confirmation sentence (user review): the row shows the chosen button pressed.
     this.core.setFollowup(key, { kind: "done", choice, note: "" });
+    if (out.change !== null) await this.followupChange(target, out.change);
     if (choice === "unclear" && out.quote !== null) {
       if (this.core.deps.askAssistant) this.core.deps.askAssistant(target.pageId, target.pageTitle, { text: clipQuote(out.quote.text), heading: out.quote.heading, kind: out.quote.kind });
       else this.core.setFollowup(key, { kind: "done", choice, note: WIKI_COPY.followupNoAssistant });
     }
+  }
+
+  /** A follow-up's K change (e.g. 全凭直觉 unfolds the section a right answer folded), applied as an answer's is. */
+  private async followupChange(target: FollowupTarget, change: ChangeOut): Promise<void> {
+    const ctx = this.core.currentCtx();
+    const changed = this.notes.noteChange(change);
+    const onShown = ctx !== null && ctx.pageId === target.pageId;
+    if (onShown) this.core.touch(ctx, changeMarks(change));
+    else if (changed) this.notes.pendingSync.add(target.pageId);
+    if (onShown) await this.reads.refresh(ctx, changed, { kind: "page", pageId: ctx.pageId, spot: { kind: "section", sid: target.sid } });
   }
 
   /** Opens `t.page_id` (read first unless it is the open page) and scrolls to its section; false = it could not be opened. */

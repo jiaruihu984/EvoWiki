@@ -56,6 +56,22 @@ def test_episodes_are_per_user_and_cut_by_as_of(store):
     assert {e.message_id for e in store.episodes("u1", until=T + timedelta(hours=1))} == {"m1"}
 
 
+def test_episode_key_lookup_deduplicates_and_enforces_visibility(store, monkeypatch):
+    from evowiki.memory.forget import Hidden
+
+    older = ep()
+    newer = ep(mid="m2", at=T + timedelta(days=1))
+    hidden = ep(mid="hidden")
+    foreign = ep(uid="u2", sid="s2")
+    for row in (older, newer, hidden, foreign):
+        store.upsert_episode(row)
+    monkeypatch.setattr(store, "hidden", lambda _: Hidden(messages=frozenset({("s1", "hidden")})))
+
+    assert store.episodes_by_key("u1", [newer.key, hidden.key, older.key, foreign.key, older.key,
+                                       "s1/missing", "bad-key"]) == [older, newer]
+    assert store.episodes_by_key("u1", []) == []
+
+
 def test_exclude_only_the_live_turns_of_the_current_session(store):
     store.upsert_episode(ep(mid="m1", at=T, turn=0))
     store.upsert_episode(ep(mid="m2", at=T + timedelta(1), turn=1))

@@ -161,6 +161,24 @@ class WritingMark(_M):
     job_id: str
 
 
+class SourceTextFingerprint(_M):
+    """The text a writer saw and the wiki sections still based on that read."""
+
+    section_id: str | None             # precise OCR reads the physical page across sections
+    kind: Literal["text", "summary", "lead", "passage", "page_ocr"] = "text"
+    char_from: int = 0
+    char_count: int = 0
+    anchor: str = ""                       # first words of an indexed paragraph span
+    para_from: int | None = None
+    para_to: int | None = None
+    page_from: int | None = None
+    page_to: int | None = None
+    digest: str
+    parsed_digest: str | None = None        # parsed body behind a generated summary
+    sections: tuple[str, ...] = ()
+    changed: bool = False
+
+
 class PageSource(_M):
     """A material a page's current text was written from, with its title at that time: the
     page's citation marks name it by that title (a later rename still resolves through the id)."""
@@ -168,6 +186,8 @@ class PageSource(_M):
     source_id: str
     title: str
     page_offset: int | None = None               # PDF page − printed page then (citation check)
+    fingerprints: tuple[SourceTextFingerprint, ...] = ()
+    changed_title: str | None = None             # live title when OCR marked this material
 
 
 class MergedFrom(_M):
@@ -623,13 +643,14 @@ class ReviewPostponed(_M):
 
 
 class Followup(_M):
-    """A wrong-answer follow-up (POST /wiki/pages/{id}/checks/{sid}/followup). `source_event_id`
-    is the wrong answer's Observe; slip / learned carry their K `Claim` and a confirmation
-    question (`item`, a new verified question on the same cell) due at `due`; unclear has neither.
-    `teach_*` is the section that teaches the cell (None: no page does)."""
+    """An answer follow-up (POST /wiki/pages/{id}/checks/{sid}/followup). `source_event_id` is the
+    answer's Observe; slip / learned carry their K `Claim` and a confirmation question (`item`, a
+    new verified question on the same cell) due at `due`; unclear has neither. After a right
+    answer, vague / guess carry their K `Claim` (it amends the answer) and sure has none; none of
+    the three has a question. `teach_*` is the section that teaches the cell (None: no page does)."""
 
     followup_id: str
-    choice: Literal["slip", "learned", "unclear"]
+    choice: Literal["slip", "learned", "unclear", "sure", "vague", "guess"]
     cell: str
     page_id: str                                  # where the wrong answer was given
     section_id: str
@@ -644,6 +665,11 @@ class Followup(_M):
 
     @model_validator(mode="after")
     def _shape(self) -> "Followup":
+        if self.choice in ("sure", "vague", "guess"):
+            if (self.item is not None or self.due is not None
+                    or (self.claim_event_id is None) != (self.choice == "sure")):
+                raise ValueError("vague / guess need a claim, sure has none; none has a question")
+            return self
         claim = self.choice != "unclear"
         if claim != (self.claim_event_id is not None and self.item is not None
                      and self.due is not None):

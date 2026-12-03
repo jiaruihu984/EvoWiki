@@ -353,6 +353,12 @@ export class PageActions {
     if (s.kind === "open" && s.page.page_id === ctx.pageId) await this.notes.syncLanded(s.page, true);
   }
 
+  /** 讲课 on a section without current keys: one POST keys, written back locally; keys are display only, so no note sync. */
+  async lectureKeys(pageId: string, sid: string): Promise<void> {
+    const out = await this.core.call(() => this.core.deps.api.lectureKeys(pageId, sid));
+    if (!this.core.disposed) this.core.writeBack(pageId, out);
+  }
+
   /** 钉住 / 取消钉住: one POST pin; written back locally; no GET, no sync. */
   async togglePin(sid: string): Promise<void> {
     const v = this.core.actionView();
@@ -391,6 +397,7 @@ export class PageActions {
     this.core.patchView(ctx.pageId, (pv) => ({
       page: { ...pv.page, sections: pv.page.sections.map((x) => (x.id !== sid || x.check === null ? x : {
         ...x, check: { ...x.check, answered: choice, correct_index: out.correct_index, correct: out.correct } })) },
+      ...(out.misconception ? { misconceptions: { ...pv.misconceptions, [sid]: out.misconception } } : {}),
     }));
     const changed = this.notes.noteChange(out.change);
     this.core.touch(ctx, changeMarks(out.change));

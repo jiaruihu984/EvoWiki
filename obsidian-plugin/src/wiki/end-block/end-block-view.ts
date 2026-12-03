@@ -14,7 +14,7 @@ import { belowBlock, endLineTo, hasMineAfter, hasStart, ownedNote, startLineTo }
 import { noteHeadings } from "../section-menu";
 import { type ExamPort, mountExamBlock } from "../exam/exam-block";
 import { type EndHub, mountEndBlock } from "./end-block";
-import { createTopLine, mountDrawn } from "./page-lines";
+import { createFreshnessLine, createTopLine, mountDrawn } from "./page-lines";
 
 /** Where the parts sit in a note's text (0-based line numbers), or null for any file that is not one v2 wiki note. */
 interface Layout { pageId: string; mine: number | null; first: number | null }
@@ -43,9 +43,10 @@ function layoutOf(text: string): Layout | null {
 
 /** The bottom of the page: 真题练习 (when `exam` is given), then the end block, both before `before`. Returns the cleanup. */
 function mountBottom(parent: HTMLElement, pageId: string, hub: EndHub, exam: ExamPort | null, before: Node | null = null): () => void {
+  const offFresh = mountDrawn(parent, createFreshnessLine(pageId, hub), hub, before);
   const offExam = exam === null ? null : mountExamBlock(parent, pageId, exam, before);
   const offEnd = mountEndBlock(parent, pageId, hub, before);
-  return () => { offEnd(); offExam?.(); };
+  return () => { offEnd(); offExam?.(); offFresh(); };
 }
 
 /** Reading view: the end block before the 我的笔记 heading, the top line before the first content. */

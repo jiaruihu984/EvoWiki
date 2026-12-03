@@ -49,9 +49,12 @@ def test_the_practice_run_is_a_workflow_of_steps_and_a_replayed_key_gets_the_sam
     assert d.section_id == "s2" and d.check.ok and d.block is not None
     steps = [st["function_name"] for st in DBOS.list_workflow_steps("practice:assistant:t1")]
     assert sum("deep.write" in s for s in steps) == 2           # each model call a step
-    # write_block / finish are draft tools (replayed in the body); the render check is a step
-    assert steps == ["repo.load", "harness.pack", "llm.converse:deep.write", "render.check_block",
-                     "llm.converse:deep.write", "new_id"], steps
+    # The replay follows the same cancellation decisions before each model call or draft tool.
+    assert steps == ["repo.load", "harness.pack",
+                     "agent.cancelled", "llm.converse:deep.write",
+                     "agent.cancelled", "render.check_block",
+                     "agent.cancelled", "llm.converse:deep.write", "agent.cancelled",
+                     "new_id"], steps
     served = len(ds.served)
     again = w.compose("u1", pid, "card", "假名", "assistant:t1")      # a replayed tool step
     assert again == d and len(ds.served) == served and checker.checked == ["kana"]

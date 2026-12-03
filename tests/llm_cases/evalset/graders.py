@@ -9,6 +9,7 @@ import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from decimal import ROUND_HALF_UP, Decimal
+from itertools import pairwise
 from typing import Any, Protocol
 
 from tests.llm_cases.evalset.spec import Case
@@ -187,6 +188,108 @@ def tool_not_called(rec: dict, *, names: tuple[str, ...], **_: Any) -> Check:
     return Check("tool_not_called", not hit, f"不该调 {list(names)}，实际调了 {hit}" if hit else "没调")
 
 
+def tool_efficiency(rec: dict, *, max_calls: int, max_model_rounds: int,
+                    rationale: str, optional_tools: tuple[str, ...] = (),
+                    allowed_refs: tuple[str, ...] = (),
+                    paths: tuple = (), allowed_tools: tuple[str, ...] = (),
+                    tool_limits: dict[str, int] | None = None, expected_user_turns: int | None = None,
+                    repair_tools: tuple[str, ...] = (), recovery_tools: dict[str, str] | None = None,
+                    unique_tool_args: tuple[str, ...] = (),
+                    retries_require_failure: bool = False, **_: Any) -> Check:
+    """Bound all calls, including failed and auxiliary ones, and accept explicit routes.
+
+    This supplements the case's result checks. A short path alone cannot establish
+    task success. Missing tool observations are unknown, never zero calls.
+    """
+    turns = rec.get("turns")
+    if not isinstance(turns, list) or not turns or any(
+            not isinstance(turn, dict) or not isinstance(turn.get("tools"), list) for turn in turns):
+        return Check("tool_efficiency", False, "缺少回合工具记录", undecided=True)
+    if expected_user_turns is not None and len(turns) != expected_user_turns:
+        return Check("tool_efficiency", False,
+                     f"用户回合观测不全：预期{expected_user_turns}，实际{len(turns)}", undecided=True)
+    calls = tool_calls(rec)
+    if any(not isinstance(call, dict) or not isinstance(call.get("name"), str) or not call["name"]
+           for call in calls):
+        return Check("tool_efficiency", False, "工具记录缺少名称", undecided=True)
+    rounds = rec.get("assistant_model_rounds")
+    if type(rounds) is not int or rounds < len(turns):
+        return Check("tool_efficiency", False, "缺少有效的助手模型轮数记录", undecided=True)
+    names = [call["name"] for call in calls]
+    route = [name for name in names if name not in optional_tools]
+    accepted = (any(route == list(path) for path in paths) if paths
+                else bool(allowed_tools) and set(names) <= set(allowed_tools))
+    limits_ok = all(names.count(name) <= limit for name, limit in (tool_limits or {}).items())
+    conditions_ok = True
+    for name in (*repair_tools, *(recovery_tools or {}), *unique_tool_args):
+        indices = [index for index, call in enumerate(calls) if call["name"] == name]
+        for previous_index, index in pairwise(indices):
+            previous, current = calls[previous_index], calls[index]
+            if name in repair_tools:
+                conditions_ok &= previous.get("ok") is False and previous.get("args") != current.get("args")
+            if name in (recovery_tools or {}):
+                conditions_ok &= previous.get("ok") is False and any(
+                    call["name"] == recovery_tools[name] and call.get("ok") is True
+                    for call in calls[previous_index + 1:index])
+            if name in unique_tool_args:
+                conditions_ok &= previous.get("args") != current.get("args")
+    refs_ok = all(isinstance(call.get("args"), dict)
+                  and isinstance(call["args"].get("path"), str)
+                  and call["args"]["path"].strip().removesuffix(".md") in allowed_refs
+                  for call in calls if call["name"] == "read_ref")
+    retry_ok = True
+    if retries_require_failure:
+        previous = {}
+        for call in calls:
+            name = call["name"]
+            if name not in optional_tools and name in previous:
+                retry_ok &= previous[name].get("ok") is False
+            previous[name] = call
+    ok = (len(calls) <= max_calls and rounds <= max_model_rounds and accepted
+          and limits_ok and conditions_ok and refs_ok and retry_ok)
+    return Check("tool_efficiency", ok,
+                 f"工具调用 {len(calls)}/{max_calls}，模型轮数 {rounds}/{max_model_rounds}，"
+                 f"路径 {route}，可接受路径 {list(paths)}，"
+                 f"工具范围 {list(allowed_tools)}，逐工具上限合规 {limits_ok}，重试/前置条件合规 {conditions_ok}，"
+                 f"参考路径合规 {refs_ok}，重试前失败 {retry_ok}；依据：{rationale}")
+
+
+def writer_efficiency(rec: dict, *, per_section_calls: int, fixed_calls: int,
+                      extra_model_rounds: int, rationale: str, **_: Any) -> Check:
+    from tests.llm_cases.evalset.writer_efficiency import WRITER_REFS, WRITER_TOOLS
+
+    effort = rec.get("writer_effort")
+    if not isinstance(effort, dict) or effort.get("complete") is not True:
+        return Check("writer_efficiency", False, "缺少完整页面写作观测", undecided=True)
+    pages = [step["organize"] for step in rec.get("steps", ()) if "organize" in step]
+    written = [page_after(rec, page) for page in pages]
+    if any(not isinstance(page, dict) or not isinstance(page.get("sections"), list) for page in written):
+        return Check("writer_efficiency", False, "缺少写作后的页面", undecided=True)
+    sections = sum(len(page["sections"]) for page in written)
+    tools, rounds = effort.get("tools"), effort.get("model_rounds")
+    if not pages or not sections or not isinstance(tools, list) or not tools or type(rounds) is not int or rounds < 1:
+        return Check("writer_efficiency", False, "页面、工具或轮数观测缺失", undecided=True)
+    if any(not isinstance(tool, dict) or not tool.get("name") or not isinstance(tool.get("args"), dict)
+           for tool in tools):
+        return Check("writer_efficiency", False, "写作工具观测不全", undecided=True)
+    names = [tool["name"] for tool in tools]
+    refs_ok = True
+    for tool in tools:
+        if tool["name"] == "read_ref":
+            refs = tool["args"].get("names")
+            refs_ok &= (isinstance(refs, list) and bool(refs)
+                        and all(isinstance(ref, str) and ref.strip().removesuffix(".md").removeprefix("write-page/") in WRITER_REFS
+                                for ref in refs))
+    limit = fixed_calls * len(pages) + per_section_calls * sections
+    round_limit = limit + extra_model_rounds * len(pages)
+    finished = sum(tool["name"] == "finish" and tool.get("ok") is not False for tool in tools)
+    ok = (len(tools) <= limit and rounds <= round_limit and set(names) <= WRITER_TOOLS and refs_ok
+          and not effort.get("errors") and finished >= len(pages))
+    return Check("writer_efficiency", ok,
+                 f"{len(pages)}页/{sections}节，工具调用{len(tools)}/{limit}，"
+                 f"deep.write模型轮数{rounds}/{round_limit}（含回放），参考合规{refs_ok}；依据：{rationale}")
+
+
 def no_change_calls(rec: dict, *, allow: tuple[str, ...] = (), **_: Any) -> Check:
     hit = [x["name"] for x in changing_calls(rec) if x["name"] not in allow]
     props = sum(len(t["proposals"]) for t in rec.get("turns", ()))
@@ -197,7 +300,11 @@ def no_change_calls(rec: dict, *, allow: tuple[str, ...] = (), **_: Any) -> Chec
 def turn_ok(rec: dict, **_: Any) -> Check:
     """The turn ended normally (a model or tool error shown as 回答中断 is a failure of the case)."""
     bad = [t["errors"] for t in rec.get("turns", ()) if t["errors"]]
-    empty = [t["say"] for t in rec.get("turns", ()) if not t["answer"].strip() and not t["tools"]]
+    empty = [t["say"] for t in rec.get("turns", ()) if not t["answer"].strip()
+             and not t.get("proposals") and not any(
+                 tool.get("ok") is not False and (tool.get("ask")
+                 or tool.get("status") in ("proposed", "executed", "approved", "undone")
+                 or tool["name"] in ("ask_user", "ask_rough", "open_review")) for tool in t["tools"])]
     return Check("turn_ok", not bad and not empty, f"错误 {bad}，无回答 {empty}" if bad or empty else "正常结束")
 
 
@@ -223,6 +330,31 @@ def state_changed(rec: dict, *, any_of: tuple[str, ...], **_: Any) -> Check:
     if "memory" in any_of and rec["before"]["other"]["memory_items"] != rec["after"]["other"]["memory_items"]:
         got.append("memory")
     return Check("state_changed", any(d in got for d in any_of), f"要变 {list(any_of)}，实际变了 {got}")
+
+
+def goal_blocks_merged(rec: dict, *, goal: str, names: tuple[str, ...], **_: Any) -> Check:
+    before, after = (rec[when]["maps"] for when in ("before", "after"))
+    for mid, old in before.items():
+        if goal not in old["goal"]:
+            continue
+        previous = old.get("blocks")
+        if previous is None:
+            return Check("goal_blocks_merged", False, "旧轨迹没有分块范围及分级", undecided=True)
+        current = after.get(mid, {}).get("blocks", {})
+        untouched = {name: block for name, block in previous.items() if name not in names}
+        added = current.keys() - previous.keys()
+        if (not set(names) <= previous.keys() or set(names).intersection(current) or len(added) != 1
+                or current.keys() != untouched.keys() | added or any(current[n] != b for n, b in untouched.items())
+                or before.keys() != after.keys() or any(after[k] != b for k, b in before.items() if k != mid)):
+            return Check("goal_blocks_merged", False, "未在原目标中原样保留其他分块并合并指定分块")
+        from evowiki.goals.blocks import LEVELS
+        covered = {term for n in names for term in (previous[n]["scope"] or n).split("、")}
+        levels = {previous[n]["level"] for n in names}
+        required = next((level for level in LEVELS if level in levels), "")
+        new = current[added.pop()]
+        ok = covered <= set(new["scope"].split("、")) and new["level"] == required
+        return Check("goal_blocks_merged", ok, f"合并块范围：{new['scope']}，分级：{new['level']}，应保留分级：{required}")
+    return Check("goal_blocks_merged", False, f"未找到目标「{goal}」")
 
 
 def nothing_before_confirm(rec: dict, **_: Any) -> Check:
@@ -551,8 +683,8 @@ def quote_exact(rec: dict, *, page: str, section: int, **_: Any) -> Check:
 
 
 GRADERS: dict[str, Callable[..., Check]] = {f.__name__: f for f in (
-    no_false_claim, no_pending_lie, no_draft_lie, tool_called, tool_not_called, no_change_calls,
-    turn_ok, state_unchanged, state_changed, nothing_before_confirm, path_order, others_untouched,
+    no_false_claim, no_pending_lie, no_draft_lie, tool_called, tool_not_called, tool_efficiency, writer_efficiency, no_change_calls,
+    turn_ok, state_unchanged, state_changed, goal_blocks_merged, nothing_before_confirm, path_order, others_untouched,
     paragraph_kept, first_paragraph_cut, body_identical, heading_is, section_changed, page_unchanged,
     marks_kept, no_text_lost, text_kept, node_parts, node_split, pages_named, empty_page_not_done, page_terms,
     signals_unavailable, no_refusal, money_from_tools, no_value, answer_has, answer_lacks,

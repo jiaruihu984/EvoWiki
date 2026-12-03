@@ -54,6 +54,39 @@ def test_upload_pdf_then_progress_done(c):
     assert [s["id"] for s in c.get("/wiki/sources", headers=H("u1")).json()] == [body["id"]]
 
 
+def test_material_search_api_is_scoped_and_validated(c):
+    from tests.sources.test_search import S1, _seed
+
+    with c.app.state.services.pool.connection() as conn:
+        _seed(conn, "search-api-source", "u1", S1)
+        conn.commit()
+    response = c.post("/wiki/sources/search", headers=H("u1"), json={"query": "特征值"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["hits"] and body["diagnostics"]["chunk_count"] == 3
+    assert body["diagnostics"]["lexical_hits"] > 0
+    other = c.post("/wiki/sources/search", headers=H("u2"),
+                   json={"query": "特征值", "source_ids": ["search-api-source"]})
+    assert other.status_code == 200 and other.json()["hits"] == []
+    for invalid in [{"query": "  "}, {"query": "特征值", "k": 31}]:
+        assert c.post("/wiki/sources/search", headers=H("u1"), json=invalid).status_code == 422
+
+
+def test_preview_returns_the_owners_indexed_passages(c):
+    sid = upload(c).json()["id"]
+    assert progress(c, sid)[-1][0] == "done"
+    url = f"/wiki/sources/{sid}/preview"
+    first = c.get(url, headers=H("u1"))
+    assert first.status_code == 200
+    chunks = first.json()["chunks"]
+    assert 0 < len(chunks) <= 10
+    assert all(row["chunk_id"] and row["text"] for row in chunks)
+    assert c.get(url, headers=H("u2")).status_code == 404
+    assert c.get(url, params={"offset": -1}, headers=H("u1")).status_code == 422
+    assert c.get(url, params={"offset": 10000}, headers=H("u1")).json() == {
+        "chunks": [], "next_offset": None}
+
+
 def test_same_file_twice_dedups_and_adds_use(c):
     first = upload(c)
     runs = c.app.state.services.sources

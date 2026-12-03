@@ -1976,13 +1976,24 @@
     },
     "correct_index": {
      "type": "integer"
+    },
+    "misconception": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
     }
    },
    "required": [
     "correct",
     "correct_index",
     "change",
-    "answer_ref"
+    "answer_ref",
+    "misconception"
    ],
    "type": "object"
   },
@@ -1995,11 +2006,24 @@
     "cell": {
      "type": "string"
     },
+    "change": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ChangeOut"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "choice": {
      "enum": [
       "slip",
       "learned",
-      "unclear"
+      "unclear",
+      "sure",
+      "vague",
+      "guess"
      ],
      "type": "string"
     },
@@ -2083,6 +2107,7 @@
     "suggest",
     "quote",
     "signal_id",
+    "change",
     "llm_calls"
    ],
    "type": "object"
@@ -2147,6 +2172,72 @@
     "correct_index",
     "correct",
     "artifact_id"
+   ],
+   "type": "object"
+  },
+  "CitationGroupOut": {
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "mark": {
+     "type": "string"
+    },
+    "passages": {
+     "items": {
+      "$ref": "#/$defs/CitationPassageOut"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "id",
+    "mark",
+    "passages"
+   ],
+   "type": "object"
+  },
+  "CitationPassageOut": {
+   "additionalProperties": false,
+   "properties": {
+    "deleted": {
+     "type": "boolean"
+    },
+    "has_locator": {
+     "type": "boolean"
+    },
+    "page": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "printed_page": {
+     "type": "string"
+    },
+    "quote": {
+     "type": "string"
+    },
+    "source_id": {
+     "type": "string"
+    },
+    "source_title": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "source_id",
+    "source_title",
+    "page",
+    "printed_page",
+    "quote",
+    "has_locator",
+    "deleted"
    ],
    "type": "object"
   },
@@ -4485,6 +4576,83 @@
    ],
    "type": "string"
   },
+  "LectureBeat": {
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "ink": {
+     "enum": [
+      "dot",
+      "line",
+      "box",
+      "hl",
+      "none"
+     ],
+     "type": "string"
+    },
+    "keep": {
+     "type": "boolean"
+    },
+    "kind": {
+     "enum": [
+      "board",
+      "narration"
+     ],
+     "type": "string"
+    },
+    "narration": {
+     "type": "string"
+    },
+    "target_ids": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "id",
+    "kind",
+    "target_ids",
+    "narration",
+    "ink",
+    "keep"
+   ],
+   "type": "object"
+  },
+  "LectureTarget": {
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "kind": {
+     "enum": [
+      "heading",
+      "math",
+      "figure",
+      "definition"
+     ],
+     "type": "string"
+    },
+    "occurrence": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "quote": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "quote",
+    "occurrence",
+    "id",
+    "kind"
+   ],
+   "type": "object"
+  },
   "LevelOut": {
    "additionalProperties": false,
    "properties": {
@@ -5480,6 +5648,9 @@
     },
     "reason": {
      "type": "string"
+    },
+    "vision": {
+     "type": "boolean"
     }
    },
    "required": [
@@ -5489,7 +5660,8 @@
     "provider_name",
     "available",
     "reason",
-    "levels"
+    "levels",
+    "vision"
    ],
    "type": "object"
   },
@@ -6072,6 +6244,12 @@
       }
      ]
     },
+    "source_changed": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
     "sources": {
      "items": {
       "$ref": "#/$defs/PageSourceOut"
@@ -6132,7 +6310,8 @@
     "feedback",
     "hand_edit",
     "rewriting",
-    "sources"
+    "sources",
+    "source_changed"
    ],
    "type": "object"
   },
@@ -7223,6 +7402,27 @@
    ],
    "type": "object"
   },
+  "ReadingKey": {
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "occurrence": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "quote": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "quote",
+    "occurrence",
+    "id"
+   ],
+   "type": "object"
+  },
   "ReadingOut": {
    "additionalProperties": false,
    "properties": {
@@ -7687,6 +7887,16 @@
       }
      ]
     },
+    "misconception": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "page_id": {
      "anyOf": [
       {
@@ -7704,7 +7914,8 @@
     "correct_index",
     "page_id",
     "change",
-    "answer_ref"
+    "answer_ref",
+    "misconception"
    ],
    "type": "object"
   },
@@ -8439,6 +8650,12 @@
       }
      ]
     },
+    "citations": {
+     "items": {
+      "$ref": "#/$defs/CitationGroupOut"
+     },
+     "type": "array"
+    },
     "cue": {
      "type": "string"
     },
@@ -8459,6 +8676,24 @@
     },
     "id": {
      "type": "string"
+    },
+    "keys": {
+     "items": {
+      "$ref": "#/$defs/ReadingKey"
+     },
+     "type": "array"
+    },
+    "lecture_beats": {
+     "items": {
+      "$ref": "#/$defs/LectureBeat"
+     },
+     "type": "array"
+    },
+    "lecture_targets": {
+     "items": {
+      "$ref": "#/$defs/LectureTarget"
+     },
+     "type": "array"
     },
     "lookups": {
      "items": {
@@ -8492,6 +8727,9 @@
     "role",
     "cue",
     "body",
+    "keys",
+    "lecture_beats",
+    "lecture_targets",
     "note_body",
     "folded",
     "fold_locked",
@@ -8501,6 +8739,7 @@
     "why",
     "cells",
     "lookups",
+    "citations",
     "check",
     "artifact_id",
     "fingerprint"
@@ -8840,6 +9079,27 @@
       }
      ]
     },
+    "source_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "source_page": {
+     "anyOf": [
+      {
+       "minimum": 1,
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "title": {
      "maxLength": 300,
      "minLength": 1,
@@ -8860,7 +9120,40 @@
     "title",
     "url",
     "page_id",
-    "segment_id"
+    "segment_id",
+    "source_id",
+    "source_page"
+   ],
+   "type": "object"
+  },
+  "SourceChunkPreview": {
+   "additionalProperties": false,
+   "properties": {
+    "chunk_id": {
+     "type": "string"
+    },
+    "page": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "section_title": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "chunk_id",
+    "section_title",
+    "page",
+    "text"
    ],
    "type": "object"
   },
@@ -9262,6 +9555,32 @@
    ],
    "type": "object"
   },
+  "SourcePreview": {
+   "additionalProperties": false,
+   "properties": {
+    "chunks": {
+     "items": {
+      "$ref": "#/$defs/SourceChunkPreview"
+     },
+     "type": "array"
+    },
+    "next_offset": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "chunks",
+    "next_offset"
+   ],
+   "type": "object"
+  },
   "SourceProgress": {
    "additionalProperties": false,
    "properties": {
@@ -9306,6 +9625,108 @@
    },
    "required": [
     "started"
+   ],
+   "type": "object"
+  },
+  "SourceSearchDiagnostics": {
+   "additionalProperties": false,
+   "properties": {
+    "cache_hit": {
+     "type": "boolean"
+    },
+    "chunk_count": {
+     "type": "integer"
+    },
+    "dim": {
+     "type": "integer"
+    },
+    "elapsed_ms": {
+     "type": "number"
+    },
+    "embedder_id": {
+     "type": "string"
+    },
+    "lexical_hits": {
+     "type": "integer"
+    },
+    "model_version": {
+     "type": "string"
+    },
+    "source_count": {
+     "type": "integer"
+    },
+    "vector_hits": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "cache_hit",
+    "source_count",
+    "chunk_count",
+    "vector_hits",
+    "lexical_hits",
+    "elapsed_ms",
+    "embedder_id",
+    "model_version",
+    "dim"
+   ],
+   "type": "object"
+  },
+  "SourceSearchHit": {
+   "additionalProperties": false,
+   "properties": {
+    "chunk_id": {
+     "type": "string"
+    },
+    "page": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "score": {
+     "type": "number"
+    },
+    "section_id": {
+     "type": "string"
+    },
+    "source_id": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "chunk_id",
+    "source_id",
+    "section_id",
+    "page",
+    "text",
+    "score"
+   ],
+   "type": "object"
+  },
+  "SourceSearchOut": {
+   "additionalProperties": false,
+   "properties": {
+    "diagnostics": {
+     "$ref": "#/$defs/SourceSearchDiagnostics"
+    },
+    "hits": {
+     "items": {
+      "$ref": "#/$defs/SourceSearchHit"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "hits",
+    "diagnostics"
    ],
    "type": "object"
   },

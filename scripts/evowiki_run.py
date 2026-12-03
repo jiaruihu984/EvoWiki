@@ -257,6 +257,8 @@ def runtime_args(env: dict[str, str], root: Path | None = None) -> list[str]:
         raise ValueError("EVOWIKI_EMBED_PROVIDERS 必须是 cpu 或 cuda")
     extra = "embed-gpu" if device == "cuda" else "embed"
     args = ["--locked", "--exact", "--extra", "llm", "--extra", extra, "--extra", "deep"]
+    if env.get("EVOWIKI_SOURCE_EMBEDDER") == "qwen3":
+        args += ["--extra", "embed-qwen"]
     # Both wheels share files. Repair only a missing/wrong runtime; reinstalling DLLs
     # on every `up` would fail while an existing Windows backend holds them open.
     package = "onnxruntime-gpu" if device == "cuda" else "onnxruntime"
@@ -271,6 +273,18 @@ def runtime_args(env: dict[str, str], root: Path | None = None) -> list[str]:
             stderr=subprocess.DEVNULL, check=False).returncode != 0):
         args += ["--reinstall-package", package]
     return args
+
+
+def preflight_available(python: Path) -> bool:
+    """An interrupted first sync can leave Python installed without the controller's imports."""
+    if not python.is_file():
+        return False
+    probe = [str(python), "-c", "import psutil, pixeltable_pgserver"]
+    try:
+        return subprocess.run(probe, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=10, check=False).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def main() -> int:
@@ -349,7 +363,7 @@ def main() -> int:
     if parsed.cmd == "up":
         python = main_root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         state = main_root / ".evowiki-run" / "state.json"
-        if python.is_file():
+        if preflight_available(python):
             preflight = ["preflight", "--port", str(parsed.port), "--from", parsed.from_]
             if parsed.root is not None:
                 served_root = parsed.root if parsed.root.is_absolute() else main_root / parsed.root
@@ -364,8 +378,10 @@ def main() -> int:
             if rc not in (0, 75):
                 return rc
             reuse = rc == 0
-        elif state.exists() and any(json.loads(state.read_text(encoding="utf-8")).get(key) for key in ("backend", "supervisor")):
-            raise RuntimeError("已有运行记录，但项目 Python 缺失；请先从原运行环境安全停止后端，不能覆盖正在运行的依赖")
+        elif state.exists():
+            recorded = json.loads(state.read_text(encoding="utf-8"))
+            if any(recorded.get(key) for key in ("backend", "supervisor")):
+                raise RuntimeError("已有运行记录，但项目运行环境不完整；请先从原运行环境安全停止后端，不能覆盖正在运行的依赖")
     if parsed.cmd in ("backup", "backups", "restore-check", "restore"):
         restore_confirmed = parsed.cmd == "restore" and parsed.confirm
         if restore_confirmed:

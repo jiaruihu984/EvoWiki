@@ -27,7 +27,7 @@ export const MAX_HEADING_CHARS = 300;
 export const MAX_ATTACHMENTS = 50;
 /** Field names per assistant contract class (declaration order): the parser's allowed keys. */
 export const CONTRACT_FIELDS = {
-  Source: ["title", "url", "page_id", "segment_id"],
+  Source: ["title", "url", "page_id", "segment_id", "source_id", "source_page"],
   ProposalDraft: ["kind", "page_id", "section_id", "heading", "cells", "text", "why", "cue", "answer"],
   TextDelta: ["type", "text", "at"],
   StatusLine: ["type", "text"],
@@ -403,6 +403,7 @@ export interface ModelOut {
   available: boolean;
   reason: string;
   levels: LevelOut[];
+  vision: boolean;
 }
 
 /** assistant/contracts.py AreaModelOut: One area's pick (设置 · 模型): the model its calls use and their thinking level. */
@@ -581,12 +582,14 @@ export interface ActionCard {
   section_id: string | null;
 }
 
-/** agent/tools.py Source: Where a piece of information came from. Exactly one of url / page_id / segment_id. */
+/** agent/tools.py Source: Where a piece of information came from, with an optional original PDF location. */
 export interface Source {
   title: string;
   url: string | null;
   page_id: string | null;
   segment_id: string | null;
+  source_id: string | null;
+  source_page: number | null;
 }
 
 /**

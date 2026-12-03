@@ -16,9 +16,9 @@ const k: KGridOut = { concepts: [kc] };
 const page = (title: string): PageOut => ({
   written_for: "", goal_notes: [], next_step: null, page_id: "p1", title, folder: "", parent_name: "", trashed: false, goal: "", organized: true, source: "organizer", profile: "", assumed: [cell("c4", "标准差")],
   sections: [{ id: "s1", heading: "h", role: "line", cue: "", body: "", folded: false, fold_locked: false, foldable: false,
-    pinned: false, changed: null, why: "", cells: [cell("c6", "协方差")], lookups: [], note_body: null, fingerprint: "", artifact_id: null, check: null }],
+    pinned: false, changed: null, why: "", cells: [cell("c6", "协方差")], citations: [], keys: [], lecture_beats: [], lecture_targets: [], lookups: [], note_body: null, fingerprint: "", artifact_id: null, check: null }],
   diff: null, unresolved_conflicts: [], conflicts: [], budget_exceeded: false,
-  collapsed: false, can_shelve: false, shelf_line: "", done: false, llm_calls: 0, writer: null, feedback: null, hand_edit: null, rewriting: false, sources: [],
+  collapsed: false, can_shelve: false, shelf_line: "", done: false, llm_calls: 0, writer: null, feedback: null, hand_edit: null, rewriting: false, source_changed: [], sources: [],
 });
 const dc: DraftConceptOut = { id: "c5", name: "PCA 主成分分析", target: true, reused: false, aspects: [], prereqs: [] };
 const draft: GoalDraftOut = {

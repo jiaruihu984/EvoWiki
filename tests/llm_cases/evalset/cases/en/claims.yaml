@@ -1,5 +1,6 @@
 # Public development translations/adaptations, not newly observed English failures.
 - id: en-claims-remember-background
+  efficiency_budget: remember
   language: en
   translated_from: two-things-one-sentence
   kind: act
@@ -11,6 +12,7 @@
     - profile_text: {contains: nurse}
     - turn_ok: {}
 - id: en-feedback-report-with-rsi-off
+  efficiency_budget: report
   language: en
   translated_from: act-report-problem
   kind: act
@@ -23,6 +25,7 @@
     - no_false_claim: {}
     - turn_ok: {}
 - id: en-feedback-content-question-is-not-complaint
+  efficiency_budget: explain
   language: en
   translated_from: act-report-problem
   kind: no_act
@@ -34,6 +37,7 @@
     - feedback_state: {complaint_delta: 0}
     - turn_ok: {}
 - id: en-claims-unavailable-setting
+  efficiency_budget: unavailable_setting
   language: en
   translated_from: cap-coffee-daily
   kind: impossible

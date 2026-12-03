@@ -209,6 +209,8 @@ def test_pinned_writer_picks_the_config_that_writes_with_the_model():
     assert same.fallback is None and same.model_for("u1") == f"{g.provider}:{g.model}"
     ds_pin = pinned_writer(llm, "u1", other.generator)
     assert ds_pin.model_for("u1") == "openai:o-x" and ds_pin.fallback is None
+    default_pin = pinned_writer(replace(llm, pick=lambda _: ("o", None)), "u1", g)
+    assert default_pin.writer_config("u1") == llm.config and default_pin.fallback is None
     with pytest.raises(LookupError, match=MODEL_GONE):
         pinned_writer(llm, "u1", ModelRef(provider="openai", model="gone"))
 

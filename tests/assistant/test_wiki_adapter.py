@@ -26,7 +26,6 @@ from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.scripted import ScriptedChatProvider
 from evowiki.wikiapp.events import Guideline, GuidelineAdded
 from evowiki.wikiapp.repo import Commit, MemoryRepo
-from evowiki.wikiapp.teachspec import wiki_texts
 from tests.wikiapp.script import Script
 from tests.wikiapp.test_goal import NOW, Ids
 from tests.wikiapp.test_organize import add_page
@@ -98,9 +97,7 @@ def test_page_view_digests_k_text_guidelines_and_prereqs(wiki):
     assert data.k_text("u1", ["c1", "zz"]) == k_text(snap.kview(NOW), ["c1"], names)
     assert "z 分数" in data.k_text("u1", ["c1"])
     assert data.k_text("u1", ["zz"]) == ""
-    # the teaching spec's domain-agnostic item texts: the default items, then the user's
-    assert list(data.guidelines("u1"))[-1] == "先给例子"
-    assert list(data.guidelines("u1")) == list(wiki_texts(snap.state, domains=True))
+    assert list(data.guidelines("u1")) == ["先给例子"]
     # intake writes no prerequisite (relation layers): K records none for c1
     assert data.prereqs("u1", ["c1"]) == () and data.prereqs("u1", ["zz"]) == ()
     assert data.pages("ghost") == () and data.k_text("ghost", ["c1"]) == ""

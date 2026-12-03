@@ -3,9 +3,14 @@ committed answer goes through, and the hold that keeps a raw mark off the screen
 streams. Reading a material fails closed: the citation then says it was not checked.
 
 Words the model has from memory are no reading (`saw`): a citation counts against what this turn's
-request holds, without recalled history and without the model's own earlier answers, or against a
-stored read of the page's image, and the mark says which. A page with a picture has no text to
-check against but its image's read (`ChatSource.image_pages`)."""
+request holds, without recalled history, failed reads or the model's own earlier answers. Text
+remains shared across materials. A page render counts only for its material and PDF page, and its
+quote must also match that page's stored image read. A standalone photo is internally page 1.
+Its unpaged citation checks the quote against the material's text or its stored page-1 read.
+Unidentified pictures grant nothing.
+For a quote across a page break, the cited starting page must be shown; showing only the next page
+does not count. Image-only pages ignore their text layer (`ChatSource.image_pages`). A quote found
+only in a stored image read is labelled as read earlier."""
 
 import logging
 from collections.abc import Callable, Mapping, Sequence
@@ -16,7 +21,7 @@ from psycopg_pool import ConnectionPool
 from evowiki.llm.chat import ChatRequest, DocPart, ImagePart, StreamSink
 from evowiki.sources import store
 from evowiki.sources.chat_cite import ChatSource, bare_pages, check_marks, needs_check
-from evowiki.sources.cite import quote_in
+from evowiki.sources.cite import quote_in, quote_on
 from evowiki.sources.config import PAGE_MARK_RE
 from evowiki.sources.excerpts import pages_of
 from evowiki.sources.models import SectionRow, SourceRow
@@ -29,7 +34,7 @@ MEMORY_FENCE = "<历史资料>"       # a memory tool's result (`llm.chat.memory
 
 def _chat_source(row: SourceRow) -> ChatSource:
     return ChatSource(row.source_id, row.title, row.page_offset, row.pages is not None,
-                      row.image_pages, row.earlier_titles)
+                      row.image_pages, row.earlier_titles, is_image=row.kind == "image")
 
 
 class CitationReader(Protocol):
@@ -119,23 +124,34 @@ class TurnCitations:
         self._known: list[ChatSource] | None = None
         self._read: dict[str, list[SectionRow]] = {}
         self._seen = ""                  # what the turn's latest request holds (`saw`)
-        self._pictures = False
+        self._pictured: set[tuple[str, int]] = set()
 
     def saw(self, request: ChatRequest) -> None:
-        """What this request puts in front of the model: not a recalled message or a memory tool's
-        result, not an earlier answer. A page shown as a picture has no words to compare: the
-        turn's quotes count as read."""
+        """Visible text and identified page images in this request, excluding memory, failed
+        reads and earlier answers. A picture grants evidence only for its own material/page."""
         out = [request.system]
+        self._pictured = set()
         for m in request.messages:
-            if m.role == "assistant" or m.origin == "memory" or MEMORY_FENCE in m.text:
+            if (m.role == "assistant" or m.origin == "memory" or m.is_error
+                    or MEMORY_FENCE in m.text):
                 continue
             out.append(m.text)
             out.extend(p.text for p in m.parts if isinstance(p, DocPart))
-            self._pictures = self._pictures or any(isinstance(p, ImagePart) for p in m.parts)
+            self._pictured.update((p.source_id, p.page) for p in m.parts
+                                  if isinstance(p, ImagePart)
+                                  and p.source_id is not None and p.page is not None)
         self._seen = "\n".join(out)
 
-    def _quote_seen(self, quote: str) -> bool:
-        return self._pictures or quote_in(quote, self._seen)
+    def _quote_seen(self, quote: str, source_id: str | None, page: int | None) -> bool:
+        if quote_in(quote, self._seen):
+            return True
+        if page is None:
+            # The complete photo was shown. check_marks verifies its words as one material.
+            return (source_id is not None and (source_id, 1) in self._pictured
+                    and any(s.source_id == source_id and s.is_image for s in self._sources()))
+        return (source_id is not None
+                and (source_id, page) in self._pictured
+                and quote_on(quote, self._stored(source_id, page), self._stored(source_id, page + 1)))
 
     def _sources(self) -> list[ChatSource]:
         if self._known is None:

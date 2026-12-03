@@ -38,6 +38,7 @@ from evowiki.teach.contracts import SectionLog
 from evowiki.wikiapp.events import (
     PageRecord,
     PageSaved,
+    PageSource,
     SectionChange,
     UsageAdded,
     UsageRecord,
@@ -61,15 +62,17 @@ from evowiki.wikiapp.organize import (
     _Stream,
     check_citations,
     read_sources,
+    write_from_sources,
     writer_reader,
 )
 from evowiki.wikiapp.page import section_changes, update_page
 from evowiki.wikiapp.page_runs import FeedbackArgs, PageJob, PageRun, PageRuns
 from evowiki.wikiapp.refine_apply import (
     content,
+    current_sources,
     make_assets,
-    page_sources,
     refine_input,
+    validate_sources,
     written_record,
 )
 from evowiki.wikiapp.repo import (
@@ -410,8 +413,8 @@ def _rewrite(run: PageRun, repo: Repo, gw: CountingGateway, snap: Snapshot, rec:
         inp = read_sources(inp, rec.concepts, writing, snap.state)
         stream = _Stream(run, snap.state, kview, [x.id for x in target.outline.sections],
                          user_id=snap.user_id)
-        result = writing.writer.write(
-            inp, budget=JobBudget(snap.state.refine.per_page_limit_usd),
+        result, given_sources = write_from_sources(
+            writing.writer, inp, budget=JobBudget(snap.state.refine.per_page_limit_usd),
             on_writer=lambda model, fb, why: run.emit("writer", WriterEvent(
                 model=model, fallback=fb, reason=why)),
             on_change=stream.on_change, reader=writer_reader(inp, writing))
@@ -430,14 +433,17 @@ def _rewrite(run: PageRun, repo: Repo, gw: CountingGateway, snap: Snapshot, rec:
                 cur = cur_snap.state.pages.get(page_id)
                 if cur is None or content(cur) != base:
                     raise PageChanged("这一页在改写的时候被别的流程改过，这次没有写入")
+            sources = current_sources(repo, snap.user_id, given_sources, writing.reader)
             done = _rewrite_events(cur_snap, cur, draft, stored, result, inp, spec, teach, kview,
                                    gw, run, sid, kind, heading, obs, signal, calls0,
-                                   now=now, new_id=new_id, cite_issues=cite_issues, first=first)
+                                   now=now, new_id=new_id, cite_issues=cite_issues,
+                                   sources=sources, first=first)
             record, change, aspect, wiki, kc, fed = done
             if first is None and kc is not None:
                 first = (cur_snap, fed, aspect, kc)
             try:
-                repo.commit(cur_snap, Commit(aspect=aspect, wiki=wiki, extra=extra))
+                repo.commit(cur_snap, Commit(aspect=aspect, wiki=wiki,
+                                             extra=[validate_sources(snap.user_id, sources), *extra]))
                 break
             except WikiConflict:
                 if attempt + 1 == REWRITE_COMMIT_TRIES:
@@ -472,7 +478,8 @@ def _rewrite_events(snap: Snapshot, rec: PageRecord, draft, stored, result, inp,
                     kview, gw: CountingGateway, run: PageRun, sid: str,
                     kind: Literal["deeper", "other"], heading: str, obs, signal: WikiEvent,
                     calls0: int, *, now: datetime, new_id: Ids,
-                    cite_issues: tuple[CiteIssue, ...] = (), first: _FirstK | None = None):
+                    sources: tuple[PageSource, ...], cite_issues: tuple[CiteIssue, ...] = (),
+                    first: _FirstK | None = None):
     """(record, change, aspect events, wiki events, KChange or None, the record passed to it) of a
     written section rewrite on `snap` (the K-change pass included for 「再讲深一点」); recomputed
     when a commit has to be retried. On a retry (`first`: attempt 0's pass, always attempt 0's)
@@ -485,7 +492,7 @@ def _rewrite_events(snap: Snapshot, rec: PageRecord, draft, stored, result, inp,
     fed = written_record(rec, draft, stored, job_id=run.run_id, now=now, model=result.model,
                          spec_version=inp.teaching.version, page=target,
                          cost_usd=result.cost_usd, fallback_reason=result.fallback_reason,
-                         kind="feedback", sources=page_sources(inp), cite_issues=cite_issues)
+                         kind="feedback", sources=sources, cite_issues=cite_issues)
     assert fed.page is not None and fed.written is not None
     states = dict(fed.page.states)
     states[sid] = fed.page.state(sid).model_copy(update={"folded": False})
@@ -538,7 +545,7 @@ def answer_check(repo: Repo, gw: CountingGateway | None, user_id: str, page_id: 
         raise WikiInvalid(f"这一段不是确认题：{sid}")
     if not item.verified:      # old stored page: never shown, never graded, key never exposed
         raise WikiInvalid(f"这道确认题没有通过独立核对，已不再显示：{sid}")
-    if sid in rec.checks:
+    if sid in rec.checks:      # part of reading the page; review cards come back on the schedule
         raise WikiConflict(ANSWERED)
     if choice != IDK and not 0 <= choice < len(item.options):
         raise WikiInvalid(f"没有这个选项：{choice}")
@@ -564,9 +571,12 @@ def answer_check(repo: Repo, gw: CountingGateway | None, user_id: str, page_id: 
         text=IDK_TEXT if choice == IDK else item.options[choice],
         outcome=1.0 if choice == item.answer else 0.0, target=shown))
     _commit(repo, snap, aspect, wiki)
+    wrong = choice not in (IDK, item.answer)
     return CheckAnswerOut(correct=None if choice == IDK else choice == item.answer,
                           correct_index=item.answer, change=change,
-                          answer_ref=f"check:{page_id}:{sid}")
+                          answer_ref=f"check:{page_id}:{sid}",
+                          misconception=(item.misconceptions[choice] or None)
+                          if wrong and item.misconceptions else None)
 
 
 # ---- declarations ----

@@ -6,8 +6,8 @@ import { renderModelSection, type ModelPort } from "./model-section";
 
 const LEVELS = [{ reasoning: "low", name: "低" }, { reasoning: "high", name: "高" }];
 const CATALOG = [
-  { id: "deepseek/deepseek-v4-pro", name: "deepseek-v4-pro", provider: "deepseek", provider_name: "DeepSeek", available: true, reason: "", levels: LEVELS },
-  { id: "openai/gpt-5.2", name: "gpt-5.2", provider: "openai", provider_name: "OpenAI", available: true, reason: "", levels: LEVELS },
+  { id: "deepseek/deepseek-v4-pro", name: "deepseek-v4-pro", provider: "deepseek", provider_name: "DeepSeek", vision: false, available: true, reason: "", levels: LEVELS },
+  { id: "openai/gpt-5.2", name: "gpt-5.2", provider: "openai", provider_name: "OpenAI", vision: true, available: true, reason: "", levels: LEVELS },
 ];
 const AREA = ["page", "assistant", "background", "rsi"] as const;
 
@@ -64,4 +64,29 @@ it("a refused pick says why and keeps what the server has", async () => {
   await h.settled();
   expect(ewNotices()).toContain("这个模型现在不能用");
   expect(sec.querySelector<HTMLSelectElement>('[data-area="background"]')!.value).toBe("deepseek/deepseek-v4-pro");
+});
+
+it("shows image capability and why a model cannot be selected", async () => {
+  const s = fakeServer();
+  const out = await s.client.listModels();
+  out.models = out.models.map((model, index) => index === 1 ? { ...model, vision: true, available: false, reason: "没有配置密钥" } : model);
+  const h = renderModelSection(sec, { client: { ...s.client, listModels: () => Promise.resolve(out) }, configured: () => true });
+  await h.settled();
+  const option = sec.querySelector<HTMLOptionElement>('[data-area="page"] option[value="openai/gpt-5.2"]')!;
+  expect(option.disabled).toBe(true);
+  expect(option.textContent).toBe("OpenAI · gpt-5.2 🖼");
+  expect(sec.textContent).not.toContain("没有配置密钥");
+});
+
+it("keeps a removed model visible instead of displaying an unrelated first model", async () => {
+  const s = fakeServer();
+  const out = await s.client.listModels();
+  out.areas[0] = { area: "page", current: "removed/model", reasoning: null };
+  const h = renderModelSection(sec, { client: { ...s.client, listModels: () => Promise.resolve(out) }, configured: () => true });
+  await h.settled();
+  const model = sec.querySelector<HTMLSelectElement>('[data-area="page"]')!;
+  expect(model.value).toBe("removed/model");
+  expect(model.selectedOptions[0]!.disabled).toBe(true);
+  expect(sec.textContent).toContain("当前型号已移除");  // behind the ? icon, in the tooltip box
+  expect(sec.querySelector('[data-area-reasoning="page"]')).toBeNull();
 });

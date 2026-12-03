@@ -77,7 +77,7 @@ export function emptyPage(pageId: string, title: string, goal: string, organized
   return {
     page_id: pageId, next_step: null, title, folder: "", parent_name: "", trashed: false, goal, organized, source: null, profile: "", assumed: [], sections: [], diff: null,
     unresolved_conflicts: [], conflicts: [], budget_exceeded: false, collapsed: false, can_shelve: false, written_for: "", goal_notes: [], shelf_line: "", done: false, llm_calls: 0,
-    writer: null, feedback: null, hand_edit: null, rewriting: false, sources: [],
+    writer: null, feedback: null, hand_edit: null, rewriting: false, source_changed: [], sources: [],
   };
 }
 

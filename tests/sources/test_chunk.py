@@ -27,10 +27,12 @@ def test_short_paragraphs_merge_and_long_ones_split():
     assert all(len(c.text) <= 100 for c in chunks)
 
 
-def test_overlong_sentence_is_kept_whole():
-    word = "x" * 500
-    (c,) = chunk_section(sec(word), new_id=id_gen("c"), target_chars=100)
-    assert c.text == word
+def test_unpunctuated_ocr_splits_without_losing_the_tail_or_page():
+    text = "接口编号" * 500 + "末尾是第九号记录"
+    chunks = chunk_section(sec(text, page_from=7), new_id=id_gen("c"), target_chars=100)
+    assert "".join(c.text for c in chunks) == text
+    assert all(c.page == 7 and len(c.text) <= 100 for c in chunks)
+    assert chunks[-1].text.endswith("第九号记录")
 
 
 def test_first_page_comes_from_section_when_no_marker():

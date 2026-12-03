@@ -183,8 +183,8 @@ class AnchorMemory:
                 keys = set(assignments[node])
             elif len(goal_ids) == 1:
                 keys = {'goal:' + next(iter(goal_ids))}
-            elif info.page_id is not None:
-                keys = {'page:' + info.page_id}
+            elif turn.page_id is not None:
+                keys = {'page:' + turn.page_id}
             else:
                 keys = {'memory_item:' + item.item_id for item in items
                         if (any(ref.session_id == sid and ref.message_id == turn.message_id

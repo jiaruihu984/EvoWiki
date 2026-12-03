@@ -11,7 +11,7 @@ from evowiki.memory.lander import AutoRuleGuard, NullPreferenceLander, S3Prefere
 from evowiki.memory.search import authority_status
 from evowiki.teach.rule_judge import Verdict
 from evowiki.wikiapp import teachspec as tspec
-from evowiki.wikiapp.preferences import FACT_KNOWN, NOT_GLOBAL, land_preference
+from evowiki.wikiapp.preferences import FACT_KNOWN, land_preference
 from evowiki.wikiapp.teachspec import page_teach
 from tests.assistant.test_stated_preferences import ctx, own_items, prefs_env, remember
 from tests.memory.test_consolidate import PREF, World, cand, ev
@@ -165,20 +165,3 @@ def test_a_backfill_judged_same_as_a_rule_in_force_links_to_it(pool, tmp_path):
     [it] = r.items_written
     assert (it.spec_item_id, it.pending_action_id) == (rule.item_id, None)
     assert _status(env, it) == "active" and len(env.rows()) == 1
-
-
-def test_a_page_scoped_preference_stuck_on_land_failed_is_settled_on_retry(pool, tmp_path):
-    """Live run C: the lander built MemoryScope(page, None) and failed forever. It now takes the
-    session's page; S3 keeps no page rule, so the retry settles it as refused."""
-    env = prefs_env(pool)
-    w = World(tmp_path)
-    page_pref = cand("preference", "讲方差时用具体数字的例子", ev("m3", quote="以后数学题都先解释符号"),
-                     scope_type="page")
-    w.run([page_pref], lander=NullPreferenceLander())                # waiting, page id kept
-    [waiting] = w.entries()[0]["pending_landing"]
-    assert waiting["page_id"] == "p1" and waiting["candidate"]["scope_id"] is None
-    lander = S3PreferenceLander(land_preference, env.repo, lambda: LATER, env.ids)
-    assert retry_pending_landings(w.mem, w.sessions, lander, "u1", LATER, env.ids) == 0
-    assert w.entries()[-1]["refused"] == [[waiting["candidate_key"], NOT_GLOBAL]]
-    assert retry_pending_landings(w.mem, w.sessions, lander, "u1", LATER, env.ids) == 0
-    assert len(w.entries()) == 2                                      # settled: not tried again

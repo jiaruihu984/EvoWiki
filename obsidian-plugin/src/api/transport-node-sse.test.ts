@@ -15,6 +15,9 @@ beforeAll(async () => {
         res.write(`event: echo\ndata: ${JSON.stringify({ body, user: req.headers["x-evowiki-user"] })}\n\n`);
         res.write("event: done\ndata: {}\n\n"); res.end();
       });
+    } else if (req.url === "/reset") {
+      req.resume();
+      req.on("end", () => req.socket.destroy());
     } else if (req.url === "/hang") { res.writeHead(200, { "Content-Type": "text/event-stream" }); res.write("event: a\ndata: {}\n\n"); }
     else { res.writeHead(404, { "Content-Type": "application/json" }); res.end('{"detail":"nope"}'); }
   });
@@ -45,7 +48,14 @@ it("rejects with AbortedError when the caller aborts mid-stream", async () => {
   await expect(p).rejects.toBeInstanceOf(AbortedError);
 });
 
-it("rejects with OfflineError when nothing listens", async () => {
-  await expect(nodeStreamTransport.stream({ method: "GET", url: "http://127.0.0.1:1/x", headers: {} }, () => {}))
-    .rejects.toBeInstanceOf(OfflineError);
+it("identifies a connection refusal before delivery", async () => {
+  const result = nodeStreamTransport.stream({ method: "POST", url: "http://127.0.0.1:1/x", headers: {}, body: "q" }, () => {});
+  await expect(result).rejects.toBeInstanceOf(OfflineError);
+  await expect(result).rejects.toMatchObject({ beforeSend: true });
+});
+
+it("keeps delivery uncertain when the server reads the post and drops the connection before responding", async () => {
+  const result = nodeStreamTransport.stream({ method: "POST", url: `${base}/reset`, headers: {}, body: "q" }, () => {});
+  await expect(result).rejects.toBeInstanceOf(OfflineError);
+  await expect(result).rejects.toMatchObject({ beforeSend: false });
 });

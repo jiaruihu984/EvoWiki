@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from evowiki.agent.tool_helpers import fail, run_guarded, spec
 from evowiki.agent.tools import Pause, Reply, ToolContext, ToolResult
 from evowiki.assistant.tools.items import ItemArg, ItemRefused, checked_item
-from evowiki.goals.contracts import split_cell
+from evowiki.goals.contracts import CheckItem, split_cell
 from evowiki.goals.diagnostic import IDK, latex_in
 from evowiki.goals.guardrails import ASPECT_ZH
 from evowiki.goals.probe import CheckPick, Means, ProbeQuestion, answered_question
@@ -99,6 +99,8 @@ Option = Annotated[str, Field(min_length=1, max_length=60)]
 
 
 class QuizCheck(ItemArg):
+    misconceptions: tuple[str, ...] = Field(default=(), description=(
+        "每个错误选项对应的错误想法，简短中文（约 80 字以内）；正确选项留空，未知可留空"))
     presupposes: list[str] = Field(default_factory=list, max_length=20,
                                    description="区域掌握题：答对它必须会的成员 id（可以为空）")
 
@@ -190,6 +192,12 @@ class AskCheckTool:
         cell = pick.cell or f"{pick.node}.term"       # a cell-less mastery item: no cell recorded
         try:
             item = checked_item(cell, a.quiz)
+            if a.quiz.misconceptions:
+                # The shared grader normalizes and shuffles options; attach metadata by option.
+                ideas = dict(zip((" ".join(o.split()) for o in a.quiz.options),
+                                 a.quiz.misconceptions, strict=True))
+                item = CheckItem.model_validate({**item.model_dump(), "misconceptions":
+                                                 tuple(ideas[o] for o in item.options)})
         except ItemRefused as exc:
             raise ValueError(str(exc)) from exc
         return answered_question(pick, item, presupposes=a.quiz.presupposes)

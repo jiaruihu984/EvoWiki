@@ -172,7 +172,7 @@ def create_app(services: Services) -> FastAPI:
         reembed = None
         if rt is not None:
             from evowiki.sources.reembed import start_background
-            reembed = start_background(services.pool, services.embedder)
+            reembed = start_background(services.pool, services.material_embedder)
         # the forget ledger is reconciled before the assistant answers (memory plan Task 14);
         # until it passes /assistant/* is 503, and a background thread keeps trying (and then
         # retries the deletes that have not committed)

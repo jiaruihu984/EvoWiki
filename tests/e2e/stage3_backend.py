@@ -192,14 +192,14 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
         if "remember_preference" not in offered:
             return _call("load_skill", "l3", skills=["remember"])
         if "remember_preference" not in called:
-            return _call("remember_preference", "p1", applies="lasting", quote=PREF,
+            return _call("remember_preference", "p1", applies="lasting", scope="global", quote=PREF,
                          text=PREF_TEXT)
         return ChatTurn(text="记下了：以后先给例子再讲定义。")
     if q == THIS_ONCE:
         if "remember_preference" not in offered:
             return _call("load_skill", "l4", skills=["remember"])
         if "remember_preference" not in called:
-            return _call("remember_preference", "p2", applies="this_task", quote=THIS_ONCE,
+            return _call("remember_preference", "p2", applies="this_task", scope="global", quote=THIS_ONCE,
                          text="讲简单点")
         return ChatTurn(text="好，这道题我讲简单点。")
     if q == PREF_NEW:
@@ -209,7 +209,7 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
             return _call("read_rules", "r9")
         if "remember_preference" not in called:
             hit = RULE_ID.findall("\n".join(results))
-            return _call("remember_preference", "p3", applies="lasting", quote="以后都先讲定义再举例",
+            return _call("remember_preference", "p3", applies="lasting", scope="global", quote="以后都先讲定义再举例",
                          text=PREF_NEW_TEXT, replaces=hit[-1] if hit else "")
         return ChatTurn(text="改好了：以后先讲定义再举例。")
     if q in (UNDO, UNDO_SHORT):

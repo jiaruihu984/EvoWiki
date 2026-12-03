@@ -95,7 +95,7 @@ export function parseModelsOut(x: unknown): ModelsOut {
   if (!Array.isArray(o.models)) throw new ContractError("ModelsOut.models must be a list");
   for (const m of o.models as unknown[]) {
     const r = (m ?? {}) as Record<string, unknown>;
-    if (typeof r.id !== "string" || typeof r.name !== "string" || typeof r.provider !== "string" || typeof r.provider_name !== "string" || typeof r.available !== "boolean" || typeof r.reason !== "string")
+    if (typeof r.id !== "string" || typeof r.name !== "string" || typeof r.provider !== "string" || typeof r.provider_name !== "string" || typeof r.vision !== "boolean" || typeof r.available !== "boolean" || typeof r.reason !== "string")
       throw new ContractError("ModelsOut.models has a malformed model");
     const levels = r.levels;
     if (!Array.isArray(levels) || levels.some((l) => { const v = (l ?? {}) as Record<string, unknown>; return (typeof v.reasoning !== "string" || !["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"].includes(v.reasoning)) || typeof v.name !== "string"; }))

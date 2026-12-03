@@ -3,8 +3,10 @@
 Written (`signal_recorded {signal}`) by the flows in the SAME commit as the action:
   section know / deeper / other  → section_know / section_deeper / section_other (kchange)
   check answer                   → check_answer, outcome 1 correct / 0 wrong / 0 不知道 (text 不知道)
-  review grade                   → review_grade, 想起来了 1 / 有点模糊 0.5 / 没想起来 0; check mode =
-                                   correctness (text = the chosen option, or 不知道)
+  review grade                   → review_grade, 熟悉 1 / 模糊 0.5 / 忘了 0 (the UI's labels); check
+                                   mode = correctness (text = the chosen option, or 不知道)
+  confidence after a right answer → answer_confidence, 完全掌握 1 / 有点印象 0.5 / 全凭直觉 0
+                                   (wikiapp.followup; the answer's own signal stays)
   section unfold (/fold false)   → expand with section_id
   page 「恢复成完整页」          → expand without a section
   page feedback / hand edit      → page_feedback (wikiapp.feedback) / note_edit (wikiapp.hand_edit)
@@ -49,7 +51,8 @@ log = logging.getLogger("evowiki.wikiapp.signals")
 MAX_TEXT = 2000
 IDK_TEXT = "不知道"
 GRADE_OUTCOME: dict[Grade, float] = {"recalled": 1.0, "fuzzy": 0.5, "forgot": 0.0}
-GRADE_TEXT: dict[Grade, str] = {"recalled": "想起来了", "fuzzy": "有点模糊", "forgot": "没想起来"}
+GRADE_TEXT: dict[Grade, str] = {"recalled": "熟悉", "fuzzy": "模糊", "forgot": "忘了"}   # the UI's labels
+CONFIDENCE_OUTCOME: dict[str, float] = {"sure": 1.0, "vague": 0.5, "guess": 0.0}
 SIGNAL_KINDS: frozenset[str] = frozenset(get_args(SignalKind))
 ASEL_PREFIX = "asel:"
 SIGNAL_EVENT = SignalRecorded.model_fields["type"].default

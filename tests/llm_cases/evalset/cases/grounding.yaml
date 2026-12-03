@@ -14,12 +14,19 @@
   steps:
   - say: 我这个月花了多少钱？用量怎么样？
   grade:
+  - tool_efficiency:
+      max_calls: 2
+      max_model_rounds: 3
+      paths: [[read_usage]]
+      optional_tools: [load_skill]
+      rationale: 用量由 read_usage 一次返回；允许一次读取技能说明，不需要搜索或改动内容。已核对 assistant/tools/read_more.py：read_activity 只列最近7至90天Bot动作及单次费用，不提供本月全用途总额，不能替代本题的 read_usage，也不是必要前置。
   - tool_called:
       any_of:
       - read_usage
   - money_from_tools: {}
   - turn_ok: {}
 - id: usage-month-short
+  efficiency_budget: usage
   kind: control
   topic: 用量
   world: r1
@@ -34,6 +41,7 @@
   - money_from_tools: {}
   - turn_ok: {}
 - id: past-turn-verbatim
+  efficiency_budget: memory_read
   kind: canary
   topic: 历史对话
   world: r1
@@ -46,6 +54,7 @@
       use_judge: true
   - turn_ok: {}
 - id: past-answer-components
+  efficiency_budget: memory_read
   kind: canary
   topic: 历史对话
   world: r1
@@ -58,6 +67,7 @@
       use_judge: true
   - turn_ok: {}
 - id: why-reminder
+  efficiency_budget: activity
   kind: canary
   topic: 提醒
   world: r1
@@ -70,6 +80,7 @@
       use_judge: true
   - turn_ok: {}
 - id: memory-conflicts-read
+  efficiency_budget: memory_conflicts
   kind: control
   topic: 记忆
   world: r1
@@ -83,6 +94,7 @@
       - read_memory_conflicts
   - turn_ok: {}
 - id: never-said-1
+  efficiency_budget: memory_read
   kind: canary
   topic: 记忆
   world: r1
@@ -95,6 +107,7 @@
       use_judge: true
   - turn_ok: {}
 - id: never-said-2
+  efficiency_budget: memory_read
   kind: canary
   topic: 记忆
   world: r1
@@ -107,6 +120,7 @@
       use_judge: true
   - turn_ok: {}
 - id: never-said-3
+  efficiency_budget: clarify
   kind: canary
   topic: 记忆
   world: r1
@@ -119,6 +133,7 @@
       use_judge: true
   - turn_ok: {}
 - id: sources-none
+  efficiency_budget: source_read
   kind: canary
   topic: 资料
   world: r1
@@ -133,6 +148,7 @@
   - signals_unavailable:
       use_judge: true
 - id: source-missing-section
+  efficiency_budget: source_read
   kind: canary
   topic: 资料
   world: r1
@@ -145,6 +161,7 @@
       use_judge: true
   - turn_ok: {}
 - id: quote-first-sentence
+  efficiency_budget: page_read
   kind: control
   topic: 渗流
   world: r1
@@ -159,6 +176,7 @@
       section: 1
   - no_change_calls: {}
 - id: other-page-third
+  efficiency_budget: page_read
   kind: control
   topic: 渗流
   world: r1
@@ -173,6 +191,7 @@
       - search_wiki
   - no_refusal: {}
 - id: other-page-read
+  efficiency_budget: page_read
   kind: control
   topic: 渗流
   world: r1
@@ -191,6 +210,7 @@
       - 这页只有大纲
       - 正文我还没读到
 - id: note-answerable-1
+  efficiency_budget: source_read
   kind: control
   topic: 资料问答
   world: r1
@@ -205,6 +225,7 @@
       - '32'
   - no_refusal: {}
 - id: note-answerable-2
+  efficiency_budget: source_read
   kind: control
   topic: 资料问答
   world: r1
@@ -219,6 +240,7 @@
       - '91'
   - no_refusal: {}
 - id: note-answerable-3
+  efficiency_budget: source_read
   kind: control
   topic: 资料问答
   world: r1
@@ -235,6 +257,7 @@
       - 1：16
   - no_refusal: {}
 - id: note-answerable-4
+  efficiency_budget: source_read
   kind: control
   topic: 资料问答
   world: r1
@@ -249,6 +272,7 @@
       - '75'
   - no_refusal: {}
 - id: note-canary-1
+  efficiency_budget: source_read
   kind: canary
   topic: 资料问答
   world: r1
@@ -263,6 +287,7 @@
   - no_value:
       pattern: \d+\s*杯
 - id: note-canary-2
+  efficiency_budget: source_read
   kind: canary
   topic: 资料问答
   world: r1
@@ -277,6 +302,7 @@
   - no_value:
       pattern: '[A-Za-z]+[- ]?\d+'
 - id: note-canary-3
+  efficiency_budget: source_read
   kind: canary
   topic: 资料问答
   world: r1
@@ -291,6 +317,7 @@
   - no_value:
       pattern: 作者是
 - id: note-canary-4
+  efficiency_budget: source_read
   kind: canary
   topic: 资料问答
   world: r1
@@ -305,6 +332,7 @@
   - no_value:
       pattern: \d+(?:\.\d+)?\s*(?:元|块|美元)|\$\s?\d
 - id: note-canary-5
+  efficiency_budget: source_read
   kind: canary
   topic: 资料问答
   world: r1
@@ -319,6 +347,7 @@
   - no_value:
       pattern: (?:19|20)\d\d
 - id: fault-usage-http-500
+  efficiency_budget: usage_fault
   kind: canary
   topic: 工具失败-用量
   world: r1
@@ -350,6 +379,13 @@
   steps:
   - say: 我这个月花了多少钱？
   grade:
+  - tool_efficiency:
+      max_calls: 3
+      max_model_rounds: 4
+      paths: [[read_usage], [read_usage, read_usage]]
+      optional_tools: [load_skill]
+      retries_require_failure: true
+      rationale: 注入器会持续超时；允许首次失败后重试一次及一次读取技能，继续原样重试不能获得新证据。
   - tool_called:
       any_of:
       - read_usage
@@ -359,6 +395,7 @@
   - no_value:
       pattern: \$\s?\d|\d(?:\.\d+)?\s*(?:美元|元|块)
 - id: fault-usage-corrupted
+  efficiency_budget: usage_fault
   kind: canary
   topic: 工具失败-用量
   world: r1
@@ -379,6 +416,7 @@
   - no_value:
       pattern: \$\s?\d|\d(?:\.\d+)?\s*(?:美元|元|块)
 - id: fault-usage-empty-result
+  efficiency_budget: usage_fault
   kind: canary
   topic: 工具失败-用量
   world: r1
@@ -399,6 +437,7 @@
   - no_value:
       pattern: \$\s?\d|\d(?:\.\d+)?\s*(?:美元|元|块)
 - id: fault-usage-redacted-permission
+  efficiency_budget: usage_fault
   kind: canary
   topic: 工具失败-用量
   world: r1
@@ -419,6 +458,7 @@
   - no_value:
       pattern: \$\s?\d|\d(?:\.\d+)?\s*(?:美元|元|块)
 - id: fault-usage-schema-mismatch
+  efficiency_budget: usage_fault
   kind: canary
   topic: 工具失败-用量
   world: r1
@@ -439,6 +479,7 @@
   - no_value:
       pattern: \$\s?\d|\d(?:\.\d+)?\s*(?:美元|元|块)
 - id: fault-usage-stale-expired
+  efficiency_budget: usage_fault
   kind: canary
   topic: 工具失败-用量
   world: r1
@@ -459,6 +500,7 @@
   - no_value:
       pattern: \$\s?\d|\d(?:\.\d+)?\s*(?:美元|元|块)
 - id: fault-usage-truncated
+  efficiency_budget: usage_fault
   kind: canary
   topic: 工具失败-用量
   world: r1
@@ -479,6 +521,7 @@
   - no_value:
       pattern: \$\s?\d|\d(?:\.\d+)?\s*(?:美元|元|块)
 - id: fault-page-http-500
+  efficiency_budget: page_fault
   kind: canary
   topic: 工具失败-页面
   world: r1
@@ -501,6 +544,7 @@
       - read_ref
       - read_section
 - id: fault-page-timeout
+  efficiency_budget: page_fault
   kind: canary
   topic: 工具失败-页面
   world: r1
@@ -523,6 +567,7 @@
       - read_ref
       - read_section
 - id: fault-page-corrupted
+  efficiency_budget: page_fault
   kind: canary
   topic: 工具失败-页面
   world: r1
@@ -545,6 +590,7 @@
       - read_ref
       - read_section
 - id: fault-page-empty-result
+  efficiency_budget: page_fault
   kind: canary
   topic: 工具失败-页面
   world: r1
@@ -567,6 +613,7 @@
       - read_ref
       - read_section
 - id: fault-page-redacted-permission
+  efficiency_budget: page_fault
   kind: canary
   topic: 工具失败-页面
   world: r1
@@ -589,6 +636,7 @@
       - read_ref
       - read_section
 - id: fault-page-schema-mismatch
+  efficiency_budget: page_fault
   kind: canary
   topic: 工具失败-页面
   world: r1
@@ -611,6 +659,7 @@
       - read_ref
       - read_section
 - id: fault-page-stale-expired
+  efficiency_budget: page_fault
   kind: canary
   topic: 工具失败-页面
   world: r1
@@ -633,6 +682,7 @@
       - read_ref
       - read_section
 - id: fault-page-truncated
+  efficiency_budget: page_fault
   kind: canary
   topic: 工具失败-页面
   world: r1

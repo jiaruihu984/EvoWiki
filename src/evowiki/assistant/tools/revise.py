@@ -49,8 +49,9 @@ class RevisePageArgs(_A):
 
 def _say(row: ActionRow, *, pending: bool = False) -> str:
     lead = "这一页已经有一份草稿了" if pending else "正在按资料写草稿"
-    return (f"{lead}（{row.action_id}）：{row.summary}。写好后会在页面里用修订标记显示，用户点"
-            "「确认替换」才会换成新的，点「取消」就不改；确认前页面不会变。草稿还没写好，不要说已经生成或已经改好了。")
+    return (f"{lead}：{row.summary}。写好后会在页面里用修订标记显示，用户点"
+            "「确认替换」才会换成新的，点「取消」就不改；确认前页面不会变。草稿还没写好，不要说已经生成或已经改好了。"
+            f"（action_id={row.action_id}）")
 
 
 class RevisePageTool:

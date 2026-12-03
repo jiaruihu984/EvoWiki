@@ -13,14 +13,19 @@ locations follow evalset_paths. EVOWIKI_EVALSET_ONLY may narrow relevant cases.
 import json
 import math
 import os
+import re
 import subprocess
 import tempfile
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+import psycopg
 
 from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.forge.evalset_paths import data_dir
@@ -36,6 +41,54 @@ BASELINE_NOTE = "baseline"
 MOVE_TRIALS = 2
 REPLICATE = 2
 P_BAR = 0.05
+USAGE_FILE_ENV = "EVOWIKI_EVALSET_USAGE_FILE"
+_attempts: ContextVar[list[dict[str, Any]] | None] = ContextVar("evalset_attempts", default=None)
+
+
+@contextmanager
+def record_eval_attempts():
+    records: list[dict[str, Any]] = []
+    token = _attempts.set(records)
+    try:
+        yield records
+    finally:
+        _attempts.reset(token)
+
+
+def _record_attempt(note: str, attempt: int, cost: Mapping[str, Any], source: str) -> None:
+    records = _attempts.get()
+    if records is None:
+        return
+    records.append({"note": note, "attempt": attempt + 1, "source": source,
+                    "product_usd": cost.get("product_usd"),
+                    "judge_usd": (cost.get("judge") or {}).get("cost_usd")})
+
+
+def _checkpoint(file: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def paid_product_usage(conn: psycopg.Connection, run_id: str) -> tuple:
+    return conn.execute(
+        "select coalesce(sum(cost_usd),0), count(*) from usage_record where user_id like %s and not replayed",
+        (f"ev-{run_id}-%",),
+    ).fetchone()
+
+
+def _recover_product_usage(run_id: Any, dsn: Any) -> float | None:
+    """Read charges already committed if the child was killed before reporting; `dsn` is the
+    database the child itself checkpointed."""
+    if not isinstance(run_id, str) or not re.fullmatch(r"\d{8}[0-9a-f]{4}", run_id) or not isinstance(dsn, str):
+        return None
+    try:
+        with psycopg.connect(dsn, connect_timeout=3, autocommit=True) as conn:
+            return float(paid_product_usage(conn, run_id)[0])
+    except psycopg.Error:
+        return None
 
 
 def _python(env: Mapping[str, str]) -> str | None:
@@ -60,11 +113,14 @@ def new_failures(run: Mapping[str, Any], base: Mapping[str, Any]) -> list[str]:
 
 def verdict(run: Mapping[str, Any], baselines: Sequence[Mapping[str, Any]]) -> list[str]:
     """`run` against the newest baseline of the same case set and grader: what vetoes the change."""
-    if not (run.get("trace") or {}).get("complete"):
+    if not _finished(run):
         return [NOT_FINISHED]
     same = [b for b in baselines if b["case_hash"] == run["case_hash"]
             and b["grader_hash"] == run["grader_hash"] and (b.get("note") or "").startswith(BASELINE_NOTE)]
-    return new_failures(run, same[-1]) if same else [NO_BASELINE]
+    if not same:
+        return [NO_BASELINE]
+    result = compare_runs(same[-1], run)
+    return [result.error] if result.error else list(result.broken)
 
 
 def _only(only: Sequence[str] | None, env: Mapping[str, str]) -> tuple[str, ...]:
@@ -74,26 +130,43 @@ def _only(only: Sequence[str] | None, env: Mapping[str, str]) -> tuple[str, ...]
 
 def _runner(python: str, root: str, env: Mapping[str, str]) -> Callable[..., dict[str, Any] | None]:
     history = data_dir(env) / "history"
+    lane = env.get("EVOWIKI_EVALSET_LANE", "redline")
     def run(diff_json: Mapping[str, Any], *extra: str) -> dict[str, Any] | None:
-        """The run's own row (a run that wrote none, like one refused while the last run's backend
-        still holds the port, gets one more try; never the row of an earlier run)."""
+        """The run's own row. Retry once only when the child confirmed it never began evaluation."""
         note = f"harness-{uuid.uuid4().hex[:12]}"       # several rigs may be appending to the history
         for attempt in range(2):
             if attempt:
                 time.sleep(RETRY_S)
             with tempfile.TemporaryDirectory() as tmp:
                 file = Path(tmp) / "candidate.json"
+                usage_file = Path(tmp) / "usage.json"
                 file.write_text(json.dumps(diff_json, ensure_ascii=False), encoding="utf-8")
-                subprocess.run(
-                    [python, "-m", "tests.llm_cases.evalset.run", "run", "--candidate", str(file),
-                     "--lane", env.get("EVOWIKI_EVALSET_LANE", "redline"), "--port", env.get("EVOWIKI_EVALSET_PORT", "8311"),
-                     "--note", note, *extra],
-                    cwd=root, capture_output=True, text=True, errors="replace",
-                    env={**env, "PYTHONPATH": os.pathsep.join((str(Path(root) / "src"), root))},
-                    timeout=RUN_TIMEOUT_S, check=False)
-            rows = [r for r in _rows(history / "candidates.jsonl") if r.get("note") == note]
-            if rows:
-                return rows[-1]
+                row = None
+                try:
+                    subprocess.run(
+                        [python, "-m", "tests.llm_cases.evalset.run", "run", "--candidate", str(file),
+                         "--lane", lane,
+                         "--port", env.get("EVOWIKI_EVALSET_PORT", "8311"), "--note", note, *extra],
+                        cwd=root, capture_output=True, text=True, errors="replace",
+                        env={**env, "PYTHONPATH": os.pathsep.join((str(Path(root) / "src"), root)),
+                             USAGE_FILE_ENV: str(usage_file)}, timeout=RUN_TIMEOUT_S, check=False)
+                finally:
+                    state = _checkpoint(usage_file)
+                    try:
+                        rows = [r for r in _rows(history / "candidates.jsonl") if r.get("note") == note]
+                        row = rows[-1] if rows else None
+                    finally:
+                        cost = row.get("cost") if row is not None else None
+                        if not cost:
+                            cost = state.get("cost") or {}
+                            if cost.get("product_usd") is None and state.get("run_id"):
+                                cost["product_usd"] = _recover_product_usage(state["run_id"], state.get("dsn"))
+                        _record_attempt(note, attempt, cost,
+                                        "report" if row is not None else state.get("phase", "unknown"))
+                if row is not None:
+                    return row
+                if state.get("phase") != "preflight":
+                    break
         return None
     return run
 
@@ -114,7 +187,9 @@ def harness_redlines(env: Mapping[str, str] = os.environ
         if not bad or bad in ([NOT_FINISHED], [NO_BASELINE]):
             return bad
         again = run(cand, "--only", ",".join(bad))
-        return [NOT_FINISHED] if again is None else confirmed(bad, again)
+        if not _finished(again, bad):
+            return [NOT_FINISHED]
+        return [NO_BASELINE] if again["grader_hash"] != first["grader_hash"] else confirmed(bad, again)
     return check
 
 
@@ -138,6 +213,8 @@ def harness_patch_regression(env: Mapping[str, str] = os.environ) -> "Callable[.
             try:
                 run, base = _runner(python, str(wt), env), _runner(python, root, env)
                 before = base(now, *only)
+                if not _finished(before):
+                    return Regression(error=NOT_FINISHED)
                 after = run(now, *only)
                 if before is None or after is None:
                     return Regression(error=NOT_FINISHED)
@@ -146,8 +223,7 @@ def harness_patch_regression(env: Mapping[str, str] = os.environ) -> "Callable[.
                 if not out.broken or out.error:
                     return out
                 again = run(now, "--only", ",".join(out.broken))
-                return Regression(error=NOT_FINISHED) if again is None else Regression(
-                    out.fixed, tuple(confirmed(out.broken, again)), out.gained, out.lost, out.p)
+                return _confirm_regression(out, after, again)
             finally:
                 subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=main_root, check=False, capture_output=True)
     return check
@@ -199,8 +275,8 @@ class Regression:
 
     fixed: tuple[str, ...] = ()
     broken: tuple[str, ...] = ()
-    gained: int = 0                 # trials gained in the cases that moved up
-    lost: int = 0                   # trials lost in the cases that moved down
+    gained: int = 0                 # discordant trials that passed after the change
+    lost: int = 0                   # discordant trials that failed after the change
     p: float = 1.0
     error: str | None = None        # a run that did not finish, or runs that cannot be compared
 
@@ -215,23 +291,36 @@ def sign_test(gained: int, lost: int) -> float:
     return sum(math.comb(n, k) for k in range(gained, n + 1)) / 2 ** n if n else 1.0
 
 
+def _finished(run: Mapping[str, Any] | None, expected: Sequence[str] | None = None) -> bool:
+    if run is None or not (run.get("trace") or {}).get("complete"):
+        return False
+    cases = run["cases"]
+    return (bool(cases) and all(case.get("trials") and not case.get("no_verdict")
+                                for case in cases.values())
+            and (expected is None or cases.keys() == set(expected)))
+
+
 def compare_runs(base: Mapping[str, Any], cand: Mapping[str, Any]) -> Regression:
-    if not (base.get("trace") or {}).get("complete") or not (cand.get("trace") or {}).get("complete"):
+    if not _finished(base) or not _finished(cand):
         return Regression(error=NOT_FINISHED)
     if (base["case_hash"], base["grader_hash"]) != (cand["case_hash"], cand["grader_hash"]):
         return Regression(error=NO_BASELINE)
+    if base["cases"].keys() != cand["cases"].keys():
+        return Regression(error=NO_BASELINE)
     fixed, gained, lost = [], 0, 0
     for cid, c in cand["cases"].items():
-        old = (base["cases"].get(cid) or {}).get("trials")
-        new = c.get("trials")
-        if not old or not new:
-            continue
-        move = sum(new) - sum(old)
+        old = base["cases"][cid]["trials"]
+        new = c["trials"]
+        if len(old) != len(new):
+            return Regression(error=NO_BASELINE)
+        up = sum(not b and a for b, a in zip(old, new, strict=True))
+        down = sum(b and not a for b, a in zip(old, new, strict=True))
+        move = up - down
         if move >= MOVE_TRIALS:
             fixed.append(cid)
-            gained += move
-        elif move <= -MOVE_TRIALS:
-            lost -= move
+        if abs(move) >= MOVE_TRIALS:
+            gained += up
+            lost += down
     return Regression(fixed=tuple(fixed), broken=tuple(new_failures(cand, base)), gained=gained, lost=lost,
                       p=sign_test(gained, lost))
 
@@ -254,12 +343,29 @@ def replicated(before: Mapping[str, Any], after: Mapping[str, Any], again: Calla
     for _ in range(REPLICATE):
         if out.error or out.broken or out.restores or not out.fixed:
             return out
-        more_before, more_after = again("before", out.fixed), again("after", out.fixed)
-        if more_before is None or more_after is None:
-            return out
+        more_before = again("before", out.fixed)
+        if not _finished(more_before, out.fixed):
+            return Regression(error=NOT_FINISHED)
+        if more_before["grader_hash"] != before["grader_hash"]:
+            return Regression(error=NO_BASELINE)
+        more_after = again("after", out.fixed)
+        if not _finished(more_after, out.fixed):
+            return Regression(error=NOT_FINISHED)
+        comparable = compare_runs(more_before, more_after)
+        if comparable.error:
+            return comparable
         before, after = _pooled(before, more_before), _pooled(after, more_after)
         out = compare_runs(before, after)
     return out
+
+
+def _confirm_regression(out: Regression, after: Mapping[str, Any],
+                        again: Mapping[str, Any] | None) -> Regression:
+    if not _finished(again, out.broken):
+        return Regression(error=NOT_FINISHED)
+    if again["grader_hash"] != after["grader_hash"]:
+        return Regression(error=NO_BASELINE)
+    return Regression(out.fixed, tuple(confirmed(out.broken, again)), out.gained, out.lost, out.p)
 
 
 def harness_regression(env: Mapping[str, str] = os.environ
@@ -276,6 +382,8 @@ def harness_regression(env: Mapping[str, str] = os.environ
         changed = {o.name for o in diff.ops}
         cand = PackDiff((*(o for o in now.ops if o.name not in changed), *diff.ops), diff.spec_ops)
         before = run(diff_to_json(now, {}), *only)
+        if not _finished(before):
+            return Regression(error=NOT_FINISHED)
         after = run(diff_to_json(cand, {}), *only)
         if before is None or after is None:
             return Regression(error=NOT_FINISHED)
@@ -284,6 +392,5 @@ def harness_regression(env: Mapping[str, str] = os.environ
         if not out.broken or out.error:
             return out
         again = run(diff_to_json(cand, {}), "--only", ",".join(out.broken))
-        return Regression(error=NOT_FINISHED) if again is None else Regression(
-            out.fixed, tuple(confirmed(out.broken, again)), out.gained, out.lost, out.p)
+        return _confirm_regression(out, after, again)
     return check

@@ -74,10 +74,9 @@ class DeepLLM:
 
     def writer_config(self, user_id: str | None = None) -> GatewayConfig:
         """The writer for `user_id`: their model's writer, else `config`."""
-        return self._writer_config(self._picked(user_id))
+        return self._writer_config(*self._picked(user_id))
 
-    def _writer_config(self, pick: ModelPick) -> GatewayConfig:
-        m, effort = pick
+    def _writer_config(self, m: str | None, effort: str | None) -> GatewayConfig:
         if m is None:
             return self.config
         if m not in (self.writers or {}):
@@ -109,22 +108,25 @@ class DeepLLM:
         cover both). `budget`: the job's own (the page job's, shared with its planning calls);
         None = a new one with `limit_usd`."""
         meter = JobMeter(self.meter, limit_usd, budget=budget)
-        pick = self._picked(user_id)
-        primary = self._writer_config(pick)
+        return self._gateways(meter, *self._picked(user_id)), meter
+
+    def _gateways(self, meter: JobMeter, m: str | None, effort: str | None) -> list[Gateway]:
+        primary = self._writer_config(m, effort)
         out = [self._gateway(primary, meter)]
-        if (pick[0] is None and self.fallback is not None
+        if (m is None and self.fallback is not None
                 and self.fallback.generator.provider != primary.generator.provider):
             out.append(self._gateway(self.fallback, meter))
-        return out, meter
+        return out
 
     def tier_gateway(self, tier: str, meter: JobMeter, user_id: str | None = None) -> Gateway:
+        """A tier using the selected model, sharing the writer's meter."""
+        return self._tier_gateway(tier, meter, *self._picked(user_id))
+
+    def _tier_gateway(self, tier: str, meter: JobMeter, m: str | None, effort: str | None) -> Gateway:
         if tier == VISUAL_TIER and self.visual is not None:
             return self._gateway(self.visual, meter)
-        """A gateway on the tier's config (the user's model's level when it has one), metered by
-        `meter` (the writers' own JobMeter). KeyError for a tier this deep tier has no config for."""
         if self.tiers is None or tier not in self.tiers:
             raise KeyError(tier)
-        m, effort = self._picked(user_id)
         own = (self.model_tiers or {}).get(m, {}) if m is not None else {}
         if m is not None and not own:
             raise ValueError("所选模型已不可用，请重新选择模型")
@@ -135,13 +137,14 @@ class DeepLLM:
                budget: JobBudget | None = None) -> tuple[dict[str, list[Gateway]], JobMeter]:
         """{"deep": [primary, fallback?], "fast": [..], "good": [..]} sharing one JobMeter;
         tiers None -> only "deep". `user_id`: whose model they are; `budget` as `gateways`."""
-        gws, meter = self.gateways(limit_usd, user_id, budget=budget)
-        out: dict[str, list[Gateway]] = {"deep": gws}
+        meter = JobMeter(self.meter, limit_usd, budget=budget)
+        pick = self._picked(user_id)
+        out = {"deep": self._gateways(meter, *pick)}
         for tier in self.tiers or {}:
             if tier != "deep":
-                out[tier] = [self.tier_gateway(tier, meter, user_id)]
+                out[tier] = [self._tier_gateway(tier, meter, *pick)]
         if self.visual is not None:
-            out[VISUAL_TIER] = [self.tier_gateway(VISUAL_TIER, meter, user_id)]
+            out[VISUAL_TIER] = [self._tier_gateway(VISUAL_TIER, meter, *pick)]
         return out, meter
 
     @property

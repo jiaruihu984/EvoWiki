@@ -10,6 +10,7 @@ from evowiki.belief.aspects import AddNote, Observe
 from evowiki.deep.contracts import AssetMeta, RenderCheck
 from evowiki.deep.evoui import block_json
 from evowiki.deep.store import MemoryAssetStore, StoredAsset, sha256
+from evowiki.wikiapp.block_progress import MemoryProgressStore
 from evowiki.wikiapp.block_results import block_results
 from evowiki.wikiapp.events import SignalRecorded
 from evowiki.wikiapp.followup import followup
@@ -50,10 +51,11 @@ def stored(pid: str, kind: str = "evoui", block=QUIZ) -> tuple[MemoryAssetStore,
     return store, "ia_q"
 
 
-def send(env, store, aid, answers, state=None):
+def send(env, store, aid, answers, state=None, *, progress=None):
     body = BlockResultsIn(answers=[{"quiz": 0, "question": q, "chosen": c} for q, c in answers],
                           state=state)
-    return block_results(env[0], store, None, "u1", aid, body, now=NOW, new_id=env[2])
+    return block_results(env[0], store, None, "u1", aid, body, now=NOW, new_id=env[2],
+                         progress=progress if progress is not None else MemoryProgressStore())
 
 
 def test_answers_are_graded_server_side_and_known_cells_become_quiz_evidence(env):
@@ -117,3 +119,15 @@ def test_a_block_without_cells_records_no_evidence(env):
     n = len(env[0].aspect_log("u1"))
     out = send(env, store, aid, [(0, 0)])
     assert out.answers[0].answer_ref is None and len(env[0].aspect_log("u1")) == n
+
+
+def test_legacy_answer_retries_keep_the_score_without_adding_evidence(env):
+    pid = organized(env)
+    store, aid = stored(pid)
+    progress = MemoryProgressStore()
+    one = send(env, store, aid, [(0, 1)], progress=progress)
+    n = len(env[0].aspect_log("u1"))
+    two = send(env, store, aid, [(0, 0)], progress=progress)
+    assert one.answers[0].answer_ref is not None
+    assert two.answers[0].answer_ref is None and (two.right, two.total) == (1, 1)
+    assert two.signal_id is not None and len(env[0].aspect_log("u1")) == n

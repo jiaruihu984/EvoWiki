@@ -132,5 +132,5 @@ class ResolveMemoryConflictTool:
         ledger = getattr(self._d, "ledger", None)
         row = ledger.get(ctx.user_id, action_id) if ledger is not None else None
         title = row.summary if row is not None else status
-        return ToolResult(content=f"已处理（{action_id}，可以用 undo 撤销）：{title}",
+        return ToolResult(content=f"已处理（可以用 undo 撤销）：{title}（action_id={action_id}）",
                           action=card_of(row) if row is not None else None)

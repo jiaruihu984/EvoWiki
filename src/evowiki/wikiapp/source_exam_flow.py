@@ -73,6 +73,7 @@ from evowiki.store.locks import user_writer
 from evowiki.wikiapp import kwrite
 from evowiki.wikiapp.path_order import shown
 from evowiki.wikiapp.repo import Repo, Snapshot
+from evowiki.wikiapp.source_freshness_flow import check_freshness
 from evowiki.wikiapp.source_view import _goal_nodes
 
 log = logging.getLogger("evowiki.wikiapp.source_exam_flow")
@@ -378,7 +379,7 @@ def _reread(deps: ExamDeps, user_id: str, source_id: str, gen: int,
 def _patch(deps: ExamDeps, user_id: str, source_id: str, gen: int,
            pages: list[int]) -> dict[str, Any]:
     """Claude's reads of `pages` into their sections (the import's swap), the changed sections
-    re-chunked and re-embedded, the material's readings re-anchored (`reanchor_readings`: it
+    re-chunked and re-embedded, dependent pages marked, readings re-anchored (`reanchor_readings`: it
     raising fails the step); their summaries are kept (they summarized the same page as the
     OCR read it, under that text's hash). {"changed": section ids} ([]: gone, nothing written)."""
     from evowiki.sources.importer import _generation_connection, embed_pending, rechunk, swap_reads
@@ -391,6 +392,8 @@ def _patch(deps: ExamDeps, user_id: str, source_id: str, gen: int,
              if (r := stored.get(p)) is not None and r.by == "claude" and r.text]
     changed = swap_reads(deps.pool, user_id, source_id, reads, gen=gen)
     if changed:
+        check_freshness(deps.repo, deps.pool, user_id, source_id, changed,
+                        now=deps.clock(), new_id=deps.new_id)
         from evowiki.wikiapp.reading import reanchor_readings  # its readings follow the text
         reanchor_readings(deps.repo, deps.pool, user_id, source_id, changed,
                           now=deps.clock(), new_id=deps.new_id, gen=gen)

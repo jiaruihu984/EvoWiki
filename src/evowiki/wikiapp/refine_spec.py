@@ -11,13 +11,18 @@ bundled `default_exemplar.md`: a short original page that demonstrates the teach
 transferable rule) on a tiny topic. It replaces a verbatim copy of the user's own exemplar, which carried
 vault-only syntax (front matter, wiki links, embedded-html with a vault path); the method itself now lives
 in `teach.standard`, and the compare experiment showed that calibration against a concrete page still
-lifts the writing, so one is always supplied."""
+lifts the writing, so one is always supplied.
+
+`page_items`: what he agreed for this page or its goal in the chat (an active page / goal `decision`
+in memory, `assistant.tools.actions.RememberPreferenceTool` or consolidation): the page's writer
+follows them like its spec items, under their memory item ids."""
 
 from functools import cache
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
-from evowiki.teach.contracts import Exemplar, TeachingSpec
+from evowiki.agent import durable
+from evowiki.teach.contracts import MAX_ITEM_TEXT, Exemplar, SpecItem, TeachingSpec
 from evowiki.wikiapp.repo import Repo, Snapshot
 
 EXEMPLAR_PATH = Path(__file__).with_name("default_exemplar.md")
@@ -26,6 +31,10 @@ EXEMPLAR_PATH = Path(__file__).with_name("default_exemplar.md")
 class SpecSource(Protocol):
     def spec(self, snap: Snapshot, version: int | None = None) -> TeachingSpec:
         """The user's teaching spec; `version` None = the current one. LookupError: unknown version."""
+        ...
+
+    def page_items(self, snap: Snapshot, page_id: str) -> tuple[SpecItem, ...]:
+        """The agreements in force for this page only (its page and goal decisions)."""
         ...
 
 
@@ -38,6 +47,9 @@ class OnlySpec:
 
     def spec(self, snap: Snapshot, version: int | None = None) -> TeachingSpec:
         return self._spec
+
+    def page_items(self, snap: Snapshot, page_id: str) -> tuple[SpecItem, ...]:
+        return ()
 
 
 @cache
@@ -53,8 +65,27 @@ def with_exemplar(spec: TeachingSpec) -> TeachingSpec:
 
 
 class WikiSpecSource:
-    def __init__(self, repo: Repo):
+    """`memory`: the memory store page agreements are read from (None: a page has none)."""
+
+    def __init__(self, repo: Repo, memory: Any = None):
         self._repo = repo
+        self.memory = memory
+
+    def page_items(self, snap: Snapshot, page_id: str) -> tuple[SpecItem, ...]:
+        if self.memory is None:
+            return ()
+        from evowiki.wikiapp.progress import goal_of_page
+        scopes = {("page", page_id)}
+        if (goal := goal_of_page(snap.state, page_id)) is not None:
+            scopes.add(("goal", goal))
+
+        def read() -> list[dict[str, str]]:
+            return [{"item_id": it.item_id, "text": it.content[:MAX_ITEM_TEXT]}
+                    for it in self.memory.items(snap.user_id, kinds=["decision"], statuses=["active"])
+                    if (it.scope_type, it.scope_id) in scopes]
+
+        rows = durable.step("wiki.page_agreements", read) if durable.in_workflow() else read()
+        return tuple(SpecItem(item_id=r["item_id"], text=r["text"], origin="user_chat") for r in rows)
 
     def spec(self, snap: Snapshot, version: int | None = None) -> TeachingSpec:
         from evowiki.wikiapp.teach import read_version

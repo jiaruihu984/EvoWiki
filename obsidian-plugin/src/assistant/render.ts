@@ -813,15 +813,22 @@ export class AssistantRenderer {
     for (const q of t.asks) a.append(...this.askBlock(q, t));
     if (head !== "") a.append(this.answerBody(t, askAt, head));
     if (!split) textEnd();
-    // asst.js: what the answer read (pages, materials, web pages it opened), under it like ChatGPT's sources; search hits are not.
-    const sources = turnSources(t);
+    const sources = turnSources(t).filter((src) => {
+      const location = materialLocation(src);
+      return location === null || !this.actions.citationGone?.(location.id);
+    });
     if (sources.length > 0 && t.status !== "streaming") {
       const sr = el("div", "srcl");
       sr.append(el("span", "srcl-h", () => (C.sourcesHead)));
       for (const src of sources) {
         const link = el("button", "srclink", src.title);
         link.type = "button";
-        if (openable(src)) link.onclick = () => this.actions.openSource(src);
+        const location = materialLocation(src);
+        if (location !== null && this.actions.openCitation !== undefined) {
+          link.dataset.source = location.id;
+          link.dataset.page = String(location.page);
+          link.onclick = () => { void this.openMaterial(location.id, location.page); };
+        } else if (openable(src)) link.onclick = () => this.actions.openSource(src);
         else link.disabled = true;
         sr.append(link);
       }
@@ -874,7 +881,7 @@ export class AssistantRenderer {
     if (t.error && t.error.kind !== "offline") {
       const modelAction = t.error?.kind === "not_enabled" || (t.error?.kind === "event" && ["llm_unavailable", "llm_busy", "llm_timeout"].includes(t.error.code));
       const line = this.errorLine(errorText(t.error), modelAction ? "switch-model" : t.error?.kind === "event" && t.error.code === "budget_exceeded" ? "open-settings" : null);
-      if (showRetry && !t.interrupted) line.append(" ", btn(() => (C.retry), "link", () => this.actions.retry(t.id)));
+      if (showRetry && !t.interrupted) line.append(" ", btn(() => (t.lost ? C.syncConversation : C.retry), "link", () => this.actions.retry(t.id)));
       a.append(line);
     }
     // app.js rateRow: last, under a finished answer (复制 / 👍 / 👎).
@@ -1012,6 +1019,16 @@ export class AssistantRenderer {
       gone.title = a.title;
       a.replaceWith(gone);
     });
+  }
+
+  private async openMaterial(id: string, page: number): Promise<void> {
+    if (await this.actions.openCitation?.(id, page) !== "gone") return;
+    for (const button of this.root.querySelectorAll<HTMLButtonElement>("button.ew-srclink[data-source]")) {
+      if (button.dataset.source !== id) continue;
+      const footer = button.parentElement;
+      button.remove();
+      if (!footer?.querySelector("button.ew-srclink")) footer?.remove();
+    }
   }
 
   /**
@@ -1376,12 +1393,22 @@ function openable(src: Source): boolean {
   return (src.page_id ?? "") !== "" || HTTP_URL.test(src.url ?? "");
 }
 
-/** What the answer can cite: the refs of its finished tool calls (the pages, materials and web pages read); each once, in order. */
+function materialLocation(src: Source): { id: string; page: number } | null {
+  const { source_id: id, source_page: page } = src;
+  return typeof id === "string" && id.length > 0 && typeof page === "number" &&
+    Number.isSafeInteger(page) && page >= 1 ? { id, page } : null;
+}
+
+/** Tool evidence in arrival order, with an original page link only when the server supplies its location. */
 function turnSources(t: Turn): Source[] {
-  const all = t.tools.filter((l) => l.status !== "running").flatMap((l) => l.refs);
+  const all = t.tools.filter((l) => l.status === "ok").flatMap((l) =>
+    l.name === "read_source" || l.name === "search_source" ? l.sources.filter((s) => materialLocation(s) !== null) : l.refs);
   const seen = new Set<string>();
   return all.filter((src) => {
-    const key = JSON.stringify([src.page_id ?? "", src.url ?? "", src.page_id || src.url ? "" : src.title]);
+    const location = materialLocation(src);
+    const key = location === null
+      ? JSON.stringify([src.page_id ?? "", src.url ?? "", src.page_id || src.url ? "" : src.title])
+      : JSON.stringify([location.id, location.page]);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

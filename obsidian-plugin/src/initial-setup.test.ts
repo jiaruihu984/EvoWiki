@@ -33,12 +33,12 @@ function setup(required = true, step = 0, forgeAllowed = false) {
     return Promise.resolve({ status: 200, text: JSON.stringify(answer) });
   } };
   const config = () => ({ baseUrl: "http://fake:8002", userId: "first-use" });
-  const models = { current: "fake-model", reasoning: "default", areas: [], models: [{ id: "fake-model", name: "Synthetic model", provider: "fake", provider_name: "Fake", available: true, reason: "", levels: [{ reasoning: "default", name: "Default" }] }] };
+  const models = { current: "fake-model", reasoning: "default", areas: [], models: [{ id: "fake-model", name: "Synthetic model", provider: "fake", provider_name: "Fake", vision: false, available: true, reason: "", levels: [{ reasoning: "default", name: "Default" }] }] };
   const done = vi.fn(); const reject = vi.fn(); const saveBookmark = vi.fn(() => Promise.resolve());
   const deps: SetupDeps = { api, usage: new UsageClient(config, http), profile: new ProfileClient(config, http), setup: new SetupService(config, http),
-    native: null, maintenance: null, assistant: { listModels: () => Promise.resolve(models), pickModel: () => Promise.resolve(models) },
+    native: null, assistant: { listModels: () => Promise.resolve(models), pickModel: () => Promise.resolve(models) },
     settings: () => DEFAULT_SETTINGS, updateSettings: () => Promise.resolve(), bookmark: () => step, saveBookmark,
-    openBackground: () => Promise.resolve(), finished: () => Promise.resolve() };
+    finished: () => Promise.resolve() };
   const app = { vault: { adapter: {}, getName: () => "Synthetic vault" } } as unknown as App;
   const modal = new InitialSetupModal(app, deps, required, undefined, done, reject);
   mounted.push(modal); document.body.append(modal.containerEl); modal.onOpen();
@@ -108,7 +108,7 @@ it("API labels and reasoning refresh without replacing unsaved key and model inp
   const model = s.modal.contentEl.querySelector<HTMLSelectElement>('[data-field="local-model"]')!;
   model.value = "qa"; model.dispatchEvent(new Event("change"));
   const reasoning = s.modal.contentEl.querySelector<HTMLSelectElement>('[data-setup-model="reasoning"]')!;
-  vi.spyOn(s.deps.assistant, "listModels").mockResolvedValue({ current: "fake-model", reasoning: "default", areas: [], models: [{ id: "fake-model", name: "English model", provider: "fake", provider_name: "Fake", available: true, reason: "", levels: [{ reasoning: "default", name: "English reasoning" }] }] });
+  vi.spyOn(s.deps.assistant, "listModels").mockResolvedValue({ current: "fake-model", reasoning: "default", areas: [], models: [{ id: "fake-model", name: "English model", provider: "fake", provider_name: "Fake", vision: false, available: true, reason: "", levels: [{ reasoning: "default", name: "English reasoning" }] }] });
   setUiLanguage("en"); await vi.waitFor(() => expect(reasoning.options[0]!.textContent).toBe("English reasoning"));
   expect(s.modal.contentEl.querySelector('[data-field="local-model"]')).toBe(model); expect(model.value).toBe("qa");
   expect(s.modal.contentEl.querySelector('[data-setup-model="model"]')).toBeNull();

@@ -98,7 +98,7 @@ class ReplayResult:
     cost: float               # what the replay's calls were charged (USD)
     # tools with an effect the replayed turn called and got no error from. All simulated: nothing is
     # written in a replay, so this says what the text would have done, never that it happened
-    actions: tuple[str, ...] = ()
+    actions: tuple[tuple[str, str], ...] = ()    # ordered (tool name, canonical JSON arguments)
 
 
 @dataclass(frozen=True)

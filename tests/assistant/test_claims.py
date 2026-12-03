@@ -116,6 +116,36 @@ def test_goal_state_does_not_claim_a_change_without_tool_evidence(text, claimed)
     assert (check.claim(text) is not None) is claimed
 
 
+def test_retrospective_denial_of_withdrawal_does_not_request_a_rewrite(tmp_path):
+    answer = ("你之前提过想撤回、改成「暂时不定学习范围」，"
+              "但那一次没有被记录成生效的决定，因此不算已撤回。")
+    deps, provider, _ = setup(tmp_path, [ChatTurn(text=answer)])
+    list(run_turn(deps, INFO, MessageIn(text="之前的学习范围约定撤回了吗？")))
+    assert len(provider.chat_calls) == 1
+    assert _answer(deps) == answer
+
+
+def test_current_withdrawal_claim_still_requests_a_rewrite(tmp_path):
+    claim = "这条学习范围约定已经撤回了。"
+    corrected = "这条学习范围约定仍然生效。"
+    deps, provider, _ = setup(tmp_path, [ChatTurn(text=claim), ChatTurn(text=corrected)])
+    list(run_turn(deps, INFO, MessageIn(text="之前的学习范围约定撤回了吗？")))
+    assert len(provider.chat_calls) == 2
+    assert _answer(deps) == corrected
+
+
+@pytest.mark.parametrize(("answer", "flagged"), [
+    ("**先看个日常例子**：你一天三顿饭分别花了 12、18、20 元，把这三笔加起来是 50，除以 3 得到约 16.7 元。", False),
+    ("Suppose you spent 20 USD on each meal.", False),
+    ("你本月花了 20 元。", True),
+    ("You spent 20 USD this month.", True),
+    ("举个例子：你一天三顿饭花了 50 元，你本月实际花了 500 元。", True),
+    ("Imagine you spent 20 USD. You spent 50 USD this month.", True),
+])
+def test_hypothetical_spending_and_real_user_amounts_are_checked_separately(answer, flagged):
+    assert bool(unbacked_in(answer, looked=False, known="")) is flagged
+
+
 def _tool(effect="propose"):
     return FakeTool("fake", effect)
 

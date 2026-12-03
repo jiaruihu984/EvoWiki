@@ -12,6 +12,7 @@ import { validateNotesFolder } from "../notes/note-format";
 import { ewNotice } from "../ui/ew-notice";
 import type { WikiActions } from "./actions";
 import { HttpWikiClient, type WikiApi, type WikiHttp } from "./api";
+import { SourceInspector } from "./sources/inspector";
 import { WIKI_COPY } from "./copy";
 import { WikiController, type WikiControllerDeps } from "./controller";
 import { AssetFetcher, obsidianAssetStore } from "./embed/assets";
@@ -186,6 +187,9 @@ export function makeWikiController(d: WikiWiringDeps, demo: boolean): WikiContro
       edited: async (path, id) => wikiNoteEdited(obsidianWikiNoteVault(d.app), await folder(), path, id),
       isOpen: (path) => d.openWikiNote?.() === path },
     sourcePort: obsidianSourcePort(d.app, () => userFolder(d.settings())),
+    ...(api instanceof HttpWikiClient ? { inspectSource: (id: string, title: string) => {
+      new SourceInspector(d.app, id, title, api).open();
+    } } : {}),
     openNote: d.openExisting,
     configured: () => { if (fixture) return true; const s = d.settings(); return s.serverUrl !== "" && s.userId !== ""; },
     demo: false,
@@ -287,7 +291,7 @@ export function wikiActions(c: () => WikiController, reconnect?: () => Promise<v
     pathDone: (i) => void c().pathDone(i),
     revealCue: (cell) => c().revealCue(cell),
     // A self-grade shows no result: once it is recorded the review moves straight on (nextReview is a no-op when it failed).
-    gradeReview: (cell, g) => void c().gradeReview(cell, g).then(() => c().nextReview(cell)),
+    gradeReview: (cell, g) => void c().gradeReview(cell, g).then(() => { if (g === "recalled") c().nextReview(cell); }),
     answerReview: (cell, ch) => void c().answerReview(cell, ch),
     nextReview: (cell) => c().nextReview(cell),
     startReview: () => c().startReview(),
@@ -346,6 +350,7 @@ export function wikiActions(c: () => WikiController, reconnect?: () => Promise<v
     sourceCancelDelete: () => c().sourceCancelDelete(),
     sourceConfirmDelete: (id) => void c().sourceConfirmDelete(id),
     sourceOpen: (id) => void c().sourceOpen(id),
+    get inspectSource() { return c().inspectSource; },
     sourceRetryFollow: (id) => c().sourceRetryFollow(id),
     sourceRetryImport: (id) => c().sourceRetryImport(id),
     sourcesReload: () => void c().sourcesReload(),

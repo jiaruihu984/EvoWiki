@@ -89,6 +89,7 @@ export interface WikiActions {
   sourceAskDelete(id: string): void; sourceCancelDelete(): void; sourceConfirmDelete(id: string): void;
   /** 添加资料: each file through the same upload as 学点新的 (kept, full import); a refusal is a notice. */
   sourcesAdd(files: File[]): void;
+  inspectSource?: (id: string, title: string) => void;
   sourceOpen(id: string): void; sourceRetryFollow(id: string): void; sourceRetryImport(id: string): void; sourcesReload(): void;
 }
 

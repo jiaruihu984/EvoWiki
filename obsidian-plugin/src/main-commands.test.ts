@@ -58,13 +58,13 @@ async function load(r: ReturnType<typeof rig>): Promise<Map<string, Cmd>> {
   return new Map(r.addCommand.mock.calls.map((c) => [(c[0] as Cmd).id, c[0] as Cmd]));
 }
 
-/** app.js COMMANDS, in its order (Obsidian prefixes 「EvoWiki: 」). */
+/** Obsidian prefixes 「EvoWiki: 」. */
 const COMMANDS: [string, string][] = [["initial-setup", "首次设置"],
   ["open-starmap", "打开知识图谱"], ["open-engine", "个性化"], ["open-review", "今天复习"], ["new-goal", "学点新的"],
   ["open-assistant", "打开陪读助手"], ["recent-changes", "活动记录"], ["open-settings", "打开设置"]];
 
 describe("palette commands (T12: app.js COMMANDS)", () => {
-  it("exactly the demo's commands, in its order, with its names (no 本周回顾 / 整理 Wiki / 这一页哪里不好… / 重新组织这一页 / 暂停 Bot)", async () => {
+  it("registers the product commands in palette order with their labels", async () => {
     const r = rig();
     await r.p.onload();
     expect(r.addCommand.mock.calls.map((c) => [(c[0] as Cmd).id, (c[0] as Cmd).name])).toEqual(COMMANDS);

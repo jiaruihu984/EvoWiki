@@ -46,19 +46,36 @@ def quiz(answer=0):
             "answer": answer}
 
 
-def test_ask_check_pauses_without_the_key_and_records_the_reply_on_the_picks_cell(goal):
+@pytest.mark.parametrize("ideas", [(), ("", "忘记除以标准差", "把除法方向弄反", "减法顺序弄反")])
+def test_ask_check_pauses_without_the_key_and_records_the_reply_on_the_picks_cell(goal, ideas):
     repo, s, ids, _did = goal
     ask = tools(repo, s, ids)
     pick = open_pick(repo.load("u1"))
-    args = {"pick_id": pick.pick_id, "quiz": quiz()}
+    raw = quiz()
+    if ideas:
+        raw["misconceptions"] = ideas
+    args = {"pick_id": pick.pick_id, "quiz": raw}
     r = ask.run(args, CTX)
     assert r.error is None and r.pause is not None
     payload = r.pause.payload
     assert payload["options"][-1] == "不知道" and set(payload["options"][:-1]) == {"1", "2", "0.5", "-1"}
-    assert "answer" not in payload
+    assert "answer" not in payload and "misconceptions" not in payload
     before = len(repo.aspect_log("u1"))
     done = ask.resume(args, CTX, r.pause, Reply(text="1"))
     assert done.error is None and "答对了" in done.content
+    q = repo.load("u1").state.drafts[_did].rounds[0].questions[0]
+    if ideas:
+        assert dict(zip(q.options, q.misconceptions, strict=True)) == dict(
+            zip(raw["options"], ideas, strict=True))
+    else:
+        assert q.misconceptions == ()
+    from evowiki.wikiapp.goal import DraftResult
+    from evowiki.wikiapp.views import goal_draft_out
+    draft = repo.load("u1").state.drafts[_did]
+    draft = draft.model_copy(update={"rounds": (draft.rounds[0],)})
+    shown = goal_draft_out(DraftResult(draft=draft, page_id=None, calls=0, open=True)).model_dump(mode="json")
+    assert len(shown["questions"]) == 1
+    assert "misconceptions" not in str(shown)
     new = [e for e in repo.aspect_log("u1")[before:] if isinstance(e, Observe)]
     assert [(o.observation.cell, o.observation.polarity, o.observation.kind) for o in new] == [
         (pick.cell, "+", "quiz")]

@@ -11,7 +11,8 @@ from pydantic import ValidationError
 
 from evowiki.belief.aspects import AddNote, Observe
 from evowiki.deep.components import inject
-from evowiki.deep.store import MemoryAssetStore
+from evowiki.deep.evoui import block_json
+from evowiki.deep.store import MemoryAssetStore, sha256
 from evowiki.wikiapp.block_progress import MemoryProgressStore, Progress
 from evowiki.wikiapp.block_results import block_progress, block_results
 from evowiki.wikiapp.events import SignalRecorded
@@ -134,12 +135,13 @@ def test_resent_events_are_duplicates_and_never_counted_twice(env):
     assert {o.status for o in again.events} == {"duplicate"}
     assert (again.right, again.total, again.signal_id) == (0, 0, None)
     assert (len(env[0].aspect_log("u1")), len(env[0]._wiki["u1"])) == (n_aspect, n_wiki)
-    # a new attempt of the same item is new; a repeat inside one post is a duplicate
+    # a new attempt is a scored interaction, without new K; a resend is still a duplicate
     out = post(env, store, prog, aid, [item("dq", "quiz", 0, 0, attempt=2, revision=9)] * 2)
-    assert [o.status for o in out.events] == ["k", "duplicate"] and (out.right, out.total) == (1, 1)
+    assert [o.status for o in out.events] == ["score", "duplicate"] and (out.right, out.total) == (1, 1)
+    assert len(env[0].aspect_log("u1")) == n_aspect and out.signal_id is not None
 
 
-def test_two_renders_without_restored_progress_are_both_counted(env):
+def test_two_renders_without_restored_progress_record_interactions_but_only_one_evidence(env):
     """attempt / revision restart in a render that did not restore progress: the render's `session`
     keeps a fresh answer from passing for a resend; the same session resent is still a duplicate."""
     pid = organized(env)
@@ -149,14 +151,77 @@ def test_two_renders_without_restored_progress_are_both_counted(env):
     second = {**first, "session": "0f0e0d0c0b0a0908"}           # same node / item / attempt / revision
     one = post(env, store, prog, aid, [first])
     two = post(env, store, prog, aid, [second])
-    assert [o.status for o in one.events] == ["k"] and [o.status for o in two.events] == ["k"]
+    assert [o.status for o in one.events] == ["k"] and [o.status for o in two.events] == ["score"]
     assert (two.right, two.total) == (1, 1)
+    assert len(from_blocks(env)) == 1 and two.signal_id is not None
     again = post(env, store, prog, aid, [second])
     assert [o.status for o in again.events] == ["duplicate"] and again.signal_id is None
     # no session (an older client): the old key, so the same event resent is a duplicate as before
     bare = item("dq", "quiz", 0, 0, attempt=1, revision=3)
-    assert [o.status for o in post(env, store, prog, aid, [bare]).events] == ["k"]
+    assert [o.status for o in post(env, store, prog, aid, [bare]).events] == ["score"]
     assert [o.status for o in post(env, store, prog, aid, [bare]).events] == ["duplicate"]
+
+
+def test_rewritten_asset_has_a_new_evidence_slot(env):
+    pid = organized(env)
+    store, aid = stored(pid, block=V2)
+    prog = MemoryProgressStore()
+    first = post(env, store, prog, aid, [ALL[0]])
+    asset = store.get("u1", aid)
+    content = copy.deepcopy(V2)
+    content["body"]["children"][0]["questions"][0]["q"] = "z = -2 表示什么？"
+    html = block_json(content)
+    new_id = "ia_rewritten"
+    store.put([replace(asset, meta=asset.meta.model_copy(update={"asset_id": new_id,
+                                                               "sha256": sha256(html)}),
+                       html=html)])
+    second = post(env, store, prog, new_id, [ALL[0]])
+    assert first.events[0].status == second.events[0].status == "k"
+    assert len(from_blocks(env)) == 2
+
+
+@pytest.mark.parametrize("legacy_first", [False, True])
+def test_v1_answers_and_v2_events_share_one_evidence_slot(env, legacy_first):
+    pid = organized(env)
+    store, aid = stored(pid, block=V2)
+    prog = MemoryProgressStore()
+    legacy = {"answers": [{"quiz": 0, "question": 0, "chosen": 0}]}
+    event = {"events": [ALL[0]]}
+    first, second = (legacy, event) if legacy_first else (event, legacy)
+    post(env, store, prog, aid, **first)
+    retry = post(env, store, prog, aid, **second)
+    assert len(from_blocks(env)) == 1 and retry.signal_id is not None
+    assert (retry.events[0].answer_ref if retry.events else retry.answers[0].answer_ref) is None
+
+
+def test_unjudged_app_event_does_not_spend_the_first_valid_answer(env):
+    pid = organized(env)
+    store, aid = stored(pid, block=V2)
+    prog = MemoryProgressStore()
+    no_verdict = item("lab", "app", "spin", {"turns": 1})
+    unjudged = post(env, store, prog, aid, [no_verdict])
+    judged = post(env, store, prog, aid,
+                  [{**no_verdict, "revision": 6, "correct": True}])
+    assert unjudged.events[0].status == "signal" and judged.events[0].status == "k"
+
+
+def test_racing_attempts_share_the_atomic_first_answer_claim(env):
+    from evowiki.wikiapp.block_results import _first_answer_key
+
+    class RacingProgress(MemoryProgressStore):
+        def events_writer(self, user_id, asset_id, keys, *, at):
+            # Another request wins the evidence slot after seen(), before this commit's writer.
+            super().events_writer(user_id, asset_id, [_first_answer_key("dq", 0)], at=at)(None)
+            return super().events_writer(user_id, asset_id, keys, at=at)
+
+    pid = organized(env)
+    store, aid = stored(pid, block=V2)
+    before = (len(env[0].aspect_log("u1")), len(env[0]._wiki["u1"]))
+    prog = RacingProgress()
+    with pytest.raises(WikiConflict):
+        post(env, store, prog, aid, [ALL[0]])
+    assert (len(env[0].aspect_log("u1")), len(env[0]._wiki["u1"])) == before
+    assert set(prog.events[("u1", aid)]) == {_first_answer_key("dq", 0)}
 
 
 def test_an_answer_the_same_post_also_sends_as_an_event_counts_once(env):
@@ -423,10 +488,11 @@ def test_a_validator_valid_app_blocks_items_are_graded_and_undeclared_ones_refus
             "total": 2, "right": 1, "missed": ["turn"], "timeMs": 5000, "hintsUsed": 1}]
     out = post(env, store, prog, aid, evs)
     assert [(o.status, o.correct, o.graded) for o in out.events] == [
-        ("k", True, "client"), ("k", False, "client"), ("signal", None, "client"), ("signal", None, None)]
+        ("k", True, "client"), ("score", False, "client"), ("signal", None, "client"), ("signal", None, None)]
     obs = observes(env)
     assert [(obs[o.answer_ref].observation.polarity, obs[o.answer_ref].observation.strength)
-            for o in out.events[:2]] == [("+", 0.6), ("-", 0.5)]
+            for o in out.events[:1]] == [("+", 0.6)]
+    assert (out.right, out.total) == (1, 2)
     sig = last_signal(env)
     assert "spinner play：[1, 2]" in sig.text and "spinner 第 1 轮完成 1/2" in sig.text
     n_aspect = len(env[0].aspect_log("u1"))

@@ -237,7 +237,9 @@ class Session implements BlockFrame {
         if (m.boot === this.boot) break;
         this.boot = m.boot;
         this.initialized = true;
-        this.post({ t: "init", locale: uiLanguage(), block: this.o.block, blockId: this.o.blockId, progress: this.latest, theme: frameTheme(this.o.root) });
+        const theme = frameTheme(this.o.root);
+        const css = this.o.root.closest(".ew-examq") ? `${theme.css}\n.evowiki-evoui .evoui-title,.evowiki-evoui .evoui-pq-title{display:none}` : theme.css;
+        this.post({ t: "init", locale: uiLanguage(), block: this.o.block, blockId: this.o.blockId, progress: this.latest, theme: { ...theme, css } });
         break;
       case "pong": break;
       case "rendered":

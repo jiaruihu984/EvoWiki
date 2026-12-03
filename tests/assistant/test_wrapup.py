@@ -87,6 +87,21 @@ def test_a_deleted_session_stops_the_run_without_a_write(tmp_path):
     assert prov.calls == []
 
 
+def test_consolidation_without_progress_is_recorded_failed_and_waits_before_paying_for_the_segment_again(tmp_path):
+    store = MemorySessionStore()
+    info = _session(store, "prev", "p1", 1)
+    _, gateway = _gw(tmp_path)
+    calls = []
+    mem = SimpleNamespace(background_allowed=lambda _: True,
+                          store=SimpleNamespace(hidden=lambda _: SimpleNamespace(paused=False)),
+                          consolidate=lambda *args, **kwargs: calls.append(kwargs["through"]))
+    retries = []
+    result = run_job(_deps(store, gateway, mem), job_of(info, store.entries("prev")),
+                     lambda job, delay: retries.append(delay))
+    assert result == "failed" and retries
+    assert calls == [1]
+
+
 def test_the_first_message_only_asks(tmp_path):
     """Whatever waits to be wrapped up, the first turn's only model call is its answer, and the
     last session's raw words are in its prompt."""

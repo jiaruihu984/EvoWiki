@@ -144,6 +144,7 @@ def read_goals(a: BaseModel, ctx: ToolContext, d: ReadDeps) -> ToolResult:
     # blocks in order: 「最后那一块」 has no other way to be found out (edit_path_blocks takes the name)
     maps = [f"- 大目标 {mid}「{m.goal}」" + (f"（条件：{'；'.join(m.limits)}）" if m.limits else "")
             + (f"，块（按顺序）：{'、'.join(blocks)}" if (blocks := [n.name for n in m.children(None) if n.kind == "region"]) else "")
+            + "；分块已确认，改分块用 edit_path_blocks，合并用 merge"
             for mid, m in snap.state.maps.items() if mid not in snap.state.paths]
     if not lines and not maps:
         return ToolResult(content="还没有学习目标。")
@@ -336,7 +337,7 @@ def read_review_digest(a: DigestArgs, ctx: ToolContext, d: ReadDeps) -> ToolResu
         f"{name(f)}（" + ("该复习了" if f.days_to_threshold <= 0
                          else f"大约 {f.days_to_threshold:.0f} 天后") + "）")) or "没有"))
     r = out.reviews
-    lines.append(f"复习：想起来了 {r.recalled} 次，有点模糊 {r.fuzzy} 次，没想起来 {r.forgot} 次")
+    lines.append(f"复习：熟悉 {r.recalled} 次，模糊 {r.fuzzy} 次，忘了 {r.forgot} 次")
     t = out.today
     lines.append(f"今天：到期 {t.due} 个，已做 {t.done_today} 个，每天最多 {t.limit} 个"
                  + (f"；连续学了 {t.streak_days} 天" if t.streak_days else ""))
@@ -492,9 +493,12 @@ def build_read_tools(deps: ReadDeps) -> list[Any]:
           "「为什么没提醒我复习」也看这里。",
           TodayPlanArgs, today_plan),
         t("why", "查 Bot 为什么提了某张卡 / 做了某件事（给 suggestion_id 或 trigger_id）。", WhyArgs, why),
-        t("read_activity", "Bot 最近做了什么、花了多少，以及他点过的「少提醒」。", ActivityArgs,
+        t("read_activity", "仅列 Bot 最近的动作及各动作费用、用户点过的「少提醒」；不含助手等其他用量，不能回答本月总花费或预算，也不能替代失败的 read_usage。", ActivityArgs,
           read_activity),
-        t("read_usage", "今天 / 本月的用量（美元）和上限。", UsageArgs, read_usage),
+        t("read_usage", "查询今天或本月的总用量（美元）和预算上限，这是总用量的唯一来源。"
+          "只有对应日期的金额和预算状态清楚可读时才报告这些值。"
+          "若返回失败、空值或金额不可读，说明当前查不到；不要通过 read_activity 或其他工具估算。",
+          UsageArgs, read_usage),
         t("read_rules", "列出用户现在的讲解规则（每条的内容、适用范围、来源）。加或改规则之前先读。",
           RulesArgs, read_rules),
     ]

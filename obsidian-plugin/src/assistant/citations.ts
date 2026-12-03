@@ -6,6 +6,7 @@
  */
 import { ASSISTANT_COPY as C } from "./copy";
 import { localizedText } from "../i18n";
+import { bindCitationPreview, dispatchCitationOpen, type PreviewPassage } from "../wiki/note/citation-preview";
 
 const NOT_CHECKED = "未核对";
 const MARK = /〔([^〔〕｜\n]*?)(?:\s*p\.(\d+))?(?:｜(\d+))?(｜此前读取)?｜([^｜：〔〕\n]+)(?:：「([^〕\n]*)」)?〕/g;
@@ -27,7 +28,7 @@ export function citationsToMarkdown(text: string, gone: (sourceId: string) => bo
     const hover = m.quote === "" ? "" : ` title="${esc(m.quote)}"`;
     const state = m.tag === NOT_CHECKED ? "miss" : gone(m.tag) ? "gone" : "checked";
     const base = m.print === undefined ? m.name : `${m.name} p.${m.print}`.trim();
-    const binding = ` data-ew-cite="${esc(JSON.stringify({ base, earlier: m.earlier, state }))}"`;
+    const binding = ` data-ew-cite="${esc(JSON.stringify({ base, earlier: m.earlier, state, quote: m.quote }))}"`;
     if (state === "miss") return `<span class="ew-cite ew-miss"${binding}${hover}>${esc(label(m))}${m.name === "" && m.print === undefined ? "" : "："}${C.citeMissed}</span>`;
     if (state === "gone") return `<span class="ew-cite ew-gone"${binding}${hover}>${esc(label(m))}${C.citeDeleted}</span>`;
     if (m.pdf === undefined) return `<span class="ew-cite ew-text"${binding}${hover}>${esc(label(m))}</span>`;
@@ -37,9 +38,21 @@ export function citationsToMarkdown(text: string, gone: (sourceId: string) => bo
 /** Only metadata emitted above is bound; the answer body is never translated. */
 export function bindCitationLabels(root: HTMLElement): void {
   for (const element of root.querySelectorAll<HTMLElement>(".ew-cite[data-ew-cite]")) {
-    let data: { base: string; earlier: boolean; state: string };
+    let data: { base: string; earlier: boolean; state: string; quote: string };
     try { data = JSON.parse(element.dataset.ewCite!) as typeof data; } catch { continue; }
     if (!data || typeof data.base !== "string" || typeof data.earlier !== "boolean" || !["miss", "gone", "checked"].includes(data.state)) continue;
+    if (data.state !== "miss" && !element.dataset.ewPreview && !element.closest("pre, code")) {
+      element.dataset.ewPreview = "true";
+      element.removeAttribute("title");
+      const passage: PreviewPassage = { title: data.base, quote: data.quote, deleted: data.state === "gone" };
+      if (element.matches("a[data-source][data-page]")) {
+        passage.open = () => {
+          // Reuse the answer renderer's existing delegated source-opening action.
+          dispatchCitationOpen(element);
+        };
+      }
+      bindCitationPreview(element, [passage]);
+    }
     localizedText(element, () => data.base + (data.earlier ? C.citeEarlier : "") + (data.state === "miss" ? `${data.base ? "：" : ""}${C.citeMissed}` : data.state === "gone" ? C.citeDeleted : ""));
   }
 }

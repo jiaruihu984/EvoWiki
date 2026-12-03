@@ -16,6 +16,10 @@
 
 增加型号如 `EVOWIKI_OPENAI_MODELS=gpt-5.2,your-other-model`；默认型号用 `EVOWIKI_OPENAI_MODEL`。其余厂商对应 ANTHROPIC、DEEPSEEK、GEMINI、KIMI、GLM、COMPATIBLE 前缀，完整示例在根目录 `.env.example`。已知厂商的中转服务可设置该厂商的 BASE_URL，沿用其协议与模型能力；协议和能力未知的自定义服务只提供 API 默认思考，不擅自发送高强度或图片参数。
 
+设置 → 模型会显示每个型号能否接收图片，以及不可用的具体原因。图片标记表示本项目已接通的聊天图片能力；未知型号不会因名称带有厂商前缀就被认作支持图片，语音、图像生成型号也不使用聊天附件接口。已保存但从目录移除的型号仍显示原选择并要求重新选择，避免界面显示另一型号而实际调用失败。
+
+2026-11-19 核对：[Claude effort](https://platform.claude.com/docs/en/build-with-claude/effort) 确认 Sonnet/Opus/Haiku 5.5 的五档强度，Haiku 可关闭思考；[GLM-5.3](https://docs.z.ai/guides/llm/glm-5.3) 确认仅文本输入、始终思考及 low/high/max；[DeepSeek thinking](https://api-docs.deepseek.com/guides/thinking_mode/) 确认 low/high/max 的实际档位。以上核对没有调用付费 API。
+
 思考档位按型号提供。例如 GPT-5.2 有关闭/低/中/高/很高，GLM-5.3 和 Kimi K3 有低/高/最高，后两者不能完全关闭。新型号没有核验能力时只显示“默认”。目标规划和拆分保留原有的最低思考要求；整理、压缩等明确要求关闭思考的步骤使用该型号允许的最低档，不支持关闭的型号仍会产生思考费用。它们保持同一具体型号，不偷偷换厂商。RSI 改进者及明确指定的视觉专业模型继续按固定规则运行。旧的页面“快/好”开关已移除，统一在模型菜单选择。
 
 ## 价格和预算

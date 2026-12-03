@@ -12,6 +12,7 @@ from evowiki.llm.providers import (
     AnthropicProvider,
     DeepSeekProvider,
     ProviderBadRequestError,
+    ProviderBusyError,
     ProviderRejectedError,
     ProviderTransientError,
 )
@@ -98,7 +99,8 @@ def _http_error(sdk, kind, status=None, body=None):
     resp = httpx.Response(status, request=req)
     cls = {500: mod.InternalServerError, 400: mod.BadRequestError,
            401: mod.AuthenticationError, 402: mod.APIStatusError,
-           403: mod.PermissionDeniedError, 429: mod.RateLimitError}[status]
+           403: mod.PermissionDeniedError, 429: mod.RateLimitError,
+           503: mod.InternalServerError, 529: mod.InternalServerError}[status]
     return cls("boom", response=resp, body=body)
 
 
@@ -149,12 +151,15 @@ _ALL = [("openai", ["deepseek.complete", "deepseek.chat"]),
 
 
 @pytest.mark.parametrize("sdk, names", _ALL)
-def test_rate_limit_429_is_transient(sdk, names):
+@pytest.mark.parametrize("status", [429, 503, 529])
+def test_capacity_refusals_wait_like_a_rate_limit(sdk, names, status):
+    body = {"error": {"message": "The model is overloaded. Please try again later."}}
     for name in names:
-        exc = _http_error(sdk, "server", 429)
-        with pytest.raises(ProviderTransientError) as ei:
+        exc = _http_error(sdk, "server", status, body=body)
+        with pytest.raises(ProviderBusyError) as ei:
             _each_call(_Recorder(exc))[name]()
-        assert ei.value.__cause__ is exc
+        assert ei.value.__cause__ is exc and ei.value.rate_limited
+        assert f"HTTP {status}" in str(ei.value) and "overloaded" in str(ei.value)
 
 
 @pytest.mark.parametrize("sdk, names", _ALL)

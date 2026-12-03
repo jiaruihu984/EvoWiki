@@ -2,10 +2,12 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from evowiki.agent import durable
+from evowiki.contracts.memory import EvidenceRef
 from evowiki.conversation.session import MemorySessionStore, SessionInfo, fold
 from evowiki.goals.context import estimate_tokens
 from evowiki.memory.ports import MemoryPorts
 from evowiki.memory.recall import (
+    IDS_NOTE,
     NO_RECALL,
     RECALL_BUDGET,
     RECALL_MAX_ITEMS,
@@ -13,7 +15,7 @@ from evowiki.memory.recall import (
     content_hash,
     recall_block,
 )
-from evowiki.memory.store import Episode, InMemoryMemoryStore
+from evowiki.memory.store import Episode, InMemoryMemoryStore, Item
 from evowiki.retrieval.embed import HashingEmbedder
 
 T = datetime(2026, 10, 27, 20, tzinfo=UTC)          # 2026-10-28 04:00 in Asia/Shanghai
@@ -37,6 +39,35 @@ def _state(first_kept=0):
     return fold(INFO, []).model_copy(update={"first_kept": first_kept})
 
 
+def test_withdrawn_page_decision_cannot_be_reintroduced_by_its_original_episode():
+    mem = InMemoryMemoryStore()
+    _ep(mem, "s1", "m1", "atomic 只学直觉")
+    mem.put_item(Item(item_id="d", user_id=INFO.user_id, kind="decision", content="atomic 只学直觉",
+                      provenance="explicit_history", evidence=(EvidenceRef(
+                          session_id="s1", message_id="m1", role="user", quote="atomic 只学直觉"),),
+                      scope_type="page", scope_id="p1", page_id="p1", session_id="s1",
+                      valid_from=T, created_at=T, status="superseded"))
+    for page_id in ("p1", "p2", None):
+        r = recall_block(_ports(mem), info=INFO, query="atomic 只学直觉", page_id=page_id,
+                         concept_ids=(), state=_state(), known_concepts=frozenset(), now=T)
+        assert r.recalled == ()
+        if page_id == "p1":
+            assert "先前保存的约定都已失效" in r.message.text
+        else:
+            assert r.message is None
+
+
+def test_current_page_agreement_is_identified_as_already_read():
+    mem = InMemoryMemoryStore()
+    mem.put_item(Item(item_id="d", user_id=INFO.user_id, kind="decision", content="atomic 只讲直觉",
+                      provenance="explicit_history", evidence=(), scope_type="page", scope_id="p1",
+                      page_id="p1", session_id="s1", valid_from=T, created_at=T, status="active"))
+    r = recall_block(_ports(mem), info=INFO, query="atomic 怎么讲", page_id="p1",
+                     concept_ids=(), state=_state(), known_concepts=frozenset(), now=T)
+    assert "本轮读取的约定记录" in r.message.text
+    assert "atomic 只讲直觉" in r.message.text and r.message.origin == "memory"
+
+
 def test_lines_are_dated_in_his_zone_labelled_and_carry_ids():
     mem = InMemoryMemoryStore()
     _ep(mem, "s1", "m1", "atomic 怎么定")
@@ -44,7 +75,7 @@ def test_lines_are_dated_in_his_zone_labelled_and_carry_ids():
                      state=_state(), known_concepts=frozenset(), now=T,
                      page_titles={"p1": "知识结构"})
     assert r.message.origin == "memory" and r.message.role == "user"
-    assert r.message.text == f"{RECALLED_NOTE}\n- [2026-10-28 以前的对话 知识结构] 用户：atomic 怎么定 / 助手：答 (ep:s1/m1)"
+    assert r.message.text == f"{RECALLED_NOTE}{IDS_NOTE}\n- [2026-10-28 以前的对话 知识结构] 用户：atomic 怎么定 / 助手：答 (memory_id=ep:s1/m1)"
     assert r.recalled == ({"id": "ep:s1/m1", "kind": "episode",
                            "content_hash": content_hash("用户：atomic 怎么定\n助手：答")},)
 

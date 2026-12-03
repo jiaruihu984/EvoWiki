@@ -25,17 +25,17 @@ def env(pool):
     return prefs_env(pool)
 
 NOTE = ("下面是我希望你给我讲东西的方式：\n"
-        "讲新东西先举数值例子再给公式。\n"
-        "新符号第一次出现要解释。\n"
+        "以后讲新东西先举数值例子再给公式。\n"
+        "以后新符号第一次出现要解释。\n"
         "我的笔记都放在 D 盘的 notes 文件夹。")
-EXAMPLE_FIRST = ("讲新东西先举数值例子再给公式。", "先给一个数值例子，再给公式")
-SYMBOLS = ("新符号第一次出现要解释。", "新符号第一次出现要解释")      # word for word: still a card
+EXAMPLE_FIRST = ("以后讲新东西先举数值例子再给公式。", "先给一个数值例子，再给公式")
+SYMBOLS = ("以后新符号第一次出现要解释。", "以后新符号第一次出现要解释")      # word for word: still a card
 MADE_UP = ("每页最后都要有一道练习题。", "每页最后都放一道练习题")        # not in the note
 
 
 def _call(n: int, quote: str, text: str) -> ToolCall:
     return ToolCall(id=f"c{n}", name="remember_preference",
-                    args={"applies": "lasting", "pasted": True, "quote": quote, "text": text})
+                    args={"applies": "lasting", "scope": "global", "pasted": True, "quote": quote, "text": text})
 
 
 def test_a_pasted_note_becomes_one_pending_card_per_rule_with_its_source_sentence(tmp_path, env):

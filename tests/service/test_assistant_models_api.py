@@ -49,7 +49,7 @@ def test_catalog_has_separate_provider_model_and_reasoning(api):
         "anthropic", "deepseek", "openai", "gemini", "kimi", "glm", "openai_compatible"}
     assert rows[OPENAI] == {
         "id": OPENAI, "name": "gpt-5.2", "provider": "openai", "provider_name": "OpenAI",
-        "available": True, "reason": "", "levels": [
+        "available": True, "reason": "", "vision": True, "levels": [
             {"reasoning": "none", "name": "关闭"}, {"reasoning": "low", "name": "低"},
             {"reasoning": "medium", "name": "中"}, {"reasoning": "high", "name": "高"},
             {"reasoning": "xhigh", "name": "很高"}]}

@@ -207,6 +207,7 @@ export const WIKI_COPY = {
   get pageRewritten() { return tr("wiki.copy.WIKI_COPY.pageRewritten.231"); },
   // after a wrong answer: 粗心答错 / 现在会了 / 还没掌握 (followup.ts)
   get followupSlip() { return tr("wiki.copy.WIKI_COPY.followupSlip.232"); }, get followupLearned() { return tr("wiki.copy.WIKI_COPY.followupLearned.233"); }, get followupUnclear() { return tr("wiki.copy.WIKI_COPY.followupUnclear.234"); },
+  get followupSure() { return tr("wiki.copy.WIKI_COPY.followupSure"); }, get followupVague() { return tr("wiki.copy.WIKI_COPY.followupVague"); }, get followupGuess() { return tr("wiki.copy.WIKI_COPY.followupGuess"); },
   get followupNoAssistant() { return tr("wiki.copy.WIKI_COPY.followupNoAssistant.235"); },
   get followupOffline() { return tr("wiki.copy.WIKI_COPY.followupOffline.236"); }, get followupDemo() { return tr("wiki.copy.WIKI_COPY.followupDemo.237"); },
   get followupFailed() { return tr("wiki.copy.WIKI_COPY.followupFailed.238"); },

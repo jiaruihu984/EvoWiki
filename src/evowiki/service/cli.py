@@ -13,7 +13,7 @@ import psycopg
 
 from evowiki.clock import SystemClock
 from evowiki.llm.providers import ENV_KEYS
-from evowiki.retrieval.embed import embedder_from_env
+from evowiki.retrieval.embed import embedder_from_env, source_embedder_from_env
 from evowiki.runtime.llm import check_runtime_provider, runtime_gateway_config
 from evowiki.store.content import activate, active_version, import_snapshot_file, load_content
 from evowiki.store.db import admin_database_url, database_url, fetch_all, make_pool, role_problem
@@ -34,6 +34,7 @@ def _parser() -> argparse.ArgumentParser:
     ic.add_argument("path", type=Path)
     ic.add_argument("--activate", action="store_true")
     sub.add_parser("index-embeddings", help="embed active-content segments (configured model)")
+    sub.add_parser("index-source-embeddings", help="rebuild stale material vectors, preserving source data")
     il = sub.add_parser("import-llm-logs", help="import llm_calls/llm_attempts jsonl files")
     il.add_argument("--calls", type=Path)
     il.add_argument("--attempts", type=Path)
@@ -130,8 +131,12 @@ def _preflight(dsn: str) -> str | None:
 
 
 def _run_services(args, env, clock) -> int:
+    from evowiki.llm import live_models
     from evowiki.service.deps import build_services  # imports FastAPI only when needed
 
+    env = live_models.write(env, Path(".evowiki-run/cache/live-models.json"))
+    if live_models.ENV in env:   # code that reads os.environ sees the same catalog
+        os.environ[live_models.ENV] = env[live_models.ENV]
     try:
         _ensure_browser()
         svc = build_services(env, clock=clock)
@@ -256,6 +261,12 @@ def _run(args, pool, env, clock) -> int:
             with pool.connection() as conn:
                 n = index_segments(conn, load_content(conn), emb)
             print(f"indexed {n} segments with {emb.id} {emb.model_version}")
+        case "index-source-embeddings":
+            from evowiki.sources.reembed import reembed_stale
+
+            emb = source_embedder_from_env(env, embedder_from_env(env))
+            n = reembed_stale(pool, emb)
+            print(f"indexed {n} source chunks with {emb.id} {emb.model_version}")
         case "import-llm-logs":
             print(import_jsonl(pool, calls=args.calls, attempts=args.attempts))
         case "status":
@@ -272,8 +283,10 @@ def _status(pool, env) -> None:
                   "from segment_embedding where content_version = %s "
                   "group by embedder_id, model_version, dim order by 1, 2", (cv,)) if cv else []
     # The configured id only: model_version would load (and maybe download) the model.
-    emb_id = embedder_from_env(env).id
+    embedder = embedder_from_env(env)
+    emb_id = embedder.id
     print(f"embedder: {emb_id}")
+    print(f"source embedder: {source_embedder_from_env(env, embedder).id}")
     for r in rows:
         print(f"embeddings: {r['embedder_id']} {r['model_version']} dim={r['dim']} "
               f"segments={r['n']}")

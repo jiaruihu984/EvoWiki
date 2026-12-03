@@ -160,18 +160,20 @@ def page_teach(state: WikiState, page_id: str,
                      version=effective_version(state))
 
 
-def wiki_texts(state: WikiState, *, domains: bool = False) -> tuple[str, ...]:
-    """Wiki-wide principle texts, spec order, no pending item: for the curator the effective
-    spec's items without a domain (any scope); with `domains` (the assistant, which answers about
-    any page) every item, a domain item with its domain named (`teach.render.item_text`). A user
-    whose old guidelines overflow the spec (>30, SpecInvalid) gets those guideline texts instead,
-    so neither ever fails on it."""
+def wiki_texts(state: WikiState) -> tuple[str, ...]:
+    """Wiki-wide principle texts, excluding pending and domain-specific rules."""
     try:
         spec = effective_spec(state)
     except SpecInvalid:
         return tuple(g.text for g in state.guidelines)
-    return tuple(item_text(i) for i in spec.items if i.authority != "pending"
-                 and (domains or i.domain is None))
+    return tuple(item_text(i) for i in spec.items if i.authority != "pending" and i.domain is None)
+
+
+def assistant_guidelines(state: WikiState) -> tuple[str, ...]:
+    """Confirmed personal preferences for chat, which has its own default response guidance."""
+    scope_suffix = {"concept": "（用于概念讲解）", "exercise": "（用于练习）", "quick": "（用于速查）"}
+    return tuple(item_text(i) + scope_suffix.get(i.scope, "") for i in effective_spec(state).items
+                 if i.authority == "user")
 
 
 # ---- edits (each returns version + 1) ----

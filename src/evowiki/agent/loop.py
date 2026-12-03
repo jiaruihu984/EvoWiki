@@ -108,7 +108,9 @@ Converse = Callable[[ChatRequest], tuple[ChatTurn, LLMCall]]
 def run_tool(tool: Tool, args: dict[str, Any], ctx: ToolContext, error_max: int) -> ToolResult:
     try:
         return tool.run(args, ctx)
-    except BudgetExceededError:
+    except RequestCancelled as exc:
+        raise Cancelled("cancelled") from exc
+    except (BudgetExceededError, Cancelled):
         raise
     except Exception as exc:  # noqa: BLE001 - a tool failure goes back to the model
         return ToolResult(content=f"工具出错：{exc}"[:error_max], error=str(exc))
@@ -222,6 +224,13 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
 
     paused: list[Paused] = []        # the question that ends the run (one per run)
 
+    def check_cancelled() -> None:
+        # A replay must see the same decision before it reaches recorded tool and model steps.
+        cancelled = (durable.step("agent.cancelled", spec.cancelled) if durable.in_workflow()
+                     else spec.cancelled())
+        if cancelled:
+            raise Cancelled("cancelled")
+
     def result_of(stop: StopReason, text: str) -> LoopResult:
         return LoopResult(stop, text, tuple(calls), executed, tuple(msgs),
                           paused[0] if paused else None)
@@ -261,6 +270,7 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
         question to the learner (a pausing tool's `pause`) is `Paused` instead of finished: traced
         and counted, no `after_tool` (the caller shows and keeps it)."""
         nonlocal executed
+        check_cancelled()
         tool = by_name.get(tc.name)
         effect = tool.spec.effect if tool is not None else None
         yield ToolStarted(tc.id, tc.name, effect, tc.args)
@@ -294,9 +304,12 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
     def resumed(r: Resume) -> Generator[object]:
         """The paused call, answered by his next message: the tool's `resume` (a recorded step)
         makes its result, which fills the call's placeholder."""
+        check_cancelled()
         t = pausing(by_name.get(r.call.name), r.call.name)
-        at = next((i for i, m in enumerate(msgs)
-                   if m.role == "tool" and m.tool_call_id == r.call.id), None)
+        at = next((i for i in reversed(range(len(msgs)))
+                   if msgs[i].role == "tool" and msgs[i].tool_call_id == r.call.id), None)
+        if at is not None and msgs[at].text != PLACEHOLDER:
+            at = None
         if at is None and (first_note is None or not msgs or msgs[-1].role != "user"):
             raise ValueError(f"no placeholder result for the paused call {r.call.id}")
         yield ToolStarted(r.call.id, r.call.name, t.spec.effect, r.call.args)
@@ -305,7 +318,9 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
             try:
                 return t.resume(r.call.args, ctx.model_copy(update={"call_id": r.call.id}),
                                 r.pause, r.reply)
-            except BudgetExceededError:
+            except RequestCancelled as exc:
+                raise Cancelled("cancelled") from exc
+            except (BudgetExceededError, Cancelled):
                 raise
             except Exception as exc:  # noqa: BLE001 - like run_tool: back to the model
                 return ToolResult(content=f"工具出错：{exc}"[:limits.tool_error_max],
@@ -329,9 +344,8 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
             result = yield from execute(tc)
             if paused:                # the run ends on this card, no model call: his message resumes
                 break
-            if result.error is not None and spec.cancelled():   # stopped while the tool ran
-                raise Cancelled("cancelled")
             if result.error is not None:
+                check_cancelled()
                 raise FirstToolRefused(tc.name, result.error)
             notes.append(first_note(tc, result))
         last = msgs[-1]
@@ -341,10 +355,8 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
     if resume is not None:
         yield from resumed(resume)
 
-    said = False
     while True:
-        if spec.cancelled():
-            raise Cancelled("cancelled")
+        check_cancelled()
         turns += 1
         choice: Literal["auto", "none"] = (
             "none" if limits.on_cap == "force_answer" and executed >= limits.max_tool_calls
@@ -372,11 +384,6 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
                 rs.downgrade()
                 _fold_loads(msgs, rs)
                 continue
-            # nothing to add after a tool: the turn's text is already out (Anthropic's end_turn with
-            # no content after a tool result, 1 of 1549 calls in evalset run 11041904a6d7)
-            if (limits.text_is_answer and isinstance(exc, ProviderOutputError)
-                    and exc.status == "empty_output" and said):
-                return result_of("answered", "")
             # a reply that ran out of output tokens is retried; the note goes after the history as
             # a user message and stays there (append-only: the cached prefix and any signed
             # thinking before it are untouched). Not when it streamed text the learner saw
@@ -405,11 +412,12 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
             continue
         if choice == "none":
             raise ToolLimitExceeded(f"model called {len(turn.tool_calls)} tool(s) after the cap")
+        if len({tc.id for tc in turn.tool_calls}) != len(turn.tool_calls):
+            raise ProviderOutputError("model returned duplicate tool call IDs")
         if spec.elide and any(tc.name in spec.elide.write_tools for tc in turn.tool_calls):
             aged[len(msgs)] = turns
         msgs.append(ChatMessage(role="assistant", text=turn.text, tool_calls=turn.tool_calls,
                                 echo=turn.echo))
-        said = said or bool(turn.text.strip())
         rs = spec.restart
         loads = rs is not None and rs.active() and any(
             tc.name in rs.loaders for tc in turn.tool_calls)

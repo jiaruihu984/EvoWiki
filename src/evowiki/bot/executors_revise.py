@@ -24,7 +24,7 @@ from evowiki.deep.store import AssetStore
 from evowiki.store import bot as store
 from evowiki.wikiapp.events import PageRecord, PageSaved, UsageAdded, UsageRecord, WikiEvent
 from evowiki.wikiapp.page_version import page_fingerprint
-from evowiki.wikiapp.refine_apply import make_assets
+from evowiki.wikiapp.refine_apply import current_sources, make_assets, validate_sources
 from evowiki.wikiapp.repo import Commit, Repo, WikiConflict
 from evowiki.wikiapp.revise import (
     SAVE_ACTION,
@@ -115,17 +115,18 @@ class PageReviseExecutor:
             version = page_fingerprint(rec)
             if version != action.page_version or version != rd.base_version:
                 raise ActionRefused("", stale=True)
+            sources = current_sources(self._repo, user_id, page_sources_of(rd.sources))
             try:
                 if rd.scope:
                     from evowiki.wikiapp.refine_apply import written_record
                     if set(rd.scope) != {s.section_id for s in draft.sections}:
                         raise ValueError("scoped revision changes another section")
                     revised = written_record(rec, draft, stored, now=now, job_id=job_id, model="",
-                                             kind="rewrite", sources=page_sources_of(rd.sources),
+                                             kind="rewrite", sources=sources,
                                              cite_issues=rd.cite_issues)
                 else:
                     revised = revised_record(rec, draft, stored, now=now, job_id=job_id, model="",
-                                             rebuild=rd.rebuild, sources=page_sources_of(rd.sources),
+                                             rebuild=rd.rebuild, sources=sources,
                                              cite_issues=rd.cite_issues)
             except ValueError as exc:
                 log.warning("page_revise %s does not fit the page: %s", action.action_id, exc)
@@ -142,7 +143,8 @@ class PageReviseExecutor:
                     record=UsageRecord(action=SAVE_ACTION, page=rec.page_id)))]
             try:
                 self._repo.commit(snap, Commit(wiki=events,
-                                               extra=[effect, write_undo, *asset_writers]))
+                                               extra=[validate_sources(user_id, sources), effect,
+                                                      write_undo, *asset_writers]))
             except WikiConflict:
                 if attempt == COMMIT_TRIES:
                     break
@@ -176,14 +178,15 @@ class PageReviseExecutor:
                 raise ActionRefused(UNDO_STALE)
             # the page's content goes back, with the materials and citation check it came from;
             # what moved beside it since (check answers, done, folder) stays as it is now
+            sources = current_sources(self._repo, user_id, prev.sources)
             back = rec.model_copy(update={"page": prev.page, "changed": prev.changed,
                                           "written": prev.written, "revisions": prev.revisions,
-                                          "feedback": prev.feedback, "sources": prev.sources,
+                                          "feedback": prev.feedback, "sources": sources,
                                           "cite_issues": prev.cite_issues})
             event = WikiEvent(event_id=self._new_id("wev"), ts=self._clock(),
                               body=PageSaved(record=back, action=UNDO_ACTION))
             try:
-                self._repo.commit(snap, Commit(wiki=[event], extra=[mark_undone]))
+                self._repo.commit(snap, Commit(wiki=[event], extra=[validate_sources(user_id, sources), mark_undone]))
             except WikiConflict:
                 if attempt == COMMIT_TRIES:
                     break

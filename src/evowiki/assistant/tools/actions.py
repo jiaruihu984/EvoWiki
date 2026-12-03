@@ -156,6 +156,9 @@ class ActionDeps:
     profile_lines: Callable[[str], Mapping[str, Sequence[str]]] | None = None   # 我's lines he owns, by section
     timezone: Callable[[str], str] = lambda uid: "Asia/Shanghai"   # user id -> Bot settings' zone
     memory_store: Any = None                                       # forget_memory's search; None: it refuses
+    # the session store the memory store commits with (remember_preference's page / goal
+    # decisions); None: those refuse
+    memory_sessions: Any = None
     # user id -> the mean cost (USD) of his recent page writes (restyle_pages' estimate; None:
     # unknown, the card shows no estimate)
     # user id -> the rule judge (`teach.rule_judge`, verdict "same") remember_preference asks when
@@ -502,21 +505,21 @@ class _ActionTool:
     def _say(row: ActionRow, card: ActionCard) -> str:
         if row.status == "proposed" and row.kind == "page_practice":
             what = _PRACTICE.get(str(row.content.get("kind")), "练习")
-            return (f"已写好{what}草稿（{row.action_id}）：{card.title}。它已经显示在这一页里，标成"
+            return (f"已写好{what}草稿：{card.title}。它已经显示在这一页里，标成"
                     "草稿，用户可以直接在页面里试；点「确认替换」才加进页面，点「取消」就不加，"
-                    "确认前笔记不会变。不要说已经加好了。")
+                    f"确认前笔记不会变。不要说已经加好了。（action_id={row.action_id}）")
         if row.status == "proposed":
             what = "已生成草稿" if card.confirm else "已提出，等用户批准"
             told = SPLIT_FRESH + "。" if row.kind == "page_split" else ""
-            return (f"{what}（{row.action_id}）：{card.title}。等用户在卡片上确认，确认前什么都没改。"
-                    f"不要说已经改好了。{told}")
+            return (f"{what}：{card.title}。等用户在卡片上确认，确认前什么都没改。"
+                    f"不要说已经改好了。{told}（action_id={row.action_id}）")
         if row.status == "executed":
             note = (row.result or {}).get("note")
             if note:                     # done, with a part that did not happen (its reason)
-                return f"已执行（{row.action_id}）：{card.title}。但{note}，要照实告诉用户。"
+                return f"已执行：{card.title}。但{note}，要照实告诉用户。（action_id={row.action_id}）"
             if not card.can_undo:
-                return f"已执行（{row.action_id}）：{card.title}。"
-            return f"已执行（{row.action_id}）：{card.title}。用户可以在卡片上撤销。"
+                return f"已执行：{card.title}。（action_id={row.action_id}）"
+            return f"已执行：{card.title}。用户可以在卡片上撤销。（action_id={row.action_id}）"
         return f"{card.title}：状态 {row.status}。"
 
 
@@ -1873,12 +1876,24 @@ def _set_exemplar(a: SetExemplarArgs, snap: Snapshot, ctx: ToolContext, d: Actio
     return Plan(kind="exemplar", title=_clip_title(f"把「{title}」设为样板页"), content=content)
 
 
-APPLIES_TEXT = ("lasting=他说以后都这样（「以后都…」「我喜欢…」）；this_task=只对这一题、这一次回答或这次任务"
-                "（「这题讲简单点」「今天先快一点」），照做就行，不会记下")
+APPLIES_TEXT = ("lasting=他说以后都这样（「以后都…」「我喜欢…」「这一页都…」）；this_task=只对这一题、这一次回答或这次任务"
+                "（「这题讲简单点」「今天先快一点」），照做就行，不会记下；withdraw=他收回 replaces 指的那条，没有定新的")
+SCOPE_TEXT = "他说的范围：只说这一页=page，只说这个目标=goal，没限定或说所有页面=global"
 THIS_TASK = "只对这一次有效：照做就行，不用记"
 NOT_QUOTED_ANY = "quote 要一字不改地抄他在这次对话里自己写的话；他没说过、是你推断的就留空"
 NO_MESSAGE = "现在记不了：这一轮没有他的消息"
 PASTED_NO_QUOTE = "贴来的说明里拆出的规则要带 quote：照抄原文里出这条的那一句"
+NOT_CONFIRMED_NOW = "confirmed_by 要一字不改地抄他这一条消息里确认的话"
+SCOPED_NO_PAGE = "他现在没有打开页面：这一页、这个目标的约定记不了"
+SCOPED_NO_GOAL = "这一页不属于任何目标：按 page 记，或者问他指哪个目标"
+SCOPED_NO_QUOTE = "这一页、这个目标的约定要带 quote：照抄他说这条约定的原话"
+SCOPED_NOT_HIS = "text 要照抄 quote 里他的原话，不改写"
+SCOPED_PASTED = "贴来的说明只记成全局规则（scope=global）"
+SCOPED_NO_TARGET = "replaces 不是这一页（这个目标）现在有效的一条约定：用记忆里 item: 后面的 id"
+WITHDRAW_NO_TARGET = "withdraw 要用 replaces 指出收回的是哪一条"
+WITHDRAW_GLOBAL = "全局讲解规则不在这里收回：他要改就用 replaces 记新的说法，要删在「个性化」里删"
+SCOPED_CHANGED = "这条约定刚被别处改过，没有记下：重新读一遍再说"
+SCOPED_UNAVAILABLE = "现在读不到记忆，这一页、这个目标的约定没有记下"
 
 
 def remember_route(quote: str, ctx: ToolContext) -> tuple[Any, Any, Any] | str:
@@ -1908,15 +1923,20 @@ def remember_route(quote: str, ctx: ToolContext) -> tuple[Any, Any, Any] | str:
 
 
 class RememberPreferenceArgs(_A):
-    applies: Literal["lasting", "this_task"] = Field(description=APPLIES_TEXT)
+    applies: Literal["lasting", "this_task", "withdraw"] = Field(description=APPLIES_TEXT)
+    scope: Literal["page", "goal", "global"] = Field(description=SCOPE_TEXT)
     quote: str = Field(default="", max_length=400, description=(
         "他自己说这条偏好的原话，一字不改地照抄一段（这一条消息里的直接记下；更早消息里的要等他确认）；"
         "他没这么说过、是你推断的就留空（也要等他确认）"))
+    confirmed_by: str = Field(default="", max_length=200, description=(
+        "他这一条只是确认（「对，以后都这样」）、要求是他更早那条消息里说的：quote 抄更早那句，"
+        "这里照抄这一条里确认的话；否则省略"))
     text: str = Field(min_length=1, max_length=300, description=(
         "以后写页面、讲解时照着做的那句要求，就用他原话里的说法（例如「我喜欢组件多一点的页面」）；"
-        "改写过的会先等他确认"))
+        "他改了主意时只写新定下的那句，不带他说作废的旧说法；改写过的会先等他确认"))
     replaces: str = Field(default="", max_length=80, description=(
-        "这条取代哪条已有规则（read_rules 里的 id）：他改了主意时给；新的一条就省略"))
+        "这条取代或收回哪条已有的：全局规则给 read_rules 里的 id，这一页、这个目标的约定给记忆里 item: 后面的 id；"
+        "新的一条就省略"))
     domain: str = Field(default="", max_length=60, description="只用在这个领域的页面（如「数学」）；省略=所有页面")
     pasted: bool = Field(default=False, description=(
         "这条出自他贴来的一段「怎么给我讲」的说明（文档、笔记、别处的规则），不是他直接对你说的一句话："
@@ -1924,25 +1944,32 @@ class RememberPreferenceArgs(_A):
 
 
 class RememberPreferenceTool:
-    """`remember_preference(applies, quote, text, replaces?, domain?, pasted?)`: a lasting teaching
-    preference goes to `wikiapp.preferences.land_preference` (the one landing point; provenance by
-    `remember_route`). Active → a 「记下了」 row, undoable; pending → a card he confirms;
-    `applies=this_task` → nothing is written. `pasted`: one rule split out of a note he pasted
-    (how he likes to be taught; it replaced the retired 「从文字导入」): its `quote` is the source
-    sentence, copied verbatim and checked like any quote (not in his words → refused), stored as the
-    rule's evidence; such a rule always waits for his confirmation, even when it repeats the
-    sentence word for word (a pasted document is not his yes to each line). A new rule never restyles old pages: that is
-    `restyle_pages`, its own draft."""
+    """`remember_preference(applies, scope, quote, confirmed_by?, text, replaces?, domain?, pasted?)`.
+    `scope` is the model's reading of what he said; code checks only structure: the quotes are
+    his words, a page / goal id is the page this message is on (its goal), `replaces` is an item
+    in force there.
+    scope=global: a lasting teaching preference goes to `wikiapp.preferences.land_preference`
+    (the one landing point; provenance by `remember_route`). Active → a 「记下了」 row, undoable;
+    pending → a card he confirms. A quote from an earlier message waits for his yes, unless
+    `confirmed_by` quotes his yes in this message. `pasted`: one rule split out of a note he
+    pasted: its `quote` is the source sentence, stored as the rule's evidence; such a rule always
+    waits for his confirmation.
+    scope=page / goal: an active `decision` memory item scoped to that page / goal, written with
+    `MemoryStore.commit_consolidation` (the page writer and the chat read it from there);
+    `replaces` supersedes the old one (latest wins), `applies=withdraw` takes it out of force with
+    nothing replacing it. `applies=this_task` → nothing is written. A new rule never restyles old
+    pages: that is `restyle_pages`, its own draft."""
 
     def __init__(self, deps: ActionDeps):
         self._d = deps
         self.spec = spec(
-            "remember_preference", "他明确说出一条以后都适用的偏好（页面怎么排、怎么讲、要什么形式，例如"
-            "「我喜欢组件多一点的页面」「以后都先给例子」）时用：记成一条讲解规则，以后写页面都照着做，"
-            "已经写好的页面不会跟着改（要改旧页面用 restyle_pages）。他改了主意就用 replaces 指出旧的那条。"
-            "明确说「以后」「每章」等长期要求时，quote 和 text 都照抄原话里的那句要求，不增加未说出的规则。"
-            "同一条消息还以「比如这一章」要求修改当前页时，既记长期要求，又用页面编辑工具为当前页出草稿，不自动批量改旧页面。"
-            "只针对这一次的要求给 applies=this_task。text 只写怎么讲；他同一句里还说了自己的事（「我是吉他手」「我的狗叫豆豆」）的，那部分另调 remember_about_me，两条都记。", RememberPreferenceArgs, "propose",
+            "remember_preference", "他明确说出讲解、页面以后要怎样（页面怎么排、怎么讲、要什么形式，例如"
+            "「我喜欢组件多一点的页面」「以后都先给例子」「这一页都用表格」）时用。scope 照他说的范围："
+            "global 记成讲解规则，以后写页面都照着做；page / goal 只对这一页 / 这个目标。已经写好的页面不会跟着改"
+            "（要改旧页面用 restyle_pages）。他改了主意就用 replaces 指出旧的那条；只是收回、没有新的，用 applies=withdraw。"
+            "同一条消息还要求修改当前页时，既记下，又用页面编辑工具为当前页出草稿。"
+            "只针对这一次的要求给 applies=this_task。text 只写怎么讲；他同一句里还说了自己的事（「我是吉他手」）的，"
+            "那部分另调 remember_about_me。", RememberPreferenceArgs, "propose",
             "action", acts=True, tier="direct")
 
     @property
@@ -1953,32 +1980,55 @@ class RememberPreferenceTool:
         return run_guarded(RememberPreferenceArgs, args, lambda a: self._run(a, ctx))
 
     @staticmethod
-    def _drafted(ctx: ToolContext, quote: str, text: str) -> str:
+    def _drafted(ctx: ToolContext, quote: str, text: str, words: Sequence[str]) -> str:
         from evowiki.rules.drafted import drafted_authority
-        return drafted_authority(quote=quote, text=text, words=current_words(ctx))
+        return drafted_authority(quote=quote, text=text, words=words)
+
+    def _route(self, a: RememberPreferenceArgs, ctx: ToolContext):
+        """(provenance, evidence, current message, the words the quote is from) or the error."""
+        from evowiki.contracts.memory import EvidenceRef
+        route = remember_route(a.quote, ctx)
+        if isinstance(route, str):
+            return route
+        prov, ev, cur = route
+        words = cur.words if prov == "explicit_current" else tuple(
+            text for mid, text in ctx.past_messages if mid == ev.message_id)
+        if not a.confirmed_by.strip() or prov != "explicit_history":
+            return prov, (ev,), cur, words
+        yes = " ".join(a.confirmed_by.split())
+        if not quoted_now(yes, ctx):
+            return NOT_CONFIRMED_NOW
+        # his yes now makes his earlier words his current rule
+        now_ev = EvidenceRef(message_id=cur.message_id, session_id=ctx.session_id, role="user", quote=yes)
+        return "explicit_current", (now_ev, ev), cur, words
 
     def _run(self, a: RememberPreferenceArgs, ctx: ToolContext) -> ToolResult:
+        if a.applies == "this_task":
+            return ToolResult(content=THIS_TASK)
+        if a.pasted and not a.quote.strip():
+            return fail(PASTED_NO_QUOTE)
+        route = self._route(a, ctx)
+        if isinstance(route, str):
+            return fail(route)
+        if a.scope == "global":
+            return fail(WITHDRAW_GLOBAL) if a.applies == "withdraw" else self._global(a, ctx, *route)
+        return self._scoped(a, ctx, *route)
+
+    def _global(self, a: RememberPreferenceArgs, ctx: ToolContext, prov: Any,
+                evidence: tuple[Any, ...], cur: Any, words: Sequence[str]) -> ToolResult:
         from evowiki.contracts.memory import MemoryScope
         from evowiki.rules.authority import RuleAuthorityError
         from evowiki.wikiapp.preferences import land_preference
         from evowiki.wikiapp.repo import WikiConflict
         from evowiki.wikiapp.teachspec import SpecInvalid
-        if a.applies == "this_task":
-            return ToolResult(content=THIS_TASK)
-        if a.pasted and not a.quote.strip():
-            return fail(PASTED_NO_QUOTE)
-        route = remember_route(a.quote, ctx)
-        if isinstance(route, str):
-            return fail(route)
-        prov, ev, cur = route
         d = self._d
-        # his words in this message make the rule his only when the rule says what he said
-        # (contract §6 decision 1, decided in code); a reworded one waits for his yes
+        # his words make the rule his only when the rule says what he said (contract §6
+        # decision 1, decided in code); a reworded one waits for his yes
         pending = a.pasted or (prov == "explicit_current"
-                               and self._drafted(ctx, ev.quote or "", a.text) != "user")
+                               and self._drafted(ctx, evidence[-1].quote or "", a.text, words) != "user")
         try:
             got = land_preference(d.repo, d.repo.load(ctx.user_id), kind="teaching", text=a.text,
-                                  provenance=prov, evidence=(ev,),
+                                  provenance=prov, evidence=evidence,
                                   scope=MemoryScope(scope_type="global"),
                                   replaces=a.replaces or None, pending=pending,
                                   idempotency_key=_step_key(ctx),
@@ -1991,21 +2041,81 @@ class RememberPreferenceTool:
             return fail(got.reason or "没记成")
         text = " ".join(a.text.split())
         if got.status == "active" and got.action_id is None:      # a rule already in force
-            return ToolResult(content=f"{ALREADY_IN_FORCE}（{got.item_id}）：{text}")
+            return ToolResult(content=f"{ALREADY_IN_FORCE}：{text}（item_id={got.item_id}）")
         if got.existing and got.status == "pending" and prov == "explicit_current" and not pending:
             # his own words now restate a card waiting for him: that is his yes to it
             done = approve(d.ledger, ctx.user_id, got.pending_action_id or "")
             if done.status == "executed":
-                return ToolResult(content=f"已记下（用的是已有的那条 {got.item_id}，{done.action_id}，"
-                                          f"可以用 undo 撤销）：{text}", action=card_of(done))
+                return ToolResult(content=f"已记下（用的是已有的那条，可以用 undo 撤销）：{text}"
+                                          f"（item_id={got.item_id}，action_id={done.action_id}）",
+                                  action=card_of(done))
         row = d.ledger.get(ctx.user_id, got.action_id or "")
         card = card_of(row) if row is not None else None
         if got.status == "active":
-            sup = f"；取代了原来的 {'、'.join(got.superseded)}" if got.superseded else ""
-            return ToolResult(content=f"已记下（{got.action_id}，可以用 undo 撤销）：{text}{sup}",
+            sup = f"；取代了 item_id={'、'.join(got.superseded)}" if got.superseded else ""
+            return ToolResult(content=f"已记下（可以用 undo 撤销）：{text}（action_id={got.action_id}{sup}）",
                               action=card)
-        return ToolResult(content=f"已生成等他确认的卡片（{got.action_id}）：{text}。他确认前这条不会"
-                                  "用在页面里。", action=card)
+        return ToolResult(content=f"还没记下，已生成等他确认的卡片：{text}。他确认前这条不会用在页面里；"
+                                  f"回答里请他看卡片确认，不说已经记下或以后会照做。（action_id={got.action_id}）",
+                          action=card)
+
+    def _scoped(self, a: RememberPreferenceArgs, ctx: ToolContext, prov: Any,
+                evidence: tuple[Any, ...], cur: Any, words: Sequence[str]) -> ToolResult:
+        from evowiki.memory.consolidate import EvidenceIn, Withdrawal
+        from evowiki.memory.store import Item, StatusChange
+        from evowiki.wikiapp.progress import goal_of_page
+        d = self._d
+        store, sessions = d.memory_store, d.memory_sessions
+        if store is None or sessions is None:
+            return fail(SCOPED_UNAVAILABLE)
+        if ctx.page_id is None:
+            return fail(SCOPED_NO_PAGE)
+        if a.pasted:
+            return fail(SCOPED_PASTED)
+        if prov == "inferred":
+            return fail(SCOPED_NO_QUOTE)
+        rule_ev = evidence[-1]
+        if a.applies == "lasting" and self._drafted(ctx, rule_ev.quote or "", a.text, words) != "user":
+            return fail(SCOPED_NOT_HIS)
+        scope_id = (ctx.page_id if a.scope == "page"
+                    else goal_of_page(d.repo.load(ctx.user_id).state, ctx.page_id))
+        if scope_id is None:
+            return fail(SCOPED_NO_GOAL)
+        old = None
+        if a.replaces:
+            old = store.get_item(ctx.user_id, a.replaces.strip().removeprefix("item:"))
+            if (old is None or old.kind != "decision" or old.status != "active"
+                    or (old.scope_type, old.scope_id) != (a.scope, scope_id)):
+                return fail(SCOPED_NO_TARGET)
+        elif a.applies == "withdraw":
+            return fail(WITHDRAW_NO_TARGET)
+        now = d.clock()
+        refs = evidence if prov == "explicit_current" else (*evidence, evidence[0].model_copy(
+            update={"message_id": cur.message_id, "quote": None}))
+        new = None if a.applies == "withdraw" else Item(
+            item_id=d.new_id("mem"), user_id=ctx.user_id, kind="decision",
+            content=" ".join(a.text.split()), provenance=prov, evidence=refs,
+            scope_type=a.scope, scope_id=scope_id, page_id=ctx.page_id, session_id=ctx.session_id,
+            valid_from=now, created_at=now, status="active")
+        changes = () if old is None else (StatusChange(
+            item_id=old.item_id, status="superseded", by="assistant",
+            superseded_by=new.item_id if new is not None else None),)
+        payload: dict[str, Any] = {"item_ids": [new.item_id] if new is not None else [],
+                                   "remembered_message_id": cur.message_id}
+        if new is None and old is not None:
+            payload["withdrawn"] = [Withdrawal(item_id=old.item_id, evidence=[EvidenceIn(
+                message_id=r.message_id, role="user", quote=r.quote)
+                for r in refs if r.quote]).model_dump(mode="json")]
+        if not store.commit_consolidation(sessions, session_id=ctx.session_id, entry_id=d.new_id("ent"),
+                                          payload=payload, items=(new,) if new is not None else (),
+                                          status_changes=changes, at=now,
+                                          expected_items=(old,) if old is not None else ()):
+            return fail(SCOPED_CHANGED)
+        where = "这一页" if a.scope == "page" else "这个目标"
+        if new is None:
+            return ToolResult(content=f"已收回{where}的约定：{old.content}")
+        sup = f"；取代了原来的「{old.content}」" if old is not None else ""
+        return ToolResult(content=f"已记下{where}的约定：{new.content}{sup}（item_id={new.item_id}）")
 
 
 # remember_*: his quote is a piece of THIS message (the grounding rule of `asked`)
@@ -2056,12 +2166,12 @@ class ReportProblemTool:
         if ctx.session_id is None or mid is None:
             return fail('找不到这条反馈的来源消息，没有记录')
         d = self._d
-        sid = record_complaint(d.repo, ctx.user_id, problem=a.problem, quote=a.quote,
-                               page_id=ctx.page_id, session_id=ctx.session_id, message_id=mid,
-                               now=d.clock())
+        record_complaint(d.repo, ctx.user_id, problem=a.problem, quote=a.quote,
+                         page_id=ctx.page_id, session_id=ctx.session_id, message_id=mid,
+                         now=d.clock())
         if d.feedback_notify is not None:
             d.feedback_notify(ctx.user_id)
-        return ToolResult(content=f"{REPORTED}（{sid}），改进系统的那一步会看到。")
+        return ToolResult(content=f"{REPORTED}，改进系统的那一步会看到。")
 
 
 class RememberAboutMeArgs(_A):
@@ -2221,7 +2331,7 @@ class RememberAboutMeTool(_ActionTool):
         if r.error is not None or r.action is None:
             return r
         return ToolResult(content=f"已记进档案「{a.section}」：{scoped_line(a.topic, a.text)}"
-                                  f"（{r.action.action_id}，可以用 undo 撤销）", action=r.action)
+                                  f"，可以用 undo 撤销（action_id={r.action.action_id}）", action=r.action)
 
     def _pending(self, a: "RememberAboutMeArgs", route: tuple, ctx: ToolContext) -> ToolResult:
         """Words from an earlier message, or inferred: a card he confirms
@@ -2244,8 +2354,8 @@ class RememberAboutMeTool(_ActionTool):
             return fail(got.reason or "没记成")
         row = d.ledger.get(ctx.user_id, got.action_id or "")
         card = card_of(row) if row is not None else None
-        return ToolResult(content=f"已生成等他确认的卡片（{got.action_id}）：档案「{a.section}」"
-                                  f"{line}。他确认前不会记进档案。", action=card)
+        return ToolResult(content=f"还没记下，已生成等他确认的卡片：档案「{a.section}」"
+                                  f"{line}。他确认前不会记进档案。（action_id={got.action_id}）", action=card)
 
 
 # ============================== other tools ==============================
@@ -2376,10 +2486,10 @@ class AddSourceTool:
         title = clip(" ".join(got.title.split()), TITLE_CHARS).replace("\n", " ")
         named = f"\n{SOURCE_CONTENT_NOTE}\n资料标题：{title}" if title else ""
         if got.status == "failed":
-            return fail(f"资料（{got.source_id}）没读成：{got.error or '读不了'}{named}")
+            return fail(f"资料没读成：{got.error or '读不了'}（source_id={got.source_id}）{named}")
         state = "正在读" if got.status == "reading" else "已经读好了"
         source = Source(title=title or "资料", url=url) if url else None
-        return ToolResult(content=f"已加入资料（{got.source_id}），{state}。{named}",
+        return ToolResult(content=f"已加入资料，{state}。（source_id={got.source_id}）{named}",
                           sources=(source,) if source is not None else ())
 
 
@@ -2456,7 +2566,8 @@ def build_action_tools(deps: ActionDeps) -> list[Any]:
               "时用；给出改完以后的全部条件。条件只是一段文字，以后拆块时参考，不限制每天学或写几页。"
               "还没确认的分块草稿用 edit_goal_blocks 的 limits。直接生效，可撤销。",
               GoalLimitsArgs, _goal_limits, "settings"),
-        draft("edit_path_blocks", "改已经确认的目标的学习路径：删一块、改名、加一块、调顺序，马上生效，可撤销。"
+        draft("edit_path_blocks", "改已经确认的目标的学习路径：合并、删一块、改名、加一块、调顺序。"
+              "合并用 merge，保留原来的内容；不能用改名加删除代替合并。马上生效，可撤销。"
               "还没确认的分块草稿用 edit_goal_blocks。", EditPathBlocksArgs, _edit_path_blocks, "settings"),
         draft("pause_goal", "暂停（paused=true）或继续（false）一个目标：暂停后不再空闲写它的页、"
               "不提「目标搁置」，复习照常。", PauseGoalArgs, _pause_goal),
@@ -2479,7 +2590,7 @@ def build_action_tools(deps: ActionDeps) -> list[Any]:
               RestyleArgs, _restyle),
         draft("forget_memory", "他要忘掉一件事（「忘掉我家猫叫年糕」「别再提蓝鲸计划」）时用：按 keywords 找出记忆里提到它的"
               "内容和等确认的卡片，出一张草稿列出来，他确认后不再被想起、也不再整理进记忆，可撤销。keywords 写能认出这件事的"
-              "词（「年糕」），不写「猫」这种太宽的词。这张卡确认生效之前，不要说「之后不会再记」。", ForgetMemoryArgs, _forget_memory),
+              "词（「年糕」）。本页改约定保留历史。用户确认这张卡后才生效。", ForgetMemoryArgs, _forget_memory),
         CancelCardTool(deps),
         draft("forget_about_me", "他要忘掉档案「我」里的一句（「忘掉我是大三学生」）时用：出一张删除草稿，他确认后才删，可撤销。",
               ForgetAboutMeArgs, _forget_about_me),

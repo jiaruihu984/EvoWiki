@@ -85,7 +85,8 @@ def load_goal_week(conn: Any, user_id: str, *, now: datetime, settings: BotSetti
 
     events = [s.event for s in aspect_events(conn, user_id, upto_seq=snap.aspect_seq)]
     wrong = [w for w in _wrong_answers(conn, user_id, events, now, settings,
-                                      hidden_pages=state.trashed_pages) if w.at >= start]
+                                      hidden_pages=state.trashed_pages, state=state)
+             if w.at >= start]
     fading_cells = {f.cell for f in fading(k, now, state.review, postponed=state.review_postponed)}
 
     opened: list[tuple[str, datetime]] = []

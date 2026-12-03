@@ -83,6 +83,8 @@ def _shuffled(item: CheckItem) -> CheckItem:
     order = list(range(len(item.options)))
     random.Random(int.from_bytes(digest[:8], "big")).shuffle(order)
     return item.model_copy(update={"options": tuple(item.options[j] for j in order),
+                                   "misconceptions": tuple(item.misconceptions[j] for j in order)
+                                   if item.misconceptions else (),
                                    "answer": order.index(item.answer)})
 
 

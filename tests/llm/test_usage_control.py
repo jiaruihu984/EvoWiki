@@ -77,7 +77,7 @@ def test_purpose_tiers_follow_r1():
     # planning / splitting purposes are not here: THINKING_PURPOSES routes them (always good)
     assert good == set()
     assert fast == {"sources.toc", "sources.summary", "sources.glossary",
-                    "sources.exam", "sources.exam_attach"}
+                    "sources.exam", "sources.exam_attach", "reading.keys"}
 
 
 def test_purpose_default_beats_group_default():

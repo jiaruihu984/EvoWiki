@@ -116,7 +116,7 @@ def _models(svc: Svc, uid: str, area: Area = "assistant") -> ModelsOut:
     areas = tuple(pick(of) for of in AREAS)
     own = next(a for a in areas if a.area == area)
     return ModelsOut(models=tuple(ModelOut(
-        id=m.id, name=m.name, provider=m.provider, provider_name=m.provider_name,
+        id=m.id, name=m.name, provider=m.provider, provider_name=m.provider_name, vision=m.vision,
         available=m.available, reason=tr({"pricing_missing": "Model pricing is not configured. Open model settings.",
                                         "provider_unavailable": "The model connection is not ready. Check its API key and SDK."}.get(m.reason, m.reason), lang=lang),
         levels=tuple(LevelOut(reasoning=level, name=tr(LEVEL_NAMES[level], lang=lang)) for level in m.levels))

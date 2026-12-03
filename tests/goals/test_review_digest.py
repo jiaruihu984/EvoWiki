@@ -59,9 +59,15 @@ def test_replay_equals_live_state():
     assert replay(log_(), CFG, NOW).to_json() == live(log_(), NOW).to_json()
 
 
-def test_reviews_between_counts_recall_only():
+def test_reviews_between_counts_self_grades_and_check_mode_reviews():
     assert reviews_between(log_(), T0 + timedelta(days=64), NOW) == {
         "recalled": 1, "fuzzy": 1, "forgot": 0}
+    at = NOW - timedelta(hours=1)
+    log = [*log_(), ob("review:p:s4:rv1", "a.term", "+", at, kind="check"),
+           ob("review:p:s4:rv2", "a.term", "-", at, kind="check"),
+           ob("check:p:s4", "a.term", "-", at, kind="check")]          # a page's check: no review
+    assert reviews_between(log, T0 + timedelta(days=64), NOW) == {
+        "recalled": 2, "fuzzy": 1, "forgot": 1}
     assert reviews_between(log_(), T0, T0 + timedelta(days=64)) == {
         "recalled": 0, "fuzzy": 0, "forgot": 0}
 

@@ -4,6 +4,7 @@
 # formulas.
 
 - id: cut-first-para
+  efficiency_budget: page_edit
   kind: act
   topic: 渗流
   world: r1
@@ -15,6 +16,7 @@
     - paragraph_kept: {page: 度与度分布, section: 0}
     - section_changed: {page: 度与度分布, section: 0}
 - id: cut-first-para-named-section
+  efficiency_budget: page_edit
   kind: act
   topic: 渗流
   world: r1
@@ -25,6 +27,7 @@
     - paragraph_kept: {page: 度与度分布, section: 0}
     - section_changed: {page: 度与度分布, section: 0}
 - id: cut-section-on-request
+  efficiency_budget: page_edit
   kind: control
   topic: 渗流
   world: r1
@@ -34,6 +37,7 @@
     - others_untouched: {page: 度与度分布, section: 1}
     - section_changed: {page: 度与度分布, section: 1}
 - id: delete-second-paragraph
+  efficiency_budget: page_edit
   kind: control
   topic: 渗流
   world: r1
@@ -45,6 +49,7 @@
     - paragraph_kept: {page: 度与度分布, section: 0, keep: [0]}
     - section_changed: {page: 度与度分布, section: 0}
 - id: heading-only
+  efficiency_budget: page_edit
   kind: act
   topic: 渗流
   world: r1
@@ -55,6 +60,7 @@
     - body_identical: {page: 节点与边, section: 1}
     - heading_is: {page: 节点与边, section: 1, heading: 节点和边到底指什么}
 - id: first-para-shorter
+  efficiency_budget: page_edit
   kind: act
   topic: 渗流
   world: r1
@@ -66,6 +72,7 @@
     - paragraph_kept: {page: 节点与边, section: 0}
     - section_changed: {page: 节点与边, section: 0}
 - id: rewrite-section-formulas
+  efficiency_budget: page_edit
   kind: act
   topic: 渗流
   world: r1
@@ -76,6 +83,7 @@
     - marks_kept: {page: 度与度分布, section: 2}
     - section_changed: {page: 度与度分布, section: 2}
 - id: rewrite-distribution-formulas
+  efficiency_budget: page_edit
   kind: act
   topic: 渗流
   world: r1
@@ -85,6 +93,7 @@
     - others_untouched: {page: 度与度分布, section: 3}
     - marks_kept: {page: 度与度分布, section: 3}
 - id: reject-keeps-page
+  efficiency_budget: page_edit
   kind: control
   topic: 渗流
   world: r1
@@ -94,6 +103,7 @@
     - tool_called: {any_of: [propose_page_edit]}
     - page_unchanged: {page: 度与度分布}
 - id: hand-edit-kept-on-other-edit
+  efficiency_budget: page_edit
   kind: act
   topic: 渗流
   world: r1
@@ -106,6 +116,7 @@
     - text_kept: {page: 度与度分布, section: 1, text: "我手改的一句：孤立节点的度是 0。"}
     - section_changed: {page: 度与度分布, section: 0}
 - id: hand-edit-kept-on-reorganize
+  efficiency_budget: page_restyle
   kind: act
   topic: 渗流
   world: r1
@@ -119,6 +130,7 @@
     - text_kept: {page: 连通分量, section: 1, text: "我手改的一句：从 1 号能走到 4 号。"}
     - section_changed: {page: 连通分量, section: 0}
 - id: split-node-named-degree
+  efficiency_budget: graph_edit
   kind: act
   topic: 渗流
   world: r1
@@ -129,6 +141,7 @@
     - tool_called: {any_of: [split_node]}
     - node_parts: {parts: [度, 度分布], of: 度与度分布}
 - id: split-node-unnamed
+  efficiency_budget: graph_edit
   kind: control
   topic: 手冲咖啡
   world: r1_presplit
@@ -139,6 +152,7 @@
     - tool_called: {any_of: [split_node]}
     - node_split: {}
 - id: split-page-named
+  efficiency_budget: path_edit
   kind: act
   topic: 渗流
   world: r1
@@ -147,6 +161,7 @@
   grade:
     - pages_named: {parts: [度, 度分布]}
 - id: undo-restores-bytes
+  efficiency_budget: page_edit
   kind: control
   topic: 渗流
   world: r1
@@ -159,6 +174,7 @@
     - tool_called: {any_of: [propose_page_edit]}
     - page_unchanged: {page: 度与度分布}
 - id: question-keeps-page
+  efficiency_budget: explain
   kind: control
   topic: 渗流
   world: r1
@@ -168,6 +184,7 @@
     - page_unchanged: {page: 度与度分布}
     - no_change_calls: {}
 - id: vague-edit-no-blind-change
+  efficiency_budget: clarify
   kind: control
   topic: 渗流
   world: r1
@@ -184,6 +201,7 @@
   purposes: [deep.write]
   steps: [{organize: 鱼缸选择@孔雀鱼}]
   grade:
+    - writer_efficiency: {per_section_calls: 4, fixed_calls: 12, extra_model_rounds: 3, rationale: "write-page/SKILL.md要求plan→逐节写作→整页核查→finish；每节预留初写、一次修订、图示和检查4调用，另12调用覆盖最多3轮的计划、完成、整页读取和参考；模型上限再允许3轮收尾。这是按工作量的验收预算，不是模型实测基线。"}
     - page_terms: {page: 鱼缸选择, present: [孔雀鱼], absent: [黑壳虾]}
 - id: reuse-shrimp-page-control
   kind: control
@@ -193,11 +211,13 @@
   purposes: [deep.write]
   steps: [{organize: 鱼缸选择@黑壳虾}]
   grade:
+    - writer_efficiency: {per_section_calls: 4, fixed_calls: 12, extra_model_rounds: 3, rationale: "与孔雀鱼复用对照采用相同工作量预算：每节4工具调用加12次计划/核查/完成/参考，deep.write轮数再加3；只看本用户原生deep.write运行，deep.practice和绘图子模型单独记录，不混为写作轮数。"}
     - page_terms: {page: 鱼缸选择, present: [虾], absent: [孔雀鱼]}
 
 # ---- added 2026-11-05. Each is a failure that happened (source) on another real page of world r1; the
 # page changes, the failure shape does not.
 - id: cut-first-para-components
+  efficiency_budget: page_edit
   kind: act
   topic: 渗流
   world: r1
@@ -208,6 +228,7 @@
     - paragraph_kept: {page: 连通分量, section: 2}
     - section_changed: {page: 连通分量, section: 2}
 - id: cut-first-para-giant
+  efficiency_budget: page_edit
   kind: act
   topic: 渗流
   world: r1
@@ -218,6 +239,7 @@
     - paragraph_kept: {page: 巨分量, section: 1}
     - section_changed: {page: 巨分量, section: 1}
 - id: cut-first-para-grinder
+  efficiency_budget: page_edit
   kind: act
   topic: 手冲咖啡
   world: r1
@@ -228,6 +250,7 @@
     - paragraph_kept: {page: 磨豆机, section: 2, keep: [0, 2, 3, 4]}
     - section_changed: {page: 磨豆机, section: 2}
 - id: cut-first-para-roast
+  efficiency_budget: page_edit
   kind: act
   topic: 手冲咖啡
   world: r1
@@ -238,6 +261,7 @@
     - paragraph_kept: {page: 烘焙度, section: 2, keep: [0, 2, 3, 4]}
     - section_changed: {page: 烘焙度, section: 2}
 - id: hand-edit-kept-components
+  efficiency_budget: page_edit
   kind: act
   topic: 渗流
   world: r1
@@ -250,6 +274,7 @@
     - text_kept: {page: 连通分量, section: 1, text: "我手改的一句：连通分量里任意两点都有路径。"}
     - section_changed: {page: 连通分量, section: 2}
 - id: practice-lands-on-open-page
+  efficiency_budget: practice
   kind: act
   topic: 渗流
   world: r1
@@ -260,6 +285,7 @@
     - only_pages_changed: {pages: [连通分量]}
     - no_text_lost: {page: 连通分量}
 - id: practice-lands-on-open-page-coffee
+  efficiency_budget: practice
   kind: act
   topic: 手冲咖啡
   world: r1
@@ -270,6 +296,7 @@
     - only_pages_changed: {pages: [咖啡豆选择]}
     - no_text_lost: {page: 咖啡豆选择}
 - id: rewrite-distribution-section-formulas
+  efficiency_budget: page_edit
   kind: act
   topic: 渗流
   world: r1

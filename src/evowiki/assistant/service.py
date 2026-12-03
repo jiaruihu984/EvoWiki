@@ -185,6 +185,9 @@ class AssistantService:
                                language=self._deps.data.language(user_id)),
                           lambda ids: self._cards(user_id, ids))
         cited = {i for m in out.messages if m.role == "assistant" for i in cited_ids(m.text)}
+        cited.update(s.source_id for m in out.messages if m.role == "assistant"
+                     for call in m.tools if call.ok and call.name in ("read_source", "search_source")
+                     for s in call.sources if s.source_id and s.source_page is not None)
         gone = self._deps.citations.gone(user_id, cited) if cited else set()
         return self._with_ledger_states(user_id, out).model_copy(
             update={"gone_sources": tuple(sorted(gone))})

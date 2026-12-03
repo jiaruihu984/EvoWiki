@@ -16,16 +16,18 @@ import os
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import BaseModel
 
+from evowiki.clock import SystemClock
 from evowiki.harness.judge import judge_configs, judge_for, judge_providers
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.models import GatewayConfig, LLMRequest
-from evowiki.llm.prices import load_prices
+from evowiki.llm.prices import runtime_prices
 from evowiki.llm.usage import Account
-from evowiki.llm.usage_control import UsageControl
+from evowiki.llm.usage_control import UsageControl, check_prices
 from tests.llm_cases.evalset.spec import DATA
 from tests.llm_cases.live.harness import MemoryMeter
 from tests.runtime.llm_helpers import MemoryAttemptLog, MemoryCallLog
@@ -95,21 +97,26 @@ def append_line(path: Path, d: dict) -> None:
 class Judge:
     """`ask(question, text)` → (yes, reason). `writer` is the provider that wrote the text."""
 
-    def __init__(self, env: dict[str, str], *, writer: str = "anthropic", cache: Path = CACHE):
+    def __init__(self, env: dict[str, str], *, writer: str = "anthropic", cache: Path = CACHE,
+                 on_usage: Callable[[dict], None] | None = None):
         configs = judge_configs(env)
         self.ref = judge_for(writer, configs)     # JudgeUnavailable when the other vendor has no key
         self.meter = MemoryMeter()
         config = GatewayConfig(generator=self.ref, verifier=self.ref, allow_single_provider=True)
+        prices = runtime_prices(env)
+        check_prices([config], prices)
+        clock = SystemClock()
         self.gateway = Gateway(
             config, MemoryCallLog(), mode="record", providers=judge_providers(env),
             record_max_attempts=1,
-            usage=UsageControl(self.meter, load_prices(), tier_configs={"fast": config, "good": config},
-                               tiers=self.meter),
-            attempts=MemoryAttemptLog())
+            usage=UsageControl(self.meter, prices, clock=clock),
+            attempts=MemoryAttemptLog(), clock=clock)
         self.own_cache = own_segment(cache)
         self.cache = load_cache(cache)
         self.asked = 0
         self.seconds = 0.0
+        self._on_usage = on_usage
+        self._usage_lock = threading.Lock()
 
     def ask(self, question: str, text: str, *, language: str = "zh") -> tuple[bool, str]:
         if language not in ("zh", "en"):
@@ -128,6 +135,9 @@ class Judge:
                 Verdict, account=Account(user_id="evalset-judge", group="other"))
         finally:
             self.seconds += time.perf_counter() - start
+            if self._on_usage is not None:
+                with self._usage_lock:
+                    self._on_usage(self.spend())
         self.asked += 1
         d = {"key": key, "yes": out.yes, "reason": out.reason, "question": question,
              "model": self.ref.model, "provider": self.ref.provider, "language": language, "version": VERSION}

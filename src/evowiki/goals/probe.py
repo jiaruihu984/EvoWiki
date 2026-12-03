@@ -223,6 +223,7 @@ class ProbeQuestion(BaseModel):
     stem: str = Field(min_length=1)
     options: tuple[str, ...] = Field(min_length=2)
     answer: int = -1
+    misconceptions: tuple[str, ...] = ()
     means: tuple[Means, ...] = ()
     verified: bool = False
     intent: Intent | Literal[""] = ""
@@ -239,7 +240,8 @@ class ProbeQuestion(BaseModel):
     def item(self) -> CheckItem:
         """The quiz as a CheckItem (a quiz with a cell only)."""
         return CheckItem(cell=self.cell, stem=self.stem, options=self.options,
-                         answer=self.answer, verified=self.verified)
+                         answer=self.answer, verified=self.verified,
+                         misconceptions=self.misconceptions)
 
 
 class NodeLevel(BaseModel):
@@ -698,6 +700,7 @@ def answered_question(pick: CheckPick, item: CheckItem | None = None, *,
         if pick.intent == "mastery" else ()
     return ProbeQuestion(kind="quiz", target=pick.cell or pick.node, stem=item.stem,
                          options=item.options, answer=item.answer, verified=True,
+                         misconceptions=item.misconceptions,
                          intent=pick.intent, node=pick.node, presupposes=pre)
 
 

@@ -47,5 +47,10 @@ def item_text(item: SpecItem) -> str:
     return f"{item.text}（只用于「{item.domain}」的内容）" if item.domain else item.text
 
 
+def writing_item_text(item: SpecItem) -> str:
+    text = item_text(item)
+    return text if item.authority == "user" else f"（默认讲法）{text}"
+
+
 def guideline_lines(items: Iterable[SpecItem], params: RepParams) -> tuple[str, ...]:
-    return (*(item_text(i) for i in items), *param_lines(params))
+    return (*(writing_item_text(i) for i in items), *param_lines(params))

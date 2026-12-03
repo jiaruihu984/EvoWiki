@@ -1,6 +1,8 @@
 """A changed embedding model re-embeds stored sources by itself; until then search is BM25-only
 for the stale rows (never a cross-space comparison)."""
 
+from dataclasses import replace
+
 import pytest
 
 from evowiki.retrieval.embed import HashingEmbedder
@@ -72,6 +74,51 @@ def test_stale_rows_are_found_re_embedded_and_searchable(pool):
     assert reembed_stale(pool, NEW) == 0                                  # idempotent
 
 
+def test_rebuild_does_not_overwrite_same_generation_revisions(pool):
+    make_user(pool, "u1")
+    with pool.connection() as conn:
+        _seed(conn, "s1", "u1", S1)
+    embed_pending(pool, "u1", "s1", OLD)
+    new_chunk = "当前页面的正确段落"
+    new_section = "当前章节的正确内容"
+
+    class DuringRebuild(HashingEmbedder):
+        calls = 0
+
+        def embed_documents(self, texts):
+            self.calls += 1
+            with pool.connection() as conn:
+                if self.calls == 1:  # same-generation rechunk after capture
+                    chunks = store.chunks_of(conn, "u1", ["s1"])
+                    chunks[0] = replace(chunks[0], text=new_chunk)
+                    store.replace_chunks(conn, "u1", "s1", chunks,
+                                         NEW.embed_documents([c.text for c in chunks]), NEW)
+                elif self.calls == 2:  # same section ID with new text after capture
+                    store.update_section_text(conn, "u1", "s1", "s1-sec",
+                                              text=new_section, tokens=12, read_by="text")
+                    store.set_section_embeddings(conn, "u1", "s1", [
+                        ("s1-sec", NEW.embed_query(new_section)),
+                    ], NEW)
+            return super().embed_documents(texts)
+
+    assert reembed_stale(pool, DuringRebuild()) == 2
+    with pool.connection() as conn:
+        assert vector_hits(conn, "u1", NEW.embed_query(new_chunk), source_ids=["s1"],
+                           k=1, embedder=NEW)[0].score == pytest.approx(1.0)
+        sections = store.section_vectors(conn, "u1", "s1", (NEW.id, NEW.model_version, NEW.dim))
+        assert sections["s1-sec"] == pytest.approx(NEW.embed_query(new_section))
+
+
+def test_ready_source_with_only_missing_vectors_is_resumed(pool):
+    make_user(pool, "u1")
+    with pool.connection() as conn:
+        _seed(conn, "s1", "u1", S1)
+        chunks = store.chunks_of(conn, "u1", ["s1"])
+        store.put_chunks(conn, "u1", "s1", chunks)
+    assert reembed_stale(pool, NEW) == len(chunks)
+    assert reembed_stale(pool, NEW) == 0
+
+
 def test_sweep_skips_a_source_being_imported_and_deleted_ones(pool):
     make_user(pool, "u1")
     with pool.connection() as conn:
@@ -115,3 +162,19 @@ def test_failure_is_raised_not_swallowed(pool):
         reembed_stale(pool, Boom())
     with pool.connection() as conn:                                      # rows untouched
         assert store.sources_with_stale_vectors(conn, OLD) == []
+
+
+def test_headed_embedding_skips_chunks_whose_section_vanished(pool, monkeypatch):
+    make_user(pool, "u1")
+    with pool.connection() as conn:
+        _seed(conn, "s1", "u1", S1)
+
+    class Headed(HashingEmbedder):
+        def passage_input(self, heading, text):
+            return f"{heading}\n\n{text}"
+
+        def embed_documents_with_windows(self, texts):
+            return self.embed_documents(texts), [False] * len(texts)
+
+    monkeypatch.setattr(store, "section_titles", lambda *args: {})  # deleted after listing
+    assert embed_pending(pool, "u1", "s1", Headed(dim=32)) == 0

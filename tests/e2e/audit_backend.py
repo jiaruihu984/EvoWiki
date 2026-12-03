@@ -208,7 +208,7 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
         if tools:
             return ChatTurn(text="记下了：讲新东西时先举一个数值例子。")
         return ChatTurn(tool_calls=(ToolCall(id="p1", name="remember_preference", args={
-            "applies": "lasting", "quote": "讲新东西时先举一个数值例子",
+            "applies": "lasting", "scope": "global", "quote": "讲新东西时先举一个数值例子",
             "text": "讲新东西时先举一个数值例子"}),))
     if q == UNDO:
         if not tools:       # copied from the selection: must be refused (Grounded)

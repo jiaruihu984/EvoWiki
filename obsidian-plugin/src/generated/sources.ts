@@ -33,6 +33,19 @@ export interface SourceOut {
   can_retry: boolean;
 }
 
+/** service/routes_sources.py SourceSearchIn */
+export interface SourceSearchIn {
+  query: string;
+  source_ids?: string[] | null;
+  k?: number;
+}
+
+/** service/routes_sources.py SourceSearchOut */
+export interface SourceSearchOut {
+  hits: SourceSearchHit[];
+  diagnostics: SourceSearchDiagnostics;
+}
+
 /** service/source_schemas.py SourceDetail */
 export interface SourceDetail {
   id: string;
@@ -55,6 +68,12 @@ export interface SourceDetail {
   glossary: GlossaryEntryOut[];
   glossary_coverage: GlossaryCoverageOut | null;
   exam: ExamSummaryOut | null;
+}
+
+/** service/source_schemas.py SourcePreview */
+export interface SourcePreview {
+  chunks: SourceChunkPreview[];
+  next_offset: number | null;
 }
 
 /** service/source_schemas.py SourcePatchIn: A new title, and / or where its original now lies in the vault (the plugin saved a copy). */
@@ -112,6 +131,29 @@ export interface SourceFailed {
   code: string | null;
 }
 
+/** service/routes_sources.py SourceSearchHit */
+export interface SourceSearchHit {
+  chunk_id: string;
+  source_id: string;
+  section_id: string;
+  page: number | null;
+  text: string;
+  score: number;
+}
+
+/** service/routes_sources.py SourceSearchDiagnostics */
+export interface SourceSearchDiagnostics {
+  cache_hit: boolean;
+  source_count: number;
+  chunk_count: number;
+  vector_hits: number;
+  lexical_hits: number;
+  elapsed_ms: number;
+  embedder_id: string;
+  model_version: string;
+  dim: number;
+}
+
 /** service/source_schemas.py SectionOut */
 export interface SourceSectionOut {
   id: string;
@@ -144,6 +186,14 @@ export interface GlossaryCoverageOut {
   sent_chars: number;
   total_chars: number;
   cut_sections: number;
+}
+
+/** service/source_schemas.py SourceChunkPreview */
+export interface SourceChunkPreview {
+  chunk_id: string;
+  section_title: string;
+  page: number | null;
+  text: string;
 }
 
 /**

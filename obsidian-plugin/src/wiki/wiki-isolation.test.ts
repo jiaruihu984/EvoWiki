@@ -134,10 +134,10 @@ describe("wiki isolation", () => {
   it("10. sources/ (资料) writes the vault only through save-original.ts: NoteVault ensureFolder + one createBinary, never over a file", () => {
     const dir = join(WIKI, "sources");
     const files = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).sort();
-    expect(files).toEqual(["obsidian-sources.ts", "ports.ts", "render-sources.ts", "save-original.ts", "sources-controller.ts", "sources-copy.ts"]);
+    expect(files).toEqual(["inspector.ts", "obsidian-sources.ts", "ports.ts", "render-sources.ts", "save-original.ts", "sources-controller.ts", "sources-copy.ts"]);
     for (const f of files) {
       const c = code(readFileSync(join(dir, f), "utf8"));
-      expect(c, f).not.toMatch(/vault\.(create|createBinary|createFolder|modify|process|delete|trash|rename|append|copy)\s*\(|adapter|fileManager|processFrontMatter|modifyBinary|trashFile|fetch|requestUrl/);
+      expect(c, f).not.toMatch(/\bvault\.(create|createBinary|createFolder|modify|process|delete|trash|rename|append|copy)\s*\(|adapter|fileManager|processFrontMatter|modifyBinary|trashFile|\bfetch\b|requestUrl/);
       if (f !== "save-original.ts") expect(c, f).not.toMatch(/\.createBinary\s*\(|\.ensureFolder\s*\(/);
     }
     const so = code(readFileSync(join(dir, "save-original.ts"), "utf8"));

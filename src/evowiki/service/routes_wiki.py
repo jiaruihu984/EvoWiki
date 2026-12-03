@@ -21,8 +21,11 @@ from evowiki.service.engine import params_out, prompts_out
 from evowiki.service.http_common import llm_flow
 from evowiki.service.rsi_runs import rsi_tick, stale_rewrite
 from evowiki.service.sse import closing_stream, event
+from evowiki.sources import store as source_store
+from evowiki.sources.citation_preview import crop_passage
 from evowiki.sources.exam_store import exam_counts, frequent_nodes
 from evowiki.sources.excerpts import MSG_SPAN_GONE, SpanGone
+from evowiki.sources.parsed import ParseError
 from evowiki.store import bot as bot_store
 from evowiki.store.rsi import PgRsiStore, current_infer
 from evowiki.store.usage import chosen_tiers, usage_tz
@@ -85,13 +88,21 @@ from evowiki.wikiapp.reading import (
     analyze_unit_with_source,
     start_unit_page,
 )
+from evowiki.wikiapp.reading_keys import mark_keys
 from evowiki.wikiapp.reading_view import unit_out
 from evowiki.wikiapp.repo import PageRunStopped, PgRepo, Snapshot, WikiConflict, WikiInvalid
 from evowiki.wikiapp.review import grade_review, review_page, review_today
 from evowiki.wikiapp.settings import get_settings, put_settings
 from evowiki.wikiapp.source_view import page_sources_out, read_source_info, reading_labels
 from evowiki.wikiapp.state import WikiState
-from evowiki.wikiapp.views import catalog_out, file_out, goal_draft_out, k_grid_out, page_out
+from evowiki.wikiapp.views import (
+    catalog_out,
+    citation_groups,
+    file_out,
+    goal_draft_out,
+    k_grid_out,
+    page_out,
+)
 from evowiki.wikiapp.wiki_schemas import (
     AnswersIn,
     AssetGeneratedIn,
@@ -495,10 +506,43 @@ def get_page(page_id: str, svc: Svc, uid: User) -> PageOut:
 def _with_sources(svc: Services, uid: str, out: PageOut, record: PageRecord) -> PageOut:
     """`out` with the materials the page was written from (`PageOut.sources`: what its citation
     marks point at), read from the library; unchanged for a page written without materials."""
-    if not record.sources:
+    if not record.sources and not record.cite_issues:
         return out
     with svc.pool.connection() as conn:
-        return out.model_copy(update={"sources": page_sources_out(conn, uid, record)})
+        sources = page_sources_out(conn, uid, record)
+    sections = [s.model_copy(update={"citations": citation_groups(
+        record, s.id, user_id=uid, sources=sources)}) for s in out.sections]
+    return out.model_copy(update={"sources": sources, "sections": sections})
+
+
+@router.get("/pages/{page_id}/sections/{section_id}/citations/{citation_id}/passages/{i}/image")
+def get_citation_image(page_id: str, section_id: str, citation_id: str, i: int,
+                       svc: Svc, uid: User) -> Response:
+    record = PgRepo(svc.pool).load(uid).state.pages.get(page_id)
+    if record is None:
+        raise HTTPException(404, "找不到这处引用")
+    group = next((g for g in citation_groups(record, section_id, user_id=uid)
+                  if g.id == citation_id), None)
+    if group is None or not 0 <= i < len(group.passages):
+        raise HTTPException(404, "找不到这处引用")
+    issues = [x for x in record.cite_issues if x.kind == "verified"
+              and x.section_id == section_id and x.mark == group.mark and x.source_id]
+    issue = issues[i]
+    with svc.pool.connection() as conn:
+        row = source_store.get_source(conn, uid, issue.source_id)
+        if row is None or row.deleted_at is not None:
+            raise HTTPException(410, "资料已删除")
+        stored = source_store.get_file(conn, uid, issue.source_id)
+    if stored is None or row.kind != "pdf":
+        raise HTTPException(422, "无法读取原件")
+    loc = issue.locator
+    if not loc or loc.get("bbox") is None:
+        raise HTTPException(404, "这处引用没有原文位置")
+    try:
+        png = crop_passage(stored[0], loc["page"], tuple(loc["bbox"]))
+    except (ParseError, ValueError, OSError) as exc:
+        raise HTTPException(422, "无法读取原件") from exc
+    return Response(png, media_type="image/png", headers={"Cache-Control": "private, no-store"})
 
 
 def _run_events(page_id: str, run_id: str, svc: Svc, uid: User) -> Iterator[Events]:
@@ -569,6 +613,15 @@ def post_page_open(page_id: str, svc: Svc, uid: User,
 def post_fold(page_id: str, sid: str, body: FoldIn, svc: Svc, uid: User) -> SectionOut:
     return set_fold(PgRepo(svc.pool), uid, page_id, sid, body.folded, now=svc.clock(),
                     new_id=svc.new_id)
+
+
+@router.post("/pages/{page_id}/sections/{sid}/keys")
+def post_keys(page_id: str, sid: str, svc: Svc, uid: User) -> SectionOut:
+    """「标出关键句」: key sentences chosen verbatim from the section's current body (one call,
+    `wikiapp.reading_keys`); a section that already has current keys returns them (0 calls)."""
+    with llm_flow():
+        return mark_keys(PgRepo(svc.pool), _optional_gateway(svc, uid), uid, page_id, sid,
+                         now=svc.clock(), new_id=svc.new_id)
 
 
 @router.post("/pages/{page_id}/sections/{sid}/pin")
@@ -695,12 +748,14 @@ def post_check(page_id: str, sid: str, body: CheckAnswerIn, svc: Svc, uid: User,
 def post_check_followup(page_id: str, sid: str, body: CheckFollowupIn, svc: Svc, uid: User,
                         tasks: BackgroundTasks) -> CheckFollowupOut:
     """After a wrong answer on this section (page check, or a review card in check / cue mode):
-    slip / learned schedule a new confirmation question (one generator + one verifier call; 503
-    without a gateway, 502 when no usable question — nothing recorded); unclear records 「看不懂」
-    and returns where to review + a quote for the assistant (0 calls). 404 no such answer, 422
-    not a wrong answer (or a slip on 不知道), 409 already followed up."""
+    slip / learned schedule a new confirmation question (one generator call; 503 without a
+    gateway, 502 when no usable question — nothing recorded); unclear records 「看不懂」 and returns
+    where to review + a quote for the assistant (0 calls). After a right check answer (page check
+    or check-mode review card): sure / vague / guess say how sure he was (0 calls). 404 no such
+    answer, 422 a choice of the other kind (or a slip on 不知道 / a cue card), 409 already followed
+    up (or vague / guess after the cell was tested again)."""
     gw = _optional_gateway(svc, uid)
-    if body.choice != "unclear":
+    if body.choice in ("slip", "learned"):
         gw = require(svc.gateway, uid)
     with llm_flow():
         out = followup(PgRepo(svc.pool), gw, uid, page_id, sid, body, now=svc.clock(),

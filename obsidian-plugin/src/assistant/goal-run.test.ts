@@ -448,6 +448,26 @@ describe("a first page whose write failed is not written (U1)", () => {
     expect(write.mock.calls[1]![0]).toMatchObject({ pathId: null, pageId: "pg_made" });
     expect(run.view()).toEqual({ kind: "written", pageId: "pg_made", title: "水温和 pH" });
   });
+
+  it("a failed first page rewritten elsewhere (the note's 重新生成): the card follows it to 写作中, then the link", async () => {
+    vi.useFakeTimers();
+    const out = (state: WriteOut["state"], section: number | null = null, of: number | null = null): WriteOut => ({ ...writeOut(state, section, of), page_id: "pg9" });
+    const api = closedGoal({ state: "expanded", path_id: "p1" }, pathOf("pg9"), stepOf({ ...PAGE_STEP, kind: "failed", page_id: "pg9", failure: "x" }));
+    const writes = vi.fn(() => Promise.resolve([out("failed")]));
+    api.as.writes = writes;
+    const write = vi.fn(() => Promise.resolve());
+    const run = new GoalRun({ writes: new WritesClock(), api: api.as, writeFirstPage: write, changed: () => {} }, "g1", RESULT, false);
+    await run.restore(); await vi.advanceTimersByTimeAsync(0);
+    expect(run.view()).toEqual({ kind: "failed", text: GOAL_RUN_COPY.notWritten });
+    writes.mockResolvedValue([out("writing", 1, 3)]);
+    await vi.advanceTimersByTimeAsync(WRITING_POLL_MS);
+    expect(run.view()).toMatchObject({ kind: "writing", pageId: "pg9", progress: { section: 1, of: 3 } });
+    writes.mockResolvedValue([out("done", 3, 3)]);
+    await vi.advanceTimersByTimeAsync(WRITING_POLL_MS);
+    expect(run.view()).toEqual({ kind: "written", pageId: "pg9", title: "水温和 pH" });
+    expect(write).not.toHaveBeenCalled();
+    run.dispose(); vi.useRealTimers();
+  });
 });
 
 describe("a block entered from the chat only shows its parts (spec 2026-10-28): the learner picks, the run goes on from the pick", () => {

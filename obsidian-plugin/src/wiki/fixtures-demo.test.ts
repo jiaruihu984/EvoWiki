@@ -101,7 +101,7 @@ describe("demo fixture through the real controller", () => {
     if (p.kind !== "open") throw new Error(p.kind);
     expect(p.page.title).toBe("pca（2/4）");
     expect(p.page.sections.map((s) => [s.id, s.role, s.folded])).toEqual([["intro", "organizer", false], ["mul", "explain", true],
-      ["s1", "explain", false], ["s2", "explain", false], ["s2c", "check", false], ["s3", "explain", false]]);
+      ["s1", "explain", false], ["s2", "explain", false], ["s2c", "check", false], ["s3", "explain", false], ["s4", "explain", false]]);
     await c.answerCheck("s2c", 1);
     await c.followup({ kind: "check", pageId: "p2", pageTitle: "pca（2/4）", sid: "s2c", idk: false }, "slip");
     await c.refreshToday(true);

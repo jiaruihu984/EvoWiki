@@ -268,7 +268,7 @@ describe("in-place review (reviewCard)", () => {
     const right = draw(today([check("k")], { review: { ...active, results: res(0, true) } })).root;
     expect(right.querySelector(".ew-res")).toBeNull();
     expect(btns(right, ".ew-opts > button")[0]!.className).toBe("ew-o ew-right");
-    expect(right.querySelector("[data-role=followup]")).toBeNull();
+    expect(btns(right, "[data-action=followup]").map((b) => b.textContent)).toEqual(["完全掌握", "有点印象", "全凭直觉"]);
   });
 
   it("follow-ups once noted: no sentence, the row stays (chosen aria-pressed, others disabled); 看不懂 adds no link", () => {

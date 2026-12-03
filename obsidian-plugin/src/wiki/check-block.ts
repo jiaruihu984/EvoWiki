@@ -91,7 +91,8 @@ const questionIcon = (): SVGElement => svg("svg", { viewBox: "0 0 24 24" },
   svg("circle", { cx: 12, cy: 12, r: 9 }), svg("path", { d: "M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14" }), svg("path", { d: "M12 17h.01" }));
 
 /** app.js checkCard: `.ew-check` > `.ew-h`, `.ew-stem`, `.ew-opts` (A–D + dashed 不知道), the follow-ups. */
-function card(ref: CheckRef, pageTitle: string, c: CheckOut, s: WikiState, error: string | null, answer: (choice: number) => void, fu: FollowupHost | null): HTMLElement {
+function card(ref: CheckRef, pageTitle: string, c: CheckOut, s: WikiState, error: string | null, answer: (choice: number) => void, fu: FollowupHost | null,
+  misconception: string | null = null): HTMLElement {
   const answered = c.answered !== null;
   const disabled = answered || s.busy !== null;
   const box = el("div", "check");
@@ -106,7 +107,10 @@ function card(ref: CheckRef, pageTitle: string, c: CheckOut, s: WikiState, error
     b.disabled = disabled;
     // app.js: the right option is .right; the picked one (an option or 不知道), when it is not the right one, is .wrong.
     if (answered && i === c.correct_index) b.classList.add("ew-right");
-    else if (answered && i === c.answered) b.classList.add("ew-wrong");
+    else if (answered && i === c.answered) {
+      b.classList.add("ew-wrong");
+      if (misconception) b.append(el("span", "misconception", misconception));
+    }
     b.onclick = () => answer(i);
     return b;
   };
@@ -115,9 +119,9 @@ function card(ref: CheckRef, pageTitle: string, c: CheckOut, s: WikiState, error
   box.append(opts);
   // User review: no verdict sentence; the options' colours say it. Wrong or 不知道: the follow-ups under the options
   // (after 不知道 there is no 粗心答错).
-  if (fu !== null && answered && c.correct !== true) {
+  if (fu !== null && answered) {
     const target = { kind: "check" as const, pageId: ref.pageId, pageTitle, sid: ref.sectionId, idk: c.answered === IDK, artifactId: c.artifact_id };
-    box.append(renderCheckFollow(fu, target));
+    box.append(renderCheckFollow(fu, target, false, c.correct === true ? "right" : c.answered === IDK ? "miss" : "wrong"));
   }
   if (error !== null && !answered) {
     const e = el("div", "muted", error);
@@ -164,7 +168,8 @@ export function renderCheckBlock(source: string, from: CheckSource | null, open:
       || loaded.page.sections.find((x) => x.id === ref.sectionId)?.check?.artifact_id !== artifact) return;
     await from.answerCheck(ref.sectionId, choice);
   };
-  return card(ref, p.page.title, sec.check, s, error, (choice) => { void answer(choice).catch((e: unknown) => ewNotice(errorText(e))); }, followupHostOf(from));
+  return card(ref, p.page.title, sec.check, s, error, (choice) => { void answer(choice).catch((e: unknown) => ewNotice(errorText(e))); }, followupHostOf(from),
+    p.misconceptions?.[ref.sectionId] ?? null);
 }
 
 /** Draws the block into `host` (inside a `div.ew.ew-inline`) and redraws it on every hub change; returns the cleanup. */

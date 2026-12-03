@@ -5,7 +5,8 @@ import math
 import os
 import re
 from collections.abc import Mapping, Sequence
-from itertools import pairwise
+from functools import cache
+from itertools import batched, pairwise
 from typing import Protocol, runtime_checkable
 
 _TOKEN = re.compile(r"[a-z0-9]+|[㐀-鿿]")  # ASCII words, single CJK characters
@@ -13,6 +14,11 @@ DEFAULT_EMBED_MODEL = "sentence-transformers/paraphrase-multilingual-mpnet-base-
 ENV_PROVIDERS = "EVOWIKI_EMBED_PROVIDERS"     # unset / "cpu": CPU; "cuda": GPU, no CPU fallback
 ENV_GPU_MEM_MB = "EVOWIKI_EMBED_GPU_MEM_MB"   # optional cap of the CUDA arena (MB)
 GPU_BATCH = 64                                # faster than fastembed's 256 on the GPU (measured)
+QWEN_SOURCE_MODEL = "Qwen/Qwen3-Embedding-0.6B"
+QWEN_SOURCE_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+QWEN_SOURCE_PROMPT = (
+    "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"
+)
 
 log = logging.getLogger("evowiki.retrieval.embed")
 
@@ -29,6 +35,28 @@ class Embedder(Protocol):
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]: ...
 
     def embed_query(self, text: str) -> list[float]: ...
+
+
+@runtime_checkable
+class PassageEmbedder(Embedder, Protocol):
+    """A source-passage embedder: a passage is embedded under its section heading, and a long one
+    is pooled over token windows (`windowed`). Once a search scope is fully indexed, its vectors
+    rank alone, without BM25 fusion (QASPER: dense alone beat the fusion)."""
+
+    def passage_input(self, heading: str, text: str) -> str: ...
+
+    def embed_documents_with_windows(
+            self, texts: Sequence[str]) -> tuple[list[list[float]], list[bool]]: ...
+
+
+def embed_passages(embedder: Embedder, passages: Sequence[tuple[str, str]]
+                   ) -> tuple[list[list[float]], list[bool]]:
+    """Vectors for (heading, text) passages and whether each was pooled over several windows.
+    A plain embedder embeds the text alone."""
+    if isinstance(embedder, PassageEmbedder):
+        return embedder.embed_documents_with_windows(
+            [embedder.passage_input(h, t) for h, t in passages])
+    return embedder.embed_documents([t for _, t in passages]), [False] * len(passages)
 
 
 class HashingEmbedder:
@@ -180,6 +208,150 @@ class FastEmbedEmbedder:
 
 
 _SHARED: dict[tuple[str, str | None, int | None], "FastEmbedEmbedder"] = {}
+
+
+class QwenSourceEmbedder:
+    """The opt-in, locally provisioned dense model for source retrieval."""
+
+    id = f"sentence-transformers:{QWEN_SOURCE_MODEL}"
+    dim = 1024
+    max_tokens = 512
+    model_version = f"{QWEN_SOURCE_REVISION}@d{dim}-tokens{max_tokens}-bf16-windowmean-heading-v3"
+    device = "cuda"
+
+    @staticmethod
+    def passage_input(heading: str, text: str) -> str:
+        return f"{heading}\n\n{text}" if heading else text
+
+    def __init__(self) -> None:
+        from evowiki import gpu
+
+        self._model = None
+        self.rerank_model = None
+        gpu.register(self)
+
+    def _load(self):
+        if self._model is None:
+            try:
+                import torch
+                from sentence_transformers import SentenceTransformer
+            except ImportError as exc:
+                raise RuntimeError("Qwen source search requires the embed-qwen extra") from exc
+            if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported(including_emulation=False):
+                raise RuntimeError("Qwen source search requires an NVIDIA CUDA GPU with native BF16")
+            try:
+                model = SentenceTransformer(
+                    QWEN_SOURCE_MODEL, revision=QWEN_SOURCE_REVISION, local_files_only=True,
+                    device=self.device, model_kwargs={"dtype": torch.bfloat16},
+                )
+            except OSError as exc:
+                raise RuntimeError(
+                    f"Qwen source model is unavailable locally. Run hf download {QWEN_SOURCE_MODEL} "
+                    f"--revision {QWEN_SOURCE_REVISION} before enabling source search."
+                ) from exc
+            if model.device.type != self.device:
+                raise RuntimeError(f"Qwen source search expected CUDA, got {model.device}")
+            model.max_seq_length = self.max_tokens
+            model.eval()
+            self._model = model
+        return self._model
+
+    @staticmethod
+    def _encode(model, texts: Sequence[str], prompt: str) -> list[list[float]]:
+        return model.encode(list(texts), prompt=prompt, batch_size=16,
+                            normalize_embeddings=True, show_progress_bar=False).tolist()
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        return self.embed_documents_with_windows(texts)[0]
+
+    def embed_documents_with_windows(self, texts: Sequence[str]) -> tuple[list[list[float]], list[bool]]:
+        """Keep one vector per source row while including every token of long passages."""
+        if not texts:
+            return [], []
+        from evowiki import gpu
+
+        with gpu.exclusive(self):
+            model = self._load()
+            tokenizer = model.tokenizer
+            # The pinned tokenizer appends its end marker to the passage. Reserve the same
+            # space in each window. Byte-level BPE cannot produce more tokens than bytes.
+            suffix = tokenizer("", add_special_tokens=True)["input_ids"]
+            width = self.max_tokens - len(suffix)
+            long_tokens = {}
+            for i, text in enumerate(texts):
+                if len(text.encode("utf-8")) > width:
+                    tokens = tokenizer(text, add_special_tokens=False, verbose=False)["input_ids"]
+                    if len(tokens) > width:
+                        long_tokens[i] = tokens
+            short = [text for i, text in enumerate(texts) if i not in long_tokens]
+            plain = iter(self._encode(model, short, "") if short else [])
+            pooled = self._pool_windows(model, tokenizer, long_tokens, suffix, width) if long_tokens else {}
+            vectors = [pooled[i] if i in long_tokens else next(plain) for i in range(len(texts))]
+        return vectors, [i in long_tokens for i in range(len(texts))]
+
+    @staticmethod
+    def _pool_windows(model, tokenizer, documents: dict[int, list[int]], suffix: list[int],
+                      width: int) -> dict[int, list[float]]:
+        import torch
+
+        # Passing token ids directly avoids corrupting UTF-8 characters split across windows
+        # by converting a partial token back to text. Use the model's own pooling modules.
+        windows = ((i, tokens[start:start + width] + suffix)
+                   for i, tokens in documents.items() for start in range(0, len(tokens), width))
+        with torch.inference_mode():
+            totals = {i: torch.zeros(QwenSourceEmbedder.dim, device=model.device) for i in documents}
+            for group in batched(windows, 16):
+                batch = tokenizer.pad({"input_ids": [tokens for _, tokens in group]}, padding=True,
+                                      return_tensors="pt").to(model.device)
+                vectors = model(dict(batch))["sentence_embedding"].float()
+                for (i, _), vector in zip(group, vectors, strict=True):
+                    totals[i].add_(vector)
+            return {i: torch.nn.functional.normalize(total, dim=0).tolist()
+                    for i, total in totals.items()}
+
+    def embed_query(self, text: str) -> list[float]:
+        from evowiki import gpu
+
+        with gpu.exclusive(self):
+            return self._encode(self._load(), [text], QWEN_SOURCE_PROMPT)[0]
+
+    def check_gpu(self) -> None:
+        try:
+            if len(self.embed_query("检索测试")) != self.dim:
+                raise RuntimeError("Qwen source model returned an unexpected embedding dimension")
+        finally:
+            from evowiki import gpu
+
+            with gpu.exclusive(self):
+                self.release_gpu()
+
+    def release_gpu(self) -> None:
+        if self._model is not None or self.rerank_model is not None:
+            import torch
+
+            self._model = None
+            self.rerank_model = None
+            gc.collect()
+            torch.cuda.empty_cache()
+
+
+# The vector spaces whose passage vectors embed the section heading: renaming a section makes
+# them stale.
+HEADED_VECTOR_SPACES = ((QwenSourceEmbedder.id, QwenSourceEmbedder.model_version),)
+
+
+@cache
+def _shared_qwen_source() -> QwenSourceEmbedder:
+    return QwenSourceEmbedder()
+
+
+def source_embedder_from_env(env: Mapping[str, str], default: Embedder) -> Embedder:
+    kind = env.get("EVOWIKI_SOURCE_EMBEDDER") or "shared"
+    if kind == "shared":
+        return default
+    if kind == "qwen3":
+        return _shared_qwen_source()
+    raise ValueError(f"unknown EVOWIKI_SOURCE_EMBEDDER: {kind!r} (expected 'shared' or 'qwen3')")
 
 
 def embedder_from_env(env: Mapping[str, str] = os.environ) -> Embedder:

@@ -81,6 +81,7 @@ export interface WikiControllerDeps {
   openPrompt?: (key: string) => void;
   /** 我 in 个性化: his profile note opens. */
   openProfile?: () => void;
+  inspectSource?: (id: string, title: string) => void;
   /** 参数 · 资料: the vault side (picker, bytes, originals, open); absent = no vault (tests, the demo). */
   sourcePort?: SourcePort;
 }

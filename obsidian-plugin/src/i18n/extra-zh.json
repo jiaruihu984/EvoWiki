@@ -249,6 +249,7 @@
   "note.header.goal": "目标",
   "note.header.updated": "更新于",
   "wiki.goal.startChecks": "开始确认题",
+  "wiki.page.sourcesChanged": "资料已更新：{{titles, list}}",
   "wiki.revise.scopedTitle": "修改 {{count}} 节",
   "wiki.revise.scopedApplied": "本页已更新 {{count}} 节"
 }

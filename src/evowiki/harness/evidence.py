@@ -75,17 +75,25 @@ def eval_cases(cases: Sequence[Case]) -> list[EvalCase]:
 
 
 def held_out_split(cases: Sequence[Case]) -> tuple[tuple[Case, ...], tuple[Case, ...]]:
-    """(what the improver sees, what it never sees): per kind of case, a third of them (at least one
-    when the kind has two), the ones lowest by the hash of their id, so a case's side does not
-    depend on what else is in the round."""
-    held: list[str] = []
+    """Keep one page generation or chat history on one side of the evaluation."""
+    from evowiki.harness.replay_assistant import source_ids
+
+    def source(c: Case) -> tuple[str, str]:
+        if c.kind == "assistant":
+            for dependency in source_ids(c.run_id):
+                if dependency.startswith("session:"):
+                    return c.kind, dependency
+        return c.kind, c.run_id
+
+    groups = {source(c) for c in cases}
+    held: set[tuple[str, str]] = set()
     for kind in dict.fromkeys(c.kind for c in cases):
-        same = sorted((c.case_id for c in cases if c.kind == kind),
-                      key=lambda i: hashlib.sha256(i.encode("utf-8")).hexdigest())
-        n = max(1, len(same) // 3) if len(same) >= 2 else 0
-        held += same[:n]
-    return (tuple(c for c in cases if c.case_id not in held),
-            tuple(c for c in cases if c.case_id in held))
+        runs = sorted((group for group in groups if group[0] == kind),
+                      key=lambda group: hashlib.sha256(group[1].encode("utf-8")).digest())
+        if len(runs) >= 2:
+            held.update(runs[:max(1, len(runs) // 3)])
+    return (tuple(c for c in cases if source(c) not in held),
+            tuple(c for c in cases if source(c) in held))
 
 
 Judge = Callable[[EvalCase, ReplayResult, ReplayResult], Comparison]
@@ -211,6 +219,7 @@ def evaluate(dev: Sequence[Case], held_out: Sequence[Case], anchors: Sequence[Ca
             detail["action_cases"] = sorted(acted)
         return out
     if not held:
+        detail["held_unavailable"] = True
         return _end("thin", NO_HELD, detail)
     base = sample(cases, BASE, write, k)
     detail["unusable"] = dict(base.failed)
@@ -228,9 +237,8 @@ def evaluate(dev: Sequence[Case], held_out: Sequence[Case], anchors: Sequence[Ca
         if not healthy:
             assert m is not None
             return _end("thin", AA_VOID.format(m=m, n=len(pooled)), detail)
-        cand = sample(cases, diff, write, k)
-        broken = {i: why for i, why in cand.failed.items() if i in base.samples}
-        detail["unusable"].update({i: why for i, why in cand.failed.items() if i not in broken})
+        cand = sample([c for c in cases if c.id in base.samples], diff, write, k)
+        broken = cand.failed
         if broken:
             detail["broken"] = broken
             return _end("fail", BROKEN.format(n=len(broken), why=next(iter(broken.values()))),
@@ -255,16 +263,19 @@ def evaluate(dev: Sequence[Case], held_out: Sequence[Case], anchors: Sequence[Ca
         verdict: Outcome = "thin" if _underpowered(v, DEV_LOW) else "fail"
         return _end(verdict, "；".join(v.reasons), detail, res)
     h_base = sample(held, BASE, write, k)
-    h_cand = sample(held, diff, write, k)
     detail["unusable"].update(h_base.failed)
-    detail["unusable"].update({i: w for i, w in h_cand.failed.items() if i not in h_base.samples})
-    h_broken = {i: why for i, why in h_cand.failed.items() if i in h_base.samples}
+    if not h_base.samples:
+        detail["held_unavailable"] = True
+        return _end("thin", NO_HELD, detail, res)
+    h_cand = sample([c for c in held if c.id in h_base.samples], diff, write, k)
+    h_broken = h_cand.failed
     if h_broken:
         detail["broken"] = h_broken
         return _end("fail", BROKEN.format(n=len(h_broken), why=next(iter(h_broken.values()))),
                     detail, res)
     h_res = [r for r in pair_results(held, h_cand, h_base, judged) if r.case_id not in acted]
     if not h_res:
+        detail["held_unavailable"] = True
         return _end("thin", NO_HELD, detail, res)
     hv = decide(h_res, low_bar=HELD_LOW, mean_bar=0.5)
     detail["held_verdict"] = _verdict_json(hv)

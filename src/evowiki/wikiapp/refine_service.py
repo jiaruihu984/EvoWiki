@@ -72,12 +72,15 @@ from evowiki.wikiapp.events import PageSaved, PageSource, WikiEvent
 from evowiki.wikiapp.kwrite import page_spec
 from evowiki.wikiapp.refine_apply import (
     KEEP_DOMAIN,
+    PageSourceTrace,
     checked_citations,
     concept_ancestors,
     content,
+    current_sources,
     make_assets,
     page_sources,
     refine_input,
+    validate_sources,
     with_sources,
     written_record,
 )
@@ -246,7 +249,7 @@ class DeepService:
         stopped. Model calls are steps in the gateways `llm` builds. Outside a workflow every
         wrapper is a plain delegate."""
         repo = DurableRepo(self.repo, page_run_id=page_run_id)
-        specs = WikiSpecSource(repo) if isinstance(self.specs, WikiSpecSource) else self.specs
+        specs = WikiSpecSource(repo, self.specs.memory) if isinstance(self.specs, WikiSpecSource) else self.specs
         return dataclasses.replace(
             self, repo=repo, specs=specs, jobs=DurableJobStore(self.jobs),
             checker=DurableChecker(self.checker),
@@ -427,13 +430,15 @@ class DeepService:
                                parents=concept_ancestors(snap.state, concepts))
             base = content(snap.state.pages[job.page_id])
             save(spec_version=inp.teaching.version)
-            outcome = refine(inp, gws[0], account, self.checker, on_stage=on_stage,
-                             library=self.library, fallbacks=gws[1:], on_writer=on_writer,
-                             trace=self.llm.trace, roster=roster,
-                             reader=self.reader if inp.sources else None,
-                             forge=forge_opener(self.forge, inp, meter.charge,
-                                                candidate=forge_candidate, on_missing=on_missing),
-                             images=self.images)
+            trace = PageSourceTrace(self.llm.trace)
+            with trace.capture():
+                outcome = refine(inp, gws[0], account, self.checker, on_stage=on_stage,
+                                 library=self.library, fallbacks=gws[1:], on_writer=on_writer,
+                                 trace=trace, roster=roster,
+                                 reader=self.reader if inp.sources else None,
+                                 forge=forge_opener(self.forge, inp, meter.charge,
+                                                    candidate=forge_candidate, on_missing=on_missing),
+                                 images=self.images)
             # citations checked against the materials (Task 6b); a failing read fails the job
             draft, cite_issues = checked_citations(outcome.draft, inp, self.sources)
             outcome = dataclasses.replace(outcome, draft=draft)
@@ -453,7 +458,7 @@ class DeepService:
         try:
             assets = self._commit(user_id, job, outcome, base, inp.teaching,
                                   model=writer["model"], reason=writer["reason"],
-                                  cost_usd=meter.spent, sources=page_sources(inp),
+                                  cost_usd=meter.spent, sources=page_sources(inp, trace.reads),
                                   cite_issues=cite_issues)
         except PageRunStopped:
             return RefineResult(job=save(stage="cancelled", failure="cancelled",
@@ -484,10 +489,11 @@ class DeepService:
             rec = snap.state.pages.get(job.page_id)
             if rec is None or content(rec) != base:
                 raise _PageChanged("页面在精修期间被别的流程改过，这次精修没有写入")
+            checked = current_sources(self.repo, user_id, sources, self.reader)
             new = written_record(rec, outcome.draft, assets, job_id=job.job_id, now=now,
                                  model=model or (self.llm.model if self.llm else ""),
                                  spec_version=teaching.version, kind="rewrite",
-                                 cost_usd=cost_usd, fallback_reason=reason, sources=sources,
+                                 cost_usd=cost_usd, fallback_reason=reason, sources=checked,
                                  cite_issues=cite_issues)
             assert new.page is not None
             teach = PageTeach(items=teaching.items, params=teaching.params,
@@ -504,7 +510,7 @@ class DeepService:
             try:
                 self.repo.commit(snap, Commit(wiki=[ev, *logs_event(logs, new_id=self.new_id,
                                                                      now=now)],
-                                              extra=[self.assets.writer(assets)]))
+                                              extra=[validate_sources(user_id, checked), self.assets.writer(assets)]))
                 return assets
             except WikiConflict:
                 continue

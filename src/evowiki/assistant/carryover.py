@@ -63,7 +63,8 @@ def is_idle(entries: Sequence[Entry]) -> bool:
 
 
 def carry_over(store: SessionStore, info: SessionInfo, forgotten: Forgotten = NOTHING,
-               anchors: Any = None, hidden: Any = None, question: str = '') -> CarryOver:
+               anchors: Any = None, hidden: Any = None, question: str = '',
+               decision_sources: frozenset[str] = frozenset()) -> CarryOver:
     """Rolling page/explicit-goal background plus uncovered recent original turns."""
     if hidden is not None and hidden.paused:
         return CarryOver(page_summary='', forgot=forgotten.any)
@@ -75,6 +76,7 @@ def carry_over(store: SessionStore, info: SessionInfo, forgotten: Forgotten = NO
     page_items, goal_items = [], []
     for row in rows:
         items = [(row, item) for item in row.payload.get('statements', [])
+                 if not decision_sources.intersection(item.get('sources', []))
                  if not any(node.startswith(f'turn:{info.session_id}/')
                             for node in item.get('sources', []))]
         (goal_items if row.key.startswith('goal:') else page_items).append(items)
@@ -90,7 +92,7 @@ def carry_over(store: SessionStore, info: SessionInfo, forgotten: Forgotten = NO
             seen_text.add(item['text'])
     statements = [f"- [{row.key}] {item['text']} [{', '.join(item['sources'])}]"
                   for row, item in selected_items]
-    covered = {node for row in rows for node in row.sources}
+    covered = decision_sources.union(node for row in rows for node in row.sources)
     if info.page_id is not None:
         for session in store.recent_sessions(info.user_id, limit=RECENT_SESSIONS,
                                             page_id=info.page_id, exclude=info.session_id):
@@ -98,6 +100,7 @@ def carry_over(store: SessionStore, info: SessionInfo, forgotten: Forgotten = NO
             if state is None:
                 continue
             turns = [turn for turn in state.turns if turn.answer and not turn.stopped
+                     and turn.page_id == info.page_id
                      and turn.message_id not in forgotten.messages
                      and (hidden is None or not hidden.episode(session.session_id, turn.message_id))
                      and f'turn:{session.session_id}/{turn.message_id}' not in covered]

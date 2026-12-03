@@ -218,7 +218,7 @@ def test_param_lines_per_value():
 
 
 def test_guideline_lines_items_then_params():
-    items = (item("a", text="甲"), item("b", text="乙"))
+    items = (item("a", text="甲"), SpecItem(item_id="b", text="乙", origin="default", authority="rsi"))
     lines = guideline_lines(items, RepParams())
-    assert lines[:2] == ("甲", "乙") and lines[2:] == param_lines(RepParams())
+    assert lines[:2] == ("甲", "（默认讲法）乙") and lines[2:] == param_lines(RepParams())
     assert guideline_lines((), RepParams()) == param_lines(RepParams())

@@ -26,6 +26,7 @@ import logging
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Literal
@@ -116,6 +117,7 @@ class Hit(BaseModel):
     text: str
     score: float
     label: str = ""
+    page_scope: str | None = None
 
 
 def episode_text(e: Episode) -> str:
@@ -124,7 +126,7 @@ def episode_text(e: Episode) -> str:
 
 def _label(it: Item) -> str:
     if it.status == "superseded":
-        return f"后来被 item:{it.superseded_by} 替代" if it.superseded_by else "后来被替代"
+        return f"后来被 item:{it.superseded_by} 替代" if it.superseded_by else "已撤回"
     if it.status == "resolved":
         return "后来已解决"
     return ""
@@ -133,6 +135,27 @@ def _label(it: Item) -> str:
 class _Cand(BaseModel):
     hit: Hit
     concept_ids: tuple[str, ...]
+    current_page_decision: bool = False
+
+
+@dataclass(frozen=True)
+class AutoMemory:
+    """One view of the structured items for carry-over and retrieval in this turn."""
+    items: Sequence[Item]
+    decision_sources: frozenset[str]
+    page_decisions_cleared: bool
+
+    KINDS = ("decision", "open_question")
+
+    @classmethod
+    def read(cls, store: MemoryStore, user_id: str, page_id: str | None) -> "AutoMemory":
+        items = store.items(user_id, kinds=list(cls.KINDS))
+        decisions = [it for it in items if it.kind == "decision"]
+        on_page = [d for d in decisions if d.scope_type == "page" and d.scope_id == page_id]
+        sources = frozenset(f"turn:{ref.session_id}/{ref.message_id}"
+                            for d in decisions if d.scope_type == "page" or d.status == "superseded"
+                            for ref in d.evidence if ref.session_id and ref.message_id)
+        return cls(items, sources, bool(on_page) and all(d.status == "superseded" for d in on_page))
 
 
 def _authority_label(it: Item, status_of: Callable[[Item], AuthorityStatus] | None) -> str:
@@ -145,7 +168,7 @@ def _authority_label(it: Item, status_of: Callable[[Item], AuthorityStatus] | No
         return UNCHECKED
 
 
-def _candidates(store: MemoryStore, user_id: str, *, mode: Mode, since, until, kinds,
+def _candidates(store: MemoryStore, user_id: str, *, mode: Mode, since, until, kinds, page_id, auto_memory,
                 exclude_sessions_from, as_of, known_concepts,
                 authority: AuthorityOf | None = None) -> list[_Cand]:
     wanted = set(AUTO_KINDS if mode == "auto" else
@@ -156,6 +179,8 @@ def _candidates(store: MemoryStore, user_id: str, *, mode: Mode, since, until, k
     if "episode" in wanted:
         for e in store.episodes(user_id, since=since, until=until, as_of=as_of,
                                 exclude_sessions_from=exclude_sessions_from):
+            if auto_memory and f"turn:{e.session_id}/{e.message_id}" in auto_memory.decision_sources:
+                continue
             out.append(_Cand(concept_ids=e.concept_ids, hit=Hit(
                 id=f"ep:{e.key}", kind="episode", at=e.at, page_id=e.page_id, provenance=None,
                 status=None, session_id=e.session_id, message_ids=(e.message_id,),
@@ -169,7 +194,14 @@ def _candidates(store: MemoryStore, user_id: str, *, mode: Mode, since, until, k
             status_of = authority(user_id)
         except Exception:  # broad on purpose: labelled unchecked below
             log.warning("authority read failed for %s", user_id, exc_info=True)
-    for it in store.items(user_id, kinds=item_kinds, as_of=as_of):
+    # the turn's read holds the current decisions / questions; other kinds and a past as_of come
+    # from the store
+    held = set(AutoMemory.KINDS) & set(item_kinds) if auto_memory is not None and as_of is None else set()
+    rest = [k for k in item_kinds if k not in held]
+    items = [it for it in auto_memory.items if it.kind in held] if auto_memory is not None else []
+    if rest:
+        items += store.items(user_id, kinds=rest, as_of=as_of)
+    for it in items:
         if since is not None and it.valid_from < since:
             continue
         if until is not None and it.valid_from >= until:
@@ -177,22 +209,38 @@ def _candidates(store: MemoryStore, user_id: str, *, mode: Mode, since, until, k
         if mode == "auto":
             if it.status != "active":
                 continue
+            if it.scope_type == "page" and it.scope_id != page_id:
+                continue
             if (it.kind == "open_question" and it.concept_ids
                     and set(it.concept_ids) <= known_concepts):
                 continue
-        out.append(_Cand(concept_ids=it.concept_ids, hit=Hit(
+        label = _authority_label(it, status_of) if it.kind in ("preference", "about_me") else _label(it)
+        if mode == "history" and it.kind == "decision" and it.scope_type == "page":
+            label = "；".join(filter(None, [f"仅限页面 {it.scope_id}", label]))
+        out.append(_Cand(concept_ids=it.concept_ids,
+                         current_page_decision=(mode == "auto" and it.kind == "decision" and it.scope_type == "page"),
+                         hit=Hit(
             id=f"item:{it.item_id}", kind=it.kind, at=it.valid_from, page_id=it.page_id,
             provenance=it.provenance, status=it.status, session_id=it.session_id,
             message_ids=tuple(e.message_id for e in it.evidence if e.message_id is not None),
             text=it.content, score=0.0,
-            label=_authority_label(it, status_of) if it.kind in ("preference", "about_me")
-            else _label(it))))
+            label=label, page_scope=it.scope_id if it.scope_type == "page" else None)))
     return out
 
 
 def _cosines(store: MemoryStore, embedder: Embedder | None, user_id: str,
-             query: str) -> dict[str, float]:
+             query: str, candidates: Mapping[str, _Cand]) -> dict[str, float]:
     if embedder is None:
+        return {}
+    t = tag(embedder)
+    vecs = {}
+    if any(c.hit.kind == "episode" for c in candidates.values()):
+        vecs.update((i, v) for k, v in store.episode_vectors(user_id, t).items()
+                    if (i := f"ep:{k}") in candidates)
+    if any(c.hit.kind != "episode" for c in candidates.values()):
+        vecs.update((i, v) for k, v in store.item_vectors(user_id, t).items()
+                    if (i := f"item:{k}") in candidates)
+    if not vecs:
         return {}
     try:
         q = embedder.embed_query(query)
@@ -200,9 +248,6 @@ def _cosines(store: MemoryStore, embedder: Embedder | None, user_id: str,
         log.warning("memory query embedding failed for %s", user_id, exc_info=True)
         return {}
     qn = math.sqrt(sum(x * x for x in q)) or 1.0
-    t = tag(embedder)
-    vecs = {f"ep:{k}": v for k, v in store.episode_vectors(user_id, t).items()}
-    vecs.update({f"item:{k}": v for k, v in store.item_vectors(user_id, t).items()})
     out = {}
     for i, v in vecs.items():
         n = math.sqrt(sum(x * x for x in v)) or 1.0
@@ -246,6 +291,8 @@ def _with_undone(h: Hit, undone: UndoneOf | None) -> Hit:
 def search(store: MemoryStore, embedder: Embedder | None, user_id: str, query: str, *,
            mode: Mode, since: datetime | None = None, until: datetime | None = None,
            kinds: Sequence[str] | None = None, page_id: str | None = None,
+           only_page: bool = False,
+           auto_memory: AutoMemory | None = None,
            concept_ids: Sequence[str] = (), exclude_sessions_from: Mapping[str, int] = _NO_EXCLUDE,
            as_of: datetime | None = None, k: int = 10, threshold: float | None = None,
            known_concepts: frozenset[str] = frozenset(),
@@ -258,17 +305,23 @@ def search(store: MemoryStore, embedder: Embedder | None, user_id: str, query: s
     `authority`: labels a history hit's preference / fact (`authority_status`)."""
     if k <= 0 or not query.strip():
         return []
-    cands = _candidates(store, user_id, mode=mode, since=since, until=until, kinds=kinds,
+    cands = _candidates(store, user_id, mode=mode, since=since, until=until, kinds=kinds, page_id=page_id,
+                        auto_memory=auto_memory,
                         exclude_sessions_from=exclude_sessions_from, as_of=as_of,
                         known_concepts=known_concepts, authority=authority)
+    if only_page:
+        cands = [c for c in cands if page_id is not None and (c.hit.page_scope or c.hit.page_id) == page_id]
     if not cands:
         return []
     by_id = {c.hit.id: c for c in cands}
     depth = max(3 * k, 20)
     lex = bm25_rank([(i, c.hit.text) for i, c in by_id.items()], query, k=depth)
-    cos = {i: s for i, s in _cosines(store, embedder, user_id, query).items() if i in by_id}
+    cos = _cosines(store, embedder, user_id, query, by_id)
     vec = sorted(cos, key=lambda i: (-cos[i], i))[:depth]
-    fused = rrf_ids([[i for i, _ in lex], vec], k=len(by_id))
+    fused = dict(rrf_ids([[i for i, _ in lex], vec], k=len(by_id)))
+    for c in cands:
+        if c.current_page_decision:
+            fused.setdefault(c.hit.id, 0.0)
 
     ref = now or (as_of if as_of is not None else max(c.hit.at for c in cands))
     concepts = frozenset(concept_ids)
@@ -277,10 +330,10 @@ def search(store: MemoryStore, embedder: Embedder | None, user_id: str, query: s
     idents = [m.lower() for m in _IDENT.findall(query)] if mode == "auto" else []
     tau = AUTO_TAU if threshold is None else threshold
     scored: list[Hit] = []
-    for i, base in fused:
+    for i, base in fused.items():
         c = by_id[i]
         close = cos.get(i, -1.0) >= tau
-        if mode == "auto" and not (
+        if mode == "auto" and not c.current_page_decision and not (
                 close or _strict_lexical(c, bm25_hit=i in lex_ids, phrases=phrases,
                                          idents=idents, concept_ids=concepts)):
             continue
@@ -297,7 +350,7 @@ def search(store: MemoryStore, embedder: Embedder | None, user_id: str, query: s
             age = max((ref - c.hit.at).total_seconds() / 86400.0, 0.0)
             score *= 0.5 ** (age / HALF_LIFE_DAYS)
         scored.append(c.hit.model_copy(update={"score": score}))
-    scored.sort(key=lambda h: (-h.score, h.id))
+    scored.sort(key=lambda h: (not by_id[h.id].current_page_decision, -h.score, h.id))
     hidden = frozenset(s.item_id for s in store.suppressions(user_id))    # memory/forget_fact.py
     if hidden:
         scored = [h for h in scored if h.id.removeprefix("item:") not in hidden and h.id not in hidden]

@@ -165,7 +165,7 @@ const inVault = (src: PageSourceOut): src is PageSourceOut & { origin: string } 
   src.kind !== "url" && src.kind !== "text" && src.origin !== null && !src.origin.includes("://")
   && LINKABLE.test(src.origin) && !src.origin.includes("%%");
 /** Characters that could end a wikilink or open a comment become their full-width look-alikes in a link's shown text. */
-const shown = (s: string) => s.replace(/[\n\r]+/g, " ").replace(/\[/g, "［").replace(/\]/g, "］").replace(/\|/g, "｜").replace(/%/g, "％");
+export const citationLinkText = (s: string) => s.replace(/[\n\r]+/g, " ").replace(/\[/g, "［").replace(/\]/g, "］").replace(/\|/g, "｜").replace(/%/g, "％");
 /** A citation's markup, or null when it names no material of the page (the mark then stays as written). */
 function citation(name: string, print: string, pdf: string | undefined, sources: PageSourceOut[]): { md: string; code: string } | null {
   const src = sources.find((x) => x.title === name);
@@ -177,7 +177,7 @@ function citation(name: string, print: string, pdf: string | undefined, sources:
   // nothing) is plain text, never a wikilink that would create a stray note (final review #9).
   if (!inVault(src)) return { md: plain(text), code: text };
   const page = pdf ?? /^\d+/.exec(print)![0];
-  return { md: `[[${src.origin}#page=${page}|${shown(text)}]]`, code: text };
+  return { md: `[[${src.origin}#page=${page}|${citationLinkText(text)}]]`, code: text };
 }
 
 /** A `**bold**` span on one line. */
@@ -256,6 +256,9 @@ function neutral(input: string, fences: boolean, links = false, sources: PageSou
   const text = s.replace(UNSAFE, (m: string, at: number) => {
     if (m === "<!--") return "&lt;!--";
     if (m.startsWith("\\") || ranges.some(([a, b]) => at >= a && at < b)) return m;
+    // These native Obsidian statement blocks are board items in the reading/lecture view.
+    if (fences && m === "[" && /^\[!(?:definition|theorem|lemma|proposition|corollary|axiom)\](?:[+-])?(?:[ \t]|$)/i.test(s.slice(at).split("\n")[0]!)
+      && /^[ \t]*(?:>[ \t]*)+$/.test(s.slice(s.lastIndexOf("\n", at - 1) + 1, at))) return m;
     return `\\${m}`;
   }).replace(/%(?=%)/g, "&#37;")
     .replace(SLOT, (_m: string, n: string) => (inCode.has(Number(n)) ? spans[Number(n)]!.code : spans[Number(n)]!.md));
@@ -328,7 +331,7 @@ const entities = (s: string): string => s.replace(/&#(\d+);/g, (_m, n: string) =
 
 function proseBack(prose: string, sources: PageSourceOut[]): string {
   let s = prose.replace(/\[\[([^\]\n|#]+)#page=(\d+)\|([^\]\n]+?) p\.(\d+(?:[–-]\d+)?)\]\]/g, (m: string, origin: string, pdf: string, name: string, print: string) => {
-    const src = sources.find((x) => inVault(x) && x.origin === origin && shown(x.title) === name);
+    const src = sources.find((x) => inVault(x) && x.origin === origin && citationLinkText(x.title) === name);
     return src === undefined ? m : `〔${src.title} p.${print}｜${pdf}〕`;
   });
   // a material with no file in the vault (or deleted) is written as plain text

@@ -264,6 +264,7 @@ def grade_review(repo: Repo, gw: CountingGateway | None, user_id: str, body: Rev
            f"{new_id(PAGE_ROUND_ID if body.page_round else 'rv')}")
     correct: bool | None = None
     correct_index: int | None = None
+    misconception: str | None = None
     if body.choice is not None:
         item = section.check if section is not None else None
         if (section is None or section.role is not SectionRole.CHECK or item is None
@@ -276,6 +277,8 @@ def grade_review(repo: Repo, gw: CountingGateway | None, user_id: str, body: Rev
         text = item.stem if body.choice == IDK else item.options[body.choice]
         correct = None if body.choice == IDK else body.choice == item.answer
         correct_index = item.answer
+        if correct is False and item.misconceptions:
+            misconception = item.misconceptions[body.choice] or None
         sig_text, outcome = (IDK_TEXT if body.choice == IDK else text), 1.0 if correct else 0.0
     else:
         if body.grade is None:                         # ReviewGradeIn: grade xor choice
@@ -299,7 +302,7 @@ def grade_review(repo: Repo, gw: CountingGateway | None, user_id: str, body: Rev
     after = AspectKView(k_after, now).cell(body.cell).band
     return ReviewGradeOut(band=CellChangeOut(cell=body.cell, **{"from": before}, to=after),
                           correct=correct, correct_index=correct_index, page_id=target,
-                          change=kc.change, answer_ref=ref)
+                          change=kc.change, answer_ref=ref, misconception=misconception)
 
 
 def _band_change_out(state: WikiState, b: BandChange, user_id: str) -> BandChangeOut:

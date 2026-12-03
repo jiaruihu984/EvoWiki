@@ -16,6 +16,7 @@ from typing import Any
 from psycopg.conninfo import conninfo_to_dict
 
 SYSTEM_SCHEMA = "dbos"
+# b3-11: agent loops record cancellation checkpoints before model calls and tools.
 # b3-10: a turn's first message no longer closes the last session in its own steps (user decision
 #       11: assistant/wrapup.py); b3-9: every page / turn run records forge.pin (the turn's tool factory gets the turn's one
 #       harness.pack read): coding-agent RSI phase 2; b3-8: harness phase 1 (traces) on top of

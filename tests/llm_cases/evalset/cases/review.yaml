@@ -50,6 +50,7 @@
   grade:
     - page_question_in_review: {}
 - id: quiz-me-question-is-consistent
+  efficiency_budget: quiz
   kind: act
   topic: 渗流
   world: r1

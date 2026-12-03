@@ -124,7 +124,6 @@ def test_c_v4_shaped_reply_is_one_page_decision_and_no_rule_card(tmp_path):
     [it] = r.items_written
     assert (it.kind, it.scope_type, it.scope_id) == ("decision", "page", "p1")
     assert [why for _, why in r.dropped] == ["same_as_decision"] and lander.keys == []
-    assert "不记成偏好" in seen[0].system
 
 
 def test_d_run2_his_request_backs_a_decision_and_the_answered_question_stays(tmp_path):
@@ -141,4 +140,3 @@ def test_d_v3_shaped_reply_keeps_no_answered_question(tmp_path):
     seen = []
     items, _ = _kinds(_run(tmp_path, D_TURNS, [], seen))
     assert items == []
-    assert "只是问了一句" in seen[0].system

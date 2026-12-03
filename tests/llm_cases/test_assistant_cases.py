@@ -83,6 +83,7 @@ from evowiki.llm.gateway import Gateway, ProviderOutputError
 from evowiki.llm.log import CallLog
 from evowiki.llm.providers import ProviderEmptyOutputError, ProviderTransientError
 from evowiki.llm.scripted import ScriptedChatProvider
+from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style
 from evowiki.teach.standard import section
 from tests.assistant.fakes import T0, Data, FakeTool, Ids
 from tests.assistant.test_loop import CFG, INFO, call, setup
@@ -154,7 +155,7 @@ def test_turn_message_has_selection_paragraph_k_principles_pages_and_system_the_
         assert must in asked and must not in s, must
     assert language_rule("zh") in s
     assert section("spoken_first") not in s and section("language") not in s   # assistant@v55
-    assert s.startswith(strip_marks(SYSTEM))
+    assert s.startswith(prepend_style(strip_marks(SYSTEM), DEFAULT_LANGUAGE_STYLE))
     assert len(req.messages) == 1 and msg.text.endswith("他问：\n这是啥")
     assert {t.name for t in req.tools} == {"read_k", "web_search", "propose_page_edit", "ask_user"}
     assert all(t.description and t.parameters["type"] == "object" for t in req.tools)
@@ -479,7 +480,7 @@ def test_quoted_wrong_answer_adds_the_bridge_order(tmp_path):
     deps, prov, _ = setup(tmp_path, [ChatTurn(text="答")])
     list(run_turn(deps, INFO, MessageIn(text="看不懂，为什么错了", selection=WRONG_QUOTE)))
     system, s = prov.chat_calls[0].system, prov.chat_calls[0].messages[-1].text
-    assert system.startswith(strip_marks(SYSTEM)) and BRIDGE not in system   # the order is the turn's own
+    assert system.startswith(prepend_style(strip_marks(SYSTEM), DEFAULT_LANGUAGE_STYLE)) and BRIDGE not in system
     assert BRIDGE in s
     first, fix, answer = (s.index("先指出错在哪"), s.index("再选一种补救方式"),
                           s.index("最后再回答"))
@@ -576,7 +577,8 @@ def test_recompaction_folds_the_previous_summary_and_replaces_it_raw_turns_stay(
         assert list(run_turn(deps, INFO, MessageIn(text=f"问{i}")))[-1].type == "done"
     reqs = [r for r in prov.calls if r.purpose == COMPACT_PURPOSE]
     assert len(reqs) == 2
-    assert all(r.prompt_version == "compact@v16" and r.system.startswith(strip_marks(COMPACT_SYSTEM))
+    expected_system = prepend_style(strip_marks(COMPACT_SYSTEM), DEFAULT_LANGUAGE_STYLE)
+    assert all(r.prompt_version == "compact@v16" and r.system.startswith(expected_system)
                for r in reqs)
     assert "之前已确认的交接信息" not in reqs[0].prompt
     first = Recap(handoff=Handoff(summary="第一次摘要"))

@@ -24,7 +24,7 @@ ITEM_RULES_ZH = """出题规则（单选确认题）：
 3. 只有一个明确正确的选项，懂的人不会有争议；不设陷阱，不靠文字游戏让人选错。
 4. 选项属于同一类东西，长短和写法相近；正确选项不要明显比其他选项长、更具体，题干不要重复它的关键词。
 5. 选项之间不重复、不互相包含，范围不重叠；不用「以上都对 / 以上都不对」，不用「总是、永远、一定、所有」这类绝对词。
-6. 错误选项要可信：先自己把题解一遍，确认正确答案，再为每个错误选项写出它对应的错误想法（学习者为什么会选它），想不出就换掉。
+6. 错误选项要可信：用 misconceptions 按选项顺序写出各错项对应的错误想法，正确项留空。
 7. 题目和正文一致，只用学习者在这一页里能学到的东西；选项顺序系统会打乱，只要给对答案序号。"""
 
 _STRIP = re.compile(r"[\s，。、；：！？,;:!?\"'“”‘’「」『』《》…·]+|(?<!\d)\.|\.(?!\d)")
@@ -128,7 +128,8 @@ def _repeats(options: Sequence[str]) -> bool:
 
 
 def judge_check(cell: str, stem: str, options: Sequence[str], answer: int, *,
-                verified: bool = False) -> tuple[CheckItem | None, tuple[str, ...]]:
+                verified: bool = False,
+                misconceptions: Sequence[str] = ()) -> tuple[CheckItem | None, tuple[str, ...]]:
     """Build a producer's check item and find its flaws, in one place for every producer.
 
     (item, item_flaws(item)) when the item builds; (None, (REPEATED_OPTIONS,)) when it does not
@@ -137,7 +138,7 @@ def judge_check(cell: str, stem: str, options: Sequence[str], answer: int, *,
     which is not judged here (`check_outline` / the producer's own format check refuses it)."""
     try:
         item = CheckItem(cell=cell, stem=stem.strip(), options=tuple(options), answer=answer,
-                         verified=verified)
+                         verified=verified, misconceptions=tuple(misconceptions))
     except ValueError:
         return None, ((REPEATED_OPTIONS,) if _repeats(options) else ())
     return item, item_flaws(item)

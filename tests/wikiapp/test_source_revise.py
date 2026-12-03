@@ -341,7 +341,7 @@ def test_the_real_search_picks_only_a_material_that_names_the_page(env):
     with make.connection() as conn:
         seed_pg(conn, "bio", "u1", ["光合作用把光能变成化学能。"], EMB)
     reader = PooledSourceReader(make, EMB)
-    assert reader.search("u1", "z 分数 标准差", None, 5)        # the vector side finds it anyway
+    assert reader.search("u1", "z 分数 标准差", None, 5).hits   # the vector side finds it anyway
     w = ReviseWriter()
     row, _, run = env.run(w, source_ids=(), reader=reader)
     assert row.content["state"] == "failed" and row.content["detail"] == NO_MATCH

@@ -100,6 +100,19 @@ def _ttl_order_ok(kw):
     return len(ttls) <= 4 and ttls == sorted(ttls, key=lambda t: t != "1h")
 
 
+def test_core_tool_cache_breakpoint_survives_loading_skill_tools():
+    core = _req(TURN1, tools=(T1,)).model_copy(update={"stable_tools": 1})
+    expanded = _req(TURN3).model_copy(update={"stable_tools": 1})
+    first, _ = _call(core)
+    later, _ = _call(expanded)
+    assert first["tools"][0] == later["tools"][0]
+    assert first["tools"][0]["cache_control"] == MARK_1H
+    assert "cache_control" not in later["tools"][1]
+    assert _ttls(later) == ["1h", "1h", "5m", "5m"]
+    ref = ModelRef(provider="anthropic", model="claude-sonnet-5-5")
+    assert chat_input_hash(ref, core) == chat_input_hash(ref, _req(TURN1, tools=(T1,)))
+
+
 def _strip(kw):
     """The kwargs with cache markers removed and marked block lists collapsed to strings (a
     first user message split at its stable prefix is joined back)."""
@@ -491,9 +504,9 @@ def test_cache_switch_is_out_of_the_hash_only_when_on():
     import json
 
     from evowiki.llm.chat import CHAT_SCHEMA
-    dumped = req.model_dump(mode="json", exclude={"cache": True, "deferred": True, "messages": {
-        "__all__": {"stable_prefix": True, "origin": True,       # origin came later too
-                    "parts": {"__all__": {"data_b64"}}}}})
+    dumped = req.model_dump(mode="json", exclude={
+        "cache": True, "deferred": True, "stable_tools": True, "messages": {
+            "__all__": {"stable_prefix": True, "origin": True, "parts": {"__all__": {"data_b64"}}}}})
     for m in dumped["messages"]:
         del m["parts"]
     blob = json.dumps({"kind": CHAT_SCHEMA, "provider": "anthropic",
@@ -576,6 +589,8 @@ def test_global_style_and_task_body_fit_four_breakpoints_with_stable_user_and_ta
     off = req.model_copy(update={"cache": False})
     uncached, _ = _call(off)
     assert _markers(uncached) == [] and uncached == _old_kwargs(off)
+    with_core_tools, _ = _call(req.model_copy(update={"stable_tools": 1}))
+    assert with_core_tools == kw
 
 
 def test_style_cache_obeys_model_minimum_and_keeps_short_or_missing_style_shape():

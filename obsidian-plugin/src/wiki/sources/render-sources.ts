@@ -1,4 +1,4 @@
-import { localizedAttribute, localizedText } from "../../i18n/index";
+import { localizedAttribute, localizedText, tr } from "../../i18n/index";
 /**
  * 参数 · 资料 (app.js `sourcesSection` of the approved full demo): `.src-list` holding one `.chg.ci.src[data-src]` card per
  * source: `.ci-top` with the name (or the rename field) and the kind · page count, the status line `.ci-s.src-st` (err /
@@ -158,7 +158,10 @@ function card(s: WikiState, x: SourceOut, a: WikiActions, off: boolean): HTMLDiv
       again.disabled = off;
       r.append(again);
     }
-    r.append(btn(() => (SOURCES_COPY.open), "sm", () => a.sourceOpen(x.id)), ren, del);
+    r.append(btn(() => (SOURCES_COPY.open), "sm", () => a.sourceOpen(x.id)));
+    const inspect = a.inspectSource;
+    if (inspect) r.append(btn(() => tr("sources.inspect"), "sm", () => inspect(x.id, x.title)));
+    r.append(ren, del);
     c.append(r);
   }
   return c;

@@ -72,6 +72,15 @@ Claim adds learned_claim to `a`. Each claim remembers its exact delta, which a r
 prediction made while a claim stands sees it (RSI-A learns the two trust levels from the
 confirmation questions). An answer can be claimed once.
 
+Confidence (a follow-up after a RIGHT choice answer: 有点印象 `vague` / 全凭直觉 `guess`; 完全掌握 needs no
+event): a `Claim` on the cell's latest test when that test is a quiz / check `+`. It amends that
+answer in place, once, with no confirmation question (nothing to resolve). The `+` keeps
+CONFIDENCE_KEEP[level] of its direct weight and of everything inferred from it; its memory goes back
+to what it was before the answer, then: vague is one FSRS Hard review at the answer's own time (still
+x CHOICE_RIGHT_DISCOUNT: it was picked from options) and keeps the right answer's other effects;
+guess is no test at all (review, `last`, flags and a closed 「不会」 as before the answer). Any later
+test on the cell, or a 「会 / 不会」, ends the chance to amend it (its schedule has moved on).
+
 Trusted prerequisites (relation layers, user ruling 2026-10-14): K cannot drop a stored prereq, so
 which prereqs inference may follow is decided when K is built, never written into the log.
 `AspectK(config, trusted=pairs)`: inference (the hop up to prereqs, the down-propagation to
@@ -152,11 +161,16 @@ _DEFAULT_INFER = InferParams()
 BASE_GUESS = 0.25                     # 1 / 4 options
 BASE_SLIP = _DEFAULT_INFER.slip
 MAX_GUESS = 0.75
-GUESS_KINDS = frozenset({"quiz", "check"})
+GUESS_KINDS = frozenset({"quiz", "check"})   # recall is self-graded, no options to guess from
 # A right answer picked from options can be recognised or guessed (user ruling 2026-11-04: page, component and
 # review choice questions alike): FSRS Good with its new stability, kept, times this; the difficulty stays Good's.
 # Only the schedule: the Beta evidence still reads it as right.
 CHOICE_RIGHT_DISCOUNT = 0.6
+# Confidence after a right choice answer (module doc, Confidence): the share of its evidence kept.
+# vague = goals.kst CONFIDENCE_WEIGHT["medium"] (0.7, a medium-confidence report; still a test, FSRS
+# Hard); guess = 0: a right pick he calls a guess is chance, no evidence of what he knows.
+CONFIDENCE_KEEP = {"vague": 0.7, "guess": 0.0}
+CONFIDENCE_CLAIMS = frozenset(CONFIDENCE_KEEP)
 
 
 class AspectRejected(ValueError):
@@ -258,14 +272,15 @@ class RetireNote(_Event):
 
 
 class Claim(_Event):
-    """The user's reading of a wrong answer (wrong-answer follow-up). `slip` (粗心选错了) sets aside
-    the share `infer.evidence_weight["slip_claim"]` of the wrong answer's direct evidence
+    """The user's reading of an answer (answer follow-up). On a wrong one: `slip` (粗心选错了) sets
+    aside the share `infer.evidence_weight["slip_claim"]` of the wrong answer's direct evidence
     (`source_event_id`, a quiz / check / recall `-` or `~` Observe on `cell`); `learned` (我学会了)
     adds a weak positive of weight `infer.evidence_weight["learned_claim"]`. Neither touches
-    stability, `last`, relearning or inference. It stands until `ResolveClaim`."""
+    stability, `last`, relearning or inference. It stands until `ResolveClaim`. On a right choice
+    answer: `vague` / `guess` amend it (module doc, Confidence) and are never resolved."""
 
     type: Literal["claim"] = "claim"
-    claim: Literal["slip", "learned"]
+    claim: Literal["slip", "learned", "vague", "guess"]
     cell: str
     source_event_id: str = Field(min_length=1)
 
@@ -408,9 +423,24 @@ class _SetAside:
                          self.memory, dict(self.selfs))
 
 
+class _Right:
+    """The cell's latest test when it is a right choice answer (`Observe` `ev`): what it added
+    (`da`, its weight `w`) and the cell's memory and flags before it, for a confidence Claim."""
+
+    __slots__ = ("aside", "aside_memory", "da", "declared", "ev", "flags", "memory", "w")
+
+    def __init__(self, ev: "Observe", w: float, k: "_Cell"):
+        self.ev, self.da, self.w = ev, w, w
+        self.memory = (k.stability, k.difficulty, k.last)
+        self.flags = (k.relearning, k.missed_last, k.open_miss, k.studied)
+        self.declared, self.aside = k.declared, k.aside
+        self.aside_memory = k.aside.memory if k.aside is not None else None
+
+
 class _Cell:
     __slots__ = ("a", "aside", "b", "claims", "declared", "difficulty", "inferred", "last",
-                 "missed_last", "misses", "open_miss", "relearning", "selfs", "stability", "studied")
+                 "missed_last", "misses", "open_miss", "relearning", "right", "selfs", "stability",
+                 "studied")
 
     def __init__(self):
         self.a = 0.0
@@ -428,6 +458,7 @@ class _Cell:
         self.selfs: dict[str, float] = {}       # his `+` self-report id -> da added (`RetractSelf`)
         self.aside: _SetAside | None = None     # only while a 「不会」 stands
         self.open_miss: str | None = None       # see `AspectK.open_miss`
+        self.right: _Right | None = None        # the latest test, when a right choice answer
 
     def dump(self) -> dict:
         d = {"a": self.a, "b": self.b, "inferred": self.inferred, "declared": self.declared,
@@ -449,6 +480,13 @@ class _Cell:
         c.misses, c.claims, c.selfs = dict(self.misses), dict(self.claims), dict(self.selfs)
         c.aside = None if self.aside is None else self.aside.clone()
         c.open_miss = self.open_miss
+        if self.right is not None:
+            r = c.right = _Right.__new__(_Right)
+            for f in _Right.__slots__:
+                setattr(r, f, getattr(self.right, f))
+            # the aside it would restore: the clone's own while it stands, else a copy
+            r.aside = (c.aside if self.right.aside is self.aside
+                       else None if self.right.aside is None else self.right.aside.clone())
         return c
 
     def recall(self, now: datetime, scale: float) -> float:
@@ -724,6 +762,7 @@ class AspectK:
     def _declare(self, k: _Cell, ev: Declare) -> None:
         """「会」 and clearing take a standing 「不会」 back; 「不会」 is the module doc's restart. A second
         「不会」 restarts again, and everything set aside so far stays set aside."""
+        k.right = None
         if ev.value == "dont":
             old = k.aside
             memory_before = (k.stability, k.difficulty, k.last, k.relearning, k.studied)
@@ -746,6 +785,9 @@ class AspectK:
         k.declared = ev.value
 
     def _claim(self, ev: Claim) -> None:
+        if ev.claim in CONFIDENCE_CLAIMS:
+            self._confidence(ev)
+            return
         k = self._require_cell(ev.cell)
         miss = k.misses.get(ev.source_event_id)
         if miss is None:
@@ -765,12 +807,62 @@ class AspectK:
         if k.open_miss == ev.source_event_id:
             k.open_miss = None
 
+    def can_amend(self, cell: str, source_event_id: str) -> bool:
+        """Whether a confidence Claim on `source_event_id` would apply (module doc, Confidence)."""
+        k = self._require_cell(cell)
+        return (k.right is not None and k.right.ev.event_id == source_event_id
+                and source_event_id not in self._claimed)
+
+    def _confidence(self, ev: Claim) -> None:
+        k = self._require_cell(ev.cell)
+        if not self.can_amend(ev.cell, ev.source_event_id):
+            raise AspectRejected(f"{ev.source_event_id} is not the latest right choice answer on "
+                                 f"{ev.cell}, or it is already claimed")
+        r = k.right
+        assert r is not None
+        keep = CONFIDENCE_KEEP[ev.claim]
+        k.a = max(0.0, k.a - (1.0 - keep) * r.da)
+        for c in self._cells.values():
+            for held in (c.inferred, c.aside.inferred if c.aside is not None else {}):
+                v = held.get(r.ev.event_id)
+                if v is None:
+                    continue
+                if keep == 0.0:
+                    del held[r.ev.event_id]
+                else:
+                    held[r.ev.event_id] = [v[0] * keep, v[1] * keep]
+        if r.w >= MIN_TEST_WEIGHT:          # it was a test: undo its review and flags
+            k.stability, k.difficulty, k.last = r.memory
+            k.relearning, k.missed_last, k.open_miss, k.studied = r.flags
+            k.declared, k.aside = r.declared, r.aside
+            if k.aside is not None:
+                k.aside.memory = r.aside_memory
+            if ev.claim == "vague":         # the same right answer, reviewed as Hard
+                o = r.ev.observation
+                k.missed_last = False
+                if moves_schedule(o) or k.stability is None:
+                    k.stability, k.difficulty = memory.review(k.stability, k.difficulty, k.last,
+                                                              "~", r.ev.ts)
+                    k.stability *= CHOICE_RIGHT_DISCOUNT
+                    k.relearning = False
+                    k.last = r.ev.ts
+                    if k.aside is not None:
+                        k.aside.memory = None
+                k.studied = k.studied or _studied(o)
+                k.open_miss = None
+                if k.declared == "dont":
+                    self._close_dont(k)
+        k.right = None
+        self._claimed.add(ev.source_event_id)
+
     def _observe(self, ev: Observe) -> None:
         o = ev.observation
         k = self._cells[o.cell]
         infer = self.config.infer
         w = observed_weight(o, infer)
         rec = k.recall(ev.ts, infer.forgetting_scale)
+        if o.kind in RECALL_KINDS:          # the right answer a confidence Claim may amend
+            k.right = _Right(ev, w, k) if o.polarity == "+" and o.kind in GUESS_KINDS else None
         if o.polarity == "+":
             da, db = w, 0.0
         elif o.polarity == "~":

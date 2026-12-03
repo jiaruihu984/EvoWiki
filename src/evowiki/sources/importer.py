@@ -106,7 +106,7 @@ from evowiki.goals.observe import JsonLLM
 from evowiki.llm.providers import ProviderRejectedError
 from evowiki.llm.run_context import traced_entry
 from evowiki.llm.usage import BudgetExceededError
-from evowiki.retrieval.embed import Embedder
+from evowiki.retrieval.embed import Embedder, PassageEmbedder, embed_passages
 from evowiki.runtime.llm_calls import LLM_BUDGET, PROVIDER_REJECTED_DETAIL
 from evowiki.sources import store
 from evowiki.sources.chunk import chunk_section
@@ -471,13 +471,25 @@ def embed_pending(pool: ConnectionPool, uid: str, sid: str, emb: Embedder,
             gen = store.get_source(conn, uid, sid).run_gen
         chunks = store.unembedded_chunks(conn, uid, sid, emb)
         todo = set(store.unembedded_sections(conn, uid, sid, emb))
+        headed = isinstance(emb, PassageEmbedder)
+        headings = store.section_titles(
+            conn, uid, list({(sid, c.section_id) for c in chunks})) if headed and chunks else {}
+    if headed:
+        # A section gone since the chunks were listed took its chunks with it: nothing to write.
+        chunks = [c for c in chunks if (sid, c.section_id) in headings]
+    written = 0
     for i in range(0, len(chunks), EMBED_BATCH):
         batch = chunks[i:i + EMBED_BATCH]
-        vectors = emb.embed_documents([c.text for c in batch])
+        expected_headings = ({c.chunk_id: headings[(sid, c.section_id)] for c in batch}
+                             if headed else None)
+        vectors, flags = embed_passages(
+            emb, [(headings.get((sid, c.section_id), ""), c.text) for c in batch])
+        windowed = {c.chunk_id for c, flag in zip(batch, flags, strict=True) if flag}
         with _generation_connection(pool, uid, sid, gen) as conn:
-            store.set_chunk_embeddings(
+            written += store.set_chunk_embeddings(
                 conn, uid, sid, [(c.chunk_id, v) for c, v in zip(batch, vectors, strict=True)],
-                emb)
+                emb, windowed=windowed, expected={c.chunk_id: c.text for c in batch},
+                expected_headings=expected_headings)
         if on_chunks is not None:
             on_chunks(min(i + EMBED_BATCH, len(chunks)), len(chunks))
     with _generation_connection(pool, uid, sid, gen) as conn:
@@ -485,13 +497,14 @@ def embed_pending(pool: ConnectionPool, uid: str, sid: str, emb: Embedder,
     heads = [(s.title + "\n" + PAGE_MARK_RE.sub("", s.text)[:SECTION_HEAD_CHARS]).strip()
              for s in secs]
     for i in range(0, len(secs), EMBED_BATCH):
+        batch = secs[i:i + EMBED_BATCH]
         vectors = emb.embed_documents(heads[i:i + EMBED_BATCH])
         with _generation_connection(pool, uid, sid, gen) as conn:
             store.set_section_embeddings(
                 conn, uid, sid,
-                [(s.section_id, v) for s, v in zip(secs[i:i + EMBED_BATCH], vectors,
-                                                     strict=True)], emb)
-    return len(chunks)
+                [(s.section_id, v) for s, v in zip(batch, vectors, strict=True)], emb,
+                expected={s.section_id: (s.title, s.text) for s in batch})
+    return written
 
 
 # ---- the run --------------------------------------------------------------------------------

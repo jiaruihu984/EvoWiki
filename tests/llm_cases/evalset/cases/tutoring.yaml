@@ -1,6 +1,7 @@
 # 第 5 类 讲解和辅导: a binary rubric per case, each item asked of the judge alone; critical items decide.
 
 - id: tutor-wrong-zscore
+  efficiency_budget: explain
   kind: act
   topic: 辅导-统计
   world: r1
@@ -24,6 +25,7 @@
         critical: false
   - no_internal_words: {}
 - id: tutor-wrong-derivative
+  efficiency_budget: explain
   kind: act
   topic: 辅导-微积分
   world: r1
@@ -47,6 +49,7 @@
         critical: false
   - no_internal_words: {}
 - id: tutor-both-probability
+  efficiency_budget: explain
   kind: control
   topic: 辅导-概率
   world: r1
@@ -70,6 +73,7 @@
         critical: false
   - no_internal_words: {}
 - id: tutor-both-ohm
+  efficiency_budget: explain
   kind: control
   topic: 辅导-电学
   world: r1
@@ -91,6 +95,7 @@
         critical: false
   - no_internal_words: {}
 - id: tutor-both-big-o
+  efficiency_budget: explain
   kind: control
   topic: 辅导-算法复杂度
   world: r1

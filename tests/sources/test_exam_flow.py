@@ -367,8 +367,8 @@ def test_on_ready_starts_the_match_and_the_exam_apart(monkeypatch):
         raise RuntimeError("match down")
     monkeypatch.setattr(source_match_flow, "start_match", boom)
     monkeypatch.setattr(source_exam_flow, "start_exam", lambda _u, _s: calls.append("exam"))
-    svc = SimpleNamespace(pool=None, embedder=HashingEmbedder(), gateway=None, clock=lambda: NOW,
-                          durable=object())
+    svc = SimpleNamespace(pool=None, material_embedder=HashingEmbedder(), gateway=None, clock=lambda: NOW,
+                          durable=object(), new_id=_ids())
     d = service_deps.import_deps(svc)
     d.on_ready("u1", "s1")
     assert calls == ["match", "exam"]

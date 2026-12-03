@@ -71,7 +71,7 @@ class ToolSpec(BaseModel):
 
 
 class Source(BaseModel):
-    """Where a piece of information came from. Exactly one of url / page_id / segment_id."""
+    """Where a piece of information came from, with an optional original PDF location."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -79,6 +79,8 @@ class Source(BaseModel):
     url: str | None = None
     page_id: str | None = None
     segment_id: str | None = None
+    source_id: str | None = None
+    source_page: int | None = Field(default=None, ge=1)
 
 
 class ProposalDraft(BaseModel):

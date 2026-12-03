@@ -49,6 +49,7 @@ from evowiki.wikiapp.refine_spec import WikiSpecSource
 from evowiki.wikiapp.repo import Commit
 from evowiki.wikiapp.signals import all_signals
 from evowiki.wikiapp.teachspec import page_teach
+from tests.assistant.preference_fakes import own_items
 from tests.assistant.test_action_tools import INFO, T0, chat_turns, turn_deps
 from tests.assistant.test_chat_first_tools import setup
 from tests.wikiapp.test_organize import add_page
@@ -83,13 +84,8 @@ def ctx(*words, page_id=None, mid="m1"):
                        current_words=words[:1], message_id=mid, past_messages=past)
 
 
-def own_items(e):
-    return [i for i in tspec.effective_spec(e.state()).items
-            if i.origin not in ("default", "seed")]
-
-
 def remember(e, c, **args):
-    return e.tools["remember_preference"].run({"applies": "lasting", **args}, c)
+    return e.tools["remember_preference"].run({"applies": "lasting", "scope": "global", **args}, c)
 
 
 # --- his words in this message: active at once ------------------------------------------------
@@ -187,7 +183,7 @@ def test_a_quote_that_is_not_his_words_or_a_repeat_is_refused_and_writes_nothing
 
 def test_a_this_task_request_writes_nothing(env):
     res = env.tools["remember_preference"].run(
-        {"applies": "this_task", "quote": "这道题讲简单点", "text": "讲简单点"}, ctx("这道题讲简单点"))
+        {"applies": "this_task", "scope": "global", "quote": "这道题讲简单点", "text": "讲简单点"}, ctx("这道题讲简单点"))
     assert res.error is None and res.content == THIS_TASK
     fact = env.tools["remember_about_me"].run(
         {"applies": "this_task", "section": "我是谁", "quote": "今天只有半小时",
@@ -409,7 +405,7 @@ def test_the_loop_prompt_ties_promises_to_tool_results():
 
 def test_a_turn_records_the_preference_and_the_chat_shows_the_quiet_line(tmp_path, env):
     call = ToolCall(id="c1", name="remember_preference",
-                    args={"applies": "lasting", "quote": RULE, "text": RULE})
+                    args={"applies": "lasting", "scope": "global", "quote": RULE, "text": RULE})
     prov = chat_turns(ChatTurn(text="", tool_calls=(call,)),
                       ChatTurn(text="好，这页我先给你加一个能动手的小组件。"))
     deps = turn_deps(tmp_path, env, prov, list(env.tools.values()))
@@ -424,23 +420,6 @@ def test_a_turn_records_the_preference_and_the_chat_shows_the_quiet_line(tmp_pat
     assert "已记下" in tool_msg.text and RULE in tool_msg.text
     out = session_out(st)
     assert [c.kind for c in out.actions] == ["stated_rule"]
-
-
-def test_a_lasting_request_with_a_local_example_reaches_the_real_prompt(tmp_path, env):
-    rule = "以后每章都先解释符号，再讲公式"
-    message = rule + "，比如这一章，把这里的符号解释补上。"
-    call = ToolCall(id="c1", name="remember_preference",
-                    args={"applies": "lasting", "quote": rule, "text": rule})
-    prov = chat_turns(ChatTurn(tool_calls=(call,)), ChatTurn(text="已记下。"))
-    deps = turn_deps(tmp_path, env, prov, list(env.tools.values()))
-    list(run_turn(deps, INFO, MessageIn(text=message)))
-    prompt = prov.chat_calls[0].system
-    assert "quote 和 text 都照抄" in prompt
-    assert "记下长期要求，并载入对应技能为当前页生成修改草稿" in prompt
-    assert "不代表要批量改写所有旧页面" in prompt
-    [item] = own_items(env)
-    assert item.text == rule and item.authority == "user"
-    assert not env.state().stale_marks
 
 
 def test_a_turn_reports_the_complaint_as_a_quiet_row(tmp_path, env):

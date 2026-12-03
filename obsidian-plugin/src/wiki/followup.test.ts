@@ -33,6 +33,7 @@ const links = (el: ParentNode) => btns(el, "[data-action=followup-open], [data-a
 const errorLine = (el: ParentNode) => el.querySelector("[data-role=followup-error], .ew-follow > .ew-muted[role=alert]")?.textContent ?? null;
 const whyLine = (el: ParentNode) => el.querySelector("[data-role=followup-why], .ew-follow > .ew-muted:not([role])")?.textContent ?? null;
 const THREE = ["粗心答错", "现在会了", "还没掌握"];
+const SURE = ["完全掌握", "有点印象", "全凭直觉"];
 const HOUR = 3_600_000;
 
 async function checkBlock(choice: number, api?: FakeWikiApi): Promise<Setup & { el: HTMLElement; hub: CheckBlockHub }> {
@@ -51,12 +52,31 @@ async function checkBlock(choice: number, api?: FakeWikiApi): Promise<Setup & { 
 const lastFollowup = (s: Setup): { args: unknown[] } => [...s.api.calls].reverse().find((x) => x.method === "followup")!;
 
 describe("the check block", () => {
-  it("a wrong answer shows the three buttons under the verdict; a right one shows none", async () => {
+  it("a wrong answer shows 粗心答错 / 现在会了 / 还没掌握; a right one 完全掌握 / 有点印象 / 全凭直觉", async () => {
     const wrong = await checkBlock(0);
     expect(label(wrong.el)).toEqual(THREE);
     const right = await checkBlock(1);
-    expect(rows(right.el)).toHaveLength(0);
-    expect(right.el.querySelector(".ew-follow")).toBeNull();
+    expect(label(right.el)).toEqual(SURE);
+  });
+
+  it("a confidence choice goes with the answer_ref; the row stays pressed; 全凭直觉 unfolds the section the answer folded", async () => {
+    const s = await checkBlock(1);
+    const sec = (s.api as unknown as { section(p: string, id: string): { folded: boolean } }).section("p1", "s5");
+    sec.folded = true;
+    rows(s.el)[2]!.click();
+    await until(() => pressed(s.el) !== null);
+    expect(pressed(s.el)).toBe("全凭直觉");
+    expect(othersOff(s.el)).toBe(true);
+    expect(lastFollowup(s).args[2]).toMatchObject({ choice: "guess", answer_ref: "check:p1:s5" });
+    await until(() => view(s.c).page.sections.find((x) => x.id === "s5")!.folded === false);
+  });
+
+  it("a refused confidence choice is one line under the row, the buttons stay", async () => {
+    const s = await checkBlock(1);
+    s.api.failNext("followup", new ApiError(422, "这次作答没有答对"));
+    rows(s.el)[0]!.click();
+    await until(() => errorLine(s.el) !== null);
+    expect(rows(s.el).every((b) => !b.disabled)).toBe(true);
   });
 
   it("after 不知道 there is no 粗心选错了", async () => {
@@ -178,7 +198,7 @@ describe("controller details", () => {
     const s = await checkBlock(0);
     s.api.followup = () => Promise.resolve({ followup_id: "fu1", choice: "unclear", cell: "c1.interpret", concept_name: "z", status: "done",
       confirm_due: null, band: { cell: "c1.interpret", from: "gap", to: "gap" }, review: null, suggest: null,
-      quote: { kind: "wrong_answer", text: "字".repeat(MAX_QUOTE_CHARS + 500), heading: "h" }, signal_id: null, llm_calls: 0 });
+      quote: { kind: "wrong_answer", text: "字".repeat(MAX_QUOTE_CHARS + 500), heading: "h" }, signal_id: null, change: null, llm_calls: 0 });
     rows(s.el)[2]!.click();
     await until(() => s.asked.length === 1);
     expect([...s.asked[0]!.quote.text]).toHaveLength(MAX_QUOTE_CHARS);
@@ -207,6 +227,28 @@ describe("the review card", () => {
     throw new Error("no wrong check card in the fake data");
   }
 
+  it("a wrong check answer shows its misconception inside the picked option; a right one the confidence row", async () => {
+    const { s: first, root } = await wrongCard();
+    expect(root().querySelector(".ew-o.ew-wrong .ew-misconception")?.textContent).toMatch(/^误以为「.+」是对的$/);
+    const [cell, wrong] = Object.entries(first.c.state.review.results).find(([, r]) => r.correct === false)!;
+    const s = setup();
+    await firstPage(s.c);
+    await s.c.init();
+    await s.c.reloadReview();
+    s.c.startReview();
+    for (let g = 0; g < 20; g++) {
+      const e = currentEntry(s.c.state);
+      if (e === null || e.kind !== "item") break;
+      if (e.item.mode === "cue") { s.c.revealCue(e.item.cell); await s.c.gradeReview(e.item.cell, "recalled"); s.c.nextReview(e.item.cell); continue; }
+      if (e.item.cell !== cell) { await s.c.answerReview(e.item.cell, 0); s.c.nextReview(e.item.cell); continue; }
+      await s.c.answerReview(cell, wrong.correctIndex!);
+      break;
+    }
+    const card = renderReviewCard(s.c.state, wikiActions(() => s.c), fakeCtx())!;
+    expect(card.querySelector(".ew-misconception")).toBeNull();
+    expect(label(card)).toEqual(SURE);
+  });
+
   it("a wrong check answer keeps the card with the three buttons and 下一张; 看不懂 sends the card's answer_ref and offers no link", async () => {
     const { s, root } = await wrongCard();
     expect(label(root())).toEqual(THREE);
@@ -225,7 +267,7 @@ describe("the review card", () => {
     expect(s.asked).toHaveLength(1);
   });
 
-  it("a cue card graded 忘了 keeps the card with just 下一张 (no result line), without follow-ups (app.js reviewCard)", async () => {
+  it("a cue card graded 忘了 keeps the card: 现在会了 / 还没掌握 (no 粗心答错, no result line), then 下一张", async () => {
     const s = setup();
     await firstPage(s.c);
     await s.c.init();
@@ -237,7 +279,7 @@ describe("the review card", () => {
     s.c.revealCue(e.item.cell);
     await s.c.gradeReview(e.item.cell, "forgot");
     const root = renderReviewCard(s.c.state, a, fakeCtx())!;
-    expect(label(root)).toEqual([]);
+    expect(label(root)).toEqual(["现在会了", "还没掌握"]);
     expect(root.querySelector(".ew-res")).toBeNull();
     expect(root.querySelector("[data-action=review-next]")?.className).toBe("ew-btn ew-primary");
   });

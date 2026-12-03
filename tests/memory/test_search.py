@@ -19,14 +19,15 @@ def mem():
 
 
 def put_item(mem, *, kind="decision", content="x", status="active", superseded_by=None,
-             concept_ids=(), embed=True, created_days_ago=0, at=None, uid="u1"):
+             concept_ids=(), embed=True, created_days_ago=0, at=None, uid="u1", scope_id=None):
     iid = f"item-{next(_n)}"
     at = at or T - timedelta(days=created_days_ago)
     mem.put_item(Item(item_id=iid, user_id=uid, kind=kind, content=content,
                       provenance="explicit_current",
                       evidence=(EvidenceRef(message_id="m1", session_id="s1", role="user",
                                             quote="就这样"),),
-                      scope_type="global", concept_ids=concept_ids, session_id="s1",
+                      scope_type="page" if scope_id else "global", scope_id=scope_id,
+                      concept_ids=concept_ids, session_id="s1",
                       valid_from=at, created_at=at,
                       status=status if kind in ("decision", "open_question") else None,
                       superseded_by=superseded_by))
@@ -59,6 +60,25 @@ def test_history_returns_superseded_with_label(mem):
                    superseded_by="item-new")
     hits = search(mem, E, "u1", "atomic", mode="history")
     assert any(h.id == f"item:{old}" and "后来被" in h.label for h in hits)
+
+
+def test_page_decision_applies_to_unrelated_followup_only_on_its_own_page(mem):
+    put_item(mem, content="此页给公式配图", scope_id="p1", embed=False)
+    assert [h.text for h in search(mem, None, "u1", "继续", mode="auto", page_id="p1")] == ["此页给公式配图"]
+    for other in ["p2", None]:
+        assert not search(mem, E, "u1", "此页给公式配图", mode="auto", page_id=other)
+    hit, = search(mem, E, "u1", "此页给公式配图", mode="history", page_id="p2")
+    assert hit.label == "仅限页面 p1"
+
+
+def test_search_skips_query_embedding_when_only_another_pages_vectors_exist(mem, monkeypatch):
+    put_item(mem, content="矩阵乘法", scope_id="p1", embed=True)
+    put_item(mem, content="符号的读法", scope_id="p2", embed=False)
+    calls = []
+    monkeypatch.setattr(type(E), "embed_query", lambda self, text: calls.append(text))
+    hit, = search(mem, E, "u1", "继续", mode="auto", page_id="p2")
+    assert hit.text == "符号的读法"
+    assert not calls
 
 
 def test_auto_can_return_nothing(mem):

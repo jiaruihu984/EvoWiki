@@ -25,7 +25,7 @@ DEFAULT_TIERS: Mapping[PurposeGroup, Tier] = MappingProxyType({
 # per-group choice beats them. Unlisted purposes fall back to the group default.
 DEFAULT_PURPOSE_TIERS: Mapping[str, Tier] = MappingProxyType({
     "sources.toc": "fast", "sources.summary": "fast", "sources.glossary": "fast",
-    "sources.exam": "fast", "sources.exam_attach": "fast"})
+    "sources.exam": "fast", "sources.exam_attach": "fast", "reading.keys": "fast"})
 
 
 # Planning and splitting always think (user rule 2026-10-23, after the 黑壳虾 intake ran every

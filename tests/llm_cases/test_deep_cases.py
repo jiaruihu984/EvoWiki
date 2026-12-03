@@ -33,6 +33,7 @@ from evowiki.deep.tools import Workspace, build_tools, check_rules
 from evowiki.deep.writer import PageWriter, WriteFailed
 from evowiki.goals.contracts import OutlineSection, PageOutline, SectionRole
 from evowiki.goals.fold import Page, states_for
+from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style
 from evowiki.wikiapp.paths import next_path_page
 from evowiki.wikiapp.refine_apply import path_context, refine_input
 from evowiki.wikiapp.refine_spec import WikiSpecSource
@@ -116,7 +117,7 @@ def test_write_prompt_carries_plan_known_order_catalog_and_self_check(env):
     res = writer(ds, lib=library("pair-demo", "other-demo")).write(inp)
     first = requests(ds, "deep.write")[0]
     text = first.messages[0].text
-    assert first.system.startswith(strip_marks(WRITE_SYSTEM))
+    assert first.system.startswith(prepend_style(strip_marks(WRITE_SYSTEM), DEFAULT_LANGUAGE_STYLE))
     assert inp.known == res.outcome.draft.plan.known and inp.known in text   # known is K's
     assert "这些段都要写，按这个顺序：s1, s2, s3" in text
     assert "pair-demo：拼一条链" in text and "other-demo：" in text         # component catalog

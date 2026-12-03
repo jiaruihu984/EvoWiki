@@ -161,6 +161,19 @@ def tool_entries(w: World, name: str) -> list[dict]:
 
 # ---- the gate and loading ----
 
+def test_monthly_usage_is_queryable_without_loading_settings(tmp_path):
+    w = World(tmp_path, [call("read_usage", 1), say("本月花费 $1.25。")])
+    usage = FakeTool("read_usage", "read", ToolResult(content="本月：$1.25。没设上限。"))
+    activity = FakeTool("read_activity", "read", ToolResult(content="最近没有 Bot 活动。"))
+    w.tools.extend([usage, activity])
+
+    events = w.turn("我这个月花了多少钱？")
+
+    assert "read_usage" in w.sent_tools(0) and "read_activity" not in w.sent_tools(0)
+    assert usage.calls == [{}] and activity.calls == []
+    assert events[-1].tool_calls == 1 and events[-1].llm_calls == 2
+
+
 def test_a_tool_not_offered_is_refused_and_says_which_reference_brings_it(tmp_path):
     w = World(tmp_path, [call("split_page", 1, title="甲"), say("好的")])
     ev = w.turn("把这页拆开")
@@ -200,6 +213,8 @@ def test_page_rewrite_instructions_name_an_offered_tool(tmp_path):
     assert recommended and set(recommended) <= set(library().ref("edit-wiki/pages").tools)
     assert set(recommended) <= set(w.sent_tools(1))
     assert 'kind="rewrite_section"' in entry["content"]
+    assert "载入 settings" in entry["content"]
+    assert "用 restyle_pages" not in entry["content"]
 
 
 def test_a_reference_read_in_an_earlier_turn_is_named_not_resent(tmp_path):
@@ -558,8 +573,8 @@ def test_s3_6_a_tool_search_failure_retries_the_call_two_phase(tmp_path, monkeyp
 
 # ---- the scenarios whose code side is a later task ----
 
-RULE = "我喜欢组件多一点的页面"
-LIKES = "这页没有组件，我喜欢组件多一点的页面"
+RULE = "以后所有页面都多放一些组件"
+LIKES = "这页没有组件。以后所有页面都多放一些组件"
 
 
 def _request_text(req) -> str:
@@ -584,7 +599,7 @@ def test_s3_1_a_preference_remembered_in_one_session_teaches_the_next_once(tmp_p
     from tests.wikiapp.test_review_flow import LATER
     env = prefs_env(pool)
     prov = chat_turns(call("load_skill", 1, skills=["remember"]),
-                      call("remember_preference", 2, applies="lasting",
+                      call("remember_preference", 2, applies="lasting", scope="global",
                            quote=RULE, text=RULE), say("记下了。"),
                       say("z 分数是标准化以后的分数。"))
     deps = dc_replace(turn_deps(tmp_path, env, prov, list(env.tools.values())),

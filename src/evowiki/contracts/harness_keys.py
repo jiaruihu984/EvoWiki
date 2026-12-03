@@ -97,7 +97,7 @@ TOGGLE_TOOLS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "assistant": tuple(sorted(set(tool_names.TOOLS["assistant"]) - set(_ASSISTANT_LOCKED))),
 })
 LOCKED_TOOLS: Mapping[str, tuple[str, ...]] = MappingProxyType({
-    "deep": ("write_section", "read_ref", "write_block", "render_check", "finish"),
+    "deep": ("write_section", "set_lecture", "read_ref", "write_block", "render_check", "finish"),
     "bot": ("suggest", "no_action"),
     "assistant": _ASSISTANT_LOCKED,
 })

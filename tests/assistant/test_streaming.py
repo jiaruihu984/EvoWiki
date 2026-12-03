@@ -25,18 +25,10 @@ from evowiki.llm.providers import (
 )
 from evowiki.llm.scripted import ScriptedChatProvider, ScriptedStreamFailure
 from tests.assistant.fakes import INFO, T0, Data, Ids, tools
+from tests.assistant.stream_text import visible_answer as fold
 from tests.assistant.test_loop import CFG, call
 
 MSG = MessageIn(text="问")
-
-
-def fold(events, start=""):
-    """The client's rule (plugin turn.ts): keep answer[:at], append text; at None appends."""
-    answer = start
-    for e in events:
-        if e.type == "text_delta":
-            answer = (answer if e.at is None else answer[:e.at]) + e.text
-    return answer
 
 
 def build(tmp_path, script, *, chunk=2, on_chunk=None, counter=None):

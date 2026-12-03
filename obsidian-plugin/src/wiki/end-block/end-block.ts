@@ -29,6 +29,7 @@ export interface EndSource {
   undoHandEdit(pageId: string): unknown;
   restoreNote(pageId: string, note: string): unknown;
   keepMine(pageId: string): unknown;
+  organize(): unknown;
   /** 恢复成完整页 (the open page, collapsed pages only). */
   expand(): unknown;
   /** 收为参考卡 (the open page, when PageOut.can_shelve). */

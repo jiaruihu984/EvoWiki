@@ -183,7 +183,7 @@ def test_the_writer_gets_every_page_concept_scope_from_the_graph_and_k(env):
 def test_check_section_and_foreign_cells_are_refused_to_the_model(env):
     pid = organized(env)
     ds = DeepScript().plan().write(
-        turn(section("s4", heading="改题"), section("s3", cells=["c9.term"])),
+        turn(section("s4", heading="改题"), section("s3", i=2, cells=["c9.term"])),
         turn(*simple_round()[0]["tool_calls"]), turn(finish()))
     res = refine(service(env, ds), pid)
     assert res.job.stage == "done"

@@ -184,6 +184,9 @@ _CREDIT_BALANCE_PHRASE = "credit balance"
 # StreamCut: a stream that ended without its final event.
 _TRANSIENT_CLASS_NAMES = frozenset({"APITimeoutError", "APIConnectionError", "InternalServerError",
                                     "TransportError", "StreamCut"})
+# Capacity refusals waited out like a rate limit (Retry-After, longer backoff): 429, 503 (Gemini
+# "model is overloaded", seen in runs for minutes on preview models), 529 (Anthropic overloaded).
+_BUSY_CODES = frozenset({429, 503, 529})
 log = logging.getLogger("evowiki.llm")
 
 
@@ -259,8 +262,9 @@ def _sdk_call(provider: str, request: Any, create: Callable[..., Any], **kwargs:
     except Exception as exc:
         where = f"{provider} request failed for {request.purpose}/{request.subject}"
         queued = isinstance(exc, NoProgress) and not exc.started
-        if queued or _status_code(exc) == 429:
-            why = f"NoProgress ({exc})" if queued else "HTTP 429"
+        code = _status_code(exc)
+        if queued or code in _BUSY_CODES:
+            why = f"NoProgress ({exc})" if queued else f"HTTP {code} {_short_message(exc)}".rstrip()
             busy = ProviderBusyError(f"{BUSY_TEXT}: {where}: {why}", provider=provider)
             busy.rate_limited, busy.retry_after = not queued, None if queued else _retry_after(exc)
             raise busy from exc
@@ -272,8 +276,7 @@ def _sdk_call(provider: str, request: Any, create: Callable[..., Any], **kwargs:
         if _is_transient(exc):
             raise ProviderTransientError(
                 f"{provider} request failed for {request.purpose}/{request.subject}: "
-                f"{type(exc).__name__}") from exc
-        code = _status_code(exc)
+                f"{type(exc).__name__} {_short_message(exc)}".rstrip()) from exc
         if code in _REJECTED_CODES or _is_credit_balance_error(exc, code):
             detail = _short_message(exc)
             raise ProviderRejectedError(
@@ -413,7 +416,9 @@ def deepseek_strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
 
 @lru_cache(maxsize=1)
 def _default_prices() -> PriceTable:
-    return load_prices()
+    from evowiki.llm.live_models import live_prices  # models found at `serve` start, LiteLLM-priced
+
+    return live_prices(os.environ).overlay(load_prices())
 
 
 def anthropic_cost(model: str, input_tokens: int, output_tokens: int,
@@ -982,6 +987,16 @@ class AnthropicProvider:
             messages = cache_marked_messages(
                 messages, stable=first_user.stable_prefix if first_user is not None else 0,
                 max_breakpoints=4 - system_breakpoints - int(bool(request.tools) and not has_system))
+            if has_system and 0 < request.stable_tools <= len(request.tools):
+                message_breakpoints = sum(
+                    "cache_control" in block
+                    for msg in messages if isinstance(msg["content"], list)
+                    for block in msg["content"] if isinstance(block, dict)
+                )
+                if system_breakpoints + message_breakpoints < 4:
+                    # Skill tools are appended after the core. Mark the shared prefix so the
+                    # provider can reuse it even when the skill-specific tool list changes.
+                    tools[request.stable_tools - 1]["cache_control"] = dict(_EPHEMERAL_1H)
         kwargs: dict[str, Any] = dict(
             model=model,
             max_tokens=max_output(16000),

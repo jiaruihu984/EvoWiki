@@ -68,7 +68,7 @@ describe("the check card (app.js checkCard)", () => {
     expect(verdict(el)).toBeNull();
   });
 
-  it("a right answer goes through the controller (POST checks/s5): .ew-right, no sentence, all disabled, no follow-ups", async () => {
+  it("a right answer goes through the controller (POST checks/s5): .ew-right, no sentence, the options disabled, the confidence row", async () => {
     const { api, c, el } = await opened();
     const n = api.calls.length;
     options(el)[1]!.click();
@@ -79,8 +79,8 @@ describe("the check card (app.js checkCard)", () => {
     expect(el.querySelectorAll(".ew-wrong")).toHaveLength(0);
     expect(verdict(el)).toBeNull();
     expect(view(c).sectionNotes.s5).toBeUndefined();
-    expect(btns(el, "button").every((b) => b.disabled)).toBe(true);
-    expect(el.querySelector(".ew-follow")).toBeNull();
+    expect(btns(el, ".ew-opts > button").every((b) => b.disabled)).toBe(true);
+    expect(btns(el, ".ew-follow button").map((b) => b.textContent)).toEqual(["完全掌握", "有点印象", "全凭直觉"]);
   });
 
   it("a wrong answer: the picked one .ew-wrong, the right one .ew-right, no sentence, then .ew-follow with the three buttons only", async () => {
@@ -88,7 +88,9 @@ describe("the check card (app.js checkCard)", () => {
     options(el)[0]!.click();
     await until(() => view(c).page.sections.find((x) => x.id === "s5")!.check!.answered !== null && c.state.busy === null);
     expect(options(el)[0]!.className).toBe("ew-o ew-wrong");
+    expect(options(el)[0]!.querySelector(".ew-misconception")?.textContent).toMatch(/^误以为「.+」是对的$/);
     expect(options(el)[1]!.className).toBe("ew-o ew-right");
+    expect(el.querySelectorAll(".ew-misconception")).toHaveLength(1);
     expect(verdict(el)).toBeNull();
     const f = el.querySelector(".ew-check > .ew-follow")!;
     expect([...f.children].map((x) => x.className)).toEqual(["ew-row"]);

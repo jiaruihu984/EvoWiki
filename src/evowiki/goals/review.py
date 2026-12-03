@@ -19,7 +19,7 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from evowiki.belief.aspects import AspectConfig, AspectEvent, AspectK, Observe
+from evowiki.belief.aspects import AspectConfig, AspectEvent, AspectK, Claim, Observe
 from evowiki.belief.memory import days_to, retrievability
 from evowiki.goals.contracts import (
     Band,
@@ -334,15 +334,29 @@ def replay(events: Iterable[AspectEvent], config: AspectConfig, until: datetime,
     return k
 
 
+# a right check-mode review answer, by how sure he said he was (`Claim` vague / guess)
+_CONFIDENCE_GRADE: dict[str, Grade] = {"vague": "fuzzy", "guess": "forgot"}
+
+
 def reviews_between(events: Iterable[AspectEvent], start: datetime,
                     end: datetime) -> dict[Grade, int]:
-    """Self-graded cards with start < ts <= end: one per grade (its cells' recall evidence
-    share the grade's evidence_ref). Check-mode reviews are `check` evidence and are not told
-    apart from ordinary check answers, so they are not counted."""
+    """Review cards answered with start < ts <= end, one per answer (a cue card's cells share its
+    evidence_ref): a self-grade counts as its grade; a check-mode answer (`check` evidence whose
+    evidence_ref starts `review:`, as in `reviews_done`) right → recalled (有点印象 → fuzzy, 全凭直觉 →
+    forgot), wrong or 不知道 → forgot."""
+    events = list(events)
+    said = {e.source_event_id: e.claim for e in events
+            if isinstance(e, Claim) and e.claim in _CONFIDENCE_GRADE}
     seen: dict[str, Grade] = {}
     for ev in events:
-        if isinstance(ev, Observe) and ev.observation.kind == "recall" and start < ev.ts <= end:
-            seen[ev.observation.evidence_ref] = _POLARITY_GRADE[ev.observation.polarity]
+        if not isinstance(ev, Observe) or not start < ev.ts <= end:
+            continue
+        o = ev.observation
+        if o.kind == "recall":
+            seen[o.evidence_ref] = _POLARITY_GRADE[o.polarity]
+        elif o.kind == "check" and o.evidence_ref.startswith("review:"):
+            seen[o.evidence_ref] = (_CONFIDENCE_GRADE.get(said.get(ev.event_id, ""), "recalled")
+                                    if o.polarity == "+" else "forgot")
     out: dict[Grade, int] = {"recalled": 0, "fuzzy": 0, "forgot": 0}
     for g in seen.values():
         out[g] += 1

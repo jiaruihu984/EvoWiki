@@ -53,9 +53,10 @@ from evowiki.deep.agent import Change, RefineFailed, RefineInput
 from evowiki.deep.contracts import RefineDraft
 from evowiki.deep.store import AssetStore
 from evowiki.deep.tools import Outlined, Workspace, merge_sections, page_order
-from evowiki.deep.writer import PracticeResult, WriteResult
+from evowiki.deep.writer import PageWriter, PracticeResult, WriteResult
 from evowiki.goals.contracts import KView, OutlineSection, SectionText
 from evowiki.goals.fold import Page, SectionState
+from evowiki.goals.reading_annotations import annotate_transformed
 from evowiki.llm.budget import JobBudget
 from evowiki.llm.providers import ProviderTransientError, notice_error
 from evowiki.llm.usage import BudgetExceededError
@@ -74,6 +75,7 @@ from evowiki.teach.contracts import TeachingSpec
 from evowiki.wikiapp.events import (
     PageRecord,
     PageSaved,
+    PageSource,
     PagesTrashed,
     SeriesUpdated,
     WikiEvent,
@@ -83,14 +85,17 @@ from evowiki.wikiapp.kwrite import Ids, page_spec
 from evowiki.wikiapp.page_merge import merge_instruction, merge_spec
 from evowiki.wikiapp.page_runs import PageJob, PageRun, PageRuns
 from evowiki.wikiapp.refine_apply import (
+    PageSourceTrace,
     checked_citations,
     concept_ancestors,
     content,
+    current_sources,
     make_assets,
     page_sources,
     path_of,
     refine_input,
     stream_body,
+    validate_sources,
     with_sources,
     written_record,
 )
@@ -192,6 +197,17 @@ def check_citations(draft: RefineDraft, inp: RefineInput,
 def writer_reader(inp: RefineInput, writing: Writing) -> SourceReader | None:
     """The material tools' reader: only for a page that has material sections."""
     return writing.reader if inp.sources else None
+
+
+def write_from_sources(writer: Writer, inp: RefineInput, *, reader: SourceReader | None, **kwargs
+                       ) -> tuple[WriteResult, tuple[PageSource, ...]]:
+    if not isinstance(writer, PageWriter) or writer.llm is None or reader is None:
+        return writer.write(inp, reader=reader, **kwargs), page_sources(inp)
+    trace = PageSourceTrace(writer.llm.trace)
+    writer = dataclasses.replace(writer, llm=dataclasses.replace(writer.llm, trace=trace))
+    with trace.capture():
+        result = writer.write(inp, reader=reader, **kwargs)
+    return result, page_sources(inp, trace.reads)
 
 
 def _error(exc: BaseException) -> ErrorEvent:
@@ -374,7 +390,7 @@ class _Progress:
         self.halt = Event()
         self.failure: Exception | None = None
         self.planned: Page | None = None
-        self.texts: dict[str, tuple[str, str, str]] = {}    # sid -> (heading, cue, body) committed
+        self.texts: dict[str, SectionText] = {}    # the committed text and its reading targets
 
     def outline(self, page: Page) -> None:
         """plan_page accepted `page` (its outline, no texts): stored as the page now. Check answers,
@@ -388,13 +404,16 @@ class _Progress:
         interactives: `stream_body(blocks=False)`) differs from what is stored are committed."""
         if self.planned is None or self.failure is not None:
             return
-        texts = {sid: (s.heading, s.cue, stream_body(ws, sid, blocks=False))
-                 for sid, s in ws.sections.items()}
+        texts = {}
+        for sid, s in ws.sections.items():
+            body = stream_body(ws, sid, blocks=False)
+            texts[sid] = SectionText(
+                section_id=sid, cue=s.cue, answer=s.answer, body=body,
+                reading_annotations=annotate_transformed(sid, s.heading, s.body, body, s.keys, s.lecture),
+                cache_key=f"writing:{self.mark.job_id}:{sid}")
         if texts == self.texts:
             return
-        page, _ = merge_sections(self.planned, ws.sections, lambda s: SectionText(
-            section_id=s.section_id, cue=s.cue, answer=s.answer, body=texts[s.section_id][2],
-            cache_key=f"writing:{self.mark.job_id}:{s.section_id}"))
+        page, _ = merge_sections(self.planned, ws.sections, lambda s: texts[s.section_id])
         self.texts = texts
         self._commit(lambda cur: {"page": page}, "section_written")
 
@@ -529,8 +548,8 @@ def write_page(run: PageRun, repo: Repo, gw: CountingGateway, *, now: datetime, 
                 progress.fail(exc)
 
         try:
-            result = writing.writer.write(
-                inp, budget=budget, on_writer=on_writer, on_change=on_change,
+            result, given_sources = write_from_sources(
+                writing.writer, inp, budget=budget, on_writer=on_writer, on_change=on_change,
                 on_outline=on_planned, reader=writer_reader(inp, writing),
                 cancel=progress.halt, on_spend=lambda cost, n: run.report_spend(cost, 0, n))
         except RefineFailed as exc:
@@ -551,12 +570,13 @@ def write_page(run: PageRun, repo: Repo, gw: CountingGateway, *, now: datetime, 
                              now=now, new_id=new_id)
         extra = [writing.assets.writer(stored)] if stored and writing.assets is not None else []
 
-        def events_for(cur: PageRecord, cur_state: WikiState) -> tuple[list[WikiEvent], Page]:
+        def events_for(cur: PageRecord, cur_state: WikiState,
+                       sources: tuple[PageSource, ...]) -> tuple[list[WikiEvent], Page]:
             record = written_record(cur, draft, stored, job_id=run.run_id, now=now,
                                     model=result.model, spec_version=inp.teaching.version,
                                     page=fresh, cost_usd=result.cost_usd,
                                     fallback_reason=result.fallback_reason, kind="page",
-                                    sources=page_sources(inp), cite_issues=cite_issues)
+                                    sources=sources, cite_issues=cite_issues)
             record = record.model_copy(update={
                 "diff": None, "domain": domain, "writing": None,     # written: taught from now
                 "checks": {},     # check items are new: no stored answer survives (I1)
@@ -591,9 +611,10 @@ def write_page(run: PageRun, repo: Repo, gw: CountingGateway, *, now: datetime, 
             cur = cur_snap.state.pages.get(page_id)
             if cur is None or content(cur) != base:
                 raise PageChanged("页面在写的时候被别的流程改过，这次没有写入")
-            wiki, committed = events_for(cur, cur_snap.state)
+            sources = current_sources(repo, user_id, given_sources, writing.reader)
+            wiki, committed = events_for(cur, cur_snap.state, sources)
             try:
-                repo.commit(cur_snap, Commit(wiki=wiki, extra=extra))
+                repo.commit(cur_snap, Commit(wiki=wiki, extra=[validate_sources(user_id, sources), *extra]))
                 break
             except WikiConflict:
                 continue

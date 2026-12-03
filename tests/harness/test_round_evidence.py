@@ -24,8 +24,10 @@ from evowiki.harness.evidence import (
     evaluate,
     held_out_split,
 )
+from evowiki.harness.judge import Comparison
 from evowiki.harness.leak import CaseWords
 from evowiki.harness.offline.stats import DEV_LOW, CaseResult, decide
+from evowiki.harness.replay import ReplayResult
 from tests.harness.test_round import H4, NOW, Env, FakeImprover, FakeReplay, caseset, prefer
 from tests.teach.fake_approvals import FakeApprovals
 
@@ -111,6 +113,63 @@ def test_a_broken_case_or_runs_that_cannot_be_compared_never_restore():
     assert compare_runs({**_run(a=FFF), "trace": {"complete": False}}, _run(a=TTT)).error == NOT_FINISHED
 
 
+def test_missing_evidence_or_extra_trials_cannot_restore_a_task():
+    assert compare_runs(_run(a=[True]), _run(a=[True] * 6)).error == NO_BASELINE
+    assert compare_runs(_run(a=FFF, b=TTT), _run(a=TTT)).error == NO_BASELINE
+    assert compare_runs(_run(a=FFF), _run(a=[])).error == NOT_FINISHED
+    uncertain = _run(a=TTT)
+    uncertain["cases"]["a"]["no_verdict"] = True
+    assert compare_runs(_run(a=FFF), uncertain).error == NOT_FINISHED
+
+
+def test_sign_test_keeps_losses_inside_a_case_that_improved_overall():
+    result = compare_runs(_run(a=[False] * 7 + [True] * 2),
+                          _run(a=[True] * 7 + [False] * 2))
+    assert result.fixed == ("a",)
+    assert (result.gained, result.lost) == (7, 2)
+    assert result.p == pytest.approx(0.08984375) and not result.restores
+
+
+@pytest.mark.parametrize(("before_retry", "expected"), [
+    (None, NOT_FINISHED),
+    ({**_run(a=FFF), "trace": {"complete": False}}, NOT_FINISHED),
+    ({**_run(a=FFF), "grader_hash": "other"}, NO_BASELINE),
+    (_run(other=FFF), NOT_FINISHED),
+])
+def test_invalid_baseline_replication_stops_before_candidate_call(before_retry, expected):
+    def rerun(arm, cases):
+        assert arm == "before" and cases == ("a",)
+        return before_retry
+
+    result = replicated(_run(a=[True, False, False]), _run(a=TTT), rerun)
+    assert result.error == expected and not result.restores
+
+
+def test_evidence_only_spends_candidate_replays_on_cases_with_a_baseline():
+    dev, held = held_out_split(caseset(n=8).problem)
+    unavailable = {dev[0].case_id, *(c.case_id for c in held)}
+    writes = []
+
+    def write(case, pack, _sample):
+        candidate = bool(pack.ops)
+        writes.append((case.id, candidate))
+        if case.id in unavailable:
+            assert not candidate, "candidate without baseline cannot contribute evidence"
+            raise LookupError("missing baseline")
+        return ReplayResult(case.id, "candidate" if candidate else "baseline", "anthropic", case.id, 0)
+
+    def judge(case, a, b):
+        winner = "a" if a.text == "candidate" else "tie"
+        return Comparison(case.id, case.id, a.run_id, b.run_id, winner, "", "", False, ())
+
+    result = evaluate(dev, held, (), PackDiff((KeyOp("H1.write", "candidate"),)),
+                      write=write, judge=judge, raw_judge=judge)
+    assert result.verdict == "thin" and result.detail["held_unavailable"]
+    assert set(result.detail["unusable"]) == unavailable
+    assert any(candidate for _, candidate in writes)
+    assert not any(candidate and cid in unavailable for cid, candidate in writes)
+
+
 @pytest.mark.parametrize(("judged", "regression", "status", "reason"), [
     ("fail", Regression(fixed=("a", "b"), gained=6, p=0.016), "asked", "修好了 2 条"),
     ("pass", Regression(broken=("c",)), "failed", "红线用例变差了：c"),
@@ -130,6 +189,24 @@ def test_code_grading_outranks_the_judge_on_an_assistant_change_either_way(pool,
 
 def _results(*pairs):
     return [CaseResult(f"c{i}", False, p) for i, p in enumerate(pairs)]
+
+
+@pytest.mark.parametrize(("detail", "judged", "expected"), [
+    ({"broken": {"unseen": "timeout"}}, "fail", "failed"),
+    ({"held_verdict": {"passed": False}}, "fail", "failed"),
+    ({"held_verdict": {"passed": False}}, "thin", "thin"),
+    ({"held_unavailable": True}, "thin", "thin"),
+])
+def test_development_wins_do_not_hide_failed_validation(pool, detail, judged, expected):
+    cs = caseset(n=5, anchors=0)
+    env = Env(pool, evidence=lambda *a, **k: EvidenceResult(
+        judged, ("未见题没有通过验证",), 3, 0, 0, 0, detail),
+        propose_only=True, approvals=FakeApprovals(ask=False),
+        cases=replace(cs, problem=tuple(replace(c, kind="assistant") for c in cs.problem)),
+        improver=FakeImprover(PackDiff((KeyOp("H2.assistant.open_review", "他要考就用它"),))),
+        regression=lambda *a: pytest.fail("validation veto means regression must not run"))
+    result = env.run(manual=True)
+    assert result.status == expected and "未见题没有通过验证" in result.reason
 
 
 def test_a_mean_above_even_with_too_few_cases_is_no_verdict_not_a_loss():
@@ -154,7 +231,8 @@ def _chat_quiz_env(pool, *, judge, regression, cand_actions=("open_review",), ba
 
     def acting(case, candidate, **kw):
         out = inner(case, candidate, **kw)
-        return replace(out, actions=cand_actions if candidate.ops else base_actions)
+        return replace(out, actions=tuple((name, "{}") for name in
+                                          (cand_actions if candidate.ops else base_actions)))
     return Env(pool, evidence=evaluate, propose_only=True, approvals=FakeApprovals(ask=False), judge=judge,
                cases=replace(cs, problem=tuple(replace(c, kind="assistant") for c in cs.problem)),
                improver=FakeImprover(PackDiff((KeyOp("H2.assistant.open_review", "他要考就用它"),))),
@@ -210,7 +288,7 @@ def test_both_did_the_task_and_the_same_content_is_no_win(pool):
 
 def test_a_restored_task_with_clearly_worse_content_does_not_pass(pool):
     env = _chat_quiz_env(pool, judge=prefer("现行"), cand_actions=("open_review",), base_actions=("open_review",),
-                         regression=lambda *a: RESTORED)
+                         regression=lambda *a: pytest.fail("clear loss means regression must not run"))
     assert env.run(manual=True).status == "failed"
 
 
@@ -251,7 +329,7 @@ def test_a_change_the_judge_refuses_does_not_pay_for_the_red_lines(pool):
 
 
 def test_the_veto_compares_with_the_baseline_of_the_same_test_and_fails_closed():
-    base = {"case_hash": "c", "grader_hash": "g", "note": "baseline-1",
+    base = {"case_hash": "c", "grader_hash": "g", "note": "baseline-1", "trace": {"complete": True},
             "cases": {"a": {"trials": [True, True]}, "b": {"trials": [True, False]}}}
     run = {"case_hash": "c", "grader_hash": "g", "trace": {"complete": True},
            "cases": {"a": {"trials": [True, False]}, "b": {"trials": [False, False]}}}
@@ -294,6 +372,26 @@ def test_no_held_out_case_is_thin_not_a_pass(pool):
     env = Env(pool, evidence=evaluate, improver=FakeImprover(H4), cases=caseset(n=3, anchors=0))
     env.cases = replace(env.cases, problem=env.cases.problem[:1])
     assert env.run(manual=True).status == "thin"
+
+
+def test_sections_from_one_source_run_cannot_be_the_improvers_unseen_examples(pool):
+    env = _evidence(pool)
+    env.cases = replace(env.cases, problem=tuple(
+        replace(c, run_id="shared-page-run", page_id="one-page", section_id=f"section-{i}",
+                case_id=f"case:shared-page-run:section-{i}")
+        for i, c in enumerate(env.cases.problem)))
+    dev, held = held_out_split(env.cases.problem)
+    assert dev and not held
+    assert env.run(manual=True).status == "thin"
+    assert not env.improver.cases_seen
+
+
+def test_followups_from_one_chat_stay_together_when_an_independent_chat_exists():
+    examples = tuple(replace(c, kind="assistant", run_id=f"assistant:{sid}:turn-{i}")
+                     for i, (c, sid) in enumerate(zip(caseset(n=4).problem, ["a", "a", "b", "b"], strict=True)))
+    dev, held = held_out_split(examples)
+    assert len(dev) == len(held) == 2
+    assert {c.run_id.split(":")[1] for c in dev}.isdisjoint(c.run_id.split(":")[1] for c in held)
 
 
 def test_the_cases_speak_to_the_feedback_by_his_words_and_the_tools_and_none_is_too_little_evidence():

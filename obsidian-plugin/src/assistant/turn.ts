@@ -58,7 +58,7 @@ export interface ProposalCard {
 }
 export type TurnError =
   | { kind: "event"; code: ErrorCode; retryable: boolean; detail?: string }
-  | { kind: "offline" } | { kind: "aborted" } | { kind: "broken" }
+  | { kind: "offline" } | { kind: "aborted" } | { kind: "broken" } | { kind: "delivery_unknown" }
   | { kind: "not_enabled" } | { kind: "session_gone" } | { kind: "unknown_page" } | { kind: "busy" }
   /** The server refused the message for one of its attachments (still reading, failed, deleted): `detail` is its text. */
   | { kind: "attachment"; detail: string }
@@ -79,7 +79,7 @@ export interface Turn {
   status: "streaming" | "done" | "error"; error: TurnError | null;
   /** The answer broke off: the text shown so far stays, marked as cut (an error with `interrupted`). */
   interrupted: boolean;
-  /** The server took this message and every resume failed: the turn goes on there, so it is read again, never sent again. */
+  /** The server may have accepted this message. Retry reads history before any new send. */
   lost?: boolean;
   /** He pressed stop: nothing new waits (no thinking line); the server's end of the turn is still to come. */
   stopping: boolean;
@@ -201,8 +201,14 @@ export function applyEvent(t: Turn, e: AssistantEvent): void {
   if (t.status !== "streaming") return;
   switch (e.type) {
     case "text_delta": {
-      const at = e.at ?? t.answer.length;
-      const next = t.answer.slice(0, at) + e.text;
+      // Python sends offsets in Unicode code points. JS slice counts UTF-16 code units.
+      let prefix = t.answer;
+      if (e.at !== null && e.at !== undefined && e.at < prefix.length) {
+        prefix = e.at > 0 && /[\uD800-\uDBFF]/.test(prefix)
+          ? Array.from(prefix).slice(0, e.at).join("")
+          : prefix.slice(0, e.at);
+      }
+      const next = prefix + e.text;
       if (next === t.answer) return;
       t.answer = next;
       if (e.text !== "") { t.thinking = false; t.statusLine = ""; }
@@ -349,7 +355,7 @@ export function attachmentRefusal(e: unknown, hasAttachments: boolean): TurnErro
 export function canRetry(err: TurnError): boolean {
   switch (err.kind) {
     case "event": return err.retryable;
-    case "offline": case "broken": case "session_gone": case "busy": return true;
+    case "offline": case "broken": case "delivery_unknown": case "session_gone": case "busy": return true;
     case "http": return err.status >= 500;
     case "not_enabled": case "aborted": case "unknown_page": case "attachment": return false;
   }

@@ -345,6 +345,7 @@ class Turn(BaseModel):
 
     message_id: str                      # the user message
     user_text: str
+    page_id: str | None = None
     selection: dict | None
     answer: str | None                   # None: no answer (failed turn, or still running)
     edits: tuple[str, ...] = ()          # page edits raised in this turn and accepted (for
@@ -478,6 +479,7 @@ def fold(info: SessionInfo, entries: Sequence[Entry], *, language: str = "zh") -
                     a.model_copy(update={"status": "answered"}) for a in m.asks)})
                 waiting = None
             turns.append(Turn(message_id=p["message_id"], user_text=p["text"],
+                              page_id=p.get("page_id", info.page_id),
                               selection=p.get("selection"), answer=None,
                               attachments=tuple(p.get("attachments") or ())))
             sel = p.get("selection")

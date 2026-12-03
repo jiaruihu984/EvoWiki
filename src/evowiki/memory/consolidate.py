@@ -11,7 +11,8 @@ the log), a few earlier turns as context, and the user's active decisions / open
 say what a new one supersedes or resolves).
 
 What code checks, per candidate (the reason it is dropped in brackets):
-  0. a preference / about_me the same message's remember tool wrote in that turn [already_landed].
+  0. a preference / about_me, or a page / goal decision (remember_preference with that scope),
+     the same message's remember tool wrote in that turn [already_landed].
   1. evidence: every message is found (`find_message`) [evidence_missing] and is this user's
      [evidence_foreign]; a user message's quote is verbatim in it (`verify_quote`)
      [quote_mismatch]; at least one is in this segment [evidence_missing]. Others may be his
@@ -39,9 +40,14 @@ What code checks, per candidate (the reason it is dropped in brackets):
      (S3 returns it and its card: one preference, one card).
   7. corrected (his correction of an answer, this segment's or one it was reminded of): that
      episode's answer stops being recalled (`index.mark_answer_corrected`); the log keeps it.
-     withdrawn: an active decision of his goes out of force, nothing replacing it.
-  8. supersedes / resolves name an active item of the same user, kind and scope, else the field
-     is ignored.
+     withdrawn (an item id of the active list, with his quote of this segment; a page's decision
+     only from a message on that page): it goes out of force, nothing replacing it, and a decision
+     from the same message that supersedes nothing is dropped [withdrawn_without_replacement].
+  9. scope: the model's scope_type; a page decision's id is the page its message was on, another
+     page id is dropped [foreign_page_scope]; a page scope with no page, or a preference /
+     about_me not global, is [bad_scope].
+  8. supersedes / resolves name an active item of the same user, kind and scope, else the
+     candidate is dropped [bad_status_target].
 
 Commit: the model call and every check run without any lock; then one short transaction
 (`MemoryStore.commit_consolidation`) takes the session's consolidation lock, re-reads the
@@ -80,13 +86,21 @@ from evowiki.memory.lander import (
     evidence_refs,
 )
 from evowiki.memory.search import UNDONE_NOTE, UndoneOf
-from evowiki.memory.store import Episode, Item, MemoryStore, StatusChange, tag, watermark_seq
+from evowiki.memory.store import (
+    Episode,
+    Item,
+    MemoryStore,
+    StatusChange,
+    episode_key,
+    tag,
+    watermark_seq,
+)
 from evowiki.memory.turns import verify_quote
 from evowiki.retrieval.embed import Embedder
 from evowiki.teach.textsim import bigram_jaccard, jaccard, normalize
 
 CONSOLIDATE_PURPOSE = "assistant.consolidate"
-CONSOLIDATE_PROMPT_VERSION = "consolidate@v13"
+CONSOLIDATE_PROMPT_VERSION = "consolidate@v16"
 CONTEXT_TURNS = 2                  # answered turns before the segment, shown as context only
 ACTIVE_MAX = 20                    # active decisions / open questions shown for supersedes
 CANDIDATES_MAX = 12
@@ -99,23 +113,18 @@ BACKED_CHARS = 0.4                 # share of a card's characters found in the w
 LANDING_TOOLS = {"preference": "remember_preference", "about_me": "remember_about_me"}
 
 CONSOLIDATE_SYSTEM = (
-    "从下面这段陪读对话里，找出过了这次对话还用得着的东西。用户的话才算数，助手说的只是它当时的说法，可能是错的。\n"
-    "可以记四类，拿不准就不记。想学什么不用记，他说「记一下」也不记，目标有自己的记录。\n"
-    "- 偏好：他明说以后讲解都要怎样（怎么讲、页面怎么排），对所有页面都适用。讲解和页面之外的事（每天推几条、多久提醒一次）不是偏好；"
-    "只对这一次有效的要求（「这题讲简单点」「一句话回答就行」「这次别用表格，我在手机上看」）也不是，他说「这次」「今天」或者给的是眼下的情况，就是这一次。\n"
-    "- 关于他自己：他明说的、过了这次还成立的事（是谁、做过什么、会什么、每天能花多少时间，家人、宠物这类生活事实，比如「我的狗叫豆豆」）。他说的是「这个目标」「学这个」或这段时间的，一律不算（「这个目标下周考试」"
-    "「学这个我是零基础」「这周很忙」）；他问的问题、他对讲解的反应、他回答摸底题或选的选项（学过、忘了、没听过某一块）也不算，那些是这一块的学习记录，有自己的地方。"
-    "这类和偏好会原样写进他的档案：content 写成他自己会写的一句话（「机械工程研究生」），不写「用户」。"
-    "只说某个领域或技能的（「python 什么都不会」），把它写进 topic。\n"
-    "- 决定：他和助手定下的学习或内容上的取舍，之后的对话要照着来。让助手做一件事（改页面、拆页、建目标、改设置、推迟复习）"
-    "是操作请求，不是决定，不管做没做、撤没撤：操作有自己的记录。\n"
-    "- 问题：他明说还没弄懂或留到以后再看的问题。只是问了一句、要个例子、要讲详细，都不是（他问「σ 是什么」，不记）；下面已有的问题不再记一遍。\n"
-    "他问起以前说过的事，不是又说了一件新事。"
-    "他说「这一页」「这个目标」「这个知识点」时，范围就填那里（id 不知道可以不填）：只对那里有效的长期要求记成那里的决定，不记成偏好。"
-    "每条都要给出证据：消息 id 和角色；用户的话要照抄原文作为 quote。证据写用户自己的话；他只是同意了助手的方案时，再附上那条方案。\n"
-    "他纠正了助手的说法，或助手后来自己更正了前面的话时，把说错的助手消息 id 写进 corrected；下面列出的旧回答里和这次说法矛盾的也写进去。助手其实没说错的不写。"
-    "他收回了已有的一条决定、又没有定新的，把它的 id 写进 withdrawn。"
+    "从下面这段陪读对话里，找出过了这次对话还用得着的东西。用户的话才算数，助手说的只是它当时的说法，可能是错的。拿不准就不记。\n"
+    "- preference：他说讲解、页面要怎样，没限定在某一页或某个目标（「我喜欢组件多一点的页面」「以后都先给例子」）。只对这一次的要求（「这题讲简单点」「今天先快一点」）和讲解之外的设置不记。\n"
+    "- about_me：他明说的、过了这次还成立的自己的事（是谁、会什么、每天能花多少时间、家人宠物）。content 写成他自己会写的一句话；只说某个领域时写进 topic，否则 null。\n"
+    "- decision：他定下、之后要照着来的学习或内容取舍。让助手做一件事（改页面、建目标、改设置）是操作，不是决定。\n"
+    "- open_question：他明说还没弄懂或留到以后的问题。\n"
+    "scope_type 照他说的范围填：只说这一页的是 page，这个目标的是 goal，没限定的是 global；preference 和 about_me 总是 global。"
+    "每条消息前标着它所在的页，page 范围的 scope_id 就是那一页。\n"
+    "每条都要给证据：消息 id 和角色，用户的话照抄原文作为 quote。\n"
+    "他改了已有的一条决定，新的一条写 supersedes 指向旧的；他只是收回、没有定新的，写进 withdrawn（item_id 和他收回时的原话），不另记一条。\n"
+    "他纠正了助手的说法，或助手后来自己更正了，把说错的助手消息 id 写进 corrected。"
 )
+
 
 log = logging.getLogger(__name__)
 
@@ -136,7 +145,7 @@ class Candidate(BaseModel):
     # topic has a default for what is already stored (a waiting landing) yet is required of the
     # model: an optional field is what a model leaves out (the 2026-11-03 reply left out scope too)
     model_config = ConfigDict(extra="forbid",
-                              json_schema_extra=lambda s: s["required"].append("topic"))
+                              json_schema_extra=lambda s: s["required"].extend(("topic", "scope_type")))
 
     kind: ItemKind
     content: str = Field(min_length=1, max_length=300)
@@ -149,14 +158,21 @@ class Candidate(BaseModel):
     resolves: str | None = Field(default=None, max_length=200)
 
 
+class Withdrawal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: str = Field(min_length=1, max_length=200)
+    evidence: list[EvidenceIn] = Field(min_length=1, max_length=6)
+
+
 class Candidates(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     items: list[Candidate] = Field(default_factory=list, max_length=CANDIDATES_MAX)
     corrected: list[str] = Field(default_factory=list, max_length=CANDIDATES_MAX,
                                  description="他纠正了的助手消息 id")
-    withdrawn: list[str] = Field(default_factory=list, max_length=CANDIDATES_MAX,
-                                 description="他收回的决定 id")
+    withdrawn: list[Withdrawal] = Field(default_factory=list, max_length=CANDIDATES_MAX,
+                                         description="只撤回、不另定替代要求的决定及本次用户证据")
 
 
 @dataclass
@@ -189,9 +205,10 @@ class _Msg:
     text: str
     at: datetime
     seq: int
+    page_id: str | None = None
 
 
-def _messages(entries: Sequence[Entry]) -> list[list[_Msg]]:
+def _messages(entries: Sequence[Entry], page_id: str | None = None) -> list[list[_Msg]]:
     """Per turn (in log order): its user message and, when answered, its answer. An answer
     removed by a forgotten session (forget.PLACEHOLDER) counts as no answer: nothing is taken
     from it."""
@@ -199,17 +216,17 @@ def _messages(entries: Sequence[Entry]) -> list[list[_Msg]]:
     for e in sorted(entries, key=lambda x: x.seq):
         if e.type == "user":
             turns.append([_Msg(str(e.payload["message_id"]), "user", e.payload.get("text") or "",
-                               e.at, e.seq)])
+                               e.at, e.seq, e.payload.get("page_id", page_id))])
         elif (e.type == "assistant" and turns and e.payload.get("text") != forget.PLACEHOLDER
               and not e.payload.get("stopped")):      # a stopped answer: only its question counts
             turns[-1].append(_Msg(str(e.payload["message_id"]), "assistant",
-                                  e.payload.get("text") or "", e.at, e.seq))
+                                  e.payload.get("text") or "", e.at, e.seq, turns[-1][0].page_id))
     return turns
 
 
 def _render(msgs: Sequence[_Msg]) -> str:
     who = {"user": "用户", "assistant": "助手"}
-    return "\n".join(f"[{m.message_id}] {who[m.role]}：{m.text[:TEXT_MAX]}" for m in msgs)
+    return "\n".join(f"（页：{m.page_id or '无'}）[{m.message_id}] {who[m.role]}：{m.text[:TEXT_MAX]}" for m in msgs)
 
 
 def _active_line(it: Item) -> str:
@@ -218,15 +235,12 @@ def _active_line(it: Item) -> str:
     return f"- {it.item_id} [{name}，{scope}] {it.content}"
 
 
-def _recalled_answers(entries: Sequence[Entry], segment: Sequence[_Msg],
-                      episodes: Sequence[Episode]) -> list[Episode]:
-    """The old answers the segment's turns were reminded of (the `recalled` of their answers)."""
+def _recalled_episode_keys(entries: Sequence[Entry], segment: Sequence[_Msg]) -> set[str]:
+    """Episode keys recorded in the segment's assistant answers."""
     ids = {m.message_id for m in segment}
-    keys = {str(r.get("id"))[3:] for e in entries
+    return {str(r.get("id"))[3:] for e in entries
             if e.type == "assistant" and e.payload.get("message_id") in ids
             for r in e.payload.get("recalled") or () if str(r.get("id")).startswith("ep:")}
-    return [e for e in episodes if f"{e.session_id}/{e.message_id}" in keys and e.answer_text
-            and not e.answer_text.startswith(CORRECTED_ANSWER)]
 
 
 def _shown(turns: Sequence[Sequence[_Msg]], forgotten: Forgotten,
@@ -245,8 +259,8 @@ def _shown(turns: Sequence[Sequence[_Msg]], forgotten: Forgotten,
 
 
 def _prompt(context: Sequence[_Msg], segment: Sequence[_Msg], active: Sequence[Item],
-            recalled: Sequence[Episode] = ()) -> str:
-    parts = []
+            recalled: Sequence[Episode] = (), page_id: str | None = None) -> str:
+    parts = [f"当前页：{page_id or '无（不可写页内决定）'}"]
     if active:
         parts.append("已有的决定和问题（新的一条替代或解决了其中一条时，在 supersedes / resolves "
                      "里写它的 id）：\n" + "\n".join(_active_line(i) for i in active))
@@ -268,9 +282,10 @@ class _Ev:
     at: datetime
     seq: int
     in_range: bool
+    page_id: str | None = None
 
 
-def _check_evidence(c: Candidate, *, user_id: str, session_id: str, sessions: SessionStore,
+def _check_evidence(c: Candidate | Withdrawal, *, user_id: str, session_id: str, sessions: SessionStore,
                     in_range: set[str]) -> list[_Ev] | str:
     out: list[_Ev] = []
     for e in c.evidence:
@@ -288,7 +303,8 @@ def _check_evidence(c: Candidate, *, user_id: str, session_id: str, sessions: Se
             return "quote_mismatch"
         out.append(_Ev(EvidenceRef(message_id=e.message_id, session_id=sid, role=e.role,
                                    quote=e.quote if e.role == "user" else None),
-                       entry.at, entry.seq, sid == session_id and e.message_id in in_range))
+                       entry.at, entry.seq, sid == session_id and e.message_id in in_range,
+                       entry.payload.get("page_id", info.page_id)))
     if not any(x.in_range for x in out):
         return "evidence_missing"
     return out
@@ -302,7 +318,7 @@ def _already_landed(c: Candidate, evs: Sequence[_Ev], entries: Sequence[Entry]) 
     """That turn's remember tool already wrote this from the same message of his (a card now would
     ask for what is in force). Compared by the characters both use, so another order of the same
     words matches and a second fact in the message does not."""
-    tool = LANDING_TOOLS.get(c.kind)
+    tool = LANDING_TOOLS.get(c.kind, "remember_preference" if c.kind == "decision" else None)
     if tool is None:
         return False
     mine = {x.ref.message_id for x in evs if x.ref.role == "user"}
@@ -364,11 +380,14 @@ def unconsolidated(entries: Sequence[Entry], through: int) -> bool:
 
 
 def candidate_scope(c: Candidate, page_id: str | None = None) -> MemoryScope | None:
-    """The candidate's scope; a page scope without an id is the session's page (the model is
-    never shown page ids: 「这一页」 is the page the chat is on). A decision or question of a goal
-    or concept without an id (the model is shown none) stays, as a global item: its text names it."""
+    """The candidate's scope; a page scope without an id is the page of the message that backs it.
+    A decision or question of a goal or concept without an id (the model is shown none) stays, as
+    a global item: its text names it; a page scope with no page is none. A preference / about_me
+    is global or nothing."""
+    if c.kind in LANDING_TOOLS and c.scope_type != "global":
+        return None
     sid = c.scope_id or (page_id if c.scope_type == "page" else None)
-    if sid is None and c.kind in ("decision", "open_question"):
+    if sid is None and c.scope_type in ("goal", "concept") and c.kind in ("decision", "open_question"):
         return MemoryScope(scope_type="global")
     try:
         return MemoryScope(scope_type=c.scope_type,
@@ -401,7 +420,7 @@ def consolidate(state: SessionState, *, sessions: SessionStore, store: MemorySto
     if hidden.paused or hidden.session(sid):
         return ConsolidateResult()          # being forgotten: nothing is taken from it
     entries = sessions.entries(sid)
-    turns = _messages(entries)
+    turns = _messages(entries, info.page_id)
     if through <= 0 or through > len(turns):
         raise ValueError(f"bad through {through}: the session has {len(turns)} turns")
     done = watermark_seq(entries)
@@ -414,8 +433,15 @@ def consolidate(state: SessionState, *, sessions: SessionStore, store: MemorySto
     if start >= through or not segment_turns:
         return ConsolidateResult()
     through_mid = turns[through - 1][0].message_id
-    segment = [m for t in segment_turns for m in t]
     forgotten = forgotten_of(store, uid)
+    segment_turns = [t for t in segment_turns if t[0].message_id not in forgotten.messages]
+    if not segment_turns:
+        committed = store.commit_consolidation(
+            sessions, session_id=sid, entry_id=new_id("ent"),
+            payload={"through_message_id": through_mid, "item_ids": []},
+            items=(), status_changes=(), at=now, read_watermark=done)
+        return ConsolidateResult(committed=committed)
+    segment = [m for t in segment_turns for m in t]
 
     def undone_here(message_id: str) -> Sequence[str]:
         return undone(sid, message_id) if undone is not None else ()
@@ -423,22 +449,27 @@ def consolidate(state: SessionState, *, sessions: SessionStore, store: MemorySto
     context_turns = [t for t in turns[:start] if len(t) == 2][-CONTEXT_TURNS:]
     context = [m for t in context_turns for m in t]
     from evowiki.memory.lexical import rank
-    candidates = list(store.items(uid, kinds=["decision", "open_question"], statuses=["active"]))
+    segment_pages = {m.page_id for m in segment if m.role == "user" and m.page_id is not None}
+    candidates = [i for i in store.items(uid, kinds=["decision", "open_question"], statuses=["active"])
+                  if i.scope_type != "page" or i.scope_id in segment_pages]
     ranked = rank(uid, 'active-items', [(i.item_id, i.content) for i in candidates],
                        '\n'.join(m.text for m in segment), k=ACTIVE_MAX)
     by_id = {i.item_id: i for i in candidates}
     related = [by_id[key] for key, _ in ranked]
     related_ids = {i.item_id for i in related}
     active = (related + [i for i in reversed(candidates)
-                         if i.item_id not in related_ids and i.page_id == state.info.page_id])[:ACTIVE_MAX]
-    all_episodes = list(store.episodes(uid))
-    recalled = [e for e in _recalled_answers(entries, segment, all_episodes)
-                if e.message_id not in forgotten.messages]
+                         if i.item_id not in related_ids and (i.page_id in segment_pages
+                            or (i.scope_type == "page" and i.scope_id in segment_pages))])[:ACTIVE_MAX]
+    recalled_keys = _recalled_episode_keys(entries, segment)
+    local_keys = {episode_key(sid, m.message_id) for m in (*context, *segment) if m.role == "user"}
+    relevant_episodes = store.episodes_by_key(uid, local_keys | recalled_keys)
+    recalled = [e for e in relevant_episodes if e.key in recalled_keys and e.answer_text
+                and not e.answer_text.startswith(CORRECTED_ANSWER) and e.message_id not in forgotten.messages]
     request = LLMRequest(
         purpose=CONSOLIDATE_PURPOSE, prompt_version=CONSOLIDATE_PROMPT_VERSION, subject=sid,
         system=f"{CONSOLIDATE_SYSTEM}{language_rule(language)}",
         prompt=_prompt(_shown(context_turns, forgotten, undone_here), _shown(segment_turns, forgotten, undone_here),
-                       active, recalled),
+                       active, recalled, info.page_id),
         params={"upto": segment[0].message_id, "through": through_mid, THINKING_PARAM: False})
     fast = None if account is None else account.model_copy(update={"tier_pin": "fast"})
     try:
@@ -453,19 +484,31 @@ def consolidate(state: SessionState, *, sessions: SessionStore, store: MemorySto
     in_range = {m.message_id for m in segment}
     suppressed = store.suppressions(uid)
     by_id = {i.item_id: i for i in active}
-    episodes = {e.message_id: e for e in all_episodes if e.session_id == sid}
+    episodes = {e.message_id: e for e in relevant_episodes if e.session_id == sid}
     items: list[Item] = []
     changes: list[StatusChange] = []
     prefs: list[tuple[set[str], str]] = []    # landed / waiting preferences: his messages, text
     questions = [i.content for i in active if i.kind == "open_question"]   # the same question is one card
     local: set[str] = set()                   # his messages behind kept non-global decisions
-    # non-global decisions, then preferences, then the rest: a global preference from a local
-    # decision's message is that decision; a global decision restating a preference is left to it
+    withdrawals: dict[str, dict[str, str]] = {}   # withdrawn item id -> his message id -> quote
+    for withdrawal in parsed.withdrawn:
+        old = by_id.get(withdrawal.item_id)
+        evs = _check_evidence(withdrawal, user_id=uid, session_id=sid, sessions=sessions,
+                              in_range=in_range)
+        if old is None or old.kind != "decision" or isinstance(evs, str):
+            continue
+        users = [x for x in evs if x.in_range and x.ref.role == "user"]
+        # a page's decision is withdrawn only from a message on that page
+        if users and (old.scope_type != "page" or all(x.page_id == old.scope_id for x in users)):
+            quotes = withdrawals.setdefault(old.item_id, {})
+            for user in users:
+                quotes.setdefault(user.ref.message_id, user.ref.quote or "")
+    withdrawn_by = {mid for quotes in withdrawals.values() for mid in quotes}
     for c in sorted(parsed.items, key=_order):
-        if c.kind == "about_me":
-            c = c.model_copy(update={"content": scoped_line(c.topic, c.content)})
         evs = _check_evidence(c, user_id=uid, session_id=sid, sessions=sessions,
                               in_range=in_range)
+        if c.kind == "about_me":
+            c = c.model_copy(update={"content": scoped_line(c.topic, c.content)})
         if not isinstance(evs, str):
             evs = _check_kind(c, evs, sessions=sessions, session_id=sid, in_range=in_range)
         reason = evs if isinstance(evs, str) else None
@@ -475,9 +518,16 @@ def consolidate(state: SessionState, *, sessions: SessionStore, store: MemorySto
             reason = "unbacked"
         if reason is None and _already_landed(c, evs, entries):
             reason = "already_landed"
+        if reason is None and c.kind in ("decision", "preference") and not any(
+                x.in_range and x.ref.role == "user" for x in evs):
+            reason = "no_current_user_evidence"
         if reason is None and c.kind == "decision":
             mine = {x.ref.message_id for x in evs if x.ref.role == "user"}
-            if any(mine & ids and jaccard(c.content, text) >= SAME_AS_PREF
+            if c.supersedes in withdrawals and mine & withdrawals[c.supersedes].keys():
+                reason = "withdrawn_without_replacement"
+            elif c.supersedes is None and mine & withdrawn_by:
+                reason = "withdrawn_without_replacement"     # 「不再限定」 is no new decision
+            if reason is None and any(mine & ids and jaccard(c.content, text) >= SAME_AS_PREF
                    for ids, text in prefs):
                 reason = "same_as_preference"
         if reason is None and c.kind == "preference" and any(
@@ -488,9 +538,21 @@ def consolidate(state: SessionState, *, sessions: SessionStore, store: MemorySto
                 reason = "same_question"
             else:
                 questions.append(c.content)
-        scope = candidate_scope(c, info.page_id)
+        evidence_pages = {x.page_id for x in evs if x.in_range and x.ref.role == "user"} if reason is None else set()
+        evidence_page = next(iter(evidence_pages)) if len(evidence_pages) == 1 else None
+        scope = candidate_scope(c, evidence_page)
         if reason is None and scope is None:
             reason = "bad_scope"
+        if (reason is None and c.kind == "decision" and scope.scope_type == "page"
+                and (scope.scope_id is None or scope.scope_id not in evidence_pages)):
+            reason = "foreign_page_scope"
+        if reason is None:
+            for target in (c.supersedes, c.resolves):
+                old = by_id.get(target) if target else None
+                if target and (old is None or old.kind != c.kind or old.scope_type != scope.scope_type
+                               or old.scope_id != scope.scope_id):
+                    reason = "bad_status_target"
+                    break
         if reason is None:
             ids = {x.ref.message_id for x in evs}
             if any(s.kind in (c.kind, "episode") and ids & s.evidence_message_ids for s in suppressed):
@@ -515,18 +577,18 @@ def consolidate(state: SessionState, *, sessions: SessionStore, store: MemorySto
                 if not allowed:
                     result.pending.append({"candidate_key": key, "candidate": c.model_dump(),
                                            "valid_from": valid_from.isoformat(),
-                                           "page_id": info.page_id, "concept_ids": list(concepts),
+                                           "page_id": evidence_page, "concept_ids": list(concepts),
                                            "reason": "suppressed"})
                     continue
                 out = lander.land(uid, c, session_id=sid, provenance="explicit_history",
-                                  idempotency_key=key, same_as=same_as, page_id=info.page_id)
+                                  idempotency_key=key, same_as=same_as, page_id=evidence_page)
             if c.kind == "preference" and not isinstance(out, Refused):
                 prefs.append(({x.ref.message_id for x in evs if x.ref.role == "user"},
                               c.content))
             if isinstance(out, Deferred):
                 result.pending.append({"candidate_key": key, "candidate": c.model_dump(),
                                        "valid_from": valid_from.isoformat(),
-                                       "page_id": info.page_id, "concept_ids": list(concepts),
+                                       "page_id": evidence_page, "concept_ids": list(concepts),
                                        "reason": out.reason})
                 continue
             if isinstance(out, Refused):
@@ -535,7 +597,7 @@ def consolidate(state: SessionState, *, sessions: SessionStore, store: MemorySto
             landed = out
         item = Item(item_id=new_id("mem"), user_id=uid, kind=c.kind, content=c.content,
                     provenance="explicit_history", evidence=refs, scope_type=scope.scope_type,
-                    scope_id=scope.scope_id, page_id=info.page_id, concept_ids=concepts,
+                    scope_id=scope.scope_id, page_id=evidence_page, concept_ids=concepts,
                     session_id=sid, valid_from=valid_from, created_at=now,
                     status="active" if c.kind in ("decision", "open_question") else None,
                     spec_item_id=landed.spec_item_id if landed else None,
@@ -553,22 +615,24 @@ def consolidate(state: SessionState, *, sessions: SessionStore, store: MemorySto
                                             by="consolidation",
                                             superseded_by=item.item_id
                                             if status == "superseded" else None))
-    for target in parsed.withdrawn:
-        old = by_id.get(target)
-        if (old is not None and old.kind == "decision"
-                and all(ch.item_id != old.item_id for ch in changes)):
-            changes.append(StatusChange(item_id=old.item_id, status="superseded",
+    for target in withdrawals:
+        if all(ch.item_id != target for ch in changes):
+            changes.append(StatusChange(item_id=target, status="superseded",
                                         by="consolidation", superseded_by=None))
     shown = {m.message_id for m in (*context, *segment) if m.role == "assistant"}
     shown |= {e.answer_message_id for e in recalled}
-    wrong = [e for e in all_episodes
-             if e.answer_message_id in set(parsed.corrected) & shown]
+    correction_ids = set(parsed.corrected) & shown
+    wrong = [e for e in relevant_episodes if e.answer_message_id in correction_ids]
     payload = {"through_message_id": through_mid, "item_ids": [i.item_id for i in items],
                "dropped": [[c.kind, r] for c, r in result.dropped],
+               "withdrawn": [Withdrawal(item_id=target, evidence=[EvidenceIn(
+                   message_id=mid, role="user", quote=quote)]).model_dump(mode="json")
+                   for target, quotes in withdrawals.items() for mid, quote in quotes.items()],
                "pending_landing": result.pending}
     result.committed = store.commit_consolidation(
         sessions, session_id=sid, entry_id=new_id("ent"), payload=payload, items=items,
-        status_changes=changes, at=now, read_watermark=done)
+        status_changes=changes, at=now, read_watermark=done,
+        expected_items=[by_id[ch.item_id] for ch in changes])
     if not result.committed:
         log.info("consolidation of %s through %s already done by another run", sid, through_mid)
         return ConsolidateResult(call=call)

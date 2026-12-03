@@ -79,6 +79,8 @@ import { TreeMarker } from "./wiki/note/tree-marker";
 import { applyHeader, type HeaderHooks, type HeaderInfo, headerInfo, watchHeader } from "./wiki/note-page/header";
 import { sectionMenuExtension, sectionMenuPostProcessor } from "./wiki/section-menu-view";
 import { noteLinksExtension, noteLinksPostProcessor } from "./wiki/note-links";
+import { citationImageLoader, citationPreviewPostProcessor, closeCitationPreview } from "./wiki/note/citation-preview";
+import { readingPostProcessor } from "./wiki/reading/post-processor";
 import type { LanguageHost } from "./wiki/language-setting";
 import type { PageLimitHost } from "./wiki/page-limit-setting";
 import type { ReviewLimitHost } from "./wiki/review-limit-setting";
@@ -530,6 +532,12 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     // 这部分我懂 / 再讲深一点 / 换个讲法 / 钉住: a 「⋯」 menu by each section heading of a wiki note (Reading view + Live Preview).
     this.registerMarkdownPostProcessor(owned(sectionMenuPostProcessor(this.checkHub)));
     this.registerEditorExtension(sectionMenuExtension(this.checkHub));
+    this.registerMarkdownPostProcessor(citationPreviewPostProcessor(this.checkHub, {
+      image: citationImageLoader(obsidianWikiHttp, () => ({
+        baseUrl: this.data.settings.serverUrl, userId: this.data.settings.userId,
+      })),
+      open: (id, page) => this.wikiController().openSourceAt(id, page),
+    }));
     // 读完了 block before 我的笔记, the top line and the 「按你的反馈改过」 tags: drawn by the plugin, never written to the note.
     // 真题练习 above it (the page's past exam questions; the quiz is the exam asset in an evoui block).
     this.registerMarkdownPostProcessor(owned(endBlockPostProcessor(this.checkHub, this.examPort())));
@@ -538,6 +546,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     // review mode renders a changed paragraph as the note renders it (marks on the rendered text)
     const renderMd = (md: string, into: HTMLElement, owner: Component): Promise<void> => MarkdownRenderer.render(this.app, md, into, "", owner);
     this.registerMarkdownPostProcessor(owned(reviseReadingPostProcessor(this.checkHub, renderMd)));
+    this.registerMarkdownPostProcessor(readingPostProcessor(this.checkHub, renderMd));
     this.registerEditorExtension(reviseEditorExtension(this.checkHub, renderMd));
     // Page links in a wiki note (`[text](#p:<id>)`, app.js a.inl): a click opens that page (or a notice says why not).
     // Only in the current user's notes: a link in another user's note names that user's page.
@@ -554,6 +563,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     // The command palette = app.js COMMANDS, in its order. Ids kept where they existed, so hotkeys survive.
     for (const c of this.wikiCommands()) this.addCommand(c);
     this.registerEvent(this.app.workspace.on("file-open", (f) => {
+      this.readWikiPage(f);
       this.followWikiNote(f); this.watchNoteEdits(f); this.noteActivation.fileOpened(f?.path ?? null, f?.extension ?? null);
     }));
     // A switch to another note's tab: the wiki follows it too. Focus coming back to the same note (from the sidebar or any
@@ -689,6 +699,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   }
 
   override onunload(): void {
+    closeCitationPreview();
     this.writesRelay.dispose();
     for (const t of this.wrapupReads.splice(0)) window.clearTimeout(t);
     // The session is NOT ended here (R4): it stays persisted and the next load resumes it.
@@ -762,6 +773,17 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     return isWikiNote(note, wikiNotesFolder(this.data.settings)) ? note.pageId : null;
   }
 
+  /** An EvoWiki page note opens in Reading view (讲课, 要点 and the page's controls live there); Ctrl+E still edits it. */
+  private readWikiPage(f: TFile | null): void {
+    if (f === null || f.extension !== "md") return;
+    const raw: unknown = (this.frontmatter(f) as Record<string, unknown> | undefined)?.evowiki_page_id;
+    if (typeof raw !== "string") return;
+    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (view?.file !== f || view.getMode() !== "source") return;
+    const leaf = view.leaf, state = leaf.getViewState();
+    void leaf.setViewState({ ...state, state: { ...state.state, mode: "preview" } }).catch((e: unknown) => console.warn("EvoWiki: could not show the note in Reading view", e));
+  }
+
   private makeSettingsUpdater(): SettingsUpdater {
     return new SettingsUpdater({
       get: () => this.data.settings,
@@ -821,11 +843,10 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
       assistant: new AssistantClient(() => config, obsidianWikiHttp, nodeStreamTransport),
       profile: new ProfileClient(() => config, obsidianWikiHttp),
       native: this.data.localSetup ? new LocalSetupClient(this.data.localSetup) : null,
-      maintenance: this.maintenanceClient(), settings: () => this.data.settings,
+      settings: () => this.data.settings,
       updateSettings: (patch) => this.updateSettings(patch),
       bookmark: () => Number(this.data.setupSteps?.[identity] ?? 0),
       saveBookmark: async (step) => { (this.data.setupSteps ??= {})[identity] = String(step); await this.saveData(this.data); },
-      openBackground: () => this.openProfileNote(),
       finished: async () => { await this.profile?.sync(); await this.openWiki(false); },
     };
   }

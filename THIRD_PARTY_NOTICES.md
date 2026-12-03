@@ -14,6 +14,10 @@ relicense third-party libraries, models, documents or user content.
   canvas-confetti (ISC), jsdiff (BSD-3-Clause), and DOMPurify
   (MPL-2.0 OR Apache-2.0). Their licenses remain separate from EvoWiki's MIT
   license. See `obsidian-plugin/package-lock.json` for locked versions.
+- The lecture-mode player, geometry and ink code in
+  `obsidian-plugin/src/wiki/lecture/` is adapted from unfold
+  (https://github.com/HarryLuoo/unfold), MIT License, Copyright (c) 2026
+  unfold contributors. Each adapted file keeps an attribution header.
 - Python packages and embedding models are downloaded separately. Their
   original licenses and model cards govern those components. EvoWiki's MIT
   license does not grant additional rights in them.

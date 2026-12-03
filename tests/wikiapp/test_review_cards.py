@@ -148,11 +148,13 @@ def test_failed_llm_call_records_signal_only(env):
     assert page_of(env, pid) == before
 
 
-def test_rewrite_check_verified(env):
+@pytest.mark.parametrize("ideas", [(), ("", "把标准差当作原始分数", "把标准分数当成百分比")])
+def test_rewrite_check_verified(env, ideas):
     s = env[1]
     pid = organized_learned_page(env)
     cid = card_id(pid, "s4", "check")
-    s.push(PURPOSE, NEW_CHECK)
+    raw = {**NEW_CHECK, **({"misconceptions": ideas} if ideas else {})}
+    s.push(PURPOSE, raw)
     out = fb(env, cid, "wrong", "标准答案不对")
     assert out.rewritten and out.reason is None
     assert out.card is not None and out.card.mode == "check" and out.card.card_id == cid
@@ -160,6 +162,12 @@ def test_rewrite_check_verified(env):
     assert sorted(out.card.check.options) == sorted(NEW_CHECK["options"])
     item = page_of(env, pid).page.outline.sections[3].check
     assert item.verified and item.stem == NEW_CHECK["stem"]
+    if ideas:
+        assert dict(zip(item.options, item.misconceptions, strict=True)) == dict(
+            zip(NEW_CHECK["options"], ideas, strict=True))
+    else:
+        assert item.misconceptions == ()
+    assert "misconceptions" not in out.card.check.model_dump()
     assert item.options[item.answer] == NEW_CHECK["options"][0]
     assert s.roles(PURPOSE) == ["anthropic"] and s.calls("goals.diagnostic.verify") == 0
     assert "标准答案不对" in s.requests(PURPOSE)[0].prompt

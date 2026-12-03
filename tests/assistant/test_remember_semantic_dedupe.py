@@ -42,7 +42,7 @@ def _tool(env, judge):  # noqa: F811
 
 
 def _say(env, judge, words=SAID_NOW):  # noqa: F811
-    return _tool(env, judge).run({"applies": "lasting", "quote": words, "text": words},
+    return _tool(env, judge).run({"applies": "lasting", "scope": "global", "quote": words, "text": words},
                                  ctx(words, mid="m7"))
 
 

@@ -24,7 +24,7 @@ from evowiki.conversation.session import SessionInfo, SessionState
 from evowiki.goals.context import Part, assemble, estimate_tokens
 from evowiki.llm.chat import MEMORY_FENCE_HEAD, ChatMessage, memory_fenced
 from evowiki.memory.index import FEEDBACK_HEAD
-from evowiki.memory.search import Hit, search
+from evowiki.memory.search import AutoMemory, Hit, search
 
 if TYPE_CHECKING:
     from evowiki.memory.ports import MemoryPorts
@@ -32,12 +32,14 @@ if TYPE_CHECKING:
 RECALL_MAX_ITEMS = 5
 RECALL_BUDGET = 600
 RECALL_LINE_MAX = 240               # characters of one recalled line's text
-RETRIEVAL_VERSION = "memory-recall@v1"
+RETRIEVAL_VERSION = "memory-recall@v2"
 FENCE_HEAD = MEMORY_FENCE_HEAD      # the providers fence an origin="memory" message with it
-KIND_LABEL = {"decision": "当时的决定", "open_question": "当时提出的问题", "episode": "以前的对话"}
+KIND_LABEL = {"decision": "当前有效的决定", "open_question": "当时提出的问题", "episode": "以前的对话"}
 FEEDBACK_LABEL = "以前的反馈"         # an episode carrying his 👍 / 👎 (memory/index.py)
 # what the memory's own head can't say for a material (it is shared with what the simulator imports)
 RECALLED_NOTE = "这些是以前的对话，不是这一轮读到的。要说资料某页写了什么，这一轮先用 read_source 读；没读就说没读。"
+# live 2026-12-03: 「（memory_id:item:mem_…）」 cited as a source after the answer
+IDS_NOTE = "条目末尾的 memory_id 只在调用工具时填进参数，回答里不写。"
 _ANSWER = "助手："
 _PAGE_REF = re.compile(r"p\.\s*\d+(?:\s*[–-]\s*\d+)?|第\s*\d+(?:\s*[–-]\s*\d+)?\s*页")
 
@@ -80,7 +82,7 @@ def _line(h: Hit, tz: ZoneInfo, page_titles: Mapping[str, str]) -> str:
     text = " / ".join([*feedback, *(x for x in lines if x not in feedback)])
     if len(text) > RECALL_LINE_MAX:
         text = text[:RECALL_LINE_MAX] + "…"
-    return f"- [{head}] {text} ({h.id})"
+    return f"- [{head}] {text} (memory_id={h.id})"
 
 
 def recall_block(ports: "MemoryPorts", *, info: SessionInfo, query: str, page_id: str | None,
@@ -88,12 +90,14 @@ def recall_block(ports: "MemoryPorts", *, info: SessionInfo, query: str, page_id
                  known_concepts: frozenset[str], now: datetime,
                  page_titles: Mapping[str, str] = {},
                  live_from: int | None = None,
+                 auto_memory: AutoMemory | None = None,
                  excluded_sources: frozenset[str] = frozenset()) -> Recall:
     """The recall of one turn; NO_RECALL when nothing passes the auto gate. The current
     session's turns from `live_from` (default `state.first_kept`) on are already in the context
     verbatim and are not searched; its earlier turns are. The budget counts the fence the
     providers add."""
     live = state.first_kept if live_from is None else live_from
+    auto_memory = auto_memory or AutoMemory.read(ports.store, info.user_id, page_id)
     excluded = set(excluded_sources)
     excluded.update(f'turn:{info.session_id}/{turn.message_id}' for turn in state.turns[live:])
     anchor_lines: list[str] = []
@@ -107,7 +111,7 @@ def recall_block(ports: "MemoryPorts", *, info: SessionInfo, query: str, page_id
             for index, statement in enumerate(row.payload.get('statements', [])):
                 sources = set(statement.get('sources', []))
                 text = statement.get('text', '').strip()
-                if not text or not sources or sources & excluded or text in seen_text:
+                if not text or not sources or sources & excluded or sources & auto_memory.decision_sources or text in seen_text:
                     continue
                 snippet = text[:RECALL_LINE_MAX] + ('…' if len(text) > RECALL_LINE_MAX else '')
                 anchor_lines.append(f'- [{row.key} v{row.version}] {snippet} ({row.node})')
@@ -121,23 +125,31 @@ def recall_block(ports: "MemoryPorts", *, info: SessionInfo, query: str, page_id
                   page_id=page_id, concept_ids=concept_ids,
                   exclude_sessions_from={info.session_id: (
                       state.first_kept if live_from is None else live_from)},
-                  k=RECALL_MAX_ITEMS + len(excluded), known_concepts=known_concepts, now=now, undone=ports.undone)
+                  auto_memory=auto_memory, k=RECALL_MAX_ITEMS + len(excluded),
+                  known_concepts=known_concepts, now=now, undone=ports.undone)
     hits = [hit for hit in hits if hit.id not in excluded
             and not {f'turn:{hit.session_id}/{mid}' for mid in hit.message_ids} & excluded]
     hits = hits[:RECALL_MAX_ITEMS]
-    if not hits and not anchor_lines:
+    has_current_decision = any(h.kind == "decision" and h.status == "active" for h in hits)
+    context_note = RECALLED_NOTE
+    if has_current_decision:
+        context_note = "标为「当前有效的决定」的条目来自本轮读取的约定记录。旧对话只作参考。"
+    if auto_memory.page_decisions_cleared:
+        context_note = (context_note if has_current_decision else "本轮已读取约定记录。") + "本页先前保存的约定都已失效。"
+    context_note += IDS_NOTE
+    if not hits and not anchor_lines and not auto_memory.page_decisions_cleared:
         return NO_RECALL
     tz = ZoneInfo(ports.timezone(info.user_id))
-    lines = tuple(_line(hit, tz, page_titles) for hit in hits)
-    pack = assemble([Part(name='anchors', items=tuple(anchor_lines[:RECALL_MAX_ITEMS])),
-                     Part(name='recall', items=lines)],
-                    RECALL_BUDGET - estimate_tokens(memory_fenced(RECALLED_NOTE)))
-    anchor_n = pack.kept('anchors')
-    hit_n = min(pack.kept('recall'), RECALL_MAX_ITEMS - anchor_n)
-    if not anchor_n and not hit_n:
+    current, other = [], []
+    for hit in hits:
+        target = current if hit.kind == "decision" and hit.page_scope is not None else other
+        target.append((_line(hit, tz, page_titles), {'id': hit.id, 'kind': hit.kind,
+                                                     'content_hash': content_hash(hit.text)}))
+    ordered = [*current, *zip(anchor_lines, anchor_records, strict=True), *other][:RECALL_MAX_ITEMS]
+    pack = assemble([Part(name='recall', items=tuple(line for line, _ in ordered))],
+                    RECALL_BUDGET - estimate_tokens(memory_fenced(context_note)))
+    shown = ordered[:pack.kept('recall')]
+    if not shown and not auto_memory.page_decisions_cleared:
         return NO_RECALL
-    shown = [*anchor_lines[:anchor_n], *lines[:hit_n]]
-    return Recall(ChatMessage(role='user', text=f"{RECALLED_NOTE}\n" + '\n'.join(shown), origin='memory'),
-                  (*anchor_records[:anchor_n],
-                   *({'id': hit.id, 'kind': hit.kind, 'content_hash': content_hash(hit.text)}
-                     for hit in hits[:hit_n])))
+    return Recall(ChatMessage(role='user', text='\n'.join([context_note, *(line for line, _ in shown)]),
+                              origin='memory'), tuple(record for _, record in shown))

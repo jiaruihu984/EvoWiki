@@ -3,7 +3,7 @@ transaction. Every query carries user_id; another user's source is simply not fo
 
 import json
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -11,7 +11,7 @@ import numpy as np
 import psycopg
 from psycopg.types.json import Jsonb
 
-from evowiki.retrieval.embed import Embedder
+from evowiki.retrieval.embed import HEADED_VECTOR_SPACES, Embedder
 from evowiki.sources.document import SourceDocument
 from evowiki.sources.models import ChunkRow, LinkRow, PageRead, SectionRow, SourceRow, Use
 from evowiki.store.artifacts import (
@@ -192,14 +192,18 @@ def replace_sections(conn: psycopg.Connection, user_id: str, source_id: str,
 
 
 def set_section_embeddings(conn: psycopg.Connection, user_id: str, source_id: str,
-                           rows: list[tuple[str, list[float]]], embedder: Embedder) -> None:
+                           rows: list[tuple[str, list[float]]], embedder: Embedder, *,
+                           expected: Mapping[str, tuple[str, str]] | None = None) -> None:
     _require_owner(conn, user_id, source_id)
     for section_id, v in rows:
+        title, body = expected[section_id] if expected is not None else (None, None)
         cur = conn.execute(
             "update source_section set embedder_id = %s, model_version = %s, dim = %s, "
-            "embedding = %s where section_id = %s and source_id = %s",
-            (embedder.id, embedder.model_version, embedder.dim, _vec(v), section_id, source_id))
-        if cur.rowcount != 1:
+            "embedding = %s where section_id = %s and source_id = %s"
+            " and (%s::text is null or (title = %s and text = %s))",
+            (embedder.id, embedder.model_version, embedder.dim, _vec(v), section_id, source_id,
+             title, title, body))
+        if cur.rowcount != 1 and expected is None:
             raise LookupError(f"section {section_id} not found in source {source_id}")
 
 
@@ -287,6 +291,32 @@ def sections(conn: psycopg.Connection, user_id: str, source_id: str) -> list[Sec
               "where t.source_id = %s and s.user_id = %s and s.deleted_at is null "
               "order by t.ord, t.section_id",
         (source_id, user_id))]
+
+
+def section_titles(conn: psycopg.Connection, user_id: str,
+                   pairs: Sequence[tuple[str, str]]) -> dict[tuple[str, str], str]:
+    """Return titles for these exact (source, section) pairs from the user's live sources."""
+    if not pairs:
+        return {}
+    source_ids, section_ids = map(list, zip(*pairs, strict=True))
+    return {(r["source_id"], r["section_id"]): r["title"] for r in fetch_all(
+        conn, "select t.source_id, t.section_id, t.title "
+              "from unnest(%s::text[], %s::text[]) as hit(source_id, section_id) "
+              "join source_section t using (source_id, section_id) "
+              "join source s using (source_id) "
+              "where s.user_id = %s and s.deleted_at is null",
+        (source_ids, section_ids, user_id))}
+
+
+def preview_chunks(conn: psycopg.Connection, user_id: str, source_id: str, offset: int,
+                   limit: int) -> list[dict]:
+    return fetch_all(conn,
+        "select c.chunk_id, t.title as section_title, c.page, c.text from source_chunk c "
+        "join source s on s.source_id = c.source_id "
+        "join source_section t on t.section_id = c.section_id and t.source_id = c.source_id "
+        "where c.source_id = %s and s.user_id = %s and s.deleted_at is null "
+        "order by t.ord, t.section_id, c.ord, c.chunk_id limit %s offset %s",
+        (source_id, user_id, limit, offset))
 
 
 def chunks_of(conn: psycopg.Connection, user_id: str, source_ids: list[str]) -> list[ChunkRow]:
@@ -432,15 +462,17 @@ def links_for_sources(conn: psycopg.Connection, user_id: str,
 
 
 def edit_sections(conn: psycopg.Connection, user_id: str, source_id: str,
-                  edits: Sequence[tuple[str, str | None, int | None]]) -> None:
+                  edits: Sequence[tuple[str, str | None, int | None]]) -> list[str]:
     """Retitle / relevel sections of a live source; edits are (section_id, title, depth), None
     keeps the old value. Every parent_id is then recomputed from the depths in ord order (the
     nearest earlier section one level up, or none). Text, chunks and links stay. An unknown
-    section raises KeyError; unknown, foreign and deleted sources raise LookupError."""
+    section raises KeyError; unknown, foreign and deleted sources raise LookupError.
+    Return changed headings, after clearing derived vectors that used the previous title."""
     _require_owner(conn, user_id, source_id)
     rows = fetch_all(conn, "select section_id, title, depth, parent_id from source_section "
                            "where source_id = %s order by ord, section_id", (source_id,))
     by_id = {r["section_id"]: r for r in rows}
+    titles = {r["section_id"]: r["title"] for r in rows}
     for section_id, title, depth in edits:
         if section_id not in by_id:
             raise KeyError(section_id)
@@ -459,6 +491,18 @@ def edit_sections(conn: psycopg.Connection, user_id: str, source_id: str,
                      "where section_id = %s and source_id = %s",
                      (r["title"], r["depth"], r["parent"], r["section_id"], source_id))
     conn.execute("update source set toc_edited = true where source_id = %s", (source_id,))
+    changed = [r["section_id"] for r in rows if r["title"] != titles[r["section_id"]]]
+    if changed:
+        ids, versions = map(list, zip(*HEADED_VECTOR_SPACES, strict=True))
+        headed = ("(embedder_id, model_version) in "
+                  "(select * from unnest(%s::text[], %s::text[]))")
+        tag = (source_id, changed, ids, versions)
+        conn.execute("update source_chunk set embedding=null, embedder_id=null, model_version=null, "
+                     "dim=null, embedding_windowed=false where source_id=%s and section_id=any(%s) "
+                     f"and {headed}", tag)
+        conn.execute("update source_section set embedding=null, embedder_id=null, model_version=null, "
+                     f"dim=null where source_id=%s and section_id=any(%s) and {headed}", tag)
+    return changed
 
 
 # --- page reads, run generations, vision quote, attachments (migration 0062) -----------------
@@ -644,15 +688,28 @@ def unembedded_chunks(conn: psycopg.Connection, user_id: str, source_id: str,
 
 
 def set_chunk_embeddings(conn: psycopg.Connection, user_id: str, source_id: str,
-                         rows: list[tuple[str, list[float]]], embedder: Embedder) -> None:
+                         rows: list[tuple[str, list[float]]], embedder: Embedder, *,
+                         windowed: Collection[str] = (),
+                         expected: Mapping[str, str] | None = None,
+                         expected_headings: Mapping[str, str] | None = None) -> int:
     _require_owner(conn, user_id, source_id)
+    written = 0
     for chunk_id, v in rows:
+        body = expected[chunk_id] if expected is not None else None
+        heading = expected_headings[chunk_id] if expected_headings is not None else None
         cur = conn.execute(
             "update source_chunk set embedder_id = %s, model_version = %s, dim = %s, "
-            "embedding = %s where chunk_id = %s and source_id = %s",
-            (embedder.id, embedder.model_version, embedder.dim, _vec(v), chunk_id, source_id))
-        if cur.rowcount != 1:
+            "embedding = %s, embedding_windowed = %s where chunk_id = %s and source_id = %s"
+            " and (%s::text is null or text = %s)"
+            " and (%s::text is null or exists (select 1 from source_section t"
+            " where t.section_id=source_chunk.section_id and t.source_id=source_chunk.source_id"
+            " and t.title=%s))",
+            (embedder.id, embedder.model_version, embedder.dim, _vec(v), chunk_id in windowed,
+             chunk_id, source_id, body, body, heading, heading))
+        if cur.rowcount != 1 and expected is None and expected_headings is None:
             raise LookupError(f"chunk {chunk_id} not found in source {source_id}")
+        written += cur.rowcount
+    return written
 
 
 def unembedded_sections(conn: psycopg.Connection, user_id: str, source_id: str,
@@ -668,16 +725,14 @@ def unembedded_sections(conn: psycopg.Connection, user_id: str, source_id: str,
 
 def sources_with_stale_vectors(conn: psycopg.Connection, embedder: Embedder,
                                limit: int = 1000) -> list[tuple[str, str]]:
-    """(user_id, source_id) of live, not-being-imported sources that have a vector tagged with
-    another vector space than `embedder`'s. Rows with no vector at all are the importer's job
-    (`status = 'reading'`) or already BM25-only after a failure and are left alone here."""
+    """Live usable sources with missing vectors or vectors from another embedding space."""
     tag = (embedder.id, embedder.model_version, embedder.dim)
     return [(r["user_id"], r["source_id"]) for r in fetch_all(
         conn, "select s.user_id, s.source_id from source s where s.deleted_at is null "
-              "and s.status <> 'reading' and (exists (select 1 from source_chunk c "
-              "where c.source_id = s.source_id and c.embedding is not null "
-              "and (c.embedder_id, c.model_version, c.dim) is distinct from (%s, %s, %s)) "
+              "and s.status in ('ready', 'partial') and (exists (select 1 from source_chunk c "
+              "where c.source_id = s.source_id and (c.embedding is null "
+              "or (c.embedder_id, c.model_version, c.dim) is distinct from (%s, %s, %s))) "
               "or exists (select 1 from source_section t where t.source_id = s.source_id "
-              "and t.embedding is not null "
-              "and (t.embedder_id, t.model_version, t.dim) is distinct from (%s, %s, %s))) "
+              "and (t.embedding is null "
+              "or (t.embedder_id, t.model_version, t.dim) is distinct from (%s, %s, %s)))) "
               "order by s.created_at, s.source_id limit %s", (*tag, *tag, limit))]

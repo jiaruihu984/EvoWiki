@@ -161,7 +161,7 @@ describe("the whole flow (fake data)", () => {
     const answerCard = async (): Promise<void> => {
       const reveal = section("next").querySelector<HTMLButtonElement>("[data-action=review-reveal]");
       if (reveal !== null) {
-        reveal.click(); q<HTMLButtonElement>(section("next"), "[data-action=review-grade]").click();
+        reveal.click(); q<HTMLButtonElement>(section("next"), "[data-action=review-grade][data-value=recalled]").click();
         await settle();                    // a self-grade moves on by itself: no 下一张 click
         return;
       }

@@ -130,7 +130,28 @@ def bootstrap_config(root: Path) -> dict[str, str]:
     return config
 
 
-def run(root: Path, *, timeout: int, resume_bootstrap: bool = False) -> dict:
+def run_stage(args, *, cwd: Path, env: dict[str, str], timeout: int) -> None:
+    with subprocess.Popen(args, cwd=cwd, env=env) as process:
+        try:
+            code = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # Terminate this command's tree. uv wraps the launcher, which can have
+            # another uv download process open after the top process is killed.
+            try:
+                subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                               env=env, check=False, timeout=15)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                print(f"Could not terminate the timed-out command tree: {exc}", file=sys.stderr)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+            raise
+        if code:
+            raise subprocess.CalledProcessError(code, args)
+
+
+def run(root: Path, *, timeout: int, resume_bootstrap: bool = False,
+        upgrade_from: Path | None = None) -> dict:
     if os.name != "nt":
         raise RuntimeError("This check exercises the Windows launcher and must run on Windows.")
     saved_config = bootstrap_config(root) if resume_bootstrap else None
@@ -152,7 +173,7 @@ def run(root: Path, *, timeout: int, resume_bootstrap: bool = False) -> dict:
         print(f"\n[{name}]", flush=True)
         started = time.monotonic()
         # Start outside the checkout to check root resolution as well as Unicode/spaces.
-        subprocess.run(args, cwd=root.parent, env=env, check=True, timeout=timeout)
+        run_stage(args, cwd=root.parent, env=env, timeout=timeout)
         report["stages"].append({"name": name, "seconds": round(time.monotonic() - started, 2)})
 
     port, db_port = free_port(), free_port()
@@ -219,6 +240,22 @@ def run(root: Path, *, timeout: int, resume_bootstrap: bool = False) -> dict:
         plugin = vault / ".obsidian" / "plugins" / "evowiki"
         config_before = (root / ".env").read_bytes()
         plugin_data_before = (plugin / "data.json").read_bytes()
+        if upgrade_from is not None:
+            target = subprocess.check_output(
+                ["git", "-C", str(upgrade_from), "rev-parse", "HEAD"], text=True).strip()
+            if target == commit:
+                raise RuntimeError("Upgrade verification requires two different commits.")
+            stage("stop-before-upgrade", [*launcher, "down", "--port", str(port)])
+            stage("upgrade-fast-forward", ["git", "-C", str(root), "pull", "--ff-only",
+                                           str(upgrade_from), target])
+            stage("start-upgraded", [*launcher, "up", "--port", str(port), "--no-bot"])
+            verify_identity(root, base, target)
+            assert request(base, f"/assistant/sessions/{sid}")["messages"] == restored["messages"]
+            assert note.read_text(encoding="utf-8") == "Personal installation note.\n"
+            assert (root / ".env").read_bytes() == config_before
+            assert (plugin / "data.json").read_bytes() == plugin_data_before
+            report["upgraded_from"] = commit
+            commit = report["commit"] = target
         stage("uninstall-preview", [*launcher, "uninstall", "--port", str(port)])
         assert (plugin / "main.js").is_file(), "Uninstall preview removed the plugin."
         stage("uninstall", [*launcher, "uninstall", "--apply", "--port", str(port)])
@@ -238,7 +275,9 @@ def run(root: Path, *, timeout: int, resume_bootstrap: bool = False) -> dict:
     finally:
         failed = sys.exc_info()[0] is not None
         try:
-            stage("cleanup", [*launcher, "down", "--db", "--port", str(port)])
+            if (not failed or (root / ".evowiki-run/state.json").exists()
+                    or (root / ".pgdata/postmaster.pid").exists()):
+                stage("cleanup", [*launcher, "down", "--db", "--port", str(port)])
         except (OSError, subprocess.SubprocessError) as exc:
             report["ok"] = False
             report["cleanup_error"] = str(exc)
@@ -258,11 +297,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True, help="fresh independent Git checkout")
     parser.add_argument("--timeout", type=int, default=1800, help="timeout per command in seconds")
+    parser.add_argument("--upgrade-from", type=Path, help="local source checkout of the newer revision")
     parser.add_argument("--resume-bootstrap", action="store_true",
                         help="retain a failed check's data and retry before creating its test user")
     args = parser.parse_args()
     try:
-        report = run(args.root.resolve(), timeout=args.timeout, resume_bootstrap=args.resume_bootstrap)
+        report = run(args.root.resolve(), timeout=args.timeout, resume_bootstrap=args.resume_bootstrap,
+                     upgrade_from=args.upgrade_from)
     except (OSError, RuntimeError, ValueError, AssertionError, subprocess.SubprocessError) as exc:
         print(f"Windows product installation check failed: {exc}", file=sys.stderr)
         return 1

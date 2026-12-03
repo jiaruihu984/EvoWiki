@@ -463,7 +463,8 @@ def write_backend_cmd(paths: Paths, port: int, uv: str, bot: bool, commit: str |
              f'set "EVOWIKI_BOT={esc(env.get("EVOWIKI_BOT", "") if bot else "off")}"']
     # WMI does not inherit this shell's cache locations. Keep preparation and the detached
     # backend on the same explicit caches, without writing API keys into a command file.
-    for name in ("HF_HOME", "HUGGINGFACE_HUB_CACHE", "FASTEMBED_CACHE_PATH", "PLAYWRIGHT_BROWSERS_PATH"):
+    for name in ("HF_HOME", "HUGGINGFACE_HUB_CACHE", "FASTEMBED_CACHE_PATH",
+                 "PLAYWRIGHT_BROWSERS_PATH", "EVOWIKI_SOURCE_EMBEDDER"):
         if env.get(name):
             lines.append(f'set "{name}={esc(env[name])}"')
     lines.append(f'set "EVOWIKI_COMMIT={esc(commit or git_head_full(paths.root))}"')

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from evowiki.agent import durable
-from evowiki.agent.errors import PauseUnavailable
+from evowiki.agent.errors import Cancelled, PauseUnavailable
 from evowiki.agent.loop import (
     ONE_QUESTION,
     PLACEHOLDER,
@@ -101,6 +101,31 @@ def test_a_resumed_run_may_ask_again():
     assert [m.text for m in again.messages if m.role == "tool"] == ["he said x", PLACEHOLDER]
 
 
+def test_resume_fills_the_current_placeholder_if_the_provider_reuses_a_call_id():
+    spec, _ = _spec(Asker())
+    ask = tc("asker", q="a")
+    earlier = tc("echo", text="keep this").model_copy(update={"id": ask.id})
+    _, paused = run(spec, Script(reply(earlier), reply(ask)))
+    script = Script(reply(text="finished"))
+    drive(run_loop(spec, script, CTX, paused.messages,
+                   resume=Resume(paused.paused.call, paused.paused.pause, Reply(text="x"))))
+
+    assert [m.text for m in script.requests[0].messages if m.role == "tool"] == ["keep this", "he said x"]
+
+
+def test_cancelled_resume_does_not_apply_the_reply():
+    tool = Asker()
+    spec, _ = _spec(tool)
+    _, paused = run(spec, Script(reply(tc("asker", q="a"))))
+    spec.cancelled = lambda: True
+    script = Script(reply(text="never asked"))
+    gen = run_loop(spec, script, CTX, paused.messages,
+                   resume=Resume(paused.paused.call, paused.paused.pause, Reply(text="x")))
+    with pytest.raises(Cancelled):
+        next(gen)
+    assert tool.resumed == [] and script.requests == []
+
+
 def test_a_pause_from_a_tool_that_does_not_declare_it_fails_closed():
     class Sneaky(Asker):
         spec = ToolSpec(name="asker", description="ask", parameters={"type": "object"},
@@ -133,7 +158,7 @@ def test_in_a_workflow_the_ask_and_the_resume_are_steps(monkeypatch):
     with durable.virtual_workflow("pause-2"):
         drive(run_loop(spec, Script(reply(text="ok")), CTX, paused.messages,
                        resume=Resume(paused.paused.call, paused.paused.pause, Reply(text="a"))))
-    assert names == ["tool:asker", "tool:asker.resume"]
+    assert [name for name in names if name.startswith("tool:")] == ["tool:asker", "tool:asker.resume"]
 
 
 def test_resume_errors_go_back_to_the_model():

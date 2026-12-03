@@ -77,7 +77,7 @@ class AgentSpec:
     request: Callable[[RequestState], ChatRequest]
     elide: ElidePolicy | None = None
     finished: Callable[[], bool] = field(default=lambda: False)   # checked after each tool batch
-    cancelled: Callable[[], bool] = field(default=lambda: False)  # checked before each model call
+    cancelled: Callable[[], bool] = field(default=lambda: False)  # checked before model calls and tools
     after_tool: AfterTool | None = None        # may replace the result and add events to yield
     # the request as the gateway sends it (`Gateway.as_sent`: the user's guidance applied); the
     # loop sends and traces this one

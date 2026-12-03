@@ -34,7 +34,7 @@ import logging
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from evowiki.belief.aspects import AspectK, AspectKView
 from evowiki.goals.contracts import CheckItem, OutlineSection, SectionRole, split_cell
@@ -127,6 +127,7 @@ class _CheckOut(BaseModel):
     stem: str = ""
     options: list[str | int | float] = []
     answer: int = -1
+    misconceptions: tuple[str, ...] = Field(default=(), description="每个错误选项对应的错误想法，简短中文；正确选项留空")
 
 
 class Card:
@@ -204,7 +205,7 @@ def _cue_format(body: CardFeedbackIn) -> str:
 
 
 def _check_format(body: CardFeedbackIn) -> str:
-    fields = '"stem": "…", "options": ["…", "…", "…"], "answer": 正确选项的序号（从 0 开始）'
+    fields = '"stem": "…", "options": ["…", "…", "…"], "answer": 正确选项的序号（从 0 开始）, "misconceptions": ["", "错误想法", "错误想法"]'
     return "{" + ('"action": "rewrite", ' if body.kind is None else "") + fields + "}"
 
 
@@ -326,7 +327,7 @@ def rewrite_check(llm: GatewayJsonLLM, state: WikiState, card: Card,
             raise Unusable("invalid_output")
         try:
             item = CheckItem(cell=old.cell, stem=out.stem.strip(), options=options,
-                             answer=out.answer, verified=False)
+                             answer=out.answer, verified=False, misconceptions=out.misconceptions)
         except ValidationError:
             raise Unusable("invalid_output") from None
         if (item.stem, sorted(item.options), item.options[item.answer]) == (

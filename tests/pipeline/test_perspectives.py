@@ -10,6 +10,7 @@ from evowiki.content.models import (
     ReviewStatus,
     SegmentKind,
 )
+from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style
 from evowiki.pipeline import perspectives as perspectives_module
 from evowiki.pipeline.edgeview import EdgeView
 from evowiki.pipeline.perspectives import (
@@ -278,7 +279,7 @@ def test_request_carries_retrieval_version_and_unchanged_prompt(make_ctx):
     assert RETRIEVAL_VERSION == "perspectives.retrieval.bridge-v1"
     assert req.params == {"retrieval": RETRIEVAL_VERSION}
     assert req.prompt_version == PROMPT_VERSION == "perspectives.generate.v3"
-    assert req.system == SYSTEM
+    assert req.system == prepend_style(SYSTEM, DEFAULT_LANGUAGE_STYLE)
     neighbours = _neighbours_of(ctx, AE_VIEW)
     passages = perspective_passages(ctx, ctx.concepts["pca"], neighbours)
     assert req.prompt == _prompt(ctx.concepts["pca"], passages, neighbours)

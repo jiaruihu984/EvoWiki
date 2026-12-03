@@ -261,7 +261,7 @@ def test_a_section_the_writer_added_replays_from_the_page_its_job_saved(world):
     from evowiki.harness.cases import select_cases
     from evowiki.teach.contracts import Signal
 
-    added = section("s2x", 1, after="s2", heading="新加的一段", body="s2x 原来的正文。")
+    added = section("s2x", 2, after="s2", heading="新加的一段", body="s2x 原来的正文。")
     first = [turn(call("read_spec", 1, part="items"), section("s2", 1), added), turn(finish(1))]
     again = [turn(call("read_spec", 2, part="items"), section("s2x", 2, body="s2x 重放的新正文。")),
              turn(finish(2))]

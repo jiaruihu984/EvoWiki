@@ -44,13 +44,43 @@ async function patchPage(h: Harness): Promise<void> {
 const h2 = (t: string) => { const el = document.createElement("div"); const x = document.createElement("h2"); x.textContent = t; el.append(x); return el; };
 
 describe("Reading view", () => {
+  it("shows the changed material beside the current feedback, and rewrites only when clicked", async () => {
+    const h = await harness();
+    await patchPage(h);
+    const page = h.c.state.page;
+    if (page.kind !== "open") throw new Error("no page");
+    page.page.source_changed = ["线性代数讲义"];
+    const organize = vi.spyOn(h.api, "organize");
+    const top = document.createElement("div");
+    const text = h.text();
+    const lines = text.split("\n");
+    let first = lines.indexOf("%% evowiki:start %%") + 1;
+    while (lines[first]!.trim() === "") first++;
+    run(h, text, first, top);
+    expect(top.querySelector('[data-kind="changed"]')?.textContent).toContain("撤销");
+    expect(top.querySelector('[data-kind="source_changed"]')).toBeNull();
+    const bottom = h2("我的笔记");
+    run(h, text, lineOf(text, MINE_HEADING), bottom);
+    const notice = bottom.querySelector<HTMLElement>('[data-kind="source_changed"]')!;
+    expect(notice.closest(".evowiki-freshness-host")?.nextElementSibling?.className).toBe("ew ew-inline evowiki-end-host");
+    expect(notice.textContent).toBe("待更新 · 资料已更新：线性代数讲义 · 重新写");
+    expect(h.text()).toBe(text);
+    expect(organize).not.toHaveBeenCalled();
+    const rewrite = notice.querySelector<HTMLButtonElement>("button")!;
+    rewrite.click();
+    expect(rewrite.disabled).toBe(true);
+    await vi.waitFor(() => expect(bottom.querySelector('[data-kind="source_changed"]')).toBeNull());
+    expect(organize).toHaveBeenCalledExactlyOnceWith("p1", expect.any(Function), expect.objectContaining({ fresh: true }));
+    h.c.dispose();
+  });
+
   it("the end block goes in front of the 我的笔记 heading, and only there", async () => {
     const h = await harness();
     const text = h.text();
     const el = h2("我的笔记");
     run(h, text, lineOf(text, MINE_HEADING), el);
-    expect(el.firstElementChild?.className).toBe("ew ew-inline evowiki-end-host");
-    expect(el.firstElementChild?.nextElementSibling?.tagName).toBe("H2");
+    expect([...el.children].map((c) => c.className || c.tagName)).toEqual(["ew ew-inline evowiki-freshness-host", "ew ew-inline evowiki-end-host", "H2"]);
+    expect(el.querySelector<HTMLElement>(".evowiki-freshness-host")?.hidden).toBe(true);
     expect(el.querySelector(".ew-endb > h3")?.textContent).toBe(WIKI_COPY.endTitle);
     const other = h2("别的标题");
     run(h, text, lineOf(text, MINE_HEADING) + 3, other);
@@ -66,7 +96,7 @@ describe("Reading view", () => {
     const addChild = vi.fn();
     endBlockPostProcessor(h.hub, exam)(el, { getSectionInfo: () => ({ text, lineStart: lineOf(text, MINE_HEADING), lineEnd: lineOf(text, MINE_HEADING) }), addChild } as unknown as Ctx);
     await new Promise((r) => setTimeout(r, 0));
-    expect([...el.children].map((c) => c.className || c.tagName)).toEqual(["ew ew-inline evowiki-exam-host", "ew ew-inline evowiki-end-host", "H2"]);
+    expect([...el.children].map((c) => c.className || c.tagName)).toEqual(["ew ew-inline evowiki-freshness-host", "ew ew-inline evowiki-exam-host", "ew ew-inline evowiki-end-host", "H2"]);
     expect(el.querySelector(".ew-examb > .ew-thead > h3")?.textContent).toBe("真题练习");
     expectNoDrawn(text);
     expect(text).not.toContain("真题练习");

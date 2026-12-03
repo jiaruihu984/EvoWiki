@@ -41,7 +41,7 @@ FIXTURE_CATEGORIES = {"evoui"}     # cases with a `fixture`: code checks on stor
 KINDS = {"act", "no_act", "impossible", "control", "canary"}
 SEALED_MIN = 8             # a category below this gets no sealed part (proposal §4 says 20, PROCTOR; tutoring has 8)
 SEALED_SEED = "sealed-v1"
-GRADER_FILES = ("graders.py", "judge.py", "spec.py")
+GRADER_FILES = ("graders.py", "judge.py", "spec.py", "efficiency.py", "writer_efficiency.py")
 TEST_PORT = int(os.environ.get("EVOWIKI_EVALSET_TEST_PORT", "15433"))
 if TEST_PORT not in (15433, 25433):
     raise ValueError("evalset requires the isolated test cluster on port 15433 or 25433")
@@ -82,8 +82,20 @@ def _case(d: dict[str, Any], category: str, where: str, root: Path) -> Case:
         raise ValueError(f"{where}: unsupported language")
     if not d.get("steps") and not missing and not d.get("fixture"):
         raise ValueError(f"{where}: {d['id']} has no steps")
+    steps = tuple(d.get("steps") or ())
+    checks = tuple(d.get("grade") or ())
+    user_turns = sum("say" in step for step in steps)
+    if profile := d.get("efficiency_budget"):
+        from tests.llm_cases.evalset.efficiency import policy
+
+        if any("tool_efficiency" in check for check in checks):
+            raise ValueError(f"{where}: {d['id']}: duplicate efficiency budget")
+        checks += ({"tool_efficiency": policy(profile, user_turns)},)
+    # The exact-path cases also require every scripted user turn to be observed.
+    checks = tuple({"tool_efficiency": {**check["tool_efficiency"], "expected_user_turns": user_turns}}
+                   if "tool_efficiency" in check else check for check in checks)
     return Case(id=d["id"], category=category, kind=d["kind"], topic=d["topic"], source=d["source"],
-                steps=tuple(d.get("steps") or ()), grade=tuple(d.get("grade") or ()),
+                steps=steps, grade=checks,
                 world=d.get("world"), fault=d.get("fault"), missing=missing, fixture=d.get("fixture"),
                 purposes=tuple(d.get("purposes") or ("assistant.turn",)),
                 language=d.get("language", "zh"), translated_from=d.get("translated_from"))

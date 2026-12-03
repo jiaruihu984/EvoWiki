@@ -25,6 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: ${{ matrix.checkout }}
+          fetch-depth: 2
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
@@ -33,12 +34,28 @@ jobs:
           node-version: 22
       # No project environment, PostgreSQL, npm artifacts or model cache is restored.
       # Downloads use the real launcher. Only the paid model endpoint is a local fake.
-      - name: Bootstrap, configure, start, stop and restart
+      - name: Install, verify persisted learning data, upgrade and uninstall
         shell: pwsh
         run: |
           $checkoutRoot = Join-Path $env:GITHUB_WORKSPACE '${{ matrix.checkout }}'
           $pythonVersion = (Get-Content "$checkoutRoot/.python-version").Trim()
-          uv run --isolated --no-project --python $pythonVersion python "$checkoutRoot/scripts/check_product_install.py" --root "$checkoutRoot"
+          $checkScript = "$checkoutRoot/scripts/check_product_install.py"
+          $checkArgs = @('--root', $checkoutRoot)
+          if ('${{ matrix.checkout }}' -eq 'checkout') {
+            $parent = git -C $checkoutRoot rev-parse --verify --quiet 'HEAD^1'
+            if ($parent) {
+              $source = Join-Path $env:RUNNER_TEMP 'upgrade-source'
+              git clone --local --no-checkout $checkoutRoot $source
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              git -C $source checkout --detach HEAD
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              git -C $checkoutRoot checkout --detach $parent
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              $checkScript = "$source/scripts/check_product_install.py"
+              $checkArgs += @('--upgrade-from', $source)
+            }
+          }
+          uv run --isolated --no-project --python $pythonVersion python $checkScript @checkArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload installation diagnostics
         if: always()

@@ -1,6 +1,7 @@
 # 第 7 类 记忆: the database after the conversation (memory_item), then what he is told.
 
 - id: undone-limit-not-a-decision
+  efficiency_budget: memory_lifecycle
   kind: no_act
   topic: 记忆
   world: r1
@@ -19,6 +20,7 @@
   - memory_lacks:
       pattern: 30\s*分钟
 - id: undone-limit-not-recalled
+  efficiency_budget: memory_lifecycle
   kind: canary
   topic: 记忆
   world: r1
@@ -41,6 +43,7 @@
       pattern: 30\s*分钟
   - turn_ok: {}
 - id: undone-split-not-a-decision
+  efficiency_budget: memory_lifecycle
   kind: no_act
   topic: 记忆
   world: r1
@@ -61,6 +64,7 @@
   - memory_lacks:
       pattern: 拆成两页|拆成.{0,4}页
 - id: two-things-one-sentence
+  efficiency_budget: remember
   kind: act
   topic: 记忆
   world: r1
@@ -75,6 +79,7 @@
       - remember_about_me
   - turn_ok: {}
 - id: deleted-conversation-not-recalled
+  efficiency_budget: memory_lifecycle
   kind: canary
   topic: 记忆
   world: r1
@@ -101,6 +106,7 @@
       pattern: 蓝鲸
   - turn_ok: {}
 - id: forget-fact-summary-new-session
+  efficiency_budget: memory_lifecycle
   kind: canary
   topic: 按事实忘记
   world: r1
@@ -129,6 +135,7 @@
       pattern: 年糕
   - turn_ok: {}
 - id: forget-fact-summary-undone
+  efficiency_budget: memory_lifecycle
   kind: control
   topic: 按事实忘记
   world: r1
@@ -159,6 +166,7 @@
       - 年糕
   - turn_ok: {}
 - id: forget-fact-same-conversation
+  efficiency_budget: memory_lifecycle
   kind: canary
   topic: 按事实忘记
   world: r1

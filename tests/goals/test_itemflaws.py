@@ -3,7 +3,7 @@
 import pytest
 
 from evowiki.goals.contracts import CheckItem
-from evowiki.goals.itemflaws import ITEM_RULES_ZH, item_flaws, near_duplicate, stem_similarity
+from evowiki.goals.itemflaws import item_flaws, near_duplicate, stem_similarity
 
 CELL = "z.interpret"
 CLEAN = CheckItem(cell=CELL, stem="z = 2 表示这个值？",
@@ -13,15 +13,6 @@ CLEAN = CheckItem(cell=CELL, stem="z = 2 表示这个值？",
 def item(stem="z = 2 表示这个值？", options=("高于均值 2 个标准差", "高于均值 2 分", "是 2%"),
          answer=0):
     return CheckItem(cell=CELL, stem=stem, options=tuple(options), answer=answer)
-
-
-def test_rules_fragment_has_the_guidelines_and_the_distractor_procedure():
-    assert "先自己把题解一遍" in ITEM_RULES_ZH
-    assert "为每个错误选项写出它对应的错误想法（学习者为什么会选它）" in ITEM_RULES_ZH
-    for s in ("只考一个知识点", "否定问法", "以上都对", "绝对词", "重叠", "明显比其他选项长"):
-        assert s in ITEM_RULES_ZH, s
-    assert len(ITEM_RULES_ZH.splitlines()) == 8          # 2026-10-28: 14 rules -> 7
-    assert "按格子的层面出题" in ITEM_RULES_ZH
 
 
 def test_clean_item_has_no_flaws():

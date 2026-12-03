@@ -175,9 +175,11 @@ def traced(world) -> ra.TracedTurn:
 # ---- H1 ---------------------------------------------------------------------------------------
 
 def test_the_traced_system_starts_with_system_under_the_recorded_guidance(world):
+    from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style
+
     t = traced(world)
     head, applied = apply_marks(SYSTEM, {"assistant": OLD_GUIDANCE})
-    assert applied and t.request.system.startswith(head) and OLD_GUIDANCE in head
+    assert applied and t.request.system.startswith(prepend_style(head, DEFAULT_LANGUAGE_STYLE)) and OLD_GUIDANCE in head
     assert t.pack_version == 1 and t.request.prompt_version.endswith(USER_VERSION)
 
 
@@ -190,20 +192,25 @@ def test_the_reference_replay_sends_the_traced_system_unchanged(world):
 
 
 def test_a_candidate_h1_replaces_only_the_system_head(world):
+    from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style
+
     out, sent = replay(world, PackDiff((KeyOp("H1.assistant", NEW_GUIDANCE),)),
                        [answer("新回答")])
     t = traced(world)
     old_head, _ = apply_marks(SYSTEM, {"assistant": OLD_GUIDANCE})
     new_head, _ = apply_marks(SYSTEM, {"assistant": NEW_GUIDANCE})
-    assert sent[0].system == new_head + t.request.system[len(old_head):]
+    assert sent[0].system == (prepend_style(new_head, DEFAULT_LANGUAGE_STYLE)
+                              + t.request.system[len(prepend_style(old_head, DEFAULT_LANGUAGE_STYLE)):])
     assert OLD_GUIDANCE not in sent[0].system and NEW_GUIDANCE in sent[0].system
     assert sent[0].prompt_version == t.request.prompt_version          # still a user override
     assert out.text == "新回答"
 
 
 def test_a_candidate_back_to_the_default_guidance_drops_the_user_version(world):
+    from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style
+
     _, sent = replay(world, PackDiff((KeyOp("H1.assistant", None),)), [answer("默认")])
-    assert sent[0].system.startswith(apply_marks(SYSTEM, {})[0])
+    assert sent[0].system.startswith(prepend_style(apply_marks(SYSTEM, {})[0], DEFAULT_LANGUAGE_STYLE))
     assert not sent[0].prompt_version.endswith(USER_VERSION)
 
 

@@ -249,6 +249,7 @@
   "note.header.goal": "Goal",
   "note.header.updated": "Updated",
   "wiki.goal.startChecks": "Start checks",
+  "wiki.page.sourcesChanged": "Updated sources: {{titles, list}}",
   "wiki.revise.scopedTitle": "Edit {{count}} sections",
   "wiki.revise.scopedApplied": "Updated {{count}} sections"
 }

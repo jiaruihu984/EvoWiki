@@ -11,6 +11,8 @@
 
 # Anthropic: the single source of every Anthropic price (providers.anthropic_cost reads it too).
 [models."anthropic:claude-opus-5-5"]
+vision = true
+reasoning = ["low", "medium", "high", "xhigh", "max"]
 input_per_mtok = 4.0
 output_per_mtok = 20.0
 cache_read_per_mtok = 0.20
@@ -18,6 +20,8 @@ cache_write_per_mtok = 5.00
 cache_write_1h_per_mtok = 8.00
 
 [models."anthropic:claude-sonnet-5-5"]
+vision = true
+reasoning = ["low", "medium", "high", "xhigh", "max"]
 input_per_mtok = 2.0
 output_per_mtok = 10.0
 cache_read_per_mtok = 0.20
@@ -25,6 +29,7 @@ cache_write_per_mtok = 2.50
 cache_write_1h_per_mtok = 4.00
 
 [models."anthropic:claude-haiku-4-5"]
+vision = true
 input_per_mtok = 1.0
 output_per_mtok = 5.0
 cache_read_per_mtok = 0.10
@@ -34,6 +39,8 @@ cache_write_1h_per_mtok = 2.00
 # https://platform.claude.com/docs/en/about-claude/pricing, read 2026-11-04: prompts over 100,000
 # tokens pay 0.50 / 2.50 / 0.05 / 0.625 / 1.00, which is every rate here times 5.
 [models."anthropic:claude-haiku-5-5"]
+vision = true
+reasoning = ["none", "low", "medium", "high", "xhigh", "max"]
 input_per_mtok = 0.10
 output_per_mtok = 0.50
 cache_read_per_mtok = 0.01
@@ -73,12 +80,16 @@ long_prompt_factor = 5.0
 # the API reports prompt_cache_hit_tokens / prompt_cache_miss_tokens). There is no cache write
 # charge: DeepSeek reports no written tokens (always 0), so no cache_write_per_mtok.
 [models."deepseek:deepseek-v4-pro"]
+vision = false
+reasoning = ["none", "low", "high", "max"]
 input_per_mtok = 1.32
 output_per_mtok = 3.96
 cache_read_per_mtok = 0.044
 off_peak_factor = 0.5
 
 [models."deepseek:deepseek-v4-flash"]
+vision = false
+reasoning = ["none", "low", "high", "max"]
 input_per_mtok = 0.3
 output_per_mtok = 1.2
 cache_read_per_mtok = 0.006
@@ -98,19 +109,199 @@ output_per_mtok = 1.2
 cache_read_per_mtok = 0.006
 off_peak_factor = 0.5
 [models."openai:gpt-5.2"]
+vision = true
+reasoning = ["none", "low", "medium", "high", "xhigh"]
 # https://developers.openai.com/api/docs/models/gpt-5.2 (verified 2026-11-09)
 input_per_mtok = 1.75
 cache_read_per_mtok = 0.175
 output_per_mtok = 14.0
 
 [models."gemini:gemini-2.5-flash"]
+vision = true
+reasoning = ["none", "low", "medium", "high"]
 # https://ai.google.dev/gemini-api/docs/pricing.md (text/image, verified 2026-11-09)
 input_per_mtok = 0.30
 cache_read_per_mtok = 0.03
 output_per_mtok = 2.50
 
+[models."gemini:gemini-3-flash-preview"]
+vision = true
+reasoning = ["minimal", "low", "medium", "high"]
+# https://ai.google.dev/gemini-api/docs/pricing.md
+input_per_mtok = 0.50
+cache_read_per_mtok = 0.05
+output_per_mtok = 3.00
+
+[models."gemini:gemini-3.1-flash-lite-preview"]
+vision = true
+reasoning = ["minimal", "low", "medium", "high"]
+# https://ai.google.dev/gemini-api/docs/pricing.md
+input_per_mtok = 0.25
+cache_read_per_mtok = 0.025
+output_per_mtok = 1.50
+
 [models."glm:glm-5.3"]
+vision = false
+reasoning = ["low", "high", "max"]
 # https://docs.z.ai/guides/overview/pricing (verified 2026-11-09)
 input_per_mtok = 1.4
 cache_read_per_mtok = 0.26
 output_per_mtok = 4.4
+
+# Capability-only entries: models with no price here. vision: accepts images in chat attachments (default
+# false); reasoning: the levels the model offers (default: one "default" level). Unknown model IDs are
+# text-only with the default level (fail closed). A key ending in * is a family prefix
+# (llm/catalog.py: an exact key wins, then the longest prefix).
+
+[models."anthropic:claude-sonnet-4-6"]
+vision = true
+
+[models."anthropic:claude-opus-4-6"]
+vision = true
+
+[models."anthropic:claude-opus-4-5"]
+vision = true
+
+[models."anthropic:claude-sonnet-4-5"]
+vision = true
+
+[models."anthropic:claude-opus-4-1"]
+vision = true
+
+[models."anthropic:claude-opus-4"]
+vision = true
+
+[models."anthropic:claude-sonnet-4"]
+vision = true
+
+[models."anthropic:claude-3-7-sonnet"]
+vision = true
+
+[models."anthropic:claude-3-5-sonnet"]
+vision = true
+
+[models."anthropic:claude-3-5-haiku"]
+vision = true
+
+[models."anthropic:claude-3-opus"]
+vision = true
+
+[models."anthropic:claude-3-sonnet"]
+vision = true
+
+[models."anthropic:claude-3-haiku"]
+vision = true
+
+[models."openai:gpt-5.2-pro"]
+vision = true
+reasoning = ["medium", "high", "xhigh"]
+
+[models."openai:gpt-4o"]
+vision = true
+
+[models."openai:gpt-4o-mini"]
+vision = true
+
+[models."openai:gpt-4.1"]
+vision = true
+
+[models."openai:gpt-4.1-mini"]
+vision = true
+
+[models."openai:gpt-4.1-nano"]
+vision = true
+
+[models."openai:gpt-5"]
+vision = true
+
+[models."openai:gpt-5-mini"]
+vision = true
+
+[models."openai:gpt-5-nano"]
+vision = true
+
+[models."openai:gpt-5.1"]
+vision = true
+
+[models."openai:o3"]
+vision = true
+
+[models."openai:o3-pro"]
+vision = true
+
+[models."openai:o4-mini"]
+vision = true
+
+[models."openai:gpt-6*"]
+vision = true
+
+[models."gemini:gemini-2.0-flash"]
+vision = true
+
+[models."gemini:gemini-2.0-flash-lite"]
+vision = true
+
+[models."gemini:gemini-2.5-flash-lite"]
+vision = true
+reasoning = ["none", "low", "medium", "high"]
+
+[models."gemini:gemini-2.5-pro"]
+vision = true
+reasoning = ["low", "medium", "high"]
+
+[models."gemini:gemini-3-pro-preview"]
+vision = true
+reasoning = ["low", "high"]
+
+[models."gemini:gemini-3.1-pro-preview"]
+vision = true
+reasoning = ["low", "medium", "high"]
+
+[models."kimi:kimi-k3*"]
+vision = true
+reasoning = ["low", "high", "max"]
+
+[models."kimi:kimi-k2.5"]
+vision = true
+reasoning = ["none", "high"]
+
+[models."kimi:kimi-k2-thinking"]
+vision = false
+reasoning = ["high"]
+
+[models."kimi:kimi-k2-thinking-turbo"]
+vision = false
+reasoning = ["high"]
+
+[models."glm:glm-5.2"]
+vision = false
+reasoning = ["none", "high", "max"]
+
+[models."glm:glm-4.7"]
+vision = false
+reasoning = ["none", "high"]
+
+[models."glm:glm-4.7-flash"]
+vision = false
+reasoning = ["none", "high"]
+
+[models."glm:glm-4.7-flashx"]
+vision = false
+reasoning = ["none", "high"]
+
+[models."glm:glm-5"]
+vision = false
+reasoning = ["none", "high"]
+
+[models."glm:glm-5.1"]
+vision = false
+reasoning = ["none", "high"]
+
+[models."glm:glm-4.6v"]
+vision = true
+
+[models."glm:glm-4.6v-flash"]
+vision = true
+
+[models."glm:glm-4.6v-flashx"]
+vision = true

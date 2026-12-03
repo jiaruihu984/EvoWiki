@@ -31,7 +31,7 @@ def test_one_section_edit_drafts_only_that_section(env):
                        mode="feedback", instruction=SIMPLER)
     ds = DeepScript().plan().write(
         turn(section("s2", heading="z 分数怎么读"),                   # outside the scope: refused
-             section(third, role="recap", depth="quick", heading="标准差提醒",
+             section(third, i=2, role="recap", depth="quick", heading="标准差提醒",
                      body="标准差就是数据离平均值大概有多远。")),
         turn(finish()))
     res = PageWriter(llm=ds.llm(), checker=FakeChecker(), library=library()).write(inp)

@@ -1,8 +1,9 @@
 import logging
+from datetime import UTC, datetime
 
 import pytest
 
-from evowiki.retrieval.embed import HashingEmbedder
+from evowiki.retrieval.embed import HashingEmbedder, QwenSourceEmbedder
 from evowiki.runtime.llm import DEEPSEEK_NOTHINK
 from evowiki.runtime.usage import runtime_tier_configs
 from evowiki.service import deps
@@ -10,6 +11,25 @@ from evowiki.service.deps import build_services, default_new_id
 from evowiki.store.llm_logs import PgAttemptLog, PgCallLog
 from evowiki.store.usage import PgUsageMeter
 from tests.runtime.helpers import T0, FixedClock, seed_runtime
+
+
+def test_qwen_source_runtime_keeps_memory_on_shared_embedder(env, monkeypatch):
+    checked = []
+    monkeypatch.setattr(QwenSourceEmbedder, "check_gpu", lambda self: checked.append(self))
+    monkeypatch.setattr(deps, "runtime_providers",
+                        lambda e: {"deepseek": object(), DEEPSEEK_NOTHINK: object()})
+    svc = build_services({**env, "EVOWIKI_RUNTIME_PROVIDER": "deepseek",
+                          "EVOWIKI_SOURCE_EMBEDDER": "qwen3"}, clock=FixedClock(T0))
+    try:
+        qwen = svc.material_embedder
+        assert checked == [qwen]
+        assert isinstance(svc.embedder, HashingEmbedder)
+        assert svc.assistant.turn_deps.memory.embedder is svc.embedder
+        assert svc.deep.reader._embedder is qwen
+        assert all(d.embedder is qwen for d in (svc.durable.sources, svc.durable.matches,
+                                               svc.durable.exams))
+    finally:
+        svc.pool.close()
 
 
 def test_default_new_id_is_prefixed_and_unique():
@@ -114,6 +134,44 @@ def test_deepseek_mode_wires_metering_and_both_tiers(env, monkeypatch):
         usage = svc.gateway._usage
         assert isinstance(usage.meter, PgUsageMeter) and usage.tiers is usage.meter
         assert dict(usage.tier_configs) == runtime_tier_configs(env)
+    finally:
+        svc.pool.close()
+
+
+def test_forge_records_the_deepseek_off_peak_cost(env, monkeypatch):
+    from evowiki.forge.binding import ForgeConverse
+    from evowiki.llm.chat import ChatMessage, ChatRequest
+    from evowiki.llm.providers import DeepSeekProvider
+    from evowiki.llm.usage import Account
+    from tests.llm.test_providers_chat import _DS, _ds_msg
+    from tests.runtime.helpers import make_user
+
+    model = DeepSeekProvider(client=_DS(_ds_msg("回答")))
+    monkeypatch.setattr(deps, "runtime_providers", lambda _env: {"deepseek": model, DEEPSEEK_NOTHINK: model})
+    built = deps.build_forge
+    forge = []
+
+    def capture(*args):
+        runtime = built(*args)
+        forge.append(runtime)
+        return runtime
+
+    monkeypatch.setattr(deps, "build_forge", capture)
+    sunday = datetime(2026, 11, 22, tzinfo=UTC)
+    svc = build_services({**env, "EVOWIKI_RUNTIME_PROVIDER": "deepseek", "DEEPSEEK_API_KEY": "fake"},
+                         clock=FixedClock(sunday))
+    try:
+        make_user(svc.pool, "u_forge")
+        account = Account(user_id="u_forge", group="assistant")
+        req = ChatRequest(purpose="forge.tool", prompt_version="test", subject="f1", system="",
+                          messages=(ChatMessage(role="user", text="问题"),))
+        _, call = ForgeConverse(forge[0].gateway, account)(req)
+        prices = deps.runtime_prices({})
+        expected = prices.cost("deepseek", "deepseek-v4-pro", 5, 2, off_peak=True)
+        assert call.cost == pytest.approx(expected)
+        with svc.pool.connection() as conn:
+            assert conn.execute("select cost_usd from usage_record where user_id=%s",
+                                (account.user_id,)).fetchone()["cost_usd"] == pytest.approx(expected)
     finally:
         svc.pool.close()
 

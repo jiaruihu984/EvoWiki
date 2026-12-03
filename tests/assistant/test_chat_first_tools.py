@@ -172,7 +172,7 @@ def test_the_week_digest_is_read_with_no_row_and_no_model_call(env):
     assert lines[1].startswith("进步了：")
     assert lines[2].startswith("退步了：") and "解读结果" in lines[2] and "忘了" in lines[2]
     assert lines[3].startswith("快忘了：")
-    assert lines[4] == "复习：想起来了 0 次，有点模糊 0 次，没想起来 1 次"
+    assert lines[4] == "复习：熟悉 0 次，模糊 0 次，忘了 1 次"
     assert lines[5].startswith("今天：到期 ") and "已做 1 个" in lines[5]
     day = tool.run({"period": "day"}, ctx())
     assert day.content.startswith("今天（")
@@ -195,7 +195,7 @@ ACTION_RULES = _all_rules()
 
 
 def test_the_prompt_asks_which_part_first_and_names_the_new_tools():
-    assert PROMPT_VERSION == "assistant@v80"
+    assert PROMPT_VERSION == "assistant@v83"
     guidance = marked(SYSTEM)["assistant"]              # the user's 回答原则 1–9 (assistant@v55)
     assert guidance.startswith("1. **理解用户意图**：先判断学习者是在询问知识")
     assert "只有确实无法判断他卡在哪里时才追问" in guidance

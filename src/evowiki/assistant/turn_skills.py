@@ -13,6 +13,7 @@ import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from itertools import takewhile
 from typing import Any
 
 from evowiki.agent import durable
@@ -179,6 +180,10 @@ class TurnSkills:
               else self.toolset())
         self._offered = frozenset((*ts.names, *self.deferred_names()))
         return ts.names
+
+    @staticmethod
+    def core_prefix_size(names: Sequence[str]) -> int:
+        return sum(1 for _ in takewhile(lambda name: name in CORE, names))
 
     def deferred_names(self) -> tuple[str, ...]:
         """native_deferred: every other tool this turn could load, for the provider's own tool

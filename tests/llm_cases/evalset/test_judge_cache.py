@@ -32,6 +32,7 @@ def test_language_has_its_own_prompt_and_cache_for_identical_question_and_text(t
     judge.ref = ModelRef(provider="deepseek", model="fake-judge")
     judge.gateway, judge.cache, judge.asked = Gateway(), {}, 0
     judge.seconds = 0.0
+    judge._on_usage = None
     judge.own_cache = own_segment(tmp_path / "cache.jsonl")
     judge.ask("criterion", "answer", language="zh")
     judge.ask("criterion", "answer", language="en")

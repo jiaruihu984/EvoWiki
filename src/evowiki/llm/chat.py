@@ -40,6 +40,9 @@ class ImagePart(BaseModel):
     sha256: str = Field(min_length=64, max_length=64)
     data_b64: str = Field(repr=False)   # in memory only; not part of chat_input_hash (sha256 is)
     name: str = ""                      # the file name the model sees, e.g. 「截图.png」
+    # Material page renders and standalone photo materials carry provenance.
+    source_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    page: int | None = Field(default=None, exclude_if=lambda value: value is None)  # 1 for a photo
 
 
 class DocPart(BaseModel):
@@ -132,6 +135,8 @@ class ChatRequest(BaseModel):
     tool_choice: Literal["auto", "none"] = "auto"
     params: dict[str, Any] = Field(default_factory=dict)
     cache: bool = True
+    # Number of initial tools shared with other requests before skill-specific definitions.
+    stable_tools: int = Field(default=0, ge=0)
     # native_deferred tool exposure (llm.exposure, stage 3): the tools the provider may expand on
     # demand with its own tool search; () = none, left out of `chat_input_hash`
     deferred: tuple[ToolDef, ...] = ()
@@ -188,7 +193,7 @@ def has_images(request: ChatRequest) -> bool:
 def chat_input_hash(ref: ModelRef, request: ChatRequest) -> str:
     dumped = request.model_dump(
         mode="json",
-        exclude={"messages": {"__all__": {"stable_prefix": True,
+        exclude={"stable_tools": True, "messages": {"__all__": {"stable_prefix": True,
                                           "parts": {"__all__": {"data_b64"}}}}})
     for m in dumped["messages"]:
         if not m["parts"]:

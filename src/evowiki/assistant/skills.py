@@ -35,7 +35,7 @@ CORE: tuple[str, ...] = (
     "record_evidence", "make_cards", "search_memory", "read_past_turn",
     # a one-sentence change: seen behind a Skill, the model asked 「可以吗」 instead (walk 2026-11-04)
     "pause_goal", "set_deadline", "set_goal_limits", "postpone_reviews", "mark_known",
-    "report_problem")
+    "report_problem", "read_usage")
 # pending: the memory session's tools (assistant/tools/memory.py); a Skill may name them already
 PENDING_TOOLS = frozenset({"search_memory", "read_past_turn", "forget_memory"})
 S3_TOOLS = (LOAD_SKILL, READ_REF, "offer", "confirm")

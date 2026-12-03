@@ -106,6 +106,7 @@ export const ASSISTANT_COPY = {
   get pastedFile() { return tr("assistant.copy.ASSISTANT_COPY.pastedFile.72"); },
   tooLong: (n: number) => `${n}/4000`,
   get retry() { return tr("assistant.copy.ASSISTANT_COPY.retry.73"); },
+  get syncConversation() { return tr("assistant.copy.ASSISTANT_COPY.syncConversation"); },
   get stop() { return tr("assistant.copy.ASSISTANT_COPY.stop.74"); },
   /** More files than MessageIn.attachments allows: the extra ones are not added. */
   attachTooMany: (max: number) => tr("assistant.copy.ASSISTANT_COPY.attachTooMany.75", { v0: max }),
@@ -172,6 +173,7 @@ export function errorText(e: TurnError): string {
     case "offline": return tr("assistant.copy..102");
     case "aborted": return tr("assistant.copy..103");
     case "broken": return tr("assistant.copy..104");
+    case "delivery_unknown": return tr("assistant.copy.deliveryUnknown");
     case "not_enabled": return tr("assistant.copy..105");
     case "unknown_page": return tr("assistant.copy..106");
     case "busy": return tr("assistant.copy..107");

@@ -226,6 +226,11 @@ def reasoning_key(area: Area) -> str:
     return f"{area}.reasoning"
 
 
+def model_selection(conn: psycopg.Connection, user_id: str, area: Area) -> tuple[str | None, str | None]:
+    picks = chosen_models(conn, user_id)
+    return picks.get(area), picks.get(reasoning_key(area))
+
+
 def chosen_models(conn: psycopg.Connection, user_id: str) -> dict[str, str]:
     """The user's picks: {area: model id, "<area>.reasoning": level} (absent area = the server's
     default model)."""

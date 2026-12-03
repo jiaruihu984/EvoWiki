@@ -19,11 +19,17 @@ export function codeOf(text: string): string | null {
   } catch { return null; }
 }
 
-/** The server could not be reached at all (connection refused, DNS, reset). */
+/** A network failure, including a connection lost after the request was sent. */
 export class OfflineError extends Error {
   constructor(readonly reason?: unknown) {
     super("EvoWiki server unreachable");
     this.name = "OfflineError";
+  }
+
+  get beforeSend(): boolean {
+    const reason = this.reason as NodeJS.ErrnoException | undefined;
+    return (reason?.syscall === "connect" && reason.code === "ECONNREFUSED")
+      || (reason?.syscall === "getaddrinfo" && ["EAI_AGAIN", "ENOTFOUND"].includes(reason.code ?? ""));
   }
 }
 

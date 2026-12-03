@@ -87,6 +87,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 from evowiki.deep.evoui.contracts import MAX_OPTIONS
 from evowiki.goals.contracts import Aspect, Band, ConceptRole, SectionRole
 from evowiki.goals.language import Language
+from evowiki.goals.reading_annotations import LectureBeat, LectureTarget, ReadingKey
 from evowiki.goals.regions import MapNode
 from evowiki.goals.review import Grade, Period
 from evowiki.rules.events import DecisionVia
@@ -516,12 +517,33 @@ class CheckOut(BaseModel):
     artifact_id: str | None = None       # this question's version (0091): sent back with the answer
 
 
+class CitationPassageOut(BaseModel):
+    source_id: str
+    source_title: str
+    page: int | None
+    printed_page: str
+    quote: str
+    has_locator: bool
+    deleted: bool = False
+
+
+class CitationGroupOut(BaseModel):
+    id: str
+    mark: str
+    passages: list[CitationPassageOut]
+
+
 class SectionOut(BaseModel):
     id: str
     heading: str
     role: SectionRole
     cue: str
     body: str
+    # Exact Markdown quotes + zero-based occurrence: the plugin maps rendered text, rather than
+    # applying source offsets to DOM text (links, emphasis and MathJax have different lengths).
+    keys: list[ReadingKey] = []
+    lecture_beats: list[LectureBeat] = []
+    lecture_targets: list[LectureTarget] = []
     note_body: str | None = None         # a hand edit, as the note shows it (SectionText.note_body)
     folded: bool
     fold_locked: bool
@@ -531,6 +553,7 @@ class SectionOut(BaseModel):
     why: str
     cells: list[CellOut]
     lookups: list[str] = []              # ⟦待查证：…⟧ items in body
+    citations: list[CitationGroupOut] = []
     check: CheckOut | None = None
     # the version of this section's text shown (0091; None while unwritten): the client sends it
     # back with know / deeper / other, page feedback and a selection for the assistant
@@ -644,6 +667,7 @@ class PageOut(BaseModel):
     # RSI change left out of date: `writer.at` changes when it lands (the client re-reads, then).
     rewriting: bool = False
     sources: list[PageSourceOut] = []       # materials it was written from (GET /wiki/pages/{id})
+    source_changed: list[str] = []         # titles of materials whose used text needs a manual rewrite
 
 
 # ---- organize SSE: outline → writer → (section_added? section_delta section_done)* → done | error ----
@@ -787,6 +811,7 @@ class CheckAnswerOut(BaseModel):
     correct_index: int
     change: ChangeOut
     answer_ref: str = ""                 # this answer's evidence ref (for POST …/followup)
+    misconception: str | None = None     # a wrong pick: the item's misconception for that option
 
 
 # ---- EvoUI block results ----
@@ -953,13 +978,19 @@ class BlockResultsOut(BaseModel):
     progress_stale: bool = False          # the sent progress was not newer than the stored one
 
 
-# ---- wrong-answer follow-up ----
+# ---- answer follow-up ----
 # POST /wiki/pages/{id}/checks/{sid}/followup  CheckFollowupIn → CheckFollowupOut
-#   after a wrong answer (page check, review card in check or cue mode): 粗心选错了 / 我学会了 / 看不懂
+#   after a wrong answer (page check, review card in check or cue mode): 粗心答错 / 现在会了 / 还没掌握
+#   (slip / learned / unclear; no slip on 不知道 or a cue card); after a right one (page check, review
+#   card in check mode): 完全掌握 / 有点印象 / 全凭直觉 (sure / vague / guess). A choice of the other
+#   kind → 422.
 # POST /wiki/review/confirms/{followup_id}     ConfirmAnswerIn → ConfirmAnswerOut
 #   the confirmation question of a slip / learned follow-up (listed in GET /wiki/review/today `confirms`)
 
-FollowupChoice = Literal["slip", "learned", "unclear"]
+WrongChoice = Literal["slip", "learned", "unclear"]
+ConfidenceChoice = Literal["sure", "vague", "guess"]
+FollowupChoice = Literal["slip", "learned", "unclear", "sure", "vague", "guess"]
+CONFIDENCE_LABEL: dict[str, str] = {"sure": "完全掌握", "vague": "有点印象", "guess": "全凭直觉"}
 
 
 class CheckFollowupIn(_In):
@@ -1006,8 +1037,9 @@ class CheckFollowupOut(BaseModel):
     band: CellChangeOut                  # the cell, before → after this follow-up
     review: ReviewTargetOut | None = None          # unclear: where to go back to
     suggest: SuggestedPageOut | None = None        # unclear and no page teaches it
-    quote: AssistantQuoteOut | None = None         # unclear: for the assistant
-    signal_id: str | None = None                   # unclear: the check_unclear signal
+    quote: AssistantQuoteOut | None = None         # unclear / sure / vague / guess: for the assistant
+    signal_id: str | None = None                   # unclear: check_unclear; sure / vague / guess: answer_confidence
+    change: ChangeOut | None = None                # sure / vague / guess: the K-change pass on the page
     llm_calls: int = 0
 
 
@@ -1604,7 +1636,7 @@ class ReviewTodayOut(BaseModel):
 class ReviewGradeIn(_In):
     cell: str = Field(min_length=1)
     cells: list[str] = Field(default_factory=list, max_length=64)   # a cue card's other cells (ReviewItemOut.cells): one grade for each
-    grade: Grade | None = None               # 想起来了 / 有点模糊 / 没想起来
+    grade: Grade | None = None               # 熟悉 / 模糊 / 忘了
     choice: int | None = Field(default=None, ge=IDK)   # check mode: the option, -1 = 不知道
     page_id: str | None = Field(default=None, min_length=1)
     section_id: str | None = Field(default=None, min_length=1)
@@ -1630,6 +1662,7 @@ class ReviewGradeOut(BaseModel):
     page_id: str | None                      # the page the K change updated (given, else current)
     change: ChangeOut                        # folds / patch there; other_pages_stale = 待更新
     answer_ref: str = ""                     # this answer's evidence ref (for POST …/followup)
+    misconception: str | None = None         # check mode, a wrong pick: the item's misconception for it
 
 
 class BandChangeOut(BaseModel):

@@ -91,6 +91,30 @@ describe("ask_user in the controller", () => {
     expect(api.calls.sendMessage).toHaveLength(2);
   });
 
+  it("waits for the asking stream to finish and submits only the first click", async () => {
+    const api = new FakeAssistantApi();
+    const ctl = rig(api);
+    let finish = () => {};
+    const close = new Promise<void>((resolve) => { finish = resolve; });
+    let visible = () => {};
+    const shown = new Promise<void>((resolve) => { visible = resolve; });
+    vi.spyOn(api, "sendMessage").mockImplementationOnce(async (_sid, _body, onEvent) => {
+      onEvent(ASK); visible();
+      await close;
+      onEvent(done("m_a"));
+    });
+    ctl.show(NOTE); ctl.setDraft("讲讲 PCA");
+    const asking = ctl.send();
+    await shown;
+    const first = ctl.answerAsk("c1", "没学过");
+    const duplicate = ctl.answerAsk("c1", "学过");
+    finish();
+    await Promise.all([asking, first, duplicate]);
+
+    expect(api.calls.sendMessage.map(({ body }) => body.text)).toEqual(["没学过"]);
+    expect(ctl.state.conv?.turns[0]?.asks[0]?.status).toBe("answered");
+  });
+
   it("a reload shows the pending question from the session, still answerable", async () => {
     const api = new FakeAssistantApi();
     const out: SessionOut = { gone_sources: [], session_id: "ses_old", page_id: null, recap: null, decisions: [], proposals: [], actions: [], messages: [

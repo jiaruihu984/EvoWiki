@@ -50,7 +50,7 @@ LLM_BUDGET: tuple[type[BaseException], ...] = (BudgetExceededError,)
 
 
 PURPOSE_GROUPS: dict[str, PurposeGroup] = {
-    "goals.path": "page", "wiki.feedback_understand": "page",
+    "goals.path": "page", "wiki.feedback_understand": "page", "reading.keys": "page",
     "graph.group_naming": "curator",
     "goals.intake": "diagnostic", "goals.enter": "diagnostic",
     "goals.reading.unit": "diagnostic", "goals.reading.repair": "diagnostic",

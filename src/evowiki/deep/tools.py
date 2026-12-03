@@ -75,11 +75,12 @@ from evowiki.goals.guardrails import RETIRED_ROLES, DraftOutline, PageSpec
 from evowiki.goals.outline_checks import accept_outline_checks
 from evowiki.goals.outline_context import accept_draft
 from evowiki.goals.page_reader import InMemoryPageStore, WikiPage
+from evowiki.goals.reading_annotations import KeyQuote, LectureBeat, annotate, block_targets
 from evowiki.goals.series import SeriesUpdate
 from evowiki.llm.chat import ImagePart
 from evowiki.llm.run_context import reject
 from evowiki.teach.contracts import TeachingSpec
-from evowiki.teach.render import item_text
+from evowiki.teach.render import writing_item_text
 from evowiki.teach.standard import CHECKLIST
 
 if TYPE_CHECKING:   # the material tools are the assistant's: imported where they are built
@@ -315,6 +316,11 @@ class Workspace:
     def section_known(self, sid: str) -> bool:
         return sid in self.outline_ids() or sid in self.sections
 
+    def practice_section_writable(self, sid: str) -> bool:
+        section = self.outline_section(sid)
+        return (section is not None and section.role is not SectionRole.CHECK
+                and self.page is not None and sid in self.page.texts)
+
     def changed(self, sid: str) -> None:
         """Tells `on_change` that section `sid` shows something new; a failing listener never fails
         the write (the stream is a view; the draft is what gets committed)."""
@@ -342,7 +348,7 @@ class ReadSpecArgs(BaseModel):
 
 def spec_items_text(spec: TeachingSpec) -> str:
     lines = [f"教学规范 v{spec.version}（{len(spec.items)} 条）："]
-    lines += [f"- [{i.item_id}] {item_text(i)}" for i in spec.items]
+    lines += [f"- [{i.item_id}] {writing_item_text(i)}" for i in spec.items]
     if spec.exemplars:
         lines.append("样板页：" + "；".join(f"{n}. 《{e.title}》（{len(e.text)} 字）"
                                          for n, e in enumerate(spec.exemplars)))
@@ -531,6 +537,8 @@ class WriteSectionArgs(BaseModel):
                       description="Markdown 正文；交互单独一行写 {{interactive:<id>}}")
     simplifications: list[str] = Field(default_factory=list, max_length=6,
                                        description="为了好懂做的简化，会在页面上注明")
+    keys: list[KeyQuote] = Field(default_factory=list, description="从正文原样摘出的段落关键句，连起来能读出主线")
+    lecture: list[LectureBeat] = Field(default_factory=list, description="可选旁白；只引用上次 write_section 返回的目标 id，正文和 keys 保持相同")
 
 
 def _without_heading(body: str, heading: str) -> str:
@@ -558,11 +566,22 @@ class WriteSectionTool:
             return fail(NO_PLAN)
         old = ws.outline_section(a.section_id)
         cells = tuple(a.cells) if a.cells or old is None else old.cells
+        body = _without_heading(a.body, a.heading)
+        previous = ws.sections.get(a.section_id)
+        if a.lecture:
+            if previous is None or (previous.body, previous.heading, previous.keys) != (body, a.heading, tuple(a.keys)):
+                return fail("先写正文取得讲课目标 id；添加旁白时正文、标题和 keys 保持相同。")
+            offered = annotate(previous.section_id, previous.heading, previous.body, previous.keys)
+            ids = {k.id for k in offered.keys} | {t.id for t in block_targets(body)}
+            if any(b.kind != "narration" or not b.target_ids or not set(b.target_ids) <= ids for b in a.lecture):
+                return fail("旁白只能引用上次返回的讲课目标 id。")
         try:
             s = RefinedSection(section_id=a.section_id, after=None if old else a.after,
                                heading=a.heading, role=SectionRole(a.role), depth=a.depth,
                                cells=cells, cue=a.cue, answer=a.answer,
-                               body=_without_heading(a.body, a.heading),
+                               body=body,
+                               keys=tuple(a.keys),
+                               lecture=tuple(a.lecture),
                                simplifications=tuple(a.simplifications))
         except ValidationError as e:
             return fail(f"段不合法：{e.errors(include_url=False)[0]['msg']}")
@@ -575,7 +594,48 @@ class WriteSectionTool:
                 "改写" if ws.page is not None and s.section_id in ws.page.texts else "写好")
         left = ws.missing()
         todo = f"；还没写：{', '.join(left)}" if left else ""
-        return ToolResult(content=f"已写入草稿：{s.section_id}（{kind}，{len(s.body)} 字）{todo}{_visual_note(ws, s)}")
+        annotations = annotate(s.section_id, s.heading, s.body, s.keys)
+        targets = [*annotations.keys, *block_targets(s.body)]
+        lecture_targets = "\n讲课目标：" + json.dumps([t.model_dump() for t in targets], ensure_ascii=False) if targets else ""
+        return ToolResult(content=f"已写入草稿：{s.section_id}（{kind}，{len(s.body)} 字）{todo}{_visual_note(ws, s)}{lecture_targets}")
+
+
+class SetLectureArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    section_id: str = Field(min_length=1, max_length=64, description="已用 write_section 写好的段 id")
+    lecture: list[LectureBeat] = Field(min_length=1, max_length=20,
+                                       description="讲课旁白列表；只引用 write_section 返回的讲课目标 id")
+
+
+class SetLectureTool:
+    """Attach lecture narration + ink beats to an already-written section without re-sending body/keys."""
+
+    def __init__(self, ws: Workspace):
+        self._ws = ws
+        self.spec = spec("set_lecture", "为已写好的段添加讲课旁白和激光笔强调（无需重发正文）。",
+                         SetLectureArgs, "read", "draft")
+
+    def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        return run_guarded(SetLectureArgs, args, self._run)
+
+    def _run(self, a: SetLectureArgs) -> ToolResult:
+        ws = self._ws
+        if ws.plan is None:
+            return fail(NO_PLAN)
+        previous = ws.sections.get(a.section_id)
+        if previous is None:
+            return fail(f"没有段 {a.section_id}：先用 write_section 写这一段")
+        offered = annotate(previous.section_id, previous.heading, previous.body, previous.keys)
+        ids = {k.id for k in offered.keys} | {t.id for t in block_targets(previous.body)}
+        if not ids:
+            return fail(f"段 {a.section_id} 没有可指向的讲课目标：先在 write_section 里提供 keys 或块级公式/图/定义。")
+        if any(b.kind != "narration" or not b.target_ids or not set(b.target_ids) <= ids for b in a.lecture):
+            return fail("旁白只能引用 write_section 返回的讲课目标 id。")
+        ws.sections[a.section_id] = previous.model_copy(update={"lecture": tuple(a.lecture)})
+        ws.finished = None
+        ws.changed(a.section_id)
+        return ToolResult(content=f"已写入讲课旁白：{a.section_id}（{len(a.lecture)} 条）")
 
 
 def _visual_note(ws: Workspace, s: RefinedSection) -> str:
@@ -873,14 +933,16 @@ class WriteBlockArgs(BaseModel):
     section_id: str = Field(description="放在哪一段")
     why: str = Field(min_length=1, max_length=300,
                      description="它的用处，一句话：练熟（他要记住或会做的是什么）或辨析（哪几种情况容易混）。要让他看懂的用 draw_visual")
-    block: dict[str, Any] = Field(description="EvoUI 块（JSON 对象，格式见 EvoUI 格式说明）")
+    block: dict[str, Any] = Field(description="EvoUI 块。直接传 JSON 对象，格式见 EvoUI 格式说明。")
 
     @field_validator("block", mode="before")
     @classmethod
     def _decoded(cls, v: Any) -> Any:
         if isinstance(v, str):
-            with contextlib.suppress(ValueError):
+            try:
                 return json.loads(v)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"直接传 JSON 对象；这个字符串在第 {exc.pos + 1} 个字符有 JSON 错误：{exc.msg}") from exc
         return v
 
 
@@ -914,6 +976,8 @@ class WriteBlockTool:
         ws = self._ws
         if ws.unplanned():
             return fail(NO_PLAN)
+        if ws.practice and not ws.practice_section_writable(a.section_id):
+            return fail(f"段 {a.section_id} 不是这一页写好的正文段：换一段再放")
         if ws.visual_first and (_draws_a_picture(a.block.get("body"))):
             return fail("图表和坐标图是让他看懂的东西，用 draw_visual（说清看不见的是什么、画什么、动手时什么变）；write_block 只写练习和辨析，不画图")
         if a.block_id in ws.interactives:
@@ -1170,7 +1234,7 @@ BUILTIN_TEXT = {c.id: c.text for c in CHECKLIST}
 def check_rules(teaching: TeachingSpec) -> dict[str, str]:
     """Every rule the self-check covers: the builtin keys, then each spec item in force."""
     return {**{r: BUILTIN_TEXT[r] for r in BUILTIN_REVIEW_RULES},
-            **{i.item_id: item_text(i) for i in teaching.items}}
+            **{i.item_id: writing_item_text(i) for i in teaching.items}}
 
 
 class SelfCheckArgs(BaseModel):
@@ -1312,8 +1376,7 @@ class SubmitTool:
         if d is None and b is None:
             return fail(f"没有交互或块 {a.interactive_id}：先用 place_component 或 write_block 放一个")
         sid = d.section_id if d is not None else b.section_id  # type: ignore[union-attr]
-        sec = ws.outline_section(sid)
-        if sec is None or sec.role is SectionRole.CHECK or ws.page is None or sid not in ws.page.texts:
+        if not ws.practice_section_writable(sid):
             return fail(f"段 {sid} 不是这一页写好的正文段：换一段再放")
         ok = ws.valid_check(a.interactive_id) if d is not None else ws.valid_block_check(a.interactive_id)
         if ok is None:
@@ -1364,6 +1427,7 @@ class DraftPageStore:
         if self._ws.sections:
             page, _ = merge_sections(page, self._ws.sections, lambda s: SectionText(
                 section_id=s.section_id, cue=s.cue, answer=s.answer, body=s.body,
+                reading_annotations=annotate(s.section_id, s.heading, s.body, s.keys, s.lecture),
                 cache_key=f"draft:{s.section_id}"))
         return WikiPage(page_id=self._page_id, title=self._title, page=page)
 
@@ -1400,7 +1464,7 @@ def build_tools(ws: Workspace, *, user_id: str, page_id: str, title: str, kview:
                           else [])
     return [PlanPageTool(ws, known=known, setup=setup, on_outline=on_outline),
             ReadKTool(kview, names), ReadPageTool(pages), ReadSpecTool(teaching), *material,
-            *images, WriteSectionTool(ws), *place, _read_ref(ws, guidance), DrawVisualTool(ws), WriteBlockTool(ws, checker),
+            *images, WriteSectionTool(ws), SetLectureTool(ws), *place, _read_ref(ws, guidance), DrawVisualTool(ws), WriteBlockTool(ws, checker),
             RenderCheckTool(ws, checker),
             FinishTool(ws, page_id, None, check_rules(teaching))]
 

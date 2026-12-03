@@ -1,4 +1,4 @@
-from evowiki.harness.gate import check, decide
+from evowiki.harness.gate import GateDecision, TaskLayer, check, decide, layers
 from evowiki.harness.judge import Comparison
 
 
@@ -22,6 +22,13 @@ def test_two_wins_three_cases_passes():
     assert d.verdict == "pass"
     assert (d.wins, d.losses, d.ties) == (2, 0, 1)
     assert d.utility_delta == 2 - 0.05
+
+
+def test_restored_development_tasks_cannot_override_a_failed_independent_case():
+    heldout = GateDecision("fail", ("留出的用例写不出",), 3, 0, 0, 0, 3)
+    result = layers(TaskLayer("restored", "开发题修好了"), heldout, failed_validation=True)
+    assert result.verdict == "fail"
+    assert "留出的用例写不出" in result.reasons[0]
 
 
 def test_three_wins_one_loss_fails_on_the_clear_loss():

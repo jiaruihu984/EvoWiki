@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -157,6 +158,45 @@ def test_record_evidence_is_logged_on_the_error_path_too(tmp_path):
     assert [t for t, _ in _entries(deps)].count("observed") == 1
 
 
+def test_explanation_with_only_evidence_is_delivered_after_success_without_another_call(tmp_path):
+    answer = "名单写有哪些人，关系写谁认识谁；没有朋友的人也必须列在名单里。"
+    deps, provider, _ = setup(tmp_path, [ChatTurn(text=answer, tool_calls=(call("record_evidence"),))],
+                              ts=[*tools(), _evidence_tool()])
+    events = list(run_turn(deps, INFO, MessageIn(text="这句看不懂")))
+    assert events[-1].type == "done" and len(provider.chat_calls) == 1
+    assert "".join(event.text for event in events if event.type == "text_delta") == answer
+    assert next(payload["text"] for kind, payload in _entries(deps) if kind == "assistant") == answer
+    assert any(kind == "observed" for kind, _ in _entries(deps))
+
+
+def test_refused_evidence_does_not_shortcut_or_deliver_a_success_claim(tmp_path):
+    failed = FakeTool("record_evidence", "read", ToolResult(content="原话不匹配", error="not quoted"))
+    deps, provider, _ = setup(tmp_path, [
+        ChatTurn(text="我已经记下了。", tool_calls=(call("record_evidence"),)),
+        ChatTurn(text="这次没有记下。名单是对象列表，关系是连接列表。")], ts=[*tools(), failed])
+    events = list(run_turn(deps, INFO, MessageIn(text="这句看不懂")))
+    assert events[-1].type == "done" and len(provider.chat_calls) == 2
+    answer = "".join(event.text for event in events if event.type == "text_delta")
+    assert "我已经记下了" not in answer and "没有记下" in answer
+
+
+def test_empty_model_after_hidden_intermediate_text_returns_error_not_empty_done(tmp_path):
+    deps, _, _ = setup(tmp_path, [ChatTurn(text="正在核对。", tool_calls=(call("read_k"),)), ChatTurn()])
+    events = list(run_turn(deps, INFO, MessageIn(text="解释这个点")))
+    assert events[-1].type == "error" and not any(event.type == "done" for event in events)
+
+
+def test_successful_evidence_cannot_back_a_claim_about_an_unperformed_setting_change(tmp_path):
+    deps, provider, _ = setup(tmp_path, [
+        ChatTurn(text="每天最多两页的上限已经设好了。", tool_calls=(call("record_evidence"),)),
+        ChatTurn(text="没有设置每天新页数量的上限。名单列出对象，关系说明哪些对象相连。")],
+        ts=[*tools(), _evidence_tool()])
+    events = list(run_turn(deps, INFO, MessageIn(text="这句看不懂")))
+    answer = "".join(event.text for event in events if event.type == "text_delta")
+    assert len(provider.chat_calls) == 2 and events[-1].type == "done"
+    assert "上限已经设好了" not in answer and "没有设置" in answer
+
+
 def test_budget_exceeded_is_an_error_event(tmp_path):
     class Over:
         def check(self, a):
@@ -287,7 +327,7 @@ def test_system_prompt_is_the_core_prompt_without_standard_sections(tmp_path):
     deps, prov, _ = setup(tmp_path, [ChatTurn(text="答")])
     list(run_turn(deps, INFO, MessageIn(text="问")))
     system = prov.chat_calls[0].system
-    assert PROMPT_VERSION == "assistant@v80" and prov.chat_calls[0].prompt_version == PROMPT_VERSION
+    assert PROMPT_VERSION == "assistant@v83" and prov.chat_calls[0].prompt_version == PROMPT_VERSION
     assert system.startswith(STYLE_HEADER + "\n")
     style, core = system.split(STYLE_END + "\n\n", 1)
     assert DEFAULT_LANGUAGE_STYLE in style
@@ -560,6 +600,8 @@ def test_first_turn_carries_raw_history_without_closing_compaction(tmp_path, pag
 
 
 def test_search_source_then_answer_puts_the_result_in_the_messages(tmp_path):
+    from evowiki.assistant.citations import MemoryCitations
+    from evowiki.assistant.service import AssistantService
     from evowiki.sources.agent_tools import SearchSourceTool
     from evowiki.sources.reader import MemorySourceReader
     from tests.assistant.tools._source_fakes import sec as _sec
@@ -576,6 +618,12 @@ def test_search_source_then_answer_puts_the_result_in_the_messages(tmp_path):
     sent = prov.chat_calls[1].messages[-1]
     assert sent.role == "tool" and not sent.is_error
     assert sent.text.startswith(DATA_NOTE) and "离均差" in sent.text
+    assert not ev[-1].stopped
+    restored = AssistantService(replace(deps, citations=MemoryCitations({}, {"s1"})),
+                                applier=None).get_session("u1", INFO.session_id)
+    [reference] = restored.messages[-1].tools[0].sources
+    assert (reference.source_id, reference.source_page) == ("s1", 1)
+    assert restored.gone_sources == ("s1",)
 
 
 def test_what_a_read_or_network_tool_brings_back_is_fenced_as_material(tmp_path):

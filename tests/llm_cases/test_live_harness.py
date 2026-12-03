@@ -4,10 +4,14 @@ prompt-cache reads (DeepSeek context-cache hits) and the hit rate. No gateway, n
 report goes to a temporary directory."""
 
 import json
+from datetime import UTC, datetime
 
 import pytest
 
-from evowiki.llm.usage import Usage
+from evowiki.llm.chat import ChatMessage, ChatRequest
+from evowiki.llm.providers import DeepSeekProvider
+from evowiki.llm.usage import Account, Usage
+from tests.llm.test_providers_chat import _DS, _ds_msg
 from tests.llm_cases.live import harness
 from tests.llm_cases.live.harness import Live, MemoryMeter
 
@@ -55,3 +59,62 @@ def test_report_writes_the_token_counts(tmp_path, monkeypatch, capsys):
     assert saved["by_purpose"]["deep.write"]["cache_read_tokens"] == 109_000
     assert out["input_tokens"] == saved["input_tokens"] == 21_000
     assert "cache read 109000" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("selection", "expected"), [
+    (None, {"thinking": {"type": "enabled"}, "reasoning_effort": "low"}),
+    ("max", {"thinking": {"type": "enabled"}, "reasoning_effort": "max"}),
+    ("none", {"thinking": {"type": "disabled"}}),
+])
+def test_live_gateway_sends_product_reasoning_for_the_same_deepseek_model(monkeypatch, selection, expected):
+    class Choices(MemoryMeter):
+        def model_pick(self, account):
+            return "deepseek/deepseek-v4-pro", selection
+
+    env = {"EVOWIKI_RUNTIME_PROVIDER": "deepseek", "DEEPSEEK_API_KEY": "fake"}
+    client = _DS(_ds_msg("回答"))
+    monkeypatch.delenv("EVOWIKI_LIVE_MODEL", raising=False)
+    monkeypatch.setattr(harness, "dev_env", lambda: env)
+    monkeypatch.setattr(harness, "runtime_providers", lambda _env: {"deepseek": DeepSeekProvider(client=client)})
+    live = harness.live_gateway("reasoning", choices=Choices() if selection is not None else None)
+    request = ChatRequest(purpose="assistant.turn", prompt_version="test", subject="s", system="",
+                          messages=(ChatMessage(role="user", text="问题"),))
+
+    live.gateway.converse("generator", request, account=Account(user_id="u1", group="assistant"))
+
+    assert client.kwargs["model"] == "deepseek-v4-pro"
+    assert client.kwargs["extra_body"] == expected
+
+
+def test_live_gateway_charges_configured_off_peak_rates(monkeypatch, tmp_path):
+    overlay = tmp_path / "rates.toml"
+    overlay.write_text('[models."deepseek:deepseek-v4-pro"]\ninput_per_mtok = 2\n'
+                       'output_per_mtok = 4\noff_peak_factor = 0.5\n', encoding="utf-8")
+    env = {"EVOWIKI_RUNTIME_PROVIDER": "deepseek", "DEEPSEEK_API_KEY": "fake",
+           "EVOWIKI_PRICES_FILE": str(overlay)}
+    model = DeepSeekProvider(client=_DS(_ds_msg("回答")))
+    monkeypatch.delenv("EVOWIKI_LIVE_MODEL", raising=False)
+    monkeypatch.setattr(harness, "dev_env", lambda: env)
+    monkeypatch.setattr(harness, "runtime_providers", lambda _env: {"deepseek": model})
+    monkeypatch.setattr(harness, "SystemClock", lambda: lambda: datetime(2026, 11, 22, tzinfo=UTC))
+    live = harness.live_gateway("rates")
+    request = ChatRequest(purpose="assistant.turn", prompt_version="test", subject="s", system="",
+                          messages=(ChatMessage(role="user", text="问题"),))
+    _, call = live.gateway.converse("generator", request, account=Account(user_id="u1", group="assistant"))
+
+    assert call.cost == pytest.approx((5 * 2 + 2 * 4) / 2_000_000)
+    assert live.spend()["cost_usd"] == pytest.approx(call.cost)
+
+
+def test_live_page_writer_follows_product_model_defaults(monkeypatch):
+    env = {"EVOWIKI_RUNTIME_PROVIDER": "deepseek", "DEEPSEEK_API_KEY": "fake"}
+    model = DeepSeekProvider(client=_DS(_ds_msg("回答")))
+    monkeypatch.setattr(harness, "dev_env", lambda: env)
+    monkeypatch.setattr("evowiki.runtime.llm.runtime_deep_providers",
+                        lambda _env: {"deepseek": model, "deepseek-nothink": model})
+    live = harness.live_deep("page")
+
+    roster, _ = live.llm.roster(None, "u1")
+    assert set(roster) == {"deep", "fast", "good"}
+    refs = [gateways[0].config.generator for gateways in roster.values()]
+    assert {(ref.provider, ref.model, ref.reasoning_effort) for ref in refs} == {("deepseek", "deepseek-v4-pro", "low")}

@@ -2,7 +2,7 @@
 
 Configuration defaults to the checkout's .env; EVOWIKI_ENV_FILE overrides it.
 DeepSeek comparison mode excludes the Anthropic key unless EVOWIKI_LIVE_MODEL
-selects Sonnet. Calls use in-memory logs and meters and write usage summaries to
+selects one model for every role: sonnet, haiku or gemini. Calls use in-memory logs and meters and write usage summaries to
 .live-results. Live cases require EVOWIKI_LIVE=1 and are excluded from CI.
 """
 
@@ -14,11 +14,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from evowiki.clock import SystemClock
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.models import GatewayConfig, ModelRef
-from evowiki.llm.prices import load_prices
+from evowiki.llm.prices import runtime_prices
 from evowiki.llm.usage import Account, Usage
-from evowiki.llm.usage_control import UsageControl, check_prices
+from evowiki.llm.usage_control import TierSource, UsageControl, check_prices
 from evowiki.runtime.llm import (
     DEFAULT_RUNTIME_MODEL,
     RUNTIME_RECORD_MAX_ATTEMPTS,
@@ -27,6 +28,7 @@ from evowiki.runtime.llm import (
     runtime_providers,
 )
 from evowiki.runtime.llm_calls import CountingGateway
+from evowiki.runtime.models import default_model, runtime_model_configs
 from evowiki.runtime.usage import runtime_tier_configs
 from evowiki.wikiapp.llm import GatewayJsonLLM
 from tests.runtime.llm_helpers import MemoryAttemptLog, MemoryCallLog
@@ -42,17 +44,21 @@ def dev_env(path: Path = ENV_FILE) -> dict[str, str]:
         if "=" in line and not line.lstrip().startswith("#"):
             k, _, v = line.partition("=")
             env[k.strip()] = v.strip().strip('"')
-    if os.environ.get("EVOWIKI_LIVE_MODEL") == "sonnet":
-        return env          # Claude-only comparison run (see live_gateway); keeps the Anthropic key
+    if os.environ.get("EVOWIKI_LIVE_MODEL") in ONE_MODEL:
+        return env          # one-model run (see live_gateway); keeps every key
     env.pop("ANTHROPIC_API_KEY", None)
     env["EVOWIKI_RUNTIME_PROVIDER"] = "deepseek"
     return env
 
 
-def _sonnet_only(tiers: dict) -> tuple[GatewayConfig, dict]:
-    """Compare every role and tier using Sonnet when explicitly selected."""
-    claude = ModelRef(provider="anthropic", model=DEFAULT_RUNTIME_MODEL)
-    config = GatewayConfig(generator=claude, verifier=claude, allow_single_provider=True)
+ONE_MODEL = {"sonnet": ("anthropic", DEFAULT_RUNTIME_MODEL), "haiku": ("anthropic", "claude-haiku-5-5"),
+             "gemini": ("gemini", "gemini-3-flash-preview")}
+
+
+def _one_model(tiers: dict, provider: str, model: str) -> tuple[GatewayConfig, dict]:
+    """Run every role and tier on one model when explicitly selected."""
+    ref = ModelRef(provider=provider, model=model)
+    config = GatewayConfig(generator=ref, verifier=ref, allow_single_provider=True)
     return config, {t: config for t in tiers}
 
 
@@ -89,7 +95,7 @@ class Live:
     meter: MemoryMeter
     started: float = field(default_factory=time.monotonic)
     attempts: MemoryAttemptLog | None = None
-    reported: bool = False
+    _last_extra: dict = field(default_factory=dict)
 
     def counting(self) -> CountingGateway:
         return CountingGateway(self.gateway, LIVE_USER)
@@ -128,12 +134,11 @@ class Live:
         try:
             yield
         except BaseException as exc:
-            if not self.reported:             # an assert after `report` keeps that report
-                self.report({"raised": f"{type(exc).__name__}: {exc}"[:500]})
+            self.report({**self._last_extra, "raised": f"{type(exc).__name__}: {exc}"[:500]})
             raise
 
     def report(self, extra: dict | None = None) -> dict:
-        self.reported = True
+        self._last_extra = extra or {}
         out = {"case": self.name, **self.spend(), **(extra or {})}
         RESULTS.mkdir(exist_ok=True)
         (RESULTS / f"{self.name}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1),
@@ -162,26 +167,30 @@ class Live:
         return out
 
 
-def live_gateway(name: str) -> Live:
-    """A fresh metered runtime gateway with the fast / good tiers (the wiki flows' calls carry an
-    account, so they route by purpose). Fails loudly when the env file or a provider key is
-    missing (never silently falls back to fakes)."""
+def live_gateway(name: str, *, choices: TierSource | None = None) -> Live:
+    """A metered gateway using the product's model defaults and optional stored choices."""
     env = dev_env()
     config = runtime_gateway_config(env)
     tiers = runtime_tier_configs(env)
-    if os.environ.get("EVOWIKI_LIVE_MODEL") == "sonnet":
-        config, tiers = _sonnet_only(tiers)
-    prices = load_prices()
+    if (only := ONE_MODEL.get(os.environ.get("EVOWIKI_LIVE_MODEL", ""))) is not None:
+        config, tiers = _one_model(tiers, *only)
+    prices = runtime_prices(env)
     check_prices(list(tiers.values()), prices)
     providers = runtime_providers(env)
     if (problem := provider_config_problem(config, providers)) is not None:
         raise RuntimeError(f"live case {name}: {problem}")
+    models = {model: configs for model, configs in runtime_model_configs(env).items()
+              if all(provider_config_problem(cfg, providers) is None
+                     and prices.price(cfg.generator.provider, cfg.generator.model) is not None
+                     for cfg in configs.values())}
     meter = MemoryMeter()
-    usage = UsageControl(meter, prices, tier_configs=tiers, tiers=meter)
+    clock = SystemClock()
+    usage = UsageControl(meter, prices, clock=clock, tier_configs=tiers, tiers=choices if choices is not None else meter,
+                         model_configs=models, default_model=default_model(config))
     attempts = MemoryAttemptLog()       # every attempt's raw output, the rejected ones too
     gw = Gateway(config, MemoryCallLog(), mode="record", providers=providers,
                  record_max_attempts=RUNTIME_RECORD_MAX_ATTEMPTS, usage=usage,
-                 attempts=attempts)
+                 attempts=attempts, clock=clock)
     return Live(name=name, gateway=gw, meter=meter, attempts=attempts)
 
 
@@ -194,23 +203,39 @@ class LiveDeep(Live):
     llm: object = None            # evowiki.wikiapp.refine_service.DeepLLM
 
 
-def live_deep(name: str) -> LiveDeep:
-    """A fresh metered deep tier built like `service.deps.build_deep` (runtime_deep_config /
-    runtime_deep_providers, the writer fallback when both keys exist), DeepSeek-only per `dev_env`
-    (so the writer is DeepSeek's good tier, thinking on). Fails loudly when a provider is missing."""
+def live_deep(name: str, *, choices: TierSource | None = None) -> LiveDeep:
+    """Meter page writing with the product's default or an explicit page model selection."""
     from evowiki.deep.llm import DeepLLM
     from evowiki.runtime.llm import runtime_deep_providers
-    from evowiki.runtime.usage import runtime_deep_config, runtime_deep_fallback_config
+    from evowiki.runtime.models import runtime_writer_configs
+    from evowiki.runtime.usage import runtime_visual_config
 
     env = dev_env()
-    config, fallback = runtime_deep_config(env), runtime_deep_fallback_config(env)
-    prices = load_prices()
-    check_prices([config, *([fallback] if fallback else [])], prices)
+    runtime = runtime_gateway_config(env)
+    default = default_model(runtime)
+    prices = runtime_prices(env)
     providers = runtime_deep_providers(env)
-    if (problem := provider_config_problem(config, providers)) is not None:
-        raise RuntimeError(f"live case {name}: {problem}")
+    writers = {key: cfg for key, cfg in runtime_writer_configs(env).items()
+               if provider_config_problem(cfg, providers) is None
+               and prices.price(cfg.generator.provider, cfg.generator.model) is not None}
+    if default not in writers:
+        raise RuntimeError(f"live case {name}: the default page model {default} is not configured")
+    config = writers[default]
+    model_tiers = {key: configs for key, configs in runtime_model_configs(env).items() if key in writers}
+    tiers = runtime_tier_configs(env) if runtime.generator.provider == "deepseek" else {"fast": runtime, "good": runtime}
+    visual = runtime_visual_config(env)
+
+    choose = getattr(choices, "model_pick", None)
+
+    def pick(user_id: str) -> tuple[str, str | None]:
+        model, effort = choose(Account(user_id=user_id, group="page")) if choose is not None else (None, None)
+        return model or default, effort
+
     meter = MemoryMeter()
     llm = DeepLLM(config=config, providers=providers, log=MemoryCallLog(), prices=prices,
-                  meter=meter, fallback=fallback)
+                  meter=meter, clock=SystemClock(), writers=writers, pick=pick,
+                  tiers={key: cfg for key, cfg in tiers.items() if provider_config_problem(cfg, providers) is None},
+                  model_tiers=model_tiers,
+                  visual=visual if visual is not None and provider_config_problem(visual, providers) is None else None)
     gw, _ = llm.gateway(None)
     return LiveDeep(name=name, gateway=gw, meter=meter, llm=llm)

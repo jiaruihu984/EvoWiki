@@ -5,6 +5,11 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
+# magika calls dotenv.load_dotenv() on import, which finds a .env in a parent directory and
+# puts real keys into os.environ. Tests never get keys implicitly; the live harness reads its
+# env file explicitly (tests/llm_cases/live/harness.py dev_env).
+os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+
 import pytest
 
 from evowiki.content.graph import ContentGraph

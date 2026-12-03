@@ -82,6 +82,7 @@ def state_summary(repo, conn: psycopg.Connection, user: str) -> dict[str, Any]:
     paths = {k: {"goal": v.path.goal, "order": [i.title for i in visible(apply_edits(v.path.pages, v.edits))]}
              for k, v in st.paths.items()}
     maps = {k: {"goal": m.goal, "nodes": [(n.id, n.name, n.parent) for n in m.nodes],
+                "blocks": {n.name: n.model_dump(mode="json") for n in m.children(None) if n.kind == "region"},
                 "limits": list(getattr(m, "limits", ()) or ())} for k, m in st.maps.items()}
     settings = {k: v.model_dump(mode="json") for k, v in st.goal_settings.items()}
     rows = conn.execute("select count(*) from memory_item where user_id=%s", (user,)).fetchone()
@@ -445,11 +446,30 @@ class Trial:
             after = state_summary(self.repo, self.conn, self.user)
             self.rec["before"], self.rec["after"] = _thin(before, after)
             self.rec["actions"] = _json(self.http.get("/wiki/bot/actions"))
+            self._record_model_rounds()
+            if any("organize" in step for step in c.steps):
+                from tests.llm_cases.evalset.trace import collect
+                from tests.llm_cases.evalset.writer_efficiency import writer_observations
+
+                self.rec["writer_effort"] = writer_observations(collect(self.conn, self.user))
         except (Harness, httpx.HTTPError, psycopg.Error) as exc:
             self.rec["harness_error"] = f"{type(exc).__name__}: {exc}"[:600]
         finally:
             self.http.close()
         return self.rec
+
+    def _record_model_rounds(self) -> None:
+        """Logical assistant turns, including call-log replays, for this trial user.
+
+        These are not paid provider attempts: usage_record remains the billing
+        evidence, including charged failures that produced no llm_call row.
+        """
+        rounds, replayed = self.conn.execute(
+            "select count(*), count(*) filter (where served_from is not null) "
+            "from llm_call where user_id=%s and purpose='assistant.turn'",
+            (self.user,)).fetchone()
+        self.rec["assistant_model_rounds"] = rounds
+        self.rec["assistant_model_replayed_rounds"] = replayed
 
     @staticmethod
     def _require(response: httpx.Response, step: str) -> None:

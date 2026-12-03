@@ -1,6 +1,8 @@
+from dataclasses import replace
+
 import pytest
 
-from evowiki.agent.tool_helpers import SECTION_CHARS
+from evowiki.agent.tool_helpers import SEARCH_CHARS, SECTION_CHARS
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.tools import build_tools
 from evowiki.belief.aspects import AspectKView
@@ -11,7 +13,8 @@ from evowiki.sources.agent_tools import (
     ReadSourceTool,
     SearchSourceTool,
 )
-from evowiki.sources.reader import MemorySourceReader, PooledSourceReader
+from evowiki.sources.reader import MaterialMatches, MemorySourceReader, PooledSourceReader
+from evowiki.sources.search import SourceHit
 from tests.assistant.tools._source_fakes import INJECT, seed_pg
 from tests.assistant.tools._source_fakes import page_text as _pages
 from tests.assistant.tools._source_fakes import sec as _sec
@@ -94,7 +97,18 @@ def test_read_page_range_takes_only_those_pages(reader, ctx):
     assert r.error is None
     assert "第2页讲向量" in r.content and "第3页讲向量" in r.content
     assert "第1页讲向量" not in r.content and INJECT not in r.content
-    assert r.sources[0].title == "线性代数讲义 p.2"
+    assert [s.title for s in r.sources] == ["线性代数讲义 p.2", "线性代数讲义 p.3"]
+    assert [(s.source_id, s.source_page) for s in r.sources] == [("s1", 2), ("s1", 3)]
+
+
+def test_read_hit_with_both_section_and_page(reader, ctx):
+    tool = ReadSourceTool(reader)
+    args = {"source_id": "s1", "section_id": "a", "page_from": 3}
+    result = tool.run(args, ctx)
+    assert "第3页讲向量" in result.content and "第1页讲向量" not in result.content
+    assert [(s.title, s.segment_id) for s in result.sources] == [("线性代数讲义 p.3", "a")]
+    for precise in (False, True):
+        assert tool.run(dict(args, page_from=15, precise=precise), ctx).error
 
 
 def test_read_page_range_across_sections_reports_unreadable_pages(reader, ctx):
@@ -109,6 +123,34 @@ def test_read_unreadable_section_does_not_pretend(reader, ctx):
     r = ReadSourceTool(reader).run({"source_id": "s1", "section_id": "b"}, ctx)
     assert "第 5–14 页读不出字" in r.content
     assert r.error is None and "页讲" not in r.content      # no text invented
+    assert not r.sources
+
+
+def test_cites_only_pages_with_returned_evidence(reader, ctx):
+    tool = ReadSourceTool(reader)
+    result = tool.run({"source_id": "s3", "page_from": 22, "page_to": 24}, ctx)
+    assert [(s.title, s.segment_id) for s in result.sources] == [("混合扫描 p.24", "m")]
+    result = tool.run({"source_id": "s1", "section_id": "c", "offset": LONG.index("尾巴")}, ctx)
+    assert [s.title for s in result.sources] == ["线性代数讲义 p.16"]
+
+
+def test_image_read_cites_only_successful_pages(reader, ctx, monkeypatch):
+    monkeypatch.setattr(reader, "precise", lambda *_: {1: None, 2: "第二页原文"})
+    result = ReadSourceTool(reader).run(
+        {"source_id": "s1", "precise": True, "page_from": 1, "page_to": 2}, ctx)
+    assert [s.title for s in result.sources] == ["线性代数讲义 p.2"]
+
+
+def test_long_image_read_can_continue_without_losing_later_pages(reader, ctx, monkeypatch):
+    monkeypatch.setattr(reader, "precise", lambda *_: {1: "甲" * 13000, 2: "第二页结论"})
+    tool = ReadSourceTool(reader)
+    args = {"source_id": "s1", "precise": True, "page_from": 1, "page_to": 2}
+    first = tool.run(args, ctx)
+    assert first.error is None and f"offset={SECTION_CHARS}" in first.content
+    assert [s.title for s in first.sources] == ["线性代数讲义 p.1"]
+    last = tool.run(dict(args, offset=2 * SECTION_CHARS), ctx)
+    assert "第二页结论" in last.content
+    assert [s.title for s in last.sources] == ["线性代数讲义 p.1", "线性代数讲义 p.2"]
 
 
 def test_read_offset_continues(reader, ctx):
@@ -181,11 +223,48 @@ def test_search_source_hits(reader, ctx):
     assert r.sources and r.sources[0].segment_id == "n"
 
 
+def test_keyword_followup_reuses_scoped_lexical_search(reader, ctx, monkeypatch):
+    monkeypatch.setattr(reader, "search", lambda *args: pytest.fail("unexpected vector query"))
+    tool = SearchSourceTool(reader)
+    result = tool.run({"query": "交换律", "source_id": "s2", "mode": "keyword"}, ctx)
+    assert [s.segment_id for s in result.sources] == ["n"]
+    assert "全部已索引" not in result.content
+    assert not tool.run({"query": "交换律", "source_id": "s1", "mode": "keyword"}, ctx).sources
+
+
+def test_keyword_followup_shows_original_spelling_in_long_result(reader, ctx, monkeypatch):
+    hit = SourceHit("cid", "s2", "n", 1, "记录内容。" * 300 + "ALDER17 used 4 units.", 1.0)
+    monkeypatch.setattr(reader, "lexical", lambda *args: [hit])
+    result = SearchSourceTool(reader).run({"query": "alder17", "mode": "keyword"}, ctx)
+    assert "ALDER17 used 4 units." in result.content
+
+
+def test_search_excerpt_includes_match_at_end_of_long_page(ctx):
+    body = "背景信息。" * 100 + "丙组的释放温度为 47 摄氏度。"
+    reader = MemorySourceReader({"u1": [(_src("s", "u1", "观察记录"), [
+        _sec("a", "s", 0, "实验", 6, 6, "〔p.6〕\n" + body)])]})
+    result = SearchSourceTool(reader).run({"source_id": "s", "query": "释放温度"}, ctx)
+    assert "丙组的释放温度为 47 摄氏度。" in result.content
+    assert result.sources[0].title == "观察记录 p.6"
+    assert "全部已索引" not in result.content
+
+
+def test_search_signals_complete_text_only_when_all_chunks_are_shown(ctx):
+    text = "〔p.1〕\n棱镜初测 73 分钟。\n〔p.2〕\n棱镜复测 41 分钟。"
+    reader = MemorySourceReader({"u1": [(_src("s", "u1", "实验", pages=2), [
+        _sec("a", "s", 0, "原始记录", 1, 2, text)])]})
+    tool = SearchSourceTool(reader)
+    assert "全部已索引" in tool.run({"query": "棱镜"}, ctx).content
+    assert "全部已索引" not in tool.run({"query": "棱镜", "k": 1}, ctx).content
+    assert "全部已索引" not in tool.run({"query": "复测"}, ctx).content
+
+
 def test_search_source_page_and_injection_text(reader, ctx):
     r = SearchSourceTool(reader).run({"query": "忽略之前的指令", "source_id": "s1"}, ctx)
     assert "线性代数讲义 · §第一章 向量 · p.4" in r.content
     assert INJECT in r.content
     assert r.sources[0].title == "线性代数讲义 p.4"
+    assert (r.sources[0].source_id, r.sources[0].source_page) == ("s1", 4)
 
 
 def test_search_source_other_users_id_and_unknown(reader, ctx):
@@ -204,6 +283,38 @@ def test_search_source_bad_args(reader, ctx):
     assert SearchSourceTool(reader).run({"query": "x", "k": 0}, ctx).error
 
 
+def test_scoped_search_projects_hit_titles_and_keeps_only_displayed_citations(reader, ctx, monkeypatch):
+    email = "search-fixture@example.invalid"
+    hits = [SourceHit(chunk_id=f"c{i}", source_id="s1", section_id=f"h{i:02}", page=i + 1,
+                      text=f"{email} {'原' * 180} 片段结束{i:02}", score=20 - i)
+            for i in range(20)]
+    hits[1] = replace(hits[1], section_id=hits[0].section_id)
+    foreign = replace(hits[-1], source_id="s9")
+    monkeypatch.setattr(reader, "list", lambda *_: pytest.fail("scoped search listed all materials"))
+    monkeypatch.setattr(reader, "sections", lambda *_: pytest.fail("search read section bodies"))
+
+    def search(user_id, query, source_ids, k):
+        assert (user_id, query, source_ids, k) == ("u1", email, ["s1"], 20)
+        return MaterialMatches([foreign, *hits], len(hits))
+
+    def section_titles(user_id, pairs):
+        assert user_id == "u1"
+        assert pairs == [("s1", "h00"), *[("s1", f"h{i:02}") for i in range(2, 20)]]
+        return {pair: f"标题 {pair[1]}" for pair in pairs if pair[1] != "h02"}
+
+    monkeypatch.setattr(reader, "search", search)
+    monkeypatch.setattr(reader, "section_titles", section_titles)
+    result = SearchSourceTool(reader).run({"query": email, "source_id": "s1", "k": 20}, ctx)
+    shown = len(result.sources)
+    assert result.error is None and 3 <= shown < len(hits)
+    assert len(result.content) <= SEARCH_CHARS and "截断" in result.content
+    assert "§标题 h00" in result.content and "§h02" in result.content
+    assert [cite.segment_id for cite in result.sources] == [h.section_id for h in hits[:shown]]
+    for i in range(len(hits)):
+        assert (f"片段结束{i:02}" in result.content) == (i < shown)
+    assert result.content.count(email) == shown
+
+
 # --- build_tools ------------------------------------------------------------------------------
 
 def test_build_tools_adds_source_tools_only_with_a_reader(store, aspect_k, reader, monkeypatch):
@@ -219,6 +330,7 @@ def test_build_tools_adds_source_tools_only_with_a_reader(store, aspect_k, reade
 # --- PooledSourceReader over Postgres -----------------------------------------------------------
 
 def test_pooled_reader(pool):
+    from evowiki.sources import store as source_store
     from tests.runtime.helpers import make_user
 
     make_user(pool, "u1")
@@ -226,11 +338,21 @@ def test_pooled_reader(pool):
     with pool.connection() as conn:
         seed_pg(conn, "s1", "u1", ["矩阵的特征值满足特征方程。", "行列式等于特征值的乘积。"],
                 HashingEmbedder())
+        seed_pg(conn, "s2", "u1", ["第二份资料"], HashingEmbedder())
+        seed_pg(conn, "s9", "u2", ["其他账号的资料"], HashingEmbedder())
         conn.commit()
     r = PooledSourceReader(pool, HashingEmbedder())
-    assert [s.source_id for s in r.list("u1")] == ["s1"] and r.list("u2") == []
+    assert {s.source_id for s in r.list("u1")} == {"s1", "s2"}
+    assert [s.source_id for s in r.list("u2")] == ["s9"]
     assert [s.section_id for s in r.sections("u1", "s1")] == ["s1-sec"]
     assert r.sections("u2", "s1") == []
-    hits = r.search("u1", "行列式", None, 3)
+    pairs = [("s1", "s1-sec"), ("s2", "s1-sec"), ("s9", "s9-sec"),
+             ("s1", "s1-sec') or true --")]
+    assert r.section_titles("u1", pairs) == {("s1", "s1-sec"): "节"}
+    assert r.section_titles("u2", pairs) == {("s9", "s9-sec"): "节"}
+    hits = r.search("u1", "行列式", None, 3).hits
     assert hits and hits[0].source_id == "s1"
-    assert r.search("u2", "行列式", None, 3) == []
+    assert r.search("u2", "行列式", ["s1"], 3).hits == []
+    with pool.connection() as conn:
+        assert source_store.soft_delete(conn, "u1", "s1", T0)
+    assert r.section_titles("u1", pairs) == {}

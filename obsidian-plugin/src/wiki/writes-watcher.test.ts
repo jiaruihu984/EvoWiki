@@ -10,7 +10,7 @@ const w = (state: WriteOut["state"], over: Partial<WriteOut> = {}): WriteOut =>
 const file: FileOut = { page_id: "p1", title: "均值", folder: "统计", parent_name: "", trashed: false, organized: false };
 const sec = (id: string, role: SectionOut["role"] = "explain"): SectionOut => ({
   id, heading: `标题${id}`, role, cue: "", body: "", folded: false, fold_locked: false, foldable: true, pinned: false, changed: null,
-  why: "", cells: [], lookups: [], note_body: null, artifact_id: null, fingerprint: "", check: null,
+  why: "", cells: [], citations: [], keys: [], lecture_beats: [], lecture_targets: [], lookups: [], note_body: null, artifact_id: null, fingerprint: "", check: null,
 });
 
 function rig(o: { events?: OrganizeEvent[]; runError?: Error } = {}) {

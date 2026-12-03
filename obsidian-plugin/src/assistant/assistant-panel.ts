@@ -65,11 +65,11 @@ export class AssistantPanel {
       addDraft: (id, title) => ctl.addDraft(id, title),
       openCitation: (id, page) => ctl.openCitation(id, page),
       citationGone: (id) => ctl.citationGone(id),
-      showPage: (pageId) => host.openSource?.({ title: "", page_id: pageId, url: null, segment_id: null }),
+      showPage: (pageId) => host.openSource?.({ title: "", page_id: pageId, url: null, segment_id: null, source_id: null, source_page: null }),
       showInParams: (id) => this.chips?.ledger?.show(id),
       // 查看详情: what the action made or changed; an RSI row's result is its row in 个性化 · 活动记录
       showResult: (id) => { if (!ctl.showResult(id)) this.chips?.ledger?.show(id); },
-      showRevise: (pageId) => { if (host.openRevise) host.openRevise(pageId); else host.openSource?.({ title: "", page_id: pageId, url: null, segment_id: null }); },
+      showRevise: (pageId) => { if (host.openRevise) host.openRevise(pageId); else host.openSource?.({ title: "", page_id: pageId, url: null, segment_id: null, source_id: null, source_page: null }); },
       answerQuiz: (id, choice) => void ctl.answerQuiz(id, choice),
       answerAsk: (callId, text) => void ctl.answerAsk(callId, text),
       markRough: (callId, block, v) => { ctl.markRough(callId, block, v); },

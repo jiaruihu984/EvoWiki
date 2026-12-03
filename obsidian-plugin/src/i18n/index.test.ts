@@ -37,7 +37,7 @@ it("every static production lookup exists and supplies its declared interpolatio
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "tr" && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) {
         const key = node.arguments[0].text;
         expect(catalog[key], `${path}: ${key}`).toBeDefined();
-        const fields = [...catalog[key]!.matchAll(/{{([^}]+)}}/g)].map((match) => match[1]!);
+        const fields = [...catalog[key]!.matchAll(/{{([^}]+)}}/g)].map((match) => match[1]!.split(",")[0]!.trim());
         const values = node.arguments[1];
         const supplied = values && ts.isObjectLiteralExpression(values) ? values.properties.flatMap((property) => property.name ? [property.name.getText(source)] : []) : [];
         expect(fields.filter((field) => !supplied.includes(field)), `${path}: ${key}`).toEqual([]);

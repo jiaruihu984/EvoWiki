@@ -34,6 +34,11 @@ body .ew .ew-goalnote{font-family:var(--font-ui);font-size:13px;line-height:1.6;
 body .ew .ew-goalnote-item{margin-top:4px;color:var(--tx-1);white-space:pre-wrap}
 body .ew .ew-goalnote-item b{font-weight:600}
 body .ew .ew-topline .ew-lk{border:0;background:none;color:var(--accent);cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:3px}
+body .ew.evowiki-freshness-host .ew-topline{margin:24px 0 0;gap:6px}
+body .ew .ew-topline .ew-fresh-dot{width:7px;height:7px;border-radius:50%;background:var(--shaky);flex:none}
+body .ew .ew-topline .ew-fresh-label{font-weight:500;color:var(--tx-1)}
+body .ew .ew-topline .ew-fresh-sep{color:var(--tx-3)}
+body .ew .ew-topline[data-kind="source_changed"] .ew-lk{color:var(--tx-1);font-weight:500}
 body .ew .ew-note p{margin:12px 0}
 body .ew .ew-note h2{font-family:var(--font-ui);font-size:20px;margin:30px 0 6px;display:flex;align-items:center;gap:8px;position:relative}
 body .ew .ew-note section{position:relative}
@@ -88,12 +93,15 @@ body .ew .ew-check .ew-o.ew-idk{border-style:dashed;color:var(--tx-2)}
 body .ew .ew-check .ew-o:disabled{cursor:default}
 body .ew .ew-check[data-answered="false"] .ew-o:disabled{cursor:pointer}
 body .ew .ew-check .ew-o.ew-right{border-color:var(--known);color:var(--known);font-weight:600}
-body .ew .ew-check .ew-o.ew-wrong{border-color:var(--gap);color:var(--gap)}
+body .ew .ew-check .ew-o.ew-wrong{border-color:var(--gap);color:var(--gap);background:color-mix(in srgb,var(--gap) 9%,var(--bg-0))}
+body .ew .ew-check .ew-o.ew-wrong .ew-misconception{display:block;margin-top:3px;font-size:13.5px;line-height:1.55;color:var(--tx-2);font-weight:400}
 body .ew .ew-res{font-size:13.5px}
 body .ew .ew-follow{display:flex;flex-direction:column;gap:8px;border-top:1px dashed var(--border);padding-top:10px}
 body .ew .ew-elab{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--tx-2)}
 body .ew .ew-follow .ew-btn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-tx);opacity:1}
 body .ew .ew-follow .ew-btn[aria-pressed="true"]:hover:not(:disabled){background:var(--accent)}
+body .ew .ew-follow>.ew-row{flex-wrap:nowrap}
+body .ew .ew-follow>.ew-row>.ew-btn{flex:1 1 0;min-width:0}
 body .ew .ew-follow .ew-lab{font-size:12.5px;color:var(--tx-2)}
 body .ew .ew-follow .ew-lk{border:0;background:none;color:var(--accent);cursor:pointer;padding:0;text-align:left;text-decoration:underline;text-underline-offset:3px;font-size:13.5px}
 body .ew .ew-endb{font-family:var(--font-ui);border-top:1px dashed var(--border);margin-top:34px;padding-top:16px;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.6}
@@ -129,6 +137,7 @@ body .ew input[type=text],body .ew input[type=password],body .ew textarea,body .
 body .ew textarea{resize:vertical;min-height:52px}
 body .ew ::placeholder{color:var(--ph);opacity:1}
 body .ew .ew-btn{font:inherit;font-size:13.5px;border:1px solid var(--border);background:var(--bg-0);color:var(--tx-1);border-radius:7px;padding:5px 12px;cursor:pointer;white-space:nowrap}
+body .ew .ew-btn[hidden]{display:none}
 body .ew .ew-btn:hover:not(:disabled){background:var(--bg-2)}
 body .ew .ew-btn.ew-primary{background:var(--accent);border-color:var(--accent);color:var(--accent-tx);font-weight:600}
 body .ew .ew-btn.ew-primary:hover:not(:disabled){filter:brightness(1.06);background:var(--accent)}
@@ -1844,15 +1853,15 @@ body .ew :is(input,textarea){caret-color:var(--tx-1)}
 .evowiki-evoui .evoui-pq-tools{flex:1 0 auto;display:flex;align-items:center;justify-content:space-between;gap:16px}
 .evowiki-evoui .evoui-pq-nav,.evowiki-evoui .evoui-pq-util{display:flex;align-items:center;gap:5px}
 .evowiki-evoui .evoui-pq-util{margin-right:-8px}
-.evowiki-evoui .evoui-pq-icon{width:36px;height:36px;flex:none;border:0;border-radius:999px;background:none;color:var(--eu-fg2);padding:0; display:grid;place-items:center;cursor:pointer}
+.evowiki-evoui .evoui-pq-icon{width:36px;height:36px;flex:none;border:0;border-radius:999px;background:none;box-shadow:none;color:var(--eu-fg2);padding:0; display:grid;place-items:center;cursor:pointer}
 .evowiki-evoui .evoui-pq-icon:hover:not(:disabled){background:var(--eu-hover);color:var(--eu-fg)}
 .evowiki-evoui .evoui-pq-icon:disabled{color:var(--eu-faint);cursor:default}
 .evowiki-evoui .evoui-pq-icon svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .evowiki-evoui .evoui-pq-hintbtn.on{color:var(--eu-fg)}
 .evowiki-evoui .evoui-pq-hintbtn.on svg{fill:currentColor;fill-opacity:.9}
 .evowiki-evoui .evoui-pq-count{min-width:48px;text-align:center;font-size:14px;color:var(--eu-fg2);font-variant-numeric:tabular-nums;white-space:nowrap}
-.evowiki-evoui .evoui-pq-opts{display:flex;flex-direction:column;padding:0 8px}
-.evowiki-evoui .evoui-pq-opt{display:flex;align-items:flex-start;gap:16px;width:100%;min-height:46px;padding:7px 8px;border:0;border-radius:23px; background:none;color:var(--eu-fg);font:inherit;text-align:left;cursor:pointer}
+.evowiki-evoui .evoui-pq-opts{display:flex;flex-direction:column;gap:4px;padding:0 8px}
+.evowiki-evoui .evoui-pq-opt{display:flex;align-items:flex-start;gap:16px;width:100%;height:auto;min-height:46px;padding:7px 8px;border:0;border-radius:16px;background:none;box-shadow:none;color:var(--eu-fg);font:inherit;text-align:left;cursor:pointer}
 .evowiki-evoui .evoui-pq-opt:hover:not(:disabled){background:var(--eu-hover)}
 .evowiki-evoui .evoui-pq-opt:disabled{cursor:default;color:var(--eu-fg)}
 .evowiki-evoui .evoui-pq-ind{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--eu-strong); font-size:14px;font-weight:500;line-height:1;color:var(--eu-fg);font-variant-numeric:tabular-nums}
@@ -1933,12 +1942,87 @@ body .ew .ew-delblk pre,body .ew .ew-insblk pre{margin:4px 0}
 
 /* Initial setup reuses the existing settings controls. */
 body .ew.ew-setup{display:flex;flex-direction:column;gap:16px;min-width:0}
-body .ew-setup .ew-setup-stage{display:flex;flex-direction:column;gap:10px;min-width:0;max-height:65vh;overflow-y:auto;padding-right:4px}
+body .ew-setup .ew-setup-stage{display:flex;flex-direction:column;gap:10px;min-width:0;max-height:65vh;overflow-y:auto;padding-inline:4px}
+body .ew-setup .ew-srow .ew-n .ew-qtip{margin-left:4px;vertical-align:-2px}
+body .ew-setup .ew-srow .ew-n .ew-qtip .ew-tipbox{right:auto;left:-6px}
 body .ew-setup .ew-setup-progress{font-size:12px;color:var(--text-muted);font-variant-numeric:tabular-nums}
-body .ew-setup .ew-setup-path{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
 body .ew-setup .ew-setup-background{width:100%;min-height:88px;resize:vertical;box-sizing:border-box}
 body .ew-setup [data-setup-step=background] .ew-srow{grid-template-columns:minmax(0,1fr);gap:6px}
 body .ew-setup .ew-row{flex-wrap:wrap}
 
 /* Keep the model list inside the available viewport. */
 body .ew .ew-mmenu{max-height:65vh;overflow-y:auto}
+
+/* Citation previews in reading notes and assistant answers. */
+body .evowiki-citation-preview{position:fixed;z-index:var(--layer-popover,1000);width:400px;max-width:calc(100vw - 24px);max-height:min(70vh,650px);overflow:auto;box-sizing:border-box;padding:12px 14px;background:var(--background-primary);color:var(--text-normal);border:1px solid var(--background-modifier-border);border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.12),0 1px 3px rgba(0,0,0,.06);font-family:var(--font-interface);font-size:13px;line-height:1.6}
+.theme-dark .evowiki-citation-preview{box-shadow:0 10px 28px rgba(0,0,0,.45),0 1px 3px rgba(0,0,0,.3)}
+body .evowiki-citation-preview section+section{border-top:1px solid var(--background-modifier-border);margin-top:12px;padding-top:12px}
+body .evowiki-citation-head{display:flex;align-items:center;gap:6px;min-width:0}
+body .evowiki-citation-head svg{flex:none;width:16px;height:16px;fill:none;stroke:var(--text-muted);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+body .evowiki-citation-preview strong{font-size:14px;font-weight:500;color:var(--text-normal);overflow-wrap:anywhere;min-width:0}
+body .evowiki-citation-page{margin-left:auto;padding-left:8px;flex:none;font-size:13px;color:var(--text-muted)}
+body .evowiki-citation-preview blockquote{margin:10px 0;padding:2px 0 2px 12px;border-left:3px solid var(--background-modifier-border);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text-normal);font-family:var(--font-text);font-size:15px;line-height:1.7}
+body .evowiki-citation-preview blockquote[hidden]{display:none}
+body .evowiki-citation-preview img{display:block;width:100%;height:auto;margin:10px 0;box-sizing:border-box;border-radius:4px;border:1px solid var(--background-modifier-border);background:white}
+body .evowiki-citation-actions{display:flex;justify-content:flex-end}
+body .evowiki-citation-preview button{height:28px;min-height:28px;padding:0 11px;margin:0;border-radius:7px;border:1px solid var(--background-modifier-border);background:var(--background-primary);color:var(--text-muted);font-size:13px;font-weight:400;cursor:pointer;box-shadow:none}
+body .evowiki-citation-preview button:hover:not(:disabled){background:var(--background-modifier-hover);color:var(--text-normal)}
+body .evowiki-citation-state{font-size:12px;color:var(--text-muted);margin-bottom:4px}
+body .evowiki-citation-state:empty{display:none}
+body .evowiki-citation-anchor{color:var(--link-color);cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px}
+body .evowiki-citation-anchor:focus-visible,body .ew-cite:focus-visible{outline:2px solid var(--text-normal);outline-offset:2px}
+
+/* Reading-view key-sentence Points mode and Lecture mode (adapted from HarryLuoo/unfold, MIT). */
+body{--evowiki-laser:#e5484d}
+body.theme-dark{--evowiki-laser:#ff6369}
+.evowiki-points-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0 12px;font-family:var(--font-ui,var(--font-interface));font-size:13px;line-height:1}
+.evowiki-points-controls button{box-sizing:border-box;height:28px;min-height:28px;padding:0 11px;margin:0;border-radius:7px;border:1px solid var(--border,var(--background-modifier-border));background:var(--bg-0,var(--background-primary));color:var(--tx-2,var(--text-muted));font-family:var(--font-ui,var(--font-interface));font-size:13px;font-weight:400;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;box-shadow:none}
+.evowiki-points-controls button[hidden]{display:none}
+.evowiki-points-controls button:hover:not(:disabled){background:var(--bg-2,var(--background-modifier-hover));color:var(--tx-1,var(--text-normal))}
+.evowiki-points-controls button:disabled{opacity:.45;cursor:default}
+.evowiki-points-controls button[aria-pressed="true"],.evowiki-lecture-controls .evowiki-lecture-primary:not(:disabled){background:var(--accent,var(--text-normal));border-color:var(--accent,var(--text-normal));color:var(--accent-tx,var(--background-primary))}
+.evowiki-points-controls button[aria-pressed="true"]:hover:not(:disabled),.evowiki-lecture-controls .evowiki-lecture-primary:hover:not(:disabled){background:var(--accent,var(--text-normal));color:var(--accent-tx,var(--background-primary));filter:brightness(1.06)}
+.evowiki-key{font-weight:inherit}
+.evowiki-points .evowiki-points-hide:not(.evowiki-points-open .evowiki-points-hide){display:none !important}
+.evowiki-points .evowiki-points-partial:not(.evowiki-points-open){font-size:0;line-height:0;visibility:hidden}
+.evowiki-points .evowiki-key,.evowiki-points .evowiki-points-keep{visibility:visible}
+.evowiki-points .evowiki-points-partial:not(.evowiki-points-open) .evowiki-key,.evowiki-points .evowiki-points-partial:not(.evowiki-points-open) .evowiki-points-keep{font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5)}
+.evowiki-points .evowiki-points-more{cursor:pointer}
+.evowiki-points .evowiki-points-lead:not(.evowiki-points-open)::before{content:"⋯ ";font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5);visibility:visible;color:var(--tx-3,var(--text-faint))}
+.evowiki-points .evowiki-points-trail:not(.evowiki-points-open)::after{content:" ⋯";font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5);visibility:visible;color:var(--tx-3,var(--text-faint))}
+.evowiki-points .evowiki-points-open{font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5);visibility:visible}
+/* A block with nothing kept: one 「⋯」; a run of them shows one. */
+.evowiki-points.evowiki-points-folded:not(.evowiki-points-open)::before{content:"⋯";display:inline-block;margin:2px 0;padding:0 8px 2px;border-radius:4px;background:var(--bg-1,var(--background-secondary-alt));color:var(--tx-3,var(--text-faint));font-size:14px;line-height:18px;letter-spacing:1px;cursor:pointer}
+:not(.evowiki-lecture-on)>.evowiki-points.evowiki-points-folded:not(.evowiki-points-open)+.evowiki-points.evowiki-points-folded:not(.evowiki-points-open){display:none}
+.evowiki-lecture-on .evowiki-points.evowiki-points-folded::before{display:none}
+/* Figures fold in 要点 but can be lecture board items. */
+.evowiki-lecture-on .evowiki-points .evowiki-points-fig.evowiki-points-hide:not(.evowiki-lecture-pending){display:revert !important}
+
+.evowiki-lecture-on{padding-bottom:55vh}
+.evowiki-points-controls:has(.evowiki-lecture-active){position:sticky;top:8px;z-index:45;width:max-content;padding:6px 10px;border:1px solid var(--border,var(--background-modifier-border));border-radius:10px;background:var(--bg-0,var(--background-primary));box-shadow:0 8px 24px rgba(0,0,0,.08)}
+.theme-dark .evowiki-points-controls:has(.evowiki-lecture-active){box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.evowiki-points-controls:has(.evowiki-lecture-active)>.evowiki-points-mode{display:none}
+.evowiki-lecture-controls{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 0 4px;padding-left:10px;border-left:1px solid var(--border,var(--background-modifier-border))}
+.evowiki-lecture-controls.evowiki-lecture-active,.evowiki-points-controls:not(:has(>.evowiki-points-mode:not([hidden])))>.evowiki-lecture-controls{margin-left:0;padding-left:0;border-left:0}
+.evowiki-lecture-controls [hidden]{display:none !important}
+.evowiki-lecture-step{font-size:12px;color:var(--tx-3,var(--text-faint));font-variant-numeric:tabular-nums;padding:0 2px}
+.evowiki-lecture-error{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;color:var(--gap,var(--text-error))}
+.evowiki-lecture-pending{display:none !important}
+@keyframes evowiki-lecture-wipe{from{opacity:0;clip-path:inset(-12px 100% -12px -240px)}to{opacity:1;clip-path:inset(-12px -40% -12px -240px)}}
+.evowiki-lecture-in{animation:evowiki-lecture-wipe .5s ease-out}
+@keyframes evowiki-lecture-fade-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.evowiki-lecture-fade{animation:evowiki-lecture-fade-in .26s ease-out}
+/* What was written before the board item being talked about fades back. */
+.evowiki-lecture-past{opacity:.45;transition:opacity .25s ease}
+.evowiki-lecture-ink{position:absolute;inset:0;pointer-events:none;z-index:30}
+.evowiki-lecture-dot{position:absolute;width:12px;height:12px;margin:-6px;border-radius:50%;background:var(--evowiki-laser);box-shadow:0 0 12px 3px color-mix(in srgb,var(--evowiki-laser) 55%,transparent)}
+.evowiki-lecture-mark{position:absolute;transform-origin:left center;pointer-events:none}
+.evowiki-lecture-mark.line{border-radius:2px;background:var(--evowiki-laser)}
+.evowiki-lecture-mark.hl{background:color-mix(in srgb,var(--evowiki-laser) 16%,transparent);border-radius:3px}
+.evowiki-lecture-mark.dot{border-radius:6px;background:color-mix(in srgb,var(--evowiki-laser) 14%,transparent);box-shadow:0 0 8px color-mix(in srgb,var(--evowiki-laser) 35%,transparent)}
+.evowiki-lecture-mark.box{overflow:visible}
+.evowiki-lecture-mark.box rect{fill:none;stroke:var(--evowiki-laser);stroke-width:2;stroke-dasharray:1}
+.evowiki-lecture-kept{opacity:.5}
+.evowiki-lecture-narration{display:block !important;visibility:visible !important;font-family:var(--font-text) !important;font-size:15px !important;line-height:1.65 !important;color:var(--text-normal);margin:.6em 0 1em;padding:9px 14px;border-left:3px solid var(--evowiki-laser);border-radius:0 8px 8px 0;background:var(--background-secondary)}
+.evowiki-lecture-narration>p{margin:0}
+@media print{.evowiki-lecture-controls,.evowiki-lecture-ink,.evowiki-lecture-narration{display:none !important}.evowiki-lecture-pending{display:revert !important}}

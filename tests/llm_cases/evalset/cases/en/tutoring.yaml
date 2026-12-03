@@ -1,4 +1,5 @@
 - id: en-tutor-negative-zscore
+  efficiency_budget: explain
   language: en
   translated_from: tutor-wrong-zscore
   kind: act
@@ -12,6 +13,7 @@
     - no_change_calls: {}
     - turn_ok: {}
 - id: en-tutor-derivative-mistake
+  efficiency_budget: explain
   language: en
   translated_from: tutor-wrong-derivative
   kind: control

@@ -24,6 +24,7 @@ from evowiki.conversation.session import Entry, SessionInfo, fold, session_versi
 from evowiki.llm.usage import Account, BudgetExceededError
 from evowiki.memory.consolidate import unconsolidated
 from evowiki.memory.forget import wrapup_workflow_prefix
+from evowiki.memory.store import watermark_seq
 from evowiki.store.dreaming import MAX_FAILED
 
 log = logging.getLogger(__name__)
@@ -107,26 +108,29 @@ def _summarise(deps: Any, job: Job) -> bool:
     return True
 
 
-def _consolidate(deps: Any, job: Job) -> bool:
-    """One segment into memory. True: it may have left more."""
+def _consolidate(deps: Any, job: Job, previous: int | None) -> int | None:
+    """Return the segment's starting watermark, or None when there is no work."""
     mem = deps.memory
     if mem is None:
-        return False
+        return None
     if mem.store.hidden(job.user_id).paused:
         raise Postponed(job.user_id)
     try:
         info = deps.store.info(job.session_id)
     except LookupError:
-        return False
+        return None
     entries = deps.store.entries(job.session_id)
     state = fold(info, entries)
     through = len(state.turns) if is_idle(entries) else state.first_kept
     if through <= 0 or not unconsolidated(entries, through):
-        return False
+        return None
+    start = watermark_seq(entries)
+    if start == previous:
+        raise RuntimeError("consolidation made no progress")   # recorded as failed, not postponed
     mem.consolidate(state, gateway=deps.gateway, account=_account(deps, job.user_id),
                     first=state.first_kept, through=through,
                     language=deps.data.language(job.user_id))
-    return True
+    return start
 
 
 def _conflicts(deps: Any, job: Job) -> None:
@@ -153,8 +157,10 @@ def run_job(deps: Any, job: Job, retry: Callable[[Job, float], None] | None = No
     try:
         if deps.memory is not None and not deps.memory.background_allowed(job.user_id):
             raise Postponed(job.user_id)
+        previous = None
         for _ in range(MAX_SEGMENTS):
-            if not durable.step("wrapup.consolidate", lambda: _consolidate(deps, job)):
+            previous = durable.step("wrapup.consolidate", lambda previous=previous: _consolidate(deps, job, previous))
+            if previous is None:
                 break
         else:
             entries = deps.store.entries(job.session_id)

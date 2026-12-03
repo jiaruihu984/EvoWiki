@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from datetime import datetime
 
-from evowiki.belief.aspects import AspectEvent, Observe, PageRead
+from evowiki.belief.aspects import AspectEvent, Claim, Observe, PageRead
 from evowiki.goals.contracts import Band
 from evowiki.goals.review import _in_page_round
 from evowiki.wikiapp.events import FollowupResolved, FollowupScheduled, WikiEvent
@@ -25,6 +25,7 @@ def learning_outcomes(snap: Snapshot, events: Sequence[AspectEvent],
     间隔从同一格上一次客观答题、回想或学完开始算（半开区间 1/7/30 天）。
     只计 review: 的延迟作答，排除「考考我这页」和同刻作答。按格×作答计数，
     客观题与回想自评分列。首次作答缺少起点则不猜间隔。
+    答对后自己说「全凭直觉」的客观题不算答对（「有点印象」仍算）。
     补讲指标只使用现有 learned 后续确认事件：这是“看讲解后自称学会”的代理，
     不代表已证明系统补讲造成进步；未确认单列，不进入正确率分母。
     K 分布只涵盖学完或测过的格子，是当前模型估计。
@@ -35,6 +36,7 @@ def learning_outcomes(snap: Snapshot, events: Sequence[AspectEvent],
               for key in ("delayed_review", "recall_self_report")}
     last = {}
     studied = set()
+    guessed = {e.source_event_id for e in events if isinstance(e, Claim) and e.claim == "guess"}
     unknown_interval = 0
     for event in sorted(events, key=lambda e: e.ts):
         if event.ts > now:
@@ -54,7 +56,7 @@ def learning_outcomes(snap: Snapshot, events: Sequence[AspectEvent],
                     bucket = BUCKETS[sum(days >= d for d in (1, 7, 30))]
                     key = "recall_self_report" if obs.kind == "recall" else "delayed_review"
                     count = counts[key][bucket]
-                    count[0] += obs.polarity == "+"
+                    count[0] += obs.polarity == "+" and event.event_id not in guessed
                     count[1] += 1
             last[obs.cell] = event.ts
     learned = set()

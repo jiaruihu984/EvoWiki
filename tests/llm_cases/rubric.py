@@ -42,6 +42,7 @@ from pydantic import BaseModel
 
 from evowiki.goals.language import LANGUAGE_NAMES, Language
 from evowiki.llm.models import LLMRequest
+from tests.assistant.stream_text import visible_answer
 
 PURPOSE = "llm_cases.rubric_judge"
 PROMPT_VERSION = "rubric-judge@v1"
@@ -489,7 +490,7 @@ def assistant_answer(gateway, case: Case, *, language: Language, user_id: str,
     ev = list(run_turn(deps, info, MessageIn(text=message, selection=sel)))
     effects = [e.payload["effect"] for e in store.entries(sid) if e.type == "tool"]
     last = ev[-1]
-    return AssistantRun(answer="".join(e.text for e in ev if e.type == "text_delta"),
+    return AssistantRun(answer=visible_answer(ev),
                         last=last.type, tool_effects=effects, network=net.calls,
                         error=last.model_dump(exclude={"type"}) if last.type == "error" else None)
 

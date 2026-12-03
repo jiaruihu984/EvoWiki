@@ -156,7 +156,7 @@ MAX_NUDGES = 2                 # replies without a tool call before the round is
 KEEP_READS = 3                 # turns a read result stays verbatim in the history (then stubbed)
 READ_TOOLS = frozenset({"read_spec", "read_page", "read_k", "list_sources", "read_source",
                         "search_source"})
-WRITE_TOOLS = frozenset({"write_section", "place_component"})
+WRITE_TOOLS = frozenset({"write_section", "set_lecture", "place_component"})
 STUB_OVER = 400                # read results shorter than this are kept as they are
 MAX_TRUNCATED = 1              # truncated write replies retried per round
 # v11 (pedagogy self-check, cue asks one point, rewrite knobs) + EvoUI v2 (four tiers incl. app, learning nodes);
@@ -233,7 +233,7 @@ MAX_TRUNCATED = 1              # truncated write replies retried per round
 # v40: a concept's scope decides the layers, the page's goal decides the object (a shared node's definition still named
 #      another goal's object and 「以范围为准」 made the fish page about shrimp, evalset reuse-fish-page-no-shrimp)
 # v41 (evoui-tune): the page's pictures are drawn side by side when the writer calls finish; a decided one needs no draw_visual call
-PROMPT_VERSION = "deep@v42"
+PROMPT_VERSION = "deep@v43"
 SECTION_IN_PROMPT = 2500       # chars of each written section the hook brief shows
 # Forged tools (coding-agent RSI phase 2, plan T11): a bound `ForgeRun.tools` - the run's forged tools
 # to append to a round's built-ins, fixed for the whole run (prompt cache). `ForgeOpener(run_id,
@@ -625,7 +625,7 @@ def outline_part(spec: PageSpec, k: KView, *, goal: str | None = None) -> str:
 他的 Wiki 里的其他页面（相关时正文链接过去，不重讲）：
 {other_pages_text(spec)}
 
-学习者认可的教学原则（和教学标准冲突时以这些原则为准）：
+本页的教学原则和表达参数：
 {guidelines_text(spec)}
 
 {skill.ref("assessment")}"""

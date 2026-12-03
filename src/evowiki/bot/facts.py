@@ -11,8 +11,10 @@ Adapter rules:
 - `question_key`: `check:{page}:{sid}` stays whole (one check per section); `review:…:{id}` and
   `block:…:{rid}.{i}` drop their last `:`-segment (the per-attempt id), so repeated attempts at
   one question share a key.
-- Misconception: only block quiz answers have one, the `case` of the quiz question, found by
-  reading the block asset the reference names; anything unresolvable is None (debug log).
+- Misconception: a block quiz answer's is the `case` of the quiz question, found by reading the
+  block asset the reference names; a page check or check-mode review answer's is the section's
+  check item's misconception for the picked option (the answer's note text; an item rewritten since
+  no longer has that option). Anything unresolvable is None (debug log for blocks).
 - Due review: the numbers `wikiapp.review.review_today` computes, on the snapshot `load_in` read.
 - Goals: learning paths with a page not done (`review.goal_concepts` rule).
 - Open questions: the checked `learning.unclear` of each page-bound assistant session's newest
@@ -35,7 +37,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
-from evowiki.belief.aspects import Claim, Observe, ResolveClaim
+from evowiki.belief.aspects import AddNote, Claim, Observe, ResolveClaim
 from evowiki.bot.facts_types import (
     DueReview,
     GoalFact,
@@ -75,6 +77,7 @@ from evowiki.wikiapp.review import (
     schedule,
     sources,
 )
+from evowiki.wikiapp.state import WikiState
 from evowiki.wikiapp.views import page_title
 
 log = logging.getLogger(__name__)
@@ -129,9 +132,25 @@ def _block_question(conn: Any, user_id: str, ref: str, cache: dict[str, Any]
     return raw, case if isinstance(case, str) and case else None
 
 
+def _check_misconception(state: WikiState | None, ref: str, picked: str | None) -> str | None:
+    """The item's misconception for the picked option of a `check:{page}:{sid}` /
+    `review:{page}:{sid}:{id}` answer (the section's check as it is now), else None."""
+    parts = ref.split(":")
+    if state is None or picked is None or len(parts) < 3:
+        return None
+    rec = state.pages.get(parts[1])
+    if rec is None or rec.page is None:
+        return None
+    item = next((s.check for s in rec.page.outline.sections if s.id == parts[2]), None)
+    if item is None or not item.misconceptions or picked not in item.options:
+        return None
+    i = item.options.index(picked)
+    return None if i == item.answer else item.misconceptions[i] or None
+
+
 def _wrong_answers(conn: Any, user_id: str, events: list, now: datetime,
-                   settings: BotSettings, *, hidden_pages: set[str] | frozenset[str] = frozenset()
-                   ) -> tuple[WrongAnswer, ...]:
+                   settings: BotSettings, *, hidden_pages: set[str] | frozenset[str] = frozenset(),
+                   state: WikiState | None = None) -> tuple[WrongAnswer, ...]:
     if dreaming.paused(conn, user_id):
         return ()
     refuted = {e.claim_event_id for e in events
@@ -140,6 +159,7 @@ def _wrong_answers(conn: Any, user_id: str, events: list, now: datetime,
                if isinstance(e, Claim) and e.claim == "slip" and e.event_id not in refuted}
     since = now - timedelta(days=settings.wrong_days)
     cache: dict[str, Any] = {}
+    picked = {(e.cell, e.evidence_ref): e.text for e in events if isinstance(e, AddNote)}
     unresolved: dict[tuple[str, str], list[Observe]] = {}
     questions: dict[str, tuple[str, str | None]] = {}
     # Stable sorting preserves append order for attempts recorded at the same instant.
@@ -148,8 +168,12 @@ def _wrong_answers(conn: Any, user_id: str, events: list, now: datetime,
                 or e.observation.kind not in WRONG_KINDS or not since <= e.ts <= now):
             continue
         ref = e.observation.evidence_ref
-        questions[e.event_id] = (_block_question(conn, user_id, ref, cache)
-                                 if ref.startswith("block:") else (question_key(ref), None))
+        if ref.startswith("block:"):
+            questions[e.event_id] = _block_question(conn, user_id, ref, cache)
+        else:
+            misc = (_check_misconception(state, ref, picked.get((e.observation.cell, ref)))
+                    if e.observation.kind == "check" else None)
+            questions[e.event_id] = question_key(ref), misc
         key = e.observation.cell, questions[e.event_id][0]
         if e.observation.polarity == "+":
             unresolved[key] = []
@@ -340,7 +364,7 @@ def load_facts(conn: Any, user_id: str, *, now: datetime, settings: BotSettings)
     events = [s.event for s in aspect_events(conn, user_id, upto_seq=snap.aspect_seq)]
 
     wrong = _wrong_answers(conn, user_id, events, now, settings,
-                           hidden_pages=state.trashed_pages)
+                           hidden_pages=state.trashed_pages, state=state)
 
     done = _done_today(events, now, settings.timezone)
     plan = schedule(snap.k, now, sources(state), goal_concepts(state), state.review,

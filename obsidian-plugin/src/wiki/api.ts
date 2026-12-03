@@ -58,6 +58,8 @@ export interface WikiApi {
   getPage(pageId: string): Promise<PageOut>;
   fold(pageId: string, sid: string, folded: boolean): Promise<SectionOut>;
   pin(pageId: string, sid: string, pinned: boolean): Promise<SectionOut>;
+  /** POST /wiki/pages/{id}/sections/{sid}/keys: key sentences and lecture beats for the section's current body. */
+  lectureKeys(pageId: string, sid: string): Promise<SectionOut>;
   /** `artifactId` = the section version the user was shown (RSI feedback targets exactly that); absent = not sent. */
   feedbackKnow(pageId: string, sid: string, artifactId?: string | null): Promise<FeedbackOut>;
   answerCheck(pageId: string, sid: string, choice: number, artifactId?: string | null): Promise<CheckAnswerOut>;
@@ -300,6 +302,9 @@ export class HttpWikiClient implements WikiApi {
   pin(pageId: string, sid: string, pinned: boolean): Promise<SectionOut> {
     return this.call("POST", `${section(pageId, sid)}/pin`, { pinned });
   }
+  lectureKeys(pageId: string, sid: string): Promise<SectionOut> {
+    return this.call("POST", `${section(pageId, sid)}/keys`);
+  }
   feedbackKnow(pageId: string, sid: string, artifactId?: string | null): Promise<FeedbackOut> {
     return this.call("POST", `${section(pageId, sid)}/feedback`, withArtifact({ kind: "know" }, artifactId));
   }
@@ -504,6 +509,12 @@ export class HttpWikiClient implements WikiApi {
 
   listSources(): Promise<SourceOut[]> { return this.call("GET", "/wiki/sources"); }
   getSource(sourceId: string): Promise<SourceDetail> { return this.call("GET", source(sourceId)); }
+  previewSource(id: string, offset: number): Promise<import("../generated/sources").SourcePreview> {
+    return this.call("GET", `${source(id)}/preview?offset=${offset}`);
+  }
+  searchSource(id: string, query: string): Promise<import("../generated/sources").SourceSearchOut> {
+    return this.call("POST", "/wiki/sources/search", { source_ids: [id], query });
+  }
   pageExam(pageId: string): Promise<PageExamOut> { return this.call("GET", `${page(pageId)}/exam`); }
   examSelf(itemId: string, result: ExamSelfIn["result"]): Promise<ExamSelfOut> {
     return this.call("POST", `/wiki/exam/items/${enc(itemId)}/self`, { result });

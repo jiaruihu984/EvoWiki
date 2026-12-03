@@ -3,7 +3,8 @@
 import json
 import sys
 import uuid
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import evowiki_backup as cli
@@ -137,8 +138,6 @@ def test_migration_backup_of_brand_new_database_has_empty_schema_inventory(db_ur
         assert manifest["migrations"] == [] and manifest["inventory"] == {}
         assert "predates" in backup.status(cfg)["warning"]
         assert cfg.ledger.read_text(encoding="utf-8") == ""
-        from datetime import timedelta
-
         from evowiki.store.migrate import migrate
         with psycopg.connect(cfg.url) as conn:
             migrate(conn)
@@ -153,29 +152,47 @@ def test_migration_backup_of_brand_new_database_has_empty_schema_inventory(db_ur
 
 
 def test_restore_old_dump_replays_latest_forget_ledger_and_preserves_clean_content(
-        db_url, app_db_url, pool, tmp_path, monkeypatch):
+        db_url, app_db_url, pool, services, client, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
     from evowiki.memory.forget import PLACEHOLDER
-    from evowiki.service.deps import default_new_id
-    from evowiki.sources.models import SourceRow
-    from evowiki.sources.store import add_use, insert_source
-    from evowiki.wikiapp.llm import require
+    from evowiki.service import deps
+    from evowiki.service.app import create_app
+    from evowiki.sources.excerpts import PooledSourceExcerpts
+    from evowiki.sources.models import LinkRow, SourceRow
+    from evowiki.sources.store import add_use, insert_source, replace_links, sections
     from evowiki.wikiapp.repo import PgRepo
     from tests.memory.forget_world import TAINTED, build
-    from tests.runtime.helpers import seed_runtime
-    from tests.wikiapp.flat_goal import flat_goal, flat_page
+    from tests.service.conftest import H, signup
+    from tests.service.test_source_render_api import BOOK, first_page, make_goal, page
+    from tests.wikiapp.goal_script import auto_probe
     from tests.wikiapp.script import Script
-    from tests.wikiapp.test_goal import BACKGROUND, GOAL, INTAKE_1, script_diag
 
-    seed_runtime(pool)
+    headers = H("u1")
+    script = Script()
+    auto_probe(script)
+    services.gateway = script.gateway()
+    services.page_writing = replace(services.page_writing, sources=PooledSourceExcerpts(pool))
+    journey = client, script, services
+    signup(client)
+    source_id, path_id = make_goal(journey)
+    with pool.connection() as conn:
+        section = next(s for s in sections(conn, "u1", source_id) if s.title == "1.1 向量加法")
+        replace_links(conn, "u1", ["c3"],
+                      [LinkRow("c3", section.section_id, source_id, "teaches", "intake")],
+                      by="intake", now=services.clock())
+    page_id = first_page(journey, path_id)
+    assert [s.id for s in page(client, page_id).sources] == [source_id]
+    expected_step = client.get("/wiki/progress", headers=headers).json()["today"]
+    assert (expected_step["kind"], expected_step["page_id"]) == ("read", page_id)
+    repo = PgRepo(pool)
+    check = next(s.check for s in repo.load("u1").state.pages[page_id].page.outline.sections if s.id == "s4")
+    answered = client.post(f"/wiki/pages/{page_id}/checks/s4", headers=headers,
+                           json={"choice": (check.answer + 1) % len(check.options)})
+    assert answered.status_code == 200 and answered.json()["correct"] is False, answered.text
+    expected_page = repo.load("u1").state.pages[page_id]
     world = build(pool, tmp_path)
     world.ledger.path.write_text("", encoding="utf-8")
-    script = Script()
-    script.push("goals.intake", INTAKE_1)
-    script_diag(script)
-    repo, gateway, at = PgRepo(pool), require(script.gateway(), "u1"), datetime.now(UTC)
-    draft = flat_goal(repo, gateway, "u1", GOAL, BACKGROUND, now=at, new_id=default_new_id)
-    page_id = flat_page(repo, gateway, "u1", draft.draft.draft_id, now=at, new_id=default_new_id)
-    expected_page = repo.load("u1").state.pages[page_id]
     # Reference with binary attachment data, preserved byte for byte by custom pg_dump.
     with pool.connection() as conn:
         for sid in ("keep-src", "secret-src"):
@@ -209,12 +226,13 @@ def test_restore_old_dump_replays_latest_forget_ledger_and_preserves_clean_conte
            "EVOWIKI_FORGET_LEDGER": str(world.ledger.path), "EVOWIKI_EMBEDDER": "hash",
            "EVOWIKI_VAULT": str(original_vault), "EVOWIKI_PG_DUMP": cfg.pg_dump}
     target = tmp_path / "restored"
-    from evowiki.service import deps
     build_services = deps.build_services
+    restored_env = {}
 
     def isolated_services(safe_env):
         assert safe_env["EVOWIKI_VAULT"] == str(target / "validation-vault")
         assert (target / "validation-vault" / ".obsidian").is_dir()
+        restored_env.update(safe_env)
         return build_services(safe_env)
     monkeypatch.setattr(deps, "build_services", isolated_services)
     try:
@@ -232,14 +250,37 @@ def test_restore_old_dump_replays_latest_forget_ledger_and_preserves_clean_conte
             assert conn.execute("select data from source_file where source_id='keep-src'").fetchone()[0] == b"pdf-test"
             assert conn.execute("select count(*) from source_file where source_id='secret-src'").fetchone()[0] == 0
             assert conn.execute("select count(*) from assistant_session where session_id='D'").fetchone()[0] == 1
-        from evowiki.store.db import make_pool
-        restored_pool = make_pool(make_conninfo(app_db_url, dbname=database), min_size=1, max_size=2)
+        review_time = services.clock() + timedelta(days=63)
+        restored_services = build_services(restored_env, clock=lambda: review_time)
+        restored_services.durable = None
         try:
-            restored_state = PgRepo(restored_pool).load("u1").state
+            restored_repo = PgRepo(restored_services.pool)
+            restored_state = restored_repo.load("u1").state
             assert restored_state.pages[page_id] == expected_page
-            assert any(m.goal == GOAL for m in restored_state.maps.values())
+            with TestClient(create_app(restored_services), base_url="http://127.0.0.1") as restored:
+                step = restored.get("/wiki/progress", headers=headers).json()["today"]
+                assert (step["kind"], step["path_id"], step["page_id"]) == ("read", path_id, page_id)
+                (citation,) = page(restored, step["page_id"]).sources
+                assert citation.id == source_id and citation.deleted is False
+                original = restored.get(f"/wiki/sources/{citation.id}/file", headers=headers)
+                assert original.status_code == 200 and original.content == BOOK.encode("utf-8")
+                assert restored.get("/wiki/sources/secret-src/file", headers=headers).status_code == 404
+
+                today = restored.get("/wiki/review/today", headers=headers).json()
+                card = next(c for c in today["items"] if check.cell in c["cells"])
+                assert card["page_id"] == page_id
+                grade = {key: card[key] for key in ("cell", "cells", "page_id", "section_id")}
+                if card["mode"] == "check":
+                    grade["choice"] = next(s.check.answer for s in expected_page.page.outline.sections
+                                           if s.id == card["section_id"])
+                else:
+                    grade["grade"] = "recalled"
+                graded = restored.post("/wiki/review/grade", headers=headers, json=grade)
+                assert graded.status_code == 200, graded.text
+                assert restored_repo.load("u1").k.memory(check.cell).last_tested == review_time
+                assert restored.get("/wiki/review/today", headers=headers).json()["done_today"] == today["done_today"] + 1
         finally:
-            restored_pool.close()
+            restored_services.pool.close()
         assert json.loads((target / "restore-report.json").read_text(encoding="utf-8"))["content_verified"]
     finally:
         with psycopg.connect(make_conninfo(db_url, dbname="postgres"), autocommit=True) as conn:

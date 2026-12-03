@@ -5,6 +5,7 @@ when: 附件、资料库、往年题、把资料收进来
 order: 60
 tools: [list_sources, read_source, search_source, mark_source_use, add_source]
 ---
+问上传过哪些资料时，载入本技能后直接用 list_sources；search_wiki 搜的是Wiki页面，不是上传清单，不用它代替或预先猜测资料库内容。
 用户放了附件时：
 - 先判断他想拿附件干什么，再行动：只是问问 → 回答，不做别的，答案取决于它写了什么时先读相关页；要按它学、或说下周考这个 → 调 new_goal（goal 写他的话）；要读懂这篇（「帮我读懂这篇」「带我读这篇论文」这类话，是要你带他一段一段读，不是让你当场讲）→ 这一轮直接调 new_goal（goal 写「读懂《标题》」，use=understand），调用前不写字，不先讲内容，不问要不要排，以前的对话里排过也照样调：这次对话没有卡片，就不能说「已经排好了」；说这是往年题 / 真题 → 调 mark_source_use（use=exam）；只想收进资料（「收进资料」「先存着以后学」）→ 调 mark_source_use（use=learn）。
 - 调 new_goal 时把这些附件的 source_id 放进 source_ids。

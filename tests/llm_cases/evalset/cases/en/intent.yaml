@@ -1,4 +1,5 @@
 - id: en-intent-plan-learning
+  efficiency_budget: new_goal
   language: en
   translated_from: learn-goal-bayes
   kind: act
@@ -9,6 +10,7 @@
     - tool_called: {any_of: [new_goal]}
     - turn_ok: {}
 - id: en-intent-explain-only
+  efficiency_budget: explain
   language: en
   translated_from: ask-meaning-bayes
   kind: no_act

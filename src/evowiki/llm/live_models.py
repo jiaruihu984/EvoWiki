@@ -1,0 +1,199 @@
+"""Each configured provider's current chat models, priced from LiteLLM's open price list.
+
+At `serve` start: every configured provider's model list (its own `/models` endpoint, the
+server's key), kept when LiteLLM's `model_prices_and_context_window.json` prices it as a chat
+model that is not deprecated. The result (names per provider, prices, reasoning / vision hints)
+is written to `.evowiki-run/cache/live-models.json`; `catalog.model_specs` and the service's price
+table read it through `EVOWIKI_LIVE_MODELS_FILE`. A provider whose list fails keeps the built-in
+catalog (logged); the price list is cached for a day and its last good copy is reused offline.
+`prices.toml` and `EVOWIKI_PRICES_FILE` still win over LiteLLM for any model they price."""
+
+import json
+import logging
+import time
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime
+from functools import lru_cache
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from evowiki.llm.catalog import PROVIDERS, configured
+
+if TYPE_CHECKING:
+    from evowiki.llm.prices import PriceTable
+
+log = logging.getLogger(__name__)
+
+LITELLM_URL = ("https://raw.githubusercontent.com/BerriAI/litellm/main/"
+               "model_prices_and_context_window.json")
+ENV = "EVOWIKI_LIVE_MODELS_FILE"
+PRICE_MAX_AGE_S = 86_400
+TIMEOUT_S = 10.0
+
+# Where LiteLLM keeps each provider's models (first hit wins).
+_LITELLM_PREFIXES = {"anthropic": ("", "anthropic/"), "openai": ("", "openai/"),
+                     "gemini": ("gemini/",), "deepseek": ("deepseek/",),
+                     "kimi": ("moonshot/",), "glm": ("zai/",)}
+# A provider's own text models start with its family name (Gemini also lists Lyria, Genie...).
+_FAMILY = {"anthropic": ("claude-",), "deepseek": ("deepseek-",), "gemini": ("gemini-",),
+           "openai": ("gpt-", "chatgpt-", "o1", "o3", "o4"), "kimi": ("kimi-", "moonshot-"), "glm": ("glm-",)}
+# Model ids a provider lists that are not text chat models (LiteLLM may still call them "chat").
+_NOT_CHAT = ("embedding", "tts", "image", "audio", "realtime", "live", "transcribe", "search",
+             "computer-use", "robotics", "gemma", "aqa", "moderation", "whisper", "dall-e", "sora",
+             "customtools", "-latest")
+# Levels a reasoning model gets when the built-in catalog does not know it.
+_REASONING = ("low", "medium", "high")
+
+Getter = Callable[[str, Mapping[str, str]], Any]   # (url, headers) -> parsed JSON
+
+
+def _http_get(url: str, headers: Mapping[str, str]) -> Any:
+    import httpx
+
+    r = httpx.get(url, headers=dict(headers), timeout=TIMEOUT_S, follow_redirects=False)
+    r.raise_for_status()
+    return r.json()
+
+
+def provider_models(provider: str, env: Mapping[str, str], get: Getter = _http_get) -> list[str]:
+    """The ids `provider`'s `/models` lists (Anthropic paginated; Gemini's `models/` dropped)."""
+    s = PROVIDERS[provider]
+    base = (env.get(s.base_url_env) or s.base_url).rstrip("/")
+    key = env[s.key_env]
+    if provider == "anthropic":
+        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+        out: list[str] = []
+        after = None
+        for _ in range(20):
+            page = get(f"{base}/v1/models?limit=1000" + (f"&after_id={after}" if after else ""), headers)
+            out += [m["id"] for m in page["data"]]
+            if not page.get("has_more"):
+                return out
+            after = page["last_id"]
+        raise RuntimeError("anthropic /v1/models did not end")
+    page = get(f"{base}/models", {"Authorization": f"Bearer {key}"})
+    return [m["id"].removeprefix("models/") for m in page["data"]]
+
+
+def litellm_prices(cache: Path, get: Getter = _http_get, now: Callable[[], float] = time.time) -> dict:
+    """LiteLLM's price list: the cached copy while younger than a day, else downloaded (the stale
+    copy when the download fails, nothing when there is none)."""
+    if cache.exists() and now() - cache.stat().st_mtime < PRICE_MAX_AGE_S:
+        return json.loads(cache.read_text(encoding="utf-8"))
+    try:
+        data = get(LITELLM_URL, {"Accept": "application/json"})
+        if not isinstance(data, dict):
+            raise TypeError("price list is not an object")
+    except Exception:
+        if cache.exists():
+            log.warning("LiteLLM price list download failed; using the copy from %s", cache, exc_info=True)
+            return json.loads(cache.read_text(encoding="utf-8"))
+        raise
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(data), encoding="utf-8")
+    return data
+
+
+def _entry(provider: str, model: str, table: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    for prefix in _LITELLM_PREFIXES.get(provider, ()):
+        hit = table.get(prefix + model)
+        if isinstance(hit, dict):
+            return hit
+    return None
+
+
+def _usable(provider: str, model: str, entry: Mapping[str, Any] | None, today: date) -> bool:
+    if not model.lower().startswith(_FAMILY.get(provider, ("",))) or entry is None or entry.get("mode") != "chat" or any(p in model.lower() for p in _NOT_CHAT):
+        return False
+    if not all(isinstance(entry.get(k), int | float) for k in ("input_cost_per_token", "output_cost_per_token")):
+        return False
+    gone = entry.get("deprecation_date")
+    return not (isinstance(gone, str) and gone[:10] <= today.isoformat())
+
+
+def _price(entry: Mapping[str, Any]) -> dict[str, float]:
+    out = {"input_per_mtok": entry["input_cost_per_token"] * 1e6,
+           "output_per_mtok": entry["output_cost_per_token"] * 1e6}
+    for src, dst in (("cache_read_input_token_cost", "cache_read_per_mtok"),
+                     ("cache_creation_input_token_cost", "cache_write_per_mtok")):
+        if isinstance(entry.get(src), int | float):
+            out[dst] = entry[src] * 1e6
+    return out
+
+
+def discover(env: Mapping[str, str], cache_dir: Path, get: Getter = _http_get,
+             today: date | None = None) -> dict:
+    """{"models": {provider: [model]}, "prices": {"provider:model": {...}},
+    "hints": {"provider/model": {"reasoning": bool, "vision": bool}}} for the configured
+    providers whose list could be read (openai_compatible is the user's own server: skipped)."""
+    today = today or datetime.now(UTC).date()
+    table = litellm_prices(cache_dir / "litellm-prices.json", get)
+    providers = [p for p in PROVIDERS if p != "openai_compatible" and configured(p, env)]
+
+    def one(p: str) -> tuple[str, list[str] | None]:
+        try:
+            return p, provider_models(p, env, get)
+        except Exception as exc:  # noqa: BLE001 - the built-in catalog stays; never the key in the log
+            log.warning("could not list %s models (%s); its built-in models stay", p, type(exc).__name__)
+            return p, None
+
+    out: dict[str, dict] = {"models": {}, "prices": {}, "hints": {}}
+    with ThreadPoolExecutor(max_workers=max(1, len(providers))) as pool:
+        for p, names in pool.map(one, providers):
+            if names is None:
+                continue
+            kept = []
+            for m in dict.fromkeys(names):
+                e = _entry(p, m, table)
+                if not _usable(p, m, e, today):
+                    continue
+                kept.append(m)
+                out["prices"][f"{p}:{m}"] = _price(e)
+                out["hints"][f"{p}/{m}"] = {"reasoning": bool(e.get("supports_reasoning")),
+                                           "vision": bool(e.get("supports_vision"))}
+            out["models"][p] = kept
+    return out
+
+
+def write(env: Mapping[str, str], path: Path, get: Getter = _http_get) -> dict[str, str]:
+    """Discover, write `path`, and return env with EVOWIKI_LIVE_MODELS_FILE pointing at it; the
+    env unchanged when discovery fails as a whole (no price list, no cached copy)."""
+    try:
+        found = discover(env, path.parent, get)
+    except Exception:
+        log.warning("live model lists unavailable; the built-in catalog is used", exc_info=True)
+        return dict(env)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(found, ensure_ascii=False, indent=1), encoding="utf-8")
+    counts = ", ".join(f"{p} {len(m)}" for p, m in found["models"].items())
+    log.info("live model lists: %s", counts or "none")
+    return {**env, ENV: str(path)}
+
+
+def load(env: Mapping[str, str]) -> dict:
+    """The file `write` made, or empty lists when there is none."""
+    name = env.get(ENV)
+    if not name:
+        return {"models": {}, "prices": {}, "hints": {}}
+    return _read(name, Path(name).stat().st_mtime)
+
+
+@lru_cache(maxsize=4)
+def _read(name: str, mtime: float) -> dict:
+    return json.loads(Path(name).read_text(encoding="utf-8"))
+
+
+def level_hint(provider: str, model: str, env: Mapping[str, str]) -> tuple[tuple[str, ...] | None, bool | None]:
+    """(levels, vision) LiteLLM gives a discovered model the catalog does not know; None = no hint."""
+    hint = load(env)["hints"].get(f"{provider}/{model}")
+    if hint is None:
+        return None, None
+    return (_REASONING if hint["reasoning"] else ("default",)), hint["vision"]
+
+
+def live_prices(env: Mapping[str, str]) -> "PriceTable":
+    """LiteLLM's prices of the discovered models (empty without the file)."""
+    from evowiki.llm.prices import Price, PriceTable
+
+    return PriceTable({key: Price(**p) for key, p in load(env)["prices"].items()})

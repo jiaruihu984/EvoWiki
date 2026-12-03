@@ -122,7 +122,7 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
 
     fill(settings);
     drawSummary(summary, u);
-    body.replaceChildren(summary, el("p", "", () => (USAGE_COPY.billingNotice)), rows, confirm, status);
+    body.replaceChildren(summary, el("p", "", () => (USAGE_COPY.billingNotice)), rows, ...(deps.deferConfirmation ? [] : [confirm]), status);
   };
 
   const load = (): void => {

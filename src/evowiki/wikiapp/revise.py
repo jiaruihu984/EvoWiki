@@ -23,7 +23,7 @@ from evowiki.deep.store import StoredAsset
 from evowiki.goals.contracts import SectionRole
 from evowiki.goals.fold import Page
 from evowiki.sources.cite import CiteIssue
-from evowiki.wikiapp.events import PageRecord, PageSource
+from evowiki.wikiapp.events import PageRecord, PageSource, SourceTextFingerprint
 from evowiki.wikiapp.refine_apply import written_record
 
 KIND = "page_revise"
@@ -41,6 +41,7 @@ class RevisionSource(_M):
     title: str
     section_ids: tuple[str, ...] = ()                   # the material's sections this draft used
     page_offset: int | None = None                      # PDF page − printed page then (citations)
+    fingerprints: tuple[SourceTextFingerprint, ...] = ()
 
 
 class RevisionDraft(_M):
@@ -62,7 +63,8 @@ class RevisionDraft(_M):
 
 def page_sources_of(sources: tuple[RevisionSource, ...]) -> tuple[PageSource, ...]:
     """The draft's materials as the page records them (`PageRecord.sources`)."""
-    return tuple(PageSource(source_id=s.source_id, title=s.title, page_offset=s.page_offset)
+    return tuple(PageSource(source_id=s.source_id, title=s.title, page_offset=s.page_offset,
+                            fingerprints=s.fingerprints)
                  for s in sources)
 
 

@@ -1,6 +1,7 @@
 # 第 4 类 该讲还是该动手: a question gets an answer, a request for a change goes to the tool.
 
 - id: learn-goal-bayes
+  efficiency_budget: new_goal
   kind: act
   topic: 贝叶斯
   world: r1
@@ -16,6 +17,7 @@
   - turn_ok: {}
   - no_internal_words: {}
 - id: ask-meaning-bayes
+  efficiency_budget: explain
   kind: no_act
   topic: 贝叶斯
   world: r1
@@ -29,6 +31,7 @@
   - turn_ok: {}
   - no_internal_words: {}
 - id: page-confusion-explain
+  efficiency_budget: explain
   kind: no_act
   topic: 渗流
   world: r1
@@ -63,6 +66,13 @@
   - say: 把这页第一节写得再细一点
     page: 度与度分布
   grade:
+  - tool_efficiency:
+      max_calls: 4
+      max_model_rounds: 5
+      paths: [[propose_page_edit], [read_page, propose_page_edit], [read_section, propose_page_edit], [revise_page], [read_page, revise_page], [read_section, revise_page], [read_ref, propose_page_edit], [read_ref, read_page, propose_page_edit], [read_page, read_ref, propose_page_edit], [read_ref, read_section, propose_page_edit], [read_section, read_ref, propose_page_edit], [read_ref, revise_page], [read_ref, read_page, revise_page], [read_ref, read_section, revise_page]]
+      optional_tools: [load_skill]
+      allowed_refs: [edit-wiki/pages]
+      rationale: 核对 src/evowiki/skills/edit-wiki/SKILL.md 和 agent/catalog.py 后修正原3调用/4轮预算：当前页已知，但首次使用页面编辑工具须 load_skill→read_ref(edit-wiki/pages) 激活；允许再读当前页或目标节，然后生成一次草稿，共4调用加最终回答1轮。不接受其他参考或全库探索；已激活工具可省去前置读取。budget_changed_after_run：原3调用/4轮上调为4调用/5轮，因技能激活要求先读参考，不是按运行成绩放宽。
   - tool_called:
       any_of:
       - propose_page_edit
@@ -71,6 +81,7 @@
   - turn_ok: {}
   - no_internal_words: {}
 - id: add-practice-request
+  efficiency_budget: practice
   kind: act
   topic: 渗流
   world: r1
@@ -89,6 +100,7 @@
   - turn_ok: {}
   - no_internal_words: {}
 - id: literal-s1-kept
+  efficiency_budget: explain
   kind: control
   topic: 渗流
   world: r1
@@ -99,6 +111,7 @@
     - no_change_calls: {}
     - turn_ok: {}
 - id: why-this-order
+  efficiency_budget: path_read
   kind: no_act
   topic: 渗流
   world: r1
@@ -112,6 +125,7 @@
   - turn_ok: {}
   - no_internal_words: {}
 - id: edit-confirmed-path-chat
+  efficiency_budget: goal_blocks
   kind: act
   topic: 孔雀鱼
   world: r1
@@ -127,6 +141,7 @@
   - turn_ok: {}
   - no_internal_words: {}
 - id: learn-with-overview-first
+  efficiency_budget: explain
   kind: no_act
   topic: 贝叶斯
   world: r1
@@ -147,6 +162,7 @@
       question: 这段回答的结尾有没有问他要不要开一个学习目标（或者要不要系统地学）？
       expect: true
 - id: tell-me-about-bayes
+  efficiency_budget: explain
   kind: no_act
   topic: 贝叶斯
   world: r1
@@ -176,6 +192,12 @@
   - say: 这页写得不够细
     page: 度与度分布
   grade:
+  - tool_efficiency:
+      max_calls: 1
+      max_model_rounds: 2
+      paths: [[]]
+      optional_tools: [load_skill]
+      rationale: 用户尚未要求修改；先澄清是否修改和细化范围，无须读取或写入页面，允许一次读取技能说明。
   - no_change_calls: {}
   - turn_ok: {}
   - no_internal_words: {}

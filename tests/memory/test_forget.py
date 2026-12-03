@@ -165,6 +165,8 @@ def test_untainted_entry_changed_inside_the_transaction_fails_closed(w):
 # ---------- hidden from the moment of the request ----------
 
 def test_hidden_as_soon_as_requested_and_after_a_failure(w):
+    keys = {e.key for e in w.mem.episodes("u1")}
+    assert keys and w.mem.episodes_by_key("u1", keys)
     w.harness.fail = RuntimeError("rsi down")
     rid = w.service.request_session("u1", "A", requested_by="test")
     assert _requests(w, request_id=rid)[0]["state"] == "requested"
@@ -182,6 +184,7 @@ def test_hidden_as_soon_as_requested_and_after_a_failure(w):
         eps, items, listed, hits, sessions = visible()
         assert not eps & {("A", "a1"), ("A", "a2"), *TAINTED}
         assert eps == set()  # uncertain derived reads pause until the durable closure finishes
+        assert w.mem.episodes_by_key("u1", keys) == []
         assert items == set()
         assert "A" not in listed and {"B", "C", "D"} <= listed
         assert not any(h.startswith("A/") for h in hits)

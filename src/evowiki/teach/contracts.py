@@ -207,7 +207,10 @@ class PageFeedbackIn(BaseModel):
 SignalKind = Literal["section_know", "section_deeper", "section_other", "page_feedback", "note_edit",
                      "assistant_selection", "check_answer", "review_grade", "expand", "proposal_decision",
                      "card_feedback", "check_unclear", "block_result", "assistant_rejected",
-                     "assistant_rated", "user_complaint", "page_fit"]
+                     "assistant_rated", "user_complaint", "page_fit", "answer_confidence"]
+# answer_confidence: after a right answer (page check or review check card) the learner said how sure
+# he was: text = 完全掌握 / 有点印象 / 全凭直觉, outcome 1 / 0.5 / 0 (the review grades' slots); the
+# answer's own check_answer / review_grade signal stays as recorded.
 # page_fit: the learner pressed 基本合适 at the end of a page (POST /wiki/pages/{id}/fit).
 # block_result: an EvoUI block's results came back (POST /wiki/assets/{id}/results): text = quiz
 # summary + final state, outcome = the quiz score (None without a quiz).
@@ -235,7 +238,7 @@ EVIDENCE: dict[str, EvidenceType] = {
     "check_answer": "medium", "block_result": "medium", "user_complaint": "medium",
     "review_grade": "medium_weak", "assistant_rated": "weak", "assistant_rejected": "not_quality",
     "note_edit": "edit_diff", "expand": "very_weak", "assistant_selection": "very_weak",
-    "proposal_decision": "very_weak", "page_fit": "very_weak"}
+    "proposal_decision": "very_weak", "page_fit": "very_weak", "answer_confidence": "medium_weak"}
 assert set(EVIDENCE) == set(get_args(SignalKind)), "every signal kind has an evidence type"
 CardFeedbackKind = Literal["unclear", "wrong", "too_easy", "drop"]   # 复习卡「这张卡有问题…」
 

@@ -81,8 +81,15 @@ export const EMBED_FENCE = "embedded-html";
 export const INTERACTIVE_MIN_HEIGHT = 400;
 export const INTERACTIVE_MAX_HEIGHT = 1600;
 export const INTERACTIVE_MAX_BYTES = 600000;
-export const FOLLOWUP_CHOICES = ["slip", "learned", "unclear"] as const;
+export const FOLLOWUP_CHOICES = ["slip", "learned", "unclear", "sure", "vague", "guess"] as const;
 export type FollowupChoice = (typeof FOLLOWUP_CHOICES)[number];
+/** Follow-up choices after a wrong answer. */
+export const WRONG_CHOICES = ["slip", "learned", "unclear"] as const;
+export type WrongChoice = (typeof WRONG_CHOICES)[number];
+/** Follow-up choices after a right check answer (page check or check-mode review card). */
+export const CONFIDENCE_CHOICES = ["sure", "vague", "guess"] as const;
+export type ConfidenceChoice = (typeof CONFIDENCE_CHOICES)[number];
+export const CONFIDENCE_LABEL = { sure: "完全掌握", vague: "有点印象", guess: "全凭直觉" } as const;
 export const WRITE_STATES = ["queued", "planning", "writing", "done", "failed", "undone", "unwritten"] as const;
 export type WriteState = (typeof WRITE_STATES)[number];
 /** The longest saved prompt (bot/prompts.py MAX_CHARS). */
@@ -346,6 +353,7 @@ export interface PageOut {
   hand_edit: HandEditMarkOut | null;
   rewriting: boolean;
   sources: PageSourceOut[];
+  source_changed: string[];
 }
 
 /** wikiapp/wiki_schemas.py FoldIn */
@@ -360,6 +368,9 @@ export interface SectionOut {
   role: SectionRole;
   cue: string;
   body: string;
+  keys: ReadingKey[];
+  lecture_beats: LectureBeat[];
+  lecture_targets: LectureTarget[];
   note_body: string | null;
   folded: boolean;
   fold_locked: boolean;
@@ -369,6 +380,7 @@ export interface SectionOut {
   why: string;
   cells: CellOut[];
   lookups: string[];
+  citations: CitationGroupOut[];
   check: CheckOut | null;
   artifact_id: string | null;
   fingerprint: string;
@@ -459,6 +471,7 @@ export interface CheckAnswerOut {
   correct_index: number;
   change: ChangeOut;
   answer_ref: string;
+  misconception: string | null;
 }
 
 /** wikiapp/wiki_schemas.py CheckFollowupIn */
@@ -481,6 +494,7 @@ export interface CheckFollowupOut {
   suggest: SuggestedPageOut | null;
   quote: AssistantQuoteOut | null;
   signal_id: string | null;
+  change: ChangeOut | null;
   llm_calls: number;
 }
 
@@ -734,6 +748,7 @@ export interface ReviewGradeOut {
   page_id: string | null;
   change: ChangeOut;
   answer_ref: string;
+  misconception: string | null;
 }
 
 /** wikiapp/wiki_schemas.py AssetGeneratedIn */
@@ -1434,6 +1449,38 @@ export interface PageSourceOut {
   deleted: boolean;
 }
 
+/** goals/reading_annotations.py ReadingKey */
+export interface ReadingKey {
+  quote: string;
+  occurrence: number;
+  id: string;
+}
+
+/** goals/reading_annotations.py LectureBeat */
+export interface LectureBeat {
+  id: string;
+  kind: "board" | "narration";
+  target_ids: string[];
+  narration: string;
+  ink: "dot" | "line" | "box" | "hl" | "none";
+  keep: boolean;
+}
+
+/** goals/reading_annotations.py LectureTarget */
+export interface LectureTarget {
+  quote: string;
+  occurrence: number;
+  id: string;
+  kind: "heading" | "math" | "figure" | "definition";
+}
+
+/** wikiapp/wiki_schemas.py CitationGroupOut */
+export interface CitationGroupOut {
+  id: string;
+  mark: string;
+  passages: CitationPassageOut[];
+}
+
 /** wikiapp/wiki_schemas.py CheckOut */
 export interface CheckOut {
   stem: string;
@@ -2024,6 +2071,17 @@ export interface ReviewFirstOut {
   name: string;
   page_id: string | null;
   page_title: string;
+}
+
+/** wikiapp/wiki_schemas.py CitationPassageOut */
+export interface CitationPassageOut {
+  source_id: string;
+  source_title: string;
+  page: number | null;
+  printed_page: string;
+  quote: string;
+  has_locator: boolean;
+  deleted: boolean;
 }
 
 /**

@@ -80,3 +80,19 @@ def test_first_answer_unknown_interval_and_exact_bucket_boundaries():
     out = learning_outcomes(repo.load("u"), events, [], now=NOW + timedelta(days=40))
     assert out["review_without_interval"] == 1
     assert [b["total"] for b in out["delayed_review"].values()] == [0, 1, 1, 1]
+
+
+def test_a_right_review_answer_he_called_a_guess_is_not_counted_right():
+    from evowiki.belief.aspects import Claim
+    from evowiki.wikiapp.learning_outcomes import learning_outcomes
+
+    events = [DefineConcept(event_id="d", ts=NOW, concept_id="c", aspects=("term",)),
+              PageRead(event_id="p", ts=NOW, cell="c.term"),
+              answer("a", 2), answer("b", 3),
+              Claim(event_id="g", ts=NOW + timedelta(days=3), claim="guess", cell="c.term",
+                    source_event_id="b")]
+    repo = MemoryRepo.of_logs("u", [], events)
+    out = learning_outcomes(repo.load("u"), events, [], now=NOW + timedelta(days=4))
+    assert out["delayed_review"]["1-7天"]["correct"] == 1
+    assert out["delayed_review"]["不足1天"]["total"] == 0
+    assert out["delayed_review"]["1-7天"]["total"] == 2

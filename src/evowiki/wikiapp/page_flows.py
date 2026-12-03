@@ -114,7 +114,7 @@ def durable_writing(w: Writing | None, repo: DurableRepo) -> Writing | None:
             writer, checker=DurableChecker(writer.checker),
             library=DurableLibrary(writer.library) if writer.library is not None else None,
             images=DurableImages(writer.images) if writer.images is not None else None)
-    specs = WikiSpecSource(repo) if isinstance(w.specs, WikiSpecSource) else w.specs
+    specs = WikiSpecSource(repo, w.specs.memory) if isinstance(w.specs, WikiSpecSource) else w.specs
     return dataclasses.replace(w, writer=writer, specs=specs)
 
 

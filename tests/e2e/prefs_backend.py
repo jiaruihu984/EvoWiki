@@ -71,7 +71,7 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
             return ChatTurn(text="好，这页我先给你加一个能动手的小组件。" if ok
                             else f"这条没记下：{done[-1].text[:80]}")
         return ChatTurn(tool_calls=(ToolCall(id="t1", name="remember_preference",
-                                             args={"applies": "lasting", "quote": LIKES,
+                                             args={"applies": "lasting", "scope": "global", "quote": LIKES,
                                                    "text": RULE}),))
     if COMPLAINT in said:
         if done:

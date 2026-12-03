@@ -21,6 +21,11 @@ checked citation and is none, so it gets `〔名 p.N｜未核对〕` (`bare_page
 
 The quote stays in the mark, unlike a page's stored form: every mark is checked again whatever form
 it comes in, so a mark the model copied from its earlier answer gets no pass, and carries its quote.
+This turn's text can prove a quote was read across materials. An image proves reading only for its
+identified material and cited PDF page, with the quote still checked against the stored image read;
+an unrelated or unidentified picture proves nothing. Across a page break, showing only N+1 never
+proves reading a citation starting on N. A standalone photo is one material: its unpaged quote
+can match its material text or its stored read of page 1. Web quotes require visible text.
 A bracket that is neither (a side note the model wrote, `〔这一页没有讲平均度…〕`) is ordinary words:
 `（…）`, 〔〕 being only a citation's state. Pure: the text comes from the caller."""
 
@@ -57,6 +62,7 @@ class ChatSource:
     paged: bool
     image_pages: tuple[int, ...] = ()
     earlier_titles: tuple[str, ...] = ()
+    is_image: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,11 +99,13 @@ def needs_check(text: str) -> bool:
 
 
 def check_marks(text: str, sources: Sequence[ChatSource], page_text: Callable[[str, int], str],
-                whole_text: Callable[[str], str], seen: Callable[[str], bool],
+                whole_text: Callable[[str], str], seen: Callable[[str, str | None, int | None], bool],
                 stored: Callable[[str, int], str]) -> str:
     """`text` with every citation in the answer's form (module doc). `page_text`: (source id, PDF
-    page) -> that page's text; `whole_text`: source id -> all of it; `seen`: the quote is in what
-    this turn put in front of the model; `stored`: (source id, PDF page) -> its stored read."""
+    page) -> that page's text; `whole_text`: source id -> all of it; `seen`: (quote, source id,
+    PDF page) -> evidence this turn showed it (None/None for web, page None for unpaged).
+    Image evidence must match the source/page and its stored image read; text evidence remains
+    shared. `stored`: (source id, PDF page) -> its stored read."""
 
     def one(m: re.Match[str]) -> str:
         if m.group("body") is None:
@@ -108,19 +116,22 @@ def check_marks(text: str, sources: Sequence[ChatSource], page_text: Callable[[s
         if c is None:
             return f"（{m.group('body')}）"
         src = match_source(c.name, sources)
-        if src is None and c.page is None and c.quote and seen(c.quote):
+        if src is None and c.page is None and c.quote and seen(c.quote, None, None):
             return f"（{c.name}：「{c.quote}」）"
         if src is None or not c.quote:
             return _failed(c)
         if not src.paged:
-            if not seen(c.quote) or not quote_in(c.quote, whole_text(src.source_id)):
+            if not seen(c.quote, src.source_id, None):
+                return _failed(c)
+            if not (quote_in(c.quote, whole_text(src.source_id))
+                    or (src.is_image and quote_in(c.quote, stored(src.source_id, 1)))):
                 return _failed(c)
             return f"〔{src.title}｜{src.source_id}：「{c.quote}」〕"
         if c.page is None:
             return _failed(c)
         printed = printed_page(c.page, src.page_offset) or c.page
-        if seen(c.quote) and quote_on(c.quote, page_text(src.source_id, c.page),
-                                      page_text(src.source_id, c.page + 1)):
+        if seen(c.quote, src.source_id, c.page) and quote_on(c.quote, page_text(src.source_id, c.page),
+                                                          page_text(src.source_id, c.page + 1)):
             return f"〔{src.title} p.{printed}｜{c.page}｜{src.source_id}：「{c.quote}」〕"
         if quote_on(c.quote, stored(src.source_id, c.page), stored(src.source_id, c.page + 1)):
             return f"〔{src.title} p.{printed}｜{c.page}｜{EARLIER}｜{src.source_id}：「{c.quote}」〕"

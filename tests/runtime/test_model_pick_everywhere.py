@@ -105,6 +105,17 @@ def test_writer_and_all_step_tiers_follow_exact_pick_without_cross_vendor_fallba
     assert llm.model_for("u") == f"{provider}:{model}"
 
 
+def test_writer_roster_reads_one_selection_for_all_its_gateways():
+    settings = iter([(PICKS[0][0], "max"), (PICKS[2][0], "xhigh")])
+    from dataclasses import replace
+
+    llm = replace(_deep(lambda uid: None), pick=lambda uid: next(settings))
+    for provider, effort in [("deepseek", "max"), ("openai", "xhigh")]:
+        roster, _ = llm.roster(None, "u")
+        assert {(g.config.generator.provider, g.config.generator.reasoning_effort)
+                for gateways in roster.values() for g in gateways} == {(provider, effort)}
+
+
 def test_writer_without_explicit_pick_retains_server_fallback():
     llm = _deep(lambda uid: (None, None))
     gateways, _ = llm.gateways(None, "u")

@@ -288,9 +288,12 @@ it("提示词设置: one row per step the backend lists (its name, its descripti
   const p = g.c.state.prompts, e = g.c.state.engine;
   if (p.kind !== "ready" || e.kind !== "ready") throw new Error("not read");
   const rows = [...section(set(tab), "提示词设置").querySelectorAll<HTMLElement>(":scope > .ew-prow")];
-  expect(rows.map((r) => r.querySelector("[data-prompt]")?.getAttribute("data-prompt"))).toEqual(p.value.map((x) => x.step));
-  expect(rows.map((r) => r.querySelector("[data-prompt] > span")?.textContent)).toEqual(p.value.map((x) => x.name));
-  expect(rows.map((r) => r.querySelector("[role=tooltip]")?.textContent)).toEqual(p.value.map((x) => x.description));
+  const grouped = ["global", "planning", "materials", "writing", "review", "assistant", "memory"]
+    .flatMap((category) => p.value.filter((step) => step.category === category));
+  expect(grouped).toHaveLength(p.value.length);
+  expect(rows.map((r) => r.querySelector("[data-prompt]")?.getAttribute("data-prompt"))).toEqual(grouped.map((x) => x.step));
+  expect(rows.map((r) => r.querySelector("[data-prompt] > span")?.textContent)).toEqual(grouped.map((x) => x.name));
+  expect(rows.map((r) => r.querySelector("[role=tooltip]")?.textContent)).toEqual(grouped.map((x) => x.description));
   expect(set(tab).querySelector("[data-prompt=rules]")).toBeNull();
   const params = [...section(set(tab), "掌握程度评估参数").querySelectorAll<HTMLElement>(":scope > .ew-srow")];
   expect(params.map((r) => [r.querySelector(".ew-n")?.textContent, r.querySelector("[role=tooltip]")?.textContent]))

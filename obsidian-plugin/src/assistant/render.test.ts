@@ -79,7 +79,7 @@ describe("the demo's DOM (app.js assistantView)", () => {
     expect(q(r, ".ew-starters")).toBeNull();
     expect(q(r, ".ew-atitle")!.textContent).toBe("新会话");
   });
-  it("a citation in an answer opens its source at its page; found gone it shows as deleted; before the Markdown no raw mark shows", async () => {
+  it("a citation previews first, then opens its source at its page; found gone it shows as deleted; before the Markdown no raw mark shows", async () => {
     const t = newTurn("t1", "为什么", null);
     t.status = "done"; t.answer = "要除。〔attention p.4｜4｜src_a：「divide each」〕";
     const openCitation = vi.fn(() => Promise.resolve<"gone">("gone"));
@@ -90,8 +90,12 @@ describe("the demo's DOM (app.js assistantView)", () => {
     const a = q(r, ".ew-answer a.ew-cite") as HTMLElement;
     expect(a.textContent).toBe("attention p.4");
     a.click();
+    expect(openCitation).not.toHaveBeenCalled();
+    const preview = document.querySelector<HTMLElement>(".evowiki-citation-preview")!;
+    expect(preview.textContent).toContain("divide each");
+    preview.querySelector("button")!.click();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
     expect(openCitation).toHaveBeenCalledWith("src_a", 4);
-    await Promise.resolve(); await Promise.resolve();
     expect(q(r, ".ew-answer a.ew-cite")).toBeNull();
     expect(q(r, ".ew-answer .ew-gone")!.textContent).toBe("attention p.4（已删除）");
 
@@ -135,16 +139,41 @@ describe("the demo's DOM (app.js assistantView)", () => {
     const t = newTurn("t", "q", null);
     applyEvent(t, { type: "tool_start", call_id: "c", name: "read_page", effect: "read", summary: "方差", label: "正在读《主成分分析》" });
     applyEvent(t, { type: "tool_end", call_id: "c", ok: true, sources: [], label: "读了《主成分分析》", group: "read_page", group_label: "读了 {k} 页", items: ["主成分分析"], refs: [
-      { title: "主成分分析", page_id: "page_pca", url: null, segment_id: null }, { title: "一段笔记", segment_id: "seg_1", url: null, page_id: null }, { title: "坏链接", url: "javascript:alert(1)", page_id: null, segment_id: null },
-      { title: "主成分分析", page_id: "page_pca", url: null, segment_id: null }] });
+      { title: "主成分分析", page_id: "page_pca", url: null, segment_id: null, source_id: null, source_page: null }, { title: "一段笔记", segment_id: "seg_1", url: null, page_id: null, source_id: null, source_page: null }, { title: "坏链接", url: "javascript:alert(1)", page_id: null, segment_id: null, source_id: null, source_page: null },
+      { title: "主成分分析", page_id: "page_pca", url: null, segment_id: null, source_id: null, source_page: null }] });
     applyEvent(t, { type: "done", message_id: "m", tool_calls: 1, llm_calls: 1, cost_usd: null, attachments: [], session_attachments: [], stopped: false, confirmed: false });
     const act = actions(); const r = new AssistantRenderer(act, hooks); r.update(st(conv({ turns: [t] })));
     expect(q(r, ".ew-tools")).toBeNull();
     const chips = all(r, ".ew-srclink") as HTMLButtonElement[];
     expect(chips.map((c) => [c.textContent, c.disabled])).toEqual([["主成分分析", false], ["一段笔记", true], ["坏链接", true]]);
     chips[0]!.click();
-    expect(act.openSource).toHaveBeenCalledWith({ title: "主成分分析", page_id: "page_pca", url: null, segment_id: null });
+    expect(act.openSource).toHaveBeenCalledWith({ title: "主成分分析", page_id: "page_pca", url: null, segment_id: null, source_id: null, source_page: null });
     expect(q(r, "a")).toBeNull();
+  });
+  it("opens delivered material PDF pages even without inline citations and removes deleted material links", async () => {
+    const t = newTurn("t", "q", null);
+    const result = (title: string, id: string | null, page: number | null) =>
+      ({ title, url: null, page_id: null, segment_id: null, source_id: id, source_page: page });
+    for (const [call, name, sources] of [
+      ["a", "read_source", [result("Paper p.2", "paper-a", 2), result("Old title p.8", null, null)]],
+      ["b", "search_source", [result("Renamed paper p.2", "paper-a", 2), result("Paper p.6", "paper-a", 6),
+        result("Separate paper p.2", "paper-b", 2), result("Deleted p.2", "deleted", 2)]],
+    ] as const) {
+      applyEvent(t, { type: "tool_start", call_id: call, name, effect: "read", summary: "", label: "" });
+      applyEvent(t, { type: "tool_end", call_id: call, ok: true, sources: [...sources], label: "",
+        group: name, group_label: "", items: [], refs: [] });
+    }
+    applyEvent(t, { type: "done", message_id: "m", tool_calls: 2, llm_calls: 1, cost_usd: null,
+      attachments: [], session_attachments: [], stopped: false, confirmed: false });
+    const openCitation = vi.fn(() => Promise.resolve<"gone">("gone"));
+    const r = new AssistantRenderer({ ...actions(), openCitation, citationGone: (id) => id === "deleted" }, hooks);
+    r.update(st(conv({ turns: [t] })));
+    const buttons = () => all(r, ".ew-srclink") as HTMLButtonElement[];
+    expect(buttons().map((b) => b.textContent)).toEqual(["Paper p.2", "Paper p.6", "Separate paper p.2"]);
+    buttons()[1]!.click();
+    await Promise.resolve();
+    expect(openCitation).toHaveBeenCalledWith("paper-a", 6);
+    expect(buttons().map((b) => b.textContent)).toEqual(["Separate paper p.2"]);
   });
   it("server strings are text nodes: markup in a question, quote or streamed text is never parsed", () => {
     const t = newTurn("t", "<b>x</b>", { text: "<img src=x>", heading: "<i>h</i>", kind: "wrong_answer" });

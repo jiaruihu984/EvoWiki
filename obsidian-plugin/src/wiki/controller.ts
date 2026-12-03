@@ -484,6 +484,7 @@ export class WikiController {
 
   /** Opens the centre-pane editor of a step ("rules" = 讲解方式). */
   openProfile(): void { if (!this.disposed) this.deps.openProfile?.(); }
+  get inspectSource() { return this.disposed ? undefined : this.deps.inspectSource; }
 
   openPrompt(key: string): void {
     if (!this.disposed) this.deps.openPrompt?.(key);
@@ -529,6 +530,8 @@ export class WikiController {
   know(sid: string): Promise<void> { return this.page.know(sid); }
   toggleFold(sid: string): Promise<void> { return this.page.toggleFold(sid); }
   togglePin(sid: string): Promise<void> { return this.page.togglePin(sid); }
+  /** The reading view's 讲课: keys and beats for a section that has none for its current body. */
+  prepareLecture(pageId: string, sid: string): Promise<void> { return this.page.lectureKeys(pageId, sid); }
   answerCheck(sid: string, choice: number): Promise<void> { return this.page.answerCheck(sid, choice); }
   done(): Promise<void> { return this.page.done(); }
   expand(): Promise<void> { return this.page.expand(); }

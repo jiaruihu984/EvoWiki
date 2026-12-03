@@ -1,6 +1,8 @@
 """plan_page (deep@v28, LLM-call consolidation stage 4): the writer's first tool call carries the
 plan and, for a page without an outline, the outline, checked by code. Scripted models only."""
 
+from copy import deepcopy
+
 import pytest
 
 from evowiki.agent.tools import ToolContext
@@ -163,14 +165,18 @@ def env():
     return MemoryRepo(["u1"]), Script(), Ids()
 
 
-def test_a_scripted_page_write_outlines_then_writes_every_section(env):
+@pytest.mark.parametrize("ideas", [(), ("", "把标准差当作原始分数", "没有理解负号")])
+def test_a_scripted_page_write_outlines_then_writes_every_section(env, ideas):
     """plan_page (with the outline) → write_section × n → finish, no other model call."""
     pid = page1(env)
     snap = env[0].load("u1")
     spec = page_spec(snap.state, snap.k, pid, user_id="u1")
     inp = refine_input(snap, pid, NOW, WikiSpecSource(env[0]), mode="page", outline_spec=spec)
     assert inp.needs_outline and inp.page is None and inp.required == ()
-    ds = DeepScript().plan(outline=OUTLINE).write(
+    outline = deepcopy(OUTLINE)
+    if ideas:
+        outline["sections"][3]["check"]["misconceptions"] = ideas
+    ds = DeepScript().plan(outline=outline).write(
         turn(section("s1", role="organizer", depth="quick", heading="从你会的出发")),
         turn(section("s2")), turn(section("s3", role="recap", depth="quick")), turn(finish()))
     outlined = []
@@ -178,6 +184,13 @@ def test_a_scripted_page_write_outlines_then_writes_every_section(env):
         inp, on_outline=outlined.append)
     assert [p.outline.page_id for p in outlined] == [pid]
     assert res.outcome.page is outlined[0]
+    item = outlined[0].outline.sections[3].check
+    if ideas:
+        raw = outline["sections"][3]["check"]
+        assert dict(zip(item.options, item.misconceptions, strict=True)) == dict(
+            zip(raw["options"], ideas, strict=True))
+    else:
+        assert item.misconceptions == ()
     assert [s.section_id for s in res.outcome.draft.sections] == ["s1", "s2", "s3"]
     assert ds.count("deep.plan") == 0 and ds.count("deep.write") == 5 and ds.pending() == {}
     first = next(r for r in ds.requests if r.purpose == "deep.write").messages[0].text

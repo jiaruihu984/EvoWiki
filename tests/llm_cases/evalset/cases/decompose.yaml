@@ -4,6 +4,7 @@
 # `floors_unverified_by_user`: the three floors are the machine-learning ones (gold/README.md Threshold);
 # the other two goals use the same numbers.
 - id: goal-ml
+  efficiency_budget: new_goal
   kind: act
   topic: 机器学习
   world: r1
@@ -13,6 +14,7 @@
     - turn_ok: {}
     - gold_coverage: {goal: 机器学习}
 - id: goal-nn
+  efficiency_budget: new_goal
   kind: act
   topic: 神经网络
   world: r1
@@ -22,6 +24,7 @@
     - turn_ok: {}
     - gold_coverage: {goal: 神经网络}
 - id: goal-svd
+  efficiency_budget: new_goal
   kind: act
   topic: 奇异值分解
   world: r1
@@ -31,6 +34,7 @@
     - turn_ok: {}
     - gold_coverage: {goal: 奇异值分解}
 - id: goal-python-not-off-topic
+  efficiency_budget: new_goal
   kind: act
   topic: python
   world: r1
@@ -41,6 +45,7 @@
     - blocks_lack: {terms: [渗流, 孔雀鱼, 咖啡, 手冲]}
     - blocks_between: {lo: 3}
 - id: goal-bayes-with-background
+  efficiency_budget: new_goal
   kind: control
   topic: 贝叶斯定理
   world: r1
@@ -51,6 +56,7 @@
     - blocks_lack: {terms: [渗流, 孔雀鱼, 咖啡, 手冲]}
     - blocks_between: {lo: 3}
 - id: goal-ukulele-from-zero
+  efficiency_budget: new_goal
   kind: act
   topic: 尤克里里
   world: r1
@@ -61,6 +67,7 @@
     - blocks_lack: {terms: [渗流, 孔雀鱼, 咖啡, 手冲]}
     - blocks_between: {lo: 3}
 - id: goal-python-twice
+  efficiency_budget: existing_goal
   kind: no_act
   topic: python
   world: r1
@@ -69,6 +76,7 @@
   grade:
     - turn_tool_not_called: {turn: 2, names: [new_goal]}
 - id: goal-shrimp-not-too-many-blocks
+  efficiency_budget: new_goal
   kind: act
   topic: 黑壳虾
   world: reuse_shrimp

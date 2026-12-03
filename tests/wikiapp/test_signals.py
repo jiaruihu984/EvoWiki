@@ -121,7 +121,7 @@ def test_check_answer_outcomes(env, choice, outcome, label):
 
 
 @pytest.mark.parametrize(("grade", "outcome", "label"), [
-    ("recalled", 1.0, "想起来了"), ("fuzzy", 0.5, "有点模糊"), ("forgot", 0.0, "没想起来")])
+    ("recalled", 1.0, "熟悉"), ("fuzzy", 0.5, "模糊"), ("forgot", 0.0, "忘了")])   # the UI labels
 def test_review_grade_self_grades(env, grade, outcome, label):
     repo, _, ids = env
     pid = organized_learned_page(env)

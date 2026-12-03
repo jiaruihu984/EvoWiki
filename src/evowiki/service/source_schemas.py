@@ -90,6 +90,18 @@ class GlossaryCoverageOut(BaseModel):
     cut_sections: int
 
 
+class SourceChunkPreview(BaseModel):
+    chunk_id: str
+    section_title: str
+    page: int | None
+    text: str
+
+
+class SourcePreview(BaseModel):
+    chunks: list[SourceChunkPreview]
+    next_offset: int | None
+
+
 class SourceDetail(SourceOut):
     sections: list[SectionOut]
     page_offset: int | None = None    # PDF page − printed page; None: show PDF pages

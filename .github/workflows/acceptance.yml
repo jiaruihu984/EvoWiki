@@ -77,7 +77,9 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund --prefix obsidian-plugin
       - name: Acceptance checks
         run: >-
-          uv run pytest tests/acceptance -p no:cacheprovider -rA --tb=short
+          uv run pytest tests/acceptance tests/service/test_learning_review_journey.py
+          tests/llm_cases/test_inventory.py tests/llm_cases/test_live_inventory.py
+          -p no:cacheprovider -rA --tb=short
           --log-level=WARNING --allow-hosts=127.0.0.1
       - name: Plugin lint
         run: npm run lint --prefix obsidian-plugin

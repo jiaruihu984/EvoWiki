@@ -160,7 +160,8 @@ from evowiki.harness.diff import (
     tool_only,
     unpaired,
 )
-from evowiki.harness.evidence import EvalCase, EvidenceResult, held_out_split
+from evowiki.harness.evalset_redlines import record_eval_attempts
+from evowiki.harness.evidence import NO_HELD, EvalCase, EvidenceResult, held_out_split
 from evowiki.harness.experience import source_nodes, update_object_digests
 from evowiki.harness.fast_check import FastDeps, FastResult, fast_check
 from evowiki.harness.forging import ForgeHooks, promote_for
@@ -776,8 +777,8 @@ def run_round(user_id: str, deps: RoundDeps, *, now: datetime, manual: bool = Fa
     if not manual and (not settings.harness or due(
             settings, last_at, _due_count(user_id, deps, last_at), now) is None):
         return HRound(None, "skipped", NOT_DUE, 0.0, None)
-    with generation_guard(deps.pool, user_id):
-        r = _Round(user_id, deps, now)
+    with generation_guard(deps.pool, user_id), record_eval_attempts() as eval_attempts:
+        r = _Round(user_id, deps, now, eval_attempts)
         try:
             r.skip_checks(settings)
             return r.run(consumed.started_at if consumed is not None else None)
@@ -858,7 +859,7 @@ def worth_review(sessions: "SessionStore", ledger: ActionLedgerView | None, gate
 
 
 class _Round:
-    def __init__(self, user_id: str, deps: RoundDeps, now: datetime):
+    def __init__(self, user_id: str, deps: RoundDeps, now: datetime, eval_attempts: list[dict[str, Any]]):
         self.user_id, self.deps, self.now = user_id, deps, now
         self.round_id: str | None = None
         self.change_id: str | None = None          # set once a change is applied or asked
@@ -866,6 +867,7 @@ class _Round:
         self.account = Account(user_id=user_id, group=GROUP)
         llm = deps.deep.llm if deps.deep is not None else None
         self.log: _RecordingLog | None = _RecordingLog(llm.log) if llm is not None else None
+        self.eval_attempts = eval_attempts
         self.rec: dict[str, Any] = {}            # the result columns written by finish_round
         self.comparisons: dict[str, dict] = {}
         self._judge_gws: dict[str, Gateway] = {}
@@ -881,7 +883,9 @@ class _Round:
         return self.round_id
 
     def cost(self) -> float:
-        return self.log.cost() if self.log is not None else 0.0
+        recorded = self.log.cost() if self.log is not None else 0.0
+        external = sum((a["product_usd"] or 0) + (a["judge_usd"] or 0) for a in self.eval_attempts)
+        return round(recorded + external, 6)
 
     def end(self, status: Status, reason: str, *, change_id: str | None = None,
             lesson: dict | None = None) -> HRound:
@@ -895,6 +899,8 @@ class _Round:
             if patch_lesson is not None:
                 lessons.append(patch_lesson)
         cost = self.cost()
+        if self.eval_attempts:
+            self.rec.setdefault("decision", {})["external_eval_attempts"] = self.eval_attempts
         with self.deps.pool.connection() as conn, conn.transaction():
             harness_rsi.finish_round(
                 conn, self.round_id, status, reason=reason, cost=cost,
@@ -1026,6 +1032,8 @@ class _Round:
         held: tuple[Case, ...] = ()
         if d.evidence is not None:             # the improver never sees the held-out cases
             dev, held = held_out_split(cs.problem)
+            if not held:
+                return self._thin(NO_HELD, cs.finding)
             cs = replace(cs, problem=dev)
             self.rec["cases"] = self._cases(cs, [], held=held)
             only_held = {i for c in held for i in c.signal_ids} - {i for c in dev for i in c.signal_ids}
@@ -1226,7 +1234,9 @@ class _Round:
         """Past the smoke check: leak, red lines, rule guard, then the evidence (module doc, step 5).
         (decision, gate record, must ask, the round's end reason when the rule guard blocked)."""
         d, uid = self.deps, self.user_id
-        failed = lambda why: replace(g, verdict="fail", reasons=(why,))
+        def failed(why: str) -> gate_mod.GateDecision:
+            return replace(g, verdict="fail", reasons=(why,))
+
         hits = leaks(diff, before, d.defaults, words)
         rec["leaks"] = list(hits)
         if hits:
@@ -1263,7 +1273,11 @@ class _Round:
         judged = replace(g, verdict=ev.verdict, reasons=ev.reasons, wins=ev.wins, losses=ev.losses,
                          ties=ev.ties, anchor_losses=ev.anchor_losses)
         acted = tuple(ev.detail.get("action_cases") or ())
-        if d.regression is None or touched != {"assistant"}:
+        failed_validation = bool(ev.detail.get("broken") or ev.detail.get("held_unavailable")) or (
+            ev.detail.get("held_verdict", {}).get("passed") is False)
+        if failed_validation or gate_mod.content_loss(judged):
+            task = gate_mod.TaskLayer("not_run")
+        elif d.regression is None or touched != {"assistant"}:
             task = gate_mod.TaskLayer("not_run") if acted else red_lines(judged)
         else:
             from evowiki.harness.evalset_redlines import Regression
@@ -1280,7 +1294,7 @@ class _Round:
                     else gate_mod.TaskLayer("broken", REDLINE.format(what="、".join(r.broken))) if r.broken
                     else gate_mod.TaskLayer("restored", RESTORES.format(n=len(r.fixed), what="、".join(r.fixed))) if r.restores
                     else gate_mod.TaskLayer("unchanged", UNMOVED.format(n=len(r.fixed), p=r.p)))
-        out = gate_mod.layers(task, judged, acted=acted)
+        out = gate_mod.layers(task, judged, acted=acted, failed_validation=failed_validation)
         rec["layers"] = {"task": asdict(task), "content": {"verdict": judged.verdict, "reasons": list(judged.reasons),
                                                            "action_cases": list(acted), "from": "replay"}}
         return out, rec, rule_ask, None

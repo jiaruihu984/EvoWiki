@@ -2,6 +2,7 @@
 interactive to a written page with the write round's tools, render check and fence — no plan, no outline,
 no text. Scripted gateways only."""
 
+import json
 from dataclasses import replace
 
 import pytest
@@ -9,7 +10,7 @@ import pytest
 from evowiki.agent.tools import ToolContext
 from evowiki.deep import agent
 from evowiki.deep.agent import PRACTICE_SYSTEM, PracticeAsk
-from evowiki.deep.tools import SubmitTool, Workspace
+from evowiki.deep.tools import SubmitTool, Workspace, WriteBlockTool
 from evowiki.deep.writer import PageWriter, WriteFailed
 from evowiki.goals.contracts import SectionRole
 from evowiki.llm.budget import JobBudget
@@ -128,13 +129,40 @@ def test_submit_takes_one_checked_interactive_on_a_written_non_check_section(env
     tool = SubmitTool(ws)
     assert tool.run({"interactive_id": "x"}, CTX).error
     checker = FakeChecker(fail_block=lambda bid, b: "overflow at 375")
-    from evowiki.deep.tools import WriteBlockTool
     placed = WriteBlockTool(ws, checker).run(block()["args"], CTX)
     assert placed.error and "overflow" in placed.content and "{{block:" not in placed.content
     assert tool.run({"interactive_id": "kana"}, CTX).error and ws.submitted is None
     checks = [s.id for s in page.outline.sections if s.role is SectionRole.CHECK]
     if checks:                     # a check section never takes a practice
-        WriteBlockTool(ws, FakeChecker()).run(block("onq", checks[0])["args"], CTX)
+        checker = FakeChecker()
+        placed = WriteBlockTool(ws, checker).run(block("onq", checks[0])["args"], CTX)
+        assert placed.error and "写好的正文段" in placed.error
+        assert checker.checked == [] and "onq" not in ws.blocks
         assert tool.run({"interactive_id": "onq"}, CTX).error
     WriteBlockTool(ws, FakeChecker()).run(block()["args"], CTX)
     assert tool.run({"interactive_id": "kana"}, CTX).error is None and ws.submitted == "kana"
+
+
+def test_practice_accepts_json_encoded_block_objects(env):  # noqa: F811
+    pid = organized(env)
+    page = env[0].load("u1").state.pages[pid].page
+    ws = Workspace(page)
+    ws.practice = True
+    checker = FakeChecker()
+    args = block()["args"] | {"block": json.dumps(PRACTICE_BLOCK, ensure_ascii=False)}
+
+    result = WriteBlockTool(ws, checker).run(args, CTX)
+
+    assert result.error is None and checker.checked == ["kana"]
+    assert SubmitTool(ws).run({"interactive_id": "kana"}, CTX).error is None
+
+
+def test_practice_explains_how_to_fix_a_malformed_json_encoded_block():
+    ws = Workspace(None)
+    checker = FakeChecker()
+    args = block()["args"] | {"block": '{"type":"evoui","body":{"kind":"quiz"}},"fallback":"例子"}'}
+
+    result = WriteBlockTool(ws, checker).run(args, CTX)
+
+    assert result.error and "直接传 JSON 对象" in result.error and "Extra data" in result.error
+    assert checker.checked == [] and not ws.blocks

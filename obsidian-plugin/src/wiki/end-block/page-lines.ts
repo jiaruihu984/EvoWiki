@@ -4,7 +4,9 @@
  * to the note file. Built once; `update()` redraws it from the controller's state. The section tags (已更新 /
  * 已锁定) are drawn with the heading's other parts (section-menu.ts createHeadingParts).
  */
+import { labelNode, tr } from "../../i18n/index";
 import { el } from "../../ui/ew";
+import { writeBlockedReason } from "../actions";
 import { WIKI_COPY } from "../copy";
 import { REVISE_COPY } from "../revise/copy";
 import type { EndHub } from "./end-block";
@@ -70,6 +72,42 @@ export function createTopLine(pageId: string, hub: EndHub): Drawn {
     }
     if (line.parentElement !== host) host.prepend(line);
     drawNotes();
+  }
+  update();
+  return { el: host, update };
+}
+
+/**
+ * The page-end line after a source of the page changed: 「● 待更新 · 资料已更新：X · 重新写」 (重新写 organizes the page
+ * again from its sources). `div.ew.ew-inline` holding the line only while the page is behind its sources.
+ */
+export function createFreshnessLine(pageId: string, hub: EndHub): Drawn {
+  const host = el("div");
+  host.className = "ew ew-inline evowiki-freshness-host";
+  host.dataset.page = pageId;
+  const line = el("div", "topline");
+  line.dataset.kind = "source_changed";
+  line.setAttribute("role", "status");
+  const rewrite = el("button", "lk", () => WIKI_COPY.restart);
+  rewrite.type = "button";
+  rewrite.onclick = () => { void hub.current?.organize(); };
+  let changedSources: string[] = [];
+  const sourceLabel = () => tr("wiki.page.sourcesChanged", { titles: changedSources });
+  const message = el("span", "fresh-msg", sourceLabel);
+  const dot = (): HTMLElement => el("span", "fresh-sep", " · ");
+  line.append(el("span", "fresh-dot"), el("span", "fresh-label", () => WIKI_COPY.stale), dot(), message, dot(), rewrite);
+  function update(): void {
+    const src = hub.current;
+    const p = src?.state.page;
+    if (src && p?.kind === "open" && p.page.page_id === pageId && p.page.organized && p.page.source_changed.length > 0) {
+      if (changedSources !== p.page.source_changed) {
+        changedSources = p.page.source_changed;
+        message.textContent = sourceLabel();
+      }
+      rewrite.disabled = p.page.rewriting || writeBlockedReason(src.state) !== null;
+      if (line.parentElement !== host) host.append(line);
+      host.hidden = false;
+    } else { line.remove(); host.hidden = true; }
   }
   update();
   return { el: host, update };

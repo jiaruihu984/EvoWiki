@@ -87,7 +87,7 @@ export function skeleton(f: FileOut): PageOut {
     page_id: f.page_id, next_step: null, title: f.title, folder: f.folder, parent_name: f.parent_name, trashed: f.trashed, goal: "",
     organized: true, source: null, profile: "", assumed: [], sections: [], diff: null, unresolved_conflicts: [],
     conflicts: [], budget_exceeded: false, collapsed: false, can_shelve: false, written_for: "", goal_notes: [], shelf_line: "", done: false, llm_calls: 0, writer: null,
-    feedback: null, hand_edit: null, rewriting: false, sources: [],
+    feedback: null, hand_edit: null, rewriting: false, source_changed: [], sources: [],
   };
 }
 

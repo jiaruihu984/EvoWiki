@@ -84,10 +84,8 @@ class SearchMemoryTool:
             return fail("这次对话不在某一页上，page 只能用 any")
         hits = search(self._ports.store, self._ports.embedder, ctx.user_id, a.query,
                       mode="history", since=since, until=until, kinds=a.kinds,
-                      page_id=ctx.page_id, k=SEARCH_K_MAX if this_page else a.k,
+                      page_id=ctx.page_id, only_page=this_page, k=a.k,
                       authority=self._ports.authority, undone=self._ports.undone)
-        if this_page:
-            hits = [h for h in hits if h.page_id == ctx.page_id][:a.k]
         if not hits:
             return ToolResult(content="没有找到相关的记忆。", data={"hits": [],
                                                               "sources_sessions": []})

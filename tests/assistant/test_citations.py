@@ -5,11 +5,11 @@ from dataclasses import replace
 
 import pytest
 
-from evowiki.assistant.citations import HeldSink, MemoryCitations, TurnCitations
+from evowiki.assistant.citations import HeldSink, MemoryCitations, TurnCitations, _chat_source
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import run_turn
 from evowiki.conversation.session import fold as fold_session
-from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, memory_fenced
+from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, DocPart, memory_fenced
 from evowiki.llm.providers import ProviderTransientError
 from evowiki.llm.scripted import ScriptedStreamFailure
 from evowiki.sources.chat_cite import (
@@ -19,7 +19,9 @@ from evowiki.sources.chat_cite import (
     plain_marks,
     without_open_mark,
 )
+from evowiki.sources.images import image_part
 from evowiki.sources.models import SectionRow
+from tests.assistant.attach_fakes import doc, image, png
 from tests.assistant.fakes import INFO
 from tests.assistant.test_streaming import MSG, Recorder, build, fold, logged
 
@@ -34,7 +36,7 @@ WHOLE = {"src_m": "注意力是一种按相关程度加权求和的办法。"}
 
 def check(text):
     return check_marks(text, [PAPER, BOOK, NOTES], lambda s, p: PAGES.get((s, p), ""), WHOLE.__getitem__,
-                       lambda _q: True, lambda _s, _p: "")
+                       lambda _q, _s, _p: True, lambda _s, _p: "")
 
 
 QUOTE = "divide each by the root of dk"
@@ -150,6 +152,151 @@ def test_a_picture_page_text_layer_checks_nothing():
     cite = TurnCitations(r, "u")
     cite.saw(read_this_turn(QUOTE))
     assert cite(f"〔attention p.4：「{QUOTE}」〕") == f"〔attention p.4｜未核对：「{QUOTE}」〕"
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_an_unrelated_user_picture_does_not_check_another_material(stored):
+    quote = PAGES[("src_b", 12)]
+    r = MemoryCitations({BOOK: [section("src_b", f"〔p.12〕{quote}", 12)]},
+                        reads={("src_b", 12): quote} if stored else {})
+    cite = TurnCitations(r, "u")
+    cite.saw(request(ChatMessage(role="user", text="这是什么？",
+                                 parts=(image_part(png(), "截图.png"),))))
+    expected = "p.2｜12｜此前读取｜src_b" if stored else "p.12｜未核对"
+    assert cite(f"〔讲义 p.12：「{quote}」〕") == f"〔讲义 {expected}：「{quote}」〕"
+
+
+def page_image(source_id="src_a", page=5):
+    return image_part(png(), "页面.png").model_copy(update={"source_id": source_id, "page": page})
+
+
+@pytest.mark.parametrize("route,pages,section_only", [
+    ("anthropic", None, False),  # imported photo: unpaged, stored image read is page 1
+    ("deepseek", None, False),   # eyes receives the same attachment through the hand-off
+    ("anthropic", None, True),   # its words are available in the material text only
+    ("anthropic", 1, False),     # a material represented as paged must match page 1
+])
+def test_a_photo_turn_checks_only_the_shown_material(tmp_path, route, pages, section_only):
+    from tests.assistant.test_loop_attachments import setup, turn
+
+    photo = image("photo", title="课堂板书")
+    photo = replace(photo, source=replace(photo.source, pages=pages))
+    other = image("other", title="实验记录")
+    other = replace(other, source=replace(other.source, pages=pages))
+    contents = (photo, other)
+    catalog = MemoryCitations(
+        {_chat_source(a.source): [section(a.source_id, DENSITY, None)] if section_only else []
+         for a in contents},
+        reads={} if section_only else {(a.source_id, 1): DENSITY for a in contents})
+    page = " p.1" if pages else ""
+    missing = "这句原文没有写在板书上"
+    marks = f"〔课堂板书{page}：「{DENSITY}」〕〔实验记录{page}：「{DENSITY}」〕〔课堂板书{page}：「{missing}」〕"
+    script = [ChatTurn(text=marks)]
+    deps, direct, eyes = setup(tmp_path, [(a, png()) for a in contents], route=route,
+                               script=script if route == "anthropic" else (),
+                               eyes=script if route == "deepseek" else None)
+    events = turn(replace(deps, citations=catalog), ids=("photo",))
+    if eyes is not None:
+        assert len(eyes.chat_calls) == 1 and not direct.chat_calls
+    expected = (f"〔课堂板书｜photo：「{DENSITY}」〕〔实验记录｜未核对：「{DENSITY}」〕" if pages is None else
+                f"〔课堂板书 p.1｜1｜photo：「{DENSITY}」〕〔实验记录 p.1｜1｜此前读取｜other：「{DENSITY}」〕")
+    assert events[-1].type == "done"
+    assert fold(events) == expected + f"〔课堂板书{page}｜未核对：「{missing}」〕"
+
+
+def test_attachment_rendered_page_checks_only_its_source_and_pdf_page():
+    from evowiki.assistant.attachments import Placement
+    from tests.assistant.test_attachments import fake_render, run_plan
+
+    attachment = doc("src_a", ["正文"], figures=(5,))
+    upload = image("screenshot")
+    planned, _ = run_plan(Placement(turns=(("m", ("src_a", "screenshot")),)),
+                          [(attachment, b"%PDF"), (upload, png())],
+                          sees=True, render=fake_render)
+    paper = replace(PAPER, image_pages=(5, 9))
+    r = MemoryCitations({paper: [], BOOK: []},
+                        reads={(sid, p): DENSITY for sid, p in
+                               [("src_a", 5), ("src_a", 9), ("src_b", 12)]})
+    cite = TurnCitations(r, "u")
+    cite.saw(request(ChatMessage(role="user", parts=planned.parts["m"])))
+    assert cite(f"〔attention p.5：「{DENSITY}」〕") == f"〔attention p.5｜5｜src_a：「{DENSITY}」〕"
+    assert cite(f"〔attention p.9：「{DENSITY}」〕") == f"〔attention p.9｜9｜此前读取｜src_a：「{DENSITY}」〕"
+    assert cite(f"〔讲义 p.12：「{DENSITY}」〕") == f"〔讲义 p.2｜12｜此前读取｜src_b：「{DENSITY}」〕"
+
+
+@pytest.mark.parametrize("image_only", [False, True])
+def test_a_page_picture_needs_a_matching_stored_image_read(image_only):
+    paper = replace(PAPER, image_pages=(5,) if image_only else ())
+    r = MemoryCitations({paper: [section("src_a", f"〔p.5〕{DENSITY}", 5)]},
+                        reads={("src_a", 5): "a different sentence in the stored read"})
+    cite = TurnCitations(r, "u")
+    cite.saw(request(ChatMessage(role="user", parts=(page_image(),))))
+    assert cite(f"〔attention p.5：「{DENSITY}」〕") == f"〔attention p.5｜未核对：「{DENSITY}」〕"
+
+
+@pytest.mark.parametrize("source_id,page", [(None, None), (None, 5), ("src_a", None)])
+def test_incomplete_picture_identity_grants_no_reading(source_id, page):
+    cite = TurnCitations(MemoryCitations({PAPER: []}, reads={("src_a", 5): DENSITY}), "u")
+    cite.saw(request(ChatMessage(role="user", parts=(page_image(source_id, page),))))
+    assert cite(f"〔attention p.5：「{DENSITY}」〕") == f"〔attention p.5｜5｜此前读取｜src_a：「{DENSITY}」〕"
+
+
+@pytest.mark.parametrize("shown_page,earlier", [(4, ""), (5, "此前读取｜")])
+def test_a_cross_page_quote_needs_the_cited_starting_page_picture(shown_page, earlier):
+    r = MemoryCitations({replace(PAPER, image_pages=(4, 5)): []},
+                        reads={("src_a", 4): "the density is", ("src_a", 5): "c/(n-1) on this slide"})
+    cite = TurnCitations(r, "u")
+    cite.saw(request(ChatMessage(role="user", parts=(page_image(page=shown_page),))))
+    assert cite(f"〔attention p.4：「{DENSITY}」〕") == f"〔attention p.4｜4｜{earlier}src_a：「{DENSITY}」〕"
+
+
+def test_a_picture_removed_from_the_latest_request_grants_no_reading():
+    cite = TurnCitations(MemoryCitations({PAPER: []}, reads={("src_a", 5): DENSITY}), "u")
+    cite.saw(request(ChatMessage(role="user", parts=(page_image(),))))
+    assert cite(f"〔attention p.5：「{DENSITY}」〕") == f"〔attention p.5｜5｜src_a：「{DENSITY}」〕"
+    cite.saw(read_this_turn("别的话"))
+    assert cite(f"〔attention p.5：「{DENSITY}」〕") == f"〔attention p.5｜5｜此前读取｜src_a：「{DENSITY}」〕"
+
+
+@pytest.mark.parametrize("message", [
+    ChatMessage(role="assistant", text=DENSITY, parts=(page_image(),)),
+    ChatMessage(role="tool", tool_call_id="c", text=memory_fenced(DENSITY), parts=(page_image(),)),
+    ChatMessage(role="tool", tool_call_id="c", text=DENSITY, parts=(page_image(),), is_error=True),
+])
+def test_earlier_answers_memory_and_failed_reads_grant_neither_text_nor_image_evidence(message):
+    cite = TurnCitations(MemoryCitations({PAPER: []}, reads={("src_a", 5): DENSITY}), "u")
+    cite.saw(request(message))
+    assert cite(f"〔attention p.5：「{DENSITY}」〕") == f"〔attention p.5｜5｜此前读取｜src_a：「{DENSITY}」〕"
+
+
+@pytest.mark.parametrize("medium", ["system", "user", "tool", "doc"])
+def test_text_seen_in_material_a_still_checks_identical_words_in_material_b(medium):
+    # Text deliberately remains a shared blob: only images are source/page-bound.
+    r = MemoryCitations({PAPER: [section("src_a", f"〔p.5〕{DENSITY}", 5)],
+                         BOOK: [section("src_b", f"〔p.5〕{DENSITY}", 5)]})
+    cite = TurnCitations(r, "u")
+    if medium == "system":
+        req = read_this_turn("这页写了什么").model_copy(update={"system": DENSITY})
+    elif medium == "doc":
+        req = request(ChatMessage(role="user", parts=(
+            DocPart(source_id="src_a", title="attention", text=DENSITY),)))
+    else:
+        req = request(ChatMessage(role=medium, text=f"attention p.5: {DENSITY}",
+                                  tool_call_id="c" if medium == "tool" else None))
+    cite.saw(req)
+    assert cite(f"〔attention p.5：「{DENSITY}」〕") == f"〔attention p.5｜5｜src_a：「{DENSITY}」〕"
+    assert cite(f"〔讲义 p.5：「{DENSITY}」〕") == f"〔讲义 p.5｜5｜src_b：「{DENSITY}」〕"
+
+
+def test_a_material_picture_grants_no_web_or_unpaged_text_evidence():
+    quote = WHOLE["src_m"]
+    cite = TurnCitations(reader(), "u")
+    cite.saw(request(ChatMessage(role="user", parts=(page_image(),))))
+    assert cite(f"〔笔记：「{quote}」〕") == f"〔笔记｜未核对：「{quote}」〕"
+    assert cite(f"〔网页：「{quote}」〕") == f"〔网页｜未核对：「{quote}」〕"
+    cite.saw(read_this_turn(quote))
+    assert cite(f"〔笔记：「{quote}」〕") == f"〔笔记｜src_m：「{quote}」〕"
+    assert cite(f"〔网页：「{quote}」〕") == f"（网页：「{quote}」）"
 
 
 def test_the_shape_recalled_answers_have_is_a_citation_that_checks_nothing():
@@ -291,7 +438,7 @@ def test_a_quote_from_a_web_page_it_read_is_no_failed_citation():
         return ""
 
     text = "正好是 1/2。〔Percolation threshold：「bond thresholds of 1/2」〕"
-    got = check_marks(text, [], nothing, nothing, lambda q: True, nothing)
+    got = check_marks(text, [], nothing, nothing, lambda q, s, p: True, nothing)
     assert got == "正好是 1/2。（Percolation threshold：「bond thresholds of 1/2」）"
-    got = check_marks(text, [], nothing, nothing, lambda q: False, nothing)
+    got = check_marks(text, [], nothing, nothing, lambda q, s, p: False, nothing)
     assert "未核对" in got

@@ -9,7 +9,7 @@ from evowiki.wikiapp.refine_spec import TeachingSpec
 from tests.deep.fakes import PLAN, FakeChecker
 from tests.deep.test_series_prompt import _page
 
-EXPECTED = {"plan_page": "draft", "read_k": "read", "read_page": "read", "read_spec": "read", "write_section": "draft",
+EXPECTED = {"plan_page": "draft", "read_k": "read", "read_page": "read", "read_spec": "read", "write_section": "draft", "set_lecture": "draft",
             "place_component": "draft", "read_ref": "read", "draw_visual": "draft", "write_block": "draft", "render_check": "draft",
             "finish": "draft"}
 

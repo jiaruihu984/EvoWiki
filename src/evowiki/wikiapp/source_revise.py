@@ -69,7 +69,14 @@ from evowiki.sources.models import LinkRow
 from evowiki.store import bot as bot_store
 from evowiki.wikiapp.durable_repo import DurableRepo
 from evowiki.wikiapp.kwrite import concept_name
-from evowiki.wikiapp.organize import PageChanged, SourcesFailed, WriterMissing, _error, _Stream
+from evowiki.wikiapp.organize import (
+    PageChanged,
+    SourcesFailed,
+    WriterMissing,
+    _error,
+    _Stream,
+    write_from_sources,
+)
 from evowiki.wikiapp.page_runs import PageJob, PageRun, ReviseArgs
 from evowiki.wikiapp.page_version import page_fingerprint
 from evowiki.wikiapp.refine_apply import checked_citations, refine_input
@@ -216,7 +223,7 @@ def _searched(reader: "SourceReader", user_id: str, source_ids: tuple[str, ...],
             continue
         secs = reader.sections(user_id, sid)
         by_id = {s.section_id: s for s in secs}
-        hit = dict.fromkeys(h.section_id for h in reader.search(user_id, query, [sid], SEARCH_K)
+        hit = dict.fromkeys(h.section_id for h in reader.search(user_id, query, [sid], SEARCH_K).hits
                             if h.section_id in by_id)
         # nothing found: the material's opening, at most `full_text_tokens()` of it
         chosen = [by_id[x] for x in hit] or _leading(secs, full_text_tokens())
@@ -226,18 +233,6 @@ def _searched(reader: "SourceReader", user_id: str, source_ids: tuple[str, ...],
                               by="curator") for s in sorted(chosen, key=lambda s: s.ord)]
     budget = max(full_text_tokens() - used, 0)
     return [_excerpt_json(e) for e in excerpts_for(by_source, links, budget=budget)]
-
-
-def revision_sources(excerpts: "Sequence[SourceExcerpt]") -> tuple[RevisionSource, ...]:
-    """Per material, in first-use order: its title then and the sections the draft was given."""
-    out: dict[str, RevisionSource] = {}
-    for e in excerpts:
-        have = out.get(e.source_id)
-        ids = (*have.section_ids, e.section_id) if have is not None else (e.section_id,)
-        out[e.source_id] = RevisionSource(source_id=e.source_id, title=e.source_title,
-                                          section_ids=tuple(dict.fromkeys(ids)),
-                                          page_offset=e.page_offset)
-    return tuple(out.values())
 
 
 class _ReaderPages:
@@ -431,8 +426,8 @@ def _write(job: PageJob, run: PageRun, deps: "PageDeps", reader: "SourceReader |
                                   sources=excerpts, sources_readable=True)
         stream = _Stream(run, snap.state, snap.kview(now), [s.id for s in page.outline.sections],
                          user_id=snap.user_id)
-        result = writing.writer.write(
-            inp, budget=JobBudget(snap.state.refine.per_page_limit_usd),
+        result, sources = write_from_sources(
+            writing.writer, inp, budget=JobBudget(snap.state.refine.per_page_limit_usd),
             on_writer=lambda model, fb, why: run.emit("writer", WriterEvent(
                 model=model, fallback=fb, reason=why)),
             on_change=stream.on_change, reader=reader)
@@ -443,7 +438,11 @@ def _write(job: PageJob, run: PageRun, deps: "PageDeps", reader: "SourceReader |
             raise RefineFailed("internal", "没有交互资源库，不能出带交互的草稿")
         draft = RevisionDraft(
             page_id=job.page_id, base_version=base, draft=d,
-            sources=revision_sources(excerpts), rebuild=rebuild,
+            sources=tuple(RevisionSource(source_id=s.source_id, title=s.title, page_offset=s.page_offset,
+                                         section_ids=tuple(dict.fromkeys(f.section_id for f in s.fingerprints
+                                                                        if f.section_id is not None)),
+                                         fingerprints=s.fingerprints) for s in sources),
+            rebuild=rebuild,
             checks=tuple(outcome.checks.values()),
             cite_issues=tuple(CiteIssue.model_validate(i) for i in got["issues"]))
         cur = repo.load(job.user_id).state.pages.get(job.page_id)

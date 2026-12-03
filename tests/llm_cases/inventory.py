@@ -57,6 +57,9 @@ INVENTORY: dict[str, Entry] = {
                                    "tests/memory/test_consolidate.py"),
     "memory.conflicts": Entry("src/evowiki/memory/conflicts.py", (), "tests/memory/test_conflicts.py"),
     "memory_anchor": Entry("src/evowiki/memory/anchors.py", (), "tests/memory/test_anchors.py"),
+    # 标出关键句 for a section written without keys (verbatim quotes only)
+    "reading.keys": Entry("src/evowiki/wikiapp/reading_keys.py", (),
+                          "tests/service/test_reading_keys_api.py"),
     "source.vision": Entry("src/evowiki/sources/claude_pages.py", (), "tests/sources/test_claude_pages.py"),
     # the conversation summary's fixed evaluator (protected: evaluation/**)
     "eval.compact.judge": _e("src/evowiki/evaluation/compact.py", (), "compact_eval"),
@@ -80,6 +83,49 @@ PRODUCT_DIRS = ("src/evowiki/goals", "src/evowiki/wikiapp", "src/evowiki/wiki",
                 "src/evowiki/deep", "src/evowiki/assistant", "src/evowiki/teach",
                 "src/evowiki/evaluation", "src/evowiki/memory", "src/evowiki/sources",
                 "src/evowiki/bot")
+
+
+def _live(module: str, function: str) -> str:
+    return f"tests/llm_cases/live/test_live_{module}.py::{function}"
+
+
+# Explicit pytest selectors, audited against the function that exercises each purpose.
+# Offline filenames are not a naming convention for live coverage. Each visualization
+# route has its own case; a decide result may legitimately skip drawing.
+LIVE_CASES: dict[str, str] = {
+    "goals.intake": _live("intake", "test_blocks_put_each_topic_in_one_block"),
+    "goals.enter": _live("intake", "test_entering_leaves_unmentioned_parts_unknown"),
+    "goals.page_fit": _live("page_fit", "test_live_page_about_another_animal_is_not_full"),
+    "goals.rough_typed": _live("rough_typed", "test_live_typed_marks"),
+    "review.card_stale": _live("card_stale", "test_live_card_stale"),
+    "goals.reading.unit": _live("reading_unit", "test_live_reading_unit_names_teaches_uses_and_focus"),
+    "goals.reading.repair": _live("intake", "test_a_reading_repair_fixes_only_what_is_wrong"),
+    "goals.path": _live("path", "test_live_path_transformer_is_usable_and_covers_the_goal"),
+    "deep.write": _live("deep", "test_zscore_page_covers_its_outline"),
+    "wiki.feedback_understand": _live("understand", "test_live_understand_restates_the_words_and_uses_the_page"),
+    "deep.visual": _live("visual", "test_live_program_route_generates_a_checked_block"),
+    "deep.visual.decide": _live("visual", "test_a_section_gets_a_decision_and_a_checked_picture"),
+    "deep.visual.recheck": _live("visual", "test_live_recheck_accepts_text_that_matches_the_picture"),
+    "deep.scene": _live("visual", "test_live_scene_route_generates_a_checked_block"),
+    "graph.group_naming": _live("group_naming", "test_live_names_the_demo_groups"),
+    "review.card_rewrite": _live("card_rewrite", "test_cue_rewrite_is_short_new_and_saved"),
+    "review.followup_check": _live("followup", "test_slip_followup_is_gradable_new_and_on_the_weak_cell"),
+    "teach.rule_conflict": _live("rule_judge", "test_strength_difference_is_not_a_pass"),
+    "assistant.turn": _live("assistant", "test_turn_answers_a_z_score_question_with_read_tools_only"),
+    "assistant.compact": _live("assistant", "test_compact_summary_is_shorter_and_keeps_the_open_question"),
+    "assistant.consolidate": _live("consolidate", "test_c_his_decision_is_kept_on_this_page"),
+    "memory.conflicts": _live("conflicts", "test_two_rules_that_cannot_both_hold_are_one_group"),
+    "memory_anchor": _live("anchors", "test_live_anchor_keeps_explicit_learning_evidence"),
+    "source.vision": _live("claude_pages", "test_live_vision_transcribes_page_image"),
+    "eval.compact.judge": _live("compact_eval", "test_fixed_cases_summarised_and_judged_live"),
+    "eval.page.judge": _live("page_eval", "test_a_clearly_better_rewrite_wins_live"),
+    "sources.toc": _live("sources", "test_live_sources_toc_no_outline_pdf"),
+    "sources.summary": _live("sources", "test_live_sources_summary_one_section"),
+    "sources.glossary": _live("sources", "test_live_sources_glossary_keeps_the_notation_verbatim"),
+    "sources.match": _live("sources", "test_live_sources_match_same_concept_only"),
+    "sources.exam": _live("sources", "test_live_sources_exam_keeps_only_printed_keys"),
+    "sources.exam_attach": _live("sources", "test_live_sources_exam_attach_picks_the_tested_node_or_none"),
+}
 
 # The separate verifier call is removed and must stay removed (rule NO_VERIFIER).
 # The old per-cell item generator was unreachable from the product and was deleted.

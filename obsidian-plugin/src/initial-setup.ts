@@ -5,7 +5,6 @@ import type { AssistantClient } from "./assistant/client";
 import type { ModelsOut } from "./generated/assistant";
 import { localizedText, localizedAttribute, onLanguageChange, setUiLanguage, uiLanguage } from "./i18n";
 import type { LocalSetupClient, LocalSetupResult } from "./local-setup";
-import type { MaintenanceClient, BackupStatus } from "./maintenance";
 import { setupText as text } from "./setup-copy";
 import { btn, el } from "./ui/ew";
 import { selectBox, settingRow, statusLine, switchButton, textInput, setStatus } from "./ui/settings-rows";
@@ -23,10 +22,10 @@ const steps = ["language", "api", "background", "budgets", "automation", "summar
 export interface SetupDeps {
   api: WikiApi; usage: UsageClient; assistant: Pick<AssistantClient, "listModels" | "pickModel">;
   setup: SetupService;
-  profile: ProfileClient; native: LocalSetupClient | null; maintenance: MaintenanceClient | null;
+  profile: ProfileClient; native: LocalSetupClient | null;
   settings(): EvoWikiSettings; updateSettings(patch: Partial<EvoWikiSettings>): Promise<void>;
   bookmark(): number; saveBookmark(step: number): Promise<void>;
-  openBackground(): Promise<void>; finished(): Promise<void>;
+  finished(): Promise<void>;
 }
 export async function prepareInitialSetup(app: App, deps: SetupDeps, signal?: AbortSignal, reopen = false): Promise<void> {
   signal?.throwIfAborted();
@@ -51,7 +50,6 @@ export class InitialSetupModal extends Modal {
   private nativeStatus: LocalSetupResult | null = null;
   private models: ModelsOut | null = null;
   private bot: BotSettings | null = null;
-  private backup: BackupStatus | null = null;
   private snapshot: SetupSnapshot | null = null;
   private budget: UsageSettingsOut | null = null;
   private originalBot: BotSettings | null = null;
@@ -100,7 +98,6 @@ export class InitialSetupModal extends Modal {
       this.nativeStatus = await this.deps.native.request({ op: "status", language: uiLanguage() });
       if (!this.nativeStatus.ok) { this.step = 1; setStatus(this.status, this.helperError(this.nativeStatus)); }
     }
-    if (this.deps.maintenance) this.backup = await this.deps.maintenance.status();
     this.provider = this.nativeStatus?.providers?.find((p) => p.id === this.nativeStatus?.selected_provider)?.id ?? this.nativeStatus?.providers?.find((p) => p.configured)?.id ?? this.nativeStatus?.providers?.[0]?.id ?? "";
     const current = models.models.find((model) => model.id === models.current);
     if (current && this.nativeStatus?.providers?.some((provider) => provider.id === current.provider)) this.provider = current.provider;
@@ -292,7 +289,6 @@ export class InitialSetupModal extends Modal {
     return text(result.restart?.state === "failed" ? "restartFailed" : "failed");
   }
   private backgroundStep(): void {
-    this.stage.append(qTip(() => text("backgroundHelp"), () => text("background")));
     for (const [field, label] of [["who", "priorKnowledge"], ["want", "learningGoal"], ["how", "teachingStyle"]] as const) {
       const note = el("textarea", "setup-background"); note.value = this.profileFields[field];
       note.dataset.field = `background-${field}`; localizedAttribute(note, "aria-label", () => text(label));
@@ -319,10 +315,10 @@ export class InitialSetupModal extends Modal {
       });
       control.dataset.field = key;
       control.disabled = key === "rsi" && !this.snapshot?.rsi.available && !this.choices.rsi || (key === "tool" || key === "patch") && this.forgeBlocked(key) || key === "idle" && !this.choices.proactive;
-      const row = settingRow(this.stage, () => text(key), null, control);
-      if (key === "rsi" && !this.snapshot?.rsi.available) row.left.append(qTip(() => (this.snapshot?.rsi.blockers ?? []).map((code) => this.blocker(code)), () => text("rsi")));
-      if ((key === "tool" || key === "patch") && this.forgeBlocked(key)) row.left.append(qTip(() => text(key === "tool" ? "toolDisabled" : "patchDisabled"), () => text(key)));
-      if (key === "proactive") row.left.append(qTip(() => text("backgroundWorkHelp"), () => text(key)));
+      const name = settingRow(this.stage, () => text(key), null, control).left.querySelector(".ew-n")!;
+      if (key === "rsi" && !this.snapshot?.rsi.available) name.append(qTip(() => (this.snapshot?.rsi.blockers ?? []).map((code) => this.blocker(code)), () => text("rsi")));
+      if ((key === "tool" || key === "patch") && this.forgeBlocked(key)) name.append(qTip(() => text(key === "tool" ? "toolDisabled" : "patchDisabled"), () => text(key)));
+      if (key === "proactive") name.append(qTip(() => text("backgroundWorkHelp"), () => text(key)));
     }
   }
   private forgeBlocked(level: "tool" | "patch"): boolean {
@@ -333,7 +329,7 @@ export class InitialSetupModal extends Modal {
     for (const level of ["tool", "patch"] as const) if (this.forgeBlocked(level)) this.choices[level] = false;
   }
   private summaryStep(): void {
-    const budget = this.budget; const snapshot = this.snapshot; const backupStatus = this.backup;
+    const budget = this.budget; const snapshot = this.snapshot;
     const model = this.models?.models.find((m) => m.id === this.models?.current);
     this.stage.append(el("div", "", () => `${text("model")}: ${model?.name ?? text("missing")}`));
     if (budget) this.stage.append(el("div", "", () => `${text("daily")}: ${budget.daily_limit_usd === null ? text("unlimited") : `$${budget.daily_limit_usd}`}`),
@@ -343,13 +339,7 @@ export class InitialSetupModal extends Modal {
       this.stage.append(el("div", "", () => `${text("budgetZone")}: ${snapshot.usage_timezone}`));
       const backup = snapshot.backup;
       this.stage.append(el("div", "", () => `${text("backup")}: ${text(backup.enabled ? "enabled" : "disabled")}`));
-      if (backup.directory) this.stage.append(el("code", "setup-path", backup.directory), el("div", "", () => `${text("retain")}: ${backup.keep}`));
     }
-    if (backupStatus) {
-      this.stage.append(el("div", "", () => `${text("backup")}: ${text(backupStatus.disabled ? "disabled" : "enabled")}`), qTip(() => text("backupScope"), () => text("backup")));
-      for (const path of backupStatus.files) this.stage.append(el("code", "setup-path", path));
-    }
-    this.stage.append(btn(() => text("openBackground"), "", () => { void this.deps.openBackground().catch((error: unknown) => this.showError(error)); }));
   }
   private async saveBackground(): Promise<void> {
     if (!this.profileDirty) return;

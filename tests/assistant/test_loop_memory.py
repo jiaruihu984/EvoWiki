@@ -91,7 +91,7 @@ def test_recall_is_a_separate_message_never_in_his_words(memory_turn):
     req, entries, ctx = memory_turn(question="atomic 怎么定", stored_decision="atomic 由知识本身决定")
     mem = [m for m in req.messages if m.origin == "memory"]
     assert len(mem) == 1 and req.messages.index(mem[0]) == len(req.messages) - 2
-    assert "atomic 由知识本身决定" in mem[0].text and "当时的决定" in mem[0].text
+    assert "atomic 由知识本身决定" in mem[0].text and "本轮读取的约定记录" in mem[0].text
     assert "由知识本身决定" not in req.messages[-1].text
     user_entry = [e for e in entries if e.type == "user"][-1]
     assert "由知识本身决定" not in user_entry.payload["text"]

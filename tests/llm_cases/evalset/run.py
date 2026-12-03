@@ -28,6 +28,7 @@ from pathlib import Path
 import psycopg
 from dotenv import dotenv_values
 
+from evowiki.harness.evalset_redlines import USAGE_FILE_ENV, paid_product_usage
 from tests.llm_cases.evalset import graders, history, spec, trace, worlds
 from tests.llm_cases.evalset.spec import CATEGORIES, DATA, SEALED, TEST_PORT
 
@@ -152,13 +153,35 @@ def wait_quiet(conn: psycopg.Connection, prefix: str) -> None:
         time.sleep(QUIET_S)
 
 
+def _usage_checkpoint(phase: str, cost: dict | None = None, *, run_id: str | None = None,
+                      dsn: str | None = None) -> None:
+    target = os.environ.get(USAGE_FILE_ENV)
+    if not target:
+        return
+    path = Path(target)
+    staging = path.with_suffix(".tmp")
+    try:
+        staging.write_text(json.dumps({"phase": phase, "cost": cost or {}, "run_id": run_id, "dsn": dsn}), encoding="utf-8")
+        staging.replace(path)
+    except OSError:
+        print("Could not write the evalset usage checkpoint.", file=sys.stderr)
+
+
+def _partial_usage(run_id: str, dsn: str, judge) -> dict:
+    product = None
+    try:
+        with psycopg.connect(dsn, autocommit=True, connect_timeout=3) as conn:
+            product = float(paid_product_usage(conn, run_id)[0])
+    except psycopg.Error:
+        pass
+    return {"product_usd": product, "judge": judge.spend()}
+
+
 def run_cases(a: argparse.Namespace) -> int:
+    _usage_checkpoint("preflight", {"product_usd": 0, "judge": {"cost_usd": 0}})
     if a.candidate:
         os.environ["EVOWIKI_EVALSET_CANDIDATE"] = a.candidate
-    from inspect_ai import eval as inspect_eval
-
-    from tests.llm_cases.evalset.judge import Judge, english_anchors
-    from tests.llm_cases.evalset.task import RECORD, task_for
+    from tests.llm_cases.evalset.judge import Judge
 
     sealed = a.sealed
     all_cases = spec.load(sealed=sealed, language=a.language)
@@ -170,7 +193,27 @@ def run_cases(a: argparse.Namespace) -> int:
     run_id = datetime.now(UTC).strftime("%m%d%H%M") + pysecrets.token_hex(2)
     rig = rig_up(a.lane, a.port)
     dsn = admin_dsn(rig["db"])
-    judge = Judge(env)
+    def checkpoint_judge(cost: dict) -> None:
+        _usage_checkpoint("running", {"judge": cost}, run_id=run_id, dsn=dsn)
+
+    tracked = bool(os.environ.get(USAGE_FILE_ENV))
+    judge = Judge(env, on_usage=checkpoint_judge if tracked else None)
+    if tracked:
+        checkpoint_judge(judge.spend())
+    try:
+        return _evaluate_cases(a, run_id, chosen, all_cases, env, rig, dsn, judge)
+    finally:
+        if tracked:
+            _usage_checkpoint("partial", _partial_usage(run_id, dsn, judge), run_id=run_id, dsn=dsn)
+
+
+def _evaluate_cases(a, run_id, chosen, all_cases, env, rig, dsn, judge) -> int:
+    from inspect_ai import eval as inspect_eval
+
+    from tests.llm_cases.evalset.judge import english_anchors
+    from tests.llm_cases.evalset.task import RECORD, task_for
+
+    sealed = a.sealed
     anchors = english_anchors(judge) if a.language == "en" else []
     if any(not row["passed"] for row in anchors):
         print(json.dumps({"error": "English judge controls failed", "anchors": anchors,
@@ -200,7 +243,8 @@ def run_cases(a: argparse.Namespace) -> int:
         print(history.compare(rec, prev[-1] if prev else None))
     print(f"轨迹完整：{rec['trace']['complete']}，{rec['trace']['files']} 个文件，{rec['trace']['bytes'] / 1e6:.1f} MB，"
           f"缺项 {len(rec['trace']['missing'])}")
-    print(f"花费：产品 ${rec['cost']['product_usd']:.4f}（{rec['cost']['calls']} 次调用，{seconds} 秒），"
+    print(f"花费：产品 ${rec['cost']['product_usd']:.6f}（{rec['cost']['calls']} 次成功调用，"
+          f"{rec['cost']['usage_rows']} 条计费记录，墙钟 {seconds} 秒），"
           f"裁判 ${rec['cost']['judge']['cost_usd']:.4f}（{rec['cost']['judge']['calls']} 次）")
     if not a.keep_up:
         rig_down(a.lane)
@@ -263,8 +307,7 @@ def finish(run_id, logs, by, not_run, dsn, env, judge, seconds, a, sealed, recor
         prefix = f"ev-{run_id}-"
         calls, cost, lat = conn.execute("select count(*), coalesce(sum(cost),0), coalesce(sum(latency),0) from llm_call "
                                         "where user_id like %s and served_from is null", (prefix + "%",)).fetchone()
-        paid = conn.execute("select coalesce(sum(cost_usd),0), count(*) from usage_record where user_id like %s and not replayed",
-                            (prefix + "%",)).fetchone()
+        paid = paid_product_usage(conn, run_id)
         by_purpose = conn.execute("select purpose, count(*), round(sum(cost_usd)::numeric,5) from usage_record where user_id like %s "
                                   "and not replayed group by 1 order by 3 desc nulls last", (prefix + "%",)).fetchall()
         models = conn.execute("select provider, model, count(*) from llm_call where user_id like %s group by 1,2", (prefix + "%",)).fetchall()
@@ -289,6 +332,19 @@ def finish(run_id, logs, by, not_run, dsn, env, judge, seconds, a, sealed, recor
                      "missing": missing, "complete": not missing}}
     history.append(rec, _hist(sealed))
     return rec
+
+
+def scorecard(a: argparse.Namespace) -> int:
+    """Read recorded product trials with their original grades. Never calls a judge."""
+    from tests.llm_cases.evalset.scorecard import build
+
+    run = next((r for r in history.load() if r["run_id"] == a.run_id), None)
+    if run is None:
+        raise SystemExit(f"No public run with ID {a.run_id}")
+    cases = {c.id: c for c in spec.load(language=run.get("language", "zh"))} if a.current_budgets else None
+    report = build(run, trace.root() / a.run_id, cases)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
 
 
 def rescore(a: argparse.Namespace) -> int:
@@ -415,6 +471,9 @@ def main() -> int:
     r.add_argument("--candidate", default="", help="a harness diff every trial's user runs; its record goes to candidates.jsonl")
     s = sub.add_parser("rescore")
     s.add_argument("run_id")
+    card = sub.add_parser("scorecard", help="per-trial outcomes, tool paths and model rounds; offline")
+    card.add_argument("run_id")
+    card.add_argument("--current-budgets", action="store_true", help="also check current tool budgets offline")
     c = sub.add_parser("compare")
     c.add_argument("run_id", nargs="?")
     f = sub.add_parser("failures")
@@ -430,7 +489,7 @@ def main() -> int:
     sub.add_parser("prune")
     sub.add_parser("down").add_argument("--lane", default="evalset")
     a = ap.parse_args()
-    return {"run": run_cases, "rescore": rescore, "compare": compare, "failures": failures, "show": show,
+    return {"run": run_cases, "rescore": rescore, "scorecard": scorecard, "compare": compare, "failures": failures, "show": show,
             "sealed-init": sealed_init, "fixtures": fixtures, "seal": lambda _: __import__(
                 "tests.llm_cases.evalset.seal", fromlist=["x"]).run(), "prune": prune, "down": lambda x: rig_down(x.lane) or 0}[a.cmd](a)
 

@@ -75,8 +75,7 @@ def ev(mid, role="user", quote=None, sid=None):
 
 
 def cand(kind, content, *evidence, **kw):
-    return {"kind": kind, "content": content, "scope_type": "global", "evidence": list(evidence),
-            **kw}
+    return {"kind": kind, "content": content, "scope_type": "global", "evidence": list(evidence), **kw}
 
 
 DECISION = cand("decision", "atomic 由知识本身决定", ev("a1", "assistant"),
@@ -341,7 +340,8 @@ def test_supersedes_only_same_kind_and_scope(world):
                            ev("m2", quote="可以，就这样")), "supersedes": "other_scope"},
                    {**cand("decision", "第三条", ev("a1", "assistant"),
                            ev("m2", quote="可以，就这样")), "resolves": "a_question"}])
-    assert len(r.items_written) == 3
+    assert len(r.items_written) == 1
+    assert reasons(r) == ["bad_status_target", "bad_status_target"]
     status = {i.item_id: (i.status, i.superseded_by) for i in world.mem.items("u1")}
     assert status["same"] == ("superseded", r.items_written[0].item_id)
     assert status["other_scope"] == ("active", None) and status["a_question"] == ("active", None)
@@ -497,8 +497,13 @@ def test_a_corrected_answer_stops_being_recalled_and_a_withdrawn_decision_goes(w
     _episode(world, "m4", "a4", "下周五是 11-27")
     first = world.run([DECISION], through=2)
     [old] = first.items_written
-    r = world.run({"items": [], "corrected": ["a4", "not-shown"], "withdrawn": [old.item_id]},
-                  first=2, through=5)
+    world.sessions.append("s1", "withdraw-user", "user",
+                          {"message_id": "m6", "text": "取消之前 atomic 的约定。", "selection": None}, T)
+    world.sessions.append("s1", "withdraw-answer", "assistant",
+                          {"message_id": "a6", "text": "好。", "sources": []}, T)
+    r = world.run({"items": [], "corrected": ["a4", "not-shown"],
+                   "withdrawn": [{"item_id": old.item_id, "evidence": [ev("m6", quote="取消之前 atomic 的约定。")]}]},
+                  first=2, through=6)
     assert r.committed
     [ep] = [e for e in world.mem.episodes("u1") if e.message_id == "m4"]
     assert ep.answer_text == CORRECTED_ANSWER and ep.user_text == "问"
@@ -519,6 +524,72 @@ def test_an_old_answer_he_was_reminded_of_is_shown_for_correcting_only(tmp_path)
     assert "[a4] 下周五是 11-27" in seen[0].prompt
     [ep] = w.mem.episodes("u1")
     assert ep.answer_text == CORRECTED_ANSWER
+
+
+@pytest.mark.parametrize("world_name", ["world", "pg_world"])
+def test_consolidation_only_reads_segment_context_and_recalled_episodes(request, world_name, monkeypatch):
+    from evowiki.memory import store as memory_store
+
+    w = request.getfixturevalue(world_name)
+    recalled = ("r1", "旧问题", "ra1", "待纠正的旧答案")
+    _session(w.sessions, "recalled", "u1", [recalled])
+    _session(w.sessions, "current", "u1", TURNS[:3])
+    w.sessions.append("current", "current-watermark", "consolidation",
+                      {"through_message_id": "m3", "item_ids": []}, T)
+    w.sessions.append("current", "current-u4", "user",
+                      {"message_id": "m4", "text": TURNS[3][1]}, T)
+    w.sessions.append("current", "current-a4", "assistant",
+                      {"message_id": "a4", "text": TURNS[3][3],
+                       "recalled": [{"id": "ep:recalled/r1"}]}, T)
+    for sid, turns in (("current", TURNS[:4]), ("recalled", [recalled])):
+        for index, (mid, question, aid, answer) in enumerate(turns):
+            w.mem.upsert_episode(Episode(user_id="u1", session_id=sid, message_id=mid,
+                answer_message_id=aid, trace_run_id="r", turn_index=index, page_id="p1",
+                concept_ids=(f"concept-{mid}",), at=T, user_text=question, answer_text=answer))
+    sql_reads = []
+    if world_name == "pg_world":
+        with w.pool.connection() as conn:
+            conn.execute("insert into memory_episode "
+                         "(user_id, session_id, message_id, answer_message_id, trace_run_id, "
+                         "turn_index, at, user_text, answer_text) "
+                         "select 'u1', 's1', 'other-' || n, 'a-other-' || n, 'r', n, %s, 'q', 'a' "
+                         "from generate_series(1, 2000) as n", (T,))
+        fetch = memory_store.fetch_all
+
+        def spy(conn, sql, params=()):
+            rows = fetch(conn, sql, params)
+            if "from memory_episode" in sql and "answer_text" in sql:
+                sql_reads.append(rows)
+            return rows
+
+        monkeypatch.setattr(memory_store, "fetch_all", spy)
+    else:
+        seed = w.mem._episodes["current/m4"]
+        for n in range(2000):
+            w.mem.upsert_episode(seed.model_copy(update={"message_id": f"other-{n}"}))
+    monkeypatch.setattr(w.mem, "episodes", lambda *_: pytest.fail("consolidation scanned full episode history"))
+    keys = []
+    lookup = w.mem.episodes_by_key
+
+    def requested(uid, batch):
+        keys.append((uid, set(batch)))
+        return lookup(uid, batch)
+
+    monkeypatch.setattr(w.mem, "episodes_by_key", requested)
+
+    seen = []
+    result = w.run({"items": [cand("open_question", "为什么要除以标准差？",
+                                   ev("m4", quote=TURNS[3][1]), scope_type="page", scope_id="p1")],
+                    "corrected": ["a1", "a3", "ra1"]}, sid="current", first=3, through=4, seen=seen)
+    assert keys == [("u1", {"current/m2", "current/m3", "current/m4", "recalled/r1"})]
+    if world_name == "pg_world":
+        assert len(sql_reads) == 1 and len(sql_reads[0]) == 4
+    assert "[ra1] 待纠正的旧答案" in seen[0].prompt
+    [item] = result.items_written
+    assert (item.scope_type, item.scope_id, item.concept_ids) == ("page", "p1", ("concept-m4",))
+    by_key = {e.key: e for e in lookup("u1", {"current/m1", "current/m3", "recalled/r1"})}
+    assert by_key["current/m1"].answer_text == TURNS[0][3]
+    assert by_key["current/m3"].answer_text == by_key["recalled/r1"].answer_text == CORRECTED_ANSWER
 
 
 def test_what_the_turns_remember_tool_wrote_gets_no_card():

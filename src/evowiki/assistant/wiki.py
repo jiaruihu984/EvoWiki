@@ -68,7 +68,7 @@ from evowiki.wikiapp.page_version import page_fingerprint, section_fingerprint
 from evowiki.wikiapp.repo import CONFLICT_DETAIL, Commit, Repo, Snapshot, WikiConflict
 from evowiki.wikiapp.sectionlog import partial_write
 from evowiki.wikiapp.state import WikiState
-from evowiki.wikiapp.teachspec import wiki_texts
+from evowiki.wikiapp.teachspec import assistant_guidelines
 
 if TYPE_CHECKING:
     from evowiki.assistant.tools.actions import ActionDeps
@@ -208,7 +208,7 @@ class WikiData:
 
     def guidelines(self, user_id: str) -> Sequence[str]:
         snap = _load(self._repo, user_id)
-        return wiki_texts(snap.state, domains=True) if snap is not None else ()
+        return assistant_guidelines(snap.state) if snap is not None else ()
 
     def known_concepts(self, user_id: str, concept_ids: Sequence[str]) -> frozenset[str]:
         """Those of `concept_ids` whose every aspect K holds as Band.KNOWN (确定会), read only

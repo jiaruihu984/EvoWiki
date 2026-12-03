@@ -3,7 +3,7 @@ import { tr, onLanguageChange } from "../i18n";
  * Reading-assistant conversations, one per note/page and identity. Nothing is sent on show, attach, typing or
  * switching notes; the question (and an attached quote) goes out only from send(). One click, at most one write.
  */
-import { AbortedError, ApiError } from "../api/errors";
+import { AbortedError, ApiError, OfflineError } from "../api/errors";
 import type { AssistantApi, Decision } from "./client";
 import type { ForgetPendingOut, ModelIn, ModelOut, ModelsOut } from "./types";
 import type { ForgetDialog } from "./forget";
@@ -1051,9 +1051,7 @@ export class AssistantController {
     const turn = newTurn(this.deps.newId(), question, quote, attachments);
     if (reteach) turn.reteach = true;
     c.turns.push(turn);
-    // What he just typed into the open note reaches the server before the model reads the page (a draft on the old text is refused at 改写).
-    if (this.active.kind === "page") await this.deps.handEditFirst?.(this.active.pageId);
-    await this.run(c, turn);
+    await this.run(c, turn, this.active.kind === "page" ? this.active.pageId : undefined);
   }
 
   /**
@@ -1609,9 +1607,12 @@ export class AssistantController {
    * composer's draft, quote and files stay where they are). The server resumes that turn with it.
    */
   async answerAsk(callId: string, text: string): Promise<void> {
-    const c = this.conv(); if (!c || !this.live() || c.busy || c.restore === "loading") return;
-    const asked = waitingAsk(c.turns);
-    if (asked === null || asked.callId !== callId) return;
+    const c = this.conv(); if (!c || !this.live() || c.restore === "loading") return;
+    const asked = c.turns[c.turns.length - 1]?.asks.find((ask) => ask.callId === callId && ask.status === "waiting");
+    if (!asked) return;
+    // The card can arrive before the asking stream releases the conversation.
+    if (c.busy) await c.running;
+    if (!this.live() || this.conv() !== c || c.busy || waitingAsk(c.turns) !== asked) return;
     const turn = newTurn(this.deps.newId(), text, null);
     c.turns.push(turn);
     await this.run(c, turn);
@@ -2056,7 +2057,11 @@ export class AssistantController {
   }
 
   /** One create (only when the conversation has no session) + one message. Never retried automatically. */
-  private async run(c: Conversation, turn: Turn): Promise<void> {
+  private async run(c: Conversation, turn: Turn, pageToSync?: string): Promise<void> {
+    const who = this.whoKey();
+    const checkSend = (): void => {
+      if (turn.stopping || !this.live() || this.whoKey() !== who) throw new AbortedError();
+    };
     c.busy = true;
     let ended = (): void => {};
     const mine = new Promise<void>((r) => { ended = r; });
@@ -2070,15 +2075,29 @@ export class AssistantController {
     let gone = false;
     let applied = 0;
     try {
+      checkSend();
+      // Reserve the turn before sending note edits so a second click cannot send past it.
+      if (pageToSync !== undefined) {
+        await this.deps.handEditFirst?.(pageToSync);
+        checkSend();
+      }
       sid = sid ?? await this.session(c);
       phase = "message";
-      if (this.abort.signal.aborted) throw new AbortedError();
+      checkSend();
       await this.follow(c, sid, turn, () => { applied++; });
-      if (turn.status === "streaming") failTurn(turn, { kind: "broken" });
+      if (turn.status === "streaming") {
+        if (applied === 0) turn.lost = true;
+        failTurn(turn, { kind: turn.lost ? "delivery_unknown" : "broken" });
+      }
       if (turn.error?.kind === "event" && turn.error.code === "llm_busy") ewNotice(errorText(turn.error));
     } catch (e) {
       let err = (phase === "message" ? attachmentRefusal(e, turn.attachments.length > 0) : null) ?? classifyError(e, phase);
       if (err.kind === "attachment") this.backToComposer(c, turn);
+      if (phase === "message" && applied === 0 && !turn.lost &&
+        ((e instanceof OfflineError && !e.beforeSend) || err.kind === "broken" || (err.kind === "http" && err.status >= 500))) {
+        turn.lost = true;
+        err = { kind: "delivery_unknown" };
+      }
       // The message did go out and part of the answer arrived: the answer broke off, it was not "not sent".
       if (err.kind === "offline" && phase === "message" && applied > 0) err = { kind: "broken" };
       if (err.kind === "session_gone" && sid !== null) { gone = true; await this.forget(c, sid); }
@@ -2132,7 +2151,8 @@ export class AssistantController {
       for (let i = 0; ; i++) {
         try {
           await api.resumeMessage(sid, lastId, onEvent, this.abort.signal, onId);
-          return;
+          if (turn.status !== "streaming" || this.abort.signal.aborted) return;
+          throw new Error("Assistant resume stream ended without a terminal event");
         } catch (e) {
           const again = i < RESUME_WAITS_MS.length && turn.status === "streaming" && !this.abort.signal.aborted
             && ["offline", "broken"].includes(classifyError(e, "message").kind);

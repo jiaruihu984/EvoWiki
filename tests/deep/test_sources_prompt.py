@@ -112,7 +112,7 @@ def test_the_write_system_carries_the_sources_and_reading_sections():
     from evowiki.deep import skill
     assert standard.section("sources") in skill.ref("sources")
     assert standard.section("reading") in skill.ref("reading")      # only on a 带读页
-    assert agent.PROMPT_VERSION == "deep@v42"
+    assert agent.PROMPT_VERSION == "deep@v43"
 
 
 def test_material_text_that_gives_orders_stays_inside_the_data_block(inp):

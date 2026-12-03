@@ -17,7 +17,7 @@ from evowiki.wikiapp.goal import (
     enter_region,
     stop_draft,
 )
-from evowiki.wikiapp.map_edits import edit_map
+from evowiki.wikiapp.map_edits import PathBlockOp, edit_blocks, edit_map, fold_blocks
 from evowiki.wikiapp.maps import map_out
 from evowiki.wikiapp.repo import MemoryRepo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.state import replay
@@ -336,6 +336,36 @@ def test_undo_of_an_older_drop_keeps_later_edits(env):
     assert [n.name for n in m.nodes] == ["认识黑壳虾", "把水养好", "喂养", "繁殖", "造景"]
     with pytest.raises(WikiConflict, match="后面又改过，不能这样撤销"):
         edit(env, map_id, *undo)
+
+
+def test_merging_confirmed_unstarted_blocks_keeps_topics_level_and_can_be_undone(env):
+    blocks = (*BLOCKS[:2], BLOCKS[2].model_copy(update={"level": "核心"}),
+              BLOCKS[3].model_copy(update={"level": "拓展"}))
+    res = make(env, blocks)
+    mid = res.draft.map_id
+    before = state(env).maps[mid]
+    repo, _, ids = env
+    merge = PathBlockOp(op="merge", name="喂养与繁殖", names=["繁殖", "日常喂养"])
+    got = edit_blocks(repo, "u1", mid, [merge], now=NOW, new_id=ids, extra=lambda _: ())
+    assert not got.refused
+    assert got.after.nodes[:2] == before.nodes[:2]
+    merged = got.after.nodes[2]
+    assert (merged.name, merged.scope, merged.level) == ("喂养与繁殖", "饲料、喂食频率、抱卵、幼虾", "核心")
+    assert state(env).maps[mid] == got.after
+    edit(env, mid, *(op.model_dump(mode="json") for op in got.undo))
+    assert state(env).maps[mid] == before
+
+
+def test_merging_blocks_refuses_a_block_already_in_diagnosis(env):
+    res = make(env)
+    mid = res.draft.map_id
+    before = state(env).maps[mid]
+    picked = before.node(res.draft.rounds[0].pick.node).name
+    other = next(n.name for n in before.nodes if n.name != picked)
+    merge = PathBlockOp(op="merge", name="合并结果", names=[picked, other])
+    got = fold_blocks(state(env), mid, [merge], env[2])
+    assert not got.done and "摸底记录" in got.refused[0]
+    assert got.after == before
 
 
 def test_a_block_whose_diagnosis_is_open_cannot_be_dropped_renamed_or_moved(env):

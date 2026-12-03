@@ -839,7 +839,8 @@ def _parts(a: Attachment, pick: _Pick, text: str | None, user_id: str, reader: A
         return []
     if s.kind == "image":
         if pick.image:
-            return [image_part(reader.file(user_id, s.source_id, sha256=s.sha256), s.title)]
+            picture = image_part(reader.file(user_id, s.source_id, sha256=s.sha256), s.title)
+            return [picture.model_copy(update={"source_id": s.source_id, "page": 1})]
         ocr = _ocr_text(a)
         if ocr is None:
             return []
@@ -851,6 +852,7 @@ def _parts(a: Attachment, pick: _Pick, text: str | None, user_id: str, reader: A
     out: list[Part] = [DocPart(source_id=s.source_id, title=s.title, text=body)]
     if pick.figure_pages:
         pngs = render(reader.file(user_id, s.source_id, sha256=s.sha256), list(pick.figure_pages))
-        out += [image_part(png, f"{s.title} 第 {p} 页")
+        out += [image_part(png, f"{s.title} 第 {p} 页").model_copy(
+                    update={"source_id": s.source_id, "page": p})
                 for p, png in zip(pick.figure_pages, pngs, strict=True)]
     return out

@@ -21,7 +21,9 @@ DEFAULT_PRICES_PATH = Path(__file__).with_name("prices.toml")
 _REQUIRED = {"input_per_mtok", "output_per_mtok"}
 _CACHE = {"cache_read_per_mtok", "cache_write_per_mtok", "cache_write_1h_per_mtok"}
 _LONG = {"long_prompt_over_tokens", "long_prompt_factor"}
-_FIELDS = _REQUIRED | _CACHE | _LONG | {"off_peak_factor"}
+_RATES = _REQUIRED | _CACHE | _LONG | {"off_peak_factor"}
+_CAPABILITY = {"vision", "reasoning"}
+_FIELDS = _RATES | _CAPABILITY
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,13 @@ class Price:
         """What every rate of a request with this long a prompt is multiplied by."""
         over = self.long_prompt_over_tokens
         return self.long_prompt_factor if over is not None and prompt_tokens > over else 1.0
+
+
+@dataclass(frozen=True)
+class Capability:
+    """What a model can do (llm/catalog.py reads it): `reasoning` None means the single "default" level."""
+    vision: bool = False
+    reasoning: tuple[str, ...] | None = None
 
 
 class PriceTable:
@@ -103,11 +112,10 @@ def _long_prompt(key: str, entry: Mapping[str, object]) -> dict[str, float | int
     return {"long_prompt_over_tokens": over, "long_prompt_factor": factor}
 
 
-def load_prices(path: Path = DEFAULT_PRICES_PATH) -> PriceTable:
+def _entries(path: Path) -> dict[str, dict[str, object]]:
     data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
     if set(data) != {"models"}:
         raise ValueError(f"{path}: the only top-level table must be [models], got {sorted(data)}")
-    prices: dict[str, Price] = {}
     for key, entry in data["models"].items():
         provider, sep, model = key.partition(":")
         if not sep or not provider or not model:
@@ -116,8 +124,19 @@ def load_prices(path: Path = DEFAULT_PRICES_PATH) -> PriceTable:
             raise ValueError(f"{path}: {key} must be a table")  # noqa: TRY004
         if set(entry) - _FIELDS:
             raise ValueError(f"{path}: {key} has unknown fields {sorted(set(entry) - _FIELDS)}")
-        for name in sorted(_REQUIRED - set(entry)):
-            raise ValueError(f"{path}: {key} is missing {name}")
+        if _RATES & set(entry):
+            for name in sorted(_REQUIRED - set(entry)):
+                raise ValueError(f"{path}: {key} is missing {name}")
+            if model.endswith("*"):
+                raise ValueError(f"{path}: {key} is a prefix key and cannot have a price")
+    return data["models"]
+
+
+def load_prices(path: Path = DEFAULT_PRICES_PATH) -> PriceTable:
+    prices: dict[str, Price] = {}
+    for key, entry in _entries(path).items():
+        if not _RATES & set(entry):
+            continue
         prices[key] = Price(
             _rate(key, "input_per_mtok", entry["input_per_mtok"]),
             _rate(key, "output_per_mtok", entry["output_per_mtok"]),
@@ -126,3 +145,25 @@ def load_prices(path: Path = DEFAULT_PRICES_PATH) -> PriceTable:
             else None,
             **_long_prompt(key, entry))
     return PriceTable(prices)
+
+
+def load_capabilities(path: Path = DEFAULT_PRICES_PATH) -> Mapping[str, Capability]:
+    """Every entry's vision / reasoning fields, keyed "provider:model" (a trailing * is a prefix)."""
+    out: dict[str, Capability] = {}
+    for key, entry in _entries(path).items():
+        vision = entry.get("vision", False)
+        levels = entry.get("reasoning")
+        if not isinstance(vision, bool):
+            raise ValueError(f"{key}.vision must be true or false, got {vision!r}")  # noqa: TRY004
+        if levels is not None and (not isinstance(levels, list) or not levels
+                                   or not all(isinstance(x, str) and x for x in levels)):
+            raise ValueError(f"{key}.reasoning must be a non-empty list of level names, got {levels!r}")
+        out[key] = Capability(vision, tuple(levels) if levels else None)
+    return MappingProxyType(out)
+
+
+def runtime_prices(env: Mapping[str, str]) -> PriceTable:
+    """The bundled rates with the checkout's optional overrides applied."""
+    prices = load_prices()
+    overlay = env.get("EVOWIKI_PRICES_FILE")
+    return prices.overlay(load_prices(Path(overlay))) if overlay else prices

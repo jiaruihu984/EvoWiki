@@ -19,6 +19,16 @@ from evowiki.sources.importer import _Deleted, embed_pending
 log = logging.getLogger("evowiki.sources.reembed")
 
 
+def reembed_source(pool: ConnectionPool, user_id: str, source_id: str, embedder: Embedder, *,
+                   gen: int) -> int:
+    try:
+        return embed_pending(pool, user_id, source_id, embedder, gen=gen)
+    except _Deleted:
+        log.info("source %s/%s changed during re-embedding; its new import owns the vectors",
+                 user_id, source_id)
+        return 0
+
+
 def reembed_stale(pool: ConnectionPool, embedder: Embedder,
                   stop: threading.Event | None = None) -> int:
     """Re-embed every stale source; returns the number of chunks re-embedded. Raises on the first
@@ -35,11 +45,7 @@ def reembed_stale(pool: ConnectionPool, embedder: Embedder,
         done.add((uid, sid))   # a source that stays stale (deleted mid-way) is not retried here
         if row is None or row.deleted_at is not None or row.status == "reading":
             continue
-        try:
-            n = embed_pending(pool, uid, sid, embedder, gen=row.run_gen)
-        except _Deleted:
-            log.info("source %s/%s changed during re-embedding; its new import owns the vectors", uid, sid)
-            continue
+        n = reembed_source(pool, uid, sid, embedder, gen=row.run_gen)
         log.info("re-embedded %d chunks of source %s/%s under %s", n, uid, sid,
                  embedder.model_version)
         total += n

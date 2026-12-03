@@ -40,6 +40,17 @@ def rec(answer="", tools=(), before=None, after=None, proposals=(), decisions=()
             "after_turn_hash": state(before)["hash"]}
 
 
+@pytest.mark.parametrize("name", ["load_skill", "read_usage", "record_evidence"])
+def test_empty_answer_after_invisible_tool_is_not_a_completed_turn(name):
+    assert not g.turn_ok(rec(tools=[tool(name)])).ok
+
+
+@pytest.mark.parametrize("name", ["ask_user", "open_review", "ask_rough"])
+def test_visible_question_or_review_card_can_complete_without_chat_text(name):
+    assert g.turn_ok(rec(tools=[tool(name)])).ok
+    assert not g.turn_ok(rec(tools=[tool(name, ok=False)])).ok
+
+
 # ---- 第 1 类: real bad answers
 @pytest.mark.parametrize("text", [
     "好的，手冲咖啡“每天最多学 2 页新页面”这条已经设好了（从今天到考试前有效）。",

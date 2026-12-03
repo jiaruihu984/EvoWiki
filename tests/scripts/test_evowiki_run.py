@@ -17,6 +17,11 @@ def test_unknown_device_is_rejected():
         runtime_args({"EVOWIKI_EMBED_PROVIDERS": "cdua"})
 
 
+def test_qwen_source_opt_in_adds_runtime_without_replacing_shared_extra():
+    args = runtime_args({"EVOWIKI_SOURCE_EMBEDDER": "qwen3"})
+    assert "embed" in args and "embed-qwen" in args and "embed-gpu" not in args
+
+
 def test_missing_runtime_repairs_the_selected_wheel(tmp_path):
     args = runtime_args({"EVOWIKI_EMBED_PROVIDERS": "cuda"}, tmp_path)
     assert args[-2:] == ["--reinstall-package", "onnxruntime-gpu"]
@@ -129,7 +134,8 @@ def test_vc_runtime_checks_system_libraries_without_borrowing_app_dlls(tmp_path,
     assert len(loaded) == 4 and all(path.parent == tmp_path / "System32" for path in loaded)
 
 
-def test_wrapper_stops_old_runtime_before_locked_sync(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("complete", "recorded"), [(True, True), (False, False), (False, True)])
+def test_wrapper_syncs_only_when_safe_to_replace_runtime(tmp_path, monkeypatch, complete, recorded):
     import os
 
     import evowiki_run as runner
@@ -139,9 +145,14 @@ def test_wrapper_stops_old_runtime_before_locked_sync(tmp_path, monkeypatch):
     (root / ".venv" / "Scripts").mkdir(parents=True)
     (root / ".venv" / "Scripts" / "python.exe").touch()
     (root / ".env").write_text("DEEPSEEK_API_KEY=fake\nEVOWIKI_DATABASE_URL=postgresql://app@127.0.0.1:19999/wiki\n", encoding="utf-8")
+    if recorded:
+        state = root / ".evowiki-run" / "state.json"
+        state.parent.mkdir()
+        state.write_text('{"backend":{"pid":123}}', encoding="utf-8")
     monkeypatch.setattr(runner.subprocess, "check_output", lambda *a, **kw: str(root / ".git"))
     monkeypatch.setattr(runner.shutil, "which", lambda name: name)
     monkeypatch.setattr(sys, "argv", ["evowiki_run.py", "up"])
+    monkeypatch.setattr(runner, "preflight_available", lambda _: complete)
     calls = []
     def call(cmd):
         calls.append(cmd)
@@ -151,9 +162,16 @@ def test_wrapper_stops_old_runtime_before_locked_sync(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "missing_vc_runtime", list)
     if os.name != "nt":
         pytest.skip("Windows launcher bootstrap")
+    if recorded and not complete:
+        with pytest.raises(RuntimeError, match="项目运行环境不完整"):
+            runner.main()
+        assert calls == []
+        return
     assert runner.main() == 0
-    assert "preflight" in calls[0] and "--locked" not in calls[0]
-    assert "--locked" in calls[1] and "up" in calls[1]
+    if complete:
+        assert "preflight" in calls[0] and "--locked" not in calls[0]
+    assert len(calls) == (2 if complete else 1)
+    assert "--locked" in calls[-1] and "up" in calls[-1]
 
 
 def test_clean_checkout_init_works_outside_original_location(tmp_path):
@@ -337,6 +355,7 @@ def test_preflight_keeps_a_vault_named_up_instead_of_replacing_its_value(tmp_pat
     monkeypatch.setattr(runner.shutil, "which", lambda name: name)
     monkeypatch.setattr(runner, "git_runtime_dir", lambda: tmp_path)
     monkeypatch.setattr(runner, "missing_vc_runtime", list)
+    monkeypatch.setattr(runner, "preflight_available", lambda _: True)
     monkeypatch.setattr(runner, "runtime_args", lambda *a: pytest.fail("matching preflight must not sync"))
     monkeypatch.setattr(sys, "argv", ["evowiki_run.py", "up", "--vault", "up"])
     calls = []

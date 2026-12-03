@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
-  claimsPage, MINE_HINT, normalizeBody, pageLinksInBody, parseWikiFile, parseWikiNote, renderWikiBody, renderWikiNote, sectionLines, unverifiedSpan,
+  claimsPage, MINE_HINT, normalizeBody, noteBlock, pageLinksInBody, parseWikiFile, parseWikiNote, renderWikiBody, renderWikiNote, sectionLines, unverifiedSpan,
   updatedAtText, updateWikiNote, visibleBlanks, WIKI_END, WIKI_START, wikiHash,
 } from "./format";
 import type { PageSourceOut } from "../schema";
@@ -27,6 +27,14 @@ const v1Note = (pageId = "p_zscore", body = V1_BODY): string => {
 };
 
 describe("renderWikiNote (v2)", () => {
+  it("keeps native statement callouts for lecture boards while other brackets and explicitly escaped markers stay literal", () => {
+    const source = "> [!definition] 速度\n> 位置随时间的变化率。";
+    expect(noteBlock(source)).toBe(source);
+    expect(noteBlock("> [!theorem]+ 定理\n> 结论。")).toBe("> [!theorem]+ 定理\n> 结论。");
+    expect(noteBlock("> \\[!definition] 字面文本")).toBe("> \\[!definition] 字面文本");
+    expect(noteBlock("[!definition] 非引用块\n\n> [link](target)")).toBe("\\[!definition] 非引用块\n\n> \\[link](target)");
+    expect(noteBlock("```md\n> [!definition] 示例\n```")).toBe("```md\n> [!definition] 示例\n```");
+  });
   it("machine fields in frontmatter, the block between %% comments, 我的笔记 with the hint outside", () => {
     const { markdown, hash } = renderWikiNote(page());
     expect(hash).toMatch(/^sha256:[0-9a-f]{64}$/);

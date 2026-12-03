@@ -86,14 +86,17 @@ function followupHost(s: WikiState, a: WikiActions): FollowupHost {
 
 /** The options box of a check / confirmation card: `.ew-check` without its frame, `.ew-opts`, the dashed 不知道. */
 function options(opts: readonly string[], picked: number | null, correct: number | null, disabled: boolean, pop: number | null,
-                 pick: (i: number) => void, action: string, extra: Record<string, string>): HTMLDivElement {
+                 pick: (i: number) => void, action: string, extra: Record<string, string>, misconception: string | null = null): HTMLDivElement {
   const box = el("div", "check");
   box.style.cssText = "border:0;padding:0;margin:0";
   const o = el("div", "opts");
   const mark = (b: HTMLButtonElement, i: number): void => {
     if (picked === null) return;
     if (i === correct) { b.classList.add("ew-right"); if (pop !== null) { b.classList.add("ew-pop"); resumeAnimations(b, pop); } }
-    else if (i === picked) b.classList.add("ew-wrong");
+    else if (i === picked) {
+      b.classList.add("ew-wrong");
+      if (misconception) b.append(el("span", "misconception", misconception));
+    }
   };
   opts.forEach((t, i) => {
     const b = act(el("button", "o", `${letter(i)}. ${t}`), action, { ...extra, choice: String(i) });
@@ -120,9 +123,12 @@ function cueBody(s: WikiState, item: ReviewItemOut, a: WikiActions, rest: boolea
   }
   const r = s.review.results[cell];
   if (r !== undefined) {
-    // Self-graded: no result line; the review moves on by itself (wiring), 下一张 shows only until it does.
+    // 熟悉: the review moves on by itself (wiring), 下一张 shows only until it does. 忘了 / 模糊: 现在会了 / 还没掌握 first.
     const next = nextButton(s, cell, rest, a);
-    return next !== null ? [next] : [];
+    const miss = r.grade !== "recalled" ? [renderCheckFollow(followupHost(s, a), {
+      kind: "card", cardId: item.card_id, cell, pageId: item.page_id, pageTitle: item.page_title, sid: item.section_id, idk: true, artifactId: item.artifact_id,
+    }, true, "miss")] : [];
+    return next !== null ? [...miss, next] : miss;
   }
   const g = el("div", "grades");
   for (const x of GRADES) {
@@ -148,18 +154,18 @@ function checkBody(s: WikiState, item: ReviewItemOut, a: WikiActions, rest: bool
   const picked = r === undefined ? null : r.choice;
   const right = r?.correct === true;
   const fresh = right ? freshAt(s, cell) : null;
-  const out: HTMLElement[] = [options(check.options, picked, r?.correctIndex ?? null, writeBlocked(s), fresh, (i) => a.answerReview(cell, i), "review-answer", { cell })];
+  const out: HTMLElement[] = [options(check.options, picked, r?.correctIndex ?? null, writeBlocked(s), fresh, (i) => a.answerReview(cell, i), "review-answer", { cell }, r?.misconception ?? null)];
   if (r === undefined) {
     const why = blockedWhy(s);
     if (why !== null) out.push(muted(why, "blocked-why"));
     return out;
   }
   if (right) out.push(okLine(fresh));
-  // No verdict sentence (user review): the options' colours say it.
-  if (r.correct !== true && r.choice !== null) {
+  // No verdict sentence (user review): the options' colours say it. Right: how sure; wrong: the misconception, then why.
+  if (r.choice !== null) {
     out.push(renderCheckFollow(followupHost(s, a), {
       kind: "card", cardId: item.card_id, cell, pageId: item.page_id, pageTitle: item.page_title, sid: item.section_id, idk: r.choice === -1, artifactId: item.artifact_id,
-    }, true));
+    }, true, right ? "right" : r.choice === -1 ? "miss" : "wrong"));
   }
   const next = nextButton(s, cell, rest, a);
   if (next !== null) out.push(next);

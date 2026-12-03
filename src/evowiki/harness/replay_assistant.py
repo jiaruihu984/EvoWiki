@@ -8,7 +8,7 @@ user message. A replay rebuilds only what a pack controls and the trace can rebu
 everything else verbatim:
 
 - **H1** (`assistant` step): the guidance sits in `assistant.loop.SYSTEM` between `⟦g:assistant⟧`
-  markers, and SYSTEM is the head of every turn's system prompt (`loop._context`: SYSTEM, then the
+  markers, and SYSTEM follows the global writing-style block in a turn's system prompt (`loop._context`: SYSTEM, then the
   action / attachment rules, the language rule, the carry-over and the summary, none of which has
   a marker). So SYSTEM rendered with the guidance of the pack the run recorded (`pack_version`,
   read from the harness history) must be a prefix of the traced system; it is swapped for SYSTEM
@@ -79,6 +79,7 @@ from evowiki.harness.replay import Case, ReplayResult, candidate_ref
 from evowiki.harness.replay_cases import (
     MISSING_RECORD,
     CassetteTool,
+    _canon,
     cassette_tools,
     encode_assistant_case,
 )
@@ -114,10 +115,10 @@ def _def(sp: ToolSpec) -> ToolDef:
 
 
 class _ReplayTool:
-    """One offered tool of a replay (module doc, The sandbox). `called(name)`: a tool without a real
+    """One offered tool of a replay (module doc, The sandbox). `called(name, args)`: a tool without a real
     result was called, so the replay's text must show it."""
 
-    def __init__(self, tape: CassetteTool, called: Callable[[str], None]) -> None:
+    def __init__(self, tape: CassetteTool, called: Callable[[str, dict[str, Any]], None]) -> None:
         self.spec, self._tape, self._called = tape.spec, tape, called
 
     def resume(self, *_: Any) -> ToolResult:
@@ -127,7 +128,7 @@ class _ReplayTool:
     def run(self, args: dict[str, Any], ctx: ToolContext) -> Any:
         out = self._answer(args, ctx)
         if out.error is None and (self.spec.effect != "read" or self.spec.name in SHOWS_CARD):
-            self._called(self.spec.name)
+            self._called(self.spec.name, args)
         if out.pause is not None:       # a traced tool's spec knows no `pauses`; its result does
             self.spec = self.spec.model_copy(update={"pauses": True})
         return out
@@ -314,15 +315,22 @@ class _Spec:
 
 def system_of(traced: ChatRequest, recorded: HarnessPack, pack: HarnessPack) -> tuple[str, str]:
     """(system, prompt_version) of the replayed request: SYSTEM rendered with `recorded`'s
-    guidance must head the traced system (else ReplaySourceMissing); it is replaced by SYSTEM
-    rendered with `pack`'s guidance, and USER_VERSION follows whether that applied an override."""
+    guidance must follow the recorded writing-style block. Only that SYSTEM prefix is replaced;
+    USER_VERSION follows whether the candidate applied an override."""
     from evowiki.assistant.loop import SYSTEM
+    from evowiki.llm.writing_style import STYLE_END, STYLE_HEADER
+
+    prefix = ""
+    system = traced.system
+    if system.startswith(f"{STYLE_HEADER}\n"):
+        style, end, system = system.partition(f"\n{STYLE_END}\n\n")
+        prefix = style + end
     old, _ = apply_marks(SYSTEM, recorded.guidance())
-    if not traced.system.startswith(old):
+    if not system.startswith(old):
         raise ReplaySourceMissing(SYSTEM_MISMATCH)
     new, applied = apply_marks(SYSTEM, pack.guidance())
     version = traced.prompt_version.removesuffix(USER_VERSION) + (USER_VERSION if applied else "")
-    return new + traced.system[len(old):], version
+    return prefix + new + system[len(old):], version
 
 
 def _h2(pack: HarnessPack, tool: str) -> dict[str, Any]:
@@ -439,12 +447,11 @@ def replay_turn(case: Case, candidate: PackDiff, *, base_pack: HarnessPack,
     tools = {t.spec.name: t for t in cassette_tools(union, traced.cassette)}
     notes: list[str] = []
 
-    actions: list[str] = []
+    actions: list[tuple[str, str]] = []
 
-    def called(name: str) -> None:
-        if name not in actions:
-            actions.append(name)
-            notes.append(SIMULATED.format(name=name))
+    def called(name: str, args: dict[str, Any]) -> None:
+        actions.append((name, _canon(args)))
+        notes.append(SIMULATED.format(name=name))
     offered: list[Tool] = []
     for sp in every.values():
         ct = tools[sp.name]

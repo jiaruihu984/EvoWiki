@@ -55,6 +55,95 @@ def script_question(env):
     return _shuffled(CheckItem(cell=CELL, **NEW_Q))
 
 
+def _save_misconception_item(env, pid, item):
+    from evowiki.wikiapp.events import PageSaved
+    repo, _, ids = env
+    snap = repo.load("u1")
+    rec = snap.state.pages[pid]
+    sections = tuple(s.model_copy(update={"check": item}) if s.id == "s4" else s
+                     for s in rec.page.outline.sections)
+    page = rec.page.model_copy(update={"outline": rec.page.outline.model_copy(
+        update={"sections": sections})})
+    repo.commit(snap, Commit(wiki=[WikiEvent(event_id=ids("wev"), ts=NOW,
+        body=PageSaved(record=rec.model_copy(update={"page": page}), action="feedback"))]))
+
+
+@pytest.mark.parametrize("idk", [False, True])
+def test_unclear_quote_carries_only_the_chosen_expected_misconception(env, idk):
+    pid = organized(env)
+    item = item_of(env, pid)
+    misconceptions = tuple("" if i == item.answer else f"错把这个量当作第{i}种量"
+                           for i in range(len(item.options)))
+    item = item.model_copy(update={"misconceptions": misconceptions})
+    _save_misconception_item(env, pid, item)
+    wrong(env, pid, idk=idk)
+    quote = fu(env, pid, "unclear", gw=None).quote.text
+    if idk:
+        assert "出题时预想的错误想法" not in quote
+    else:
+        index = (item.answer + 1) % len(item.options)
+        assert f"出题时预想的错误想法：{misconceptions[index]}" in quote
+        assert all(m not in quote for i, m in enumerate(misconceptions) if m and i != index)
+
+
+@pytest.mark.parametrize("offset, expected", [(1, "错把这个量当作第{}种量"), (0, None), (2, None)])
+def test_check_answer_returns_the_picked_wrong_options_misconception(env, offset, expected):
+    pid = organized(env)
+    item = item_of(env, pid)
+    n = len(item.options)
+    assert n >= 3
+    empty = (item.answer + 2) % n
+    misconceptions = tuple("" if i in (item.answer, empty) else f"错把这个量当作第{i}种量"
+                           for i in range(n))
+    _save_misconception_item(env, pid, item.model_copy(update={"misconceptions": misconceptions}))
+    choice = (item.answer + offset) % n
+    out = answer_check(env[0], None, "u1", pid, "s4", choice, now=NOW, new_id=env[2])
+    assert out.misconception == (expected.format(choice) if expected else None)
+
+
+def test_unclear_without_misconceptions_keeps_the_exact_quote(env):
+    pid = organized(env)
+    item = item_of(env, pid)
+    wrong(env, pid)
+    result = fu(env, pid, "unclear", gw=None)
+    chosen = item.options[(item.answer + 1) % len(item.options)]
+    options = "\n".join(f"{j + 1}) {o}" for j, o in enumerate(item.options))
+    assert result.quote.text == (f"题目：{item.stem}\n选项：\n{options}\n我选的：{chosen}\n"
+                                 f"正确答案：{item.options[item.answer]}")
+    assert "出题时预想的错误想法" not in result.quote.text
+
+
+@pytest.mark.parametrize("review", [False, True])
+def test_followup_refuses_a_rewritten_original_artifact(env, review):
+    from evowiki.wikiapp.lineage import card_artifact, check_artifact
+    pid = organized(env)
+    item = item_of(env, pid)
+    section = next(s for s in env[0].load("u1").state.pages[pid].page.outline.sections
+                   if s.id == "s4")
+    artifact = (card_artifact("u1", pid, "s4", section.heading, "check", check=item)
+                if review else check_artifact("u1", pid, "s4", item))
+    if review:
+        answer = grade_review(env[0], None, "u1", ReviewGradeIn(
+            cell=CELL, choice=(item.answer + 1) % len(item.options), page_id=pid,
+            section_id="s4"), now=NOW, new_id=env[2])
+    else:
+        answer = wrong(env, pid)
+    _save_misconception_item(env, pid, item.model_copy(update={"stem": "另一道题？"}))
+    before = len(env[0].aspect_log("u1"))
+    with pytest.raises(WikiConflict, match="原题已更新"):
+        fu(env, pid, "unclear", gw=None, answer_ref=answer.answer_ref, artifact_id=artifact)
+    assert len(env[0].aspect_log("u1")) == before
+
+
+def test_followup_refuses_a_rewritten_original_note_without_artifact(env):
+    pid = organized(env)
+    item = item_of(env, pid)
+    wrong(env, pid)
+    _save_misconception_item(env, pid, item.model_copy(update={"stem": "另一道题？"}))
+    with pytest.raises(WikiConflict, match="原题已更新"):
+        fu(env, pid, "unclear", gw=None)
+
+
 def ab(env):
     c = env[0].load("u1").k._cells[CELL]
     return c.a, c.b

@@ -1,7 +1,9 @@
 """Wiki-app state -> `wikiapp.wiki_schemas` output shapes. Structured only (D17/D21): no assembled
 labels or sentences; the client formats them."""
 
+import hashlib
 import logging
+import re
 from collections.abc import Iterable
 from datetime import datetime
 
@@ -20,6 +22,7 @@ from evowiki.goals.contracts import (
 from evowiki.goals.diagnostic import IDK
 from evowiki.goals.fold import Page
 from evowiki.goals.language import Language
+from evowiki.goals.reading_annotations import current_keys, current_lecture
 from evowiki.goals.review import ReviewSettings
 from evowiki.goals.text import lookups
 from evowiki.wiki.catalog import UNNAMED_PAGE, all_known, concept_label
@@ -29,6 +32,7 @@ from evowiki.wikiapp.kwrite import concept_name, concept_roles, is_page_stale
 from evowiki.wikiapp.lineage import check_artifact, section_artifact
 from evowiki.wikiapp.page_folder import first_node
 from evowiki.wikiapp.page_version import text_fingerprint
+from evowiki.wikiapp.source_freshness import changed_titles
 from evowiki.wikiapp.state import WikiState
 from evowiki.wikiapp.wiki_schemas import (
     AnswerResultOut,
@@ -38,6 +42,8 @@ from evowiki.wikiapp.wiki_schemas import (
     CellOut,
     Changed,
     CheckOut,
+    CitationGroupOut,
+    CitationPassageOut,
     ConflictOut,
     DiffNoteOut,
     DraftConceptOut,
@@ -55,6 +61,7 @@ from evowiki.wikiapp.wiki_schemas import (
     NoteOut,
     PageCardOut,
     PageOut,
+    PageSourceOut,
     PathCardOut,
     QuestionOut,
     SectionOut,
@@ -166,9 +173,12 @@ def section_out(state: WikiState, k: KView, section: OutlineSection, st: Section
                 answered: int | None = None, user_id: str = "") -> SectionOut:
     """One section as the client sees it; `text` None = not written yet (empty cue / body)."""
     body = text.body if text is not None else ""
+    beats, targets = current_lecture(section.id, section.heading, body, text.reading_annotations if text else None)
     return SectionOut(
         id=section.id, heading=section.heading, role=section.role,
         cue=text.cue if text is not None else "", body=body,
+        keys=current_keys(section.heading, body, text.reading_annotations) if text is not None else [],
+        lecture_beats=beats, lecture_targets=targets,
         note_body=text.note_body if text is not None else None,
         folded=st.folded, fold_locked=st.fold_locked,
         foldable=section.role in FOLDABLE_ROLES, pinned=st.pinned, changed=changed,
@@ -203,14 +213,51 @@ def record_section_out(state: WikiState, k: KView, record: PageRecord,
     out = section_out(state, k, s, page.state(sid), page.texts.get(sid),
                       changed=record.changed.get(sid), answered=record.checks.get(sid),
                       user_id=user_id)
+    citations = citation_groups(record, sid, user_id=user_id)
     if not user_id:                      # no owner, no artifact ids (they are per user)
-        return out
+        return out.model_copy(update={"citations": citations})
     # the versions shown (0091): the client sends them back with its feedback
-    up: dict = {"artifact_id": section_artifact(user_id, page, sid)}
+    up: dict = {"artifact_id": section_artifact(user_id, page, sid), "citations": citations}
     if out.check is not None and s.check is not None:
         up["check"] = out.check.model_copy(update={
             "artifact_id": check_artifact(user_id, record.page_id, sid, s.check)})
     return out.model_copy(update=up)
+
+
+def citation_groups(record: PageRecord, sid: str, *, user_id: str = "",
+                    sources: list[PageSourceOut] | None = None) -> list[CitationGroupOut]:
+    """Only verified records whose mark survives in this section's current text.
+
+    Carried records keep their evidence; repeated marks share all passages, never a guessed
+    association with individual occurrences. Library metadata is optional for pure views.
+    """
+    page = record.page
+    text = page.texts.get(sid) if page is not None else None
+    if page is None or text is None:
+        return []
+    version = section_artifact(user_id, page, sid)
+    titles = {s.source_id: s.title for s in record.sources}
+    library = {s.id: s for s in sources} if sources is not None else None
+    groups: dict[str, CitationGroupOut] = {}
+    for issue in record.cite_issues:
+        if (issue.kind != "verified" or issue.section_id != sid or not issue.source_id
+                or not issue.mark or issue.mark not in text.body):
+            continue
+        src = library.get(issue.source_id) if library is not None else None
+        deleted = library is not None and (src is None or src.deleted)
+        printed = re.search(r" p\.([^｜〕]+)", issue.mark)
+        passage = CitationPassageOut(
+            source_id=issue.source_id,
+            source_title=src.current_title if src else titles.get(issue.source_id, "资料"),
+            page=issue.page, printed_page=printed[1] if printed else "",
+            quote=issue.quote, deleted=deleted,
+            has_locator=bool(issue.locator and issue.locator.get("bbox") is not None
+                             and not deleted and (src is None or src.kind == "pdf")))
+        if issue.mark not in groups:
+            key = hashlib.sha256(f"{version}\n{issue.mark}".encode()).hexdigest()[:24]
+            groups[issue.mark] = CitationGroupOut(id=key, mark=issue.mark, passages=[])
+        groups[issue.mark].passages.append(passage)
+    return list(groups.values())
 
 
 def shown(section: OutlineSection) -> bool:
@@ -270,6 +317,7 @@ def page_out(state: WikiState, k_view: KView, record: PageRecord, *, calls: int 
     o = page.outline
     return PageOut(
         organized=True, source=o.source, profile=o.profile,
+        source_changed=changed_titles(record) if record.has_body else [],
         assumed=cells_out(state, k_view, o.assumed, user_id=user_id),
         sections=[record_section_out(state, k_view, record, s.id, user_id=user_id)
                   for s in o.sections if shown(s)],

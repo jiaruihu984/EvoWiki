@@ -19,6 +19,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 from evowiki.deep.evoui import app_images
 from evowiki.deep.evoui.contracts import BlockDraft, EvoUIBlock, block_placeholder
 from evowiki.goals.contracts import SectionRole
+from evowiki.goals.reading_annotations import KeyQuote, LectureBeat
 from evowiki.teach.standard import CHECKLIST
 
 
@@ -302,6 +303,8 @@ class RefinedSection(_M):
     answer: str = Field(default="", max_length=200)            # the cue's answer on the review card
     body: str = Field(min_length=1, max_length=20_000)         # markdown; interactives by `{{interactive:<id>}}`
     simplifications: tuple[str, ...] = ()                      # stated on the page ("这里简化了…")
+    keys: tuple[KeyQuote, ...] = ()
+    lecture: tuple[LectureBeat, ...] = ()
 
 
 class ReviewFinding(_M):

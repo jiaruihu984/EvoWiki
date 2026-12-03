@@ -79,7 +79,8 @@ it("no fetch/XMLHttpRequest (CORS) and no innerHTML (server text is never markup
 
 it("event literals of the concept era stay banned in the plugin", () => {
   // wiki/prompt-view.ts, wiki/start-page-view.ts: `el("div", "scroll")` is a class name, not an event.
-  const views = ["wiki/prompt-view.ts", "wiki/start-page-view.ts"];
+  // wiki/lecture/ink.ts: container.addEventListener("scroll", ...) relayouts lecture ink on scroll, not a concept event.
+  const views = ["wiki/prompt-view.ts", "wiki/start-page-view.ts", "wiki/lecture/ink.ts"];
   expect(using(/"(dwell|scroll|note_created|note_edited|page_view|view_suggestion_\w+)"/).filter((p) => !views.includes(p))).toEqual([]);
 });
 
@@ -91,7 +92,8 @@ it("no code translates between mode and role values", () => {
 });
 
 it("the editor selection is read only in main.ts (the 问陪读助手 quote, sent only on an explicit click)", () => {
-  expect(using(/getSelection\s*\(/)).toEqual(["main.ts"]);
+  // wiki/lecture/player.ts only checks whether text is selected so drag-selecting does not advance a lecture beat.
+  expect(using(/getSelection\s*\(/).filter((p) => p !== "wiki/lecture/player.ts")).toEqual(["main.ts"]);
 });
 
 it(".evowiki/** is never an assistant note (A3)", () => {

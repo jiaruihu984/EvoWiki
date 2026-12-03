@@ -44,6 +44,7 @@ class ModelState:
     levels: tuple[str, ...]
     available: bool
     reason: str = ""
+    vision: bool = False
 
 
 def refusal_reason(attempt: Mapping | None) -> str:
@@ -70,7 +71,7 @@ def model_states(configs: Mapping[str, object], latest: Callable,
         elif not reason:
             reason = refusal_reason(latest((spec.provider,), spec.model))
         out.append(ModelState(spec.id, spec.model, spec.provider, PROVIDERS[spec.provider].name,
-                              spec.levels, not reason, reason))
+                              spec.levels, not reason, reason, spec.vision))
     return out
 
 

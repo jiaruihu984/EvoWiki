@@ -49,8 +49,9 @@ from evowiki.wikiapp.events import (
 from evowiki.wikiapp.state import WikiState, apply_event
 
 
-def _dump(model) -> str:
-    return json.dumps(model.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
+def _dump(model, *, exclude: set[str] | None = None) -> str:
+    return json.dumps(model.model_dump(mode="json", exclude=exclude),
+                      sort_keys=True, ensure_ascii=False)
 
 
 def section_key(heading: str, text: SectionText) -> str:
@@ -58,12 +59,12 @@ def section_key(heading: str, text: SectionText) -> str:
 
 
 def check_key(check: CheckItem) -> str:
-    return text_key("check", _dump(check))
+    return text_key("check", _dump(check, exclude={"misconceptions"}))
 
 
 def card_key(heading: str, mode: str, cue: str = "", check: CheckItem | None = None) -> str:
     return (text_key("card", "cue", heading, cue) if mode == "cue"
-            else text_key("card", "check", _dump(check)))
+            else text_key("card", "check", _dump(check, exclude={"misconceptions"})))
 
 
 def outline_key(outline: PageOutline) -> str:

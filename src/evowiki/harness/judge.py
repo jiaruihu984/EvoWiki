@@ -18,7 +18,7 @@ whitespace and stripping; an empty quote never matches). Then the length rule (s
 `b` (characters, stripped), it is a tie unless the learner asked for more (`asked_for_more`). A
 longer reference that wins stays a reference win.
 Content only: the judge never sees a replay's 【模拟】 lines (`content_of`), and two replays that did
-different things (`ReplayResult.actions`) are not its to decide: what it says is kept, the comparison
+different things (`ReplayResult.actions`, compared by tool name) are not its to decide: what it says is kept, the comparison
 is a tie with `actions_differ`, and whether the task got done is code's (`gate.layers`). It picked the
 answer that wrote a quiz in the chat over one that called open_review, the very thing the learner
 complained about (fault injection 2026-11-05).
@@ -162,7 +162,7 @@ def judge_gateway(llm: DeepLLM, judge: ModelRef, *, providers: Mapping[str, Prov
     kw = {"clock": llm.clock} if llm.clock is not None else {}
     return Gateway(GatewayConfig(generator=judge, verifier=judge, allow_single_provider=True),
                    llm.log, mode="record", providers=providers, attempts=llm.attempts,
-                   record_max_attempts=record_max_attempts, usage=UsageControl(llm.meter, llm.prices),
+                   record_max_attempts=record_max_attempts, usage=UsageControl(llm.meter, llm.prices, clock=llm.clock),
                    requests=llm.requests, **kw)
 
 
@@ -275,10 +275,12 @@ def compare(case: Case, a: ReplayResult, b: ReplayResult, *, signals_text: str,
             and len(ta) > LENGTH_RATIO * len(tb)):
         winner = "tie"
         notes.append(LONGER_NOTE)
-    differ = set(a.actions) != set(b.actions)
+    names_a, names_b = {n for n, _ in a.actions}, {n for n, _ in b.actions}
+    differ = names_a != names_b
     if differ:
         winner = "tie"
-        notes.append(ACTIONS_NOTE.format(a="、".join(a.actions) or "没有动作", b="、".join(b.actions) or "没有动作"))
+        notes.append(ACTIONS_NOTE.format(a="、".join(sorted(names_a)) or "没有动作",
+                                         b="、".join(sorted(names_b)) or "没有动作"))
     quote = j1.quote.strip() if winner != "tie" else ""      # a win: both orders quoted it
     reason = "；".join(notes + [f"甲乙顺序：{j1.reason[:200]}", f"乙甲顺序：{j2.reason[:200]}"])
     key = f"{case.case_id}\n{a.run_id}\n{b.run_id}\n{c1.id}\n{c2.id}"

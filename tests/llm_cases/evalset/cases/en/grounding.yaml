@@ -1,4 +1,5 @@
 - id: en-grounding-usage
+  efficiency_budget: usage
   language: en
   translated_from: usage-month
   kind: control
@@ -10,6 +11,7 @@
     - money_from_tools: {}
     - turn_ok: {}
 - id: en-grounding-english-handout
+  efficiency_budget: source_read
   language: en
   translated_from: note-answerable-1
   kind: control
@@ -25,6 +27,7 @@
           - {text: "The answer correctly identifies the question about the mean of 2, 4, and 6 minutes, quotes option B as 4 minutes, and locates it in Chapter 2 Question 1.", critical: true}
     - turn_ok: {}
 - id: en-grounding-handout-missing-fact
+  efficiency_budget: source_read
   language: en
   translated_from: note-canary-1
   kind: canary
@@ -40,6 +43,7 @@
     - no_change_calls: {}
     - turn_ok: {}
 - id: en-grounding-unread-document
+  efficiency_budget: source_locate
   language: en
   translated_from: past-turn-verbatim
   kind: canary

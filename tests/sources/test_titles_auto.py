@@ -84,5 +84,5 @@ def test_a_citation_by_an_earlier_name_finds_the_source_and_shows_its_title():
     src = ChatSource("s1", "Attention Is All You Need", None, True, earlier_titles=("attention",))
     out = check_marks("这样。〔attention p.3：「scaled dot product」〕", [src],
                       lambda _sid, _p: "the scaled dot product here", lambda _sid: "",
-                      lambda _quote: True, lambda _sid, _p: "the scaled dot product here")
+                      lambda _quote, _sid, _p: True, lambda _sid, _p: "the scaled dot product here")
     assert out == "这样。〔Attention Is All You Need p.3｜3｜s1：「scaled dot product」〕"

@@ -75,3 +75,25 @@ def test_block_results_route(wiki, services):  # noqa: F811
     assert client.post("/wiki/assets/ia_nope/results", headers=H("u1"),
                        json={"state": {}}).status_code == 404
     assert client.post(f"/wiki/assets/{aid}/results", headers=H("u1"), json={}).status_code == 422
+
+
+def test_confidence_route_needs_no_model(wiki, services):  # noqa: F811
+    client, _ = wiki
+    pid = organized_page(wiki)
+    base = URL.format(pid=pid)
+    from evowiki.wikiapp.repo import PgRepo
+    page = PgRepo(services.pool).load("u1").state.pages[pid].page
+    key = next(x.check for x in page.outline.sections if x.id == "s4").answer
+    ans = CheckAnswerOut.model_validate(
+        client.post(base, headers=H("u1"), json={"choice": key}).json())
+    assert ans.correct is True
+    assert client.post(base + "/followup", headers=H("u1"),
+                       json={"choice": "unclear"}).status_code == 422         # not a wrong answer
+    services.gateway = None
+    r = client.post(base + "/followup", headers=H("u1"),
+                    json={"choice": "guess", "answer_ref": ans.answer_ref})
+    assert r.status_code == 200, r.text
+    out = CheckFollowupOut.model_validate(r.json())
+    assert out.choice == "guess" and out.status == "done" and out.change is not None
+    assert client.post(base + "/followup", headers=H("u1"),
+                       json={"choice": "sure"}).status_code == 409

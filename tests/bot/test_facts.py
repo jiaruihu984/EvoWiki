@@ -247,3 +247,30 @@ def test_load_facts_passes_the_frequent_exam_nodes_to_the_review_schedule(pool, 
     monkeypatch.setattr(facts_mod, "exam_counts", lambda conn, uid: {"n1": 3, "n2": 2})
     facts(pool)
     assert seen["exam_concepts"] == frozenset({"n1"})
+
+
+@pytest.mark.parametrize("review", [False, True])
+def test_check_misconception_comes_from_the_picked_option(pool, review):
+    from evowiki.wikiapp.kchange import answer_check
+    from evowiki.wikiapp.review import grade_review
+    from evowiki.wikiapp.wiki_schemas import ReviewGradeIn
+    from tests.wikiapp.script import Script
+    from tests.wikiapp.test_followup import _save_misconception_item, item_of
+    from tests.wikiapp.test_goal import NOW as T
+    from tests.wikiapp.test_goal import Ids
+    from tests.wikiapp.test_page import organized
+    make_user(pool, "u1")
+    env = (PgRepo(pool), Script(), Ids())
+    pid = organized(env)
+    item = item_of(env, pid)
+    misc = tuple("" if i == item.answer else f"想法{i}" for i in range(len(item.options)))
+    _save_misconception_item(env, pid, item.model_copy(update={"misconceptions": misc}))
+    pick = (item.answer + 1) % len(item.options)
+    if review:
+        grade_review(env[0], None, "u1", ReviewGradeIn(cell="c1.interpret", choice=pick,
+                                                       page_id=pid, section_id="s4"),
+                     now=T, new_id=env[2])
+    else:
+        answer_check(env[0], None, "u1", pid, "s4", pick, now=T, new_id=env[2])
+    [w] = facts(pool, now=T + timedelta(minutes=1)).wrong_answers
+    assert w.misconception == misc[pick]

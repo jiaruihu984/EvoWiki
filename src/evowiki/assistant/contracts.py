@@ -424,6 +424,7 @@ class ModelOut(BaseModel):
     available: bool
     reason: str = ""
     levels: tuple[LevelOut, ...] = ()   # the thinking levels it has (the picker's second section)
+    vision: bool = False
 
 
 class AreaModelOut(BaseModel):

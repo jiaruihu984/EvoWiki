@@ -8,6 +8,9 @@ from evowiki.sources.models import ChunkRow, SectionRow, SourceRow
 from evowiki.sources.search import (
     SourceHit,
     bm25_hits,
+    diagnose_search,
+    lexical_sources,
+    phrase_hits,
     rrf,
     search_sources,
     tokenize,
@@ -143,6 +146,97 @@ def test_search_sources_hybrid(seeded):
     assert len({h.chunk_id for h in hits}) == len(hits) <= 3
 
 
+def test_search_cache_reuses_index_and_invalidates_content(seeded, monkeypatch):
+    from evowiki.sources import search
+
+    search._lexical_cache.clear()
+    first = diagnose_search(seeded, "u1", "Hermitian", embedder=EMB)
+    assert not first.diagnostics.cache_hit
+    original = store.chunks_of
+
+    def no_reload(*args):
+        raise AssertionError("warm search loaded the entire corpus")
+
+    monkeypatch.setattr(store, "chunks_of", no_reload)
+    warm = diagnose_search(seeded, "u1", "Hermitian", embedder=EMB)
+    assert warm.diagnostics.cache_hit
+    assert warm.hits == first.hits
+    monkeypatch.setattr(store, "chunks_of", original)
+    with seeded.connection() as conn:
+        conn.execute("update source_chunk set text = 'replacementword' where chunk_id = 's2-c1'")
+        conn.commit()
+    changed = diagnose_search(seeded, "u1", "replacementword", embedder=EMB)
+    assert not changed.diagnostics.cache_hit
+    assert changed.hits[0].text == "replacementword"
+    assert changed.diagnostics.lexical_hits == 1
+
+
+def test_lexical_search_reuses_hybrid_cache_and_keeps_all_token_rule(seeded, monkeypatch):
+    diagnose_search(seeded, "u1", "特征值", embedder=EMB)
+    with seeded.connection() as conn:
+        chunks = store.chunks_of(conn, "u1", ["s1", "s2"])
+    expected = phrase_hits(chunks, ["特征值", "Hermitian imaginary"], k=20)
+
+    def no_reload(*args):
+        raise AssertionError("lexical search reloaded a warm corpus")
+
+    monkeypatch.setattr(store, "chunks_of", no_reload)
+    assert lexical_sources(seeded, "u1", ["特征值", "Hermitian imaginary"]) == expected
+
+
+def test_lexical_cache_is_bounded_by_entry_count(seeded, monkeypatch):
+    from evowiki.sources import search
+
+    def scoped(sid):
+        return diagnose_search(seeded, "u1", "特征值", embedder=EMB, source_ids=[sid])
+
+    monkeypatch.setattr(search, "_lexical_cache", search._Lru(1))
+    before = scoped("s1")
+    assert scoped("s1").diagnostics.cache_hit
+    assert not scoped("s2").diagnostics.cache_hit
+    second = scoped("s1")
+    assert not second.diagnostics.cache_hit and second.hits == before.hits
+
+
+def test_empty_search_does_not_embed(pool):
+    make_user(pool, "empty-search-user")
+
+    class NoEmbedding:
+        id, model_version, dim = "unused", "1", 1
+
+        def embed_query(self, query):
+            raise AssertionError("empty search called embedder")
+
+    for query, ids in [("text", None), (" ", None), ("text", [])]:
+        result = diagnose_search(pool, "empty-search-user", query,
+                                 embedder=NoEmbedding(), source_ids=ids)
+        assert result.hits == []
+        assert result.diagnostics.chunk_count == 0
+
+
+def test_search_version_rollback_and_vector_updates(seeded):
+    first = diagnose_search(seeded, "u1", "Hermitian", embedder=EMB)
+    assert first.hits
+    with seeded.connection() as conn:
+        before = conn.execute("select search_version from source where source_id='s2'").fetchone()["search_version"]
+        conn.execute("update source_chunk set text='rolledbackword' where source_id='s2'")
+        changed = conn.execute("select search_version from source where source_id='s2'").fetchone()["search_version"]
+        assert changed != before
+        conn.rollback()
+        assert conn.execute("select search_version from source where source_id='s2'").fetchone()["search_version"] == before
+        conn.execute("update source_chunk set embedding=embedding where source_id='s2'")
+        assert conn.execute("select search_version from source where source_id='s2'").fetchone()["search_version"] == before
+        conn.commit()
+    after = diagnose_search(seeded, "u1", "Hermitian", embedder=EMB)
+    assert after.hits == first.hits and after.diagnostics.cache_hit
+    with seeded.connection() as conn:
+        conn.execute("delete from source_chunk where source_id='s2'")
+        conn.commit()
+    deleted = diagnose_search(seeded, "u1", "Hermitian", embedder=EMB)
+    assert not deleted.diagnostics.cache_hit
+    assert all(h.source_id != "s2" for h in deleted.hits)
+
+
 def test_source_ids_filter(seeded):
     hits = search_sources(seeded, "u1", "Hermitian eigenvalues", embedder=EMB,
                           source_ids=["s1"], k=8)
@@ -174,7 +268,7 @@ def test_other_embedder_rows_ignored(seeded):
                            embedder=other) == []
 
 
-def test_chunks_without_vectors_are_found_by_bm25_then_by_vector(pool):
+def test_chunks_without_vectors_are_found_by_bm25_then_by_vector(pool, monkeypatch):
     from evowiki.sources.search import search_sources, vector_hits
     make_user(pool, "u1")
     with pool.connection() as conn:
@@ -186,7 +280,9 @@ def test_chunks_without_vectors_are_found_by_bm25_then_by_vector(pool):
         store.put_chunks(conn, "u1", "s3", _chunks("s3", S1))      # no vectors yet
         assert vector_hits(conn, "u1", EMB.embed_query("特征值"), source_ids=None, k=5,
                            embedder=EMB) == []
-    hits = search_sources(pool, "u1", "特征方程", embedder=EMB)
+    with monkeypatch.context() as m:
+        m.setattr(EMB, "embed_query", lambda _: pytest.fail("No indexed vector in this scope"))
+        hits = search_sources(pool, "u1", "特征方程", embedder=EMB)
     assert hits and hits[0].chunk_id == "s3-c0"
     with pool.connection() as conn:
         todo = store.unembedded_chunks(conn, "u1", "s3")
@@ -197,6 +293,9 @@ def test_chunks_without_vectors_are_found_by_bm25_then_by_vector(pool):
         got = vector_hits(conn, "u1", EMB.embed_query(S1[1]), source_ids=None, k=1,
                           embedder=EMB)
     assert [h.chunk_id for h in got] == ["s3-c1"]
+    # The lexical cache stays warm across an embedding backfill.
+    result = diagnose_search(pool, "u1", S1[1], embedder=EMB)
+    assert result.diagnostics.cache_hit and result.diagnostics.vector_hits == len(S1)
 
 
 # --- tokenize once per call -------------------------------------------------------------------
@@ -218,7 +317,8 @@ def _old_phrase_hits(chunks, phrases, *, k):
 def test_phrase_hits_same_as_per_phrase_retokenising_and_tokenises_each_text_once(monkeypatch):
     from evowiki.sources import search as srch
     chunks = _chunks("a", S1 + S2)
-    phrases = ["特征值", "矩阵", "eigenvalues", "不存在的词", "", "特征方程"]
+    phrases = ["特征值", "矩阵", "real eigenvalues", "imaginary eigenvalues",
+               "real real eigenvalues", "不存在的词", "", "特征方程"]
     expected = _old_phrase_hits(chunks, phrases, k=10)
     calls = []
     real = srch.tokenize

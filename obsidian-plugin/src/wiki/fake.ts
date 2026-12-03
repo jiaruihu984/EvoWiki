@@ -37,7 +37,7 @@ import {
   type ReviewItemOut, type ReviewMode, type SettingsPut, type GraphOut, type PathEditIn, type PathEditOut, type SplitOut,
   type AssetGeneratedOut, AssetMeta, type ExemplarIn, type HandEditIn, type HandEditOut, type SignalCreatedOut,
   type ComponentOut, type FeedbackMarkOut,
-  type FeedbackUndoOut, type CheckFollowupIn, type CheckFollowupOut, type ConfirmAnswerIn, type ConfirmAnswerOut, type ConfirmCardOut, type ReviewTargetOut, FOLLOWUP_CHOICES, type PageFeedbackOut, type PromptStepOut, type PageFeedbackIn, type RsiChangeOut, type RsiStatus, type RsiSwitch, type SpecItemIn, type SpecItemPatchIn, type TeachSpecOut,
+  type FeedbackUndoOut, type CheckFollowupIn, type CheckFollowupOut, type ConfirmAnswerIn, type ConfirmAnswerOut, type ConfirmCardOut, type ReviewTargetOut, CONFIDENCE_CHOICES, FOLLOWUP_CHOICES, type PageFeedbackOut, type PromptStepOut, type PageFeedbackIn, type RsiChangeOut, type RsiStatus, type RsiSwitch, type SpecItemIn, type SpecItemPatchIn, type TeachSpecOut,
   type SectionEditIn, type SourceDetail, type SourceEvent, type SourceOut, type SourceUploadIn, type SourceUseIn, type SourceUseOut,
   type ExamSelfIn, type ExamSelfOut, type ExamSummaryOut, type PageExamOut, type RuleDecisionOut,
 } from "./schema";
@@ -140,6 +140,8 @@ const utcDay = (d: Date): string => d.toISOString().slice(0, 10);
 interface SectionRec {
   fx: SectionFixture; role: SectionRole; cue: string; body: string; noteBody?: string; folded: boolean; fold_locked: boolean;
   pinned: boolean; changed: Changed | null; check: CheckOut | null;
+  /** Set by lectureKeys: the section's first sentence as its key, one board beat. */
+  reading?: Pick<SectionOut, "keys" | "lecture_beats">;
 }
 interface PageRec {
   id: string; title: string; goal: string; target: string; outline: OutlineFixture; organized: boolean;
@@ -526,6 +528,17 @@ export class FakeWikiApi implements WikiApi {
     });
   }
 
+  lectureKeys(pageId: string, sid: string): Promise<SectionOut> {
+    return this.run("lectureKeys", [pageId, sid], () => {
+      const s = this.section(pageId, sid);
+      const quote = /^[^。！？\n]+[。！？]?/.exec(s.body.trim())?.[0];
+      if (!quote) throw http(422, "这一段没有正文");
+      s.reading = { keys: [{ id: `k-${sid}`, quote, occurrence: 0 }],
+        lecture_beats: [{ id: `b-${sid}`, kind: "board", target_ids: [`k-${sid}`], narration: "", ink: "none", keep: false }] };
+      return this.sectionOut(s);
+    });
+  }
+
   pin(pageId: string, sid: string, pinned: boolean): Promise<SectionOut> {
     return this.run("pin", [pageId, sid, pinned], () => {
       const s = this.section(pageId, sid);
@@ -571,7 +584,8 @@ export class FakeWikiApi implements WikiApi {
       const ref = `check:${pageId}:${sid}`;
       this.answers.push({ ref, pageId, sid, cell: s.fx.cells[0] ?? "", recall: false, choice, wrong: correct !== true, stem: fx.stem,
         options: [...fx.options], answer: fx.answer, cue: "", pick: choice === IDK ? "" : fx.options[choice] ?? "", followed: false });
-      return { correct, correct_index: fx.answer, change: change({ other_pages_stale: this.othersUsing(s.fx.cells, pageId) }), answer_ref: ref };
+      return { correct, correct_index: fx.answer, change: change({ other_pages_stale: this.othersUsing(s.fx.cells, pageId) }), answer_ref: ref,
+        misconception: correct === false ? `误以为「${fx.options[choice]}」是对的` : null };
     });
   }
 
@@ -854,6 +868,7 @@ export class FakeWikiApi implements WikiApi {
       return {
         band: { cell, from, to }, correct, correct_index: correctIndex, page_id: target,
         change: change({ unfolded, other_pages_stale: this.othersUsing(graded, target ?? "") }), answer_ref: ref,
+        misconception: correct === false && choice !== null ? `误以为「${sec?.fx.check?.options[choice] ?? ""}」是对的` : null,
       };
     });
   }
@@ -1622,8 +1637,10 @@ export class FakeWikiApi implements WikiApi {
       const mine = this.answers.filter((x) => (ref !== null ? x.ref === ref : x.pageId === pageId && x.sid === sid));
       const a = mine[mine.length - 1];
       if (!a) throw http(404, "这一段没有找到这次作答");
-      if (!a.wrong) throw http(422, "这次作答没有答错");
-      if (a.followed) throw http(409, "这道题已经选过「为什么答错」了");
+      const confidence = (CONFIDENCE_CHOICES as readonly string[]).includes(body.choice);
+      if (confidence && (a.wrong || a.recall)) throw http(422, "这次作答没有答对");
+      if (!confidence && !a.wrong) throw http(422, "这次作答没有答错");
+      if (a.followed) throw http(409, "这道题已经选过了");
       const idk = !a.recall && a.choice === IDK;
       if (body.choice === "slip" && idk) throw http(422, "选了「不知道」不算粗心");
       const { conceptId } = splitCell(a.cell);
@@ -1631,7 +1648,17 @@ export class FakeWikiApi implements WikiApi {
       const from = this.band(a.cell);
       const id = `fu${++this.seq.followup}`;
       const teach = this.teaching(pageId, a.cell);
-      const base = { followup_id: id, choice: body.choice, cell: a.cell, concept_name: name, llm_calls: 0 };
+      const base = { followup_id: id, choice: body.choice, cell: a.cell, concept_name: name, llm_calls: 0, change: null };
+      if (body.choice === "sure" || body.choice === "vague" || body.choice === "guess") {
+        // 完全掌握 keeps the band; 有点印象 one step down; 全凭直觉 back to a gap and the section the answer folded unfolds.
+        const to = body.choice === "sure" ? from : body.choice === "vague" ? DOWN[from] : "gap";
+        if (to !== from) this.setBand(a.cell, to);
+        a.followed = true;
+        const unfolded: string[] = [];
+        if (body.choice === "guess" && sec.folded && !sec.fold_locked) { sec.folded = false; sec.changed = "unfolded"; unfolded.push(sid); }
+        return { ...base, status: "done", confirm_due: null, band: { cell: a.cell, from, to }, review: null, suggest: null,
+          quote: null, signal_id: null, change: unfolded.length ? change({ unfolded }) : null };
+      }
       if (body.choice === "unclear") {
         const to = DOWN[from];
         this.setBand(a.cell, to);
@@ -1653,7 +1680,7 @@ export class FakeWikiApi implements WikiApi {
       if (to !== from) this.setBand(a.cell, to);
       a.followed = true;
       const due = new Date(this.now().getTime() + CONFIRM_DELAY_MS);
-      this.followups.push({ id, kind: body.choice, cell: a.cell, pageId, sid, stem: `换一个角度：${a.stem}`, options, answer, due, outcome: null, teach });
+      this.followups.push({ id, kind: body.choice as "slip" | "learned", cell: a.cell, pageId, sid, stem: `换一个角度：${a.stem}`, options, answer, due, outcome: null, teach });
       return { ...base, status: "pending", confirm_due: due.toISOString(), band: { cell: a.cell, from, to }, review: null, suggest: null,
         quote: null, signal_id: null };
     });
@@ -1955,7 +1982,7 @@ export class FakeWikiApi implements WikiApi {
     return {
       id: s.fx.id, heading: s.fx.heading, role: s.role, cue: s.cue, body: s.body, note_body: s.noteBody ?? null, folded: s.folded, fold_locked: s.fold_locked,
       foldable: foldable(s.role), pinned: s.pinned, changed: s.changed, why: s.fx.why, cells: s.fx.cells.map((c) => this.cellOut(c)),
-      lookups: [...(s.fx.lookups ?? [])], fingerprint: `${s.fx.heading}|${s.body}`, artifact_id: fakeArtifactId(`text:${s.fx.id}:${s.body}`), check: s.check ? { ...s.check, artifact_id: fakeArtifactId(`check:${s.fx.id}:${s.check.stem}`), options: [...s.check.options] } : null,
+      citations: [], keys: [], lecture_beats: [], lecture_targets: [], ...s.reading, lookups: [...(s.fx.lookups ?? [])], fingerprint: `${s.fx.heading}|${s.body}`, artifact_id: fakeArtifactId(`text:${s.fx.id}:${s.body}`), check: s.check ? { ...s.check, artifact_id: fakeArtifactId(`check:${s.fx.id}:${s.check.stem}`), options: [...s.check.options] } : null,
     };
   }
 
@@ -1988,7 +2015,7 @@ export class FakeWikiApi implements WikiApi {
       collapsed: p.collapsed, can_shelve: this.canShelve(p),
       written_for: "", goal_notes: [], shelf_line: org ? p.sections.find((s) => s.cue.trim() !== "")?.cue ?? "" : "", done: p.done, llm_calls: 0,
       writer: org ? { model: FAKE_WRITER.model, at: FAKE_WRITER.at, cost_usd: 0, fallback_reason: null } : null,
-      feedback: org ? this.feedbackMark(p) : null, hand_edit: null, rewriting: false, sources: [],
+      feedback: org ? this.feedbackMark(p) : null, hand_edit: null, rewriting: false, source_changed: [], sources: [],
     };
   }
 

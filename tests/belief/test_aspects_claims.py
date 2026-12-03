@@ -111,3 +111,84 @@ def test_a_confirmation_question_is_predicted_under_its_claim_kind():
     kinds = {o.event_id: o.prior_kind for o in out}
     assert all(kinds[f"c{i}"] == "slip_claim" for i in range(8))
     assert all(kinds[f"w{i}"] != "slip_claim" for i in range(8))
+
+
+# ---- confidence after a right choice answer (vague / guess amend it in place) ----
+
+def _view(k, cell=CELL, at=T0 + timedelta(hours=3)):
+    b, m = k.belief(cell, at), k.memory(cell)
+    return (round(b.m, 9), round(b.direct, 9), round(b.inferred_pos, 9), b.band,
+            m.stability, m.difficulty, m.last_tested, m.relearning)
+
+
+def test_vague_keeps_part_of_the_right_answer_and_reviews_it_as_hard():
+    from evowiki.belief import memory
+    from evowiki.belief.aspects import CHOICE_RIGHT_DISCOUNT, CONFIDENCE_KEEP
+    plain = _k(_obs("w0", 0, "-"), _obs("r1", 1, "+"))
+    k = _k(_obs("w0", 0, "-"), _obs("r1", 1, "+"), _claim("cv", "vague", "r1", hours=1))
+    before = _k(_obs("w0", 0, "-"))
+    da = _ab(plain)[0] - _ab(before)[0]
+    assert _ab(k) == pytest.approx((_ab(before)[0] + CONFIDENCE_KEEP["vague"] * da, _ab(before)[1]))
+    m0 = before.memory(CELL)
+    s, d = memory.review(m0.stability, m0.difficulty, m0.last_tested, "~", T0 + timedelta(hours=1))
+    assert k.memory(CELL).stability == pytest.approx(s * CHOICE_RIGHT_DISCOUNT)
+    assert k.memory(CELL).difficulty == pytest.approx(d)
+    assert k.memory(CELL).stability < plain.memory(CELL).stability     # Hard, not Good
+    assert k.memory(CELL).last_tested == T0 + timedelta(hours=1)       # still a test
+
+
+def _proc(eid, pol="+"):
+    return Observe(event_id=eid, ts=T0, observation=Observation(
+        cell=cell_id("c", Aspect.PROCEDURE), polarity=pol, strength=1.0, kind="check",
+        evidence_ref="r"))
+
+
+@pytest.mark.parametrize("level, keep", [("vague", 0.7), ("guess", 0.0)])
+def test_what_the_right_answer_inferred_is_scaled_too(level, keep):
+    proc = cell_id("c", Aspect.PROCEDURE)
+    plain = _k(_proc("r1"))
+    k = _k(_proc("r1"), Claim(event_id="cl", ts=T0, claim=level, cell=proc, source_event_id="r1"))
+    inferred = {c: v.inferred["r1"] for c, v in plain._cells.items() if "r1" in v.inferred}
+    assert inferred                                    # procedure infers notation / term
+    assert {c: v.inferred.get("r1") for c, v in k._cells.items() if c in inferred} == {
+        c: (pytest.approx([x * keep for x in v]) if keep else None) for c, v in inferred.items()}
+
+
+def test_guess_is_no_test_and_no_evidence():
+    before = _k(_obs("w0", 0, "-"))
+    k = _k(_obs("w0", 0, "-"), _obs("r1", 1, "+"), _claim("cg", "guess", "r1", hours=1))
+    assert all(_view(k, c) == _view(before, c) for c in k._cells)    # as if never answered
+    assert k.open_miss(CELL) == before.open_miss(CELL)
+
+
+def test_guess_cannot_lift_the_band():
+    """Right answers build a cell to likely; the one that would make it known is a guess."""
+    runs = [_obs(f"r{i}", i, "+") for i in range(6)]
+    for n in range(1, 6):
+        k_n, k_next = _k(*runs[:n]), _k(*runs[:n + 1])
+        if k_n.belief(CELL, T0).band != k_next.belief(CELL, T0).band:
+            break
+    lifted = k_next.belief(CELL, T0 + timedelta(hours=6)).band
+    guessed = _k(*runs[:n + 1], _claim("cg", "guess", f"r{n}", hours=n))
+    assert guessed.belief(CELL, T0 + timedelta(hours=6)).band != lifted
+    assert _view(guessed) == _view(k_n)
+
+
+@pytest.mark.parametrize("events, why", [
+    ((_obs("w1", 0, "-"), _claim("cv", "vague")), "not the latest right choice answer"),
+    ((_obs("r1", 0, "+", kind="recall"), _claim("cv", "vague", "r1")), "not the latest right"),
+    ((_obs("r1", 0, "+"), _obs("r2", 1, "-"), _claim("cv", "vague", "r1")), "not the latest right"),
+    ((_obs("r1", 0, "+"), _claim("cv", "vague", "r1"), _claim("cg", "guess", "r1")),
+     "not the latest right"),
+])
+def test_confidence_fails_closed(events, why):
+    with pytest.raises(AspectRejected, match=why):
+        _k(*events)
+
+
+def test_confidence_survives_copy_and_replay():
+    k = _k(_obs("r1", 0, "+"))
+    c = k.copy()
+    c.apply(_claim("cg", "guess", "r1"))
+    assert c.to_json() == _k(_obs("r1", 0, "+"), _claim("cg", "guess", "r1")).to_json()
+    assert k.belief(CELL, T0).direct > 0 and c.belief(CELL, T0).direct == 0   # the copy only

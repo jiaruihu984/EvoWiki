@@ -1,23 +1,26 @@
 """Hybrid retrieval over source chunks: exact pgvector cosine + in-process BM25 (bm25s over jieba
-tokens), merged by reciprocal rank fusion. One person's material is small, so the BM25 index is
-built per query and there is no ANN index and no cache. Every query is scoped by user_id and
-skips deleted sources."""
+tokens), merged by reciprocal rank fusion. A small LRU keyed by the sources' search versions
+avoids reloading and tokenizing unchanged material. Every query is scoped by user_id and skips deleted
+sources."""
 
+import heapq
 import logging
 import threading
 import warnings
-from collections.abc import Sequence
+from collections import OrderedDict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from time import perf_counter
 
 import bm25s
 import numpy as np
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from evowiki.retrieval.embed import Embedder
+from evowiki.retrieval.embed import Embedder, PassageEmbedder
 from evowiki.sources import store
 from evowiki.sources.models import ChunkRow
-from evowiki.store.db import fetch_all
+from evowiki.store.db import fetch_all, fetch_one
 
 
 @dataclass(frozen=True)
@@ -96,19 +99,36 @@ def vector_hits(conn: psycopg.Connection, user_id: str, query_vec: Sequence[floa
 def _index(corpus: list[list[str]]) -> bm25s.BM25 | None:
     if not any(corpus):  # bm25s cannot index a corpus with no tokens at all
         return None
-    retriever = bm25s.BM25()
+    retriever = bm25s.BM25(method="lucene")
     retriever.index(corpus, show_progress=False)
     return retriever
 
 
-def _ranked(chunks: Sequence[ChunkRow], retriever: bm25s.BM25, q: list[str],
-            k: int) -> list[SourceHit]:
-    scores = retriever.get_scores(q)
-    order = sorted((i for i in range(len(chunks)) if scores[i] > 0),
-                   key=lambda i: (-float(scores[i]), chunks[i].chunk_id))
+def _top_positive(scores: np.ndarray, k: int, doc_id: Callable[[int], str]) -> list[int]:
+    positive = np.flatnonzero(scores > 0)
+    if k <= 0 or not positive.size:
+        return []
+    if positive.size > k:
+        values = scores[positive]
+        cutoff = np.partition(values, -k)[-k]
+        higher = positive[values > cutoff].tolist()
+        tied = positive[values == cutoff].tolist()
+        order = higher + heapq.nsmallest(k - len(higher), tied, key=doc_id)
+    else:
+        order = positive.tolist()
+    return sorted(order, key=lambda i: (-float(scores[i]), doc_id(i)))
+
+
+def _chunk_hits(chunks: Sequence[ChunkRow], scores: np.ndarray, k: int) -> list[SourceHit]:
+    order = _top_positive(scores, k, lambda i: chunks[i].chunk_id)
     return [SourceHit(chunk_id=chunks[i].chunk_id, source_id=chunks[i].source_id,
                       section_id=chunks[i].section_id, page=chunks[i].page, text=chunks[i].text,
-                      score=float(scores[i])) for i in order[:k]]
+            score=float(scores[i])) for i in order]
+
+
+def _ranked(chunks: Sequence[ChunkRow], retriever: bm25s.BM25, q: list[str],
+            k: int) -> list[SourceHit]:
+    return _chunk_hits(chunks, retriever.get_scores(q), k)
 
 
 def bm25_rank(docs: Sequence[tuple[str, str]], query: str, *, k: int) -> list[tuple[str, float]]:
@@ -120,9 +140,8 @@ def bm25_rank(docs: Sequence[tuple[str, str]], query: str, *, k: int) -> list[tu
     if retriever is None:
         return []
     scores = retriever.get_scores(q)
-    order = sorted((i for i in range(len(docs)) if scores[i] > 0),
-                   key=lambda i: (-float(scores[i]), docs[i][0]))
-    return [(docs[i][0], float(scores[i])) for i in order[:k]]
+    order = _top_positive(scores, k, lambda i: docs[i][0])
+    return [(docs[i][0], float(scores[i])) for i in order]
 
 
 def bm25_hits(chunks: Sequence[ChunkRow], query: str, *, k: int) -> list[SourceHit]:
@@ -136,7 +155,7 @@ def bm25_hits(chunks: Sequence[ChunkRow], query: str, *, k: int) -> list[SourceH
 # --- fusion ---------------------------------------------------------------------------------
 
 def rrf_ids(lists: Sequence[Sequence[str]], *, k: int, c: int = 60) -> list[tuple[str, float]]:
-    """Reciprocal rank fusion over id lists: score = sum of 1/(c + rank), rank from 1.
+    """Reciprocal rank fusion: score = sum of 1/(c + rank), rank from 1.
     Ties break by id so the result is deterministic."""
     score: dict[str, float] = {}
     for ids in lists:
@@ -156,60 +175,270 @@ def rrf(lists: Sequence[Sequence[SourceHit]], *, k: int, c: int = 60) -> list[So
             for i, s in rrf_ids([[h.chunk_id for h in hits] for hits in lists], k=k, c=c)]
 
 
+@dataclass(frozen=True)
+class SearchDiagnostics:
+    cache_hit: bool
+    source_count: int
+    chunk_count: int
+    vector_hits: int
+    lexical_hits: int
+    elapsed_ms: float
+    embedder_id: str
+    model_version: str
+    dim: int
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    hits: list[SourceHit]
+    diagnostics: SearchDiagnostics
+
+
+class _Lru:
+    """A thread-safe LRU of at most `size` entries. No TTL: keys carry the sources' search
+    versions (migrations 0123/0124), which every write to the corpus or its vectors advances."""
+
+    def __init__(self, size: int):
+        self._size = size
+        self._entries: OrderedDict[tuple, object] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key: tuple):
+        with self._lock:
+            if key in self._entries:
+                self._entries.move_to_end(key)
+                return self._entries[key]
+        return None
+
+    def put(self, key: tuple, value) -> None:
+        with self._lock:
+            self._entries[key] = value
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._size:
+                self._entries.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+
+_lexical_cache = _Lru(8)          # scope + versions -> (chunks, BM25 index)
+_complete_vector_cache = _Lru(8)  # scope + versions + vector space -> coverage counts
+_RERANK_MAX_CHUNKS = 4096
+_RERANK_MAX_TEXT_BYTES = 8 * 2**20
+
+
+def _scope_key(conn: psycopg.Connection, user_id: str,
+               source_ids: list[str] | None, *, vectors: bool = False) -> tuple[list[str], tuple]:
+    # The write-side statement triggers advance these versions transactionally. Warm
+    # queries read only source metadata, never chunk bodies or fingerprints of the corpus.
+    versions = fetch_all(conn,
+        "select source_id, search_version, embedding_search_version from source "
+        "where user_id = %s and deleted_at is null "
+        "and (%s::text[] is null or source_id = any(%s)) order by source_id",
+        (user_id, source_ids, source_ids))
+    wanted = [r["source_id"] for r in versions]
+    scope = (conn.info.host, conn.info.port, conn.info.dbname, user_id)
+    key = (scope, tuple(
+        (r["source_id"], r["search_version"], r["embedding_search_version"] if vectors else 0)
+        for r in versions))
+    return wanted, key
+
+
+def _cached_corpus(conn: psycopg.Connection, user_id: str,
+                   source_ids: list[str] | None, *, text_bytes_limit: int | None = None
+                   ) -> tuple[list[str], list[ChunkRow], bm25s.BM25 | None, bool]:
+    wanted, key = _scope_key(conn, user_id, source_ids)
+    if not wanted:
+        return [], [], None, False
+    cached = _lexical_cache.get(key)
+    if cached is not None:
+        chunks, retriever = cached
+        return wanted, chunks, retriever, True
+    if text_bytes_limit is not None:
+        size = fetch_one(conn, "select coalesce(sum(octet_length(text)), 0) as bytes "
+                         "from source_chunk where source_id = any(%s)", (wanted,))
+        if size["bytes"] > text_bytes_limit:
+            return wanted, [], None, False
+    chunks = store.chunks_of(conn, user_id, wanted)
+    retriever = _index([tokenize(c.text) for c in chunks])
+    _lexical_cache.put(key, (chunks, retriever))
+    return wanted, chunks, retriever, False
+
+
+def _vector_coverage(conn: psycopg.Connection, user_id: str, source_ids: list[str] | None,
+                     embedder: Embedder) -> tuple[int, int, int]:
+    counts = fetch_one(
+        conn, "select count(distinct s.source_id) as sources, count(c.chunk_id) as chunks,"
+        " count(*) filter (where c.embedding is not null and c.embedder_id = %(eid)s"
+        " and c.model_version = %(ver)s and c.dim = %(dim)s) as ready"
+        " from source s left join source_chunk c using (source_id)"
+        " where s.user_id = %(uid)s and s.deleted_at is null"
+        " and (%(sids)s::text[] is null or s.source_id = any(%(sids)s))",
+        {"eid": embedder.id, "ver": embedder.model_version, "dim": embedder.dim,
+         "uid": user_id, "sids": source_ids},
+    )
+    return counts["sources"], counts["chunks"], counts["ready"]
+
+
+def _cached_vector_coverage(conn: psycopg.Connection, user_id: str, source_ids: list[str] | None,
+                            embedder: Embedder) -> tuple[int, int, int]:
+    wanted, scope = _scope_key(conn, user_id, source_ids, vectors=True)
+    if not wanted:
+        return 0, 0, 0
+    key = (scope, embedder.id, embedder.model_version, embedder.dim)
+    cached = _complete_vector_cache.get(key)
+    if cached is not None:
+        return cached
+    counts = _vector_coverage(conn, user_id, wanted, embedder)
+    _, total, ready = counts
+    # Cache only completed scopes. Until coverage is complete every query can see
+    # indexing progress. The key advances on both corpus and embedding metadata edits.
+    if ready == total:
+        _complete_vector_cache.put(key, counts)
+    return counts
+
+
+def _rerank_candidates(conn: psycopg.Connection, user_id: str, query: str, source_ids: list[str],
+                       dense: list[SourceHit], embedder: PassageEmbedder
+                       ) -> tuple[dict[str, SourceHit], dict[str, str], int, bool]:
+    _, chunks, retriever, cache_hit = _cached_corpus(
+        conn, user_id, source_ids, text_bytes_limit=_RERANK_MAX_TEXT_BYTES)
+    if not chunks:
+        return {}, {}, 0, cache_hit
+    tokens = tokenize(query)
+    lexical = _ranked(chunks, retriever, tokens, 5) if tokens and retriever is not None else []
+    positions = {chunk.chunk_id: i for i, chunk in enumerate(chunks)}
+    neighbors = [chunks[j] for hit in dense[:3]
+                 for j in (positions[hit.chunk_id] - 1, positions[hit.chunk_id] + 1)
+                 if 0 <= j < len(chunks)]
+    candidates = {hit.chunk_id: hit for hit in dense[:20]}
+    for hit in lexical:
+        candidates.setdefault(hit.chunk_id, hit)
+    for chunk in neighbors:
+        candidates.setdefault(chunk.chunk_id, SourceHit(chunk.chunk_id, chunk.source_id,
+                                                         chunk.section_id, chunk.page, chunk.text, 0.0))
+    pairs = list(dict.fromkeys((hit.source_id, hit.section_id) for hit in candidates.values()))
+    titles = store.section_titles(conn, user_id, pairs)
+    passages = {cid: embedder.passage_input(titles.get((hit.source_id, hit.section_id), ""),
+                                            hit.text)
+                for cid, hit in candidates.items()}
+    return candidates, passages, len(lexical), cache_hit
+
+
+def diagnose_search(pool: ConnectionPool, user_id: str, query: str, *, embedder: Embedder,
+                    source_ids: list[str] | None = None, k: int = 8) -> SearchResult:
+    """Run the production retrieval path and report actual work, without calling an LLM."""
+    started = perf_counter()
+    source_count = chunk_count = 0
+    vec, lex = [], []
+    cache_hit = dense_only = False
+    reranker = None
+    candidates: dict[str, SourceHit] = {}
+    passages: dict[str, str] = {}
+    candidate_lexical_hits = 0
+    if k > 0 and query.strip() and source_ids != []:
+        depth = max(k * 3, 20)
+        with pool.connection() as conn:
+            # Keep the versions, cached content and vector results in one snapshot when
+            # an importer or deletion commits concurrently.
+            conn.execute("set transaction isolation level repeatable read")
+            passage_embedder = isinstance(embedder, PassageEmbedder)
+            ready = 0
+            if passage_embedder:
+                # While the index is still building, fuse with BM25 so pending chunks stay
+                # visible; once it is complete, the passage vectors rank alone.
+                source_count, chunk_count, ready = _cached_vector_coverage(
+                    conn, user_id, source_ids, embedder)
+                dense_only = ready == chunk_count
+            if dense_only:
+                if ready:
+                    if (source_ids is not None and len(source_ids) == 1
+                            and chunk_count <= _RERANK_MAX_CHUNKS):
+                        from evowiki.retrieval.source_reranker import cached_source_reranker
+
+                        reranker = cached_source_reranker(embedder)
+                    vec = vector_hits(conn, user_id, embedder.embed_query(query),
+                                      source_ids=source_ids,
+                                      k=max(k, 20) if reranker is not None else k,
+                                      embedder=embedder)
+                    if reranker is not None:
+                        candidates, passages, candidate_lexical_hits, cache_hit = (
+                            _rerank_candidates(conn, user_id, query, source_ids, vec, embedder))
+            else:
+                wanted, chunks, retriever, cache_hit = _cached_corpus(conn, user_id, source_ids)
+                source_count, chunk_count = len(wanted), len(chunks)
+                if chunks:
+                    if not passage_embedder:
+                        ready = conn.execute(
+                            "select 1 from source_chunk where source_id = any(%s) "
+                            "and embedding is not null and embedder_id = %s "
+                            "and model_version = %s and dim = %s limit 1",
+                            (wanted, embedder.id, embedder.model_version, embedder.dim),
+                        ).fetchone() is not None
+                    if ready:
+                        vec = vector_hits(conn, user_id, embedder.embed_query(query),
+                                          source_ids=wanted, k=depth, embedder=embedder)
+                    q = tokenize(query)
+                    if retriever is not None and q:
+                        lex = _ranked(chunks, retriever, q, depth)
+    if dense_only:
+        hits = vec[:k]
+        if reranker is not None and passages:
+            ranked = reranker.rank(query, passages, min(k, 5))
+            selected = set(ranked)
+            hits = ([candidates[cid] for cid in ranked]
+                    + [h for h in vec if h.chunk_id not in selected])[:k]
+    else:
+        hits = rrf([vec, lex], k=k)
+    return SearchResult(hits, SearchDiagnostics(
+        cache_hit, source_count, chunk_count, len(vec), len(lex) + candidate_lexical_hits,
+        round((perf_counter() - started) * 1000, 3), embedder.id,
+        embedder.model_version, embedder.dim))
+
+
 def search_sources(pool: ConnectionPool, user_id: str, query: str, *, embedder: Embedder,
                    source_ids: list[str] | None = None, k: int = 8) -> list[SourceHit]:
     """Hybrid search over this user's live sources (optionally only `source_ids`)."""
-    if k <= 0:
-        return []
-    depth = max(k * 3, 20)  # each retriever looks deeper than k so fusion has room to work
-    query_vec = embedder.embed_query(query)
-    with pool.connection() as conn:
-        live = {s.source_id for s in store.list_sources(conn, user_id)}
-        wanted = sorted(live if source_ids is None else live & set(source_ids))
-        if not wanted:
-            return []
-        chunks = store.chunks_of(conn, user_id, wanted)
-        vec = vector_hits(conn, user_id, query_vec, source_ids=wanted, k=depth,
-                          embedder=embedder)
-    lex = bm25_hits(chunks, query, k=depth)
-    return rrf([vec, lex], k=k)
+    return diagnose_search(pool, user_id, query, embedder=embedder,
+                           source_ids=source_ids, k=k).hits
 
 
 def phrase_hits(chunks: Sequence[ChunkRow], phrases: Sequence[str], *, k: int) -> list[SourceHit]:
     """Lexical only (no vectors): the chunks that contain every token of at least one phrase (a
     page title, a concept name), ranked by that phrase's best BM25 score. Whether a material
     talks about something at all: a vector neighbour is always found, so it never counts here."""
-    best: dict[str, SourceHit] = {}
     if not chunks or k <= 0:
         return []
-    # the corpus is tokenized and indexed once, shared by every phrase
-    corpus = [tokenize(c.text) for c in chunks]
-    retriever = _index(corpus)
+    retriever = _index([tokenize(c.text) for c in chunks])
     if retriever is None:
         return []
-    token_sets = [set(t) for t in corpus]
-    index_of = {c.chunk_id: i for i, c in enumerate(chunks)}
+    return _phrase_hits(chunks, retriever, phrases, k=k)
+
+
+def _phrase_hits(chunks: Sequence[ChunkRow], retriever: bm25s.BM25,
+                 phrases: Sequence[str], *, k: int) -> list[SourceHit]:
+    best = np.zeros(len(chunks))
     for phrase in phrases:
         q = tokenize(phrase)
         need = set(q)
         if not need:
             continue
-        for h in _ranked(chunks, retriever, q, len(chunks)):
-            if need <= token_sets[index_of[h.chunk_id]] and (
-                    h.chunk_id not in best or h.score > best[h.chunk_id].score):
-                best[h.chunk_id] = h
-    return sorted(best.values(), key=lambda h: (-h.score, h.chunk_id))[:k]
+        scores = retriever.get_scores(q)
+        if len(need) > 1:
+            # A Lucene BM25 posting has positive score exactly where its token appears.
+            for token in need:
+                scores[retriever.get_scores([token]) <= 0] = 0
+        np.maximum(best, scores, out=best)
+    return _chunk_hits(chunks, best, k)
 
 
 def lexical_sources(pool: ConnectionPool, user_id: str, phrases: Sequence[str], *,
                     source_ids: list[str] | None = None, k: int = 20) -> list[SourceHit]:
     """`phrase_hits` over this user's live sources (optionally only `source_ids`)."""
-    if k <= 0:
+    if k <= 0 or not phrases or source_ids == []:
         return []
     with pool.connection() as conn:
-        live = {s.source_id for s in store.list_sources(conn, user_id)}
-        wanted = sorted(live if source_ids is None else live & set(source_ids))
-        if not wanted:
-            return []
-        chunks = store.chunks_of(conn, user_id, wanted)
-    return phrase_hits(chunks, phrases, k=k)
+        conn.execute("set transaction isolation level repeatable read")
+        _, chunks, retriever, _ = _cached_corpus(conn, user_id, source_ids)
+    return [] if retriever is None else _phrase_hits(chunks, retriever, phrases, k=k)

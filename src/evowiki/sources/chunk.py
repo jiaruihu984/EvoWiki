@@ -11,7 +11,7 @@ _BLANK = re.compile(r"\n\s*\n")
 
 
 def _split_long(para: str, target: int) -> list[str]:
-    """Pack sentences up to `target`; a single sentence longer than that stays whole."""
+    """Prefer sentence endings, then whitespace, with a hard bound for unbroken OCR text."""
     pieces = [m.group(0) for m in _SENTENCES.finditer(para) if m.group(0)]
     out: list[str] = []
     cur = ""
@@ -19,6 +19,16 @@ def _split_long(para: str, target: int) -> list[str]:
         if cur and len(cur) + len(p) > target:
             out.append(cur)
             cur = ""
+        if len(p) > target:
+            start = 0
+            while len(p) - start > target:
+                end = start + target
+                space = p.rfind(" ", start, end + 1)
+                if space > start:
+                    end = space
+                out.append(p[start:end])
+                start = end
+            p = p[start:]
         cur += p
     if cur:
         out.append(cur)
@@ -44,6 +54,8 @@ def chunk_section(sec: SectionRow, *, new_id: Callable[[], str],
     """Split on blank lines; split over-long paragraphs at sentence ends; merge short ones up
     to about `target_chars`. A chunk never spans pages; its page is the nearest `〔p.N〕`
     before it (page markers are removed from the text)."""
+    if target_chars < 1:
+        raise ValueError("target_chars must be positive")
     units: list[tuple[int | None, str]] = []
     for page, para in _paragraphs(sec.text, sec.page_from):
         if len(para) > target_chars:

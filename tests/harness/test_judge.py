@@ -391,3 +391,15 @@ def test_two_replays_that_act_differently_are_a_tie_and_the_judge_reads_no_simul
     assert content_of(text) == "正文"
     assert ACTIONS_NOTE.format(a="open_review", b="没有动作")
     assert "【模拟修改建议】改一段" in content_of("【模拟修改建议】改一段\n新文字")
+
+
+def test_different_tools_tie_after_the_judge_but_different_arguments_alone_do_not():
+    from dataclasses import replace
+
+    a = replace(A, actions=(("edit_page", '{"target":"p1"}'),))
+    same_tool = replace(B, actions=(("edit_page", '{"target":"p2"}'),))
+    cmp, _ = run(prefer(A_TEXT), a, same_tool)
+    assert cmp.winner == "a" and not cmp.actions_differ
+    other_tool = replace(B, actions=(("open_review", "{}"),))
+    cmp, _ = run(prefer(A_TEXT), a, other_tool)
+    assert cmp.winner == "tie" and cmp.actions_differ and len(cmp.call_ids) == 2

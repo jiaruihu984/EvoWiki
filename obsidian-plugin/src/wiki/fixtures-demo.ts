@@ -51,7 +51,7 @@ import {
   type ReviewGradeIn, type ReviewGradeOut, type ReviewItemOut, type ReviewTargetOut,
   type ReviewTodayOut, type RsiChangeOut, type RsiSwitch, type SectionOut, type SectionRole, type SettingsIO,
   type SettingsPut, type RuleDecisionOut, type SpecItem, type SpecItemIn, type SpecItemPatchIn, type TeachSpecOut,
-  splitCell, type GraphOut, type PathEditIn, type PathEditOut, type SplitOut,
+  splitCell, CONFIDENCE_CHOICES, type GraphOut, type PathEditIn, type PathEditOut, type SplitOut,
   type SectionEditIn, type SourceDetail, type SourceEvent, type SourceOut, type SourceUploadIn, type SourceUseIn, type SourceUseOut,
   type ExamSelfIn, type ExamSelfOut, type PageExamOut,
 } from "./schema";
@@ -137,7 +137,8 @@ const DEMO_IMG_FENCE = ["```evowiki-image", "asset: demo-mona",
   "source_url: https://commons.wikimedia.org/wiki/File:Mona_Lisa_with_eigenvector.png", "width: 640", "height: 544", "```"].join("\n");
 
 /** app.js CHECK. */
-export const DEMO_CHECK = { stem: "A = [[2, 0], [0, 3]]，v = [0, 1]。A v 等于多少？", options: ["[0, 3]", "[0, 2]", "[2, 3]", "[3, 0]"], correct: 0 };
+export const DEMO_CHECK = { stem: "A = [[2, 0], [0, 3]]，v = [0, 1]。A v 等于多少？", options: ["[0, 3]", "[0, 2]", "[2, 3]", "[3, 0]"], correct: 0,
+  misconceptions: ["", "把 v 的第二个分量乘了 A 的第一个对角元 2；对角矩阵是每个分量乘自己那一行的对角元。", "把 A 的对角元当成了结果，没有乘 v 的分量。", "把两个分量的位置弄反了。"] };
 
 /** app.js's math line (`<span class="math">`), with the plugin's class prefix (the note look is T10's). */
 const math = (s: string): string => `<span class="ew-math">${s}</span>`;
@@ -147,6 +148,7 @@ export const DEMO_FEEDBACK_PARAGRAPH = "举个能算的例子：A = [[3, 0], [0,
 interface SecRec {
   id: string; heading: string; role: SectionRole; cue: string; body: string; folded: boolean; pinned: boolean;
   changed: SectionOut["changed"]; cells: string[]; check: { answered: number | null; correct: boolean | null } | null;
+  reading?: Partial<Pick<SectionOut, "keys" | "lecture_beats" | "lecture_targets" | "citations">>;
 }
 interface PageRec { id: DemoPageId; sections: SecRec[]; done: boolean; feedback: FeedbackMarkOut | null }
 
@@ -174,30 +176,80 @@ function freshP2(): PageRec {
       "这种「被变换以后方向不变、只是变长或变短」的箭头，就是这一页要讲的东西。",
       "下面这张图换成了「错切」：右边把整幅画往一侧推斜。蓝箭头被推歪，方向变了；红箭头还是笔直朝上，只是跟着画挪了位置——它就是这个变换的特征向量。",
       DEMO_IMG_FENCE,
-      embedBlock(DEMO_IX_ASSET)].join("\n\n"), eig),
+      embedBlock(DEMO_IX_ASSET)].join("\n\n"), eig, { reading: { keys: [
+        { id: "k-s1-1", quote: "这种「被变换以后方向不变、只是变长或变短」的箭头，就是这一页要讲的东西。", occurrence: 0 }],
+        lecture_beats: [
+          { id: "a2", kind: "board", target_ids: ["k-s1-1"], narration: "", ink: "none", keep: false }] } }),
     sec("s2", "特征值和特征向量", "explain", [
       "矩阵 A 乘上向量 v，如果结果正好是 v 的若干倍，就写成：",
       math("A v = λ v"),
-      "这时 v 叫 A 的**特征向量**，倍数 λ 叫对应的**特征值**。λ = 2 表示这个方向被拉长到 2 倍；λ = 0.5 表示被压短一半。"].join("\n\n"), eig),
+      "这时 v 叫 A 的**特征向量**，倍数 λ 叫对应的**特征值**。λ = 2 表示这个方向被拉长到 2 倍；λ = 0.5 表示被压短一半。"].join("\n\n"), eig, { reading: {
+        keys: [
+          { id: "k-s2-1", quote: "矩阵 A 乘上向量 v，如果结果正好是 v 的若干倍，就写成：", occurrence: 0 },
+          { id: "k-s2-2", quote: "λ = 2 表示这个方向被拉长到 2 倍；λ = 0.5 表示被压短一半。", occurrence: 0 }],
+        lecture_targets: [{ id: "t-s2-eq", quote: "A v = λ v", occurrence: 0, kind: "math" }],
+        lecture_beats: [
+          { id: "b1", kind: "board", target_ids: ["k-s2-1"], narration: "", ink: "none", keep: false },
+          { id: "b2", kind: "board", target_ids: ["t-s2-eq"], narration: "", ink: "none", keep: false },
+          { id: "b3", kind: "narration", target_ids: ["t-s2-eq"], narration: "等式两边是同一个方向：矩阵只改变了 v 的长度。", ink: "box", keep: true },
+          { id: "b4", kind: "board", target_ids: ["k-s2-2"], narration: "", ink: "none", keep: false },
+          { id: "b5", kind: "narration", target_ids: ["k-s2-2"], narration: "λ 就是拉伸的倍数，大于 1 变长，小于 1 变短。", ink: "hl", keep: false }] } }),
     sec("s2c", "特征值和特征向量", "check", "", eig, { check: { answered: null, correct: null } }),
     sec("s3", "怎么把它们求出来", "explain", [
       "把 Av = λv 移项得到 (A − λI)v = 0。要有不为零的 v，就要求 A − λI 不可逆，也就是：",
       math("det(A − λI) = 0"),
-      "对 2×2 矩阵 `[[2, 1], [1, 2]]`，这个式子是 (2 − λ)² − 1 = 0，解出 λ = 3 和 λ = 1。下一页的[协方差矩阵](#p:p3)也是这样求的。"].join("\n\n"), eig),
+      "对 2×2 矩阵 `[[2, 1], [1, 2]]`，这个式子是 (2 − λ)² − 1 = 0，解出 λ = 3 和 λ = 1。下一页的[协方差矩阵](#p:p3)也是这样求的。〔线性代数讲义 p.2｜12〕"].join("\n\n"), eig, { reading: { citations: [
+        { id: "cite-s3", mark: "〔线性代数讲义 p.2｜12〕", passages: [{ source_id: "src-la", source_title: "线性代数讲义", page: 12, printed_page: "2",
+          quote: "特征值是特征多项式 det(A − λI) 的根。", has_locator: false, deleted: false }] }] } }),
+    sec("s4", "小结", "explain", DEMO_S4_BODY, eig, { reading: DEMO_S4_LECTURE }),
   ] };
 }
+
+/** p2's 小结: a list, a table, code, a definition callout and a display formula inside a paragraph, as written pages have. */
+const DEMO_S4_BODY = [
+  "把这一页收一收：",
+  "- 特征向量：被变换以后方向不变的向量。\n- 特征值：它被拉伸的倍数。\n- 求法：解 det(A − λI) = 0。",
+  "| 矩阵 | 特征值 |\n| --- | --- |\n| [[2, 1], [1, 2]] | 3 和 1 |\n| [[3, 0], [0, 1]] | 3 和 1 |",
+  "用 numpy 可以直接算出来：",
+  "```python\nimport numpy as np\nnp.linalg.eig([[2, 1], [1, 2]])\n```",
+  "> [!definition] 特征分解\n> 对称矩阵 A 可以写成 Q Λ Qᵀ，Q 的每一列是一个特征向量。",
+  "单位矩阵什么方向都不改变，所以每个向量都是它的特征向量：\n$$I v = 1 \\cdot v$$",
+].join("\n\n");
+const DEMO_S4_LECTURE: Pick<SectionOut, "keys" | "lecture_beats" | "lecture_targets"> = {
+  keys: [{ id: "k-s4-1", quote: "特征值：它被拉伸的倍数。", occurrence: 0 },
+    { id: "k-s4-2", quote: "单位矩阵什么方向都不改变，所以每个向量都是它的特征向量：", occurrence: 0 }],
+  lecture_targets: [
+    { id: "t-s4-def", quote: "> [!definition] 特征分解\n> 对称矩阵 A 可以写成 Q Λ Qᵀ，Q 的每一列是一个特征向量。", occurrence: 0, kind: "definition" },
+    { id: "t-s4-eq", quote: "$$I v = 1 \\cdot v$$", occurrence: 0, kind: "math" }],
+  lecture_beats: [
+    { id: "d1", kind: "narration", target_ids: ["k-s4-1"], narration: "倍数可以小于 1，也可以是负数：负数表示方向反过来。", ink: "hl", keep: false },
+    { id: "d2", kind: "narration", target_ids: ["t-s4-def"], narration: "PCA 用的正是这一步：协方差矩阵是对称矩阵。", ink: "box", keep: false },
+    { id: "d3", kind: "narration", target_ids: ["t-s4-eq"], narration: "所有特征值都是 1。", ink: "box", keep: false }],
+};
+
+/** What lectureKeys returns for p2's s3 (written without keys, as an old or hand-edited section is). */
+const DEMO_S3_LECTURE: Pick<SectionOut, "keys" | "lecture_beats" | "lecture_targets"> = {
+  keys: [{ id: "k-s3-1", quote: "要有不为零的 v，就要求 A − λI 不可逆，也就是：", occurrence: 0 }],
+  lecture_targets: [{ id: "t-s3-eq", quote: "det(A − λI) = 0", occurrence: 0, kind: "math" }],
+  lecture_beats: [
+    { id: "c2", kind: "board", target_ids: ["k-s3-1"], narration: "", ink: "none", keep: false },
+    { id: "c3", kind: "board", target_ids: ["t-s3-eq"], narration: "", ink: "box", keep: false },
+    { id: "c4", kind: "narration", target_ids: ["t-s3-eq"], narration: "这个方程的根就是全部特征值。", ink: "box", keep: false }],
+};
 
 // ---------------------------------------------------------------- 今天
 
 /** app.js CARDS, as review items (cue / check / check) with their page · section. */
 interface CardFx { cell: string; pageId: DemoPageId; sid: string; heading: string; mode: "cue" | "check"; cue: string; answer?: string;
-  stem: string; options: string[]; correct: number }
+  stem: string; options: string[]; correct: number; /** Why each wrong option is tempting, by option index. */ why?: Record<number, string> }
 export const DEMO_CARDS: readonly CardFx[] = [
   { cell: cellOfConcept("var"), pageId: "p1", sid: "s1", heading: "方差在量什么", mode: "cue",
     cue: "哪个量可以描述一组数据的离散程度？",
     answer: "方差把「有多分散」变成一个数：每个数离均值多远，平方后取平均。数越分散，方差越大。", stem: "", options: [], correct: 0 },
   { cell: cellOfConcept("cov"), pageId: "p1", sid: "cov", heading: "协方差", mode: "check", cue: "",
-    stem: "两个量一个变大时另一个通常变小，它们的协方差是？", options: ["负的", "正的", "零", "不一定"], correct: 0 },
+    stem: "两个量一个变大时另一个通常变小，它们的协方差是？", options: ["负的", "正的", "零", "不一定"], correct: 0,
+    why: { 1: "协方差为正说的是两个量同向变化；一个变大另一个变小是反向，乘积多为负。", 2: "零说的是两者没有线性关系；这里有明确的反向关系。",
+      3: "方向已经给定为反向，符号就定了。" } },
   { cell: cellOfConcept("eig"), pageId: "p2", sid: "s2c", heading: "特征值和特征向量", mode: "check", cue: "",
     stem: "A v = 2 v 说明什么？", options: ["v 被拉长到 2 倍、方向不变", "v 转了 2 度", "A 的行列式是 2", "v 的长度是 2"], correct: 0 },
 ];
@@ -472,6 +524,23 @@ export class DemoWikiApi implements WikiApi {
       return this.sectionOut(s);
     });
   }
+  /** 讲课 on a section without keys (s3 of p2): a visible 准备中, then keys and beats for its body. */
+  async lectureKeys(pageId: string, sid: string): Promise<SectionOut> {
+    await new Promise((r) => setTimeout(r, 1200));
+    return this.run("lectureKeys", [pageId, sid], () => {
+      const s = this.section(pageId, sid);
+      if (s.id === "s3") s.reading = { ...s.reading, ...DEMO_S3_LECTURE };
+      else {
+        // Like the server: the first sentence is the key.
+        const quote = /^[^。！？\n]+[。！？]?/.exec(s.body.trim())?.[0];
+        if (!quote) throw http(502, "没有找到可以讲的句子");
+        s.reading = { ...s.reading, keys: [{ id: `k-${s.id}`, quote, occurrence: 0 }], lecture_beats: [
+          { id: `b-${s.id}`, kind: "board", target_ids: [`k-${s.id}`], narration: "", ink: "none", keep: false },
+        ] };
+      }
+      return this.sectionOut(s);
+    });
+  }
   pin(pageId: string, sid: string, pinned: boolean): Promise<SectionOut> {
     return this.run("pin", [pageId, sid, pinned], () => { const s = this.section(pageId, sid); s.pinned = pinned; return this.sectionOut(s); });
   }
@@ -509,7 +578,8 @@ export class DemoWikiApi implements WikiApi {
       if (correct === true) for (const c of s.cells) this.bands.set(c, "likely");
       s.check = { answered: choice, correct };
       const ref = this.answer(p.id, sid, s.cells[0] ?? "", DEMO_CHECK.stem, DEMO_CHECK.options, DEMO_CHECK.correct, choice, s.heading);
-      return { correct, correct_index: DEMO_CHECK.correct, change: noChange(), answer_ref: ref };
+      return { correct, correct_index: DEMO_CHECK.correct, change: noChange(), answer_ref: ref,
+        misconception: correct === false ? DEMO_CHECK.misconceptions[choice] || null : null };
     });
   }
   done(pageId: string): Promise<DoneOut> {
@@ -584,7 +654,9 @@ export class DemoWikiApi implements WikiApi {
       if ("grade" in body) {
         const to: Band = body.grade === "recalled" ? "known" : body.grade === "fuzzy" ? "likely" : "shaky";
         this.bands.set(card.cell, to);
-        return { band: { cell: card.cell, from, to }, correct: null, correct_index: null, page_id: card.pageId, change: noChange(), answer_ref: "" };
+        // 忘了 / 模糊 is a miss the card follows up (现在会了 / 还没掌握), as a 不知道 answer is.
+        const missRef = body.grade === "recalled" ? "" : this.answer(card.pageId, card.sid, card.cell, card.stem, card.options, card.correct, IDK, card.heading);
+        return { band: { cell: card.cell, from, to }, correct: null, correct_index: null, page_id: card.pageId, change: noChange(), answer_ref: missRef, misconception: null };
       }
       const choice = body.choice ?? Number.NaN;
       if (!Number.isInteger(choice) || choice < IDK || choice >= card.options.length) throw http(422, "选项超出范围");
@@ -592,7 +664,8 @@ export class DemoWikiApi implements WikiApi {
       const to: Band = correct === true ? from : "shaky";
       this.bands.set(card.cell, to);
       const ref = this.answer(card.pageId, card.sid, card.cell, card.stem, card.options, card.correct, choice, card.heading);
-      return { band: { cell: card.cell, from, to }, correct, correct_index: card.correct, page_id: card.pageId, change: noChange(), answer_ref: ref };
+      return { band: { cell: card.cell, from, to }, correct, correct_index: card.correct, page_id: card.pageId, change: noChange(), answer_ref: ref,
+        misconception: correct === false ? card.why?.[choice] ?? null : null };
     });
   }
   followup(pageId: string, sid: string, body: CheckFollowupIn): Promise<CheckFollowupOut> {
@@ -601,15 +674,17 @@ export class DemoWikiApi implements WikiApi {
       const mine = this.answers.filter((a) => (ref !== null ? a.ref === ref : a.pageId === pageId && a.sid === sid));
       const a = mine[mine.length - 1];
       if (!a) throw http(404, "这一段没有找到这次作答");
-      if (a.choice === a.correct) throw http(422, "这次作答没有答错");
-      if (a.followed) throw http(409, "这道题已经选过「为什么答错」了");
+      const confidence = (CONFIDENCE_CHOICES as readonly string[]).includes(body.choice);
+      if ((a.choice === a.correct) !== confidence) throw http(422, confidence ? "这次作答没有答对" : "这次作答没有答错");
+      if (a.followed) throw http(409, "这道题已经选过了");
       if (body.choice === "slip" && a.choice === IDK) throw http(422, "选了「不知道」不算粗心");
       a.followed = true;
       const id = `fu-demo-${++this.seq}`;
       const { conceptId } = splitCell(a.cell);
       const name = DEMO_K.concepts[conceptId]?.name ?? conceptId;
       const band: CellChangeOut = { cell: a.cell, from: this.band(a.cell), to: this.band(a.cell) };
-      const base = { followup_id: id, choice: body.choice, cell: a.cell, concept_name: name, llm_calls: 0, suggest: null };
+      const base = { followup_id: id, choice: body.choice, cell: a.cell, concept_name: name, llm_calls: 0, suggest: null, change: null };
+      if (confidence) return { ...base, status: "done", confirm_due: null, band, review: null, quote: null, signal_id: null };
       if (body.choice === "unclear") {
         // followups(): 「去复习：<page> · <section>」 and the question handed to the assistant.
         const review: ReviewTargetOut = { page_id: a.pageId, page_title: DEMO_PAGES[a.pageId].title, section_id: a.sid === "s2c" ? "s2" : a.sid, heading: a.heading };
@@ -618,7 +693,7 @@ export class DemoWikiApi implements WikiApi {
       }
       // 粗心选错了 / 我学会了: confirmCard() is due at once (TODAY.confirms = 1).
       const due = this.now();
-      this.confirms.push({ id, kind: body.choice, due, outcome: null });
+      this.confirms.push({ id, kind: body.choice as "slip" | "learned", due, outcome: null });
       return { ...base, status: "pending", confirm_due: due.toISOString(), band, review: null, quote: null, signal_id: null };
     });
   }
@@ -913,7 +988,7 @@ export class DemoWikiApi implements WikiApi {
       correct_index: s.check.answered === null ? null : DEMO_CHECK.correct, correct: s.check.correct, artifact_id: null };
     return { id: s.id, heading: s.heading, role: s.role, cue: s.cue, body: s.body, note_body: null, folded: s.folded, fold_locked: false,
       foldable: s.role === "recap" || s.role === "explain" || s.role === "compare", pinned: s.pinned, changed: s.changed, why: "",
-      cells: s.cells.map((c) => this.cellOut(c)), lookups: [], artifact_id: null, fingerprint: "", check };
+      cells: s.cells.map((c) => this.cellOut(c)), citations: [], keys: [], lecture_beats: [], lecture_targets: [], ...s.reading, lookups: [], artifact_id: null, fingerprint: "", check };
   }
   private pageOut(p: PageRec): PageOut {
     const meta = DEMO_PAGES[p.id];
@@ -921,7 +996,9 @@ export class DemoWikiApi implements WikiApi {
       sections: p.sections.map((s) => this.sectionOut(s)), diff: null, unresolved_conflicts: [], conflicts: [], budget_exceeded: false,
       collapsed: false, can_shelve: false, written_for: "", goal_notes: [], shelf_line: "", done: p.done, llm_calls: 0,
       writer: { model: "demo", at: localNoon(10, 10), cost_usd: 0, fallback_reason: null },
-      feedback: p.feedback, hand_edit: null, rewriting: false, sources: [] };
+      feedback: p.feedback, hand_edit: null, rewriting: false, source_changed: p.id === "p2" ? ["线性代数讲义"] : [],
+      sources: p.id === "p2" ? [{ id: "src-la", title: "线性代数讲义", current_title: "线性代数讲义", kind: "pdf",
+        origin: "资料/线性代数讲义.pdf", deleted: false }] : [] };
   }
   private card(id: DemoPageId): PageCardOut {
     return { page_id: id, title: DEMO_PAGES[id].title, goal: DEMO_PAGES[id].goal, stale: false, done: this.pages[id].done, organized: true };
@@ -999,21 +1076,21 @@ export const DEMO_SESSION: SessionOut = {
     { message_id: "m-demo-1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "特征值为什么叫「特征」？", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
     { message_id: "m-demo-2", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, asks: [],
       text: "「特征」在这里是「本身固有的」意思。一个矩阵代表一种变换，它的特征向量是这个变换里方向不变的那些方向，特征值是这些方向被拉长的倍数。〔讲义 p.12｜12｜demo：「方向不变、只是变长或变短」〕\n\n这两样东西只取决于矩阵自己，换个坐标系看也不变，所以说它们刻画了这个矩阵的「特征」。〔讲义 p.40｜未核对：「特征值是矩阵固有的量」〕",
-      sources: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null }],
+      sources: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }],
       tools: [{ call_id: "d1", name: "search_wiki", effect: "read", summary: "特征值 特征", ok: true, sources: [],
         label: "在 Wiki 里搜了「特征值 特征」 · 没找到", group: "search_wiki", group_label: "在 Wiki 里搜了 {n} 次", items: [], refs: [] },
-      { call_id: "d2", name: "read_page", effect: "read", summary: "pca（2/4）", ok: true, sources: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null }],
-        label: "读了《pca（2/4）》", group: "read_page", group_label: "读了 {k} 页", items: ["pca（2/4）"], refs: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null }] }], proposals: [], actions: [], selection: null, attachments: [], rating: null },
+      { call_id: "d2", name: "read_page", effect: "read", summary: "pca（2/4）", ok: true, sources: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }],
+        label: "读了《pca（2/4）》", group: "read_page", group_label: "读了 {k} 页", items: ["pca（2/4）"], refs: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }] }], proposals: [], actions: [], selection: null, attachments: [], rating: null },
   ], decisions: [], proposals: [], actions: [],
 };
 /** assistantView()'s send(): the tools, the two paragraphs, the source and the 加进去 proposal. */
 export const DEMO_ANSWER_EVENTS: AssistantEvent[] = [
   { type: "tool_start", call_id: "d1", name: "search_wiki", effect: "read", summary: "", label: "正在你的 Wiki 里查找" },
-  { type: "tool_end", call_id: "d1", ok: true, sources: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null }], label: "在 Wiki 里搜了 · 1 页", group: "search_wiki",
+  { type: "tool_end", call_id: "d1", ok: true, sources: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }], label: "在 Wiki 里搜了 · 1 页", group: "search_wiki",
     group_label: "在 Wiki 里搜了 {n} 次", items: ["pca（2/4）"], refs: [] },
   { type: "tool_start", call_id: "d2", name: "read_page", effect: "read", summary: "pca（2/4）", label: "正在读《pca（2/4）》" },
-  { type: "tool_end", call_id: "d2", ok: true, sources: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null }], label: "读了《pca（2/4）》", group: "read_page",
-    group_label: "读了 {k} 页", items: ["pca（2/4）"], refs: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null }] },
+  { type: "tool_end", call_id: "d2", ok: true, sources: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }], label: "读了《pca（2/4）》", group: "read_page",
+    group_label: "读了 {k} 页", items: ["pca（2/4）"], refs: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }] },
   { type: "text_delta", text: DEMO_MATRIX_SETUP, at: null },
   { type: "text_delta", text: `\n\n${DEMO_MATRIX_RESULT}\n\n${DEMO_MATRIX_ROWS}`, at: null },
   { type: "proposal", proposal_id: "pr-demo-1", draft: { kind: "add_section", cue: "", answer: "", page_id: "p2", section_id: null, heading: "为什么 A v 是 [0, 3]",

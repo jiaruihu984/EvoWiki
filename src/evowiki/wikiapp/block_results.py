@@ -24,6 +24,9 @@ POST /wiki/assets/{asset_id}/results {answers?, state?, events?, progress?}: the
   naming a node / item / option / route value the block lacks, or with the wrong item kind, is
   refused (422) before anything is written. An event already recorded (same event key) is
   skipped and reported `duplicate`.
+- Only the first graded answer to each item in an asset contributes K evidence. Later attempts
+  still count in the interaction's score and signal. Assets are immutable (`asset_id` identifies
+  the content version); an event's revision / attempt / session only identifies the interaction.
 - `progress` {revision, data}: stored when its revision is greater than the stored one
   (`block_progress`), after the commit.
 
@@ -109,6 +112,11 @@ def event_key(ev: BlockEventIn) -> str:
     else:
         key = f"{ev.node}:{ev.type}:{ev.attempt or 0}:{ev.revision}"
     return f"{ev.session}|{key}" if ev.session else key
+
+
+def _first_answer_key(node: str, item: int | str) -> str:
+    """One evidence slot per item in the immutable asset, shared by v1 answers and v2 events."""
+    return f"first:{node}:{json.dumps(item, ensure_ascii=False)}"
 
 
 def _is_int(x: Any) -> bool:
@@ -259,10 +267,10 @@ def block_results(repo: Repo, assets: AssetStore, gw: CountingGateway | None, us
                   progress: ProgressStore | None = None) -> BlockResultsOut:
     """See the module doc. 404 unknown asset (or another user's); 422 not an evoui asset, or an
     answer / event naming a quiz / question / option / node / item the block does not have.
-    `progress` is required when the body carries events or progress."""
+    `progress` is required when the body carries answers, events or progress."""
     a = _asset(assets, user_id, asset_id)
-    if (body.events or body.progress is not None) and progress is None:
-        raise RuntimeError("block events / progress need a ProgressStore")
+    if (body.answers or body.events or body.progress is not None) and progress is None:
+        raise RuntimeError("block answers / events / progress need a ProgressStore")
     page_id, sid = a.meta.page_id, a.meta.section_id
     if a.meta.kind == "html":
         config = graded_config(a.html)
@@ -275,6 +283,7 @@ def block_results(repo: Repo, assets: AssetStore, gw: CountingGateway | None, us
         keys = node_keys(block)
     qz = quizzes(block.get("body"))
     quiz_index = {id(z): i for i, z in enumerate(qz)}
+    quiz_keys = {quiz_index[id(node)]: key for key, node in keys.items() if id(node) in quiz_index}
 
     # 1. validate and grade everything before anything is written (fail closed)
     graded: list[_Graded | None] = []
@@ -308,7 +317,12 @@ def block_results(repo: Repo, assets: AssetStore, gw: CountingGateway | None, us
 
     # 2. duplicates: recorded by an earlier post, or repeated within this one
     ekeys = [event_key(ev) for ev in body.events]
-    seen = progress.seen(user_id, asset_id, set(ekeys)) if progress is not None and ekeys else set()
+    first_keys = {_first_answer_key(quiz_keys[zi], qi) for zi, qi in picked}
+    first_keys.update(_first_answer_key(ev.node, ev.item)
+                      for ev, g in zip(body.events, graded, strict=True)
+                      if g is not None and g.correct is not None and ev.kind != COMPONENT_NODE)
+    query_keys = set(ekeys) | first_keys
+    seen = progress.seen(user_id, asset_id, query_keys) if progress is not None else set()
     fresh_keys: list[str] = []
     dup: list[bool] = []
     for k in ekeys:
@@ -327,7 +341,12 @@ def block_results(repo: Repo, assets: AssetStore, gw: CountingGateway | None, us
         correct = chosen == q["correct"]
         cell = q.get("cell")
         ref = None
-        if cell is not None and _known(snap, cell):
+        first_key = _first_answer_key(quiz_keys[zi], qi)
+        first = first_key not in seen
+        if first:
+            seen.add(first_key)
+            fresh_keys.append(first_key)
+        if first and cell is not None and _known(snap, cell):
             ref = f"block:{page_id}:{sid}:{asset_id}:{zi}.{qi}:{rid}"
             obs.append((Observation(cell=cell, polarity="+" if correct else "-", strength=1.0,
                                     kind="quiz", evidence_ref=ref),
@@ -353,7 +372,14 @@ def block_results(repo: Repo, assets: AssetStore, gw: CountingGateway | None, us
             continue
         scored.append((g.correct, g.case))
         ref = None
-        if g.cell is not None and _known(snap, g.cell):
+        first = True
+        if ev.kind != COMPONENT_NODE:
+            first_key = _first_answer_key(ev.node, ev.item)
+            first = first_key not in seen
+            if first:
+                seen.add(first_key)
+                fresh_keys.append(first_key)
+        if first and g.cell is not None and _known(snap, g.cell):
             ref = f"block:{page_id}:{sid}:{asset_id}:{ev.node}.{ev.item}:{rid}.{i}"
             obs.append((Observation(cell=g.cell, polarity="+" if g.correct else "-",
                                     strength=g.strength, kind="quiz", evidence_ref=ref),

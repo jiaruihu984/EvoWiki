@@ -124,6 +124,9 @@ export class GoalRun {
   private unsub: () => void;
   /** The page followed on the writes clock, and when it is read next (null: no read due). */
   private tracked: { pageId: string; restored: boolean; at: number } | null = null;
+  /** The first page whose write failed here: followed on the writes clock, so a rewrite started elsewhere (the note's
+   * 重新生成) turns the 重试 card into 写作中 and then the link. */
+  private failedPage: { pageId: string; title: string } | null = null;
   private untrack: (() => void) | null = null;
   private readonly tracker: WritesTracker = {
     due: () => this.tracked?.at ?? null,
@@ -179,7 +182,7 @@ export class GoalRun {
       }
       // a write that failed, or the block's first page never begun: 重试 writes it (a later page is 下一页's, not the chat's)
       if (step.kind === "failed" || (step.index ?? 1) <= 1) {
-        this.failure = GOAL_RUN_COPY.notWritten;
+        this.notWritten(step.page_id ?? e.pageId, title);
         this.step = this.write({ ...this.target(e), pageId: step.page_id ?? e.pageId, title });
       }
     });
@@ -205,6 +208,17 @@ export class GoalRun {
 
   private async readTracked(pageId: string, restored: boolean, snap: WritesSnapshot | null): Promise<void> {
     const status = await this.pageStatus(pageId, snap);
+    const failed = this.failedPage;
+    if (failed !== null && failed.pageId === pageId && this.writing === "") {
+      if (this.disposed) return;
+      if (status.state === "writing" || status.state === "written") {
+        this.failedPage = null; this.failure = ""; this.step = null;
+        if (status.state === "written") this.land(pageId, failed.title);
+        else { this.writing = failed.title; this.writingId = pageId; this.progress = status.progress; this.track(pageId, true); }
+        this.host.changed();
+      } else this.track(pageId, true);
+      return;
+    }
     if (this.disposed || this.writing === "" || this.writingId !== pageId) return;
     if (status.state === "unknown" || status.state === "writing") {
       this.progress = status.progress; this.host.changed();
@@ -215,7 +229,7 @@ export class GoalRun {
     const title = this.writing;
     this.writing = ""; this.writingId = null; this.progress = null;
     if (status.state === "failed") {
-      this.failure = GOAL_RUN_COPY.notWritten;
+      this.notWritten(pageId, title);
       this.step = this.write({ pathId: null, pageId, title, goal: this.flow.state.goal });
     } else this.land(pageId, title);
     this.host.changed();
@@ -241,6 +255,14 @@ export class GoalRun {
       if (step?.kind === "failed" || step?.kind === "start_page") return { state: "failed", progress: null };
     } catch { /* A failed status read cannot turn a write into success or failure. */ }
     return { state: "unknown", progress: null };
+  }
+
+  /** 第一页没写成 on `pageId` (null: no page made yet), watched until it is written again elsewhere. */
+  private notWritten(pageId: string | null, title: string): void {
+    this.failure = GOAL_RUN_COPY.notWritten;
+    if (pageId === null) return;
+    this.failedPage = { pageId, title };
+    this.track(pageId, true);
   }
 
   private stopTracking(): void {
@@ -321,6 +343,7 @@ export class GoalRun {
 
   /** One step; its failure (the flow's own line) stops the run and 重试 runs it again. */
   private async run(step: () => Promise<void>): Promise<void> {
+    if (this.failedPage !== null) { this.failedPage = null; this.tracked = null; }
     this.failure = "";
     this.step = step;
     await step();
@@ -445,7 +468,8 @@ export class GoalRun {
             return;
           }
         }
-        this.failure = err instanceof Error && err.name === "PageNotWritten" ? GOAL_RUN_COPY.notWritten : learnErrorText(err, "other");
+        if (err instanceof Error && err.name === "PageNotWritten") this.notWritten(id, target.title);
+        else this.failure = learnErrorText(err, "other");
         return;
       }
       const pageId = this.writingId ?? await this.firstPageId(target.pathId, target.pageId);

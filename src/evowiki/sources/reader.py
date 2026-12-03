@@ -1,6 +1,7 @@
 """User-scoped material reading contracts and their storage implementations."""
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -13,7 +14,13 @@ from evowiki.sources.config import PAGE_MARK_RE
 from evowiki.sources.document import SourceDocument
 from evowiki.sources.models import SectionRow, SourceRow
 from evowiki.sources.precise import read_precise
-from evowiki.sources.search import SourceHit, lexical_sources, search_sources
+from evowiki.sources.search import SourceHit, diagnose_search, lexical_sources
+
+
+@dataclass(frozen=True)
+class MaterialMatches:
+    hits: list[SourceHit]
+    indexed_chunks: int
 
 
 class SourceReader(Protocol):
@@ -25,8 +32,11 @@ class SourceReader(Protocol):
 
     def sections(self, user_id: str, source_id: str) -> list[SectionRow]: ...
 
+    def section_titles(self, user_id: str,
+                       pairs: Sequence[tuple[str, str]]) -> dict[tuple[str, str], str]: ...
+
     def search(self, user_id: str, query: str, source_ids: list[str] | None,
-               k: int) -> list[SourceHit]: ...
+               k: int) -> MaterialMatches: ...
 
     def lexical(self, user_id: str, phrases: Sequence[str], source_ids: list[str] | None,
                 k: int) -> list[SourceHit]:
@@ -72,14 +82,20 @@ class PooledSourceReader:
         with self._pool.connection() as conn:
             return store.sections(conn, user_id, source_id)
 
+    def section_titles(self, user_id: str,
+                       pairs: Sequence[tuple[str, str]]) -> dict[tuple[str, str], str]:
+        with self._pool.connection() as conn:
+            return store.section_titles(conn, user_id, pairs)
+
     def document(self, user_id: str, source_id: str) -> SourceDocument | None:
         with self._pool.connection() as conn:
             return store.get_document(conn, user_id, source_id)
 
     def search(self, user_id: str, query: str, source_ids: list[str] | None,
-               k: int) -> list[SourceHit]:
-        return search_sources(self._pool, user_id, query, embedder=self._embedder,
-                              source_ids=source_ids, k=k)
+               k: int) -> MaterialMatches:
+        result = diagnose_search(self._pool, user_id, query, embedder=self._embedder,
+                                 source_ids=source_ids, k=k)
+        return MaterialMatches(result.hits, result.diagnostics.chunk_count)
 
     def lexical(self, user_id: str, phrases: Sequence[str], source_ids: list[str] | None,
                 k: int) -> list[SourceHit]:
@@ -118,7 +134,8 @@ class MemorySourceReader:
         return [s for s, _ in self._data.get(user_id, ()) if s.deleted_at is None]
 
     def get(self, user_id: str, source_id: str) -> SourceRow | None:
-        return next((s for s in self.list(user_id) if s.source_id == source_id), None)
+        return next((s for s, _ in self._data.get(user_id, ())
+                     if s.source_id == source_id and s.deleted_at is None), None)
 
     def sections(self, user_id: str, source_id: str) -> list[SectionRow]:
         for s, secs in self._data.get(user_id, ()):
@@ -126,22 +143,31 @@ class MemorySourceReader:
                 return sorted(secs, key=lambda x: x.ord)
         return []
 
+    def section_titles(self, user_id: str,
+                       pairs: Sequence[tuple[str, str]]) -> dict[tuple[str, str], str]:
+        wanted = set(pairs)
+        return {(s.source_id, sec.section_id): sec.title
+                for s, secs in self._data.get(user_id, ()) if s.deleted_at is None
+                for sec in secs if (s.source_id, sec.section_id) in wanted}
+
     def search(self, user_id: str, query: str, source_ids: list[str] | None,
-               k: int) -> list[SourceHit]:
+               k: int) -> MaterialMatches:
         words = [query] + query.split()
         hits: list[SourceHit] = []
+        indexed = 0
         for s in self.list(user_id):
             if source_ids is not None and s.source_id not in source_ids:
                 continue
             for sec in self.sections(user_id, s.source_id):
                 for i, (page, block) in enumerate(split_pages(sec.text)):
+                    indexed += 1
                     score = sum(1 for w in words if w and w in block)
                     if score:
                         hits.append(SourceHit(chunk_id=f"{sec.section_id}-{i}",
                                               source_id=s.source_id, section_id=sec.section_id,
                                               page=page, text=block, score=float(score)))
         hits.sort(key=lambda h: (-h.score, h.chunk_id))
-        return hits[:k]
+        return MaterialMatches(hits[:k], indexed)
 
     def lexical(self, user_id: str, phrases: Sequence[str], source_ids: list[str] | None,
                 k: int) -> list[SourceHit]:

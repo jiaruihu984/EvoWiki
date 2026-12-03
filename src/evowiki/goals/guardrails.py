@@ -122,6 +122,8 @@ class DraftCheck(BaseModel):
     stem: str = Field(default="", description="题干，纯文本")
     options: list[str] = Field(default_factory=list, description="2–8 个互不相同的选项，纯文本")
     answer: int = Field(default=0, description="正确选项的下标（从 0 开始）")
+    misconceptions: tuple[str, ...] = Field(default=(), description=(
+        "每个错误选项对应的错误想法，简短中文（约 80 字以内）；正确选项留空，未知可留空"))
 
 
 class DraftSection(BaseModel):
@@ -211,6 +213,9 @@ def _check_problem(chk: DraftCheck | None, bands: dict[str, Band]) -> str | None
         return f"选项要 2–8 个，现在是 {len(chk.options)} 个"
     if not 0 <= chk.answer < len(chk.options):
         return f"答案序号 {chk.answer} 不在选项范围内（从 0 开始）"
+    if chk.misconceptions and (len(chk.misconceptions) != len(chk.options)
+                               or chk.misconceptions[chk.answer]):
+        return "misconceptions 要与选项一一对应，正确选项留空"
     if found := latex_in(chk.stem, *chk.options):
         return LATEX_WHY.format(found=found)
     return None
@@ -343,7 +348,7 @@ def to_outline(draft: DraftOutline, spec: PageSpec, bands: dict[str, Band], *,
         seen.add(sid)
         role = SectionRole(s.role)
         check = (CheckItem(cell=s.check.cell, stem=s.check.stem, options=tuple(s.check.options),
-                           answer=s.check.answer)
+                           answer=s.check.answer, misconceptions=s.check.misconceptions)
                  if role is SectionRole.CHECK and s.check is not None else None)
         sections.append(OutlineSection(
             id=sid, heading=s.heading.strip() or f"第 {i + 1} 段", role=role,
@@ -363,7 +368,8 @@ def draft_of(outline: PageOutline) -> DraftOutline:
                      notes=s.notes, analogy_sources=list(s.analogy_sources),
                      needs_lookup=list(s.needs_lookup),
                      check=(DraftCheck(cell=s.check.cell, stem=s.check.stem,
-                                       options=list(s.check.options), answer=s.check.answer)
+                                       options=list(s.check.options), answer=s.check.answer,
+                                       misconceptions=s.check.misconceptions)
                             if s.check is not None else None))
         for s in outline.sections])
 

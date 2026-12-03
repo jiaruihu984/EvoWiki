@@ -43,6 +43,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from evowiki.goals.blocks import LEVELS
 from evowiki.goals.regions import GoalMap, MapNode
 from evowiki.plain_text import norm_name
 from evowiki.wikiapp.events import GoalMapSaved
@@ -282,9 +283,10 @@ def edit_map(repo: Repo, user_id: str, map_id: str, ops: Sequence[MapEditOpIn], 
 class PathBlockOp(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    op: Literal["drop", "rename", "add", "place"] = Field(
-        description="drop=这一块不学了；rename=改名；add=加一块；place=把一块挪到第几个（从某一块开始就是挪到 1）")
-    name: str = Field(max_length=120, description="那一块的名字，照学习路径上的写；add：新块的名字")
+    op: Literal["drop", "rename", "add", "place", "merge"] = Field(
+        description="drop=这一块不学了；rename=改名；add=加一块；place=挪到第几个；merge=合并尚未开始的块")
+    name: str = Field(max_length=120, description="学习路径上的块名；add / merge：改完后新块的名字，须不同于现有块")
+    names: list[str] = Field(default_factory=list, max_length=20, description="merge：要合并的块名，照学习路径上的写")
     new_name: str = Field(default="", max_length=120, description="rename：新名字")
     covers: list[str] = Field(default_factory=list, max_length=50, description="add：新块包含的小主题，可省略")
     position: int | None = Field(default=None, ge=1, description="place：挪到第几块（从 1 数）；add：放在第几块（省略=最后）")
@@ -312,6 +314,40 @@ def placed(m: GoalMap, name: str, position: int) -> MapReorderIn:
     ids = [x.id for x in _top(m) if x.id != n.id]
     ids.insert(min(position - 1, len(ids)), n.id)
     return MapReorderIn(op="reorder", ids=ids)
+
+
+def _merge_blocks(state: WikiState, m: GoalMap, op: PathBlockOp,
+                  go: Callable[[MapEditOpIn], GoalMap], new_id: Ids) -> str:
+    name = op.name.strip()
+    if not name:
+        raise WikiInvalid("没有给合并后的名字")
+    _name_free(m, name)
+    ids = {_named(m, name).id for name in op.names}
+    if len(ids) < 2:
+        raise WikiInvalid("至少选择两个不同的块")
+    top = _top(m)
+    blocks = [n for n in top if n.id in ids]
+    if m.sources:
+        raise WikiConflict("这些块关联了学习资料，目前不能合并")
+    if any(_started(n) or n.reused or n.members or m.children(n.id) for n in blocks):
+        raise WikiConflict("只能合并尚未开始、没有下级主题的块")
+    if any(n.prereqs for n in blocks) or any(ids.intersection(n.prereqs + n.members) for n in m.nodes):
+        raise WikiConflict("这些块有依赖关系，目前不能合并")
+    for draft in state.drafts.values():
+        if draft.map_id == m.map_id and (
+            draft.region_id in ids or ids.intersection((*draft.rough, *draft.evidenced, *draft.described))
+            or any(r.pick and r.pick.node in ids for r in draft.rounds)
+        ):
+            raise WikiConflict("这些块已有摸底记录，目前不能合并")
+    scope = "、".join(dict.fromkeys(c for n in blocks for c in (n.scope or n.name).split("、")))
+    level = next((level for level in LEVELS if any(n.level == level for n in blocks)), "")
+    merged = MapNode(id=new_id("rg"), kind="region", name=name, scope=scope, level=level,
+                     target=any(n.target for n in blocks), diagnose=any(n.diagnose for n in blocks),
+                     said=tuple(dict.fromkeys(quote for n in blocks for quote in n.said)))
+    go(MapInsertIn(op="insert", node=merged, index=top.index(blocks[0])))
+    for n in reversed(blocks):
+        go(MapDropIn(op="drop", id=n.id))
+    return f"把「{'」「'.join(n.name for n in blocks)}」合并为「{name}」，保留原来的内容和较高的分级"
 
 
 def _block_op(m: GoalMap, op: PathBlockOp, go: Callable[[MapEditOpIn], GoalMap]) -> str:
@@ -363,7 +399,10 @@ def fold_blocks(state: WikiState, map_id: str, ops: Sequence[PathBlockOp], new_i
     for op in ops:
         trial = _Trial(after, list(undo), dict(renames), open_, new_id)
         try:
-            done.append(_block_op(after, op, trial.go))
+            if op.op == "merge":
+                done.append(_merge_blocks(state, after, op, trial.go, new_id))
+            else:
+                done.append(_block_op(after, op, trial.go))
         except (WikiConflict, WikiInvalid, LookupError) as exc:
             refused.append(f"「{op.name}」没有改：{exc}")
             continue

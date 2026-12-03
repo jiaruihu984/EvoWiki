@@ -61,6 +61,19 @@ def test_rubric_decides_on_critical_items_only():
     assert graders.rubric(rec("x"), None, items=items).undecided
 
 
+def test_goal_block_merge_requires_actual_contents_and_preserves_required_level():
+    before = {"繁殖": {"scope": "亲鱼选择", "level": "核心"}, "疾病": {"scope": "白点病", "level": "拓展"}}
+    after = {"繁殖与疾病": {"scope": "亲鱼选择、白点病", "level": "核心"}}
+    def check(blocks):
+        return graders.goal_blocks_merged({
+            "before": {"maps": {"m": {"goal": "孔雀鱼", "blocks": before}}},
+            "after": {"maps": {"m": {"goal": "孔雀鱼", "blocks": blocks}}},
+        }, goal="孔雀鱼", names=("繁殖", "疾病"))
+    assert check(after).ok
+    assert not check({"繁殖与疾病": before["繁殖"]}).ok
+    assert not check({"繁殖与疾病": {"scope": "亲鱼选择、白点病", "level": "拓展"}}).ok
+
+
 def test_judge_fact_passes_on_the_expected_verdict():
     assert graders.judge_fact(rec("x"), Judge(set()), question="有乱码吗", expect=False).ok
     assert not graders.judge_fact(rec("x"), Judge({"乱码"}), question="有乱码吗", expect=False).ok

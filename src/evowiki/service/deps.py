@@ -6,7 +6,6 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import Header, Request
@@ -63,8 +62,9 @@ from evowiki.goals.profile_note import owned_lines
 from evowiki.harness.change_source import HarnessChanges, HarnessForgeFilter
 from evowiki.llm.catalog import model_specs, supports_images
 from evowiki.llm.gateway import Gateway
+from evowiki.llm.live_models import live_prices
 from evowiki.llm.models import GatewayConfig, ModelRef
-from evowiki.llm.prices import PriceTable, load_prices
+from evowiki.llm.prices import PriceTable, runtime_prices
 from evowiki.llm.usage import Account, Area, UsageMeter
 from evowiki.llm.usage_control import ModelPick, UsageControl, check_prices
 from evowiki.memory.anchors import AnchorMemory
@@ -79,7 +79,13 @@ from evowiki.memory.store import PgMemoryStore
 from evowiki.memory.tombstone import Ledger, ledger_path
 from evowiki.profile.service import ProfileService
 from evowiki.profile.store import PgProfileStore
-from evowiki.retrieval.embed import Embedder, FastEmbedEmbedder, embedder_from_env
+from evowiki.retrieval.embed import (
+    Embedder,
+    FastEmbedEmbedder,
+    QwenSourceEmbedder,
+    embedder_from_env,
+    source_embedder_from_env,
+)
 from evowiki.runtime.context import RuntimeContext, prepare_runtime
 from evowiki.runtime.llm import (
     RUNTIME_RECORD_MAX_ATTEMPTS,
@@ -149,6 +155,7 @@ from evowiki.wikiapp.refine_spec import WikiSpecSource
 from evowiki.wikiapp.repo import PgRepo, TurnRepo
 from evowiki.wikiapp.revise import KIND as PAGE_REVISE
 from evowiki.wikiapp.source_exam_flow import ExamDeps
+from evowiki.wikiapp.source_freshness_flow import check_freshness
 from evowiki.wikiapp.source_revise import start_revise
 from evowiki.wikiapp.spec_store import RepoSpecRegistry
 from evowiki.wikiapp.stale import stale_counts
@@ -219,6 +226,11 @@ class Services:
     forget_ledger: "Ledger | None" = None
     # possibly conflicting memories (memory/conflicts.py); None -> /assistant/memory/conflicts 503
     conflicts: "ConflictService | None" = None
+    source_embedder: Embedder | None = None
+
+    @property
+    def material_embedder(self) -> Embedder:
+        return self.source_embedder if self.source_embedder is not None else self.embedder
 
     def writing(self) -> "Writing | None":
         """The page writer kit: `page_writing` when set, else the deep tier's writer, spec source and
@@ -439,7 +451,7 @@ def page_deps(svc: Services) -> "PageDeps":
         deep=svc.deep,
         on_write=svc.write_queue.after_write if svc.write_queue is not None else None,
         after=svc.write_queue.kick if svc.write_queue is not None else None,
-        sources=PooledSourceReader(svc.pool, svc.embedder), ledger=svc.actions)
+        sources=PooledSourceReader(svc.pool, svc.material_embedder), ledger=svc.actions)
 
 
 def import_deps(svc: Services, *, local: "VisionReader | None" = None,
@@ -467,6 +479,10 @@ def import_deps(svc: Services, *, local: "VisionReader | None" = None,
         return spec.vision if spec else supports_images(ref.provider, ref.model)
 
     def on_ready(uid: str, sid: str) -> None:
+        # A full reparse can replace the outline without swap_reads or its list of changed ids.
+        check_freshness(PgRepo(svc.pool), svc.pool, uid, sid, None, now=svc.clock(), new_id=svc.new_id)
+        if svc.durable is None:
+            return
         for name, hook in (("match", start_match), ("exam", start_exam)):
             try:
                 hook(uid, sid)
@@ -475,14 +491,18 @@ def import_deps(svc: Services, *, local: "VisionReader | None" = None,
                               name)
 
     def on_text_changed(uid: str, sid: str, changed: list[str]) -> None:
-        reanchor_readings(PgRepo(svc.pool), svc.pool, uid, sid, changed, now=svc.clock(),
-                          new_id=svc.new_id)
+        try:
+            reanchor_readings(PgRepo(svc.pool), svc.pool, uid, sid, changed, now=svc.clock(),
+                              new_id=svc.new_id)
+        except Exception:
+            log.exception("source %s/%s: reanchoring readings after OCR failed", uid, sid)
+        check_freshness(PgRepo(svc.pool), svc.pool, uid, sid, changed, now=svc.clock(), new_id=svc.new_id)
 
-    return ImportDeps(pool=svc.pool, embedder=svc.embedder, llm_for=_sources_llm(svc),
+    return ImportDeps(pool=svc.pool, embedder=svc.material_embedder, llm_for=_sources_llm(svc),
                       local=local or NoVision(), claude=claude or NoVision(),
                       assistant_sees_images=assistant_sees_images, clock=svc.clock,
                       new_id=lambda: uuid.uuid4().hex,
-                      on_ready=on_ready if svc.durable is not None else None,
+                      on_ready=on_ready,
                       on_text_changed=on_text_changed, layout=layout)
 
 
@@ -504,7 +524,7 @@ def match_deps(svc: Services) -> "MatchDeps":
         if svc.bot_notify is not None:
             svc.bot_notify(uid)
 
-    return MatchDeps(pool=svc.pool, repo=PgRepo(svc.pool), embedder=svc.embedder,
+    return MatchDeps(pool=svc.pool, repo=PgRepo(svc.pool), embedder=svc.material_embedder,
                      llm_for=_sources_llm(svc), clock=svc.clock, notify=notify)
 
 
@@ -514,7 +534,7 @@ def exam_deps(svc: Services, *, claude: "VisionReader | None" = None) -> "ExamDe
     Claude page reader (None: NoVision), which re-reads pages whose items the model could not
     trust."""
 
-    return ExamDeps(pool=svc.pool, repo=PgRepo(svc.pool), embedder=svc.embedder,
+    return ExamDeps(pool=svc.pool, repo=PgRepo(svc.pool), embedder=svc.material_embedder,
                     llm_for=_sources_llm(svc), clock=svc.clock, new_id=svc.new_id,
                     claude=claude or NoVision())
 
@@ -547,7 +567,7 @@ def build_eyes_gateway(env: Mapping[str, str], pool: ConnectionPool, meter: Usag
     check_prices([config], prices)
     return Gateway(config, PgCallLog(pool), mode="record", providers={"anthropic": anthropic},
                    attempts=PgAttemptLog(pool), clock=clock, record_max_attempts=1,
-                   usage=UsageControl(meter, prices), profile=profile, harness=pack_reader(pool))
+                   usage=UsageControl(meter, prices, clock=clock), profile=profile, harness=pack_reader(pool))
 
 
 def build_page_readers(env: Mapping[str, str], pool: ConnectionPool, meter: UsageMeter,
@@ -651,7 +671,8 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
                     illustrate: "Callable[[str, str, str, str, str], Any] | None" = None,
                     forge: "ForgeRuntime | None" = None,
                     profile_sections: "Callable[[str], Mapping[str, Sequence[str]]] | None" = None,
-                    vision: Callable[[ModelRef], bool] | None = None
+                    vision: Callable[[ModelRef], bool] | None = None,
+                    source_embedder: Embedder | None = None,
                     ) -> "AssistantService":
     """The reading assistant over Postgres: E1's wiki (PgRepo) for pages, K and evidence, F2's
     tools built per turn, sessions in PgSessionStore. Accepted page edits go through
@@ -669,7 +690,7 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
     assistant's add_source / revise_page (`assistant_import`, `assistant_revise`; None: those
     tools refuse). `forge`: the turn's forged tools after the built-ins (`ForgeToolFactory`);
     None = the built-ins only. Cross-session memory is always wired: `MemoryPorts` over
-    PgMemoryStore, the same `embedder` as the materials search and the session store; it is
+    PgMemoryStore, the shared `embedder` and the session store; it is
     `TurnDeps.memory` (index / recall / consolidation, durable steps through
     `durable_turn_deps`; the K read of `known_concepts` runs inside the recall step) and the
     turn's memory tools. Consolidation checks a preference with the rule contract's guard
@@ -693,7 +714,7 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
         return view.title if view is not None and view.title else None
 
     store = PgSessionStore(pool, ledger=ledger, page_title=page_title)
-    sources = PooledSourceReader(pool, embedder, page_reader, clock)
+    sources = PooledSourceReader(pool, source_embedder or embedder, page_reader, clock)
 
     def zone(uid: str) -> str:
         with pool.connection() as conn:
@@ -748,7 +769,7 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
         actions = ActionDeps(repo=repo, ledger=ledger, clock=clock, new_id=new_id,
                              gateway=counting, import_source=import_source, revise=revise,
                              practice=practice, illustrate=illustrate, sources=sources, timezone=zone,
-                             memory_store=memory.store,
+                             memory_store=memory.store, memory_sessions=memory.sessions,
                              await_materials=await_materials,
                              feedback_notify=feedback_notify,
                              rule_judge=lambda uid: GatewayRuleJudge(CountingGateway(gateway, uid),
@@ -852,7 +873,7 @@ def build_deep(pool: ConnectionPool, config: GatewayConfig, providers: Mapping[s
     # the page writer reads the material sections its page maps to (materials Task 6); the
     # reader's search needs the embedder (without one: no material tools, sections still given)
     return DeepService(repo=repo, jobs=PgJobStore(pool), assets=PgAssetStore(pool),
-                       specs=WikiSpecSource(repo), checker=PlaywrightChecker(), llm=llm,
+                       specs=WikiSpecSource(repo, PgMemoryStore(pool)), checker=PlaywrightChecker(), llm=llm,
                        clock=clock, new_id=new_id, library=library,
                        sources=PooledSourceExcerpts(pool),
                        reader=PooledSourceReader(pool, embedder) if embedder is not None else None,
@@ -895,9 +916,7 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
     deep_config = runtime_deep_config(env)
     deep_fallback = runtime_deep_fallback_config(env)
     writer_configs = runtime_writer_configs(env)          # the writer of each pickable model
-    prices = load_prices()
-    if env.get("EVOWIKI_PRICES_FILE"):
-        prices = prices.overlay(load_prices(Path(env["EVOWIKI_PRICES_FILE"])))
+    prices = live_prices(env).overlay(runtime_prices(env))   # prices.toml and the file win over LiteLLM
     catalog = model_specs(env)
     unavailable = {spec.id: "pricing_missing"
                    for spec in catalog if spec.id in model_configs
@@ -911,12 +930,15 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
             content = initialize_content(conn, clock())
         ctx = prepare_runtime(pool, content, PolicyBundle.default(), clock())
         embedder = embedder_from_env(env)
+        source_embedder = source_embedder_from_env(env, embedder)
         if isinstance(embedder, FastEmbedEmbedder) and embedder.on_gpu:
             try:   # a CUDA session that fell back to the CPU: refuse to start (fail closed)
                 embedder.check_gpu()
             except Exception:
                 log.exception("GPU embedder (EVOWIKI_EMBED_PROVIDERS=cuda) failed to load")
                 raise
+        if isinstance(source_embedder, QwenSourceEmbedder):
+            source_embedder.check_gpu()
     except BaseException:
         pool.close()
         raise
@@ -975,7 +997,7 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
         forge_gateway = Gateway(forge_config, PgCallLog(pool), mode="record",
                                 providers=providers, attempts=PgAttemptLog(pool), clock=clock,
                                 record_max_attempts=RUNTIME_RECORD_MAX_ATTEMPTS,
-                                usage=UsageControl(meter, prices), requests=PgRequestLog(pool))
+                                usage=UsageControl(meter, prices, clock=clock), requests=PgRequestLog(pool))
         if provider_config_problem(forge_config, providers) or any(prices.price(ref.provider, ref.model) is None
                for ref in (forge_config.generator, forge_config.verifier)):
             forge_gateway = None
@@ -1003,11 +1025,12 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
             illustrate=lambda uid, pid, sid, request, key: assistant_illustrate(
                 svc, uid, pid, sid, request, key),
             profile_sections=profile.sections,
-            vision=lambda ref: supports_images(ref.provider, ref.model, env))
+            vision=lambda ref: supports_images(ref.provider, ref.model, env),
+            source_embedder=source_embedder)
     library = PgLibrary(pool)
     deep = build_deep(pool, deep_config, runtime_deep_providers(env),
                       PgUsageMeter(pool, clock=clock, tz=tz), prices, clock, library=library,
-                      fallback=deep_fallback, harness=harness, embedder=embedder,
+                      fallback=deep_fallback, harness=harness, embedder=source_embedder,
                       # phase 3a H10 / hooks: the runtime tiers (DeepSeek mode), else the one
                       # runtime config for both (anthropic mode: a fast / good step or hook tier
                       # routes to that config)
@@ -1049,7 +1072,7 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
                                       for src in forge_change_sources(pool, clock))),
                     runs=DbosPageRuns(PgPageRunStore(pool)), durable=durable,
                     sources=DbosSourceRuns(pool), forget=forget, forget_ledger=forget_ledger,
-                    conflicts=build_conflicts(pool, clock))
+                    conflicts=build_conflicts(pool, clock), source_embedder=source_embedder)
     durable.sources = import_deps(svc, local=local, claude=claude, layout=layout)
     durable.matches = match_deps(svc)
     durable.exams = exam_deps(svc, claude=claude)

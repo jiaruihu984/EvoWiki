@@ -119,6 +119,41 @@ def test_exam_patch_carries_its_generation_to_the_actual_source_write(env, monke
     assert sections(pool, "s1") == before
 
 
+@pytest.mark.parametrize("check_fails", [False, True])
+def test_exam_ocr_notifies_pages_and_a_failed_notification_keeps_the_exam(
+        env, monkeypatch, caplog, check_fails):
+    from evowiki.sources.exam_attach import AttachPlan
+    from evowiki.sources.excerpts import PooledSourceExcerpts
+    from evowiki.sources.models import LinkRow
+    from evowiki.wikiapp import source_freshness_flow
+    from tests.wikiapp.script import Script
+    from tests.wikiapp.test_goal import Ids
+    from tests.wikiapp.test_page import open_
+    from tests.wikiapp.test_page_sources import write_with
+
+    pool, deps, box, claude, _ = env
+    writer_env = deps.repo, Script(), Ids()
+    with pool.connection() as conn:
+        sec = next(s for s in store.sections(conn, "u1", "s1") if s.page_from <= 2 <= s.page_to)
+        store.replace_links(conn, "u1", ["c1"], [LinkRow("c1", sec.section_id, "s1", "teaches", "intake")],
+                            by="intake", now=NOW)
+        title = store.get_source(conn, "u1", "s1").title
+    pid, events, _ = write_with(writer_env, PooledSourceExcerpts(pool))
+    assert events[-1][0] == "done" and open_(writer_env, pid).source_changed == []
+    if check_fails:
+        def fail(*args, **kwargs):
+            raise RuntimeError("test: freshness check failed")
+        monkeypatch.setattr(source_freshness_flow, "mark_changed", fail)
+    box["llm"] = FakeLLM(_q(1), _q(2, code="illegible"), _q(3),
+                         _q(2, read="看图读清楚了"), AttachPlan(picks=[]))
+    out = run(deps)
+    assert claude.calls == [2] and out["state"] == "done" and out["unreadable"] == 0
+    assert open_(writer_env, pid).source_changed == ([] if check_fails else [title])
+    if check_fails:
+        assert any(r.exc_info and str(r.exc_info[1]) == "test: freshness check failed"
+                   for r in caplog.records)
+
+
 def _item(page, problem, item_id="i"):
     return ExamItem(item_id, "s1", "x", page, 0, "1", None, "open", "题", (), None, None, False,
                     "unreadable", problem)

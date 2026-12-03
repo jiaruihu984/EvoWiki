@@ -24,15 +24,24 @@ A reading page (reading-mode spec §4, `PageRecord.kind`) reads its unit's own p
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 from typing import Any, Literal
 
+import psycopg
+from pydantic import TypeAdapter
+
+from evowiki.agent import durable
+from evowiki.agent.tools import ToolResult
+from evowiki.agent.trace import TraceSink
 from evowiki.deep.agent import RefineInput, SnapshotSeqs
 from evowiki.deep.contracts import (
     AssetMeta,
     ImageDraft,
     RefineDraft,
+    RefinedSection,
     RenderCheck,
     embed_block,
     image_fence,
@@ -52,8 +61,12 @@ from evowiki.goals.contracts import (
 from evowiki.goals.fold import Page, keep_locked
 from evowiki.goals.guardrails import BAND_ZH, PageSpec, cell_label
 from evowiki.goals.page_reader import WikiPage
+from evowiki.goals.reading_annotations import annotate_transformed
 from evowiki.goals.scope import ConceptScope
 from evowiki.goals.series import render
+from evowiki.llm.chat import ChatRequest, ChatTurn
+from evowiki.sources import store as source_store
+from evowiki.sources.agent_tools import capture_page_source_reads
 from evowiki.sources.cite import (
     DIFFERS_RE,
     CiteIssue,
@@ -62,26 +75,31 @@ from evowiki.sources.cite import (
     stored_titles,
     verify,
 )
-from evowiki.sources.excerpts import DocumentSource, SourceExcerpts, SpanExcerpts
+from evowiki.sources.excerpts import DocumentSource, SourceExcerpt, SourceExcerpts, SpanExcerpts
 from evowiki.sources.locate import locate_json
+from evowiki.sources.reader import SourceReader
 from evowiki.teach.contracts import TeachingSpec
 from evowiki.wikiapp import path_order
+from evowiki.wikiapp.durable_repo import DurableRepo
 from evowiki.wikiapp.events import (
     PageRecord,
     PageSource,
     PathRecord,
     SectionChange,
+    SourceTextFingerprint,
     WriteKind,
     WriteMark,
 )
 from evowiki.wikiapp.kwrite import concept_name, page_spec
 from evowiki.wikiapp.refine_spec import SpecSource, with_exemplar
-from evowiki.wikiapp.repo import Snapshot
+from evowiki.wikiapp.repo import PgRepo, Repo, Snapshot, TurnRepo, WikiConflict
+from evowiki.wikiapp.source_freshness import compare, digest, for_written_sections
 from evowiki.wikiapp.state import WikiState
 from evowiki.wikiapp.teachspec import applicable, page_kind
 
 KNOWN_MAX = 1200
 SIMPLIFIED = "这里简化了"
+_EXCERPTS = TypeAdapter(tuple[SourceExcerpt, ...])
 
 
 def asset_src(asset_id: str) -> str:
@@ -278,21 +296,126 @@ def with_sources(inp: RefineInput, concepts: Sequence[str],
     `readable`: the writer gets the material tools (a reader is configured)."""
     if excerpts is None:
         return inp
-    if inp.page_kind == "reading" and inp.unit_spans:
-        if not isinstance(excerpts, SpanExcerpts):
-            raise RuntimeError("这个资料读取器不能按段落取原文，带读页不能写")
-        found = excerpts.for_spans(inp.user_id, inp.unit_source, list(inp.unit_spans))
+
+    def read() -> tuple[SourceExcerpt, ...]:
+        if inp.page_kind == "reading" and inp.unit_spans:
+            if not isinstance(excerpts, SpanExcerpts):
+                raise RuntimeError("这个资料读取器不能按段落取原文，带读页不能写")
+            return tuple(excerpts.for_spans(inp.user_id, inp.unit_source, list(inp.unit_spans)))
+        return tuple(excerpts.for_nodes(inp.user_id, list(concepts), parents=parents or {}))
+
+    # On workflow recovery the model calls replay. The text they were given must replay too.
+    if durable.in_workflow():
+        found = _EXCERPTS.validate_python(durable.step("page.source_excerpts",
+                                          lambda: _EXCERPTS.dump_python(read(), mode="json")))
     else:
-        found = excerpts.for_nodes(inp.user_id, list(concepts), parents=parents or {})
-    return replace(inp, sources=tuple(found), sources_readable=readable)
+        found = read()
+    return replace(inp, sources=found, sources_readable=readable)
 
 
-def page_sources(inp: RefineInput) -> tuple[PageSource, ...]:
-    """The materials a write used, once each in first-use order, with their titles (and printed
-    page offsets) then."""
-    return tuple(dict.fromkeys(PageSource(source_id=e.source_id, title=e.source_title,
-                                          page_offset=e.page_offset)
-                               for e in inp.sources))
+class PageSourceTrace:
+    """Collect the read results delivered by the writer loop, including replayed DBOS steps."""
+
+    def __init__(self, inner: TraceSink):
+        self.inner = inner
+        self.reads: list[PageSource] = []
+        self.pending: dict[tuple[str, str], list[PageSource]] = {}
+
+    def __getattr__(self, name: str):
+        # Preserve the real sink's optional call/chat/reject capabilities for run_context.
+        return getattr(self.inner, name)
+
+    def tool(self, run_id: str, seq: int, call_id: str, name: str, args: dict, result: ToolResult) -> None:
+        self.inner.tool(run_id, seq, call_id, name, args, result)
+        if result.error is None and name in ("read_source", "search_source"):
+            self.pending[run_id, call_id] = [
+                PageSource.model_validate(s) for s in result.data.get("page_source_reads", ())]
+
+    def model(self, run_id: str, seq: int, request: ChatRequest, turn: ChatTurn | None,
+              call_id: str | None, error: str | None) -> None:
+        self.inner.model(run_id, seq, request, turn, call_id, error)
+        # A read batched with finish may never reach a writer. Only accept results that did.
+        if turn is not None and self.pending:
+            for message in request.messages:
+                if message.role == "tool" and message.tool_call_id is not None:
+                    self.reads.extend(self.pending.pop((run_id, message.tool_call_id), ()))
+
+    @contextmanager
+    def capture(self):
+        token = capture_page_source_reads.set(True)
+        try:
+            yield
+        finally:
+            capture_page_source_reads.reset(token)
+
+
+def page_sources(inp: RefineInput, tool_reads: Sequence[PageSource] = ()) -> tuple[PageSource, ...]:
+    """The material text supplied to this write, including the range of a reading excerpt."""
+    groups: dict[tuple[str, str, int | None], list[SourceTextFingerprint]] = {}
+    # A material revision uses its selected excerpts, even on a reading page. Only for_spans
+    # returns a slice per reading span, in exactly that order.
+    spans = inp.unit_spans if inp.page_kind == "reading" and inp.revise is None else ()
+    for i, e in enumerate(inp.sources):
+        span = spans[i] if spans else None
+        where = {"section_id": e.section_id, "page_from": e.page_from, "page_to": e.page_to,
+                 "anchor": span.anchor if span and not span.whole else "",
+                 "para_from": span.para_from if span else None,
+                 "para_to": span.para_to if span else None}
+        prints = groups.setdefault((e.source_id, e.source_title, e.page_offset), [])
+        if e.text is not None:
+            prints.append(SourceTextFingerprint(**where, digest=digest(e.text)))
+        else:
+            prints.append(SourceTextFingerprint(**where, kind="summary",
+                                                digest=digest(e.summary)))
+            if not inp.sources_readable and e.lead and e.lead != e.summary:
+                prints.append(SourceTextFingerprint(**where, kind="lead",
+                                                    digest=digest(e.lead)))
+    for source in tool_reads:
+        groups.setdefault((source.source_id, source.title, source.page_offset), []).extend(source.fingerprints)
+    return tuple(PageSource(source_id=sid, title=title, page_offset=offset,
+                            fingerprints=tuple(dict.fromkeys(prints)))
+                 for (sid, title, offset), prints in groups.items())
+
+
+def _checked_sources(uid: str, sources: tuple[PageSource, ...], get_source, get_sections
+                     ) -> tuple[PageSource, ...]:
+    checked = []
+    for source in sources:
+        row = get_source(uid, source.source_id) if source.fingerprints else None
+        if row is not None and row.deleted_at is None:
+            rows = {s.section_id: s for s in get_sections(uid, source.source_id)}
+            source = compare(source, rows, title=row.title)
+        checked.append(source)
+    return tuple(checked)
+
+
+def _checked_in(conn: psycopg.Connection, uid: str, sources: tuple[PageSource, ...]):
+    return _checked_sources(uid, sources, partial(source_store.get_source, conn),
+                            partial(source_store.sections, conn))
+
+
+def current_sources(repo: Repo, uid: str, sources: tuple[PageSource, ...],
+                    reader: SourceReader | None = None) -> tuple[PageSource, ...]:
+    """Compare the write's inputs against the library at publication, including first writes."""
+    if not any(s.fingerprints for s in sources):
+        return sources
+    inner = repo
+    while isinstance(inner, (DurableRepo, TurnRepo)):
+        inner = inner.inner
+    if isinstance(inner, PgRepo):
+        with inner.pool.connection() as conn:
+            return _checked_in(conn, uid, sources)
+    if reader is not None:
+        return _checked_sources(uid, sources, reader.get, reader.sections)
+    return sources
+
+
+def validate_sources(uid: str, sources: tuple[PageSource, ...]):
+    """Close the race between the last read and PageSaved under the wiki writer lock."""
+    def validate(conn):
+        if conn is not None and _checked_in(conn, uid, sources) != sources:
+            raise WikiConflict("资料原文刚刚更新，请重新核对页面")
+    return validate
 
 
 def checked_citations(draft: RefineDraft, inp: RefineInput,
@@ -362,7 +485,7 @@ def _located(issues: list[CiteIssue], user_id: str,
 def _page_spec(snap: Snapshot, page_id: str, specs: SpecSource,
                version: int | None, domain: str | None) -> TeachingSpec:
     full = specs.spec(snap, version)
-    items = applicable(full, page_kind(snap.state, page_id), domain)
+    items = (*applicable(full, page_kind(snap.state, page_id), domain), *specs.page_items(snap, page_id))
     return with_exemplar(full.model_copy(update={"items": items}))
 
 
@@ -471,10 +594,15 @@ def apply_draft(page: Page, draft: RefineDraft, assets: list[StoredAsset], *,
                if s.section_id not in old_by and s.after is not None
                and s.after not in old_by and s.after not in drafted]:
         raise ValueError(f"sections {bad}: their `after` is not on the page")
-    page, changed = merge_sections(page, drafted, lambda s: SectionText(
-        section_id=s.section_id, cue=s.cue, answer=s.answer,
-        cache_key=f"deep:{job_id}:{s.section_id}",
-        body=_body(s.body, s.simplifications, by_iid, images)))
+    def stored_text(s: RefinedSection) -> SectionText:
+        body = _body(s.body, s.simplifications, by_iid, images)
+        return SectionText(section_id=s.section_id, cue=s.cue, answer=s.answer, body=body,
+                           cache_key=f"deep:{job_id}:{s.section_id}",
+                           reading_annotations=annotate_transformed(
+                               s.section_id, s.heading, s.body, body, s.keys, s.lecture,
+                               expand=lambda text: _body(text, (), by_iid, images)))
+
+    page, changed = merge_sections(page, drafted, stored_text)
     return page, dict(changed)
 
 
@@ -505,8 +633,7 @@ def written_record(rec: PageRecord, draft: RefineDraft, assets: list[StoredAsset
     old = rec.page.texts if rec.page is not None else {}
     untouched = {sid for sid, t in new_page.texts.items() if sid not in changed and old.get(sid) == t}
     kept_sources, kept_issues = kept_marks(rec, untouched, new_page)
-    mine = {(x.source_id, x.title) for x in sources}
-    merged = (*sources, *(s for s in kept_sources if (s.source_id, s.title) not in mine))
+    merged = for_written_sections(rec.sources, sources, kept_sources, tuple(changed), untouched)
     return rec.model_copy(update={"page": new_page, "changed": changed, "written": mark,
                                   "sources": merged,
                                   "cite_issues": (*kept_issues, *cite_issues)})

@@ -126,7 +126,7 @@ def test_a_bare_ok_with_an_op_pending_grounds_only_confirm(monkeypatch):
     deps = ActionDeps(repo=SimpleNamespace(load=lambda uid: SimpleNamespace(state=None)),  # type: ignore[arg-type]
                       ledger=MemoryLedger(), clock=lambda: None, new_id=str)  # type: ignore[arg-type]
     [pref] = [t for t in build_action_tools(deps) if t.spec.name == "remember_preference"]
-    res = pref.run({"applies": "lasting", "quote": "好", "text": "好"}, _pending(("好",), True))
+    res = pref.run({"applies": "lasting", "scope": "global", "quote": "好", "text": "好"}, _pending(("好",), True))
     assert res.error is not None and res.action is None
     # confirm itself takes it (assistant.pending: confirming=True)
     from evowiki.assistant.tools.grounding import quoted_now

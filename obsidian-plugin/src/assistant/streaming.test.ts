@@ -20,6 +20,14 @@ const NOTE: Target = { kind: "note", path: "ML/PCA.md", conceptId: "pca", title:
 const done = { type: "done" as const, message_id: "m", tool_calls: 0, llm_calls: 1, cost_usd: null, attachments: [], session_attachments: [], stopped: false, confirmed: false };
 
 describe("text_delta with a position", () => {
+  it("preserves mathematical symbols when a later chunk starts at a server character offset", () => {
+    const t = newTurn("t", "q", null);
+    applyEvent(t, { type: "text_delta", text: "令𝑥", at: 0 });
+    applyEvent(t, { type: "text_delta", text: "=2", at: 2 });
+    expect(t.answer).toBe("令𝑥=2");
+    applyEvent(t, { type: "text_delta", text: "=3", at: 2 });
+    expect(t.answer).toBe("令𝑥=3");
+  });
   it("keeps answer[:at] and appends; a resend of the same text changes nothing, not even rev", () => {
     const t = newTurn("t", "q", null);
     applyEvent(t, { type: "text_delta", text: "方差", at: 0 });
@@ -114,6 +122,29 @@ describe("resume after a broken stream", () => {
     expect(waits).toEqual([1000, 2000]);
     expect(api.resumed.map((r) => r.lastEventId)).toEqual(["m1:0", "m1:0", "m1:0"]);
     expect(ctl.state.conv!.turns[0]).toMatchObject({ status: "done", answer: "半个答案", error: null });
+  });
+  it("resumes again after a clean EOF with no terminal event", async () => {
+    const { api, ctl, waits } = rig();
+    api.messageReplies.push({ events: [], lastId: "m1:0" });
+    api.resumeReplies.push({ events: [] },
+      { events: [{ type: "text_delta", text: "半", at: 0 }], lastId: "m1:1" },
+      { events: [{ type: "text_delta", text: "半个答案", at: 0 }, done] });
+    ctl.show(NOTE); ctl.setDraft("q"); await ctl.send();
+    expect(waits).toEqual([1000, 2000]);
+    expect(api.resumed.map((r) => r.lastEventId)).toEqual(["m1:0", "m1:0", "m1:1"]);
+    expect(api.calls.sendMessage).toHaveLength(1);
+    expect(ctl.state.conv!.turns[0]).toMatchObject({ status: "done", answer: "半个答案" });
+  });
+  it("retry reads the session after repeated empty resumes without resending the accepted message", async () => {
+    const { api, ctl, waits } = rig();
+    api.messageReplies.push({ events: [], lastId: "m1:0" });
+    ctl.show(NOTE); ctl.setDraft("q"); await ctl.send();
+    const turn = ctl.state.conv!.turns[0]!;
+    expect(turn.error).toEqual({ kind: "broken" });
+    await ctl.retry(turn.id);
+    expect(api.calls.sendMessage).toHaveLength(1);
+    expect(api.calls.getSession).toContain("ses_fake_1");
+    expect(waits).toEqual(RESUME_WAITS_MS);
   });
   it("without a resume id (an inline server) nothing is resumed", async () => {
     const { api, ctl } = rig();
@@ -227,7 +258,7 @@ describe("the status line (spinner + what the assistant is doing right now)", ()
     const a = actions();
     const r = new AssistantRenderer(a, hooks);
     const paint = () => r.update(st(conv({ turns: [t], busy: t.status === "streaming" })));
-    const P = (title: string, id: string) => ({ title, page_id: id, url: null, segment_id: null });
+    const P = (title: string, id: string) => ({ title, page_id: id, url: null, segment_id: null, source_id: null, source_page: null });
     for (const e of [start("c1", "search_wiki", "正在搜索：协方差"),
       end("c1", "在 Wiki 里搜了「协方差」 · 2 页", "search_wiki", "在 Wiki 里搜了 {n} 次", ["均值和方差", "协方差矩阵"]),
       start("c2", "read_page", "正在读《均值和方差》第 2 节"), end("c2", "读了《均值和方差》第 2 节", "read_page", "读了 {k} 页", ["均值和方差"], [P("均值和方差", "p1")]),

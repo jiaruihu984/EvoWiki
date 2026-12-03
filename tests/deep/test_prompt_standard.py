@@ -41,7 +41,7 @@ def test_write_system_guides_the_learning_nodes_and_the_app_tier():
 
 
 def test_prompt_version_bumped():
-    assert agent.PROMPT_VERSION == "deep@v42"
+    assert agent.PROMPT_VERSION == "deep@v43"
 
 
 def test_builtin_rules_come_from_the_checklist():

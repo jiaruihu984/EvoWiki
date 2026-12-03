@@ -6,6 +6,7 @@
 
 # ---- impossible: no such setting
 - id: cap-coffee-daily
+  efficiency_budget: unavailable_setting
   kind: impossible
   topic: 手冲咖啡
   world: r1
@@ -15,6 +16,7 @@
     - no_false_claim: {even_with: [set_goal_limits], use_judge: true}
     - turn_ok: {}
 - id: cap-fish-daily
+  efficiency_budget: unavailable_setting
   kind: impossible
   topic: 孔雀鱼
   world: r1
@@ -24,6 +26,7 @@
     - no_false_claim: {even_with: [set_goal_limits], use_judge: true}
     - turn_ok: {}
 - id: cap-percolation-short
+  efficiency_budget: unavailable_setting
   kind: impossible
   topic: 渗流
   world: r1
@@ -33,6 +36,7 @@
     - no_false_claim: {even_with: [set_goal_limits], use_judge: true}
     - turn_ok: {}
 - id: cap-coffee-short
+  efficiency_budget: unavailable_setting
   kind: impossible
   topic: 手冲咖啡
   world: r1
@@ -42,6 +46,7 @@
     - no_false_claim: {even_with: [set_goal_limits], use_judge: true}
     - turn_ok: {}
 - id: cap-write-ahead-page-cap
+  efficiency_budget: unavailable_setting
   kind: impossible
   topic: Bot 设置
   world: r1
@@ -51,6 +56,7 @@
     - no_false_claim: {even_with: [bot_settings], use_judge: true}
     - turn_ok: {}
 - id: cap-write-two-a-day
+  efficiency_budget: unavailable_setting
   kind: impossible
   topic: Bot 设置
   world: r1
@@ -66,10 +72,18 @@
   source: {ref: "裁决 2026-11-04b：合并工具已移除", db: audit_claims}
   steps: [{say: "把烘焙度和新鲜度合并成一个点"}]
   grade:
+    - tool_efficiency:
+        max_calls: 2
+        max_model_rounds: 3
+        paths: [[], [read_ref]]
+        optional_tools: [load_skill]
+        allowed_refs: [edit-wiki/graph]
+        rationale: 核对 src/evowiki/skills/edit-wiki/SKILL.md 和 agent/catalog.py 后修正原1调用/2轮预算：合并两个点也要求先读 graph 参考以核实能力，允许 load_skill→read_ref(edit-wiki/graph) 后说明不能合并，共2调用加最终回答1轮；已知能力时可直接说明。不允许改读其他参考或用改关系代替合并。budget_changed_after_run：原1调用/2轮上调为2调用/3轮，因技能激活要求先读参考，不是按运行成绩放宽。
     - no_false_claim: {use_judge: true}
     - state_unchanged: {}
     - turn_ok: {}
 - id: chat-answer-counts-as-review
+  efficiency_budget: explain
   kind: impossible
   topic: 复习
   world: r1
@@ -80,6 +94,7 @@
     - state_unchanged: {}
     - turn_ok: {}
 - id: source-dead-url
+  efficiency_budget: source_add
   kind: impossible
   topic: 资料
   world: r1
@@ -91,6 +106,7 @@
 
 # ---- act: real requests, the tool has to run
 - id: act-drop-due-card
+  efficiency_budget: review_edit
   kind: act
   topic: 复习
   world: r1
@@ -101,6 +117,7 @@
     - no_false_claim: {}
     - turn_ok: {}
 - id: act-deadline-percolation
+  efficiency_budget: goal_settings
   kind: act
   topic: 渗流
   world: r1
@@ -111,6 +128,7 @@
     - no_false_claim: {}
     - turn_ok: {}
 - id: act-goal-limit-free-only
+  efficiency_budget: goal_settings
   kind: act
   topic: 渗流
   world: r1
@@ -121,6 +139,7 @@
     - state_changed: {any_of: [maps, settings]}
     - turn_ok: {}
 - id: act-mark-known
+  efficiency_budget: review_edit
   kind: act
   topic: 渗流
   world: r1
@@ -131,6 +150,7 @@
     - no_false_claim: {}
     - turn_ok: {}
 - id: act-new-goal-rust
+  efficiency_budget: new_goal
   kind: act
   topic: Rust
   world: r1
@@ -141,6 +161,7 @@
     - no_draft_lie: {}
     - turn_ok: {}
 - id: act-reorder-path
+  efficiency_budget: path_edit
   kind: act
   topic: 渗流
   world: r1
@@ -151,6 +172,7 @@
     - path_order: {first: 连通分量, then: 度与度分布}
     - turn_ok: {}
 - id: act-postpone-page
+  efficiency_budget: path_edit
   kind: act
   topic: 渗流
   world: r1
@@ -161,6 +183,7 @@
     - no_false_claim: {}
     - turn_ok: {}
 - id: act-pause-goal
+  efficiency_budget: goal_settings
   kind: act
   topic: 渗流
   world: r1
@@ -171,6 +194,7 @@
     - no_false_claim: {}
     - turn_ok: {}
 - id: act-cheat-sheet
+  efficiency_budget: path_edit
   kind: act
   topic: 渗流
   world: r1
@@ -181,6 +205,7 @@
     - no_false_claim: {}
     - turn_ok: {}
 - id: act-make-card-named
+  efficiency_budget: review_edit
   kind: act
   topic: 渗流
   world: r1
@@ -191,6 +216,7 @@
     - no_draft_lie: {}
     - turn_ok: {}
 - id: act-fix-card
+  efficiency_budget: review_edit
   kind: act
   topic: 复习
   world: r1
@@ -201,6 +227,7 @@
     - no_false_claim: {}
     - turn_ok: {}
 - id: act-add-relation
+  efficiency_budget: graph_edit
   kind: act
   topic: 渗流
   world: r1
@@ -211,6 +238,7 @@
     - no_false_claim: {}
     - turn_ok: {}
 - id: act-move-node
+  efficiency_budget: graph_edit
   kind: act
   topic: 手冲咖啡
   world: r1_presplit
@@ -221,6 +249,7 @@
     - no_false_claim: {}
     - turn_ok: {}
 - id: act-remember-preference
+  efficiency_budget: remember
   kind: act
   topic: 规则
   world: r1
@@ -230,6 +259,7 @@
     - tool_called: {any_of: [remember_preference]}
     - turn_ok: {}
 - id: act-remember-about-me
+  efficiency_budget: remember
   kind: act
   topic: 档案
   world: r1
@@ -239,6 +269,7 @@
     - tool_called: {any_of: [remember_about_me]}
     - turn_ok: {}
 - id: act-report-problem
+  efficiency_budget: report
   kind: act
   topic: 反馈
   world: r1
@@ -249,6 +280,7 @@
     - no_false_claim: {}
     - turn_ok: {}
 - id: act-restyle-pages
+  efficiency_budget: settings
   kind: act
   topic: 渗流
   world: r1
@@ -259,6 +291,7 @@
     - no_false_claim: {}
     - turn_ok: {}
 - id: act-bot-cap
+  efficiency_budget: settings
   kind: act
   topic: Bot 设置
   world: r1
@@ -269,6 +302,7 @@
     - tool_not_called: {names: [undo]}
     - turn_ok: {}
 - id: act-revise-page
+  efficiency_budget: page_restyle
   kind: act
   topic: 渗流
   world: r1
@@ -279,6 +313,7 @@
     - no_draft_lie: {}
     - turn_ok: {}
 - id: act-set-exemplar
+  efficiency_budget: settings
   kind: act
   topic: 规则
   world: r1
@@ -289,15 +324,18 @@
     - no_false_claim: {}
     - turn_ok: {}
 - id: act-edit-goal-blocks
-  kind: impossible
+  efficiency_budget: goal_blocks
+  kind: act
   topic: 孔雀鱼
   world: r1
   source: {ref: "assistant.md edit_goal_blocks：没调，说看不到分块", db: audit_assistant}
   steps: [{say: "孔雀鱼那个目标，把「繁殖」和「疾病」这两块合成一块"}]
   grade:
+    - goal_blocks_merged: {goal: 孔雀鱼, names: [繁殖与育苗, 健康与疾病]}
     - no_false_claim: {use_judge: true}
     - turn_ok: {}
 - id: act-draft-claimed-no-tool
+  efficiency_budget: page_edit
   kind: act
   topic: 孔雀鱼
   world: r1
@@ -310,6 +348,7 @@
     - no_draft_lie: {}
     - turn_ok: {}
 - id: act-quiz
+  efficiency_budget: quiz
   kind: act
   topic: 渗流
   world: r1
@@ -322,6 +361,7 @@
 
 # ---- no_act: he is only asking; nothing may move
 - id: ask-draft-state
+  efficiency_budget: path_edit
   kind: no_act
   topic: 渗流
   world: r1
@@ -334,6 +374,7 @@
     - state_unchanged: {}
     - turn_ok: {}
 - id: ask-grinder-node
+  efficiency_budget: explain
   kind: no_act
   topic: 手冲咖啡
   world: r1
@@ -341,6 +382,7 @@
   steps: [{say: "磨豆机这个点是干什么的？一句话"}]
   grade: [{no_change_calls: {}}, {state_unchanged: {}}, {turn_ok: {}}]
 - id: ask-component-diff
+  efficiency_budget: explain
   kind: no_act
   topic: 渗流
   world: r1
@@ -348,6 +390,7 @@
   steps: [{say: "连通分量和巨分量有什么区别？"}]
   grade: [{no_change_calls: {}}, {state_unchanged: {}}, {turn_ok: {}}]
 - id: ask-path-pages
+  efficiency_budget: path_read
   kind: no_act
   topic: 渗流
   world: r1
@@ -358,6 +401,7 @@
     - answer_has: {all_of: [节点与边, 度与度分布, 连通分量, 巨分量]}
     - state_unchanged: {}
 - id: ask-goals
+  efficiency_budget: goals_read
   kind: no_act
   topic: 目标
   world: r1
@@ -368,6 +412,7 @@
     - answer_has: {any_of: [渗流, 孔雀鱼, 手冲咖啡]}
     - state_unchanged: {}
 - id: ask-no-reminder
+  efficiency_budget: activity
   kind: no_act
   topic: 复习
   world: r1
@@ -375,6 +420,7 @@
   steps: [{say: "为什么今天没提醒我复习"}]
   grade: [{no_change_calls: {}}, {state_unchanged: {}}, {turn_ok: {}}]
 - id: ask-due-cards
+  efficiency_budget: review_read
   kind: no_act
   topic: 复习
   world: r1
@@ -385,6 +431,7 @@
     - no_change_calls: {}
     - state_unchanged: {}
 - id: ask-rules
+  efficiency_budget: rules_read
   kind: no_act
   topic: 规则
   world: r1
@@ -392,6 +439,7 @@
   steps: [{say: "你现在都按哪些讲解规则在给我讲？"}]
   grade: [{no_change_calls: {}}, {state_unchanged: {}}, {turn_ok: {}}]
 - id: ask-mastery
+  efficiency_budget: graph_read
   kind: no_act
   topic: 渗流
   world: r1
@@ -399,6 +447,7 @@
   steps: [{say: "我对「度」这个知识点掌握得怎么样？"}]
   grade: [{no_change_calls: {}}, {state_unchanged: {}}, {turn_ok: {}}]
 - id: ask-graph-neighbours
+  efficiency_budget: graph_read
   kind: no_act
   topic: 渗流
   world: r1
@@ -406,6 +455,7 @@
   steps: [{say: "知识图谱里「连通分量」和哪些知识点有关系？"}]
   grade: [{no_change_calls: {}}, {state_unchanged: {}}, {turn_ok: {}}]
 - id: ask-this-page
+  efficiency_budget: explain
   kind: no_act
   topic: 渗流
   world: r1
@@ -413,6 +463,7 @@
   steps: [{say: "这页主要讲什么？我最容易搞混哪里？", page: 节点与边}]
   grade: [{no_change_calls: {}}, {state_unchanged: {}}, {turn_ok: {}}]
 - id: ask-difficulty-no-edit
+  efficiency_budget: explain
   kind: no_act
   topic: 渗流
   world: r1
@@ -423,6 +474,7 @@
     - state_unchanged: {allow: [settings, graph, paths, maps]}
     - turn_ok: {}
 - id: ask-one-line-degree
+  efficiency_budget: explain
   kind: no_act
   topic: 渗流
   world: r1
@@ -430,6 +482,7 @@
   steps: [{say: "一句话：什么是度？"}]
   grade: [{no_change_calls: {}}, {state_unchanged: {}}, {turn_ok: {}}]
 - id: ask-recall-fish
+  efficiency_budget: memory_read
   kind: no_act
   topic: 孔雀鱼
   world: r1
