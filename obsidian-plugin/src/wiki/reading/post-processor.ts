@@ -193,7 +193,7 @@ export function readingPostProcessor(hub: ReadingHub, render: ReadingRender) {
         entry = created;
         view.controls.append(created.lecture.controls);
         const switchView = (event: MouseEvent): void => {
-          if (event.target instanceof Element && event.target.closest("button")?.parentElement === view.controls) created.lecture.player.exit();
+          if (event.targetNode?.instanceOf(Element) && event.targetNode.closest("button")?.parentElement === view.controls) created.lecture.player.exit();
         };
         // Exit before a points toggle changes display, so its selected state wins.
         view.controls.addEventListener("click", switchView, true);

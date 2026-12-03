@@ -12,7 +12,7 @@ export function ewClass(cls: string): string {
 
 /** app.js `el(tag, cls, txt)`: className only when `cls` is non-empty, textContent only when `txt` is not null/undefined. */
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string | null, txt?: Label | null): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
+  const e = createEl(tag);
   if (cls) e.className = ewClass(cls);
   if (typeof txt === "function") localizedText(e, txt);
   else if (txt != null) e.textContent = txt;

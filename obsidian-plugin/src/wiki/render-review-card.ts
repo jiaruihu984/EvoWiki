@@ -87,8 +87,7 @@ function followupHost(s: WikiState, a: WikiActions): FollowupHost {
 /** The options box of a check / confirmation card: `.ew-check` without its frame, `.ew-opts`, the dashed 不知道. */
 function options(opts: readonly string[], picked: number | null, correct: number | null, disabled: boolean, pop: number | null,
                  pick: (i: number) => void, action: string, extra: Record<string, string>, misconception: string | null = null): HTMLDivElement {
-  const box = el("div", "check");
-  box.style.cssText = "border:0;padding:0;margin:0";
+  const box = el("div", "check u-bare");
   const o = el("div", "opts");
   const mark = (b: HTMLButtonElement, i: number): void => {
     if (picked === null) return;

@@ -104,6 +104,7 @@ export const WIKI_COPY = {
   get offline() { return tr("wiki.copy.WIKI_COPY.offline.102"); },
   // The two offline banners (the top of the sidebar, the centre pane): with 重试. Nothing else says offline.
   get notConnected() { return tr("wiki.copy.WIKI_COPY.notConnected.103"); },
+  get installService() { return tr("wiki.copy.WIKI_COPY.installService"); },
   // A read that failed while the server answers: one short line in that section, then 重试.
   get readFailedShort() { return tr("wiki.copy.WIKI_COPY.readFailedShort.104"); },
   get needsSettings() { return tr("wiki.copy.WIKI_COPY.needsSettings.105"); },

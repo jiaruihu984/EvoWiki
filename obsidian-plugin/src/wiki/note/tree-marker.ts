@@ -22,7 +22,7 @@ export class TreeMarker {
   private obs: MutationObserver | null = null;
   private frame: number | null = null;
 
-  constructor(private readonly doc: Document = document) {}
+  constructor(private readonly doc: Document = activeDocument) {}
 
   /** Page `pageId`'s file (now at `path`) is being written. */
   set(pageId: string, path: string): void {

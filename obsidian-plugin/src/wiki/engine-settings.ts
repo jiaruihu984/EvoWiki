@@ -43,8 +43,7 @@ function engineGate(x: HTMLElement, s: WikiState, a: WikiActions): EngineOut | n
 
 /** 自动改进讲解和助手: the heading with its ? and the switch (like 开启 Bot); the switch shows only what the server answered. */
 function rsiSection(x: HTMLElement, s: WikiState, a: WikiActions): void {
-  const heading = el("h2", "row");
-  heading.style.justifyContent = "space-between";
+  const heading = el("h2", "row u-between");
   const name = el("span", "row", () => (ENGINE_COPY.rsiTitle));
   name.append(qTip(() => (ENGINE_COPY.rsiHelp), () => (ENGINE_COPY.rsiHelpLabel)));
   heading.append(name);
@@ -106,7 +105,7 @@ function paramsSection(x: HTMLElement, s: WikiState, a: WikiActions): void {
     const l = el("div");
     l.append(el("div", "n", p.label));
     const v = el("div", "row", p.value);
-    v.setAttribute("style", "justify-self:end;font-variant-numeric:tabular-nums;font-weight:600");
+    v.classList.add("ew-u-param-value");
     v.append(qTip(p.description, () => (ENGINE_COPY.paramHelpLabel(p.label))));
     r.append(l, v);
     x.append(r);
@@ -125,7 +124,8 @@ export function mountEngineSettings(box: HTMLElement, host: EngineSettingsHost):
     // the sections read only whether a write runs (writeBlocked), not which: a new busy object of the same write redraws nothing
     const gateChanged = p === null || s.conn !== p.conn || s.configured !== p.configured || (s.busy !== null) !== (p.busy !== null);
     if (gateChanged || s.bot.settings !== p?.bot.settings) {
-      const focused = document.activeElement instanceof HTMLInputElement && bot.contains(document.activeElement) ? document.activeElement : null;
+      const active = bot.doc.activeElement;
+      const focused = active?.instanceOf(HTMLInputElement) && bot.contains(active) ? active : null;
       const id = focused?.id, start = focused?.selectionStart ?? null, end = focused?.selectionEnd ?? null;
       bot.replaceChildren(); settingsSection(bot, s, host.actions);
       const next = id ? bot.querySelector<HTMLInputElement>(`[id="${id}"]`) : null;

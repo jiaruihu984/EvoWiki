@@ -29,7 +29,7 @@ export interface LiveRowsHost {
 export class LiveRows {
   private writes = new Map<string, WriteOut>();
   private readonly planSince = new Map<string, number>();
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private timer: number | null = null;
   /** Pages seen live, whose end state is not known yet; the end states read (failed ones only matter). */
   private readonly seenLive = new Set<string>();
   private readonly looking = new Set<string>();
@@ -138,9 +138,9 @@ export class LiveRows {
   }
 
   private startTimer(): void {
-    if (this.timer === null) this.timer = setInterval(() => { this.paintAll(); }, 1000);
+    if (this.timer === null) this.timer = window.setInterval(() => { this.paintAll(); }, 1000);
   }
   private stopTimer(): void {
-    if (this.timer !== null) { clearInterval(this.timer); this.timer = null; }
+    if (this.timer !== null) { window.clearInterval(this.timer); this.timer = null; }
   }
 }

@@ -26,8 +26,7 @@ type NumKey = keyof typeof NUM;
 
 export function settingsSection(x: HTMLElement, s: WikiState, a: WikiActions): void {
   x.id = "bot-settings";
-  const heading = el("h2", "row");
-  heading.style.justifyContent = "space-between";
+  const heading = el("h2", "row u-between");
   heading.append(el("span", "", () => (C.title)));
   x.append(heading);
   const st = s.bot.settings;
@@ -61,7 +60,7 @@ export function settingsSection(x: HTMLElement, s: WikiState, a: WikiActions): v
   const hint = (input: HTMLElement, text: string | null): void => {
     const r = input.closest(".ew-srow") ?? input;
     const next = r.nextElementSibling;
-    if (next instanceof HTMLElement && next.dataset.hintFor === input.id) next.remove();
+    if (next?.instanceOf(HTMLElement) && next.dataset.hintFor === input.id) next.remove();
     if (text === null) return;
     const h = el("div", "muted", text);
     h.dataset.hintFor = input.id;
@@ -70,18 +69,18 @@ export function settingsSection(x: HTMLElement, s: WikiState, a: WikiActions): v
   };
   const pair = (...parts: (HTMLElement | string)[]): HTMLElement => {
     const p = el("div", "row");
-    p.style.cssText = "gap:6px;flex-wrap:wrap;font-size:13px;color:var(--tx-2)";
+    p.classList.add("ew-u-bot-pair");
     for (const part of parts) {
       if (typeof part !== "string") { p.append(part); continue; }
       const phrase = el("span", "", part);
-      phrase.style.whiteSpace = "nowrap";
+      phrase.classList.add("ew-u-nowrap");
       p.append(phrase);
     }
     return p;
   };
   const group = (...parts: (HTMLElement | string)[]): HTMLElement => {
     const phrase = el("span");
-    phrase.style.cssText = "display:inline-flex;align-items:center;gap:6px;white-space:nowrap";
+    phrase.classList.add("ew-u-bot-group");
     phrase.append(...parts);
     return phrase;
   };
@@ -159,7 +158,7 @@ export function settingsSection(x: HTMLElement, s: WikiState, a: WikiActions): v
   localizedAttribute(at, "aria-label", () => (C.checkAt));
   const shown = `${String(cur.daily_hour).padStart(2, "0")}:${String(cur.daily_minute).padStart(2, "0")}`;
   at.value = shown;
-  at.style.width = "60px";
+  at.classList.add("ew-u-w60");
   at.onchange = () => {
     const m = /^(\d{1,2}):(\d{2})$/.exec(at.value.trim());
     const h = m ? parseInt(m[1]!, 10) : NaN;

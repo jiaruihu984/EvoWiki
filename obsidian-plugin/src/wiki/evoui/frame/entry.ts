@@ -7,7 +7,7 @@ import type { FromFrame, ToFrame } from "../protocol";
 import { startFrame } from "./runtime";
 
 const main = window.parent.parent;
-const mount = document.getElementById("mount")!;
+const mount = window.document.getElementById("mount")!;   // this frame's document (no activeDocument in the frame)
 const post = (m: FromFrame): void => { main.postMessage(m, "*"); };
 const receive = startFrame(window, mount, post);
 window.addEventListener("message", (e) => { if (e.source === main) receive(e.data as ToFrame); });

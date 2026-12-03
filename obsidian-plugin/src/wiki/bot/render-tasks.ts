@@ -140,10 +140,10 @@ export function renderTaskCard(v: TaskCardView, a: WikiActions, off: boolean): H
 export function renderAllDone(s: WikiState): HTMLDivElement {
   const d = el("div", "alldone" + (s.bot.allDoneSeen ? "" : " anim"));
   const ck = el("span", "adck");
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const svg = createSvg("svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  const path = createSvg("path");
   path.setAttribute("d", "M6 12.5l4 4L18 8.5");
   svg.append(path);
   ck.append(svg);

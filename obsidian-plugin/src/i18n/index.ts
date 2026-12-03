@@ -43,13 +43,13 @@ export function localizedText<T extends Node>(target: T, text: () => string | nu
   let label = textNodes.get(target);
   if (!label || (label.parentNode as Node | null) !== target) {
     for (const child of [...target.childNodes]) if (child.nodeType === 3) target.removeChild(child);
-    label = (target.ownerDocument ?? document).createTextNode("");
+    label = (target.ownerDocument ?? activeDocument).createTextNode("");
     target.insertBefore(label, target.firstChild); textNodes.set(target, label);
   }
   const owned = label;
   return bindLabel(target, (node) => { if ((owned.parentNode as Node | null) === node) owned.textContent = text(); });
 }
-export function labelNode(text: () => string): Text { return localizedText(document.createTextNode(""), text); }
+export function labelNode(text: () => string): Text { return localizedText(activeDocument.createTextNode(""), text); }
 export function localizedAttribute<T extends Element>(target: T, name: string, text: () => string): T {
   return bindLabel(target, (node) => { node.setAttribute(name, text()); }, name);
 }

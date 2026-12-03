@@ -553,6 +553,7 @@
   "wiki.copy.WIKI_COPY.pathDone.100": "Complete",
   "wiki.copy.WIKI_COPY.pathCard.101": "Completed {{v0}} / {{v1}}",
   "wiki.copy.WIKI_COPY.offline.102": "Not connected to the server",
+  "wiki.copy.WIKI_COPY.installService": "Install EvoWiki",
   "wiki.copy.WIKI_COPY.notConnected.103": "Not connected to the server",
   "wiki.copy.WIKI_COPY.readFailedShort.104": "Could not load. ",
   "wiki.copy.WIKI_COPY.needsSettings.105": "Go to Settings → EvoWiki and enter the server address and username.",

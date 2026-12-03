@@ -16,13 +16,13 @@ let notices: HTMLDivElement | null = null;
 /** The `.ew-notices` container inside the shared `.ew.ew-layer` on document.body. */
 export function noticeHost(): HTMLDivElement {
   if (layer === null || notices === null) {
-    layer = document.createElement("div");
+    layer = createDiv();
     layer.className = "ew ew-layer";
     notices = el("div", "notices");
     notices.setAttribute("aria-live", "polite");
     layer.append(notices);
   }
-  if (!layer.isConnected) document.body.append(layer);
+  if (!layer.isConnected) activeDocument.body.append(layer);
   return notices;
 }
 

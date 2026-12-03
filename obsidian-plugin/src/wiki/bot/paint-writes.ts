@@ -9,10 +9,10 @@ export const costText = (c: number): string => (c > 0 ? "$" + c.toFixed(3) : "$0
 export function fillWline(e: Element, w: WriteOut | undefined): void {
   const line = writeLine(w) ?? { text: tr("wiki.bot.paint-writes.line.text.1"), pulse: true, key: "" };
   // the same dot: only its text changes (a new <i> would restart its breathing on every tick)
-  const text = e.lastChild, dot = e.firstChild instanceof HTMLElement && e.firstChild.tagName === "I";
+  const text = e.lastChild, dot = e.firstChild?.instanceOf(HTMLElement) && e.firstChild.tagName === "I";
   if (text?.nodeType === Node.TEXT_NODE && dot === line.pulse && e.childNodes.length === (line.pulse ? 2 : 1)) { text.textContent = line.text; return; }
   e.replaceChildren();
-  if (line.pulse) e.append(document.createElement("i"));
+  if (line.pulse) e.append(createEl("i"));
   e.append(line.text);
 }
 

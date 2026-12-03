@@ -2034,3 +2034,32 @@ body .ew .ew-hist.ew-fade,body .ew .ew-thread.ew-fade,body .ew .ew-composer.ew-f
 body .ew .ew-seg button{transition:background-color .15s ease,color .15s ease,box-shadow .15s ease}
 body .ew .ew-btn,body .ew .ew-iconbtn{transition:background-color .15s ease,border-color .15s ease,color .15s ease}
 body .ew .ew-side .ew-fade{animation:ew-fadein .16s ease-out}
+
+/* Fixed looks the renderers used to set as inline styles, kept as classes. !important keeps an inline style's precedence,
+   so each computed value is what the inline style gave. */
+.ew-u-self-start{align-self:flex-start!important}
+.ew-u-between{justify-content:space-between!important}
+.ew-u-end{justify-content:flex-end!important}
+.ew-u-flex-nowrap{flex-wrap:nowrap!important}
+.ew-u-nowrap{white-space:nowrap!important}
+.ew-u-pre-wrap{white-space:pre-wrap!important}
+.ew-u-push-right{margin-left:auto!important}
+.ew-u-mt10{margin-top:10px!important}
+.ew-u-mt12{margin-top:12px!important}
+.ew-u-flex1{flex:1!important}
+.ew-u-grow{flex:1!important;min-width:0!important}
+.ew-u-min0{min-height:0!important;min-width:0!important}
+.ew-u-full-h{height:100%!important;box-sizing:border-box!important}
+.ew-u-measure-h{height:auto!important}
+.ew-u-w-full{width:100%!important}
+.ew-u-w60{width:60px!important}
+.ew-u-fs-125{font-size:12.5px!important}
+.ew-u-relative{position:relative!important}
+.ew-u-inert{pointer-events:none!important}
+.ew-u-hide{display:none!important}
+.ew-u-bare{border:0!important;padding:0!important;margin:0!important}
+.ew-u-bot-pair{gap:6px!important;flex-wrap:wrap!important;font-size:13px!important;color:var(--tx-2)!important}
+.ew-u-bot-group{display:inline-flex!important;align-items:center!important;gap:6px!important;white-space:nowrap!important}
+.ew-u-param-value{justify-self:end!important;font-variant-numeric:tabular-nums!important;font-weight:600!important}
+.ew-u-goal-foot{display:flex!important;flex-direction:column!important;gap:8px!important}
+.ew-u-map-title{font-size:15px!important;margin:0!important}

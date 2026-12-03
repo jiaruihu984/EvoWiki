@@ -3,12 +3,12 @@ type Child = Node | string | null | undefined | false;
 
 /** SVG element builder, same contract as h(): strings are text nodes, never parsed markup. */
 export function s(tag: string, attrs: Record<string, string | number | ((e: Event) => void)> = {}, ...children: Child[]): SVGElement {
-  const el = document.createElementNS(NS, tag);
+  const el = activeDocument.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (typeof v === "function") el.addEventListener(k.replace(/^on/, ""), v);
     else el.setAttribute(k, String(v));
   }
-  for (const c of children) if (c !== null && c !== undefined && c !== false) el.append(typeof c === "string" ? document.createTextNode(c) : c);
+  for (const c of children) if (c !== null && c !== undefined && c !== false) el.append(typeof c === "string" ? activeDocument.createTextNode(c) : c);
   return el;
 }
 

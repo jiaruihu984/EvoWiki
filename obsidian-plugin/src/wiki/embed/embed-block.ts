@@ -92,6 +92,7 @@ export function safeSrc(src: string): boolean {
   if (src.length === 0 || src.length > 300) return false;
   if (!/\.html$/i.test(src)) return false;
   if (src.includes("..") || src.startsWith("/") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(src)) return false;
+  // eslint-disable-next-line no-control-regex -- a vault path with a control character is refused
   if (/[\\?#%:\u0000-\u001f\u007f]/.test(src)) return false;
   return src.split("/").every((seg) => seg !== "" && seg !== ".");
 }
@@ -110,6 +111,7 @@ export function assetIdOfSrc(src: string): string | null {
 }
 
 /** Only a value that cannot leave the `<style>` rule it is put in (no markup, braces, semicolons or escapes). */
+// eslint-disable-next-line no-control-regex -- a CSS value with a control character is refused
 const safeCssValue = (v: string): boolean => v.length > 0 && v.length <= 300 && !/[<>{};\\@\u0000-\u001f]/.test(v);
 
 /** `:root { --var: <computed value>; …; color-scheme: dark|light }` — values that are not safe are left out. */
@@ -262,15 +264,14 @@ const reportedHeights = new Map<string, number>();
 export function forgetEmbedHeightsForTests(): void { reportedHeights.clear(); }
 
 function frame(b: EmbedBlock, html: string, theme: string, height: number): HTMLIFrameElement {
-  const f = document.createElement("iframe");
-  f.className = "evowiki-embed-frame";
+  const f = createEl("iframe");
+  f.className = "evowiki-embed-frame ew-u-w-full";
   // allow-scripts only: never allow-same-origin (it would hand the interactive Obsidian's origin), nor any other token.
   f.setAttribute("sandbox", "allow-scripts");
   f.setAttribute("referrerpolicy", "no-referrer");
   f.setAttribute("loading", "lazy");
   f.setAttribute("title", b.title);
   f.setAttribute("height", String(height));
-  f.style.width = "100%";
   f.style.height = `${String(height)}px`;
   f.setAttribute("srcdoc", gateSrcdoc(buildSrcdoc(html, theme)));
   return f;

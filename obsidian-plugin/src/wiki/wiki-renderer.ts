@@ -30,9 +30,9 @@ const SVG = "http://www.w3.org/2000/svg";
 const STAR = "M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z";
 
 function brandMark(): SVGSVGElement {
-  const svg = document.createElementNS(SVG, "svg");
+  const svg = activeDocument.createElementNS(SVG, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
-  const path = document.createElementNS(SVG, "path");
+  const path = activeDocument.createElementNS(SVG, "path");
   path.setAttribute("d", STAR);
   svg.append(path);
   return svg;
@@ -94,14 +94,13 @@ export class WikiRenderer {
     }
     head.append(brand, seg, this.offline);
     this.offline.hidden = true;
-    this.slot.style.minHeight = "0";
     // A grid item defaults to min-width:auto: one long unbreakable line (a prompt's text in 参数) would widen the whole
-    // sidebar past the pane and clip every row's control. min-width 0 keeps the body at the pane's width.
-    this.slot.style.minWidth = "0";
-    if (assistant) { assistant.style.display = "none"; this.slot.append(assistant); }
+    // sidebar past the pane and clip every row's control. min-width 0 keeps the body at the pane's width (min-height 0 likewise).
+    this.slot.classList.add("ew-u-min0");
+    if (assistant) { assistant.classList.add("ew-u-hide"); this.slot.append(assistant); }
     this.side.append(head, this.slot);
     // a tab he switches to fades in once (a redraw of the same tab does not)
-    this.slot.addEventListener("animationend", (e) => { if (e.target instanceof HTMLElement) e.target.classList.remove("ew-fade"); });
+    this.slot.addEventListener("animationend", (e) => { (e.target as Element).classList.remove("ew-fade"); });   // an animation's target is an element
     this.root.append(this.side);
   }
 
@@ -120,7 +119,7 @@ export class WikiRenderer {
     const status = message === null ? (off ? "offline" : "") : `${account?.kind}:${message}`;
     if (status !== this.connectionStatus) {
       this.connectionStatus = status;
-      let line = offlineBanner(off, () => this.actions.retryConnection());
+      let line = offlineBanner(off, () => this.actions.retryConnection(), this.ctx().installUrl);
       if (message !== null) {
         line = el("div", "muted");
         line.dataset.role = "account-status";
@@ -151,7 +150,7 @@ export class WikiRenderer {
       if (keys.learn !== this.todayKeys.learn) this.body.querySelector('[data-section="learn"]')?.replaceWith(renderLearn(s, this.actions));
       this.todayKeys = keys;
       this.cloud?.sync();
-      if (focus && !this.body.contains(document.activeElement)) this.restoreFocus(focus);
+      if (focus && !this.body.contains(activeDocument.activeElement)) this.restoreFocus(focus);
       return;
     }
     // 参数 is drawn from the state, the day (活动记录's 今天 / 昨天), the language and the new-tools count only (its actions
@@ -169,7 +168,7 @@ export class WikiRenderer {
 
     const switched = this.shownTab !== null && this.shownTab !== tab;
     this.shownTab = tab;
-    if (this.assistant) this.assistant.style.display = tab === "assistant" ? "" : "none";
+    this.assistant?.classList.toggle("ew-u-hide", tab !== "assistant");
     if (switched && tab === "assistant" && this.assistant) { this.assistant.classList.remove("ew-fade"); void this.assistant.offsetWidth; this.assistant.classList.add("ew-fade"); }
     if (tab !== "assistant") {
       const body = tab === "engine" ? renderEngine(s, this.actions, counts.log) : renderToday(s, this.actions, ctx);
@@ -198,11 +197,11 @@ export class WikiRenderer {
   }
 
   private captureFocus(): Focus | null {
-    const a = document.activeElement;
+    const a = activeDocument.activeElement;
     if (!a || this.body === null || !this.body.contains(a)) return null;
     let start: number | null = null;
     let end: number | null = null;
-    if (a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement) {
+    if (a.instanceOf(HTMLInputElement) || a.instanceOf(HTMLTextAreaElement)) {
       try { start = a.selectionStart; end = a.selectionEnd; } catch { /* no selection on this input type */ }
     }
     return { key: focusKey(a), start, end };
@@ -211,9 +210,9 @@ export class WikiRenderer {
   private restoreFocus(f: Focus): void {
     if (this.body === null) return;
     const e = [...this.body.querySelectorAll("input, textarea, select, button")].find((x) => focusKey(x) === f.key);
-    if (!(e instanceof HTMLElement)) return;
+    if (!(e?.instanceOf(HTMLElement))) return;
     e.focus();
-    if ((e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) && f.start !== null && f.end !== null) {
+    if ((e.instanceOf(HTMLInputElement) || e.instanceOf(HTMLTextAreaElement)) && f.start !== null && f.end !== null) {
       try { e.setSelectionRange(f.start, f.end); } catch { /* no selection on this input type */ }
     }
   }

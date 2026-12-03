@@ -553,6 +553,7 @@
   "wiki.copy.WIKI_COPY.pathDone.100": "学完",
   "wiki.copy.WIKI_COPY.pathCard.101": "已学完 {{v0}} / {{v1}}",
   "wiki.copy.WIKI_COPY.offline.102": "未连接到服务器",
+  "wiki.copy.WIKI_COPY.installService": "安装 EvoWiki",
   "wiki.copy.WIKI_COPY.notConnected.103": "未连接到服务器",
   "wiki.copy.WIKI_COPY.readFailedShort.104": "没能读到，",
   "wiki.copy.WIKI_COPY.needsSettings.105": "请前往「设置 → EvoWiki」，填写服务器地址和用户名。",

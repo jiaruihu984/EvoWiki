@@ -15,7 +15,7 @@ const CRLF = "\r\n";
 
 function randomBoundary(): string {
   const bytes = new Uint8Array(16);
-  globalThis.crypto.getRandomValues(bytes);
+  window.crypto.getRandomValues(bytes);
   return `----EvoWikiForm${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 

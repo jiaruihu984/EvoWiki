@@ -172,7 +172,7 @@ export class StarMapView extends ItemView {
 
   override onOpen(): Promise<void> {
     this.closed = false; this.initialFrame = true;
-    const root = document.createElement("div");
+    const root = createDiv();
     root.className = "ew ew-graph";
     const app = el("div", "app");
     const panel = el("div", "panel");
@@ -190,7 +190,7 @@ export class StarMapView extends ItemView {
     legend.append(item("known", GRAPH_COPY.legendKnown), item("shaky", GRAPH_COPY.legendShaky), item("gap", GRAPH_COPY.legendGap));
     wrap.append(canvas, tip, zoom, legend);
     app.append(panel, wrap);
-    const list = document.createElement("ul");
+    const list = createEl("ul");
     list.className = "evowiki-sr-only";
     localizedAttribute(list, "aria-label", () => (GRAPH_COPY.listLabel));
     root.append(app, list);
@@ -378,7 +378,7 @@ export class StarMapView extends ItemView {
     const els = this.els;
     if (els === null) return;
     const p = els.panel, doc = p.ownerDocument;
-    const active = doc.activeElement instanceof HTMLElement && p.contains(doc.activeElement) ? doc.activeElement.dataset.k : undefined;
+    const active = doc.activeElement?.instanceOf(HTMLElement) && p.contains(doc.activeElement) ? doc.activeElement.dataset.k : undefined;
     p.replaceChildren(...(this.host.waits?.bars() ?? []));
     const g = this.graph, S = this.scene;
     if (g === null || S === null) { this.fitPanel(); return; }
@@ -570,7 +570,7 @@ export class StarMapView extends ItemView {
   }
 
   private focusPage(i: number): void {
-    setTimeout(() => { this.els?.panel.querySelectorAll<HTMLElement>(".ew-pages li")[i]?.focus(); }, 0);
+    window.setTimeout(() => { this.els?.panel.querySelectorAll<HTMLElement>(".ew-pages li")[i]?.focus(); }, 0);
   }
 
   /** B5: which goals are parked for the Bot. A failed read keeps what is shown (nothing is drawn for an unknown state). */
@@ -799,7 +799,7 @@ export class StarMapView extends ItemView {
 
   private pathCard(goal: GoalOut, one: GoalPathOut, title: string): HTMLElement {
     const pathId = one.path_id;
-    const c = el("div", "card"); const h = el("div", "row"); h.style.justifyContent = "space-between"; h.append(el("h2", "", title)); c.append(h);
+    const c = el("div", "card"); const h = el("div", "row u-between"); h.append(el("h2", "", title)); c.append(h);
     if (this.parked.has(pathId)) {
       const p = el("span", "faint", () => (GRAPH_COPY.parked)); p.dataset.parked = pathId;
       const r = btn(() => (GRAPH_COPY.resume), "link", () => { this.resume(pathId); }); r.dataset.k = "resume";
@@ -875,7 +875,7 @@ export class StarMapView extends ItemView {
       move: (from, to, byKey) => { void this.edit(pathId, { op: "move", from, to }, byKey ? to : undefined); },
     }));
     c.append(ol);
-    const add = el("div", "row"); add.style.flexWrap = "nowrap";
+    const add = el("div", "row u-flex-nowrap");
     const inp = el("input"); inp.type = "text"; localizedAttribute(inp, "placeholder", () => (GRAPH_COPY.addPlaceholder)); inp.dataset.k = "add-page"; inp.value = this.addDrafts.get(pathId) ?? "";
     inp.oninput = () => { this.addDrafts.set(pathId, inp.value); };
     const go = (): void => {
@@ -974,8 +974,8 @@ export class StarMapView extends ItemView {
     const focused = els.list.contains(doc.activeElement) ? (doc.activeElement as HTMLElement).dataset.node : undefined;
     if (!entries.some((n) => n.id === this.rover)) this.rover = entries[0]?.id ?? null;
     els.list.replaceChildren(...entries.map((n) => {
-      const li = document.createElement("li");
-      const b = document.createElement("button");
+      const li = createEl("li");
+      const b = createEl("button");
       b.type = "button";
       b.dataset.node = n.id;
       b.tabIndex = n.id === this.rover ? 0 : -1;

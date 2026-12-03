@@ -117,8 +117,7 @@ export class PromptView extends ItemView {
     this.ta = ta;
     this.shown = step.text;
     localizedAttribute(ta, "aria-label", () => (PROMPT_COPY.promptLabel(PROMPT_COPY.name(step.step))));
-    const row = el("div", "row");
-    row.style.marginTop = "12px";
+    const row = el("div", "row u-mt12");
     const save = btn(() => (PROMPT_COPY.save), "primary", () => { void this.guard(save, reset, () => c.savePrompt(this.key, ta.value)); });
     const reset = btn(() => (PROMPT_COPY.reset), "", () => {
       void this.guard(save, reset, async () => { const before = ta.value; const t = await c.resetPrompt(this.key); if (t !== null && (ta.value === before || ta.value === t)) { ta.value = t; this.shown = t; } return t !== null; });

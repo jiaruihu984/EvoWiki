@@ -15,6 +15,7 @@ const MAX_COPIES = 200;
 /** A file name that is safe in a vault path: no folders, no characters Obsidian and Windows refuse, never empty. */
 export function safeFileName(name: string): string {
   const base = name.replace(/\\/g, "/").split("/").pop() ?? "";
+  // eslint-disable-next-line no-control-regex -- control characters are not allowed in file names
   const clean = base.replace(/[\u0000-\u001f<>:"|?*#^[\]]/g, "_").replace(/^\.+/, "").trim();
   return clean === "" ? "file" : clean;
 }

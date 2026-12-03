@@ -22,7 +22,7 @@ function units(root: HTMLElement, atoms: Map<string, string>): { text: string; i
     if (n.nodeType === Node.TEXT_NODE) {
       const t = n as Text;
       for (let i = 0; i < t.data.length; i++) out.push({ node: t, from: i, to: i + 1, char: t.data[i]! });
-    } else if (n instanceof Element) {
+    } else if (n.instanceOf(Element)) {
       if (n.matches(IGNORE)) return;
       if (n.matches(ATOM)) {
         const k = atomKey(n);

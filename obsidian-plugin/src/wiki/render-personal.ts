@@ -130,8 +130,7 @@ function memoriesCard(b: HTMLElement, s: WikiState, a: WikiActions): void {
     list.append(grp);
   }
   card.append(list);
-  const acts = el("div", "acts");
-  acts.style.justifyContent = "flex-end";
+  const acts = el("div", "acts u-end");
   const go = btn(() => (K.resolve), "primary", () => a.resolveConflicts());
   go.dataset.action = "conflicts-resolve";
   go.disabled = blockedFor(s);
@@ -353,8 +352,7 @@ function sourcesBox(b: HTMLElement, s: WikiState, a: WikiActions): void {
   x.classList.add("ew-src-box");
   x.append(entry(el("b", "", () => (C.sourcesTitle)), open, () => a.personalView({ sources: !open })), sourcesAddControl(s, a));
   if (!open) return;
-  const inner = el("div");
-  inner.style.marginTop = "10px";
+  const inner = el("div", "u-mt10");
   sourcesSection(inner, s, a);
   x.append(inner);
 }

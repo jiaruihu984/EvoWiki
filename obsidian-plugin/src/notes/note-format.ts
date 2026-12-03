@@ -8,6 +8,7 @@ const MAX_NAME = 120; // code points
 export function sanitizeFileName(name: string, conceptId: string): string {
   const trimEnds = (s: string) => s.replace(/^[. ]+|[. ]+$/g, "");
   const clean = (x: string) => {
+    // eslint-disable-next-line no-control-regex -- control characters are not allowed in file names
     const replaced = trimEnds(x.replace(/[\\/:*?"<>|#^[\]\u0000-\u001f]/g, "-").replace(/\s+/g, " "));
     const cps = Array.from(replaced).slice(0, MAX_NAME);
     let t = trimEnds(cps.join(""));
@@ -20,15 +21,16 @@ export function sanitizeFileName(name: string, conceptId: string): string {
   return clean(name) || clean(conceptId) || "concept";
 }
 
-/** E1/A1: a vault-relative POSIX folder that is not Obsidian's config and not EvoWiki's internal area. */
+/** E1/A1: a vault-relative POSIX folder outside the top-level dot folders (Obsidian's config, EvoWiki's internal area). */
 export function validateNotesFolder(input: string): { ok: true; folder: string } | { ok: false; reason: string } {
   const raw = input.trim();
   if (raw === "") return { ok: true, folder: "EvoWiki" };
   if (/^[/\\]|^[A-Za-z]:|\\/.test(raw)) return { ok: false, reason: "Use a vault-relative folder with / separators." };
   const parts = raw.split("/").filter((x) => x !== "");
   if (parts.some((x) => x === ".." || x === ".")) return { ok: false, reason: "'..' and '.' are not allowed." };
-  const first = parts[0]?.toLowerCase();
-  if (first === ".obsidian" || first === ".evowiki") return { ok: false, reason: "That folder is reserved." };
+  // a top-level dot folder is Obsidian's config folder (whatever its name: it must start with a dot), EvoWiki's internal
+  // area, or another folder Obsidian leaves out of the vault
+  if (parts[0]?.startsWith(".")) return { ok: false, reason: "That folder is reserved." };
   return { ok: true, folder: parts.join("/") };
 }
 

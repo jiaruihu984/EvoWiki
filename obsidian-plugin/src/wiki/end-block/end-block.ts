@@ -73,7 +73,7 @@ export function createEndBlock(pageId: string, hub: EndHub): EndBlock {
   });
   chips.append(...pills);
   const next = btn("", "primary round", () => { void hub.current?.finishPage(pageId); });
-  next.style.marginLeft = "auto";
+  next.classList.add("ew-u-push-right");
   const completed = el("span", "end-completed", "✓");
   completed.setAttribute("role", "status");
   const shelve = el("button", "lk", () => (WIKI_COPY.shelvePage));

@@ -98,14 +98,14 @@ export function createPointsView(doc: Document): PointsView {
       block.classList.toggle("evowiki-points", points);
       const toggleMore = (event: MouseEvent): void => {
         // In a lecture a click advances the beat; it never reveals the rest of a paragraph.
-        if (!points || event.defaultPrevented || !(event.target instanceof Element) || block.closest(".evowiki-lecture-on")) return;
-        if (event.target.closest("a, button, input, textarea, select")) return;
+        if (!points || event.defaultPrevented || !(event.targetNode?.instanceOf(Element)) || block.closest(".evowiki-lecture-on")) return;
+        if (event.targetNode.closest("a, button, input, textarea, select")) return;
         if (block.classList.contains("evowiki-points-folded")) {
           // 「⋯」 opens the whole run of folded blocks it stands for.
           for (let b: Element | null = block; b?.classList.contains("evowiki-points-folded"); b = b.nextElementSibling) b.classList.toggle("evowiki-points-open");
           return;
         }
-        const p = event.target.closest<HTMLElement>(".evowiki-points-more");
+        const p = event.targetNode.closest<HTMLElement>(".evowiki-points-more");
         if (p && block.contains(p)) p.classList.toggle("evowiki-points-open");
       };
       block.addEventListener("click", toggleMore);

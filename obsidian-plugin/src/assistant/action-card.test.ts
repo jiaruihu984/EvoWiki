@@ -80,7 +80,7 @@ describe("the draft (asst.js actCard / draftList)", () => {
     const rig = cardRig();
     await rig.ask([SPLIT]);
     const li = rig.all(".ew-alist.ew-drag li");
-    const start = new Event("dragstart", { bubbles: true, cancelable: true });
+    const start = new MouseEvent("dragstart", { bubbles: true, cancelable: true });   // a DragEvent (jsdom has none) is a MouseEvent
     li[0]!.dispatchEvent(start);
     expect(start.defaultPrevented).toBe(true);                     // the row's text never becomes a dropped text/plain
     const panelDrops: Event[] = [];

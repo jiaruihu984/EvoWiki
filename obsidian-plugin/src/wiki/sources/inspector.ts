@@ -32,7 +32,7 @@ export class SourceInspector extends Modal {
     };
     const show = (context: string, text: string) => {
       const body = h("p", {}, text);
-      body.style.whiteSpace = "pre-wrap";
+      body.classList.add("ew-u-pre-wrap");
       list.append(h("article", {}, h("strong", {}, context), body));
     };
     const page = (n: number | null) => n === null ? "" : tr("sources.inspector.page", { n });

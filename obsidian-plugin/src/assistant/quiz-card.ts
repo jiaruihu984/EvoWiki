@@ -22,7 +22,7 @@ function okLine(fresh: boolean): HTMLDivElement {
   return d;
 }
 
-const left = (b: HTMLButtonElement): HTMLButtonElement => { b.style.alignSelf = "flex-start"; return b; };
+const left = (b: HTMLButtonElement): HTMLButtonElement => { b.classList.add("ew-u-self-start"); return b; };
 
 export function buildQuizCard(q: QuizState, h: QuizCardHooks): HTMLElement {
   const c = el("div", "check qz");

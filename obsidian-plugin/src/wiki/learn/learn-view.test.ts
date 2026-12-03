@@ -709,7 +709,7 @@ describe("学点新的 · 上传附件 (full-demo goalCard, user rulings 2026-10
     expect(m.button("开始").disabled).toBe(true);
     src.push({ status: "ready", progress: null, error: null }); await flush();
     expect(mat().querySelector(".ew-ms")!.textContent).toBe("");
-    expect(m.button("目录").className).toBe("ew-btn ew-link");
+    expect(m.button("目录").className).toBe("ew-btn ew-link ew-u-self-start ew-u-fs-125");
     expect(m.button("开始").disabled).toBe(false);
     // ✕, 目录, 开始: one 开始, no 按这份学 / 帮我读懂它
     expect([...m.panel().querySelectorAll("button")].map((b) => b.textContent)).toEqual(["✕", "目录", "开始"]);
@@ -915,7 +915,7 @@ describe("学点新的 · 上传附件: the right line for each failure (review 
     await m.view.onOpen();
     const foot = m.button("开始").parentElement!;
     expect(foot.id).toBe("ew-goal-foot");
-    expect([foot.style.display, foot.style.flexDirection, foot.style.gap]).toEqual(["flex", "column", "8px"]);
+    expect(foot.classList.contains("ew-u-goal-foot")).toBe(true);   // display:flex, column, gap 8px
   });
 });
 
@@ -1194,7 +1194,7 @@ describe("学点新的 · chat-first blocks (big-goal-demo.html start → blocks
     await vi.advanceTimersByTimeAsync(900); await flush();
     card = m.cards().pop()!;
     expect([...card.querySelector("[data-entered]")!.children].map((c) => c.tagName.toLowerCase() + "." + c.className))
-      .toEqual(["ol.ew-elist ew-pg", "div.ew-row ew-add"]);
+      .toEqual(["ol.ew-elist ew-pg", "div.ew-row ew-add ew-u-flex-nowrap"]);
     const lis = [...card.querySelectorAll("ol.ew-elist.ew-pg > li")];
     expect(lis.map((li) => [li.querySelector(".ew-n")!.textContent, li.querySelector(".ew-t")!.textContent])).toEqual([["1", "黑壳虾要什么样的水"], ["2", "氨氮、亚硝酸盐和硝化"], ["3", "怎么测、怎么调"]]);
     lis[0]!.querySelector<HTMLButtonElement>(".ew-more")!.click();

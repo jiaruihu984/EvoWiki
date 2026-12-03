@@ -55,7 +55,7 @@ describe("个性化 · 资料 (the approved demo's sourcesBox / sourcesSection)"
       expect(a.personalView).toHaveBeenCalledWith({ sources: true });
       const open = renderEngine(state(items), fakeActions());
       const inner = q<HTMLElement>(entryOf(open)!.parentElement!, ":scope > div");
-      expect([inner.style.marginTop, entryOf(open)?.getAttribute("aria-expanded")]).toEqual(["10px", "true"]);
+      expect([inner.className, entryOf(open)?.getAttribute("aria-expanded")]).toEqual(["ew-u-mt10", "true"]);
     }
   });
 

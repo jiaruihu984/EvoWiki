@@ -83,7 +83,7 @@ describe("reorderable (SortableJS)", () => {
   it("only its own rows: the browser's drag of a row never starts, a file dragged over the list is left to the panel", () => {
     const { ol, rows } = list();
     reorderable(ol, { move: vi.fn() });
-    const start = new Event("dragstart", { bubbles: true, cancelable: true });
+    const start = new MouseEvent("dragstart", { bubbles: true, cancelable: true });   // a DragEvent (jsdom has none) is a MouseEvent
     rows[0]!.dispatchEvent(start);
     expect(start.defaultPrevented).toBe(true);
     for (const t of ["dragenter", "dragover", "drop"]) {

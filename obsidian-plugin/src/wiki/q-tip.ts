@@ -82,11 +82,11 @@ export function attachTip(w: HTMLElement, t: HTMLElement): { show(): void; settl
     if (shown?.w === w) shown = null;
   };
   /** Esc: closed, and hidden even while the pointer or the focus is still on it (until it comes back). */
-  const dismiss = (): void => { w.classList.remove("ew-open"); t.style.display = "none"; hide(); };
+  const dismiss = (): void => { w.classList.remove("ew-open"); t.classList.add("ew-u-hide"); hide(); };
   /** Nothing asks for it any more (not opened by a click, no pointer, no focus): stop placing it. */
   const settle = (): void => { if (!w.classList.contains("ew-open") && !hover && !focused()) hide(); };
   const show = (): void => {
-    t.style.display = "";
+    t.classList.remove("ew-u-hide");
     if (shown?.w === w) return;
     shown?.dismiss();                    // the other one closes, and hides even if it is still hovered or focused
     shown = { w, dismiss };

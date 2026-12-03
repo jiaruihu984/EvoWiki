@@ -77,7 +77,7 @@ export class AssistantPanel {
       goalRun: (id) => ctl.goalRun(id), pickGoal: (id, k) => ctl.pickGoal(id, k), skipGoal: (id) => ctl.skipGoal(id),
       retryGoal: (id) => ctl.retryGoal(id), restartGoal: (id) => ctl.restartGoal(id), stopGoal: (id) => ctl.stopGoal(id), stopTurn: () => void ctl.stopTurn(),
       nextQuiz: (id) => ctl.nextQuiz(id),
-      reviewCard: () => host.reviewCard?.() ?? null,
+      reviewCard: () => host.reviewCard?.(owner) ?? null,
       reviewLive: () => host.reviewLive?.() ?? false,
       rate: (turnId, next) => void ctl.rate(turnId, next),
       toggleModels: (open) => ctl.toggleModels(open),

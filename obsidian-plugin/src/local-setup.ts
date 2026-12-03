@@ -45,9 +45,9 @@ export class LocalSetupClient {
     return new Promise((resolve, reject) => {
       const child = spawn(m.executable, m.args, { cwd: root, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" } });
       let output = ""; let settled = false;
-      const fail = (code: string): void => { if (!settled) { settled = true; clearTimeout(timeout); reject(new Error(code)); } };
+      const fail = (code: string): void => { if (!settled) { settled = true; window.clearTimeout(timeout); reject(new Error(code)); } };
       // Helper control takes at most 600s; allow uv startup. Unknown outcomes stay locked until close.
-      const timeout = setTimeout(() => fail("local_setup_timeout"), 660_000);
+      const timeout = window.setTimeout(() => fail("local_setup_timeout"), 660_000);
       child.on("error", () => { runningInstances.delete(instance); fail("local_setup_could_not_start"); });
       child.stdin.on("error", () => fail("local_setup_pipe_failed"));
       child.stdout.setEncoding("utf8");
@@ -62,7 +62,7 @@ export class LocalSetupClient {
           if (typeof result.ok !== "boolean" || typeof result.code !== "string" || !Array.isArray(result.errors)) throw new Error();
           if (result.model_catalog && (!result.ok || result.model_catalog.provider !== request.provider
             || !Array.isArray(result.model_catalog.models) || !result.model_catalog.models.every(model => typeof model === "string" && model.length > 0))) throw new Error();
-          settled = true; clearTimeout(timeout); resolve(result);
+          settled = true; window.clearTimeout(timeout); resolve(result);
         } catch { fail("local_setup_invalid_response"); }
       });
       child.stdin.end(JSON.stringify(request));

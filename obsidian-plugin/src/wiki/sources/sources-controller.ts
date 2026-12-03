@@ -77,7 +77,7 @@ export class SourcesController {
   /** Sources keepOriginal already tried this session. */
   private readonly keeping = new Set<string>();
   /** The next read of the 真题 summaries while one is extracting (null: none planned). */
-  private examTimer: ReturnType<typeof setTimeout> | null = null;
+  private examTimer: number | null = null;
   /** Bumped by every 真题 read: an older answer is dropped. */
   private examSeq = 0;
 
@@ -125,7 +125,7 @@ export class SourcesController {
   // ---------------- 真题 summaries ----------------
 
   private stopExamPoll(): void {
-    if (this.examTimer !== null) clearTimeout(this.examTimer);
+    if (this.examTimer !== null) window.clearTimeout(this.examTimer);
     this.examTimer = null;
   }
 
@@ -154,7 +154,7 @@ export class SourcesController {
     }
     if (JSON.stringify(got) !== JSON.stringify(this.h.get().sourceExam)) this.h.patch({ sourceExam: got });
     if (!this.left && Object.values(got).some((e) => e.state === "extracting")) {
-      this.examTimer = setTimeout(() => { this.examTimer = null; void this.loadExams(); }, EXAM_POLL_MS);
+      this.examTimer = window.setTimeout(() => { this.examTimer = null; void this.loadExams(); }, EXAM_POLL_MS);
     }
   }
 

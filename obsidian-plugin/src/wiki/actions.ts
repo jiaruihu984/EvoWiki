@@ -99,7 +99,9 @@ export interface WikiActions {
 export interface CloudSlot { readonly root: HTMLElement; sync(): void;
   /** The goal rows under the cloud and their failure line (app.js goalsBlock). */
   readonly goals?: { readonly root: HTMLElement; readonly line: HTMLElement } | null }
-export interface RenderCtx { renderMarkdown(el: HTMLElement, md: string): void; names: Names; cloud?: CloudSlot }
+export interface RenderCtx { renderMarkdown(el: HTMLElement, md: string): void; names: Names; cloud?: CloudSlot;
+  /** The install guide's address when the local service was not set up by the launcher (offline banner link). */
+  installUrl?: () => string }
 
 /** Write buttons are disabled while anything is in flight, offline, or before the plugin is configured. */
 export function writeBlocked(s: WikiState): boolean {

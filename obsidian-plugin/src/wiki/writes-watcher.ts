@@ -111,7 +111,7 @@ export interface WritesFeed {
 
 /** The trackers' clock: ticks at the earliest due time; the watcher adds its own read of the live writes to each tick. */
 export class WritesClock implements WritesFeed {
-  private timer: ReturnType<typeof setTimeout> | null = null;
+  private timer: number | null = null;
   private timerAt = 0;
   protected stopped = true;
   private ticking = false;
@@ -128,7 +128,7 @@ export class WritesClock implements WritesFeed {
 
   stop(): void {
     this.stopped = true;
-    if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
+    if (this.timer !== null) { window.clearTimeout(this.timer); this.timer = null; }
   }
 
   /** An action that may have started a write (approve, confirm, 看不懂, a path edit...): look now. */
@@ -167,9 +167,9 @@ export class WritesClock implements WritesFeed {
 
   protected schedule(ms: number): void {
     if (this.stopped) return;
-    if (this.timer !== null) clearTimeout(this.timer);
+    if (this.timer !== null) window.clearTimeout(this.timer);
     this.timerAt = this.now() + ms;
-    this.timer = setTimeout(() => { this.timer = null; void this.tick(); }, ms);
+    this.timer = window.setTimeout(() => { this.timer = null; void this.tick(); }, ms);
   }
 
   /** When the tick's own work comes again after it threw (ms; null: only for trackers). */

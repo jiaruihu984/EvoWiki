@@ -532,6 +532,33 @@ def test_failed_plugin_copy_keeps_whole_previous_install(ev, tmp_path, monkeypat
     assert not paths.plugin_dest.with_name(".evowiki-installing").exists()
 
 
+def test_plugin_from_the_community_directory_is_taken_over(ev, tmp_path, monkeypatch):
+    paths = ev.Paths(tmp_path, tmp_path, tmp_path / "vault")
+    paths.plugin_src.mkdir()
+    paths.plugin_dest.mkdir(parents=True)
+    for name in ev.PLUGIN_FILES:
+        (paths.plugin_src / name).write_text("new", encoding="utf-8")
+        (paths.plugin_dest / name).write_text("directory", encoding="utf-8")
+    (paths.plugin_dest / "manifest.json").write_text('{"id": "evowiki", "version": "0.1.0"}', encoding="utf-8")
+    (paths.plugin_dest / "data.json").write_text('{"sessions":{"mine":1}}', encoding="utf-8")
+    monkeypatch.setattr(ev, "needs_build", lambda src: False)
+    monkeypatch.setattr(ev, "enable_managed_default_plugin", lambda p: None)
+    monkeypatch.setattr(ev.shutil, "which", lambda name: "uv")
+    ev.step_plugin(paths, 19000)
+    assert all((paths.plugin_dest / name).read_text(encoding="utf-8") == "new" for name in ev.PLUGIN_FILES)
+    assert json.loads((paths.plugin_dest / "data.json").read_text(encoding="utf-8"))["sessions"] == {"mine": 1}
+    assert ev._owned_marker(paths.plugin_dest / ".evowiki-install.json", paths.main)
+
+
+def test_plugin_of_another_id_without_marker_is_refused(ev, tmp_path, monkeypatch):
+    paths = ev.Paths(tmp_path, tmp_path, tmp_path / "vault")
+    paths.plugin_dest.mkdir(parents=True)
+    (paths.plugin_dest / "manifest.json").write_text('{"id": "something-else"}', encoding="utf-8")
+    monkeypatch.setattr(ev.shutil, "which", lambda name: "uv")
+    with pytest.raises(ev.Refused, match="另一个目录"):
+        ev.step_plugin(paths, 19000)
+
+
 @pytest.mark.skipif(os.name != "nt", reason="real Windows task scheduler query")
 def test_autostart_preview_accepts_no_task_for_this_instance(ev, tmp_path):
     # Read-only: the fresh temporary instance has never registered a startup task.

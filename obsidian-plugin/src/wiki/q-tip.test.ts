@@ -63,9 +63,9 @@ describe("qTip open / close", () => {
     expect(w.classList.contains("ew-open")).toBe(true);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(w.classList.contains("ew-open")).toBe(false);
-    expect(t.style.display).toBe("none");
+    expect(t.classList.contains("ew-u-hide")).toBe(true);
     w.dispatchEvent(new MouseEvent("mouseenter"));
-    expect(t.style.display).toBe("");
+    expect(t.classList.contains("ew-u-hide")).toBe(false);
   });
 
   it("a click outside closes a click-opened tip; a click inside it does not", () => {
@@ -88,8 +88,8 @@ describe("qTip open / close", () => {
     // one shown by the keyboard focus, then another hovered: the focused one hides (it would show through :focus-within)
     one.b.focus();
     two.w.dispatchEvent(new MouseEvent("mouseenter"));
-    expect(one.t.style.display).toBe("none");
-    expect(two.t.style.display).toBe("");
+    expect(one.t.classList.contains("ew-u-hide")).toBe(true);
+    expect(two.t.classList.contains("ew-u-hide")).toBe(false);
   });
 
   it("onOpen runs on hover, focus and click", () => {
@@ -115,6 +115,6 @@ describe("attachTip (the answer row's icon buttons: assistant/rating-row.ts)", (
     await settle();
     expect([t.style.position, t.style.left, t.style.top]).toEqual(["fixed", `${1000 - 6}px`, `${406 + 6}px`]);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    expect(t.style.display).toBe("none");
+    expect(t.classList.contains("ew-u-hide")).toBe(true);
   });
 });

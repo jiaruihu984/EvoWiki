@@ -44,7 +44,7 @@ function tokens(root: Node, atoms: Map<string, string>, key: (e: Element) => str
         // the line breaks between block elements are not text the reader sees
         if (t.trim() === "" && t.includes("\n")) continue;
         for (const ch of t) toks.push({ text: c as Text, ch });
-      } else if (c instanceof Element) {
+      } else if (c.instanceOf(Element)) {
         if (c.matches(ATOM)) {
           const k = key(c);
           let ch = atoms.get(k);
@@ -60,7 +60,7 @@ function tokens(root: Node, atoms: Map<string, string>, key: (e: Element) => str
 
 /** A `<del>` holding dropped tokens: their text, and copies of dropped atoms. */
 function delOf(toks: readonly Tok[]): HTMLElement {
-  const d = document.createElement("del");
+  const d = createEl("del");
   let run = "";
   for (const t of toks) {
     if ("text" in t) { run += t.ch; continue; }
@@ -103,16 +103,16 @@ export function markRendered(prev: HTMLElement, next: HTMLElement): DiffOp[] {
     if (!("text" in t)) {
       const d = dropped.get(k);
       if (d !== undefined) t.atom.before(delOf(d));
-      if (added.has(k)) { const w = document.createElement("ins"); t.atom.replaceWith(w); w.append(t.atom); }
+      if (added.has(k)) { const w = createEl("ins"); t.atom.replaceWith(w); w.append(t.atom); }
       k++;
       continue;
     }
     const node = t.text;
-    const frag = document.createDocumentFragment();
+    const frag = createFragment();
     let run = "", ins = false;
     const flush = (): void => {
       if (!run) return;
-      if (ins) { const w = document.createElement("ins"); w.textContent = run; frag.append(w); } else frag.append(run);
+      if (ins) { const w = createEl("ins"); w.textContent = run; frag.append(w); } else frag.append(run);
       run = "";
     };
     for (; k < b.toks.length; k++) {
@@ -171,12 +171,12 @@ export function renderedPart(prev: string | null, next: string | null, render: M
   box.classList.add("evowiki-trk-md");
   const one = (md: string | null): Promise<HTMLElement | null> => {
     if (md === null) return Promise.resolve(null);
-    const d = document.createElement("div");
+    const d = createDiv();
     return render(md, d).then(() => d);
   };
   void Promise.all([one(prev), one(next)]).then(([a, b]) => { box.replaceChildren(...markedNodes(a, b, prev === next)); }, () => {
     const p = el("p");
-    for (const [k, t] of wordDiff(prev ?? "", next ?? "")) p.append(k === "=" ? document.createTextNode(t) : el(k === "-" ? "del" : "ins", "", t));
+    for (const [k, t] of wordDiff(prev ?? "", next ?? "")) p.append(k === "=" ? activeDocument.createTextNode(t) : el(k === "-" ? "del" : "ins", "", t));
     box.replaceChildren(p);
   });
   return box;

@@ -17,9 +17,8 @@ const sections = (b: HTMLElement): HTMLElement[] => [...b.querySelectorAll<HTMLE
 describe("个性化 (app.js engineView)", () => {
   it("the body: 我的学习偏好, 活动记录, 资料, then the Bot / Prompt / 评估 settings until they move to 设置", () => {
     const { b } = draw(loaded());
-    expect(b.className).toBe("ew-side-body ew-pz");
+    expect(b.className).toBe("ew-side-body ew-pz ew-u-full-h");   // height 100%, border-box
     expect(b.dataset.tab).toBe("engine");
-    expect(b.style.height).toBe("100%");
     expect([...b.children].map((x) => x.id || x.querySelector(":scope > #pz-log")?.id || x.querySelector(":scope > .ew-pz-entry > b")?.textContent)).toEqual(
       ["我的背景", "pz-rules", "pz-log", "资料"]);
     expect(sections(b).map((x) => x.querySelector(":scope > h2")?.textContent)).toEqual([]);

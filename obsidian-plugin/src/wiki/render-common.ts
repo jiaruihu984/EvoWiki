@@ -13,7 +13,7 @@ export const letter = (i: number): string => String.fromCharCode(65 + i);
  * The one offline line (offline only, else null): `.ew-muted` 未连接到服务器 + `.ew-btn.ew-link` 重试. The sidebar shows
  * it at its very top for all three tabs (wiki-renderer.ts); the 知识图谱 page shows the same line. 重试 reloads everything.
  */
-export function offlineBanner(offline: boolean, retry: () => void): HTMLDivElement | null {
+export function offlineBanner(offline: boolean, retry: () => void, install?: () => string): HTMLDivElement | null {
   if (!offline) return null;
   const d = el("div", "muted");
   d.dataset.role = "offline";
@@ -21,6 +21,15 @@ export function offlineBanner(offline: boolean, retry: () => void): HTMLDivEleme
   const b = btn(() => (WIKI_COPY.retry), "link", retry);
   b.dataset.action = "retry-connection";
   d.append(el("span", "", () => (WIKI_COPY.notConnected)), " ", b);
+  if (install) {
+    // Installed from the community directory without the local service: where to get it.
+    const a = el("a", "external-link", () => (WIKI_COPY.installService));
+    a.dataset.action = "install-service";
+    a.href = install();
+    a.target = "_blank";
+    a.rel = "noopener";
+    d.append(" · ", a);
+  }
   return d;
 }
 

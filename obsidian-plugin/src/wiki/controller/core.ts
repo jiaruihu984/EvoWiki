@@ -50,7 +50,7 @@ export class WikiCore {
   /** Resolved when busy goes back to null (or on dispose). */
   idleWaiters: (() => void)[] = [];
   /** Pending timers of the 读完了 block (notices, polls); dispose() ends them. */
-  readonly sleepers = new Set<{ timer: ReturnType<typeof setTimeout>; resolve: () => void }>();
+  readonly sleepers = new Set<{ timer: number; resolve: () => void }>();
   /** The one background poll of the page writes (real mode only): files follow the Bot's writes. */
   watcher: WritesWatcher | null = null;
 
@@ -62,7 +62,7 @@ export class WikiCore {
   /** A timer the controller can end: resolves after `ms`, or at once on dispose (callers check `disposed`). */
   sleep(ms: number): Promise<void> {
     return new Promise((resolve) => {
-      const sl = { timer: setTimeout(() => { this.sleepers.delete(sl); resolve(); }, ms), resolve };
+      const sl = { timer: window.setTimeout(() => { this.sleepers.delete(sl); resolve(); }, ms), resolve };
       this.sleepers.add(sl);
     });
   }

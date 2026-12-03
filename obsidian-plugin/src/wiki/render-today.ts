@@ -15,8 +15,7 @@ import { TODAY_COPY } from "./today-copy";
 /** app.js todayView / engineView: `.ew-side-body` with height 100% and border-box sizing. */
 export function sideBody(cls: string): HTMLDivElement {
   const b = el("div", cls);
-  b.style.height = "100%";
-  b.style.boxSizing = "border-box";
+  b.classList.add("ew-u-full-h");
   return b;
 }
 
@@ -31,10 +30,9 @@ export function statusLines(s: WikiState): HTMLDivElement[] {
 function mapBlock(ctx: RenderCtx): HTMLDivElement {
   const mm = el("div", "blk");
   mm.dataset.section = "map";
-  const hd = el("div", "row");
-  hd.style.justifyContent = "space-between";
+  const hd = el("div", "row u-between");
   const h2 = el("h2", "", () => (TODAY_COPY.mapTitle));
-  h2.setAttribute("style", "font-size:15px;margin:0");
+  h2.classList.add("ew-u-map-title");
   hd.append(h2);
   mm.append(hd);
   if (ctx.cloud) mm.append(ctx.cloud.root);

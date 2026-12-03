@@ -1680,7 +1680,7 @@ export class FakeWikiApi implements WikiApi {
       if (to !== from) this.setBand(a.cell, to);
       a.followed = true;
       const due = new Date(this.now().getTime() + CONFIRM_DELAY_MS);
-      this.followups.push({ id, kind: body.choice as "slip" | "learned", cell: a.cell, pageId, sid, stem: `换一个角度：${a.stem}`, options, answer, due, outcome: null, teach });
+      this.followups.push({ id, kind: body.choice, cell: a.cell, pageId, sid, stem: `换一个角度：${a.stem}`, options, answer, due, outcome: null, teach });
       return { ...base, status: "pending", confirm_due: due.toISOString(), band: { cell: a.cell, from, to }, review: null, suggest: null,
         quote: null, signal_id: null };
     });
@@ -1875,8 +1875,8 @@ export class FakeWikiApi implements WikiApi {
   private pause(signal: AbortSignal | undefined): Promise<void> {
     if (this.delayMs <= 0 || signal?.aborted) return Promise.resolve();
     return new Promise<void>((resolve) => {
-      const finish = (): void => { clearTimeout(timer); signal?.removeEventListener("abort", finish); resolve(); };
-      const timer = setTimeout(finish, this.delayMs);
+      const finish = (): void => { window.clearTimeout(timer); signal?.removeEventListener("abort", finish); resolve(); };
+      const timer = window.setTimeout(finish, this.delayMs);
       signal?.addEventListener("abort", finish, { once: true });
     });
   }

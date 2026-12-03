@@ -3,7 +3,7 @@
  * Reads only (the active file's cached text and frontmatter); nothing here sends anything. No app API is touched at
  * construction: listeners exist only between onActiveChange and its returned unsubscribe.
  */
-import { type App, type Component, MarkdownRenderer, type TFile } from "obsidian";
+import { type App, type Component, MarkdownRenderer, TFile } from "obsidian";
 import { readConceptId } from "../concept/mapping";
 import { isInternalPath } from "../notes/note-format";
 import { isSupportedName } from "../wiki/sources/sources-copy";
@@ -23,8 +23,8 @@ export interface AssistantHost {
   /** A source chip in an answer: a wiki page (page_id) opens in the wiki, an http(s) url in the browser. */
   openSource?(src: Source): void;
   openSettings?(): void;
-  /** 「帮我复习」's card in the chat: 今天's review round as it stands now (main.ts). */
-  reviewCard?(): HTMLElement;
+  /** 「帮我复习」's card in the chat: 今天's review round as it stands now (main.ts); `owner` owns its rendered Markdown. */
+  reviewCard?(owner: Component): HTMLElement;
   reviewLive?(): boolean;
   /** A materials draft card: the page in review mode, at its first mark. */
   openRevise?(pageId: string): void;
@@ -75,9 +75,9 @@ export function createObsidianHost(app: App, conceptName: (id: string) => string
       if (ref === null) return null;
       const f = ref.path === "" ? null
         : (app.vault.getAbstractFileByPath(ref.path) ?? app.metadataCache.getFirstLinkpathDest(ref.path, ""));
-      if (f === null || !("extension" in f)) return ref.link ? "unreadable" : null;
+      if (!(f instanceof TFile)) return ref.link ? "unreadable" : null;
       if (!isSupportedName(f.name)) return "unreadable";
-      try { return new File([await app.vault.readBinary(f as TFile)], f.name); } catch { return "unreadable"; }
+      try { return new File([await app.vault.readBinary(f)], f.name); } catch { return "unreadable"; }
     },
     openSettings() { openEvoWikiSettings(app); },
     openSource(src) {

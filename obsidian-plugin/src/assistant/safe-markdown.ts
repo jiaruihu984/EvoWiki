@@ -84,11 +84,12 @@ function sanitizer(): ReturnType<typeof DOMPurify> {
   if (purify !== null) return purify;
   const p = DOMPurify(window);
   p.addHook("uponSanitizeElement", (node) => {
-    if (!(node instanceof Element) || current === null) return;
+    if (!(node.instanceOf(Element)) || current === null) return;
     const tag = tagOf(node);
     if (replaceRemoteMedia(node, current)) return;
     if (node.namespaceURI === "http://www.w3.org/2000/svg" && SVG_LOADERS.has(tag)) {
       const href = node.getAttribute("href") ?? node.getAttribute("xlink:href") ?? "";
+      // eslint-disable-next-line no-control-regex -- a scheme check ignores the control characters and spaces a browser ignores in a URL
       if (tag === "script" || REMOTE.test(href) || BAD_SCHEME.test(href.replace(/[\u0000- ]/g, ""))) node.remove();
     } else if (tag === "style" && cssLoadsRemote(node.textContent ?? "")) node.remove();
   });
@@ -98,6 +99,7 @@ function sanitizer(): ReturnType<typeof DOMPurify> {
     if (name.startsWith("on")) return deny();
     if (name === "style") return cssLoadsRemote(value) ? deny() : void (data.forceKeepAttr = true);
     if (URL_ATTRS.has(name)) {
+      // eslint-disable-next-line no-control-regex -- a scheme check ignores the control characters and spaces a browser ignores in a URL
       if (BAD_SCHEME.test(value.replace(/[\u0000- ]/g, ""))) return deny();
       const loads = LOADING_ATTRS.has(name) || (HREF_ATTRS.has(name) && !LINKS.has(tagOf(node)));
       if (loads && (name === "srcset" || name === "imagesrcset"
@@ -139,8 +141,8 @@ function watch(el: HTMLElement): void {
   if (typeof MutationObserver === "undefined") return;
   const mo = new MutationObserver((records) => {
     for (const r of records) {
-      if (r.type === "childList") r.addedNodes.forEach((n) => { if (n instanceof Element && el.contains(n)) sanitizeLate(n); });
-      else if (r.target instanceof Element && r.target !== el && el.contains(r.target)) sanitizeLate(r.target);
+      if (r.type === "childList") r.addedNodes.forEach((n) => { if (n.instanceOf(Element) && el.contains(n)) sanitizeLate(n); });
+      else if (r.target.instanceOf(Element) && r.target !== el && el.contains(r.target)) sanitizeLate(r.target);
     }
   });
   mo.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: WATCHED_ATTRS });
@@ -154,18 +156,18 @@ export async function renderMarkdownSafely(render: MarkdownRender, el: HTMLEleme
   latest.set(el, mine);
   watchers.get(el)?.disconnect();
   watchers.delete(el);
-  const into = document.implementation.createHTMLDocument("").createElement("div");
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const into = activeDocument.implementation.createHTMLDocument("").createElement("div");
+  let timer: number | undefined;
   try {
     // Obsidian's renderer waits for an image to load before it resolves, and in this window-less document it never does
     // (real Obsidian 1.13: any answer with an image stayed on its placeholder). The nodes are in `into` by then, so after
     // RENDER_WAIT_MS the result is sanitized as it stands; whatever a processor adds later is caught by watch().
     const rendering = render(md, into);
     rendering.catch(() => undefined);
-    await Promise.race([rendering, new Promise<void>((r) => { timer = setTimeout(r, waitMs); })]);
+    await Promise.race([rendering, new Promise<void>((r) => { timer = window.setTimeout(r, waitMs); })]);
   } catch {
     into.replaceChildren(md); // fail closed to plain text
-  } finally { clearTimeout(timer); }
+  } finally { window.clearTimeout(timer); }
   try {
     stripRemoteMedia(into);
   } catch {

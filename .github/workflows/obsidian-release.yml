@@ -1,0 +1,51 @@
+name: Obsidian plugin release
+
+# A version tag (the manifest version, e.g. 0.2.0) builds the plugin and drafts a GitHub release with the three files
+# Obsidian's community directory installs from. Publish the draft after writing its notes.
+on:
+  push:
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: obsidian-plugin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tag, manifests and versions agree
+        run: |
+          tag="${GITHUB_REF#refs/tags/}"
+          node -e '
+            const fs = require("fs");
+            const tag = process.argv[1];
+            const plugin = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            const root = JSON.parse(fs.readFileSync("../manifest.json", "utf8"));
+            const versions = JSON.parse(fs.readFileSync("../versions.json", "utf8"));
+            if (JSON.stringify(plugin) !== JSON.stringify(root)) throw new Error("manifest.json differs from obsidian-plugin/manifest.json");
+            if (plugin.version !== tag) throw new Error(`tag ${tag} is not the manifest version ${plugin.version}`);
+            if (versions[tag] !== plugin.minAppVersion) throw new Error(`versions.json has no ${tag} -> ${plugin.minAppVersion}`);
+          ' "$tag"
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            obsidian-plugin/main.js
+            obsidian-plugin/manifest.json
+            obsidian-plugin/styles.css
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${GITHUB_REF#refs/tags/}"
+          gh release create "$tag" --title "$tag" --draft main.js manifest.json styles.css

@@ -687,7 +687,7 @@ export class LearnView extends ItemView {
       for (const e of wrap.querySelectorAll<HTMLElement>(".ew-gtitle")) {
         if (e.style.display !== "block") continue;
         const r = e.getBoundingClientRect();
-        if (left < r.right - c.left && r.left - c.left < left + tw && top < r.bottom - c.top && r.top - c.top < top + th) e.style.visibility = "hidden";
+        if (left < r.right - c.left && r.left - c.left < left + tw && top < r.bottom - c.top && r.top - c.top < top + th) Object.assign(e.style, { visibility: "hidden" });   // the title placement writes it back
       }
     }
     tip.style.left = left + "px"; tip.style.top = top + "px";
@@ -702,8 +702,8 @@ export class LearnView extends ItemView {
     const S = flow.state, panel = els.panel;
     // A redraw (a real path change while a page writes) keeps the box being typed in: its focus and caret, and a rename's
     // text (the other boxes draw theirs from goalText / bgText / addText).
-    const a = document.activeElement;
-    const typing = (a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement) && panel.contains(a) && a.dataset.focus
+    const a = activeDocument.activeElement;
+    const typing = (a?.instanceOf(HTMLInputElement) || a?.instanceOf(HTMLTextAreaElement)) && panel.contains(a) && a.dataset.focus
       ? { key: a.dataset.focus, value: a.value, start: a.selectionStart, end: a.selectionEnd } : null;
     panel.replaceChildren();
     panel.append(this.goalCard());
@@ -834,14 +834,14 @@ export class LearnView extends ItemView {
       });
       this.startBtn = go; this.syncStart();
       // The demo's #goal-foot: 开始 in a flex column (gap 8px) under the form.
-      const foot = el("div"); foot.id = "ew-goal-foot"; foot.style.cssText = "display:flex;flex-direction:column;gap:8px";
+      const foot = el("div"); foot.id = "ew-goal-foot"; foot.classList.add("ew-u-goal-foot");
       foot.append(go);
       c.append(foot);
     } else {
       c.append(el("div", "goaltext", this.shownGoal ?? S.map?.goal ?? S.goal));
       if (this.mat) c.append(el("div", "faint", () => (LEARN_COPY.attached(this.mat!.a.title))));
       const again = btn(() => (LEARN_COPY.newGoal), "sm", () => { this.newGoal(); });
-      again.dataset.action = "new-goal"; again.style.alignSelf = "flex-start";
+      again.dataset.action = "new-goal"; again.classList.add("ew-u-self-start");
       c.append(again);
     }
     return c;
@@ -939,7 +939,7 @@ export class LearnView extends ItemView {
     card.append(t);
     if (read) {
       const tg = btn(() => (m.open ? LEARN_COPY.tocFold : LEARN_COPY.toc), "link", () => { void this.toggleToc(m); });
-      tg.style.alignSelf = "flex-start"; tg.style.fontSize = "12.5px"; tg.setAttribute("aria-expanded", String(m.open));
+      tg.classList.add("ew-u-self-start", "ew-u-fs-125"); tg.setAttribute("aria-expanded", String(m.open));
       if (m.open && m.toc !== null) card.append(this.tocList(m));
       card.append(tg);
     }
@@ -969,7 +969,7 @@ export class LearnView extends ItemView {
       const li = el("li"); li.style.paddingLeft = r.depth * TOC_INDENT_PX + "px";
       if (m.edit === i) {
         const inp = el("input"); inp.type = "text"; inp.value = r.title; localizedAttribute(inp, "aria-label", () => (LEARN_COPY.tocNameLabel));
-        inp.style.flex = "1"; inp.style.minWidth = "0";
+        inp.classList.add("ew-u-grow");
         let ended = false;
         const end = (save: boolean): void => {
           if (ended) return;
@@ -1080,7 +1080,7 @@ export class LearnView extends ItemView {
     const box = el("div", "edit"), inp = el("input"); inp.type = "text"; inp.value = value; inp.dataset.focus = "rename:" + (this.editKey ?? ""); localizedAttribute(inp, "aria-label", () => (LEARN_COPY.nameLabel));
     const ok = (): void => { const v = inp.value.trim(); this.editKey = null; if (v) save(v); this.render(); };
     inp.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) ok(); };
-    const r = el("div", "row"); r.style.flexWrap = "nowrap";
+    const r = el("div", "row u-flex-nowrap");
     r.append(inp, btn(() => (LEARN_COPY.save), "primary", ok), btn(() => (LEARN_COPY.cancel), null, () => { this.editKey = null; this.render(); }));
     box.append(r);
     window.setTimeout(() => { inp.focus(); }, 0);
@@ -1089,7 +1089,7 @@ export class LearnView extends ItemView {
 
   /** The demo's addRow: `div.row.add` (nowrap): the box (placeholder = its label) and 加上; Enter adds. */
   private addRow(list: "b" | "p", ph: string, fn: (v: string) => Promise<boolean>): HTMLElement {
-    const r = el("div", "row add"); r.style.flexWrap = "nowrap";
+    const r = el("div", "row add u-flex-nowrap");
     const inp = el("input"); inp.type = "text"; inp.placeholder = ph; inp.setAttribute("aria-label", ph); inp.value = this.addText[list]; inp.dataset.focus = "add-" + list;
     inp.oninput = () => { this.addText[list] = inp.value; };
     const go = (): void => {
@@ -1257,7 +1257,7 @@ export class LearnView extends ItemView {
         li.append(btn(() => (u.status === "reading" ? LEARN_COPY.continueUnit : LEARN_COPY.readUnit), next?.unit_id === u.unit_id ? "primary" : null, () => { void this.readUnit(u, false); }));
       }
       // the whole row reads the unit too; its buttons do their own thing only
-      if (u.status !== "skipped") li.onclick = (e) => { if (!(e.target instanceof HTMLElement && e.target.closest("button"))) void this.readUnit(u, false); };
+      if (u.status !== "skipped") li.onclick = (e) => { if (!(e.targetNode?.instanceOf(HTMLElement) && e.targetNode.closest("button"))) void this.readUnit(u, false); };
       ol.append(li);
     }
     c.append(ol);
@@ -1466,7 +1466,7 @@ export class LearnView extends ItemView {
     const shown = state === "writing" && id !== null ? el("span", "pct", () => (LEARN_COPY.pagePct(this.pagePct(p))))
       : id !== null && (state === "written" || state === "read" || state === "mastered") ? this.goBtn(LEARN_COPY.pageOpen, () => { this.fromThisGoal(id); this.host.openPage?.(id); })
       : this.goBtn(state === "failed" ? LEARN_COPY.pageRewrite : LEARN_COPY.pageWrite, () => { void this.writeRow(p); });
-    if (shown instanceof HTMLButtonElement && (id === null || (state !== "written" && state !== "read" && state !== "mastered"))) {
+    if (shown.instanceOf(HTMLButtonElement) && (id === null || (state !== "written" && state !== "read" && state !== "mastered"))) {
       shown.dataset.action = "write-page";
       shown.disabled = [...this.pgStream.values()].some((p) => !p.ended);
     }

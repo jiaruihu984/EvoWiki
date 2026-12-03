@@ -37,7 +37,7 @@ describe("WikiRenderer: the shell (shell.html aside.side)", () => {
     expect(brand.querySelector("svg path")?.getAttribute("d")).toBe("M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z");
     const seg = head!.querySelector(".ew-seg")!;
     expect(seg.getAttribute("role")).toBe("tablist");
-    expect(slot!.getAttribute("style")).toBe("min-height: 0; min-width: 0;");   // min-width: a long prompt line must not widen the sidebar
+    expect(slot!.className).toBe("ew-u-min0");   // min-width: a long prompt line must not widen the sidebar
     expect(slot!.firstElementChild).toBe(body(r));
   });
 
@@ -50,7 +50,7 @@ describe("WikiRenderer: the shell (shell.html aside.side)", () => {
     expect(a.setTab).toHaveBeenCalledWith("engine");
     r.update({ ...base, tab: "engine" });
     expect(tabs(r).map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "false", "true"]);
-    expect([...body(r).classList].filter((c) => c !== "ew-fade")).toEqual(["ew-side-body", "ew-pz"]);
+    expect([...body(r).classList].filter((c) => c !== "ew-fade")).toEqual(["ew-side-body", "ew-pz", "ew-u-full-h"]);
   });
 
   it("the red counts: label, then .ew-cnt with the number (> 0) and an aria-label; 助手 never", () => {
@@ -86,9 +86,9 @@ describe("WikiRenderer: the 助手 tab (the assistant's own persistent panel)", 
     r.update({ ...base, tab: "today" });
     expect(panel.parentElement?.parentElement?.className).toBe("ew-side");
     expect(panel.closest(".ew")).toBe(r.root);
-    expect(panel.style.display).toBe("none");
+    expect(panel.classList.contains("ew-u-hide")).toBe(true);
     r.update({ ...base, tab: "assistant" });
-    expect(panel.style.display).toBe("");
+    expect(panel.classList.contains("ew-u-hide")).toBe(false);
     expect(body(r)).toBeNull();
     input.value = "我在打字";
     input.focus();
@@ -99,7 +99,7 @@ describe("WikiRenderer: the 助手 tab (the assistant's own persistent panel)", 
     expect(document.activeElement).toBe(input);
     r.update({ ...base, tab: "today" });
     expect(panel.isConnected).toBe(true);
-    expect(panel.style.display).toBe("none");
+    expect(panel.classList.contains("ew-u-hide")).toBe(true);
   });
 
   it("without a panel the 助手 tab is just empty", () => {
@@ -159,6 +159,13 @@ describe("WikiRenderer: offline is one line at the top of the sidebar (今天 / 
       expect(r.root.textContent, tab).not.toContain("没能读到");
       expect(r.root.textContent, tab).not.toContain("你的笔记不受影响");
     }
+  });
+
+  it("offline without the launcher's setup: the banner links to the install guide", () => {
+    const r = new WikiRenderer(fakeActions(), () => ({ ...fakeCtx(), installUrl: () => "https://example.com/#install" }), null);
+    r.update({ ...failed, conn: "offline" });
+    const link = banners(r)[0]!.querySelector<HTMLAnchorElement>("a[data-action=install-service]")!;
+    expect([link.textContent, link.href]).toEqual(["安装 EvoWiki", "https://example.com/#install"]);
   });
 
   it("重试 asks for everything to be read again (one action)", () => {

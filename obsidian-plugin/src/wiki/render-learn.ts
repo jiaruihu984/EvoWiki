@@ -37,8 +37,7 @@ export function renderLearn(s: WikiState, a: WikiActions): HTMLDivElement {
   c.append(hd);
   // a page being written does not hold up a new goal: the goal goes to the chat, the write goes on
   const reason = writeBlockedReason({ ...s, busy: null });
-  const r = el("div", "row");
-  r.style.flexWrap = "nowrap";
+  const r = el("div", "row u-flex-nowrap");
   const i = el("input");
   i.type = "text";
   localizedAttribute(i, "placeholder", () => (TODAY_COPY.learnPlaceholder));

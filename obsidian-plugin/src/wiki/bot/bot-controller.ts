@@ -202,7 +202,7 @@ export class BotController {
   private async readWrites(snap: WritesSnapshot | null): Promise<void> {
     const ids = this.writePages();
     if (ids.length === 0 || this.disposed) return;
-    if (!this.canRead() || !this.host.engineShown() || (typeof document !== "undefined" && document.visibilityState === "hidden")) {
+    if (!this.canRead() || !this.host.engineShown() || activeDocument.visibilityState === "hidden") {
       this.schedulePoll();   // looked at again; nothing is asked while 个性化 is not on screen
       return;
     }
@@ -245,12 +245,12 @@ export class BotController {
     this.disposed = true;
     this.pollAt = null;
     this.untrack?.(); this.untrack = null;
-    if (this.revisePoll !== null) { clearTimeout(this.revisePoll); this.revisePoll = null; }
+    if (this.revisePoll !== null) { window.clearTimeout(this.revisePoll); this.revisePoll = null; }
   }
 
   // ---------------- 资料更新: 更新这 N 页 ----------------
 
-  private revisePoll: ReturnType<typeof setTimeout> | null = null;
+  private revisePoll: number | null = null;
 
   private startRevise(s: SuggestionOut, a: Extract<BotAction, { type: "revise_from_source" }>): Promise<void> {
     return this.once(`react:${s.suggestion_id}`, async () => {
@@ -277,7 +277,7 @@ export class BotController {
     if (gone.length > 0) this.put({ revise: Object.fromEntries(live) });
     const writing = orphanRevises(acts, this.slot.revise).some((a) => a.revise?.state === "writing");
     if (this.revisePoll !== null || this.disposed || (live.length === 0 && !writing)) return;
-    this.revisePoll = setTimeout(() => {
+    this.revisePoll = window.setTimeout(() => {
       this.revisePoll = null;
       void this.loadActions().then(() => this.scheduleRevise());
     }, REVISE_POLL_MS);

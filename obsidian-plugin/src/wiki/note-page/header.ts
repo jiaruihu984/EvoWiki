@@ -31,14 +31,14 @@ export interface HeaderHooks { stop(): void; restart(pageId: string): void }
 export const HEADER_CLASS = "evowiki-note-header";
 /** The host of the 用资料改这一页 bar (revise/overlay.ts), which sits right after the header. */
 export const REVBAR_CLASS = "evowiki-revbar-host";
-const isBar = (n: Node | null): n is HTMLElement => n instanceof HTMLElement && n.classList.contains(REVBAR_CLASS);
+const isBar = (n: Node | null): n is HTMLElement => n?.instanceOf(HTMLElement) === true && n.classList.contains(REVBAR_CLASS);
 
 /**
  * Whether a batch of mutations only placed our own hosts of these classes (no node of Obsidian's moved). A host that is
  * no longer in the document (Obsidian re-rendered and dropped it) does not count: that one must be put back.
  */
 export function onlyHosts(records: readonly MutationRecord[], ...cls: string[]): boolean {
-  return records.every((r) => [...r.addedNodes, ...r.removedNodes].every((n) => n instanceof HTMLElement && n.isConnected
+  return records.every((r) => [...r.addedNodes, ...r.removedNodes].every((n) => n.instanceOf(HTMLElement) && n.isConnected
     && cls.some((c) => n.classList.contains(c))));
 }
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "");
@@ -165,7 +165,7 @@ export function readingSlot(preview: HTMLElement): { parent: HTMLElement; before
   const pusher = sizer.querySelector(":scope > .markdown-preview-pusher");
   let before = pusher !== null ? pusher.nextSibling : sizer.firstChild;
   // skip our own nodes (the header, the bar after it): `before` is the first of Obsidian's blocks, as ensureHeader checks it
-  while (before instanceof HTMLElement && (before.classList.contains(HEADER_CLASS) || isBar(before))) before = before.nextSibling;
+  while (before?.instanceOf(HTMLElement) && (before.classList.contains(HEADER_CLASS) || isBar(before))) before = before.nextSibling;
   return { parent: sizer, before };
 }
 

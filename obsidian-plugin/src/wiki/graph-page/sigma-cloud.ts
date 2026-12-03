@@ -442,9 +442,9 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
 
   // the titles: HTML over the canvas, placed after every render
   let titles: (Title & { el: HTMLElement; w: number; h: number; natural: number; line: number; wrapped: boolean; wrapW: number; measured: boolean; cx: number; x0: number; x1: number; y0: number; y1: number })[] = [];
-  const layer = o.small ? null : container.appendChild(document.createElement("div"));
+  const layer = o.small ? null : container.appendChild(createDiv());
   if (layer) layer.className = "ew-gtitles";
-  const measure = document.createElement("canvas").getContext("2d");
+  const measure = createEl("canvas").getContext("2d");
   /** The wheel zooms and a press and drag pans over a title as over the rest of the picture (Sigma listens on its own canvas); `click` only for a press that stayed put. */
   const gesturesThrough = (el: HTMLElement, click: () => void): void => {
     const canvas = (): HTMLElement | null => container.querySelector(".sigma-mouse");
@@ -462,7 +462,7 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
     for (const t of o.semantic === true ? zoomTitles(S).titles : cloudTitles(S)) {
       const pts = t.points.filter((id) => G.hasNode(id)).map((id) => G.getNodeAttributes(id));
       if (pts.length === 0 || t.name === "") continue;      // a group with no name (学点新的's block placeholders) has no title
-      const el = layer.appendChild(document.createElement("div"));
+      const el = layer.appendChild(createDiv());
       el.className = "ew-gtitle " + (t.near || t.small === true ? "ew-gtitle-l1" : "ew-gtitle-top");
       el.textContent = t.name; el.dataset.group = t.id;
       if (t.level !== undefined) { el.dataset.level = t.level; if (!o.reduced()) el.style.transition = `opacity ${CROSSFADE_MS}ms, visibility ${CROSSFADE_MS}ms`; }
@@ -478,7 +478,7 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
     // pinned names (学点新的's blocks): bold, beside their point, clear of every other name and title
     if (o.pinned && o.semantic !== true) G.forEachNode((id, a) => {
       if (o.pinned?.(id) !== true || !a.label) return;
-      const el = layer.appendChild(document.createElement("div"));
+      const el = layer.appendChild(createDiv());
       el.className = "ew-gtitle ew-gpin"; el.textContent = a.label; el.dataset.node = id;
       if (measure) measure.font = font(13, 600);
       const w = (measure?.measureText(a.label).width ?? a.label.length * 13) + 4;
@@ -526,12 +526,12 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
     const names: Box[] = [];
     for (const { p, a, v } of at) {
       const g = a?.grow ?? 1;
-      if (a === null || v === null || g < 0.05 || v.x < -p.w || v.x > W + p.w || v.y < -p.h || v.y > H + p.h) { p.el.style.display = "none"; continue; }
+      if (a === null || v === null || g < 0.05 || v.x < -p.w || v.x > W + p.w || v.y < -p.h || v.y > H + p.h) { Object.assign(p.el.style, { display: "none" }); continue; }
       let b = above(p, sigma);
       // never cut by the box's edge
       { const dx = Math.max(0, -b.x0) - Math.max(0, b.x1 - W); b = { ...b, x0: b.x0 + dx, x1: b.x1 + dx }; }
       // no place clear of another block's name (a very small box): this one waits for a closer zoom
-      if (names.some((n) => boxesOverlap(n, b)) || dotBoxes.some((d) => boxesOverlap(d, b))) { p.el.style.display = "none"; continue; }
+      if (names.some((n) => boxesOverlap(n, b)) || dotBoxes.some((d) => boxesOverlap(d, b))) { Object.assign(p.el.style, { display: "none" }); continue; }
       boxes.push(b); names.push(b);
       const dim = hov !== null && hov !== p.id && !G.areNeighbors(hov, p.id);
       Object.assign(p.el.style, { display: "block", left: `${b.x0}px`, top: `${b.y0}px`, transform: "none", opacity: String((dim ? 0.3 : 1) * g),
@@ -618,7 +618,7 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
       }
       const top = Math.min(a.y, b.y) - titleGap() - (t.lift ?? 0), L = a.x - t.w / 2, T = top - t.h;
       const clash = taken.some((r) => L < r[2] && L + t.w > r[0] && T < r[3] && T + t.h > r[1]) || dotBoxes.some((d) => L < d.x1 && L + t.w > d.x0 && T < d.y1 && T + t.h > d.y0);
-      if (!show || clash || a.x < -t.w || a.x > W + t.w || top < 0 || top > H + t.h) { t.el.style.display = "none"; continue; }
+      if (!show || clash || a.x < -t.w || a.x > W + t.w || top < 0 || top > H + t.h) { Object.assign(t.el.style, { display: "none" }); continue; }
       taken.push([L, T, L + t.w, T + t.h]);
       const dim = hov !== null || (state.focus !== null && !t.points.some((id) => state.focus!.has(id)));
       Object.assign(t.el.style, { display: "block", left: `${a.x}px`, top: `${top}px`, opacity: dim ? "0.3" : "1",
@@ -629,7 +629,7 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
   if (layer) sigma.on("afterRender", placeTitles);
 
   // Reuse the original learning glow. The graph's colour still identifies its domain/group.
-  const wash = o.small ? null : container.insertBefore(document.createElement("canvas"), container.firstChild);
+  const wash = o.small ? null : container.insertBefore(createEl("canvas"), container.firstChild);
   if (wash) wash.className = "ew-gwash";
   let hue = new Map<ZoomLevel, Map<string, string>>(), domainOf = new Map<string, string>(), zoomFrom: ZoomLevel | null = null, zoomAt = 0, dotsFrom = 0, dotsAt = -Infinity;
   const paintWash = (): void => {
@@ -722,8 +722,8 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
   const drift = (t: number): void => {
     // the box hidden (another tab, the sidebar closed): the loop stops; the ResizeObserver below starts it when it shows
     if (!container.isConnected || container.offsetWidth === 0) { raf = 0; return; }
-    raf = requestAnimationFrame(drift);
-    if (t - last < 1000 / FLOAT_FPS || document.hidden) return;
+    raf = window.requestAnimationFrame(drift);
+    if (t - last < 1000 / FLOAT_FPS || activeDocument.hidden) return;
     last = t;
     const growing = born.size;
     const moving = animate(performance.now());
@@ -744,7 +744,7 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
     }, moving ? undefined : { attributes: ["x", "y"] });
     if (gt >= 1) glide = null;
   };
-  if (typeof requestAnimationFrame === "function") raf = requestAnimationFrame(drift);
+  if (typeof requestAnimationFrame === "function") raf = window.requestAnimationFrame(drift);
 
   // Sigma only follows the window's size: a pane resized, a tab shown again or the thumbnail's box placed resize it here
   let wasShown = container.clientWidth > 0 && container.clientHeight > 0, showing = 0;
@@ -755,15 +755,15 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
     // the titles and leave every canvas empty, with a small missing-image box in the corner, though the canvases hold their
     // picture. Taking them out of the layout once, when the box has settled, makes it show them.
     const shown = container.clientWidth > 0 && container.clientHeight > 0;
-    if (shown && raf === 0 && typeof requestAnimationFrame === "function") raf = requestAnimationFrame(drift);
+    if (shown && raf === 0 && typeof requestAnimationFrame === "function") raf = window.requestAnimationFrame(drift);
     if (shown && (!wasShown || showing !== 0)) {
       window.clearTimeout(showing);
       showing = window.setTimeout(() => {
         showing = 0;
         const canvases = [...container.querySelectorAll("canvas")];
-        for (const c of canvases) c.style.display = "none";
+        for (const c of canvases) c.classList.add("ew-u-hide");
         void container.offsetHeight;
-        for (const c of canvases) c.style.display = "";
+        for (const c of canvases) c.classList.remove("ew-u-hide");
         sigma.refresh();
       }, SHOWN_SETTLE_MS);
     }
@@ -774,7 +774,7 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
     sigma.refresh();
   });
   ro?.observe(container);
-  if (o.small) container.style.pointerEvents = "none";
+  if (o.small) container.classList.add("ew-u-inert");
   else {
     // a dot faded out at a coarse level is not there to click or hover
     const live = (): boolean => o.semantic !== true || dotsNow(zoom);
@@ -950,7 +950,7 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
       go({ x: mid.x, y: mid.y + shift, ratio }, FRAME_MS);
     },
     fit() { framed = null; hand = false; levelScale = 1; sigma.getCamera().setState({ x: 0.5, y: 0.5, ratio: 1, angle: 0 }); },
-    destroy() { if (raf) cancelAnimationFrame(raf); window.clearTimeout(showing); window.clearTimeout(colorWait); ro?.disconnect(); layer?.remove(); wash?.remove(); sigma.kill(); },
+    destroy() { if (raf) window.cancelAnimationFrame(raf); window.clearTimeout(showing); window.clearTimeout(colorWait); ro?.disconnect(); layer?.remove(); wash?.remove(); sigma.kill(); },
   };
   return handle;
 }

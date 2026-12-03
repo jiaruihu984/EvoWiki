@@ -53,15 +53,15 @@ export function reorderable(list: HTMLElement, o: ReorderOptions): () => void {
     onEnd: (e) => { endDrag(list, e, () => live, o); },
   });
   const onKey = (e: KeyboardEvent): void => {
-    if (!e.altKey || o.disabled === true || !(e.target instanceof HTMLElement) || e.target.parentElement !== list) return;
-    const k = rowsOf(list).indexOf(e.target);
+    if (!e.altKey || o.disabled === true || !(e.targetNode?.instanceOf(HTMLElement)) || e.targetNode.parentElement !== list) return;
+    const k = rowsOf(list).indexOf(e.targetNode);
     const j = e.key === "ArrowUp" ? k - 1 : e.key === "ArrowDown" ? k + 1 : -1;
     if (k < 0 || j < 0 || j >= rowsOf(list).length) return;
     e.preventDefault();
     o.move(k, j, true);
   };
   // the rows keep draggable=true (the demo's grab cursor); the browser's own drag of them is never started
-  const noNative = (e: DragEvent): void => { if (e.target instanceof Element && e.target.closest("li") !== null) e.preventDefault(); };
+  const noNative = (e: DragEvent): void => { if (e.targetNode?.instanceOf(Element) && e.targetNode.closest("li") !== null) e.preventDefault(); };
   list.addEventListener("keydown", onKey);
   list.addEventListener("dragstart", noNative);
   return () => {

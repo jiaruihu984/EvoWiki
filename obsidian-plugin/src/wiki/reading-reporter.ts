@@ -111,9 +111,9 @@ export class ReadingReporter {
   }
 
   private sendOnce(b: Batch): Promise<unknown> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), SEND_TIMEOUT_MS); });
-    return Promise.race([this.env.send(b.id, b.entries), timeout]).finally(() => clearTimeout(timer));
+    let timer: number | undefined;
+    const timeout = new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new Error("timeout")), SEND_TIMEOUT_MS); });
+    return Promise.race([this.env.send(b.id, b.entries), timeout]).finally(() => window.clearTimeout(timer));
   }
 
   /** For tests: what waits to be sent. */

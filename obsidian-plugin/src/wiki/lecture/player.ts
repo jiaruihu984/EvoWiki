@@ -36,7 +36,7 @@ const isHeadingBlock = (root: HTMLElement): boolean =>
 function pieces(root: HTMLElement): HTMLElement[] {
   const list = root.matches("ul,ol") ? root
     : root.children.length === 1 && root.firstElementChild!.matches("ul,ol") ? root.firstElementChild as HTMLElement : null;
-  const items = list ? [...list.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.matches("li")) : [];
+  const items = list ? [...list.children].filter((c): c is HTMLElement => c.instanceOf(HTMLElement) && c.matches("li")) : [];
   return items.length > 1 ? items : [root];
 }
 
@@ -170,14 +170,14 @@ export class LecturePlayer {
 
   private readonly keydown = (event: KeyboardEvent): void => {
     if (!this.isActive() || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.target instanceof Element && event.target.closest(editable)) return;
+    if (event.targetNode?.instanceOf(Element) && event.targetNode.closest(editable)) return;
     if (event.key === " " || event.key === "ArrowRight") { event.preventDefault(); this.next(); }
     else if (event.key === "ArrowLeft") { event.preventDefault(); this.back(); }
     else if (event.key === "Escape") { event.preventDefault(); this.exit(); }
   };
   private readonly click = (event: MouseEvent): void => {
     if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.target instanceof Element && event.target.closest(interactive)) return;
+    if (event.targetNode?.instanceOf(Element) && event.targetNode.closest(interactive)) return;
     if (this.root.ownerDocument.getSelection()?.toString()) return;
     this.next();
   };
@@ -248,7 +248,7 @@ export class LecturePlayer {
     if (!hide) return;
     const last = [...order].reverse().find((b) => b.isConnected && b.parentElement === this.root);
     for (let n = last?.nextElementSibling ?? null; n; n = n.nextElementSibling) {
-      if (!(n instanceof HTMLElement) || order.includes(n) || n.matches(".evowiki-lecture-narration")) continue;
+      if (!(n.instanceOf(HTMLElement)) || order.includes(n) || n.matches(".evowiki-lecture-narration")) continue;
       n.classList.add(PENDING); this.trailing.add(n);
     }
   }

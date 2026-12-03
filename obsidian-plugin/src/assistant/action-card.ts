@@ -341,7 +341,7 @@ export function paintWrites(root: ParentNode, writes: ReadonlyMap<string, WriteO
     if (ws.dataset.state === line.key) continue;
     ws.dataset.state = line.key;
     ws.replaceChildren();
-    if (line.pulse) ws.append(document.createElement("i"));
+    if (line.pulse) ws.append(createEl("i"));
     ws.append(line.text);
   }
   for (const card of root.querySelectorAll<SyncCard>("[data-sync]")) card._sync?.(writes, written);

@@ -42,7 +42,7 @@ describe("MiniCloud (今天's thumbnail = a live miniature of the 知识图谱 p
     expect(m.root.className).toBe("ew-mini");
     expect(m.root.hasAttribute("aria-label")).toBe(false);   // Obsidian would show it as a hover tooltip
     expect(m.root.firstElementChild).toBe(m.canvas);
-    expect(m.canvas.className).toBe("ew-sigma");
+    expect(m.canvas.className).toBe("ew-sigma ew-u-inert");
     expect(FakeSigma.last.container).toBe(m.canvas);
     expect(src.loads).toBe(0);                       // not read before it is on screen
     m.sync();
@@ -96,7 +96,7 @@ describe("MiniCloud (今天's thumbnail = a live miniature of the 知识图谱 p
     const sg = FakeSigma.last;
     expect(sg.settings).toMatchObject({ renderLabels: false, enableCameraZooming: false, enableCameraPanning: false });
     expect(sg.handlers.size).toBe(0);                                  // no click, hover or stage handlers
-    expect(m.canvas.style.pointerEvents).toBe("none");                 // the box around it takes the click
+    expect(m.canvas.classList.contains("ew-u-inert")).toBe(true);                 // the box around it takes the click
     m.destroy();
   });
 

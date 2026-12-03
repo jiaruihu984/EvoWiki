@@ -774,7 +774,7 @@ export class AssistantController {
         try { await this.deps.api.stopTurn(sid); return; } catch (e) {
           if (!(e instanceof ApiError && e.status === 404)) throw e;
         }
-        await new Promise((r) => { setTimeout(r, STOP_RETRY_MS); });
+        await new Promise((r) => { window.setTimeout(r, STOP_RETRY_MS); });
       }
     } catch (e) {
       console.warn("EvoWiki assistant: could not stop the turn", e);
@@ -2147,7 +2147,7 @@ export class AssistantController {
     } catch (e) { failure = { error: e }; }
     const broke = failure === null || ["offline", "broken"].includes(classifyError(failure.error, "message").kind);
     if (lastId !== null && api.resumeMessage && turn.status === "streaming" && broke && !this.abort.signal.aborted) {
-      const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((r) => { setTimeout(r, ms); }));
+      const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((r) => { window.setTimeout(r, ms); }));
       for (let i = 0; ; i++) {
         try {
           await api.resumeMessage(sid, lastId, onEvent, this.abort.signal, onId);

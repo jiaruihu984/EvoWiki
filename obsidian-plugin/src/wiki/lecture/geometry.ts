@@ -12,13 +12,13 @@ function glyphRects(target: HTMLElement): DOMRect[] {
   const rects: DOMRect[] = [];
   if (!target.isConnected || isFolded(target)) return rects;
   const walk = (node: Node): void => {
-    if (node instanceof HTMLElement || node instanceof SVGElement) {
+    if (node.instanceOf(HTMLElement) || node.instanceOf(SVGElement)) {
       const style = getComputedStyle(node);
       if (style.display === "none" || style.visibility === "hidden") return;
       // Display math is a full-width block: its formula (mjx-math) is the box.
       if (node.matches(ATOM)) { rects.push((node.querySelector("mjx-math") ?? node).getBoundingClientRect()); return; }
     }
-    if (node instanceof Text) {
+    if (node.instanceOf(Text)) {
       if (!node.data.trim()) return;
       const range = node.ownerDocument.createRange();
       range.selectNodeContents(node);

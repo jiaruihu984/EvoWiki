@@ -526,7 +526,7 @@ export class DemoWikiApi implements WikiApi {
   }
   /** 讲课 on a section without keys (s3 of p2): a visible 准备中, then keys and beats for its body. */
   async lectureKeys(pageId: string, sid: string): Promise<SectionOut> {
-    await new Promise((r) => setTimeout(r, 1200));
+    await new Promise((r) => window.setTimeout(r, 1200));
     return this.run("lectureKeys", [pageId, sid], () => {
       const s = this.section(pageId, sid);
       if (s.id === "s3") s.reading = { ...s.reading, ...DEMO_S3_LECTURE };
@@ -937,7 +937,7 @@ export class DemoWikiApi implements WikiApi {
     this.calls.push({ method, args });
     let first = true;
     await body(async (deliver) => {
-      if (!first && this.delayMs > 0) await new Promise((r) => setTimeout(r, this.delayMs));
+      if (!first && this.delayMs > 0) await new Promise((r) => window.setTimeout(r, this.delayMs));
       first = false;
       if (signal?.aborted) throw new AbortedError();
       deliver();
@@ -1133,7 +1133,7 @@ export class DemoAssistantApi extends FakeAssistantApi {
       onEvent(e);
       // asst.js: a row runs 0.6 s, the next step comes 0.1 s after it is done; a status line stays as long
       const ms = e.type === "status" || e.type === "tool_start" ? this.stepMs : e.type === "tool_end" ? this.stepMs / 6 : 0;
-      if (ms > 0) await new Promise((r) => setTimeout(r, ms));
+      if (ms > 0) await new Promise((r) => window.setTimeout(r, ms));
     }
     if (failed !== null) throw failed.error;
   }

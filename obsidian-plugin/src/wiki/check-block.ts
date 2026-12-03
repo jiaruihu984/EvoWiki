@@ -110,7 +110,7 @@ export class CheckBlockHub<T extends CheckSource = CheckSource> {
   private nextFrame(): void {
     if (this.framePending || typeof requestAnimationFrame !== "function") return;
     this.framePending = true;
-    requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
       this.framePending = false;
       if (!this.dirty) return;
       this.notify();

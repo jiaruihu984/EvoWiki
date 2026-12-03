@@ -6,7 +6,7 @@ type Attr = string | boolean | ((e: Event) => void);
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K, attrs: Record<string, Attr> = {}, ...children: Child[]
 ): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
+  const el = createEl(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (typeof v === "function") el.addEventListener(k.replace(/^on/, ""), v);
     else if (typeof v === "boolean") el.toggleAttribute(k, v);
@@ -15,8 +15,8 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   }
   for (const c of children) {
     if (c === null || c === undefined || c === false) continue;
-    if (typeof c === "function") el.append(localizedText(document.createTextNode(""), c));
-    else el.append(typeof c === "string" ? document.createTextNode(c) : c);
+    if (typeof c === "function") el.append(localizedText(activeDocument.createTextNode(""), c));
+    else el.append(typeof c === "string" ? activeDocument.createTextNode(c) : c);
   }
   return el;
 }

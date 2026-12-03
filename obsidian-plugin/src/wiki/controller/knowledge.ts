@@ -20,14 +20,14 @@ export class Knowledge {
   /** The star maps' shared store (built on first use), the K it last saw, and the pending debounced re-read. */
   starStore: StarMapStore | null = null;
   private starKSeen: KGridOut | null = null;
-  private starTimer: ReturnType<typeof setTimeout> | null = null;
+  private starTimer: number | null = null;
   private starUnsub: (() => void) | null = null;
   /** declareConcept calls running: they re-read the store once at the end instead of after every cell. */
   private conceptDeclares = 0;
 
   /** The controller's dispose: the pending re-read, the K subscription and the store end. */
   dispose(): void {
-    if (this.starTimer !== null) clearTimeout(this.starTimer);
+    if (this.starTimer !== null) window.clearTimeout(this.starTimer);
     this.starTimer = null;
     this.starUnsub?.(); this.starUnsub = null;
     this.starStore?.dispose();
@@ -194,8 +194,8 @@ export class Knowledge {
     this.starKSeen = k;
     const store = this.starStore;
     if (k === null || store === null || store.state.status === "idle" || this.conceptDeclares > 0) return;
-    if (this.starTimer !== null) clearTimeout(this.starTimer);
-    this.starTimer = setTimeout(() => { this.starTimer = null; if (!this.core.disposed) void store.refresh(); }, STAR_REREAD_MS);
+    if (this.starTimer !== null) window.clearTimeout(this.starTimer);
+    this.starTimer = window.setTimeout(() => { this.starTimer = null; if (!this.core.disposed) void store.refresh(); }, STAR_REREAD_MS);
   }
 
   /**

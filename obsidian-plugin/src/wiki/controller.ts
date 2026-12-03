@@ -170,7 +170,7 @@ export class WikiController {
       reloadRsi: () => this.rereadRsi(),
       engineShown: () => this._state.tab === "engine",
       writes: this.writesFeed(),
-      paintWrites: (w) => { if (typeof document !== "undefined") paintRunWrites(document, w); },
+      paintWrites: (w) => { paintRunWrites(activeDocument, w); },
     });
     this.core.watcher?.subscribe(() => this.revise.followReviseRuns());
     this.core.subscribe(() => this.revise.fetchDraftAssets());
@@ -204,7 +204,7 @@ export class WikiController {
 
   /** Aborts any stream; later results are ignored and queued syncs dropped. */
   dispose(): void {
-    if (this.changedTimer !== null) { clearTimeout(this.changedTimer); this.changedTimer = null; }
+    if (this.changedTimer !== null) { window.clearTimeout(this.changedTimer); this.changedTimer = null; }
     this.unsubDecisions();
     this.unWatch?.(); this.unWatch = null;
     const waiters = this.core.idleWaiters;
@@ -215,7 +215,7 @@ export class WikiController {
     this.core.pageToken++;
     this.core.disposed = true;
     this.blocks.warnUnsent();
-    for (const sl of this.core.sleepers) { clearTimeout(sl.timer); sl.resolve(); }
+    for (const sl of this.core.sleepers) { window.clearTimeout(sl.timer); sl.resolve(); }
     this.core.sleepers.clear();
     this.unsubConn();
     this.bot.dispose();
@@ -312,7 +312,7 @@ export class WikiController {
   }
 
   private reconciledOnLoad = false;
-  private changedTimer: ReturnType<typeof setTimeout> | null = null;
+  private changedTimer: number | null = null;
   private unWatch: (() => void) | null = null;
 
   /**
@@ -323,7 +323,7 @@ export class WikiController {
    */
   wikiChanged(): void {
     if (this.disposed || !this.deps.configured() || this.changedTimer !== null) return;
-    this.changedTimer = setTimeout(() => {
+    this.changedTimer = window.setTimeout(() => {
       this.changedTimer = null;
       if (this.disposed) return;
       void this.reads.loadProgress();

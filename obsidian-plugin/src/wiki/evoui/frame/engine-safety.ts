@@ -80,7 +80,7 @@ export function engineIsSafe(): boolean {
     console.error = () => undefined;
     try {
       for (const b of ESCAPE_BLOCKS) {
-        const mount = document.createElement("div");
+        const mount = window.document.createElement("div");   // the frame's own document: no Obsidian helpers in the frame
         try { render!.call(evoEngine(), b, mount); } catch { /* refused: fine */ }
         if ((mount.textContent ?? "").includes(SENTINEL)) { safe = false; break; }
       }

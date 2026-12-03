@@ -39,8 +39,7 @@ describe("the end block = app.js endBlock", () => {
     expect(b.querySelector("textarea")).toBeNull();
     expect(b.querySelector("input")).toBeNull();
     expect(q(b, ".ew-act").children).toHaveLength(1);
-    expect(next(el).className).toBe("ew-btn ew-primary ew-round");
-    expect(next(el).style.marginLeft).toBe("auto");
+    expect(next(el).className).toBe("ew-btn ew-primary ew-round ew-u-push-right");
     expect(el.textContent).not.toContain("根据反馈修改");
     expect(el.textContent).not.toContain("将这次反馈用于优化后续内容");
     expect(line(el)).toBeNull();

@@ -34,6 +34,7 @@ const KEYS = new Set(["asset", "alt", "title", "author", "license", "license_url
 
 /** An http(s) URL without whitespace or control characters; "" for anything else (shown as plain text then). */
 export function safeUrl(u: string): string {
+  // eslint-disable-next-line no-control-regex -- a URL with a control character is refused
   return /^https?:\/\/[^\s\u0000-\u001f\u007f"'<>]+$/i.test(u) && u.length <= 500 ? u : "";
 }
 

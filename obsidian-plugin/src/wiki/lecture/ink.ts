@@ -11,7 +11,8 @@ const BOX_X = 12, BOX_Y = 4;
 export class LectureInk {
   readonly layer: HTMLElement;
   private readonly dot: HTMLElement;
-  private readonly position: string;
+  /** Whether the container is positioned (relative) by the ink: it is a static box. */
+  private readonly positioned: boolean;
   private readonly observer: ResizeObserver | null;
   private animations: Animation[] = [];
   private marks: InkMark[] = [];
@@ -22,8 +23,8 @@ export class LectureInk {
   private last = { x: 0, y: 0 };
 
   constructor(private readonly container: HTMLElement, observed: HTMLElement) {
-    this.position = container.style.position;
-    if (getComputedStyle(container).position === "static" || !getComputedStyle(container).position) container.style.position = "relative";
+    this.positioned = getComputedStyle(container).position === "static" || !getComputedStyle(container).position;
+    if (this.positioned) container.classList.add("ew-u-relative");
     this.layer = container.ownerDocument.createElement("div");
     this.layer.className = "evowiki-lecture-ink";
     this.layer.setAttribute("aria-hidden", "true");
@@ -44,7 +45,7 @@ export class LectureInk {
   private readonly observed: HTMLElement;
 
   private readonly schedule = (): void => {
-    if (!this.frame) this.frame = requestAnimationFrame(() => { this.frame = 0; this.render(this.animating); });
+    if (!this.frame) this.frame = window.requestAnimationFrame(() => { this.frame = 0; this.render(this.animating); });
   };
 
   set(marks: InkMark[], animate = true): void { this.marks = marks; this.render(animate); }
@@ -121,12 +122,12 @@ export class LectureInk {
   destroy(): void {
     this.dead = true; ++this.run;
     this.animations.forEach((a) => a.cancel());
-    cancelAnimationFrame(this.frame);
+    window.cancelAnimationFrame(this.frame);
     this.observer?.disconnect();
     this.container.removeEventListener("scroll", this.schedule);
     this.container.ownerDocument.defaultView?.removeEventListener("resize", this.schedule);
     this.observed.removeEventListener("load", this.schedule, true);
     this.observed.removeEventListener("toggle", this.schedule, true);
-    this.layer.remove(); this.container.style.position = this.position;
+    this.layer.remove(); if (this.positioned) this.container.classList.remove("ew-u-relative");
   }
 }

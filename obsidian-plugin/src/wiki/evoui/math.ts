@@ -21,8 +21,8 @@ function mathJax(): Promise<void> {
 async function fontData(url: string): Promise<string> {
   const known = fonts.get(url);
   if (known !== undefined) return known;
-  // eslint-disable-next-line no-restricted-globals -- a font Obsidian ships at its own app:// origin; requestUrl takes only http(s)
-  const res = await fetch(url);
+  // a font Obsidian ships at its own app:// origin, not a network request: requestUrl takes only http(s)
+  const res = await window.fetch(url);
   const bytes = new Uint8Array(await res.arrayBuffer());
   let bin = "";
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

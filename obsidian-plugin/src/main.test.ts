@@ -258,11 +258,11 @@ describe("personal wiki wiring", () => {
     expect(regOf(r.p).mock.calls.map((c) => c[0] as unknown)).toEqual(["evowiki-check", "embedded-html", "evoui", "evowiki-image"]);
   });
 
-  it("embedded-html: already registered by another plugin → caught, one console.info, no warning or Notice", async () => {
+  it("embedded-html: already registered by another plugin → caught, one console.debug, no warning or Notice", async () => {
     const r = loadRig();
     const reg = vi.fn((lang: string) => { if (lang === "embedded-html") throw new Error("already registered"); });
     Object.assign(r.p, { registerMarkdownCodeBlockProcessor: reg });
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const info = vi.spyOn(console, "debug").mockImplementation(() => undefined);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const shown = ewNotices().length;
     await r.p.onload();
@@ -274,11 +274,11 @@ describe("personal wiki wiring", () => {
     info.mockRestore(); warn.mockRestore();
   });
 
-  it("evoui: another plugin already has the language → caught, one console.info, embedded-html still registered", async () => {
+  it("evoui: another plugin already has the language → caught, one console.debug, embedded-html still registered", async () => {
     const r = loadRig();
     const reg = vi.fn((lang: string) => { if (lang === "evoui") throw new Error("already registered"); });
     Object.assign(r.p, { registerMarkdownCodeBlockProcessor: reg });
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const info = vi.spyOn(console, "debug").mockImplementation(() => undefined);
     await r.p.onload();
     expect(() => layoutReady(r.p)).not.toThrow();
     expect(reg.mock.calls.map((c) => c[0])).toEqual(["evowiki-check", "embedded-html", "evoui", "evowiki-image"]);

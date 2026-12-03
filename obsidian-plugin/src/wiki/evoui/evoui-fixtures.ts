@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(process.cwd(), "..");
-const json = (rel: string): unknown => JSON.parse(readFileSync(join(root, rel), "utf8").replace(/^﻿/, "")) as unknown;
+const json = (rel: string): unknown => JSON.parse(readFileSync(join(root, rel), "utf8").replace(/^\uFEFF/, "")) as unknown;
 
 /**
  * D1's original example pair (a variance slider and a quiz): obsidian-plugin/test/fixtures/evoui/examples.json, the

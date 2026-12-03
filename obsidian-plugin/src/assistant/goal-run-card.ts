@@ -104,4 +104,4 @@ export function buildGoalRunCard(run: GoalRun, h: GoalRunHooks): HTMLElement | n
   return c;
 }
 
-function left(b: HTMLButtonElement): HTMLButtonElement { b.style.alignSelf = "flex-start"; return b; }
+function left(b: HTMLButtonElement): HTMLButtonElement { b.classList.add("ew-u-self-start"); return b; }

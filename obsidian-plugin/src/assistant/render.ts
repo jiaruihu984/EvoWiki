@@ -118,7 +118,7 @@ const STREAM_RENDER_MS = 120;
 /** A streamed re-render waits at most this long for the renderer (an image never resolves off-screen). */
 const STREAM_WAIT_MS = 150;
 /** A part of an answer still streaming: its element, the text so far and what was last rendered. */
-interface LiveAnswer { body: HTMLElement; text: string; rendered: string; at: number; busy: boolean; timer: ReturnType<typeof setTimeout> | undefined }
+interface LiveAnswer { body: HTMLElement; text: string; rendered: string; at: number; busy: boolean; timer: number | undefined }
 /** app.js grow(): the textarea grows with its text up to this height. */
 const GROW_MAX_PX = 160;
 const HTTP_URL = /^https?:\/\//i;
@@ -244,7 +244,7 @@ export class AssistantRenderer {
   private readonly hist = el("div", "hist");
   private readonly search: HTMLInputElement;
   private readonly hlist = el("div", "hlist");
-  private searchTimer: ReturnType<typeof setTimeout> | null = null;
+  private searchTimer: number | null = null;
   private seenQ = "";
   private wasOpen = false;
 
@@ -272,8 +272,8 @@ export class AssistantRenderer {
     const sq = el("input");
     sq.type = "text"; sq.id = `${ta.id}-hist-q`; localizedAttribute(sq, "placeholder", () => (C.searchHistory));
     sq.oninput = () => {
-      if (this.searchTimer !== null) clearTimeout(this.searchTimer);
-      this.searchTimer = setTimeout(() => { this.searchTimer = null; this.actions.searchHistory(sq.value); }, SEARCH_DEBOUNCE_MS);
+      if (this.searchTimer !== null) window.clearTimeout(this.searchTimer);
+      this.searchTimer = window.setTimeout(() => { this.searchTimer = null; this.actions.searchHistory(sq.value); }, SEARCH_DEBOUNCE_MS);
     };
     this.search = sq;
     this.hist.append(sq, this.hlist);
@@ -305,7 +305,7 @@ export class AssistantRenderer {
     this.root.append(this.head, this.thread, this.composer);
     this.thread.addEventListener("scroll", () => { this.stick = this.atEnd(); }, { passive: true });
     // an entrance plays once: a node moved later (re-inserted) must not play it again
-    this.root.addEventListener("animationend", (e) => { if (e.target instanceof HTMLElement) e.target.classList.remove("ew-enter", "ew-fade"); });
+    this.root.addEventListener("animationend", (e) => { (e.target as Element).classList.remove("ew-enter", "ew-fade"); });   // an animation's target is an element
     // an image (or other media) that loads late grows the thread: a thread that follows its end keeps following it
     this.thread.addEventListener("load", () => { this.pin(); }, true);
     this.dropTarget(this.root);
@@ -364,7 +364,7 @@ export class AssistantRenderer {
       : req.k === "rule" ? card?.querySelector<HTMLTextAreaElement>(".ew-rule-draft")
       : card?.querySelector<HTMLElement>(`.ew-alist.ew-drag li[data-k="${req.k}"]`);
     target?.focus();
-    if (req.k === "rule" && target instanceof HTMLTextAreaElement) target.setSelectionRange(req.start ?? 0, req.end ?? 0);
+    if (req.k === "rule" && target?.instanceOf(HTMLTextAreaElement)) target.setSelectionRange(req.start ?? 0, req.end ?? 0);
   }
 
   /** Header (title, clock toggle) and which body shows: the conversation or the history list. */
@@ -578,8 +578,10 @@ export class AssistantRenderer {
   /** app.js grow(): height follows the text, at most 160 px. */
   private grow(): void {
     const ta = this.textarea;
-    ta.style.height = "auto";
-    ta.style.height = `${Math.min(ta.scrollHeight, GROW_MAX_PX)}px`;
+    ta.classList.add("ew-u-measure-h");   // height:auto while its text's height is read
+    const h = ta.scrollHeight;
+    ta.classList.remove("ew-u-measure-h");
+    ta.style.height = `${Math.min(h, GROW_MAX_PX)}px`;
   }
 
   private onKey(e: KeyboardEvent): void {
@@ -746,7 +748,7 @@ export class AssistantRenderer {
       if (this.cache.get(list[list.length - 1]!.id)?.run === latest) { if (latest.box.parentElement !== latest.home) latest.home.append(latest.box); } else els.push(latest.box);
     }
     for (const id of [...this.cache.keys()]) if (!seen.has(id)) this.cache.delete(id);
-    for (const [k, live] of this.liveAnswers) if (!seen.has(k.split("|")[0]!)) { clearTimeout(live.timer); this.liveAnswers.delete(k); }
+    for (const [k, live] of this.liveAnswers) if (!seen.has(k.split("|")[0]!)) { window.clearTimeout(live.timer); this.liveAnswers.delete(k); }
     for (const k of [...this.doneBodies.keys()]) if (!seen.has(k.split("|")[0]!)) this.doneBodies.delete(k);
     for (const id of [...this.userEls.keys()]) if (!seen.has(id)) this.userEls.delete(id);
     for (const id of [...this.rows.keys()]) if (!seen.has(id)) this.rows.delete(id);
@@ -1017,7 +1019,7 @@ export class AssistantRenderer {
     const key = `${t.id}|${start}`;
     const live = this.liveAnswers.get(key);
     if (t.status !== "streaming" && live) {     // the same element: the end of the stream does not flash raw text
-      clearTimeout(live.timer);
+      window.clearTimeout(live.timer);
       this.liveAnswers.delete(key);
       // the full wait once more (the last streamed render may have cut a slow part short)
       void Promise.resolve(this.renderMarkdown(live.body, this.cited(text))).then(() => { this.pin(); }, () => undefined);
@@ -1047,7 +1049,7 @@ export class AssistantRenderer {
     if (live.busy || live.timer !== undefined || live.text === live.rendered) return;
     const wait = live.at + STREAM_RENDER_MS - Date.now();
     if (wait > 0) {
-      live.timer = setTimeout(() => { live.timer = undefined; this.renderLive(key, live); }, wait);
+      live.timer = window.setTimeout(() => { live.timer = undefined; this.renderLive(key, live); }, wait);
       return;
     }
     live.rendered = live.text; live.at = Date.now(); live.busy = true;
@@ -1070,8 +1072,8 @@ export class AssistantRenderer {
   }
 
   /** A citation in a rendered answer: opens the original at its page; a material deleted meanwhile shows as deleted at once. */
-  private citationClick(e: Event): void {
-    const a = e.target instanceof Element ? e.target.closest<HTMLElement>("a.ew-cite[data-source]") : null;
+  private citationClick(e: MouseEvent): void {
+    const a = e.targetNode?.instanceOf(Element) ? e.targetNode.closest<HTMLElement>("a.ew-cite[data-source]") : null;
     if (a === null) return;
     e.preventDefault();
     const open = this.actions.openCitation;
@@ -1380,7 +1382,7 @@ function elapsedSpan(since: number): HTMLElement {
   const span = el("span", "elapsed", elapsedText(Date.now() - since));
   const timer = window.setInterval(() => {
     if (span.isConnected) span.textContent = elapsedText(Date.now() - since);
-    else clearInterval(timer);
+    else window.clearInterval(timer);
   }, 1000);
   return span;
 }

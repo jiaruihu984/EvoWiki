@@ -24,9 +24,7 @@ const loaded = { ...INITIAL_WIKI_STATE, conn: "online" as const, catalog: { ...r
 describe("todayView: the body and its blocks in order", () => {
   it("an .ew-side-body (full height, border-box) with 待办事项, 想学点新的？ and 知识图谱; never 需要你看的 (user review: 个性化 has it)", () => {
     const { root } = draw(loaded);
-    expect(root.className).toBe("ew-side-body");
-    expect(root.style.height).toBe("100%");
-    expect(root.style.boxSizing).toBe("border-box");
+    expect(root.className).toBe("ew-side-body ew-u-full-h");   // height 100%, border-box
     expect([...root.children].map((c) => (c as HTMLElement).dataset.section)).toEqual(["next", "learn", "map"]);
     const waiting = RSI_CHANGES.filter((c) => c.patch_id === "pb4");
     const pending = [{ proposal_id: "pr1", confirm_reason: "needs_user", proposal: { op: "collapse" } }];
@@ -51,11 +49,10 @@ describe("todayView: the body and its blocks in order", () => {
     const blk = root.querySelector<HTMLElement>("[data-section=map]")!;
     expect(blk.className).toBe("ew-blk");
     const row = blk.firstElementChild as HTMLElement;
-    expect(row.className).toBe("ew-row");
-    expect(row.style.justifyContent).toBe("space-between");
+    expect(row.className).toBe("ew-row ew-u-between");
     const h2 = row.querySelector("h2")!;
     expect(h2.textContent).toBe("知识图谱");
-    expect(h2.getAttribute("style")).toBe("font-size:15px;margin:0");
+    expect(h2.className).toBe("ew-u-map-title");   // 15px, margin 0
     expect([...blk.children].slice(1)).toEqual([mini]);
   });
 
@@ -79,8 +76,7 @@ describe("todayView: the body and its blocks in order", () => {
 
   it("个性化: .ew-side-body.ew-pz (the demo engineView), full height", () => {
     const b = renderEngine(loaded, fakeActions());
-    expect(b.className).toBe("ew-side-body ew-pz");
-    expect(b.style.height).toBe("100%");
+    expect(b.className).toBe("ew-side-body ew-pz ew-u-full-h");
   });
 });
 
@@ -239,7 +235,7 @@ describe("in-place review (reviewCard)", () => {
     const { root, a } = draw(today([check("k")], { review: active }));
     expect(root.querySelector(".ew-rv-q")?.textContent).toBe("题目k");
     const box = root.querySelector<HTMLElement>(".ew-check")!;
-    expect(box.getAttribute("style")).toBe("border: 0px; padding: 0px; margin: 0px;");
+    expect(box.className).toBe("ew-check ew-u-bare");   // border 0, padding 0, margin 0
     const opts = btns(box, ".ew-opts > button");
     expect(opts.map((o) => o.textContent)).toEqual(["A. 甲", "B. 乙", "C. 丙", "不知道"]);
     expect(opts.map((o) => o.className)).toEqual(["ew-o", "ew-o", "ew-o", "ew-o ew-idk"]);
@@ -343,7 +339,7 @@ describe("想学点新的？ (learnCard)", () => {
     expect(hd.querySelector("h2")?.textContent).toBe("你想学什么？");
     expect(hd.querySelector(".ew-lquote")).toBeNull();
     const row = c.querySelector<HTMLElement>(".ew-row")!;
-    expect(row.style.flexWrap).toBe("nowrap");
+    expect(row.classList.contains("ew-u-flex-nowrap")).toBe(true);
     expect(row.querySelector("input")?.placeholder).toBe("贝叶斯定理、傅里叶变换");
     const start = btn(row, "[data-action=learn-start]");
     expect([start.className, start.textContent, start.disabled]).toEqual(["ew-btn ew-primary", "开始学习", false]);

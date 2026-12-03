@@ -48,10 +48,10 @@ const FRAME_MS = 7000;
 
 /** A box over `rect` (viewport coordinates) inside `scroller`, framed; gone after the frame fades. */
 function overlay(scroller: HTMLElement, rect: { top: number; left: number; width: number; height: number }): void {
-  document.querySelectorAll(".evowiki-sec-frame").forEach((x) => x.remove());
-  if (getComputedStyle(scroller).position === "static") scroller.style.position = "relative";
+  activeDocument.querySelectorAll(".evowiki-sec-frame").forEach((x) => x.remove());
+  if (getComputedStyle(scroller).position === "static") scroller.classList.add("ew-u-relative");
   const sr = scroller.getBoundingClientRect();
-  const box = document.createElement("div");
+  const box = createDiv();
   box.className = "evowiki-sec-frame";
   box.setAttribute("aria-hidden", "true");
   box.style.top = `${rect.top - sr.top + scroller.scrollTop}px`;

@@ -29,6 +29,7 @@ export class Component {
 }
 export class MarkdownRenderChild extends Component { constructor(public containerEl: HTMLElement) { super(); } }
 export class TFile { path = ""; basename = ""; extension = "md"; }
+export class View {}
 export class MarkdownView { file: TFile | null = null; }
 /** Obsidian's menu: records the items added and where it was shown (section-menu-view.ts). */
 /** One entry of a Menu (the tests read these); `submenu` is set when the item opened one. */

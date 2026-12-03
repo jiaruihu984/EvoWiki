@@ -130,9 +130,9 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
 
   const load = (): void => {
     // 加载中 only for a slow read: shown at once, it made the section jump on every 设置 open (the read is usually quick)
-    const slow = setTimeout(() => { if (alive) body.replaceChildren(el("div", "muted", () => (USAGE_COPY.loading))); }, LOADING_DELAY_MS);
-    Promise.all([client.usage(), client.settings()]).then(([u, s]) => { clearTimeout(slow); if (alive) drawForm(u, s); },
-      (e: unknown) => { clearTimeout(slow); if (alive) readFailed(body, e, load); });
+    const slow = window.setTimeout(() => { if (alive) body.replaceChildren(el("div", "muted", () => (USAGE_COPY.loading))); }, LOADING_DELAY_MS);
+    Promise.all([client.usage(), client.settings()]).then(([u, s]) => { window.clearTimeout(slow); if (alive) drawForm(u, s); },
+      (e: unknown) => { window.clearTimeout(slow); if (alive) readFailed(body, e, load); });
   };
   load();
   return handle;

@@ -58,7 +58,7 @@ export { qTip };
 
 /** 删去 / 新增 marks (`<del>` / `<ins>`; the CSS adds the hidden 删去：/ 新增： for screen readers). */
 function marked(parent: HTMLElement, ops: readonly DiffOp[]): void {
-  for (const [k, t] of ops) parent.append(k === "=" ? document.createTextNode(t) : el(k === "-" ? "del" : "ins", "", t));
+  for (const [k, t] of ops) parent.append(k === "=" ? activeDocument.createTextNode(t) : el(k === "-" ? "del" : "ins", "", t));
 }
 
 /** app.js srcNote: the 和资料不同 label, then the text. */
@@ -207,7 +207,7 @@ function slots(viewEl: HTMLElement): { parent: HTMLElement; before: Node | null 
   for (const sizer of viewEl.querySelectorAll<HTMLElement>(".markdown-preview-view .markdown-preview-sizer")) {
     const head = sizer.querySelector(":scope > .mod-header") ?? sizer.querySelector(`:scope > .${HEADER_CLASS}`);
     let before = head !== null ? head.nextSibling : sizer.querySelector(":scope > .markdown-preview-pusher")?.nextSibling ?? sizer.firstChild;
-    while (before instanceof HTMLElement && before.classList.contains(REVBAR_CLASS)) before = before.nextSibling;
+    while (before?.instanceOf(HTMLElement) && before.classList.contains(REVBAR_CLASS)) before = before.nextSibling;
     out.push({ parent: sizer, before });
   }
   for (const content of viewEl.querySelectorAll<HTMLElement>(".markdown-source-view .cm-sizer > .cm-contentContainer")) {
@@ -358,7 +358,7 @@ export class TrackWidget extends WidgetType {
   // a real block box (CodeMirror measures it); the display:contents host goes inside. `markdown-rendered`: the rendered
   // paragraphs get the note's own Markdown styles (lists, code) as in Reading view
   override toDOM(): HTMLElement {
-    const w = document.createElement("div");
+    const w = createDiv();
     w.className = "evowiki-trk-widget markdown-rendered";
     // what the renderer attaches (math, embeds) lives as long as this widget's DOM
     const owner = new Component();
@@ -414,15 +414,15 @@ export function reviseEditorExtension(hub: ReviseHub, render: OwnedRender): Exte
   });
   // the ledger moved (a draft is ready, confirmed, cancelled): the field is rebuilt when this document's marks change
   const follow = ViewPlugin.define((view) => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let timer: number | null = null;
     const unsub = hub.subscribe(() => {
       if (timer !== null) return;
-      timer = setTimeout(() => {
+      timer = window.setTimeout(() => {
         timer = null;
         if (sigOf(view.state, hub, render) !== view.state.field(field).sig) view.dispatch({ effects: refresh.of(null) });
       }, 0);
     });
-    return { destroy() { unsub(); if (timer !== null) clearTimeout(timer); } };
+    return { destroy() { unsub(); if (timer !== null) window.clearTimeout(timer); } };
   });
   return [field, follow];
 }

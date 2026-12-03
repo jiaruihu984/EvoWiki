@@ -56,7 +56,7 @@ export class StartPageView extends ItemView {
     note.append(el("h1", null, () => (this.page.title || WIKI_COPY.unnamedPage)), meta, row);
     const scroll = el("div", "scroll");
     scroll.append(note);
-    const root = document.createElement("div");
+    const root = createDiv();
     root.className = "ew";
     root.append(scroll);
     this.contentEl.replaceChildren(root);

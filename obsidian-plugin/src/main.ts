@@ -1,6 +1,6 @@
 import { pickNotesFolder } from "./ui/folder-picker";
 import { resolveProfilePath } from "./wiki/profile-path";
-import { type App, type Command, type Component, getLanguage, type MarkdownPostProcessorContext, MarkdownRenderChild, MarkdownRenderer, MarkdownView, normalizePath, Notice, Plugin, TFile, type WorkspaceLeaf } from "obsidian";
+import { type App, type Command, type Component, getLanguage, type MarkdownPostProcessorContext, MarkdownRenderChild, MarkdownRenderer, MarkdownView, normalizePath, Notice, Plugin, TFile, View, type WorkspaceLeaf } from "obsidian";
 import { AccountCheck } from "./account";
 import { EvoWikiClient } from "./api/client";
 import { nodeStreamTransport } from "./api/transport-node-sse";
@@ -167,7 +167,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
    * notes just left (by path; canceled when the note becomes active again before its delay is over).
    */
   private editWatch: { path: string; pageId: string } | null = null;
-  private readonly leaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly leaveTimers = new Map<string, number>();
   /** The learner profile note 「我」 kept in step with the server's copy (null: the demo fixture, no server). */
   private profile: ProfileNote | null = null;
   /** 设置 surfaces told after a new server / user id (SettingsHost.onIdentityChange). */
@@ -199,7 +199,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
       new Notice(COPY.dataUnreadable(`${this.manifest.dir}/data.json`), 0);
       return;
     }
-    this.register(phaseLockLoops(document.body));
+    this.register(phaseLockLoops(activeDocument.body));
     // Dev only (plugin data `fixture: "demo"`): the real wiki, assistant and usage section on the demo's data.
     setUiLanguage(this.data.bootstrapLanguage ?? localeOf(obsidianLocale()));
     this.register(onLanguageChange(() => {
@@ -321,12 +321,12 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
       (pageId) => { void this.wikiController().openWikiPage(pageId); },
       (pageId) => { if (!this.wikiDemo) void this.wikiController().openRevise(pageId); });
     assistantHost.reviewLive = () => this.wiki?.state.review.active === true;
-    assistantHost.reviewCard = () => {
+    assistantHost.reviewCard = (owner) => {
       const c = this.wikiController();
       // a reloaded chat: the round is read when its card is first drawn
       if (c.state.review.today.kind === "idle") queueMicrotask(() => { void c.init().then(() => c.refreshToday()); });
       return renderChatReview(c.state, { ...wikiActions(() => c), startReview: () => void c.startChatReview() },
-        { renderMarkdown: (el, md) => { void MarkdownRenderer.render(this.app, md, el, "", this); }, names: c.names });
+        { renderMarkdown: (el, md) => { void MarkdownRenderer.render(this.app, md, el, "", owner); }, names: c.names });
     };
     // The old standalone view stays registered (a saved layout may restore it); nothing opens it any more (Task 8).
     this.registerView(ASSISTANT_VIEW_TYPE, (leaf) => new AssistantView(leaf, this.assistant, assistantHost));
@@ -355,13 +355,16 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
 
     // What is selected in the note is what he means by 这句: the composer shows it as the quote (× takes it off); 问 sends it. Focus in the sidebar keeps it.
     let selectionTimer: number | null = null;
-    this.registerDomEvent(document, "selectionchange", () => {
+    this.registerDomEvent(activeDocument, "selectionchange", () => {
       if (selectionTimer !== null) window.clearTimeout(selectionTimer);
       selectionTimer = window.setTimeout(() => { selectionTimer = null; this.selectionToChat(); }, 120);
     });
     this.registerView(WIKI_VIEW_TYPE, (leaf) => new WikiView(leaf, this.wikiController(), wikiActions(() => this.wikiController(),
       () => (this.wikiDemo ? Promise.resolve() : this.reconnect())),
-      (v) => ({ renderMarkdown: (el, md) => { void MarkdownRenderer.render(this.app, md, el, "", v); }, names: this.wikiController().names }),
+      (v) => ({ renderMarkdown: (el, md) => { void MarkdownRenderer.render(this.app, md, el, "", v); }, names: this.wikiController().names,
+        ...(this.data.localSetup || this.fixture !== null ? {} : { installUrl: () => (uiLanguage() === "zh"
+          ? "https://github.com/jiaruihu984/EvoWiki/blob/master/README.md#安装"
+          : "https://github.com/jiaruihu984/EvoWiki/blob/master/README.en.md#installation") }) }),
       // 助手 tab: the one assistant controller (Ruling R8.1), the same panel the old view mounts.
       // The Bot's page chips ride in through a narrow source (reads this.wiki; never builds a controller).
       (v) => new AssistantPanel(this.assistant, assistantHost, v, {
@@ -600,7 +603,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     // B5 reading time: active reading of a wiki note is counted every few seconds and sent in batches (ReadingReporter).
     this.registerInterval(window.setInterval(() => this.reading.tick(), READING_TICK_MS));
     for (const ev of ["keydown", "mousedown", "mousemove", "wheel", "touchstart"] as const) {
-      this.registerDomEvent(document, ev, () => this.reading.activity(), { passive: true, capture: true });
+      this.registerDomEvent(activeDocument, ev, () => this.reading.activity(), { passive: true, capture: true });
     }
     this.registerDomEvent(window, "blur", () => { void this.reading.flush(); });
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => { void this.reading.flush(); }));
@@ -648,7 +651,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   private readonly reading = new ReadingReporter({
     now: () => Date.now(),
     currentPage: () => this.activeWikiPageId(),
-    attentive: () => document.visibilityState === "visible" && document.hasFocus(),
+    attentive: () => activeDocument.visibilityState === "visible" && activeDocument.hasFocus(),
     canSend: () => this.wiki !== null && !this.wikiDemo && this.wiki.canReportReading(),
     send: (id, entries) => (this.wiki === null ? Promise.reject(new Error("no wiki")) : this.wiki.reportReading(id, entries)),
     newBatchId: () => `rd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
@@ -695,7 +698,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     void this.wikiController().refreshToday();   // 待办事项 reads the Bot list too; init does not
     await ws.revealLeaf(leaf);
     // revealLeaf may make the sidebar leaf active: the focus goes back to the note the user was in.
-    if (active !== null && ws.activeLeaf !== active.leaf) ws.setActiveLeaf(active.leaf, { focus: true });
+    if (active !== null && ws.getActiveViewOfType?.(View)?.leaf !== active.leaf) ws.setActiveLeaf(active.leaf, { focus: true });
     // The note restored with the layout opened before the plugin listened: the wiki follows it now (no file-open comes).
     if (active?.file) this.followWikiNote(active.file);
   }
@@ -714,7 +717,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     this.headerWatch.clear();
     for (const stop of this.barWatch.values()) stop();
     this.barWatch.clear();
-    for (const t of this.leaveTimers.values()) clearTimeout(t);
+    for (const t of this.leaveTimers.values()) window.clearTimeout(t);
     this.leaveTimers.clear();
     this.wiki?.dispose();
     this.treeMarker.dispose();
@@ -907,7 +910,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     window.setTimeout(() => { try { frameSection(v, text, from); } catch (e) { console.warn("EvoWiki: could not frame the section", e); } }, 150);
   }
 
-  /** The embedded-html code block processor; quiet (one console.info) when another plugin already has the language. */
+  /** The embedded-html code block processor; quiet (one console.debug) when another plugin already has the language. */
   private registerEmbedProcessor(): void {
     try {
       this.registerMarkdownCodeBlockProcessor(EMBED_FENCE, (source, el, ctx) => {
@@ -916,7 +919,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
         ctx.addChild(child);
       });
     } catch {
-      console.info("EvoWiki: embedded-html blocks are drawn by another plugin");
+      console.debug("EvoWiki: embedded-html blocks are drawn by another plugin");
     }
     try {
       this.registerMarkdownCodeBlockProcessor(EVOUI_FENCE, (source, el, ctx) => {
@@ -925,7 +928,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
         ctx.addChild(child);
       });
     } catch {
-      console.info("EvoWiki: evoui blocks are drawn by another plugin");
+      console.debug("EvoWiki: evoui blocks are drawn by another plugin");
     }
     try {
       this.registerMarkdownCodeBlockProcessor(IMAGE_FENCE, (source, el, ctx) => {
@@ -934,7 +937,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
         ctx.addChild(child);
       });
     } catch {
-      console.info("EvoWiki: evowiki-image blocks are drawn by another plugin");
+      console.debug("EvoWiki: evowiki-image blocks are drawn by another plugin");
     }
   }
 
@@ -1229,7 +1232,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     this.lastActivePath = null;
     this.pendingFollow = null;
     // A leave report still due belongs to the old server / user: dropped, never sent to the new one.
-    for (const t of this.leaveTimers.values()) clearTimeout(t);
+    for (const t of this.leaveTimers.values()) window.clearTimeout(t);
     this.leaveTimers.clear();
     this.editWatch = null;
   }
@@ -1291,7 +1294,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     if (prev !== null && prev.path === path) return;
     if (path !== null) {
       const due = this.leaveTimers.get(path);
-      if (due !== undefined) { clearTimeout(due); this.leaveTimers.delete(path); }
+      if (due !== undefined) { window.clearTimeout(due); this.leaveTimers.delete(path); }
     }
     this.editWatch = null;
     if (f !== null && f.extension === "md") {
@@ -1301,8 +1304,8 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     }
     if (prev === null) return;
     const old = this.leaveTimers.get(prev.path);
-    if (old !== undefined) clearTimeout(old);
-    this.leaveTimers.set(prev.path, setTimeout(() => {
+    if (old !== undefined) window.clearTimeout(old);
+    this.leaveTimers.set(prev.path, window.setTimeout(() => {
       this.leaveTimers.delete(prev.path);
       if (!this.wikiDemo) void this.wikiController().noteLeft(prev.path, prev.pageId);
     }, LEAVE_DELAY_MS));
@@ -1679,15 +1682,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
 
 }
 
-/**
- * Obsidian's UI language: getLanguage() (Obsidian 1.8+); before that the "language" key Obsidian keeps in localStorage
- * (absent = English).
- */
+/** Obsidian's UI language (getLanguage, Obsidian 1.8+; the manifest's minAppVersion is later). */
 function obsidianLocale(): string {
-  try {
-    if (typeof getLanguage === "function") return getLanguage();
-    return window.localStorage.getItem("language") ?? "en";
-  } catch {
-    return "en";
-  }
+  return getLanguage();
 }

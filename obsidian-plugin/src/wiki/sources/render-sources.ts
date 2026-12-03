@@ -80,7 +80,7 @@ function card(s: WikiState, x: SourceOut, a: WikiActions, off: boolean): HTMLDiv
     i.value = ui.renameDraft;
     i.id = "src-rename";
     localizedAttribute(i, "aria-label", () => (SOURCES_COPY.renameLabel));
-    i.style.flex = "1";
+    i.classList.add("ew-u-flex1");
     i.addEventListener("input", () => a.sourceSetRenameDraft(i.value));
     i.addEventListener("keydown", (e) => {
       if (e.key === "Enter") a.sourceCommitRename();
@@ -89,7 +89,7 @@ function card(s: WikiState, x: SourceOut, a: WikiActions, off: boolean): HTMLDiv
     const save = btn(() => (SOURCES_COPY.save), "sm primary", () => a.sourceCommitRename());
     save.disabled = off;
     hd.append(i, save);
-    window.setTimeout(() => { if (i.isConnected && (document.activeElement === null || document.activeElement === document.body)) i.focus(); }, 20);
+    window.setTimeout(() => { if (i.isConnected && (activeDocument.activeElement === null || activeDocument.activeElement === activeDocument.body)) i.focus(); }, 20);
   } else {
     const label = KIND_LABEL[x.kind];
     const t = el("div", "ci-t src-t", x.title);
@@ -169,7 +169,7 @@ function card(s: WikiState, x: SourceOut, a: WikiActions, off: boolean): HTMLDiv
 
 /** The small + after the title 资料, beside the fold's button (so it never folds): pick files, also while folded. */
 export function sourcesAddControl(s: WikiState, a: WikiActions): HTMLElement {
-  const pick = document.createElement("input");      // never in the page: only its file dialog is seen
+  const pick = createEl("input");      // never in the page: only its file dialog is seen
   pick.type = "file";
   pick.multiple = true;
   pick.onchange = () => { const files = [...(pick.files ?? [])]; pick.value = ""; if (files.length > 0) a.sourcesAdd(files); };

@@ -5,7 +5,7 @@ import { startFrame } from "./runtime";
 
 export const inlineTransport: MakeTransport = (host, receive): FrameTransport => {
   const boot = crypto.getRandomValues(new Uint32Array(4)).join("-");
-  const mount = document.createElement("div");
+  const mount = createDiv();
   mount.className = "evowiki-evoui evowiki-evoui-framed";
   host.append(mount);
   const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;

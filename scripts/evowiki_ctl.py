@@ -648,8 +648,9 @@ def step_plugin(paths: Paths, port: int) -> None:
     check_vault(paths.vault, paths.main)
     _bounded_path(paths.plugin_dest, paths.vault)
     marker = paths.plugin_dest / ".evowiki-install.json"
+    # A plugin installed from Obsidian's community directory has no marker: this instance takes it over (data.json kept).
     if ((marker.exists() or any((paths.plugin_dest / name).exists() for name in PLUGIN_FILES))
-            and not _owned_marker(marker, paths.main)):
+            and not _owned_marker(marker, paths.main) and not (not marker.exists() and _directory_install(paths.plugin_dest))):
         raise Refused(cli_format('插件由另一个目录安装或记录损坏：{p0}；先从原目录卸载插件，再重试 up', p0=paths.plugin_dest))
     if paths.plugin_dest.exists() and any(p.is_symlink() or p.is_junction() for p in paths.plugin_dest.rglob("*")):
         raise Refused("插件目录含外部链接；请先移走链接并保留 data.json，再重试 up")
@@ -1117,6 +1118,14 @@ def cmd_down(paths: Paths, args) -> int:
             state.pop("db", None)
     save_state(paths.state, state)
     return 0
+
+
+def _directory_install(dest: Path) -> bool:
+    """An EvoWiki plugin from Obsidian's community directory: its own manifest, no install marker."""
+    try:
+        return json.loads((dest / "manifest.json").read_text(encoding="utf-8")).get("id") == "evowiki"
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _owned_marker(path: Path, main: Path) -> bool:

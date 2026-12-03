@@ -12,5 +12,5 @@ export default defineConfig({
   ] },
   // Each jsdom worker is expensive; 31 competing workers on a 32-thread machine
   // made the manually driven animation tests exceed their timeout only in the full suite.
-  test: { maxWorkers: 4, environment: "jsdom", include: ["src/**/*.test.ts", "test/**/*.test.ts"], exclude: ["test/contract/**"] },
+  test: { maxWorkers: 4, environment: "jsdom", setupFiles: ["test/obsidian-dom.ts"], include: ["src/**/*.test.ts", "test/**/*.test.ts"], exclude: ["test/contract/**"] },
 });

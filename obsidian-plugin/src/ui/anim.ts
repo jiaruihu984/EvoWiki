@@ -25,10 +25,10 @@ export function phaseLockLoops(root: Node): () => void {
     for (const an of el.getAnimations()) if (an.effect?.getComputedTiming().iterations === Infinity) an.currentTime = now;
   };
   const mo = new MutationObserver((records) => {
-    const now = document.timeline?.currentTime;
+    const now = activeDocument.timeline?.currentTime;
     if (typeof now !== "number") return;
     for (const r of records) for (const n of r.addedNodes) {
-      if (!(n instanceof Element) || typeof n.getAnimations !== "function") continue;
+      if (!(n.instanceOf(Element)) || typeof n.getAnimations !== "function") continue;
       if (n.matches(LOOPS)) lock(n, now);
       if (n.firstElementChild !== null && n.querySelector(LOOPS) !== null) for (const x of n.querySelectorAll(LOOPS)) lock(x, now);
     }

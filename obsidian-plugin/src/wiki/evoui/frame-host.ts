@@ -156,7 +156,7 @@ class Session implements BlockFrame {
   private stopped = false;
   private stopping: Promise<void> | null = null;
   private stoppedResolve: (() => void) | null = null;
-  private stopTimer: ReturnType<typeof setTimeout> | null = null;
+  private stopTimer: number | null = null;
   private initialized = false;
   private boot: string | null = null;
   private generation = 0;
@@ -217,7 +217,7 @@ class Session implements BlockFrame {
       return;
     }
     if (this.stopped && m.t === "stopped" && this.transport !== null) {
-      if (this.stopTimer !== null) { clearTimeout(this.stopTimer); this.stopTimer = null; }
+      if (this.stopTimer !== null) { window.clearTimeout(this.stopTimer); this.stopTimer = null; }
       try {
         if (m.progress !== null && this.o.blockId !== null && (this.latest === null || m.progress.revision > this.latest.revision)) {
           this.latest = m.progress;
@@ -233,7 +233,7 @@ class Session implements BlockFrame {
     if (++this.messages > MAX_MESSAGES_PER_WINDOW) { strikes.set(this.o.source, STRIKES_TO_TEXT); this.end("too many messages"); return; }
     this.lastPong = now;
     switch (m.t) {
-      case "up":
+      case "up": {
         // A srcdoc document can reload when Obsidian moves its iframe. Its WindowProxy
         // survives, but a new document boot needs init again; duplicate handshakes do not.
         if (m.boot === this.boot) break;
@@ -243,6 +243,7 @@ class Session implements BlockFrame {
         const css = this.o.root.closest(".ew-examq") ? `${theme.css}\n.evowiki-evoui .evoui-title,.evowiki-evoui .evoui-pq-title{display:none}` : theme.css;
         this.post({ t: "init", locale: uiLanguage(), block: this.o.block, blockId: this.o.blockId, progress: this.latest, theme: { ...theme, css } });
         break;
+      }
       case "pong": break;
       case "rendered":
         watchdog.settled(this);
@@ -302,7 +303,7 @@ class Session implements BlockFrame {
     this.stopping = new Promise<void>((resolve) => {
       this.stoppedResolve = resolve;
       // A responsive frame flushes before acknowledging; a killed frame cannot supply a final snapshot.
-      this.stopTimer = setTimeout(() => {
+      this.stopTimer = window.setTimeout(() => {
         this.stopTimer = null;
         console.warn("EvoWiki: frame closed without acknowledging its final progress");
         this.halt();
@@ -343,7 +344,7 @@ class Watchdog {
   private tick(): void {
     const now = Date.now();
     // This window was asleep, busy or hidden (timers throttled): silence proves nothing about the frames.
-    const blind = now - this.lastTick > 2 * TICK_MS + 500 || document.hidden;
+    const blind = now - this.lastTick > 2 * TICK_MS + 500 || activeDocument.hidden;
     this.lastTick = now;
     this.n++;
     const hung: Session[] = [];
@@ -372,9 +373,9 @@ class Watchdog {
 
   /** A throwaway frame each second runs once the hung process is gone. A frame left waiting would pin that process, so each is removed. */
   private probe(): void {
-    const f = document.createElement("iframe");
+    const f = createEl("iframe");
     f.setAttribute("sandbox", SANDBOX);
-    f.style.display = "none";
+    f.classList.add("ew-u-hide");
     f.srcdoc = `<iframe sandbox="${SANDBOX}" srcdoc="${attr("<script>parent.parent.postMessage('evoui-probe','*')</script>")}"></iframe>`;
     const done = (): void => { window.clearTimeout(timer); window.removeEventListener("message", onMessage); f.remove(); };
     const onMessage = (e: MessageEvent): void => {
@@ -385,7 +386,7 @@ class Watchdog {
     };
     const timer = window.setTimeout(() => { done(); this.probe(); }, PROBE_MS);
     window.addEventListener("message", onMessage);
-    document.body.append(f);
+    activeDocument.body.append(f);
   }
 
   private next(): void {

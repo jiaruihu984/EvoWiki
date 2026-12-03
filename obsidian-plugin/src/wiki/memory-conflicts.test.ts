@@ -66,7 +66,7 @@ describe("待确认的记忆 · the card (app.js memoriesCard)", () => {
     const card = b.querySelector<HTMLElement>("#pz-conflicts")!;
     expect(b.firstElementChild).toBe(card);
     expect(card.className).toBe("ew-card ew-task");
-    expect([...card.children].map((c) => c.className)).toEqual(["ew-thead", "ew-muted", "ew-pz-mem", "ew-acts"]);
+    expect([...card.children].map((c) => c.className)).toEqual(["ew-thead", "ew-muted", "ew-pz-mem", "ew-acts ew-u-end"]);
     expect([...card.querySelectorAll(".ew-thead > *")].map((e) => e.textContent)).toEqual(["待确认的记忆", "3 组"]);
     expect(card.querySelector(":scope > .ew-muted")!.textContent).toBe("发现几条可能不一致的记忆。确认后，EvoWiki 才能更准确地遵循你的偏好。");
     const groups = [...card.querySelectorAll(".ew-pz-mem > .ew-pz-grp")];

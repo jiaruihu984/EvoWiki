@@ -47,7 +47,7 @@ function start(): void {
       f.style.setProperty("mask-position", mask);
       f.style.setProperty("-webkit-mask-position", mask);
     }
-    frame = live.size > 0 ? requestAnimationFrame(tick) : null;
+    frame = live.size > 0 ? window.requestAnimationFrame(tick) : null;
   };
-  frame = requestAnimationFrame(tick);
+  frame = window.requestAnimationFrame(tick);
 }

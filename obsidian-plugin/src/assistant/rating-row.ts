@@ -46,7 +46,7 @@ export class RatingRow {
   private readonly pills = new Map<RatingChip, HTMLButtonElement>();
   private readonly note: HTMLInputElement;
   private readonly copyTip: HTMLSpanElement | null = null;
-  private copyTimer: ReturnType<typeof setTimeout> | null = null;
+  private copyTimer: number | null = null;
   private cur: Rating = { value: null, chips: [], note: "" };
   private sig = "";
   private box = true;
@@ -175,8 +175,8 @@ export class RatingRow {
     const tip = this.copyTip;
     if (tip === null) return;
     localizedText(tip, () => (R.copied));
-    if (this.copyTimer !== null) clearTimeout(this.copyTimer);
-    this.copyTimer = setTimeout(() => { this.copyTimer = null; localizedText(tip, () => (R.copy)); }, COPIED_MS);
+    if (this.copyTimer !== null) window.clearTimeout(this.copyTimer);
+    this.copyTimer = window.setTimeout(() => { this.copyTimer = null; localizedText(tip, () => (R.copy)); }, COPIED_MS);
   }
 
   /**

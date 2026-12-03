@@ -221,6 +221,12 @@ Right-click the tray icon and choose **Open vault in Obsidian**. In Obsidian, al
 
 From then on, double-click `EvoWiki.exe` to start. If startup fails, run `.\evowiki-cli doctor`; it lists each missing component and how to fix it.
 
+### Install from Obsidian community plugins
+
+The EvoWiki community plugin is only the interface: you still need to install and start the EvoWiki service on this computer as above. It works in desktop Obsidian only. To use an existing vault, set `EVOWIKI_VAULT` in `.env` to that vault's path; the launcher takes over the installed plugin and keeps its settings.
+
+The plugin connects only to the server address in its settings (default `http://127.0.0.1:8002`) and collects no usage statistics. For what the service sends out, see **Data safety** above.
+
 ## Everyday use
 
 | Task | How |
