@@ -1,5 +1,8 @@
 # 🧠 EvoWiki — 让 AI 真正教会你，而不只是回答你
 [English](README.en.md) · 中文
+
+> **EvoWiki** is a desktop AI learning wiki built on Obsidian. Set a learning goal, and it finds out what you already know, writes explanation pages made for you, answers follow-up questions in your notes, and schedules reviews, so every explanation becomes part of your personal knowledge base instead of disappearing into chat history. Windows 11 x64, local first, works with Claude, DeepSeek, OpenAI, Gemini, Kimi, GLM and OpenAI-compatible APIs. Full English guide: [README.en.md](README.en.md).
+
 ### 🚫 AI 时代，别再用低效的方式学习了！
 
 📚 **照本宣科的教材** —— 满篇术语，看了半天还是一头雾水。

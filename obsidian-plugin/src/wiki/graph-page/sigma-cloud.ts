@@ -491,7 +491,7 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
         o.onHover?.({ kind: "node", id: realId(id), x: b.left - c.left, y: b.bottom - c.top, near: [...new Set(G.neighbors(id).map(realId))],
           around: { x0: Math.min(b.left - c.left, ...pts.map((q) => q.x - 60)), y0: b.top - c.top, x1: Math.max(b.right - c.left, ...pts.map((q) => q.x + 60)), y1: Math.max(b.bottom - c.top, ...pts.map((q) => q.y + 26)) } });
       });
-      el.addEventListener("mouseleave", () => { hov = null; sigma.refresh({ skipIndexation: true }); container.style.cursor = ""; o.onHover?.(null); });
+      el.addEventListener("mouseleave", () => { hov = null; sigma.refresh({ skipIndexation: true }); container.style.removeProperty("cursor"); o.onHover?.(null); });
       gesturesThrough(el, () => { o.onSelect?.(realId(id)); });
       // above its cloud (a block with no points of its own: above its dot)
       const own = a.group === null ? [a] : G.filterNodes((_, b) => b.group === a.group).map((m) => G.getNodeAttributes(m));
@@ -788,7 +788,7 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
       container.style.cursor = o.canClick?.(node) === false ? "" : "pointer";
       tellHover(node);
     });
-    sigma.on("leaveNode", () => { hov = null; sigma.refresh({ skipIndexation: true }); container.style.cursor = ""; o.onHover?.(null); });
+    sigma.on("leaveNode", () => { hov = null; sigma.refresh({ skipIndexation: true }); container.style.removeProperty("cursor"); o.onHover?.(null); });
   }
 
   /** The views' tip for the hovered point, where it stands now. */

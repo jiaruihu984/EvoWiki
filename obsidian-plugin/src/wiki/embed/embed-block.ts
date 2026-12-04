@@ -300,7 +300,7 @@ export function mountEmbedBlock(el: HTMLElement, source: string, notePath: strin
   const height = (): number => reportedHeights.get(path) ?? b.height;
   // While it reads and asks, the block keeps the frame's height, so a remount (every note switch) does not jump.
   root.style.minHeight = `${String(height())}px`;
-  const release = (): void => { root.style.minHeight = ""; };
+  const release = (): void => { root.style.removeProperty("min-height"); };
   let gen = 0;
   let fetching = false;
   let triedFetch = false;

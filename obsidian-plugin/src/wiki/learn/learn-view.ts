@@ -649,7 +649,7 @@ export class LearnView extends ItemView {
     const tip = this.els?.tip, sc = this.scene?.scene;
     if (!tip || !sc) return;
     // titles a tip stood over come back
-    for (const e of this.els?.root.querySelectorAll<HTMLElement>(".ew-gtitle") ?? []) e.style.visibility = "";
+    for (const e of this.els?.root.querySelectorAll<HTMLElement>(".ew-gtitle") ?? []) e.style.removeProperty("visibility");
     if (h === null) { tip.hidden = true; return; }
     const map = this.flow ? this.cloudMap() : null;
     const region = (h.kind === "group" ? this.scene!.goalOf.get(h.id) ?? h.id : this.scene!.goalOf.get(h.id) === h.id ? h.id : null);

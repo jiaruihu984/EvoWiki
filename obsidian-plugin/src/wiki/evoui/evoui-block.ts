@@ -53,7 +53,7 @@ export function mountEvouiBlock(el: HTMLElement, source: string, port: EvouiPort
   // A remount (every note switch) keeps the frame's last height while it reads and asks, so the note does not jump.
   const reserved = knownHeight(source);
   if (reserved !== null) root.style.minHeight = `${String(reserved)}px`;
-  const release = (): void => { root.style.minHeight = ""; };
+  const release = (): void => { root.style.removeProperty("min-height"); };
   el.replaceChildren(root);
   let stopped = false;
   let gen = 0;
