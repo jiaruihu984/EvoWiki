@@ -750,7 +750,8 @@ class _DeepSeekStream:
         self.model: str | None = None
         self.content: list[str] = []
         self.reasoning: list[str] = []
-        self.calls: dict[int, dict[str, Any]] = {}
+        self.calls: dict[int, dict[str, Any]] = {}     # in arrival order
+        self._key: dict[int, int] = {}                  # a stream's tool-call index → its current call
         self.finish_reason: str | None = None
         self.usage: Any = None
 
@@ -770,9 +771,16 @@ class _DeepSeekStream:
                     self.content.append(text)
                     gate(text)
                 for tc in getattr(d, "tool_calls", None) or ():
-                    slot = self.calls.setdefault(tc.index, {"id": None, "name": "", "args": []})
+                    # Gemini streams parallel calls all at index 0, each with its own id: a new id starts a new call
+                    key = self._key.get(tc.index)
+                    slot = self.calls.get(key) if key is not None else None
+                    if slot is None or (getattr(tc, "id", None) and slot["id"] and tc.id != slot["id"]):
+                        key = self._key[tc.index] = len(self.calls)
+                        slot = self.calls[key] = {"id": None, "name": "", "args": [], "extra": None}
                     if getattr(tc, "id", None):
                         slot["id"] = tc.id
+                    if getattr(tc, "extra_content", None):
+                        slot["extra"] = tc.extra_content
                     f = getattr(tc, "function", None)
                     if f is not None:
                         if getattr(f, "name", None):

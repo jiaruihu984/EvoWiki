@@ -81,8 +81,9 @@ def test_undo_restores_the_page_once_and_only_while_unchanged(env):  # noqa: F81
     rec = st(env).pages[pid]
     assert rec.page.outline == before.outline and rec.page.texts == before.texts
     assert feedback_out(rec) is None
-    with pytest.raises(WikiConflict):
+    with pytest.raises(WikiConflict) as repeated:
         undo_feedback(env[0], "u1", pid, out.feedback_id, now=NOW, new_id=env[2])
+    assert repeated.value.error_code == "already_undone"
     with pytest.raises(LookupError):
         undo_feedback(env[0], "u1", pid, "nope", now=NOW, new_id=env[2])
     out2, _ = run_fb(env, pid)

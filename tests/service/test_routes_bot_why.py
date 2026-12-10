@@ -52,4 +52,4 @@ def test_new_text_fields(client, services):
     gate = client.get("/wiki/bot/why?trigger_id=t9", headers=h).json()["gate"]
     assert gate["detail"] == "今日第 1 / 5 项"
     [a] = client.get("/wiki/bot/recent?skipped=true", headers=h).json()
-    assert a["title"] == "安排了今日复习（2 张卡片）" and a["gate_detail"] == gate["detail"]
+    assert a["title"] == "已安排今日复习（2 张卡片）" and a["gate_detail"] == gate["detail"]

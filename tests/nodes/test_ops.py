@@ -147,7 +147,7 @@ def test_split_of_independent_node_still_undoable():
 
 
 def test_split_keeps_the_models_note_and_the_learners_words():
-    g1 = split(base(), "b", kids(), [], change_id="s1", at=AT, why="你点了看不懂", summary="s",
+    g1 = split(base(), "b", kids(), [], change_id="s1", at=AT, why="你标记了「看不懂」", summary="s",
                note="b 里其实有两件事", words="完全看不懂")
     c = g1.changes[-1]
     assert (c.note, c.words) == ("b 里其实有两件事", "完全看不懂")

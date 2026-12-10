@@ -33,6 +33,8 @@ export interface WikiControllerDeps {
   openNote: (path: string, at?: NoteLocator, frame?: boolean) => boolean;
   configured: () => boolean;               // server URL + user id set (real client); always true for the fake
   demo: boolean;
+  /** A preference or a change went through: 我的背景 is brought up to date (main.ts syncProfile); absent = not kept in step (tests). */
+  profileChanged?: () => void;
   /** A short Obsidian Notice (the 「⋯」 menu's 太浅了 / 有点难 results); absent = not shown. */
   notice?: (text: string) => void;
   /** A notice with buttons (the Bot's 查看 / 撤回); absent = the plain text only. */
@@ -62,7 +64,7 @@ export interface WikiControllerDeps {
    * 助手 when it needs one, restoring its run after reload when needed. Rejects when it cannot continue.
    */
   continueGoal?: (mapId: string, region?: string | null) => Promise<void>;
-  /** 「⋯ → 问助手」 (`reteach`: 重讲这一节 waiting in the composer, unsent): opens the sidebar on 助手 with this quote above the composer; absent = nothing happens (tests). */
+  /** 「⋯ → 问助手」 (`reteach`: 重新讲解这一节 waiting in the composer, unsent): opens the sidebar on 助手 with this quote above the composer; absent = nothing happens (tests). */
   askAssistant?: (pageId: string, title: string, quote: { text: string; heading: string | null; kind?: "text" | "wrong_answer" }, reteach?: string) => void;
   /**
    * 读完了's 内容太简单 / 理解有困难: the 助手 tab in a new conversation for the page, `text` sent as the learner's message
@@ -81,7 +83,6 @@ export interface WikiControllerDeps {
   openPrompt?: (key: string) => void;
   /** 我 in 个性化: his profile note opens. */
   openProfile?: () => void;
-  inspectSource?: (id: string, title: string) => void;
   /** 参数 · 资料: the vault side (picker, bytes, originals, open); absent = no vault (tests, the demo). */
   sourcePort?: SourcePort;
 }

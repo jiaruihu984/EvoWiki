@@ -46,7 +46,7 @@ from evowiki.store import bot as store
 from evowiki.store.bot import ActionRow
 from evowiki.wikiapp.repo import PgRepo
 from evowiki.wikiapp.revise import KIND as PAGE_REVISE
-from evowiki.wikiapp.source_revise import RevisePending
+from evowiki.wikiapp.source_revise import RevisePending, fail_stuck_draft
 
 router = APIRouter(prefix="/wiki/bot")
 Svc = Annotated[Services, Depends(get_services)]
@@ -150,7 +150,12 @@ def list_actions(svc: Svc, uid: User, status: ActionStatus | None = None):
     check_user(svc, uid)
     ledger = _ledger(svc)
     rows = ledger.list(uid, status=status)
-    if settle(ledger, PgRepo(svc.pool), uid, rows):
+    changed = settle(ledger, PgRepo(svc.pool), uid, rows)
+    now = svc.clock()
+    for row in rows:
+        if fail_stuck_draft(ledger, svc.runs, row, now):
+            changed = True
+    if changed:
         rows = ledger.list(uid, status=status)
     return _out_of(svc, uid, rows)
 

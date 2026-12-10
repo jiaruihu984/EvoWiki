@@ -187,7 +187,7 @@ def test_a_requeued_run_still_credits_the_asking_action(world, hooked):  # noqa:
     assert set(rows) == set(ps)
     for i, p in enumerate(ps):
         assert rows[p]["content"]["asked"] == f"助手：写 {i}"
-        assert rows[p]["why"] == f"你要的页面：助手：写 {i}"
+        assert rows[p]["why"] == f"你请求的页面：助手：写 {i}"
 
 
 def test_a_second_real_write_is_still_the_learners_own(world, hooked):  # noqa: F811

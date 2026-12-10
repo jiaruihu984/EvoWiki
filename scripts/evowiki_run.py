@@ -15,7 +15,7 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from evowiki_args import launcher_parser, parse_launcher_args
+from evowiki_args import DEFAULT_VAULT_NAME, launcher_parser, parse_launcher_args
 from launcher_i18n import cli_format, cli_text, print, set_language
 
 
@@ -122,7 +122,7 @@ def initialize(root: Path) -> bool:
         with env_file.open("x", encoding="utf-8", newline="\n") as target:
             target.write((root / ".env.example").read_text(encoding="utf-8"))
         created = True
-    vault = root / ".evowiki-vault" / ".obsidian"
+    vault = root / DEFAULT_VAULT_NAME / ".obsidian"
     new_vault = not vault.parent.exists()
     if root.resolve() not in vault.parent.resolve().parents:
         raise RuntimeError("默认笔记库指向仓库之外；请移走该链接，或在 .env 中指定独立 EVOWIKI_VAULT")
@@ -206,7 +206,7 @@ def diagnose(root: Path, env: dict[str, str]) -> int:
     except SetupError as exc:
         failures.append("configuration syntax")
         print(cli_format('配置错误：{p0}: {p1}', p0=exc.field, p1=exc.code))
-    vault = Path(env.get("EVOWIKI_VAULT") or root / ".evowiki-vault")
+    vault = Path(env.get("EVOWIKI_VAULT") or root / DEFAULT_VAULT_NAME)
     vault = vault if vault.is_absolute() else root / vault
     for label, path in (("仓库", root), ("笔记库", vault)):
         try:
@@ -287,6 +287,81 @@ def preflight_available(python: Path) -> bool:
         return False
 
 
+class UpdateFailed(RuntimeError):
+    """A refused or failed update; the message says what is wrong and what to do."""
+
+
+def release_version(root: Path) -> str:
+    import tomllib
+    return tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+
+
+def update(root: Path, port: int) -> int:
+    """Fast-forward this checkout to its remote branch, then restart the service as the tray's 重启服务 does
+    (down --db, then up: dependencies, migrations and the matching plugin). Never stashes, resets or merges."""
+    git = shutil.which("git")
+    if git is None:
+        raise UpdateFailed("找不到 Git；请按 README 安装后重试")
+
+    def run(*args: str, timeout: int = 30) -> subprocess.CompletedProcess:
+        try:
+            return subprocess.run([git, *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                  timeout=timeout, check=False, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        except subprocess.TimeoutExpired:
+            raise UpdateFailed(cli_format('git {p0} 超时；请检查网络后重试', p0=args[0])) from None
+
+    def reason(result: subprocess.CompletedProcess) -> str:
+        # git's first fatal/error line names the cause; the lines after it are generic advice
+        lines = [line.strip() for line in (result.stderr + result.stdout).splitlines() if line.strip()]
+        return next((line for line in lines if line.startswith(("fatal:", "error:"))), lines[0] if lines else f"exit {result.returncode}")
+
+    top = run("rev-parse", "--show-toplevel")
+    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != root.resolve():
+        raise UpdateFailed(cli_format('{p0} 不是用 git clone 安装的目录，无法自动更新；请按 README 用 git clone 重新安装', p0=root))
+    if run("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").returncode != 0:
+        raise UpdateFailed("当前分支没有对应的远程分支，无法自动更新；请在 EvoWiki 目录运行 git status 查看")
+    changed = [line[3:] for line in run("status", "--porcelain", "--untracked-files=no").stdout.splitlines() if line.strip()]
+    if changed:
+        raise UpdateFailed(cli_format('以下文件有本地修改，没有更新：{p0}。请先撤销或另存这些修改，然后重试', p0=', '.join(changed)))
+    fetched = run("fetch", "--quiet", timeout=180)
+    if fetched.returncode != 0:
+        raise UpdateFailed(cli_format('无法从远程仓库获取更新，请检查网络后重试（{p0}）', p0=reason(fetched)))
+    before = release_version(root)
+    if run("merge-base", "--is-ancestor", "@{u}", "HEAD").returncode == 0:
+        print(cli_format('已是最新版本（{p0}）', p0=before))
+        return 0
+    if run("merge-base", "--is-ancestor", "HEAD", "@{u}").returncode != 0:
+        raise UpdateFailed("本地有远程没有的提交，无法自动更新；请在 EvoWiki 目录运行 git status 查看")
+    # A running EvoWiki.exe cannot be overwritten on Windows, but it can be renamed; the new file takes its place.
+    tray = root / "EvoWiki.exe"
+    moved = None
+    if "EvoWiki.exe" in run("diff", "--name-only", "HEAD", "@{u}").stdout.splitlines() and tray.exists():
+        (root / ".evowiki-run").mkdir(exist_ok=True)
+        for old in (root / ".evowiki-run").glob("EvoWiki-previous-*.exe"):
+            try:
+                old.unlink()
+            except OSError:
+                pass                                        # still running: removed by a later update
+        moved = root / ".evowiki-run" / f"EvoWiki-previous-{os.getpid()}.exe"
+        try:
+            tray.rename(moved)
+        except OSError as exc:
+            raise UpdateFailed(cli_format('无法替换 EvoWiki.exe，没有更新：{p0}', p0=exc.strerror)) from None
+    merged = run("merge", "--ff-only", "--quiet", "@{u}", timeout=120)
+    if merged.returncode != 0:
+        if moved is not None and not tray.exists():
+            moved.rename(tray)
+        raise UpdateFailed(cli_format('代码保持原样（{p0}）', p0=reason(merged)))
+    after = release_version(root)
+    print(cli_format('已从 {p0} 更新到 {p1}，正在重启服务', p0=before, p1=after), flush=True)
+    script = str(root / "scripts" / "evowiki_run.py")
+    for step in (["down", "--db", "--port", str(port)], ["up", "--port", str(port)]):
+        if subprocess.call([sys.executable, script, *step]) != 0:
+            raise UpdateFailed(cli_format('代码已更新到 {p0}，但服务没有重启成功；请查看上方输出，修复后右键托盘图标点击「启动服务」（或运行 .\\evowiki-cli up）', p0=after))
+    print(cli_format('已更新到 {p0}，服务已重启', p0=after) + (cli_text("。托盘程序已更新，重新打开 EvoWiki.exe 后生效") if moved else ""))
+    return 0
+
+
 def main() -> int:
     here = Path(__file__).resolve().parent
     args = sys.argv[1:]
@@ -308,6 +383,8 @@ def main() -> int:
     if parsed.cmd == "setup":
         from evowiki_setup import main as setup_main
         return setup_main()
+    if parsed.cmd == "update":
+        return update(here.parent, parsed.port)
     try:
         main_root = Path(subprocess.check_output(
             ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -414,6 +491,9 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except UpdateFailed as exc:
+        print(cli_format('更新失败：{p0}', p0=exc), file=sys.stderr)
+        sys.exit(1)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(cli_format('启动失败：{p0}', p0=exc), file=sys.stderr)
         sys.exit(1)

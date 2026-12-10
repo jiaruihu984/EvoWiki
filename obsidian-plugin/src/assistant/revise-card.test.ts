@@ -1,6 +1,6 @@
 /**
  * A materials draft in the chat (app.js revActCard): one line that points at the page; the decision is made in the page.
- * 草稿在页面里 · 改了 N 节 › → 已更新 N 节 · 撤销 (+ 打开这一页 on another page) / 改了 N 节的草稿 · 已取消 / 已撤销 / 有新的草稿.
+ * 草稿已在页面中 · 拟修改 N 节 › → 已更新 N 节 · 撤销 (+ 打开这一页 on another page) / 拟修改 N 节的草稿 · 已取消 / 已撤销 / 有新的草稿.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cardRig, PAGE } from "../../test/card-rig";
@@ -27,18 +27,18 @@ const line = (rig: ReturnType<typeof cardRig>): string => rig.q(".ew-revmini")!.
 afterEach(() => { document.body.replaceChildren(); });
 
 describe("the materials draft card in the chat", () => {
-  it("while written: 生成中 with the spinner; ready: the one-line button 草稿在页面里 · 改了 N 节 › that opens the page", async () => {
+  it("while written: 生成中 with the spinner; ready: the one-line button 草稿已在页面中 · 拟修改 N 节 › that opens the page", async () => {
     const showRevise = vi.fn();
     const rig = cardRig();
     (rig.r as unknown as { actions: { showRevise?: (id: string) => void } }).actions.showRevise = showRevise;
     await rig.ask([EV]);
     expect(rig.q(".ew-revmini .ew-spin")).not.toBeNull();
-    expect(line(rig)).toBe("生成中取消");
+    expect(line(rig)).toBe("正在生成取消");
     // no 确认替换 in the chat; a draft still being written can be called off
     expect(rig.all(".ew-revmini button").map((x) => x.textContent)).toEqual(["取消"]);
     rig.ctl.syncLedger([row()]);
     const b = rig.q<HTMLButtonElement>("button.ew-propcard.ew-revmini.ew-go")!;
-    expect(b.textContent).toBe("草稿在页面里 · 改了 2 节");
+    expect(b.textContent).toBe("草稿已在页面中 · 拟修改 2 节");
     expect(b.querySelector(".ew-ri svg")).not.toBeNull();
     expect(b.querySelector(".ew-rg svg")).not.toBeNull();
     b.click();
@@ -54,7 +54,7 @@ describe("the materials draft card in the chat", () => {
     rig.q<HTMLButtonElement>(".ew-revmini button[data-op=reject]")!.click();
     await flush();
     expect(rig.api.actionCalls.filter((c) => c.op === "reject")).toEqual([{ op: "reject", id: "rv1" }]);
-    expect(line(rig)).toBe("改了 0 节的草稿已取消");
+    expect(line(rig)).toBe("拟修改 0 节的草稿已取消");
     rig.dispose();
   });
 
@@ -74,7 +74,7 @@ describe("the materials draft card in the chat", () => {
     await flush();
     expect(rig.api.actionCalls.filter((c) => c.op === "undo")).toEqual([{ op: "undo", id: "rv1" }]);
     expect(edited).toHaveBeenCalledWith("page_pca", []);
-    expect(line(rig)).toBe("改了 2 节的草稿已撤销");
+    expect(line(rig)).toBe("拟修改 2 节的草稿已撤销");
     rig.dispose();
   });
 
@@ -88,16 +88,16 @@ describe("the materials draft card in the chat", () => {
     rig.dispose();
   });
 
-  it("cancelled: 改了 N 节的草稿 · 已取消; a newer draft of the page: 有新的草稿 (no buttons)", async () => {
+  it("cancelled: 拟修改 N 节的草稿 · 已取消; a newer draft of the page: 有新的草稿 (no buttons)", async () => {
     const rig = cardRig();
     await rig.ask([EV]);
     rig.ctl.syncLedger([row({ status: "rejected", decided_at: "2026-10-21T08:05:00Z" })]);
-    expect(line(rig)).toBe("改了 2 节的草稿已取消");
+    expect(line(rig)).toBe("拟修改 2 节的草稿已取消");
     expect(rig.q(".ew-revmini.ew-done")).not.toBeNull();
     expect(rig.all(".ew-revmini button")).toHaveLength(0);
     const newer = row({ action_id: "rv2", created_at: "2026-10-21T09:00:00Z" });
     rig.ctl.syncLedger([row({ status: "rejected", decided_at: "2026-10-21T08:05:00Z" }), newer]);
-    expect(line(rig)).toBe("改了 2 节的草稿有新的草稿");
+    expect(line(rig)).toBe("拟修改 2 节的草稿有新的草稿");
     rig.dispose();
   });
 });
@@ -107,7 +107,7 @@ describe("the practice draft card in the chat (app.js actCard a.prac)", () => {
   const prow = (over: Partial<ActionOut> = {}): ActionOut => row({ action_id: "pr1", kind: "page_practice", summary: "给「主成分分析」加交互",
     revise: { ...row().revise!, run_id: null, sources: [], sections: [row().revise!.sections[0]!], practice: "interactive" }, ...over });
 
-  it("keeps 确认替换 / 取消 and, once the ledger shows the draft in the page, 在页面里看 opens it; 确认替换 → the note follows", async () => {
+  it("keeps 确认添加 / 取消 and, once the ledger shows the draft in the page, 在页面中查看 opens it; 确认添加 → the note follows", async () => {
     const showRevise = vi.fn();
     const rig = cardRig();
     (rig.r as unknown as { actions: { showRevise?: (id: string) => void } }).actions.showRevise = showRevise;
@@ -115,16 +115,16 @@ describe("the practice draft card in the chat (app.js actCard a.prac)", () => {
     (rig.ctl as unknown as { deps: { pageEdited?: unknown } }).deps.pageEdited = edited;
     await rig.ask([PEV]);
     expect(rig.q(".ew-propcard b")!.textContent).toBe("建议修改「主成分分析」");
-    expect(rig.all(".ew-propcard button").map((x) => x.textContent)).toEqual(["确认替换", "取消"]);
+    expect(rig.all(".ew-propcard button").map((x) => x.textContent)).toEqual(["确认添加", "取消"]);
     rig.ctl.syncLedger([prow()]);
-    expect(rig.all(".ew-propcard button").map((x) => x.textContent)).toEqual(["在页面里看", "确认替换", "取消"]);
-    // at the end of the 加交互 line, not in the button row (which keeps 确认替换 / 取消 / 请重试 on one line)
-    expect(rig.q(".ew-propcard .ew-subrow")!.textContent).toBe("加交互在页面里看");
+    expect(rig.all(".ew-propcard button").map((x) => x.textContent)).toEqual(["在页面中查看", "确认添加", "取消"]);
+    // at the end of the 加交互 line, not in the button row (which keeps 确认添加 / 取消 / 请重试 on one line)
+    expect(rig.q(".ew-propcard .ew-subrow")!.textContent).toBe("加交互在页面中查看");
     expect(rig.q(".ew-propcard .ew-row [data-op=see]")).toBeNull();
     rig.q<HTMLButtonElement>(".ew-propcard button[data-op=see]")!.click();
     expect(showRevise).toHaveBeenCalledWith("page_pca");
     rig.api.actionRows.set("pr1", prow({ status: "executed", can_undo: true, revise: null }));
-    rig.all<HTMLButtonElement>(".ew-propcard button").find((x) => x.textContent === "确认替换")!.click();
+    rig.all<HTMLButtonElement>(".ew-propcard button").find((x) => x.textContent === "确认添加")!.click();
     await flush();
     expect(rig.api.actionCalls.filter((c) => c.op === "approve")).toEqual([{ op: "approve", id: "pr1" }]);
     expect(edited).toHaveBeenCalledWith("page_pca", []);
@@ -141,16 +141,16 @@ describe("the practice draft card in the chat (app.js actCard a.prac)", () => {
     await rig.ask([PEV]);
     rig.ctl.syncLedger([prow()]);
     rig.api.actionReplies.push({ throws: new OfflineError() });
-    rig.all<HTMLButtonElement>(".ew-propcard button").find((x) => x.textContent === "确认替换")!.click();
+    rig.all<HTMLButtonElement>(".ew-propcard button").find((x) => x.textContent === "确认添加")!.click();
     await flush();
-    expect(btns(rig)).toEqual(["在页面里看", "确认替换", "取消", "请重试"]);
+    expect(btns(rig)).toEqual(["在页面中查看", "确认添加", "取消", "请重试"]);
     expect(rig.q(".ew-propcard")!.textContent).not.toContain("没发出去");
     expect(decisions.get("pr1").failed).toBe("approve");
     rig.api.actionRows.set("pr1", prow({ status: "executed", can_undo: true, revise: null }));
     rig.q<HTMLButtonElement>(".ew-propcard .ew-retry")!.click();
     await flush();
     expect(rig.api.actionCalls.filter((c) => c.op === "approve")).toHaveLength(2);
-    expect(rig.all(".ew-propcard button").map((x) => x.textContent)).not.toContain("确认替换");
+    expect(rig.all(".ew-propcard button").map((x) => x.textContent)).not.toContain("确认添加");
     expect(decisions.get("pr1").settled?.status).toBe("executed");
     rig.dispose();
   });
@@ -161,9 +161,9 @@ describe("the practice draft card in the chat (app.js actCard a.prac)", () => {
     await rig.ask([PEV]);
     rig.ctl.syncLedger([prow()]);
     expect(decisions.start("pr1", "approve")).toBe(true);
-    expect(btns(rig)).toEqual(["在页面里看", "确认替换(off)", "取消(off)"]);
+    expect(btns(rig)).toEqual(["在页面中查看", "确认添加(off)", "取消(off)"]);
     decisions.settle("pr1", prow({ status: "executed", can_undo: true, revise: null }));
-    expect(rig.all(".ew-propcard button").map((x) => x.textContent)).not.toContain("确认替换");
+    expect(rig.all(".ew-propcard button").map((x) => x.textContent)).not.toContain("确认添加");
     expect(rig.q(".ew-propcard")!.textContent).toContain("撤销");
     expect(rig.api.actionCalls.filter((c) => c.op === "approve" || c.op === "reject")).toEqual([]);
     rig.dispose();
@@ -176,7 +176,7 @@ describe("the practice draft card in the chat (app.js actCard a.prac)", () => {
     rig.ctl.syncLedger([prow()]);
     decisions.start("pr1", "reject");
     decisions.fail("pr1", "reject");
-    expect(btns(rig)).toEqual(["在页面里看", "确认替换", "取消", "请重试"]);
+    expect(btns(rig)).toEqual(["在页面中查看", "确认添加", "取消", "请重试"]);
     rig.q<HTMLButtonElement>(".ew-propcard .ew-retry")!.click();
     await flush();
     expect(rig.api.actionCalls.filter((c) => c.op === "reject")).toEqual([{ op: "reject", id: "pr1" }]);
@@ -184,18 +184,18 @@ describe("the practice draft card in the chat (app.js actCard a.prac)", () => {
     rig.dispose();
   });
 
-  it("its page changed where it goes (stale): no 确认替换, no sentence, 取消 + a quiet 重试 that writes it again; then it waits as before", async () => {
+  it("its page changed where it goes (stale): no 确认添加, no sentence, 取消 + a quiet 重试 that writes it again; then it waits as before", async () => {
     const decisions = new DraftDecisions();
     const rig = cardRig({ decisions });
     await rig.ask([PEV]);
     rig.ctl.syncLedger([prow({ revise: { ...prow().revise!, stale: true } })]);
-    expect(btns(rig)).toEqual(["在页面里看", "取消", "重试"]);
-    expect(rig.q(".ew-propcard")!.textContent).not.toContain("改过");
+    expect(btns(rig)).toEqual(["在页面中查看", "取消", "重试"]);
+    expect(rig.q(".ew-propcard")!.textContent).not.toContain("已修改");
     rig.api.actionRows.set("pr1", prow({ revise: { ...prow().revise!, stale: true } }));
     rig.q<HTMLButtonElement>(".ew-propcard [data-op=redraft]")!.click();
     await flush();
     expect(rig.api.actionCalls.filter((c) => c.op === "redraft")).toEqual([{ op: "redraft", id: "pr1" }]);
-    expect(btns(rig)).toEqual(["在页面里看", "确认替换", "取消"]);
+    expect(btns(rig)).toEqual(["在页面中查看", "确认添加", "取消"]);
     expect(decisions.get("pr1")).toEqual({ busy: null, failed: null, settled: null });
     rig.dispose();
   });
@@ -203,13 +203,13 @@ describe("the practice draft card in the chat (app.js actCard a.prac)", () => {
   it("its 确认 came after the page moved (failed, stale): only a quiet 重试, which brings it back waiting", async () => {
     const rig = cardRig({ decisions: new DraftDecisions() });
     await rig.ask([PEV]);
-    rig.ctl.syncLedger([prow({ status: "failed", detail: "页面在提议之后改过了，这条修改已作废，不会覆盖新版本" })]);
+    rig.ctl.syncLedger([prow({ status: "failed", detail: "页面在提议后已有修改，此条修改已作废，不会覆盖新版本" })]);
     expect(btns(rig)).toEqual(["重试"]);
     expect(rig.q(".ew-propcard")!.textContent).not.toContain("作废");
     rig.api.actionRows.set("pr1", prow({ status: "failed" }));
     rig.q<HTMLButtonElement>(".ew-propcard [data-op=redraft]")!.click();
     await flush();
-    expect(rig.all(".ew-propcard button").map((x) => x.textContent)).toContain("确认替换");
+    expect(rig.all(".ew-propcard button").map((x) => x.textContent)).toContain("确认添加");
     rig.dispose();
   });
 });

@@ -108,7 +108,7 @@ def test_unclear_without_misconceptions_keeps_the_exact_quote(env):
     result = fu(env, pid, "unclear", gw=None)
     chosen = item.options[(item.answer + 1) % len(item.options)]
     options = "\n".join(f"{j + 1}) {o}" for j, o in enumerate(item.options))
-    assert result.quote.text == (f"题目：{item.stem}\n选项：\n{options}\n我选的：{chosen}\n"
+    assert result.quote.text == (f"题目：{item.stem}\n选项：\n{options}\n我的选择：{chosen}\n"
                                  f"正确答案：{item.options[item.answer]}")
     assert "出题时预想的错误想法" not in result.quote.text
 
@@ -226,7 +226,7 @@ def test_unclear_records_dont_signals_the_teaching_section_and_returns_targets(e
     assert out.review is not None and out.review.page_id == pid and out.review.section_id != "s4"
     assert out.suggest is None
     assert item.stem in out.quote.text and item.options[item.answer] in out.quote.text
-    assert "我选的" in out.quote.text
+    assert "我的选择" in out.quote.text
     [sig] = [s for s in signals(env) if s.kind == "check_unclear"]
     assert sig.signal_id == out.signal_id and sig.section_id == out.review.section_id
     last = [e for e in env[0].aspect_log("u1") if isinstance(e, Observe)][-1].observation
@@ -235,10 +235,10 @@ def test_unclear_records_dont_signals_the_teaching_section_and_returns_targets(e
 
 
 def test_unclear_after_idk_quotes_idk_as_the_pick(env):
-    """Live 2026-11-04: the quote said 我选的：<the stem> after 不知道."""
+    """Live 2026-11-04: the quote said 我的选择：<the stem> after 不知道."""
     pid = organized(env)
     wrong(env, pid, idk=True)
-    assert "我选的：不知道" in fu(env, pid, "unclear", gw=None).quote.text
+    assert "我的选择：不知道" in fu(env, pid, "unclear", gw=None).quote.text
 
 
 def test_the_next_card_answered_while_the_question_is_written_loses_nothing(env):

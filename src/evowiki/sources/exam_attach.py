@@ -30,9 +30,9 @@ ATTACH_CANDIDATES = 6
 ATTACH_BATCH = 30
 GROUP_PREFIX_CHARS = 200
 
-NOTE_NO_GOALS = "还没有学习目标"
-NOTE_NO_MATCH = "没找到对应的知识点"
-NOTE_RETRY = "没挂上，请重试"
+NOTE_NO_GOALS = "尚无学习目标"
+NOTE_NO_MATCH = "未找到对应的知识点"
+NOTE_RETRY = "未能关联到知识点，请重试"
 
 
 @dataclass(frozen=True)

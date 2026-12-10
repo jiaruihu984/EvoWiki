@@ -11,7 +11,10 @@ import { localizedAttribute, localizedText } from "../i18n/index";
 import { bindCitationLabels, citationsToMarkdown, plainCitations } from "./citations";
 import { btn, el } from "../ui/ew";
 import { withSettingsLink } from "../ui/settings-link";
+import { COPY } from "../copy";
+import { modelReasoning } from "../model-reasoning";
 import { tr } from "../i18n";
+import { setupProviderName } from "../setup-copy";
 import { openMenuAt } from "../ui/floating";
 import { s } from "../ui/svg";
 import type { AssistantState, Conversation, HistoryState } from "./controller";
@@ -29,7 +32,7 @@ import { GOAL_RUN_COPY, type GoalRun } from "./goal-run";
 import { groupOf, HISTORY_GROUPS, HISTORY_LABEL, rowSub, titleOf } from "./history";
 import { usedLine, usedTip, type ForgetDialog } from "./forget";
 import { parseWhen } from "../ui/dates";
-import { type AskState, canRetry, fromConflicts, fromLearn, cardOpen, missWithheld, type ProposalCard, type Quote, quoteIsQuestion, type Rating, reviewTurnOf, type ToolLine, type Turn, waitingAsk } from "./turn";
+import { type AskState, canRetry, fromConflicts, fromLearn, cardOpen, missWithheld, type ProposalCard, type Quote, quoteIsQuestion, type Rating, reviewTurnOf, type ToolLine, type Turn, type TurnError, waitingAsk } from "./turn";
 import { changeView } from "./proposal-diff";
 import { RatingRow } from "./rating-row";
 import { buildCheckCard, buildRoughCard, CHECK_KIND } from "./diag-cards";
@@ -204,7 +207,7 @@ export class AssistantRenderer {
   private reviewTick = 0;
   /** The tool rows opened by a click (`turn id|first call id`). */
   private readonly openRows = new Set<string>();
-  private lastConv: Conversation | null = null;
+  private lastState!: AssistantState;
   /** Each finished answer's rating row, kept across rebuilds of its turn (repainted in place, never rebuilt). */
   private readonly rows = new Map<string, RatingRow>();
   private readonly liveAnswers = new Map<string, LiveAnswer>();
@@ -317,7 +320,7 @@ export class AssistantRenderer {
     this.renderHead(s, c);
     this.renderStatus(s, c);
     this.renderSummary(c);
-    this.lastConv = c;
+    this.lastState = s;
     this.reviewTick = s.reviewTick ?? 0;
     this.renderThread(c);
     paintWrites(this.thread, s.writes, s.written);
@@ -442,7 +445,7 @@ export class AssistantRenderer {
     return it;
   }
 
-  /** A conversation being deleted: greyed, 「删除中」 (or 「删除没完成，会自动重试」 after a failed try), never opened. */
+  /** A conversation being deleted: greyed, 「删除中」 (or 「未能完成删除，将自动重试」 after a failed try), never opened. */
   private deletingRow(d: HistoryState["deleting"][number]): HTMLElement {
     const it = el("div", "hitem");
     const b = el("button", "hrow del");
@@ -487,7 +490,7 @@ export class AssistantRenderer {
 
   /**
    * asst.js forgetDialog (the user's mockup of 2026-10-28) on document.body: the trash title, the conversation's title, what
-   * stays; 「同时删除已保存的学习偏好与背景」 (rules as 学习偏好, profile lines as 学习背景) and 「同时删除这段对话用过的资料」
+   * stays; 「同时删除已保存的学习偏好与背景」 (rules as 学习偏好, profile lines as 学习背景) and 「同时删除这段对话使用过的资料」
    * (a material used elsewhere says where, the names behind ?), each folding, nothing ticked; 取消 and the red 删除对话
    * (waits for the read and for its own answer). Esc and a click outside are 取消. Only the panel on screen draws it.
    */
@@ -611,7 +614,7 @@ export class AssistantRenderer {
   }
 
   /**
-   * Files dragged over the panel show 「放到这里」 and are added on drop. Text dragged from Obsidian's file explorer (a
+   * Files dragged over the panel show 「拖放到此处」 and are added on drop. Text dragged from Obsidian's file explorer (a
    * library file) goes to the host to read; text dropped on the textarea stays the browser's own.
    */
   private dropTarget(w: HTMLElement): void {
@@ -715,7 +718,7 @@ export class AssistantRenderer {
     if (this.reviewTurn !== null && this.actions.reviewLive?.() === true) this.reviewTurn = list[list.length - 1]!.id;
     const runs: NonNullable<CachedTurn["run"]>[] = [];
     list.forEach((t, i) => {
-      const showRetry = t.error !== null && canRetry(t.error) && i === list.length - 1 && !(c?.busy ?? false);
+      const showRetry = t.error !== null && canRetry(t.error, this.lastState.models?.reasoning) && i === list.length - 1 && !(c?.busy ?? false);
       // a materials draft card says 打开这一页 only when another page is open: its turn follows the active page
       const key = `${t.rev}|${showRetry ? 1 : 0}|${[...this.openRows].filter((k) => k.startsWith(`${t.id}|`)).join(",")}|${t.actions.some((x) => x.kind === "page_revise") ? this.activePage ?? "" : ""}|${t.id === this.reviewTurn ? `r${this.reviewTick}` : ""}`;
       let cached = this.cache.get(t.id);
@@ -766,7 +769,7 @@ export class AssistantRenderer {
 
   /**
    * asst.js rowsEl (as Codex / Claude Code show an agent turn): each read / search call is one quiet row, the spinner and
-   * 正在… while it runs, then what was done; consecutive finished rows of one group fold into one (读了 3 页); a row with
+   * 正在… while it runs, then what was done; consecutive finished rows of one group fold into one (已读取 3 页); a row with
    * results opens on a click to their titles (a folded row: each call's line). Null: no rows.
    */
   private toolRows(t: Turn): HTMLElement | null {
@@ -805,7 +808,7 @@ export class AssistantRenderer {
       b.append(el("span", "", label), chev);
       b.onclick = () => {
         if (this.openRows.has(key)) this.openRows.delete(key); else this.openRows.add(key);
-        this.renderThread(this.lastConv);
+        this.renderThread(this.lastState.conv);
       };
       box.append(b);
       if (open) {
@@ -853,7 +856,7 @@ export class AssistantRenderer {
         a.append(cut);
       }
       // While the model works with no row running: one line, the spinner and 正在思考… (or what a drafting step is doing:
-      // 正在写草稿). A running read / search is its own row above (asst.js turn).
+      // 正在生成页面修改草稿). A running read / search is its own row above (asst.js turn).
       if (thinking && !t.tools.some((l) => l.status === "running" && l.label !== "")) {
         const tl = el("div", "tools");
         tl.append(el("i", "spin"), labelNode(() => (t.statusLine || C.thinking)));
@@ -932,15 +935,17 @@ export class AssistantRenderer {
         continue;
       }
       const box = run ? buildGoalRunCard(run, { pick: (id, k) => this.actions.pickGoal?.(id, k), skip: (id) => this.actions.skipGoal?.(id),
-        retry: (id) => this.actions.retryGoal?.(id), restart: (id) => this.actions.restartGoal?.(id), stop: (id) => this.actions.stopGoal?.(id),
+        // 学点新的's goal shows its write there, not here: 重试 / 重新写 bring that tab up
+        retry: (id) => { this.actions.retryGoal?.(id); if (v !== null) (this.actions.showResult ?? this.actions.showInParams)(id); },
+        restart: (id) => { this.actions.restartGoal?.(id); if (v !== null) (this.actions.showResult ?? this.actions.showInParams)(id); },
+        stop: (id) => this.actions.stopGoal?.(id),
         showPage: (pid) => this.actions.showPage(pid), showGoal: (id) => (this.actions.showResult ?? this.actions.showInParams)(id) }) : null;
       if (box) a.append(box);
     }
     // a message that could not be sent (offline) has no line of its own: the panel's 未连接到服务器 · 重试 says it and
     // sends it again once connected (AssistantController.resendOffline)
     if (t.error && t.error.kind !== "offline") {
-      const modelAction = t.error?.kind === "not_enabled" || (t.error?.kind === "event" && ["llm_unavailable", "llm_busy", "llm_timeout"].includes(t.error.code));
-      const line = this.errorLine(errorText(t.error), modelAction ? "switch-model" : t.error?.kind === "event" && t.error.code === "budget_exceeded" ? "open-settings" : null);
+      const line = this.errorLine(t.error);
       if (showRetry && !t.interrupted) line.append(" ", btn(() => (t.lost ? C.syncConversation : C.retry), "link", () => this.actions.retry(t.id)));
       a.append(line);
     }
@@ -1098,7 +1103,7 @@ export class AssistantRenderer {
 
   /**
    * A card on a sent message (asst.js msgAtt): thumbnail and state, then 正在解析 + bar while an import the chat started runs
-   * and 「N 天后清掉」 while nothing keeps it. No buttons: what to do with the file comes from the chat.
+   * and 「N 天后清理」 while nothing keeps it. No buttons: what to do with the file comes from the chat.
    */
   private sentCard(a: TurnAttachment): HTMLElement {
     const [line, tone] = turnStatus(a);
@@ -1227,13 +1232,19 @@ export class AssistantRenderer {
   }
 
   /** A turn's error line; 「切换模型」 in it opens the picker (asst.js errLine), when there is one. */
-  private errorLine(text: string, action: "switch-model" | "open-settings" | null): HTMLElement {
+  private errorLine(error: TurnError): HTMLElement {
     const line = el("div", "muted");
-    if (action !== "switch-model" || !this.actions.toggleModels) { line.append(...withSettingsLink(text, this.actions.openSettings, action === "open-settings")); return line; }
-    const link = el("button", "elink", () => (C.switchModel));
+    const text = errorText(error);
+    const code = error.kind === "event" ? error.code : "";
+    const modelAction = error.kind === "not_enabled" || ["reasoning_unsupported", "llm_unavailable", "llm_busy", "llm_timeout", "tool_limit"].includes(code);
+    if (!modelAction || !this.actions.toggleModels) {
+      line.append(...withSettingsLink(text, this.actions.openSettings, code === "budget_exceeded"));
+      return line;
+    }
+    const link = el("button", "elink", () => code === "reasoning_unsupported" ? C.switchModelAndRetry : C.switchModel);
     link.type = "button";
     link.onclick = (e) => { e.stopPropagation(); this.actions.toggleModels?.(true); };
-    link.dataset.action = action;
+    link.dataset.action = "switch-model";
     line.append(el("span", "", text), " · ", link);
     return line;
   }
@@ -1242,7 +1253,7 @@ export class AssistantRenderer {
    *  Reuses the composer's floating menu and its keyboard navigation. */
   private renderModels(m: AssistantState["models"]): void {
     if (!m?.open) this.modelProvider = null;
-    const key = m ? JSON.stringify([m.list, m.current, m.reasoning, m.open, m.pending, this.modelProvider]) : "";
+    const key = m ? JSON.stringify([m.list, m.current, m.reasoning, m.open, m.pending, m.error, this.modelProvider]) : "";
     if (key === this.mpickKey) return;
     this.mpickKey = key;
     const doc = this.root.ownerDocument;
@@ -1253,15 +1264,19 @@ export class AssistantRenderer {
     const cur = m ? m.list.find((x) => x.id === m.current) : undefined;
     this.mpick.hidden = !m || !this.actions.toggleModels;
     if (!m) return;
-    const lv = cur?.levels.find((x) => x.reasoning === m.reasoning);
-    const label = cur ? (lv ? C.modelLabel(cur.name, lv.name) : cur.name) : tr("runtime.chooseModel");
     const b = el("button", "mpick");
     b.type = "button";
     b.disabled = !!m.pending;
-    b.setAttribute("aria-haspopup", "menu");
-    b.setAttribute("aria-expanded", String(m.open));
-    localizedAttribute(b, "aria-label", () => (C.modelAria(label)));
-    b.append(el("span", "", label), chevIcon());
+    if (m.error) {
+      localizedText(b, () => m.error === "offline" ? `${COPY.offline} · ${C.retry}` : tr("runtime.modelsFailed"));
+    } else {
+      const lv = cur?.levels.find((x) => x.reasoning === m.reasoning);
+      const label = cur ? (lv ? C.modelLabel(cur.name, lv.name) : cur.name) : tr("runtime.chooseModel");
+      b.setAttribute("aria-haspopup", "menu");
+      b.setAttribute("aria-expanded", String(m.open));
+      localizedAttribute(b, "aria-label", () => (C.modelAria(label)));
+      b.append(el("span", "", label), chevIcon());
+    }
     b.onclick = (e) => { e.stopPropagation(); this.mpickFocus = !m.open; this.actions.toggleModels?.(); };
     this.mpick.append(b);
     if (!m.open) return;
@@ -1293,7 +1308,7 @@ export class AssistantRenderer {
     for (const id of new Set(m.list.map((x) => x.provider))) {
       const models = m.list.filter((x) => x.provider === id);
       const available = models.some((x) => x.available);
-      row(models[0]!.provider_name, id === provider, !available, () => {
+      row(setupProviderName({ id, provider_name: models[0]!.provider_name }), id === provider, !available, () => {
         this.modelProvider = id;
         this.mpickFocus = true;
         this.renderModels(m);
@@ -1301,7 +1316,10 @@ export class AssistantRenderer {
     }
     menu.append(el("hr")); section(tr("runtime.model"));
     for (const x of m.list.filter((x) => x.provider === provider)) {
-      row(x.name, x.id === cur?.id, !x.available, () => { this.actions.pickModel?.({ model: x.id }); this.textarea.focus(); }, x.reason);
+      row(x.name, x.id === cur?.id, !x.available, () => {
+        this.actions.pickModel?.({ model: x.id, reasoning: modelReasoning(x.levels, m.reasoning) });
+        this.textarea.focus();
+      }, x.reason);
     }
     if (cur && cur.provider === provider && cur.levels.length > 0) {
     menu.append(el("hr")); section(tr("runtime.reasoning"));

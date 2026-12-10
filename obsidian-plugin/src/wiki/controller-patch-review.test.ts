@@ -12,7 +12,7 @@ import type { RsiChangeOut } from "./schema";
 /** A code change the agent wrote, waiting for review (forge/change_source.py ForgePatchChangeSource). */
 const CODE: RsiChangeOut = {
   ...RSI_CHANGES[0]!, patch_id: "forgep:c1", track: "H", layer: 0, target: "代码", status: "awaiting_user", kind: "",
-  summary: "等你审阅的代码改动：复习卡先给一句提示", why: "改了 2 个文件；检查全部通过；花费 $0.12", can_undo: false,
+  summary: "待审阅的代码改动：复习卡先给一句提示", why: "改了 2 个文件；检查全部通过；花费 $0.12", can_undo: false,
   at: "2099-01-01T00:00:00Z",
 };
 
@@ -81,7 +81,7 @@ describe("a code change waiting for review: 采用 / 不要 (POST …/approve | 
     await c.init();
     await c.discardPatch(CODE.patch_id);
     await c.approvePatch(CODE.patch_id);
-    expect(c.state.rsiNote?.note.text).toBe("这项改动不在等你审阅");
+    expect(c.state.rsiNote?.note.text).toBe("这项改动已不在待审阅状态");
     api.failNext("discardPatch", new OfflineError());
     const n = api.calls.length;
     await c.discardPatch(CODE.patch_id);

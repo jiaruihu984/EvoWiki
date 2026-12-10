@@ -94,7 +94,7 @@ def test_accepted_rsi_patch_has_one_mirror_and_one_listed_row(wiki, services):
 
 
 @pytest.mark.parametrize(("language", "detail"), [
-    ("zh", "这项更改现在不能撤销"), ("en", "This change cannot be undone now."),
+    ("zh", "该更改当前无法撤销"), ("en", "This change cannot be undone now."),
 ])
 def test_a_bare_rsi_mirror_executor_refuses_without_a_detour(wiki, services, language, detail):
     """Without an RSI undo wired (`RsiExecutor` has one: test_rsi_approval) a mirror refuses

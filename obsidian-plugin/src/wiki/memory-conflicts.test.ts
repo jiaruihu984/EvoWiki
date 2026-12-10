@@ -44,16 +44,16 @@ describe("待确认的记忆 · GET /assistant/memory/conflicts checks", () => {
     expect(() => parseConflicts(x)).toThrow(ContractError);
   });
 
-  it("the ? (app.js cfTip): where it is written, date · source · 只用于…, his words, where he said them", () => {
+  it("the ? (app.js cfTip): where it is written, date · source · 仅用于…, his words, where he said them", () => {
     const [k1, k2, k3] = GROUPS;
-    expect(conflictTip(k1!.items[0]!, NOW)).toEqual(["这条写在你的规则里", "10月10日 · 聊天里说的 · 只用于数学", "「以后讲公式先举例子，不然看不懂」", "在「方差怎么理解」里说的"]);
-    expect(conflictTip(k1!.items[1]!, NOW)[1]).toBe("今天 · 从对话里整理的 · 只用于数学");
+    expect(conflictTip(k1!.items[0]!, NOW)).toEqual(["该条记录在你的规则中", "10月10日 · 对话中提及 · 仅用于数学", "「以后讲公式先举例子，不然看不懂」", "在「方差怎么理解」中提及"]);
+    expect(conflictTip(k1!.items[1]!, NOW)[1]).toBe("今天 · 从对话中整理 · 仅用于数学");
     expect(conflictTip(k1!.items[1]!, NOW)[3]).toBe("原对话已删除");
     // a rule's evidence line as the server gives it: his words only
     expect(conflictTip({ ...k1!.items[1]!, quote: "你说过「例子太多了」" }, NOW)[2]).toBe("「例子太多了」");
-    expect(conflictTip(k2!.items[0]!, NOW)).toEqual(["这条写在你的规则里", "10月8日 · 规则页手写的", "在规则页里写的"]);
-    expect(conflictTip(k2!.items[1]!, NOW)).toEqual(["这条是「均值和方差」这一页的决定", "今天 · 聊天里说的 · 只用于「均值和方差」", "「这页别代数字了，直接用字母推」", "在助手里说的"]);
-    expect(conflictTip(k3!.items[0]!, NOW)).toEqual(["这条写在你的档案里", "学习者档案里写的", "「我每天只有半小时」", "在学习者档案里"]);
+    expect(conflictTip(k2!.items[0]!, NOW)).toEqual(["该条记录在你的规则中", "10月8日 · 规则页手动填写", "写在规则页中"]);
+    expect(conflictTip(k2!.items[1]!, NOW)).toEqual(["该条为「均值和方差」页面的决定", "今天 · 对话中提及 · 仅用于「均值和方差」", "「这页别代数字了，直接用字母推」", "在助手中提及"]);
+    expect(conflictTip(k3!.items[0]!, NOW)).toEqual(["该条记录在你的档案中", "学习者档案中记录", "「我每天只有半小时」", "位于学习者档案中"]);
   });
 });
 
@@ -76,7 +76,7 @@ describe("待确认的记忆 · the card (app.js memoriesCard)", () => {
     expect(card.querySelector(".ew-pz-tag, .ew-pz-when")).toBeNull();
     const q = groups[0]!.querySelector(".ew-qtip")!;
     expect(q.querySelector("button .evowiki-sr-only")!.textContent).toBe("日期、来源和原话");
-    expect([...q.querySelectorAll(".ew-tipbox > span")].map((e) => e.textContent)[0]).toBe("这条写在你的规则里");
+    expect([...q.querySelectorAll(".ew-tipbox > span")].map((e) => e.textContent)[0]).toBe("该条记录在你的规则中");
     const go = card.querySelectorAll(".ew-acts > button");
     expect([...go].map((x) => [x.textContent, x.className])).toEqual([["处理", "ew-btn ew-primary"]]);
     btn(card, "[data-action=conflicts-resolve]").click();
@@ -89,11 +89,11 @@ describe("待确认的记忆 · the card (app.js memoriesCard)", () => {
     }
   });
 
-  it("a failed read: the title and 没能读到，重试; offline no card (the sidebar's banner says it)", () => {
+  it("a failed read: the title and 未能读取，请重试; offline no card (the sidebar's banner says it)", () => {
     const { a, b } = draw(state({ conflicts: { kind: "error", message: "x" } }));
     const card = b.querySelector<HTMLElement>("#pz-conflicts")!;
     expect(card.textContent).toContain("待确认的记忆");
-    expect(card.querySelector("[data-role=conflicts-failed]")!.textContent).toContain("没能读到");
+    expect(card.querySelector("[data-role=conflicts-failed]")!.textContent).toContain("未能读取");
     btn(card, "[data-action=conflicts-reload]").click();
     expect(a.reloadConflicts).toHaveBeenCalledOnce();
     expect(draw(state({ conn: "offline", conflicts: { kind: "error", message: "x" } })).b.querySelector("#pz-conflicts")).toBeNull();
@@ -106,7 +106,7 @@ describe("待确认的记忆 · the card (app.js memoriesCard)", () => {
 });
 
 describe("待确认的记忆 · the controller", () => {
-  it("showing 个性化 reads the groups; settled in the chat, the next read leaves the card out", async () => {
+  it("showing 个性化 reads the groups; settled in the chat (its card's row moves), the card and the red count go at once", async () => {
     const { c, api } = setup();
     api.__setConflicts(GROUPS);
     await c.loadEngine();
@@ -114,8 +114,8 @@ describe("待确认的记忆 · the controller", () => {
     if (s.kind !== "ready") throw new Error(s.kind);
     expect(s.value.map((g) => g.id)).toEqual(["k1", "k2", "k3"]);
     api.__setConflicts([]);
-    await c.loadEngine();
-    expect(c.state.conflicts).toEqual({ kind: "ready", value: [] });
+    await c.botLedgerChanged();
+    await vi.waitFor(() => expect(c.state.conflicts).toEqual({ kind: "ready", value: [] }));
   });
 
   it("处理 asks main.ts for the chat (deps.resolveMemoryConflicts)", () => {

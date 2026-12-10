@@ -5,6 +5,7 @@ import { labelNode } from "../i18n/index";
  * 答对 x / n and each asked point with its band.
  */
 import { btn, el } from "../ui/ew";
+import { inlineEl } from "../ui/inline-md";
 import { checkSvg } from "../ui/svg";
 import { bandOf, pointRight, type QuizState } from "./card-state";
 import { QUIZ_COPY as T } from "./copy";
@@ -44,11 +45,11 @@ export function buildQuizCard(q: QuizState, h: QuizCardHooks): HTMLElement {
     return c;
   }
   const x = q.items[q.i]!;
-  c.append(el("div", "rv-src", () => (T.counter(q.i + 1, n))), el("div", "stem", x.stem));
+  c.append(el("div", "rv-src", () => (T.counter(q.i + 1, n))), inlineEl("div", "stem", x.stem));
   const o = el("div", "opts");
   const answered = q.pick !== null;
   x.options.forEach((t, i) => {
-    const b = el("button", "o", `${"ABCDEFGH"[i] ?? String(i + 1)}. ${t}`);
+    const b = inlineEl("button", "o", `${"ABCDEFGH"[i] ?? String(i + 1)}. ${t}`);
     b.type = "button"; b.disabled = answered || q.busy;
     if (answered) {
       if (i === q.key) { b.classList.add("ew-right"); if (q.fresh) b.classList.add("ew-pop"); }

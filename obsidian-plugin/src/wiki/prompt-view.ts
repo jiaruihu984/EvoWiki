@@ -10,6 +10,7 @@ import { localizedAttribute } from "../i18n/index";
 import { ItemView, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { btn, el } from "../ui/ew";
 import type { WikiController } from "./controller";
+import { WIKI_COPY } from "./copy";
 import { PROMPT_COPY } from "./prompt-copy";
 
 export const PROMPT_VIEW_TYPE = "evowiki-prompt";
@@ -52,7 +53,7 @@ export class PromptView extends ItemView {
     this.draw();
     this.unsub = this.host.controller().subscribe(() => this.onState());
     const c = this.host.controller();
-    if (c.state.prompts.kind !== "ready") void c.loadEngine();
+    if (c.state.prompts.kind === "idle" || c.state.prompts.kind === "error") void c.loadSetting("prompts");
     return Promise.resolve();
   }
 
@@ -100,16 +101,22 @@ export class PromptView extends ItemView {
     this.drawStep(page);
   }
 
-  private line(page: HTMLElement, h1: string, text: string): void {
-    page.append(el("h1", "", h1), el("div", "muted", text));
+  private line(page: HTMLElement, text: string): HTMLElement {
+    const line = el("div", "muted", text);
+    page.append(el("h1", "", () => PROMPT_COPY.title), line);
+    return line;
   }
 
   private drawStep(page: HTMLElement): void {
     const c = this.host.controller();
     const p = c.state.prompts;
-    if (p.kind !== "ready") { this.line(page, PROMPT_COPY.title, p.kind === "error" ? p.message : PROMPT_COPY.loading); return; }
+    if (p.kind !== "ready") {
+      const line = this.line(page, p.kind === "error" ? p.message : PROMPT_COPY.loading);
+      if (p.kind === "error") line.append(" ", btn(() => WIKI_COPY.retry, "link", () => { void c.loadSetting("prompts"); }));
+      return;
+    }
     const step = p.value.find((x) => x.step === this.key);
-    if (step === undefined) { this.line(page, PROMPT_COPY.title, PROMPT_COPY.gone); return; }
+    if (step === undefined) { this.line(page, PROMPT_COPY.gone); return; }
     this.drawn = true;
     const ta = el("textarea", "ped");
     ta.id = "prompt-edit";

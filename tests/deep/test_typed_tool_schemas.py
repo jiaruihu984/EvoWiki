@@ -10,7 +10,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from evowiki.deep.components import ConfigInvalid, validate_config
-from evowiki.deep.contracts import LibraryComponent
+from evowiki.deep.contracts import LibraryComponent, RefinePlan
 from evowiki.deep.library_seed import load_seed
 from evowiki.deep.tools import FinishTool, PlaceComponentTool, Workspace, check_rules
 from evowiki.llm.providers import deepseek_strict_schema
@@ -150,12 +150,13 @@ def test_deepseek_strict_mode_can_express_both_tool_schemas():
 
 def test_place_component_refuses_a_graded_config_that_does_not_name_this_pages_cells():
     from evowiki.deep.library_seed import REPO_ROOT, load_component, seed_html
-    from tests.deep.fakes import component
+    from tests.deep.fakes import PLAN, component
+    from tests.deep.test_series_prompt import _page
     c = load_component(REPO_ROOT / "src/evowiki/deep/components/sort-match.json")
     comp = component("sort-match").model_copy(update={"config_schema": c.config_schema, "html": seed_html(c)})
-    ws = Workspace(None, page_cells=("c1.term",))
-    ws.components = {"sort-match": comp}
-    ws.unplanned = lambda: False
+    ws = Workspace(_page("p", "练习", ("c1",), ("c1",)), page_cells=("c1.term",),
+                   components={"sort-match": comp})
+    ws.plan = RefinePlan(known="已知", **PLAN)
     config = c.example_configs[0]
     res = PlaceComponentTool(ws).run({"component_id": "sort-match", "section_id": "s1", "why": "y", "config": config}, None)
     assert "没有写 cell" in res.content

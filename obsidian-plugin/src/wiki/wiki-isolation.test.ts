@@ -134,7 +134,7 @@ describe("wiki isolation", () => {
   it("10. sources/ (资料) writes the vault only through save-original.ts: NoteVault ensureFolder + one createBinary, never over a file", () => {
     const dir = join(WIKI, "sources");
     const files = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).sort();
-    expect(files).toEqual(["inspector.ts", "obsidian-sources.ts", "ports.ts", "render-sources.ts", "save-original.ts", "sources-controller.ts", "sources-copy.ts"]);
+    expect(files).toEqual(["obsidian-sources.ts", "ports.ts", "render-sources.ts", "save-original.ts", "sources-controller.ts", "sources-copy.ts"]);
     for (const f of files) {
       const c = code(readFileSync(join(dir, f), "utf8"));
       expect(c, f).not.toMatch(/\bvault\.(create|createBinary|createFolder|modify|process|delete|trash|rename|append|copy)\s*\(|adapter|fileManager|processFrontMatter|modifyBinary|trashFile|\bfetch\b|requestUrl/);
@@ -151,7 +151,7 @@ describe("wiki isolation", () => {
   it("8. main.ts registers the wiki view once, each wiki command once, and never syncs notes itself", () => {
     const main = readFileSync(join(SRC, "main.ts"), "utf8");
     expect(count(main, /registerView\(WIKI_VIEW_TYPE/)).toBe(1);
-    // 打开个人 Wiki is no longer a command (the sidebar opens at start; 今天复习 / 打开陪读助手 open it); never twice either.
+    // 打开个人 Wiki is no longer a command (the sidebar opens at start; 今日复习 / 打开陪读助手 open it); never twice either.
     expect(count(main, /id: "open-wiki"/)).toBeLessThanOrEqual(1);
     // The demo wiki's command (打开个人 Wiki（演示数据）) went with the concept-era 显示旧版概念功能 toggle.
     expect(count(main, /id: "open-wiki-demo"/)).toBe(0);

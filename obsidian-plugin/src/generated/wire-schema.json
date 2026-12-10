@@ -2816,6 +2816,7 @@
       "llm_unavailable",
       "llm_busy",
       "llm_timeout",
+      "reasoning_unsupported",
       "bad_request",
       "needs_vision",
       "refused",
@@ -2877,7 +2878,7 @@
    ],
    "type": "object"
   },
-  "ExamOpenItemOut": {
+  "ExamItemOut": {
    "additionalProperties": false,
    "properties": {
     "answer": {
@@ -2890,10 +2891,46 @@
       }
      ]
     },
+    "answer_ref": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "answered": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "integer"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "context": {
      "anyOf": [
       {
        "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "correct": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "integer"
+       },
+       "type": "array"
       },
       {
        "type": "null"
@@ -2912,6 +2949,9 @@
        "type": "null"
       }
      ]
+    },
+    "graded": {
+     "type": "boolean"
     },
     "has_key": {
      "type": "boolean"
@@ -2964,6 +3004,16 @@
       }
      ]
     },
+    "section_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "source_title": {
      "type": "string"
     },
@@ -2979,12 +3029,17 @@
     "options",
     "kind",
     "has_key",
+    "graded",
     "answer",
     "explanation",
     "source_title",
     "page",
     "printed_page",
-    "done"
+    "done",
+    "answered",
+    "correct",
+    "answer_ref",
+    "section_id"
    ],
    "type": "object"
   },
@@ -5987,27 +6042,14 @@
   "PageExamOut": {
    "additionalProperties": false,
    "properties": {
-    "asset_id": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
     "frequent": {
      "type": "boolean"
     },
-    "open_items": {
+    "items": {
      "items": {
-      "$ref": "#/$defs/ExamOpenItemOut"
+      "$ref": "#/$defs/ExamItemOut"
      },
      "type": "array"
-    },
-    "quiz_count": {
-     "type": "integer"
     },
     "sources": {
      "items": {
@@ -6017,9 +6059,7 @@
     }
    },
    "required": [
-    "asset_id",
-    "quiz_count",
-    "open_items",
+    "items",
     "sources",
     "frequent"
    ],
@@ -6268,6 +6308,16 @@
      },
      "type": "array"
     },
+    "write": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/PageWriteOut"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "writer": {
      "anyOf": [
       {
@@ -6292,6 +6342,7 @@
     "trashed",
     "goal",
     "organized",
+    "write",
     "next_step",
     "source",
     "profile",
@@ -6439,6 +6490,49 @@
     "kind",
     "origin",
     "deleted"
+   ],
+   "type": "object"
+  },
+  "PageWriteOut": {
+   "additionalProperties": false,
+   "properties": {
+    "draft": {
+     "type": "boolean"
+    },
+    "failure": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "progress": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/WriteProgressOut"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "state": {
+     "enum": [
+      "writing",
+      "failed",
+      "stopped"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "state",
+    "draft",
+    "failure",
+    "progress"
    ],
    "type": "object"
   },

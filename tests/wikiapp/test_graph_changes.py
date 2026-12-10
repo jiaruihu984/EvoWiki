@@ -41,8 +41,8 @@ def test_rows_are_newest_first_track_g_and_say_what_happened_in_words():
     m, s = rows
     assert all(r.track == "G" and r.layer == 0 and r.target == "知识图谱" for r in rows)
     assert all(r.status == "personal_accepted" for r in rows)
-    assert s.summary == "把「矩阵乘法」拆成了几个小点"
-    assert s.why == "你点了看不懂" and s.signals == ("完全看不懂",)
+    assert s.summary == "已将「矩阵乘法」拆分为多个知识点"
+    assert s.why == "你标记了「看不懂」" and s.signals == ("完全看不懂",)
     assert s.after == ""                                # a split carries no note
     assert m.can_undo and not s.can_undo              # the later split touched a split child
     assert not any(i in r.summary + r.why + r.after for r in rows for i in (*IDS, *sp.children))

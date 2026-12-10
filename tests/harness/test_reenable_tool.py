@@ -124,7 +124,7 @@ def test_refuse_allows_a_registered_tool_alone_and_refuses_an_unregistered_one()
     assert refuse(on, EMPTY, {}, defaults=D, registered=("t1",)) is None
     for reg in ((), ("t2",)):
         assert refuse(on, EMPTY, {}, defaults=D, registered=reg) == \
-            "H3.deep.t1 要和它的 H12 候选一起改"
+            "H3.deep.t1 须与其 H12 候选一并修改"
     assert refuse(on, EMPTY, {}, defaults=D) is not None               # default: nothing registered
     # an H12 op for a registered name is still a new candidate replacing it, as before
     pair = PackDiff((KeyOp("H3.deep.t1", True), KeyOp("H12.tool.deep.t1", {"candidate_id": "fc_n"})))
@@ -251,7 +251,7 @@ def test_a_tool_listed_without_the_registry_is_refused_by_the_improver(pool):
     env.deps = replace(env.deps, improve=improve)
     r = env.run()
     assert r.status == "no_change"
-    assert "要和它的 H12 候选一起改" in imp.errors[0]
+    assert "须与其 H12 候选一并修改" in imp.errors[0]
 
 
 def test_the_switch_off_at_improver_time_refuses_the_tool(pool):
@@ -267,7 +267,7 @@ def test_a_name_built_this_run_needs_its_h12_op(pool):
     env, _ = setup(pool, [ON], forge=FakeForge(pool, cid="fc_t1b"), compose_forge=True)
     r = env.run()
     assert r.status == "no_change"
-    assert "要和它的 H12 候选一起改" in env.improver.errors[0]
+    assert "须与其 H12 候选一并修改" in env.improver.errors[0]
     assert "这一轮新造的版本" in env.improver.pack_rows[0]
 
 

@@ -347,29 +347,29 @@ def _merge_blocks(state: WikiState, m: GoalMap, op: PathBlockOp,
     go(MapInsertIn(op="insert", node=merged, index=top.index(blocks[0])))
     for n in reversed(blocks):
         go(MapDropIn(op="drop", id=n.id))
-    return f"把「{'」「'.join(n.name for n in blocks)}」合并为「{name}」，保留原来的内容和较高的分级"
+    return f"已将「{'」「'.join(n.name for n in blocks)}」合并为「{name}」，保留原有内容和较高的分级"
 
 
 def _block_op(m: GoalMap, op: PathBlockOp, go: Callable[[MapEditOpIn], GoalMap]) -> str:
     if op.op == "drop":
         n = _named(m, op.name)
         go(MapDropIn(op="drop", id=n.id))
-        return f"删掉了「{n.name}」"
+        return f"已删除「{n.name}」"
     if op.op == "rename":
         if not op.new_name.strip():
             raise WikiInvalid("没有给新名字")
         n = _named(m, op.name)
         go(MapRenameIn(op="rename", id=n.id, name=op.new_name.strip()))
-        return f"「{n.name}」改名为「{op.new_name.strip()}」"
+        return f"已将「{n.name}」重命名为「{op.new_name.strip()}」"
     if op.op == "add":
         added = go(MapAddIn(op="add", name=op.name.strip(), covers=op.covers))
         if op.position is not None:
             go(placed(added, op.name, op.position))
-        return f"加了「{op.name.strip()}」"
+        return f"已添加「{op.name.strip()}」"
     if op.position is None:
         raise WikiInvalid("没有说挪到第几块")
     go(placed(m, op.name, op.position))
-    return f"「{op.name}」挪到了第 {op.position} 块"
+    return f"已将「{op.name}」移至第 {op.position} 块"
 
 
 @dataclass
@@ -404,7 +404,7 @@ def fold_blocks(state: WikiState, map_id: str, ops: Sequence[PathBlockOp], new_i
             else:
                 done.append(_block_op(after, op, trial.go))
         except (WikiConflict, WikiInvalid, LookupError) as exc:
-            refused.append(f"「{op.name}」没有改：{exc}")
+            refused.append(f"「{op.name}」未修改：{exc}")
             continue
         after, undo, renames = trial.at, trial.undo, trial.renames
     return BlocksEdited(after, tuple(undo), renames, tuple(done), tuple(refused))

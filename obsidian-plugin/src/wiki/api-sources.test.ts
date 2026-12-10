@@ -17,7 +17,7 @@ function sse(chunks: string[], status = 200): StreamTransport & { reqs: (HttpReq
     stream: vi.fn<StreamTransport["stream"]>((r, onChunk) => {
       out.reqs.push(r);
       if (status >= 200 && status < 300) for (const c of chunks) onChunk(c);
-      return Promise.resolve({ status, text: status >= 200 && status < 300 ? "" : '{"detail":"找不到这份资料"}' });
+      return Promise.resolve({ status, text: status >= 200 && status < 300 ? "" : '{"detail":"未找到该资料"}' });
     }),
   };
   return out;
@@ -35,6 +35,7 @@ describe("sources: JSON calls", () => {
     ["deleteSource", (c: HttpWikiClient) => c.deleteSource("s1"), "DELETE", "/wiki/sources/s1", undefined],
     ["pageExam", (c: HttpWikiClient) => c.pageExam("p/1"), "GET", "/wiki/pages/p%2F1/exam", undefined],
     ["examSelf", (c: HttpWikiClient) => c.examSelf("it/1", "right"), "POST", "/wiki/exam/items/it%2F1/self", { result: "right" }],
+    ["examAnswer", (c: HttpWikiClient) => c.examAnswer("it/1", [0, 2]), "POST", "/wiki/exam/items/it%2F1/answer", { choice: [0, 2] }],
   ] as const)("%s", async (_n, run, method, path, body) => {
     const t = http({ status: method === "DELETE" ? 204 : 200, text: method === "DELETE" ? "" : "{}" });
     await run(new HttpWikiClient(cfg, t, noSse));
@@ -101,8 +102,8 @@ describe("sourceFile (binary)", () => {
     expect(t.calls[0]!.body).toBeUndefined();
   });
   it("non-2xx → ApiError; a 2xx without bytes fails closed", async () => {
-    await expect(new HttpWikiClient(cfg, http({ status: 404, text: '{"detail":"找不到这份资料"}' }), noSse).sourceFile("s"))
-      .rejects.toMatchObject({ status: 404, detail: "找不到这份资料" });
+    await expect(new HttpWikiClient(cfg, http({ status: 404, text: '{"detail":"未找到该资料"}' }), noSse).sourceFile("s"))
+      .rejects.toMatchObject({ status: 404, detail: "未找到该资料" });
     await expect(new HttpWikiClient(cfg, http({ status: 200, text: "x" }), noSse).sourceFile("s")).rejects.toBeInstanceOf(ApiError);
   });
 });
@@ -151,6 +152,6 @@ describe("followSource (GET SSE)", () => {
 
   it("a 404 (deleted / someone else's) is an ApiError", async () => {
     await expect(new HttpWikiClient(cfg, http(), sse([], 404)).followSource("s1", () => {}))
-      .rejects.toEqual(new ApiError(404, "找不到这份资料"));
+      .rejects.toEqual(new ApiError(404, "未找到该资料"));
   });
 });

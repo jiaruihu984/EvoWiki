@@ -10,9 +10,9 @@ from io import BytesIO
 from evowiki.sources.models import SourceKind
 from evowiki.sources.parsed import OutlineEntry, PageText, ParsedDoc, ParseError
 
-MSG_BROKEN = "这个文件打不开或已损坏，换一个试试"
-MSG_EMPTY = "文件里没有可读的文字"
-MSG_URL_UNREADABLE = "打不开这个网址，可以把正文贴进来"
+MSG_BROKEN = "无法打开该文件，可能已损坏"
+MSG_EMPTY = "文件中没有可读取的文字"
+MSG_URL_UNREADABLE = "无法打开该网址，请粘贴正文"
 
 _HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t#]*$")
 _FENCE = re.compile(r"^\s*(```|~~~)")
@@ -42,7 +42,7 @@ def _title(text: str, title_hint: str | None) -> str:
     return ""
 
 
-MSG_BAD_TEXT = "这个文件打不开（文件可能损坏）"
+MSG_BAD_TEXT = "无法打开该文件（可能已损坏）"
 _BAD_RATIO = 0.05
 
 

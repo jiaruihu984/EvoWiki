@@ -288,7 +288,7 @@ def _material_names(titles: list[str], *, short: bool) -> str:
     return "".join(f"《{x}》" for x in t)
 
 
-REBUILD_WHY = "这一页按资料改过好几次了，这次按资料从头写，避免越改越走样"
+REBUILD_WHY = "本页已按资料多次修改，本次将按资料重新生成，以避免多次修改后偏离原意"
 
 
 def revise_label(row: ActionRow, names: Names) -> tuple[str, str] | None:
@@ -316,11 +316,11 @@ def revise_label(row: ActionRow, names: Names) -> tuple[str, str] | None:
         if rd.rebuild:
             why = tr("Rebuilt from sources after multiple revisions to keep the page coherent.", lang="en")
         return summary, why
-    summary = f"「{title}」按{_material_names(titles, short=True)}更新了 {len(view.sections)} 节"
+    summary = f"已根据{_material_names(titles, short=True)}更新「{title}」的 {len(view.sections)} 节"
     who = _material_names(titles, short=False)
     why = (REBUILD_WHY if rd.rebuild else row.why.strip() or (
-        f"你让我按{who}改这一页" if row.source == "assistant"
-        else f"{who}讲到了这一页已有的内容" if row.source == "bot" else f"按{who}改这一页"))
+        f"你要求根据{who}修改本页" if row.source == "assistant"
+        else f"{who}涉及本页已有的内容" if row.source == "bot" else f"根据{who}修改本页"))
     return summary, why
 
 

@@ -63,7 +63,7 @@ def evidence_line(note: NoteEntry) -> str | None:
         case "self":
             return f"你说：“{text}”"
         case "quiz" | "check":
-            return f"答了一道题，选了「{text}」"
+            return f"答题时选择了「{text}」"
         case "declare":
             return None if text == "clear" else DECLARE_LINE.get(text, f"你说：{text}")
         case "review":

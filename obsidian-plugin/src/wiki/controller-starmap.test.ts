@@ -51,7 +51,7 @@ describe("WikiController.graphSource (知识图谱)", () => {
       ["editPath", ["path_ml", { op: "move", from: 0, to: 1 }]]]);
   });
 
-  it("sends 拆成多页 (and its undo) to the API", async () => {
+  it("sends 拆分为多页 (and its undo) to the API", async () => {
     const { c, api } = setup();
     const src = c.graphSource();
     const split = (await src.splitRow("path_ml", "path_ml_1")) as { undo: string };

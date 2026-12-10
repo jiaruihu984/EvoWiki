@@ -4,7 +4,7 @@
  * nothing is sent offline, unconfigured or in the demo; materials are added in the assistant (chat attachments), not here;
  * deleting a source never deletes a vault file. A progress item updates the card in place (no redraw); only a source that ends redraws the section.
  */
-import { AbortedError, ApiError } from "../../api/errors";
+import { AbortedError, ApiError, OfflineError } from "../../api/errors";
 import { writeBlockedReason } from "../actions";
 import type { WikiApi } from "../api";
 import { WIKI_COPY } from "../copy";
@@ -129,6 +129,11 @@ export class SourcesController {
     this.examTimer = null;
   }
 
+  private scheduleExamPoll(): void {
+    this.stopExamPoll();
+    if (!this.left) this.examTimer = window.setTimeout(() => { void this.loadExams(); }, EXAM_POLL_MS);
+  }
+
   /**
    * The 真题 line of every listed source used as past exams (a `exam` use): GET /wiki/sources/{id} `exam`. A failed read
    * keeps the summary shown before (logged). Written only when something changed; read again every EXAM_POLL_MS while one
@@ -142,6 +147,7 @@ export class SourcesController {
     const before = this.h.get().sourceExam;
     const got: Record<string, ExamSummaryOut> = {};
     for (const id of ids) {
+      let readError: string | null = null;
       try {
         const d = await this.h.call(() => this.h.api.getSource(id));
         if (d.exam !== null) got[id] = d.exam;
@@ -149,13 +155,15 @@ export class SourcesController {
         console.warn("EvoWiki: 真题 summary not read; keeping what is shown", e);
         const old = before[id];
         if (old !== undefined) got[id] = old;
+        if (old?.state === "extracting") readError = e instanceof OfflineError ? WIKI_COPY.offline : SOURCES_COPY.readFailedShort;
       }
       if (this.h.disposed() || seq !== this.examSeq) return;
+      const note = this.h.get().sourceUi.notes[id];
+      if (readError !== null && (!note || note.retry === "exam") && note?.text !== readError) this.note(id, readError, "exam");
+      else if (readError === null && note?.retry === "exam") this.note(id, null);
     }
     if (JSON.stringify(got) !== JSON.stringify(this.h.get().sourceExam)) this.h.patch({ sourceExam: got });
-    if (!this.left && Object.values(got).some((e) => e.state === "extracting")) {
-      this.examTimer = window.setTimeout(() => { this.examTimer = null; void this.loadExams(); }, EXAM_POLL_MS);
-    }
+    if (Object.values(got).some((e) => e.state === "extracting")) this.scheduleExamPoll();
   }
 
   private list(): SourceOut[] {
@@ -174,7 +182,7 @@ export class SourcesController {
 
   private ui(p: Partial<SourceUi>): void { this.h.patch({ sourceUi: { ...this.h.get().sourceUi, ...p } }); }
 
-  private note(id: string, text: string | null, retry = false): void {
+  private note(id: string, text: string | null, retry: SourceUi["notes"][string]["retry"] = null): void {
     const notes = { ...this.h.get().sourceUi.notes };
     if (text === null) delete notes[id]; else notes[id] = { text, retry };
     this.ui({ notes });
@@ -234,7 +242,7 @@ export class SourcesController {
     }, (e: unknown) => {
       if (this.follows.get(id) === ctl) this.follows.delete(id);
       if (ctl.signal.aborted || e instanceof AbortedError || this.h.disposed()) return;
-      this.note(id, SOURCES_COPY.readFailedShort, true);
+      this.note(id, SOURCES_COPY.readFailedShort, "progress");
       // A watcher cannot press 重试: read the truth once for it.
       if (this.watchers.has(id)) void this.resync(id);
     });
@@ -256,8 +264,34 @@ export class SourcesController {
     }
   }
 
+  /** A new exam use starts extraction on the existing import, with the original goal scope. */
+  async retryExam(id: string): Promise<void> {
+    const use = this.list().find((s) => s.id === id)?.uses.find((u) => u.use === "exam");
+    const exam = this.h.get().sourceExam[id];
+    if (!use || exam?.state !== "failed" || this.pending.has(id)) return;
+    const blocked = this.blocked();
+    if (blocked !== null) { this.h.notice(blocked); return; }
+    this.pending.add(id);
+    this.note(id, null);
+    try {
+      await this.h.call(() => this.h.api.addSourceUse(id, {
+        use: "exam", goal_id: use.goal_id, page_id: use.page_id, session_id: use.session_id,
+      }));
+      if (this.h.disposed()) return;
+      // Extraction starts after the use is committed. Its previous failure can still be visible to an immediate GET.
+      this.examSeq++;
+      this.h.patch({ sourceExam: { ...this.h.get().sourceExam, [id]: { ...exam, state: "extracting", detail: null } } });
+      this.scheduleExamPoll();
+    } catch (e) {
+      if (!this.h.disposed()) this.note(id, sourceErrorText(e));
+    } finally {
+      this.pending.delete(id);
+    }
+  }
+
   /** 重试 on a lost progress stream. */
   retryFollow(id: string): void {
+    if (this.h.get().sourceUi.notes[id]?.retry === "exam") { void this.loadExams(); return; }
     this.note(id, null);
     void this.resync(id);
   }
@@ -284,7 +318,7 @@ export class SourcesController {
       } else this.tell(id, s ? { status: s.status, progress: s.progress, error: s.error } : { status: "failed", progress: null, error: SOURCES_COPY.streamLost });
     } catch {
       if (this.h.disposed()) return;
-      this.note(id, SOURCES_COPY.readFailedShort, true);
+      this.note(id, SOURCES_COPY.readFailedShort, "progress");
       this.tell(id, { status: "failed", progress: null, error: SOURCES_COPY.streamLost });
     }
   }
@@ -404,10 +438,10 @@ export class SourcesController {
   async commitRename(): Promise<void> {
     const ui = this.h.get().sourceUi;
     const id = ui.rename;
-    if (id === null || this.pending.has(id)) return;
-    const s = this.list().find((x) => x.id === id);
     const title = ui.renameDraft.trim();
-    if (s === undefined || title === "" || title === s.title) { this.cancelRename(); return; }
+    if (id === null || this.pending.has(id) || title === "") return;
+    const s = this.list().find((x) => x.id === id);
+    if (s === undefined || title === s.title) { this.cancelRename(); return; }
     const reason = this.blocked();
     if (reason !== null) { this.h.notice(reason); return; }
     this.pending.add(id);

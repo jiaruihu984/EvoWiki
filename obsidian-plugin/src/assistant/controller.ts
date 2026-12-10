@@ -4,7 +4,7 @@ import { tr, onLanguageChange } from "../i18n";
  * switching notes; the question (and an attached quote) goes out only from send(). One click, at most one write.
  */
 import { AbortedError, ApiError, OfflineError } from "../api/errors";
-import type { AssistantApi, Decision } from "./client";
+import type { AssistantApi, Decision, ModelPort } from "./client";
 import type { ForgetPendingOut, ModelIn, ModelOut, ModelsOut } from "./types";
 import type { ForgetDialog } from "./forget";
 import { sessionKey, type ActiveNote, type AssistantSessionStore, type ConvTarget, type Identity, type Target } from "./session-store";
@@ -28,7 +28,7 @@ import { type DraftDecisions, retryable } from "../wiki/revise/decisions";
 import { GOAL_KIND, goalBlocks, goalResultOf, REPLACED, type GoalChatRow, type GoalResult, type PendingGoal } from "./goal-chat";
 import { CHECK_KIND, roughReady, roughText } from "./diag-cards";
 import type { LearnDiag, RoughMark } from "../wiki/learn/learn-view";
-import { GoalRun, type FirstPage } from "./goal-run";
+import { DiagnosisTurnError, GoalRun, type FirstPage } from "./goal-run";
 import type { GoalApi } from "../wiki/learn/goal-api";
 import { LEARN_COPY } from "../wiki/learn/copy";
 import { hasNewerRevise, inPageDraft, REVISE_KIND } from "../wiki/revise/rows";
@@ -81,7 +81,10 @@ export interface AssistantState {
   /** 删除对话's dialog (one at a time); null: closed. */
   forget?: ForgetDialog | null;
 }
-export interface ModelsView { list: readonly ModelOut[]; current: string | null; reasoning: string | null; open: boolean; pending?: boolean }
+export interface ModelsView {
+  list: readonly ModelOut[]; current: string | null; reasoning: string | null; open: boolean; pending?: boolean;
+  error?: "offline" | "failed";
+}
 
 export interface AssistantDeps {
   api: AssistantApi; store: AssistantSessionStore; identity: () => Identity; newId: () => string;
@@ -129,6 +132,8 @@ export interface AssistantDeps {
     lastGoal?: { load(): string | null; save(actionId: string): void };
     /** A chat goal run changed (its goal made, a round, a block entered, a page started or written): 今天 reads GET /wiki/progress again. */
     changed?: () => void;
+    /** A new goal was confirmed, with the original submitted topic before intake summarized it. */
+    created?: (topic: string) => void;
     /** The page last stopped / 重新写 (main.ts). */
     stoppedWrite?: () => string | null; restartWrite?: (pageId: string) => Promise<void>;
     /** 停止 on the chat's writing card: page `pageId` stopped (the wiki controller's stream, else its server run). */
@@ -316,8 +321,9 @@ export class AssistantController {
   /** Per goal draft card: its kept edits in flight, one after another, and how many edits were made (the newest wins). */
   private readonly keeping = new Map<string, { chain: Promise<boolean>; seq: number; hash: string }>();
 
-  /** The composer's model picker (the models route, client.ts): null until read (then no picker shows). */
+  /** The last catalog read successfully for this identity. */
   private models: ModelsOut | null = null;
+  private modelsError: ModelsView["error"];
   private modelsOpen = false;
   /** Only the newest models read / pick is applied. */
   private modelsSeq = 0;
@@ -333,19 +339,26 @@ export class AssistantController {
 
   /** The page's bar decided (or is deciding) an in-page draft: its card shows the same, at once. */
   private followDecision(actionId: string): void {
-    const found = this.cardOf(this.conv(), actionId);
+    // any conversation held here: he may have moved to another note while the page's bar decided
+    const conv = [this.conv(), ...this.convs.values(), ...this.background].find((c) => this.cardOf(c, actionId) !== null) ?? null;
+    const found = this.cardOf(conv, actionId);
     if (!found || this.deciding.has(actionId) || !inPageDraft(found.card.kind)) return;
     const { card, turn } = found, d = this.deps.decisions!.get(actionId);
     // 重试 also goes for a draft whose 确认 already failed because the page moved
     if (cardPhase(card.status) !== "wait" && d.busy !== "redraft" && d.failed !== "redraft") return;
     card.busy = d.busy; card.retry = d.failed; card.error = "";
     this.changed(turn);
-    if (d.settled !== null) this.syncLedger([d.settled]);
+    if (d.settled !== null) this.syncLedger([d.settled], conv);
   }
 
   get state(): AssistantState {
+    const catalog = this.models;
     return { configured: this.configured(), active: this.active, conv: this.conv(), focusTick: this.focusTick, history: this.history, reviewTick: this.reviewTick, writes: this.writes, written: new Set([...this.written].filter((id) => !this.pending(id))), canAttach: this.deps.attachments !== undefined,
-      models: this.models && this.configured() ? { list: this.models.models, current: this.models.current, reasoning: this.models.reasoning, open: this.modelsOpen, pending: this.modelPicking } : null,
+      models: (catalog || this.modelsError) && this.configured() ? {
+        list: catalog?.models ?? [], current: catalog?.current ?? null, reasoning: catalog?.reasoning ?? null,
+        open: !!catalog && this.modelsOpen, pending: this.modelPicking || (!catalog && this.modelsLoading),
+        error: catalog ? undefined : this.modelsError,
+      } : null,
       canStop: this.canStop(), forget: this.forgetDialog };
   }
 
@@ -357,11 +370,19 @@ export class AssistantController {
     this.modelsLoading = true;
     try {
       const out = await api.listModels();
-      if (seq === this.modelsSeq && this.live()) { this.models = out; this.notify(); }
-    } catch {
-      if (seq === this.modelsSeq && this.live()) ewNotice(tr("runtime.modelsFailed"));
+      if (seq === this.modelsSeq && this.live()) this.models = out;
+    } catch (error) {
+      if (seq !== this.modelsSeq || !this.live()) return;
+      if (this.models) ewNotice(tr("runtime.modelsFailed"));
+      else {
+        this.modelsError = error instanceof OfflineError ? "offline" : "failed";
+        this.modelsOpen = false;
+      }
     } finally {
-      if (seq === this.modelsSeq) this.modelsLoading = false;
+      if (seq === this.modelsSeq) {
+        this.modelsLoading = false;
+        if (this.live()) this.notify();
+      }
     }
   }
 
@@ -370,34 +391,54 @@ export class AssistantController {
     const next = open ?? !this.modelsOpen;
     if (next === this.modelsOpen) return;
     this.modelsOpen = next;
-    this.notify();
     if (next) void this.loadModels();
+    this.notify();
   }
 
   /** A model or a thinking level picked in the menu: the next turn uses it. A refused pick says why and keeps what was. */
   async pickModel(pick: ModelIn): Promise<void> {
-    const api = this.deps.api;
+    const client = this.modelClient();
     if (this.modelPicking) return;
     this.modelsOpen = false;
     this.notify();
     const m = this.models;
     const same = (pick.model === undefined || pick.model === null || pick.model === m?.current)
       && (pick.reasoning === undefined || pick.reasoning === null || pick.reasoning === m?.reasoning);
-    if (!this.live() || !api.pickModel || same) return;
+    if (!this.live() || !client || same) return;
     const chosen = m?.models.find((x) => x.id === (pick.model ?? m.current));
     if (!chosen?.available || (pick.reasoning != null && !chosen.levels.some((l) => l.reasoning === pick.reasoning))) return;
-    const seq = ++this.modelsSeq;
-    this.modelPicking = true;
-    this.modelsLoading = false;
-    this.notify();
+    const who = this.whoKey();
     try {
-      const out = await api.pickModel(pick);
-      if (seq === this.modelsSeq && this.live()) { this.models = out; this.notify(); }
+      await client.pickModel(pick);
     } catch (e) {
-      if (seq === this.modelsSeq && this.live()) ewNotice(e instanceof ApiError && e.status === 409 && e.detail.trim() !== "" ? e.detail : ASSISTANT_COPY.modelPickFailed);
-    } finally {
-      if (seq === this.modelsSeq) { this.modelPicking = false; this.notify(); }
+      if (who === this.whoKey() && this.live()) ewNotice(e instanceof ApiError && e.status === 409 && e.detail.trim() !== "" ? e.detail : ASSISTANT_COPY.modelPickFailed);
     }
+  }
+
+  /** Both settings and the composer publish the server-confirmed assistant pick to open panels. */
+  modelClient(): ModelPort | null {
+    const api = this.deps.api;
+    if (!api.listModels || !api.pickModel) return null;
+    const post = api.pickModel.bind(api);
+    return {
+      listModels: api.listModels.bind(api),
+      pickModel: async (pick) => {
+        // A different area's response describes that area's pick at the top level.
+        if (pick.area && pick.area !== "assistant" && pick.area !== "all") return post(pick);
+        const seq = ++this.modelsSeq;
+        const who = this.whoKey();
+        this.modelPicking = true;
+        this.modelsLoading = false;
+        this.notify();
+        try {
+          const out = await post(pick);
+          if (seq === this.modelsSeq && who === this.whoKey() && this.live()) this.models = out;
+          return out;
+        } finally {
+          if (seq === this.modelsSeq) { this.modelPicking = false; this.notify(); }
+        }
+      },
+    };
   }
 
   subscribe(fn: () => void): () => void {
@@ -452,6 +493,7 @@ export class AssistantController {
     if (!goals || card.kind !== GOAL_KIND || out === undefined || cardPhase(card.status) !== "live" || this.goalRuns.has(card.actionId)) return;
     const result = goalResultOf(out);
     if (!this.cardOf(c, card.actionId) || result === null) return;
+    if (typeof out.content.said === "string") goals.created?.(out.content.said);
     const run = this.newGoalRun(card.actionId, result, true);
     this.keepRun(card.actionId, { draftId: result.draftId, mapId: result.mapId, sessionId: c.sessionId, target: c.target });
     void run.start();
@@ -491,17 +533,30 @@ export class AssistantController {
       // the grid he left still waits here, his taps on it
       if (waitingAsk(c.turns)?.rough) return true;
     // read back after a reload: the diagnosis already went on under its card, nothing is sent again
-    } else if (card !== null && c.turns.slice(c.turns.indexOf(card.turn) + 1).some((t) => t.diagnose === draftId)) return true;
-    const turn = newTurn(this.deps.newId(), !back && card !== null ? ASSISTANT_COPY.diagnoseStart : ASSISTANT_COPY.diagnoseResume, null);
-    turn.diagnose = draftId;
-    c.turns.push(turn);
+    } else if (card !== null && c.turns.slice(c.turns.indexOf(card.turn) + 1)
+      .some((t) => t.diagnose === draftId && t.status === "done" && !t.stopped && t.answerId !== null)) return true;
+    const last = c.turns[c.turns.length - 1];
+    let turn: Turn;
+    if (last?.diagnose === draftId && last.status === "error") {
+      // Replaying a transport failure uses the original message ID: the server follows the existing turn.
+      turn = last;
+      if (turn.error?.kind === "event") turn.messageId = newMessageId();
+      turn.lost = false;
+      resetForRetry(turn);
+    } else {
+      turn = newTurn(this.deps.newId(), !back && card !== null ? ASSISTANT_COPY.diagnoseStart : ASSISTANT_COPY.diagnoseResume, null);
+      turn.diagnose = draftId;
+      c.turns.push(turn);
+    }
     await this.run(c, turn);
     if (c.sessionId !== null && this.cardOf(c, id) === null) {
       // a conversation that took over: a reload finds the goal here from now on
       const kept = this.keptRun(id) ?? { draftId, mapId: this.goalRuns.get(id)?.mapId ?? null };
       this.keepRun(id, { ...kept, sessionId: c.sessionId, target: c.target });
     }
-    return turn.status !== "done" || waitingAsk(c.turns) !== null;     // false: the turn ended asking nothing
+    if (turn.error) throw new DiagnosisTurnError(errorText(turn.error));
+    if (turn.stopped) throw new DiagnosisTurnError(ASSISTANT_COPY.stopped);
+    return waitingAsk(c.turns) !== null;     // false: the turn ended asking nothing
   }
 
   /** Every conversation's turn that shows run `id` redraws (a run restored for 学点新的 may have none yet). */
@@ -642,7 +697,7 @@ export class AssistantController {
 
   /** The 助手 shows run `id`'s conversation (`runChat`). A read that fails says so in the history panel's line. */
   private showRun(id: string): void {
-    void this.runChat(id).catch((e: unknown) => { console.warn("EvoWiki assistant: could not read the goal's conversation", e); });
+    void this.runChat(id, false).catch((e: unknown) => { console.warn("EvoWiki assistant: could not read the goal's conversation", e); });
   }
 
   /** 学点新的 came to the front on goal run `id`: the 助手 shows that goal's conversation. A goal started elsewhere has none to show. */
@@ -666,9 +721,11 @@ export class AssistantController {
    * The conversation of run `id`, shown in the 助手 (the one without a page, or the page's it was confirmed in), so what the
    * goal says next lands where its card is. In memory; else the session kept with the run, read back; else, a run kept
    * before sessions were, found in the history once. No session left (deleted): a new conversation, and it says so: a goal
-   * never goes on silently nowhere. A read that fails rejects, and nothing is replaced.
+   * never goes on silently nowhere. A read that fails rejects, and nothing is replaced. `takeOver` false (only showing the
+   * goal's chat, when 学点新的 comes to the front): with no session left, the conversation without a page is shown as it is
+   * (cleared only when the goal has something to say: diagnoseIn).
    */
-  private async runChat(id: string): Promise<Conversation> {
+  private async runChat(id: string, takeOver = true): Promise<Conversation> {
     const has = (x: Conversation | null): x is Conversation => x !== null && this.cardOf(x, id) !== null;
     const here = [...this.convs.values()].find(has);
     if (here) { if (this.conv() !== here) this.showHeld(here.target); return here; }
@@ -688,6 +745,7 @@ export class AssistantController {
     this.showHeld(FREE);
     let c = this.conv();
     if (!c) throw new Error("no conversation to go on in");
+    if (!takeOver) return c;
     if (c.busy || c.ending) c = this.detach(c);
     const forgot = c.turns.length > 0 || c.sessionId !== null || c.restore === "loading";
     if (forgot) { this.clear(c); await this.save(c.key, null); }
@@ -904,6 +962,7 @@ export class AssistantController {
     this.modelsLoading = false;
     this.modelPicking = false;
     this.models = null;
+    this.modelsError = undefined;
     this.modelsOpen = false;
     const a = this.active;
     this.active = { kind: "none" };
@@ -1096,7 +1155,7 @@ export class AssistantController {
 
   /**
    * After a turn's done (`outs`: its own cards, then the session's earlier attachments done re-sent after an action):
-   * every card of each source takes the server's uses and expiry (a kept file has no 「N 天后清掉」). A source that got its
+   * every card of each source takes the server's uses and expiry (a kept file has no 「N 天后清理」). A source that got its
    * first use beyond ask in this turn (the assistant inferred what the learner wants with it: a goal from it, past exams,
    * kept to learn) follows the import that use started (正在解析 + bar) - only while the server says a run is going
    * (`importing`): an already imported material shows no bar.
@@ -1206,8 +1265,8 @@ export class AssistantController {
   async retry(turnId: string): Promise<void> {
     const c = this.conv(); if (!c || !this.live() || c.busy || c.restore === "loading") return;
     const turn = c.turns[c.turns.length - 1];
-    if (!turn || turn.id !== turnId || turn.status !== "error" || !turn.error || !canRetry(turn.error)) return;
-    if (turn.lost) { await this.restoreConv(c); return; }
+    if (!turn || turn.id !== turnId || turn.status !== "error" || !turn.error || !canRetry(turn.error, this.models?.reasoning)) return;
+    if (turn.lost) { await this.syncLost(c, turn); return; }
     // A terminal error is already recorded. An explicit retry asks for a new attempt.
     if (turn.error.kind === "event") turn.messageId = newMessageId();
     resetForRetry(turn);
@@ -1226,10 +1285,22 @@ export class AssistantController {
       return !c.busy && c.restore !== "loading" && turn?.status === "error" && (turn.lost || turn.error?.kind === "offline") ? [{ c, turn }] : [];
     });
     await Promise.all(waiting.map(({ c, turn }) => {
-      if (turn.lost) return this.restoreConv(c);
+      if (turn.lost) return this.syncLost(c, turn);
       resetForRetry(turn);
       return this.run(c, turn);
     }));
+  }
+
+  /**
+   * 同步对话 on a message whose delivery is unknown: the conversation is read back; when the server never got it, its text
+   * goes back into the box (nothing he typed is lost; sending it again is his click).
+   */
+  private async syncLost(c: Conversation, turn: Turn): Promise<void> {
+    const { messageId, question } = turn;
+    await this.restoreConv(c);
+    if (c.turns.some((t) => t.messageId === messageId) || c.draft.trim() !== "" || question.trim() === "") return;
+    c.draft = question;
+    this.notify();
   }
 
   /** One request per click; ignored while the card is sending or already decided. */
@@ -1541,8 +1612,7 @@ export class AssistantController {
    * The ledger changed elsewhere (个性化 approved, rejected or undid a row): the cards of those rows follow, in place.
    * A draft still waiting keeps the learner's edits.
    */
-  syncLedger(rows: readonly ActionOut[]): void {
-    const c = this.conv();
+  syncLedger(rows: readonly ActionOut[], c: Conversation | null = this.conv()): void {
     if (!c) return;
     let any = false;
     for (const turn of c.turns) {
@@ -1550,7 +1620,7 @@ export class AssistantController {
         const row = rows.find((r) => r.action_id === card.actionId);
         if (!row || card.busy !== null) continue;
         // a materials draft: where its draft is (writing → ready / failed) and whether the page has a newer one
-        // (a practice draft: where it is shown in the page, for the card's 在页面里看)
+        // (a practice draft: where it is shown in the page, for the card's 在页面中查看)
         if (inPageDraft(card.kind) && row.revise != null) {
           const next = cardRevise(row, card.kind === REVISE_KIND && hasNewerRevise(rows, { action_id: row.action_id, page_id: row.revise.page_id || row.page_id }));
           if (JSON.stringify(next) !== JSON.stringify(card.revise)) { card.revise = next; turn.rev++; any = true; }
@@ -1703,6 +1773,8 @@ export class AssistantController {
       const item = await this.deps.api.knownItem(actionId);
       if (turn.quizzes.some((z) => z.quizId === quizId)) return;
       turn.quizzes.push(newQuiz(quizId, [{ stem: item.stem, options: [...item.options], cell: "" }]));
+      const card = turn.actions.find((a) => a.actionId === actionId);
+      if (card?.error === KNOWN_COPY.itemFailed) card.error = "";
       this.changed(turn);
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) return;
@@ -1922,13 +1994,14 @@ export class AssistantController {
   }
 
   /** 取消 (or Esc / a click outside): nothing is sent. */
+  /** 取消 / Esc: also while the delete is out (a hung server must not hold the dialog); its result still says itself in a notice. */
   closeForget(): void {
-    if (!this.forgetDialog || this.forgetDialog.busy) return;
+    if (!this.forgetDialog) return;
     this.forgetDialog = null; this.notify();
   }
 
   /**
-   * 删除对话: one DELETE with the ticked ids. Done (200) → 「已删除」; recorded, not finished (202) → 「删除还没完成，会自动继续」
+   * 删除对话: one DELETE with the ticked ids. Done (200) → 「已删除」; recorded, not finished (202) → 「删除尚未完成，将自动继续」
    * and its row shows 删除中. Either way a conversation showing it here is emptied. A refusal (503, offline) keeps the dialog
    * open (nothing changed) and a notice says what to do.
    */
@@ -1942,7 +2015,9 @@ export class AssistantController {
       for (const c of [...this.convs.values(), ...this.background]) {
         if (c.sessionId !== d.sessionId) continue;
         if (this.background.has(c)) { this.background.delete(c); continue; }
-        this.clear(c);
+        // still answering: its turn ends on its own, out of sight; the key gets a fresh conversation he can type in now
+        if (c.busy || c.ending) { this.detach(c); this.background.delete(c); }
+        else this.clear(c);
         if (this.deps.store.get(c.key) === d.sessionId) await this.save(c.key, null);
       }
       // an answer of another open conversation that quoted the deleted one is gone from the server: read it again
@@ -1971,7 +2046,13 @@ export class AssistantController {
     };
     if (!this.live()) return "failed";
     if (!c) { fail(ASSISTANT_COPY.resumeNoNote); return "failed"; }
-    if (c.sessionId === sessionId && c.restore === "none" && !this.unread.has(c)) { this.history = { ...this.history, open: false, q: "", notice: "" }; this.notify(); return "ok"; }
+    if (c.sessionId === sessionId && c.restore === "none" && !this.unread.has(c)) {
+      this.history = { ...this.history, open: false, q: "", notice: "" };
+      // reopened where it is: a 我早会了 whose confirm question could not be read asks it again (KNOWN_COPY.itemFailed)
+      this.askKnownAgain(c);
+      this.notify();
+      return "ok";
+    }
     // the session of a conversation sent to the background: that conversation comes back as it is (its turn may still run)
     const cur = c;
     const back = [...this.background].find((b) => b.key === cur.key && b.sessionId === sessionId);
@@ -2110,7 +2191,7 @@ export class AssistantController {
       if (existing && !gone && sid !== null) await this.touch(c, sid);
     }
     // 不用摸底了 ended the diagnosis on the server: while one is open, each turn reads it again, and the goal goes on
-    if (turn.status === "done" && this.currentGoal()?.flow.state.draftId != null) this.diagnosisAnswered();
+    if (turn.status === "done" && !turn.stopped && this.currentGoal()?.flow.state.draftId != null) this.diagnosisAnswered();
     const shownDraft = turn.status === "done" ? waitingAsk(c.turns)?.draftId ?? null : null;
     if (shownDraft !== null) void this.followDiagnosis(shownDraft).catch((e: unknown) => { console.warn("EvoWiki assistant: could not read the diagnosis's goal", e); });
   }
@@ -2145,7 +2226,10 @@ export class AssistantController {
     try {
       await api.sendMessage(sid, messageBody(turn, this.viewing), onEvent, this.abort.signal, onId);
     } catch (e) { failure = { error: e }; }
-    const broke = failure === null || ["offline", "broken"].includes(classifyError(failure.error, "message").kind);
+    // A dropped socket can reconnect quickly. Once the idle deadline expires, give control back to the learner.
+    const canResume = (e: unknown): boolean => !(e instanceof OfflineError && e.timedOut)
+      && ["offline", "broken"].includes(classifyError(e, "message").kind);
+    const broke = failure === null || canResume(failure.error);
     if (lastId !== null && api.resumeMessage && turn.status === "streaming" && broke && !this.abort.signal.aborted) {
       const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((r) => { window.setTimeout(r, ms); }));
       for (let i = 0; ; i++) {
@@ -2155,20 +2239,23 @@ export class AssistantController {
           throw new Error("Assistant resume stream ended without a terminal event");
         } catch (e) {
           const again = i < RESUME_WAITS_MS.length && turn.status === "streaming" && !this.abort.signal.aborted
-            && ["offline", "broken"].includes(classifyError(e, "message").kind);
+            && canResume(e);
           if (!again) { turn.lost = true; throw e; }
         }
         await sleep(RESUME_WAITS_MS[i]!);
         if (this.abort.signal.aborted || !this.live()) return;
       }
     }
-    if (failure !== null) throw failure.error;
+    if (failure !== null) {
+      if (lastId !== null && failure.error instanceof OfflineError && failure.error.timedOut) turn.lost = true;
+      throw failure.error;
+    }
   }
 
   /**
    * A goal_new card arrived or changed in a stream. A new draft that names the row it replaced (`replaces`: edit_goal_blocks
    * rejected that row with detail `replaced` on the server; the stream only brings the new card) marks only that card
-   * 已换成新的分法 at once — a second new_goal names none and leaves the other waiting cards alone. Then 学点新的 hears of each.
+   * 已更换为新的划分方式 at once — a second new_goal names none and leaves the other waiting cards alone. Then 学点新的 hears of each.
    */
   private goalCard(c: Conversation, card: ActionCardState, isNew: boolean): void {
     if (isNew && cardPhase(card.status) === "wait" && card.replaces !== "") {
@@ -2387,7 +2474,7 @@ export class AssistantController {
   }
 }
 
-/** Why a forget call failed, as what to do: the server's own sentence on a 503 (「删除没完成，请再试一次」), else
+/** Why a forget call failed, as what to do: the server's own sentence on a 503 (「未能完成删除，请重试」), else
  *  `fallback` (offline: check the connection). */
 function forgetReason(e: unknown, fallback: string): string {
   if (e instanceof ApiError && e.status === 503 && e.detail.trim() !== "") return e.detail.trim();

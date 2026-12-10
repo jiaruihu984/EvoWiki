@@ -4,12 +4,12 @@ import { basename, isAbsolute, join, normalize } from "node:path";
 import type { UiLanguage } from "./i18n";
 
 export interface LocalSetupMetadata { root: string; executable: string; args: string[] }
-export interface ProviderStatus { id: string; configured: boolean; base_url: string; model: string; models: string[] }
+export interface ProviderStatus { id: string; provider_name: string; configured: boolean; base_url: string; model: string; models: string[] }
 export interface LocalSetupResult {
   ok: boolean; code: string; revision: string; providers: ProviderStatus[]; selected_provider: string | null;
   errors: { field: string; code: string }[]; restart: { state: string; port: number | null };
   local_options?: { forge_enabled: boolean; backup_directory: string; backup_keep: number };
-  model_catalog?: { provider: string; models: string[] };
+  model_catalog?: { provider: string; models: string[]; levels: Record<string, string[]> };
 }
 export interface LocalSetupRequest {
   op: "status" | "check" | "apply" | "models"; language: UiLanguage; expected_revision?: string;
@@ -60,8 +60,11 @@ export class LocalSetupClient {
         try {
           const result = JSON.parse(output) as LocalSetupResult;
           if (typeof result.ok !== "boolean" || typeof result.code !== "string" || !Array.isArray(result.errors)) throw new Error();
-          if (result.model_catalog && (!result.ok || result.model_catalog.provider !== request.provider
-            || !Array.isArray(result.model_catalog.models) || !result.model_catalog.models.every(model => typeof model === "string" && model.length > 0))) throw new Error();
+          const catalog = result.model_catalog;
+          if (catalog && (!result.ok || catalog.provider !== request.provider
+            || !Array.isArray(catalog.models) || !catalog.models.every(model => typeof model === "string" && model.length > 0)
+            || !catalog.levels || typeof catalog.levels !== "object" || Array.isArray(catalog.levels)
+            || !Object.values(catalog.levels).every(levels => Array.isArray(levels) && levels.every(level => typeof level === "string")))) throw new Error();
           settled = true; window.clearTimeout(timeout); resolve(result);
         } catch { fail("local_setup_invalid_response"); }
       });

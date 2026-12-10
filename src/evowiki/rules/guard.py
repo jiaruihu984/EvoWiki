@@ -47,14 +47,14 @@ from evowiki.teach.textsim import jaccard, near_duplicate
 log = logging.getLogger(__name__)
 
 TOP_K = 8
-NO_JUDGE = "没有可用的判断模型，要你确认"
-JUDGE_FAILED = "判断模型这次没答上来，要你确认"
-UNSURE = "拿不准会不会和你的规则冲突，要你确认"
-CONFLICT = "和你的规则或你拒绝过的规则冲突"
-DUP_DECISION = "和你删掉或拒绝过的规则几乎一样"
-DUP_RULE = "和你自己的规则几乎一样"
-DUP_OWN = "和已有的讲解规则几乎一样"
-CONFLICT_OWN = "和已有的讲解规则冲突"
+NO_JUDGE = "没有可用的判断模型，需要你确认"
+JUDGE_FAILED = "判断模型本次未返回结果，需要你确认"
+UNSURE = "无法确定是否与你的规则冲突，需要你确认"
+CONFLICT = "与你的规则或曾拒绝的规则冲突"
+DUP_DECISION = "与你删除或拒绝过的规则几乎相同"
+DUP_RULE = "与你自己的规则几乎相同"
+DUP_OWN = "与已有的讲解规则几乎相同"
+CONFLICT_OWN = "与已有的讲解规则冲突"
 
 
 @dataclass(frozen=True)

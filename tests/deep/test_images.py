@@ -296,10 +296,10 @@ def _draft_with_image() -> RefineDraft:
 
 def test_draft_refuses_an_unplaced_or_clashing_image():
     d = _draft_with_image()
-    with pytest.raises(ValueError, match="never placed"):
+    with pytest.raises(ValueError, match=r"图片 heart 没有放进正文.*段 s1.*{{image:heart}}"):
         RefineDraft(page_id="p1", plan=d.plan,
                     sections=(d.sections[0].model_copy(update={"body": "没有图"}),), images=d.images)
-    with pytest.raises(ValueError, match="unknown section"):
+    with pytest.raises(ValueError, match=r"图片 heart.*段 zz.*已写的段有 s1.*place_image（image_id=heart）"):
         RefineDraft(page_id="p1", plan=d.plan, sections=d.sections,
                     images=(d.images[0].model_copy(update={"section_id": "zz"}),))
 

@@ -60,7 +60,7 @@ class PageRunStore(Protocol):
     def live_of(self, user_id: str) -> list[PageRunRow]:
         """The user's rows still `writing` (queued or running) and not discarded, oldest first."""
         ...
-    def latest_of(self, user_id: str, page_ids: list[str]) -> dict[str, PageRunRow]:
+    def latest_of(self, user_id: str, page_ids: list[str], *, kind: RunKind | None = None) -> dict[str, PageRunRow]:
         """The newest run row of each of these pages (a page without one is absent)."""
         ...
     def finished_since(self, user_id: str, since: datetime, *, origin: str) -> list[PageRunRow]:
@@ -140,11 +140,11 @@ class MemoryPageRunStore:
                            if r.user_id == user_id and r.status == "writing"
                            and r.discarded_at is None), key=lambda r: (r.started_at, r.n))
 
-    def latest_of(self, user_id, page_ids):
+    def latest_of(self, user_id, page_ids, *, kind=None):
         with self._lock:
             out: dict[str, PageRunRow] = {}
             for r in self._rows.values():
-                if r.user_id == user_id and r.page_id in page_ids and (
+                if r.user_id == user_id and r.page_id in page_ids and (kind is None or r.kind == kind) and (
                         r.page_id not in out or r.n > out[r.page_id].n):
                     out[r.page_id] = r
             return out
@@ -218,12 +218,14 @@ class PgPageRunStore:
         return self._rows(f"select {_COLS} from page_run where user_id = %s and status = 'writing' "
                           "and discarded_at is null order by started_at, n", (user_id,))
 
-    def latest_of(self, user_id, page_ids):
+    def latest_of(self, user_id, page_ids, *, kind=None):
         if not page_ids:
             return {}
+        where_kind = "" if kind is None else " and kind = %s"
+        params = (user_id, list(page_ids)) if kind is None else (user_id, list(page_ids), kind)
         rows = self._rows(
             f"select distinct on (page_id) {_COLS} from page_run where user_id = %s "
-            "and page_id = any(%s) order by page_id, n desc", (user_id, list(page_ids)))
+            f"and page_id = any(%s){where_kind} order by page_id, n desc", params)
         return {r.page_id: r for r in rows}
 
     def finished_since(self, user_id, since, *, origin):

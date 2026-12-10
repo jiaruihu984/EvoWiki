@@ -121,7 +121,7 @@ def test_auto_while_still_reading_is_refused_and_records_nothing(users):
     runs = Runs()
     with pytest.raises(StillReading) as e:
         apply_use(pool, runs, "u1", "r", "auto", NOW, source_events.source_added)
-    assert e.value.detail == "资料还在读"
+    assert e.value.detail == "资料正在读取"
     assert recorded(pool, "r") == ["ask"] and runs.started == []
 
 
@@ -235,7 +235,7 @@ def test_auto_on_a_failed_import_is_its_own_error(users):
         store.set_status(conn, "u1", "f", status="failed", error="加密，打不开")
     with pytest.raises(ReadFailed) as e:
         apply_use(pool, Runs(), "u1", "f", "auto", NOW, source_events.source_added)
-    assert e.value.detail == "资料没有读出来" and recorded(pool, "f") == ["ask"]
+    assert e.value.detail == "资料读取失败" and recorded(pool, "f") == ["ask"]
 
 
 def _unfinished(pool, sid, *, status="reading", progress=None, gen=0, uses=("ask",)):

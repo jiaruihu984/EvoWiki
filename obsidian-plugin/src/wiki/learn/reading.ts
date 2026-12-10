@@ -19,7 +19,7 @@ export function nextUnit(r: ReadingOut | null | undefined): ReadingUnitOut | nul
   return r?.units.find((u) => u.status !== "done" && u.status !== "skipped") ?? null;
 }
 
-/** 「读到第 3 段 · 共 8 段」 (skipped units are not counted). */
+/** 「已读至第 3 段 · 共 8 段」 (skipped units are not counted). */
 export function progressLine(r: ReadingOut): string {
   const { done, total } = r.progress;
   return LEARN_COPY.readProgress(done, total);

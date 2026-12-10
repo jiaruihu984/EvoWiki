@@ -1,6 +1,8 @@
 import type { WorkspaceLeaf } from "obsidian";
 import { describe, expect, it, vi } from "vitest";
-import { setup } from "./controller-test-kit";
+import { OfflineError } from "../api/errors";
+import { methods, setup } from "./controller-test-kit";
+import { WIKI_COPY } from "./copy";
 import { PROMPT_STEPS } from "./fixtures";
 import { PromptView } from "./prompt-view";
 
@@ -19,6 +21,25 @@ const q = <T extends HTMLElement>(root: HTMLElement, sel: string): T => {
 };
 
 describe("PromptView", () => {
+  it("shows the failed read and retries the prompt list in the same editor", async () => {
+    const { api, c } = setup();
+    api.failNext("prompts", new OfflineError());
+    const view = new PromptView({} as WorkspaceLeaf, { controller: () => c });
+    view.setStateKey("write");
+    await view.onOpen();
+
+    const root = view.contentEl;
+    await vi.waitFor(() => expect(root.textContent).toContain(WIKI_COPY.offline));
+    const retry = q<HTMLButtonElement>(root, "button");
+    expect(retry.textContent).toBe(WIKI_COPY.retry);
+    const before = api.calls.length;
+    retry.click();
+    await vi.waitFor(() => expect(root.querySelector<HTMLTextAreaElement>("#prompt-edit")?.value)
+      .toBe(PROMPT_STEPS.find((p) => p.step === "write")?.text));
+    expect(methods(api).slice(before)).toEqual(["prompts"]);
+    await view.onClose();
+  });
+
   it("a step: div.ew-scroll > div.ew-set > h1 name + textarea#prompt-edit (aria-label) + row 保存 / 恢复默认", async () => {
     const { root, view } = await open("write");
     const set = q(root, ".ew > .ew-scroll > .ew-set");
@@ -38,14 +59,14 @@ describe("PromptView", () => {
     await s.c.loadEngine();
     const p = s.c.state.prompts;
     if (p.kind !== "ready") throw new Error(p.kind);
-    p.value = p.value.map((x) => (x.step === "write" ? { ...x, format_note: "这一步的输出格式改了，你以前的写法可能不适用" } : x));
+    p.value = p.value.map((x) => (x.step === "write" ? { ...x, format_note: "这一步的输出格式已变更，你以前的写法可能不适用" } : x));
     const view = new PromptView({} as WorkspaceLeaf, { controller: () => s.c });
     view.setStateKey("write");
     await view.onOpen();
     const set = q(view.contentEl, ".ew-set");
     expect([...set.children].map((x) => x.tagName + (x.classList.contains("ew-muted") ? ".muted" : ""))).toEqual(
       ["H1", "DIV.muted", "TEXTAREA", "DIV"]);
-    expect(q(set, "[data-role=format-note]").textContent).toBe("这一步的输出格式改了，你以前的写法可能不适用");
+    expect(q(set, "[data-role=format-note]").textContent).toBe("这一步的输出格式已变更，你以前的写法可能不适用");
   });
 
   it("保存 sends the typed text; a 422 keeps it in the box and says why; 恢复默认 puts the default back", async () => {
@@ -54,7 +75,7 @@ describe("PromptView", () => {
     ta.value = "输出 JSON";
     q<HTMLButtonElement>(root, ".ew-row > .ew-primary").click();
     await new Promise((r) => setTimeout(r, 0));
-    expect(notices[notices.length - 1]).toBe("这里只写怎么做；输出的格式是固定的，不能在这里改。");
+    expect(notices[notices.length - 1]).toBe("此处仅填写执行方式；输出格式固定，不可在此修改。");
     expect(ta.value).toBe("输出 JSON");
     ta.value = "我的写法";
     q<HTMLButtonElement>(root, ".ew-row > .ew-primary").click();

@@ -94,7 +94,7 @@ _CHARS_SQL = ("select count(*) as n, coalesce(sum(char_length(regexp_replace(tex
 
 ONLY_FILES_ASK = ("（用户只放了附件，没有说话）用一两句话说这份附件是什么、讲了什么，"
                   "再用一句话问他想拿它做什么。")
-NEEDS_VISION = "这张图片现在看不了"
+NEEDS_VISION = "当前无法查看这张图片"
 READING_DETAIL = "附件还在读，读完再发"
 FAILED_DETAIL = "附件没有读出来，去掉它再发"
 GONE_DETAIL = "附件已经删除了，去掉它再发"

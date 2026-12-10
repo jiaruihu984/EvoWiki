@@ -10,7 +10,7 @@ from typing import Literal, Protocol, get_args
 from evowiki.llm.models import GatewayConfig
 from evowiki.llm.offpeak import off_peak_through
 from evowiki.llm.prices import PriceTable
-from evowiki.llm.usage import Account, PurposeGroup, Usage, UsageMeter
+from evowiki.llm.usage import Account, ModelUnavailableError, PurposeGroup, Usage, UsageMeter
 
 ModelPick = tuple[str | None, str | None]  # model and reasoning from one settings row
 Tier = Literal["fast", "good"]
@@ -57,6 +57,10 @@ def check_prices(configs: Iterable[GatewayConfig], prices: PriceTable) -> None:
 # group keeps its own tier.
 
 
+class UnsupportedReasoning(ValueError):
+    """The selected model cannot use the saved reasoning level."""
+
+
 def with_reasoning(config: GatewayConfig, effort: str) -> GatewayConfig:
     from evowiki.llm.catalog import reasoning_levels
 
@@ -64,7 +68,7 @@ def with_reasoning(config: GatewayConfig, effort: str) -> GatewayConfig:
     for role in ("generator", "verifier"):
         ref = config.ref(role)
         if effort not in reasoning_levels(ref.provider, ref.model):
-            raise ValueError("所选模型不支持这个思考强度，请重新选择")
+            raise UnsupportedReasoning("所选模型不支持这个思考强度，请重新选择")
         refs[role] = ref.model_copy(update={"reasoning_effort": effort})
     return config.model_copy(update=refs)
 
@@ -90,8 +94,10 @@ class DefaultTiers:
 
 
 def tier_for(account: Account, purpose: str | None, chosen: Tier | None) -> Tier:
-    """Precedence: a planning / splitting purpose (THINKING_PURPOSES) is always "good"; then the
+    """The profile fact check is always fast and planning (THINKING_PURPOSES) always good; then the
     user's explicit group choice > account.tier_pin > purpose default > group default."""
+    if purpose == "profile.fact_judge":
+        return "fast"
     if purpose in THINKING_PURPOSES:
         return "good"
     if chosen is not None:
@@ -156,10 +162,10 @@ class UsageControl:
         model, effort = read(account) if read is not None else (None, None)
         if model is not None:
             if model not in self.model_configs:
-                raise ValueError("所选模型已不可用，请重新选择模型")
+                raise ModelUnavailableError("所选模型已不可用，请重新选择模型")
             return model, effort
         if self.default_model is not None and self.default_model not in self.model_configs:
-            raise ValueError("默认模型未配置完整或缺少价格，请选择可用模型")
+            raise ModelUnavailableError("默认模型未配置完整或缺少价格，请选择可用模型")
         return self.default_model, effort
 
     def usage_of(self, provider: str, model: str, model_version: str | None,
@@ -167,11 +173,12 @@ class UsageControl:
                  cache_read_tokens: int | None = 0,
                  cache_write_tokens: int | None = 0,
                  cache_write_1h_tokens: int | None = 0, *,
+                 reported_cost: float | None = None,
                  started_at: datetime | None = None,
                  ended_at: datetime | None = None) -> Usage:
         """Price by the model that actually served (model_version), else the configured model.
-        Unreported input/output counts are recorded as 0 with cost None: visible, never
-        guessed. Unreported cache counts are 0 (the provider read or wrote nothing it said).
+        If token pricing is unavailable, keep the cost supplied by the provider adapter.
+        Missing costs stay unknown. Unreported token counts are recorded as 0.
         cache_write_1h_tokens: the part of the writes made with the 1-hour TTL (priced higher);
         Usage.cache_write_tokens stays the total. started_at / ended_at: when the call was sent
         and answered; the off-peak rate applies only when both are given and the whole call is
@@ -190,7 +197,7 @@ class UsageControl:
                                         read, write, long, off_peak=off)
         return Usage(provider=provider, model=model, input_tokens=input_tokens or 0,
                      output_tokens=output_tokens or 0, cache_read_tokens=read,
-                     cache_write_tokens=write, cost_usd=cost)
+                     cache_write_tokens=write, cost_usd=reported_cost if cost is None else cost)
 
     def now(self) -> datetime | None:
         return None if self.clock is None else self.clock()

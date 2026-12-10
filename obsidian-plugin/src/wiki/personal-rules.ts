@@ -4,8 +4,8 @@
  *   user's records (authority rsi, origin rsi_b / rsi_h: AI 优化). The base rules (origin default / seed) and the pending
  *   ones are not listed. The "?" is the rule's evidence line (when the spec has one), then where it came from.
  * - 待确认的偏好: authority pending (Memory's backfill, rules/authority.py SYSTEM_ADDS).
- * - 没采用和撤回的 (管理偏好): the user's decisions in force on rules no longer in the spec (rejected → 你没采用, revoked →
- *   你删除了), then the track-B rule changes EvoWiki rolled back by itself because they made things worse (AI 撤回).
+ * - 未采用及已撤回的 (管理偏好): the user's decisions in force on rules no longer in the spec (rejected → 你未采用, revoked →
+ *   你已删除), then the track-B rule changes EvoWiki rolled back by itself because they made things worse (AI 撤回).
  * - 活动记录: every shown change (bot/change-rows.ts, waits left out: they wait on their page) and the Bot's activity, newest
  *   first, by local day (今天 / 昨天 / 更早); a code change waiting for review goes first.
  */
@@ -52,7 +52,7 @@ const sameText = (a: string, b: string): boolean => a.replace(/\s+/g, "") === b.
 const aiRollback = (c: RsiChangeOut): boolean =>
   c.track === "B" && c.layer === 0 && c.status === "rolled_back" && c.outcome === "harmful";
 
-/** 没采用和撤回的: the decisions first (newest first), then the automatic rollbacks; a text in the spec again is left out. */
+/** 未采用及已撤回的: the decisions first (newest first), then the automatic rollbacks; a text in the spec again is left out. */
 export function historyRows(spec: TeachSpecOut, rsi: readonly RsiChangeOut[] | null): HistoryRow[] {
   const inSpec = (t: string): boolean => spec.items.some((i) => sameText(i.text, t));
   const out: HistoryRow[] = [];

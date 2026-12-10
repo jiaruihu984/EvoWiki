@@ -50,7 +50,7 @@ it("model discovery sends its draft only over stdin and returns the provider cat
   await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce());
   expect(JSON.stringify(vi.mocked(spawn).mock.calls)).not.toContain("synthetic-model-key");
   expect(child.stdin.end).toHaveBeenCalledWith(expect.stringContaining('"op":"models"'));
-  const model_catalog = { provider: "anthropic", models: ["claude-new", "claude-older"] };
+  const model_catalog = { provider: "anthropic", models: ["claude-new", "claude-older"], levels: { "claude-older": ["low", "high"] } };
   child.stdout.emit("data", JSON.stringify({ ok: true, code: "ok", revision: "r1", providers: [], selected_provider: null,
     errors: [], restart: { state: "unchanged", port: null }, model_catalog }));
   child.emit("close", 0);

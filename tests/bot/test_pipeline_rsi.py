@@ -56,7 +56,7 @@ def test_a_run_hands_off_with_its_one_line_result(pool):
     assert runner.calls == [("u1", "t1")]
     t = get(pool, "t1")
     assert (out.status, t.status, t.run_id) == ("handed_off", "handed_off", "bot:rsi:t1:0")
-    assert t.gate_detail == "改了一条讲解规则"
+    assert t.gate_detail == "已修改一条讲解规则"
     # a second run of the same trigger does nothing (the cycle ran once)
     again = run_rsi(pool, "t1", runner, now=NOW, run_id="bot:rsi:t1:1")
     assert again.status == "handed_off" and not again.ran and len(runner.calls) == 1
@@ -130,36 +130,36 @@ def test_a_genuine_gate_rejection_is_still_handed_off(pool):
     res = {"status": "ran", "a": "no_cluster", "b": "gate_failed pb_2", "patch_ids": ["pb_2"]}
     out = run_rsi(pool, "t1", Runner(res), now=NOW, run_id="bot:rsi:t1:0")
     assert (out.status, out.error) == ("handed_off", False)
-    assert get(pool, "t1").gate_detail == "这条修改没有通过复核，没有采用"
+    assert get(pool, "t1").gate_detail == "该修改未通过复核，未采用"
 
 
 @pytest.mark.parametrize(("result", "line"), [
-    ({"b": "personal_accepted pb_1", "a": "no_cluster"}, "改了一条讲解规则"),
-    ({"b": "awaiting_user pb_1", "a": "no_cluster"}, "有一条讲解规则的修改，待你在个性化里确认"),
+    ({"b": "personal_accepted pb_1", "a": "no_cluster"}, "已修改一条讲解规则"),
+    ({"b": "awaiting_user pb_1", "a": "no_cluster"}, "有一条讲解规则的修改，待你在个性化中确认"),
     ({"b": "judge_unavailable: only one provider", "a": "no_cluster"},
-     "没有第二个模型来复核，讲解规则没有改"),
-    ({"b": "no_finding", "a": "no_cluster"}, "没找到要改的"),
-    ({"b": "gate_failed pb_2", "a": "no_cluster"}, "这条修改没有通过复核，没有采用"),
-    ({"b": "none", "a": "no_cluster"}, "没有可用的模型，没有改"),
-    ({"b": "no_budget", "a": "no_cluster"}, "用量已达上限，没有改"),
+     "缺少用于复核的第二个模型，讲解规则未修改"),
+    ({"b": "no_finding", "a": "no_cluster"}, "未发现需要修改的内容"),
+    ({"b": "gate_failed pb_2", "a": "no_cluster"}, "该修改未通过复核，未采用"),
+    ({"b": "none", "a": "no_cluster"}, "没有可用的模型，未修改"),
+    ({"b": "no_budget", "a": "no_cluster"}, "用量已达上限，未修改"),
     ({"b": "error: x", "a": "no_cluster"}, "模型调用失败，未修改，之后会重试"),
     ({"b": "error: gate_error: judge: BadRequestError: 400", "a": "no_cluster"},
      "复核时模型调用失败，未修改，之后会重试"),
     ({"b": "unusable_output: bad json", "a": "no_cluster"}, "模型返回的内容无法使用，未修改"),
     ({"b": "something_new", "a": "no_cluster"}, "状态未知（something_new）"),
-    ({"b": "off", "a": "no_cluster"}, "讲解的自动改进没有打开，这次没有改"),
+    ({"b": "off", "a": "no_cluster"}, "讲解自动改进未开启，本次未修改"),
     ({"b": "off; observe error: RuntimeError", "a": "no_cluster"},
-     "讲解的自动改进没有打开，这次没有改"),
-    ({"b": "harness applied r1: 检查通过", "a": "no_cluster"}, "改了一条讲解规则或写页面的做法"),
+     "讲解自动改进未开启，本次未修改"),
+    ({"b": "harness applied r1: 检查通过", "a": "no_cluster"}, "已修改一条讲解规则或页面写作方式"),
     ({"b": "harness asked r1: 检查通过，等你批准", "a": "no_cluster"},
-     "有一条讲解的修改，待你在个性化里确认"),
-    ({"b": "harness thin r1: 问题样例不足", "a": "no_cluster"}, "反馈还不够多，这次没有改"),
-    ({"b": "harness skipped: 还没到时间", "a": "no_cluster"}, "这次不需要改进，没有改"),
+     "有一条讲解修改，待你在个性化中确认"),
+    ({"b": "harness thin r1: 问题样例不足", "a": "no_cluster"}, "反馈不足，本次未修改"),
+    ({"b": "harness skipped: 还没到时间", "a": "no_cluster"}, "本次无需改进，未修改"),
     ({"b": "harness error r1: x", "a": "no_cluster"}, "模型调用失败，未修改，之后会重试"),
     ({"b": "harness weird r1: x", "a": "no_cluster"}, "状态未知（harness weird r1: x）"),
-    ({"b": "no_finding", "a": "accepted pa_1"}, "没找到要改的；调整了学习状态评估"),
+    ({"b": "no_finding", "a": "accepted pa_1"}, "未发现需要修改的内容；已调整学习状态评估"),
     ({"b": "personal_accepted pb_1", "a": "awaiting_user pa_1"},
-     "改了一条讲解规则；学习状态评估的调整，待你在个性化里确认"),
+     "已修改一条讲解规则；学习状态评估的调整待你在个性化中确认"),
 ])
 def test_rsi_summary(result, line):
     assert rsi_summary(result) == line

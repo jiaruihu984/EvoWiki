@@ -131,10 +131,10 @@ SECTION_HEAD_CHARS = 500         # a section's vector: its title plus the start 
 PRE_READ_MAX = 20                # at most this many unreadable pages are read before usable
 RENDER_BATCH = 8                 # page images rendered at a time (150 dpi PNGs are large)
 NOTE_NO_LLM = "没有生成摘要（模型不可用）"
-MSG_NO_FILE = "找不到这份资料的原件，可以删掉重新上传"
-MSG_CRASHED = "导入时出错了，可以删掉重新上传"
-MSG_LATE_CRASH = "整理资料时出错了，已经读好的部分照常能用"
-MSG_VISION_FAILED = "有几页看图没读成，已经读好的部分照常能用"
+MSG_NO_FILE = "未找到该资料的原件，请删除后重新上传"
+MSG_CRASHED = "导入出错，请删除后重新上传"
+MSG_LATE_CRASH = "整理资料时出错，已读取的部分仍可使用"
+MSG_VISION_FAILED = "部分页面未能识别，已读取的部分仍可使用"
 PLACEHOLDER_BACKEND = "pypdfium2"   # source_document of a failed layout parse (pages only)
 _PAGED = ("pdf", "pptx")          # kinds whose page count means something to the user
 _SEEN = ("pdf", "image")          # kinds whose pages have an image a reader can read
@@ -158,7 +158,7 @@ class LayoutParser(Protocol):
 
 SCAN_ON_DEMAND_PAGES = 30
 MSG_LAYOUT_START = "正在启动版面解析"
-MSG_TOC = "正在排目录"
+MSG_TOC = "正在生成目录"
 
 
 class ImportJob(BaseModel):
@@ -228,7 +228,7 @@ class _Deleted(Exception):
     an end item."""
 
 
-BUDGET_OUTCOME = "这份资料没有读完"
+BUDGET_OUTCOME = "资料未读取完毕"
 HEADING_TITLE_PAGES = 2     # a first heading further in is a chapter's, not the document's title
 
 
@@ -576,7 +576,7 @@ class _Run:
                 self._retitle(conn, clean_title(doc.title), "document")
         n = len(doc.pages)
         bad = sum(1 for p in doc.pages if p.read_by == "none")
-        self.report("detect", n, n, f"有 {bad} 页读不出字" if bad else "每一页都读得出字")
+        self.report("detect", n, n, f"{bad} 页无法识别文字" if bad else "所有页面均可识别文字")
         return _doc_json(doc)
 
     def title(self) -> str | None:
@@ -636,14 +636,14 @@ class _Run:
                                 {p.page for p in laid.pages if p.text})
         bad = sum(1 for p in merged.pages if p.read_by == "none")
         n = len(merged.pages)
-        self.report("detect", n, n, f"有 {bad} 页读不出字" if bad else "每一页都读得出字")
+        self.report("detect", n, n, f"{bad} 页无法识别文字" if bad else "所有页面均可识别文字")
         return {"doc": _doc_json(merged)}
 
     def _layout_progress(self, done: int, total: int) -> None:
         """`parse_pdf`'s batch callback: never raises (a raise there counts as a worker
         failure); a progress write that fails (e.g. the source was deleted) is logged."""
         try:
-            self.report("parse", done, total, f"正在读版面 {done}/{total} 页")
+            self.report("parse", done, total, f"正在解析版面 {done}/{total} 页")
         except Exception:
             log.warning("source %s/%s: layout progress not recorded", self.uid, self.sid,
                         exc_info=True)
@@ -709,7 +709,7 @@ class _Run:
                 if len(res) != 1:
                     raise ValueError(f"local reader returned {len(res)} reads for one page")
                 done += 1
-                self.report(stage, done, len(todo), f"正在看图读页 {done}/{len(todo)}")
+                self.report(stage, done, len(todo), f"正在识别页面图像 {done}/{len(todo)}")
                 if res[0].text is None:
                     log.warning("source %s/%s page %d: local reader could not read it (%s)%s",
                                 self.uid, self.sid, p, res[0].reason,
@@ -750,7 +750,7 @@ class _Run:
                     if len(res) != 1:
                         raise ValueError(f"Claude reader returned {len(res)} reads for one page")
                     done += 1
-                    self.report(stage, done, len(pages), f"正在看图读页 {done}/{len(pages)}")
+                    self.report(stage, done, len(pages), f"正在识别页面图像 {done}/{len(pages)}")
                     text = (res[0].text or "").strip()
                     if not text:
                         log.warning("source %s/%s page %d: Claude read nothing (%s)",
@@ -836,7 +836,7 @@ class _Run:
             store.set_text_first(conn, self.uid, self.sid, text_first=imprecise[0],
                                  imprecise_pages=imprecise[1], image_pages=imprecise[2])
         n = len(toc.sections)
-        self.report("toc", n, n, f"目录建好了，共 {n} 节")
+        self.report("toc", n, n, f"目录已生成，共 {n} 节")
         long = needs_summaries(toc.sections)
         full = self.job.mode == "full"
         return {"sections": n, "note": toc.note, "status": status, "pages": pages,
@@ -883,7 +883,7 @@ class _Run:
             store.set_text_first(conn, self.uid, self.sid, text_first=imprecise[0],
                                  imprecise_pages=imprecise[1], image_pages=imprecise[2])
         n = len(secs)
-        self.report("toc", n, n, f"目录沿用原来的，共 {n} 节")
+        self.report("toc", n, n, f"沿用原目录，共 {n} 节")
         long = needs_summaries(secs)
         full = self.job.mode == "full"
         return {"sections": n, "note": None, "status": status, "pages": pages,
@@ -962,7 +962,7 @@ class _Run:
                                      imprecise_pages=[p for p in row.imprecise_pages
                                                       if p not in read],
                                      image_pages=[p for p in row.image_pages if p not in read])
-        self.report("ocr", len(reads), len(reads), f"补读了 {len(reads)} 页")
+        self.report("ocr", len(reads), len(reads), f"已补充读取 {len(reads)} 页")
         long = needs_summaries(self._sections())
         return {"status": status, "unreadable": unreadable,
                 "summaries": self.job.mode == "full" and long}
@@ -986,7 +986,7 @@ class _Run:
             with _generation_connection(self.deps.pool, self.uid, self.sid, self.job.gen) as conn:
                 store.set_summaries(conn, self.uid, self.sid, hits)
             done = len(hits)
-            self.report("summary", done, total, f"正在读 {done}/{total} 节")
+            self.report("summary", done, total, f"正在读取 {done}/{total} 节")
         for s in todo:
             h = hashes[s.section_id]
             if s.section_id in hit_ids:
@@ -1005,7 +1005,7 @@ class _Run:
                     store.set_summaries(conn, self.uid, self.sid, [row])
                 cached[h] = row[1]
             done += 1
-            self.report("summary", done, total, f"正在读 {done}/{total} 节")
+            self.report("summary", done, total, f"正在读取 {done}/{total} 节")
         return {"skipped": False, "missing": missing}
 
     def finish(self, *, failed: bool, error: str | None, end: dict[str, Any]) -> bool:
@@ -1165,7 +1165,7 @@ def execute(job: ImportJob, emit: Callable[[str, BaseModel], None],
                          res["missing"])
         note = "；".join(notes) or None
         end = SourceProgress(stage=stage, done=n, total=n,
-                             message=f"读完了，共 {n} 节").model_dump()
+                             message=f"读取完成，共 {n} 节").model_dump()
         end |= {"end": "done", "note": note}
         if toc.get("diagnostics"):     # absent in step values recorded before this key
             end["diagnostics"] = toc["diagnostics"]

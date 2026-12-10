@@ -32,6 +32,7 @@ import logging
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -104,6 +105,8 @@ PLACED = re.compile(r"\{\{(?:interactive|block|image):([^{}\s]+)\}\}")   # every
 # deep@v32: organizer / compare are no longer offered (stored sections keep them)
 WRITABLE_ROLES = ("explain", "recap", "line")
 NO_PLAN = "先调用 plan_page"
+# Reference and schema errors include the usable IDs or the field paths needed for a repair.
+draft_error = partial(fail, limit=4000)
 
 
 def placeholder(interactive_id: str) -> str:
@@ -249,19 +252,47 @@ class Workspace:
             return None
         return next((o for o in self.page.outline.sections if o.id == sid), None)
 
+    def _restriction(self, section: OutlineSection) -> str | None:
+        sid = section.id
+        if section.role is SectionRole.CHECK:
+            return f"确认题段不能写正文或放置内容。段 {sid} 的题目已由出题流程保存，跳过这一段"
+        if self.page.state(sid).pinned:
+            return f"段 {sid} 已被用户锁定"
+        if self.scope and sid not in self.scope:
+            return f"段 {sid} 不在这次精修的范围内"
+        if self.practice and sid not in self.page.texts:
+            return f"段 {sid} 还没有正文"
+        return None
+
+    def writable_ids(self) -> list[str]:
+        outline = self.page.outline.sections if self.page is not None else ()
+        return list(dict.fromkeys([s.id for s in outline if not self._restriction(s)] + list(self.sections)))
+
+    def placement_problem(self, sid: str, *, allow_new: bool = False) -> str | None:
+        """Only write where the writer can supply a body. write_section can also create one."""
+        old = self.outline_section(sid)
+        if old is not None:
+            why = self._restriction(old)
+            if why is None:
+                return None
+        elif sid in self.sections or allow_new:
+            return None
+        else:
+            why = f"没有段 {sid}"
+            if not self.practice:
+                why += "，要插入新正文段请先用 write_section 写好"
+        label = "已写好的正文段" if self.practice else "可用正文段"
+        return f"{why}。{label}：{', '.join(self.writable_ids()) or '无'}"
+
     def section_problem(self, s: RefinedSection) -> str | None:
         old = self.outline_section(s.section_id)
-        if s.role is SectionRole.CHECK or (old is not None and old.role is SectionRole.CHECK):
-            return "确认题段不能由精修改写（它们由出题流程单独核对）"
-        if old is not None and self.page is not None and self.page.state(old.id).pinned:
-            return f"段 {old.id} 已被用户锁定，不能改写，保留原样"
-        if old is not None and self.scope and s.section_id not in self.scope:
-            return f"段 {s.section_id} 不在这次精修的范围内：{', '.join(self.scope)}"
         if old is None and s.after is not None and s.after not in self.outline_ids() \
                 and s.after not in self.sections:
-            return f"after={s.after} 既不是页面上的段，也不是已写的新段"
+            anchors = dict.fromkeys([*self.outline_ids(), *self.sections])
+            return f"段 {s.section_id} 的 after={s.after} 不存在。省略 after 可插到页首，可选段：{', '.join(anchors)}"
         if bad := [c for c in s.cells if c not in self.page_cells]:
-            return f"这些格子不属于本页概念：{', '.join(bad)}"
+            return (f"段 {s.section_id} 的这些格子不属于本页概念：{', '.join(bad)}。"
+                    f"可用格子：{', '.join(sorted(self.page_cells)) or '无'}")
         if WRITE_STUB in s.body or READ_STUB in s.body:
             return ELIDED_BODY if s.section_id in self.sections else UNWRITTEN_ELIDED
         return None
@@ -277,7 +308,7 @@ class Workspace:
         if self.plan is None:
             raise ValueError(NO_PLAN)
         if not self.sections:
-            raise ValueError("还没有写任何段")
+            raise ValueError(f"还没有写任何段。先用 write_section 写正文，可用段：{', '.join(self.writable_ids()) or '无'}")
         in_apps = {im.get("asset") for b in self.blocks.values() for im in app_images(b.block)}
         return RefineDraft(page_id=page_id, plan=self.plan, sections=tuple(self.ordered()),
                            interactives=tuple(self.interactives.values()),
@@ -312,14 +343,6 @@ class Workspace:
         got = self.block_checks.get(bid)
         return got[1] if b is not None and got is not None and got[0] == block_json(b.block) \
             else None
-
-    def section_known(self, sid: str) -> bool:
-        return sid in self.outline_ids() or sid in self.sections
-
-    def practice_section_writable(self, sid: str) -> bool:
-        section = self.outline_section(sid)
-        return (section is not None and section.role is not SectionRole.CHECK
-                and self.page is not None and sid in self.page.texts)
 
     def changed(self, sid: str) -> None:
         """Tells `on_change` that section `sid` shows something new; a failing listener never fails
@@ -368,11 +391,12 @@ class ReadSpecTool:
         if a.part == "items":
             return ToolResult(content=clip(spec_items_text(self._spec), 9000))
         if a.exemplar >= len(self._spec.exemplars):
-            return fail("没有这个样板页")
+            choices = ", ".join(str(i) for i in range(len(self._spec.exemplars))) or "无，可用 part=items 读取规范"
+            return fail(f"没有样板页 {a.exemplar}。可选 exemplar：{choices}")
         text = self._spec.exemplars[a.exemplar].text
         chunk = text[a.offset:a.offset + SPEC_CHUNK]
         if not chunk:
-            return fail(f"offset 超出样板页长度 {len(text)}")
+            return fail(f"样板页 {a.exemplar} 没有 offset={a.offset} 的文字，全长 {len(text)} 字")
         end = a.offset + len(chunk)
         more = f"\n…[还有 {len(text) - end} 字，offset={end} 继续读]" if end < len(text) else ""
         return ToolResult(content=chunk + more)
@@ -449,8 +473,8 @@ class PlanPageTool:
     fold states, no texts, the K snapshot) and `ws.required` (every non-check section), then
     `on_outline(page)`. A listener that raises is not swallowed: nothing is set and the call is
     an error (the page writer's listener halts its run itself, `wikiapp.organize`). A second call
-    replaces both while no section is written (a call with `plan` alone after an accepted outline
-    keeps that outline); after that it is refused."""
+    can replace both before the first section is written if placed assets keep writable sections.
+    A call with `plan` alone after an accepted outline keeps that outline."""
 
     def __init__(self, ws: Workspace, *, known: str, setup: OutlineSetup | None = None,
                  on_outline: Outlined | None = None):
@@ -463,7 +487,8 @@ class PlanPageTool:
     def _run(self, a: PlanPageArgs) -> ToolResult:
         ws = self._ws
         if ws.sections:
-            return fail("已经开始写了，规划和大纲不能再改；接着写")
+            return draft_error("已经开始写了，规划和大纲不能再改。继续用 write_section 写正文，"
+                               f"可用段：{', '.join(ws.writable_ids())}")
         if self._setup is None and a.outline is not None:
             return fail("这一页已经有大纲了：只给 plan，不给 outline")
         if self._setup is not None and a.outline is None and ws.planned is None:
@@ -487,6 +512,12 @@ class PlanPageTool:
                                            f"给完整的大纲）：\n{lines}", 4000),
                               error="outline refused")
         outline = accept_outline_checks(got.outline)
+        writable = {s.id for s in outline.sections if s.role is not SectionRole.CHECK}
+        for placements in (ws.interactives, ws.blocks, ws.images):
+            for asset_id, asset in placements.items():
+                if asset.section_id not in writable:
+                    return draft_error(f"新大纲没有给 {asset_id} 保留正文段 {asset.section_id}。"
+                                       f"请在新大纲保留该正文段，或先用原 id 把内容移到两份大纲共有的正文段。")
         page = Page(outline=outline, states=states_for(outline), texts={},
                     snapshot=k_snapshot(self._setup.spec, self._setup.kview),
                     unresolved_conflicts=(), conflicts=())
@@ -495,7 +526,8 @@ class PlanPageTool:
         ws.plan, ws.page, ws.planned = plan, page, page
         ws.required = tuple(x.id for x in outline.sections if x.role is not SectionRole.CHECK)
         parts = [f"大纲和规划已记下：{len(outline.sections)} 段（"
-                 + "、".join(f"{x.id} {x.heading}" for x in outline.sections) + "）。"]
+                 + "、".join(f"{x.id} {x.heading}" + ("（确认题已保存）" if x.role is SectionRole.CHECK else "")
+                            for x in outline.sections) + "）。"]
         if got.dropped:
             parts.append("去掉了这些确认题：\n" + "\n".join(f"- {v.message}" for v in got.dropped))
         if got.notes:
@@ -505,7 +537,7 @@ class PlanPageTool:
 
 
 PLAN_PAGE_DESCRIPTION = ("动笔前先调用：交上这一页的规划（plan）；这一页还没有大纲时同时交上大纲（outline）。"
-                         "大纲不合格会返回要改的问题。第一段写好之前可以再调用来修改。")
+                         "大纲不合格会返回要改的问题。第一段写好之前可以修改大纲，已放置内容的段仍须保留为正文。")
 # The outline review (pass 2's effect, stage 4) is asked for in the writer's first message
 # (deep.agent.outline_part), not here: every deep tool result is fenced as material
 # (AgentSpec.fence_reads, all deep tools have effect "read"), so a request in a result would
@@ -548,13 +580,37 @@ def _without_heading(body: str, heading: str) -> str:
     return rest.lstrip("\n") if first.lstrip("#").strip() == heading.strip() and first.startswith("#") else body
 
 
+def _lecture_problem(section: RefinedSection, beats: Sequence[LectureBeat]) -> str | None:
+    annotations = annotate(section.section_id, section.heading, section.body, section.keys)
+    ids = {k.id for k in annotations.keys} | {t.id for t in block_targets(section.body)}
+    if not ids:
+        return (f"段 {section.section_id} 没有讲课目标。用 write_section 在 keys 中摘录正文原句，"
+                "再用返回的目标 id 添加旁白。")
+    choices = "本段可用的目标 id：" + "、".join(sorted(ids))
+    for beat in beats:
+        where = f"段 {section.section_id} 的旁白 {beat.id}"
+        if beat.kind != "narration":
+            return f"{where} 的 kind 是 {beat.kind}。请使用 narration，板书由系统生成。"
+        if not beat.target_ids:
+            return f"{where} 的 target_ids 为空。请至少填写一个目标 id。{choices}"
+        unknown = [target for target in beat.target_ids if target not in ids]
+        if unknown:
+            return f"{where} 引用了本段没有的目标 id：{'、'.join(unknown)}。{choices}"
+    return None
+
+
 class WriteSectionTool:
     def __init__(self, ws: Workspace):
         self._ws = ws
-        self.spec = spec("write_section", "写一段（改写已有段，或插入新段）。同一 id 再写一次会覆盖草稿。",
+        self.spec = spec("write_section", "写一段正文（改写已有段，或插入新段）。大纲确认题由出题流程保存，跳过。"
+                         "同一 id 再写一次会覆盖草稿。",
                          WriteSectionArgs, "read", "draft")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        # A protected check cannot be written even if the caller changes its role or body.
+        sid = args.get("section_id")
+        if self._ws.plan and isinstance(sid, str) and (why := self._ws.placement_problem(sid, allow_new=True)):
+            return draft_error(why)
         return run_guarded(WriteSectionArgs, args, self._run)
 
     def _run(self, a: WriteSectionArgs) -> ToolResult:
@@ -567,14 +623,6 @@ class WriteSectionTool:
         old = ws.outline_section(a.section_id)
         cells = tuple(a.cells) if a.cells or old is None else old.cells
         body = _without_heading(a.body, a.heading)
-        previous = ws.sections.get(a.section_id)
-        if a.lecture:
-            if previous is None or (previous.body, previous.heading, previous.keys) != (body, a.heading, tuple(a.keys)):
-                return fail("先写正文取得讲课目标 id；添加旁白时正文、标题和 keys 保持相同。")
-            offered = annotate(previous.section_id, previous.heading, previous.body, previous.keys)
-            ids = {k.id for k in offered.keys} | {t.id for t in block_targets(body)}
-            if any(b.kind != "narration" or not b.target_ids or not set(b.target_ids) <= ids for b in a.lecture):
-                return fail("旁白只能引用上次返回的讲课目标 id。")
         try:
             s = RefinedSection(section_id=a.section_id, after=None if old else a.after,
                                heading=a.heading, role=SectionRole(a.role), depth=a.depth,
@@ -584,9 +632,17 @@ class WriteSectionTool:
                                lecture=tuple(a.lecture),
                                simplifications=tuple(a.simplifications))
         except ValidationError as e:
-            return fail(f"段不合法：{e.errors(include_url=False)[0]['msg']}")
+            err = e.errors(include_url=False)[0]
+            return fail(f"段 {a.section_id} 的 {'.'.join(map(str, err['loc']))} 不合法：{err['msg']}")
         if why := ws.section_problem(s):
-            return fail(why)
+            return draft_error(why)
+        if a.lecture:
+            previous = ws.sections.get(s.section_id)
+            if previous is None or (previous.body, previous.heading, previous.keys) != (s.body, s.heading, s.keys):
+                return fail(f"请先用 write_section 提交段 {s.section_id} 的正文、标题和 keys，省略 lecture。"
+                            "再用返回的目标 id 调用 set_lecture 添加旁白。")
+            if why := _lecture_problem(s, a.lecture):
+                return draft_error(why)
         ws.sections[s.section_id] = s
         ws.finished = None
         ws.changed(s.section_id)
@@ -625,13 +681,12 @@ class SetLectureTool:
             return fail(NO_PLAN)
         previous = ws.sections.get(a.section_id)
         if previous is None:
-            return fail(f"没有段 {a.section_id}：先用 write_section 写这一段")
-        offered = annotate(previous.section_id, previous.heading, previous.body, previous.keys)
-        ids = {k.id for k in offered.keys} | {t.id for t in block_targets(previous.body)}
-        if not ids:
-            return fail(f"段 {a.section_id} 没有可指向的讲课目标：先在 write_section 里提供 keys 或块级公式/图/定义。")
-        if any(b.kind != "narration" or not b.target_ids or not set(b.target_ids) <= ids for b in a.lecture):
-            return fail("旁白只能引用 write_section 返回的讲课目标 id。")
+            if why := ws.placement_problem(a.section_id):
+                return draft_error(why)
+            return fail(f"段 {a.section_id} 还没写。请先用 write_section 写入正文。"
+                        f"已写好的段：{'、'.join(ws.sections) or '无'}。")
+        if why := _lecture_problem(previous, a.lecture):
+            return draft_error(why)
         ws.sections[a.section_id] = previous.model_copy(update={"lecture": tuple(a.lecture)})
         ws.finished = None
         ws.changed(a.section_id)
@@ -816,20 +871,24 @@ class PlaceComponentTool:
             return fail(NO_PLAN)
         c = self._ws.components.get(a.component_id)
         if c is None:
-            return fail(f"组件库里没有 {a.component_id}；可用：{', '.join(self._ws.components)}")
+            return draft_error(f"组件库里没有 {clip(a.component_id, 120)}。可用 component_id：{', '.join(self._ws.components)}")
+        pid = a.placement_id or c.component_id
+        if why := self._ws.placement_problem(a.section_id):
+            return draft_error(f"组件 {pid}：{why}")
+        if pid in self._ws.blocks or pid in self._ws.images:
+            return fail(f"组件 {a.component_id} 的 placement_id={pid} 已被块或图片使用。换一个未使用的 placement_id")
         try:
             html, probes, title, question = instantiate(c, a.config)
         except ConfigInvalid as e:
-            return fail(f"config 不合法，没有放置（{e}）；按 config 参数里 title 为 {c.component_id} 的那一项改好再放")
+            return draft_error(f"组件 {pid} 的 config 不合法，没有放置。按 config 参数里 title 为 {c.component_id} 的那一项改好再放：{e}")
         if problems := cell_problems(a.config, self._ws.page_cells):
-            return fail("config 不合法，没有放置：" + "；".join(problems))
-        pid = a.placement_id or c.component_id
+            return fail(f"组件 {pid} 的 config 不合法，没有放置：" + "；".join(problems))
         try:
             d = InteractiveDraft(interactive_id=pid, section_id=a.section_id, title=title,
                                  learning_question=question, html=html, height=c.height,
                                  probes=probes)
         except ValidationError as e:
-            return fail(f"组件不合法：{e.errors(include_url=False)[0]['msg']}")
+            return fail(f"组件 {pid} 不合法：{e.errors(include_url=False)[0]['msg']}")
         self._ws.interactives[d.interactive_id] = d
         self._ws.placements[d.interactive_id] = (c.component_id, a.why)
         self._ws.finished = None
@@ -885,7 +944,8 @@ class RenderCheckTool:
         elif d is not None:
             result = self._ws.valid_check(d.interactive_id) or check(self._ws, self._checker, d)
         else:
-            return fail(f"没有交互或块 {a.interactive_id}")
+            return fail(f"没有交互或块 {a.interactive_id}。可检查的 id："
+                        f"{', '.join([*self._ws.interactives, *self._ws.blocks]) or '无，请先放置组件或块'}")
         return ToolResult(content=clip(check_text(result), 4000),
                           error=None if result.ok else "render check failed")
 
@@ -976,14 +1036,12 @@ class WriteBlockTool:
         ws = self._ws
         if ws.unplanned():
             return fail(NO_PLAN)
-        if ws.practice and not ws.practice_section_writable(a.section_id):
-            return fail(f"段 {a.section_id} 不是这一页写好的正文段：换一段再放")
+        if why := ws.placement_problem(a.section_id):
+            return draft_error(f"块 {a.block_id}：{why}")
         if ws.visual_first and (_draws_a_picture(a.block.get("body"))):
             return fail("图表和坐标图是让他看懂的东西，用 draw_visual（说清看不见的是什么、画什么、动手时什么变）；write_block 只写练习和辨析，不画图")
-        if a.block_id in ws.interactives:
-            return fail(f"{a.block_id} 已经是一个组件的 id，换一个 block_id")
-        if not ws.section_known(a.section_id):
-            return fail(f"没有段 {a.section_id}：先用 write_section 写这一段")
+        if a.block_id in ws.interactives or a.block_id in ws.images:
+            return fail(f"{a.block_id} 已被组件或图片使用，换一个未使用的 block_id")
         problems = validate_block(a.block)
         if app_images(a.block) and not all(im.get("asset") in ws.drawn_images for im in app_images(a.block)):
             problems.append("小程序的 images 只能由 draw_visual 放")
@@ -994,12 +1052,13 @@ class WriteBlockTool:
                             f"不能用 {', '.join(foreign)}")
         if problems:
             more = f"（还有 {len(problems) - MAX_BLOCK_ERRORS} 处）" if len(problems) > MAX_BLOCK_ERRORS else ""
-            return fail("块不合法，没有保存：" + "；".join(problems[:MAX_BLOCK_ERRORS]) + more)
+            return draft_error(f"块 {a.block_id}（段 {a.section_id}）不合法。用 read_ref 查看 evoui/core，"
+                               f"改好后用同一 block_id 重试：{'；'.join(problems[:MAX_BLOCK_ERRORS])}{more}")
         try:
             draft = BlockDraft(block_id=a.block_id, section_id=a.section_id, why=a.why,
                                block=EvoUIBlock.model_validate(a.block))
         except ValidationError as e:
-            return fail(f"块不合法：{e.errors(include_url=False)[0]['msg']}")
+            return fail(f"块 {a.block_id} 不合法：{e.errors(include_url=False)[0]['msg']}")
         ws.blocks[draft.block_id] = draft
         ws.finished = None
         ws.changed(draft.section_id)
@@ -1089,11 +1148,11 @@ class PlaceImageTool:
             return fail(NO_PLAN)
         c = ws.image_candidates.get(a.candidate)
         if ws.image_search is None or c is None:
-            return fail(f"没有候选 {a.candidate}：先用 find_image 找图，candidate 填它返回的 id")
+            return fail(f"没有候选 {a.candidate}。用 find_image 找图，或选已有候选：{', '.join(ws.image_candidates) or '无'}")
         if a.image_id in ws.interactives or a.image_id in ws.blocks:
             return fail(f"{a.image_id} 已经是一个交互或块的 id，换一个 image_id")
-        if not ws.section_known(a.section_id):
-            return fail(f"没有段 {a.section_id}：先用 write_section 写这一段")
+        if why := ws.placement_problem(a.section_id):
+            return draft_error(f"图片 {a.image_id}：{why}")
         try:
             img = ws.image_search.fetch(c)
         except ImageRejected as e:
@@ -1104,7 +1163,7 @@ class PlaceImageTool:
                            source=PROVIDER_NAMES[c.provider], source_url=c.source_url,
                            width=img.width, height=img.height, data_b64=img.data_b64)
         except ValidationError as e:
-            return fail(f"图片不合法：{e.errors(include_url=False)[0]['msg']}")
+            return fail(f"图片 {a.image_id} 不合法：{e.errors(include_url=False)[0]['msg']}")
         ws.images[d.image_id] = d
         ws.finished = None
         ws.changed(d.section_id)
@@ -1154,15 +1213,17 @@ class DrawVisualTool:
             return fail(f"{a.block_id} 已经是一张图片的 id，换一个 block_id")
         sec = ws.sections.get(a.section_id)
         old = ws.outline_section(a.section_id)
+        if why := ws.placement_problem(a.section_id):
+            return draft_error(f"图 {a.block_id}：{why}")
         if sec is None and not ws.practice:
             return fail(f"段 {a.section_id} 还没写：先用 write_section 写这一段")
-        if not ws.section_known(a.section_id):
-            return fail(f"没有段 {a.section_id}")
         done = ws.drawn_sections.get(a.section_id)
         if a.revise and done is None:
             return fail(f"段 {a.section_id} 还没有画过，没有可改的")
         if done is not None and not a.revise:
-            return fail(f"段 {a.section_id} 已经画过（{done}），一段只画一次。要改就用 revise 说改什么，正文里放 {block_placeholder(done)}。")
+            marker = placeholder(done) if done in ws.interactives else block_placeholder(done)
+            return fail(f"段 {a.section_id} 已经画过（{done}），一段只画一次。正文里放 {marker}。"
+                        + ("这是预制组件，请保留现有图。" if done in ws.interactives else "要改就用 revise 说改什么。"))
         if a.revise and done not in ws.blocks:
             return fail(f"{done} 是预制组件，不能改")
         decision = ws.decisions.get(a.section_id)
@@ -1313,22 +1374,23 @@ class FinishTool:
             draft = ws.draft(self._page_id)
         except ValueError as e:
             msg = e.errors(include_url=False)[0]["msg"] if isinstance(e, ValidationError) else str(e)
-            return fail(f"草稿还不能提交：{msg}")
+            return draft_error(f"草稿还不能提交：{msg.removeprefix('Value error, ')}")
         if left := ws.missing():
-            return fail(f"这些段还没写，写完再提交：{', '.join(left)}")
+            return draft_error(f"这些段还没写，写完再提交：{', '.join(left)}")
         if told := draw_waiting(ws):      # the gate: a page is not submitted before its pictures are drawn
             return ToolResult(content=clip(told, 6000))
-        try:
-            draft = ws.draft(self._page_id)
-        except ValueError as e:           # what the pictures changed
-            return fail(f"草稿还不能提交：{e}")
-        unknown = [x for sec in draft.sections for x in placed_ids(sec.body)
-                   if x not in ws.interactives and x not in ws.blocks and x not in ws.images]
-        if unknown:
-            return fail(f"正文引用了不存在的交互、块或图片：{', '.join(dict.fromkeys(unknown))}")
+        markers = {placeholder(i) for i in ws.interactives}
+        markers.update(block_placeholder(b) for b in ws.blocks)
+        markers.update(image_placeholder(m) for m in ws.images)
+        for sec in draft.sections:
+            for marker in PLACED.finditer(sec.body):
+                if marker[0] not in markers:
+                    return draft_error(f"段 {sec.section_id} 的正文引用了不存在的交互、块或图片：{marker[1]}。"
+                                       f"用 write_section 删除或替换 {marker[0]}。"
+                                       f"已放置的占位符：{', '.join(sorted(markers)) or '无'}")
         named = [c.rule for c in a.self_check]
         if extra := [r for r in dict.fromkeys(named) if r not in self._rules]:
-            return fail(f"自查里有清单外的规则：{', '.join(extra)}")
+            return draft_error(f"自查里有清单外的规则：{', '.join(extra)}。可用规则：{', '.join(self._rules)}")
         if missing := [r for r in self._rules if r not in named]:
             return fail(f"自查还缺这些规则（每条一项）：{', '.join(missing)}")
         first = {}
@@ -1374,13 +1436,14 @@ class SubmitTool:
         d = ws.interactives.get(a.interactive_id)
         b = ws.blocks.get(a.interactive_id)
         if d is None and b is None:
-            return fail(f"没有交互或块 {a.interactive_id}：先用 place_component 或 write_block 放一个")
+            return draft_error(f"没有交互或块 {a.interactive_id}。可提交的 id："
+                               f"{', '.join([*ws.interactives, *ws.blocks]) or '无，请先放置组件或块'}")
         sid = d.section_id if d is not None else b.section_id  # type: ignore[union-attr]
-        if not ws.practice_section_writable(sid):
-            return fail(f"段 {sid} 不是这一页写好的正文段：换一段再放")
+        if why := ws.placement_problem(sid):
+            return fail(f"{a.interactive_id}：{why}")
         ok = ws.valid_check(a.interactive_id) if d is not None else ws.valid_block_check(a.interactive_id)
         if ok is None:
-            return fail("它的渲染检查还没通过：按放置时返回的问题改好再提交")
+            return fail(f"{a.interactive_id} 的渲染检查还没通过，用 render_check 查看问题，改好后再提交")
         ws.submitted = a.interactive_id
         return ToolResult(content="已提交。")
 

@@ -77,6 +77,8 @@ describe("a goal confirmed in the chat goes on in the chat (goal-run.ts)", () =>
     expect(typeof (write.mock.calls[0]![0] as { pathId: unknown }).pathId).toBe("string");
     // the fake path has no written page: fail closed, not a link to nothing
     expect(run.view()).toEqual({ kind: "failed", text: GOAL_RUN_COPY.notWritten });
+    await run.enterBlock(run.flow.state.entered!.region);
+    expect(run.view()).toEqual({ kind: "failed", text: GOAL_RUN_COPY.notWritten });
     // 重试 writes it again: the write the entering started is the step 重试 runs (entering finished first and must not
     // drop it — the real-Obsidian 重试 that did nothing)
     run.retry(); await flush(60);
@@ -231,12 +233,14 @@ describe("a reloaded chat resumes where GET /wiki/progress has the goal (GoalRun
     expect(v.kind === "round" && v.round.questions[0]!.stem).toBe("pH 多少合适？");
   });
 
-  it("he came back to a goal whose opening diagnosis is open: the chat goes back to it, nothing is entered", async () => {
+  it.each(["continue", "reload"])("an open diagnosis resumes in the chat without entering a block (%s)", async (source) => {
     const api = closedGoal({ state: "expanded" }, null, { ...stepOf({ kind: "diagnosis", draft_id: "dr0" }), region_id: null });
     api.getDraft.mockImplementation(() => Promise.resolve({ ...DRAFT0, draft_id: "dr0", round: 1, questions: [], map: mapOf({ state: "expanded" }) } as GoalDraftOut));
     const diagnose = vi.fn(() => Promise.resolve(true));
     const run = new GoalRun({ writes: new WritesClock(), api: api.as, writeFirstPage: () => Promise.resolve(), changed: () => {}, diagnose }, "g1", RESULT, false);
-    await run.enterBlock(null); await flush();
+    if (source === "reload") await Promise.all([run.restore(), run.resumeDiagnosis()]);
+    else await run.enterBlock(null);
+    await flush();
     expect(diagnose.mock.calls).toEqual([["dr0", true]]);
     expect(api.enterRegion).not.toHaveBeenCalled();
     run.dispose();
@@ -377,7 +381,7 @@ describe("the page written from the chat shows its writing card (one source: GET
     await vi.advanceTimersByTimeAsync(WRITING_POLL_MS + 10);
     const card = shown().querySelector<HTMLElement>(".ew-wcard")!;
     expect(card.querySelector(".ew-t button")!.textContent).toBe("水温和 pH");
-    expect(card.querySelector(".ew-s")!.textContent).toBe("已写好 2 / 4 节，可以先读");
+    expect(card.querySelector(".ew-s")!.textContent).toBe("已生成 2 / 4 节，可先行阅读");
     expect(card.querySelector<HTMLElement>(".ew-fill")!.style.width).toBe("calc(50% + 4px)");
     release(); await vi.advanceTimersByTimeAsync(0);
     expect(run.view()).toEqual({ kind: "written", pageId: "pg1", title: "水温和 pH" });
@@ -407,6 +411,25 @@ describe("a first page whose write failed is not written (U1)", () => {
     expect(writes).toHaveBeenCalledWith(["pg_made"]);
     run.retry(); await flush();
     expect(write).toHaveBeenCalledTimes(1);
+    run.dispose();
+  });
+
+  it("a failed path lookup before the page ID is known ends writing and retry uses the existing page", async () => {
+    const api = closedGoal({ state: "expanded", path_id: "p1" }, pathOf(null), stepOf({ ...PAGE_STEP, kind: "start_page" }));
+    const write = vi.fn((_target: unknown, onPage?: (id: string) => void) => { onPage?.("pg_made"); return Promise.resolve(); });
+    const run = new GoalRun({ api: api.as, writeFirstPage: write, stopPage: vi.fn(), changed: () => {} }, "g1", RESULT, false);
+    await run.restore();
+    api.getPath.mockRejectedValueOnce(new Error("connection lost"));
+    run.retry();
+    expect(run.view().kind).toBe("writing");
+    expect(run.stoppable).toBe(false);
+    await flush();
+    expect(run.view().kind).toBe("failed");
+    expect(write).not.toHaveBeenCalled();
+    api.getPath.mockResolvedValue(pathOf("pg_made"));
+    run.retry(); await flush();
+    expect(write.mock.calls[0]?.[0]).toMatchObject({ pathId: null, pageId: "pg_made" });
+    expect(run.view().kind).toBe("written");
     run.dispose();
   });
 
@@ -468,9 +491,96 @@ describe("a first page whose write failed is not written (U1)", () => {
     expect(write).not.toHaveBeenCalled();
     run.dispose(); vi.useRealTimers();
   });
+
+  it("a stopped first page rewritten elsewhere (the note's 重新生成): 已停止 follows it to 写作中, then the link; the stopped run still ending is not a new write", async () => {
+    vi.useFakeTimers();
+    const out = (state: WriteOut["state"], section: number | null = null, of: number | null = null): WriteOut => ({ ...writeOut(state, section, of), page_id: "pg1" });
+    const writing = stepOf({ ...PAGE_STEP, kind: "writing", page_id: "pg1", progress: { section: 1, of: 3, pass: null } });
+    const api = closedGoal({ state: "expanded", path_id: "p1" }, pathOf("pg1"), writing);
+    const writes = vi.fn(() => Promise.resolve([out("writing", 1, 3)]));
+    api.as.writes = writes;
+    const run = new GoalRun({ writes: new WritesClock(), api: api.as, writeFirstPage: () => Promise.resolve(), changed: () => {}, stopPage: () => Promise.resolve(true) }, "g1", RESULT, false);
+    await run.restore(); await vi.advanceTimersByTimeAsync(0);
+    run.stop(); await vi.advanceTimersByTimeAsync(0);
+    expect(run.view()).toEqual({ kind: "stopped", pageId: "pg1", title: "水温和 pH" });
+    await vi.advanceTimersByTimeAsync(WRITING_POLL_MS);                  // the cancelled run not ended yet
+    expect(run.view().kind).toBe("stopped");
+    writes.mockResolvedValue([out("failed")]);
+    await vi.advanceTimersByTimeAsync(WRITING_POLL_MS);
+    expect(run.view().kind).toBe("stopped");
+    writes.mockResolvedValue([out("writing", 1, 4)]);
+    await vi.advanceTimersByTimeAsync(WRITING_POLL_MS);
+    expect(run.view()).toMatchObject({ kind: "writing", pageId: "pg1", progress: { section: 1, of: 4 } });
+    writes.mockResolvedValue([out("done", 4, 4)]);
+    await vi.advanceTimersByTimeAsync(WRITING_POLL_MS);
+    expect(run.view()).toEqual({ kind: "written", pageId: "pg1", title: "水温和 pH" });
+    run.dispose(); vi.useRealTimers();
+  });
 });
 
 describe("a block entered from the chat only shows its parts (spec 2026-10-28): the learner picks, the run goes on from the pick", () => {
+  it("a repeated request to learn the same point joins its enter and its first-page write", async () => {
+    const api = new NestedGoalApi();
+    const run = new GoalRun({ api, writeFirstPage: () => Promise.resolve(), changed: () => {} }, "g1", { draftId: null, mapId: NESTED_MAP }, true);
+    await run.start(); await flush();
+    let finishWrite!: () => void;
+    const write = vi.spyOn(api, "pathNext").mockImplementation((id) => new Promise((resolve) => {
+      finishWrite = () => resolve({ path_id: id, index: 1, page_id: "page", prefetched: false });
+    }));
+    const entered = vi.fn();
+    const both = Promise.all([run.enterBlock("A2"), run.enterBlock("A2")]).then(entered);
+    await flush();
+    expect(run.view().kind).toBe("writing");
+    expect(entered).not.toHaveBeenCalled();
+    expect(api.calls.filter((c) => c === "enter:A2")).toHaveLength(1);
+    expect(write).toHaveBeenCalledTimes(1);
+    finishWrite();
+    await both;
+    expect(run.view().kind).toBe("written");
+    await run.enterBlock("A2");
+    expect(run.view().kind).toBe("written");
+    expect(write).toHaveBeenCalledTimes(1);
+    run.dispose();
+  });
+
+  it("a failed automatic enter waits for retry before sending a second request", async () => {
+    const api = new NestedGoalApi();
+    const enter = vi.spyOn(api, "enterRegion").mockRejectedValueOnce(new Error("offline"));
+    const run = new GoalRun({ api, writeFirstPage: () => Promise.resolve(), changed: () => {} }, "g1", { draftId: null, mapId: NESTED_MAP }, true);
+    await run.start(); await flush();
+    expect(run.view().kind).toBe("failed");
+    const failure = run.view();
+    await run.resumeDiagnosis();
+    await run.flow.renameBlock("A", "水质检查");
+    expect(document.querySelector(".ew-notice")).not.toBeNull();
+    expect(run.view()).toEqual(failure);
+    expect(enter).toHaveBeenCalledTimes(1);
+    run.retry(); await flush();
+    expect(enter).toHaveBeenCalledTimes(2);
+    expect(run.view().kind).toBe("choose");
+    run.dispose();
+  });
+
+  it("retry on a point whose path could not be read reloads its pages and writes its first page once", async () => {
+    const api = new NestedGoalApi();
+    const run = new GoalRun({ api, writeFirstPage: () => Promise.resolve(), changed: () => {} }, "g1", { draftId: null, mapId: NESTED_MAP }, true);
+    await run.start(); await flush();
+    const path = vi.spyOn(api, "getPath").mockRejectedValueOnce(new Error("offline"));
+    await run.enterBlock("A2");
+    expect(run.view().kind).toBe("failed");
+    const card = buildGoalRunCard(run, { pick: () => {}, skip: () => {}, retry: () => run.retry(), showPage: () => {} })!;
+    const retry = card.querySelector("button")!;
+    retry.click();
+    expect(retry.disabled).toBe(true);
+    retry.click();
+    await flush();
+    expect(api.calls.filter((c) => c === "enter:A2")).toHaveLength(1);
+    expect(path.mock.calls.length).toBeGreaterThan(1);
+    expect(api.calls.filter((c) => c === "next:path-A2")).toHaveLength(1);
+    expect(run.view()).toMatchObject({ kind: "written", title: "换水" });
+    run.dispose();
+  });
+
   it("after the opening diagnosis the first block is entered and the run stops there (no part entered, nothing written)", async () => {
     const api = new NestedGoalApi();
     const write = vi.fn((_t: unknown) => Promise.resolve());

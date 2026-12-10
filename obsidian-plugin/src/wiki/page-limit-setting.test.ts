@@ -12,10 +12,10 @@ afterEach(() => { el.remove(); clearEwNotices(); });
 /** The plugin's pageLimitHost on a fake wiki controller. */
 const hostOf = (c: WikiController): PageLimitHost => ({
   state: () => c.state, subscribe: (fn) => c.subscribe(fn), setPageLimit: (v) => c.setPageLimit(v),
-  load: () => { const k = c.state.catalog.kind; if (k === "idle" || k === "error") void c.init(); },
+  load: () => { void c.loadSettingsCatalog(); },
 });
 const input = (): HTMLInputElement => {
-  const x = el.querySelector<HTMLInputElement>('input[aria-label="每页最多花（美元）"]');
+  const x = el.querySelector<HTMLInputElement>('input[aria-label="每页费用上限（美元）"]');
   if (!x) throw new Error("no input");
   return x;
 };
@@ -25,11 +25,27 @@ const settle = async () => { for (let i = 0; i < 4; i++) await flush(); };
 const limit = (c: WikiController): number | null | undefined =>
   (c.state.catalog.kind === "ready" ? c.state.catalog.value.settings.page_limit_usd : undefined);
 
-describe("用量 · 每页最多花（美元） (settings row)", () => {
+describe("用量 · 每页费用上限（美元） (settings row)", () => {
+  it("a failed catalog read shows its reason and retries only the catalog in this row", async () => {
+    const { c, api } = setup();
+    api.failNext("catalog", new ApiError(500, "unavailable"));
+    mountPageLimitSetting(el, hostOf(c));
+    await flush(); await flush();
+    expect(status()).toContain("未能完成");
+    const retry = el.querySelector<HTMLButtonElement>(".ew-muted button");
+    expect(retry?.textContent).toBe("重试");
+    api.calls.length = 0;
+    retry!.click();
+    await flush();
+    expect(methods(api)).toEqual(["catalog"]);
+    expect(input().disabled).toBe(false);
+    expect(status()).toBe("");
+  });
+
   it("an .ew-srow like 每天最多花: name, a decimal text input; empty while there is no cap", async () => {
     const { c } = setup();
     mountPageLimitSetting(el, hostOf(c));
-    expect(el.querySelector(".ew-srow > div > .ew-n")?.textContent).toBe("每页最多花（美元）");
+    expect(el.querySelector(".ew-srow > div > .ew-n")?.textContent).toBe("每页费用上限（美元）");
     expect(input().inputMode).toBe("decimal");
     await settle();
     expect(input().disabled).toBe(false);

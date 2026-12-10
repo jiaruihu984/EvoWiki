@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { HttpRequest, JsonTransport, StreamTransport } from "../api/client";
-import { ApiError, OfflineError } from "../api/errors";
-import { AssistantClient, writeOut } from "./client";
+import { AbortedError, ApiError, OfflineError } from "../api/errors";
+import { AssistantClient, TURN_IDLE_MS, writeOut } from "./client";
 import { ContractError } from "./parse";
 
 const cfg = () => ({ baseUrl: "http://127.0.0.1:8000", userId: "jerry" });
@@ -21,10 +21,42 @@ describe("streamed frames", () => {
     await new AssistantClient(cfg, json(200, {}), sse(chunks)).sendMessage("s1", { text: "q" }, (e) => seen.push(e.type));
     expect(seen).toEqual(["text_delta", "done"]);
   });
-  it("data that is not JSON is a ContractError after the transport ends", async () => {
+  it("data that is not JSON is a ContractError", async () => {
     const c = new AssistantClient(cfg, json(200, {}), sse([frame("text_delta", { type: "text_delta", text: "a" }), "event: done\ndata: {\n\n"]));
     await expect(c.sendMessage("s1", { text: "q" }, () => undefined)).rejects.toThrow(ContractError);
   });
+
+  it("a silent peer times out after the last event even if it sends keep-alive comments", async () => {
+    vi.useFakeTimers();
+    try {
+      let push!: (chunk: string) => void;
+      const stream: StreamTransport = { stream: ({ signal }, onChunk) => new Promise((_resolve, reject) => {
+        push = onChunk;
+        signal!.addEventListener("abort", () => reject(new AbortedError()));
+      }) };
+      const seen: string[] = [];
+      const message = new AssistantClient(cfg, json(200, {}), stream).sendMessage("s", { text: "q" }, (e) => seen.push(e.type));
+      const outcome = expect(message).rejects.toBeInstanceOf(OfflineError);
+      await vi.advanceTimersByTimeAsync(TURN_IDLE_MS - 1);
+      push(frame("text_delta", { type: "text_delta", text: "a" }));
+      await vi.advanceTimersByTimeAsync(TURN_IDLE_MS - 1);
+      push(": ping\n\n");
+      await vi.advanceTimersByTimeAsync(1);
+      await outcome;
+      expect(seen).toEqual(["text_delta"]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([["done", done], ["error", { type: "error", code: "internal", retryable: true, detail: "" }]] as const)(
+    "%s releases a socket the server leaves open", async (kind, event) => {
+      const stream: StreamTransport = { stream: ({ signal }, onChunk) => new Promise((_resolve, reject) => {
+        signal!.addEventListener("abort", () => reject(new AbortedError()));
+        onChunk(frame(kind, event));
+      }) };
+      const seen: string[] = [];
+      await new AssistantClient(cfg, json(200, {}), stream).sendMessage("s", { text: "q" }, (e) => seen.push(e.type));
+      expect(seen).toEqual([kind]);
+    });
 });
 
 describe("AssistantClient", () => {

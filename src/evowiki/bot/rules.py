@@ -79,7 +79,7 @@ def _review_due(inp: RuleInput) -> list[Intent]:
         kind="review_due", rule_id="review_due", rule_version=1,
         source_key=f"review_due:{inp.local_date}", dedup_key="review_due", route="direct",
         evidence=(), payload={"count": d.count, "cells": list(d.cells), "page_id": d.first_page_id},
-        priority=50, reason=f"今天有 {d.count} 张卡片到期", placement="today",
+        priority=50, reason=f"今日有 {d.count} 张卡片到期", placement="today",
         page_id=d.first_page_id, title=f"复习 {d.count} 张卡片")]
 
 
@@ -97,7 +97,7 @@ def _goal_idle(inp: RuleInput) -> list[Intent]:
             dedup_key=f"goal_idle:{g.path_id}", route="direct", evidence=(),
             payload={"path_id": g.path_id, "title": g.title, "page_id": g.next_page_id,
                      "days": d},
-            priority=40, reason=f"目标「{g.title}」已经 {d} 天没打开相关页面",
+            priority=40, reason=f"目标「{g.title}」已 {d} 天未打开相关页面",
             placement="today", page_id=g.next_page_id,
             title=g.title))
     return out
@@ -134,7 +134,7 @@ def _wrong_answers(inp: RuleInput) -> list[Intent]:
             evidence=tuple(w.event_id for w in answers),
             payload={"cell": cell, "name": name, "count": len(answers),
                      "page_id": newest.page_id},
-            priority=55, reason=f"{inp.settings.wrong_days} 天内，「{name}」有 {len(answers)} 道不同的题答错了",
+            priority=55, reason=f"{inp.settings.wrong_days} 天内，「{name}」有 {len(answers)} 道不同的题目答错",
             placement="today", page_id=newest.page_id, title=f"补讲：{name}"))
     return out
 
@@ -154,7 +154,7 @@ def _strategy_negative(inp: RuleInput) -> list[Intent]:
         source_key=f"strategy:{ids[-1]}", dedup_key="strategy_negative", route="rsi",
         evidence=tuple(ids),
         payload={"signals": ids, "written_only": all(s.written for s in last)}, priority=30,
-        reason="连续 3 次觉得讲解不合适，已开始调整讲解方式", placement="today",
+        reason="连续 3 次反馈讲解不合适，已开始调整讲解方式", placement="today",
         page_id=None, title="讲解方式调整")]
 
 
@@ -168,7 +168,7 @@ def _open_question(inp: RuleInput) -> list[Intent]:
             source_key=f"open_q:{q.session_id}:{inp.local_date}",
             dedup_key=f"open_q:{q.session_id}", route="direct", evidence=(),
             payload={"page_id": q.page_id, "text": q.text, "session_id": q.session_id},
-            priority=45, reason=f"上次在这一页还没懂：{q.text[:60]}", placement="today",
+            priority=45, reason=f"上次在本页未理解：{q.text[:60]}", placement="today",
             page_id=q.page_id,
             title=" ".join(q.text.split())[:40]))
     return out
@@ -196,8 +196,8 @@ def _chat(inp: RuleInput) -> list[Intent]:
         kind="chat", rule_id="chat", rule_version=1,
         source_key=f"chat:{page.page_id}:{inp.local_date}", dedup_key=f"chat:{page.page_id}",
         route="direct", evidence=(), payload={"chips": [{"text": t} for t in chips]},
-        priority=35, reason=f"这一页有 {len(chips)} 条可以接着聊的内容",
-        placement="page", page_id=page.page_id, title=f"{page.label}的 {len(chips)} 条小建议")]
+        priority=35, reason=f"本页有 {len(chips)} 条可继续讨论的内容",
+        placement="page", page_id=page.page_id, title=f"{page.label}的 {len(chips)} 条建议")]
 
 
 # --- weekly goal review (B5 spec §1.3) -----------------------------------------------------
@@ -240,7 +240,7 @@ def situation(g: GoalWeek, s: BotSettings) -> tuple[Situation, dict]:
 def _week_line(g: GoalWeek) -> str:
     line = f"本周读完 {g.done_this_week} 页（共 {g.pages_shown} 页）"
     if g.reading_seconds is not None:
-        line += f"，读了 {g.reading_seconds // 60} 分钟"
+        line += f"，已阅读 {g.reading_seconds // 60} 分钟"
     return line
 
 
@@ -249,20 +249,20 @@ def _review_text(g: GoalWeek, sit: Situation, d: dict) -> tuple[str, str]:
     base = _week_line(g)
     match sit:
         case "prereq_gap" | "prereq_missing":
-            return (f"先补「{d['name']}」再往下",
-                    f"{base}；「{d['for_title']}」要用到「{d['name']}」，它还没打牢")
+            return (f"先学习「{d['name']}」再继续",
+                    f"{base}；「{d['for_title']}」需用到「{d['name']}」，但后者尚未掌握")
         case "stuck_page":
-            return (f"「{d['page_title']}」读了 {d['minutes']} 分钟还没学完，换个讲法？",
-                    f"{base}；「{d['page_title']}」读了 {d['minutes']} 分钟还没学完")
+            return (f"「{d['page_title']}」已阅读 {d['minutes']} 分钟仍未学完，是否更换讲解方式？",
+                    f"{base}；「{d['page_title']}」已阅读 {d['minutes']} 分钟仍未学完")
         case "review_debt":
-            return ("这周先复习，再读新页",
+            return ("本周先复习，再阅读新页面",
                     f"{base}；{d['due']} 张卡片到期，每天最多复习 {d['cap']} 张")
         case "mostly_known":
-            return ("后面大半你已经会了，重新规划？",
-                    f"{base}；剩下的内容里 {round(d['share'] * 100)}% 你已经会了")
+            return ("后续大部分内容你已掌握，是否重新规划？",
+                    f"{base}；剩余内容中你已掌握 {round(d['share'] * 100)}%")
         case "want_park":
-            return (f"先把「{g.title}」搁置？",
-                    f"「{g.title}」已经 {d['days']} 天没打开，继续的提醒你点过 {d['declines']} 次不感兴趣")
+            return (f"是否暂时搁置「{g.title}」？",
+                    f"「{g.title}」已 {d['days']} 天未打开，继续学习的提醒已被标记 {d['declines']} 次「不感兴趣」")
     raise ValueError(f"no card for situation {sit!r}")
 
 
@@ -292,8 +292,8 @@ def _goal_review(inp: RuleInput) -> list[Intent]:
             source_key=f"goal_review:normal:{week}", dedup_key="goal_review:normal",
             route="direct", evidence=(),
             payload={"situation": "normal", "paths": normal, "week": week}, priority=0,
-            reason=f"{n} 个目标这周都正常", placement="today", page_id=None,
-            title=f"每周回顾：{n} 个目标都正常"))
+            reason=f"本周 {n} 个目标均正常", placement="today", page_id=None,
+            title=f"每周回顾：{n} 个目标均正常"))
     return out
 
 
@@ -304,14 +304,14 @@ def _source_added(inp: RuleInput) -> list[Intent]:
         if m.event_id not in inp.new_event_ids or not m.pages:
             continue
         n = len(m.pages)
-        head = f"《{m.title}》讲到了 {n} 页已有的内容"
+        head = f"《{m.title}》涉及 {n} 个已有页面的内容"
         out.append(Intent(
             kind="source_added", rule_id="source_added", rule_version=1,
             source_key=f"source_added:{m.source_id}", dedup_key=f"source_added:{m.source_id}",
             route="direct", evidence=(m.event_id,),
             payload={"source_id": m.source_id, "title": m.title,
                      "pages": [{"page_id": pid, "title": t} for pid, t in m.pages]},
-            priority=40, reason=f"{head}：{'、'.join(t for _, t in m.pages)}。要按它更新吗？",
+            priority=40, reason=f"{head}：{'、'.join(t for _, t in m.pages)}。是否据此更新？",
             placement="today", page_id=None, title=head))
     return out
 
@@ -320,7 +320,7 @@ def _card_stale(inp: RuleInput) -> list[Intent]:
     """A hand edit: is the section's recall card still right? (`bot.card_stale` asks the model.)"""
     return [Intent(kind="card_stale", rule_id="card_stale", rule_version=1, source_key=f"card_stale:{h.event_id}",
                    dedup_key=f"card_stale:{h.event_id}", route="direct", evidence=(h.event_id,),
-                   payload={"sections": list(h.sections)}, priority=30, reason="手改过的一节，看复习卡还成不成立",
+                   payload={"sections": list(h.sections)}, priority=30, reason="有一节内容经手动修改，需检查复习卡是否仍然成立",
                    placement="today", page_id=h.page_id, title="复习卡更新")
             for h in inp.facts.hand_edits if h.event_id in inp.new_event_ids]
 

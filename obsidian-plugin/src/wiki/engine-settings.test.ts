@@ -1,6 +1,7 @@
 ﻿import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../api/errors";
 import { setUiLanguage } from "../i18n/index";
-import { PROMPT_STEPS } from "./fixtures";
+import { ENGINE_PARAMS, PROMPT_STEPS } from "./fixtures";
 import { ENGINE_COPY } from "./engine-copy";
 import { mountEngineSettings } from "./engine-settings";
 import { setup } from "./controller-test-kit";
@@ -43,8 +44,28 @@ describe("设置 · 自动改进讲解和助手", () => {
     expect(fail).toHaveBeenCalled();
     expect(c.state.rsiSwitch).toEqual({ kind: "ready", value: true });
   });
+
+  it("a switch refused for missing models stays off and says to reopen initial setup", async () => {
+    const { c, api, notices } = setup();
+    await c.loadEngine();
+    vi.spyOn(api, "putRsiSwitch").mockRejectedValueOnce(new ApiError(409, "请在设置中补全 RSI 配置", "rsi_setup_incomplete"));
+    await c.setRsiSwitch(true);
+    expect(c.state.rsiSwitch).toEqual({ kind: "ready", value: false });
+    expect(notices).toEqual([ENGINE_COPY.rsiSetupIncomplete]);
+  });
 });
 
+
+describe("参数 rows", () => {
+  it("name a parameter in the UI language; one this build does not know keeps the server's name", () => {
+    const params = [ENGINE_PARAMS[0]!, { ...ENGINE_PARAMS[0]!, path: "new_param", label: "新参数" }];
+    const { box } = draw({ engine: { kind: "ready", value: { prompts: [], params } } });
+    const names = (): string[] => [...box.querySelectorAll("[data-param] .ew-n")].map((n) => n.textContent ?? "");
+    expect(names()).toEqual(["测验结果权重", "新参数"]);
+    setUiLanguage("en");
+    expect(names()).toEqual(["Quiz result weight", "新参数"]);
+  });
+});
 
 describe("prompt categories", () => {
   it("groups prompts by category with global style first and localized labels", () => {

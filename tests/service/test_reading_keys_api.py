@@ -59,6 +59,6 @@ def test_no_matching_quote_fails_closed_and_stores_nothing(wiki, services):
     script.push(KEYS_PURPOSE, {"keys": [{"quote": "均值是总和除以个数。"}]})
     r = client.post(f"/wiki/pages/{pid}/sections/s2/keys", headers=H("u1"))
     assert r.status_code == 502
-    assert r.json()["detail"] == "没能从这一段标出关键句，请重试"
+    assert r.json()["detail"] == "未能从该段标注关键句，请重试"
     assert PgRepo(services.pool).load("u1").state.pages[pid].page.texts["s2"].reading_annotations is None
     assert client.post(f"/wiki/pages/{pid}/sections/s9/keys", headers=H("u1")).status_code == 404

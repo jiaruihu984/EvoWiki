@@ -339,35 +339,37 @@ class RefineDraft(_M):
 
     @model_validator(mode="after")
     def _refs(self) -> "RefineDraft":
-        ids = [s.section_id for s in self.sections]
-        if len(set(ids)) != len(ids):
-            raise ValueError("section ids repeat")
-        iids = [i.interactive_id for i in self.interactives]
-        if len(set(iids)) != len(iids):
-            raise ValueError("interactive ids repeat")
-        bodies = "\n".join(s.body for s in self.sections)
+        bodies: dict[str, str] = {}
+        for s in self.sections:
+            if s.section_id in bodies:
+                raise ValueError(f"段 id {s.section_id} 重复。每段只保留一份正文。")
+            bodies[s.section_id] = s.body
+
+        owners: dict[str, str] = {}
+
+        def placement(kind: str, asset_id: str, sid: str, marker: str, move: str, *, in_app: bool = False) -> None:
+            if asset_id in owners:
+                raise ValueError(f"id {asset_id} 同时用于{owners[asset_id]}和段 {sid} 的{kind}。"
+                                 "每个组件、块和图片都需要各自唯一的 id。")
+            owners[asset_id] = f"段 {sid} 的{kind}"
+            if sid not in bodies:
+                raise ValueError(f"{kind} {asset_id} 引用的段 {sid} 没有正文。已写的段有 {', '.join(bodies)}。"
+                                 f"选其中一段作为 section_id，用 {move} 重新放置，"
+                                 f"再用 write_section 在该段正文中单独一行写 {marker}。")
+            if not in_app and not any(marker in body for body in bodies.values()):
+                raise ValueError(f"{kind} {asset_id} 没有放进正文。"
+                                 f"用 write_section 更新段 {sid}，在正文中单独一行写 {marker}。")
+
         for i in self.interactives:
-            if i.section_id not in ids:
-                raise ValueError(f"interactive {i.interactive_id} points at an unknown section")
-            if f"{{{{interactive:{i.interactive_id}}}}}" not in bodies:
-                raise ValueError(f"interactive {i.interactive_id} is never placed in a body")
-        bids = [b.block_id for b in self.blocks]
-        if len(set(bids)) != len(bids) or set(bids) & set(iids):
-            raise ValueError("block ids repeat (or clash with an interactive id)")
+            placement("组件", i.interactive_id, i.section_id, f"{{{{interactive:{i.interactive_id}}}}}",
+                      f"place_component（placement_id={i.interactive_id}）")
         for b in self.blocks:
-            if b.section_id not in ids:
-                raise ValueError(f"block {b.block_id} points at an unknown section")
-            if block_placeholder(b.block_id) not in bodies:
-                raise ValueError(f"block {b.block_id} is never placed in a body")
-        mids = [m.image_id for m in self.images]
-        if len(set(mids)) != len(mids) or set(mids) & (set(bids) | set(iids)):
-            raise ValueError("image ids repeat (or clash with an interactive / block id)")
+            placement("块", b.block_id, b.section_id, block_placeholder(b.block_id),
+                      f"write_block（block_id={b.block_id}）")
         in_apps = {im.get("asset") for b in self.blocks for im in app_images(b.block)}
         for m in self.images:
-            if m.section_id not in ids:
-                raise ValueError(f"image {m.image_id} points at an unknown section")
-            if m.image_id not in in_apps and image_placeholder(m.image_id) not in bodies:
-                raise ValueError(f"image {m.image_id} is never placed in a body")
+            placement("图片", m.image_id, m.section_id, image_placeholder(m.image_id),
+                      f"place_image（image_id={m.image_id}）", in_app=m.image_id in in_apps)
         return self
 
 

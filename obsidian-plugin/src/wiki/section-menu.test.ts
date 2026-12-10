@@ -6,9 +6,8 @@ import { renderWikiNote } from "./note/format";
 import { toWikiNoteInput } from "./note-input";
 import type { SectionOut } from "./schema";
 import {
-  headingView, type HeadingRef, matchSection, menuButton, menuKey, mountSectionMenu, noteHeadings, runSectionAction, sectionMenu, type SectionSource,
+  headingView, type HeadingRef, knownMenu, knownRefAt, knownSection, matchSection, menuButton, menuKey, mountSectionMenu, noteHeadings, runSectionAction, sectionMenu, type SectionSource,
 } from "./section-menu";
-import { sectionQuote } from "./section-quote";
 import type { WikiState } from "./state";
 
 async function opened() {
@@ -104,19 +103,19 @@ describe("matchSection (R4.1)", () => {
 describe("sectionMenu", () => {
   const ref = (st: WikiState): HeadingRef => ({ pageId: page(st).page.page_id, heading: "z = ±1 是什么意思", ordinal: 0 });
 
-  it("app.js entries in order and groups (no 讲深一点 / 换个讲法 / 重新组织本页); pinned → know off; busy / offline → all but 问助手 off; empty body → none", async () => {
+  it("app.js entries in order and groups (no 讲深一点 / 换个讲法 / 重新组织本页); pinned → know off; busy / offline → all off; empty body → none", async () => {
     const { c } = await opened();
     const m = sectionMenu(c.state, ref(c.state))!;
     expect(m.sid).toBe("s4");
     expect(m.entries.map((e) => [e.action, e.title, e.disabled, e.group])).toEqual([
       ["know", "标记为已掌握", false, "mark"], ["dont", "标记为不会", false, "mark"],
-      ["ask", "问助手", false, "ask"], ["pin", "锁定这一节", false, "more"]]);
+      ["pin", "锁定这一节", false, "more"]]);
     const pinned = withSections(c.state, (x) => (x.id === "s4" ? { ...x, pinned: true } : x));
     expect(sectionMenu(pinned, ref(pinned))!.entries.map((e) => [e.title, e.disabled])).toEqual([
-      [WIKI_COPY.know, true], [WIKI_COPY.menuDont, false], [WIKI_COPY.menuAsk, false], [WIKI_COPY.unpin, false]]);
-    // A pinned section's 标记为已掌握 carries 先解除锁定 (app.js: whenever pinned); an unpinned one carries no hint, offline or not.
+      [WIKI_COPY.know, true], [WIKI_COPY.menuDont, false], [WIKI_COPY.unpin, false]]);
+    // A pinned section's 标记为已掌握 carries 请先解除锁定 (app.js: whenever pinned); an unpinned one carries no hint, offline or not.
     expect(sectionMenu(pinned, ref(pinned))!.entries.filter((e) => e.hint !== undefined).map((e) => [e.action, e.hint]))
-      .toEqual([["know", "先解除锁定"]]);
+      .toEqual([["know", "请先解除锁定"]]);
     const offlinePinned = { ...pinned, conn: "offline" as const };
     expect(sectionMenu(offlinePinned, ref(offlinePinned))!.entries.filter((e) => e.hint !== undefined).length).toBe(1);
     const offline = { ...c.state, conn: "offline" as const };
@@ -124,11 +123,11 @@ describe("sectionMenu", () => {
     for (const st of [{ ...c.state, busy: { what: "know", abortable: false } }, { ...c.state, conn: "offline" as const },
       { ...c.state, configured: false }]) {
       expect(sectionMenu(st, ref(st))!.entries.map((e) => [e.action, e.disabled]))
-        .toEqual([["know", true], ["dont", true], ["ask", false], ["pin", true]]);
+        .toEqual([["know", true], ["dont", true], ["pin", true]]);
     }
     // pinned and blocked together
     const both = { ...pinned, conn: "offline" as const };
-    expect(sectionMenu(both, ref(both))!.entries.filter((e) => !e.disabled).map((e) => e.action)).toEqual(["ask"]);
+    expect(sectionMenu(both, ref(both))!.entries.filter((e) => !e.disabled).map((e) => e.action)).toEqual([]);
     const empty = withSections(c.state, (x) => (x.id === "s4" ? { ...x, body: " " } : x));
     expect(sectionMenu(empty, ref(empty))).toBeNull();
   });
@@ -149,13 +148,13 @@ describe("sectionMenu", () => {
 
   it("runSectionAction calls the controller's section actions", async () => {
     const { c } = await opened();
-    const a = { state: c.state, know: vi.fn(), togglePin: vi.fn(), declareSectionDont: vi.fn(), askAssistant: vi.fn() };
+    const a = { state: c.state, know: vi.fn(), togglePin: vi.fn(), declareSectionDont: vi.fn(), toggleFold: vi.fn() };
     const say = vi.fn();
-    for (const x of ["know", "dont", "ask", "pin"] as const) await runSectionAction(a, "s4", x, say);
+    for (const x of ["know", "unknow", "dont", "pin"] as const) await runSectionAction(a, "s4", x, say);
     expect(say).not.toHaveBeenCalled(); // nothing changed the result lines: no notice
     expect(a.know.mock.calls).toEqual([["s4"]]);
     expect(a.declareSectionDont.mock.calls).toEqual([["s4"]]);
-    expect(a.askAssistant.mock.calls).toEqual([["s4"]]);
+    expect(a.toggleFold.mock.calls).toEqual([["s4"]]);
     expect(a.togglePin.mock.calls).toEqual([["s4"]]);
   });
 
@@ -172,6 +171,27 @@ describe("sectionMenu", () => {
     const note = page(s.c.state).sectionNotes.s4!;
     expect(note.tone).toBe("error");
     expect(say.mock.calls).toEqual([[note.text]]);
+  });
+});
+
+describe("已掌握 callouts", () => {
+  it("the n-th callout line of the note is the n-th folded section; 取消已掌握 unfolds it (off while a write runs)", async () => {
+    const { c } = await opened();
+    const two = page(c.state).page.sections.filter((x) => x.role === "explain" || x.role === "compare" || x.role === "recap").slice(0, 2).map((x) => x.id);
+    expect(two).toHaveLength(2);
+    const folded = withSections(c.state, (x) => (two.includes(x.id) ? { ...x, folded: true, foldable: true } : x));
+    const md = noteOf(folded);
+    const lines = md.split("\n");
+    const at = lines.flatMap((l, i) => (l.startsWith("> [!evowiki-known]") ? [i] : []));
+    expect(at).toHaveLength(2);
+    const refs = at.map((i) => knownRefAt(md, i)!);
+    expect(refs.map((r) => r.ordinal)).toEqual([0, 1]);
+    expect(refs.map((r) => knownSection(folded, r)!.id)).toEqual(two);
+    expect(knownRefAt(md, at[0]! + 1)).toBeNull();                       // a line inside the callout is not its start
+    expect(knownMenu(folded, refs[0]!)!.entries.map((e) => [e.action, e.title, e.disabled])).toEqual([["unknow", "取消已掌握", false]]);
+    const busy = { ...folded, busy: { what: "know", abortable: false } };
+    expect(knownMenu(busy, refs[0]!)!.entries[0]!.disabled).toBe(true);
+    expect(knownMenu(c.state, refs[0]!)).toBeNull();                      // nothing folded on the open page: no menu
   });
 });
 
@@ -202,24 +222,9 @@ describe("controller side of the menu", () => {
   });
 
   it("a partial result lists three names then 等", () => {
-    expect(WIKI_COPY.dontPartial(4, ["甲", "乙", "丙", "丁"])).toBe("只标记了前 4 个：甲、乙、丙等 · 不会。");
+    expect(WIKI_COPY.dontPartial(4, ["甲", "乙", "丙", "丁"])).toBe("仅标记了前 4 个：甲、乙、丙等 · 不会。");
   });
 
-  it("问助手: hands the section's heading and opening to the assistant dep; nothing is sent to the server", async () => {
-    const s = await opened();
-    const sec = page(s.c.state).page.sections.find((x) => x.id === "s4")!;
-    const before = s.api.calls.length;
-    s.c.askAssistant("s4");
-    s.c.askAssistant("nope");
-    expect(s.asked).toEqual([{ pageId: page(s.c.state).page.page_id, title: page(s.c.state).page.title, quote: sectionQuote(sec) }]);
-    expect(s.api.calls.length).toBe(before);
-    const q = sectionQuote(sec);
-    expect(q.heading).toBe(sec.heading);
-    expect(q.text.startsWith(`${sec.heading}
-`)).toBe(true);
-    expect([...q.text].length).toBeLessThanOrEqual([...sec.heading].length + 1 + 200);
-    expect(sectionQuote({ heading: "标题", body: "" })).toEqual({ text: "标题", heading: "标题" });
-  });
 });
 
 describe("the 「⋯」 button", () => {

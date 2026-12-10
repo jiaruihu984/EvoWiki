@@ -5,7 +5,7 @@ export const BOT_KIND: Readonly<Record<string, string>> = {
   get review_due() { return tr("wiki.bot.bot-copy.BOT_KIND.review_due.1"); }, get wrong_answers() { return tr("wiki.bot.bot-copy.BOT_KIND.wrong_answers.2"); }, get open_question() { return tr("wiki.bot.bot-copy.BOT_KIND.open_question.3"); }, get goal_idle() { return tr("wiki.bot.bot-copy.BOT_KIND.goal_idle.4"); }, get chat() { return tr("wiki.bot.bot-copy.BOT_KIND.chat.5"); }, get idle_write() { return tr("wiki.bot.bot-copy.BOT_KIND.idle_write.6"); }, get user_write() { return tr("wiki.bot.bot-copy.BOT_KIND.user_write.7"); },
   get source_added() { return tr("wiki.bot.bot-copy.BOT_KIND.source_added.8"); }, get card_stale() { return tr("wiki.bot.bot-copy.BOT_KIND.card_stale.9"); }, get goal_review() { return tr("wiki.bot.bot-copy.BOT_KIND.goal_review.10"); },
 };
-/** What the user did with a suggestion (app.js REACT); `chat` kind: `点了「<title>」`. */
+/** What the user did with a suggestion (app.js REACT); `chat` kind: `已点击「<title>」`. */
 export const BOT_REACT: Readonly<Record<string, string>> = { get accepted() { return tr("wiki.bot.bot-copy.BOT_REACT.accepted.11"); }, get not_interested() { return tr("wiki.bot.bot-copy.BOT_REACT.not_interested.12"); }, get done() { return tr("wiki.bot.bot-copy.BOT_REACT.done.13"); } };
 export let BOT_REACT_NONE = tr("wiki.bot.bot-copy.BOT_REACT_NONE.14");
 onLanguageChange(() => { BOT_REACT_NONE = tr("wiki.bot.bot-copy.BOT_REACT_NONE.14"); });
@@ -100,7 +100,7 @@ export const GATE_REASON: Readonly<Record<string, string>> = {
 /** 参数 · Bot 设置 (app.js `botSettings`). */
 export const SETTINGS_COPY = {
   get title() { return tr("wiki.bot.bot-copy.SETTINGS_COPY.title.94"); },
-  /** A save while the settings were never read (a notice; the section itself shows only 没能读到，重试). */
+  /** A save while the settings were never read (a notice; the section itself shows only 未能读取，请重试). */
   get failed() { return tr("wiki.bot.bot-copy.SETTINGS_COPY.failed.95"); },
   get permSub() { return tr("wiki.bot.bot-copy.SETTINGS_COPY.permSub.96"); },
   get everSub() { return tr("wiki.bot.bot-copy.SETTINGS_COPY.everSub.97"); },

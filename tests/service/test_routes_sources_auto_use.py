@@ -54,7 +54,7 @@ def test_auto_while_still_reading_is_409(c):
     with c.app.state.services.pool.connection() as conn:
         store.insert_source(conn, r, b"x", "text/plain")
     resp = auto(c, "r1")
-    assert resp.status_code == 409 and resp.json()["detail"] == "资料还在读"
+    assert resp.status_code == 409 and resp.json()["detail"] == "资料正在读取"
 
 
 def test_auto_on_a_failed_source_is_409_not_read(c):
@@ -65,7 +65,7 @@ def test_auto_on_a_failed_source_is_409_not_read(c):
     with c.app.state.services.pool.connection() as conn:
         store.insert_source(conn, r, b"x", "text/plain")
     resp = auto(c, "f1")
-    assert resp.status_code == 409 and resp.json()["detail"] == "资料没有读出来"
+    assert resp.status_code == 409 and resp.json()["detail"] == "资料读取失败"
 
 
 def test_auto_on_someone_elses_source_is_404(c):

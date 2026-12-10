@@ -101,6 +101,7 @@ def _service(monkeypatch, fake):
     events = []
     monkeypatch.setattr(durable, "DBOS", fake)
     monkeypatch.setattr(dbos_app, "launch", lambda *a, **k: events.append("launch"))
+    monkeypatch.setattr(dbos_app, "sweep_foreign", list)
     monkeypatch.setattr(dbos_app, "shutdown", lambda: events.append(
         f"shutdown(bot runtime {'set' if durable._runtime else 'gone'})"))
     rt = DurableRuntime("postgresql:///unused", executor_id="test")

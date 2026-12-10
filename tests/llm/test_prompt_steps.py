@@ -53,7 +53,7 @@ NOT_STEPPED = {"sources.toc", "sources.glossary",
                "goals.rough_typed", "review.card_stale",
                # the rule guard's judge (rule provenance contract): never a step, so no H1 key
                # (and no user prompt override) reaches its prompt
-               "teach.rule_conflict",
+               "teach.rule_conflict", "profile.fact_judge",
                # the conversation summary's fixed evaluator (evaluation/compact.py, protected):
                # never a step, so neither H1 nor a user override reaches its judge prompt
                "eval.compact.judge",
@@ -61,8 +61,9 @@ NOT_STEPPED = {"sources.toc", "sources.glossary",
                "eval.page.judge",
                # cross-session memory's background calls (memory/): no step, no user override
                "assistant.consolidate", "memory.conflicts", "memory_anchor",
-               # Verbatim OCR and diagram consistency checking retain their fixed protocols.
-               "source.vision",
+               # Verbatim OCR, verbatim key quotes and diagram consistency checking retain their
+               # fixed protocols.
+               "source.vision", "reading.keys",
                "deep.visual.recheck"}
 
 

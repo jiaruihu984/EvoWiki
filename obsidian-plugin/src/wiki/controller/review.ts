@@ -271,13 +271,13 @@ export class Review {
     if (why !== null) { this.core.setFollowup(key, { kind: "idle", error: why }); return; }
     if (choice === "slip" && target.idk) return;
     this.core.setFollowup(key, { kind: "sending", choice });
-    const ref = this.core.answerRefs.get(key);
+    const ref = target.kind === "exam" ? target.answerRef : this.core.answerRefs.get(key);
     let out: CheckFollowupOut;
     try {
       out = await this.core.call(() => this.core.deps.api.followup(target.pageId, target.sid, { choice, artifact_id: target.artifactId, ...(ref !== undefined && ref !== "" ? { answer_ref: ref } : {}) }));
     } catch (e) {
       if (this.core.disposed) return;
-      if (e instanceof ApiError && e.status === 409 && e.detail === WIKI_COPY.followupAlreadyServer) { this.core.setFollowup(key, { kind: "done", choice, note: WIKI_COPY.followupDone }); return; }
+      if (e instanceof ApiError && e.status === 409 && e.code === "followup_already") { this.core.setFollowup(key, { kind: "done", choice, note: "" }); return; }
       this.core.setFollowup(key, { kind: "idle", error: followupErrorText(e) });
       return;
     }
@@ -353,7 +353,7 @@ export class Review {
   }
 
   /**
-   * After a refuted 我学会了: 还没掌握 (like the wrong-answer one) opens 助手 with the question quoted (题目 / 我选的 / 正确答案);
+   * After a refuted 我学会了: 尚未掌握 (like the wrong-answer one) opens 助手 with the question quoted (题目 / 我选的 / 正确答案);
    * nothing is sent.
    */
   confirmUnclear(followupId: string): void {

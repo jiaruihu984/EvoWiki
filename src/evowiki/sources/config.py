@@ -9,8 +9,8 @@ FULL_TEXT_TOKENS = int(os.environ.get("EVOWIKI_FULL_TEXT_TOKENS", "30000"))
 PAGES_PER_FALLBACK_SECTION = 10
 SUMMARY_MAX_CHARS = 120     # what a section summary is asked for: compressed once over it (summary.py)
 
-FALLBACK_NOTE = "没认出目录，按页分了"
-LEADING_TITLE = "前面的页"
+FALLBACK_NOTE = "未识别到目录，已按页分节"
+LEADING_TITLE = "前置页面"
 
 # Section text carries a `〔p.N〕` marker before every page so chunking can recover pages.
 PAGE_MARK = "〔p.{n}〕"

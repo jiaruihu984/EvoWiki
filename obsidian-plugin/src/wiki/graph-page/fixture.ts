@@ -375,14 +375,14 @@ export class GraphFixture {
     return { path: structuredClone(P), undo: null, kept: "" };
   }
 
-  /** 拆成多页: a one-node row splits its node (the graph grows the children) and a row per child takes its place. */
+  /** 拆分为多页: a one-node row splits its node (the graph grows the children) and a row per child takes its place. */
   splitRow(pathId: string, pageKey: string): PathEditOut {
     const g = this.goals.find((x) => x.path_id === pathId);
     if (!g) throw http(404, `没有这条路径：${pathId}`);
     const at = g.path.findIndex((p) => p.key === pageKey);
     if (at < 0) throw http(422, `路径里没有这一页：${pageKey}`);
     const row = g.path[at]!;
-    if (row.node_ids.length === 0) throw http(422, "这一页没有对应的点，不能拆成多页");
+    if (row.node_ids.length === 0) throw http(422, "这一页没有对应的点，不能拆分为多页");
     const ids = row.node_ids.length > 1 ? row.node_ids : this.split(row.node_ids[0]!).children;
     const rows = ids.map((id): PathItemOut => ({ ...this.mine(this.node(id).name, "", [id]), mine: false }));
     g.path.splice(at, 1, ...rows);
@@ -391,7 +391,7 @@ export class GraphFixture {
     return { path: structuredClone(g.path), undo: token, kept: "" };
   }
 
-  /** Takes 拆成多页 back: the original row where the first part is (the graph keeps the finer points). */
+  /** Takes 拆分为多页 back: the original row where the first part is (the graph keeps the finer points). */
   undoSplitRow(pathId: string, pageKey: string, changeId: string): PathEditOut {
     const g = this.goals.find((x) => x.path_id === pathId);
     const rec = this.splits.get(changeId);

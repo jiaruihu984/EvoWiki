@@ -44,8 +44,8 @@ def test_a_weak_prerequisite_taught_later_moves_it_first():
     assert errs == []
     assert (i.kind, i.route, i.priority, i.dedup_key, i.source_key) == (
         "goal_review", "direct", 60, "goal_review:pa", "goal_review:pa:2026-W43")
-    assert i.title == "先补「标准差」再往下"
-    assert i.reason == "本周读完 2 页（共 8 页）；「第5页」要用到「标准差」，它还没打牢"
+    assert i.title == "先学习「标准差」再继续"
+    assert i.reason == "本周读完 2 页（共 8 页）；「第5页」需用到「标准差」，但后者尚未掌握"
     assert i.payload["situation"] == "prereq_gap"
     assert (i.payload["page_key"], i.payload["before_key"]) == ("pa-p7", "pa-p5")
 
@@ -62,10 +62,10 @@ def test_a_missing_prerequisite_is_added_and_one_the_user_fixed_is_not():
 
 @pytest.mark.parametrize(("kw", "sit", "title"), [
     ({"reading_seconds": 4000, "stuck": StuckPage("pg_5", "第5页", 3700)}, "stuck_page",
-     "「第5页」读了 61 分钟还没学完，换个讲法？"),
-    ({"review_due": 20, "new_pages_this_week": 2}, "review_debt", "这周先复习，再读新页"),
-    ({"known_share": 0.6}, "mostly_known", "后面大半你已经会了，重新规划？"),
-    ({"days_since_open": 15, "idle_declines": 2}, "want_park", "先把「学统计」搁置？"),
+     "「第5页」已阅读 61 分钟仍未学完，是否更换讲解方式？"),
+    ({"review_due": 20, "new_pages_this_week": 2}, "review_debt", "本周先复习，再阅读新页面"),
+    ({"known_share": 0.6}, "mostly_known", "后续大部分内容你已掌握，是否重新规划？"),
+    ({"days_since_open": 15, "idle_declines": 2}, "want_park", "是否暂时搁置「学统计」？"),
 ])
 def test_each_situation(kw, sit, title):
     [i] = run(week(**kw))[0]
@@ -78,7 +78,7 @@ def test_stuck_needs_known_reading_time_and_the_threshold():
     assert situation(week(stuck=replace(stuck, seconds=3500), reading_seconds=3500),
                      DEFAULT_SETTINGS)[0] == "normal"
     [i] = run(week(stuck=stuck, reading_seconds=4000))[0]
-    assert i.page_id == "pg_5" and i.reason.startswith("本周读完 2 页（共 8 页），读了 66 分钟")
+    assert i.page_id == "pg_5" and i.reason.startswith("本周读完 2 页（共 8 页），已阅读 66 分钟")
 
 
 def test_thresholds_that_are_not_met():
@@ -101,5 +101,5 @@ def test_normal_goals_make_one_quiet_intent():
     assert len(out) == 2 and len(normal) == 1
     [n] = normal
     assert (n.source_key, n.title, n.payload["paths"]) == (
-        "goal_review:normal:2026-W43", "每周回顾：2 个目标都正常", ["a", "b"])
+        "goal_review:normal:2026-W43", "每周回顾：2 个目标均正常", ["a", "b"])
     assert run()[0] == []

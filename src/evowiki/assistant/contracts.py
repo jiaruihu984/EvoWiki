@@ -146,7 +146,7 @@ class Done(_Ev):
 class ErrorEv(_Ev):
     type: Literal["error"] = "error"
     code: Literal["budget_exceeded", "tool_limit", "llm_unavailable", "llm_busy", "llm_timeout",
-                  "bad_request", "needs_vision", "refused", "internal"]
+                  "reasoning_unsupported", "bad_request", "needs_vision", "refused", "internal"]
     retryable: bool
     # for logs only; UIs show their own copy per code, except llm_busy, llm_timeout,
     # needs_vision, budget_exceeded and refused: the text to show (「请切换模型重试」: the composer has a

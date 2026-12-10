@@ -125,7 +125,7 @@ def test_only_the_latest_method_change_is_undoable_over_the_route(client, servic
                                             created_at=T0 - timedelta(minutes=30)))
     assert {r.patch_id: r.can_undo for r in _changes(client)} == {"mc_1": False, "mc_2": True}
     r = client.post("/wiki/rsi/patches/mc_1/undo", headers=H("u1"))
-    assert r.status_code == 409 and "这项更改现在不能撤销" in r.text
+    assert r.status_code == 409 and "该更改当前无法撤销" in r.text
     assert client.post("/wiki/rsi/patches/mc_2/undo", headers=H("u1")).status_code == 200
     assert {r.patch_id: r.can_undo for r in _changes(client)} == {"mc_1": True, "mc_2": False}
     r = client.post("/wiki/rsi/patches/mc_1/undo", headers=H("u1"))

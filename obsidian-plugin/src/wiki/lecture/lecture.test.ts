@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OfflineError } from "../../api/errors";
 import type { LectureBeat } from "../schema";
 import { isFolded, targetRects } from "./geometry";
 import { LectureInk } from "./ink";
@@ -48,6 +49,29 @@ beforeEach(() => {
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("lecture playback", () => {
+  it("a lost connection ends preparation after the first failed section and allows another lecture", async () => {
+    const f = fixture([]);
+    const sections = ["s1", "s2"].map((id) => ({ ...f.data, id, needsKeys: true }));
+    const prepare = vi.fn((id: string) => {
+      sections.find((s) => s.id === id)!.needsKeys = false;
+      return Promise.resolve();
+    }).mockRejectedValueOnce(new OfflineError());
+    const view = createLectureView(f.root, () => sections, { prepare });
+    const button = (text: string) => [...view.controls.querySelectorAll("button")].find((b) => b.textContent === text)!;
+    button("讲课").click();
+    expect(button("准备中").disabled).toBe(true);
+    await vi.waitFor(() => expect(view.player.active).toBe(true));
+    expect(view.controls.querySelector<HTMLElement>('[role="alert"]')!.hidden).toBe(false);
+    expect(prepare.mock.calls).toEqual([["s1"]]);
+    button("退出").click();
+    expect(button("讲课").disabled).toBe(false);
+    button("讲课").click();
+    await vi.waitFor(() => expect(view.player.active).toBe(true));
+    expect(prepare.mock.calls).toEqual([["s1"], ["s1"], ["s2"]]);
+    expect(view.controls.querySelector<HTMLElement>('[role="alert"]')!.hidden).toBe(true);
+    view.destroy();
+  });
+
   it("shows whole blocks in reading order (heading with the first one, list items one by one), the page's tail at the end", () => {
     const f = fixture([]); f.b1.classList.add("evowiki-points");
     f.player.start();

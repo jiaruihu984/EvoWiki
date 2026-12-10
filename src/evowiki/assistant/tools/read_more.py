@@ -220,8 +220,12 @@ class OpenReviewArgs(_A):
 
 
 def _round_text(out) -> str:
+    recall = any(it.check is None for it in out.items)
+    checks = bool(out.confirms) or any(it.check is not None for it in out.items)
+    how = "、".join(w for w, on in (("回想卡先自己回想，再点「查看答案」给自己评", recall),
+                                    ("确认题在卡上选答案", checks)) if on)
     head = (f"复习卡已经显示在这段对话里，共 {len(out.items) + len(out.confirms)} 张，题目和答案都在卡上，"
-            f"他在卡上一张张交。{REVIEW_COUNTS}回答只说一句引导的话，不复述题目、不给提示。这轮的题：")
+            f"他在卡上一张张做：{how}。{REVIEW_COUNTS}回答只说一句引导的话，不复述题目、不给提示。这轮的题：")
     lines = [head]
     lines += [f"- 确认题：{c.check.stem}" for c in out.confirms]
     lines += [f"- 「{it.page_title}」{it.heading}："

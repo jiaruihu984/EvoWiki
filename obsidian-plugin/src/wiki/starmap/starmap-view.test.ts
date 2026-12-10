@@ -1,3 +1,4 @@
+import { graphBus } from "../graph-page/bus";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { WorkspaceLeaf } from "obsidian";
@@ -20,7 +21,7 @@ import { learnScene } from "../learn/learn-scene";
 import type { LearnDiag } from "../learn/learn-view";
 import { buildScene } from "../graph-page/scene";
 import { STAR_COPY } from "./copy";
-import { regionWord, STARMAP_VIEW_TYPE, StarMapView, type StarMapHost } from "./starmap-view";
+import { STARMAP_VIEW_TYPE, StarMapView, type StarMapHost } from "./starmap-view";
 
 const flush = async (): Promise<void> => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 
@@ -266,6 +267,18 @@ describe("知识图谱: follows K", () => {
     await flush();
     expect(m.load).toHaveBeenCalledTimes(2);
   });
+  it("a graph change made elsewhere (graphBus, e.g. a block entered in 学点新的) is read again; its own announce is not", async () => {
+    const m = make();
+    await m.open();
+    expect(m.load).toHaveBeenCalledTimes(1);
+    graphBus.emit();
+    await flush();
+    expect(m.load).toHaveBeenCalledTimes(2);
+    await m.view.onClose();
+    graphBus.emit();
+    await flush();
+    expect(m.load).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("知识图谱 = graph.html: layout, copy and states", () => {
@@ -453,7 +466,7 @@ describe("the cloud: Sigma.js + graphology (their layout, labels, camera)", () =
     sigma().emit("leaveNode", { node: "mul" });
     sigma().emit("clickStage");
     sigma().emit("enterNode", { node: "mul" });
-    expect([...m.q(".ew-tip").children].map((c) => c.textContent).slice(0, 2)).toEqual(["矩阵乘法　熟悉", "向量和点积 → 一行乘一列就是点积"]);
+    expect([...m.q(".ew-tip").children].map((c) => c.textContent).slice(0, 2)).toEqual(["矩阵乘法", "向量和点积 → 一行乘一列就是点积"]);
     sigma().emit("leaveNode", { node: "mul" });
     expect(m.q<HTMLElement>(".ew-tip").hidden).toBe(true);
     sigma().emit("clickStage", {});
@@ -672,7 +685,7 @@ describe("学习路径: editable (drag, Alt + ↑ / ↓, ⋯ 删除, 加上), ea
     expect(li.querySelectorAll(".ew-ops button")).toHaveLength(1);
     const more = li.querySelector(".ew-ops button.ew-more")!;
     expect([more.textContent, more.getAttribute("aria-label"), more.getAttribute("aria-haspopup"), more.getAttribute("aria-expanded")]).toEqual(["⋯", "「向量和矩阵乘法」的操作", "menu", "false"]);
-    expect(m.q<HTMLInputElement>(".ew-card input[type=text]").placeholder).toBe("添加页面，比如：交叉验证");
+    expect(m.q<HTMLInputElement>(".ew-card input[type=text]").placeholder).toBe("添加页面，例如：交叉验证");
     await m.view.onClose();
   });
 
@@ -749,7 +762,7 @@ describe("学习路径: editable (drag, Alt + ↑ / ↓, ⋯ 删除, 加上), ea
     expect(m.pathTitles()).toHaveLength(3);
     await flush();
     expect(m.pathTitles()).toHaveLength(4);
-    expect([...document.querySelectorAll(".ew-notice")].map((n) => n.textContent)).toContain("没改成，图谱还是原来的样子。");
+    expect([...document.querySelectorAll(".ew-notice")].map((n) => n.textContent)).toContain("未能修改，知识图谱保持原样。");
     await m.view.onClose();
   });
 });
@@ -789,7 +802,7 @@ describe("keyboard / screen reader: the hidden node list", () => {
     expect(list.map((b) => b.dataset.node)).not.toContain("la");
     expect(list.map((b) => b.dataset.node)).toContain("py");
     expect(list.find((b) => b.dataset.node === "mul")!.textContent).toBe("矩阵乘法，熟悉");
-    expect(list.find((b) => b.dataset.node === "cond")!.textContent).toBe("条件概率，还没学");
+    expect(list.find((b) => b.dataset.node === "cond")!.textContent).toBe("条件概率，尚未学习");
     expect(list.filter((b) => b.tabIndex === 0)).toHaveLength(1);
     list[0]!.focus();
     list[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
@@ -855,18 +868,18 @@ describe("Task 14: a path row's ⋯ menu", () => {
     await new Promise((r) => { setTimeout(r, 0); });
     expect(m.all(".ew-pages li .ew-t")[0]!.textContent).toContain("新标题");
     const notice = [...document.querySelectorAll(".ew-notices .ew-notice")].pop()!;
-    expect(notice.textContent).toContain("改了标题：「新标题」");
+    expect(notice.textContent).toContain("已修改标题：「新标题」");
     notice.querySelector<HTMLElement>("button")!.click();
     await new Promise((r) => { setTimeout(r, 0); });
     await new Promise((r) => { setTimeout(r, 0); });
     expect(m.all(".ew-pages li .ew-t")[0]!.textContent).toBe(old);
   });
 
-  it("the menu is 重命名 / 拆成多页 / 删除; Esc and a click elsewhere close it, aria-expanded follows", async () => {
+  it("the menu is 重命名 / 拆分为多页 / 删除; Esc and a click elsewhere close it, aria-expanded follows", async () => {
     const m = await onMath();
     const menu = openMenu(m, 0);
     expect(menu.getAttribute("role")).toBe("menu");
-    expect(m.all<HTMLButtonElement>(".ew-menu button").map((b) => [b.textContent, b.getAttribute("role")])).toEqual([["重命名", "menuitem"], ["拆成多页", "menuitem"], ["删除", "menuitem"]]);
+    expect(m.all<HTMLButtonElement>(".ew-menu button").map((b) => [b.textContent, b.getAttribute("role")])).toEqual([["重命名", "menuitem"], ["拆分为多页", "menuitem"], ["删除", "menuitem"]]);
     const more = m.all<HTMLLIElement>(".ew-pages li")[0]!.querySelector(".ew-more")!;
     expect(more.getAttribute("aria-expanded")).toBe("true");
     expect(m.all(".ew-menu")).toHaveLength(1);
@@ -885,7 +898,7 @@ describe("Task 14: a path row's ⋯ menu", () => {
     await Promise.resolve();
     expect(document.activeElement?.textContent).toBe("重命名");
     document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    expect(document.activeElement?.textContent).toBe("拆成多页");
+    expect(document.activeElement?.textContent).toBe("拆分为多页");
     document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
     expect(document.activeElement?.textContent).toBe("重命名");
     document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -894,7 +907,7 @@ describe("Task 14: a path row's ⋯ menu", () => {
     await m.view.onClose();
   });
 
-  it("拆成多页 is offered only for a row with a splittable node whose page was not opened", async () => {
+  it("拆分为多页 is offered only for a row with a splittable node whose page was not opened", async () => {
     const m = await onMath({ graph: (g) => withPages(g, { opened: [0] }) });
     openMenu(m, 0); // vec + mul, but the server says its page was opened
     expect(m.all<HTMLButtonElement>(".ew-menu button").map((b) => b.textContent)).toEqual(["重命名", "删除"]);
@@ -908,8 +921,8 @@ describe("Task 14: a path row's ⋯ menu", () => {
     removeRow(m, 1);
     expect(m.pathTitles()).toEqual(["向量和矩阵乘法", "导数和梯度", "条件概率"]);
     await flush();
-    expect(notices()).toContain("路径里删掉了「特征值与特征向量」撤销");
-    noticeLink("路径里删掉了").click();
+    expect(notices()).toContain("已从路径中删除「特征值与特征向量」撤销");
+    noticeLink("已从路径中删除").click();
     await flush();
     expect(m.calls).toEqual([["editPath", "path_math", { op: "remove", page_key: "path_math_2" }],
       ["editPath", "path_math", { op: "unremove", page_key: "path_math_2" }]]);
@@ -922,32 +935,32 @@ describe("Task 14: a path row's ⋯ menu", () => {
     removeRow(m, 0);
     await flush();
     expect(m.pathTitles()).toHaveLength(4);
-    expect(notices()).toEqual(["没改成，图谱还是原来的样子。"]);
+    expect(notices()).toEqual(["未能修改，知识图谱保持原样。"]);
     await m.view.onClose();
   });
 
-  it("拆成多页 on a row of several nodes: one row per node, the new rows rise in, 撤销 puts the row back", async () => {
+  it("拆分为多页 on a row of several nodes: one row per node, the new rows rise in, 撤销 puts the row back", async () => {
     const m = await onMath();
     expect(m.all(".ew-pages li.ew-fresh")).toHaveLength(0); // the first drawing of a path does not animate
-    openMenu(m, 0); menuItem(m, "拆成多页").click();
+    openMenu(m, 0); menuItem(m, "拆分为多页").click();
     expect(m.all(".ew-menu")).toHaveLength(0);
     await flush();
     expect(m.calls[0]).toEqual(["splitRow", "path_math", "path_math_1"]);
     expect(m.pathTitles()).toEqual(["向量和点积", "矩阵乘法", "特征值与特征向量", "导数和梯度", "条件概率"]);
     expect(m.all<HTMLElement>(".ew-pages li.ew-fresh").map((li) => li.querySelector(".ew-t")!.textContent)).toEqual(["向量和点积", "矩阵乘法"]);
-    expect(notices()).toContain("「向量和矩阵乘法」拆成了 2 页撤销");
-    noticeLink("「向量和矩阵乘法」拆成了").click();
+    expect(notices()).toContain("已将「向量和矩阵乘法」拆分为 2 页撤销");
+    noticeLink("已将「向量和矩阵乘法」拆分为").click();
     await flush();
     expect(m.calls[1]![0]).toBe("undoSplitRow");
     expect(m.pathTitles()).toEqual(["向量和矩阵乘法", "特征值与特征向量", "导数和梯度", "条件概率"]);
     await m.view.onClose();
   });
 
-  it("拆成多页 on a one-node row grows the node's parts on the map (linked to the parent) and frames them", async () => {
+  it("拆分为多页 on a one-node row grows the node's parts on the map (linked to the parent) and frames them", async () => {
     const m = make();
     await m.open();
     m.goalButtons()[0]!.click();
-    openMenu(m, 0); menuItem(m, "拆成多页").click();
+    openMenu(m, 0); menuItem(m, "拆分为多页").click();
     await flush();
     expect(m.pathTitles().slice(0, 3)).toEqual(["一行乘一列", "维度要对上", "不满足交换律"]);
     for (const k of ["rc", "dim", "comm"]) expect(sigma().graph.hasEdge("mul", k)).toBe(true);   // grown out of 矩阵乘法
@@ -985,7 +998,7 @@ describe("Task 14: a row's live status (the shared writes watcher)", () => {
     fw.set([w("pg0", "planning", { pass: 2 })]); // a later pass does not restart the count
     expect(rowStatus(m, 0).textContent).toBe("正在规划… 47 秒");
     fw.set([w("pg0", "writing", { section: 1, of: 4 })]);
-    expect(rowStatus(m, 0).textContent).toBe("生成中 2/4");
+    expect(rowStatus(m, 0).textContent).toBe("正在生成 2/4");
     expect(rowStatus(m, 0).querySelector("i")).not.toBeNull();
     fw.set([w("pg0", "done")]);
     expect(rowStatus(m, 0).hidden).toBe(true);
@@ -1004,7 +1017,7 @@ describe("Task 14: a row's live status (the shared writes watcher)", () => {
     expect(m.all<HTMLLIElement>(".ew-pages li")[0]).toBe(li);
     expect(m.q<HTMLInputElement>(".ew-card input[type=text]")).toBe(inp);
     expect(inp.value).toBe("交叉验");
-    expect(rowStatus(m, 0).textContent).toBe("生成中 2/3");
+    expect(rowStatus(m, 0).textContent).toBe("正在生成 2/3");
     await m.view.onClose();
   });
 
@@ -1120,7 +1133,7 @@ describe("Task 14 fixes: lookups, opened, minors", () => {
     await m.view.onClose();
   });
 
-  it("拆成多页 hides by the server's `opened` of the row's page", async () => {
+  it("拆分为多页 hides by the server's `opened` of the row's page", async () => {
     const m: M = make({ load: () => Promise.resolve((() => { const g = withPages(m.fx.graph()); g.goals[0]!.path[0]!.opened = true; return g; })()) });
     await m.open();
     m.goalButtons()[0]!.click();
@@ -1131,7 +1144,7 @@ describe("Task 14 fixes: lookups, opened, minors", () => {
     await n.open();
     n.goalButtons()[0]!.click();
     openMenu(n, 0);
-    expect(n.all<HTMLButtonElement>(".ew-menu button").map((b) => b.textContent)).toEqual(["重命名", "拆成多页", "删除"]);
+    expect(n.all<HTMLButtonElement>(".ew-menu button").map((b) => b.textContent)).toEqual(["重命名", "拆分为多页", "删除"]);
     await n.view.onClose();
   });
   it("Enter in the bottom input adds the page", async () => {
@@ -1151,14 +1164,14 @@ describe("Task 14 fixes: lookups, opened, minors", () => {
     const m = make({ splitGate: new Promise<void>((r) => { release = r; }) });
     await m.open();
     m.goalButtons()[0]!.click();
-    openMenu(m, 0); menuItem(m, "拆成多页").click();
+    openMenu(m, 0); menuItem(m, "拆分为多页").click();
     await flush();
     const st = m.all<HTMLLIElement>(".ew-pages li")[0]!.querySelector<HTMLElement>(".ew-w")!;
-    expect([st.hidden, st.textContent, st.querySelector("i") !== null]).toEqual([false, "正在拆成多页…", true]);
+    expect([st.hidden, st.textContent, st.querySelector("i") !== null]).toEqual([false, "正在拆分为多页…", true]);
     expect(m.all<HTMLButtonElement>(".ew-panel button").some((b) => b.disabled)).toBe(false);
     release();
     await flush();
-    expect(notices()).toContain("「矩阵乘法」拆成了 3 页撤销");
+    expect(notices()).toContain("已将「矩阵乘法」拆分为 3 页撤销");
     expect(m.all<HTMLLIElement>(".ew-pages li")[0]!.querySelector<HTMLElement>(".ew-w")!.hidden).toBe(true);
     await m.view.onClose();
   });
@@ -1171,15 +1184,6 @@ describe("Task 14 fixes: lookups, opened, minors", () => {
     window.dispatchEvent(new MessageEvent("message", { data: { evowiki: "focus", goal: "map_math" }, source: window }));
     expect(m.view.focusGoal).toBe("map_math");
     await m.view.onClose();
-  });
-});
-
-describe("regionWord (学点新的's region tip)", () => {
-  it("average SCORE of the bands with evidence: > 0.65 掌握, > 0.3 熟悉, else 不会; nothing without evidence", () => {
-    expect(regionWord(["known", "none"])).toBe("掌握");
-    expect(regionWord(["likely", "shaky"])).toBe("熟悉");
-    expect(regionWord(["shaky", "gap"])).toBe("不会");
-    expect(regionWord(["none", "none"])).toBe("");
   });
 });
 
@@ -1221,14 +1225,14 @@ describe("materials: § on path rows and the coverage line", () => {
     expect(m.all(".ew-pages li")[0]!.querySelector(".ew-sec")?.textContent).toBe("§3.2 §4");
     expect(m.all(".ew-pages li")[1]!.querySelector(".ew-sec")).toBeNull();
   });
-  it("真题: a 常考 row (exam > 0) shows the tag after its § and a ? 「有 N 道往年题考到这里」; exam 0 shows none", async () => {
+  it("真题: a 常考 row (exam > 0) shows the tag after its § and a ? 「有 N 道往年题涉及此处」; exam 0 shows none", async () => {
     const g = withSources([], ["§3.2"]);
     g.goals[0]!.path[0]!.exam = 4;
     const m = make({ load: () => Promise.resolve(g) });
     await focus(m);
     const [r0, r1] = m.all(".ew-pages li");
     expect(r0!.querySelector(".ew-sec + .ew-exam")?.textContent).toBe("常考");
-    expect(r0!.querySelector(".ew-exam + .ew-qtip .ew-tipbox")!.textContent).toBe("有 4 道往年题考到这里");
+    expect(r0!.querySelector(".ew-exam + .ew-qtip .ew-tipbox")!.textContent).toBe("有 4 道往年题涉及此处");
     expect(r0!.querySelector(".ew-exam + .ew-qtip .ew-qbtn")!.querySelector(".evowiki-sr-only")?.textContent).toBe("常考");
     expect(r1!.querySelector(".ew-exam")).toBeNull();
   });
@@ -1245,7 +1249,7 @@ describe("materials: § on path rows and the coverage line", () => {
     const m = make({ load: () => Promise.resolve(withSources([
       { title: "讲义", deleted: false, uncovered: ["前言", "附录 B"] }, { title: "旧笔记", deleted: true, uncovered: [] }])) });
     await focus(m);
-    expect(m.q("[data-cover]").textContent).toBe("资料里这几节没讲：前言、附录 B、旧笔记（已删除）");
+    expect(m.q("[data-cover]").textContent).toBe("资料中以下几节未涉及：前言、附录 B、旧笔记（已删除）");
   });
   it("no line when nothing is uncovered and nothing is deleted", async () => {
     const m = make({ load: () => Promise.resolve(withSources([{ title: "讲义", deleted: false, uncovered: [] }])) });

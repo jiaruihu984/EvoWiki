@@ -13,7 +13,7 @@ const since = (api: FakeWikiApi, n: number): string[] => methods(api).slice(n);
 
 describe("usage limit (429 / budget_exceeded): the budget text where the action shows its result, no retry, no resend", () => {
 
-  it("生成这一页: the organize stream sends budget_exceeded → status text, no retry, no GET, no resend", async () => {
+  it("生成这一页: the budget error is written to the note without resending the write", async () => {
     const { api, sync, c } = setup();
     api.failNext("organize", { code: "llm_failed", retryable: true, detail: "" });
     await firstPage(c);
@@ -22,10 +22,10 @@ describe("usage limit (429 / budget_exceeded): the budget text where the action 
     const n = api.calls.length;
     await c.organize();
     await flush();
-    expect(since(api, n)).toEqual(["organize"]);
+    expect(since(api, n)).toEqual(["organize", "getPage"]);
     expect(view(c).status).toEqual(budgetNote);
     expect(view(c).page.organized).toBe(false);
-    expect(sync.runs).toEqual([]);
+    expect(sync.runs[sync.runs.length - 1]).toMatchObject({ status: "failed" });
     expect(c.state.busy).toBeNull();
   });
 
@@ -38,7 +38,7 @@ describe("usage limit (429 / budget_exceeded): the budget text where the action 
     const n = api.calls.length;
     await c.organize();
     await flush();
-    expect(since(api, n)).toEqual(["organize"]);
+    expect(since(api, n)).toEqual(["organize", "getPage"]);
     expect(view(c).status).toEqual(budgetNote);
   });
 

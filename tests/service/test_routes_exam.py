@@ -1,7 +1,6 @@
-"""真题 over HTTP and Postgres: GET /wiki/pages/{id}/exam (quiz asset graded by the existing
-results route), POST /wiki/exam/items/{id}/self, and SourceDetail.exam. No LLM."""
+"""真题 over HTTP and Postgres: GET /wiki/pages/{id}/exam, POST /wiki/exam/items/{id}/answer
+and /self, and SourceDetail.exam. No LLM."""
 
-from evowiki.deep.store import PgAssetStore
 from evowiki.sources import exam_store, store
 from evowiki.wikiapp.repo import PgRepo
 from evowiki.wikiapp.wiki_schemas import ExamSelfOut, PageExamOut
@@ -27,23 +26,28 @@ def _seed(services, pid, *, exam_use: bool = True):
         exam_store.replace_items(conn, "u1", "s1", items, gen=1, now=NOW)
 
 
-def test_page_exam_route_and_results(wiki, services):  # noqa: F811
+def test_page_exam_route_and_answer(wiki, services):  # noqa: F811
     client, _ = wiki
     pid = organized_page(wiki)
     _seed(services, pid)
     r = client.get(f"/wiki/pages/{pid}/exam", headers=H("u1"))
     assert r.status_code == 200, r.text
     out = PageExamOut.model_validate(r.json())
-    assert out.quiz_count == 1 and out.asset_id
-    assert [o.item_id for o in out.open_items] == ["i2", "i3"] and out.sources == ["往年题"]
-    again = PageExamOut.model_validate(client.get(f"/wiki/pages/{pid}/exam", headers=H("u1")).json())
-    assert again.asset_id == out.asset_id                       # reused, not stored twice
-    stored = PgAssetStore(services.pool).get("u1", out.asset_id)
-    assert stored is not None and stored.meta.kind == "evoui" and stored.job_id.startswith("exam:")
-    r = client.post(f"/wiki/assets/{out.asset_id}/results", headers=H("u1"),
-                    json={"answers": [{"quiz": 0, "question": 0, "chosen": 1}]})
+    assert [(o.item_id, o.graded) for o in out.items] == [("i1", True), ("i2", False), ("i3", False)]
+    assert out.sources == ["往年题"] and out.items[0].answer is None
+
+    def answer(item, choice):
+        return client.post(f"/wiki/exam/items/{item}/answer", headers=H("u1"), json={"choice": choice})
+
+    r = answer("i1", [1])
     assert r.status_code == 200, r.text
-    assert (r.json()["right"], r.json()["total"]) == (1, 1)
+    assert ExamSelfOut.model_validate(r.json()).status == "score"     # i1 has no cell
+    assert answer("i1", [0]).json()["status"] == "duplicate"
+    assert answer("i2", [0]).status_code == 422                         # an open question
+    assert answer("i1", []).status_code == 422
+    assert answer("nope", [0]).status_code == 404
+    i1 = PageExamOut.model_validate(client.get(f"/wiki/pages/{pid}/exam", headers=H("u1")).json()).items[0]
+    assert (i1.answered, i1.correct, i1.done) == ([1], [1], True)
     assert client.get("/wiki/pages/pg_nope/exam", headers=H("u1")).status_code == 404
 
 
@@ -65,11 +69,11 @@ def test_self_report_route(wiki, services):  # noqa: F811
     assert post("i2", "right").json()["status"] == "duplicate"
     assert post("i3", "done").json()["status"] == "done"
     r = post("i3", "right")
-    assert r.status_code == 422 and r.json()["detail"] == "这道题没有答案，只能标做完"
+    assert r.status_code == 422 and r.json()["detail"] == "这道题没有答案，仅可标记为已完成"
     assert post("nope", "done").status_code == 404
     assert post("i2", "maybe").status_code == 422
     out = PageExamOut.model_validate(client.get(f"/wiki/pages/{pid}/exam", headers=H("u1")).json())
-    assert {o.item_id: o.done for o in out.open_items} == {"i2": True, "i3": True}
+    assert {o.item_id: o.done for o in out.items} == {"i1": False, "i2": True, "i3": True}
 
 
 def test_source_detail_carries_exam_summary(wiki, services):  # noqa: F811

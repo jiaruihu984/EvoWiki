@@ -14,7 +14,7 @@ from evowiki.wikiapp.repo import Repo
 from evowiki.wikiapp.state import WikiState
 
 KIND = "goal_new"
-GOAL_EXISTS = "已经有这个目标了"
+GOAL_EXISTS = "该目标已存在"
 REPLACED = "replaced"       # the detail of a row a newer draft replaced (the card says so)
 
 

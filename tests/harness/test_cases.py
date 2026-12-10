@@ -176,12 +176,12 @@ def test_why_a_section_outside_the_runs_input_gives_no_case(pool, env, monkeypat
         return out.unusable
 
     # a check section is never the writer's
-    assert why("s4") == (("a", "这一段是确认题，不是写作写的，不能重放"),)
+    assert why("s4") == (("a", "该段落为确认题，并非写作生成，无法重放"),)
     # the job saved the page but did not write s2 there
     _save(env, pid, job, ["s1"])
-    assert why() == (("a", "那次写作没有写这一段"),)
+    assert why() == (("a", "该次写作未涉及该段落"),)
     monkeypatch.setattr(env[0], "load_at", _failing_after(env[0].load_at, snap["wiki_seq"]))
-    assert why() == (("a", "读不到那次写作存下的页面"),)
+    assert why() == (("a", "无法读取该次写作保存的页面"),)
     monkeypatch.undo()
 
 
@@ -195,10 +195,10 @@ def test_a_section_added_after_the_run_or_removed_says_which(pool, env):
          given=_cut(env, pid, "s2").model_dump(mode="json"))
     _save(env, pid, job, ["s1"], page=_cut(env, pid, "s2"))      # the job's page has no s2
     assert _select(pool, env, [_sig("a", pid, "s2")]).unusable == (
-        ("a", "这一段不在那次写作的输入和结果里，现在页面上也已经没有了"),)
+        ("a", "该段落不在该次写作的输入和结果中，当前页面中也已不存在"),)
     _save(env, pid, "later", ["s2"], page=full)                  # someone else added it later
     assert _select(pool, env, [_sig("a", pid, "s2")]).unusable == (
-        ("a", "这一段是那次写作之后才加上的，没有写它的写作记录"),)
+        ("a", "该段落是在该次写作之后添加的，没有对应的写作记录"),)
 
 
 def _failing_after(load_at, seq):
@@ -214,10 +214,10 @@ def test_reasons_for_runs_that_are_not_finished_or_only_dry(pool, env):
     pid = organized(env)
     snap = _seqs(env[0])
     _run(pool, "capped", pid, at=T0, snapshot=snap, stop="tool_cap")
-    assert _select(pool, env, [_sig("a", pid, "s1")]).unusable == (("a", "那几次写作都没有正常写完"),)
+    assert _select(pool, env, [_sig("a", pid, "s1")]).unusable == (("a", "相关写作均未正常完成"),)
     _run(pool, "dry", pid, at=T0 + timedelta(minutes=1), snapshot=snap,
          scope={"sections": [], "dry_run": True})
-    assert _select(pool, env, [_sig("a", pid, "s1")]).unusable == (("a", "那几次写作都是试写，没有存进页面"),)
+    assert _select(pool, env, [_sig("a", pid, "s1")]).unusable == (("a", "相关写作均为试写，未保存到页面"),)
 
 
 def test_a_signal_on_no_page_says_so(pool, env):
@@ -227,7 +227,7 @@ def test_a_signal_on_no_page_says_so(pool, env):
     unusable: list = []
     with pool.connection() as conn:
         assert _problem(conn, "u1", [_sig("b", None, None)], env[0], unusable) == ()
-    assert unusable == [("b", "反馈没有落在某一页上")]
+    assert unusable == [("b", "反馈未关联到具体页面")]
 
 
 def test_runs_that_cannot_serve_a_signal_are_skipped_or_explained(pool, env):
@@ -242,7 +242,7 @@ def test_runs_that_cannot_serve_a_signal_are_skipped_or_explained(pool, env):
     _run(pool, "other-section", pid, at=T0 + timedelta(minutes=3), snapshot=snap,
          scope={"sections": ["zz"], "dry_run": False})
     out = _select(pool, env, [_sig("g1", pid, sid)])
-    assert out.problem == () and out.unusable == (("g1", "那几次写作都没有改到这一段"),)
+    assert out.problem == () and out.unusable == (("g1", "相关写作均未修改该段落"),)
     _run(pool, "ok", pid, at=NOW + timedelta(minutes=30), snapshot=snap)
     (case,) = _select(pool, env, [_sig("g1", pid, sid)]).problem
     assert case.run_id == "ok"          # skipped the newer unusable ones, not the run behind them
@@ -254,23 +254,23 @@ def test_unusable_reasons(pool, env):
     sid = next(iter(_page_sections(env, pid)))
     snap = _seqs(env[0])
     # no run at all
-    assert _select(pool, env, [_sig("a", pid, sid)]).unusable == (("a", "找不到写这一段的记录"),)
+    assert _select(pool, env, [_sig("a", pid, sid)]).unusable == (("a", "未找到写作该段落的记录"),)
     # only runs without a snapshot
     _run(pool, "nosnap", pid, at=T0, snapshot=None)
-    assert _select(pool, env, [_sig("a", pid, sid)]).unusable == (("a", "那次写作没有留下当时的页面快照"),)
+    assert _select(pool, env, [_sig("a", pid, sid)]).unusable == (("a", "该次写作未保留当时的页面快照"),)
     # a snapshot from before the page existed
     empty = dict(snap, wiki_seq=0, aspect_seq=0)
     _run(pool, "early", pid, at=T0 + timedelta(minutes=1), snapshot=empty)
-    assert _select(pool, env, [_sig("a", pid, sid)]).unusable == (("a", "那次写作时的快照里没有这一页"),)
+    assert _select(pool, env, [_sig("a", pid, sid)]).unusable == (("a", "该次写作时的快照中不包含此页面"),)
     # the section is not in the page the run wrote against, and its job saved nothing
     _run(pool, "gone", pid, at=T0 + timedelta(minutes=2), snapshot=snap, mode="rewrite",
          given=_cut(env, pid, sid).model_dump(mode="json"))
     assert _select(pool, env, [_sig("a", pid, sid)]).unusable == ((
-        "a", "这一段是那次写作中新加的（或者当时还没有正文），但那次写作的结果没有存进页面"),)
+        "a", "该段落为该次写作新增（或当时尚无正文），但其结果未保存到页面"),)
     # a first write traced before the page key: its outline is unknown, not "gone"
     _run(pool, "old-first", pid, at=T0 + timedelta(minutes=3), snapshot=snap, old=True)
     assert _select(pool, env, [_sig("a", pid, sid)]).unusable == (
-        ("a", "那次写作用的提纲没有记下来（较早的记录），不能照原样重放"),)
+        ("a", "该次写作使用的提纲未被记录（较早的记录），无法按原样重放"),)
     # an old refine (mode rewrite) still replays from its snapshot's stored page
     _run(pool, "old-refine", pid, at=T0 + timedelta(minutes=4), snapshot=snap, old=True,
          mode="rewrite")
@@ -346,7 +346,7 @@ def test_anchors_are_the_longest_section_of_each_exemplar_page(pool, env):
     (a,) = out.anchors
     assert a.anchor and a.case_id == f"anchor:e-new:{longest}" and a.signal_ids == ()
     assert (a.page_id, a.section_id, a.mode, a.instruction) == (pid, longest, "feedback", "好")
-    assert out.unusable == (("exemplar:nopage", "这个范例页没有可用的写作记录"),)
+    assert out.unusable == (("exemplar:nopage", "该范例页没有可用的写作记录"),)
 
 
 def test_anchors_are_capped_and_skip_problem_pages(pool, env):
@@ -399,15 +399,15 @@ def test_why_an_exemplar_page_gives_no_anchor(pool, env):
         assert out.anchors == ()
         return out.unusable
 
-    assert why() == ((f"exemplar:{pid}", "这个范例页没有可用的写作记录"),)
+    assert why() == ((f"exemplar:{pid}", "该范例页没有可用的写作记录"),)
     # a rewrite of a page with no text yet, its job saved nothing
     blank = env[0].load("u1").state.pages[pid].page.model_copy(update={"texts": {}})
     _run(pool, "blank", pid, at=T0, snapshot=snap, mode="rewrite",
          given=blank.model_dump(mode="json"))
-    assert why() == ((f"exemplar:{pid}", "这个范例页那次写作没有写出能重放的段"),)
+    assert why() == ((f"exemplar:{pid}", "该范例页的那次写作未生成可重放的段落"),)
     _run(pool, "early", pid, at=T0 + timedelta(minutes=1),
          snapshot=dict(snap, wiki_seq=0, aspect_seq=0))
-    assert why() == ((f"exemplar:{pid}", "那次写作时的快照里没有这一页"),)
+    assert why() == ((f"exemplar:{pid}", "该次写作时的快照中不包含此页面"),)
 
 
 def _refine(pool, rid, pid, snap, *, job, sections, at=T0, dry=False):
@@ -432,7 +432,7 @@ def test_a_section_a_scoped_run_inserted_is_a_case_from_its_saved_page(pool, env
     rid = f"refine:{pid}:x:write:0:w0"
     _refine(pool, rid, pid, snap, job="rf_2", sections=["s1"])
     assert _select(pool, env, [_sig("a", pid, "s2")]).unusable == (
-        ("a", "那几次写作都没有改到这一段"),)            # nothing saved yet: truly untouched
+        ("a", "相关写作均未修改该段落"),)            # nothing saved yet: truly untouched
     seq = _save(env, pid, "rf_2", ["s1", "s2"], page=full)
     out = _select(pool, env, [_sig("a", pid, "s2")])
     assert out.unusable == ()
@@ -455,7 +455,7 @@ def test_a_later_save_that_copies_an_old_mark_is_not_the_runs_save(pool, env):
     out = _select(pool, env, [_sig("a", pid, "s2")])
     assert out.problem == ()
     assert out.unusable == (
-        ("a", "这一段是那次写作中新加的（或者当时还没有正文），但那次写作的结果没有存进页面"),)
+        ("a", "该段落为该次写作新增（或当时尚无正文），但其结果未保存到页面"),)
 
 
 def _revise(env, pid, action, sections):
@@ -467,8 +467,8 @@ def _revise(env, pid, action, sections):
 
 def test_a_section_a_bot_revision_saved_says_so(pool, env):
     """A Bot page revision commits under revise:<action id>, which names no write run."""
-    revised = ("a", ("这一段后来是按资料改写、经你同意后存进页面的；那次存页面时没有记下是哪次写作，"
-                     "对不上写作记录，不能重放"))
+    revised = ("a", ("该段落此后根据资料改写，经你同意后保存到页面；保存时未记录对应哪次写作，"
+                     "无法匹配写作记录，无法重放"))
     _user(pool)
     pid = organized(env)
     snap = _seqs(env[0])
@@ -477,7 +477,7 @@ def test_a_section_a_bot_revision_saved_says_so(pool, env):
     _revise(env, pid, "act1", ["s2"])
     assert _select(pool, env, [_sig("a", pid, "s2")]).unusable == (revised,)
     assert _select(pool, env, [_sig("a", pid, "s3")]).unusable == (
-        ("a", "那几次写作都是试写，没有存进页面"),)
+        ("a", "相关写作均为试写，未保存到页面"),)
     # a saving run whose input lacked s2 and whose job saved nothing
     _run(pool, "w", pid, at=T0 + timedelta(minutes=1), snapshot=snap, mode="rewrite",
          given=_cut(env, pid, "s2").model_dump(mode="json"))
@@ -496,4 +496,4 @@ def test_an_exemplar_whose_saved_page_cannot_be_read_says_so(pool, env, monkeypa
     ex = Exemplar(exemplar_id="e1", kind="wiki_page", ref=pid, title="t", text="x")
     out = _select(pool, env, [], _spec(ex))
     assert out.anchors == ()
-    assert out.unusable == ((f"exemplar:{pid}", "读不到那次写作存下的页面"),)
+    assert out.unusable == ((f"exemplar:{pid}", "无法读取该次写作保存的页面"),)

@@ -138,6 +138,8 @@ def test_live_latest_and_finished_since(store):
     assert store.finished_since("u1", T0 + timedelta(minutes=3), origin="idle")[0].run_id == a2.run_id
     assert [r.run_id for r in store.finished_since("u1", T0, origin="open")] == [b.run_id]
     assert store.latest_of("u2", ["p1"])["p1"].run_id == other.run_id
+    open_(store, page="p1", kind="source_revise")
+    assert store.latest_of("u1", ["p1"], kind="organize")["p1"].run_id == a2.run_id
 
 
 def test_open_run_gives_up_after_a_few_unique_violations(store, monkeypatch):

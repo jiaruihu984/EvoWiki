@@ -192,6 +192,7 @@ from evowiki.llm.gateway import Gateway
 from evowiki.llm.models import LLMCall
 from evowiki.llm.providers import notice_error
 from evowiki.llm.usage import Account, BudgetExceededError
+from evowiki.llm.usage_control import UnsupportedReasoning
 from evowiki.memory.ports import MemoryPorts
 from evowiki.memory.recall import NO_RECALL, RETRIEVAL_VERSION
 from evowiki.memory.search import AutoMemory
@@ -343,7 +344,7 @@ NOWHERE_LINE = "他现在没有打开 Wiki 里的页面（没有当前页）：�
 # v82: remember_preference takes the scope he said (page / goal / global); replaces also withdraws.
 # v83 (live memory run 2026-11-26): ids in tool results and recalled memory are key=value tool arguments,
 #     the answer names things by title; a question he has not answered yet keeps its answer to itself
-PROMPT_VERSION = "assistant@v83"
+PROMPT_VERSION = "assistant@v85"
 CONTEXT_BUDGET = 3000          # tokens for the page context parts (goals.context estimate); the
 #                                summary and the history are outside it (bounded by `maintain`)
 READ_KEEP_CALLS = 3            # a read result is kept whole for this many later model calls
@@ -631,6 +632,8 @@ def _error(exc: BaseException, *, eyes: bool = False) -> ErrorEv:
         return ErrorEv(code="bad_request", retryable=False, detail=GONE_DETAIL)
     if isinstance(exc, FirstToolRefused):
         return ErrorEv(code="refused", retryable=False, detail=exc.detail[:500])
+    if isinstance(exc, UnsupportedReasoning):
+        return ErrorEv(code="reasoning_unsupported", retryable=False, detail=str(exc))
     code, retryable = _classify(exc)
     if eyes and code in ("llm_unavailable", "llm_busy", "llm_timeout"):
         return ErrorEv(code="needs_vision", retryable=False, detail=NEEDS_VISION)
@@ -639,7 +642,7 @@ def _error(exc: BaseException, *, eyes: bool = False) -> ErrorEv:
         return ErrorEv(code=code, retryable=retryable,
                        detail=BUSY_SWITCH if code == "llm_busy" else notice.user_text)
     if isinstance(exc, BudgetExceededError):
-        return ErrorEv(code=code, retryable=retryable, detail=exc.line("这次没有回答"))
+        return ErrorEv(code=code, retryable=retryable, detail=exc.line("本次未能处理"))
     return ErrorEv(code=code, retryable=retryable, detail=str(exc)[:500])
 
 

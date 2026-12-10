@@ -1,6 +1,6 @@
 /**
  * Materials drafts (a page revised from 资料, shown as track changes in the page): following their `source_revise`
- * runs, 确认替换 / 取消 / 撤销 through the ledger, the note brought to the page afterwards, and 在页面里看.
+ * runs, 确认替换 / 取消 / 撤销 through the ledger, the note brought to the page afterwards, and 在页面中查看.
  */
 import { WIKI_COPY } from "../copy";
 import { assetIdsIn, evouiAssetIdsIn, imageAssetIdsIn } from "../embed/assets";
@@ -16,7 +16,7 @@ import type { Notes } from "./notes";
 export interface ReviseHooks {
   ledgerChanged(): Promise<void>;
   openWikiPage(pageId: string): Promise<void>;
-  jumpToSection(sid: string): void;
+  jumpToSection(sid: string): void | Promise<unknown>;
 }
 
 export class Revise {
@@ -148,11 +148,19 @@ export class Revise {
     }
     this.reviseBusy.add(actionId);
     try {
-      await this.core.call(() => api.botRedraft!(actionId, expectedHash));
+      const next = await this.core.call(() => api.botRedraft!(actionId, expectedHash));
+      const bot = this.core.state.bot;
+      for (const [key, batch] of Object.entries(bot.revise)) {
+        if (!batch.actionIds.includes(actionId)) continue;
+        const actionIds = batch.actionIds.map((id) => id === actionId ? next.action_id : id);
+        this.core.set({ bot: { ...bot, revise: { ...bot.revise, [key]: { ...batch, actionIds, loaded: false } } } });
+        break;
+      }
       shared?.clear(actionId);
     } catch (e) {
       if (shared !== undefined && retryable(e)) shared.fail(actionId, "redraft");
-      else { shared?.clear(actionId); this.core.deps.notice?.(decideErrorText(e)); }
+      else shared?.clear(actionId);
+      this.core.deps.notice?.(decideErrorText(e));
     } finally {
       this.reviseBusy.delete(actionId);
     }
@@ -174,7 +182,7 @@ export class Revise {
   }
 
   /**
-   * 在页面里看 (参数) / the chat's 草稿在页面里 card: open the page's note at the first section the draft marks (the note
+   * 在页面中查看 (参数) / the chat's 草稿在页面里 card: open the page's note at the first section the draft marks (the note
    * opens where any page open puts it when no section is known).
    */
   async openRevise(pageId: string): Promise<void> {
@@ -184,6 +192,22 @@ export class Revise {
     if (p.kind !== "open" || p.page.page_id !== pageId || pendingRevise(this.core.state, pageId) === null) return;
     const row = pendingRevise(this.core.state, pageId)!;
     const sid = row.revise.sections.find((x) => x.status !== "added" && p.page.sections.some((y) => y.id === x.section_id))?.section_id;
-    if (sid !== undefined) this.h.jumpToSection(sid);
+    if (sid !== undefined) await this.h.jumpToSection(sid);
+    // a practice draft is one block added at the end of its section: the section's heading alone leaves it below the fold
+    if (row.revise.practice) revealInserted(activeDocument);
   }
+}
+
+/**
+ * Scrolls the active note to the draft's added block once it is drawn (the note opens and renders first; gives up after
+ * ~1.5 s), and once more when the sections drawn above it have settled (Reading view draws them lazily and the block moves).
+ */
+function revealInserted(doc: Document, tries = 90, settled = false): void {
+  const ins = doc.querySelector<HTMLElement>(".workspace-leaf.mod-active ins.ew-insblk");
+  if (ins) {
+    ins.scrollIntoView({ block: "start" });
+    if (!settled) doc.defaultView?.setTimeout(() => revealInserted(doc, 0, true), 400);
+    return;
+  }
+  if (tries > 0) doc.defaultView?.requestAnimationFrame(() => revealInserted(doc, tries - 1, settled));
 }

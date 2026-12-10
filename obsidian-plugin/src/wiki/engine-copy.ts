@@ -1,4 +1,4 @@
-import { tr } from "../i18n/index";
+import { tr, trOr } from "../i18n/index";
 /**
  * Words of the 个性化 tab's change rows and wait bars (app.js, verbatim) and the θ_infer rows' notes (GET /wiki/engine returns
  * structured fields; the plugin words them). Status words, 因为：… and 撤销 come from WIKI_COPY (spelled the same there); the
@@ -17,6 +17,10 @@ export const ENGINE_COPY = {
   get paramsTitle() { return tr("wiki.engine-copy.ENGINE_COPY.paramsTitle.9"); },
   get rsiTitle() { return tr("wiki.engine-copy.ENGINE_COPY.rsiTitle.10"); },
   get rsiHelp() { return [tr("wiki.engine-copy.ENGINE_COPY.rsiHelp.11"), tr("wiki.engine-copy.ENGINE_COPY.rsiHelp.12")]; },
+  /** A learner-model parameter's name and help in the UI language (the server's text for one this build does not know). */
+  paramLabel: (path: string, server: string): string => trOr(`wiki.engine.param.label.${path}`, server),
+  paramHelp: (path: string, server: string): string => trOr(`wiki.engine.param.help.${path}`, server),
+  get rsiSetupIncomplete() { return tr("wiki.engine-copy.ENGINE_COPY.rsiSetupIncomplete"); },
   get rsiHelpLabel() { return tr("wiki.engine-copy.ENGINE_COPY.rsiHelpLabel.13"); },
   paramHelpLabel: (label: string): string => tr("wiki.engine-copy.ENGINE_COPY.paramHelpLabel.14", { v0: label }),
 } as const;

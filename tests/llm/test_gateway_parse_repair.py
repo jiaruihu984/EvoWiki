@@ -22,3 +22,11 @@ def test_anything_else_still_fails_closed():
     assert _parse(Out, '[{"text": "a"}]') is None               # not an object
     assert _parse(Out, '{"other": 1} }') is None                # wrong shape
     assert _parse(Out, '{"text": "a"} {"text": "b"}') is None   # two objects
+
+
+def test_latex_backslashes_json_does_not_allow_are_kept_as_written():
+    # the judge's quote from Gemini (2026-12-10): `\sigma` inside a JSON string
+    assert _parse(Out, r'{"text": "总体方差 $\sigma^2$ 与 \(x\)"}').text == r"总体方差 $\sigma^2$ 与 \(x\)"
+    # valid escapes and an escaped backslash pair are read as JSON reads them
+    assert _parse(Out, r'{"text": "a\\b \" \n \u4e2d \sigma"}').text == 'a\\b " \n 中 \\sigma'
+    assert _parse(Out, r'{"text": "a"} \x') is None

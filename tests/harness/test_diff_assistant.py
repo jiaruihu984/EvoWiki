@@ -95,7 +95,7 @@ def test_every_static_assistant_key_is_classified():
 ])
 def test_switching_an_assistant_tool_on_is_refused(op):
     got = r(op)
-    assert got is not None and "不能自动打开" in got
+    assert got is not None and "不能自动开启" in got
 
 
 @pytest.mark.parametrize("op", [
@@ -111,7 +111,7 @@ def test_forged_assistant_tools_stay_closed(op):
 
 def test_h6_is_refused_on_assistant_grounds_not_as_an_out_of_range_dim():
     got = r(KeyOp("H6.keep_turns", 10))
-    assert UNMEASURABLE in got and "不在可以自动改的范围内" not in got
+    assert UNMEASURABLE in got and "不在可自动修改的范围内" not in got
 
 
 def test_bot_keys_stay_closed():
@@ -128,7 +128,7 @@ def test_h4_assistant_raise_limit_applies():
 
 def test_user_set_assistant_key_is_never_touched():
     got = r(KeyOp("H2.assistant.search_wiki", "x"), sources={"H2.assistant.search_wiki": "user"})
-    assert "你自己设的" in got
+    assert "由你设置" in got
 
 
 def test_assistant_h2_args_all_validate():

@@ -108,7 +108,7 @@ def test_understand_with_one_paper_plans_the_reading_in_this_turn(paper):
     assert s.calls(OUTLINE_PURPOSE) == 1 and s.calls() == 1          # one S1 call, this turn
     prompt = s.requests(OUTLINE_PURPOSE)[0].prompt
     assert "学习目标：「读懂《paper》」" in prompt and '"units"' in prompt
-    assert lines == ["正在看《paper》", "正在核对段落"]
+    assert lines == ["正在读取《paper》", "正在核对段落"]
     row = paper.ledger.get("u1", res.action.action_id)
     c = row.content
     assert (row.kind, row.status, c["use"], c["source_ids"]) == (
@@ -122,8 +122,8 @@ def test_understand_with_one_paper_plans_the_reading_in_this_turn(paper):
     assert all(u["unit_id"].startswith("ru") for u in r["units"])
     assert "limits" in c and c["mainline"] == "先懂编码器，再读方法。"
     # the card line (§3.3); reasons only in the ? (why)
-    assert row.summary == "先补这几个：编码器；然后按原文分 2 段读：1 问题和动机 · 2 方法"
-    assert res.action.title == row.summary and "按《paper》的内容排的" in row.why
+    assert row.summary == "需先学习：编码器；随后按原文分 2 段阅读：1 问题和动机 · 2 方法"
+    assert res.action.title == row.summary and "根据《paper》内容编排" in row.why
     assert [i.title for i in res.action.items] == ["编码器"]
     assert "按原文读：" in res.content and "2. 方法" in res.content
     assert paper.state().maps == {} or all(
@@ -140,7 +140,7 @@ def test_a_text_first_paper_is_parsed_before_the_units_are_planned(paper):
         assert ids == ["paper"] and paper.scripts["s"].calls(OUTLINE_PURPOSE) == 0
         waits.append(parse)
         if parse:
-            say("正在读《paper》的版面，0/15 页")
+            say("正在解析《paper》的版面，0/15 页")
             with paper.pool.connection() as conn:
                 conn.execute("update source set text_first = false where source_id = 'paper'")
     paper.scripts["s"].push(OUTLINE_PURPOSE, READ)
@@ -151,7 +151,7 @@ def test_a_text_first_paper_is_parsed_before_the_units_are_planned(paper):
     res = new_goal.run({"goal": "帮我读懂这篇", "source_ids": ["paper"]},
                        CTX.model_copy(update={"progress": lines.append}))
     assert res.error is None, res.content
-    assert waits == [False, True] and lines[0] == "正在读《paper》的版面，0/15 页"
+    assert waits == [False, True] and lines[0] == "正在解析《paper》的版面，0/15 页"
 
 
 def test_a_question_back_to_him_needs_no_parse(paper):
@@ -195,7 +195,7 @@ def test_units_refused_after_the_repairs_say_so_and_leave_nothing(paper):
                                        CTX.model_copy(update={"progress": lines.append}))
     assert res.error is not None and READING_FAILED in res.content and "不要再调" in res.content
     assert s.calls(OUTLINE_PURPOSE) == 1 and s.calls("goals.reading.repair") == 2
-    assert lines == ["正在看《paper》", "正在核对段落", "正在修正段落", "正在核对段落",
+    assert lines == ["正在读取《paper》", "正在核对段落", "正在修正段落", "正在核对段落",
                      "正在修正段落", "正在核对段落"]
     assert paper.rows() == []
 
@@ -234,7 +234,7 @@ def test_edit_reading_merges_skips_and_restores_with_no_call(paper):
     units = new.content["reading"]["units"]
     assert [(u["unit_id"], u["title"]) for u in units] == [(first, "问题和动机、方法")]
     assert second not in str(new.content["reading"])                  # the second id is gone
-    assert new.summary == "先补这几个：编码器；然后按原文分 1 段读：1 问题和动机、方法"
+    assert new.summary == "需先学习：编码器；随后按原文分 1 段阅读：1 问题和动机、方法"
     assert new.content["blocks"] == old.content["blocks"]
     assert "合成了一段" in res.content
     # skip and restore on a fresh draft; an op that cannot be done is said next to the others
@@ -244,7 +244,7 @@ def test_edit_reading_merges_skips_and_restores_with_no_call(paper):
     assert res.error is None, res.content
     c = paper.ledger.get("u1", res.action.action_id).content
     assert [u["skipped"] for u in c["reading"]["units"]] == [False, True]
-    assert "1 段读：1 问题和动机" in paper.ledger.get("u1", res.action.action_id).summary
+    assert "1 段阅读：1 问题和动机" in paper.ledger.get("u1", res.action.action_id).summary
     assert c["refused"] == ["恢复第 1 段（这一段没有设成不读）"]
     res = tools(paper)["edit_reading"].run({"ops": [{"op": "unskip", "units": [2]}]}, CTX)
     c = paper.ledger.get("u1", res.action.action_id).content
@@ -269,7 +269,7 @@ def test_edit_goal_blocks_on_a_reading_draft_keeps_its_units(paper):
     assert res.error is None, res.content
     new = paper.ledger.get("u1", res.action.action_id)
     assert new.content["reading"] == old.content["reading"]
-    assert new.summary.startswith("先补这几个：编码器、向量；然后按原文分 2 段读")
+    assert new.summary.startswith("需先学习：编码器、向量；随后按原文分 2 段阅读")
 
 
 # --- confirm -------------------------------------------------------------------------------------
@@ -335,13 +335,13 @@ def test_undo_of_a_reading_goal_whose_opening_asks_nothing_archives_it(paper):
 
 def test_dropping_the_last_prerequisite_of_a_reading_draft_is_allowed(paper):
     """I3: a reading needs no prerequisite — the chat edit and the card's × both drop the last one;
-    the card line then says 不用先补什么. A learning draft still keeps at least one block."""
+    the card line then says 无需前置学习. A learning draft still keeps at least one block."""
     propose(paper)
     res = tools(paper)["edit_goal_blocks"].run({"ops": [{"op": "drop", "name": "编码器"}]}, CTX)
     assert res.error is None, res.content
     new = paper.ledger.get("u1", res.action.action_id)
     assert new.content["blocks"] == [] and new.content["reading"]
-    assert new.summary.startswith("不用先补什么；然后按原文分 2 段读")
+    assert new.summary.startswith("无需前置学习；随后按原文分 2 段阅读")
     _, row = propose(paper)
     kept = paper.ledger.edit_draft("u1", row.action_id, {"pages": []})
     assert kept.content["blocks"] == [] and kept.content["pages"] == []

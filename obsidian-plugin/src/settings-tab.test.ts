@@ -2,14 +2,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { App, WorkspaceLeaf } from "obsidian";
 import { clearEwNotices, ewNotices } from "../test/ew-notices";
 import type EvoWikiPlugin from "./main";
-import { ApiError } from "./api/errors";
+import { ApiError, OfflineError } from "./api/errors";
 import { DEFAULT_SETTINGS, type EvoWikiSettings } from "./settings";
 import { bindNotesFolder, EvoWikiSettingTab } from "./settings-tab";
 import { type SettingsHost, SettingsView } from "./settings-view";
 import { flush, methods, setup } from "./wiki/controller-test-kit";
 import type { LanguageHost } from "./wiki/language-setting";
+import type { SettingSection } from "./wiki/controller/engine";
 import { wikiActions } from "./wiki/wiring";
 import type { ReviewLimitHost } from "./wiki/review-limit-setting";
+import { PROMPT_COPY } from "./wiki/prompt-copy";
 import { DemoUsageClient } from "./wiki/fixtures-demo";
 import { UsageClient } from "./wiki/usage";
 import { MaintenanceClient, type BackupStatus } from "./maintenance";
@@ -23,7 +25,7 @@ function guidelines(configured = false) {
     setReviewPerDay: (n) => void c.setReviewPerDay(n), load: () => undefined };
   const language: LanguageHost = { state: () => c.state, subscribe: (fn) => c.subscribe(fn), setLanguage: (l) => c.setLanguage(l),
     load: () => undefined };
-  return { api, c, conn, engineSettingsHost: vi.fn(() => ({ state: () => c.state, subscribe: (fn: () => void) => c.subscribe(fn), actions: wikiActions(() => c), load: () => { void c.loadEngine(); } })), teachHost: vi.fn(() => c.teachPort()), reviewLimitHost: vi.fn(() => review), languageHost: vi.fn(() => language) };
+  return { api, c, conn, engineSettingsHost: vi.fn(() => ({ state: () => c.state, subscribe: (fn: () => void) => c.subscribe(fn), actions: wikiActions(() => c), load: (section: SettingSection) => { void c.loadSetting(section); } })), teachHost: vi.fn(() => c.teachPort()), reviewLimitHost: vi.fn(() => review), languageHost: vi.fn(() => language) };
 }
 
 /** A plugin stand-in (SettingsHost): settings, updateSettings that applies the patch, the wiki hosts. */
@@ -65,13 +67,15 @@ const ctl = <T extends HTMLElement>(root: HTMLElement, label: string): T => {
 };
 const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
 
-it("notes folder: an invalid value sets aria-invalid and saves nothing; a valid one saves the normalised folder and clears it", async () => {
+it("notes folder: an invalid value sets aria-invalid, says why and saves nothing; a valid one saves the normalised folder and clears both", async () => {
   const input = document.createElement("input");
+  const line = document.createElement("div");
   const save = vi.fn((_f: string) => Promise.resolve());
-  bindNotesFolder(input, save);
+  bindNotesFolder(input, save, line);
   for (const bad of ["../x", "/abs", ".obsidian", ".evowiki/backups/x", "a\\b"]) {
     commit(input, bad);
     expect(input.getAttribute("aria-invalid"), bad).toBe("true");
+    expect(line.textContent, bad).toBe("请选择当前 Obsidian 库内的目录。");
   }
   expect(save).not.toHaveBeenCalled();
   commit(input, "Study//Concepts/");
@@ -80,6 +84,7 @@ it("notes folder: an invalid value sets aria-invalid and saves nothing; a valid 
   expect(save).toHaveBeenCalledWith("Study/Concepts");
   expect(input.hasAttribute("aria-invalid")).toBe(false);
   expect(input.value).toBe("Study/Concepts");
+  expect(line.textContent).toBe("");
 });
 
 it("app.js renderSettings: h1 EvoWiki 设置, the five sections in order, every row .ew-srow with .ew-n / .ew-d, the demo's words", () => {
@@ -91,7 +96,7 @@ it("app.js renderSettings: h1 EvoWiki 设置, the five sections in order, every 
   expect(sections(s).map((x) => x.querySelector(":scope > h2")?.firstChild?.firstChild?.textContent ?? x.querySelector(":scope > h2")?.textContent)).toEqual([undefined, "学习", "样板页", "用量", "其他", "开启 Bot", "自动改进讲解和助手", "提示词设置", "掌握程度评估参数"]);
   expect([...section(s, "其他").querySelectorAll(".ew-srow")].map((r) => [r.querySelector(".ew-n")?.textContent, r.querySelector(".ew-d")?.textContent]))
     .toEqual([["服务器地址", undefined], ["用户名", undefined]]);
-  expect(rowNames(section(s, "学习"))).toEqual(["语言", "每天最多复习几张", "选中文字问助手"]);
+  expect(rowNames(section(s, "学习"))).toEqual(["语言", "每日最多复习张数", "选中文字问助手"]);
   expect(s.querySelector(".ew-d")).toBeNull();
   expect(s.textContent).not.toMatch(/自动整理|隔几天整理/);
   for (const i of s.querySelectorAll("input")) expect(i.type).toBe("text");
@@ -118,7 +123,7 @@ it("用量 unconfigured: the setup line, no request; configured: reads", () => {
   const p = plugin();
   const tab = tabFor(p);
   tab.display();
-  expect(section(set(tab), "用量").textContent).toContain("先在上面填服务器地址和用户名。");
+  expect(section(set(tab), "用量").textContent).toContain("请先在上方填写服务器地址和用户名。");
   expect(p.usageLog).toEqual([]);
   tab.hide();
   const q = plugin({ userId: "jerry" });
@@ -137,19 +142,19 @@ it("committing a user id: invalid → flagged, nothing saved; valid → saved, t
   commit(userInput, "a:b");                                 // not a valid user id: flagged, nothing saved
   await settle();
   expect(userInput.getAttribute("aria-invalid")).toBe("true");
-  expect(s.textContent).toContain("只能用英文字母、数字和 _ . -");   // says why
+  expect(s.textContent).toContain("仅支持英文字母、数字及 _ . -");   // says why
   expect(p.updateSettings).not.toHaveBeenCalled();
   commit(userInput, "jerry");
   await settle();
   expect(p.updateSettings).toHaveBeenCalledWith({ userId: "jerry" });
   expect(userInput.hasAttribute("aria-invalid")).toBe(false);
-  expect(s.textContent).not.toContain("只能用英文字母");
+  expect(s.textContent).not.toContain("仅支持英文字母");
   expect(p.teachHost).toHaveBeenCalledTimes(2);        // 样板页 drawn again for the new identity
-  expect(p.reviewLimitHost).toHaveBeenCalledTimes(2);  // 每天最多复习几张 too
+  expect(p.reviewLimitHost).toHaveBeenCalledTimes(2);  // 每日最多复习张数 too
   for (const fn of p.listeners) fn();                 // the plugin's own identity notice: already drawn for it, not again
   expect(p.teachHost).toHaveBeenCalledTimes(2);
   expect(sections(s)).toHaveLength(9);
-  expect(section(s, "用量").textContent).not.toContain("先在上面填服务器地址和用户名。");
+  expect(section(s, "用量").textContent).not.toContain("请先在上方填写服务器地址和用户名。");
   tab.hide();
   expect(p.listeners.size).toBe(0);
 });
@@ -183,7 +188,7 @@ it("server address: an invalid one is flagged with its reason; a valid one is sa
   commit(url, "ftp://x");
   await settle();
   expect(url.getAttribute("aria-invalid")).toBe("true");
-  expect(url.closest(".ew-srow")?.querySelector(".ew-muted")?.textContent).toBe("请用 http:// 或 https:// 开头。");
+  expect(url.closest(".ew-srow")?.querySelector(".ew-muted")?.textContent).toBe("请以 http:// 或 https:// 开头。");
   commit(url, "http://127.0.0.1:9999/x");
   await settle();
   expect(p.updateSettings).toHaveBeenCalledWith({ serverUrl: "http://127.0.0.1:9999" });
@@ -205,8 +210,8 @@ it("选中文字问助手: the switch saves allowSelectionContext; a failed save
   sw.click();
   await settle();
   expect(sw.getAttribute("aria-checked")).toBe("false");
-  expect(ewNotices()).toEqual(["没能保存这个设置，请再试一次。"]);
-  expect(sw.closest(".ew-srow")?.querySelector(".ew-muted")?.textContent).toBe("没能保存这个设置，请再试一次。");
+  expect(ewNotices()).toEqual(["未能保存该设置，请重试。"]);
+  expect(sw.closest(".ew-srow")?.querySelector(".ew-muted")?.textContent).toBe("未能保存该设置，请重试。");
   warn.mockRestore();
   tab.hide();
 });
@@ -224,13 +229,13 @@ it("样板页: reads the spec once and lists the exemplars with 删除; nothing 
   tab.hide();
 });
 
-it("每天最多复习几张 / 语言 sit on the wiki controller; hide() stops them following", async () => {
+it("每日最多复习张数 / 语言 sit on the wiki controller; hide() stops them following", async () => {
   const g = guidelines(true);
   await g.c.init();
   const tab = tabFor(plugin({}, g));
   tab.display();
   const s = set(tab);
-  const box = ctl<HTMLInputElement>(s, "每天最多复习几张");
+  const box = ctl<HTMLInputElement>(s, "每日最多复习张数");
   expect(box.value).toBe("10");
   expect(ctl<HTMLSelectElement>(s, "语言").value).toBe("zh");
   g.api.calls.length = 0;
@@ -292,7 +297,7 @@ it("提示词设置: one row per step the backend lists (its name, its descripti
     .flatMap((category) => p.value.filter((step) => step.category === category));
   expect(grouped).toHaveLength(p.value.length);
   expect(rows.map((r) => r.querySelector("[data-prompt]")?.getAttribute("data-prompt"))).toEqual(grouped.map((x) => x.step));
-  expect(rows.map((r) => r.querySelector("[data-prompt] > span")?.textContent)).toEqual(grouped.map((x) => x.name));
+  expect(rows.map((r) => r.querySelector("[data-prompt] > span")?.textContent)).toEqual(grouped.map((x) => PROMPT_COPY.name(x.step)));
   expect(rows.map((r) => r.querySelector("[role=tooltip]")?.textContent)).toEqual(grouped.map((x) => x.description));
   expect(set(tab).querySelector("[data-prompt=rules]")).toBeNull();
   const params = [...section(set(tab), "掌握程度评估参数").querySelectorAll<HTMLElement>(":scope > .ew-srow")];
@@ -301,15 +306,37 @@ it("提示词设置: one row per step the backend lists (its name, its descripti
   tab.hide();
 });
 
-it("Bot, prompts and assessment read errors stay in their own settings sections and disappear offline", async () => {
+it("each failed settings section shows its offline reason and retries just its own read", async () => {
   const g = guidelines(true);
-  for (const method of ["botSettings", "prompts", "engine"] as const) g.api.failNext(method, new ApiError(503, "unavailable"));
+  await g.c.loadEngine();  // Opening Settings must expose a failed read even when a previous value is cached.
+  const cases = [
+    ["settings-error", "botSettings"], ["rsi-switch-error", "rsiSwitch"],
+    ["prompts-error", "prompts"], ["engine-error", "engine"],
+  ] as const;
+  for (const [, method] of cases) g.api.failNext(method, new ApiError(503, "unavailable"));
   const tab = tabFor(plugin({}, g)); tab.display();
   await flush(); await flush();
-  const errorText = () => ["开启 Bot", "提示词设置", "掌握程度评估参数"].map((name) => section(set(tab), name).querySelector(".ew-muted")?.textContent);
-  expect(errorText()).toEqual(["没能读到，重试", "没能读到，重试", "没能读到，重试"]);
+  const line = (role: string) => set(tab).querySelector<HTMLElement>(`[data-role="${role}"]`);
+  for (const [role] of cases) expect(line(role)?.textContent).toBe("未能读取，重试");
+  for (const [role, method] of cases) {
+    g.api.calls.length = 0;
+    line(role)!.querySelector("button")!.click();
+    await flush();
+    expect(methods(g.api)).toEqual([method]);
+    expect(line(role)).toBeNull();
+  }
   g.conn.emit("offline");
-  expect(errorText()).toEqual([undefined, undefined, undefined]);
+  for (const [role] of cases) expect(line(role)?.textContent).toBe("未连接到服务器 重试");
+  g.api.failNext("botSettings", new OfflineError());
+  line("settings-error")!.querySelector("button")!.click();
+  await flush();
+  expect(line("settings-error")?.textContent).toBe("未连接到服务器 重试");
+  g.api.calls.length = 0;
+  line("settings-error")!.querySelector("button")!.click();
+  g.conn.emit("online");  // A successful GET brings the real connection monitor online.
+  await flush();
+  expect(methods(g.api)).toEqual(["botSettings"]);
+  for (const [role] of cases) expect(line(role)).toBeNull();
   tab.hide();
 });
 

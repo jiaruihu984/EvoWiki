@@ -30,31 +30,30 @@ export interface BotSlot {
   /** 更新这 N 页 batches by suggestion id: the card stays (the list drops an accepted one) until every draft is decided. */
   revise: Record<string, ReviseBatch>;
 }
-export interface ReviseBatch { suggestion: SuggestionOut; actionIds: string[]; total: number; loaded: boolean }
+export interface ReviseBatch { suggestion: SuggestionOut; actionIds: string[]; loaded: boolean }
 /**
- * Where a batch stands (app.js `batchLines`): `done` = drafts no longer being written (ready or failed), `waits` = ready drafts
- * still waiting for 确认替换 (a ledger row still `proposed`). The card stays while `open` (writing, or something waits).
- * A row not listed yet (before the first ledger read) counts as being written.
+ * After the first successful ledger read, only rows still present count towards progress.
+ * Failed proposals stay open for retry or dismissal.
  */
-export function reviseProgress(b: ReviseBatch, acts: readonly ActionOut[]): { done: number; waits: number; open: boolean; firstWait: string | undefined } {
-  let done = 0;
-  const waiting: string[] = [];
-  for (const id of b.actionIds) {
-    const a = acts.find((x) => x.action_id === id);
-    if (a === undefined) continue;
-    const st = a.revise?.state;
-    if (st === "writing") continue;
-    done++;
-    if (st === "ready" && a.status === "proposed") waiting.push(id);
-  }
-  return { done, waits: waiting.length, open: done < b.actionIds.length || waiting.length > 0, firstWait: waiting[0] };
+export function reviseProgress(b: Pick<ReviseBatch, "actionIds" | "loaded">, acts: readonly ActionOut[]) {
+  const rows = b.actionIds.flatMap((id) => acts.find((a) => a.action_id === id) ?? []);
+  const pending = rows.filter((a) => a.status === "proposed");
+  const writing = pending.filter((a) => a.revise?.state === "writing");
+  const failed = pending.filter((a) => a.revise?.state === "failed");
+  const waiting = pending.filter((a) => a.revise?.state === "ready");
+  const total = b.loaded ? rows.length : b.actionIds.length;
+  const done = b.loaded ? total - writing.length : 0;
+  return { total, done, waits: waiting.length, writing, failed, open: !b.loaded || pending.length > 0, firstWait: waiting[0]?.action_id };
 }
 
-/** The Bot's page drafts no batch of this run knows (the plugin was reloaded since): still being written, or waiting for 确认替换. */
+export function pendingBotDraft(a: ActionOut): boolean {
+  return a.kind === "page_revise" && a.source === "bot" && a.status === "proposed" && a.revise != null;
+}
+
+/** The Bot's unresolved drafts no batch of this run knows (e.g. the plugin was reloaded). */
 export function orphanRevises(acts: readonly ActionOut[], batches: Readonly<Record<string, ReviseBatch>>): ActionOut[] {
   const known = new Set(Object.values(batches).flatMap((b) => b.actionIds));
-  return acts.filter((a) => a.kind === "page_revise" && a.source === "bot" && a.status === "proposed" && !known.has(a.action_id)
-    && (a.revise?.state === "writing" || a.revise?.state === "ready"));
+  return acts.filter((a) => pendingBotDraft(a) && !known.has(a.action_id));
 }
 
 export const INITIAL_BOT: BotSlot = {

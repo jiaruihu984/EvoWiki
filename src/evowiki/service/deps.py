@@ -139,6 +139,7 @@ from evowiki.store.retention import RetentionPolicy
 from evowiki.store.trace import PgRequestLog, PgTraceSink
 from evowiki.store.usage import PgUsageMeter, area_model_pick, usage_tz
 from evowiki.store.users import UnknownUser, get_user
+from evowiki.teach.fact_judge import GatewayFactJudge
 from evowiki.teach.rule_judge import GatewayRuleJudge
 from evowiki.wikiapp import progress, source_events
 from evowiki.wikiapp.graph_changes import GraphChanges
@@ -365,6 +366,9 @@ class DurableRuntime:
                 turn_runs.sweep_foreign_turns()
             if bot_durable.installed():
                 bot_durable.sweep_foreign_bot()
+            # everything else an upgrade left behind (page runs, imports, wrap-ups, group naming,
+            # RSI feedback): it would hold its queue's slot for good
+            dbos_app.sweep_foreign()
             if self.rsi_services is not None:
                 from evowiki.forge.api import sweep_stale_candidates
                 from evowiki.store.harness_rsi import sweep_interrupted_rounds
@@ -749,9 +753,13 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
             rows = [bot_store.get_action(conn, i) for i in ids]
         return [r.summary for r in rows if r is not None and r.status == "undone"]
 
+    def fact_judge(uid: str) -> GatewayFactJudge:
+        return GatewayFactJudge(CountingGateway(gateway, uid), subject=uid)
+
     memory = MemoryPorts(store=PgMemoryStore(pool), embedder=embedder, sessions=store,
                          timezone=zone, clock=clock, known_concepts=data.known_concepts,
-                         lander=S3PreferenceLander(land_preference, fresh, clock, new_id),
+                         lander=S3PreferenceLander(land_preference, fresh, clock, new_id,
+                                                   fact_judge=fact_judge),
                          guard=AutoRuleGuard(fresh, lambda uid: GatewayRuleJudge(
                              CountingGateway(gateway, uid), subject=uid)),
                          authority=authority, undone=undone, new_id=new_id,
@@ -774,6 +782,7 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
                              feedback_notify=feedback_notify,
                              rule_judge=lambda uid: GatewayRuleJudge(CountingGateway(gateway, uid),
                                                                      subject=uid),
+                             fact_judge=fact_judge,
                              profile_lines=lambda uid: owned_lines(PgProfileStore(pool, clock).get(uid)),
                              conflicts=build_conflicts(pool, clock, new_id))
     if forget is not None:       # forget_memory: through a forget request (ledger + audit)
@@ -886,7 +895,7 @@ def build_profile(pool: ConnectionPool, clock: Clock) -> "ProfileService":
     runs = PgPageRunStore(pool)
     return ProfileService(PgRepo(pool), PgProfileStore(pool, clock), clock=clock,
                           new_id=default_new_id,
-                          runs=lambda uid, state: runs.latest_of(uid, progress.page_ids(state)))
+                          runs=lambda uid, state: runs.latest_of(uid, progress.page_ids(state), kind="organize"))
 
 
 def build_conflicts(pool: ConnectionPool, clock: Clock,
@@ -1268,7 +1277,7 @@ def assistant_revise(svc: Services, user_id: str, page_id: str, source_ids: "Seq
     from evowiki.agent import durable
     ledger = svc.actions
     if ledger is None:
-        raise LookupError("没有账本，不能出草稿")
+        raise LookupError("缺少操作记录，无法生成草稿")
     return durable.outside_dbos(lambda: start_revise(
         ledger=ledger, repo=PgRepo(svc.pool), runs=svc.runs, deps=lambda: page_deps(svc),
         user_id=user_id, page_id=page_id, source_ids=source_ids, source="assistant", key=key,
@@ -1283,8 +1292,11 @@ def restart_revise(svc: Services, user_id: str, row: "ActionRow") -> "ActionRow"
     from evowiki.agent import durable
     ledger = svc.actions
     if ledger is None:
-        raise LookupError("没有账本，不能出草稿")
-    if row.status == "proposed":
+        raise LookupError("缺少操作记录，无法生成草稿")
+    # A failed materials draft does not block a replacement. Keep its retry available if the
+    # replacement cannot start (e.g. another draft is open); a ready draft must be dropped first.
+    retry_failed = row.status == "proposed" and row.content.get("state") == "failed"
+    if row.status == "proposed" and not retry_failed:
         ledger.reject(user_id, row.action_id, expected_hash=row.content_hash)
     page_id = str(row.content.get("page_id") or row.page_id or "")
     illustration = row.content.get("illustration")
@@ -1301,11 +1313,15 @@ def restart_revise(svc: Services, user_id: str, row: "ActionRow") -> "ActionRow"
             key=key, page_id=page_id, page_version=draft.base_version, level="ask")
         if not created:
             raise ActionRefused("这一页已经有一份草稿，请先确认或取消")
-        return new
-    new, _ = durable.outside_dbos(lambda: start_revise(
-        ledger=ledger, repo=PgRepo(svc.pool), runs=svc.runs, deps=lambda: page_deps(svc),
-        user_id=user_id, page_id=page_id, source_ids=revise_source_ids(row), source=row.source,
-        key=f"revise:{page_id}:{svc.new_id('rv')}", now=svc.clock(), origin="open"))
+    else:
+        key = (f"redraft:{row.action_id}:{row.content_hash}" if retry_failed
+               else f"revise:{page_id}:{svc.new_id('rv')}")
+        new, _ = durable.outside_dbos(lambda: start_revise(
+            ledger=ledger, repo=PgRepo(svc.pool), runs=svc.runs, deps=lambda: page_deps(svc),
+            user_id=user_id, page_id=page_id, source_ids=revise_source_ids(row), source=row.source,
+            key=key, now=svc.clock(), origin="open"))
+    if retry_failed:
+        ledger.reject(user_id, row.action_id, expected_hash=row.content_hash)
     return new
 
 
@@ -1327,7 +1343,7 @@ def assistant_practice(svc: Services, user_id: str, page_id: str, kind: str, cov
     writer, so nothing is composed."""
     writer = practice_writer(svc)
     if writer is None:
-        raise ActionRefused("加练习的写作还没有接上")
+        raise ActionRefused("添加练习的写作功能未接入")
     return writer.compose(user_id, page_id, kind, covers, key)
 
 

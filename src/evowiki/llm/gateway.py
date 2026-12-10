@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import random
+import re
 import sys
 import threading
 import time
@@ -280,11 +281,10 @@ class _MeteredProvider:
         u = self._usage.usage_of(self._name, model, exc.model_version,
                                  exc.input_tokens, exc.output_tokens,
                                  exc.cache_read_tokens, exc.cache_write_tokens,
-                                 exc.cache_write_1h_tokens, started_at=started_at,
-                                 ended_at=self._usage.now())
+                                 exc.cache_write_1h_tokens, reported_cost=exc.cost,
+                                 started_at=started_at, ended_at=self._usage.now())
         self.seen.append(u)
-        if u.cost_usd is not None:
-            exc.cost = u.cost_usd       # the attempt row carries the priced cost too
+        exc.cost = u.cost_usd
 
     def _cancelled(self, model: str, exc: RequestCancelled, started_at: datetime | None) -> None:
         """A request cut by 「停止」: what the stream had reported (if anything) is still billed."""
@@ -303,10 +303,10 @@ class _MeteredProvider:
         u = self._usage.usage_of(self._name, model, resp.model_version,
                                  resp.input_tokens, resp.output_tokens,
                                  resp.cache_read_tokens, resp.cache_write_tokens,
-                                 resp.cache_write_1h_tokens, started_at=started_at,
-                                 ended_at=self._usage.now())
+                                 resp.cache_write_1h_tokens, reported_cost=resp.cost,
+                                 started_at=started_at, ended_at=self._usage.now())
         self.seen.append(u)
-        return resp if u.cost_usd is None else resp.model_copy(update={"cost": u.cost_usd})
+        return resp.model_copy(update={"cost": u.cost_usd})
 
     def complete(self, model: str, request: LLMRequest,
                  json_schema: dict[str, Any]) -> ProviderResponse:
@@ -363,6 +363,10 @@ def input_hash(ref: ModelRef, request: LLMRequest, schema_name: str) -> str:
 
 
 _STRAY = " \t\r\n}]"      # what may follow a complete object (`_parse`)
+# A backslash JSON does not allow (`\sigma`, `\(`): LaTeX in a string, seen from Gemini in a
+# judge's quote (2026-12-10). It can only mean the character itself, so it is doubled; an escaped
+# backslash pair is kept as it is.
+_BAD_ESCAPE = re.compile(r'\\\\|\\(?![\\"/bfnrt]|u[0-9a-fA-F]{4})')
 
 
 def _parse[T: BaseModel](schema: type[T], raw: str) -> T | None:
@@ -374,6 +378,12 @@ def _parse[T: BaseModel](schema: type[T], raw: str) -> T | None:
         return schema.model_validate_json(text)
     except ValidationError:
         pass
+    fixed = _BAD_ESCAPE.sub(lambda m: m.group(0) if m.group(0) == "\\\\" else "\\\\", text)
+    if fixed != text:
+        try:
+            return schema.model_validate_json(fixed)
+        except ValidationError:
+            text = fixed
     # One narrow repair: a complete JSON object followed only by stray closing brackets — seen from
     # DeepSeek with thinking off (an object, then a lone "}" on the next line); it failed a
     # calibration case twice. Anything else still fails (no guessing at truncated or mixed output).
@@ -433,8 +443,9 @@ class Gateway:
     Record mode retries parse_error / truncated / empty_output outcomes up to
     record_max_attempts output attempts (default RECORD_MAX_ATTEMPTS). Each may resend after
     a 429 or transient failure before any text was shown. A `call` reply that is truncated or empty is
-    retried once with thinking off, then fails (`_record_attempts`); a `converse` attempt that
-    streamed text is never retried (`converse`).
+    retried once with thinking off, then fails (`_record_attempts`); an empty `converse` turn is
+    resent once beyond record_max_attempts; a `converse` attempt that streamed text is never
+    retried (`converse`).
 
     request.redact (audit-only): a redacted request never reads the cache, is never replayed
     (MissingRecordingError in replay mode) and is stored as a non-replayable execution with its
@@ -1121,9 +1132,11 @@ class Gateway:
                               ) -> tuple[ChatResponse, float]:
         live = stream is not None and bool(getattr(provider, "streams", False))
         rec: _Streamed | None = None
-        for attempt in range(1, self._record_max_attempts + 1):
+        attempt, resent_empty = 0, False
+        while True:
+            attempt += 1
             start = time.perf_counter()
-            last = attempt == self._record_max_attempts
+            last = attempt >= self._record_max_attempts
             if live:              # a retry only ever follows an attempt that showed nothing
                 assert stream is not None
                 rec = _Streamed(stream)
@@ -1155,10 +1168,12 @@ class Gateway:
                     err.partial_text = rec.streamed    # type: ignore[attr-defined]
                 self._audit(ref, h, request, "empty_output", start=start, raw_output=raw,
                             model_version=resp.model_version, cost=resp.cost, error=err)
-                if last or _shown(rec):
+                if _shown(rec) or (last and resent_empty):
                     raise err
+                # an empty turn (e.g. Gemini's MALFORMED_FUNCTION_CALL) is resent once beyond
+                # record_max_attempts, like `call`'s starved retry: a one-writer chain has no fallback
+                resent_empty = resent_empty or last
                 continue
             self._audit(ref, h, request, "accepted", start=start, raw_output=raw,
                         model_version=resp.model_version, cost=resp.cost)
             return resp, time.perf_counter() - start
-        raise AssertionError("unreachable: record_max_attempts is validated >= 1")

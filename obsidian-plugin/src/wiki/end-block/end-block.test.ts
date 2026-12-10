@@ -68,7 +68,7 @@ describe("the end block = app.js endBlock", () => {
     expect(api.calls.slice(n).map((x) => x.method)).not.toContain("pageFeedback");
   });
 
-  it("primary off a path: 这一页学完了; on a path: 继续学习 →", async () => {
+  it("primary off a path: 本页已学完; on a path: 继续学习 →", async () => {
     const { el } = await block();
     expect(next(el).textContent).toBe(WIKI_COPY.endPageDone);
     const h = await harness();
@@ -77,6 +77,28 @@ describe("the end block = app.js endBlock", () => {
     const id = h.c.state.page.kind === "open" ? h.c.state.page.page.page_id : "";
     const b = createEndBlock(id, h.hub);
     expect(next(b.el).textContent).toBe(WIKI_COPY.endNext);
+  });
+
+  it.each(["writing", "failed", "stopped"] as const)("an organized draft whose write is %s cannot be marked learned", async (state) => {
+    const { api, c, el } = await block();
+    const page = await api.getPage("p1");
+    vi.spyOn(api, "openPage").mockResolvedValue({
+      ...page, organized: true, write: { state, draft: true, failure: state === "failed" ? "llm_failed" : null, progress: null },
+    });
+    await c.followPage("p1");
+    expect(el.querySelector(".ew-endb")).toBeNull();
+    const done = vi.spyOn(api, "done");
+    await c.finishPage("p1");
+    await c.done();
+    expect(done).not.toHaveBeenCalled();
+  });
+
+  it("a failed rewrite keeps the written page finishable", async () => {
+    const { api, c, el } = await block();
+    const page = await api.getPage("p1");
+    vi.spyOn(api, "openPage").mockResolvedValue({ ...page, write: { state: "failed", draft: false, failure: "llm_failed", progress: null } });
+    await c.followPage("p1");
+    expect(el.querySelector(".ew-endb")).not.toBeNull();
   });
 
   it("finishing a page replaces its action with a small noninteractive check, including after reopening", async () => {

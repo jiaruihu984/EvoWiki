@@ -167,27 +167,27 @@ msgstr "Pricing is not configured"
 msgid "模型接口未就绪，请检查密钥配置和 SDK 安装"
 msgstr "The model connection is not ready. Check the API key and SDK installation."
 
-msgid "写法不能是空的。"
+msgid "写法不能为空。"
 msgstr "Guidance cannot be empty."
 
-msgid "写法太长了，最多 4000 个字。"
+msgid "写法过长，最多 4000 字。"
 msgstr "Guidance is too long (maximum 4000 characters)."
 
-msgid "写法里不能有 ⟦ 或 ⟧。"
+msgid "写法中不能包含 ⟦ 或 ⟧。"
 msgstr "Guidance cannot contain ⟦ or ⟧."
 
-msgid "这里只写怎么做；输出的格式是固定的，不能在这里改。"
+msgid "此处仅填写执行方式；输出格式固定，不可在此修改。"
 msgstr "Describe how to explain. The output format is fixed and cannot be changed here."
 
 #, python-brace-format
-msgid "「{name}」的写法后来又改过了，先撤销后来的那次"
+msgid "「{name}」的写法此后已有修改，请先撤销后续修改"
 msgstr "Guidance for {name} changed again. Undo the later change first."
 
-msgid "这条修改的记录不完整，不能撤销"
+msgid "该修改记录不完整，无法撤销"
 msgstr "This change has an incomplete record and cannot be undone."
 
 #, python-brace-format
-msgid "「{name}」的输出格式改了，这条旧写法已经存档清掉，不能再撤销"
+msgid "「{name}」的输出格式已变更，该旧写法已归档清理，无法撤销"
 msgstr ""
 "The output format for {name} changed. This obsolete guidance was archived and removed and cannot "
 "be undone."
@@ -4410,25 +4410,25 @@ msgstr "Your background is unavailable. Try again."
 msgid "知识图谱布局暂时不可用，请重试。"
 msgstr "The graph layout is temporarily unavailable. Try again."
 
-msgid "找不到这份资料"
+msgid "未找到该资料"
 msgstr "This material was not found."
 
 msgid "文件、网址、文字三选一"
 msgstr "Provide one file, URL or text input."
 
-msgid "上传的内容读不了，请重新添加"
+msgid "无法读取上传的内容，请重新添加"
 msgstr "The upload could not be read. Add it again."
 
-msgid "不认识这种用途"
+msgid "不支持该用途"
 msgstr "This material use is not recognized."
 
-msgid "资料还在读，读完再改目录"
+msgid "资料正在读取，请读取完成后再修改目录"
 msgstr "The material is still being read. Wait before editing its contents."
 
-msgid "目录里没有这一节"
+msgid "目录中不存在该节"
 msgstr "This section is not in the contents."
 
-msgid "这份资料不需要重试"
+msgid "该资料无需重试"
 msgstr "This material does not need a retry."
 
 msgid "未命名资料"
@@ -4701,14 +4701,6 @@ msgid "只做错题"
 msgstr "Retry incorrect answers"
 
 msgctxt "evoui"
-msgid "已请求新的一套"
-msgstr "Requested a new set"
-
-msgctxt "evoui"
-msgid "再来一套"
-msgstr "Another set"
-
-msgctxt "evoui"
 msgid "点击翻面"
 msgstr "Click to flip"
 
@@ -4799,14 +4791,6 @@ msgstr "{0}: {1} cards"
 msgctxt "evoui"
 msgid "复习 {0} 张没记住的"
 msgstr "Review {0} missed cards"
-
-msgctxt "evoui"
-msgid "已请求更多卡片"
-msgstr "Requested more cards"
-
-msgctxt "evoui"
-msgid "更多卡片"
-msgstr "More cards"
 
 msgctxt "evoui"
 msgid "再遮住"
@@ -5130,3 +5114,15 @@ msgstr "The service restarted before this build finished."
 
 msgid "The service restarted before this round finished."
 msgstr "The service restarted before this round finished."
+
+msgid "This answer already has a follow-up."
+msgstr "This answer already has a follow-up."
+
+msgid "This answer already has a confidence choice."
+msgstr "This answer already has a confidence choice."
+
+msgid "This question cannot be answered on the page."
+msgstr "This question cannot be answered on the page."
+
+msgid "That choice does not fit this question."
+msgstr "That choice does not fit this question."

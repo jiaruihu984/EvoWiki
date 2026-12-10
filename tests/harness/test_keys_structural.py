@@ -25,8 +25,8 @@ def test_every_new_key_is_registered():
     for n in NEW:
         assert n in KEY_BY_NAME, n
     assert KEY_BY_NAME["H3.deep.read_k"].kind == "bool"
-    assert KEY_BY_NAME["H3.assistant.search_wiki"].doc == "助手：能不能用 search_wiki"
-    assert KEY_BY_NAME["H3.deep.read_k"].doc == "写页面：能不能用 read_k"
+    assert KEY_BY_NAME["H3.assistant.search_wiki"].doc == "助手：允许使用 search_wiki"
+    assert KEY_BY_NAME["H3.deep.read_k"].doc == "写页面：允许使用 read_k"
     spec = KEY_BY_NAME["H8.deep.spec.write"]
     assert (spec.kind, spec.options, spec.lo, spec.hi) == ("list", SPEC_PARTS, 0, len(SPEC_PARTS))
     assert KEY_BY_NAME["H9.deep.before_write"].kind == "steps"

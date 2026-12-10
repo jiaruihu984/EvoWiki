@@ -120,7 +120,7 @@ def _key_words(name: str) -> str:
     if k is None:
         return "一个设置"
     step = STEP_BY_KEY.get(name[3:]) if k.dim == "H1" else None
-    return f"『{step.name}』的写法" if step else text_doc(name, k.doc, None)
+    return f"「{step.name}」的写法" if step else text_doc(name, k.doc, None)
 
 
 def plain_names(text: str) -> str:
@@ -164,10 +164,10 @@ def _line(name: str, value, before, cost: str, titles: Mapping[str, str] | None 
     if k.kind == "text":
         step = STEP_BY_KEY.get(name[3:]) if k.dim == "H1" else None
         doc = text_doc(name, k.doc, titles)
-        what = f"『{step.name}』的写法" if step else doc
+        what = f"「{step.name}」的写法" if step else doc
         if value is not None:
             return f"改了{what}"
-        return f"『{step.name}』的写法改回了默认" if step else f"『{doc}』的写法改回了默认"
+        return f"「{step.name}」的写法改回了默认" if step else f"「{doc}」的写法改回了默认"
     if k.kind == "steps":
         return f"改了{k.doc}（{len(value)} 步）" if value else f"去掉了{k.doc}"
     if k.kind == "list":                          # H8 spec parts

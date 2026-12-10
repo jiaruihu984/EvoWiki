@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ApiError } from "../api/errors";
 import { clearEwNotices, ewNotices } from "../../test/ew-notices";
 import { flush, methods, setup } from "./controller-test-kit";
 import type { WikiController } from "./controller";
@@ -11,21 +12,37 @@ afterEach(() => { el.remove(); clearEwNotices(); });
 /** The plugin's reviewLimitHost on a fake wiki controller. */
 const hostOf = (c: WikiController): ReviewLimitHost => ({
   state: () => c.state, subscribe: (fn) => c.subscribe(fn), setReviewPerDay: (n) => void c.setReviewPerDay(n),
-  load: () => { const k = c.state.catalog.kind; if (k === "idle" || k === "error") void c.init(); },
+  load: () => { void c.loadSettingsCatalog(); },
 });
 const box = (): HTMLInputElement => {
-  const x = el.querySelector<HTMLInputElement>('input[aria-label="每天最多复习几张"]');
+  const x = el.querySelector<HTMLInputElement>('input[aria-label="每日最多复习张数"]');
   if (!x) throw new Error("no box");
   return x;
 };
 const status = (): string => el.querySelector(".ew-srow .ew-muted")?.textContent ?? "";
 const change = (v: string): void => { box().value = v; box().dispatchEvent(new Event("change")); };
 
-describe("每天最多复习几张 (settings row)", () => {
+describe("每日最多复习张数 (settings row)", () => {
+  it("a failed catalog read shows its reason and retries only the catalog in this row", async () => {
+    const { c, api } = setup();
+    api.failNext("catalog", new ApiError(500, "unavailable"));
+    mountReviewLimitSetting(el, hostOf(c));
+    await flush(); await flush();
+    expect(status()).toContain("未能完成");
+    const retry = el.querySelector<HTMLButtonElement>(".ew-muted button");
+    expect(retry?.textContent).toBe("重试");
+    api.calls.length = 0;
+    retry!.click();
+    await flush();
+    expect(methods(api)).toEqual(["catalog"]);
+    expect(box().disabled).toBe(false);
+    expect(status()).toBe("");
+  });
+
   it("app.js row: .ew-srow (.ew-n + a text input); reads the catalog when not loaded, shows its review_per_day", async () => {
     const { c, api } = setup();
     const sec = mountReviewLimitSetting(el, hostOf(c));
-    expect(el.querySelector(".ew-srow > div > .ew-n")?.textContent).toBe("每天最多复习几张");
+    expect(el.querySelector(".ew-srow > div > .ew-n")?.textContent).toBe("每日最多复习张数");
     expect(el.querySelector(".ew-srow")?.lastElementChild).toBe(box());
     expect(box().disabled).toBe(true);
     expect(status()).toBe("正在读取…");
@@ -61,14 +78,14 @@ describe("每天最多复习几张 (settings row)", () => {
       change(bad);
       await flush();
       expect(methods(api), bad).toEqual([]);
-      expect(status(), bad).toBe("每天复习张数要填 0 或更大的整数。");
+      expect(status(), bad).toBe("每日复习张数须填写 0 或更大的整数。");
       expect(box().getAttribute("aria-invalid"), bad).toBe("true");
-      expect(ewNotices().pop(), bad).toBe("每天复习张数要填 0 或更大的整数。");
+      expect(ewNotices().pop(), bad).toBe("每日复习张数须填写 0 或更大的整数。");
     }
   });
 
-  it("a review note from elsewhere (before any change here) is not shown; offline disables the box", async () => {
-    const { c, conn } = setup();
+  it("an unrelated review note stays hidden; offline with a cached value offers a catalog retry", async () => {
+    const { api, c, conn } = setup();
     await c.init();
     await c.setReviewPerDay(5);                  // e.g. an earlier change: its note is not this row's
     mountReviewLimitSetting(el, hostOf(c));
@@ -77,6 +94,14 @@ describe("每天最多复习几张 (settings row)", () => {
     expect(box().value).toBe("5");
     conn.emit("offline");
     expect(box().disabled).toBe(true);
+    expect(status()).toBe("未连接到服务器 重试");
+    api.calls.length = 0;
+    el.querySelector<HTMLButtonElement>(".ew-muted button")!.click();
+    conn.emit("online");
+    await flush();
+    expect(methods(api)).toEqual(["catalog"]);
+    expect(box().disabled).toBe(false);
+    expect(status()).toBe("");
   });
 
   it("unconfigured: says to fill the server and user first; dispose stops following the controller", async () => {
@@ -84,7 +109,7 @@ describe("每天最多复习几张 (settings row)", () => {
     const sec = mountReviewLimitSetting(el, hostOf(c));
     await flush();
     expect(methods(api)).toEqual([]);
-    expect(status()).toBe("先在上面填服务器地址和用户名。");
+    expect(status()).toBe("请先在上方填写服务器地址和用户名。");
     expect(box().disabled).toBe(true);
     sec.dispose();
     const before = status();

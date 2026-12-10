@@ -220,8 +220,8 @@ describe("Reading view and Live Preview overlay", () => {
     // the new 和资料不同 line comes after the section's last paragraph, as a whole green line with its label
     const note = blocks.flatMap((b) => [...b.querySelectorAll(".evowiki-trk-host .ew-insblk")]);
     expect(note).toHaveLength(1);
-    expect(note[0]!.querySelector(".ew-srcnote .ew-snl")!.textContent).toBe("和资料不同");
-    expect(note[0]!.textContent).toBe(`和资料不同${NOTE}`);
+    expect(note[0]!.querySelector(".ew-srcnote .ew-snl")!.textContent).toBe("与资料不同");
+    expect(note[0]!.textContent).toBe(`与资料不同${NOTE}`);
     // every other block is as Obsidian drew it
     const marked = blocks.filter((b) => b.querySelector(".evowiki-trk-host"));
     expect(marked.length).toBeLessThanOrEqual(2);
@@ -259,19 +259,19 @@ describe("Reading view and Live Preview overlay", () => {
 });
 
 describe("the sticky bar, 确认替换 and the top line", () => {
-  it("bar: 按《X》改了 N 节, ? with the reason, 确认替换 / 取消; 从资料重写 only for a rebuild", async () => {
+  it("bar: 已按《X》修改 N 节, ? with the reason, 确认替换 / 取消; 根据资料重写 only for a rebuild", async () => {
     const h = await withDraft();
     const pid = target(h).page.page_id;
     const bar = createBar(() => pid, h.hub, () => h.text());
     const b = bar.el.querySelector(".ew-revbar")!;
-    expect(b.querySelector(".ew-rb-t")!.textContent).toBe("按《线性代数讲义》改了 1 节");
+    expect(b.querySelector(".ew-rb-t")!.textContent).toBe("已按《线性代数讲义》修改 1 节");
     expect(b.querySelector(".ew-chip")).toBeNull();
-    expect([...b.querySelectorAll(".ew-tipbox > span")].map((x) => x.textContent)).toEqual(["你让我按《线性代数讲义》改这一页", "用了《线性代数讲义》", "确认前这一页不变"]);
+    expect([...b.querySelectorAll(".ew-tipbox > span")].map((x) => x.textContent)).toEqual(["你要求按《线性代数讲义》修改本页", "已使用《线性代数讲义》", "确认前本页保持不变"]);
     expect([...b.querySelectorAll(".ew-rb-acts button")].map((x) => x.textContent)).toEqual(["确认替换", "取消"]);
     expect(b.getAttribute("aria-label")).toBe("待确认的草稿");
     const h2 = await withDraft({}, { rebuild: true });
     const b2 = createBar(() => target(h2).page.page_id, h2.hub, () => h2.text()).el;
-    expect(b2.querySelector(".ew-chip")!.textContent).toBe("从资料重写");
+    expect(b2.querySelector(".ew-chip")!.textContent).toBe("根据资料重写");
     expect(createBar(() => "other", h.hub, () => h.text()).el.childNodes.length).toBe(0);
     // a split showing another note (no marks there) never gets 确认替换 / 取消
     expect(createBar(() => pid, h.hub, () => "## 别的笔记\n正文\n").el.childNodes.length).toBe(0);
@@ -282,7 +282,7 @@ describe("the sticky bar, 确认替换 and the top line", () => {
     const h = await withDraft({}, { stale: true });
     const bar = createBar(() => target(h).page.page_id, h.hub, () => h.text());
     const b = bar.el.querySelector(".ew-revbar")!;
-    expect(b.textContent).not.toContain("改过");
+    expect(b.textContent).not.toContain("已修改");
     expect([...b.querySelectorAll(".ew-rb-acts button")].map((x) => x.textContent)).toEqual(["取消", "重试"]);
     expect(b.querySelector("[data-op=approve]")).toBeNull();
     b.querySelector<HTMLButtonElement>("[data-op=redraft]")!.click();
@@ -297,10 +297,10 @@ describe("the sticky bar, 确认替换 and the top line", () => {
     expect(h2.api.calls.filter((x) => x.method === "botDecide").map((x) => x.args)).toEqual([["rv1", "reject"]]);
   });
 
-  it("bar ?: citations the check removed or marked are counted (有 N 处出处对不上，已去掉或标出), nothing when none", async () => {
+  it("bar ?: citations the check removed or marked are counted (有 N 处出处未能对应，已移除或标出), nothing when none", async () => {
     const h = await withDraft({}, { cite_issues: 2 });
     const b = createBar(() => target(h).page.page_id, h.hub, () => h.text()).el.querySelector(".ew-revbar")!;
-    expect([...b.querySelectorAll(".ew-tipbox > span")].map((x) => x.textContent)).toEqual(["你让我按《线性代数讲义》改这一页", "用了《线性代数讲义》", "有 2 处出处对不上，已去掉或标出", "确认前这一页不变"]);
+    expect([...b.querySelectorAll(".ew-tipbox > span")].map((x) => x.textContent)).toEqual(["你要求按《线性代数讲义》修改本页", "已使用《线性代数讲义》", "有 2 处出处未能对应，已移除或标出", "确认前本页保持不变"]);
   });
 
   it("in a Markdown view the bar sits right under the header (Live Preview and Reading view), and the header stays put", async () => {
@@ -381,8 +381,8 @@ describe("a refused undo of an in-page draft", () => {
   });
 });
 
-describe("在页面里看 (the chat's card, 今天's 去确认)", () => {
-  it("在页面里看 opens the page at the first marked section", async () => {
+describe("在页面中查看 (the chat's card, 今天's 去确认)", () => {
+  it("在页面中查看 opens the page at the first marked section", async () => {
     const h = await withDraft();
     const opened = h.opened.length;
     await h.c.openRevise(target(h).page.page_id);
@@ -626,9 +626,9 @@ describe("live check 2026-10-21 fixes", () => {
       const { h, pid } = await openingDraft(source);
       return createBar(() => pid, h.hub, () => h.text()).el.querySelector(".ew-tipbox > span")!.textContent;
     };
-    expect(await bar("bot")).toBe("《线性代数讲义》讲到了这一页已有的内容");
-    expect(await bar("assistant")).toBe("你让我按《线性代数讲义》改这一页");
-    expect(await bar("rsi")).toBe("按《线性代数讲义》改这一页");
+    expect(await bar("bot")).toBe("《线性代数讲义》涉及本页已有内容");
+    expect(await bar("assistant")).toBe("你要求按《线性代数讲义》修改本页");
+    expect(await bar("rsi")).toBe("按《线性代数讲义》修改本页");
   });
 });
 
@@ -668,7 +668,7 @@ describe("follow-up 2026-10-22: blocks that differ only in whitespace", () => {
   });
 });
 
-// ---- the assistant's practice draft (add_practice): the drafted block in the page before 确认替换 ----
+// ---- the assistant's practice draft (add_practice): the drafted block in the page before 确认添加 ----
 
 const BLOCK_FENCE = ["```evoui", "{", " \"type\": \"evoui\",", " \"title\": \"配对：矩阵和它的特征值\"", "}", "```"].join("\n");
 
@@ -720,15 +720,15 @@ describe("the assistant's practice draft in the page", () => {
     expect(h.text()).toBe(before);
   });
 
-  it("bar: 加了一个交互 + ? (the reason, 确认前这一页不变) + 确认替换 / 取消; 确认替换 approves and the note follows", async () => {
+  it("bar: 待添加 1 个交互 + ? (the reason, 确认前本页保持不变) + 确认添加 / 取消; 确认添加 approves and the note follows", async () => {
     const h = await harness();
     h.api.putBotAction(practiceRow(h));
     await h.c.botLedgerChanged();
     const pid = target(h).page.page_id;
     const b = createBar(() => pid, h.hub, () => h.text()).el.querySelector(".ew-revbar")!;
-    expect(b.querySelector(".ew-rb-t")!.textContent).toBe("加了一个交互");
-    expect([...b.querySelectorAll(".ew-tipbox > span")].map((x) => x.textContent)).toEqual(["先自己配一配", "确认前这一页不变"]);
-    expect([...b.querySelectorAll(".ew-rb-acts button")].map((x) => x.textContent)).toEqual(["确认替换", "取消"]);
+    expect(b.querySelector(".ew-rb-t")!.textContent).toBe("待添加 1 个交互");
+    expect([...b.querySelectorAll(".ew-tipbox > span")].map((x) => x.textContent)).toEqual(["先自己配一配", "确认前本页保持不变"]);
+    expect([...b.querySelectorAll(".ew-rb-acts button")].map((x) => x.textContent)).toEqual(["确认添加", "取消"]);
     const runs = h.sync.runs.length;
     const { page, sec } = target(h);
     const added: PageOut = { ...page, sections: page.sections.map((x) => (x.id === sec.id ? { ...x, body: `${x.body}\n\n${BLOCK_FENCE}` } : x)) };
@@ -746,7 +746,7 @@ describe("the assistant's practice draft in the page", () => {
     const st = (r: typeof row) => ({ ...h.c.state, bot: { ...h.c.state.bot, actions: { kind: "ready" as const, value: [r] } } });
     expect(pageWaitActions(st(row), row.page_id)).toEqual([]);
     expect(pageWaitActions(st({ ...row, revise: null }), row.page_id).map((x) => x.action_id)).toEqual(["pr1"]);
-    expect(barTitle({ ...row.revise!, practice: "card" })).toBe("加了记忆卡");
+    expect(barTitle({ ...row.revise!, practice: "card" })).toBe("待添加记忆卡");
   });
 });
 
@@ -762,13 +762,13 @@ describe("the page's bar and the chat's card are one decision", () => {
     return h;
   }
 
-  it("确认替换 on the bar while the server is down: no notice, only a quiet 请重试 after the buttons (the card sees it too); 请重试 sends it again", async () => {
+  it("确认添加 on the bar while the server is down: no notice, only a quiet 请重试 after the buttons (the card sees it too); 请重试 sends it again", async () => {
     const decisions = new DraftDecisions();
     const h = await practiceHarness(decisions);
     const spy = vi.spyOn(h.api, "botDecide").mockRejectedValueOnce(new OfflineError());
     bar(h)!.querySelector<HTMLButtonElement>("[data-op=approve]")!.click();
     await flush();
-    expect(acts(bar(h)!)).toEqual(["确认替换", "取消", "请重试"]);
+    expect(acts(bar(h)!)).toEqual(["确认添加", "取消", "请重试"]);
     expect(h.notices).toEqual([]);
     expect(decisions.get("pr1").failed).toBe("approve");
     bar(h)!.querySelector<HTMLButtonElement>("[data-op=retry]")!.click();
@@ -785,7 +785,7 @@ describe("the page's bar and the chat's card are one decision", () => {
     bar(h)!.querySelector<HTMLButtonElement>("[data-op=reject]")!.click();
     await flush();
     expect(h.api.calls.filter((x) => x.method === "botDecide")).toEqual([]);
-    expect(acts(bar(h)!)).toEqual(["确认替换", "取消", "请重试"]);
+    expect(acts(bar(h)!)).toEqual(["确认添加", "取消", "请重试"]);
     expect(decisions.get("pr1").failed).toBe("reject");
   });
 
@@ -793,7 +793,7 @@ describe("the page's bar and the chat's card are one decision", () => {
     const decisions = new DraftDecisions();
     const h = await practiceHarness(decisions);
     decisions.start("pr1", "approve");
-    expect(acts(bar(h)!)).toEqual(["确认替换(off)", "取消(off)"]);
+    expect(acts(bar(h)!)).toEqual(["确认添加(off)", "取消(off)"]);
     decisions.settle("pr1", { ...practiceRow(h), status: "executed" });
     expect(bar(h)).toBeNull();
     // the bar's own click while the card's decision is out sends nothing

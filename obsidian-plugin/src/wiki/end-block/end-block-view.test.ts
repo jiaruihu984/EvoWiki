@@ -7,6 +7,9 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { editorLivePreviewField } from "../../../test/obsidian-mock";
 import { WIKI_COPY } from "../copy";
+import { view } from "../controller-test-kit";
+import { ApiError } from "../../api/errors";
+import { createTopLine, mountDrawn } from "./page-lines";
 import { MINE_HEADING } from "../note/format";
 import { docHeadings } from "../section-menu";
 import { endBlockExtension, endBlockPostProcessor } from "./end-block-view";
@@ -63,7 +66,7 @@ describe("Reading view", () => {
     run(h, text, lineOf(text, MINE_HEADING), bottom);
     const notice = bottom.querySelector<HTMLElement>('[data-kind="source_changed"]')!;
     expect(notice.closest(".evowiki-freshness-host")?.nextElementSibling?.className).toBe("ew ew-inline evowiki-end-host");
-    expect(notice.textContent).toBe("待更新 · 资料已更新：线性代数讲义 · 重新写");
+    expect(notice.textContent).toBe("待更新 · 资料已更新：线性代数讲义 · 重新生成");
     expect(h.text()).toBe(text);
     expect(organize).not.toHaveBeenCalled();
     const rewrite = notice.querySelector<HTMLButtonElement>("button")!;
@@ -91,8 +94,9 @@ describe("Reading view", () => {
     const h = await harness();
     const text = h.text();
     const el = h2("我的笔记");
-    const exam: ExamPort = { hub: { current: { pageExam: () => Promise.resolve(demoPageExam()), examSelf: () => Promise.resolve({ status: "done" }) },
-      subscribe: () => () => undefined }, ui: new Map(), mountQuiz: () => () => undefined };
+    const exam: ExamPort = { hub: { current: { pageExam: () => Promise.resolve(demoPageExam()), examSelf: () => Promise.resolve({ status: "done" }),
+      examAnswer: () => Promise.resolve({ status: "score" }), examPageTitle: () => "" },
+      subscribe: () => () => undefined }, ui: new Map() };
     const addChild = vi.fn();
     endBlockPostProcessor(h.hub, exam)(el, { getSectionInfo: () => ({ text, lineStart: lineOf(text, MINE_HEADING), lineEnd: lineOf(text, MINE_HEADING) }), addChild } as unknown as Ctx);
     await new Promise((r) => setTimeout(r, 0));
@@ -147,7 +151,7 @@ describe("Reading view", () => {
     expect(patched).toContain("（按你的反馈补充）");
     expectNoDrawn(patched);
     expect(patched.slice(patched.indexOf(MINE_HEADING))).toBe(before.slice(before.indexOf(MINE_HEADING)));
-    await h.c.undoPageFeedback("p1");
+    await h.c.undoPageFeedback("p1", view(h.c).page.feedback!.feedback_id);
     expectNoDrawn(h.text());
     expect(h.text()).toBe(before);
   });
@@ -168,7 +172,7 @@ describe("Reading view", () => {
     expect(line.getAttribute("role")).toBe("status");
     expect(line.textContent).toMatch(/^本页已更新：.+ · 撤销$/);
     expect(line.querySelector("button.ew-lk")?.textContent).toBe("撤销");
-    await h.c.undoPageFeedback("p1");
+    await h.c.undoPageFeedback("p1", view(h.c).page.feedback!.feedback_id);
     expect(top.querySelector(".ew-topline")).toBeNull();
   });
 
@@ -182,14 +186,34 @@ describe("Reading view", () => {
     const top = document.createElement("div");
     top.append(document.createElement("p"));
     run(h, text, first, top, first);
-    const { ApiError } = await import("../../api/errors");
     h.api.failNext("undoFeedback", new ApiError(500, "x"));
     top.querySelector<HTMLButtonElement>(".ew-topline .ew-lk")!.click();
     await vi.waitFor(() => expect(top.querySelector(".ew-topline")?.firstChild?.textContent).toBe(WIKI_COPY.topUndoFailed));
-    expect(top.querySelector(".ew-topline .ew-lk")?.textContent).toBe("撤销");
+    expect(top.querySelector(".ew-topline .ew-lk")?.textContent).toBe(WIKI_COPY.retry);
     top.querySelector<HTMLButtonElement>(".ew-topline .ew-lk")!.click();
     await vi.waitFor(() => expect(top.querySelector(".ew-topline")).toBeNull());
     expect(h.notices).toContain(WIKI_COPY.noticeUndone);
+  });
+
+  it("an undo completed elsewhere shows its reason until the current page can be loaded", async () => {
+    const h = await harness();
+    await patchPage(h);
+    const top = createTopLine("p1", h.hub);
+    const unmount = mountDrawn(document.body, top, h.hub);
+    const click = () => top.el.querySelector<HTMLButtonElement>("button")!.click();
+    const page = await h.api.openPage("p1");
+    await h.api.undoFeedback("p1", page.feedback!.feedback_id);
+    h.api.failNext("undoFeedback", new ApiError(409, "already undone", "already_undone"));
+    click();
+    await vi.waitFor(() => expect(top.el.textContent).toContain("已撤销"));
+    h.api.failNext("openPage", new ApiError(500, "unavailable"));
+    click();
+    await vi.waitFor(() => expect(top.el.textContent).toContain(WIKI_COPY.readFailedShort));
+    click();
+    await vi.waitFor(() => expect(top.el.querySelector(".ew-topline")).toBeNull());
+    expect(h.api.calls.filter((c) => c.method === "undoFeedback")).toHaveLength(2);
+    unmount();
+    h.c.dispose();
   });
 });
 

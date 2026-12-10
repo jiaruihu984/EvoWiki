@@ -124,8 +124,8 @@ describe("提示词设置: savePrompt / resetPrompt", () => {
     const { c, notices } = setup();
     await c.loadEngine();
     for (const [text, reason] of [
-      ["  ", "写法不能是空的。"], ["x".repeat(4001), "写法太长了，最多 4000 个字。"], ["a ⟦b⟧", "写法里不能有 ⟦ 或 ⟧。"],
-      ["输出 JSON", "这里只写怎么做；输出的格式是固定的，不能在这里改。"],
+      ["  ", "写法不能为空。"], ["x".repeat(4001), "写法过长，最多 4000 字。"], ["a ⟦b⟧", "写法中不能包含 ⟦ 或 ⟧。"],
+      ["输出 JSON", "此处仅填写执行方式；输出格式固定，不可在此修改。"],
     ] as const) {
       expect(await c.savePrompt("write", text)).toBe(false);
       expect(notices[notices.length - 1]).toBe(reason);

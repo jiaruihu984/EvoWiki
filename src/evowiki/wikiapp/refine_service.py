@@ -65,10 +65,11 @@ from evowiki.llm.models import ModelRef
 from evowiki.llm.usage import Account
 from evowiki.sources.cite import CiteIssue
 from evowiki.sources.excerpts import SourceExcerpts
+from evowiki.sources.fingerprints import PageSource
 from evowiki.sources.reader import SourceReader
 from evowiki.teach.contracts import TeachingSpec
 from evowiki.wikiapp.durable_repo import DurableRepo
-from evowiki.wikiapp.events import PageSaved, PageSource, WikiEvent
+from evowiki.wikiapp.events import PageSaved, WikiEvent
 from evowiki.wikiapp.kwrite import page_spec
 from evowiki.wikiapp.refine_apply import (
     KEEP_DOMAIN,

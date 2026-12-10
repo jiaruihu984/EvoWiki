@@ -19,8 +19,8 @@ from evowiki.harness.diff import (
 D = {"H4.deep.max_tool_calls": 60}
 STEP = {"at": "deep.before_write", "kind": "delegate", "tier": "fast", "tools": ["read_page"],
         "instruction": "先读相关页面写摘要", "output_to": "context.notes", "max_tool_calls": 3}
-CLOSED = "所属的功能不能自动改"
-OUT = "不在可以自动改的范围内"
+CLOSED = "所属功能不允许自动修改"
+OUT = "不在可自动修改的范围内"
 
 
 def r(*ops, pack=None, sources=None):
@@ -90,12 +90,12 @@ def test_keys_without_an_agent_pass_the_agent_rule():
 def test_one_forged_tool_per_diff():
     ops = [KeyOp("H3.deep.a_tool", True), KeyOp("H12.tool.deep.a_tool", {"candidate_id": "fc_a"}),
            KeyOp("H3.deep.b_tool", True), KeyOp("H12.tool.deep.b_tool", {"candidate_id": "fc_b"})]
-    assert "一次只能加一个" in r(*ops)
+    assert "每次只能添加一个" in r(*ops)
 
 
 def test_forged_opt_in_needs_its_h12():
-    assert "要和" in r(KeyOp("H3.deep.a_tool", True))     # an opt-in without its candidate
-    assert "要和" in r(KeyOp("H3.deep.a_tool", True),     # with another tool's candidate
+    assert "须与其" in r(KeyOp("H3.deep.a_tool", True))     # an opt-in without its candidate
+    assert "须与其" in r(KeyOp("H3.deep.a_tool", True),     # with another tool's candidate
                        KeyOp("H12.tool.deep.b_tool", {"candidate_id": "fc_b"}))
     assert r(KeyOp("H3.deep.a_tool", True),
              KeyOp("H12.tool.deep.a_tool", {"candidate_id": "fc_a"})) is None
@@ -109,7 +109,7 @@ def test_the_improver_never_gives_a_registry_version():
 
 
 def test_user_set_structural_keys_are_not_touched():
-    assert "你自己设的" in r(KeyOp("H3.deep.read_page", False),
+    assert "由你设置" in r(KeyOp("H3.deep.read_page", False),
                             sources={"H3.deep.read_page": "user"})
 
 

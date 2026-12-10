@@ -91,7 +91,7 @@ def model_specs(env: Mapping[str, str] | None = None) -> tuple[ModelSpec, ...]:
     from evowiki.llm import live_models
 
     env = env or {}
-    live = live_models.load(env)["models"]
+    live = live_models.load(env)
     out = []
     for provider, s in PROVIDERS.items():
         names = [env.get(s.model_env) or s.default_model]
@@ -100,15 +100,13 @@ def model_specs(env: Mapping[str, str] | None = None) -> tuple[ModelSpec, ...]:
         elif provider == "deepseek":
             names += [env.get("EVOWIKI_DEEPSEEK_FAST_MODEL", "deepseek-v4-flash")]
         names += env.get(s.models_env, "").split(",")
-        names += live.get(provider, [])
+        names += live["models"].get(provider, [])
         if provider == "openai_compatible" and not any(n.strip() for n in names):
             names = ["custom-model"]
         for name in dict.fromkeys(n.strip() for n in names if n.strip()):
             if len(f"{provider}/{name}") > 256 or any(c in name for c in "\r\n\x00"):
                 raise ValueError(f"invalid model ID in {s.models_env}")
             levels, vision = reasoning_levels(provider, name), supports_images(provider, name, env)
-            hint_levels, hint_vision = live_models.level_hint(provider, name, env)
-            if levels == ("default",) and hint_levels is not None:
-                levels = hint_levels
-            out.append(ModelSpec(provider, name, levels, vision or bool(hint_vision)))
+            hint = live["hints"].get(f"{provider}/{name}", {})
+            out.append(ModelSpec(provider, name, levels, vision or bool(hint.get("vision"))))
     return tuple(out)

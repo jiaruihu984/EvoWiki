@@ -34,8 +34,10 @@ def test_followup_and_confirm_routes(wiki, services):  # noqa: F811
     assert r.status_code == 200, r.text
     out = CheckFollowupOut.model_validate(r.json())
     assert out.status == "pending" and out.llm_calls == 1
-    assert client.post(base + "/followup", headers=H("u1"),
-                       json={"choice": "unclear"}).status_code == 409
+    again = client.post(base + "/followup", headers=H("u1"), json={"choice": "unclear"})
+    # the plugin shows the row as chosen on this code
+    assert (again.status_code, again.json()["code"], again.json()["detail"]) == (
+        409, "followup_already", "这道题已选择过「为什么答错」")
 
     services.clock = lambda: out.confirm_due                             # now due
     today = ReviewTodayOut.model_validate(
@@ -95,5 +97,5 @@ def test_confidence_route_needs_no_model(wiki, services):  # noqa: F811
     assert r.status_code == 200, r.text
     out = CheckFollowupOut.model_validate(r.json())
     assert out.choice == "guess" and out.status == "done" and out.change is not None
-    assert client.post(base + "/followup", headers=H("u1"),
-                       json={"choice": "sure"}).status_code == 409
+    again = client.post(base + "/followup", headers=H("u1"), json={"choice": "sure"})
+    assert (again.status_code, again.json()["code"]) == (409, "followup_already")

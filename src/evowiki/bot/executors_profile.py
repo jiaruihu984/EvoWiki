@@ -10,7 +10,7 @@ fact's provenance, kept in `Profile.fact_meta`). Executing adds the line
 undoing takes the line out and puts `old_line` back. The profile write and the row's status commit in one transaction (`effect`)
 when the store writes to the database (`update_in`); an in-memory store (tests) has no connection."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from typing import Any
 
@@ -40,14 +40,14 @@ def _fields(action: ActionRow) -> tuple[str, str, str]:
     c = action.content
     section, text, old = c.get("section"), _norm(c.get("text")), _norm(c.get("old_line"))
     if section not in FACT_SECTIONS or not text:
-        raise ActionRefused("这条档案记录的格式不对")
+        raise ActionRefused("该档案记录格式有误")
     return str(section), text, old
 
 
 def _without(p: Profile, section: str, text: str, restore: str) -> Profile:
     lines = list(p.owned.get(section, ()))
     if text not in lines:
-        raise ActionRefused("这句之后被改过或删掉了，不用再撤销")
+        raise ActionRefused("该条此后已被修改或删除，无需撤销")
     if restore and restore not in lines:
         lines[lines.index(text)] = restore
     else:
@@ -77,10 +77,11 @@ class ProfileFactExecutor:
             meta = (FactMeta.model_validate({**raw, "action_id": action.action_id})
                     if isinstance(raw, dict) else None)
         except ValueError as e:
-            raise ActionRefused("这条档案记录的来源格式不对") from e
+            raise ActionRefused("该档案记录的来源格式有误") from e
         with self._tx() as conn:
-            self._store.update_in(conn, user_id, lambda p: add_fact(p, section, text, old, meta))
+            # Lock and settle the ledger rows before the profile, as other fact landings do.
             effect(conn)
+            self._store.update_in(conn, user_id, lambda p: add_fact(p, section, text, old, meta))
         return {"section": section, "text": text}
 
     def rejected(self, user_id: str, action: ActionRow) -> None:
@@ -91,10 +92,23 @@ class ProfileFactExecutor:
         self._store.update_in(conn, user_id, lambda p: _without(p, section, text, old))
         return {"removed": text}
 
+    def superseded(self, user_id: str, rows: Sequence[ActionRow]) -> set[str]:
+        """Rows whose line a later change replaced or removed: their undo would be refused (`_without`)."""
+        owned = self._store.get(user_id).owned
+        out = set()
+        for r in rows:
+            c = r.content
+            if _norm(c.get("text")) not in owned.get(c.get("section"), ()):
+                out.add(r.action_id)
+        return out
+
 
 class ProfileForgetExecutor(ProfileFactExecutor):
     """`profile_forget`: the row's content names the line ({section, text}); executing takes it out,
     its provenance kept in the result, and undoing puts both back."""
+
+    def superseded(self, user_id: str, rows: Sequence[ActionRow]) -> set[str]:
+        return set()
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
         section, text, _ = _fields(action)
@@ -126,8 +140,8 @@ class KnownRetractLog:
 
     def record_in(self, conn: Any, user_id: str, key: str, retraction: kn.Retraction) -> None:
         first = retraction.lines[0]
-        summary = (f"不再记你会「{first}」" if len(retraction.lines) == 1
-                   else f"不再记你会「{first}」等 {len(retraction.lines)} 条")
+        summary = (f"已撤回「{first}」的掌握记录" if len(retraction.lines) == 1
+                   else f"已撤回「{first}」等 {len(retraction.lines)} 条掌握记录")
         self._ledger.record_in(conn, user_id, kind=KNOWN_RETRACT, scope="suggestion", source="user",
                                summary=summary, content={"lines": list(retraction.lines)}, key=key,
                                undo=retraction.undo)
@@ -145,7 +159,7 @@ class KnownRetractExecutor:
         self._repo, self._store, self._clock, self._new_id = repo, store, clock, new_id
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
-        raise ActionRefused("这条记录已经生效了")
+        raise ActionRefused("该记录已生效")
 
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None
@@ -162,7 +176,7 @@ class KnownRetractExecutor:
                 break
             except WikiConflict as exc:
                 if attempt == 3:
-                    raise ActionRefused("K 正在被别的操作改动，这次没有撤销") from exc
+                    raise ActionRefused("K 正被其他操作修改，本次未撤销") from exc
         lines = set(u["lines"])
         def back(p: Profile) -> Profile:
             left = tuple(x for x in p.dropped.get(KNOWN, ()) if x not in lines)

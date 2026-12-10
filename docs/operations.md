@@ -1,4 +1,4 @@
-# 运维手册：升级、排错、备份、卸载
+# 运维手册：更新、排错、备份、卸载
 
 [English](operations.en.md) · 中文
 
@@ -15,19 +15,21 @@
 | `.\evowiki-cli backup` / `backups` | 立即备份 / 列出已有备份 |
 | `.\evowiki-cli uninstall` | 预览卸载内容，加 `--apply` 才执行 |
 
-命令提示语言跟随系统，可用 `--language zh|en` 指定。托盘程序 `EvoWiki.exe` 提供同样的启动、停止、重启、状态和日志入口。
+命令提示语言跟随系统，可用 `--language zh|en` 指定。托盘程序 `EvoWiki.exe` 提供同样的启动、停止、重启、更新、状态和日志入口。
 
-## 升级
+## 更新
+
+右键托盘图标，点击「更新 EvoWiki」；或运行：
 
 ```powershell
-.\evowiki-cli down
-git pull --ff-only
-.\evowiki-cli up
+.\evowiki-cli update
 ```
 
-然后重启 Obsidian 或重载插件。启动器会先核对归属、停止旧后端，再备份、迁移，并安装配套的后端和插件；任何一步失败都不会报告成功。前后端协议不匹配时会提示升级。
+更新会拉取最新版本（`git pull --ff-only`），然后像「重启服务」一样停止并重新启动服务：启动器先核对归属、停止旧后端，再备份、迁移，并安装同一版本的插件。已是最新版本时不重启。完成后重启 Obsidian。任何一步失败都会说明原因，不会报告成功。
 
-- `git pull` 因本地改动失败时，先保存自己的改动，不要强制重置。
+- 插件与服务必须是同一版本。从 Obsidian 社区插件市场更新插件后，也要更新 EvoWiki 服务，否则插件会显示两边的版本号和更新方法。
+- 有本地改动时不会更新，也不会自动暂存或重置；先撤销或另存这些改动。
+- 更新包含新的 `EvoWiki.exe` 时，重新打开托盘程序后生效。
 - 数据库升级后，不能直接运行不认识新库的旧代码；回退数据请恢复到新库。
 
 ## 排错
@@ -81,7 +83,7 @@ git pull --ff-only
 |---|---|---|
 | 密钥配置 | `.env` | 保留 |
 | 数据库和组件 | `.pgdata`、`.pg18` / 下载缓存 | 保留 |
-| 笔记库 | `.evowiki-vault` 或 `EVOWIKI_VAULT` | 保留 |
+| 笔记库 | `EvoWiki` 或 `EVOWIKI_VAULT` | 保留 |
 | 备份、遗忘账本 | `.evowiki-run/backups`、`.evowiki-run/forget-ledger.jsonl` | 保留 |
 | Python/npm 环境 | `.venv`、`obsidian-plugin/node_modules` | 加 `--remove-runtime` 时删除 |
 | 插件配置 | `vault/.obsidian/plugins/evowiki/data.json` | 保留 |

@@ -13,7 +13,7 @@ afterEach(() => { el.remove(); clearEwNotices(); });
 /** The plugin's languageHost on a fake wiki controller. */
 const hostOf = (c: WikiController): LanguageHost => ({
   state: () => c.state, subscribe: (fn) => c.subscribe(fn), setLanguage: (l) => c.setLanguage(l),
-  load: () => { const k = c.state.catalog.kind; if (k === "idle" || k === "error") void c.init(); },
+  load: () => { void c.loadSettingsCatalog(); },
 });
 const select = (): HTMLSelectElement => {
   const x = el.querySelector<HTMLSelectElement>('select[data-field="language"]');
@@ -25,6 +25,22 @@ const choose = (v: string): void => { select().value = v; select().dispatchEvent
 const settle = async () => { for (let i = 0; i < 4; i++) await flush(); };
 
 describe("语言 (settings row)", () => {
+  it("a failed catalog read shows its reason and retries only the catalog in this row", async () => {
+    const { c, api } = setup();
+    api.failNext("catalog", new ApiError(500, "unavailable"));
+    mountLanguageSetting(el, hostOf(c));
+    await flush(); await flush();
+    expect(status()).toContain("未能完成");
+    const retry = el.querySelector<HTMLButtonElement>(".ew-muted button");
+    expect(retry?.textContent).toBe("重试");
+    api.calls.length = 0;
+    retry!.click();
+    await flush();
+    expect(methods(api)).toEqual(["catalog"]);
+    expect(select().disabled).toBe(false);
+    expect(status()).toBe("");
+  });
+
   it("app.js row: .ew-srow name / description, 简体中文 / English (zh / en); reads the catalog when not loaded and shows its value", async () => {
     const { c, api } = setup();
     mountLanguageSetting(el, hostOf(c));
@@ -63,7 +79,7 @@ describe("语言 (settings row)", () => {
     mountLanguageSetting(el, hostOf(c));
     await settle();
     expect(select().disabled).toBe(true);
-    expect(status()).toBe("现在开着演示数据，这里不能改；关掉演示后再改。");
+    expect(status()).toBe("当前已开启演示数据，此处不可修改；请关闭演示后再修改。");
     choose("en");                                      // even if a change event arrives: nothing sent
     await settle();
     expect(methods(api).filter((m) => m === "putSettings")).toEqual([]);
@@ -96,7 +112,7 @@ describe("语言 (settings row)", () => {
     const { c, api } = setup({ configured: false });
     mountLanguageSetting(el, hostOf(c));
     await settle();
-    expect(status()).toBe("先在上面填服务器地址和用户名。");
+    expect(status()).toBe("请先在上方填写服务器地址和用户名。");
     expect(select().disabled).toBe(true);
     expect(methods(api).filter((m) => m === "putSettings")).toEqual([]);
   });
@@ -105,7 +121,7 @@ describe("语言 (settings row)", () => {
 describe("WikiController.setLanguage / setReviewPerDay bodies", () => {
   it("setLanguage: unchanged sends nothing; no catalog → a reason, nothing sent", async () => {
     const { c, api } = setup();
-    expect(await c.setLanguage("en")).toBe("没能读到，重试");
+    expect(await c.setLanguage("en")).toBe("未能读取，请重试");
     expect(methods(api)).toEqual([]);
     await c.init();
     api.calls.length = 0;

@@ -43,6 +43,7 @@ from evowiki.wikiapp.page_run_store import PageRunRow
 from evowiki.wikiapp.page_runs import PageJob, PageRuns, spawn_thread
 from evowiki.wikiapp.path_edits import map_paths
 from evowiki.wikiapp.paths import ahead_pages, next_item, plan_page
+from evowiki.wikiapp.progress import section_progress
 from evowiki.wikiapp.repo import Commit, Repo, Snapshot, WikiConflict
 from evowiki.wikiapp.state import WikiState
 
@@ -252,13 +253,13 @@ class WriteQueue:
         cap = self._env.cap_hit(user_id, now)
         if cap is not None:
             self._env.note_skip(user_id, "cap_reached",
-                                "今天的花费上限到了，空闲时不写页面" if cap == "day"
-                                else "这个月的花费上限到了，空闲时不写页面", now)
+                                "今日花费已达上限，空闲时暂停页面写作" if cap == "day"
+                                else "本月花费已达上限，空闲时暂停页面写作", now)
             return None
         snap = self._repo.load(user_id)
-        # failed today or stopped by the learner: not tried again on the Bot's own
+        # A learner's failed or stopped write waits for an explicit retry.
         not_again = ({r.page_id for r in recent if r.status == "failed"}
-                     | self._stopped(user_id, snap.state))
+                     | self._awaiting_retry(user_id, snap.state))
         parked = self._env.parked(user_id)
         cands = idle_candidates(snap.state, parked, not_again)   # (`idle_write` checked above)
         if not cands:
@@ -283,15 +284,12 @@ class WriteQueue:
             return None
         return self.request(user_id, [page_id], origin="idle")[0]
 
-    def _stopped(self, user_id: str, state: WikiState) -> set[str]:
-        """Unwritten pages whose last run was stopped before it finished (「停止」, the assistant's
-        cancel): the Bot does not write them again on its own; asking for the page does. A run
-        preempted by the user's own write (`page_runs._preempt_idle`) is not one: the Bot writes
-        that page again."""
+    def _awaiting_retry(self, user_id: str, state: WikiState) -> set[str]:
+        """A failed user write or a cancelled run waits for the learner. Preempted idle work may resume."""
         unwritten = [pid for pid, rec in state.pages.items() if not rec.has_body]
-        latest = self._runs.store.latest_of(user_id, unwritten)
-        return {pid for pid, r in latest.items() if r.discarded_at is not None and r.status != "done"
-                and r.failure != "preempted"}
+        latest = self._runs.store.latest_of(user_id, unwritten, kind="organize")
+        return {pid for pid, r in latest.items() if r.status == "failed"
+                and (r.origin == "open" or r.discarded_at is not None and r.failure != "preempted")}
 
     def _asks(self, user_id: str) -> bool:
         return self._ledger is not None and self._ledger.level(user_id, "new_page") == "ask"
@@ -342,7 +340,7 @@ class WriteQueue:
         batches = self._ledger.batches(user_id)
         if any(r.status != "proposed" and pick_set(r.content) == want for r in batches):
             return                       # this very set was decided already (rejected, approved)
-        summary = f"要生成 {len(picks)} 页"
+        summary = f"待生成 {len(picks)} 页"
         pending = [r for r in batches if r.status == "proposed"]
         if pending:                      # one waiting 「要写 N 页」 at most: it follows the paths
             keep, *extra = pending
@@ -355,7 +353,7 @@ class WriteQueue:
         digest = hashlib.sha1("|".join(sorted(want)).encode()).hexdigest()[:16]
         self._ledger.propose(
             user_id, kind="bot_write", scope="new_page", source="bot",
-            summary=summary, why="路径上这些页还没写，空闲时由 Bot 写；批准一次写完这一批",
+            summary=summary, why="路径上的这些页面尚未写作，将在空闲时由 Bot 写作；批准后将一次性完成本批写作",
             content=content, key=f"bot_write_batch:{user_id}:{digest}:{self._new_id('bwb')}")
 
     def write_batch(self, user_id: str, picks: Iterable[dict[str, Any]]) -> list[str]:
@@ -521,11 +519,11 @@ class WriteQueue:
             content["origin"] = job.origin
             if asked is not None:
                 content["asked"] = asked
-            why = f"你要的页面：{asked}" if asked is not None else "你要的页面"
+            why = f"你请求的页面：{asked}" if asked is not None else "你请求的页面"
         self._ledger.record(
             job.user_id, kind="bot_write" if idle else "user_write", scope="new_page",
             source="bot",
-            summary=f"创建了「{title}」页面", why=why, content=content,
+            summary=f"已创建「{title}」页面", why=why, content=content,
             key=f"{'bot_write' if idle else 'user_write'}:{run_id}",
             result={"cost_usd": float(getattr(done, "cost_usd", 0.0) or 0.0),
                     "calls": int(getattr(done, "llm_calls", 0) or 0)},
@@ -586,8 +584,10 @@ def write_status(row: PageRunRow, trashed: Collection[str]) -> dict[str, Any] | 
         state = "planning"
     else:
         state = "writing"
-    return {"page_id": row.page_id, "run_id": row.run_id, "kind": row.kind, "state": state, "pass": prog.get("pass"),
-            "section": prog.get("section"), "of": prog.get("of"),
+    progress = section_progress(row)
+    return {"page_id": row.page_id, "run_id": row.run_id, "kind": row.kind, "state": state,
+            "pass": progress.pass_ if progress else None, "section": progress.section if progress else None,
+            "of": progress.of if progress else None,
             "started_at": row.began_at or row.started_at,
             "cost_usd": row.cost_usd if row.cost_usd is not None else float(prog.get("cost_usd") or 0.0)}
 

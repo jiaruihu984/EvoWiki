@@ -114,23 +114,23 @@ PICK_K = 20                      # search hits when the run picks the materials 
 PICK_MAX = 3                     # materials it picks at most
 
 # the row's `detail` (shown in the circled ?)
-NOT_READ = "资料还没读完，这次没改"
-UNREADABLE = "资料《{title}》打不开，这次没改"
-SOURCE_GONE = "有一份资料已经删掉了，这次没改"
-NO_READER = "读不到资料，这次没改"
-NO_MATCH = "资料里没找到讲这一页的内容"
-CITE_READ = "核对出处时读不到资料，这次没改"
-NO_LEDGER = "没有账本，不能出草稿"
-NOT_WAITING = "这条草稿不在等着写"
-USER_NOTE = "这是你自己的笔记，EvoWiki 不改"
-TRASHED = "这一页在回收站里，先恢复再改"
-PAGE_GONE = "这一页已经不在了"
-PAGE_MOVED = "这一页在写草稿的时候被改过，这次没改"
+NOT_READ = "资料尚未读取完成，本次未修改"
+UNREADABLE = "无法打开资料《{title}》，本次未修改"
+SOURCE_GONE = "有一份资料已删除，本次未修改"
+NO_READER = "无法读取资料，本次未修改"
+NO_MATCH = "资料中未找到与本页相关的内容"
+CITE_READ = "核对出处时无法读取资料，本次未修改"
+NO_LEDGER = "缺少操作记录，无法生成草稿"
+NOT_WAITING = "该草稿不在待生成状态"
+USER_NOTE = "这是你的个人笔记，EvoWiki 不会修改"
+TRASHED = "该页面在回收站中，请先恢复再修改"
+PAGE_GONE = "该页面已不存在"
+PAGE_MOVED = "该页面在生成草稿期间已被修改，本次未修改"
 UNAVAILABLE = "请切换模型重试"
-FAILED = "草稿没写成，这次没改"
-INTERNAL = "出错了，这次没改"
-LOST = "草稿写好了，但这条修改已经不在等着了"
-STUCK = "草稿没写完就停下了，这次没改"
+FAILED = "草稿未能生成，本次未修改"
+INTERNAL = "出现错误，本次未修改"
+LOST = "草稿已生成，但该修改已不在等待状态"
+STUCK = "草稿未生成完成即已停止，本次未修改"
 
 REWRITE = "按资料改这一页：每一段都要写（资料没讲到的段保留原页的讲法），不删段。"
 REBUILD = "按大纲和资料从头写这一页的每一段。"
@@ -288,7 +288,7 @@ def _row_detail(exc: BaseException, event: ErrorEvent) -> str:
     if event.code in ("llm_busy", "llm_timeout"):
         return event.detail                 # 「请切换模型重试」 / 「请切换模型重试」
     if event.code == "llm_unavailable":
-        return (f"{PROVIDER_REJECTED_DETAIL}，这次没改" if _caused_by(exc, ProviderRejectedError)
+        return (f"{PROVIDER_REJECTED_DETAIL}，本次未修改" if _caused_by(exc, ProviderRejectedError)
                 else UNAVAILABLE)
     return FAILED
 
@@ -435,7 +435,7 @@ def _write(job: PageJob, run: PageRun, deps: "PageDeps", reader: "SourceReader |
         got = durable.step("revise.cite", lambda: _checked(outcome.draft, inp, reader))
         d = RefineDraft.model_validate(got["draft"])
         if d.needs_assets and writing.assets is None:
-            raise RefineFailed("internal", "没有交互资源库，不能出带交互的草稿")
+            raise RefineFailed("internal", "缺少交互资源库，无法生成包含交互的草稿")
         draft = RevisionDraft(
             page_id=job.page_id, base_version=base, draft=d,
             sources=tuple(RevisionSource(source_id=s.source_id, title=s.title, page_offset=s.page_offset,
@@ -447,7 +447,7 @@ def _write(job: PageJob, run: PageRun, deps: "PageDeps", reader: "SourceReader |
             cite_issues=tuple(CiteIssue.model_validate(i) for i in got["issues"]))
         cur = repo.load(job.user_id).state.pages.get(job.page_id)
         if page_fingerprint(cur) != base:
-            raise PageChanged("这一页在写草稿的时候被别的流程改过")
+            raise PageChanged("该页面在生成草稿期间已被其他流程修改")
     except (PageChanged, WriterMissing, SourcesFailed, RefineFailed, SpecInvalid, *LLM_FAILURES,
             *LLM_UNAVAILABLE, *LLM_BUDGET) as exc:
         run.spent[0] = float(getattr(exc, "cost_usd", 0.0) or 0.0)
@@ -458,9 +458,9 @@ def _write(job: PageJob, run: PageRun, deps: "PageDeps", reader: "SourceReader |
 
 # ---- starting one (the HTTP routes, the assistant's revise tool, the Bot's 更新) ---------------
 
-NOT_STARTED = "草稿没能开始写，这次没改"
-BUSY = "这一页已经有一份草稿了"
-NO_SOURCE = "找不到这份资料"
+NOT_STARTED = "草稿未能开始生成，本次未修改"
+BUSY = "该页面已有一份草稿"
+NO_SOURCE = "未找到该资料"
 
 
 class RevisePending(Exception):
@@ -488,18 +488,28 @@ def _stuck(row: "ActionRow", runs: "PageRuns", now: "datetime") -> bool:
     return run is None or run.status != "writing"
 
 
+def fail_stuck_draft(ledger: "ActionLedger", runs: "PageRuns", row: "ActionRow",
+                     now: "datetime") -> bool:
+    """True if this snapshot of a pending draft is stale and the ledger must be read again."""
+    if row.kind != KIND or row.status != "proposed" or not _stuck(row, runs, now):
+        return False
+    changed = ledger.update_pending(row.user_id, row.action_id, expected_hash=row.content_hash,
+                                    summary=row.summary,
+                                    content={**row.content, "state": "failed", "detail": STUCK})
+    if changed:
+        log.warning("page_revise %s of %s/%s: its run can no longer fill it, failed",
+                    row.action_id, row.user_id, row.page_id)
+    return True
+
+
 def open_draft(ledger: "ActionLedger", runs: "PageRuns", user_id: str, page_id: str,
                now: "datetime") -> "ActionRow | None":
     """The page's open draft (`ActionLedger.open_page_revise`). A `writing` one that can never be
     filled (`_stuck`) is failed (`STUCK`, fail closed) instead of blocking the page forever."""
     while True:
         row = ledger.open_page_revise(user_id, page_id)
-        if row is None or not _stuck(row, runs, now):
+        if row is None or not fail_stuck_draft(ledger, runs, row, now):
             return row
-        log.warning("page_revise %s of %s/%s: its run can no longer fill it, failed", row.action_id,
-                    user_id, page_id)
-        if not ledger.fill_draft(user_id, row.action_id, {"state": "failed", "detail": STUCK}):
-            return ledger.open_page_revise(user_id, page_id)    # moved meanwhile: as it is now
 
 
 def revisable(repo: "Repo", ledger: "ActionLedger", runs: "PageRuns", user_id: str, page_id: str,
@@ -548,7 +558,7 @@ def start_revise(*, ledger: "ActionLedger", repo: "Repo", runs: "PageRuns",
                "detail": "", "draft": None}
     row, created = ledger.propose_unless(
         user_id, lambda conn: bot_store.open_page_revise(conn, user_id, page_id),
-        kind=KIND, scope="page_body", source=source, summary=f"按资料改「{rec.title}」", why="",
+        kind=KIND, scope="page_body", source=source, summary=f"根据资料修改「{rec.title}」", why="",
         content=content, key=key, page_id=page_id, page_version=page_fingerprint(rec),
         level="ask")
     if not created:

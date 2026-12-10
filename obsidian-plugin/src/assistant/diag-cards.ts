@@ -11,6 +11,7 @@ import { localizedAttribute } from "../i18n/index";
  *   (RatingRow, the compact reason card), passed in by the renderer.
  */
 import { el } from "../ui/ew";
+import { inlineEl } from "../ui/inline-md";
 import type { RoughMark } from "../wiki/learn/learn-view";
 
 export const ROUGH_KIND = "ask_rough";
@@ -109,9 +110,9 @@ export function buildCheckCard(q: CheckCard, pick: (option: string) => void, rat
     h.append(el("span", "dg-sq" + (q.waiting ? " asking" : "")), q.blockName);
     c.append(h);
   }
-  c.append(el("div", "dg-qq", q.question));
+  c.append(inlineEl("div", "dg-qq", q.question));
   if (q.waiting) for (const o of q.options) {
-    const b = el("button", "dg-ob" + (o === DIAG_COPY.idk ? " idk" : ""), o);
+    const b = inlineEl("button", "dg-ob" + (o === DIAG_COPY.idk ? " idk" : ""), o);
     b.type = "button";
     b.onclick = () => pick(o);
     c.append(b);

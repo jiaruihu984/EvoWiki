@@ -12,7 +12,7 @@ from evowiki.wikiapp.paths import next_path_page
 from evowiki.wikiapp.repo import MemoryRepo
 from evowiki.wikiapp.wiki_schemas import ORGANIZE_PAYLOADS, PlanningEvent
 from evowiki.wikiapp.write_queue import write_status
-from tests.wikiapp.fake_writer import writing
+from tests.wikiapp.fake_writer import ScriptWriter, writing
 from tests.wikiapp.script import Script
 from tests.wikiapp.test_goal import NOW, Ids
 from tests.wikiapp.test_organize import page1, script_page
@@ -79,6 +79,31 @@ def test_an_unread_finished_run_replays_the_same_planning_events(env):
     assert s.pending() == {}
 
 
+def test_section_fraction_tracks_the_accepted_plan_through_edits_and_extra_sections(env, monkeypatch):
+    pid = page1(env)
+    script_page(env[1])
+    store = SpyStore()
+    write = ScriptWriter.write
+
+    def write_with_extra(self, inp, *, on_change, on_spend, **rest):
+        def changed(ws, sid):
+            on_change(ws, sid)
+            if sid == "s2":
+                section = ws.sections[sid]
+                ws.sections[sid] = section.model_copy(update={"body": "改过的正文"})
+                on_change(ws, sid)
+                ws.sections["extra"] = section.model_copy(update={"section_id": "extra", "after": sid})
+                on_change(ws, "extra")
+                on_spend(0.5, 79)
+        return write(self, inp, on_change=changed, on_spend=on_spend, **rest)
+
+    monkeypatch.setattr(ScriptWriter, "write", write_with_extra)
+    events = run(env, pid, store)
+    assert events[-1][0] == "done" and any(n == "section_added" for n, _ in events)
+    at_79 = next(p for p in store.progress_log if p.get("section_calls") == 79)
+    assert (at_79["pass"], at_79["section"], at_79["of"]) == (1, 2, 3)
+
+
 def test_writes_status_reads_planning_pass_from_the_stored_row_mid_run(world):  # noqa: F811
     """`WriteQueue.status` (what GET /wiki/writes serves) between the run's own progress writes."""
     repo, s, ids, path_id = world
@@ -98,7 +123,8 @@ def test_writes_status_reads_planning_pass_from_the_stored_row_mid_run(world):  
     jobs.pop()()
     first, second = seen[:2]
     assert (first["state"], first["pass"], first["kind"]) == ("planning", 1, "organize")
-    assert second["state"] == "writing" and second["pass"] is None
+    assert (second["state"], second["pass"], second["section"], second["of"]) == ("writing", 1, 0, 3)
+    assert any((w["pass"], w["section"], w["of"]) == (1, 2, 3) for w in seen)
 
 
 def test_runs_that_do_not_plan_report_writing_with_their_kind():

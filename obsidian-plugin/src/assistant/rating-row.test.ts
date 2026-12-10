@@ -110,7 +110,7 @@ describe("the rating row (app.js rateRow)", () => {
     expect([...g.q(".ew-rpanel")!.children].map((c) => c.className)).toEqual(["ew-chips", "ew-rnote"]);
     expect(g.all(".ew-rpanel > .ew-chips > button.ew-pill").map((p) => p.textContent)).toEqual(["不对", "没帮上忙", "太啰嗦", "其他"]);
     const note = g.q<HTMLInputElement>("input.ew-rnote")!;
-    expect(note.type).toBe("text"); expect(note.placeholder).toBe("补充一句"); expect(note.value).toBe("");
+    expect(note.type).toBe("text"); expect(note.placeholder).toBe("补充说明"); expect(note.value).toBe("");
     thumb(g, "up").click(); await flush();
     expect(g.q(".ew-rpanel")).toBeNull(); expect(g.q(".ew-chips")).toBeNull(); expect(g.q(".ew-rnote")).toBeNull();
     expect(lastBody(g)).toEqual({ value: "up", chips: [], note: "" });
@@ -201,7 +201,7 @@ describe("the rating row (app.js rateRow)", () => {
     expect(pressed(g)).toEqual(["false", "true"]);
     await flush(); await flush();
     expect(pressed(g)).toEqual(["true", "false"]);
-    expect(notices()).toContain("评价没发出去。可以再点一次。");
+    expect(notices()).toContain("未能发送评价，请重试。");
     g.api.rateReplies.push({ throws: new OfflineError() });
     thumb(g, "up").click(); await flush(); await flush();
     expect(pressed(g)).toEqual(["true", "false"]);
@@ -248,7 +248,7 @@ describe("the rating row (app.js rateRow)", () => {
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: () => Promise.reject(new Error("denied")) } });
     btns(g)[0]!.click(); await flush(); await flush();
     expect(g.q(".ew-arow .ew-tipbox")!.textContent).toBe("复制");
-    expect(notices()).toContain("没复制上，可以再点一次。");
+    expect(notices()).toContain("未能复制，请重试。");
   });
 
   it("a resumed session shows each answer's stored rating (MessageOut.rating)", async () => {

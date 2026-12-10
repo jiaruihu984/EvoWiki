@@ -14,7 +14,7 @@ const catalog: CatalogOut = {
 const kc: KConceptOut = { id: "c3", name: "方差", role: null, aspects: [], prereqs: [], on_current_page: false, cells: [], notes: [] };
 const k: KGridOut = { concepts: [kc] };
 const page = (title: string): PageOut => ({
-  written_for: "", goal_notes: [], next_step: null, page_id: "p1", title, folder: "", parent_name: "", trashed: false, goal: "", organized: true, source: "organizer", profile: "", assumed: [cell("c4", "标准差")],
+  written_for: "", goal_notes: [], next_step: null, write: null, page_id: "p1", title, folder: "", parent_name: "", trashed: false, goal: "", organized: true, source: "organizer", profile: "", assumed: [cell("c4", "标准差")],
   sections: [{ id: "s1", heading: "h", role: "line", cue: "", body: "", folded: false, fold_locked: false, foldable: false,
     pinned: false, changed: null, why: "", cells: [cell("c6", "协方差")], citations: [], keys: [], lecture_beats: [], lecture_targets: [], lookups: [], note_body: null, fingerprint: "", artifact_id: null, check: null }],
   diff: null, unresolved_conflicts: [], conflicts: [], budget_exceeded: false,

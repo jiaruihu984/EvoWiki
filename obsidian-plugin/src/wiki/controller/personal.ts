@@ -65,6 +65,7 @@ export class Personal {
       if (this.core.disposed) return false;
       this.core.set({ busy: null, prefs: { kind: "ready", value: spec } });
       this.core.deps.notice?.(done);
+      this.core.deps.profileChanged?.();
       this.h.rereadChanges();
       return true;
     } catch (e) {
@@ -105,7 +106,7 @@ export class Personal {
     return ok;
   }
 
-  /** 管理偏好 · 删除: DELETE (revoked: it shows under 没采用和撤回的, where 恢复 brings it back). */
+  /** 管理偏好 · 删除: DELETE (revoked: it shows under 未采用及已撤回的, where 恢复 brings it back). */
   remove(id: string): Promise<boolean> {
     return this.write(() => this.core.deps.api.deleteSpecItem(id), C.deleted);
   }

@@ -134,7 +134,7 @@ def test_assistant_message_replays_the_turns_stored_tool_calls():
 
 def test_a_restored_remember_about_me_row_says_what_happened_to_the_fact():
     """The quiet row's label depends on its ledger card (logged as `quiet_action`): a restored
-    session labelled a kept fact 「这次照着用，没有记进档案」 (stage3 walk check 13)."""
+    session labelled a kept fact 「仅本次生效，未记入档案」 (stage3 walk check 13)."""
     store = run(MemorySessionStore())
     a = lambda i, t, p: store.append("s1", f"e{i}", t, p, T0 + timedelta(seconds=i))
     card = {"action_id": "act_1", "kind": "profile_fact", "title": "记下了：护士",
@@ -153,8 +153,8 @@ def test_a_restored_remember_about_me_row_says_what_happened_to_the_fact():
     a(13, "assistant", {"message_id": "a3", "text": "记下了。", "sources": [], "proposals": [],
                         "tool_calls": 3, "llm_calls": 2})
     last = session_out(fold(INFO, store.entries("s1"))).messages[-1]
-    assert [t.label for t in last.tools] == ["记进了你的档案「我」", "等你确认要不要记进档案",
-                                             "这次照着用，没有记进档案"]
+    assert [t.label for t in last.tools] == ["已记入档案「我」", "待确认是否记入档案",
+                                             "仅本次生效，未记入档案"]
 
 
 def test_conversation_title_rule():

@@ -146,7 +146,7 @@ def test_mixed_scan_is_partial_with_its_unreadable_pages(env):
     assert done.unreadable_pages == list(range(5, 15))
     row = src(pool, "s1")
     assert row.status == "partial" and row.unreadable_pages == tuple(range(5, 15))
-    assert row.toc_mode == "pages" and done.note == "没认出目录，按页分了"
+    assert row.toc_mode == "pages" and done.note == "未识别到目录，已按页分节"
 
 
 def test_summaries_per_section_then_all_from_the_cache(env, monkeypatch):
@@ -208,7 +208,7 @@ def test_encrypted_pdf_fails_with_a_user_message(env):
     assert items[-1] == ("error", SourceFailed(detail="This material could not be read. Check the file or URL and upload it again.", code="source_parse_failed"))
     assert "done" not in [n for n, _ in items]
     row = src(pool, "s1")
-    assert row.status == "failed" and row.error == "这个文件打不开（加了密码？）"
+    assert row.status == "failed" and row.error == "无法打开该文件（可能已加密）"
 
 
 def test_a_402_while_summarizing_keeps_the_source_usable(env, monkeypatch):
@@ -283,7 +283,7 @@ def test_start_is_idempotent_follow_replays_and_users_are_isolated(env):
     assert first == list(runs.follow("u1", "s1")) and first[-1][0] == "done"
     # another user's source id: nothing to run, the follower is told it is not there
     runs.start(ImportJob(user_id="u2", source_id="s1"))
-    assert list(runs.follow("u2", "s1"))[-1] == ("error", SourceFailed(detail="找不到这份资料", code="source_not_found"))
+    assert list(runs.follow("u2", "s1"))[-1] == ("error", SourceFailed(detail="未找到该资料", code="source_not_found"))
     # a fresh runner (e.g. after a restart) tells the end from the stored state
     again = list(InlineSourceRuns(deps()).follow("u1", "s1"))
     assert again[-1][0] == "done" and again[-1][1] == first[-1][1]
@@ -319,7 +319,7 @@ def test_a_402_while_building_the_toc_falls_back_to_pages_and_stays_usable(env, 
         assert store.sections(conn, "u1", "s1") and store.chunks_of(conn, "u1", ["s1"])
 
 
-BUDGET_LINE = "今天的花费到了上限 $1.00，这份资料没有读完。可以在设置里调高。"
+BUDGET_LINE = "今日花费已达上限 $1.00，资料未读取完毕。可在设置中调高上限。"
 
 
 def _over_budget() -> BudgetExceededError:
@@ -441,7 +441,7 @@ def test_printed_offset_glossary_and_checked_depths_are_stored(env):
     assert "<<<资料内容开始>>>" in llm.prompts["sources.glossary"]
     with pool.connection() as conn:
         secs = store.sections(conn, "u1", "s1")
-    assert [(s.title, s.depth) for s in secs] == [("前面的页", 0), ("1 Intro", 0),
+    assert [(s.title, s.depth) for s in secs] == [("前置页面", 0), ("1 Intro", 0),
                                                   ("1.1 Problem", 1), ("2 Method", 0)]
     assert secs[2].parent_id == secs[1].section_id
     assert any("编号" in d for d in row.progress["diagnostics"])

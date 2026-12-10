@@ -1,11 +1,10 @@
 /**
  * The small knowledge cloud of 今天: a live miniature of the 知识图谱 page itself (user ruling 2026-10-21). One persistent
  * node, made once per open sidebar and moved (never rebuilt) when 今天 redraws: the `.ew-mini` box (click -> the
- * big map). A failed read shows the one 没能读到，重试 line of the goal rows under it (same store). One GraphCloud in
+ * big map). A failed read shows the one 未能读取，请重试 line of the goal rows under it (same store). One GraphCloud in
  * small mode (the page's own renderer, Sigma.js: same scene, layout and colours; no text at all, the whole graph fitted
  * into the box, no gestures) runs in the box for the life of the view and draws the GraphStore of the goal rows under
- * it (GET /wiki/graph, read when the
- * box is on screen and again when the last read is old): the thumbnail changes whenever the graph does. Its colours are
+ * it (GET /wiki/graph, read when the box is shown and when the wiki changes). Its colours are
  * re-read on Obsidian's css-change, and it is destroyed on close.
  */
 import { el } from "../../ui/ew";
@@ -66,8 +65,9 @@ export class MiniCloud {
 
   /** Called after every redraw of 今天 (the nodes may have moved): follows a rebuilt store, reads it once when shown. */
   sync(): void {
-    if (this.destroyed || !this.root.isConnected) return;
-    this.goals.sync();                                   // reads the graph (once, and again when it is old)
+    if (this.destroyed) return;
+    this.goals.sync();
+    if (!this.root.isConnected) return;
     const current = this.goals.graphStore;
     if (current !== this.store) {
       this.unsubStore();

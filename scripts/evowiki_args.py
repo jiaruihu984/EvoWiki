@@ -7,6 +7,7 @@ from pathlib import Path
 from launcher_i18n import cli_format, cli_text, default_language, set_language
 
 BACKEND_PORT = 8002
+DEFAULT_VAULT_NAME = "EvoWiki"
 
 
 def add_backup_commands(commands, *, list_name: str = "list", epilog: str | None = None) -> None:
@@ -34,6 +35,8 @@ def launcher_parser(*, wrapper: bool = False, root: Path | None = None) -> argpa
         commands.add_parser("init", help="create first-run configuration and the default vault", epilog=epilog)
         commands.add_parser("doctor", help="check installed tools and configuration", epilog=epilog)
         add_backup_commands(commands, list_name="backups", epilog=epilog)
+        update = commands.add_parser("update", help="pull the latest release and restart the service", epilog=epilog)
+        update.add_argument("--port", type=int, default=BACKEND_PORT)
     for command in ("up", "preflight"):
         up = commands.add_parser(command, help="start or inspect the owned runtime", epilog=epilog)
         up.add_argument("--port", type=int, default=BACKEND_PORT)
@@ -77,7 +80,7 @@ def parse_launcher_args(argv: list[str] | None = None, *, wrapper: bool = False,
             parser.error(cli_text("--resume 只能和 --from live 一起用"))
         if args.root is not None and args.from_ == "live":
             parser.error(cli_text("--from live 和 --root 不能同时用"))
-    if wrapper and args.root is not None and args.cmd in ("setup", "init", "doctor", "backup", "backups", "restore-check", "restore"):
+    if wrapper and args.root is not None and args.cmd in ("setup", "init", "doctor", "update", "backup", "backups", "restore-check", "restore"):
         parser.error("--root only applies to lifecycle commands; configuration belongs to the main checkout")
     return args
 

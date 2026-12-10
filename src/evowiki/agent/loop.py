@@ -51,7 +51,7 @@ from evowiki.llm.usage import BudgetExceededError
 
 log = logging.getLogger(__name__)
 
-StopReason = Literal["answered", "finished", "tool_cap", "no_tool_calls", "paused"]
+StopReason = Literal["answered", "finished", "tool_cap", "no_tool_calls", "paused", "repeated_error"]
 # the paused call's result until the learner's next message resumes the run (never sent)
 PLACEHOLDER = ""
 # model-facing: a second pausing call in the batch that already asked
@@ -95,7 +95,7 @@ class Resume:
 @dataclass(frozen=True)
 class LoopResult:
     stop: StopReason
-    text: str                                  # the answer (stop == "answered"), else the last reply text
+    text: str                                  # repeated_error: the tool's error, else the last reply text
     calls: tuple[LLMCall, ...]
     tool_calls: int                            # tools executed (refused ones not counted)
     messages: tuple[ChatMessage, ...]          # full, un-elided history
@@ -208,6 +208,8 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
     calls: list[LLMCall] = []
     aged: dict[int, int] = {}        # index of a long read result / a write call -> its turn
     executed = nudges = turns = truncated = 0
+    last_error: tuple[str, str] | None = None     # (tool, error) of the last counted attempt
+    repeats = 0
     traced = spec.run_id != ""
     seq = 0                          # the run's step number: model and tool steps in one order
 
@@ -444,6 +446,13 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
                 text += rs.later  # type: ignore[union-attr]
             msgs.append(ChatMessage(role="tool", tool_call_id=tc.id, text=text, parts=result.images,
                                     is_error=result.error is not None))
+            limit = spec.stop_on_repeated_error
+            if limit and limit[0] in ("*", tc.name):
+                error = (tc.name, result.content) if result.error is not None else None
+                repeats = repeats + 1 if error == last_error else 1
+                last_error = error
+                if last_error is not None and repeats >= limit[1]:
+                    return result_of("repeated_error", last_error[1])
         if paused:                    # the run ends on its question; his next message resumes it
             return result_of("paused", turn.text)
         if only_loads and rs is not None and rs.changed() and _fold_loads(msgs, rs):

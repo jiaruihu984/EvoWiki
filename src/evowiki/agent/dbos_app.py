@@ -8,12 +8,15 @@ Confirmed against dbos 3.2.0: DBOSConfig has no `serialization_type` key; JSON i
 `postgresql://` (DBOS switches the driver to psycopg itself). Schedule backfill is per schedule
 (`automatic_backfill`, default False), not a config switch."""
 
+import logging
 from collections.abc import Sequence
 from typing import Any
 
 # dbos and SQLAlchemy are imported where they are used: `agent.durable` imports this module, and
 # the agent loop also runs in offline tools that never launch DBOS
 from psycopg.conninfo import conninfo_to_dict
+
+log = logging.getLogger(__name__)
 
 SYSTEM_SCHEMA = "dbos"
 # b3-11: agent loops record cancellation checkpoints before model calls and tools.
@@ -171,6 +174,30 @@ def workflow_status(workflow_id: str) -> str | None:
     from dbos._dbos import _get_dbos_instance
     st = _get_dbos_instance()._sys_db.get_workflow_status(workflow_id)
     return None if st is None else st["status"]
+
+
+def sweep_foreign() -> list[str]:
+    """After launch: cancels every PENDING / ENQUEUED workflow of another app version. DBOS recovers
+    only its own version's work, yet counts every pending workflow against a queue's limit, so a
+    leftover from before an upgrade would hold its queue slot forever (a user's page queue, the one
+    import slot, a user's wrap-ups). Returns the cancelled ids. Runs in a worker thread: DBOS refuses
+    its sync API on an event-loop thread."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from dbos import DBOS
+
+    def sweep() -> list[str]:
+        mine, out = app_version(), []
+        for w in DBOS.list_workflows(status=["PENDING", "ENQUEUED"], load_input=False,
+                                     load_output=False):
+            if w.app_version != mine:
+                DBOS.cancel_workflow(w.workflow_id)
+                log.warning("workflow %s (app version %s) can never finish: cancelled",
+                            w.workflow_id, w.app_version)
+                out.append(w.workflow_id)
+        return out
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(sweep).result()
 
 
 def app_version() -> str:

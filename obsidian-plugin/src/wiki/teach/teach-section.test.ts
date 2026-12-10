@@ -71,7 +71,7 @@ describe("mountExemplarSection: 样板页", () => {
     await flush();
     expect(n.api.calls[n.api.calls.length - 1]).toEqual({ method: "deleteExemplar", args: ["ex1", 2] });
     expect(n.ex.querySelector(".ew-rule")).toBeNull();
-    expect(n.ex.textContent).toContain("还没有样板页。");
+    expect(n.ex.textContent).toContain("暂无样板页。");
   });
 
   it("unconfigured: needsSettings, nothing sent, no retry button, no notice", async () => {
@@ -88,8 +88,8 @@ describe("mountExemplarSection: 样板页", () => {
     api.failNext("teachSpec", new ApiError(500, "secret detail"));
     const m = mount({ api });
     await flush();
-    expect(m.ex.querySelector(".ew-row > .ew-muted")?.textContent).toBe("没能完成，请再试一次。");
-    expect(ewNotices()).toEqual(["没能完成，请再试一次。"]);
+    expect(m.ex.querySelector(".ew-row > .ew-muted")?.textContent).toBe("未能完成，请重试。");
+    expect(ewNotices()).toEqual(["未能完成，请重试。"]);
     expect(m.ex.textContent).not.toContain("secret detail");
     m.btn("retry-teach")!.click();
     await flush();

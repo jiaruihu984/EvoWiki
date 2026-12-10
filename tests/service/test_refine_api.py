@@ -208,3 +208,19 @@ def test_an_image_asset_is_stored_on_postgres_and_served_as_its_base64(wiki, ser
     assert base64.b64decode(r.text)[8:12] == b"WEBP"
     page = PageOut.model_validate(client.post(f"/wiki/pages/{pid}/open", headers=H("u1")).json())
     assert f"```evowiki-image\nasset: {meta.asset_id}\n" in next(s for s in page.sections if s.id == "s2").body
+
+
+def test_a_refine_run_the_startup_sweep_closed_ends_its_job(wiki, services, deep):
+    """Its job would otherwise show a running stage and refuse the page's next refine for half an
+    hour."""
+    from evowiki.service.refine_runs import fail_swept_job
+    from evowiki.wikiapp.page_run_store import PageRunRow
+    pid = plain_page(wiki, services)
+    job = services.deep.start("u1", pid, "user")
+    services.deep.jobs.save("u1", job.model_copy(update={"stage": "write"}))
+    row = PageRunRow(run_id="run1", user_id="u1", page_id=pid, n=1, kind="refine", origin="background",
+                     status="writing", job={"refine": {"job": job.model_dump(mode="json")}},
+                     started_at=T0)
+    fail_swept_job(services, row)
+    assert services.deep.jobs.latest("u1", pid).stage == "failed"
+    assert services.deep.running("u1", pid) is None

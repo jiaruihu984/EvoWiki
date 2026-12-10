@@ -69,7 +69,6 @@ ALL = [
      "total": 3, "right": 2, "missed": [0], "timeMs": 42000, "hintsUsed": 1},   # 9
     {"type": "route", "block": None, "node": "route#0", "option": "visual", "next": "先看图",
      "preference": "teaching_mode", "revision": 7},                            # 10
-    {"type": "request", "block": None, "node": "flashcards#0", "what": "more", "revision": 8},  # 11
 ]
 
 
@@ -103,8 +102,7 @@ def test_every_event_kind_is_graded_and_reported(env):
                   (3, "k", True, "server"), (4, "score", False, "server"),
                   (5, "k", True, "server"), (6, "score", True, "server"),
                   (7, "k", True, "client"), (8, "signal", None, "client"),
-                  (9, "signal", None, None), (10, "signal", None, None),
-                  (11, "signal", None, None)]
+                  (9, "signal", None, None), (10, "signal", None, None)]
     assert (out.right, out.total) == (6, 8)
     assert [(c.case, c.right, c.total) for c in out.cases] == [("sign", 0, 1)]
     obs = observes(env)
@@ -122,7 +120,7 @@ def test_every_event_kind_is_graded_and_reported(env):
     assert sig.signal_id == out.signal_id and sig.outcome == pytest.approx(6 / 8)
     assert "测验答对 6/8" in sig.text and "dq 第 1 轮完成 2/3" in sig.text
     assert "route#0 选了「看图」→先看图（偏好 teaching_mode = \"visual\"）" in sig.text
-    assert "flashcards#0 要更多（more）" in sig.text and 'lab free：{"x": 2}' in sig.text
+    assert 'lab free：{"x": 2}' in sig.text
 
 
 def test_resent_events_are_duplicates_and_never_counted_twice(env):
@@ -278,7 +276,6 @@ def test_progress_is_stored_only_when_newer(env):
     {"type": "route", "node": "route#0", "option": "visual", "preference": None, "revision": 1},
     {"type": "route", "node": "dq", "option": "visual", "revision": 1},
     {"type": "summary", "node": "pager#0", "attempt": 1, "revision": 1},
-    {"type": "request", "node": "nope", "what": "more", "revision": 1},
 ])
 def test_an_event_the_block_lacks_refuses_the_whole_post(env, ev):
     pid = organized(env)
@@ -298,7 +295,6 @@ def test_input_shapes():
     for bad in ({"type": "item", "node": "dq", "revision": 1},                     # no kind/item
                 {"type": "summary", "node": "dq", "revision": 1},                  # no attempt
                 {"type": "route", "node": "r", "revision": 1},                     # no option
-                {"type": "request", "node": "r", "revision": 1},                   # no what
                 {**item("lab", "app", "x", "y" * 2001)},                           # response size
                 {**item("dq", "quiz", 0, 1), "extra": 1},
                 {**item("dq", "quiz", 0, 1), "session": "ABCDEF12"},                # not lower hex
@@ -349,8 +345,9 @@ def test_cells_unknown_to_k_only_score(env):
     assert out.events[0].status == "score" and out.events[0].answer_ref is None
 
 
-def _requests(n: int, base: int) -> list[dict]:
-    return [{"type": "request", "node": "flashcards#0", "what": "more", "revision": base + i}
+def _routes(n: int, base: int) -> list[dict]:
+    return [{"type": "route", "node": "route#0", "option": "visual", "preference": "teaching_mode",
+             "revision": base + i}
             for i in range(n)]
 
 
@@ -359,10 +356,10 @@ def test_event_lines_come_first_and_must_fit_the_signal(env):
     pid = organized(env)
     store, aid = stored(pid, block=V2)
     prog = MemoryProgressStore()
-    head, line = "交互结果《v2 练习》", "flashcards#0 要更多（more）"
+    head, line = "交互结果《v2 练习》", "route#0 选了「看图」→先看图（偏好 teaching_mode = \"visual\"）"
     n = max(k for k in range(1, 200) if len("；".join([head] + [line] * k)) <= SIGNAL_TEXT_MAX)
     big_state = {"s": "x" * 3900}
-    out = post(env, store, prog, aid, [ALL[0]] + _requests(n, 100), state=big_state)
+    out = post(env, store, prog, aid, [ALL[0]] + _routes(n, 100), state=big_state)
     sig = last_signal(env)
     assert sig.signal_id == out.signal_id and len(sig.text) == SIGNAL_TEXT_MAX
     assert sig.text.startswith("；".join([head] + [line] * n))     # every event line kept
@@ -370,7 +367,7 @@ def test_event_lines_come_first_and_must_fit_the_signal(env):
     before = (len(env[0].aspect_log("u1")), len(env[0]._wiki["u1"]),
               {k: dict(v) for k, v in prog.events.items()})
     with pytest.raises(WikiInvalid):
-        post(env, store, prog, aid, [ALL[1]] + _requests(n + 1, 1000),
+        post(env, store, prog, aid, [ALL[1]] + _routes(n + 1, 1000),
              progress={"revision": 3, "data": {"v": 2}})
     assert (len(env[0].aspect_log("u1")), len(env[0]._wiki["u1"]),
               {k: dict(v) for k, v in prog.events.items()}) == before

@@ -75,13 +75,13 @@ def test_undo_of_an_older_fit_is_refused_while_a_newer_one_holds_its_values():
     infer = registry.infer_for(store, U)
     assert infer.slip == pytest.approx(0.2) and infer.guess_scale == pytest.approx(1.0)
     rows = {r.patch_id: r for r in c.changes(U, DATA)}
-    assert rows["p1"].can_undo and rows["p2"].effect_line == "你撤销了"
+    assert rows["p1"].can_undo and rows["p2"].effect_line == "你已撤销"
     c.undo(U, "p1", now=T + timedelta(days=3))
     assert registry.infer_for(store, U).slip == pytest.approx(InferParams().slip)
     (pt,) = l2.outcome_points(U, "p1")
     assert pt.note == NOTE_USER_UNDO and pt.verdict == "pending"
     row = next(r for r in c.changes(U, DATA) if r.patch_id == "p1")
-    assert row.status == "rolled_back" and row.effect_line == "你撤销了"
+    assert row.status == "rolled_back" and row.effect_line == "你已撤销"
 
 
 def test_a_user_undo_after_a_harmful_point_is_not_called_automatic():
@@ -90,7 +90,7 @@ def test_a_user_undo_after_a_harmful_point_is_not_called_automatic():
     c = _cycle(store, l2)
     c.undo(U, "p2", now=T + timedelta(days=3))
     row = next(r for r in c.changes(U, DATA) if r.patch_id == "p2")
-    assert row.effect_line == "你撤销了"
+    assert row.effect_line == "你已撤销"
     assert l2.outcome_points(U, "p2")[-1].note == NOTE_USER_UNDO
 
 
@@ -135,7 +135,7 @@ def test_method_undo_writes_the_user_point_and_the_list_keeps_the_newest_points(
     assert len(row.effect) == MAX_SHOWN_POINTS and row.effect[-1].at == T + timedelta(hours=24)
     c.undo_method(U, "a2_x", now=T + timedelta(days=2))
     row = next(r for r in c.changes(U, DATA) if r.patch_id == "a2_x")
-    assert row.effect_line == "你撤销了" and row.effect[-1].note == NOTE_USER_UNDO
+    assert row.effect_line == "你已撤销" and row.effect[-1].note == NOTE_USER_UNDO
 
 
 def test_accepted_patches_are_not_measured_without_new_evidence(monkeypatch):

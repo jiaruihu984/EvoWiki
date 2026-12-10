@@ -179,7 +179,7 @@ def test_split_undo_is_refused_when_a_later_path_edit_used_a_new_row(env):
     out = go(env, "page_split", {"path_id": PATH_ID, "page_key": P2, "pages": parts(A, B)})
     new_key = row_keys(env)[1]
     go(env, "path_edit", {"path_id": PATH_ID, "op": "reorder", "pages": [{"key": new_key}]})                                      # (already first? moves it)
-    with pytest.raises(NotDecidable, match="后面的路径修改"):
+    with pytest.raises(NotDecidable, match="后续的路径修改"):
         env.ledger.undo("u1", out.action_id)
     assert row_keys(env)[0] == new_key and env.fakes.cancels == []
 
@@ -191,7 +191,7 @@ def test_split_undo_is_refused_when_a_new_page_is_finished(env):
     rec = snap.state.pages[pid].model_copy(update={"done": True})
     env.repo.commit(snap, Commit(wiki=[WikiEvent(event_id=env.ids("wev"), ts=NOW,
                                                  body=PageSaved(record=rec, action="done"))]))
-    with pytest.raises(NotDecidable, match="已经学完"):
+    with pytest.raises(NotDecidable, match="已学完"):
         env.ledger.undo("u1", out.action_id)
 
 
@@ -283,7 +283,7 @@ def test_page_new_in_the_path_at_an_index_and_undo_removes_it(env):
 def test_page_new_for_a_node_the_path_already_shows_is_refused(env):
     out = go(env, "page_new", {"mode": "page", "path_id": PATH_ID,
                                "pages": [{"title": "第 1 页", "node_id": "n1"}]})
-    assert out.status == "failed" and "已经有页" in out.detail
+    assert out.status == "failed" and "已有页面" in out.detail
     assert env.fakes.requests == []
 
 
@@ -442,7 +442,7 @@ def test_an_original_edited_while_the_merge_waited_stops_it_and_keeps_both(env):
     assert ex.settle("u1", env.ledger.get("u1", out.action_id)) is True
     assert not state(env).trashed_pages                       # nothing moved
     row = env.ledger.get("u1", out.action_id)
-    assert row.status == "executed" and "「页甲」又改过" in row.detail and can_undo(row)
+    assert row.status == "executed" and "「页甲」已有修改" in row.detail and can_undo(row)
     assert ex.settle("u1", row) is False                      # stopped once, not retried
     env.ledger.undo("u1", out.action_id)
     assert state(env).trashed_pages == {new}                  # the learner chose the originals
@@ -589,7 +589,7 @@ def test_practice_on_a_changed_page_is_re_anchored_and_undo_after_an_edit_is_ref
     assert out.status == "executed", out.detail
     assert _body(env, a).startswith("改写过了\n\n```evoui")
     _edit(env, a, body="又改了一次")
-    with pytest.raises(NotDecidable, match="又改过"):
+    with pytest.raises(NotDecidable, match="已有修改"):
         env.ledger.undo("u1", out.action_id)
 
 
@@ -618,7 +618,7 @@ def test_a_draft_whose_section_was_renamed_is_stale_and_redraft_composes_it_agai
 
 def test_practice_on_an_unwritten_page_or_a_bad_kind_is_refused(env):
     a, _ = _two_pages(env)
-    with pytest.raises(ActionRefused, match="还没写好"):
+    with pytest.raises(ActionRefused, match="尚未完成写作"):
         env.practice.compose("u1", a, "card", "", "k:unwritten")
     assert go(env, "page_practice", {"page_id": a, "kind": "dance"}).status == "failed"
     assert env.assets.rows == {}
@@ -658,7 +658,7 @@ def test_path_edit_draft_drops_a_row_from_the_move(env):
 
 def test_path_edit_refusals_and_noop(env):
     noop = go(env, "path_edit", {"path_id": PATH_ID, "op": "reorder", "pages": [{"key": P1}]})
-    assert noop.status == "failed" and "已经是这个顺序" in noop.detail
+    assert noop.status == "failed" and "已是该顺序" in noop.detail
     gone = go(env, "path_edit", {"path_id": PATH_ID, "op": "reorder", "pages": [{"key": "x"}]})
     assert gone.status == "failed" and gone.detail == STALE_DETAIL
     assert go(env, "path_edit", {"path_id": "nope", "op": "reorder", "pages": [{"key": P1}]}).status == "failed"
@@ -668,7 +668,7 @@ def test_path_edit_refusals_and_noop(env):
 def test_reorder_undo_is_refused_after_a_later_edit_of_a_moved_row(env):
     out = go(env, "path_edit", {"path_id": PATH_ID, "op": "reorder", "pages": [{"key": P3}]})
     go(env, "path_edit", {"path_id": PATH_ID, "op": "postpone", "pages": [{"key": P3}]})
-    with pytest.raises(NotDecidable, match="后面的路径修改"):
+    with pytest.raises(NotDecidable, match="后续的路径修改"):
         env.ledger.undo("u1", out.action_id)
 
 
@@ -713,7 +713,7 @@ def test_deadline_refusals(env):
     first = go(env, "goal_deadline", {"goal_id": PATH_ID, "deadline": "2026-12-01"})
     assert go(env, "goal_deadline", {"goal_id": PATH_ID, "deadline": "2026-12-01"}).status == "failed"
     go(env, "goal_deadline", {"goal_id": PATH_ID, "deadline": "2026-12-05"})
-    with pytest.raises(NotDecidable, match="又改过"):
+    with pytest.raises(NotDecidable, match="已有修改"):
         env.ledger.undo("u1", first.action_id)
 
 
@@ -734,10 +734,10 @@ def test_pause_and_resume_use_the_bots_parked_goal_state(env):
     with env.pool.connection() as conn:                    # B5's rule: a parked goal has no card
         assert load_facts(conn, "u1", now=NOW, settings=BotSettings()).goals == ()
     again = go(env, "goal_pause", {"goal_id": PATH_ID, "paused": True})
-    assert again.status == "failed" and "已经是暂停" in again.detail
+    assert again.status == "failed" and "已暂停" in again.detail
     resumed = go(env, "goal_pause", {"goal_id": PATH_ID, "paused": False})
     assert resumed.status == "executed" and _parked(env) == set()
-    with pytest.raises(NotDecidable, match="又改过"):          # the pause was lifted since
+    with pytest.raises(NotDecidable, match="已有修改"):          # the pause was lifted since
         env.ledger.undo("u1", out.action_id)
     assert env.ledger.undo("u1", resumed.action_id).status == "undone"
     assert _parked(env) == {PATH_ID}
@@ -913,7 +913,7 @@ def test_goal_new_whose_full_import_cannot_start_is_executed_with_a_note(env):
     sid, out = _goal_from_attachment(env, _Runs(fail=True))
     assert out.status == "executed", out.detail                 # the goal is made
     assert out.result["draft_id"] in state(env).drafts
-    assert out.result["note"] == "目标建好了，但资料没能开始整理"
+    assert out.result["note"] == "目标已创建，但资料未能开始整理"
     with env.pool.connection() as conn:
         row = source_store.get_source(conn, "u1", sid)
     assert row.progress["end"] == "error" and row.progress["detail"] == MSG_NOT_STARTED
@@ -926,7 +926,7 @@ def test_goal_new_with_a_material_still_reading_fails_with_the_routes_text(env):
     env.scripts["s"] = s
     before = set(state(env).drafts)
     out = go(env, "goal_new", {"goal": "学向量", "source_ids": [sid], "blocks": BOOK_BLOCKS})
-    assert out.status == "failed" and out.detail == "资料还在读，读完再开始"
+    assert out.status == "failed" and out.detail == "资料正在读取，请读取完成后再开始"
     assert s.calls() == 0 and set(state(env).drafts) == before
     with env.pool.connection() as conn:
         assert source_store.uses_of(conn, "u1", sid) == []
@@ -935,7 +935,7 @@ def test_goal_new_with_a_material_still_reading_fails_with_the_routes_text(env):
 def test_goal_new_with_an_unknown_material_fails_and_writes_nothing(env):
     before = set(state(env).drafts)
     out = go(env, "goal_new", {"goal": BY_BOOK, "source_ids": ["nope"], "blocks": BOOK_BLOCKS})
-    assert out.status == "failed" and out.detail == "找不到这份资料"
+    assert out.status == "failed" and out.detail == "未找到该资料"
     assert set(state(env).drafts) == before
 
 
@@ -957,7 +957,7 @@ def test_goal_new_reports_an_unusable_material_before_the_model_check(pool):
                          content={"goal": "学", "source_ids": [sid], "blocks": BOOK_BLOCKS},
                          key="g1")
     out = ledger.approve("u1", row.action_id)
-    assert out.status == "failed" and out.detail == "资料还在读，读完再开始"
+    assert out.status == "failed" and out.detail == "资料正在读取，请读取完成后再开始"
 
 
 def test_load_materials_with_no_ids_opens_no_connection():
@@ -1067,7 +1067,7 @@ def test_a_big_goal_without_a_path_is_refused_not_ignored(env):
     for kind, content in (("goal_deadline", {"goal_id": "map-empty", "deadline": "2026-11-03"}),
                           ("goal_pause", {"goal_id": "map-empty", "paused": True})):
         out = go(env, kind, content)
-        assert out.status == "failed" and "还没有开始学" in out.detail
+        assert out.status == "failed" and "尚未开始学习" in out.detail
 
 
 def test_undone_split_and_new_page_leave_the_graph_as_before(env):
@@ -1086,7 +1086,7 @@ def test_undo_is_refused_when_a_created_node_is_used_elsewhere(env):
     out = go(env, "page_new", {"mode": "page", "path_id": PATH_ID, "pages": [A]})
     node = out.undo["nodes"][0]
     go(env, "page_new", {"mode": "page", "pages": [{"title": "借用", "node_id": node}]})
-    with pytest.raises(NotDecidable, match="别处用到"):
+    with pytest.raises(NotDecidable, match="其他位置使用"):
         env.ledger.undo("u1", out.action_id)
     assert len(row_keys(env)) == 4
 
@@ -1156,7 +1156,7 @@ def test_a_path_action_without_path_seen_is_refused(env):
             ("page_new", {"mode": "page", "path_id": PATH_ID, "pages": [A]}),
             ("path_edit", {"path_id": PATH_ID, "op": "reorder", "pages": [{"key": P3}]})):
         out = go(env, kind, content, seen=False)
-        assert out.status == "failed" and "没有记下提议时的路径" in out.detail, kind
+        assert out.status == "failed" and "未记录提议时的路径" in out.detail, kind
     assert row_keys(env) == [P1, P2, P3] and env.fakes.requests == []
 
 
@@ -1172,7 +1172,7 @@ def test_path_actions_use_the_path_scope_and_the_router_refuses_unknown_ops(env)
     row = type("R", (), {"content": {"op": "shuffle"}})()
     with env.pool.connection() as conn:
         for call in (lambda: router.execute("u1", row, None), lambda: router.undo(conn, "u1", row)):
-            with pytest.raises(ActionRefused, match="不认识"):
+            with pytest.raises(ActionRefused, match="无法识别"):
                 call()
 
 
@@ -1213,5 +1213,5 @@ def test_goal_limits_replace_the_record_and_undo_puts_them_back(env):
     assert state(env).maps[m.map_id].limits == ("尽快读到第一页",)
     again = go(env, "goal_limits", {"goal_id": m.map_id, "limits": ["只用 Windows"]}, **now)
     go(env, "goal_limits", {"goal_id": m.map_id, "limits": []}, **now)
-    with pytest.raises(NotDecidable, match="之后又改过了"):
+    with pytest.raises(NotDecidable, match="此后已有修改"):
         env.ledger.undo("u1", again.action_id)

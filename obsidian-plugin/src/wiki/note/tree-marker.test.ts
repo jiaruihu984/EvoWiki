@@ -16,7 +16,7 @@ describe("TreeMarker", () => {
     const m = new TreeMarker();
     m.set("p1", "EvoWiki/统计/均值.md");
     expect(m.marked()).toEqual(["EvoWiki/统计/均值.md"]);
-    expect(a.querySelector(".ew-writing-mark")?.textContent).toBe("生成中");
+    expect(a.querySelector(".ew-writing-mark")?.textContent).toBe("正在生成");
     expect(b.classList.contains("ew-writing")).toBe(false);
     m.clear("p1");
     expect(m.marked()).toEqual([]);

@@ -109,3 +109,20 @@ def test_digest_updates_only_changed_objects_and_tracks_full_input(pool, t0):
         assert dreaming.get(conn, "u", "object", "pack:H1.assistant").dirty
     assert update_object_digests(pool, "u", gateway, None, now=t0 + timedelta(days=1)) == 1
     assert len(gateway.calls) == 2
+
+
+def test_a_page_of_long_entries_fits_one_tool_result_and_next_cursor_reads_the_rest():
+    import json
+
+    from evowiki.agent.tools import ToolResult
+    records = [{"exp_id": str(i), "situation": "长" * 3000, "evidence": {}} for i in range(20)]
+    dossiers = build_dossiers([], [], records, [], [])
+    seen, cursor = [], 0
+    while True:
+        page = read_page(dossiers, user_id="u", limit=20, cursor=cursor)
+        ToolResult(content=json.dumps(page, ensure_ascii=False))      # within its 12000 chars
+        seen += [i["id"] for i in page["items"]]
+        if not page["has_more"]:
+            break
+        cursor = page["next_cursor"]
+    assert sorted(seen) == sorted(f"experience:{i}" for i in range(20)) and len(seen) == 20

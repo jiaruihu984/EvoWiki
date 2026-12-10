@@ -124,7 +124,7 @@ def test_a_bot_cycle_records_its_trigger_and_its_changes_say_so(oc):
     assert rec.trigger == "bot" and rec.result["bot_trigger_id"] == "btr_1"
     assert rec.result["trigger"] == "bot" and rec.result["patch_ids"] == list(res.patch_ids)
     (ch,) = c.changes(U, _data(events, dom))
-    assert ch.why.startswith("之前总觉得你比实际更")     # the plain reason; the Bot's reason is no longer prefixed
+    assert ch.why.startswith("此前对你的掌握程度估计偏高")     # the plain reason; the Bot's reason is no longer prefixed
     other = MemoryRsiStore()
     _cycle(other).run(U, _data(events, dom), trigger="manual", now=NOW)
     (plain,) = _cycle(other).changes(U, _data(events, dom))
@@ -156,7 +156,7 @@ def test_manual_run_accepts_then_undo(oc):
     (ch,) = c.changes(U, _data(events, dom))
     assert ch.track == "A" and ch.can_undo and ch.patch_id == pid
     assert "你自己说的话" in ch.summary
-    assert ch.why == "之前总觉得你比实际更会，这样调一下更准"
+    assert ch.why == "此前对你的掌握程度估计偏高，调整后更准确"
     assert ch.signals[1].endswith("道题") and ch.before.startswith("确认题预测误差")
     assert float(ch.after) < float(ch.before.rsplit(" ", 1)[1])
 

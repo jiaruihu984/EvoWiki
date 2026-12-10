@@ -3,7 +3,8 @@
  * Reads only (the active file's cached text and frontmatter); nothing here sends anything. No app API is touched at
  * construction: listeners exist only between onActiveChange and its returned unsubscribe.
  */
-import { type App, type Component, MarkdownRenderer, TFile } from "obsidian";
+import { type App, type Component, TFile } from "obsidian";
+import { finishMath, renderMarkdown } from "../ui/render-markdown";
 import { readConceptId } from "../concept/mapping";
 import { isInternalPath } from "../notes/note-format";
 import { isSupportedName } from "../wiki/sources/sources-copy";
@@ -68,7 +69,7 @@ export function createObsidianHost(app: App, conceptName: (id: string) => string
       return () => { app.workspace.offref(opened); app.workspace.offref(leaf); app.metadataCache.offref(changed); };
     },
     // Remote media (images, frames, audio/video) never load: see safe-markdown.ts.
-    renderMarkdown(el, md, owner, waitMs) { return renderMarkdownSafely((m, into) => MarkdownRenderer.render(app, m, into, "", owner), el, md, waitMs); },
+    renderMarkdown(el, md, owner, waitMs) { return renderMarkdownSafely((m, into) => renderMarkdown(app, m, into, owner), el, md, waitMs).then(() => finishMath(el)); },
     conceptName,
     async readDropped(text) {
       const ref = droppedVaultPath(text);
@@ -79,7 +80,7 @@ export function createObsidianHost(app: App, conceptName: (id: string) => string
       if (!isSupportedName(f.name)) return "unreadable";
       try { return new File([await app.vault.readBinary(f)], f.name); } catch { return "unreadable"; }
     },
-    openSettings() { openEvoWikiSettings(app); },
+    openSettings() { openEvoWikiSettings(app, "usage-limit"); },
     openSource(src) {
       const pageId = src.page_id ?? "";
       const url = src.url ?? "";

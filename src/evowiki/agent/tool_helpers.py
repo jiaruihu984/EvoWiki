@@ -10,7 +10,10 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from evowiki.agent.errors import Cancelled
 from evowiki.agent.tools import ToolCategory, ToolEffect, ToolResult, ToolSpec, ToolTier
+from evowiki.llm.deadline import RequestCancelled
+from evowiki.llm.usage import BudgetExceededError
 
 HARD_CAP = 11000             # below ToolResult.content's 12000, leaves room for the cut marker
 ERROR_CHARS = 300
@@ -32,8 +35,8 @@ def clip(text: str, limit: int) -> str:
     return text[: max(0, limit - len(marker))] + marker
 
 
-def fail(message: str) -> ToolResult:
-    msg = clip(message, ERROR_CHARS)
+def fail(message: str, *, limit: int = ERROR_CHARS) -> ToolResult:
+    msg = clip(message, limit)
     return ToolResult(content=f"错误：{msg}", error=msg)
 
 
@@ -65,6 +68,8 @@ def run_guarded[A: BaseModel](args_model: type[A], args: dict[str, Any],
         return fail(f"参数不合法：{_errors(e)}")
     try:
         r = body(parsed)
+    except (BudgetExceededError, Cancelled, RequestCancelled):
+        raise                   # the run's own stop, not the tool's failure (`loop.run_tool`)
     except Exception as e:  # noqa: BLE001 — a tool must never raise into the loop
         return fail(f"{type(e).__name__}: {e}")
     if len(r.content) > HARD_CAP:

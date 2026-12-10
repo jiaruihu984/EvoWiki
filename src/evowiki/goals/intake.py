@@ -95,6 +95,7 @@ class ConceptRef(BaseModel):
     prereqs: tuple[str, ...] = ()
     subitems: tuple[Subitem, ...] = ()
     definition: str = ""            # the one line it was split with ("" when there is none)
+    atomic: bool | None = None      # judged a single point (True), a block to split (False), not judged (None)
 
 
 class IntakeConcept(ConceptRef):
@@ -105,7 +106,7 @@ class IntakeConcept(ConceptRef):
     target: bool = False
     reused: bool = False
     in_goal: str = ""
-    atomic: bool | None = None      # a one-level split's call (None: not written)
+    # atomic: a one-level split's call (None: not written)
     question: str = ""              # the question its page answers (only when the split asked)
 
 
@@ -451,6 +452,7 @@ DECOMPOSE_GUIDE = """⟦g:decompose⟧- 范围以要拆的这一块为准：它�
 # Only when existing wiki nodes are listed (CREATE: reuse by id at any level).
 REUSE_RULE = """- 上面列出的 Wiki 里已有的节点（大的领域、具体的知识点都一样）：某一部分就是其中一个时，写 "existing_id":"它的 id"，不要再建一个同样的；名字不同但其实是同一个东西，也写它的 id。它的证据和它已有的部分都会保留。这一块同样需要、上面已经有的知识点也列进来。
 - 怎么算同一个：学的是同一件事，换个对象只是数值或例子不同，也算同一个，差异留给页面讲（比如给卡车和轿车选轮胎、测胎压，都写已有的 id）。讲的就是这个对象自己的才分开（比如一款车的外观、它有哪些型号、它的发动机构造，每款车都不一样）：这类新列一个，名字写明对象。
+- 范围也要一样大：这一部分要包含好几个知识点、已有的是其中一个具体的点（标着「一个具体知识点」）时，不算同一个，要新列这一部分（atomic 写 false），那个点等拆它时再列进去；一个具体的点也不要写成一整块的 id。
 - 名字和一个已有节点一样、但其实不是同一个东西：换一个说得清区别的名字（名字一样的会被当成同一个节点）。"""
 # Relation layers (intake@v20 / intake-expand@v8, user ruling 2026-10-14): no prerequisite edge
 # from intake; an optional `recommended` between SPECIFIC points only. The counter-example is in
@@ -844,6 +846,8 @@ def _known_rows(refs: Sequence[ConceptRef], annotations: Mapping[str, str],
             bits.append("属于：" + "、".join(ref(p) for p in parents[c.id]))
         if parts.get(c.id):
             bits.append("包含：" + "、".join(ref(m) for m in parts[c.id]))
+        elif c.atomic:
+            bits.append("一个具体知识点")
         if pre.get(c.id):
             bits.append("前置：" + "、".join(
                 ref(p) + (f"「{phrase[(p, c.id)]}」" if (p, c.id) in phrase else "")

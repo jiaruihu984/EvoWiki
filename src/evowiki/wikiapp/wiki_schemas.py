@@ -643,7 +643,8 @@ class PageOut(BaseModel):
     # not organized, no sections, nothing is updated or written
     trashed: bool = False
     goal: str
-    organized: bool                      # False: call POST …/organize (SSE) first
+    organized: bool                      # an outline is available, including a partial draft
+    write: "PageWriteOut | None" = None    # a current or unfinished write of this page
     # the step once this page is read (wikiapp.progress, PageProgressOut.after); None: on no goal
     next_step: "StepOut | None" = None
     source: Literal["organizer", "fallback"] | None = None
@@ -826,7 +827,7 @@ MAX_BLOCK_EVENTS = 200
 MAX_EVENT_RESPONSE_CHARS = 2000
 MAX_PROGRESS_CHARS = 20000
 MAX_REVISION = 2_147_483_647          # block_progress.revision is a Postgres integer
-BlockEventType = Literal["item", "summary", "route", "request"]
+BlockEventType = Literal["item", "summary", "route"]
 BlockEventStatus = Literal["k", "score", "signal", "duplicate"]
 
 
@@ -867,8 +868,6 @@ class BlockEventIn(_In):
     option: Any = None
     next: str | None = Field(default=None, max_length=600)
     preference: str | None = Field(default=None, min_length=1, max_length=64)
-    # request
-    what: Literal["more"] | None = None
 
     @model_validator(mode="after")
     def _shape(self) -> "BlockEventIn":
@@ -884,13 +883,11 @@ class BlockEventIn(_In):
         elif self.type == "summary":
             if self.attempt is None:
                 raise ValueError("a summary event needs attempt")
-        elif self.type == "route":
+        else:
             if self.option is None:
                 raise ValueError("a route event needs option")
             if len(json.dumps(self.option, ensure_ascii=False)) > 600:
                 raise ValueError("option too large")
-        elif self.what is None:
-            raise ValueError("a request event needs what")
         return self
 
 
@@ -931,7 +928,7 @@ class BlockResultsIn(_In):
 
 class BlockEventOut(BaseModel):
     """`k`: graded and went into K (answer_ref set); `score`: graded, counted in right/total only;
-    `signal`: recorded in the block_result signal text (summary / route / request, or an app item
+    `signal`: recorded in the block_result signal text (summary / route, or an app item
     the app did not judge); `duplicate`: already recorded by an earlier post, skipped."""
 
     index: int                            # position in BlockResultsIn.events
@@ -1094,9 +1091,16 @@ PageState = Literal["planned", "writing", "written", "read", "mastered", "failed
 class WriteProgressOut(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    section: int                              # sections written so far
-    of: int | None = None                     # sections planned (None: not known yet)
-    pass_: int | None = Field(default=None, alias="pass")   # the writer's pass, when it has them
+    section: int                              # planned writer sections with a completed body
+    of: int | None = None                     # sections in the accepted writing plan
+    pass_: int | None = Field(default=None, alias="pass")
+
+
+class PageWriteOut(BaseModel):
+    state: Literal["writing", "failed", "stopped"]
+    draft: bool = False                   # the committed outline/sections belong to this unfinished run
+    failure: str | None = None
+    progress: WriteProgressOut | None = None
 
 
 class ReviewFirstOut(BaseModel):
@@ -1121,7 +1125,7 @@ class StepOut(BaseModel):
     diagnosis - a diagnosis round waits (`draft_id`; GET /wiki/goals/{draft_id});
     read - a written page not finished yet: open `page_id`;
     writing - the current page is being written (`progress`; attach to its run stream);
-    failed - the current page's write failed (`failure`): 重试 writes it like opening does;
+    failed - open the current page to see its failed write (`failure`) and explicitly retry;
     start_page - the next row has no page / no body yet: POST /paths/{path_id}/next (page_id None)
       or open `page_id`;
     enter_block - the current block is done, or an entered block waits for the learner to pick a
@@ -1262,7 +1266,7 @@ class WriteOut(BaseModel):
     user's other page run; `planning`: running, no outline yet; `writing`: `section` of `of`
     sections done; `done`; `failed`; `undone`: a Bot write the learner took back (the page is in
     the trash); `unwritten` (only when asked, `?unwritten=true`): no run, and the page holds no
-    content yet. `pass` is the planning pass while `planning`; `started_at`: when the run began
+    content yet. `pass` is the writing round, retained after planning; `started_at`: when the run began
     (queued: when it was queued); `cost_usd`: what the run cost (known when it ends)."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -2047,9 +2051,13 @@ class PromptStepOut(BaseModel):
 
 # ---- 真题 (materials phase 5, F): the page's exam practice, self-reports, the material's summary ----
 
-class ExamOpenItemOut(BaseModel):
-    """An item the plugin draws natively (open questions, objective ones without a key or that did
-    not fit the quiz): the reader looks at the key and reports how it went."""
+class ExamItemOut(BaseModel):
+    """One question of the page's 真题. `graded`: an objective question whose key fits its options,
+    answered on the page like a 小测 (`options` are its choices, 对 / 错 for tf); its `answer` /
+    `explanation` / `correct` come only once `answered` (today's pick, [-1] = 不知道). The others
+    (open questions, objective ones without a usable key) show the key on demand and take a
+    self-report. `answer_ref` / `section_id`: what a follow-up after a graded answer names (None
+    when the answer made no K evidence)."""
 
     item_id: str
     number: str | None                     # the printed question number, verbatim
@@ -2058,24 +2066,32 @@ class ExamOpenItemOut(BaseModel):
     options: list[str]
     kind: Literal["single", "multi", "tf", "open"]
     has_key: bool
+    graded: bool
     answer: str | None
     explanation: str | None
     source_title: str
     page: int | None                       # PDF page
     printed_page: str | None               # the number printed on that page (None: show `page`)
-    done: bool                             # reported today (right / wrong / done)
+    done: bool                             # reported or answered today
+    answered: list[int] | None = None
+    correct: list[int] | None = None
+    answer_ref: str | None = None
+    section_id: str | None = None
 
 
 class PageExamOut(BaseModel):
-    """GET /wiki/pages/{id}/exam. `asset_id`: the evoui quiz of the keyed objective items (graded by
-    POST /wiki/assets/{id}/results); None when there is none. Nothing attached: asset_id None and
-    no open items (the plugin draws nothing)."""
+    """GET /wiki/pages/{id}/exam: the page's 真题 in material order. Nothing attached: no items
+    (the plugin draws nothing)."""
 
-    asset_id: str | None
-    quiz_count: int
-    open_items: list[ExamOpenItemOut]
+    items: list[ExamItemOut]
     sources: list[str]                     # the materials' titles (the ? hover)
     frequent: bool                         # one of the page's nodes is 常考
+
+
+class ExamAnswerIn(_In):
+    """A graded question answered on the page: the option indices picked ([-1] = 不知道)."""
+
+    choice: list[int] = Field(min_length=1, max_length=26)
 
 
 class ExamSelfIn(_In):

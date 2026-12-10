@@ -273,7 +273,7 @@ export function writeLine(w: WriteOut | undefined): { text: string; pulse: boole
   }
 }
 /**
- * A page row inside a card (app.js paintWrites under .propcard): 生成中 / 等待中 / ✓ 已完成 / 未生成, no numbers. A page whose
+ * A page row inside a card (app.js paintWrites under .propcard): 正在生成 / 等待中 / ✓ 已完成 / 未生成, no numbers. A page whose
  * status was read and has no run holds its content from before (the demo: not in WRITES), or says `unwritten` (a page a split
  * made: it is written when opened); one not read yet (or whose read failed) shows nothing and keeps the card 进行中 - nothing
  * is claimed that was not seen. `done`: counts toward 已完成 k/n; `busy`: the card is still 进行中.

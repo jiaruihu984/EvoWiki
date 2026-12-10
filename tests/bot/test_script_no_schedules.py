@@ -91,6 +91,7 @@ def test_durable_runtime_passes_the_flag(monkeypatch):
     monkeypatch.setattr(page_flows, "install", lambda _deps: None)
     seen = []
     monkeypatch.setattr(deps.dbos_app, "launch", lambda *a, **k: seen.append(k))
+    monkeypatch.setattr(deps.dbos_app, "sweep_foreign", list)
     for schedules in (True, False):
         rt = deps.DurableRuntime("postgresql://x", "e", schedules=schedules)
         monkeypatch.setattr(rt, "stop", lambda: None)

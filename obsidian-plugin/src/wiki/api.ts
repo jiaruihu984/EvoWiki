@@ -33,9 +33,15 @@ import type { FileOut } from "./schema";
  * `body`: a JSON string, or an ArrayBuffer (multipart upload) whose `contentType` is also given (requestUrl takes it as
  * its own option). `binary`: the caller wants the response bytes (`bytes`); `text` is then only read for an error body.
  */
+/** A graph read may rebuild its layout. */
+export const SLOW_READ_TIMEOUT_MS = 15 * 60_000;
+/** One fast-tier key extraction for 讲课, including provider retries (it only stores its result; the player plays without keys). */
+const LECTURE_TIMEOUT_MS = 5 * 60_000;
 export interface WikiHttpRequest {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; url: string; headers: Record<string, string>; body?: string | ArrayBuffer;
   contentType?: string; binary?: boolean;
+  /** How long the caller waits instead of the transport's default (reads 20 s, writes no limit). */
+  timeoutMs?: number;
 }
 /** Resolves with any HTTP status; throws OfflineError only when the server is unreachable. */
 export interface WikiHttp { request(req: WikiHttpRequest): Promise<{ status: number; text: string; bytes?: ArrayBuffer }> }
@@ -64,7 +70,7 @@ export interface WikiApi {
   feedbackKnow(pageId: string, sid: string, artifactId?: string | null): Promise<FeedbackOut>;
   answerCheck(pageId: string, sid: string, choice: number, artifactId?: string | null): Promise<CheckAnswerOut>;
   done(pageId: string): Promise<DoneOut>;
-  /** 恢复成完整页 / 收为参考卡 (409 when the page cannot be shelved). */
+  /** 恢复为完整页 / 收为参考卡 (409 when the page cannot be shelved). */
   expand(pageId: string): Promise<ShelveOut>;
   collapse(pageId: string): Promise<ShelveOut>;
   catalog(): Promise<CatalogOut>;
@@ -212,9 +218,9 @@ export interface WikiApi {
   wantNode(nodeId: string, mapId: string): Promise<NodeActionOut>;
   /** A user edit of a learning path (move / remove / add); the server keeps it through later replans. */
   editPath(pathId: string, edit: PathEditIn): Promise<PathEditOut>;
-  /** 拆成多页: the row's node is split and its parts take the row's place; `undo` in the answer undoes it. */
+  /** 拆分为多页: the row's node is split and its parts take the row's place; `undo` in the answer undoes it. */
   splitRow(pathId: string, pageKey: string): Promise<PathEditOut>;
-  /** Takes 拆成多页 back (`change_id` = the split's `undo`): the original row again. */
+  /** Takes 拆分为多页 back (`change_id` = the split's `undo`): the original row again. */
   undoSplitRow(pathId: string, pageKey: string, changeId: string): Promise<PathEditOut>;
   // sources (资料, /wiki/sources)
   /** The live sources, newest first. */
@@ -245,13 +251,15 @@ export interface WikiApi {
   /** The original file's bytes (for pasted text: its UTF-8). */
   sourceFile(sourceId: string): Promise<ArrayBuffer>;
   // 真题 (past exam questions)
-  /** GET /wiki/pages/{id}/exam: the page's 真题练习 (the quiz asset + the questions drawn natively); 404 an unknown page. */
+  /** GET /wiki/pages/{id}/exam: the page's 真题练习; 404 an unknown page. */
   pageExam(pageId: string): Promise<PageExamOut>;
   /**
-   * POST /wiki/exam/items/{id}/self: 我答对了 / 没答对 / 我做完了. 404 an unknown item, 422 right / wrong on an item without an
+   * POST /wiki/exam/items/{id}/self: 我答对了 / 没答对 / 我已完成. 404 an unknown item, 422 right / wrong on an item without an
    * answer; a report racing another for the same item can get 409 (the caller treats it as already recorded).
    */
   examSelf(itemId: string, result: ExamSelfIn["result"]): Promise<ExamSelfOut>;
+  /** POST /wiki/exam/items/{id}/answer: a graded question answered on the page ([-1] = 不知道); duplicate: answered today. */
+  examAnswer(itemId: string, choice: number[]): Promise<ExamSelfOut>;
 }
 
 type Method = WikiHttpRequest["method"];
@@ -303,7 +311,7 @@ export class HttpWikiClient implements WikiApi {
     return this.call("POST", `${section(pageId, sid)}/pin`, { pinned });
   }
   lectureKeys(pageId: string, sid: string): Promise<SectionOut> {
-    return this.call("POST", `${section(pageId, sid)}/keys`);
+    return this.call("POST", `${section(pageId, sid)}/keys`, undefined, LECTURE_TIMEOUT_MS);
   }
   feedbackKnow(pageId: string, sid: string, artifactId?: string | null): Promise<FeedbackOut> {
     return this.call("POST", `${section(pageId, sid)}/feedback`, withArtifact({ kind: "know" }, artifactId));
@@ -446,7 +454,7 @@ export class HttpWikiClient implements WikiApi {
     return this.call("POST", "/wiki/reading", { batch_id: batchId, entries });
   }
   components(): Promise<ComponentOut[]> { return this.call("GET", "/wiki/components"); }
-  graph(): Promise<GraphOut> { return this.call("GET", "/wiki/graph"); }
+  graph(): Promise<GraphOut> { return this.call("GET", "/wiki/graph", undefined, SLOW_READ_TIMEOUT_MS); }
   splitNode(nodeId: string): Promise<SplitOut> { return this.call("POST", `${node(nodeId)}/split`); }
   wantNode(nodeId: string, mapId: string): Promise<NodeActionOut> { return this.call("POST", `${node(nodeId)}/want`, { map_id: mapId }); }
   editPath(pathId: string, edit: PathEditIn): Promise<PathEditOut> {
@@ -509,15 +517,12 @@ export class HttpWikiClient implements WikiApi {
 
   listSources(): Promise<SourceOut[]> { return this.call("GET", "/wiki/sources"); }
   getSource(sourceId: string): Promise<SourceDetail> { return this.call("GET", source(sourceId)); }
-  previewSource(id: string, offset: number): Promise<import("../generated/sources").SourcePreview> {
-    return this.call("GET", `${source(id)}/preview?offset=${offset}`);
-  }
-  searchSource(id: string, query: string): Promise<import("../generated/sources").SourceSearchOut> {
-    return this.call("POST", "/wiki/sources/search", { source_ids: [id], query });
-  }
   pageExam(pageId: string): Promise<PageExamOut> { return this.call("GET", `${page(pageId)}/exam`); }
   examSelf(itemId: string, result: ExamSelfIn["result"]): Promise<ExamSelfOut> {
     return this.call("POST", `/wiki/exam/items/${enc(itemId)}/self`, { result });
+  }
+  examAnswer(itemId: string, choice: number[]): Promise<ExamSelfOut> {
+    return this.call("POST", `/wiki/exam/items/${enc(itemId)}/answer`, { choice });
   }
   async uploadSource(input: SourceUploadIn): Promise<SourceOut> {
     const fields: [string, string][] = [];
@@ -566,8 +571,8 @@ export class HttpWikiClient implements WikiApi {
     return h;
   }
 
-  private call<T>(method: Method, path: string, body?: unknown): Promise<T> {
-    return jsonCall<T, Method>(this.http, this.config(), method, path, body);
+  private call<T>(method: Method, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
+    return jsonCall<T, Method>(this.http, this.config(), method, path, body, undefined, timeoutMs);
   }
 
   /**

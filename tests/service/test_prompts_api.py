@@ -13,6 +13,7 @@ from evowiki.bot import prompts
 from evowiki.bot.change_source import LedgerChangeSource
 from evowiki.bot.executors import PromptOverrideExecutor
 from evowiki.contracts.prompt_steps import STEPS, marked
+from evowiki.i18n import tr
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef
@@ -100,12 +101,12 @@ def test_put_stores_and_returns_edited(client, services):
 def test_put_refuses_with_the_plain_reason(client, services, text, reason):
     r = put(client, "write", text)
     assert r.status_code == 422
-    assert r.json()["detail"] == reason
+    assert r.json()["detail"] == tr(reason)
     assert pack_reader(services.pool)("u1").guidance() == {} and rows(services) == []
 
 
 def test_format_reason_wording():
-    assert prompts.FORMAT == "这里只写怎么做；输出的格式是固定的，不能在这里改。"
+    assert prompts.FORMAT == "此处仅填写执行方式；输出格式固定，不可在此修改。"
     assert prompts.validate("长" * 4000) == "长" * 4000
 
 
@@ -122,7 +123,7 @@ def test_delete_restores_the_default(client, services):
     out = PromptStepOut.model_validate(r.json())
     assert not out.edited and out.text == out.default_text == default_texts()["card"]
     assert not get_all(client)["card"].edited
-    assert [r["summary"] for r in rows(services)] == ["改了「复习卡生成」的写法", "「复习卡生成」恢复了默认写法"]
+    assert [r["summary"] for r in rows(services)] == ["已修改「复习卡生成」的写法", "已将「复习卡生成」恢复为默认写法"]
 
 
 def test_no_change_writes_no_row(client, services):
@@ -143,16 +144,16 @@ def test_put_writes_a_ledger_row_that_undo_reverts(client, services):
     row = got[1]
     assert (row["scope"], row["source"], row["level"], row["status"]) == \
         ("teaching_params", "bot", "auto_undo", "executed")
-    assert row["summary"] == "改了「陪读助手」的写法" and row["why"] == "你在 Prompt 设置里改的"
+    assert row["summary"] == "已修改「陪读助手」的写法" and row["why"] == "在 Prompt 设置中修改"
     assert row["content"] == {"step": "assistant", "before": first, "after": NEW}
 
     changes = client.get("/wiki/rsi/changes", headers=H("u1")).json()
     mine = [c for c in changes if c["patch_id"] == row["action_id"]]
-    assert mine and mine[0]["can_undo"] and mine[0]["summary"] == "改了「陪读助手」的写法"
+    assert mine and mine[0]["can_undo"] and mine[0]["summary"] == "已修改「陪读助手」的写法"
 
     # the older change cannot be undone over the newer one
     r = client.post(f"/wiki/rsi/patches/{got[0]['action_id']}/undo", headers=H("u1"))
-    assert r.status_code == 409 and "先撤销后来的那次" in r.json()["detail"]
+    assert r.status_code == 409 and "请先撤销后续修改" in r.json()["detail"]
 
     r = client.post(f"/wiki/rsi/patches/{row['action_id']}/undo", headers=H("u1"))
     assert r.status_code == 200, r.text
@@ -244,7 +245,7 @@ def test_undo_after_a_change_back_is_refused_for_the_older_row(client, services)
     r1, _r2, r3 = rows(services)
     assert (r1["content"]["after"], r3["content"]["after"]) == (a, a)
     r = client.post(f"/wiki/rsi/patches/{r1['action_id']}/undo", headers=H("u1"))
-    assert r.status_code == 409 and "先撤销后来的那次" in r.json()["detail"]
+    assert r.status_code == 409 and "请先撤销后续修改" in r.json()["detail"]
     assert get_all(client)["card"].text == a                       # nothing moved
     r = client.post(f"/wiki/rsi/patches/{r3['action_id']}/undo", headers=H("u1"))
     assert r.status_code == 200, r.text
@@ -258,14 +259,14 @@ def test_malformed_row_undo_is_409(client, services):
                                    key="prompt:broken")
     row = rows(services)[-1]
     r = client.post(f"/wiki/rsi/patches/{row['action_id']}/undo", headers=H("u1"))
-    assert r.status_code == 409 and r.json()["detail"] == "这条修改的记录不完整，不能撤销"
+    assert r.status_code == 409 and r.json()["detail"] == "该修改记录不完整，无法撤销"
 
 
 def test_503_detail_is_plain(services):
     c = TestClient(create_app(services), base_url="http://127.0.0.1")
     signup(c, "u1")
     r = put(c, "write", NEW)
-    assert r.status_code == 503 and r.json()["detail"] == "现在改不了。"
+    assert r.status_code == 503 and r.json()["detail"] == "当前无法修改。"
 
 
 def test_change_list_marks_a_superseded_override_not_undoable_and_carries_the_scope(client, services):
@@ -301,7 +302,7 @@ def test_undo_of_a_wording_the_old_format_cleanup_removed_says_why(client, servi
     row = rows(services)[-1]
     r = client.post(f"/wiki/rsi/patches/{row['action_id']}/undo", headers=H("u1"))
     assert r.status_code == 409
-    assert r.json()["detail"] == "「读懂一篇资料」的输出格式改了，这条旧写法已经存档清掉，不能再撤销"
+    assert r.json()["detail"] == "「读懂一篇资料」的输出格式已变更，该旧写法已归档清理，无法撤销"
     assert not get_all(client)["understand"].edited
 
 

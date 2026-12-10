@@ -1,8 +1,9 @@
 import { OfflineError } from "./api/errors";
 
 export type ConnState = "unknown" | "online" | "offline";
-/** Automatic re-pings after going offline; the last interval goes on until the server answers. */
-export const BACKOFF_MS = [5_000, 15_000, 60_000, 300_000] as const;
+/** Automatic re-pings after going offline; the last interval goes on until the server answers (a local server: a ping
+ * costs nothing, and a restarted backend is picked up within half a minute). */
+export const BACKOFF_MS = [2_000, 5_000, 15_000, 30_000] as const;
 export interface Timers { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void }
 const windowTimers: Timers = { set: (fn, ms) => window.setTimeout(fn, ms), clear: (h) => window.clearTimeout(h as number) };
 

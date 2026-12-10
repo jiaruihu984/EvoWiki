@@ -48,7 +48,13 @@ from evowiki.wikiapp.page_run_store import PageRunStore, RunStatus
 from evowiki.wikiapp.page_runs import END_EVENTS, STREAM_KEY, PageJob, PageRun, encode_item
 from evowiki.wikiapp.refine_spec import WikiSpecSource
 from evowiki.wikiapp.repo import Commit, PageRunStopped, Repo, WikiConflict, WikiInvalid
-from evowiki.wikiapp.wiki_schemas import ErrorEvent, RewriteDoneEvent
+from evowiki.wikiapp.wiki_schemas import (
+    ErrorEvent,
+    OutlineEvent,
+    PlanningEvent,
+    RewriteDoneEvent,
+    SectionDoneEvent,
+)
 
 if TYPE_CHECKING:
     from evowiki.actions.ledger import ActionLedger
@@ -103,25 +109,37 @@ def installed() -> PageDeps:
     return _deps
 
 
-def durable_writing(w: Writing | None, repo: DurableRepo) -> Writing | None:
+def durable_writing(w: Writing | None, repo: DurableRepo, salt: str | None = None) -> Writing | None:
     """`w` with its render checker, component library, image search and spec source routed through steps. A
-    writer that is not a `PageWriter` (a test double) is kept as it is."""
+    writer that is not a `PageWriter` (a test double) is kept as it is. `salt`: the run's
+    `PageJob.salt` (a retry after a failed run draws new replies)."""
     if w is None:
         return None
     writer = w.writer
     if isinstance(writer, PageWriter):
+        llm = writer.llm
+        if salt is not None and llm is not None:
+            llm = dataclasses.replace(llm, salt=salt)
         writer = dataclasses.replace(
-            writer, checker=DurableChecker(writer.checker),
+            writer, llm=llm, checker=DurableChecker(writer.checker),
             library=DurableLibrary(writer.library) if writer.library is not None else None,
             images=DurableImages(writer.images) if writer.images is not None else None)
     specs = WikiSpecSource(repo, w.specs.memory) if isinstance(w.specs, WikiSpecSource) else w.specs
     return dataclasses.replace(w, writer=writer, specs=specs)
 
 
+def _gateway(job: PageJob, deps: PageDeps) -> CountingGateway | None:
+    """The run's gateway: the user's, keyed by the job's salt too when it has one."""
+    gw = deps.gateway(job.user_id)
+    if gw is None or job.salt is None:
+        return gw
+    return CountingGateway(gw.inner.salted(job.salt), gw.user_id)
+
+
 def _write(job: PageJob, run_id: str, emit: Callable[[str, BaseModel], None],
            deps: PageDeps, progress: "_Progress | None" = None) -> float:
     """Writes the page; returns what a run that did not finish spent (USD)."""
-    gw = deps.gateway(job.user_id)
+    gw = _gateway(job, deps)
     if gw is None:
         emit("error", ErrorEvent(code="llm_unavailable", retryable=False, detail="请切换模型重试"))
         return 0.0
@@ -129,7 +147,7 @@ def _write(job: PageJob, run_id: str, emit: Callable[[str, BaseModel], None],
     run = PageRun(run_id, job.user_id, job.page_id, job.origin, emit,
                   on_spend=None if progress is None else progress.spend)
     write_page(run, repo, gw, now=job.now, new_id=durable.ids(deps.new_id),
-               writing=durable_writing(deps.writing, repo))
+               writing=durable_writing(deps.writing, repo, job.salt))
     return run.spent[0]
 
 
@@ -139,7 +157,7 @@ def _feedback(job: PageJob, run_id: str, emit: Callable[[str, BaseModel], None],
     A page that changed so that the click is invalid now ends the run with that error."""
     if job.feedback is None:
         raise ValueError("a feedback run carries its section and kind")
-    gw = deps.gateway(job.user_id)
+    gw = _gateway(job, deps)
     if gw is None:
         emit("error", ErrorEvent(code="llm_unavailable", retryable=False, detail="请切换模型重试"))
         return
@@ -155,7 +173,7 @@ def _feedback(job: PageJob, run_id: str, emit: Callable[[str, BaseModel], None],
                                  detail=f"{type(exc).__name__}: {exc}"[:500]))
         return
     _rewrite(run, repo, gw, snap, rec, s.heading, fb.section_id, fb.kind, now=job.now,
-             new_id=durable.ids(deps.new_id), writing=durable_writing(deps.writing, repo),
+             new_id=durable.ids(deps.new_id), writing=durable_writing(deps.writing, repo, job.salt),
              shown=fb.shown)
 
 
@@ -219,7 +237,10 @@ def _refine(job: PageJob, run_id: str, emit: Callable[[str, BaseModel], None],
     out: ErrorEvent | None = None
     res = None
     try:
-        res = deep.durable_copy(page_run_id=run_id).run(job.user_id, rj, scope)
+        svc = deep.durable_copy(page_run_id=run_id)
+        if job.salt is not None and svc.llm is not None:
+            svc = dataclasses.replace(svc, llm=dataclasses.replace(svc.llm, salt=job.salt))
+        res = svc.run(job.user_id, rj, scope)
         if res.job.stage == "failed":
             failure = str(res.job.failure or "failed")
             if failure in ("llm_busy", "llm_timeout"):     # the detail is the line shown
@@ -273,28 +294,25 @@ class _Progress:
 
     def __init__(self, store: PageRunStore, run_id: str):
         self.store, self.run_id = store, run_id
-        self.of: int | None = None
+        self.planned: set[str] = set()
         self.done: set[str] = set()
         self.shown: dict = {}              # the progress as stored (each store replaces the row's)
 
-    def see(self, name: str, payload: BaseModel) -> None:
-        if name == "planning":      # no outline yet: the row shows the planning pass
-            self._store_progress({"pass": getattr(payload, "pass_", None)})
+    def see(self, payload: BaseModel) -> None:
+        if isinstance(payload, PlanningEvent):
+            self._store_progress({"pass": payload.pass_, "section": 0, "of": None})
             return
-        if name == "outline":       # the writer writes every section but the checks
-            self.of = sum(1 for s in getattr(payload, "sections", ()) if s.role != "check")
-            self.done = set()
-            self.shown.pop("pass", None)
-        elif name == "section_added" and self.of is not None:
-            self.of += 1
-        elif name == "section_done":
-            sid = getattr(payload, "section_id", None)
-            if sid is None or sid in self.done:
+        if isinstance(payload, OutlineEvent):
+            self.planned = {s.id for s in payload.sections if s.role != "check"}
+            self.done.clear()
+        elif isinstance(payload, SectionDoneEvent):
+            sid = payload.section_id
+            if sid not in self.planned or sid in self.done:
                 return
             self.done.add(sid)
         else:
             return
-        self._store_progress({"section": len(self.done), "of": self.of})
+        self._store_progress({"section": len(self.done), "of": len(self.planned)})
 
     def spend(self, cost: float, outline_calls: int, section_calls: int) -> None:
         """The cost so far and the calls made (organizer side / section writing), kept with the
@@ -377,7 +395,7 @@ def execute(job: PageJob, run_id: str, emit: Callable[[str, BaseModel], None],
             held.append((name, payload))
             return
         last.append(name)
-        progress.see(name, payload)
+        progress.see(payload)
         emit(name, payload)
 
     def ended() -> str | None:

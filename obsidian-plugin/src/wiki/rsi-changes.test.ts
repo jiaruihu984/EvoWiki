@@ -31,7 +31,7 @@ describe("which changes are shown (no confirmation: nothing waits)", () => {
     expect(isShown(change("B", "rolled_back", { layer: 2 }))).toBe(true);
   });
 
-  it("a code change (H, forgep:…): waiting for review → 等你审阅 (no 撤销); discarded → 没有采用; other H ids stay hidden", () => {
+  it("a code change (H, forgep:…): waiting for review → 待审阅 (no 撤销); discarded → 未采用; other H ids stay hidden", () => {
     const code = (status: PatchStatus): RsiChangeOut => change("H", status, { patch_id: "forgep:c1" });
     expect(rsiCard(code("awaiting_user"))).toMatchObject({ state: "review", undoable: false });
     expect(rsiCard(code("rejected"))?.state).toBe("declined");
@@ -43,7 +43,7 @@ describe("which changes are shown (no confirmation: nothing waits)", () => {
     expect(rsiErrorText(new ApiError(409, "代码修改已关闭", "patches_off"), "forgep:c1")).toBe(WIKI_COPY.rsiPatchesOff);
     // by the code, not by the words: the same text without the code is just the backend's sentence
     expect(rsiErrorText(new ApiError(409, "代码修改已关闭", "action_refused"), "forgep:c1")).toBe("代码修改已关闭");
-    expect(rsiErrorText(new ApiError(409, "这项改动不在等你审阅", "action_refused"), "forgep:c1")).toBe("这项改动不在等你审阅");
+    expect(rsiErrorText(new ApiError(409, "这项改动已不在待审阅状态", "action_refused"), "forgep:c1")).toBe("这项改动已不在待审阅状态");
     expect(rsiErrorText(new ApiError(409, "patch is queued"), "forgep:c1")).toBe(WIKI_COPY.rsiBusy);
     expect(rsiErrorText(new ApiError(404, "x"), "forgep:c1")).toBe(WIKI_COPY.rsiGone);
     // a harness setting change / a forged tool: its plain refusal, not the busy line
@@ -84,9 +84,9 @@ describe("rsiCard", () => {
     expect(rsiCard(change("B", "rejected"))).toMatchObject({ state: "declined", undoable: false });
   });
 
-  it("「N 页等你打开时更新」 only for a ledger rule (track G) with pages still waiting; a track B change keeps it out (redesign)", () => {
-    expect(rsiCard(change("G", "personal_accepted", { pages_waiting: 4 }))?.waiting).toBe("4 页等你打开时更新");
-    expect(rsiCard(change("G", "rolled_back", { pages_waiting: 1 }))?.waiting).toBe("1 页等你打开时更新");
+  it("「N 页将在打开时更新」 only for a ledger rule (track G) with pages still waiting; a track B change keeps it out (redesign)", () => {
+    expect(rsiCard(change("G", "personal_accepted", { pages_waiting: 4 }))?.waiting).toBe("4 页将在打开时更新");
+    expect(rsiCard(change("G", "rolled_back", { pages_waiting: 1 }))?.waiting).toBe("1 页将在打开时更新");
     expect(rsiCard(change("G", "personal_accepted"))?.waiting).toBeNull();
     expect(rsiCard(change("B", "personal_accepted", { pages_waiting: 3 }))?.waiting).toBeNull();
     expect(rsiCard(change("A", "personal_accepted", { pages_waiting: 2 }))?.waiting).toBeNull();
@@ -94,7 +94,7 @@ describe("rsiCard", () => {
 
   it("「M 页更新失败」 apart from the waiting pages, only for a ledger rule", () => {
     const c = rsiCard(change("G", "personal_accepted", { pages_waiting: 2, pages_failed: 1 }));
-    expect([c?.waiting, c?.failed]).toEqual(["2 页等你打开时更新", "1 页更新失败"]);
+    expect([c?.waiting, c?.failed]).toEqual(["2 页将在打开时更新", "1 页更新失败"]);
     expect(rsiCard(change("G", "personal_accepted", { pages_failed: 1 }))).toMatchObject({ waiting: null, failed: "1 页更新失败" });
     expect(rsiCard(change("B", "personal_accepted", { pages_failed: 1 }))?.failed).toBeNull();
     expect(rsiCard(change("A", "personal_accepted", { pages_failed: 2 }))?.failed).toBeNull();
@@ -126,13 +126,13 @@ describe("new changes (the 参数 red dot)", () => {
 
 describe("rsiErrorText", () => {
   it("409 → one busy sentence, 404 → gone, 5xx → plain retry-later; never the server's detail", () => {
-    for (const detail of ["改进正在进行中", "patch pb3 is B/rejected; only accepted patches can be undone"]) {
+    for (const detail of ["正在进行改进", "patch pb3 is B/rejected; only accepted patches can be undone"]) {
       expect(rsiErrorText(new ApiError(409, detail))).toBe(WIKI_COPY.rsiBusy);
     }
     // a ledger row's 409 carries a plain sentence: shown as is
-    expect(rsiErrorText(new ApiError(409, "「陪读助手」的写法后来又改过了，先撤销后来的那次"), "act_0003"))
-      .toBe("「陪读助手」的写法后来又改过了，先撤销后来的那次");
-    expect(rsiErrorText(new ApiError(409, "改进正在进行中"), "pb3")).toBe(WIKI_COPY.rsiBusy);
+    expect(rsiErrorText(new ApiError(409, "「陪读助手」的写法此后已有修改，请先撤销后续修改"), "act_0003"))
+      .toBe("「陪读助手」的写法此后已有修改，请先撤销后续修改");
+    expect(rsiErrorText(new ApiError(409, "正在进行改进"), "pb3")).toBe(WIKI_COPY.rsiBusy);
     expect(rsiErrorText(new ApiError(404, "no patch pb9"))).toBe(WIKI_COPY.rsiGone);
     expect(rsiErrorText(new ApiError(500, "DecisionError: x"))).toBe(WIKI_COPY.rsiFailed);
     expect(rsiErrorText(new ApiError(502, "bad gateway"))).toBe(WIKI_COPY.rsiFailed);

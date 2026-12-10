@@ -18,14 +18,14 @@ describe("an answer's citations", () => {
     const text = "〔讲义 p.2｜12｜此前读取｜src_b：「片段」〕";
     const md = citationsToMarkdown(text, none);
     expect(md).toContain('data-page="12"');
-    expect(md).toContain(">讲义 p.2（之前读的）</a>");
-    expect(plainCitations(text)).toBe("（讲义 p.2（之前读的））");
+    expect(md).toContain(">讲义 p.2（此前阅读）</a>");
+    expect(plainCitations(text)).toBe("（讲义 p.2（此前阅读））");
   });
 
   it("a failed one says so and is no link, with or without a quote", () => {
     const md = citationsToMarkdown("〔attention p.9｜未核对：「编的」〕和〔attention p.9｜未核对〕", none);
     expect(md).not.toContain("<a");
-    expect(md.match(/attention p\.9：这一处没有在原文核对到/g)).toHaveLength(2);
+    expect(md.match(/attention p\.9：这一处未在原文中核对到/g)).toHaveLength(2);
   });
 
   it("a material without pages is text with no page", () => {
@@ -45,6 +45,6 @@ describe("an answer's citations", () => {
   });
 
   it("as words: no raw mark", () => {
-    expect(plainCitations(`${OK}又〔attention p.9｜未核对：「编的」〕`)).toBe("要除。（attention p.4）又（attention p.9：这一处没有在原文核对到）");
+    expect(plainCitations(`${OK}又〔attention p.9｜未核对：「编的」〕`)).toBe("要除。（attention p.4）又（attention p.9：这一处未在原文中核对到）");
   });
 });

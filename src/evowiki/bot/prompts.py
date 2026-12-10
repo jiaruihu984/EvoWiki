@@ -14,13 +14,13 @@ from evowiki.store import prompts as store
 KIND = "prompt_override"
 SCOPE = "teaching_params"
 SOURCE = "bot"
-WHY = "你在 Prompt 设置里改的"
+WHY = "在 Prompt 设置中修改"
 MAX_CHARS = 4000
 
-EMPTY = "写法不能是空的。"
-TOO_LONG = f"写法太长了，最多 {MAX_CHARS} 个字。"
-MARKERS = "写法里不能有 ⟦ 或 ⟧。"
-FORMAT = "这里只写怎么做；输出的格式是固定的，不能在这里改。"
+EMPTY = "写法不能为空。"
+TOO_LONG = f"写法过长，最多 {MAX_CHARS} 字。"
+MARKERS = "写法中不能包含 ⟦ 或 ⟧。"
+FORMAT = "此处仅填写执行方式；输出格式固定，不可在此修改。"
 _FORMAT_WORDS = ("json", "字段", "输出格式", "格式要求", "output format", "every field", "each field")
 
 
@@ -60,7 +60,7 @@ def validate(text: str, *, key: str = "") -> str:
 
 
 def summary(name: str, text: str | None) -> str:
-    return f"「{name}」恢复了默认写法" if text is None else f"改了「{name}」的写法"
+    return f"已将「{name}」恢复为默认写法" if text is None else f"已修改「{name}」的写法"
 
 
 def change(pool, ledger: ActionLedger, user_id: str, key: str, text: str | None, *,

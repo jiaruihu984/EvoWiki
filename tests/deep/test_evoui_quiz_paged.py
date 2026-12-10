@@ -204,18 +204,12 @@ def test_results_summary_wrong_only_and_more(browser):
     assert f(page, "wrong").count() == 0
     page.wait_for_timeout(50)
     assert page.locator("canvas.evoui-confetti").count() == 1  # a perfect attempt
-    f(page, "more").click()
-    assert f(page, "more").is_disabled() and f(page, "more").inner_text() == "已请求新的一套"
+    assert f(page, "more").count() == 0
     events = page.evaluate("window.got.events")
     page.close()
     att2 = [e for e in events if e.get("attempt") == 2]
     assert [(e["type"], e.get("item")) for e in att2] == [("item", 0), ("item", 1), ("summary", None)]
     assert att2[-1]["missed"] == [] and att2[-1]["total"] == 2
-    req = events[-1]
-    assert {k: req[k] for k in ("type", "block", "node", "what")} == {"type": "request", "block": "blk", "node": "pq",
-                                                                      "what": "more"}
-    BlockEventIn.model_validate(req)
-    assert sum(e["type"] == "request" for e in events) == 1
 
 
 def test_confetti_once_per_attempt_never_on_restore_or_reduced_motion(browser):

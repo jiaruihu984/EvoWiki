@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import fc from "fast-check";
-import { POLL_MS, WritesWatcher, type WatcherHost } from "./writes-watcher";
+import { POLL_MS, WritesWatcher, skeleton, type WatcherHost } from "./writes-watcher";
 import type { OrganizeEvent, WriteOut } from "./schema";
 
 type Model = { run: string | null; epoch: number; foreground: boolean; finished: boolean };
@@ -12,7 +12,7 @@ function rig() {
   const host: WatcherHost = {
     api: {
       writes: (): Promise<WriteOut[]> => Promise.resolve(state.server === null ? [] : [{ page_id: "p", run_id: state.server, kind: "organize", state: "writing", pass: null, section: null, of: null, started_at: null, cost_usd: 0 }]),
-      files: () => Promise.resolve([{ page_id: "p", title: state.server!, folder: "", parent_name: "", trashed: false, organized: false }]),
+      getPage: () => Promise.resolve(skeleton({ page_id: "p", title: state.server!, folder: "", parent_name: "", trashed: false, organized: false })),
       runStream: (_page, run, on) => new Promise<void>((resolve) => { streams.push({ run, on, resolve }); }),
     },
     call: (fn) => fn(), active: () => true, foreground: () => state.foreground,

@@ -66,7 +66,7 @@ class PooledSourceReader:
 
         def say(todo: Sequence[int]) -> None:
             if progress is not None:
-                progress(f"正在看第 {page_ranges(todo)} 页")
+                progress(f"正在识别第 {page_ranges(todo)} 页")
         return read_precise(self._pool, reader, user_id, source_id, pages, now=self._clock, say=say)
 
     def list(self, user_id: str) -> list[SourceRow]:

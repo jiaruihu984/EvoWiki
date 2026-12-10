@@ -74,18 +74,18 @@ function flow(f: DemoFlow, now: Date): FlowSpec {
 /** The row the server sends as each demo tool starts (conversation/status_line.py's wording for these tools). */
 function demoStatus(name: string, summary: string | undefined): string {
   switch (name) {
-    case "read_page": return summary ? `正在读《${summary}》` : "正在读页面";
-    case "read_path": return "正在看学习路径";
-    case "read_k": return "正在看你的掌握情况";
-    case "read_graph": return "正在看知识图谱";
-    case "read_rules": return "正在看你的讲解规则";
+    case "read_page": return summary ? `正在读取《${summary}》` : "正在读取页面";
+    case "read_path": return "正在查看学习路径";
+    case "read_k": return "正在查看掌握情况";
+    case "read_graph": return "正在查看知识图谱";
+    case "read_rules": return "正在查看讲解规则";
     default: return "正在处理…";
   }
 }
 
-/** conversation/tool_rows.py `_past`: what a running line says once done (正在看学习路径 → 看了学习路径). */
+/** conversation/tool_rows.py `_done`: what a running line says once done (正在查看学习路径 → 已查看学习路径). */
 function demoDone(running: string): string {
-  return running.startsWith("正在") && running.length > 3 ? `${running[2]}了${running.slice(3)}` : running;
+  return running.startsWith("正在") ? `已${running.slice(2)}` : running;
 }
 
 /** The turn's events: each tool's row (running, then done), the paragraph, then the card. */
@@ -96,7 +96,7 @@ export function demoFlowEvents(f: DemoFlow, n: number, now: Date): { events: Ass
     const call_id = `df${n}_${k}`;
     const running = demoStatus(name, summary), page = name === "read_page" && summary ? [summary] : [];
     ev.push({ summary: summary ?? "", type: "tool_start", call_id, name, effect: effect as "read", label: running },
-      { type: "tool_end", call_id, ok: true, sources: [], label: demoDone(running), group: page.length ? "read_page" : "", group_label: page.length ? "读了 {k} 页" : "",
+      { type: "tool_end", call_id, ok: true, sources: [], label: demoDone(running), group: page.length ? "read_page" : "", group_label: page.length ? "已读取 {k} 页" : "",
         items: page, refs: [] });
   });
   ev.push({ type: "text_delta", text: s.text, at: null });
@@ -183,7 +183,7 @@ function blocksRow(c: { goal: string; background: string; topic: string }, block
   const title = `为「${c.topic}」拆解学习路径`;
   return row({ action_id: id, kind: "goal_new", scope: "goal", summary: title,
     why: said !== null ? `你在助手里说「${said}」` : `你在学点新的里说「${c.goal}」`,
-    content: { goal: c.goal, background: c.background, title: c.topic, confirm: true,
+    content: { goal: c.goal, said: c.goal, background: c.background, title: c.topic, confirm: true,
       blocks: blocks.map((b) => ({ key: b.key, name: b.name, covers: b.covers === "" ? [] : b.covers.split("、"), level: b.level, from: b.from })),
       pages: blocks.map((b) => ({ key: b.key, title: b.name, covers: b.covers, level: b.level })) },
     diff: [{ kind: "add", text: blocks.map((b) => b.name).join(" → ") }] }, now);

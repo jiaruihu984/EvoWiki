@@ -29,7 +29,7 @@ from evowiki.goals.contracts import cell_id
 from evowiki.goals.path import LEARNED_BANDS, PageStatus, PathPage
 from evowiki.goals.path_edit import Item
 from evowiki.goals.regions import GoalMap, MapNode, block_known, next_region, ordered
-from evowiki.wikiapp.events import PathRecord
+from evowiki.wikiapp.events import PageRecord, PathRecord
 from evowiki.wikiapp.node_state import grid_known, live_page, taught_on_paths
 from evowiki.wikiapp.page_run_store import PageRunRow
 from evowiki.wikiapp.path_order import shown, stored_index
@@ -40,6 +40,7 @@ from evowiki.wikiapp.wiki_schemas import (
     GoalProgressOut,
     PageProgressOut,
     PageState,
+    PageWriteOut,
     PathPageStatus,
     ProgressOut,
     StepOut,
@@ -68,16 +69,18 @@ def page_state(state: WikiState, kv: AspectKView, page_id: str | None,
     rec = state.pages.get(page_id)
     if rec is None:
         return "planned"
-    if not rec.has_body:              # no page yet, or one a run is writing / left part-way
-        if run is not None and run.discarded_at is None and run.status in ("writing", "failed"):
-            return run.status
-        return "planned"
-    if rec.done or page_id in assume_read:
-        return "read"
-    targets = row.targets if row is not None else rec.targets
-    if (row is not None and row.status is PageStatus.DONE) or learned(targets, kv):
-        return "mastered"
-    return "written"
+    if rec.has_body:
+        if rec.done or page_id in assume_read:
+            return "read"
+        targets = row.targets if row is not None else rec.targets
+        if (row is not None and row.status is PageStatus.DONE) or learned(targets, kv):
+            return "mastered"
+    write = page_write(rec, run)
+    if write is not None and write.state == "writing":
+        return "writing"
+    if write is not None and not rec.has_body:   # a failed rewrite keeps the written page readable
+        return "failed"
+    return "written" if rec.has_body else "planned"
 
 
 def status_of(st: PageState, started: bool) -> PathPageStatus:
@@ -89,12 +92,33 @@ def status_of(st: PageState, started: bool) -> PathPageStatus:
 
 
 def write_progress(run: PageRunRow | None) -> WriteProgressOut | None:
-    p = run.progress if run is not None and run.status == "writing" else None
-    if not p or not isinstance(p.get("section"), int):
+    if run is None or run.status != "writing":
         return None
-    of, pas = p.get("of"), p.get("pass")
-    return WriteProgressOut(section=p["section"], of=of if isinstance(of, int) else None,
-                            pass_=pas if isinstance(pas, int) else None)
+    return section_progress(run)
+
+
+def section_progress(run: PageRunRow) -> WriteProgressOut | None:
+    p = run.progress
+    if not p or "section" not in p:
+        return None
+    return WriteProgressOut(section=p["section"], of=p.get("of"), pass_=p.get("pass"))
+
+
+def page_write(rec: PageRecord, run: PageRunRow | None) -> PageWriteOut | None:
+    """The page's own unfinished write, including a rewrite that kept the previous text."""
+    if rec.has_body and (run is None or run.origin != "open"
+                         or (rec.written is not None and rec.written.job_id == run.run_id)):
+        return None
+    if run is not None:
+        draft = rec.writing is not None and rec.writing.job_id == run.run_id
+        if run.status == "writing":
+            return PageWriteOut(state="writing", draft=draft, progress=write_progress(run))
+        if run.status == "failed":
+            return PageWriteOut(state="stopped" if run.failure == "cancelled" else "failed",
+                                draft=draft, failure=run.failure)
+    if rec.writing is not None:        # a committed draft without a writer to finish it
+        return PageWriteOut(state="failed", draft=True)
+    return None
 
 
 def row_title(state: WikiState, it: Item) -> str:

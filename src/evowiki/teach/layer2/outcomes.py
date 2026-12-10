@@ -161,7 +161,7 @@ def effect_line(o: OutcomeOut, *, rolled_back: bool = False, n_now: int | None =
     if current_language() == "en":
         return _english_effect(o, rolled_back=rolled_back, n_now=n_now, unit=unit)
     if o.note == NOTE_USER_UNDO:
-        return "你撤销了"
+        return "你已撤销"
     auto = o.note == NOTE_AUTO_ROLLBACK
     after = "，已自动撤回" if auto else "，已撤销" if rolled_back else ""
     if o.verdict == "pending":

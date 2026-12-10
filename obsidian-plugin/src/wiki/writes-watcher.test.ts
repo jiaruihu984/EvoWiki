@@ -3,7 +3,7 @@ import { ApiError } from "../api/errors";
 import { loadPluginData, noteCursor } from "../settings";
 import type { WriteOut } from "./schema";
 import type { FileOut, OrganizeEvent, PageOut, SectionOut } from "./schema";
-import { IDLE_MS, POLL_MS, WritesWatcher, type WatcherHost } from "./writes-watcher";
+import { IDLE_MS, POLL_MS, WritesWatcher, skeleton, type WatcherHost } from "./writes-watcher";
 
 const w = (state: WriteOut["state"], over: Partial<WriteOut> = {}): WriteOut =>
   ({ page_id: "p1", run_id: "r1", kind: "organize", state, pass: null, section: null, of: null, started_at: null, cost_usd: 0, ...over });
@@ -18,20 +18,20 @@ function rig(o: { events?: OrganizeEvent[]; runError?: Error } = {}) {
   const streamed: PageOut[] = [];
   const guards: (() => boolean)[] = [];
   const ended: string[] = [];
-  const calls = { writes: 0, files: 0, run: 0 };
-  const gates: { files: Promise<void> | null; ended: Promise<void> | null } = { files: null, ended: null };
+  const calls = { writes: 0, page: 0, run: 0 };
+  const gates: { page: Promise<void> | null; ended: Promise<void> | null } = { page: null, ended: null };
   const dropped: string[] = [];
-  const errors: { run: Error[]; runAfter: Error[]; files: Error[] } = { run: [], runAfter: [], files: [] };
+  const errors: { run: Error[]; runAfter: Error[]; page: Error[] } = { run: [], runAfter: [], page: [] };
   const state = { active: true, endedOk: true, foreground: new Set<string>(), started: null as ReadonlySet<string> | null, fgDone: new Map<string, boolean>() };
   const host: WatcherHost = {
     api: {
       writes: () => { calls.writes++; return Promise.resolve(live.out); },
-      files: async () => {
-        calls.files++;
-        if (gates.files) await gates.files;
-        const err = errors.files.shift();
+      getPage: async () => {
+        calls.page++;
+        if (gates.page) await gates.page;
+        const err = errors.page.shift();
         if (err) throw err;
-        return [file];
+        return skeleton(file);
       },
       runStream: (_id, _runId, on) => {
         calls.run++;
@@ -60,16 +60,31 @@ const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 afterEach(() => { vi.useRealTimers(); });
 
 describe("WritesWatcher", () => {
+  it("restores both committed sections immediately and never replaces them with an earlier replay prefix", async () => {
+    vi.useFakeTimers();
+    const r = rig({ events: [
+      { event: "outline", data: { page_id: "p1", source: "organizer", profile: "", assumed: [], sections: [sec("a"), sec("b"), sec("c")], dropped_checks: [] } },
+      { event: "section_delta", data: { section_id: "a", heading: null, cue: "", body: "first" } },
+      { event: "section_done", data: { section_id: "a", cached: false } },
+    ] });
+    r.live.out = [w("writing", { pass: 1, section: 2, of: 3 })];
+    r.host.api.getPage = () => Promise.resolve({ ...skeleton(file), write: { state: "writing", draft: true, failure: null, progress: { pass: 1, section: 2, of: 3 } },
+      sections: [{ ...sec("a"), body: "first" }, { ...sec("b"), body: "second" }, sec("c")] });
+    r.watcher.start();
+    await tick(0);
+    expect(r.streamed.map((p) => p.sections.map((s) => s.body))).toEqual([["first", "second"]]);
+    r.watcher.stop();
+  });
   it("catches up known notes, retries failed batches and resumes from the saved account cursor", async () => {
     vi.useFakeTimers();
     let disk = "{}";
     function start() {
       const r = rig();
       const data = loadPluginData(JSON.parse(disk));
-      const cursor = noteCursor(data, async () => { disk = JSON.stringify(data); });
-      const read = vi.fn(async (_since: number) => ({ seq: 8, pages: ["b", "no-file"], truncated: false }));
-      const sync = vi.fn(async (_id: string) => true);
-      r.host.changes = { ...cursor, changesSince: read, sync, dirty: new Set(), known: async () => ["a", "b", "fg", "p1"] };
+      const cursor = noteCursor(data, () => { disk = JSON.stringify(data); return Promise.resolve(); });
+      const read = vi.fn((_since: number) => Promise.resolve({ seq: 8, pages: ["b", "no-file"], truncated: false }));
+      const sync = vi.fn((_id: string) => Promise.resolve(true));
+      r.host.changes = { ...cursor, changesSince: read, sync, dirty: new Set(), known: () => Promise.resolve(["a", "b", "fg", "p1"]) };
       r.state.foreground.add("fg");
       r.live.out = [w("writing")];
       // Keep the followed run open throughout the batch.
@@ -89,15 +104,18 @@ describe("WritesWatcher", () => {
     first.r.watcher.stop();
 
     const next = start();
+    const changed = next.r.host.wikiChanged = vi.fn();
     next.read.mockResolvedValue({ seq: 10, pages: ["b", "no-file"], truncated: false });
     next.sync.mockResolvedValueOnce(false);
     await tick(0);
     expect(next.read).toHaveBeenLastCalledWith(8);
     expect(next.cursor.load()).toBe(8);
+    expect(changed).toHaveBeenCalledTimes(1); // a failed file sync does not delay the graph update
     await tick(POLL_MS);
     expect(next.read).toHaveBeenLastCalledWith(8);
     expect(next.sync.mock.calls.map(([id]) => id)).toEqual(["b", "b"]);
     expect(next.cursor.load()).toBe(10);
+    expect(changed).toHaveBeenCalledTimes(1); // same feed sequence on retry
     next.read.mockResolvedValue({ seq: 12, pages: [], truncated: true });
     await tick(POLL_MS);
     expect(next.sync.mock.calls.map(([id]) => id)).toEqual(["b", "b", "a", "b"]);
@@ -192,7 +210,7 @@ describe("WritesWatcher", () => {
     expect(r.streamed).toHaveLength(0);
     r.live.out = [w("planning")];
     await tick(POLL_MS);
-    expect(r.calls.files).toBe(1);
+    expect(r.calls.page).toBe(1);
     expect(r.streamed).toHaveLength(1);
     expect(r.streamed[0]).toMatchObject({ page_id: "p1", title: "均值", folder: "统计", sections: [] });
     r.watcher.stop();
@@ -420,15 +438,15 @@ describe("WritesWatcher", () => {
     r.watcher.stop();
   });
 
-  it("a slow files read cannot start a second follow", async () => {
+  it("a slow page read cannot start a second follow", async () => {
     vi.useFakeTimers();
     const r = rig();
     let open = (): void => undefined;
-    r.gates.files = new Promise<void>((res) => { open = res; });
+    r.gates.page = new Promise<void>((res) => { open = res; });
     r.live.out = [w("planning")];
     r.watcher.start();
     await tick(POLL_MS * 4);
-    expect(r.calls.files).toBe(1);
+    expect(r.calls.page).toBe(1);
     open();
     await tick(0);
     expect(r.calls.run).toBeLessThanOrEqual(1);
@@ -505,12 +523,12 @@ describe("WritesWatcher", () => {
     r.watcher.stop();
   });
 
-  it("a follow that failed early (files read) gets no end sync", async () => {
+  it("a follow that failed early (page read) gets no end sync", async () => {
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const r = rig();
-    r.gates.files = Promise.reject(new Error("net"));
-    r.gates.files.catch(() => undefined);
+    r.gates.page = Promise.reject(new Error("net"));
+    r.gates.page.catch(() => undefined);
     r.live.out = [w("writing")];
     r.watcher.start();
     await tick(POLL_MS * 2);
@@ -533,9 +551,9 @@ describe("WritesWatcher", () => {
     r.watcher.start();
     await tick(0);
     expect(r.streamed.length).toBeGreaterThan(1);       // the file holds part of the page, status writing
-    r.errors.files.push(new Error("net"));               // the re-follow fails at its files read
+    r.errors.page.push(new Error("net"));               // the re-follow fails at its page read
     await tick(POLL_MS);
-    expect(r.calls.files).toBe(2);
+    expect(r.calls.page).toBe(2);
     r.live.out = [];                                     // the run is over
     await tick(POLL_MS * 3);
     expect(r.ended).toEqual(["p1"]);                     // one normal sync: the status is cleared
@@ -546,16 +564,16 @@ describe("WritesWatcher", () => {
     vi.useFakeTimers();
     const r = rig({ events: [] });
     let open = (): void => undefined;
-    r.gates.files = new Promise<void>((res) => { open = res; });
+    r.gates.page = new Promise<void>((res) => { open = res; });
     r.live.out = [w("writing")];
     r.watcher.start();
-    await tick(0);                                       // follow A waits on its files read
+    await tick(0);                                       // follow A waits on its page read
     r.live.out = [];
     await tick(POLL_MS);                                 // A's write leaves the live list: A is aborted (and ended)
     expect(r.ended).toEqual(["p1"]);
     r.live.out = [w("writing")];
-    await tick(POLL_MS);                                 // a new write: follow B waits on its files read too
-    expect(r.calls.files).toBe(2);
+    await tick(POLL_MS);                                 // a new write: follow B waits on its page read too
+    expect(r.calls.page).toBe(2);
     open();
     await tick(0);                                       // A returns (aborted), B streams
     r.live.out = [];

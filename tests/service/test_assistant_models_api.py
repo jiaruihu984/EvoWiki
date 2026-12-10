@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 
 from evowiki.llm.catalog import model_specs
 from evowiki.llm.usage import Account
-from evowiki.runtime.models import NO_BALANCE, NO_KEY, ModelChoice
+from evowiki.runtime.models import NO_BALANCE, ModelChoice
 from evowiki.service.app import create_app
 from evowiki.store.usage import PgUsageMeter, chosen_models, set_model_choice
 from tests.runtime.helpers import T0, FixedClock
@@ -113,17 +113,30 @@ def test_migration_gives_every_area_the_former_single_pick(services):
                              "rsi.reasoning"), "high")}
 
 
-def test_reasoning_only_validates_current_and_model_switch_resets_unsupported_level(api):
+def test_reasoning_only_validates_current_and_model_switch_resets_unsupported_level(api, services):
     assert api.post("/assistant/model", json={"reasoning": "max"}, headers=H("u1")).status_code == 200
     response = api.post("/assistant/model", json={"model": OPENAI}, headers=H("u1"))
     assert (response.json()["current"], response.json()["reasoning"]) == (OPENAI, "low")
     response = api.post("/assistant/model", json={"model": CUSTOM}, headers=H("u1"))
     assert (response.json()["current"], response.json()["reasoning"]) == (CUSTOM, "default")
+    with services.pool.connection() as conn:
+        assert chosen_models(conn, "u1") == {"assistant": CUSTOM, "assistant.reasoning": "default"}
+
+
+def test_old_unsupported_level_can_be_reselected_for_the_same_model(api, services):
+    with services.pool.connection() as conn:
+        set_model_choice(conn, "u1", ("assistant",), CUSTOM, "low", now=T0)
+    body = api.get("/assistant/models", headers=H("u1")).json()
+    assert (body["current"], body["reasoning"]) == (CUSTOM, None)
+    response = api.post("/assistant/model", json={"reasoning": "default"}, headers=H("u1"))
+    assert response.status_code == 200, response.text
+    with services.pool.connection() as conn:
+        assert chosen_models(conn, "u1") == {"assistant": CUSTOM, "assistant.reasoning": "default"}
 
 
 @pytest.mark.parametrize("body,status", [({}, 422), ({"tier": "fast"}, 422),
-    ({"model": "gpt"}, 404), ({"model": OPENAI, "reasoning": "max"}, 422),
-    ({"reasoning": "invalid"}, 422)])
+    ({"model": "gpt"}, 404), ({"model": OPENAI, "reasoning": "max"}, 409),
+    ({"reasoning": "invalid"}, 409)])
 def test_invalid_request_never_half_writes_choice(api, services, body, status):
     assert api.post("/assistant/model", json={"model": CLAUDE, "reasoning": "high"}, headers=H("u1")).status_code == 200
     response = api.post("/assistant/model", json=body, headers=H("u1"))
@@ -148,7 +161,7 @@ def test_unconfigured_and_unpriced_models_are_disabled_with_reasons(api, service
     old = services.models
     services.models = ModelChoice({DS: {}, OPENAI: {}}, DS, old.catalog, {OPENAI: "未配置价格"})
     rows = _by_id(api.get("/assistant/models", headers=H("u1")).json())
-    assert (rows[CLAUDE]["available"], rows[CLAUDE]["reason"]) == (False, NO_KEY)
+    assert (rows[CLAUDE]["available"], rows[CLAUDE]["reason"]) == (False, "未配置密钥")
     assert (rows[OPENAI]["available"], rows[OPENAI]["reason"]) == (False, "未配置价格")
     for model in (CLAUDE, OPENAI):
         assert api.post("/assistant/model", json={"model": model}, headers=H("u1")).status_code == 409
@@ -175,7 +188,6 @@ def test_reasoning_only_rejects_disabled_current_model_without_writing(api, serv
 def test_configuration_restart_releases_old_bad_key_but_new_refusal_still_blocks(api, services):
     from dataclasses import replace
 
-    from evowiki.runtime.models import BAD_KEY
 
     services.models = replace(services.models, health_since=T0)
     _attempt(services.pool, "anthropic", "claude-sonnet-5-5", "ProviderRejectedError", "HTTP 401", 1)
@@ -193,7 +205,7 @@ def test_configuration_restart_releases_old_bad_key_but_new_refusal_still_blocks
 
     _attempt(services.pool, "anthropic", "claude-sonnet-5-5", "ProviderRejectedError", "HTTP 401", 3)
     rows = _by_id(restarted.get("/assistant/models", headers=H("u1")).json())
-    assert not rows[CLAUDE]["available"] and rows[CLAUDE]["reason"] == BAD_KEY
+    assert not rows[CLAUDE]["available"] and rows[CLAUDE]["reason"] == "密钥无效，请更换密钥后重试"
     assert rows[DS]["available"]
     assert restarted.post("/assistant/model", json={"model": CLAUDE}, headers=H("u1")).status_code == 409
     assert restarted.get("/assistant/models", headers=H("u1")).json()["current"] == CLAUDE

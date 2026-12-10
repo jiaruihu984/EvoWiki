@@ -1,4 +1,4 @@
-# Operations: upgrades, troubleshooting, backups, uninstalling
+# Operations: updates, troubleshooting, backups, uninstalling
 
 English · [中文](operations.md)
 
@@ -15,19 +15,21 @@ Run these commands in PowerShell from the project folder. `.\evowiki-cli` wraps 
 | `.\evowiki-cli backup` / `backups` | Back up now / list backups |
 | `.\evowiki-cli uninstall` | Preview what uninstall would remove; add `--apply` to run it |
 
-Messages follow the system locale; override with `--language zh|en`. The tray app `EvoWiki.exe` offers the same start, stop, restart, status and log actions.
+Messages follow the system locale; override with `--language zh|en`. The tray app `EvoWiki.exe` offers the same start, stop, restart, update, status and log actions.
 
-## Upgrading
+## Updating
+
+Right-click the tray icon and click Update EvoWiki, or run:
 
 ```powershell
-.\evowiki-cli down
-git pull --ff-only
-.\evowiki-cli up
+.\evowiki-cli update
 ```
 
-Then restart Obsidian or reload the plugin. The launcher first verifies ownership and stops the old backend, then backs up, migrates, and installs the matching backend and plugin. If any step fails, it does not report success. A protocol mismatch between plugin and backend prompts you to upgrade.
+Updating pulls the latest release (`git pull --ff-only`), then stops and starts the service as Restart service does: the launcher verifies ownership, stops the old backend, backs up, migrates, and installs the plugin of the same version. If you are already up to date, nothing restarts. Afterwards, restart Obsidian. If any step fails, it says why and does not report success.
 
-- If `git pull` fails because of local changes, save your changes first. Do not force-reset.
+- The plugin and the service must be the same version. After updating the plugin from Obsidian's community plugins, update the EvoWiki service too; otherwise the plugin shows both versions and how to update.
+- Local changes block the update; nothing is stashed or reset. Undo or save those changes elsewhere first.
+- When an update includes a new `EvoWiki.exe`, open the tray app again to use it.
 - After a database upgrade, do not run older code that cannot read the new database. To roll data back, restore it into a new database.
 
 ## Troubleshooting
@@ -81,7 +83,7 @@ The restore stops this instance first. Only after validation passes does it upda
 |---|---|---|
 | Secret configuration | `.env` | Kept |
 | Database and components | `.pgdata`, `.pg18` / download cache | Kept |
-| Vault | `.evowiki-vault` or `EVOWIKI_VAULT` | Kept |
+| Vault | `EvoWiki` or `EVOWIKI_VAULT` | Kept |
 | Backups, forgetting ledger | `.evowiki-run/backups`, `.evowiki-run/forget-ledger.jsonl` | Kept |
 | Python/npm environments | `.venv`, `obsidian-plugin/node_modules` | Removed with `--remove-runtime` |
 | Plugin configuration | `vault/.obsidian/plugins/evowiki/data.json` | Kept |

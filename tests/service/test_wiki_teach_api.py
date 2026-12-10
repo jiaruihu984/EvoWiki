@@ -174,7 +174,7 @@ def test_unorganized_page_exemplar_is_422(wiki, services):
     client, _ = wiki
     pid = new_page(wiki)
     r = client.post("/wiki/teach/exemplars", headers=H("u1"), json={"kind": "wiki_page", "ref": pid})
-    assert r.status_code == 422 and "还没整理" in r.json()["detail"]
+    assert r.status_code == 422 and "尚未整理" in r.json()["detail"]
 
 
 def test_spec_lists_the_users_rejected_and_revoked_rules_not_in_force(wiki, services):

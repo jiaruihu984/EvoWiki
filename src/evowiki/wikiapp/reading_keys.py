@@ -32,7 +32,7 @@ SYSTEM = "你从一段讲解的正文里原样摘出关键句。只回复 JSON�
 class NoKeys(LLMFailed):
     """The model's quotes did not match the body (502 with this message)."""
 
-    public_message = "没能从这一段标出关键句，请重试"
+    public_message = "未能从该段标注关键句，请重试"
 
 
 class KeysReply(BaseModel):

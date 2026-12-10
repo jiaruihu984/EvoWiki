@@ -32,6 +32,10 @@ row was written); either is marked `existing`. A pending twin whose card is gone
 same `teach.rule_judge` verdict "same" Memory uses) against his rules in force and pending cards;
 a failed judge call is logged and the rule lands as new (never lost for want of the check).
 
+For a profile fact, `decide_fact` checks the section's owned lines and waiting cards, first by
+text and then with the fact judge. A restatement returns the matching line. A changed or fuller
+fact updates that line, or replaces its waiting card and inherits the owned line it would update.
+
 Refused also: an empty or too long text, evidence without his words (for explicit_*), a non-global
 scope (the spec has no page / goal / concept scope), and — no resurrection — a near-duplicate of a
 rule he rejected or revoked (`guidelines.blocked_rule_texts`, `textsim.near_duplicate`), except his
@@ -57,11 +61,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from evowiki.actions.ledger import replace_waiting_fact
 from evowiki.agent.effects import payload_hash
 from evowiki.contracts.memory import EvidenceRef, MemoryScope, Provenance
-from evowiki.goals.profile_note import FACT_SECTIONS, WHO, add_fact, line_key
+from evowiki.goals.profile_note import FACT_SECTIONS, WHO, FactMeta, add_fact, line_key
 from evowiki.store import bot as ledger_store
 from evowiki.store.bot import ActionRow
+from evowiki.store.locks import xact_lock
+from evowiki.teach.fact_judge import FactJudge
 from evowiki.teach.rule_judge import Against
 from evowiki.teach.textsim import near_duplicate, squash
 from evowiki.wikiapp import teachspec as tspec
@@ -87,10 +94,9 @@ RULE_SCOPE = "teaching_params"
 FACT_SCOPE = "suggestion"
 SOURCE = "assistant"             # agent_action.source: the assistant's (Memory's cards show there)
 KEY_PREFIX = "pref:"
-STATED_TITLE = "记下了："         # the quiet chat line 「记下了：<rule>」
+STATED_TITLE = "已记录："         # the quiet chat line 「记下了：<rule>」
 PENDING_TITLE = "记一条讲解规则："  # the card (the plugin's rule card shows what follows)
-FACT_TITLE = "记进档案："
-FACT_KNOWN = "档案里已经有这句话，或者有一条相近的在等他确认"
+FACT_TITLE = "记入档案："
 MIN_QUOTE = 4
 
 log = logging.getLogger(__name__)
@@ -114,7 +120,7 @@ class Landed(BaseModel):
     superseded: tuple[str, ...] = ()       # active: the item ids `replaces` took out of force
     reason: str | None = None              # refused: why (the tool error text)
     action_id: str | None = None           # the ledger row written (active: the undo row)
-    existing: bool = False                 # an existing rule returned (nothing new written)
+    existing: bool = False                 # matched an existing rule or fact (nothing written)
 
 
 @dataclass(frozen=True)
@@ -210,6 +216,7 @@ def land_preference(repo: Repo, snap: Snapshot, *, kind: Kind, text: str,
                     scope: MemoryScope, section: str | None = None,
                     replaces: str | None = None, pending: bool = False,
                     same_as: str | None = None, judge: Any = None,
+                    fact_judge: FactJudge | None = None,
                     history_policy: Literal["pending"] = "pending",
                     idempotency_key: str | None = None, session_id: str | None = None,
                     now: datetime, new_id: Ids,
@@ -221,7 +228,8 @@ def land_preference(repo: Repo, snap: Snapshot, *, kind: Kind, text: str,
     (needed for explicit_current). `domain`: a rule only for pages of that domain (None: all).
     `profile`: a profile store with `update_in(conn, user_id, fn)` (an active fact).
     `same_as`: a spec item id the caller's judge found this rule restates (a teaching rule).
-    `judge`: a `teach.rule_judge.RuleJudge` for his own words now (module doc)."""
+    `judge`: a `teach.rule_judge.RuleJudge` for his own words now.
+    `fact_judge`: compares a fact with other facts in its section."""
     if history_policy != "pending":
         raise ValueError("explicit_history always waits for his confirmation")
     evidence = tuple(evidence)
@@ -257,7 +265,7 @@ def land_preference(repo: Repo, snap: Snapshot, *, kind: Kind, text: str,
     why = stated_evidence(ev.quote) if ev is not None and ev.quote else ""
     if kind == "about_me":
         return _land_fact(repo, snap, text=t, section=section, old_line=replaces or "",
-                          provenance=provenance, ev=ev,
+                          provenance=provenance, ev=ev, judge=fact_judge,
                           ref=ref, why=why, active=active, key=key, session_id=session_id,
                           now=now, new_id=new_id, commit_extra=commit_extra, profile=profile)
     return _land_rule(repo, snap, text=t, provenance=provenance, ev=ev, ref=ref, why=why,
@@ -385,54 +393,96 @@ def fact_meta(provenance: Provenance, ref: str | None, why: str) -> dict[str, An
     return {"provenance": provenance, "origin_ref": ref, "evidence": why or None}
 
 
-def _fact_known(repo: Repo, user_id: str, section: str, text: str) -> bool:
-    """`text` restates or is part of a line of his in `section`, or of a fact card waiting for him."""
-    with _pool(repo).connection() as conn:
-        row = conn.execute("select body -> 'owned' -> %s as lines from learner_profile "
-                           "where user_id = %s", (section, user_id)).fetchone()
-        waiting = conn.execute("select content ->> 'text' as text from agent_action "
-                               "where user_id = %s and kind = %s and status = 'proposed'",
-                               (user_id, FACT_KIND)).fetchall()
-    lines = [*(row["lines"] or () if row else ()), *(r["text"] or "" for r in waiting)]
-    return any(near_duplicate(text, x) or squash(text) in squash(x) for x in lines)
+@dataclass(frozen=True)
+class FactDecision:
+    known: str | None = None      # tool result naming the existing line
+    old_line: str = ""            # owned line to restore on undo
+    replaces: str | None = None   # pending card to replace atomically
+
+
+def decide_fact(text: str, owned: Sequence[str], waiting: Sequence[ActionRow], *,
+                replaces: str, judge: FactJudge | None) -> FactDecision:
+    """Compare once against all owned lines and waiting cards of one section."""
+    cards = {row.action_id: row for row in waiting}
+    lines = {f"line:{i}": line for i, line in enumerate(owned, 1)}
+    lines.update({ref: row.content["text"] for ref, row in cards.items()})
+    compact = squash(text)
+    ref = next((r for r, line in lines.items()
+                if near_duplicate(text, line) or compact in squash(line)), None)
+    known = ref is not None
+    if ref is None and lines and judge is not None:
+        try:
+            decision = judge.compare(text, lines)
+            known, ref = decision.verdict == "known", decision.ref
+        except Exception:  # the check is optional; keep the learner's words
+            log.warning("profile fact judge failed; landing as new", exc_info=True)
+            return FactDecision()
+    if ref is not None:
+        line = lines[ref]
+        if known:
+            return FactDecision(known=f"「{line}」已在等待确认。" if ref in cards else f"档案中已有「{line}」。")
+        if ref in cards:
+            return FactDecision(old_line=cards[ref].content.get("old_line") or "", replaces=ref)
+        replaces = line
+    # A pending update may already point to the owned line that changed again.
+    old = " ".join(replaces.split())
+    pending = next((r.action_id for r in waiting if old and r.content.get("old_line") == old), None)
+    return FactDecision(old_line=old, replaces=pending)
+
+
+def _fact_candidates(conn: Any, user_id: str, section: str) -> tuple[Sequence[str], list[ActionRow]]:
+    row = conn.execute("select body -> 'owned' -> %s as lines from learner_profile "
+                       "where user_id = %s", (section, user_id)).fetchone()
+    owned = row["lines"] if row and row["lines"] else ()
+    return owned, ledger_store.waiting_facts(conn, user_id, section)
 
 
 def _land_fact(repo: Repo, snap: Snapshot, *, text: str, section: str | None, old_line: str,
                provenance: Provenance, ev: EvidenceRef | None, ref: str | None, why: str,
                active: bool, key: str, session_id: str | None, now: datetime, new_id: Ids,
-               commit_extra: Sequence[Callable[[Any], None]], profile: Any) -> Landed:
+               commit_extra: Sequence[Callable[[Any], None]], profile: Any,
+               judge: FactJudge | None) -> Landed:
     sec = section or WHO          # Memory's facts carry no section: 我是谁 (his card shows it)
     if sec not in FACT_SECTIONS:
         return _refused(NO_SECTION.format(sec))
+    pool = _pool(repo)
+    with pool.connection() as conn:
+        candidates = _fact_candidates(conn, snap.user_id, sec)
+    decision = decide_fact(text, *candidates, replaces=old_line, judge=judge)
+    if decision.known:
+        return Landed(status="refused", reason=decision.known, existing=True)
     meta = fact_meta(provenance, ref, why)
     content = {"section": sec, "quote": ev.quote if ev else None, "text": text,
-               "old_line": " ".join(old_line.split()),
+               "old_line": decision.old_line,
                "meta": meta, "line_key": line_key(sec, text)}
-    pool = _pool(repo)
+    if decision.replaces:
+        content["replaces"] = decision.replaces
     if active:
         if profile is None:
             return _refused(NO_PROFILE)
         row = _row(snap.user_id, kind=FACT_KIND, scope=FACT_SCOPE, summary=STATED_TITLE + text,
                    why=why, content=content, key=key, now=now, new_id=new_id, executed=True,
                    undo=dict(content))
-        from evowiki.goals.profile_note import FactMeta
-        m = FactMeta.model_validate({**meta, "action_id": row.action_id})
-        with pool.connection() as conn, conn.transaction():
-            got = _insert(conn, row)
-            profile.update_in(conn, snap.user_id, lambda p: add_fact(p, sec, text, content["old_line"], m))
-            for write in commit_extra:
-                write(conn)
-        return Landed(status="active", item_id=content["line_key"], action_id=got.action_id)
-    if _fact_known(repo, snap.user_id, sec, text):
-        return _refused(FACT_KNOWN)
-    row = _row(snap.user_id, kind=FACT_KIND, scope=FACT_SCOPE,
-               summary=f"{FACT_TITLE}「{sec}」{text}", why=why,
-               content={**content, "confirm": True, "session_id": session_id}, key=key, now=now,
-               new_id=new_id)
+    else:
+        row = _row(snap.user_id, kind=FACT_KIND, scope=FACT_SCOPE,
+                   summary=f"{FACT_TITLE}「{sec}」{text}", why=why,
+                   content={**content, "confirm": True, "session_id": session_id},
+                   key=key, now=now, new_id=new_id)
     with pool.connection() as conn, conn.transaction():
+        # Judge outside the transaction. A concurrent landing can retry with the new candidates.
+        xact_lock(conn, f"evowiki.profile_fact:{snap.user_id}:{sec}")
+        if _fact_candidates(conn, snap.user_id, sec) != candidates:
+            raise RuntimeError("档案内容已变动，请重试")
+        if decision.replaces:
+            replace_waiting_fact(conn, decision.replaces, now)
         got = _insert(conn, row)
+        if active:
+            m = FactMeta.model_validate({**meta, "action_id": got.action_id})
+            profile.update_in(conn, snap.user_id, lambda p: add_fact(p, sec, text, decision.old_line, m))
         for write in commit_extra:
             write(conn)
+    if active:
+        return Landed(status="active", item_id=content["line_key"], action_id=got.action_id)
     return Landed(status="pending", item_id=content["line_key"], pending_action_id=got.action_id,
                   action_id=got.action_id)
 

@@ -15,7 +15,8 @@ function sectionBody(s: SectionOut): string {
 export function toWikiNoteInput(page: PageOut, names: Names): WikiNoteInput {
   const headings = new Map(page.sections.map((s) => [s.id, s.heading]));
   const heading = (sid: string): string | null => headings.get(sid) ?? null;
-  const sections: WikiNoteSection[] = page.sections.map((s) => ({
+  const visible = page.write?.draft ? page.sections.filter((s) => s.role === "check" || s.body || s.cue || s.note_body) : page.sections;
+  const sections: WikiNoteSection[] = visible.map((s) => ({
     id: s.id, heading: s.heading, role: s.role, cue: s.cue, body: sectionBody(s),
     // a collapsed page folds everything but a locked section
     folded: (page.collapsed && !s.pinned) || s.folded || isMasteredCheck(s),
@@ -30,6 +31,7 @@ export function toWikiNoteInput(page: PageOut, names: Names): WikiNoteInput {
     diffText: diffNote(page.diff, heading, names),
     collapsed: page.collapsed,
     sections,
+    ...(page.write ? { status: page.write.state } : {}),
     sources: page.sources ?? [],
     ...(page.folder ? { folder: page.folder } : {}),
     ...(page.trashed === true ? { trashed: true } : {}),

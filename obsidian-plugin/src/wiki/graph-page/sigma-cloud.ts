@@ -52,6 +52,8 @@ export const NEAR_RATIO = 0.45;
 /** A point's drift in pixels at the usual scale, as a share of the spacing between points; its period range (s), frames per second. */
 export const FLOAT_AMP = 0.03, FLOAT_PERIOD: [number, number] = [7, 13], FLOAT_FPS = 30;
 export const ROOM_DRIFT = 1.5, ROOM_PADDING = 14;
+/** Dragging a point: the pull home and toward the neighbours a frame, the share of speed kept, and what counts as at rest (a share of the spacing). */
+export const SPRING_HOME = 0.02, SPRING_LINK = 0.14, SPRING_DAMP = 0.86, SPRING_REST = 0.002, SPRING_FRAME_MS = 1000 / 60;
 /** A goal's title stands this far over its blocks' own titles (学点新的, where both show). */
 export const GOAL_LIFT = 24;
 /** Two dots side by side take at most this share of the distance between them, so none touch however small the box; the rest is for their drift. */
@@ -64,6 +66,10 @@ const GROW_TOTAL_MS = 1200, TITLE_INSET = 8, TIP_GAP = 8, FRAME_MS = 500;
 const CLICK_SLOP = 4, COLOR_WAIT_MS = 200, COLOR_TRIES = 50, SHOWN_SETTLE_MS = 250;
 /** A map with more points than this is not measured pair by pair: `place_missing` keeps at least MAP_MIN_GAP between them. */
 const GAP_MEASURED_UP_TO = 1500, MAP_MIN_GAP = 0.1;
+/** What is not in play (another goal, away from the hovered point) keeps this much of its colour. */
+const DIM = 0.16;
+/** A colour at this opacity as Sigma's WebGL blends it (ONE, ONE_MINUS_SRC_ALPHA: premultiplied; a plain rgba comes out near white). */
+const faded = (c: string, al: number): string => rgb(hex(c).map((v) => Math.round(v * al)) as RGB, al);
 export const ROOM_DOT = 5.5, ROOM_LINE = 1.2, GLOW_MID = 0.3, GLOW_OUT = 0.11, GLOW_BREATH = 0.07, GLOW_BACK = 0.25;
 /** Domain/group colours, distinct from mastery bands. */
 export const WASH = ["#4e79a7", "#76b7b2", "#b07aa1", "#9c755f", "#a0cbe8", "#d4a6c8", "#79706e", "#499894"];
@@ -99,7 +105,7 @@ export function levelFor(levels: readonly ZoomLevel[], ratio: number, now?: Zoom
 export const dotsShow = (l: ZoomLevel): boolean => l === "block" || l === "point";
 
 /** Radius in pixels a level's dots must have to be shown; the room round a point its name needs; the share of a level's titles that must have room. */
-export const DOT_SEE = 3, NAME_ROOM = 44, TITLES_FIT = 0.95, SPARSE_GAP_PX = 12;
+export const DOT_SEE = 3, NAME_ROOM = 44, TITLES_FIT = 0.9, SPARSE_GAP_PX = 12;
 const SCALE_MIN = 4, SCALE_MAX = 6000, SCALE_STEP = 1.2, FIT_DOTS = 800, LEVEL_STEP = 1.6;
 
 export interface FitTitle { w: number; h: number; cx: number; y1: number }
@@ -117,9 +123,10 @@ function titlesClear(ts: readonly FitTitle[], dots: readonly { x: number; y: num
 }
 /** The scale (pixels a world unit, whatever the box) from which a level with these titles fits: from there on, closer in, TITLES_FIT of them have room. A label's active range (Been et al., dynamic map labeling), kept per level. */
 export function fitScale(ts: readonly FitTitle[], dots: readonly { x: number; y: number }[], radius: (s: number) => number): number {
-  const need = Math.ceil(ts.length * TITLES_FIT);
   const few = dots.length > FIT_DOTS ? dots.filter((_, i) => i % Math.ceil(dots.length / FIT_DOTS) === 0) : dots;
   let s = SCALE_MAX;
+  // one title in ten with a dot right over it waits for a closer zoom; one with no room even at the closest (two over one point) never gets any
+  const need = Math.min(Math.ceil(ts.length * TITLES_FIT), titlesClear(ts, few, s, radius(s)));
   while (s / SCALE_STEP >= SCALE_MIN && titlesClear(ts, few, s / SCALE_STEP, radius(s / SCALE_STEP)) >= need) s /= SCALE_STEP;
   return s;
 }
@@ -264,12 +271,14 @@ export interface GraphCloudHandle {
   graph(): Graph<NodeAttrs, EdgeAttrs>;
 }
 
-type Display = PartialButFor<NodeDisplayData, "x" | "y" | "size" | "label" | "color"> & { key?: string; grow?: number };
+type Display = PartialButFor<NodeDisplayData, "x" | "y" | "size" | "label" | "color"> & { key?: string; grow?: number; shown?: number };
 
 export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphCloudHandle {
   let C = readCloudColors(o.tokens);
   let state: CloudState = { sel: null, focus: null, lit: new Set() };
   let hov: string | null = null;
+  /** The point Sigma has under the pointer: during a drag it is whatever the dragged point passes, and the drop hands the hover to it. */
+  let under: string | null = null;
   let G = new Graph<NodeAttrs, EdgeAttrs>();
   let gapWorld = 1, mapW = 1, mapH = 1, zoom: ZoomLevel = "top", levelScale = 1, hand = false;
   /** Pixels a world unit takes at the whole map: Sigma's own matrix for this box and that camera (the live one lags a resize). */
@@ -378,9 +387,15 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
       ctx.restore();
       if (d.key !== hov) return;
     }
+    // the ring and name go as far as the dot does: a faded or faded-out dot left alone an empty circle
+    // only the hovered and the clicked point: Sigma also hovers what a dragged point passes over
+    const key = d.key ?? "", shown = d.shown ?? 1;
+    if (shown === 0 || (key !== hov && realId(key) !== state.sel)) return;
+    ctx.save(); ctx.globalAlpha = shown;
     ctx.beginPath(); ctx.arc(d.x, d.y, d.size + 2.5, 0, Math.PI * 2); ctx.strokeStyle = C["tx-2"]; ctx.lineWidth = 1.5; ctx.stroke();
     // the tip says the name; beside the dot only where the name stands anyway
-    if (o.semantic !== true ? o.pinned?.(d.key ?? "") !== true : namedNow(d.key ?? "")) drawLabel(ctx, d);
+    if (o.semantic !== true ? o.pinned?.(key) !== true : namedNow(key)) drawLabel(ctx, d);
+    ctx.restore();
   };
   const settings: Partial<Settings<NodeAttrs, EdgeAttrs>> = {
     renderLabels: o.small !== true, renderEdgeLabels: false,
@@ -406,26 +421,31 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
       // a point on two goals: the ring and the lit size on the dot of the goal in focus
       const here = state.focus === null || state.focus.has(id);
       if (here && state.pulse?.has(realId(id)) === true) r.highlighted = true;
-      if (state.focus !== null && !state.focus.has(id)) r.color = mixHex(a.color, C.bg, 0.82);
+      // dimmed by transparency, dots and lines alike: the wash under them shows through (mixed towards the page they stood out white on it)
+      let al = state.focus !== null && !state.focus.has(id) ? DIM : 1;
       if (here && (state.lit.has(id) || state.lit.has(realId(id)))) r.size = r.size + LIT_GROW * k;
-      if (hov !== null && id !== hov && !related(hov, id)) r.color = mixHex(r.color as string, C.bg, 0.85);
+      if (hov !== null && id !== hov && !related(hov, id)) al = DIM;
       if (realId(id) === state.sel) { r.highlighted = true; r.forceLabel = true; }
       // a coarse level is its titles and regions: the dots fade out (kept drawn: Sigma drops what turns visible again)
       if (o.semantic === true) {
         const f = dotsFade();
-        if (f < 1) { const [cr, cg, cb] = hex(r.color as string); r.color = rgb([cr, cg, cb], f); if (f === 0) { r.size = 0.01; r.label = ""; } }
+        al *= f;
+        if (f === 0) { r.size = 0.01; r.label = ""; }
       }
+      if (al < 1) r.color = faded(a.color, al);
+      r.shown = al;
       return r;
     },
     edgeReducer: (e, a) => {
       const s = G.source(e), t = G.target(e);
-      const on = (hov !== null && (s === hov || t === hov)) || (state.sel !== null && (realId(s) === state.sel || realId(t) === state.sel))
-        || (state.lit.has(realId(s)) && state.lit.has(realId(t)));
+      // the hovered point's own lines, else the selected point's and the lit path's
+      const on = hov !== null ? s === hov || t === hov
+        : (state.sel !== null && (realId(s) === state.sel || realId(t) === state.sel)) || (state.lit.has(realId(s)) && state.lit.has(realId(t)));
       const out = (hov !== null && !on) || (state.focus !== null && (!state.focus.has(s) || !state.focus.has(t)));
       // an edge shows once both its ends have mostly grown
       // a line belongs to the dots' levels: gone with the level, not after its fade (the float's updates never touch the edges)
       const hidden = (o.semantic === true && !dotsNow(zoom)) || (G.getNodeAttribute(s, "grow") ?? 1) < 0.6 || (G.getNodeAttribute(t, "grow") ?? 1) < 0.6 || (a.far === true && !(hov !== null && (s === hov || t === hov)) && !(state.sel !== null && (realId(s) === state.sel || realId(t) === state.sel)));
-      return { ...a, hidden, color: on ? C["tx-3"] : out ? mixHex(C.edge, C.bg, 0.7) : o.small ? mixHex(C.edge, C.bg, 0.5) : C.edge, size: (on ? 1.6 : o.small ? 0.6 : ROOM_LINE) * Math.sqrt(Math.min(1, sigma.getCamera().ratio)) };
+      return { ...a, hidden, color: on ? C["tx-3"] : out ? faded(C.edge, DIM) : o.small ? mixHex(C.edge, C.bg, 0.5) : C.edge, size: (on ? 1.6 : o.small ? 0.6 : ROOM_LINE) * Math.sqrt(Math.min(1, sigma.getCamera().ratio)) };
     },
   };
   const sigma = new Sigma<NodeAttrs, EdgeAttrs>(G, container, settings);
@@ -433,6 +453,8 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
   if (o.labels === "all" || o.semantic === true) sigma.on("beforeRender", () => {
     frameBoxes = [...titleBoxes];
     G.forEachNode((id, a) => {
+      // the dragged dot is passing through: titles and names stay put under it
+      if (id === dragged) return;
       // each dot as drawn (the camera scales it; a block is at least PIN_SIZE)
       const v = sigma.graphToViewport(a), r = dotPx() * ((o.pinned?.(id) === true ? Math.max(a.size, PIN_SIZE) : a.size) / ROOM_DOT) * (a.grow ?? 1);
       frameBoxes.push({ x0: v.x - r, y0: v.y - r, x1: v.x + r, y1: v.y + r });
@@ -719,17 +741,55 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
     for (const id of [...born.keys(), ...fades.keys()]) if (!G.hasNode(id)) { born.delete(id); fades.delete(id); }
     return true;
   };
+  // dragging a point: it follows the hand, its neighbours are pulled along by springs, and on release every point
+  // springs back to its laid-out place (the map itself never changes). off: each moved point's offset and velocity
+  const off = new Map<string, { x: number; y: number; vx: number; vy: number }>();
+  let dragged: string | null = null, dragTo: { x: number; y: number } | null = null, springAt = -Infinity;
+  const springing = (): boolean => dragged !== null || off.size > 0;
+  /** One step of the springs over the points that move (those offset and their neighbours): each pulled home and toward its neighbours' mean offset, damped. */
+  const springStep = (): void => {
+    const ids = new Set<string>(off.keys());
+    if (dragged !== null && G.hasNode(dragged)) ids.add(dragged);
+    for (const id of [...ids]) if (G.hasNode(id)) G.forEachNeighbor(id, (j) => { ids.add(j); });
+    const next: [string, { x: number; y: number; vx: number; vy: number }][] = [];
+    for (const id of ids) {
+      if (id === dragged || !G.hasNode(id)) continue;
+      const d = off.get(id) ?? { x: 0, y: 0, vx: 0, vy: 0 };
+      let mx = 0, my = 0, n = 0;
+      G.forEachNeighbor(id, (j) => { const e = off.get(j); if (e) { mx += e.x; my += e.y; } n++; });
+      if (n > 0) { mx /= n; my /= n; }
+      const vx = (d.vx - SPRING_HOME * d.x + SPRING_LINK * (mx - d.x)) * SPRING_DAMP, vy = (d.vy - SPRING_HOME * d.y + SPRING_LINK * (my - d.y)) * SPRING_DAMP;
+      next.push([id, { x: d.x + vx, y: d.y + vy, vx, vy }]);
+    }
+    for (const [id, d] of next) {
+      if (Math.abs(d.x) + Math.abs(d.y) + Math.abs(d.vx) + Math.abs(d.vy) > SPRING_REST * gapWorld) off.set(id, d); else off.delete(id);
+    }
+    for (const id of off.keys()) if (!G.hasNode(id)) off.delete(id);
+    if (dragged !== null && dragTo !== null) {
+      const h = home.get(dragged);
+      if (h) off.set(dragged, { x: dragTo.x - h.x, y: dragTo.y - h.y, vx: 0, vy: 0 });
+    }
+  };
   const drift = (t: number): void => {
     // the box hidden (another tab, the sidebar closed): the loop stops; the ResizeObserver below starts it when it shows
     if (!container.isConnected || container.offsetWidth === 0) { raf = 0; return; }
     raf = window.requestAnimationFrame(drift);
-    if (t - last < 1000 / FLOAT_FPS || activeDocument.hidden) return;
+    // the springs run at up to 60 frames a second (a hand on a point); the float alone at FLOAT_FPS
+    if ((springing() ? t - last < SPRING_FRAME_MS : t - last < 1000 / FLOAT_FPS) || activeDocument.hidden) return;
     last = t;
     const growing = born.size;
     const moving = animate(performance.now());
     // the last point grown: its edges show now (Sigma's update of the nodes leaves the edges as they were)
     if (growing > 0 && born.size === 0) sigma.refresh();
-    if (o.reduced() || amp === 0) {
+    const spring = springing();
+    if (spring) {
+      // fixed steps, so the springs feel the same at any frame rate
+      const steps = Math.min(4, Math.max(1, Math.round((t - springAt) / SPRING_FRAME_MS)));
+      springAt = t;
+      for (let i = 0; i < steps; i++) springStep();
+    }
+    const still = o.reduced() || amp === 0;
+    if (still && !spring) {
       // nothing floats; a breathing ring is still redrawn
       if (!moving && (state.pulse?.size ?? 0) > 0 && !o.reduced()) sigma.refresh({ skipIndexation: true });
       return;
@@ -738,9 +798,9 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
     G.updateEachNodeAttributes((id, a) => {
       const h = home.get(id);
       if (h === undefined) return a;
-      const from = gt < 1 ? glide?.from.get(id) : undefined;
+      const from = gt < 1 ? glide?.from.get(id) : undefined, d = off.get(id);
       const hx = from === undefined ? h.x : from.x + (h.x - from.x) * ease, hy = from === undefined ? h.y : from.y + (h.y - from.y) * ease;
-      return { ...a, x: hx + amp * Math.sin(t * h.w + h.p), y: hy + amp * Math.cos(t * h.w * 0.8 + h.q) };
+      return { ...a, x: hx + (still ? 0 : amp * Math.sin(t * h.w + h.p)) + (d?.x ?? 0), y: hy + (still ? 0 : amp * Math.cos(t * h.w * 0.8 + h.q)) + (d?.y ?? 0) };
     }, moving ? undefined : { attributes: ["x", "y"] });
     if (gt >= 1) glide = null;
   };
@@ -774,21 +834,62 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
     sigma.refresh();
   });
   ro?.observe(container);
+  let unblur = (): void => {};
   if (o.small) container.classList.add("ew-u-inert");
   else {
     // a dot faded out at a coarse level is not there to click or hover
     const live = (): boolean => o.semantic !== true || dotsNow(zoom);
-    sigma.on("clickNode", ({ node }) => { if (live()) o.onSelect?.(realId(node)); });
-    sigma.on("clickStage", () => { o.onSelect?.(null); });
+    // a press on a point with the left button: past CLICK_SLOP it is a drag (the point follows the hand, held where it
+    // was grabbed), else a click. The camera is off while the button is down, so the press never pans.
+    let press: { node: string; x: number; y: number; grab: { x: number; y: number } } | null = null, moved = false;
+    sigma.on("downNode", ({ node, event }) => {
+      const ev = event.original;
+      if (!live() || !(ev instanceof MouseEvent) || ev.button !== 0) return;
+      const at = sigma.viewportToGraph(event), a = G.getNodeAttributes(node);
+      press = { node, x: event.x, y: event.y, grab: { x: a.x - at.x, y: a.y - at.y } };
+      moved = false;
+      sigma.getCamera().disable();
+    });
+    sigma.getMouseCaptor().on("mousemovebody", (e) => {
+      if (press === null) return;
+      if (dragged === null) {
+        if (Math.hypot(e.x - press.x, e.y - press.y) <= CLICK_SLOP) return;
+        dragged = press.node; moved = true; springAt = performance.now();
+        // the dragged point keeps its neighbours lit and says nothing while it moves
+        hov = dragged; o.onHover?.(null);
+      }
+      const at = sigma.viewportToGraph(e);
+      dragTo = { x: at.x + press.grab.x, y: at.y + press.grab.y };
+      e.original.preventDefault();
+    });
+    const release = (): void => {
+      if (press === null) return;
+      const was = dragged;
+      press = null; dragged = null; dragTo = null;
+      sigma.getCamera().enable();
+      if (was !== null && o.reduced()) off.clear();
+      if (was === null) return;
+      // the dropped point springs home; the hover is the point now under the pointer
+      hov = under; sigma.refresh({ skipIndexation: true });
+      if (hov !== null) tellHover(hov); else { container.style.removeProperty("cursor"); o.onHover?.(null); }
+    };
+    sigma.getMouseCaptor().on("mouseup", release);
+    window.addEventListener("blur", release);
+    unblur = () => { window.removeEventListener("blur", release); };
+    // the click that ends a drag (on the point or, after a quick flick, on the stage) neither selects nor deselects
+    sigma.on("downStage", () => { moved = false; });
+    sigma.on("clickNode", ({ node }) => { if (live() && !moved) o.onSelect?.(realId(node)); });
+    sigma.on("clickStage", () => { if (!moved) o.onSelect?.(null); });
     // the user's own hand on the camera: a change of box leaves it where he put it
     for (const ev of ["downStage", "wheelStage", "downNode", "wheelNode"] as const) sigma.on(ev, () => { framed = null; hand = true; });
     sigma.on("enterNode", ({ node }) => {
-      if (!live()) return;
+      under = node;
+      if (!live() || dragged !== null) return;
       hov = node; sigma.refresh({ skipIndexation: true });
       container.style.cursor = o.canClick?.(node) === false ? "" : "pointer";
       tellHover(node);
     });
-    sigma.on("leaveNode", () => { hov = null; sigma.refresh({ skipIndexation: true }); container.style.removeProperty("cursor"); o.onHover?.(null); });
+    sigma.on("leaveNode", () => { under = null; if (dragged !== null) return; hov = null; sigma.refresh({ skipIndexation: true }); container.style.removeProperty("cursor"); o.onHover?.(null); });
   }
 
   /** The views' tip for the hovered point, where it stands now. */
@@ -853,7 +954,7 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
       sceneKey = key;
       const fresh = G.order === 0;
       C = readCloudColors(o.tokens);
-      hov = null;
+      hov = null; under = null;
       const was = G, now = performance.now();
       scene = S;
       G = S === null ? new Graph() : sceneGraph(S, C);
@@ -950,7 +1051,7 @@ export function GraphCloud(container: HTMLElement, o: GraphCloudOpts): GraphClou
       go({ x: mid.x, y: mid.y + shift, ratio }, FRAME_MS);
     },
     fit() { framed = null; hand = false; levelScale = 1; sigma.getCamera().setState({ x: 0.5, y: 0.5, ratio: 1, angle: 0 }); },
-    destroy() { if (raf) window.cancelAnimationFrame(raf); window.clearTimeout(showing); window.clearTimeout(colorWait); ro?.disconnect(); layer?.remove(); wash?.remove(); sigma.kill(); },
+    destroy() { unblur(); if (raf) window.cancelAnimationFrame(raf); window.clearTimeout(showing); window.clearTimeout(colorWait); ro?.disconnect(); layer?.remove(); wash?.remove(); sigma.kill(); },
   };
   return handle;
 }

@@ -2,6 +2,10 @@
 import { StateField } from "@codemirror/state";
 import { vi } from "vitest";
 
+const domListeners = new Set<() => void>();
+/** Removes every plugin's DOM listeners (a test that never unloads its plugin leaves them on the shared document). */
+export function removeDomListeners(): void { for (const off of [...domListeners]) off(); domListeners.clear(); }
+
 export class Plugin {
   /** Ribbon icons added so far (icon, title). */
   ribbon: { icon: string; title: string; cb: () => void }[] = [];
@@ -12,7 +16,9 @@ export class Plugin {
   registerInterval(id: number): number { this.cleanups.push(() => window.clearInterval(id)); return id; }
   registerDomEvent(el: Window | HTMLElement | Document, type: string, cb: (e: Event) => void): void {
     el.addEventListener(type, cb);
-    this.cleanups.push(() => el.removeEventListener(type, cb));
+    const off = (): void => { el.removeEventListener(type, cb); domListeners.delete(off); };
+    domListeners.add(off);
+    this.cleanups.push(off);
   }
   /** Runs the registered cleanups, then onunload (the real Component.unload order is not needed here). */
   unload(): void {

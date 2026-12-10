@@ -73,7 +73,7 @@ def test_page_changed_under_a_feedback_is_409_with_its_text(wiki, monkeypatch): 
     monkeypatch.setattr(routes_wiki, "page_feedback_loop", changed)
     r = client.post("/wiki/pages/p1/sections/s2/feedback", headers=H("u1"), json={"kind": "know"})
     assert r.status_code == 409 and r.json() == {
-        "detail": "这部分内容已在别处修改，反馈没有应用，请刷新后重试", "code": "feedback_stale", "params": {}}
+        "detail": "该部分内容已在别处修改，反馈未应用，请刷新后重试", "code": "feedback_stale", "params": {}}
     r = client.post("/wiki/pages/p1/feedback", headers=H("u1"), json={"text": "看不懂"})
     assert r.status_code == 409 and r.json() == {
-        "detail": "这部分内容已在别处修改，反馈没有应用，请刷新后重试", "code": "feedback_stale", "params": {}}
+        "detail": "该部分内容已在别处修改，反馈未应用，请刷新后重试", "code": "feedback_stale", "params": {}}

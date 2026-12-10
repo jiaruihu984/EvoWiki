@@ -152,7 +152,7 @@ def test_the_smoke_replays_run_at_once_and_are_recorded_in_case_order(pool):
         return inner(case, candidate, **kw)
     env = Env(pool, replay=together)
     r = env.run()
-    assert r.status == "failed" and "新设置写不出 1 段" in r.reason
+    assert r.status == "failed" and "新设置有 1 段未能生成" in r.reason
     (row,) = env.rounds()
     assert sorted(seen) == ["case:run-1:s2", "case:run-2:s2"]
     assert [b["id"] for b in row.decision["gate"]["broken"]] == ["case:run-2:s2"]

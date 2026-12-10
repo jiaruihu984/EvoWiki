@@ -32,13 +32,13 @@ def why(pool, user_id: str, *, suggestion_id: str | None = None,
         if suggestion_id is not None:
             sugg = store.get_suggestion(conn, suggestion_id)
             if sugg is None or sugg.user_id != user_id:
-                raise LookupError("没有找到这张卡片")
+                raise LookupError("未找到该卡片")
             trigger_id = sugg.trigger_id
         trig = None
         if trigger_id is not None:
             trig = store.get_trigger(conn, trigger_id)
             if trig is None or trig.user_id != user_id:
-                raise LookupError("没有找到这条记录")
+                raise LookupError("未找到该记录")
         suggs, actions, changes = [], [], []
         if trig is not None:
             suggs = store.suggestions_of_trigger(conn, trig.trigger_id)
@@ -95,9 +95,9 @@ def _activity_title(t: store.TriggerRow, suggs: list, result: str) -> str:
         return title
     card = suggs[0].title if suggs else title
     if t.kind == "review_due" and isinstance(t.payload.get("count"), int):
-        return f"安排了今日复习（{t.payload['count']} 张卡片）"
+        return f"已安排今日复习（{t.payload['count']} 张卡片）"
     if t.kind == "goal_idle":
-        return f"提醒继续学习「{card}」"
+        return f"已提醒继续学习「{card}」"
     return title
 
 

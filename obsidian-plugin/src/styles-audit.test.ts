@@ -75,18 +75,18 @@ describe("styles.css evoui blocks: the demo's data palette (tone → token)", ()
 });
 
 describe("styles.css craft floor", () => {
-  it("no colored side stripes on cards, rows or alerts (a left / right border wider than 1px)", () => {
-    expect(declared(/border-(left|right|inline-start|inline-end)\s*:\s*(?!1px|0|none)\d/)).toEqual([]);
+  it("no colored side stripes on cards, rows or alerts: a left / right border wider than 1px is a neutral quote line (the demo's .uquote / .ci-why)", () => {
+    // a check mark drawn with two borders (::after) is no stripe
+    const stripe = /border-(left|right|inline-start|inline-end)\s*:\s*(?!1px|0|none)\d+px\s+\w+\s+(?!var\(--(border|background-modifier-border)\))/;
+    expect(rules.filter((r) => stripe.test(r.body) && !r.sel.includes("::after")).map((r) => r.sel)).toEqual([]);
     expect(declared(/box-shadow\s*:\s*inset\s+\d+px\s+0\s+0/)).toEqual([]);
   });
-  it("no all-caps headings, no hex colors, no pill radius, no external fonts", () => {
+  it("no all-caps headings, no external fonts; a hex color only defines a palette token or is plain black / white (a mask, a mix)", () => {
     expect(declared(/text-transform\s*:\s*uppercase/)).toEqual([]);
-    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b(?![^{]*\{)/);
-    expect(declared(/#[0-9a-fA-F]{3,8}\b/)).toEqual([]);
-    // The demo-mapping sections (/* ===== T<n> … /* ===== /T<n> ===== */) re-create the demo's pills on Obsidian's DOM.
-    const own = css.replace(/\/\* ===== T\d+[\s\S]*?\/\* ===== \/T\d+ ===== \*\//g, "");
-    const ownRules = [...own.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1]!.trim(), body: m[2]! }));
-    expect(ownRules.filter((r) => /border-radius\s*:\s*999px/.test(r.body)).map((r) => r.sel)).toEqual([]);
+    const loose = rules.flatMap((r) => r.body.split(";").map((d) => d.trim()))
+      .filter((d) => /#[0-9a-fA-F]{3,8}\b/.test(d) && !d.startsWith("--"))
+      .filter((d) => (d.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).some((h) => !/^#(000|fff)(000|fff)?$/i.test(h)));
+    expect(loose).toEqual([]);
     expect(css).not.toMatch(/@import|@font-face|fonts\.googleapis/);
   });
   it("the section ⋯ (T10) has no transition at all (the 最近改了 dialog is gone: T12, the 参数 tab lists the changes)", () => {

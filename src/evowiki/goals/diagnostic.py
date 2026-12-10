@@ -53,7 +53,7 @@ LATEX = re.compile(
     r"|\\\((?s:.*?)\\\)|\\\[(?s:.*?)\\\]"       # \( … \)  \[ … \]
     r"|\\(?:" + "|".join(TEX_COMMANDS.split()) + r")(?![A-Za-z])"   # \frac \sum \alpha …
     r"|[\^_]\{")                                # x^{2} a_{ij}
-LATEX_WHY = "题干或选项用了 LaTeX 记号「{found}」，只用纯文本（例如 x^2、z = (x − μ) / σ）"
+LATEX_WHY = "题干或选项用了 LaTeX 记号「{found}」，只用纯文本（例如 x²、ℝ³、z = (x − μ) / σ）"
 
 
 def latex_in(*texts: str) -> str | None:

@@ -1,6 +1,6 @@
 import { ApiError, apiErrorOf } from "./errors";
 import type { CreateUserIn, UserOut } from "../generated/service";
-import { USAGE_COPY } from "../wiki/copy";
+import { tr } from "../i18n";
 
 export interface HttpRequest { method: "GET" | "POST" | "DELETE"; url: string; headers: Record<string, string>; body?: string }
 export interface HttpResponse { status: number; text: string }
@@ -13,7 +13,7 @@ export interface StreamTransport {
 export interface ClientConfig { baseUrl: string; userId: string }
 /** Any transport that sends a JSON request with one of the methods `M` (JsonTransport, wiki/api.ts WikiHttp). */
 export interface JsonRequester<M extends string> {
-  request(req: { method: M; url: string; headers: Record<string, string>; body?: string }): Promise<HttpResponse>;
+  request(req: { method: M; url: string; headers: Record<string, string>; body?: string; timeoutMs?: number }): Promise<HttpResponse>;
 }
 
 /**
@@ -21,10 +21,12 @@ export interface JsonRequester<M extends string> {
  * 204 → undefined, a body that is not JSON → `badJson` (default ApiError). Unreachable → the transport's OfflineError.
  */
 export async function jsonCall<T, M extends string>(http: JsonRequester<M>, config: ClientConfig, method: M, path: string,
-  body?: unknown, badJson: (status: number, text: string) => Error = (s, t) => new ApiError(s, `invalid JSON response: ${t.slice(0, 200)}`)): Promise<T> {
+  body?: unknown, badJson: (status: number, text: string) => Error = (s, t) => new ApiError(s, `invalid JSON response: ${t.slice(0, 200)}`),
+  timeoutMs?: number): Promise<T> {
   const headers: Record<string, string> = { "X-EvoWiki-User": config.userId };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await http.request({ method, url: config.baseUrl + path, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const res = await http.request({ method, url: config.baseUrl + path, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }) });
   if (res.status < 200 || res.status >= 300) throw apiErrorOf(res.status, res.text);
   if (res.status === 204) return undefined as T;
   try { return JSON.parse(res.text) as T; } catch { throw badJson(res.status, res.text); }
@@ -36,12 +38,14 @@ export async function jsonCall<T, M extends string>(http: JsonRequester<M>, conf
  * wiki/usage.ts) on the transports above.
  */
 export class EvoWikiClient {
-  constructor(private readonly config: () => ClientConfig, private readonly http: JsonTransport) {}
+  /** `pluginVersion`: this plugin's manifest version; the service must report the same release (one version per release). */
+  constructor(private readonly config: () => ClientConfig, private readonly http: JsonTransport, private readonly pluginVersion: string) {}
 
   me(): Promise<UserOut> { return this.call("GET", "/me"); }
   async checkServer(): Promise<void> {
-    const health = await this.call<{ protocol_version: number }>("GET", "/health");
-    if (health.protocol_version !== 3) throw new ApiError(409, USAGE_COPY.versionMismatch, "protocol_mismatch");
+    const health = await this.call<{ version?: string }>("GET", "/health");
+    const mismatch = versionMismatch(health.version, this.pluginVersion);
+    if (mismatch !== null) throw new ApiError(409, mismatch, "version_mismatch");
     await this.call("GET", "/health/ready");
   }
   createUser(body: CreateUserIn): Promise<UserOut> { return this.call("POST", "/users", body); }
@@ -51,4 +55,13 @@ export class EvoWikiClient {
   private call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
     return jsonCall<T, "GET" | "POST">(this.http, this.config(), method, path, body);
   }
+}
+
+/** The fix for a service of another release, or null when both are the same. A service without `version` predates it. */
+export function versionMismatch(service: string | undefined, plugin: string): string | null {
+  if (service === plugin) return null;
+  if (typeof service !== "string") return tr("api.version.serviceUnknown", { plugin });
+  const a = service.split(".").map(Number), b = plugin.split(".").map(Number);
+  const order = a.map((n, i) => n - (b[i] ?? 0)).find((d) => d !== 0) ?? a.length - b.length;
+  return tr(order < 0 ? "api.version.serviceOlder" : "api.version.pluginOlder", { service, plugin });
 }

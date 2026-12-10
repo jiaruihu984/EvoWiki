@@ -1,5 +1,5 @@
 /**
- * The three buttons under a wrong answer (粗心答错 / 现在会了 / 还没掌握), shared by the note's check block and the in-place
+ * The three buttons under a wrong answer (粗心答错 / 现已掌握 / 尚未掌握), shared by the note's check block, the 真题 cards and the in-place
  * review card (not by EvoUI quizzes: they have no cell yet): one renderer, renderCheckFollow. The state lives in the wiki controller (by key), so every place
  * draws the same row. After 不知道 there is no 粗心答错. Server text (the page and section names, the concept) goes in as
  * text nodes; copy lives in copy.ts.
@@ -24,7 +24,7 @@ export interface FollowupHost {
 }
 
 export function followupKey(t: FollowupTarget): string {
-  return t.kind === "check" ? `check:${t.pageId}:${t.sid}` : `card:${t.cardId}`;
+  return t.kind === "check" ? `check:${t.pageId}:${t.sid}` : t.kind === "exam" ? `exam:${t.itemId}` : `card:${t.cardId}`;
 }
 
 /** The quote for the assistant, within the assistant's own limit. */
@@ -35,8 +35,8 @@ const LABEL: Record<FollowupChoice, string> = {
   get sure() { return WIKI_COPY.followupSure; }, get vague() { return WIKI_COPY.followupVague; }, get guess() { return WIKI_COPY.followupGuess; },
 };
 
-/** Which row a question gets: after a right answer 完全掌握 / 有点印象 / 全凭直觉; after a wrong one 粗心答错 / 现在会了 /
- * 还没掌握; after 不知道 or a missed cue card no 粗心答错. */
+/** Which row a question gets: after a right answer 完全掌握 / 有点印象 / 全凭直觉; after a wrong one 粗心答错 / 现已掌握 /
+ * 尚未掌握; after 不知道 or a missed cue card no 粗心答错. */
 export type FollowupRow = "right" | "wrong" | "miss";
 const ROW_CHOICES: Record<FollowupRow, readonly FollowupChoice[]> = {
   right: CONFIDENCE_CHOICES, wrong: WRONG_CHOICES, miss: WRONG_CHOICES.filter((c) => c !== "slip"),
@@ -45,7 +45,7 @@ const ROW_CHOICES: Record<FollowupRow, readonly FollowupChoice[]> = {
 /**
  * app.js followups: `div.ew-follow` holding `div.ew-row` with the three `.ew-btn`s (no 粗心答错 after 不知道). Once a
  * choice is noted (user review) there is no confirmation sentence: the row stays, the chosen button pressed
- * (aria-pressed="true") and the other two disabled. 还没掌握 only hands the question to the assistant (user ruling 2026-10-21):
+ * (aria-pressed="true") and the other two disabled. 尚未掌握 only hands the question to the assistant (user ruling 2026-10-21):
  * no 去复习 link, no 学这个 suggestion. A line the controller put on a noted row (already chosen, no assistant) is one
  * `.ew-muted` line.
  * Blocked / failed: one `.ew-muted` line under the row (fail closed, in the demo's language).
@@ -69,7 +69,10 @@ export function renderCheckFollow(host: FollowupHost, target: FollowupTarget, ma
     if (v.kind === "done") {
       if (c === v.choice) b.setAttribute("aria-pressed", "true");
       else b.disabled = true;
-    } else b.disabled = off;
+    } else {
+      b.disabled = off;
+      if (v.kind === "sending" && c === v.choice) b.setAttribute("aria-pressed", "true");   // the server call can take a minute
+    }
     row.append(b);
   }
   f.append(row);

@@ -10,10 +10,11 @@ const BASE_RULE = /(^|,\s*|body:not\(\.is-mobile\) )(\*|button|select|textarea|i
 /** evoui.js APP_TOKENS: what a block's `app` reads for its theme inside the frame. */
 const APP_VARS = ["--eu-blue", "--eu-miss", "--eu-right", "--eu-shaky", "--eu-wrong", "--eu-fg", "--eu-fg2", "--eu-bg", "--eu-surface", "--eu-line", "--eu-accent"];
 
-let cached: { css: string; names: string[] } | null = null;
+/** Keyed on the page's sheets: a frame built while the plugin loads can come before Obsidian attaches styles.css. */
+let cached: { css: string; names: string[]; sheets: number } | null = null;
 
 function ownRules(doc: Document): { css: string; names: string[] } {
-  if (cached !== null) return cached;
+  if (cached !== null && cached.sheets === doc.styleSheets.length) return cached;
   const parts: string[] = [];
   for (const sheet of Array.from(doc.styleSheets)) {
     let rules: CSSRuleList;
@@ -25,7 +26,7 @@ function ownRules(doc: Document): { css: string; names: string[] } {
   const css = parts.join("\n");
   const names = new Set(APP_VARS);
   for (const m of css.matchAll(/var\(\s*(--[\w-]+)/g)) names.add(m[1]!);
-  cached = { css, names: [...names] };
+  cached = { css, names: [...names], sheets: doc.styleSheets.length };
   return cached;
 }
 

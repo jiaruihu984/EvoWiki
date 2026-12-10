@@ -11,7 +11,7 @@ from evowiki.sources.parsed import ParseError
 
 MAX_EDGE = 1568
 MAX_BYTES = 4_500_000
-MSG_BAD_IMAGE = "这张图片打不开"
+MSG_BAD_IMAGE = "无法打开该图片"
 
 _FORMATS: dict[str, tuple[str, ImageMedia]] = {
     "PNG": ("PNG", "image/png"), "JPEG": ("JPEG", "image/jpeg"), "WEBP": ("WEBP", "image/webp"),

@@ -124,8 +124,8 @@ const icon = (cls: string, draw: () => SVGElement): HTMLElement => { const s = e
 
 /**
  * app.js revActCard: a materials draft in the chat is one line that points at the page (the decision is made there):
- * 草稿在页面里 · 改了 N 节 › (opens the page at the first mark); then 已更新 N 节 · 撤销 (+ 打开这一页 when another page is
- * open), or 改了 N 节的草稿 with 已取消 / 已撤销 / 有新的草稿. While the draft is written: 生成中 with the spinner and 取消.
+ * 草稿已在页面中 · 拟修改 N 节 › (opens the page at the first mark); then 已更新 N 节 · 撤销 (+ 打开这一页 when another page is
+ * open), or 拟修改 N 节的草稿 with 已取消 / 已撤销 / 有新的草稿. While the draft is written: 生成中 with the spinner and 取消.
  * `page`: the page the assistant is on now (null: none).
  */
 export function buildReviseCard(c: ActionCardState, h: ActionCardHooks, page: string | null): HTMLElement {
@@ -180,7 +180,7 @@ export const isNoteLine = (c: Pick<ActionCardState, "kind" | "status">): boolean
 
 /**
  * A preference the assistant recorded from the learner's own words is one quiet line, not a card:
- * 记下了：<principle> · 撤销; after an undo 已撤销：<principle>. The title is the server's 「记下了：…」.
+ * 已记录：<principle> · 撤销; after an undo 已撤销：<principle>. The title is the server's 「已记录：…」.
  */
 export function buildNoteLine(c: ActionCardState, h: ActionCardHooks): HTMLElement {
   const line = el("div", "noteline");
@@ -260,7 +260,7 @@ export function buildActionCard(c: ActionCardState, h: ActionCardHooks, page: st
     r.append(c.retry === "redraft" ? retryLink(c, h) : redraftLink(c, h));
     card.append(r);
   } else if (phase !== "live") {
-    // a goal's draft that a newer draft replaced (app.js blocksReply): 已换成新的分法
+    // a goal's draft that a newer draft replaced (app.js blocksReply): 已更换为新的划分方式
     card.append(el("b", "", () => actionWords(c.kind, c.title, c.draft.length).ask), el("div", "res", () => phase === "rejected" && c.kind === GOAL_KIND && c.detail === REPLACED ? T.replaced : c.detail === LEDGER_STALE ? tr("assistant.card-state.LEDGER_STALE.1") : T.result(phase, c.detail)));
   } else {
     // Done: head = doing while pages are still written, then did; the head, pill and count update in place (see `paintWrites`).

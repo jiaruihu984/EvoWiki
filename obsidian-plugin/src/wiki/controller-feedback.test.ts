@@ -80,7 +80,7 @@ describe("撤回", () => {
     const s = await patched();
     const patchedBody = view(s.c).page.sections.map((x) => x.body).join("|");
     s.sync.runs.length = 0;
-    await s.c.undoPageFeedback("p1");
+    await s.c.undoPageFeedback("p1", view(s.c).page.feedback!.feedback_id);
     expect(methods(s.api)).toContain("undoFeedback");
     expect(view(s.c).page.feedback).toBeNull();
     expect(view(s.c).page.sections.map((x) => x.body).join("|")).not.toBe(patchedBody);
@@ -94,11 +94,11 @@ describe("撤回", () => {
   it("a failure keeps the button and says 撤回没成功，请再试一次。; a retry then works", async () => {
     const s = await patched();
     s.api.failNext("undoFeedback", new ApiError(500, "x"));
-    await s.c.undoPageFeedback("p1");
-    expect(s.c.endBlockState("p1").undo).toEqual({ kind: "failed", text: WIKI_COPY.topUndoFailed, retry: true });
+    await s.c.undoPageFeedback("p1", view(s.c).page.feedback!.feedback_id);
+    expect(s.c.endBlockState("p1").undo).toEqual({ kind: "failed", text: WIKI_COPY.topUndoFailed, editId: view(s.c).page.feedback!.feedback_id });
     expect(view(s.c).page.feedback).not.toBeNull();
     expect(topLine(s.c.state, "p1")?.kind).toBe("changed");
-    await s.c.undoPageFeedback("p1");
+    await s.c.undoPageFeedback("p1", view(s.c).page.feedback!.feedback_id);
     expect(view(s.c).page.feedback).toBeNull();
     expect(s.c.endBlockState("p1").undo).toEqual({ kind: "idle" });
   });
@@ -106,25 +106,43 @@ describe("撤回", () => {
   it("409 (the page changed since) says so and offers no retry", async () => {
     const s = await patched();
     s.api.failNext("undoFeedback", new ApiError(409, "changed"));
-    await s.c.undoPageFeedback("p1");
-    expect(s.c.endBlockState("p1").undo).toEqual({ kind: "failed", text: WIKI_COPY.topUndoChanged, retry: false });
+    await s.c.undoPageFeedback("p1", view(s.c).page.feedback!.feedback_id);
+    expect(topLine(s.c.state, "p1")).toEqual({ kind: "undo-conflict", text: WIKI_COPY.topUndoChanged, refreshing: false });
   });
 
-  it("after a 409 the page is re-read so the marker is current", async () => {
+  it("a retry for an older feedback edit cannot undo a newer one", async () => {
+    const s = await patched();
+    const old = view(s.c).page.feedback!.feedback_id;
+    s.api.failNext("undoFeedback", new ApiError(500, "x"));
+    await s.c.undoPageFeedback("p1", old);
+    await s.api.pageFeedback("p1", { chips: ["too_hard"], text: "补个例子", section_id: null, apply: false });
+    await s.c.pageEditedElsewhere("p1");
+    const current = view(s.c).page.feedback!.feedback_id;
+    expect(current).not.toBe(old);
+    expect(topLine(s.c.state, "p1")).toMatchObject({ kind: "changed", editId: current, undo: { kind: "idle" } });
+    const writes = vi.spyOn(s.api, "undoFeedback");
+    await s.c.undoPageFeedback("p1", old);
+    expect(writes).not.toHaveBeenCalled();
+  });
+
+  it("refreshing after a 409 re-reads the current marker without repeating the write", async () => {
     const s = await patched();
     s.api.failNext("undoFeedback", new ApiError(409, "changed"));
     const n = s.api.calls.length;
-    await s.c.undoPageFeedback("p1");
+    await s.c.undoPageFeedback("p1", view(s.c).page.feedback!.feedback_id);
+    await s.c.refreshAfterUndo("p1");
     expect(methods(s.api).slice(n)).toEqual(["undoFeedback", "openPage"]);
   });
 
-  it("offline sends nothing", async () => {
+  it("shows an offline failure and lets an explicit retry reconnect", async () => {
     const s = await patched();
     s.conn.emit("offline");
     const n = s.api.calls.length;
-    await s.c.undoPageFeedback("p1");
+    await s.c.undoPageFeedback("p1", view(s.c).page.feedback!.feedback_id);
     expect(s.api.calls.length).toBe(n);
     expect(s.c.endBlockState("p1").undo.kind).toBe("failed");
+    await s.c.undoPageFeedback("p1", view(s.c).page.feedback!.feedback_id);
+    expect(view(s.c).page.feedback).toBeNull();
   });
 
   it("the line survives a re-open of the page (it comes from the server's marker) until a new feedback", async () => {
@@ -246,7 +264,7 @@ describe("the main button", () => {
     return s;
   }
 
-  it("names the next page of the path; 「这一页学完了」 off a path", async () => {
+  it("names the next page of the path; 「本页已学完」 off a path", async () => {
     const off = await ready();
     expect(endModel(off.c.state, "p1")?.primary).toEqual({ kind: "page-done", label: WIKI_COPY.endPageDone });
     const s = await onPath();
@@ -285,23 +303,21 @@ describe("the main button", () => {
     expect(s.c.state.busy).toBeNull();
   });
 
-  it.each(["ready", "writing", "failed"] as const)(
-    "下一页 with the next page written ahead (%s): always one POST organize (a ready run is replayed and consumed), the page opens", async (status) => {
+  it.each(["ready", "writing"] as const)(
+    "an explicit page write claims a prefetch (%s): a ready run is replayed and consumed, a live one attached to", async (status) => {
       const s = await onPath();
-      const first = pid(s);
       const ahead = s.api.prefetchNext(s.c.state.path.pathId ?? "", status);
       const n = s.api.calls.length;
       const streamedBefore = s.sync.streamed.length;
       const openedBefore = s.opened.length;
-      await s.c.finishPage(first);
+      await s.c.learnFirstPage(s.c.state.path.pathId!);
       const ms = methods(s.api).slice(n);
       expect(ms.filter((m) => m === "organize").length).toBe(1);
       expect(ms.indexOf("organize")).toBeGreaterThan(ms.indexOf("pathNext"));
       // The (replayed) sections streamed into the note, which opened with the first of them (not after done).
       expect(s.sync.streamed.length).toBeGreaterThan(streamedBefore);
       expect(s.opened.length - openedBefore).toBe(1);
-      if (status === "failed") expect(pid(s)).not.toBe(ahead);
-      else expect(pid(s)).toBe(ahead);
+      expect(pid(s)).toBe(ahead);
       expect(view(s.c).page.organized).toBe(true);
       expect(view(s.c).page.sections.length).toBeGreaterThan(0);
       expect(s.opened[s.opened.length - 1]).toBe(`Wiki/${pid(s)}.md`);
@@ -316,6 +332,27 @@ describe("the main button", () => {
       expect((await s.api.openPage(ahead)).sections.some((x) => x.changed === "rewritten")).toBe(true);
     });
 
+  it.each(["ready", "writing", "failed"] as const)("继续学习 opens the prefetched page (%s) without starting a writer", async (status) => {
+    const s = await onPath();
+    const ahead = s.api.prefetchNext(s.c.state.path.pathId!, status);
+    const n = s.api.calls.length;
+    await s.c.finishPage(pid(s));
+    expect(methods(s.api).slice(n)).not.toContain("organize");
+    expect(pid(s)).toBe(ahead);
+    expect(view(s.c).page.write?.state ?? "ready").toBe(status);
+  });
+
+  it("继续学习 writes a next page that was made but never written", async () => {
+    const s = await onPath();
+    const ahead = s.api.prefetchNext(s.c.state.path.pathId!, "failed");
+    (s.api as unknown as { page(id: string): { write: unknown } }).page(ahead).write = null;
+    const n = s.api.calls.length;
+    await s.c.finishPage(pid(s));
+    expect(methods(s.api).slice(n)).toContain("organize");
+    expect(pid(s)).toBe(ahead);
+    expect(view(s.c).page.organized).toBe(true);
+  });
+
   it("a failed 学完 keeps the page and puts one plain line in the block (no next page is made)", async () => {
     const s = await onPath();
     const first = pid(s);
@@ -327,7 +364,7 @@ describe("the main button", () => {
     expect(s.c.endBlockState(first).phase).toEqual({ kind: "error", text: WIKI_COPY.endDoneFailed });
   });
 
-  it("off a path: the existing 这一页我学完了, then the plain line", async () => {
+  it("off a path: the existing 我已学完本页, then the plain line", async () => {
     const s = await ready();
     await s.c.finishPage("p1");
     expect(methods(s.api)).toContain("done");

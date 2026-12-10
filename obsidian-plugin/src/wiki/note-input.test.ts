@@ -85,7 +85,7 @@ describe("toWikiNoteInput", () => {
     expect(input.diffText).toBe(diffNote(page.diff, heading, names));
     expect(input.diffText).toContain("「z = ±1 是什么意思」");
     // A section not on the page is 另一页上的一段, never its id (controller ruling, web format.ts).
-    expect(input.diffText).toContain("补写了另一页上的一段");
+    expect(input.diffText).toContain("已补充另一页上的一段");
     expect(input.diffText).not.toContain("s9");
     expect(renderWikiNote(input).markdown).not.toContain("[!warning]");
     expect(() => renderWikiNote(input)).not.toThrow();

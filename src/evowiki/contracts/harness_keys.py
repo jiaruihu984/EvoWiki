@@ -60,28 +60,28 @@ def _int(name: str, lo: int, hi: int, doc: str) -> Key:
 
 KEYS: tuple[Key, ...] = (
     *(Key(h1_key(s.key), "H1", "text", 0 if s.key == "language_style" else 1, TEXT_MAX["H1"], f"「{s.name}」的写法") for s in STEPS),
-    _int("H4.deep.max_tool_calls", 10, 200, "写页面：每轮最多调用几次工具"),
-    _int("H4.deep.max_rewrites", 0, 4, "写页面：最多重写几轮"),
-    _int("H4.deep.max_nudges", 0, 4, "写页面：没调工具时最多催几次"),
-    _int("H4.deep.max_truncated", 0, 3, "写页面：回复被截断时最多重试几次"),
-    _int("H4.assistant.max_tool_calls", 1, 20, "助手：每轮最多调用几次工具"),
-    _int("H4.bot.max_tool_calls", 1, 8, "Bot：每次最多调用几次工具"),
-    _int("H4.bot.max_nudges", 0, 3, "Bot：没调工具时最多催几次"),
-    _int("H5.deep.keep_reads", 1, 20, "写页面：读到的内容保留几轮后缩成摘要"),
-    _int("H5.deep.stub_over", 100, 20000, "写页面：多长的读取结果会被缩成摘要"),
-    _int("H5.assistant.context_budget", 500, 20000, "助手：页面上下文最多多少 token"),
-    _int("H5.assistant.selection_max", 200, 8000, "助手：选中文字最多放多少字"),
-    _int("H5.assistant.paragraph_max", 200, 8000, "助手：所在段落最多放多少字"),
-    _int("H5.assistant.top_k_pages", 0, 20, "助手：放几条相关页面"),
-    _int("H5.assistant.read_keep_calls", 1, 20, "助手：读到的内容保留几次调用后缩成摘要"),
-    _int("H5.assistant.read_stub_over", 100, 20000, "助手：多长的读取结果会被缩成摘要"),
-    _int("H6.history_budget", 2000, 100000, "对话超过多少 token 开始压缩"),
-    _int("H6.keep_turns", 1, 40, "压缩时保留最近几轮原文"),
-    _int("H6.keep_budget", 1000, 100000, "保留的原文最多多少 token"),
-    _int("H6.hard_cap", 4000, 150000, "压缩后仍超过多少 token 就丢掉最早的几轮"),
-    _int("H6.summary_max_tokens", 500, 16000, "一次压缩摘要最多多少 token"),
-    _int("H4.forge.max_tool_calls", 1, FORGE_CAP, "造工具：每次最多调用几次工具"),
-    _int("H4.forge.patch.max_tool_calls", 1, FORGE_PATCH_CAP, "改代码：每次最多调用几次工具"),
+    _int("H4.deep.max_tool_calls", 10, 200, "写页面：每轮工具调用次数上限"),
+    _int("H4.deep.max_rewrites", 0, 4, "写页面：重写轮数上限"),
+    _int("H4.deep.max_nudges", 0, 4, "写页面：未调用工具时的提醒次数上限"),
+    _int("H4.deep.max_truncated", 0, 3, "写页面：回复截断时的重试次数上限"),
+    _int("H4.assistant.max_tool_calls", 1, 20, "助手：每轮工具调用次数上限"),
+    _int("H4.bot.max_tool_calls", 1, 8, "Bot：每次工具调用次数上限"),
+    _int("H4.bot.max_nudges", 0, 3, "Bot：未调用工具时的提醒次数上限"),
+    _int("H5.deep.keep_reads", 1, 20, "写页面：读取结果压缩为摘要前保留轮数"),
+    _int("H5.deep.stub_over", 100, 20000, "写页面：读取结果压缩为摘要的长度阈值"),
+    _int("H5.assistant.context_budget", 500, 20000, "助手：页面上下文 token 上限"),
+    _int("H5.assistant.selection_max", 200, 8000, "助手：选中文字的字数上限"),
+    _int("H5.assistant.paragraph_max", 200, 8000, "助手：所在段落的字数上限"),
+    _int("H5.assistant.top_k_pages", 0, 20, "助手：相关页面数量"),
+    _int("H5.assistant.read_keep_calls", 1, 20, "助手：读取结果压缩为摘要前保留调用次数"),
+    _int("H5.assistant.read_stub_over", 100, 20000, "助手：读取结果压缩为摘要的长度阈值"),
+    _int("H6.history_budget", 2000, 100000, "对话压缩的 token 阈值"),
+    _int("H6.keep_turns", 1, 40, "压缩时保留最近原文的轮数"),
+    _int("H6.keep_budget", 1000, 100000, "保留原文的 token 上限"),
+    _int("H6.hard_cap", 4000, 150000, "压缩后删除最早轮次的 token 阈值"),
+    _int("H6.summary_max_tokens", 500, 16000, "单次压缩摘要的 token 上限"),
+    _int("H4.forge.max_tool_calls", 1, FORGE_CAP, "创建工具：每次工具调用次数上限"),
+    _int("H4.forge.patch.max_tool_calls", 1, FORGE_PATCH_CAP, "修改代码：每次工具调用次数上限"),
 )
 
 # --- Structural keys (phase 3a: H3 / H8 / H9 / H10 / H11). Anchors: only the user changes them. ---
@@ -153,25 +153,25 @@ _H12 = re.compile(
     r"^H12\.(?:(tool)\.(?:deep|assistant)\.[a-z][a-z0-9_]{1,40}|(patch)\.fc_[A-Za-z0-9]{1,40})$")
 
 _AGENT_DOC = {"deep": "写页面", "assistant": "助手"}
-_SPEC_DOC = {"deep.plan": "写页面规划时读教学规范的哪几部分",
-             "deep.write": "写页面时预先读教学规范的哪几部分"}
-_HOOK_DOC = {"H9.deep.before_write": "写页面：动笔前先做的几步",
-             "H9.assistant.before_answer": "助手：回答前先做的几步",
-             "H11.deep.after_write": "写页面：写完后自查的几步"}
-_H10_DOC = {"deep.plan": "写页面规划", "deep.write": "写页面", "assistant.turn": "助手回答",
-            "bot.plan": "Bot 规划", "forge.code": "造工具和改代码"}
+_SPEC_DOC = {"deep.plan": "页面规划时读取的教学规范部分",
+             "deep.write": "写页面前预先读取的教学规范部分"}
+_HOOK_DOC = {"H9.deep.before_write": "写页面：写作前的准备步骤",
+             "H9.assistant.before_answer": "助手：回答前的准备步骤",
+             "H11.deep.after_write": "写页面：完成后的自查步骤"}
+_H10_DOC = {"deep.plan": "页面规划", "deep.write": "写页面", "assistant.turn": "助手回答",
+            "bot.plan": "Bot 规划", "forge.code": "创建工具和修改代码"}
 
 STRUCTURAL_KEYS: tuple[Key, ...] = (
-    *(Key(f"H3.{a}.{t}", "H3", "bool", None, None, f"{_AGENT_DOC[a]}：能不能用 {t}", "ask")
+    *(Key(f"H3.{a}.{t}", "H3", "bool", None, None, f"{_AGENT_DOC[a]}：允许使用 {t}", "ask")
       for a in ("deep", "assistant") for t in TOGGLE_TOOLS[a]),
     *(Key(f"H8.deep.spec.{s.split('.')[1]}", "H8", "list", 0, len(SPEC_PARTS), _SPEC_DOC[s],
           "auto", SPEC_PARTS) for s in H8_SPEC_STEPS),
     Key("H8.deep.evoui_examples", "H8", "json", None, None, "写页面：额外的交互块示例"),
     *(Key(n, n.split(".", 1)[0], "steps", None, None, d, "ask")  # type: ignore[arg-type]
       for n, d in _HOOK_DOC.items()),
-    *(Key(f"H10.{s}.tier", "H10", "enum", None, None, f"{_H10_DOC[s]}用哪一档模型", "ask",
+    *(Key(f"H10.{s}.tier", "H10", "enum", None, None, f"{_H10_DOC[s]}使用的模型档位", "ask",
           tiers) for s, (_, tiers) in STEPS_H10.items()),
-    *(Key(f"H10.{s}.thinking", "H10", "bool", None, None, f"{_H10_DOC[s]}要不要深度思考", "ask")
+    *(Key(f"H10.{s}.thinking", "H10", "bool", None, None, f"{_H10_DOC[s]}启用深度思考", "ask")
       for s in STEPS_H10),
 )
 KEYS = (*KEYS, *STRUCTURAL_KEYS)
@@ -189,15 +189,15 @@ def key_of(name: str) -> Key | None:
         agent, tool = m.group(1), m.group(2)
         if (not tool_names.is_builtin(agent, tool) and tool not in tool_names.RESERVED
                 and tool not in LOCKED_TOOLS.get(agent, ())):
-            return Key(name, "H3", "bool", None, None, f"{_AGENT_DOC[agent]}：用自己造的工具 {tool}")
+            return Key(name, "H3", "bool", None, None, f"{_AGENT_DOC[agent]}：使用自建工具 {tool}")
     if k is None and (m := _H12.fullmatch(name)):
         if m.group(1) == "tool":
-            return Key(name, "H12", "json", None, None, "自己造的工具")
+            return Key(name, "H12", "json", None, None, "自建工具")
         return Key(name, "H12", "json", None, None, "代码改动", "ask")
     if k is None and (m := _H8_COMPONENT.match(name)):
         if m.group(2) == "note":
-            return Key(name, "H8", "text", 1, COMPONENT_NOTE_MAX, "交互组件：什么时候用")
-        return Key(name, "H8", "json", None, None, "交互组件：新的预设", "ask")
+            return Key(name, "H8", "text", 1, COMPONENT_NOTE_MAX, "交互组件：使用时机")
+        return Key(name, "H8", "json", None, None, "交互组件：新预设", "ask")
     return k
 
 

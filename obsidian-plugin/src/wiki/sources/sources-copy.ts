@@ -26,7 +26,6 @@ export const SOURCES_COPY = {
   /** Status line of a source still being read, until its first progress item. */
   get readingStart() { return tr("wiki.sources.sources-copy.SOURCES_COPY.readingStart.19"); },
   /** 「读好了 · N 节」, or just 「读好了」 when the section count is unknown. */
-  ready: (chapters: number | null) => (chapters === null ? tr("wiki.sources.sources-copy.SOURCES_COPY.ready.20") : tr("wiki.sources.sources-copy.SOURCES_COPY.ready.21", { v0: chapters })),
   get failedFallback() { return tr("wiki.sources.sources-copy.SOURCES_COPY.failedFallback.22"); },
   /** A partial source: the pages that could not be read (ranges joined with 、). */
   unreadable: (ranges: string) => tr("wiki.sources.sources-copy.SOURCES_COPY.unreadable.23", { v0: ranges }),
@@ -54,9 +53,9 @@ export const EXT_KIND: Record<string, SourceKind> = {
   pdf: "pdf", pptx: "pptx", docx: "docx", xlsx: "xlsx", md: "md", markdown: "md", txt: "text",
   png: "image", jpg: "image", jpeg: "image", webp: "image",
 };
-/** The extension a downloaded original gets when its title has none. */
+/** The extension a downloaded original gets when its title has none (pasted text and a web page: a note, so it opens in Obsidian). */
 export const KIND_EXT: Record<SourceKind, string> = {
-  pdf: "pdf", pptx: "pptx", docx: "docx", xlsx: "xlsx", md: "md", text: "txt", image: "png", url: "txt",
+  pdf: "pdf", pptx: "pptx", docx: "docx", xlsx: "xlsx", md: "md", text: "md", image: "png", url: "md",
 };
 
 export const extOf = (name: string): string => {

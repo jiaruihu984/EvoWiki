@@ -183,7 +183,7 @@ def test_check_prompt_carries_the_item_rules_and_the_no_reuse_rule(env):
     fb(env, card_id(pid, "s4", "check"), "wrong", "")
     p = prompt_of(env)
     assert ITEM_RULES_ZH in p
-    assert "先自己把题解一遍" in p and "学习者为什么会选它" in p
+    assert "用 misconceptions 按选项顺序写出各错项对应的错误想法" in p
     assert "可以把原来的某个错误选项改成正确答案" in p           # 答案不对: the key may be fixed
     assert "新题里的错误选项不要沿用现在的错误选项" in p
     assert env[1].requests(PURPOSE)[0].params == {"attempt": 1}

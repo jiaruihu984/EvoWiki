@@ -7,6 +7,7 @@ import { labelNode } from "../i18n/index";
  * its line and 重试; a stopped write 已停止 · 重新写.
  */
 import { btn, el } from "../ui/ew";
+import { inlineEl } from "../ui/inline-md";
 import { rowProgress } from "../wiki/learn/page-progress";
 import { fillLayer } from "../wiki/learn/writing-fill";
 import { GOAL_RUN_COPY as T, type GoalRun } from "./goal-run";
@@ -54,7 +55,8 @@ export function buildGoalRunCard(run: GoalRun, h: GoalRunHooks): HTMLElement | n
     return c;
   }
   if (v.kind === "failed") {
-    c.append(el("div", "muted", v.text), left(btn(() => (T.retry), "", () => h.retry(run.actionId))));
+    const retry = btn(() => T.retry, "", () => { retry.disabled = true; h.retry(run.actionId); });
+    c.append(el("div", "muted", v.text), left(retry));
     return c;
   }
   if (v.kind === "stopped") {
@@ -90,12 +92,12 @@ export function buildGoalRunCard(run: GoalRun, h: GoalRunHooks): HTMLElement | n
   }
   const q = v.round.questions[v.question]!;
   if (v.question === 0 && v.round.round <= 1) c.append(el("div", "h", () => (T.title)));
-  c.append(el("div", "rv-src", () => (T.counter(v.question + 1, v.of))), el("div", "stem", q.stem));
+  c.append(el("div", "rv-src", () => (T.counter(v.question + 1, v.of))), inlineEl("div", "stem", q.stem));
   const o = el("div", "opts");
   const opts: [string, number][] = q.options.map((t, i) => [`${"ABCDEFGH"[i] ?? String(i + 1)}. ${t}`, i]);
   if (q.kind === "quiz") opts.push([T.idk, -1]);
   for (const [label, k] of opts) {
-    const b = el("button", k === -1 ? "o idk" : "o", label);
+    const b = inlineEl("button", k === -1 ? "o idk" : "o", label);
     b.type = "button"; b.disabled = v.busy;
     b.onclick = () => h.pick(run.actionId, k);
     o.append(b);

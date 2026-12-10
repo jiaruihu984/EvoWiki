@@ -291,7 +291,7 @@ def test_the_reference_elide_policy_keeps_the_read(world):
                                 KeyOp("H10.assistant.turn.tier", "good"),
                                 KeyOp("H9.assistant.before_answer", None)])
 def test_an_unmeasurable_candidate_is_never_replayed(world, op):
-    with pytest.raises(HarnessInvalid, match="重放测不出"):
+    with pytest.raises(HarnessInvalid, match="重放无法验证"):
         replay(world, PackDiff((op,)), [answer("x")])
 
 

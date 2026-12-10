@@ -806,13 +806,7 @@ def main(argv: list[str] | None = None) -> None:
                          "GET /test/routes lists the provider each call went to")
     ap.add_argument("--claude-refused", action="store_true",
                     help="the composer's picker shows Claude disabled (a refused HTTP 402 attempt is logged)")
-    ap.add_argument("--exam-quiz-size", type=int, default=None,
-                    help="the page exam quiz holds at most this many questions (exam_view.EXAM_QUIZ_SIZE; the rest stay "
-                         "in the native list), so the 4-question paper can show the overflow")
     a = ap.parse_args(argv)
-    if a.exam_quiz_size is not None:
-        from evowiki.wikiapp import exam_view
-        exam_view.EXAM_QUIZ_SIZE = a.exam_quiz_size
     fx = Path(a.fixtures)
     fx.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(FIX / "outline.pdf", fx / BOOK)

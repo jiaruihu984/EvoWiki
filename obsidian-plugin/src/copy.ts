@@ -30,7 +30,7 @@ export const SETTINGS_COPY = {
   get demoNoEdit() { return tr("copy.SETTINGS_COPY.demoNoEdit.22"); },
   get languageBusy() { return tr("copy.SETTINGS_COPY.languageBusy.23"); },
   get languageNotReady() { return tr("copy.SETTINGS_COPY.languageNotReady.24"); },
-  // 用量 · 每页最多花（美元） (wiki settings page_limit_usd; null = no cap)
+  // 用量 · 每页费用上限（美元） (wiki settings page_limit_usd; null = no cap)
   get pageLimitName() { return tr("copy.SETTINGS_COPY.pageLimitName.25"); },
   get pageLimitInvalid() { return tr("copy.SETTINGS_COPY.pageLimitInvalid.26"); },
   get privacyName() { return tr("copy.SETTINGS_COPY.privacyName.27"); },

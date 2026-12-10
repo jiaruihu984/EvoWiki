@@ -1198,7 +1198,7 @@ class ImproverRun:
         text, more, kind = judge_mod.case_inputs(c, self.deps.signals)
         cmp = judge_mod.compare(c, ra, rb, signals_text=text, asked_for_more=more,
                                 gw=gw, account=self.deps.account,  # type: ignore[arg-type]
-                                kind=kind)
+                                kind=kind, same_vendor=ref == self.deps.judges.own)
         self.comparisons[cmp.cmp_id] = cmp
         self.cmp_kinds[cmp.cmp_id] = (first, second)
         won = {"a": first, "b": second, "tie": "持平"}[cmp.winner]

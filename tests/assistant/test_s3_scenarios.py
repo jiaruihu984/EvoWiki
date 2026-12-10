@@ -118,7 +118,7 @@ class World:
         self.store.create(INFO)
         adeps = ActionDeps(repo=SimpleNamespace(load=lambda uid: None),  # type: ignore[arg-type]
                            ledger=self.ledger, clock=lambda: INFO.created_at,  # type: ignore[arg-type]
-                           new_id=Ids())
+                           new_id=Ids(), profile_lines=lambda uid: self.profile.get(uid).owned)
         self.bot = DirectFake("bot_settings")
         self.cards = DirectFake("make_cards")
         self.tools = [FakeTool("read_page", "read", ToolResult(content="页面大纲")),

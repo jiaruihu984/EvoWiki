@@ -114,7 +114,7 @@ def test_a_started_card_leaves_the_list_with_its_day_but_stays_accepted(pool):
     later = END + timedelta(minutes=1)
     assert list_suggestions(pool, "u1", placement="today", page_id=None, now=later) == []
     assert get(pool, "a").status == "accepted"                # the 开始 is not erased
-    with pytest.raises(BotConflict, match="这张卡片已过期"):
+    with pytest.raises(BotConflict, match="该卡片已过期"):
         react(pool, "u1", "a", "done", now=later)
 
 

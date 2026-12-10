@@ -6,6 +6,7 @@ import { labelNode } from "../i18n/index";
  * the sidebar. main.ts only registers the processor and feeds the hub the current controller.
  */
 import { btn, el } from "../ui/ew";
+import { inlineEl } from "../ui/inline-md";
 import { ewNotice } from "../ui/ew-notice";
 import { s as svg } from "../ui/svg";
 import { WIKI_COPY } from "./copy";
@@ -29,7 +30,7 @@ export interface CheckSource extends Partial<FollowupHost> {
   answerCheck(sid: string, choice: number): unknown;
 }
 
-/** The 粗心答错 / 现在会了 / 还没掌握 row needs the three of the controller's follow-up methods. */
+/** The 粗心答错 / 现已掌握 / 尚未掌握 row needs the three of the controller's follow-up methods. */
 export function followupHostOf(x: Partial<FollowupHost>): FollowupHost | null {
   return x.followupView && x.followup && x.followupBlockedWhy ? x as FollowupHost : null;
 }
@@ -120,7 +121,7 @@ export class CheckBlockHub<T extends CheckSource = CheckSource> {
 }
 
 /** app.js ICON_Q (the question mark in a circle); `.ew-check .ew-h svg` gives it size and stroke. */
-const questionIcon = (): SVGElement => svg("svg", { viewBox: "0 0 24 24" },
+export const questionIcon = (): SVGElement => svg("svg", { viewBox: "0 0 24 24" },
   svg("circle", { cx: 12, cy: 12, r: 9 }), svg("path", { d: "M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14" }), svg("path", { d: "M12 17h.01" }));
 
 /** app.js checkCard: `.ew-check` > `.ew-h`, `.ew-stem`, `.ew-opts` (A–D + dashed 不知道), the follow-ups. */
@@ -134,10 +135,10 @@ function card(ref: CheckRef, pageTitle: string, c: CheckOut, s: WikiState, error
   box.dataset.artifact = String(c.artifact_id);
   const head = el("div", "h");
   head.append(questionIcon(), labelNode(() => (WIKI_COPY.checkTitle)));
-  box.append(head, el("div", "stem", c.stem));
+  box.append(head, inlineEl("div", "stem", c.stem));
   const opts = el("div", "opts");
   const option = (i: number, label: string, cls: string): HTMLButtonElement => {
-    const b = el("button", cls, label);
+    const b = inlineEl("button", cls, label);
     b.type = "button";
     b.disabled = disabled;
     // app.js: the right option is .right; the picked one (an option or 不知道), when it is not the right one, is .wrong.
@@ -162,7 +163,7 @@ function card(ref: CheckRef, pageTitle: string, c: CheckOut, s: WikiState, error
     const e = el("div", "muted", error);
     e.setAttribute("role", "alert");
     box.append(e);
-  }
+  } else if (!answered && s.busy !== null) box.append(el("div", "muted", WIKI_COPY.reviewBlockedBusy));   // why the options are off
   return box;
 }
 

@@ -154,17 +154,37 @@ def test_organize_errors_before_stream(wiki, services):
     assert s.calls() == calls
 
 
-def test_organize_llm_failure_is_error_event(wiki):
+@pytest.mark.parametrize("rewrite", [False, True], ids=["first-write", "rewrite"])
+def test_organize_llm_failure_is_error_event(wiki, monkeypatch, rewrite):
     client, s = wiki
     pid = new_page(wiki)
+    if rewrite:
+        script_page(s)
+        assert parse_sse(organize(client, pid).text)[-1][0] == "done"
+        before = client.get(f"/wiki/pages/{pid}", headers=H("u1")).json()["sections"]
     s.push(ORGANIZE, OUTLINE)
+    s.push(WRITE, {"text": "回想：第一节\n\n已写好的正文。"})
     s.push(WRITE, "not json")
     r = organize(client, pid)
     assert r.status_code == 200
     events = parse_sse(r.text)
-    assert [n for n, _ in events] == ["planning", "outline", "writer", "error"]
+    assert [n for n, _ in events] == ["planning", "outline", "writer", "section_delta",
+                                      "section_done", "error"]
     err = ErrorEvent.model_validate(events[-1][1])
     assert (err.code, err.retryable) == ("llm_failed", True)
+    monkeypatch.setattr("evowiki.service.routes_wiki.kick_writes", lambda *_: pytest.fail("queued a write"))
+    for response in (client.get(f"/wiki/pages/{pid}", headers=H("u1")),
+                     client.post(f"/wiki/pages/{pid}/open?rewrite=1", headers=H("u1"))):
+        page = response.json()
+        assert response.status_code == 200
+        assert page["write"] == {"state": "failed", "failure": err.code, "progress": None,
+                                 "draft": not rewrite}
+        if rewrite:
+            assert page["sections"] == before
+        else:
+            assert page["sections"][0]["body"] == "已写好的正文。"
+    if not rewrite:
+        assert client.post(f"/wiki/pages/{pid}/done", headers=H("u1")).status_code == 409
 
 
 def organized_page(wiki, outline=OUTLINE) -> str:
@@ -388,7 +408,7 @@ def test_budget_exhausted_json_route_is_429(wiki, services):
     services.gateway = _budget_gateway(s)        # finishing the draft plans the path: a call
     r = client.post(f"/wiki/goals/{out.draft_id}/answers", headers=H("u1"), json={"skip": True})
     assert r.status_code == 429 and r.json() == {
-        "detail": "今天的花费到了上限 $1.00，这次没有完成。可以在设置里调高。",
+        "detail": "今日费用已达上限 $1.00，本次未能完成，可在设置中调高上限。",
         "code": "budget_exceeded", "params": {"period": "day", "limit": "1.00"}}
     assert s.calls() == calls
 

@@ -150,7 +150,7 @@ def test_harness_on_without_a_harness_track_is_skipped():
     store = MemoryRsiStore()
     store.put_settings(U, RsiSettings(harness=True, cycle="weekly"))
     res = cycle(store, None).run(U, data(10), trigger="every_10_feedback", now=NOW)
-    assert res.b == "harness skipped: 没有可用的写页面模型，这一轮跳过"
+    assert res.b == "harness skipped: 没有可用的页面写作模型，本轮跳过"
 
 
 def test_with_harness_on_applied_changes_are_observed_before_the_round():

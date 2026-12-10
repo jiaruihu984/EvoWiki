@@ -95,7 +95,7 @@ describe("今天的学习已完成", () => {
     const { root, a } = draw(st([item("a"), item("b")], [], { reviewHidden: true }));
     expect(root.querySelector(".ew-alldone")).toBeNull();
     expect(root.querySelector("[data-role=next-empty]")).toBeNull();
-    expect(root.querySelector("[data-role=next-due] span")?.textContent).toBe("2 张卡待复习");
+    expect(root.querySelector("[data-role=next-due] span")?.textContent).toBe("2 张卡片待复习");
     btn(root, "[data-action=review-due]").click();
     expect(a.startReview).toHaveBeenCalledOnce();
   });
@@ -133,10 +133,11 @@ describe("review card why", () => {
   const rv = sugg("rv1", "source_added", { title: "《线性代数讲义》讲到了 3 页已有的内容",
     why: "《线性代数讲义》讲到了 3 页已有的内容：特征值、对角化、谱定理。要按它更新吗？",
     action: { type: "revise_from_source", source_id: "src1", page_ids: ["p1", "p2", "p3"] } });
-  const row = (id: string, state: "writing" | "ready", status: string): ActionOut => ({
-    ...({} as ActionOut), action_id: id, status, revise: { state, page_id: id, run_id: null, detail: "", sources: [], sections: [], unchanged: 0, rebuild: false, cite_issues: 0, stale: false, practice: null } });
+  const row = (id: string, state: "writing" | "ready" | "failed", status: string): ActionOut => ({
+    ...({} as ActionOut), action_id: id, kind: "page_revise", source: "bot", status, summary: id, content_hash: "v1",
+    revise: { state, page_id: id, run_id: null, detail: "", sources: [], sections: [], unchanged: 0, rebuild: false, cite_issues: 0, stale: false, practice: null } });
 
-  it("资料更新 card: page names line, 更新这 3 页 button; after the click 生成中 n/N, then 3 份草稿待确认 + 去确认", () => {
+  it("资料更新 card: page names line, 更新这 3 页 button; after the click 正在生成 n/N, then 3 份草稿待确认 + 去确认", () => {
     const { root, a } = draw(st([], [rv]));
     const card = root.querySelector<HTMLElement>(".ew-task")!;
     expect(card.querySelector("h2")?.textContent).toBe("按《线性代数讲义》更新 3 页");
@@ -144,9 +145,12 @@ describe("review card why", () => {
     expect(btn(card, "[data-action=bot-start]").textContent).toBe("更新这 3 页");
     btn(card, "[data-action=bot-start]").click();
     expect(a.botStart).toHaveBeenCalledWith("rv1");
-    const batch = { suggestion: rv, actionIds: ["a1", "a2", "a3"], total: 3, loaded: true };
+    const batch = { suggestion: rv, actionIds: ["a1", "a2", "a3"], loaded: true };
     const mid = draw(st([], [], { revise: { rv1: batch }, actions: { ...ready, value: [row("a1", "ready", "proposed"), row("a2", "writing", "proposed")] } }));
-    expect(mid.root.querySelector(".ew-wline")?.textContent).toBe("生成中 1/3");
+    expect(mid.root.querySelector(".ew-wline")?.textContent).toBe("正在生成 1/2");
+    const cancel = [...mid.root.querySelectorAll("button")].find((button) => button.textContent === "取消")!;
+    cancel.click();
+    expect(mid.a.botDecide).toHaveBeenCalledWith("a2", "reject", "v1");
     const all = draw(st([], [], { revise: { rv1: batch }, actions: { ...ready, value: ["a1", "a2", "a3"].map((i) => row(i, "ready", "proposed")) } }));
     const c = all.root.querySelector<HTMLElement>(".ew-task")!;
     expect(c.querySelector(".ew-wline")?.textContent).toBe("3 份草稿待确认");
@@ -155,8 +159,27 @@ describe("review card why", () => {
   });
 
   it("the batch card goes once every draft is decided", () => {
-    const batch = { suggestion: rv, actionIds: ["a1"], total: 1, loaded: true };
+    const batch = { suggestion: rv, actionIds: ["a1"], loaded: true };
     const s = st([], [], { revise: { rv1: batch }, actions: { ...ready, value: [row("a1", "ready", "approved")] } });
     expect(taskCards(s)).toEqual([]);
+  });
+
+  it.each([true, false])("a failed draft remains retryable with a remembered batch (%s) or after reloading", (remembered) => {
+    const batch = { suggestion: rv, actionIds: ["failed", "gone"], loaded: true };
+    const { root, a } = draw(st([], [], { revise: remembered ? { rv1: batch } : {}, actions: { ...ready, value: [row("failed", "failed", "proposed")] } }));
+    expect(root.querySelector(".ew-task")?.textContent).toContain("草稿未能生成");
+    expect(root.querySelector(".ew-wline")).toBeNull();
+    const retry = [...root.querySelectorAll("button")].find((button) => button.textContent === "重试")!;
+    retry.click();
+    expect(a.reviseRedraft).toHaveBeenCalledWith("failed", "v1");
+  });
+
+  it("a failed ledger read ends batch progress and offers retry", () => {
+    const batch = { suggestion: rv, actionIds: ["a1"], loaded: false };
+    const { root, a } = draw(st([], [], { revise: { rv1: batch }, actions: { kind: "error", message: "timeout" } }));
+    expect(root.querySelector(".ew-wline")).toBeNull();
+    expect(root.querySelector(".ew-alldone")).toBeNull();
+    btn(root, "[data-role=next-error] button").click();
+    expect(a.retryConnection).toHaveBeenCalledOnce();
   });
 });

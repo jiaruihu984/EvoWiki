@@ -55,10 +55,10 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 # What the learner reads when no usable block came back (copy rule: plain words, 请切换模型重试).
-FAILED = "这个练习没做好，请切换模型重试"
+FAILED = "练习未能生成，请切换模型重试"
 UNAVAILABLE = "请切换模型重试"
-NOT_WRITTEN = "这页还没写好，没法加练习"
-NO_WRITER = "加练习的写作还没有接上"
+NOT_WRITTEN = "该页面尚未完成写作，无法添加练习"
+NO_WRITER = "添加练习的写作功能未接入"
 # the run's failures that are the model's or the budget's, not the practice's
 _UNAVAILABLE = frozenset({"llm_unavailable", "llm_busy", "llm_timeout", "budget_exceeded"})
 
@@ -275,11 +275,11 @@ class DeepPracticeWriter:
         snap = self._repo.load(user_id)
         rec = snap.state.pages.get(draft.page_id)
         if rec is None or not rec.has_body:
-            raise ActionRefused("这页还没写好，没法加练习")
+            raise ActionRefused("该页面尚未完成写作，无法添加练习")
         if not fits(rec, draft):
             raise ActionRefused("", stale=True)
         if not draft.check.ok:
-            raise ActionRefused("这份练习草稿已经用不了了，没有保存")
+            raise ActionRefused("该练习草稿已失效，未保存")
         if draft.asset is not None:          # a library component, stored when it was drafted
             fence = draft_fence(draft)
             undo = {"section_id": draft.section_id, "fence": fence, "asset_id": draft.asset.asset_id}
@@ -312,7 +312,7 @@ class DeepPracticeWriter:
         rec = snap.state.pages.get(page_id)
         text = rec.page.texts.get(undo["section_id"]) if rec and rec.page else None
         if text is None or text.body.count(undo["fence"]) != 1:
-            raise ActionRefused("这一段在加练习之后又改过了，不能撤销，避免覆盖新的内容")
+            raise ActionRefused("该段落在添加练习后已有修改，为避免覆盖新内容，无法撤销")
         body = text.body.replace("\n\n" + undo["fence"], "").replace(undo["fence"], "").rstrip()
         self._commit(snap, _with_body(rec, undo["section_id"], body, "rewritten"),
                      "practice_undone", list(extra))

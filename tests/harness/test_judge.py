@@ -200,7 +200,7 @@ def test_a_shared_sentence_is_no_proof():
     shared = "比如速度就是位置的导数。"
     b = res("回忆线索：导数\n\n导数是一种极限，也就是差商的极限。" + shared, "hr-b")
     out, _ = run(prefer(A_TEXT, shared), b=b)
-    assert out.winner == "tie" and "另一段也有" in out.reason
+    assert out.winner == "tie" and "另一段落中也有" in out.reason
     out, _ = run(prefer(A_TEXT, "导数描述函数在一点附近的变化快慢。"), b=b)
     assert out.winner == "a"
 
@@ -389,7 +389,7 @@ def test_two_replays_that_act_differently_are_a_tie_and_the_judge_reads_no_simul
 
     text = "正文\n\n【模拟】调用 open_review：重放不执行，没有写入\n\n【模拟动作】开考"
     assert content_of(text) == "正文"
-    assert ACTIONS_NOTE.format(a="open_review", b="没有动作")
+    assert ACTIONS_NOTE.format(a="open_review", b="无动作")
     assert "【模拟修改建议】改一段" in content_of("【模拟修改建议】改一段\n新文字")
 
 
@@ -403,3 +403,16 @@ def test_different_tools_tie_after_the_judge_but_different_arguments_alone_do_no
     other_tool = replace(B, actions=(("open_review", "{}"),))
     cmp, _ = run(prefer(A_TEXT), a, other_tool)
     assert cmp.winner == "tie" and cmp.actions_differ and len(cmp.call_ids) == 2
+
+
+def test_one_vendor_app_judges_with_the_users_rsi_model():
+    """Spec §8 single-provider mode: no other vendor is configured, so the user's RSI model judges."""
+    own = ModelRef(provider="gemini", model="gemini-4-hydrogen")
+    one = JudgeConfigs(deepseek=None, anthropic=None, same_vendor=True, own=own)
+    assert judge_for("gemini", one) == own
+    with pytest.raises(JudgeUnavailable):               # a writer of another vendor still has no judge
+        judge_for("deepseek", one)
+    with pytest.raises(JudgeUnavailable):               # two vendors configured: never a same-vendor judge
+        judge_for("gemini", JudgeConfigs(deepseek=None, anthropic=None, own=own))
+    assert judge_configs({"GEMINI_API_KEY": "k", "EVOWIKI_RUNTIME_PROVIDER": "gemini"}).same_vendor
+    assert not judge_configs({"ANTHROPIC_API_KEY": "k", "DEEPSEEK_API_KEY": "k"}).same_vendor

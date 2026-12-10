@@ -58,7 +58,7 @@ PURPOSE_GROUPS: dict[str, PurposeGroup] = {
     "review.card_rewrite": "review", "review.followup_check": "review",
     "sources.toc": "other", "sources.summary": "other", "sources.match": "other",
     "sources.glossary": "other", "sources.exam": "other",
-    "sources.exam_attach": "other"}
+    "sources.exam_attach": "other", "profile.fact_judge": "other"}
 RSI_H_PREFIX = "rsi.h."         # harness RSI (design 2026-10-21 §13): group "rsi"
 
 

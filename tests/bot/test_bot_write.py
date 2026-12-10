@@ -109,7 +109,7 @@ def test_a_batch_proposal_has_no_undo_and_lists_its_pages(world):
     assert world.queue.kick("u1") is None                          # ask: nothing is written
     [prop] = world.ledger.list("u1", status="proposed")
     assert (prop.kind, prop.scope, prop.level, prop.summary) == (
-        "bot_write", "new_page", "ask", "要生成 3 页")
+        "bot_write", "new_page", "ask", "待生成 3 页")
     assert [p["title"] for p in prop.content["picks"]] == ["第 1 页", "第 2 页", "第 3 页"]
     assert [ln["text"] for ln in diff_for(prop, None)] == ["第 1 页", "第 2 页", "第 3 页"]
     assert not can_undo(prop)
@@ -150,14 +150,14 @@ def test_the_one_waiting_batch_is_updated_when_the_pages_to_write_change(world):
         store.put_settings(conn, "u1", ASK, NOW)
     world.queue.kick("u1")
     [first] = world.ledger.list("u1", status="proposed")
-    assert first.summary == "要生成 3 页"
+    assert first.summary == "待生成 3 页"
     next_path_page(world.repo, "u1", PATH_ID, now=NOW, new_id=world.ids)          # page 1 is started
     world.repo.commit(world.repo.load("u1"), Commit(wiki=[WikiEvent(
         event_id=world.ids("wev"), ts=NOW, body=PagesTrashed(page_ids=tuple(
             world.repo.load("u1").state.paths[PATH_ID].page_ids[:1])))]))           # and out of reach
     world.queue.kick("u1")
     [now] = world.ledger.list("u1", status="proposed")
-    assert now.action_id == first.action_id and now.summary == "要生成 2 页"
+    assert now.action_id == first.action_id and now.summary == "待生成 2 页"
     assert len(now.content["picks"]) == 2
 
 
@@ -227,7 +227,7 @@ def test_every_page_write_gets_its_own_row_and_ledger_record(world):
     rows = {r.run_id: r for r in recent(world.pool, "u1", now=NOW, writes=world.queue)}
     idle, asked = rows[r1], rows[r2]
     assert (idle.kind, idle.result, idle.title, idle.cost_usd) == (
-        "idle_write", "written", "创建了「抽样分布」页面", 0.02)
+        "idle_write", "written", "已创建「抽样分布」页面", 0.02)
     assert (asked.kind, asked.write.origin) == ("user_write", "open")
     for r in (idle, asked):
         w = r.write
@@ -323,7 +323,7 @@ def test_the_batch_approval_row_stays_in_the_window(world):
     with world.pool.connection() as conn:
         store.put_settings(conn, "u1", ASK, NOW)
     world.queue.kick("u1")
-    assert [r.summary for r in world.ledger.list("u1", status="proposed")] == ["要生成 3 页"]
+    assert [r.summary for r in world.ledger.list("u1", status="proposed")] == ["待生成 3 页"]
 
 
 def test_only_the_first_run_of_a_page_is_attributed_to_the_assistant_action_that_made_it(world):
@@ -345,6 +345,6 @@ def test_the_write_row_of_a_merged_page_cannot_be_undone_alone(world):
                         result={"made": [{"key": None, "page_id": pid, "n": None, "folder": ""}]})
     run_id = _finished(world, pid, "open")
     [row] = [r for r in world.ledger.list("u1", writes=True) if r.run_id == run_id]
-    with pytest.raises(NotDecidable, match="要撤销的是那次合并"):
+    with pytest.raises(NotDecidable, match="需撤销对应的合并操作"):
         world.ledger.undo("u1", row.action_id)
     assert pid not in world.repo.load("u1").state.trashed_pages

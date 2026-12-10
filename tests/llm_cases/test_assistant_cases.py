@@ -507,6 +507,7 @@ def test_bridge_detection_matches_the_followup_quote_shape():
 
     class Item:
         stem, options, answer = "z = −1 表示什么？", ("高一个标准差", "低一个标准差"), 1
+        misconceptions = ()
 
     for chosen in ("高一个标准差", ""):                # a wrong option, and 不知道
         q = _quote(Item(), chosen, "", "解读")
@@ -760,7 +761,7 @@ class ActingTool(FakeTool):
 def split_tools():
     """Real read_page on a page of the session user + a fake read_path and split_page (the real
     split_page needs the ledger on Postgres; its draft is covered in tests/assistant/test_action_tools)."""
-    card = ActionCard(action_id="a1", kind="page_split", title="把「公式」拆成 2 页",
+    card = ActionCard(action_id="a1", kind="page_split", title="将「公式」拆分为 2 页",
                       items=(ActionItem(key="n1", title="甲"), ActionItem(key="n2", title="乙")),
                       confirm=True)
     read_path = FakeTool("read_path", "read", ToolResult(content="路径：1. 公式 (p1)"))

@@ -38,7 +38,7 @@ def test_events_and_progress_routes(wiki, services):  # noqa: F811
     assert r.status_code == 200, r.text
     out = BlockResultsOut.model_validate(r.json())
     assert [o.status for o in out.events] == ["k", "k", "score", "k", "score", "k", "score", "k",
-                                              "signal", "signal", "signal", "signal"]
+                                              "signal", "signal", "signal"]
     assert (out.right, out.total, out.progress_revision, out.progress_stale) == (6, 8, 9, False)
     assert out.signal_id
     r = client.post(f"/wiki/pages/{out.page_id}/checks/s2/followup", headers=H("u1"),

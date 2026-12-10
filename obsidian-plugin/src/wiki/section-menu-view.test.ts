@@ -47,7 +47,7 @@ describe("openSectionMenu (app.js sectionMenu)", () => {
     expect(menu).not.toBeNull();
     expect(menu!.getAttribute("role")).toBe("menu");
     expect(items(menu!)).toEqual([["标记为已掌握", false, null], ["标记为不会", false, null], "hr",
-      ["问助手", false, null], "hr", ["锁定这一节", false, null]]);
+      ["锁定这一节", false, null]]);
     expect([...menu!.querySelectorAll("button")].every((b) => b.type === "button" && b.getAttribute("role") === "menuitem")).toBe(true);
     // app.js: left = the button's right − 190, top = its bottom + 4 (fixed, by @floating-ui)
     await settle();
@@ -82,23 +82,19 @@ describe("openSectionMenu (app.js sectionMenu)", () => {
     expect(document.activeElement).toBe(btn);
   });
 
-  it("pinned: 标记为已掌握 disabled with title 先解除锁定, the last entry is 解除锁定", async () => {
+  it("pinned: 标记为已掌握 disabled with title 请先解除锁定, the last entry is 解除锁定", async () => {
     const { menu } = await open(true);
     expect(items(menu!)).toEqual([["标记为已掌握", true, null], ["标记为不会", false, null], "hr",
-      ["问助手", false, null], "hr", ["解除锁定", false, null]]);
+      ["解除锁定", false, null]]);
   });
 
-  it("a click on an entry closes the menu and runs the action; 问助手 hands over the quote", async () => {
-    const { c, btn, view, menu, asked } = await open();
+  it("a click on an entry closes the menu and runs the action", async () => {
+    const { c, btn, view, menu } = await open();
     const know = vi.spyOn(c, "know").mockResolvedValue(undefined);
     menu!.querySelector<HTMLButtonElement>("button")!.click();
     expect(know).toHaveBeenCalledWith("s4");
     expect(view.querySelector(".ew-menu")).toBeNull();
     expect(btn.getAttribute("aria-expanded")).toBe("false");
-    openSectionMenu(btn, c, { pageId: c.state.page.kind === "open" ? c.state.page.page.page_id : "", heading: "z = ±1 是什么意思", ordinal: 0 });
-    [...view.querySelectorAll<HTMLButtonElement>(".ew-menu button")].find((b) => b.textContent === "问助手")!.click();
-    expect(asked).toHaveLength(1);
-    expect(asked[0]!.quote.heading).toBe("z = ±1 是什么意思");
   });
 
   it("closes on a click outside, on Esc, and on a second click of its button (one menu at a time)", async () => {

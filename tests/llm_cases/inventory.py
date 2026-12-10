@@ -49,6 +49,7 @@ INVENTORY: dict[str, Entry] = {
                                 ("ASK", "NO_VERIFIER", "ITEM_FLAWS", "FOLLOWUP_NEW"), "followup"),
     # rule provenance contract §2 / decision 1: the rule guard's judge (not a harness step)
     "teach.rule_conflict": _e("src/evowiki/teach/rule_judge.py", (), "rule_judge"),
+    "profile.fact_judge": _e("src/evowiki/teach/fact_judge.py", (), "fact_judge"),
     # assistant
     "assistant.turn": _e("src/evowiki/assistant/loop.py", (), "assistant"),
     "assistant.compact": _e("src/evowiki/assistant/compact.py", (), "assistant"),
@@ -111,6 +112,7 @@ LIVE_CASES: dict[str, str] = {
     "review.card_rewrite": _live("card_rewrite", "test_cue_rewrite_is_short_new_and_saved"),
     "review.followup_check": _live("followup", "test_slip_followup_is_gradable_new_and_on_the_weak_cell"),
     "teach.rule_conflict": _live("rule_judge", "test_strength_difference_is_not_a_pass"),
+    "profile.fact_judge": _live("rule_judge", "test_new_fact_extends_math_background"),
     "assistant.turn": _live("assistant", "test_turn_answers_a_z_score_question_with_read_tools_only"),
     "assistant.compact": _live("assistant", "test_compact_summary_is_shorter_and_keeps_the_open_question"),
     "assistant.consolidate": _live("consolidate", "test_c_his_decision_is_kept_on_this_page"),
@@ -125,6 +127,7 @@ LIVE_CASES: dict[str, str] = {
     "sources.match": _live("sources", "test_live_sources_match_same_concept_only"),
     "sources.exam": _live("sources", "test_live_sources_exam_keeps_only_printed_keys"),
     "sources.exam_attach": _live("sources", "test_live_sources_exam_attach_picks_the_tested_node_or_none"),
+    "reading.keys": _live("reading_keys", "test_live_reading_keys_quotes_the_body_verbatim"),
 }
 
 # The separate verifier call is removed and must stay removed (rule NO_VERIFIER).

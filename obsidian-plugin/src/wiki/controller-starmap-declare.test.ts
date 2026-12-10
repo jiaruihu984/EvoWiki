@@ -30,7 +30,7 @@ describe("WikiController.declareConcept", () => {
     expect(ok).toBe(true);
     const declares = s.api.calls.filter((x) => x.method === "declare");
     expect(declares.map((x) => x.args)).toEqual(cells.map((c) => [c, "dont"]));
-    expect(s.notices).toEqual([`记下了：${concept.name} · 不会。讲到它的页面会讲细一点。`]);
+    expect(s.notices).toEqual([`已记录：${concept.name} · 不会。涉及该内容的页面将讲解得更详细。`]);
   });
 
   it("skips a cell that already carries the same declaration", async () => {
@@ -45,7 +45,7 @@ describe("WikiController.declareConcept", () => {
     await vi.advanceTimersByTimeAsync(100);
     const declared = s.api.calls.filter((x) => x.method === "declare").map((x) => x.args[0]);
     expect(declared).not.toContain(first);
-    expect(s.notices).toContain(`记下了：${concept.name} · 会。`);
+    expect(s.notices).toContain(`已记录：${concept.name} · 会。`);
   });
 
   it("stops at the first failure and says what could not be recorded", async () => {
@@ -57,7 +57,7 @@ describe("WikiController.declareConcept", () => {
     const ok = await s.c.declareConcept(concept.id, "dont");
     expect(ok).toBe(false);
     expect(s.api.calls.filter((x) => x.method === "declare")).toHaveLength(1);
-    expect(s.notices).toEqual(["没能记下，什么都没改。"]);
+    expect(s.notices).toEqual(["未能记录，未作任何更改。"]);
     expect(s.notices.join("")).not.toContain("detail");
   });
 
@@ -71,7 +71,7 @@ describe("WikiController.declareConcept", () => {
     expect(s.notices).toEqual([]);
     s.api.failNext("declare", new ApiError(500, "x"));
     expect(await s.c.declareConcept(concept.id, "know", { quietOk: true })).toBe(false);
-    expect(s.notices).toEqual(["没能记下，什么都没改。"]);
+    expect(s.notices).toEqual(["未能记录，未作任何更改。"]);
   });
 
   it("a later cell failing says only part was recorded", async () => {
@@ -84,7 +84,7 @@ describe("WikiController.declareConcept", () => {
     const ok = await s.c.declareConcept(concept.id, "dont");
     expect(ok).toBe(false);
     expect(n).toBe(2);
-    expect(s.notices).toEqual([`只记下了${concept.name}的一部分，其余没能记下。`]);
+    expect(s.notices).toEqual([`仅记录了${concept.name}的部分内容，其余未能记录。`]);
   });
 
   it("an unknown concept records nothing", async () => {
@@ -92,7 +92,7 @@ describe("WikiController.declareConcept", () => {
     s.api.calls.length = 0;
     expect(await s.c.declareConcept("no-such-concept", "know")).toBe(false);
     expect(s.api.calls.filter((x) => x.method === "declare")).toHaveLength(0);
-    expect(s.notices).toEqual(["没能记下，什么都没改。"]);
+    expect(s.notices).toEqual(["未能记录，未作任何更改。"]);
   });
 
   it("a concept with no aspect cells says so and records nothing", async () => {

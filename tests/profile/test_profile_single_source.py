@@ -147,16 +147,16 @@ def test_deleting_a_line_clears_the_know_he_declared():
 
 
 @pytest.mark.parametrize("line,why", [
-    ("我会微积分", "没找到这个知识点"),
-    ("z 分数我会", "要写清会它的哪方面"),
-    ("z 分数和标准差都会算", "一行只写一个知识点"),
+    ("我会微积分", "未找到该知识点"),
+    ("z 分数我会", "请写明掌握的具体方面"),
+    ("z 分数和标准差都会算", "每行仅填写一个知识点"),
 ])
 def test_an_unmatched_known_line_is_not_recorded_and_says_why(line, why):
     repo, svc = _k_service()
     out = _save(svc, _typed(svc.note("u1"), KNOWN, line))
     assert _profile_obs(repo) == [] and svc._store.get("u1").owned == {}
     [back] = [x for x in parse(out)[KNOWN] if x.startswith(line)]
-    assert f"（没记下：{why}" in back
+    assert f"（未能记录：{why}" in back
     assert svc.note("u1") == out        # the plugin reads the note right after its own write
     # saved again as it came back: still not recorded, the reason not doubled
     assert parse(_save(svc, out))[KNOWN] == (back,) and _profile_obs(repo) == []
@@ -168,7 +168,7 @@ def test_without_a_wiki_a_known_line_is_refused_visibly():
     svc = ProfileService(MemoryRepo([]), MemoryProfileStore(), clock=lambda: T, new_id=Ids())
     svc.note("u9")
     out = svc.edit("u9", f"## {KNOWN}\n- z 分数：会怎么算\n", base=svc.version("u9"))
-    assert "z 分数：会怎么算（没记下：还没有知识点" in out and svc._store.get("u9").owned == {}
+    assert "z 分数：会怎么算（未能记录：还没有知识点" in out and svc._store.get("u9").owned == {}
 
 
 def test_the_profile_stores_only_who_and_want_lines():

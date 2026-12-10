@@ -1,11 +1,12 @@
 import { pickNotesFolder } from "./ui/folder-picker";
 import { resolveProfilePath } from "./wiki/profile-path";
-import { type App, type Command, type Component, getLanguage, type MarkdownPostProcessorContext, MarkdownRenderChild, MarkdownRenderer, MarkdownView, normalizePath, Notice, Plugin, TFile, View, type WorkspaceLeaf } from "obsidian";
+import { type App, type Command, type Component, getLanguage, type MarkdownPostProcessorContext, MarkdownRenderChild, MarkdownView, normalizePath, Notice, Plugin, TFile, View, type WorkspaceLeaf } from "obsidian";
+import { renderMarkdown } from "./ui/render-markdown";
 import { AccountCheck } from "./account";
 import { EvoWikiClient } from "./api/client";
 import { nodeStreamTransport } from "./api/transport-node-sse";
 import { sourcesPort } from "./assistant/attachments";
-import { AssistantClient } from "./assistant/client";
+import { AssistantClient, type ModelPort } from "./assistant/client";
 import { AssistantController } from "./assistant/controller";
 import { ASSISTANT_COPY } from "./assistant/copy";
 import { COPY } from "./copy";
@@ -23,7 +24,7 @@ import { SetupService } from "./setup-service";
 import { setupText } from "./setup-copy";
 import { localizedText } from "./i18n";
 import { MaintenanceClient } from "./maintenance";
-import type { ModelPort } from "./model-section";
+import { modelText } from "./model-section";
 import { headingAt } from "./selection-ask";
 import { quoteArtifactId } from "./assistant/quote-artifact";
 import type { Quote } from "./assistant/turn";
@@ -71,25 +72,27 @@ import { LEARN_VIEW_TYPE, LearnView } from "./wiki/learn/learn-view";
 import { PROMPT_VIEW_TYPE, PromptView } from "./wiki/prompt-view";
 import { type StartPage, START_PAGE_VIEW_TYPE, StartPageView } from "./wiki/start-page-view";
 import { endBlockExtension, endBlockPostProcessor } from "./wiki/end-block/end-block-view";
-import { type ExamPort, mountQuizAsset } from "./wiki/exam/exam-block";
+import type { ExamPort } from "./wiki/exam/exam-block";
 import type { ExamItemUi } from "./wiki/exam/exam-model";
 import { reviseEditorExtension, reviseReadingPostProcessor, watchReviseBar } from "./wiki/revise/overlay";
 import { legacyPageIds } from "./wiki/note/migrate";
 import { obsidianWikiNoteVault } from "./wiki/note/sync";
 import { TreeMarker } from "./wiki/note/tree-marker";
 import { applyHeader, type HeaderHooks, type HeaderInfo, headerInfo, watchHeader } from "./wiki/note-page/header";
-import { sectionMenuExtension, sectionMenuPostProcessor } from "./wiki/section-menu-view";
+import { sectionMenuExtension, knownMenuPostProcessor, sectionMenuPostProcessor } from "./wiki/section-menu-view";
+import { profileMarkersExtension } from "./wiki/profile-markers";
 import { noteLinksExtension, noteLinksPostProcessor } from "./wiki/note-links";
 import { citationImageLoader, citationPreviewPostProcessor, closeCitationPreview } from "./wiki/note/citation-preview";
 import { readingPostProcessor } from "./wiki/reading/post-processor";
 import type { LanguageHost } from "./wiki/language-setting";
 import type { PageLimitHost } from "./wiki/page-limit-setting";
+import type { EngineSettingsHost } from "./wiki/engine-settings";
 import type { ReviewLimitHost } from "./wiki/review-limit-setting";
 import type { TeachPort } from "./wiki/teach/model";
 import { UsageClient } from "./wiki/usage";
 import { accountFolder, userFolder } from "./wiki/note/user-folder";
 import { renderChatReview } from "./wiki/render-chat-review";
-import { makeAssetFetcher, makeWikiController, wikiActions, wikiNotesFolder } from "./wiki/wiring";
+import { makeAssetFetcher, makeWikiController, type SettingsFocus, takeSettingsFocus, wikiActions, wikiNotesFolder } from "./wiki/wiring";
 import { DraftDecisions } from "./wiki/revise/decisions";
 import type { PageRoundMemo } from "./wiki/controller/deps";
 import { obsidianBackupStore } from "./notes/backup-store";
@@ -158,7 +161,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   /** The file the wiki last saw become active (followWikiNote acts only when it changes). */
   private lastActivePath: string | null = null;
   /** app.js openTab: a Markdown note becoming active shows the sidebar's 助手 tab (after start-up; start shows 今天). */
-  // (not during a review: 跳到这一节 reads the note, and the card with its grades stays on 今天)
+  // (not during a review: 跳转至这一节 reads the note, and the card with its grades stays on 今天)
   private readonly noteActivation = new NoteActivation(() => { if (this.wiki?.state.review.active !== true) this.wiki?.setTab("assistant"); });
   /** A wiki note that became active while the demo was open or a write ran: followed once that is over. */
   private pendingFollow: TFile | null = null;
@@ -189,6 +192,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   }
 
   override async onload(): Promise<void> {
+    const trustDialog = activeDocument.querySelector(".mod-trust-folder");
     try {
       this.data = loadPluginData(await this.loadData());
       this.data.settings = accountFolder(this.data, this.data.settings, (path) => this.app.vault.getAbstractFileByPath(path) !== null);
@@ -223,7 +227,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     this.fixture?.seedSessions(this.data.assistantSessions, { server: this.data.settings.serverUrl, user: this.data.settings.userId });
     this.fixture?.seedSeen(this.data.seenDots);
     this.client = new EvoWikiClient(() => ({ baseUrl: this.data.settings.serverUrl, userId: this.data.settings.userId }),
-      obsidianWikiHttp);
+      obsidianWikiHttp, this.manifest.version);
     // The probe: any HTTP answer means the server is there (an unknown user's 404 included).
     this.conn = new ConnectionMonitor(async () => { if (this.fixture === null) await this.client.me(); });
     // back online (the sidebar's 重试, a reconnect ping): the chat's messages that could not be sent go out now
@@ -261,8 +265,11 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
       }));
     }
     this.assistant = new AssistantController({
+      // Tracked like the wiki's calls: a chat call that cannot reach the server shows 未连接到服务器, and the message it
+      // could not send goes out once the server answers again (resendOffline).
       api: this.fixture?.assistant ?? new AssistantClient(() => ({ baseUrl: this.data.settings.serverUrl, userId: this.data.settings.userId }),
-        obsidianWikiHttp, nodeStreamTransport),
+        { request: (req) => this.conn.track(obsidianWikiHttp.request(req)) },
+        { stream: (req, onChunk) => this.conn.track(nodeStreamTransport.stream(req, onChunk)) }),
       store: recordStore(() => this.data.assistantSessions, () => this.saveData(this.data)),
       // 查看详情 on an action card: its result (a page at its section, a goal in 学点新的, 个性化 · 管理偏好)
       results: {
@@ -306,6 +313,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
         api: () => this.goalApi(), writeFirstPage: (t, onPage) => this.writeFirstPage(t, onPage),
         pageFromGoal: (pageId, mapId) => { this.wikiController().pageFromGoal(pageId, mapId); },
         changed: () => { this.wiki?.wikiChanged(); },
+        created: (topic) => { this.wiki?.goalCreated(topic); },
         lastGoal: {
           load: () => window.localStorage.getItem(`evowikiLastGoal:${this.data.settings.userId}`),
           save: (id) => { window.localStorage.setItem(`evowikiLastGoal:${this.data.settings.userId}`, id); },
@@ -326,7 +334,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
       // a reloaded chat: the round is read when its card is first drawn
       if (c.state.review.today.kind === "idle") queueMicrotask(() => { void c.init().then(() => c.refreshToday()); });
       return renderChatReview(c.state, { ...wikiActions(() => c), startReview: () => void c.startChatReview() },
-        { renderMarkdown: (el, md) => { void MarkdownRenderer.render(this.app, md, el, "", owner); }, names: c.names });
+        { renderMarkdown: (el, md) => { void renderMarkdown(this.app, md, el, owner); }, names: c.names });
     };
     // The old standalone view stays registered (a saved layout may restore it); nothing opens it any more (Task 8).
     this.registerView(ASSISTANT_VIEW_TYPE, (leaf) => new AssistantView(leaf, this.assistant, assistantHost));
@@ -361,7 +369,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     });
     this.registerView(WIKI_VIEW_TYPE, (leaf) => new WikiView(leaf, this.wikiController(), wikiActions(() => this.wikiController(),
       () => (this.wikiDemo ? Promise.resolve() : this.reconnect())),
-      (v) => ({ renderMarkdown: (el, md) => { void MarkdownRenderer.render(this.app, md, el, "", v); }, names: this.wikiController().names,
+      (v) => ({ renderMarkdown: (el, md) => { void renderMarkdown(this.app, md, el, v); }, names: this.wikiController().names,
         ...(this.data.localSetup || this.fixture !== null ? {} : { installUrl: () => (uiLanguage() === "zh"
           ? "https://github.com/jiaruihu984/EvoWiki/blob/master/README.md#安装"
           : "https://github.com/jiaruihu984/EvoWiki/blob/master/README.en.md#installation") }) }),
@@ -440,7 +448,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
       api: () => this.goalApi(),
       onCssChange: (fn) => this.onCssChange(fn),
       // The existing map the goal grows out of (the star map: K, the catalog and the goal membership).
-      graph: () => this.graphSource(),
+      graph: () => this.wikiController().graphSource(),
       configured: () => this.wikiController().state.configured,
       // 上传附件: 个性化 · 资料's own upload (the original saved under <notes>/资料/) and its source routes.
       sources: {
@@ -536,6 +544,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     this.app.workspace.onLayoutReady(() => this.registerEmbedProcessor());
     // 这部分我懂 / 再讲深一点 / 换个讲法 / 钉住: a 「⋯」 menu by each section heading of a wiki note (Reading view + Live Preview).
     this.registerMarkdownPostProcessor(owned(sectionMenuPostProcessor(this.checkHub)));
+    this.registerMarkdownPostProcessor(owned(knownMenuPostProcessor(this.checkHub)));
     this.registerEditorExtension(sectionMenuExtension(this.checkHub));
     this.registerMarkdownPostProcessor(citationPreviewPostProcessor(this.checkHub, {
       image: citationImageLoader(obsidianWikiHttp, () => ({
@@ -549,7 +558,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     this.registerEditorExtension(endBlockExtension(this.checkHub, this.examPort()));
     // A materials draft shown in the page as track changes (display only: the note is written after 确认替换).
     // review mode renders a changed paragraph as the note renders it (marks on the rendered text)
-    const renderMd = (md: string, into: HTMLElement, owner: Component): Promise<void> => MarkdownRenderer.render(this.app, md, into, "", owner);
+    const renderMd = (md: string, into: HTMLElement, owner: Component): Promise<void> => renderMarkdown(this.app, md, into, owner);
     this.registerMarkdownPostProcessor(owned(reviseReadingPostProcessor(this.checkHub, renderMd)));
     this.registerMarkdownPostProcessor(readingPostProcessor(this.checkHub, renderMd));
     this.registerEditorExtension(reviseEditorExtension(this.checkHub, renderMd));
@@ -561,6 +570,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     };
     this.registerMarkdownPostProcessor(noteLinksPostProcessor(openPageLink));
     this.registerEditorExtension(noteLinksExtension(openPageLink));
+    this.registerEditorExtension(profileMarkersExtension());
     this.addSettingTab(new EvoWikiSettingTab(this.app, this));
     this.registerMarkdownPostProcessor((element) => {
       for (const hint of element.querySelectorAll<HTMLElement>(".evowiki-mine-hint")) localizedText(hint, () => tr("note.mineHint"));
@@ -630,19 +640,35 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
       this.botTick();
       void this.syncProfile();
     });
-    this.app.workspace.onLayoutReady(() => {
-      detachRemovedViews(this.app.workspace);   // a saved layout's retired sidebar / graph leaf: no empty panel
-      // A new user is registered first: the sidebar and 我.md read as that user.
-      void this.account.init().finally(() => {
-        void this.folderReady?.then(() => this.syncProfile());
-        this.markSeen();
-        // After this load returns: a re-enable / update runs onload before Obsidian restores the sidebar leaf it emptied on
-        // unload, so a check now would not see it and a second EvoWiki pane would be added on every plugin reload.
-        window.setTimeout(() => {
-          void this.openWikiOnStart().catch((e: unknown) => { console.warn("EvoWiki: could not open the sidebar on start", e); });
-        }, 0);
-      });
+    this.app.workspace.onLayoutReady(() => this.startAfterLayout(trustDialog));
+  }
+
+  private startAfterLayout(trustDialog: Element | null): void {
+    const start = (): void => {
+      // Trust opens Community plugins (a separate window on desktop) before dismissing its dialog.
+      // Modal.open() uses the active window. Return to the vault before presenting first-run setup.
+      if (trustDialog) {
+        const { setting } = this.app as App & { setting: { activeTab: { id: string } | null; close(): void } };
+        if (setting.activeTab?.id === "community-plugins") setting.close();
+      }
+      // Re-enable restores the emptied sidebar leaf after onload returns. Look it up on the next turn.
+      const timer = window.setTimeout(() => {
+        detachRemovedViews(this.app.workspace);
+        void this.account.init(() => this.openWikiOnStart()).then(() => {
+          void this.syncProfile();
+          this.markSeen();
+        });
+      }, 0);
+      this.register(() => window.clearTimeout(timer));
+    };
+    if (!trustDialog?.isConnected) { start(); return; }
+    const observer = new MutationObserver(() => {
+      if (trustDialog.isConnected) return;
+      observer.disconnect();
+      start();
     });
+    observer.observe(trustDialog.ownerDocument.body, { childList: true });
+    this.register(() => observer.disconnect());
   }
 
   /** When the window-focus Bot refresh last ran (throttle). */
@@ -688,19 +714,25 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
    */
   private async openWikiOnStart(): Promise<void> {
     const ws = this.app.workspace;
-    const active = ws.getActiveViewOfType?.(MarkdownView) ?? null;
-    this.noteActivation.ready(active?.leaf ?? null, active?.file?.path ?? null);
-    const existing = ws.getLeavesOfType(WIKI_VIEW_TYPE)[0];
-    const leaf = existing ?? ws.getRightLeaf(false);
-    if (!leaf) return;
-    if (!existing) await leaf.setViewState({ type: WIKI_VIEW_TYPE, active: false });
-    this.wikiController().setTab("today");
-    void this.wikiController().refreshToday();   // 待办事项 reads the Bot list too; init does not
-    await ws.revealLeaf(leaf);
-    // revealLeaf may make the sidebar leaf active: the focus goes back to the note the user was in.
-    if (active !== null && ws.getActiveViewOfType?.(View)?.leaf !== active.leaf) ws.setActiveLeaf(active.leaf, { focus: true });
-    // The note restored with the layout opened before the plugin listened: the wiki follows it now (no file-open comes).
-    if (active?.file) this.followWikiNote(active.file);
+    try {
+      const active = ws.getActiveViewOfType?.(MarkdownView) ?? null;
+      this.noteActivation.ready(active?.leaf ?? null, active?.file?.path ?? null);
+      const existing = ws.getLeavesOfType(WIKI_VIEW_TYPE)[0];
+      const leaf = existing ?? ws.getRightLeaf(false);
+      if (!leaf) throw new Error("No right sidebar leaf");
+      if (!existing) await leaf.setViewState({ type: WIKI_VIEW_TYPE, active: false });
+      const wiki = this.wikiController();
+      wiki.setTab("today");
+      void wiki.refreshToday();   // 待办事项 reads the Bot list too; init does not
+      await ws.revealLeaf(leaf);
+      // revealLeaf may make the sidebar leaf active: the focus goes back to the note the user was in.
+      if (active !== null && ws.getActiveViewOfType?.(View)?.leaf !== active.leaf) ws.setActiveLeaf(active.leaf, { focus: true });
+      // The note restored with the layout opened before the plugin listened: the wiki follows it now (no file-open comes).
+      if (active?.file) this.followWikiNote(active.file);
+    } catch (e) {
+      console.warn("EvoWiki: could not open the sidebar", e);
+      ewNotice(tr("startup.sidebarOpenFailed"), { label: WIKI_COPY.retry, run: () => { void this.openWikiOnStart(); } });
+    }
   }
 
   override onunload(): void {
@@ -728,7 +760,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   updateSettings(patch: Partial<EvoWikiSettings>): Promise<void> { return this.settingsUpdater.update(patch); }
 
   /**
-   * The palette = app.js COMMANDS, in its order (Obsidian shows 「EvoWiki: <name>」). 恢复成完整页 is not a command: a
+   * The palette = app.js COMMANDS, in its order (Obsidian shows 「EvoWiki: <name>」). 恢复为完整页 is not a command: a
    * collapsed page offers it in the note itself (the end block's top line).
    */
   private wikiCommands(): Command[] {
@@ -740,7 +772,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
       { id: "new-goal", name: COMMAND_COPY.newGoal, callback: () => { void this.openLearn("", true); } },
       { id: "open-assistant", name: ASSISTANT_COPY.commandOpen, callback: () => void this.openAssistant() },
       { id: "recent-changes", name: COMMAND_COPY.recentChanges, callback: () => void this.openEngine("log") },
-      { id: "open-settings", name: COMMAND_COPY.settings, callback: () => void this.openSettings() },
+      { id: "open-settings", name: COMMAND_COPY.settings, callback: () => void this.openSettings(takeSettingsFocus()) },
     ];
   }
 
@@ -761,12 +793,16 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   }
 
   /** 打开设置: the main-area 设置 tab (app.js openTab("set")); an open one is focused instead of opening a second. */
-  async openSettings(): Promise<void> {
+  async openSettings(focus?: SettingsFocus): Promise<void> {
     const existing = this.app.workspace.getLeavesOfType(SETTINGS_VIEW_TYPE)[0];
-    if (existing) { await this.app.workspace.revealLeaf(existing); return; }
-    const leaf = this.app.workspace.getLeaf("tab");
-    await leaf.setViewState({ type: SETTINGS_VIEW_TYPE, active: true });
+    const leaf = existing ?? this.app.workspace.getLeaf("tab");
+    if (!existing) await leaf.setViewState({ type: SETTINGS_VIEW_TYPE, active: true });
     await this.app.workspace.revealLeaf(leaf);
+    if (focus === "page-model") {
+      const section = leaf.view.containerEl.querySelector<HTMLElement>("[data-model-settings]");
+      (section?.querySelector<HTMLSelectElement>('select[data-area="page"]') ?? section)?.focus();
+    }
+    if (focus === "usage-limit") whenPresent(leaf.view.containerEl, 'input[data-limit="daily_limit_usd"]', (i) => { i.scrollIntoView({ block: "center" }); i.focus(); });
   }
 
   /** The page id of the active note when it is an EvoWiki page note (in the wiki notes folder, with evowiki_page_id), else null. */
@@ -803,7 +839,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
         // 设置 (the view and the settings tab) draws its server-backed sections again, on the new identity's wiki.
         for (const fn of [...this.identityListeners]) fn();
         void this.syncProfile(); // the new user's 我.md, in their folder
-        void this.openWikiOnStart().catch((e: unknown) => { console.warn("EvoWiki: could not open the sidebar", e); });  // resetWiki closed it
+        void this.openWikiOnStart();  // resetWiki closed it
         this.assistant.identityChanged(); // the same note, re-shown under the new server/user (Ruling F1)
       },
     });
@@ -983,15 +1019,9 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     return this.fixture?.usage ?? null;
   }
 
-  /** What the 真题练习 block calls (exam/exam-block.ts): the real wiki controller, and its quiz asset fetched, then drawn. */
+  /** What the 真题练习 block calls (exam/exam-block.ts): the real wiki controller. */
   private examPort(): ExamPort {
-    return {
-      hub: this.checkHub,
-      ui: this.examUi,
-      mountQuiz: (el, assetId) => mountQuizAsset(el, assetId,
-        (id) => (this.canFetchAssets() ? this.assets.retrieve(id, "evoui") : Promise.resolve()),
-        (host, source) => mountEvouiBlock(host, source, this.evouiPort(), this.embedHub)),
-    };
+    return { hub: this.checkHub, ui: this.examUi };
   }
 
   /** What an evoui block reads and calls (evoui/evoui-block.ts): cached `assets/<id>.json`, 取回, and its result events. */
@@ -1099,6 +1129,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
         showSidebar: () => { void this.openWiki(this.wikiDemo); },
         showStartPage: (p) => { void this.openStartPage(p); },
         openProfile: () => { void this.openProfileNote(); },
+        profileChanged: () => { void this.syncProfile(); },
         // 查看 on a 活动记录 row (app.js showChange): the controller has switched the tab; scroll to the row, then the ants frame.
         revealChange: (key) => {
           const ws = this.app.workspace;
@@ -1151,16 +1182,20 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
         if (this.wiki === c && now.some((v, i) => v !== round[i])) { round = now; this.assistant.reviewChanged(); }
       });
       // After the vault layout is ready: before that the vault may not be indexed, and no file would be found.
-      if (!this.wikiDemo && this.fixture === null) this.app.workspace.onLayoutReady(() => { void this.migrateWikiFiles(c); });
+      if (!this.wikiDemo && this.fixture === null) this.app.workspace.onLayoutReady(() => {
+        if (this.wiki !== c) return;
+        c.startWritesWatcher();
+        void this.migrateWikiFiles(c);
+      });
       // A note that became active while a write ran was not followed then: follow it once the write is over.
       if (!this.wikiDemo) c.subscribe(() => { if (this.wiki === c && c.state.busy === null) this.followPending(); });
-      // The headers' writing line follows the controller's write (停止 while it streams, 已停止 · 重新写 after).
+      // A page read can restore a terminal result even when the live writes list is empty.
       if (!this.wikiDemo) {
-        this.register(c.onWriteProgress(() => { if (this.wiki === c) this.refreshNoteHeaders(); }));
         this.register(c.onWritesChanged(() => { if (this.wiki === c) this.refreshNoteHeaders(); }));
         c.subscribe(() => {
           const pageId = c.writingPage();
-          const key = JSON.stringify([pageId, c.state.stopped?.pageId ?? null, pageId === null ? null : c.noteWriteProgress(pageId)]);
+          const page = c.state.page;
+          const key = JSON.stringify([pageId, c.state.stopped?.pageId, page.kind === "open" && [page.page.page_id, page.page.write]]);
           if (this.wiki !== c) return;
           if (key === this.headerRunKey) return;
           this.headerRunKey = key;
@@ -1533,7 +1568,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   }
 
   /**
-   * 今天复习: opens (or reveals) the wiki sidebar, keeping whichever wiki (real or demo) is open, on its 今天 tab
+   * 今日复习: opens (or reveals) the wiki sidebar, keeping whichever wiki (real or demo) is open, on its 今天 tab
    * and starts the review in place when there are cards; else it focuses the 下一步 button.
    */
   private async openReview(): Promise<void> {
@@ -1556,7 +1591,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   }
 
   /**
-   * What 每天最多复习几张 in the settings reads and writes: the wiki controller (built on first use; the demo one while the
+   * What 每日最多复习张数 in the settings reads and writes: the wiki controller (built on first use; the demo one while the
    * demo wiki is open). Opening the row reads the catalog (the limit lives in its settings) unless it is loaded or loading.
    */
   reviewLimitHost(): ReviewLimitHost {
@@ -1564,12 +1599,12 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     return {
       state: () => c().state, subscribe: (fn) => c().subscribe(fn),
       setReviewPerDay: (n) => void c().setReviewPerDay(n),
-      load: () => { const k = c().state.catalog.kind; if (k === "idle" || k === "error") void c().init(); },
+      load: () => { void c().loadSettingsCatalog(); },
     };
   }
 
   /** Shared Obsidian settings: the current identity's real controller and actions. */
-  engineSettingsHost() {
+  engineSettingsHost(): EngineSettingsHost {
     const c = this.wikiController();
     const actions = wikiActions(() => c);
     actions.openPrompt = (key) => {
@@ -1577,16 +1612,16 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
       void this.openPromptEditor(key);
     };
     return { state: () => c.state, subscribe: (fn: () => void) => c.subscribe(fn),
-      actions, load: () => { void c.loadEngine(); } };
+      actions, load: (section) => { void c.loadSetting(section); } };
   }
 
-  /** What 用量 · 每页最多花（美元） in the settings reads and writes: the wiki controller, as languageHost. */
+  /** What 用量 · 每页费用上限（美元） in the settings reads and writes: the wiki controller, as languageHost. */
   pageLimitHost(): PageLimitHost {
     const c = (): WikiController => this.wikiController();
     return {
       state: () => c().state, subscribe: (fn) => c().subscribe(fn),
       setPageLimit: (limit) => c().setPageLimit(limit),
-      load: () => { const k = c().state.catalog.kind; if (k === "idle" || k === "error") void c().init(); },
+      load: () => { void c().loadSettingsCatalog(); },
     };
   }
 
@@ -1596,7 +1631,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     return {
       state: () => c().state, subscribe: (fn) => c().subscribe(fn),
       setLanguage: (lang) => c().setLanguage(lang),
-      load: () => { const k = c().state.catalog.kind; if (k === "idle" || k === "error") void c().init(); },
+      load: () => { void c().loadSettingsCatalog(); },
     };
   }
 
@@ -1625,9 +1660,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   }
   /** SettingsHost: 模型 talks to the identity in force at call time; the demo fixture has no such section. */
   modelClient(): ModelPort | null {
-    return this.fixture !== null ? null : new AssistantClient(
-      () => ({ baseUrl: this.data.settings.serverUrl, userId: this.data.settings.userId }), obsidianWikiHttp, nodeStreamTransport,
-    );
+    return this.fixture === null ? this.assistant.modelClient() : null;
   }
   /** SettingsHost: the demo fixture's 用量 answers without a server; otherwise a server and user id must be set. */
   usageConfigured(): boolean {
@@ -1645,7 +1678,7 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
 
   /** The note header's 停止 / 重新写: the wiki controller's stop and restart. */
   private readonly headerHooks: HeaderHooks = {
-    stop: () => { void this.wikiController().stop(); },
+    stop: (pageId) => { void this.wikiController().stopPage(pageId); },
     restart: (pageId) => { void this.wikiController().restart(pageId); },
   };
   /** The last write state the headers were drawn with (a controller change redraws them only when it moved). */
@@ -1654,20 +1687,26 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   /** T10: every open Markdown view gets (or loses) the note page header; views that closed stop being watched. */
   private refreshNoteHeaders(): void {
     const seen = new Set<MarkdownView>();
+    const hooks: HeaderHooks = this.fixture === null ? { ...this.headerHooks,
+      switchModel: () => { void this.openSettings("page-model").catch(() => ewNotice(modelText("openFailed"))); },
+    } : this.headerHooks;
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
       const v = leaf.view;
       if (!(v instanceof MarkdownView)) continue;
       seen.add(v);
       const info = (): HeaderInfo | null => {
         const f = v.file, i = f ? headerInfo(this.frontmatter(f), f.basename) : null;
-        // the page's write as this plugin runs it: 停止 while it streams, 已停止 · 重新写 after (the demo wiki writes nothing)
-        const run = i !== null && this.wiki !== null && !this.wikiDemo ? this.wiki.writeRun(i.pageId) : null;
-        if (i === null) return null;
-        const progress = this.wiki !== null && !this.wikiDemo ? this.wiki.noteWriteProgress(i.pageId) : undefined;
-        return { ...i, ...(run !== null ? { run } : {}), ...(progress !== undefined ? { writing: true, progress } : {}) };
+        if (i === null || this.wiki === null || this.wikiDemo) return i;
+        const run = this.wiki.writeRun(i.pageId);
+        const progress = this.wiki.noteWriteProgress(i.pageId);
+        const page = this.wiki.state.page;
+        const loaded = page.kind === "open" && page.page.page_id === i.pageId;
+        return { ...i, run: run ?? (loaded ? undefined : i.run),
+          failure: loaded ? page.page.write?.failure : null,
+          writing: run === "writing" || progress !== undefined || (!loaded && i.writing), progress };
       };
-      if (this.headerWatch.has(v)) applyHeader(v.containerEl, info(), this.headerHooks);
-      else this.headerWatch.set(v, watchHeader(v.containerEl, info, this.headerHooks));
+      if (this.headerWatch.has(v)) applyHeader(v.containerEl, info(), hooks);
+      else this.headerWatch.set(v, watchHeader(v.containerEl, info, hooks));
       if (!this.barWatch.has(v)) {
         this.barWatch.set(v, watchReviseBar(v.containerEl, () => {
           const f = v.file;
@@ -1685,4 +1724,16 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
 /** Obsidian's UI language (getLanguage, Obsidian 1.8+; the manifest's minAppVersion is later). */
 function obsidianLocale(): string {
   return getLanguage();
+}
+
+/** Runs `fn` on the first `selector` match under `root`, now or once a later render adds it (a section that loads first); gives up after 10 s. */
+function whenPresent(root: HTMLElement, selector: string, fn: (e: HTMLElement) => void): void {
+  const now = root.querySelector<HTMLElement>(selector);
+  if (now !== null) { fn(now); return; }
+  const obs = new MutationObserver(() => {
+    const e = root.querySelector<HTMLElement>(selector);
+    if (e !== null) { obs.disconnect(); fn(e); }
+  });
+  obs.observe(root, { childList: true, subtree: true });
+  window.setTimeout(() => obs.disconnect(), 10_000);
 }

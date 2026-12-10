@@ -26,7 +26,7 @@ describe("ConnectionMonitor", () => {
     await m.track(Promise.reject(new OfflineError())).catch(() => {});
     const delays: (number | undefined)[] = [];
     for (let i = 0; i < BACKOFF_MS.length + 2; i++) delays.push(await fire());
-    expect(delays).toEqual([...BACKOFF_MS, 300_000, 300_000]);
+    expect(delays).toEqual([...BACKOFF_MS, 30_000, 30_000]);
     expect(ping).toHaveBeenCalledTimes(BACKOFF_MS.length + 2);
     expect(m.state).toBe("offline");
     ping.mockResolvedValueOnce(undefined as never);

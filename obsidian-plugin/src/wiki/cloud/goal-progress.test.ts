@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GraphFixture } from "../graph-page/fixture";
+import { graphBus } from "../graph-page/bus";
 import { GraphStore, type GraphSource } from "../graph-page/store";
+import { setup } from "../controller-test-kit";
+import { IDLE_MS } from "../writes-watcher";
 import type { GoalOut, GoalProgressOut, GraphOut, PathItemOut, ProgressOut, StepOut } from "../schema";
 import { GoalProgress, progressOf } from "./goal-progress";
 
@@ -31,10 +34,9 @@ function make(graph: () => GraphOut, o: { fail?: boolean; offline?: boolean; ove
   let n = 0;
   const source = { demo: false, isOffline: () => o.offline === true, load: () => { n++; return o.fail ? Promise.reject(new Error("x")) : Promise.resolve(graph()); } } as unknown as GraphSource;
   const host = { source: () => source, openGoal: vi.fn(), progress: () => progressFor(graph().goals, o.over), followStep: vi.fn(), offline: () => off.v };
-  let t = 1000;
-  const gp = new GoalProgress(host, () => t);
+  const gp = new GoalProgress(host);
   document.body.append(gp.root, gp.line);
-  return { gp, host, loads: () => n, tick: (ms: number) => { t += ms; } };
+  return { gp, host, loads: () => n };
 }
 
 describe("progressOf: a graph goal's server progress", () => {
@@ -84,7 +86,7 @@ describe("GoalProgress (app.js goalsBlock)", () => {
     expect(glb.getAttribute("aria-label")).toBe("打开「复杂网络中的渗流」的学习路径");
   });
 
-  it("each row renders the server's step: the page being read (opening it is not finishing it), the next block, 全部学完了", async () => {
+  it("each row renders the server's step: the page being read (opening it is not finishing it), the next block, 已全部学完", async () => {
     const g = new GraphFixture().graph();
     g.goals = [
       { ...g.goals[0]!, map_id: "a", path_id: "pa", path: [row("1", { status: "done", state: "read" }), row("2", { state: "written" })] },
@@ -100,27 +102,64 @@ describe("GoalProgress (app.js goalsBlock)", () => {
     expect(rows[1]!.querySelector(".ew-gnext")!.textContent).toBe("下一块：水质与环境 →");
     rows[1]!.querySelector<HTMLButtonElement>(".ew-gnext")!.click();
     expect(m.host.followStep).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "enter_block", region_id: "r2" }));
-    expect(rows[2]!.querySelector(".ew-gw")!.textContent).toBe("全部学完了");
+    expect(rows[2]!.querySelector(".ew-gw")!.textContent).toBe("已全部学完");
     expect(rows[2]!.querySelector(".ew-gnext")).toBeNull();
   });
 
-  it("reads once when shown, again only when old or stale", async () => {
-    const g = new GraphFixture().graph();
-    const m = make(() => g);
-    m.gp.sync(); await flush(); m.gp.sync(); await flush();
-    expect(m.loads()).toBe(1);
-    m.tick(30_000); m.gp.sync(); await flush();
-    expect(m.loads()).toBe(2);
-    m.gp.markStale(); m.gp.sync(); await flush();
-    expect(m.loads()).toBe(3);
+  it("controller redraws and idle feed polls keep one graph request; changed or newly visible goals read again", async () => {
+    vi.useFakeTimers();
+    let cursor = 7, serverSeq = 7;
+    const { c, api } = setup({ noteChanges: {
+      load: () => cursor, save: (seq) => { cursor = seq; return Promise.resolve(); },
+      changesSince: () => Promise.resolve({ seq: serverSeq, pages: [], truncated: false }),
+      known: () => Promise.resolve([]), dirty: new Set(),
+    } });
+    const gp = new GoalProgress({
+      source: () => c.graphSource(),
+      progress: () => null, openGoal: vi.fn(), followStep: vi.fn(),
+    });
+    const loads = (): number => api.calls.filter((call) => call.method === "graph").length;
+    try {
+      c.graphSource().writes!.subscribe(() => undefined);  // start the same watcher used by Today
+      document.body.append(gp.root);
+      for (let i = 0; i < 12; ++i) { gp.sync(); await vi.advanceTimersByTimeAsync(IDLE_MS); }
+      expect(loads()).toBe(1);
+      serverSeq++;
+      await vi.advanceTimersByTimeAsync(IDLE_MS);
+      expect(loads()).toBe(2);
+      gp.root.remove(); gp.sync();
+      serverSeq++;
+      await vi.advanceTimersByTimeAsync(2 * IDLE_MS);
+      expect(loads()).toBe(2);
+      document.body.append(gp.root); gp.sync(); await flush();
+      expect(loads()).toBe(3);
+    } finally {
+      gp.destroy(); c.dispose(); vi.useRealTimers();
+    }
   });
 
-  it("a failed read online: 没能读到，重试 in this block only (重试 re-reads); offline: nothing at all", async () => {
+  it("shows a page failure as soon as progress changes, without waiting for another graph read", async () => {
+    const g = new GraphFixture().graph();
+    const goal = g.goals[g.goals.length - 1]!;
+    const over: Record<string, Partial<GoalProgressOut>> = {};
+    const m = make(() => g, { over });
+    m.gp.sync(); await flush();
+    const failed = step("failed", { page_id: "p1", title: "第一页", failure: "llm_failed" });
+    over[goal.map_id] = { step: failed };
+    m.gp.sync();
+    const row = m.gp.root.firstElementChild!;
+    expect(row.textContent).toContain("生成失败");
+    row.querySelector<HTMLButtonElement>(".ew-gnext")!.click();
+    expect(m.host.followStep).toHaveBeenCalledWith(failed);
+    expect(m.loads()).toBe(1);
+  });
+
+  it("a failed read online: 未能读取，请重试 in this block only (重试 re-reads); offline: nothing at all", async () => {
     const g = new GraphFixture().graph();
     const m = make(() => g, { fail: true });
     m.gp.sync(); await flush();
     expect(m.gp.line.hidden).toBe(false);
-    expect(m.gp.line.textContent).toBe("没能读到，重试");
+    expect(m.gp.line.textContent).toBe("未能读取，重试");
     m.gp.line.querySelector<HTMLButtonElement>("[data-action=retry]")!.click();
     await flush();
     expect(m.loads()).toBe(2);
@@ -131,27 +170,73 @@ describe("GoalProgress (app.js goalsBlock)", () => {
     expect(off.gp.root.childElementCount).toBe(0);
   });
 
-  it("a goal with no path yet says 还没开始, not 全部学完了", async () => {
+  it("a goal with no path yet says 尚未开始, not 已全部学完", async () => {
     const g = new GraphFixture().graph();
     g.goals = [{ ...g.goals[0]!, path: [] }];
     const m = make(() => g);
     m.gp.sync(); await flush();
-    expect(m.gp.root.querySelector(".ew-gw")!.textContent).toBe("还没开始");
+    expect(m.gp.root.querySelector(".ew-gw")!.textContent).toBe("尚未开始");
   });
 
-  it("offline hides the rows even after a good read; back online shows them again", async () => {
+  it("reconnect refreshes the hidden rows and a failed refresh keeps the rows with a working retry", async () => {
     const g = new GraphFixture().graph();
-    const m = make(() => g);
+    const options = { fail: false };
+    const m = make(() => g, options);
     m.gp.sync(); await flush();
     expect(m.gp.root.childElementCount).toBeGreaterThan(0);
     off.v = true; m.gp.sync();
+    graphBus.emit();
+    expect(m.loads()).toBe(1);
     expect(m.gp.root.childElementCount).toBe(0);
-    off.v = false; m.gp.sync();
+    options.fail = true;
+    off.v = false; m.gp.sync(); await flush();
+    expect(m.loads()).toBe(2);
     expect(m.gp.root.childElementCount).toBeGreaterThan(0);
+    expect(m.gp.line.hidden).toBe(false);
+    options.fail = false;
+    m.gp.line.querySelector<HTMLButtonElement>("[data-action=retry]")!.click(); await flush();
+    expect(m.loads()).toBe(3);
+    expect(m.gp.line.hidden).toBe(true);
+    m.gp.destroy();
   });
 });
 
-describe("the rows follow graph changes at once (no 20 s wait)", () => {
+describe("the rows follow graph changes", () => {
+  it("a local goal membership change refreshes the graph even before a write; the same progress leaves it alone", async () => {
+    vi.useFakeTimers();
+    const { c, api } = setup({ demo: true });
+    const progress = progressFor(new GraphFixture().graph().goals);
+    const read = vi.spyOn(api, "progress").mockResolvedValue({ ...progress, goals: [] });
+    const gp = new GoalProgress({ source: () => c.graphSource(), openGoal: vi.fn(), progress: () => null, followStep: vi.fn() });
+    const loads = (): number => api.calls.filter((call) => call.method === "graph").length;
+    try {
+      document.body.append(gp.root);
+      gp.sync(); c.wikiChanged(); await vi.advanceTimersByTimeAsync(1000);
+      expect(loads()).toBe(1);
+      read.mockResolvedValue(progress);
+      c.wikiChanged(); await vi.advanceTimersByTimeAsync(1000);
+      expect(loads()).toBe(2);
+      c.wikiChanged(); await vi.advanceTimersByTimeAsync(1000);
+      expect(loads()).toBe(2);
+    } finally {
+      gp.destroy(); c.dispose(); vi.useRealTimers();
+    }
+  });
+
+  it("changes arriving during a slow request produce a single follow-up read", async () => {
+    const fx = new GraphFixture();
+    let finish!: (graph: GraphOut) => void;
+    const load = vi.fn(() => Promise.resolve(fx.graph())).mockImplementationOnce(() => new Promise((r) => { finish = r; }));
+    const source = { demo: false, isOffline: () => false, load } as unknown as GraphSource;
+    const gp = new GoalProgress({ source: () => source, openGoal: vi.fn(), progress: () => null, followStep: vi.fn() });
+    document.body.append(gp.root);
+    gp.sync(); graphBus.emit(); graphBus.emit();
+    expect(load).toHaveBeenCalledTimes(1);
+    finish(fx.graph()); await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    gp.destroy();
+  });
+
   it("an edit on the 知识图谱 page (its announcing store) reads the graph again for 今天", async () => {
     const fx = new GraphFixture();
     const m = make(() => fx.graph());
@@ -165,7 +250,7 @@ describe("the rows follow graph changes at once (no 20 s wait)", () => {
     expect(m.loads()).toBe(2);                         // the page's first read tells 今天 too
     await page.editPath("path_ml", { op: "remove", page_key: "path_ml_1" });
     await flush();
-    expect(m.loads()).toBe(3);                         // within the freshness window: no tick() at all
+    expect(m.loads()).toBe(3);
     const quiet = new GraphStore(pageSource);          // a store that does not announce (today's own) never loops
     await quiet.refresh(); await flush();
     expect(m.loads()).toBe(3);
@@ -176,7 +261,7 @@ describe("the rows follow graph changes at once (no 20 s wait)", () => {
     let stamp = "a", fire = (): void => undefined;
     let n = 0;
     const source = { demo: false, isOffline: () => false, load: () => { n++; return Promise.resolve(fx.graph()); } } as unknown as GraphSource;
-    const gp = new GoalProgress({ source: () => source, openGoal: vi.fn(), progress: () => null, followStep: vi.fn(), stamp: () => stamp, onChange: (fn) => { fire = fn; return () => undefined; } }, () => 1000);
+    const gp = new GoalProgress({ source: () => source, openGoal: vi.fn(), progress: () => null, followStep: vi.fn(), stamp: () => stamp, onChange: (fn) => { fire = fn; return () => undefined; } });
     document.body.append(gp.root);
     gp.sync(); await flush();
     expect(n).toBe(1);

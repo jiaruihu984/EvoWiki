@@ -35,10 +35,10 @@ from evowiki.store.locks import user_writer
 
 log = logging.getLogger(__name__)
 
-MSG_STILL_READING = "资料还在读"
-MSG_READ_FAILED = "资料没有读出来"
+MSG_STILL_READING = "资料正在读取"
+MSG_READ_FAILED = "资料读取失败"
 # a run that could not start even after the durable retries: a plain failure, no button named
-MSG_NOT_STARTED = "资料没能开始整理"
+MSG_NOT_STARTED = "资料未能开始整理"
 # uses that need the whole import (sections summarized, every page read)
 LEARNING = frozenset({"learn", "understand", "exam", "supplement"})
 LAYOUT_WAIT_S = 3600.0        # a goal waits this long for its materials (a 1000-page book reads)
@@ -269,12 +269,12 @@ def _waiting_line(row: SourceRow) -> str:
     title = prompt_title(row.title)
     message = row.progress.get("message")
     if message == MSG_LAYOUT_START:
-        return f"正在启动版面解析，要读《{title}》"
+        return f"正在启动版面解析：《{title}》"
     if message == MSG_TOC:
-        return f"正在为《{title}》排目录"
+        return f"正在为《{title}》生成目录"
     if row.progress.get("stage") == "parse" and total and total > 1:
-        return f"正在读《{title}》的版面，{row.progress.get('done', 0)}/{total} 页"
-    return f"正在读《{title}》"
+        return f"正在解析《{title}》的版面，{row.progress.get('done', 0)}/{total} 页"
+    return f"正在读取《{title}》"
 
 
 def start_unstarted(pool: ConnectionPool, runs: SourceRuns) -> int:

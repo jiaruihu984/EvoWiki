@@ -76,6 +76,7 @@ from evowiki.sources.cite import (
     verify,
 )
 from evowiki.sources.excerpts import DocumentSource, SourceExcerpt, SourceExcerpts, SpanExcerpts
+from evowiki.sources.fingerprints import PageSource, SourceTextFingerprint, digest
 from evowiki.sources.locate import locate_json
 from evowiki.sources.reader import SourceReader
 from evowiki.teach.contracts import TeachingSpec
@@ -83,17 +84,15 @@ from evowiki.wikiapp import path_order
 from evowiki.wikiapp.durable_repo import DurableRepo
 from evowiki.wikiapp.events import (
     PageRecord,
-    PageSource,
     PathRecord,
     SectionChange,
-    SourceTextFingerprint,
     WriteKind,
     WriteMark,
 )
 from evowiki.wikiapp.kwrite import concept_name, page_spec
 from evowiki.wikiapp.refine_spec import SpecSource, with_exemplar
 from evowiki.wikiapp.repo import PgRepo, Repo, Snapshot, TurnRepo, WikiConflict
-from evowiki.wikiapp.source_freshness import compare, digest, for_written_sections
+from evowiki.wikiapp.source_freshness import compare, for_written_sections
 from evowiki.wikiapp.state import WikiState
 from evowiki.wikiapp.teachspec import applicable, page_kind
 

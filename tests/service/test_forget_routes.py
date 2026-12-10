@@ -110,7 +110,7 @@ def test_not_wired_or_unavailable_is_503(tmp_path):
     for r in (c.get("/assistant/sessions/s1/forget-preview", headers=U1),
               c.delete("/assistant/sessions/s1", headers=U1),
               c.delete("/assistant/memory/i1", headers=U1)):
-        assert r.status_code == 503 and r.json()["detail"] == UNAVAILABLE
+        assert r.status_code == 503 and r.json()["detail"] == "未能完成删除，请重试"
     f = FakeForget()
     f.available = False
     c = _open(client(tmp_path, f))
@@ -122,7 +122,7 @@ def test_not_wired_or_unavailable_is_503(tmp_path):
             raise ForgetUnavailable(UNAVAILABLE)
     c = _open(client(tmp_path, Raising()))
     r = c.delete("/assistant/sessions/s1", headers=U1)
-    assert r.status_code == 503 and r.json()["detail"] == UNAVAILABLE
+    assert r.status_code == 503 and r.json()["detail"] == "未能完成删除，请重试"
 
 
 def test_sessions_being_deleted_are_listed_apart(tmp_path):

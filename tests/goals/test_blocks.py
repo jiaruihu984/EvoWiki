@@ -173,7 +173,7 @@ def test_blocks_prompt_has_the_new_rules_and_no_page_field():
     for rule in ("* 以学习目标为范围，覆盖实现目标需要的知识，不添加无关内容。",
                  "* 根据实际需要认识的内容、解决的问题或完成的任务分块，不机械套用学科分类。",
                  "* 各块尽量避免重复，同一知识点通常只归入一个主要的块。",
-                 "* 如果已有 Wiki 节点，只有内容和范围匹配时才复用，否则创建新块。",
+                 "* 如果已有 Wiki 节点，只有内容和范围都一样时才复用，否则创建新块。",
                  "* covers：几个主要小主题，用简短名词表示",
                  "* atomic：这一块本身就是一件能独立学习、独立检验的事时填 true",
                  "根据学习目标和学习者的情况，规划第一层知识结构。"):
@@ -190,7 +190,7 @@ def test_blocks_prompt_lists_a_hubs_members(tmp_path):
     hub = TopicRef(id="hub-2c558e18c1", name="生物化学基础", members=("c1", "c2", "c3"))
     p = blocks_prompt(SHRIMP, "", existing, topics=(hub,))
     assert "hub-2c558e18c1 生物化学基础（包含：c1 糖、c2 DNA 结构、c3 发酵）" in p
-    assert "如果已有 Wiki 节点，只有内容和范围匹配时才复用，否则创建新块" in p
+    assert "如果已有 Wiki 节点，只有内容和范围都一样时才复用，否则创建新块" in p
 
 
 def test_blocks_output_harness(tmp_path):

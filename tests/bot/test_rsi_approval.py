@@ -78,7 +78,7 @@ def test_ask_waits_then_approve_applies_once(services, client):
     pid, act = _proposed(services, client)
     assert (act["kind"], act["scope"], act["level"], act["source"]) == (
         "rsi_patch", "teaching_params", "ask", "rsi")
-    assert "你自己说的话" in act["summary"] and "你比实际" in act["why"]
+    assert "你自己说的话" in act["summary"] and "估计偏高" in act["why"]
     assert act["diff"][0] == {"kind": "ctx", "text": "学习状态评估"}
     assert {"kind": "del", "text": "自我评估权重 0.60"} in act["diff"]
     assert client.get("/wiki/bot/badge", headers=H("u1")).json()["pending_actions"] == 1

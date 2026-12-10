@@ -55,8 +55,8 @@ def test_no_cap_means_no_stop_and_a_cap_stops_at_the_amount(env, pool):
 
 
 def test_a_reached_cap_is_one_skipped_row_a_day_that_the_activity_list_shows(env, pool):
-    env.note_skip("u1", "cap_reached", "今天的花费上限到了，空闲时不写页面", NOW)
-    env.note_skip("u1", "cap_reached", "今天的花费上限到了，空闲时不写页面", NOW + timedelta(hours=2))
+    env.note_skip("u1", "cap_reached", "今日花费已达上限，空闲时暂停页面写作", NOW)
+    env.note_skip("u1", "cap_reached", "今日花费已达上限，空闲时暂停页面写作", NOW + timedelta(hours=2))
     rows = recent(pool, "u1", now=NOW + timedelta(hours=3), include_skipped=True)
     [row] = [r for r in rows if r.kind == "idle_write"]
     assert (row.result, row.gate_outcome, row.gate_reason) == ("skipped", "skip", "cap_reached")

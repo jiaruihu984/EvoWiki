@@ -24,7 +24,7 @@ from evowiki.sources.parsed import ParsedDoc, ParseError
 SUPPORTED = {".pdf": "pdf", ".pptx": "pptx", ".docx": "docx", ".xlsx": "xlsx",
              ".md": "md", ".markdown": "md", ".txt": "text",
              ".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image"}
-MSG_URL = "打不开这个网址，可以把正文贴进来"
+MSG_URL = "无法打开该网址，请粘贴正文"
 _OFFICE = ("pptx", "docx", "xlsx")
 _IMAGE_MAGIC = (b"\x89PNG", b"\xff\xd8\xff", b"RIFF")
 
@@ -34,7 +34,7 @@ def detect_kind(filename: str, data: bytes) -> SourceKind:
     ext = filename[dot:].lower() if dot >= 0 else ""
     kind = SUPPORTED.get(ext)
     if kind is None:
-        raise ParseError("不支持这种文件，目前支持：" + "、".join(SUPPORTED))
+        raise ParseError("不支持该文件类型，目前支持：" + "、".join(SUPPORTED))
     return kind  # type: ignore[return-value]
 
 
@@ -52,9 +52,9 @@ def parse_bytes(kind: SourceKind, data: bytes, *, title_hint: str) -> ParsedDoc:
         return parse_plain(decode_text(data), kind, title_hint=title_hint)
     if kind == "image":
         if not data.startswith(_IMAGE_MAGIC):
-            raise ParseError("这个图片文件打不开或已损坏，换一个试试")
+            raise ParseError("无法打开该图片文件，可能已损坏")
         return parse_image(title_hint)
-    raise ParseError("不支持这种资料类型")
+    raise ParseError("不支持该资料类型")
 
 
 def parse_text(text: str, *, title_hint: str | None) -> ParsedDoc:
@@ -72,8 +72,8 @@ def _fetch(url: str, fetcher: Fetcher) -> Fetched:
     except (UrlBlocked, FetchError) as e:
         raise ParseError(MSG_URL) from e
     if f.truncated:
-        raise ParseError(f"这个网址的内容太大了（超过 {config.max_bytes() // 1024 // 1024} MB），"
-                         "可以把需要的部分贴进来")
+        raise ParseError(f"该网址的内容过大（超过 {config.max_bytes() // 1024 // 1024} MB），"
+                         "请粘贴所需部分")
     return f
 
 

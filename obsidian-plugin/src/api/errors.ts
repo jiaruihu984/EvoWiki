@@ -31,6 +31,8 @@ export class OfflineError extends Error {
     return (reason?.syscall === "connect" && reason.code === "ECONNREFUSED")
       || (reason?.syscall === "getaddrinfo" && ["EAI_AGAIN", "ENOTFOUND"].includes(reason.code ?? ""));
   }
+
+  get timedOut(): boolean { return this.reason instanceof DOMException && this.reason.name === "TimeoutError"; }
 }
 
 /** A request the plugin cancelled itself (note switched, plugin unloaded). */

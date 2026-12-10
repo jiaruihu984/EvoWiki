@@ -6,10 +6,11 @@ import { ApiError, OfflineError, validationText } from "../../api/errors";
 import { WIKI_COPY } from "../copy";
 import { PROMPT_COPY } from "../prompt-copy";
 import { errorText } from "../format";
+import { ENGINE_COPY } from "../engine-copy";
 import { conflictViews } from "../memory-conflicts";
 import { rsiErrorText, undoneNotice } from "../rsi-changes";
 import type { PromptStepOut } from "../schema";
-import type { ResultNote } from "../state";
+import type { ResultNote, WikiState } from "../state";
 import { refreshText, bad } from "./helpers";
 import type { WikiCore } from "./core";
 import type { Reads } from "./reads";
@@ -23,11 +24,39 @@ export interface EngineHooks {
   reviseDecide(actionId: string, op: "approve" | "reject" | "undo"): Promise<void>;
 }
 
+export type SettingSection = "engine" | "prompts" | "rsiSwitch" | "botSettings";
+
 export class Engine {
   constructor(private readonly core: WikiCore, private readonly reads: Reads, private readonly h: EngineHooks) {}
 
   /** Bumped by every 个性化 read: an older read's answer is dropped. */
   private engineSeq = 0;
+  private settingSeq = { engine: 0, prompts: 0, rsiSwitch: 0 };
+
+  /** Read only the setting being opened or retried. Concurrent reads of other sections finish independently. */
+  async loadSetting(section: Exclude<SettingSection, "botSettings">, keepLoaded = false): Promise<void> {
+    if (this.core.disposed) return;
+    const seq = ++this.settingSeq[section];
+    const live = (): boolean => !this.core.disposed && this.settingSeq[section] === seq;
+    if (!this.core.deps.configured()) {
+      this.core.set({ [section]: { kind: "error", message: WIKI_COPY.needsSettings } });
+      return;
+    }
+    if (!keepLoaded || this.core.state[section].kind !== "ready") this.core.set({ [section]: { kind: "loading" } });
+    const api = this.core.deps.api;
+    try {
+      const patch = await this.core.call(async (): Promise<Partial<WikiState>> => {
+        switch (section) {
+          case "engine": return { engine: { kind: "ready", value: await api.engine() } };
+          case "prompts": return { prompts: { kind: "ready", value: await api.prompts() } };
+          case "rsiSwitch": return { rsiSwitch: { kind: "ready", value: (await api.rsiSwitch()).on } };
+        }
+      });
+      if (live()) this.core.set(patch);
+    } catch (e) {
+      if (live() && this.core.state[section].kind !== "ready") this.core.set({ [section]: { kind: "error", message: errorText(e) } });
+    }
+  }
 
   /**
    * 个性化: GET /wiki/engine (prompts + θ_infer) and GET /wiki/teach/spec (the preferences), reads only (no LLM), in
@@ -43,22 +72,8 @@ export class Engine {
       return;
     }
     const seq = ++this.engineSeq;
-    const s0 = this.core.state;
-    const loading = { kind: "loading" as const };
-    if (s0.engine.kind !== "ready" || s0.prefs.kind !== "ready" || s0.prompts.kind !== "ready") {
-      this.core.set({ ...(s0.engine.kind !== "ready" ? { engine: loading } : {}),
-        ...(s0.prompts.kind !== "ready" ? { prompts: loading } : {}),
-        ...(s0.prefs.kind !== "ready" ? { prefs: loading } : {}) });
-    }
+    if (this.core.state.prefs.kind !== "ready") this.core.set({ prefs: { kind: "loading" } });
     const live = (): boolean => !this.core.disposed && seq === this.engineSeq;
-    const engine = async (): Promise<void> => {
-      try {
-        const value = await this.core.call(() => this.core.deps.api.engine());
-        if (live()) this.core.set({ engine: { kind: "ready", value } });
-      } catch (e) {
-        if (live() && this.core.state.engine.kind !== "ready") this.core.set({ engine: { kind: "error", message: errorText(e) } });
-      }
-    };
     const rules = async (): Promise<void> => {
       try {
         const spec = await this.core.call(() => this.core.deps.api.teachSpec());
@@ -69,23 +84,8 @@ export class Engine {
         if (this.core.state.prefs.kind !== "ready") this.core.set({ prefs: error });
       }
     };
-    const prompts = async (): Promise<void> => {
-      try {
-        const value = await this.core.call(() => this.core.deps.api.prompts());
-        if (live()) this.core.set({ prompts: { kind: "ready", value } });
-      } catch (e) {
-        if (live() && this.core.state.prompts.kind !== "ready") this.core.set({ prompts: { kind: "error", message: errorText(e) } });
-      }
-    };
-    const rsiSwitch = async (): Promise<void> => {
-      try {
-        const { on } = await this.core.call(() => this.core.deps.api.rsiSwitch());
-        if (live()) this.core.set({ rsiSwitch: { kind: "ready", value: on } });
-      } catch (e) {
-        if (live() && this.core.state.rsiSwitch.kind !== "ready") this.core.set({ rsiSwitch: { kind: "error", message: errorText(e) } });
-      }
-    };
-    await Promise.all([engine(), rules(), prompts(), rsiSwitch(), this.loadConflicts(live), this.h.botLoadEngine(), this.h.sourcesLoad()]);
+    await Promise.all([this.loadSetting("engine", true), rules(), this.loadSetting("prompts", true), this.loadSetting("rsiSwitch", true),
+      this.loadConflicts(live), this.h.botLoadEngine(), this.h.sourcesLoad()]);
   }
 
   /**
@@ -99,6 +99,12 @@ export class Engine {
     } catch (e) {
       if (live() && this.core.state.conflicts.kind !== "ready") this.core.set({ conflicts: { kind: "error", message: errorText(e) } });
     }
+  }
+
+  /** A chat card settled or reopened a group (its ledger row moved): the card and 个性化's red count follow, no 加载中 between. */
+  rereadConflicts(): Promise<void> {
+    if (this.core.disposed || !this.core.deps.configured()) return Promise.resolve();
+    return this.loadConflicts();
   }
 
   /** The card's 重试. */
@@ -188,7 +194,8 @@ export class Engine {
       const out = await this.core.call(() => this.core.deps.api.putRsiSwitch(on));
       this.core.set({ rsiSwitch: { kind: "ready", value: out.on } });
     } catch (e) {
-      this.core.deps.notice?.(errorText(e));
+      const missing = e instanceof ApiError && e.code === "rsi_setup_incomplete";
+      this.core.deps.notice?.(missing ? ENGINE_COPY.rsiSetupIncomplete : errorText(e));
       this.core.set({ rsiSwitch: { ...this.core.state.rsiSwitch } });
     }
   }
@@ -258,6 +265,7 @@ export class Engine {
     if (this.core.disposed) return;
     if (busy) { /* said in a notice: nothing stays on the row */ } else if (note === null) {
       this.core.deps.notice?.(done);
+      this.core.deps.profileChanged?.();
       // A decided change may change the preferences and the θ_infer rows: re-read them once they were read.
       if (this.core.state.engine.kind !== "idle") void this.loadEngine();
     } else {

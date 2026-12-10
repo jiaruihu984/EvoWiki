@@ -2,6 +2,8 @@ import { LEDGER_STALE } from "./card-state";
 import { describe, expect, it, vi } from "vitest";
 import { cardActions, cardRig } from "../../test/card-rig";
 import { FAKE_ANSWER } from "./fake-api";
+import { parseEvent } from "./parse";
+import { setUiLanguage } from "../i18n";
 import { type AssistantActions, AssistantRenderer } from "./render";
 import { fromOut, type DraftAttachment, type TurnAttachment } from "./attachments";
 import { applyEvent, failTurn, newTurn, type ProposalCard, type ToolLine, type Turn } from "./turn";
@@ -124,7 +126,7 @@ describe("the demo's DOM (app.js assistantView)", () => {
     const r = new AssistantRenderer(actions(), hooks); r.update(st(conv({ turns: [finished()] })));
     const a = q(r, ".ew-thread > .ew-amsg")!;
     expect([...a.children].map((c) => c.className)).toEqual(["ew-trows", "ew-answer", "ew-srcl", "ew-asec", "ew-propcard", "ew-arow"]);
-    expect([...a.querySelectorAll(".ew-trow")].map((c) => c.textContent)).toEqual(["联网搜了「PCA 为什么要最大化方差」 · 1 条", "读了《主成分分析》第 2 节"]);
+    expect([...a.querySelectorAll(".ew-trow")].map((c) => c.textContent)).toEqual(["已联网搜索：PCA 为什么要最大化方差 · 1 条", "已读取《主成分分析》第 2 节"]);
     expect(a.querySelector(".ew-asec")!.textContent).toBe("内容建议");
     expect(a.querySelector(".ew-tools")).toBeNull();
     expect(a.querySelector(".ew-answer")!.textContent).toMatch(/^MD:方差大的方向/);
@@ -137,8 +139,8 @@ describe("the demo's DOM (app.js assistantView)", () => {
   });
   it("a cited source opens it; one with neither a page nor an http url is inert; each once", () => {
     const t = newTurn("t", "q", null);
-    applyEvent(t, { type: "tool_start", call_id: "c", name: "read_page", effect: "read", summary: "方差", label: "正在读《主成分分析》" });
-    applyEvent(t, { type: "tool_end", call_id: "c", ok: true, sources: [], label: "读了《主成分分析》", group: "read_page", group_label: "读了 {k} 页", items: ["主成分分析"], refs: [
+    applyEvent(t, { type: "tool_start", call_id: "c", name: "read_page", effect: "read", summary: "方差", label: "正在读取《主成分分析》" });
+    applyEvent(t, { type: "tool_end", call_id: "c", ok: true, sources: [], label: "已读取《主成分分析》", group: "read_page", group_label: "已读取 {k} 页", items: ["主成分分析"], refs: [
       { title: "主成分分析", page_id: "page_pca", url: null, segment_id: null, source_id: null, source_page: null }, { title: "一段笔记", segment_id: "seg_1", url: null, page_id: null, source_id: null, source_page: null }, { title: "坏链接", url: "javascript:alert(1)", page_id: null, segment_id: null, source_id: null, source_page: null },
       { title: "主成分分析", page_id: "page_pca", url: null, segment_id: null, source_id: null, source_page: null }] });
     applyEvent(t, { type: "done", message_id: "m", tool_calls: 1, llm_calls: 1, cost_usd: null, attachments: [], session_attachments: [], stopped: false, confirmed: false });
@@ -199,7 +201,7 @@ describe("streaming", () => {
     const t = newTurn("t1", "q", null);
     applyEvent(t, FAKE_ANSWER[0]!);
     const r = new AssistantRenderer(actions(), hooks); r.update(st(conv({ turns: [t], busy: true })));
-    expect(q(r, ".ew-trow.ew-run")!.textContent).toBe("正在网上搜索：PCA 为什么要最大化方差");
+    expect(q(r, ".ew-trow.ew-run")!.textContent).toBe("正在联网搜索：PCA 为什么要最大化方差");
     vi.useFakeTimers();
     try {
       applyEvent(t, { type: "text_delta", text: "方差**大**", at: null }); r.update(st(conv({ turns: [t], busy: true })));
@@ -221,16 +223,16 @@ describe("streaming", () => {
   });
   it("a read that failed says nothing while the turn runs, and nothing at all once a later call of that tool worked", () => {
     const line = (callId: string, status: ToolLine["status"], done: string): ToolLine =>
-      ({ callId, name: "read_page", effect: "read", summary: "", status, sources: [], label: "正在读页面", done, group: "read_page", groupLabel: "读了 {k} 页", items: [], refs: [] });
-    const miss = line("a", "failed", "没读到页面"), hit = line("b", "ok", "读了《度》");
+      ({ callId, name: "read_page", effect: "read", summary: "", status, sources: [], label: "正在读取页面", done, group: "read_page", groupLabel: "已读取 {k} 页", items: [], refs: [] });
+    const miss = line("a", "failed", "未能读取页面"), hit = line("b", "ok", "已读取《度》");
     const shown = (status: Turn["status"], tools: ToolLine[]): string[] => {
       const t = { ...newTurn("t1", "q", null), status, tools };
       const r = new AssistantRenderer(actions(), hooks); r.update(st(conv({ turns: [t] })));
       return all(r, ".ew-trow").map((e) => e.textContent ?? "");
     };
     expect(shown("streaming", [miss])).toEqual([]);
-    expect(shown("done", [miss, hit])).toEqual(["读了《度》"]);
-    expect(shown("done", [miss])).toEqual(["没读到页面"]);
+    expect(shown("done", [miss, hit])).toEqual(["已读取《度》"]);
+    expect(shown("done", [miss])).toEqual(["未能读取页面"]);
   });
   it("finished Markdown is rendered once, not again on unrelated updates", () => {
     const t = finished();
@@ -286,15 +288,15 @@ describe("proposal card (.ew-propcard)", () => {
   it("decided: the buttons give way to the .ew-res line", () => {
     expect(q(card("accepted", ""), ".ew-propcard .ew-res")!.textContent).toBe("已添加到本页");
     expect(q(card("rejected", ""), ".ew-propcard .ew-res")!.textContent).toBe("未添加");
-    expect(q(card("already_decided", "accepted"), ".ew-propcard .ew-res")!.textContent).toBe("这条提议已经处理过了。");
+    expect(q(card("already_decided", "accepted"), ".ew-propcard .ew-res")!.textContent).toBe("这条提议已处理。");
     expect(q(card("accepted", ""), ".ew-propcard button")).toBeNull();
   });
   it("failed is final: a Chinese reason shows, no buttons; English or empty detail keeps the generic copy", () => {
     const r = card("failed", "这一段已钉住，不能改写。");
-    expect(q(r, ".ew-propcard > .ew-muted:last-child")!.textContent).toBe("没有添加：这一段已钉住，不能改写。");
+    expect(q(r, ".ew-propcard > .ew-muted:last-child")!.textContent).toBe("未添加：这一段已钉住，不能改写。");
     expect(q(r, ".ew-propcard button")).toBeNull();
     for (const d of ["", "RuntimeError: boom"]) {
-      expect(q(card("failed", d), ".ew-propcard > .ew-muted:last-child")!.textContent).toBe("没有添加，页面没有改动。");
+      expect(q(card("failed", d), ".ew-propcard > .ew-muted:last-child")!.textContent).toBe("未添加，页面未作改动。");
     }
   });
   it("failed because the page moved where it goes: no sentence, a quiet 重试 that asks again in the chat for the page now", () => {
@@ -305,7 +307,7 @@ describe("proposal card (.ew-propcard)", () => {
     const again = q(r, ".ew-propcard [data-op=redraft]") as HTMLButtonElement;
     expect(again.textContent).toBe("重试");
     again.click();
-    expect(a.sendEdit).toHaveBeenCalledWith(expect.stringMatching(/^按现在的页面，重新.*：/));
+    expect(a.sendEdit).toHaveBeenCalledWith(expect.stringMatching(/^按当前页面重新.*：/));
   });
   it("a failed click uses proposal copy, never the message copy that mentions 重试", () => {
     const t = finished(); t.proposals[0]!.status = "error"; t.proposals[0]!.error = { kind: "offline" }; t.rev++;
@@ -317,6 +319,28 @@ describe("proposal card (.ew-propcard)", () => {
 });
 
 describe("errors", () => {
+  it.each([
+    ["zh", "所选模型不支持这个思考强度。", "请切换模型重试"],
+    ["en", "This model does not support the selected reasoning level.", "Choose another model and retry"],
+  ] as const)("explains an incompatible reasoning level and opens the picker (%s)", (lang, reason, action) => {
+    setUiLanguage(lang);
+    try {
+      const turn = newTurn("t", "q", null);
+      applyEvent(turn, parseEvent("error", { type: "error", code: "reasoning_unsupported", retryable: false })!);
+      const act = { ...actions(), toggleModels: vi.fn() };
+      const r = new AssistantRenderer(act, hooks);
+      r.update(st(conv({ turns: [turn] })));
+      const line = q(r, ".ew-amsg > .ew-muted")!;
+      expect(line.textContent).toBe(`${reason} · ${action}`);
+      const button = line.querySelector<HTMLButtonElement>("button[data-action=switch-model]")!;
+      expect(button.textContent).toBe(action);
+      button.click();
+      expect(act.toggleModels).toHaveBeenCalledWith(true);
+    } finally {
+      setUiLanguage("zh");
+    }
+  });
+
   it("a .ew-muted line in the turn with per-code text; 重试 (.ew-btn.ew-link) only when retryable", () => {
     const a = newTurn("a", "q", null); applyEvent(a, { type: "error", code: "llm_unavailable", retryable: true, detail: "", interrupted: false });
     const act = actions(); const r = new AssistantRenderer(act, hooks); r.update(st(conv({ turns: [a] })));
@@ -396,14 +420,14 @@ describe("composer", () => {
     r.update(st(conv({ draft: "q", restore: "loading" }))); expect(sendBtn(r).disabled).toBe(true);
     r.update(st(conv({ draft: "q", quote: { text: "一段", heading: null } }))); expect(sendBtn(r).disabled).toBe(false);
   });
-  it("the quote chip (.ew-qchip) sits first in the box: the selected words, cut, and × (去掉引用) calls removeQuote", () => {
+  it("the quote chip (.ew-qchip) sits first in the box: the selected words, cut, and × (移除引用) calls removeQuote", () => {
     const act = actions(); const r = new AssistantRenderer(act, hooks);
     r.update(st(conv({ quote: { text: "一段很长的文字", heading: "推导" } })));
     const chip = q(r, ".ew-cbox > .ew-qchip")!;
     expect(q(r, ".ew-cbox")!.firstElementChild).toBe(chip);
     expect(chip.querySelector("span")!.textContent).toBe("引用「一段很长的文字」");
     const x = chip.querySelector("button") as HTMLButtonElement;
-    expect(x.textContent).toBe("×"); expect(x.title).toBe(""); expect(x.getAttribute("aria-label")).toBe("去掉引用"); expect(x.type).toBe("button");
+    expect(x.textContent).toBe("×"); expect(x.title).toBe(""); expect(x.getAttribute("aria-label")).toBe("移除引用"); expect(x.type).toBe("button");
     x.click(); expect(act.removeQuote).toHaveBeenCalledTimes(1);
     const long = "长".repeat(60);
     r.update(st(conv({ quote: { text: long, heading: null } })));
@@ -473,7 +497,7 @@ describe("status lines (fail closed)", () => {
     const reload = q(r, ".ew-thread > .ew-muted button") as HTMLButtonElement;
     expect(reload.className).toBe("ew-btn ew-link"); expect(reload.textContent).toBe("重试");
     reload.click(); expect(act.reload).toHaveBeenCalledTimes(1);
-    r.update(st(conv({ restore: "gone" }))); expect(status(r)).toContain("找不到了");
+    r.update(st(conv({ restore: "gone" }))); expect(status(r)).toContain("未找到之前的对话");
     r.update(st(conv({ restore: "gone", turns: [finished()] })));
     expect(status(r)).toBeNull();
   });
@@ -482,8 +506,8 @@ describe("status lines (fail closed)", () => {
     r.update(st(conv({ recap: { understood: ["方差"], unclear: [], edits: ["主成分分析"] } })));
     const d = q(r, ".ew-thread details")!;
     expect(d.querySelector("summary")!.textContent).toBe("更早的对话（摘要）");
-    expect(d.textContent).toContain("讲懂了的"); expect(d.textContent).not.toContain("还没懂的");
-    const t = d.textContent; expect(t.indexOf("讲懂了的")).toBeLessThan(t.indexOf("改过的页面"));
+    expect(d.textContent).toContain("已理解的"); expect(d.textContent).not.toContain("尚未理解的");
+    const t = d.textContent; expect(t.indexOf("已理解的")).toBeLessThan(t.indexOf("已修改的页面"));
     expect(d.querySelectorAll("li").length).toBe(2);
     r.update(st(conv({ recap: { understood: [], unclear: [], edits: [] } }))); expect(q(r, ".ew-thread details")).toBeNull();
     r.update(st(conv({ recap: null }))); expect(q(r, ".ew-thread details")).toBeNull();
@@ -589,24 +613,24 @@ describe("header and history view (app.js assistantView / historyView)", () => {
     (q(r, ".ew-hrow") as HTMLElement).click();
     expect(act.resume).toHaveBeenCalledWith("a");
   });
-  it("empty states: 还没有历史对话 without a query, 没有找到相关的对话 with one", () => {
+  it("empty states: 暂无历史对话 without a query, 未找到相关对话 with one", () => {
     const r = new AssistantRenderer(actions(), hooks);
-    r.update(st(conv(), { history: open() })); expect(q(r, ".ew-hempty")!.textContent).toBe("还没有历史对话");
-    r.update(st(conv(), { history: open({ q: "xx" }) })); expect(q(r, ".ew-hempty")!.textContent).toBe("没有找到相关的对话");
+    r.update(st(conv(), { history: open() })); expect(q(r, ".ew-hempty")!.textContent).toBe("暂无历史对话");
+    r.update(st(conv(), { history: open({ q: "xx" }) })); expect(q(r, ".ew-hempty")!.textContent).toBe("未找到相关对话");
   });
   it("loading shows no empty-state claim; an error shows the failure, the reason and 重试 (never an empty list)", () => {
     const act = actions(); const r = new AssistantRenderer(act, hooks);
     r.update(st(conv(), { history: open({ status: "loading" }) }));
-    expect(r.root.textContent).not.toContain("还没有历史对话"); expect(q(r, ".ew-hempty")!.textContent).toBe("正在载入…");
+    expect(r.root.textContent).not.toContain("暂无历史对话"); expect(q(r, ".ew-hempty")!.textContent).toBe("正在载入…");
     r.update(st(conv(), { history: open({ status: "error", error: "未连接到服务器" }) }));
     const e = q(r, ".ew-hempty")!;
-    expect(e.textContent).toBe("没能读到，重试");
-    expect(r.root.textContent).not.toContain("还没有历史对话");
+    expect(e.textContent).toBe("未能读取，重试");
+    expect(r.root.textContent).not.toContain("暂无历史对话");
     (e.querySelector("button") as HTMLButtonElement).click(); expect(act.reloadHistory).toHaveBeenCalledTimes(1);
   });
   it("a failed resume shows a notice line above the rows", () => {
     const r = new AssistantRenderer(actions(), clockHooks);
-    r.update(st(conv(), { history: open({ notice: "这段对话没能打开：服务器出错了（500）。", items: [row("a", "t", iso(14, 9, 5))] }) }));
+    r.update(st(conv(), { history: open({ notice: "这段对话未能打开：服务器出错了（500）。", items: [row("a", "t", iso(14, 9, 5))] }) }));
     expect([...q(r, ".ew-hlist")!.children].map((c) => c.className)).toEqual(["ew-hempty", "ew-hgroup", "ew-hitem"]);
   });
   it("typing debounces ~200 ms before searchHistory(q); an outside q change updates the box, typing is not overwritten", () => {
@@ -643,7 +667,7 @@ describe("header and history view (app.js assistantView / historyView)", () => {
     r.update(st(conv({ turns: [t] })));
     const d = () => all(r, ".ew-propdiff")[0] as HTMLDetailsElement;
     expect(d().open).toBe(false);
-    expect(d().querySelector("summary")!.textContent).toBe("看改动删 18 字");
+    expect(d().querySelector("summary")!.textContent).toBe("查看改动删除 18 字");
     const lines = [...d().querySelectorAll(".ew-dl")];
     expect(lines.map((l) => l.className)).toEqual(["ew-dl ew-mod", "ew-dl ew-del"]);
     expect(lines[0]!.querySelector("del")!.textContent).toBe("第三句很长很长。");
@@ -696,7 +720,7 @@ describe("header and history view (app.js assistantView / historyView)", () => {
     expect(cards.map((c) => c.firstElementChild!.textContent)).toEqual(Array(5).fill("在本页添加一节「补充」"));
     expect(cards[0]!.querySelector(".ew-res")!.textContent).toBe("已添加到本页");
     expect(cards[1]!.querySelector(".ew-res")!.textContent).toBe("未添加");
-    expect(cards[2]!.textContent).toContain("没有添加：页面已经变了。");
+    expect(cards[2]!.textContent).toContain("未添加：页面已经变了。");
     expect([...cards[3]!.querySelectorAll("button")].map((b) => [b.textContent, b.disabled])).toEqual([["添加", false], ["暂不添加", false]]);
     // accepted, then undone in the ledger (a restored session): 已撤销, no buttons
     expect(cards[4]!.querySelector(".ew-res")!.textContent).toBe("已撤销");
@@ -779,12 +803,12 @@ describe("chat attachments (asst.js, shell.html)", () => {
     expect(paste(long).defaultPrevented).toBe(true);
     expect(a.addPastedText).toHaveBeenCalledWith(long);
   });
-  it("dragging files over the panel shows 放到这里; dropping adds them; dragging out clears it", () => {
+  it("dragging files over the panel shows 拖放到此处; dropping adds them; dragging out clears it", () => {
     const a = actions(); const r = new AssistantRenderer(a, hooks); r.update(st(conv()));
     const f = file("a.pdf");
     r.root.dispatchEvent(dragEv("dragenter", { types: ["Files"] }));
     expect(r.root.classList.contains("ew-drop")).toBe(true);
-    expect(r.root.dataset.drop).toBe("放到这里");
+    expect(r.root.dataset.drop).toBe("拖放到此处");
     r.root.dispatchEvent(dragEv("dragleave", { types: ["Files"] }));
     expect(r.root.classList.contains("ew-drop")).toBe(false);
     r.root.dispatchEvent(dragEv("dragenter", { types: ["Files"] }));
@@ -815,14 +839,14 @@ describe("chat attachments (asst.js, shell.html)", () => {
     expect(card.textContent).not.toMatch(/\d|\//);
     (card.querySelector(".ew-x") as HTMLButtonElement).click();
     expect(a.removeAttachment).toHaveBeenCalledWith("l1");
-    expect((card.querySelector(".ew-x") as HTMLButtonElement).getAttribute("aria-label")).toBe("去掉「讲义.pdf」");
+    expect((card.querySelector(".ew-x") as HTMLButtonElement).getAttribute("aria-label")).toBe("移除「讲义.pdf」");
   });
-  it("the four states: 正在解析 / 可用 (+ pages) / 部分页读不出 · 第 a–b 页 / 失败 · 原因", () => {
+  it("the four states: 正在解析 / 可用 (+ pages) / 部分页面无法识别 · 第 a–b 页 / 失败 · 原因", () => {
     const r = new AssistantRenderer(actions(), hooks);
     r.update(st(conv({ attachments: [draft({ status: "ready" }), draft({ localId: "l2", status: "partial", unreadable: [5, 6, 7, 14] }),
       draft({ localId: "l3", status: "failed", error: "加密，打不开。" }), draft({ localId: "l4", name: "图.png", kind: "image", pages: null })] })));
     const cards = all(r, ".ew-atts .ew-att");
-    expect(cards.map((c) => c.querySelector(".ew-as")!.textContent)).toEqual(["可用", "部分页读不出 · 第 5–7、14 页", "失败 · 加密，打不开", "可用"]);
+    expect(cards.map((c) => c.querySelector(".ew-as")!.textContent)).toEqual(["可用", "部分页面无法识别 · 第 5–7、14 页", "失败 · 加密，打不开", "可用"]);
     expect(cards[0]!.querySelector(".ew-ad")!.textContent).toBe("40 页");
     expect(cards[3]!.querySelector(".ew-ad")).toBeNull();
     expect(cards[1]!.classList.contains("ew-warn")).toBe(true); expect(cards[2]!.classList.contains("ew-bad")).toBe(true);
@@ -832,11 +856,11 @@ describe("chat attachments (asst.js, shell.html)", () => {
     r.update(st(conv({ attachments: [draft({ kind: "image", name: "截图.png", thumb: "blob:x" })] })));
     expect((q(r, ".ew-atts .ew-th img") as HTMLImageElement).getAttribute("src")).toBe("blob:x");
   });
-  it("send is off while a draft is reading (附件读完才能发 beside the clip), on once ready or failed; a failed attachment alone sends nothing", () => {
+  it("send is off while a draft is reading (附件读取完成后才能发送 beside the clip), on once ready or failed; a failed attachment alone sends nothing", () => {
     const r = new AssistantRenderer(actions(), hooks);
     r.update(st(conv({ draft: "问", attachments: [draft({ status: "reading" })] })));
     expect(sendBtn(r).disabled).toBe(true);
-    expect(q(r, ".ew-cwait")!.textContent).toBe("附件读完才能发"); expect((q(r, ".ew-cwait") as HTMLElement).hidden).toBe(false);
+    expect(q(r, ".ew-cwait")!.textContent).toBe("附件读取完成后才能发送"); expect((q(r, ".ew-cwait") as HTMLElement).hidden).toBe(false);
     r.update(st(conv({ draft: "问", attachments: [draft({ status: "failed", error: "x" })] })));
     expect(sendBtn(r).disabled).toBe(false); expect((q(r, ".ew-cwait") as HTMLElement).hidden).toBe(true);
     r.update(st(conv({ draft: "", attachments: [draft({ status: "failed", error: "x" })] })));
@@ -870,12 +894,12 @@ describe("chat attachments (asst.js, shell.html)", () => {
     expect(c2.querySelector("button")).toBeNull();
     expect(c2.textContent).not.toMatch(/auto|exam|ask|读懂|按这份学|已加入资料/);
   });
-  it("N 天后清掉 only within 7 days and not joined; （已清理） for a deleted card, no buttons", () => {
+  it("N 天后清理 only within 7 days and not joined; （已清理） for a deleted card, no buttons", () => {
     const soon = new Date(Date.now() + 3 * 86_400_000).toISOString(); const late = new Date(Date.now() + 25 * 86_400_000).toISOString();
     const { r } = mk([{ expires_at: soon } as never, { source_id: "s2", expires_at: late } as never,
       { source_id: "s3", expires_at: soon, uses: ["goal"] } as never, { source_id: "s4", deleted: true } as never]);
     const cards = all(r, ".ew-att");
-    expect(cards[0]!.querySelector(".ew-aexp")!.textContent).toBe("3 天后清掉");
+    expect(cards[0]!.querySelector(".ew-aexp")!.textContent).toBe("3 天后清理");
     expect(cards[1]!.querySelector(".ew-aexp")).toBeNull();
     expect(cards[2]!.querySelector(".ew-aexp")).toBeNull();
     expect(cards[3]!.querySelector(".ew-as")!.textContent).toBe("（已清理）");
@@ -885,13 +909,13 @@ describe("chat attachments (asst.js, shell.html)", () => {
     const { r } = mk([{ status: "failed" }, { source_id: "s2", status: "partial" } as never]);
     const cards = all(r, ".ew-att");
     expect(cards[0]!.querySelector("button")).toBeNull(); expect(cards[0]!.querySelector(".ew-as")!.textContent).toBe("失败");
-    expect(cards[1]!.querySelector(".ew-as")!.textContent).toBe("部分页读不出"); expect(cards[1]!.querySelector("button")).toBeNull();
+    expect(cards[1]!.querySelector(".ew-as")!.textContent).toBe("部分页面无法识别"); expect(cards[1]!.querySelector("button")).toBeNull();
   });
-  it("sent and restored cards: 部分页读不出 · 第 a–b 页 and the facts line N 页 · 约 X 万字", () => {
+  it("sent and restored cards: 部分页面无法识别 · 第 a–b 页 and the facts line N 页 · 约 X 万字", () => {
     const { r } = mk([{ status: "partial", unreadable_pages: [5, 6, 7, 14], chars: 12_345 } as never,
       { source_id: "s2", chars: 8_400 } as never, { source_id: "s3", kind: "image", pages: null, chars: null } as never]);
     const cards = all(r, ".ew-att");
-    expect(cards[0]!.querySelector(".ew-as")!.textContent).toBe("部分页读不出 · 第 5–7、14 页");
+    expect(cards[0]!.querySelector(".ew-as")!.textContent).toBe("部分页面无法识别 · 第 5–7、14 页");
     expect(cards[0]!.querySelector(".ew-ad")!.textContent).toBe("40 页 · 约 1.2 万字");
     expect(cards[1]!.querySelector(".ew-ad")!.textContent).toBe("40 页 · 约 8 千字");
     expect(cards[2]!.querySelector(".ew-ad")).toBeNull();
@@ -903,11 +927,11 @@ describe("chat attachments (asst.js, shell.html)", () => {
     expect(q(r, ".ew-att .ew-aerr")!.textContent).toBe("资料没能开始整理");
     expect(q(r, ".ew-att button")).toBeNull();
   });
-  it("errors render like other errors: needs_vision says 这张图片现在看不了; an attachment 409 shows the server's text", () => {
+  it("errors render like other errors: needs_vision says 当前无法查看这张图片; an attachment 409 shows the server's text", () => {
     const t = newTurn("t1", "这张图", null, [sent({ kind: "image" })]);
     failTurn(t, { kind: "event", code: "needs_vision", retryable: false, detail: "x" });
     const r = new AssistantRenderer(actions(), hooks); r.update(st(conv({ turns: [t], busy: false })));
-    expect(q(r, ".ew-amsg .ew-muted")!.textContent).toContain("这张图片现在看不了");
+    expect(q(r, ".ew-amsg .ew-muted")!.textContent).toContain("当前无法查看这张图片");
     const t2 = newTurn("t2", "q", null, [sent()]); failTurn(t2, { kind: "attachment", detail: "附件还在读，读完再发。" });
     r.update(st(conv({ turns: [t2] })));
     expect(q(r, ".ew-amsg .ew-muted")!.textContent).toContain("附件还在读，读完再发。");

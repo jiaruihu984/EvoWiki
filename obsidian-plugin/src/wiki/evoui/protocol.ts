@@ -44,7 +44,7 @@ export const MAX_TEX_CHARS = 5_000;
 const MAX_EVENT_CHARS = 8_000;
 const MAX_PROGRESS_CHARS = 200_000;
 const MAX_WHY_CHARS = 500;
-const EVENT_TYPES = new Set(["item", "summary", "route", "request"]);
+const EVENT_TYPES = new Set(["item", "summary", "route"]);
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const fits = (x: unknown, max: number): boolean => { try { return JSON.stringify(x).length <= max; } catch { return false; } };

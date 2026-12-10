@@ -81,7 +81,7 @@ def test_dbos_start_later_starts_the_run_from_its_durable_retries(dbos_env):
 
 def test_dbos_follow_of_an_unknown_run_is_told_from_the_state(dbos_env):
     runs = DbosSourceRuns(dbos_env)
-    assert list(runs.follow("u1", "nope")) == [("error", SourceFailed(detail="找不到这份资料", code="source_not_found"))]
+    assert list(runs.follow("u1", "nope")) == [("error", SourceFailed(detail="未找到该资料", code="source_not_found"))]
     runs.cancel("u1", "nope")                               # nothing to cancel: no error
 
 

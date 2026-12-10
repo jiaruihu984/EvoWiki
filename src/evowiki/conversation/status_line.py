@@ -1,11 +1,11 @@
 """The assistant's live status line (like Codex's): one short plain-Chinese line per tool call,
 streamed as a `StatusLine` event when the call starts and shown under the question in place of
-the last one (「正在读《基因配对》第 2 节」, 「正在搜索：碱基配对」, 「正在写草稿」).
+the last one (「正在读取《基因配对》第 2 节」, 「正在搜索 Wiki：碱基配对」, 「正在生成页面修改草稿」).
 
 The line says what is being done, never how: no tool names, ids, model or prompt text. Names come
 from the call's arguments, resolved against what the turn already has at hand (`StatusNames`:
 the titles the context pack read, the turn's attachments); an id that is not there gives the
-generic line (「正在读页面」), never the raw id. Every built-in assistant tool has a line
+generic line (「正在读取页面」), never the raw id. Every built-in assistant tool has a line
 (`tests/assistant/test_status_line.py` keeps `LINES` equal to contracts/tool_names.py's assistant
 tools); anything else (a forged tool, the forge's own tools, an unknown name) says `FALLBACK`."""
 
@@ -66,11 +66,11 @@ def _source(args: Mapping[str, Any], names: StatusNames) -> str:
 def _read_page(args: Mapping[str, Any], names: StatusNames) -> str:
     title = _page(args, names)
     if not title:
-        return "正在读页面"
+        return "正在读取页面"
     sec = args.get("section_id")
     pid = args.get("page_id") or names.current_page
     n = names.sections.get(sec) if isinstance(sec, str) and pid == names.current_page else None
-    return f"正在读《{title}》第 {n} 节" if n is not None else f"正在读《{title}》"
+    return f"正在读取《{title}》第 {n} 节" if n is not None else f"正在读取《{title}》"
 
 
 def _read_source(args: Mapping[str, Any], names: StatusNames) -> str:
@@ -80,7 +80,7 @@ def _read_source(args: Mapping[str, Any], names: StatusNames) -> str:
     if isinstance(a, int) and not isinstance(a, bool):
         pages = (f"第 {a}–{b} 页" if isinstance(b, int) and not isinstance(b, bool) and b > a
                  else f"第 {a} 页")
-    verb = "正在精确读" if args.get("precise") is True else "正在读"
+    verb = "正在精确读取" if args.get("precise") is True else "正在读取"
     return f"{verb}{_book(title) or '资料'}{pages}" if title or pages else f"{verb}资料"
 
 
@@ -93,7 +93,7 @@ def _search(prefix: str, plain: str) -> Callable[[Mapping[str, Any], StatusNames
 
 def _search_source(args: Mapping[str, Any], names: StatusNames) -> str:
     q, title = _clip(args.get("query")), _source(args, names)
-    where = f"正在{_book(title)}里搜索" if title else "正在资料里搜索"
+    where = f"正在搜索{_book(title)}" if title else "正在搜索资料"
     return f"{where}：{q}" if q else where
 
 
@@ -103,7 +103,7 @@ def _fetch_url(args: Mapping[str, Any], names: StatusNames) -> str:
         host = urlsplit(url).hostname if isinstance(url, str) else None
     except ValueError:
         host = None
-    return f"正在打开网页：{_clip(host)}" if host else "正在打开网页"
+    return f"正在读取网页：{_clip(host)}" if host else "正在读取网页"
 
 
 def _with_page(on: str, plain: str, key: str = "page") -> Callable[[Mapping[str, Any], StatusNames], str]:
@@ -132,89 +132,89 @@ def _pause_goal(args: Mapping[str, Any], names: StatusNames) -> str:
 
 LINES: Mapping[str, Callable[[Mapping[str, Any], StatusNames], str]] = {
     # reads
-    "search_wiki": _search("正在搜索", "正在你的 Wiki 里查找"),
+    "search_wiki": _search("正在搜索 Wiki", "正在搜索 Wiki"),
     "read_page": _read_page,
-    "read_k": _const("正在看你的掌握情况"),
-    "read_path": _const("正在看学习路径"),
-    "read_goals": _const("正在看你的学习目标"),
-    "read_graph": _const("正在看知识图谱"),
-    "read_reviews": _const("正在看到期的复习"),
+    "read_k": _const("正在查看掌握情况"),
+    "read_path": _const("正在查看学习路径"),
+    "read_goals": _const("正在查看学习目标"),
+    "read_graph": _const("正在查看知识图谱"),
+    "read_reviews": _const("正在查看到期复习"),
     "open_review": _const("正在打开复习"),
-    "read_review_digest": _const("正在看你最近学得怎么样"),
-    "today_plan": _const("正在排今天的学习"),
-    "why": _const("正在查这条提醒的原因"),
-    "read_activity": _const("正在看 Bot 最近做了什么"),
-    "read_usage": _const("正在看用量"),
-    "read_rules": _const("正在看你的讲解规则"),
-    "read_memory_conflicts": _const("正在看待确认的记忆"),
-    "list_sources": _const("正在看你的资料"),
+    "read_review_digest": _const("正在查看近期学习情况"),
+    "today_plan": _const("正在规划今日学习"),
+    "why": _const("正在查询这条提醒的原因"),
+    "read_activity": _const("正在查看 Bot 近期记录"),
+    "read_usage": _const("正在查看用量"),
+    "read_rules": _const("正在查看讲解规则"),
+    "read_memory_conflicts": _const("正在查看待确认记忆"),
+    "list_sources": _const("正在查看资料"),
     "read_source": _read_source,
     "search_source": _search_source,
-    "search_memory": _search("正在找以前的对话", "正在找以前的对话"),
-    "read_past_turn": _const("正在读以前的对话"),
+    "search_memory": _search("正在搜索历史对话", "正在搜索历史对话"),
+    "read_past_turn": _const("正在读取历史对话"),
     # network
-    "web_search": _search("正在网上搜索", "正在网上搜索"),
+    "web_search": _search("正在联网搜索", "正在联网搜索"),
     "fetch_url": _fetch_url,
-    "run_python": _const("正在试运行代码"),
+    "run_python": _const("正在运行代码"),
     # drafts and actions (the card that follows asks or says what was done)
-    "propose_page_edit": _const("正在写草稿"),
-    "illustrate_section": _with_page("正在给{}配图", "正在生成配图草稿"),
-    "forget_memory": _const("正在找要忘掉的内容"),
+    "propose_page_edit": _const("正在生成页面修改草稿"),
+    "illustrate_section": _with_page("正在为{}生成配图草稿", "正在生成配图草稿"),
+    "forget_memory": _const("正在查找待删除对话"),
     "cancel_card": _const("正在取消这张卡片"),
-    "forget_about_me": _const("正在准备删掉档案里的这一句"),
+    "forget_about_me": _const("正在准备删除档案条目"),
     "split_page": _with_page("正在准备拆分{}", "正在准备拆分页面"),
     "merge_pages": _with_title("正在准备合并成一页{}", "正在准备合并页面"),
-    "add_practice": _with_page("正在准备给{}加练习", "正在准备加练习"),
-    "write_page": _with_title("正在准备写新的一页{}", "正在准备写新的一页"),
-    "cheat_sheet": _with_title("正在准备做速查页{}", "正在准备做速查页"),
+    "add_practice": _with_page("正在准备为{}添加练习", "正在准备添加练习"),
+    "write_page": _with_title("正在准备撰写新页面{}", "正在准备撰写新页面"),
+    "cheat_sheet": _with_title("正在准备生成速查页{}", "正在准备生成速查页"),
     "reorder_path": _const("正在调整学习顺序"),
-    "postpone": _const("正在准备把页面往后放"),
-    "set_deadline": _const("正在准备设截止日期"),
-    "new_goal": _const("正在准备新的学习目标"),
-    "edit_goal_blocks": _const("正在调整学习目标的分块"),
-    "edit_reading": _const("正在调整怎么分段读"),
-    "set_goal_limits": _const("正在调整学习目标的条件"),
+    "postpone": _const("正在准备延后页面"),
+    "set_deadline": _const("正在准备设置截止日期"),
+    "new_goal": _const("正在准备新建学习目标"),
+    "edit_goal_blocks": _const("正在调整学习目标分块"),
+    "edit_reading": _const("正在调整阅读分段"),
+    "set_goal_limits": _const("正在调整学习目标条件"),
     "pause_goal": _pause_goal,
-    "split_node": _const("正在准备拆细知识点"),
-    "edit_relation": _const("正在准备修改知识点之间的关系"),
-    "mark_known": _const("正在准备记成已经会了"),
+    "split_node": _const("正在准备拆分知识点"),
+    "edit_relation": _const("正在准备修改知识点关系"),
+    "mark_known": _const("正在准备标记为已掌握"),
     "move_node": _const("正在准备移动知识点"),
-    "make_cards": _with_page("正在给{}做复习卡", "正在做复习卡"),
-    "fix_card": _const("正在改复习卡"),
-    "drop_card": _const("正在准备删掉复习卡"),
-    "postpone_reviews": _const("正在准备推后复习"),
-    "restyle_pages": _const("正在准备按新规则重写旧页面"),
-    "remember_preference": _const("正在记下你的偏好"),
-    "resolve_memory_conflict": _const("正在处理这组待确认的记忆"),
-    "report_problem": _const("正在记下这个问题"),
-    "remember_about_me": _const("正在记进你的档案"),
+    "make_cards": _with_page("正在为{}生成复习卡", "正在生成复习卡"),
+    "fix_card": _const("正在修改复习卡"),
+    "drop_card": _const("正在准备删除复习卡"),
+    "postpone_reviews": _const("正在准备延后复习"),
+    "restyle_pages": _const("正在准备重写旧页面"),
+    "remember_preference": _const("正在保存偏好"),
+    "resolve_memory_conflict": _const("正在处理待确认记忆"),
+    "report_problem": _const("正在记录该问题"),
+    "remember_about_me": _const("正在记入档案"),
     "bot_settings": _const("正在准备修改 Bot 设置"),
-    "mark_source_use": _const("正在记下资料的用途"),
-    "set_exemplar": _with_page("正在准备把{}设为样板页", "正在准备设样板页", "page_id"),
-    "undo": _const("正在撤销"),
-    "add_source": _with_title("正在收进资料{}", "正在收进资料"),
-    "revise_page": _with_page("正在对照资料改写{}", "正在对照资料改写页面", "page_id"),
+    "mark_source_use": _const("正在标记资料用途"),
+    "set_exemplar": _with_page("正在准备将{}设为样板页", "正在准备设置样板页", "page_id"),
+    "undo": _const("正在撤销操作"),
+    "add_source": _with_title("正在收录资料{}", "正在收录资料"),
+    "revise_page": _with_page("正在准备对照资料改写{}", "正在准备对照资料改写页面", "page_id"),
     # stage 3: load_skill / read_ref / offer are never shown (tool_rows.HIDDEN_ROWS); the lines
     # exist so every tool has one
     "load_skill": _const("正在想怎么做"),
     "read_ref": _const("正在想怎么做"),
     "offer": _const("正在记下要你确认的操作"),
-    "confirm": _const("正在执行你同意的操作"),
+    "confirm": _const("正在执行你确认的操作"),
     "record_evidence": _const("正在记下"),
-    "ask_check": _const("正在出题"),
+    "ask_check": _const("正在生成检测题"),
     "ask_rough": _const("正在准备摸底表"),
     "skip_diagnosis": _const("正在结束摸底"),
-    "edit_path_blocks": _const("正在改学习路径"),
+    "edit_path_blocks": _const("正在调整学习路径"),
 }
 
 
 def attachments_line(titles: Sequence[str]) -> str:
     """The line while the model is given the files sent with this message: 「正在读《讲义.pdf》」, or
-    「正在读你发的 3 份资料」 for more than one (a title not known: 「正在读你发的资料」)."""
+    「正在读取你发送的 3 份资料」 for more than one (a title not known: 「正在读取你发送的资料」)."""
     if len(titles) > 1:
-        return f"正在读你发的 {len(titles)} 份资料"
+        return f"正在读取你发送的 {len(titles)} 份资料"
     title = _clip(titles[0]) if titles else ""
-    return f"正在读《{title}》" if title else "正在读你发的资料"
+    return f"正在读取《{title}》" if title else "正在读取你发送的资料"
 
 
 def blocks_step_line(step: str, titles: Sequence[str] = ()) -> str:
@@ -223,7 +223,7 @@ def blocks_step_line(step: str, titles: Sequence[str] = ()) -> str:
     named = [t for t in titles if t.strip()]
     if named:
         more = f"等 {len(named)} 份资料" if len(named) > 1 else ""
-        return f"正在看{_book(named[0])}{more}，拆解学习路径"
+        return f"正在读取{_book(named[0])}{more}，拆解学习路径"
     return "正在拆解学习路径"
 
 
@@ -234,7 +234,7 @@ def reading_step_line(step: str, titles: Sequence[str] = ()) -> str:
     """new_goal's step for 读懂这篇, as it really runs (goals.blocks' READING_*_STEP): the model reads
     the material's outline, writes the units, code checks them, a repair call fixes them."""
     named = [t for t in titles if t.strip()]
-    return _READING_STEPS.get(step) or (f"正在看{_book(named[0])}" if named else "正在看资料")
+    return _READING_STEPS.get(step) or (f"正在读取{_book(named[0])}" if named else "正在读取资料")
 
 
 EN_OPERATIONS = {'search_wiki': ('Searching your Wiki', 'Searched your Wiki'),

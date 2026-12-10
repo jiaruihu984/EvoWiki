@@ -5,7 +5,7 @@
  * eventKey, so sending an event again is harmless.
  */
 export interface BlockEvent {
-  type: "item" | "summary" | "route" | "request";
+  type: "item" | "summary" | "route";
   node: string;
   revision: number;
   block?: string | null;

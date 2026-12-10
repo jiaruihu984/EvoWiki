@@ -53,8 +53,8 @@ def test_split_returns_the_children_and_the_graph_and_shows_in_the_change_list(s
     rows = [ChangeOut.model_validate(x) for x in
             client.get("/wiki/rsi/changes", headers=H("u1")).json()]
     g = [x for x in rows if x.track == "G"]
-    assert len(g) == 1 and g[0].patch_id.startswith("g_") and g[0].why == "你点了看不懂"
-    assert g[0].summary.startswith("把「矩阵乘法」拆成了几个小点") and g[0].can_undo
+    assert len(g) == 1 and g[0].patch_id.startswith("g_") and g[0].why == "你标记了「看不懂」"
+    assert g[0].summary.startswith("已将「矩阵乘法」拆分为多个知识点") and g[0].can_undo
     r = client.post(f"/wiki/rsi/patches/{g[0].patch_id}/undo", headers=H("u1"))
     assert r.status_code == 200, r.text
     assert ChangeOut.model_validate(r.json()).status == "rolled_back"
@@ -123,5 +123,5 @@ def test_a_migrated_users_change_list_has_no_migration_row_but_shows_a_split(ser
     services.gateway = Script().push(SPLIT, answer()).gateway()
     assert client.post(f"/wiki/nodes/{MM}/split", headers=H("u1"), json={}).status_code == 200
     [row] = g_rows()
-    assert row.summary.startswith("把「矩阵乘法」拆成了") and row.patch_id != "g_migrate_1"
+    assert row.summary.startswith("已将「矩阵乘法」拆分为") and row.patch_id != "g_migrate_1"
     assert repo.load("u1").state.graph.changes[0].change_id == "g_migrate_1"

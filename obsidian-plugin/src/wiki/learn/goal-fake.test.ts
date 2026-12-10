@@ -121,7 +121,7 @@ describe("the fake's chat-first blocks (big-goal-demo.html 黑壳虾, useBlocks)
     await expect(a.editMap(mapId, [{ op: "drop", id: "nope" }])).rejects.toMatchObject({ status: 422 });
   });
 
-  it("a block's pages: move / remove / unremove / add, 拆成多页 (是什么 / 怎么做, not split again) and its undo", async () => {
+  it("a block's pages: move / remove / unremove / add, 拆分为多页 (是什么 / 怎么做, not split again) and its undo", async () => {
     const a = api();
     const r1 = await a.getDraft(confirmed("我要学黑壳虾").draftId);
     const done = await a.answer(r1.draft_id!, { skip: true });

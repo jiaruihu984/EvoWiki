@@ -40,12 +40,12 @@ from evowiki.wikiapp import source_events
 from evowiki.wikiapp.goal import DraftResult, Ids, create_goal_from_blocks
 from evowiki.wikiapp.repo import Repo
 
-MSG_SOURCE_NOT_FOUND = "找不到这份资料"
-MSG_SOURCE_READING = "资料还在读，读完再开始"
-MSG_SOURCE_FAILED = "这份资料没能读出来，换一份再试"
-MSG_SOURCE_NO_TOC = "这份资料没认出目录，没法按它排路径"
-MSG_UNDERSTAND_ONE = "读懂这篇一次只能附一份资料"
-MSG_LINKS_NOT_SAVED = "资料出处没记上，目标没有建，请重试"
+MSG_SOURCE_NOT_FOUND = "未找到该资料"
+MSG_SOURCE_READING = "资料正在读取，请读取完成后再开始"
+MSG_SOURCE_FAILED = "未能读取该资料，请更换资料后重试"
+MSG_SOURCE_NO_TOC = "未识别到该资料的目录，无法据此编排路径"
+MSG_UNDERSTAND_ONE = "「读懂这篇」每次只能附带一份资料"
+MSG_LINKS_NOT_SAVED = "未能记录资料出处，目标未创建，请重试"
 
 log = logging.getLogger(__name__)
 

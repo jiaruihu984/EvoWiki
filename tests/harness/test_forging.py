@@ -305,7 +305,7 @@ def _r(*ops, pack=EMPTY):
 
 
 def test_an_opt_in_with_a_none_or_empty_h12_is_refused():
-    assert "要和它的 H12 候选一起改" in _r(KeyOp("H3.deep.t1", True), KeyOp("H12.tool.deep.t1", None))
+    assert "须与其 H12 候选一并修改" in _r(KeyOp("H3.deep.t1", True), KeyOp("H12.tool.deep.t1", None))
     assert _r(KeyOp("H3.deep.t1", True), KeyOp("H12.tool.deep.t1", {})) is not None
     assert _r(KeyOp("H3.deep.t1", True),
               KeyOp("H12.tool.deep.t1", {"candidate_id": "fc_a"})) is None
@@ -314,7 +314,7 @@ def test_an_opt_in_with_a_none_or_empty_h12_is_refused():
 def test_dropping_the_h12_record_while_the_opt_in_stays_on_is_refused():
     on = HarnessPack(3, {"H3.deep.t1": True,
                          "H12.tool.deep.t1": {"candidate_id": "fc_a", "registry_version": 1}})
-    assert "同时关掉 H3.deep.t1" in _r(KeyOp("H12.tool.deep.t1", None), pack=on)
+    assert "同时关闭 H3.deep.t1" in _r(KeyOp("H12.tool.deep.t1", None), pack=on)
     assert _r(KeyOp("H12.tool.deep.t1", None), KeyOp("H3.deep.t1", False), pack=on) is None
     assert _r(KeyOp("H12.tool.deep.t1", None), KeyOp("H3.deep.t1", None), pack=on) is None
     assert _r(KeyOp("H12.tool.deep.t1", None)) is None              # the opt-in is not on

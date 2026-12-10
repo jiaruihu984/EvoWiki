@@ -78,8 +78,8 @@ from evowiki.wikiapp.source_view import _goal_nodes
 
 log = logging.getLogger("evowiki.wikiapp.source_exam_flow")
 
-DETAIL_FAILED = "题目没抽出来，请重试"
-DETAIL_PENDING = "题目没挂上，请重试"
+DETAIL_FAILED = "未能提取题目，请重试"
+DETAIL_PENDING = "题目未能关联到知识点，请重试"
 RETRY_WAITS_S = (60.0, 300.0)   # waits before the 2nd and 3rd try of a failed extract / attach
 USE_WAIT_S = 30.0       # how long `start_exam_after_use` waits for the use's commit
 USE_POLL_S = 0.2

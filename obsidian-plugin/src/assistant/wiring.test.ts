@@ -148,11 +148,11 @@ it("main mounts the assistant panel in the wiki view (the one shared controller)
   expect((MAIN.match(/new AssistantController\(/g) ?? []).length).toBe(1);
 });
 
-it("the 今天复习 command opens the wiki sidebar on its 今天 tab", async () => {
+it("the 今日复习 command opens the wiki sidebar on its 今天 tab", async () => {
   const { addCommand, getRightLeaf, wikiTab } = await loaded();
   const cmd = addCommand.mock.calls.map((c) => c[0] as { id: string; name: string; callback: () => void }).find((c) => c.id === "open-review");
   if (!cmd) throw new Error("no open-review command");
-  expect(cmd.name).toBe("今天复习");
+  expect(cmd.name).toBe("今日复习");
   cmd.callback();
   await new Promise((r) => setTimeout(r, 0));
   expect(getRightLeaf).toHaveBeenCalled();

@@ -25,7 +25,7 @@ describe("a page another goal reuses", () => {
   });
 });
 
-describe("the collapsed-page line (恢复成完整页 entry point on the note)", () => {
+describe("the collapsed-page line (恢复为完整页 entry point on the note)", () => {
   it("organizing has no duplicate placeholder strip below the header's progress bar", async () => {
     const h = await harness();
     const pageId = h.c.state.page.kind === "open" ? h.c.state.page.page.page_id : "";
@@ -45,9 +45,9 @@ describe("the collapsed-page line (恢复成完整页 entry point on the note)",
     const line = createTopLine(pageId, h.hub);
     const top = line.el.querySelector<HTMLElement>(":scope > .ew-topline")!;
     expect(top.dataset.kind).toBe("collapsed");
-    expect(top.textContent).toBe(`${card} · 恢复成完整页`);
+    expect(top.textContent).toBe(`${card} · 恢复为完整页`);
     const btn = top.querySelector<HTMLButtonElement>("button.ew-lk");
-    expect(btn?.textContent).toBe("恢复成完整页");
+    expect(btn?.textContent).toBe("恢复为完整页");
     btn?.click();
     await new Promise((r) => setTimeout(r, 20));
     expect(h.c.state.page.kind === "open" && h.c.state.page.page.collapsed).toBe(false);
@@ -55,7 +55,7 @@ describe("the collapsed-page line (恢复成完整页 entry point on the note)",
     expect(line.el.children.length).toBe(0);
   });
 
-  it("no card line: 这一页收起来了。", async () => {
+  it("no card line: 本页已折叠。", async () => {
     const h = await harness();
     const pageId = h.c.state.page.kind === "open" ? h.c.state.page.page.page_id : "";
     h.api.__collapse(pageId);

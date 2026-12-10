@@ -36,7 +36,7 @@ from evowiki.wikiapp.repo import load_in
 log = logging.getLogger(__name__)
 
 NewId = Callable[[str], str]
-EMPTY_DETAIL = "没有要做的"
+EMPTY_DETAIL = "无待处理事项"
 SWEEP_AGE = timedelta(seconds=60)
 
 
@@ -50,11 +50,11 @@ class Dispatched:
     rsi_attempt: int = 0              # `awaiting_rsi`: the RSI runs this trigger had before
 
 
-WRITTEN_DETAIL = "这几条页面反馈提交时已经各自处理过，这次不再重复处理"
-MANUAL_DETAIL = "讲解调整设为手动，这次没有自动调整"
-WEEKLY_DETAIL = "这周已经调整过讲解，下周再一起看"
+WRITTEN_DETAIL = "这些页面反馈在提交时已分别处理，本次不再重复处理"
+MANUAL_DETAIL = "讲解调整已设为手动，本次未自动调整"
+WEEKLY_DETAIL = "本周已调整过讲解，下周再统一处理"
 RSI_BUSY_DETAIL = "讲解调整正在进行"
-RSI_UNAVAILABLE_DETAIL = "这次没有调整讲解"
+RSI_UNAVAILABLE_DETAIL = "本次未调整讲解"
 # the cycle's improvement round failed on a provider / infra error (signals kept, retried later)
 RSI_GATE_ERROR_DETAIL = "复核时模型调用失败，未修改，之后会重试"   # a rewrite / judge call at the Gate
 RSI_ERROR_DETAIL = "模型调用失败，未修改，之后会重试"            # e.g. the proposer call
@@ -73,7 +73,7 @@ _NUM = "零一二三四五六七八九十"
 
 def _days_phrase(d: int) -> str:
     """Plain Chinese for a small day count: 三天; above ten 「好些天」."""
-    return f"{_NUM[d]}天" if 1 <= d <= 10 else "好些天"
+    return f"{_NUM[d]}天" if 1 <= d <= 10 else "多日"
 
 
 def _goal_topic(title: str) -> str:
@@ -220,8 +220,8 @@ def card_for(row: store_bot.TriggerRow, settings: BotSettings, now: datetime) ->
         action = ({"type": "open_page", "page_id": page} if page is not None
                   else {"type": "open_goal", "path_id": p["path_id"]})
         d = int(p.get("days", 0))
-        gap = f"{_days_phrase(d)}没看了" if d >= 1 else "有一阵没看了"
-        return Card(_goal_topic(str(p["title"])), action, why=f"{gap}，接着上次往下学")
+        gap = f"已{_days_phrase(d)}未学习" if d >= 1 else "已有一段时间未学习"
+        return Card(_goal_topic(str(p["title"])), action, why=f"{gap}，从上次的位置继续学习")
     if row.kind == "goal_review":
         return _review_card(row)
     if row.kind == "wrong_answers":
@@ -236,7 +236,7 @@ def card_for(row: store_bot.TriggerRow, settings: BotSettings, now: datetime) ->
             return None
         return Card(" ".join(str(text).split())[:40],
                     {"type": "open_page", "page_id": p["page_id"], "ask": text},
-                    why="上次在这一页还没弄懂")
+                    why="上次在本页有未理解的内容")
     if row.kind == "source_added":
         pages = [x["page_id"] for x in p.get("pages", [])]
         if not pages:
@@ -318,7 +318,7 @@ def execute_path_edit(pool, ledger: Any, act: ActionRow) -> None:
     with pool.connection() as conn:
         for card in store_bot.suggestions_of_trigger(conn, act.trigger_id):
             store_bot.append_suggestion_why(conn, card.suggestion_id,
-                                            f"（没能调整学习路径：{done.detail}）")
+                                            f"（未能调整学习路径：{done.detail}）")
 
 
 def stale_path_edits(pool, *, now: datetime) -> list[ActionRow]:
@@ -343,12 +343,12 @@ def _path_edit(conn, row: store_bot.TriggerRow, ledger: Any) -> tuple[ActionRow 
     level = ledger.level_in(conn, row.user_id, path_actions.SCOPE)
     act = ledger.propose_in(conn, row.user_id, **kw, trigger_id=row.trigger_id, level=level,
                             approved_now=level == "auto_undo")
-    what = (f"把「{row.payload.get('page_title') or row.payload['name']}」挪到前面"
-            if kw["content"]["op"] == "move" else f"在前面加一页「{row.payload['name']}」")
+    what = (f"「{row.payload.get('page_title') or row.payload['name']}」移至前面"
+            if kw["content"]["op"] == "move" else f"在前面添加页面「{row.payload['name']}」")
     if act.status == "proposed":
         return act, f"；{what}，待你确认"
     # tentative until executed (right after this transaction; a failure is appended to the card)
-    return act, f"；Bot 将{what}，可在个性化里撤销"
+    return act, f"；Bot 将{what}，可在个性化中撤销"
 
 
 def _dispatch(pool, trigger_id: str, *, now: datetime, new_id: NewId, ledger: Any,
@@ -512,9 +512,9 @@ class RsiHandled:
 
 def _a_line(a: str) -> str:
     if a.startswith("accepted"):
-        return "调整了学习状态评估"
+        return "已调整学习状态评估"
     if a.startswith("awaiting_user"):
-        return "学习状态评估的调整，待你在个性化里确认"
+        return "学习状态评估的调整待你在个性化中确认"
     return ""
 
 
@@ -528,19 +528,19 @@ def _b_line(b: str) -> str:
         status = b.removeprefix("harness ").split(":", 1)[0].split(" ", 1)[0]
         return _H_LINE.get(status) or _unknown(b)
     if b == "off":
-        return "讲解的自动改进没有打开，这次没有改"
+        return "讲解自动改进未开启，本次未修改"
     if b.startswith("personal_accepted"):
-        return "改了一条讲解规则"
+        return "已修改一条讲解规则"
     if b.startswith("awaiting_user"):
-        return "有一条讲解规则的修改，待你在个性化里确认"
+        return "有一条讲解规则的修改，待你在个性化中确认"
     if b.startswith("judge_unavailable"):
-        return "没有第二个模型来复核，讲解规则没有改"
+        return "缺少用于复核的第二个模型，讲解规则未修改"
     if b.startswith("gate_failed"):
-        return "这条修改没有通过复核，没有采用"
+        return "该修改未通过复核，未采用"
     if b == "none":
-        return "没有可用的模型，没有改"
+        return "没有可用的模型，未修改"
     if b == "no_budget" or b.startswith("budget"):
-        return "用量已达上限，没有改"
+        return "用量已达上限，未修改"
     if b.startswith("error: gate_error"):
         return RSI_GATE_ERROR_DETAIL
     if b.startswith("error"):
@@ -550,18 +550,18 @@ def _b_line(b: str) -> str:
     if b.startswith("unusable_output"):
         return RSI_UNUSABLE_DETAIL
     if b.startswith(("no_finding", "no_patch")):
-        return "没找到要改的"
+        return "未发现需要修改的内容"
     return _unknown(b)
 
 
 # the harness round's statuses (`store.harness_rsi.RoundStatus`); "error" is RSI_ERROR_DETAIL
 _H_LINE = {
-    "applied": "改了一条讲解规则或写页面的做法",
-    "asked": "有一条讲解的修改，待你在个性化里确认",
-    "no_change": "没找到要改的",
-    "thin": "反馈还不够多，这次没有改",
-    "failed": "这条修改没有通过检查，没有采用",
-    "skipped": "这次不需要改进，没有改",
+    "applied": "已修改一条讲解规则或页面写作方式",
+    "asked": "有一条讲解修改，待你在个性化中确认",
+    "no_change": "未发现需要修改的内容",
+    "thin": "反馈不足，本次未修改",
+    "failed": "该修改未通过检查，未采用",
+    "skipped": "本次无需改进，未修改",
     "error": RSI_ERROR_DETAIL,
 }
 

@@ -2,10 +2,11 @@ import { readProfileFields, writeProfileFields, type ProfileFields } from "./wik
 import { App, Modal } from "obsidian";
 import { ApiError } from "./api/errors";
 import type { AssistantClient } from "./assistant/client";
-import type { ModelsOut } from "./generated/assistant";
+import type { ModelOut, ModelsOut } from "./generated/assistant";
+import { modelReasoning } from "./model-reasoning";
 import { localizedText, localizedAttribute, onLanguageChange, setUiLanguage, uiLanguage } from "./i18n";
-import type { LocalSetupClient, LocalSetupResult } from "./local-setup";
-import { setupText as text } from "./setup-copy";
+import type { LocalSetupClient, LocalSetupRequest, LocalSetupResult } from "./local-setup";
+import { setupLevelName, setupProviderName, setupText as text } from "./setup-copy";
 import { btn, el } from "./ui/ew";
 import { selectBox, settingRow, statusLine, switchButton, textInput, setStatus } from "./ui/settings-rows";
 import type { EvoWikiSettings } from "./settings";
@@ -64,9 +65,13 @@ export class InitialSetupModal extends Modal {
   private endpoint = "";
   private model = "";
   private key = "";
-  private readonly discoveredModels = new Map<string, string[]>();
+  private reasoning: string | null = null;
+  private savedApi = { provider: "", endpoint: "", model: "" };
+  private pendingModelPick = false;
+  private readonly discoveredModels = new Map<string, NonNullable<LocalSetupResult["model_catalog"]>>();
+  private readonly reasoningRow = el("div");
   private readonly attemptedCatalogs = new Set<string>();
-  private catalogLoading = false;
+  private catalogRequest: Promise<void> | null = null;
   private readonly abort = (): void => { this.close(); };
   constructor(app: App, private readonly deps: SetupDeps, private readonly required: boolean, private readonly signal: AbortSignal | undefined,
     private readonly resolve: () => void, private readonly reject: (reason: unknown) => void) {
@@ -98,16 +103,22 @@ export class InitialSetupModal extends Modal {
       this.nativeStatus = await this.deps.native.request({ op: "status", language: uiLanguage() });
       if (!this.nativeStatus.ok) { this.step = 1; setStatus(this.status, this.helperError(this.nativeStatus)); }
     }
-    this.provider = this.nativeStatus?.providers?.find((p) => p.id === this.nativeStatus?.selected_provider)?.id ?? this.nativeStatus?.providers?.find((p) => p.configured)?.id ?? this.nativeStatus?.providers?.[0]?.id ?? "";
+    const providers = this.nativeStatus?.providers ?? [];
+    const configured = providers.filter((p) => p.configured);
+    const choices = configured.length ? configured : providers;
     const current = models.models.find((model) => model.id === models.current);
-    if (current && this.nativeStatus?.providers?.some((provider) => provider.id === current.provider)) this.provider = current.provider;
+    this.provider = choices.find((p) => p.id === current?.provider)?.id
+      ?? choices.find((p) => p.id === this.nativeStatus?.selected_provider)?.id ?? choices[0]?.id ?? "";
     this.fillProvider();
     if (current?.provider === this.provider) this.model = current.name;
+    this.rememberApi();
   }
   private fillProvider(): void {
     const provider = this.nativeStatus?.providers?.find((p) => p.id === this.provider);
-    this.endpoint = provider?.base_url ?? ""; this.model = provider?.model ?? ""; this.key = "";
+    this.endpoint = provider?.base_url ?? ""; this.model = provider?.model ?? ""; this.key = ""; this.reasoning = null;
+    if (!this.model) this.model = this.providerModels()[0] ?? "";
   }
+  private rememberApi(): void { this.savedApi = { provider: this.provider, endpoint: this.endpoint, model: this.model }; }
   private draw(): void {
     if (!this.live) return;
     this.disposeStep?.(); this.disposeStep = null; this.settleStep = null;
@@ -120,7 +131,10 @@ export class InitialSetupModal extends Modal {
     }
     const previous = btn(() => text("back"), "", () => { void this.move(-1); }); previous.disabled = this.busy || this.step === 0;
     previous.dataset.action = "setup-back";
-    const next = btn(() => text(this.step === 5 ? "finish" : "next"), "primary", () => { void (this.step === 5 ? this.finish() : this.move(1)); }); next.disabled = this.busy;
+    const retryLoad = this.step === 1 && (!this.models || (this.deps.native && !this.nativeStatus));
+    const next = btn(() => text(retryLoad ? "retry" : this.step === 5 ? "finish" : "next"), "primary", () => {
+      void (retryLoad ? this.run(() => this.load()) : this.step === 5 ? this.finish() : this.move(1));
+    }); next.disabled = this.busy;
     next.dataset.action = this.step === 5 ? "setup-finish" : "setup-next";
     this.footer.replaceChildren(previous, next);
   }
@@ -135,69 +149,88 @@ export class InitialSetupModal extends Modal {
     settingRow(this.stage, () => text("language"), null, language);
   }
   private apiStep(): void {
+    if (!this.models || (this.deps.native && !this.nativeStatus)) return;
     if (!this.deps.native) this.stage.append(el("div", "muted", () => text("nativeUnavailable")));
     else {
       const providers = this.nativeStatus?.providers ?? [];
-      const select = selectBox(providers.map((p) => [p.id, p.id] as const), this.provider, () => text("provider"));
+      const select = selectBox(providers.map((p) => [p.id, () => setupProviderName(p)] as const), this.provider, () => text("provider"));
       select.dataset.field = "provider";
-      select.onchange = () => { this.provider = select.value; this.fillProvider(); this.draw(); };
+      select.onchange = () => { this.provider = select.value; this.fillProvider(); setStatus(this.status, ""); this.draw(); };
       settingRow(this.stage, () => text("provider"), null, select);
-      const info = el("div", "row", () => providers.find((p) => p.id === this.provider)?.configured ? text("configured") : text("missing"));
+      const configured = providers.find((p) => p.id === this.provider)?.configured;
+      const info = el("div", "row", () => text(configured ? "keySaved" : "keyMissing"));
       info.append(qTip(() => text("apiHelp"), () => text("api"))); this.stage.append(info);
       const endpoint = textInput(this.endpoint, () => text("endpoint")); endpoint.oninput = () => { this.endpoint = endpoint.value; };
       endpoint.dataset.field = "base-url";
       settingRow(this.stage, () => text("endpoint"), null, endpoint);
       const key = textInput(this.key, () => text("key")); key.type = "password"; key.autocomplete = "off";
       key.dataset.field = "api-key";
-      localizedAttribute(key, "placeholder", () => text("keyKeep")); key.oninput = () => { this.key = key.value; };
+      localizedAttribute(key, "placeholder", () => text(configured ? "keyKeep" : "keyPaste")); key.oninput = () => { this.key = key.value; };
       settingRow(this.stage, () => text("key"), null, key);
       const names = this.providerModels();
       const model = selectBox(names.map((name) => [name, name] as const), this.model, () => text("model"));
-      model.onchange = () => { this.model = model.value; };
+      model.onchange = () => {
+        this.model = model.value; this.reasoning = null;
+        this.drawNativeReasoning();
+      };
       model.dataset.field = "local-model";
       settingRow(this.stage, () => text("model"), null, model);
-      this.reasoningSelection(this.stage);
-      const refresh = btn(() => uiLanguage() === "zh" ? "获取模型" : "Get models", "", () => { void this.refreshProviderModels(); });
-      const check = btn(() => text("check"), "", () => { void this.configure(false); });
-      const save = btn(() => text("save"), "", () => { void this.configure(true); });
-      for (const button of [refresh, check, save]) { button.dataset.nativeAction = "true"; button.disabled = this.catalogLoading; }
-      this.stage.append(refresh, check, save);
+      this.drawNativeReasoning();
+      const refresh = btn(() => text("getModels"), "", () => { void this.refreshProviderModels(); });
+      refresh.dataset.nativeAction = "true"; refresh.disabled = this.catalogRequest !== null;
+      this.stage.append(this.reasoningRow, refresh);
       this.advancedSettings();
       const fingerprint = this.catalogFingerprint();
-      if (providers.find((provider) => provider.id === this.provider)?.configured && !this.attemptedCatalogs.has(fingerprint)) void this.refreshProviderModels();
+      if (configured && this.status.hidden && !this.key && !this.attemptedCatalogs.has(fingerprint)) void this.refreshProviderModels();
     }
     if (!this.deps.native) this.modelSelection(this.stage);
   }
   private providerModels(): string[] {
     return [...new Set([
-      ...(this.discoveredModels.get(`${this.provider}\n${this.endpoint}`) ?? []),
+      ...(this.discoveredModels.get(`${this.provider}\n${this.endpoint}`)?.models ?? []),
       ...(this.nativeStatus?.providers?.find((provider) => provider.id === this.provider)?.models ?? []),
       ...(this.models?.models.filter((model) => model.provider === this.provider).map((model) => model.name) ?? []),
       this.model,
     ].filter(Boolean))];
   }
   private catalogFingerprint(): string { return JSON.stringify([this.provider, this.endpoint, this.key]); }
-  private async refreshProviderModels(): Promise<void> {
-    if (!this.deps.native || this.catalogLoading || this.busy) return;
+  private refreshProviderModels(): void {
+    if (!this.deps.native || this.catalogRequest || this.busy) return;
+    this.catalogRequest = this.fetchProviderModels(this.deps.native);
+  }
+  private async fetchProviderModels(native: LocalSetupClient): Promise<void> {
     const provider = this.provider; const endpoint = this.endpoint; const fingerprint = this.catalogFingerprint();
-    this.catalogLoading = true; this.attemptedCatalogs.add(fingerprint);
-    setStatus(this.status, text("checking"));
+    if (!this.key) this.attemptedCatalogs.add(fingerprint);
+    setStatus(this.status, text("loadingModels"));
     for (const button of this.stage.querySelectorAll<HTMLButtonElement>("[data-native-action]")) button.disabled = true;
     try {
-      const result = await this.deps.native.request({ op: "models", language: uiLanguage(), provider, base_url: endpoint, api_key: this.key });
-      if (!this.live || fingerprint !== this.catalogFingerprint()) return;
-      if (!result.ok || result.model_catalog?.provider !== provider) throw new Error("model_catalog_failed");
-      this.discoveredModels.set(`${provider}\n${endpoint}`, result.model_catalog.models);
+      const result = await native.request({ op: "models", language: uiLanguage(), provider, base_url: endpoint, api_key: this.key });
+      if (!this.live || this.step !== 1 || fingerprint !== this.catalogFingerprint()) return;
+      if (!result.ok) { setStatus(this.status, this.helperError(result)); return; }
+      if (result.model_catalog?.provider !== provider) throw new Error("model_catalog_failed");
+      this.discoveredModels.set(`${provider}
+${endpoint}`, result.model_catalog);
+      if (this.busy) return;
       const select = this.stage.querySelector<HTMLSelectElement>('[data-field="local-model"]');
-      if (select) { select.replaceChildren(...this.providerModels().map((name) => new Option(name, name))); select.value = this.model; }
+      if (select) {
+        const names = this.providerModels();
+        select.replaceChildren(...names.map((name) => new Option(name, name)));
+        select.value = this.model || names[0] || "";
+        this.model = select.value;
+        this.drawNativeReasoning();
+      }
       setStatus(this.status, "");
-    } catch {
-      if (this.live && fingerprint === this.catalogFingerprint()) setStatus(this.status, uiLanguage() === "zh" ? "无法读取该厂商的模型列表，请检查接口地址和密钥后重试。" : "Could not load this provider's models. Check the API endpoint and key, then retry.");
+    } catch (error) {
+      if (this.live && this.step === 1 && fingerprint === this.catalogFingerprint()) {
+        if (error instanceof Error && error.message.startsWith("local_setup_")) this.showError(error);
+        else setStatus(this.status, text("modelListFailed"));
+      }
     } finally {
-      this.catalogLoading = false;
-      if (this.live) {
+      this.catalogRequest = null;
+      if (this.live && this.step === 1 && !this.busy) {
         for (const button of this.stage.querySelectorAll<HTMLButtonElement>("[data-native-action]")) button.disabled = false;
-        if (fingerprint !== this.catalogFingerprint() && this.nativeStatus?.providers?.some((item) => item.id === this.provider && item.configured) && !this.attemptedCatalogs.has(this.catalogFingerprint())) void this.refreshProviderModels();
+        if (provider !== this.provider && this.nativeStatus?.providers?.some((item) => item.id === this.provider && item.configured) && !this.attemptedCatalogs.has(this.catalogFingerprint())) void this.refreshProviderModels();
+        else if (fingerprint !== this.catalogFingerprint() && this.status.textContent === text("loadingModels")) setStatus(this.status, "");
       }
     }
   }
@@ -209,18 +242,16 @@ export class InitialSetupModal extends Modal {
     const keep = textInput(String(this.nativeStatus?.local_options?.backup_keep ?? this.snapshot?.backup.keep ?? 14), () => text("retain")); keep.inputMode = "numeric";
     settingRow(details, () => text("backupDirectory"), null, directory); settingRow(details, () => text("retain"), null, keep);
     const save = btn(() => text("saveLocal"), "", () => { void this.run(async () => {
-      if (!this.deps.native) throw new Error(text("nativeUnavailable"));
-      const request = { language: uiLanguage(), forge_enabled: forge, backup_directory: directory.value, backup_keep: Number(keep.value), expected_revision: this.nativeStatus?.revision };
-      const checked = await this.deps.native.request({ ...request, op: "check" }); if (!checked.ok) throw new Error(this.helperError(checked));
-      const saved = await this.deps.native.request({ ...request, op: "apply", expected_revision: checked.revision }); if (!saved.ok) throw new Error(this.helperError(saved));
-      this.nativeStatus = saved; this.snapshot = await this.deps.setup.get(); this.models = await this.deps.assistant.listModels();
+      await this.applyLocal({ forge_enabled: forge, backup_directory: directory.value, backup_keep: Number(keep.value) });
+      this.snapshot = await this.deps.setup.get(); this.models = await this.deps.assistant.listModels();
+      setStatus(this.status, "");
     }); });
-    save.dataset.nativeAction = "true"; save.disabled = this.catalogLoading; details.append(save);
+    save.dataset.nativeAction = "true"; save.disabled = this.catalogRequest !== null; details.append(save);
     this.stage.append(details);
   }
   private modelSelection(target: HTMLElement): void {
     const models = this.models; if (!models) return;
-    const select = selectBox(models.models.map((m) => [m.id, `${m.provider_name} · ${m.name}`] as const), models.current, () => text("model"));
+    const select = selectBox(models.models.map((m) => [m.id, `${setupProviderName({ id: m.provider, provider_name: m.provider_name })} · ${m.name}`] as const), models.current, () => text("model"));
     select.dataset.setupModel = "model";
     for (const option of select.options) option.disabled = !models.models.find((m) => m.id === option.value)?.available;
     select.onchange = () => { void this.run(async () => { this.models = await this.deps.assistant.pickModel({ area: "all", model: select.value }); }); };
@@ -228,14 +259,32 @@ export class InitialSetupModal extends Modal {
     this.reasoningSelection(target);
   }
   private reasoningSelection(target: HTMLElement): void {
-    const models = this.models; if (!models) return;
-    const selected = models.models.find((m) => m.id === models.current);
-    if (selected?.levels.length) {
-      const level = selectBox(selected.levels.map((l) => [l.reasoning, l.name] as const), models.reasoning, () => text("reasoning"));
-      level.dataset.setupModel = "reasoning";
-      level.onchange = () => { void this.run(async () => { this.models = await this.deps.assistant.pickModel({ area: "all", reasoning: level.value }); }); };
-      settingRow(target, () => text("reasoning"), null, level);
-    }
+    const levels = this.selectedLevels();
+    if (!levels.some((l) => l.reasoning !== "default")) { this.reasoning = null; return; }
+    const options = levels.map((l) => [l.reasoning, l.name] as const);
+    const preferred = this.reasoning ?? this.models?.reasoning;
+    const value = modelReasoning(levels, preferred);
+    if (this.deps.native) this.reasoning = value;
+    const level = selectBox(options, value, () => text("reasoning"));
+    level.dataset.setupModel = "reasoning";
+    level.onchange = () => {
+      if (this.deps.native) this.reasoning = level.value;
+      else void this.run(async () => { this.models = await this.deps.assistant.pickModel({ area: "all", reasoning: level.value }); });
+    };
+    settingRow(target, () => text("reasoning"), null, level);
+  }
+  private drawNativeReasoning(): void {
+    this.reasoningRow.replaceChildren(); this.reasoningSelection(this.reasoningRow);
+  }
+  private selectedLevels(): ModelOut["levels"] {
+    const selected = this.selectedModel();
+    if (selected) return selected.levels;
+    const levels = this.discoveredModels.get(`${this.provider}\n${this.endpoint}`)?.levels[this.model];
+    return Array.isArray(levels) ? levels.map((reasoning) => ({ reasoning, name: setupLevelName(reasoning) })) : [];
+  }
+  private selectedModel(): ModelOut | undefined {
+    return this.models?.models.find((m) => this.deps.native
+      ? m.provider === this.provider && m.name === this.model : m.id === this.models?.current);
   }
   private async refreshModelLabels(): Promise<void> {
     const locale = uiLanguage();
@@ -246,45 +295,83 @@ export class InitialSetupModal extends Modal {
       const select = this.stage.querySelector<HTMLSelectElement>('[data-setup-model="model"]');
       if (select) for (const option of select.options) {
         const model = models.models.find((item) => item.id === option.value);
-        if (model) option.textContent = `${model.provider_name} · ${model.name}`;
+        if (model) option.textContent = `${setupProviderName({ id: model.provider, provider_name: model.provider_name })} · ${model.name}`;
       }
       const reasoning = this.stage.querySelector<HTMLSelectElement>('[data-setup-model="reasoning"]');
-      const current = models.models.find((item) => item.id === (select?.value ?? models.current));
+      const levels = this.selectedLevels();
       if (reasoning) for (const option of reasoning.options) {
-        const level = current?.levels.find((item) => item.reasoning === option.value);
+        const level = levels.find((item) => item.reasoning === option.value);
         if (level) option.textContent = level.name;
       }
-    } catch { /* A display-only refresh keeps the current controls and draft when offline. */ }
+    } catch (error) {
+      if (this.live && this.step === 1 && !this.busy && uiLanguage() === locale) this.showError(error);
+    }
   }
-  private async configure(apply: boolean): Promise<void> {
-    await this.run(async () => {
-      if (!this.deps.native) throw new Error(text("nativeUnavailable"));
-      const body = { language: uiLanguage(), provider: this.provider, api_key: this.key, base_url: this.endpoint, model: this.model, expected_revision: this.nativeStatus?.revision };
-      const checked = await this.deps.native.request({ ...body, op: "check" });
-      if (!checked.ok) { await this.recoverRevision(checked); throw new Error(this.helperError(checked)); }
-      if (apply) {
-        const saved = await this.deps.native.request({ ...body, op: "apply", expected_revision: checked.revision }); this.key = "";
-        if (!saved.ok) { await this.recoverRevision(saved); throw new Error(this.helperError(saved)); }
-        this.nativeStatus = saved;
-        const provider = saved.providers?.find((provider) => provider.id === this.provider);
-        [this.models, this.snapshot] = await Promise.all([
-          provider?.configured ? this.deps.assistant.pickModel({ area: "all", model: `${provider.id}/${provider.model}` }) : this.deps.assistant.listModels(),
-          this.deps.setup.get(),
-        ]);
-        this.revalidateChoices(); this.fillProvider();
-      }
-      setStatus(this.status, text("configured"));
-    });
+  private async applyLocal(changes: Omit<LocalSetupRequest, "op" | "language" | "expected_revision">): Promise<LocalSetupResult> {
+    const native = this.deps.native!;
+    if (this.catalogRequest) {
+      setStatus(this.status, text("loadingModels"));
+      await this.catalogRequest;
+    }
+    if (!this.live) throw new Error(text("cancel"));
+    const body = { ...changes, language: uiLanguage() };
+    setStatus(this.status, text("checking"));
+    const checked = await native.request({ ...body, op: "check", expected_revision: this.nativeStatus?.revision });
+    if (!checked.ok) { await this.recoverRevision(checked); throw new Error(this.helperError(checked)); }
+    if (changes.provider && !checked.providers.some((p) => p.id === changes.provider && p.configured)) throw new Error(text("invalidKey"));
+    if (!this.live) throw new Error(text("cancel"));
+    setStatus(this.status, text("restarting"));
+    // The helper waits for the backend restart before returning the saved revision.
+    const applied = await native.request({ ...body, op: "apply", expected_revision: checked.revision });
+    if (!applied.ok) {
+      if (applied.restart.state === "failed" && applied.revision !== checked.revision) this.nativeStatus = applied;
+      await this.recoverRevision(applied); throw new Error(this.helperError(applied));
+    }
+    this.nativeStatus = applied;
+    return applied;
+  }
+  private async saveApiStep(): Promise<void> {
+    if (!this.deps.native) return this.requireModel();
+    const provider = this.nativeStatus?.providers.find((p) => p.id === this.provider);
+    if (!provider?.configured && !this.key.trim()) throw new Error(text("invalidKey"));
+    const saved = this.savedApi;
+    if (!this.nativeStatus?.ok || this.key || this.provider !== saved.provider || this.endpoint !== saved.endpoint || this.model !== saved.model) {
+      if (!this.model) throw new Error(text("invalidModel"));
+      const applied = await this.applyLocal({ provider: this.provider, api_key: this.key, base_url: this.endpoint, model: this.model });
+      const canonical = applied.providers.find((p) => p.id === this.provider && p.configured);
+      if (!canonical) throw new Error(text("apiRequired"));
+      if (canonical.model !== this.model) this.reasoning = null;
+      this.endpoint = canonical.base_url; this.model = canonical.model; this.key = ""; this.rememberApi();
+      this.pendingModelPick = true;
+    }
+    if (!this.live) return;
+    setStatus(this.status, text("loadingModels"));
+    const selected = this.selectedModel();
+    if (this.pendingModelPick || (this.reasoning !== null && this.reasoning !== this.models?.reasoning)
+      || selected?.id !== this.models?.current || !selected?.available) {
+      // pickModel returns the refreshed catalog, including the account's effective selection.
+      this.models = await this.deps.assistant.pickModel({ area: "all", model: `${this.provider}/${this.model}`, ...(this.reasoning !== null ? { reasoning: this.reasoning } : {}) });
+      this.snapshot = await this.deps.setup.get();
+      this.revalidateChoices(); this.pendingModelPick = false; this.reasoning = null;
+    } else await this.requireModel();
   }
   private async recoverRevision(result: LocalSetupResult): Promise<void> {
     if (this.deps.native && /revision|conflict/.test(result.code)) this.nativeStatus = await this.deps.native.request({ op: "status", language: uiLanguage() });
   }
   private helperError(result: LocalSetupResult): string {
+    switch (result.errors[0]?.code ?? result.code) {
+      case "models_unauthorized": return text("modelKeyRejected");
+      case "models_timeout":
+      case "models_unavailable": return text("modelServiceUnreachable");
+      case "models_unsupported": return text("modelListUnsupported");
+      case "models_invalid_response": return text("modelListInvalid");
+      case "invalid_provider": return text("invalidProvider");
+    }
     if (/revision|conflict/.test(result.code)) return text("conflict");
     if (result.code === "invalid_env") return text("invalidConfiguration");
     if (result.code === "interrupted_write") return text("interruptedConfiguration");
     const field = result.errors[0]?.field ?? "";
-    if (field.includes("price")) return text("invalidPrice"); if (field.includes("key")) return text("invalidKey");
+    if (field.includes("price") || result.code === "missing_price") return text("invalidPrice"); if (field.includes("key")) return text("invalidKey");
     if (field.includes("url")) return text("invalidEndpoint"); if (field.includes("model")) return text("invalidModel");
     return text(result.restart?.state === "failed" ? "restartFailed" : "failed");
   }
@@ -349,9 +436,15 @@ export class InitialSetupModal extends Modal {
   }
   private async move(delta: number): Promise<void> {
     await this.run(async () => {
-      await this.settleStep?.(); if (delta > 0 && this.step === 1) await this.requireModel();
+      await this.settleStep?.();
+      if (delta > 0 && this.step === 1) {
+        await this.saveApiStep();
+        if (!this.live) return;
+        setStatus(this.status, "");
+      }
       if (this.step === 2) await this.saveBackground(); this.key = "";
-      this.step = Math.max(0, Math.min(5, this.step + delta)); await this.deps.saveBookmark(this.step);
+      const next = Math.max(0, Math.min(5, this.step + delta));
+      await this.deps.saveBookmark(next); this.step = next;
       if (this.step === 5) { this.budget = await this.deps.usage.settings(); this.snapshot = await this.deps.setup.get(); this.revalidateChoices(); }
     });
   }
@@ -384,6 +477,7 @@ export class InitialSetupModal extends Modal {
   private async run(action: () => Promise<void>): Promise<void> {
     if (this.busy || !this.live) return; this.busy = true; setStatus(this.status, "");
     for (const control of this.footer.querySelectorAll<HTMLButtonElement>("button")) control.disabled = true;
+    if (this.step === 1) for (const control of this.stage.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>("input, button, select")) control.disabled = true;
     try { await action(); } catch (error: unknown) { this.showError(error); } finally { this.busy = false; this.draw(); }
   }
   private showError(error: unknown): void {

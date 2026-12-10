@@ -305,7 +305,7 @@ def test_native_chat_tool_immediately_delivers_to_real_dbos_cycle(
         if with_deep:
             assert not native.cases["problem"]
             assert len(native.cases["unusable"]) == 3
-            assert all("没有指定可重放的回答" in c["reason"] for c in native.cases["unusable"])
+            assert all("未指定可重放的回答" in c["reason"] for c in native.cases["unusable"])
     finally:
         rsi_feedback.uninstall()
         dbos_app.shutdown()

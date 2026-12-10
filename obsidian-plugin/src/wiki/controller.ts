@@ -26,6 +26,7 @@ import { errorText } from "./format";
 import type { ReviewFirstChoice } from "./review-first";
 import type { ReviewFirstOut } from "./schema";
 import type { GraphSource } from "./graph-page/store";
+import { graphBus } from "./graph-page/bus";
 import type { NameBook } from "./names";
 import type {
   Declared, ExamSelfIn, ExamSelfOut, FeedbackChip, FollowupChoice, FollowupTarget, Grade, Language, PageExamOut,
@@ -42,7 +43,7 @@ import { Catalog } from "./controller/catalog";
 import { WikiCore } from "./controller/core";
 import type { WikiControllerDeps } from "./controller/deps";
 import { EndBlock } from "./controller/end-block";
-import { Engine } from "./controller/engine";
+import { Engine, type SettingSection } from "./controller/engine";
 import { Personal } from "./controller/personal";
 import { dayOfKey } from "./personal-rules";
 import { TODAY_TTL_MS } from "./controller/helpers";
@@ -108,7 +109,7 @@ export class WikiController {
     this.personal = new Personal(this.core, { loadEngine: () => this.loadEngine(), rereadChanges: () => this.engine.rereadChanges() });
     this.revise = new Revise(this.core, this.notes, {
       ledgerChanged: () => this.bot.ledgerChanged(), openWikiPage: (id) => this.openWikiPage(id),
-      jumpToSection: (sid) => this.jumpToSection(sid),
+      jumpToSection: (sid) => this.page.jumpTo(sid),
     });
     this.knowledge = new Knowledge(this.core, this.notes, this.reads);
     this.blocks = new Blocks(this.core, this.reads);
@@ -138,6 +139,7 @@ export class WikiController {
     const sync = deps.sync;
     if (sync !== null && !deps.demo) {
       this.core.watcher = new WritesWatcher({
+        wikiChanged: () => graphBus.emit(),
         ...(deps.noteChanges ? { changes: { ...deps.noteChanges,
           sync: async (id, valid) => await this.notes.syncEdited(id, false, false, valid, true) === "done" } } : {}),
         api: deps.api, call: (f) => this.core.call(f),
@@ -146,10 +148,20 @@ export class WikiController {
         foregroundDone: (id) => this.notes.foregroundResult.get(id) ?? true,
         streamed: (id, page, valid) => { this.notes.streamBackground(sync, id, page, valid); },
         // a write that ended may have settled a page merge on its commit (the originals went to the trash): files follow
-        ended: async (id, valid) => { const ok = await this.notes.syncEdited(id, false, false, valid); if (valid()) void this.notes.reconcileFiles(); return ok === "done"; },
+        ended: async (id, valid) => {
+          const ok = await this.notes.syncEdited(id, false, false, valid);
+          if (valid() && ok === "done") this.wikiChanged();
+          return ok === "done";
+        },
         started: (live, valid) => this.notes.clearStaleWriting(live, valid),
         drop: (id) => { this.notes.dropBackgroundSync(id); },
         forgetForeground: (id) => { this.notes.foregroundResult.delete(id); },
+      });
+      const watcher = this.core.watcher;
+      let previous = "";
+      this.unWatch = watcher.subscribe(() => {
+        const key = (watcher.snapshot()?.writes ?? []).map((w) => `${w.run_id}:${w.state}`).sort().join(",");
+        if (key !== previous) { previous = key; this.wikiChanged(); }
       });
     }
     this.bot = new BotController({
@@ -168,6 +180,7 @@ export class WikiController {
         deps.assistantSend?.(text, { pageId, title: pg.kind === "open" && pg.page.page_id === pageId ? pg.page.title : this.names.page(pageId) ?? "" });
       },
       reloadRsi: () => this.rereadRsi(),
+      profileChanged: () => { deps.profileChanged?.(); },
       engineShown: () => this._state.tab === "engine",
       writes: this.writesFeed(),
       paintWrites: (w) => { paintRunWrites(activeDocument, w); },
@@ -299,21 +312,15 @@ export class WikiController {
     if (!this.disposed) await this.reads.loadPathPlans();
     // Once per session (on load): the files of pages moved or renamed since the last session follow.
     if (!this.disposed && !this.reconciledOnLoad) {
-      this.reconciledOnLoad = true; void this.reconcileFiles(); this.core.watcher?.start();
-      // a page write starting or ending moves where learning goes on (writing → read)
-      // (the watcher ticks every second while a page is written: only a page's write state changing counts)
-      let seen = "";
-      const w = this.core.watcher;
-      this.unWatch = w?.subscribe(() => {
-        const key = (w.snapshot()?.writes ?? []).map((x) => `${x.page_id}:${x.state}`).sort().join(",");
-        if (key !== seen) { seen = key; this.wikiChanged(); }
-      }) ?? null;
+      this.reconciledOnLoad = true; void this.reconcileFiles(); this.startWritesWatcher();
     }
   }
 
   private reconciledOnLoad = false;
   private changedTimer: number | null = null;
   private unWatch: (() => void) | null = null;
+
+  startWritesWatcher(): void { if (!this.disposed && this.deps.configured()) this.core.watcher?.start(); }
 
   /**
    * The wiki changed outside this controller's own writes (a chat goal made or its block entered, a path or map edit, a
@@ -375,6 +382,8 @@ export class WikiController {
     this.core.watcher?.kick();
     const reads: Promise<void>[] = [];
     if (err(s.catalog) || err(s.k) || err(s.review.today) || err(s.rsi) || err(s.prefs)) reads.push(this.init());
+    // /wiki/progress alone (今天's 继续学习): init reads it with the catalog, but only re-runs for the reads above.
+    else if (err(s.progress)) reads.push(this.reads.loadProgress());
     // The Bot's lists (a failed read, or a refresh skipped while offline).
     if (this.bot.needsRead()) reads.push(this.bot.refresh());
     // 个性化 is read when shown: again when any of its reads failed, or it is shown now with a part never read (offline).
@@ -400,6 +409,7 @@ export class WikiController {
   sourceOpen(id: string): Promise<void> { return this.disposed ? Promise.resolve() : this.sources.open(id); }
   sourceRetryFollow(id: string): void { if (!this.disposed) this.sources.retryFollow(id); }
   sourceRetryImport(id: string): void { if (!this.disposed) void this.sources.retryImport(id); }
+  sourceRetryExam(id: string): void { if (!this.disposed) void this.sources.retryExam(id); }
   // 学点新的 · 上传附件 (the goal card's material): the same upload and original-saving path as 从电脑里选.
   async sourcesAdd(files: File[]): Promise<void> {
     if (this.disposed) return;
@@ -437,6 +447,7 @@ export class WikiController {
   botLedgerChanged(): Promise<void> {
     if (this.disposed) return Promise.resolve();
     void this.notes.reconcileFiles();
+    void this.engine.rereadConflicts();
     return this.bot.ledgerChanged();
   }
   /** 在个性化里看: 个性化 · 活动记录, the row of this ledger action framed. */
@@ -486,7 +497,6 @@ export class WikiController {
 
   /** Opens the centre-pane editor of a step ("rules" = 讲解方式). */
   openProfile(): void { if (!this.disposed) this.deps.openProfile?.(); }
-  get inspectSource() { return this.disposed ? undefined : this.deps.inspectSource; }
 
   openPrompt(key: string): void {
     if (!this.disposed) this.deps.openPrompt?.(key);
@@ -521,7 +531,11 @@ export class WikiController {
   organize(): Promise<void> { return this.page.organize(); }
   stop(): Promise<void> { return this.page.stop(); }
   stopPage(pageId: string): Promise<boolean> { return this.page.stopPage(pageId); }
-  writeRun(pageId: string): "writing" | "stopped" | null { return this.page.writeRun(pageId); }
+  writeRun(pageId: string): ReturnType<PageActions["writeRun"]> {
+    const live = this.liveNoteWrite(pageId);
+    if (live && live.run_id !== this.state.stopped?.runId) return "writing";
+    return this.page.writeRun(pageId);
+  }
   writingPage(): string | null { return this.page.writingPage(); }
   restart(pageId: string): Promise<void> { return this.page.restart(pageId); }
   openCurrentNote(): void { this.page.openCurrentNote(); }
@@ -539,14 +553,14 @@ export class WikiController {
   expand(): Promise<void> { return this.page.expand(); }
   collapse(): Promise<void> { return this.page.collapse(); }
   retry(r: RetryAction): Promise<void> { return this.page.retry(r); }
-  askAssistant(sid: string): void { this.page.askAssistant(sid); }
 
   // ---------------- 读完了 block / top line (controller/end-block.ts) ----------------
 
   endBlockState(pageId: string): PageEnd { return this.endBlock.endBlockState(pageId); }
   pickEndChip(pageId: string, feel: Feel): void { this.endBlock.pickEndChip(pageId, feel); }
-  undoPageFeedback(pageId: string): Promise<void> { return this.endBlock.undoPageFeedback(pageId); }
-  undoHandEdit(pageId: string): Promise<void> { return this.endBlock.undoHandEdit(pageId); }
+  undoPageFeedback(pageId: string, feedbackId: string): Promise<void> { return this.endBlock.undoPageFeedback(pageId, feedbackId); }
+  undoHandEdit(pageId: string, editId: string): Promise<void> { return this.endBlock.undoHandEdit(pageId, editId); }
+  refreshAfterUndo(pageId: string): Promise<void> { return this.endBlock.refreshAfterUndo(pageId); }
   restoreNote(pageId: string, note: string): Promise<void> { return this.endBlock.restoreNote(pageId, note); }
   keepMine(pageId: string): Promise<void> { return this.endBlock.keepMine(pageId); }
   finishPage(pageId: string): Promise<void> { return this.endBlock.finishPage(pageId); }
@@ -556,6 +570,9 @@ export class WikiController {
   // ---------------- goal and learning path (controller/learn.ts) ----------------
 
   setLearnTopic(text: string): void { this.learn.setLearnTopic(text); }
+  goalCreated(topic: string): void {
+    if (this._state.learnTopic.trim() === topic && topic !== "") this.set({ learnTopic: "" });
+  }
   openLearnNew(topic: string): void { this.learn.openLearnNew(topic); }
   /** Why nothing can be sent now (offline, not set up), or null. */
   blocked(): string | null { return this.core.blocked(); }
@@ -609,6 +626,12 @@ export class WikiController {
   // ---------------- catalog and settings (controller/catalog.ts) ----------------
 
   reloadCatalog(): Promise<void> { return this.catalog.reloadCatalog(); }
+  async loadSettingsCatalog(): Promise<void> {
+    const kind = this._state.catalog.kind;
+    if (this.disposed || !this.deps.configured() || kind === "loading" || (kind === "ready" && this._state.conn !== "offline")) return;
+    this.set({ catalog: { kind: "loading" } });
+    await this.reads.readCatalog(null);
+  }
   setReviewPerDay(n: number): Promise<void> { return this.catalog.setReviewPerDay(n); }
   setLanguage(language: Language): Promise<string | null> { return this.catalog.setLanguage(language); }
   setPageLimit(limit: number | null): Promise<string | null> { return this.catalog.setPageLimit(limit); }
@@ -616,6 +639,9 @@ export class WikiController {
   // ---------------- 个性化: reads, prompts, RSI changes (controller/engine.ts) ----------------
 
   loadEngine(): Promise<void> { return this.engine.loadEngine(); }
+  loadSetting(section: SettingSection): Promise<void> {
+    return section === "botSettings" ? this.bot.readSettings(false) : this.engine.loadSetting(section);
+  }
   /** Re-read localized projections only. Never POST the Bot refresh or restart business controllers. */
   refreshAccountLanguage(): Promise<void> { return this.catalog.refreshLanguage(); }
   async refreshLocale(): Promise<void> {
@@ -679,7 +705,8 @@ export class WikiController {
   declareCell(cell: string, v: Declared | null): Promise<void> { return this.knowledge.declareCell(cell, v); }
   declareSectionDont(sid: string): Promise<void> { return this.knowledge.declareSectionDont(sid); }
   starMapSource(): StarMapSource { return this.knowledge.starMapSource(); }
-  graphSource(): GraphSource { return this.knowledge.graphSource(); }
+  private graph: GraphSource | null = null;
+  graphSource(): GraphSource { return this.graph ??= this.knowledge.graphSource(); }
   /** The writes watcher's last read (null in the demo or before the first read). */
   writesSnapshot(): WritesSnapshot | null { return this.core.watcher?.snapshot() ?? null; }
   /** The one clock of the panels that show page writes: the writes watcher, else (the demo) a clock of their own. */
@@ -687,10 +714,14 @@ export class WikiController {
   private clock: WritesClock | null = null;
   onWritesChanged(fn: () => void): () => void { return this.core.watcher?.subscribe(fn) ?? (() => undefined); }
   noteWriteProgress(pageId: string): { pass: number | null; section: number | null; of: number | null } | undefined {
-    const p = this.core.noteWriteProgress;
-    if (this.writingPage() === pageId && p?.pageId === pageId) return p;
-    const w = this.writesSnapshot()?.writes.find((w) => w.page_id === pageId && ["queued", "planning", "writing"].includes(w.state));
-    return w === undefined ? undefined : { pass: w.pass, section: w.section, of: w.of };
+    const w = this.liveNoteWrite(pageId);
+    if (w) return { pass: w.pass, section: w.section, of: w.of };
+    const p = this.state.page;
+    return p.kind === "open" && p.page.page_id === pageId && p.page.write?.state === "writing" ? p.page.write.progress ?? undefined : undefined;
+  }
+  private liveNoteWrite(pageId: string) {
+    return this.writesSnapshot()?.writes.find((w) => w.page_id === pageId && (w.kind === "organize" || w.kind === "prefetch")
+      && ["queued", "planning", "writing"].includes(w.state));
   }
   starMapStore(): StarMapStore { return this.knowledge.starMapStore(); }
   declareConcept(conceptId: string, v: Declared, opts: { quietOk?: boolean } = {}): Promise<boolean> { return this.knowledge.declareConcept(conceptId, v, opts); }
@@ -702,6 +733,8 @@ export class WikiController {
   blockEvent(assetId: string, ev: BlockEvent): boolean { return this.blocks.blockEvent(assetId, ev); }
   pageExam(pageId: string): Promise<PageExamOut | null> { return this.blocks.pageExam(pageId); }
   examSelf(itemId: string, result: ExamSelfIn["result"]): Promise<ExamSelfOut> { return this.blocks.examSelf(itemId, result); }
+  examAnswer(itemId: string, choice: number[]): Promise<ExamSelfOut> { return this.blocks.examAnswer(itemId, choice); }
+  examPageTitle(pageId: string): string { const p = this._state.page; return p.kind === "open" && p.page.page_id === pageId ? p.page.title : ""; }
   blockProgress(assetId: string): Promise<BlockProgressData | null> { return this.blocks.blockProgress(assetId); }
   saveBlockProgress(assetId: string, progress: BlockProgressData): boolean { return this.blocks.saveBlockProgress(assetId, progress); }
   reconcileBlockVisibility(): Promise<void> { return this.blocks.reconcileBlockVisibility(); }

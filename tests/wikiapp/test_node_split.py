@@ -59,7 +59,7 @@ def test_a_split_writes_parts_atomic_recommended_and_k_in_one_undoable_change():
         assert view.cell(cell_id(MM, asp)) == before.kview(LATER).cell(cell_id(MM, asp))
     ch = done.change
     assert ch is not None and ch.kind == "split"
-    assert ch.why == "你要求把它拆细" and ch.words == "拆细一点"
+    assert ch.why == "你要求将其拆分细化" and ch.words == "拆细一点"
     assert repo.wiki_log("u1")[n_wiki:][-1].body.type == "concepts_named"
     assert replays_equal(repo, done.snap)
     back = undo(g, ch.change_id)

@@ -71,7 +71,7 @@ def test_node_outside_the_candidates_is_unattached():
     assert "- q1：" in llm.calls[0][2] and "n9" not in llm.calls[0][2].split("- q1：")[1]
     (it,) = out
     assert (it.attach, it.node_id, it.cell, it.attach_note) == ("unattached", None, None,
-                                                                "没找到对应的知识点")
+                                                                "未找到对应的知识点")
 
 
 def test_aspect_not_on_the_node_keeps_the_node_without_a_cell():
@@ -85,7 +85,7 @@ def test_aspect_not_on_the_node_keeps_the_node_without_a_cell():
 def test_null_and_missing_picks_are_unattached():
     items = [_item(1, "求矩阵的特征值"), _item(2, "行列式怎么算")]
     out, _ = _run(items, AttachPlan(picks=[AttachPick(item="q1", node=None)]))
-    assert [(i.attach, i.attach_note) for i in out] == [("unattached", "没找到对应的知识点")] * 2
+    assert [(i.attach, i.attach_note) for i in out] == [("unattached", "未找到对应的知识点")] * 2
 
 
 def test_unreadable_and_group_items_never_reach_the_model():
@@ -100,7 +100,7 @@ def test_no_nodes_no_call():
     items = [_item(1, "求矩阵的特征值"), _item(2, "看不清", status="unreadable")]
     out, llm = _run(items, [], nodes=[])
     assert not llm.calls
-    assert [(i.attach, i.attach_note) for i in out] == [("unattached", "还没有学习目标"),
+    assert [(i.attach, i.attach_note) for i in out] == [("unattached", "尚无学习目标"),
                                                         ("unattached", None)]
 
 
@@ -116,7 +116,7 @@ def test_a_failed_batch_stays_pending_and_others_attach():
     out, llm = _run(items, [LLMParseError("bad"),
                             AttachPlan(picks=[AttachPick(item="q1", node="n1", aspect="term")])])
     assert len(llm.calls) == 2
-    assert all((i.attach, i.attach_note) == ("pending", "没挂上，请重试")
+    assert all((i.attach, i.attach_note) == ("pending", "未能关联到知识点，请重试")
                for i in out[:ATTACH_BATCH])
     assert (out[-1].attach, out[-1].cell) == ("attached", "n1.term")
     assert "【q1】" in llm.calls[1][2] and "【q2】" not in llm.calls[1][2]
@@ -125,7 +125,7 @@ def test_a_failed_batch_stays_pending_and_others_attach():
 @pytest.mark.parametrize("exc", [LLMUnavailable("no"), LLMParseError("x")])
 def test_transient_failures_keep_pending(exc):
     (it,), _ = _run([_item(1, "特征值")], exc)
-    assert it.attach == "pending" and it.attach_note == "没挂上，请重试"
+    assert it.attach == "pending" and it.attach_note == "未能关联到知识点，请重试"
 
 
 class _Cap(BudgetExceededError):
@@ -168,7 +168,7 @@ def test_fixed_case_a_wrong_node_from_another_questions_candidates_is_not_attach
     plan = AttachPlan(picks=[AttachPick(item="q1", node=wrong, aspect="term"),
                              AttachPick(item="q2", node=wrong, aspect="term")])
     (o1, o2), _ = _run([q1, q2], plan, nodes=nodes)
-    assert (o1.attach, o1.node_id, o1.attach_note) == ("unattached", None, "没找到对应的知识点")
+    assert (o1.attach, o1.node_id, o1.attach_note) == ("unattached", None, "未找到对应的知识点")
     assert (o2.attach, o2.node_id) == ("attached", wrong)
 
 
@@ -176,5 +176,5 @@ def test_fixed_case_no_fitting_candidate_returns_null_and_stays_unattached():
     item = _item(1, "简述马克思主义哲学的基本特征", kind="open")
     (out,), llm = _run([item], AttachPlan(picks=[AttachPick(item="q1", node=None)]))
     assert (out.attach, out.node_id, out.cell, out.attach_note) == (
-        "unattached", None, None, "没找到对应的知识点")
+        "unattached", None, None, "未找到对应的知识点")
     assert "node 写 null，不要硬挑" in llm.calls[0][2]

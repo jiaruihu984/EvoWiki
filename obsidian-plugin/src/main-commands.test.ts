@@ -60,7 +60,7 @@ async function load(r: ReturnType<typeof rig>): Promise<Map<string, Cmd>> {
 
 /** Obsidian prefixes 「EvoWiki: 」. */
 const COMMANDS: [string, string][] = [["initial-setup", "首次设置"],
-  ["open-starmap", "打开知识图谱"], ["open-engine", "个性化"], ["open-review", "今天复习"], ["new-goal", "学点新的"],
+  ["open-starmap", "打开知识图谱"], ["open-engine", "个性化"], ["open-review", "今日复习"], ["new-goal", "学点新的"],
   ["open-assistant", "打开陪读助手"], ["recent-changes", "活动记录"], ["open-settings", "打开设置"]];
 
 describe("palette commands (T12: app.js COMMANDS)", () => {

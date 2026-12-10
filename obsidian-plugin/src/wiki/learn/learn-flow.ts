@@ -8,8 +8,8 @@ import { tr } from "../../i18n";
  * 助手 (`host.startChat`) in a new conversation and follows that conversation's goal_new rows (`goalRow`):
  * a draft with blocks → stage "blocks" (the cloud shows them); executed → GET /wiki/goals/{draft_id} (+ the map) and the
  * flow goes on as before (学习路线 + 第 1 轮); 取消 (rejected, not replaced) or 撤销 → the goal card again. The 学习路径 card
- * edits the map (POST /wiki/maps/{id}/edits, 撤销 = the inverse ops it answered); entering a block splits only that block (正在把「X」拆成页…)
- * and its page list is edited on the path routes (move / remove / unremove / add, 拆成多页 and its undo).
+ * edits the map (POST /wiki/maps/{id}/edits, 撤销 = the inverse ops it answered); entering a block splits only that block (正在将「X」拆分为页面…)
+ * and its page list is edited on the path routes (move / remove / unremove / add, 拆分为多页 and its undo).
  *
  * Fail closed: a failed call puts the flow back where it was (the round open again, the form back, the 进入 buttons
  * usable) and a plain line goes to `fail` (the view shows it as a notice); nothing is silent.
@@ -39,14 +39,14 @@ export interface LearnRound {
 
 /** A page row of the entered block's list (the demo's S.pages item; the path routes' row). */
 export interface PageRow {
-  /** The path row's key (the edits and 拆成多页 name it). */
+  /** The path row's key (the edits and 拆分为多页 name it). */
   key: string;
   title: string;
-  /** 学完能：… ("" for a page the learner added or a part of 拆成多页: the demo shows no line then). */
+  /** 学完后能够：… ("" for a page the learner added or a part of 拆分为多页: the demo shows no line then). */
   aim: string;
   exam: number;
   sections: string[];
-  /** 拆成多页 is offered (a row with a node, not a part of a split, its page not opened yet). */
+  /** 拆分为多页 is offered (a row with a node, not a part of a split, its page not opened yet). */
   canSplit: boolean;
   /** The page made for this row (POST paths/{id}/next made it), null before: its writing progress shows on the card. */
   pageId: string | null;
@@ -64,15 +64,15 @@ export interface Entered {
   pageId: string | null;
   /** The page list as shown (the path's pages, then the edits' answers). */
   rows: PageRow[];
-  /** 正在把「X」拆成页…: the block is being split (POST …/enter in flight). */
+  /** 正在将「X」拆分为页面…: the block is being split (POST …/enter in flight). */
   splitting: boolean;
   /** The split is one level into parts (`enter` "split": 正在把「X」分成几部分…), not into pages. */
   intoParts: boolean;
   /** The point has a page another goal wrote: the server is checking whether it fits here, nothing is being split. */
   checkingPage: boolean;
-  /** The part whose 继续拆细 is running (null: none). */
+  /** The part whose 继续细分 is running (null: none). */
   splittingPart: string | null;
-  /** The row whose 拆成多页 is running (null: none). */
+  /** The row whose 拆分为多页 is running (null: none). */
   splittingRow: string | null;
 }
 
@@ -98,7 +98,7 @@ export interface LearnState {
   chat: string | null;
   /** The goal_new row the view follows (the newest draft of that conversation). */
   actionId: string | null;
-  /** 读懂这一篇: the unit being opened (正在看这一段讲什么… on its row), null: none. */
+  /** 读懂这一篇: the unit being opened (正在分析本段内容… on its row), null: none. */
   unitBusy: string | null;
 }
 
@@ -106,13 +106,13 @@ export interface LearnState {
 export interface ChatStart { key: string; done: Promise<boolean> }
 
 export interface FlowHost {
-  /** A failed call's plain line (a notice). */
-  fail(text: string): void;
+  /** A path action reports its own error while the chat keeps the current goal step. */
+  fail(text: string, source?: "path"): void;
   /** A path or map edit landed (the wiki changed: progress and files are read again). */
   edited?(): void;
   /**
    * 开始 with the assistant (the chat-first blocks): sends `text` as the first message of a new conversation and opens the
-   * 助手 tab. null: the assistant could not take it (not set up / busy). Absent: 开始 says 助手没连上 (a goal is made only
+   * 助手 tab. null: the assistant could not take it (not set up / busy). Absent: 开始 says 未连接到助手 (a goal is made only
    * in the chat).
    */
   startChat?(text: string, learn: { goal: string; background: string },
@@ -152,7 +152,7 @@ export function chatText(goal: string, background: string): string {
   return b === "" ? goal : tr("runtime.backgroundLine", { goal, background: b });
 }
 /**
- * What 开始 sends to the 助手 as the chat shows it (the goal, or 按《X》学 for a material, and a 背景 line): one message, so
+ * What 开始 sends to the 助手 as the chat shows it (the goal, or 按《X》学习 for a material, and a 背景 line): one message, so
  * the one limit is the message's (MAX_MESSAGE_CHARS, as typed in the chat); the goal and background have none of their own.
  */
 export function startText(goal: string, background: string, materials: readonly { title: string }[]): string {
@@ -206,7 +206,7 @@ export function pageHeading(p: PathOut["pages"][number]): string {
   return p.concepts.map((c) => c.name).join("、");
 }
 
-/** 学完能：<aim>, the aim's own 「学完这页你能」 lead-in dropped when present. */
+/** 学完后能够：<aim>, the aim's own 「学完这页你能」 lead-in dropped when present. */
 export function pageAim(aim: string): string {
   return aim.replace(/^\s*学完这页你能[：:，,\s]*/, "");
 }
@@ -236,7 +236,11 @@ export class LearnFlow {
   private epoch = 0;
   private mapVersion = 0;
   private mapRead = 0;
-  private mapWriting = false;
+  /** Map edits sent or waiting to be (a refresh must not land a map read while one is out). */
+  private mapPending = 0;
+  private get mapWriting(): boolean { return this.mapPending > 0; }
+  /** The map edits sent so far, in order (editMap). */
+  private mapEdits: Promise<unknown> = Promise.resolve();
   private readonly rowQueues = new Map<string, { tail: Promise<unknown> | null; rows: PageRow[]; pending: { apply: (rows: PageRow[]) => PageRow[] }[] }>();
   private readonly addIntents = new Map<string, { requestId: string; pending?: Promise<boolean> }>();
   /**
@@ -263,7 +267,7 @@ export class LearnFlow {
 
   /**
    * 开始: the goal (and the attached materials, read already; with them the goal may be empty) goes to the 助手 in a new
-   * conversation (startChat); no assistant: 助手没连上, nothing else happens.
+   * conversation (startChat); no assistant: 未连接到助手, nothing else happens.
    */
   async start(goal: string, background: string, materials: readonly Attached[] = []): Promise<void> {
     const g = goal.trim();
@@ -286,7 +290,7 @@ export class LearnFlow {
    */
   private async startChat(goal: string, background: string, materials: readonly Attached[]): Promise<void> {
     const ep = ++this.epoch;
-    // a material goes with the message (the model runs new_goal on it); its goal may be empty: 按《X》学
+    // a material goes with the message (the model runs new_goal on it); its goal may be empty: 按《X》学习
     const shown = goal !== "" ? goal : LEARN_COPY.byMaterial(materials.map((m) => m.title).join("、"));
     const chat = this.host.startChat!(startText(goal, background, materials), { goal, background },
       materials.map((m) => ({ sourceId: m.id, title: m.title, kind: "pdf", pages: m.pages })));
@@ -435,43 +439,39 @@ export class LearnFlow {
    * (map_id; read with GET /wiki/maps when the response carries none), or a path / page (the region being entered, or a
    * small goal without a map).
    */
-  private async land(out: GoalDraftOut, ep: number, roundStage: Stage): Promise<void> {
+  private async land(out: GoalDraftOut, ep: number, roundStage: Stage, previous?: Pick<LearnState, "entered" | "stage">): Promise<void> {
     if (out.map) this.setMap(out.map);
+    let path: PathOut | null = null;
+    try {
+      if (out.draft_id === null && out.map_id !== null && !out.map) {
+        const map = await this.api.getMap(out.map_id);
+        if (ep !== this.epoch) return;
+        this.setMap(map);
+      } else if (out.draft_id === null && out.map_id === null && out.path_id !== null) {
+        path = await this.api.getPath(out.path_id);
+      }
+    } catch (e) {
+      if (ep !== this.epoch) return;
+      this.host.fail(learnErrorText(e, "other"));
+      if (previous) { this.set({ busy: false, ...previous }); return; }
+    }
+    if (ep !== this.epoch) return;
     if (out.draft_id !== null) {
       const round: LearnRound = { round: out.round, title: out.round_title, questions: out.questions, picks: {}, open: true, graded: {} };
-      this.set({ draftId: out.draft_id, rounds: [...this._state.rounds, round], stage: roundStage });
+      this.set({ busy: false, draftId: out.draft_id, rounds: [...this._state.rounds, round], stage: roundStage });
       return;
     }
     // Finished: every round closes.
     this._state.rounds.forEach((r) => (r.open = false));
     const pending = this._state.entered;
-    if (out.map_id !== null) {
-      if (!out.map) {
-        try { this.setMap(await this.api.getMap(out.map_id)); } catch (e) {
-          if (ep !== this.epoch) return;
-          this.host.fail(learnErrorText(e, "other"));
-        }
-        if (ep !== this.epoch) return;
-      }
-      this.set({ draftId: null, rounds: [...this._state.rounds], stage: pending ? "entered" : "path" });
-      return;
-    }
-    if (out.path_id === null && out.page_id === null) {
-      this.set({ draftId: null, rounds: [...this._state.rounds], stage: pending ? "entered" : "path" });
+    if (out.map_id !== null || (out.path_id === null && out.page_id === null)) {
+      this.set({ busy: false, draftId: null, rounds: [...this._state.rounds], stage: pending ? "entered" : "path" });
       return;
     }
     // A path (or a single page) for the region being entered, or for the whole goal when it is small.
     const region = pending?.region ?? "";
     const name = pending?.name ?? out.title;
-    let path: PathOut | null = null;
-    if (out.path_id !== null) {
-      try { path = await this.api.getPath(out.path_id); } catch (e) {
-        if (ep !== this.epoch) return;
-        this.host.fail(learnErrorText(e, "other"));
-      }
-      if (ep !== this.epoch) return;
-    }
-    this.set({ draftId: null, rounds: [...this._state.rounds], stage: "entered", entered: enteredOf(region, name, path, out.page_id) });
+    this.set({ busy: false, draftId: null, rounds: [...this._state.rounds], stage: "entered", entered: enteredOf(region, name, path, out.page_id) });
   }
 
   /**
@@ -501,15 +501,15 @@ export class LearnFlow {
     return true;
   }
 
-  /** After a 409 on 进入: the map read back; true when the block now has its pages (the next 进入 shows them). */
-  private async mapPlanned(mapId: string, regionId: string): Promise<boolean> {
+  /** After a 409 on 进入: look up the path or page an earlier request created. */
+  private async mapPlanned(mapId: string, regionId: string, ep: number): Promise<MapNodeOut | null> {
     try {
       const map = await this.api.getMap(mapId);
       const r = nodeOf(map, regionId);
-      if (!r || (r.path_id === null && r.page_id === null)) return false;
+      if (ep !== this.epoch || !r || (r.path_id === null && r.page_id === null)) return null;
       this.setMap(map);
-      return true;
-    } catch { return false; }
+      return r;
+    } catch { return null; }
   }
 
   /** The map read again (GET /wiki/maps/{id}): blocks planned or learned since show as they are. Its failure is the line. */
@@ -522,24 +522,24 @@ export class LearnFlow {
       const map = fresh ?? await this.api.getMap(id);
       if (ep === this.epoch && version === this.mapVersion && read === this.mapRead && !this.mapWriting && this._state.map?.map_id === id) this.setMap(map);
     } catch (e) {
-      if (ep === this.epoch && read === this.mapRead && version === this.mapVersion) this.host.fail(learnErrorText(e, "other"));
+      if (ep === this.epoch && read === this.mapRead && version === this.mapVersion) this.host.fail(learnErrorText(e, "other"), "path");
     }
   }
 
   /**
    * 读懂这一篇 (reading-mode spec §3.5, §5): a unit of the goal's reading entered (POST …/open: 「看这一段」 the first time;
-   * 正在看这一段讲什么… on its row meanwhile), `start` also starts its reading page; then the map is read again (the unit's
+   * 正在分析本段内容… on its row meanwhile), `start` also starts its reading page; then the map is read again (the unit's
    * status, points and uses, a prerequisite it added). Null: nothing to open, or the notice said why (a refusal's own line).
    */
   async openUnit(unitId: string, start: boolean): Promise<ReadingUnitOpenOut | null> {
     const s = this._state, r = s.map?.reading;
     if (!r || !this.api.openUnit) return null;
-    if (s.busy || s.unitBusy !== null) { this.host.fail(LEARN_COPY.errBusy); return null; }
+    if (s.busy || s.unitBusy !== null) { this.host.fail(LEARN_COPY.errBusy, "path"); return null; }
     const ep = this.epoch;
     this.set({ unitBusy: unitId });
     let out: ReadingUnitOpenOut;
     try { out = await this.api.openUnit(r.reading_id, unitId, start); } catch (e) {
-      if (ep === this.epoch) { this.set({ unitBusy: null }); this.host.fail(learnErrorText(e, "edit")); }
+      if (ep === this.epoch) { this.set({ unitBusy: null }); this.host.fail(learnErrorText(e, "edit"), "path"); }
       return null;
     }
     if (ep !== this.epoch) return null;
@@ -574,37 +574,40 @@ export class LearnFlow {
     if (s.stage !== "path" && s.stage !== "entered") { this.host.fail(LEARN_COPY.errEnterConflict); return; }
     if (s.entered?.region === regionId) return;           // it is the block shown
     const ep = ++this.epoch;
-    const before = s.entered, stageBefore = s.stage;
-    // Already planned: show it again (POST enter would be a 409).
-    if (r.path_id !== null || r.page_id !== null) {
-      this.set({ entered: enteredOf(regionId, r.name, null, r.page_id), stage: "entered", busy: r.path_id !== null });
-      if (r.path_id === null) return;
+    const previous = { entered: s.entered, stage: s.stage };
+    const showPlanned = async (node: MapNodeOut): Promise<void> => {
+      this.set({ entered: enteredOf(regionId, node.name, null, node.page_id), stage: "entered", busy: node.path_id !== null });
+      if (node.path_id === null) return;
       try {
-        const path = await this.api.getPath(r.path_id);
+        const path = await this.api.getPath(node.path_id);
         if (ep !== this.epoch) return;
-        this.set({ entered: enteredOf(regionId, r.name, path, null), busy: false });
+        this.set({ entered: enteredOf(regionId, node.name, path, null), busy: false });
       } catch (e) {
         if (ep !== this.epoch) return;
-        this.set({ busy: false });
         this.host.fail(learnErrorText(e, "other"));
+        this.set({ busy: false, ...previous });
       }
-      return;
-    }
+    };
+    if (r.path_id !== null || r.page_id !== null) return showPlanned(r);
     // parts it has already are shown at once (no call is waited on); a split or an opening says it is running
     this.set({ busy: true, stage: "entered",
       entered: { ...enteredOf(regionId, r.name, null, null), splitting: r.enter !== "children", intoParts: r.enter === "split", checkingPage: r.enter === "page" } });
     let out: GoalDraftOut;
     try { out = await this.api.enterRegion(s.map.map_id, regionId); } catch (e) {
       if (ep !== this.epoch) return;
-      this.set({ busy: false, entered: before, stage: stageBefore });
       // 409: the block has its pages already (an earlier 进入 whose answer was lost): the map read back shows them
-      if (e instanceof ApiError && e.status === 409 && await this.mapPlanned(s.map.map_id, regionId)) { await this.enter(regionId); return; }
+      if (e instanceof ApiError && e.status === 409) {
+        const planned = await this.mapPlanned(s.map.map_id, regionId, ep);
+        if (ep !== this.epoch) return;
+        if (planned) return showPlanned(planned);
+      }
       this.host.fail(learnErrorText(e, "enter"));
+      this.set({ busy: false, ...previous });
       return;
     }
     if (ep !== this.epoch) return;
-    this.set({ busy: false, entered: enteredOf(regionId, r.name, null, null), stage: "entered" });
-    await this.land(out, ep, "entered");
+    this.set({ entered: enteredOf(regionId, r.name, null, null) });
+    await this.land(out, ep, "entered", previous);
   }
 
   /**
@@ -637,11 +640,22 @@ export class LearnFlow {
    * away (a moved row), put back when the edit fails. Resolves to the inverse ops the server answered, sent back for 撤销
    * (null: refused, a notice said why — the server's 409 text, e.g. 这一块正在诊断，先答完或跳过).
    */
-  private async editMap(ops: MapEditOpIn[], shown?: GoalMapOut): Promise<MapEditOpIn[] | null> {
+  private editMap(ops: MapEditOpIn[], shown?: GoalMapOut): Promise<MapEditOpIn[] | null> {
+    if (this._state.busy) { this.host.fail(LEARN_COPY.errBusy, "path"); return Promise.resolve(null); }
+    // An edit made while another is out waits for it (one at a time, in order); its preview was drawn from the map
+    // before that one landed, so it is not shown.
+    const base = this._state.map;
+    this.mapPending++; this.mapVersion++;
+    const run = this.mapEdits.then(() => this.editMapNow(ops, this._state.map === base ? shown : undefined))
+      .finally(() => { this.mapPending--; this.mapVersion++; });
+    this.mapEdits = run.catch(() => null);
+    return run;
+  }
+
+  private async editMapNow(ops: MapEditOpIn[], shown?: GoalMapOut): Promise<MapEditOpIn[] | null> {
     const s = this._state, map = s.map;
-    if (map === null || map.map_id === DRAFT_MAP_ID || s.busy || this.mapWriting) return null;
+    if (map === null || map.map_id === DRAFT_MAP_ID) return null;
     const ep = this.epoch;
-    this.mapVersion++; this.mapWriting = true;
     if (shown) this.set({ map: shown });
     try {
       const out = await this.api.editMap(map.map_id, ops);
@@ -652,10 +666,10 @@ export class LearnFlow {
     } catch (e) {
       if (ep === this.epoch && this._state.map?.map_id === map.map_id) {
         if (shown) this.set({ map });
-        this.host.fail(learnErrorText(e, "edit"));
+        this.host.fail(learnErrorText(e, "edit"), "path");
       }
       return null;
-    } finally { this.mapVersion++; this.mapWriting = false; }
+    }
   }
 
   /** The entered card stays only while its node is still on the map. */
@@ -699,13 +713,13 @@ export class LearnFlow {
   async undoEdit(undo: MapEditOpIn[]): Promise<void> { if (undo.length > 0) await this.editMap(undo); }
 
   /**
-   * 继续拆细 on a point of the entered node's parts: POST /wiki/nodes/{id}/split with this goal's map (one model call; its
+   * 继续细分 on a point of the entered node's parts: POST /wiki/nodes/{id}/split with this goal's map (one model call; its
    * parts go under it on this map), then the map read again — the point is a sub-block now (进入 shows its parts; nothing
    * is entered by itself). Resolves to the split's answer; null when refused or failed (a notice said why).
    */
   async splitPart(nodeId: string): Promise<SplitOut | null> {
     const s = this._state, map = s.map, e = s.entered;
-    if (s.busy) { this.host.fail(LEARN_COPY.errBusy); return null; }
+    if (s.busy) { this.host.fail(LEARN_COPY.errBusy, "path"); return null; }
     if (map === null || map.map_id === DRAFT_MAP_ID || e === null || e.splittingPart !== null) return null;
     this.set({ entered: { ...e, splittingPart: nodeId } });
     let out: SplitOut | null = null;
@@ -715,7 +729,7 @@ export class LearnFlow {
       if (this._state.map?.map_id === map.map_id) this.set({ map: fresh, ...this.keepEntered(fresh) });
       this.host.edited?.();
     } catch (err) {
-      this.host.fail(learnErrorText(err, "other"));
+      this.host.fail(learnErrorText(err, "other"), "path");
       out = null;
     }
     const cur = this._state.entered;
@@ -757,7 +771,7 @@ export class LearnFlow {
     return true;
   }
 
-  /** Keys of rows that are parts of 拆成多页 (the demo offers no second split for them). */
+  /** Keys of rows that are parts of 拆分为多页 (the demo offers no second split for them). */
   private readonly parts = new Set<string>();
 
   /** One edit of the page list; the answer's rows replace the list. Null when it failed (a notice said why). */
@@ -785,7 +799,7 @@ export class LearnFlow {
         if (ep === this.epoch) this.host.edited?.();
         return out;
       } catch (err) {
-        if (ep === this.epoch) this.host.fail(learnErrorText(err, "edit"));
+        if (ep === this.epoch) this.host.fail(learnErrorText(err, "edit"), "path");
         return null;
       } finally {
         q.pending.splice(q.pending.indexOf(pending), 1);
@@ -850,7 +864,7 @@ export class LearnFlow {
   }
 
   /**
-   * ⋯ 拆成多页 (may call the model: the row says 正在拆成多页… meanwhile). Resolves to how many rows took its place and the
+   * ⋯ 拆分为多页 (may call the model: the row says 正在拆分为多页… meanwhile). Resolves to how many rows took its place and the
    * undo token (null undo: nothing to undo), `kept` the model's line when it left the node whole (no row changed); null
    * when it failed.
    */

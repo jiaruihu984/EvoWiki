@@ -29,34 +29,34 @@ msgid "Could not save. Check the content and try again."
 msgstr "保存失败，请检查内容后重试"
 
 msgid "This rule cannot be changed now. Refresh to check its status."
-msgstr "这条规则现在不能这样改，请刷新后查看"
+msgstr "该规则当前不可如此修改，请刷新后查看"
 
 msgid "This user already exists."
-msgstr "这个用户已经存在"
+msgstr "该用户已存在"
 
 msgid "The previous turn is still running."
-msgstr "上一轮还没结束"
+msgstr "上一轮尚未结束"
 
 msgid "This change cannot be undone now."
-msgstr "这项更改现在不能撤销"
+msgstr "该更改当前无法撤销"
 
 msgid "An adjustment is running."
-msgstr "正在调整中"
+msgstr "正在调整"
 
 msgid "This action was already handled. Refresh to check its status."
-msgstr "这项操作已经处理过，请刷新后查看"
+msgstr "该操作已处理，请刷新后查看"
 
 msgid "This change cannot be accepted or rejected now."
-msgstr "这项更改现在不能确认或拒绝"
+msgstr "该更改当前无法确认或拒绝"
 
 msgid "You do not have permission for this action."
 msgstr "没有权限进行这个操作"
 
 msgid "This feature is not available yet."
-msgstr "这个功能还没有开放"
+msgstr "该功能尚未开放"
 
 msgid "This item was not found. It may have been deleted."
-msgstr "找不到这项内容，可能已被删除"
+msgstr "未找到该内容，可能已被删除"
 
 msgid "Memory is temporarily unavailable. Try again later."
 msgstr "记忆暂时不可用，请稍后重试"
@@ -71,25 +71,25 @@ msgid "The model service timed out. Try again."
 msgstr "模型服务超时，请重试"
 
 msgid "(Nothing was changed in this turn.)"
-msgstr "（这一轮没有改动任何内容。）"
+msgstr "（本轮未改动任何内容。）"
 
 msgid "(This was not checked in this turn.)"
-msgstr "（这一轮没有查过这一点。）"
+msgstr "（本轮未查询此项。）"
 
 msgid "(Only a draft was created in this turn. It takes effect after confirmation.)"
-msgstr "（这一轮只生成了草稿，确认后才生效。）"
+msgstr "（本轮仅生成草稿，确认后生效。）"
 
 msgid "没有配置密钥"
-msgstr "没有配置密钥"
+msgstr "未配置密钥"
 
 msgid "余额不足，充值后可用"
 msgstr "余额不足，充值后可用"
 
 msgid "密钥无效，换一个密钥后可用"
-msgstr "密钥无效，换一个密钥后可用"
+msgstr "密钥无效，请更换密钥后重试"
 
 msgid "没有使用权限"
-msgstr "没有使用权限"
+msgstr "无使用权限"
 
 msgid "默认"
 msgstr "默认"
@@ -117,27 +117,27 @@ msgstr "最高"
 
 #, python-brace-format
 msgid "{line} (Not recorded: {reason})"
-msgstr "{line}（没记下：{reason}）"
+msgstr "{line}（未能记录：{reason}）"
 
 msgid "Only record aspects you explicitly say you know."
-msgstr "只记录你明确说已经会的方面"
+msgstr "仅记录你明确表示已掌握的方面"
 
 #, python-brace-format
 msgid "This line is too long (maximum {limit} characters)."
-msgstr "太长了，最多 {limit} 字"
+msgstr "内容过长，最多 {limit} 字"
 
 msgid "还没有知识点，先学一个目标再写"
-msgstr "还没有知识点，先学一个目标再写"
+msgstr "暂无知识点，请先学习一个目标再填写"
 
 msgid "没找到这个知识点，要用知识点的名字"
-msgstr "没找到这个知识点，要用知识点的名字"
+msgstr "未找到该知识点，请使用知识点名称"
 
 msgid "一行只写一个知识点"
-msgstr "一行只写一个知识点"
+msgstr "每行仅填写一个知识点"
 
 #, python-brace-format
 msgid "Specify which aspect you know, for example: {name}: I know {aspect}."
-msgstr "要写清会它的哪方面，比如「{name}：会{aspect}」"
+msgstr "请写明掌握的具体方面，例如「{name}：会{aspect}」"
 
 msgid "是什么"
 msgstr "是什么"
@@ -159,7 +159,7 @@ msgstr "为什么成立"
 
 #, python-brace-format
 msgid "You wrote in your background: {line} (can use)"
-msgstr "你在档案里写「{line}」（会用）"
+msgstr "你在档案中记录了「{line}」（会用）"
 
 msgid "未配置价格"
 msgstr "未配置价格"
@@ -167,46 +167,46 @@ msgstr "未配置价格"
 msgid "模型接口未就绪，请检查密钥配置和 SDK 安装"
 msgstr "模型接口未就绪，请检查密钥配置和 SDK 安装"
 
-msgid "写法不能是空的。"
-msgstr "写法不能是空的。"
+msgid "写法不能为空。"
+msgstr "写法不能为空。"
 
-msgid "写法太长了，最多 4000 个字。"
-msgstr "写法太长了，最多 4000 个字。"
+msgid "写法过长，最多 4000 字。"
+msgstr "写法过长，最多 4000 字。"
 
-msgid "写法里不能有 ⟦ 或 ⟧。"
-msgstr "写法里不能有 ⟦ 或 ⟧。"
+msgid "写法中不能包含 ⟦ 或 ⟧。"
+msgstr "写法中不能包含 ⟦ 或 ⟧。"
 
-msgid "这里只写怎么做；输出的格式是固定的，不能在这里改。"
-msgstr "这里只写怎么做；输出的格式是固定的，不能在这里改。"
-
-#, python-brace-format
-msgid "「{name}」的写法后来又改过了，先撤销后来的那次"
-msgstr "「{name}」的写法后来又改过了，先撤销后来的那次"
-
-msgid "这条修改的记录不完整，不能撤销"
-msgstr "这条修改的记录不完整，不能撤销"
+msgid "此处仅填写执行方式；输出格式固定，不可在此修改。"
+msgstr "此处仅填写执行方式；输出格式固定，不可在此修改。"
 
 #, python-brace-format
-msgid "「{name}」的输出格式改了，这条旧写法已经存档清掉，不能再撤销"
-msgstr "「{name}」的输出格式改了，这条旧写法已经存档清掉，不能再撤销"
+msgid "「{name}」的写法此后已有修改，请先撤销后续修改"
+msgstr "「{name}」的写法此后已有修改，请先撤销后续修改"
+
+msgid "该修改记录不完整，无法撤销"
+msgstr "该修改记录不完整，无法撤销"
+
+#, python-brace-format
+msgid "「{name}」的输出格式已变更，该旧写法已归档清理，无法撤销"
+msgstr "「{name}」的输出格式已变更，该旧写法已归档清理，无法撤销"
 
 #, python-brace-format
 msgid ""
 "Today's spending reached the ${limit} limit. This action was not completed. You can raise the "
 "limit in settings."
-msgstr "今天的花费到了上限 ${limit}，这次没有完成。可以在设置里调高。"
+msgstr "今日费用已达上限 ${limit}，本次未能完成，可在设置中调高上限。"
 
 #, python-brace-format
 msgid ""
 "This month's spending reached the ${limit} limit. This action was not completed. You can raise "
 "the limit in settings."
-msgstr "这个月的花费到了上限 ${limit}，这次没有完成。可以在设置里调高。"
+msgstr "本月费用已达上限 ${limit}，本次未能完成，可在设置中调高上限。"
 
 #, python-brace-format
 msgid ""
 "Spending on this page reached the ${limit} limit. This action was not completed. You can raise "
 "the limit in settings."
-msgstr "这一页的花费到了上限 ${limit}，这次没有完成。可以在设置里调高。"
+msgstr "本页费用已达上限 ${limit}，本次未能完成，可在设置中调高上限。"
 
 msgctxt "seed:pairing-practice"
 msgid "第"
@@ -214,7 +214,7 @@ msgstr "第"
 
 msgctxt "seed:pairing-practice"
 msgid "位还没选"
-msgstr "位还没选"
+msgstr "位尚未选择"
 
 msgctxt "seed:pairing-practice"
 msgid "位：模板 "
@@ -294,7 +294,7 @@ msgstr "C 配 ?"
 
 msgctxt "seed:pairing-practice"
 msgid "还没选字母：请在四个位置各点一个字母。"
-msgstr "还没选字母：请在四个位置各点一个字母。"
+msgstr "尚未选择字母：请在四个位置各选择一个字母。"
 
 msgctxt "seed:pairing-practice"
 msgid "清空重来"
@@ -951,7 +951,7 @@ msgstr "并排看："
 #, python-brace-format
 msgctxt "seed:before-after"
 msgid "正在看「{0}」{1}。"
-msgstr "正在看「{0}」{1}。"
+msgstr "正在查看「{0}」{1}。"
 
 msgctxt "seed:before-after"
 msgid " 步）"
@@ -1030,7 +1030,7 @@ msgstr "循环之外，打印 total：输出 10，等于 3 + 5 + 2。"
 
 msgctxt "seed:code-trace"
 msgid "（没有追踪步骤）"
-msgstr "（没有追踪步骤）"
+msgstr "（无追踪步骤）"
 
 msgctxt "seed:code-trace"
 msgid "代码"
@@ -1052,7 +1052,7 @@ msgstr "<span class=\"chg\">新增</span>"
 #, python-brace-format
 msgctxt "seed:code-trace"
 msgid "<span class=\"chg\">已改 <span class=\"was\">原为 {0}</span></span>"
-msgstr "<span class=\"chg\">已改 <span class=\"was\">原为 {0}</span></span>"
+msgstr "<span class=\"chg\">已变更 <span class=\"was\">原为 {0}</span></span>"
 
 #, python-brace-format
 msgctxt "seed:code-trace"
@@ -1060,8 +1060,8 @@ msgid ""
 "<table><thead><tr><th scope=\"col\">名字</th><th "
 "scope=\"col\">值（变了的会标出）</th></tr></thead><tbody>{0}</tbody></table>"
 msgstr ""
-"<table><thead><tr><th scope=\"col\">名字</th><th "
-"scope=\"col\">值（变了的会标出）</th></tr></thead><tbody>{0}</tbody></table>"
+"<table><thead><tr><th scope=\"col\">名称</th><th "
+"scope=\"col\">值（已变更项将标出）</th></tr></thead><tbody>{0}</tbody></table>"
 
 msgctxt "seed:code-trace"
 msgid "<p class=\"muted\" style=\"margin:0\">这一步还没有变量。</p>"
@@ -1401,19 +1401,19 @@ msgstr "叠加对比曲线："
 #, python-brace-format
 msgctxt "seed:function-explorer"
 msgid "叠加了对比曲线“{0}”，虚线是它。"
-msgstr "叠加了对比曲线“{0}”，虚线是它。"
+msgstr "已叠加对比曲线“{0}”（虚线所示）。"
 
 msgctxt "seed:function-explorer"
 msgid "去掉了对比曲线。"
-msgstr "去掉了对比曲线。"
+msgstr "已移除对比曲线。"
 
 msgctxt "seed:function-explorer"
 msgid "读取点移动了。"
-msgstr "读取点移动了。"
+msgstr "读取点已移动。"
 
 msgctxt "seed:function-explorer"
 msgid "参数还原成初始值。"
-msgstr "参数还原成初始值。"
+msgstr "参数已还原为初始值。"
 
 msgctxt "seed:function-explorer"
 msgid "初始状态。"
@@ -1611,7 +1611,7 @@ msgstr "第 {0} / {1} 步"
 #, python-brace-format
 msgctxt "seed:graph-walk"
 msgid "还没开始 · 共 {0} 步"
-msgstr "还没开始 · 共 {0} 步"
+msgstr "尚未开始 · 共 {0} 步"
 
 msgctxt "seed:graph-walk"
 msgid "当前"
@@ -1845,22 +1845,22 @@ msgstr " （现在只变了 t = {0} 的程度，Av 是 t = 1 时的结果。）"
 #, python-brace-format
 msgctxt "seed:linear-transform-2d"
 msgid "换成“{0}”矩阵。"
-msgstr "换成“{0}”矩阵。"
+msgstr "已切换为“{0}”矩阵。"
 
 #, python-brace-format
 msgctxt "seed:linear-transform-2d"
 msgid "t 调到 {0}：网格从原样变了 {1}% 的程度。"
-msgstr "t 调到 {0}：网格从原样变了 {1}% 的程度。"
+msgstr "t 已调至 {0}：网格已从原样变形 {1}%。"
 
 #, python-brace-format
 msgctxt "seed:linear-transform-2d"
 msgid "把 v 转到 {0}°。"
-msgstr "把 v 转到 {0}°。"
+msgstr "已将 v 旋转至 {0}°。"
 
 #, python-brace-format
 msgctxt "seed:linear-transform-2d"
 msgid "把 v {0}时针转了 15°，现在在 {1}°。"
-msgstr "把 v {0}时针转了 15°，现在在 {1}°。"
+msgstr "已将 v {0}时针旋转 15°，当前为 {1}°。"
 
 msgctxt "seed:linear-transform-2d"
 msgid "逆"
@@ -1872,7 +1872,7 @@ msgstr "顺"
 
 msgctxt "seed:linear-transform-2d"
 msgid "全部还原。"
-msgstr "全部还原。"
+msgstr "已全部还原。"
 
 #, python-brace-format
 msgctxt "seed:linear-transform-2d"
@@ -2149,7 +2149,7 @@ msgstr "还没有数据"
 
 msgctxt "seed:random-sim"
 msgid "还没有做试验，点“做 1 次”开始"
-msgstr "还没有做试验，点“做 1 次”开始"
+msgstr "尚未进行试验，点击“做 1 次”开始"
 
 msgctxt "seed:random-sim"
 msgid "已做"
@@ -2193,7 +2193,7 @@ msgstr "已清零。随机数的种子没变，所以再做一遍会得到一模
 
 msgctxt "seed:random-sim"
 msgid "换成每个样本抽 "
-msgstr "换成每个样本抽 "
+msgstr "已切换为每个样本抽取 "
 
 msgctxt "seed:random-sim"
 msgid " 个数，已清零重来：平均的数越多，样本均值越集中在总体均值附近。"
@@ -2249,7 +2249,7 @@ msgstr " 次数多了，偶然的偏差被大量试验摊薄，结果越来越�
 
 msgctxt "seed:random-sim"
 msgid " 已到上限 "
-msgstr " 已到上限 "
+msgstr " 已达上限 "
 
 msgctxt "seed:random-sim"
 msgid " 次，请清零重来。"
@@ -2362,12 +2362,12 @@ msgstr "协方差与象限"
 #, python-brace-format
 msgctxt "seed:scatter-line"
 msgid "打开了“{0}”。"
-msgstr "打开了“{0}”。"
+msgstr "已开启“{0}”。"
 
 #, python-brace-format
 msgctxt "seed:scatter-line"
 msgid "关掉了“{0}”。"
-msgstr "关掉了“{0}”。"
+msgstr "已关闭“{0}”。"
 
 msgctxt "seed:scatter-line"
 msgid "加入："
@@ -2376,12 +2376,12 @@ msgstr "加入："
 #, python-brace-format
 msgctxt "seed:scatter-line"
 msgid "加入了点“{0}”。"
-msgstr "加入了点“{0}”。"
+msgstr "已添加点“{0}”。"
 
 #, python-brace-format
 msgctxt "seed:scatter-line"
 msgid "拿掉了点“{0}”。"
-msgstr "拿掉了点“{0}”。"
+msgstr "已移除点“{0}”。"
 
 msgctxt "seed:scatter-line"
 msgid "无法计算"
@@ -2495,21 +2495,21 @@ msgstr " 现在没有打开任何叠加，只看点的位置。"
 #, python-brace-format
 msgctxt "seed:scatter-line"
 msgid "把“{0}”移到 ({1}, {2})。"
-msgstr "把“{0}”移到 ({1}, {2})。"
+msgstr "已将“{0}”移动至 ({1}, {2})。"
 
 #, python-brace-format
 msgctxt "seed:scatter-line"
 msgid "选中了“{0}”。"
-msgstr "选中了“{0}”。"
+msgstr "已选中“{0}”。"
 
 msgctxt "seed:scatter-line"
 msgid "所有点都还原了。"
-msgstr "所有点都还原了。"
+msgstr "已还原所有点。"
 
 #, python-brace-format
 msgctxt "seed:scatter-line"
 msgid "把“{0}”拖到 ({1}, {2})。"
-msgstr "把“{0}”拖到 ({1}, {2})。"
+msgstr "已将“{0}”拖动至 ({1}, {2})。"
 
 msgctxt "seed:scatter-line"
 msgid "初始状态。"
@@ -2713,11 +2713,11 @@ msgstr "不对"
 
 msgctxt "seed:sort-match"
 msgid "还没放"
-msgstr "还没放"
+msgstr "未放置"
 
 msgctxt "seed:sort-match"
 msgid "<p class=\"empty\">都放好了。可以点“检查全部”。</p>"
-msgstr "<p class=\"empty\">都放好了。可以点“检查全部”。</p>"
+msgstr "<p class=\"empty\">已全部放置，可点击“检查全部”。</p>"
 
 #, python-brace-format
 msgctxt "seed:sort-match"
@@ -2782,11 +2782,11 @@ msgstr "{0}{1}{2}不对。{3}"
 #, python-brace-format
 msgctxt "seed:sort-match"
 msgid "{0}回到了待放区。"
-msgstr "{0}回到了待放区。"
+msgstr "{0}已返回待放区。"
 
 msgctxt "seed:sort-match"
 msgid "取消了选择。"
-msgstr "取消了选择。"
+msgstr "已取消选择。"
 
 #, python-brace-format
 msgctxt "seed:sort-match"
@@ -2818,7 +2818,7 @@ msgstr "要调整的：{0}（看它们下面的提示）。"
 #, python-brace-format
 msgctxt "seed:sort-match"
 msgid "还没放：{0}。"
-msgstr "还没放：{0}。"
+msgstr "未放置：{0}。"
 
 msgctxt "seed:sort-match"
 msgid "全部放对了，每一项的理由都在它下面。"
@@ -3018,7 +3018,7 @@ msgstr "不同"
 
 msgctxt "seed:step-process"
 msgid "（没有步骤）"
-msgstr "（没有步骤）"
+msgstr "（无步骤）"
 
 msgctxt "seed:step-process"
 msgid "错"
@@ -3289,7 +3289,7 @@ msgstr "现在是 "
 
 msgctxt "seed:timeline-lanes"
 msgid "切换到「"
-msgstr "切换到「"
+msgstr "已切换至「"
 
 msgctxt "seed:timeline-lanes"
 msgid "」，当前时间 "
@@ -3440,27 +3440,27 @@ msgstr "（先点 {0} 还是先点 {1} 都一样：{{2},{3}} 就是 {4}）"
 #, python-brace-format
 msgctxt "seed:network-edit"
 msgid "去掉了 {0}—{1}：E 少了 {2}，L 从 {3} 变成 {4}。V 不变，两个{5}都还在名单上{6}。"
-msgstr "去掉了 {0}—{1}：E 少了 {2}，L 从 {3} 变成 {4}。V 不变，两个{5}都还在名单上{6}。"
+msgstr "已移除 {0}—{1}：E 减少 {2}，L 从 {3} 变为 {4}。V 不变，两个{5}仍在名单中{6}。"
 
 #, python-brace-format
 msgctxt "seed:network-edit"
 msgid "连上了 {0}—{1}（{2}）：E 多了 {3}，L 从 {4} 变成 {5}。V 不变{6}。"
-msgstr "连上了 {0}—{1}（{2}）：E 多了 {3}，L 从 {4} 变成 {5}。V 不变{6}。"
+msgstr "已连接 {0}—{1}（{2}）：E 增加 {3}，L 从 {4} 变为 {5}。V 不变{6}。"
 
 #, python-brace-format
 msgctxt "seed:network-edit"
 msgid "选了 {0}，再点一个{1}就连上或断开。"
-msgstr "选了 {0}，再点一个{1}就连上或断开。"
+msgstr "已选中 {0}，再点击一个{1}即可连接或断开。"
 
 #, python-brace-format
 msgctxt "seed:network-edit"
 msgid "加了 {0}：V 多了 {1}，N 从 {2} 变成 {3}。它还没有边，所以 E 和 L 不变——没有边的{4}也要写进 V。"
-msgstr "加了 {0}：V 多了 {1}，N 从 {2} 变成 {3}。它还没有边，所以 E 和 L 不变——没有边的{4}也要写进 V。"
+msgstr "已添加 {0}：V 增加 {1}，N 从 {2} 变为 {3}。它暂无边，因此 E 和 L 不变——没有边的{4}也需计入 V。"
 
 #, python-brace-format
 msgctxt "seed:network-edit"
 msgid "恢复成原来的网络：N = {0}，L = {1}。"
-msgstr "恢复成原来的网络：N = {0}，L = {1}。"
+msgstr "已恢复为初始网络：N = {0}，L = {1}。"
 
 #, python-brace-format
 msgctxt "seed:network-edit"
@@ -3473,11 +3473,11 @@ msgstr "可编辑网络"
 
 msgctxt "seed:network-edit"
 msgid "点图里两个点，或在这里选："
-msgstr "点图里两个点，或在这里选："
+msgstr "点击图中两个点，或在此选择："
 
 msgctxt "seed:network-edit"
 msgid "加一个点"
-msgstr "加一个点"
+msgstr "添加一个点"
 
 msgctxt "seed:network-edit"
 msgid "恢复原样"
@@ -3514,7 +3514,7 @@ msgid "清空重来"
 msgstr "清空重来"
 
 msgid "清掉所有选择，回到初始提示"
-msgstr "清掉所有选择，回到初始提示"
+msgstr "清空所有选择，回到初始提示"
 
 msgid "DNA 复制模拟：拉开、当模板、配新链"
 msgstr "DNA 复制模拟：拉开、当模板、配新链"
@@ -4253,7 +4253,7 @@ msgid "editable"
 msgstr "editable"
 
 msgid "能不能点着改"
-msgstr "能不能点着改"
+msgstr "是否支持点击编辑"
 
 msgid "show_sets / show_counts"
 msgstr "show_sets / show_counts"
@@ -4292,7 +4292,7 @@ msgid "请切换模型重试"
 msgstr "请切换模型重试"
 
 msgid "找不到这条记忆"
-msgstr "找不到这条记忆"
+msgstr "未找到该条记忆"
 
 msgid "last_event_id must be <message_id>:<n>"
 msgstr "last_event_id must be <message_id>:<n>"
@@ -4301,10 +4301,10 @@ msgid "last_event_id is required"
 msgstr "last_event_id is required"
 
 msgid "这组记忆已经处理过或不存在"
-msgstr "这组记忆已经处理过或不存在"
+msgstr "该组记忆已处理或不存在"
 
 msgid "要保留的这条不在这一组里"
-msgstr "要保留的这条不在这一组里"
+msgstr "待保留的记录不在此组中"
 
 msgid "placement=page needs page_id"
 msgstr "placement=page needs page_id"
@@ -4313,7 +4313,7 @@ msgid "actions unavailable"
 msgstr "actions unavailable"
 
 msgid "这份草稿已经处理过了"
-msgstr "这份草稿已经处理过了"
+msgstr "该草稿已处理"
 
 msgid "no such run"
 msgstr "no such run"
@@ -4334,7 +4334,7 @@ msgid "备份未完成，请查看备份状态后重试"
 msgstr "备份未完成，请查看备份状态后重试"
 
 msgid "这一页现在没有在写"
-msgstr "这一页现在没有在写"
+msgstr "本页当前未在生成"
 
 msgid "档案不可用"
 msgstr "档案不可用"
@@ -4342,62 +4342,62 @@ msgstr "档案不可用"
 msgid "知识图谱布局暂时不可用，请重试。"
 msgstr "知识图谱布局暂时不可用，请重试。"
 
-msgid "找不到这份资料"
-msgstr "找不到这份资料"
+msgid "未找到该资料"
+msgstr "未找到该资料"
 
 msgid "文件、网址、文字三选一"
-msgstr "文件、网址、文字三选一"
+msgstr "请从文件、网址、文字中任选一项"
 
-msgid "上传的内容读不了，请重新添加"
-msgstr "上传的内容读不了，请重新添加"
+msgid "无法读取上传的内容，请重新添加"
+msgstr "无法读取上传的内容，请重新添加"
 
-msgid "不认识这种用途"
-msgstr "不认识这种用途"
+msgid "不支持该用途"
+msgstr "不支持该用途"
 
-msgid "资料还在读，读完再改目录"
-msgstr "资料还在读，读完再改目录"
+msgid "资料正在读取，请读取完成后再修改目录"
+msgstr "资料正在读取，请读取完成后再修改目录"
 
-msgid "目录里没有这一节"
-msgstr "目录里没有这一节"
+msgid "目录中不存在该节"
+msgstr "目录中不存在该节"
 
-msgid "这份资料不需要重试"
-msgstr "这份资料不需要重试"
+msgid "该资料无需重试"
+msgstr "该资料无需重试"
 
 msgid "未命名资料"
 msgstr "未命名资料"
 
 msgid "附件已经删除了，去掉它再发"
-msgstr "附件已经删除了，去掉它再发"
+msgstr "附件已删除，请移除后再发送"
 
 msgid "这条在参数或档案里，请在那里删除"
-msgstr "这条在参数或档案里，请在那里删除"
+msgstr "该条目位于参数或档案中，请前往对应位置删除"
 
 msgid "删除没有完成，会自动重试"
-msgstr "删除没有完成，会自动重试"
+msgstr "未能完成删除，将自动重试"
 
 msgid "删除没完成，请再试一次"
-msgstr "删除没完成，请再试一次"
+msgstr "未能完成删除，请重试"
 
 msgid "这个模型现在不能用"
-msgstr "这个模型现在不能用"
+msgstr "该模型当前不可用"
 
 msgid "没能读到，重试"
-msgstr "没能读到，重试"
+msgstr "未能读取，请重试"
 
 msgid "正在思考…"
 msgstr "正在思考…"
 
 msgid "现在改不了。"
-msgstr "现在改不了。"
+msgstr "当前无法修改。"
 
 msgid "This model was not found. Select another model."
-msgstr "没有这个模型，请重新选择模型"
+msgstr "未找到该模型，请重新选择"
 
 msgid "This model is unavailable."
-msgstr "这个模型现在不能用"
+msgstr "该模型当前不可用"
 
 msgid "This model does not support this reasoning level."
-msgstr "这个模型没有这一档"
+msgstr "所选模型不支持这个思考强度。"
 
 msgid "Model pricing is not configured. Open model settings."
 msgstr "未配置模型价格，请打开模型设置"
@@ -4409,7 +4409,7 @@ msgid "Complete the missing RSI configuration in settings."
 msgstr "请在设置中补全 RSI 配置"
 
 msgid "Tool and code generation is disabled for this instance."
-msgstr "这个实例已关闭工具和代码生成"
+msgstr "该实例已关闭工具与代码生成功能"
 
 msgid "The action failed. Check your settings and try again."
 msgstr "操作失败，请检查设置后重试"
@@ -4421,7 +4421,7 @@ msgid "The file exceeds the size limit."
 msgstr "文件超过大小限制"
 
 msgid "This page was not found."
-msgstr "没有这个页面"
+msgstr "页面不存在"
 
 msgid "Knowledge base"
 msgstr "知识库"
@@ -4430,10 +4430,10 @@ msgid "Materials"
 msgstr "资料"
 
 msgid "The page changed after this draft was proposed. Create a new draft."
-msgstr "页面在提议之后改过了，请重新生成草稿"
+msgstr "页面在提议后已有修改，请重新生成草稿"
 
 msgid "This action did not complete. Check its status before retrying."
-msgstr "这项操作没有完成，请检查状态后重试"
+msgstr "该操作未能完成，请检查状态后重试"
 
 #, python-brace-format
 msgid "You can keep at most {limit} examples."
@@ -4455,40 +4455,40 @@ msgstr "领域最多 {limit} 字"
 
 #, python-brace-format
 msgid "The teaching preferences are now at version {version}. Refresh before editing."
-msgstr "教学规范已经是第 {version} 版，请刷新后再改"
+msgstr "教学规范已更新至第 {version} 版，请刷新后再修改"
 
 msgid "This page is not finished yet and cannot be used as an example."
-msgstr "这一页还没整理好，不能做范例"
+msgstr "本页尚未整理完成，暂不可设为范例"
 
 msgid "This learning map has no such block."
-msgstr "这张学习地图上没有这一块"
+msgstr "该学习地图中不存在此部分"
 
 msgid "This source passage is no longer available. Reorganize the material and try again."
-msgstr "这一段的原文在资料里找不到了，请重新整理这份资料后再试"
+msgstr "资料中未找到该段原文，请重新整理资料后重试"
 
 msgid "EvoWiki does not modify your own notes."
-msgstr "这是你自己的笔记，EvoWiki 不改"
+msgstr "这是你自己的笔记，EvoWiki 不会修改"
 
 msgid "Restore this page from the trash before editing it."
-msgstr "这一页在回收站里，先恢复再改"
+msgstr "该页面位于回收站中，请先恢复后再修改"
 
 msgid "This question has no answer key. You can only mark it complete."
-msgstr "这道题没有答案，只能标做完"
+msgstr "这道题没有答案，仅可标记为已完成"
 
 msgid "This page has not been started."
-msgstr "这一页还没开始"
+msgstr "本页尚未开始"
 
 msgid "This page is in the trash. Restore or rewrite it before continuing."
-msgstr "这一页在回收站里，要先重新写"
+msgstr "该页面位于回收站中，请先重新生成"
 
 msgid "This learning goal has been taken back."
-msgstr "这个目标已经收回了"
+msgstr "该目标已收回"
 
 msgid "Code changes are disabled. Enable them in settings before approving."
 msgstr "代码修改已关闭，请先在设置中启用后再确认"
 
 msgid "页面在提议之后改过了，这条修改已作废，不会覆盖新版本"
-msgstr "页面在提议之后改过了，这条修改已作废，不会覆盖新版本"
+msgstr "页面在提议后已有修改，此条修改已作废，不会覆盖新版本"
 
 msgctxt "evoui"
 msgid "深入一点"
@@ -4512,11 +4512,11 @@ msgstr "，Shift + 滚轮或拖动左右移动"
 
 msgctxt "evoui"
 msgid "点一下隐藏这条"
-msgstr "点一下隐藏这条"
+msgstr "点击隐藏此项"
 
 msgctxt "evoui"
 msgid "点一下显示这条"
-msgstr "点一下显示这条"
+msgstr "点击显示此项"
 
 msgctxt "evoui"
 msgid "合计"
@@ -4528,11 +4528,11 @@ msgstr "检查答案"
 
 msgctxt "evoui"
 msgid "对。"
-msgstr "对。"
+msgstr "正确。"
 
 msgctxt "evoui"
 msgid "不对。"
-msgstr "不对。"
+msgstr "不正确。"
 
 msgctxt "evoui"
 msgid "收起提示"
@@ -4594,12 +4594,12 @@ msgstr "全部答对"
 
 msgctxt "evoui"
 msgid "这一轮没有答对的题"
-msgstr "这一轮没有答对的题"
+msgstr "本轮无答对的题目"
 
 #, python-brace-format
 msgctxt "evoui"
 msgid "答对 {0} 题，错 {1} 题"
-msgstr "答对 {0} 题，错 {1} 题"
+msgstr "答对 {0} 题，答错 {1} 题"
 
 msgctxt "evoui"
 msgid "答对"
@@ -4617,12 +4617,12 @@ msgstr "正确答案：{0}"
 #, python-brace-format
 msgctxt "evoui"
 msgid "你选了 {0}{1}。{2}"
-msgstr "你选了 {0}{1}。{2}"
+msgstr "你选择了 {0}{1}。{2}"
 
 #, python-brace-format
 msgctxt "evoui"
 msgid "，漏了 {0}"
-msgstr "，漏了 {0}"
+msgstr "，遗漏了 {0}"
 
 msgctxt "evoui"
 msgid "重新开始"
@@ -4631,14 +4631,6 @@ msgstr "重新开始"
 msgctxt "evoui"
 msgid "只做错题"
 msgstr "只做错题"
-
-msgctxt "evoui"
-msgid "已请求新的一套"
-msgstr "已请求新的一套"
-
-msgctxt "evoui"
-msgid "再来一套"
-msgstr "再来一套"
 
 msgctxt "evoui"
 msgid "点击翻面"
@@ -4711,16 +4703,16 @@ msgstr " · 复习没记住的"
 
 msgctxt "evoui"
 msgid "全部记住了"
-msgstr "全部记住了"
+msgstr "已全部记住"
 
 msgctxt "evoui"
 msgid "还不太熟，再练一轮"
-msgstr "还不太熟，再练一轮"
+msgstr "尚未熟练，建议再练一轮"
 
 #, python-brace-format
 msgctxt "evoui"
 msgid "记住了 {0}%"
-msgstr "记住了 {0}%"
+msgstr "已记住 {0}%"
 
 #, python-brace-format
 msgctxt "evoui"
@@ -4733,24 +4725,16 @@ msgid "复习 {0} 张没记住的"
 msgstr "复习 {0} 张没记住的"
 
 msgctxt "evoui"
-msgid "已请求更多卡片"
-msgstr "已请求更多卡片"
-
-msgctxt "evoui"
-msgid "更多卡片"
-msgstr "更多卡片"
-
-msgctxt "evoui"
 msgid "再遮住"
-msgstr "再遮住"
+msgstr "重新遮挡"
 
 msgctxt "evoui"
 msgid "已遮住"
-msgstr "已遮住"
+msgstr "已遮挡"
 
 msgctxt "evoui"
 msgid "完成上面的练习后显示"
-msgstr "完成上面的练习后显示"
+msgstr "完成上方练习后显示"
 
 #, python-brace-format
 msgctxt "evoui"
@@ -4837,7 +4821,7 @@ msgstr "播放器"
 
 msgctxt "evoui"
 msgid "不对"
-msgstr "不对"
+msgstr "不正确"
 
 msgctxt "evoui"
 msgid "正确答案"
@@ -4857,7 +4841,7 @@ msgstr "选项"
 
 msgctxt "evoui"
 msgid "不对，正确答案是"
-msgstr "不对，正确答案是"
+msgstr "不正确，正确答案是"
 
 msgctxt "evoui"
 msgid "空"
@@ -4865,11 +4849,11 @@ msgstr "空"
 
 msgctxt "evoui"
 msgid "对："
-msgstr "对："
+msgstr "正确："
 
 msgctxt "evoui"
 msgid "错："
-msgstr "错："
+msgstr "错误："
 
 msgctxt "evoui"
 msgid "拼句"
@@ -4885,7 +4869,7 @@ msgstr "词库"
 
 msgctxt "evoui"
 msgid "不对，正确的句子是："
-msgstr "不对，正确的句子是："
+msgstr "不正确，正确的句子是："
 
 #, python-brace-format
 msgctxt "evoui"
@@ -4894,7 +4878,7 @@ msgstr "第 {0} 个空：{1}"
 
 msgctxt "evoui"
 msgid "撤销了「"
-msgstr "撤销了「"
+msgstr "已撤销「"
 
 #, python-brace-format
 msgctxt "evoui"
@@ -4915,7 +4899,7 @@ msgstr "下一页"
 
 msgctxt "evoui"
 msgid "做完这一页的练习再继续"
-msgstr "做完这一页的练习再继续"
+msgstr "请完成本页练习后再继续"
 
 #, python-brace-format
 msgctxt "evoui"
@@ -4941,7 +4925,7 @@ msgstr "重新载入"
 
 msgctxt "evoui"
 msgid "小程序没有加载出来，这是文字版："
-msgstr "小程序没有加载出来，这是文字版："
+msgstr "小程序未能加载，以下为文字版："
 
 msgctxt "evoui"
 msgid "已选："
@@ -4949,51 +4933,51 @@ msgstr "已选："
 
 msgctxt "evoui"
 msgid "交互出错，改显示文字："
-msgstr "交互出错，改显示文字："
+msgstr "交互加载出错，已切换为文字显示："
 
 msgid "The deletion could not be completed. Try again."
-msgstr "删除没完成，请再试一次"
+msgstr "未能完成删除，请重试"
 
 msgid "用新方法回头猜你最近做过的题，猜得比现在的方法更准"
-msgstr "用新方法回头猜你最近做过的题，猜得比现在的方法更准"
+msgstr "使用新方法回测你最近做过的题目，预测结果比当前方法更准确"
 
 msgid "An improvement run is already in progress."
-msgstr "改进正在进行中"
+msgstr "正在进行改进"
 
 msgid "This content changed before the feedback could be applied. Refresh and try again."
-msgstr "这部分内容已在别处修改，反馈没有应用，请刷新后重试"
+msgstr "该部分内容已在别处修改，反馈未应用，请刷新后重试"
 
 msgid "Every page on this path has already been started."
-msgstr "这条路径的页都已经开始了"
+msgstr "该路径上的页面均已开始"
 
 #, python-brace-format
 msgid "The file is too large. The limit is {limit} MB."
-msgstr "文件太大了，上限 {limit} MB"
+msgstr "文件过大，上限为 {limit} MB"
 
 msgid "A material name cannot be empty."
-msgstr "名字不能为空"
+msgstr "名称不能为空"
 
 #, python-brace-format
 msgid "A material name can contain at most {limit} characters."
-msgstr "名字太长了，最多 {limit} 字"
+msgstr "名称过长，最多 {limit} 字"
 
 msgid "The model could not organize this goal. Switch models and try again."
-msgstr "模型这次没分好，没法拆这个目标，请切换模型重试"
+msgstr "模型本次未能合理拆分该目标，请切换模型重试"
 
 msgid "Checking deletion records. Try again shortly."
 msgstr "正在核对删除记录"
 
 msgid "You usually recalled the material after a few days."
-msgstr "你隔几天复习大多还记得"
+msgstr "你间隔数日复习时大多仍能记住"
 
 msgid "You often forgot the material after a few days."
-msgstr "你隔几天复习常常已经忘了"
+msgstr "你间隔数日复习时往往已遗忘"
 
 msgid "Previous mastery estimates were too confident; this adjusts them."
-msgstr "之前总觉得你比实际更会，这样调一下更准"
+msgstr "此前对你的掌握程度估计偏高，调整后更准确"
 
 msgid "Previous mastery estimates were too low; this adjusts them."
-msgstr "之前总觉得你比实际更不会，这样调一下更准"
+msgstr "此前对你的掌握程度估计偏低，调整后更准确"
 
 #, python-brace-format
 msgid "Confirmation prediction error {value}"
@@ -5017,11 +5001,11 @@ msgstr "提议方法"
 
 #, python-brace-format
 msgid "Updated {count} teaching rules"
-msgstr "改了 {count} 条讲解规则"
+msgstr "已修改 {count} 条讲解规则"
 
 #, python-brace-format
 msgid "Future pages: {effect}"
-msgstr "以后的页面：{effect}"
+msgstr "后续页面：{effect}"
 
 msgid "Runtime settings"
 msgstr "运行设置"
@@ -5040,7 +5024,7 @@ msgstr "正在创建「{title}」页面"
 
 #, python-brace-format
 msgid "Created page: {title}"
-msgstr "创建了「{title}」页面"
+msgstr "已创建「{title}」页面"
 
 #, python-brace-format
 msgid "Sections {a}–{b}"
@@ -5051,7 +5035,7 @@ msgstr "不知道"
 
 #, python-brace-format
 msgid "Question: {stem}\nOptions:\n{options}\nMy answer: {chosen}\nCorrect answer: {answer}"
-msgstr "题目：{stem}\n选项：\n{options}\n我选的：{chosen}\n正确答案：{answer}"
+msgstr "题目：{stem}\n选项：\n{options}\n我的选择：{chosen}\n正确答案：{answer}"
 
 #, python-brace-format
 msgid "Recall prompt: {cue}\nMy recall: {chosen}"
@@ -5062,3 +5046,15 @@ msgstr "构建中断（服务重启）"
 
 msgid "The service restarted before this round finished."
 msgstr "服务重启，轮次中断"
+
+msgid "This answer already has a follow-up."
+msgstr "这道题已选择过「为什么答错」"
+
+msgid "This answer already has a confidence choice."
+msgstr "这道题已选择过把握程度"
+
+msgid "This question cannot be answered on the page."
+msgstr "这道题不可在页面上作答"
+
+msgid "That choice does not fit this question."
+msgstr "所选选项与该题不匹配"

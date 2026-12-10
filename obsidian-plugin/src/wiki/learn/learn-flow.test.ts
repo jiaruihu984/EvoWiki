@@ -141,8 +141,8 @@ describe("LearnFlow on the reshaped fake (the real big-goal contract)", () => {
 describe("LearnFlow fails closed with a plain notice", () => {
   const draft = async (api: FakeGoalApi) => { const r = run(api); await opened(r.flow, "g"); return r; };
   it.each([
-    [new ApiError(409, "x"), "这一块已经排好了页面。"],
-    [new ApiError(404, "x"), "找不到这个领域了，重新开始试试。"],
+    [new ApiError(409, "x"), "该部分已规划好页面。"],
+    [new ApiError(404, "x"), "未找到该领域，请重新开始。"],
     [new ApiError(503, "x"), "请切换模型重试"],
     [new ApiError(429, "x"), WIKI_COPY.budget],
     [new OfflineError(), WIKI_COPY.offline],
@@ -163,11 +163,11 @@ describe("LearnFlow fails closed with a plain notice", () => {
     const r = last();
     r.questions.forEach((q) => flow.pick(r, q.index, 0));
     await flow.submit(r);
-    expect(fails).toEqual(["这一轮已经过期了，重新开始试试。"]);
+    expect(fails).toEqual(["本轮已过期，请重新开始。"]);
     expect(r.open).toBe(true);
   });
 
-  it("开始 with no assistant → 助手没连上, the form stays", async () => {
+  it("开始 with no assistant → 未连接到助手, the form stays", async () => {
     const { flow, fails } = run(new FakeGoalApi());
     await flow.start("g", "");
     expect(fails).toEqual([LEARN_COPY.noAssistant]);
@@ -236,7 +236,7 @@ describe("LearnFlow: chat-first blocks (spec 2026-10-23, app.js startBlocks / bl
     flow.goalRow(rowOf({}));
     flow.goalRow(rowOf({ phase: "live", result: null }));
     await flush();
-    expect(fails).toEqual(["目标建好了，但没能打开。可以在知识图谱里找到它。"]);
+    expect(fails).toEqual(["目标已创建，但未能打开，可在知识图谱中查找。"]);
     expect(flow.state.stage).toBe("blocks");
     flow.goalRow(rowOf({ phase: "rejected" }));
     expect([flow.state.stage, flow.state.blocks, flow.state.map]).toEqual(["goal", [], null]);
@@ -246,14 +246,14 @@ describe("LearnFlow: chat-first blocks (spec 2026-10-23, app.js startBlocks / bl
     const a = chat();
     void a.flow.start("我要学黑壳虾", "");
     a.finish(false); await flush();
-    expect([a.flow.state.stage, a.fails]).toEqual(["goal", ["没发出去。可以再点一次开始。"]]);
+    expect([a.flow.state.stage, a.fails]).toEqual(["goal", ["未能发送，请再次点击开始。"]]);
     const b = chat();
     void b.flow.start("我要学黑壳虾", "");
     b.finish(true); await flush();
     expect(b.flow.state.stage).toBe("blocks");
     const c = run(new FakeGoalApi({ roundMs: 0 }), { startChat: () => null });
     await c.flow.start("我要学黑壳虾", "");
-    expect([c.flow.state.stage, c.fails]).toEqual(["goal", ["没发出去。可以再点一次开始。"]]);
+    expect([c.flow.state.stage, c.fails]).toEqual(["goal", ["未能发送，请再次点击开始。"]]);
   });
 
   it("学习路径 edits: a move shows at once and is put back when refused; 删除 answers the undo record, 撤销 restores", async () => {
@@ -292,7 +292,7 @@ describe("LearnFlow: chat-first blocks (spec 2026-10-23, app.js startBlocks / bl
     expect(fails).toEqual(["这一块正在诊断，先答完或跳过"]);
   });
 
-  it("进入 splits the block (splitting meanwhile), then its pages; page edits, 拆成多页 (parts are not split again) and undo", async () => {
+  it("进入 splits the block (splitting meanwhile), then its pages; page edits, 拆分为多页 (parts are not split again) and undo", async () => {
     const api = new FakeGoalApi({ roundMs: 0, splitMs: 5 });
     const { flow } = run(api);
     await opened(flow, "我要学黑壳虾");
@@ -369,13 +369,13 @@ describe("a request lost to a backend restart (「为什么点了进入没反应
     const { flow, fails } = run(api);
     const ids = await opened(flow, "g");
     await flow.enter("ev");
-    expect(fails).toEqual(["正在摸底，先答完或跳过。"]);
+    expect(fails).toEqual(["正在进行摸底，请先完成作答或跳过。"]);
     let release!: () => void;
     vi.spyOn(api, "answer").mockImplementation(() => new Promise((ok) => { release = () => ok(out({ map_id: ids.mapId })); }));
     const skipping = flow.skip();
     await flush();
     await flow.enter("ev");
-    expect(fails[1]).toBe("上一步还没做完，等它做完再开始。");
+    expect(fails[1]).toBe("上一步尚未完成，请等待完成后再开始。");
     release(); await skipping;
   });
 
@@ -450,7 +450,7 @@ describe("on-demand decomposition (spec 2026-10-28 §2.2): entering shows a node
     expect(api.calls.filter((c) => c === "enter:A2")).toHaveLength(1);
   });
 
-  it("继续拆细 posts the split with this goal's map; the point becomes a sub-block (进入 shows its parts), nothing entered", async () => {
+  it("继续细分 posts the split with this goal's map; the point becomes a sub-block (进入 shows its parts), nothing entered", async () => {
     const { api, flow, fails } = await nested();
     await flow.enter("A");
     const splitting = flow.splitPart("A2");
@@ -579,4 +579,18 @@ it("refresh during a map write cannot apply an unconfirmed snapshot", async () =
   await flow.refreshMap(); expect(get).not.toHaveBeenCalled();
   release(); await save;
   expect(flow.state.map!.nodes.some((n) => n.name === "Saved")).toBe(true);
+});
+
+it("a map edit made while another is out waits for it and is sent after it, not dropped", async () => {
+  const api = new FakeGoalApi({ roundMs: 0 }); const { flow } = run(api);
+  await opened(flow, "g"); await flow.skip();
+  const original = api.editMap.bind(api);
+  let release!: () => void;
+  vi.spyOn(api, "editMap").mockImplementationOnce(async (id, ops) => {
+    await new Promise<void>((r) => { release = r; }); return original(id, ops);
+  });
+  const first = flow.addBlock("First"); const second = flow.addBlock("Second");
+  await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+  release(); await Promise.all([first, second]);
+  expect(flow.state.map!.nodes.map((n) => n.name)).toEqual(expect.arrayContaining(["First", "Second"]));
 });

@@ -536,3 +536,25 @@ def test_a_reader_that_keeps_failing_says_so(monkeypatch):
     f, _ = _follow(monkeypatch, _Stream(*([busy],) * (READ_RETRIES + 1)))
     got = list(f)
     assert [e.type for e in got] == ["error"] and got[0].detail == "turn ended without done"
+
+
+def test_dbos_sweep_foreign_cancels_every_kind_of_leftover_but_not_this_version(dbos_env, db_url):
+    """An upgrade's leftovers of any kind (a page run, an import, a wrap-up) would hold their queue
+    slot for good: all of them are cancelled; this version's pending work is left alone."""
+    import psycopg
+    from dbos import DBOS
+
+    from evowiki.agent import dbos_app
+
+    dbos_env(SCRIPT)
+    mine = dbos_app.app_version()
+    rows = [("page:me:p1:1", "other-version"), ("source:me:s1", "other-version"),
+            ("wrapup:me:x", "other-version"), ("page:me:p2:1", mine)]
+    with psycopg.connect(db_url, autocommit=True) as c:
+        for wid, ver in rows:
+            c.execute("insert into dbos.workflow_status (workflow_uuid, status, name, "
+                      "application_version, created_at, updated_at) values (%s, 'ENQUEUED', "
+                      "'x', %s, 0, 0)", (wid, ver))
+    assert sorted(dbos_app.sweep_foreign()) == ["page:me:p1:1", "source:me:s1", "wrapup:me:x"]
+    assert DBOS.retrieve_workflow("page:me:p2:1").get_status().status == "ENQUEUED"
+    assert dbos_app.sweep_foreign() == []

@@ -225,45 +225,45 @@ ESTIMATE_ROUNDS = 3
 STALE_TRIES = 3
 STALE_REASON = "harness"
 
-NOT_DUE = "还没到下一轮"
-NO_DEEP = "没有可用的写页面模型，这一轮跳过"
-SWITCHED_OFF = "「自动改进讲解和助手」关着，这一轮没有运行"
-MONTH_CAP = "本月改进的花费已到上限（已花 ${spent:.2f}，这一轮预计 ${est:.2f}，上限 ${limit:.2f}），这一轮跳过"
-TOO_FEW = "能用的出问题的段只有 {n} 段，至少要 {min} 段，这一轮不改"
-THIN_NOTICE = "这个问题连续两轮证据不足"
-MIXED = "参照和候选是不同的写作模型写的，没法比较"
-REPLAY_FAILED = "重放没写出这一段：{e}"
-TURN_REPLAY_FAILED = "重放没答出这次回答，这一次没法比较"
-TURN_MIXED = "参照和候选是不同的模型答的，没法比较"
-NOT_AFFECTED = "这次改动不影响这类回答，没有重放"
-NOT_SMOKED = "检查只重写前几段，这一段没有重写"
-STALE_PACK = "运行设置在这之后又改过了，这次改动没有应用"
-STALE_SPEC = "讲解规则在这之后又改过了，这次改动没有应用"
-RULE_LOCKED = "这次改动会改到你自己的规则或你删掉过的规则，没有应用"
-RULE_BLOCKED = "这次改动和你的讲解规则冲突，没有应用"
-LEAKED = "这次改动是针对个别内容写的，不是通用设置：{what}"
-REDLINE = "这次改动让红线用例变差了：{what}"
-RESTORES = "评测集上修好了 {n} 条用例（{what}），没有新坏的"
-NO_CASES = "评测集里没有对应这条反馈的用例"
-UNMOVED = "评测集上明显修好 {n} 条，不够说明修好了（p={p:.3f}），也没有新坏的"
-NOT_FINISHED = "红线用例没跑完"     # `evalset_redlines`: a run with no verdict
+NOT_DUE = "尚未到下一轮"
+NO_DEEP = "没有可用的页面写作模型，本轮跳过"
+SWITCHED_OFF = "「自动改进讲解和助手」已关闭，本轮未运行"
+MONTH_CAP = "本月改进花费已达上限（已花费 ${spent:.2f}，本轮预计 ${est:.2f}，上限 ${limit:.2f}），本轮跳过"
+TOO_FEW = "可用的问题段落仅有 {n} 段，至少需要 {min} 段，本轮不修改"
+THIN_NOTICE = "该问题连续两轮证据不足"
+MIXED = "参照和候选由不同的写作模型生成，无法比较"
+REPLAY_FAILED = "重放未能生成该段：{e}"
+TURN_REPLAY_FAILED = "重放未能生成本次回答，无法比较"
+TURN_MIXED = "参照和候选由不同的模型生成，无法比较"
+NOT_AFFECTED = "本次改动不影响此类回答，未重放"
+NOT_SMOKED = "检查仅重写前几段，本段未重写"
+STALE_PACK = "运行设置此后已有修改，本次改动未应用"
+STALE_SPEC = "讲解规则此后已有修改，本次改动未应用"
+RULE_LOCKED = "本次改动涉及你自定义或曾删除的规则，未应用"
+RULE_BLOCKED = "本次改动与你的讲解规则冲突，未应用"
+LEAKED = "本次改动仅针对个别内容，并非通用设置：{what}"
+REDLINE = "本次改动导致红线用例表现下降：{what}"
+RESTORES = "评测集中修复了 {n} 条用例（{what}），无新增失败"
+NO_CASES = "评测集中没有与该反馈对应的用例"
+UNMOVED = "评测集中有 {n} 条明显修复，尚不足以证明修复有效（p={p:.3f}），无新增失败"
+NOT_FINISHED = "红线用例未运行完毕"     # `evalset_redlines`: a run with no verdict
 NO_BASELINE = "红线用例没有可比的基线"
-NO_REDLINES = "这次没有跑回归用例。"
-ERROR = "这一轮出错了（{kind}），没有改动"
-APPLIED_ERROR = "改动已经应用（{cid}），但这一轮的记录出错了（{kind}）"
-ASKED_ERROR = "改动已经提交等你批准（{cid}），但这一轮的记录出错了（{kind}）"
-SPEC_LEFT = ("这一轮出错了（{kind}），运行设置没有改；但讲解规则第 {version} 版没能撤回，"
-             "里面还留着这次的讲解规则改动")
-NO_RENDER = "没有渲染检查，不能加交互块示例或组件预设"
-NO_LEDGER = "这次改动要你批准，但没有地方提交给你，这一轮不改"
-PATCH_OFF = "代码修改的开关已经关了，这次代码修改没有做"
-PATCH_NO_TIER = "写代码修改选的模型档现在用不了，这次代码修改没有做"
-PATCH_ERROR = "做这次代码修改时出错了，没有交给你审"
-PATCH_NOT_PROMOTED = "关卡通过了，但这次代码修改没能提交给你审"
+NO_REDLINES = "本次未运行回归用例。"
+ERROR = "本轮出错（{kind}），未作改动"
+APPLIED_ERROR = "改动已应用（{cid}），但本轮记录出错（{kind}）"
+ASKED_ERROR = "改动已提交（{cid}），待你批准，但本轮记录出错（{kind}）"
+SPEC_LEFT = ("本轮出错（{kind}），运行设置未修改；但讲解规则第 {version} 版未能撤回，"
+             "仍保留本次改动")
+NO_RENDER = "缺少渲染检查，无法添加交互块示例或组件预设"
+NO_LEDGER = "本次改动需要你批准，但无提交入口，本轮不修改"
+PATCH_OFF = "代码修改开关已关闭，本次修改未执行"
+PATCH_NO_TIER = "代码修改所选的模型档位当前不可用，本次修改未执行"
+PATCH_ERROR = "执行本次代码修改时出错，未提交审核"
+PATCH_NOT_PROMOTED = "关卡已通过，但本次代码修改未能提交审核"
 PATCH_STEPS = ("applied", "asked", "failed", "no_change")   # key-path ends that run step 6b
-TOOL_NOT_PROMOTED = "造好的工具没能上线，这次改动没有应用"
-TOOL_GONE = "这个工具已经不能用了"
-FORGE_NO_TIER = "造工具选的模型档现在用不了"
+TOOL_NOT_PROMOTED = "新建的工具未能上线，本次改动未应用"
+TOOL_GONE = "该工具已不可用"
+FORGE_NO_TIER = "创建工具所选的模型档位当前不可用"
 
 Status = Literal["applied", "asked", "thin", "failed", "no_change", "skipped", "error"]
 
@@ -454,7 +454,7 @@ def _before(diff: PackDiff, pack: HarnessPack) -> dict[str, Value | None]:
 
 def _why(text: str) -> str:
     first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
-    return plain_names(first or "改进者根据这一轮的反馈改的")
+    return plain_names(first or "改进者根据本轮反馈所作修改")
 
 
 def _lines(diff: PackDiff, before: Mapping[str, Value | None],
@@ -488,7 +488,7 @@ def _lines(diff: PackDiff, before: Mapping[str, Value | None],
                                          cost if costed(o.name) else "", titles)))
     out += [line("add", f"讲解规则：{s.text}") for s in diff.spec_ops
             if isinstance(s, SpecPatchOp) and s.text]
-    out += [line("add", f"以后的页面：{param_effect(s.path, int(s.value))}")
+    out += [line("add", f"后续页面：{param_effect(s.path, int(s.value))}")
             for s in diff.spec_ops if isinstance(s, ParamPatchOp)]
     return out
 
@@ -499,10 +499,10 @@ def _evidence_words(evidence: dict | None) -> str:
         return (evidence or {}).get("task_says", "")
     b = evidence["beside"]
     n = b["wins"] + b["losses"] + b["ties"]
-    ratio = "" if b.get("len_ratio") is None else f"写出来的长度是现在的 {b['len_ratio']:.1f} 倍。"
-    cost = "" if b.get("cost_ratio") is None else f"花费是现在的 {b['cost_ratio']:.1f} 倍。"
+    ratio = "" if b.get("len_ratio") is None else f"输出长度为当前的 {b['len_ratio']:.1f} 倍。"
+    cost = "" if b.get("cost_ratio") is None else f"花费为当前的 {b['cost_ratio']:.1f} 倍。"
     task = evidence.get("task_says", "")
-    return f"{task}{'。' if task else ''}重放试写了 {n} 段，{b['wins']} 段更好，{b['losses']} 段更差，其余差不多。{ratio}{cost}"
+    return f"{task}{'。' if task else ''}重放试写 {n} 段：{b['wins']} 段更好，{b['losses']} 段更差，其余相当。{ratio}{cost}"
 
 
 def ledger_key(user_id: str, change_id: str) -> str:
@@ -858,6 +858,14 @@ def worth_review(sessions: "SessionStore", ledger: ActionLedgerView | None, gate
     return worth_a_round(remarks, gateway, user_id, strict=strict, source_nodes=sorted(source_nodes_))
 
 
+def _own_judge(gateway: Gateway, account: Account) -> ModelRef | None:
+    """The model the user picked for RSI (its area pick, else the good tier): the judge on a one-vendor app."""
+    try:
+        return gateway.route_ref("generator", account, judge_mod.JUDGE_PURPOSE)
+    except ValueError:                  # ModelUnavailableError: no judge, the round skips with judge_for's reason
+        return None
+
+
 class _Round:
     def __init__(self, user_id: str, deps: RoundDeps, now: datetime, eval_attempts: list[dict[str, Any]]):
         self.user_id, self.deps, self.now = user_id, deps, now
@@ -865,6 +873,8 @@ class _Round:
         self.change_id: str | None = None          # set once a change is applied or asked
         self.asked = False                         # the change waits for the user's approval
         self.account = Account(user_id=user_id, group=GROUP)
+        if deps.judges.same_vendor and deps.gateway is not None:
+            self.deps = replace(deps, judges=replace(deps.judges, own=_own_judge(deps.gateway, self.account)))
         llm = deps.deep.llm if deps.deep is not None else None
         self.log: _RecordingLog | None = _RecordingLog(llm.log) if llm is not None else None
         self.eval_attempts = eval_attempts
@@ -1079,7 +1089,7 @@ class _Round:
             self._patch = _PatchCtx(comp.patch, cs, signals, base_pack, base_spec, rdeps,
                                     comp.decision)
         if comp.decision == "none" or comp.chosen is None:
-            return self.end("no_change", comp.rationale or "改进者决定这一轮不改")
+            return self.end("no_change", comp.rationale or "改进者决定本轮不修改")
         diff = comp.chosen
         before = _before(diff, base_pack)
         stored = diff_to_json(diff, before, base_spec.version if diff.spec_ops else None)
@@ -1153,7 +1163,7 @@ class _Round:
             cid = self.change_id = self._ask(diff, before, stored, why, costs,
                                              {**(gate_rec.get("evidence") or {}), "task_says": says})
             self.asked = True
-            return self.end("asked", f"检查通过，等你批准：{reason}", change_id=cid)
+            return self.end("asked", f"检查通过，待你批准：{reason}", change_id=cid)
         spec_before = stored["spec_before_version"]
         written: list[dict] = []
 
@@ -1175,7 +1185,7 @@ class _Round:
         _mark(uid, _stale_pages(cs, touched), cid, d, self.now)
         if diff.spec_ops:
             _rule_stale(uid, d, self.now)
-        return self.end("applied", f"已改：{reason}", change_id=cid)
+        return self.end("applied", f"已修改：{reason}", change_id=cid)
 
     def _feedback(self, rejected: Sequence[tuple[Signal, str]]) -> Any:
         """His words and the tools of the turns he complained about (`evalset_relevant.Feedback`)."""
@@ -1323,7 +1333,8 @@ class _Round:
         ref = judge_mod.judge_for(a.writer_provider, self.deps.judges)
         text, more, kind = judge_mod.case_inputs(c.case, signals)
         return judge_mod.compare(c.case, a, b, signals_text=text, asked_for_more=more,
-                                 gw=self.judge_gw(ref), account=self.account, kind=kind)
+                                 gw=self.judge_gw(ref), account=self.account, kind=kind,
+                                 same_vendor=ref == self.deps.judges.own)
 
     def _cases(self, cs: CaseSet, final_unusable: Sequence[tuple[str, str]],
                skipped: Sequence[tuple[str, str]] = (), *, held: Sequence[Case] = ()) -> dict:
@@ -1372,8 +1383,12 @@ class _Round:
             why = TURN_REPLAY_FAILED if case.kind == "assistant" else REPLAY_FAILED.format(e=e)
             log.warning("harness round %s of %s: the candidate's replay of %s failed: %r",
                         self.round_id, self.user_id, case.case_id, e)
-            if b_out is None:
+            # the provider failed or the budget ran out, not the candidate: it says nothing about the change
+            down = isinstance(e, ReplayFailed) and e.failure in ("llm_unavailable", "budget_exceeded")
+            if b_out is None and not down:
                 b_out = current()
+            if down:
+                return None, [(case.case_id, why)], []
             if isinstance(b_out, Exception):
                 log.warning("harness round %s of %s: the current pack's replay of %s failed too: "
                             "%r", self.round_id, self.user_id, case.case_id, b_out)
@@ -1390,7 +1405,8 @@ class _Round:
         ref = judge_mod.judge_for(a.writer_provider, self.deps.judges)      # JudgeUnavailable
         text, more, kind = judge_mod.case_inputs(case, signals)
         cmp = judge_mod.compare(case, a, b, signals_text=text, asked_for_more=more,
-                                gw=self.judge_gw(ref), account=self.account, kind=kind)
+                                gw=self.judge_gw(ref), account=self.account, kind=kind,
+                                same_vendor=ref == self.deps.judges.own)
         self.comparisons[cmp.cmp_id] = _cmp_json(cmp, True)
         return cmp
 

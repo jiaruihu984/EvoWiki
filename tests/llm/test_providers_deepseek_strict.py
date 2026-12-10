@@ -172,7 +172,7 @@ def test_outline_optional_nested_check_keeps_null_and_drops_defaults():
     assert params["required"] == ["profile", "assumed", "sections"]
     assert section["required"] == list(section["properties"])
     assert check["anyOf"][1] == {"type": "null"}
-    assert check["anyOf"][0]["required"] == ["cell", "stem", "options", "answer"]
+    assert check["anyOf"][0]["required"] == ["cell", "stem", "options", "answer", "misconceptions"]
     assert "default" not in json.dumps(params)
     assert _parse(DraftOutline, resp.raw_output) == DraftOutline()
 

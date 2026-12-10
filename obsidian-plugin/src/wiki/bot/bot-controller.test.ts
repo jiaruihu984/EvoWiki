@@ -199,7 +199,7 @@ describe("Bot cards", () => {
     expect(last(s.notices)).toBe(WIKI_COPY.failed);
   });
 
-  it("资料更新: 更新这 3 页 calls reviseFromSource, reacts accepted and keeps a batch card until the drafts are decided", async () => {
+  it("资料更新 starts the batch and closes it when the ledger contains none of its ids", async () => {
     const s = setup();
     const card: SuggestionOut = { ...todayList0(), suggestion_id: "sg_rv", kind: "source_added", title: "《线性代数讲义》讲到了 3 页已有的内容",
       action: { type: "revise_from_source", source_id: "src1", page_ids: ["p1", "p2", "p3"] } };
@@ -209,7 +209,7 @@ describe("Bot cards", () => {
     await s.c.botStart("sg_rv");
     expect(s.api.calls.filter((x) => x.method === "reviseFromSource").map((x) => x.args)).toEqual([["src1", ["p1", "p2", "p3"]]]);
     expect(s.api.calls.filter((x) => x.method === "botReact").map((x) => x.args)).toEqual([["sg_rv", "accepted"]]);
-    expect(s.c.state.bot.revise["sg_rv"]?.total).toBe(3);
+    expect(s.c.state.bot.revise["sg_rv"]).toBeUndefined();
     expect(s.c.state.bot.hidden).not.toContain("sg_rv");
     s.c.dispose?.();
   });
@@ -265,7 +265,7 @@ describe("Bot cards", () => {
     await flush();
     expect(reviewReacts(s.api)).toEqual(["accepted"]);
     s.c.pauseReview();
-    s.c.startReview();                                       // 今天复习 (the command) comes in here too
+    s.c.startReview();                                       // 今日复习 (the command) comes in here too
     await flush();
     expect(reviewReacts(s.api)).toEqual(["accepted", "accepted"]);
   });
@@ -276,7 +276,7 @@ describe("Bot cards", () => {
     await s.c.botNotInterested("sg_wrong");
     expect(s.c.state.bot.hidden).toContain("sg_wrong");
     const n = last(s.actionNotices);
-    expect(n?.text).toBe("以后会少安排补讲");
+    expect(n?.text).toBe("后续将减少安排补讲");
     expect(n?.actions.map((a) => a.label)).toEqual([BOT_COPY.undo]);
     // The list read drops the card (it was reacted), and the hidden mark with it.
     await s.c.refreshToday(true);
@@ -294,7 +294,7 @@ describe("Bot cards", () => {
     const pid = s.c.state.bot.actions.kind === "ready" ? s.c.state.bot.actions.value.find((a) => a.kind === "preference")?.action_id : undefined;
     expect(pid).toBeDefined();
     expect(s.c.state.rsi.kind === "ready" && s.c.state.rsi.value.some((c) => c.patch_id === pid)).toBe(true);
-    expect(last(s.actionNotices)?.text).toBe("以后会少安排补讲");
+    expect(last(s.actionNotices)?.text).toBe("后续将减少安排补讲");
   });
 
   it("notInterested without a preference_action_id: plain notice, no 撤回", async () => {
@@ -304,7 +304,7 @@ describe("Bot cards", () => {
     vi.spyOn(s.api, "botReact").mockImplementation(async (id, r) => ({ ...(await orig(id, r)), preference_action_id: null }));
     await s.c.botNotInterested("sg_wrong");
     expect(s.actionNotices).toHaveLength(0);
-    expect(s.notices).toContain("以后会少安排补讲");
+    expect(s.notices).toContain("后续将减少安排补讲");
   });
 
   it("减少提醒 records on the server and hides the card by its answer, with or without a listed review_due suggestion", async () => {
@@ -315,7 +315,7 @@ describe("Bot cards", () => {
       await s.c.botNotInterested("review");
       expect(reviewReacts(s.api)).toEqual(["not_interested"]);
       expect(s.c.state.bot.reviewHidden).toBe(true);
-      expect(last(s.actionNotices)?.text).toBe("以后会少提醒复习");
+      expect(last(s.actionNotices)?.text).toBe("后续将减少复习提醒");
       expect(s.c.state.bot.actions.kind === "ready" && s.c.state.bot.actions.value.some((a) => a.summary === "以后少提醒复习" && a.can_undo)).toBe(true);
     }
   });
@@ -473,6 +473,17 @@ describe("Bot re-reads of the change list", () => {
     expect(kinds).not.toContain("loading");
   });
 
+  it("a decided row brings 我的背景 up to date (a fact or a rule may have landed there); a refused one does not", async () => {
+    const profileChanged = vi.fn();
+    const s = setup({ profileChanged });
+    await s.c.refreshToday(true);
+    s.api.failNext("botDecide", new ApiError(409, "moved"));
+    await s.c.botDecide("act_merge1", "approve");
+    expect(profileChanged).not.toHaveBeenCalled();
+    await s.c.botDecide("act_merge1", "approve");
+    expect(profileChanged).toHaveBeenCalledOnce();
+  });
+
   it("refreshes a changed card without approving its replacement", async () => {
     const s = setup();
     await s.c.refreshToday(true);
@@ -619,7 +630,7 @@ describe("Bot settings", () => {
     const s = setup();
     await s.c.loadEngine();
     await s.c.botPause("tomorrow");
-    expect(last(s.notices)).toBe("Bot 暂停到明天 8:00。");
+    expect(last(s.notices)).toBe("Bot 已暂停至明天 8:00。");
     await s.c.botPause("forever");
     expect(last(s.notices)).toBe(BOT_COPY.pausedAlways);
     await s.c.botPause("off");

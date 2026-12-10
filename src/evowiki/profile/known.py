@@ -57,7 +57,7 @@ WORDS: dict[Aspect, tuple[str, ...]] = {
     Aspect.MECHANISM: ("为什么成立", "原理", "推导", "mechanism", "derivation", "why it works"),
 }
 
-NOT_RECORDED = re.compile(r"（没记下：[^）]*）$|\s*\(Not recorded: [^)]*\)$", re.IGNORECASE)
+NOT_RECORDED = re.compile(r"\s*（未能记录：[^）]*）$|\s*\(Not recorded: [^)]*\)$", re.IGNORECASE)
 # A known-aspects line is affirmative evidence, never an uncertainty, question or condition.
 _NOT_AFFIRMATIVE = re.compile(
     r"[?？]|不(?:会|懂|理解|清楚|知道|确定)|没(?:学过|懂|理解)|如果|假如|要是|"
@@ -78,7 +78,7 @@ class Matched:
 
 
 def clean(line: str) -> str:
-    """His line without the 「（没记下：…）」 the note added last time."""
+    """His line without the 「（未能记录：…）」 the note added last time."""
     return NOT_RECORDED.sub("", " ".join(line.split())).strip()
 
 

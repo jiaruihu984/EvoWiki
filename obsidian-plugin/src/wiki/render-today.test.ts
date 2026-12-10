@@ -140,6 +140,19 @@ describe("待办事项 (nextBlock)", () => {
     expect(next(root).querySelector("[data-role=next-empty]")?.textContent).toBe("暂无待办");
   });
 
+  it.each([["llm_failed", "生成失败"], ["cancelled", "已停止"]])("shows %s alongside other tasks, and opens without starting another write", (failure, label) => {
+    const failed: StepOut = { ...stepOf(pcaCard), kind: "failed", failure, page_id: "p1" };
+    const { root, a } = draw(today([item("a")], { ...botReady(), progress: { kind: "ready", value: { today: failed, goals: [] } } }));
+    const sec = next(root);
+    expect(sec.textContent).toContain(label);
+    expect(sec.textContent).not.toContain(failure);
+    const open = sec.querySelector<HTMLButtonElement>("button[data-action=open-page]")!;
+    expect(open.textContent).toBe("打开");
+    open.click();
+    expect(a.openWikiPage).toHaveBeenCalledWith("p1");
+    expect(a.continueLearning).not.toHaveBeenCalled();
+  });
+
   it("no cards and every goal done: the 今天的学习已完成 box", () => {
     const { root } = draw(today([], { paths: [{ ...pcaCard, next_index: null }], plan: true, review: { finished: true }, ...botReady() }));
     expect(next(root).querySelector(".ew-alldone")?.textContent).toBe("今天的学习已完成");
@@ -153,13 +166,13 @@ describe("待办事项 (nextBlock)", () => {
     expect(next(root).querySelector("[data-role=next-empty]")).toBeNull();
   });
 
-  it("a failed read (server reachable) says so once in this block (.ew-muted 没能读到， + .ew-btn.ew-link 重试); never the all-done box", () => {
+  it("a failed read (server reachable) says so once in this block (.ew-muted 未能读取， + .ew-btn.ew-link 重试); never the all-done box", () => {
     const s = today([], { paths: [pcaCard], ...botReady() });
     const { root, a } = draw({ ...s, review: { ...s.review, today: err } });
     const sec = next(root);
     const line = sec.querySelector<HTMLElement>("[data-role=next-error]")!;
     expect(line.className).toBe("ew-muted");
-    expect(line.textContent).toBe("没能读到，重试");
+    expect(line.textContent).toBe("未能读取，重试");
     const retry = btn(line, "button");
     expect([retry.className, retry.textContent]).toEqual(["ew-btn ew-link", "重试"]);
     retry.click();
@@ -203,7 +216,7 @@ describe("in-place review (reviewCard)", () => {
     expect(a.revealCue).toHaveBeenCalledWith("a");
   });
 
-  it("after 看答案: .ew-tipcard (the card's answer, as Markdown), 跳到这一节, .ew-grades 忘了 / 模糊 / 熟悉 → gradeReview", () => {
+  it("after 看答案: .ew-tipcard (the card's answer, as Markdown), 跳转至这一节, .ew-grades 忘了 / 模糊 / 熟悉 → gradeReview", () => {
     const { root, a } = draw(today([item("a")], { review: { ...active, revealed: ["a"] } }));
     expect(root.querySelector(".ew-tipcard")?.textContent).toBe("正文a");
     btn(root, "[data-action=review-to-section]").click();
@@ -217,7 +230,7 @@ describe("in-place review (reviewCard)", () => {
   });
 
   it("a graded cue: no result line, just primary 下一张 / 完成 (no follow-ups)", () => {
-    const line = { text: "记下了。你对「均值」比之前更有把握了。", tone: "ok" } as const;
+    const line = { text: "已记录。你对「均值」比之前更有把握了。", tone: "ok" } as const;
     const result = { band: { cell: "a", from: "likely", to: "known" }, grade: "recalled", correct: null, correctIndex: null, choice: null, line } as const;
     const { root, a } = draw(today([item("a"), item("b")], { review: { ...active, revealed: ["a"], results: { a: result } } }));
     expect(root.querySelector(".ew-res, .ew-okline")).toBeNull();
@@ -255,11 +268,11 @@ describe("in-place review (reviewCard)", () => {
     expect(wrong.querySelector(".ew-res")).toBeNull();
     const f = wrong.querySelector<HTMLElement>("[data-role=followup]")!;
     expect(f.className).toBe("ew-follow");
-    expect(btns(f, ".ew-row > button").map((b) => b.textContent)).toEqual(["粗心答错", "现在会了", "还没掌握"]);
+    expect(btns(f, ".ew-row > button").map((b) => b.textContent)).toEqual(["粗心答错", "现已掌握", "尚未掌握"]);
     expect(f.nextElementSibling?.getAttribute("data-action")).toBe("review-next");
     const idk = draw(today([check("k")], { review: { ...active, results: res(-1, false) } })).root;
     expect(idk.querySelector(".ew-res")).toBeNull();
-    expect(btns(idk, "[data-role=followup] .ew-row > button").map((b) => b.textContent)).toEqual(["现在会了", "还没掌握"]);
+    expect(btns(idk, "[data-role=followup] .ew-row > button").map((b) => b.textContent)).toEqual(["现已掌握", "尚未掌握"]);
     expect(btns(idk, ".ew-opts > button")[3]!.className).toBe("ew-o ew-idk ew-wrong");
     const right = draw(today([check("k")], { review: { ...active, results: res(0, true) } })).root;
     expect(right.querySelector(".ew-res")).toBeNull();
@@ -275,7 +288,7 @@ describe("in-place review (reviewCard)", () => {
     expect(f.querySelector(".ew-res, .ew-muted")).toBeNull();
     const row = btns(f, ".ew-row > button");
     expect(row.map((b) => [b.textContent, b.getAttribute("aria-pressed"), b.disabled])).toEqual([
-      ["粗心答错", null, true], ["现在会了", null, true], ["还没掌握", "true", false]]);
+      ["粗心答错", null, true], ["现已掌握", null, true], ["尚未掌握", "true", false]]);
     expect(f.querySelector("button.ew-lk")).toBeNull();      // 看不懂 only goes to the assistant: no 去复习 link
     const slip = { kind: "done", choice: "slip", note: "" } as const;
     const s2 = draw(today([check("k")], { review: { ...active, results: res }, followups: { "card:card-k": slip } })).root;
@@ -308,8 +321,8 @@ describe("in-place review (reviewCard)", () => {
   });
 
   it("a failed grade: its plain line (.ew-muted) in the card", () => {
-    const { root } = draw(today([item("a")], { review: { ...active, note: { text: "没能完成，请再试一次。", tone: "error" } } }));
-    expect(root.querySelector("[data-role=review-error]")?.textContent).toBe("没能完成，请再试一次。");
+    const { root } = draw(today([item("a")], { review: { ...active, note: { text: "未能完成，请重试。", tone: "error" } } }));
+    expect(root.querySelector("[data-role=review-error]")?.textContent).toBe("未能完成，请重试。");
   });
 });
 
@@ -399,7 +412,7 @@ describe("review polish: progress bar, right-answer pop, okline", () => {
   const res = (cell: string, choice: number, correct: boolean) => ({ [cell]: { band: { cell, from: "likely", to: "shaky" }, grade: null, correct, correctIndex: 0, choice,
     line: { text: "x", tone: "ok" } } }) as never;
   const cueRes = (cell: string, grade: string) => ({ [cell]: { band: { cell, from: "likely", to: "known" }, grade, correct: null, correctIndex: null, choice: null,
-    line: { text: "记下了。", tone: "ok" } } }) as never;
+    line: { text: "已记录。", tone: "ok" } } }) as never;
   const frames = (): Promise<void> => new Promise((r) => { requestAnimationFrame(() => { requestAnimationFrame(() => { r(); }); }); });
 
   it("the bar is the first child, .ew-rvbar > i; 1 of 3 answered = 33.33%; it starts at the old width and slides on the next frame", async () => {

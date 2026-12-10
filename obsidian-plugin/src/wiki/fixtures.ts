@@ -122,11 +122,11 @@ export const OUTLINE_PCA: OutlineFixture = {
   profile: "你学过方差，PCA 还是新的。", assumed: [],
   sections: [
     { id: "s1", heading: "PCA 用来做什么", role: "organizer", cells: ["c5.purpose"], cue: "把很多相关的列压成少数几个方向",
-      body: "数据有几十列、彼此又相关时，**PCA** 找出少数几个新方向，用它们代替原来的列，信息丢得最少。", why: "PCA 的用途还没测过：开头一句带过" },
+      body: "数据有几十列、彼此又相关时，**PCA** 找出少数几个新方向，用它们代替原来的列，信息丢得最少。", why: "PCA 的用途尚未测评：开头一句带过" },
     { id: "s2", heading: "回顾：方差", role: "recap", cells: ["c3.notation", "c3.procedure"], cue: "方差是平方偏差的平均",
       body: "方差 `σ² = Σ(x − μ)² / n` 衡量数据散开的程度。PCA 找的就是让投影后方差最大的方向。", why: "方差的计算你现在是模糊 → 提醒卡" },
     { id: "s3", heading: "主成分怎么求", role: "explain", cells: ["c5.term", "c5.procedure"], cue: "先标准化，再找方差最大的方向",
-      body: "先把每列做 z-score 标准化，再算协方差矩阵，它的特征向量就是主成分，特征值越大的方向保留的方差越多。", why: "PCA 的计算还没测过：仔细讲" },
+      body: "先把每列做 z-score 标准化，再算协方差矩阵，它的特征向量就是主成分，特征值越大的方向保留的方差越多。", why: "PCA 的计算尚未测评：仔细讲" },
   ],
 };
 export const DEMO_ANSWER = "（演示回答）除以标准差是为了让单位变成“几个标准差”。";
@@ -154,7 +154,7 @@ export const outcomePoint = (changeId: string, at: string, verdict: Verdict): Rs
 
 /**
  * GET /wiki/rsi/changes, newest first. Changes apply by themselves (no awaiting_user any more): pm1 a layer-2 method
- * change (undo works in the fake), pb4 an old declined record (没有采用), pb3 in effect but its rule is not in the
+ * change (undo works in the fake), pb4 an old declined record (未采用), pb3 in effect but its rule is not in the
  * virtual v1 (the fake starts unsaved), so undoing it is the 409 conflict the backend gives when the rule is gone
  * (spec_ops.revert), pa2 in effect and measured helpful (undo works), pb2 rolled back automatically after it made things
  * worse; candidate / gate_failed rows are there for the plugin's filter.
@@ -269,10 +269,10 @@ export const BOT_ACTIONS: readonly ActionOut[] = [
     diff: [{ kind: "ctx", text: "特征向量：被 A 作用后方向不变的向量。" },
       { kind: "add", text: "λ = 1 时，(A − I)v = 0 就是 [[1, 1], [1, 1]] v = 0，得到 v = [1, −1]。" }] }),
   action({ action_id: "act_write_p2", kind: "bot_write", scope: "new_page", level: "auto_undo", status: "executed", source: "bot",
-    summary: "创建了「特征值和特征向量」页面", why: "空闲时写页面：「学会 PCA」的第 2 页", page_id: "p2", decided_at: BOT_AT, can_undo: true,
+    summary: "已创建「特征值和特征向量」页面", why: "空闲时写页面：「学会 PCA」的第 2 页", page_id: "p2", decided_at: BOT_AT, can_undo: true,
     content: { page_id: "p2", title: "特征值和特征向量", path_id: "path1" }, cost_usd: 0.055 }),
   action({ action_id: "act_write_p1", kind: "user_write", scope: "new_page", level: "auto_undo", status: "executed", source: "bot",
-    summary: "创建了「方差」页面", why: "你要的页面：新建页面「方差」", page_id: "p1", decided_at: BOT_AT, can_undo: true,
+    summary: "已创建「方差」页面", why: "你请求的页面：新建页面「方差」", page_id: "p1", decided_at: BOT_AT, can_undo: true,
     content: { page_id: "p1", title: "方差", origin: "open", asked: "新建页面「方差」" }, cost_usd: 0.071 }),
 ];
 const activity = (part: Partial<ActivityOut> & Pick<ActivityOut, "kind" | "title" | "reason" | "result" | "at">): ActivityOut => (
@@ -295,10 +295,10 @@ export const BOT_ACTIVITY: readonly ActivityOut[] = [
     at: "2026-10-14T00:00:00Z", gate_outcome: "skip", gate_reason: "suppressed", title: "补讲：协方差为什么会是负的",
     gate_detail: "你之前点过不感兴趣，冷却到 10月17日" }),
   // page writes (demo w5 / w3): the Bot's idle write, and one the learner asked the assistant for
-  activity({ run_id: "wr_p2", kind: "idle_write", title: "创建了「特征值和特征向量」页面", reason: "特征值和特征向量", result: "written", at: "2026-10-15T01:14:00Z",
+  activity({ run_id: "wr_p2", kind: "idle_write", title: "已创建「特征值和特征向量」页面", reason: "特征值和特征向量", result: "written", at: "2026-10-15T01:14:00Z",
     cost_usd: 0.055, write: { page_id: "p2", title: "特征值和特征向量", folder: "线性代数", goal: "学会 PCA", n: 2, asked: null, origin: "idle", action_id: "act_write_p2",
       can_undo: true, undone: false, opened: false, calls: 4, outline_calls: 1, section_calls: 3 } }),
-  activity({ run_id: "wr_p1", kind: "user_write", title: "创建了「方差」页面", reason: "方差", result: "written", at: "2026-10-15T01:12:00Z",
+  activity({ run_id: "wr_p1", kind: "user_write", title: "已创建「方差」页面", reason: "方差", result: "written", at: "2026-10-15T01:12:00Z",
     cost_usd: 0.071, write: { page_id: "p1", title: "方差", folder: "统计", goal: null, n: null, asked: "新建页面「方差」", origin: "open", action_id: "act_write_p1",
       can_undo: true, undone: false, opened: true, calls: 5, outline_calls: 1, section_calls: 4 } }),
 ];

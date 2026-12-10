@@ -237,13 +237,13 @@ def test_a_material_still_being_read_times_out(env):
 def test_a_failed_material_fails_the_row(env):
     env.status = "failed"
     row, _, _ = env.run(ReviseWriter())
-    assert row.content["state"] == "failed" and row.content["detail"] == "资料《讲义》打不开，这次没改"
+    assert row.content["state"] == "failed" and row.content["detail"] == "无法打开资料《讲义》，本次未修改"
 
 
 def test_a_failed_write_fails_the_row_and_leaves_the_page(env):
     before = page_fingerprint(env.rec())
     row, items, run = env.run(ReviseWriter(fail="no_draft"))
-    assert row.content["state"] == "failed" and row.content["detail"] == "草稿没写成，这次没改"
+    assert row.content["state"] == "failed" and row.content["detail"] == "草稿未能生成，本次未修改"
     assert run.status == "failed" and items[-1][1].code == "llm_failed"
     assert page_fingerprint(env.rec()) == before
 

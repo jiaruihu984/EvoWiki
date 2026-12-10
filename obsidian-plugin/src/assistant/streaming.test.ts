@@ -78,8 +78,8 @@ describe("resume ids", () => {
     await c.sendMessage("s/1", { text: "q" }, () => undefined, undefined, (id) => ids.push(id));
     expect(ids).toEqual(["m1:0", "m1:1"]);
     await c.resumeMessage("s/1", "m1:0", () => undefined);
-    expect(reqs[1]).toEqual({ method: "GET", url: "http://h/assistant/sessions/s%2F1/events?last_event_id=m1%3A0",
-      headers: { "X-EvoWiki-User": "jerry" }, signal: undefined });
+    expect(reqs[1]).toMatchObject({ method: "GET", url: "http://h/assistant/sessions/s%2F1/events?last_event_id=m1%3A0",
+      headers: { "X-EvoWiki-User": "jerry" } });
   });
 });
 
@@ -95,6 +95,16 @@ function rig() {
 }
 
 describe("resume after a broken stream", () => {
+  it("an idle deadline gives control back even when the server sent a resume ID", async () => {
+    const { api, ctl } = rig();
+    api.messageReplies.push({ eventsThenThrow: [{ type: "text_delta", text: "半", at: 0 }],
+      error: new OfflineError(new DOMException("Idle", "TimeoutError")), lastId: "m1:0" });
+    ctl.show(NOTE); ctl.setDraft("q"); await ctl.send();
+    expect(api.resumed).toEqual([]);
+    expect(ctl.state.conv!.turns[0]).toMatchObject({ status: "error", answer: "半", lost: true });
+    expect(ctl.state.conv!.busy).toBe(false);
+  });
+
   it("a dropped connection resumes from the last id and the answer completes without doubling", async () => {
     const { api, ctl } = rig();
     api.messageReplies.push({ eventsThenThrow: [{ type: "text_delta", text: "方差大", at: 0 }], error: new OfflineError(), lastId: "m1:0" });
@@ -236,44 +246,44 @@ describe("the status line (spinner + what the assistant is doing right now)", ()
     paint();
     expect(line(r)!.textContent).toBe("正在思考…");
     expect(line(r)!.querySelector("i.ew-spin")).not.toBeNull();
-    applyEvent(t, start("c1", "search_wiki", "正在搜索：碱基配对")); paint();
-    expect(rows(r).map((x) => [x.className, x.textContent])).toEqual([["ew-trow ew-run", "正在搜索：碱基配对"]]);
+    applyEvent(t, start("c1", "search_wiki", "正在搜索 Wiki：碱基配对")); paint();
+    expect(rows(r).map((x) => [x.className, x.textContent])).toEqual([["ew-trow ew-run", "正在搜索 Wiki：碱基配对"]]);
     expect(rows(r)[0]!.querySelector("i.ew-spin")).not.toBeNull();
     expect(line(r)).toBeNull();                                    // a row runs: no 正在思考…
-    applyEvent(t, end("c1", "在 Wiki 里搜了「碱基配对」 · 2 页", "search_wiki", "在 Wiki 里搜了 {n} 次", ["基因配对", "DNA 复制"])); paint();
-    expect(rows(r).map((x) => x.textContent)).toEqual(["在 Wiki 里搜了「碱基配对」 · 2 页"]);
+    applyEvent(t, end("c1", "已搜索 Wiki：碱基配对 · 2 页", "search_wiki", "已搜索 Wiki {n} 次", ["基因配对", "DNA 复制"])); paint();
+    expect(rows(r).map((x) => x.textContent)).toEqual(["已搜索 Wiki：碱基配对 · 2 页"]);
     expect(rows(r)[0]!.querySelector("i.ew-spin")).toBeNull();
     expect(line(r)!.textContent).toBe("正在思考…");               // the model again
     applyEvent(t, { type: "text_delta", text: "先看定义。", at: 0 }); paint();
     expect(line(r)).toBeNull();
-    applyEvent(t, { type: "status", text: "正在写草稿" }); paint();
-    expect(line(r)!.textContent).toBe("正在写草稿");              // a drafting step says so on the waiting line, below the text
+    applyEvent(t, { type: "status", text: "正在生成页面修改草稿" }); paint();
+    expect(line(r)!.textContent).toBe("正在生成页面修改草稿");              // a drafting step says so on the waiting line, below the text
     expect(r.root.querySelector(".ew-amsg .ew-answer")!.nextElementSibling).toBe(line(r));
     applyEvent(t, { type: "done", message_id: "m", tool_calls: 2, llm_calls: 3, cost_usd: null, attachments: [], session_attachments: [], stopped: false, confirmed: false }); paint();
     expect(line(r)).toBeNull();
     expect(r.root.querySelector(".ew-srcchip")).toBeNull();      // no chips for search hits
   });
-  it("consecutive calls of one kind fold into one row (读了 2 页); a click shows the titles, never ids; the cited pages are listed under the answer", () => {
+  it("consecutive calls of one kind fold into one row (已读取 2 页); a click shows the titles, never ids; the cited pages are listed under the answer", () => {
     const t = newTurn("t", "q", null);
     const a = actions();
     const r = new AssistantRenderer(a, hooks);
     const paint = () => r.update(st(conv({ turns: [t], busy: t.status === "streaming" })));
     const P = (title: string, id: string) => ({ title, page_id: id, url: null, segment_id: null, source_id: null, source_page: null });
-    for (const e of [start("c1", "search_wiki", "正在搜索：协方差"),
-      end("c1", "在 Wiki 里搜了「协方差」 · 2 页", "search_wiki", "在 Wiki 里搜了 {n} 次", ["均值和方差", "协方差矩阵"]),
-      start("c2", "read_page", "正在读《均值和方差》第 2 节"), end("c2", "读了《均值和方差》第 2 节", "read_page", "读了 {k} 页", ["均值和方差"], [P("均值和方差", "p1")]),
-      start("c3", "read_page", "正在读《协方差矩阵》"), end("c3", "读了《协方差矩阵》", "read_page", "读了 {k} 页", ["协方差矩阵"], [P("协方差矩阵", "p3")]),
+    for (const e of [start("c1", "search_wiki", "正在搜索 Wiki：协方差"),
+      end("c1", "已搜索 Wiki：协方差 · 2 页", "search_wiki", "已搜索 Wiki {n} 次", ["均值和方差", "协方差矩阵"]),
+      start("c2", "read_page", "正在读取《均值和方差》第 2 节"), end("c2", "已读取《均值和方差》第 2 节", "read_page", "已读取 {k} 页", ["均值和方差"], [P("均值和方差", "p1")]),
+      start("c3", "read_page", "正在读取《协方差矩阵》"), end("c3", "已读取《协方差矩阵》", "read_page", "已读取 {k} 页", ["协方差矩阵"], [P("协方差矩阵", "p3")]),
       { type: "text_delta", text: "协方差看两个量是不是一起变。", at: null },
       { type: "done", message_id: "m", tool_calls: 3, llm_calls: 2, cost_usd: null, attachments: [], session_attachments: [], stopped: false, confirmed: false }] as AssistantEvent[]) applyEvent(t, e);
     paint();
-    expect(rows(r).map((x) => x.textContent)).toEqual(["在 Wiki 里搜了「协方差」 · 2 页", "读了 2 页"]);
+    expect(rows(r).map((x) => x.textContent)).toEqual(["已搜索 Wiki：协方差 · 2 页", "已读取 2 页"]);
     expect(r.root.querySelector(".ew-amsg > .ew-trows")!.nextElementSibling!.classList.contains("ew-answer")).toBe(true);
     expect(r.root.querySelector(".ew-titems")).toBeNull();        // results hidden by default
     rows(r)[0]!.click();
     expect([...r.root.querySelectorAll(".ew-titems li")].map((x) => x.textContent)).toEqual(["均值和方差", "协方差矩阵"]);
     expect(rows(r)[0]!.getAttribute("aria-expanded")).toBe("true");
     rows(r)[1]!.click();                                          // a folded row: each call's line
-    expect([...r.root.querySelectorAll(".ew-titems")].pop()!.textContent).toBe("读了《均值和方差》第 2 节读了《协方差矩阵》");
+    expect([...r.root.querySelectorAll(".ew-titems")].pop()!.textContent).toBe("已读取《均值和方差》第 2 节已读取《协方差矩阵》");
     rows(r)[0]!.click();
     expect(r.root.querySelectorAll(".ew-titems")).toHaveLength(1);
     const src = r.root.querySelector(".ew-amsg > .ew-srcl")!;

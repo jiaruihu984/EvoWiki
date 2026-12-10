@@ -46,7 +46,7 @@ async function shelvable(api: FakeWikiApi, c: WikiController): Promise<void> {
   expect(view(c).page.can_shelve).toBe(true);
 }
 
-describe("收为参考卡 / 恢复成完整页", () => {
+describe("收为参考卡 / 恢复为完整页", () => {
   it("收为参考卡: POST collapse → 已收为参考卡 → GET page + catalog (+ K) → the note is synced collapsed", async () => {
     const { api, sync, c } = setup();
     await firstPage(c);
@@ -83,11 +83,11 @@ describe("收为参考卡 / 恢复成完整页", () => {
     api.failNext("collapse", new ApiError(409, "secret"));
     await c.collapse();
     expect(since(api, n)).toEqual(["collapse"]);
-    expect(view(c).status).toEqual(err("页面刚被别的操作改过，请再试一次。"));
+    expect(view(c).status).toEqual(err("页面刚被其他操作修改，请重试。"));
     expect(view(c).page.collapsed).toBe(false);
   });
 
-  it("恢复成完整页 on a reference card: POST expand → the note is synced full", async () => {
+  it("恢复为完整页 on a reference card: POST expand → the note is synced full", async () => {
     const { api, c: first } = setup();
     await firstPage(first);
     api.__collapse("p1");
@@ -126,7 +126,7 @@ describe("settings", () => {
     api.failNext("putSettings", new ApiError(422, "secret"));
     await c.setReviewPerDay(3);
     expect(since(api, n)).toEqual(["putSettings"]);
-    expect(c.state.review.note).toEqual(err("请求不对，请刷新后再试。"));
+    expect(c.state.review.note).toEqual(err("请求有误，请刷新后重试。"));
   });
 });
 
@@ -168,7 +168,7 @@ describe("K", () => {
     expect(since(api, n)).toEqual(["declare", "openPage", "catalog", "kGrid"]);
     expect(api.calls[n]?.args).toEqual(["c3.notation", "know"]);
     expect(cellOf(c, "c3.notation")).toEqual(expect.objectContaining({ band: "known", declared: "know" }));
-    expect(c.state.kNote).toEqual(okNote("你修改了对“方差·公式 / 记号”的判断"));
+    expect(c.state.kNote).toEqual(okNote("你已修改对“方差·公式 / 记号”的判断"));
     expect(sync.runs).toHaveLength(runs); // nothing on the page changed
     const m = api.calls.length;
     await c.declareCell("c3.notation", null);
@@ -187,7 +187,7 @@ describe("K", () => {
     expect(since(api, n)).toEqual(["declare", "catalog", "kGrid"]);
     expect(cellOf(c, "c1.interpret")).toEqual(expect.objectContaining({ band: "known", declared: "know" }));
     // The declare was sent and applied: its line stays, the failed refresh is a second line (final review, Important 1).
-    expect(c.state.kNote?.text).toMatch(/^你修改了对/);
+    expect(c.state.kNote?.text).toMatch(/^你已修改对/);
     expect(c.state.kNote?.tone).toBe("ok");
     expect(c.state.kNote?.sub).toBe(WIKI_COPY.refreshFailed);
   });
@@ -211,7 +211,7 @@ describe("K", () => {
     const n = api.calls.length;
     await c.declareCell("c9.term", "know");
     expect(since(api, n)).toEqual(["declare"]);
-    expect(c.state.kNote).toEqual(err("找不到这一页。"));
+    expect(c.state.kNote).toEqual(err("未找到该页面。"));
   });
 });
 
@@ -327,13 +327,13 @@ describe("最近为你改了什么 (RSI changes)", () => {
     expect(c.state.rsiNote).toBeNull();                   // a notice: nothing stays on the row
     await c.undoPatch("pb2"); // rolled back: not undoable
     expect(c.state.rsiNote).toBeNull();
-    api.failNext("undoPatch", new ApiError(409, "改进正在进行中"));
+    api.failNext("undoPatch", new ApiError(409, "正在进行改进"));
     await c.undoPatch("pm1");
     expect(c.state.rsiNote).toBeNull();
     expect(status(c, "pm1")).toBe("personal_accepted");
   });
 
-  it("404 → 这条改动已经不在了。 then a re-read; 5xx (the real undo may answer 500) → a plain retry-later sentence, then a re-read", async () => {
+  it("404 → 该改动已不存在。 then a re-read; 5xx (the real undo may answer 500) → a plain retry-later sentence, then a re-read", async () => {
     const { c, api } = setup();
     await openCatalog(c);
     let n = api.calls.length;

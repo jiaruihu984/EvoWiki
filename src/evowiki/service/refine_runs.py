@@ -7,8 +7,9 @@ from typing import Literal
 
 from evowiki.deep.contracts import RefineJob, RefineScope, RefineTrigger
 from evowiki.service.deps import Services, page_deps
+from evowiki.wikiapp.page_run_store import PageRunRow
 from evowiki.wikiapp.page_runs import PageJob, RefineArgs
-from evowiki.wikiapp.refine_service import DeepService, JobRunning
+from evowiki.wikiapp.refine_service import DONE, DeepService, JobRunning
 from evowiki.wikiapp.repo import WikiConflict
 
 log = logging.getLogger("evowiki.service.refine")
@@ -49,3 +50,18 @@ def start_refine_run(svc: Services, uid: str, page_id: str, job: RefineJob, *,
                 log.exception("refine %s: could not mark the job failed", job.job_id)
         raise
     return run_id
+
+
+def fail_swept_job(svc: Services, row: PageRunRow) -> None:
+    """A refine run the startup sweep closed: its job still shows a running stage, and would hold
+    the page's refines until the running window passes. It ends failed (retryable)."""
+    args = row.job.get("refine") if isinstance(row.job, dict) else None
+    if svc.deep is None or not args:
+        return
+    job = RefineJob.model_validate(args["job"])
+    cur = svc.deep.jobs.latest(row.user_id, row.page_id)
+    if cur is None or cur.job_id != job.job_id or cur.stage in DONE:
+        return
+    svc.deep.jobs.save(row.user_id, cur.model_copy(update={
+        "stage": "failed", "failure": "internal", "finished_at": svc.clock(),
+        "failure_detail": "run ended without finishing"}))

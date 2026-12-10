@@ -69,7 +69,7 @@ import psutil
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import dev_db
-from evowiki_args import BACKEND_PORT, parse_launcher_args
+from evowiki_args import BACKEND_PORT, DEFAULT_VAULT_NAME, parse_launcher_args
 from evowiki_run import runtime_args, vault_ownership_error
 from launcher_i18n import cli_format, cli_text, print
 from uv_args import env_file_arg
@@ -399,7 +399,7 @@ def backend_identity(port: int) -> dict | None:
 def matches_identity(paths: Paths, identity: dict | None) -> bool:
     return bool(identity and identity.get("instance_root") and
                 _same_path(identity["instance_root"], paths.main) and
-                identity.get("commit") == git_head_full(paths.root) and identity.get("protocol_version") == 3)
+                identity.get("commit") == git_head_full(paths.root) and identity.get("protocol_version") == 4)
 
 
 def choose_port(preferred: int, free=port_free) -> int:
@@ -622,7 +622,7 @@ def set_plugin_enabled(paths: Paths, enabled: bool) -> None:
 
 
 def enable_managed_default_plugin(paths: Paths) -> None:
-    if (_same_path(paths.vault, paths.main / ".evowiki-vault") and
+    if (_same_path(paths.vault, paths.main / DEFAULT_VAULT_NAME) and
             _owned_marker(paths.vault / ".evowiki-owner.json", paths.main)):
         set_plugin_enabled(paths, True)
 
@@ -1244,7 +1244,7 @@ def cmd_uninstall(paths: Paths, args) -> int:
             if info is not None and info.is_running():
                 raise Refused("数据库仍在运行；先执行 down --db，再重新预览卸载")
             directories.append(paths.data_dir)
-        default_vault = paths.main / ".evowiki-vault"
+        default_vault = paths.main / DEFAULT_VAULT_NAME
         if default_vault.exists():
             if not _owned_marker(default_vault / ".evowiki-owner.json", paths.main):
                 raise Refused("默认笔记库缺少本实例创建记录，拒绝删除")
@@ -1334,7 +1334,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_launcher_args(argv)
     main_root = dev_db.main_checkout()
     configured_vault = read_env(main_root / ".env").get("EVOWIKI_VAULT")
-    vault = getattr(args, "vault", None) or configured_vault or main_root / ".evowiki-vault"
+    vault = getattr(args, "vault", None) or configured_vault or main_root / DEFAULT_VAULT_NAME
     default_root = LIVE_ROOT if args.cmd == "supervise" else main_root
     vault = Path(vault)
     vault = vault if vault.is_absolute() else main_root / vault

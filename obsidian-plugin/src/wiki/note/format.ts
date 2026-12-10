@@ -16,7 +16,7 @@ import { isGoalCheck } from "../goal-checks";
  *
  *   ---
  *   目标: "…"                      ← shown as properties (Chinese keys only; styles.css hides the rest)
- *   折起: "2 段已掌握的"
+ *   折起: "2 段已掌握内容"
  *   更新于: "2026-10-09 10:42"
  *   evowiki_title: "…"             ← the page title, drawn by the plugin as the note's h1 (not hashed, like the others)
  *   evowiki_page_id: "…"
@@ -48,7 +48,6 @@ onLanguageChange(() => { MINE_HINT = `<span class="evowiki-mine-hint">${tr("note
 export const FM_KEYS = {
   goal: "目标", folded: "折起", updated: "更新于", title: "evowiki_title",
   pageId: "evowiki_page_id", format: "evowiki_format", hash: "evowiki_hash", css: "cssclasses",
-  /** "writing" while the page's sections stream in; absent once it is written (Task 13). */
   status: "evowiki-status",
 } as const;
 export const STATUS_WRITING = "writing";
@@ -443,7 +442,8 @@ const DISPLAY_KEYS: readonly string[] = [FM_KEYS.goal, FM_KEYS.folded, FM_KEYS.u
 /** The generated display values (目标, 折起, evowiki_title); null means the key is left out. */
 const displayValues = (i: WikiNoteInput): [string, string | null][] => {
   const goal = prop(i.goal), n = foldedCount(i), title = prop(i.title);
-  return [[FM_KEYS.goal, goal || null], [FM_KEYS.folded, n > 0 ? tr("note.masteredSections", { n }) : null], [FM_KEYS.title, title || null]];
+  return [[FM_KEYS.goal, goal || null], [FM_KEYS.folded, n > 0 ? tr("note.masteredSections", { n }) : null], [FM_KEYS.title, title || null],
+    [FM_KEYS.status, i.status ?? null]];
 };
 
 /**
@@ -468,8 +468,7 @@ function mergeFrontmatter(fm: Frontmatter | null, i: WikiNoteInput, hash: string
   };
   for (const [k, v] of displayValues(i)) set(k, v === null ? null : scalarEntry(k, v));
   // A streamed section is not an update: 更新于 is stamped by the full write after it (and the header does not redraw per section).
-  if (now && i.writing !== true) set(FM_KEYS.updated, scalarEntry(FM_KEYS.updated, updatedAtText(now)));
-  set(FM_KEYS.status, i.writing === true ? scalarEntry(FM_KEYS.status, STATUS_WRITING) : null);
+  if (now && i.status !== STATUS_WRITING) set(FM_KEYS.updated, scalarEntry(FM_KEYS.updated, updatedAtText(now)));
   set(FM_KEYS.pageId, scalarEntry(FM_KEYS.pageId, i.pageId));
   set(FM_KEYS.format, scalarEntry(FM_KEYS.format, WIKI_FORMAT));
   set(FM_KEYS.hash, scalarEntry(FM_KEYS.hash, hash));
@@ -583,8 +582,6 @@ export function parseWikiNote(markdown: string): { pageId: string; hash: string;
 
 /** Whether the frontmatter already holds the display values this input would write (absent where they are left out). */
 function displayCurrent(fm: Frontmatter | null, i: WikiNoteInput): boolean {
-  const status = fm?.entries.find((x) => x.key === FM_KEYS.status);
-  if (i.writing === true ? status === undefined || entryString(status) !== STATUS_WRITING : status !== undefined) return false;
   return displayValues(i).every(([k, v]) => {
     const e = fm?.entries.find((x) => x.key === k);
     return v === null ? e === undefined : e !== undefined && entryString(e) === v;

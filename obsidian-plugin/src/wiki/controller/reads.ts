@@ -5,7 +5,8 @@
  */
 import { WIKI_COPY } from "../copy";
 import { errorText } from "../format";
-import type { PageOut } from "../schema";
+import type { PageOut, ProgressOut } from "../schema";
+import { graphBus } from "../graph-page/bus";
 import { OfflineError } from "../../api/errors";
 import { type Target, type OnFail, type Ctx, isAbort, bad } from "./helpers";
 
@@ -14,6 +15,9 @@ export const REFRESH_RETRY_MS = 4000;
 import type { WikiCore } from "./core";
 import type { Notes } from "./notes";
 import { setUiLanguage } from "../../i18n";
+
+const goalMembership = (p: ProgressOut): string =>
+  JSON.stringify(p.goals.map((g) => [g.goal_id, g.path_ids, g.blocks.map((b) => [b.region_id, b.path_id])]));
 
 export class Reads {
   constructor(private readonly core: WikiCore, private readonly notes: Notes) {}
@@ -101,11 +105,14 @@ export class Reads {
 
   /** `onFail` null = a plain load (an error replaces the area); otherwise a refresh after a write (see refreshFail). */
   async loadCatalog(onFail: OnFail): Promise<void> {
+    await Promise.all([this.readCatalog(onFail), this.loadProgress()]);
+  }
+
+  /** Settings rows need just the catalog. */
+  async readCatalog(onFail: OnFail): Promise<void> {
     const seq = ++this.catalogSeq;
-    const catalog = this.core.call(() => this.core.deps.api.catalog());
-    const progress = this.loadProgress();             // alongside, after the catalog's request
     try {
-      const c = await catalog;
+      const c = await this.core.call(() => this.core.deps.api.catalog());
       if (this.core.disposed || seq !== this.catalogSeq) return;
       if (!this.core.state.demo) setUiLanguage(c.settings.language);
       this.core.names.addNames(c.names);
@@ -116,7 +123,6 @@ export class Reads {
       if (onFail && this.core.state.catalog.kind === "ready") onFail(e);
       else this.core.set({ catalog: { kind: "error", message: errorText(e) } });
     }
-    await progress;
   }
 
   /**
@@ -127,7 +133,10 @@ export class Reads {
     const seq = ++this.progressSeq;
     try {
       const p = await this.core.call(() => this.core.deps.api.progress());
-      if (!this.core.disposed && seq === this.progressSeq) this.core.set({ progress: { kind: "ready", value: p } });
+      if (this.core.disposed || seq !== this.progressSeq) return;
+      const previous = this.core.state.progress;
+      this.core.set({ progress: { kind: "ready", value: p } });
+      if (previous.kind === "ready" && goalMembership(previous.value) !== goalMembership(p)) graphBus.emit();
     } catch (e) {
       if (!this.core.disposed && seq === this.progressSeq && this.core.state.progress.kind !== "ready") this.core.set({ progress: { kind: "error", message: errorText(e) } });
     }

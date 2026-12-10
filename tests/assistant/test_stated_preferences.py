@@ -68,6 +68,7 @@ def prefs_env(pool):
     """An organized page, the real ledger + executors, the profile fact executor."""
     e = setup(pool)
     e.profile = PgProfileStore(pool, lambda: LATER)
+    e.deps.profile_lines = lambda uid: e.profile.get(uid).owned
     e.ledger.register("profile_fact", ProfileFactExecutor(e.profile, pool))
     return e
 
@@ -96,7 +97,7 @@ def test_a_stated_preference_lands_at_once_with_its_provenance_and_undo_blocks_i
     row = env.ledger.get("u1", res.action.action_id)
     assert (row.kind, row.scope, row.level, row.status) == ("stated_rule", "teaching_params",
                                                             "auto_undo", "executed")
-    assert res.action.title == f"记下了：{RULE}" and res.action.can_undo and not res.action.confirm
+    assert res.action.title == f"已记录：{RULE}" and res.action.can_undo and not res.action.confirm
     [item] = own_items(env)
     # the user's own rule, his words verified in this message (contract §7 #4): never RSI's
     assert (item.text, item.origin, item.authority, item.origin_ref) == (
@@ -411,7 +412,7 @@ def test_a_turn_records_the_preference_and_the_chat_shows_the_quiet_line(tmp_pat
     deps = turn_deps(tmp_path, env, prov, list(env.tools.values()))
     ev = list(run_turn(deps, INFO, MessageIn(text=LIKES)))
     act = next(e for e in ev if e.type == "action")
-    assert (act.kind, act.status, act.title) == ("stated_rule", "executed", f"记下了：{RULE}")
+    assert (act.kind, act.status, act.title) == ("stated_rule", "executed", f"已记录：{RULE}")
     [item] = own_items(env)
     # the evidence names the logged message of this turn
     st = fold(INFO, deps.store.entries("s1"))
@@ -431,13 +432,13 @@ def test_a_turn_reports_the_complaint_as_a_quiet_row(tmp_path, env):
     ev = list(run_turn(deps, INFO, MessageIn(text=COMPLAINT)))
     start = next(e for e in ev if e.type == "tool_start")
     end = next(e for e in ev if e.type == "tool_end")
-    assert (start.name, start.effect, start.label) == ("report_problem", "read", "正在记下这个问题")
-    assert (end.ok, end.label) == (True, "已记下这个问题")
+    assert (start.name, start.effect, start.label) == ("report_problem", "read", "正在记录该问题")
+    assert (end.ok, end.label) == (True, "已记录该问题")
     assert not any(e.type == "action" for e in ev)
     assert len(all_signals(env.repo, "u1", kinds=frozenset({"user_complaint"}))) == 1
     st = fold(INFO, deps.store.entries("s1"))
     [row] = st.messages[-1].tools
-    assert (row.name, row.effect, row.label) == ("report_problem", "read", "已记下这个问题")
+    assert (row.name, row.effect, row.label) == ("report_problem", "read", "已记录该问题")
 
 
 @pytest.mark.parametrize("text", [LIKES, COMPLAINT])

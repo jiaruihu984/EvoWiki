@@ -111,7 +111,7 @@ class ForgePatchChangeSource:
     def _decide(self, user_id: str, change_id: str, *, approve: bool, now: datetime) -> ChangeOut:
         with self.pool.connection() as conn:
             if self._row(conn, user_id, change_id)["status"] != "awaiting_user":
-                raise ValueError("这项改动不在等你审阅")
+                raise ValueError("这项改动已不在待审阅状态")
             try:
                 forge_undo.decide_patch(conn, user_id, change_id, approve=approve, now=now)
             except PromoteRefused as e:

@@ -3,7 +3,7 @@ import { at, rect, settle, sized, viewport } from "../ui/floating-test-kit";
 import { cardActions } from "../../test/card-rig";
 import { ewNotices } from "../../test/ew-notices";
 import { AssistantClient, parseModelsOut } from "./client";
-import { ApiError } from "../api/errors";
+import { ApiError, OfflineError } from "../api/errors";
 import { AssistantController, type AssistantState, type Conversation, type HistoryState } from "./controller";
 import { FakeAssistantApi } from "./fake-api";
 import { type AssistantActions, AssistantRenderer } from "./render";
@@ -13,7 +13,7 @@ import type { ModelIn, ModelsOut } from "./types";
 const LEVELS = [{ reasoning: "none", name: "关闭" }, { reasoning: "high", name: "高" }] as const;
 const MODELS: ModelsOut = { current: "deepseek/deepseek-v4-pro", reasoning: "high", areas: [], models: [
   { id: "deepseek/deepseek-v4-pro", name: "DeepSeek V4 Pro", provider: "deepseek", provider_name: "DeepSeek", vision: false, available: true, reason: "", levels: [...LEVELS] },
-  { id: "openai/gpt-5.4", name: "GPT-5.4", provider: "openai", provider_name: "OpenAI", vision: true, available: true, reason: "", levels: [{ reasoning: "medium", name: "中" }] },
+  { id: "openai/gpt-5.4", name: "GPT-5.4", provider: "openai", provider_name: "OpenAI", vision: true, available: true, reason: "", levels: [{ reasoning: "minimal", name: "极低" }, { reasoning: "low", name: "低" }] },
   { id: "anthropic/claude-opus-4-6", name: "Claude Opus 4.6", provider: "anthropic", provider_name: "Claude", vision: true, available: false, reason: "未配置 API key", levels: [] }] };
 const view = (open: boolean) => ({ list: MODELS.models, current: MODELS.current, reasoning: MODELS.reasoning, open });
 
@@ -44,16 +44,16 @@ describe("provider, model and reasoning picker", () => {
     expect(a.pickModel).toHaveBeenCalledWith({ reasoning: "none" });
     expect(byName(r, "max")).toBeUndefined();
   });
-  it("browses a vendor locally then posts only the concrete model", () => {
+  it("browses a vendor locally and chooses its model with its default reasoning", () => {
     const a = actions(), r = new AssistantRenderer(a, hooks);
     r.update(st(conv(), { models: view(true) }));
     byName(r, "OpenAI").click();
     expect(a.pickModel).not.toHaveBeenCalled();
     expect(buttons(r).map((x) => x.textContent)).toEqual(["DeepSeek", "OpenAI", "Claude", "GPT-5.4"]);
     byName(r, "GPT-5.4").click();
-    expect(a.pickModel).toHaveBeenCalledWith({ model: "openai/gpt-5.4" });
-    r.update(st(conv(), { models: { ...view(true), current: "openai/gpt-5.4", reasoning: "medium" } }));
-    expect(buttons(r).map((x) => x.textContent)).toContain("中");
+    expect(a.pickModel).toHaveBeenCalledWith({ model: "openai/gpt-5.4", reasoning: "low" });
+    r.update(st(conv(), { models: { ...view(true), current: "openai/gpt-5.4", reasoning: "low" } }));
+    expect(byName(r, "低").getAttribute("aria-checked")).toBe("true");
     expect(buttons(r).map((x) => x.textContent)).not.toContain("关闭");
   });
   it("allows selection with no current model and disables the picker during save", () => {
@@ -91,6 +91,51 @@ describe("model selection controller", () => {
     return new AssistantController({ api, store, identity: () => ({ server: "http://x", user: "u" }), newId: () => "t" });
   }
   const flush = () => new Promise((r) => setTimeout(r, 0));
+  it("keeps a retry button after the first catalog read fails and opens the picker on recovery", async () => {
+    const api = Object.assign(new FakeAssistantApi(), {
+      listModels: vi.fn(() => Promise.resolve(MODELS))
+        .mockRejectedValueOnce(new OfflineError()).mockRejectedValueOnce(new Error("bad response")),
+    });
+    const ctl = rig(api);
+    const renderer = new AssistantRenderer({ ...actions(), toggleModels: (open) => ctl.toggleModels(open) }, hooks);
+    ctl.subscribe(() => renderer.update(ctl.state));
+    ctl.show({ kind: "none" }); await flush();
+    const chip = () => renderer.root.querySelector<HTMLButtonElement>(".ew-mpickw:not([hidden]) button.ew-mpick");
+    expect(chip()?.textContent).toContain("未连接到服务器");
+    expect(chip()?.textContent).toContain("重试");
+    chip()!.click(); await flush();
+    expect(chip()?.textContent).toBe("模型列表读取失败，请重试");
+    chip()!.click(); await flush();
+    expect(api.listModels).toHaveBeenCalledTimes(3);
+    expect(chip()?.textContent).toBe("DeepSeek V4 Pro · 高");
+    expect(byName(renderer, "DeepSeek")).toBeDefined();
+    ctl.toggleModels(false);
+    ctl.dispose();
+  });
+  it("can retry the original question once a valid reasoning level is saved", async () => {
+    const api = Object.assign(new FakeAssistantApi(), {
+      listModels: () => Promise.resolve({ ...MODELS, reasoning: null }),
+      pickModel: () => Promise.resolve(MODELS),
+    });
+    api.messageReplies.push({ events: [{ type: "error", code: "reasoning_unsupported", retryable: false, detail: "", interrupted: false }] });
+    const ctl = rig(api);
+    ctl.show(FREE); await flush();
+    await ctl.sendText("请解释这个概念");
+    const turn = ctl.state.conv!.turns[0]!;
+    const renderer = new AssistantRenderer(actions(), hooks);
+    const retry = () => renderer.root.querySelector(".ew-amsg > .ew-muted .ew-btn.ew-link");
+    renderer.update(ctl.state);
+    expect(retry()).toBeNull();
+    await ctl.retry(turn.id);
+    expect(api.calls.sendMessage).toHaveLength(1);
+    await ctl.pickModel({ reasoning: "high" });
+    renderer.update(ctl.state);
+    expect(retry()?.textContent).toBe("重试");
+    await ctl.retry(turn.id);
+    expect(api.calls.sendMessage.map((call) => call.body.text)).toEqual(["请解释这个概念", "请解释这个概念"]);
+    expect(turn.status).toBe("done");
+    ctl.dispose();
+  });
   it("restores server choice and posts valid model and reasoning without changing conversation", async () => {
     let saved = MODELS;
     const api = Object.assign(new FakeAssistantApi(), {
@@ -148,8 +193,8 @@ describe("model selection wire contract", () => {
   it("posts concrete canonical model ids and reasoning, and validates the catalog", async () => {
     const http = { request: vi.fn((_request: import("../api/client").HttpRequest) => Promise.resolve({ status: 200, text: JSON.stringify(MODELS) })) };
     const client = new AssistantClient(() => ({ baseUrl: "http://x", userId: "u" }), http, { stream: vi.fn() });
-    await client.pickModel({ model: "openai/gpt-5.4", reasoning: "medium" });
-    expect(JSON.parse(http.request.mock.calls[0]![0].body!)).toEqual({ model: "openai/gpt-5.4", reasoning: "medium" });
+    await client.pickModel({ model: "openai/gpt-5.4", reasoning: "low" });
+    expect(JSON.parse(http.request.mock.calls[0]![0].body!)).toEqual({ model: "openai/gpt-5.4", reasoning: "low" });
     expect(parseModelsOut(MODELS)).toEqual(MODELS);
     for (const reasoning of ["minimal", "default"]) {
       expect(parseModelsOut({ ...MODELS, reasoning, models: [{ ...MODELS.models[0], levels: [{ reasoning, name: reasoning }] }] }).reasoning).toBe(reasoning);

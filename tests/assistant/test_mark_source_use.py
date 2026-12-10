@@ -50,7 +50,7 @@ def test_exam_is_recorded_at_once_and_starts_the_full_import(env):
                                                             "executed")
     assert row.content == {"source_id": "att", "use": "exam", "session_id": "s1"}
     assert not res.action.confirm and res.action.can_undo
-    assert res.action.title == "把《2023 年期末考试》记为往年题"
+    assert res.action.title == "将《2023 年期末考试》标记为往年题"
     assert "已执行" in res.content and "可以在卡片上撤销" in res.content
     assert recorded(env.pool, "att") == ["ask", "exam"]
     with env.pool.connection() as conn:
@@ -88,7 +88,7 @@ def test_a_run_that_cannot_start_keeps_the_use_and_says_so(env):
     env.runs = Runs(fail=True)
     res = env.run(source_id="att", use="learn")
     assert res.error is None
-    assert "资料没能开始整理" in res.content and "照实" in res.content and "重试" not in res.content
+    assert "资料未能开始整理" in res.content and "照实" in res.content and "重试" not in res.content
     assert env.ledger.get("u1", res.action.action_id).status == "executed"
     assert recorded(env.pool, "att") == ["ask", "learn"]
 
@@ -127,6 +127,6 @@ def test_undo_after_the_use_is_gone_is_refused_with_the_reason(env):
     row = env.ledger.get("u1", res.action.action_id)
     with env.pool.connection() as conn, conn.transaction():
         store.delete_use(conn, "u1", row.undo["use_id"])
-    with pytest.raises(NotDecidable, match="这个用处已经不在了"):
+    with pytest.raises(NotDecidable, match="此用途已不存在"):
         env.ledger.undo("u1", row.action_id)
     assert env.ledger.get("u1", row.action_id).status == "executed"

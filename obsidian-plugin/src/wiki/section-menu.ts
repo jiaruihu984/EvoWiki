@@ -15,7 +15,8 @@ import { REVISE_COPY } from "./revise/copy";
 import { appliedRevise } from "./revise/rows";
 import { NameBook } from "./names";
 import { FenceScanner } from "./note/fences";
-import { parseWikiFile, sectionLines, WIKI_END, WIKI_START } from "./note/format";
+import { isGoalCheck } from "./goal-checks";
+import { KNOWN_CALLOUT, parseWikiFile, sectionLines, WIKI_END, WIKI_START } from "./note/format";
 import { toWikiNoteInput } from "./note-input";
 import type { PageOut, SectionOut } from "./schema";
 import type { ResultNote, WikiState } from "./state";
@@ -142,42 +143,74 @@ export function menuKey(s: WikiState): string {
     p.page.sections.map((x) => [x.id, x.heading, x.role, x.folded, x.body.trim() === "" ? 0 : x.body])]);
 }
 
-export type SectionAction = "know" | "dont" | "ask" | "pin";
-/** Where an entry sits in the menu (app.js sectionMenu): marks, then 问助手, then the lock entry, a separator between. */
-export type MenuGroup = "mark" | "ask" | "more";
+export type SectionAction = "know" | "unknow" | "dont" | "pin";
+/** Where an entry sits in the menu (app.js sectionMenu): marks, then the lock entry, a separator between. */
+export type MenuGroup = "mark" | "more";
 /** `hint`: why a disabled entry is off, when the user can fix it (the view appends it to the title; a Menu has no tooltip). */
 export interface MenuEntry { action: SectionAction; title: string; disabled: boolean; group: MenuGroup; hint?: string }
 
 /**
- * The menu for `ref` (app.js sectionMenu): 标记为已掌握 / 标记为不会, then 问助手, then 锁定这一节 / 解除锁定. Rewriting
+ * The menu for `ref` (app.js sectionMenu): 标记为已掌握 / 标记为不会, then 锁定这一节 / 解除锁定. Rewriting
  * (讲深一点, 换个讲法, 重新组织) is said in the assistant. Null when there is none (no matching section, or no text yet).
- * Everything but 问助手 is disabled while a write runs, offline or unconfigured; a pinned section cannot be folded but
- * can be unpinned. (A collapsed page has no `##` section headings, so it has no menu to hold 恢复成完整页.) 深度精修这一页 is not offered: the server has no refine action to call yet.
+ * Everything is disabled while a write runs, offline or unconfigured; a pinned section cannot be folded but
+ * can be unpinned. (A collapsed page has no `##` section headings, so it has no menu to hold 恢复为完整页.) 深度精修这一页 is not offered: the server has no refine action to call yet.
  */
 export function sectionMenu(s: WikiState, ref: HeadingRef): { sid: string; entries: MenuEntry[] } | null {
   const x = matchSection(s, ref);
   if (x === null || x.body.trim() === "") return null;
   const blocked = writeBlocked(s);
   const locked = blocked || x.pinned;
-  // app.js sectionMenu: a locked section's 标记为已掌握 carries the title 先解除锁定.
+  // app.js sectionMenu: a locked section's 标记为已掌握 carries the title 请先解除锁定.
   const hint = x.pinned ? { hint: WIKI_COPY.menuPinnedHint } : {};
   const entries: MenuEntry[] = [
     { action: "know", title: WIKI_COPY.know, disabled: locked, group: "mark", ...hint },
     { action: "dont", title: WIKI_COPY.menuDont, disabled: blocked || x.cells.length === 0, group: "mark" },
-    { action: "ask", title: WIKI_COPY.menuAsk, disabled: false, group: "ask" },
     { action: "pin", title: x.pinned ? WIKI_COPY.unpin : WIKI_COPY.pin, disabled: blocked, group: "more" },
   ];
   return { sid: x.id, entries };
 }
 
+/** A folded (已掌握) section in a wiki note: its page and which `[!evowiki-known]` callout of the block it is (0-based). */
+export interface KnownRef { pageId: string; ordinal: number }
+
+const KNOWN_LINE = new RegExp(`^> \\[!${KNOWN_CALLOUT}\\]`);
+
+/** The KnownRef of the callout that starts on 0-based line `line` of a note's text; null when it is not one. */
+export function knownRefAt(text: string, line: number): KnownRef | null {
+  const p = parseWikiFile(text);
+  if (p.kind !== "one" || p.version !== 2) return null;
+  const lines = text.split(/\r\n?|\n/);
+  const start = lines.indexOf(WIKI_START);
+  const end = lines.indexOf(WIKI_END, start + 1);
+  if (start < 0 || line <= start || line >= end || !KNOWN_LINE.test(lines[line] ?? "")) return null;
+  const scan = new FenceScanner();
+  let ordinal = 0;
+  for (let i = start + 1; i < line; i++) if (scan.step(lines[i]!) === "text" && KNOWN_LINE.test(lines[i]!)) ordinal++;
+  return { pageId: p.pageId, ordinal };
+}
+
+/** The open page's section a KnownRef names: the ordinal-th folded section the note writer draws as a callout. */
+export function knownSection(s: WikiState, ref: KnownRef): SectionOut | null {
+  const p = s.page;
+  if (p.kind !== "open" || p.page.page_id !== ref.pageId) return null;
+  return p.page.sections.filter((x) => x.folded && x.role !== "check" && !isGoalCheck(x))[ref.ordinal] ?? null;
+}
+
+/** The menu of a 已掌握 callout: 取消已掌握 (unfolds by hand; off while a write runs, or for a section that cannot fold). */
+export function knownMenu(s: WikiState, ref: KnownRef): { sid: string; entries: MenuEntry[] } | null {
+  const x = knownSection(s, ref);
+  if (x === null) return null;
+  return { sid: x.id, entries: [{ action: "unknow", title: WIKI_COPY.unknow, disabled: writeBlocked(s) || !x.foldable, group: "mark" }] };
+}
+
 /** What the menu calls: WikiController satisfies it. */
 export interface SectionActions {
   know(sid: string): unknown;
+  /** 取消已掌握: the folded section is unfolded by hand. */
+  toggleFold(sid: string): unknown;
   togglePin(sid: string): unknown;
   /** 这里的概念我不会: 不会 for every cell of the section; stops at the first failure. */
   declareSectionDont(sid: string): unknown;
-  /** 问助手: the section's heading and opening become the assistant's quote. */
-  askAssistant(sid: string): unknown;
 }
 
 /** The ResultNote a finished action left on the section. */
@@ -190,7 +223,7 @@ function resultNote(s: WikiState, sid: string): ResultNote | null {
 /**
  * Runs the action. The page shows the result of 标记为已掌握 and 锁定 / 解除锁定, so a
  * success says nothing (app.js sectionMenu); a failure is still shown as the controller's error line (fail closed).
- * 标记为不会 notifies through the controller itself; 问助手 opens the assistant.
+ * 标记为不会 notifies through the controller itself.
  */
 export async function runSectionAction(a: SectionSource, sid: string, action: SectionAction, say: (text: string) => void = ewNotice): Promise<void> {
   const before = resultNote(a.state, sid);
@@ -201,8 +234,8 @@ export async function runSectionAction(a: SectionSource, sid: string, action: Se
   };
   switch (action) {
     case "know": await a.know(sid); after(); return;
+    case "unknow": await a.toggleFold(sid); after(); return;
     case "dont": await a.declareSectionDont(sid); return;
-    case "ask": await a.askAssistant(sid); return;
     case "pin": await a.togglePin(sid); after(); return;
   }
 }

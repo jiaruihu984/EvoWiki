@@ -497,7 +497,7 @@ def test_an_idle_run_commits_its_page_and_keeps_its_cost_for_the_status(env):
     row = runs.store.get(run_id)
     assert row.origin == "idle" and row.status == "done" and row.began_at == NOW
     assert (row.llm_calls, row.cost_usd, row.progress) == (3, 0.0, {
-        "section": 3, "of": 3, "cost_usd": 0.0, "outline_calls": 0, "section_calls": 3})
+        "pass": 1, "section": 3, "of": 3, "cost_usd": 0.0, "outline_calls": 0, "section_calls": 3})
     assert repo.load("u1").state.pages[p1].page is not None       # committed, nothing held
     # a page written ahead stays replayable to its first reader for a day, then it is old news
     assert runs.store.live_of("u1") == []
@@ -581,7 +581,7 @@ def test_dbos_the_users_write_preempts_a_running_bot_write_which_runs_again_afte
         assert "preempted" in NOT_FAILURES            # not a failure of the Bot's idle writing
         wq = WriteQueue.__new__(WriteQueue)
         wq._runs = runs
-        assert p1 not in wq._stopped("u1", repo.load("u1").state)   # the Bot writes it again
+        assert p1 not in wq._awaiting_retry("u1", repo.load("u1").state)   # the Bot writes it again
     finally:
         gate.set()
     for _ in range(200):              # the stopped run takes its plan_page, then DBOS stops it
@@ -980,7 +980,9 @@ def test_dbos_sweep_closes_every_writing_row_that_can_never_finish(dbos_env):
     _, row_a = _dbos_row(store, pid)
     _ended_in_error(row_a.run_id)
     _, row_b = _dbos_row(store, pid, attach=False)            # run 2: old row, no workflow
-    assert DbosPageRuns(store).sweep() == 2
+    closed: list[str] = []
+    assert DbosPageRuns(store).sweep(on_closed=lambda r: closed.append(r.run_id)) == 2
+    assert sorted(closed) == sorted([row_a.run_id, row_b.run_id])
     assert {store.get(r.run_id).status for r in (row_a, row_b)} == {"failed"}
     assert store.writing_rows() == []
 
@@ -1007,3 +1009,30 @@ def test_follow_ends_early_when_a_stream_item_cannot_be_decoded(dbos_env, monkey
     monkeypatch.setattr(page_runs, "decode_item", flaky)
     items = list(runs.follow(run_id))
     assert len(items) == 3 and items[-1][0] == "error" and items[-1][1].retryable   # 2 + end
+
+
+def test_retry_salt_only_after_a_failed_run_not_a_stopped_one():
+    """A retry after a failed run must not be answered from the call log with the replies that
+    failed; 重新写 after 停止 reuses them (its run ended as cancelled)."""
+    from datetime import UTC, datetime
+
+    from evowiki.wikiapp.page_run_store import MemoryPageRunStore
+    from evowiki.wikiapp.page_runs import PageJob, retry_salt
+
+    store = MemoryPageRunStore()
+    now = datetime(2026, 12, 9, tzinfo=UTC)
+    job = PageJob(kind="organize", user_id="u", page_id="p", now=now)
+    assert retry_salt(store, job).salt is None                      # no run before
+
+    def ended(failure: str | None, status: str = "failed") -> str:
+        row, _ = store.open_run(user_id="u", page_id="p", kind="organize", origin="open",
+                                job=job.model_dump(mode="json"), now=now, attach=False)
+        store.finish(row.run_id, status, now, failure=failure)
+        return row.run_id
+
+    failed = ended("llm_unavailable")
+    assert retry_salt(store, job).salt == f"retry:{failed}"
+    ended("cancelled")
+    assert retry_salt(store, job).salt is None
+    ended(None, "done")
+    assert retry_salt(store, job).salt is None

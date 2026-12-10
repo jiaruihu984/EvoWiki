@@ -207,6 +207,9 @@ def rank(user_id: str, dossiers: Sequence[dict], query: str) -> list[dict]:
             lexical_rank(user_id, 'experience', docs, query, k=len(docs))]
 
 
+PAGE_CHARS = 9000        # read_page: the entries of one page together (a tool result holds 12000)
+
+
 def read_page(dossiers: Sequence[dict], *, user_id: str, mode: str = "search", query: str = "",
               object_id: str = "", change_id: str = "", round_id: str = "",
               cursor: int = 0, limit: int = 8, text_cursor: int = 0) -> dict:
@@ -243,8 +246,14 @@ def read_page(dossiers: Sequence[dict], *, user_id: str, mode: str = "search", q
     shown = entries[cursor:cursor + limit]
     cited = set()
     fragments = []
+    size = 0
     for index, entry in enumerate(shown):
         serialized = dump(entry)
+        # one page fits one tool result: an entry that would pass PAGE_CHARS waits for next_cursor
+        if fragments and size + min(len(serialized), 8000) > PAGE_CHARS:
+            shown = shown[:index]
+            break
+        size += min(len(serialized), 8000)
         if len(serialized) <= 8000 and text_cursor == 0:
             fragments.append(entry)
             cited.update(source_nodes(entry))

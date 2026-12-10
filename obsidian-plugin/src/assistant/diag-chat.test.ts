@@ -57,7 +57,7 @@ describe("学点新的's diagnosis in the chat", () => {
     const q = [...host.querySelectorAll(".ew-dg-q")].pop()!;
     expect([q.querySelector(".ew-dg-qk")!.textContent, q.querySelectorAll(".ew-dg-ob").length]).toEqual(["水质与环境", 3]);
     expect(q.querySelector(".ew-dg-foot .ew-arow")).not.toBeNull();       // the chat's own 👍 / 👎 row
-    api.messageReplies.push({ events: [{ type: "text_delta", text: "从「水质与环境」开始，第一页在写。", at: 0 }, done("m3")] });
+    api.messageReplies.push({ events: [{ type: "text_delta", text: "从「水质与环境」开始，正在生成第一页。", at: 0 }, done("m3")] });
     q.querySelector<HTMLButtonElement>(".ew-dg-ob")!.click();
     await new Promise((r) => setTimeout(r, 0)); await new Promise((r) => setTimeout(r, 0));
     expect(api.calls.sendMessage[2]!.body.text).toBe("氨氮升高，虾中毒");

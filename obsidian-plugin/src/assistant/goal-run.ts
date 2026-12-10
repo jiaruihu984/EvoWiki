@@ -1,4 +1,5 @@
 import { tr } from "../i18n/index";
+import { ewNotice } from "../ui/ew-notice";
 /**
  * A goal confirmed in the chat (free chat, a PDF: 学点新的 is not driving it) goes on where the learner is (user ruling
  * 2026-10-24, "the diagnosis appears where the user is"): under its card the chat shows the diagnosis one question at a
@@ -28,6 +29,9 @@ import type { GoalResult } from "./goal-chat";
 
 /** The first page to write: the entered block's path (or its single page), the first row's title, the goal. */
 export interface FirstPage { pathId: string | null; pageId: string | null; title: string; goal: string }
+
+/** A diagnosis turn already has a user-facing failure line in the chat. */
+export class DiagnosisTurnError extends Error {}
 
 export interface GoalRunHost {
   api: GoalApi;
@@ -118,9 +122,14 @@ export class GoalRun {
   /** The page being written (known once the write made it) and its progress as GET /wiki/progress has it. */
   private writingId: string | null = null;
   private progress: WriteProgressOut | null = null;
-  /** The first page's write was stopped (「停止」): the card reads 已停止 · 重新写. */
-  private stopped: { pageId: string; title: string } | null = null;
+  /** The first page's write was stopped (「停止」): the card reads 已停止 · 重新写. Followed on the writes clock, so a
+   * rewrite started elsewhere (the note's 重新生成) turns it into 写作中 and then the link; `ended`: the stopped run was
+   * seen ended, so a write seen after that is a new one. */
+  private stopped: { pageId: string; title: string; ended?: boolean } | null = null;
   private step: (() => Promise<void>) | null = null;
+  private restoring: Promise<void> | null = null;
+  private entering: { region: string | null; done: Promise<void> } | null = null;
+  private firstPageWrite?: Promise<void>;
   private unsub: () => void;
   /** The page followed on the writes clock, and when it is read next (null: no read due). */
   private tracked: { pageId: string; restored: boolean; at: number } | null = null;
@@ -136,7 +145,12 @@ export class GoalRun {
 
   constructor(private readonly host: GoalRunHost, readonly actionId: string, private readonly result: GoalResult,
     private auto: boolean) {
-    this.flow = new LearnFlow(host.api, { fail: (t) => { this.failure = t; this.host.changed(); }, edited: () => { this.host.changed(); },
+    this.flow = new LearnFlow(host.api, { fail: (t, source) => {
+      // The path also uses this flow directly. Its own buttons remain available after a failed edit.
+      if (source === "path" || this.step === null) { ewNotice(t); return; }
+      this.failure = t;
+      this.host.changed();
+    }, edited: () => { this.host.changed(); },
       writeFirstPage: (t) => host.writeFirstPage(t, () => { void this.flow.readPath(); }) }, "");
     this.unsub = this.flow.subscribe(() => { this.host.changed(); this.advance(); });
   }
@@ -150,7 +164,8 @@ export class GoalRun {
    * begun / the goal done → nothing. An unreadable progress fails closed: its line, 重试 reads it again.
    */
   restore(): Promise<void> {
-    return this.run(async () => {
+    if (this.restoring !== null) return this.restoring;
+    this.restoring = this.run(async () => {
       let p: ProgressOut | null = null;
       if (this.host.api.progress) {
         try { p = await this.host.api.progress(); } catch (err) { this.failure = learnErrorText(err, "other"); return; }
@@ -185,7 +200,8 @@ export class GoalRun {
         this.notWritten(step.page_id ?? e.pageId, title);
         this.step = this.write({ ...this.target(e), pageId: step.page_id ?? e.pageId, title });
       }
-    });
+    }).finally(() => { this.restoring = null; });
+    return this.restoring;
   }
 
   /** This run's goal in GET /wiki/progress: its map's (null: not there). */
@@ -208,6 +224,20 @@ export class GoalRun {
 
   private async readTracked(pageId: string, restored: boolean, snap: WritesSnapshot | null): Promise<void> {
     const status = await this.pageStatus(pageId, snap);
+    const stopped = this.stopped;
+    if (stopped !== null && stopped.pageId === pageId && this.writing === "") {
+      if (this.disposed) return;
+      if (status.state === "written" || (status.state === "writing" && stopped.ended === true)) {
+        this.stopped = null;
+        if (status.state === "written") this.land(pageId, stopped.title);
+        else { this.writing = stopped.title; this.writingId = pageId; this.progress = status.progress; this.track(pageId, true); }
+        this.host.changed();
+      } else {
+        if (status.state === "failed") stopped.ended = true;
+        this.track(pageId, true);
+      }
+      return;
+    }
     const failed = this.failedPage;
     if (failed !== null && failed.pageId === pageId && this.writing === "") {
       if (this.disposed) return;
@@ -280,7 +310,11 @@ export class GoalRun {
    * written, as after the opening diagnosis. The learner asked: the run drives forward again.
    */
   enterBlock(region: string | null): Promise<void> {
-    return this.run(async () => {
+    if (this.entering !== null) {
+      return this.entering.region === region ? this.entering.done : this.entering.done.then(() => this.enterBlock(region));
+    }
+    if (this.failure !== "" && region === this.flow.state.entered?.region) return Promise.resolve();
+    const done = this.run(async () => {
       const mapId = this.mapId;
       if (mapId === null) return;
       // Both are fresh reads; browsing a planned node need not wait for one before requesting the other.
@@ -296,11 +330,14 @@ export class GoalRun {
       }
       if (this.failure !== "") return;
       const target = region ?? nextRegion(this.flow.state);
-      if (target === null) return;
+      if (target === null || target === this.flow.state.entered?.region) return;
       this.written = null; this.writing = ""; this.stopTracking();
       this.auto = true;      // only now: a restored run driving forward on the map's read would enter the next block itself
       await this.flow.enter(target);
-    });
+      await this.firstPageWrite;
+    }).finally(() => { this.entering = null; });
+    this.entering = { region, done };
+    return done;
   }
 
   /**
@@ -317,13 +354,15 @@ export class GoalRun {
     if (this.failure !== "") return true;
     this.auto = true;
     this.diagnosed = draftId;
-    try { await this.host.diagnose?.(draftId, true); } catch (err) { this.failure = learnErrorText(err, "other"); return true; }
+    await this.host.diagnose?.(draftId, true);
     await this.flow.openGoal({ draftId, mapId });
     return true;
   }
 
   /** 学点新的 came to the front on this goal: a diagnosis under way comes back in the chat. */
-  resumeDiagnosis(): Promise<void> {
+  async resumeDiagnosis(): Promise<void> {
+    if (this.restoring !== null) await this.restoring;
+    if (this.step !== null || this.disposed) return;
     return this.run(async () => { const mapId = this.mapId; if (mapId !== null) await this.backToDiagnosis(mapId); });
   }
 
@@ -347,13 +386,17 @@ export class GoalRun {
     if (this.failedPage !== null) { this.failedPage = null; this.tracked = null; }
     this.failure = "";
     this.step = step;
-    await step();
+    try {
+      await step();
+    } catch (err) {
+      if (this.step === step) this.failure = err instanceof DiagnosisTurnError ? err.message : learnErrorText(err, "other");
+    }
     // a step that started another one (entering a block starts its first page's write) leaves that one to 重试
     if (this.failure === "" && this.step === step) this.step = null;
     this.host.changed();
   }
 
-  retry(): void { const s = this.step; if (s !== null) void this.run(s); }
+  retry(): void { const s = this.step; if (this.failure !== "" && s !== null) void this.run(s); }
 
   /**
    * An answer of its chat diagnosis went in (the turn that went on from it has ended): the draft and the map are read
@@ -429,7 +472,7 @@ export class GoalRun {
       // a block planned before (its first page made): its link, nothing written again
       if (made !== null) { this.land(made, t.title); this.host.changed(); return; }
       this.writing = t.title;
-      void this.run(this.write(t));
+      this.firstPageWrite = this.run(this.write(t));
     }
   }
 
@@ -457,8 +500,9 @@ export class GoalRun {
       } catch (err) {
         // 停止 ends the write unwritten: that page is stopped (已停止 · 重新写), not failed
         const halted = this.host.stoppedWrite?.() ?? null;
-        const id = this.writingId ?? await this.firstPageId(target.pathId, target.pageId);
+        let id = this.writingId ?? target.pageId;
         this.writing = ""; this.stopTracking();
+        if (id === null && err instanceof Error && err.name === "PageNotWritten") id = await this.firstPageId(target.pathId, null);
         if (halted !== null && halted === id) { this.land(halted, target.title); return; }
         // the stream here ended, the write may not have (the server's run goes on): the server says, never a guess
         if (id !== null && err instanceof Error && err.name === "PageNotWritten" && (this.host.api.writes || this.host.api.progress)) {
@@ -473,17 +517,20 @@ export class GoalRun {
         else this.failure = learnErrorText(err, "other");
         return;
       }
-      const pageId = this.writingId ?? await this.firstPageId(target.pathId, target.pageId);
-      this.writing = ""; this.stopTracking();
-      if (pageId === null && this.host.api.live) { this.failure = GOAL_RUN_COPY.notWritten; return; }
-      this.land(pageId, target.title);
+      try {
+        const pageId = this.writingId ?? await this.firstPageId(target.pathId, target.pageId);
+        if (pageId === null && this.host.api.live) { this.failure = GOAL_RUN_COPY.notWritten; return; }
+        this.land(pageId, target.title);
+      } finally {
+        this.writing = ""; this.stopTracking();
+      }
     };
   }
 
   /** After the write: the page is written, unless the learner stopped it. */
   private land(pageId: string | null, title: string): void {
     const halted = this.host.stoppedWrite?.() ?? null;
-    if (pageId !== null && halted === pageId) { this.stopped = { pageId, title }; return; }
+    if (pageId !== null && halted === pageId) { this.markStopped(pageId, title); return; }
     const e = this.flow.state.entered;
     this.written = { pageId, title, ...(e !== null && e.path === null && e.pageId === pageId ? { reused: true as const } : {}) };
     const m = this.flow.state.map;
@@ -524,9 +571,15 @@ export class GoalRun {
       const ok = await stopPage(pageId).catch(() => false);
       if (!ok || this.disposed || this.writingId !== pageId || this.step !== null) return;   // a write here lands by itself
       this.writing = ""; this.stopTracking();
-      this.stopped = { pageId, title };
+      this.markStopped(pageId, title);
       this.host.changed();
     })();
+  }
+
+  /** 已停止 · 重新写 on `pageId`, watched until it is written again elsewhere. */
+  private markStopped(pageId: string, title: string): void {
+    this.stopped = { pageId, title };
+    this.track(pageId, true);
   }
 
   /** The writing card offers 停止: a page being written whose id is known, and a host that can stop it. */
@@ -537,7 +590,7 @@ export class GoalRun {
 
   private async firstPageId(pathId: string | null, pageId: string | null): Promise<string | null> {
     if (pathId === null) return pageId;
-    try { return (await this.host.api.getPath(pathId)).pages.find((p) => p.page_id !== null)?.page_id ?? null; } catch { return null; }
+    return (await this.host.api.getPath(pathId)).pages.find((p) => p.page_id !== null)?.page_id ?? null;
   }
 
   view(): GoalRunView {

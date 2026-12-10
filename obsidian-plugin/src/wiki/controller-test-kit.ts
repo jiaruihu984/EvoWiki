@@ -90,8 +90,9 @@ export interface Setup {
   c: WikiController;
 }
 export function setup(o: { api?: FakeWikiApi; demo?: boolean; configured?: boolean; delayMs?: number;
+  noteChanges?: WikiControllerDeps["noteChanges"];
   assets?: { retrieveAll(ids: readonly string[]): Promise<void> }; learnNew?: (topic: string, start?: boolean) => void; sourcePort?: SourcePort; blockEventStore?: WikiControllerDeps["blockEventStore"]; blockProgressStore?: WikiControllerDeps["blockProgressStore"];
-  decisions?: WikiControllerDeps["decisions"]; continueGoal?: WikiControllerDeps["continueGoal"]; resolveMemoryConflicts?: () => void } = {}): Setup {
+  decisions?: WikiControllerDeps["decisions"]; continueGoal?: WikiControllerDeps["continueGoal"]; resolveMemoryConflicts?: () => void; profileChanged?: () => void } = {}): Setup {
   const api = o.api ?? new FakeWikiApi({ delayMs: o.delayMs ?? 0, bot: { settings: { ...structuredClone(DEFAULT_BOT_SETTINGS), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } } });
   const conn = new FakeConn();
   const sync = new RecSync();
@@ -108,6 +109,7 @@ export function setup(o: { api?: FakeWikiApi; demo?: boolean; configured?: boole
   const sentTo: Setup["sentTo"] = [];
   const revealed: string[] = [];
   const c = new WikiController({
+    noteChanges: o.noteChanges,
     api, conn, blockEventStore: o.blockEventStore ?? null, blockProgressStore: o.blockProgressStore ?? null, sync: o.demo ? null : sync, openNote: (p, at) => { opened.push(p); locators.push(at); return true; },
     configured: () => o.configured ?? true, demo: o.demo ?? false,
     notice: (t) => { notices.push(t); },
@@ -123,6 +125,7 @@ export function setup(o: { api?: FakeWikiApi; demo?: boolean; configured?: boole
     ...(o.decisions ? { decisions: o.decisions } : {}),
     ...(o.continueGoal ? { continueGoal: o.continueGoal } : {}),
     ...(o.resolveMemoryConflicts ? { resolveMemoryConflicts: o.resolveMemoryConflicts } : {}),
+    ...(o.profileChanged ? { profileChanged: o.profileChanged } : {}),
     learnNew: o.learnNew ?? ((t) => { learned.push(t); }),
   });
   apis.set(c, api);

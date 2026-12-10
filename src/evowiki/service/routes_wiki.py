@@ -27,6 +27,7 @@ from evowiki.sources.exam_store import exam_counts, frequent_nodes
 from evowiki.sources.excerpts import MSG_SPAN_GONE, SpanGone
 from evowiki.sources.parsed import ParseError
 from evowiki.store import bot as bot_store
+from evowiki.store import pinned
 from evowiki.store.rsi import PgRsiStore, current_infer
 from evowiki.store.usage import chosen_tiers, usage_tz
 from evowiki.teach.contracts import PageFeedbackIn
@@ -90,7 +91,14 @@ from evowiki.wikiapp.reading import (
 )
 from evowiki.wikiapp.reading_keys import mark_keys
 from evowiki.wikiapp.reading_view import unit_out
-from evowiki.wikiapp.repo import PageRunStopped, PgRepo, Snapshot, WikiConflict, WikiInvalid
+from evowiki.wikiapp.repo import (
+    PageRunStopped,
+    PgRepo,
+    Snapshot,
+    WikiConflict,
+    WikiInvalid,
+    load_in,
+)
 from evowiki.wikiapp.review import grade_review, review_page, review_today
 from evowiki.wikiapp.settings import get_settings, put_settings
 from evowiki.wikiapp.source_view import page_sources_out, read_source_info, reading_labels
@@ -294,9 +302,20 @@ def _graph(svc: Services, uid: str, snap, now) -> GraphOut:
     return out
 
 
-def _runs(svc: Services, uid: str, state) -> dict:
+def _runs(svc: Services, uid: str, state: WikiState, page_id: str | None = None) -> dict:
     """The latest write run of every page a progress view reads (wikiapp.progress)."""
-    return svc.runs.store.latest_of(uid, progress.page_ids(state))
+    ids = progress.page_ids(state)
+    if page_id is not None and page_id not in ids:  # a standalone page has no goal row
+        ids.append(page_id)
+    return svc.runs.store.latest_of(uid, ids, kind="organize")
+
+
+def _progress_snapshot(svc: Services, uid: str, page_id: str | None = None) -> tuple[Snapshot, dict]:
+    """Read the committed sections and the run together, even if the writer finishes during the request."""
+    with pinned.wiki_transaction(svc.pool) as conn:
+        conn.execute("set transaction isolation level repeatable read")
+        snap = load_in(conn, uid)
+        return snap, _runs(svc, uid, snap.state, page_id)
 
 
 def _with_sections(svc: Services, uid: str, out):
@@ -493,14 +512,14 @@ def get_files(svc: Svc, uid: User) -> list[FileOut]:
 def get_page(page_id: str, svc: Svc, uid: User) -> PageOut:
     """The page, read only: no `PageOpened`, no lazy update, no curate, no model call, no write
     started or kicked. A page the user opens goes through `POST /wiki/pages/{id}/open`."""
-    snap = PgRepo(svc.pool).load(uid)
+    snap, runs = _progress_snapshot(svc, uid, page_id)
     rec = snap.state.pages.get(page_id)
     if rec is None:
         raise HTTPException(status_code=404, detail="This page was not found.")
     out = _with_sources(svc, uid, page_out(snap.state, snap.kview(svc.clock()), rec, user_id=uid), rec)
-    after = progress.page_progress(snap.state, AspectKView(snap.k, svc.clock()),
-                                   _runs(svc, uid, snap.state), page_id)
-    return out.model_copy(update={"next_step": after.after if after.goal_id else None})
+    after = progress.page_progress(snap.state, snap.kview(svc.clock()), runs, page_id)
+    write = None if out.trashed else progress.page_write(rec, runs.get(page_id))
+    return out.model_copy(update={"write": write, "next_step": after.after if after.goal_id else None})
 
 
 def _with_sources(svc: Services, uid: str, out: PageOut, record: PageRecord) -> PageOut:
@@ -520,11 +539,11 @@ def get_citation_image(page_id: str, section_id: str, citation_id: str, i: int,
                        svc: Svc, uid: User) -> Response:
     record = PgRepo(svc.pool).load(uid).state.pages.get(page_id)
     if record is None:
-        raise HTTPException(404, "找不到这处引用")
+        raise HTTPException(404, "未找到该引用")
     group = next((g for g in citation_groups(record, section_id, user_id=uid)
                   if g.id == citation_id), None)
     if group is None or not 0 <= i < len(group.passages):
-        raise HTTPException(404, "找不到这处引用")
+        raise HTTPException(404, "未找到该引用")
     issues = [x for x in record.cite_issues if x.kind == "verified"
               and x.section_id == section_id and x.mark == group.mark and x.source_id]
     issue = issues[i]
@@ -537,7 +556,7 @@ def get_citation_image(page_id: str, section_id: str, citation_id: str, i: int,
         raise HTTPException(422, "无法读取原件")
     loc = issue.locator
     if not loc or loc.get("bbox") is None:
-        raise HTTPException(404, "这处引用没有原文位置")
+        raise HTTPException(404, "该引用缺少原文位置")
     try:
         png = crop_passage(stored[0], loc["page"], tuple(loc["bbox"]))
     except (ParseError, ValueError, OSError) as exc:
@@ -596,17 +615,14 @@ def post_page_open(page_id: str, svc: Svc, uid: User,
     its rewrite under the current spec as a page workflow (`rsi_runs.stale_rewrite`) — a re-open
     after an action or a review card's answer does not."""
     with llm_flow():
-        out = open_page_flow(PgRepo(svc.pool), _optional_gateway(svc, uid), uid, page_id,
-                             now=svc.clock(), new_id=svc.new_id)
-    snap = PgRepo(svc.pool).load(uid)
-    if out.organized and not out.trashed:
+        opened = open_page_flow(PgRepo(svc.pool), _optional_gateway(svc, uid), uid, page_id,
+                                now=svc.clock(), new_id=svc.new_id)
+    out = get_page(page_id, svc, uid).model_copy(update={"llm_calls": opened.llm_calls})
+    if out.organized and not out.trashed and out.write is None:
         kick_writes(svc, uid)
         if rewrite and stale_rewrite(svc, uid, page_id):
             out = out.model_copy(update={"rewriting": True})
-        out = _with_sources(svc, uid, out, snap.state.pages[page_id])
-    after = progress.page_progress(snap.state, AspectKView(snap.k, svc.clock()),
-                                   _runs(svc, uid, snap.state), page_id)
-    return out.model_copy(update={"next_step": after.after if after.goal_id else None})
+    return out
 
 
 @router.post("/pages/{page_id}/sections/{sid}/fold")
@@ -904,9 +920,8 @@ def get_progress(svc: Svc, uid: User) -> ProgressOut:
     """Every goal's progress and today's next step (wikiapp.progress; 0 LLM calls). The plugin
     reads it again after any action that changes progress."""
     with llm_flow():
-        snap = PgRepo(svc.pool).load(uid)
-        return progress.progress(snap.state, AspectKView(snap.k, svc.clock()),
-                                 _runs(svc, uid, snap.state))
+        snap, runs = _progress_snapshot(svc, uid)
+        return progress.progress(snap.state, snap.kview(svc.clock()), runs)
 
 
 @router.post("/progress/review-first", status_code=204)

@@ -40,7 +40,7 @@ export class Learning {
 
   /**
    * A goal's first page (the chat's goal run): the region's path is opened and its first page written through the existing
-   * 下一页 chain (POST paths/{id}/next, organize, sync, open the note) — what continueLearning does. `onPage`: the page's id
+   * 下一页 chain (POST paths/{id}/next, organize, sync, open the note). `onPage`: the page's id
    * as soon as POST next names it, before the note opens (the 助手 keeps the goal's conversation for that page). Resolves
    * only when the page was written; anything else (busy, the path unreadable, the write failed) rejects with
    * PageNotWritten and its plain line (the run shows it with 重试).
@@ -52,7 +52,7 @@ export class Learning {
     const view = this.core.state.path.view;
     if (view.kind !== "ready") throw new PageNotWritten(view.kind === "error" ? view.message : WIKI_COPY.failed);
     let made: string | null = null;
-    await this.pathNext((id) => { made = id; onPage?.(id); }, openNote, key);
+    await this.pathNext({ onPage: (id) => { made = id; onPage?.(id); }, openNote, key });
     this.mustBeWritten(made);
   }
 
@@ -88,15 +88,13 @@ export class Learning {
   /**
    * 下一页: one POST next (the server creates the page, or claims the one it wrote ahead); then the new-page chain; then
    * one GET of the path. A failed POST: its text in path.note, nothing retried or re-read.
-   * Written ahead (single writer): the chain is the same whatever the prefetch's state — POST organize replays a ready
-   * run at once (and consumes it, so a later 重新组织 writes anew), attaches to a writing one, and writes a failed / absent
-   * one as usual; the sections stream into the note and it opens with the first.
+   * Navigation opens an existing page. An explicit write can also claim its prefetch by replaying or attaching to it.
    */
-  async pathNext(onPage?: (pageId: string) => void, openNote = true, key?: string): Promise<void> {
+  async pathNext(write?: { onPage: (pageId: string) => void; openNote: boolean; key?: string }): Promise<void> {
     if (this.core.disposed || this.core.state.busy) return;
     const ps = this.core.state.path;
     const pathId = ps.pathId;
-    if (pathId === null || ps.view.kind !== "ready" || (key === undefined && ps.view.value.next_index === null)) return;
+    if (pathId === null || ps.view.kind !== "ready" || (write?.key === undefined && ps.view.value.next_index === null)) return;
     const path: PathOut = ps.view.value;
     const err = this.core.blocked();
     if (err) { this.core.setPath({ note: bad(err) }); return; }
@@ -104,7 +102,7 @@ export class Learning {
     this.core.set({ busy: { what: "path-next", abortable: false }, path: { ...ps, note: null } });
     let out: PathNextOut;
     try {
-      out = await this.core.call(() => this.core.deps.api.pathNext(pathId, key));
+      out = await this.core.call(() => this.core.deps.api.pathNext(pathId, write?.key));
     } catch (e) {
       if (this.core.disposed) return;
       this.core.setPath({ note: bad(errorText(e)) });
@@ -112,14 +110,21 @@ export class Learning {
       return;
     }
     if (this.core.disposed) return;
-    onPage?.(out.page_id);
+    write?.onPage(out.page_id);
     // The page now exists: the shown path says so straight away (the GET below confirms), so even if that GET fails
     // the 下一页 button names the next page and never re-starts this one.
     this.patchPathAfterNext(out);
     // 第 i/n 页 counts the shown order (`out.index` is the stored position, only an id once the learner reorders)
     const shownAt = path.pages.findIndex((p) => p.index === out.index) + 1;
     const rowTitle = path.pages.find((p) => p.index === out.index)?.title ?? "";
-    await this.streams.runCreate(out.page_id, rowTitle !== "" ? rowTitle : WIKI_COPY.pathPageTitle(path.goal, shownAt > 0 ? shownAt : out.index, path.pages.length), path.goal, openNote);
+    const create = (): Promise<void> => this.streams.runCreate(out.page_id, rowTitle !== "" ? rowTitle : WIKI_COPY.pathPageTitle(path.goal, shownAt > 0 ? shownAt : out.index, path.pages.length), path.goal, write?.openNote ?? true);
+    if (out.prefetched && write === undefined) {
+      // written ahead: it opens as it is (ready, writing, or failed with 重新写); one planned but never run is written now
+      this.core.set({ busy: null });
+      await this.openPage(out.page_id);
+      const s = this.core.state.page;
+      if (s.kind === "open" && s.page.page_id === out.page_id && !s.page.organized && s.page.write === null) await create();
+    } else await create();
     // The page exists whatever the stream did (failed / stopped too): its status is now 在学.
     if (!this.core.disposed) await this.reads.loadPath(pathId, this.core.refreshFail(PATH));
   }
@@ -169,8 +174,8 @@ export class Learning {
   }
 
   /**
-   * Does what a step says (wikiapp/progress.py StepOut): a page to read or being written opens; a page not written yet or
-   * whose write failed is written (opening a page never writes it); a row with no page is made by 下一页 on its path; a
+   * Does what a step says (wikiapp/progress.py StepOut): a page to read, being written or whose write failed opens; a page
+   * not written yet is written; a row with no page is made by 下一页 on its path; a
    * block to enter or a diagnosis goes on in the chat's run of that goal (continueGoal). Nothing for goal_done / none.
    */
   async followStep(step: StepOut): Promise<void> {
@@ -185,16 +190,18 @@ export class Learning {
       this.openLearnNew("");
       return;
     }
-    if (step.page_id !== null && (step.kind === "read" || step.kind === "writing")) {
-      if (step.map_id !== null) this.core.set({ pageGoal: { pageId: step.page_id, mapId: step.map_id } });
-      await this.openPage(step.page_id);
+    const id = step.page_id;
+    // A failed write opens the page with its failure and 重新写; it is never retried from here.
+    if (id !== null && (step.kind === "read" || step.kind === "writing" || step.kind === "failed")) {
+      if (step.map_id !== null) this.core.set({ pageGoal: { pageId: id, mapId: step.map_id } });
+      await this.openPage(id);
       return;
     }
-    if (step.page_id !== null && (step.kind === "failed" || step.kind === "start_page")) {
+    if (id !== null && step.kind === "start_page") {
       const err = this.core.blocked();
       if (err) { this.core.deps.notice?.(err); return; }
       // step.goal names the goal, not the page's 目标: the seed shows none until the page lands
-      await this.streams.runCreate(step.page_id, step.title, "");
+      await this.streams.runCreate(id, step.title, "");
       return;
     }
     if (step.kind === "start_page" && step.path_id !== null) {
@@ -217,7 +224,7 @@ export class Learning {
     }
   }
 
-  /** After POST next: page out.index is 在学 with its page id; next_index = the next 还没开始 page, or null. */
+  /** After POST next: page out.index is 在学 with its page id; next_index = the next 尚未开始 page, or null. */
   private patchPathAfterNext(out: PathNextOut): void {
     const ps = this.core.state.path;
     if (ps.pathId !== out.path_id || ps.view.kind !== "ready") return;

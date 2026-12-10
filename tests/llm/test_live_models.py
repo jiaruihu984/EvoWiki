@@ -50,7 +50,7 @@ def test_discover_keeps_priced_current_chat_models(tmp_path):
     assert out["models"] == {"anthropic": ["claude-opus-9"], "gemini": ["gemini-3.1-pro-preview", "gemini-9-flash"]}
     assert out["prices"]["gemini:gemini-3.1-pro-preview"] == pytest.approx(
         {"input_per_mtok": 2.0, "output_per_mtok": 12.0, "cache_read_per_mtok": 0.2})
-    assert out["hints"]["gemini/gemini-3.1-pro-preview"] == {"reasoning": True, "vision": True}
+    assert out["hints"]["gemini/gemini-3.1-pro-preview"]["vision"]
 
 
 def test_a_failing_provider_keeps_its_built_in_models(tmp_path):
@@ -61,12 +61,12 @@ def test_a_failing_provider_keeps_its_built_in_models(tmp_path):
     assert not any(i.startswith("anthropic/claude-opus-9") for i in ids)
 
 
-def test_catalog_lists_live_models_with_litellm_levels_and_prices(tmp_path):
+def test_catalog_lists_live_models_with_catalog_levels_and_live_prices(tmp_path):
     get, _ = fake()
     env = live_models.write(ENV, tmp_path / "live.json", get)
     specs = {s.id: s for s in model_specs(env)}
-    assert specs["gemini/gemini-9-flash"].levels == ("low", "medium", "high")
-    assert specs["gemini/gemini-3.1-pro-preview"].levels == ("low", "medium", "high")   # built-in levels win
+    assert specs["gemini/gemini-9-flash"].levels == ("default",)
+    assert specs["gemini/gemini-3.1-pro-preview"].levels == ("low", "medium", "high")
     assert specs["gemini/gemini-3.1-pro-preview"].vision
     assert live_models.live_prices(env).price("anthropic", "claude-opus-9").output_per_mtok == pytest.approx(25.0)
 

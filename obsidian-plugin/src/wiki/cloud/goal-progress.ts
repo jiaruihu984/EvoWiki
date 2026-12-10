@@ -2,9 +2,9 @@ import { localizedAttribute } from "../../i18n/index";
 /**
  * The goal rows under 今天's small cloud (app.js `goalsBlock`): `div.gls` > per goal `div.gl` > `button.glb` (name + a
  * share bar, no numbers; opens 知识图谱 on that goal) and `div.gw` (「第 a / n 页」 + `button.gnext`, the next page's title,
- * or 全部学完了), newest goal first. Persistent nodes (like the cloud's), made once per open sidebar and moved when 今天 redraws; the data is
+ * or 已全部学完), newest goal first. Persistent nodes (like the cloud's), made once per open sidebar and moved when 今天 redraws; the data is
  * GET /wiki/graph (goals with their path rows) read through a GraphStore of its own, when the box is on screen.
- * Offline the block stays empty (the sidebar's one banner says it); a single failed read online shows 没能读到，重试 here only.
+ * Offline the block stays empty (the sidebar's one banner says it); a single failed read online shows 未能读取，请重试 here only.
  *
  * a / n: the rows the learner can still see (not trashed, not skipped); a row is read once its page is done or was opened.
  * The next page is the first row not read yet; a row whose page is not written yet opens the goal instead (app.js).
@@ -14,7 +14,7 @@ import { WIKI_COPY } from "../copy";
 import { shareSegments } from "../graph-page/panel-logic";
 import { graphBus } from "../graph-page/bus";
 import { GraphStore, type GraphSource } from "../graph-page/store";
-import { finished, stepLabel } from "../progress";
+import { failedStepLabel, finished, stepLabel } from "../progress";
 import type { GoalOut, GoalProgressOut, ProgressOut, StepOut } from "../schema";
 import { TODAY_COPY } from "../today-copy";
 
@@ -38,9 +38,6 @@ export interface GoalProgressHost {
   onChange?(fn: () => void): () => void;
 }
 
-/** A graph read older than this is read again when 今天 is drawn. */
-const FRESH_MS = 20_000;
-
 /** Where the learner is on a goal's path: the rows that count, how many come before the next one, and the next row (null: all read). */
 /** A graph goal's progress (by its map, or its lone path). */
 export function progressOf(p: ProgressOut | null, g: GoalOut): GoalProgressOut | undefined {
@@ -57,18 +54,19 @@ export class GoalProgress {
   private readonly unBus: () => void;
   private unHost: () => void = () => undefined;
   private stamp: string | null = null;
-  private readAt = 0;
+  private dirty = true;
+  private reading: GraphStore | null = null;
   private destroyed = false;
   private hidden = false;
 
-  constructor(private readonly host: GoalProgressHost, private readonly now: () => number = Date.now) {
+  constructor(private readonly host: GoalProgressHost) {
     this.root = el("div", "gls");
     this.line = el("div", "muted");
     this.line.hidden = true;
     this.source = host.source();
     this.store = new GraphStore(this.source);
     this.unsub = this.store.subscribe(() => { this.draw(); });
-    // The graph page changed the graph (an edit, a split, an undo): read it again now, not after the freshness window.
+    // The graph page changed the graph (an edit, a split, an undo).
     this.unBus = graphBus.subscribe(() => { this.changed(); });
     this.stamp = host.stamp?.() ?? null;
     this.unHost = host.onChange?.(() => { this.stampChanged(); }) ?? this.unHost;
@@ -77,8 +75,8 @@ export class GoalProgress {
 
   private changed(): void {
     if (this.destroyed) return;
-    this.markStale();
-    if (this.root.isConnected && (this.host.configured?.() ?? true) && this.store.state.status !== "loading") this.read();
+    this.dirty = true;
+    this.sync();
   }
 
   private stampChanged(): void {
@@ -89,39 +87,37 @@ export class GoalProgress {
     if (!first) this.changed();
   }
 
-  /** Called after every redraw of 今天: reads once when shown, again when the last read is old or the map changed. */
+  /** Redraws use the loaded graph. Read on show, reconnect or a change signal. */
   sync(): void {
-    if (this.destroyed || !this.root.isConnected) return;
+    if (this.destroyed) return;
+    if (!this.root.isConnected) { this.dirty = true; return; }
     const src = this.host.source();
     if (src !== this.source) {
       this.unsub(); this.store.dispose();
       this.source = src; this.store = new GraphStore(src);
       this.unsub = this.store.subscribe(() => { this.draw(); });
-      this.readAt = 0;
-      this.draw();
+      this.dirty = true;
     }
-    if ((this.host.offline?.() ?? false) !== this.hidden) this.draw();
-    const st = this.store.state.status;
-    if (!(this.host.configured?.() ?? true) || st === "loading") return;
-    if (st === "idle" || this.now() - this.readAt > FRESH_MS) this.read();
+    this.draw();  // the server's progress can change independently of the graph
+    if (this.hidden || !(this.host.configured?.() ?? true)) { this.dirty = true; return; }
+    if (!this.dirty || this.reading === this.store) return;
+    this.dirty = false;
+    const store = this.store;
+    this.reading = store;
+    void store.refresh().then(() => {
+      if (this.reading !== store) return;
+      this.reading = null;
+      if (this.dirty) this.sync();
+    });
   }
 
   /** The graph this block reads (replaced when the source is; 今天's thumbnail draws the same one). */
   get graphStore(): GraphStore { return this.store; }
 
-  /** The star map changed (a read, a declaration, a review): the goals' shares may have, read again at the next redraw. */
-  markStale(): void { this.readAt = 0; }
-
-  /** Re-reads now (重试). */
-  read(): void {
-    this.readAt = this.now();
-    void this.store.refresh();
-  }
-
   private drawnKey = "";
   private draw(): void {
     const s = this.store.state;
-    const key = JSON.stringify([s.status, s.offline, s.graph?.goals, this.host.progress(), this.host.offline?.() ?? false]);
+    const key = JSON.stringify([s.status, s.offline, s.stale, s.graph?.goals, this.host.progress(), this.host.offline?.() ?? false]);
     if (key === this.drawnKey) return;
     this.drawnKey = key;
     this.line.replaceChildren();
@@ -129,12 +125,11 @@ export class GoalProgress {
     this.root.replaceChildren();
     this.hidden = this.host.offline?.() ?? false;
     if (this.hidden) return;
-    if (s.status === "error" && !s.offline) {
-      const retry = btn(() => (WIKI_COPY.retry), "link", () => { this.read(); });
+    if ((s.status === "error" || s.stale) && !s.offline) {
+      const retry = btn(() => (WIKI_COPY.retry), "link", () => { this.changed(); });
       retry.dataset.action = "retry";
       this.line.append(el("span", "", () => (WIKI_COPY.readFailedShort)), retry);
       this.line.hidden = false;
-      return;
     }
     if (s.graph === null) return;
     // newest goal first (app.js goalsBlock); the server lists them in the order they were made (知识图谱 keeps that)
@@ -155,7 +150,7 @@ export class GoalProgress {
     top.append(gt, bar);
     r.append(top);
     // where the goal goes on, as the server says it (GET /wiki/progress): the page row names the page being read until
-    // its end's 学完; the next block by its name; 全部学完了 only when every block is done
+    // its end's 学完; the next block by its name; 已全部学完 only when every block is done
     const w = el("div", "gw");
     const step = p?.step;
     if (p === undefined || step === undefined) {
@@ -167,6 +162,7 @@ export class GoalProgress {
       nb.onclick = () => { this.host.followStep(step); };
       w.append(nb);
     } else {
+      if (step.kind === "failed") w.append(el("span", "muted", () => failedStepLabel(step)));
       const nb = el("button", "gnext", step.title); nb.type = "button";
       nb.onclick = () => { this.host.followStep(step); };
       w.append(nb);

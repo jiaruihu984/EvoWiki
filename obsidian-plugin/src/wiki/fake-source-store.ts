@@ -18,18 +18,18 @@ const KIND_BY_EXT: Record<string, SourceKind> = {
   ".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image" };
 const PAGED: ReadonlySet<SourceKind> = new Set(["pdf", "pptx"]);
 // the backend's user-facing details (routes_sources.py, sources/parse.py, sources/importer.py)
-const MSG_NOT_FOUND = "找不到这份资料";
-const MSG_ONE_INPUT = "文件、网址、文字三选一";
-const MSG_TOO_BIG = "文件太大了，上限 50 MB";
+const MSG_NOT_FOUND = "未找到该资料";
+const MSG_ONE_INPUT = "请从文件、网址、文字中任选一项";
+const MSG_TOO_BIG = "文件过大，上限为 50 MB";
 const MSG_UNSUPPORTED = `不支持这种文件，目前支持：${Object.keys(KIND_BY_EXT).join("、")}`;
 const MSG_URL = "打不开这个网址，可以把正文贴进来";
 /** sources/parse_other.py MSG_EMPTY: pasted text with nothing readable in it (whitespace only). */
 const MSG_EMPTY = "文件里没有可读的文字";
-const MSG_EMPTY_TITLE = "名字不能为空";
+const MSG_EMPTY_TITLE = "名称不能为空";
 const MSG_LONG_TITLE = "名字太长了";
 // PATCH …/sections (routes_sources.py, source_schemas.py SectionEditIn)
-const MSG_STILL_READING = "资料还在读，读完再改目录";
-const MSG_NO_SECTION = "目录里没有这一节";
+const MSG_STILL_READING = "资料正在读取，请读取完成后再修改目录";
+const MSG_NO_SECTION = "目录中不存在该节";
 const MSG_SECTION_TITLE = "标题不能为空";
 const MSG_LONG_SECTION = "标题太长了";
 const MSG_DEPTH = "层级只能是 0 到 2";

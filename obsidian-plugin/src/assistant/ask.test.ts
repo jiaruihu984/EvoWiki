@@ -120,17 +120,17 @@ describe("ask_user in the controller", () => {
     const out: SessionOut = { gone_sources: [], session_id: "ses_old", page_id: null, recap: null, decisions: [], proposals: [], actions: [], messages: [
       { message_id: "m1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "讲讲", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
       { message_id: "m2", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, text: "好。", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null,
-        asks: [{ call_id: "c1", kind: "ask_user", payload: { question: "学过吗？", options: ["学过", "没有"] }, status: "waiting" }] }] };
+        asks: [{ call_id: "c1", kind: "ask_user", payload: { question: "学过吗？", options: ["学过", "无"] }, status: "waiting" }] }] };
     api.sessionOuts.set("ses_old", out);
     const ctl = rig(api);
     ctl.show(NOTE);
     await ctl.resume("ses_old");
     const c = ctl.state.conv!;
-    expect(waitingAsk(c.turns)).toEqual({ callId: "c1", kind: "ask_user", draftId: null, question: "学过吗？", options: ["学过", "没有"], status: "waiting", block: null, rough: null });
+    expect(waitingAsk(c.turns)).toEqual({ callId: "c1", kind: "ask_user", draftId: null, question: "学过吗？", options: ["学过", "无"], status: "waiting", block: null, rough: null });
     expect(c.turns[0]!.askAt).toBe("好。".length);                // the turn ended with it: under the answer, as live
     api.messageReplies.push(GOES_ON("好。"));
-    await ctl.answerAsk("c1", "没有");
-    expect(api.calls.sendMessage.map((s) => [s.sessionId, s.body.text])).toEqual([["ses_old", "没有"]]);
+    await ctl.answerAsk("c1", "无");
+    expect(api.calls.sendMessage.map((s) => [s.sessionId, s.body.text])).toEqual([["ses_old", "无"]]);
     expect(c.turns[0]!.asks[0]!.status).toBe("answered");
   });
 
@@ -140,13 +140,13 @@ describe("ask_user in the controller", () => {
       { message_id: "m1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "讲讲", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
       { message_id: "m2", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, text: "好。", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null,
         asks: [{ call_id: "c1", kind: "ask_user", payload: { question: "学过吗？", options: [] }, status: "answered" }] },
-      { message_id: "m3", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "没有", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
+      { message_id: "m3", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "无", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
       { message_id: "m4", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "那从头讲。", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null }] });
     const ctl = rig(api);
     ctl.show(NOTE);
     await ctl.resume("ses_old");
     const turns = ctl.state.conv!.turns;
-    expect(turns.map((t) => t.question)).toEqual(["讲讲", "没有"]);
+    expect(turns.map((t) => t.question)).toEqual(["讲讲", "无"]);
     expect(turns[0]!.asks[0]!.status).toBe("answered");
     expect(waitingAsk(turns)).toBeNull();
   });

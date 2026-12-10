@@ -17,8 +17,8 @@ it("no V wire fields or /view endpoints anywhere (the concept-era personal view 
   const V_NO_MODE = /\/view\/|primary_hub|perspective_segment_id|also_belongs_to|axis_kind|\brole_anchor\b/;
   // generated/ holds the wire types generated from the pydantic models: conversation/contracts.py's AttachmentRead `mode` (how a chat
   // attachment was read: full / toc / image …) and ReviewItemOut.mode, not V's mode: exempt from the `mode` alternative only,
-  // as wiki/ is.
-  const noMode = (p: string) => p.startsWith("wiki/") || p.startsWith("generated/");
+  // as wiki/ is. main.ts sets Obsidian's own view-state mode ("preview": Reading view), likewise exempt.
+  const noMode = (p: string) => p.startsWith("wiki/") || p.startsWith("generated/") || p === "main.ts";
   const hit = (p: string) => (noMode(p) ? V_NO_MODE : V).test(readFileSync(join(SRC, p), "utf8"));
   expect(using(V).filter(hit)).toEqual([]);
   // `@codemirror/view` (the editor package, section-menu-view.ts) is not the endpoint.
@@ -79,8 +79,9 @@ it("no fetch/XMLHttpRequest (CORS) and no innerHTML (server text is never markup
 
 it("event literals of the concept era stay banned in the plugin", () => {
   // wiki/prompt-view.ts, wiki/start-page-view.ts: `el("div", "scroll")` is a class name, not an event.
-  // wiki/lecture/ink.ts: container.addEventListener("scroll", ...) relayouts lecture ink on scroll, not a concept event.
-  const views = ["wiki/prompt-view.ts", "wiki/start-page-view.ts", "wiki/lecture/ink.ts"];
+  // wiki/lecture/ink.ts: container.addEventListener("scroll", ...) relayouts lecture ink on scroll, not a concept event;
+  // assistant/render.ts listens to the thread's own scroll to keep it pinned to the end.
+  const views = ["wiki/prompt-view.ts", "wiki/start-page-view.ts", "wiki/lecture/ink.ts", "assistant/render.ts"];
   expect(using(/"(dwell|scroll|note_created|note_edited|page_view|view_suggestion_\w+)"/).filter((p) => !views.includes(p))).toEqual([]);
 });
 

@@ -3,17 +3,18 @@ import { labelNode } from "../i18n/index";
  * The in-place review on 今天 (app.js `reviewCard` / `confirmCard` / `followups`), one `.ew-card` at a time:
  * `.ew-rvtop` (progress bar + the ghost 反馈 button + × 结束复习), `.ew-rv-q`, then
  * - a cue card: the recall cue is the question, `.ew-rv-src` 页面 · 小节; 先试着回忆，再查看答案。 + 查看答案 → `.ew-tipcard
- *   .ew-rv-answer` (the card's short answer, rendered as the note renders it) + 跳到这一节 + `.ew-grades`;
+ *   .ew-rv-answer` (the card's short answer, rendered as the note renders it) + 跳转至这一节 + `.ew-grades`;
  *   `.ew-grades` 忘了 / 模糊 / 熟悉 → the next card by itself once the grade is recorded (wiring: gradeReview then
  *   nextReview; no result line; 下一张 / 完成 shows only until then);
  * - a check card: `.ew-check` (no frame) holding `.ew-opts` A. … + `.ew-o.ew-idk` 不知道 → right / wrong marks and ✓ 答对了,
  *   after a wrong answer the three follow-ups (`.ew-follow`) → 下一张 / 完成;
- * - a due confirmation question (confirmCard): the same options → right / wrong marks, after a wrong one 还没掌握 / 重新读.
+ * - a due confirmation question (confirmCard): the same options → right / wrong marks, after a wrong one 尚未掌握 / 重新读.
  * 反馈 opens 助手 with the card quoted (the assistant fixes the card); there is no form here.
  * Server and LLM text (page titles, headings, cues, stems, options) goes in as text nodes. The answer stays out of the DOM
  * until 看答案. A failed write is a `.ew-muted` line in the card; a write that cannot run says why the same way.
  */
 import { btn, el } from "../ui/ew";
+import { inlineEl } from "../ui/inline-md";
 import { isFresh, resumeAnimations } from "../ui/anim";
 import { checkSvg, s as svg } from "../ui/svg";
 import { type RenderCtx, type WikiActions, writeBlocked } from "./actions";
@@ -98,7 +99,7 @@ function options(opts: readonly string[], picked: number | null, correct: number
     }
   };
   opts.forEach((t, i) => {
-    const b = act(el("button", "o", `${letter(i)}. ${t}`), action, { ...extra, choice: String(i) });
+    const b = act(inlineEl("button", "o", `${letter(i)}. ${t}`), action, { ...extra, choice: String(i) });
     b.type = "button";
     b.disabled = disabled || picked !== null;
     mark(b, i);
@@ -122,7 +123,7 @@ function cueBody(s: WikiState, item: ReviewItemOut, a: WikiActions, rest: boolea
   }
   const r = s.review.results[cell];
   if (r !== undefined) {
-    // 熟悉: the review moves on by itself (wiring), 下一张 shows only until it does. 忘了 / 模糊: 现在会了 / 还没掌握 first.
+    // 熟悉: the review moves on by itself (wiring), 下一张 shows only until it does. 忘了 / 模糊: 现已掌握 / 尚未掌握 first.
     const next = nextButton(s, cell, rest, a);
     const miss = r.grade !== "recalled" ? [renderCheckFollow(followupHost(s, a), {
       kind: "card", cardId: item.card_id, cell, pageId: item.page_id, pageTitle: item.page_title, sid: item.section_id, idk: true, artifactId: item.artifact_id,
@@ -247,7 +248,7 @@ export function renderReviewCard(s: WikiState, a: WikiActions, ctx: RenderCtx): 
   if (entry.kind === "confirm") {
     const c = entry.confirm;
     top.append(end);
-    card.append(top, el("div", "rv-q", c.check.stem), ...confirmBody(s, c, a, rest));
+    card.append(top, inlineEl("div", "rv-q", c.check.stem), ...confirmBody(s, c, a, rest));
     const note = s.review.confirmResults[c.followup_id] === undefined ? errorNote(s.review.note) : null;
     if (note !== null) card.append(note);
     return card;
@@ -256,7 +257,7 @@ export function renderReviewCard(s: WikiState, a: WikiActions, ctx: RenderCtx): 
   const question = item.mode === "check" ? item.check?.stem ?? "" : item.cue;
   const fb = act(btn(() => (WIKI_COPY.reviewProblem), "ghost", () => a.askAboutCard(item.cell)), "card-fb");
   top.append(fb, end);
-  card.append(top, el("div", "rv-q", question));
+  card.append(top, inlineEl("div", "rv-q", question));
   if (item.mode === "cue") card.append(el("div", "rv-src", `${item.page_title} · ${item.heading}`), ...cueBody(s, item, a, rest, ctx));
   else card.append(...checkBody(s, item, a, rest));
   const note = errorNote(s.review.note);

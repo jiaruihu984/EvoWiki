@@ -15,7 +15,7 @@ from evowiki.sources.parse import (
 from evowiki.sources.parsed import ParsedDoc, ParseError
 
 FIX = Path(__file__).parent.parent / "fixtures" / "sources"
-UNREACHABLE = "打不开这个网址，可以把正文贴进来"
+UNREACHABLE = "无法打开该网址，请粘贴正文"
 
 
 def load(name: str) -> bytes:
@@ -184,7 +184,7 @@ def test_url_empty_body_message():
 
 def test_url_too_big_is_refused():
     f = html_fetched(truncated=True)
-    with pytest.raises(ParseError, match="太大"):
+    with pytest.raises(ParseError, match="过大"):
         fetch_and_parse("https://site.test/x", FakeFetcher(f))
 
 
@@ -210,7 +210,7 @@ def test_docx_image_only_is_none_page(monkeypatch):
 
 def test_txt_binary_garbage_refused():
     for data in (b"abc\x00\x01def", bytes(range(1, 31)) * 5, b"\xef\xbf\xbd" * 50):
-        with pytest.raises(ParseError, match="文件可能损坏"):
+        with pytest.raises(ParseError, match="可能已损坏"):
             parse_bytes("text", data, title_hint="x")
 
 

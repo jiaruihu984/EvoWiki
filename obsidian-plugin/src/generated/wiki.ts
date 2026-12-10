@@ -133,7 +133,7 @@ export type MapNodeEnter = "split" | "children" | "learn" | "page";
 export type PageState = "planned" | "writing" | "written" | "read" | "mastered" | "failed" | "trashed";
 
 /** wikiapp/wiki_schemas.py BlockEventType */
-export type BlockEventType = "item" | "summary" | "route" | "request";
+export type BlockEventType = "item" | "summary" | "route";
 
 /** wikiapp/wiki_schemas.py BlockEventStatus */
 export type BlockEventStatus = "k" | "score" | "signal" | "duplicate";
@@ -294,7 +294,7 @@ export interface PageChangesOut {
  * user's other page run; `planning`: running, no outline yet; `writing`: `section` of `of`
  * sections done; `done`; `failed`; `undone`: a Bot write the learner took back (the page is in
  * the trash); `unwritten` (only when asked, `?unwritten=true`): no run, and the page holds no
- * content yet. `pass` is the planning pass while `planning`; `started_at`: when the run began
+ * content yet. `pass` is the writing round, retained after planning; `started_at`: when the run began
  * (queued: when it was queued); `cost_usd`: what the run cost (known when it ends).
  */
 export interface WriteOut {
@@ -334,6 +334,7 @@ export interface PageOut {
   trashed: boolean;
   goal: string;
   organized: boolean;
+  write: PageWriteOut | null;
   next_step: StepOut | null;
   source: "organizer" | "fallback" | null;
   profile: string;
@@ -977,21 +978,18 @@ export interface PromptIn {
 }
 
 /**
- * wikiapp/wiki_schemas.py PageExamOut: GET /wiki/pages/{id}/exam. `asset_id`: the evoui quiz of the keyed objective items (graded by
- * POST /wiki/assets/{id}/results); None when there is none. Nothing attached: asset_id None and
- * no open items (the plugin draws nothing).
+ * wikiapp/wiki_schemas.py PageExamOut: GET /wiki/pages/{id}/exam: the page's 真题 in material order. Nothing attached: no items
+ * (the plugin draws nothing).
  */
 export interface PageExamOut {
-  asset_id: string | null;
-  quiz_count: number;
-  open_items: ExamOpenItemOut[];
+  items: ExamItemOut[];
   sources: string[];
   frequent: boolean;
 }
 
-/** wikiapp/wiki_schemas.py ExamSelfIn */
-export interface ExamSelfIn {
-  result: "right" | "wrong" | "done";
+/** wikiapp/wiki_schemas.py ExamAnswerIn: A graded question answered on the page: the option indices picked ([-1] = 不知道). */
+export interface ExamAnswerIn {
+  choice: number[];
 }
 
 /**
@@ -1000,6 +998,11 @@ export interface ExamSelfIn {
  */
 export interface ExamSelfOut {
   status: "k" | "score" | "done" | "duplicate";
+}
+
+/** wikiapp/wiki_schemas.py ExamSelfIn */
+export interface ExamSelfIn {
+  result: "right" | "wrong" | "done";
 }
 
 /** service/routes_setup.py ForgePermissions */
@@ -1345,12 +1348,20 @@ export interface GoalNoteOut {
   note: string;
 }
 
+/** wikiapp/wiki_schemas.py PageWriteOut */
+export interface PageWriteOut {
+  state: "writing" | "failed" | "stopped";
+  draft: boolean;
+  failure: string | null;
+  progress: WriteProgressOut | null;
+}
+
 /**
  * wikiapp/wiki_schemas.py StepOut: The learner's one next step (wikiapp.progress). `kind`:
  * diagnosis - a diagnosis round waits (`draft_id`; GET /wiki/goals/{draft_id});
  * read - a written page not finished yet: open `page_id`;
  * writing - the current page is being written (`progress`; attach to its run stream);
- * failed - the current page's write failed (`failure`): 重试 writes it like opening does;
+ * failed - open the current page to see its failed write (`failure`) and explicitly retry;
  * start_page - the next row has no page / no body yet: POST /paths/{path_id}/next (page_id None)
  *   or open `page_id`;
  * enter_block - the current block is done, or an entered block waits for the learner to pick a
@@ -1841,7 +1852,6 @@ export interface BlockEventIn {
   option?: unknown;
   next?: string | null;
   preference?: string | null;
-  what?: "more" | null;
 }
 
 /** wikiapp/wiki_schemas.py BlockProgressIn */
@@ -1871,7 +1881,7 @@ export interface BlockCaseOut {
 
 /**
  * wikiapp/wiki_schemas.py BlockEventOut: `k`: graded and went into K (answer_ref set); `score`: graded, counted in right/total only;
- * `signal`: recorded in the block_result signal text (summary / route / request, or an app item
+ * `signal`: recorded in the block_result signal text (summary / route, or an app item
  * the app did not judge); `duplicate`: already recorded by an earlier post, skipped.
  */
 export interface BlockEventOut {
@@ -1972,10 +1982,14 @@ export interface ExamSummaryOut {
 }
 
 /**
- * wikiapp/wiki_schemas.py ExamOpenItemOut: An item the plugin draws natively (open questions, objective ones without a key or that did
- * not fit the quiz): the reader looks at the key and reports how it went.
+ * wikiapp/wiki_schemas.py ExamItemOut: One question of the page's 真题. `graded`: an objective question whose key fits its options,
+ * answered on the page like a 小测 (`options` are its choices, 对 / 错 for tf); its `answer` /
+ * `explanation` / `correct` come only once `answered` (today's pick, [-1] = 不知道). The others
+ * (open questions, objective ones without a usable key) show the key on demand and take a
+ * self-report. `answer_ref` / `section_id`: what a follow-up after a graded answer names (None
+ * when the answer made no K evidence).
  */
-export interface ExamOpenItemOut {
+export interface ExamItemOut {
   item_id: string;
   number: string | null;
   context: string | null;
@@ -1983,12 +1997,17 @@ export interface ExamOpenItemOut {
   options: string[];
   kind: "single" | "multi" | "tf" | "open";
   has_key: boolean;
+  graded: boolean;
   answer: string | null;
   explanation: string | null;
   source_title: string;
   page: number | null;
   printed_page: string | null;
   done: boolean;
+  answered: number[] | null;
+  correct: number[] | null;
+  answer_ref: string | null;
+  section_id: string | null;
 }
 
 /** wikiapp/wiki_schemas.py DroppedCheckOut */

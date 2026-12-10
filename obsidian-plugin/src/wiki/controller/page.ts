@@ -1,16 +1,16 @@
 /**
  * The open page and its actions (P4: results next to what produced them): open / follow a page, the lazy RSI rewrite
- * watch, 生成这一页 / 重新组织, the section actions (这部分我懂, 再讲深一点 / 换个讲法, 折叠, 钉住, 确认题), 问, 学完了, 恢复成完整页,
+ * watch, 生成这一页 / 重新组织, the section actions (这部分我懂, 再讲深一点 / 换个讲法, 折叠, 钉住, 确认题), 问, 学完了, 恢复为完整页,
  * the 「⋯」 menu's feedback and 问助手, 写入库里 and the jump to a section.
  */
-import { ApiError } from "../../api/errors";
+import { ApiError, OfflineError } from "../../api/errors";
 import { ewNotice } from "../../ui/ew-notice";
 import { graphBus } from "../graph-page/bus";
 import { WIKI_COPY } from "../copy";
-import { sectionQuote } from "../section-quote";
 import { errorText, opLine, opResult } from "../format";
 import { findSectionLine } from "../page-toc";
-import type { CheckAnswerOut, FeedbackChip, FeedbackOut, PageOut, SectionOut, ShelveOut } from "../schema";
+import { unfinished } from "../end-block/model";
+import type { CheckAnswerOut, FeedbackChip, FeedbackOut, PageOut, PageWriteOut, SectionOut, ShelveOut } from "../schema";
 import type { RetryAction } from "../state";
 import {
   type Spot, type Ctx, type Seed, REWRITE_STEP_MS, REWRITE_MAX_MS, ok, bad,
@@ -27,6 +27,8 @@ export class PageActions {
   /** GET the page; sync if A3 says so; then find and open its note. Never organizes. */
   async openWikiPage(pageId: string): Promise<void> {
     await this.loadPage(pageId, false);
+    const page = this.core.state.page;
+    if (page.kind === "error" && page.pageId === pageId) this.core.deps.notice?.(page.message);
   }
 
   /** The page is about to open from this goal (a learning path, the chat's run): the next load of another page ends it. */
@@ -53,8 +55,6 @@ export class PageActions {
   async openPageLink(pageId: string): Promise<void> {
     if (this.core.state.busy) { this.core.deps.notice?.(WIKI_COPY.attnBlockedBusy); return; }
     await this.openWikiPage(pageId);
-    const s = this.core.state.page;
-    if (s.kind === "error" && s.pageId === pageId) this.core.deps.notice?.(s.message);
   }
 
   /** 开始生成 on a page not written yet (start-page-view.ts): written as a new page; its note opens as it is written. */
@@ -153,42 +153,48 @@ export class PageActions {
    * kept in `stopped` (its line reads 已停止 · 重新写) until that page is written again.
    */
   async stop(): Promise<void> {
-    const ac = this.core.abort, pageId = this.core.abortPage;
-    if (!this.core.state.busy?.abortable || ac === null || pageId === null) return;
-    try {
-      await this.core.deps.api.cancelRun(pageId);
-    } catch (e) {
-      if (!(e instanceof ApiError && e.status === 404)) { ewNotice(errorText(e)); return; }
-    }
-    const s = this.core.state.page;
-    const page = s.kind === "open" && s.page.page_id === pageId ? s.page : null;
-    this.core.set({ stopped: { pageId, title: page?.title || this.core.names.page(pageId) || WIKI_COPY.unnamedPage, goal: page?.goal ?? "" } });
-    ac.abort();
+    const pageId = this.writingPage();
+    if (pageId !== null) await this.stopPage(pageId);
   }
 
   /**
    * 「停止」 on a page this controller may not stream (the chat's writing card, also after a reload, when the server
-   * writes it on its own): its own stream → `stop`; else the page's run is cancelled on the server (404: it already
-   * ended) and the page is kept as stopped (已停止 · 重新写, `restart`). False: not stopped (the failure was said).
+   * writes it on its own). A 404 means the run already ended. Read its actual result into the note.
    */
   async stopPage(pageId: string): Promise<boolean> {
-    if (this.writingPage() === pageId) { await this.stop(); return this.core.state.stopped?.pageId === pageId; }
+    const ac = this.writingPage() === pageId ? this.core.abort : null;
+    const runId = this.core.watcher?.snapshot()?.writes.find((w) => w.page_id === pageId)?.run_id ?? null;
     try {
       await this.core.deps.api.cancelRun(pageId);
     } catch (e) {
-      if (!(e instanceof ApiError && e.status === 404)) { ewNotice(errorText(e)); return false; }
+      if (e instanceof ApiError && e.status === 404) {
+        if (ac) ac.abort(); // afterStream reads the page when the local stream closes
+        else if (!(await this.notes.pageEditedElsewhere(pageId))) ewNotice(WIKI_COPY.readFailedShort);
+        this.core.watcher?.kick();
+      } else {
+        ewNotice(errorText(e));
+        // The server cannot be told (offline or a hung link): the local stream still ends, so the page is not held busy;
+        // the progress watcher shows the run if the server keeps writing it.
+        if (e instanceof OfflineError && ac) ac.abort();
+      }
+      return false;
     }
-    this.core.set({ stopped: { pageId, title: this.core.names.page(pageId) || WIKI_COPY.unnamedPage, goal: "" } });
+    const s = this.core.state.page;
+    const page = s.kind === "open" && s.page.page_id === pageId ? s.page : null;
+    this.core.set({ stopped: { pageId, runId, title: page?.title || this.core.names.page(pageId) || WIKI_COPY.unnamedPage, goal: page?.goal ?? "" } });
+    ac?.abort();
+    this.core.watcher?.kick();
     return true;
   }
 
   /**
-   * The page's write as a line shows it: "writing" while this controller streams it (「停止」 can end it), "stopped" after
-   * 「停止」 until it is written again, else null.
+   * The local action and the state read when opening or synchronizing this page.
    */
-  writeRun(pageId: string): "writing" | "stopped" | null {
+  writeRun(pageId: string): PageWriteOut["state"] | null {
     if (this.writingPage() === pageId) return "writing";
-    return this.core.state.stopped?.pageId === pageId ? "stopped" : null;
+    if (this.core.state.stopped?.pageId === pageId) return "stopped";
+    const p = this.core.state.page;
+    return p.kind === "open" && p.page.page_id === pageId ? p.page.write?.state ?? null : null;
   }
 
   /** The page whose write this controller streams now (「停止」 can end it), else null. */
@@ -201,13 +207,16 @@ export class PageActions {
    * held nothing yet as a new page (its note opens with the first section). Nothing while another write runs.
    */
   async restart(pageId: string): Promise<void> {
-    const st = this.core.state.stopped;
-    if (this.core.disposed || this.core.state.busy || st === null || st.pageId !== pageId) return;
-    const err = this.core.blocked();
+    if (this.core.disposed) return;
+    const err = this.core.state.busy ? WIKI_COPY.attnBlockedBusy : this.core.blocked();
     if (err) { this.core.deps.notice?.(err); return; }
     const s = this.core.state.page;
-    if (s.kind === "open" && s.page.page_id === pageId && s.page.organized) { await this.organize(); return; }
-    await this.streams.runCreate(pageId, st.title, st.goal);
+    const page = s.kind === "open" && s.page.page_id === pageId ? s.page : null;
+    // a written page (also after a failed rewrite) is written anew in place; a first write starts over as a new page
+    if (page?.organized && !page.write?.draft) { await this.organize(); return; }
+    const st = this.core.state.stopped;
+    const info = page ?? (st?.pageId === pageId ? st : null);
+    await this.streams.runCreate(pageId, info?.title ?? this.core.names.page(pageId) ?? "", info?.goal ?? "", true, true);
   }
 
   openCurrentNote(): void {
@@ -410,10 +419,10 @@ export class PageActions {
     graphBus.emit();
   }
 
-  /** 这一页我学完了: one POST done → status line; then P5 refresh. */
+  /** 我已学完本页: one POST done → status line; then P5 refresh. */
   async done(): Promise<void> {
     const v = this.core.actionView();
-    if (!v) return;
+    if (!v || unfinished(v.page) || this.core.state.stopped?.pageId === v.page.page_id) return;
     const spot: Spot = { kind: "status" };
     const ctx = this.core.begin(v.page.page_id, spot, { what: "done", abortable: false });
     if (!ctx) return;
@@ -425,7 +434,7 @@ export class PageActions {
     await this.reads.refresh(ctx, false, { kind: "page", pageId: ctx.pageId, spot });
   }
 
-  /** 恢复成完整页 (collapsed pages only): one POST expand → status line; then P5 refresh and sync. */
+  /** 恢复为完整页 (collapsed pages only): one POST expand → status line; then P5 refresh and sync. */
   expand(): Promise<void> { return this.shelve("expand"); }
 
   /** 收为参考卡 (pages the server offers it for: can_shelve): one POST collapse → status line; then P5 refresh and sync. */
@@ -434,13 +443,16 @@ export class PageActions {
   private async shelve(what: "expand" | "collapse"): Promise<void> {
     const v = this.core.actionView();
     if (!v || (what === "expand" ? !v.page.collapsed : !v.page.can_shelve)) return;
+    // The note has no status line to show a refusal or a failure (as startPage): they are said in a notice.
+    const blocked = this.core.blocked();
+    if (blocked) { this.core.deps.notice?.(blocked); return; }
     const spot: Spot = { kind: "status" };
     const ctx = this.core.begin(v.page.page_id, spot, { what, abortable: false });
     if (!ctx) return;
     let out: ShelveOut;
     try {
       out = await this.core.call(() => (what === "expand" ? this.core.deps.api.expand(ctx.pageId) : this.core.deps.api.collapse(ctx.pageId)));
-    } catch (e) { this.core.failed(ctx, spot, e); return; }
+    } catch (e) { this.core.failed(ctx, spot, e); this.core.deps.notice?.(errorText(e)); return; }
     if (this.core.disposed) return;
     this.notes.noteChange(out.change);
     this.core.touch(ctx, changeMarks(out.change));
@@ -455,11 +467,4 @@ export class PageActions {
     if (r.kind === "organize") await this.organize();
   }
 
-  /** 「⋯ → 问助手」: the section's heading and opening become the assistant's quote (nothing is sent). */
-  askAssistant(sid: string): void {
-    const v = this.core.actionView();
-    const sec = v?.page.sections.find((x) => x.id === sid);
-    if (!v || !sec) return;
-    this.core.deps.askAssistant?.(v.page.page_id, v.page.title, sectionQuote(sec));
-  }
 }

@@ -105,10 +105,10 @@ def test_new_goal_proposes_the_blocks_as_a_draft_and_writes_nothing_else(env):
                   {"key": "b2", "title": "把水养好", "covers": "pH、换水、水质检测", "level": "基础"},
                   {"key": "b3", "title": "日常喂养", "covers": "饲料", "level": "核心"}],
         "confirm": True}
-    assert row.summary == "「黑壳虾」分成 3 块"
+    assert row.summary == "将「黑壳虾」分为 3 块"
     # the ? / 参数 why: where the blocks come from, from the row's data
-    assert row.why == "按你说的「我想养黑壳虾」分成了 3 块"
-    assert res.action.title == "「黑壳虾」分成 3 块" and res.action.confirm
+    assert row.why == "根据你的描述「我想养黑壳虾」分为 3 块"
+    assert res.action.title == "将「黑壳虾」分为 3 块" and res.action.confirm
     assert [(i.key, i.title, i.covers, i.level) for i in res.action.items] == [
         ("b1", "认识黑壳虾", "外形、习性", "基础"), ("b2", "把水养好", "pH、换水、水质检测", "基础"),
         ("b3", "日常喂养", "饲料", "核心")]
@@ -237,7 +237,7 @@ def test_card_edits_are_kept_on_the_waiting_row_and_a_chat_edit_starts_from_them
     new = env.ledger.get("u1", res.action.action_id)
     assert [b["name"] for b in new.content["blocks"]] == ["日常喂养", "认识黑壳虾", "水草造景"]
     # 加一块 with a name the draft has: refused at the edit, nothing stored
-    with pytest.raises(ActionRefused, match="已经有这一块了"):
+    with pytest.raises(ActionRefused, match="该分块已存在"):
         env.ledger.edit_draft("u1", new.action_id, {"pages": [
             {"key": "b1"}, {"key": "b2"}, {"key": "b3"}, {"title": "日常 喂养"}]})
     assert env.ledger.get("u1", new.action_id).content == new.content
@@ -305,13 +305,13 @@ def test_new_goal_from_a_material_to_learn_plans_blocks_from_its_table_of_conten
     row = env.ledger.get("u1", res.action.action_id)
     assert row.content["source_ids"] == ["s1"] and row.content["goal"] == "按《黑壳虾饲养讲义》学"
     assert len(row.content["blocks"]) == 3
-    assert row.why == "按你发的《黑壳虾饲养讲义》分成了 3 块"      # from the data, not the review
+    assert row.why == "根据你提供的《黑壳虾饲养讲义》分为 3 块"      # from the data, not the review
     prompt = env.scripts["s"].requests(OUTLINE_PURPOSE)[0].prompt
     assert "黑壳虾饲养讲义" in prompt and "节1" in prompt          # the material's outline
     reading = MemorySourceReader({"u1": [(_src("s3", status="reading"), [])]})
     late = {t.spec.name: t for t in ungrounded(build_action_tools(replace(env.deps, sources=reading)))}
     out = late["new_goal"].run({"source_ids": ["s3"]}, CTX)
-    assert out.error is not None and "资料还在读" in out.content and len(env.rows()) == 1
+    assert out.error is not None and "资料正在读取" in out.content and len(env.rows()) == 1
 
 
 def test_materials_without_a_reader_are_refused_with_no_call_and_no_row(env):
@@ -404,7 +404,7 @@ def test_a_chat_edit_writes_a_new_draft_and_the_old_one_is_replaced(env):
     new = env.ledger.get("u1", res.action.action_id)
     gone = env.ledger.get("u1", old.action_id)
     assert (gone.status, gone.detail) == ("rejected", REPLACED)
-    assert new.status == "proposed" and new.summary == "「黑壳虾」分成 3 块"
+    assert new.status == "proposed" and new.summary == "将「黑壳虾」分为 3 块"
     assert {k: new.content[k] for k in ("goal", "words", "limits", "session_id", "title")} == {
         "goal": GOAL, "words": [GOAL], "limits": [], "session_id": "s1", "title": "黑壳虾"}
     assert [(b["key"], b["name"], b["covers"], b["level"]) for b in new.content["blocks"]] == [
@@ -519,7 +519,7 @@ def test_chat_edits_set_levels_and_say_where_merged_contents_went(env):
     row = env.ledger.get("u1", res.action.action_id)
     assert [(b["name"], b["level"]) for b in row.content["blocks"]] == [
         ("认识与水质", "基础"), ("日常喂养", "基础"), ("繁殖", "进阶")]
-    assert row.why == "按你说的「我想养黑壳虾」分成了 3 块"     # the count follows the edit
+    assert row.why == "根据你的描述「我想养黑壳虾」分为 3 块"     # the count follows the edit
     assert [i.level for i in res.action.items] == ["基础", "基础", "进阶"]
     for s in (("- 「认识黑壳虾」「把水养好」合并成了「认识与水质」，原来的外形、习性、pH、换水、水质检测"
                "现在都在「认识与水质」里"), "- 「日常喂养」的分级改成了「基础」",
@@ -778,8 +778,8 @@ def test_new_goal_says_which_step_it_is_on():
     from evowiki.conversation.status_line import blocks_step_line
     from evowiki.goals.blocks import BLOCKS_STEP
     assert blocks_step_line(BLOCKS_STEP) == "正在拆解学习路径"
-    assert blocks_step_line(BLOCKS_STEP, ["蛋白互作"]) == "正在看《蛋白互作》，拆解学习路径"
-    assert blocks_step_line(BLOCKS_STEP, ["甲", "乙"]) == "正在看《甲》等 2 份资料，拆解学习路径"
+    assert blocks_step_line(BLOCKS_STEP, ["蛋白互作"]) == "正在读取《蛋白互作》，拆解学习路径"
+    assert blocks_step_line(BLOCKS_STEP, ["甲", "乙"]) == "正在读取《甲》等 2 份资料，拆解学习路径"
 
 
 def test_new_goal_reports_its_call_as_it_starts(env):
@@ -814,7 +814,7 @@ def test_goal_plan_failure_is_localized_and_coded_without_rewriting_history(env,
     monkeypatch.setattr(goal_module, "plan_goal_blocks", refuse)
     snap = env.repo.load("u1")
     for language, expected in (("en", "The model could not organize this goal. Switch models and try again."),
-                               ("zh", "模型这次没分好，没法拆这个目标，请切换模型重试")):
+                               ("zh", "模型本次未能合理拆分该目标，请切换模型重试")):
         localized = replace(snap, state=snap.state.model_copy(update={"language": language}))
         with pytest.raises(Refused) as got:
             _plan_blocks(localized, CTX, env.deps, "original goal", [], [])

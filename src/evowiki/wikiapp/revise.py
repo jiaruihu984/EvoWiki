@@ -23,7 +23,8 @@ from evowiki.deep.store import StoredAsset
 from evowiki.goals.contracts import SectionRole
 from evowiki.goals.fold import Page
 from evowiki.sources.cite import CiteIssue
-from evowiki.wikiapp.events import PageRecord, PageSource, SourceTextFingerprint
+from evowiki.sources.fingerprints import PageSource, SourceTextFingerprint
+from evowiki.wikiapp.events import PageRecord
 from evowiki.wikiapp.refine_apply import written_record
 
 KIND = "page_revise"

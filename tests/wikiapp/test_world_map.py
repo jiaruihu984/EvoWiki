@@ -7,6 +7,7 @@ import numpy as np
 
 from evowiki.goals.regions import GoalMap, MapNode
 from evowiki.nodes import NodeGraph, NodeRec, place_missing
+from evowiki.nodes.model import Relation
 from evowiki.wikiapp.graph_layout import SPACING, _scatter, arrange, copy_places, needs_arranging
 from evowiki.wikiapp.state import WikiState
 
@@ -51,6 +52,16 @@ def test_two_fish_goals_stand_next_to_each_other_and_a_third_subject_does_not_co
     near = np.linalg.norm(centre(graph, shrimp) - centre(graph, fish))
     far = np.linalg.norm(centre(graph, fish) - centre(graph, net))
     assert near < far
+
+
+def test_two_goals_stand_as_close_as_the_nearest_pair_of_three():
+    """With two groups there is no range to stretch: they are the nearest pair, not a map's width apart (walkthrough 2026-12-10)."""
+    def gap(a, b):
+        return max(b[0] - a[1], a[0] - b[1], b[2] - a[3], a[2] - b[3])
+    shrimp, net, fish = goal("s", "黑壳虾", 12), goal("n", "神经网络", 8), goal("f", "孔雀鱼", 6)
+    two, _ = arrange(state_of(shrimp, net), Vectors())
+    three, _ = arrange(state_of(shrimp, net, fish), Vectors())
+    assert gap(box_of(two, shrimp), box_of(two, net)) <= gap(box_of(three, shrimp), box_of(three, fish)) + 0.05
 
 
 def test_old_points_move_rigidly_with_their_group_and_only_as_much_as_needed():
@@ -108,6 +119,26 @@ def test_a_block_of_shared_points_has_room_for_them_all_and_its_dots_keep_the_cl
     # the other block's point is clear of them: the block's box held all its dots when the goal was laid out
     s = graph.node("b-s")
     assert min(np.hypot(p[0] - s.x, p[1] - s.y) for p in spots) >= SPACING
+
+
+def test_a_block_split_on_a_later_goal_keeps_its_hub_with_its_children():
+    """A block collapsed on the first goal and split on a second: hub and children are one picture, not a line across the map."""
+    a = goal("a", "黑壳虾", 3)
+    hub = a.nodes[0]
+    kids = tuple(MapNode(id=f"k{i}", kind="concept", name=f"细节{i}", parent=hub.id) for i in range(3))
+    b = GoalMap(map_id="b", goal="g", title="孔雀鱼", created_at=T0,
+                nodes=(hub.model_copy(update={"state": "expanded"}), *kids, MapNode(id="b-s", kind="region", name="别的")))
+    state = state_of(a, b)
+    # the first goal holds the children through the graph (part_of), as 线性回归 held 模型评估与过拟合's points
+    state = state.model_copy(update={"graph": state.graph.model_copy(update={
+        "relations": tuple(Relation(kind="part_of", src=k.id, dst=hub.id) for k in kids)})})
+    graph, _ = arrange(state, Vectors())
+    h = graph.node(hub.id)
+    assert max(np.hypot(graph.node(k.id).x - h.x, graph.node(k.id).y - h.y) for k in kids) < 3 * SPACING
+    # the second goal's dots of that block stand by its own points, not on the first goal
+    dots = copy_places(state.model_copy(update={"graph": graph}), graph)[f"block-b-{hub.id}"].values()
+    s = graph.node("b-s")
+    assert all(np.hypot(x - s.x, y - s.y) < np.hypot(x - h.x, y - h.y) for x, y in dots)
 
 
 def test_a_cloud_with_no_relations_is_no_spiral_and_the_same_for_the_same_block():

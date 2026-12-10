@@ -34,21 +34,21 @@ describe("applyEvent", () => {
   it("status: the latest line replaces the last one; cleared by answer text, by the end of its call, by a card and at done", () => {
     const t = newTurn("t", "q", null);
     expect(t).toMatchObject({ thinking: true, statusLine: "" });
-    applyEvent(t, { type: "status", text: "正在搜索：碱基配对" });
-    expect(t.statusLine).toBe("正在搜索：碱基配对");
-    applyEvent(t, { type: "status", text: "正在读《基因配对》第 2 节" });
-    expect(t.statusLine).toBe("正在读《基因配对》第 2 节");
+    applyEvent(t, { type: "status", text: "正在搜索 Wiki：碱基配对" });
+    expect(t.statusLine).toBe("正在搜索 Wiki：碱基配对");
+    applyEvent(t, { type: "status", text: "正在读取《基因配对》第 2 节" });
+    expect(t.statusLine).toBe("正在读取《基因配对》第 2 节");
     applyEvent(t, { type: "tool_start", call_id: "c", name: "read_page", effect: "read", summary: "基因配对", label: "" });
     applyEvent(t, { type: "tool_end", call_id: "c", ok: true, sources: [], label: "", group: "", group_label: "", items: [], refs: [] });
     expect(t).toMatchObject({ thinking: true, statusLine: "" });      // the call ended: back to 正在思考…
-    applyEvent(t, { type: "status", text: "正在写草稿" });
+    applyEvent(t, { type: "status", text: "正在生成页面修改草稿" });
     applyEvent(t, { type: "proposal", proposal_id: "p", draft: { kind: "add_section", cue: "", answer: "", page_id: "p1", section_id: null, heading: "h", cells: [], text: "x", why: "y" }, change: null });
     expect(t.statusLine).toBe("");
-    applyEvent(t, { type: "status", text: "正在网上搜索" });
+    applyEvent(t, { type: "status", text: "正在联网搜索" });
     applyEvent(t, { type: "text_delta", text: "答", at: 0 });
     expect(t).toMatchObject({ thinking: false, statusLine: "" });
-    applyEvent(t, { type: "status", text: "正在网上搜索：z" });      // a step after some text: waiting again, below it
-    expect(t).toMatchObject({ thinking: true, statusLine: "正在网上搜索：z" });
+    applyEvent(t, { type: "status", text: "正在联网搜索：z" });      // a step after some text: waiting again, below it
+    expect(t).toMatchObject({ thinking: true, statusLine: "正在联网搜索：z" });
     applyEvent(t, { type: "done", message_id: "m", tool_calls: 1, llm_calls: 2, cost_usd: null, attachments: [], session_attachments: [], stopped: false, confirmed: false });
     expect(t).toMatchObject({ thinking: false, statusLine: "" });
   });

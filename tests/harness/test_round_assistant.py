@@ -294,7 +294,7 @@ def test_an_unusable_turn_is_listed_with_its_reason_and_takes_no_slot(pool):
                                           "H1.assistant": "别的写法。"}))
     e, _ = env(pool, sent, Judge(), assistant_replay=wrong_history)
     r = e.run()
-    assert r.status == "thin" and "只有 1 段" in r.reason
+    assert r.status == "thin" and "仅有 1 段" in r.reason
     (rnd,) = e.rounds()
     assert [c["case_id"] for c in rnd.cases["problem"]] == ["case:run-1:s2"]
     assert rnd.cases["unusable"] == [{"id": "arej:pr0", "reason": ra.SYSTEM_MISMATCH},
@@ -317,7 +317,7 @@ def test_an_assistant_key_the_replay_cannot_measure_is_refused_at_propose(pool):
             ("H5.assistant.context_budget", 4000, UNMEASURABLE),
             ("H10.assistant.turn.tier", "good", UNMEASURABLE),
             ("H6.keep_budget", 2000, UNMEASURABLE),
-            ("H3.assistant.web_search", True, "不能自动打开")):
+            ("H3.assistant.web_search", True, "不能自动开启")):
         res = propose(name, value)
         assert res.error is not None and why in res.content, name
     for name, value in (("H2.assistant.read_k", NEW_DOC), ("H3.assistant.web_search", False),

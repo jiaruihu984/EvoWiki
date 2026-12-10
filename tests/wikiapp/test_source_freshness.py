@@ -10,10 +10,11 @@ from evowiki.service import deps
 from evowiki.service.rsi_runs import stale_rewrite
 from evowiki.sources import store
 from evowiki.sources.excerpts import MemorySourceExcerpts, PooledSourceExcerpts
+from evowiki.sources.fingerprints import PageSource
 from evowiki.sources.importer import swap_reads
 from evowiki.sources.models import LinkRow
 from evowiki.sources.reader import MemorySourceReader
-from evowiki.wikiapp.events import PageSaved, PageSource
+from evowiki.wikiapp.events import PageSaved
 from evowiki.wikiapp.page import set_pin
 from evowiki.wikiapp.repo import MemoryRepo, PgRepo
 from evowiki.wikiapp.stale import patch_due, rewrite_due

@@ -58,8 +58,9 @@ export function renderMaintenanceSection(section: HTMLElement, client: Pick<Main
       body.replaceChildren(status, refresh);
       return;
     }
-    const label = state.disabled ? MAINTENANCE_COPY.disabled : state.running || backingUp ? MAINTENANCE_COPY.running
-      : state.last_success_at === null ? MAINTENANCE_COPY.never : MAINTENANCE_COPY.lastSuccess(state.last_success_at);
+    const shown = state, running = state.running || backingUp, at = state.last_success_at;
+    const label = (): string => shown.disabled ? MAINTENANCE_COPY.disabled : running ? MAINTENANCE_COPY.running
+      : at === null ? MAINTENANCE_COPY.never : MAINTENANCE_COPY.lastSuccess(at);
     const action = btn(() => (error || state?.warning ? MAINTENANCE_COPY.retry : MAINTENANCE_COPY.now), "", () => { void backup(); });
     action.disabled = busy || state.disabled || state.running;
     const row = el("div");

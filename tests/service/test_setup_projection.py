@@ -7,6 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from evowiki.contracts.bot_settings import BotSettings
+from evowiki.llm.models import ModelRef
 from evowiki.service import routes_setup as routes
 from evowiki.teach.contracts import RSI_SWITCH_OFF
 
@@ -26,11 +27,15 @@ def test_rsi_missing_learning_and_improver_model_does_not_look_available():
     assert routes.rsi_blockers(fake_svc(), {}) == ["learning_model_missing", "improver_model_missing"]
 
 
-def test_rsi_requires_other_family_judge():
+def test_rsi_on_one_vendor_needs_no_second_key():
+    """Spec §8 single-provider mode: the user's RSI model improves and judges, so one key is enough."""
     svc = fake_svc()
     svc.gateway = object()
-    svc.deep = SimpleNamespace(llm=SimpleNamespace(config=SimpleNamespace(generator=SimpleNamespace(provider="anthropic"))))
-    assert routes.rsi_blockers(svc, {"ANTHROPIC_API_KEY": "fake"}) == ["judge_model_missing"]
+    for provider, env in (("anthropic", {"ANTHROPIC_API_KEY": "fake"}),
+                          ("gemini", {"GEMINI_API_KEY": "fake", "EVOWIKI_RUNTIME_PROVIDER": "gemini"})):
+        svc.deep = SimpleNamespace(llm=SimpleNamespace(config=SimpleNamespace(generator=ModelRef(provider=provider, model="m"))))
+        assert routes.rsi_blockers(svc, env) == []
+    svc.deep = SimpleNamespace(llm=SimpleNamespace(config=SimpleNamespace(generator=ModelRef(provider="anthropic", model="m"))))
     assert routes.rsi_blockers(svc, {"ANTHROPIC_API_KEY": "fake", "DEEPSEEK_API_KEY": "fake"}) == []
 
 

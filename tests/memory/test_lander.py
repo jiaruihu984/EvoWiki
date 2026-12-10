@@ -104,6 +104,44 @@ def test_lander_maps_refused_active_and_failures():
     assert _land_one(FakeLand(), c, MemoryRepo([])) == Deferred("land_failed")     # no wiki
 
 
+def test_backfilled_fact_compares_with_the_owned_line_before_writing_a_card(monkeypatch):
+    from unittest.mock import MagicMock, Mock
+
+    from evowiki.teach.fact_judge import FactVerdict
+    from evowiki.wikiapp import preferences
+
+    repo = MemoryRepo([U])
+    repo.pool = MagicMock()
+    original, same, changed = "我是大二学生", "本科二年级在读", "现在读大三了"
+    monkeypatch.setattr(preferences, "_fact_candidates", lambda conn, uid, section: ([original], []))
+    monkeypatch.setattr(preferences.ledger_store, "get_action_by_key", lambda conn, key: None)
+    insert = Mock(return_value=True)
+    monkeypatch.setattr(preferences.ledger_store, "insert_action", insert)
+    judge = Mock()
+
+    def compare(candidate, against):
+        [(ref, line)] = against.items()
+        assert line == original
+        return FactVerdict(verdict="known" if candidate == same else "updates", ref=ref)
+
+    judge.compare.side_effect = compare
+    lander = S3PreferenceLander(preferences.land_preference, repo, lambda: NOW, Ids(),
+                               fact_judge=lambda uid: judge)
+
+    def land(text, key):
+        fact = Candidate.model_validate(cand("about_me", text, ev("m3", quote=text)))
+        return lander.land(U, fact, session_id="s2", idempotency_key=key)
+
+    noop = land(same, "already-known")
+    assert isinstance(noop, Refused) and original in noop.reason
+    insert.assert_not_called()
+    pending = land(changed, "new-grade")
+    row = insert.call_args.args[1]
+    assert pending == Landed(pending_action_id=row.action_id)
+    assert (row.status, row.content["text"], row.content["old_line"]) == ("proposed", changed, original)
+    assert judge.compare.call_count == 2
+
+
 def test_refused_at_consolidation_is_dropped(tmp_path):
     r = World(tmp_path).run([PREF], lander=_lander(FakeLand(refuse="dup")))
     assert [why for _, why in r.dropped] == ["refused:dup"] and r.items_written == []

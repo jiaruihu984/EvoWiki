@@ -11,7 +11,7 @@
  * - POST /wiki/maps/{map_id}/regions/{node_id}/enter → GoalDraftOut, any map node (spec 2026-10-28): a block / sub-block
  *   split one level or shown (map_id: its parts are on the map), a point opened (a round over it, or its path); 409 known,
  *   404 unknown, 502 the split failed, 503 no model
- * - POST /wiki/nodes/{node_id}/split {map_id} → SplitOut (继续拆细 on a point: its parts go under it on that map)
+ * - POST /wiki/nodes/{node_id}/split {map_id} → SplitOut (继续细分 on a point: its parts go under it on that map)
  * - GET /wiki/paths/{path_id} → PathOut; POST /wiki/paths/{path_id}/next → PathNextOut
  * - GET /wiki/writes?page_ids=… → WriteOut[] (where each page's writing is: a block's page cards fill with it)
  * - GET /wiki/progress → ProgressOut (every goal's next step as the server decides it: a reloaded goal run resumes there)
@@ -43,7 +43,7 @@ export interface GoalApi {
   getMap(mapId: string): Promise<GoalMapOut>;
   /** Any map node; 409 when it is known; re-entering with an open round in it returns that round. */
   enterRegion(mapId: string, regionId: string): Promise<GoalDraftOut>;
-  /** 继续拆细: the point split one level (one model call), its parts added under it on map `mapId`. */
+  /** 继续细分: the point split one level (one model call), its parts added under it on map `mapId`. */
   splitNode(nodeId: string, mapId: string): Promise<SplitOut>;
   getPath(pathId: string): Promise<PathOut>;
   pathNext(pathId: string): Promise<PathNextOut>;
@@ -53,7 +53,7 @@ export interface GoalApi {
   editMap(mapId: string, ops: MapEditOpIn[]): Promise<MapEditOut>;
   /** A block's page list: move / remove / unremove / add. */
   editPath(pathId: string, edit: PathEditIn): Promise<PathEditOut>;
-  /** 拆成多页 of a page row (may call the model); `undo` in the answer takes it back. */
+  /** 拆分为多页 of a page row (may call the model); `undo` in the answer takes it back. */
   splitRow(pathId: string, pageKey: string): Promise<PathEditOut>;
   undoSplitRow(pathId: string, pageKey: string, changeId: string): Promise<PathEditOut>;
   /** Where a goal's blocks stand among his groups, similar ones near (POST /wiki/graph/places; read only). Absent: not placed. */

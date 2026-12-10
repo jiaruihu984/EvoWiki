@@ -4,7 +4,7 @@ import { localizedAttribute } from "../../i18n/index";
  * `page_revise` draft, the note SHOWS the draft as track changes. It is a display overlay only: the note file is never
  * written here (the draft reaches it through the note sync after 确认替换).
  *
- * - The sticky bar (drawn exactly when the note has marks) 「按《X》改了 N 节」(+ 从资料重写) + circled ? + 确认替换 / 取消 sits at the top of the page, under the
+ * - The sticky bar (drawn exactly when the note has marks) 「已按《X》修改 N 节」(+ 根据资料重写) + circled ? + 确认替换 / 取消 sits at the top of the page, under the
  *   header, in the view's sizer (Reading view: `.markdown-preview-sizer`; Live Preview: `.cm-sizer`), so it stays in
  *   reach while the page scrolls. `watchReviseBar` keeps it there as Obsidian rebuilds the sizers (like the header).
  * - The marks: Reading view — one post-processor; a block inside a replaced range hides its own content and the block
@@ -131,7 +131,7 @@ export function buildBar(plan: Pick<RevisePlan, "actionId" | "revise" | "why"> &
       acts.append(r);
     }
   } else {
-    const ok = btn(() => (T.confirm), "primary sm", () => decide("approve"));
+    const ok = btn(() => (plan.revise.practice ? T.confirmAdd : T.confirm), "primary sm", () => decide("approve"));
     ok.disabled = busy;
     ok.dataset.op = "approve";
     acts.append(ok, no);

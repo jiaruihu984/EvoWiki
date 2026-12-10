@@ -1,26 +1,21 @@
-"""真题 on a page (wikiapp.exam_view): the quiz block and its asset, open items, self-reports, the
+"""真题 on a page (wikiapp.exam_view): the questions, answers on the page, self-reports, the
 material's summary. MemoryRepo for the wiki, the disposable Postgres for materials; no LLM."""
 
-import json
 from datetime import timedelta
 
 import pytest
 
 from evowiki.belief.aspects import AddNote, Observe
-from evowiki.deep.evoui import validate
-from evowiki.deep.evoui.contracts import EvoUIBlock
-from evowiki.deep.store import MemoryAssetStore
+from evowiki.goals.diagnostic import IDK_STRENGTH
 from evowiki.sources import exam_store, store
-from evowiki.wikiapp.block_progress import MemoryProgressStore
-from evowiki.wikiapp.block_results import block_results
-from evowiki.wikiapp.exam_view import exam_summary, page_exam, quiz_block, self_report
+from evowiki.wikiapp.exam_view import _choices, answer_item, exam_summary, page_exam, self_report
+from evowiki.wikiapp.followup import followup
 from evowiki.wikiapp.repo import MemoryRepo, WikiInvalid
-from evowiki.wikiapp.wiki_schemas import BlockResultsIn
+from evowiki.wikiapp.wiki_schemas import IDK, CheckFollowupIn
 from tests.runtime.helpers import make_user
 from tests.sources.test_exam_store import _item
 from tests.sources.test_store import _src
 from tests.wikiapp.script import Script
-from tests.wikiapp.test_block_events import item as event
 from tests.wikiapp.test_goal import NOW, Ids
 from tests.wikiapp.test_page import organized
 
@@ -54,60 +49,43 @@ def env(pool):
     return e, pid, pool
 
 
-def _exam(env, assets):
-    (repo, _, ids), pid, pool = env
+def _exam(env, now=NOW):
+    (repo, _, _), pid, pool = env
     with pool.connection() as conn:
-        return page_exam(conn, repo.load("u1"), assets, "u1", pid, now=NOW, new_id=ids)
+        return page_exam(conn, repo.load("u1"), "u1", pid, now=now)
 
 
-def test_page_exam_quiz_asset_and_open_items(env):
-    assets = MemoryAssetStore()
-    out = _exam(env, assets)
-    assert out.quiz_count == 3 and out.asset_id is not None
-    assert [o.item_id for o in out.open_items] == ["i4", "i5", "i6"]  # i6: 9 options, refused
-    assert out.open_items[2].options[:2] == ["选项0", "选项1"]   # the card draws the letters (no 「A. A. 选项0」)
+def _by_id(out):
+    return {o.item_id: o for o in out.items}
+
+
+def test_page_exam_lists_every_question_and_withholds_graded_keys(env):
+    out = _exam(env)
+    assert [o.item_id for o in out.items] == ["i1", "i2", "i3", "i4", "i5", "i6"]
     assert out.sources == ["2023 真题"] and out.frequent is True     # c1: i1, i3, i4
-    a = assets.rows[out.asset_id]
-    assert a.job_id.startswith(f"exam:{env[1]}:") and a.meta.kind == "evoui"
-    assert a.meta.section_id == "s4" and a.meta.title == "真题练习"
-    assert a.meta.interactive_id == "exam-" + a.job_id.rsplit(":", 1)[1]
-    block = json.loads(a.html)
-    assert validate(block) == [] and EvoUIBlock.model_validate(block)
-    quiz = block["body"]
-    assert (quiz["kind"], quiz["layout"], quiz["title"]) == ("quiz", "paged", "真题练习")
-    q1, q2, q3 = quiz["questions"]
-    assert q1["q"] == "材料：阅读下面材料：某班成绩均值 70，标准差 10。\n\nz = -1 表示？"
-    assert (q1["correct"], q1["cell"], q1["why"]) == (0, "c1.interpret", "答案：A（见《2023 真题》p.3）")
-    assert "type" not in q1
-    assert (q2["type"], q2["correct"], q2["why"], q2["cell"]) == ("multi", [0, 2], "甲和丙都对。",
-                                                                  "c2.term")
-    assert (q3["type"], q3["options"], q3["correct"]) == ("tf", ["对", "错"], 1)
-    assert "cell" not in q3
-    i4 = out.open_items[0]
+    got = _by_id(out)
+    assert {k: o.graded for k, o in got.items()} == {
+        "i1": True, "i2": True, "i3": True, "i4": False, "i5": False, "i6": True}
+    i1 = got["i1"]
+    assert i1.options == ["低一个标准差", "低 1 分"]                # the card draws the letters
+    assert (i1.answer, i1.explanation, i1.correct, i1.answered) == (None, None, None, None)
+    assert i1.context == "阅读下面材料：某班成绩均值 70，标准差 10。" and i1.section_id is not None
+    assert got["i3"].options == ["对", "错"]
+    i4 = got["i4"]
     assert (i4.kind, i4.has_key, i4.answer, i4.page, i4.printed_page, i4.done) == (
         "open", True, "z=(x-μ)/σ", 3, "1", False)
-    assert i4.source_title == "2023 真题" and i4.context is None
-    assert out.open_items[1].answer is None and out.open_items[1].has_key is False
-    # the same items again: the stored asset is reused
-    again = _exam(env, assets)
-    assert again.asset_id == out.asset_id and len(assets.rows) == 1
-
-
-def test_page_exam_questions_past_the_quiz_size_stay_listed(env, monkeypatch):
-    monkeypatch.setattr("evowiki.wikiapp.exam_view.EXAM_QUIZ_SIZE", 2)
-    out = _exam(env, MemoryAssetStore())
-    assert out.quiz_count == 2
-    assert [o.item_id for o in out.open_items] == ["i3", "i4", "i5", "i6"]
+    assert i4.source_title == "2023 真题" and i4.section_id is None
+    assert got["i5"].answer is None and got["i5"].has_key is False
 
 
 def test_page_exam_nothing_attached_and_unknown_page(env):
-    (repo, _, ids), _, pool = env
+    (repo, _, _), _, pool = env
     with pool.connection() as conn:
         exam_store.replace_items(conn, "u1", "s1", [_item("x", node_id="zz")], gen=2, now=NOW)
-    out = _exam(env, MemoryAssetStore())
-    assert (out.asset_id, out.quiz_count, out.open_items, out.frequent) == (None, 0, [], False)
+    out = _exam(env)
+    assert (out.items, out.frequent) == ([], False)
     with pool.connection() as conn, pytest.raises(LookupError):
-        page_exam(conn, repo.load("u1"), MemoryAssetStore(), "u1", "pg_nope", now=NOW, new_id=ids)
+        page_exam(conn, repo.load("u1"), "u1", "pg_nope", now=NOW)
 
 
 def test_page_exam_frequent_and_deleted_source(env):
@@ -115,46 +93,79 @@ def test_page_exam_frequent_and_deleted_source(env):
     many = [_item(f"f{i}", i, kind="open", options=(), answer="x", node_id="c1") for i in range(3)]
     with pool.connection() as conn:
         exam_store.replace_items(conn, "u1", "s1", many, gen=2, now=NOW)
-    out = _exam(env, MemoryAssetStore())
-    assert out.frequent is True and out.asset_id is None and len(out.open_items) == 3
+    out = _exam(env)
+    assert out.frequent is True and len(out.items) == 3
     with pool.connection() as conn:
         store.soft_delete(conn, "u1", "s1", NOW)
-    out = _exam(env, MemoryAssetStore())
-    assert (out.open_items, out.frequent) == ([], False)
+    out = _exam(env)
+    assert (out.items, out.frequent) == ([], False)
 
 
-def test_quiz_block_validates_and_caps_text():
-    long = _item("l", stem="题" * 700, options=("A. 一", "B. 二"), answer="B")
-    block = quiz_block([long], {}, "真题练习")
-    assert validate(block) == []
-    assert len(block["body"]["questions"][0]["q"]) == 600
-    with pytest.raises(ValueError):
-        quiz_block([_item("o", kind="open", options=())], {}, "真题练习")
-
-
-def test_quiz_options_lose_their_printed_labels():
-    """The quiz draws A / B / C itself: 「A. 1」 is shown as 「1」 (each option only its own label;
+def test_options_lose_their_printed_labels():
+    """The card draws A / B / C itself: 「A. 1」 is shown as 「1」 (each option only its own label;
     nothing is taken off an option that would then be empty)."""
     it = _item("o", stem="选哪个？", options=("A. 1", "B、可逆", "(C) 三", "（D）四", "E)", "F 不变", "A. 错位"),
                answer="B")
-    block = quiz_block([it], {}, "真题练习")
-    assert block["body"]["questions"][0]["options"] == ["1", "可逆", "三", "四", "E)", "F 不变",
-                                                        "A. 错位"]
-    assert validate(block) == []
+    assert _choices(it) == ["1", "可逆", "三", "四", "E)", "F 不变", "A. 错位"]
 
 
-def test_exam_asset_answered_right_is_quiz_evidence(env):
-    (repo, _, ids), _, _ = env
-    assets = MemoryAssetStore()
-    aid = _exam(env, assets).asset_id
-    ev = {**event("exam", "quiz", 0, 0), "block": aid}
-    out = block_results(repo, assets, None, "u1", aid, BlockResultsIn(events=[ev]), now=NOW,
-                        new_id=ids, progress=MemoryProgressStore())
-    assert [(e.status, e.correct) for e in out.events] == [("k", True)]
-    [obs] = [e for e in repo.aspect_log("u1") if isinstance(e, Observe)
-             and e.observation.evidence_ref == out.events[0].answer_ref]
-    assert (obs.observation.kind, obs.observation.polarity, obs.observation.cell) == (
-        "quiz", "+", "c1.interpret")
+def _answer(env, item_id, choice, now=NOW):
+    (repo, _, ids), _, pool = env
+    return answer_item(repo, pool, "u1", item_id, choice, now=now, new_id=ids).status
+
+
+def _obs(repo, item_id):
+    return [e.observation for e in repo.aspect_log("u1") if isinstance(e, Observe)
+            and e.observation.evidence_ref.startswith(f"exam:{item_id}:")]
+
+
+def test_a_graded_answer_is_quiz_evidence_and_shows_the_key(env):
+    repo = env[0][0]
+    assert _answer(env, "i1", [0]) == "k"
+    [o] = _obs(repo, "i1")
+    assert (o.kind, o.polarity, o.strength, o.cell, o.evidence_ref) == (
+        "quiz", "+", 1.0, "c1.interpret", "exam:i1:2026-10-08")
+    [note] = [e for e in repo.aspect_log("u1") if isinstance(e, AddNote)
+              and e.evidence_ref == o.evidence_ref]
+    assert note.text == "低一个标准差"
+    assert note.label == "题目：z = -1 表示？；选了「低一个标准差」；正确答案「低一个标准差」"
+    i1 = _by_id(_exam(env))["i1"]
+    assert (i1.answered, i1.correct, i1.answer, i1.done, i1.answer_ref) == (
+        [0], [0], "A", True, "exam:i1:2026-10-08")
+    assert _answer(env, "i1", [1]) == "duplicate"              # once a day
+    assert _by_id(_exam(env, NOW + timedelta(days=1)))["i1"].answered is None
+
+
+def test_multi_wrong_and_idk_answers(env):
+    repo = env[0][0]
+    assert _answer(env, "i2", [2, 1]) == "k"                   # picked B, C; key A, C
+    [o] = _obs(repo, "i2")
+    assert (o.polarity, o.strength) == ("-", 1.0)
+    i2 = _by_id(_exam(env))["i2"]
+    assert (i2.answered, i2.correct, i2.explanation) == ([1, 2], [0, 2], "甲和丙都对。")
+    assert _answer(env, "i6", [IDK]) == "score"                # no cell: recorded only
+    assert _by_id(_exam(env))["i6"].answered == [IDK]
+    assert _answer(env, "i2", [IDK], NOW + timedelta(days=1)) == "k"
+    assert [(x.polarity, x.strength) for x in _obs(repo, "i2")] == [("-", 1.0), ("-", IDK_STRENGTH)]
+
+
+@pytest.mark.parametrize(("item_id", "choice"), [
+    ("i1", [0, 1]), ("i1", [5]), ("i3", [2]), ("i2", [0, 0]), ("i4", [0]), ("i5", [0]),
+])
+def test_answers_that_do_not_fit_are_refused(env, item_id, choice):
+    with pytest.raises(WikiInvalid):
+        _answer(env, item_id, choice)
+
+
+def test_a_follow_up_works_on_a_graded_answer(env):
+    """还没掌握 after a wrong 真题 answer: the follow-up finds it by its answer_ref and quotes its
+    question from the note label (0 LLM calls)."""
+    (repo, _, ids), pid, _ = env
+    assert _answer(env, "i1", [1]) == "k"
+    i1 = _by_id(_exam(env))["i1"]
+    out = followup(repo, None, "u1", pid, i1.section_id,
+                   CheckFollowupIn(choice="unclear", answer_ref=i1.answer_ref), now=NOW, new_id=ids)
+    assert out.quote is not None and "z = -1 表示？" in out.quote.text
 
 
 def _self(env, item_id, result, now=NOW):
@@ -193,8 +204,8 @@ def test_self_report_score_done_and_refusals(env):
     for bad in ("nope", "g"):
         with pytest.raises(LookupError):
             _self(env, bad, "done")
-    out = _exam(env, MemoryAssetStore())
-    assert {o.item_id: o.done for o in out.open_items} == {"i4": False, "i5": True, "i6": False}
+    assert {k: o.done for k, o in _by_id(_exam(env)).items()} == {
+        "i1": False, "i2": False, "i3": True, "i4": False, "i5": True, "i6": False}
 
 
 def test_exam_summary(env):
@@ -226,17 +237,31 @@ def _undo_exam_use(conn) -> None:
             assert store.delete_use(conn, "u1", u["use_id"])
 
 
+@pytest.mark.parametrize(("progress", "expected"), [
+    ({"exam": {"state": "failed", "detail": "未能提取题目，请重试"}}, None),
+    ({"end": "error"}, None),
+    ({"exam": {"state": "failed", "detail": "文件打不开"}}, "文件打不开"),
+])
+def test_failed_exam_summary_leaves_stock_copy_to_the_ui(monkeypatch, progress, expected):
+    row = _src(status="ready", progress=progress)
+    monkeypatch.setattr(store, "get_source", lambda *_: row)
+    monkeypatch.setattr(store, "uses_of", lambda *_: [{"use": "exam"}])
+    monkeypatch.setattr(exam_store, "items_of_source", lambda *_: [])
+    summary = exam_summary(None, "u1", "s1")
+    assert (summary.state, summary.detail) == ("failed", expected)
+
+
 def test_undoing_the_exam_use_hides_the_block_and_frequent(env):
     """「这不是往年题」: the assistant's undo deletes the exam use; the page's 真题练习 block,
     its open items, 常考 and self-reports go with it."""
-    out = _exam(env, MemoryAssetStore())
-    assert out.quiz_count == 3 and out.frequent is True
+    out = _exam(env)
+    assert len(out.items) == 6 and out.frequent is True
     _, _, pool = env
     with pool.connection() as conn:
         _undo_exam_use(conn)
         assert exam_store.frequent_nodes(exam_store.exam_counts(conn, "u1")) == frozenset()
-    out = _exam(env, MemoryAssetStore())
-    assert (out.asset_id, out.quiz_count, out.open_items, out.frequent) == (None, 0, [], False)
+    out = _exam(env)
+    assert (out.items, out.frequent) == ([], False)
     with pytest.raises(LookupError):
         _self(env, "i4", "right")
 
@@ -245,8 +270,8 @@ def test_undoing_the_exam_use_hides_the_block_and_frequent(env):
     ({}, "reading", ("extracting", None)),                              # the import is running
     ({"end": "done", "mode": "full"}, "ready", ("extracting", None)),   # the workflow is next
     ({"end": "done"}, "ready", ("extracting", None)),                   # an end before modes
-    ({"end": "error", "detail": "坏了"}, "ready", ("failed", "题目没抽出来，请重试")),
-    ({}, "failed", ("failed", "题目没抽出来，请重试")),
+    ({"end": "error", "detail": "坏了"}, "ready", ("failed", None)),
+    ({}, "failed", ("failed", None)),
     ({"end": "done", "mode": "ask"}, "ready", None),                    # no extraction comes
 ])
 def test_exam_summary_without_a_record_never_extracts_forever(env, progress, status, want):

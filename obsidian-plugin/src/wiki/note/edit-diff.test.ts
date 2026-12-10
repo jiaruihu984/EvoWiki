@@ -25,8 +25,8 @@ describe("editSummary", () => {
   const summary = (edit: (b: string) => string): string => editSummary(before, lines(edit(renderWikiBody(INPUT))), layout);
 
   it("each changed run under its section's name, with 删 / 加 lines", () => {
-    expect(summary((b) => b.replace("身高 180", "身高 190"))).toBe("【例子】\n删：身高 180，均值 170，标准差 5，z = 2。\n加：身高 190，均值 170，标准差 5，z = 2。");
-    expect(summary((b) => b.replace("第二行开篇。", "第二行。"))).toBe("【开篇】\n删：第二行开篇。\n加：第二行。");
+    expect(summary((b) => b.replace("身高 180", "身高 190"))).toBe("【例子】\n删除：身高 180，均值 170，标准差 5，z = 2。\n新增：身高 190，均值 170，标准差 5，z = 2。");
+    expect(summary((b) => b.replace("第二行开篇。", "第二行。"))).toBe("【开篇】\n删除：第二行开篇。\n新增：第二行。");
     expect(summary((b) => b.replace("z 表示离均值", "它表示离均值"))).toContain("【小结：要点】");
   });
 
@@ -37,7 +37,7 @@ describe("editSummary", () => {
     const after = many.map((l, i) => (i % 2 === 0 ? `${l}，改过了，这一句写得长一点让摘要超过上限` : l));
     const got = editSummary(many, after, { sections: [] });
     expect(got.length).toBeLessThanOrEqual(MAX_NOTE_SUMMARY);
-    expect(got).toMatch(/还有 \d+ 处改动没列出/);
+    expect(got).toMatch(/另有 \d+ 处改动未列出/);
   });
 
   it("more than the line cap on one side → no line-by-line diff", () => {
@@ -56,7 +56,7 @@ describe("sectionLabel / wikiBodyLayout", () => {
     expect(sectionLabel(sec("a", "organizer", "", "x"))).toBe("开篇");
     expect(sectionLabel(sec("a", "line", "均值", "x"))).toBe("一句话：均值");
     expect(sectionLabel(sec("a", "check", "", "x"))).toBe("确认题");
-    expect(sectionLabel(sec("a", "explain", "公式", "x", { folded: true }))).toBe("公式（已折起）");
+    expect(sectionLabel(sec("a", "explain", "公式", "x", { folded: true }))).toBe("公式（已折叠）");
   });
 
   it("section ranges cover the rendered lines in order, after the page callouts", () => {

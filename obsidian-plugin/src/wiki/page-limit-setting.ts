@@ -1,5 +1,5 @@
 /**
- * 用量 · 「每页最多花（美元）」 (single writer: SettingsIO.page_limit_usd, null = no cap): an `.ew-srow` with a text input,
+ * 用量 · 「每页费用上限（美元）」 (single writer: SettingsIO.page_limit_usd, null = no cap): an `.ew-srow` with a text input,
  * the same look and parsing as 每天最多花 / 每月最多花 (usage-section.ts; empty = no limit, a plain decimal else, flagged
  * aria-invalid and not sent when it is not one or lies outside 0.05–5). The value is the catalog's settings (read once if
  * the catalog is not loaded); a change goes through WikiController.setPageLimit (PUT, then the catalog is read again):
@@ -7,7 +7,8 @@
  */
 import { SETTINGS_COPY } from "../copy";
 import { ewNotice } from "../ui/ew-notice";
-import { setStatus, settingRow, statusLine, textInput } from "../ui/settings-rows";
+import { settingRow, statusLine, textInput } from "../ui/settings-rows";
+import { setCatalogStatus } from "./render-common";
 import { writeBlocked } from "./actions";
 import { PAGE_LIMIT_USD } from "./schema";
 import type { WikiState } from "./state";
@@ -45,11 +46,10 @@ export function mountPageLimitSetting(box: HTMLElement, host: PageLimitHost): { 
       // Redraws never overwrite what is being typed; only a new server value replaces it.
       if (v !== shown) { shown = v; input.value = v; input.removeAttribute("aria-invalid"); }
     }
-    setStatus(status, s.demo ? SETTINGS_COPY.demoNoEdit
+    setCatalogStatus(status, s, s.demo ? SETTINGS_COPY.demoNoEdit
       : !s.configured ? SETTINGS_COPY.needsSettings
-      : cat.kind === "error" ? cat.message
       : !ready ? SETTINGS_COPY.languageWaiting
-      : failed ?? "");
+      : failed ?? "", () => host.load());
   };
   input.addEventListener("change", () => {
     const s = host.state();

@@ -34,11 +34,11 @@ from evowiki.runtime.llm_calls import (
     CountingGateway,
 )
 from evowiki.sources.cite import CiteIssue
+from evowiki.sources.fingerprints import PageSource
 from evowiki.teach.contracts import SectionLog
 from evowiki.wikiapp.events import (
     PageRecord,
     PageSaved,
-    PageSource,
     SectionChange,
     UsageAdded,
     UsageRecord,

@@ -37,6 +37,6 @@ def test_known_confirm_routes_never_send_the_answer():
     assert r.status_code == 200 and set(r.json()) == {"stem", "options"}
     ok = c.post("/assistant/actions/act1/confirm", json={"choice": 0}, headers=U1)
     assert ok.json()["undone"] is True and ok.json()["message"] == "撤回了"
-    a.error = ActionRefused("这道确认题已经答过了")
+    a.error = ActionRefused("该确认题已回答")
     assert c.post("/assistant/actions/act1/confirm", json={"choice": 0},
                   headers=U1).status_code == 409

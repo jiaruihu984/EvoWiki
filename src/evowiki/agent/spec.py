@@ -98,3 +98,6 @@ class AgentSpec:
         default=lambda name: f"{name} 还没载入：先用 load_skill 载入它所在的技能")
     # two_phase tool exposure (see Restart); None = the request's tools are the spec's business
     restart: "Restart | None" = None
+    # Stop after this many successive attempts at the named tool return the same error; "*" = any
+    # tool: that many tool calls in a row, of one tool, returning the same error.
+    stop_on_repeated_error: tuple[str, int] | None = None

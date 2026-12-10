@@ -20,6 +20,7 @@ from evowiki.store.bot import ActionRow
 from evowiki.store.locks import xact_lock
 
 __all__ = [
+    "REPLACED",
     "SPLIT_FRESH",
     "STALE_DETAIL",
     "TURN_COST",
@@ -33,12 +34,14 @@ __all__ = [
     "can_undo",
     "level_for",
     "register_undo",
+    "replace_waiting_fact",
     "strictest",
 ]
 
 log = logging.getLogger(__name__)
 
 TURN_COST = "turn_cost_usd"      # result key: USD of the assistant turn's calls behind the row
+REPLACED = "replaced"            # a newer action took the place of this proposed row
 STALE_DETAIL = "页面在提议之后改过了，这条修改已作废，不会覆盖新版本"
 # what a split does to the content: said to the model with its draft and with its result
 SPLIT_FRESH = ("确认后新页面是空页，按标题重新写：打开时写；他开了「空闲时写页面」时可能提前写。"
@@ -57,6 +60,14 @@ class ActionRefused(Exception):
         self.public_message = public_message
         self.error_code = "page_changed" if stale else code
         self.params = params or {}
+
+
+def replace_waiting_fact(conn, action_id: str, at: datetime) -> None:
+    """Close the matched card in the transaction that applies its replacement."""
+    if not store.set_action_status(conn, action_id, status="rejected", at=at,
+                                   detail=REPLACED, from_statuses=("proposed",)):
+        raise ActionRefused("这张档案卡片已经处理过，请重试",
+                            public_message="This profile card was already handled. Try again.")
 
 
 def _redraftable(row: ActionRow) -> bool:
@@ -225,6 +236,10 @@ class ActionLedger:
     def get_by_key(self, key: str) -> ActionRow | None:
         with self._pool.connection() as conn:
             return store.get_action_by_key(conn, key)
+
+    def waiting_facts(self, user_id: str, section: str) -> list[ActionRow]:
+        with self._pool.connection() as conn:
+            return store.waiting_facts(conn, user_id, section)
 
     def get(self, user_id: str, action_id: str) -> ActionRow | None:
         """The user's action by id (another user's or unknown -> None)."""
@@ -594,7 +609,10 @@ class ActionLedger:
                 raise AlreadyExecuted(action_id)
 
             def mark() -> dict:
-                store.set_action_status(conn, action_id, status="executed", at=self._clock())
+                at = self._clock()
+                if row.kind == "profile_fact" and row.level == "auto" and row.content.get("replaces"):
+                    replace_waiting_fact(conn, row.content["replaces"], at)
+                store.set_action_status(conn, action_id, status="executed", at=at)
                 return {"action_id": action_id}
             apply_once(conn, f"action:{row.idempotency_key}",
                        {"action_id": action_id, "content_hash": row.content_hash}, mark)

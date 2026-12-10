@@ -181,7 +181,7 @@ describe("the whole flow (fake data)", () => {
     expect(f.c.state.review.active).toBe(false);
     expect(section("next").querySelector("[data-role=review-done], button.ew-bigbtn")).toBeNull();
     // what follows is the goal's own step (GET /wiki/progress), not a review card's 继续
-    expect(section("next").querySelector(".ew-task [data-action=continue]")).toBeNull();
+    expect(section("next").querySelector(".ew-task:not(.ew-step) [data-action=continue]")).toBeNull();
     expect([...section("next").querySelectorAll(".ew-task h2")].some((h) => h.textContent?.startsWith("复习 "))).toBe(false);
   });
 
@@ -210,7 +210,7 @@ describe("the whole flow (fake data)", () => {
     const visible = buttons[0]!;
     visible.click();
     const titles = [...f.noteHost.querySelectorAll(".ew-menu > button")].map((b) => b.textContent);
-    expect(titles).toEqual([WIKI_COPY.know, WIKI_COPY.menuDont, WIKI_COPY.menuAsk, WIKI_COPY.pin]);
+    expect(titles).toEqual([WIKI_COPY.know, WIKI_COPY.menuDont, WIKI_COPY.pin]);
     expect(visible.getAttribute("aria-expanded")).toBe("true");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(visible.getAttribute("aria-expanded")).toBe("false");

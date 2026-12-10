@@ -316,7 +316,7 @@ def _remember(svc: ProfileService) -> RememberAboutMeTool:
     ledger = MemoryLedger({KIND: ProfileFactExecutor(svc._store)})
     return RememberAboutMeTool(ActionDeps(repo=SimpleNamespace(load=lambda uid: None),  # type: ignore[arg-type]
                                           ledger=ledger, clock=lambda: T,  # type: ignore[arg-type]
-                                          new_id=_Ids()))
+                                          new_id=_Ids(), profile_lines=lambda uid: svc._store.get(uid).owned))
 
 
 def test_said_in_chat_then_edited_reaches_the_next_intake_and_page_write(tmp_path):

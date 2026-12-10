@@ -28,35 +28,33 @@ function neverOffline(s: Setup): void {
 }
 
 describe("Important 1: a failed refresh GET keeps the write's result line", () => {
-  it("note progress reads the actual streamed section counts before notifying listeners and clears at the end", async () => {
+  it("a write says it is under way before its outline arrives (学点新的 offers no 重新生成 meanwhile)", async () => {
     const s = setup();
-    const ticks: { section: number | null; of: number | null }[] = [];
+    const seen: { done: number; of: number; ended: boolean }[] = [];
+    const off = s.c.onWriteProgress((p) => { seen.push({ done: p.done, of: p.of, ended: p.ended }); });
+    await firstPage(s.c);
+    off();
+    expect(seen[0]).toEqual({ done: 0, of: 0, ended: false });
+  });
+
+  it("the foreground and reloaded note use the same server round and section counts and can stop that page", async () => {
+    const s = setup();
+    const write = { page_id: "p1", run_id: "r1", kind: "organize", state: "writing" as const, pass: 1, section: 2, of: 3, started_at: null, cost_usd: 0 };
+    const snapshot = vi.spyOn(s.c, "writesSnapshot").mockReturnValue({ at: 1, writes: [write] });
+    const ticks: number[] = [];
     const off = s.c.onWriteProgress((p) => {
-      if (p.ended) return;
-      const progress = s.c.noteWriteProgress(p.pageId)!;
-      expect(progress.section).toBe(p.done);
-      expect(progress.of).toBe(p.of);
-      ticks.push(progress);
+      if (!p.ended) ticks.push(s.c.noteWriteProgress("p1")!.section!);
     });
     await firstPage(s.c);
     off();
-    expect(ticks.length).toBeGreaterThan(1);
-    expect(ticks[0]?.section).toBe(0);
-    expect(ticks.some((p) => p.section !== null && p.section > 0)).toBe(true);
-    expect(s.c.noteWriteProgress("p1")).toBeUndefined();
-    s.c.dispose();
-  });
-
-  it("background note progress reads each server snapshot without offering local run controls", () => {
-    const s = setup();
-    const write = { page_id: "background", run_id: "r1", kind: "organize" as const, state: "writing" as const, pass: 2, section: 1, of: 4, started_at: null, cost_usd: 0 };
-    const snapshot = vi.spyOn(s.c, "writesSnapshot").mockReturnValue({ at: 1, writes: [write] });
-    expect(s.c.noteWriteProgress("background")).toEqual({ pass: 2, section: 1, of: 4 });
-    expect(s.c.writeRun("background")).toBeNull();
+    expect(ticks.length).toBeGreaterThan(0);
+    expect([...new Set(ticks)]).toEqual([2]);
+    expect(s.c.noteWriteProgress("p1")).toEqual({ pass: 1, section: 2, of: 3 });
+    expect(s.c.writeRun("p1")).toBe("writing");
     snapshot.mockReturnValue({ at: 2, writes: [{ ...write, section: 3 }] });
-    expect(s.c.noteWriteProgress("background")?.section).toBe(3);
+    expect(s.c.noteWriteProgress("p1")?.section).toBe(3);
     snapshot.mockReturnValue({ at: 3, writes: [] });
-    expect(s.c.noteWriteProgress("background")).toBeUndefined();
+    expect(s.c.noteWriteProgress("p1")).toBeUndefined();
     s.c.dispose();
   });
 
@@ -261,7 +259,7 @@ describe("「停止」 cancels the page's run on the server; leaving the page do
     expect(s.c.state.busy?.abortable).toBe(true);
     expect(methods(api).slice(-1)).toEqual(["cancelRun"]);
     expect(ewNotices()).toHaveLength(1);
-    api.cancelError = new ApiError(404, "这一页现在没有在写");
+    api.cancelError = new ApiError(404, "本页当前未在生成");
     await s.c.stop();
     await p;
     expect(methods(api).slice(-2)).toEqual(["cancelRun", "openPage"]);

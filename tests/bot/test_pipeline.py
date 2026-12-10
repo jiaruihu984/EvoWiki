@@ -156,18 +156,18 @@ def test_card_for_goal_and_question():
     g = trig("g", kind="goal_idle", payload={"path_id": "pa", "title": "学统计", "page_id": "p1"})
     c = pipeline.card_for(g, DEFAULT_SETTINGS, NOW)
     assert (c.title, c.action) == ("学统计", {"type": "open_page", "page_id": "p1"})
-    assert c.why == "有一阵没看了，接着上次往下学"
+    assert c.why == "已有一段时间未学习，从上次的位置继续学习"
     g3 = trig("g3", kind="goal_idle", payload={"path_id": "pa", "title": "继续：学统计（2/5）",
                                                  "page_id": "p1", "days": 3})
     c3 = pipeline.card_for(g3, DEFAULT_SETTINGS, NOW)
-    assert (c3.title, c3.why) == ("学统计", "三天没看了，接着上次往下学")
+    assert (c3.title, c3.why) == ("学统计", "已三天未学习，从上次的位置继续学习")
     g2 = trig("g2", kind="goal_idle", payload={"path_id": "pa", "title": "学统计", "page_id": None})
     assert pipeline.card_for(g2, DEFAULT_SETTINGS, NOW).action == {
         "type": "open_goal", "path_id": "pa"}
     q = trig("q", kind="open_question",
              payload={"page_id": "p1", "text": "为什么", "session_id": "s"})
     c = pipeline.card_for(q, DEFAULT_SETTINGS, NOW)
-    assert (c.title, c.why) == ("为什么", "上次在这一页还没弄懂")
+    assert (c.title, c.why) == ("为什么", "上次在本页有未理解的内容")
     assert c.action == {"type": "open_page", "page_id": "p1", "ask": "为什么"}
 
 
@@ -245,7 +245,7 @@ def test_source_added_card_and_kind_gate(pool, repo):
     payload = {"source_id": "src1", "title": "讲义", "pages": [
         {"page_id": "p1", "title": "特征值"}, {"page_id": "p2", "title": "对角化"}]}
     put(pool, trig("t1", kind="source_added", dedup="source_added:src1", payload=payload,
-                   placement="today", title="《讲义》讲到了 2 页已有的内容"))
+                   placement="today", title="《讲义》涉及 2 个已有页面的内容"))
     put(pool, trig("t2", kind="source_added", dedup="source_added:src2", payload=payload))
     with pool.connection() as conn:
         kinds = {**DEFAULT_SETTINGS.kinds, "source_added": False}
@@ -256,6 +256,6 @@ def test_source_added_card_and_kind_gate(pool, repo):
     assert dispatch(pool, "t1", now=NOW, new_id=new_id).outcome == "pass"
     with pool.connection() as conn:
         [s] = store.suggestions(conn, "u1")
-    assert s.placement == "today" and s.title == "《讲义》讲到了 2 页已有的内容"
+    assert s.placement == "today" and s.title == "《讲义》涉及 2 个已有页面的内容"
     assert s.action == {"type": "revise_from_source", "source_id": "src1",
                         "page_ids": ["p1", "p2"]}

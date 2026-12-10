@@ -130,7 +130,7 @@ export class Notes {
       try {
         const page = await this.core.call(() => this.core.deps.api.getPage(f.page_id));
         const input = this.noteInput(page);
-        await this.enqueueSync(sync, f.page_id, input, JSON.stringify(input));
+        await this.enqueueSync(sync, f.page_id, input, JSON.stringify(input), page.write?.state === "writing");
       } catch (e) {
         ok = false;
         console.warn("EvoWiki wiki: could not read a page for its note", e);
@@ -233,9 +233,11 @@ export class Notes {
     const s = this.core.state.page;
     if (token === this.core.pageToken && s.kind === "open" && s.page.page_id === pageId) this.land(page, false);
     else this.core.names.addPage(page);
-    // A write that ended (failed / undone) on a page that holds nothing: the file made for it goes (its mark with it).
-    const gone = !partial && !page.organized && page.trashed !== true && (this.streamedNotes.has(pageId) || discardEmpty);
-    if (!page.organized && page.trashed !== true && !partial && !gone) return "done";
+    // Remove an abandoned empty file only when there is no attempt left to recover.
+    partial ||= page.write?.state === "writing";
+    const empty = !page.organized && !page.write && !page.trashed;
+    const gone = !partial && empty && (this.streamedNotes.has(pageId) || discardEmpty);
+    if (empty && !partial && !gone) return "done";
     this.pendingSync.delete(pageId);
     const input = gone ? { ...this.noteInput(page), trashed: true } : this.noteInput(page);
     const json = JSON.stringify(input);
@@ -280,6 +282,12 @@ export class Notes {
     const sync = this.core.deps.sync;
     if (sync === null || this.core.disposed) return Promise.resolve();
     if (page.trashed === true) { this.trashFileOf(page.page_id); return Promise.resolve(); }
+    if (page.write) {
+      const input = this.noteInput(page);
+      const json = JSON.stringify(input);
+      if (this.lastSynced.get(page.page_id) === json) return Promise.resolve();
+      return this.enqueueSync(sync, page.page_id, input, json, page.write.state === "writing");
+    }
     if (!page.organized) return Promise.resolve();
     const waiting = this.pendingSync.delete(page.page_id);
     // A note that holds a streamed (partial) page is brought back to the landed page whatever the write did.

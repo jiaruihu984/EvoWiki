@@ -36,6 +36,6 @@ def test_a_failed_render_check_fails_the_round_and_leaves_the_pack(pool):
 def test_no_render_checker_refuses_an_example(pool):
     env = Env(pool, improver=FakeImprover(H8))
     r = env.run()
-    assert r.status == "failed" and "没有渲染检查，不能加交互块示例" in r.reason
+    assert r.status == "failed" and "缺少渲染检查，无法添加交互块示例" in r.reason
     assert r.reason.endswith(round_mod.NO_RENDER) or round_mod.NO_RENDER in r.reason
     assert env.pack().values == {}

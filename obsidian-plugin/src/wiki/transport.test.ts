@@ -1,9 +1,43 @@
 import { requestUrl } from "obsidian";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OfflineError } from "../api/errors";
 import { obsidianWikiHttp } from "./transport";
 
 beforeEach(() => { vi.mocked(requestUrl).mockReset(); });
+afterEach(() => { vi.useRealTimers(); });
+
+it.each(["/me", "/wiki/settings", "/wiki/writes?page_ids=p1"])("ends a hung read of %s after 20 seconds", async (path) => {
+  vi.useFakeTimers();
+  vi.mocked(requestUrl).mockReturnValueOnce(new Promise(() => {}) as ReturnType<typeof requestUrl>);
+  const failed = expect(obsidianWikiHttp.request({ method: "GET", url: "http://h" + path, headers: {} })).rejects.toBeInstanceOf(OfflineError);
+  await vi.advanceTimersByTimeAsync(20_000);
+  await failed;
+});
+
+it.each([
+  { method: "GET" as const, ms: 900_000 },
+  { method: "POST" as const, ms: 300_000 },
+])("waits the request's own $ms ms for a $method", async ({ method, ms }) => {
+  vi.useFakeTimers();
+  vi.mocked(requestUrl).mockReturnValueOnce(new Promise(() => {}) as ReturnType<typeof requestUrl>);
+  const fail = vi.fn();
+  const result = obsidianWikiHttp.request({ method, url: "http://h/x", headers: {}, timeoutMs: ms }).catch(fail);
+  await vi.advanceTimersByTimeAsync(ms - 1);
+  expect(fail).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await result;
+  expect(fail).toHaveBeenCalledWith(expect.any(OfflineError));
+});
+
+it("never cuts a write short: it may still land, and a retry would write twice", async () => {
+  vi.useFakeTimers();
+  let answer: (v: never) => void = () => {};
+  vi.mocked(requestUrl).mockReturnValueOnce(new Promise((r) => { answer = r; }) as ReturnType<typeof requestUrl>);
+  const got = obsidianWikiHttp.request({ method: "POST", url: "http://h/wiki/nodes/n/split", headers: {} });
+  await vi.advanceTimersByTimeAsync(60 * 60_000);
+  answer({ status: 200, text: "{}" } as never);
+  await expect(got).resolves.toEqual({ status: 200, text: "{}" });
+});
 
 it("passes status and text through without throwing on HTTP errors", async () => {
   vi.mocked(requestUrl).mockResolvedValueOnce({ status: 409, text: '{"detail":"x"}' } as never);

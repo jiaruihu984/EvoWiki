@@ -59,7 +59,7 @@ BAND_LABEL = {
 # what `check_outline` refuses as LaTeX (`diagnostic.LATEX`), said up front (organizer@v13: a check
 # stem with `^\\top` sent a whole outline back, 89 s on the 2026-10-21 live run). The plugin renders
 # check stems, options and review cards as plain text (no MathJax there), so this stays.
-PLAIN_CHECK = ("题干和选项是纯文本：公式照纯文本写（例如 x^2、(1, 1)、A 的转置写 Aᵀ），"
+PLAIN_CHECK = ("题干和选项是纯文本：公式照纯文本写，上下标用 Unicode 字符（例如 x²、ℝ³、xᵢ、A 的转置写 Aᵀ），"
                "不要用 LaTeX（不要 $…$、\\(…\\)、\\frac、\\top、^{…}、_{…} 这类记号）")
 
 

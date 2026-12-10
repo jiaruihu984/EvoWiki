@@ -91,7 +91,7 @@ describe("syncWithVault", () => {
     let editor = disk.replace("正文e", "my edit");
     const d = { ...deps(v), dirty: (p: string, text: string) => p === path && editor !== text };
     v.writes = [];
-    expect(await syncWithVault(d, "Wiki", changed({ writing: true }))).toBe("dirty");
+    expect(await syncWithVault(d, "Wiki", changed({ status: "writing" }))).toBe("dirty");
     expect(await syncWithVault(d, "Wiki", changed())).toBe("dirty");
     expect(await syncWithVault(d, "Wiki", changed({ trashed: true }))).toBe("dirty");
     expect(v.writes).toEqual([]);
@@ -185,7 +185,7 @@ describe("syncWithVault", () => {
     v.read = (p: string) => { reads.push(p); return read(p); };
     v.claimedBy = () => [path];
     const list = vi.spyOn(v, "list");
-    expect(await syncWithVault(deps(v), "EvoWiki", changed({ writing: true }))).toBe("updated");
+    expect(await syncWithVault(deps(v), "EvoWiki", changed({ status: "writing" }))).toBe("updated");
     expect(reads).toEqual([path]);
     expect(list).not.toHaveBeenCalled();
     expect([...v.files.keys()].filter((f) => f.endsWith(".md.bak"))).toHaveLength(2);
@@ -215,7 +215,7 @@ describe("syncWithVault", () => {
     expect(v.files.get(`${BAK}/z-score 标准化.md.bak`)).toBe(mine);
     const out = v.files.get(path)!;
     expect(out.startsWith("---\ntags: [mine]\n目标: ")).toBe(true);
-    expect(out).toContain("\n折起: \"1 段已掌握的\"\n");
+    expect(out).toContain("\n折起: \"1 段已掌握内容\"\n");
     expect(out).toContain(`\n---\n我的开头\r\n${WIKI_START}\n${renderWikiBody(next)}${WIKI_END}\n`);
     expect(out.endsWith(`${WIKI_END}\n\n## 我的笔记\n\n${MINE_HINT}\n\n我的笔记内容 [[均值]]\r\n`)).toBe(true);
     expect(parseWikiFile(out)).toMatchObject({ kind: "one", version: 2, edited: false, hash: renderWikiNote(next).hash });
@@ -368,7 +368,7 @@ describe("syncWithVault", () => {
     const v = new FakeVault();
     await syncWithVault(deps(v), "EvoWiki", page({ folder: "统计" }));
     v.writes = [];
-    await syncWithVault(deps(v), "EvoWiki", page({ folder: "", writing: true, sections: [sec("o", "organizer"), sec("e", "explain", { body: "写到一半" })] }));
+    await syncWithVault(deps(v), "EvoWiki", page({ folder: "", status: "writing", sections: [sec("o", "organizer"), sec("e", "explain", { body: "写到一半" })] }));
     expect(v.writes.filter((w) => w.startsWith("rename"))).toEqual([]);
     expect([...v.files.keys()].filter((f) => f.endsWith("z-score 标准化.md"))).toEqual(["EvoWiki/统计/z-score 标准化.md"]);
   });
@@ -429,22 +429,24 @@ describe("syncWithVault", () => {
     const v = new FakeVault();
     let n = 0;
     const d = () => ({ ...deps(v), rand: () => `r${n++}` });
-    await syncWithVault(d(), "EvoWiki", page({ writing: true, sections: [sec("o", "organizer")] }));
+    await syncWithVault(d(), "EvoWiki", page({ status: "writing", sections: [sec("o", "organizer")] }));
     const path = "EvoWiki/z-score 标准化.md";
     expect(v.files.get(path)).toContain("evowiki-status: \"writing\"");
-    await syncWithVault(d(), "EvoWiki", page({ writing: true }));
+    await syncWithVault(d(), "EvoWiki", page({ status: "writing" }));
     expect(v.files.get(path)).toContain("evowiki-status: \"writing\"");
     expect(await syncWithVault(d(), "EvoWiki", page())).toBe("updated");
     expect(v.files.get(path)).not.toContain("evowiki-status");
-    // same body, only the mark to remove
-    await syncWithVault(d(), "EvoWiki", page({ writing: true }));
+    // Same body, only the run state changes.
+    await syncWithVault(d(), "EvoWiki", page({ status: "writing" }));
+    expect(await syncWithVault(d(), "EvoWiki", page({ status: "failed" }))).toBe("updated");
+    expect(v.files.get(path)).toContain('evowiki-status: "failed"');
     expect(await syncWithVault(d(), "EvoWiki", page())).toBe("updated");
     expect(v.files.get(path)).not.toContain("evowiki-status");
   });
 
   it("a restarted session finalizes a partial note while preserving personal notes outside the generated region", async () => {
     const v = new FakeVault();
-    await syncWithVault(deps(v), "EvoWiki", page({ writing: true, sections: [sec("o", "organizer")] }));
+    await syncWithVault(deps(v), "EvoWiki", page({ status: "writing", sections: [sec("o", "organizer")] }));
     const path = "EvoWiki/z-score 标准化.md";
     const personal = "我的笔记：均值是 5，中位数是 3。";
     v.files.set(path, `${v.files.get(path)!}\n${personal}\n`);
@@ -457,7 +459,7 @@ describe("syncWithVault", () => {
 
   it("terminal recovery preserves a user's edit inside a partial note instead of forcing the completed server body", async () => {
     const v = new FakeVault();
-    await syncWithVault(deps(v), "EvoWiki", page({ writing: true, sections: [sec("o", "organizer")] }));
+    await syncWithVault(deps(v), "EvoWiki", page({ status: "writing", sections: [sec("o", "organizer")] }));
     const path = "EvoWiki/z-score 标准化.md";
     const edited = v.files.get(path)!.replace("正文o", "我修改的正文");
     v.files.set(path, edited);
@@ -653,7 +655,7 @@ describe("the written copy (Q8, revised)", () => {
     const v = new FakeVault();
     const text = await editedNote(v);
     const r = await handEditFor(v, text, changed());
-    expect(r).toMatchObject({ kind: "ok", edit: { sections: [{ section_id: "e", body: "我改的正文" }], summary: "【标题e】\n删：正文e\n加：我改的正文" } });
+    expect(r).toMatchObject({ kind: "ok", edit: { sections: [{ section_id: "e", body: "我改的正文" }], summary: "【标题e】\n删除：正文e\n新增：我改的正文" } });
   });
 
   it("handEditFor without a copy: the current render only when it is what was written; else it fails closed", async () => {

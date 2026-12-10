@@ -86,7 +86,7 @@ CATEGORY_ZH = {"rule": "规则", "profile": "档案", "decision": "决定"}
 # 怎么学比较好 is a view of his rules, 已经会的 of K)
 PROFILE_SECTIONS = STORED
 RESOLVE_KIND = "memory_conflict_resolve"      # the ledger row of 「保留这条」 (undo puts back)
-UNDO_CHANGED = "这几条之后又被改过，不能撤销"
+UNDO_CHANGED = "这些条目此后已被修改，无法撤销"
 _CHAT = ("user_chat",)
 _DRAWN = ("memory_backfill", "assistant_drafted")
 
@@ -465,9 +465,9 @@ class ConflictService:
         undo = {"conflict_id": conflict_id,
                 "rules": [i.model_dump(mode="json") for i in rules],
                 "decisions": decisions, "lines": taken, "added": new}
-        summary = (f"保留「{kept.text}」，撤下另外 {len(others)} 条" if kept
-                   else f"改成「{added.text}」，撤下原来的 {len(others)} 条" if added
-                   else "撤下矛盾的记忆")
+        summary = (f"已保留「{kept.text}」，撤回其余 {len(others)} 条" if kept
+                   else f"已改为「{added.text}」，撤回原有的 {len(others)} 条" if added
+                   else "已撤回相互矛盾的记忆")
         action = ActionRow(action_id=self._new_id("act"), user_id=user_id, kind=RESOLVE_KIND,
                            scope="preference", level="auto_undo", status="executed",
                            source="user", summary=summary[:200], why="", content=content,
@@ -530,7 +530,7 @@ class ConflictResolveExecutor:
 
     def execute(self, user_id: str, action: Any, effect: Callable[[Any], None]) -> dict:
         from evowiki.actions.ledger import ActionRefused
-        raise ActionRefused("这条已经做过了")
+        raise ActionRefused("该条已处理")
 
     def rejected(self, user_id: str, action: Any) -> None:
         return None
@@ -546,7 +546,7 @@ class ConflictResolveExecutor:
 
         u = action.undo or {}
         if not u:
-            raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
+            raise ActionRefused("该修改未保存撤销数据，无法撤销")
         now = self._clock()
         rules = [SpecItem.model_validate(r) for r in u.get("rules") or ()]
         decisions = list(u.get("decisions") or ())

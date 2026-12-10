@@ -57,11 +57,11 @@ describe("WikiRenderer: the shell (shell.html aside.side)", () => {
     const { r } = mount();
     r.update({ ...base, tab: "assistant" }, { today: 2, engine: 0, log: 0 });
     expect(tabs(r).map((t) => t.querySelector(".ew-cnt")?.textContent ?? null)).toEqual(["2", null, null]);
-    expect(tabs(r).map((t) => t.getAttribute("aria-label"))).toEqual(["今天，2 项新的", "助手", "个性化"]);
+    expect(tabs(r).map((t) => t.getAttribute("aria-label"))).toEqual(["今天，2 项新增", "助手", "个性化"]);
     expect(tabs(r)[0]!.firstChild?.textContent).toBe("今天");
     r.update({ ...base, tab: "today" }, { today: 0, engine: 3, log: 0 });
     expect(tabs(r).map((t) => t.querySelector(".ew-cnt")?.textContent ?? null)).toEqual([null, null, "3"]);
-    expect(tabs(r).map((t) => t.getAttribute("aria-label"))).toEqual(["今天", "助手", "个性化，3 项新的"]);
+    expect(tabs(r).map((t) => t.getAttribute("aria-label"))).toEqual(["今天", "助手", "个性化，3 项新增"]);
     expect(tabs(r)[2]!.className).toBe("");
   });
 
@@ -175,7 +175,7 @@ describe("WikiRenderer: offline is one line at the top of the sidebar (今天 / 
     expect(a.retryConnection).toHaveBeenCalledTimes(1);
   });
 
-  it("back online: the banner goes; a read that still failed is one short 没能读到，重试 line in its own section", () => {
+  it("back online: the banner goes; a read that still failed is one short 未能读取，请重试 line in its own section", () => {
     const { r } = mount();
     r.update({ ...failed, conn: "offline", tab: "today" });
     expect(banners(r)).toHaveLength(1);
@@ -183,16 +183,16 @@ describe("WikiRenderer: offline is one line at the top of the sidebar (今天 / 
     expect(banners(r)).toHaveLength(0);
     expect(r.root.textContent).not.toContain(WIKI_COPY.notConnected);
     const today = [...r.root.querySelectorAll<HTMLElement>("[data-section=next] [data-role=next-error]")];
-    expect(today.map((x) => x.textContent)).toEqual(["没能读到，重试"]);
+    expect(today.map((x) => x.textContent)).toEqual(["未能读取，重试"]);
     // 我的学习偏好 / 活动记录 / 资料 opened (folded by default): their failed reads say so inside
     r.update({ ...failed, conn: "online", tab: "engine", personal: { ...failed.personal, rules: true, log: true, sources: true } });
     expect(banners(r)).toHaveLength(0);
     const lines = [...body(r).querySelectorAll<HTMLElement>(".ew-pz-box .ew-muted:has(> button), .ew-pz-log > .ew-muted:has(> button)")].map((x) => x.textContent);
     expect(lines.length).toBeGreaterThan(0);
-    expect(lines.every((t) => t === "没能读到，重试")).toBe(true);
+    expect(lines.every((t) => t === "未能读取，重试")).toBe(true);
     // Everything read: nothing at all.
     r.update({ ...base, conn: "online", tab: "today" });
-    expect(r.root.textContent).not.toContain("没能读到");
+    expect(r.root.textContent).not.toContain("未能读取");
   });
 });
 

@@ -464,7 +464,7 @@ def test_title_only_server_is_never_reused(ev, monkeypatch):
 def test_identity_requires_exact_commit_instance_and_contract(ev, tmp_path, monkeypatch):
     paths = ev.Paths(tmp_path, tmp_path, tmp_path / "vault")
     monkeypatch.setattr(ev, "git_head_full", lambda root: "new-version")
-    health = {"commit": "new-version", "instance_root": str(tmp_path), "protocol_version": 3}
+    health = {"commit": "new-version", "instance_root": str(tmp_path), "protocol_version": 4}
     assert ev.matches_identity(paths, health)
     assert not ev.matches_identity(paths, {**health, "commit": "old-version"})
     assert not ev.matches_identity(paths, {**health, "instance_root": str(tmp_path / "other")})
@@ -618,7 +618,7 @@ def test_reinstall_reenables_only_the_owned_default_vault_plugin(ev, tmp_path, m
 
     (tmp_path / ".env.example").write_text("DEEPSEEK_API_KEY=\n", encoding="utf-8")
     initialize(tmp_path)
-    paths = ev.Paths(tmp_path, tmp_path, tmp_path / ".evowiki-vault")
+    paths = ev.Paths(tmp_path, tmp_path, tmp_path / "EvoWiki")
     paths.plugin_src.mkdir()
     for name in ev.PLUGIN_FILES:
         (paths.plugin_src / name).write_text("owned", encoding="utf-8")
@@ -703,12 +703,12 @@ def test_corrupt_state_refuses_instead_of_discarding_process_ownership(ev, tmp_p
 def test_data_deletion_refuses_an_external_or_unmarked_vault(ev, tmp_path, monkeypatch):
     paths = ev.Paths(tmp_path, tmp_path, tmp_path / "vault")
     (paths.vault / ".obsidian").mkdir(parents=True)
-    (tmp_path / ".evowiki-vault").mkdir()
+    (tmp_path / "EvoWiki").mkdir()
     monkeypatch.setattr(ev.dev_db, "service_info", lambda path: None)
     args = argparse.Namespace(port=19000, apply=True, remove_runtime=False, delete_data=True, confirm_delete_root=tmp_path)
     with pytest.raises(ev.Refused, match="创建记录"):
         ev.cmd_uninstall(paths, args)
-    assert (tmp_path / ".evowiki-vault").exists()
+    assert (tmp_path / "EvoWiki").exists()
 
 
 def test_detached_backend_keeps_explicit_caches_and_bot_choice_without_key_files(ev, tmp_path, monkeypatch):

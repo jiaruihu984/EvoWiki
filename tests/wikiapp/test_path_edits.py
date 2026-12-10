@@ -133,6 +133,8 @@ def test_rename_reaches_the_row_the_page_and_its_file_and_the_old_title_takes_it
     key = f"{PATH_ID}-p1"
     # a row nobody started: the page made from it later carries the new title
     assert edit(env, PathRetitleIn(op="retitle", page_key=key, title="样本是什么"))[0].title == "样本是什么"
+    snap = repo.load("u1")                                    # a reload reads the path again: the new title
+    assert path_out(snap.state, snap.k, PATH_ID, NOW).pages[0].title == "样本是什么"
     out = next_path_page(repo, "u1", PATH_ID, now=NOW, new_id=ids)
     st = repo.load("u1").state
     assert st.pages[out.page_id].title == "样本是什么"

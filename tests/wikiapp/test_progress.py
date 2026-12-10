@@ -65,7 +65,7 @@ def write_body(env, page_id):
 def run(page_id, status, *, section=None, of=None, failure=None) -> PageRunRow:
     return PageRunRow(run_id=f"page:u1:{page_id}:1", user_id="u1", page_id=page_id, n=1,
                       kind="organize", origin="open", job={}, status=status, started_at=NOW,
-                      progress=None if section is None else {"section": section, "of": of},
+                      progress=None if section is None else {"section": section, "of": of, "pass": 1},
                       failure=failure)
 
 
@@ -136,7 +136,7 @@ def test_d05_today_follows_the_page_being_written(env):
     assert prog(env).today.kind == "start_page" and prog(env).today.page_id == first.page_id
     writing = prog(env, {first.page_id: run(first.page_id, "writing", section=2, of=5)})
     assert writing.today.kind == "writing" and writing.today.index == 1
-    assert writing.today.progress.section == 2 and writing.today.progress.of == 5
+    assert writing.today.progress.model_dump(by_alias=True) == {"pass": 1, "section": 2, "of": 5}
     assert writing.goals[0].state == "learning" and writing.goals[0].pages_done == 0
     failed = prog(env, {first.page_id: run(first.page_id, "failed", failure="llm_failed")})
     assert (failed.today.kind, failed.today.failure) == ("failed", "llm_failed")
@@ -251,9 +251,21 @@ def test_d25_trashed_pages_are_not_planning_context(env):
     assert p.goals[0].blocks[0].pages_total == 1 and p.today.page_id == b.page_id
 
 
+def test_a_failed_rewrite_keeps_the_written_page_readable(env):
+    repo, _, ids = env
+    map_id = goal6(env)
+    out = enter(env, map_id, "c1", ["c7"])
+    pid = next_path_page(repo, "u1", out.path_id, now=NOW, new_id=ids).page_id
+    write_body(env, pid)
+    sn = snap(env)
+    kv = AspectKView(sn.k, NOW)
+    assert progress.page_state(sn.state, kv, pid, run(pid, "failed", failure="llm_failed")) == "written"
+    assert progress.page_state(sn.state, kv, pid, run(pid, "writing")) == "writing"
+
+
 def test_t3_a_page_being_written_is_not_taught_read_or_done(env):
     """Stage 4 T3: a run commits the outline and each section as it writes them, under a
-    WritingMark. Until its final commit the page is writing / failed / planned (by its run), never
+    WritingMark. Until its final commit the page is writing or failed, never
     taught, finishable or mastered, and the next step stays on it."""
     repo, _, ids = env
     map_id = goal6(env)
@@ -271,7 +283,7 @@ def test_t3_a_page_being_written_is_not_taught_read_or_done(env):
     later = NOW + timedelta(seconds=1)
     sn = snap(env)
     kv = AspectKView(sn.k, later)
-    assert progress.page_state(sn.state, kv, pid, None) == "planned"
+    assert progress.page_state(sn.state, kv, pid, None) == "failed"
     assert progress.page_state(sn.state, kv, pid, run(pid, "writing")) == "writing"
     assert progress.page_state(sn.state, kv, pid, run(pid, "failed")) == "failed"
     assert _taught(sn.state) == {}

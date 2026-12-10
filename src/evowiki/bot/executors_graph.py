@@ -129,7 +129,7 @@ __all__ = [
 log = logging.getLogger(__name__)
 
 # a write that landed during the action (nothing says a page or this proposal is out of date)
-MOVED = "执行时数据刚被别的操作改过，这条没有改动，请再说一次"
+MOVED = "执行时数据已被其他操作修改，本条未生效，请重新提出"
 
 Gateway = Callable[[str], CountingGateway | None]
 
@@ -177,10 +177,10 @@ def _refusing():
     except LLM_UNAVAILABLE + (LLMUnavailable,) as exc:
         raise ActionRefused("请切换模型重试") from exc
     except LLM_BUDGET as exc:
-        raise ActionRefused(exc.line("这条没改成")) from exc
+        raise ActionRefused(exc.line("本条修改未完成")) from exc
     except (*LLM_FAILURES, LLMFailed) as exc:
         log.warning("a graph action's model answer was unusable: %s", exc)
-        raise ActionRefused("这条没改成，请切换模型重试") from exc
+        raise ActionRefused("本条修改未完成，请切换模型重试") from exc
     except (WikiInvalid, LookupError, GraphError, SpecInvalid, ValidationError,
             ValueError) as exc:
         raise ActionRefused(str(exc)) from exc
@@ -208,13 +208,13 @@ class _Graph(_GoalBase):
         fail-open). The refusal names the graph's nodes, not a page: no page is involved."""
         for i in ids:
             if graph.node(i) is None:
-                raise ActionRefused(f"图谱里没有这个点：{i}")
+                raise ActionRefused(f"图谱中不存在该知识点：{i}")
         seen = content.get("graph_seen")
         if seen is None:
-            raise ActionRefused("这条动作没有记下提议时的图谱，不能确认它还适用")
+            raise ActionRefused("该操作未记录提议时的图谱，无法确认是否仍然适用")
         if seen != graph_fingerprint(graph, ids, parts_only=parts_only):
             names = "、".join(f"「{n.name}」" for i in ids if (n := graph.node(i)) is not None)
-            raise ActionRefused(f"{names}在提议之后改过了，这条修改已作废，图谱没有改动")
+            raise ActionRefused(f"{names}在提议后已有修改，该修改已作废，图谱未改动")
 
     @staticmethod
     def _used(state: WikiState, node_ids: Sequence[str]) -> set[str]:
@@ -256,12 +256,12 @@ class NodeSplitExecutor(_Graph):
         with _refusing():
             node_id = c.get("node_id")
             if not isinstance(node_id, str):
-                raise ActionRefused("要说明拆哪个点")
+                raise ActionRefused("请说明要拆分哪个知识点")
             snap = self._repo.load(user_id)
             self._graph_fresh(snap.state.graph, c, [node_id], parts_only=True)
             reason, words, now = c.get("reason", "requested"), str(c.get("words") or ""), self._clock()
             if reason not in SPLIT_WHY:
-                raise ActionRefused(f"不认识的拆分原因：{reason}")
+                raise ActionRefused(f"无法识别的拆分原因：{reason}")
             named = [(str(p.get("title") or ""), str(p.get("covers") or ""))
                      for p in c["pages"]] if "pages" in c else None
             gw = None if named is not None else self._gw(user_id, "拆这个点")
@@ -301,7 +301,7 @@ class NodeSplitExecutor(_Graph):
                 self._repo.commit(snap, Commit(extra=[self._mark(action)]))
                 return {"restored": u["node_id"]}
             if clash := self._used(snap.state, u["children"]):
-                raise ActionRefused(f"后来别处用到了这几个点：{', '.join(sorted(clash))}，不能撤销")
+                raise ActionRefused(f"这些知识点此后已在其他位置使用：{', '.join(sorted(clash))}，无法撤销")
             try:
                 back = graph_undo(snap.state.graph, u["change_id"])
             except UndoConflict as exc:
@@ -329,7 +329,7 @@ class _Rewire(_Graph):
         added = [r for k, r in after.items() if before.get(k) != r]
         removed = [r for k, r in before.items() if after.get(k) != r]
         if not added and not removed:
-            raise ActionRefused("图谱里已经是这样了，没有要改的")
+            raise ActionRefused("图谱已是该状态，无需修改")
         aspect, wiki = graph_events(snap.state, snap.k, new, "user_edit", now=self._clock(),
                                     new_id=self._new_id)
         undo = {"added": [r.model_dump(mode="json") for r in added],
@@ -348,7 +348,7 @@ class _Rewire(_Graph):
                     snap.state.graph, added=[Relation.model_validate(r) for r in u["added"]],
                     removed=[Relation.model_validate(r) for r in u["removed"]])
             except UndoConflict as exc:
-                raise ActionRefused("这条关系之后又被改过了，不能撤销：" + str(exc)) from exc
+                raise ActionRefused("该关系此后已被修改，无法撤销：" + str(exc)) from exc
             aspect, wiki = graph_events(snap.state, snap.k, back, "undone", now=self._clock(),
                                         new_id=self._new_id)
             self._repo.commit(snap, Commit(aspect=list(aspect), wiki=wiki,
@@ -367,7 +367,7 @@ class NodeRelationExecutor(_Rewire):
             src, dst = c.get("src"), c.get("dst")
             if op not in ("remove", "add", "change") or not isinstance(src, str) \
                     or not isinstance(dst, str):
-                raise ActionRefused("要说明改哪一条关系")
+                raise ActionRefused("请说明要修改哪条关系")
             snap = self._repo.load(user_id)
             self._graph_fresh(snap.state.graph, c, [src, dst])
             key = (kind, src, dst)
@@ -380,10 +380,10 @@ class NodeRelationExecutor(_Rewire):
             else:
                 to = c.get("to")
                 if not isinstance(to, Mapping) or not to:
-                    raise ActionRefused("要说明改成什么")
+                    raise ActionRefused("请说明要改为什么")
                 old = next((r for r in snap.state.graph.relations if r.key == key), None)
                 if old is None:
-                    raise ActionRefused("图谱里没有这条关系")
+                    raise ActionRefused("图谱中不存在该关系")
                 new = Relation(kind=to.get("kind", kind), src=to.get("src", src),
                                dst=to.get("dst", dst), phrase=str(to.get("phrase", old.phrase)),
                                source="user")
@@ -399,7 +399,7 @@ class NodeMoveExecutor(_Rewire):
         with _refusing():
             node_id, parent = c.get("node_id"), c.get("parent")
             if not isinstance(node_id, str) or not isinstance(parent, str):
-                raise ActionRefused("要说明把哪个点挪到哪里")
+                raise ActionRefused("请说明要将哪个知识点移至何处")
             snap = self._repo.load(user_id)
             graph = snap.state.graph
             old_parents = list(graph.parents(node_id))
@@ -428,7 +428,7 @@ class NodeKnownExecutor(_Graph):
         with _refusing():
             node_id = c.get("node_id")
             if not isinstance(node_id, str):
-                raise ActionRefused("要说明哪个点")
+                raise ActionRefused("请说明是哪个知识点")
             now = self._clock()
             gw = self._gw(user_id, "出确认题")
             try:
@@ -453,7 +453,7 @@ class NodeKnownExecutor(_Graph):
         snap = self._repo.load(user_id)
         for cell in u["declared"]:
             if snap.k.belief(cell, now).declared != "know":
-                raise ActionRefused("这个点的“会了”之后又改过了，不能撤销")
+                raise ActionRefused("该知识点的「已会」状态此后已有修改，无法撤销")
         aspect: list[AspectEvent] = list(observed)
         aspect += [Declare(event_id=self._new_id("aev"), ts=now, cell=cell, value=prev)
                    for cell, prev in u["declared"].items()]
@@ -477,13 +477,13 @@ class NodeKnownExecutor(_Graph):
         claim undone already -> ActionRefused."""
         with _refusing():
             if action.status != "executed" or not action.result or "item" not in action.result:
-                raise ActionRefused("这条「我早会了」已经不在了，没有确认题可答")
+                raise ActionRefused("该「我早会了」记录已不存在，没有可回答的确认题")
             item = CheckItem.model_validate(action.result["item"])
             if choice != IDK and not 0 <= choice < len(item.options):
-                raise ActionRefused(f"没有这个选项：{choice}")
+                raise ActionRefused(f"不存在该选项：{choice}")
             ref = f"known:{action.action_id}"
             if self.answered(user_id, action):
-                raise ActionRefused("这道确认题已经答过了")
+                raise ActionRefused("该确认题已回答")
             now = self._clock()
             correct = choice != IDK and choice == item.answer
             obs = answer_observation(item, choice, kind="check", evidence_ref=ref)
@@ -494,10 +494,10 @@ class NodeKnownExecutor(_Graph):
             if correct:
                 self._repo.commit(self._repo.load(user_id), Commit(aspect=observed))
                 return {"correct": True, "correct_index": item.answer, "undone": False,
-                        "message": f"答对了，「{name}」确实记成会了。"}
+                        "message": f"回答正确，已确认「{name}」为「已会」。"}
             self._retract(user_id, action, observed)
         return {"correct": False, "correct_index": item.answer, "undone": True,
-                "message": f"这道确认题没答对，我把「{name}」的“已会”撤回了。"}
+                "message": f"确认题回答错误，已撤回「{name}」的「已会」标记。"}
 
     def answered(self, user_id: str, action: ActionRow) -> bool:
         """The confirm question of this 「我早会了」 was answered already (its check is in K)."""
@@ -555,12 +555,12 @@ class CardNewExecutor(_Graph):
         with _refusing():
             page_id, cards = c.get("page_id"), c.get("cards")
             if not isinstance(page_id, str) or not isinstance(cards, list) or not cards:
-                raise ActionRefused("要说明给哪一页做哪些卡")
+                raise ActionRefused("请说明为哪个页面制作哪些卡片")
             snap = self._repo.load(user_id)
             _Base._fresh(snap.state, action)
             rec = snap.state.pages.get(page_id)
             if rec is None or not rec.has_body or page_id in snap.state.trashed_pages:
-                raise ActionRefused("这页还没写好，做不了复习卡")
+                raise ActionRefused("该页面尚未完成写作，无法制作复习卡")
             now, page = self._clock(), rec.page
             cues: list[dict[str, str]] = []
             checks: list[str] = []
@@ -570,12 +570,12 @@ class CardNewExecutor(_Graph):
                 sid = card.get("section_id") if isinstance(card, Mapping) else None
                 sec = next((s for s in page.outline.sections if s.id == sid), None)
                 if sec is None:
-                    raise ActionRefused(f"这页没有这一段：{sid}")
+                    raise ActionRefused(f"页面中不存在该段落：{sid}")
                 for kind in ("cue", "check"):
                     if card.get(kind) in (None, ""):
                         continue
                     if (sid, kind) in seen:
-                        raise ActionRefused(f"同一段出现了两次：{sid}")
+                        raise ActionRefused(f"同一段落出现了两次：{sid}")
                     seen.add((sid, kind))
                     if kind == "cue":
                         page = self._add_cue(page, sid, card["cue"], card.get("answer"), cues)
@@ -585,7 +585,7 @@ class CardNewExecutor(_Graph):
                     else:
                         page = self._add_check(page, sec, card["check"], checks)
                 if not any(card.get(k) not in (None, "") for k in ("cue", "check")):
-                    raise ActionRefused(f"这一段没有说要做什么卡：{sid}")
+                    raise ActionRefused(f"该段落未说明要制作的卡片类型：{sid}")
             wiki = [*_marked_page_events(
                         snap, self._new_id, now, rec, page, "card_new",
                         [*(m["section_id"] for m in cues), *(f"{x}-q" for x in checks)],
@@ -608,9 +608,9 @@ class CardNewExecutor(_Graph):
     def _add_cue(page: Page, sid: str, cue: Any, answer: Any, made: list[dict[str, str]]) -> Page:
         t = page.texts.get(sid)
         if t is None:
-            raise ActionRefused(f"「{sid}」这一段还没写好")
+            raise ActionRefused(f"「{sid}」段落尚未完成写作")
         if t.cue.strip() and t.answer.strip():
-            raise ActionRefused(f"「{sid}」这一段已经有回想卡了")
+            raise ActionRefused(f"「{sid}」段落已有回想卡")
         cue = " ".join(str(cue).split())
         if not cue or len(cue) > CUE_MAX or summary_cue(cue):
             raise ActionRefused(f"回想提示要问正文里一个具体的点，不超过 {CUE_MAX} 字：{cue or '（空）'}")
@@ -623,20 +623,20 @@ class CardNewExecutor(_Graph):
     @staticmethod
     def _add_check(page: Page, sec: OutlineSection, raw: Any, made: list[str]) -> Page:
         if sec.role is SectionRole.CHECK or not sec.cells or sec.id not in page.texts:
-            raise ActionRefused(f"「{sec.heading}」这一段不能做确认题")
+            raise ActionRefused(f"「{sec.heading}」段落无法制作确认题")
         try:
             item = CheckItem.model_validate(raw)
         except ValueError as exc:
-            raise ActionRefused("这道确认题的内容不对") from exc
+            raise ActionRefused("该确认题的内容有误") from exc
         cell = item.cell
         if cell not in sec.cells:
-            raise ActionRefused(f"确认题的格子不是「{sec.heading}」这一段的")
+            raise ActionRefused(f"确认题的格子不属于「{sec.heading}」段落")
         if any(s.role is SectionRole.CHECK and s.check is not None and s.check.cell == cell
                for s in page.outline.sections):
-            raise ActionRefused(f"「{sec.heading}」已经有确认题了")
+            raise ActionRefused(f"「{sec.heading}」已有确认题")
         new_id = f"{sec.id}-q"
         if any(s.id == new_id for s in page.outline.sections):
-            raise ActionRefused(f"「{sec.heading}」已经有确认题了")
+            raise ActionRefused(f"「{sec.heading}」已有确认题")
         new = OutlineSection(id=new_id, heading=f"确认一下：{sec.heading}", role=SectionRole.CHECK,
                              cells=(cell,), why="复习用的确认题", check=item)
         sections = list(page.outline.sections)
@@ -651,21 +651,21 @@ class CardNewExecutor(_Graph):
             snap = self._repo.load(user_id)
             rec = snap.state.pages.get(u["page_id"])
             if rec is None or rec.page is None:
-                raise ActionRefused("这页已经不在了，不能撤销")
+                raise ActionRefused("该页面已不存在，无法撤销")
             page = rec.page
             for m in u["cards"]:
                 t = page.texts.get(m["section_id"])
                 if t is None or t.cue != m["cue"]:
-                    raise ActionRefused("这几张卡之后被改过了，不能撤销")
+                    raise ActionRefused("这些卡片此后已被修改，无法撤销")
                 page = _set_cue(page, m["section_id"], "", "")
             drop = {f"{sid}-q" for sid in u.get("check_sections", [])}
             have = {s.id for s in page.outline.sections}
             if drop - have:
-                raise ActionRefused("这几张确认题之后被改过了，不能撤销")
+                raise ActionRefused("这些确认题此后已被修改，无法撤销")
             for sec in page.outline.sections:
                 if sec.id in drop and (sec.check is None or sec.check.model_dump(mode="json")
                                        != u.get("check_items", {}).get(sec.id)):
-                    raise ActionRefused("这几张确认题之后被改过了，不能撤销")
+                    raise ActionRefused("这些确认题此后已被修改，无法撤销")
             if drop:
                 page = page.model_copy(update={"outline": page.outline.model_copy(update={
                     "sections": tuple(s for s in page.outline.sections if s.id not in drop)})})
@@ -690,11 +690,11 @@ class CardFixExecutor(_Graph):
         with _refusing():
             op, cid = c.get("op"), c.get("card_id")
             if op not in ("fix", "drop") or not isinstance(cid, str):
-                raise ActionRefused("要说明改哪张卡、是改还是删")
+                raise ActionRefused("请说明要处理哪张卡片，以及是修改还是删除")
             snap = self._repo.load(user_id)
             card = find_card(snap.state, cid)
             if card is None:
-                raise ActionRefused("没有找到这张复习卡（可能已经删掉了）")
+                raise ActionRefused("未找到该复习卡（可能已删除）")
             _Base._fresh(snap.state, action)
             now = self._clock()
             if op == "drop":
@@ -724,14 +724,14 @@ class CardFixExecutor(_Graph):
         if card.mode == "cue":
             cue, answer = c.get("cue"), c.get("answer")
             if not isinstance(cue, str) or not cue.strip() or not isinstance(answer, str) or not answer.strip():
-                raise ActionRefused("这条改卡没有带新的回想提示和答案")
+                raise ActionRefused("该卡片修改缺少新的回想提示和答案")
             return _set_cue(card.page, sid, cue.strip(), answer.strip())
         try:
             item = CheckItem.model_validate(c.get("check"))
         except ValueError as exc:
-            raise ActionRefused("这条改卡没有带新的题") from exc
+            raise ActionRefused("该卡片修改缺少新题") from exc
         if card.section.check is None or item.cell != card.section.check.cell:
-            raise ActionRefused("新题测的不是这张卡的格子")
+            raise ActionRefused("新题考查的不是该卡片的格子")
         return _set_check(card.page, sid, item)
 
     @staticmethod
@@ -754,7 +754,7 @@ class CardFixExecutor(_Graph):
             now = self._clock()
             if u["op"] == "drop":
                 if u["card_id"] not in snap.state.hidden_cards:
-                    raise ActionRefused("这张卡已经显示出来了")
+                    raise ActionRefused("该卡片已显示")
                 self._repo.commit(snap, Commit(
                     wiki=[WikiEvent(event_id=self._new_id("wev"), ts=now,
                                     body=ReviewCardRestored(card_id=u["card_id"]))],
@@ -762,18 +762,18 @@ class CardFixExecutor(_Graph):
                 return {"restored": u["card_id"]}
             rec = snap.state.pages.get(u["page_id"])
             if rec is None or rec.page is None:
-                raise ActionRefused("这页已经不在了，不能撤销")
+                raise ActionRefused("该页面已不存在，无法撤销")
             sid, checks = u["section_id"], None
             if u["mode"] == "cue":
                 t = rec.page.texts.get(sid)
                 if t is None or (t.cue, t.answer) != (u["new"], u["new_answer"]):
-                    raise ActionRefused("这张卡之后又被改过了，不能撤销")
+                    raise ActionRefused("该卡片此后已被修改，无法撤销")
                 page = _set_cue(rec.page, sid, u["old"], u["old_answer"])
             else:
                 sec = next((s for s in rec.page.outline.sections if s.id == sid), None)
                 if sec is None or sec.check is None \
                         or sec.check.model_dump(mode="json") != u["new"]:
-                    raise ActionRefused("这张卡之后又被改过了，不能撤销")
+                    raise ActionRefused("该卡片此后已被修改，无法撤销")
                 page = _set_check(rec.page, sid, CheckItem.model_validate(u["old"]))
                 if u.get("old_answer") is not None and sid not in rec.checks:
                     checks = {**rec.checks, sid: u["old_answer"]}
@@ -800,16 +800,16 @@ class ReviewPostponeExecutor(_Graph):
         with _refusing():
             days, scope = c.get("days"), c.get("scope", "all")
             if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= self.MAX_DAYS:
-                raise ActionRefused(f"推迟的天数要在 1 到 {self.MAX_DAYS} 之间")
+                raise ActionRefused(f"推迟天数需在 1 到 {self.MAX_DAYS} 之间")
             snap = self._repo.load(user_id)
             now, state = self._clock(), snap.state
             if scope == "cells":
                 cells = c.get("cells")
                 if not isinstance(cells, list) or not cells:
-                    raise ActionRefused("要说明推迟哪些复习")
+                    raise ActionRefused("请说明要推迟哪些复习")
                 known = {cell_id(k, a) for k in snap.k.concept_ids() for a in snap.k.aspects(k)}
                 if bad := [x for x in cells if x not in known]:
-                    raise ActionRefused(f"不认识的格子：{bad[0]}")
+                    raise ActionRefused(f"无法识别的格子：{bad[0]}")
             elif scope in ("all", "goal"):
                 with self._pool.connection() as conn:
                     tz = store.get_settings(conn, user_id).timezone
@@ -819,14 +819,14 @@ class ReviewPostponeExecutor(_Graph):
                 if scope == "goal":
                     gid = c.get("goal_id")
                     if not isinstance(gid, str) or gid not in state.paths:
-                        raise ActionRefused("这个目标已经不在了")
+                        raise ActionRefused("该目标已不存在")
                     wanted = {x for p in state.paths[gid].path.pages for x in p.concepts}
                     due = [x for x in due if x.rsplit(".", 1)[0] in wanted]
                 cells = due
                 if not cells:
-                    raise ActionRefused("现在没有到期的复习可以推迟")
+                    raise ActionRefused("当前没有可推迟的到期复习")
             else:
-                raise ActionRefused(f"不认识的范围：{scope}")
+                raise ActionRefused(f"无法识别的范围：{scope}")
             cells = list(dict.fromkeys(cells))
             until = now + timedelta(days=days)
             earlier = {x: state.review_postponed.get(x) for x in cells}
@@ -846,7 +846,7 @@ class ReviewPostponeExecutor(_Graph):
             until = datetime.fromisoformat(u["until"])
             for cell in u["earlier"]:
                 if snap.state.review_postponed.get(cell) != until:
-                    raise ActionRefused("这几项复习之后又推迟过了，不能撤销")
+                    raise ActionRefused("这些复习此后已再次推迟，无法撤销")
             back = {cell: (datetime.fromisoformat(t) if t else None)
                     for cell, t in u["earlier"].items()}
             self._repo.commit(snap, Commit(
@@ -872,20 +872,20 @@ class SettingsExecutor(_Graph):
         """The new value of every field that changes (validated as a whole BotSettings)."""
         changes = c.get("changes")
         if not isinstance(changes, Mapping) or not changes:
-            raise ActionRefused("要说明改哪些设置")
+            raise ActionRefused("请说明要修改哪些设置")
         unknown = set(changes) - set(BotSettings.model_fields)
         if unknown:
-            raise ActionRefused(f"没有这些设置：{', '.join(sorted(unknown))}")
+            raise ActionRefused(f"不存在这些设置：{', '.join(sorted(unknown))}")
         if "levels" in changes:
             lv = changes["levels"]
             if not isinstance(lv, Mapping):
-                raise ActionRefused("级别的格式不对")
+                raise ActionRefused("级别格式有误")
             for scope, new_level in lv.items():
                 old_level = cur.levels.get(scope)
                 if new_level not in ("never", "ask", "auto_undo", "auto") or old_level is None:
-                    raise ActionRefused(f"不认识的级别设置：{scope} = {new_level}")
+                    raise ActionRefused(f"无法识别的级别设置：{scope} = {new_level}")
                 if strictest([old_level, new_level]) != new_level:
-                    raise ActionRefused("放宽“要不要我批准”要在设置里自己改；我只能把它改得更严（比如改成先问你）")
+                    raise ActionRefused("放宽审批级别需在设置中手动修改；助手仅可提高严格程度（例如改为先询问确认）")
         base = cur.model_dump(mode="json")
         new = dict(base)
         for k, v in changes.items():
@@ -893,7 +893,7 @@ class SettingsExecutor(_Graph):
         try:
             checked = BotSettings.model_validate(new).model_dump(mode="json")
         except ValidationError as exc:
-            raise ActionRefused(f"这个设置不行：{exc.errors()[0]['msg']}") from exc
+            raise ActionRefused(f"该设置无效：{exc.errors()[0]['msg']}") from exc
         return {k: checked[k] for k in changes if checked[k] != base[k]}
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
@@ -902,7 +902,7 @@ class SettingsExecutor(_Graph):
             cur = store.get_settings(conn, user_id)
             new = self._changes(cur, action.content)
             if not new:
-                raise ActionRefused("这些设置已经是这样了")
+                raise ActionRefused("这些设置已是该值")
             base = cur.model_dump(mode="json")
             store.put_settings(conn, user_id, BotSettings.model_validate({**base, **new}), now)
             undo = {"old": {k: base[k] for k in new}, "new": new}
@@ -916,7 +916,7 @@ class SettingsExecutor(_Graph):
         cur = store.get_settings(conn, user_id)
         base = cur.model_dump(mode="json")
         if any(base[k] != v for k, v in u["new"].items()):
-            raise ActionRefused("这些设置之后又改过了，不能撤销")
+            raise ActionRefused("这些设置此后已有修改，无法撤销")
         store.put_settings(conn, user_id, BotSettings.model_validate({**base, **u["old"]}),
                            now)
         self._mark(action)(conn)
@@ -925,8 +925,8 @@ class SettingsExecutor(_Graph):
 
 # --- exemplar ----------------------------------------------------------------------------------
 
-EXEMPLAR_FULL = f"样板页最多 {tspec.MAX_EXEMPLARS} 个，要先去掉一个"
-EXEMPLAR_TWICE = "这一页已经是样板页了"
+EXEMPLAR_FULL = f"样板页最多 {tspec.MAX_EXEMPLARS} 个，请先移除一个"
+EXEMPLAR_TWICE = "该页面已是样板页"
 
 
 class PoolNotes:
@@ -975,7 +975,7 @@ def exemplar_in(state: WikiState, content: Mapping[str, Any], sources: Any,
         pid = content.get("page_id")
         rec = state.pages.get(pid) if isinstance(pid, str) else None
         if rec is None or pid in state.trashed_pages:
-            raise ActionRefused(f"没有这一页：{pid}")
+            raise ActionRefused(f"页面不存在：{pid}")
         if not rec.has_body:
             raise ActionRefused(NOT_ORGANIZED)
         with _refusing():
@@ -986,19 +986,19 @@ def exemplar_in(state: WikiState, content: Mapping[str, Any], sources: Any,
         sid = content.get("source_id")
         src = sources.get(user_id, sid) if sources is not None and isinstance(sid, str) else None
         if src is None:
-            raise ActionRefused(f"没有这份笔记：{sid}")
+            raise ActionRefused(f"笔记不存在：{sid}")
         if src.status == "reading":
-            raise ActionRefused("这篇笔记还没读完")
+            raise ActionRefused("该笔记尚未读取完成")
         text = note_markdown(sources.sections(user_id, sid))
         if not text:
-            raise ActionRefused("这篇笔记里没有读出文字")
+            raise ActionRefused("未从该笔记中读取到文字")
         if len(text) > MAX_EXEMPLAR_TEXT:
-            raise ActionRefused(f"样板页最多 {MAX_EXEMPLAR_TEXT} 字，这篇有 {len(text)} 字")
+            raise ActionRefused(f"样板页最多 {MAX_EXEMPLAR_TEXT} 字，该笔记有 {len(text)} 字")
         ref = (src.origin or sid)[:400]
         title = (src.title.strip() or ref)[:200]
         body = VaultNoteExemplarIn(kind="vault_note", ref=ref, title=title, text=text)
     else:
-        raise ActionRefused("要说明是哪一页或哪篇笔记")
+        raise ActionRefused("请说明是哪个页面或哪篇笔记")
     if any(e.kind == body.kind and e.ref == body.ref for e in spec.exemplars):
         raise ActionRefused(EXEMPLAR_TWICE)
     if len(spec.exemplars) >= tspec.MAX_EXEMPLARS:
@@ -1031,7 +1031,7 @@ class ExemplarExecutor(_GoalBase):
         u = _Base._undo_data(action)
         spec = tspec.effective_spec(self._repo.load(user_id).state)
         if all(e.exemplar_id != u["exemplar_id"] for e in spec.exemplars):
-            raise ActionRefused("这个样板页之后已经去掉了，不用再撤销")
+            raise ActionRefused("该样板页此后已移除，无需撤销")
         with _refusing():
             remove_exemplar_flow(self._repo, user_id, u["exemplar_id"], now=self._clock(),
                                  new_id=self._new_id, commit_extra=[self._mark(action)])

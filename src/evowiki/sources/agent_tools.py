@@ -29,6 +29,7 @@ from evowiki.agent.tool_helpers import (
 from evowiki.agent.tools import Source, ToolContext, ToolResult
 from evowiki.sources.config import PAGE_MARK_RE
 from evowiki.sources.excerpts import pages_of
+from evowiki.sources.fingerprints import PageSource, SourceTextFingerprint, digest, passage_text
 from evowiki.sources.models import SectionRow, SourceRow
 from evowiki.sources.reader import SourceReader, page_ranges, split_pages
 from evowiki.sources.titles import prompt_title
@@ -56,8 +57,6 @@ def _shown(text: str, limit: int) -> int:
 def _read_data(passages: Sequence[_Passage], start: int, end: int) -> dict:
     if not capture_page_source_reads.get():
         return {}
-    from evowiki.wikiapp.events import PageSource, SourceTextFingerprint
-    from evowiki.wikiapp.source_freshness import digest, passage_text
 
     groups: dict[str, list[SourceTextFingerprint]] = {}
     sources = {}
@@ -133,6 +132,22 @@ def _pages_of(sec: SectionRow) -> range:
     if sec.page_from is None:
         return range(0)
     return range(sec.page_from, (sec.page_to or sec.page_from) + 1)
+
+
+def _subtree_text(secs: Sequence[SectionRow], top: SectionRow, pictured: set[int]) -> str:
+    """The readable text under `top`: every descendant section in reading order, each under its
+    own heading (a section read as pictures, or not read at all, is left out)."""
+    under, parts, any_text = {top.section_id}, [], False
+    for s in secs:                       # the reader's order is reading order
+        if s.parent_id not in under:
+            continue
+        under.add(s.section_id)
+        text = "" if s.read_by == "none" else without_image_pages(s.text.strip(), [
+            p for p in _pages_of(s) if p in pictured])
+        heading = "#" * min(s.depth + 1, 6) + " " + s.title
+        parts.append(f"{heading}\n{text}" if text else heading)
+        any_text = any_text or bool(text)
+    return "\n\n".join(parts) if any_text else ""
 
 
 def _unreadable_in(src: SourceRow, sec: SectionRow) -> list[int]:
@@ -328,16 +343,22 @@ class ReadSourceTool:
                     if marker is not None:
                         page, start = int(marker.group(1)), marker.end()
             if not body and not notes:
-                return fail(f"节 {a.section_id} 没有正文（它的内容在下一级的节里）")
+                # a heading whose text is all in its subsections (a paper's title over its parts):
+                # the read is the subsections, in order, each under its own heading
+                body = _subtree_text(secs, sec, pictured)
+                if not body:
+                    return fail(f"节 {a.section_id} 没有可读的文字")
         else:
             lo, hi = a.page_from, a.page_to or a.page_from
             assert lo is not None
             body, notes, block_sections = self._pages(src, secs, lo, hi, pictured, ctx, passages)
             if body is None:
-                total = f"（共 {src.pages} 页）" if src.pages is not None else ""
-                return fail(f"资料 {a.source_id} 没有第 {page_ranges([lo, hi])} 页的内容{total}")
+                if src.pages is None:
+                    return fail(f"资料 {a.source_id} 没有页码，请按节读（section_id）")
+                return fail(f"资料 {a.source_id} 没有第 {page_ranges(list(range(lo, hi + 1)))} 页的内容"
+                            f"（共 {src.pages} 页）")
             if not body and not notes:
-                return fail(f"第 {page_ranges([lo, hi])} 页没有文字")
+                return fail(f"第 {page_ranges(list(range(lo, hi + 1)))} 页没有文字")
             header = f"《{name}》 p.{lo}" + (f"–{hi}" if hi != lo else "")
             first_page, cite_section = lo, None
         return _read_excerpt(src, header, notes, body, a.offset, first_page, cite_section,

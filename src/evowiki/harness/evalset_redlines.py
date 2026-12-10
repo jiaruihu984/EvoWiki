@@ -35,7 +35,7 @@ from evowiki.teach.contracts import TeachingSpec
 
 RUN_TIMEOUT_S = 3600
 RETRY_S = 20
-NOT_FINISHED = "红线用例没跑完"
+NOT_FINISHED = "红线用例未运行完毕"
 NO_BASELINE = "红线用例没有可比的基线"
 BASELINE_NOTE = "baseline"
 MOVE_TRIALS = 2

@@ -1,6 +1,7 @@
 """Exact, version-bound reading targets. Quotes are Markdown, not rendered-text guesses."""
 
 import hashlib
+import json
 import logging
 import re
 from collections.abc import Callable, Sequence
@@ -10,6 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 log = logging.getLogger(__name__)
 
+
+
+def text_fingerprint(heading: str, body: str) -> str:
+    """One section's heading and body as stored (sha256 of their canonical JSON)."""
+    text = json.dumps({"body": body, "heading": heading}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 class KeyQuote(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -71,8 +78,6 @@ def resolve_quote(body: str, key: KeyQuote) -> tuple[int, int] | None:
 
 def annotate(section_id: str, heading: str, body: str, keys: Sequence[KeyQuote],
              lecture: Sequence[LectureBeat] = ()) -> ReadingAnnotations:
-    # Import lazily: page_version also reads page contracts through PageRecord.
-    from evowiki.wikiapp.page_version import text_fingerprint
 
     fingerprint = text_fingerprint(heading, body)
     resolved: dict[str, ReadingKey] = {}
@@ -96,7 +101,6 @@ def annotate(section_id: str, heading: str, body: str, keys: Sequence[KeyQuote],
 
 
 def current_keys(heading: str, body: str, annotations: ReadingAnnotations | None) -> list[ReadingKey]:
-    from evowiki.wikiapp.page_version import text_fingerprint
 
     if annotations is None or annotations.body_fingerprint != text_fingerprint(heading, body):
         return []
@@ -172,7 +176,6 @@ def block_targets(body: str) -> list[LectureTarget]:
 def current_lecture(section_id: str, heading: str, body: str, annotations: ReadingAnnotations | None
                     ) -> tuple[list[LectureBeat], list[LectureTarget]]:
     """Boards in source order; after each board come the model's narrations whose targets are all shown."""
-    from evowiki.wikiapp.page_version import text_fingerprint
 
     if annotations is None or annotations.body_fingerprint != text_fingerprint(heading, body):
         return [], []

@@ -12,7 +12,7 @@ import { trustEngineForTests } from "./evoui/frame/engine-safety";
 import { inlineTransport } from "./evoui/frame/inline-transport";
 import { type EvouiPort, mountEvouiBlock } from "./evoui/evoui-block";
 import { FakeWikiApi } from "./fake";
-import { followupKey } from "./followup";
+import { followupKey, renderCheckFollow } from "./followup";
 import { currentEntry, pendingCount } from "./review-entries";
 import { renderReviewCard } from "./render-review-card";
 import { btns, fakeCtx } from "./render-test-kit";
@@ -32,7 +32,7 @@ const othersOff = (el: ParentNode) => rows(el).filter((b) => b.getAttribute("ari
 const links = (el: ParentNode) => btns(el, "[data-action=followup-open], [data-action=followup-learn], .ew-follow > button.ew-lk");
 const errorLine = (el: ParentNode) => el.querySelector("[data-role=followup-error], .ew-follow > .ew-muted[role=alert]")?.textContent ?? null;
 const whyLine = (el: ParentNode) => el.querySelector("[data-role=followup-why], .ew-follow > .ew-muted:not([role])")?.textContent ?? null;
-const THREE = ["粗心答错", "现在会了", "还没掌握"];
+const THREE = ["粗心答错", "现已掌握", "尚未掌握"];
 const SURE = ["完全掌握", "有点印象", "全凭直觉"];
 const HOUR = 3_600_000;
 
@@ -52,7 +52,7 @@ async function checkBlock(choice: number, api?: FakeWikiApi): Promise<Setup & { 
 const lastFollowup = (s: Setup): { args: unknown[] } => [...s.api.calls].reverse().find((x) => x.method === "followup")!;
 
 describe("the check block", () => {
-  it("a wrong answer shows 粗心答错 / 现在会了 / 还没掌握; a right one 完全掌握 / 有点印象 / 全凭直觉", async () => {
+  it("a wrong answer shows 粗心答错 / 现已掌握 / 尚未掌握; a right one 完全掌握 / 有点印象 / 全凭直觉", async () => {
     const wrong = await checkBlock(0);
     expect(label(wrong.el)).toEqual(THREE);
     const right = await checkBlock(1);
@@ -81,7 +81,7 @@ describe("the check block", () => {
 
   it("after 不知道 there is no 粗心选错了", async () => {
     const idk = await checkBlock(-1);
-    expect(label(idk.el)).toEqual(["现在会了", "还没掌握"]);
+    expect(label(idk.el)).toEqual(["现已掌握", "尚未掌握"]);
   });
 
   it("粗心选错了 / 我学会了: the answer's answer_ref goes with it, no sentence, the row stays (chosen pressed, others off), nothing opens and no assistant", async () => {
@@ -108,7 +108,7 @@ describe("the check block", () => {
     s.opened.length = 0;
     rows(s.el)[2]!.click();
     await until(() => pressed(s.el) !== null);
-    expect(pressed(s.el)).toBe("还没掌握");
+    expect(pressed(s.el)).toBe("尚未掌握");
     expect(othersOff(s.el)).toBe(true);
     expect(note(s.el)).toBeNull();
     expect(links(s.el)).toHaveLength(0);
@@ -117,7 +117,7 @@ describe("the check block", () => {
     const q = s.asked[0]!;
     expect(q.pageId).toBe("p1");
     expect(q.quote.text).toContain("题目：");
-    expect(q.quote.text).toContain("我选的：");
+    expect(q.quote.text).toContain("我的选择：");
     expect(q.quote.text).toContain("正确答案：");
     expect(q.quote.kind).toBe("wrong_answer"); // the 助手 chip shows the question itself
   });
@@ -147,7 +147,7 @@ describe("the check block", () => {
     expect(errorLine(s.el)).toBe(WIKI_COPY.followupNoModel);
     rows(s.el)[2]!.click();
     await until(() => pressed(s.el) !== null);
-    expect(pressed(s.el)).toBe("还没掌握");
+    expect(pressed(s.el)).toBe("尚未掌握");
   });
 
   it("offline: the buttons are disabled with a reason and nothing is sent", async () => {
@@ -189,6 +189,13 @@ describe("a new answer forgets the old follow-up", () => {
 });
 
 describe("controller details", () => {
+  it("while the server writes the new question the clicked button is pressed and all three are off", () => {
+    const host = { followupView: () => ({ kind: "sending" as const, choice: "learned" as const }), followupBlockedWhy: () => null, followup: async () => {} };
+    const f = renderCheckFollow(host, { kind: "exam", itemId: "e3", answerRef: "exam:e3:d", pageId: "p", pageTitle: "", sid: "s1", idk: false, artifactId: null });
+    expect(rows(f).map((b) => [b.textContent, b.getAttribute("aria-pressed"), b.disabled])).toEqual([
+      ["粗心答错", null, true], ["现已掌握", "true", true], ["尚未掌握", null, true]]);
+  });
+
   it("the demo gives the same reason on a check and a card", () => {
     const s = setup({ demo: true });
     expect(s.c.followupBlockedWhy()).toBe(WIKI_COPY.followupDemo);
@@ -258,7 +265,7 @@ describe("the review card", () => {
     const again = root();
     expect(note(again)).toBeNull();
     expect(again.querySelector("[data-action=followup-open], [data-action=followup-learn]")).toBeNull();
-    expect(pressed(again)).toBe("还没掌握");
+    expect(pressed(again)).toBe("尚未掌握");
     expect(rows(again)).toHaveLength(3);
     expect(othersOff(again)).toBe(true);
     const [pid, sid, body] = lastFollowup(s).args as [string, string, { choice: string; answer_ref: string }];
@@ -267,7 +274,7 @@ describe("the review card", () => {
     expect(s.asked).toHaveLength(1);
   });
 
-  it("a cue card graded 忘了 keeps the card: 现在会了 / 还没掌握 (no 粗心答错, no result line), then 下一张", async () => {
+  it("a cue card graded 忘了 keeps the card: 现已掌握 / 尚未掌握 (no 粗心答错, no result line), then 下一张", async () => {
     const s = setup();
     await firstPage(s.c);
     await s.c.init();
@@ -279,17 +286,17 @@ describe("the review card", () => {
     s.c.revealCue(e.item.cell);
     await s.c.gradeReview(e.item.cell, "forgot");
     const root = renderReviewCard(s.c.state, a, fakeCtx())!;
-    expect(label(root)).toEqual(["现在会了", "还没掌握"]);
+    expect(label(root)).toEqual(["现已掌握", "尚未掌握"]);
     expect(root.querySelector(".ew-res")).toBeNull();
     expect(root.querySelector("[data-action=review-next]")?.className).toBe("ew-btn ew-primary");
   });
 
-  it("a 409 on a follow-up: the row noted (pressed, others off) with the already-done line", async () => {
+  it("a 409 on a follow-up: the row noted (pressed, others off), no line under it", async () => {
     const s = await checkBlock(0);
-    s.api.failNext("followup", new ApiError(409, WIKI_COPY.followupAlreadyServer));
+    s.api.failNext("followup", new ApiError(409, "这道题已选择过「为什么答错」", "followup_already"));
     rows(s.el)[0]!.click();
-    await until(() => note(s.el) !== null);
-    expect(note(s.el)).toBe(WIKI_COPY.followupDone);
+    await until(() => rows(s.el)[0]!.getAttribute("aria-pressed") === "true");
+    expect(note(s.el)).toBeNull();
     expect(othersOff(s.el)).toBe(true);
   });
 
@@ -311,7 +318,7 @@ describe("the review card", () => {
 
   it("after 不知道 on a card there is no 粗心选错了", async () => {
     const { root } = await wrongCard(-1);
-    expect(label(root())).toEqual(["现在会了", "还没掌握"]);
+    expect(label(root())).toEqual(["现已掌握", "尚未掌握"]);
   });
 });
 
@@ -380,13 +387,13 @@ describe("confirmation questions in the review", () => {
     expect(card.querySelectorAll(".ew-o.ew-wrong")).toHaveLength(1);
     const unclear = card.querySelector<HTMLButtonElement>("[data-action=confirm-unclear]")!;
     const reread = card.querySelector<HTMLButtonElement>("[data-action=confirm-reread]")!;
-    expect([unclear.textContent, reread.textContent]).toEqual(["还没掌握", "重新读"]);
+    expect([unclear.textContent, reread.textContent]).toEqual(["尚未掌握", "重新阅读"]);
     s.opened.length = 0;
     reread.click();
     await until(() => s.opened.length > 0);
   });
 
-  it("还没掌握 opens the assistant with the question quoted (题目 / 我选的 / 正确答案); nothing is sent or rewritten", async () => {
+  it("尚未掌握 opens the assistant with the question quoted (题目 / 我的选择 / 正确答案); nothing is sent or rewritten", async () => {
     const s = await pending(1);
     await advance(s, HOUR + 1000);
     s.c.startReview();
@@ -398,7 +405,7 @@ describe("confirmation questions in the review", () => {
     const r = s.c.state.review.confirmResults[c.followup_id]!;
     expect(s.asked).toEqual([{ pageId: c.page_id, title: c.page_title, quote: {
       text: `题目：${c.check.stem}
-我选的：${c.check.options[0]}
+我的选择：${c.check.options[0]}
 正确答案：${c.check.options[r.out.correct_index]}`,
       heading: r.out.reteach?.heading ?? null, kind: "wrong_answer" } }]);
     expect(s.api.calls.length).toBe(n);

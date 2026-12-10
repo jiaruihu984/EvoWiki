@@ -49,7 +49,7 @@ export interface DraftAttachment {
   localId: string; name: string; kind: string; bytes: number; pages: number | null;
   sourceId?: string; status: DraftStatus;
   progress?: { done: number; total: number }; error?: string; thumb?: string;
-  /** Pages that could not be read (a partial source), for 「部分页读不出 · 第 a–b 页」. */
+  /** Pages that could not be read (a partial source), for 「部分页面无法识别 · 第 a–b 页」. */
   unreadable?: number[];
 }
 
@@ -110,7 +110,7 @@ export function canSend(c: { busy: boolean; draft: string; quote: unknown; attac
 export interface TurnAttachment {
   sourceId: string; title: string; kind: string; status: string; deleted: boolean; uses: string[];
   bytes: number; pages: number | null; expiresAt: string | null; thumb?: string;
-  /** Pages nothing could be read from (「部分页读不出 · 第 a–b 页」). */
+  /** Pages nothing could be read from (「部分页面无法识别 · 第 a–b 页」). */
   unreadable: number[];
   /** Characters of its text (「约 N 万字」); null when unknown. */
   chars: number | null;
@@ -122,7 +122,7 @@ export interface TurnAttachment {
   error: string;
 }
 
-/** The source has a use beyond ask (kept: no 「N 天后清掉」; the use itself is never shown). */
+/** The source has a use beyond ask (kept: no 「N 天后清理」; the use itself is never shown). */
 export const learning = (uses: readonly string[]): boolean => uses.some((u) => u !== "ask");
 
 export function fromOut(a: AttachmentOut, thumb?: string): TurnAttachment {
@@ -157,7 +157,7 @@ export function mergeOut(prev: TurnAttachment[], outs: AttachmentOut[]): TurnAtt
   });
 }
 
-/** Days until `expiresAt` (rounded up), for 「N 天后清掉」; null when there is no date or it is more than `within` days away. */
+/** Days until `expiresAt` (rounded up), for 「N 天后清理」; null when there is no date or it is more than `within` days away. */
 export function expiresInDays(expiresAt: string | null, now: number, within = 7): number | null {
   if (expiresAt === null) return null;
   const t = Date.parse(expiresAt);

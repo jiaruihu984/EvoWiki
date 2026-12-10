@@ -26,7 +26,7 @@ export function parseLimit(text: string): number | null | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-/** 0 → "$0"; < 0.01 → "不到 $0.01"; else "$" + 2 decimals. */
+/** 0 → "$0"; < 0.01 → "不足 $0.01"; else "$" + 2 decimals. */
 export function formatUsd(v: number): string {
   if (v === 0) return "$0";
   if (v < 0.01) return USAGE_COPY.lessThanCent;

@@ -46,7 +46,7 @@ it("parseLimit: only numbers", () => {
 
 it("formatUsd", () => {
   expect(formatUsd(0)).toBe("$0");
-  expect(formatUsd(0.004)).toBe("不到 $0.01");
+  expect(formatUsd(0.004)).toBe("不足 $0.01");
   expect(formatUsd(1.5)).toBe("$1.50");
   expect(formatUsd(12.345)).toBe("$12.35");
 });

@@ -78,7 +78,7 @@ def dispatch_card_stale(pool: Any, row: store_bot.TriggerRow, *, now: datetime, 
         if v.holds or not v.cue.strip() or not v.answer.strip() or len(v.cue) > CUE_MAX or summary_cue(v.cue):
             continue
         act = ledger.propose(row.user_id, kind="card_fix", scope="suggestion", source="bot",
-                             summary=f"手改后换了「{sec.heading}」的复习卡", why="原来的题按改后的正文不再成立",
+                             summary=f"手动修改后已更换「{sec.heading}」的复习卡", why="原题依据修改后的正文已不成立",
                              content={"op": "fix", "card_id": card_id(rec.page_id, sid, "cue"),
                                       "cue": v.cue.strip(), "answer": v.answer.strip(), "opinion": ""},
                              key=key, page_id=rec.page_id,
@@ -88,17 +88,17 @@ def dispatch_card_stale(pool: Any, row: store_bot.TriggerRow, *, now: datetime, 
         rec = load_state_page(pool, row.user_id, rec.page_id)
     with pool.connection() as conn, conn.transaction():
         if swapped:
-            title = f"「{swapped[0]}」的复习卡换了一张"
+            title = f"已更换「{swapped[0]}」的复习卡"
             start_end = local_day_bounds(now, store_bot.get_settings(conn, row.user_id).timezone)[1]
             store_bot.insert_suggestion(conn, store_bot.SuggestionRow(
                 suggestion_id=new_id("bsg"), user_id=row.user_id, kind=KIND, title=title,
-                why="手改后旧题不再成立；可在活动记录里撤销", action={"type": "open_page", "page_id": rec.page_id},
+                why="手动修改后原题已不成立；可在活动记录中撤销", action={"type": "open_page", "page_id": rec.page_id},
                 placement=row.placement, priority=row.priority, dedup_key=row.dedup_key, expires_at=start_end,
                 created_at=now, trigger_id=trigger_id, page_id=rec.page_id))
             store_bot.set_trigger_gate(conn, trigger_id, status="gated", outcome="pass", reason=None, at=now, detail=title)
         else:
             store_bot.set_trigger_gate(conn, trigger_id, status="gated", outcome="skip", reason="empty", at=now,
-                                       detail="复习卡还成立")
+                                       detail="复习卡仍然成立")
     return "gated"
 
 

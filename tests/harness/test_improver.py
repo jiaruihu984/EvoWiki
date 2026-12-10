@@ -66,7 +66,7 @@ def case(i: int, section_id: str = "s2") -> Case:
                 instruction="", user_id="u1")
 
 
-CASES = CaseSet(problem=(case(1), case(2), case(3)), anchors=(), unusable=(("sig2", "反馈没有落在某一段上"),),
+CASES = CaseSet(problem=(case(1), case(2), case(3)), anchors=(), unusable=(("sig2", "反馈未关联到具体段落"),),
                 finding="讲得太浅：页一")
 
 
@@ -285,12 +285,12 @@ def test_the_happy_path_reads_proposes_probes_compares_and_composes(pool, writer
     assert out.run_id == "harness:r1:improver"
 
     seen = "\n".join(imp.seen())
-    assert "sig1" in seen and "太浅" in seen and "反馈没有落在某一段上" in seen   # signals + cases
+    assert "sig1" in seen and "太浅" in seen and "反馈未关联到具体段落" in seen   # signals + cases
     assert "多举例" in seen and "ineffective" in seen                                   # a lesson
     assert "prereq_omitted|spec_item|*" in seen                                  # Patch Memory
     assert "学习者还不会先修概念" in seen                                          # the trace
     assert "#2 模型（goals.intake）：分块失败" in seen                             # a call step
-    assert ("- H4.deep.max_tool_calls｜写页面：每轮最多调用几次工具｜来源 默认｜现在：（未设，用默认）｜"
+    assert ("- H4.deep.max_tool_calls｜写页面：每轮工具调用次数上限｜来源 默认｜现在：（未设，用默认）｜"
             "默认：80") in seen                                                    # pack + default
     # nothing of the anchors or the gate leaks into what the improver sees
     for hidden in ("MAX_PROBES", "WIN_MARGIN", "LAMBDA", "utility", "1.3"):
@@ -329,7 +329,7 @@ def test_propose_refuses_a_user_key_and_an_h4_raise_over_the_limit(pool, writer)
         mturn(tc("compose", 1, decision="none", ops=[], spec_ops=[], citations=["signal:sig1"],
                  rationale="两个候选都不合格")))
     out = run_improver("u1", CASES, deps=deps(pool, imp, sources={"H1.write": "user"}))
-    assert "是你自己设的" in imp.results[1][0]
+    assert "由你设置" in imp.results[1][0]
     assert "1.5 倍" in imp.results[2][0]
     assert out.decision == "none" and out.chosen is None and out.candidates == ()
     assert out.rationale == "两个候选都不合格" and writer.calls == []
@@ -774,6 +774,6 @@ def test_closed_steps_are_neither_listed_nor_writable(pool, writer):
     listing = imp.results[1][0]
     assert "- H1.write｜" in listing
     assert "- H1.feedback｜" not in listing
-    assert "只能由你在 Prompt 设置里改" in imp.results[2][0]
-    assert "只能由你在 Prompt 设置里改" in imp.results[4][0]
+    assert "只能由你在 Prompt 设置中修改" in imp.results[2][0]
+    assert "只能由你在 Prompt 设置中修改" in imp.results[4][0]
     assert out.decision == "none"

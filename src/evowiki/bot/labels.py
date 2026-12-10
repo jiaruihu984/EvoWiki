@@ -6,10 +6,10 @@ from zoneinfo import ZoneInfo
 
 KIND_ZH: dict[str, str] = {
     "review_due": "复习提醒", "wrong_answers": "补讲", "goal_idle": "继续目标",
-    "strategy_negative": "讲解调整", "source_added": "资料更新", "card_stale": "复习卡更新", "open_question": "没懂的问题",
-    "chat": "页面小建议", "idle_write": "空闲时写页面", "goal_review": "每周回顾",
+    "strategy_negative": "讲解调整", "source_added": "资料更新", "card_stale": "复习卡更新", "open_question": "未理解的问题",
+    "chat": "页面建议", "idle_write": "空闲时写页面", "goal_review": "每周回顾",
 }
-PAUSED_DETAIL = "连续失败，已暂停，明天再试"
+PAUSED_DETAIL = "连续失败，已暂停，明日重试"
 
 
 def kind_zh(kind: str) -> str:

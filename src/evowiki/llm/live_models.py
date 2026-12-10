@@ -2,7 +2,7 @@
 
 At `serve` start: every configured provider's model list (its own `/models` endpoint, the
 server's key), kept when LiteLLM's `model_prices_and_context_window.json` prices it as a chat
-model that is not deprecated. The result (names per provider, prices, reasoning / vision hints)
+model that is not deprecated. The result (names per provider, prices, vision hints)
 is written to `.evowiki-run/cache/live-models.json`; `catalog.model_specs` and the service's price
 table read it through `EVOWIKI_LIVE_MODELS_FILE`. A provider whose list fails keeps the built-in
 catalog (logged); the price list is cached for a day and its last good copy is reused offline.
@@ -42,8 +42,6 @@ _FAMILY = {"anthropic": ("claude-",), "deepseek": ("deepseek-",), "gemini": ("ge
 _NOT_CHAT = ("embedding", "tts", "image", "audio", "realtime", "live", "transcribe", "search",
              "computer-use", "robotics", "gemma", "aqa", "moderation", "whisper", "dall-e", "sora",
              "customtools", "-latest")
-# Levels a reasoning model gets when the built-in catalog does not know it.
-_REASONING = ("low", "medium", "high")
 
 Getter = Callable[[str, Mapping[str, str]], Any]   # (url, headers) -> parsed JSON
 
@@ -73,7 +71,12 @@ def provider_models(provider: str, env: Mapping[str, str], get: Getter = _http_g
             after = page["last_id"]
         raise RuntimeError("anthropic /v1/models did not end")
     page = get(f"{base}/models", {"Authorization": f"Bearer {key}"})
-    return [m["id"].removeprefix("models/") for m in page["data"]]
+    return [model_id(provider, m["id"]) for m in page["data"]]
+
+
+def model_id(provider: str, listed: str) -> str:
+    """A `/models` id as the product names the model (Gemini lists `models/<id>`)."""
+    return listed.removeprefix("models/") if provider == "gemini" else listed
 
 
 def litellm_prices(cache: Path, get: Getter = _http_get, now: Callable[[], float] = time.time) -> dict:
@@ -103,8 +106,13 @@ def _entry(provider: str, model: str, table: Mapping[str, Any]) -> Mapping[str, 
     return None
 
 
+def is_chat_model_id(provider: str, model: str) -> bool:
+    name = model.lower()
+    return name.startswith(_FAMILY[provider]) and not any(part in name for part in _NOT_CHAT)
+
+
 def _usable(provider: str, model: str, entry: Mapping[str, Any] | None, today: date) -> bool:
-    if not model.lower().startswith(_FAMILY.get(provider, ("",))) or entry is None or entry.get("mode") != "chat" or any(p in model.lower() for p in _NOT_CHAT):
+    if not is_chat_model_id(provider, model) or entry is None or entry.get("mode") != "chat":
         return False
     if not all(isinstance(entry.get(k), int | float) for k in ("input_cost_per_token", "output_cost_per_token")):
         return False
@@ -125,7 +133,7 @@ def _price(entry: Mapping[str, Any]) -> dict[str, float]:
 def discover(env: Mapping[str, str], cache_dir: Path, get: Getter = _http_get,
              today: date | None = None) -> dict:
     """{"models": {provider: [model]}, "prices": {"provider:model": {...}},
-    "hints": {"provider/model": {"reasoning": bool, "vision": bool}}} for the configured
+    "hints": {"provider/model": {"vision": bool}}} for the configured
     providers whose list could be read (openai_compatible is the user's own server: skipped)."""
     today = today or datetime.now(UTC).date()
     table = litellm_prices(cache_dir / "litellm-prices.json", get)
@@ -150,8 +158,7 @@ def discover(env: Mapping[str, str], cache_dir: Path, get: Getter = _http_get,
                     continue
                 kept.append(m)
                 out["prices"][f"{p}:{m}"] = _price(e)
-                out["hints"][f"{p}/{m}"] = {"reasoning": bool(e.get("supports_reasoning")),
-                                           "vision": bool(e.get("supports_vision"))}
+                out["hints"][f"{p}/{m}"] = {"vision": bool(e.get("supports_vision"))}
             out["models"][p] = kept
     return out
 
@@ -182,14 +189,6 @@ def load(env: Mapping[str, str]) -> dict:
 @lru_cache(maxsize=4)
 def _read(name: str, mtime: float) -> dict:
     return json.loads(Path(name).read_text(encoding="utf-8"))
-
-
-def level_hint(provider: str, model: str, env: Mapping[str, str]) -> tuple[tuple[str, ...] | None, bool | None]:
-    """(levels, vision) LiteLLM gives a discovered model the catalog does not know; None = no hint."""
-    hint = load(env)["hints"].get(f"{provider}/{model}")
-    if hint is None:
-        return None, None
-    return (_REASONING if hint["reasoning"] else ("default",)), hint["vision"]
 
 
 def live_prices(env: Mapping[str, str]) -> "PriceTable":

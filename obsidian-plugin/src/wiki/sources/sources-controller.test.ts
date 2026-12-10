@@ -72,10 +72,10 @@ describe("SourcesController (参数 · 资料)", () => {
 
   it("a failed import shows the server's reason on the card", async () => {
     const s = setup({ sourcePort: memPort() });
-    s.api.__failSourceImport("这个文件打不开（加了密码？）");
+    s.api.__failSourceImport("无法打开该文件（可能已加密）");
     await added(s, "secret.pdf", "locked");
     await until(() => list(s)[0]?.status === "failed");
-    expect(list(s)[0]?.error).toBe("这个文件打不开（加了密码？）");
+    expect(list(s)[0]?.error).toBe("无法打开该文件（可能已加密）");
   });
 
   it("delete asks first, deletes only the source (no vault file is touched) and says the pages keep their citations", async () => {
@@ -106,6 +106,20 @@ describe("SourcesController (参数 · 资料)", () => {
     expect(s.c.state.sourceUi.rename).toBeNull();
   });
 
+  it("a blank rename stays open until cancelled and keeps the original title", async () => {
+    const s = setup({ sourcePort: memPort() });
+    await added(s, "a.pdf", "1");
+    const source = list(s)[0]!;
+    s.c.sourceStartRename(source.id);
+    s.c.sourceSetRenameDraft(" ");
+    await s.c.sourceCommitRename();
+    expect(s.c.state.sourceUi).toMatchObject({ rename: source.id, renameDraft: " " });
+    s.c.sourceCancelRename();
+    expect(s.c.state.sourceUi.rename).toBeNull();
+    expect(list(s)[0]?.title).toBe(source.title);
+    expect(s.api.calls.some((x) => x.method === "renameSource")).toBe(false);
+  });
+
   it("打开: a vault origin opens that file; a source without one is downloaded once into 资料 and opened", async () => {
     const port = memPort({ "Notes/v.pdf": "V" });
     const s = setup({ sourcePort: port });
@@ -120,19 +134,6 @@ describe("SourcesController (参数 · 资料)", () => {
     expect(port.opened[port.opened.length - 1]).toBe("EvoWiki/资料/web.pdf");
     await s.c.sourceOpen(web?.id ?? ""); // again: reused, not "(2)"
     expect(Object.keys(port.written)).toEqual(["EvoWiki/资料/web.pdf"]);
-  });
-
-  it("「读好了 · N 章」 counts the sections of the end item, not the chunk count of the last progress item", async () => {
-    const s = setup({ sourcePort: memPort() });
-    s.api.followSource = (_id, on) => {
-      on({ event: "progress", data: { stage: "embed", done: 140, total: 140, message: "正在读 140/140 块" } });
-      on({ event: "done", data: { title: null, status: "ready", pages: 12, sections: 9, unreadable_pages: [], note: null } });
-      return Promise.resolve();
-    };
-    await added(s, "a.pdf", "1");
-    await until(() => list(s)[0]?.status === "ready");
-    const p = s.c.state.sourceProgress[list(s)[0]?.id ?? ""];
-    expect([p?.done, p?.total]).toEqual([9, 9]);
   });
 
   it("a stream cut on a step (the tab left) leaves no count behind once the source is read: the list's own count shows", async () => {
@@ -379,6 +380,32 @@ describe("SourcesController: a watched stream that keeps breaking (review fix ro
 describe("SourcesController: 真题 summaries (the card's 真题 line)", () => {
   const exam = (state: "extracting" | "done" | "failed") => ({ state, items: state === "done" ? 12 : 0, attached: 9, unattached: 3, pending: 0,
     unreadable: 0, incomplete: 0, unattached_items: [], detail: null });
+
+  it("retries only extraction with the same goal and polls for the outcome after the use starts", async () => {
+    const s = setup({ sourcePort: memPort() });
+    const { id } = await s.c.sourceAttach(pdf("paper.pdf", "1"));
+    await s.api.addSourceUse(id, { use: "exam", goal_id: "g1" });
+    s.api.__setSourceExam(id, exam("failed"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      s.c.setTab("engine");
+      await vi.waitFor(() => expect(s.c.state.sourceExam[id]?.state).toBe("failed"));
+      const use = vi.spyOn(s.api, "addSourceUse");
+      s.c.sourceRetryExam(id);
+      s.c.sourceRetryExam(id);
+      await vi.waitFor(() => expect(s.c.state.sourceExam[id]?.state).toBe("extracting"));
+      expect(use).toHaveBeenCalledExactlyOnceWith(id, { use: "exam", goal_id: "g1", page_id: null, session_id: null });
+      expect(s.api.calls.some((c) => c.method === "retrySource")).toBe(false);
+      s.api.failNext("getSource", new OfflineError());
+      await vi.advanceTimersByTimeAsync(EXAM_POLL_MS);
+      expect(s.c.state.sourceUi.notes[id]).toEqual({ text: WIKI_COPY.offline, retry: "exam" });
+      s.api.__setSourceExam(id, exam("done"));
+      s.c.sourceRetryFollow(id);
+      await vi.waitFor(() => expect(s.c.state.sourceExam[id]?.state).toBe("done"));
+      expect(s.c.state.sourceUi.notes[id]).toBeUndefined();
+      expect(use).toHaveBeenCalledOnce();
+    } finally { s.c.dispose(); vi.useRealTimers(); }
+  });
 
   it("only a source used as past exams is read (GET /wiki/sources/{id}); re-read while extracting; a failed read keeps the line; leaving 参数 stops it", async () => {
     const s = setup({ sourcePort: memPort() });

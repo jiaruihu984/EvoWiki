@@ -150,7 +150,7 @@ def test_split_asks_the_model_once_writes_children_and_undo_restores_the_graph(e
     assert state(env).graph.node("n4") == before.node("n4")
     assert set(env.repo.load("u1").k.concept_ids()) >= set(kids)
     row = next(c for c in g.changes if c.kind == "split")
-    assert row.why == "你要求把它拆细"                    # chat's default reason: requested
+    assert row.why == "你要求将其拆分细化"                    # chat's default reason: requested
     assert can_undo(env.ledger.list("u1", status="executed")[0])
     undone = env.ledger.undo("u1", out.action_id)
     assert undone.status == "undone"
@@ -165,7 +165,7 @@ def test_split_with_a_reason_writes_it_and_old_reasons_are_refused(env):
     assert out.status == "executed", out.detail
     assert env.scripts["s"].calls(SPLIT_PURPOSE) == 1
     row = next(c for c in state(env).graph.changes if c.kind == "split")
-    assert row.why == "你点了看不懂"
+    assert row.why == "你标记了「看不懂」"
     for old in ("user", "drill"):
         bad = go(env, "node_split", {"node_id": "n3", "reason": old})
         assert bad.status == "failed" and "拆分原因" in bad.detail
@@ -204,7 +204,7 @@ def test_split_is_stale_when_the_node_changed_and_refused_without_graph_seen(env
     assert first.status == "executed"
     stale = go(env, "node_split", c, seen=False)
     name = state(env).graph.node("n4").name
-    assert stale.status == "failed" and stale.detail == f"「{name}」在提议之后改过了，这条修改已作废，图谱没有改动"
+    assert stale.status == "failed" and stale.detail == f"「{name}」在提议后已有修改，该修改已作废，图谱未改动"
     assert "页面" not in stale.detail
     missing = go(env, "node_split", {"node_id": "n4"}, seen=False)
     assert missing.status == "failed" and "图谱" in missing.detail
@@ -349,7 +349,7 @@ def test_relation_undo_is_refused_when_the_relation_changed_since(env):
     out = go(env, "node_relation", {"op": "add", "src": "n4", "dst": "n5"})
     go(env, "node_relation", {"op": "change", "src": "n4", "dst": "n5",
                               "to": {"phrase": "后来改的"}})
-    with pytest.raises(NotDecidable, match="之后又被改过"):
+    with pytest.raises(NotDecidable, match="此后已被修改"):
         env.ledger.undo("u1", out.action_id)
 
 
@@ -426,7 +426,7 @@ def test_known_confirm_right_keeps_it_and_answers_only_once(env):
     assert env.ledger.get_by_key(out.idempotency_key).status == "executed"
     assert not shown(state(env).paths[PATH_ID])[0].skipped           # the path is never skipped
     from evowiki.actions.ledger import ActionRefused
-    with pytest.raises(ActionRefused, match="已经答过"):
+    with pytest.raises(ActionRefused, match="已回答"):
         ex.confirm("u1", out, 0)
 
 
@@ -494,7 +494,7 @@ def test_card_new_writes_a_card_over_a_cue_with_no_answer(cards):
 def test_card_new_refuses_an_existing_or_summary_cue(cards):
     again = go(cards, "card_new", {"page_id": cards.pid,
                                    "cards": [{"section_id": "s2", "cue": "新的提示", "answer": "一句答案"}]})
-    assert again.status == "failed" and "已经有回想卡" in again.detail
+    assert again.status == "failed" and "已有回想卡" in again.detail
     _blank_cue(cards, "s3")
     summary = go(cards, "card_new", {"page_id": cards.pid,
                                      "cards": [{"section_id": "s3", "cue": "这一段讲的是什么", "answer": "一句答案"}]})
@@ -627,7 +627,7 @@ def test_postpone_refuses_bad_days_nothing_due_and_a_moved_postponement(cards):
     out = go(cards, "review_postpone", {"scope": "all", "days": 2})
     assert go(cards, "review_postpone", {"scope": "all", "days": 2}).status == "failed"   # none due
     go(cards, "review_postpone", {"scope": "cells", "cells": ["c1.procedure"], "days": 9})
-    with pytest.raises(NotDecidable, match="又推迟过"):
+    with pytest.raises(NotDecidable, match="再次推迟"):
         cards.ledger.undo("u1", out.action_id)
 
 
@@ -658,7 +658,7 @@ def test_settings_refuse_levels_unknown_fields_bad_values_and_a_changed_field(en
     out = go(env, "settings", {"changes": {"page_cap": 4}})
     with env.pool.connection() as conn:
         store.put_settings(conn, "u1", _settings(env).model_copy(update={"page_cap": 6}), NOW)
-    with pytest.raises(NotDecidable, match="又改过"):
+    with pytest.raises(NotDecidable, match="已有修改"):
         env.ledger.undo("u1", out.action_id)
 
 
@@ -681,7 +681,7 @@ def test_unknown_ids_are_reasons_not_staleness(env):
                     ("node_move", {"node_id": "n4", "parent": "nope"}),
                     ("node_relation", {"op": "remove", "src": "n4", "dst": "nope"})):
         out = go(env, kind, {**c, "graph_seen": "x"}, seen=False)
-        assert out.status == "failed" and out.detail != STALE_DETAIL and "没有" in out.detail
+        assert out.status == "failed" and out.detail != STALE_DETAIL and ("没有" in out.detail or "不存在" in out.detail)
     # a node with no cells in K: the real reason
     snap = env.repo.load("u1")
     from evowiki.nodes import NodeRec
@@ -720,7 +720,7 @@ def test_card_new_puts_the_rows_check_card_and_undo_removes_it(cards):
     cards.repo.commit(snap, Commit(wiki=[WikiEvent(event_id=cards.ids("wev"), ts=LATER,
                                                    body=PageSaved(record=rec.model_copy(
                                                        update={"page": changed}), action="t"))]))
-    with pytest.raises(NotDecidable, match="之后被改过"):
+    with pytest.raises(NotDecidable, match="此后已被修改"):
         cards.ledger.undo("u1", out.action_id)
     cards.repo.commit(cards.repo.load("u1"), Commit(wiki=[WikiEvent(
         event_id=cards.ids("wev"), ts=LATER,

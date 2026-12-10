@@ -17,7 +17,7 @@ POST /wiki/assets/{asset_id}/results {answers?, state?, events?, progress?}: the
   app node declares). A graded item whose cell (question / card / node / app item `cell`) is a
   known K cell is `quiz` evidence with strength 1.0 (0.5 when a hint was used, 0.6 for app items)
   and evidence_ref `block:{page}:{section}:{asset}:{node}.{item}:{id}.{index}`; otherwise it only
-  counts in the score. `summary`, `route` and `request` events go into the signal text (first, so
+  counts in the score. `summary` and `route` events go into the signal text (first, so
   only the trailing score / state part can be cut at 2000 characters; event lines that alone do
   not fit refuse the post with 422) (a route's
   `preference` too: no per-user preference store exists without a schema change). An event
@@ -38,7 +38,7 @@ reader try again, so this says less than a question answered blind). Its event k
 revision or session: one result per item, ever, so a retry or a reloaded page never counts and an item
 whose answer was shown first never can.
 
-One `block_result` signal (score + per-case tally + summaries / routes / requests + final state) on
+One `block_result` signal (score + per-case tally + summaries / routes + final state) on
 the block's section, when there is anything new; the K evidence runs the one K-change pass on the
 block's page. 0 LLM calls unless that pass patches the page."""
 
@@ -251,15 +251,13 @@ def _event_line(ev: BlockEventIn, node: dict[str, Any], g: _Graded | None) -> st
         if ev.hints_used:
             parts.append(f"看了 {ev.hints_used} 次提示")
         return " ".join(parts)
-    if ev.type == "route":
-        opt = next(o for o in node.get("options") or [] if _same(o.get("value"), ev.option))
-        line = f"{ev.node} 选了「{opt.get('label', '')}」"
-        if opt.get("next"):
-            line += f"→{opt['next']}"
-        if node.get("preference"):
-            line += f"（偏好 {node['preference']} = {json.dumps(ev.option, ensure_ascii=False)}）"
-        return line
-    return f"{ev.node} 要更多（{ev.what}）"
+    opt = next(o for o in node.get("options") or [] if _same(o.get("value"), ev.option))
+    line = f"{ev.node} 选了「{opt.get('label', '')}」"
+    if opt.get("next"):
+        line += f"→{opt['next']}"
+    if node.get("preference"):
+        line += f"（偏好 {node['preference']} = {json.dumps(ev.option, ensure_ascii=False)}）"
+    return line
 
 
 def block_results(repo: Repo, assets: AssetStore, gw: CountingGateway | None, user_id: str,

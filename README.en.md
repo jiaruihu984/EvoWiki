@@ -213,7 +213,7 @@ cd EvoWiki
 .\EvoWiki.exe
 ```
 
-Once the EvoWiki icon appears in the notification area, it creates the configuration and vault and downloads dependencies. The first start takes a few minutes; a notification appears when it is done.
+Once the EvoWiki icon appears in the notification area, it creates the configuration and an Obsidian vault named `EvoWiki` in the installation folder, then downloads dependencies. The first start takes a few minutes; a notification appears when it is done.
 
 **3. Finish initial setup in Obsidian**
 
@@ -221,18 +221,12 @@ Right-click the tray icon and choose **Open vault in Obsidian**. In Obsidian, al
 
 From then on, double-click `EvoWiki.exe` to start. If startup fails, run `.\evowiki-cli doctor`; it lists each missing component and how to fix it.
 
-### Install from Obsidian community plugins
-
-The EvoWiki community plugin is only the interface: you still need to install and start the EvoWiki service on this computer as above. It works in desktop Obsidian only. To use an existing vault, set `EVOWIKI_VAULT` in `.env` to that vault's path; the launcher takes over the installed plugin and keeps its settings.
-
-The plugin connects only to the server address in its settings (default `http://127.0.0.1:8002`) and collects no usage statistics. For what the service sends out, see **Data safety** above.
-
 ## Everyday use
 
 | Task | How |
 |---|---|
 | Start, stop, restart, view logs | Right-click the tray icon |
-| Upgrade | `.\evowiki-cli down`, `git pull --ff-only`, `.\evowiki-cli up` |
+| Update | Right-click the tray icon and click Update EvoWiki, or run `.\evowiki-cli update` |
 | Status, backup, uninstall | `.\evowiki-cli status` / `backup` / `uninstall` |
 
 For backup and restore, uninstalling, troubleshooting and autostart, see the [operations guide](docs/operations.en.md).

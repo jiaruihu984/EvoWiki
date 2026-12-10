@@ -28,9 +28,9 @@ log = logging.getLogger(__name__)
 
 KIND = "path_edit"
 SCOPE = "path"
-STALE = "学习路径在提议之后改过了，这条调整已作废，不会覆盖你的修改"
-GONE = "这条学习路径已经没有了"
-UNDO_STALE = "学习路径在这之后又改过了，不能撤销"
+STALE = "学习路径在提议后已有修改，该调整已作废，不会覆盖你的修改"
+GONE = "该学习路径已不存在"
+UNDO_STALE = "学习路径此后已有修改，无法撤销"
 
 
 def path_version(rec: PathRecord) -> str:
@@ -59,11 +59,11 @@ def proposal(state: WikiState, rec: PathRecord, payload: dict) -> dict[str, Any]
         content = {"path_id": rec.path.path_id, "op": "move", "page_key": payload["page_key"],
                    "before_key": payload["before_key"], "node_id": payload["node_id"],
                    "title": payload["name"]}
-        summary = f"把「{payload.get('page_title') or payload['name']}」挪到「{payload['for_title']}」前面"
+        summary = f"将「{payload.get('page_title') or payload['name']}」移至「{payload['for_title']}」之前"
     elif sit == "prereq_missing":
         content = {"path_id": rec.path.path_id, "op": "add", "node_id": payload["node_id"],
                    "title": payload["name"], "before_key": payload["before_key"]}
-        summary = f"在「{payload['for_title']}」前面加一页「{payload['name']}」"
+        summary = f"在「{payload['for_title']}」之前添加页面「{payload['name']}」"
     else:
         return None
     try:
@@ -74,7 +74,7 @@ def proposal(state: WikiState, rec: PathRecord, payload: dict) -> dict[str, Any]
     content["order_before"] = order_titles(state, rec)
     content["order_after"] = order_titles(state, after)
     return {"kind": KIND, "scope": SCOPE, "source": "bot", "summary": summary,
-            "why": f"「{payload['for_title']}」要用到「{payload['name']}」，它还没打牢",
+            "why": f"「{payload['for_title']}」需用到「{payload['name']}」，但后者尚未掌握",
             "content": content, "key": path_key(rec.path.path_id, payload.get("week", "")),
             "page_version": path_version(rec)}
 
@@ -112,7 +112,7 @@ class PathEditExecutor:
     def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         u = action.undo
         if not u:
-            raise ActionRefused("这条调整没有保存撤销数据，不能撤销")
+            raise ActionRefused("该调整未保存撤销数据，无法撤销")
         snap = self._repo.load(user_id)
         rec = snap.state.paths.get(u["path_id"])
         if rec is None:

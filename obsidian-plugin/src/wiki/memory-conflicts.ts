@@ -82,7 +82,7 @@ export function placeOf(x: MemoryConflictItemOut): { text: string; page: string 
   return null;
 }
 
-/** app.js cfTip: where it is written, date · source · 只用于…, 「his words」, where he said them. */
+/** app.js cfTip: where it is written, date · source · 仅用于…, 「his words」, where he said them. */
 export function conflictTip(x: MemoryConflictItemOut, now: Date): string[] {
   const place = placeOf(x);
   const at = x.category === "rule" ? tr("wiki.memory-conflicts.at.14") : x.category === "profile" ? tr("wiki.memory-conflicts.at.15")

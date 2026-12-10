@@ -15,7 +15,7 @@ from evowiki.llm.gateway import (
     ProviderUnavailableError,
 )
 from evowiki.llm.providers import ProviderNoticeError, ProviderRejectedError
-from evowiki.llm.usage import BudgetExceededError
+from evowiki.llm.usage import BudgetExceededError, ModelUnavailableError
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ def classify(exc: BaseException) -> ErrorInfo:
         return ErrorInfo("refused", False)
     if isinstance(exc, BudgetExceededError):
         return ErrorInfo("budget_exceeded", False)
-    if isinstance(exc, ProviderRejectedError):
+    if isinstance(exc, ProviderRejectedError | ModelUnavailableError):
         return ErrorInfo("llm_unavailable", False)
     if isinstance(exc, ProviderNoticeError):      # llm_busy (429 / queued) or llm_timeout
         return ErrorInfo(exc.code, True)

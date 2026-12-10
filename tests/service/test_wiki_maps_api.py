@@ -163,7 +163,7 @@ def test_map_edits_and_undo(wiki):
     assert [n.id for n in back.map.nodes if n.kind == "region"] == top
     assert {n.id: n.name for n in back.map.nodes}[LA] == "线性代数"
     bad = post(client, f"/wiki/maps/{mid}/edits", {"ops": [{"op": "drop", "id": "c2"}]})
-    assert bad.status_code == 422 and bad.json()["detail"] == "这张学习地图上没有这一块"
+    assert bad.status_code == 422 and bad.json()["detail"] == "该学习地图中不存在此部分"
     assert post(client, "/wiki/maps/map-nope/edits",
                 {"ops": [{"op": "drop", "id": LA}]}).status_code == 404
 

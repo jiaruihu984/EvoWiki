@@ -1,16 +1,18 @@
 import { tr } from "../../i18n/index";
 /**
  * 真题练习 (full demo app.js `examBlock` / `examItem`): what the block at the bottom of a wiki page shows, as plain data.
- * GET /wiki/pages/{id}/exam gives the quiz asset (drawn by the EvoUI renderer, graded by the server) and the questions
- * drawn here one card each: 看答案 → the answer and its explanation + 我答对了 / 没答对; a question without an answer has
- * only 我做完了. A pressed choice stays pressed and the buttons stay off; a question reported earlier today (`done`, the
- * choice unknown here) shows one pressed 「今天做过了」. While a report is out every button of that question is off; a failed
- * report says only 没记上，请重试 and the buttons come back. Nothing to show (no quiz, no question) → no block at all.
+ * GET /wiki/pages/{id}/exam gives the questions, one card each. A `graded` one (an objective question whose key fits) is
+ * drawn like the page's 小测: A–D + 不知道 (a multi question: pick, then 提交答案), graded by the server, then the right
+ * option green, the picked one red, the explanation, and after a wrong answer the follow-ups. The others: 看答案 → the
+ * answer and its explanation + 我答对了 / 没答对; a question without an answer has only 我已完成. A pressed choice stays
+ * pressed and the buttons stay off; a question reported earlier today (`done`, the choice unknown here) shows one pressed
+ * 「今日已完成」. While a report is out every button of that question is off; a failed report says only 未能记录，请重试 and the
+ * buttons come back. Nothing to show (no question) → no block at all.
  * Also the 常考 tag of a path row (its words: GRAPH_COPY) and the 真题 line of a material card. The other words are here.
  */
 import { ApiError } from "../../api/errors";
 import { GRAPH_COPY } from "../graph-page/copy";
-import type { ExamOpenItemOut, ExamSelfIn, ExamSelfOut, ExamSummaryOut, PageExamOut } from "../schema";
+import { IDK, type ExamItemOut, type ExamSelfIn, type ExamSelfOut, type ExamSummaryOut, type PageExamOut } from "../schema";
 
 export type ExamResult = ExamSelfIn["result"];
 
@@ -37,6 +39,10 @@ export const EXAM_COPY = {
   /** A failed extraction without the server's line. */
   get extractFailed() { return tr("wiki.exam.exam-model.EXAM_COPY.extractFailed.17"); },
   get lineTipLabel() { return tr("wiki.exam.exam-model.EXAM_COPY.lineTipLabel.18"); },
+  /** A graded multi question's button once options are picked. */
+  get submit() { return tr("wiki.exam.exam-model.EXAM_COPY.submit.19"); },
+  /** A graded card's heading when the paper gives no number. */
+  get question() { return tr("wiki.exam.exam-model.EXAM_COPY.question.20"); },
 } as const;
 
 /** One question's state in the block (kept per plugin session, so a redraw keeps it). */
@@ -44,12 +50,15 @@ export interface ExamItemUi {
   /** 看答案 was pressed. */ shown: boolean;
   /** The choice reported this session (null: none yet). */ pick: ExamResult | null;
   /** The report on its way (its buttons are off). */ sending: ExamResult | null;
-  /** The last report failed (没记上，请重试). */ failed: boolean;
+  /** The last report failed (未能记录，请重试). */ failed: boolean;
+  /** A graded multi question's options picked before 提交答案. */ chosen: number[];
+  /** A graded answer on its way. */ answering: boolean;
 }
-export const freshItemUi = (): ExamItemUi => ({ shown: false, pick: null, sending: null, failed: false });
+export const freshItemUi = (): ExamItemUi => ({ shown: false, pick: null, sending: null, failed: false, chosen: [], answering: false });
 
 export interface ExamButton { result: ExamResult | null; label: string; pressed: boolean; disabled: boolean }
 export interface ExamItemView {
+  kind: "self";
   id: string;
   /** 第 7 题 ("" when the paper gives no number). */ heading: string;
   /** 《X》p.12 ("" without a source title). */ cite: string;
@@ -61,10 +70,29 @@ export interface ExamItemView {
   buttons: ExamButton[];
   error: string | null;
 }
-export interface ExamView { tip: string | null; assetId: string | null; items: ExamItemView[] }
+/** A graded question, drawn like the page's 小测. */
+export interface ExamCheckView {
+  kind: "check";
+  id: string;
+  /** 第 7 题, or 真题 when the paper gives no number. */ heading: string;
+  cite: string;
+  context: string | null;
+  stem: string;
+  /** The choices without letters (the card draws A–D). */ options: string[];
+  multi: boolean;
+  /** Today's answer ([-1] = 不知道), null before. */ answered: number[] | null;
+  correct: number[] | null;
+  /** The options picked so far (a multi question before 提交答案). */ chosen: number[];
+  sending: boolean;
+  explanation: string | null;
+  /** What the follow-ups after a wrong answer name; null after a right one or without K evidence. */
+  followup: { answerRef: string; sectionId: string; idk: boolean } | null;
+  error: string | null;
+}
+export interface ExamView { tip: string | null; items: (ExamItemView | ExamCheckView)[] }
 
 /** 《X》p.12: the printed page when known, else the PDF page; no page → just 《X》. */
-export function citeOf(it: ExamOpenItemOut): string {
+export function citeOf(it: ExamItemOut): string {
   if (it.source_title === "") return "";
   const page = it.printed_page ?? (it.page === null ? null : String(it.page));
   return page === null ? `《${it.source_title}》` : `《${it.source_title}》p.${page}`;
@@ -72,7 +100,7 @@ export function citeOf(it: ExamOpenItemOut): string {
 
 const LETTERS = "ABCDEFGH";
 
-function itemView(it: ExamOpenItemOut, ui: ExamItemUi): ExamItemView {
+function itemView(it: ExamItemOut, ui: ExamItemUi): ExamItemView {
   const busy = ui.sending !== null;
   const reported = ui.pick !== null || it.done;
   const button = (result: ExamResult, label: string): ExamButton =>
@@ -91,21 +119,37 @@ function itemView(it: ExamOpenItemOut, ui: ExamItemUi): ExamItemView {
   }
   const options = it.kind === "single" || it.kind === "multi" ? it.options.map((o, i) => `${LETTERS[i] ?? String(i + 1)}. ${o}`) : [];
   return {
-    id: it.item_id, heading: it.number === null || it.number.trim() === "" ? "" : EXAM_COPY.number(it.number.trim()),
+    kind: "self", id: it.item_id, heading: it.number === null || it.number.trim() === "" ? "" : EXAM_COPY.number(it.number.trim()),
     cite: citeOf(it), context: it.context !== null && it.context.trim() !== "" ? it.context : null, stem: it.stem, options,
     reveal, answer, explanation: explanation !== null && explanation.trim() !== "" ? explanation : null, buttons,
     error: ui.failed && !busy ? EXAM_COPY.failed : null,
   };
 }
 
-/** The block for one page; null when there is nothing to show (no answer yet, no quiz and no question, the material deleted). */
+const nonBlank = (s: string | null): string | null => (s !== null && s.trim() !== "" ? s : null);
+
+function checkView(it: ExamItemOut, ui: ExamItemUi): ExamCheckView {
+  const answered = it.answered ?? null;
+  const wrong = answered !== null && JSON.stringify(answered) !== JSON.stringify(it.correct ?? null);
+  const number = it.number === null || it.number.trim() === "" ? null : it.number.trim();
+  return {
+    kind: "check", id: it.item_id, heading: number === null ? EXAM_COPY.question : EXAM_COPY.number(number), cite: citeOf(it),
+    context: nonBlank(it.context), stem: it.stem, options: it.options, multi: it.kind === "multi",
+    answered, correct: it.correct ?? null, chosen: ui.chosen, sending: ui.answering,
+    explanation: answered === null ? null : nonBlank(it.explanation),
+    followup: wrong && it.answer_ref != null && it.section_id != null
+      ? { answerRef: it.answer_ref, sectionId: it.section_id, idk: answered.length === 1 && answered[0] === IDK } : null,
+    error: ui.failed && !ui.answering ? EXAM_COPY.failed : null,
+  };
+}
+
+/** The block for one page; null when there is nothing to show (no answer yet, no question, the material deleted). */
 export function examView(out: PageExamOut | null, ui: (itemId: string) => ExamItemUi): ExamView | null {
-  if (out === null || (out.asset_id === null && out.open_items.length === 0)) return null;
+  if (out === null || out.items.length === 0) return null;
   const titles = [...new Set(out.sources.filter((t) => t.trim() !== ""))];
   return {
     tip: titles.length > 0 ? EXAM_COPY.sourcesTip(titles) : null,
-    assetId: out.asset_id,
-    items: out.open_items.map((it) => itemView(it, ui(it.item_id))),
+    items: out.items.map((it) => (it.graded ? checkView(it, ui(it.item_id)) : itemView(it, ui(it.item_id)))),
   };
 }
 
@@ -123,7 +167,7 @@ export function examTagTip(exam: number | undefined): string | null {
   return exam !== undefined && exam > 0 ? GRAPH_COPY.examTip(exam) : null;
 }
 
-/** A material card's 真题 line: 正在找题 / 抽出 N 道题 · M 道没挂上 · K 道读不清 / the failure; null without an exam use. */
+/** A material card's 真题 line: 正在提取题目 / 已提取 N 道题 · M 道未关联 · K 道无法识别 / the failure; null without an exam use. */
 export interface ExamLine { text: string; failed: boolean; tip: string[] }
 export function examLine(e: ExamSummaryOut | null | undefined): ExamLine | null {
   if (e === null || e === undefined) return null;

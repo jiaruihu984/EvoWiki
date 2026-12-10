@@ -69,7 +69,7 @@ export class Catalog {
   }
 
   /**
-   * 用量 · 每页最多花（美元）: one PUT /wiki/settings {page_limit_usd} (null = no cap; 0.05–5 else the plain
+   * 用量 · 每页费用上限（美元）: one PUT /wiki/settings {page_limit_usd} (null = no cap; 0.05–5 else the plain
    * reason, nothing sent), then GET catalog. As setLanguage: null when saved (or unchanged), else the reason for the row.
    */
   async setPageLimit(limit: number | null): Promise<string | null> {

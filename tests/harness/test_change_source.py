@@ -147,8 +147,8 @@ def test_list_shape(env):
     rows = HarnessChanges(pool).list("u1")
     assert len(rows) == 2 and all(r.track == "H" and r.patch_id.startswith("h_") for r in rows)
     text, num = rows[0], rows[1]
-    assert text.summary == "改了『页面内容生成』的写法" and text.why == "练习题太难" and text.can_undo
-    assert num.summary == "写页面：每轮最多调用几次工具改为 100（原来 80，重放一节平均约多花 $0.020）"
+    assert text.summary == "改了「页面内容生成」的写法" and text.why == "练习题太难" and text.can_undo
+    assert num.summary == "写页面：每轮工具调用次数上限改为 100（原来 80，重放一节平均约多花 $0.020）"
     assert num.status == "personal_accepted"
     assert num.outcome == "pending" and num.effect == () and num.effect_line.startswith("数据还在收集")
 
@@ -160,9 +160,9 @@ def test_the_cost_change_is_on_every_h4_op_not_the_first_op(env):
         _apply(conn, rid, [KeyOp(H1, "新写法"), KeyOp(H4, 100), KeyOp(other, 2)],
                {H1: None, H4: 80, other: 1}, 1, cost=(0.010, 0.014))
     (row,) = HarnessChanges(pool).list("u1")
-    assert row.summary == ("改了『页面内容生成』的写法；"
-                           "写页面：每轮最多调用几次工具改为 100（原来 80，重放一节平均约多花 $0.004）；"
-                           "写页面：最多重写几轮改为 2（原来 1，重放一节平均约多花 $0.004）")
+    assert row.summary == ("改了「页面内容生成」的写法；"
+                           "写页面：每轮工具调用次数上限改为 100（原来 80，重放一节平均约多花 $0.004）；"
+                           "写页面：重写轮数上限改为 2（原来 1，重放一节平均约多花 $0.004）")
 
 
 def test_undo_restores_value_and_records_a_version(env):

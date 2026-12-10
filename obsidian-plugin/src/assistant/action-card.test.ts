@@ -40,7 +40,7 @@ describe("the draft (asst.js actCard / draftList)", () => {
     expect(li[0]!.querySelector(".ew-t")!.textContent).toBe("特征向量：不被掰弯的方向");
     expect(li[0]!.querySelector(".ew-s")!.textContent).toBe("先用拉伸照片的例子看哪些方向不转");
     const x = li[0]!.querySelector<HTMLButtonElement>(".ew-x")!;
-    expect([x.textContent, x.title, x.getAttribute("aria-label")]).toEqual(["×", "", "去掉「特征向量：不被掰弯的方向」"]);
+    expect([x.textContent, x.title, x.getAttribute("aria-label")]).toEqual(["×", "", "移除「特征向量：不被掰弯的方向」"]);
     const add = card.querySelector(".ew-row.ew-aadd")!;
     const inp = add.querySelector("input")!;
     expect([inp.placeholder, inp.getAttribute("aria-label"), add.querySelector("button")!.textContent]).toEqual(["添加页面", "添加页面", "添加"]);
@@ -76,7 +76,7 @@ describe("the draft (asst.js actCard / draftList)", () => {
     rig.dispose();
   });
 
-  it("the panel's drop (files / library text → 请从电脑拖文件进来) is never taken by the rows: no native row drag, a file passes through", async () => {
+  it("the panel's drop (files / library text → 请从电脑拖入文件) is never taken by the rows: no native row drag, a file passes through", async () => {
     const rig = cardRig();
     await rig.ask([SPLIT]);
     const li = rig.all(".ew-alist.ew-drag li");
@@ -211,7 +211,7 @@ describe("确认 / 取消 (the Bot ledger)", () => {
     rig.api.actionReplies.push({ throws: new ApiError(409, "这一页已经改过了，草稿作废") });
     rig.q<HTMLButtonElement>(".ew-propcard > .ew-row .ew-primary")!.click();
     await flush();
-    expect(rig.q(".ew-propcard > .ew-muted:last-child")!.textContent).toBe("没改成：这一页已经改过了，草稿作废。");
+    expect(rig.q(".ew-propcard > .ew-muted:last-child")!.textContent).toBe("未能修改：这一页已经改过了，草稿作废。");
     expect(rig.q<HTMLButtonElement>(".ew-propcard > .ew-row .ew-primary")!.disabled).toBe(false);
     rig.dispose();
   });
@@ -219,7 +219,7 @@ describe("确认 / 取消 (the Bot ledger)", () => {
   it("a row the ledger could not run (failed) says 没改成 with its reason", async () => {
     const rig = cardRig();
     await rig.ask([{ ...SPLIT, status: "failed" }]);
-    expect(rig.q(".ew-propcard .ew-res")!.textContent).toBe("没改成。");
+    expect(rig.q(".ew-propcard .ew-res")!.textContent).toBe("未能修改。");
     rig.dispose();
   });
 });
@@ -260,14 +260,14 @@ describe("a done card: the pages and their writing status", () => {
     const first = ws()[0]!;
     rig.api.writesNow = [w("pg_q1", { state: "planning", pass: 1 }), w("pg_q2", { state: "queued" }), w("pg_q3", { state: "queued" })];
     await vi.advanceTimersByTimeAsync(1100);
-    expect(ws()[0]!.textContent).toBe("生成中");                    // planning shows as writing
+    expect(ws()[0]!.textContent).toBe("正在生成");                    // planning shows as writing
     expect(rig.q(".ew-propcard .ew-thead")!.textContent).toBe("正在拆分「特征值与特征向量」进行中");
     expect(rig.q(".ew-afoot .ew-faint")!.textContent).toBe("已完成 0/3");
     expect(ws()[0]).toBe(first);                                    // the same span: no rebuild
     expect(ws()[0]!.querySelector("i")).not.toBeNull();
     rig.api.writesNow = [w("pg_q1", { state: "writing", section: 1, of: 4 }), w("pg_q2", { state: "queued" }), w("pg_q3", { state: "queued" })];
     await vi.advanceTimersByTimeAsync(1100);
-    expect(ws()[0]!.textContent).toBe("生成中");                    // no numbers inside a card
+    expect(ws()[0]!.textContent).toBe("正在生成");                    // no numbers inside a card
     expect([...ws()[0]!.childNodes].map((n) => n.nodeName)).toEqual(["I", "#text"]);
     expect(ws()[1]!.textContent).toBe("等待中");
     rig.api.writesNow = [w("pg_q1", { state: "done" }), w("pg_q2", { state: "undone" }), w("pg_q3", { state: "done" })];
@@ -519,6 +519,18 @@ describe("「这个我早会了」: the one confirm question", () => {
     expect(ewNotices()).toEqual(["这道确认题没答对，我把「抽样」的“已会”撤回了。"]);
     rig.dispose();
   });
+  it("a question that could not be read says so; reopening the conversation (as it says) asks it again", async () => {
+    const rig = cardRig();
+    rig.api.knownItems.push({ throws: new ApiError(503, "x") }, { stem: "从总体里随机抽出的一部分叫什么？", options: ["样本", "总体"] });
+    await rig.ask([KNOWN]);
+    await rig.ctl.confirmAction("k1"); await flush();
+    expect(rig.q(".ew-check")).toBeNull();
+    expect(rig.ctl.state.conv!.turns.flatMap((x) => x.actions).find((x) => x.actionId === "k1")!.error).not.toBe("");
+    expect(await rig.ctl.resume(rig.ctl.state.conv!.sessionId!)).toBe("ok"); await flush();
+    expect(rig.q(".ew-check .ew-stem")!.textContent).toBe("从总体里随机抽出的一部分叫什么？");
+    expect(rig.ctl.state.conv!.turns.flatMap((x) => x.actions).find((x) => x.actionId === "k1")!.error).toBe("");
+    rig.dispose();
+  });
   it("nothing to answer (404: answered already) shows no question", async () => {
     const rig = cardRig();
     await rig.ask([KNOWN]);
@@ -588,7 +600,7 @@ describe("round 1 fixes", () => {
     await vi.advanceTimersByTimeAsync(1100);
     expect(rig.all(".ew-ws").map((e) => e.textContent)).toEqual(["等待中", "等待中", "等待中"]);
     await vi.advanceTimersByTimeAsync(1100);
-    expect(rig.all(".ew-ws")[0]!.textContent).toBe("生成中");
+    expect(rig.all(".ew-ws")[0]!.textContent).toBe("正在生成");
     await vi.advanceTimersByTimeAsync(1100);
     expect(rig.all(".ew-ws").map((e) => e.textContent)).toEqual(["✓ 已完成", "✓ 已完成", "生成失败"]);
     const n = rig.api.actionCalls.filter((c) => c.op === "writes").length;
@@ -638,7 +650,7 @@ describe("round 1 fixes", () => {
     await Promise.resolve();
     obs.disconnect();
     expect(rig.q(".ew-propcard .ew-alist .ew-t")!.textContent).toBe("方差和协方差");
-    expect(rig.q(".ew-propcard .ew-alist .ew-s")!.textContent).toBe("在「统计」文件夹里");
+    expect(rig.q(".ew-propcard .ew-alist .ew-s")!.textContent).toBe("位于「统计」文件夹中");
     expect(rig.q(".ew-propcard .ew-thead b")!.textContent).toBe("正在合并「方差」和「协方差」");   // the new page has no run yet
     expect(notes).toEqual([]);
     rig.dispose();
@@ -646,16 +658,16 @@ describe("round 1 fixes", () => {
 });
 
 describe("a preference the assistant recorded (kind stated_rule): one quiet line, not a card", () => {
-  const NOTE: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "act7", kind: "stated_rule", title: "记下了：页面里多配几个能动手的交互组件",
+  const NOTE: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "act7", kind: "stated_rule", title: "已记录：页面里多配几个能动手的交互组件",
     status: "executed", confirm: false, can_undo: true, items: [] };
 
-  it("reads 记下了：<principle> with a 撤销 link; 撤销 undoes it and the line says 已撤销：<principle>", async () => {
+  it("reads 已记录：<principle> with a 撤销 link; 撤销 undoes it and the line says 已撤销：<principle>", async () => {
     const rig = cardRig();
     await rig.ask([NOTE], "这页没有组件，我喜欢组件多一点的页面");
     expect(rig.q(".ew-propcard")).toBeNull();
     expect(rig.q(".ew-asec")).toBeNull();                        // no 内容建议 label above it
     const line = rig.q(".ew-noteline")!;
-    expect(line.querySelector(".ew-nt")!.textContent).toBe("记下了：页面里多配几个能动手的交互组件");
+    expect(line.querySelector(".ew-nt")!.textContent).toBe("已记录：页面里多配几个能动手的交互组件");
     const undo = line.querySelector<HTMLButtonElement>("button")!;
     expect([undo.textContent, undo.className]).toEqual(["撤销", "ew-btn ew-link"]);
     undo.click();
@@ -703,14 +715,14 @@ describe("查看详情 opens the action's result (user 2026-10-28: 「那肯定�
 
 describe("a split of a graph point (node_split)", () => {
   const hooks = { confirm: () => {}, cancel: () => {}, undo: () => {}, remove: () => {}, move: () => {}, add: () => {}, showPage: () => {}, showInParams: () => {} } as never;
-  const event = (over: object = {}) => ({ type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "s1", kind: "node_split", title: "把「磨豆机」拆成 2 个点", status: "proposed", confirm: true, can_undo: false,
+  const event = (over: object = {}) => ({ type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "s1", kind: "node_split", title: "将「磨豆机」拆分为 2 个点", status: "proposed", confirm: true, can_undo: false,
     items: [{ key: "p1", title: "刀片磨", page_id: null, covers: "靠刀片打碎", n: null, level: null }, { key: "p2", title: "刀盘磨", page_id: null, covers: null, n: null, level: null }], ...over }) as never;
   const yes = (c: HTMLElement) => [...c.querySelectorAll("button")].find((b) => b.textContent === "确认拆分")!;
 
   it("lists the named points to edit, a point's line only when the model wrote one, and needs two to confirm", () => {
     const card = newActionCard(event());
     const c = buildActionCard(card, hooks);
-    expect(c.querySelector("b")!.textContent).toBe("把「磨豆机」拆成 2 个点");
+    expect(c.querySelector("b")!.textContent).toBe("将「磨豆机」拆分为 2 个点");
     expect([...c.querySelectorAll("li .ew-s")].map((x) => x.textContent)).toEqual(["靠刀片打碎"]);
     expect(c.querySelector("input")!.placeholder).toBe("添加知识点");
     expect(yes(c).disabled).toBe(false);
@@ -720,7 +732,7 @@ describe("a split of a graph point (node_split)", () => {
 
   it("done: says how many, lists them, and no page writing status or count", () => {
     const c = buildActionCard(newActionCard(event({ status: "executed", can_undo: true })), hooks);
-    expect(c.querySelector("b")!.textContent).toBe("已把「磨豆机」拆成 2 个点");
+    expect(c.querySelector("b")!.textContent).toBe("已将「磨豆机」拆分为 2 个点");
     expect(c.textContent).toContain("刀盘磨");
     expect(c.querySelector(".ew-ws")!.textContent).toBe("");
     expect(c.querySelector(".ew-afoot .ew-faint")!.textContent).toBe("");
@@ -730,7 +742,7 @@ describe("a split of a graph point (node_split)", () => {
 describe("a change that took effect at once", () => {
   it("is not labelled 内容建议", async () => {
     const rig = cardRig();
-    const done: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "act9", kind: "path_blocks", title: "改名", status: "executed", confirm: false, can_undo: true, items: [] };
+    const done: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "act9", kind: "path_blocks", title: "重命名", status: "executed", confirm: false, can_undo: true, items: [] };
     await rig.ask([done], "把最后一块改名");
     expect(rig.q(".ew-asec")).toBeNull();
   });

@@ -53,7 +53,7 @@ export const LEARN_COPY = {
   checkingPage: (name: string) => tr("wiki.learn.copy.LEARN_COPY.checkingPage.52", { v0: name }),
   /**
    * Not in the demo (spec 2026-10-28): 开始学习 on a node splits it one level; its parts are rows under it, indented, with
-   * the same button (继续学习 once begun) and, on a point, ⋯ 继续拆细.
+   * the same button (继续学习 once begun) and, on a point, ⋯ 继续细分.
    */
   splittingParts: (name: string) => tr("wiki.learn.copy.LEARN_COPY.splittingParts.53", { v0: name }),
   get splitFurther() { return tr("wiki.learn.copy.LEARN_COPY.splitFurther.54"); }, get partSplitting() { return tr("wiki.learn.copy.LEARN_COPY.partSplitting.55"); },
@@ -76,7 +76,7 @@ export const LEARN_COPY = {
   pageRemoved: (title: string) => tr("wiki.learn.copy.LEARN_COPY.pageRemoved.82", { v0: title }),
   pageSplit: (title: string, n: number) => tr("wiki.learn.copy.LEARN_COPY.pageSplit.83", { v0: title, v1: n }),
   get undo() { return tr("wiki.learn.copy.LEARN_COPY.undo.84"); },
-  /** Not in the demo (its split is instant): 拆成多页 waits on the model; the row says so (the 知识图谱 path card's words). */
+  /** Not in the demo (its split is instant): 拆分为多页 waits on the model; the row says so (the 知识图谱 path card's words). */
   get rowSplitting() { return tr("wiki.learn.copy.LEARN_COPY.rowSplitting.85"); },
   /** Not in the demo (its script never fails): the chat could not take the goal, or its turn failed. */
   get chatFailed() { return tr("wiki.learn.copy.LEARN_COPY.chatFailed.86"); },

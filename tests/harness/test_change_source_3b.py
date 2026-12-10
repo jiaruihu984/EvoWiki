@@ -20,18 +20,18 @@ def test_h3_builtin_toggle():
 
 def test_h10_tier_carries_the_cost_note():
     got = s(KeyOp("H10.deep.write.tier", "good"), costs=(0.010, 0.006))
-    assert got == "写页面用哪一档模型改为 质量优先（原来 默认值，重放一节平均约少花 $0.004）", got
+    assert got == "写页面使用的模型档位改为 质量优先（原来 默认值，重放一节平均约少花 $0.004）", got
     got = s(KeyOp("H10.assistant.turn.tier", "fast"), before={"H10.assistant.turn.tier": "good"})
-    assert got == "助手回答用哪一档模型改为 速度优先（原来 质量优先）", got
+    assert got == "助手回答使用的模型档位改为 速度优先（原来 质量优先）", got
     got = s(KeyOp("H10.deep.write.tier", None), before={"H10.deep.write.tier": "deep"})
-    assert got == "写页面用哪一档模型改为 默认值（原来 最强）", got
+    assert got == "写页面使用的模型档位改为 默认值（原来 最强）", got
     think = s(KeyOp("H10.deep.write.thinking", False), costs=(0.010, 0.010))
     assert "改为 关" in think and "花费差不多" in think, think
 
 
 def test_h9_h11_steps():
-    assert s(KeyOp("H9.deep.before_write", [STEP])) == "改了写页面：动笔前先做的几步（1 步）"
-    assert s(KeyOp("H11.deep.after_write", None)) == "去掉了写页面：写完后自查的几步"
+    assert s(KeyOp("H9.deep.before_write", [STEP])) == "改了写页面：写作前的准备步骤（1 步）"
+    assert s(KeyOp("H11.deep.after_write", None)) == "去掉了写页面：完成后的自查步骤"
 
 
 def test_h8_lines():
@@ -39,10 +39,10 @@ def test_h8_lines():
     assert s(KeyOp("H8.deep.evoui_examples", [EXAMPLE]),
              before={"H8.deep.evoui_examples": [EXAMPLE, EXAMPLE]}) == "交互块示例改为 1 个"
     assert s(KeyOp("H8.deep.spec.write", ["items"])) == \
-        "写页面时预先读教学规范的哪几部分改为 讲解规则条目"
+        "写页面前预先读取的教学规范部分改为 讲解规则条目"
     assert s(KeyOp("H8.deep.spec.plan", ["items", "exemplar"])) == \
-        "写页面规划时读教学规范的哪几部分改为 讲解规则条目、范例页"
-    assert s(KeyOp("H8.deep.spec.write", [])) == "写页面时预先读教学规范的哪几部分改为 不读"
+        "页面规划时读取的教学规范部分改为 讲解规则条目、范例页"
+    assert s(KeyOp("H8.deep.spec.write", [])) == "写页面前预先读取的教学规范部分改为 不读"
     presets = KeyOp("H8.component.quiz-card.presets", [{"name": "a"}, {"name": "b"}])
     assert s(presets) == "交互组件「一个交互组件」的预设改为 2 个"         # no name known
     assert s(presets, titles={"component:quiz-card": "选择题卡片"}) == \
@@ -75,5 +75,5 @@ def test_a_forged_opt_in_is_folded_into_its_tool_line():
 def test_h4_still_carries_the_cost_note_and_others_do_not():
     got = s(KeyOp("H4.deep.max_tool_calls", 70), KeyOp("H3.deep.read_page", False),
             costs=(0.01, 0.02))
-    assert got == ("写页面：每轮最多调用几次工具改为 70（原来 默认值，重放一节平均约多花 $0.010）；"
+    assert got == ("写页面：每轮工具调用次数上限改为 70（原来 默认值，重放一节平均约多花 $0.010）；"
                    "写页面时不再查看已有的页面")

@@ -25,7 +25,7 @@ export interface GoalChatRow {
   key: string;
   actionId: string;
   phase: CardPhase;
-  /** Rejected because a newer draft replaced it (the card says 已换成新的分法; the view waits for the new one). */
+  /** Rejected because a newer draft replaced it (the card says 已更换为新的划分方式; the view waits for the new one). */
   replaced: boolean;
   /** The summarized topic; the card's formatted action heading is not a goal name. */
   title: string;

@@ -2,6 +2,8 @@ import { tr } from "../../i18n/index";
 /** 用资料改这一页 copy, verbatim from the approved demo (full-demo app.js revBar / revActCard / revRow / reviseTop). */
 export const REVISE_COPY = {
   get confirm() { return tr("wiki.revise.copy.REVISE_COPY.confirm.1"); },
+  /** A practice draft only adds a block, so its confirm says 添加, not 替换. */
+  get confirmAdd() { return tr("wiki.revise.copy.REVISE_COPY.confirmAdd"); },
   get cancel() { return tr("wiki.revise.copy.REVISE_COPY.cancel.2"); },
   get undo() { return tr("wiki.revise.copy.REVISE_COPY.undo.3"); },
   get rebuild() { return tr("wiki.revise.copy.REVISE_COPY.rebuild.4"); },

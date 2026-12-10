@@ -4,7 +4,7 @@
  * - Status: the shared background writes watcher (Task 13) polls GET /wiki/writes once for everybody; this reads its
  *   snapshot and paints only the rows' `.ew-w` spans (never the row, its menu or an open input). queued 排队中;
  *   planning 「正在规划… n 秒」 (the page counts the seconds itself from the first `planning` it saw - the backend sends no
- *   heartbeat; a 1 s timer runs only while something plans); writing `<i></i>生成中 n/m`; failed 「生成失败 · 重试」;
+ *   heartbeat; a 1 s timer runs only while something plans); writing `<i></i>正在生成 n/m`; failed 「生成失败 · 重试」;
  *   done / undone / no run: nothing.
  * - End state: the watcher's snapshot holds live writes only, so `failed` / `undone` are never in it. When a page this
  *   view saw live leaves the list, its end state is read once with the free GET /wiki/writes?page_ids= (`lookup`):

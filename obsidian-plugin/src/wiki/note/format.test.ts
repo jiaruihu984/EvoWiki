@@ -61,11 +61,11 @@ describe("renderWikiNote (v2)", () => {
   it("properties: 折起 counts folded sections (absent at 0), 更新于 only with a time, 目标 absent when blank", () => {
     const folded = renderWikiNote(page({ sections: [sec("e", "explain", { folded: true }), sec("r", "recap", { folded: true }),
       sec("k", "check", { folded: true }), sec("c", "compare")] }), NOW).markdown;
-    expect(folded).toContain("\n折起: \"2 段已掌握的\"\n");
+    expect(folded).toContain("\n折起: \"2 段已掌握内容\"\n");
     expect(folded).toContain("\n更新于: \"2026-10-09 10:42\"\n");
     expect(updatedAtText(NOW)).toBe("2026-10-09 10:42");
     const plain = renderWikiNote(page({ goal: "  " })).markdown;
-    expect(plain).not.toContain("折起");
+    expect(plain).not.toContain("折叠");
     expect(plain).not.toContain("更新于");
     expect(plain).not.toContain("目标");
     expect(renderWikiNote(page({ goal: "a\nb  c" })).markdown).toContain("\n目标: \"a b c\"\n");
@@ -92,7 +92,7 @@ describe("renderWikiNote (v2)", () => {
     const folded = renderWikiNote(page({ sections: [sec("k", "check", { folded: true })] }), NOW).markdown;
     expect(inner(folded)).toBe("");
     expect(folded).not.toContain("evowiki-check");
-    expect(folded).not.toContain("折起");
+    expect(folded).not.toContain("折叠");
     expect(folded).not.toContain("evowiki-known");
     for (const id of ["a b", "a`b", "a\nb", ""]) {
       expect(renderWikiBody(page({ sections: [sec(id, "check"), sec("e", "explain")] }))).not.toContain("evowiki-check");
@@ -123,11 +123,11 @@ describe("renderWikiNote (v2)", () => {
   });
 
   it("puts the diff at the top, then the collapsed note, before the sections; never a callout asking the user to fix the page", () => {
-    const md = renderWikiNote(page({ diffText: "自你上次来：折叠了「标题e」。", collapsed: true })).markdown;
+    const md = renderWikiNote(page({ diffText: "自你上次访问以来：折叠了「标题e」。", collapsed: true })).markdown;
     const at = (s: string) => md.indexOf(s);
-    expect(at(`${WIKI_START}\n> [!note] 这页改了什么\n> 自你上次来：折叠了「标题e」。\n`)).toBeGreaterThan(0);
+    expect(at(`${WIKI_START}\n> [!note] 本页改动内容\n> 自你上次访问以来：折叠了「标题e」。\n`)).toBeGreaterThan(0);
     expect(md).not.toContain("[!warning]");
-    expect(at("> [!summary] 这页每一段都收起来了，点开哪一段都能看全文。\n")).toBeGreaterThan(at("[!note]"));
+    expect(at("> [!summary] 本页各段均已折叠，点击任意段落即可查看全文。\n")).toBeGreaterThan(at("[!note]"));
     expect(md).not.toContain("参考卡");
     expect(at("正文o第一行")).toBeGreaterThan(at("[!summary]"));
     const plain = renderWikiNote(page()).markdown;
@@ -329,7 +329,7 @@ describe("updateWikiNote", () => {
     if (u.kind !== "write") throw new Error(u.kind);
     const fm = u.text.slice(0, u.text.indexOf(WIKI_START));
     expect(fm).toBe([
-      "---", "tags:", "  - 统计", "aliases: [z]", "目标: \"新目标\"", "折起: \"1 段已掌握的\"", "更新于: \"2026-10-09 10:42\"",
+      "---", "tags:", "  - 统计", "aliases: [z]", "目标: \"新目标\"", "折起: \"1 段已掌握内容\"", "更新于: \"2026-10-09 10:42\"",
       "evowiki_title: \"z-score 标准化\"", "evowiki_page_id: \"p_zscore\"", "evowiki_format: \"evowiki-wiki-note/2\"", `evowiki_hash: "${u.hash}"`,
       "cssclasses:", "  - evowiki-page", "  - wide", "---", "",
     ].join("\n"));
@@ -346,9 +346,9 @@ describe("updateWikiNote", () => {
     // A 目标 the user retyped is a property edit, never user_edited: the generated value is written back.
     expect(updateWikiNote(v2.replace("目标: \"看懂论文里的 z-score\"", "目标: 我改的"), page(), NOW).kind).toBe("write");
     // A stale 折起 (with no folded section) is removed too.
-    const stale = updateWikiNote(v2.replace("---\n目标:", "---\n折起: \"9 段已掌握的\"\n目标:"), page(), NOW);
+    const stale = updateWikiNote(v2.replace("---\n目标:", "---\n折起: \"9 段已掌握内容\"\n目标:"), page(), NOW);
     if (stale.kind !== "write") throw new Error(stale.kind);
-    expect(stale.text).not.toContain("折起");
+    expect(stale.text).not.toContain("折叠");
   });
 
   it("evowiki_title (T10, the note page's h1): not hashed; a title change rewrites it; an older note without it gets it", () => {
@@ -369,11 +369,11 @@ describe("updateWikiNote", () => {
     const bare = renderWikiNote(page({ goal: "" })).markdown.replace("---\n", "---\ntags: [a]\n");
     const u = updateWikiNote(bare, page({ sections: [sec("e", "explain", { folded: true })] }), NOW);
     if (u.kind !== "write") throw new Error(u.kind);
-    expect(u.text.startsWith("---\ntags: [a]\n目标: \"看懂论文里的 z-score\"\n折起: \"1 段已掌握的\"\n更新于: \"2026-10-09 10:42\"\nevowiki_title: \"z-score 标准化\"\nevowiki_page_id:")).toBe(true);
+    expect(u.text.startsWith("---\ntags: [a]\n目标: \"看懂论文里的 z-score\"\n折起: \"1 段已掌握内容\"\n更新于: \"2026-10-09 10:42\"\nevowiki_title: \"z-score 标准化\"\nevowiki_page_id:")).toBe(true);
     const mid = renderWikiNote(page({ goal: "" }), NOW).markdown;
     const w = updateWikiNote(mid, page({ goal: "g", sections: [sec("e", "explain", { folded: true })] }), NOW);
     if (w.kind !== "write") throw new Error(w.kind);
-    expect(w.text.startsWith("---\n目标: \"g\"\n折起: \"1 段已掌握的\"\n更新于: ")).toBe(true);
+    expect(w.text.startsWith("---\n目标: \"g\"\n折起: \"1 段已掌握内容\"\n更新于: ")).toBe(true);
   });
 
   it("a cssclasses value it cannot read → user_edited, nothing written", () => {
@@ -385,7 +385,7 @@ describe("updateWikiNote", () => {
     const folded = renderWikiNote(page({ sections: [sec("e", "explain", { folded: true })] })).markdown.replace(/\n/g, "\r\n");
     const u = updateWikiNote(folded, page({ sections: [sec("e", "explain")] }), NOW);
     if (u.kind !== "write") throw new Error(u.kind);
-    expect(u.text).not.toContain("折起");
+    expect(u.text).not.toContain("折叠");
     expect(u.text.startsWith("---\r\n目标: ")).toBe(true);
     expect(parseWikiFile(u.text)).toMatchObject({ kind: "one", edited: false });
   });

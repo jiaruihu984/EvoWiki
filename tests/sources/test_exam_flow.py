@@ -170,7 +170,7 @@ def test_without_goals_every_question_is_unattached_without_an_attach_call(flow)
     assert out["attached"] == 0 and out["unattached"] == 3
     with pool.connection() as conn:
         got = exam_store.items_of_source(conn, "u3", "s9")
-    assert got[0].attach_note == "还没有学习目标"
+    assert got[0].attach_note == "尚无学习目标"
     assert [p for _r, p, _t in llm.calls] == ["sources.exam"]
 
 

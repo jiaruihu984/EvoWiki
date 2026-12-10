@@ -12,7 +12,6 @@ import { validateNotesFolder } from "../notes/note-format";
 import { ewNotice } from "../ui/ew-notice";
 import type { WikiActions } from "./actions";
 import { HttpWikiClient, type WikiApi, type WikiHttp } from "./api";
-import { SourceInspector } from "./sources/inspector";
 import { WIKI_COPY } from "./copy";
 import { WikiController, type WikiControllerDeps } from "./controller";
 import { AssetFetcher, obsidianAssetStore } from "./embed/assets";
@@ -64,6 +63,7 @@ export interface WikiWiringDeps {
   /** The Bot's 问助手 / chips (main.ts: opens the 助手 tab, sets the draft and sends). */
   assistantSend?: WikiControllerDeps["assistantSend"];
   resolveMemoryConflicts?: WikiControllerDeps["resolveMemoryConflicts"];
+  profileChanged?: WikiControllerDeps["profileChanged"];
   /** 读完了's 内容太简单 / 理解有困难 (main.ts: opens the 助手 tab in a new conversation and sends). */
   assistantSendFresh?: WikiControllerDeps["assistantSendFresh"];
   /**
@@ -106,7 +106,13 @@ type SettingsApp = {
  * 个性化 · 去设置里改: runs the evowiki:open-settings command when it is registered, otherwise opens Obsidian's settings on
  * the EvoWiki tab.
  */
-export function openEvoWikiSettings(app: App): void {
+/** Where the next 打开设置 lands: every settings link in a message is the 费用上限 one (budget_exceeded). */
+let settingsFocus: SettingsFocus | undefined;
+export type SettingsFocus = "page-model" | "usage-limit";
+export function takeSettingsFocus(): SettingsFocus | undefined { const f = settingsFocus; settingsFocus = undefined; return f; }
+
+export function openEvoWikiSettings(app: App, focus?: SettingsFocus): void {
+  settingsFocus = focus;
   const a = app as unknown as SettingsApp;
   if (a.commands?.commands?.[OPEN_SETTINGS_COMMAND] !== undefined && a.commands.executeCommandById?.(OPEN_SETTINGS_COMMAND) === true) return;
   a.setting?.open?.();
@@ -128,7 +134,7 @@ export function makeWikiController(d: WikiWiringDeps, demo: boolean): WikiContro
   const continueGoal = d.continueGoal;
   const openPrompt = d.openPrompt;
   const openProfile = d.openProfile;
-  const openSettings = (): void => openEvoWikiSettings(d.app);
+  const openSettings = (): void => openEvoWikiSettings(d.app, "usage-limit");
   if (demo && !__EVOWIKI_DEV__) throw new Error("The demo wiki is not part of this build");
   if (__EVOWIKI_DEV__ && demo) {
     return new WikiController({ blockEventStore: null, blockProgressStore: null, api: new FakeWikiApi({ delayMs: 120 }), conn: DEMO_CONN, sync: null,
@@ -153,7 +159,7 @@ export function makeWikiController(d: WikiWiringDeps, demo: boolean): WikiContro
     const partial = opts?.partial === true;
     const at: { path: string; moved: "no" | "yes" | "failed" } = { path: "", moved: "no" };
     try {
-      const r = await d.syncWikiNote(d.app, await folder(), partial ? { ...i, writing: true } : i, (path, moved) => { at.path = path; at.moved = moved; }, opts?.accepted, opts?.valid);
+      const r = await d.syncWikiNote(d.app, await folder(), partial ? { ...i, status: "writing" } : i, (path, moved) => { at.path = path; at.moved = moved; }, opts?.accepted, opts?.valid);
       if (r === "superseded" || opts?.valid?.() === false) return "superseded";
       if (r === "dirty") { dirty.add(i.pageId); return r; }
       if (!partial && !i.placeOnly && r !== "backup_failed" && r !== "move_failed") dirty.delete(i.pageId);
@@ -187,9 +193,6 @@ export function makeWikiController(d: WikiWiringDeps, demo: boolean): WikiContro
       edited: async (path, id) => wikiNoteEdited(obsidianWikiNoteVault(d.app), await folder(), path, id),
       isOpen: (path) => d.openWikiNote?.() === path },
     sourcePort: obsidianSourcePort(d.app, () => userFolder(d.settings())),
-    ...(api instanceof HttpWikiClient ? { inspectSource: (id: string, title: string) => {
-      new SourceInspector(d.app, id, title, api).open();
-    } } : {}),
     openNote: d.openExisting,
     configured: () => { if (fixture) return true; const s = d.settings(); return s.serverUrl !== "" && s.userId !== ""; },
     demo: false,
@@ -205,6 +208,7 @@ export function makeWikiController(d: WikiWiringDeps, demo: boolean): WikiContro
     ...(askAssistant ? { askAssistant } : {}),
     ...(assistantSend ? { assistantSend } : {}),
     ...(d.resolveMemoryConflicts ? { resolveMemoryConflicts: d.resolveMemoryConflicts } : {}),
+    ...(d.profileChanged ? { profileChanged: d.profileChanged } : {}),
     ...(assistantSendFresh ? { assistantSendFresh } : {}),
     ...(learnNew ? { learnNew } : {}),
     ...(continueGoal ? { continueGoal } : {}),
@@ -335,6 +339,7 @@ export function wikiActions(c: () => WikiController, reconnect?: () => Promise<v
     botStart: (key) => void c().botStart(key),
     botNotInterested: (key) => void c().botNotInterested(key),
     botGoConfirm: (key) => c().botGoConfirm(key),
+    reviseRedraft: (id, hash) => void c().reviseRedraft(id, hash),
     botDecide: (id, op, hash) => void c().botDecide(id, op, hash),
     openRevise: (pageId) => void c().openRevise(pageId),
     goToChange: (pageId, sid) => void c().goToChange(pageId, sid),
@@ -351,9 +356,9 @@ export function wikiActions(c: () => WikiController, reconnect?: () => Promise<v
     sourceCancelDelete: () => c().sourceCancelDelete(),
     sourceConfirmDelete: (id) => void c().sourceConfirmDelete(id),
     sourceOpen: (id) => void c().sourceOpen(id),
-    get inspectSource() { return c().inspectSource; },
     sourceRetryFollow: (id) => c().sourceRetryFollow(id),
     sourceRetryImport: (id) => c().sourceRetryImport(id),
+    sourceRetryExam: (id) => c().sourceRetryExam(id),
     sourcesReload: () => void c().sourcesReload(),
     sourcesAdd: (files) => void c().sourcesAdd(files),
     personalView: (patch) => c().personalView(patch),

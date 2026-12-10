@@ -1,4 +1,4 @@
-import type { PageSourceOut } from "../schema";
+import type { PageSourceOut, PageWriteOut } from "../schema";
 
 export interface WikiNoteSection {
   id: string; heading: string;
@@ -26,6 +26,5 @@ export interface WikiNoteInput {
   trashed?: boolean;
   /** Only put the file where the page belongs (rename / move / trash); its text is not touched (the reconcile pass). */
   placeOnly?: boolean;
-  /** Streaming: frontmatter `evowiki-status: writing` until the full sync. */
-  writing?: boolean;
+  status?: PageWriteOut["state"];
 }

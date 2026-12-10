@@ -82,8 +82,8 @@ SUBJECT = "patch:{cid}"
 
 # the round's own wording (harness.round, pinned equal by the tests; not imported: the round module
 # imports the improver, which may build this gate)
-MIXED = "参照和候选是不同的写作模型写的，没法比较"
-REPLAY_FAILED = "重放没写出这一段：{e}"
+MIXED = "参照和候选由不同的写作模型生成，无法比较"
+REPLAY_FAILED = "重放未能生成该段：{e}"
 BAD_OUTPUT = "回放结果格式不对"
 NOT_ENCODABLE = "这一段没法交给回放进程：{e}"
 NO_CASES = "没有能交给回放进程的样例"
@@ -302,8 +302,8 @@ is this user's, about the candidate it evaluated, with verdict `pass`. So
         r = self.evalset(cid)
         task = (gate_mod.TaskLayer("unknown", r.error) if r.error
                 else gate_mod.TaskLayer("broken", f"补丁上有用例新坏了：{'、'.join(r.broken)}") if r.broken
-                else gate_mod.TaskLayer("restored", f"补丁的代码上修好了 {len(r.fixed)} 条用例（{'、'.join(r.fixed)}），没有新坏的") if r.restores
-                else gate_mod.TaskLayer("unchanged", f"补丁的代码上明显修好 {len(r.fixed)} 条，不够说明修好了（p={r.p:.3f}）"))
+                else gate_mod.TaskLayer("restored", f"补丁代码修复了 {len(r.fixed)} 条用例（{'、'.join(r.fixed)}），无新增失败") if r.restores
+                else gate_mod.TaskLayer("unchanged", f"补丁代码有 {len(r.fixed)} 条明显修复，尚不足以证明修复有效（p={r.p:.3f}）"))
         content = ev.decision
         if not ev.comparisons and content.verdict == "fail":     # no case to compare: no verdict
             content = replace(content, verdict="thin")

@@ -8,6 +8,7 @@ import { btn, el } from "../../ui/ew";
 import { qTip } from "../q-tip";
 import { TODAY_COPY } from "../today-copy";
 import type { WikiActions } from "../actions";
+import { REVISE_COPY } from "../revise/copy";
 import { pendingEntries, reviewMinutes } from "../review-entries";
 import type { WikiState } from "../state";
 import { REVIEW_KEY } from "./bot-controller";
@@ -26,8 +27,8 @@ export interface TaskCardView {
   /** The primary button's label (开始复习 / 开始补讲 / 继续学习 / 更新这 N 页, else 开始). */
   go: string;
   suggestion: SuggestionOut | null;
-  /** 资料更新 after 更新这 N 页: the batch line (生成中 n/N, then N 份草稿待确认 + 去确认). */
-  batch?: { done: number; total: number; waits: number };
+  /** 资料更新 after 更新这 N 页: the batch line (正在生成 n/N, then N 份草稿待确认 + 去确认). */
+  batch?: ReturnType<typeof reviseProgress>;
 }
 /**
  * 资料更新 card text. The wire has the trigger's text only: title 「《X》讲到了 N 页已有的内容」, why 「…：页一、页二。要按它更新吗？」;
@@ -88,15 +89,15 @@ export function taskCards(s: WikiState): TaskCardView[] {
       out.push({ key: g.suggestion_id, title: g.title, faint: g.kind === "goal_idle" ? goalProgress(s, g) : null, topic: null, why: g.why, go: GO_LABEL[g.kind] ?? tr("wiki.bot.render-tasks.go.9"), suggestion: g });
     }
   }
+  if (s.bot.actions.kind === "error") return out;
   const acts = s.bot.actions.kind === "ready" ? s.bot.actions.value : [];
   for (const b of Object.values(s.bot.revise)) {
     const p = reviseProgress(b, acts);
-    if (p.open) out.push({ key: b.suggestion.suggestion_id, title: reviseTitle(b.suggestion), faint: null, topic: reviseWhy(b.suggestion), why: b.suggestion.why, go: startLabel(b.suggestion), suggestion: b.suggestion, batch: { done: p.done, total: b.total, waits: p.waits } });
+    if (p.open) out.push({ key: b.suggestion.suggestion_id, title: reviseTitle(b.suggestion), faint: null, topic: reviseWhy(b.suggestion), why: b.suggestion.why, go: startLabel(b.suggestion), suggestion: b.suggestion, batch: p });
   }
   for (const o of orphanRevises(acts, s.bot.revise)) {
-    const ready = o.revise?.state === "ready";
     out.push({ key: o.action_id, title: o.summary, faint: null, topic: null, why: "", go: "", suggestion: null,
-      batch: { done: ready ? 1 : 0, total: 1, waits: ready ? 1 : 0 } });
+      batch: reviseProgress({ actionIds: [o.action_id], loaded: true }, [o]) });
   }
   return out;
 }
@@ -113,15 +114,34 @@ export function renderTaskCard(v: TaskCardView, a: WikiActions, off: boolean): H
   if (v.topic !== null) card.append(el("div", "muted", v.topic));
   if (v.batch !== undefined) {
     const b = v.batch;
-    const line = el("div", "muted wline");
-    if (b.done < b.total) { line.append(el("i"), labelNode(() => (tr("wiki.bot.render-tasks..10", { v0: b.done, v1: b.total })))); card.append(line); return card; }
-    line.append(labelNode(() => (tr("wiki.bot.render-tasks..11", { v0: b.waits }))));
-    card.append(line);
-    const go = el("div", "acts");
-    const confirm = btn(() => (tr("wiki.bot.render-tasks.confirm.12")), "primary", () => a.botGoConfirm(v.key));
-    confirm.dataset.action = "bot-confirm";
-    go.append(confirm);
-    card.append(go);
+    if (b.done < b.total) {
+      const line = el("div", "muted wline");
+      line.append(el("i"), labelNode(() => tr("wiki.bot.render-tasks..10", { v0: b.done, v1: b.total })));
+      card.append(line);
+    }
+    for (const row of [...b.writing, ...b.failed]) {
+      const line = el("div", "acts");
+      if (row.action_id !== v.key) line.append(el("span", "", row.summary));
+      if (row.revise?.state === "failed") {
+        line.append(el("span", "error", () => REVISE_COPY.failed));
+        if (row.revise.detail) line.append(qTip(row.revise.detail, () => TODAY_COPY.whyLabel));
+        const retry = btn(() => REVISE_COPY.redraft, "link", () => a.reviseRedraft(row.action_id, row.content_hash));
+        retry.disabled = off;
+        line.append(retry);
+      }
+      const cancel = btn(() => REVISE_COPY.cancel, "link", () => a.botDecide(row.action_id, "reject", row.content_hash));
+      cancel.disabled = off;
+      line.append(cancel);
+      card.append(line);
+    }
+    if (b.waits > 0) {
+      card.append(el("div", "muted wline", () => tr("wiki.bot.render-tasks..11", { v0: b.waits })));
+      const go = el("div", "acts");
+      const confirm = btn(() => tr("wiki.bot.render-tasks.confirm.12"), "primary", () => a.botGoConfirm(v.key));
+      confirm.dataset.action = "bot-confirm";
+      go.append(confirm);
+      card.append(go);
+    }
     return card;
   }
   const acts = el("div", "acts");

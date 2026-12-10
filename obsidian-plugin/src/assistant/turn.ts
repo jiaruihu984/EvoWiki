@@ -120,7 +120,7 @@ export interface Turn {
   diagnose?: string;
   /** 个性化's 待确认的记忆 · 处理: sent as intent resolve_memory_conflicts (the turn reads his open groups first). */
   conflicts?: boolean;
-  /** 标记为不会's 重讲这一节, sent as it was left: intent reteach_section (the turn loads the page-edit rule first). */
+  /** 标记为不会's 重新讲解这一节, sent as it was left: intent reteach_section (the turn loads the page-edit rule first). */
   reteach?: boolean;
   /** A turn read back from the session: how its message was sent; live turns carry `learn` / `diagnose` / `conflicts`. */
   intent?: "learn_goal" | "diagnose" | "resolve_memory_conflicts";
@@ -352,9 +352,9 @@ export function attachmentRefusal(e: unknown, hasAttachments: boolean): TurnErro
   return { kind: "attachment", detail: e.detail.trim() };
 }
 
-export function canRetry(err: TurnError): boolean {
+export function canRetry(err: TurnError, savedReasoning?: string | null): boolean {
   switch (err.kind) {
-    case "event": return err.retryable;
+    case "event": return err.retryable || (err.code === "reasoning_unsupported" && savedReasoning != null);
     case "offline": case "broken": case "delivery_unknown": case "session_gone": case "busy": return true;
     case "http": return err.status >= 500;
     case "not_enabled": case "aborted": case "unknown_page": case "attachment": return false;

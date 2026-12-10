@@ -63,8 +63,8 @@ STEP = "decompose"         # the prompt step 「知识点拆分」 (goals.enter)
 SplitReason = Literal["confused", "inconsistent", "requested"]
 SplitSource = Literal["dont_get", "continue", "chat", "path_row"]
 # what the learner sees as the change's reason (参数 tab / the graph's change list)
-WHY: dict[str, str] = {"confused": "你点了看不懂", "inconsistent": "你在这个点上有的答对有的答错",
-                       "requested": "你要求把它拆细"}
+WHY: dict[str, str] = {"confused": "你标记了「看不懂」", "inconsistent": "你在该知识点上的答题部分正确、部分错误",
+                       "requested": "你要求将其拆分细化"}
 
 
 def _map_of(state: WikiState, node_id: str, map_id: str | None) -> GoalMap | None:
@@ -201,7 +201,7 @@ def split_events(snap: Snapshot, node_id: str, res: IntakeResult, *, reason: Spl
     on = {ids[c.id] for c in res.concepts}
     links = [r for r in links if r.src in known and r.dst in known and {r.src, r.dst} & on]
     graph = ops.split(g, node_id, kids, links, change_id=new_id("g"), at=now, why=WHY[reason],
-                      summary=f"把「{parent.name}」拆成了几个小点", words=words,
+                      summary=f"已将「{parent.name}」拆分为多个知识点", words=words,
                       reused=[c.id for c in res.concepts if c.reused and g.node(c.id) is not None])
     # Use the very map that will be saved below, before assigning world positions.
     m = state.maps.get(map_id) if map_id is not None else None

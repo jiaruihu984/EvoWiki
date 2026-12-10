@@ -30,14 +30,14 @@ def _seed(svc, user: str) -> dict[str, Any]:
             trigger_id="t_stage0_review", user_id=user, kind="review_due", rule_id="review_due",
             rule_version=1, source_key="review_due:stage0", dedup_key="review_due", route="direct",
             evidence=[], payload={"count": 2, "cells": [], "page_id": None}, priority=50,
-            reason="今天有 2 张卡片到期", created_at=now - timedelta(minutes=5),
+            reason="今日有 2 张卡片到期", created_at=now - timedelta(minutes=5),
             title="复习 2 张卡片"),
         bot_store.TriggerRow(
             trigger_id="t_stage0_idle", user_id=user, kind="goal_idle", rule_id="goal_idle",
             rule_version=1, source_key="goal_idle:p_stage0:stage0", dedup_key="goal_idle:p_stage0",
             route="direct", evidence=[],
             payload={"path_id": "p_stage0", "title": "黑壳虾", "page_id": None, "days": 4},
-            priority=40, reason="目标「黑壳虾」已经 4 天没打开相关页面",
+            priority=40, reason="目标「黑壳虾」已 4 天未打开相关页面",
             created_at=now - timedelta(minutes=4), title="黑壳虾"),
     ]
     out = {}

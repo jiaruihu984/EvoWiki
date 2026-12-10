@@ -113,29 +113,29 @@ def test_pass_detail_names_the_count_and_cooldown_subject():
     d = gate(intent(), ctx(placed_today=2))
     assert d.detail == "今日第 3 / 5 项"
     d = gate(intent(placement="page", kind="chat"), ctx(settings=CHAT_ON, placed_on_page=1))
-    assert d.detail == "这一页今天第 2 / 2 条"
+    assert d.detail == "本页今日第 2 / 2 条"
 
 
 def test_skip_details():
     assert gate(intent(), ctx(settings=sett(paused="always"))).detail == "Bot 已暂停"
     off = sett(kinds={**DEFAULT_SETTINGS.kinds, "review_due": False})
     assert gate(intent(), ctx(settings=off)).detail == "「复习提醒」已关闭"
-    assert gate(intent(), ctx(placed_today=5)).detail == "今天的待办已达 5 项上限"
+    assert gate(intent(), ctx(placed_today=5)).detail == "今日待办已达 5 项上限"
     assert (gate(intent(placement="page", kind="chat"), ctx(settings=CHAT_ON, placed_on_page=2)).detail
-            == "这一页今天的提示已达 2 条上限")
+            == "本页今日提示已达 2 条上限")
 
 
 def test_cooldown_and_suppressed_details_use_the_user_time_zone():
     last = NOW - timedelta(hours=1)                    # 08:00 UTC = 16:00 Shanghai
     d = gate(intent(), ctx(last_suggested_at=last))
     assert (d.outcome, d.reason) == ("skip", "cooldown")
-    assert d.detail == "10月15日 11:00 之后再提醒"       # last + 20 h = 03:00 UTC next day
+    assert d.detail == "10月15日 11:00 后再提醒"       # last + 20 h = 03:00 UTC next day
     ny = sett(timezone="America/New_York")
     assert gate(intent(), ctx(settings=ny, last_suggested_at=last)).detail == (
-        "10月14日 23:00 之后再提醒")
+        "10月14日 23:00 后再提醒")
     c = Counters(not_interested=1, last_not_interested_at=NOW - timedelta(hours=2))
     d = gate(intent(), ctx(counters=c))
-    assert (d.reason, d.detail) == ("suppressed", "你点过「不感兴趣」，10月16日 前不再安排")
+    assert (d.reason, d.detail) == ("suppressed", "你已标记「不感兴趣」，10月16日 前不再安排")
 
 
 def test_one_shot_source_added_defers_while_paused_or_capped():

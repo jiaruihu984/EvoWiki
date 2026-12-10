@@ -6,7 +6,7 @@ import { localizedAttribute, localizedText } from "../../i18n/index";
  * - `.ew-panel` (rebuilt by render() exactly as the demo's render()): 「你的目标」 (a button per goal with its share bar,
  *   no numbers; pressing one dims what it does not use and shows its path, pressing again clears), the node card of the
  *   selected node (K state only: dot, name and band word, the group names, 前置 with each one's dot and band word; no
- *   buttons) and the editable 学习路径 (drag, Alt + ↑ / ↓, a ⋯ menu per row with only 拆成多页 / 删除, the row's live
+ *   buttons) and the editable 学习路径 (drag, Alt + ↑ / ↓, a ⋯ menu per row with only 拆分为多页 / 删除, the row's live
  *   status from the shared writes watcher, 重新写 for a page in the trash, 加一页 … 加上);
  * - `.ew-cloudwrap`: the cloud (graph-page/sigma-cloud.ts: Sigma.js + graphology, their own layout, labels, pan / zoom /
  *   pinch), the hover tip, ＋ / －, the 掌握 / 熟悉 / 不会 legend.
@@ -22,7 +22,6 @@ import { btn, el } from "../../ui/ew";
 import { ewNotice } from "../../ui/ew-notice";
 import { reorderable } from "../../ui/reorder";
 import { openMenuAt } from "../../ui/floating";
-import { SCORE } from "../colors";
 import { WIKI_COPY } from "../copy";
 import { GRAPH_COPY } from "../graph-page/copy";
 import { BAND_WORD } from "../format";
@@ -33,8 +32,9 @@ import { buildScene, focusTest, realId, type Scene } from "../graph-page/scene";
 import { tipSpot, type GraphCloudHandle, type Hover } from "../graph-page/sigma-cloud";
 import { goalCloud, goalScene, tintGoalScene } from "../learn/goal-cloud";
 import type { LearnDiag } from "../learn/learn-view";
+import { graphBus } from "../graph-page/bus";
 import { GraphStore, type GraphSource } from "../graph-page/store";
-import type { Band, GoalMapOut, GoalOut, GoalPathOut, GraphOut, PathEditIn, PathItemOut } from "../schema";
+import type { GoalMapOut, GoalOut, GoalPathOut, GraphOut, PathEditIn, PathItemOut } from "../schema";
 import { offlineBanner } from "../render-common";
 import type { LearnScene } from "../learn/learn-scene";
 import { regionsOf, topRegions } from "../learn/learn-flow";
@@ -77,14 +77,6 @@ export interface StarMapHost {
   connection?: { offline(): boolean; onChange(fn: () => void): () => void; retry(): Promise<void> };
   /** The waits with no page (page-waits.ts): their bars, what they show (redrawn only when it changed), and change events. */
   waits?: { bars(): HTMLElement[]; sig(): string; subscribe(fn: () => void): () => void };
-}
-
-/** app.js region tip: the average SCORE of its concepts' bands (none excluded); "" without evidence (学点新的 uses it). */
-export function regionWord(bands: Band[]): string {
-  const bs = bands.filter((b): b is Exclude<Band, "none"> => b !== "none");
-  if (bs.length === 0) return "";
-  const avg = bs.reduce((s, b) => s + SCORE[b], 0) / bs.length;
-  return avg > 0.65 ? STAR_COPY.regionKnown : avg > 0.3 ? STAR_COPY.regionShaky : STAR_COPY.regionGap;
 }
 
 const nodeButton = (list: HTMLElement, id: string): HTMLElement | undefined =>
@@ -236,6 +228,8 @@ export class StarMapView extends ItemView {
 
     this.store = new GraphStore(this.host.source, true);
     this.unsubStore = this.store.subscribe(() => { this.update(); });
+    // a change made elsewhere (a block entered in 学点新的, the change feed) is read again here
+    this.cleanups.push(graphBus.subscribe((from) => { if (from !== this.store) this.refresh(); }));
     const kChanged = this.host.source.kChanged?.(() => { this.refresh(); });
     if (kChanged) this.cleanups.push(kChanged);
     const conn = this.host.connection;
@@ -437,8 +431,11 @@ export class StarMapView extends ItemView {
       const n = S.nodes.get(h.id);
       if (!n) { tip.hidden = true; return; }
       // a point whose name stands beside it: the tip does not say it again
-      if (h.named !== true) tip.append(el("b", "", () => (GRAPH_COPY.tipName(n.name, BAND_WORD[n.band]))));
-      for (const q of n.pre) tip.append(rel(GRAPH_COPY.tipPrereq(S.names.get(q.id) ?? q.id, q.phrase)));
+      if (h.named !== true) tip.append(el("b", "", n.name));
+      const named = (id: string): string => S.names.get(id) ?? id;
+      for (const q of n.pre) if (q.phrase) tip.append(rel(GRAPH_COPY.tipPrereq(named(q.id), q.phrase)));
+      const bare = n.pre.filter((q) => !q.phrase).map((q) => named(q.id));
+      if (bare.length) tip.append(rel(GRAPH_COPY.tipPrereqs(bare)));
       const more = h.near.filter((id) => !n.pre.some((q) => q.id === id)).map((id) => S.names.get(id) ?? id);
       if (more.length) tip.append(rel(GRAPH_COPY.tipRelated(more)));
       if (n.kind) tip.append(rel(n.kind));
@@ -839,7 +836,7 @@ export class StarMapView extends ItemView {
       if (examTip !== null) tt.append(el("span", "exam", () => (GRAPH_COPY.examTag)), qTip(examTip, () => (GRAPH_COPY.examTag)));
       const w = el("div", "w"); w.hidden = true;
       if (this.splitting.has(pg.key)) {
-        // 拆成多页 waits on the model: this row says so (graph.html's writing status), nothing else is greyed out
+        // 拆分为多页 waits on the model: this row says so (graph.html's writing status), nothing else is greyed out
         w.hidden = false; w.dataset.splitting = "1"; w.append(el("i"), labelNode(() => (GRAPH_COPY.rowSplitting)));
       } else if (pg.trashed === true && pg.page_id !== null) {
         // a page in the trash (the learner undid the Bot's write): 重新写 asks for it again, the row is not a page to open

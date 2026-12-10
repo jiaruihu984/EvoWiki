@@ -57,9 +57,9 @@ export function sourceNames(r: Pick<ReviseOut, "sources">): string {
   const t = r.sources.map((x) => x.title.replace(/\.[a-z0-9]{1,5}$/i, "").trim()).filter((x) => x !== "");
   return t.length === 0 ? tr("wiki.revise.rows..1") : t.map((x) => `《${x}》`).join("");
 }
-/** A practice draft's words: 加了一个交互 / 加了练习题 / 加了记忆卡 (full-demo app.js pracBar). */
+/** A practice draft's words before 确认添加: 待添加 1 个交互 / 待添加练习题 / 待添加记忆卡 (full-demo app.js pracBar). */
 const PRACTICE_ADDED = { get interactive() { return tr("wiki.revise.rows.PRACTICE_ADDED.interactive.2"); }, get question() { return tr("wiki.revise.rows.PRACTICE_ADDED.question.3"); }, get card() { return tr("wiki.revise.rows.PRACTICE_ADDED.card.4"); } } as const;
-/** The sticky bar's title: 按《X》改了 N 节 (a practice draft: 加了一个交互). */
+/** The sticky bar's title: 已按《X》修改 N 节 (a practice draft: 待添加 1 个交互). */
 export const barTitle = (r: ReviseOut): string => r.practice ? PRACTICE_ADDED[r.practice]
   : r.sources.length === 0 ? tr("wiki.revise.scopedTitle", { count: r.sections.length })
     : tr("wiki.revise.rows.barTitle.5", { v0: sourceNames(r), v1: r.sections.length });
@@ -69,7 +69,7 @@ export const appliedLine = (r: ReviseOut): string => r.sources.length === 0 ? tr
 
 /**
  * Who asked for the draft, when the row carries no reason of its own: the user in chat (你让我按…), Bot after a material
- * matched the page (app.js: 《X》讲到了这一页已有的内容), anyone else neutral.
+ * matched the page (app.js: 《X》涉及本页已有内容), anyone else neutral.
  */
 function defaultWhy(source: ActionOut["source"] | undefined, r: ReviseOut): string {
   const names = sourceNames(r);
@@ -87,14 +87,14 @@ function tipLines(a: Pick<ActionOut, "why"> & Partial<Pick<ActionOut, "source">>
   return [why, ...(r.sources.length > 0 ? [tr("wiki.revise.rows..12", { v0: sourceNames(r), v1: gone > 0 ? tr("wiki.revise.rows..13", { v0: gone }) : "" })] : []), ...cites];
 }
 
-/** The circled ? of a waiting draft: the reason first, then the materials, then 确认前这一页不变. */
+/** The circled ? of a waiting draft: the reason first, then the materials, then 确认前本页保持不变. */
 export const reviseTip = (a: Pick<ActionOut, "why"> & Partial<Pick<ActionOut, "source">>, r: ReviseOut): string[] =>
   r.practice ? [...(a.why.trim() !== "" ? [a.why.trim()] : []), tr("wiki.revise.rows.reviseTip.14")] : [...tipLines(a, r), tr("wiki.revise.rows.reviseTip.15")];
 
 /**
  * The circled ? of a decided draft in 个性化 · 活动记录 (app.js changeRow; the row's text is the backend's 「X」按《A》更新了 N 节):
  * `reason` is the backend's reason for that row (bot/diffs.py revise_label: the same words as tipLines', so the list and the
- * page agree), then the materials and the citation check. No 确认前这一页不变: it is decided.
+ * page agree), then the materials and the citation check. No 确认前本页保持不变: it is decided.
  */
 export function appliedTip(a: Pick<ActionOut, "why"> & Partial<Pick<ActionOut, "source">>, r: ReviseOut, reason: string | null): string[] {
   const lines = tipLines(a, r);

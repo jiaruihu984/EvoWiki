@@ -4,7 +4,8 @@ from datetime import UTC, datetime
 from evowiki.goals.contracts import OutlineSection, PageOutline, SectionText
 from evowiki.goals.fold import Page
 from evowiki.sources.cite import CiteIssue
-from evowiki.wikiapp.events import PageRecord, PageSource
+from evowiki.sources.fingerprints import PageSource
+from evowiki.wikiapp.events import PageRecord
 from evowiki.wikiapp.state import WikiState
 from evowiki.wikiapp.views import citation_groups, record_section_out
 from evowiki.wikiapp.wiki_schemas import PageSourceOut

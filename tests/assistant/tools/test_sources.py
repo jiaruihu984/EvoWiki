@@ -356,3 +356,23 @@ def test_pooled_reader(pool):
     with pool.connection() as conn:
         assert source_store.soft_delete(conn, "u1", "s1", T0)
     assert r.section_titles("u1", pairs) == {}
+
+
+def test_a_bare_heading_reads_its_subsections_and_pageless_files_say_read_by_section(ctx):
+    """A paper whose one top heading is its title: reading that heading gives the parts under it
+    (it used to fail as 「没有正文」); a page read of a markdown file says to read by section."""
+    s = _src("e", "u1", "期中真题", pages=None, kind="md")
+    secs = [_sec("t", "e", 0, "期中考试", None, None, ""),
+            _sec("q", "e", 1, "一、选择题", None, None, "1. 哪一项是标量？", parent="t", depth=1),
+            _sec("k", "e", 2, "参考答案", None, None, "1. C", parent="t", depth=1)]
+    tool = ReadSourceTool(MemorySourceReader({"u1": [(s, secs)]}))
+    r = tool.run({"source_id": "e", "section_id": "t"}, ctx)
+    assert r.error is None
+    assert r.content.index("## 一、选择题") < r.content.index("哪一项是标量") < r.content.index("## 参考答案")
+    r = tool.run({"source_id": "e", "page_from": 1, "page_to": 5}, ctx)
+    assert r.error and "没有页码" in r.content and "section_id" in r.content
+
+
+def test_a_missing_page_range_is_named_as_a_range(reader, ctx):
+    r = ReadSourceTool(reader).run({"source_id": "s1", "page_from": 30, "page_to": 31}, ctx)
+    assert r.error and "第 30–31 页" in r.content and "共 20 页" in r.content

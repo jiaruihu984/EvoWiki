@@ -11,12 +11,13 @@ export const GRAPH_COPY = {
   get parked() { return tr("wiki.graph-page.copy.GRAPH_COPY.parked.9"); }, get parkedTip() { return tr("wiki.graph-page.copy.GRAPH_COPY.parkedTip.10"); }, get resume() { return tr("wiki.graph-page.copy.GRAPH_COPY.resume.11"); }, get resumeFailed() { return tr("wiki.graph-page.copy.GRAPH_COPY.resumeFailed.12"); },
   /** The node card's 前置 list heading (graph.html nodeCard `.prh`). */
   get prereqHead() { return tr("wiki.graph-page.copy.GRAPH_COPY.prereqHead.13"); },
-  tipName: (name: string, word: string) => name + (word ? "　" + word : ""),
-  tipPrereq: (name: string, phrase: string) => (phrase ? `${name} → ${phrase}` : name),
+  tipPrereq: (name: string, phrase: string) => `${name} → ${phrase}`,
+  /** Prerequisites the relation gives no phrase for: one line, like 相关. */
+  tipPrereqs: (names: string[]) => tr("wiki.graph-page.copy.GRAPH_COPY.tipPrereqs.14b") + names.join("、"),
   tipRelated: (names: string[]) => tr("wiki.graph-page.copy.GRAPH_COPY.tipRelated.14") + names.join("、"),
   get want() { return tr("wiki.graph-page.copy.GRAPH_COPY.want.15"); },
   get mine() { return tr("wiki.graph-page.copy.GRAPH_COPY.mine.16"); },
-  /** 真题: a row whose node is examined often (PathItemOut.exam ≥ 3) gets the tag and a ? 「有 N 道往年题考到这里」. */
+  /** 真题: a row whose node is examined often (PathItemOut.exam ≥ 3) gets the tag and a ? 「有 N 道往年题涉及此处」. */
   get examTag() { return tr("wiki.graph-page.copy.GRAPH_COPY.examTag.17"); }, examTip: (n: number) => tr("wiki.graph-page.copy.GRAPH_COPY.examTip.18", { v0: n }),
   get skippedLine() { return tr("wiki.graph-page.copy.GRAPH_COPY.skippedLine.19"); },
   grip: "⋮⋮",

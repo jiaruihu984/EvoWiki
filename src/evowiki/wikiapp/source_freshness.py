@@ -3,24 +3,11 @@
 from collections.abc import Collection, Mapping, Sequence
 
 from evowiki.goals.reading import UnitSpan
-from evowiki.sources.config import PAGE_MARK_RE
 from evowiki.sources.excerpts import SpanGone, _span_text, pages_of
+from evowiki.sources.fingerprints import PageSource, SourceTextFingerprint, digest, passage_text
 from evowiki.sources.labels import lead, paragraphs
 from evowiki.sources.models import SectionRow
-from evowiki.sources.summary import text_hash
-from evowiki.wikiapp.events import PageRecord, PageSource, SourceTextFingerprint
-
-
-def digest(text: str) -> str:
-    # swap_reads lays out the same page markers on new lines. Their surrounding whitespace
-    # is not material text. Preserve internal whitespace (including indentation in code).
-    parts = PAGE_MARK_RE.split(text.replace("\r\n", "\n"))
-    return text_hash("\x00".join(part.strip() for part in parts))
-
-
-def passage_text(text: str) -> str:
-    """Retrieval chunks standardize paragraph separators. Compare their words in order."""
-    return " ".join(text.split())
+from evowiki.wikiapp.events import PageRecord
 
 
 def _check_passage(fp: SourceTextFingerprint, text: str) -> SourceTextFingerprint:

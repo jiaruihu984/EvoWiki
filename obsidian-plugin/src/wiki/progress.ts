@@ -3,6 +3,7 @@
  * plugin never works it out: 今天's 下一步, a goal row, a page's end and the chat goal run all render a `StepOut`.
  */
 import { WIKI_COPY } from "./copy";
+import { ROW_STATUS } from "../assistant/copy";
 import type { GoalProgressOut, StepOut } from "./schema";
 import type { WikiState } from "./state";
 import { TODAY_COPY } from "./today-copy";
@@ -24,6 +25,8 @@ export function allGoalsDone(s: WikiState): boolean {
 
 /** Nothing left to do on this step (the goal is done, or there is no goal). */
 export const finished = (step: StepOut): boolean => step.kind === "goal_done" || step.kind === "none";
+
+export const failedStepLabel = (step: StepOut): string => step.failure === "cancelled" ? WIKI_COPY.stopped : ROW_STATUS.failed;
 
 /** What a step's button says: the next block by its name (a block's own diagnosis too), else 继续学习 (the opening diagnosis too). */
 export function stepLabel(step: StepOut): string {

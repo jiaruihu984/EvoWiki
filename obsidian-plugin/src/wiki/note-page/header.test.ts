@@ -31,7 +31,7 @@ describe("buildHeader / ensureHeader", () => {
     const fm = { evowiki_page_id: "p1", cssclasses: ["evowiki-page"], "evowiki-status": "writing" };
     const i = headerInfo(fm, "x")!;
     expect(i.writing).toBe(true);
-    expect(buildHeader(i).querySelector(".ew-note-write-progress")?.textContent).toBe("生成中");
+    expect(buildHeader(i).querySelector(".ew-note-write-progress")?.textContent).toBe("正在生成");
     expect(buildHeader({ ...i, writing: false }).querySelector(".ew-note-write-progress")).toBeNull();
     expect(headerInfo({ ...fm, "evowiki-status": undefined }, "x")!.writing).toBeUndefined();
   });
@@ -39,16 +39,17 @@ describe("buildHeader / ensureHeader", () => {
   it("a write this plugin streams: 生成中 + 停止 (calls stop); after 停止: 已停止 + 重新写 (restarts that page)", () => {
     const hooks = { stop: vi.fn(), restart: vi.fn() };
     const w = buildHeader({ ...info, writing: true, run: "writing" }, hooks).querySelector(".ew-note-write-progress")!;
-    expect(w.textContent).toBe("生成中停止");
+    expect(w.textContent).toBe("正在生成停止");
     expect(w.querySelector(".ew-spin")).not.toBeNull();
     (w.querySelector("[data-action=stop]") as HTMLButtonElement).click();
-    expect(hooks.stop).toHaveBeenCalledOnce();
+    expect(hooks.stop).toHaveBeenCalledWith("p2");
     const st = buildHeader({ ...info, run: "stopped" }, hooks).querySelector(".ew-note-write-progress")!;
-    expect(st.textContent).toBe("已停止重新写");
+    expect(st.textContent).toBe("已停止重新生成");
     (st.querySelector("[data-action=restart]") as HTMLButtonElement).click();
     expect(hooks.restart).toHaveBeenCalledWith("p2");
-    // a write it does not stream (the Bot's): plain 生成中, no button
-    expect(buildHeader({ ...info, writing: true }, hooks).querySelector(".ew-note-write-progress button")).toBeNull();
+    const resumed = buildHeader({ ...info, writing: true }, hooks);
+    (resumed.querySelector("[data-action=stop]") as HTMLButtonElement).click();
+    expect(hooks.stop).toHaveBeenLastCalledWith("p2");
   });
 
   it("the header is redrawn when the write's state changes", () => {
@@ -56,7 +57,21 @@ describe("buildHeader / ensureHeader", () => {
     const hooks = { stop: vi.fn(), restart: vi.fn() };
     ensureHeader(parent, { ...info, run: "writing" }, null, hooks);
     expect(ensureHeader(parent, { ...info, run: "stopped" }, null, hooks)).toBe(true);
-    expect(parent.querySelector(".ew-note-write-progress")?.textContent).toBe("已停止重新写");
+    expect(parent.querySelector(".ew-note-write-progress")?.textContent).toBe("已停止重新生成");
+  });
+
+  it("a failed note replaces the spinner with its reason, model picker and explicit rewrite", () => {
+    const hooks = { stop: vi.fn(), restart: vi.fn(), switchModel: vi.fn() };
+    const i = { ...headerInfo({ ...FM, "evowiki-status": "failed" }, "x")!, failure: "llm_failed" };
+    const bar = buildHeader(i, hooks).querySelector(".ew-note-write-progress")!;
+    expect(bar.querySelector(".ew-spin")).toBeNull();
+    expect(bar.textContent).toContain("请切换模型重试");
+    (bar.querySelector("[data-action=model]") as HTMLButtonElement).click();
+    expect(hooks.switchModel).toHaveBeenCalledOnce();
+    expect(hooks.restart).not.toHaveBeenCalled();
+    (bar.querySelector("[data-action=restart]") as HTMLButtonElement).click();
+    expect(hooks.restart).toHaveBeenCalledWith("p2");
+    expect(buildHeader({ ...i, failure: "internal" }, hooks).querySelector("[data-action=model]")).toBeNull();
   });
 
   it("one gray progress bar follows metadata, with real pass/section ticks and a retained spinner", () => {
@@ -68,18 +83,17 @@ describe("buildHeader / ensureHeader", () => {
     expect([...header.children].map((c) => c.tagName)).toEqual(["H1", "DL", "DIV"]);
     expect(header.querySelectorAll(".ew-topline")).toHaveLength(1);
     expect(header.querySelector(".ew-ws")).toBeNull();
-    expect(header.querySelector(".ew-topline")?.textContent).toBe("生成中 · 第 2 轮 · 1 / 4 节停止");
+    expect(header.querySelector(".ew-topline")?.textContent).toBe("正在生成 · 第 2 轮 · 1 / 4 节停止");
     expect(header.querySelector(".ew-spin")).not.toBeNull();
     const spin = header.querySelector(".ew-spin");
     // new progress changes the text in place: the same header, the spinner keeps turning
     expect(ensureHeader(parent, { ...writing, progress: { pass: 2, section: 3, of: 4 } }, null, hooks)).toBe(false);
     expect(parent.firstElementChild).toBe(header);
     expect(header.querySelector(".ew-spin")).toBe(spin);
-    expect(parent.querySelector(".ew-topline")?.textContent).toBe("生成中 · 第 2 轮 · 3 / 4 节停止");
+    expect(parent.querySelector(".ew-topline")?.textContent).toBe("正在生成 · 第 2 轮 · 3 / 4 节停止");
     const background = buildHeader({ ...info, writing: true, progress: { pass: null, section: 0, of: 3 } }, hooks);
-    expect(background.querySelector(".ew-topline")?.textContent).toBe("生成中 · 0 / 3 节");
+    expect(background.querySelector(".ew-topline")?.textContent).toBe("正在生成 · 0 / 3 节停止");
     expect(background.querySelector(".ew-spin")).not.toBeNull();
-    expect(background.querySelector("button")).toBeNull();
   });
 
   it("app.js renderNote's DOM inside a .ew.ew-inline wrapper: h1, then dl.ew-meta 目标 / 更新于", () => {

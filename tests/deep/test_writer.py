@@ -94,6 +94,22 @@ def test_a_block_streams_inline_once_written(env):
     assert "```evoui" in s2[1] and "{{block:" not in s2[1]
 
 
+def test_three_identical_finish_failures_end_the_round(env):
+    pid = organized(env)
+    ds = DeepScript().plan().write(
+        turn(section("s1", role="organizer", depth="quick"), finish(1)),  # missing s2 and s3
+        turn(finish(2)),
+        turn(section("s2"), finish(3)),  # new error: only s3 missing, two more attempts allowed
+        turn(section("s2", 2, body="再解释一次配对。"), finish(4)),
+        turn(finish(5)),
+        turn(section("s3", role="recap", depth="quick"), finish(6)))   # the next round
+
+    result = writer(ds, FALLBACK).write(outline_input(env, pid))
+
+    assert result.outcome.rounds == 2 and ds.pending() == {}
+    assert [s.section_id for s in result.outcome.draft.sections] == ["s1", "s2", "s3"]
+
+
 def test_read_page_shows_what_the_writer_just_wrote(env):
     pid = organized(env)
     ds = DeepScript().plan().write(

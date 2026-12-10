@@ -81,7 +81,7 @@ def test_retry_after_a_402_while_summarizing_pays_only_for_what_is_missing(c, bo
     got = c.get(f"/wiki/sources/{sid}", headers=H("u1")).json()
     assert all(s["summary"] for s in got["sections"] if s["tokens"] > 0)
     r = c.post(f"/wiki/sources/{sid}/retry", headers=H("u1"))
-    assert r.status_code == 409 and r.json()["detail"] == "这份资料不需要重试"
+    assert r.status_code == 409 and r.json()["detail"] == "该资料无需重试"
 
 
 def test_retry_of_a_failed_import_runs_again(c, monkeypatch):
@@ -298,7 +298,22 @@ def test_attaching_a_file_again_takes_the_page_check_of_this_version(c):
 
 
 def test_a_locked_or_broken_pdf_is_refused_at_the_upload_and_leaves_no_row(c):
-    for name, say in (("encrypted.pdf", "加了密码"), ("broken.pdf", "可能损坏")):
+    for name, say in (("encrypted.pdf", "可能已加密"), ("broken.pdf", "可能已损坏")):
         r = post(c, (FIX / name).read_bytes(), name)
         assert r.status_code == 422 and say in r.json()["detail"]
     assert c.get("/wiki/sources", headers=H("u1")).json() == []
+
+
+def test_retry_of_an_import_left_reading_whose_run_is_gone(c, monkeypatch):
+    """A source still `reading` whose run nothing will finish (crashed past its retries, or
+    cancelled after an upgrade) can be retried; one whose run is still queued or running cannot."""
+    from evowiki.agent import dbos_app
+    sid = post(c, TEXT, "a.md").json()["id"]
+    with c.app.state.services.pool.connection() as conn:
+        conn.execute("update source set status = 'reading' where source_id = %s", (sid,))
+    monkeypatch.setattr(dbos_app, "launched", lambda: True)
+    monkeypatch.setattr(dbos_app, "workflow_status", lambda _wid: "PENDING")
+    assert c.post(f"/wiki/sources/{sid}/retry", headers=H("u1")).status_code == 409
+    monkeypatch.setattr(dbos_app, "workflow_status", lambda _wid: "CANCELLED")
+    r = c.post(f"/wiki/sources/{sid}/retry", headers=H("u1"))
+    assert r.status_code == 202 and started(c)[-1] == f"source:u1:{sid}:1"

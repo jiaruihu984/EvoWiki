@@ -43,3 +43,17 @@ def test_spec_takes_schema_from_model():
     s = spec("read_x", "读 x。", _Args, "read")
     assert s.parameters["properties"]["q"]["maxLength"] == 10
     assert s.parameters.get("additionalProperties") is False
+
+
+def test_run_guarded_lets_the_runs_own_stops_through():
+    import pytest
+
+    from evowiki.agent.errors import Cancelled
+    from evowiki.llm.usage import Account, BudgetExceededError
+
+    over = BudgetExceededError(Account(user_id="u", group="page"), "page", 1.0)
+    for exc in (Cancelled("cancelled"), over):
+        def stop(a, exc=exc):
+            raise exc
+        with pytest.raises(type(exc)):
+            run_guarded(_Args, {"q": "hi"}, stop)

@@ -126,11 +126,11 @@ export const WIKI_COPY = {
   get outlining() { return tr("wiki.copy.WIKI_COPY.outlining.126"); }, get writing() { return tr("wiki.copy.WIKI_COPY.writing.127"); }, get organizeDone() { return tr("wiki.copy.WIKI_COPY.organizeDone.128"); }, get sectionWritingShort() { return tr("wiki.copy.WIKI_COPY.sectionWritingShort.129"); },
   get collapsedNote() { return tr("wiki.copy.WIKI_COPY.collapsedNote.130"); }, get expandPage() { return tr("wiki.copy.WIKI_COPY.expandPage.131"); }, get topCollapsed() { return tr("wiki.copy.WIKI_COPY.topCollapsed.132"); },
   get expandDone() { return tr("wiki.copy.WIKI_COPY.expandDone.133"); }, get shelvePage() { return tr("wiki.copy.WIKI_COPY.shelvePage.134"); }, get shelveDone() { return tr("wiki.copy.WIKI_COPY.shelveDone.135"); },
-  get know() { return tr("wiki.copy.WIKI_COPY.know.136"); }, get pin() { return tr("wiki.copy.WIKI_COPY.pin.137"); }, get unpin() { return tr("wiki.copy.WIKI_COPY.unpin.138"); },
+  get know() { return tr("wiki.copy.WIKI_COPY.know.136"); }, get unknow() { return tr("wiki.copy.WIKI_COPY.unknow.275"); }, get pin() { return tr("wiki.copy.WIKI_COPY.pin.137"); }, get unpin() { return tr("wiki.copy.WIKI_COPY.unpin.138"); },
   get sectionMenu() { return tr("wiki.copy.WIKI_COPY.sectionMenu.139"); }, get sectionPinned() { return tr("wiki.copy.WIKI_COPY.sectionPinned.140"); },
   get sectionPinnedWhy() { return tr("wiki.copy.WIKI_COPY.sectionPinnedWhy.141"); },
   // the section 「⋯」 menu (section-menu.ts)
-  get menuDont() { return tr("wiki.copy.WIKI_COPY.menuDont.142"); }, get menuPinnedHint() { return tr("wiki.copy.WIKI_COPY.menuPinnedHint.143"); }, get menuAsk() { return tr("wiki.copy.WIKI_COPY.menuAsk.144"); }, get menuMore() { return tr("wiki.copy.WIKI_COPY.menuMore.145"); },
+  get menuDont() { return tr("wiki.copy.WIKI_COPY.menuDont.142"); }, get menuPinnedHint() { return tr("wiki.copy.WIKI_COPY.menuPinnedHint.143"); }, get menuMore() { return tr("wiki.copy.WIKI_COPY.menuMore.145"); },
     /** 「这里的概念我不会」 results: up to three names, then 等. */
   get dontDone() { return tr("wiki.copy.WIKI_COPY.dontDone.146"); }, get reteachDraft() { return tr("wiki.copy.WIKI_COPY.reteachDraft.147"); },
   dontPartial: (n: number, names: string[]) => tr("wiki.copy.WIKI_COPY.dontPartial.148", { v0: n, v1: listNames(names) }),
@@ -181,7 +181,7 @@ export const WIKI_COPY = {
   reason: (s: string) => tr("wiki.copy.WIKI_COPY.reason.200", { v0: s }),
   get settingsSaved() { return tr("wiki.copy.WIKI_COPY.settingsSaved.201"); }, reloadFailed: (why: string) => tr("wiki.copy.WIKI_COPY.reloadFailed.202", { v0: why }),
   get reloadCatalog() { return tr("wiki.copy.WIKI_COPY.reloadCatalog.203"); },
-  // after 这一页我学完了
+  // after 我已学完本页
   get pageDone() { return tr("wiki.copy.WIKI_COPY.pageDone.204"); },
   // a result line: what changed on the page
   changedTail: (n: number) => tr("wiki.copy.WIKI_COPY.changedTail.205", { v0: n }), changedAlone: (n: number) => tr("wiki.copy.WIKI_COPY.changedAlone.206", { v0: n }),
@@ -203,21 +203,21 @@ export const WIKI_COPY = {
   chatReviewDone: (n: number) => tr("wiki.copy.WIKI_COPY.chatReviewDone.227", { v0: n }), get chatReviewNone() { return tr("wiki.copy.WIKI_COPY.chatReviewNone.228"); },
   /** 反馈 on a review card: the quote the assistant gets (app.js `这张卡片：${c.q}`). */
   cardQuote: (question: string) => tr("wiki.copy.WIKI_COPY.cardQuote.229", { v0: question }),
-  /** A wrong answer handed to the assistant (题目 / 我选的 / 正确答案, as the 还没掌握 follow-up quotes it). */
+  /** A wrong answer handed to the assistant (题目 / 我选的 / 正确答案, as the 尚未掌握 follow-up quotes it). */
   wrongQuote: (stem: string, picked: string, right: string) => tr("wiki.copy.WIKI_COPY.wrongQuote.230", { v0: stem, v1: picked, v2: right }),
   get pageRewritten() { return tr("wiki.copy.WIKI_COPY.pageRewritten.231"); },
-  // after a wrong answer: 粗心答错 / 现在会了 / 还没掌握 (followup.ts)
+  // after a wrong answer: 粗心答错 / 现已掌握 / 尚未掌握 (followup.ts)
   get followupSlip() { return tr("wiki.copy.WIKI_COPY.followupSlip.232"); }, get followupLearned() { return tr("wiki.copy.WIKI_COPY.followupLearned.233"); }, get followupUnclear() { return tr("wiki.copy.WIKI_COPY.followupUnclear.234"); },
   get followupSure() { return tr("wiki.copy.WIKI_COPY.followupSure"); }, get followupVague() { return tr("wiki.copy.WIKI_COPY.followupVague"); }, get followupGuess() { return tr("wiki.copy.WIKI_COPY.followupGuess"); },
   get followupNoAssistant() { return tr("wiki.copy.WIKI_COPY.followupNoAssistant.235"); },
   get followupOffline() { return tr("wiki.copy.WIKI_COPY.followupOffline.236"); }, get followupDemo() { return tr("wiki.copy.WIKI_COPY.followupDemo.237"); },
   get followupFailed() { return tr("wiki.copy.WIKI_COPY.followupFailed.238"); },
   get followupNotFound() { return tr("wiki.copy.WIKI_COPY.followupNotFound.239"); }, get followupInvalid() { return tr("wiki.copy.WIKI_COPY.followupInvalid.240"); },
-  get followupDone() { return tr("wiki.copy.WIKI_COPY.followupDone.241"); }, get followupRetry() { return tr("wiki.copy.WIKI_COPY.followupRetry.242"); },
+  get followupRetry() { return tr("wiki.copy.WIKI_COPY.followupRetry.242"); },
   /** followup.py ALREADY: this answer has its follow-up (any other 409 only means nothing was recorded, and the buttons stay). */
-  get followupAlreadyServer() { return tr("wiki.copy.WIKI_COPY.followupAlreadyServer.243"); }, get followupNoModel() { return tr("wiki.copy.WIKI_COPY.followupNoModel.244"); },
+  get followupNoModel() { return tr("wiki.copy.WIKI_COPY.followupNoModel.244"); },
   get followupNoQuestion() { return tr("wiki.copy.WIKI_COPY.followupNoQuestion.245"); },
-  // confirmation questions in 复习 (a new question on the same point, due about an hour after 粗心答错 / 现在会了)
+  // confirmation questions in 复习 (a new question on the same point, due about an hour after 粗心答错 / 现已掌握)
   confirmFrom: (concept: string, page: string) => tr("wiki.copy.WIKI_COPY.confirmFrom.246", { v0: concept, v1: page }),
   get confirmUnclear() { return tr("wiki.copy.WIKI_COPY.confirmUnclear.247"); }, get confirmReread() { return tr("wiki.copy.WIKI_COPY.confirmReread.248"); },
   get confirmNotFound() { return tr("wiki.copy.WIKI_COPY.confirmNotFound.249"); }, get confirmAnswered() { return tr("wiki.copy.WIKI_COPY.confirmAnswered.250"); }, get confirmInvalid() { return tr("wiki.copy.WIKI_COPY.confirmInvalid.251"); },
@@ -249,7 +249,6 @@ export const USAGE_COPY = {
   get confirmBudget() { return tr("wiki.copy.USAGE_COPY.confirmBudget.277"); },
   get confirmCancelled() { return tr("wiki.copy.USAGE_COPY.confirmCancelled.278"); },
   get billingNotice() { return tr("wiki.copy.USAGE_COPY.billingNotice.279"); },
-  get versionMismatch() { return tr("wiki.copy.USAGE_COPY.versionMismatch.280"); },
   get title() { return tr("wiki.copy.USAGE_COPY.title.281"); },
   get needsSettings() { return tr("wiki.copy.USAGE_COPY.needsSettings.282"); },
   get loading() { return tr("wiki.copy.USAGE_COPY.loading.283"); },

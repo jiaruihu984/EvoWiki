@@ -56,19 +56,19 @@ def react(pool, user_id: str, suggestion_id: str, reaction: Reaction, *,
     with pool.connection() as conn, conn.transaction():
         row = store.lock_suggestion(conn, suggestion_id)
         if row is None or row.user_id != user_id:
-            raise LookupError("没有找到这张卡片")
+            raise LookupError("未找到该卡片")
         if reaction == "accepted" and not _remedial_current(conn, row, now):
-            raise BotConflict("这张补讲卡片的答题记录已变化，请刷新待办")
+            raise BotConflict("该补讲卡片的答题记录已变化，请刷新待办")
         if reaction == "done":
             if row.status != "accepted":                # 完成 only follows 开始
-                raise BotConflict("这张卡片还没有开始，不能标记完成")
+                raise BotConflict("该卡片尚未开始，无法标记完成")
             if row.expires_at <= now:                   # the card's day is over (status stays)
-                raise BotConflict("这张卡片已过期")
+                raise BotConflict("该卡片已过期")
         else:
             if row.status not in OPEN:
-                raise BotConflict("这张卡片已经处理过了")
+                raise BotConflict("该卡片已处理")
             if row.expires_at <= now:
-                raise BotConflict("这张卡片已过期")
+                raise BotConflict("该卡片已过期")
         store.set_suggestion(conn, suggestion_id, status=reaction, at=now,
                              expected=("accepted",) if reaction == "done" else OPEN)
         counters = store.lock_counters(conn, user_id, row.dedup_key)
@@ -92,7 +92,7 @@ def _record_preference(conn, row: SuggestionRow, count: int, now: datetime) -> N
     undo (`PreferenceExecutor`) takes the counter and the card back."""
     content = {"suggestion_id": row.suggestion_id, "dedup_key": row.dedup_key}
     store.upsert_action_row(conn, _preference_row(
-        row.user_id, summary=f"以后少提醒「{row.title}」", why="你点了「不感兴趣」", content=content,
+        row.user_id, summary=f"已减少「{row.title}」的提醒", why="你标记了「不感兴趣」", content=content,
         key=preference_key(row.suggestion_id), now=now))
 
 
@@ -168,14 +168,14 @@ def review_react(pool, user_id: str, reaction: ReviewReaction, *, now: datetime)
                                       prior.action_id if prior.status == "executed" else None)
         if linked is not None and not store.set_suggestion(
                 conn, linked, status=reaction, at=now, expected=OPEN):
-            raise BotConflict("这张卡片已经处理过了")
+            raise BotConflict("该卡片已处理")
         counters = react_counters(before, reaction, now)
         store.put_counters(conn, user_id, REVIEW_DEDUP_KEY, counters)
         action_id = None
         if reaction == "not_interested":
             last = before.last_not_interested_at
             row = _preference_row(
-                user_id, summary="以后少提醒复习", why="你点了「减少提醒」",
+                user_id, summary="已减少复习提醒", why="你选择了「减少提醒」",
                 content={"suggestion_id": linked, "dedup_key": REVIEW_DEDUP_KEY,
                          "accepted": before.accepted,
                          "previous_at": last.isoformat() if last is not None else None},

@@ -4,11 +4,11 @@
  *
  * RSI changes apply without the user's confirmation once their gate passes (Global Constraint 3): nothing waits for a
  * yes / no any more. Shown: every change that took effect, of every layer and track: 已生效 (personal_accepted) and
- * 已撤销 (rolled_back: by the user, or automatically when it made things worse), plus track B's `rejected` (没有采用:
+ * 已撤销 (rolled_back: by the user, or automatically when it made things worse), plus track B's `rejected` (未采用:
  * records from before changes applied by themselves). Never shown: `candidate` / `gate_failed` (the system's own
  * attempts that never took effect: listing them would bury the changes that did), A's `rejected` (gate attempts used
  * up) and `awaiting_user` (records from the old confirm flow: nothing can decide them now), except a code change the agent
- * wrote (isCodePatch): it waits for the learner's review (等你审阅: 采用 / 不要) and, once discarded, shows as 已取消.
+ * wrote (isCodePatch): it waits for the learner's review (待审阅: 采用 / 不要) and, once discarded, shows as 已取消.
  * A row shows the backend's plain `summary` and `why` as they are (second line), and, for a ledger rule change (track G), how many
  * pages it marked out of date still wait for their rewrite (or failed); no date or effect line.
  */

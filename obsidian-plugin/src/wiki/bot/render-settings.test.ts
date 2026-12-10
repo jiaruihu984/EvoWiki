@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_BOT_SETTINGS } from "../fixtures";
 import { btn, fakeActions } from "../render-test-kit";
 import { INITIAL_WIKI_STATE, type WikiState } from "../state";
@@ -12,9 +12,10 @@ const st = (o: Partial<BotSettings> = {}): WikiState => ({
 function draw(s: WikiState) {
   const a = fakeActions();
   const x = document.createElement("section");
-  settingsSection(x, s, a);
+  const reload = vi.fn();
+  settingsSection(x, s, a, reload);
   document.body.append(x);
-  return { a, x };
+  return { a, x, reload };
 }
 const saved = (a: ReturnType<typeof fakeActions>): SettingsPatch => a.botSaveSettings.mock.calls[a.botSaveSettings.mock.calls.length - 1]![0] as SettingsPatch;
 const change = (e: HTMLInputElement | HTMLSelectElement, v: string): void => { e.value = v; e.dispatchEvent(new Event("change")); };
@@ -120,7 +121,7 @@ describe("参数 · Bot 设置 (app.js botSettings)", () => {
     const hints = () => [...x.querySelectorAll<HTMLElement>("[data-hint-for]")].map((h) => [h.dataset.hintFor, h.textContent]);
     change(n("bot-perday"), "60");
     change(n("bot-perday"), "61");
-    expect(hints()).toEqual(expect.arrayContaining([["bot-perday", "只能填 1 到 50 的整数，没有保存。"]]));
+    expect(hints()).toEqual(expect.arrayContaining([["bot-perday", "仅支持填写 1 至 50 的整数，未保存。"]]));
     expect(hints().filter(([k]) => k === "bot-perday")).toHaveLength(1);
     change(n("bot-perday"), "6");
     expect(hints().filter(([k]) => k === "bot-perday")).toHaveLength(0);
@@ -135,7 +136,7 @@ describe("参数 · Bot 设置 (app.js botSettings)", () => {
     a.botSaveSettings.mockClear();
     for (const bad of ["25:00", "8:60", "8", "abc", ""]) { change(at, bad); expect(at.value, bad).toBe("08:00"); }
     expect(a.botSaveSettings).not.toHaveBeenCalled();
-    expect(x.querySelector<HTMLElement>("[data-hint-for='bot-check-at']")?.textContent).toBe("要写成 08:00 这样的时间，没有保存。");
+    expect(x.querySelector<HTMLElement>("[data-hint-for='bot-check-at']")?.textContent).toBe("请按 08:00 格式填写时间，未保存。");
   });
 
   it("levels: six selects (执行前确认 / 自动执行); the fifth row sets teaching_params and rsi together, the sixth path", () => {
@@ -174,10 +175,8 @@ describe("参数 · Bot 设置 (app.js botSettings)", () => {
     const s = { ...INITIAL_WIKI_STATE };
     expect(draw(s).x.textContent).toBe("开启 Bot正在加载…");
     const f = draw({ ...s, bot: { ...s.bot, settings: { kind: "error", message: "x" } } });
-    expect(f.x.textContent).toBe("开启 Bot没能读到，重试");
+    expect(f.x.textContent).toBe("开启 Bot未能读取，重试");
     btn(f.x, ".ew-btn").click();
-    expect(f.a.loadEngine).toHaveBeenCalled();
-    // Offline: nothing in the section (the sidebar's one banner says it).
-    expect(draw({ ...s, conn: "offline", bot: { ...s.bot, settings: { kind: "error", message: "x" } } }).x.textContent).toBe("开启 Bot");
+    expect(f.reload).toHaveBeenCalledOnce();
   });
 });

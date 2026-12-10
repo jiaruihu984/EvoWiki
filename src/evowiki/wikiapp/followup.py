@@ -6,8 +6,8 @@ the learner says why — 粗心答错 (slip; not on 不知道 or a cue card), �
 POST /wiki/pages/{id}/checks/{sid}/followup finds the wrong answer (`answer_ref`, else the latest
 wrong quiz / check / recall answer whose evidence_ref is `check:{page}:{sid}` or
 `review:{page}:{sid}:…`); an answer gets one follow-up (again → 409). An EvoUI block answer
-(`block:…`, wikiapp.block_results) is named by its answer_ref; its question comes from the
-answer's note label.
+(`block:…`, wikiapp.block_results) or a 真题 answered on the page (`exam:…`, wikiapp.exam_view) is
+named by its answer_ref; its question comes from the answer's note label.
 
 - slip / learned: ONE generator call writes a NEW question on the same cell and the same construct
   (never the original: an unchanged stem or option set is refused), shuffled, no verifier call.
@@ -126,6 +126,10 @@ UNCLEAR_QUOTE = "看不懂"
 BODY_MAX = 1500
 ALREADY = "这道题已经选过「为什么答错」了"
 ALREADY_SURE = "这道题已经选过把握程度了"
+# the 409 a second follow-up on one answer gets: the plugin shows the row as chosen (code, not text)
+ALREADY_CODE = "followup_already"
+ALREADY_PUBLIC = "This answer already has a follow-up."
+ALREADY_SURE_PUBLIC = "This answer already has a confidence choice."
 MOVED_ON = "这一格之后又答过题，这次的把握程度不能再改"
 CONFIDENCE = frozenset(CONFIDENCE_LABEL)
 # how sure he said he was, in the answer's K note and in the quote for the assistant
@@ -170,7 +174,9 @@ def _note(events: list[AspectEvent], ref: str) -> AddNote | None:
 
 
 def _block_label(note: AddNote | None, ref: str) -> str | None:
-    return note.label if note is not None and ref.startswith("block:") else None
+    """The question of an answer that is not the page's own check: an EvoUI block answer or a
+    真题 answered on the page (wikiapp.exam_view), from its note label."""
+    return note.label if note is not None and ref.startswith(("block:", "exam:")) else None
 
 
 def _teaching(state: WikiState, page_id: str, cell: str) -> tuple[PageRecord, OutlineSection] | None:
@@ -399,7 +405,8 @@ def followup(repo: Repo, gw: CountingGateway | None, user_id: str, page_id: str,
     wrong = _answer(events, page_id, sid, body.answer_ref, right=sure)
     o = wrong.observation
     if any(f.source_event_id == wrong.event_id for f in state.followups.values()):
-        raise WikiConflict(ALREADY_SURE if sure else ALREADY)
+        raise WikiConflict(ALREADY_SURE if sure else ALREADY, code=ALREADY_CODE,
+                           public_message=ALREADY_SURE_PUBLIC if sure else ALREADY_PUBLIC)
     idk = is_idk(o)
     if body.choice == "slip" and idk:
         raise WikiInvalid("选了「不知道」不算粗心")
@@ -481,7 +488,7 @@ def followup(repo: Repo, gw: CountingGateway | None, user_id: str, page_id: str,
                 raise
             snap = repo.load(user_id)
             if any(x.source_event_id == wrong.event_id for x in snap.state.followups.values()):
-                raise WikiConflict(ALREADY) from None
+                raise WikiConflict(ALREADY, code=ALREADY_CODE, public_message=ALREADY_PUBLIC) from None
     return CheckFollowupOut(followup_id=fid, choice=body.choice, cell=cell, concept_name=name,
                             status="pending", confirm_due=due, band=_band(snap, k_after, cell, now),
                             llm_calls=gw.calls - calls0)

@@ -252,13 +252,13 @@ describe("4. the selection is sent only when the user clicks 问", () => {
     ctl.selectionChanged(null);
     expect(ctl.state.conv?.quote).toEqual(two);
   });
-  it("the 重讲这一节 标记为不会 leaves goes out as reteach_section, unless he changes the words", async () => {
+  it("the 重新讲解这一节 标记为不会 leaves goes out as reteach_section, unless he changes the words", async () => {
     const { ctl } = rig();
-    ctl.attachQuote(NOTE, { text: "一段", heading: "推导" }, "重讲这一节");
-    expect(ctl.state.conv?.draft).toBe("重讲这一节");
+    ctl.attachQuote(NOTE, { text: "一段", heading: "推导" }, "重新讲解这一节");
+    expect(ctl.state.conv?.draft).toBe("重新讲解这一节");
     await ctl.send();
     expect(ctl.state.conv?.turns.slice(-1)[0]?.reteach).toBe(true);
-    ctl.attachQuote(NOTE, { text: "一段", heading: "推导" }, "重讲这一节");
+    ctl.attachQuote(NOTE, { text: "一段", heading: "推导" }, "重新讲解这一节");
     ctl.setDraft("这句什么意思");
     await ctl.send();
     expect(ctl.state.conv?.turns.slice(-1)[0]?.reteach).toBeUndefined();
@@ -494,12 +494,15 @@ describe("7. errors", () => {
   ])("checks history when the send ends before the first event (%j)", async (reply) => {
     const { api, ctl } = rig();
     api.messageReplies.push(reply);
+    api.sessionOuts.set("ses_fake_1", { ...RESTORED, messages: [] });
     ctl.show(NOTE); ctl.setDraft("q"); await ctl.send();
     const turn = ctl.state.conv!.turns[0]!;
     expect(turn.error).toEqual({ kind: "delivery_unknown" });
     await ctl.retry(turn.id);
     expect(api.calls.getSession).toEqual(["ses_fake_1"]);
     expect(api.calls.sendMessage).toHaveLength(1);
+    // the server has no such message: the question goes back into the box
+    expect(ctl.state.conv!.draft).toBe("q");
   });
 });
 
@@ -635,7 +638,7 @@ describe("9. proposal clicks", () => {
     expect(card).toMatchObject({ status: "accepted", actionId: "act_pr_fake_1", canUndo: true });
     api.actionReplies.push({ throws: new ApiError(409, "页面在这次修改之后又改过了，不能撤销，避免覆盖新的内容") });
     await ctl.undoProposal(turn.id, "pr_fake_1");
-    expect(card).toMatchObject({ status: "accepted", canUndo: true, note: "没改成：页面在这次修改之后又改过了，不能撤销，避免覆盖新的内容。" });
+    expect(card).toMatchObject({ status: "accepted", canUndo: true, note: "未能修改：页面在这次修改之后又改过了，不能撤销，避免覆盖新的内容。" });
     expect(edited).toEqual(["page_pca"]);
     await ctl.undoProposal(turn.id, "pr_fake_1");
     expect(card).toMatchObject({ status: "undone", canUndo: false, note: "" });
@@ -649,7 +652,7 @@ describe("9. proposal clicks", () => {
     const turn = ctl.state.conv!.turns[0]!;
     await ctl.decide(turn.id, "pr_fake_1", "accept");
     expect(api.calls.decide).toEqual([]);
-    expect(turn.proposals[0]).toMatchObject({ status: "open", note: "这一页的手改没能同步，页面没有改动" });
+    expect(turn.proposals[0]).toMatchObject({ status: "open", note: "本页的手动修改未能同步，页面未作改动" });
   });
   it("accepted calls pageEdited once with the draft's page and the applied sections", async () => {
     const edited: [string, string[]][] = [];
@@ -1047,10 +1050,10 @@ describe("11. history (历史对话)", () => {
     expect(ctl.state.conv).toMatchObject({ sessionId: "ses_fake_1" });
     expect(ctl.state.conv!.turns).toHaveLength(1);
     expect(ctl.state.history.open).toBe(true);
-    expect(ctl.state.history.notice).toContain("这段对话没能打开");
-    expect(ctl.state.history.notice).toContain("没能读到");
+    expect(ctl.state.history.notice).toContain("未能打开这段对话");
+    expect(ctl.state.history.notice).toContain("未能读取");
     await ctl.resume("missing");
-    expect(ctl.state.history.notice).toContain("找不到");
+    expect(ctl.state.history.notice).toContain("未找到");
   });
   it("resuming the current session just closes the list", async () => {
     const { api, ctl } = rig();
@@ -1243,7 +1246,7 @@ describe("12. chat attachments", () => {
     port.replies = [{ throws: new ApiError(415, "不支持这种文件", "unsupported_file_type") }, { throws: new OfflineError() }, { throws: new ApiError(500, "boom") }];
     await ctl.addFiles([file("a.exe"), file("b.pdf"), file("c.pdf")]);
     expect(conv().attachments.map((a) => [a.status, a.error])).toEqual([
-      ["failed", "不支持这种文件"], ["failed", "未连接到服务器"], ["failed", "没传上去。"]]);
+      ["failed", "不支持这种文件"], ["failed", "未连接到服务器"], ["failed", "未能上传。"]]);
   });
 
   it("a stream that ends while the source is still reading fails the card (never left spinning)", async () => {
@@ -1252,7 +1255,7 @@ describe("12. chat attachments", () => {
     await flush(); await flush();
     port.follows.get("src_1")!.end();
     await adding;
-    expect(conv().attachments[0]).toMatchObject({ status: "failed", error: "附件没读完，去掉它再试。" });
+    expect(conv().attachments[0]).toMatchObject({ status: "failed", error: "附件尚未读取完成，请移除后重试。" });
   });
 
   it("removing a card mid-reading stops its follow; the card does not come back", async () => {
@@ -1274,7 +1277,7 @@ describe("12. chat attachments", () => {
     port.replies = Array.from({ length: n }, (_, i) => srcOut({ id: `s${i}`, status: "ready", progress: null }));
     await ctl.addFiles(Array.from({ length: n }, (_, i) => file(`f${i}.pdf`)));
     expect(conv().attachments).toHaveLength(MAX_ATTACHMENTS);
-    expect(ewNotices()).toEqual([`一次最多带 ${MAX_ATTACHMENTS} 个附件，多的没有添加。`]);
+    expect(ewNotices()).toEqual([`单次最多添加 ${MAX_ATTACHMENTS} 个附件，超出部分未添加。`]);
     clearEwNotices();
   });
 
@@ -1402,7 +1405,7 @@ describe("12. chat attachments", () => {
     // The port's promise rejects as a dropped connection would.
     f.fail(new OfflineError());
     await adding;
-    expect(conv().attachments[0]).toMatchObject({ status: "failed", error: "附件没读完，去掉它再试。" });
+    expect(conv().attachments[0]).toMatchObject({ status: "failed", error: "附件尚未读取完成，请移除后重试。" });
   });
 
   it("removing a card while it is still uploading: the upload's answer is dropped, nothing is followed", async () => {
@@ -1449,10 +1452,10 @@ describe("12. chat attachments", () => {
     const { ctl, api, port, conv } = attachRig();
     port.replies = [srcOut({ status: "ready", progress: null }), srcOut({ id: "src_2", title: "图.png", kind: "image", status: "partial", progress: null })];
     await ctl.addFiles([file(), file("图.png", "image/png")]);
-    api.messageReplies = [{ throws: new ApiError(409, "附件已经删除了，去掉它再发", "attachment_refused") }];
+    api.messageReplies = [{ throws: new ApiError(409, "附件已删除，请移除后再发送", "attachment_refused") }];
     ctl.setDraft("这两份讲什么"); await ctl.send();
     const t = conv().turns[0]!;
-    expect(t.error).toEqual({ kind: "attachment", detail: "附件已经删除了，去掉它再发" });
+    expect(t.error).toEqual({ kind: "attachment", detail: "附件已删除，请移除后再发送" });
     expect(conv().draft).toBe("这两份讲什么");
     expect(conv().attachments.map((a) => [a.sourceId, a.status])).toEqual([["src_1", "ready"], ["src_2", "partial"]]);
     await ctl.retry(t.id);
@@ -1467,7 +1470,7 @@ describe("12. chat attachments", () => {
     const { ctl, api, port, conv } = attachRig();
     port.replies = [srcOut({ status: "ready", progress: null })];
     await ctl.addFiles([file()]);
-    api.messageReplies = [{ throws: new ApiError(409, "上一轮还没结束", "session_busy") }];
+    api.messageReplies = [{ throws: new ApiError(409, "上一轮尚未结束", "session_busy") }];
     await ctl.send();
     expect(conv().turns[0]!.error).toEqual({ kind: "busy" });
     expect(conv().attachments).toEqual([]);
@@ -1581,7 +1584,7 @@ describe("action cards in a stored session (replay with the live ledger status)"
     ctl.dispose();
   });
 
-  it("the ledger hook runs when a turn's tool writes a ledger row (参数 lists the same row, 等你确认)", async () => {
+  it("the ledger hook runs when a turn's tool writes a ledger row (参数 lists the same row, 待确认)", async () => {
     const api = new FakeAssistantApi();
     const hook = vi.fn();
     const ctl = new AssistantController({ api, store: { get: () => null, set: () => Promise.resolve() }, identity: () => JERRY, newId: () => "t", ledgerChanged: hook });

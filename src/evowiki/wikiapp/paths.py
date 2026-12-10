@@ -135,7 +135,7 @@ def path_out(state: WikiState, k: AspectK, path_id: str, now: datetime, *,
     rec = _record(state, path_id)
     labels = section_labels or {}
     st = _states(state, k, rec, now, runs)
-    order = [(_stored_index(rec, it.key) + 1, it.skipped, it.key) for it in shown(rec) if it.page is not None]
+    order = [(_stored_index(rec, it.key) + 1, it.skipped, it.key, it.page) for it in shown(rec) if it.page is not None]
     pages = [PathPageOut(index=i, aim="" if rec.path.source == "single" else p.objective, status=progress.status_of(st[key][0], rec.page_ids[i - 1] is not None),
                          state=st[key][0], progress=st[key][1],
                          page_id=rec.page_ids[i - 1],
@@ -148,7 +148,7 @@ def path_out(state: WikiState, k: AspectK, path_id: str, now: datetime, *,
                          concepts=[PathConceptOut(concept_id=c, target=c in p.targets,
                                                   name=concept_name(state, c, user_id=user_id))
                                    for c in p.concepts])
-             for i, skipped, key, p in ((i, sk, kk, rec.path.pages[i - 1]) for i, sk, kk in order)]
+             for i, skipped, key, p in order]
     return PathOut(path_id=path_id, goal=rec.path.goal, source=rec.path.source, pages=pages,
                    next_index=_next_index(rec, ahead), prefetch=prefetch,
                    sources=list(sources))

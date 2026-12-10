@@ -67,7 +67,7 @@ describe("demo fixture through the real controller", () => {
     if (c.state.rsi.kind !== "ready") throw new Error("not loaded");
     expect(c.state.rsi.value.map((r) => [r.status, r.summary])).toEqual(expect.arrayContaining([   // rows dated today at a fixed hour: their order moves with the clock
       ["personal_accepted", "在 pca（2/4）「怎么把它们求出来」末尾补一段：λ = 1 的特征向量怎么求"],
-      ["awaiting_user", "等你审阅的代码改动：交互块渲染前规范化"],
+      ["awaiting_user", "待审阅的代码改动：交互块渲染前规范化"],
       ["personal_accepted", "把「方差」和「协方差」放进主题「统计」"],
       ["personal_accepted", "新增偏好「页面里多配几个能动手的交互组件」"],
       ["personal_accepted", "新增了工具「判断方程式是否配平」：写化学方程式的页面会先自动检查配平，再放进页面"],
@@ -150,7 +150,7 @@ describe("demo fixture scripted writes", () => {
     expect(g.correct).toBe(false);
     const f = await w.followup("p1", "cov", { choice: "unclear", answer_ref: g.answer_ref });
     expect(f.review).toMatchObject({ page_title: "pca（1/4）", heading: "协方差" });
-    expect(f.quote?.text).toBe("题目：两个量一个变大时另一个通常变小，它们的协方差是？\n我选的：零\n正确答案：负的");
+    expect(f.quote?.text).toBe("题目：两个量一个变大时另一个通常变小，它们的协方差是？\n我的选择：零\n正确答案：负的");
   });
 
   it("the interactive asset is app.js interactive(), its hash matches the meta", async () => {
@@ -321,16 +321,16 @@ describe("demo fixture: Bot data (app.js freshBot + ENGINE.log rows 1–2)", () 
     const a = api();
     expect(whyLines(await a.botWhy({ triggerId: "tr_r1" }))).toMatchObject({
       触发: "规则「复习到期」v1：3 张卡今天到期（方差在量什么、协方差、特征值和特征向量）",
-      条件: "通过：Bot 开着，复习开着，今天的卡 1 / 5", 产出: "今天卡「复习 3 张」" });
+      条件: "通过：Bot 开着，复习开着，今天的卡 1 / 5", 产出: "今日卡片「复习 3 张」" });
     expect(whyLines(await a.botWhy({ suggestionId: "sg_wrong" }))).toMatchObject({
       触发: "规则「连续答错」v1：7 天里「投影 × 计算」错了 3 道不同的题（10月9日 1 道，10月12日 2 道），3 道都标了同一个误区「忘了除以 |b|」，按误区归成一件事",
       条件: "通过：补讲开着，今天的卡 2 / 5，这个误区不在冷却中",
-      产出: "今天卡「补讲：投影长度为什么要除以 |b|」" });
+      产出: "今日卡片「补讲：投影长度为什么要除以 |b|」" });
     expect(whyLines(await a.botWhy({ triggerId: "tr_r4" }))).toMatchObject({
       触发: "规则「陪读建议」v1：你打开了 pca（2/4）；这一页的确认题你上次选了「[0, 2]」", 条件: "通过：陪读建议开着，这一页今天 0 / 2 条",
-      产出: "助手里的 2 条小建议" });
+      产出: "助手中的 2 条建议" });
     expect(whyLines(await a.botWhy({ triggerId: "tr_r6" }))).toMatchObject({
-      产出: "今天卡「补讲：协方差为什么会是负的」", 你的反应: "不感兴趣" });
+      产出: "今日卡片「补讲：协方差为什么会是负的」", 你的反应: "不感兴趣" });
   });
 
   it("the two change rows: the Bot's page edit (done, undoable) and the page merge waiting, with their diffs", async () => {

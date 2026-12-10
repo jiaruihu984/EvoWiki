@@ -63,8 +63,8 @@ describe("个性化 · 我的学习偏好", () => {
     expect(box.querySelector(":scope > .ew-pz-entry[aria-expanded=true] > b")?.textContent).toBe("我的学习偏好");
     expect(rows(box).map((r) => [r.querySelector(".ew-pz-t > b")?.textContent, r.querySelector(".ew-pz-tag")?.textContent])).toEqual([
       ["先用具体例子解释新概念", "我的要求"], ["公式出现前先说明要解决的问题", "AI 优化"]]);
-    expect(tip(at(rows(box), 0))).toEqual(["你说过「例子不够」", "在助手里说的"]);
-    expect(tip(at(rows(box), 1))).toEqual(["EvoWiki 根据你的学习记录调的"]);
+    expect(tip(at(rows(box), 0))).toEqual(["你说过「例子不够」", "在助手中提及"]);
+    expect(tip(at(rows(box), 1))).toEqual(["由 EvoWiki 根据你的学习记录调整"]);
     expect(box.querySelector(".ew-pz-foot > span")?.textContent).toBe("共 2 条");
     btn(box, "[data-action=prefs-manage]").click();
     expect(a.personalView).toHaveBeenCalledWith({ manage: true });
@@ -95,13 +95,13 @@ describe("个性化 · the folding boxes (app.js prefsBox / logBox / sourcesBox,
     }
   });
 
-  it("opened empty: 还没有偏好 + 共 0 条 / 管理偏好; 活动记录's empty line; 还没有资料", () => {
+  it("opened empty: 暂无偏好 + 共 0 条 / 管理偏好; 活动记录's empty line; 暂无资料", () => {
     const { b } = draw(state({ prefs: { kind: "ready", value: { ...SPEC, items: [], decisions: [] } }, sources: { kind: "ready", value: [] } },
       { rules: true, log: true, sources: true }));
-    expect(b.querySelector("#pz-rules > .ew-pz-it.ew-muted")?.textContent).toBe("还没有偏好");
+    expect(b.querySelector("#pz-rules > .ew-pz-it.ew-muted")?.textContent).toBe("暂无偏好");
     expect(b.querySelector("#pz-rules > .ew-pz-foot")?.textContent).toBe("共 0 条管理偏好");
     expect(b.querySelector(".ew-pz-log > .ew-pz-it.ew-muted")?.textContent).toBe(WIKI_COPY.rsiEmpty);
-    expect(b.querySelector(".ew-src-empty")?.textContent).toBe("还没有资料");
+    expect(b.querySelector(".ew-src-empty")?.textContent).toBe("暂无资料");
     expect(entries(b).filter(([, open]) => open !== null).map(([, open]) => open)).toEqual(["true", "true", "true"]);
   });
 });
@@ -147,7 +147,7 @@ const ledger = (o: Partial<ActionOut> & Pick<ActionOut, "action_id">): ActionOut
   detail: "", created_at: iso(0), decided_at: iso(0), expires_at: null, can_undo: true, diff: [], confirm: false, cost_usd: null, made: [], revise: null,
   result: {}, section_id: "s3", ...o });
 const CHANGES: RsiChangeOut[] = [
-  change("forgep:c1", { track: "H", status: "awaiting_user", can_undo: false, summary: "等你审阅的代码改动：交互块渲染前规范化", why: "重放 3 节赢 3 节", at: iso(0, 9) }),
+  change("forgep:c1", { track: "H", status: "awaiting_user", can_undo: false, summary: "待审阅的代码改动：交互块渲染前规范化", why: "重放 3 节赢 3 节", at: iso(0, 9) }),
   change("act_e1", { track: "G", summary: "在「特征值」补一段", at: iso(0, 11) }),
   change("pb-x", { summary: "新增偏好「先给结论」", at: iso(1) }),
   change("pb-auto", { status: "rolled_back", can_undo: false, outcome: "harmful", summary: "AI 撤回偏好「每页开头先列旧知识」", rule_after: "每页开头先列旧知识", at: iso(1, 9) }),
@@ -157,7 +157,7 @@ const CHANGES: RsiChangeOut[] = [
 const RUNS: ActivityOut[] = [
   run({}),
   run({ trigger_id: "t2", kind: "wrong_answers", title: "补讲：投影长度为什么要除以 |b|", page_id: "p1", at: iso(1, 8) }),
-  run({ trigger_id: null, run_id: "wr1", kind: "idle_write", title: "创建了「对角化」页面", result: "written", at: iso(0, 7),
+  run({ trigger_id: null, run_id: "wr1", kind: "idle_write", title: "已创建「对角化」页面", result: "written", at: iso(0, 7),
     write: { page_id: "p9", title: "对角化", folder: "", goal: null, n: null, asked: null, origin: "idle", action_id: "act_w1", can_undo: true, undone: false,
       opened: false, calls: 3, outline_calls: 1, section_calls: 2 } }),
 ];
@@ -221,7 +221,7 @@ describe("个性化 · 活动记录", () => {
     expect(row("rsi:pb-auto").querySelector(".ew-pz-t")?.classList.contains("ew-off")).toBe(true);
     expect(words("run:t1")).toEqual(["复习 5 张"]);
     expect(words("run:t2")).toEqual(["补讲：投影长度为什么要除以 |b|"]);
-    expect(words("run:wr1")).toEqual(["创建了「对角化」页面", "撤销"]);
+    expect(words("run:wr1")).toEqual(["已创建「对角化」页面", "撤销"]);
     for (const r of logItems(b)) expect(r.querySelector(".ew-qtip")).not.toBeNull();
     btn(row("act:act_e1"), "[data-action=go-change]").click();
     expect(a.goToChange).toHaveBeenCalledWith("p2", "s3");
@@ -241,16 +241,16 @@ describe("个性化 · 活动记录", () => {
   it("the code change waiting for review: its summary, the ? with the details, 采用 / 不要 pills", () => {
     const { a, b } = draw(logState());
     const r = at(logItems(b), 0);
-    expect(r.querySelector(".ew-pz-t")?.firstChild?.textContent).toBe("等你审阅的代码改动：交互块渲染前规范化");
+    expect(r.querySelector(".ew-pz-t")?.firstChild?.textContent).toBe("待审阅的代码改动：交互块渲染前规范化");
     expect(tip(r)).toEqual(["重放 3 节赢 3 节"]);
-    expect(btns(r, ".ew-pz-pill").map((x) => x.textContent)).toEqual(["采用", "不要"]);
+    expect(btns(r, ".ew-pz-pill").map((x) => x.textContent)).toEqual(["采用", "不采用"]);
     btn(r, "[data-action=patch-approve]").click();
     btn(r, "[data-action=patch-discard]").click();
     expect([a.approvePatch.mock.calls, a.discardPatch.mock.calls]).toEqual([[["forgep:c1"]], [["forgep:c1"]]]);
   });
 
   it("a page written by the Bot is listed once (its run; not its ledger change too)", () => {
-    const withWrite = logState({}, { rsi: { kind: "ready", value: [...CHANGES, change("act_w1", { track: "G", summary: "创建了「对角化」页面", at: iso(0, 7) })] } });
+    const withWrite = logState({}, { rsi: { kind: "ready", value: [...CHANGES, change("act_w1", { track: "G", summary: "已创建「对角化」页面", at: iso(0, 7) })] } });
     const k = keys(draw(withWrite).b);
     expect([k.includes("run:wr1"), k.includes("act:act_w1")]).toEqual([true, false]);
   });
@@ -277,19 +277,19 @@ describe("个性化 · 管理偏好", () => {
   it("修改: an inline textarea with 保存 / 取消", () => {
     const { a, b } = manage({ edit: "a1", drafts: { "e:a1": "公式前先说要解决什么" } });
     const ta = b.querySelector<HTMLTextAreaElement>("#pz-manage textarea.ew-pz-edit")!;
-    expect([ta.value, ta.getAttribute("aria-label")]).toEqual(["公式前先说要解决什么", "改这条偏好"]);
+    expect([ta.value, ta.getAttribute("aria-label")]).toEqual(["公式前先说要解决什么", "修改这条偏好"]);
     btn(b, "[data-action=pref-save]").click();
     expect(a.prefSave).toHaveBeenCalledWith("a1", "公式前先说要解决什么");
     btn(b, "[data-action=pref-cancel]").click();
     expect(a.personalView).toHaveBeenCalledWith({ edit: null });
   });
 
-  it("没采用和撤回的: the user's decisions (你没采用 / 你删除了), then EvoWiki's automatic rollbacks (AI 撤回); 恢复 adds the text back", () => {
+  it("未采用及已撤回的: the user's decisions (你未采用 / 你已删除), then EvoWiki's automatic rollbacks (AI 撤回); 恢复 adds the text back", () => {
     const { a, b } = manage({}, { rsi: { kind: "ready", value: CHANGES } });
     const box = b.querySelector<HTMLElement>("#pz-history")!;
-    expect(box.querySelector(".ew-pz-hd > h2")?.textContent).toBe("没采用和撤回的");
+    expect(box.querySelector(".ew-pz-hd > h2")?.textContent).toBe("未采用及已撤回的");
     expect(rows(box).map((r) => [r.querySelector("b")?.textContent, r.querySelector(".ew-pz-tag")?.textContent])).toEqual([
-      ["每页都配一张图", "你没采用"], ["先讲历史背景", "你删除了"], ["每页开头先列旧知识", "AI 撤回"]]);
+      ["每页都配一张图", "你未采用"], ["先讲历史背景", "你已删除"], ["每页开头先列旧知识", "AI 撤回"]]);
     expect(rows(box).every((r) => r.querySelector(".ew-pz-t.ew-off") !== null && r.querySelector(".ew-qtip") !== null)).toBe(true);
     btn(at(rows(box), 2), "[data-action=pref-restore]").click();
     expect(a.prefRestore).toHaveBeenCalledWith("每页开头先列旧知识");
@@ -299,8 +299,8 @@ describe("个性化 · 管理偏好", () => {
 describe("an RSI change waiting for his yes", () => {
   const row = {
     action_id: "act_r", kind: "rsi_method", status: "proposed", created_at: "2026-11-04T00:00:00Z", decided_at: null,
-    summary: "以后的页面：例题每一步都写全", why: "试写了 8 段，5 段更好", page_id: null,
-    diff: [{ kind: "ctx", text: "运行设置" }, { kind: "add", text: "以后的页面：例题每一步都写全" }, { kind: "add", text: "每节先接上一节。" }],
+    summary: "后续页面：例题每一步都写全", why: "试写了 8 段，5 段更好", page_id: null,
+    diff: [{ kind: "ctx", text: "运行设置" }, { kind: "add", text: "后续页面：例题每一步都写全" }, { kind: "add", text: "每节先接上一节。" }],
   } as unknown as ActionOut;
   const state: WikiState = { ...INITIAL_WIKI_STATE, bot: { ...INITIAL_WIKI_STATE.bot, actions: { kind: "ready", value: [row] } } };
 

@@ -2,7 +2,7 @@
  * Test kit: a goal map split on demand (spec 2026-10-28 §2.2) behind the GoalApi contract, for the 学点新的 / goal-run
  * tests. Entering a node by its `enter`: "split" adds its parts (collapsed) under it and answers map_id + the map;
  * "children" only answers the map; "learn" opens the point — `pH` asks a round first, every other point answers its path
- * at once (hung on that point's node). 继续拆细 (splitNode) gives a point two parts on this map. `calls` records every
+ * at once (hung on that point's node). 继续细分 (splitNode) gives a point two parts on this map. `calls` records every
  * route, in order. No model, no timers.
  */
 import { ApiError } from "../../api/errors";

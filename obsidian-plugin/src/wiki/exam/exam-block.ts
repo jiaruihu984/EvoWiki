@@ -1,37 +1,48 @@
 /**
  * 真题练习 at the bottom of a wiki note = app.js `examBlock`: `div.ew-examb` with h3 真题练习 + the ? 「来自《X》的往年题」,
- * the quiz (`div.ew-examq`: the EvoUI paged quiz of the page's exam asset, mounted as `asset: <id>` once its JSON is in
- * the vault; its answers go to POST /wiki/assets/{id}/results like any asset block), then one `div.ew-exi` card per other
- * question (exam-model.ts says what each shows). Drawn by the plugin above the 读完了 block in Reading view and Live
+ * then one card per question (exam-model.ts says what each shows): a graded one is the page's 小测 card (`div.ew-check`,
+ * check-block.ts markup; answered through POST /wiki/exam/items/{id}/answer, the follow-ups as on a 小测), the others
+ * `div.ew-exi`. Drawn by the plugin above the 读完了 block in Reading view and Live
  * Preview (end-block-view.ts), never written into the note. Nothing is drawn while there is nothing to show; a failed read
  * keeps what was shown (logged). A self-report turns its question's buttons off until the answer; on 409 / duplicate the server
- * kept an earlier report, so this pick is not shown: the block is read again (今天做过了), no error; any other failure says
- * 没记上，请重试.
+ * kept an earlier report, so this pick is not shown: the block is read again (今日已完成), no error; any other failure says
+ * 未能记录，请重试.
  */
 import { btn, el } from "../../ui/ew";
+import { inlineEl } from "../../ui/inline-md";
+import { followupHostOf, questionIcon } from "../check-block";
+import { WIKI_COPY } from "../copy";
+import { type FollowupHost, renderCheckFollow } from "../followup";
 import { qTip } from "../q-tip";
-import type { ExamSelfOut, PageExamOut } from "../schema";
+import { letter } from "../render-common";
+import { IDK, type ExamSelfOut, type PageExamOut } from "../schema";
 import {
-  EXAM_COPY, type ExamItemUi, type ExamItemView, type ExamResult, examView, freshItemUi, reportOutcome,
+  EXAM_COPY, type ExamCheckView, type ExamItemUi, type ExamItemView, type ExamResult, examView, freshItemUi, reportOutcome,
 } from "./exam-model";
 
-/** What the block calls: WikiController satisfies it. */
-export interface ExamSource {
+/** What the block calls: WikiController satisfies it (with the follow-up methods, FollowupHost). */
+export interface ExamSource extends Partial<FollowupHost> {
   /** The page's 真题练习; null = not offered here (the demo, not set up). Throws when it cannot be read. */
   pageExam(pageId: string): Promise<PageExamOut | null>;
   examSelf(itemId: string, result: ExamResult): Promise<ExamSelfOut>;
+  /** A graded question answered on the page ([-1] = 不知道). */
+  examAnswer(itemId: string, choice: number[]): Promise<ExamSelfOut>;
+  /** The open page's title (the follow-ups quote it to the assistant); "" when it is not open. */
+  examPageTitle(pageId: string): string;
 }
 /** The current controller (null before the wiki is used) and its change notifications (end-block.ts EndHub). */
 export interface ExamHub { readonly current: ExamSource | null; subscribe(fn: () => void): () => void }
 export interface ExamPort {
   hub: ExamHub;
-  /** Draws the quiz asset `assetId` into `el` (main.ts: fetched into the vault first, then mountEvouiBlock); returns the cleanup. */
-  mountQuiz(el: HTMLElement, assetId: string): () => void;
   /** Each question's state for this plugin session (a redrawn note keeps 看答案 and the pressed choice). */
   ui: Map<string, ExamItemUi>;
 }
 
-export interface ExamBlock { el: HTMLElement; refresh(): Promise<void>; destroy(): void }
+export interface ExamBlock {
+  el: HTMLElement; refresh(): Promise<void>; destroy(): void;
+  /** The controller's state changed: redraws when a follow-up row of this block changed (sending → chosen / failed). */
+  stateChanged(): void;
+}
 
 /** The last read of each page, per controller: a remounted block (every note switch) draws it at once, then reads again. */
 const lastRead = new WeakMap<ExamSource, Map<string, PageExamOut | null>>();
@@ -49,10 +60,8 @@ export function createExamBlock(pageId: string, port: ExamPort): ExamBlock {
   const b = el("div", "examb");
   const first = port.hub.current;
   let data: PageExamOut | null = first === null ? null : readsOf(first).get(pageId) ?? null;
-  let quizId: string | null = null;
-  let quizBox: HTMLElement | null = null;
-  let unmountQuiz: (() => void) | null = null;
   let seq = 0;
+  let shownSig = "";
   let stopped = false;
   /** Questions whose 题目材料 is unfolded (kept across redraws). */
   const opened = new Set<string>();
@@ -63,7 +72,73 @@ export function createExamBlock(pageId: string, port: ExamPort): ExamBlock {
     return u;
   };
 
-  const dropQuiz = (): void => { unmountQuiz?.(); unmountQuiz = null; quizBox = null; quizId = null; };
+  function contextOf(v: { id: string; context: string | null }): HTMLElement | null {
+    if (v.context === null) return null;
+    const d = el("details", "exctx");
+    d.open = opened.has(v.id);
+    d.addEventListener("toggle", () => { if (d.open) opened.add(v.id); else opened.delete(v.id); });
+    d.append(el("summary", "", () => (EXAM_COPY.context)), el("div", "", v.context));
+    return d;
+  }
+
+  /** check-block.ts card: `.ew-check` > `.ew-h` (? + 第 N 题 + 《X》p.N), the passage, `.ew-stem`, `.ew-opts` (A–D + 不知道). */
+  function checkCard(v: ExamCheckView): HTMLElement {
+    const box = el("div", "check exq");
+    box.dataset.item = v.id;
+    const answered = v.answered;
+    box.dataset.answered = String(answered !== null);
+    const head = el("div", "h");
+    head.append(questionIcon(), el("span", "", v.heading));
+    if (v.cite !== "") head.append(el("span", "faint", v.cite));
+    box.append(head);
+    const ctx = contextOf(v);
+    if (ctx !== null) box.append(ctx);
+    box.append(inlineEl("div", "stem", v.stem));
+    const opts = el("div", "opts");
+    const off = answered !== null || v.sending;
+    const option = (i: number, label: string, cls: string): HTMLButtonElement => {
+      const b = inlineEl("button", cls, label);
+      b.type = "button";
+      b.disabled = off;
+      if (answered !== null) {
+        if (v.correct?.includes(i)) b.classList.add("ew-right");
+        else if (answered.includes(i)) b.classList.add("ew-wrong");
+      } else if (v.multi && i !== IDK) b.setAttribute("aria-pressed", String(v.chosen.includes(i)));
+      b.onclick = () => {
+        if (v.multi && i !== IDK) {
+          const u = uiOf(v.id);
+          u.chosen = u.chosen.includes(i) ? u.chosen.filter((x) => x !== i) : [...u.chosen, i].sort((a, z) => a - z);
+          draw();
+        } else void answer(v.id, [i]);
+      };
+      return b;
+    };
+    v.options.forEach((o, i) => opts.append(option(i, `${letter(i)}. ${o}`, "o")));
+    opts.append(option(IDK, WIKI_COPY.idk, "o idk"));
+    box.append(opts);
+    if (v.multi && answered === null) {
+      const row = el("div", "row");
+      const s = btn(() => (EXAM_COPY.submit), "round", () => { void answer(v.id, uiOf(v.id).chosen); });
+      s.dataset.k = "submit";
+      s.disabled = v.sending || v.chosen.length === 0;
+      row.append(s);
+      box.append(row);
+    }
+    if (v.explanation !== null) box.append(el("div", "exwhy", v.explanation));
+    const src = port.hub.current;
+    const fu = src === null ? null : followupHostOf(src);
+    if (v.followup !== null && fu !== null) {
+      const title = src?.examPageTitle(pageId) ?? "";
+      box.append(renderCheckFollow(fu, { kind: "exam", itemId: v.id, answerRef: v.followup.answerRef, pageId, pageTitle: title,
+        sid: v.followup.sectionId, idk: v.followup.idk }, false, v.followup.idk ? "miss" : "wrong"));
+    }
+    if (v.error !== null) {
+      const e = el("div", "err", v.error);
+      e.setAttribute("role", "alert");
+      box.append(e);
+    }
+    return box;
+  }
 
   function card(v: ExamItemView): HTMLElement {
     const c = el("div", "exi");
@@ -74,17 +149,12 @@ export function createExamBlock(pageId: string, port: ExamPort): ExamBlock {
       if (v.cite !== "") h.append(el("span", "faint", v.cite));
       c.append(h);
     }
-    if (v.context !== null) {
-      const d = el("details", "exctx");
-      d.open = opened.has(v.id);
-      d.addEventListener("toggle", () => { if (d.open) opened.add(v.id); else opened.delete(v.id); });
-      d.append(el("summary", "", () => (EXAM_COPY.context)), el("div", "", v.context));
-      c.append(d);
-    }
-    c.append(el("div", "stem", v.stem));
+    const ctx = contextOf(v);
+    if (ctx !== null) c.append(ctx);
+    c.append(inlineEl("div", "stem", v.stem));
     if (v.options.length > 0) {
       const o = el("div", "exopts");
-      for (const x of v.options) o.append(el("div", "", x));
+      for (const x of v.options) o.append(inlineEl("div", "", x));
       c.append(o);
     }
     if (v.answer !== null) {
@@ -119,18 +189,41 @@ export function createExamBlock(pageId: string, port: ExamPort): ExamBlock {
   function draw(): void {
     if (stopped) return;
     const v = examView(data, uiOf);
-    if (v === null) { dropQuiz(); host.replaceChildren(); return; }
+    if (v === null) { host.replaceChildren(); return; }
     if (b.parentElement !== host) host.replaceChildren(b);
     const head = el("div", "thead");
     head.append(el("h3", "", () => (EXAM_COPY.title)));
     if (v.tip !== null) head.append(qTip(v.tip, () => (EXAM_COPY.sourcesLabel)));
-    if (v.assetId !== quizId) {
-      dropQuiz();
-      quizId = v.assetId;
-      if (quizId !== null) { quizBox = el("div", "examq"); unmountQuiz = port.mountQuiz(quizBox, quizId); }
+    b.replaceChildren(head, ...v.items.map((x) => (x.kind === "check" ? checkCard(x) : card(x))));
+    shownSig = followSig();
+  }
+
+  /** The follow-up rows' states, as one string (what stateChanged compares). */
+  function followSig(): string {
+    const fu = port.hub.current === null ? null : followupHostOf(port.hub.current);
+    if (fu === null || data === null) return "";
+    return data.items.filter((it) => it.graded).map((it) => JSON.stringify(fu.followupView(`exam:${it.item_id}`))).join("|");
+  }
+
+  /** One graded answer: its buttons off until the server has it, then the block read again (the key comes with it). */
+  async function answer(itemId: string, choice: number[]): Promise<void> {
+    const u = uiOf(itemId);
+    const src = port.hub.current;
+    if (u.answering || choice.length === 0) return;
+    if (src === null) { u.failed = true; draw(); return; }
+    u.answering = true; u.failed = false;
+    draw();
+    let r: { ok: true; status: ExamSelfOut["status"] } | { ok: false; error: unknown };
+    try { r = { ok: true, status: (await src.examAnswer(itemId, choice)).status }; } catch (error) { r = { ok: false, error }; }
+    u.answering = false;
+    if (reportOutcome(r) === "failed") {
+      if (!r.ok) console.warn("EvoWiki: exam answer not recorded", r.error);
+      u.failed = true;
+      draw();
+      return;
     }
-    // the quiz box is moved, not rebuilt: an answered question stays answered
-    b.replaceChildren(head, ...(quizBox === null ? [] : [quizBox]), ...v.items.map(card));
+    u.chosen = [];
+    await refresh();
   }
 
   async function report(itemId: string, result: ExamResult): Promise<void> {
@@ -155,6 +248,7 @@ export function createExamBlock(pageId: string, port: ExamPort): ExamBlock {
     draw();
   }
 
+  let misses = 0;
   async function refresh(): Promise<void> {
     const src = port.hub.current;
     const mine = ++seq;
@@ -165,20 +259,32 @@ export function createExamBlock(pageId: string, port: ExamPort): ExamBlock {
       data = got;
       readsOf(src).set(pageId, got);
       // The server's done is per (local) day: a pick from an earlier day, or one it no longer has, is dropped.
-      for (const it of got?.open_items ?? []) {
+      for (const it of got?.items ?? []) {
         const u = port.ui.get(it.item_id);
         if (u !== undefined && !it.done && u.sending === null && u.pick !== null) u.pick = null;
       }
+      misses = 0;
     } catch (e) {
       if (stopped || mine !== seq) return;
       console.warn("EvoWiki: 真题练习 not read; keeping what is shown", e);
+      // Nothing shown yet: whether this page has 真题 is not known, so it is read again a little later (a few times).
+      if (data === null && misses < RETRY_MS.length) {
+        const wait = RETRY_MS[misses++]!;
+        setTimeout(() => { if (!stopped && mine === seq) void refresh(); }, wait);
+      }
     }
     draw();
   }
 
   if (data !== null) draw();
-  return { el: host, refresh, destroy: () => { stopped = true; dropQuiz(); host.remove(); } };
+  return {
+    el: host, refresh, destroy: () => { stopped = true; host.remove(); },
+    stateChanged: () => { if (!stopped && followSig() !== shownSig) draw(); },
+  };
 }
+
+/** When a first read of the block failed, it is read again after these waits. */
+const RETRY_MS = [5_000, 20_000, 60_000];
 
 /** Puts the block into `parent` (before `before`) and reads it; read again when the controller changes. Returns the cleanup. */
 export function mountExamBlock(parent: HTMLElement, pageId: string, port: ExamPort, before: Node | null = null): () => void {
@@ -187,24 +293,9 @@ export function mountExamBlock(parent: HTMLElement, pageId: string, port: ExamPo
   void block.refresh();
   let seen = port.hub.current;
   const unsub = port.hub.subscribe(() => {
-    if (port.hub.current === seen) return;
+    if (port.hub.current === seen) { block.stateChanged(); return; }
     seen = port.hub.current;
     void block.refresh();
   });
   return () => { unsub(); block.destroy(); };
-}
-
-/**
- * The quiz asset for the block: `fetchAsset` makes sure `<notes>/assets/<id>.json` is in the vault (a failure is logged;
- * the evoui block then offers 取回 itself), then `mount` draws `asset: <id>` into `el`. Returns the cleanup.
- */
-export function mountQuizAsset(el: HTMLElement, assetId: string, fetchAsset: (assetId: string) => Promise<unknown>,
-  mount: (el: HTMLElement, source: string) => () => void): () => void {
-  let stopped = false;
-  let off: (() => void) | null = null;
-  const go = (): void => { if (!stopped) off = mount(el, `asset: ${assetId}`); };
-  let pending: Promise<unknown>;
-  try { pending = fetchAsset(assetId); } catch (e) { pending = Promise.reject(e instanceof Error ? e : new Error(String(e))); }
-  void pending.catch((e: unknown) => { console.warn("EvoWiki: exam quiz asset not fetched", e); }).then(go);
-  return () => { stopped = true; off?.(); };
 }

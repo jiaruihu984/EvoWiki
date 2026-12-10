@@ -21,6 +21,13 @@ describe("DraftDecisions (one in-page draft decision, two places)", () => {
     expect(told.mock.calls.map((x) => x[0])).toEqual(["a", "a", "a", "a"]);
   });
 
+  it("answered with a failed row (确认替换 could not apply): 重试 can claim it again", () => {
+    const d = new DraftDecisions();
+    expect(d.start("a", "approve")).toBe(true);
+    d.settle("a", { action_id: "a", status: "failed" } as ActionOut);
+    expect(d.start("a", "redraft")).toBe(true);
+  });
+
   it("retryable: not reached or failed on the server (offline, network, 5xx); a 4xx refusal is not", () => {
     expect(retryable(new OfflineError())).toBe(true);
     expect(retryable(new TypeError("fetch failed"))).toBe(true);

@@ -15,6 +15,9 @@ export class FakeCamera {
   setState(s: Partial<CameraState>): void { Object.assign(this, s); }
   animate(s: Partial<CameraState>): Promise<void> { Object.assign(this, s); return Promise.resolve(); }
   on(): this { return this; }
+  enabled = true;
+  enable(): this { this.enabled = true; return this; }
+  disable(): this { this.enabled = false; return this; }
 }
 
 export class FakeSigma {
@@ -29,6 +32,8 @@ export class FakeSigma {
   on(ev: string, fn: Handler): this { this.handlers.set(ev, [...(this.handlers.get(ev) ?? []), fn]); return this; }
   emit(ev: string, payload: Record<string, unknown> = {}): void { for (const fn of this.handlers.get(ev) ?? []) fn(payload); }
   getCamera(): FakeCamera { return this.camera; }
+  readonly captor = { handlers: new Map<string, Handler[]>(), on(ev: string, fn: Handler) { this.handlers.set(ev, [...(this.handlers.get(ev) ?? []), fn]); return this; } };
+  getMouseCaptor(): FakeSigma["captor"] { return this.captor; }
   setGraph(g: Graph): void { this.graph = g; this.refreshes++; }
   refresh(): this { this.refreshes++; return this; }
   resize(): this { this.resizes++; return this; }
@@ -45,6 +50,7 @@ export class FakeSigma {
   }
   framedGraphToViewport(p: { x: number; y: number }): { x: number; y: number } { return { x: p.x, y: p.y }; }
   graphToViewport(p: { x: number; y: number }): { x: number; y: number } { return { x: p.x, y: p.y }; }
+  viewportToGraph(p: { x: number; y: number }): { x: number; y: number } { return { x: p.x, y: p.y }; }
   /** What Sigma would draw for this node / edge: its attributes through the reducer. */
   node(id: string): Attributes {
     const r = this.settings.nodeReducer as ((id: string, a: Attributes) => Attributes) | undefined;

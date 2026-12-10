@@ -77,8 +77,8 @@ def test_not_interested_writes_a_preference_row_in_the_same_transaction(env):
     row = pref_row(pool, "a")
     assert (row.source, row.kind, row.scope, row.level, row.status) == (
         "bot", "preference", "preference", "auto_undo", "executed")
-    assert row.summary == "以后少提醒「复习 2 张到期的卡」"
-    assert row.why == "你点了「不感兴趣」"
+    assert row.summary == "已减少「复习 2 张到期的卡」的提醒"
+    assert row.why == "你标记了「不感兴趣」"
     assert row.content == {"suggestion_id": "a", "dedup_key": "review_due"}
     assert preference_ids(pool, "u1", ["a", "zz"]) == {"a": row.action_id}
     assert [a.kind for a in ledger.list("u1")] == ["preference"]
@@ -144,7 +144,7 @@ def test_the_change_list_shows_the_preference_row_and_undoes_it(env):
     react(pool, "u1", "a", "not_interested", now=NOW)
     src = LedgerChangeSource(ledger)
     [ch] = src.list("u1")
-    assert ch.summary.startswith("以后少提醒「") and ch.can_undo and ch.status == "personal_accepted"
+    assert ch.summary.startswith("已减少「") and ch.can_undo and ch.status == "personal_accepted"
     assert src.undo("u1", ch.patch_id, now=NOW).status == "rolled_back"
     assert card(pool, "a").status == "shown"
 
@@ -178,7 +178,7 @@ def test_dispatch_persists_the_gate_detail_for_every_outcome(env):
     put_trigger(pool, trig("t2"))
     dispatch(pool, "t2", now=NOW + timedelta(hours=1), new_id=new_id)       # inside the cooldown
     # a daily kind counts from its slot (08:00 local), not from when the check ran: + 20 h
-    assert get_trigger(pool, "t2").gate_detail == "10月15日 04:00 之后再提醒"
+    assert get_trigger(pool, "t2").gate_detail == "10月15日 04:00 后再提醒"
 
 
 def test_an_empty_card_says_so(env):
@@ -186,7 +186,7 @@ def test_an_empty_card_says_so(env):
     put_trigger(pool, store.TriggerRow(**{**trig("t1").__dict__, "payload": {"count": 0}}))
     dispatch(pool, "t1", now=NOW, new_id=new_id)
     t = get_trigger(pool, "t1")
-    assert (t.gate_reason, t.gate_detail) == ("empty", "没有要做的")
+    assert (t.gate_reason, t.gate_detail) == ("empty", "无待处理事项")
 
 
 def test_why_and_recent_expose_the_detail_and_title(env):
@@ -196,7 +196,7 @@ def test_why_and_recent_expose_the_detail_and_title(env):
     out = why(pool, "u1", trigger_id="t1")
     assert out.gate.detail == "今日第 1 / 5 项"
     [a] = recent(pool, "u1", now=NOW, include_skipped=True)
-    assert (a.title, a.gate_detail) == ("安排了今日复习（2 张卡片）", out.gate.detail)
+    assert (a.title, a.gate_detail) == ("已安排今日复习（2 张卡片）", out.gate.detail)
 
 
 def test_recent_lists_the_title_of_skipped_rows_too(env):
@@ -207,7 +207,7 @@ def test_recent_lists_the_title_of_skipped_rows_too(env):
     dispatch(pool, "t2", now=NOW, new_id=new_id)                     # cooldown
     rows = {a.trigger_id: a for a in recent(pool, "u1", now=NOW, include_skipped=True)}
     assert rows["t2"].result == "skipped" and rows["t2"].title == "再复习一次"
-    assert rows["t2"].gate_detail.endswith("之后再提醒")
+    assert rows["t2"].gate_detail.endswith("后再提醒")
 
 
 def test_declining_again_after_an_undo_reuses_the_row(env):
@@ -231,7 +231,7 @@ BASE = timedelta(hours=20)      # the default cooldown_hours
 def less_rows(pool):
     with pool.connection() as conn:
         rows = conn.execute("select action_id from agent_action where user_id = 'u1' "
-                            "and summary = '以后少提醒复习' order by created_at").fetchall()
+                            "and summary = '已减少复习提醒' order by created_at").fetchall()
     return [r["action_id"] for r in rows]
 
 
@@ -244,7 +244,7 @@ def test_review_less_records_without_a_suggestion_and_doubles(env):
     r = review_react(pool, "u1", "not_interested", now=NOW)
     assert r.hidden and r.preference_action_id == less_rows(pool)[0]
     row = ledger.get("u1", r.preference_action_id)
-    assert row.status == "executed" and row.why == "你点了「减少提醒」"
+    assert row.status == "executed" and row.why == "你选择了「减少提醒」"
     assert hidden(pool, NOW + 2 * BASE - timedelta(minutes=1))
     t1 = NOW + 2 * BASE                                   # 40 h after one click: back
     assert not hidden(pool, t1)

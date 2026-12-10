@@ -57,7 +57,7 @@ describe("learning path", () => {
     const { c, api } = setup();
     await toPath(c);
     api.calls.length = 0;
-    api.failNext("pathNext", new ApiError(409, "这条路径的页都已经开始了"));
+    api.failNext("pathNext", new ApiError(409, "该路径上的页面均已开始"));
     await c.pathNext();
     expect(methods(api)).toEqual(["pathNext"]);
     expect(c.state.path.note?.tone).toBe("error");
@@ -71,7 +71,7 @@ describe("learning path", () => {
     api.calls.length = 0;
     api.failNext("organize", { code: "llm_failed", retryable: true, detail: "" });
     await c.pathNext();
-    expect(methods(api)).toEqual(["pathNext", "organize", "getPath"]);
+    expect(methods(api)).toEqual(["pathNext", "organize", "getPage", "getPath"]);
     expect(view(c).status?.tone).toBe("error");
     expect(c.state.busy).toBeNull();
     expect(pathOf(c).pages[0]?.status).toBe("learning");

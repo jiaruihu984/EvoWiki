@@ -86,10 +86,10 @@ def _dump(value: object) -> str:
 
 # keys without an agent segment: H1 / H6 / H7 (spec ops), H8.component.*, H12.patch.*
 _NO_AGENT = ("H1", "H6", "H7")
-NO_PATCH = "代码改动不走运行设置"               # H12.patch: the forge's own review flow asks for it
-ONE_FORGED = "一次只能加一个自己造的工具"
-NO_REGISTRY_VERSION = "注册表版本由系统写，不能由改进者给"
-RSI_STEP = "是自我改进自己的评判或方法，只能由你在 Prompt 设置里改"
+NO_PATCH = "代码改动不通过运行设置提交"               # H12.patch: the forge's own review flow asks for it
+ONE_FORGED = "每次只能添加一个自建工具"
+NO_REGISTRY_VERSION = "注册表版本由系统写入，改进者不能指定"
+RSI_STEP = "属于自我改进自身的评判或方法，只能由你在 Prompt 设置中修改"
 
 
 def closed_h1(name: str) -> bool:
@@ -115,10 +115,10 @@ def _is_h12_tool(name: str) -> bool:
 # (harness/replay_assistant.py) really rebuilds. Every other assistant key, and H6 (the assistant's
 # history compaction: no other agent reads it), is built into the turn's context or history from
 # wiki state the trace does not keep, so a change to it cannot be measured.
-UNMEASURABLE = "重放测不出这个设置的效果，不能自动改"
+UNMEASURABLE = "重放无法验证该设置的效果，不能自动修改"
 ASSISTANT_MEASURED = frozenset({"H4.assistant.max_tool_calls", "H5.assistant.read_keep_calls",
                                 "H5.assistant.read_stub_over"})
-CLOSED = "所属的功能不能自动改"
+CLOSED = "所属功能不允许自动修改"
 
 
 def assistant_refusal(op: KeyOp, k: Key) -> str | None:
@@ -138,7 +138,7 @@ def assistant_refusal(op: KeyOp, k: Key) -> str | None:
             return f"{name} {CLOSED}"
         if op.value is False:
             return None
-        return f"{name}：助手的工具只能自动关掉，不能自动打开"
+        return f"{name}：助手的工具只能自动关闭，不能自动开启"
     if k.dim == "H12":
         return f"{name} {CLOSED}"
     return f"{name}：{UNMEASURABLE}"
@@ -180,31 +180,31 @@ def refuse(diff: PackDiff, pack: HarnessPack, sources: Mapping[str, str],
     for op in diff.ops:
         k = key_of(op.name)
         if k is None:
-            return f"没有这个设置：{op.name}"
+            return f"不存在该设置：{op.name}"
         if k.dim == "H6":                 # the assistant's compaction (R1), named on its own
             return f"{op.name}：{UNMEASURABLE}"
         if k.dim not in IMPROVER_DIMS:
-            return f"{op.name} 不在可以自动改的范围内"
+            return f"{op.name} 不在可自动修改的范围内"
         if closed_h1(op.name):
             return f"{op.name} {RSI_STEP}"
         if op.name.startswith("H12.patch."):
             return f"{op.name}：{NO_PATCH}"
         if k.dim in ("H4", "H10") and op.name.split(".")[1] == "forge":
-            return f"{op.name} 不在可以自动改的范围内"
+            return f"{op.name} 不在可自动修改的范围内"
         agent = _agent(k, op.name)
         if agent is not None and agent not in IMPROVER_AGENTS:
             return f"{op.name} {CLOSED}"
         if agent == "assistant" and (why := assistant_refusal(op, k)) is not None:
             return why
         if sources.get(op.name) == "user":
-            return f"{op.name} 是你自己设的，不会被自动改"
+            return f"{op.name} 由你设置，不会被自动修改"
         if op.value is None and k.dim != "H4":
             continue
         if op.value is None:
             # back to the default: the same raise rule, against the default it falls back to
             value = defaults.get(op.name)
             if value is None:
-                return f"{op.name} 的默认值不明，没法判断能不能改回默认"
+                return f"{op.name} 的默认值未知，无法判断能否恢复默认"
         else:
             try:
                 value = validate(op.name, op.value)
@@ -213,9 +213,9 @@ def refuse(diff: PackDiff, pack: HarnessPack, sources: Mapping[str, str],
         if k.dim == "H4":
             cur = pack.values.get(op.name, defaults.get(op.name))
             if not isinstance(cur, int):
-                return f"{op.name} 现在的值不明，没法判断能不能提高"
+                return f"{op.name} 的当前值未知，无法判断能否提高"
             if value > cur * H4_MAX_RAISE:  # type: ignore[operator]
-                return f"{op.name} 一次最多提高到现在的 {H4_MAX_RAISE} 倍"
+                return f"{op.name} 每次最多提高到当前值的 {H4_MAX_RAISE} 倍"
     return _refuse_forged(diff, pack, registered)
 
 
@@ -231,14 +231,14 @@ def _refuse_forged(diff: PackDiff, pack: HarnessPack, registered: Collection[str
         return NO_REGISTRY_VERSION
     bad = unpaired(diff, registered)
     if bad:
-        return f"{bad[0]} 要和它的 H12 候选一起改"
+        return f"{bad[0]} 须与其 H12 候选一并修改"
     after = {o.name: o.value for o in diff.ops}
     for op in h12:
         if op.value is None:
             _, _, agent, tool = op.name.split(".")
             opt = f"H3.{agent}.{tool}"
             if after.get(opt, pack.values.get(opt)) is True:
-                return f"{op.name} 去掉时要同时关掉 {opt}"
+                return f"移除 {op.name} 时须同时关闭 {opt}"
     return None
 
 

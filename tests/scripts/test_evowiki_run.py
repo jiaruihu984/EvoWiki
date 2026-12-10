@@ -57,7 +57,7 @@ def test_initialize_preserves_existing_config_and_vault(tmp_path):
     (tmp_path / ".env.example").write_text("# 中文配置\nDEEPSEEK_API_KEY=\n", encoding="utf-8")
     assert initialize(tmp_path) is True
     assert "中文配置" in (tmp_path / ".env").read_text(encoding="utf-8")
-    plugins = tmp_path / ".evowiki-vault" / ".obsidian" / "community-plugins.json"
+    plugins = tmp_path / "EvoWiki" / ".obsidian" / "community-plugins.json"
     assert json.loads(plugins.read_text(encoding="utf-8")) == ["evowiki"]
     (tmp_path / ".env").write_text("DEEPSEEK_API_KEY=keep-private\n", encoding="utf-8")
     plugins.write_text('["another-plugin"]', encoding="utf-8")
@@ -193,7 +193,7 @@ def test_clean_checkout_init_works_outside_original_location(tmp_path):
                             env=env, capture_output=True, text=True, encoding="utf-8", check=False)
     assert result.returncode == 0, result.stderr
     assert "EVOWIKI_DATABASE_URL=postgresql://" in (root / ".env").read_text(encoding="utf-8")
-    assert json.loads((root / ".evowiki-vault/.obsidian/community-plugins.json").read_text(encoding="utf-8")) == ["evowiki"]
+    assert json.loads((root / "EvoWiki/.obsidian/community-plugins.json").read_text(encoding="utf-8")) == ["evowiki"]
     from envfile import read_env_file
     from evowiki_run import initial_setup_needed
     assert initial_setup_needed(read_env_file(root / ".env"))
@@ -264,7 +264,7 @@ def test_help_with_running_stale_instance_never_preflights_or_syncs(tmp_path, mo
         monkeypatch.setattr(runner.subprocess, "call", lambda cmd: calls.append(cmd) or 0)
         assert runner.main() == 0
         assert backend.poll() is None and state_file.read_bytes() == before
-        assert not (root / ".env").exists() and not (root / ".evowiki-vault").exists()
+        assert not (root / ".env").exists() and not (root / "EvoWiki").exists()
         assert calls == []
     finally:
         backend.terminate()
@@ -326,7 +326,7 @@ def test_invalid_arguments_are_rejected_before_configuration_or_lifecycle(tmp_pa
     with pytest.raises(SystemExit) as info:
         runner.main()
     assert info.value.code == 2 and state.read_bytes() == before
-    assert not (tmp_path / ".env").exists() and not (tmp_path / ".evowiki-vault").exists()
+    assert not (tmp_path / ".env").exists() and not (tmp_path / "EvoWiki").exists()
 
 
 def test_up_as_a_vault_value_does_not_route_status_to_startup(tmp_path, monkeypatch):
@@ -383,10 +383,91 @@ def test_initialize_refuses_foreign_managed_vault_before_modifying_it(tmp_path):
     import json
 
     (tmp_path / ".env").write_text("EXISTING=1", encoding="utf-8")
-    vault = tmp_path / ".evowiki-vault"
+    vault = tmp_path / "EvoWiki"
     vault.mkdir()
     (vault / ".evowiki-owner.json").write_text(
         json.dumps({"instance_root": str(tmp_path / "other")}), encoding="utf-8")
     with pytest.raises(RuntimeError, match="归属"):
         initialize(tmp_path)
     assert not (vault / ".obsidian").exists()
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True, encoding="utf-8").stdout
+
+
+@pytest.fixture
+def release(tmp_path):
+    """A published release (bare origin) and a user's clone of it at 0.1.1, tray app included."""
+    publish = tmp_path / "publish"
+    publish.mkdir()
+    _git(publish, "init", "-q", "-b", "main")
+    for key, value in (("user.email", "t@example.com"), ("user.name", "t"), ("core.autocrlf", "false")):
+        _git(publish, "config", key, value)
+    (publish / "pyproject.toml").write_text('[project]\nname = "evowiki"\nversion = "0.1.1"\n', encoding="utf-8")
+    (publish / "EvoWiki.exe").write_bytes(b"tray 0.1.1")
+    _git(publish, "add", ".")
+    _git(publish, "commit", "-q", "-m", "0.1.1")
+    _git(tmp_path, "clone", "-q", "--bare", str(publish), "origin.git")
+    _git(publish, "remote", "add", "origin", str(tmp_path / "origin.git"))
+    _git(tmp_path, "clone", "-q", str(tmp_path / "origin.git"), "user")
+    return publish, tmp_path / "user"
+
+
+def _publish(publish: Path, version: str, *, tray: bool) -> None:
+    (publish / "pyproject.toml").write_text(f'[project]\nname = "evowiki"\nversion = "{version}"\n', encoding="utf-8")
+    if tray:
+        (publish / "EvoWiki.exe").write_bytes(f"tray {version}".encode())
+    _git(publish, "commit", "-q", "-am", version)
+    _git(publish, "push", "-q", "origin", "main")
+
+
+@pytest.fixture
+def restarts(monkeypatch):
+    import evowiki_run
+    calls = []
+    monkeypatch.setattr(evowiki_run.subprocess, "call", lambda cmd: calls.append(cmd[2:]) or 0)
+    return calls
+
+
+def test_update_pulls_the_release_and_restarts_like_the_tray(release, restarts, capsys):
+    from evowiki_run import update
+    publish, user = release
+    _publish(publish, "0.1.2", tray=True)
+    assert update(user, 8003) == 0
+    assert restarts == [["down", "--db", "--port", "8003"], ["up", "--port", "8003"]]
+    assert 'version = "0.1.2"' in (user / "pyproject.toml").read_text(encoding="utf-8")
+    assert (user / "EvoWiki.exe").read_bytes() == b"tray 0.1.2"
+    assert [p.read_bytes() for p in (user / ".evowiki-run").glob("EvoWiki-previous-*.exe")] == [b"tray 0.1.1"]
+    out = capsys.readouterr().out
+    assert "已从 0.1.1 更新到 0.1.2，正在重启服务" in out
+    assert out.strip().splitlines()[-1] == "已更新到 0.1.2，服务已重启。托盘程序已更新，重新打开 EvoWiki.exe 后生效"
+
+
+def test_update_already_current_does_not_restart(release, restarts, capsys):
+    from evowiki_run import update
+    assert update(release[1], 8002) == 0
+    assert restarts == []
+    assert capsys.readouterr().out.strip() == "已是最新版本（0.1.1）"
+
+
+def test_update_refuses_local_changes_without_touching_them(release, restarts):
+    from evowiki_run import UpdateFailed, update
+    publish, user = release
+    _publish(publish, "0.1.2", tray=False)
+    (user / "pyproject.toml").write_text("mine", encoding="utf-8")
+    with pytest.raises(UpdateFailed, match="以下文件有本地修改，没有更新：pyproject.toml"):
+        update(user, 8002)
+    assert (user / "pyproject.toml").read_text(encoding="utf-8") == "mine" and restarts == []
+
+
+def test_update_outside_a_clone_or_offline_says_why(release, tmp_path, restarts):
+    from evowiki_run import UpdateFailed, update
+    plain = tmp_path / "download"
+    plain.mkdir()
+    with pytest.raises(UpdateFailed, match="不是用 git clone 安装的目录"):
+        update(plain, 8002)
+    _git(release[1], "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    with pytest.raises(UpdateFailed, match="无法从远程仓库获取更新，请检查网络后重试"):
+        update(release[1], 8002)
+    assert restarts == []

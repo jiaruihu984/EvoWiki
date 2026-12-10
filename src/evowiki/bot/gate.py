@@ -62,17 +62,17 @@ def _gate(intent: Intent, ctx: GateContext) -> GateDecision:
     on_page = intent.placement == "page"
     placed, cap = ((ctx.placed_on_page, s.page_cap) if on_page else (ctx.placed_today, s.today_cap))
     if placed >= cap:
-        return GateDecision("skip", "cap_reached", f"这一页今天的提示已达 {cap} 条上限" if on_page
-                            else f"今天的待办已达 {cap} 项上限")
+        return GateDecision("skip", "cap_reached", f"本页今日提示已达 {cap} 条上限" if on_page
+                            else f"今日待办已达 {cap} 项上限")
     cooldown = timedelta(hours=s.cooldown_hours)
     if ctx.last_suggested_at is not None and ctx.now - ctx.last_suggested_at < cooldown:
         return GateDecision("skip", "cooldown", md_hm(
-            ctx.last_suggested_at + cooldown, s.timezone) + " 之后再提醒")
+            ctx.last_suggested_at + cooldown, s.timezone) + " 后再提醒")
     until = suppressed_until(ctx.counters, cooldown)
     if until is not None and until > ctx.now:
         return GateDecision("skip", "suppressed",
-                            f"你点过「不感兴趣」，{md(until, s.timezone)} 前不再安排")
-    return GateDecision("pass", None, f"这一页今天第 {placed + 1} / {cap} 条" if on_page
+                            f"你已标记「不感兴趣」，{md(until, s.timezone)} 前不再安排")
+    return GateDecision("pass", None, f"本页今日第 {placed + 1} / {cap} 条" if on_page
                         else f"今日第 {placed + 1} / {cap} 项")
 
 

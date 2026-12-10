@@ -65,7 +65,7 @@ describe("placement", () => {
   });
   it("writingPageIds: the notes whose status is writing", async () => {
     const files = new Map([
-      ["EvoWiki/a.md", renderWikiNote({ ...input("p1", "a"), writing: true }).markdown],
+      ["EvoWiki/a.md", renderWikiNote({ ...input("p1", "a"), status: "writing" }).markdown],
       ["EvoWiki/b.md", renderWikiNote(input("p2", "b")).markdown],
     ]);
     const store = { listMarkdown: () => [...files.keys()].sort(), read: (p: string) => Promise.resolve(files.get(p)!) };

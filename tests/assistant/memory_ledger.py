@@ -48,6 +48,11 @@ class MemoryLedger:
                 if r.user_id == user_id and (status is None or r.status == status)]
         return rows[:limit]
 
+    def waiting_facts(self, user_id: str, section: str) -> list[ActionRow]:
+        return [r for r in reversed(self.rows.values()) if r.user_id == user_id
+                and r.status == "proposed" and r.kind == "profile_fact"
+                and r.content["section"] == section]
+
     def record(self, user_id: str, **kw: Any) -> None:
         kw.pop("wiki_event_ids", None)
         kw.pop("undo", None)
@@ -59,6 +64,17 @@ class MemoryLedger:
                 **kw: Any) -> ActionRow:
         return self._new(user_id, status="approved" if approved_now else "proposed",
                          level=level, **kw)
+
+    def propose_replacing(self, user_id: str, old_action_id: str, *, detail: str,
+                          **kw: Any) -> ActionRow:
+        old = self.get(user_id, old_action_id)
+        if old is None:
+            raise LookupError(old_action_id)
+        if old.status != "proposed":
+            raise NotDecidable(f"这条改动{old.status}，不能再换")
+        row = self.propose(user_id, **kw)
+        self.rows[old_action_id] = replace(old, status="rejected", detail=detail)
+        return row
 
     def approve(self, user_id: str, action_id: str, *, draft: dict | None = None) -> ActionRow:
         row = self.get(user_id, action_id)

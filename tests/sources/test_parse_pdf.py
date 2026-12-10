@@ -65,13 +65,13 @@ def test_mixed_scan_pages_5_to_14_are_unreadable() -> None:
 def test_encrypted_pdf_raises_user_facing_error() -> None:
     with pytest.raises(ParseError) as exc:
         parse_pdf(_read("encrypted.pdf"), title_hint="encrypted")
-    assert str(exc.value) == "这个文件打不开（加了密码？）"
+    assert str(exc.value) == "无法打开该文件（可能已加密）"
 
 
 def test_broken_pdf_raises_user_facing_error() -> None:
     with pytest.raises(ParseError) as exc:
         parse_pdf(_read("broken.pdf"), title_hint="broken")
-    assert str(exc.value) == "这个文件打不开（文件可能损坏）"
+    assert str(exc.value) == "无法打开该文件（可能已损坏）"
 
 
 def test_not_a_pdf_raises_parse_error() -> None:

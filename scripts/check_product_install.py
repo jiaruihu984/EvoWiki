@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+from evowiki_args import DEFAULT_VAULT_NAME
 from uv_args import env_file_arg
 
 REPLY = "Installation smoke check complete."
@@ -102,10 +103,10 @@ def verify_identity(root: Path, base: str, commit: str):
     assert health["commit"] == commit, health
     assert Path(health["instance_root"]).resolve() == root
     # Match the product health contract (routes_health.py and evowiki_ctl.py).
-    assert health["protocol_version"] == 3 and not health["drained"]
+    assert health["protocol_version"] == 4 and not health["drained"]
     assert request(base, "/health/ready")["ok"] is True
     source = root / "obsidian-plugin"
-    target = root / ".evowiki-vault" / ".obsidian" / "plugins" / "evowiki"
+    target = root / DEFAULT_VAULT_NAME / ".obsidian" / "plugins" / "evowiki"
     for name in ("main.js", "manifest.json", "styles.css"):
         assert (target / name).stat().st_size > 0
         assert hashlib.sha256((source / name).read_bytes()).digest() == hashlib.sha256(
@@ -125,7 +126,7 @@ def bootstrap_config(root: Path) -> dict[str, str]:
     if (config.get("ANTHROPIC_API_KEY") != "ci-local-model-only"
             or config.get("DEEPSEEK_API_KEY") != ""
             or config.get("TAVILY_API_KEY") != ""
-            or config.get("EVOWIKI_VAULT") != (root / ".evowiki-vault").as_posix()):
+            or config.get("EVOWIKI_VAULT") != (root / DEFAULT_VAULT_NAME).as_posix()):
         raise RuntimeError("Resume requires the check's original synthetic configuration.")
     return config
 
@@ -190,7 +191,7 @@ def run(root: Path, *, timeout: int, resume_bootstrap: bool = False,
         config = saved_config or {
             "EVOWIKI_DATABASE_URL": f"postgresql://evowiki_app:@127.0.0.1:{db_port}/postgres",
             "EVOWIKI_ADMIN_DATABASE_URL": f"postgresql://postgres:@127.0.0.1:{db_port}/postgres",
-            "EVOWIKI_VAULT": (root / ".evowiki-vault").as_posix(),
+            "EVOWIKI_VAULT": (root / DEFAULT_VAULT_NAME).as_posix(),
             "ANTHROPIC_API_KEY": "ci-local-model-only", "DEEPSEEK_API_KEY": "",
             "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_port}",
             "EVOWIKI_RUNTIME_PROVIDER": "anthropic", "EVOWIKI_EMBED_PROVIDERS": "cpu",
@@ -234,7 +235,7 @@ def run(root: Path, *, timeout: int, resume_bootstrap: bool = False,
         restored = request(base, f"/assistant/sessions/{sid}")
         assert restored["messages"][0]["text"].startswith("Reply with")
         assert restored["messages"][1]["text"] == REPLY
-        vault = root / ".evowiki-vault"
+        vault = root / DEFAULT_VAULT_NAME
         note = vault / "个人笔记 smoke.md"
         note.write_text("Personal installation note.\n", encoding="utf-8")
         plugin = vault / ".obsidian" / "plugins" / "evowiki"

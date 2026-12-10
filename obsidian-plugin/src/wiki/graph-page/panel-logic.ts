@@ -26,7 +26,7 @@ export function cardButtons(n: SceneNode, goal: GoalOut | null): CardButtons {
   return { want: !n.child && goal !== null && goal.path_id !== null && !inPath };
 }
 
-/** 拆成多页 is offered for a row with a node, until the node's page was opened; a one-node row's node must be splittable. */
+/** 拆分为多页 is offered for a row with a node, until the node's page was opened; a one-node row's node must be splittable. */
 export function canSplitRow(row: PathItemOut, nodeCanSplit: boolean): boolean {
   if (row.node_ids.length === 0 || row.opened === true) return false;
   return row.node_ids.length > 1 || nodeCanSplit;
@@ -59,7 +59,7 @@ export function coverParts(goal: { sources?: readonly GoalSourceOut[] }): string
   return (goal.sources ?? []).flatMap((s) => (s.deleted ? [GRAPH_COPY.deletedTitle(s.title)] : s.uncovered));
 }
 
-/** The whole bottom line, or "" when every section has a page: 「资料里这几节没讲：前言、附录 B」. */
+/** The whole bottom line, or "" when every section has a page: 「资料中以下几节未涉及：前言、附录 B」. */
 export function coverLine(goal: { sources?: readonly GoalSourceOut[] }): string {
   const parts = coverParts(goal);
   return parts.length ? GRAPH_COPY.uncoveredLead + parts.join("、") : "";

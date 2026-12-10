@@ -171,8 +171,8 @@ def test_evidence_only_spends_candidate_replays_on_cases_with_a_baseline():
 
 
 @pytest.mark.parametrize(("judged", "regression", "status", "reason"), [
-    ("fail", Regression(fixed=("a", "b"), gained=6, p=0.016), "asked", "修好了 2 条"),
-    ("pass", Regression(broken=("c",)), "failed", "红线用例变差了：c"),
+    ("fail", Regression(fixed=("a", "b"), gained=6, p=0.016), "asked", "修复了 2 条"),
+    ("pass", Regression(broken=("c",)), "failed", "红线用例表现下降：c"),
     ("fail", Regression(), "failed", "裁判的结论"),            # nothing moved: the judge's verdict
     ("pass", Regression(), "asked", "裁判的结论"),             # content only, nothing broken
 ])
@@ -246,7 +246,7 @@ def test_the_chat_quiz_cannot_beat_the_candidate_that_calls_the_tool(pool):
     """The judge prefers the current text; real turns say the candidate restored the task."""
     env = _chat_quiz_env(pool, judge=prefer("现行"), regression=lambda *a: RESTORED)
     r = env.run(manual=True)
-    assert r.status == "asked" and "修好了 3 条" in r.reason
+    assert r.status == "asked" and "修复了 3 条" in r.reason
     gate = _gate(env)
     assert gate["layers"]["task"]["outcome"] == "restored"
     assert gate["layers"]["content"]["from"] == "replay"
@@ -409,7 +409,7 @@ def test_no_case_for_the_feedback_is_too_little_evidence_and_runs_nothing(pool):
     env = _chat_quiz_env(pool, judge=prefer("候选"), regression=lambda *a: runs.append(a) or RESTORED)
     env.deps = replace(env.deps, relevant=lambda fb: ())
     r = env.run(manual=True)
-    assert r.status == "thin" and "没有对应这条反馈的用例" in r.reason and not runs
+    assert r.status == "thin" and "没有与该反馈对应的用例" in r.reason and not runs
 
 
 def test_one_correction_is_a_signal_and_three_of_a_kind_are_worth_a_round():

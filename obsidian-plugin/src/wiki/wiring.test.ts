@@ -10,7 +10,7 @@ import { createDemoFixture } from "./fixtures-demo";
 import type { WikiNoteInput } from "./note";
 import { renderWikiNote, WIKI_END } from "./note/format";
 import {
-  findClaimingNote, findWikiNote, makeAssetFetcher, makeWikiController, type WikiWiringDeps, wikiActions, wikiHandEdit, wikiNoteEdited, openEvoWikiSettings, OPEN_SETTINGS_COMMAND,
+  findClaimingNote, findWikiNote, makeAssetFetcher, makeWikiController, type WikiWiringDeps, wikiActions, wikiHandEdit, wikiNoteEdited, openEvoWikiSettings, OPEN_SETTINGS_COMMAND, takeSettingsFocus,
 } from "./wiring";
 import { syncWithVault, type WikiNoteVault } from "./note/sync";
 import { IDLE_MS, skeleton } from "./writes-watcher";
@@ -81,14 +81,14 @@ describe("the note's tree row", () => {
     const r = rig({ files: { "EvoWiki/T.md": renderWikiNote(INPUT).markdown } });
     const page = skeleton({ page_id: "p1", title: "T", folder: "", parent_name: "", trashed: false, organized: true });
     const syncWikiNote = vi.fn<WikiWiringDeps["syncWikiNote"]>().mockResolvedValueOnce("dirty").mockResolvedValue("updated");
-    const http: WikiHttp = { request: async ({ url }) => {
+    const http: WikiHttp = { request: ({ url }) => {
       const path = new URL(url);
       let out: unknown;
       if (path.pathname === "/wiki/writes") out = [];
       else if (path.pathname === "/wiki/pages/p1") out = page;
       else if (path.pathname === "/wiki/changes" && path.search === "?since=4") out = { seq: 4, pages: [], truncated: false };
       else throw new Error(url);
-      return { status: 200, text: JSON.stringify(out) };
+      return Promise.resolve({ status: 200, text: JSON.stringify(out) });
     } };
     const c = makeWikiController({ ...r.d, http, syncWikiNote, changeCursor: { load: () => 4, save: vi.fn() } }, false);
     try {
@@ -96,11 +96,11 @@ describe("the note's tree row", () => {
       c.writesFeed().track({ due: () => null, poll: () => undefined });
       await vi.advanceTimersByTimeAsync(0);
       await vi.advanceTimersByTimeAsync(IDLE_MS);
-      expect(syncWikiNote.mock.calls.map(([, , input]) => [input.pageId, input.writing])).toEqual([["p1", true], ["p1", undefined]]);
+      expect(syncWikiNote.mock.calls.map(([, , input]) => [input.pageId, input.status])).toEqual([["p1", "writing"], ["p1", undefined]]);
     } finally { c.dispose(); }
   });
 
-  it("a streamed sync carries writing: true and marks the file's tree row; the full sync clears it", async () => {
+  it("a streamed sync carries the writing status and marks the file's tree row; the full sync clears it", async () => {
     document.body.replaceChildren();
     const row = document.createElement("div");
     row.className = "nav-file-title";
@@ -111,10 +111,10 @@ describe("the note's tree row", () => {
     const sync = depsOf(c).sync!;
     const run = (i: WikiNoteInput, o?: { partial?: boolean }) => sync.run(i, o);
     await run(INPUT, { partial: true });
-    expect(r.syncWikiNote.mock.calls[0]![2].writing).toBe(true);
-    expect(row.querySelector(".ew-writing-mark")?.textContent).toBe("生成中");
+    expect(r.syncWikiNote.mock.calls[0]![2].status).toBe("writing");
+    expect(row.querySelector(".ew-writing-mark")?.textContent).toBe("正在生成");
     await run(INPUT);
-    expect(r.syncWikiNote.mock.calls[1]![2].writing).toBeUndefined();
+    expect(r.syncWikiNote.mock.calls[1]![2].status).toBeUndefined();
     expect(row.querySelector(".ew-writing-mark")).toBeNull();
     document.body.replaceChildren();
   });
@@ -366,6 +366,13 @@ describe("openEvoWikiSettings (个性化 · 去设置里改)", () => {
     expect(setting.open).not.toHaveBeenCalled();
   });
 
+  it("a budget link's 设置 hands the command the 费用上限 field to land on, once", () => {
+    const executeCommandById = vi.fn(() => { expect(takeSettingsFocus()).toBe("usage-limit"); return true; });
+    openEvoWikiSettings({ commands: { commands: { [OPEN_SETTINGS_COMMAND]: {} }, executeCommandById } } as unknown as App, "usage-limit");
+    expect(executeCommandById).toHaveBeenCalled();
+    expect(takeSettingsFocus()).toBeUndefined();
+  });
+
   it("otherwise opens Obsidian's settings on the EvoWiki tab", () => {
     const executeCommandById = vi.fn(() => true);
     const setting = { open: vi.fn(), openTabById: vi.fn() };
@@ -379,7 +386,6 @@ describe("openEvoWikiSettings (个性化 · 去设置里改)", () => {
 
 describe("wikiActions", () => {
   const ARGS: Record<keyof WikiActions, unknown[]> = {
-    inspectSource: ["s1", "Paper"],
     followup: [{ kind: "check", pageId: "p", pageTitle: "t", sid: "s", idk: false }, "slip"],
     answerConfirm: ["fu1", 2], reteach: ["fu1"], confirmUnclear: ["fu1"],
     setTab: ["k"], retryConnection: [], continueLearning: [], answerReviewFirst: [{ node_id: "n", name: "x", page_id: null, page_title: "" }, "skip"], setLearnTopic: ["t"], openLearnNew: ["y"], openWikiPage: ["p1"], openRevise: ["p1"], goToChange: ["p1", "s2"], openPath: ["path1"], pathNext: [], pathDone: [2], revealCue: ["c|a"], gradeReview: ["c|a", "fuzzy"],
@@ -388,9 +394,9 @@ describe("wikiActions", () => {
     retry: [{ kind: "organize" }], jumpToSection: ["s1"], setRsiSwitch: [true], reloadRsi: [], undoPatch: ["pb3"], approvePatch: ["forgep:c1"], discardPatch: ["forgep:c1"],selectCell: ["c|a"], declareCell: ["c|a", "know"],
     sourcesAdd: [[]], loadEngine: [], openSettings: [], openPrompt: ["rules"], openProfile: [], moreReview: [],
     botStart: ["review"], botNotInterested: ["sg1"], botGoConfirm: ["sg1"], botDecide: ["act1", "approve", "v1"], botToggleWhy: ["s:sg1"],
-    botSaveSettings: [{ today_cap: 3 }], botPause: ["tomorrow"], botChip: ["sg_chat"], closeCelebrate: [],
+    reviseRedraft: ["act1", "v1"], botSaveSettings: [{ today_cap: 3 }], botPause: ["tomorrow"], botChip: ["sg_chat"], closeCelebrate: [],
     sourceStartRename: ["s1"], sourceSetRenameDraft: ["x"], sourceCommitRename: [],
-    sourceCancelRename: [], sourceAskDelete: ["s1"], sourceCancelDelete: [], sourceConfirmDelete: ["s1"], sourceOpen: ["s1"], sourceRetryFollow: ["s1"], sourceRetryImport: ["s1"], sourcesReload: [],
+    sourceCancelRename: [], sourceAskDelete: ["s1"], sourceCancelDelete: [], sourceConfirmDelete: ["s1"], sourceOpen: ["s1"], sourceRetryFollow: ["s1"], sourceRetryImport: ["s1"], sourceRetryExam: ["s1"], sourcesReload: [],
     personalView: [{ log: true }], prefDraft: ["p:q1", "x"], prefAdopt: ["q1", "x"], prefReject: ["q1"], prefSave: ["a1", "y"], prefRemove: ["a1"], prefRestore: ["z"], resolveConflicts: [], reloadConflicts: [],
   };
 

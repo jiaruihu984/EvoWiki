@@ -36,7 +36,7 @@ import { FakeWikiApi, provenanceOf, type RuleKind } from "./fake";
 import { demoBotData } from "./fixtures-demo-bot";
 import { DEMO_IX_HTML } from "./fixtures-demo-ix";
 import { DEMO_IMG_B64 } from "./fixtures-demo-img";
-import { DEMO_EXAM_ASSET, DEMO_EXAM_JSON, demoPageExam } from "./exam/exam-fixture";
+import { ExamStore, demoPageExam } from "./exam/exam-fixture";
 import { embedBlock, outcomePoint, sha256Hex } from "./fixtures";
 import {
   type AnswersIn, type AssetMeta, type Band,
@@ -65,7 +65,7 @@ import type { UsageOut, UsageSettingsIn, UsageSettingsOut } from "../generated/s
 /** The plugin-data value that switches the fixture on. */
 export const DEMO_FIXTURE = "demo" as const;
 /** layer2.outcomes.effect_line of a change the user undid (the backend's final point note user_undo). */
-const USER_UNDO_LINE = "你撤销了";
+const USER_UNDO_LINE = "你已撤销";
 export type FixtureName = typeof DEMO_FIXTURE;
 
 // ---------------------------------------------------------------- K
@@ -289,14 +289,14 @@ const daysAgo = (now: Date, days: number, h = 12, m = 0): string => {
 export function demoRsiLog(now: Date): RsiChangeOut[] {
   const rule = { kind: "", rule_before: "", rule_after: "" };
   return [
-    rsiRow({ patch_id: "forgep:demo-1", track: "H", status: "awaiting_user", at: daysAgo(now, 0, 9), summary: "等你审阅的代码改动：交互块渲染前规范化",
+    rsiRow({ patch_id: "forgep:demo-1", track: "H", status: "awaiting_user", at: daysAgo(now, 0, 9), summary: "待审阅的代码改动：交互块渲染前规范化",
       why: "重放 3 节赢 3 节，平 1 节；测试 12 个全过，改了 2 个文件 18 行", ...rule, target: "代码" }),
     rsiRow({ patch_id: "pg-demo-1", track: "G", status: "personal_accepted", at: daysAgo(now, 0, 8, 30), summary: "把「方差」和「协方差」放进主题「统计」",
       why: "它们都是 PCA 要先学的", ...rule, can_undo: true, target: "知识库" }),
     rsiRow({ patch_id: "pb-demo-6", status: "personal_accepted", at: daysAgo(now, 0, 8, 20), summary: "新增偏好「页面里多配几个能动手的交互组件」",
       why: "你说过「这页没有组件，我喜欢组件多一点的界面」", rule_after: "页面里多配几个能动手的交互组件", can_undo: true }),
     rsiRow({ patch_id: "forge:demo-1", track: "H", status: "personal_accepted", at: daysAgo(now, 0, 8, 10), summary: "新增了工具「判断方程式是否配平」：写化学方程式的页面会先自动检查配平，再放进页面",
-      why: "你两次指出方程式没配平。试写 3 节，用这个工具的都写得更好；造工具花了 $0.03", ...rule, target: "工具", tool_live: true }),
+      why: "你两次指出方程式没配平。试写 3 节，用这个工具的都写得更好；造工具已花费 $0.03", ...rule, target: "工具", tool_live: true }),
     rsiRow({ patch_id: "pb-demo-2", status: "rolled_back", at: daysAgo(now, 1), summary: "AI 撤回偏好「每页开头先列出要用到的旧知识」",
       why: "开头太长，看得费劲", rule_after: "每页开头先列出要用到的旧知识", outcome: "harmful",
       effect: [outcomePoint("pb-demo-2", daysAgo(now, 2), "pending"), outcomePoint("pb-demo-2", daysAgo(now, 1), "harmful")],
@@ -431,7 +431,7 @@ export class DemoWikiApi implements WikiApi {
   private readonly declared = new Map<string, Declared>();
   private readonly pages: Record<DemoPageId, PageRec> = { p1: freshP1(), p2: freshP2() };
   private current: DemoPageId | null = null;
-  private readonly exam: PageExamOut = demoPageExam();
+  private readonly exam = new ExamStore(demoPageExam());
   private readonly graded = new Set<string>();
   private readonly removedCards = new Set<string>();
   private readonly answers: AnswerRec[] = [];
@@ -500,7 +500,6 @@ export class DemoWikiApi implements WikiApi {
   assetGenerated(text: string, kind: "evoui" | "html"): Promise<{ generated: boolean }> { return this.run("assetGenerated", [text, kind], () => ({ generated: true })); }
   assetMeta(assetId: string): Promise<AssetMeta> {
     return this.run("assetMeta", [assetId], () => {
-      if (assetId === DEMO_EXAM_ASSET.asset_id) return DEMO_EXAM_ASSET;
       if (assetId === DEMO_IMG_ASSET.asset_id) return DEMO_IMG_ASSET;
       if (assetId !== DEMO_IX_ASSET.asset_id) throw http(404, "没有这个交互");
       return DEMO_IX_ASSET;
@@ -508,7 +507,6 @@ export class DemoWikiApi implements WikiApi {
   }
   assetHtml(assetId: string): Promise<string> {
     return this.run("assetHtml", [assetId], () => {
-      if (assetId === DEMO_EXAM_ASSET.asset_id) return DEMO_EXAM_JSON;
       if (assetId === DEMO_IMG_ASSET.asset_id) return DEMO_IMG_B64;
       if (assetId !== DEMO_IX_ASSET.asset_id) throw http(404, "没有这个交互");
       return DEMO_IX_HTML;
@@ -654,7 +652,7 @@ export class DemoWikiApi implements WikiApi {
       if ("grade" in body) {
         const to: Band = body.grade === "recalled" ? "known" : body.grade === "fuzzy" ? "likely" : "shaky";
         this.bands.set(card.cell, to);
-        // 忘了 / 模糊 is a miss the card follows up (现在会了 / 还没掌握), as a 不知道 answer is.
+        // 忘了 / 模糊 is a miss the card follows up (现已掌握 / 尚未掌握), as a 不知道 answer is.
         const missRef = body.grade === "recalled" ? "" : this.answer(card.pageId, card.sid, card.cell, card.stem, card.options, card.correct, IDK, card.heading);
         return { band: { cell: card.cell, from, to }, correct: null, correct_index: null, page_id: card.pageId, change: noChange(), answer_ref: missRef, misconception: null };
       }
@@ -676,7 +674,7 @@ export class DemoWikiApi implements WikiApi {
       if (!a) throw http(404, "这一段没有找到这次作答");
       const confidence = (CONFIDENCE_CHOICES as readonly string[]).includes(body.choice);
       if ((a.choice === a.correct) !== confidence) throw http(422, confidence ? "这次作答没有答对" : "这次作答没有答错");
-      if (a.followed) throw http(409, "这道题已经选过了");
+      if (a.followed) throw new ApiError(409, "这道题已选择过「为什么答错」", "followup_already");
       if (body.choice === "slip" && a.choice === IDK) throw http(422, "选了「不知道」不算粗心");
       a.followed = true;
       const id = `fu-demo-${++this.seq}`;
@@ -688,7 +686,7 @@ export class DemoWikiApi implements WikiApi {
       if (body.choice === "unclear") {
         // followups(): 「去复习：<page> · <section>」 and the question handed to the assistant.
         const review: ReviewTargetOut = { page_id: a.pageId, page_title: DEMO_PAGES[a.pageId].title, section_id: a.sid === "s2c" ? "s2" : a.sid, heading: a.heading };
-        const text = `题目：${a.stem}\n我选的：${a.choice === IDK ? "不知道" : a.options[a.choice] ?? ""}\n正确答案：${a.options[a.correct] ?? ""}`;
+        const text = `题目：${a.stem}\n我的选择：${a.choice === IDK ? "不知道" : a.options[a.choice] ?? ""}\n正确答案：${a.options[a.correct] ?? ""}`;
         return { ...base, status: "done", confirm_due: null, band, review, quote: { kind: "wrong_answer", text, heading: a.heading }, signal_id: `sig-demo-${this.seq}` };
       }
       // 粗心选错了 / 我学会了: confirmCard() is due at once (TODAY.confirms = 1).
@@ -725,7 +723,7 @@ export class DemoWikiApi implements WikiApi {
     return this.run("pathPageDone", [pathId, index], () => {
       const pg = PATH_PAGES[index - 1];
       if (pathId !== PATH_ID || pg === undefined) throw http(404, "找不到这一页");
-      if (pg.page === null) throw http(409, "这一页还没开始");
+      if (pg.page === null) throw http(409, "本页尚未开始");
       this.pages[pg.page].done = true;
       return { path: this.pathOut(pathId), done: {} };
     });
@@ -847,7 +845,7 @@ export class DemoWikiApi implements WikiApi {
   seedWritingRun(at: Date, sec: number): void {
     const cost = +(0.009 + 0.016 * sec).toFixed(3);
     this.rest.putActivity({ trigger_id: null, run_id: "wr_demo_p6", kind: "idle_write", title: "写「降维丢了多少信息」", reason: "降维丢了多少信息",
-      at: at.toISOString(), gate_outcome: "pass", gate_reason: null, gate_detail: "通过：空闲时写页面开着，没有别的页面在写", result: "writing",
+      at: at.toISOString(), gate_outcome: "pass", gate_reason: null, gate_detail: "通过：已开启空闲时生成页面，且无其他页面正在生成", result: "writing",
       suggestion_title: null, suggestion_status: null, cost_usd: cost, page_id: null,
       write: { page_id: "p6", title: "降维丢了多少信息", folder: "降维", goal: "学会 PCA", n: 4, asked: null, origin: "idle", action_id: null,
         can_undo: false, undone: false, opened: false, calls: 0, outline_calls: 1, section_calls: sec } });
@@ -900,18 +898,13 @@ export class DemoWikiApi implements WikiApi {
 
   // ---- 真题 (app.js EXAM): page p2 has the 真题练习 block; a report marks the item done, a second one is a duplicate
   pageExam(pageId: string): Promise<PageExamOut> {
-    return this.run("pageExam", [pageId], () => (pageId === "p2" ? this.exam
-      : { asset_id: null, quiz_count: 0, open_items: [], sources: [], frequent: false }));
+    return this.run("pageExam", [pageId], () => (pageId === "p2" ? this.exam.view() : { items: [], sources: [], frequent: false }));
   }
   examSelf(itemId: string, result: ExamSelfIn["result"]): Promise<ExamSelfOut> {
-    return this.run("examSelf", [itemId, result], () => {
-      const it = this.exam.open_items.find((x) => x.item_id === itemId);
-      if (it === undefined) throw http(404, "没有这道题");
-      if (result !== "done" && !it.has_key) throw http(422, "这道题没有答案，只能标做完");
-      if (it.done) return { status: "duplicate" as const };
-      it.done = true;
-      return { status: result === "done" ? "done" as const : "score" as const };
-    });
+    return this.run("examSelf", [itemId, result], () => this.exam.self(itemId, result));
+  }
+  examAnswer(itemId: string, choice: number[]): Promise<ExamSelfOut> {
+    return this.run("examAnswer", [itemId, choice], () => this.exam.answer(itemId, choice));
   }
 
   /** The assistant's 加进去 (DemoAssistantApi.decide): app.js adds 「为什么 A v 是 [0, 3]」 after 「特征值和特征向量」. */
@@ -978,7 +971,7 @@ export class DemoWikiApi implements WikiApi {
     const onPage = this.current !== null && this.pages[this.current].sections.some((s) => s.cells.includes(cellOfConcept(id)));
     return { id, name: c.name, role: null, aspects: ["term"], prereqs: [...c.pre], on_current_page: onPage, cells: [this.belief(cellOfConcept(id))], notes: [] };
   }
-  /** The page that teaches a concept, when the demo has it (p3 / p4 are not pages here: 「还没有讲它的页」). */
+  /** The page that teaches a concept, when the demo has it (p3 / p4 are not pages here: 「暂无讲解该内容的页面」). */
   private conceptPage(id: string): string | null {
     const p = DEMO_K.concepts[id]?.page ?? null;
     return p === "p1" || p === "p2" ? p : null;
@@ -992,7 +985,7 @@ export class DemoWikiApi implements WikiApi {
   }
   private pageOut(p: PageRec): PageOut {
     const meta = DEMO_PAGES[p.id];
-    return { page_id: p.id, next_step: this.demoStep(p.id), title: meta.title, folder: "", parent_name: "", trashed: false, goal: meta.goal, organized: true, source: "organizer", profile: "", assumed: [],
+    return { page_id: p.id, next_step: this.demoStep(p.id), write: null, title: meta.title, folder: "", parent_name: "", trashed: false, goal: meta.goal, organized: true, source: "organizer", profile: "", assumed: [],
       sections: p.sections.map((s) => this.sectionOut(s)), diff: null, unresolved_conflicts: [], conflicts: [], budget_exceeded: false,
       collapsed: false, can_shelve: false, written_for: "", goal_notes: [], shelf_line: "", done: p.done, llm_calls: 0,
       writer: { model: "demo", at: localNoon(10, 10), cost_usd: 0, fallback_reason: null },
@@ -1078,19 +1071,19 @@ export const DEMO_SESSION: SessionOut = {
       text: "「特征」在这里是「本身固有的」意思。一个矩阵代表一种变换，它的特征向量是这个变换里方向不变的那些方向，特征值是这些方向被拉长的倍数。〔讲义 p.12｜12｜demo：「方向不变、只是变长或变短」〕\n\n这两样东西只取决于矩阵自己，换个坐标系看也不变，所以说它们刻画了这个矩阵的「特征」。〔讲义 p.40｜未核对：「特征值是矩阵固有的量」〕",
       sources: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }],
       tools: [{ call_id: "d1", name: "search_wiki", effect: "read", summary: "特征值 特征", ok: true, sources: [],
-        label: "在 Wiki 里搜了「特征值 特征」 · 没找到", group: "search_wiki", group_label: "在 Wiki 里搜了 {n} 次", items: [], refs: [] },
+        label: "已搜索 Wiki：特征值 特征 · 无结果", group: "search_wiki", group_label: "已搜索 Wiki {n} 次", items: [], refs: [] },
       { call_id: "d2", name: "read_page", effect: "read", summary: "pca（2/4）", ok: true, sources: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }],
-        label: "读了《pca（2/4）》", group: "read_page", group_label: "读了 {k} 页", items: ["pca（2/4）"], refs: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }] }], proposals: [], actions: [], selection: null, attachments: [], rating: null },
+        label: "已读取《pca（2/4）》", group: "read_page", group_label: "已读取 {k} 页", items: ["pca（2/4）"], refs: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }] }], proposals: [], actions: [], selection: null, attachments: [], rating: null },
   ], decisions: [], proposals: [], actions: [],
 };
 /** assistantView()'s send(): the tools, the two paragraphs, the source and the 加进去 proposal. */
 export const DEMO_ANSWER_EVENTS: AssistantEvent[] = [
-  { type: "tool_start", call_id: "d1", name: "search_wiki", effect: "read", summary: "", label: "正在你的 Wiki 里查找" },
-  { type: "tool_end", call_id: "d1", ok: true, sources: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }], label: "在 Wiki 里搜了 · 1 页", group: "search_wiki",
-    group_label: "在 Wiki 里搜了 {n} 次", items: ["pca（2/4）"], refs: [] },
-  { type: "tool_start", call_id: "d2", name: "read_page", effect: "read", summary: "pca（2/4）", label: "正在读《pca（2/4）》" },
-  { type: "tool_end", call_id: "d2", ok: true, sources: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }], label: "读了《pca（2/4）》", group: "read_page",
-    group_label: "读了 {k} 页", items: ["pca（2/4）"], refs: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }] },
+  { type: "tool_start", call_id: "d1", name: "search_wiki", effect: "read", summary: "", label: "正在搜索 Wiki" },
+  { type: "tool_end", call_id: "d1", ok: true, sources: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }], label: "已搜索 Wiki · 1 页", group: "search_wiki",
+    group_label: "已搜索 Wiki {n} 次", items: ["pca（2/4）"], refs: [] },
+  { type: "tool_start", call_id: "d2", name: "read_page", effect: "read", summary: "pca（2/4）", label: "正在读取《pca（2/4）》" },
+  { type: "tool_end", call_id: "d2", ok: true, sources: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }], label: "已读取《pca（2/4）》", group: "read_page",
+    group_label: "已读取 {k} 页", items: ["pca（2/4）"], refs: [{ title: "pca（2/4）", page_id: "p2", url: null, segment_id: null, source_id: null, source_page: null }] },
   { type: "text_delta", text: DEMO_MATRIX_SETUP, at: null },
   { type: "text_delta", text: `\n\n${DEMO_MATRIX_RESULT}\n\n${DEMO_MATRIX_ROWS}`, at: null },
   { type: "proposal", proposal_id: "pr-demo-1", draft: { kind: "add_section", cue: "", answer: "", page_id: "p2", section_id: null, heading: "为什么 A v 是 [0, 3]",

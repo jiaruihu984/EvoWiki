@@ -152,6 +152,7 @@ log = logging.getLogger("evowiki.deep.agent")
 MAX_REWRITES = 2               # write rounds: 0, then at most two more (no finish /
                                # the one self-check round)
 MAX_TOOL_CALLS = 80            # per write round
+MAX_IDENTICAL_FINISH_ERRORS = 3
 MAX_NUDGES = 2                 # replies without a tool call before the round is given up
 KEEP_READS = 3                 # turns a read result stays verbatim in the history (then stubbed)
 READ_TOOLS = frozenset({"read_spec", "read_page", "read_k", "list_sources", "read_source",
@@ -241,6 +242,8 @@ SECTION_IN_PROMPT = 2500       # chars of each written section the hook brief sh
 # the page workflow, and None means no forged tools this run (forge off, nothing opted in).
 ForgeHook = Callable[[Sequence[Tool], ToolContext], list[Tool]]
 ForgeOpener = Callable[[str, HarnessPack], "ForgeHook | None"]
+# model-facing: the must-fix line of a round after one whose replies kept being cut off
+TRUNCATED_ROUND = "上一轮的回复太长，被截断了；已写好的段落都保留着。每次回复只写一段，写完一段再写下一段"
 LLM_UNAVAILABLE = (MissingRecordingError, ProviderUnavailableError, ProviderOutputError,
                    LLMParseError)
 # model-facing only (approved 2026-10-21): the H9 before-write notes in every round's write prompt
@@ -858,9 +861,9 @@ def write_round(inp: RefineInput, ws: Workspace, gw: Gateway,
                 forge: ForgeHook | None = None,
                 on_outline: Outlined | None = None) -> RefineDraft | None:
     """One write round: the model ↔ tools loop until `finish` accepts a draft. None when the round
-    ends without one (tool cap, or the model stops calling tools). `pack`: the user's harness
-    pack, read once by `refine` (limits, elision, tool toggles / texts and thinking of every
-    round). `run_id`: the round's trace run in `trace` ("" = not traced). `notes` / `skills`: the
+    ends without one (tool cap, the same finish error three times in a row, or the model stops
+    calling tools). `pack`: the user's harness pack, read once by `refine` (limits, elision, tool
+    toggles / texts and thinking of every round). `run_id`: the round's trace run in `trace` ("" = not traced). `notes` / `skills`: the
     before-write notes and H8 values `refine` read once (see `write_prompt`). `reader`: the user's
     materials (list_sources / read_source / search_source); None = no material tools. `forge`: the
     run's forged tools after the built-ins (None = none; the list is then exactly the built-ins).
@@ -914,6 +917,10 @@ def _run_round(inp: RefineInput, gw: Gateway, account: Account | None, tools: Se
                      limits=apply.limits(pack, "deep", WRITER_LIMITS), request=request,
                      elide=apply.elide(pack, "deep", WRITER_ELIDE),
                      finished=finished,
+                     # a practice round has one thing to place: any tool failing the same way that
+                     # often is a dead end (the round ends without a draft, retryable)
+                     stop_on_repeated_error=("finish" if agent == "deep.write" else "*",
+                                             MAX_IDENTICAL_FINISH_ERRORS),
                      cancelled=lambda: cancel is not None and cancel.is_set(),
                      sent=lambda r: gw.as_sent(r, account, pack.guidance()), trace=trace, run_id=run_id)
     def converse(req: ChatRequest) -> tuple[ChatTurn, LLMCall]:
@@ -947,8 +954,10 @@ def _run_round(inp: RefineInput, gw: Gateway, account: Account | None, tools: Se
             raise RefineFailed("cancelled", "写作被取消") from exc
         raise
     if run_id:
-        trace.finish(run_id, stop=result.stop, error=None)
-    if result.stop == "no_tool_calls":
+        trace.finish(run_id, stop=result.stop, error=result.text if result.stop == "repeated_error" else None)
+    if result.stop == "repeated_error":
+        log.warning("refine %s round %d: a tool kept failing the same way: %s", inp.page_id, rnd, result.text)
+    elif result.stop == "no_tool_calls":
         log.warning("refine %s round %d: model stopped without finish", inp.page_id, rnd)
     elif result.stop != "finished":
         log.warning("refine %s round %d: tool cap reached without finish", inp.page_id, rnd)
@@ -996,7 +1005,7 @@ def _failure(exc: BaseException) -> RefineFailed:
         return exc
     info = classify(exc)
     if isinstance(exc, BudgetExceededError):
-        return RefineFailed("budget_exceeded", exc.line("这次没有写完"))
+        return RefineFailed("budget_exceeded", exc.line("本次未完成写作"))
     notice = notice_error(exc)
     if notice is not None and info.code == notice.code:     # llm_busy / llm_timeout
         return RefineFailed(notice.code, notice.user_text)
@@ -1223,6 +1232,15 @@ def refine(inp: RefineInput, gw: Gateway, account: Account | None, checker: Chec
                 draft = attempt(lambda g: round_on(g, rnd, must_fix),  # noqa: B023 - runs at once
                                 write_chain)
             except (BudgetExceededError, *LLM_UNAVAILABLE) as exc:
+                # replies that kept running out of output tokens: the sections written so far stay
+                # in `ws`, and the next round goes on from them writing less per reply (a round
+                # left), instead of failing the whole page
+                if (kept is None and not last and isinstance(exc, ProviderOutputError)
+                        and exc.status == "truncated"):
+                    log.warning("refine %s round %d: replies truncated again, next round",
+                                inp.page_id, rnd)
+                    must_fix = (TRUNCATED_ROUND,)
+                    continue
                 if kept is None:
                     raise
                 log.warning("refine %s round %d: self-check round failed (%s), keeping the "

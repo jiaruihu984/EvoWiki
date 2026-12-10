@@ -30,7 +30,7 @@ describe("收为参考卡 (the end block's action row)", () => {
     expect(h.api.calls[n]?.args).toEqual(["p1"]);
     expect(open()?.collapsed).toBe(true);
     expect(h.c.state.page.kind === "open" && h.c.state.page.status?.text.startsWith(WIKI_COPY.shelveDone)).toBe(true);
-    expect(shelveLink(b.el)).toBeNull();                 // a reference card offers 恢复成完整页 instead (the top line)
+    expect(shelveLink(b.el)).toBeNull();                 // a reference card offers 恢复为完整页 instead (the top line)
   });
 
   it("the controller sends nothing for a page the server does not offer it for", async () => {

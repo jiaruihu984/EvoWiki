@@ -31,8 +31,8 @@ from evowiki.wikiapp.preferences import PENDING_KIND, STATED_KIND
 from evowiki.wikiapp.repo import Commit, Snapshot
 from evowiki.wikiapp.teach import commit_spec
 
-GONE = "这条规则之后被改过或删掉了，不能撤销"
-NOT_PENDING = "这条规则已经不在等你确认了"
+GONE = "该规则此后已被修改或删除，无法撤销"
+NOT_PENDING = "该规则已不再等待确认"
 
 
 def _item(spec, item_id: str) -> SpecItem | None:
@@ -47,7 +47,7 @@ def _restore(old: SpecItem) -> tspec.AddRule:
 class PreferenceExecutor(_Graph):
     def revise(self, action: ActionRow, draft: Any) -> dict[str, Any]:
         if action.kind != PENDING_KIND:
-            raise ActionRefused("这条偏好已经记下了")
+            raise ActionRefused("该偏好已记录")
         if not isinstance(draft, dict) or set(draft) != {"text"} or not isinstance(draft["text"], str):
             raise ActionRefused("请填写规则内容")
         with _refusing():
@@ -62,7 +62,7 @@ class PreferenceExecutor(_Graph):
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
         if action.kind == STATED_KIND:
-            raise ActionRefused("这条偏好已经记下了")
+            raise ActionRefused("该偏好已记录")
         c = action.content
         item_id = c.get("item_id")
         with _refusing():
@@ -140,7 +140,7 @@ class RestyleExecutor(_Graph):
             ids = [p for p in pages if isinstance(p, str) and p in state.pages
                    and p not in state.trashed_pages]
             if not ids:
-                raise ActionRefused("这些页面都不在了")
+                raise ActionRefused("这些页面均已不存在")
             version = tspec.effective_version(state)
             marks = {p: StaleMark(patch_id=action.action_id, spec_version=version) for p in ids}
             ev = WikiEvent(event_id=self._new_id("wev"), ts=self._clock(),
@@ -162,7 +162,7 @@ class RestyleExecutor(_Graph):
                     if (m := state.stale_marks.get(p)) is not None
                     and m.patch_id == action.action_id]
             if not mine:
-                raise ActionRefused("这些页面已经重写过了，不用再撤销")
+                raise ActionRefused("这些页面已重写，无需撤销")
             ev = WikiEvent(event_id=self._new_id("wev"), ts=self._clock(),
                            body=PagesStaleSet(cleared=tuple(mine),
                                               checked_version=state.stale_checked_version))

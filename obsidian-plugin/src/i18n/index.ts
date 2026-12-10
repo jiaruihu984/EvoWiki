@@ -13,6 +13,10 @@ void i18n.init({ lng: "zh", fallbackLng: false, resources: { zh: { translation: 
 export function tr(key: string, values: Record<string, unknown> = {}): string {
   return String(i18n.t(key, values));
 }
+/** The UI text for `key`, or `fallback` (the server's own text) for a key this build does not know, such as a new parameter. */
+export function trOr(key: string, fallback: string): string {
+  return i18n.exists(key) ? tr(key) : fallback;
+}
 export const uiLanguage = (): UiLanguage => localeOf(i18n.language);
 export function setUiLanguage(language: UiLanguage): void { if (i18n.language !== language) void i18n.changeLanguage(language); }
 export function onLanguageChange(refresh: () => void): () => void {

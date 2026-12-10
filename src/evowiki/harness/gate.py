@@ -50,19 +50,19 @@ def decide(
     fail: list[str] = []
     thin: list[str] = []
     if losses:
-        fail.append(f"有 {losses} 段明确输给现行版本")
+        fail.append(f"{losses} 段明显劣于现行版本")
     if anchor_losses:
-        fail.append(f"锚点样例输了 {anchor_losses} 段")
+        fail.append(f"锚点样例中 {anchor_losses} 段劣于现行版本")
     if len(problem) < MIN_CASES:
         thin.append(f"问题样例不足：{len(problem)} 段，至少需要 {MIN_CASES} 段")
     if wins < WIN_MARGIN:
-        thin.append(f"赢的段数不足：{wins} 段，至少需要 {WIN_MARGIN} 段")
+        thin.append(f"胜出段数不足：{wins} 段，至少需要 {WIN_MARGIN} 段")
     if wins < losses + WIN_MARGIN:
-        fail.append(f"赢 {wins} 段、输 {losses} 段，差距不到 {WIN_MARGIN} 段")
+        fail.append(f"胜 {wins} 段、负 {losses} 段，差距不足 {WIN_MARGIN} 段")
     if delta <= 0:
         fail.append(f"净收益 {delta:.2f} 不大于 0")
     if not cited:
-        fail.append("改动没有引用证据")
+        fail.append("改动未引用证据")
 
     if losses or anchor_losses:
         verdict = "fail"
@@ -86,8 +86,8 @@ class TaskLayer:
     says: str = ""
 
 
-NOT_RUN = "没有跑真实回归"
-ACTS_UNPROVEN = "重放里的动作变了（{what}），重放不执行写操作，只有真实回归修好才算证明，证据不足"
+NOT_RUN = "未运行真实回归"
+ACTS_UNPROVEN = "重放中的动作发生变化（{what}）；因重放不执行写操作，须通过真实回归验证，证据不足"
 
 
 def content_loss(content: GateDecision) -> bool:
@@ -116,8 +116,8 @@ def layers(task: TaskLayer, content: GateDecision, *, acted: Sequence[str] = (),
         verdict, why = "thin", ACTS_UNPROVEN.format(what="、".join(acted))
     else:
         verdict, why = content.verdict, "；".join(content.reasons)
-    first = f"第一层（代码判任务，真实回归）：{task.says or NOT_RUN}"
-    second = f"第二层（裁判比内容，重放）：{'；'.join(content.reasons)}"
+    first = f"第一层（代码判定任务，真实回归）：{task.says or NOT_RUN}"
+    second = f"第二层（裁判比较内容，重放）：{'；'.join(content.reasons)}"
     return GateDecision(verdict, (why, first, second), content.wins, content.losses, content.ties,
                         content.anchor_losses, content.utility_delta)
 
@@ -130,13 +130,13 @@ def check(written: int, *, broken: Sequence[tuple[str, str]], complexity: float,
     else pass. Nothing is judged, so the win / loss fields are 0."""
     fail: list[str] = []
     if broken:
-        fail.append(f"新设置写不出 {len(broken)} 段：{broken[0][1]}")
+        fail.append(f"新设置有 {len(broken)} 段未能生成：{broken[0][1]}")
     if not cited:
-        fail.append("改动没有引用证据")
+        fail.append("改动未引用证据")
     if fail:
         verdict: Literal["pass", "thin", "fail"] = "fail"
     elif not written:
-        verdict, fail = "thin", ["没有一段能拿来重写"]
+        verdict, fail = "thin", ["没有可用于重写的段落"]
     else:
-        verdict, fail = "pass", [f"新设置写出了 {written} 段"]
+        verdict, fail = "pass", [f"新设置已生成 {written} 段"]
     return GateDecision(verdict, tuple(fail), 0, 0, 0, 0, -LAMBDA * complexity)

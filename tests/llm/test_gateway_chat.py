@@ -201,6 +201,17 @@ def test_empty_turn_is_retried_and_audited(tmp_path):
     assert [a.status for a in attempts.attempts()] == ["empty_output", "accepted"]
 
 
+def test_an_empty_turn_is_resent_once_on_a_one_attempt_gateway(tmp_path):
+    """The page writer's gateway has one attempt; a one-vendor app has no fallback writer."""
+    outs = iter([ChatTurn(text=""), ChatTurn(text="答")])
+    g, prov = gw(tmp_path, lambda m, r: next(outs), max_attempts=1)
+    assert g.converse("generator", req(), account=ACC)[0].text == "答"
+    g, prov = gw(tmp_path / "b", lambda m, r: ChatTurn(text=""), max_attempts=1)
+    with pytest.raises(ProviderOutputError):
+        g.converse("generator", req(), account=ACC)
+    assert len(prov.chat_calls) == 2
+
+
 def test_retryable_provider_error_gives_up_after_max_attempts(tmp_path):
     def boom(m, r):
         raise ProviderOutputError("bad args", status="parse_error")

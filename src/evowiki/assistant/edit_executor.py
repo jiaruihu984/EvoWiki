@@ -37,9 +37,9 @@ def proposal_action(payload: dict[str, Any], session_id: str, *,
     draft = ProposalDraft.model_validate(payload["draft"])
     add = draft.kind == "add_section"
     if page_title:
-        summary = f"在「{page_title}」里" + (f"添加一节「{draft.heading}」" if add else f"改写「{draft.heading}」这一节")
+        summary = f"在「{page_title}」中" + (f"添加一节「{draft.heading}」" if add else f"改写「{draft.heading}」一节")
     else:       # the page is gone or unknown: name the section instead
-        summary = f"添加一节「{draft.heading}」" if add else f"改写「{draft.heading}」这一节"
+        summary = f"添加一节「{draft.heading}」" if add else f"改写「{draft.heading}」一节"
     return {
         "kind": KIND, "scope": "page_body", "source": "assistant", "summary": summary,
         "why": draft.why,

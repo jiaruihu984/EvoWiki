@@ -132,10 +132,16 @@ export class Blocks {
     return this.core.call(() => this.core.deps.api.pageExam(pageId));
   }
 
-  /** 我答对了 / 没答对 / 我做完了 on a 真题 (POST /wiki/exam/items/{id}/self); throws when it was not recorded (the block says so). */
+  /** 我答对了 / 没答对 / 我已完成 on a 真题 (POST /wiki/exam/items/{id}/self); throws when it was not recorded (the block says so). */
   async examSelf(itemId: string, result: ExamSelfIn["result"]): Promise<ExamSelfOut> {
     if (this.core.disposed || this.core.deps.demo || !this.core.deps.configured()) throw new Error("exam self-report not available here");
     return this.core.call(() => this.core.deps.api.examSelf(itemId, result));
+  }
+
+  /** A graded 真题 answered on the page (POST /wiki/exam/items/{id}/answer); throws when it was not recorded. */
+  async examAnswer(itemId: string, choice: number[]): Promise<ExamSelfOut> {
+    if (this.core.disposed || this.core.deps.demo || !this.core.deps.configured()) throw new Error("exam answer not available here");
+    return this.core.call(() => this.core.deps.api.examAnswer(itemId, choice));
   }
 
   /**

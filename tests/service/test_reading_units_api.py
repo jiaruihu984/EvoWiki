@@ -124,5 +124,5 @@ def test_a_units_text_gone_from_the_material_is_a_plain_404(services, client):
                                   read_by="text")
     r = client.post(f"/wiki/readings/{res.reading_id}/units/ru_1/open", headers=H("u1"))
     assert r.status_code == 404, r.text
-    assert r.json()["detail"] == "这一段的原文在资料里找不到了，请重新整理这份资料后再试"
+    assert r.json()["detail"] == "资料中未找到该段原文，请重新整理资料后重试"
     assert sec.id not in r.text and s.calls(PURPOSE) == 0

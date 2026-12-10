@@ -29,7 +29,7 @@ describe("HttpGoalApi (the big-goal routes on master)", () => {
       ["POST", "http://h:1/wiki/goals/d%2F1/answers", { skip: true }],
       ["GET", "http://h:1/wiki/maps/m%201", undefined],
       ["POST", "http://h:1/wiki/maps/m1/regions/r%2F2/enter", undefined],
-      ["POST", "http://h:1/wiki/nodes/c%2F3/split", { map_id: "m1", reason: "requested" }],   // 继续拆细: its parts go on this goal's map
+      ["POST", "http://h:1/wiki/nodes/c%2F3/split", { map_id: "m1", reason: "requested" }],   // 继续细分: its parts go on this goal's map
       ["GET", "http://h:1/wiki/paths/p1", undefined],
       ["POST", "http://h:1/wiki/paths/p1/next", undefined],
       ["GET", "http://h:1/wiki/writes?page_ids=pg%2F1&unwritten=true", undefined],
@@ -39,7 +39,7 @@ describe("HttpGoalApi (the big-goal routes on master)", () => {
     expect(t.calls.some((r) => r.url.endsWith("/stop"))).toBe(false);
   });
 
-  it("the chat-first routes: GET /wiki/goals/{id}, map edits {ops}, the path edits / 拆成多页 / its undo", async () => {
+  it("the chat-first routes: GET /wiki/goals/{id}, map edits {ops}, the path edits / 拆分为多页 / its undo", async () => {
     const t = http(200, "{}");
     const api = new HttpGoalApi(() => cfg, t);
     await api.getDraft("dr/1");

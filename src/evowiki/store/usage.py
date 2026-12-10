@@ -44,13 +44,13 @@ def month_start(now: datetime, tz: tzinfo) -> datetime:
 
 def reset_text(period: str, now: datetime, tz: tzinfo) -> str:
     """When a day / month limit lifts, in the local time of this machine (the learner's own, also
-    when EVOWIKI_USAGE_TZ draws the day somewhere else): 「明天 0 点恢复」."""
+    when EVOWIKI_USAGE_TZ draws the day somewhere else): 「明日 0 点恢复」."""
     today = day_start(now, tz)
     start = today + timedelta(days=1) if period == "day" else (
         today.replace(day=1) + timedelta(days=32)).replace(day=1)
     at, here = start.astimezone(), now.astimezone()
     clock = f"{at.hour} 点" if at.minute == 0 else f"{at.hour}:{at.minute:02d}"
-    day = {0: "今天", 1: "明天"}.get((at.date() - here.date()).days, f"{at.month} 月 {at.day} 日")
+    day = {0: "今日", 1: "明日"}.get((at.date() - here.date()).days, f"{at.month} 月 {at.day} 日")
     return f"{day} {clock}恢复"
 
 

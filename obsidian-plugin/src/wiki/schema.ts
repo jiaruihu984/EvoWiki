@@ -34,13 +34,15 @@ export function splitCell(cell: string): { conceptId: string; aspect: string } {
 
 // ---- plugin side only (never on the wire) ----
 /**
- * How a wrong question is found: a check in a page (page + section), or a review card in check mode (card id, its cell and
- * place). `idk` = answered 不知道 (then 粗心选错了 is not offered); `answerRef` = the answer's `answer_ref`; `pageTitle` names the
+ * How a wrong question is found: a check in a page (page + section), a review card in check mode (card id, its cell and
+ * place), or a 真题 answered on the page. `idk` = answered 不知道 (then 粗心选错了 is not offered); `answerRef` = the answer's `answer_ref`; `pageTitle` names the
  * page for the assistant. The server reads only the page, the section, the choice and the answer_ref.
  */
 export type FollowupTarget =
   | { kind: "check"; pageId: string; pageTitle: string; sid: string; idk: boolean; artifactId?: string | null }
-  | { kind: "card"; cardId: string; cell: string; pageId: string; pageTitle: string; sid: string; idk: boolean; artifactId?: string | null };
+  | { kind: "card"; cardId: string; cell: string; pageId: string; pageTitle: string; sid: string; idk: boolean; artifactId?: string | null }
+  /** A 真题 answered on the page (exam-block.ts): the follow-up names its answer_ref; `sid` is a section of the page. */
+  | { kind: "exam"; itemId: string; answerRef: string; pageId: string; pageTitle: string; sid: string; idk: boolean; artifactId?: null };
 
 /** POST /wiki/sources (multipart, form fields; no pydantic model): exactly one of a file, a URL or pasted text, plus the optional fields. */
 export type SourceUploadIn = (

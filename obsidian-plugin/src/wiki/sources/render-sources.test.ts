@@ -59,20 +59,20 @@ describe("个性化 · 资料 (the approved demo's sourcesBox / sourcesSection)"
     }
   });
 
-  it("empty: the one muted line 还没有资料; nothing to add here (no 添加资料, no drop zone)", () => {
+  it("empty: the one muted line 暂无资料; nothing to add here (no 添加资料, no drop zone)", () => {
     const { root } = draw(state([]));
-    expect(q(root, ".ew-src-empty").textContent).toBe("还没有资料");
+    expect(q(root, ".ew-src-empty").textContent).toBe("暂无资料");
     expect(root.querySelector("#src-add, #src-drop, .ew-src-top")).toBeNull();
     for (const w of ["添加资料", "从库里选", "从电脑里选"]) expect(root.textContent).not.toContain(w);
   });
 
-  it("a card is .chg.ci.src with the name and kind · pages, the status line and the three small buttons (no 用 buttons)", () => {
+  it("a card is .chg.ci.src with the name and kind · pages, no status line once read, and the three small buttons (no 用 buttons)", () => {
     const { root } = draw(state([src({ id: "s2", title: "机器学习导论.pptx", kind: "pptx", pages: 42, status: "ready", progress: prog(8, 8) })]));
     const c = q(root, "[data-src=s2]");
     expect(c.className).toBe("ew-chg ew-ci ew-src");
     expect(q(c, ".ew-ci-top .ew-ci-t.ew-src-t").textContent).toBe("机器学习导论.pptx PPTX · 42 页");
     expect(q(c, ".ew-ci-t .ew-faint").textContent).toBe("PPTX · 42 页");
-    expect(q(c, ".ew-ci-s.ew-src-st span").textContent).toBe("读好了 · 8 节");
+    expect(c.querySelector(".ew-src-st")).toBeNull();
     expect(c.querySelector(".ew-rvbar")).toBeNull();
     expect([...c.querySelectorAll(":scope > .ew-row > button")].map((b) => `${b.className}|${b.textContent}`)).toEqual([
       "ew-btn ew-sm|打开", "ew-btn ew-sm|重命名", "ew-btn ew-sm|删除"]);
@@ -90,7 +90,7 @@ describe("个性化 · 资料 (the approved demo's sourcesBox / sourcesSection)"
   it("reading: the status comes from the typed stage and counts and a bar at the percent; failed shows the reason; partial the pages", () => {
     const s = state([
       src({ id: "r", status: "reading" }),
-      src({ id: "f", status: "failed", error: "这个文件打不开（加了密码？）" }),
+      src({ id: "f", status: "failed", error: "无法打开该文件（可能已加密）" }),
       src({ id: "p", status: "partial", unreadable_pages: [5, 6, 7, 8, 9, 10, 11, 12, 13, 14] }),
     ], { sourceProgress: { r: prog(3) } });
     const { root } = draw(s);
@@ -98,11 +98,11 @@ describe("个性化 · 资料 (the approved demo's sourcesBox / sourcesSection)"
     expect(q<HTMLElement>(root, "[data-src=r] .ew-rvbar i").style.width).toBe("25%");
     const f = q(root, "[data-src=f] .ew-src-st");
     expect(f.className).toBe("ew-ci-s ew-src-st ew-err");
-    expect(f.textContent).toBe("这个文件打不开（加了密码？）");
+    expect(f.textContent).toBe("无法打开该文件（可能已加密）");
     expect(f.parentElement?.querySelector(".ew-rvbar")).toBeNull();
     const p = q(root, "[data-src=p] .ew-src-st");
     expect(p.className).toBe("ew-ci-s ew-src-st ew-warn");
-    expect(p.textContent).toBe("第 5–14 页读不出字");
+    expect(p.textContent).toBe("第 5–14 页 无法识别文字");
     expect(pageRanges([3, 1, 2, 7])).toBe("第 1–3、7 页");
   });
 
@@ -111,11 +111,11 @@ describe("个性化 · 资料 (the approved demo's sourcesBox / sourcesSection)"
     const catalog = { kind: "ready", value: { paths: [{ path_id: "g1", goal: "学会 PCA", pages: 1, done: 0, next_index: null }],
       maps: [{ map_id: "m1", goal: "考研数学", regions: 3, expanded: 0, known: 0, next_region: null }] } } as never;
     const { root } = draw(state([src({ id: "a", status: "ready", uses: [use("g1"), use("m1"), use("g9"), use(null)] }), src({ id: "b", status: "ready" })], { catalog }));
-    const line = [...q(root, "[data-src=a]").querySelectorAll(".ew-ci-s")].map((e) => e.textContent).filter((t) => t?.startsWith("用在"));
+    const line = [...q(root, "[data-src=a]").querySelectorAll(".ew-ci-s")].map((e) => e.textContent).filter((t) => t?.startsWith("用于"));
     expect(line).toHaveLength(1);
     expect(line[0]).toContain("学会 PCA");
     expect(line[0]).toContain("考研数学");
-    expect(q(root, "[data-src=b]").textContent).not.toContain("用在");
+    expect(q(root, "[data-src=b]").textContent).not.toContain("用于");
   });
 
   it("a server note (a late error on a usable source) is shown on the card", () => {
@@ -150,19 +150,38 @@ describe("个性化 · 资料 (the approved demo's sourcesBox / sourcesSection)"
     expect(asked.a.sourceConfirmDelete).toHaveBeenCalledWith("s1");
   });
 
-  it("rename: an input labelled 资料名字 with the draft, 保存 (small primary); Enter saves, Escape cancels, typing keeps the draft", () => {
+  it("rename shows only 保存 and 取消 under the name field, and supports Enter to save and Escape to cancel", () => {
     const { root, a } = draw(state([src()], { sourceUi: { ...INITIAL_SOURCE_UI, rename: "s1", renameDraft: "旧名字", notes: {} } }));
     const i = q<HTMLInputElement>(root, "#src-rename");
-    expect(i.getAttribute("aria-label")).toBe("资料名字");
+    expect(i.getAttribute("aria-label")).toBe("资料名称");
     expect(i.value).toBe("旧名字");
-    expect(q(root, ".ew-ci-top button").className).toBe("ew-btn ew-sm ew-primary");
+    const buttons = [...q(root, "[data-src=\"s1\"]").querySelectorAll("button")];
+    expect(buttons.map((b) => b.textContent)).toEqual(["保存", "取消"]);
+    buttons[1]!.click();
+    expect(a.sourceCancelRename).toHaveBeenCalledOnce();
     i.value = "新名字";
     i.dispatchEvent(new Event("input"));
     expect(a.sourceSetRenameDraft).toHaveBeenCalledWith("新名字");
     i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
     expect(a.sourceCommitRename).toHaveBeenCalledOnce();
     i.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    expect(a.sourceCancelRename).toHaveBeenCalledOnce();
+    expect(a.sourceCancelRename).toHaveBeenCalledTimes(2);
+  });
+
+  it("disables 保存 for a blank rename draft on render and as the user types", () => {
+    const { root, a } = draw(state([src()], { sourceUi: { ...INITIAL_SOURCE_UI, rename: "s1", renameDraft: "" } }));
+    const i = q<HTMLInputElement>(root, "#src-rename");
+    const save = q<HTMLButtonElement>(root, "[data-src=\"s1\"] .ew-row .ew-primary");
+    expect(save.disabled).toBe(true);
+    i.value = "新名字";
+    i.dispatchEvent(new Event("input"));
+    expect(save.disabled).toBe(false);
+    i.value = "   ";
+    i.dispatchEvent(new Event("input"));
+    expect(save.disabled).toBe(true);
+    save.click();
+    i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(a.sourceCommitRename).not.toHaveBeenCalled();
   });
 
   it("a file dropped on the section is not taken (materials come in through the assistant)", () => {
@@ -195,7 +214,7 @@ describe("个性化 · 资料 (the approved demo's sourcesBox / sourcesSection)"
   });
 
   it("a lost progress stream says so on the card with 重试; a failed list read offers 重试", () => {
-    const { root, a } = draw(state([src()], { sourceUi: { ...INITIAL_SOURCE_UI, notes: { s1: { text: SOURCES_COPY.streamLost, retry: true } } } }));
+    const { root, a } = draw(state([src()], { sourceUi: { ...INITIAL_SOURCE_UI, notes: { s1: { text: SOURCES_COPY.streamLost, retry: "progress" } } } }));
     q<HTMLButtonElement>(root, "[data-action=src-retry]").click();
     expect(a.sourceRetryFollow).toHaveBeenCalledWith("s1");
     const bad = draw(state([], { sources: { kind: "error", message: "x" } }));
@@ -206,20 +225,30 @@ describe("个性化 · 资料 (the approved demo's sourcesBox / sourcesSection)"
 describe("资料 card: the 真题 line (app.js srcExamLine)", () => {
   const ex = { state: "done" as const, items: 12, attached: 9, unattached: 3, pending: 0, unreadable: 2, incomplete: 0,
     unattached_items: ["第 4 题：行列式按行展开", "第 9 题：二次型的规范形"], detail: null };
-  it("done: 抽出 12 道题 · 3 道没挂上 · 2 道读不清, the unattached ones in the ?; before 用在", () => {
+  it("done: 已提取 12 道题 · 3 道未关联 · 2 道无法识别, the unattached ones in the ?; before 用在", () => {
     const { root } = draw(state([src({ status: "ready" })], { sourceExam: { s1: ex } }));
     const line = q<HTMLElement>(root, '[data-role="src-exam"]');
     expect(line.className).toBe("ew-ci-s ew-src-exam");
-    expect(q(line, ":scope > span").textContent).toBe("抽出 12 道题 · 3 道没挂上 · 2 道读不清");
+    expect(q(line, ":scope > span").textContent).toBe("已提取 12 道题 · 3 道未关联 · 2 道无法识别");
     expect([...line.querySelectorAll(".ew-tipbox > span")].map((x) => x.textContent)).toEqual(ex.unattached_items);
-    expect(q(line, ".ew-qbtn").querySelector(".evowiki-sr-only")?.textContent).toBe("哪些题没挂上");
+    expect(q(line, ".ew-qbtn").querySelector(".evowiki-sr-only")?.textContent).toBe("未关联的题目");
   });
-  it("extracting: 正在找题, no ?; failed: the server's line in the error colour; no summary: no line", () => {
-    const { root } = draw(state([src({ status: "ready" }), src({ id: "s2", status: "ready" }), src({ id: "s3", status: "ready" })],
-      { sourceExam: { s1: { ...ex, state: "extracting" }, s2: { ...ex, state: "failed", detail: "题目没抽出来，请重试" } } }));
+  it.each([
+    ["zh", "正在提取题目", "未能提取题目，请重试"],
+    ["en", "Finding questions", "Could not extract the questions. Try again."],
+  ] as const)("a failed extraction offers an exam retry in %s on a fully imported source", (lang, finding, failed) => {
+    setUiLanguage(lang);
+    const uses = [{ id: "exam1", use: "exam" as const, goal_id: "g1", page_id: null, session_id: null, created_at: "x" }];
+    const { root, a } = draw(state([src({ status: "ready", uses }), src({ id: "s2", status: "ready", uses }), src({ id: "s3", status: "ready" })],
+      { sourceExam: { s1: { ...ex, state: "extracting" }, s2: { ...ex, state: "failed" } } }));
     const lines = [...root.querySelectorAll<HTMLElement>('[data-role="src-exam"]')];
     expect(lines.map((l) => [l.textContent, l.className, l.querySelector(".ew-qtip") !== null])).toEqual([
-      ["正在找题", "ew-ci-s ew-src-exam", false], ["题目没抽出来，请重试", "ew-ci-s ew-src-exam ew-err", false]]);
+      [finding, "ew-ci-s ew-src-exam", false], [failed, "ew-ci-s ew-src-exam ew-err", false]]);
+    const retry = [...q(root, "[data-src=s2]").querySelectorAll("button")].find((b) => b.textContent === SOURCES_COPY.retry);
+    expect(retry).toBeDefined();
+    retry!.click();
+    expect(a.sourceRetryExam).toHaveBeenCalledWith("s2");
+    expect(a.sourceRetryImport).not.toHaveBeenCalled();
   });
 });
 

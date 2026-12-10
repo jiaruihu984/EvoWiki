@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { AbortedError, OfflineError } from "./errors";
-import { nodeStreamTransport } from "./transport-node-sse";
+import { nodeStreamTransport, STREAM_IDLE_MS } from "./transport-node-sse";
 
 let server: Server; let base = "";
 beforeAll(async () => {
@@ -58,4 +58,20 @@ it("keeps delivery uncertain when the server reads the post and drops the connec
   const result = nodeStreamTransport.stream({ method: "POST", url: `${base}/reset`, headers: {}, body: "q" }, () => {});
   await expect(result).rejects.toBeInstanceOf(OfflineError);
   await expect(result).rejects.toMatchObject({ beforeSend: false });
+});
+
+it("a stream that goes silent fails as offline after STREAM_IDLE_MS", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    let got = "";
+    const p = nodeStreamTransport.stream({ method: "GET", url: `${base}/hang`, headers: {} }, (c) => (got += c));
+    const caught = p.catch((e: unknown) => e);
+    await vi.waitFor(() => expect(got).toContain("event: a"));
+    await vi.advanceTimersByTimeAsync(STREAM_IDLE_MS - 1000);
+    let settled = false; void p.then(() => (settled = true), () => (settled = true));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await caught).toBeInstanceOf(OfflineError);
+  } finally { vi.useRealTimers(); }
 });

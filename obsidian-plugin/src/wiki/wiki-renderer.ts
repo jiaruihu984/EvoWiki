@@ -148,6 +148,10 @@ export class WikiRenderer {
       const focus = this.captureFocus();
       if (keys.next !== this.todayKeys.next) this.body.querySelector('[data-section="next"]')?.replaceWith(renderNext(s, this.actions, ctx));
       if (keys.learn !== this.todayKeys.learn) this.body.querySelector('[data-section="learn"]')?.replaceWith(renderLearn(s, this.actions));
+      else {
+        const input = this.body.querySelector<HTMLInputElement>('[data-action="learn-topic"]')!;
+        if (input.value !== s.learnTopic) input.value = s.learnTopic;
+      }
       this.todayKeys = keys;
       this.cloud?.sync();
       if (focus && !this.body.contains(activeDocument.activeElement)) this.restoreFocus(focus);

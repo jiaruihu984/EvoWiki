@@ -67,8 +67,8 @@ def test_monday_review_makes_a_card_and_a_snapshot_once(pool, repo):
     with pool.connection() as conn:
         [card] = store.suggestions_of_trigger(conn, t.trigger_id)
     assert (card.kind, card.title, card.action, card.priority) == (
-        "goal_review", "先补「概念0」再往下", {"type": "open_goal", "path_id": "path-k"}, 60)
-    assert "要用到「概念0」" in card.why
+        "goal_review", "先学习「概念0」再继续", {"type": "open_goal", "path_id": "path-k"}, 60)
+    assert "需用到「概念0」" in card.why
     # the same week again: nothing new
     assert [i for i in daily(pool, now=NOW + timedelta(hours=1)) if i in
             {x.trigger_id for x in triggers(pool)}] == []
@@ -86,7 +86,7 @@ def test_a_normal_week_is_one_quiet_line(pool, repo):
         assert store.suggestions_of_trigger(conn, t.trigger_id) == []
     [a] = [a for a in recent(pool, "u1", now=NOW) if a.kind == "goal_review"]
     assert (a.result, a.title, a.gate_detail) == (
-        "reviewed", "每周回顾：1 个目标都正常", "每周回顾：1 个目标这周都正常")
+        "reviewed", "每周回顾：1 个目标均正常", "每周回顾：本周 1 个目标均正常")
     assert reviews(pool, MONDAY) == [("path-k", "normal", t.trigger_id)]
 
 

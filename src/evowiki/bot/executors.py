@@ -22,7 +22,7 @@ class RsiMirrorExecutor:
     the RSI list."""
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
-        raise ActionRefused("这条调整已自动生效")
+        raise ActionRefused("该调整已自动生效")
 
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None
@@ -31,9 +31,9 @@ class RsiMirrorExecutor:
         raise ActionRefused(UNDO_REFUSED)
 
 
-GONE_DETAIL = "这条改动已不需要确认"
-UNDO_REFUSED = "这条调整现在不能撤销"
-UNDO_GONE = "这条调整已经不在了"
+GONE_DETAIL = "该改动已无需确认"
+UNDO_REFUSED = "该调整当前无法撤销"
+UNDO_GONE = "该调整已不存在"
 
 
 class RsiExecutor(RsiMirrorExecutor):
@@ -123,7 +123,7 @@ class PreferenceExecutor:
         self._clock = clock
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
-        raise ActionRefused("这条偏好已经记录了")
+        raise ActionRefused("该偏好已记录")
 
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None
@@ -146,9 +146,9 @@ class PreferenceExecutor:
         return {"counter": n, "card_restored": restored}
 
 
-PROMPT_CHANGED = "「{name}」的写法后来又改过了，先撤销后来的那次"
-PROMPT_BROKEN = "这条修改的记录不完整，不能撤销"
-PROMPT_RETIRED = "「{name}」的输出格式改了，这条旧写法已经存档清掉，不能再撤销"
+PROMPT_CHANGED = "「{name}」的写法此后已有修改，请先撤销后续修改"
+PROMPT_BROKEN = "该修改记录不完整，无法撤销"
+PROMPT_RETIRED = "「{name}」的输出格式已变更，该旧写法已归档清理，无法撤销"
 
 
 class PromptOverrideExecutor:
@@ -161,7 +161,7 @@ class PromptOverrideExecutor:
         self._clock = clock
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
-        raise ActionRefused("这条修改已经生效了")
+        raise ActionRefused("该修改已生效")
 
     def rejected(self, user_id: str, action: ActionRow) -> None:
         return None

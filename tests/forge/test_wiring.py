@@ -113,7 +113,7 @@ def same_prompts(a: DeepScript, b: DeepScript) -> None:
 def test_without_forge_the_tool_list_is_the_builtins(env, pool, users):
     ds = run_page(env, pool)
     assert {tuple(tool_names(r)) for r in write_requests(ds)} == {(
-        "plan_page", "read_k", "read_page", "read_spec", "write_section", "place_component", "read_ref",
+        "plan_page", "read_k", "read_page", "read_spec", "write_section", "set_lecture", "place_component", "read_ref",
         "draw_visual", "write_block", "render_check", "finish")}
 
 

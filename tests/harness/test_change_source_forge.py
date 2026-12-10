@@ -60,7 +60,7 @@ def test_the_reason_is_whole_and_names_no_setting():
     long = "三条被点踩的回答都是同一毛病：" + "问题" * 150
     out = _why(f"{long}改 H2.assistant.resolve_memory_conflict 的触发条件；同时改 `H1.write`、H2.deep.zz\n技术细节")
     assert out.startswith(long) and "H1" not in out and "H2" not in out and "技术细节" not in out
-    assert "助手「处理一组待确认的记忆」这个工具的说明的触发条件" in out and "『" in out and out.endswith("工具说明")
+    assert "助手「处理一组待确认的记忆」这个工具的说明的触发条件" in out and "」的写法" in out and out.endswith("工具说明")
 
 
 def _tools(pool):

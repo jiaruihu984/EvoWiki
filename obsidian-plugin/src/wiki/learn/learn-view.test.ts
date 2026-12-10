@@ -1,10 +1,11 @@
 import type { WorkspaceLeaf } from "obsidian";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "../../api/errors";
+import { ApiError, OfflineError } from "../../api/errors";
 import { noticeHost } from "../../ui/ew-notice";
 import { sortDrag } from "../../ui/reorder-test-kit";
 import { FakeSigma } from "../graph-page/fake-sigma";
 import { GraphFixture } from "../graph-page/fixture";
+import { graphBus } from "../graph-page/bus";
 import type { GraphSource } from "../graph-page/store";
 import { FakeGoalApi, fakeBlocks, registerBlockGoal } from "./goal-fake";
 import type { GoalApi } from "./goal-api";
@@ -26,6 +27,7 @@ const TOKENS: Record<string, string> = {
   "--tx-1": "#222222", "--tx-2": "#5c5c5c", "--tx-3": "#8a8a8a", "--edge": "#d2d2d2", "--accent": "#1f1f1f",
 };
 const flush = async (): Promise<void> => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+const idleRun = () => ({ kind: "idle" } as const);
 let frames: FrameRequestCallback[];
 let reduced = false;
 let scrolled: Element[] = [];
@@ -56,7 +58,7 @@ function make(o: { api?: GoalApi; writeFirstPage?: LearnHost["writeFirstPage"]; 
   const runApi = o.api ?? new FakeGoalApi({ roundMs: 0 });
   const runFlow = o.run ? new LearnFlow(runApi, { fail: (t) => { ewNotice(t); } }, "") : null;
   const entered: (string | null)[] = [];
-  const run = runFlow === null ? null : { actionId: "g1", flow: runFlow,
+  const run = runFlow === null ? null : { actionId: "g1", flow: runFlow, view: idleRun,
     enterBlock: (r: string | null) => { entered.push(r); return r !== null ? runFlow.enter(r) : Promise.resolve(); } };
   const host: LearnHost = {
     api: () => { const a = o.api ?? new FakeGoalApi({ roundMs: 0 }); apis.push(a); return a; },
@@ -179,7 +181,7 @@ describe("学点新的 view (big-goal-demo.html as build.py transforms it)", () 
         ["线性代数", "掌握", "ew-act", "开始学习"],      // known is a state: it can still be learned
         ["概率论", "熟悉", "ew-act", "开始学习"],        // mostly known, not every cell: not 掌握
         ["微积分", "熟悉", "ew-act", "开始学习"],
-        ["优化", "还没问", "ew-act", "开始学习"],
+        ["优化", "尚未提问", "ew-act", "开始学习"],
         ["监督学习", "熟悉", "ew-act", "开始学习"],
         ["模型评估", "不会", "ew-act", "开始学习"],
       ]);
@@ -189,7 +191,7 @@ describe("学点新的 view (big-goal-demo.html as build.py transforms it)", () 
     expect(rows.every((li) => li.children[3]!.className === "ew-ops")).toBe(true);
   });
 
-  it("开始学习 opens the block under its row: its pages with 学完能：, 添加页面 last, its button 收起; scrolled into view", async () => {
+  it("开始学习 opens the block under its row: its pages with 学完后能够：, 添加页面 last, its button 收起; scrolled into view", async () => {
     const m = make({ run: true });
     await m.view.onOpen();
     await toPath(m);
@@ -203,7 +205,7 @@ describe("学点新的 view (big-goal-demo.html as build.py transforms it)", () 
     const li = box.querySelector("ol.ew-elist.ew-pg li")!;
     expect([...li.children].map((c) => c.className)).toEqual(["ew-fill", "ew-n", "", "ew-act", "ew-ops"]);   // the writing card's fill first
     expect(li.querySelector(".ew-t")!.textContent).toBe("怎么知道模型好不好");
-    expect(li.querySelector(".ew-scope")!.textContent).toBe("学完能：能判断过拟合，并用交叉验证选模型");
+    expect(li.querySelector(".ew-scope")!.textContent).toBe("学完后能够：能判断过拟合，并用交叉验证选模型");
     expect(li.querySelector(".ew-go")!.textContent).toBe("开始生成");
     expect(box.lastElementChild!.querySelector("input")!.placeholder).toBe("添加页面");
     expect((scrolled[scrolled.length - 1] as HTMLElement).dataset.entered).toBe("ev");
@@ -223,7 +225,8 @@ describe("学点新的 view (big-goal-demo.html as build.py transforms it)", () 
       const p = await realPath(id);
       return row === null ? p : { ...p, pages: p.pages.map((x, i) => (i === 0 ? { ...x, ...row } : x)) };
     });
-    const write = vi.fn((_t: Parameters<NonNullable<LearnHost["writeFirstPage"]>>[0]) => Promise.resolve());
+    let finishWrite!: () => void;
+    const write = vi.fn((_t: Parameters<NonNullable<LearnHost["writeFirstPage"]>>[0]) => new Promise<void>((resolve) => { finishWrite = resolve; }));
     const opened: string[] = [];
     let emit = (_p: { pageId: string; done: number; of: number; ended: boolean; ok: boolean }): void => {};
     const m = make({ api: fake, run: true, writeFirstPage: write, openPage: (id: string) => { opened.push(id); },
@@ -243,6 +246,12 @@ describe("学点新的 view (big-goal-demo.html as build.py transforms it)", () 
     const key = m.runFlow!.state.entered!.rows[0]!.key;
     go().click(); await flush();
     expect(write.mock.calls[0]![0]).toMatchObject({ pathId: "fake-path-ev", pageId: null, key });
+    m.view.render(); // the path can redraw before the writer publishes its page id
+    expect((go() as HTMLButtonElement).disabled).toBe(true);
+    go().click();
+    expect(write).toHaveBeenCalledTimes(1);
+    finishWrite(); await flush();
+    expect((go() as HTMLButtonElement).disabled).toBe(false);
     row = { page_id: "pg_1", state: "writing", progress: { section: 1, of: 4, pass: 1 } };
     await m.runFlow!.readPath(); await flush();
     expect([go().tagName, go().textContent]).toEqual(["SPAN", "25%"]);
@@ -314,13 +323,13 @@ describe("学点新的 view (big-goal-demo.html as build.py transforms it)", () 
     expect(edit).toHaveBeenLastCalledWith(expect.anything(), { op: "retitle", page_key: key, title: "新标题" });
     expect(m.runFlow!.state.entered!.rows[0]!.title).toBe("新标题");
     const notice = [...document.querySelectorAll(".ew-notices .ew-notice")].pop()!;
-    expect(notice.textContent).toContain("改了标题：「新标题」");
+    expect(notice.textContent).toContain("已修改标题：「新标题」");
     notice.querySelector<HTMLElement>("button")!.click();
     await flush();
     expect(edit).toHaveBeenLastCalledWith(expect.anything(), { op: "retitle", page_key: key, title: old });
   });
 
-  it("fail closed: 开始 with no assistant stays on the form with 助手没连上", async () => {
+  it("fail closed: 开始 with no assistant stays on the form with 未连接到助手", async () => {
     const m = make();
     await m.view.onOpen();
     m.button("开始").click(); await flush();
@@ -336,7 +345,7 @@ describe("学点新的 view (big-goal-demo.html as build.py transforms it)", () 
     await toPath(m);
     vi.spyOn(api, "enterRegion").mockRejectedValueOnce(new ApiError(409, "x"));
     m.button("开始学习").click(); await flush();
-    expect([...document.querySelectorAll(".ew-notices .ew-notice span")].map((x) => x.textContent)).toEqual(["这一块已经排好了页面。"]);
+    expect([...document.querySelectorAll(".ew-notices .ew-notice span")].map((x) => x.textContent)).toEqual(["该部分已规划好页面。"]);
     expect(m.heads().slice(-1)).toEqual(["学习路径"]);
     expect(m.button("开始学习").disabled).toBe(false);
     m.button("开始学习").click(); await flush();
@@ -389,7 +398,7 @@ describe("学点新的 uses the chosen topic (user review)", () => {
     const flow = new LearnFlow(api, { fail: (text) => { throw new Error(text); } }, "");
     await flow.openGoal({ draftId: null, mapId: NESTED_MAP });
     const enter = vi.spyOn(api, "enterRegion");
-    const run = { actionId: "saved", flow, enterBlock: vi.fn(() => Promise.resolve()) };
+    const run = { actionId: "saved", flow, view: idleRun, enterBlock: vi.fn(() => Promise.resolve()) };
     const view = new LearnView({} as WorkspaceLeaf, { api: () => api, onCssChange: () => () => {}, assistant: {
       start: () => null, run: () => null, onGoalRow: () => () => {}, openGoal: () => Promise.resolve(run),
     } });
@@ -405,9 +414,9 @@ describe("学点新的 uses the chosen topic (user review)", () => {
   it("restores the workspace's saved map into the same path view after closing and restarting", async () => {
     const api = new FakeGoalApi({ roundMs: 0 });
     const source = make({ api, run: true });
-    await opened(source, "我要学黑壳虾");
+    await opened(source, "我要学黑壳虾\n背景：大二学生，养过观赏鱼");
     const mapId = source.runFlow!.state.map!.map_id;
-    const openGoal = vi.fn(() => Promise.resolve({ actionId: "saved-goal", flow: source.runFlow!, enterBlock: () => Promise.resolve() }));
+    const openGoal = vi.fn(() => Promise.resolve({ actionId: "saved-goal", flow: source.runFlow!, view: idleRun, enterBlock: () => Promise.resolve() }));
     const start = vi.fn(() => null);
     const host: LearnHost = { api: () => api, onCssChange: () => () => {}, assistant: {
       start, onGoalRow: () => () => {}, run: () => null, openGoal,
@@ -425,6 +434,7 @@ describe("学点新的 uses the chosen topic (user review)", () => {
     await reopened.onOpen();
     expect(openGoal).toHaveBeenCalledTimes(2);
     expect(reopened.getState()).toEqual(saved);
+    expect(reopened.contentEl.querySelector(".ew-goaltext")!.textContent).toBe("黑壳虾");
     expect(start).not.toHaveBeenCalled();
     await reopened.onClose(); source.runFlow!.dispose();
   });
@@ -474,6 +484,29 @@ describe("学点新的's cloud: the existing map (知识图谱's graph) and the 
     expect(titles()).not.toContain("其他");
     expect(empty(m).hidden).toBe(true);
     expect(sigma().camera.ratio).toBe(1);
+  });
+
+  it("fresh topics reuse the graph, pick up changes, retry a failed read and follow a new controller", async () => {
+    const options = { graph: demoGraph() };
+    const m = make(options);
+    await m.view.onOpen(); await flush();
+    m.view.openTopic("数学"); await flush();
+    expect(options.graph.loads()).toBe(1);
+    const updated = new GraphFixture().graph();
+    updated.nodes[0]!.name = "更新后的概念";
+    const load = vi.spyOn(options.graph, "load").mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(updated);
+    graphBus.emit();
+    m.view.openTopic("化学"); await flush();
+    expect(load).toHaveBeenCalledTimes(1);
+    m.view.openTopic("生物"); await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(m.view.existing!.names.get(updated.nodes[0]!.id)).toBe("更新后的概念");
+    m.view.openTopic("天文"); await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    options.graph = demoGraph();
+    m.view.openTopic("物理"); await flush();
+    expect(options.graph.loads()).toBe(1);
+    await m.view.onClose();
   });
 
   it("waits for canonical places before drawing new goal blocks, then draws them at those places", async () => {
@@ -536,7 +569,7 @@ describe("学点新的's cloud: the existing map (知识图谱's graph) and the 
     await m.view.onClose();
   });
 
-  it("no existing map — no graph, a failed read, or the wiki not set up: only 「加入你的第一个知识点，让知识自然生长」", async () => {
+  it("no existing map — no graph, a failed read, or the wiki not set up: only 「添加你的第一个知识点，让知识自然生长」", async () => {
     for (const o of [{}, { graph: demoGraph(true) }, { graph: demoGraph(), configured: () => false }]) {
       const m = make(o);
       await m.view.onOpen();
@@ -544,7 +577,7 @@ describe("学点新的's cloud: the existing map (知识图谱's graph) and the 
       if (o.graph && "configured" in o) expect(o.graph.loads()).toBe(0);
       expect(points()).toEqual([]);
       expect(empty(m).hidden).toBe(false);
-      expect(empty(m).textContent).toBe("加入你的第一个知识点，让知识自然生长");
+      expect(empty(m).textContent).toBe("添加你的第一个知识点，让知识自然生长");
       await m.view.onClose();
     }
   });
@@ -612,7 +645,7 @@ describe("学点新的's cloud: the existing map (知识图谱's graph) and the 
     framedOn(other.all);
   });
 
-  it("hover tips: an existing group / point the 知识图谱 words and related points; a goal region its name, word and scope", async () => {
+  it("hover tips: an existing group / point its name and related points; a goal region its name and scope (the colour says how well it is known)", async () => {
     const m = make({ graph: demoGraph(), run: true });
     await m.view.onOpen();
     await flush();
@@ -620,17 +653,18 @@ describe("学点新的's cloud: the existing map (知识图谱's graph) and the 
     const g = m.view.existing!.l1[0]!;
     title(g.id).dispatchEvent(new MouseEvent("mouseenter"));
     expect(tip.hidden).toBe(false);
-    expect(tip.querySelector("b")!.textContent).toBe(g.name + "　");
+    expect(tip.textContent).toBe(g.name);
     await atBlocks();
     sigma().emit("enterNode", { node: "mul" });
-    expect(tip.textContent).toMatch(/^矩阵乘法　/);
+    expect(tip.textContent).toMatch(/^矩阵乘法相关：/);
     expect(tip.textContent).toContain("相关：");
     sigma().emit("leaveNode", { node: "mul" });
     expect(tip.hidden).toBe(true);
     await opened(m);
     const pr = [...m.view.cloudScene!.goalOf].find(([id, r]) => r === "pr" && title(id) !== null)![0];
     title(pr).dispatchEvent(new MouseEvent("mouseenter"));
-    expect(tip.querySelector("b")!.textContent).toBe("概率论　");
+    expect(tip.querySelector("b")!.textContent).toBe("概率论");
+    expect(tip.children.length).toBe(2);
     expect(tip.lastElementChild!.textContent).toBe("条件概率、贝叶斯公式、期望和方差、正态分布、最大似然");
   });
 
@@ -750,16 +784,16 @@ describe("学点新的 · 上传附件 (full-demo goalCard, user rulings 2026-10
     gi.value = "  "; gi.dispatchEvent(new Event("input"));
     pick(m, pdf()); await flush(); src.uploaded("ready"); await flush();
     m.button("开始").click(); await flush();
-    expect(m.panel().querySelector(".ew-thinking")!.textContent).toBe("正在为「按《讲义.pdf》学」拆解学习路径…");
+    expect(m.panel().querySelector(".ew-thinking")!.textContent).toBe("正在为「按《讲义.pdf》学习」拆解学习路径…");
   });
 
   it("a goal without a map: the path's rows show their § labels and the coverage line sits under the path (final review #2)", async () => {
     const api = new FakeGoalApi({ roundMs: 0 });
-    const flat = { draft_id: null, page_id: null, path_id: "P1", map_id: null, title: "按《讲义》学", concepts: [],
+    const flat = { draft_id: null, page_id: null, path_id: "P1", map_id: null, title: "按《讲义》学习", concepts: [],
       notes: { from_background: 0, reused_concepts: 0, dropped_questions: 0 }, round: 0, round_title: "", round_why: "", map: null,
       decisions: [], results: [], questions: [] };
     vi.spyOn(api, "getDraft").mockResolvedValue(flat);
-    vi.spyOn(api, "getPath").mockResolvedValue({ path_id: "P1", goal: "按《讲义》学", source: "llm", next_index: 1, prefetch: null,
+    vi.spyOn(api, "getPath").mockResolvedValue({ path_id: "P1", goal: "按《讲义》学习", source: "llm", next_index: 1, prefetch: null,
       sources: [{ id: "src1", title: "讲义", deleted: false, uncovered: ["前言", "附录 B"] }],
       pages: [
         { index: 1, aim: "会加", status: "not_started", state: "planned" as const, progress: null, page_id: null, trashed: false, skipped: false, key: "", title: "向量加法", abstract: "", sections: ["§1.1"], exam: 0,
@@ -773,11 +807,11 @@ describe("学点新的 · 上传附件 (full-demo goalCard, user rulings 2026-10
     const card = m.cards().pop()!;
     const rows = [...card.querySelectorAll("ol.ew-elist.ew-pg li")];
     expect(rows.map((li) => li.querySelector(".ew-sec")?.textContent ?? null)).toEqual(["§1.1", null]);   // 读懂 rows say it once
-    expect([rows[0]!.querySelector(".ew-t")!.textContent, rows[0]!.querySelector(".ew-scope")!.textContent]).toEqual(["向量加法§1.1", "学完能：会加"]);
+    expect([rows[0]!.querySelector(".ew-t")!.textContent, rows[0]!.querySelector(".ew-scope")!.textContent]).toEqual(["向量加法§1.1", "学完后能够：会加"]);
     // 真题: a 常考 row (exam > 0) gets the tag and its ?
     expect(rows.map((li) => li.querySelector(".ew-exam")?.textContent ?? null)).toEqual([null, "常考"]);
-    expect(rows[1]!.querySelector(".ew-exam + .ew-qtip .ew-tipbox")!.textContent).toBe("有 5 道往年题考到这里");
-    expect(card.querySelector("[data-cover]")!.textContent).toBe("资料里这几节没讲：前言、附录 B");
+    expect(rows[1]!.querySelector(".ew-exam + .ew-qtip .ew-tipbox")!.textContent).toBe("有 5 道往年题涉及此处");
+    expect(card.querySelector("[data-cover]")!.textContent).toBe("资料中以下几节未涉及：前言、附录 B");
   });
 
   it("✕ removes the material: back to the plain card with 📎 上传附件; the progress stream stops", async () => {
@@ -822,13 +856,13 @@ describe("学点新的 · 上传附件 (full-demo goalCard, user rulings 2026-10
     expect(m.cards()[0]!.classList.contains("ew-dragover")).toBe(false);
   });
 
-  it("fail closed: a refused upload says 「这个文件打不开」 and the card is plain again; a failed read too", async () => {
+  it("fail closed: a refused upload says 「无法打开该文件」 and the card is plain again; a failed read too", async () => {
     const bad = fakeSources({ fail: new SourceRefused("不支持这种文件") });
     const m = make({ sources: bad.port });
     await m.view.onOpen();
     pick(m, pdf()); await flush();
     expect(m.panel().querySelector(".ew-mat")).toBeNull();
-    expect(notices()).toEqual(["这个文件打不开"]);
+    expect(notices()).toEqual(["无法打开该文件"]);
     noticeHost().replaceChildren();
     const src = fakeSources();
     const m2 = make({ sources: src.port });
@@ -837,7 +871,7 @@ describe("学点新的 · 上传附件 (full-demo goalCard, user rulings 2026-10
     src.push({ status: "failed", progress: null, error: "读不出来" }); await flush();
     expect(m2.panel().querySelector(".ew-mat")).toBeNull();
     expect(m2.button("开始").disabled).toBe(false);
-    expect(notices()).toEqual(["这个文件打不开"]);
+    expect(notices()).toEqual(["无法打开该文件"]);
   });
 
   it("目录: the sections (title, p.N, ← →, indented by level); a click renames inline, ← → relevel; 收起 folds", async () => {
@@ -862,7 +896,7 @@ describe("学点新的 · 上传附件 (full-demo goalCard, user rulings 2026-10
     // rename inline: click the title, type, Enter
     rows()[1]!.querySelector<HTMLButtonElement>(".ew-tn")!.click(); await flush();
     const inp = rows()[1]!.querySelector<HTMLInputElement>("input[type=text]")!;
-    expect(inp.getAttribute("aria-label")).toBe("这一节的名字");
+    expect(inp.getAttribute("aria-label")).toBe("本节名称");
     inp.value = "  1.1 机器学习是什么 ";
     inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); await flush();
     expect(src.edits[1]).toEqual([{ id: "c2", title: "1.1 机器学习是什么" }]);
@@ -881,7 +915,7 @@ describe("学点新的 · 上传附件 (full-demo goalCard, user rulings 2026-10
 });
 
 describe("学点新的 · 上传附件: the right line for each failure (review fix 1)", () => {
-  it("offline / busy: the plugin's own line for that state, never 「这个文件打不开」", async () => {
+  it("offline / busy: the plugin's own line for that state, never 「无法打开该文件」", async () => {
     const src = fakeSources({ fail: new SourceBlocked(WIKI_COPY.offline) });
     const m = make({ sources: src.port });
     await m.view.onOpen();
@@ -941,7 +975,7 @@ describe("学点新的 · chat-first blocks (big-goal-demo.html start → blocks
     blocks: [{ key: "id", name: "认识黑壳虾", scope: "它是什么虾" }, { key: "wq", name: "水质", scope: "水温" }], ...o });
 
   it("uses the intake title 梯度下降 for both the proposal and the confirmed map while retaining the learner's words", async () => {
-    const goal = "我想学会梯度下降，从导数基础开始，最后能手算一次参数更新";
+    const goal = "我想学会梯度下降\n背景：大二学生，希望能手算一次参数更新";
     const title = "梯度下降";
     const api = new FakeGoalApi({ roundMs: 0 });
     const getDraft = api.getDraft.bind(api);
@@ -954,15 +988,18 @@ describe("学点新的 · chat-first blocks (big-goal-demo.html start → blocks
     m.host.assistant!.pending = () => Promise.resolve({ row: row({ title, blocks }), goal });
     await m.view.onOpen(); await flush();
     const shownTitle = (): string | undefined => m.view.cloudScene!.scene.l2.find((g) => g.goal)?.name;
+    const cardTitle = (): string | null => m.panel().querySelector(".ew-goaltext")!.textContent;
     expect(shownTitle()).toBe(title);
+    expect(cardTitle()).toBe(title);
     expect(m.view.state!.state.goal).toBe(goal);
     const result = registerBlockGoal(goal, blocks.map((b) => ({ ...b, id: b.key, from: [] })));
     const flow = new LearnFlow(api, { fail: () => {} }, goal);
     await flow.openGoal(result); await flush();
-    m.runs.g1 = { actionId: "g1", flow, enterBlock: (r) => flow.enter(r ?? "der") };
+    m.runs.g1 = { actionId: "g1", flow, view: idleRun, enterBlock: (r) => flow.enter(r ?? "der") };
     m.row(row({ title, blocks, phase: "live", result })); await flush();
     expect(m.view.state).toBe(flow);
     expect(shownTitle()).toBe(title);
+    expect(cardTitle()).toBe(title);
     expect(flow.state.map).toMatchObject({ goal, title });
     await m.view.onClose();
   });
@@ -1059,7 +1096,7 @@ describe("学点新的 · chat-first blocks (big-goal-demo.html start → blocks
     lis[1]!.querySelector<HTMLButtonElement>(".ew-more")!.click();
     [...m.panel().querySelectorAll<HTMLButtonElement>(".ew-menu button")].find((b) => b.textContent === "删除")!.click(); await flush();
     m.panel().querySelectorAll<HTMLButtonElement>(".ew-more")[0]!.click();
-    [...m.panel().querySelectorAll<HTMLButtonElement>(".ew-menu button")].find((b) => b.textContent === "改名")!.click();
+    [...m.panel().querySelectorAll<HTMLButtonElement>(".ew-menu button")].find((b) => b.textContent === "重命名")!.click();
     const inp = m.panel().querySelector<HTMLInputElement>(".ew-edit input")!;
     inp.value = "认识它"; m.button("保存").click();
     const add = m.panel().querySelector(".ew-row.ew-add")!;
@@ -1096,7 +1133,7 @@ describe("学点新的 · chat-first blocks (big-goal-demo.html start → blocks
     m.row(row({}));
     const flow = new LearnFlow(m.api, { fail: () => {} }, "我要学黑壳虾");
     await flow.openGoal(registerBlockGoal("我要学黑壳虾", fakeBlocks("我要学黑壳虾"))); await flow.skip(); await flush();
-    m.runs.g1 = { actionId: "g1", flow, enterBlock: (r) => flow.enter(r ?? "id") };
+    m.runs.g1 = { actionId: "g1", flow, view: idleRun, enterBlock: (r) => flow.enter(r ?? "id") };
     m.row(row({ phase: "live", result: { draftId: "x", mapId: "y" } }));
     expect(m.view.state).toBe(flow);
     expect(m.cards().map((c) => c.querySelector("h2")?.textContent)).toEqual(["新的目标", "学习路径"]);
@@ -1111,7 +1148,7 @@ describe("学点新的 · chat-first blocks (big-goal-demo.html start → blocks
     const m = chatHost();
     const flow = new LearnFlow(m.api, { fail: () => {} }, "我要学黑壳虾");
     await flow.openGoal(registerBlockGoal("我要学黑壳虾", fakeBlocks("我要学黑壳虾"))); await flow.skip(); await flow.enter("wq"); await flush();
-    m.runs.g1 = { actionId: "g1", flow, enterBlock: () => Promise.resolve() };
+    m.runs.g1 = { actionId: "g1", flow, view: idleRun, enterBlock: () => Promise.resolve() };
     const host = (m.view as unknown as { host: LearnHost }).host;
     host.assistant!.run = () => m.runs.g1!;
     await m.view.onOpen();
@@ -1131,18 +1168,18 @@ describe("学点新的 · chat-first blocks (big-goal-demo.html start → blocks
     expect(lis.map((li) => [li.querySelector(".ew-rname")!.firstChild!.textContent, li.querySelector(".ew-rname .ew-tg")!.textContent])).toEqual(
       [["分类与鉴别", "基础"], ["水质与环境", "基础"], ["开缸与日常", "核心"], ["营养与摄食", "核心"], ["生长与繁殖", "进阶"], ["疾病与风险", "进阶"]]);
     expect([...lis[0]!.children].map((c) => c.className)).toEqual(["ew-dot", "ew-rowhit", "ew-act", "ew-ops"]);
-    expect([lis[1]!.draggable, lis[1]!.tabIndex, lis[1]!.getAttribute("aria-label")]).toEqual([true, 0, "第 2 块：水质与环境，还没问，按住拖动调整顺序，或用 Alt + 上下键"]);
+    expect([lis[1]!.draggable, lis[1]!.tabIndex, lis[1]!.getAttribute("aria-label")]).toEqual([true, 0, "第 2 块：水质与环境，尚未提问，按住拖动调整顺序，或用 Alt + 上下键"]);
     expect([...lis[0]!.querySelector(".ew-ops")!.children].map((c) => c.textContent)).toEqual(["⋮⋮", "⋯"]);
     const more = lis[3]!.querySelector<HTMLButtonElement>(".ew-more")!;
     expect([more.getAttribute("aria-label"), more.getAttribute("aria-haspopup"), more.getAttribute("aria-expanded")]).toEqual(["「营养与摄食」的操作", "menu", "false"]);
     more.click();
     const menu = m.cards().pop()!.querySelectorAll("ol.ew-elist > li")[3]!.querySelector(".ew-menu")!;
-    expect([...menu.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["改名", "删除"]);
+    expect([...menu.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["重命名", "删除"]);
     (menu.querySelectorAll("button")[1] as HTMLButtonElement).click(); await flush();
     const names = (): string[] => [...m.cards().pop()!.querySelectorAll("ol.ew-elist > li .ew-rname")].map((x) => x.firstChild?.textContent ?? "");
     expect(names()).not.toContain("营养与摄食");
     const n = document.querySelector(".ew-notices .ew-notice")!;
-    expect([n.querySelector("span")!.textContent, n.querySelector(".ew-lk")!.textContent]).toEqual(["学习路径里删掉了「营养与摄食」", "撤销"]);
+    expect([n.querySelector("span")!.textContent, n.querySelector(".ew-lk")!.textContent]).toEqual(["已从学习路径中删除「营养与摄食」", "撤销"]);
     (n.querySelector(".ew-lk") as HTMLButtonElement).click(); await flush();
     expect(names()).toContain("营养与摄食");
     // drag (SortableJS) the first block to the third place: the flow's order changes and the list is drawn from it
@@ -1158,7 +1195,7 @@ describe("学点新的 · chat-first blocks (big-goal-demo.html start → blocks
     expect(names()).toEqual(before);
     // the ⋯ menu's keys: the focus goes to 改名, ArrowDown to 删除; Esc closes it and puts the focus back on ⋯
     m.cards().pop()!.querySelectorAll<HTMLButtonElement>("ol.ew-elist > li .ew-more")[2]!.click(); await flush();
-    expect(document.activeElement?.textContent).toBe("改名");
+    expect(document.activeElement?.textContent).toBe("重命名");
     document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     expect(document.activeElement?.textContent).toBe("删除");
     document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -1170,7 +1207,7 @@ describe("学点新的 · chat-first blocks (big-goal-demo.html start → blocks
     const box = m.cards().pop()!.querySelector(".ew-edit")!;
     expect([...box.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["保存", "取消"]);
     const inp = box.querySelector<HTMLInputElement>("input")!;
-    expect([inp.value, inp.getAttribute("aria-label")]).toEqual(["水质与环境", "名字"]);
+    expect([inp.value, inp.getAttribute("aria-label")]).toEqual(["水质与环境", "名称"]);
     inp.value = "水"; (box.querySelector("button") as HTMLButtonElement).click(); await flush();
     expect(names()[1]).toBe("水");
     // 加一块
@@ -1181,7 +1218,7 @@ describe("学点新的 · chat-first blocks (big-goal-demo.html start → blocks
     expect(names().slice(-1)).toEqual(["造景"]);
   });
 
-  it("进入: 正在把「水质与环境」拆成页… while it is split, then ol.elist.pg (number, title, 学完能, ⋯ 拆成多页 / 删除), 加一页", async () => {
+  it("进入: 正在将「水质与环境」拆分为页面… while it is split, then ol.elist.pg (number, title, 学完能, ⋯ 拆分为多页 / 删除), 加一页", async () => {
     vi.useFakeTimers();
     const api = new FakeGoalApi({ roundMs: 0, splitMs: 900 });
     const m = make({ api, run: true });
@@ -1190,7 +1227,7 @@ describe("学点新的 · chat-first blocks (big-goal-demo.html start → blocks
     await m.runFlow!.skip(); await flush();
     m.cards().pop()!.querySelectorAll<HTMLButtonElement>("ol.ew-elist > li")[1]!.querySelector<HTMLButtonElement>(".ew-go")!.click(); await flush();
     let card = m.cards().pop()!;
-    expect(card.querySelector("[data-entered] .ew-thinking")!.textContent).toBe("正在把「水质与环境」拆成页…");
+    expect(card.querySelector("[data-entered] .ew-thinking")!.textContent).toBe("正在将「水质与环境」拆分为页面…");
     await vi.advanceTimersByTimeAsync(900); await flush();
     card = m.cards().pop()!;
     expect([...card.querySelector("[data-entered]")!.children].map((c) => c.tagName.toLowerCase() + "." + c.className))
@@ -1199,10 +1236,17 @@ describe("学点新的 · chat-first blocks (big-goal-demo.html start → blocks
     expect(lis.map((li) => [li.querySelector(".ew-n")!.textContent, li.querySelector(".ew-t")!.textContent])).toEqual([["1", "黑壳虾要什么样的水"], ["2", "氨氮、亚硝酸盐和硝化"], ["3", "怎么测、怎么调"]]);
     lis[0]!.querySelector<HTMLButtonElement>(".ew-more")!.click();
     const items = [...m.cards().pop()!.querySelectorAll(".ew-menu button")];
-    expect(items.map((b) => b.textContent)).toEqual(["重命名", "拆成多页", "删除"]);
-    (items[1] as HTMLButtonElement).click(); await flush();
+    expect(items.map((b) => b.textContent)).toEqual(["重命名", "拆分为多页", "删除"]);
+    vi.spyOn(api, "splitRow").mockRejectedValueOnce(new OfflineError());
+    (items[1] as HTMLButtonElement).click();
+    expect(m.panel().querySelector("ol.ew-pg .ew-thinking")?.textContent).toBe(LEARN_COPY.rowSplitting);
+    await flush();
+    expect(notices()).toContain(WIKI_COPY.offline);
+    expect(m.panel().querySelector("ol.ew-pg .ew-thinking")).toBeNull();
+    m.panel().querySelector<HTMLButtonElement>("ol.ew-pg .ew-more")!.click();
+    m.button(LEARN_COPY.menuSplit).click(); await flush();
     expect([...m.cards().pop()!.querySelectorAll("ol.ew-pg > li .ew-t")].map((x) => x.textContent).slice(0, 2)).toEqual(["黑壳虾要什么样的水是什么", "黑壳虾要什么样的水怎么做"]);
-    expect([...document.querySelectorAll(".ew-notices .ew-notice span")].map((x) => x.textContent)).toContain("「黑壳虾要什么样的水」拆成了 2 页");
+    expect([...document.querySelectorAll(".ew-notices .ew-notice span")].map((x) => x.textContent)).toContain("已将「黑壳虾要什么样的水」拆分为 2 页");
     const pi = m.cards().pop()!.querySelector<HTMLInputElement>(".ew-row.ew-add input")!;
     expect(pi.placeholder).toBe("添加页面");
   });
@@ -1292,11 +1336,25 @@ describe("学点新的 · entering splits on demand (spec 2026-10-28 §2.2): a n
     m.cards()[1]!.querySelectorAll<HTMLLIElement>("ol.ew-elist > li")[k]!.querySelector<HTMLButtonElement>(".ew-go")!;
   const splitFurther = async (m: ReturnType<typeof make>, id: string): Promise<void> => {
     part(m, id, "⋯").click();
-    [...m.panel().querySelectorAll<HTMLButtonElement>(".ew-menu button")].find((b) => b.textContent === "继续拆细")!.click();
+    [...m.panel().querySelectorAll<HTMLButtonElement>(".ew-menu button")].find((b) => b.textContent === "继续细分")!.click();
     await flush();
   };
 
-  it("a block's parts open under its row, each part the same row (开始学习, ⋯ 继续拆细 on a point), three levels down, each 收起", async () => {
+  it("a click on a row in 学习路径: the camera centres its block; on a point inside the block it also lights that point", async () => {
+    const m = await nested();
+    block(m, 0).click(); await flush();
+    const cloud = m.view.cloudHandle!, frame = vi.spyOn(cloud, "frame"), set = vi.spyOn(cloud, "setState");
+    const S = m.view.cloudScene!, inA = [...S.goalOf].filter(([id, r]) => r === "A" && S.goalDots.has(id)).map(([id]) => id);
+    m.panel().querySelector<HTMLElement>('li[data-part="A2"] .ew-rowhit')!.click(); await flush();
+    expect(frame).toHaveBeenLastCalledWith(inA, "block", true);
+    expect(set.mock.lastCall![0].sel).toBe("A2");
+    frame.mockClear();
+    m.panel().querySelector<HTMLElement>('li[data-region="A"] .ew-rowhit')!.click(); await flush();
+    expect(frame).toHaveBeenLastCalledWith(inA, "block", true);
+    expect(set.mock.lastCall![0].sel).toBeNull();
+  });
+
+  it("a block's parts open under its row, each part the same row (开始学习, ⋯ 继续细分 on a point), three levels down, each 收起", async () => {
     const m = await nested();
     block(m, 0).click(); await flush();
     expect(m.entered).toEqual(["A"]);
@@ -1334,13 +1392,64 @@ describe("学点新的 · entering splits on demand (spec 2026-10-28 §2.2): a n
     expect(m.runFlow!.state.draftId).toBe(`d-${DIAGNOSED}`);
   });
 
-  it("⋯ 继续拆细 posts the split with the goal's map; the point's row becomes a sub-block, nothing entered", async () => {
+  it("a split started from the path shows the chat run's failure here and can be started again", async () => {
+    const api = new NestedGoalApi();
+    const run = new GoalRun({ api, writeFirstPage: () => Promise.resolve(), changed: () => {} }, "g1", { draftId: null, mapId: NESTED_MAP }, true);
+    await run.start(); await flush();
+    const m = make({ api });
+    await m.view.onOpen(); m.view.showRun(run);
+    vi.spyOn(api, "enterRegion").mockRejectedValueOnce(new OfflineError());
+    part(m, "A1", "开始学习").click();
+    await vi.waitFor(() => expect(notices()).toEqual([WIKI_COPY.offline]));
+    expect(opened(m).dataset.entered).toBe("A");
+    expect(part(m, "A1", "开始学习").disabled).toBe(false);
+    part(m, "A1", "开始学习").click();
+    await vi.waitFor(() => expect(opened(m).dataset.entered).toBe("A1"));
+    await m.view.onClose(); run.dispose();
+  });
+
+  it("a double-click on a point enters once and never starts a second write from its replacement button", async () => {
+    const api = new NestedGoalApi();
+    const run = new GoalRun({ api, writeFirstPage: () => Promise.resolve(), changed: () => {} }, "g1", { draftId: null, mapId: NESTED_MAP }, true);
+    await run.start(); await flush(); // the chat has opened 水质 and is waiting for a choice
+    const writeRow = vi.fn(() => Promise.resolve());
+    const m = make({ api, writeFirstPage: writeRow });
+    await m.view.onOpen(); m.view.showRun(run);
+    let finishPage!: () => void;
+    const page = new Promise<void>((resolve) => { finishPage = resolve; });
+    const next = api.pathNext.bind(api);
+    const autoWrite = vi.spyOn(api, "pathNext").mockImplementation(async (id) => { await page; return next(id); });
+    const start = part(m, "A2", "开始学习");
+    start.click();
+    expect(start.disabled).toBe(true); // includes the run's initial map/progress reads
+    start.click();
+    await vi.waitFor(() => expect(autoWrite).toHaveBeenCalledTimes(1));
+    expect(api.calls.filter((c) => c === "enter:A2")).toHaveLength(1);
+    expect(part(m, "A2", "开始生成").disabled).toBe(true); // the page has no stream or id yet
+    finishPage();
+    await vi.waitFor(() => expect(part(m, "A2", "开始生成").disabled).toBe(false));
+    const generate = part(m, "A2", "开始生成");
+    generate.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+    expect(writeRow).not.toHaveBeenCalled();
+    generate.click(); // a fresh activation, including the keyboard, works
+    expect(writeRow).toHaveBeenCalledTimes(1);
+    expect(run.view().kind).toBe("written");
+    await m.view.onClose(); run.dispose();
+  });
+
+  it("⋯ 继续细分 posts the split with the goal's map; the point's row becomes a sub-block, nothing entered", async () => {
     const m = await nested();
     block(m, 0).click(); await flush();
+    vi.spyOn(m.api, "splitNode").mockRejectedValueOnce(new OfflineError());
+    const first = splitFurther(m, "A2");
+    expect(opened(m).querySelector(".ew-thinking")?.textContent).toBe(LEARN_COPY.partSplitting);
+    await first;
+    expect(notices()).toContain(WIKI_COPY.offline);
+    expect(opened(m).querySelector(".ew-thinking")).toBeNull();
     await splitFurther(m, "A2");
     expect(m.api.calls).toContain(`split:A2:${NESTED_MAP}`);
     expect(parts(m)).toEqual([["水的化学", "开始学习"], ["换水", "开始学习"]]);
-    expect([...document.querySelectorAll(".ew-notices .ew-notice span")].map((x) => x.textContent)).toContain("「换水」拆成了 2 部分");
+    expect([...document.querySelectorAll(".ew-notices .ew-notice span")].map((x) => x.textContent)).toContain("已将「换水」拆分为 2 部分");
     expect(m.api.calls.filter((c) => c.startsWith("enter:"))).toEqual(["enter:A"]);
     part(m, "A2", "开始学习").click(); await flush();
     expect(parts(m)).toEqual([["换水（1）", "开始学习", "⋯"], ["换水（2）", "开始学习", "⋯"]]);
@@ -1356,7 +1465,7 @@ describe("学点新的 · entering splits on demand (spec 2026-10-28 §2.2): a n
     m.view.render();
     const row = m.cards()[1]!.querySelector<HTMLLIElement>("ol.ew-elist > li")!;
     expect([row.className, row.querySelector(".ew-rname")!.firstChild!.textContent, row.querySelector(".ew-act")!.textContent]).toEqual(["ew-cur", "水质", "收起"]);
-    // an older map: a region entered before, its concept leaves always `expanded`, not judged (atomic null): 学这个 · 继续拆细
+    // an older map: a region entered before, its concept leaves always `expanded`, not judged (atomic null): 学这个 · 继续细分
     const old = m.runFlow!.state.map!;
     const map = { ...old, nodes: [...old.nodes.filter((n) => n.id === "B").map((n) => ({ ...n, state: "expanded" as const, enter: "children" as const })),
       { ...old.nodes.find((n) => n.id === "B")!, id: "c-old", name: "老知识点", parent: "B", kind: "concept" as const, state: "expanded" as const,
@@ -1369,7 +1478,7 @@ describe("学点新的 · entering splits on demand (spec 2026-10-28 §2.2): a n
   });
 });
 
-describe("学点新的 · 读懂这一篇 (reading-mode spec §5, §8.1 进度和展示): 先补 and 按原文读", () => {
+describe("学点新的 · 读懂这一篇 (reading-mode spec §5, §8.1 进度和展示): 先补 and 按原文阅读", () => {
   async function reading(o: { openPage?: LearnHost["openPage"]; writeFirstPage?: LearnHost["writeFirstPage"] } = {}) {
     const api = new ReadingGoalApi();
     const m = make({ api, run: true, ...o });
@@ -1381,7 +1490,7 @@ describe("学点新的 · 读懂这一篇 (reading-mode spec §5, §8.1 进度�
   const unitRow = (m: ReturnType<typeof make>, id: string): HTMLElement => readCard(m).querySelector<HTMLElement>(`li[data-unit="${id}"]`)!;
   const rowButtons = (li: HTMLElement): string[] => [...li.querySelectorAll(":scope > button, :scope > span.ew-chip")].map((b) => b.textContent ?? "");
 
-  it("two blocks: 先补 (the map's prerequisite rows as ever, none primary) and 按原文读 (the units in order: title, location, about, status)", async () => {
+  it("two blocks: 先补 (the map's prerequisite rows as ever, none primary) and 按原文阅读 (the units in order: title, location, about, status)", async () => {
     const m = await reading();
     expect(m.heads()).toEqual(["新的目标", LEARN_COPY.prereqTitle, LEARN_COPY.readTitle]);
     const pre = m.cards()[1]!;
@@ -1397,12 +1506,12 @@ describe("学点新的 · 读懂这一篇 (reading-mode spec §5, §8.1 进度�
     expect(rows[2]!.classList.contains("ew-skipped")).toBe(true);
   });
 
-  it("the progress line: 读到第 N 段 · 共 M 段, skipped units not counted", async () => {
+  it("the progress line: 已读至第 N 段 · 共 M 段, skipped units not counted", async () => {
     const m = await reading();
-    expect(readCard(m).querySelector("[data-role=progress]")!.textContent).toBe("读到第 1 段 · 共 3 段");
+    expect(readCard(m).querySelector("[data-role=progress]")!.textContent).toBe("已读至第 1 段 · 共 3 段");
     expect(LEARN_COPY.readProgress(0, 8)).toBe("共 8 段");
-    expect(LEARN_COPY.readProgress(3, 8)).toBe("读到第 3 段 · 共 8 段");
-    expect(LEARN_COPY.readProgress(8, 8)).toBe("读完了 · 共 8 段");
+    expect(LEARN_COPY.readProgress(3, 8)).toBe("已读至第 3 段 · 共 8 段");
+    expect(LEARN_COPY.readProgress(8, 8)).toBe("已读完 · 共 8 段");
   });
 
   it("a read unit shows its points' K colour, never 已掌握; a unit not read is grey", async () => {
@@ -1414,7 +1523,7 @@ describe("学点新的 · 读懂这一篇 (reading-mode spec §5, §8.1 进度�
     expect(m.panel().textContent).not.toContain("已掌握");
   });
 
-  it("下一步: the first unit not read and not skipped is the primary 读这一段", async () => {
+  it("下一步: the first unit not read and not skipped is the primary 阅读本段", async () => {
     const m = await reading();
     const primary = [...readCard(m).querySelectorAll<HTMLButtonElement>(".ew-btn.ew-primary")];
     expect(primary.map((b) => b.closest("li")!.dataset.unit)).toEqual(["ru_2"]);
@@ -1426,9 +1535,9 @@ describe("学点新的 · 读懂这一篇 (reading-mode spec §5, §8.1 进度�
     unitRow(m, "ru_2").querySelector<HTMLButtonElement>(".ew-btn")!.click(); await flush();
     expect(m.api.calls.filter((c) => c.startsWith("open:"))).toEqual(["open:ru_2:false"]);   // looked at, not started
     const row = unitRow(m, "ru_2");
-    expect([...row.querySelectorAll<HTMLButtonElement>("[data-use]")].map((b) => b.textContent)).toEqual(["先补：水质", "先补：softmax"]);
+    expect([...row.querySelectorAll<HTMLButtonElement>("[data-use]")].map((b) => b.textContent)).toEqual(["先补学：水质", "先补学：softmax"]);
     const hint = row.querySelector<HTMLElement>("[data-hint]")!;
-    expect(hint.firstChild!.textContent).toBe("这一段用到 水质、softmax，你还没学：");
+    expect(hint.firstChild!.textContent).toBe("本段涉及 水质、softmax，你尚未学习：");
     expect([...hint.querySelectorAll("button")].map((b) => b.textContent)).toEqual([LEARN_COPY.learnFirst, LEARN_COPY.readAnyway]);
     expect(write).not.toHaveBeenCalled();
     [...hint.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === LEARN_COPY.readAnyway)!.click(); await flush();

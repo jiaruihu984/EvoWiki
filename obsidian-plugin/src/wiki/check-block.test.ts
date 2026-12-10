@@ -94,7 +94,7 @@ describe("the check card (app.js checkCard)", () => {
     expect(verdict(el)).toBeNull();
     const f = el.querySelector(".ew-check > .ew-follow")!;
     expect([...f.children].map((x) => x.className)).toEqual(["ew-row"]);
-    expect(btns(f as HTMLElement, ".ew-row > button.ew-btn").map((b) => b.textContent)).toEqual(["粗心答错", "现在会了", "还没掌握"]);
+    expect(btns(f as HTMLElement, ".ew-row > button.ew-btn").map((b) => b.textContent)).toEqual(["粗心答错", "现已掌握", "尚未掌握"]);
   });
 
   it("不知道: the dashed button .ew-wrong, the right option green, no sentence; no 粗心答错", async () => {
@@ -106,7 +106,7 @@ describe("the check card (app.js checkCard)", () => {
     expect(idk(el).className).toBe("ew-o ew-idk ew-wrong");
     expect(options(el)[1]!.className).toBe("ew-o ew-right");
     expect(verdict(el)).toBeNull();
-    expect(btns(el, ".ew-follow .ew-btn").map((b) => b.textContent)).toEqual(["现在会了", "还没掌握"]);
+    expect(btns(el, ".ew-follow .ew-btn").map((b) => b.textContent)).toEqual(["现已掌握", "尚未掌握"]);
   });
 
   it("offline: nothing is sent; the controller's offline line shows under the options (.ew-muted), still answerable", async () => {
@@ -119,13 +119,15 @@ describe("the check card (app.js checkCard)", () => {
     expect(options(el).every((b) => !b.disabled)).toBe(true);
   });
 
-  it("while another write is in flight the options are disabled", async () => {
+  it("while another write is in flight the options are disabled, and a line says why", async () => {
     const { c, el } = await opened();
     const p = c.togglePin("s3");
     expect(c.state.busy).not.toBeNull();
     expect(btns(el, "button").every((b) => b.disabled)).toBe(true);
+    expect(el.querySelector(".ew-check > .ew-muted")?.textContent).toBe(WIKI_COPY.reviewBlockedBusy);
     await p;
     expect(btns(el, "button").every((b) => !b.disabled)).toBe(true);
+    expect(el.querySelector(".ew-check > .ew-muted")).toBeNull();
   });
 });
 

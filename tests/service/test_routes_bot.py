@@ -235,7 +235,7 @@ class _Revising(_Ex):
     def revise(self, action, draft):
         from evowiki.actions.ledger import ActionRefused
         if draft.get("bad"):
-            raise ActionRefused("已经有这一块了")
+            raise ActionRefused("该分块已存在")
         return {**action.content, **draft}
 
 
@@ -258,7 +258,7 @@ def test_action_draft_route_keeps_a_card_edit_without_approving(client, services
     assert ledger.get("u1", a.action_id).content == {"x": 2, "confirm": True}
     r = client.post(f"/wiki/bot/actions/{a.action_id}/draft", headers=h,
                     json={"expected_hash": r.json()["content_hash"], "draft": {"bad": True}})
-    assert r.status_code == 409 and r.json()["detail"] == "已经有这一块了"
+    assert r.status_code == 409 and r.json()["detail"] == "该分块已存在"
     assert ledger.get("u1", a.action_id).content == {"x": 2, "confirm": True}
     b = ledger.propose("u1", kind="assistant_edit", scope="page_body", source="assistant",
                        summary="改", why="", content={"x": 1}, key="kd2", level="ask")

@@ -49,13 +49,13 @@ from evowiki.harness.offline.stats import (
 from evowiki.harness.replay import Case, ReplayResult
 
 Outcome = Literal["pass", "thin", "fail"]
-MIXED = "参照和候选是不同的写作模型写的，没法比较"
-NO_DEV = "现行设置一段都没写出来，没法比较"
-NO_HELD = "没有留出的用例能用，不能确认换一段也不变差"
-BROKEN = "新设置写不出 {n} 段：{why}"
-CANARY_VOID = "裁判把打乱的文字选得比原文好，这一轮的比较不可信，作废"
-AA_VOID = "现行设置和自己比，胜率 {m:.2f}（{n} 组），流水线偏向一边，这一轮作废"
-NOTHING_TO_JUDGE = "每一段的动作都不同，裁判没有可比的内容"
+MIXED = "参照和候选由不同的写作模型生成，无法比较"
+NO_DEV = "现行设置未生成任何段落，无法比较"
+NO_HELD = "没有可用的留出用例，无法确认在其他段落上效果不会下降"
+BROKEN = "新设置有 {n} 段未能生成：{why}"
+CANARY_VOID = "裁判认为打乱后的文字优于原文，本轮比较不可信，已作废"
+AA_VOID = "现行设置与自身比较的胜率为 {m:.2f}（{n} 组），流水线存在偏向，本轮已作废"
+NOTHING_TO_JUDGE = "每个段落的动作均不同，裁判没有可比较的内容"
 CANARIES = 2
 _FOLLOW_UP = re.compile(r"[？?]\s*$")
 _REFUSAL = re.compile(r"没法|无法|做不到|不能帮|读不到|没读到|找不到|没有找到|不确定|\b(?:cannot|can['’]t|unable to|could not|couldn['’]t|not sure|uncertain|not found)\b", re.IGNORECASE)

@@ -35,8 +35,9 @@ from evowiki.nodes.groups import cluster
 from evowiki.nodes.model import NodeGraph, NodeRec
 
 # Bump when the layout of `relayout` changes so graphs placed by an older one get one relayout.
-LAYOUT_VERSION = 7       # 2: the fixed world map, goal by goal and block by block (`wikiapp.graph_layout.world_layout`)
+LAYOUT_VERSION = 8       # 2: the fixed world map, goal by goal and block by block (`wikiapp.graph_layout.world_layout`)
 # 7: a block has room for all its dots; a cloud with no relations is a scatter, not a sunflower
+# 8: two top groups (or no embedder) stand side by side, not a map's width apart; a block split on a later goal keeps its hub with its children
 
 MIN_DIST = 0.1
 JITTER = 0.16

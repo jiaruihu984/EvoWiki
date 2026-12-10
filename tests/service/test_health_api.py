@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from evowiki.agent import lifecycle
+from evowiki.release import VERSION
 from evowiki.service.app import create_app
 
 
@@ -18,7 +19,7 @@ def test_health_reports_in_flight_and_commit(services, monkeypatch):
     app.state.in_flight = lambda: 2
     r = TestClient(app, base_url="http://127.0.0.1").get("/health").json()
     assert r == {"ok": True, "commit": "abc123", "app_version": r["app_version"], "in_flight": 2,
-                 "instance_root": "", "protocol_version": 3,
+                 "instance_root": "", "protocol_version": 4, "version": VERSION,
                  "drained": False}
 
 
@@ -40,7 +41,7 @@ def test_health_identifies_instance_and_protocol(services, monkeypatch):
     monkeypatch.setenv("EVOWIKI_INSTANCE_ROOT", "D:/isolated checkout")
     r = TestClient(create_app(services), base_url="http://127.0.0.1").get("/health").json()
     assert r["instance_root"] == "D:/isolated checkout"
-    assert r["protocol_version"] == 3
+    assert r["protocol_version"] == 4
 
 
 def test_ready_checks_current_schema_and_memory(services, admin_pool):

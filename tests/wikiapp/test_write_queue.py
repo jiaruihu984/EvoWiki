@@ -172,7 +172,7 @@ def pages_of(repo, path_id):
 
 def written(repo):
     st = repo.load("u1").state
-    return [pid for pid in st.page_order if st.pages[pid].page is not None]
+    return [pid for pid in st.page_order if st.pages[pid].has_body]
 
 
 # ---- one at a time, the user first -------------------------------------------------------------
@@ -236,18 +236,23 @@ def test_asking_for_a_page_the_idle_bot_queued_takes_it_over(world):
     assert written(repo) == [ps[0], ps[1]] and jobs == []
 
 
-def test_a_page_the_learner_stopped_is_not_written_by_the_idle_bot_until_asked_for(world):
+@pytest.mark.parametrize("stop", [True, False], ids=["cancelled", "writer-failed"])
+def test_an_unfinished_user_write_waits_for_an_explicit_retry(world, stop):
     repo, s, ids, path_id = world
     jobs: list = []
     q, runs, _ = build(repo, s, ids, jobs=jobs)
     p1 = next_path_page(repo, "u1", path_id, now=NOW, new_id=ids).page_id
     [stopped] = q.request("u1", [p1])
-    assert q.cancel("u1", [p1]) == [stopped]
+    if stop:
+        assert q.cancel("u1", [p1]) == [stopped]
+    else:
+        s.push(ORGANIZE, PAGE1)
+        s.push(WRITE, "UNAVAILABLE")
     script_page(s, PAGE2)
     script_page(s, PAGE3)
     while jobs:
         jobs.pop()()
-    assert runs.store.get(stopped).failure == "cancelled"
+    assert runs.store.get(stopped).failure == ("cancelled" if stop else "llm_unavailable")
     assert p1 not in written(repo) and len(written(repo)) == 2
     script_page(s, PAGE1)
     q.request("u1", [p1])
@@ -434,10 +439,10 @@ def test_a_cap_stops_idle_writing_and_is_recorded(world):
     q, runs, env = build(repo, s, ids)
     env.cap = "day"
     assert q.kick("u1") is None
-    assert env.skips and env.skips[0][0] == "cap_reached" and "今天" in env.skips[0][1]
+    assert env.skips and env.skips[0][0] == "cap_reached" and "今日" in env.skips[0][1]
     assert runs.store._rows == {}
     env.cap, env.skips = "month", []
-    assert q.kick("u1") is None and "这个月" in env.skips[0][1]
+    assert q.kick("u1") is None and "本月" in env.skips[0][1]
 
 
 def test_a_failed_page_is_not_tried_again_the_same_day_but_the_next_one_is(world):
@@ -529,7 +534,7 @@ def test_ask_level_proposes_one_batch_and_waits_then_the_approval_writes_them(wo
     q, runs, _ = build(repo, s, ids, ledger=ledger)
     assert q.kick("u1") is None
     [prop] = ledger.proposals
-    assert prop["summary"] == "要生成 3 页" and len(prop["content"]["picks"]) == 3
+    assert prop["summary"] == "待生成 3 页" and len(prop["content"]["picks"]) == 3
     assert q.kick("u1") is None and len(ledger.proposals) == 1           # the same set: once
     assert runs.store._rows == {} and written(repo) == []
     for outline in (PAGE1, PAGE2, PAGE3):
@@ -760,12 +765,12 @@ def test_one_waiting_batch_follows_the_pages_still_to_write(world):
     ledger = FakeLedger(level="ask")
     q, _, _ = build(repo, s, ids, ledger=ledger)
     q.kick("u1")
-    assert [p["summary"] for p in ledger.proposals] == ["要生成 3 页"]
+    assert [p["summary"] for p in ledger.proposals] == ["待生成 3 页"]
     p1 = next_path_page(repo, "u1", path_id, now=NOW, new_id=ids).page_id
     script_page(s, PAGE1)
     q.request("u1", [p1])                                 # the learner asks for page 1 himself
     q.kick("u1")
-    assert len(ledger.proposals) == 1 and ledger.updates == ["要生成 2 页"]
+    assert len(ledger.proposals) == 1 and ledger.updates == ["待生成 2 页"]
     assert len(ledger.pending) == 1 and len(ledger.pending[0].content["picks"]) == 2
 
 
@@ -794,7 +799,7 @@ def test_a_rejected_set_is_never_asked_again_even_after_the_pending_row_was_upda
     q.kick("u1")                                           # 3 pages proposed
     _start_page_one(repo, s, ids, path_id, q)
     q.kick("u1")                                           # the row now says 2 pages (updated)
-    assert ledger.updates == ["要生成 2 页"]
+    assert ledger.updates == ["待生成 2 页"]
     ledger.reject("u1", ledger.pending[0].action_id)       # the learner says no
     q.kick("u1")
     q.kick("u1")

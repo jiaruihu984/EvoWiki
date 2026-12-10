@@ -125,7 +125,7 @@ def test_evidence_lines_are_plain_words_once(env):
     assert g["n2"].evidence == [SKIP_WORDS]
     assert g["n1"].evidence == ["你说：我会"]
     assert g["n3"].evidence == []                 # 清除声明 is not evidence
-    assert g["n4"].evidence == ["答了一道题，选了「8/3」"]
+    assert g["n4"].evidence == ["答题时选择了「8/3」"]
     for n in g.values():
         for line in n.evidence:
             assert "n1" not in line and "cell" not in line and ":" not in line.replace("：", "")

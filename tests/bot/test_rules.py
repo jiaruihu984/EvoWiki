@@ -31,7 +31,7 @@ def test_review_due():
     f = facts(due_review=DueReview(4, ("c1.a",), "p1"))
     [i] = run(f, mode="daily")[0]
     assert (i.reason, i.source_key, i.priority, i.page_id) == (
-        "今天有 4 张卡片到期", "review_due:2026-10-14", 50, "p1")
+        "今日有 4 张卡片到期", "review_due:2026-10-14", 50, "p1")
     assert i.payload == {"count": 4, "cells": ["c1.a"], "page_id": "p1"}
     assert run(facts(), mode="daily")[0] == []
 
@@ -40,7 +40,7 @@ def test_goal_idle():
     g = GoalFact("g1", "学微积分", "p9", NOW - timedelta(days=3, hours=5), NOW - timedelta(days=30))
     fresh = GoalFact("g2", "新", None, None, NOW - timedelta(days=1))
     [i] = run(facts(goals=(g, fresh)), mode="daily")[0]
-    assert i.reason == "目标「学微积分」已经 3 天没打开相关页面"
+    assert i.reason == "目标「学微积分」已 3 天未打开相关页面"
     assert (i.dedup_key, i.source_key, i.priority, i.page_id) == (
         "goal_idle:g1", "goal_idle:g1:2026-10-14", 40, "p9")
     assert i.payload == {"path_id": "g1", "title": "学微积分", "page_id": "p9", "days": 3}
@@ -91,7 +91,7 @@ def test_open_question():
     seen = OpenQuestion("s2", "p2", "y", NOW - timedelta(days=9), True)
     young = OpenQuestion("s3", "p3", "z", NOW - timedelta(days=1), False)
     [i] = run(facts(open_questions=(old, seen, young)), mode="daily")[0]
-    assert i.reason == "上次在这一页还没懂：" + "x" * 60
+    assert i.reason == "上次在本页未理解：" + "x" * 60
     assert (i.dedup_key, i.source_key, i.priority, i.page_id) == (
         "open_q:s1", "open_q:s1:2026-10-14", 45, "p1")
     assert i.payload == {"page_id": "p1", "text": "x" * 80, "session_id": "s1"}
@@ -123,8 +123,8 @@ def test_source_added_one_intent_per_new_match():
     assert i.payload == {"source_id": "src1", "title": "线性代数讲义", "pages": [
         {"page_id": "p1", "title": "特征值"}, {"page_id": "p2", "title": "对角化"},
         {"page_id": "p3", "title": "谱定理"}]}
-    assert i.title == "《线性代数讲义》讲到了 3 页已有的内容"
-    assert i.reason == "《线性代数讲义》讲到了 3 页已有的内容：特征值、对角化、谱定理。要按它更新吗？"
+    assert i.title == "《线性代数讲义》涉及 3 个已有页面的内容"
+    assert i.reason == "《线性代数讲义》涉及 3 个已有页面的内容：特征值、对角化、谱定理。是否据此更新？"
 
 
 def test_source_added_needs_a_new_event_and_pages():
@@ -177,7 +177,7 @@ def test_the_unregistered_chat_rule_still_works_when_called_directly():
     [i] = _chat(page_in(open_text="标准差的含义"))
     assert (i.kind, i.route, i.placement, i.page_id) == (
         "chat", "direct", "page", "pg1")
-    assert i.source_key == f"chat:pg1:{NOW.date()}" and i.title == "均值（1/3）的 1 条小建议"
+    assert i.source_key == f"chat:pg1:{NOW.date()}" and i.title == "均值（1/3）的 1 条建议"
     assert i.payload == {"chips": [{"text": "上次还没懂：标准差的含义，能再讲讲吗？"}]}
 
 

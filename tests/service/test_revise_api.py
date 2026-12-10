@@ -23,8 +23,7 @@ from evowiki.wikiapp.source_revise import (
     BUSY,
     NO_RUN_GRACE,
     STUCK,
-    TRASHED,
-    USER_NOTE,
+    fail_stuck_draft,
     open_draft,
 )
 from tests.assistant.tools._source_fakes import seed_pg
@@ -181,7 +180,7 @@ def test_bad_requests(env):
     assert env.revise("pg_nope").status_code == 404
     note = add_page(env.repo, env.svc.new_id, title="我的笔记")       # never organized
     r = env.revise(note)
-    assert r.status_code == 422 and r.json()["detail"] == USER_NOTE
+    assert r.status_code == 422 and r.json()["detail"] == "这是你自己的笔记，EvoWiki 不会修改"
     assert not [a for a in env.client.get("/wiki/bot/actions", headers=U).json()
                 if a["kind"] == KIND]
 
@@ -227,7 +226,7 @@ def test_a_deleted_or_trashed_page_is_skipped_and_the_others_start(env):
     r = env.client.post("/wiki/sources/src1/revise", json={"page_ids": [p3, p2]}, headers=U)
     assert [s["page_id"] for s in r.json()["started"]] == [p2]     # the trashed one is skipped
     r = env.revise(p3, source_ids=["src1"])                 # a page in the trash is not revised
-    assert r.status_code == 422 and r.json()["detail"] == TRASHED
+    assert r.status_code == 422 and r.json()["detail"] == "该页面位于回收站中，请先恢复后再修改"
 
 
 def test_a_writing_draft_whose_run_cannot_fill_it_is_failed_not_blocking(env):
@@ -248,15 +247,27 @@ def test_a_writing_draft_whose_run_cannot_fill_it_is_failed_not_blocking(env):
     later = T0 + NO_RUN_GRACE + timedelta(seconds=1)
     assert open_draft(ledger, env.svc.runs, "u1", env.pid, later) is None   # its start was lost
     assert state(young.action_id) == ("failed", STUCK)
-    gone = writing("k2", run_id="page:u1:nope:1")           # a run that is not there
+    gone = writing("k2")
+    ledger.set_content_keys("u1", gone.action_id, {"run_id": "page:u1:nope:1"})
+    assert fail_stuck_draft(ledger, env.svc.runs, gone, later)   # the caller must reread the updated row
+    assert state(gone.action_id) == ("writing", "")             # the old snapshot cannot fail its new run
+    assert env.action(gone.action_id)["revise"]["detail"] == STUCK
     r = env.revise(source_ids=["src1"])
     assert r.status_code == 202, r.text
     assert state(gone.action_id) == ("failed", STUCK)
     done = r.json()["action_id"]                             # its run is done: ready
-    env.client.post(f"/wiki/bot/actions/{done}/reject", headers=U)
     ended = writing("k3", run_id=r.json()["run_id"])         # a run that ended without filling it
-    assert env.revise(source_ids=["src1"]).status_code == 202
-    assert state(ended.action_id) == ("failed", STUCK)
+    reported = env.action(ended.action_id)
+    assert reported["revise"]["state"] == "failed"
+    path = f"/wiki/bot/actions/{ended.action_id}/redraft"
+    body = {"expected_hash": reported["content_hash"]}
+    assert env.client.post(path, json=body, headers=U).status_code == 409    # another draft is open
+    assert env.action(ended.action_id)["status"] == "proposed"
+    env.client.post(f"/wiki/bot/actions/{done}/reject", headers=U)
+    retry = env.client.post(path, json=body, headers=U)
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["revise"]["state"] == "ready"
+    assert env.action(ended.action_id)["status"] == "rejected"
 
 
 def test_user_started_revisions_are_listed_as_changes():
@@ -302,5 +313,5 @@ def test_an_executed_revision_is_listed_in_the_demos_words(env):
     src = env.action(aid)["revise"]["sources"][0]["title"]
     rows = LedgerChangeSource(env.svc.actions, names=ledger_names(env.svc.pool)).list("u1")
     row = next(r for r in rows if r.patch_id == aid)
-    assert row.summary == f"「{title}」按《{src}》更新了 {n} 节"
-    assert row.why == f"按《{src}》改这一页"                  # asked from the page (source user)
+    assert row.summary == f"已根据《{src}》更新「{title}」的 {n} 节"
+    assert row.why == f"根据《{src}》修改本页"                  # asked from the page (source user)

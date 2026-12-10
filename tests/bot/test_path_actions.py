@@ -80,7 +80,7 @@ def test_auto_undo_moves_the_prerequisite_page_first_and_undo_restores(pool, rep
     assert order(repo) == AFTER
     rec = repo.load("u1").state.paths["path-k"]
     assert rec.edits[-1] == MoveEdit(page_key="path-k-p4", to_index=1, by="bot")
-    assert card.why.endswith("；Bot 将把「第4页 c0」挪到前面，可在个性化里撤销")
+    assert card.why.endswith("；Bot 将「第4页 c0」移至前面，可在个性化中撤销")
     assert diff_for(act, Names(None)) == [
         {"kind": "del", "text": "之前：1. 页 c1　2. 第2页 c2　3. 第3页 c3　4. 第4页 c0"},
         {"kind": "add", "text": "之后：1. 页 c1　2. 第4页 c0　3. 第2页 c2　4. 第3页 c3"}]
@@ -107,7 +107,7 @@ def test_ask_waits_with_its_diff_and_approving_twice_edits_once(pool, repo, ledg
     weak_c0(repo)
     _, card, [act] = review(pool, ledger, level="ask")
     assert (act.status, act.level) == ("proposed", "ask") and order(repo) == BEFORE
-    assert card.why.endswith("；把「第4页 c0」挪到前面，待你确认")
+    assert card.why.endswith("；「第4页 c0」移至前面，待你确认")
     assert ledger.approve("u1", act.action_id).status == "executed"
     assert ledger.approve("u1", act.action_id).status == "executed"
     rec = repo.load("u1").state.paths["path-k"]
@@ -137,14 +137,14 @@ def test_a_prerequisite_no_page_teaches_gets_a_page_before_the_next(pool, repo, 
     new = next(i for i in shown(added) if i.key == keys[1])
     assert new.node_ids == ("c0",) and not new.mine and new.page is not None
     assert keys[2] == "path-k-p2"
-    assert card.why.endswith("；Bot 将在前面加一页「概念0」，可在个性化里撤销")
+    assert card.why.endswith("；Bot 将在前面添加页面「概念0」，可在个性化中撤销")
 
 
 def test_without_a_ledger_only_the_card(pool, repo):
     seed(repo)
     weak_c0(repo)
     _, card, acts = review(pool, None)
-    assert acts == [] and order(repo) == BEFORE and card.title == "先补「概念0」再往下"
+    assert acts == [] and order(repo) == BEFORE and card.title == "先学习「概念0」再继续"
 
 
 def test_the_bot_edit_and_its_undo_reach_the_path_hooks_and_go_through_the_router(pool, repo):
@@ -277,4 +277,4 @@ def test_a_refused_edit_says_so_on_its_card_once(pool, repo, ledger):
     execute_path_edit(pool, Racer(), act)
     with pool.connection() as conn:
         [card] = store.suggestions_of_trigger(conn, act.trigger_id)
-    assert card.why.count("没能调整学习路径") == 1
+    assert card.why.count("未能调整学习路径") == 1

@@ -169,17 +169,17 @@ describe("organize stream", () => {
     const { api, sync, c } = setup();
     api.failNext("organize", { code: "llm_failed", retryable: true, detail: "secret-detail" });
     await firstPage(c);
-    expect(methods(api)).toEqual(["answerDraft", "organize"]);
+    expect(methods(api)).toEqual(["answerDraft", "organize", "getPage"]);
     const v = view(c);
     expect(v.status).toEqual({ text: "请切换模型重试", tone: "error", retry: { kind: "organize" } });
     expect(v.page.organized).toBe(false);
     expect(JSON.stringify(c.state)).not.toContain("secret-detail");
-    expect(sync.runs).toEqual([]);
+    expect(sync.runs).toMatchObject([{ status: "failed" }]);
     expect(c.state.busy).toBeNull();
     await c.organize();
-    expect(methods(api)).toEqual(["answerDraft", "organize", "organize", "openPage", "catalog", "kGrid"]);
+    expect(methods(api)).toEqual(["answerDraft", "organize", "getPage", "organize", "openPage", "catalog", "kGrid"]);
     expect(view(c).page.organized).toBe(true);
-    expect(sync.runs).toHaveLength(1);
+    expect(sync.runs[1]?.status).toBeUndefined();
   });
 
   it("organize() also GETs K when K was loaded, and does not open the note", async () => {
@@ -193,7 +193,7 @@ describe("organize stream", () => {
     expect(opened).toEqual(["Wiki/p1.md"]);
   });
 
-  it("a stream that ends without done/error is a failure (retry, no GET, no sync)", async () => {
+  it("a dropped rewrite reads the committed page and preserves its body with an explicit retry", async () => {
     class Silent extends FakeWikiApi {
       silent = false;
       override organize(pageId: string, on: (e: OrganizeEvent) => void, o?: StreamOpts): Promise<void> {
@@ -206,11 +206,12 @@ describe("organize stream", () => {
     const { sync, c } = setup({ api });
     await firstPage(c);
     api.silent = true;
+    const before = sync.runs[0]!.sections;
     const n = api.calls.length;
     await c.organize();
-    expect(methods(api).slice(n)).toEqual(["organize"]);
+    expect(methods(api).slice(n)).toEqual(["organize", "getPage"]);
     expect(view(c).status).toEqual({ text: WIKI_COPY.failed, tone: "error", retry: { kind: "organize" } });
-    expect(sync.runs).toHaveLength(1);
+    expect(sync.runs[sync.runs.length - 1]).toMatchObject({ status: "failed", sections: before });
   });
 
   it("stop(): aborts the stream, no error shown, then one page GET", async () => {
@@ -333,14 +334,13 @@ describe("open page", () => {
     expect(view(c).page.organized).toBe(true);
   });
 
-  it("继续学习 on a page not written yet (start_page / failed) writes it; on a page to read it only opens", async () => {
+  it("继续学习 on a page not written yet (start_page) writes it; on a page to read it only opens", async () => {
     const { api, c } = setup();
     const d = api.__goal("g");
     await api.answerDraft(d.draft_id ?? "", { answers: null, skip: true });
-    const step = { goal_id: null, goal: "g", map_id: null, region_id: null, region_name: "", path_id: null, index: null,
-      page_id: "p1", title: "第一页", draft_id: null, progress: null, failure: null, review_first: null };
+    const step: StepOut = { ...blockStep, kind: "start_page", page_id: "p1", title: "第一页" };
     let n = api.calls.length;
-    await c.followStep({ ...step, kind: "start_page" });
+    await c.followStep(step);
     expect(methods(api).slice(n)).toContain("organize");
     expect(view(c).page.organized).toBe(true);
     n = api.calls.length;
@@ -348,10 +348,24 @@ describe("open page", () => {
     expect(methods(api).slice(n)).not.toContain("organize");
   });
 
-  it("a failed GET → page error", async () => {
-    const { c } = setup();
+  it("继续学习 on a failed page opens it without retrying it", async () => {
+    const { api, c, opened } = setup();
+    await newGoal(c, "学统计推断");
+    const pageId = api.prefetchNext(c.state.path.pathId!, "failed");
+    const step: StepOut = { ...blockStep, kind: "failed", page_id: pageId };
+    c.state.progress = { kind: "ready", value: { today: step, goals: [] } };
+    const n = api.calls.length;
+    await c.continueLearning();
+    expect(methods(api).slice(n)).not.toContain("organize");
+    expect(opened).toEqual([`Wiki/${pageId}.md`]);
+    expect(view(c).page.write?.state).toBe("failed");
+  });
+
+  it("opening a page from the sidebar reports a failed read where the learner clicked", async () => {
+    const { c, notices } = setup();
     await c.openWikiPage("nope");
-    expect(c.state.page).toEqual({ kind: "error", pageId: "nope", message: "找不到这一页。" });
+    expect(c.state.page).toEqual({ kind: "error", pageId: "nope", message: "未找到该页面。" });
+    expect(notices).toEqual(["未找到该页面。"]);
   });
 
   it("GET with a diff syncs (A3-3); the same content again does not", async () => {

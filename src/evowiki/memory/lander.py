@@ -22,6 +22,7 @@ from evowiki.contracts.memory import EvidenceRef, MemoryScope, Provenance
 
 if TYPE_CHECKING:
     from evowiki.memory.consolidate import Candidate
+    from evowiki.teach.fact_judge import FactJudge
     from evowiki.teach.rule_judge import RuleJudge
     from evowiki.wikiapp.repo import Repo
 
@@ -96,7 +97,7 @@ class LandPreference(Protocol):
     def __call__(self, repo: Any, snap: Any, *, kind: Literal["teaching", "about_me"],
                  text: str, provenance: Provenance, evidence: Sequence[EvidenceRef],
                  scope: MemoryScope, session_id: str | None, idempotency_key: str,
-                 same_as: str | None, now: datetime,
+                 same_as: str | None, fact_judge: "FactJudge | None", now: datetime,
                  new_id: Callable[[str], str]) -> S3Landed: ...
 
 
@@ -112,8 +113,10 @@ class S3PreferenceLander:
     Deferred: kept and tried again, never lost or forced."""
 
     def __init__(self, land: LandPreference, repo: "Repo", clock: Callable[[], datetime],
-                 new_id: Callable[[str], str]):
+                 new_id: Callable[[str], str], *,
+                 fact_judge: Callable[[str], "FactJudge | None"] = lambda uid: None):
         self._land, self._repo, self._clock, self._new_id = land, repo, clock, new_id
+        self._fact_judge = fact_judge
 
     def land(self, user_id, candidate, *, session_id, provenance="explicit_history",
              idempotency_key, same_as=None, page_id=None) -> Landed | Refused | Deferred:
@@ -128,6 +131,7 @@ class S3PreferenceLander:
                            evidence=evidence_refs(candidate, session_id), scope=scope,
                            session_id=None,              # the card goes to his next chat
                            idempotency_key=idempotency_key, same_as=same_as,
+                           fact_judge=self._fact_judge(user_id) if candidate.kind == "about_me" else None,
                            now=self._clock(),
                            new_id=self._new_id)
         except Exception:  # broad on purpose: the candidate waits, it is never lost or forced

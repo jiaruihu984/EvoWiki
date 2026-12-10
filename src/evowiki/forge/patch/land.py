@@ -62,7 +62,7 @@ def approve(conn: psycopg.Connection, candidate_id: str, *, by: str, now: dateti
     if row is None:
         raise ForgeNotFound(f"no patch candidate {candidate_id!r}")
     if row.state not in _UNDER_REVIEW:
-        raise PromoteRefused("这项改动不在等你审阅")
+        raise PromoteRefused("这项改动已不在待审阅状态")
     if not switch.enabled(conn, row.user_id, "patch"):
         raise PatchesOff("代码修改已关闭")
     store.set_status(conn, candidate_id, "promoted", now,
@@ -79,7 +79,7 @@ def discard(conn: psycopg.Connection, candidate_id: str, *, by: str, now: dateti
     if row is None:
         raise ForgeNotFound(f"no patch candidate {candidate_id!r}")
     if row.state not in _UNDER_REVIEW:
-        raise PromoteRefused("这项改动不在等你审阅")
+        raise PromoteRefused("这项改动已不在待审阅状态")
     store.set_status(conn, candidate_id, "withdrawn", now,
                      expected="built" if row.state == "built" else "promoted")
     ps.set_state(conn, candidate_id, "withdrawn", expected=(row.state,), now=now, reason=DISCARDED)

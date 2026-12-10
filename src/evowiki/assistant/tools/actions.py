@@ -40,6 +40,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from evowiki.actions.ledger import (
+    REPLACED,
     SPLIT_FRESH,
     TURN_COST,
     ActionLedger,
@@ -72,6 +73,7 @@ from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources.agent_tools import SOURCE_CONTENT_NOTE
 from evowiki.sources.reader import SourceReader
 from evowiki.store.usage import usage_tz
+from evowiki.teach.fact_judge import FactJudge
 from evowiki.wikiapp.map_edits import PathBlockOp, fold_blocks
 from evowiki.wikiapp.page_version import page_fingerprint
 from evowiki.wikiapp.path_edits import map_paths
@@ -87,7 +89,6 @@ SOURCE = "assistant"            # ActionRow.source of every row the assistant's 
 # 「可以」 answers it, it never confirms the blocks; the reading-goal card (edit_reading) is clicked too
 NO_CHAT_CONFIRM = frozenset({"new_goal", "edit_goal_blocks", "edit_reading"})
 TITLE_MAX = 120
-REPLACED = "replaced"           # detail of a blocks draft a chat edit replaced (「已换成新的分法」)
 
 
 class Refused(Exception):
@@ -164,6 +165,7 @@ class ActionDeps:
     # user id -> the rule judge (`teach.rule_judge`, verdict "same") remember_preference asks when
     # his words are not a near-duplicate of a rule or card he has (None: no semantic check)
     rule_judge: Callable[[str], Any] = lambda uid: None
+    fact_judge: Callable[[str], FactJudge | None] = lambda uid: None
     # possibly conflicting memories (memory/conflicts.py ConflictService): read / resolve in the
     # chat; None: those tools refuse
     conflicts: Any = None
@@ -397,17 +399,20 @@ class _ActionTool:
             return self._result(self._settled(ctx, found), None)
         try:
             plan = self._build(a, d.repo.load(ctx.user_id), ctx, d)
-            spent = None if ctx.spent_usd is None else ctx.spent_usd()
-            result = None if spent is None else {TURN_COST: spent}
-            if self._mode == "auto":
-                row = self._record(ctx, plan, key, result)
-            else:
-                row = self._propose(ctx, plan, key, result)
-                if self._mode == "settings":
-                    row = self._execute_settings(ctx, row)
+            return self._apply(ctx, plan, key)
         except Refused as e:
             result = fail(str(e))
             return result.model_copy(update={"data": {"error_code": e.code}}) if e.code else result
+
+    def _apply(self, ctx: ToolContext, plan: Plan, key: str) -> ToolResult:
+        spent = None if ctx.spent_usd is None else ctx.spent_usd()
+        result = None if spent is None else {TURN_COST: spent}
+        if self._mode == "auto":
+            row = self._record(ctx, plan, key, result)
+        else:
+            row = self._propose(ctx, plan, key, result)
+            if self._mode == "settings":
+                row = self._execute_settings(ctx, row)
         return self._result(row, plan)
 
     def _settled(self, ctx: ToolContext, row: ActionRow) -> ActionRow:
@@ -557,7 +562,7 @@ def _split_page(a: SplitPageArgs, snap: Snapshot, ctx: ToolContext, d: ActionDep
         pages.append({"key": f"p{i + 1}", "title": p.title.strip(), "covers": p.covers.strip(),
                       **({"node_id": p.node_id} if p.node_id else {})})
     return Plan(
-        kind="page_split", title=_clip_title(f"把「{row.title}」拆成 {len(pages)} 页"),
+        kind="page_split", title=_clip_title(f"将「{row.title}」拆分为 {len(pages)} 页"),
         why=a.why,
         content={"path_id": pid, "page_key": row.key, "pages": pages,
                  "path_seen": path_fingerprint(rec)},
@@ -579,7 +584,7 @@ def _merge_pages(a: MergePagesArgs, snap: Snapshot, ctx: ToolContext, d: ActionD
     recs = [_page(snap, p, written=True) for p in ids]
     return Plan(
         kind="page_merge",
-        title=_clip_title(f"把 {'、'.join(r.title for r in recs)} 合成一页「{a.title.strip()}」"),
+        title=_clip_title(f"将 {'、'.join(r.title for r in recs)} 合并为一页「{a.title.strip()}」"),
         why=a.why,
         content={"title": a.title.strip(),
                  "pages": [{"key": r.page_id, "title": r.title, "page_id": r.page_id}
@@ -615,7 +620,7 @@ def _add_practice(a: AddPracticeArgs, snap: Snapshot, ctx: ToolContext, d: Actio
         draft = d.practice(ctx.user_id, rec.page_id, a.kind, a.covers.strip(), _step_key(ctx))
     except ActionRefused as e:
         raise Refused(str(e) or "这一页刚改过，再试一次") from e
-    return Plan(kind="page_practice", title=_clip_title(f"给「{rec.title}」加{_PRACTICE[a.kind]}"),
+    return Plan(kind="page_practice", title=_clip_title(f"为「{rec.title}」添加{_PRACTICE[a.kind]}"),
                 why=draft.why,
                 content={"page_id": rec.page_id, "kind": a.kind, "covers": a.covers.strip(),
                          "draft": draft.model_dump(mode="json")},
@@ -644,7 +649,7 @@ def _illustrate_section(a: IllustrateSectionArgs, snap: Snapshot, ctx: ToolConte
         draft = d.illustrate(ctx.user_id, pid, a.section_id, a.request.strip(), _step_key(ctx))
     except ActionRefused as exc:
         raise Refused(str(exc)) from exc
-    return Plan(kind="page_revise", title=_clip_title(f"给「{sec.heading}」配图"),
+    return Plan(kind="page_revise", title=_clip_title(f"为「{sec.heading}」配图"),
                 why=a.request.strip(), page_id=pid, page_version=draft.base_version,
                 content={"page_id": rec.page_id, "state": "ready", "source_ids": [],
                          "illustration": {"section_id": a.section_id, "request": a.request.strip()},
@@ -678,7 +683,7 @@ def _write_page(a: WritePageArgs, snap: Snapshot, ctx: ToolContext, d: ActionDep
         if a.after is not None:
             at = shown(rec).index(_rows(rec, [a.after])[0])
             content["index"] = at + 1
-    return Plan(kind="page_new", title=_clip_title(f"写一页「{title}」"), content=content,
+    return Plan(kind="page_new", title=_clip_title(f"新建页面「{title}」"), content=content,
                 items=(ActionItem(key="n1", title=title, covers=a.covers.strip() or None),))
 
 
@@ -701,7 +706,7 @@ def _cheat_sheet(a: CheatSheetArgs, snap: Snapshot, ctx: ToolContext, d: ActionD
     title = (a.title or f"速查：{recs[0].title}" + ("等" if len(recs) > 1 else "")).strip()
     concepts = list(dict.fromkeys(c for r in recs for c in r.concepts))
     covers = "涵盖：" + "、".join(r.title for r in recs)
-    return Plan(kind="page_new", title=_clip_title(f"做一页速查「{title}」"),
+    return Plan(kind="page_new", title=_clip_title(f"新建速查页「{title}」"),
                 content={"mode": "summary", "pages": [
                     {"key": "s1", "title": title, "covers": covers, "concepts": concepts}]},
                 items=(ActionItem(key="s1", title=title, covers=covers),))
@@ -742,7 +747,7 @@ def _postpone(a: PostponeArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) 
     if a.after is not None:
         content["after"] = _rows(rec, [a.after])[0].key
     return Plan(kind="path_edit", title=_clip_title(
-        f"把 {'、'.join(r.title for r in rows)} 往后放"), why=a.why, content=content,
+        f"将 {'、'.join(r.title for r in rows)} 后移"), why=a.why, content=content,
         items=tuple(_row_item(rec, r) for r in rows))
 
 
@@ -766,7 +771,7 @@ def _deadline(a: DeadlineArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) 
         raise Refused("日期不对，要写成 年-月-日") from None
     if day < d.clock().astimezone(ZoneInfo(d.timezone(ctx.user_id))).date():
         raise Refused("这个日期已经过了")
-    return Plan(kind="goal_deadline", title=_clip_title(f"给「{label}」设截止日期 {a.deadline}"),
+    return Plan(kind="goal_deadline", title=_clip_title(f"为「{label}」设置截止日期 {a.deadline}"),
                 content={"goal_id": a.goal_id, "deadline": a.deadline})
 
 
@@ -980,7 +985,7 @@ def _blocks_content(base: Mapping[str, Any], title: str, blocks: Sequence[Any],
 
 
 def _blocks_title(title: str, n: int) -> str:
-    return _clip_title(f"「{title}」分成 {n} 块")
+    return _clip_title(f"将「{title}」分为 {n} 块")
 
 
 def _blocks_items(content: Mapping[str, Any]) -> tuple[ActionItem, ...]:
@@ -1089,10 +1094,10 @@ def _blocks_why(content: Mapping[str, Any], n: int) -> str:
     titles = [str(t) for t in content.get("source_titles") or () if str(t).strip()]
     if titles:
         more = f"等 {len(titles)} 份资料" if len(titles) > 1 else ""
-        return f"按你发的《{titles[0]}》{more}分成了 {n} 块"
+        return f"根据你提供的《{titles[0]}》{more}分为 {n} 块"
     said = str(content.get("said") or content.get("goal") or "").strip()
     said = said if len(said) <= 40 else said[:39] + "…"
-    return f"按你说的「{said}」分成了 {n} 块" if said else f"分成了 {n} 块"
+    return f"根据你的描述「{said}」分为 {n} 块" if said else f"分为 {n} 块"
 
 
 def _blocks_plan(content: dict[str, Any], materials: Sequence[Any], snap: Snapshot,
@@ -1140,23 +1145,23 @@ def _unit_lines(plan: Any) -> str:
 
 
 def _reading_title(content: Mapping[str, Any]) -> str:
-    """The card's line (§3.3): 「先补这几个：A、B；然后按原文分 M 段读：1 问题和动机 · 2 方法」
-    (no prerequisites: 「不用先补什么」; a skipped unit is not counted or listed). Reasons stay in
+    """The card's line (§3.3): 「需先学习：A、B；随后按原文分 M 段阅读：1 问题和动机 · 2 方法」
+    (no prerequisites: 「无需前置学习」; a skipped unit is not counted or listed). Reasons stay in
     the row's `why` (the ? hover)."""
     plan = _content_reading(content)
     names = [b.name for b in _content_blocks(content)]
-    pre = f"先补这几个：{'、'.join(names)}" if names else "不用先补什么"
+    pre = f"需先学习：{'、'.join(names)}" if names else "无需前置学习"
     units = [u for u in sorted(plan.units, key=lambda u: u.order) if not u.skipped]
     reads = " · ".join(f"{u.order} {u.title}" for u in units)
-    return _clip_title(f"{pre}；然后按原文分 {len(units)} 段读：{reads}")
+    return _clip_title(f"{pre}；随后按原文分 {len(units)} 段阅读：{reads}")
 
 
 def _reading_why(content: Mapping[str, Any]) -> str:
     """The reading draft's ? (the card's hover and 参数's row): where the plan comes from."""
     plan = _content_reading(content)
-    left = "，参考文献这类不用读的节没排进去" if plan.left_out else ""
-    return (f"按《{plan.title}》的内容排的：先补读它要用到的东西，再按原文顺序一段一段读，"
-            f"每段按内容切，不按页{left}")
+    left = "，参考文献等无需阅读的章节未列入" if plan.left_out else ""
+    return (f"根据《{plan.title}》内容编排：先学习所需前置知识，再按原文顺序逐段阅读，"
+            f"按内容而非页码分段{left}")
 
 
 def _reading_plan(content: dict[str, Any], materials: Sequence[Any], snap: Snapshot,
@@ -1464,7 +1469,7 @@ def _goal_limits(a: GoalLimitsArgs, snap: Snapshot, ctx: ToolContext, d: ActionD
     if tuple(limits) == m.limits:
         raise Refused("这个目标的条件已经是这样了")
     told = "；".join(limits) or "没有条件"
-    return Plan(kind="goal_limits", title=_clip_title(f"给「{m.title or m.goal}」记下条件（只在拆块时参考）：{told}"),
+    return Plan(kind="goal_limits", title=_clip_title(f"为「{m.title or m.goal}」记录条件（仅在分块时参考）：{told}"),
                 content={"goal_id": a.goal_id, "limits": limits},
                 note=LIMITS_ONLY_WORDS)
 
@@ -1487,7 +1492,7 @@ def _edit_path_blocks(a: EditPathBlocksArgs, snap: Snapshot, ctx: ToolContext, d
     order = "、".join(n.name for n in got.after.children(None) if n.kind == "region")
     tail = f"没改成的：{'；'.join(got.refused)}。如实告诉他。" if got.refused else ""
     m = snap.state.maps[a.goal_id]
-    return Plan(kind="path_blocks", title=_clip_title(f"改「{m.title or m.goal}」的学习路径：{'；'.join(got.done)}"),
+    return Plan(kind="path_blocks", title=_clip_title(f"修改「{m.title or m.goal}」的学习路径：{'；'.join(got.done)}"),
                 content={"goal_id": a.goal_id, "ops": [op.model_dump(mode="json") for op in a.ops]},
                 note=f"学习路径现在是：{order}。{tail}")
 
@@ -1524,7 +1529,7 @@ def _split_node(a: SplitNodeArgs, snap: Snapshot, ctx: ToolContext, d: ActionDep
         "node_id": n.id, "reason": "requested", "words": a.words,
         "graph_seen": graph_fingerprint(snap.state.graph, [n.id], parts_only=True)}
     if not a.parts:
-        return Plan(kind="node_split", title=_clip_title(f"把「{n.name}」拆细"), why=a.why,
+        return Plan(kind="node_split", title=_clip_title(f"将「{n.name}」拆分细化"), why=a.why,
                     content=content, note="拆成哪些点要等他确认后才定，卡片现在不列；不要说会拆成什么，也不要说卡片上有。")
     parts = [(p.name.strip(), p.definition.strip()) for p in a.parts]
     try:
@@ -1533,7 +1538,7 @@ def _split_node(a: SplitNodeArgs, snap: Snapshot, ctx: ToolContext, d: ActionDep
         raise Refused(str(e)) from e
     content["pages"] = [{"key": f"p{i + 1}", "title": name, "covers": line}
                         for i, (name, line) in enumerate(parts)]
-    return Plan(kind="node_split", title=_clip_title(f"把「{n.name}」拆成 {len(parts)} 个点"),
+    return Plan(kind="node_split", title=_clip_title(f"将「{n.name}」拆分为 {len(parts)} 个知识点"),
                 why=a.why, content=content, items=items_of(content),
                 note=f"确认后「{n.name}」留在图谱里，这些点挂在它下面。")
 
@@ -1577,7 +1582,7 @@ def _edit_relation(a: EditRelationArgs, snap: Snapshot, ctx: ToolContext, d: Act
     except ValidationError as e:
         raise Refused(f"这条关系不合法：{e.errors()[0]['msg']}") from None
     content["graph_seen"] = graph_fingerprint(graph, ids)
-    verb = {"remove": "去掉", "add": "添加", "change": "改掉"}[a.op]
+    verb = {"remove": "删除", "add": "添加", "change": "修改"}[a.op]
     word = {"part_of": "从属", "prerequisite": "前置", "recommended": "建议先学", "kind_of": "类属",
             "related": "相关"}[a.kind]
     return Plan(kind="node_relation", why=a.why, content=content, title=_clip_title(
@@ -1590,7 +1595,7 @@ class MarkKnownArgs(_A):
 
 def _mark_known(a: MarkKnownArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) -> Plan:
     n = _node(snap, a.node)
-    return Plan(kind="node_known", title=_clip_title(f"记下「{n.name}」已经会了"),
+    return Plan(kind="node_known", title=_clip_title(f"将「{n.name}」标记为「已会」"),
                 content={"node_id": n.id})
 
 
@@ -1608,7 +1613,7 @@ def _move_node(a: MoveNodeArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps)
     graph = snap.state.graph
     seen = graph_fingerprint(graph, [n.id, p.id, *graph.parents(n.id)])
     return Plan(kind="node_move", why=a.why, title=_clip_title(
-        f"把「{n.name}」挪到「{p.name}」下面"),
+        f"将「{n.name}」移至「{p.name}」之下"),
         content={"node_id": n.id, "parent": p.id, "keep_old": a.keep_old, "graph_seen": seen})
 
 
@@ -1660,7 +1665,7 @@ def _make_cards(a: MakeCardsArgs, snap: Snapshot, ctx: ToolContext, d: ActionDep
         cards.append({"section_id": c.section_id,
                       **({"cue": c.cue.strip(), "answer": (c.answer or "").strip()} if c.cue else {}),
                       **({"check": check.model_dump(mode="json")} if check is not None else {})})
-    return Plan(kind="card_new", title=_clip_title(f"给「{rec.title}」做 {len(cards)} 张复习卡"),
+    return Plan(kind="card_new", title=_clip_title(f"为「{rec.title}」制作 {len(cards)} 张复习卡"),
                 content={"page_id": rec.page_id, "cards": cards}, page_id=rec.page_id,
                 page_version=page_fingerprint(rec))
 
@@ -1705,7 +1710,7 @@ def _new_face(card, a: FixCardArgs) -> dict[str, Any]:
 
 def _fix_card(a: FixCardArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) -> Plan:
     card = _card(snap, a.card_id)
-    return Plan(kind="card_fix", title=_clip_title(f"改「{card.rec.title}」的一张复习卡"),
+    return Plan(kind="card_fix", title=_clip_title(f"修改「{card.rec.title}」的一张复习卡"),
                 why=a.opinion,
                 content={"op": "fix", "card_id": a.card_id, "opinion": a.opinion.strip(),
                          **_new_face(card, a)},
@@ -1718,7 +1723,7 @@ class DropCardArgs(_A):
 
 def _drop_card(a: DropCardArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) -> Plan:
     card = _card(snap, a.card_id)
-    return Plan(kind="card_fix", title=_clip_title(f"不再出「{card.rec.title}」的一张复习卡"),
+    return Plan(kind="card_fix", title=_clip_title(f"停用「{card.rec.title}」的一张复习卡"),
                 content={"op": "drop", "card_id": a.card_id}, page_id=card.rec.page_id,
                 page_version=page_fingerprint(card.rec))
 
@@ -1747,7 +1752,7 @@ def _postpone_reviews(a: PostponeReviewsArgs, snap: Snapshot, ctx: ToolContext,
             raise Refused(f"没有这个格子：{bad[0]}")
         content["cells"] = list(dict.fromkeys(a.cells))
         what = f"{len(content['cells'])} 个格子的复习"
-    return Plan(kind="review_postpone", title=_clip_title(f"把{what}往后推 {a.days} 天"),
+    return Plan(kind="review_postpone", title=_clip_title(f"将{what}推迟 {a.days} 天"),
                 content=content)
 
 
@@ -1794,7 +1799,7 @@ def _restyle(a: RestyleArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) ->
         raise Refused("没有要改的旧页面：这条规则适用的页面都是按它写的")
     pages = [{"key": p, "title": state.pages[p].title, "page_id": p} for p in cands]
     return Plan(kind="restyle_pages",
-                title=_clip_title(f"按「{rule.text}」重写 {len(cands)} 页旧页面"),
+                title=_clip_title(f"根据「{rule.text}」重写 {len(cands)} 个旧页面"),
                 content={"item_id": a.item_id, "pages": pages},
                 items=tuple(ActionItem(key=p["key"], title=p["title"], page_id=p["page_id"])
                             for p in pages),
@@ -1827,7 +1832,7 @@ def _bot_settings(a: BotSettingsArgs, snap: Snapshot, ctx: ToolContext, d: Actio
     if not changed:
         raise Refused("这些设置已经是这样了")
     names = "、".join(dict.fromkeys(SETTING_NAMES.get(k, k) for k in sorted(a.changes)))
-    return Plan(kind="settings", title=_clip_title(f"改 Bot 设置：{names}"),
+    return Plan(kind="settings", title=_clip_title(f"修改 Bot 设置：{names}"),
                 content={"changes": a.changes})
 
 
@@ -1847,7 +1852,7 @@ def _mark_source_use(a: MarkSourceUseArgs, snap: Snapshot, ctx: ToolContext,
     src = d.sources.get(ctx.user_id, a.source_id)
     if src is None:           # another user's or a deleted source reads exactly like an unknown one
         raise Refused(f"没有这份资料：{a.source_id}")
-    return Plan(kind="source_use", title=_clip_title(f"把《{src.title}》记为{_USE_ZH[a.use]}"),
+    return Plan(kind="source_use", title=_clip_title(f"将《{src.title}》标记为{_USE_ZH[a.use]}"),
                 content={"source_id": a.source_id, "use": a.use, "session_id": ctx.session_id})
 
 
@@ -1873,7 +1878,7 @@ def _set_exemplar(a: SetExemplarArgs, snap: Snapshot, ctx: ToolContext, d: Actio
         _, title = exemplar_in(snap.state, content, d.sources, ctx.user_id)
     except ActionRefused as e:
         raise Refused(e.detail) from e
-    return Plan(kind="exemplar", title=_clip_title(f"把「{title}」设为样板页"), content=content)
+    return Plan(kind="exemplar", title=_clip_title(f"将「{title}」设为样板页"), content=content)
 
 
 APPLIES_TEXT = ("lasting=他说以后都这样（「以后都…」「我喜欢…」「这一页都…」）；this_task=只对这一题、这一次回答或这次任务"
@@ -2121,7 +2126,7 @@ class RememberPreferenceTool:
 # remember_*: his quote is a piece of THIS message (the grounding rule of `asked`)
 FORGET_SHOWN = 8                   # hits a forget card's reply lists
 NOT_QUOTED_NOW = "quote 要一字不改地抄他这一条消息里的话（至少 4 个字，或者就是他整条消息）"
-STATED_TITLE = "记下了："        # the quiet chat line: 「记下了：<the principle>」 · 撤销
+STATED_TITLE = "已记录："        # the quiet chat line: 「记下了：<the principle>」 · 撤销
 ALREADY_IN_FORCE = "这条已经在用了，不用再记"
 
 
@@ -2192,7 +2197,7 @@ class RememberAboutMeArgs(_A):
     topic: str = Field(default="", max_length=60, description=(
         "这句话只说某个领域或技能时写它（Python、线性代数）；说他整个人时写空字符串"))
     replaces: str = Field(default="", max_length=200, description=(
-        "这句更新的是档案里已有的哪一句（照抄那句），新的一件事就省略"))
+        "这句更新的是档案里已有的哪一句（照抄那句；text 只改他说变了的部分，旧句里他没否定的照留），新的一件事就省略"))
 
 
 PROFILE_FACT = "profile_fact"      # the ledger kind of remember_about_me (bot.executors_profile)
@@ -2240,7 +2245,7 @@ def _forget_memory(a: "ForgetMemoryArgs", snap: Snapshot, ctx: ToolContext, d: A
     shown_cards = "\n".join(f"- 等确认的卡片：{c.summary}" for c in cards)
     more = f"\n另外 {len(hits) - FORGET_SHOWN} 处" if len(hits) > FORGET_SHOWN else ""
     in_note = f"\n档案「我」里还有「{'」「'.join(lines)}」，这也是他要忘的：同时用 forget_about_me 出它的删除草稿。" if lines else ""
-    return Plan(kind=KIND, title=_clip_title(f"忘掉「{'、'.join(words)}」：{len(hits)} 处记忆，{len(cards)} 张卡片"),
+    return Plan(kind=KIND, title=_clip_title(f"遗忘「{'、'.join(words)}」：{len(hits)} 处记忆，{len(cards)} 张卡片"),
                 why=stated_evidence(a.quote), content={"words": list(words), "quote": a.quote},
                 note=(f"确认后这些不再被想起，也不再整理进记忆，对话摘要里提到它的句子也不再带给你，可以撤销；"
                       f"对话原文还留在历史对话里，页面正文和档案「我」不受影响。"
@@ -2262,7 +2267,7 @@ def _forget_about_me(a: ForgetAboutMeArgs, snap: Snapshot, ctx: ToolContext, d: 
     if len(hits) > 1:
         raise Refused("档案里有几句都对得上：" + "、".join(f"「{ln}」" for _, ln in hits) + "，line 写全要删的那一句")
     section, text = hits[0]
-    return Plan(kind="profile_forget", title=_clip_title(f"从「我」删掉：{text}"), why=stated_evidence(a.quote),
+    return Plan(kind="profile_forget", title=_clip_title(f"从「我」中删除：{text}"), why=stated_evidence(a.quote),
                 content={"section": section, "text": text, "quote": a.quote})
 
 
@@ -2298,13 +2303,9 @@ FORGET_UNDONE = "这些内容又能被想起了。忘掉生效那段时间它们
 
 
 class RememberAboutMeTool(_ActionTool):
-    """`remember_about_me(section, quote, text, replaces?)`: one fact he said about himself goes
-    into his profile note through a ledger row (kind `profile_fact`, recorded and executed at once,
-    undoable with `undo`: `bot.executors_profile.ProfileFactExecutor`). The quote must be his own
-    words of the session (the rule of `remember_preference`), so nothing he did not say is written
-    about him. The chat shows its quiet row (conversation.tool_rows QUIET_ROWS), not a card: the loop
-    logs the row as `quiet_action` and sends no action event (a new card kind would be a UI
-    change); the session still knows the row (the undo line, `undo`)."""
+    """New or changed facts quoted from this message take effect immediately and can be undone.
+    A fuller or corrected fact closes its waiting card and inherits the line to restore on undo.
+    Earlier quotes and inferences need confirmation."""
 
     def __init__(self, deps: ActionDeps):
         super().__init__(
@@ -2312,14 +2313,10 @@ class RememberAboutMeTool(_ActionTool):
             "例如「线性代数完全零基础」「我是护士」「每天能学一小时」「我的狗叫豆豆」）：记进他的档案「我」。"
             "怎么讲、页面怎么排用 remember_preference。只对这次任务的条件和眼下一时的情况（「今天只有半小时」「这周很忙」）这一轮照着用，"
             "不记；你从他的问题或答错推出来的（「他可能不懂微积分」）不是他说的，不记。他只是想做某件事，"
-            "放「想学什么」，不能写成他做过或会。档案里已经有的不用再记。",
+            "放「想学什么」，不能写成他做过或会。档案里已经有的不用再记；和档案里不一样的（年级、基础变了）要记，replaces 照抄旧的那句。",
             RememberAboutMeArgs, _remember_about_me, mode="auto")
 
-    def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-        try:
-            a = RememberAboutMeArgs.model_validate(args)
-        except ValidationError:
-            return super().run(args, ctx)          # the schema error, as every tool says it
+    def _run(self, a: RememberAboutMeArgs, ctx: ToolContext) -> ToolResult:
         if a.applies == "this_task":
             return ToolResult(content=THIS_TASK)
         route = remember_route(a.quote, ctx)
@@ -2327,11 +2324,28 @@ class RememberAboutMeTool(_ActionTool):
             return fail(route)
         if route[0] != "explicit_current":
             return self._pending(a, route, ctx)
-        r = super().run(args, ctx)
-        if r.error is not None or r.action is None:
+        r = super()._run(a, ctx)
+        if r.action is None or r.action.status != "executed":
             return r
         return ToolResult(content=f"已记进档案「{a.section}」：{scoped_line(a.topic, a.text)}"
                                   f"，可以用 undo 撤销（action_id={r.action.action_id}）", action=r.action)
+
+    def _apply(self, ctx: ToolContext, plan: Plan, key: str) -> ToolResult:
+        from evowiki.wikiapp.preferences import decide_fact
+
+        d = self._deps
+        if d.profile_lines is None:
+            raise Refused("现在读不到档案")
+        section, text = plan.content["section"], plan.content["text"]
+        owned = d.profile_lines(ctx.user_id).get(section, ())
+        decision = decide_fact(text, owned, d.ledger.waiting_facts(ctx.user_id, section),
+                               replaces=plan.content["old_line"], judge=d.fact_judge(ctx.user_id))
+        if decision.known:
+            return ToolResult(content=decision.known)
+        plan.content["old_line"] = decision.old_line
+        if decision.replaces:
+            plan.content["replaces"] = decision.replaces
+        return super()._apply(ctx, plan, key)
 
     def _pending(self, a: "RememberAboutMeArgs", route: tuple, ctx: ToolContext) -> ToolResult:
         """Words from an earlier message, or inferred: a card he confirms
@@ -2347,13 +2361,17 @@ class RememberAboutMeTool(_ActionTool):
                                   scope=MemoryScope(scope_type="global"), section=a.section,
                                   replaces=a.replaces or None, idempotency_key=_step_key(ctx),
                                   session_id=ctx.session_id, now=d.clock(), new_id=d.new_id,
-                                  current=cur)
-        except RuntimeError as e:
+                                  current=cur, fact_judge=d.fact_judge(ctx.user_id))
+        except (RuntimeError, ActionRefused) as e:
             return fail(f"没记成：{e}")
+        if got.existing and got.reason:
+            return ToolResult(content=got.reason)
         if got.status == "refused":
             return fail(got.reason or "没记成")
         row = d.ledger.get(ctx.user_id, got.action_id or "")
         card = card_of(row) if row is not None else None
+        if got.status == "active":
+            return ToolResult(content=f"已记进档案「{a.section}」：{line}", action=card)
         return ToolResult(content=f"还没记下，已生成等他确认的卡片：档案「{a.section}」"
                                   f"{line}。他确认前不会记进档案。（action_id={got.action_id}）", action=card)
 
@@ -2443,7 +2461,7 @@ class UndoTool:
         return ToolResult(content=f"已撤销：{card.title}。{back}", action=card)
 
 
-URL_FAILED = "打不开这个网址，可以把正文贴进来"
+URL_FAILED = "无法打开该网址，请粘贴正文"
 
 
 class AddSourceArgs(_A):

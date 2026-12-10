@@ -6,6 +6,7 @@ import { tr } from "../i18n/index";
 import { BUSY_FALLBACK, TIMEOUT_TEXT, busyText, isBusyApiError, isTimeoutApiError } from "../api/busy";
 import { ApiError, OfflineError } from "../api/errors";
 import { WIKI_COPY } from "./copy";
+import { ROW_STATUS } from "../assistant/copy";
 import type { Names } from "./names";
 import {
   ASPECTS, splitCell,
@@ -29,6 +30,15 @@ export const ERROR_TEXT: Record<ErrorCode, string> = {
   get budget_exceeded() { return WIKI_COPY.budget; }, get internal() { return tr("wiki.format.ERROR_TEXT.internal.41"); } };
 
 export interface OpResult { message: string; llmCalls: number; changed: number }
+
+export const isModelFailure = (reason: string | null | undefined): boolean =>
+  reason === "llm_failed" || reason === "llm_busy" || reason === "llm_timeout" || reason === "llm_unavailable";
+
+export function writeFailureText(reason: string | null | undefined): string {
+  if (isModelFailure(reason)) return ERROR_TEXT.llm_failed;
+  if (reason === "budget_exceeded") return WIKI_COPY.budget;
+  return ROW_STATUS.failed;
+}
 
 /** Section id → its heading on the page; null when the page has no such section (web Heading). */
 export type Heading = (sid: string) => string | null;
@@ -145,7 +155,7 @@ export function reviewNote(o: {
   conceptName: string; sectionId: string; heading: string; band: CellChangeOut; change: ChangeOut; check: boolean; correct: boolean | null;
 }): string {
   const C = WIKI_COPY;
-  // A check answer has no verdict sentence (user review: the options' colours say it); a self-grade leads with 记下了。
+  // A check answer has no verdict sentence (user review: the options' colours say it); a self-grade leads with 已记录。
   const parts: string[] = o.check ? [] : [C.reviewNoted];
   const from = TIER[o.band.from];
   const to = TIER[o.band.to];
@@ -164,7 +174,7 @@ export function reviewNote(o: {
 }
 
 export function errorText(e: unknown): string {
-  if (e instanceof OfflineError) return WIKI_COPY.offline;
+  if (e instanceof OfflineError) return e.timedOut ? tr("api.responseTimeout") : WIKI_COPY.offline;
   if (isBusyApiError(e)) return busyText();
   if (isTimeoutApiError(e)) return TIMEOUT_TEXT;
   if (e instanceof ApiError) {

@@ -387,12 +387,16 @@ def test_a_truncated_write_reply_is_retried_smaller_once(env):
     assert res.job.cost_usd > 32768 * 10 / 1e6                # the cut reply was still billed
 
 
-def test_a_second_truncated_reply_fails_closed(env):
+def test_a_second_truncated_reply_goes_on_in_the_next_round(env):
+    """Two cut-off replies in one round do not fail the page: the next round goes on, told to
+    write one section per reply."""
+    from evowiki.deep.agent import TRUNCATED_ROUND
     pid = organized(env)
-    ds = DeepScript().plan().write(cut(), cut())
+    ds = DeepScript().plan().write(cut(), cut(), *simple_round())
     res = refine(service(env, ds), pid)
-    assert (res.job.failure, res.job.failure_detail[:11]) == ("llm_unavailable", "stage=write")
-    assert record(env, pid).written.kind == "page"   # the organize write only
+    assert res.job.stage == "done"
+    later = [r for r in ds.requests if r.purpose == "deep.write"][3]
+    assert any(TRUNCATED_ROUND in m.text for m in later.messages if m.text)
 
 
 # ---- fail closed on the LLM ----
@@ -463,7 +467,7 @@ def test_page_limit_stops_the_job_at_its_stage(env):
     svc = service(env, ds)
     res = refine(svc, pid)
     assert (res.job.stage, res.job.failure) == ("failed", "budget_exceeded")
-    assert res.job.failure_detail.startswith("stage=write") and "这一页的花费到了上限" in \
+    assert res.job.failure_detail.startswith("stage=write") and "本页花费已达上限" in \
         res.job.failure_detail
     # D26: each request is bounded by what is left: the write turn whose input alone (estimated,
     # at the dearest input rate) does not fit is refused before it is sent; nothing overshoots

@@ -35,7 +35,7 @@ from datetime import datetime
 import networkx as nx
 import numpy as np
 
-from evowiki.goals.regions import MapNode
+from evowiki.goals.regions import GoalMap, MapNode
 from evowiki.nodes import NodeGraph
 from evowiki.nodes.place import LAYOUT_VERSION, place_missing
 from evowiki.retrieval.embed import Embedder
@@ -197,12 +197,13 @@ def _stood(pts: dict[str, tuple[float, float]], name: str) -> tuple[_Box, dict[s
 
 def _targets(dist: np.ndarray, boxes: Sequence[_Box]) -> np.ndarray:
     """The distances to aim for: subject distance stretched over its measured range (it is the order that carries meaning: unrelated
-    subjects all stand near the same cosine), the map's size from what the groups take."""
+    subjects all stand near the same cosine), the map's size from what the groups take. With no range (two groups, or no embedder)
+    every pair is the nearest pair: side by side, not a map's width apart."""
     n = len(boxes)
     off = dist[~np.eye(n, dtype=bool)]
     lo, hi = float(off.min()), float(off.max())
     span = math.sqrt(sum((b.w + TOP_GAP) * (b.h + TOP_GAP) for b in boxes)) * 1.2
-    t = (dist - lo) / (hi - lo) if hi > lo else np.ones_like(dist)
+    t = (dist - lo) / (hi - lo) if hi > lo else np.zeros_like(dist)
     return (0.25 + 0.75 * t) * span
 
 
@@ -267,6 +268,12 @@ def arrange(state: WikiState, embedder: Embedder | None = None, *, fresh: bool =
     stored = {r.id: (r.x, r.y) for r in graph.nodes}
     names = {r.id: r.name for r in graph.nodes}
     seen: set[str] = set()
+    # a block split on one goal (its hub and its children drawn) is split wherever it stands, so its hub is not left alone on a later goal
+    split_on: dict[str, GoalMap] = {}
+    for m in state.maps.values():
+        for n in m.nodes:
+            if n.kind == "region" and n.state == "expanded":
+                split_on.setdefault(n.id, m)
     boxes: list[_Box] = []
     pictures: list[dict[str, tuple[float, float]]] = []
     starts: list[tuple[float, float] | None] = []
@@ -278,15 +285,20 @@ def arrange(state: WikiState, embedder: Embedder | None = None, *, fresh: bool =
             region = _region_of(state, g)
             members = [m for m in g.members if m not in seen]
             # The hidden hub is part of the same rigid picture as its real children.
+            split = None if region is None else split_on.get(region.id)
             if region is not None and region.state == "expanded" and g.map_id is not None:
-                children = [i for i in split_members(state.maps[g.map_id], region)
-                            if i in stored and i not in seen]
+                split = state.maps[g.map_id]
+            if region is not None and split is not None:
+                # (on another goal's split: only the children this goal's block holds, the rest are that goal's)
+                children = [i for i in split_members(split, split.node(region.id) or region)
+                            if i in stored and i not in seen and (split.map_id == g.map_id or i in g.members)]
                 if children and region.id in stored and region.id not in seen:
                     members = [region.id, *children]
                     splits[region.id] = {region.id: (0.0, 0.0),
                                          **split_positions((0.0, 0.0), children)}
-            # a block all of whose points stand on an earlier goal has its place all the same: its own node marks it
-            if not members and region is not None and graph.node(region.id) is not None:
+            # a block all of whose points stand on an earlier goal has its place all the same: its own node marks it (unless an earlier
+            # goal holds that node already: then its dots stand round this goal's own points, see copy_places)
+            if not members and region is not None and graph.node(region.id) is not None and region.id not in seen:
                 members = [region.id]
             seen.update(members)
             # its further dots (points that stand on an earlier goal) stand round it too: the block has room for all of them
@@ -344,9 +356,22 @@ def copy_places(state: WikiState, graph: NodeGraph) -> dict[str, dict[str, tuple
     """By block group id: where a point's further dots stand in it, point id → world position. `graph`: `placed`."""
     pos = {r.id: (r.x, r.y) for r in graph.nodes if r.x is not None and r.y is not None}
     taken = list(pos.values())
+    goals = goal_groups(state)
+    # each goal's own points (a point is its first goal's), and their middle
     first: set[str] = set()
+    own: dict[str, list[tuple[float, float]]] = {}
+    for goal in goals:
+        mine_g = [m for b in goal.blocks for m in b.members if m not in first and m in pos]
+        first.update(m for b in goal.blocks for m in b.members)
+        own[goal.id] = [pos[m] for m in mine_g]
+    middle = {gid: (sum(p[0] for p in ps) / len(ps), sum(p[1] for p in ps) / len(ps)) for gid, ps in own.items() if ps}
+
+    def nearest_goal(p: tuple[float, float]) -> str | None:
+        return min(middle, key=lambda gid: math.hypot(middle[gid][0] - p[0], middle[gid][1] - p[1]), default=None)
+
+    first = set()
     out: dict[str, dict[str, tuple[float, float]]] = {}
-    for goal in goal_groups(state):
+    for goal in goals:
         for b in goal.blocks:
             mine = [m for m in b.members if m not in first]
             copies = sorted(m for m in b.members if m in first)
@@ -354,7 +379,11 @@ def copy_places(state: WikiState, graph: NodeGraph) -> dict[str, dict[str, tuple
             if not copies:
                 continue
             region = pos.get(b.id.split(f"block-{goal.map_id}-", 1)[1])
-            anchors = [pos[m] for m in mine] or ([region] if region is not None else [pos[copies[0]]])
+            # the block's own node, when it stands on this goal; one an earlier goal holds would put these dots on that goal
+            if region is not None and goal.id in middle and nearest_goal(region) != goal.id:
+                region = None
+            anchors = ([pos[m] for m in mine] or ([region] if region is not None else None)
+                       or ([middle[goal.id]] if goal.id in middle else [pos[copies[0]]]))
             cx, cy = sum(p[0] for p in anchors) / len(anchors), sum(p[1] for p in anchors) / len(anchors)
             out[b.id] = {}
             for m in copies:

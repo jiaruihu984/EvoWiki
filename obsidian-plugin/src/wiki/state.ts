@@ -78,7 +78,7 @@ export interface ReviewResult {
 /** `line`: only the reason a card closed (gone / already answered); an answered card has no verdict sentence. */
 export interface ConfirmResult { choice: number; out: ConfirmAnswerOut; line: ResultNote | null; /** The server said gone / already answered: no verdict, only 下一张. */ closed?: boolean }
 /**
- * 今天复习: the list, which cues were uncovered (看答案), the answered items by cell, the cards the user moved past
+ * 今日复习: the list, which cues were uncovered (看答案), the answered items by cell, the cards the user moved past
  * (下一张; the shown card is the first item not in `seen`), and the area's note.
  */
 export interface ReviewSlot {
@@ -108,8 +108,9 @@ export interface ReviewSlot {
 export interface EndDraft { chips: Feel[] }
 /** The block's own line: saved (a plain line, e.g. the last page of a path) or an error line (继续学习 failed). */
 export type EndPhase = { kind: "idle" } | { kind: "saved"; text: string } | { kind: "error"; text: string };
-/** 撤销 of the page's feedback patch: the last try failed (`retry` false: the page changed since, trying again cannot work). */
-export type UndoState = { kind: "idle" } | { kind: "undoing" } | { kind: "failed"; text: string; retry: boolean };
+/** A failed request can be retried. A final conflict is resolved by reading the current page. */
+export type UndoState = { kind: "idle" } | { kind: "undoing" } | { kind: "failed"; text: string; editId: string }
+  | { kind: "conflict"; text: string; refreshing: boolean };
 /**
  * Everything the end block and the page's top line keep per page, until Obsidian restarts. `handFailed`: the user's
  * edit in the note could not go up (`text` says why); `note` is the note text it was read from. `handLine`: his edit
@@ -128,7 +129,7 @@ export type PageSlot =
  */
 export interface SourceUi {
   confirm: string | null; rename: string | null; renameDraft: string;
-  notes: Record<string, { text: string; retry: boolean }>;
+  notes: Record<string, { text: string; retry: "progress" | "exam" | null }>;
 }
 export const INITIAL_SOURCE_UI: SourceUi = { confirm: null, rename: null, renameDraft: "", notes: {} };
 /**
@@ -200,7 +201,7 @@ export interface WikiState {
   /** The goal the open page came from (a learning path, the chat's run): only its note shows; null = no goal context (the file tree, a page link): every goal's. */
   pageGoal: { pageId: string; mapId: string } | null;
 }
-export interface StoppedWrite { pageId: string; title: string; goal: string }
+export interface StoppedWrite { pageId: string; title: string; goal: string; runId?: string | null }
 /** `patchId` null: about the list itself (a failed re-read while a list is shown). */
 export interface RsiNote { patchId: string | null; note: ResultNote }
 

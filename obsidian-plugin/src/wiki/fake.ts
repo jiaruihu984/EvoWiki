@@ -43,6 +43,7 @@ import {
 } from "./schema";
 
 import type { MemoryConflictOut } from "./memory-conflicts";
+import { ExamStore } from "./exam/exam-fixture";
 
 type Failure = ApiError | OfflineError | ErrorEvent;
 
@@ -82,8 +83,8 @@ const NO_LLM: ReadonlySet<keyof WikiApi> = new Set<keyof WikiApi>([
   "putPrompt", "resetPrompt", "botReact", "botReviewReact", "botDecide", "botRedraft", "putBotSettings", "reviseFromSource", "botPause", "botPark", "postReading",
   // the upload itself never calls the model (the import runs after it)
   "uploadSource", "addSourceUse", "renameSource", "setSourceOrigin", "deleteSource", "editSections", "cancelRun",
-  // 真题 self-reports never call the model
-  "examSelf",
+  // 真题 self-reports and answers never call the model
+  "examSelf", "examAnswer",
 ]);
 /** The fake's stand-ins for model-written text (the real content comes from the backend). */
 /** The effect line of a change the fake just applied (the backend's 「数据还在收集」 with the change's real after-side count, 0 right after it applied). */
@@ -117,9 +118,9 @@ interface FeedbackRec {
 }
 
 /** The retired RSI-B undo's reason appended to `why` (old track-B rows of the fixtures). */
-const ROLLBACK_REASON = "你撤销了这条改动";
+const ROLLBACK_REASON = "你已撤销这条改动";
 /** layer2.outcomes.effect_line of a change the user undid (the final point's note user_undo). */
-const USER_UNDO_LINE = "你撤销了";
+const USER_UNDO_LINE = "你已撤销";
 /** llm/usage.py BudgetExceededError.line. */
 const BUDGET_DETAIL = "今天的花费到了上限 $1.00，这次没有完成。明天 0 点恢复，也可以在设置里调高。";
 /** The server's display name for a page id it cannot resolve (views.names_out). */
@@ -129,7 +130,7 @@ const UNNAMED_PAGE = "未命名页面";
 const ASPECT_FULL: Record<Aspect, string> = {
   term: "术语 / 定义", purpose: "用途 / 何时用", notation: "公式 / 记号", procedure: "计算过程",
   interpret: "解读结果", mechanism: "原理 / 推导" };
-const BAND_ZH: Record<Band, string> = { known: "确定会", likely: "可能会", shaky: "模糊", gap: "不会", none: "还没测过" };
+const BAND_ZH: Record<Band, string> = { known: "确定掌握", likely: "可能掌握", shaky: "模糊", gap: "不会", none: "尚未测评" };
 const UP: Record<Band, Band> = { gap: "shaky", shaky: "likely", likely: "known", known: "known", none: "likely" };
 const DOWN: Record<Band, Band> = { known: "likely", likely: "shaky", shaky: "gap", gap: "gap", none: "gap" };
 /** Band order for "below likely" (none counts as gap). Progressed / slipped skip none (not a tier; backend goals/review.py). */
@@ -145,6 +146,7 @@ interface SectionRec {
 }
 interface PageRec {
   id: string; title: string; goal: string; target: string; outline: OutlineFixture; organized: boolean;
+  write: PageOut["write"];
   sections: SectionRec[]; collapsed: boolean; done: boolean; seen: Map<string, Band>;
 }
 /** One answer to a check / review question (the evidence a follow-up is about); `ref` is the `answer_ref` the API returned. */
@@ -223,10 +225,10 @@ const MAX_FEEDBACK_CHIPS = 6;
 const DEFAULT_PARAMS: RepParams = { recap_max_per_page: 4, analogy_level: 1, fading_level: 1, interactive_bias: 1 };
 /** wikiapp/teachspec.py. */
 /** bot/prompts.py: the reasons a prompt cannot be saved (422). */
-const PROMPT_EMPTY = "写法不能是空的。";
-const PROMPT_TOO_LONG = "写法太长了，最多 4000 个字。";
-const PROMPT_MARKERS = "写法里不能有 ⟦ 或 ⟧。";
-const PROMPT_FORMAT = "这里只写怎么做；输出的格式是固定的，不能在这里改。";
+const PROMPT_EMPTY = "写法不能为空。";
+const PROMPT_TOO_LONG = "写法过长，最多 4000 字。";
+const PROMPT_MARKERS = "写法中不能包含 ⟦ 或 ⟧。";
+const PROMPT_FORMAT = "此处仅填写执行方式；输出格式固定，不可在此修改。";
 const PROMPT_FORMAT_WORDS = ["json", "字段", "输出格式", "格式要求"];
 const TOO_MANY_EXEMPLARS = `范例最多 ${MAX_EXEMPLARS} 个`;
 /** The spec as stored (the params never change here: RepParams is out of scope). */
@@ -332,7 +334,7 @@ export class FakeWikiApi implements WikiApi {
   /** Accepted B patch id → the rule it wrote (what an undo must still find to revert it). */
   private readonly acceptedItems = new Map<string, SpecItem>();
   /** 真题练习 per page (__setPageExam); a page without one answers an empty block. */
-  private readonly exams = new Map<string, PageExamOut>();
+  private readonly exams = new Map<string, ExamStore>();
   private readonly assets = new Map<string, { meta: AssetMeta; html: string }>(
     [[DEMO_ASSET.asset_id, { meta: structuredClone(DEMO_ASSET), html: DEMO_INTERACTIVE_HTML }]]);
   /** GET /wiki/graph and its actions: graph.html's data. */
@@ -593,7 +595,7 @@ export class FakeWikiApi implements WikiApi {
     return this.run("done", [pageId], () => this.markDone(this.page(pageId)));
   }
 
-  /** 恢复成完整页: shelved off; every unlocked section that is not all known unfolds (409 when the page is not shelved). */
+  /** 恢复为完整页: shelved off; every unlocked section that is not all known unfolds (409 when the page is not shelved). */
   expand(pageId: string): Promise<ShelveOut> {
     return this.run("expand", [pageId], () => {
       const p = this.page(pageId);
@@ -723,17 +725,16 @@ export class FakeWikiApi implements WikiApi {
       const path = this.pathRec(pathId);
       const i = path.pages.findIndex((pg) => this.pathStatus(pg.pageId) === "not_started");
       const pg = path.pages[i];
-      if (!pg) throw http(409, "这条路径的页都已经开始了");
+      if (!pg) throw http(409, "该路径上的页面均已开始");
       const index = i + 1;
       const pf = path.prefetch ?? null;
       path.prefetch = null;
-      // As paths.next_path_page: a live prefetch of this index is claimed; a failed (or stale) one is discarded.
-      if (pf !== null && pf.index === index && pf.status !== "failed") {
+      // paths.next_path_page returns the existing page, including one the Bot failed to write.
+      if (pf !== null && pf.index === index) {
         pg.pageId = pf.pageId;
         this.currentPage = pf.pageId;
         return { path_id: path.id, index, page_id: pf.pageId, prefetched: true };
       }
-      // A discarded prefetch's reserved page stays unused (ids are never reused).
       const page = this.addPage(`${path.goal}（第 ${index}/${path.pages.length} 页）`, path.goal, pg.targets[0] ?? "",
         index === 3 ? OUTLINE_PCA : OUTLINE_P1);
       pg.pageId = page.id;
@@ -744,8 +745,8 @@ export class FakeWikiApi implements WikiApi {
   /**
    * Test hook (the server starts this when page k of a path is opened): the path's next page written ahead. `ready`:
    * the page is written now (as a claimed prefetch commits it) and organize replays it (no LLM call counted); `writing`:
-   * it exists unwritten and organize writes it (the server's organize attaches to the run); `failed`: 下一页 discards
-   * it. Returns the reserved page id.
+   * it exists unwritten and organize writes it (the server's organize attaches to the run); `failed`: the page
+   * shows the failed run. Returns the reserved page id.
    */
   prefetchNext(pathId: string, status: PrefetchOut["status"]): string {
     const path = this.pathRec(pathId);
@@ -762,6 +763,8 @@ export class FakeWikiApi implements WikiApi {
       page.sections = page.outline.sections.map((fx) => this.freshSection(fx));
       page.organized = true;
       page.seen = this.snapshot(page);
+    } else {
+      page.write = { state: status, failure: status === "failed" ? "llm_failed" : null, draft: false, progress: null };
     }
     path.prefetch = { index, pageId: page.id, status };
     return page.id;
@@ -772,7 +775,7 @@ export class FakeWikiApi implements WikiApi {
       const path = this.paths.get(pathId);
       const pg = path !== undefined && Number.isInteger(index) && index >= 1 ? path.pages[index - 1] : undefined;
       if (!path || !pg) throw http(404, "找不到这一页");
-      if (pg.pageId === null) throw http(409, "这一页还没开始");
+      if (pg.pageId === null) throw http(409, "本页尚未开始");
       const done = this.markDone(this.page(pg.pageId));
       return { path: this.pathOut(path), done };
     });
@@ -916,7 +919,7 @@ export class FakeWikiApi implements WikiApi {
       const sections: PageFeedbackOut["sections"] = [{ section_id: target.fx.id, heading: target.fx.heading, change: "added" }];
       let component: PageFeedbackOut["component"] = null;
       const rec: FeedbackRec = { page_id: pageId, feedback_id: feedbackId, at: this.now().toISOString(), reading,
-        summary: `这一页按你的反馈改了：在「${target.fx.heading}」后面补了一段${comp ? `，并放了「${comp.name}」` : ""}`,
+        summary: `本页已按你的反馈修改：在「${target.fx.heading}」后面补了一段${comp ? `，并放了「${comp.name}」` : ""}`,
         patched: [{ before, add: FEEDBACK_PATCH_SENTENCE, left: target.body }], inserted: [], assets: [], undone: false };
       if (comp) {
         const sid = `fs_${++this.seq.component}`;
@@ -965,7 +968,7 @@ export class FakeWikiApi implements WikiApi {
       return {
         signal_id: sig.signal_id, understood: true, reason: "",
         reading: { reading, missing: missingIds,
-          page: { summary: rec.summary.replace("这一页按你的反馈改了：", ""), sections: [{ section_id: target.fx.id, add: FEEDBACK_PATCH_SENTENCE }],
+          page: { summary: rec.summary.replace("本页已按你的反馈修改：", ""), sections: [{ section_id: target.fx.id, add: FEEDBACK_PATCH_SENTENCE }],
             component: comp?.component_id ?? null, component_after: comp ? target.fx.id : null, component_config: null, component_why: "", block: null, block_why: "" },
           style: { kind, before: old, after: ruleAfter } },
         dropped: [], feedback_id: feedbackId, summary: rec.summary, sections, component, missing, unfolded, rsi, llm_calls: 1 };
@@ -1122,7 +1125,7 @@ export class FakeWikiApi implements WikiApi {
 
   /**
    * forge/change_source.py ForgePatchChangeSource: only a code change waiting for review (`forgep:…`, awaiting_user) is
-   * decided, else 409 「这项改动不在等你审阅」 (404 unknown). Approved: personal_accepted, not undoable until it lands, its line
+   * decided, else 409 「这项改动已不在待审阅状态」 (404 unknown). Approved: personal_accepted, not undoable until it lands, its line
    * 已批准、还没生效的代码改动. Discarded: rejected, its line 没采用的代码改动 (forge/undo.py DISCARDED_LINE).
    * 采用 while off: 409 with code `patches_off`.
    */
@@ -1147,7 +1150,7 @@ export class FakeWikiApi implements WikiApi {
 
   private reviewPatch(patchId: string): RsiChangeOut {
     const c = this.patch(patchId);
-    if (!patchId.startsWith("forgep:") || c.status !== "awaiting_user") throw new ApiError(409, "这项改动不在等你审阅", "patch_not_awaiting_user");
+    if (!patchId.startsWith("forgep:") || c.status !== "awaiting_user") throw new ApiError(409, "这项改动已不在待审阅状态", "patch_not_awaiting_user");
     return c;
   }
 
@@ -1259,7 +1262,7 @@ export class FakeWikiApi implements WikiApi {
       this.bot.prefs.set("review_due", (this.bot.prefs.get("review_due") ?? 0) + 1);
       this.bot.reviewLessAt = at.getTime();
       const actionId = `act_pref_review_${++this.bot.seq}`;
-      const summary = "以后少提醒复习", why = "你点了「减少提醒」";
+      const summary = "以后少提醒复习", why = "你已点击「减少提醒」";
       this.bot.actions.push({ content_hash: "v1", action_id: actionId, kind: "preference", scope: "preference", level: "auto_undo", status: "executed", source: "bot",
         summary, why, content: { dedup_key: "review_due", suggestion_id: linked?.suggestion_id ?? null, previous_at: previous },
         page_id: null, detail: "", created_at: stamp, decided_at: stamp, expires_at: null, can_undo: true, diff: [], confirm: false, cost_usd: null, made: [], revise: null, result: {}, section_id: null });
@@ -1584,7 +1587,7 @@ export class FakeWikiApi implements WikiApi {
       if (b.kind === "wiki_page") {
         const p = this.pages.get(ref);
         if (!p) throw http(404, `没有这一页：${ref}`);
-        if (!p.organized) throw http(422, "这一页还没整理好，不能做范例");
+        if (!p.organized) throw http(422, "本页尚未整理完成，暂不可设为范例");
         const text = this.pageMarkdown(p);
         if (text.length > MAX_EXEMPLAR_TEXT) throw http(422, `范例最多 ${MAX_EXEMPLAR_TEXT} 字，这一页有 ${text.length} 字`);
         ex = { kind: "wiki_page", ref, title: p.title.trim().slice(0, MAX_EXEMPLAR_TITLE) || ref.slice(0, MAX_EXEMPLAR_TITLE), text };
@@ -1640,7 +1643,7 @@ export class FakeWikiApi implements WikiApi {
       const confidence = (CONFIDENCE_CHOICES as readonly string[]).includes(body.choice);
       if (confidence && (a.wrong || a.recall)) throw http(422, "这次作答没有答对");
       if (!confidence && !a.wrong) throw http(422, "这次作答没有答错");
-      if (a.followed) throw http(409, "这道题已经选过了");
+      if (a.followed) throw new ApiError(409, "这道题已选择过「为什么答错」", "followup_already");
       const idk = !a.recall && a.choice === IDK;
       if (body.choice === "slip" && idk) throw http(422, "选了「不知道」不算粗心");
       const { conceptId } = splitCell(a.cell);
@@ -1666,7 +1669,7 @@ export class FakeWikiApi implements WikiApi {
         a.followed = true;
         const heading = teach?.heading ?? sec.fx.heading;
         const text = a.recall ? `回想提示：${a.cue}\n我的回想：${a.pick}`
-          : `题目：${a.stem}\n选项：\n${a.options.map((o, j) => `${j + 1}) ${o}`).join("\n")}\n我选的：${idk ? "不知道" : a.pick}\n正确答案：${a.options[a.answer] ?? ""}`;
+          : `题目：${a.stem}\n选项：\n${a.options.map((o, j) => `${j + 1}) ${o}`).join("\n")}\n我的选择：${idk ? "不知道" : a.pick}\n正确答案：${a.options[a.answer] ?? ""}`;
         const signal = this.recordSignal("check_unclear", teach?.page_id ?? pageId, teach?.section_id ?? sid, [], text.slice(0, 2000));
         return { ...base, status: "done", confirm_due: null, band: { cell: a.cell, from, to }, review: teach,
           suggest: teach ? null : { concept_id: conceptId, concept_name: name, goal: `弄懂「${name}」` },
@@ -1798,23 +1801,23 @@ export class FakeWikiApi implements WikiApi {
   // ---------------- 真题 ----------------
 
   pageExam(pageId: string): Promise<PageExamOut> {
-    return this.run("pageExam", [pageId], () => this.exams.get(pageId)
-      ?? { asset_id: null, quiz_count: 0, open_items: [], sources: [], frequent: false });
+    return this.run("pageExam", [pageId], () => this.exams.get(pageId)?.view() ?? { items: [], sources: [], frequent: false });
   }
-  /** The server's rules: 404 an unknown item, 422 right / wrong without an answer, a second report today is a duplicate. */
+  private examOf(itemId: string): ExamStore {
+    const s = [...this.exams.values()].find((e) => e.view().items.some((x) => x.item_id === itemId));
+    if (s === undefined) throw http(404, "没有这道题");
+    return s;
+  }
+  /** The server's rules (ExamStore): 404 an unknown item, 422 right / wrong without an answer, a second report today is a duplicate. */
   examSelf(itemId: string, result: ExamSelfIn["result"]): Promise<ExamSelfOut> {
-    return this.run("examSelf", [itemId, result], () => {
-      const it = [...this.exams.values()].flatMap((e) => e.open_items).find((x) => x.item_id === itemId);
-      if (it === undefined) throw http(404, "没有这道题");
-      if (result !== "done" && !it.has_key) throw http(422, "这道题没有答案，只能标做完");
-      if (it.done) return { status: "duplicate" as const };
-      it.done = true;
-      return { status: result === "done" ? "done" as const : "score" as const };
-    });
+    return this.run("examSelf", [itemId, result], () => this.examOf(itemId).self(itemId, result));
+  }
+  examAnswer(itemId: string, choice: number[]): Promise<ExamSelfOut> {
+    return this.run("examAnswer", [itemId, choice], () => this.examOf(itemId).answer(itemId, choice));
   }
   /** Test hook: what GET /wiki/pages/{id}/exam answers for a page (null: the empty block again). */
   __setPageExam(pageId: string, exam: PageExamOut | null): void {
-    if (exam === null) this.exams.delete(pageId); else this.exams.set(pageId, structuredClone(exam));
+    if (exam === null) this.exams.delete(pageId); else this.exams.set(pageId, new ExamStore(structuredClone(exam)));
   }
   /** Test hook: the 真题 summary of a source (GET /wiki/sources/{id}). */
   __setSourceExam(sourceId: string, exam: ExamSummaryOut | null): void { this.sources.setExam(sourceId, exam); }
@@ -1918,7 +1921,7 @@ export class FakeWikiApi implements WikiApi {
 
   private addPage(title: string, goal: string, target: string, outline: OutlineFixture): PageRec {
     const p: PageRec = { id: `p${this.pages.size + 1}`, title, goal, target, outline, organized: false, sections: [],
-      collapsed: false, done: false, seen: new Map() };
+      write: null, collapsed: false, done: false, seen: new Map() };
     p.seen = this.snapshot(p);
     this.pages.set(p.id, p);
     this.currentPage = p.id;
@@ -2006,7 +2009,7 @@ export class FakeWikiApi implements WikiApi {
     const org = p.organized;
     const path = [...this.paths.values()].find((x) => x.pages.some((pg) => pg.pageId === p.id));
     return {
-      next_step: path === undefined ? null : this.pathStep(path, p.id),
+      next_step: path === undefined ? null : this.pathStep(path, p.id), write: org ? null : p.write,
       page_id: p.id, title: p.title, folder: "", parent_name: "", trashed: false, goal: p.goal, organized: org, source: org ? "organizer" : null,
       profile: org ? p.outline.profile : "", assumed: org ? p.outline.assumed.map((c) => this.cellOut(c)) : [],
       sections: org ? p.sections.map((s) => this.sectionOut(s)) : [], diff,
@@ -2024,7 +2027,7 @@ export class FakeWikiApi implements WikiApi {
   private recordSignal(kind: FakeSignal["kind"], pageId: string, sid: string | null, chips: FeedbackChip[],
                        text: string): { signal_id: string } {
     const p = this.pages.get(pageId);
-    if (!p) throw http(404, `没有这个页面：${pageId}`);
+    if (!p) throw http(404, `页面不存在：${pageId}`);
     if (sid !== null && !(p.organized && p.sections.some((s) => s.fx.id === sid))) throw http(422, `这一页没有这一段：${sid}`);
     this.signals.push({ kind, page_id: pageId, section_id: sid, chips, text });
     return { signal_id: `sig_${String(++this.seq.signal).padStart(4, "0")}` };
@@ -2100,7 +2103,7 @@ export class FakeWikiApi implements WikiApi {
    */
   private writeSpec(base: number | undefined, change: (s: SpecRec) => SpecRec): TeachSpecOut {
     const cur = this.effectiveSpec();
-    if (base !== undefined && base !== cur.version) throw http(409, `教学规范已经是第 ${cur.version} 版，请刷新后再改`);
+    if (base !== undefined && base !== cur.version) throw http(409, `教学规范已更新至第 ${cur.version} 版，请刷新后再修改`);
     const next = change(cur);
     if (this.spec === null) this.specEvidence = this.migrationEvidence();
     this.spec = { version: cur.version + 1, items: [...next.items], exemplars: [...next.exemplars] };
@@ -2149,7 +2152,7 @@ export class FakeWikiApi implements WikiApi {
     return p.organized && !p.collapsed && c !== undefined && this.allKnown(c.aspects.map((a) => cellOf(c.id, a)));
   }
 
-  /** 恢复成完整页: unfold every unlocked section that is not all known. */
+  /** 恢复为完整页: unfold every unlocked section that is not all known. */
   private expandPage(p: PageRec): string[] {
     p.collapsed = false;
     const unfolded: string[] = [];
@@ -2213,11 +2216,12 @@ export class FakeWikiApi implements WikiApi {
       prefetch: pf === null ? null : { index: pf.index, page_id: pf.pageId, status: pf.status }, sources: [] };
   }
 
-  /** The server's page state (wikiapp.progress.page_state), as far as the fake knows it: no runs, no K mastery. */
+  /** The server's page state (wikiapp.progress.page_state), without K mastery. */
   private pageState(pageId: string | null, read: string | null = null): PageState {
     const p = pageId === null ? undefined : this.pages.get(pageId);
     if (p === undefined) return "planned";
-    return p.done || p.id === read ? "read" : p.organized ? "written" : "planned";
+    if (!p.organized) return p.write === null ? "planned" : p.write.state === "writing" ? "writing" : "failed";
+    return p.done || p.id === read ? "read" : "written";
   }
 
   /** A path's next step (wikiapp.progress): its first row not read, `read` counted as read (a page's end shows the step after it). */
@@ -2227,8 +2231,10 @@ export class FakeWikiApi implements WikiApi {
     const i = path.pages.findIndex((pg) => this.pageState(pg.pageId, read) !== "read");
     const pg = path.pages[i];
     if (pg === undefined) return { ...base, kind: "goal_done", index: null, page_id: null, title: "" };
-    const kind = this.pageState(pg.pageId, read) === "written" ? "read" : "start_page";
-    return { ...base, kind, index: i + 1, page_id: pg.pageId, title: pg.aim };
+    const state = this.pageState(pg.pageId, read);
+    const kind = state === "failed" || state === "writing" ? state : state === "written" ? "read" : "start_page";
+    return { ...base, kind, index: i + 1, page_id: pg.pageId, title: pg.aim,
+      failure: kind === "failed" && pg.pageId !== null ? this.page(pg.pageId).write?.failure ?? null : null };
   }
 
   /** How many times GET /wiki/progress was read (it is read with every catalog read, so it is not in `calls`). */

@@ -117,7 +117,7 @@ describe("FakeWikiApi sources: matches the backend (review fixes)", () => {
     const s = await api.uploadSource({ text: "abc" });
     api.failNext("followSource", { code: "llm_failed", retryable: true, detail: "出错了" });
     expect(await follow(api, s.id)).toEqual([{ event: "error", data: { detail: "出错了" } }]);
-    api.failNext("followSource", new ApiError(404, "找不到这份资料"));
+    api.failNext("followSource", new ApiError(404, "未找到该资料"));
     await expect(api.followSource(s.id, () => {})).rejects.toMatchObject({ status: 404 });
     expect((await follow(api, s.id)).map((e) => e.event).pop()).toBe("done");     // one-shot
   });
@@ -130,6 +130,6 @@ describe("FakeWikiApi sources: matches the backend (review fixes)", () => {
     await api.followSource(s.id, () => {});
     expect((await api.getSource(s.id)).progress).toMatchObject({ stage: "summary" });
     await expect(api.uploadSource({ text: "  \n " })).rejects.toMatchObject({ status: 422, detail: "文件里没有可读的文字" });
-    await expect(api.uploadSource({ text: "" })).rejects.toMatchObject({ status: 422, detail: "文件、网址、文字三选一" });
+    await expect(api.uploadSource({ text: "" })).rejects.toMatchObject({ status: 422, detail: "请从文件、网址、文字中任选一项" });
   });
 });

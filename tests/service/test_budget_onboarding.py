@@ -122,7 +122,7 @@ def test_confirmation_and_limits_roll_back_together_on_failure(services, monkeyp
         raise RuntimeError('simulated response read failure')
     monkeypatch.setattr(routes_usage, 'get_settings', fail)
     response = client.patch('/usage/settings', headers=H('atomic-budget'), json={'daily_limit_usd': None, 'confirm_budget': True})
-    assert response.status_code == 500
+    assert response.status_code == 500 and response.json()['code'] == 'internal'   # JSON, not plain text
     with services.pool.connection() as conn:
         settings = get_settings(conn, 'atomic-budget')
     assert settings.daily_limit_usd == 5 and settings.budget_confirmed is False

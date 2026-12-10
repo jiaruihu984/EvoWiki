@@ -67,6 +67,11 @@ describe("semantic zoom: one level of the hierarchy per zoom", () => {
     expect(fitScale([t(0), t(0.1)], [], r)).toBeGreaterThan(500);
     // a dot right where the title goes
     expect(fitScale([t(0)], [{ x: 0, y: 0.2 }], r)).toBeGreaterThan(fitScale([t(0)], [], r));
+    // two titles over one point never part, however close: the level fits where the rest do
+    expect(fitScale([t(0), t(0), t(1), t(2)], [], r)).toBeLessThanOrEqual(72);
+    // one in several with a dot right over it does not hold the whole level back
+    const row = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((x) => t(x));
+    expect(fitScale(row, [{ x: 0, y: 0.01 }], r)).toBeLessThanOrEqual(72);
   });
   it("a tip goes under its point, clear of it, or over it at the box's bottom", () => {
     expect(tipSpot({ x: 100, y: 100, r: 30 }, 200, 50, 400, 400)).toEqual({ left: 108, top: 138 });
@@ -95,7 +100,7 @@ describe("semantic zoom: one level of the hierarchy per zoom", () => {
 describe("GraphCloud: names on hover, titles over the canvas", () => {
   const made: GraphCloudHandle[] = [];
   afterEach(() => { for (const h of made.splice(0)) h.destroy(); });      // its colour wait must not outlive the test
-  const make = (o: { onGroup?: (id: string) => boolean; onHover?: () => void } = {}) => {
+  const make = (o: { onGroup?: (id: string) => boolean; onHover?: () => void; onSelect?: (id: string | null) => void } = {}) => {
     const box = document.createElement("div");
     Object.defineProperties(box, { clientWidth: { value: 100_000 }, clientHeight: { value: 100_000 } });
     const tokens = document.createElement("div");
@@ -111,7 +116,7 @@ describe("GraphCloud: names on hover, titles over the canvas", () => {
   };
 
   it("no names by default; hovering a point names it alone, keeps its neighbours and fades the rest", () => {
-    const { sg, G } = make();
+    const { h, sg, G } = make();
     expect(G.nodes().every((id) => sg.node(id).label === "")).toBe(true);
     const hub = G.nodes().sort((a, b) => G.degree(b) - G.degree(a))[0]!;
     sg.emit("enterNode", { node: hub });
@@ -120,8 +125,60 @@ describe("GraphCloud: names on hover, titles over the canvas", () => {
       const faded = sg.node(id).color !== G.getNodeAttribute(id, "color");
       expect(faded).toBe(id !== hub && !G.areNeighbors(id, hub));
     }
+    // faded by transparency, a dot and a line alike (mixed towards the page, a dot stood out white on the wash and its line ran on past it)
+    const far = G.nodes().find((id) => id !== hub && !G.areNeighbors(id, hub) && G.degree(id) > 0)!, line = G.edges(far)[0]!;
+    const alpha = (c: unknown): number => Number(/rgba\(.*,([\d.]+)\)$/.exec(String(c))?.[1] ?? 1);
+    expect(alpha(sg.node(far).color)).toBeLessThan(0.5);
+    expect(alpha(sg.edge(G.source(line), G.target(line)).color)).toBe(alpha(sg.node(far).color));
+    // a lit path (a goal's) does not keep its lines out of the hover's fade
+    h.setState({ sel: null, focus: null, lit: new Set(G.nodes()), pulse: new Set() });
+    expect(alpha(sg.edge(G.source(line), G.target(line)).color)).toBeLessThan(0.5);
+    // the clicked point's ring goes as far as its dot (else an empty circle stands alone)
+    h.setState({ sel: far, focus: null, lit: new Set(), pulse: new Set() });
+    const strokes: number[] = [];
+    const ctx = { save() {}, restore() {}, beginPath() {}, arc() {}, fillRect() {}, fillText() {}, measureText: () => ({ width: 10 }),
+      globalAlpha: 1, set strokeStyle(_: string) {}, set lineWidth(_: number) {}, stroke(this: { globalAlpha: number }) { strokes.push(this.globalAlpha); } } as unknown as CanvasRenderingContext2D;
+    const draw = sg.settings.defaultDrawNodeHover as (c: CanvasRenderingContext2D, d: Record<string, unknown>) => void;
+    draw(ctx, { ...sg.node(far), key: far, x: 0, y: 0, size: 4 });
+    expect(sg.node(far).shown).toBeLessThan(0.5);
+    expect(strokes).toEqual([sg.node(far).shown]);
     sg.emit("leaveNode");
     expect(G.nodes().every((id) => sg.node(id).color === G.getNodeAttribute(id, "color"))).toBe(true);
+  });
+
+  it("dragging a point: a press that travels is a drag (no click, no deselect), a still press is a click; only the left button drags", () => {
+    const onSelect = vi.fn();
+    const { sg, G } = make({ onSelect });
+    const cap = (ev: string, e: Record<string, unknown>) => { for (const fn of sg.captor.handlers.get(ev) ?? []) fn(e); };
+    const id = G.nodes()[0]!;
+    const press = (button: number) => sg.emit("downNode", { node: id, event: { x: 10, y: 10, original: new MouseEvent("mousedown", { button }), preventSigmaDefault() {} } });
+    press(0); expect(sg.camera.enabled).toBe(false);
+    cap("mousemovebody", { x: 12, y: 11, original: new MouseEvent("mousemove"), preventSigmaDefault() {} });   // inside the slop
+    cap("mouseup", {}); sg.emit("clickNode", { node: id });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(sg.camera.enabled).toBe(true);
+    press(0);
+    cap("mousemovebody", { x: 60, y: 40, original: new MouseEvent("mousemove"), preventSigmaDefault() {} });
+    cap("mouseup", {}); sg.emit("clickNode", { node: id }); sg.emit("clickStage");
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    // dropped over another point: the hover is that point (its name, its ring), not the one springing home
+    const other = G.nodes().find((n) => n !== id)!;
+    sg.emit("enterNode", { node: id }); press(0);
+    cap("mousemovebody", { x: 60, y: 40, original: new MouseEvent("mousemove"), preventSigmaDefault() {} });
+    sg.emit("leaveNode"); sg.emit("enterNode", { node: other });
+    cap("mouseup", {});
+    expect(G.nodes().filter((n) => sg.node(n).label !== "")).toEqual([other]);
+    const rings: string[] = [];
+    const ctx = { save() {}, restore() {}, beginPath() {}, arc() {}, fillRect() {}, fillText() {}, measureText: () => ({ width: 10 }), stroke() {} } as unknown as CanvasRenderingContext2D;
+    const draw = sg.settings.defaultDrawNodeHover as (c: CanvasRenderingContext2D, d: Record<string, unknown>) => void;
+    for (const n of [id, other]) { ctx.stroke = () => { rings.push(n); }; draw(ctx, { ...sg.node(n), key: n, x: 0, y: 0, size: 4 }); }
+    expect(rings).toEqual([other]);
+    sg.emit("leaveNode");
+    expect(sg.camera.enabled).toBe(true);
+    press(2);
+    expect(sg.camera.enabled).toBe(true);
+    sg.emit("downNode", { node: id, event: { x: 10, y: 10, original: new TouchEvent("touchstart"), preventSigmaDefault() {} } });
+    expect(sg.camera.enabled).toBe(true);
   });
 
   it("zoomed out the top groups' titles, zoomed in the level-1 ones; no two shown titles overlap", () => {

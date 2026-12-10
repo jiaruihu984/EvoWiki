@@ -176,7 +176,7 @@ def test_replaying_the_durable_visual_job_does_not_repeat_model_or_image_calls(d
     assert again == first and len(script.served) == calls
     assert images.searched == ["number line balance"] and len(images.fetched) == 1
     bad = job.model_copy(update={"section_id": "missing", "key": "missing-visual"})
-    with pytest.raises(ActionRefused, match="没有这一节"):
+    with pytest.raises(ActionRefused, match="该节不存在"):
         compose(bad, repo=repo, writing=kit, new_id=ids, on_dbos=True)
     assert len(script.served) == calls
 
@@ -187,7 +187,7 @@ def test_a_stale_draft_is_not_proposed(env):
         text = rec.page.texts["s1"].model_copy(update={"body": "刚改过正文"})
         page = rec.page.model_copy(update={"texts": {**rec.page.texts, "s1": text}})
         env.save(rec.model_copy(update={"page": page}))
-    with pytest.raises(ActionRefused, match="被改过"):
+    with pytest.raises(ActionRefused, match="已被修改"):
         compose(env, Writer(mutate=change))
 
 

@@ -16,7 +16,7 @@ describe("the demo fixture's assistant flows (asst.js replyFor)", () => {
       .map(demoFlowOf)).toEqual(["split", "path", "review", "merge", "rule", null]);
   });
 
-  it("split: tools, the paragraph, a draft card of three pages; the row also waits in 参数 (等你确认)", async () => {
+  it("split: tools, the paragraph, a draft card of three pages; the row also waits in 参数 (待确认)", async () => {
     const fx = createDemoFixture();
     const ev: AssistantEvent[] = [];
     await fx.assistant.sendMessage("s1", { text: "这一页太笼统了，帮我拆解一下" }, (e) => ev.push(e));

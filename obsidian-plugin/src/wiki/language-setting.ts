@@ -7,7 +7,8 @@
  */
 import { SETTINGS_COPY } from "../copy";
 import { ewNotice } from "../ui/ew-notice";
-import { selectBox, setStatus, settingRow, statusLine } from "../ui/settings-rows";
+import { selectBox, settingRow, statusLine } from "../ui/settings-rows";
+import { setCatalogStatus } from "./render-common";
 import { LANGUAGE_NAMES, LANGUAGES, type Language } from "./schema";
 import type { WikiState } from "./state";
 
@@ -40,11 +41,10 @@ export function mountLanguageSetting(box: HTMLElement, host: LanguageHost): { di
     // The demo wiki (its fake) would make a change look saved: shown, never changed.
     select.disabled = pending || !ready || s.conn === "offline" || s.demo;
     if (ready && !pending) select.value = cat.value.settings.language;
-    setStatus(status, s.demo ? SETTINGS_COPY.demoNoEdit
+    setCatalogStatus(status, s, s.demo ? SETTINGS_COPY.demoNoEdit
       : !s.configured ? SETTINGS_COPY.needsSettings
-      : cat.kind === "error" ? cat.message
       : !ready ? SETTINGS_COPY.languageWaiting
-      : failed ?? "");
+      : failed ?? "", () => host.load());
   };
   select.addEventListener("change", () => {
     const s = host.state();

@@ -11,7 +11,7 @@ from evowiki.llm.gateway import (
     ProviderUnavailableError,
 )
 from evowiki.llm.providers import ProviderRejectedError
-from evowiki.llm.usage import Account, BudgetExceededError
+from evowiki.llm.usage import Account, BudgetExceededError, ModelUnavailableError
 
 
 @pytest.mark.parametrize(("exc", "info"), [
@@ -20,6 +20,7 @@ from evowiki.llm.usage import Account, BudgetExceededError
     (BudgetExceededError(Account(user_id="u1", group="assistant"), "day", 1.0),
      ErrorInfo("budget_exceeded", False)),
     (ProviderRejectedError("x"), ErrorInfo("llm_unavailable", False)),
+    (ModelUnavailableError("x"), ErrorInfo("llm_unavailable", False)),
     (ProviderUnavailableError("x"), ErrorInfo("llm_unavailable", True)),
     (MissingRecordingError("x"), ErrorInfo("llm_unavailable", True)),
     (LLMParseError("x"), ErrorInfo("llm_unavailable", True)),

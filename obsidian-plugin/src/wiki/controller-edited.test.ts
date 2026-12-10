@@ -252,7 +252,7 @@ describe("unknown section headings in result lines (controller ruling)", () => {
     });
     await s.c.know("s3");
     const text = view(s.c).sectionNotes.s3?.text ?? "";
-    expect(text).toContain(`折叠了${WIKI_COPY.otherPageSection}`);
+    expect(text).toContain(`已折叠${WIKI_COPY.otherPageSection}`);
     expect(text).not.toContain("zz-other-9");
   });
 });

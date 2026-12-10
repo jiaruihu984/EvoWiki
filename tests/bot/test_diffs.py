@@ -199,7 +199,7 @@ def _revise_row_with(sections, *, sources=(), rebuild=False, **kw):
     content = {"state": "ready", "confirm": True, "page_id": "pg1", "source_ids": [],
                "run_id": "r1", "detail": "", "draft": draft.model_dump(mode="json")}
     base = {"kind": "page_revise", "scope": "page_body", "source": "user", "level": "ask",
-            "status": "proposed", "summary": "按资料改「均值」", "why": "", "content": content}
+            "status": "proposed", "summary": "根据资料修改「均值」", "why": "", "content": content}
     return row(**{**base, **kw})
 
 
@@ -219,21 +219,21 @@ def test_a_page_revise_change_row_reads_like_the_demo():
     n = Names(state_with_page())
     one = _revise_row_with([("s1", "开头", "第一行\n第二行"), ("s2", "均值怎么算", "新的一句。")],
                            sources=["线性代数讲义.pdf"], source="bot")
-    assert revise_label(one, n) == ("「均值」按《线性代数讲义》更新了 1 节",
-                                    "《线性代数讲义》讲到了这一页已有的内容")
+    assert revise_label(one, n) == ("已根据《线性代数讲义》更新「均值」的 1 节",
+                                    "《线性代数讲义》涉及本页已有的内容")
     # a rejected draft is listed too (faint 已拒绝): the same words
     out = change_out(dataclasses.replace(one, status="rejected"), names=n)
     assert (out.summary, out.why) == revise_label(one, n)
     two = _revise_row_with([("s2", "均值怎么算", "新的一句。"), ("s9", "新段", "新加的")],
                            sources=["讲义", "笔记"], source="assistant")
-    assert revise_label(two, n) == ("「均值」按《讲义》等 2 份资料更新了 3 节",
-                                    "你让我按《讲义》《笔记》改这一页")
+    assert revise_label(two, n) == ("已根据《讲义》等 2 份资料更新「均值」的 3 节",
+                                    "你要求根据《讲义》《笔记》修改本页")
     mine = _revise_row_with([("s2", "均值怎么算", "新的一句。")], why="我想要更多例子",
                             rebuild=False)
     assert revise_label(mine, n)[1] == "我想要更多例子"
     rebuilt = _revise_row_with([("s2", "均值怎么算", "新的一句。")], rebuild=True)
-    assert revise_label(rebuilt, n)[1].startswith("这一页按资料改过好几次了")
-    assert revise_label(rebuilt, n)[0] == "「均值」按资料更新了 2 节"
+    assert revise_label(rebuilt, n)[1].startswith("本页已按资料多次修改")
+    assert revise_label(rebuilt, n)[0] == "已根据资料更新「均值」的 2 节"
 
 
 def test_an_executed_page_revise_row_counts_against_the_page_it_replaced():
@@ -243,7 +243,7 @@ def test_an_executed_page_revise_row_counts_against_the_page_it_replaced():
     r = _revise_row_with([("s1", "开头", "第一行\n第二行"), ("s2", "均值怎么算", "新的一句。")],
                          sources=["讲义"], status="executed", undo={"prev_record": prev})
     # no wiki state: the title and the old text come from the replaced page
-    assert change_out(r).summary == "「均值（旧名）」按《讲义》更新了 1 节"
+    assert change_out(r).summary == "已根据《讲义》更新「均值（旧名）」的 1 节"
 
 
 def test_a_page_revise_without_a_draft_keeps_its_stored_words():

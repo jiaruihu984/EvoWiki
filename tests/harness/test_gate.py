@@ -85,12 +85,12 @@ def smoke(written, broken=(), cited=True):
 
 def test_check_passes_when_the_candidate_wrote_its_cases():
     d = smoke(2)
-    assert d.verdict == "pass" and d.reasons == ("新设置写出了 2 段",)
+    assert d.verdict == "pass" and d.reasons == ("新设置已生成 2 段",)
 
 
 def test_check_fails_on_a_case_the_candidate_cannot_write_or_no_citation():
-    d = smoke(1, broken=[("k1", "重放没写出这一段：x")])
-    assert d.verdict == "fail" and "写不出 1 段" in d.reasons[0]
+    d = smoke(1, broken=[("k1", "重放未能生成该段：x")])
+    assert d.verdict == "fail" and "1 段未能生成" in d.reasons[0]
     assert smoke(2, cited=False).verdict == "fail"
 
 

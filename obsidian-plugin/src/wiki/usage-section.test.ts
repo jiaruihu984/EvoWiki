@@ -69,11 +69,11 @@ describe("用量 section", () => {
     await flush();
     expect(f.log).toEqual(["GET /usage", "GET /usage/settings"]);
     // app.js: the totals line (plain div), then one .ew-muted line per group that spent something.
-    expect(el.querySelector(".ew-muted")?.previousElementSibling?.textContent).toBe("今天花了 $0.12 · 本月 $3.40");
+    expect(el.querySelector(".ew-muted")?.previousElementSibling?.textContent).toBe("今日花费 $0.12 · 本月 $3.40");
     expect([...el.querySelectorAll(".ew-muted")].map((x) => x.textContent).filter((t) => t !== "")).toEqual(
-      ["页面：今天 $0.10 · 本月 $3.00", "助手：今天 不到 $0.01 · 本月 $0.38", "复习：今天 $0.02 · 本月 $0.02"]);
-    expect(text()).toContain("页面：今天 $0.10 · 本月 $3.00");
-    expect(text()).toContain("助手：今天 不到 $0.01 · 本月 $0.38");
+      ["页面：今日 $0.10 · 本月 $3.00", "助手：今日 不足 $0.01 · 本月 $0.38", "复习：今日 $0.02 · 本月 $0.02"]);
+    expect(text()).toContain("页面：今日 $0.10 · 本月 $3.00");
+    expect(text()).toContain("助手：今日 不足 $0.01 · 本月 $0.38");
     expect(text()).not.toContain("知识图谱：");          // no spend → no line
     expect(input(USAGE_COPY.daily).value).toBe("2");
     expect(input(USAGE_COPY.monthly).value).toBe("");
@@ -81,17 +81,17 @@ describe("用量 section", () => {
     expect(el.querySelector("select")).toBeNull();
     const rows = [...el.querySelectorAll(".ew-srow")];
     expect(rows.map((r) => [r.querySelector(".ew-n")?.textContent, r.querySelector(".ew-d")?.textContent])).toEqual([
-      ["每天最多花（美元）", undefined], ["每月最多花（美元）", undefined]]);
+      ["每日费用上限（美元）", undefined], ["每月费用上限（美元）", undefined]]);
     for (const r of rows) expect(r.lastElementChild?.matches("input")).toBe(true);
     expect(text()).not.toMatch(/token|调用次数|calls/i);
   });
 
-  it("no spend at all → 还没有花费", async () => {
+  it("no spend at all → 暂无费用", async () => {
     open(true, (f) => f.queue("GET /usage", { status: 200, text: JSON.stringify({ ...USAGE_FIXTURE,
       today: { ...USAGE_FIXTURE.today, total_usd: 0, by_group: {} }, month: { ...USAGE_FIXTURE.month, total_usd: 0, by_group: {} } }) }));
     await flush();
-    expect(text()).toContain("还没有花费");
-    expect(text()).toContain("今天花了 $0 · 本月 $0");
+    expect(text()).toContain("暂无费用");
+    expect(text()).toContain("今日花费 $0 · 本月 $0");
   });
 
   it("a daily limit change → one PATCH with only that field", async () => {
@@ -113,8 +113,8 @@ describe("用量 section", () => {
     await flush();
     expect(f.log).toHaveLength(2);
     expect(daily.getAttribute("aria-invalid")).toBe("true");
-    expect(text()).toContain("上限只收数字（美元）。");
-    expect(ewNotices()).toEqual(["上限只收数字（美元）。"]);
+    expect(text()).toContain("费用上限须填写 0 或更大的数字。");
+    expect(ewNotices()).toEqual(["费用上限须填写 0 或更大的数字。"]);
     change(daily, "");
     await flush();
     expect(f.log.slice(2)).toEqual(["PATCH /usage/settings", "GET /usage"]);
@@ -187,14 +187,14 @@ describe("用量 section", () => {
     btn.click();
     await flush();
     expect(f.log.slice(2)).toEqual(["GET /usage", "GET /usage/settings"]);
-    expect(text()).toContain("今天花了 $0.12 · 本月 $3.40");
+    expect(text()).toContain("今日花费 $0.12 · 本月 $3.40");
   });
 
   it("unconfigured: no request", async () => {
     const f = open(false);
     await flush();
     expect(f.log).toEqual([]);
-    expect(text()).toContain("先在上面填服务器地址和用户名。");
+    expect(text()).toContain("请先在上方填写服务器地址和用户名。");
     expect(el.querySelector("input, select")).toBeNull();
   });
 

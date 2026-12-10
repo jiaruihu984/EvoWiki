@@ -22,6 +22,7 @@ from evowiki.goals.series import SeriesUpdate
 from evowiki.nodes.model import NodeGraph
 from evowiki.rules.events import RuleDecided
 from evowiki.sources.cite import CiteIssue
+from evowiki.sources.fingerprints import PageSource
 from evowiki.teach.contracts import (
     SectionLog,
     Signal,
@@ -159,35 +160,6 @@ class WritingMark(_M):
     it: a write over a finished page keeps that page until its final commit."""
 
     job_id: str
-
-
-class SourceTextFingerprint(_M):
-    """The text a writer saw and the wiki sections still based on that read."""
-
-    section_id: str | None             # precise OCR reads the physical page across sections
-    kind: Literal["text", "summary", "lead", "passage", "page_ocr"] = "text"
-    char_from: int = 0
-    char_count: int = 0
-    anchor: str = ""                       # first words of an indexed paragraph span
-    para_from: int | None = None
-    para_to: int | None = None
-    page_from: int | None = None
-    page_to: int | None = None
-    digest: str
-    parsed_digest: str | None = None        # parsed body behind a generated summary
-    sections: tuple[str, ...] = ()
-    changed: bool = False
-
-
-class PageSource(_M):
-    """A material a page's current text was written from, with its title at that time: the
-    page's citation marks name it by that title (a later rename still resolves through the id)."""
-
-    source_id: str
-    title: str
-    page_offset: int | None = None               # PDF page − printed page then (citation check)
-    fingerprints: tuple[SourceTextFingerprint, ...] = ()
-    changed_title: str | None = None             # live title when OCR marked this material
 
 
 class MergedFrom(_M):

@@ -67,6 +67,10 @@ def test_run_cancel_stops_the_pages_live_run_and_only_the_owners(wiki, services)
     pid = new_page(wiki)
     run_id, _ = live_run(services, pid)
     calls = script.calls()
+    services.runs.store.set_progress(run_id, {"pass": 1, "section": 2, "of": 3, "section_calls": 79})
+    write = client.get(f"/wiki/pages/{pid}", headers=H("u1")).json()["write"]
+    assert write == {"state": "writing", "draft": False, "failure": None,
+                     "progress": {"pass": 1, "section": 2, "of": 3}}
     assert client.post(f"/wiki/pages/{pid}/run/cancel", headers=H("u2")).status_code == 404
     assert client.post("/wiki/pages/nope/run/cancel", headers=H("u1")).status_code == 404
     assert services.runs.store.get(run_id).discarded_at is None
@@ -74,4 +78,5 @@ def test_run_cancel_stops_the_pages_live_run_and_only_the_owners(wiki, services)
     assert r.status_code == 204, r.text
     assert services.runs.store.get(run_id).discarded_at is not None
     assert services.runs.store.live_of("u1") == [] and script.calls() == calls
+    assert client.get(f"/wiki/pages/{pid}", headers=H("u1")).json()["write"]["state"] == "stopped"
     assert client.post(f"/wiki/pages/{pid}/run/cancel", headers=H("u1")).status_code == 404

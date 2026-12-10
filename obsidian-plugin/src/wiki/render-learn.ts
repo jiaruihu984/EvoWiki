@@ -45,9 +45,7 @@ export function renderLearn(s: WikiState, a: WikiActions): HTMLDivElement {
   i.value = s.learnTopic;
   const go = (): void => {
     if (reason !== null) return;
-    const topic = i.value.trim();
-    i.value = ""; a.setLearnTopic("");
-    a.openLearnNew(topic);
+    a.openLearnNew(i.value.trim());
   };
   const start = btn(() => (WIKI_COPY.learnStart), "primary", go);
   start.dataset.action = "learn-start";

@@ -7,7 +7,7 @@ export type ToolEffect = (typeof TOOL_EFFECTS)[number];
 export const PROPOSAL_KINDS = ["add_section", "rewrite_section"] as const;
 export const ATTACHMENT_READ_MODES = ["full", "toc", "image", "text_only", "unseen"] as const;
 export const ERROR_CODES = ["budget_exceeded", "tool_limit", "llm_unavailable", "llm_busy", "llm_timeout",
-  "bad_request", "needs_vision", "refused", "internal"] as const;
+  "reasoning_unsupported", "bad_request", "needs_vision", "refused", "internal"] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 export const MESSAGE_ROLES = ["user", "assistant"] as const;
 export const RATING_VALUES = ["up", "down"] as const;

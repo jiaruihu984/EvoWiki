@@ -135,7 +135,7 @@ def test_prompt_carries_the_item_rules_and_the_same_construct_rule(env):
     script_question(env)
     fu(env, pid, "slip")
     req = env[1].requests(PURPOSE)[0]
-    assert ITEM_RULES_ZH in req.prompt and "先自己把题解一遍" in req.prompt
+    assert ITEM_RULES_ZH in req.prompt and "用 misconceptions 按选项顺序写出各错项对应的错误想法" in req.prompt
     assert "考的是同一件事" in req.prompt and "原题里的错误选项不要再用" in req.prompt
     assert req.params == {"attempt": 1}
 

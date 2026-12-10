@@ -441,7 +441,7 @@ def test_attachment_rules_only_in_turns_of_a_session_with_attachments(tmp_path):
     turn(deps, "再问问", ())
     from evowiki.assistant.loop import ATTACHMENT_PLAIN  # no Skills: the short rules
     assert ATTACHMENT_PLAIN in prov.chat_calls[2].system and "mark_source_use" not in prov.chat_calls[2].system
-    assert prov.chat_calls[2].prompt_version == PROMPT_VERSION == "assistant@v83"
+    assert prov.chat_calls[2].prompt_version == PROMPT_VERSION == "assistant@v85"
 
 
 def test_action_turns_get_the_intent_rules_and_the_source_ids_line(tmp_path):
@@ -472,13 +472,13 @@ def test_done_shows_the_uses_an_action_of_the_turn_added(tmp_path):
     deps, _, _ = setup(tmp_path, [(att, None)], script=[
         ChatTurn(tool_calls=(ToolCall(id="c1", name="mark_source_use",
                                       args={"source_id": "a", "use": "exam"}),)),
-        ChatTurn(text="已把《a.pdf》记为往年题。")])
+        ChatTurn(text="已将《a.pdf》标记为往年题。")])
 
     class Mark(_ActTool):
         def run(self, args, ctx):
             deps.attachments._data["u1"]["a"] = (replace(att, uses=("ask", "exam")), None)
             return ToolResult(content="已执行", action=ActionCard(
-                action_id="act1", kind="source_use", title="把《a.pdf》记为往年题", status="executed"))
+                action_id="act1", kind="source_use", title="将《a.pdf》标记为往年题", status="executed"))
     deps.tools = [*tools(), Mark("mark_source_use", ("source_id", "use"))]
     ev = turn(deps, "这是往年题", ("a",))
     card = ev[-1].attachments[0]
@@ -497,7 +497,7 @@ def test_after_an_action_done_carries_the_sessions_earlier_attachments_as_they_a
         ChatTurn(text="这是一份卷子"),
         ChatTurn(tool_calls=(ToolCall(id="c1", name="mark_source_use",
                                       args={"source_id": "a", "use": "exam"}),)),
-        ChatTurn(text="已把《a.pdf》记为往年题。"), ChatTurn(text="好")])
+        ChatTurn(text="已将《a.pdf》标记为往年题。"), ChatTurn(text="好")])
 
     class Mark(_ActTool):
         def run(self, args, ctx):
@@ -505,7 +505,7 @@ def test_after_an_action_done_carries_the_sessions_earlier_attachments_as_they_a
             deps.attachments._data["u1"]["a"] = (replace(att, source=running, uses=("ask", "exam")),
                                                  None)
             return ToolResult(content="已执行", action=ActionCard(
-                action_id="act1", kind="source_use", title="把《a.pdf》记为往年题", status="executed"))
+                action_id="act1", kind="source_use", title="将《a.pdf》标记为往年题", status="executed"))
     deps.tools = [*tools(), Mark("mark_source_use", ("source_id", "use"))]
     first = turn(deps, "看看", ("a",))
     assert first[-1].session_attachments == () and first[-1].attachments[0].importing is False

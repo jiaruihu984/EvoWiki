@@ -1,6 +1,6 @@
 {
   "source": "desktop/EvoWikiDesktop.cs",
-  "source_sha256": "1fed2c7e61ba41da51fbfee82451a3de31b8373bb9b315b45ff0416f723e58ab",
+  "source_sha256": "af2c9accc3668340f85e669df9fc4b6a46ebad8f2b9bed5598ed92c0e8e67c3e",
   "application_manifest_sha256": "40770e8e6ec6e4423c8f0772ffc214f70dee759754d7fc5754fefa3e1c6827e0",
   "icons": {
     "desktop/icons/running.ico": "ac36037c268bd9d05d33b0d6966b7aa6b2c908b9d94909f2e6efdc4b31ca434c",
@@ -9,7 +9,7 @@
     "desktop/icons/stopped.svg": "216be7074914535f4153f4dde4d53a4f2f95e6c630a697826c7fdac0019a70b6"
   },
   "compiler": "Windows .NET Framework v4.0.30319 csc.exe",
-  "compiler_sha256": "46809206887326d2d24db1eff1f3064de972c3451abe766b49111450a5e08e00",
+  "compiler_sha256": "eca02e6b15cde93009a59a3d129d5a77fb5008f2e1cf62cf573b6737c747ecc3",
   "arguments": [
     "/nologo",
     "/noconfig",
@@ -32,7 +32,7 @@
     "desktop\\EvoWikiDesktop.cs"
   ],
   "output": "EvoWiki.exe",
-  "output_sha256": "9ed6c39c7d365c703ba6e4116a8762390339907059eb090f097a6937e6fe60d7",
+  "output_sha256": "d8641ea44268b9c9bab1c26298837c4504de0cdadf3f285790bbbac8ef63440d",
   "signed": false,
   "byte_reproducible": false,
   "note": "Legacy Framework csc has no deterministic switch; hashes identify this build only."

@@ -66,10 +66,10 @@ def set_parked(pool, user_id: str, path_id: str, parked: bool, *, now: datetime)
     with pool.connection() as conn, conn.transaction():
         state = load_in(conn, user_id).state
         if path_id not in state.paths:
-            raise LookupError("没有找到这条学习路径")
+            raise LookupError("未找到该学习路径")
         gs = state.goal_settings.get(path_id)
         if gs is not None and gs.archived:               # taken back: list_goals skips it
-            error = LookupError("这个目标已经收回了")
+            error = LookupError("该目标已撤回")
             error.public_message = "This learning goal has been taken back."
             error.error_code = "goal_taken_back"
             error.params = {}

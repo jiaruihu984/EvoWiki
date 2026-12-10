@@ -70,18 +70,20 @@ def case(i: int, *, anchor: bool = False, page: str = "p1") -> Case:
 def caseset(n: int = 3, anchors: int = 1, finding: str = "讲得太浅：页一") -> CaseSet:
     return CaseSet(problem=tuple(case(i, page=f"p{i}") for i in range(1, n + 1)),
                    anchors=tuple(case(10 + i, anchor=True, page="px") for i in range(anchors)),
-                   unusable=(("sig9", "反馈没有落在某一段上"),), finding=finding)
+                   unusable=(("sig9", "反馈未关联到具体段落"),), finding=finding)
 
 
 class FakeReplay:
     """Stands in for `harness.replay.replay`: the current pack's text says 现行, a candidate's
     says 候选; every text is about as long (the judge's length rule never fires)."""
 
-    def __init__(self, *, provider=lambda case, diff: "anthropic", fail=(), broken=(),
+    def __init__(self, *, provider=lambda case, diff: "anthropic", fail=(), broken=(), down=(),
                  cost=(0.01, 0.02)):
-        """`fail`: cases no pack can write; `broken`: cases only the candidate cannot write."""
+        """`fail`: cases no pack can write; `broken`: cases only the candidate cannot write;
+        `down`: cases whose candidate replay meets an unavailable provider."""
         self.calls: list[tuple[str, PackDiff]] = []
         self.provider, self.fail, self.broken, self.cost = provider, set(fail), set(broken), cost
+        self.down, self.down_as = set(down), "llm_unavailable"
 
     def __call__(self, case, candidate, *, base_pack, base_spec, deps):
         self.calls.append((case.case_id, candidate))
@@ -89,6 +91,8 @@ class FakeReplay:
         if case.case_id in self.fail or (case.case_id in self.broken
                                          and (candidate.ops or candidate.spec_ops)):
             raise ReplayFailed("no_draft", "没有草稿")
+        if case.case_id in self.down and (candidate.ops or candidate.spec_ops):
+            raise ReplayFailed(self.down_as, "ProviderOutputError: empty turn")
         mark = "候选" if candidate.ops or candidate.spec_ops else "现行"
         return ReplayResult(case_id=case.case_id,
                             text=f"回忆线索：{mark}\n\n{case.case_id} 第{n}版：{mark}写法的正文。",
@@ -295,7 +299,7 @@ def test_fewer_than_three_problem_cases_is_thin_without_an_improver_run(pool):
     assert env.improver.seen == [] and env.replay.calls == []
     (row,) = env.rounds()
     assert row.finding == "讲得太浅：页一" and row.cases["unusable"] == [
-        {"id": "sig9", "reason": "反馈没有落在某一段上"}]
+        {"id": "sig9", "reason": "反馈未关联到具体段落"}]
     assert env.lessons() == []
 
 
@@ -385,9 +389,22 @@ def test_cases_no_pack_can_write_are_unusable_and_can_make_the_round_thin(pool):
     assert r.status == "thin"
     (row,) = env.rounds()
     reasons = {u["id"]: u["reason"] for u in row.cases["unusable"]}
-    assert reasons["case:run-1:s2"].startswith("重放没写出这一段")
-    assert reasons["case:run-2:s2"].startswith("重放没写出这一段")
+    assert reasons["case:run-1:s2"].startswith("重放未能生成该段")
+    assert reasons["case:run-2:s2"].startswith("重放未能生成该段")
     assert env.pack().version == 0 and env.lessons() == []
+
+
+@pytest.mark.parametrize("failure", ["llm_unavailable", "budget_exceeded"])
+def test_a_provider_down_on_the_candidate_makes_the_case_unusable_not_broken(pool, failure):
+    """An empty reply or a spent budget says nothing about the change: the round does not fail it."""
+    replay = FakeReplay(down={"case:run-2:s2"})
+    replay.down_as = failure
+    env = Env(pool, replay=replay)
+    r = env.run()
+    assert r.status != "failed"
+    (row,) = env.rounds()
+    assert "case:run-2:s2" in [u["id"] for u in row.cases["unusable"]]
+    assert not (row.decision or {}).get("gate", {}).get("broken")
 
 
 # ---- fail / pass -----------------------------------------------------------------------------
@@ -395,7 +412,7 @@ def test_cases_no_pack_can_write_are_unusable_and_can_make_the_round_thin(pool):
 def test_a_case_the_candidate_cannot_write_fails_with_an_ineffective_lesson(pool):
     env = Env(pool, replay=FakeReplay(broken={"case:run-2:s2"}))
     r = env.run()
-    assert r.status == "failed" and "新设置写不出 1 段" in r.reason
+    assert r.status == "failed" and "新设置有 1 段未能生成" in r.reason
     assert env.pack().version == 0 and env.changes() == [] and env.marks == []
     (lesson,) = env.lessons()
     assert lesson.verdict == "ineffective" and lesson.scope == "general"
@@ -404,7 +421,7 @@ def test_a_case_the_candidate_cannot_write_fails_with_an_ineffective_lesson(pool
     assert [b["id"] for b in lesson.evidence["broken"]] == ["case:run-2:s2"]
     (row,) = env.rounds()
     assert row.decision["gate"]["verdict"] == "fail"
-    assert row.decision["gate"]["broken"][0]["reason"].startswith("重放没写出这一段")
+    assert row.decision["gate"]["broken"][0]["reason"].startswith("重放未能生成该段")
 
 
 def test_a_pass_applies_the_change_marks_the_pages_and_records_everything(pool):
@@ -426,7 +443,7 @@ def test_a_pass_applies_the_change_marks_the_pages_and_records_everything(pool):
     assert row.status == "applied" and row.improver_run_id == f"harness:{row.round_id}:improver"
     assert row.decision["gate"]["written"] == SMOKE_CASES
     assert row.signal_ids == [s.signal_id for s in SIGNALS]
-    assert r.reason == f"已改：新设置写出了 {SMOKE_CASES} 段" and not row.comparisons
+    assert r.reason == f"已修改：新设置已生成 {SMOKE_CASES} 段" and not row.comparisons
     # smoke replays: the composed diff alone on the first SMOKE_CASES cases, nothing judged
     assert env.replay.calls == [(c.case_id, H1) for c in env.cases.problem[:SMOKE_CASES]]
     assert {x["id"]: x["reason"] for x in row.cases["skipped"]} == {
@@ -519,7 +536,7 @@ def test_a_failing_round_record_after_an_ask_says_the_change_waits(pool, monkeyp
     (ch,) = env.changes()
     assert ch["status"] == "asked" and r.status == "error"
     assert r.reason == round_mod.ASKED_ERROR.format(cid="h_" + ch["change_id"], kind="RuntimeError")
-    assert "等你批准" in r.reason and env.pack().version == 0
+    assert "待你批准" in r.reason and env.pack().version == 0
 
 
 def test_a_skip_whose_record_fails_still_returns(pool, monkeypatch):

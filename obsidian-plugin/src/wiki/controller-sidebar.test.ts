@@ -1,5 +1,5 @@
 /** The two-tab sidebar's controller side: tab landing, the section jump, and the reads 今天 needs. */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { OfflineError } from "../api/errors";
 import { firstPage, flush, methods, setup, view } from "./controller-test-kit";
 import { WIKI_COPY } from "./copy";
@@ -84,6 +84,18 @@ describe("tabs", () => {
     api.calls.length = 0;
     await c.retryConnection();
     expect(methods(api)).toEqual([]);
+  });
+
+  it("retryConnection reads /wiki/progress again when only it failed (今天's 继续学习)", async () => {
+    const { api, c } = setup();
+    const fail = vi.spyOn(api, "progress").mockRejectedValue(new OfflineError());
+    await c.init();
+    expect(c.state.progress.kind).toBe("error");
+    fail.mockRestore();
+    const again = vi.spyOn(api, "progress");
+    await c.retryConnection();
+    expect(again).toHaveBeenCalledTimes(1);
+    expect(c.state.progress.kind).toBe("ready");
   });
 });
 

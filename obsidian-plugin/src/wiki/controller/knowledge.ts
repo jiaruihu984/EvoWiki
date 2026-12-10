@@ -64,7 +64,7 @@ export class Knowledge {
   /**
    * 「⋯ → 这里的概念我不会」: declares 不会 for every cell of the section (each once), one after the other; the first
    * failure stops (fail closed) and the Notice says how many were recorded. All recorded: 助手 opens on the section with
-   * 重讲这一节 waiting in the composer; the note stays as it is until a draft is confirmed there.
+   * 重新讲解这一节 waiting in the composer; the note stays as it is until a draft is confirmed there.
    */
   async declareSectionDont(sid: string): Promise<void> {
     const view = this.core.actionView();
@@ -154,7 +154,7 @@ export class Knowledge {
       },
       split: (id) => this.core.call(() => api.splitNode(id)),
       want: (id, mapId) => this.core.call(() => api.wantNode(id, mapId)),
-      // A path edit or 拆成多页 may have queued a page write: the watcher looks now.
+      // A path edit or 拆分为多页 may have queued a page write: the watcher looks now.
       editPath: async (pathId, edit) => { const out = await this.core.call(() => api.editPath(pathId, edit)); this.core.watcher?.kick(); return out; },
       splitRow: async (pathId, key) => { const out = await this.core.call(() => api.splitRow(pathId, key)); this.core.watcher?.kick(); return out; },
       undoSplitRow: (pathId, key, changeId) => this.core.call(() => api.undoSplitRow(pathId, key, changeId)),

@@ -84,7 +84,7 @@ def test_profile_fact_rows_write_the_profile_and_undo_it(env, pool):  # noqa: F8
     store = PgProfileStore(pool, lambda: T0)
     env.ledger.register(PROFILE_FACT, ProfileFactExecutor(store, pool))
     tool = RememberAboutMeTool(ActionDeps(repo=env.repo, ledger=env.ledger, clock=lambda: T0,
-                                          new_id=env.ids))
+                                          new_id=env.ids, profile_lines=lambda uid: store.get(uid).owned))
     ctx = _CTX.model_copy(update={"current_words": ("我是护士，三年了",),
                                   "user_words": ("我是护士，三年了",), "message_id": "m1"})
     res = tool.run({"applies": "lasting", "section": "我是谁", "quote": "我是护士", "text": "护士"},

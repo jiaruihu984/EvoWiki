@@ -16,8 +16,8 @@ from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.prices import PriceTable
 from evowiki.llm.scripted import ScriptedChatProvider
-from evowiki.llm.usage import Account, BudgetExceededError
-from evowiki.llm.usage_control import UsageControl
+from evowiki.llm.usage import Account, BudgetExceededError, NullMeter
+from evowiki.llm.usage_control import DefaultTiers, UsageControl
 from tests.assistant.fakes import T0, Data, FakeTool, Ids, tools
 
 REF = ModelRef(provider="scripted", model="m")
@@ -30,10 +30,11 @@ def call(name, i=1, **args):
     return ToolCall(id=f"c{i}", name=name, args=args)
 
 
-def setup(tmp_path, script, *, mode="record", meter=None, ts=None):
+def setup(tmp_path, script, *, mode="record", meter=None, ts=None, usage=None):
     outs = iter(script)
     prov = ScriptedChatProvider("scripted", lambda m, r: next(outs))
-    usage = None if meter is None else UsageControl(meter=meter, prices=PriceTable({}))
+    if meter is not None:
+        usage = UsageControl(meter=meter, prices=PriceTable({}))
     gw = Gateway(CFG, CallLog(tmp_path / "c.jsonl"), mode=mode,
                  providers={"scripted": prov}, usage=usage)
     store = MemorySessionStore()
@@ -64,11 +65,11 @@ def test_read_and_network_calls_are_rows_from_start_to_end(tmp_path):
     ev = list(run_turn(deps, INFO, MessageIn(text="问")))
     # each call is one row: tool_start as it starts (what is being done), tool_end when done
     assert types(ev)[:4] == ["tool_start", "tool_end", "tool_start", "tool_end"]
-    assert ev[0].name == "read_k" and ev[0].effect == "read" and ev[0].label == "正在看你的掌握情况"
-    assert ev[1].ok and ev[1].label == "看了你的掌握情况" and ev[1].refs == ()
-    assert ev[2].name == "web_search" and ev[2].summary == "z" and ev[2].label == "正在网上搜索：z"
+    assert ev[0].name == "read_k" and ev[0].effect == "read" and ev[0].label == "正在查看掌握情况"
+    assert ev[1].ok and ev[1].label == "已查看掌握情况" and ev[1].refs == ()
+    assert ev[2].name == "web_search" and ev[2].summary == "z" and ev[2].label == "正在联网搜索：z"
     assert ev[3].ok and ev[3].sources[0].url == "https://w/z"
-    assert ev[3].label.startswith("联网搜了「z」 · ") and ev[3].group == "web_search"
+    assert ev[3].label.startswith("已联网搜索：z · ") and ev[3].group == "web_search"
     assert ev[3].items and ev[3].refs == ()               # search hits are not cited
     assert ts[0].calls == [{}]
 
@@ -327,7 +328,7 @@ def test_system_prompt_is_the_core_prompt_without_standard_sections(tmp_path):
     deps, prov, _ = setup(tmp_path, [ChatTurn(text="答")])
     list(run_turn(deps, INFO, MessageIn(text="问")))
     system = prov.chat_calls[0].system
-    assert PROMPT_VERSION == "assistant@v83" and prov.chat_calls[0].prompt_version == PROMPT_VERSION
+    assert PROMPT_VERSION == "assistant@v85" and prov.chat_calls[0].prompt_version == PROMPT_VERSION
     assert system.startswith(STYLE_HEADER + "\n")
     style, core = system.split(STYLE_END + "\n\n", 1)
     assert DEFAULT_LANGUAGE_STYLE in style
@@ -541,6 +542,21 @@ def test_classify_transient_provider_error_is_retryable_llm_unavailable():
     from evowiki.assistant.loop import _classify
     from evowiki.llm.providers import ProviderTransientError
     assert _classify(ProviderTransientError("APITimeoutError")) == ("llm_unavailable", True)
+
+
+def test_stored_unsupported_reasoning_fails_before_calling_the_model(tmp_path):
+    class StoredPick(DefaultTiers):
+        def model_pick(self, account):
+            return "m", "low"  # the scripted model only supports default
+
+    usage = UsageControl(NullMeter(), PriceTable({}), tiers=StoredPick(),
+                         model_configs={"m": {"fast": CFG, "good": CFG}})
+    deps, provider, _ = setup(tmp_path, [], usage=usage)
+    events = list(run_turn(deps, INFO, MessageIn(text="问")))
+    error = events[-1]
+    assert error.type == "error" and error.code == "reasoning_unsupported"
+    assert not error.retryable and "不支持这个思考强度" in error.detail
+    assert not provider.chat_calls
 
 
 @pytest.mark.parametrize("page", ["p1", "p2"])

@@ -57,7 +57,7 @@ from tests.wikiapp.script import Script
 from tests.wikiapp.test_goal import Ids as WikiIds
 from tests.wikiapp.test_page import organized
 
-BUILTINS = ("plan_page", "read_k", "read_page", "read_spec", "write_section", "place_component",
+BUILTINS = ("plan_page", "read_k", "read_page", "read_spec", "write_section", "set_lecture", "place_component",
             "read_ref", "draw_visual", "write_block", "render_check", "finish")
 HIDDEN = ("生成", "沙箱", "模型", "DeepSeek", "deepseek", "forge", "wasi", "WASI")
 

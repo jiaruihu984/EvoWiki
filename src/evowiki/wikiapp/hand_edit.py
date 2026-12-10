@@ -48,11 +48,11 @@ SAVE_ACTION = "hand_edit"
 UNDO_ACTION = "hand_edit_undo"
 USAGE = "改了笔记"
 COMMIT_TRIES = 3
-GONE = "这一段已经不在这一页了"
-ALL_GONE = "一页不能把所有段都删掉"
-CHECK_EDIT = "确认题不能手改，只能整段删掉"
-WRITING = "这一页还没写完，写完后才能改"
-STALE = "这一节服务器上改过，没有覆盖"
+GONE = "该段落已不在本页"
+ALL_GONE = "不能删除页面中的所有段落"
+CHECK_EDIT = "确认题不能手动修改，只能整段删除"
+WRITING = "该页面尚未完成写作，完成后方可修改"
+STALE = "该节已在服务器上修改，未覆盖"
 
 
 def _record(snap: Snapshot, page_id: str) -> PageRecord:
@@ -155,7 +155,7 @@ def _row_summary(title: str, new: PageRecord) -> str:
     heading = {s.id: s.heading for s in new.page.outline.sections}
     parts = "、".join(f"「{heading[s]}」" for s in new.hand_edit.sections)
     gone = "、".join(f"「{h}」" for h in new.hand_edit.removed)
-    return f"在「{title}」里" + "，".join(x for x in (f"改了{parts}" if parts else "",
+    return f"在「{title}」中" + "，".join(x for x in (f"修改了{parts}" if parts else "",
                                                      f"删除了{gone}" if gone else "") if x)
 
 
@@ -247,7 +247,7 @@ def undo_hand_edit(repo: Repo, user_id: str, page_id: str, edit_id: str, *, now:
         if ed is None or ed.page_id != page_id:
             raise LookupError(f"没有这次改动：{edit_id}")
         if edit_id in snap.state.hand_edits_undone:
-            raise WikiConflict("这次改动已经撤销了")
+            raise WikiConflict("该改动已撤销", code="already_undone")
         rec = _record(snap, page_id)
         page = rec.page
         if page is None:
@@ -257,7 +257,7 @@ def undo_hand_edit(repo: Repo, user_id: str, page_id: str, edit_id: str, *, now:
             same = (page.texts.get(c.section_id) == c.after_text if c.after_text is not None
                     else not on_page)
             if not same:
-                raise WikiConflict("这一段在这次改动之后又改过，不能直接撤销")
+                raise WikiConflict("该段落在此次改动后已有修改，无法直接撤销")
         cited = {(s.source_id, s.title) for s in rec.sources}
         new = rec.model_copy(update={
             "page": _restored(page, ed),

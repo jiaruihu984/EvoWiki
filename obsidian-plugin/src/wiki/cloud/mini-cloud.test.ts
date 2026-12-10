@@ -114,7 +114,7 @@ describe("MiniCloud (今天's thumbnail = a live miniature of the 知识图谱 p
     m.destroy();
   });
 
-  it("follows the graph: a new graph read (the next sync after it is old, or the store refreshed) is what is drawn", async () => {
+  it("draws the changed graph when its store refreshes", async () => {
     let g = new GraphFixture().graph();
     const src = source({ graph: () => g });
     const { m } = make(src);
@@ -131,14 +131,14 @@ describe("MiniCloud (今天's thumbnail = a live miniature of the 知识图谱 p
     m.destroy();
   });
 
-  it("a failed read draws nothing; the one 没能读到，重试 line is the goal rows' (no second one here); an unset wiki reads nothing", async () => {
+  it("a failed read draws nothing; the one 未能读取，请重试 line is the goal rows' (no second one here); an unset wiki reads nothing", async () => {
     const src = source({ fail: true });
     const { m } = make(src);
     document.body.append(m.root, m.goals.root, m.goals.line);
     m.sync();
     await flush();
     expect(m.drawn).toBeNull();
-    expect(m.goals.line.textContent).toBe("没能读到，重试");
+    expect(m.goals.line.textContent).toBe("未能读取，重试");
     expect("line" in m).toBe(false);
     const idle = source();
     const unset = make(idle, { configured: () => false });

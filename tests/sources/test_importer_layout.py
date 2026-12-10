@@ -70,7 +70,7 @@ def test_layout_document_is_stored_and_feeds_the_toc(env):  # noqa: F811
     assert any(s.title.startswith("1. Introduction") for s in secs)
     assert "Deep Residual Learning" in "\n".join(s.text for s in secs)
     msgs = [p.message for n, p in items if n == "progress"]
-    assert "正在读版面 3/3 页" in msgs
+    assert "正在解析版面 3/3 页" in msgs
 
 
 def test_layout_failure_falls_back_to_the_text_layer_and_says_so(env, caplog):  # noqa: F811
@@ -302,12 +302,12 @@ def test_a_goal_draft_follows_the_title_and_keeps_its_own_words(env):  # noqa: F
         conn.execute(
             "insert into agent_action (action_id, user_id, kind, level, status, scope, source, summary, idempotency_key, "
             "content, content_hash, why, created_at) values ('a1', 'u1', 'goal_new', 'ask', 'proposed', "
-            "'structure', 'assistant', '「resnet」分成 2 块', 'k', %s, 'h', '按你发的《resnet》分成了 2 块', now())",
+            "'structure', 'assistant', '将「resnet」分为 2 块', 'k', %s, 'h', '根据你提供的《resnet》分为 2 块', now())",
             (Jsonb(content),))
     go(deps(layout=FakeLayout(resnet())), "s1")
     with pool.connection() as conn:
         row = conn.execute("select summary, why, content from agent_action where action_id = 'a1'"
                            ).fetchone()
-    assert row["why"] == f"按你发的《{first}》分成了 2 块"
+    assert row["why"] == f"根据你提供的《{first}》分为 2 块"
     assert row["content"]["goal"] == f"读懂《{first}》" and row["content"]["title"] == first
     assert row["content"]["source_titles"] == [first] and row["content"]["said"] == "带我读 resnet"

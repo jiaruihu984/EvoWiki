@@ -24,7 +24,8 @@ import type { UsageClient } from "./wiki/usage";
 import { renderUsageSection } from "./wiki/usage-section";
 import { type EngineSettingsHost, mountEngineSettings } from "./wiki/engine-settings";
 import { setupText } from "./setup-copy";
-import { modelText, renderModelSection, type ModelPort } from "./model-section";
+import type { ModelPort } from "./assistant/client";
+import { modelText, renderModelSection } from "./model-section";
 import { btn } from "./ui/ew";
 
 export const SETTINGS_VIEW_TYPE = "evowiki-settings";
@@ -38,7 +39,7 @@ export interface SettingsHost {
   /** Serialized; an identity change rebuilds the plugin's state (SettingsUpdater). */
   updateSettings(patch: Partial<EvoWikiSettings>): Promise<void>;
   languageHost(): LanguageHost;
-  /** 用量 · 每页最多花（美元） (the wiki settings' page_limit_usd); absent: no such row. */
+  /** 用量 · 每页费用上限（美元） (the wiki settings' page_limit_usd); absent: no such row. */
   pageLimitHost?(): PageLimitHost;
   reviewLimitHost(): ReviewLimitHost;
   teachHost(): TeachPort;
@@ -64,11 +65,12 @@ function flag(input: HTMLInputElement, ok: boolean): void {
   else input.setAttribute("aria-invalid", "true");
 }
 
-/** E1: an invalid folder is flagged (aria-invalid) and not saved, so the previous setting stays in force. */
-export function bindNotesFolder(input: HTMLInputElement, save: (folder: string) => Promise<void>): void {
+/** E1: an invalid folder is flagged (aria-invalid), said in `line`, and not saved, so the previous setting stays in force. */
+export function bindNotesFolder(input: HTMLInputElement, save: (folder: string) => Promise<void>, line?: HTMLElement): void {
   commitOnChange(input, async (v) => {
     const r = validateNotesFolder(v);
     flag(input, r.ok);
+    if (line) setStatus(line, r.ok ? "" : setupText("invalidFolder"));
     if (!r.ok) return;
     input.value = r.folder;
     await save(r.folder);
@@ -128,7 +130,7 @@ export function renderSettingsInto(parent: HTMLElement, host: SettingsHost): Dis
   const saveFolder = async (notesFolder: string): Promise<void> => {
     try { await host.updateSettings({ notesFolder }); setStatus(folderLine, ""); } catch (e) { failed(folderLine, e, SETTINGS_COPY.legacySaveFailed); }
   };
-  bindNotesFolder(folder, saveFolder);
+  bindNotesFolder(folder, saveFolder, folderLine);
   if (host.pickNotesFolder) {
     const choose = btn(() => setupText("chooseFolder"), "", () => {
       choose.disabled = true;
@@ -165,7 +167,7 @@ export function renderSettingsInto(parent: HTMLElement, host: SettingsHost): Dis
       old.replaceWith(fresh);
       slots[k] = fresh;
     }
-    // 学习: 生成内容的语言, 每天最多复习几张 (the wiki controller), 选中文字问助手 (local).
+    // 学习: 生成内容的语言, 每日最多复习张数 (the wiki controller), 选中文字问助手 (local).
     parts.push(mountLanguageSetting(slots.learn, host.languageHost()));
     parts.push(mountReviewLimitSetting(slots.learn, host.reviewLimitHost()));
     const askLine = statusLine();

@@ -121,6 +121,7 @@ export const ASSISTANT_COPY = {
   get modelPickFailed() { return tr("assistant.copy.ASSISTANT_COPY.modelPickFailed.80"); },
   /** The words in an error line that open the picker (asst.js errLine). */
   get switchModel() { return tr("assistant.copy.ASSISTANT_COPY.switchModel.81"); },
+  get switchModelAndRetry() { return tr("assistant.copy.switchModelAndRetry"); },
   get attachRemove() { return tr("assistant.copy.ASSISTANT_COPY.attachRemove.82"); },
   attachRemoveNamed: (name: string) => tr("assistant.copy.ASSISTANT_COPY.attachRemoveNamed.83", { v0: name }),
   /** Beside the paperclip while an attachment is still being read (send is off). */
@@ -155,7 +156,8 @@ const EVENT_ERRORS: Record<ErrorCode, string> = {
   get budget_exceeded() { return tr("assistant.copy.EVENT_ERRORS.budget_exceeded.95"); },
   get tool_limit() { return tr("assistant.copy.EVENT_ERRORS.tool_limit.96"); },
   // the composer has a model picker: 切换模型 is something the user can do (render.ts makes it the picker's link)
-  get llm_unavailable() { return tr("assistant.copy.EVENT_ERRORS.llm_unavailable.97"); },
+  get llm_unavailable() { return ASSISTANT_COPY.switchModelAndRetry; },
+  get reasoning_unsupported() { return tr("assistant.copy.EVENT_ERRORS.reasoning_unsupported"); },
   get llm_busy() { return ASSISTANT_BUSY; },
   get llm_timeout() { return TIMEOUT_TEXT; },
   get bad_request() { return tr("assistant.copy.EVENT_ERRORS.bad_request.98"); },
@@ -267,7 +269,7 @@ export function attFacts(a: { kind: string; pages: number | null; chars?: number
 }
 
 export type AttTone = "" | "warn" | "err";
-/** The state line of a card: 正在解析 / 可用 / 部分页读不出 · 第 a–b 页 / 失败 · 原因 (never how the file was read). */
+/** The state line of a card: 正在解析 / 可用 / 部分页面无法识别 · 第 a–b 页 / 失败 · 原因 (never how the file was read). */
 export function draftStatus(d: Pick<DraftAttachment, "status" | "error"> & { unreadable?: number[] }): [string, AttTone] {
   switch (d.status) {
     case "uploading": case "reading": return [ASSISTANT_COPY.attReading, ""];
@@ -412,7 +414,7 @@ export function actionWords(kind: string, title: string, n: number): ActionWords
         get doing() { return tr("assistant.copy.doing.248", { v0: both }); }, get did() { return tr("assistant.copy.did.249", { v0: m[2] }); } };
     }
     case "memory_conflict_resolve": {
-      // memory/conflicts.py: 「保留「X」，撤下另外 N 条」 / 「改成「Y」，撤下原来的 N 条」 → app.js cfAnswer 已保留「X」 / 已改成「Y」
+      // memory/conflicts.py: 「保留「X」，撤下另外 N 条」 / 「改成「Y」，撤下原来的 N 条」 → app.js cfAnswer 已保留「X」 / 已修改为「Y」
       const did = title.startsWith(tr("assistant.copy.did.250")) ? tr("assistant.copy.did.251", { v0: x }) : title.startsWith(tr("assistant.copy.did.252")) ? tr("assistant.copy.did.253", { v0: x }) : title;
       return { ...plain, doing: did, did };
     }

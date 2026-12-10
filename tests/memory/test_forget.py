@@ -3,11 +3,18 @@ hidden while a request is open, the integrity check, single-item suppression. Po
 S3's steps are fakes (tests/memory/forget_world.py); no model call."""
 
 import json
-from datetime import timedelta
+from datetime import UTC, timedelta
+from unittest.mock import Mock
 
 import pytest
 
 from evowiki.assistant.pg_store import PgSessionStore
+from evowiki.llm.chat import ChatMessage, ChatRequest, ChatResponse, ChatTurn
+from evowiki.llm.gateway import Gateway, ProviderOutputError
+from evowiki.llm.models import GatewayConfig, ModelRef
+from evowiki.llm.prices import PriceTable
+from evowiki.llm.usage import Account
+from evowiki.llm.usage_control import UsageControl
 from evowiki.memory import forget as forget_mod
 from evowiki.memory.forget import (
     PLACEHOLDER,
@@ -20,6 +27,8 @@ from evowiki.memory.forget import (
 from evowiki.memory.search import search
 from evowiki.memory.tombstone import Ledger
 from evowiki.memory.turns import read_turn, verify_quote
+from evowiki.store.llm_logs import PgAttemptLog, PgCallLog
+from evowiki.store.usage import PgUsageMeter, spend_by_group
 from tests.memory.forget_world import CLEAN, T0, TAINTED, WORDS, FakeSpec, _item, build
 
 
@@ -138,6 +147,42 @@ def test_forget_session_deletes_it_and_propagates_twice(w):
     assert w.spec.revoked == [(("si1",), ())] and w.spec.redacted == ["A"]
     [(sid, quotes)] = w.harness.calls
     assert sid == "A" and WORDS["a1"] in quotes and WORDS["c2"] in quotes
+
+
+def test_forgetting_chat_removes_the_logs_but_preserves_each_charge_once(w):
+    ref = ModelRef(provider="fake", model="m")
+    account = Account(user_id="u1", group="assistant")
+    request = ChatRequest(purpose="assistant.turn", prompt_version="v1", subject="A",
+                          system="", messages=(ChatMessage(role="user", text="Hello"),))
+    provider = Mock()
+    provider.chat.side_effect = [
+        ProviderOutputError("cut", status="truncated", cost=0.20),
+        ChatResponse(turn=ChatTurn(text="Hello"), cost=0.03),
+    ]
+    calls, attempts = PgCallLog(w.pool), PgAttemptLog(w.pool)
+    meter = PgUsageMeter(w.pool, clock=lambda: T0, tz=UTC)
+    gw = Gateway(GatewayConfig(generator=ref, verifier=ref, allow_single_provider=True),
+                 calls, mode="record", providers={"fake": provider}, attempts=attempts,
+                 usage=UsageControl(meter, PriceTable({})), clock=lambda: T0)
+
+    _, call = gw.converse("generator", request, account=account)
+    _, hit = gw.converse("generator", request, account=account)
+    assert provider.chat.call_count == 2
+    assert (call.cost, hit.cost, hit.served_from) == (0.03, 0, call.id)
+    assert sorted((a.status, a.cost) for a in attempts.attempts()
+                  if a.input_hash == call.input_hash) == [("accepted", 0.03), ("truncated", 0.20)]
+
+    def spend():
+        with w.pool.connection() as conn:
+            return spend_by_group(conn, account.user_id, T0)["assistant"]
+
+    billed = spend()
+    assert (billed.calls, billed.replayed_calls, billed.unpriced_calls) == (2, 1, 0)
+    assert billed.cost_usd == pytest.approx(0.23)
+    assert w.service.forget_session("u1", "A", requested_by="test").state == "committed"
+    assert not calls.taken(call.id) and not calls.taken(hit.id)
+    assert not any(a.input_hash == call.input_hash for a in attempts.attempts())
+    assert spend() == billed
 
 
 def test_a_session_with_a_stopped_turn_can_be_deleted(w):
@@ -518,7 +563,7 @@ def test_a_fact_card_from_the_session_goes_with_it(w):
         conn.execute("insert into agent_action (action_id, user_id, kind, scope, level, status, "
                      "source, summary, why, content, content_hash, idempotency_key, created_at) "
                      "values ('act_w', 'u1', 'profile_fact', 'suggestion', 'ask', 'proposed', "
-                     "'assistant', '记进档案：课题代号', '', '{}', 'h', 'key-w', %s)", (T0,))
+                     "'assistant', '记入档案：课题代号', '', '{}', 'h', 'key-w', %s)", (T0,))
         conn.execute("update memory_item set pending_action_id = 'act_w' where item_id = 'mem_w'")
     assert w.service.forget_session("u1", "A", requested_by="test").state == "committed"
     assert w.count("select 1 from agent_action where action_id = 'act_w'") == 0

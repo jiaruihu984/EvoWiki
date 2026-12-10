@@ -8,8 +8,7 @@ import { localizedAttribute } from "../../i18n/index";
 import { el } from "../../ui/ew";
 import { switchButton } from "../../ui/settings-rows";
 import { type WikiActions, writeBlocked } from "../actions";
-import { WIKI_COPY } from "../copy";
-import { failLine } from "../render-common";
+import { settingReady } from "../render-common";
 import type { WikiState } from "../state";
 import { BOT_KIND, SETTINGS_COPY as C } from "./bot-copy";
 import type { BotKind, Level, Scope, SettingsPatch } from "./bot-schema";
@@ -24,18 +23,13 @@ const LEVELS: readonly (readonly Scope[])[] = [["page_body"], ["new_page"], ["de
 const NUM = { today_cap: [1, 50], wrong_count: [2, 20], wrong_days: [1, 60], idle_days: [1, 60] } as const;
 type NumKey = keyof typeof NUM;
 
-export function settingsSection(x: HTMLElement, s: WikiState, a: WikiActions): void {
+export function settingsSection(x: HTMLElement, s: WikiState, a: WikiActions, reload: () => void): void {
   x.id = "bot-settings";
   const heading = el("h2", "row u-between");
   heading.append(el("span", "", () => (C.title)));
   x.append(heading);
   const st = s.bot.settings;
-  if (st.kind === "idle" || st.kind === "loading") { x.append(el("div", "muted", () => (WIKI_COPY.loading))); return; }
-  if (st.kind === "error") {
-    const f = failLine(s, "settings-error", () => a.loadEngine());
-    if (f) x.append(f);
-    return;
-  }
+  if (!settingReady(x, s, st, "settings-error", reload)) return;
   const cur = st.value;
   // Timed pauses can remain in settings after they expire; match effective_paused on the server.
   const paused = cur.paused === "always" || (cur.paused === "until" && cur.paused_until !== null && Date.parse(cur.paused_until) > Date.now());

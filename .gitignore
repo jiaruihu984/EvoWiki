@@ -7,7 +7,7 @@ __pycache__/
 
 # local secrets — never commit
 .env
-.evowiki-vault/
+/EvoWiki/
 
 # local dev database (scripts/dev_db.py)
 .pgdata/

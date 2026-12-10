@@ -23,9 +23,9 @@ def test_a_failed_proposal_is_named_with_its_reason_and_an_accepted_one_is_not()
 def test_a_cards_state_now_is_read_from_its_row_whatever_the_summary_said():
     """The real case: a handoff said 「等待用户确认拆细草稿」, the card was then confirmed and undone, and
     the next answer said 「草稿之前生成过，但还没确认」: the summary is older than the row."""
-    card = SimpleNamespace(action_id="a1", title="把「磨豆机」拆细")
+    card = SimpleNamespace(action_id="a1", title="将「磨豆机」拆分细化")
     state = SimpleNamespace(actions=(card,), proposals=(), latest={})
     for status, word in (("undone", "已撤销"), ("rejected", "他取消了，没有执行"), ("proposed", "还等他在卡片上确认")):
         me = SimpleNamespace(undoable_rows=[], session_id="s", start_ops=[], waiting_rows=[], _waiting_now=list,
                              rows={"a1": {"status": status}}, state=state)
-        assert f"- a1「把「磨豆机」拆细」{word}" in TurnSkills._ops_lines(me)
+        assert f"- a1「将「磨豆机」拆分细化」{word}" in TurnSkills._ops_lines(me)

@@ -8,7 +8,7 @@ from tests.service.test_assistant_models_api import OPENAI, api  # noqa: F401
 
 def test_public_validation_preserves_semantic_reason_in_both_languages():
     error = PromptInvalid(EMPTY)
-    assert _detail(error, lang="zh") == EMPTY
+    assert _detail(error, lang="zh") == "写法不能为空。"
     assert _detail(error, lang="en") == "Guidance cannot be empty."
     assert error.error_code == "prompt_empty"
 
@@ -30,7 +30,7 @@ def test_budget_has_period_and_amount_and_rsi_busy_has_stable_code():
     error = BudgetExceededError(Account(user_id="u", group="assistant"), "day", 1.5)
     assert error.params == {"period": "day", "limit": "1.50"}
     assert "$1.50" in _detail(error, lang="en")
-    assert "今天" in _detail(error, lang="zh")
+    assert "今日" in _detail(error, lang="zh")
     assert CycleBusy().error_code == "rsi_busy"
 
 
@@ -49,7 +49,7 @@ def test_english_validation_hides_raw_input(api):  # noqa: F811
 def test_english_model_reasoning_failure_has_stable_code(api):  # noqa: F811
     signup(api, lang="en")
     response = api.post("/assistant/model", headers=H("u1"), json={"model": OPENAI, "reasoning": "max"})
-    assert response.status_code == 422
+    assert response.status_code == 409
     assert response.json() == {"code": "reasoning_unsupported", "params": {},
                                "detail": "This model does not support this reasoning level."}
 

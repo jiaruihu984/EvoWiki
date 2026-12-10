@@ -59,10 +59,10 @@ describe("细问 (ask_check): the question card", () => {
 
 describe("the sent grid says only what the server has", () => {
   const st = (outcome?: "sending" | "failed") => ({ blocks: [{ id: "a", name: "甲" }], marks: { a: "partly" as const }, sent: true, ...(outcome ? { outcome } : {}) });
-  it("已提交 after the answer came back; 正在提交 meanwhile; 没有记下，重试 when it did not go up", () => {
+  it("已提交 after the answer came back; 正在提交 meanwhile; 未能记录，请重试 when it did not go up", () => {
     const h = { mark: () => {}, submit: () => {} };
     expect(buildRoughCard(st(), h, true).textContent).toContain("已提交");
     expect(buildRoughCard(st("sending"), h, true).textContent).toContain("正在提交");
-    expect(buildRoughCard(st("failed"), h, true).textContent).toContain("没有记下，重试");
+    expect(buildRoughCard(st("failed"), h, true).textContent).toContain("未能记录，请重试");
   });
 });

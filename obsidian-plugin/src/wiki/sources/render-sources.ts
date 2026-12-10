@@ -1,4 +1,4 @@
-import { localizedAttribute, localizedText, tr } from "../../i18n/index";
+import { localizedAttribute, localizedText } from "../../i18n/index";
 /**
  * 参数 · 资料 (app.js `sourcesSection` of the approved full demo): `.src-list` holding one `.chg.ci.src[data-src]` card per
  * source: `.ci-top` with the name (or the rename field) and the kind · page count, the status line `.ci-s.src-st` (err /
@@ -19,19 +19,17 @@ import { qTip } from "../q-tip";
 import { KIND_LABEL, pageRanges, sourceProgressText, SOURCES_COPY } from "./sources-copy";
 
 /** Same rule as the other 参数 sections: off while a write is out, offline, unconfigured, in the demo. */
+/** The server's longest source title (`名称过长，最多 200 字`). */
+const TITLE_MAX = 200;
+
 const blockedFor = (s: WikiState): boolean => writeBlocked(s) || s.demo;
 
-/** The chapter count of a finished source, from its last progress item (null: unknown). */
-function chaptersOf(p: SourceProgress | null | undefined): number | null {
-  return p !== null && p !== undefined && p.total > 0 && p.done >= p.total ? p.total : null;
-}
-
-/** app.js `srcStatus`. */
+/** app.js `srcStatus` ("" for a source read in full: the card says nothing then). */
 export function statusText(x: SourceOut, p: SourceProgress | null | undefined): string {
   if (x.status === "reading") return p ? sourceProgressText(p) : SOURCES_COPY.readingStart;
   if (x.status === "failed") return x.error ?? SOURCES_COPY.failedFallback;
   if (x.status === "partial") return x.unreadable_pages.length > 0 ? SOURCES_COPY.unreadable(pageRanges(x.unreadable_pages)) : SOURCES_COPY.partialFallback;
-  return SOURCES_COPY.ready(chaptersOf(p));
+  return "";
 }
 
 /** The latest progress known for a source: the live one, else the one the list carried. */
@@ -74,21 +72,29 @@ function card(s: WikiState, x: SourceOut, a: WikiActions, off: boolean): HTMLDiv
   const c = el("div", "chg ci src");
   c.dataset.src = x.id;
   const hd = el("div", "ci-top");
+  let renameRow: HTMLDivElement | null = null;
   if (ui.rename === x.id) {
     const i = el("input");
     i.type = "text";
     i.value = ui.renameDraft;
     i.id = "src-rename";
     localizedAttribute(i, "aria-label", () => (SOURCES_COPY.renameLabel));
-    i.classList.add("ew-u-flex1");
-    i.addEventListener("input", () => a.sourceSetRenameDraft(i.value));
+    i.maxLength = TITLE_MAX;
+    i.classList.add("ew-src-rename");
+    const save = btn(() => SOURCES_COPY.save, "sm primary", () => a.sourceCommitRename());
+    const updateSave = () => { save.disabled = off || i.value.trim() === ""; };
+    updateSave();
+    i.addEventListener("input", () => {
+      a.sourceSetRenameDraft(i.value);
+      updateSave();
+    });
     i.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") a.sourceCommitRename();
+      if (e.key === "Enter") save.click();
       if (e.key === "Escape") a.sourceCancelRename();
     });
-    const save = btn(() => (SOURCES_COPY.save), "sm primary", () => a.sourceCommitRename());
-    save.disabled = off;
-    hd.append(i, save);
+    hd.append(i);
+    renameRow = el("div", "row");
+    renameRow.append(save, btn(() => SOURCES_COPY.cancel, "sm", () => a.sourceCancelRename()));
     window.setTimeout(() => { if (i.isConnected && (activeDocument.activeElement === null || activeDocument.activeElement === activeDocument.body)) i.focus(); }, 20);
   } else {
     const label = KIND_LABEL[x.kind];
@@ -97,12 +103,14 @@ function card(s: WikiState, x: SourceOut, a: WikiActions, off: boolean): HTMLDiv
     hd.append(t);
   }
   c.append(hd);
-  const sl = el("div", "ci-s src-st" + (x.status === "failed" ? " err" : x.status === "partial" ? " warn" : ""));
-  const said = el("span");
-  if (x.status === "reading") localizedText(said, () => statusText(x, p));
-  else said.append(...withSettingsLink(statusText(x, p), () => a.openSettings(), x.error_code === "budget_exceeded"));
-  sl.append(said);
-  c.append(sl);
+  if (statusText(x, p) !== "") {
+    const sl = el("div", "ci-s src-st" + (x.status === "failed" ? " err" : x.status === "partial" ? " warn" : ""));
+    const said = el("span");
+    if (x.status === "reading") localizedText(said, () => statusText(x, p));
+    else said.append(...withSettingsLink(statusText(x, p), () => a.openSettings(), x.error_code === "budget_exceeded"));
+    sl.append(said);
+    c.append(sl);
+  }
   if (x.status === "reading") {
     const b = el("div", "rvbar");
     const f = el("i");
@@ -110,7 +118,7 @@ function card(s: WikiState, x: SourceOut, a: WikiActions, off: boolean): HTMLDiv
     b.append(f);
     c.append(b);
   }
-  // 真题: 正在找题 / 抽出 N 道题 · M 道没挂上 · K 道读不清 (which ones and why in the ?) / the failure
+  // 真题: 正在提取题目 / 已提取 N 道题 · M 道未关联 · K 道无法识别 (which ones and why in the ?) / the failure
   const ex = examLine(s.sourceExam[x.id]);
   if (ex !== null) {
     const d = el("div", "ci-s src-exam" + (ex.failed ? " err" : ""));
@@ -140,7 +148,9 @@ function card(s: WikiState, x: SourceOut, a: WikiActions, off: boolean): HTMLDiv
     }
     c.append(n);
   }
-  if (ui.confirm === x.id) {
+  if (renameRow !== null) {
+    c.append(renameRow);
+  } else if (ui.confirm === x.id) {
     c.append(el("div", "ci-s src-warn", () => (SOURCES_COPY.confirmDelete)));
     const r = el("div", "row");
     const yes = btn(() => (SOURCES_COPY.confirmYes), "sm primary", () => a.sourceConfirmDelete(x.id));
@@ -153,14 +163,15 @@ function card(s: WikiState, x: SourceOut, a: WikiActions, off: boolean): HTMLDiv
     const del = btn(() => (SOURCES_COPY.remove), "sm", () => a.sourceAskDelete(x.id));
     ren.disabled = off;
     del.disabled = off;
-    if (x.can_retry) {
-      const again = btn(() => (SOURCES_COPY.retry), "sm primary", () => a.sourceRetryImport(x.id));
+    if (x.can_retry || ex?.failed) {
+      const again = btn(() => SOURCES_COPY.retry, "sm primary", () => {
+        if (x.can_retry) a.sourceRetryImport(x.id);
+        else a.sourceRetryExam(x.id);
+      });
       again.disabled = off;
       r.append(again);
     }
     r.append(btn(() => (SOURCES_COPY.open), "sm", () => a.sourceOpen(x.id)));
-    const inspect = a.inspectSource;
-    if (inspect) r.append(btn(() => tr("sources.inspect"), "sm", () => inspect(x.id, x.title)));
     r.append(ren, del);
     c.append(r);
   }

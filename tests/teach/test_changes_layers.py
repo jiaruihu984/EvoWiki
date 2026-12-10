@@ -219,7 +219,7 @@ def test_effect_line_says_who_rolled_back_and_never_still_watching():
                                                 hi=None))
     for p in (harm, pending):
         undo = p.model_copy(update={"note": NOTE_USER_UNDO})
-        assert effect_line(undo, rolled_back=True) == "你撤销了"
+        assert effect_line(undo, rolled_back=True) == "你已撤销"
     # rolled back before the notes existed: the last measurement, 「已撤销」, never 「还在观察」
     assert effect_line(pending, rolled_back=True) == "已撤销，不再观察"
     assert effect_line(harm, rolled_back=True) == "之后确认题正确率 80% → 60%，变差，已撤销"

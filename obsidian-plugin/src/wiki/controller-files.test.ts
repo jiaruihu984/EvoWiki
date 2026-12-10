@@ -25,6 +25,26 @@ describe("note input", () => {
 });
 
 describe("the end of a write", () => {
+  it("opens a failed first write as a recoverable note even when no section was written, then rewrites only on request", async () => {
+    const s = setup();
+    const goal = s.api.__goal("g");
+    await s.api.answerDraft(goal.draft_id ?? "", { answers: null, skip: true });
+    s.sync.find = () => Promise.resolve(s.sync.runs.length ? "Wiki/p1.md" : null);
+    const failed = { ...await s.api.getPage("p1"),
+      write: { state: "failed" as const, failure: "llm_failed", progress: null, draft: false } };
+    vi.spyOn(s.api, "openPage").mockResolvedValueOnce(failed);
+    const organize = vi.spyOn(s.api, "organize");
+    await s.c.openWikiPage("p1");
+    expect(s.c.writeRun("p1")).toBe("failed");
+    expect(last(s.sync.runs)).toMatchObject({ pageId: "p1", status: "failed" });
+    expect(s.opened).toEqual(["Wiki/p1.md"]);
+    expect(organize).not.toHaveBeenCalled();
+    await s.c.restart("p1");
+    expect(organize).toHaveBeenCalledOnce();
+    expect(organize).toHaveBeenCalledWith("p1", expect.any(Function), expect.objectContaining({ fresh: true }));
+    s.c.dispose();
+  });
+
   it("keeps a final file-sync failure pending so the next attempt retries the same page", async () => {
     const s = setup();
     await firstPage(s.c);

@@ -126,7 +126,7 @@ describe("parsing (fail closed)", () => {
     expect(done(noDeleted)).toThrow(/AttachmentOut.deleted/);
   });
   it("needs_vision is a known error code", () => {
-    expect(parseEvent("error", { type: "error", code: "needs_vision", retryable: false, detail: "这张图片现在看不了" })).toMatchObject(
+    expect(parseEvent("error", { type: "error", code: "needs_vision", retryable: false, detail: "当前无法查看这张图片" })).toMatchObject(
       { code: "needs_vision" });
   });
 });

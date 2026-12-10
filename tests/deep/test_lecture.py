@@ -41,11 +41,10 @@ def test_writer_returns_target_ids_and_rejects_guesses_or_changed_body(env):
     stored = DraftPageStore(ws, "u1", pid, "标题").get("u1", pid).page.texts["s2"]
     assert stored.reading_annotations.lecture == (beat,)
     changed = tool._run(args.model_copy(update={"body": "新主线。", "lecture": [beat]}))
-    assert "保持相同" in changed.content
+    assert changed.error and "s2" in changed.content and "省略 lecture" in changed.content
     guessed = beat.model_copy(update={"target_ids": ["guess"]})
-    assert "只能引用" in tool._run(args.model_copy(update={"lecture": [guessed]})).content
-    untargeted = beat.model_copy(update={"target_ids": []})
-    assert "只能引用" in tool._run(args.model_copy(update={"lecture": [untargeted]})).content
+    error = tool._run(args.model_copy(update={"lecture": [guessed]})).error
+    assert error and "guess" in error and key.id in error
 
 
 def test_scripted_writer_stores_narration_and_exposes_section_output(env):
@@ -89,8 +88,13 @@ def test_set_lecture_attaches_narration_without_resending_body(env):
     stored = DraftPageStore(ws, "u1", pid, "标题").get("u1", pid).page.texts["s2"]
     assert stored.reading_annotations.lecture == (beat,)
     bad = lec._run(SetLectureArgs(section_id="s2", lecture=[beat.model_copy(update={"target_ids": ["nope"]})]))
-    assert "只能引用" in bad.content
+    assert bad.error and all(label in bad.error for label in ("s2", "n1", "nope", key.id))
     untargeted = lec._run(SetLectureArgs(section_id="s2", lecture=[beat.model_copy(update={"target_ids": []})]))
-    assert "只能引用" in untargeted.content
+    assert untargeted.error and "target_ids 为空" in untargeted.error and key.id in untargeted.error
+    board = lec._run(SetLectureArgs(section_id="s2", lecture=[beat.model_copy(update={"kind": "board"})]))
+    assert board.error and "board" in board.error and "narration" in board.error
     missing = lec._run(SetLectureArgs(section_id="s99", lecture=[beat]))
-    assert "没有段" in missing.content
+    assert missing.error and "s99" in missing.error and "s2" in missing.error
+    write._run(args.model_copy(update={"keys": []}))
+    no_targets = lec._run(SetLectureArgs(section_id="s2", lecture=[beat]))
+    assert no_targets.error and "s2 没有讲课目标" in no_targets.error and "keys" in no_targets.error

@@ -6,12 +6,13 @@ then active; the same candidate retried never makes a second card; a backfilled 
 ledger row. Scripted consolidation model, no paid call."""
 
 from evowiki.contracts.memory import EvidenceRef, MemoryScope
-from evowiki.memory.consolidate import retry_pending_landings
+from evowiki.goals.profile_note import WHO, add_fact
+from evowiki.memory.consolidate import Candidate, retry_pending_landings
 from evowiki.memory.lander import AutoRuleGuard, NullPreferenceLander, S3PreferenceLander
 from evowiki.memory.search import authority_status
 from evowiki.teach.rule_judge import Verdict
 from evowiki.wikiapp import teachspec as tspec
-from evowiki.wikiapp.preferences import FACT_KNOWN, land_preference
+from evowiki.wikiapp.preferences import land_preference
 from evowiki.wikiapp.teachspec import page_teach
 from tests.assistant.test_stated_preferences import ctx, own_items, prefs_env, remember
 from tests.memory.test_consolidate import PREF, World, cand, ev
@@ -82,7 +83,9 @@ def test_one_message_two_facts_two_cards_and_a_known_fact_no_card(pool, tmp_path
                              cand("about_me", "机械工程研究生，平时主要用 MATLAB", words),
                              cand("about_me", "用户是机械工程研究生，平时主要用 MATLAB", words)], lander=lander)
     assert len({it.pending_action_id for it in r.items_written}) == 2
-    assert [reason for _, reason in r.dropped] == [f"refused:{FACT_KNOWN}"]
+    [(_, reason)] = r.dropped
+    assert reason.startswith("refused:") and "机械工程研究生，平时主要用 MATLAB" in reason
+    assert "确认" in reason
 
 
 def test_a_backfilled_fact_follows_its_card(pool, tmp_path):
@@ -96,6 +99,62 @@ def test_a_backfilled_fact_follows_its_card(pool, tmp_path):
     env.ledger.approve("u1", it.pending_action_id)
     assert _status(env, it) == "active"
 
+
+def test_consolidation_replaces_a_chats_waiting_update_and_skips_a_later_restatement(pool, monkeypatch):
+    from unittest.mock import Mock
+
+    from evowiki.assistant.tools.actions import REPLACED
+    from evowiki.memory.lander import Deferred, Refused
+    from evowiki.teach.fact_judge import FactVerdict
+    from evowiki.wikiapp import preferences
+
+    env = prefs_env(pool)
+    original, previous, fuller = "大二学生", "现在读大三", "现在大三，主修统计"
+    env.profile.update("u1", lambda p: add_fact(p, WHO, original))
+    result = env.tools["remember_about_me"].run(
+        {"applies": "lasting", "section": WHO, "text": previous, "quote": previous,
+         "replaces": original}, ctx("继续吧", previous))
+    assert result.error is None, result.content
+    first = result.action.action_id
+
+    judge = Mock()
+
+    def compare(candidate, against):
+        target, verdict = (previous, "extends") if candidate == fuller else (fuller, "known")
+        [ref] = [key for key, text in against.items() if text == target]
+        return FactVerdict(verdict=verdict, ref=ref)
+
+    judge.compare.side_effect = compare
+    lander = S3PreferenceLander(land_preference, env.repo, lambda: LATER, env.ids,
+                               fact_judge=lambda uid: judge)
+
+    def land(text, key):
+        item = Candidate.model_validate(cand("about_me", text, ev("m3", quote=text)))
+        return lander.land("u1", item, session_id="s2", idempotency_key=key)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(preferences, "_insert", Mock(side_effect=RuntimeError("write failed")))
+        assert isinstance(land(fuller, "second"), Deferred)
+    assert [r.action_id for r in env.ledger.list("u1", status="proposed")] == [first]
+
+    added = land(fuller, "second")
+    assert added.pending_action_id
+    assert land(fuller, "second") == added
+    assert isinstance(land("统计系本科三年级", "third"), Refused)
+    env.deps.fact_judge = lambda uid: judge
+    same = "统计系本科三年级"
+    known = env.tools["remember_about_me"].run(
+        {"applies": "lasting", "section": WHO, "text": same, "quote": same}, ctx("继续吧", same))
+    assert known.action is None and known.error is None and fuller in known.content
+    assert judge.compare.call_count == 4
+    [waiting] = env.ledger.list("u1", status="proposed")
+    assert (waiting.action_id, waiting.content["old_line"]) == (added.pending_action_id, original)
+    old = env.ledger.get("u1", first)
+    assert (old.status, old.detail) == ("rejected", REPLACED)
+    env.ledger.approve("u1", waiting.action_id)
+    assert env.profile.get("u1").owned[WHO] == (fuller,)
+    env.ledger.undo("u1", waiting.action_id)
+    assert env.profile.get("u1").owned[WHO] == (original,)
 
 
 class SameJudge:

@@ -44,11 +44,11 @@ END_EVENTS = frozenset({"done", "error"})
 _REGISTRY: dict[str, type[BaseModel]] = {
     c.__name__: c for c in (SourceProgress, SourceDone, SourceFailed)}
 
-MSG_NOT_FOUND = "找不到这份资料"
+MSG_NOT_FOUND = "未找到该资料"
 MSG_DELETED = "这份资料已经删除了"
 MSG_FAILED = "导入失败了，可以删掉重新上传"
 MSG_INTERRUPTED = "导入中断了，可以删掉重新上传"
-MSG_QUEUED = "排队中，轮到这份就开始"
+MSG_QUEUED = "排队中，等待处理"
 SOURCE_QUEUE = "source-imports"
 ASK_QUEUE = "source-asks"
 TEXT_QUEUE = "source-texts"

@@ -1,6 +1,6 @@
 /**
- * 设置 → 用量 (app.js renderSettings): 「今天花了 $x · 本月 $y」, one `.ew-muted` line per purpose group that spent
- * something (「页面：今天 $… · 本月 $…」), then `.ew-srow`s: 每天最多花（美元） / 每月最多花（美元） (text inputs; empty = no
+ * 设置 → 用量 (app.js renderSettings): 「今日花费 $x · 本月 $y」, one `.ew-muted` line per purpose group that spent
+ * something (「页面：今日 $… · 本月 $…」), then `.ew-srow`s: 每日费用上限（美元） / 每月费用上限（美元） (text inputs; empty = no
  * limit). Appended to the section the caller made. Two reads on open; one PATCH per
  * change, carrying only the changed field; single flight while it runs; never retried. Saved → notice 已保存。; a
  * failed read or save → a `.ew-muted` line in the section (with 重新读取 for a read) and a notice.
@@ -58,10 +58,12 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
     const rows = el("div");
     const status = statusLine();
     const inputs = {} as Record<LimitField, HTMLInputElement>;
-    for (const [f, name] of [["daily_limit_usd", USAGE_COPY.daily], ["monthly_limit_usd", USAGE_COPY.monthly]] as const) {
+    const lines = {} as Record<LimitField, HTMLElement>;
+    for (const [f, name] of [["daily_limit_usd", () => USAGE_COPY.daily], ["monthly_limit_usd", () => USAGE_COPY.monthly]] as const) {
       const i = textInput("", name);
       i.inputMode = "decimal";
-      settingRow(rows, name, null, i);
+      i.dataset.limit = f;
+      lines[f] = settingRow(rows, name, null, i).left.appendChild(statusLine());
       inputs[f] = i;
     }
     const confirm = btn(() => (USAGE_COPY.confirmBudget), "primary", () => save({ confirm_budget: true }, () => {}));
@@ -114,11 +116,12 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
         const v = parseLimit(input.value);
         if (v === undefined) {
           input.setAttribute("aria-invalid", "true");
-          setStatus(status, USAGE_COPY.invalidLimit);
+          setStatus(lines[f], USAGE_COPY.invalidLimit);
           ewNotice(USAGE_COPY.invalidLimit);
           return;
         }
         input.removeAttribute("aria-invalid");
+        setStatus(lines[f], "");
         save(f === "daily_limit_usd" ? { daily_limit_usd: v } : { monthly_limit_usd: v }, revert);
       });
     }

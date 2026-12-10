@@ -29,7 +29,7 @@ def _round(conn, rid, turn, words):
         "insert into harness_round (round_id, user_id, started_at, finished_at, status, reason, "
         "finding, signal_ids, cases, candidates, comparisons, decision, diff, cost) values "
         "(%s, 'u1', %s, %s, 'applied', %s, 'f', %s, %s, %s, %s, %s, %s, 0.5)",
-        (rid, T0, T0, f"已改：{words}", _j([f"arej:{rid}", "sig-deep"]), _j(cases),
+        (rid, T0, T0, f"已修改：{words}", _j([f"arej:{rid}", "sig-deep"]), _j(cases),
          _j([{"kind": "general", "rationale": f"他说「{words}」"}]),
          _j([{"cmp_id": f"cmp-{rid}", "case_id": turn, "quote": words, "reason": words,
               "winner": "a", "final": False}]),
@@ -135,7 +135,7 @@ def test_the_session_is_redacted_and_its_runs_and_calls_deleted(world):
 def test_another_session_and_its_round_are_untouched(world):
     _forget(world)
     r2 = _one(world, "select * from harness_round where round_id = 'r2'")
-    assert r2["reason"] == "已改：s2 的话" and r2["cases"]["problem"][0]["case_id"] == OTHER
+    assert r2["reason"] == "已修改：s2 的话" and r2["cases"]["problem"][0]["case_id"] == OTHER
     assert _one(world, "select reason from harness_change where change_id = 'c-r2'")["reason"] \
         == "因为「s2 的话」"
     assert "source_deleted" not in _one(world, "select evidence from harness_experience "

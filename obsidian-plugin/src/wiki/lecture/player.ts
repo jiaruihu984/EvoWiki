@@ -1,4 +1,6 @@
 // Adapted from HarryLuoo/unfold skills/unfold/assets/lecture.js (MIT): board/narration playback model.
+import { OfflineError } from "../../api/errors";
+import { labelNode, localizedAttribute, localizedText, tr } from "../../i18n";
 import type { LectureBeat } from "../schema";
 import { isFolded } from "./geometry";
 import { LectureInk, type InkMark } from "./ink";
@@ -289,17 +291,20 @@ const ANCHOR_WAIT_MS = 3000;
 
 export function createLectureView(root: HTMLElement, getSections: () => LectureSection[], opts: LectureViewOptions = {}) {
   const doc = root.ownerDocument;
+  let preparing = false;
+  let waiting: { ids: Set<string>; timer: number } | null = null;
   const controls = doc.createElement("div"); controls.className = "evowiki-lecture-controls";
-  controls.setAttribute("role", "group"); controls.setAttribute("aria-label", "讲课");
+  controls.setAttribute("role", "group"); localizedAttribute(controls, "aria-label", () => tr("lecture.start"));
   const style = doc.createElement("style"); style.textContent = LECTURE_CSS; controls.append(style);
-  const button = (text: string, fn: () => void): HTMLButtonElement => {
-    const b = doc.createElement("button"); b.type = "button"; b.textContent = text; b.onclick = fn; controls.append(b); return b;
+  const button = (text: () => string, fn: () => void): HTMLButtonElement => {
+    const b = doc.createElement("button"); b.type = "button"; localizedText(b, text); b.onclick = fn; controls.append(b); return b;
   };
-  const start = button("讲课", () => { void begin(); });
-  const back = button("上一步", () => player.back());
-  const next = button("下一步", () => player.next());
+  const startLabel = () => preparing || waiting ? tr("lecture.preparing") : tr("lecture.start");
+  const start = button(startLabel, () => { void begin(); });
+  const back = button(() => tr("lecture.back"), () => player.back());
+  const next = button(() => tr("lecture.next"), () => player.next());
   next.classList.add("evowiki-lecture-primary");
-  const exit = button("退出", () => player.exit());
+  const exit = button(() => tr("lecture.exit"), () => player.exit());
   const step = doc.createElement("span");
   step.className = "evowiki-lecture-step";
   const failure = doc.createElement("span");
@@ -307,8 +312,6 @@ export function createLectureView(root: HTMLElement, getSections: () => LectureS
   failure.setAttribute("role", "alert");
   failure.hidden = true;
   controls.append(step, failure);
-  let preparing = false;
-  let waiting: { ids: Set<string>; timer: number } | null = null;
   const win = doc.defaultView!;
   const play = (): void => {
     if (waiting) win.clearTimeout(waiting.timer);
@@ -336,11 +339,14 @@ export function createLectureView(root: HTMLElement, getSections: () => LectureS
     let error: unknown = null;
     // One section at a time; a section that fails still plays its blocks, without keys.
     for (const s of keyless) {
-      try { await opts.prepare!(s.id); ready.add(s.id); } catch (e) { error ??= e; }
+      try { await opts.prepare!(s.id); ready.add(s.id); } catch (e) {
+        error ??= e;
+        if (e instanceof OfflineError) break;
+      }
     }
     preparing = false;
     if (error !== null) {
-      failure.append("讲课准备失败，请重试", qTip(errorText(error), () => "原因"));
+      failure.append(labelNode(() => tr("lecture.prepareFailed")), qTip(() => errorText(error), () => tr("lecture.reason")));
       failure.hidden = false;
     }
     if (!ready.size) { play(); return; }
@@ -353,7 +359,7 @@ export function createLectureView(root: HTMLElement, getSections: () => LectureS
     controls.classList.toggle("evowiki-lecture-active", player.active);
     start.hidden = player.active;
     start.disabled = busy;
-    start.textContent = busy ? "准备中" : "讲课";
+    localizedText(start, startLabel);
     step.hidden = back.hidden = next.hidden = exit.hidden = !player.active;
     step.textContent = player.active ? `${player.index + 1} / ${player.total}` : "";
     back.disabled = player.index <= 0;

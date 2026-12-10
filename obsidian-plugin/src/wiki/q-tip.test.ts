@@ -13,7 +13,7 @@ function mount(anchorAt: DOMRect, parentClass = ""): { w: HTMLElement; t: HTMLEl
   const host = document.createElement("div");
   host.className = parentClass;
   document.body.append(host);
-  const w = qTip(["原因", "细节"], "为什么改");
+  const w = qTip(["原因", "细节"], "为什么修改");
   host.append(w);
   const t = w.querySelector<HTMLElement>(".ew-tipbox")!;
   at(w, anchorAt); sized(t, 240, 60);

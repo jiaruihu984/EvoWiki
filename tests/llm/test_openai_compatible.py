@@ -118,6 +118,22 @@ def test_stream_folds_tools_signatures_reasoning_and_usage():
     assert result.input_tokens == 50 and result.output_tokens == 9
 
 
+def test_gemini_parallel_calls_at_one_index_stay_apart():
+    # Gemini streams two parallel calls both at index 0, each whole, with its own id and signature
+    chunks = Chunks([
+        chunk({"tool_calls": [NS(index=0, id="a", extra_content={"google": {"thought_signature": "s1"}},
+                                 function=NS(name="load_skill", arguments='{"skills":["plan-goal"]}'))]}),
+        chunk({"tool_calls": [NS(index=0, id="b", function=NS(name="pause_goal", arguments='{"goal_id":"c8"}'))]},
+              "tool_calls"),
+    ])
+    result = OpenAICompatibleProvider(name="gemini", client=Client(response=chunks)).chat(
+        "gemini-3-flash-preview", CHAT, NS(text=lambda x: None))
+    calls = result.turn.tool_calls
+    assert [(c.id, c.name, c.args) for c in calls] == [
+        ("a", "load_skill", {"skills": ["plan-goal"]}), ("b", "pause_goal", {"goal_id": "c8"})]
+    assert result.turn.echo["tool_extra_content"] == {"a": {"google": {"thought_signature": "s1"}}}
+
+
 @pytest.mark.parametrize(("finish", "refusal", "error"), [
     ("length", None, ProviderEmptyOutputError),
     ("content_filter", None, ProviderRefusalError),

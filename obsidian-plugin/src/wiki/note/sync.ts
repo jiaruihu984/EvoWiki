@@ -92,7 +92,7 @@ async function writeNote(d: SyncDeps, folderSetting: string, input: WikiNoteInpu
     return own === null ? "unchanged" : trashNote(d, own);
   }
   // A page being streamed does not know its folder yet (emptyPage): its file stays where the reconcile pass put it.
-  const path = input.writing === true && own !== null ? own.path
+  const path = input.status === "writing" && own !== null ? own.path
     : await placeNote((p) => d.store.occupied(p), v.folder, input, own?.path ?? null);
   if (own !== null) {
     const r = input.placeOnly === true ? "unchanged" : await update(d, own, input, now, accepted);
@@ -173,7 +173,7 @@ async function update(d: SyncDeps, note: { path: string; text: string }, input: 
     return "backup_failed";
   }
   // Pruning reads every backup: once per full sync, not for each streamed section.
-  if (input.writing !== true) {
+  if (input.status !== "writing") {
     await pruneBackups(d.store, async (file) => {
       if (!/\/[^/]+\.md\.bak$/.test(file)) return false;
       const text = await d.store.readHidden(file);
@@ -250,6 +250,7 @@ export function syncWikiNote(app: App, folder: string, input: WikiNoteInput,
   return serialized(input.pageId, () => syncWithVault(
     { ...(valid ? { valid } : {}), store: obsidianWikiNoteVault(app), now: () => new Date(), rand: () => randomBytes(4).toString("hex"),
       dirty: (path, disk) => app.workspace.getLeavesOfType("markdown").some(({ view }) =>
-        view instanceof MarkdownView && view.file?.path === path && view.editor.getValue() !== disk),
+        // Reading view leaves the source editor's buffer as it was (stale after an earlier sync); only an editor can hold typing
+        view instanceof MarkdownView && view.file?.path === path && view.getMode() === "source" && view.editor.getValue() !== disk),
       notify: (t) => { ewNotice(t); }, ...(onPath ? { onPath } : {}) }, folder, input, accepted));
 }

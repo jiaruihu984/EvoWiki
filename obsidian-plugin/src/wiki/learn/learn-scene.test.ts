@@ -50,7 +50,7 @@ describe("学点新的's scene draws actual map nodes", () => {
     }
   });
 
-  it("a block inside a block stays in its top block's cloud, not a cloud far away of its own", () => {
+  it("a block inside a block stays in its top block's cloud, not a cloud far away of its own, joined to its block as its points are", () => {
     const map = draftMap([{ key: "brew", name: "冲煮参数与手法", scope: "" }]);
     const top = map.nodes.find((n) => n.id === "brew")!;
     const parts: MapNodeOut[] = [{ ...top, id: "pour", name: "注水手法", parent: "brew" }, { ...top, id: "temp", name: "水温", kind: "concept", parent: "brew" }];
@@ -59,6 +59,7 @@ describe("学点新的's scene draws actual map nodes", () => {
     expect(scene.nodes.get("pour")!.g).toBe(`block-${map.map_id}-brew`);
     expect(scene.nodes.get("temp")!.g).toBe(`block-${map.map_id}-brew`);
     expect(goalOf.get("pour")).toBe("brew");
+    expect(["pour", "temp"].map((id) => scene.nodes.get(id)!.pre.map((q) => q.id))).toEqual([["brew"], ["brew"]]);
   });
 
   it("the goal's blocks stand under one title, the goal's, as his regions under theirs", () => {

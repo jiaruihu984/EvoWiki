@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ActionOut, SuggestionOut } from "./bot/bot-schema";
+import { taskCards } from "./bot/render-tasks";
 import { setup } from "./controller-test-kit";
 import { PERSONAL_COPY } from "./personal-copy";
 import { shownRules } from "./personal-rules";
@@ -38,7 +39,7 @@ describe("个性化: the preferences (controller/personal.ts)", () => {
     expect(s.notices.slice(-2)).toEqual([PERSONAL_COPY.adopted, PERSONAL_COPY.adopted]);
   });
 
-  it("不采用 → DELETE: remembered as rejected (没采用和撤回的); an empty text is refused locally", async () => {
+  it("不采用 → DELETE: remembered as rejected (未采用及已撤回的); an empty text is refused locally", async () => {
     const s = setup();
     const a = s.api.__pendingRule("多用图");
     await s.c.loadEngine();
@@ -84,6 +85,17 @@ describe("个性化: the preferences (controller/personal.ts)", () => {
     expect(s.c.state.personal).toMatchObject({ manage: false, edit: null });
   });
 
+  it("a preference that went through brings 我的背景 up to date; a refused one does not", async () => {
+    const profileChanged = vi.fn();
+    const s = setup({ profileChanged });
+    const a = s.api.__pendingRule("多用图");
+    await s.c.loadEngine();
+    expect(await s.c.prefAdopt(a, "   ")).toBe(false);
+    expect(profileChanged).not.toHaveBeenCalled();
+    await s.c.prefReject(a);
+    expect(profileChanged).toHaveBeenCalledTimes(1);
+  });
+
   it("offline: nothing is sent, a notice says why", async () => {
     const s = setup();
     await s.c.loadEngine();
@@ -119,21 +131,35 @@ describe("查看 a change, 去确认, a rule's result", () => {
     expect([s.c.state.tab, s.c.state.personal.manage]).toEqual(["engine", true]);
   });
 
-  it("资料更新 · 去确认 opens the first waiting draft's page (not 个性化)", async () => {
+  it.each([false, true])("资料更新 · 去确认 opens the new draft after retry (response lost: %s)", async (lost) => {
     const s = setup();
     const card = { suggestion_id: "sg_rv", kind: "source_added", title: "t", why: "w", placement: "today", page_id: null, priority: 50, status: "pending",
       created_at: "2026-10-10T00:00:00Z", expires_at: "2099-01-01T00:00:00Z", trigger_id: null,
       action: { type: "revise_from_source", source_id: "src1", page_ids: ["p1"] } } as unknown as SuggestionOut;
     vi.spyOn(s.api, "botSuggestions").mockResolvedValue([card]);
+    vi.spyOn(s.api, "botReact").mockResolvedValue({ ...card, status: "accepted" });
     await s.c.refreshToday(true);
-    await s.c.botStart("sg_rv");
-    const [id] = s.c.state.bot.revise.sg_rv!.actionIds;
     const revise = { state: "ready" as const, page_id: "p1", run_id: "r1", detail: "", sources: [], sections: [], unchanged: 0, rebuild: false,
       cite_issues: 0, stale: false, practice: null };
-    vi.spyOn(s.api, "botActions").mockResolvedValue([ledger({ content_hash: "v1", action_id: id!, kind: "page_revise", scope: "page_body", revise })]);
-    await s.c.refreshToday(true);
+    const failed = ledger({ action_id: "fake-rv-src1-0", source: "bot", kind: "page_revise", scope: "page_body", revise: { ...revise, state: "failed" } });
+    const actions = vi.spyOn(s.api, "botActions").mockResolvedValue([failed]);
+    await s.c.botStart("sg_rv");
+    const fresh = { ...failed, action_id: "new-draft", revise };
+    actions.mockResolvedValue([fresh, { ...failed, status: "rejected" }]);
+    vi.spyOn(s.api, "botRedraft").mockImplementation(() => {
+      if (lost) { s.conn.emit("offline"); return Promise.reject(new Error("disconnected")); }
+      return Promise.resolve(fresh);
+    });
+    await s.c.reviseRedraft(failed.action_id, failed.content_hash);
+    if (lost) {
+      s.conn.emit("online");
+      await s.c.retryConnection();
+      expect(s.c.state.bot.revise.sg_rv).toBeUndefined();
+    } else expect(s.c.state.bot.revise.sg_rv?.actionIds).toEqual([fresh.action_id]);
+    const waiting = taskCards(s.c.state).filter((v) => v.batch);
+    expect(waiting.map((v) => v.batch!.firstWait)).toEqual([fresh.action_id]);
     const open = vi.spyOn(s.c, "openRevise").mockResolvedValue();
-    s.c.botGoConfirm("sg_rv");
+    s.c.botGoConfirm(waiting[0]!.key);
     expect(open).toHaveBeenCalledWith("p1");
     expect(s.c.state.tab).not.toBe("engine");
     s.c.dispose();

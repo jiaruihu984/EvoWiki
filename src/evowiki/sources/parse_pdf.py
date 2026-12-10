@@ -16,9 +16,9 @@ from evowiki.sources.titles import clean_title, generic_title, looks_like_title
 
 log = logging.getLogger(__name__)
 
-MSG_PASSWORD = "这个文件打不开（加了密码？）"
-MSG_BROKEN = "这个文件打不开（文件可能损坏）"
-MSG_EMPTY = "这个 PDF 里没有任何页面"
+MSG_PASSWORD = "无法打开该文件（可能已加密）"
+MSG_BROKEN = "无法打开该文件（可能已损坏）"
+MSG_EMPTY = "该 PDF 没有任何页面"
 
 # PDFium is inherently not thread-safe (pypdfium2 docs): one process-wide lock is held for the whole
 # of every public entry point below (open, iterate, render, close), so no two threads (HTTP

@@ -1,15 +1,56 @@
 import { describe, expect, it, vi } from "vitest";
-import type { WorkspaceLeaf } from "obsidian";
+import { requestUrl, type WorkspaceLeaf } from "obsidian";
 import { firstPage, flush, methods, setup } from "./controller-test-kit";
 import { fakeActions, fakeCtx } from "./render-test-kit";
 import { RSI_CHANGES } from "./fixtures";
 import { type MountedPanel, WikiView } from "./wiki-view";
 import { AccountCheck } from "../account";
+import { EvoWikiClient } from "../api/client";
+import { obsidianWikiHttp } from "./transport";
 import { ApiError } from "../api/errors";
 import { DEFAULT_SETTINGS } from "../settings";
 import { USAGE_COPY, WIKI_COPY } from "./copy";
 
 describe("WikiView: account preparation", () => {
+  it("a hung account check exposes 重试, which unlocks the sidebar when the server answers", async () => {
+    const { c } = setup();
+    const client = new EvoWikiClient(() => ({ baseUrl: "http://wiki", userId: "me" }), obsidianWikiHttp, "0.1.1");
+    const account = new AccountCheck({
+      me: () => client.me(), createUser: (user) => client.createUser(user),
+      conn: { track: (p) => p, onChange: () => () => {} }, settings: () => DEFAULT_SETTINGS,
+      uiLocale: () => "zh", registerFailed: vi.fn(),
+    });
+    const actions = fakeActions();
+    let attempt: Promise<void>;
+    actions.retryConnection.mockImplementation(() => { attempt = account.init(); });
+    const view = new WikiView({} as WorkspaceLeaf, c, actions, () => fakeCtx(), null, null, null, null, account);
+    await view.onOpen();
+    vi.useFakeTimers();
+    try {
+      vi.mocked(requestUrl).mockReturnValueOnce(new Promise(() => {}) as ReturnType<typeof requestUrl>);
+      const first = account.init();
+      const status = () => view.contentEl.querySelector("[data-role=account-status]");
+      expect(status()?.textContent).toBe(WIKI_COPY.loading);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await first;
+      expect(status()?.getAttribute("role")).toBe("alert");
+      expect(status()?.textContent).toContain("等待服务器响应超时");
+      const retry = status()!.querySelector("button")!;
+      expect(retry.textContent).toBe(WIKI_COPY.retry);
+      vi.mocked(requestUrl).mockResolvedValueOnce({ status: 200, text: JSON.stringify({
+        user_id: "me", background: "none", condition: "S2", lang: "zh",
+      }) } as never);
+      retry.click();
+      await attempt!;
+      expect(status()).toBeNull();
+      expect((view.contentEl.querySelector(".ew-side")!.children[1] as HTMLElement).hidden).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      await view.onClose();
+      account.dispose();
+    }
+  });
+
   it("keeps a dismissed budget error and retry visible until explicit preparation succeeds, then unsubscribes on close", async () => {
     const { c } = setup();
     let confirm = (): void => {};

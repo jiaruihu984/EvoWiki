@@ -121,9 +121,9 @@ def test_a_partly_read_material_is_fine(wiki):
 
 
 @pytest.mark.parametrize(("cols", "code", "detail"), [
-    ({"status": "reading"}, 409, "资料还在读，读完再开始"),
-    ({"status": "failed"}, 422, "这份资料没能读出来，换一份再试"),
-    ({"toc_mode": "pages"}, 422, "这份资料没认出目录，没法按它排路径"),
+    ({"status": "reading"}, 409, "资料正在读取，请读取完成后再开始"),
+    ({"status": "failed"}, 422, "未能读取该资料，请更换资料后重试"),
+    ({"toc_mode": "pages"}, 422, "未识别到该资料的目录，无法据此编排路径"),
 ])
 def test_unusable_material_is_refused_before_any_call(wiki, cols, code, detail):
     client, s, svc = wiki
@@ -142,7 +142,7 @@ def test_missing_foreign_or_deleted_material_is_404(wiki):
     assert client.delete(f"/wiki/sources/{gone}", headers=H("u1")).status_code == 204
     for sid in ("nope", foreign, gone):
         e = refused(client, "学向量", [sid])
-        assert (e.status, e.detail) == (404, "找不到这份资料")
+        assert (e.status, e.detail) == (404, "未找到该资料")
     assert s.calls() == 0
 
 
@@ -184,7 +184,7 @@ def test_links_not_saved_is_a_500_that_says_so_and_no_goal_is_stored(wiki, monke
 
     monkeypatch.setattr(material_uses, "record_use", boom)
     e = refused(client, "", [sid])
-    assert (e.status, e.detail) == (500, "资料出处没记上，目标没有建，请重试")
+    assert (e.status, e.detail) == (500, "未能记录资料出处，目标未创建，请重试")
     with svc.pool.connection() as conn:
         assert store.links_for_sources(conn, "u1", [sid]) == []     # the goal's commit: rolled back
     assert drafts(svc) == 0                                          # ... the goal with it
@@ -259,5 +259,5 @@ def test_a_material_deleted_before_the_commit_is_404_and_no_goal_is_stored(wiki,
         raise LookupError("deleted meanwhile")
     monkeypatch.setattr(material_uses, "record_use", gone)
     e = refused(client, "", [sid])
-    assert (e.status, e.detail) == (404, "找不到这份资料")
+    assert (e.status, e.detail) == (404, "未找到该资料")
     assert drafts(svc) == 0

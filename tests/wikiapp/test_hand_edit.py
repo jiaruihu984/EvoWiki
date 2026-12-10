@@ -173,8 +173,9 @@ def test_undo_works_after_other_sections_changed_and_only_while_the_section_hold
     r = rec(env, pid)
     assert r.page.texts["s3"] == before.texts["s3"] and not r.page.state("s3").pinned
     assert r.page.texts["s2"].body == "系统重写。"
-    with pytest.raises(WikiConflict):                   # already undone
+    with pytest.raises(WikiConflict) as repeated:
         undo_hand_edit(env[0], "u1", pid, out.edit_id, **kw(env))
+    assert repeated.value.error_code == "already_undone"
     # a newer edit of the section: the older one cannot be undone over it
     first = hand_edit_flow(env[0], "u1", pid, edit(body="一", note="一"), **kw(env))
     hand_edit_flow(env[0], "u1", pid, edit(body="二", note="二"), **kw(env))

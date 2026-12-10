@@ -32,7 +32,7 @@ describe("contract checks", () => {
   it("accept the server's shapes", () => {
     expect(parseForgetPreviewOut(clone(PREVIEW))).toEqual(PREVIEW);
     expect(parseForgetOut({ state: "committed", detail: "" }).state).toBe("committed");
-    expect(parseForgetOut({ state: "failed", detail: "删除没有完成，会自动重试" }).state).toBe("failed");
+    expect(parseForgetOut({ state: "failed", detail: "未能完成删除，将自动重试" }).state).toBe("failed");
     expect(parseForgetPending({ sessions: [{ session_id: "s9", state: "failed", requested_at: "2026-10-28T09:00:00Z" }] })).toHaveLength(1);
   });
   it("fail closed on anything else", () => {
@@ -45,7 +45,7 @@ describe("contract checks", () => {
   it("where a material is used: counted per kind, conversations named in the ? when known", () => {
     expect(usedLine(["page:p1", "session:c1", "page:p2", "node:n"])).toBe("1 段对话、2 个页面、1 个知识点");
     expect(usedTip(PREVIEW.materials[0]!, (id) => (id === "c1" ? "特征值为什么叫「特征」" : null)))
-      .toEqual(["引用此内容的地方", "特征值为什么叫「特征」", "1 个页面"]);
+      .toEqual(["引用此内容的位置", "特征值为什么叫「特征」", "1 个页面"]);
     expect(usedTip({ ...PREVIEW.materials[0]!, used_by: ["session:c1"] }, () => "特征值为什么叫「特征」")).toEqual(["引用此内容的对话", "特征值为什么叫「特征」"]);
     expect(usedTip({ ...PREVIEW.materials[0]!, used_by: ["session:zz"] }, () => null)).toEqual(["引用此内容的对话", "1 段对话"]);
   });
@@ -63,7 +63,7 @@ describe("client", () => {
     const a = http(200, PREVIEW);
     expect(await new AssistantClient(cfg, a.t, none).forgetPreview("s/1")).toEqual(PREVIEW);
     expect(a.reqs[0]).toMatchObject({ method: "GET", url: "http://127.0.0.1:8000/assistant/sessions/s%2F1/forget-preview" });
-    const b = http(202, { state: "failed", detail: "删除没有完成，会自动重试" });
+    const b = http(202, { state: "failed", detail: "未能完成删除，将自动重试" });
     const out = await new AssistantClient(cfg, b.t, none).deleteSession("s1", { revokeRuleIds: ["si1"], revokeFactKeys: [], deleteSourceIds: ["src2"] });
     expect(out.state).toBe("failed");
     expect(b.reqs[0]).toMatchObject({ method: "DELETE", url: "http://127.0.0.1:8000/assistant/sessions/s1" });
@@ -73,10 +73,10 @@ describe("client", () => {
     expect(c.reqs[0]!.url).toBe("http://127.0.0.1:8000/assistant/forget-requests");
   });
   it("a 503 is an ApiError carrying the server's sentence", async () => {
-    const a = http(503, { detail: "删除没完成，请再试一次" });
+    const a = http(503, { detail: "未能完成删除，请重试" });
     const e = await new AssistantClient(cfg, a.t, none).deleteSession("s1", NO_PICKS).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ApiError);
-    expect((e as ApiError).detail).toBe("删除没完成，请再试一次");
+    expect((e as ApiError).detail).toBe("未能完成删除，请重试");
   });
 });
 
@@ -151,14 +151,14 @@ describe("controller", () => {
     expect(ctl.state.conv?.turns).toEqual([]);
     expect(Object.values(mem)).not.toContain("c2");
   });
-  it("删除对话 (202): 「删除还没完成，会自动继续」 and the list is read again (its row then shows 删除中)", async () => {
+  it("删除对话 (202): 「删除尚未完成，将自动继续」 and the list is read again (its row then shows 删除中)", async () => {
     const { api, ctl } = rig();
     ctl.show(NOTE); ctl.toggleHistory(); await flush();
     await ctl.openForget("c3");
-    api.answer = { state: "failed", detail: "删除没有完成，会自动重试" };
+    api.answer = { state: "failed", detail: "未能完成删除，将自动重试" };
     api.pending = [{ session_id: "c3", state: "requested", requested_at: "2026-10-28T11:00:00Z" }];
     await ctl.confirmForget(); await flush();
-    expect(notices()).toContain("删除还没完成，会自动继续");
+    expect(notices()).toContain("删除尚未完成，将自动继续");
     expect(ctl.state.history.deleting.map((d) => [d.session_id, d.title])).toEqual([["c3", "协方差为负是什么意思"]]);
     expect(ctl.state.history.items.map((x) => x.session_id)).toEqual(["c2"]);
   });
@@ -166,10 +166,10 @@ describe("controller", () => {
     const { api, ctl } = rig();
     ctl.show(NOTE); ctl.toggleHistory(); await flush();
     await ctl.openForget("c2");
-    api.answer = new ApiError(503, "删除没完成，请再试一次");
+    api.answer = new ApiError(503, "未能完成删除，请重试");
     await ctl.confirmForget();
     expect(ctl.state.forget).toMatchObject({ sessionId: "c2", busy: false });
-    expect(notices()).toContain("删除没完成，请再试一次");
+    expect(notices()).toContain("未能完成删除，请重试");
     api.answer = new OfflineError(new Error("x"));
     await ctl.confirmForget();
     expect(notices()).toContain("未连接到服务器");
@@ -180,7 +180,7 @@ describe("controller", () => {
     ctl.show(NOTE); ctl.toggleHistory(); await flush();
     await ctl.openForget("c2");
     expect(ctl.state.forget).toBeNull();
-    expect(notices()).toContain("没能读到，重试");
+    expect(notices()).toContain("未能读取，请重试");
   });
   it("删除对话 does nothing until the preview is read", async () => {
     const { api, ctl } = rig();
@@ -228,13 +228,13 @@ describe("renderer (asst.js historyView / convMenu / forgetDialog)", () => {
     expect(act.resume).not.toHaveBeenCalled();
     r.root.remove();
   });
-  it("a conversation being deleted: greyed, 删除中 (or 删除没完成，会自动重试), disabled, no ⋯; without a known title 「一个对话」", () => {
+  it("a conversation being deleted: greyed, 删除中 (or 未能完成删除，将自动重试), disabled, no ⋯; without a known title 「一个对话」", () => {
     const { r } = mount();
     r.update(st({ history: { ...HIST, items: [HIST.items[0]!], deleting: [
       { session_id: "c3", state: "deleting", requested_at: "", title: "协方差为负是什么意思", at: local(27, 21, 40) },
       { session_id: "zz", state: "failed", requested_at: "", title: "", at: local(26, 10, 0) }] } }));
     const del = [...r.root.querySelectorAll<HTMLButtonElement>(".ew-hrow.ew-del")];
-    expect(del.map((b) => [b.disabled, b.textContent])).toEqual([[true, "协方差为负是什么意思删除中"], [true, "一个对话删除没完成，会自动重试"]]);
+    expect(del.map((b) => [b.disabled, b.textContent])).toEqual([[true, "协方差为负是什么意思正在删除"], [true, "一个对话未能完成删除，将自动重试"]]);
     expect(del[0]!.querySelector(".ew-hs > .ew-ws > i")).not.toBeNull();
     expect(del[0]!.parentElement!.querySelector(".ew-more")).toBeNull();
     expect([...r.root.querySelectorAll(".ew-hgroup")].map((g) => g.textContent)).toEqual(["今天", "昨天", "更早"]);
@@ -256,14 +256,14 @@ describe("renderer (asst.js historyView / convMenu / forgetDialog)", () => {
     const secs = [...m.querySelectorAll(".ew-fg-sec")];
     expect(secs.map((s) => [s.querySelector(".ew-fg-st")!.textContent, s.querySelector(".ew-fg-ss")!.textContent])).toEqual([
       ["同时删除已保存的学习偏好与背景", "默认不删除。如需一并删除，可勾选并选择具体内容。"],
-      ["同时删除这段对话用过的资料", "默认不删除。如需一并删除，可勾选并选择具体内容。"]]);
+      ["同时删除这段对话使用过的资料", "默认不删除。如需一并删除，可勾选并选择具体内容。"]]);
     expect(secs.some((s) => s.querySelector(".ew-fg-sh input"))).toBe(false);     // no box on the section heading (the user's ruling)
     const rows = [...m.querySelectorAll(".ew-fg-item")];
     expect(rows.map((x) => [x.querySelector(".ew-fg-it")!.textContent, x.querySelector(".ew-fg-ik")!.firstChild!.textContent])).toEqual([
       ["讲概念时先给一个生活里的例子", "学习偏好"], ["在学线性代数，目标是看懂 PCA", "学习背景"],
       ["线性代数讲义.pdf", "另有 1 段对话、1 个页面引用了此内容"], ["截图 2026-10-21.png", "资料"]]);
     expect(rows.every((x) => !(x.querySelector("input") as HTMLInputElement).checked)).toBe(true);
-    expect(rows[2]!.querySelector(".ew-fg-used .ew-qtip .ew-tipbox")!.textContent).toBe("引用此内容的地方特征值为什么叫「特征」1 个页面");
+    expect(rows[2]!.querySelector(".ew-fg-used .ew-qtip .ew-tipbox")!.textContent).toBe("引用此内容的位置特征值为什么叫「特征」1 个页面");
     const box = (i: number) => rows[i]!.querySelector("input") as HTMLInputElement;
     box(0).click(); box(1).click(); box(3).click();
     expect(vi.mocked(act.pickForget!).mock.calls).toEqual([["rule", "si1", true], ["fact", "k1", true], ["source", "src2", true]]);

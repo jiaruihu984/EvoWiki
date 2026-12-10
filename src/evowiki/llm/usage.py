@@ -30,6 +30,12 @@ class Account(BaseModel):
     tier_pin: Literal["fast", "good"] | None = None   # H10 (harness pack); the user's own choice still wins
 
 
+class ModelUnavailableError(ValueError):
+    """The user's chosen (or the default) model is not among the configured ones: removed, its
+    provider's key missing or rejected so its models could not be listed, or no price. Retrying
+    with the same model cannot help; the client offers 切换模型."""
+
+
 class BudgetExceededError(RuntimeError):
     """Raised by `UsageMeter.check` before any provider call. Callers fail closed: no silent
     downgrade to a cheaper model, no partial retry."""
@@ -44,14 +50,14 @@ class BudgetExceededError(RuntimeError):
             "page": "Spending on this page reached the ${limit} limit. This action was not completed. You can raise the limit in settings.",
         }[period]
         self.params = {"period": period, "limit": f"{limit_usd:.2f}"}
-        self.resets = resets            # 「明天 0 点恢复」, in the user's time; the meter knows it
+        self.resets = resets            # 「明日 0 点恢复」, in the user's time; the meter knows it
         super().__init__(self.line("这次没有完成"))
 
     def line(self, outcome: str) -> str:
         """What the learner reads: which limit, how much, what did not happen, how it recovers."""
-        name = {"day": "今天", "month": "这个月", "page": "这一页"}[self.period]
-        head = f"{name}的花费到了上限 ${self.limit_usd:.2f}，{outcome}。"
-        return f"{head}{self.resets}，也可以在设置里调高。" if self.resets else f"{head}可以在设置里调高。"
+        name = {"day": "今日", "month": "本月", "page": "本页"}[self.period]
+        head = f"{name}花费已达上限 ${self.limit_usd:.2f}，{outcome}。"
+        return f"{head}{self.resets}，也可在设置中调高上限。" if self.resets else f"{head}可在设置中调高上限。"
 
 
 class Usage(BaseModel):

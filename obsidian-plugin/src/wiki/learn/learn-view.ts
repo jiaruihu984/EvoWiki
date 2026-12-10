@@ -29,10 +29,10 @@ import { goalCloud, goalScene, goalTints, regionState } from "./goal-cloud";
 import { GRAPH_COPY } from "../graph-page/copy";
 import { examTagTip } from "../exam/exam-model";
 import { qTip } from "../q-tip";
-import { regionWord } from "../starmap/starmap-view";
 import { buildScene, type Scene } from "../graph-page/scene";
 import { GraphStore, type GraphSource } from "../graph-page/store";
-import { BAND_WORD, errorText } from "../format";
+import { graphBus } from "../graph-page/bus";
+import { errorText } from "../format";
 import { coverLine, rowSections } from "../graph-page/panel-logic";
 import type {
   BlockOut, GoalMapOut, GraphPlacesOut, MapNodeOut, ProgressOut, ReadingOut, ReadingPointOut, ReadingUnitOut, SectionEditIn, SourceDetail, SourceOut,
@@ -46,6 +46,7 @@ import { PAGE_PROGRESS_POLL_MS, rowPending, rowProgress, streamProgress, type St
 import { fillLayer, paintFill } from "./writing-fill";
 import type { GoalApi } from "./goal-api";
 import type { GoalChatRow, PendingGoal } from "../../assistant/goal-chat";
+import type { GoalRun } from "../../assistant/goal-run";
 import { pickTopic, TOPICS } from "./goal-fake";
 import { type LearnScene } from "./learn-scene";
 import {
@@ -94,7 +95,7 @@ export interface LearnHost {
   sources?: LearnSources;
   /**
    * The 助手 (chat-first blocks): 开始 sends the goal there in a new conversation (the 助手 tab opens) and the view follows
-   * that conversation's goal_new rows. Absent: 开始 says 助手没连上 (a goal is made only in the chat).
+   * that conversation's goal_new rows. Absent: 开始 says 未连接到助手 (a goal is made only in the chat).
    */
   assistant?: LearnAssistant;
 }
@@ -148,7 +149,7 @@ export type { RoughMark } from "../../generated/assistant";
 import type { RoughMark } from "../../generated/assistant";
 
 /** A goal driven in the chat (assistant goal-run.ts): 学点新的 shows its flow and asks it to enter a block. */
-export interface LearnRun { readonly actionId: string; readonly flow: LearnFlow; enterBlock(region: string | null): Promise<void> }
+export type LearnRun = Pick<GoalRun, "actionId" | "flow" | "enterBlock" | "view">;
 
 /** What the goal card's material needs (main.ts: the wiki controller's SourcesController; one upload path for both). */
 export interface LearnSources {
@@ -186,6 +187,8 @@ export class LearnView extends ItemView {
   private pgOther = new Set<string>();
   /** A block's page cards: what /wiki/writes said per page, which pages were asked, the next read (page-progress.ts). */
   private enteredAt = 0;
+  /** A row request can span several renders, including the reads before a page write gets an id. */
+  private readonly pendingRows = new Set<LearnFlow>();
   private pgTimer: number | null = null;
   /** Pages the wiki controller is streaming (or streamed) here: their own sections done / all, ahead of /wiki/writes. */
   private pgStream = new Map<string, StreamProgress>();
@@ -195,6 +198,9 @@ export class LearnView extends ItemView {
   private unsub: (() => void) | null = null;
   private cloud: GraphCloudHandle | null = null;
   private askFramed: string | null = null;
+  /** The row last clicked in 学习路径: its block is the camera's centre, a point inside a block is lit; `pickFramed` the one framed. */
+  private picked: string | null = null;
+  private pickFramed: string | null = null;
   /** What the cloud draws now, and what it was drawn from. */
   private scene: LearnScene | null = null;
   private drawnFrom: { k: Scene | null; map: GoalMapOut | null; tint: string; places: GraphPlacesOut | null } | null = null;
@@ -213,12 +219,11 @@ export class LearnView extends ItemView {
   private pendingMap: string | null = null;
   private goalOpen = 0;
   private goalText = "";
-  /** The goal as 开始 sent it, kept for the done card once the chat's run drives the view (null: the flow's own). */
-  private shownGoal: string | null = null;
   private bgText = "";
   private lastEntered: string | null = null;
   private store: GraphStore | null = null;
   private storeSource: GraphSource | null = null;
+  private graphDirty = true;
   private unsubStore: (() => void) | null = null;
   /** The existing map the cloud draws (null while it is being read). */
   private kData: Scene | null = null;
@@ -292,7 +297,7 @@ export class LearnView extends ItemView {
     this.cloud = goalCloud(box, {
       root, scene: () => this.scene, background: "mastery",
       enter: (region) => this.enterRegion(region),
-      canEnter: (region) => { const n = nodeOf(this.flow?.state.map ?? null, region); return n !== undefined && this.enterable(n); },
+      canEnter: (region) => nodeOf(this.flow?.state.map ?? null, region) !== undefined && this.enterable(),
       hover: (h) => { this.hover(h); },
     });
     this.cleanups.push(this.host.onCssChange(() => { this.recolor(); }));
@@ -310,7 +315,7 @@ export class LearnView extends ItemView {
         // a goal confirmed on its card in the chat (asked for there, or a draft read back): this view goes to it
         if (row.phase === "live" && row.result !== null && this.run?.actionId !== row.actionId) {
           const run = a.run(row.actionId);
-          if (run !== null) { this.shownGoal = null; this.attachRun(run); return; }
+          if (run !== null) { this.attachRun(run); return; }
         }
         f?.goalRow(row);
       }));
@@ -329,8 +334,8 @@ export class LearnView extends ItemView {
     };
     doc.addEventListener("click", onClick); doc.addEventListener("keydown", onKey);
     this.cleanups.push(() => { doc.removeEventListener("click", onClick); doc.removeEventListener("keydown", onKey); });
+    this.cleanups.push(graphBus.subscribe(() => { this.graphDirty = true; }));
     this.bindStore();
-    if (this.store && (this.host.configured?.() ?? true)) void this.store.refresh();
     const topic = this.pendingTopic ?? "";
     this.pendingTopic = null;
     const asked = this.pendingRun, wantsNew = this.pendingNew, mapId = this.pendingMap;
@@ -371,8 +376,6 @@ export class LearnView extends ItemView {
   /** Shows the chat's goal run: its flow (shared, not owned) drives this view from now on. */
   private attachRun(run: LearnRun): void {
     this.unsub?.();
-    // 开始 here then 确认: the done card keeps the goal as he typed it (the run's flow names the card's title)
-    this.shownGoal = this.run === null && this.flow?.state.actionId === run.actionId && this.flow.state.goal !== "" ? this.flow.state.goal : null;
     if (this.run === null) this.flow?.dispose();
     this.run = run; this.flow = run.flow;
     this.menuKey = null; this.editKey = null;
@@ -471,12 +474,20 @@ export class LearnView extends ItemView {
   /** Follows the host's graph source (the wiki controller may have been rebuilt) and keeps kData in step with it. */
   private bindStore(): void {
     const source = this.host.graph?.() ?? null;
-    if (source === this.storeSource && (source === null || this.unsubStore !== null)) { this.updateK(); return; }
-    this.unsubStore?.(); this.unsubStore = null; this.store?.dispose();
-    this.storeSource = source;
-    this.store = source ? new GraphStore(source) : null;
-    if (this.store) this.unsubStore = this.store.subscribe(() => { this.updateK(); });
+    if (source !== this.storeSource) {
+      this.unsubStore?.(); this.store?.dispose();
+      this.storeSource = source;
+      this.store = source ? new GraphStore(source) : null;
+      this.unsubStore = this.store?.subscribe(() => { this.updateK(); }) ?? null;
+      this.graphDirty = true;
+    }
     this.updateK();
+    const store = this.store;
+    if (!store || !this.graphDirty || !(this.host.configured?.() ?? true)) return;
+    this.graphDirty = false;
+    void store.refresh().then(() => {
+      if (this.store === store && (store.state.status === "error" || store.state.stale)) this.graphDirty = true;
+    });
   }
 
   /** The existing map: the 知识图谱's graph once read; none when there is none / it failed / the wiki is not set up. */
@@ -514,9 +525,11 @@ export class LearnView extends ItemView {
       // the goal's new points: the map stays as it is, the camera goes there
       else {
         // another goal: the camera is the view's again
-        if (this.framed?.id !== id) cloud.fit();
+        if (this.framed?.id !== id) { cloud.fit(); this.picked = null; this.pickFramed = null; }
         // each new scene: the server's places can land after the first, and move what is framed
-        if (this.askFramed === null) cloud.frame(goal, this.flow?.state.entered ? "block" : "top");
+        // (a row clicked in 学习路径 keeps the camera on its block: framed again below, on the new scene)
+        if (this.picked !== null) this.pickFramed = null;
+        else if (this.askFramed === null) cloud.frame(goal, this.flow?.state.entered ? "block" : "top");
         this.framed = { id, n: goal.length };
       }
     }
@@ -531,8 +544,16 @@ export class LearnView extends ItemView {
     const pulse = new Set(mine.includes(asking!) ? [asking!] : mine.slice(0, 1));
     // the camera goes to the block being asked, at the level where a block and its points show
     if (asking !== this.askFramed) { this.askFramed = asking; cloud.frame(mine.length > 0 ? mine : [...this.scene!.goalDots], mine.length > 0 ? "block" : "top", mine.length > 0); }
+    // a row clicked in 学习路径: the camera centres its block; a point inside the block is lit
+    const picked = this.picked !== null && this.scene!.goalOf.has(this.picked) ? this.picked : null;
+    const block = picked === null ? null : this.scene!.goalOf.get(picked) ?? picked;
+    if (picked !== this.pickFramed) {
+      this.pickFramed = picked;
+      const dots = [...this.scene!.goalOf].filter(([id, r]) => r === block && this.scene!.goalDots.has(id)).map(([id]) => id);
+      if (dots.length > 0) cloud.frame(dots, "block", true);
+    }
     // the goal framed: the rest of the map stands back, its names give way
-    cloud.setState({ sel: null, focus: this.scene!.goalDots.size > 0 ? this.scene!.goalDots : null, lit, pulse });
+    cloud.setState({ sel: picked !== null && picked !== block ? picked : null, focus: this.scene!.goalDots.size > 0 ? this.scene!.goalDots : null, lit, pulse });
   }
 
   /** The intake's summarized title, carried on both proposal and saved maps. */
@@ -574,7 +595,7 @@ export class LearnView extends ItemView {
 
   enterRegion(id: string): boolean {
     const r = nodeOf(this.flow?.state.map ?? null, id);
-    if (r === undefined || !this.enterable(r)) return false;
+    if (r === undefined || !this.enterable()) return false;
     this.enter(r.id);                       // as its row's 开始学习 (the chat's run writes its first page)
     return true;
   }
@@ -583,11 +604,7 @@ export class LearnView extends ItemView {
     this.unsub?.();
     if (this.run === null) this.flow?.dispose();
     this.run = null;
-    if (this.els) {
-      const before = this.store;
-      this.bindStore();
-      if (this.store !== before && this.store && (this.host.configured?.() ?? true)) void this.store.refresh();
-    }
+    if (this.els) this.bindStore();
     const api = this.host.api();
     const host = this.host;
     this.flow = new LearnFlow(api, {
@@ -600,7 +617,6 @@ export class LearnView extends ItemView {
     // the screenshot fixture: a demo topic's own background (big-goal-demo.html TOPICS[…].bg), as the demo prefills it
     this.bgText = __EVOWIKI_DEV__ && !api.live && this.goalText !== "" ? TOPICS[pickTopic(this.goalText)]?.bg ?? "" : "";
     this.menuKey = null; this.editKey = null; this.addText = { b: "", p: "" };
-    this.shownGoal = null;
     this.dropMat();
     this.lastEntered = null;
     this.unsub = this.follow(this.flow);
@@ -629,19 +645,42 @@ export class LearnView extends ItemView {
    * written; a block only shows its parts); no run: this flow.
    */
   private enter(region: string): void {
-    this.collapsedAt = null;
-    this.enteredAt = Date.now();
-    const entered = this.run !== null ? this.run.enterBlock(region) : this.flow?.enter(region);
-    // a page another goal wrote fits here: it opens by itself, nothing is written (user ruling 2026-11-04)
-    void entered?.then(() => {
-      const e = this.flow?.state.entered;
-      if (e?.region === region && e.path === null && e.pageId !== null) { this.fromThisGoal(e.pageId); this.host.openPage?.(e.pageId); }
+    void this.requestRow(async (flow) => {
+      this.collapsedAt = null;
+      this.enteredAt = Date.now();
+      const run = this.run;
+      if (run === null) await flow.enter(region);
+      else {
+        await run.enterBlock(region);
+        const result = run.view();
+        if (result.kind === "failed") { ewNotice(result.text); return; }
+      }
+      // A page another goal wrote fits here: it opens by itself.
+      const e = flow.state.entered;
+      if (this.flow === flow && e?.region === region && e.path === null && e.pageId !== null) {
+        this.fromThisGoal(e.pageId); this.host.openPage?.(e.pageId);
+      }
     });
   }
 
-  private enterable(_r: MapNodeOut): boolean {
-    const st = this.flow?.state.stage;
-    return st === "path" || st === "entered";
+  private async requestRow(action: (flow: LearnFlow) => Promise<void>): Promise<void> {
+    const flow = this.flow;
+    if (!flow || this.rowBusy(flow)) return;
+    this.pendingRows.add(flow);
+    this.syncRowButtons();
+    try { await action(flow); }
+    catch (err) { ewNotice(errorText(err)); }
+    finally {
+      this.pendingRows.delete(flow);
+      if (this.flow === flow) this.syncRowButtons();
+    }
+  }
+
+  private rowBusy(flow: LearnFlow): boolean { return flow.state.busy || this.pendingRows.has(flow); }
+
+  private enterable(): boolean {
+    const flow = this.flow;
+    return flow !== null && !this.rowBusy(flow) && (flow.state.stage === "path" || flow.state.stage === "entered");
   }
 
   /** The hover tip: a goal region its name, word and scope; a point its name and band word; an existing region its word. */
@@ -657,16 +696,16 @@ export class LearnView extends ItemView {
     tip.replaceChildren();
     // a point whose name stands beside it: the tip does not say it again
     const named = h.named === true;
-    if (goalRegion) tip.append(...(named ? [] : [el("b", "", goalRegion.name + "　")]), labelNode(() => (LEARN_COPY.stateWord[this.blockState(goalRegion)])), el("div", "", goalRegion.scope));
+    // the dot's colour says how well it is known: the tip names it only
+    if (goalRegion) tip.append(...(named ? [] : [el("b", "", goalRegion.name)]), el("div", "", goalRegion.scope));
     else if (h.kind === "group") {
       const g = sc.l1.find((x) => x.id === h.id) ?? sc.l2.find((x) => x.id === h.id);
       if (!g) { tip.hidden = true; return; }
-      const ids = "all" in g ? g.all : sc.l1.filter((x) => x.parent === g.id).flatMap((x) => x.all);
-      tip.append(el("b", "", g.name + "　"), regionWord(ids.map((id) => sc.nodes.get(id)!.band)));
+      tip.append(el("b", "", g.name));
     } else {
       const n = sc.nodes.get(h.id);
       if (!n) { tip.hidden = true; return; }
-      if (!named) tip.append(el("b", "", n.name + "　"), labelNode(() => (BAND_WORD[n.band])));
+      if (!named) tip.append(el("b", "", n.name));
       if (h.near.length) tip.append(el("div", "", () => (GRAPH_COPY.tipRelated(h.near.map((id) => sc.names.get(id) ?? id)))));
       if (tip.childNodes.length === 0) { tip.hidden = true; return; }
     }
@@ -713,12 +752,13 @@ export class LearnView extends ItemView {
     if (S.stage === "blocks" && S.blocks.length > 0) panel.append(this.draftCard());
     if (S.stage !== "goal" && S.stage !== "thinking-map" && S.stage !== "blocks" && S.map) {
       const reading = S.map.reading ?? null;
-      // 读懂这一篇 (reading-mode spec §5): 先补 (the prerequisites, rows as ever; none: no card), then 按原文读
+      // 读懂这一篇 (reading-mode spec §5): 先补 (the prerequisites, rows as ever; none: no card), then 按原文阅读
       if (reading === null || topRegions(S.map).length > 0) panel.append(this.pathCard());
       if (reading !== null) panel.append(this.readingCard(reading));
     }
     // the entered node opens under its row; a goal without a map (or a node no row shows) keeps a card of its own
     if (S.entered && !this.inTree()) panel.append(this.enterCard());
+    this.syncRowButtons();
     // What the entered node opened is brought into view when it appears and again when it fills in (its pages arrive after
     // the path is read; the demo's list is complete at once). Keyed on its rows, not its text: a writing page's % changes
     // the text every tick and would scroll the panel by itself.
@@ -785,10 +825,19 @@ export class LearnView extends ItemView {
     return best;
   }
 
+  private syncRowButtons(): void {
+    const panel = this.els?.panel;
+    if (!panel || !this.flow) return;
+    const busy = this.rowBusy(this.flow);
+    const writing = [...this.pgStream.values()].some((p) => !p.ended);
+    for (const button of panel.querySelectorAll<HTMLButtonElement>("[data-action=enter-region], [data-action=write-page]")) {
+      button.disabled = busy || (button.dataset.action === "write-page" && writing);
+    }
+  }
+
   /** The page cards' fills from the rows' state (and a stream here), in place: a drag or an open menu stays. */
   private paintPages(): void {
-    const writing = [...this.pgStream.values()].some((p) => !p.ended);
-    for (const button of this.els?.panel.querySelectorAll<HTMLButtonElement>("[data-action=write-page]") ?? []) button.disabled = writing;
+    this.syncRowButtons();
     const rows = new Map((this.flow?.state.entered?.rows ?? []).flatMap((r) => (r.pageId !== null ? [[r.pageId, r] as const] : [])));
     for (const f of this.els?.panel.querySelectorAll<HTMLElement>("[data-pg]") ?? []) {
       const r = rows.get(f.dataset.pg ?? "");
@@ -838,7 +887,7 @@ export class LearnView extends ItemView {
       foot.append(go);
       c.append(foot);
     } else {
-      c.append(el("div", "goaltext", this.shownGoal ?? S.map?.goal ?? S.goal));
+      c.append(el("div", "goaltext", S.title || S.goal));
       if (this.mat) c.append(el("div", "faint", () => (LEARN_COPY.attached(this.mat!.a.title))));
       const again = btn(() => (LEARN_COPY.newGoal), "sm", () => { this.newGoal(); });
       again.dataset.action = "new-goal"; again.classList.add("ew-u-self-start");
@@ -872,7 +921,7 @@ export class LearnView extends ItemView {
     });
   }
 
-  /** Uploads `f` (a new material replaces the one on the card); a refusal says 「这个文件打不开」 and the card is plain again. */
+  /** Uploads `f` (a new material replaces the one on the card); a refusal says 「无法打开该文件」 and the card is plain again. */
   private async attach(f: File): Promise<void> {
     const src = this.host.sources;
     if (!src || this.flow?.state.stage !== "goal") return;
@@ -901,7 +950,7 @@ export class LearnView extends ItemView {
     if (u.status !== was) this.refreshMat();
   }
 
-  /** The material leaves the card with a notice: 「这个文件打不开」 for the file's own refusal, else the state's line. */
+  /** The material leaves the card with a notice: 「无法打开该文件」 for the file's own refusal, else the state's line. */
   private failMat(text: string = LEARN_COPY.attachFailed): void {
     this.dropMat();
     this.render();
@@ -1211,10 +1260,10 @@ export class LearnView extends ItemView {
   }
 
   /**
-   * 按原文读 (reading-mode spec §5): the progress line, then one row per unit in the material's order — its K colour once
+   * 按原文阅读 (reading-mode spec §5): the progress line, then one row per unit in the material's order — its K colour once
    * read (never 已掌握), title + location, the one-line about, 「先补：X」 for each use not learned yet (its page, else its
-   * node), and 读这一段 (primary on the next unit) / 在读 · 继续读 / 读完 / 不读. A click on a row or its button reads it: a
-   * unit whose uses are not learned yet first shows 这一段用到 X，你还没学：先去学 / 直接读 (a hint, never a block).
+   * node), and 阅读本段 (primary on the next unit) / 在读 · 继续读 / 读完 / 不读. A click on a row or its button reads it: a
+   * unit whose uses are not learned yet first shows 本段涉及 X，你尚未学习：先去学 / 直接读 (a hint, never a block).
    */
   private readingCard(r: ReadingOut): HTMLElement {
     const S = this.flow!.state;
@@ -1364,13 +1413,17 @@ export class LearnView extends ItemView {
     const sole = this.soleRow(node);
     if (sole !== null) return this.pageAct(sole);
     if (this.isOpen(node.id, chain)) return this.goBtn(LEARN_COPY.collapse, () => { this.toggle(node.id, chain); });
-    if (this.blockStates().get(node.id)?.state === "done") return this.goBtn(LEARN_COPY.pageOpen, () => { this.pick(node.id, chain); });
     const begun = chain.includes(node.id) || node.path_id !== null || node.page_id !== null || (node.state === "expanded" && node.enter !== "learn");
-    return this.goBtn(begun ? LEARN_COPY.continueBlock : LEARN_COPY.startLearn, () => { this.pick(node.id, chain); });
+    const label = this.blockStates().get(node.id)?.state === "done" ? LEARN_COPY.pageOpen : begun ? LEARN_COPY.continueBlock : LEARN_COPY.startLearn;
+    const button = this.goBtn(label, () => { this.pick(node.id, chain); });
+    if (!chain.includes(node.id)) button.dataset.action = "enter-region";
+    return button;
   }
 
   private goBtn(text: string, fn: () => void): HTMLElement {
-    const b = el("button", "go", text); b.type = "button"; b.onclick = (e) => { e.stopPropagation(); fn(); };
+    const b = el("button", "go", text); b.type = "button";
+    // A second click can land on the next action rendered in this column. Keyboard activations have detail 0.
+    b.onclick = (e) => { e.stopPropagation(); if (e.detail <= 1) fn(); };
     return b;
   }
 
@@ -1388,7 +1441,7 @@ export class LearnView extends ItemView {
     const text = li.children[1] as HTMLElement | undefined;
     if (text === undefined) return;
     text.classList.add("ew-rowhit");
-    text.onclick = () => { this.toggle(node.id, chain); };
+    text.onclick = (e) => { if (e.detail > 1) return; this.picked = node.id; this.pickFramed = null; this.toggle(node.id, chain); this.syncCloud(); };
   }
 
   /**
@@ -1430,7 +1483,7 @@ export class LearnView extends ItemView {
     return c;
   }
 
-  /** The entered node's pages `ol.elist.pg`: ⋮⋮ drag / Alt + ↑↓, the row's button, ⋯ 拆成多页 · 删除 (正在拆成多页… while split). */
+  /** The entered node's pages `ol.elist.pg`: ⋮⋮ drag / Alt + ↑↓, the row's button, ⋯ 拆分为多页 · 删除 (正在拆分为多页… while split). */
   private pageList(): HTMLElement {
     const flow = this.flow!, e = flow.state.entered!;
     const ol = el("ol", "elist pg");
@@ -1468,30 +1521,31 @@ export class LearnView extends ItemView {
       : this.goBtn(state === "failed" ? LEARN_COPY.pageRewrite : LEARN_COPY.pageWrite, () => { void this.writeRow(p); });
     if (shown.instanceOf(HTMLButtonElement) && (id === null || (state !== "written" && state !== "read" && state !== "mastered"))) {
       shown.dataset.action = "write-page";
-      shown.disabled = [...this.pgStream.values()].some((p) => !p.ended);
     }
     if (id !== null) { shown.dataset.pct = id; shown.dataset.st = state; }      // paintPages keeps it current
     return shown;
   }
 
   /** 开始生成 on a row: its page made when it has none, then written here (the row fills; this tab stays in front). */
-  private async writeRow(p: PageRow): Promise<void> {
-    const flow = this.flow, e = flow?.state.entered;
-    if (!flow || !e) return;
-    try {
-      await this.host.writeFirstPage?.(p.pageId !== null
-        ? { pathId: null, pageId: p.pageId, title: p.title, goal: flow.state.goal }
-        : { pathId: e.path?.path_id ?? null, pageId: null, key: p.key, title: p.title, goal: flow.state.goal },
-      () => { void flow.readPath(); });                      // the row names its page at once: its progress shows from now on
-    } catch (err) {
-      ewNotice(err instanceof Error && err.message !== "" ? err.message : LEARN_COPY.pageWriteFailed);
-    }
-    if (this.flow === flow) await flow.readPath();
+  private writeRow(p: PageRow): Promise<void> {
+    return this.requestRow(async (flow) => {
+      const e = flow.state.entered;
+      if (!e) return;
+      try {
+        await this.host.writeFirstPage?.(p.pageId !== null
+          ? { pathId: null, pageId: p.pageId, title: p.title, goal: flow.state.goal }
+          : { pathId: e.path?.path_id ?? null, pageId: null, key: p.key, title: p.title, goal: flow.state.goal },
+        () => { void flow.readPath(); });
+      } catch (err) {
+        ewNotice(err instanceof Error && err.message !== "" ? err.message : LEARN_COPY.pageWriteFailed);
+      }
+      if (this.flow === flow) await flow.readPath();
+    });
   }
 
   /**
    * A node's parts (spec 2026-10-28 §2.2), one row each, the same row as a block's: dot, name, scope, one button (开始学习,
-   * 继续学习 once begun, 收起 while open); ⋯ 继续拆细 on a point. The one open part has what it opened under it.
+   * 继续学习 once begun, 收起 while open); ⋯ 继续细分 on a point. The one open part has what it opened under it.
    */
   private partList(node: MapNodeOut, chain: readonly string[]): HTMLElement {
     const S = this.flow!.state, e = S.entered!, blocks = this.blockStates();
@@ -1526,7 +1580,7 @@ export class LearnView extends ItemView {
     if (out) ewNotice(out.kept !== "" ? out.kept : LEARN_COPY.partSplit(p.name, out.children.length));
   }
 
-  /** A page row's text: `.t` the title (+ the materials' § labels, 常考 with its ?), `.scope` 学完能：…, the split status. */
+  /** A page row's text: `.t` the title (+ the materials' § labels, 常考 with its ?), `.scope` 学完后能够：…, the split status. */
   private pageText(p: PageRow, splitting: boolean): HTMLElement {
     const t = el("div"), tt = el("div", "t");
     // the row's text opens the page once some of it is written (pageList); 正在写… under it while written
@@ -1594,7 +1648,7 @@ function tocErrorText(e: unknown): string {
 }
 
 /**
- * A failed 上传附件: 「这个文件打不开」 only when the file itself was refused; a write that could not be tried now (not set
+ * A failed 上传附件: 「无法打开该文件」 only when the file itself was refused; a write that could not be tried now (not set
  * up, offline, a write running, the server busy) says the plugin's own line for that state; anything else the shared one.
  */
 function attachErrorText(e: unknown): string {

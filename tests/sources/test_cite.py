@@ -12,7 +12,7 @@ from evowiki.sources.cite import (
     stored_marks,
     verify,
 )
-from evowiki.wikiapp.events import PageSource
+from evowiki.sources.fingerprints import PageSource
 
 BOOK = PageSource(source_id="s1", title="线性代数讲义")
 PAPER = PageSource(source_id="s2", title="注意力论文", page_offset=10)

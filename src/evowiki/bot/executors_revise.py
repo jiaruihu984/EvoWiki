@@ -38,16 +38,16 @@ from evowiki.wikiapp.sectionlog import written_logs
 log = logging.getLogger(__name__)
 
 COMMIT_TRIES = 3
-WRITING = "草稿还在写"
-FAILED = "这条草稿没写成"
-USER_NOTE = "这是你自己的笔记，EvoWiki 不改"
-PAGE_GONE = "这一页已经不在了"
-NO_ASSETS = "没有交互资源库，不能提交带交互的草稿"
-NO_CHECK = "草稿里有交互没有通过渲染检查，这一页没有改"
-CONFLICT = "这一页一直在被别的流程改，这次没有改，请再试一次"
-INTERNAL = "出错了，这一页没有改"
-UNDO_STALE = "这一页之后又改过了，不能撤销"
-NO_UNDO = "这条修改没有保存撤销数据，不能撤销"
+WRITING = "草稿仍在生成中"
+FAILED = "该草稿未能生成"
+USER_NOTE = "这是你的个人笔记，EvoWiki 不会修改"
+PAGE_GONE = "该页面已不存在"
+NO_ASSETS = "缺少交互资源库，无法提交包含交互的草稿"
+NO_CHECK = "草稿中的交互未通过渲染检查，页面未修改"
+CONFLICT = "该页面正被其他流程修改，本次未修改，请重试"
+INTERNAL = "出现错误，页面未修改"
+UNDO_STALE = "该页面此后已有修改，无法撤销"
+NO_UNDO = "该修改未保存撤销数据，无法撤销"
 
 
 def _draft_of(action: ActionRow) -> RevisionDraft:

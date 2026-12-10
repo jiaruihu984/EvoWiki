@@ -1,5 +1,5 @@
 import { jsonCall, type ClientConfig, type JsonTransport, type StreamTransport } from "../api/client";
-import { apiErrorOf } from "../api/errors";
+import { apiErrorOf, OfflineError } from "../api/errors";
 import { SseDataError, SseDecoder } from "../api/sse";
 import type { ActionOut } from "../wiki/bot/bot-schema";
 import { ContractError, parseDecisionOut, parseEvent, parseKnownAnswerOut, parseKnownItemOut, parseRatingOut, parseSessionCreateOut,
@@ -7,6 +7,7 @@ import { ContractError, parseDecisionOut, parseEvent, parseKnownAnswerOut, parse
 import { type ActionDraft, type AssistantEvent, type ModelIn, type ModelsOut, type KnownAnswerOut, type KnownItemOut, type MessageIn, type ProposalDecisionOut,
   type RatingIn, type RatingOut, type SessionCreateIn, type SessionCreateOut, type SessionOut, type SessionSummaryOut } from "./types";
 import { WRITE_STATES, type WriteOut } from "../wiki/schema";
+import { SLOW_READ_TIMEOUT_MS } from "../wiki/api";
 import { MODEL_AREAS, type Area } from "../generated/service";
 import { parseForgetOut, parseForgetPending, parseForgetPreviewOut, type ForgetPicks } from "./forget";
 import type { ForgetOut, ForgetPendingOut, ForgetPreviewOut } from "./types";
@@ -60,7 +61,11 @@ export interface AssistantApi {
   stopTurn(sessionId: string): Promise<void>;
 }
 
+export type ModelPort = Required<Pick<AssistantApi, "listModels" | "pickModel">>;
+
 const enc = encodeURIComponent;
+/** Allow a deep (five-minute) model call plus rate-limit waits between visible events. */
+export const TURN_IDLE_MS = 10 * 60_000;
 /** 个性化's 待确认的记忆 (GET, read by the wiki controller with the tab: wiki/api.ts memoryConflicts; settled only in the chat). */
 export const MEMORY_CONFLICTS_PATH = "/assistant/memory/conflicts";
 
@@ -192,7 +197,7 @@ export class AssistantClient implements AssistantApi {
   }
 
   async forgetPreview(sessionId: string): Promise<ForgetPreviewOut> {
-    return parseForgetPreviewOut(await this.call("GET", `/assistant/sessions/${enc(sessionId)}/forget-preview`));
+    return parseForgetPreviewOut(await this.call("GET", `/assistant/sessions/${enc(sessionId)}/forget-preview`, undefined, SLOW_READ_TIMEOUT_MS));
   }
 
   async deleteSession(sessionId: string, picks: ForgetPicks): Promise<ForgetOut> {
@@ -237,28 +242,46 @@ export class AssistantClient implements AssistantApi {
       onEvent, signal, onId);
   }
 
-  /** One streamed request. Events are delivered as they arrive; the first malformed frame stops delivery and rejects after the transport resolves. */
+  /** A terminal event completes the turn even if the peer keeps the socket open. */
   private async events(method: "GET" | "POST", path: string, body: string | undefined, onEvent: (e: AssistantEvent) => void,
     signal: AbortSignal | undefined, onId: ((id: string) => void) | undefined): Promise<void> {
     const dec = new SseDecoder();
-    let failure: { error: unknown } | undefined;
-    // Runs inside Node's res.on("data"): a throw there would be uncaught, so record it and rethrow later.
+    const stop = new AbortController();
+    const streamSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+    const idleTimer = (): number => window.setTimeout(
+      () => stop.abort(new OfflineError(new DOMException("No assistant event arrived", "TimeoutError"))), TURN_IDLE_MS);
+    let timer = idleTimer();
+    let terminal = false;
     const onChunk = (chunk: string): void => {
-      if (failure) return;
+      if (streamSignal.aborted) return;
       try {
         for (const f of dec.push(chunk)) {
           const e = parseEvent(f.event, f.data);
           if (e) onEvent(e);
           if (f.id !== undefined) onId?.(f.id);
+          if (!e) continue;
+          if (e.type === "done" || e.type === "error") {
+            terminal = true;
+            stop.abort();
+            return;
+          }
+          window.clearTimeout(timer);
+          timer = idleTimer();
         }
-      } catch (e) { failure = { error: e instanceof SseDataError ? new ContractError(e.message) : e }; }
+      } catch (e) { stop.abort(e instanceof SseDataError ? new ContractError(e.message) : e); }
     };
-    const res = await this.sse.stream({
-      method, url: this.config().baseUrl + path, headers: this.headers(body !== undefined), signal,
-      ...(body !== undefined ? { body } : {}),
-    }, onChunk);
-    if (res.status < 200 || res.status >= 300) throw apiErrorOf(res.status, res.text);
-    if (failure) throw failure.error;
+    try {
+      const res = await this.sse.stream({
+        method, url: this.config().baseUrl + path, headers: this.headers(body !== undefined), signal: streamSignal,
+        ...(body !== undefined ? { body } : {}),
+      }, onChunk);
+      if (res.status < 200 || res.status >= 300) throw apiErrorOf(res.status, res.text);
+    } catch (e) {
+      if (!stop.signal.aborted) throw e;
+    } finally {
+      window.clearTimeout(timer);
+    }
+    if (stop.signal.aborted && !terminal) throw stop.signal.reason;
   }
 
   private headers(json: boolean): Record<string, string> {
@@ -267,8 +290,8 @@ export class AssistantClient implements AssistantApi {
     return h;
   }
 
-  private call(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<unknown> {
+  private call(method: "GET" | "POST" | "DELETE", path: string, body?: unknown, timeoutMs?: number): Promise<unknown> {
     return jsonCall<unknown, "GET" | "POST" | "DELETE">(this.http, this.config(), method, path, body,
-      (_s, t) => new ContractError(`response is not JSON: ${t.slice(0, 200)}`));
+      (_s, t) => new ContractError(`response is not JSON: ${t.slice(0, 200)}`), timeoutMs);
   }
 }

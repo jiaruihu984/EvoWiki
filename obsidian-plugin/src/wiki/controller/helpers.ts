@@ -8,7 +8,7 @@ import type { SyncResult, WikiNoteInput } from "../note-port";
 import type { ChangeOut, Changed, DiffNoteOut, ErrorEvent, PageOut } from "../schema";
 import type { PageView, ResultNote, RetryAction } from "../state";
 
-export type StreamEnd = { kind: "done" } | { kind: "failed"; note: ResultNote } | { kind: "aborted" };
+export type StreamEnd = { kind: "done" } | { kind: "failed"; note: ResultNote; failure: string | null } | { kind: "aborted" };
 /** A new page's note opens with the first section streamed into it (`pending` until then; `opened` once it did). */
 export interface StreamOpen { pending: boolean; opened: boolean }
 /** What decides the file's path: folder, title and the parent's name. */
@@ -75,7 +75,7 @@ export function eventNote(d: ErrorEvent, retry: RetryAction): ResultNote {
 
 export function emptyPage(pageId: string, title: string, goal: string, organized: boolean): PageOut {
   return {
-    page_id: pageId, next_step: null, title, folder: "", parent_name: "", trashed: false, goal, organized, source: null, profile: "", assumed: [], sections: [], diff: null,
+    page_id: pageId, next_step: null, write: null, title, folder: "", parent_name: "", trashed: false, goal, organized, source: null, profile: "", assumed: [], sections: [], diff: null,
     unresolved_conflicts: [], conflicts: [], budget_exceeded: false, collapsed: false, can_shelve: false, written_for: "", goal_notes: [], shelf_line: "", done: false, llm_calls: 0,
     writer: null, feedback: null, hand_edit: null, rewriting: false, source_changed: [], sources: [],
   };

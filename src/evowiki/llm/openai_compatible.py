@@ -344,7 +344,7 @@ class OpenAICompatibleProvider:
 
 def _stream(client: Any, gate: _Gate, progress: Progress, **kwargs: Any) -> tuple[Any, dict, Any]:
     chunks = client.chat.completions.create(**kwargs)
-    acc, extras, refusal = _DeepSeekStream(), {}, None
+    acc, refusal = _DeepSeekStream(), None
     try:
         for chunk in chunks:
             progress.beat()
@@ -352,9 +352,6 @@ def _stream(client: Any, gate: _Gate, progress: Progress, **kwargs: Any) -> tupl
             for choice in getattr(chunk, "choices", None) or ():
                 delta = getattr(choice, "delta", None)
                 refusal = getattr(delta, "refusal", None) or refusal
-                for call in getattr(delta, "tool_calls", None) or ():
-                    if getattr(call, "extra_content", None):
-                        extras[call.index] = call.extra_content
             if acc.content or any(s["args"] for s in acc.calls.values()):
                 reply_started()
             if cancel_requested():
@@ -363,4 +360,4 @@ def _stream(client: Any, gate: _Gate, progress: Progress, **kwargs: Any) -> tupl
         chunks.close()
     if acc.finish_reason is None:
         raise StreamCut("Chat Completions stream ended without a finish reason")
-    return acc, {acc.calls[i]["id"] or f"call_{i}": v for i, v in extras.items()}, refusal
+    return acc, {s["id"] or f"call_{i}": s["extra"] for i, s in acc.calls.items() if s["extra"]}, refusal

@@ -43,7 +43,7 @@ describe("the goal_new card (asst.js draftList a.unit = 块, app.js blocksAct)",
     expect(rows.slice(-1)[0]).toMatchObject({ phase: "live", title: "梯度下降" });
     rig.dispose();
   });
-  it("a draft of blocks: 为「黑壳虾」拆解学习路径, rows 第 n 块, × 去掉「…」, 加一块, 确认 / 取消 (no sub line)", async () => {
+  it("a draft of blocks: 为「黑壳虾」拆解学习路径, rows 第 n 块, × 移除「…」, 加一块, 确认 / 取消 (no sub line)", async () => {
     const rig = cardRig();
     await rig.ask([FIVE]);
     const card = rig.q(".ew-amsg > .ew-propcard")!;
@@ -53,7 +53,7 @@ describe("the goal_new card (asst.js draftList a.unit = 块, app.js blocksAct)",
     expect(li[1]!.getAttribute("aria-label")).toBe("第 2 块：水质，拖动或用 Alt + 上下键调整顺序");
     // × has no native title tooltip (master ui-polish-1023), only its aria-label
     const x0 = li[0]!.querySelector<HTMLButtonElement>(".ew-x")!;
-    expect([x0.title, x0.getAttribute("aria-label")]).toEqual(["", "去掉「认识黑壳虾」"]);
+    expect([x0.title, x0.getAttribute("aria-label")]).toEqual(["", "移除「认识黑壳虾」"]);
     const inp = rig.q<HTMLInputElement>(".ew-aadd input")!;
     expect([inp.placeholder, inp.getAttribute("aria-label")]).toEqual(["添加学习主题", "添加学习主题"]);
     expect([...card.querySelectorAll(":scope > .ew-row button")].map((b) => b.textContent)).toEqual(["确认", "取消"]);
@@ -83,7 +83,7 @@ describe("the goal_new card (asst.js draftList a.unit = 块, app.js blocksAct)",
     rig.dispose();
   });
 
-  it("a newer draft in the chat: the old card says 已换成新的分法 at once; 学点新的 hears replaced, then the new draft", async () => {
+  it("a newer draft in the chat: the old card says 已更换为新的划分方式 at once; 学点新的 hears replaced, then the new draft", async () => {
     const rig = cardRig();
     const rows: GoalChatRow[] = [];
     rig.ctl.onGoalRow((r) => rows.push(r));
@@ -91,7 +91,7 @@ describe("the goal_new card (asst.js draftList a.unit = 块, app.js blocksAct)",
     await rig.ask([FOUR], "水质和养起来合成一块");
     const cards = rig.all(".ew-amsg > .ew-propcard");
     expect(cards.map((c) => [c.querySelector("b")!.textContent, c.querySelector(".ew-res")?.textContent ?? null]))
-      .toEqual([["为「黑壳虾」拆解学习路径", "已换成新的分法"], ["为「黑壳虾」拆解学习路径", null]]);
+      .toEqual([["为「黑壳虾」拆解学习路径", "已更换为新的划分方式"], ["为「黑壳虾」拆解学习路径", null]]);
     expect(rows.map((r) => [r.actionId, r.phase, r.replaced, r.blocks.length])).toEqual([["g1", "wait", false, 5], ["g1", "rejected", true, 5], ["g2", "wait", false, 4]]);
     expect(rows[2]!.blocks[1]).toEqual({ key: "keep", name: "养起来", scope: "水温、开缸", level: "" });
     rig.dispose();
@@ -132,9 +132,9 @@ describe("the goal_new card (asst.js draftList a.unit = 块, app.js blocksAct)",
     const rig = cardRig();
     await rig.ask([FIVE]);
     rig.api.actionRows.set("g1", row("g1", "proposed", { content_hash: "v2" }));
-    rig.api.editDraft = async (_id, _draft, hash) => {
+    rig.api.editDraft = (_id, _draft, hash) => {
       expect(hash).toBe("v1");
-      throw new ApiError(409, "", "action_changed");
+      return Promise.reject(new ApiError(409, "", "action_changed"));
     };
     rig.ctl.removeDraft("g1", 3);
     await rig.ctl.confirmAction("g1");
@@ -175,7 +175,7 @@ describe("the goal_new card (asst.js draftList a.unit = 块, app.js blocksAct)",
     const rig = cardRig();
     await rig.ask([FIVE]);
     rig.ctl.syncLedger([row("g1", "rejected", { detail: "replaced" })]);
-    expect(rig.q(".ew-amsg > .ew-propcard .ew-res")!.textContent).toBe("已换成新的分法");
+    expect(rig.q(".ew-amsg > .ew-propcard .ew-res")!.textContent).toBe("已更换为新的划分方式");
     rig.dispose();
   });
 
@@ -216,7 +216,7 @@ describe("the goal_new card (asst.js draftList a.unit = 块, app.js blocksAct)",
     expect(chat.key).toBe(rig.ctl.state.conv!.key);
     expect(rig.ctl.state.conv!.target).toEqual({ kind: "free" });
     expect(await chat.done).toBe(true);
-    expect(rig.api.calls.sendMessage.slice(-1)[0]!.body).toEqual({ message_id: expect.any(String), text: "我要学黑壳虾\n背景：学过高中生物", intent: "learn_goal", goal: "我要学黑壳虾" });
+    expect(rig.api.calls.sendMessage.slice(-1)[0]!.body).toEqual({ message_id: rig.ctl.state.conv!.turns[0]!.messageId, text: "我要学黑壳虾\n背景：学过高中生物", intent: "learn_goal", goal: "我要学黑壳虾" });
     expect(rig.ctl.state.conv!.turns.map((t) => t.question)).toEqual(["我要学黑壳虾\n背景：学过高中生物"]);
     rig.ctl.show({ kind: "page", pageId: "page_pca", title: "主成分分析" });          // the panel re-reports the open note
     expect(rig.ctl.state.conv!.target).toEqual({ kind: "free" });
@@ -325,6 +325,36 @@ describe("a goal confirmed in the chat goes on in the chat (D3a)", () => {
     rig.dispose();
   });
 
+  it.each(["dropped", "failed", "stopped"])("a %s diagnosis shows 重试 on its goal and can ask again", async (ending) => {
+    const { api, out, goals } = await goalsOf();
+    vi.spyOn(api, "getDraft").mockResolvedValue({ ...out, questions: [] });
+    const skip = vi.spyOn(api, "answer");
+    const rig = cardRig({ goals });
+    await rig.ask([FIVE]);
+    const done = { type: "done" as const, message_id: "m", tool_calls: 1, llm_calls: 1, cost_usd: null,
+      attachments: [], session_attachments: [], stopped: false, confirmed: false };
+    rig.api.messageReplies.push({ events: ending === "dropped" ? [{ type: "text_delta", text: "…", at: 0 }]
+      : ending === "failed" ? [{ type: "error", code: "internal", retryable: true, detail: "", interrupted: false }]
+      : [{ ...done, stopped: true }] });
+    rig.api.actionReplies.push(row("g1", "executed", { result: { draft_id: out.draft_id, map_id: out.map_id } }));
+    await rig.ctl.confirmAction("g1");
+    await settle();
+    expect(rig.ctl.goalRun("g1")!.view()).toMatchObject({ kind: "failed" });
+    const retry = rig.q<HTMLButtonElement>(".ew-goalrun button")!;
+    expect(retry.textContent).toBe("重试");
+    rig.api.messageReplies.push({ events: [{ type: "ask", kind: "ask_check", call_id: "check1",
+      payload: { draft_id: out.draft_id, question: "学过吗？", options: ["是", "否"] } }, done] });
+    retry.click();
+    await settle();
+    const attempts = rig.api.calls.sendMessage.filter((x) => x.body.intent === "diagnose");
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]!.body.message_id === attempts[0]!.body.message_id).toBe(ending === "dropped");
+    expect(rig.ctl.state.conv!.turns.slice(-1)[0]?.asks[0]?.question).toBe("学过吗？");
+    expect(rig.ctl.goalRun("g1")!.view().kind).toBe("idle");
+    expect(skip).not.toHaveBeenCalled();
+    rig.dispose();
+  });
+
   it("two goals open in one conversation: each 确认 sends its own card's draft, not the newest", async () => {
     const { goals } = await goalsOf();
     const api = goals.api();
@@ -380,7 +410,7 @@ describe("a goal confirmed in the chat goes on in the chat (D3a)", () => {
     await settle();
     expect(goals.stopPage).toHaveBeenCalledWith("pg1");
     const run = rig.q(".ew-goalrun")!;
-    expect(run.textContent).toBe("已停止重新写");
+    expect(run.textContent).toBe("已停止重新生成");
     run.querySelector<HTMLButtonElement>("[data-action=restart]")!.click();
     await settle();
     expect(wiki.restarted).toEqual(["pg1"]);

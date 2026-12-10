@@ -114,7 +114,8 @@ export function learnScene(k: Scene | null, map: GoalMapOut | null, places: Grap
     for (const r of regions.filter((x) => topOf(x) !== x)) {
       const top = topOf(r), g = cloud.get(top.id)!;
       goalOf.set(r.id, top.id);
-      if (!g.all.some((d) => realId(d) === r.id)) fresh.add(add(r.id, r.name, bandOf(r), g, r.prereqs, top.id));
+      // joined to the block it is in, as a point is
+      if (!g.all.some((d) => realId(d) === r.id)) fresh.add(add(r.id, r.name, bandOf(r), g, [holder(r)?.id ?? top.id, ...r.prereqs], top.id));
       for (const c of conceptsOf(map, r.id).filter((x) => !byId.has(x.id))) {
         if (!g.all.some((d) => realId(d) === c.id)) fresh.add(add(c.id, c.name, bandOf(c), g, [r.id, ...c.prereqs], top.id));
       }

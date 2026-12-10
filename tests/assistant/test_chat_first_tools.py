@@ -88,7 +88,7 @@ def test_the_open_page_becomes_an_exemplar_at_once_and_undo_takes_it_out(env):
     assert (row.kind, row.scope, row.level, row.status) == ("exemplar", "teaching_params",
                                                             "auto_undo", "executed")
     assert row.content == {"kind": "wiki_page", "page_id": env.pid}
-    assert res.action.title == "把「z 分数」设为样板页"
+    assert res.action.title == "将「z 分数」设为样板页"
     assert not res.action.confirm and res.action.can_undo
     assert "已执行" in res.content and "可以在卡片上撤销" in res.content
     [ex] = exemplars(env)
@@ -107,7 +107,7 @@ def test_a_note_sent_to_the_chat_becomes_an_exemplar_with_its_headings(env):
     add_note(env.pool)
     res = env.tools["set_exemplar"].run({"source_id": "note1"}, ctx())
     assert res.error is None, res.content
-    assert res.action.title == "把「我的范例」设为样板页"
+    assert res.action.title == "将「我的范例」设为样板页"
     [ex] = exemplars(env)
     assert (ex.kind, ex.ref, ex.title) == ("vault_note", NOTE, "我的范例")
     assert ex.text == "开头一段。\n\n# 例子先行\n\n先给例子。\n\n## 再讲公式\n\n然后是公式。"
@@ -121,10 +121,10 @@ def test_bad_exemplar_requests_are_tool_errors_and_write_nothing(env, pool):
     add_note(pool, "theirs", user="u2")
     for args, c, says in [
         ({}, ctx(), "要说明是哪一页"),
-        ({"page_id": "nope"}, ctx(), "没有这一页：nope"),
+        ({"page_id": "nope"}, ctx(), "页面不存在：nope"),
         ({"page_id": env.pid, "source_id": "note1"}, ctx(), "只能给一个"),
-        ({"source_id": "theirs"}, ctx(), "没有这份笔记：theirs"),
-        ({"source_id": "reading"}, ctx(), "还没读完"),
+        ({"source_id": "theirs"}, ctx(), "笔记不存在：theirs"),
+        ({"source_id": "reading"}, ctx(), "尚未读取完成"),
     ]:
         res = env.tools["set_exemplar"].run(args, c)
         assert res.error is not None and res.action is None, (args, res.content)
@@ -135,7 +135,7 @@ def test_bad_exemplar_requests_are_tool_errors_and_write_nothing(env, pool):
 def test_the_same_page_twice_and_a_fourth_exemplar_are_refused(env):
     assert env.tools["set_exemplar"].run({}, ctx(env.pid)).error is None
     twice = env.tools["set_exemplar"].run({"page_id": env.pid}, ctx())
-    assert twice.error is not None and "已经是样板页" in twice.content
+    assert twice.error is not None and "已是样板页" in twice.content
     for i in range(2):
         add_exemplar_flow(env.repo, "u1", VaultNoteExemplarIn(
             kind="vault_note", ref=f"n{i}.md", title=f"笔记{i}", text="正文"), now=LATER,
@@ -153,7 +153,7 @@ def test_undo_after_the_exemplar_was_removed_elsewhere_is_refused(env):
     [ex] = exemplars(env)
     remove_exemplar_flow(env.repo, "u1", ex.exemplar_id, now=LATER, new_id=env.ids)
     out = env.run("undo", action_id=res.action.action_id)
-    assert out.error is not None and "已经去掉了" in out.content
+    assert out.error is not None and "已移除" in out.content
 
 
 # --- read_review_digest (本周回顾) ---------------------------------------------------------------
@@ -195,7 +195,7 @@ ACTION_RULES = _all_rules()
 
 
 def test_the_prompt_asks_which_part_first_and_names_the_new_tools():
-    assert PROMPT_VERSION == "assistant@v83"
+    assert PROMPT_VERSION == "assistant@v85"
     guidance = marked(SYSTEM)["assistant"]              # the user's 回答原则 1–9 (assistant@v55)
     assert guidance.startswith("1. **理解用户意图**：先判断学习者是在询问知识")
     assert "只有确实无法判断他卡在哪里时才追问" in guidance

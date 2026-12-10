@@ -114,7 +114,7 @@ describe("evoui block result events", () => {
     s.api.failNext("blockEvents", new ApiError(422, "块里没有这个交互节点：quiz#9"));
     expect(() => s.c.blockEvent("ia_1", item(0, 4))).not.toThrow();
     await flush();
-    expect(s.notices).toEqual(["这次交互结果没能记下：块里没有这个交互节点：quiz#9"]);
+    expect(s.notices).toEqual(["未能记录本次交互结果：块里没有这个交互节点：quiz#9"]);
     expect(err).toHaveBeenCalled();
     await s.c.flushBlockEvents();
     expect(sent(s)).toHaveLength(1);
@@ -202,7 +202,7 @@ describe("evoui block progress", () => {
     await flush();
     s.c.saveBlockProgress("ia_1", prog(2));
     await flush();
-    expect(s.notices).toEqual(["这个练习在别处有更新的进度，没有记下这次的。重新打开这一页会接着那次做。"]);
+    expect(s.notices).toEqual(["该练习在别处已有更新进度，本次进度未记录。重新打开本页将从该进度继续。"]);
     expect(await s.c.blockProgress("ia_1")).toEqual(prog(10));
     await s.c.flushBlockProgress();
     expect(saves(s)).toHaveLength(2);
@@ -215,7 +215,7 @@ describe("evoui block progress", () => {
     s.api.failNext("saveBlockProgress", new ApiError(422, "progress too large"));
     s.c.saveBlockProgress("ia_1", prog(1));
     await flush();
-    expect(s.notices).toEqual(["这次交互进度没能记下：progress too large"]);
+    expect(s.notices).toEqual(["未能记录本次交互进度：progress too large"]);
     await s.c.flushBlockProgress();
     expect(saves(s)).toHaveLength(1);
     s.api.failNext("blockProgress", new OfflineError());

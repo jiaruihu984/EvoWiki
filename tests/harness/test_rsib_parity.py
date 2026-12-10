@@ -53,7 +53,7 @@ def test_a_param_op_round_trips_and_counts_as_a_deep_change():
     assert agents_touched(PackDiff(spec_ops=(PARAM,))) == {"deep"}
     assert complexity(EMPTY_PACK, PackDiff(spec_ops=(PARAM,)), defaults()) == 1
     line = summary(diff_to_json(PackDiff(spec_ops=(PARAM, RULE)), {}, 1), None, None)
-    assert "改了 1 条讲解规则" in line and "以后的页面：可以多用类比，但要说明类比在哪里不成立" in line
+    assert "已修改 1 条讲解规则" in line and "后续页面：可以多用类比，但要说明类比在哪里不成立" in line
 
 
 def test_a_set_param_change_applies_through_the_registry_and_undoes(pool):
@@ -201,7 +201,7 @@ def test_a_user_edit_while_the_change_waits_makes_its_approval_stale(pool):
 
 def test_the_guard_runs_again_at_approval(pool):
     calls = []
-    block = GuardResult("block", "和你的规则或你拒绝过的规则冲突")
+    block = GuardResult("block", "与你的规则或曾拒绝的规则冲突")
 
     def guard(user_id, diff):
         calls.append(diff)

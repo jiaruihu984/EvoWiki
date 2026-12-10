@@ -54,7 +54,9 @@ export function createTopLine(pageId: string, hub: EndHub): Drawn {
     if (t === null) { line.remove(); drawNotes(); return; }
     line.dataset.kind = t.kind;
     line.replaceChildren();
-    if (t.kind === "collapsed") {
+    if (t.kind === "undo-conflict") {
+      line.append(t.text, " ", link(tr("wiki.page.refreshAfterUndo"), () => { void src?.refreshAfterUndo(pageId); }, t.refreshing));
+    } else if (t.kind === "collapsed") {
       line.append(t.text, " · ", link(WIKI_COPY.expandPage, () => { void src?.expand(); }, t.busy));
     } else if (t.kind === "revised") {
       // the same 撤销 link as the feedback line (B11); the ledger's undo, then the note follows the page
@@ -64,11 +66,11 @@ export function createTopLine(pageId: string, hub: EndHub): Drawn {
       if (t.conflict) line.append(link(WIKI_COPY.handEditKeep, () => { void src?.keepMine(pageId); }), " · ");
       line.append(link(WIKI_COPY.handEditRestore, () => { void src?.restoreNote(pageId, t.note); }));
     } else {
-      const failed = t.undo.kind === "failed" ? t.undo : null;
-      line.append(failed !== null && failed.text !== "" ? failed.text : t.text);
-      if (t.canUndo && !(failed !== null && !failed.retry)) {
+      line.append(t.undo.kind === "failed" ? t.undo.text : t.text);
+      if (t.canUndo) {
         const undoing = t.undo.kind === "undoing";
-        line.append(" · ", link(undoing ? WIKI_COPY.topUndoing : WIKI_COPY.topUndo, () => { void (t.kind === "hand-edited" ? src?.undoHandEdit(pageId) : src?.undoPageFeedback(pageId)); }, undoing));
+        const label = undoing ? WIKI_COPY.topUndoing : t.undo.kind === "failed" ? WIKI_COPY.retry : WIKI_COPY.topUndo;
+        line.append(" · ", link(label, () => { void (t.kind === "hand-edited" ? src?.undoHandEdit(pageId, t.editId) : src?.undoPageFeedback(pageId, t.editId)); }, undoing));
       }
     }
     if (line.parentElement !== host) host.prepend(line);

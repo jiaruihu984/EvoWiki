@@ -18,34 +18,34 @@ it("every error code has a Chinese text and detail is never shown", () => {
   const texts = ERROR_CODES.map((code) => errorText({ kind: "event", code, retryable: false }));
   for (const t of texts) expect(t).toMatch(/[一-鿿]/);
   expect(errorText({ kind: "offline" })).toBe("未连接到服务器");
-  expect(errorText({ kind: "http", status: 502 })).toBe("没能完成，请再试一次。");
+  expect(errorText({ kind: "http", status: 502 })).toBe("未能完成，请重试。");
 });
 
-it("proposal errors have their own copy (no 重试, no 消息)", () => {
+it("proposal errors have their own copy (no 消息)", () => {
   expect(proposalErrorText({ kind: "offline" })).toBe("未连接到服务器");
-  expect(proposalErrorText({ kind: "http", status: 400 })).toBe("没发出去。可以再点一次。");
-  expect(proposalErrorText({ kind: "http", status: 502 })).toBe("没发出去。可以再点一次。");
-  expect(proposalErrorText({ kind: "broken" })).toBe("没确认是否添加。可以再点一次。");
+  expect(proposalErrorText({ kind: "http", status: 400 })).toBe("未能发送，请重试。");
+  expect(proposalErrorText({ kind: "http", status: 502 })).toBe("未能发送，请重试。");
+  expect(proposalErrorText({ kind: "broken" })).toBe("未能确认是否添加，请重试。");
   for (const e of [{ kind: "offline" }, { kind: "http", status: 409 }, { kind: "broken" }, { kind: "aborted" }] as const) {
-    expect(proposalErrorText(e)).not.toMatch(/重试|消息/);
+    expect(proposalErrorText(e)).not.toMatch(/消息/);
   }
 });
 
 it("real-server status copy: 503 not enabled, unknown page, busy, proposal 409/404", () => {
   expect(errorText({ kind: "not_enabled" })).toBe("请切换模型重试");
-  expect(errorText({ kind: "unknown_page" })).toBe("服务器上找不到这一页（可能还没同步，或已删除）。");
-  expect(errorText({ kind: "busy" })).toBe("上一轮还没结束，等它结束再问。");
+  expect(errorText({ kind: "unknown_page" })).toBe("服务器上未找到此页面（可能尚未同步或已删除）。");
+  expect(errorText({ kind: "busy" })).toBe("上一轮尚未结束，请等待结束后再提问。");
   // busy: the composer has a model picker, so 切换模型 is something the user can do; a timeout just says so
   expect(errorText({ kind: "event", code: "llm_busy", retryable: true, detail: "请切换模型重试" })).toBe("请切换模型重试");
   expect(errorText({ kind: "event", code: "llm_timeout", retryable: true })).toBe("请切换模型重试");
-  expect(proposalErrorText({ kind: "http", status: 409 })).toBe("这一轮还在进行，等回答结束再点。");
-  expect(proposalErrorText({ kind: "http", status: 404 })).toBe("这条提议在服务器上找不到了。");
+  expect(proposalErrorText({ kind: "http", status: 409 })).toBe("本轮仍在进行，请等待回答结束后再点击。");
+  expect(proposalErrorText({ kind: "http", status: 404 })).toBe("服务器上未找到这条提议。");
 });
 
 it("a failed 加入页面 shows the server reason only when it is Chinese", () => {
-  expect(decidedFailedText("这一段已钉住，不能改写")).toBe("没有添加：这一段已钉住，不能改写。");
-  expect(decidedFailedText("没有这个页面：page_x。")).toBe("没有添加：没有这个页面：page_x。");
-  const generic = "没有添加，页面没有改动。";
+  expect(decidedFailedText("这一段已钉住，不能改写")).toBe("未添加：这一段已钉住，不能改写。");
+  expect(decidedFailedText("页面不存在：page_x。")).toBe("未添加：页面不存在：page_x。");
+  const generic = "未添加，页面未作改动。";
   expect(decidedFailedText("")).toBe(generic);
   expect(decidedFailedText("   ")).toBe(generic);
   expect(decidedFailedText("KeyError: 'sections'")).toBe(generic);
@@ -69,6 +69,6 @@ it("attFacts: pages and characters; nothing for an image", () => {
 });
 
 it("turnStatus: a partial sent card names its unreadable pages", () => {
-  expect(turnStatus({ status: "partial", deleted: false, unreadable: [3, 4, 5, 9] })).toEqual(["部分页读不出 · 第 3–5、9 页", "warn"]);
-  expect(turnStatus({ status: "partial", deleted: false })).toEqual(["部分页读不出", "warn"]);
+  expect(turnStatus({ status: "partial", deleted: false, unreadable: [3, 4, 5, 9] })).toEqual(["部分页面无法识别 · 第 3–5、9 页", "warn"]);
+  expect(turnStatus({ status: "partial", deleted: false })).toEqual(["部分页面无法识别", "warn"]);
 });

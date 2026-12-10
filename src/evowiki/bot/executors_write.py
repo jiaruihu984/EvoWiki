@@ -40,7 +40,7 @@ class BotWriteExecutor:
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
         picks = action.content.get("picks")
         if not isinstance(picks, list) or not picks or not all(isinstance(p, dict) for p in picks):
-            raise ActionRefused("这条记录不是一批要生成的页面")
+            raise ActionRefused("该记录不是待生成的页面批次")
         snap = self._repo.load(user_id)
         # the approval itself: one marker event carries the ledger's effect (the pages follow)
         self._repo.commit(snap, Commit(wiki=[self._wev(UsageAdded(record=UsageRecord(
@@ -58,18 +58,18 @@ class BotWriteExecutor:
     def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         page_id = (action.undo or {}).get("page_id")
         if not isinstance(page_id, str):
-            raise ActionRefused("这条记录没有保存撤销数据，不能撤销")
+            raise ActionRefused("该记录未保存撤销数据，无法撤销")
         snap = self._repo.load(user_id)
         rec = snap.state.pages.get(page_id)
         if rec is None:
-            raise ActionRefused("这一页已经不在了")
+            raise ActionRefused("该页面已不存在")
         if rec.done:
-            raise ActionRefused(f"「{rec.title}」已经学完了，不能撤销")
+            raise ActionRefused(f"「{rec.title}」已学完，无法撤销")
         if self._merged_by(user_id, page_id):
             # its undo is the merge's own (the originals come back with it), which the chat can
             # undo as well: the reason names that change, never another panel
-            raise ActionRefused(f"「{rec.title}」是合并出来的页，要撤销的是那次合并，"
-                                "原来的页会一起放回来")
+            raise ActionRefused(f"「{rec.title}」是合并生成的页面，需撤销对应的合并操作，"
+                                "原页面将一并恢复")
 
         def mark(conn) -> None:
             store.set_action_status(conn, action.action_id, status="undone", at=self._clock(),

@@ -159,7 +159,7 @@ MIN_MOVE = 0.01                # a fitted path counts as moved at ≥ 1 % of its
 FIT_PATH = "fit"               # Patch Memory path of a fit patch
 A_ROLLBACK_REASON = "调整后预测变差，已自动撤回"
 A2_ROLLBACK_REASON = "按新的估计方法做出的调整效果变差，已自动撤回"
-HARNESS_UNAVAILABLE = "没有可用的写页面模型，这一轮跳过"   # harness on, no harness track wired
+HARNESS_UNAVAILABLE = "没有可用的页面写作模型，本轮跳过"   # harness on, no harness track wired
 USER_REJECTED = "你没有批准这条改动"     # why prefix of a change the user rejected (teach.approval)
 # change-row wording of one track-A parameter moving up / down (plain learner language, no numbers)
 _A_PLAIN: Mapping[str, tuple[str, str]] = {

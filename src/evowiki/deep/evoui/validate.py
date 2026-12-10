@@ -754,11 +754,18 @@ def validate(block: Any) -> list[str]:
             e(f"{path}: nested deeper than {MAX_DEPTH}")
             return
         if not _is_obj(n):
-            e(f"{path}: not a node")
+            if isinstance(n, list):
+                e(f'{path}: a list, not a node; several nodes go in one {{"kind": "box", "children": [...]}}')
+            else:
+                e(f'{path}: not a node; a node is one object with a "kind" field')
             return
         kind = n.get("kind")
         if not (_is_str(kind) and kind in NODE_FIELDS):
-            e(f"{path}: unknown kind {kind}")
+            wrapped = [k for k in n if k in NODE_FIELDS]
+            if kind is None and len(wrapped) == 1:
+                e(f'{path}: write {{"kind": "{wrapped[0]}", ...}}; "{wrapped[0]}" is not a key around the node')
+            else:
+                e(f"{path}: unknown kind {kind}; kinds: {', '.join(sorted(NODE_FIELDS))}")
             return
         req, opt = NODE_FIELDS[kind]
         where = f"{path}.{kind}"

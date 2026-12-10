@@ -11,6 +11,7 @@ from evowiki.deep.tools import (
     OutlineSetup,
     PlanPageTool,
     Workspace,
+    WriteBlockTool,
     WriteSectionTool,
     build_tools,
 )
@@ -24,9 +25,12 @@ from evowiki.wikiapp.refine_spec import WikiSpecSource
 from evowiki.wikiapp.repo import MemoryRepo
 from tests.deep.fakes import (
     PLAN,
+    PRACTICE_BLOCK,
     DeepScript,
     FakeChecker,
+    call,
     finish,
+    interactive,
     library,
     section,
     turn,
@@ -160,9 +164,49 @@ def test_a_re_plan_replaces_the_outline_until_the_first_section_is_written():
     assert got.error is not None and "不能再改" in got.content and len(ws.page.outline.sections) == 3
 
 
+def test_replanning_cannot_turn_a_placed_blocks_section_into_a_check():
+    ws, tool = _tool()
+    assert tool.run({"plan": PLAN, "outline": ZSCORE_OUTLINE}, CTX).error is None
+    placed = WriteBlockTool(ws).run({"section_id": "s1", "block_id": "check-c8", "why": "练习",
+                                     "block": PRACTICE_BLOCK}, CTX)
+    assert placed.error is None
+    page = ws.page
+    outline = {**ZSCORE_OUTLINE, "sections": [*ZSCORE_OUTLINE["sections"][1:], {**CHECK, "id": "s1"}]}
+    refused = tool.run({"plan": PLAN, "outline": outline}, CTX)
+    assert "check-c8" in refused.error and "s1" in refused.error and ws.page is page
+    assert tool.run({"plan": PLAN, "outline": ZSCORE_OUTLINE}, CTX).error is None
+
+
 @pytest.fixture
 def env():
     return MemoryRepo(["u1"]), Script(), Ids()
+
+
+def test_check_block_cannot_strand_a_fresh_page_at_finish(env):
+    pid = page1(env)
+    snap = env[0].load("u1")
+    spec = page_spec(snap.state, snap.k, pid, user_id="u1")
+    inp = refine_input(snap, pid, NOW, WikiSpecSource(env[0]), mode="page", outline_spec=spec)
+    first, second, _, check = OUTLINE["sections"]
+    outline = {**OUTLINE, "sections": [first, second, {**check, "id": "s3"}]}
+    attempt = call("write_block", section_id="s3", block_id="check-c8",
+                   why="练习", block=PRACTICE_BLOCK)
+    ds = DeepScript().plan(outline=outline).write(
+        turn(section("s1"), section("s2", 2)),
+        turn(section("s3", 3, role="check"), attempt, interactive(sid="s3")),
+        turn(finish()))
+    checker = FakeChecker()
+    result = PageWriter(llm=ds.llm(), checker=checker, library=library()).write(inp)
+
+    errors = [m.text for m in ds.requests[-1].messages if m.role == "tool" and m.is_error]
+    assert len(errors) == 3
+    assert all(all(s in error for s in ("s3", "确认题", "s1", "s2")) for error in errors)
+    assert "check-c8" in errors[1] and "pair-demo" in errors[2]
+    assert checker.checked == [] and result.outcome.draft.blocks == ()
+    assert [s.section_id for s in result.outcome.draft.sections] == ["s1", "s2"]
+    saved = result.outcome.page.outline.sections[-1]
+    assert saved.id == "s3" and saved.check.verified and saved.check.stem == check["check"]["stem"]
+    assert ds.count("deep.write") == 4
 
 
 @pytest.mark.parametrize("ideas", [(), ("", "把标准差当作原始分数", "没有理解负号")])

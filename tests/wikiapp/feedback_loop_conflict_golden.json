@@ -92,6 +92,7 @@
         ],
         "changed": "folded",
         "check": null,
+        "citations": [],
         "cue": "s2 的要点",
         "fingerprint": "ece5e97f79086325af8bba15cfbe55fdddbb946900a8a75216bcf5342af44f01",
         "fold_locked": true,
@@ -99,6 +100,9 @@
         "folded": true,
         "heading": "z 分数怎么读",
         "id": "s2",
+        "keys": [],
+        "lecture_beats": [],
+        "lecture_targets": [],
         "lookups": [
           "约 68% 落在 ±1 内"
         ],
@@ -199,6 +203,7 @@
                     "check": {
                       "answer": 2,
                       "cell": "c1.interpret",
+                      "misconceptions": [],
                       "options": [
                         "无意义",
                         "低 1 分",
@@ -258,6 +263,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s1",
                   "cue": "s1 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c2e3eb9aac8bcc56423b4ac7a0d97faec4e660e5924bd520338bfe7ea9e88705",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s1"
                 },
                 "s2": {
@@ -266,6 +276,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s2",
                   "cue": "s2 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "ece5e97f79086325af8bba15cfbe55fdddbb946900a8a75216bcf5342af44f01",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s2"
                 },
                 "s3": {
@@ -274,6 +289,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s3",
                   "cue": "s3 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c677d3bd4c1736841d746c92b6a3307c79b25947e79735c72f12686f95a7b666",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s3"
                 }
               },
@@ -434,6 +454,7 @@
         ],
         "changed": "folded",
         "check": null,
+        "citations": [],
         "cue": "s2 的要点",
         "fingerprint": "ece5e97f79086325af8bba15cfbe55fdddbb946900a8a75216bcf5342af44f01",
         "fold_locked": true,
@@ -441,6 +462,9 @@
         "folded": true,
         "heading": "z 分数怎么读",
         "id": "s2",
+        "keys": [],
+        "lecture_beats": [],
+        "lecture_targets": [],
         "lookups": [
           "约 68% 落在 ±1 内"
         ],
@@ -535,6 +559,7 @@
                     "check": {
                       "answer": 2,
                       "cell": "c1.interpret",
+                      "misconceptions": [],
                       "options": [
                         "无意义",
                         "低 1 分",
@@ -594,6 +619,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s1",
                   "cue": "s1 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c2e3eb9aac8bcc56423b4ac7a0d97faec4e660e5924bd520338bfe7ea9e88705",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s1"
                 },
                 "s2": {
@@ -602,6 +632,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s2",
                   "cue": "s2 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "ece5e97f79086325af8bba15cfbe55fdddbb946900a8a75216bcf5342af44f01",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s2"
                 },
                 "s3": {
@@ -610,6 +645,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s3",
                   "cue": "s3 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c677d3bd4c1736841d746c92b6a3307c79b25947e79735c72f12686f95a7b666",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s3"
                 }
               },
@@ -883,6 +923,7 @@
                     "check": {
                       "answer": 2,
                       "cell": "c1.interpret",
+                      "misconceptions": [],
                       "options": [
                         "无意义",
                         "低 1 分",
@@ -948,6 +989,7 @@
                   "cache_key": "feedback:fb_0022:fs_0023",
                   "cue": "方差点图",
                   "note_body": null,
+                  "reading_annotations": null,
                   "section_id": "fs_0023"
                 },
                 "s1": {
@@ -956,6 +998,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s1",
                   "cue": "s1 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c2e3eb9aac8bcc56423b4ac7a0d97faec4e660e5924bd520338bfe7ea9e88705",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s1"
                 },
                 "s2": {
@@ -964,6 +1011,11 @@
                   "cache_key": "feedback:fb_0022:s2",
                   "cue": "s2 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "ece5e97f79086325af8bba15cfbe55fdddbb946900a8a75216bcf5342af44f01",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s2"
                 },
                 "s3": {
@@ -972,6 +1024,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s3",
                   "cue": "s3 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c677d3bd4c1736841d746c92b6a3307c79b25947e79735c72f12686f95a7b666",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s3"
                 }
               },
@@ -1204,6 +1261,7 @@
                     "check": {
                       "answer": 2,
                       "cell": "c1.interpret",
+                      "misconceptions": [],
                       "options": [
                         "无意义",
                         "低 1 分",
@@ -1269,6 +1327,7 @@
                   "cache_key": "feedback:fb_0022:fs_0023",
                   "cue": "方差点图",
                   "note_body": null,
+                  "reading_annotations": null,
                   "section_id": "fs_0023"
                 },
                 "s1": {
@@ -1277,6 +1336,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s1",
                   "cue": "s1 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c2e3eb9aac8bcc56423b4ac7a0d97faec4e660e5924bd520338bfe7ea9e88705",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s1"
                 },
                 "s2": {
@@ -1285,6 +1349,11 @@
                   "cache_key": "feedback:fb_0022:s2",
                   "cue": "s2 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "ece5e97f79086325af8bba15cfbe55fdddbb946900a8a75216bcf5342af44f01",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s2"
                 },
                 "s3": {
@@ -1293,6 +1362,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s3",
                   "cue": "s3 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c677d3bd4c1736841d746c92b6a3307c79b25947e79735c72f12686f95a7b666",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s3"
                 }
               },
@@ -1407,6 +1481,7 @@
                     "check": {
                       "answer": 2,
                       "cell": "c1.interpret",
+                      "misconceptions": [],
                       "options": [
                         "无意义",
                         "低 1 分",
@@ -1466,6 +1541,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s1",
                   "cue": "s1 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c2e3eb9aac8bcc56423b4ac7a0d97faec4e660e5924bd520338bfe7ea9e88705",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s1"
                 },
                 "s2": {
@@ -1474,6 +1554,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s2",
                   "cue": "s2 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "ece5e97f79086325af8bba15cfbe55fdddbb946900a8a75216bcf5342af44f01",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s2"
                 },
                 "s3": {
@@ -1482,6 +1567,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s3",
                   "cue": "s3 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c677d3bd4c1736841d746c92b6a3307c79b25947e79735c72f12686f95a7b666",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s3"
                 }
               },
@@ -1713,6 +1803,7 @@
                     "check": {
                       "answer": 2,
                       "cell": "c1.interpret",
+                      "misconceptions": [],
                       "options": [
                         "无意义",
                         "低 1 分",
@@ -1772,6 +1863,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s1",
                   "cue": "s1 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c2e3eb9aac8bcc56423b4ac7a0d97faec4e660e5924bd520338bfe7ea9e88705",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s1"
                 },
                 "s2": {
@@ -1780,6 +1876,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s2",
                   "cue": "s2 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "ece5e97f79086325af8bba15cfbe55fdddbb946900a8a75216bcf5342af44f01",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s2"
                 },
                 "s3": {
@@ -1788,6 +1889,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s3",
                   "cue": "s3 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c677d3bd4c1736841d746c92b6a3307c79b25947e79735c72f12686f95a7b666",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s3"
                 }
               },
@@ -1966,6 +2072,7 @@
                     "check": {
                       "answer": 2,
                       "cell": "c1.interpret",
+                      "misconceptions": [],
                       "options": [
                         "无意义",
                         "低 1 分",
@@ -2025,6 +2132,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s1",
                   "cue": "s1 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c2e3eb9aac8bcc56423b4ac7a0d97faec4e660e5924bd520338bfe7ea9e88705",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s1"
                 },
                 "s2": {
@@ -2033,6 +2145,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s2",
                   "cue": "s2 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "ece5e97f79086325af8bba15cfbe55fdddbb946900a8a75216bcf5342af44f01",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s2"
                 },
                 "s3": {
@@ -2041,6 +2158,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s3",
                   "cue": "s3 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c677d3bd4c1736841d746c92b6a3307c79b25947e79735c72f12686f95a7b666",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s3"
                 }
               },
@@ -2169,6 +2291,7 @@
                     "check": {
                       "answer": 2,
                       "cell": "c1.interpret",
+                      "misconceptions": [],
                       "options": [
                         "无意义",
                         "低 1 分",
@@ -2228,6 +2351,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s1",
                   "cue": "s1 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c2e3eb9aac8bcc56423b4ac7a0d97faec4e660e5924bd520338bfe7ea9e88705",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s1"
                 },
                 "s2": {
@@ -2236,6 +2364,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s2",
                   "cue": "s2 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "ece5e97f79086325af8bba15cfbe55fdddbb946900a8a75216bcf5342af44f01",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s2"
                 },
                 "s3": {
@@ -2244,6 +2377,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s3",
                   "cue": "s3 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c677d3bd4c1736841d746c92b6a3307c79b25947e79735c72f12686f95a7b666",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s3"
                 }
               },
@@ -2361,6 +2499,7 @@
                     "check": {
                       "answer": 2,
                       "cell": "c1.interpret",
+                      "misconceptions": [],
                       "options": [
                         "无意义",
                         "低 1 分",
@@ -2420,6 +2559,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s1",
                   "cue": "s1 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c2e3eb9aac8bcc56423b4ac7a0d97faec4e660e5924bd520338bfe7ea9e88705",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s1"
                 },
                 "s2": {
@@ -2428,6 +2572,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s2",
                   "cue": "s2 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "ece5e97f79086325af8bba15cfbe55fdddbb946900a8a75216bcf5342af44f01",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s2"
                 },
                 "s3": {
@@ -2436,6 +2585,11 @@
                   "cache_key": "deep:page:u1:pg_0010:1:s3",
                   "cue": "s3 的要点",
                   "note_body": null,
+                  "reading_annotations": {
+                    "body_fingerprint": "c677d3bd4c1736841d746c92b6a3307c79b25947e79735c72f12686f95a7b666",
+                    "keys": [],
+                    "lecture": []
+                  },
                   "section_id": "s3"
                 }
               },

@@ -1,6 +1,7 @@
 """Page fingerprint: an action proposed against a page version must not overwrite a newer one."""
 
 from evowiki.agent.effects import payload_hash
+from evowiki.goals.reading_annotations import text_fingerprint
 from evowiki.wikiapp.events import PageRecord
 
 ABSENT = "absent"
@@ -20,10 +21,6 @@ def page_text_fingerprint(rec: PageRecord | None) -> str:
         return ABSENT
     return payload_hash([[s.id, s.heading, t.body if (t := page.texts.get(s.id)) is not None else ""]
                          for s in page.outline.sections])
-
-
-def text_fingerprint(heading: str, body: str) -> str:
-    return payload_hash({"heading": heading, "body": body})
 
 
 def section_fingerprint(rec: PageRecord | None, section_id: str | None) -> str:

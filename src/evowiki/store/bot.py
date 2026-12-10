@@ -455,6 +455,14 @@ def lock_action(conn: psycopg.Connection, action_id: str) -> ActionRow | None:
     return _action(conn, "action_id", action_id, " for update")
 
 
+def waiting_facts(conn: psycopg.Connection, user_id: str, section: str) -> list[ActionRow]:
+    """All profile cards still waiting in this section, including those from older chats."""
+    rows = fetch_all(conn, "select * from agent_action where user_id = %s and kind = 'profile_fact' "
+                     "and status = 'proposed' and content ->> 'section' = %s "
+                     "order by created_at desc, action_id", (user_id, section))
+    return [_row(ActionRow, r) for r in rows]
+
+
 def get_action_by_key(conn: psycopg.Connection, key: str) -> ActionRow | None:
     return _action(conn, "idempotency_key", key, "")
 

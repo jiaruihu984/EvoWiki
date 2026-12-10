@@ -66,7 +66,7 @@ def test_fit_accepts_then_no_change_then_undo(log):
     assert isinstance(body, FitPatchOp) and body.model_version == 1 and "slip" in body.values
     assert set(body.values) <= set(DEFAULT_FIT_PATHS) and set(body.intervals) == set(body.values)
     # the plain reason from the direction (cycle._a_why): the default slip was too low, so it over-rated the learner
-    assert rec.patch.why == "之前总觉得你比实际更会，这样调一下更准"
+    assert rec.patch.why == "此前对你的掌握程度估计偏高，调整后更准确"
     (m,) = store.memory(U)
     assert m.entry.path == "fit" and m.direction == 0 and m.from_value is None
     assert m.to_value is None and m.complexity == len(body.values)

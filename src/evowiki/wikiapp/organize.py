@@ -70,12 +70,12 @@ from evowiki.runtime.llm_calls import (
 )
 from evowiki.sources.cite import CiteIssue
 from evowiki.sources.excerpts import SourceExcerpts
+from evowiki.sources.fingerprints import PageSource
 from evowiki.sources.reader import SourceReader
 from evowiki.teach.contracts import TeachingSpec
 from evowiki.wikiapp.events import (
     PageRecord,
     PageSaved,
-    PageSource,
     PagesTrashed,
     SeriesUpdated,
     WikiEvent,
@@ -227,7 +227,7 @@ def _error(exc: BaseException) -> ErrorEvent:
     if isinstance(exc, (*LLM_UNAVAILABLE, ProviderTransientError)):
         return ErrorEvent(code="llm_unavailable", retryable=retryable(exc), detail=detail)
     if isinstance(exc, BudgetExceededError):
-        return ErrorEvent(code="budget_exceeded", retryable=False, detail=exc.line("这次没有写完"))
+        return ErrorEvent(code="budget_exceeded", retryable=False, detail=exc.line("本次未完成写作"))
     if isinstance(exc, SpecInvalid):
         return ErrorEvent(code="invalid", retryable=False, detail=str(exc)[:500])
     return ErrorEvent(code="llm_failed", retryable=True, detail=detail)

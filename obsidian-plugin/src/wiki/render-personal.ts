@@ -16,7 +16,7 @@
  *   to what it is about;
  * - 资料 (a `.ew-pz-box`, sources/render-sources.ts).
  * 管理偏好 replaces all of it (`‹ 个性化` goes back): each rule with 修改 (inline textarea, 保存 / 取消) and 删除, then
- * 「没采用和撤回的」 with 恢复. Reasons live only behind the circled "?".
+ * 「未采用及已撤回的」 with 恢复. Reasons live only behind the circled "?".
  */
 import { btn, el } from "../ui/ew";
 import { type WikiActions, writeBlocked } from "./actions";
@@ -80,7 +80,7 @@ function entry(title: HTMLElement, open: boolean, toggle: () => void): HTMLButto
   return ent;
 }
 
-/** app.js prefsBox: folded by default; opened, the rules (or 还没有偏好) and 「共 N 条」 + 管理偏好. */
+/** app.js prefsBox: folded by default; opened, the rules (or 暂无偏好) and 「共 N 条」 + 管理偏好. */
 function prefsBox(b: HTMLElement, s: WikiState, a: WikiActions): void {
   const x = el("div", "pz-box");
   x.id = "pz-rules";
@@ -100,7 +100,7 @@ function prefsBox(b: HTMLElement, s: WikiState, a: WikiActions): void {
   x.append(ft);
 }
 
-/** app.js memoriesCard: the groups (read only), one 处理; none open → no card; a failed read → 没能读到，重试 (offline nothing: the sidebar's one banner says it). */
+/** app.js memoriesCard: the groups (read only), one 处理; none open → no card; a failed read → 未能读取，请重试 (offline nothing: the sidebar's one banner says it). */
 function memoriesCard(b: HTMLElement, s: WikiState, a: WikiActions): void {
   const c = s.conflicts;
   const failed = c.kind === "error" ? failLine(s, "conflicts-failed", () => a.reloadConflicts(), "conflicts-reload") : null;

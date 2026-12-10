@@ -27,7 +27,7 @@ from evowiki.wikiapp.revise import KIND
 
 MAX_SOURCES = 5
 PRACTICE_KIND = "page_practice"
-MSG_URL_OR_TEXT = "网址和文字只能给一样"
+MSG_URL_OR_TEXT = "网址和文字只能提供其中一项"
 
 
 class ReviseIn(BaseModel):
@@ -118,7 +118,7 @@ def revise_out(row: ActionRow, names: Names,
     try:
         view = revision_view(row, names)
     except ValueError:                 # a stored draft that no longer validates
-        view, state, detail = None, "failed", detail or "这条草稿读不出来了"
+        view, state, detail = None, "failed", detail or "无法读取该草稿"
     titles = {s.source_id: s.title for s in view.draft.sources} if view is not None else {}
     rec = names.record(view.draft.page_id) if view is not None else None
     stale = (row.status == "proposed" and rec is not None and view is not None

@@ -16,7 +16,7 @@ import { sharedWritesFor, type WritesFeed, type WritesSnapshot, type WritesTrack
 import { BOT_COPY, BOT_KIND, SETTINGS_COPY } from "./bot-copy";
 import { changeKey } from "./change-rows";
 import type { BotAction, BotSettings, PauseUntil, Reaction, SettingsPatch, SourceReviseOut, SuggestionOut } from "./bot-schema";
-import { orphanRevises, reviseProgress, type BotSlot } from "./bot-state";
+import { pendingBotDraft, reviseProgress, type BotSlot } from "./bot-state";
 
 export interface BotHost {
   api: WikiApi;
@@ -47,6 +47,8 @@ export interface BotHost {
   writes?: WritesFeed;
   /** Re-read 个性化 · 活动记录 (a decided action may have rolled a change row back). */
   reloadRsi(): Promise<void> | void;
+  /** A decided action may have written 我的背景 (a fact he said about himself, a rule): the note follows. */
+  profileChanged(): void;
 }
 
 /** While a visible write row is running, its write is read this often (ms); after a failed read, this late. */
@@ -78,7 +80,7 @@ function applyPatch(cur: BotSettings, patch: SettingsPatch): BotSettings {
 }
 
 export class BotController {
-  private readonly seq = { today: 0, engine: 0, actions: 0, recent: 0, chips: new Map<string, number>() };
+  private readonly seq = { today: 0, engine: 0, actions: 0, recent: 0, settings: 0, chips: new Map<string, number>() };
   private readonly flight = new Set<string>();
 
   constructor(private readonly host: BotHost) {}
@@ -129,17 +131,27 @@ export class BotController {
     await Promise.all([today(), this.loadActions(), ...(this.slot.settings.kind === "ready" ? [] : [this.readSettings()])]);
   }
 
-  /** The action ledger, read again (quietly: a failure keeps a list already shown). */
+  /** A failed read of a live draft ends the progress display and offers the Today retry. */
   async loadActions(): Promise<void> {
     const seq = ++this.seq.actions;
     try {
       const list = await this.host.call(() => this.host.api.botActions());
       if (seq === this.seq.actions) {
-        this.put({ actions: { kind: "ready", value: list } });
-        if (orphanRevises(list, this.slot.revise).length > 0) this.scheduleRevise();
+        const revise = { ...this.slot.revise };
+        for (const [id, batch] of Object.entries(revise)) {
+          const loaded = { ...batch, loaded: true };
+          if (reviseProgress(loaded, list).open) revise[id] = loaded;
+          else delete revise[id];
+        }
+        this.put({ actions: { kind: "ready", value: list }, revise });
+        if (list.some((a) => pendingBotDraft(a) && a.revise?.state === "writing")) this.scheduleRevise();
       }
     } catch (e) {
-      if (seq === this.seq.actions && this.slot.actions.kind !== "ready") this.put({ actions: { kind: "error", message: errorText(e) } });
+      if (seq !== this.seq.actions) return;
+      const old = this.slot.actions;
+      if (old.kind !== "ready" || Object.keys(this.slot.revise).length > 0 || old.value.some(pendingBotDraft)) {
+        this.put({ actions: { kind: "error", message: errorText(e) } });
+      }
     }
   }
 
@@ -148,7 +160,7 @@ export class BotController {
     if (!this.canRead()) return;
     const seq = ++this.seq.engine;
     const live = (): boolean => seq === this.seq.engine;
-    await Promise.all([this.loadActions(), this.loadRecent(live), this.readSettings(live)]);
+    await Promise.all([this.loadActions(), this.loadRecent(live), this.readSettings()]);
   }
 
   /** 最近做了什么 (the silent rows are not read); a failure keeps ready rows. */
@@ -183,7 +195,7 @@ export class BotController {
 
   /**
    * The rows' writes are read every WRITES_POLL_MS (on the writes watcher's clock) while a visible 最近做了什么 row is writing
-   * (queued / planning / writing) and 个性化 is on screen; with nothing writing no read is due. Cost and the 「生成中 n/m」 line are painted in place; the panel is redrawn
+   * (queued / planning / writing) and 个性化 is on screen; with nothing writing no read is due. Cost and the 「正在生成 n/m」 line are painted in place; the panel is redrawn
    * only when a write starts, ends or changes state (then the rows are read again: cost, 撤销 and the page's final state come from them).
    */
   schedulePoll(): void {
@@ -258,28 +270,18 @@ export class BotController {
       try { out = await this.host.call(() => this.host.api.reviseFromSource(a.source_id, a.page_ids)); } catch (e) { this.host.notice(errorText(e)); return; }
       const r = await this.react(s.suggestion_id, "accepted");
       if (r.kind === "conflict") await this.refresh();
+      if (r.kind === "ok") this.hide(s.suggestion_id);
       if (out.started.length === 0) { this.host.notice(BOT_COPY.reviseNone); this.hide(s.suggestion_id); return; }
-      this.put({ revise: { ...this.slot.revise, [s.suggestion_id]: { suggestion: s, actionIds: out.started.map((x) => x.action_id), total: out.started.length, loaded: false } } });
+      this.put({ revise: { ...this.slot.revise, [s.suggestion_id]: { suggestion: s, actionIds: out.started.map((x) => x.action_id), loaded: false } } });
       await this.loadActions();
-      this.markLoaded(s.suggestion_id);
-      this.scheduleRevise();
     });
-  }
-  private markLoaded(id: string): void {
-    const b = this.slot.revise[id];
-    if (b !== undefined && !b.loaded) this.put({ revise: { ...this.slot.revise, [id]: { ...b, loaded: true } } });
   }
   /** The ledger is read again every REVISE_POLL_MS while a batch still has a draft being written; a finished batch is dropped. */
   private scheduleRevise(): void {
-    const acts = this.slot.actions.kind === "ready" ? this.slot.actions.value : [];
-    const live = Object.entries(this.slot.revise).filter(([, b]) => reviseProgress(b, acts).open);
-    const gone = Object.keys(this.slot.revise).filter((k) => !live.some(([l]) => l === k));
-    if (gone.length > 0) this.put({ revise: Object.fromEntries(live) });
-    const writing = orphanRevises(acts, this.slot.revise).some((a) => a.revise?.state === "writing");
-    if (this.revisePoll !== null || this.disposed || (live.length === 0 && !writing)) return;
+    if (this.revisePoll !== null || this.disposed) return;
     this.revisePoll = window.setTimeout(() => {
       this.revisePoll = null;
-      void this.loadActions().then(() => this.scheduleRevise());
+      void this.loadActions();
     }, REVISE_POLL_MS);
   }
   /** 去确认: the page of the first draft waiting for 确认替换, in review mode. */
@@ -292,8 +294,16 @@ export class BotController {
     if (pid !== "") this.host.openRevise(pid);
   }
 
-  /** The settings read; a failure keeps ready settings (an error only when none were shown). */
-  private async readSettings(live: () => boolean = () => true): Promise<void> {
+  /** Background reads keep ready settings. Explicit reads in Settings show loading, then the value or the error. */
+  async readSettings(keepLoaded = true): Promise<void> {
+    if (this.disposed) return;
+    const seq = ++this.seq.settings;
+    const live = (): boolean => !this.disposed && seq === this.seq.settings;
+    if (!this.host.configured()) {
+      this.put({ settings: { kind: "error", message: WIKI_COPY.needsSettings } });
+      return;
+    }
+    if (!keepLoaded || this.slot.settings.kind !== "ready") this.put({ settings: { kind: "loading" } });
     try {
       const value = await this.host.call(() => this.host.api.botSettings());
       if (live()) this.put({ settings: { kind: "ready", value } });
@@ -555,6 +565,7 @@ export class BotController {
         const a = await this.host.call(() => this.host.api.botDecide(id, op, expectedHash));
         this.host.notice(op === "approve" ? BOT_COPY.approved(a.detail) : op === "reject" ? BOT_COPY.rejected
           : a.kind === "bot_write" ? BOT_COPY.writeUndone : BOT_COPY.undone);
+        this.host.profileChanged();
       } catch (e) {
         this.host.notice(decideErrorText(e));
       }
@@ -566,7 +577,7 @@ export class BotController {
 
   /** A ledger row was decided outside 个性化 (an assistant card's 确认 / 取消 / 撤销): the ledger and the change list are re-read. */
   async ledgerChanged(): Promise<void> {
-    if (!this.canRead()) return;
+    if (!this.canRead()) { if (this.host.configured()) this.missed = true; return; }
     await Promise.all([this.loadActions(), Promise.resolve(this.host.reloadRsi()), this.loadRecent(), this.readReviewReminder()]);
   }
 

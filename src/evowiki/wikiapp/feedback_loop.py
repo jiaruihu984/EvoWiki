@@ -485,7 +485,7 @@ def undo_feedback(repo: Repo, user_id: str, page_id: str, feedback_id: str, *, n
     if fb is None or fb.page_id != page_id:
         raise LookupError(f"没有这条反馈改动：{feedback_id}")
     if feedback_id in snap.state.feedbacks_undone:
-        raise WikiConflict("这条反馈的改动已经撤回了")
+        raise WikiConflict("这条反馈的改动已经撤回了", code="already_undone")
     cur = snap.state.pages[page_id]
     if _content(cur) != _content(fb.after):
         raise WikiConflict("这一页在这条反馈之后又改过，不能直接撤回")

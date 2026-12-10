@@ -12,8 +12,8 @@
  *
  * Every region carries all its concept nodes from the map's creation (grow.html: the knowledge points grow in at once,
  * grey); each round's evidence colours them (a region's mix = its points' bands); 进入 marks the region expanded and, after
- * FAKE_SPLIT_MS (the demo's 正在把「X」拆成页…), answers its path. The 学习路径 card's edits (reorder / drop / rename / add,
- * and the inverse ops 撤销 sends back: insert …) and a block's page list (move / remove / unremove / add, 拆成多页 = 「X是什么」「X怎么做」 and its undo) answer
+ * FAKE_SPLIT_MS (the demo's 正在将「X」拆分为页面…), answers its path. The 学习路径 card's edits (reorder / drop / rename / add,
+ * and the inverse ops 撤销 sends back: insert …) and a block's page list (move / remove / unremove / add, 拆分为多页 = 「X是什么」「X怎么做」 and its undo) answer
  * at once, as the demo does them.
  *
  * The final map contract: 线性代数 is an existing region of the demo K, so it carries that region's id ("la") and
@@ -101,7 +101,7 @@ export const TOPICS: Record<string, Topic> = {
     },
     round1: [
       { id: "s_id", target: "id", stem: "以前了解过黑壳虾吗？", options: SELF_OPTS("了解，能认出来", "听说过") },
-      { id: "s_wq", target: "wq", stem: "养鱼时测过水吗？", options: [["测过，知道 pH 和氨氮", "know"], ["换过水，没测过", "partly"], ["没有", "dont"], ["说不清", "unsure"]] },
+      { id: "s_wq", target: "wq", stem: "养鱼时测过水吗？", options: [["测过，知道 pH 和氨氮", "know"], ["换过水，没测过", "partly"], ["无", "dont"], ["说不清", "unsure"]] },
       { id: "s_keep", target: "keep", stem: "自己养过鱼或虾吗？", options: [["养过一段时间", "partly"], ["没养过", "dont"], ["说不清", "unsure"]] },
     ],
     quiz: {
@@ -138,7 +138,7 @@ const ROUND2 = { title: "聚焦关键知识", why: "进一步了解你的知识�
 const ROUND3 = { title: "再确认一点", why: "再确认一个关键知识点" };
 
 export const FAKE_ROUND_MS = 900;
-/** big-goal-demo.html enter(): 正在把「X」拆成页… for 900 ms. */
+/** big-goal-demo.html enter(): 正在将「X」拆分为页面… for 900 ms. */
 export const FAKE_SPLIT_MS = 900;
 
 // ---- the chat-first blocks (app.js startBlocks / blocksAct, big-goal-demo.html useBlocks) ----
@@ -202,7 +202,7 @@ function summarize(bands: Band[]): { mix: Partial<Record<Band, number>>; counts:
 }
 
 interface Round { kind: "self" | "quiz"; ids: string[] }
-/** A page row of a planned block (the fake's path): `split` = a part of 拆成多页 (not split again). */
+/** A page row of a planned block (the fake's path): `split` = a part of 拆分为多页 (not split again). */
 interface FakeRow { key: string; title: string; aim: string; exam: number; split: boolean; removed: boolean; parts: string[] | null }
 
 const clone = <T>(x: T): T => structuredClone(x);
@@ -490,12 +490,12 @@ export class FakeGoalApi implements GoalApi {
     return Promise.resolve(this.rowsOut(pathId));
   }
 
-  /** The demo's 拆成多页: 「X是什么」「X怎么做」 take the row's place; the parts are not split again. */
+  /** The demo's 拆分为多页: 「X是什么」「X怎么做」 take the row's place; the parts are not split again. */
   splitRow(pathId: string, pageKey: string): Promise<PathEditOut> {
     const rows = this.paths.get(pathId);
     const x = rows?.find((r) => r.key === pageKey && !r.removed);
     if (!rows || !x) return Promise.reject(new ApiError(404, "no such page"));
-    if (x.split) return Promise.reject(new ApiError(422, "这一页没有对应的点，不能拆成多页"));
+    if (x.split) return Promise.reject(new ApiError(422, "这一页没有对应的点，不能拆分为多页"));
     const parts: FakeRow[] = [`${x.title}是什么`, `${x.title}怎么做`].map((t, k) => ({ key: `${pageKey}.s${k + 1}`, title: t, aim: "", exam: 0, split: true, removed: false, parts: null }));
     x.removed = true; x.parts = parts.map((p) => p.key);
     rows.splice(rows.indexOf(x) + 1, 0, ...parts);

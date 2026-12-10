@@ -176,7 +176,7 @@ def test_the_expected_cards_and_the_strategy_hand_off(world):
     strategy = kinds["strategy_negative"]
     assert (strategy.status, strategy.route, strategy.gate_outcome) == ("handed_off", "rsi", "pass")
     # RSI is off until the user turns it on (settings switch): the Bot runs no cycle
-    assert strategy.gate_detail == "讲解调整设为手动，这次没有自动调整"
+    assert strategy.gate_detail == "讲解调整已设为手动，本次未自动调整"
     assert strategy.run_id == durable.rsi_id(strategy.trigger_id, 0)
     with w.pool.connection() as conn:
         assert conn.execute("select count(*) as n from rsi_cycle where user_id = 'u1'"
@@ -205,7 +205,7 @@ def test_with_a_cycle_on_the_strategy_hand_off_runs_one_of_its_own(world):
     strategy = day1(w)["strategy_negative"]
     assert (strategy.status, strategy.route, strategy.gate_outcome) == ("handed_off", "rsi", "pass")
     # B5c: the Bot ran one cycle of its own (the harness off: no round)
-    assert strategy.gate_detail == "讲解的自动改进没有打开，这次没有改"
+    assert strategy.gate_detail == "讲解自动改进未开启，本次未修改"
     assert strategy.run_id == durable.rsi_id(strategy.trigger_id, 0)
     with w.pool.connection() as conn:
         cyc = conn.execute("select trigger, result ->> 'bot_trigger_id' as t from rsi_cycle "
@@ -312,7 +312,7 @@ def test_a_page_chip_not_interested_the_preference_row_and_its_undo(world):
     [row] = [c for c in changes if c.patch_id == out.preference_action_id]
     assert (row.track, row.status, row.can_undo, row.target) == (
         "G", "personal_accepted", True, "知识库")
-    assert row.summary.startswith("以后少提醒「") and row.why == "你点了「不感兴趣」"
+    assert row.summary.startswith("已减少「") and row.why == "你标记了「不感兴趣」"
 
     undone = ChangeOut.model_validate(w.post(f"/wiki/rsi/patches/{row.patch_id}/undo"))
     assert (undone.status, undone.can_undo) == ("rolled_back", False)

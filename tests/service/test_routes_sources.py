@@ -7,7 +7,7 @@ from evowiki.sources.fetch_url import Fetched, FetchError
 from tests.service.conftest import H, parse_sse, signup
 
 FIX = Path(__file__).parent.parent / "fixtures" / "sources"
-MSG_URL = "打不开这个网址，可以把正文贴进来"
+MSG_URL = "无法打开该网址，请粘贴正文"
 
 
 def upload(client, uid="u1", name="outline.pdf", **extra):
@@ -111,7 +111,7 @@ def test_too_big_413(c, monkeypatch):
     monkeypatch.setenv("EVOWIKI_SOURCE_MAX_MB", "0")
     r = upload(c)
     assert r.status_code == 413
-    assert "文件太大了" in r.json()["detail"]
+    assert "文件过大" in r.json()["detail"]
 
 
 def test_unsupported_415(c):
@@ -335,7 +335,7 @@ def test_text_over_cap_is_chinese_413(c, monkeypatch):
     monkeypatch.setenv("EVOWIKI_SOURCE_MAX_MB", "1")
     r = c.post("/wiki/sources", headers=H("u1"), data={"text": "字" * 500_000})   # 1.5 MB
     assert r.status_code == 413
-    assert r.json()["detail"] == "文件太大了，上限 1 MB"
+    assert r.json()["detail"] == "文件过大，上限为 1 MB"
 
 
 def test_content_length_rejected_before_body(c, monkeypatch):
@@ -344,21 +344,21 @@ def test_content_length_rejected_before_body(c, monkeypatch):
                                          "Content-Type": "multipart/form-data; boundary=x"},
                content=b"")
     assert r.status_code == 413
-    assert "文件太大了" in r.json()["detail"]
+    assert "文件过大" in r.json()["detail"]
 
 
 def test_patch_unknown_is_chinese_404_without_user_id(c):
     r = c.patch("/wiki/sources/nope", headers=H("u1"), json={"title": "a"})
     assert r.status_code == 404
-    assert r.json()["detail"] == "找不到这份资料" and "u1" not in r.text
+    assert r.json()["detail"] == "未找到该资料" and "u1" not in r.text
 
 
 def test_rename_validation_is_chinese(c):
     sid = upload(c).json()["id"]
     r = c.patch(f"/wiki/sources/{sid}", headers=H("u1"), json={"title": " "})
-    assert r.status_code == 422 and "名字不能为空" in r.text
+    assert r.status_code == 422 and "名称不能为空" in r.text
     r = c.patch(f"/wiki/sources/{sid}", headers=H("u1"), json={"title": "x" * 201})
-    assert r.status_code == 422 and "名字太长了" in r.text
+    assert r.status_code == 422 and "名称过长" in r.text
 
 
 def test_file_extension_from_mime(c):
@@ -380,10 +380,10 @@ def test_failed_start_marks_failed_and_503(c, services):
     real = services.sources
     services.sources = Boom()
     r = upload(c)
-    assert r.status_code == 503 and r.json()["detail"] == "资料没能开始整理"
+    assert r.status_code == 503 and r.json()["detail"] == "资料未能开始整理"
     services.sources = real
     listed = c.get("/wiki/sources", headers=H("u1")).json()
-    assert [(s["status"], s["error"]) for s in listed] == [("failed", "资料没能开始整理")]
+    assert [(s["status"], s["error"]) for s in listed] == [("failed", "资料未能开始整理")]
     assert upload(c).status_code == 201      # failed rows do not dedup
 
 
@@ -395,21 +395,21 @@ def test_multipart_text_over_cap_is_chinese_413(c, monkeypatch):
     r = c.post("/wiki/sources", content=body, headers={
         **H("u1"), "Content-Type": "multipart/form-data; boundary=b", "Content-Length": "100"})
     assert r.status_code == 413, r.text
-    assert r.json()["detail"] == "文件太大了，上限 1 MB"
+    assert r.json()["detail"] == "文件过大，上限为 1 MB"
 
 
 def test_multipart_file_over_cap_is_chinese_413(c, monkeypatch):
     monkeypatch.setenv("EVOWIKI_SOURCE_MAX_MB", "1")
     r = c.post("/wiki/sources", headers=H("u1"),
                files={"file": ("a.txt", b"a" * 1_200_000), "title": (None, "t")})
-    assert r.status_code == 413 and "文件太大了" in r.json()["detail"]
+    assert r.status_code == 413 and "文件过大" in r.json()["detail"]
 
 
 def test_multipart_garbage_is_chinese_422(c):
     r = c.post("/wiki/sources", content=b"--b\r\nbroken", headers={
         **H("u1"), "Content-Type": "multipart/form-data; boundary=b"})
     assert r.status_code == 422 and r.json()["detail"] in (
-        "上传的内容读不了，请重新添加", "文件、网址、文字三选一")
+        "无法读取上传的内容，请重新添加", "文件、网址、文字三选一", "请从文件、网址、文字中任选一项")
 
 
 def test_detail_has_the_printed_page_offset_and_the_glossary(c):
@@ -485,7 +485,7 @@ def test_patch_sections_refusals(c):
     with c.app.state.services.pool.connection() as conn:
         store.set_status(conn, "u1", sid, status="reading")
     r = c.patch(url, headers=H("u1"), json=[{"id": a, "title": "x"}])
-    assert r.status_code == 409 and r.json()["detail"] == "资料还在读，读完再改目录"
+    assert r.status_code == 409 and r.json()["detail"] == "资料正在读取，请读取完成后再修改目录"
     with c.app.state.services.pool.connection() as conn:
         store.set_status(conn, "u1", sid, status="partial")
     assert c.patch(url, headers=H("u1"), json=[{"id": a, "title": "x"}]).status_code == 200

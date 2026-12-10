@@ -11,7 +11,8 @@ from evowiki.bot.executors_revise import PageReviseExecutor
 from evowiki.deep.contracts import InteractiveDraft, Probe, RenderCheck
 from evowiki.deep.store import MemoryAssetStore
 from evowiki.sources.cite import CiteIssue
-from evowiki.wikiapp.events import PageRecord, PageSaved, PageSource, WikiEvent
+from evowiki.sources.fingerprints import PageSource
+from evowiki.wikiapp.events import PageRecord, PageSaved, WikiEvent
 from evowiki.wikiapp.page_version import page_fingerprint
 from evowiki.wikiapp.repo import Commit, PgRepo
 from evowiki.wikiapp.revise import KIND, RevisionDraft, RevisionSource
@@ -69,7 +70,7 @@ class Env:
                    "run_id": "run_1", "detail": "",
                    "draft": None if draft is None else draft.model_dump(mode="json"), **extra}
         return self.ledger.propose(
-            "u1", kind=KIND, scope="page_body", source="user", summary=f"按资料改「{rec.title}」",
+            "u1", kind=KIND, scope="page_body", source="user", summary=f"根据资料修改「{rec.title}」",
             why="用了讲义", content=content, key=key, page_id=page_id,
             page_version=page_fingerprint(rec), level="ask")
 
@@ -81,7 +82,7 @@ def env(pool):
 
 def test_a_draft_still_being_written_cannot_be_approved(env):
     row = env.propose(state="writing")
-    with pytest.raises(NotDecidable, match="草稿还在写"):
+    with pytest.raises(NotDecidable, match="草稿仍在生成中"):
         env.ledger.approve("u1", row.action_id)
     assert env.ledger.get("u1", row.action_id).status == "proposed"     # nothing moved
     with pytest.raises(NotDecidable, match="不能带修改后的草稿"):
@@ -92,7 +93,7 @@ def test_a_draft_still_being_written_cannot_be_approved(env):
 def test_a_failed_draft_fails_the_row(env):
     row = env.propose(state="failed")
     out = env.ledger.approve("u1", row.action_id)
-    assert (out.status, out.detail) == ("failed", "这条草稿没写成")
+    assert (out.status, out.detail) == ("failed", "该草稿未能生成")
     assert env.rec().page == page_record().page
 
 
@@ -147,7 +148,7 @@ def test_undo_restores_the_old_page_and_refuses_after_a_later_change(env):
         **env.rec().page.texts, "s2": env.rec().page.texts["s2"].model_copy(
             update={"body": "之后又改"})}})
     env.save(env.rec().model_copy(update={"page": later}))
-    with pytest.raises(NotDecidable, match="这一页之后又改过了，不能撤销"):
+    with pytest.raises(NotDecidable, match="该页面此后已有修改，无法撤销"):
         env.ledger.undo("u1", row2.action_id)
     assert env.rec().page.texts["s2"].body == "之后又改"
     assert env.ledger.get("u1", row2.action_id).status == "executed"
@@ -169,7 +170,7 @@ def test_a_user_note_is_never_changed(env):
                       draft=refine("note1", sec("s1", "x")))
     row = env.propose(draft=d, page_id="note1", key="revise:note")
     out = env.ledger.approve("u1", row.action_id)
-    assert (out.status, out.detail) == ("failed", "这是你自己的笔记，EvoWiki 不改")
+    assert (out.status, out.detail) == ("failed", "这是你的个人笔记，EvoWiki 不会修改")
     assert env.rec("note1").page is None
 
 
@@ -189,7 +190,7 @@ def interactive_draft(env) -> RevisionDraft:
 def test_an_interactive_without_an_asset_store_is_refused(env):
     row = env.propose(draft=interactive_draft(env))
     out = env.ledger.approve("u1", row.action_id)
-    assert (out.status, out.detail) == ("failed", "没有交互资源库，不能提交带交互的草稿")
+    assert (out.status, out.detail) == ("failed", "缺少交互资源库，无法提交包含交互的草稿")
     assert env.rec().page == page_record().page
 
 

@@ -35,10 +35,14 @@ export class DraftDecisions {
 
   get(actionId: string): DraftDecision { return this.m.get(actionId) ?? IDLE; }
 
-  /** Claims the decision for `op`; false while one is already out or it already went through (the click does nothing). */
+  /**
+   * Claims the decision for `op`; false while one is already out or it already went through (the click does nothing).
+   * A decision the server answered with a failed row (the page changed: 确认替换 could not apply) can be made again: its
+   * 重试 writes the draft again.
+   */
   start(actionId: string, op: DraftOp): boolean {
     const d = this.get(actionId);
-    if (d.busy !== null || d.settled !== null) return false;
+    if (d.busy !== null || (d.settled !== null && d.settled.status !== "failed")) return false;
     this.put(actionId, { busy: op, failed: null, settled: null });
     return true;
   }

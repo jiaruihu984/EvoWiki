@@ -6,9 +6,6 @@ import pytest
 from evowiki.agent.text_visuals import has_character_diagram
 from evowiki.agent.tools import ToolResult
 from evowiki.assistant.claims import (
-    NOT_LOOKED,
-    NOTHING_CHANGED,
-    ONLY_DRAFTED,
     ClaimCheck,
     claim_in,
     unbacked_in,
@@ -162,7 +159,7 @@ def test_a_tool_that_changed_something_lets_the_claim_stand():
 def test_a_read_or_a_failed_tool_is_no_evidence(seen):
     check = ClaimCheck()
     check.saw(*seen)
-    assert check.answer("记下了。") == f"记下了。\n\n{NOTHING_CHANGED}" and check.flagged == "记下了。"
+    assert check.answer("记下了。") == "记下了。\n\n（本轮未改动任何内容。）" and check.flagged == "记下了。"
 
 
 def test_after_a_draft_saying_so_is_fine_saying_done_is_not():
@@ -173,9 +170,9 @@ def test_after_a_draft_saying_so_is_fine_saying_done_is_not():
     check.saw(_tool(), ToolResult(content="ok", action=card))
     for fine in ("草稿已经生成，等你确认。", "记下了，等你点卡片确认后生效。"):
         assert check.answer(fine) == fine
-    assert check.answer("好，改好了。") == f"好，改好了。\n\n{ONLY_DRAFTED}"
+    assert check.answer("好，改好了。") == "好，改好了。\n\n（本轮仅生成草稿，确认后生效。）"
     said = "已经把「繁殖」和「疾病」合成一块。"
-    assert check.answer(said) == f"{said}\n\n{ONLY_DRAFTED}"
+    assert check.answer(said) == f"{said}\n\n（本轮仅生成草稿，确认后生效。）"
 
 
 def _answer(deps):
@@ -248,8 +245,8 @@ def test_a_claim_made_again_goes_out_with_the_line_from_code(tmp_path):
     deps, prov, _ = setup(tmp_path, [ChatTurn(text="好，记下了。"), ChatTurn(text="好，记下了。")])
     ev = list(run_turn(deps, INFO, MessageIn(text="记住")))
     assert ev[-1].type == "done" and len(prov.chat_calls) == 2
-    assert _answer(deps) == f"好，记下了。\n\n{NOTHING_CHANGED}"
-    assert NOTHING_CHANGED in "".join(e.text for e in ev if e.type == "text_delta")
+    assert _answer(deps) == "好，记下了。\n\n（本轮未改动任何内容。）"
+    assert "（本轮未改动任何内容。）" in "".join(e.text for e in ev if e.type == "text_delta")
 
 
 class _Card:
@@ -313,7 +310,7 @@ def test_a_read_or_the_figure_in_a_tool_result_backs_it():
 
 def test_a_read_tool_counts_and_a_second_unbacked_reply_goes_out_marked(tmp_path):
     check = ClaimCheck()
-    assert check.answer("我查了，没有。") == f"我查了，没有。\n\n{NOT_LOOKED}"
+    assert check.answer("我查了，没有。") == "我查了，没有。\n\n（本轮未查询此项。）"
     check = ClaimCheck()
     check.saw(_tool("read"), ToolResult(content="读到了"))
     assert check.answer("我查了，没有。") == "我查了，没有。"

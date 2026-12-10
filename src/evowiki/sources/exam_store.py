@@ -106,13 +106,25 @@ def mark_key(item_id: str, day: date, result: str) -> str:
 
 
 def add_mark(conn: psycopg.Connection, user_id: str, item_id: str, result: str, *,
-             day: date, at: datetime) -> bool:
-    """Records one self-report; False when the same key is there already (a resend)."""
+             day: date, at: datetime, choice: Sequence[int] | None = None) -> bool:
+    """Records one report (`choice`: the options picked on the page, -1 = 不知道); False when the
+    same key is there already (a resend)."""
     cur = conn.execute(
-        "insert into source_item_mark (user_id, item_id, mark_key, result, day, at) "
-        "values (%s, %s, %s, %s, %s, %s) on conflict do nothing",
-        (user_id, item_id, mark_key(item_id, day, result), result, day, at))
+        "insert into source_item_mark (user_id, item_id, mark_key, result, day, at, choice) "
+        "values (%s, %s, %s, %s, %s, %s, %s) on conflict do nothing",
+        (user_id, item_id, mark_key(item_id, day, result), result, day, at,
+         list(choice) if choice is not None else None))
     return cur.rowcount == 1
+
+
+def choices_on(conn: psycopg.Connection, user_id: str, item_ids: Sequence[str],
+               day: date) -> dict[str, list[int]]:
+    """item_id -> the options picked on `day` (items answered on the page only)."""
+    if not item_ids:
+        return {}
+    return {r["item_id"]: list(r["choice"]) for r in fetch_all(
+        conn, "select item_id, choice from source_item_mark where user_id = %s and day = %s "
+              "and item_id = any(%s) and choice is not null", (user_id, day, list(item_ids)))}
 
 
 def marks_on(conn: psycopg.Connection, user_id: str, item_ids: Sequence[str],

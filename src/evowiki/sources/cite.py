@@ -56,7 +56,7 @@ DIFFERS_RE = re.compile(r"⟦和资料不同[：:](?P<note>[^⟧]*?)"
 
 
 class CiteSource(Protocol):
-    """A material of the page (`wikiapp.events.PageSource`)."""
+    """A material of the page (`sources.fingerprints.PageSource`)."""
 
     @property
     def source_id(self) -> str: ...

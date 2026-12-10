@@ -2,6 +2,7 @@ import { ApiError, OfflineError } from "./api/errors";
 import type { CreateUserIn, Lang, UserOut } from "./generated/service";
 import type { ConnectionMonitor } from "./connection";
 import { COPY } from "./copy";
+import { tr } from "./i18n";
 import { type EvoWikiSettings, isValidUserId } from "./settings";
 
 /**
@@ -33,7 +34,7 @@ export const DEFAULT_SURVEY = { math: "none", ml: "none", dl: "none" } as const;
 export const langFromLocale = (locale: string): Lang => (locale.trim().toLowerCase().startsWith("zh") ? "zh" : "en");
 
 function errorMessage(e: unknown): string {
-  if (e instanceof OfflineError) return COPY.offline;
+  if (e instanceof OfflineError) return e.timedOut ? tr("api.responseTimeout") : COPY.offline;
   if (e instanceof ApiError) return e.detail;
   return e instanceof Error ? e.message : String(e);
 }
@@ -60,15 +61,15 @@ export class AccountCheck {
   get state(): AccountState { return this._state; }
   subscribe(fn: () => void): () => void { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; }
 
-  async init(): Promise<void> {
+  async init(afterUserCheck?: () => Promise<void>): Promise<void> {
     const t = ++this.token;
     const { userId } = this.d.settings();
-    if (!isValidUserId(userId)) { this.set({ kind: "needs-settings" }); return; }
-    this.set({ kind: "loading" });
     const live = (): boolean => t === this.token;
     let user: UserOut;
     let created = false;
     try {
+      if (!isValidUserId(userId)) { this.set({ kind: "needs-settings" }); return; }
+      this.set({ kind: "loading" });
       user = await this.d.conn.track(this.d.me());
     } catch (e) {
       if (!live()) return;
@@ -90,6 +91,9 @@ export class AccountCheck {
         if (!(e2 instanceof OfflineError)) this.d.registerFailed(COPY.registerFailed(userId, message));
         return;
       }
+    } finally {
+      // Startup can now show the checked account (or its error) before setup waits for user input.
+      if (live() && afterUserCheck) await afterUserCheck();
     }
     if (!live()) return;
     try { await this.d.prepareUser?.(); } catch (e) {

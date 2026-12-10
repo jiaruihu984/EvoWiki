@@ -61,12 +61,12 @@ Svc = Annotated[Services, Depends(get_services)]
 User = Annotated[str, Depends(current_user)]
 router = APIRouter(prefix="/wiki")
 
-MSG_NOT_FOUND = "找不到这份资料"
-MSG_BAD_FORM = "上传的内容读不了，请重新添加"
-MSG_BAD_USE = "不认识这种用途"
-MSG_STILL_READING = "资料还在读，读完再改目录"
-MSG_NO_SECTION = "目录里没有这一节"
-MSG_NO_RETRY = "这份资料不需要重试"
+MSG_NOT_FOUND = "未找到该资料"
+MSG_BAD_FORM = "无法读取上传的内容，请重新添加"
+MSG_BAD_USE = "不支持该用途"
+MSG_STILL_READING = "资料正在读取，请读取完成后再修改目录"
+MSG_NO_SECTION = "目录中不存在该节"
+MSG_NO_RETRY = "该资料无需重试"
 _FORM_OVERHEAD = 1 << 20      # multipart framing and the small fields, on top of the cap
 log = logging.getLogger(__name__)
 _EXT_BY_MIME = {
@@ -317,13 +317,26 @@ def retry_source(source_id: str, svc: Svc, uid: User) -> SourceOut:
     with user_writer(svc.pool, uid) as tx:
         row = _live(tx.conn, uid, source_id)
         late = row.status in ("ready", "partial") and row.progress.get("end") == "error"
-        if row.status != "failed" and not late:
+        if row.status != "failed" and not late and not _run_gone(uid, row):
             raise HTTPException(409, MSG_NO_RETRY)
         ask = material_uses.ask_only(store.uses_of(tx.conn, uid, source_id))
         mode = "ask" if ask else "full"
         job = material_uses.next_run(tx.conn, uid, row, mode=mode)
     _start_next(svc, job)
     return _out(svc, uid, source_id)
+
+
+def _run_gone(uid: str, row) -> bool:
+    """A source still `reading` whose run is no longer queued or running (it crashed past its
+    retries, or an upgrade cancelled it): nothing will finish it, so 重试 may start the next one."""
+    if row.status != "reading":
+        return False
+    from evowiki.agent import dbos_app
+    if not dbos_app.launched():
+        return False
+    from evowiki.sources.runs import workflow_id
+    status = dbos_app.workflow_status(workflow_id(uid, row.source_id, row.run_gen))
+    return status not in ("PENDING", "ENQUEUED")
 
 
 def _start_next(svc: Services, job: ImportJob) -> None:

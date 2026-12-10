@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { ApiError } from "../api/errors";
+import { describe, expect, it, vi } from "vitest";
+import { ApiError, OfflineError } from "../api/errors";
 import { WIKI_COPY } from "./copy";
 import { firstPage, flush, methods, setup, until, view } from "./controller-test-kit";
 import { FakeWikiApi } from "./fake";
@@ -23,7 +23,7 @@ describe("know", () => {
     expect(api.calls[n]?.args).toEqual(["p1", "s3", expect.stringMatching(/^art_[0-9a-f]{24}$/) as string]);
     const v = view(c);
     expect(v.sectionNotes).toEqual({
-      s3: { text: `已折叠「${H3}」，全文还在折叠里（改了 1 段）`, tone: "ok" },
+      s3: { text: `已折叠「${H3}」，全文仍保留在折叠内容中（已修改 1 段）`, tone: "ok" },
     });
     expect(v.status).toEqual(status);
     expect(v.page.sections.find((s) => s.id === "s3")?.folded).toBe(true);
@@ -41,7 +41,7 @@ describe("know", () => {
     const n = api.calls.length;
     await c.know("s1");
     expect(since(api, n)).toEqual(["feedbackKnow", "openPage", "catalog", "kGrid"]);
-    expect(view(c).sectionNotes.s1?.text).toBe("「为什么要标准化」本来就很短，不用折起，已标记为已掌握");
+    expect(view(c).sectionNotes.s1?.text).toBe("「为什么要标准化」内容较短，无需折叠，已标记为已掌握");
     expect(sync.runs).toHaveLength(1);
   });
 
@@ -52,7 +52,7 @@ describe("know", () => {
     api.failNext("feedbackKnow", new ApiError(409, "secret"));
     await c.know("s3");
     expect(since(api, n)).toEqual(["feedbackKnow"]);
-    expect(view(c).sectionNotes.s3).toEqual({ text: "页面刚被别的操作改过，请再试一次。", tone: "error" });
+    expect(view(c).sectionNotes.s3).toEqual({ text: "页面刚被其他操作修改，请重试。", tone: "error" });
     expect(c.state.busy).toBeNull();
   });
 });
@@ -65,7 +65,7 @@ describe("pin / fold", () => {
     await c.togglePin("s4");
     expect(since(api, n)).toEqual(["pin"]);
     expect(api.calls[n]?.args).toEqual(["p1", "s4", true]);
-    expect(view(c).sectionNotes).toEqual({ s4: { text: `已锁定「${H4}」，以后不会被自动改动`, tone: "ok" } });
+    expect(view(c).sectionNotes).toEqual({ s4: { text: `已锁定「${H4}」，后续不会自动修改`, tone: "ok" } });
     expect(view(c).page.sections.find((s) => s.id === "s4")?.pinned).toBe(true);
     await c.know("s4");
     expect(since(api, n)).toEqual(["pin"]);
@@ -130,16 +130,36 @@ describe("rewrite", () => {
     expect(c.writeRun("pg_server")).toBe("stopped");
   });
 
-  it("stopPage: a 404 (the run already ended) still stops; another failure is said and nothing is stopped", async () => {
-    for (const [status, stopped] of [[404, true], [500, false]] as const) {
-      class Refuses extends FakeWikiApi {
-        override cancelRun(pageId: string): Promise<void> { this.calls.push({ method: "cancelRun", args: [pageId] }); return Promise.reject(new ApiError(status, "x")); }
-      }
-      const { c } = setup({ api: new Refuses() });
-      await firstPage(c);
-      expect(await c.stopPage("pg_server")).toBe(stopped);
-      expect(c.writeRun("pg_server")).toBe(stopped ? "stopped" : null);
-    }
+  it("a reloaded page's Stop button keeps the actual failure when the run ends before cancellation", async () => {
+    const { api, c } = setup();
+    await firstPage(c);
+    const page = await api.getPage("p1");
+    vi.spyOn(api, "openPage").mockResolvedValue({ ...page, write: { state: "writing", draft: true, failure: null, progress: null } });
+    await c.followPage("p1");
+    vi.spyOn(api, "cancelRun").mockRejectedValue(new ApiError(404, "already ended"));
+    vi.spyOn(api, "getPage").mockResolvedValue({ ...page, write: { state: "failed", draft: true, failure: "llm_failed", progress: null } });
+    expect(await c.stopPage("p1")).toBe(false);
+    expect(c.writeRun("p1")).toBe("failed");
+  });
+
+  it("a failed cancel leaves the run alone", async () => {
+    const { api, c } = setup();
+    await firstPage(c);
+    vi.spyOn(api, "cancelRun").mockRejectedValue(new ApiError(500, "x"));
+    expect(await c.stopPage("pg_server")).toBe(false);
+    expect(c.writeRun("pg_server")).toBeNull();
+  });
+
+  it("停止 that cannot reach the server still ends the local stream: the page is no longer held busy", async () => {
+    const { api, c } = setup({ delayMs: 15 });
+    await firstPage(c);
+    const p = c.organize();
+    await until(() => c.state.busy?.abortable === true);
+    vi.spyOn(api, "cancelRun").mockRejectedValue(new OfflineError(new Error("ECONNRESET")));
+    const pageId = c.state.page.kind === "open" ? c.state.page.page.page_id : "";
+    expect(await c.stopPage(pageId)).toBe(false);
+    await p;
+    expect(c.state.busy).toBeNull();
   });
 
   it("single-flight: while a write runs, every other page action sends nothing", async () => {
@@ -183,9 +203,24 @@ describe("expand", () => {
     n = api.calls.length;
     await s2.c.expand();
     expect(since(api, n)).toEqual(["expand", "openPage", "catalog", "kGrid"]);
-    expect(view(s2.c).status?.text).toBe("已恢复成完整页；重新展开了「回顾：方差与标准差」「z = ±1 是什么意思」（改了 2 段）");
+    expect(view(s2.c).status?.text).toBe("已恢复为完整页；已重新展开「回顾：方差与标准差」「z = ±1 是什么意思」（已修改 2 段）");
     expect(view(s2.c).page.collapsed).toBe(false);
     expect(s2.sync.runs.map((r) => r.collapsed)).toEqual([true, false]);
+  });
+
+  it("a failed or refused 恢复为完整页 is said in a notice (the note has no status line)", async () => {
+    const { api, c } = setup();
+    await firstPage(c);
+    api.__collapse("p1");
+    const s = setup({ api });
+    await s.c.openWikiPage("p1"); await flush();
+    vi.spyOn(api, "expand").mockRejectedValueOnce(new ApiError(500, "x"));
+    await s.c.expand();
+    expect(s.notices).toHaveLength(1);
+    expect(s.c.state.busy).toBeNull();
+    s.conn.state = "offline";
+    await s.c.expand();
+    expect(s.notices.slice(1)).toEqual([WIKI_COPY.offline]);
   });
 });
 
@@ -242,7 +277,7 @@ describe("guards", () => {
 });
 
 describe("page feedback (the 「⋯」 menu's 太浅了 / 有点难, the feedback dialog)", () => {
-  it("menu 太浅了 / 有点难: one POST feedback for that section (pinned too) → Notice 记下了。; no page re-read", async () => {
+  it("menu 太浅了 / 有点难: one POST feedback for that section (pinned too) → Notice 已记录。; no page re-read", async () => {
     const { api, c, notices } = setup();
     await firstPage(c);
     await c.togglePin("s4");
@@ -270,11 +305,11 @@ describe("page feedback (the 「⋯」 menu's 太浅了 / 有点难, the feedbac
     api.failNext("pageFeedback", new ApiError(422, "这一页没有这一段：s4"));
     await c.feedback("s4", ["too_hard"]);
     expect(since(api, n)).toEqual(["pageFeedback", "openPage"]);
-    expect(notices[notices.length - 1]).toBe("这一段已经不在这一页了。");
+    expect(notices[notices.length - 1]).toBe("该段落已不在此页面中。");
     expect(notices.join("")).not.toContain("s4");
     // The section is gone: the note goes to the status line, not under a section that no longer exists (finding 8).
-    expect(view(c).status).toEqual({ text: "这一段已经不在这一页了。", tone: "error" });
-    expect(view(c).sectionNotes.s4?.text).not.toBe("这一段已经不在这一页了。");
+    expect(view(c).status).toEqual({ text: "该段落已不在此页面中。", tone: "error" });
+    expect(view(c).sectionNotes.s4?.text).not.toBe("该段落已不在此页面中。");
     expect(c.state.busy).toBeNull();
   });
 });

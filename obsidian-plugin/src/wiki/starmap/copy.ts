@@ -11,7 +11,6 @@ export const STAR_COPY = {
   get canvasLabel() { return tr("wiki.starmap.copy.STAR_COPY.canvasLabel.4"); },
   get legendKnown() { return tr("wiki.starmap.copy.STAR_COPY.legendKnown.5"); }, get legendShaky() { return tr("wiki.starmap.copy.STAR_COPY.legendShaky.6"); }, get legendGap() { return tr("wiki.starmap.copy.STAR_COPY.legendGap.7"); },
   /** app.js: the region tip word by the average SCORE of its concepts' bands (> 0.65 / > 0.3). */
-  get regionKnown() { return tr("wiki.starmap.copy.STAR_COPY.regionKnown.8"); }, get regionShaky() { return tr("wiki.starmap.copy.STAR_COPY.regionShaky.9"); }, get regionGap() { return tr("wiki.starmap.copy.STAR_COPY.regionGap.10"); },
   get loading() { return tr("wiki.starmap.copy.STAR_COPY.loading.11"); },
   get retry() { return tr("wiki.starmap.copy.STAR_COPY.retry.12"); },
   get staleNote() { return tr("wiki.starmap.copy.STAR_COPY.staleNote.13"); },

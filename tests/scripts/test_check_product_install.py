@@ -15,7 +15,7 @@ from check_product_install import (
 )
 
 
-@pytest.mark.parametrize("protocol", [1, 2, 4])
+@pytest.mark.parametrize("protocol", [1, 2, 3, 5])
 def test_install_identity_rejects_incompatible_product_protocol(tmp_path, monkeypatch, protocol):
     monkeypatch.setattr("check_product_install.request", lambda *_: {
         "commit": "release", "instance_root": str(tmp_path),
@@ -27,11 +27,11 @@ def test_install_identity_rejects_incompatible_product_protocol(tmp_path, monkey
 
 def test_install_identity_accepts_current_protocol_and_matching_plugin(tmp_path, monkeypatch):
     monkeypatch.setattr("check_product_install.request", lambda _, path: {
-        "commit": "release", "instance_root": str(tmp_path), "protocol_version": 3,
+        "commit": "release", "instance_root": str(tmp_path), "protocol_version": 4,
         "drained": False,
     } if path == "/health" else {"ok": True})
     for folder in (tmp_path / "obsidian-plugin",
-                   tmp_path / ".evowiki-vault/.obsidian/plugins/evowiki"):
+                   tmp_path / "EvoWiki/.obsidian/plugins/evowiki"):
         folder.mkdir(parents=True)
         for name in ("main.js", "manifest.json", "styles.css"):
             (folder / name).write_text("matching release content", encoding="utf-8")
@@ -89,7 +89,7 @@ def test_resume_preserves_original_database_and_rejects_completed_install(tmp_pa
     report = {"ok": False, "root": str(tmp_path), "stages": [{"name": "doctor"}, {"name": "up"}]}
     dest.write_text(json.dumps(report), encoding="utf-8")
     config = {"ANTHROPIC_API_KEY": "ci-local-model-only", "DEEPSEEK_API_KEY": "",
-              "TAVILY_API_KEY": "", "EVOWIKI_VAULT": (tmp_path / ".evowiki-vault").as_posix(),
+              "TAVILY_API_KEY": "", "EVOWIKI_VAULT": (tmp_path / "EvoWiki").as_posix(),
               "EVOWIKI_DATABASE_URL": "postgresql://evowiki_app:@127.0.0.1:15432/postgres"}
     original = "".join(f'{key}={json.dumps(value)}\n' for key, value in config.items())
     (tmp_path / ".env").write_text(original, encoding="utf-8")

@@ -79,7 +79,7 @@ def test_three_unclear_signals_run_one_rsi_cycle(db_url, pool, clock):
         assert runner.calls == [("u1", tid)]
         t = trigger(pool, tid)
         assert (t.kind, t.status, t.gate_detail, t.run_id) == (
-            "strategy_negative", "handed_off", "改了一条讲解规则", durable.rsi_id(tid, 0))
+            "strategy_negative", "handed_off", "已修改一条讲解规则", durable.rsi_id(tid, 0))
         assert rsi_runs(pool) == [(durable.rsi_id(tid, 0), "ok")]
         # the same signals never start a second cycle
         assert check("t2") == []

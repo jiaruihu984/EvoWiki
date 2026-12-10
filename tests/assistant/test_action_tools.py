@@ -209,7 +209,7 @@ def test_split_node_with_parts_shows_them_and_lands_exactly_them(env):
     sp = tool.run({"node": "n4", "parts": parts, "why": "他点名了"}, CTX)
     assert [(i.key, i.title, i.covers) for i in sp.action.items] == [
         ("p1", "刀片磨", "靠刀片打碎"), ("p2", "刀盘磨", "靠刀盘研磨")]
-    assert sp.action.title.endswith("拆成 2 个点")
+    assert sp.action.title.endswith("拆分为 2 个知识点")
     done = env.ledger.approve("u1", sp.action.action_id)
     assert done.status == "executed", done.detail
     assert env.scripts["s"].calls(SPLIT_PURPOSE) == 0
@@ -341,7 +341,7 @@ def test_new_goal_carries_the_attached_materials_and_may_have_no_text(env):
         "goal": "按《线性代数讲义》学", "words": ["按《线性代数讲义》学"], "source_ids": ["s1"],
         "confirm": True}
     assert [b["name"] for b in row.content["blocks"]] == ["向量"]
-    assert row.summary == "「线性代数」分成 1 块"
+    assert row.summary == "将「线性代数」分为 1 块"
     two = tools["new_goal"].run({"goal": "下周考这个", "source_ids": ["s1", "s2", "s1"]}, CTX)
     row2 = env.ledger.get("u1", two.action.action_id)
     assert row2.content["source_ids"] == ["s1", "s2"] and row2.content["goal"] == "下周考这个"
@@ -473,14 +473,14 @@ def test_a_turn_that_calls_split_page_yields_text_an_action_event_and_a_ledger_d
     act = next(e for e in ev if e.type == "action")
     assert act.kind == "page_split" and act.confirm and act.status == "proposed"
     assert [i.title for i in act.items] == ["甲", "乙"]
-    assert act.title == "把「第 2 页」拆成 2 页"
+    assert act.title == "将「第 2 页」拆分为 2 页"
     row = env.ledger.get("u1", act.action_id)
     assert row.status == "proposed" and row.content["confirm"] is True
     st = fold(INFO, deps.store.entries("s1"))
     assert st.messages[-1].actions == (act.action_id,)
     assert [c.action_id for c in st.actions] == [act.action_id]
     # the system prompt of a turn with action tools says drafts are not done
-    assert prov.chat_calls[0].prompt_version.startswith("assistant@v83+core+")   # every Skill
+    assert prov.chat_calls[0].prompt_version.startswith("assistant@v85+core+")   # every Skill
 
 
 def test_a_turn_with_bad_args_has_no_card_and_a_claim_without_a_tool_makes_none(tmp_path, env):
@@ -734,7 +734,7 @@ def test_the_assistant_reads_the_review_cooldown_and_only_while_it_is_in_force(e
     for tool in ("today_plan", "read_reviews", "read_activity"):
         text = reads[tool].run({}, CTX).content
         assert "减少提醒" in text and "前不显示「今日复习」卡" in text, tool
-    assert "以后少提醒复习" in reads["read_activity"].run({}, CTX).content
+    assert "已减少复习提醒" in reads["read_activity"].run({}, CTX).content
     review_react(env.pool, CTX.user_id, "accepted", now=NOW)
     assert "前不显示" not in reads["today_plan"].run({}, CTX).content
     assert r.preference_action_id
@@ -749,6 +749,7 @@ def test_open_review_gives_the_questions_not_the_answers_and_says_what_counts(en
     assert out.error is None
     assert "P(k) 表示什么？" in out.content and "秘密答案" not in out.content
     assert rm.REVIEW_COUNTS in out.content
+    assert "查看答案" in out.content and "选答案" not in out.content   # a recall card is not submitted
 
 
 def _page_round(monkeypatch, n_cards, ctx_page="p"):

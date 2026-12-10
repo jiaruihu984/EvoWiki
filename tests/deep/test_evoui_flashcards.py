@@ -253,16 +253,11 @@ def test_rounds_summary_review_missed_more_and_confetti(browser):
     assert page.locator(".evoui-fc-verdict").inner_text() == "全部记住了"
     assert page.locator(".evoui-fc-round").inner_text() == "第 2 轮 · 复习没记住的"
     assert page.locator("canvas.evoui-confetti").count() == 1
-    f(page, "more").click()
-    assert f(page, "more").is_disabled() and f(page, "more").inner_text() == "已请求更多卡片"
+    assert f(page, "more").count() == 0
     got = events(page)
     att2 = [e for e in got if e.get("attempt") == 2]
     assert [(e["type"], e.get("item"), e.get("response")) for e in att2] == [
         ("item", 1, "know"), ("item", 3, "know"), ("summary", None, None)]
-    req = got[-1]
-    assert {k: req[k] for k in ("type", "block", "node", "what")} == {"type": "request", "block": "blk", "node": "fc",
-                                                                      "what": "more"}
-    BlockEventIn.model_validate(req)
     f(page, "restart").click()                                  # all cards again: attempt 3
     p = node(page)
     assert (p["attempt"], p["round"], p["order"], p["done"]) == (3, "all", [0, 1, 2, 3], True)
@@ -323,9 +318,9 @@ def test_progress_restores_without_events_and_misfits_are_discarded(browser):
     page.close()
     p = saved["nodes"]["fc"]
     assert {k: p[k] for k in ("order", "index", "flipped", "missed", "phase", "round", "attempt", "hint", "hintUsed",
-                              "done", "celebrated", "requested")} == {
+                              "done", "celebrated")} == {
         "order": [0, 1, 2, 3], "index": 2, "flipped": True, "missed": [0], "phase": "cards", "round": "all",
-        "attempt": 1, "hint": False, "hintUsed": [], "done": False, "celebrated": 0, "requested": 0}
+        "attempt": 1, "hint": False, "hintUsed": [], "done": False, "celebrated": 0}
     assert [(x["card"], x["dir"], x["flipped"]) for x in p["history"]] == [(0, "left", False), (1, "right", False)]
 
     again = mount(browser, progress=saved)

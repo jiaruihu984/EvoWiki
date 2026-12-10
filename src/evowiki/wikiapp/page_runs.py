@@ -108,6 +108,9 @@ class PageJob(_Job):
     feedback: FeedbackArgs | None = None
     refine: RefineArgs | None = None
     revise: ReviseArgs | None = None
+    # the page's previous run failed (not stopped): its model calls are keyed by this too, so the
+    # retry draws new replies instead of the recorded ones that led to the failure (`retry_salt`)
+    salt: str | None = None
 
 
 # ---- stream items -----------------------------------------------------------------------------
@@ -181,6 +184,23 @@ class PageRuns(Protocol):
         ...
 
 
+# a run that ended like this was stopped, not failed: 重新写 goes on from its recorded calls
+STOPPED_FAILURES = frozenset({"cancelled", "preempted"})
+
+
+def retry_salt(store: PageRunStore, job: PageJob) -> PageJob:
+    """`job` salted by the page's previous run when that run failed: the gateway's call log would
+    otherwise answer the retry's identical requests with the replies that ended in the failure
+    (a deterministic dead end). A stopped run (停止, preempted) is not salted: 重新写 after 停止
+    reuses its replies (user ruling 2026-10-28)."""
+    if job.salt is not None:
+        return job
+    prev = store.latest_of(job.user_id, [job.page_id]).get(job.page_id)
+    if prev is None or prev.status != "failed" or prev.failure in STOPPED_FAILURES:
+        return job
+    return job.model_copy(update={"salt": f"retry:{prev.run_id}"})
+
+
 def _row_args(job: PageJob) -> dict:
     return {"user_id": job.user_id, "page_id": job.page_id, "kind": job.kind,
             "origin": job.origin, "job": job.model_dump(mode="json"), "now": job.now}
@@ -200,7 +220,7 @@ def _preempt_idle(runs: "PageRuns", job: PageJob) -> None:
     begun run, so the Bot's run is stopped (DBOS cancel; failure `preempted`) and the user's starts
     at once. Discard fences every later page commit. An unfinished first write keeps its already
     committed outline and sections under the writing mark. The Bot writes that page again later
-    (`WriteQueue._stopped` does not count a preempted run as the learner's 「停止」). A run of the
+    (a preempted run does not count as the learner's 「停止」). A run of the
     same page is joined, not stopped; a write the user waits for is never stopped."""
     if job.origin != "open":
         return
@@ -282,6 +302,7 @@ class InlinePageRuns:
 
     def start(self, job: PageJob, deps: "PageDeps", *, attach: bool) -> tuple[str, bool]:
         from evowiki.wikiapp import page_flows
+        job = retry_salt(self.store, job)
         _demote_queued_idle(self, job, attach)
         _preempt_idle(self, job)
         with self._lock:
@@ -402,6 +423,7 @@ class DbosPageRuns:
         if not dbos_app.launched():     # fail closed: never run a page inline in the service
             raise RuntimeError("DBOS is not launched: page runs need the service's durable runtime")
         queue = page_queue()
+        job = retry_salt(self.store, job)
         _demote_queued_idle(self, job, attach)
         _preempt_idle(self, job)
         row, created = self.store.open_run(attach=attach, **_row_args(job))
@@ -434,14 +456,16 @@ class DbosPageRuns:
             return datetime.now(UTC) - row.started_at > NO_WORKFLOW_GRACE
         return st.status in TERMINAL or st.app_version != dbos_app.app_version()
 
-    def sweep(self) -> int:
+    def sweep(self, on_closed: Callable[[PageRunRow], None] | None = None) -> int:
         """After launch (and its recovery): closes every `writing` row that can never finish.
-        Returns how many."""
+        `on_closed(row)`: what else such a row held (a refine run's job). Returns how many."""
         n = 0
         for row in self.store.writing_rows():
             if self._unfinishable(row):
                 self.store.finish(row.run_id, "failed", datetime.now(UTC), failure="unfinishable")
                 log.warning("page run %s can never finish: marked failed", row.run_id)
+                if on_closed is not None:
+                    on_closed(row)
                 n += 1
         return n
 

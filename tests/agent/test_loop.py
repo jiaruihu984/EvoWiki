@@ -405,3 +405,16 @@ def test_an_empty_reply_with_nothing_said_still_fails():
     spec, _ = make_spec()
     with pytest.raises(ProviderOutputError):
         run(spec, Script(reply(tc("echo", text="x")), _empty()))
+
+
+def test_any_tool_failing_the_same_way_three_times_in_a_row_stops():
+    """`("*", 3)`: three calls in a row of one tool with one error end the run; a success or
+    another tool in between starts the count again."""
+    spec, _ = make_spec(stop_on_repeated_error=("*", 3),
+                        limits=LoopLimits(max_tool_calls=20, on_cap="force_answer",
+                                          text_is_answer=True))
+    script = Script(reply(tc("boom", 1)), reply(tc("echo", 2)), reply(tc("boom", 3)),
+                    reply(tc("boom", 4)), reply(tc("boom", 5)), reply(text="never"))
+    _, res = run(spec, script)
+    assert res.stop == "repeated_error" and res.text.startswith("工具出错：")
+    assert len(script.items) == 1

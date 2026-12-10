@@ -7,7 +7,7 @@ import pytest
 
 from evowiki.runtime.llm_calls import PURPOSE_GROUPS
 from evowiki.service import routes_wiki, rsi_runs
-from evowiki.service.rsi_runs import BUSY_DETAIL, cycle_lock, rsi_tick
+from evowiki.service.rsi_runs import cycle_lock, rsi_tick
 from evowiki.store.rsi import PgRsiStore
 from evowiki.teach import infer_paths as ip
 from evowiki.teach.contracts import ChangeOut, InferParams, RsiSettings
@@ -143,7 +143,7 @@ def test_run_accepts_then_undo(wiki, services):
     assert ch.patch_id == pid and ch.status == "personal_accepted" and ch.can_undo
     # plain learner language, no numbers; a fit moves many paths and at most three are named
     assert not any(c.isdigit() for c in ch.summary) and ch.summary.endswith("，还有几项也调了")
-    assert "你比实际" in ch.why
+    assert "估计偏高" in ch.why
     assert ch.signals[1].endswith("道题")
     assert changes(client, "u2") == []
 
@@ -177,7 +177,7 @@ def test_undo_of_a_fit_a_newer_fit_overrides_is_409(client, services):
     rows = {c.patch_id: c for c in changes(client)}
     assert not rows["p1"].can_undo and rows["p2"].can_undo
     r = client.post("/wiki/rsi/patches/p1/undo", headers=H("u1"))
-    assert r.status_code == 409 and r.json()["detail"] == "这项更改现在不能撤销"   # the raw reason (newer fit p2) is logged
+    assert r.status_code == 409 and r.json()["detail"] == "该更改当前无法撤销"   # the raw reason (newer fit p2) is logged
     assert client.post("/wiki/rsi/patches/p2/undo", headers=H("u1")).status_code == 200
     assert client.post("/wiki/rsi/patches/p1/undo", headers=H("u1")).status_code == 200
 
@@ -329,7 +329,7 @@ def test_one_cycle_at_a_time_per_user(wiki, services):
             assert not again
         rsi_tick(services, "u1")                          # due, but busy: skipped
         r = client.post("/wiki/rsi/run", headers=H("u1"))
-        assert r.status_code == 409 and r.json() == {"detail": BUSY_DETAIL, "code": "rsi_busy", "params": {}}
+        assert r.status_code == 409 and r.json() == {"detail": "正在进行改进", "code": "rsi_busy", "params": {}}
         assert client.post("/wiki/rsi/patches/p/undo", headers=H("u1")).status_code == 409
         assert run(client, "u2")["a"] == "too_few_outcomes"   # other users are not blocked
         assert store.cycles("u1") == []

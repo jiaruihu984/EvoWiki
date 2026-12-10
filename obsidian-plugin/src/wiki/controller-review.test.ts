@@ -51,7 +51,7 @@ async function foldedS3(s: Setup): Promise<{ p1: string; p2: string }> {
   return { p1, p2 };
 }
 
-describe("今天复习", () => {
+describe("今日复习", () => {
   it("再来一批: GET more=true, the next batch reviewed in place; the done card offers it only while cards are due", async () => {
     const { c, api } = setup();
     await firstPage(c);
@@ -392,7 +392,7 @@ describe("Task 3 carry-over", () => {
     await c.reloadCatalog();
     expect(c.state.catalog.kind).toBe("ready");
     expect(c.state.catalogNote).toEqual({ text: WIKI_COPY.reloadFailed(errorText(new ApiError(500, "x"))), tone: "error" });
-    expect(c.state.catalogNote?.text).toBe(`没能刷新目录：${WIKI_COPY.failed}`);
+    expect(c.state.catalogNote?.text).toBe(`未能刷新目录：${WIKI_COPY.failed}`);
     await c.reloadCatalog();
     expect(c.state.catalogNote).toBeNull();
   });
@@ -698,7 +698,7 @@ describe("「考考我这页」: the page's cards as the round", () => {
   });
   it("a failed read says so in the card's place; no round starts", async () => {
     const s = await reviewReady();
-    s.api.reviewPage = vi.fn(() => Promise.reject(new ApiError(404, "没有这个页面")));
+    s.api.reviewPage = vi.fn(() => Promise.reject(new ApiError(404, "页面不存在")));
     await s.c.startChatReview("p9");
     expect(s.c.state.review.today.kind).toBe("error");
     expect(s.c.state.review.active).toBe(false);

@@ -80,9 +80,9 @@ def create_session(body: SessionCreateIn, svc: Svc, uid: User) -> SessionCreateO
 MODEL_OFF = "这个模型现在不能用"
 
 
-def model_error(code: str, message: str, *, missing: bool = False, invalid: bool = False):
-    from evowiki.wikiapp.repo import WikiConflict, WikiInvalid
-    exc = (LookupError if missing else WikiInvalid if invalid else WikiConflict)(message)
+def model_error(code: str, message: str, *, missing: bool = False):
+    from evowiki.wikiapp.repo import WikiConflict
+    exc = (LookupError if missing else WikiConflict)(message)
     exc.error_code = code
     exc.public_message = message
     exc.params = {}
@@ -146,9 +146,11 @@ def pick_model(body: ModelIn, svc: Svc, uid: User) -> ModelsOut:
     spec = svc.models.spec(model) if svc.models else None
     if spec is None:
         raise model_error("model_unavailable", "This model is unavailable.")
-    reasoning = body.reasoning if body.reasoning is not None else svc.models.reasoning(model, out.reasoning)
+    reasoning = body.reasoning
+    if reasoning is None:
+        reasoning = out.reasoning if out.reasoning in spec.levels else spec.default_reasoning
     if reasoning not in spec.levels:
-        raise model_error("reasoning_unsupported", "This model does not support this reasoning level.", invalid=True)
+        raise model_error("reasoning_unsupported", "This model does not support this reasoning level.")
     with svc.pool.connection() as conn:
         set_model_choice(conn, uid, AREAS if body.area == "all" else (area,), model, reasoning,
                          now=svc.clock())

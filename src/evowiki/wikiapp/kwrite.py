@@ -87,7 +87,8 @@ def existing_refs(state: WikiState, k: AspectK) -> list[ConceptRef]:
     """The user's named concepts in K definition order, as intake's `existing`."""
     return [ConceptRef(id=c, name=state.names[c].name, aspects=k.aspects(c),
                        prereqs=k.prereqs(c), subitems=_subitems(state, c),
-                       definition=node.definition if (node := state.graph.node(c)) is not None else "")
+                       definition=node.definition if (node := state.graph.node(c)) is not None else "",
+                       atomic=state.names[c].atomic)
             for c in k.concept_ids() if c in state.names]
 
 

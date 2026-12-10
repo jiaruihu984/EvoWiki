@@ -24,16 +24,20 @@ User = Annotated[str, Depends(current_user)]
 
 def rsi_blockers(svc: Services, env: Mapping[str, str] = os.environ) -> list[str]:
     """Use the same deep/judge choices as the harness; no clients or calls."""
+    from dataclasses import replace
+
     from evowiki.harness.judge import JudgeUnavailable, judge_configs, judge_for
     blockers = []
     deep = getattr(svc.deep, "llm", None)
+    judges = judge_configs(env)
     if svc.gateway is None or deep is None:
         blockers.append("learning_model_missing")
-    if not env.get("ANTHROPIC_API_KEY") or importlib.util.find_spec("anthropic") is None:
+    # one vendor (spec §8): the improver and the judge are the user's RSI model, no Anthropic key needed
+    if not judges.same_vendor and (not env.get("ANTHROPIC_API_KEY") or importlib.util.find_spec("anthropic") is None):
         blockers.append("improver_model_missing")
     if deep is not None:
         try:
-            judge_for(deep.config.generator.provider, judge_configs(env))
+            judge_for(deep.config.generator.provider, replace(judges, own=deep.config.generator))
         except JudgeUnavailable:
             blockers.append("judge_model_missing")
     return blockers

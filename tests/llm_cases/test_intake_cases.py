@@ -310,7 +310,7 @@ def test_blocks_call_sees_hub_members_and_the_reuse_rule():
     res = plan_blocks(llm, GOAL, (BACKGROUND,), EXISTING, topics=TOPICS)
     prompt = seen[0][1]
     assert "hub-la 线性代数（包含：c1 矩阵、c2 矩阵乘法）" in prompt
-    assert "如果已有 Wiki 节点，只有内容和范围匹配时才复用，否则创建新块" in prompt
+    assert "如果已有 Wiki 节点，只有内容和范围都一样时才复用，否则创建新块" in prompt
     assert "existing_id：确认复用已有 Wiki 节点时填写其实际 ID" in prompt
     assert [p for p, _ in seen] == [OUTLINE]
     assert res.blocks[0].existing_id == "hub-la"

@@ -32,7 +32,7 @@ export interface WikiActions {
   followup(target: FollowupTarget, choice: FollowupChoice): void;
   /**
    * A due confirmation question: answer it (-1 = 不知道); after a refuted 我学会了, 重新读 (the section that teaches it) or
-   * 还没掌握 (助手 with the question quoted).
+   * 尚未掌握 (助手 with the question quoted).
    */
   answerConfirm(followupId: string, choice: number): void; reteach(followupId: string): void; confirmUnclear(followupId: string): void;
   setReviewPerDay(n: number): void; reloadReview(): void;
@@ -72,8 +72,9 @@ export interface WikiActions {
   botNotInterested(key: string): void;
   /** 去确认 on a 资料更新 card: opens the page of the first draft waiting for 确认替换, in review mode. */
   botGoConfirm(key: string): void;
+  reviseRedraft(id: string, expectedHash: string): void;
   botDecide(id: string, op: "approve" | "reject" | "undo", expectedHash?: string): void;
-  /** 在页面里看 on a materials draft row: open the page in review mode at its first marked section. */
+  /** 在页面中查看 on a materials draft row: open the page in review mode at its first marked section. */
   openRevise(pageId: string): void;
   /** A click on a 活动记录 change: open the page the change is in, at its section (framed) when known. */
   goToChange(pageId: string, sid: string | null): void;
@@ -89,8 +90,7 @@ export interface WikiActions {
   sourceAskDelete(id: string): void; sourceCancelDelete(): void; sourceConfirmDelete(id: string): void;
   /** 添加资料: each file through the same upload as 学点新的 (kept, full import); a refusal is a notice. */
   sourcesAdd(files: File[]): void;
-  inspectSource?: (id: string, title: string) => void;
-  sourceOpen(id: string): void; sourceRetryFollow(id: string): void; sourceRetryImport(id: string): void; sourcesReload(): void;
+  sourceOpen(id: string): void; sourceRetryFollow(id: string): void; sourceRetryImport(id: string): void; sourceRetryExam(id: string): void; sourcesReload(): void;
 }
 
 /**

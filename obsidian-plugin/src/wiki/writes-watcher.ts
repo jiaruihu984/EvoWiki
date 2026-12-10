@@ -56,7 +56,8 @@ export interface NoteChanges extends ChangeCursor {
 
 export interface WatcherHost {
   changes?: NoteChanges & { sync(id: string, valid: () => boolean): Promise<boolean> };
-  api: Pick<WikiApi, "writes" | "files" | "runStream">;
+  wikiChanged?(): void;
+  api: Pick<WikiApi, "writes" | "getPage" | "runStream">;
   /** Conn-tracked, like WikiController.call. */
   call<T>(f: () => Promise<T>): Promise<T>;
   /** Configured, online-able and not disposed: false = nothing is asked. */
@@ -80,11 +81,11 @@ export interface WatcherHost {
   forgetForeground?(pageId: string): void;
 }
 
-interface Follow { ac: AbortController; page: PageOut }
+interface Follow { ac: AbortController }
 
 export function skeleton(f: FileOut): PageOut {
   return {
-    page_id: f.page_id, next_step: null, title: f.title, folder: f.folder, parent_name: f.parent_name, trashed: f.trashed, goal: "",
+    page_id: f.page_id, next_step: null, write: null, title: f.title, folder: f.folder, parent_name: f.parent_name, trashed: f.trashed, goal: "",
     organized: true, source: null, profile: "", assumed: [], sections: [], diff: null, unresolved_conflicts: [],
     conflicts: [], budget_exceeded: false, collapsed: false, can_shelve: false, written_for: "", goal_notes: [], shelf_line: "", done: false, llm_calls: 0, writer: null,
     feedback: null, hand_edit: null, rewriting: false, source_changed: [], sources: [],
@@ -246,6 +247,8 @@ export class WritesWatcher extends WritesClock {
   private first = true;
   private recovering: Promise<void> | null = null;
   private readingChanges = false;
+  /** The graph can follow a new sequence while this batch's note-file sync is still pending. */
+  private seenSeq: number | undefined;
   private readonly subs = new Set<() => void>();
 
   constructor(private readonly host: WatcherHost, now: () => number = () => Date.now()) { super(now); }
@@ -336,6 +339,10 @@ export class WritesWatcher extends WritesClock {
     const active = (): boolean => !this.stopped && generation === this.generation && this.host.active();
     const since = feed.load();
     const batch = await this.host.call(() => feed.changesSince(since ?? 0));
+    if (!active()) return;
+    const previous = this.seenSeq ?? since ?? 0;
+    this.seenSeq = batch.seq;
+    if (batch.seq !== previous) this.host.wikiChanged?.();
     // Recovery may remove an empty, half-written note. Let it finish before listing or syncing its file.
     if (this.recovering) await this.recovering;
     if (!active()) return;
@@ -410,7 +417,7 @@ export class WritesWatcher extends WritesClock {
     const ac = new AbortController();
     let finished = false;
     const valid = (): boolean => !this.stopped && !ac.signal.aborted && !finished && this.identities.get(pageId) === identity && !this.finished.has(pageId) && !this.host.foreground(pageId);
-    const f: Follow = { ac, page: skeleton({ page_id: pageId, title: "", folder: "", parent_name: "", trashed: false, organized: false }) };
+    const f: Follow = { ac };
     this.follows.set(pageId, f);
     this.followed.add(pageId);
     const drop = (): void => { if (this.follows.get(pageId) === f) this.follows.delete(pageId); };
@@ -421,18 +428,30 @@ export class WritesWatcher extends WritesClock {
       drop();
       if (mine && !this.created.has(pageId)) this.followed.delete(pageId);
     };
-    let file: FileOut | undefined;
-    try { file = (await this.host.call(() => this.host.api.files())).find((x) => x.page_id === pageId); } catch (e) {
-      console.warn("EvoWiki: could not read the page's file data", e);
+    let page: PageOut;
+    try { page = await this.host.call(() => this.host.api.getPage(pageId)); } catch (e) {
+      console.warn("EvoWiki: could not read the page being written", e);
       quit();
       return;
     }
-    if (ac.signal.aborted || this.stopped || file === undefined || !this.live.has(pageId) || this.host.foreground(pageId)) {
+    if (!valid() || !this.live.has(pageId)) {
       quit();
       return;
     }
-    f.page = skeleton(file);
-    if (!this.created.has(pageId)) { this.created.add(pageId); this.host.streamed(pageId, f.page, valid); }   // planning: the file and its mark appear
+    if (page.write?.state === "failed" || page.write?.state === "stopped") {
+      drop();
+      this.finished.add(pageId);
+      this.pendingEnd.add(pageId);
+      this.kick();
+      return;
+    }
+    // The read-only GET contains a first write's committed draft. Replay must catch up before
+    // replacing it, including when the stream reconnects in the middle of the same write.
+    const pending = new Set(page.write?.draft ? page.sections.filter((s) => s.role !== "check" && (s.body || s.cue || s.note_body)).map((s) => s.id) : []);
+    if (!this.created.has(pageId) || pending.size > 0) {
+      this.created.add(pageId);
+      this.host.streamed(pageId, page.write?.draft ? shown(page, pending) : page, valid);
+    }
     const state = { streaming: new Map<string, { cue: string; body: string; heading: string | null }>(), written: new Set<string>() };
     const on = (e: OrganizeEvent): void => {
       if (ac.signal.aborted || this.identities.get(pageId) !== identity || this.stopped) return;
@@ -440,18 +459,18 @@ export class WritesWatcher extends WritesClock {
       switch (e.event) {
         case "outline": {
           const d = e.data;
-          f.page = { ...f.page, organized: true, sections: d.sections, profile: d.profile, assumed: d.assumed, source: d.source };
+          page = { ...page, organized: true, sections: d.sections, profile: d.profile, assumed: d.assumed, source: d.source };
           state.streaming.clear();
           state.written.clear();
-          this.host.streamed(pageId, shown(f.page, state.written), valid);
+          if (pending.size === 0) this.host.streamed(pageId, shown(page, state.written), valid);
           return;
         }
         case "section_added": {
-          const rest = f.page.sections.filter((x) => x.id !== e.data.section.id);
+          const rest = page.sections.filter((x) => x.id !== e.data.section.id);
           const after = e.data.after;
           const found = after === null ? 0 : rest.findIndex((x) => x.id === after) + 1;
           const i = after !== null && found === 0 ? rest.length : found;
-          f.page = { ...f.page, sections: [...rest.slice(0, i), e.data.section, ...rest.slice(i)] };
+          page = { ...page, sections: [...rest.slice(0, i), e.data.section, ...rest.slice(i)] };
           return;
         }
         case "section_delta":
@@ -460,13 +479,14 @@ export class WritesWatcher extends WritesClock {
         case "section_done": {
           const sid = e.data.section_id;
           const st = state.streaming.get(sid);
-          f.page = { ...f.page, sections: f.page.sections.map((x): SectionOut => (x.id !== sid ? x : {
+          page = { ...page, sections: page.sections.map((x): SectionOut => (x.id !== sid ? x : {
             ...x, ...(st ? { cue: st.cue, body: st.body, ...(st.heading !== null ? { heading: st.heading } : {}) } : {}),
             ...(e.data.cached ? { changed: "cached" as const } : {}),
           })) };
           state.streaming.delete(sid);
           state.written.add(sid);
-          this.host.streamed(pageId, shown(f.page, state.written), valid);
+          pending.delete(sid);
+          if (pending.size === 0) this.host.streamed(pageId, shown(page, state.written), valid);
           return;
         }
         case "done":

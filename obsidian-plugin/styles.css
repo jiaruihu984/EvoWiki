@@ -10,14 +10,14 @@ body .ew :is(h1,h2,h3,h4,h5,h6,p,ul,ol,li,dl,dt,dd,details,summary,pre,code,labe
 body .ew ::placeholder{all:revert}
 .ew,.evowiki-page{--bg-0:#ffffff; --bg-1:#f6f6f6; --bg-2:#ebebeb; --border:#e0e0e0;
   --tx-1:#222222; --tx-2:#5c5c5c; --tx-3:#8a8a8a; --ph:#a6a6a6; --accent:#1f1f1f; --accent-tx:#ffffff; --accent-soft:#f2f2f2;
-  --known:#2f9e5b; --likely:#6cbf84; --shaky:#d99a1e; --gap:#d9483b; --none:#b8b8b8;
+  --known:#2f9e5b; --likely:#d99a1e; --shaky:#d99a1e; --gap:#d9483b; --none:#b8b8b8;
   --ask:#0f8f8c; --m-none:#dcdcdc; --cloud-bg:#fafafa; --viz-1:#2f6fdf; --viz-2:#e07b2a; --edge:#d2d2d2; --callout:#f3f7f4; --tip:#f3f3f3; --shadow:0 10px 30px rgba(0,0,0,.14); --pg-stripe:rgba(255,255,255,.5);
   --font-ui:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
   --font-text:"Noto Serif SC","Source Han Serif SC","Songti SC",Georgia,serif;
   --font-mono:ui-monospace,"Cascadia Code",Consolas,monospace;}
 .theme-dark .ew,.theme-dark .evowiki-page,.theme-dark.ew{--bg-0:#1e1e1e; --bg-1:#262626; --bg-2:#303030; --border:#363636;
   --tx-1:#dadada; --tx-2:#a3a3a3; --tx-3:#6f6f6f; --ph:#5a5a5a; --accent:#e8e8e8; --accent-tx:#161616; --accent-soft:#2a2a2a;
-  --known:#4cc27a; --likely:#86d39c; --shaky:#e3ad3a; --gap:#ec6a5e; --none:#5a5a5a;
+  --known:#4cc27a; --likely:#e3ad3a; --shaky:#e3ad3a; --gap:#ec6a5e; --none:#5a5a5a;
   --ask:#2ebdb8; --m-none:#3a3a3a; --cloud-bg:#1b1b1b; --viz-1:#6ea2ff; --viz-2:#f2a35c; --edge:#454545; --callout:#1f2a23; --tip:#2a2a2a; --shadow:0 10px 30px rgba(0,0,0,.5); --pg-stripe:rgba(255,255,255,.1);}
 body .ew{background:var(--bg-0);color:var(--tx-1);font:14px/1.6 var(--font-ui)}
 body .ew button{font:inherit;color:inherit}
@@ -131,6 +131,12 @@ body .ew .ew-exans{display:flex;flex-direction:column;gap:2px;background:var(--b
 body .ew .ew-exans .ew-exwhy{color:var(--tx-2);font-size:13px}
 body .ew .ew-exi .ew-btn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-tx);opacity:1}
 body .ew .ew-exi .ew-err{font-size:12.5px;color:var(--gap)}
+/* a graded 真题 is the page's 小测 card (inside the block's gap): the cite after the number, a multi question's picks */
+body .ew .ew-check.ew-exq{margin:0}
+body .ew .ew-check.ew-exq .ew-h .ew-faint{font-weight:400}
+body .ew .ew-check.ew-exq .ew-exwhy{color:var(--tx-2);font-size:13px}
+body .ew .ew-check.ew-exq .ew-err{font-size:12.5px;color:var(--gap)}
+body .ew .ew-check .ew-o[aria-pressed="true"]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--bg-0))}
 body .ew .ew-mynotes h2{font-family:var(--font-ui)}
 body .ew .ew-mynotes .ew-hint{font-family:var(--font-ui);font-size:13px;color:var(--tx-3)}
 body .ew input[type=text],body .ew input[type=password],body .ew textarea,body .ew select{caret-color:var(--tx-1);font:inherit;font-size:14px;color:var(--tx-1);background:var(--bg-1);border:1px solid var(--border);border-radius:6px;padding:6px 9px;box-sizing:border-box;width:100%}
@@ -222,6 +228,7 @@ body .ew .ew-rec b{font-size:13.5px;font-weight:600}
 body .ew .ew-rec span{font-size:12px;color:var(--tx-2)}
 body .ew .ew-rv-src{font-size:12px;color:var(--tx-3)}
 body .ew .ew-rv-q{font-family:var(--font-text);font-size:15px}
+body .ew :is(.ew-rv-q,.ew-stem,.ew-o,.ew-dg-qq,.ew-dg-ob,.ew-exopts) code{font-family:var(--font-monospace);font-size:var(--code-size);background:var(--code-background);border-radius:var(--code-radius);padding:.1em .25em}
 body .ew .ew-rv-answer{max-height:320px;overflow-y:auto;font-family:var(--font-text);line-height:1.7}
 body .ew .ew-rv-answer p{margin:8px 0}
 body .ew .ew-rv-jump{display:block;border:0;background:none;color:var(--accent);cursor:pointer;padding:0;text-align:left;margin:-6px 0 12px;font-size:13px;text-decoration:underline;text-underline-offset:3px}
@@ -625,6 +632,7 @@ body .ew .ew-src-add{position:absolute;left:49px;top:13px;display:grid;place-ite
 body .ew .ew-src-add:hover{color:var(--tx-1);background:var(--bg-1)}
 body .ew .ew-src-add:disabled{opacity:.5;cursor:default}
 body .ew .ew-src-t{overflow-wrap:anywhere}
+body .ew .ew-src-rename{flex:1;min-width:0;width:100%}
 body .ew .ew-src-t .ew-faint{font-size:12px;white-space:nowrap}
 body .ew .ew-src-st.ew-warn{color:var(--shaky)}
 body .ew .ew-src-st.ew-err{color:var(--gap)}
@@ -698,6 +706,8 @@ body .ew .ew-trk ins{color:var(--tx-1);background:color-mix(in srgb,var(--known)
 body .ew .ew-insblk{display:block;text-decoration:none;background:color-mix(in srgb,var(--known) 13%,var(--bg-0));padding:2px 8px;margin:6px 0}
 body .ew .ew-note .ew-insblk .ew-srcnote{margin:4px 0}
 body .ew .ew-note .ew-insblk.ew-prac{padding:10px 12px;margin:12px 0}
+/* 在页面中查看 scrolls a practice draft's block to the top: clear of the sticky draft bar */
+body .ew .ew-insblk{scroll-margin-top:72px}
 body .ew .ew-propcard .ew-subrow{display:flex;align-items:baseline;gap:8px}
 body .ew .ew-propcard .ew-subrow .ew-seepage{margin-left:auto}
 body .ew .ew-propcard .ew-row .ew-retry,body .ew .ew-revbar .ew-rb-acts .ew-retry{color:var(--tx-3);font-size:12px;padding:0}
@@ -811,6 +821,10 @@ body .ew.ew-inline{display:contents}
 .evowiki-page .callout[data-callout="evowiki-known"] .callout-title::after{content:"已掌握";order:-1;font-size:11.5px;color:var(--known);border:1px solid currentColor;border-radius:999px;padding:0 7px;white-space:nowrap}
 .evowiki-page .callout[data-callout="evowiki-known"] .callout-icon,.evowiki-page .callout[data-callout="evowiki-known"] .callout-fold{display:none}
 .evowiki-page .callout[data-callout="evowiki-known"] .callout-title-inner{font-weight:normal;color:var(--tx-2)}
+.evowiki-page .callout[data-callout="evowiki-known"] .evowiki-known-parts{margin-left:auto;display:flex}
+.evowiki-page .callout[data-callout="evowiki-known"] .ew-more{opacity:0;border:0;background:none;color:var(--tx-3);cursor:pointer;border-radius:5px;padding:0 6px;font-size:18px;line-height:1}
+.evowiki-page .callout[data-callout="evowiki-known"] .ew-more:hover{background:var(--bg-2)}
+.evowiki-page .callout[data-callout="evowiki-known"]:hover .ew-more,.evowiki-page .callout[data-callout="evowiki-known"] .ew-more:focus-visible,.evowiki-page .callout[data-callout="evowiki-known"] .ew-more[aria-expanded="true"]{opacity:1}
 .evowiki-page .callout[data-callout="evowiki-known"] .callout-content{font-family:var(--font-text);font-size:15px;padding:0 0 8px;background:none}
 /* Interactive blocks (embedded-html, evoui) in a wiki note: the .ix box; the iframe takes the full width, no border of its own. */
 .evowiki-page .evowiki-embed,.evowiki-page .evowiki-evoui{font-family:var(--font-ui);border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin:18px 0;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.6}
@@ -846,6 +860,10 @@ body:has(.mod-right-split:not(.is-sidedock-collapsed) .workspace-leaf-content[da
 .markdown-preview-view.show-properties.evowiki-page .metadata-container:not(.mod-error){display:none}
 /* Live Preview draws `%% … %%` comments as dimmed text: the evowiki:start / evowiki:end marker lines are hidden. */
 .is-live-preview.evowiki-page .cm-line:has(>.cm-comment-start):not(:has(>:not(.cm-comment))){display:none}
+/* MathJax measures its delimiters and tables for Obsidian's border-box; content-box splits a matrix from its brackets */
+body .ew mjx-container,body .ew mjx-container *{box-sizing:border-box}
+/* a wide formula scrolls sideways only; overflow-x:auto alone also gives it a vertical scrollbar */
+body .ew .ew-amsg mjx-container[display="true"]{overflow-y:hidden}
 /* ===== /T13 ===== */
 .evowiki-muted { color: var(--text-muted); }
 .evowiki-row { display: flex; gap: var(--size-4-1); flex-wrap: wrap; align-items: center; }
@@ -1137,7 +1155,7 @@ body .ew.ew-mapview { position: relative; height: 100%; overflow: hidden; }
 body .ew .ew-bigmap [hidden] { display: none; }
 body .ew .ew-bigmap > .ew-mapstate { position: absolute; left: 16px; right: 16px; top: 50%; transform: translateY(-50%); text-align: center; }
 /* Visible to screen readers and the keyboard, not to the eye: the concept list that stands in for the canvas. */
-.evowiki-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.evowiki-sr-only, body .ew .evowiki-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 /* ===== /T9 ===== */
 /* ===== No Obsidian hover tooltips: Obsidian shows every [aria-label] as a tooltip unless the element's computed
    --no-tooltip is "true". The custom property inherits, so one rule on each of our roots keeps the accessible names
@@ -1837,9 +1855,6 @@ body .ew :is(input,textarea){caret-color:var(--tx-1)}
   --eu-faint:color-mix(in srgb,var(--eu-fg) 32%,transparent)}
 .evowiki-evoui .evoui-pq-btn:focus-visible,.evowiki-evoui .evoui-pq-icon:focus-visible{outline:2px solid var(--eu-fg);outline-offset:2px;border-radius:999px}
 .evowiki-evoui .evoui-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-/* the 真题练习 block has its own heading: the block's and the quiz's titles are not drawn there */
-.ew-examq .evowiki-evoui,.evowiki-page .ew-examq .evowiki-evoui{margin:0;border:0;padding:0}
-.ew-examq .evowiki-evoui .evoui-title,.ew-examq .evowiki-evoui .evoui-pq-title{display:none}
 .evowiki-evoui .evoui:has(> div > .evoui-pq:only-child){border:0;padding:0;gap:8px}
 .evowiki-evoui .evoui:has(> div > .evoui-pq:only-child) > .evoui-title{padding:0 4px}
 .evowiki-evoui .evoui-pq{border:1px solid var(--eu-line);border-radius:24px;background:var(--eu-bg);min-width:0;overflow:hidden}
@@ -1861,7 +1876,7 @@ body .ew :is(input,textarea){caret-color:var(--tx-1)}
 .evowiki-evoui .evoui-pq-hintbtn.on svg{fill:currentColor;fill-opacity:.9}
 .evowiki-evoui .evoui-pq-count{min-width:48px;text-align:center;font-size:14px;color:var(--eu-fg2);font-variant-numeric:tabular-nums;white-space:nowrap}
 .evowiki-evoui .evoui-pq-opts{display:flex;flex-direction:column;gap:4px;padding:0 8px}
-.evowiki-evoui .evoui-pq-opt{display:flex;align-items:flex-start;gap:16px;width:100%;height:auto;min-height:46px;padding:7px 8px;border:0;border-radius:16px;background:none;box-shadow:none;color:var(--eu-fg);font:inherit;text-align:left;cursor:pointer}
+.evowiki-evoui .evoui-pq-opt{display:flex;align-items:flex-start;gap:16px;width:100%;height:auto;min-height:46px;padding:7px 8px;border:0;border-radius:16px;background:none;box-shadow:none;color:var(--eu-fg);font:inherit;text-align:left;white-space:normal;cursor:pointer}
 .evowiki-evoui .evoui-pq-opt:hover:not(:disabled){background:var(--eu-hover)}
 .evowiki-evoui .evoui-pq-opt:disabled{cursor:default;color:var(--eu-fg)}
 .evowiki-evoui .evoui-pq-ind{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--eu-strong); font-size:14px;font-weight:500;line-height:1;color:var(--eu-fg);font-variant-numeric:tabular-nums}
@@ -2023,7 +2038,7 @@ body.theme-dark{--evowiki-laser:#ff6369}
 .evowiki-lecture-mark.box{overflow:visible}
 .evowiki-lecture-mark.box rect{fill:none;stroke:var(--evowiki-laser);stroke-width:2;stroke-dasharray:1}
 .evowiki-lecture-kept{opacity:.5}
-.evowiki-lecture-narration{display:block !important;visibility:visible !important;font-family:var(--font-text) !important;font-size:15px !important;line-height:1.65 !important;color:var(--text-normal);margin:.6em 0 1em;padding:9px 14px;border-left:3px solid var(--evowiki-laser);border-radius:0 8px 8px 0;background:var(--background-secondary)}
+.evowiki-lecture-narration{display:block !important;visibility:visible !important;font-family:var(--font-text) !important;font-size:15px !important;line-height:1.65 !important;color:var(--text-normal);margin:.6em 0 1em;padding:9px 14px;border-left:2px solid var(--background-modifier-border);border-radius:0 8px 8px 0;background:var(--background-secondary)}
 .evowiki-lecture-narration>p{margin:0}
 @media print{.evowiki-lecture-controls,.evowiki-lecture-ink,.evowiki-lecture-narration{display:none !important}.evowiki-lecture-pending{display:revert !important}}
 

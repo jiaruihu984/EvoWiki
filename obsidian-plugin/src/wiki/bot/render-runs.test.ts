@@ -32,7 +32,7 @@ describe("个性化 · 活动记录: a Bot run (app.js logItem)", () => {
     expect(row.querySelector(".ew-cost, .ew-btn.ew-sm")).toBeNull();
     expect(tip(row)).toHaveLength(2);
     expect(tip(row)[0]).toBe("r");
-    expect(tip(row)[1]).toMatch(/ · 开始了$/);
+    expect(tip(row)[1]).toMatch(/ · 已开始$/);
   });
   it("where the title goes: a review run → 今天's review; a card about a page → the page; nothing to open → plain text", () => {
     const r = draw(act({}));
@@ -77,9 +77,9 @@ describe("个性化 · 活动记录: a Bot run (app.js logItem)", () => {
       trigger_id: null, run_id: "wr5", kind: "idle_write", title: "写好了「主成分怎么选」", result: "written", cost_usd: 0.055, suggestion_title: null,
       suggestion_status: null, write: { ...W, ...w }, ...o });
 
-    it("a written page: 创建了「X」页面 (a link to the page), the ? and 撤销", () => {
+    it("a written page: 已创建「X」页面 (a link to the page), the ? and 撤销", () => {
       const { a, row } = draw(wrow());
-      expect(row.querySelector("[data-action=run-go]")?.textContent).toBe("创建了「主成分怎么选」页面");
+      expect(row.querySelector("[data-action=run-go]")?.textContent).toBe("已创建「主成分怎么选」页面");
       row.querySelector<HTMLButtonElement>("[data-action=run-go]")!.click();
       expect(a.goToChange).toHaveBeenCalledExactlyOnceWith("p5", null);
       row.querySelector<HTMLButtonElement>("[data-action=bot-write-undo]")!.click();
@@ -89,22 +89,22 @@ describe("个性化 · 活动记录: a Bot run (app.js logItem)", () => {
     it("its tooltip: the reason, the details (kind, calls, cost), then when · what happened to the page; nothing read from the server", () => {
       const { a, row } = draw(wrow());
       const lines = tip(row);
-      expect(lines.slice(0, 2)).toEqual(["「学会 PCA」路径上的第 3 页还没生成，趁空闲先生成",
-        "空闲时提前生成页面 · 花了 $0.055"]);
-      expect(lines[2]).toMatch(/ · 还没打开$/);
+      expect(lines.slice(0, 2)).toEqual(["「学会 PCA」路径上的第 3 页尚未生成，空闲时提前生成",
+        "空闲时提前生成页面 · 已花费 $0.055"]);
+      expect(lines[2]).toMatch(/ · 尚未打开$/);
       row.querySelector<HTMLElement>(".ew-qtip")!.dispatchEvent(new Event("mouseenter"));
       expect(a.botToggleWhy).not.toHaveBeenCalled();
     });
     it("a user-requested write's tooltip names who asked", () => {
       expect(tip(draw(wrow({ kind: "user_write" }, { opened: true, asked: "新建页面「主成分怎么选」", goal: null, n: null })).row)[0])
-        .toBe("你让助手做的：新建页面「主成分怎么选」");
+        .toBe("你让助手执行：新建页面「主成分怎么选」");
     });
     it("an undone write: struck with 已撤销, no link, no 撤销", () => {
       const { row } = draw(wrow({}, { undone: true, can_undo: false }));
       expect(row.querySelector(".ew-pz-t")?.classList.contains("ew-off")).toBe(true);
       expect(row.querySelector(".ew-pz-tag")?.textContent).toBe("已撤销");
       expect(row.querySelector("[data-action=run-go], [data-action=bot-write-undo]")).toBeNull();
-      expect(tip(row)[2]).toMatch(/ · 你撤销了$/);
+      expect(tip(row)[2]).toMatch(/ · 你已撤销$/);
     });
     it("no 撤销 without a ledger row to undo", () => {
       expect(draw(wrow({}, { action_id: null, can_undo: false })).row.querySelector("[data-action=bot-write-undo]")).toBeNull();
@@ -114,10 +114,10 @@ describe("个性化 · 活动记录: a Bot run (app.js logItem)", () => {
       const { row, x } = draw(wrow({ result: "writing", cost_usd: 0 }, { action_id: null, can_undo: false }), st({ writes: { p5: live } }));
       expect(row.querySelector("[data-action=run-go]")?.textContent).toBe("正在创建「主成分怎么选」页面");
       const line = row.querySelector<HTMLElement>(".ew-muted.ew-wline")!;
-      expect([line.dataset.wrun, line.textContent]).toEqual(["p5", "生成中 2/4"]);
-      expect(tip(row)[1]).toBe("空闲时提前生成页面 · 正在生成 · 已花 $0.033");
+      expect([line.dataset.wrun, line.textContent]).toEqual(["p5", "正在生成 2/4"]);
+      expect(tip(row)[1]).toBe("空闲时提前生成页面 · 正在生成 · 已花费 $0.033");
       paintRunWrites(x, new Map([["p5", { ...live, section: 2 }]]));
-      expect(line.textContent).toBe("生成中 3/4");
+      expect(line.textContent).toBe("正在生成 3/4");
       const q: WriteOut = { ...live, state: "queued", section: null, of: null };
       expect(draw(wrow({ result: "writing" }, { action_id: null, can_undo: false }), st({ writes: { p5: q } })).row.querySelector(".ew-wline")).toBeNull();
     });

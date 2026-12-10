@@ -54,7 +54,7 @@ class Ledger:
 
     def __init__(self, draft_id):
         self.row = type("Row", (), {"action_id": "act_g", "status": "executed", "kind": "goal_new",
-                                    "summary": "「黑壳虾」分成 6 块", "result": {"draft_id": draft_id},
+                                    "summary": "将「黑壳虾」分为 6 块", "result": {"draft_id": draft_id},
                                     "undo": {"draft_id": draft_id}, "content": {},
                                     "session_id": "s1"})()
 
@@ -399,7 +399,7 @@ def test_a_pick_id_that_is_not_the_open_one_is_told_the_open_one(env, tmp_path):
 
 
 def card():
-    return ActionCard(action_id="act_g", kind="goal_new", title="「黑壳虾」分成 6 块",
+    return ActionCard(action_id="act_g", kind="goal_new", title="将「黑壳虾」分为 6 块",
                       status="proposed", confirm=True)
 
 
@@ -424,7 +424,7 @@ def test_a_chat_turn_of_a_session_with_a_goal_waiting_says_so_and_can_start_it(e
     deps, info, store, chat = turn_env(env, tmp_path, start, ledger=Ledger(did))
     session_with_a_confirmed_goal(store)
     ev = list(run_turn(deps, info, MessageIn(text="开始学")))
-    line = WAITING_LINE.format(title="「黑壳虾」分成 6 块", draft_id=did)
+    line = WAITING_LINE.format(title="将「黑壳虾」分为 6 块", draft_id=did)
     assert line in chat.seen[0].messages[-1].text
     assert {"ask_rough", "ask_check"} <= names(chat.seen[0])
     assert [e.kind for e in ev if e.type == "ask"] == ["ask_rough"]

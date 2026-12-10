@@ -265,22 +265,21 @@ def model_server(monkeypatch, pages):
     return calls
 
 
-def test_models_anthropic_reads_all_pages_without_writes_or_runtime(config, monkeypatch):
+def test_models_anthropic_reads_all_pages_without_writes_or_runtime(tmp_path, monkeypatch):
     calls = model_server(monkeypatch, [
         {"data": [{"id": "claude-new"}, {"id": "gpt-other"}], "has_more": True, "last_id": "gpt-other"},
-        {"data": [{"id": "claude-older"}], "has_more": False},
+        {"data": [{"id": "claude-opus-5-5"}], "has_more": False},
     ])
-    before = (config / ".env").read_bytes()
     result = setup.handle({"op": "models", "provider": "anthropic", "api_key": "fake-only"},
-                          config, lambda *_: pytest.fail("metadata cannot restart"))
+                          tmp_path, lambda *_: pytest.fail("metadata cannot restart"))
     assert result["ok"] and result["model_catalog"] == {
-        "provider": "anthropic", "models": ["claude-new", "claude-older"]}
+        "provider": "anthropic", "models": ["claude-new", "claude-opus-5-5"],
+        "levels": {"claude-opus-5-5": setup.reasoning_levels("anthropic", "claude-opus-5-5")}}
     assert calls[0][0] == "https://api.anthropic.com/v1/models?limit=1000"
     assert calls[1][0].endswith("after_id=gpt-other")
     assert calls[0][1]["X-api-key"] == "fake-only"
     assert calls[0][1]["Anthropic-version"] == "2023-06-01"
-    assert (config / ".env").read_bytes() == before
-    assert sorted(p.name for p in config.iterdir()) == [".env"]
+    assert list(tmp_path.iterdir()) == []
     assert "fake-only" not in json.dumps(result)
 
 
@@ -302,11 +301,27 @@ def test_models_openai_protocol_uses_only_selected_provider_saved_key(config, mo
     assert "other-key" not in str(calls)
 
 
+def test_gemini_catalog_returns_chat_models_without_resource_prefix(monkeypatch):
+    model_server(monkeypatch, [{"object": "list", "data": [
+        {"id": "models/gemini-3-flash-preview"},
+        {"id": "models/gemini-2.5-flash-preview-tts"},
+        {"id": "models/gemini-embedding-001"},
+        {"id": "models/gemini-2.5-flash-native-audio-preview"},
+        {"id": "models/gemini-2.5-flash-image"},
+        {"id": "models/gemma-3-27b-it"},
+        {"id": "models/gemini-2.5-flash"},
+    ]}])
+    catalog = setup.discover_models({"op": "models", "provider": "gemini"},
+                                    {"GEMINI_API_KEY": "fake-only"})
+    assert catalog["models"] == ["gemini-3-flash-preview", "gemini-2.5-flash"]
+
+
 def test_custom_models_need_no_selected_model_or_prices(config, monkeypatch):
-    calls = model_server(monkeypatch, [{"data": [{"id": "new-model"}]}])
+    calls = model_server(monkeypatch, [{"data": [{"id": "models/new-model"}]}])
     result = setup.handle({"op": "models", "provider": "openai_compatible", "api_key": "draft-key",
                            "base_url": "http://localhost:1234/v1/"}, config)
     assert result["ok"] and calls[0][0] == "http://localhost:1234/v1/models"
+    assert result["model_catalog"]["models"] == ["models/new-model"]
 
 
 @pytest.mark.parametrize("page", [

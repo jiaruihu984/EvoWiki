@@ -89,6 +89,7 @@ internal static class EvoWikiDesktop
             Item("Restart service", "重启服务", delegate {
                 if (Busy()) return; nextAction = "up"; Begin("down");
             });
+            Item("Update EvoWiki", "更新 EvoWiki", delegate { Begin("update"); });
             menu.Items.Add(new ToolStripSeparator());
             Item("Open vault in Obsidian", "在 Obsidian 打开笔记库", OpenVault);
             Item("Refresh status", "刷新状态", delegate { Begin("status"); });
@@ -112,7 +113,8 @@ internal static class EvoWikiDesktop
         private string Text(string en, string zh) { return chinese ? zh : en; }
         private string ActionName(string action)
         {
-            return action == "up" ? Text("Start service", "启动服务") : action == "down" ? Text("Stop service", "停止服务") : Text("Check status", "检查状态");
+            return action == "up" ? Text("Start service", "启动服务") : action == "down" ? Text("Stop service", "停止服务")
+                : action == "update" ? Text("Update EvoWiki", "更新 EvoWiki") : Text("Check status", "检查状态");
         }
         private void Item(string en, string zh, Action action)
         {
@@ -194,7 +196,8 @@ internal static class EvoWikiDesktop
                 output = process.StandardOutput.ReadToEndAsync(); error = process.StandardError.ReadToEndAsync();
                 operation = action;
                 icon.Text = "EvoWiki: " + ActionName(action);
-                lastStatus = ActionName(action) + Text(" in progress. Downloads can take several minutes.", "中。首次下载可能需要几分钟，请稍候。");
+                lastStatus = action == "update" ? Text("Updating EvoWiki. Downloads can take several minutes.", "正在更新 EvoWiki，下载可能需要几分钟，请稍候。")
+                    : ActionName(action) + Text(" in progress. Downloads can take several minutes.", "中。首次下载可能需要几分钟，请稍候。");
             }
             catch (Exception failure) { Fail(failure.Message); }
         }
@@ -207,26 +210,34 @@ internal static class EvoWikiDesktop
                 if (!process.HasExited || !output.IsCompleted || !error.IsCompleted) return;
                 int code = process.ExitCode;
                 string result = Protect(output.Result + Environment.NewLine + error.Result);
+                // update prints its outcome (updated, already current, or why not) as its last line
+                string outcome = operation == "update" ? LastLine(code == 0 ? output.Result : error.Result) : null;
                 process.Dispose(); process = null;
                 nextHealthCheck = DateTime.MinValue;
                 lastStatus = ActionName(operation) + Text(" finished; exit code ", "结束，退出码 ") + code + Environment.NewLine + result;
                 WriteLog(lastStatus);
-                if (code != 0) { Fail(lastStatus); return; }
+                if (code != 0) { Fail(lastStatus, outcome); return; }
                 if (exitAfterStop) { ExitThread(); return; }
                 if (nextAction != null) { string next = nextAction; nextAction = null; Begin(next); return; }
                 if (operation == "status") ShowStatus();
+                else if (outcome != null) Notify(outcome, false);
                 else Notify(ActionName(operation) + Text(" completed. Right-click the tray icon for controls.", "完成。右键点击托盘图标可查看操作菜单。"), false);
             }
             catch (Exception failure) { Fail(failure.Message); }
         }
-        private void Fail(string detail)
+        private static string LastLine(string text)
+        {
+            string line = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).LastOrDefault(l => l.Length > 0);
+            return line == null ? null : Protect(line);
+        }
+        private void Fail(string detail, string reason = null)
         {
             nextAction = null; exitAfterStop = false;
             if (process != null && process.HasExited) { process.Dispose(); process = null; }
             lastStatus = Protect(detail);
             try { WriteLog(lastStatus); } catch { }
             icon.Text = Text("EvoWiki: operation failed", "EvoWiki：操作失败");
-            Notify(Text("Operation failed. Open status or desktop log; the tray remains available.", "操作失败，托盘将保留。请查看状态或托盘日志。"), true);
+            Notify(reason ?? Text("Operation failed. Open status or desktop log; the tray remains available.", "操作失败，托盘将保留。请查看状态或托盘日志。"), true);
             ShowStatus();
         }
         private static Icon LoadIcon(string name)

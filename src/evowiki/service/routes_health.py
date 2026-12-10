@@ -13,6 +13,7 @@ from psycopg_pool import PoolTimeout
 from pydantic import BaseModel
 
 from evowiki.agent import dbos_app, lifecycle
+from evowiki.release import VERSION
 
 router = APIRouter()
 
@@ -38,8 +39,8 @@ class DrainBody(BaseModel):
 def health(request: Request) -> dict:
     in_flight: InFlight = getattr(request.app.state, "in_flight", None) or (lambda: 0)
     return {"ok": True, "commit": os.environ.get("EVOWIKI_COMMIT", ""), "app_version": dbos_app.APP_VERSION,
-            "instance_root": os.environ.get("EVOWIKI_INSTANCE_ROOT", ""), "protocol_version": 3,
-            "in_flight": int(in_flight()) + request.app.state.request_gate.active, "drained": lifecycle.drained()}
+            "instance_root": os.environ.get("EVOWIKI_INSTANCE_ROOT", ""), "protocol_version": 4,
+            "version": VERSION, "in_flight": int(in_flight()) + request.app.state.request_gate.active, "drained": lifecycle.drained()}
 
 
 @router.get("/health/ready", response_model=None)

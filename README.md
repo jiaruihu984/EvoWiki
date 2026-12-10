@@ -223,7 +223,7 @@ cd EvoWiki
 .\EvoWiki.exe
 ```
 
-EvoWiki 图标出现在右下角托盘后，会自动创建配置和笔记库并下载依赖。首次启动需要几分钟，完成后托盘会弹出通知。
+EvoWiki 图标出现在右下角托盘后，会自动创建配置，在安装目录下创建名为 `EvoWiki` 的笔记库，并下载依赖。首次启动需要几分钟，完成后托盘会弹出通知。
 
 **3. 在 Obsidian 中完成首次设置**
 
@@ -242,7 +242,7 @@ EvoWiki 图标出现在右下角托盘后，会自动创建配置和笔记库并
 | 操作 | 方法 |
 |---|---|
 | 启动、停止、重启，查看日志 | 右键托盘图标 |
-| 升级 | `.\evowiki-cli down`，`git pull --ff-only`，`.\evowiki-cli up` |
+| 更新 | 右键托盘图标，点击「更新 EvoWiki」；或运行 `.\evowiki-cli update` |
 | 查看状态、备份、卸载 | `.\evowiki-cli status` / `backup` / `uninstall` |
 
 备份恢复、卸载、排错和开机自启动见 [运维手册](docs/operations.md)。

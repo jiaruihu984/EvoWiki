@@ -5,12 +5,13 @@
  * note's own text (the post-processor's section info, the editor's document); nothing is written.
  */
 import { RangeSetBuilder, StateEffect, type Extension } from "@codemirror/state";
-import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import { editorLivePreviewField, type MarkdownPostProcessorContext, MarkdownRenderChild } from "obsidian";
 import { el } from "../ui/ew";
+import { WIKI_COPY } from "./copy";
 import { openMenuAt } from "../ui/floating";
 import {
-  createHeadingParts, type HeadingRef, type MenuEntry, menuKey, mountSectionMenu, noteHeadings, docHeadings, type OpenMenu, runSectionAction, sectionMenu,
+  createHeadingParts, type KnownRef, knownMenu, knownRefAt, type HeadingRef, type MenuEntry, menuKey, mountSectionMenu, noteHeadings, docHeadings, type OpenMenu, runSectionAction, sectionMenu,
   type SectionHub, type SectionSource,
 } from "./section-menu";
 import { belowBlock, endLineTo, hasStart, ownedNote } from "./note-doc";
@@ -38,15 +39,22 @@ function viewOf(anchor: HTMLElement): HTMLElement {
 
 /**
  * app.js sectionMenu: a second click on the open menu's button closes it; otherwise `div.ew-menu` role=menu with the
- * entries in order (标记 / hr / 讲法 + 问助手 / hr / 重新组织, 锁定), disabled ones with title 先解除锁定 when locked; placed
+ * entries in order (标记 / hr / 锁定), disabled ones with title 请先解除锁定 when locked; placed
  * where app.js puts it (ui/floating.ts). The focus moves to its first item; arrow keys, Home, End move it; a click
  * outside or Esc closes it.
  */
-export const openSectionMenu: OpenMenu = (button, from, ref) => {
+export const openSectionMenu: OpenMenu = (button, from, ref) => { showMenu(button, from, () => sectionMenu(from.state, ref)); };
+
+/** The menu of a 已掌握 callout (knownMenu), drawn and placed like the section menu. */
+export function openKnownMenu(button: HTMLElement, from: SectionSource, ref: KnownRef): void {
+  showMenu(button, from, () => knownMenu(from.state, ref));
+}
+
+function showMenu(button: HTMLElement, from: SectionSource, build: () => { sid: string; entries: MenuEntry[] } | null): void {
   const wasOpen = button.getAttribute("aria-expanded") === "true";
   closeSectionMenu();
   if (wasOpen) return;
-  const m = sectionMenu(from.state, ref);
+  const m = build();
   if (m === null) return;
   button.setAttribute("aria-expanded", "true");
   const layer = el("div");
@@ -63,9 +71,7 @@ export const openSectionMenu: OpenMenu = (button, from, ref) => {
   };
   const group = (g: MenuEntry["group"]): MenuEntry[] => m.entries.filter((x) => x.group === g);
   for (const e of group("mark")) item(e);
-  menu.append(el("hr"));
-  for (const e of group("ask")) item(e);
-  menu.append(el("hr"));
+  if (group("more").length > 0) menu.append(el("hr"));
   for (const e of group("more")) item(e);
   layer.append(menu);
   const view = viewOf(button);
@@ -80,7 +86,7 @@ export const openSectionMenu: OpenMenu = (button, from, ref) => {
   doc.addEventListener("click", onClick);
   doc.addEventListener("keydown", onKey);
   openOne = { layer, anchor: button, off: () => { stop(); doc.removeEventListener("click", onClick); doc.removeEventListener("keydown", onKey); } };
-};
+}
 
 /** Reading view: a `##` section of a wiki note gets its parts (tags, 「⋯」, 「正在写…」) in and after its heading. */
 export function sectionMenuPostProcessor(hub: SectionHub, open: OpenMenu = openSectionMenu) {
@@ -95,6 +101,64 @@ export function sectionMenuPostProcessor(hub: SectionHub, open: OpenMenu = openS
     ctx.addChild(child);
   };
 }
+
+/**
+ * A 已掌握 callout (`[!evowiki-known]`, a folded section) of a wiki note gets a 「⋯」 in its title with 取消已掌握, in Reading
+ * view and Live Preview alike. Which callout it is is read from the note's text when it is drawn and on every hub
+ * change: Reading view from the section info, Live Preview from the editor the callout sits in.
+ */
+export function knownMenuPostProcessor(hub: SectionHub, open: (b: HTMLElement, from: SectionSource, ref: KnownRef) => void = openKnownMenu) {
+  return (elm: HTMLElement, ctx: MarkdownPostProcessorContext): void => {
+    const callouts = [...(elm.matches(KNOWN_SEL) ? [elm] : []), ...elm.querySelectorAll<HTMLElement>(KNOWN_SEL)];
+    for (const callout of callouts) {
+      const title = callout.querySelector<HTMLElement>(":scope > .callout-title");
+      if (title === null) continue;
+      const ref = (): KnownRef | null => {
+        const info = ctx.getSectionInfo(callout) ?? ctx.getSectionInfo(elm);
+        if (info) return knownRefAt(info.text, info.lineStart);
+        const editor = callout.closest<HTMLElement>(".cm-editor");
+        const view = editor ? EditorView.findFromDOM(editor) : null;
+        if (view === null) return null;
+        let pos: number;
+        try { pos = view.posAtDOM(callout); } catch { return null; }
+        return knownRefAt(view.state.doc.toString(), view.state.doc.lineAt(pos).number - 1);
+      };
+      const b = el("button", "more", "⋯");
+      b.type = "button";
+      b.setAttribute("aria-haspopup", "menu");
+      b.setAttribute("aria-expanded", "false");
+      b.setAttribute("aria-label", WIKI_COPY.sectionMenu);
+      b.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const from = hub.current;
+        const r = ref();
+        if (from !== null && r !== null) open(b, from, r);
+      };
+      // The editor would put the cursor into the callout (its source) on a mouse down in it.
+      b.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); };
+      const host = el("span");
+      host.className = "ew ew-inline evowiki-known-parts";
+      const update = (): void => {
+        const from = hub.current;
+        const r = ref();
+        const show = from !== null && r !== null && knownMenu(from.state, r) !== null;
+        if (show && b.parentElement !== host) host.append(b);
+        if (!show) b.remove();
+      };
+      title.append(host);
+      update();
+      // Live Preview draws the callout before it is in the editor: look again once it is.
+      requestAnimationFrame(update);
+      const child = new MarkdownRenderChild(callout);
+      child.register(hub.subscribe(update));
+      child.register(() => host.remove());
+      ctx.addChild(child);
+    }
+  };
+}
+
+const KNOWN_SEL = '.callout[data-callout="evowiki-known"]';
 
 /** Sent when the controller changes, so the decorations are rebuilt. */
 const redraw = StateEffect.define<null>();

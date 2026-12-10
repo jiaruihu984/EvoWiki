@@ -19,7 +19,7 @@ Windows 11 x64 推荐使用 [README 的安装流程](../README.md#安装)。启�
 
 首次 `up` 会在项目目录中创建 `.env`。可以先启动，然后在 Obsidian 的“首次设置”中配置语言、模型和预算。也可按 `.env.example` 手动填写。不要提交或分享 `.env`。
 
-默认笔记库为 `.evowiki-vault`。要接入已有 Obsidian 库，先用 Obsidian 打开一次，再设置 `EVOWIKI_VAULT` 为绝对路径并重启服务。插件会保留个人笔记；不会覆盖归属另一个实例的托管插件。
+默认笔记库为 `EvoWiki`。要接入已有 Obsidian 库，先用 Obsidian 打开一次，再设置 `EVOWIKI_VAULT` 为绝对路径并重启服务。插件会保留个人笔记；不会覆盖归属另一个实例的托管插件。
 
 每个实例使用独立的数据目录和配置。`/health` 显示实例与提交，`/health/ready` 检查实际就绪条件，`/health/capabilities` 显示可用的模型和选配能力。端口被占用时，启动器会核对进程归属并选择可用端口，将地址同步给插件。
 

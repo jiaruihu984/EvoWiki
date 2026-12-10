@@ -162,7 +162,7 @@ SCOPES: dict[str, tuple[Scope, ...]] = {
 KINDS = tuple(SCOPES)
 # the goal a cheat sheet's page is written under (the organizer reads `PageRecord.goal`)
 SUMMARY_GOAL = "做一页速查：每个点一两行，附公式，再给一个例子，不展开讲解"
-GOAL_NOT_STARTED = "这个目标还没有开始学，不能设置"
+GOAL_NOT_STARTED = "该目标尚未开始学习，无法设置"
 
 
 def action_level(ledger: ActionLedger, user_id: str, kind: str) -> tuple[Level, Scope]:
@@ -178,7 +178,7 @@ def action_level(ledger: ActionLedger, user_id: str, kind: str) -> tuple[Level, 
 def _pages(content: Mapping[str, Any]) -> list[dict[str, Any]]:
     pages = content.get("pages")
     if not isinstance(pages, list) or not pages or not all(isinstance(p, dict) for p in pages):
-        raise ActionRefused("这条动作里没有页面列表")
+        raise ActionRefused("该操作缺少页面列表")
     return pages
 
 
@@ -253,42 +253,42 @@ def revise_pages(content: Mapping[str, Any], draft: Any, *, allow_new: bool,
     `allow_empty` (a 读懂 draft's prerequisites: none to 补 first). Every problem is an
     ActionRefused (nothing else may escape `revise`: it would be a 500)."""
     if not isinstance(draft, Mapping) or not isinstance(draft.get("pages"), list):
-        raise ActionRefused("草稿里没有页面列表")
+        raise ActionRefused("草稿中缺少页面列表")
     old = {p["key"]: p for p in _pages(content) if "key" in p}
     out: list[dict[str, Any]] = []
     for d in draft["pages"]:
         if not isinstance(d, Mapping) or set(d) - {"key", "title", "covers", "isNew"}:
-            raise ActionRefused("草稿里的页面格式不对")
+            raise ActionRefused("草稿中的页面格式有误")
         covers = d.get("covers")
         if covers is not None and not isinstance(covers, str):
-            raise ActionRefused("草稿里的页面格式不对")
+            raise ActionRefused("草稿中的页面格式有误")
         key = d.get("key")
         if key is not None:
             if key not in old:
-                raise ActionRefused(f"草稿里有不认识的页：{key}")
+                raise ActionRefused(f"草稿中有无法识别的页面：{key}")
             if any(p["key"] == key for p in out):
-                raise ActionRefused(f"草稿里同一页出现了两次：{key}")
+                raise ActionRefused(f"草稿中同一页面出现了两次：{key}")
             page = dict(old[key])
             if covers is not None:
                 page["covers"] = covers
             title = d.get("title")
             if rename and title is not None:
                 if not isinstance(title, str) or not title.strip():
-                    raise ActionRefused("改名要给一个名字")
+                    raise ActionRefused("重命名需要提供名称")
                 page["title"] = title.strip()
             out.append(page)
             continue
         title = d.get("title")
         if not allow_new:
-            raise ActionRefused("这条动作只能在已有的页里调整，不能加新页")
+            raise ActionRefused("该操作只能调整已有页面，不能添加新页面")
         if not isinstance(title, str) or not title.strip():
-            raise ActionRefused("新加的页需要一个标题")
+            raise ActionRefused("新页面需要标题")
         n = len(out)
         while (new_key := f"new-{n}") in old or any(p["key"] == new_key for p in out):
             n += 1
         out.append({"key": new_key, "title": title.strip(), "covers": covers or ""})
     if not out and not allow_empty:
-        raise ActionRefused("至少要留一页")
+        raise ActionRefused("至少需保留一页")
     return {**content, "pages": out}
 
 
@@ -298,10 +298,10 @@ def _specs(content: Mapping[str, Any]) -> list[dict[str, Any]]:
     for p in _pages(content):
         title = p.get("title")
         if not isinstance(title, str) or not title.strip():
-            raise ActionRefused("有一页没有标题")
+            raise ActionRefused("有页面缺少标题")
         node = p.get("node_id")
         if node is not None and not isinstance(node, str):
-            raise ActionRefused(f"页面「{title}」的点不对")
+            raise ActionRefused(f"页面「{title}」的知识点有误")
         key = p.get("key")
         out.append({"key": key if isinstance(key, str) else None, "title": title.strip(), "covers": str(p.get("covers") or ""),
                     "node_id": node, "concepts": tuple(p.get("concepts") or ())})
@@ -362,7 +362,7 @@ class _Base:
     def _path(state: WikiState, path_id: Any):
         rec = state.paths.get(path_id) if isinstance(path_id, str) else None
         if rec is None:
-            raise ActionRefused("这条学习路径已经不在了")
+            raise ActionRefused("该学习路径已不存在")
         return rec
 
     @staticmethod
@@ -371,7 +371,7 @@ class _Base:
         `path_fingerprint`, set by whoever proposes). Absent: refused (no fail-open)."""
         seen = content.get("path_seen")
         if seen is None:
-            raise ActionRefused("这条动作没有记下提议时的路径，不能确认它还适用")
+            raise ActionRefused("该操作未记录提议时的路径，无法确认是否仍然适用")
         if seen != path_fingerprint(rec):
             raise ActionRefused("", stale=True)
 
@@ -389,7 +389,7 @@ class _Base:
         for i, sp in enumerate(specs):
             if sp["node_id"] is not None:
                 if graph.node(sp["node_id"]) is None:
-                    raise ActionRefused(f"图谱里没有这个点：{sp['node_id']}")
+                    raise ActionRefused(f"图谱中不存在该知识点：{sp['node_id']}")
                 nodes[i] = sp["node_id"]
             elif with_rows or mode != "summary":   # a teaching page needs a target node, also outside a path (PageSpec refuses none); a summary page has none
                 node = NodeRec(id=new_id("n"), name=sp["title"])   # `covers` is the row's question, not a definition
@@ -453,7 +453,7 @@ class _Base:
     @staticmethod
     def _undo_data(action: ActionRow) -> dict[str, Any]:
         if not action.undo:
-            raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
+            raise ActionRefused("该修改未保存撤销数据，无法撤销")
         return action.undo
 
     @staticmethod
@@ -461,7 +461,7 @@ class _Base:
         for pid in page_ids:
             rec = state.pages.get(pid)
             if rec is not None and rec.done:
-                raise ActionRefused(f"「{rec.title}」已经学完了，不能撤销")
+                raise ActionRefused(f"「{rec.title}」已学完，无法撤销")
 
     @staticmethod
     def _untouched_since(rec, u: dict[str, Any], keys: Iterable[str], *,
@@ -471,12 +471,12 @@ class _Base:
         the order at all (a reorder's undo depends on every row's place)."""
         n = u["edits_after"]
         if len(rec.edits) < n or _prefix(rec)[:n] != u["edits_prefix"]:
-            raise ActionRefused("这条路径之后重新规划过了，不能撤销")
+            raise ActionRefused("该路径此后已重新规划，无法撤销")
         keys = set(keys)
         for e in rec.edits[n:]:
             if (any_order_change and not isinstance(e, SkipEdit)) or e.page_key in keys or (isinstance(e, ReplaceEdit)
                                       and keys & {i.page_key for i in e.items}):
-                raise ActionRefused("后面的路径修改用到了这几页，请先撤销那些修改")
+                raise ActionRefused("后续的路径修改使用了这些页面，请先撤销相应修改")
 
     def _trash_event(self, page_ids: Sequence[str], *, trashed: bool) -> list[WikiEvent]:
         return ([_wev(self._new_id, self._clock(), PagesTrashed(page_ids=tuple(page_ids),
@@ -512,14 +512,14 @@ class _Base:
         used |= {n for rec in snap.state.paths.values() for it in shown(rec)
                  if it.key not in own_keys for n in it.node_ids}
         if clash := used & set(nodes):
-            raise ActionRefused(f"后来别处用到了这几个点：{', '.join(sorted(clash))}，不能撤销")
+            raise ActionRefused(f"这些知识点此后已在其他位置使用：{', '.join(sorted(clash))}，无法撤销")
         try:
             graph = snap.state.graph.updated(
                 nodes=[n for n in snap.state.graph.nodes if n.id not in nodes],
                 relations=[r for r in snap.state.graph.relations
                            if r.src not in nodes and r.dst not in nodes])
         except Exception as exc:         # GraphError: something hangs on a node
-            raise ActionRefused("图谱里后来有东西接在这些点上，不能撤销") from exc
+            raise ActionRefused("图谱中此后有内容连接到这些知识点，无法撤销") from exc
         aspect, wiki = graph_events(snap.state, snap.k, graph, "undone", now=self._clock(),
                                     new_id=self._new_id)
         return list(aspect), list(wiki), graph
@@ -625,7 +625,7 @@ class PageNewExecutor(_Base):
         c = action.content
         mode = c.get("mode", "page")
         if mode not in ("page", "summary"):
-            raise ActionRefused(f"不认识的写法：{mode}")
+            raise ActionRefused(f"无法识别的写法：{mode}")
         try:
             snap = self._repo.load(user_id)
             self._fresh(snap.state, action)
@@ -636,7 +636,7 @@ class PageNewExecutor(_Base):
                 self._path_fresh(rec, c)
                 specs = _without_shown_nodes(rec, specs)      # no stub for a page that is not added
                 if not specs:
-                    raise ActionRefused("这些点在路径上已经有页了")
+                    raise ActionRefused("这些知识点在路径上已有页面")
             new = self._new_pages(
                 snap, specs, taken=_taken(rec) if rec else (), mode=mode,
                 with_rows=rec is not None)
@@ -651,7 +651,7 @@ class PageNewExecutor(_Base):
                         "wiki_event_ids": [e.event_id for e in new.wiki]}
             index = c.get("index")
             if index is not None and (not isinstance(index, int) or index < 0):
-                raise ActionRefused("放页的位置不对")
+                raise ActionRefused("页面位置有误")
             ids = dict(zip((r.page_key for r in new.rows), new.page_ids, strict=True))
             edits: list[PathEdit] = [
                 AddEdit(page_key=r.page_key, title=r.title, node_id=r.node_id, question=r.question,
@@ -660,7 +660,7 @@ class PageNewExecutor(_Base):
             built = build_path_edit(new.graph, rec, edits, by="assistant")
             kept = {e.page_key for e in built.edits[len(rec.edits):]}
             if kept != set(ids):             # cannot happen after the filter: never half-commit
-                raise ActionRefused("路径刚刚变了，这条动作作废")
+                raise ActionRefused("路径已变化，该操作已作废")
             undo = {"path_id": path_id, "keys": list(ids), "page_ids": list(ids.values()),
                     "nodes": list(new.added), "edits_after": len(built.edits),
                     "edits_prefix": _prefix(built)}
@@ -740,7 +740,7 @@ class PageMergeExecutor(_Base):
     def _originals(self, state: WikiState, action: ActionRow) -> list[str]:
         ids = [p["key"] for p in _pages(action.content)]
         if len(ids) < 2:
-            raise ActionRefused("合并至少要两页")
+            raise ActionRefused("合并至少需要两页")
         for pid in ids:
             if pid not in state.pages or pid in state.trashed_pages:
                 raise ActionRefused("", stale=True)
@@ -750,7 +750,7 @@ class PageMergeExecutor(_Base):
         c = action.content
         title = c.get("title")
         if not isinstance(title, str) or not title.strip():
-            raise ActionRefused("合并后的页需要一个标题")
+            raise ActionRefused("合并后的页面需要标题")
         try:
             return self._execute(user_id, action, effect, title.strip())
         except (WikiInvalid, LookupError) as exc:
@@ -764,7 +764,7 @@ class PageMergeExecutor(_Base):
         recs = [snap.state.pages[p] for p in originals]
         concepts = tuple(dict.fromkeys(x for r in recs for x in r.concepts))
         targets = tuple(dict.fromkeys(x for r in recs for x in r.targets))
-        goal = f"把这几页合成一页：{'、'.join(r.title for r in recs)}"
+        goal = f"将以下页面合并为一页：{'、'.join(r.title for r in recs)}"
         # the job's input: the originals as approved (`_fresh` just checked these versions)
         merged_from = tuple(MergedFrom(page_id=r.page_id, title=r.title,
                                        version=page_fingerprint(r), text=merged_text(r))
@@ -872,7 +872,7 @@ class PageMergeExecutor(_Base):
         return {"restored": back, "removed": u["new_page"]}
 
 
-MERGE_CONFLICT = ("合并时{titles}又改过，新页里没有这次改动，所以原页没有移走，两页都留着。"
+MERGE_CONFLICT = ("合并期间{titles}已有修改，新页面未包含这些修改，因此原页面未移除，两页均已保留。"
                   "不要新页可以撤销这次合并。")
 
 
@@ -924,9 +924,9 @@ class PagePracticeExecutor:
         c = action.content
         page_id, kind = c.get("page_id"), c.get("kind")
         if kind not in self.KINDS or not isinstance(page_id, str):
-            raise ActionRefused("这条练习草稿读不出来了，没有保存")
+            raise ActionRefused("无法读取该练习草稿，未保存")
         if self._practice is None:
-            raise ActionRefused("加练习的写作还没有接上")
+            raise ActionRefused("添加练习的写作功能未接入")
         draft = self._practice.compose(user_id, page_id, kind, str(c.get("covers") or ""), key)
         return ({**c, "draft": draft.model_dump(mode="json")}, draft.base_version)
 
@@ -935,21 +935,21 @@ class PagePracticeExecutor:
         c = action.content
         page_id, kind = c.get("page_id"), c.get("kind")
         if kind not in self.KINDS:
-            raise ActionRefused(f"不认识的练习：{kind}")
+            raise ActionRefused(f"无法识别的练习：{kind}")
         if self._practice is None:
-            raise ActionRefused("加练习的写作还没有接上")
+            raise ActionRefused("添加练习的写作功能未接入")
         try:
             draft = PracticeDraft.model_validate(c.get("draft"))
         except ValidationError as exc:
-            raise ActionRefused("这条练习草稿读不出来了，没有保存") from exc
+            raise ActionRefused("无法读取该练习草稿，未保存") from exc
         if draft.page_id != page_id:
-            raise ActionRefused("这条练习草稿读不出来了，没有保存")
+            raise ActionRefused("无法读取该练习草稿，未保存")
         # no page-version check: an added practice goes onto the page as it is now (the writer's
         # `add` refuses only when its section is gone or renamed)
         snap = self._repo.load(user_id)
         rec = snap.state.pages.get(page_id)
         if rec is None or not rec.has_body:
-            raise ActionRefused("这页还没写好，没法加练习")
+            raise ActionRefused("该页面尚未完成写作，无法添加练习")
         try:
             out = self._practice.add(
                 user_id, draft, action.page_version,
@@ -960,9 +960,9 @@ class PagePracticeExecutor:
 
     def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         if not action.undo:
-            raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
+            raise ActionRefused("该修改未保存撤销数据，无法撤销")
         if self._practice is None:
-            raise ActionRefused("加练习的写作还没有接上")
+            raise ActionRefused("添加练习的写作功能未接入")
         action_id = action.action_id
 
         def mark(conn) -> None:
@@ -1010,7 +1010,7 @@ class PathEditExecutor(_Base):
                 raise ActionRefused("", stale=True)
             at = len(rest) if after is None else rest.index(after) + 1
             return [*rest[:at], *keys, *rest[at:]], keys
-        raise ActionRefused(f"不认识的路径修改：{op}")
+        raise ActionRefused(f"无法识别的路径修改：{op}")
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
         c = action.content
@@ -1022,7 +1022,7 @@ class PathEditExecutor(_Base):
             target, moved = self._target(c, current)
             edits = _moves(current, target)
             if not edits:
-                raise ActionRefused("路径已经是这个顺序了")
+                raise ActionRefused("路径已是该顺序")
             built = build_path_edit(snap.state.graph, rec, edits, by="assistant")
             undo = {"path_id": c["path_id"], "before": current, "moved": moved,
                     "edits_after": len(built.edits), "edits_prefix": _prefix(built)}
@@ -1070,7 +1070,7 @@ class _GoalBase:
             if not ids:
                 raise ActionRefused(GOAL_NOT_STARTED)
             return ids
-        raise ActionRefused("这个目标已经不在了")
+        raise ActionRefused("该目标已不存在")
 
     @staticmethod
     def _settings(state: WikiState, gid: str) -> GoalSettings:
@@ -1110,12 +1110,12 @@ class GoalDeadlineExecutor(_GoalBase):
         try:
             deadline = date.fromisoformat(str(c.get("deadline")))
         except ValueError as exc:
-            raise ActionRefused("截止日期要写成 年-月-日") from exc
+            raise ActionRefused("截止日期格式需为 年-月-日") from exc
         now = self._clock()
         with self._pool.connection() as conn:
             zone = ZoneInfo(store.get_settings(conn, user_id).timezone)
         if deadline < now.astimezone(zone).date():
-            raise ActionRefused("这个日期已经过了")
+            raise ActionRefused("该日期已过")
         try:
             snap = self._repo.load(user_id)
             ids = self._goal_ids(snap.state, c.get("goal_id"))
@@ -1129,7 +1129,7 @@ class GoalDeadlineExecutor(_GoalBase):
                               "before": {"deadline": _jsonable(cur.deadline)}}
                 new.append(cur.model_copy(update={"deadline": deadline}))
             if not new:
-                raise ActionRefused("这个目标已经是这个截止日期了")
+                raise ActionRefused("该目标已是此截止日期")
             commit_paths(self._repo, snap, {}, now=now, new_id=self._new_id,
                          source="assistant", wiki=tuple(self._events(new)),
                          extra=[effect, _write_undo(action, {"goals": goals})])
@@ -1140,14 +1140,14 @@ class GoalDeadlineExecutor(_GoalBase):
 
     def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         if not action.undo:
-            raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
+            raise ActionRefused("该修改未保存撤销数据，无法撤销")
         try:
             snap = self._repo.load(user_id)
             back: list[GoalSettings] = []
             for gid, g in action.undo["goals"].items():
                 cur = self._settings(snap.state, gid)
                 if _jsonable(cur.deadline) != g["deadline"]:
-                    raise ActionRefused("这个目标的截止日期之后又改过了，不能撤销")
+                    raise ActionRefused("该目标的截止日期此后已有修改，无法撤销")
                 before = g["before"]["deadline"]
                 back.append(cur.model_copy(update={
                     "deadline": date.fromisoformat(before) if before else None}))
@@ -1172,9 +1172,9 @@ class GoalLimitsExecutor(_GoalBase):
         snap = self._repo.load(user_id)
         m = snap.state.maps.get(goal_id) if isinstance(goal_id, str) else None
         if m is None:
-            raise ActionRefused("这个目标已经不在了")
+            raise ActionRefused("该目标已不存在")
         if before is not None and m.limits != before:
-            raise ActionRefused("这个目标的条件之后又改过了，不能撤销")
+            raise ActionRefused("该目标的条件此后已有修改，无法撤销")
         evs = [_wev(self._new_id, self._clock(), GoalMapSaved(
             record=m.model_copy(update={"limits": after}), action="edited"))]
         writes = list(extra)
@@ -1187,14 +1187,14 @@ class GoalLimitsExecutor(_GoalBase):
         c = action.content
         limits = c.get("limits")
         if not isinstance(limits, list) or not all(isinstance(x, str) for x in limits):
-            raise ActionRefused("这个目标的条件不对")
+            raise ActionRefused("该目标的条件有误")
         after = tuple(x.strip() for x in limits if x.strip())
         self._save(user_id, c.get("goal_id"), None, after, [effect], undo=action)
         return {"goal_id": c.get("goal_id"), "limits": list(after)}
 
     def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         if not action.undo:
-            raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
+            raise ActionRefused("该修改未保存撤销数据，无法撤销")
         u = action.undo
         self._save(user_id, u["goal_id"], tuple(u["after"]), tuple(u["limits"]),
                    [self._mark(action)])
@@ -1222,7 +1222,7 @@ class PathBlocksExecutor(_GoalBase):
 
     def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         if not action.undo:
-            raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
+            raise ActionRefused("该修改未保存撤销数据，无法撤销")
         u = action.undo
         try:
             edit_map(self._repo, user_id, u["goal_id"], TypeAdapter(list[MapEditOpIn]).validate_python(u["ops"]),
@@ -1247,14 +1247,14 @@ class GoalPauseExecutor(_GoalBase):
         c = action.content
         paused = c.get("paused")
         if not isinstance(paused, bool):
-            raise ActionRefused("要说明是暂停还是继续")
+            raise ActionRefused("请说明是暂停还是继续")
         now = self._clock()
         with self._pool.connection() as conn, conn.transaction():
             ids = self._goal_ids(self._repo.load(user_id).state, c.get("goal_id"))
             parked = bot_goals.parked(conn, user_id)
             todo = [g for g in ids if (g in parked) != paused]
             if not todo:
-                raise ActionRefused("这个目标已经是暂停的" if paused else "这个目标没有暂停")
+                raise ActionRefused("该目标已暂停" if paused else "该目标未暂停")
             for g in todo:
                 (bot_goals.park if paused else bot_goals.resume)(conn, user_id, g, now)
             store.set_action_undo(conn, action.action_id, {"goals": todo, "paused": paused})
@@ -1263,11 +1263,11 @@ class GoalPauseExecutor(_GoalBase):
 
     def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         if not action.undo:
-            raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
+            raise ActionRefused("该修改未保存撤销数据，无法撤销")
         u, now = action.undo, self._clock()
         parked = bot_goals.parked(conn, user_id)
         if any((g in parked) != u["paused"] for g in u["goals"]):
-            raise ActionRefused("这个目标之后又改过了，不能撤销")
+            raise ActionRefused("该目标此后已有修改，无法撤销")
         for g in u["goals"]:
             (bot_goals.resume if u["paused"] else bot_goals.park)(conn, user_id, g, now)
         self._mark(action)(conn)
@@ -1275,7 +1275,7 @@ class GoalPauseExecutor(_GoalBase):
 
 
 # a goal_new row with neither blocks nor a reading plan (the chat always proposes one of them)
-NO_BLOCKS = "这条目标还没分好块，请在聊天里重新说一遍想学什么"
+NO_BLOCKS = "该目标尚未完成分块，请在对话中重新描述想学的内容"
 
 
 class GoalNewExecutor(_GoalBase):
@@ -1314,7 +1314,7 @@ class GoalNewExecutor(_GoalBase):
         card's edits are stored as they happen: `ActionLedger.edit_draft`), not at confirm."""
         blocks = _blocks_of(action.content)
         if blocks is None:
-            raise NotDecidable("这类动作不能带修改后的草稿批准")
+            raise NotDecidable("此类操作不支持在批准时附带修改后的草稿")
         levels, draft = _draft_levels(draft)
         content = revise_pages(action.content, draft, allow_new=True, rename=True,
                                allow_empty="reading" in action.content)
@@ -1339,7 +1339,7 @@ class GoalNewExecutor(_GoalBase):
             out.append(b)
         names = [norm_name(b["name"]) for b in out]
         if len(set(names)) != len(names):      # 加一块 with a name the draft already has
-            raise ActionRefused("已经有这一块了")
+            raise ActionRefused("该分块已存在")
         return {**content, "blocks": out,
                 "pages": [{"key": b["key"], "title": b["name"], "covers": "、".join(b["covers"]),
                            "level": b["level"]} for b in out]}
@@ -1350,30 +1350,30 @@ class GoalNewExecutor(_GoalBase):
         source_ids = c.get("source_ids") or []
         if not isinstance(goal, str) or not isinstance(source_ids, list) or not all(
                 isinstance(x, str) for x in source_ids):
-            raise ActionRefused("这条目标的内容不对")
+            raise ActionRefused("该目标的内容有误")
         if not goal.strip() and not source_ids:
-            raise ActionRefused("要说明想学什么")
+            raise ActionRefused("请说明想学的内容")
         # a draft left waiting (an older card, another conversation): confirming it must not make the goal twice
         title = c.get("title")
         if not source_ids and not c.get("again") and same_goal(
                 self._repo.load(user_id).state, goal, title if isinstance(title, str) else "") is not None:
-            raise ActionRefused("已经有这个目标了，这张卡片不用再确认")
+            raise ActionRefused("该目标已存在，无需再确认此卡片")
         reading = c.get("reading")
         plan = None
         if reading is not None:              # 读懂这篇: the plan the chat made (§3.3)
             try:
                 plan = ReadingPlan.model_validate(reading)
             except ValidationError as exc:
-                raise ActionRefused("这条带读的内容不对") from exc
+                raise ActionRefused("该带读内容有误") from exc
             if source_ids != [plan.source_id]:
-                raise ActionRefused("这条带读的内容不对")
+                raise ActionRefused("该带读内容有误")
         blocks = _blocks_of(c)
         if "blocks" in c and not blocks and not (plan is not None and c["blocks"] == []):
-            raise ActionRefused("这条目标的分块不对")
+            raise ActionRefused("该目标的分块有误")
         if plan is None and not blocks:      # a row from before chat-first blocks: none is made
             raise ActionRefused(NO_BLOCKS)
         if source_ids and self._pool is None:
-            raise ActionRefused("资料现在读不到，没法按它开目标")
+            raise ActionRefused("当前无法读取资料，无法据此创建目标")
         try:                                # an unusable material says so, before the model check
             load_materials(self._pool, user_id, source_ids)
         except GoalSourceError as exc:
@@ -1433,12 +1433,12 @@ class GoalNewExecutor(_GoalBase):
         for field in ("path_id", "map_id", "page_id"):
             out[field] = getattr(res, field)
         if res.source_note:             # the goal is made; a material's full import did not start
-            out["note"] = "目标建好了，但资料没能开始整理"
+            out["note"] = "目标已创建，但资料未能开始整理"
         return out
 
     def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         if not action.undo:
-            raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
+            raise ActionRefused("该修改未保存撤销数据，无法撤销")
         draft_id = action.undo["draft_id"]
         snap = self._repo.load(user_id)
         draft = snap.state.drafts.get(draft_id)
@@ -1450,7 +1450,7 @@ class GoalNewExecutor(_GoalBase):
             goal_ids = {x for x in made if isinstance(x, str) and x
                         and (x in snap.state.maps or x in snap.state.paths)}
             if not goal_ids:
-                raise ActionRefused("这个目标是之前就有的，没有新建的东西可以撤销")
+                raise ActionRefused("该目标此前已存在，没有可撤销的新建内容")
         else:
             goal_ids = {draft.map_id} if draft.map_id else set()
             for ev in self._repo.wiki_events_of(user_id, {"draft_closed"}):
@@ -1504,7 +1504,7 @@ class PathEditRouter:
             return self.bot
         if op in ASSISTANT_PATH_OPS:
             return self.assistant
-        raise ActionRefused(f"不认识的路径修改：{op}")
+        raise ActionRefused(f"无法识别的路径修改：{op}")
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
         return self._for(action).execute(user_id, action, effect)
@@ -1518,7 +1518,7 @@ class PathEditRouter:
     def revise(self, action: ActionRow, draft: Any) -> dict[str, Any]:
         revise = getattr(self._for(action), "revise", None)
         if revise is None:
-            raise NotDecidable("这类动作不能带修改后的草稿批准")
+            raise NotDecidable("此类操作不支持在批准时附带修改后的草稿")
         return revise(action, draft)
 
     def decided(self, user_id: str, action: ActionRow) -> None:
@@ -1548,7 +1548,7 @@ class SourceUseExecutor:
         c = action.content
         source_id, use = c.get("source_id"), c.get("use")
         if not isinstance(source_id, str) or use not in ("exam", "learn", "understand"):
-            raise ActionRefused("要说明是哪份资料、记成什么用处")
+            raise ActionRefused("请说明是哪份资料及其用途")
         def write(conn, use_id: str) -> None:      # in the use's transaction
             store.set_action_undo(conn, action.action_id, {"use_id": use_id})
             effect(conn)
@@ -1557,13 +1557,13 @@ class SourceUseExecutor:
                                    self._clock(), source_events.source_added,
                                    session_id=c.get("session_id"), effect=write)
         except LookupError as e:
-            raise ActionRefused("没有这份资料，或者已经删掉了") from e
+            raise ActionRefused("资料不存在或已删除") from e
         except (uses.StillReading, uses.ReadFailed) as e:
             raise ActionRefused(e.detail) from e
         except uses.RunNotStarted:             # the use is recorded (and the row executed with it)
             # even the durable retries could not be scheduled: a plain failure, no button named
             return {"source_id": source_id, "use": use,
-                    "note": "资料没能开始整理"}
+                    "note": "资料未能开始整理"}
         return {"source_id": source_id, "use": use, "use_id": added.use_id}
 
     def rejected(self, user_id: str, action: ActionRow) -> None:
@@ -1573,11 +1573,11 @@ class SourceUseExecutor:
         from evowiki.sources import store as sources_store
         from evowiki.store.locks import user_writer
         if not action.undo:
-            raise ActionRefused("这条修改没有保存撤销数据，不能撤销")
+            raise ActionRefused("该修改未保存撤销数据，无法撤销")
         use_id = action.undo["use_id"]
         with user_writer(self._pool, user_id) as tx:
             if not sources_store.delete_use(tx.conn, user_id, use_id):
-                raise ActionRefused("这份资料的这个用处已经不在了")
+                raise ActionRefused("该资料的此用途已不存在")
             store.set_action_status(tx.conn, action.action_id, status="undone", at=self._clock(),
                                     from_statuses=("executed",))
         return {"use_id": use_id}

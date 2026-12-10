@@ -25,6 +25,7 @@ from evowiki.llm.providers import ProviderBusyError, ProviderTimeoutError, notic
 from evowiki.llm.usage import BudgetExceededError
 from evowiki.memory.forget import ForgetUnavailable
 from evowiki.memory.tombstone import LedgerError
+from evowiki.release import VERSION
 from evowiki.rules.authority import RuleAuthorityError
 from evowiki.runtime.llm_calls import LLMFailed, LLMUnavailable
 from evowiki.service import (
@@ -163,9 +164,13 @@ def create_app(services: Services) -> FastAPI:
         if rt is not None:
             from evowiki.service.deps import page_deps
             a = services.assistant
+            from evowiki.service.refine_runs import fail_swept_job
             deps = page_deps(services)
+            sweep = getattr(services.runs, "sweep", None)
             await run_in_threadpool(functools.partial(
-                rt.start, deps, sweep=getattr(services.runs, "sweep", None),
+                rt.start, deps,
+                sweep=None if sweep is None else functools.partial(
+                    sweep, on_closed=functools.partial(fail_swept_job, services)),
                 assistant=a if a is not None and a.durable else None))
         # vectors of an older embedding model are re-embedded in the background (only with the
         # durable runtime, i.e. the real service; tests call `reembed_stale` directly)
@@ -216,7 +221,7 @@ def create_app(services: Services) -> FastAPI:
             if rt is not None:
                 await run_in_threadpool(rt.stop)
 
-    app = FastAPI(title="EvoWiki", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="EvoWiki", version=VERSION, lifespan=lifespan)
     app.state.services = services
     # False until the forget reconcile passed (set in lifespan); no delete flow wired: open
     app.state.memory_ready = getattr(services, "forget", None) is None
@@ -316,4 +321,13 @@ def create_app(services: Services) -> FastAPI:
         assert isinstance(exc, Answered)
         return exc.response
     app.add_exception_handler(Answered, answered)   # a stream route that answers without a stream
+
+    async def unexpected(request: Request, exc: Exception) -> Response:
+        # what no handler above maps (a bug): the same JSON shape as every other error, so the
+        # client shows its line instead of failing to parse a plain-text 500; the cause is logged
+        log.error("%s %s → 500", request.method, request.url.path, exc_info=exc)
+        return JSONResponse(status_code=500, content={
+            "code": "internal", "params": {},
+            "detail": tr("The action failed. Try again.", lang=_request_language(request))})
+    app.add_exception_handler(Exception, unexpected)
     return app

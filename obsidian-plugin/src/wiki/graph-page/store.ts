@@ -16,7 +16,7 @@ export interface GraphSource {
   split(nodeId: string): Promise<unknown>;
   want(nodeId: string, mapId: string): Promise<unknown>;
   editPath(pathId: string, edit: PathEditIn): Promise<unknown>;
-  /** 拆成多页 (POST /wiki/paths/{id}/rows/{key}/split) and its undo. */
+  /** 拆分为多页 (POST /wiki/paths/{id}/rows/{key}/split) and its undo. */
   splitRow(pathId: string, pageKey: string): Promise<unknown>;
   undoSplitRow(pathId: string, pageKey: string, changeId: string): Promise<unknown>;
   /** The live page writes (the shared background watcher's last answer of GET /wiki/writes); absent = no live rows. */
@@ -98,7 +98,7 @@ export class GraphStore {
     await this.refresh();
   }
 
-  /** 拆成多页: the row is replaced by one row per part and the graph grew them; resolves to the undo token. */
+  /** 拆分为多页: the row is replaced by one row per part and the graph grew them; resolves to the undo token. */
   async splitRow(pathId: string, pageKey: string): Promise<PathEditOut> {
     const out = parsePathEdit(await this.source.splitRow(pathId, pageKey));
     this.setPath(pathId, out.path);
@@ -148,6 +148,6 @@ export class GraphStore {
     const changed = next.graph !== this._state.graph;
     this._state = next;
     for (const fn of [...this.subs]) fn();
-    if (this.announce && changed && next.graph !== null) graphBus.emit();
+    if (this.announce && changed && next.graph !== null) graphBus.emit(this);
   }
 }

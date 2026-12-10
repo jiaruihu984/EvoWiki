@@ -98,7 +98,7 @@ def test_default_is_canonical_and_explicit_removed_choice_is_preserved_for_rejec
     assert choice.current(None) == default_model(config)
     assert choice.current("removed/model") == "removed/model"
     assert choice.reasoning("removed/model", "high") is None
-    assert choice.reasoning(default_model(config), "not-supported") == choice.spec(default_model(config)).default_reasoning
+    assert choice.reasoning(default_model(config), "not-supported") is None
 
 
 @pytest.mark.parametrize("message,reason", [

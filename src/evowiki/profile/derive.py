@@ -40,7 +40,7 @@ def _step(s: StepOut, language: str = "zh") -> str:
                 "failed": f"Retry writing {page}", "start_page": f"Start {page}",
                 "enter_block": f"Start learning {block}", "diagnosis": "Take the initial assessment"}.get(s.kind, "")
     page, block = f"「{s.title}」" if s.title else "下一页", f"「{s.region_name}」" if s.region_name else "下一块"
-    return {"read": f"接着读{page}", "writing": f"{page}正在写", "failed": f"{page}没写成，要重写",
+    return {"read": f"接着读{page}", "writing": f"{page}正在写", "failed": f"重写{page}",
             "start_page": f"开始{page}", "enter_block": f"开始学习{block}", "diagnosis": "先做摸底",
             }.get(s.kind, "")
 
@@ -51,14 +51,14 @@ def _where(g: GoalProgressOut, language: str = "zh") -> str:
             return f"{g.goal}: completed"
         line = (f"{g.goal}: {g.pages_done} of {g.pages_total} pages completed"
                 if g.pages_total else f"{g.goal}: not started")
-        if g.step.region_name and g.step.kind != "enter_block":
+        if g.step.region_name and g.step.kind != "enter_block" and g.step.region_name != g.step.title:
             line += f'; currently in “{g.step.region_name}”'
         nxt = _step(g.step, language)
         return f"{line}; next: {nxt}" if nxt else line
     if g.state == "done":
         return f"{g.goal}：学完了"
     line = f"{g.goal}：{g.pages_total} 页里学完 {g.pages_done} 页" if g.pages_total else f"{g.goal}：还没开始"
-    if g.step.region_name and g.step.kind != "enter_block":
+    if g.step.region_name and g.step.kind != "enter_block" and g.step.region_name != g.step.title:
         line += f"，现在在「{g.step.region_name}」"
     nxt = _step(g.step)
     return f"{line}，下一步：{nxt}" if nxt else line

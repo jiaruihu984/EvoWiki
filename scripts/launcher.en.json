@@ -232,5 +232,20 @@
   "保留其他目录或无法确认归属的 EvoWiki 自启动任务": "Keeping the EvoWiki startup task: it belongs to another directory or its ownership cannot be verified.",
   "本实例自启动任务：移除": "This instance startup task: remove",
   "托盘仍在执行启动或控制命令；请等待操作结束后重试卸载": "The tray is still running a startup or control command. Wait for it to finish, then retry uninstall.",
-  "无法停止本实例托盘；请退出托盘后重试卸载": "Could not stop this instance tray. Exit the tray, then retry uninstall."
+  "无法停止本实例托盘；请退出托盘后重试卸载": "Could not stop this instance tray. Exit the tray, then retry uninstall.",
+  "找不到 Git；请按 README 安装后重试": "Git was not found. Install it as described in the README and retry.",
+  "{p0} 不是用 git clone 安装的目录，无法自动更新；请按 README 用 git clone 重新安装": "{p0} was not installed with git clone and cannot update itself. Reinstall it with git clone as described in the README.",
+  "当前分支没有对应的远程分支，无法自动更新；请在 EvoWiki 目录运行 git status 查看": "The current branch has no remote branch to update from. Run git status in the EvoWiki folder to check.",
+  "以下文件有本地修改，没有更新：{p0}。请先撤销或另存这些修改，然后重试": "Not updated: these files have local changes: {p0}. Undo or save these changes elsewhere, then retry.",
+  "git {p0} 超时；请检查网络后重试": "git {p0} timed out. Check your network connection and retry.",
+  "无法从远程仓库获取更新，请检查网络后重试（{p0}）": "Could not download updates from the remote repository. Check your network connection and retry ({p0}).",
+  "已是最新版本（{p0}）": "Already up to date ({p0}).",
+  "本地有远程没有的提交，无法自动更新；请在 EvoWiki 目录运行 git status 查看": "This checkout has commits the remote does not have and cannot update itself. Run git status in the EvoWiki folder to check.",
+  "无法替换 EvoWiki.exe，没有更新：{p0}": "Not updated: EvoWiki.exe could not be replaced: {p0}",
+  "代码保持原样（{p0}）": "The code is unchanged ({p0}).",
+  "已从 {p0} 更新到 {p1}，正在重启服务": "Updated from {p0} to {p1}. Restarting the service.",
+  "代码已更新到 {p0}，但服务没有重启成功；请查看上方输出，修复后右键托盘图标点击「启动服务」（或运行 .\\evowiki-cli up）": "The code was updated to {p0}, but the service did not restart. Read the output above, fix the problem, then right-click the tray icon and click Start service (or run .\\evowiki-cli up).",
+  "已更新到 {p0}，服务已重启": "Updated to {p0}. The service has restarted.",
+  "。托盘程序已更新，重新打开 EvoWiki.exe 后生效": ". The tray app was updated; open EvoWiki.exe again to use it.",
+  "更新失败：{p0}": "Update failed: {p0}"
 }

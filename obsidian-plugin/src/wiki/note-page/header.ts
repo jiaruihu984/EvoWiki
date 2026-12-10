@@ -15,18 +15,20 @@ import { tr, labelNode } from "../../i18n/index";
  * them), a correct header is never touched, and mutations that only move the bar's hosts are ignored here.
  */
 import { btn, el } from "../../ui/ew";
+import { ASSISTANT_COPY } from "../../assistant/copy";
+import { isModelFailure, writeFailureText } from "../format";
 import { WIKI_COPY } from "../copy";
 import { FM_KEYS, PAGE_CSS_CLASS, STATUS_WRITING } from "../note/format";
 
 /**
  * `writing`: frontmatter `evowiki-status: writing`, so 「生成中」 shows at the top of the page even where the file tree has
- * no mark. `run` (the wiki controller's, header-run below): "writing" = this plugin streams the page's write, the line gets
- * 停止; "stopped" = 停止 was clicked, the line reads 已停止 with 重新写.
+ * no mark. The controller supplies the current run and its polled progress. A terminal state stored with
+ * the note also gives an inactive tab its recovery controls.
  */
 export interface HeaderProgress { pass: number | null; section: number | null; of: number | null }
-export interface HeaderInfo { pageId: string; title: string; goal: string; updated: string; writing?: boolean; run?: "writing" | "stopped"; progress?: HeaderProgress }
+export interface HeaderInfo { pageId: string; title: string; goal: string; updated: string; writing?: boolean; run?: "writing" | "failed" | "stopped"; progress?: HeaderProgress; failure?: string | null }
 /** What the line's buttons do (main.ts: the wiki controller's stop / restart). */
-export interface HeaderHooks { stop(): void; restart(pageId: string): void }
+export interface HeaderHooks { stop(pageId: string): void; restart(pageId: string): void; switchModel?(): void }
 
 export const HEADER_CLASS = "evowiki-note-header";
 /** The host of the 用资料改这一页 bar (revise/overlay.ts), which sits right after the header. */
@@ -55,12 +57,14 @@ export function headerInfo(fm: unknown, basename: string): HeaderInfo | null {
   if (fm === null || typeof fm !== "object") return null;
   const f = fm as Record<string, unknown>;
   if (str(f[FM_KEYS.pageId]) === "" || !hasPageClass(f)) return null;
+  const status = str(f[FM_KEYS.status]);
   return { pageId: str(f[FM_KEYS.pageId]), title: str(f[FM_KEYS.title]) || basename, goal: str(f[FM_KEYS.goal]), updated: str(f[FM_KEYS.updated]),
-    ...(str(f[FM_KEYS.status]) === STATUS_WRITING ? { writing: true } : {}) };
+    ...(status === STATUS_WRITING ? { writing: true } : {}),
+    ...(status === "failed" || status === "stopped" ? { run: status } : {}) };
 }
 
 /** What the header's shape follows; 更新于 and the write progress change in place (refresh), so the spinner keeps turning. */
-const keyOf = (i: HeaderInfo): string => JSON.stringify([i.pageId, i.title, i.goal, i.updated !== "", i.writing, i.run]);
+const keyOf = (i: HeaderInfo): string => JSON.stringify([i.pageId, i.title, i.goal, i.updated !== "", i.writing, i.run, i.failure]);
 /** A drawn header's info and the nodes refresh changes. */
 interface Drawn { info: HeaderInfo; updated: HTMLElement | null; progress: Text | null }
 const drawn = new WeakMap<HTMLElement, Drawn>();
@@ -90,23 +94,29 @@ function progressLabel(i: HeaderInfo): string {
 }
 
 /**
- * One gray progress strip below the metadata: spinner + real write progress + 停止 for the local stream;
- * 已停止 + 重新写 after 停止; spinner + real progress without controls for background writes.
+ * One line below the metadata for a live write or the last failure/stop, including after reload.
  */
 function writeLine(i: HeaderInfo, hooks: HeaderHooks | null, d: Drawn): HTMLElement | null {
   const ws = el("div", "topline note-write-progress");
   ws.setAttribute("role", "status");
   ws.setAttribute("aria-live", "polite");
-  if (i.run === "writing" && hooks !== null) {
-    const b = btn(() => (WIKI_COPY.stop), "xs", () => hooks.stop());
+  if ((i.run === "writing" || (!i.run && i.writing === true)) && hooks !== null) {
+    const b = btn(() => (WIKI_COPY.stop), "xs", () => hooks.stop(i.pageId));
     b.dataset.action = "stop";
     ws.append(el("i", "spin"), progressNode(d), b);
     return ws;
   }
-  if (i.run === "stopped" && hooks !== null) {
+  if (i.run === "stopped" || i.run === "failed") {
+    ws.append(labelNode(() => i.run === "failed" ? writeFailureText(i.failure) : WIKI_COPY.stopped));
+    if (hooks === null) return ws;
     const b = btn(() => (WIKI_COPY.restart), "xs", () => hooks.restart(i.pageId));
     b.dataset.action = "restart";
-    ws.append(labelNode(() => (WIKI_COPY.stopped)), b);
+    ws.append(b);
+    if (i.run === "failed" && isModelFailure(i.failure) && hooks.switchModel) {
+      const model = btn(() => ASSISTANT_COPY.switchModel, "xs", () => hooks.switchModel?.());
+      model.dataset.action = "model";
+      ws.append(model);
+    }
     return ws;
   }
   if (i.writing === true) { ws.append(el("i", "spin"), progressNode(d)); return ws; }

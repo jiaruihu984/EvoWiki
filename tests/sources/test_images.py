@@ -27,7 +27,7 @@ def test_small_image_is_untouched():
 
 
 def test_bad_bytes_raise_parse_error():
-    with pytest.raises(ParseError, match="这张图片打不开"):
+    with pytest.raises(ParseError, match="无法打开该图片"):
         prepare_image(b"not an image")
 
 

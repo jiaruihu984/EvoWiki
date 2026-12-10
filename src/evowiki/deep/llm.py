@@ -15,7 +15,7 @@ from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import AttemptStore, CallStore, RequestLog
 from evowiki.llm.models import GatewayConfig
 from evowiki.llm.prices import PriceTable
-from evowiki.llm.usage import UsageMeter
+from evowiki.llm.usage import ModelUnavailableError, UsageMeter
 from evowiki.llm.usage_control import ModelPick, UsageControl, with_reasoning
 
 if TYPE_CHECKING:
@@ -80,7 +80,7 @@ class DeepLLM:
         if m is None:
             return self.config
         if m not in (self.writers or {}):
-            raise ValueError("所选模型已不可用，请重新选择模型")
+            raise ModelUnavailableError("所选模型已不可用，请重新选择模型")
         config = self.writers[m]
         return with_reasoning(config, effort) if effort is not None else config
 
@@ -129,7 +129,7 @@ class DeepLLM:
             raise KeyError(tier)
         own = (self.model_tiers or {}).get(m, {}) if m is not None else {}
         if m is not None and not own:
-            raise ValueError("所选模型已不可用，请重新选择模型")
+            raise ModelUnavailableError("所选模型已不可用，请重新选择模型")
         config = own.get(tier, self.tiers[tier])
         return self._gateway(with_reasoning(config, effort) if effort is not None else config, meter)
 

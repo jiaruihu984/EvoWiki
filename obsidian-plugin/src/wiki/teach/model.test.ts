@@ -92,7 +92,7 @@ describe("TeachModel: 样板页 删除", () => {
     await m.open();
     api.failNext("deleteExemplar", new ApiError(422, "server detail"));
     await m.deleteExemplar(spec(m).exemplars[0]!.exemplar_id);
-    expect(m.state.note).toEqual({ text: "没能删除这篇样板页，请再试一次。", tone: "error" });
+    expect(m.state.note).toEqual({ text: "未能删除该样板页，请重试。", tone: "error" });
     expect(JSON.stringify(m.state)).not.toContain("server detail");
   });
 

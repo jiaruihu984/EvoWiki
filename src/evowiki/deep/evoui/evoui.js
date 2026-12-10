@@ -835,7 +835,7 @@
      opts.onProgress(progress): called with the current progress after changes (debounced 250 ms).
      opts.immediateProgress: report each committed change synchronously (a removable frame must hand it off before teardown).
      opts.scheduleUpdate(update): optionally coalesce painting; state and progress still change synchronously.
-     opts.onEvent(ev): called with each result event as it happens (item / summary / route / request).
+     opts.onEvent(ev): called with each result event as it happens (item / summary / route).
      The returned handle is {state, set, results(), progress(), events(), ack(n), flush(), rejected(), destroy()}:
        results() = {state, answers: [{quiz, question, chosen}]} for everything answered this session;
        progress() = a copy of the progress object {v: 2, revision, state, nodes: {<node key>: …}};
@@ -1110,7 +1110,7 @@
     const doc = mount.ownerDocument || document;
     // Only source-defined system labels use this catalog. Model/user text stays as supplied.
     let language = opts.language === "en" ? "en" : "zh";
-    const labels = {"深入一点": "Go deeper", "图": "Image", "拖动查看更多": "Drag to see more", "图表：用 ← → 逐个查看数据点": "Chart: use ← → to inspect data points", "，Shift + 滚轮或拖动左右移动": "; Shift + scroll or drag to pan", "点一下隐藏这条": "Click to hide this series", "点一下显示这条": "Click to show this series", "合计": "Total", "检查答案": "Check answer", "对。": "Correct.", "不对。": "Incorrect.", "收起提示": "Hide hint", "提示": "Hint", "答对 {0} / {1}": "Correct: {0} / {1}", "测验": "Quiz", "答对了": "Correct", "答错了": "Incorrect", "上一题": "Previous question", "查看结果": "View results", "下一题": "Next question", "选出所有适用项": "Select all that apply", "提交答案": "Submit answer", "测验结果": "Quiz results", "第 {0} 轮": "Round {0}", "全部答对": "All correct", "这一轮没有答对的题": "No correct answers this round", "答对 {0} 题，错 {1} 题": "{0} correct, {1} incorrect", "答对": "Correct", "答错": "Incorrect", "正确答案：{0}": "Correct answer: {0}", "你选了 {0}{1}。{2}": "You selected {0}{1}. {2}", "，漏了 {0}": "; missed {0}", "重新开始": "Restart", "只做错题": "Retry incorrect answers", "已请求新的一套": "Requested a new set", "再来一套": "Another set", "点击翻面": "Click to flip", "左滑没记住": "Swipe left: not remembered", "右滑记住": "Swipe right: remembered", "键盘：空格 ← → z": "Keyboard: Space ← → Z", "闪卡": "Flashcards", "没记住": "Not remembered", "记住了": "Remembered", "撤销（z）": "Undo (Z)", "洗牌": "Shuffle", "记住了（最后一张）": "Remembered (last card)", "闪卡 {0}/{1}，{2}：{3}。空格翻面，← 没记住，→ 记住": "Flashcard {0}/{1}, {2}: {3}. Space to flip, ← not remembered, → remembered", "背面": "Back", "正面": "Front", "背面：": "Back: ", "已撤销": "Undone", "已洗牌": "Shuffled", " · 复习没记住的": " · Review missed cards", "全部记住了": "All remembered", "还不太熟，再练一轮": "Keep practicing with another round", "记住了 {0}%": "Remembered {0}%", "{0} {1} 张": "{0}: {1} cards", "复习 {0} 张没记住的": "Review {0} missed cards", "已请求更多卡片": "Requested more cards", "更多卡片": "More cards", "再遮住": "Hide again", "已遮住": "Hidden", "完成上面的练习后显示": "Complete the practice above to reveal", "{0} ({1}/{2})": "{0} ({1}/{2})", "下一步": "Next step", "显示": "Show", "已全部显示": "All steps revealed", "已显示第 {0} 步，共 {1} 步": "Revealed step {0} of {1}", "开始": "Start", "重置": "Reset", "时间到": "Time is up", "暂停": "Pause", "继续": "Resume", "倒计时": "Countdown", "秒表": "Stopwatch", "回到开头": "Back to start", "上一步": "Previous step", "播放": "Play", "速度": "Speed", "第 {0} 步，共 {1} 步": "Step {0} of {1}", "进度": "Progress", "从头播放": "Play from start", "播放器": "Player", "不对": "Incorrect", "正确答案": "Correct answer", "再试一次": "Try again", "填空": "Fill in the blank", "选项": "Options", "不对，正确答案是": "Incorrect. The correct answer is ", "空": "Blank", "对：": "Correct: ", "错：": "Incorrect: ", "拼句": "Build a sentence", "撤销上一个词": "Undo last word", "词库": "Word bank", "不对，正确的句子是：": "Incorrect. The correct sentence is: ", "第 {0} 个空：{1}": "Blank {0}: {1}", "撤销了「": "Undid “", "第 {0} 个空": "Blank {0}", "练习": "Practice", "上一页": "Previous page", "下一页": "Next page", "做完这一页的练习再继续": "Complete this page’s practice to continue", "第 {0} 页，共 {1} 页": "Page {0} of {1}", "完成：答对 {0} / {1}": "Finished: {0} / {1} correct", "完成": "Finish", "已完成": "Completed", "重新载入": "Reload", "小程序没有加载出来，这是文字版：": "The app could not load. Text version: ", "已选：": "Selected: ", "交互出错，改显示文字：": "The interaction failed. Text version: "};
+    const labels = {"深入一点": "Go deeper", "图": "Image", "拖动查看更多": "Drag to see more", "图表：用 ← → 逐个查看数据点": "Chart: use ← → to inspect data points", "，Shift + 滚轮或拖动左右移动": "; Shift + scroll or drag to pan", "点一下隐藏这条": "Click to hide this series", "点一下显示这条": "Click to show this series", "合计": "Total", "检查答案": "Check answer", "对。": "Correct.", "不对。": "Incorrect.", "收起提示": "Hide hint", "提示": "Hint", "答对 {0} / {1}": "Correct: {0} / {1}", "测验": "Quiz", "答对了": "Correct", "答错了": "Incorrect", "上一题": "Previous question", "查看结果": "View results", "下一题": "Next question", "选出所有适用项": "Select all that apply", "提交答案": "Submit answer", "测验结果": "Quiz results", "第 {0} 轮": "Round {0}", "全部答对": "All correct", "这一轮没有答对的题": "No correct answers this round", "答对 {0} 题，错 {1} 题": "{0} correct, {1} incorrect", "答对": "Correct", "答错": "Incorrect", "正确答案：{0}": "Correct answer: {0}", "你选了 {0}{1}。{2}": "You selected {0}{1}. {2}", "，漏了 {0}": "; missed {0}", "重新开始": "Restart", "只做错题": "Retry incorrect answers", "点击翻面": "Click to flip", "左滑没记住": "Swipe left: not remembered", "右滑记住": "Swipe right: remembered", "键盘：空格 ← → z": "Keyboard: Space ← → Z", "闪卡": "Flashcards", "没记住": "Not remembered", "记住了": "Remembered", "撤销（z）": "Undo (Z)", "洗牌": "Shuffle", "记住了（最后一张）": "Remembered (last card)", "闪卡 {0}/{1}，{2}：{3}。空格翻面，← 没记住，→ 记住": "Flashcard {0}/{1}, {2}: {3}. Space to flip, ← not remembered, → remembered", "背面": "Back", "正面": "Front", "背面：": "Back: ", "已撤销": "Undone", "已洗牌": "Shuffled", " · 复习没记住的": " · Review missed cards", "全部记住了": "All remembered", "还不太熟，再练一轮": "Keep practicing with another round", "记住了 {0}%": "Remembered {0}%", "{0} {1} 张": "{0}: {1} cards", "复习 {0} 张没记住的": "Review {0} missed cards", "再遮住": "Hide again", "已遮住": "Hidden", "完成上面的练习后显示": "Complete the practice above to reveal", "{0} ({1}/{2})": "{0} ({1}/{2})", "下一步": "Next step", "显示": "Show", "已全部显示": "All steps revealed", "已显示第 {0} 步，共 {1} 步": "Revealed step {0} of {1}", "开始": "Start", "重置": "Reset", "时间到": "Time is up", "暂停": "Pause", "继续": "Resume", "倒计时": "Countdown", "秒表": "Stopwatch", "回到开头": "Back to start", "上一步": "Previous step", "播放": "Play", "速度": "Speed", "第 {0} 步，共 {1} 步": "Step {0} of {1}", "进度": "Progress", "从头播放": "Play from start", "播放器": "Player", "不对": "Incorrect", "正确答案": "Correct answer", "再试一次": "Try again", "填空": "Fill in the blank", "选项": "Options", "不对，正确答案是": "Incorrect. The correct answer is ", "空": "Blank", "对：": "Correct: ", "错：": "Incorrect: ", "拼句": "Build a sentence", "撤销上一个词": "Undo last word", "词库": "Word bank", "不对，正确的句子是：": "Incorrect. The correct sentence is: ", "第 {0} 个空：{1}": "Blank {0}: {1}", "撤销了「": "Undid “", "第 {0} 个空": "Blank {0}", "练习": "Practice", "上一页": "Previous page", "下一页": "Next page", "做完这一页的练习再继续": "Complete this page’s practice to continue", "第 {0} 页，共 {1} 页": "Page {0} of {1}", "完成：答对 {0} / {1}": "Finished: {0} / {1} correct", "完成": "Finish", "已完成": "Completed", "重新载入": "Reload", "小程序没有加载出来，这是文字版：": "The app could not load. Text version: ", "已选：": "Selected: ", "交互出错，改显示文字：": "The interaction failed. Text version: "};
     const managedFrames = new Set();
     const bindings = new Map(), UI_TEXT = Symbol("system-label");
     const uiValue = (read) => ({ [UI_TEXT]: true, toString: () => String(read()), valueOf() { return this.toString(); } });
@@ -1985,20 +1985,18 @@
        indicator (letter for single / tf, check for multi). single / tf are judged on click, multi on
        「提交答案」; a judged page locks and shows the feedback of the chosen and the right options; ›
        only after answering, ‹ reviews, the hint closes on page change. After the last page a results
-       page (score, one row per question) with 「重新开始」, 「只做错题」 (both attempt + 1) and 「再来一套」
-       (a request event). Progress {layout: "paged", phase: "quiz" | "results", attempt (≥ 1),
+       page (score, one row per question) with 「重新开始」 and 「只做错题」 (both attempt + 1). Progress {layout: "paged", phase: "quiz" | "results", attempt (≥ 1),
        order: [question indices of this attempt], current (position in order), answers: [option index |
        sorted index list (multi; also an unsubmitted pick) | null per question], judged: [bool],
        hintOpen, hintUsed: [bool], seenMs: [ms each question was visible before its answer], done
-       (sticky: an attempt was finished), celebrated / requested (the attempt that got confetti / asked
-       for more; 0 = none)}. Each judged question: one item event (latencyMs = seenMs) and, for a
+       (sticky: an attempt was finished), celebrated (the attempt that got confetti; 0 = none)}. Each judged question: one item event (latencyMs = seenMs) and, for a
        single-answer question, onQuizResult as in the list quiz; the last one of an attempt: a summary
        (timeMs = the attempt's seenMs summed). A perfect attempt throws confetti once, on reaching the
        results page by a press — never on restore. */
     function pagedQuiz(n) {
       const key = ctx.nodeKey(n), qn = QUIZ_NO.get(n) ?? 0, Q = n.questions;
       const fresh = (attempt, order, done) => ({ layout: "paged", phase: "quiz", attempt, order, current: 0, answers: Q.map(() => null), judged: Q.map(() => false),
-        hintOpen: false, hintUsed: Q.map(() => false), seenMs: Q.map(() => 0), done, celebrated: 0, requested: 0 });
+        hintOpen: false, hintUsed: Q.map(() => false), seenMs: Q.map(() => 0), done, celebrated: 0 });
       const p = ctx.nodeProgress(key, () => fresh(1, Q.map((_, i) => i), false), (r) => pagedProgressFits(n, r));
       let since = ctx.now();                                     // when the current page became visible
       const root = h("div", "evoui-pq"); uiAttr(root, "role", () => "group"); uiAttr(root, "aria-label", uiValue(() => n.title || ui("测验")));
@@ -2044,7 +2042,6 @@
         Object.assign(p, fresh(p.attempt + 1, onlyWrong && wrong.length ? wrong : Q.map((_, i) => i), p.done));
         since = ctx.now(); uiProp(live, "textContent", () => ""); ctx.change(); draw(true, "opt-0");
       }
-      function more() { if (p.requested === p.attempt) return; p.requested = p.attempt; ctx.change(); ctx.emit({ type: "request", node: key, what: "more" }); draw(false, "restart"); }
       function draw(animate, focus) {
         const had = root.contains(doc.activeElement) && doc.activeElement.dataset ? doc.activeElement.dataset.f : null;
         const el = p.phase === "results" ? resultsPage() : quizPage();
@@ -2136,8 +2133,8 @@
         const foot = h("div", "evoui-pq-rfoot"), left = h("div", "evoui-pq-rbtns");
         left.append(btn("evoui-pq-btn", ui("重新开始"), "restart", () => restart(false)));
         if (right < total) left.append(btn("evoui-pq-btn", ui("只做错题"), "wrong", () => restart(true)));
-        const asked = p.requested === p.attempt, m = btn("evoui-pq-btn primary", asked ? ui("已请求新的一套") : ui("再来一套"), "more", more); m.disabled = asked;
-        foot.append(left, m); pg.append(head, score); if (diag.childElementCount) pg.append(diag); pg.append(rows, foot);
+        foot.append(left);
+        pg.append(head, score); if (diag.childElementCount) pg.append(diag); pg.append(rows, foot);
         return pg;
       }
       draw(false); if (p.done) ctx.markDone(key, { restored: true }); return root;
@@ -2152,20 +2149,20 @@
        Keys work while the deck has focus (the card is tabindex 0): Space / Enter flip, ← →, z, h (hint).
        The first card shows a tip that changes every 3 s. After the last card a summary: counts,
        「重新开始」 (attempt + 1, all cards) and 「复习 N 张没记住的」 (attempt + 1, the missed cards only);
-       all known → 「更多卡片」 (a request event, once per attempt) and confetti (once per attempt, never
+       all known → confetti (once per attempt, never
        on restore). Progress {order: [card indices of this round], index (position in order; == length
        in the summary), flipped, missed: [card indices rated 没记住, in order], history: [{card,
        flipped, dir: "left" | "right", ms}] (one per rated position), phase: "cards" | "summary",
        round: "all" | "missed", attempt (≥ 1), hint (the current card's hint is open), hintUsed: [card
-       indices whose hint was opened this attempt], done (sticky), celebrated / requested (the attempt
-       that got confetti / asked for more; 0 = none)}. Ratings are recorded when a round ends: one item
+       indices whose hint was opened this attempt], done (sticky), celebrated (the attempt
+       that got confetti; 0 = none)}. Ratings are recorded when a round ends: one item
        event per card of the round with its final rating (undo can change it before; response "know" /
        "missed", latencyMs = time the card was shown), then the summary. An abandoned round sends nothing
        (its ratings stay in the progress and are sent when it is finished, also after a reload). */
     function flashcards(n) {
       const key = ctx.nodeKey(n), C = n.cards, all = () => C.map((_, i) => i);
       const fresh = (attempt, order, round, done) => ({ order, index: 0, flipped: false, missed: [], history: [], phase: "cards", round, attempt,
-        hint: false, hintUsed: [], done, celebrated: 0, requested: 0 });
+        hint: false, hintUsed: [], done, celebrated: 0 });
       const p = ctx.nodeProgress(key, () => fresh(1, all(), "all", false), (r) => cardsProgressFits(n, r));
       const win = doc.defaultView, TIPS = [ui("点击翻面"), ui("左滑没记住"), ui("右滑记住"), ui("键盘：空格 ← → z")];
       const calm = () => { try { return !!(win && win.matchMedia && win.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (x) { return false; } };
@@ -2317,7 +2314,6 @@
         deck.classList.remove("evoui-enter"); void deck.offsetWidth; if (!calm()) deck.classList.add("evoui-enter");
         shownAt = ctx.now(); if (focus) stage.focus({ preventScroll: true });
       }
-      function more() { if (p.requested === p.attempt) return; p.requested = p.attempt; ctx.change(); ctx.emit({ type: "request", node: key, what: "more" }); showSummary(false); }
       function showSummary(animate) {
         const focus = root.contains(doc.activeElement), had = focus && doc.activeElement.dataset ? doc.activeElement.dataset.f : null;
         const total = p.order.length, missed = p.missed.length, right = total - missed;
@@ -2334,11 +2330,11 @@
         const foot = h("div", "evoui-fc-sumbar"), again = h("button", "evoui-pq-btn", uiValue(() => ui("重新开始"))); again.type = "button"; again.dataset.f = "restart"; again.onclick = () => restart(false);
         let main;
         if (missed) { main = h("button", "evoui-pq-btn primary", uiValue(() => ui("复习 {0} 张没记住的", [missed]))); main.dataset.f = "review"; main.onclick = () => restart(true); }
-        else { const asked = p.requested === p.attempt; main = h("button", "evoui-pq-btn primary", uiValue(() => asked ? ui("已请求更多卡片") : ui("更多卡片"))); main.dataset.f = "more"; main.disabled = asked; main.onclick = more; }
-        main.type = "button"; foot.append(again, main); pg.append(box, foot);
+        else main = null;
+        if (main) { main.type = "button"; foot.append(again, main); } else foot.append(again); pg.append(box, foot);
         if (animate && !calm()) pg.classList.add("evoui-enter");
         deck.hidden = true; sumHost.replaceChildren(pg); paintTip();
-        if (focus) { const t = (had && pg.querySelector(`[data-f="${had}"]:not(:disabled)`)) || (main.disabled ? again : main); t.focus({ preventScroll: true }); }
+        if (focus) { const t = (had && pg.querySelector(`[data-f="${had}"]:not(:disabled)`)) || (main && !main.disabled ? main : again); t.focus({ preventScroll: true }); }
       }
       /* pointer drag (mouse and touch): pointer capture on the card; a vertical touch gesture is left to the page */
       card.addEventListener("pointerdown", (ev) => {
@@ -3210,7 +3206,7 @@
     if (!(boolsOf(r.judged, N) && r.judged.every((j, i) => !j || r.answers[i] !== null) && boolsOf(r.hintUsed, N))) return false;
     if (!(Array.isArray(r.seenMs) && r.seenMs.length === N && r.seenMs.every((x) => isInt(x) && x >= 0))) return false;
     if (!(typeof r.hintOpen === "boolean" && typeof r.done === "boolean")) return false;
-    if (!(isInt(r.celebrated) && r.celebrated >= 0 && r.celebrated <= r.attempt && isInt(r.requested) && r.requested >= 0 && r.requested <= r.attempt)) return false;
+    if (!(isInt(r.celebrated) && r.celebrated >= 0 && r.celebrated <= r.attempt)) return false;
     const finished = r.order.every((i) => r.judged[i]);
     return (r.phase !== "results" || finished) && (!finished || r.done);
   }
@@ -3246,7 +3242,7 @@
     if (!(typeof r.flipped === "boolean" && typeof r.hint === "boolean" && typeof r.done === "boolean")) return false;
     if (r.phase === "summary" ? r.flipped || r.hint || !r.done : r.hint && (r.flipped || !has(n.cards[r.order[r.index]], "hint"))) return false;
     if (!(Array.isArray(r.hintUsed) && r.hintUsed.every((c) => r.order.includes(c)) && new Set(r.hintUsed).size === r.hintUsed.length)) return false;
-    return isInt(r.celebrated) && r.celebrated >= 0 && r.celebrated <= r.attempt && isInt(r.requested) && r.requested >= 0 && r.requested <= r.attempt;
+    return isInt(r.celebrated) && r.celebrated >= 0 && r.celebrated <= r.attempt;
   }
   /* Confetti over the whole window (a fixed canvas that ignores the pointer, removed when it is done),
      in the host's data and mastery colours. Nothing under prefers-reduced-motion. Shared by every node

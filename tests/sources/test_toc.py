@@ -26,7 +26,7 @@ def test_outline_mode_six_sections_no_llm():
 def test_outline_leading_pages_section():
     toc = build_toc(pdf(6, outline=[("Ch1", 0, 3), ("Ch2", 0, 5)]), "src", llm=None,
                     new_id=id_gen())
-    assert [s.title for s in toc.sections] == ["前面的页", "Ch1", "Ch2"]
+    assert [s.title for s in toc.sections] == ["前置页面", "Ch1", "Ch2"]
     assert (toc.sections[0].page_from, toc.sections[0].page_to) == (1, 2)
 
 
@@ -91,7 +91,7 @@ def test_llm_bad_entries_dropped_but_rest_kept():
 ])
 def test_llm_unusable_falls_back_to_pages(result):
     toc = build_toc(pdf(25), "src", llm=FakeLLM(result), new_id=id_gen())
-    assert toc.mode == "pages" and toc.note == "没认出目录，按页分了"
+    assert toc.mode == "pages" and toc.note == "未识别到目录，已按页分节"
     assert [(s.page_from, s.page_to) for s in toc.sections] == [(1, 10), (11, 20), (21, 25)]
 
 
@@ -360,7 +360,7 @@ def test_llm_entries_without_a_line_are_found_on_their_page_and_order_is_kept():
                              TocEntry(title="2 Errata", depth=0, page=3)])
     toc = build_toc(_doc(*AMBIGUOUS), "src", llm=FakeLLM(plan), new_id=id_gen())
     assert [(s.title, s.page_from) for s in toc.sections] == [
-        ("前面的页", 1), ("1 Setup", 2), ("3 results", 2), ("2 Errata", 3)]
+        ("前置页面", 1), ("1 Setup", 2), ("3 results", 2), ("2 Errata", 3)]
     assert toc.sections[2].text.startswith("〔p.2〕\n3 Results")
 
 

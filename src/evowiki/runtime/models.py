@@ -92,4 +92,6 @@ class ModelChoice:
 
     def reasoning(self, model: str, picked: str | None) -> str | None:
         spec = self.spec(model)
-        return None if spec is None else picked if picked in spec.levels else spec.default_reasoning
+        if spec is None or (picked is not None and picked not in spec.levels):
+            return None
+        return picked if picked is not None else spec.default_reasoning

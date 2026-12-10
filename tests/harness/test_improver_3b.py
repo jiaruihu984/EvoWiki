@@ -72,9 +72,9 @@ def test_read_pack_h10_lists_the_deep_tiers_with_options_and_approval(pool):
     assert "H10.deep.write.tier" in text and "deep" in text and "good" in text
     assert "要你批准" in text
     assert "assistant.turn" not in text and "bot.plan" not in text and "forge.code" not in text
-    assert ("- H10.deep.write.tier｜写页面用哪一档模型｜来源 默认｜现在：（未设，用默认）｜"
+    assert ("- H10.deep.write.tier｜写页面使用的模型档位｜来源 默认｜现在：（未设，用默认）｜"
             "默认：\"deep\"｜只能是 deep、good 之一｜要你批准") in text
-    assert "- H10.deep.write.thinking｜写页面要不要深度思考｜来源 默认｜现在：（未设，用默认）｜默认：（没有固定值）｜true 或 false｜要你批准" in text
+    assert "- H10.deep.write.thinking｜写页面启用深度思考｜来源 默认｜现在：（未设，用默认）｜默认：（没有固定值）｜true 或 false｜要你批准" in text
 
 
 def test_every_listed_key_is_one_refuse_lets_through(pool):
@@ -113,7 +113,7 @@ def test_structural_rows_carry_kind_options_approval_and_the_hook_schema(pool):
     text = _pack(pool)
     assert "H3 工具开关（写页面能关掉的工具：" + "、".join(TOGGLE_TOOLS["deep"]) in text
     assert "、".join(LOCKED_TOOLS["deep"]) + " 一直开着" in text
-    assert ("- H3.deep.read_k｜写页面：能不能用 read_k｜来源 默认｜现在：（未设，用默认）｜默认：true｜"
+    assert ("- H3.deep.read_k｜写页面：允许使用 read_k｜来源 默认｜现在：（未设，用默认）｜默认：true｜"
             "true 或 false｜要你批准") in text
     assert "- H8.deep.spec.write｜" in text and "列表，从 items、exemplar 里选 0–2 项｜自动" in text
     assert "- H8.deep.evoui_examples｜" in text and '"block": 交互块}｜自动' in text
@@ -124,16 +124,16 @@ def test_structural_rows_carry_kind_options_approval_and_the_hook_schema(pool):
     assert '- H11.deep.after_write｜' in text and '"kind": "self_check"' in text
     assert "H9.assistant" not in text
     # non-structural rows keep their phase-2 form
-    assert "- H4.deep.max_tool_calls｜写页面：每轮最多调用几次工具｜来源 默认｜现在：（未设，用默认）｜默认：80\n" in text
+    assert "- H4.deep.max_tool_calls｜写页面：每轮工具调用次数上限｜来源 默认｜现在：（未设，用默认）｜默认：80\n" in text
 
 
 def test_forged_tools_are_listed_only_when_given_and_only_for_improver_agents(pool):
     without = _pack(pool)
-    assert "H12" not in "".join(KEY_ROW.findall(without)) and "自己造的工具" not in without
+    assert "H12" not in "".join(KEY_ROW.findall(without)) and "自建工具" not in without
     text = _pack(pool, forged={"deep": ("check_balanced", "read_k"), "assistant": ("zz_lookup",)})
-    assert ("- H3.deep.check_balanced｜写页面：用自己造的工具 check_balanced｜来源 默认｜"
+    assert ("- H3.deep.check_balanced｜写页面：使用自建工具 check_balanced｜来源 默认｜"
             "现在：（未设，用默认）｜默认：false｜true 或 false｜自动") in text
-    assert ('- H12.tool.deep.check_balanced｜自己造的工具｜来源 默认｜现在：（未设，用默认）｜'
+    assert ('- H12.tool.deep.check_balanced｜自建工具｜来源 默认｜现在：（未设，用默认）｜'
             '默认：（没有固定值）｜{"candidate_id": "fc_…"}｜自动') in text
     # the opt-in sits under the H3 block (before H8), the record in its own H12 block at the end
     assert (text.index("H3 工具开关") < text.index("- H3.deep.check_balanced")
@@ -152,11 +152,11 @@ def test_component_keys_come_from_the_library(pool):
     assert '"title": "复制 DNA"' in (infos["steps-demo"].config or "")
     assert component_infos(None) == {}
     text = _pack(pool, "H8", library=lib)
-    assert ("- H8.component.pair-demo.note｜交互组件：什么时候用｜来源 默认｜现在：（未设，用默认）｜"
+    assert ("- H8.component.pair-demo.note｜交互组件：使用时机｜来源 默认｜现在：（未设，用默认）｜"
             "默认：\"点按钮看计数加一\"｜文字，最多 400 字｜自动") in text
     assert "H8.component.pair-demo.presets" not in text          # fixed content: no presets
     assert "- H8.component.steps-demo.note｜" in text
-    assert ("- H8.component.steps-demo.presets｜交互组件：新的预设｜来源 默认｜现在：（未设，用默认）｜"
+    assert ("- H8.component.steps-demo.presets｜交互组件：新预设｜来源 默认｜现在：（未设，用默认）｜"
             '默认：[]｜列表，每项 {"name": 名字（最多 40 字）, "use": 什么时候用（最多 200 字）, '
             '"config": 按下面这个组件的配置格式填的对象}｜要你批准') in text
     assert "  steps-demo 的配置格式（JSON Schema）：" in text
@@ -196,7 +196,7 @@ def test_propose_takes_structural_values_and_hands_back_refuse_reasons(pool):
         {"name": "H8.component.steps-demo.presets", "value": [preset]},
         {"name": "H8.component.pair-demo.note", "value": "要让学习者亲手试配对规则时用"})
     assert ok.startswith("已记录针对性候选：1 个设置改动")
-    assert "重放测不出这个设置的效果" in toggle
+    assert "重放无法验证该设置的效果" in toggle
     assert bad == "这个改动不能用：H9.deep.before_write 第 1 步：这里不能用工具 write_block"
     assert tier.startswith("已记录") and think.startswith("已记录")
     assert pre.startswith("已记录") and note.startswith("已记录")

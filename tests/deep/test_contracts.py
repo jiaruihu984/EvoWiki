@@ -44,9 +44,9 @@ def test_interactive_bounds_and_id():
 
 def test_draft_interactive_must_be_placed_and_owned():
     RefineDraft(page_id="p", plan=PLAN, sections=(_sec(),), interactives=(_ix(),))
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match=r"组件 pair-builder 没有放进正文.*段 s1.*{{interactive:pair-builder}}"):
         RefineDraft(page_id="p", plan=PLAN, sections=(_sec(body="no marker"),), interactives=(_ix(),))
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match=r"组件 pair-builder.*段 s9.*s1.*place_component（placement_id=pair-builder）"):
         RefineDraft(page_id="p", plan=PLAN, sections=(_sec(),), interactives=(_ix("s9"),))
 
 

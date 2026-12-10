@@ -20,7 +20,8 @@ from dotenv.parser import parse_stream
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 from evowiki.file_lock import file_lock
-from evowiki.llm.catalog import PROVIDERS, configured, model_specs
+from evowiki.llm.catalog import PROVIDERS, configured, model_specs, reasoning_levels
+from evowiki.llm.live_models import is_chat_model_id, model_id
 from evowiki.llm.prices import load_prices
 
 FIELDS = {"op", "expected_revision", "language", "provider", "api_key", "clear_key",
@@ -115,6 +116,8 @@ def discover_models(request: dict, env: dict[str, str]) -> dict:
             raise SetupError("models_invalid_response", "models")
         for item in page["data"]:
             model = item.get("id") if isinstance(item, dict) else None
+            if isinstance(model, str):
+                model = model_id(name, model)
             if (not isinstance(model, str) or not model or len(f"{name}/{model}") > 256
                     or any(c.isspace() or c in ",\x00" for c in model)
                     or any(secret and secret in model for secret in secrets)):
@@ -127,18 +130,25 @@ def discover_models(request: dict, env: dict[str, str]) -> dict:
             if page.get("next_page") or page.get("next_page_token") or page.get("next"):
                 raise SetupError("models_unsupported", "models")
             prefixes = {"anthropic": ("claude-",), "deepseek": ("deepseek-",),
-                        "gemini": ("gemini-",), "kimi": ("kimi-", "moonshot-"), "glm": ("glm-",)}
+                        "kimi": ("kimi-", "moonshot-"), "glm": ("glm-",)}
             names = list(models)
             if name in prefixes:
                 names = [m for m in names if m.lower().startswith(prefixes[name])]
+            elif name == "gemini":
+                names = [m for m in names if is_chat_model_id(name, m)]
             elif name == "openai":
                 names = [m for m in names if (m.lower().startswith(("gpt-", "chatgpt-")) or re.match(r"o\d+(?:-|$)", m.lower()))
                          and not any(part in m.lower() for part in ("embedding", "whisper", "tts", "dall-e", "image", "sora", "moderation", "transcribe"))]
             if not names:
                 raise SetupError("models_invalid_response", "models")
-            if len(json.dumps(names)) > 500_000:
+            levels_by_model = {
+                model: levels for model in names
+                if (levels := reasoning_levels(name, model)) != ("default",)
+            }
+            catalog = {"provider": name, "models": names, "levels": levels_by_model}
+            if len(json.dumps(catalog)) > 500_000:
                 raise SetupError("models_invalid_response", "models")
-            return {"provider": name, "models": names}
+            return catalog
         cursor = page.get("last_id")
         if name != "anthropic":
             raise SetupError("models_unsupported", "models")
@@ -244,7 +254,7 @@ def summary(env: dict[str, str]) -> dict:
                               "backup_directory": public(env.get("EVOWIKI_BACKUP_DIR", ".evowiki-run/backups")),
                               "backup_keep": keep},
             "selected_provider": selected if selected in {"auto", *PROVIDERS} else None,
-            "providers": [{"id": name, "configured": configured(name, env),
+            "providers": [{"id": name, "provider_name": s.name, "configured": configured(name, env),
                            "base_url": endpoint(env.get(s.base_url_env) or s.base_url),
                            "model": public(env.get(s.model_env) or s.default_model),
                            "models": [public(v.strip()) for v in env.get(s.models_env, "").split(",") if v.strip()]}

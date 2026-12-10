@@ -3,7 +3,8 @@
  * and the streamed-section helpers the section rewrite stream uses too.
  */
 import { WIKI_COPY } from "../copy";
-import { opLine } from "../format";
+import { ApiError } from "../../api/errors";
+import { errorText, opLine } from "../format";
 import type { OrganizeEvent, SectionDeltaEvent, SectionOut } from "../schema";
 import {
   type StreamEnd, type StreamOpen, type Seed, RETRY_ORGANIZE, isAbort, ok, bad, thrownNote, eventNote, emptyPage, without,
@@ -72,12 +73,12 @@ export class Streams {
    * New page chain (a chat goal's page, POST path next, 开始生成): organize stream straight away, then GETs, sync, open
    * note.
    */
-  async runCreate(pageId: string, draftTitle: string, goal: string, openNote = true): Promise<void> {
+  async runCreate(pageId: string, draftTitle: string, goal: string, openNote = true, fresh = false): Promise<void> {
     const token = ++this.core.pageToken;
     const seed: Seed = (organized) => emptyPage(pageId, draftTitle || this.core.names.page(pageId) || WIKI_COPY.unnamedPage, goal, organized);
     this.core.set({ page: { kind: "loading", pageId }, busy: { what: "organize", abortable: true } });
     const open: StreamOpen = { pending: openNote, opened: false };
-    const end = await this.stream(pageId, token, seed, open);
+    const end = await this.stream(pageId, token, seed, open, fresh);
     // openNote false (学点新的 stays in front, its page card fills): the note is not opened
     await this.afterStream(pageId, token, end, seed, openNote && !open.opened);
   }
@@ -87,7 +88,7 @@ export class Streams {
     const ac = new AbortController();
     this.core.abort = ac;
     this.core.abortPage = pageId;
-    this.core.noteWriteProgress = { pageId, pass: null, section: null, of: null };
+    this.core.watcher?.kick();
     // (also tells the subscribers that this page's write can now be stopped)
     const stopped = this.core.state.stopped;
     this.core.set({ stopped: stopped?.pageId === pageId ? null : stopped });
@@ -98,21 +99,22 @@ export class Streams {
     const live = (): boolean => !this.core.disposed && token === this.core.pageToken;
     /** Sections written in this stream (the note shows these while it runs). */
     const written = new Set<string>();
-    let of = 0;
+    let planned = new Set<string>();
+    const completed = (): number => [...planned].filter((id) => written.has(id)).length;
+    // writing from its first moment (planning can take minutes): no view offers 重新生成 for it meanwhile
+    this.core.emitWriteProgress({ pageId, done: 0, of: 0, ended: false, ok: false });
     const on = (e: OrganizeEvent): void => {
       if (end !== null) return;
       switch (e.event) {
-        case "planning": {
-          if (!live()) return;
-          this.core.noteWriteProgress = { pageId, pass: e.data.pass, section: null, of: null };
-          this.core.set({});
+        case "planning":
+          this.core.watcher?.kick();
           return;
-        }
         case "outline": {
           if (!live()) return;
           const { sections, profile, assumed, source } = e.data;
-          of = sections.length;
-          this.core.emitWriteProgress({ pageId, done: written.size, of, ended: false, ok: false });
+          planned = new Set(sections.filter((s) => s.role !== "check").map((s) => s.id));
+          written.clear();
+          this.core.emitWriteProgress({ pageId, done: 0, of: planned.size, ended: false, ok: false });
           this.core.patchView(pageId, (v) => ({
             page: { ...v.page, organized: true, sections, profile, assumed, source },
             streaming: {}, status: ok(WIKI_COPY.writing), streamWriter: null,
@@ -142,7 +144,7 @@ export class Streams {
           if (!live()) return;
           this.landStreamed(pageId, e.data.section_id, e.data.cached);
           written.add(e.data.section_id);
-          this.core.emitWriteProgress({ pageId, done: written.size, of: Math.max(of, written.size), ended: false, ok: false });
+          this.core.emitWriteProgress({ pageId, done: completed(), of: planned.size, ended: false, ok: false });
           this.syncStreamed(pageId, token, written, open);
           return;
         }
@@ -156,7 +158,7 @@ export class Streams {
         }
         case "error": {
           const d = e.data;
-          end = { kind: "failed", note: eventNote(d, RETRY_ORGANIZE) };
+          end = { kind: "failed", note: eventNote(d, RETRY_ORGANIZE), failure: d.code };
           return;
         }
       }
@@ -164,17 +166,18 @@ export class Streams {
     try {
       await this.core.call(() => this.core.deps.api.organize(pageId, on, { signal: ac.signal, ...(fresh ? { fresh } : {}) }));
     } catch (e) {
-      if (end === null) end = isAbort(e) || ac.signal.aborted ? { kind: "aborted" } : { kind: "failed", note: thrownNote(e) };
+      if (end === null) end = isAbort(e) || ac.signal.aborted ? { kind: "aborted" }
+        : { kind: "failed", note: thrownNote(e), failure: e instanceof ApiError ? (e.code ?? (e.status === 503 ? "llm_unavailable" : null)) : null };
     } finally {
       if (this.core.abort === ac) this.core.abort = null;
       if (this.notes.streamingPage === pageId) this.notes.streamingPage = null;
     }
     // A transport that resolves normally after 「停止」 is a stop too, not a failure.
     if (end === null && ac.signal.aborted) end = { kind: "aborted" };
-    this.core.emitWriteProgress({ pageId, done: written.size, of: Math.max(of, written.size), ended: true, ok: end?.kind === "done" });
+    this.core.emitWriteProgress({ pageId, done: completed(), of: planned.size, ended: true, ok: end?.kind === "done" });
     // A 2xx stream that ended without done / error is a failure too.
     this.notes.foregroundResult.set(pageId, end?.kind === "done");
-    return end ?? { kind: "failed", note: { ...bad(WIKI_COPY.failed), retry: RETRY_ORGANIZE } };
+    return end ?? { kind: "failed", note: { ...bad(WIKI_COPY.failed), retry: RETRY_ORGANIZE }, failure: null };
   }
 
   /** P5 after an organize stream: done → GET page (same page) + catalog (+ K), sync, maybe open the note. */
@@ -185,10 +188,24 @@ export class Streams {
     const busy = this.core.state.busy;
     if (busy?.abortable) this.core.set({ busy: { ...busy, abortable: false } });
     if (end.kind === "failed") {
-      if (live) this.core.patchView(pageId, () => ({ status: end.note, streaming: {} }), () => seed(false));
+      const p = this.core.state.page;
+      const initial = seed(false);
+      let page = !initial.organized && p.kind === "open" && p.page.page_id === pageId ? p.page : initial;
+      // A failed rewrite leaves the previous finished body intact. A disconnected stream
+      // can still have a live server run. Read both from its read-only snapshot.
+      try { page = await this.core.call(() => this.core.deps.api.getPage(pageId)); }
+      catch (e) { if (!this.core.disposed) this.core.deps.notice?.(errorText(e)); }
+      if (this.core.disposed) return;
+      page = { ...page, write: page.write ?? { state: "failed", failure: end.failure, progress: null, draft: !initial.organized } };
+      if (token === this.core.pageToken) {
+        this.notes.land(page, false);
+        this.core.patchView(pageId, () => ({ status: end.note, streaming: {} }));
+      }
+      await this.notes.syncLanded(page, true);
       this.core.set({ busy: null });
-      // The streamed file is brought to what the server holds (its 「正在写」 goes; a page with nothing loses the file).
-      if (this.notes.streamedNotes.has(pageId)) void this.notes.pageEditedElsewhere(pageId);
+      if (openNote) await this.notes.findAndOpen(pageId, token);
+      await this.reads.loadProgress();
+      this.core.watcher?.kick();
       return;
     }
     if (end.kind === "aborted") {
@@ -196,9 +213,8 @@ export class Streams {
         this.core.patchView(pageId, () => ({ status: null, streaming: {} }));
         const page = await this.reads.getAndLand(pageId, token, false);
         this.core.set({ busy: null });
-        // 停止 on a page that holds nothing yet (its first write): syncLanded skips an unorganized page, so the streamed
-        // file (its partial sections, 「生成中」) goes as after a failed write.
-        if (page !== null && page.organized) await this.notes.syncLanded(page, page.diff !== null || page.llm_calls > 0);
+        // A stopped attempt keeps its note and recovery controls, including before the first section.
+        if (page !== null && (page.organized || page.write)) await this.notes.syncLanded(page, page.diff !== null || page.llm_calls > 0);
         else if (this.notes.streamedNotes.has(pageId)) void this.notes.pageEditedElsewhere(pageId);
       } else {
         this.core.set({ busy: null });
