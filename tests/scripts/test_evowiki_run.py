@@ -66,6 +66,16 @@ def test_initialize_preserves_existing_config_and_vault(tmp_path):
     assert json.loads(plugins.read_text(encoding="utf-8")) == ["another-plugin"]
 
 
+def test_an_install_from_before_0_1_2_keeps_its_vault(tmp_path):
+    """The default vault was .evowiki-vault until 0.1.2; an update must not move the user to a new, empty vault."""
+    (tmp_path / ".env.example").write_text("DEEPSEEK_API_KEY=\n", encoding="utf-8")
+    plugins = tmp_path / ".evowiki-vault" / ".obsidian" / "community-plugins.json"
+    plugins.parent.mkdir(parents=True)
+    plugins.write_text('["evowiki"]', encoding="utf-8")
+    initialize(tmp_path)
+    assert not (tmp_path / "EvoWiki").exists()
+
+
 def test_doctor_never_prints_secret_values(tmp_path, capsys):
     assert diagnose(tmp_path, {"DEEPSEEK_API_KEY": "SECRET-MUST-NOT-APPEAR", "TAVILY_API_KEY": "HIDDEN"}) == 1
     text = capsys.readouterr().out

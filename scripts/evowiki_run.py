@@ -15,7 +15,7 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from evowiki_args import DEFAULT_VAULT_NAME, launcher_parser, parse_launcher_args
+from evowiki_args import default_vault, launcher_parser, parse_launcher_args
 from launcher_i18n import cli_format, cli_text, print, set_language
 
 
@@ -122,7 +122,7 @@ def initialize(root: Path) -> bool:
         with env_file.open("x", encoding="utf-8", newline="\n") as target:
             target.write((root / ".env.example").read_text(encoding="utf-8"))
         created = True
-    vault = root / DEFAULT_VAULT_NAME / ".obsidian"
+    vault = default_vault(root) / ".obsidian"
     new_vault = not vault.parent.exists()
     if root.resolve() not in vault.parent.resolve().parents:
         raise RuntimeError("默认笔记库指向仓库之外；请移走该链接，或在 .env 中指定独立 EVOWIKI_VAULT")
@@ -206,7 +206,7 @@ def diagnose(root: Path, env: dict[str, str]) -> int:
     except SetupError as exc:
         failures.append("configuration syntax")
         print(cli_format('配置错误：{p0}: {p1}', p0=exc.field, p1=exc.code))
-    vault = Path(env.get("EVOWIKI_VAULT") or root / DEFAULT_VAULT_NAME)
+    vault = Path(env.get("EVOWIKI_VAULT") or default_vault(root))
     vault = vault if vault.is_absolute() else root / vault
     for label, path in (("仓库", root), ("笔记库", vault)):
         try:

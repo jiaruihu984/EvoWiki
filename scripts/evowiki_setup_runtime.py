@@ -11,7 +11,7 @@ from pathlib import Path
 def operate(op: str) -> dict:
     import evowiki_ctl as ctl
     from envfile import read_env_file
-    from evowiki_args import DEFAULT_VAULT_NAME
+    from evowiki_args import default_vault
 
     root = Path(__file__).resolve().parent.parent
     if ctl.dev_db.main_checkout().resolve() != root:
@@ -20,7 +20,7 @@ def operate(op: str) -> dict:
     state = ctl.load_state(root / ".evowiki-run" / "state.json")
     entry = state.get("backend") or {}
     served = Path(entry.get("root") or root)
-    vault = Path(entry.get("vault") or env.get("EVOWIKI_VAULT") or root / DEFAULT_VAULT_NAME)
+    vault = Path(entry.get("vault") or env.get("EVOWIKI_VAULT") or default_vault(root))
     if not vault.is_absolute():
         vault = root / vault
     paths = ctl.Paths(root, served, vault)

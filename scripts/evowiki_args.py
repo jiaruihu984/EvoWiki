@@ -8,6 +8,14 @@ from launcher_i18n import cli_format, cli_text, default_language, set_language
 
 BACKEND_PORT = 8002
 DEFAULT_VAULT_NAME = "EvoWiki"
+LEGACY_VAULT_NAME = ".evowiki-vault"
+
+
+def default_vault(root: Path) -> Path:
+    """The vault when .env names none: an install from before 0.1.2 keeps its .evowiki-vault (Obsidian knows the vault
+    by that path); a new install gets EvoWiki."""
+    legacy = root / LEGACY_VAULT_NAME
+    return legacy if legacy.is_dir() else root / DEFAULT_VAULT_NAME
 
 
 def add_backup_commands(commands, *, list_name: str = "list", epilog: str | None = None) -> None:
