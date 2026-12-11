@@ -152,7 +152,7 @@ class CheckItem(BaseModel):
     answer: int = Field(ge=0)
     verified: bool = False
     misconceptions: tuple[str, ...] = Field(default=(), description=(
-        "每个错误选项对应的错误想法，简短中文（约 80 字以内）；正确选项留空，未知可留空"))
+        "每个错误选项对应的错误想法，简短一句（约 80 字以内）；正确选项留空，未知可留空"))
 
     @model_validator(mode="after")
     def _key_in_range(self) -> "CheckItem":

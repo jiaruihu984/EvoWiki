@@ -223,7 +223,7 @@ class ClaimCheck:
                 "不要提这次校验，不要道歉。")
 
     ASK_OWED = ("（系统校验，他看不到这句，也没看到你上一版回复）摸底还没结束，工具结果里下一步要问他，你没有问，他没有卡片可以答。"
-                "回答里要说的话照写，然后调用那个工具。不要提这次校验。")
+                "回答里要说的话照写，然后调用那个工具。不要提这次校验，不要道歉。")
 
     def answer(self, text: str, words: str = "") -> str:
         """The text the answer goes out with."""

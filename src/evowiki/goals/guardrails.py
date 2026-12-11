@@ -119,11 +119,11 @@ DEFAULT_LIMITS = PageLimits()  # frozen, so a shared default is safe
 class DraftCheck(BaseModel):
     cell: str = Field(default="", description=(
         "考的一个格子 id：这一页负责讲的知识点，并且在某个 explain 段的 cells 里"))
-    stem: str = Field(default="", description="题干，纯文本")
-    options: list[str] = Field(default_factory=list, description="2–8 个互不相同的选项，纯文本")
+    stem: str = Field(default="", description="题干；公式写成单行 $…$")
+    options: list[str] = Field(default_factory=list, description="2–8 个互不相同的选项")
     answer: int = Field(default=0, description="正确选项的下标（从 0 开始）")
     misconceptions: tuple[str, ...] = Field(default=(), description=(
-        "每个错误选项对应的错误想法，简短中文（约 80 字以内）；正确选项留空，未知可留空"))
+        "每个错误选项对应的错误想法，简短一句（约 80 字以内）；正确选项留空，未知可留空"))
 
 
 class DraftSection(BaseModel):
@@ -145,7 +145,7 @@ class DraftSection(BaseModel):
     analogy_sources: list[str] = Field(default_factory=list, description=(
         "（可选）用来类比的、他确定会的格子 id，或「背景：」加他档案里的原话"))
     needs_lookup: list[str] = Field(default_factory=list, description=(
-        "（可选）可能依赖版本或具体数字、需要查证的说法，每条一句"))
+        "（可选）可能依赖版本或具体数字、需要查证的说法，每条一句（≤ 120 字，不重复）"))
     check: DraftCheck | None = Field(default=None, description="只有 role=check 的段给")
 
     @model_validator(mode="after")

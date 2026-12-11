@@ -1,7 +1,7 @@
 ---
 key: edit-wiki
 name: Wiki 编辑
-when: 改页面、重讲某一节、拆页合并、换顺序、整理 Wiki、拆点、改图谱关系
+when: 改页面、重讲某一节、给页面配图或画示意图、写新页、做速查、拆页合并、换顺序、整理 Wiki、拆点、改图谱关系
 order: 40
 refs:
   pages: {when: 改某一页、重讲或换个讲法讲某一节、按资料改页面或给这一节配图时, tools: [propose_page_edit, revise_page, illustrate_section, add_source]}

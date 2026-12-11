@@ -60,5 +60,5 @@ def test_a_failed_check_with_no_difference_is_asked_again_then_none():
 
 
 def test_a_new_way_of_judging_judges_again():
-    assert FIT_VERSION == "page-fit@v3"
+    assert FIT_VERSION == "page-fit@v4"
     assert fit_context("孔雀鱼", "水温", "", ()) != fit_context("孔雀鱼", "水温", "别的范围", ())

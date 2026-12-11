@@ -599,7 +599,7 @@ def test_empty_library_means_blocks_only_and_no_free_html(env):
         res = refine(service(env, ds, lib=lib), pid)
         assert res.job.stage == "done" and res.job.interactives == ()
         first = next(r for r in ds.requests if r.purpose == "deep.write")
-        assert "交互组件库是空的：需要交互时直接写 EvoUI 块" in first.messages[0].text
+        assert "交互组件库是空的：练熟、辨析和轻量补充直接写 EvoUI 块" in first.messages[0].text
         names = tool_names(ds)      # no library component, never free HTML; a block is still possible
         assert names.isdisjoint({"place_component", "write_interactive"})
         assert {"write_block", "render_check"} <= names
@@ -737,7 +737,7 @@ def test_a_block_quiz_may_only_name_this_pages_cells(env):
     refine(service(env, ds), pid)
     msgs = [m.text for r in ds.requests if r.purpose == "deep.write" for m in r.messages
             if m.role == "tool"]
-    assert any("quiz、闪卡、填空和拼句的 cell 只能用这一页的格子" in m and "zz.term" in m for m in msgs)
+    assert any("交互中的 cell 只能用这一页的格子" in m and "zz.term" in m for m in msgs)
 
 
 # ---- as a workflow body (B1b) ----

@@ -6,7 +6,7 @@ EvoUI groups are read only when the writer decides on an interactive.
 
 The single sources of the included text stay in code: the teaching standard's sections
 (`teach.standard`), the item-writing rules (`goals.itemflaws.ITEM_RULES_ZH`, shared with the
-follow-up check, cards, patch and the assistant's quiz) and the plain-text check rule; the EvoUI
+follow-up check, cards, patch and the assistant's quiz) and the check-formula rule; the EvoUI
 templates are `deep/evoui/examples.json` (by `group`), plus the pack's H8 templates."""
 
 from collections.abc import Callable, Mapping, Sequence
@@ -17,7 +17,7 @@ from evowiki.agent.skills import Includes, ReadRefTool, Skill, load_skill, read_
 from evowiki.contracts.prompt_steps import apply_marks
 from evowiki.deep.evoui import GROUPS, group_templates
 from evowiki.goals.itemflaws import ITEM_RULES_ZH
-from evowiki.goals.outline_context import PLAIN_CHECK
+from evowiki.goals.outline_context import CHECK_MATH
 from evowiki.teach.standard import sections
 
 NAME = "write-page"
@@ -26,7 +26,7 @@ EVOUI = "evoui/"
 INCLUDES: Includes = {
     "standard": lambda *keys: sections(*keys),
     "item_rules": lambda: ITEM_RULES_ZH,
-    "plain_check": lambda: PLAIN_CHECK + "。",
+    "check_math": lambda: CHECK_MATH + "。",
 }
 
 

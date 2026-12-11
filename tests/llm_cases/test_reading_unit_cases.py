@@ -1,4 +1,4 @@
-"""Offline cases of goals.reading.unit (「看这一段」, reading-mode spec §3.5, reading-unit@v1): the
+"""Offline cases of goals.reading.unit (「看这一段」, reading-mode spec §3.5, reading-unit@v2): the
 prompt carries the unit's fenced text, its place in the reading, the goal's prerequisite blocks
 and the existing graph (rule CREATE: ids to reuse); the answer is checked by code (§2.3) and asked
 once more with the problems, then IntakeError. Fake JsonLLM only."""

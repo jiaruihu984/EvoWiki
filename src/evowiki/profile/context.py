@@ -13,10 +13,9 @@ from collections.abc import Mapping, Sequence
 from evowiki.goals.context import Part, assemble
 from evowiki.goals.profile_note import GAPS, HOW, WANT, WHERE, WHO
 
-HEADER = "关于这位学习者（他的档案「我」，他自己能改）"
-# D10: a want is not an experience; only his own words say what he did or can do
-RULE = ("「想学什么」是他想做的事，不是他做过的事；他做过什么、会什么，只看「我是谁」，"
-        "那里没写的不要当成他的经历或已有的本事。")
+HEADER = "关于这位学习者（他的档案：没写明的不当作他的经历或已有能力；和这次对话或任务冲突时，以这次为准）"
+# D10: a want is not an experience; only 我是谁 states his background (what he knows is K's)
+RULE = "其中「想学什么」是他的学习目标，不是他做过的事；档案里只有「我是谁」说明他的背景和经历。"
 
 _LEARN = (WHO, WANT, HOW, GAPS)
 # A goal's scope is what he says for THIS goal (the prompt's goal and his words): making a goal and
@@ -70,12 +69,14 @@ def context_for(sections: Mapping[str, Sequence[str]], purpose: str,
                           items=tuple(f"- {x}" for x in split[s, own])) for s, own in order],
                     budget)
     blocks = []
+    shown: set[str] = set()
     for s in names:          # shown in the note's order: derived, then his
         kept = {x for own in (True, False) for x in split[s, own][:pack.kept(f"{s}:{own}")]}
         body = [f"- {x}" for x in lines[s] if x in kept]
         if body:
+            shown.add(s)
             blocks.append(f"## {s}\n" + "\n".join(body))
     if not blocks:
         return ""
-    head = f"{HEADER}\n{RULE}" if names != _DECOMPOSE else HEADER   # it is about 想学什么
+    head = f"{HEADER}\n{RULE}" if WANT in shown else HEADER   # RULE is about 想学什么
     return f"{head}\n\n" + "\n\n".join(blocks)

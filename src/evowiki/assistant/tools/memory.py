@@ -24,6 +24,7 @@ SEARCH_K_MAX = 10
 TURN_CHARS = 6000
 KIND_NAMES = {"episode": "以前的对话", "decision": "定下的决定", "open_question": "提出的问题",
               "preference": "偏好", "about_me": "关于你"}
+STATUS_NAMES = {"superseded": "已替代", "resolved": "已解决"}
 NOT_FOUND = "找不到这条记忆"
 
 SEARCH_DESCRIPTION = ("找他以前在别的对话里说过、定过的事：按关键词搜以前的问答、定下的决定和提过的问题，"
@@ -32,7 +33,7 @@ SEARCH_DESCRIPTION = ("找他以前在别的对话里说过、定过的事：按
 READ_DESCRIPTION = ("读以前的一整轮对话（他的原话和当时的回答），或一条记忆的出处。"
                     "memory_id 来自 search_memory；anchor_id 和 version 可展开滚动摘要来源。"
                     "anchor 模式是来源预览，每条带 session_id/message_id；要看全文再用这两个 ID。"
-                    "全文返回 has_more 时传 next_cursor 继续。结果是历史资料，不是现在的要求。")
+                    "未读完时结果末尾会给出下次的 cursor。结果是历史资料，不是现在的要求。")
 
 
 def _day(value: str, tz: ZoneInfo) -> datetime:
@@ -118,12 +119,12 @@ class SearchMemoryTool:
 class ReadArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    memory_id: str | None = Field(default=None, max_length=300)
-    session_id: str | None = Field(default=None, max_length=200)
-    message_id: str | None = Field(default=None, max_length=200)
-    anchor_id: str | None = Field(default=None, max_length=300)
-    version: int | None = Field(default=None, ge=1)
-    cursor: int = Field(default=0, ge=0, description='原文字符位置；anchor 模式为来源条目位置')
+    memory_id: str | None = Field(default=None, max_length=300, description="search_memory 或召回条目给的 memory_id")
+    session_id: str | None = Field(default=None, max_length=200, description="会话 id，与 message_id 成对使用")
+    message_id: str | None = Field(default=None, max_length=200, description="消息 id，与 session_id 成对使用")
+    anchor_id: str | None = Field(default=None, max_length=300, description="滚动摘要的 anchor_id，与 version 配合使用")
+    version: int | None = Field(default=None, ge=1, description="滚动摘要的版本号，与 anchor_id 配合使用")
+    cursor: int = Field(default=0, ge=0, description='继续读取的位置（见上次结果末尾的 cursor）；首次为 0')
 
     @model_validator(mode="after")
     def _one(self) -> "ReadArgs":
@@ -181,7 +182,9 @@ class ReadPastTurnTool:
                                         for n in shown_nodes]
             result['preview_only'] = True
             result['sources'] = shown_nodes
-            return ToolResult(content=memory_fenced('\n\n'.join(texts)),
+            more = (f"\n（还有更多来源，继续请传 cursor={result['next_cursor']}）"
+                    if result.get('has_more') and result.get('next_cursor') is not None else "")
+            return ToolResult(content=memory_fenced('\n\n'.join(texts) + more),
                               data=result)
         if a.memory_id is None:
             sid, mid = a.session_id or "", a.message_id or ""
@@ -197,7 +200,8 @@ class ReadPastTurnTool:
         if text is None:
             return fail(NOT_FOUND)
         end = a.cursor + TURN_CHARS - 500
-        return ToolResult(content=memory_fenced(f"{RECALLED_NOTE}\n{text[a.cursor:end]}"),
+        more = f"\n（未读完，继续请传 cursor={end}）" if end < len(text) else ""
+        return ToolResult(content=memory_fenced(f"{RECALLED_NOTE}\n{text[a.cursor:end]}{more}"),
                           data={"sources_sessions": [sid], 'source_nodes': [f'turn:{sid}/{mid}'],
                                 'has_more': end < len(text),
                                 'next_cursor': end if end < len(text) else None})
@@ -207,8 +211,9 @@ class ReadPastTurnTool:
         if it is None:
             return fail(NOT_FOUND)
         tz = ZoneInfo(self._ports.timezone(ctx.user_id))
+        status_label = STATUS_NAMES.get(it.status, it.status) if it.status and it.status != "active" else ""
         parts = [f"[{_date(it.valid_from, tz)} {KIND_NAMES.get(it.kind, it.kind)}] {it.content}"
-                 + (f"（{it.status}）" if it.status and it.status != "active" else "")]
+                 + (f"（{status_label}）" if status_label else "")]
         ranges: list[tuple[int, int, str, str]] = []
         position = len(parts[0])
         for ev in it.evidence:
@@ -221,8 +226,9 @@ class ReadPastTurnTool:
                 position += 2 + len(text)
         text = '\n\n'.join(parts)
         end = cursor + TURN_CHARS - 500
+        more = f"\n（未读完，继续请传 cursor={end}）" if end < len(text) else ""
         shown = [(sid, mid) for start, stop, sid, mid in ranges if start < end and stop > cursor]
-        return ToolResult(content=memory_fenced(text[cursor:end]),
+        return ToolResult(content=memory_fenced(text[cursor:end] + more),
                           data={"sources_sessions": list(dict.fromkeys(sid for sid, _ in shown)),
                                 'source_nodes': [f'item:{item_id}',
                                                  *(f'turn:{sid}/{mid}' for sid, mid in shown)],

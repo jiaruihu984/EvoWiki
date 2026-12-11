@@ -76,7 +76,7 @@ def test_first_message_and_system_prompt():
     conv = happy_script()
     go(conv)
     req = conv.requests[0]
-    assert req.prompt_version == PROMPT_VERSION == "forge-tool@v2"
+    assert req.prompt_version == PROMPT_VERSION == "forge-tool@v3"
     assert req.purpose == "forge.tool" and req.subject == "double"
     first = req.messages[0].text
     assert "把整数 n 翻倍" in first
@@ -177,4 +177,4 @@ def test_sent_hook_is_applied():
         return r
 
     go(happy_script(), sent=sent)
-    assert seen == ["forge-tool@v2"] * 5
+    assert seen == ["forge-tool@v3"] * 5

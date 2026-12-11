@@ -20,8 +20,15 @@ from evowiki.deep.evoui import block_json
 from evowiki.deep.evoui.contracts import MAX_FALLBACK_CHARS, BlockDraft, EvoUIBlock
 from evowiki.deep.evoui.markup import MarkupError, compile_markup
 from evowiki.deep.evoui.validate import validate as validate_block
-from evowiki.deep.language import messages_in_language, output_rule
-from evowiki.deep.visual import VISUAL_GUIDE, Brief, Drawn, VisualFailed, tried_note
+from evowiki.deep.language import messages_in_language
+from evowiki.deep.visual import (
+    VISUAL_GUIDE,
+    Brief,
+    Drawn,
+    VisualFailed,
+    _no_placeholders,
+    tried_note,
+)
 from evowiki.goals.language import Language
 from evowiki.llm.budget import BudgetExceededError
 from evowiki.llm.chat import ChatMessage, ChatRequest, ImagePart, ImagesNotSupported
@@ -33,12 +40,15 @@ from evowiki.llm.usage import Account
 log = logging.getLogger("evowiki.deep.scene")
 
 PURPOSE = "deep.scene"
-PROMPT_VERSION = "scene@v5"
-REPAIR = "没过检查：{why}\n改好后输出完整的几段。"
-REVISE = "\n\n这一段已经有一张图（编译后的 JSON）：\n{block}\n要改的地方：{change}\n其余尽量不动，用标记写出修改后的完整几段。"
+PROMPT_VERSION = "scene@v6"   # v6: grid has only columns + gap, the look criteria match visual.py, points only when given, language rule only at the end
+REPAIR = "没过检查：{why}\n改好后按原来的格式输出完整的几段。"
+REVISE = ("\n\n这一段已经有一张图（编译后的 JSON）：\n{block}\n要改的地方：{change}\n"
+          "其余尽量不动，用标记按原来的格式写出修改后的完整几段（如果仍有和正文对不上的地方再写 <conflict>）。")
 LOOK = ("上面是你画的图的真实渲染：依次是刚打开、改变控件之后、最窄的窗格、深色模式。\n{notes}\n"
-        "只看图判断：把文字遮住，一个没学过的人能看出这个概念吗？动手前后的变化说明问题吗？哪里挤、哪里被裁、哪里字压着线或者看不清？"
-        "图上画的和教程一致吗？\n<review>里写判断。</review>够好就只再写 <keep/>；不够好就按原来的格式输出修改后的完整几段。")
+        "只看图判断：把文字遮住，一个没学过的人能看出这个概念吗？动手前后的变化说明问题吗？哪里挤、哪里被裁、哪里字压着线或看不清、"
+        "哪里其实只是把文字换个样子或堆读数？图上画的和教程一致吗？这个形式适合这个主题吗？字和线是不是太大、配色是不是太闹？\n"
+        "<review>里写判断（需要改时写清改哪里）</review>；已经够好就只再写 <keep/>，不用重写；"
+        "不够好就按原来的格式输出修改后的完整几段。")
 MAX_REASONS = 6
 
 
@@ -60,7 +70,7 @@ def parse_reply(raw: str, b: Brief) -> dict[str, Any]:
     attrs = dict(re.findall(r'(\w+)="([^"]*)"', m.group(1)))
     return compile_markup(m.group(2), title=attrs.get("title", b.heading)[:120] or b.heading[:120] or "图",
                           question=attrs.get("question", b.invisible)[:300] or b.heading[:300] or "图",
-                          fallback=(_tag(raw, "fallback") or b.body)[:MAX_FALLBACK_CHARS])
+                          fallback=(_tag(raw, "fallback") or _no_placeholders(b.body))[:MAX_FALLBACK_CHARS])
 
 
 @dataclass
@@ -80,7 +90,7 @@ class SceneStep:
         if self.cancel is not None and self.cancel.is_set():
             raise RequestCancelled("the run was cancelled")
         turn, call = self.gw.converse("generator", ChatRequest(
-            purpose=PURPOSE, prompt_version=PROMPT_VERSION, subject=self.page_id, system=system_text() + "\n" + output_rule(self.language),
+            purpose=PURPOSE, prompt_version=PROMPT_VERSION, subject=self.page_id, system=system_text(),
             messages=messages_in_language(messages, self.language)), account=self.account)
         self.calls.append(call)
         return turn
@@ -118,9 +128,15 @@ class SceneStep:
         return self.draw(b, REVISE.format(block=block_json(current.block), change=change))
 
     def _draw(self, b: Brief, extra: str = "") -> Drawn:
+        points = [x for x in (
+            f"看不见的：{b.invisible}" if b.invisible else "",
+            f"画什么：{b.draw}" if b.draw else "",
+            f"动手：{b.touch}" if b.touch else "",
+        ) if x]
         msgs = [ChatMessage(role="user", text=(
-            f"页面：{self.title}\n目标：{self.goal}\n学习者：{self.known}\n\n这一段：{b.heading}\n{b.body}\n\n"
-            f"写页面的人的回答：\n看不见的：{b.invisible}\n画什么：{b.draw}\n动手：{b.touch}{extra}{tried_note(b)}"))]
+            f"页面：{self.title}\n目标：{self.goal}\n学习者：{self.known}\n\n这一段：{b.heading}\n{_no_placeholders(b.body)}"
+            + ("\n\n图示要点：\n" + "\n".join(points) if points else "")
+            + f"{extra}{tried_note(b)}"))]
         turn = self._ask(msgs)
         draft, check, why = self._version(b, turn.text)
         notes: tuple[str, ...] = ()

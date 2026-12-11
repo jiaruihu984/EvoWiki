@@ -328,7 +328,7 @@ def test_system_prompt_is_the_core_prompt_without_standard_sections(tmp_path):
     deps, prov, _ = setup(tmp_path, [ChatTurn(text="答")])
     list(run_turn(deps, INFO, MessageIn(text="问")))
     system = prov.chat_calls[0].system
-    assert PROMPT_VERSION == "assistant@v85" and prov.chat_calls[0].prompt_version == PROMPT_VERSION
+    assert PROMPT_VERSION == "assistant@v86" and prov.chat_calls[0].prompt_version == PROMPT_VERSION
     assert system.startswith(STYLE_HEADER + "\n")
     style, core = system.split(STYLE_END + "\n\n", 1)
     assert DEFAULT_LANGUAGE_STYLE in style
@@ -745,3 +745,9 @@ def test_a_second_draft_of_a_section_replaces_the_first(tmp_path):
     told = [e.payload["content"] for e in deps.store.entries("s1") if e.type == "tool"]
     assert first in told[1] and "替换" in told[1] and "替换" not in told[0]
     assert second not in st.decisions
+
+
+def test_a_reteach_turn_reads_its_own_head_not_the_new_goal_one():
+    from evowiki.assistant.loop import LEARN_GOAL_HEAD, RETEACH_CALL, RETEACH_HEAD, learn_goal_note
+    note = learn_goal_note(ToolCall(id=RETEACH_CALL, name="read_ref", args={}), ToolResult(content="细则"))
+    assert note.startswith(RETEACH_HEAD) and LEARN_GOAL_HEAD not in note

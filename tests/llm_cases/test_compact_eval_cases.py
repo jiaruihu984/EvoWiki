@@ -1,4 +1,4 @@
-"""eval.compact.judge (compact-eval@v2, src/evowiki/evaluation/compact.py): the fixed evaluator of the
+"""eval.compact.judge (compact-eval@v3, src/evowiki/evaluation/compact.py): the fixed evaluator of the
 conversation summary, offline with a scripted judge. The fixed cases are
 src/evowiki/evaluation/compact_cases.py.
 
@@ -203,7 +203,7 @@ def test_every_case_builds_the_product_request_except_the_greeting():
             assert req is None, c.name
             continue
         assert req is not None and req.purpose == "assistant.compact", c.name
-        assert req.prompt_version == "compact@v16" and req.params["evidence_ids"], c.name
+        assert req.prompt_version == "compact@v17" and req.params["evidence_ids"], c.name
         assert c.key_points, c.name
     assert set(GOOD) == {c.name for c in CASES if c.worth_a_call}
 

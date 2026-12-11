@@ -148,7 +148,7 @@ def test_procedure_is_steps_or_calculation(call):
 def test_the_entered_outline_has_no_observations_and_no_teaching_standard():
     p = _outline_prompt(GOAL, EXISTING, BLOCK_SCOPE, topics=TOPICS)
     for s in ('"observations"', '"skill_gaps"', "polarity", "答对", "答错", "【标准",
-              "planning_questions", "当桥"):
+              "当桥"):
         assert s not in p, s
 
 
@@ -324,7 +324,7 @@ def test_blocks_call_with_no_usable_block_fails_closed():
 
 
 def test_a_reading_repair_gets_the_units_and_problems_not_the_material():
-    """goals.reading.repair (reading-repair@v1, goals/blocks.py): edge cases of the planning are in
+    """goals.reading.repair (reading-repair@v2, goals/blocks.py): edge cases of the planning are in
     tests/goals/test_blocks.py; this is what the prompt may carry."""
     from evowiki.goals.blocks import _RawSpan, _RawUnit, repair_prompt
 

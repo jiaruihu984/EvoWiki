@@ -65,7 +65,7 @@ def big_goal(env, gw=None):
 
 
 def test_path_purpose_is_versioned_and_metered_as_page():
-    assert JSON_PROMPT_VERSION["goals.path"] == "path@v10"
+    assert JSON_PROMPT_VERSION["goals.path"] == "path@v12"
     assert PURPOSE_GROUPS["goals.path"] == "page"
 
 

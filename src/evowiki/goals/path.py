@@ -497,7 +497,7 @@ PATH_STANDARD = "\n\n".join([sections("path_order", "overview_first"), excerpt("
 
 
 EXISTING_BLOCK = """
-这个用户已经有的学习页和学习路径（不要重讲它们已经讲过的内容：讲过的概念当作学过的背景来用，需要时在目标里写明接着哪一页往下学）：
+这个用户已经有的学习页和学习路径（不要重讲它们已经讲过的内容：讲过的概念当作学过的背景来用，需要时在摘要里写明接着哪一页往下学）：
 {rows}
 """
 
@@ -518,6 +518,7 @@ def path_prompt(goal: IntakeResult, fresh: Mapping[str, tuple[str, ...]],
     line (goals.scope.concept_scope: what the split defined it as, its layers in and out)."""
     opening = ("以「学完这页你能」开头" if language == "zh"
                else "以 “After this page you can” 的意思开头（用该语言写）")
+    objective_eg = "学完这页你能……" if language == "zh" else "After this page you can ..."
     by_id = {c.id: c for c in goal.concepts}
     co = concept_order(goal, fresh, taught)
     ready = set(co.fringe)
@@ -555,7 +556,7 @@ def path_prompt(goal: IntakeResult, fresh: Mapping[str, tuple[str, ...]],
 - 有新格子的概念和每个学习目标概念都放进一页；新格子为 0 的其他概念可以不放；【已有页《…》讲过】的概念不要再放进新页（不是学习目标时），把它当作学过的背景，在摘要里写明接着哪一页往下学。
 
 {PATH_STANDARD}
-页的先后要自然：每页都接着刚学完的内容，选和刚学完的最近的那个概念做下一页，例如学完方差，先学协方差，再学特征值与特征向量，不要在两个相关的概念之间隔着不相干的页；几个必须互相引用才能建立直觉的概念，先排一页把它们串起来的总览，再分别深入。⟦/g⟧
+页的先后要自然：每页都接着刚学完的内容，选和刚学完的最近的那个概念做下一页，例如学完方差，先学协方差，再学特征值与特征向量，不要在两个相关的概念之间隔着不相干的页。⟦/g⟧
 每页写：
 - title：这一页的标题，不加「（第几页）」「（1/3）」之类的序号；
 - abstract：两三句，这一页讲什么、接着前面哪一页、为后面哪一页做准备（只给写这一页的人看，学习者看不到）；
@@ -564,7 +565,7 @@ def path_prompt(goal: IntakeResult, fresh: Mapping[str, tuple[str, ...]],
 - objective：一句「学完这页你能做什么」，具体、能检验，一句话说完，{opening}。{extra}
 
 只回复一个 JSON 对象：
-{{"pages":[{{"title":"…","abstract":"…","question":"…","concepts":["{co.order[0]}"],"objective":"学完这页你能……"}}]}}
+{{"pages":[{{"title":"…","abstract":"…","question":"…","concepts":["{co.order[0]}"],"objective":"{objective_eg}"}}]}}
 {language_rule(language)}"""
 
 

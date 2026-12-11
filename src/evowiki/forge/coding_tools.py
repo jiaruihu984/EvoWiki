@@ -132,7 +132,7 @@ class WriteFileTool:
     def __init__(self, holder: WorkspaceHolder):
         self._h = holder
         self.spec = spec("write_file", "新建文件或整个覆盖。小改动用 edit_file。文件名只能是 xxx.py、"
-                         "schema.json、examples.json、README.md。", WriteArgs, "read", "draft")
+                         "schema.json、README.md（examples.json 只读）。", WriteArgs, "read", "draft")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         def body(a: WriteArgs) -> ToolResult:

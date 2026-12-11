@@ -80,8 +80,8 @@ def test_steps_order_versions_and_models():
     rows = engine.prompts_out(DEEPSEEK, "u1", {})
     assert [r.step for r in rows] == STEPS
     assert [r.ver for r in rows] == [
-        "intake@v38 · enter@v5 · page-fit@v3", DEEP, DEEP,
-        f"{DEEP} · followup-check@v5", "feedback-understand@v14", "card-rewrite@v9"]
+        "intake@v39 · enter@v6 · page-fit@v4", DEEP, DEEP,
+        f"{DEEP} · followup-check@v7", "feedback-understand@v16", "card-rewrite@v11"]
     # 拆目标和摸底: the blocks / splits always think (the diagnosis questions are the assistant's)
     assert [r.model for r in rows] == [
         "DeepSeek · 好 / DeepSeek · 快", "DeepSeek · 快", "DeepSeek · 快", "DeepSeek · 快",
@@ -99,7 +99,7 @@ def test_steps_order_versions_and_models():
 
 
 def test_versions_are_the_ones_the_calls_use():
-    assert understand.PROMPT_VERSION == "feedback-understand@v14"
+    assert understand.PROMPT_VERSION == "feedback-understand@v16"
     assert "goals.probe" not in JSON_PROMPT_VERSION      # the assistant asks (ask_check, T11)
     for purpose in ("goals.intake", "goals.enter",
                     review_cards.PURPOSE, followup.PURPOSE):
@@ -122,11 +122,11 @@ def test_texts_are_the_real_prompts():
     assert "diag-verify" not in diag   # quiz verification is removed: structural checks only
     check = rows["出确认题"].text
     v = deep_agent.PROMPT_VERSION
-    assert check.startswith(f"【{v}】\n") and "【followup-check@v5】\n他刚才在" in check
+    assert check.startswith(f"【{v}】\n") and "【followup-check@v7】\n他刚才在" in check
     assert rows["理解你的反馈"].text.startswith(understand.SYSTEM + "\n\n你是一个个人学习 Wiki 的编辑")
     cards = rows["复习卡"].text
-    assert "【card-rewrite@v9 · 回想提示】\n你在改一张复习卡" in cards
-    assert "【card-rewrite@v9 · 确认题】\n你在改一道复习用的单选确认题" in cards
+    assert "【card-rewrite@v11 · 回想提示】\n你在改一张复习卡" in cards
+    assert "【card-rewrite@v11 · 确认题】\n你在改一道复习用的单选确认题" in cards
     # the card box sends the user's own words: no fixed label, the model may hide the card
     assert cards.count("他对这张卡说的话：〈他的话〉") == 2 and "他的反馈：" not in cards
     assert cards.count('{"action": "hide"}') == 2

@@ -39,7 +39,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from evowiki.agent.read_k import ReadKTool
 from evowiki.agent.read_page import ReadPageTool
-from evowiki.agent.tool_helpers import clip, fail, run_guarded, spec
+from evowiki.agent.tool_helpers import clip, fail, run_guarded, spec, validation_errors
 from evowiki.agent.tools import Tool, ToolContext, ToolResult
 from evowiki.deep.components import ConfigInvalid, cell_problems, instantiate
 from evowiki.deep.contracts import (
@@ -94,9 +94,9 @@ SPEC_CHUNK = 6000
 # (deep.agent.WRITER_ELIDE). A write whose body is one of these is the model copying the elided
 # history (live run 2026-10-21: 19 such writes on one page, two of them committed as section text):
 # refused, see `section_problem`.
-READ_STUB = ("（这是之前读过的内容，已从对话里省略。你已经读过它，不要为了核对再读；"
-             "只有要改这一段、需要它的原文时才再读。）")
-WRITE_STUB = "（系统省略：这里原来是你写的正文，已经存进草稿，只是从对话记录里删掉了。这不是正文，不要照抄）"
+READ_STUB = ("（系统省略：这里原来是之前读到的内容，已从对话历史中省去。不要为了核对重复读取；"
+             "只有确实需要查看原文细节时再重读。）")
+WRITE_STUB = "（系统省略：这里原来是你写入草稿的内容，已经存进草稿，只是从对话历史里省去。这不是正文，不要照抄。）"
 ELIDED_BODY = ("正文是对话记录里的省略标记，不是正文。草稿里这一段还是你之前写的完整正文"
                "（用 read_page 可以看）；只有要改它时才重写，而且要给出完整正文")
 UNWRITTEN_ELIDED = "正文是对话记录里的省略标记，不是正文。这一段还没写：body 要写这一段的完整正文"
@@ -255,11 +255,11 @@ class Workspace:
     def _restriction(self, section: OutlineSection) -> str | None:
         sid = section.id
         if section.role is SectionRole.CHECK:
-            return f"确认题段不能写正文或放置内容。段 {sid} 的题目已由出题流程保存，跳过这一段"
+            return f"确认题段不能写正文或放置内容。段 {sid} 的确认题已由系统单独保存，跳过这一段"
         if self.page.state(sid).pinned:
             return f"段 {sid} 已被用户锁定"
         if self.scope and sid not in self.scope:
-            return f"段 {sid} 不在这次精修的范围内"
+            return f"段 {sid} 不在这次改写的范围内"
         if self.practice and sid not in self.page.texts:
             return f"段 {sid} 还没有正文"
         return None
@@ -499,7 +499,7 @@ class PlanPageTool:
                               spoken_answer=a.plan.spoken_answer, practice=a.plan.practice,
                               visual_questions=tuple(a.plan.visual_questions))
         except ValidationError as e:
-            return fail(f"plan 不合法：{e.errors(include_url=False)[0]['msg']}")
+            return draft_error(f"plan 不合法：{validation_errors(e)}")
         if self._setup is None or a.outline is None:
             ws.plan = plan
             return ToolResult(content="规划已记下。开始写第一段。")
@@ -536,8 +536,8 @@ class PlanPageTool:
         return ToolResult(content=clip("\n\n".join(parts), 4000))
 
 
-PLAN_PAGE_DESCRIPTION = ("动笔前先调用：交上这一页的规划（plan）；这一页还没有大纲时同时交上大纲（outline）。"
-                         "大纲不合格会返回要改的问题。第一段写好之前可以修改大纲，已放置内容的段仍须保留为正文。")
+PLAN_PAGE_DESCRIPTION = ("动笔前先调用：提交本页规划（plan）；本页还没有大纲时同时提交大纲（outline）。"
+                         "大纲不合格会返回要改的问题。开始写正文前可重新调用修改，开始写正文后规划和大纲都不能再改。")
 # The outline review (pass 2's effect, stage 4) is asked for in the writer's first message
 # (deep.agent.outline_part), not here: every deep tool result is fenced as material
 # (AgentSpec.fence_reads, all deep tools have effect "read"), so a request in a result would
@@ -563,14 +563,14 @@ class WriteSectionArgs(BaseModel):
         return RETIRED_ROLES.get(v, v) if isinstance(v, str) else v
     depth: Depth
     cells: list[str] = Field(default_factory=list, description="这一段讲的 K 格子 id；改写时省略 = 保留原来的")
-    cue: str = Field(min_length=1, max_length=60, description="复习题，只有一个问号；学习者看不到页面，不提这一页的例子")
-    answer: str = Field(min_length=1, max_length=200, description="一两句话回答 cue，不提这一页的例子")
+    cue: str = Field(min_length=1, max_length=60, description="复习题，问一个具体的点；学习者看不到页面，不提这一页的例子")
+    answer: str = Field(min_length=1, max_length=200, description="一两句话回答 cue（≤ 200 字），不提这一页的例子")
     body: str = Field(min_length=1, max_length=20_000,
-                      description="Markdown 正文；交互单独一行写 {{interactive:<id>}}")
+                      description="Markdown 正文；交互或图片单独一行写占位符（{{interactive:<id>}} / {{block:<id>}} / {{image:<id>}}）")
     simplifications: list[str] = Field(default_factory=list, max_length=6,
                                        description="为了好懂做的简化，会在页面上注明")
     keys: list[KeyQuote] = Field(default_factory=list, description="从正文原样摘出的段落关键句，连起来能读出主线")
-    lecture: list[LectureBeat] = Field(default_factory=list, description="可选旁白；只引用上次 write_section 返回的目标 id，正文和 keys 保持相同")
+    lecture: list[LectureBeat] = Field(default_factory=list, description="一般留空，写完后用 set_lecture 添加旁白；若在此处填，只能引用上次 write_section 返回的目标 id，且正文和 keys 必须保持不变")
 
 
 def _without_heading(body: str, heading: str) -> str:
@@ -602,8 +602,8 @@ def _lecture_problem(section: RefinedSection, beats: Sequence[LectureBeat]) -> s
 class WriteSectionTool:
     def __init__(self, ws: Workspace):
         self._ws = ws
-        self.spec = spec("write_section", "写一段正文（改写已有段，或插入新段）。大纲确认题由出题流程保存，跳过。"
-                         "同一 id 再写一次会覆盖草稿。",
+        self.spec = spec("write_section", "写一段正文（改写已有段，或插入新段）。确认题段（role=check）由系统单独保存，不要用此工具写。"
+                         "同一 section_id 再写会覆盖草稿。",
                          WriteSectionArgs, "read", "draft")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -632,8 +632,7 @@ class WriteSectionTool:
                                lecture=tuple(a.lecture),
                                simplifications=tuple(a.simplifications))
         except ValidationError as e:
-            err = e.errors(include_url=False)[0]
-            return fail(f"段 {a.section_id} 的 {'.'.join(map(str, err['loc']))} 不合法：{err['msg']}")
+            return draft_error(f"段 {a.section_id} 不合法：{validation_errors(e)}")
         if why := ws.section_problem(s):
             return draft_error(why)
         if a.lecture:
@@ -710,15 +709,19 @@ def _visual_note(ws: Workspace, s: RefinedSection) -> str:
         return "\n正文和图对上了。"
     if sid in ws.decisions or sid in ws.drawn_sections or "```evoui" in s.body:
         return ""
-    decided = tuple(f"{ws.sections[i].heading}：{d.show}" for i, d in ws.decisions.items() if d.draw and i in ws.sections)
-    got = ws.visual.decide(s.heading, s.body, ws.plan.visual_questions if ws.plan else (), decided,
-                           tuple(o.heading for o in ws.page.outline.sections) if ws.page is not None else ())
+    decided = tuple(f"{ws.sections[i].heading}：{d.show or d.why}" for i, d in ws.decisions.items() if d.draw and i in ws.sections)
+    hints = tuple(q for q in ws.plan.visual_questions if not q.lstrip().startswith("练熟或辨析")) if ws.plan else ()
+    outline = tuple(o.heading for o in ws.page.outline.sections if o.role is not SectionRole.CHECK) if ws.page is not None else ()
+    got = ws.visual.decide(s.heading, s.body, hints, decided, outline)
     ws.decisions[sid] = got
     if got.unanswered:
-        return f"\n（这一段没有得到判断，按不画处理：{got.why}）"
+        return f"\n（这一段没有得到判断，按不画处理：{got.why}，不用调用 draw_visual。）"
     if not got.draw:
-        return ""
-    return (f"\n这一段会配一张图（{got.why}）。图上：{got.show} 动手：{got.touch}\n"
+        reason = f"（{got.why}）" if got.why else ""
+        return f"\n这一段不配图{reason}，用文字讲清即可，不用调用 draw_visual。"
+    reason = f"（{got.why}）" if got.why else ""
+    detail = " ".join(x for x in (f"图上：{got.show}" if got.show else "", f"动手：{got.touch}" if got.touch else "") if x)
+    return (f"\n这一段会配一张图{reason}。{detail}\n"
             f"不用调用 draw_visual：调用 finish 时所有的图一起画好，放在这一段末尾；想放在别处，正文里单独一行写 "
             f"{block_placeholder(_block_id_for(ws, sid))}。")
 
@@ -820,7 +823,7 @@ class PlaceComponentArgs(BaseModel):
     component_id: str = Field(description="组件库里的组件 id（见「可用的交互组件」清单）")
     section_id: str = Field(description="放在哪一段（正文里写 {{interactive:<placement_id>}}）")
     why: str = Field(min_length=1, max_length=300,
-                     description="为什么选这个组件：它让学习者动手看见什么，一句话")
+                     description="为什么选这个组件：帮学习者练熟或辨析什么，一句话")
     config: dict[str, Any] | None = Field(
         default=None, description="[可配置] 组件必填：按 title 是这个组件 id 的那一项格式写这一页主题的内容；"
                                   "[固定内容] 组件给 null")
@@ -857,8 +860,8 @@ class PlaceComponentTool:
     def __init__(self, ws: Workspace, checker: "Checker | None" = None):
         self._ws, self._checker = ws, checker
         base = spec("place_component",
-                    "从交互组件库里选一个练习组件放到某一段（只能用库里已有的）。要画出来让他看懂的用 draw_visual，不用组件。"
-                    "同一个组件只放一次，再放会换到新的段。",
+                    "从交互组件库选一个组件放到某一段（只能用库里已有的；帮学习者看懂的图走配图 / draw_visual 流程），放好后自动运行渲染检查。"
+                    "同一 placement_id（默认等于 component_id）再放会覆盖；同页多次放置同一组件需指定不同的 placement_id。",
                     PlaceComponentArgs, "read", "draft")
         comps = ws.components if ws is not None else {}
         self.spec = base.model_copy(update={"parameters": place_component_schema(comps)})
@@ -888,7 +891,7 @@ class PlaceComponentTool:
                                  learning_question=question, html=html, height=c.height,
                                  probes=probes)
         except ValidationError as e:
-            return fail(f"组件 {pid} 不合法：{e.errors(include_url=False)[0]['msg']}")
+            return draft_error(f"组件 {pid} 不合法：{validation_errors(e)}")
         self._ws.interactives[d.interactive_id] = d
         self._ws.placements[d.interactive_id] = (c.component_id, a.why)
         self._ws.finished = None
@@ -930,8 +933,8 @@ def check_text(c: RenderCheck) -> str:
 class RenderCheckTool:
     def __init__(self, ws: Workspace, checker: "Checker"):
         self._ws, self._checker = ws, checker
-        self.spec = spec("render_check", "在无头浏览器里按 375px 和 1280px 打开组件或 EvoUI 块，查报错、"
-                                         "联网、横向溢出，动一次每个控件看文字是否变化，并返回试操作后的屏幕读数。", RenderCheckArgs, "read", "draft")
+        self.spec = spec("render_check", "复查已放置的组件或 EvoUI 块（放好时已自动检查过）："
+                                         "检查窄屏与宽屏渲染报错、联网、横向溢出和控件响应，并返回试操作后的屏幕读数。", RenderCheckArgs, "read", "draft")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         return run_guarded(RenderCheckArgs, args, self._run)
@@ -992,7 +995,7 @@ class WriteBlockArgs(BaseModel):
     block_id: str = Field(description="页内唯一，小写字母、数字、连字符；正文里单独一行写 {{block:<block_id>}}")
     section_id: str = Field(description="放在哪一段")
     why: str = Field(min_length=1, max_length=300,
-                     description="它的用处，一句话：练熟（他要记住或会做的是什么）或辨析（哪几种情况容易混）。要让他看懂的用 draw_visual")
+                     description="它的用处，一句话：练熟、辨析、轻量补充（时间线、计算器、「深入一点」），或学习者明确要求的测验。帮学习者看懂的图走配图 / draw_visual 流程")
     block: dict[str, Any] = Field(description="EvoUI 块。直接传 JSON 对象，格式见 EvoUI 格式说明。")
 
     @field_validator("block", mode="before")
@@ -1026,8 +1029,9 @@ class WriteBlockTool:
     def __init__(self, ws: Workspace, checker: "Checker | None" = None):
         self._ws, self._checker = ws, checker
         self.spec = spec("write_block",
-                         "写一个 EvoUI 交互块放到某一段（声明式 JSON：练习、测验、闪卡这些；要画出来让他看懂的用 draw_visual）。"
-                         "同一 block_id 再写一次会覆盖。", WriteBlockArgs, "read", "draft")
+                         "写一个声明式 EvoUI 交互块放到某一段（用于练熟、辨析或时间线 / 计算器 / 深入一点等轻量补充；"
+                         "正文默认不出选择题，仅在学习者明确要求加选择题时可用 quiz；帮学习者看懂的图走配图 / draw_visual 流程）。"
+                         "放好后自动运行渲染检查，同一 block_id 再写会覆盖。", WriteBlockArgs, "read", "draft")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         return run_guarded(WriteBlockArgs, args, self._run)
@@ -1039,7 +1043,7 @@ class WriteBlockTool:
         if why := ws.placement_problem(a.section_id):
             return draft_error(f"块 {a.block_id}：{why}")
         if ws.visual_first and (_draws_a_picture(a.block.get("body"))):
-            return fail("图表和坐标图是让他看懂的东西，用 draw_visual（说清看不见的是什么、画什么、动手时什么变）；write_block 只写练习和辨析，不画图")
+            return fail("包含 chart / plot 节点的图应走配图 / draw_visual 流程（已自动配图的段不用再调用）；write_block 不画 chart / plot，用于练熟、辨析、轻量补充或用户要求的测验")
         if a.block_id in ws.interactives or a.block_id in ws.images:
             return fail(f"{a.block_id} 已被组件或图片使用，换一个未使用的 block_id")
         problems = validate_block(a.block)
@@ -1047,18 +1051,17 @@ class WriteBlockTool:
             problems.append("小程序的 images 只能由 draw_visual 放")
         foreign = sorted(c for c in quiz_cells(a.block) if c not in ws.page_cells)
         if foreign:          # a quiz answer / flashcard rating / app item becomes K evidence: only this page's cells
-            problems.append(f"quiz、闪卡、填空和拼句的 cell 只能用这一页的格子（小程序 items 的 cell 也一样："
-                            f"{', '.join(sorted(ws.page_cells))}），"
-                            f"不能用 {', '.join(foreign)}")
+            problems.append(f"交互中的 cell 只能用这一页的格子（可用：{', '.join(sorted(ws.page_cells)) or '无'}），"
+                            f"不能用 {', '.join(foreign)}；没有对应格子时省略 cell")
         if problems:
             more = f"（还有 {len(problems) - MAX_BLOCK_ERRORS} 处）" if len(problems) > MAX_BLOCK_ERRORS else ""
-            return draft_error(f"块 {a.block_id}（段 {a.section_id}）不合法。用 read_ref 查看 evoui/core，"
+            return draft_error(f"块 {a.block_id}（段 {a.section_id}）不合法。用 read_ref 查看 evoui/core 或对应类别参考，"
                                f"改好后用同一 block_id 重试：{'；'.join(problems[:MAX_BLOCK_ERRORS])}{more}")
         try:
             draft = BlockDraft(block_id=a.block_id, section_id=a.section_id, why=a.why,
                                block=EvoUIBlock.model_validate(a.block))
         except ValidationError as e:
-            return fail(f"块 {a.block_id} 不合法：{e.errors(include_url=False)[0]['msg']}")
+            return draft_error(f"块 {a.block_id} 不合法：{validation_errors(e)}")
         ws.blocks[draft.block_id] = draft
         ws.finished = None
         ws.changed(draft.section_id)
@@ -1082,9 +1085,8 @@ class FindImageArgs(BaseModel):
 
 
 FIND_IMAGE_DESCRIPTION = (
-    "在开放授权图库（Wikimedia Commons，再到 Openverse）里找真实的照片或示意图。只返回允许转载的授权"
-    "（公有领域、CC0、CC BY、CC BY-SA），每张带缩略图、标题、说明、作者和授权。看图挑一张真正能回答 purpose 的，"
-    "用 place_image 放到页面上；都不合适就不放。生物、矿物、器官用学名或解剖学名搜。")
+    "在开放授权图库中搜索真实照片或示意图，返回带缩略图、标题、说明及授权信息的候选。"
+    "挑选真正切合 purpose 的图再用 place_image 放入页面；都不合适就不放。")
 
 
 class FindImageTool:
@@ -1126,7 +1128,7 @@ class PlaceImageArgs(BaseModel):
     image_id: str = Field(description="页内唯一，小写字母、数字、连字符；正文里单独一行写 {{image:<image_id>}}")
     section_id: str = Field(description="放在哪一段")
     alt: str = Field(min_length=1, max_length=200,
-                     description="用中文说清图里有什么（给看不见图的读者），一句话")
+                     description="说清图里有什么（供无障碍阅读和图片加载失败时显示），一句话")
 
 
 class PlaceImageTool:
@@ -1163,7 +1165,7 @@ class PlaceImageTool:
                            source=PROVIDER_NAMES[c.provider], source_url=c.source_url,
                            width=img.width, height=img.height, data_b64=img.data_b64)
         except ValidationError as e:
-            return fail(f"图片 {a.image_id} 不合法：{e.errors(include_url=False)[0]['msg']}")
+            return draft_error(f"图片 {a.image_id} 不合法：{validation_errors(e)}")
         ws.images[d.image_id] = d
         ws.finished = None
         ws.changed(d.section_id)
@@ -1196,8 +1198,8 @@ class DrawVisualTool:
     def __init__(self, ws: Workspace):
         self._ws = ws
         self.spec = spec("draw_visual",
-                         "把看不见的东西画出来，让他看着图、动手试就懂。调用 finish 时所有的图一起画好，放到各段里，"
-                         "写完正文再看结果。一段只画一次；画好的要改就用 revise，当场改。",
+                         "把看不见的结构、过程或变化画出来，让他看着图、动手试就懂。write_section 的返回已说这一段会配图的，不用再调用。"
+                         "写页面时图在调用 finish 时一起画好；加练习时、用 revise 改已画好的图时当场画。一段只画一次。",
                          DrawVisualArgs, "network", "draft")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -1225,10 +1227,10 @@ class DrawVisualTool:
             return fail(f"段 {a.section_id} 已经画过（{done}），一段只画一次。正文里放 {marker}。"
                         + ("这是预制组件，请保留现有图。" if done in ws.interactives else "要改就用 revise 说改什么。"))
         if a.revise and done not in ws.blocks:
-            return fail(f"{done} 是预制组件，不能改")
+            return fail(f"{done} 是预制组件，不能用 revise 修改；请保留现有组件，或用 write_section 调整正文使其与组件一致")
         decision = ws.decisions.get(a.section_id)
         if decision is not None and not decision.draw and not a.revise:
-            return fail(f"这一段不用画（{decision.why}）。")
+            return fail(f"这一段不用画（{decision.why}）。请用文字讲清，正文里不要放它的占位符。")
         if ws.failed_draws.get(a.section_id, 0) >= MAX_FAILED_DRAWS:
             return fail("这一段的图已经试过了，没有画成。用文字讲清楚，正文里不要放它的占位符。")
         queued = ws.queued.get(a.section_id)
@@ -1364,8 +1366,8 @@ class FinishTool:
         if ws.open_conflicts:
             ws.conflict_refusals += 1
             if ws.conflict_refusals <= MAX_CONFLICT_REFUSALS:
-                return fail("这些段的正文和图对不上，改正文或用 revise 改图之后再提交："
-                            + "；".join(f"{sid}：{c}" for sid, c in ws.open_conflicts.items()))
+                return draft_error("这些段的正文和图对不上，改正文或用 revise 改图之后再提交："
+                                   + "；".join(f"{sid}：{c}" for sid, c in ws.open_conflicts.items()))
             for sid in list(ws.open_conflicts):      # never both: the text stays, the picture goes
                 log.warning("page %s section %s: picture dropped, it disagrees with the text: %s",
                             self._page_id, sid, ws.open_conflicts[sid])
@@ -1392,7 +1394,7 @@ class FinishTool:
         if extra := [r for r in dict.fromkeys(named) if r not in self._rules]:
             return draft_error(f"自查里有清单外的规则：{', '.join(extra)}。可用规则：{', '.join(self._rules)}")
         if missing := [r for r in self._rules if r not in named]:
-            return fail(f"自查还缺这些规则（每条一项）：{', '.join(missing)}")
+            return draft_error(f"自查还缺这些规则（每条一项）：{', '.join(missing)}")
         first = {}
         for c in a.self_check:
             first.setdefault(c.rule, c)
@@ -1404,9 +1406,7 @@ class FinishTool:
                 update = SeriesUpdate(example=a.series.example, terms=tuple(a.series.terms),
                                       notation=tuple(a.series.notation), summary=a.series.summary)
             except ValidationError as e:
-                err = e.errors(include_url=False)[0]
-                loc = ".".join(str(x) for x in err["loc"])
-                return fail(f"series 不合法（{loc}）：{err['msg']}")
+                return draft_error(f"series 不合法：{validation_errors(e)}")
         if update is not None:      # a finish without `series` keeps an earlier finish's update in this run
             ws.series_update = update
         ws.finished = draft

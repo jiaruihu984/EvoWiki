@@ -45,7 +45,7 @@ FEEDBACK_BY_POLARITY = {"+": FEEDBACK_STRENGTH["know"][1], "-": FEEDBACK_STRENGT
 KIND_ZH = {"ask": "问", "feedback": "说", "self": "说"}
 DESCRIPTION = ("把他这条消息里一件客观的学习事件记进 K：在某个格子上提了问题、说某段看不懂、"
                "说自己会或没学过这一页的某个方面。只记他说了什么，不记你对他的判断；看不出是哪个格子就不记。"
-               "没开着页面、或他说的是图谱或目标里的一个点早会了：不用这个，用 assess 的 mark_known。")
+               "没开着页面、或他说的是图谱或目标里的一个点早会了：不用这个，直接用 mark_known。")
 
 
 class EvidenceEvent(BaseModel):
@@ -146,9 +146,9 @@ class RecordEvidenceTool:
             try:
                 split_cell(e.cell)
             except ValueError:
-                return f"没有这个格子：{e.cell}。他说一个点早会了，用 assess 的 mark_known（点的名字即可）"
+                return f"没有这个格子：{e.cell}。他说一个点早会了，直接用 mark_known（点的名字即可）"
             if e.cell not in scope:
-                return f"「{e.cell}」不在这一页的知识点里，不能记。他说一个点早会了，用 assess 的 mark_known（点的名字即可）"
+                return f"「{e.cell}」不在这一页的知识点里，不能记。他说一个点早会了，直接用 mark_known（点的名字即可）"
             q = squash(e.quote)
             if len(q) < MIN_QUOTE or not any(q in squash(w) for w in words):
                 return f"「{e.quote}」不是他这条消息里的原话"

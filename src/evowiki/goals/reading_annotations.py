@@ -21,7 +21,7 @@ def text_fingerprint(heading: str, body: str) -> str:
 class KeyQuote(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    quote: str
+    quote: str = Field(description="从正文逐字摘出的关键句（只按原文精确匹配，不要改写）")
     occurrence: int = Field(default=0, ge=0, description="原句在正文中第几次出现，从 0 开始")
 
 
@@ -33,9 +33,9 @@ class LectureBeat(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     id: str
-    kind: Literal["board", "narration"]
-    target_ids: list[str]
-    narration: str = ""
+    kind: Literal["board", "narration"] = Field(description="写页面时填 narration（board 由系统生成）")
+    target_ids: list[str] = Field(description="引用的讲课目标 id（write_section 返回的）")
+    narration: str = Field(default="", description="简短讲课旁白，独立可读")
     ink: Literal["dot", "line", "box", "hl", "none"] = "none"
     keep: bool = False
 

@@ -92,7 +92,7 @@ _CHARS_SQL = ("select count(*) as n, coalesce(sum(char_length(regexp_replace(tex
               " filter (where read_by <> 'none'), 0) as chars from source_section "
               "where source_id = %s")
 
-ONLY_FILES_ASK = ("（用户只放了附件，没有说话）用一两句话说这份附件是什么、讲了什么，"
+ONLY_FILES_ASK = ("（用户只放了附件，没有说话）按已读到的内容，用一两句话说这份附件是什么、讲了什么，"
                   "再用一句话问他想拿它做什么。")
 NEEDS_VISION = "当前无法查看这张图片"
 READING_DETAIL = "附件还在读，读完再发"
@@ -105,7 +105,7 @@ KIND_LABELS = {"pdf": "PDF", "pptx": "PPT", "docx": "Word 文档", "xlsx": "表�
                "md": "Markdown", "text": "文本", "url": "网页"}
 RECENT = "最近的"
 MENTION_MIN_CHARS = 2          # a shorter title is never taken as mentioned
-IMAGE_TEXT_NOTE = "（图片里识别出的文字）"
+IMAGE_TEXT_NOTE = "（图片里识别出的文字；未给出原图画面，不要猜测未在文字里的图形、颜色或排版）"
 TOC_NOTE = "（只给了目录和每节第一行；要看某一节用 read_source(source_id, section_id)）"
 UNREADABLE_SECTION = "（这一节读不出字）"
 

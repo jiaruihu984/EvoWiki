@@ -74,13 +74,13 @@ class PlanAnswers(BaseModel):
     spoken_answer: str = Field(min_length=1, max_length=4000, description=(
         "如果他当面问你，你会怎样一句一句讲给他听；正文按这个讲解思路写"))
     practice: str = Field(min_length=1, max_length=1200, description=(
-        "读完这一页他要记住或会做的是什么，打算怎样让他当场回想或动手做一次、马上知道对错"
-        "（例如「45 个假名 → 闪卡接分页测验」）；没有要练的写「不用当场练：」加原因。"
-        "确认题段不算练习"))
+        "这一页有没有确实需要当场记住、算一遍或区分易混点的内容；有就写打算用的非选择题形式"
+        "（例如「45 个假名 → 闪卡」「两类易混概念 → sort-match 分类」「套公式计算 → 分步例题 + 自己算一个数」）；"
+        "以看懂为主、不需要当场练的写「不用当场练：」加原因。确认题段不算练习"))
     visual_questions: list[Annotated[str, Field(min_length=1, max_length=400)]] = Field(
         default_factory=list, max_length=6, description=(
             "这一页每个交互一项（看懂的只是建议，画不画由可视化那一步定）：「看懂｜看不见的：……｜想让他看到：……」；"
-            "练习写「练熟或辨析｜要练的：……」。"))
+            "练习写「练熟或辨析｜要练的：……」。靠文字就能讲清、不需要交互时留空。"))
 
 
 # ---- interactives (steps 3–4) ----

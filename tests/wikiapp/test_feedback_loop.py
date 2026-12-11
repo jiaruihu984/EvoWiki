@@ -192,7 +192,7 @@ def test_understanding_prompt_injects_checklist_writing_rules_and_routes(env):  
     run_fb(env, pid)
     req = env[1].requests(PURPOSE)[0]
     _only_sections(req.prompt, "self_check", "terms_first", "tables_after", "order", "spoken_first",
-                   "feedback_split", "visual_question", "interactive_tiers")
+                   "feedback_split", "visual_question")
     assert "coherence. 讲解连贯" in req.prompt                    # the checklist ids (standard@v14)
     assert "这一页" in req.prompt and "K：" in req.prompt and "讲法" in req.prompt   # three routes
     assert "拆细，不是加长" in req.prompt and "服务于具体的学习问题" in req.prompt
@@ -201,7 +201,7 @@ def test_understanding_prompt_injects_checklist_writing_rules_and_routes(env):  
     assert "原样接在那一节正文后面" in req.prompt
     assert "（coherence）" in req.prompt and "直接回应他的原话" in req.prompt
     assert "交互按四层选" in req.prompt and "沙盒小程序" in req.prompt     # TIERS_RULE (EvoUI v2)
-    assert req.prompt_version == JSON_PROMPT_VERSION[PURPOSE] == "feedback-understand@v14"
+    assert req.prompt_version == JSON_PROMPT_VERSION[PURPOSE] == "feedback-understand@v16"
 
 
 # ---- configurable components (component-library) ----

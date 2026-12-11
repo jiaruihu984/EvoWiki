@@ -169,7 +169,6 @@ def test_visual_passes_frozen_english_language_to_scene_repairs_without_extra_ca
     assert drawn.block.block.title == "Equal fractions"
     assert gw.asked == 2
     for request in gw.requests:
-        assert "All learner-facing text must be written in English" in request.system
         assert "All learner-facing text must be written in English" in request.messages[-1].text
         assert "HTML/EvoUI" in request.messages[-1].text
     assert "nope" in gw.requests[-1].messages[-1].text
@@ -181,10 +180,8 @@ def test_visual_decision_and_program_requests_keep_the_same_language():
     gw = Gw(["<decide>skip</decide>", "<fallback>English text</fallback>"])
     visual = _visual(gw, language="en")
     visual.decide("An English heading", "English body", (), ())
-    assert "written in English" in gw.last.system
     assert "written in English" in gw.last.messages[-1].text
     original = ChatMessage(role="user", text="原始开发说明")
     visual._ask([original])
-    assert "written in English" in gw.last.system
     assert "written in English" in gw.last.messages[-1].text
     assert original.text == "原始开发说明"

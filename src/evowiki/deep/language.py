@@ -7,10 +7,11 @@ from evowiki.llm.chat import ChatMessage
 
 def output_rule(language: Language) -> str:
     return (language_rule(language)
-            + " This applies to every learner-visible field: outline and section headings, body paragraphs, "
-              "quiz questions, answer options and explanations, and all HTML/EvoUI labels, instructions, "
-              "feedback and accessibility text. Developer instructions and reference examples may use another "
-              "language; follow their structure, not their example wording. Preserve machine IDs, enum values, "
+            + " This applies to every learner-visible field: headings, body text, lecture narration, "
+              "simplification notes, review cues and answers, quiz items and explanations, and all "
+              "visual/HTML/EvoUI labels, captions, instructions, feedback, fallback and accessibility text. "
+              "Developer instructions and reference examples may use another language; follow their "
+              "structure, not their example wording. Preserve machine IDs, placeholders, enum values, "
               "code syntax, formulas and original source quotations.")
 
 

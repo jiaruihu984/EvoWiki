@@ -97,7 +97,7 @@ def test_request_carries_the_assistant_version_and_prompt():
     _, gw = run(prefer(A_TEXT))
     req = gw.provider.calls[0]
     assert (req.purpose, req.prompt_version) == (JUDGE_PURPOSE, PROMPT_VERSION_ASSISTANT)
-    assert PROMPT_VERSION_ASSISTANT == "harness.judge.assistant@v2"
+    assert PROMPT_VERSION_ASSISTANT == "harness.judge.assistant@v3"
     assert req.system == ASSISTANT_SYSTEM and SIGNALS in req.prompt
     assert req.prompt == assistant_judge_prompt(A_TEXT, B_TEXT, signals=SIGNALS)
 

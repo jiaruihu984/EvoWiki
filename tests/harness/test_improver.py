@@ -696,7 +696,7 @@ def test_read_pack_shows_the_real_h2_default_descriptions(pool, writer):
     (text,) = imp.results[1]
     assert "见执行记录" not in text
     assert "- H2.deep.write_section｜工具说明｜来源 默认｜现在：（未设，用默认）｜默认：\"写一段" in text
-    assert "H2.deep.write_section.cue｜参数说明" in text and "复习题，只有一个问号" in text
+    assert "H2.deep.write_section.cue｜参数说明" in text and "复习题，问一个具体的点" in text
 
 
 def test_run_evals_shows_each_case_against_the_current_pack_and_why_it_failed(pool, writer):

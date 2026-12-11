@@ -170,8 +170,8 @@ def test_vision_page_prompts_versions_and_printed_only_rules():
         SYSTEM,
         ClaudePages,
     )
-    assert PROMPT_VERSION == "source-vision@v2"
-    assert PRINTED_PROMPT_VERSION == "source-vision-printed@v1"
+    assert PROMPT_VERSION == "source-vision@v3"
+    assert PRINTED_PROMPT_VERSION == "source-vision-printed@v2"
     assert "手写" not in SYSTEM                                 # the import's prompt as before
     assert "只把印刷的内容" in PRINTED_SYSTEM and "手写的内容一律不抄" in PRINTED_SYSTEM
     for word in ("字母", "勾叉", "批改", "涂改", "草稿"):

@@ -157,8 +157,8 @@ def test_every_assistant_case_has_one_budget_and_non_assistant_steps_are_exclude
         else:
             assert not budgets, case.id
     if language == "zh":
-        assert summary["total"] == 167 and summary["applicable"] == 145
-        assert len(summary["not_applicable"]) == 22
+        assert summary["total"] == 166 and summary["applicable"] == 145
+        assert len(summary["not_applicable"]) == 21
     else:
         assert summary["total"] == summary["applicable"] == 18
 

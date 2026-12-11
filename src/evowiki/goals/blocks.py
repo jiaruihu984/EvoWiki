@@ -271,7 +271,8 @@ class _RawSaid(BaseModel):
 
     model_config = ConfigDict(extra="ignore", strict=True)
 
-    quote: str = ""
+    quote: str = Field(default="", description=(
+        "从「学习目标」或「他为这个目标说的原话」中一字不改抄出的原话（不要抄学习者档案）"))
     level: SaidLevel = Field(description=(
         "他现在的水平：unlearned 没学过，beginner 有点印象，intermediate 会用，advanced 很熟"))
 
@@ -293,7 +294,7 @@ class _RawBlock(BaseModel):
     diagnose: bool = Field(default=True, description=(
         "他没说过自己会不会这一块：true，学之前问一句；他的话已经说清楚了：false"))
     said: _RawSaid | None = Field(default=None, description=(
-        "他的原话里说了自己会不会这一块时才写：quote 一字不改地抄那句原话"))
+        "他的原话里说了自己会不会这一块时才写：quote 只能从「学习目标」或「他为这个目标说的原话」中一字不改地抄，不要抄学习者档案"))
     atomic: bool = False
     sections: list[str] = []
     exercises: list[str] = []
@@ -340,8 +341,9 @@ class _BlocksOut(BaseModel):
     limits: list[str] = Field(default=[], description=(
         "他为整个目标提的条件（时间、总页数、形式、只用什么），每条一个短句；适用于整个目标，不是每块各自的额度；没说就是 []"))
     stated_beginner: bool = Field(default=False, description=(
-        "他自己说了是零基础、完全没学过：true，beginner_quote 抄他的原话"))
-    beginner_quote: str = ""
+        "他在「学习目标」或「他为这个目标说的原话」里明确说了自己是零基础、完全没学过：true；否则 false"))
+    beginner_quote: str = Field(default="", description=(
+        "stated_beginner 为 true 时，从「学习目标」或「他为这个目标说的原话」中一字不改抄出的那句（不要抄学习者档案）；否则留空"))
 
 
 # --- prompts ----------------------------------------------------------------------------------
@@ -378,7 +380,7 @@ BLOCKS_GUIDE = """⟦g:blocks⟧* 以学习目标为范围，覆盖实现目标�
 * question：只有缺少的信息会明显改变分块方案，并且无法合理采用默认方案时才问，最多一个问题。已经说过的不再问；不需要时填空字符串。
 
 表达方式
-使用自然、准确、简洁的中文，像熟悉该领域的人在给学习者整理提纲。
+语言自然、准确、简洁，像熟悉该领域的人在给学习者整理提纲。
 直接说明要学什么、解决什么问题。避免套用「关键不是……而是……」「真正重要的是……」等固定句式，也不要为了显得系统而加入空泛的总结。
 summary 要具体，让学习者看完就能大致知道这一块包含哪些内容。
 不编造事实、课程时长、学习日期或数字。⟦/g⟧"""
@@ -393,7 +395,6 @@ EXAMPLE_BLOCKS: dict[str, Any] = {
     "title": "斗鱼",
     "framing": "先把鱼缸、水质和日常照顾弄清楚，再了解常见疾病和异常情况。",
     "caveat": "这里按常见的泰国斗鱼来介绍。",
-    "reference": "无",
     "blocks": [
         {"name": "习性与特点", "level": "基础",
          "summary": "斗鱼生活在哪里、为什么公鱼容易打架、怎么区分公母", "atomic": False,
@@ -437,13 +438,14 @@ BLOCKS_PROMPT = """你在为一个个人学习 Wiki 根据学习目标拆解学�
 * covers：几个主要小主题，用简短名词表示，只用于说明这一块的范围，不代表下一层页面，也不必列全。
 * target：直接对应学习者明确提出的重点，或实现其主要目标不可缺少的内容，标 true；其他情况可以省略。
 * existing_id：确认复用已有 Wiki 节点时填写其实际 ID，新建的块不填写。
+* diagnose / said：如果学习者在「学习目标」或「他为这个目标说的原话」里已经说明会不会这一块，填 `diagnose: false` 并用 `said` 记下 `quote`（从目标或原话中一字不改抄出，不要抄学习者档案）和 `level`；没说过的块保持 `diagnose: true`、省略 `said`。
 
 其他字段：
 
 * title：学习主题的名称，使用名词短语，不带「我要学」「学习」「入门」等词。
-* reference：暂时固定填写「无」，不要求寻找教材。保留此字段用于兼容现有输出结构。
-* stated_beginner：学习者明确说自己是零基础、完全没学过时填 true，否则填 false。
-* beginner_quote：如果 stated_beginner 为 true，填写学习者表达零基础的原话，否则填空字符串。
+* limits：学习者为整个目标提出的条件（时间、总页数、形式、只用什么），每条一个短句；没说就填 []。
+* stated_beginner：学习者在「学习目标」或「他为这个目标说的原话」里明确说自己是零基础、完全没学过时填 true，否则填 false。
+* beginner_quote：如果 stated_beginner 为 true，从「学习目标」或「他为这个目标说的原话」中一字不改抄出那句原话（不要抄学习者档案），否则填空字符串。
 
 示例
 学习目标：「{example_goal}」
@@ -451,7 +453,7 @@ BLOCKS_PROMPT = """你在为一个个人学习 Wiki 根据学习目标拆解学�
 示例仅用于说明字段格式与语言风格，不限制实际分块数量、名称或内容。
 输出前检查
 检查目标内容是否遗漏、不同块是否明显重复、前置知识是否必要、学习顺序是否合理、复用节点是否匹配。
-mainline 中的块名必须与最终 blocks 一致。start 应指向实际安排的知识点。
+mainline 中的名称必须与最终的 blocks（读懂资料时含 units）一致。start 应指向实际安排的知识点。
 只回复一个合法 JSON 对象，不添加 Markdown、解释或其他文字。按示例字段顺序输出。
 {language_rule}"""
 
@@ -897,7 +899,7 @@ def _reading_plan(out: _BlocksOut, toc: SourceToc, new_id: Callable[[str], str]
 REPAIR_PURPOSE = "goals.reading.repair"
 REPAIRS = 2
 REPAIR_PARAMS = {"thinking": False, "temperature": 0}     # a mechanical edit of one list
-REPAIR_PROMPT = """下面是刚才排好的阅读单元，其中有结构问题。只改有问题的地方，能不动的单元（标题、说明、位置）照抄，把全部单元写出来。一节的段数不够分给几个单元时，把它们合成一个单元，整节读，不写 paragraphs。
+REPAIR_PROMPT = """下面是刚才排好的阅读单元，其中有结构问题。只改有问题的地方，能不动的单元（标题、说明、位置）照抄，把全部单元写出来。一节的段数不够分给几个单元时，把它们合成一个单元，整节读，不写 paragraphs；标「只能整节读」的节不写 paragraphs；标「只有标题」的节不单独成单元，和它下面的小节合在一起。新合并的单元沿用原有语言。
 
 要解决的问题：
 {problems}

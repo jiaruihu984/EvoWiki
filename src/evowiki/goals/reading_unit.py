@@ -54,11 +54,11 @@ class _RawTeach(BaseModel):
 class _RawUse(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True)
 
-    block: str = Field(default="", description="是这个目标的前置块时，照原样写块名")
-    existing_id: str = Field(default="", description="是知识图谱里已有的节点时，写它的 ID")
-    name: str = Field(default="", description="都不是（新发现的前置）时写名字")
-    summary: str = Field(default="", description="新发现的前置：一句话说它是什么")
-    atomic: bool = Field(default=False, description="新发现的前置：本身就是一件能独立学的事时 true")
+    block: str = Field(default="", description="以下三选一，其余两项留空——是这个目标的前置块时，照原样写块名")
+    existing_id: str = Field(default="", description="三选一——是知识图谱里已有的节点时，写它的 ID")
+    name: str = Field(default="", description="三选一——都不是（新发现的前置）时写名字")
+    summary: str = Field(default="", description="仅新发现的前置填：一句话说它是什么")
+    atomic: bool = Field(default=False, description="仅新发现的前置填：本身就是一件能独立学的事时 true")
 
 
 class _UnitOut(BaseModel):

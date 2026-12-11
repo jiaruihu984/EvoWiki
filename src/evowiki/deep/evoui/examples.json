@@ -150,162 +150,8 @@
   "group": "chart"
  },
  {
-  "name": "诊断测验",
-  "use": "辨析几种容易混的情况，一页一题、错了当场看为什么，答完知道自己卡在哪一种（语法、概念辨析、易错题型）",
-  "block": {
-   "type": "evoui",
-   "title": "诊断：现在完成时还是一般过去时？",
-   "question": "同样是「过去发生的事」，什么时候用现在完成时、什么时候用一般过去时？卡在哪种情况？",
-   "state": {},
-   "derived": {},
-   "body": {
-    "kind": "box",
-    "children": [
-     {
-      "kind": "caption",
-      "text": "一页一题：选完马上判对错并解释；提示要自己点开。做完看每种情况答对了几道。"
-     },
-     {
-      "kind": "quiz",
-      "id": "diag",
-      "layout": "paged",
-      "title": "诊断：完成时 vs 过去时",
-      "cases": [
-       {
-        "id": "time",
-        "label": "有具体的过去时间",
-        "advice": "回看「具体过去时间」：yesterday、in 2019、an hour ago 一出现就用一般过去时"
-       },
-       {
-        "id": "since",
-        "label": "since / for 持续到现在",
-        "advice": "回看「持续到现在」：动作从过去一直延续到现在，用现在完成时"
-       },
-       {
-        "id": "result",
-        "label": "强调对现在的影响",
-        "advice": "回看「对现在的影响」：结果现在还在（钥匙还丢着、窗户还破着）用现在完成时"
-       }
-      ],
-      "questions": [
-       {
-        "q": "She ___ in Singapore since 2023.",
-        "options": [
-         "lived",
-         "has lived",
-         "lives"
-        ],
-        "correct": 1,
-        "why": "since 2023 说的是从 2023 年一直到现在，用现在完成时。",
-        "feedback": [
-         "lived 表示已经结束，但 since 说明她现在还住在那里。",
-         "对：since + 起点，动作持续到现在。",
-         "一般现在时只说现在，丢掉了「从 2023 年开始」这段时间。"
-        ],
-        "hint": "since 后面是起点：这件事到现在还在继续吗？",
-        "case": "since",
-        "cell": "c1.interpret"
-       },
-       {
-        "q": "I ___ the report yesterday.",
-        "options": [
-         "finished",
-         "have finished"
-        ],
-        "correct": 0,
-        "why": "yesterday 是具体的过去时间，用一般过去时。",
-        "feedback": [
-         "对：有具体过去时间就用一般过去时。",
-         "现在完成时不能和 yesterday 这类具体过去时间连用。"
-        ],
-        "case": "time",
-        "cell": "c1.interpret"
-       },
-       {
-        "q": "「I have seen that film last week.」这句话是对的。",
-        "type": "tf",
-        "options": [
-         "对",
-         "错"
-        ],
-        "correct": 1,
-        "why": "last week 是具体过去时间，应该说 I saw that film last week。",
-        "feedback": [
-         "看到 have seen 就觉得对？last week 已经把时间钉在过去了。",
-         "对：具体过去时间和现在完成时不能同时出现。"
-        ],
-        "hint": "先找句子里有没有具体的过去时间。",
-        "case": "time",
-        "cell": "c1.interpret"
-       },
-       {
-        "q": "哪些空该填现在完成时？（可多选）",
-        "type": "multi",
-        "options": [
-         "I ___ (lose) my keys, so I can't get in.",
-         "We ___ (meet) in 2019.",
-         "Someone ___ (eat) my sandwich — the plate is empty!",
-         "He ___ (call) me an hour ago."
-        ],
-        "correct": [
-         0,
-         2
-        ],
-        "why": "钥匙现在还丢着、盘子现在是空的：强调结果对现在的影响，用现在完成时；in 2019、an hour ago 是具体过去时间。",
-        "feedback": [
-         "对：进不去门是现在的结果。",
-         "in 2019 是具体过去时间，用 met。",
-         "对：空盘子就在眼前，是现在的结果。",
-         "an hour ago 是具体过去时间，用 called。"
-        ],
-        "hint": "每句先问：说话的人在意的是现在看得到的结果吗？",
-        "case": "result",
-        "cell": "c1.interpret"
-       },
-       {
-        "q": "We ___ for two hours and we're still waiting.",
-        "options": [
-         "waited",
-         "have waited",
-         "wait"
-        ],
-        "correct": 1,
-        "why": "for two hours 加上 still waiting：一直等到现在。",
-        "feedback": [
-         "waited 表示已经等完了，但后半句说还在等。",
-         "对：for + 一段时间，持续到现在。",
-         "一般现在时说不出「已经等了两小时」。"
-        ],
-        "case": "since",
-        "cell": "c1.interpret"
-       },
-       {
-        "q": "Look! Someone ___ the window.",
-        "options": [
-         "broke",
-         "has broken"
-        ],
-        "correct": 1,
-        "why": "Look! 说明碎窗户就在眼前：强调对现在的影响。",
-        "feedback": [
-         "broke 只讲过去发生了这件事，没有「你看，现在是碎的」的意思。",
-         "对：结果现在还在。"
-        ],
-        "hint": "说话的人想让你看什么？",
-        "case": "result",
-        "cell": "c1.interpret"
-       }
-      ]
-     }
-    ]
-   },
-   "fallback": "有具体的过去时间（yesterday、last week、in 2019、an hour ago）用一般过去时；从过去持续到现在（since、for）或强调结果对现在的影响（钥匙还丢着、窗户还碎着），用现在完成时。例：She has lived here since 2023；I finished it yesterday。"
-  },
-  "group": "quiz"
- },
- {
-  "name": "闪卡 → 测验",
-  "use": "成对记忆（假名、单词、公式符号、术语 ↔ 意思）：先翻卡主动回想，翻完一轮自动打开分页测验，全对撒彩纸",
+  "name": "闪卡",
+  "use": "成对记忆（假名、单词、公式符号、术语 ↔ 意思）：看正面主动回想，翻面核对并自评，没记住的再翻一轮",
   "block": {
    "type": "evoui",
    "title": "平假名：あ行和か行",
@@ -328,174 +174,53 @@
        {
         "front": "あ",
         "back": "a\n- 联想：像一个张大嘴说「啊」的人",
-        "cell": "c1.recall"
+        "cell": "c1.term"
        },
        {
         "front": "い",
         "back": "i\n- 联想：两笔竖，像两根并排的筷子",
-        "cell": "c1.recall"
+        "cell": "c1.term"
        },
        {
         "front": "う",
         "back": "u\n- 联想：上面一点，下面一个弯：嘴撅起来「乌」",
-        "cell": "c1.recall"
+        "cell": "c1.term"
        },
        {
         "front": "え",
         "back": "e\n- 联想：像一个人在跳舞，伸出一条腿",
-        "cell": "c1.recall"
+        "cell": "c1.term"
        },
        {
         "front": "お",
         "back": "o\n- 联想：比あ多一个小点，像「哦」时的惊讶",
-        "cell": "c1.recall"
+        "cell": "c1.term"
        },
        {
         "front": "か",
         "back": "ka\n- 联想：像一把刀加一点：「咔」地一刀",
-        "cell": "c1.recall"
+        "cell": "c1.term"
        },
        {
         "front": "き",
         "back": "ki\n- 联想：像一把钥匙（key）",
-        "cell": "c1.recall",
+        "cell": "c1.term",
         "hint": "和 さ 长得像，但读 k 开头"
        },
        {
         "front": "く",
         "back": "ku\n- 联想：像鸟嘴张开「咕」",
-        "cell": "c1.recall"
+        "cell": "c1.term"
        },
        {
         "front": "け",
         "back": "ke\n- 联想：左边一竖，右边像桶（keg）",
-        "cell": "c1.recall"
+        "cell": "c1.term"
        },
        {
         "front": "こ",
         "back": "ko\n- 联想：上下两横，像两条小鱼",
-        "cell": "c1.recall"
-       }
-      ]
-     },
-     {
-      "kind": "reveal",
-      "mode": "after",
-      "after": "kana",
-      "label": "翻完一轮卡片后，这里打开测验",
-      "children": [
-       {
-        "kind": "quiz",
-        "id": "quiz",
-        "layout": "paged",
-        "title": "测一测：认读假名",
-        "questions": [
-         {
-          "q": "き 怎么读？",
-          "options": [
-           "sa",
-           "ku",
-           "ki",
-           "ka"
-          ],
-          "correct": 2,
-          "why": "き = ki，像一把钥匙（key）。",
-          "feedback": [
-           "さ 才读 sa：き 比它多一横。",
-           "ku 是 く，像张开的鸟嘴。",
-           "对。",
-           "ka 是 か。"
-          ],
-          "hint": "想想「钥匙」的英文。",
-          "cell": "c1.recall"
-         },
-         {
-          "q": "读音 ko 写作哪个？",
-          "options": [
-           "い",
-           "け",
-           "こ"
-          ],
-          "correct": 2,
-          "why": "こ = ko：上下两横。",
-          "feedback": [
-           "い 是两笔竖，读 i。",
-           "け 读 ke，左边多一竖。",
-           "对。"
-          ],
-          "cell": "c1.recall"
-         },
-         {
-          "q": "く 读作 ku。",
-          "type": "tf",
-          "options": [
-           "对",
-           "错"
-          ],
-          "correct": 0,
-          "why": "く = ku。",
-          "feedback": [
-           "对。",
-           "く 就是 ku：像张开的鸟嘴「咕」。"
-          ],
-          "cell": "c1.recall"
-         },
-         {
-          "q": "哪些假名的读音以 k 开头？（可多选）",
-          "type": "multi",
-          "options": [
-           "か",
-           "お",
-           "け",
-           "う"
-          ],
-          "correct": [
-           0,
-           2
-          ],
-          "why": "か行（か き く け こ）都以 k 开头；あ行（あ い う え お）是单独的元音。",
-          "feedback": [
-           "对：ka。",
-           "お 是元音 o。",
-           "对：ke。",
-           "う 是元音 u。"
-          ],
-          "hint": "か行的五个都带 k。",
-          "cell": "c1.recall"
-         },
-         {
-          "q": "え 怎么读？",
-          "options": [
-           "i",
-           "e",
-           "o"
-          ],
-          "correct": 1,
-          "why": "え = e。",
-          "feedback": [
-           "i 是 い。",
-           "对。",
-           "o 是 お，带一个小点。"
-          ],
-          "cell": "c1.recall"
-         },
-         {
-          "q": "う 和 く 的读音差在哪？",
-          "options": [
-           "完全一样",
-           "く 前面多一个 k 音",
-           "う 读 o"
-          ],
-          "correct": 1,
-          "why": "か行 = k + あ行的元音：く = k + う。",
-          "feedback": [
-           "一个是元音 u，一个是 ku。",
-           "对：か行就是在元音前加 k。",
-           "う 读 u，读 o 的是 お。"
-          ],
-          "cell": "c1.recall"
-         }
-        ]
+        "cell": "c1.term"
        }
       ]
      }
@@ -973,7 +698,7 @@
  },
  {
   "name": "播放参数扫描",
-  "use": "一个参数逐步加大时结果怎么演变（傅里叶项数、迭代次数、时间 t）：播放器 + 滑块同绑一个参数，曲线、大号读数和结论一起变，最后一两道题",
+  "use": "一个参数逐步加大时结果怎么演变（傅里叶项数、迭代次数、时间 t）：播放器 + 滑块同绑一个参数，曲线、大号读数和结论一起变",
   "block": {
    "type": "evoui",
    "title": "用正弦波叠出方波：项越多越像吗？",
@@ -1140,53 +865,13 @@
       "kind": "divider"
      },
      {
-      "kind": "quiz",
-      "id": "gibbs",
-      "layout": "paged",
-      "title": "想一想",
-      "questions": [
-       {
-        "q": "N 足够大时，跳变旁的过冲会消失。",
-        "type": "tf",
-        "options": [
-         "对",
-         "错"
-        ],
-        "correct": 1,
-        "why": "过冲一直约是跳变高度的 9%，只是越来越窄。",
-        "feedback": [
-         "平的部分确实越来越准，但尖角的高度不降。",
-         "对：尖角变窄，高度停在约 9%。"
-        ],
-        "hint": "播放到 15 项，看第三个读数怎么变。",
-        "cell": "c1.interpret"
-       },
-       {
-        "q": "N 从 3 加到 4，新加进来的是几倍频的正弦？",
-        "options": [
-         "4 倍频",
-         "7 倍频",
-         "8 倍频"
-        ],
-        "correct": 1,
-        "why": "方波只含奇次谐波：第 N 项是 2N − 1 倍频。",
-        "feedback": [
-         "方波里没有偶数倍频。",
-         "对：2 × 4 − 1 = 7。",
-         "8 是偶数，方波里没有。"
-        ],
-        "cell": "c1.interpret"
-       }
-      ]
-     },
-     {
       "kind": "reveal",
-      "mode": "after",
-      "after": "gibbs",
+      "mode": "click",
+      "label": "先想：N 足够大时尖角会消失吗？想好再点开",
       "children": [
        {
         "kind": "text",
-        "text": "延伸：尖角宽度大约和 1/N 成正比，所以整体误差（均方误差）趋于 0，但最大误差不趋于 0——「平均意义上收敛」和「每一点都收敛」不是一回事。"
+        "text": "不会。尖角只会变窄，高度停在跳变高度的约 9%。尖角宽度大约和 1/N 成正比，所以整体误差（均方误差）趋于 0，但最大误差不趋于 0——「平均意义上收敛」和「每一点都收敛」不是一回事。"
        }
       ]
      }
@@ -1634,142 +1319,22 @@
   "group": "chart"
  },
  {
-  "name": "阶段链",
-  "use": "一步引出下一步的因果链或过程（历史进程、光合作用、因果链）",
-  "block": {
-   "type": "evoui",
-   "title": "光合作用：光能怎样变成糖？",
-   "question": "光反应和暗反应各做什么，它们靠什么连在一起？",
-   "state": {
-    "step": 0
-   },
-   "derived": {
-    "why": "['叶绿素吸收光，能量把水分解成氧气、氢离子和电子。', '电子沿着传递链流动，造出 ATP 和 NADPH——两种「充好电的电池」。', '卡尔文循环用 ATP 和 NADPH 的能量，把 CO₂ 一步步装配成糖。'][step]"
-   },
-   "body": {
-    "kind": "box",
-    "gap": 2,
-    "children": [
-     {
-      "kind": "box",
-      "tone": "surface",
-      "gap": 0,
-      "children": [
-       {
-        "kind": "text",
-        "text": "① 吸光、分解水",
-        "weight": "bold"
-       },
-       {
-        "kind": "text",
-        "text": "类囊体膜上，产生 O₂",
-        "size": "sm",
-        "tone": "secondary"
-       }
-      ]
-     },
-     {
-      "kind": "row",
-      "justify": "center",
-      "children": [
-       {
-        "kind": "icon",
-        "name": "arrow-down"
-       }
-      ]
-     },
-     {
-      "kind": "box",
-      "tone": "surface",
-      "gap": 0,
-      "children": [
-       {
-        "kind": "text",
-        "text": "② 造 ATP 和 NADPH",
-        "weight": "bold"
-       },
-       {
-        "kind": "text",
-        "text": "光反应的产物，送去下一步",
-        "size": "sm",
-        "tone": "secondary"
-       }
-      ]
-     },
-     {
-      "kind": "row",
-      "justify": "center",
-      "children": [
-       {
-        "kind": "icon",
-        "name": "arrow-down"
-       }
-      ]
-     },
-     {
-      "kind": "box",
-      "tone": "surface",
-      "gap": 0,
-      "children": [
-       {
-        "kind": "text",
-        "text": "③ 卡尔文循环固定 CO₂",
-        "weight": "bold"
-       },
-       {
-        "kind": "text",
-        "text": "叶绿体基质里，产出糖",
-        "size": "sm",
-        "tone": "secondary"
-       }
-      ]
-     },
-     {
-      "kind": "divider"
-     },
-     {
-      "kind": "choice",
-      "bind": "step",
-      "options": [
-       {
-        "label": "看 ①",
-        "value": 0
-       },
-       {
-        "label": "看 ②",
-        "value": 1
-       },
-       {
-        "label": "看 ③",
-        "value": 2
-       }
-      ]
-     },
-     {
-      "kind": "text",
-      "text": "{why}"
-     }
-    ]
-   },
-   "fallback": "光合作用分两段：光反应在类囊体膜上吸光、分解水（放出 O₂），造出 ATP 和 NADPH；暗反应（卡尔文循环）在基质里用这两者的能量把 CO₂ 装配成糖。"
-  },
-  "group": "timeline"
- },
- {
   "name": "练习翻页",
-  "use": "一组 3–8 个小练习一页一页做（关键词填空、公式拼装、判断）：做完一页才翻下一页，完成后揭开小结",
+  "use": "一组连贯的动手练习一页一页做（拼出公式或步骤、自己算出一个数、先判断再揭开）：做完当前页再翻下一页，全部完成后揭开小结",
   "block": {
    "type": "evoui",
    "title": "导数的定义：练三步",
-   "question": "会背导数的定义，不等于会写、会用：这几页练写出定义、用定义算一个数。",
-   "state": {},
+   "question": "会背导数的定义，不等于会写、会用：这几页练拼出定义、用定义算一个数。",
+   "state": {
+    "d": 0
+   },
    "derived": {},
    "body": {
     "kind": "box",
     "children": [
      {
       "kind": "caption",
-      "text": "一页一题，做完这一页才能往后翻；答错可以看解释再试一次。"
+      "text": "一页一题：先自己算一个数，再拼出定义。"
      },
      {
       "kind": "pager",
@@ -1781,34 +1346,39 @@
         "children": [
          {
           "kind": "text",
-          "text": "先填一个空：",
+          "text": "用定义算：f(x) = x² 在 x = 3 处的导数是多少？",
           "tone": "secondary"
          },
          {
-          "kind": "fill-blank",
-          "id": "word",
-          "cell": "c1.interpret",
-          "sentence": "导数 f′(a) 是函数在 x = a 处的 ___ 变化率。",
-          "options": [
-           {
-            "label": "瞬时",
-            "why": "对：h → 0 时割线斜率的极限，就是这一瞬间的变化率。"
+          "kind": "input",
+          "bind": "d",
+          "min": 0,
+          "max": 1000,
+          "step": 1,
+          "label": "你算出的数"
+         },
+         {
+          "kind": "if",
+          "cond": "d == 0",
+          "then": {
+           "kind": "text",
+           "text": "算好后填进去。",
+           "tone": "secondary"
+          },
+          "else": {
+           "kind": "if",
+           "cond": "abs(d - 6) < 0.5",
+           "then": {
+            "kind": "text",
+            "text": "对：((3 + h)² − 9) / h = 6 + h，h → 0 得 6。",
+            "tone": "success"
            },
-           {
-            "label": "平均",
-            "why": "平均变化率是割线斜率，h 还没有取极限。"
-           },
-           {
-            "label": "最大",
-            "why": "导数说的是变化有多快，不是最大值。"
-           },
-           {
-            "label": "总",
-            "why": "总的变化是 f(b) − f(a)，不是变化率。"
+           "else": {
+            "kind": "text",
+            "text": "再算一遍：先把 (3 + h)² − 9 展开成 6h + h²，除以 h，再让 h → 0。",
+            "tone": "warning"
            }
-          ],
-          "correct": 0,
-          "why": "割线斜率 (f(a + h) − f(a)) / h 在 h → 0 时的极限，叫导数，也就是瞬时变化率。"
+          }
          }
         ]
        },
@@ -1846,56 +1416,19 @@
         "children": [
          {
           "kind": "text",
-          "text": "用定义算一个数：",
+          "text": "h = 0.001 时，割线斜率 (f(a + h) − f(a)) / h 就等于 f′(a) 吗？先自己判断。",
           "tone": "secondary"
          },
          {
-          "kind": "fill-blank",
-          "id": "calc",
-          "cell": "c1.apply",
-          "sentence": "f(x) = x² 在 x = 3 处的导数是 ___。",
-          "options": [
+          "kind": "reveal",
+          "mode": "click",
+          "label": "想好了，看答案",
+          "children": [
            {
-            "label": "6",
-            "why": "对：((3 + h)² − 9) / h = 6 + h，h → 0 得 6。"
-           },
-           {
-            "label": "9",
-            "why": "9 是函数值 f(3)，不是变化率。"
-           },
-           {
-            "label": "3",
-            "why": "把 x 当成了导数；x² 的导数是 2x。"
-           },
-           {
-            "label": "2x",
-            "why": "2x 是导函数，要代入 x = 3。"
+            "kind": "text",
+            "text": "不等于。h 再小也只是近似：x² 在 3 处 h = 0.001 时是 6.001，导数要取极限才是 6。"
            }
-          ],
-          "correct": 0,
-          "why": "(f(3 + h) − f(3)) / h = (6h + h²) / h = 6 + h，h → 0 时是 6。"
-         }
-        ]
-       },
-       {
-        "kind": "quiz",
-        "id": "check",
-        "layout": "paged",
-        "questions": [
-         {
-          "q": "h = 0.001 时，割线斜率 (f(a + h) − f(a)) / h 就等于 f′(a)。",
-          "type": "tf",
-          "options": [
-           "对",
-           "错"
-          ],
-          "correct": 1,
-          "why": "h 再小也只是近似：x² 在 3 处 h = 0.001 时是 6.001，导数要取极限才是 6。",
-          "feedback": [
-           "很接近，但不相等。",
-           "对：导数是极限，不是某个很小的 h 的值。"
-          ],
-          "cell": "c1.interpret"
+          ]
          }
         ]
        }
@@ -1915,19 +1448,31 @@
      }
     ]
    },
-   "fallback": "导数的定义：f′(a) = lim(h → 0) (f(a + h) − f(a)) ÷ h，是 x = a 处的瞬时变化率。例：f(x) = x² 在 x = 3 处，(f(3 + h) − f(3)) / h = 6 + h，h → 0 得 6；h = 0.001 时是 6.001，只是近似。"
+   "fallback": "导数的定义：f′(a) = lim(h → 0) (f(a + h) − f(a)) ÷ h，是 x = a 处的瞬时变化率。例：f(x) = x² 在 x = 3 处，(f(3 + h) − f(3)) / h = 6 + h，h → 0 得 6；h = 0.001 时是 6.001，只是近似。",
+   "probes": [
+    {
+     "set": {
+      "d": 6
+     }
+    }
+   ]
   },
   "group": "practice"
  },
  {
   "name": "限时练习",
-  "use": "熟练度练习（口算、换算、认读）：倒计时 + 一组分页题，读数随时间变，时间到也做完再看错题",
+  "use": "熟练度练习（口算、换算、认读）：倒计时 + 一组逐页的计算题，自己算出数填进去，读数随时间变，时间到也做完再复盘",
   "block": {
    "type": "evoui",
    "title": "二进制 → 十进制：90 秒 5 题",
    "question": "会算二进制和算得快是两回事：限时做几题，看自己卡在哪一位。",
    "state": {
-    "secs": 0
+    "secs": 0,
+    "a1": 0,
+    "a2": 0,
+    "a3": 0,
+    "a4": 0,
+    "a5": 0
    },
    "derived": {},
    "body": {
@@ -1958,101 +1503,208 @@
       "label": "限时 90 秒"
      },
      {
-      "kind": "quiz",
+      "kind": "pager",
       "id": "bin",
-      "layout": "paged",
-      "title": "二进制 → 十进制",
-      "questions": [
+      "children": [
        {
-        "q": "1011₂ = ?",
-        "options": [
-         "11",
-         "13",
-         "9",
-         "1011"
-        ],
-        "correct": 0,
-        "why": "从右往左每一位代表 1、2、4、8、16：1011₂ = 11。",
-        "feedback": [
-         "对：8 + 2 + 1。",
-         "13 是 1101：位的顺序反了。",
-         "9 是 1001：漏了 2 那一位。",
-         "这是二进制原样，要换成十进制。"
-        ],
-        "hint": "从右往左每一位代表 1、2、4、8……把是 1 的位加起来。",
-        "cell": "c1.apply"
+        "kind": "box",
+        "children": [
+         {
+          "kind": "title",
+          "text": "1011₂ = ?"
+         },
+         {
+          "kind": "input",
+          "bind": "a1",
+          "min": 0,
+          "max": 1000,
+          "step": 1,
+          "label": "你算出的数"
+         },
+         {
+          "kind": "if",
+          "cond": "a1 == 0",
+          "then": {
+           "kind": "text",
+           "text": "算好后填进去。",
+           "tone": "secondary"
+          },
+          "else": {
+           "kind": "if",
+           "cond": "abs(a1 - 11) < 0.5",
+           "then": {
+            "kind": "text",
+            "text": "对：8 + 2 + 1 = 11。",
+            "tone": "success"
+           },
+           "else": {
+            "kind": "text",
+            "text": "从右往左每一位代表 1、2、4、8、16，把是 1 的位加起来。",
+            "tone": "warning"
+           }
+          }
+         }
+        ]
        },
        {
-        "q": "1101₂ = ?",
-        "options": [
-         "13",
-         "14",
-         "7",
-         "11"
-        ],
-        "correct": 0,
-        "why": "从右往左每一位代表 1、2、4、8、16：1101₂ = 13。",
-        "feedback": [
-         "对：8 + 4 + 1。",
-         "14 是 1110：最右一位是 1，所以是奇数。",
-         "7 是 111，只有三位。",
-         "11 是 1011。"
-        ],
-        "cell": "c1.apply"
+        "kind": "box",
+        "children": [
+         {
+          "kind": "title",
+          "text": "1101₂ = ?"
+         },
+         {
+          "kind": "input",
+          "bind": "a2",
+          "min": 0,
+          "max": 1000,
+          "step": 1,
+          "label": "你算出的数"
+         },
+         {
+          "kind": "if",
+          "cond": "a2 == 0",
+          "then": {
+           "kind": "text",
+           "text": "算好后填进去。",
+           "tone": "secondary"
+          },
+          "else": {
+           "kind": "if",
+           "cond": "abs(a2 - 13) < 0.5",
+           "then": {
+            "kind": "text",
+            "text": "对：8 + 4 + 1 = 13。",
+            "tone": "success"
+           },
+           "else": {
+            "kind": "text",
+            "text": "从右往左每一位代表 1、2、4、8、16，把是 1 的位加起来。",
+            "tone": "warning"
+           }
+          }
+         }
+        ]
        },
        {
-        "q": "10000₂ = ?",
-        "options": [
-         "10000",
-         "8",
-         "16",
-         "32"
-        ],
-        "correct": 2,
-        "why": "从右往左每一位代表 1、2、4、8、16：10000₂ = 16。",
-        "feedback": [
-         "这是二进制原样。",
-         "8 是 1000，四位。",
-         "对：第五位代表 16。",
-         "32 要六位：100000。"
-        ],
-        "cell": "c1.apply"
+        "kind": "box",
+        "children": [
+         {
+          "kind": "title",
+          "text": "10000₂ = ?"
+         },
+         {
+          "kind": "input",
+          "bind": "a3",
+          "min": 0,
+          "max": 1000,
+          "step": 1,
+          "label": "你算出的数"
+         },
+         {
+          "kind": "if",
+          "cond": "a3 == 0",
+          "then": {
+           "kind": "text",
+           "text": "算好后填进去。",
+           "tone": "secondary"
+          },
+          "else": {
+           "kind": "if",
+           "cond": "abs(a3 - 16) < 0.5",
+           "then": {
+            "kind": "text",
+            "text": "对：第五位代表 16 = 16。",
+            "tone": "success"
+           },
+           "else": {
+            "kind": "text",
+            "text": "从右往左每一位代表 1、2、4、8、16，把是 1 的位加起来。",
+            "tone": "warning"
+           }
+          }
+         }
+        ]
        },
        {
-        "q": "111₂ = ?",
-        "options": [
-         "3",
-         "7",
-         "6",
-         "111"
-        ],
-        "correct": 1,
-        "why": "从右往左每一位代表 1、2、4、8、16：111₂ = 7。",
-        "feedback": [
-         "3 是 11，两位。",
-         "对：4 + 2 + 1。",
-         "6 是 110：最右一位是 1，所以是奇数。",
-         "这是二进制原样。"
-        ],
-        "cell": "c1.apply"
+        "kind": "box",
+        "children": [
+         {
+          "kind": "title",
+          "text": "111₂ = ?"
+         },
+         {
+          "kind": "input",
+          "bind": "a4",
+          "min": 0,
+          "max": 1000,
+          "step": 1,
+          "label": "你算出的数"
+         },
+         {
+          "kind": "if",
+          "cond": "a4 == 0",
+          "then": {
+           "kind": "text",
+           "text": "算好后填进去。",
+           "tone": "secondary"
+          },
+          "else": {
+           "kind": "if",
+           "cond": "abs(a4 - 7) < 0.5",
+           "then": {
+            "kind": "text",
+            "text": "对：4 + 2 + 1 = 7。",
+            "tone": "success"
+           },
+           "else": {
+            "kind": "text",
+            "text": "从右往左每一位代表 1、2、4、8、16，把是 1 的位加起来。",
+            "tone": "warning"
+           }
+          }
+         }
+        ]
        },
        {
-        "q": "10101₂ = ?",
-        "options": [
-         "21",
-         "42",
-         "19",
-         "11"
-        ],
-        "correct": 0,
-        "why": "从右往左每一位代表 1、2、4、8、16：10101₂ = 21。",
-        "feedback": [
-         "对：16 + 4 + 1。",
-         "42 是 101010，多了一位。",
-         "19 是 10011。",
-         "11 是 1011。"
-        ],
-        "cell": "c1.apply"
+        "kind": "box",
+        "children": [
+         {
+          "kind": "title",
+          "text": "10101₂ = ?"
+         },
+         {
+          "kind": "input",
+          "bind": "a5",
+          "min": 0,
+          "max": 1000,
+          "step": 1,
+          "label": "你算出的数"
+         },
+         {
+          "kind": "if",
+          "cond": "a5 == 0",
+          "then": {
+           "kind": "text",
+           "text": "算好后填进去。",
+           "tone": "secondary"
+          },
+          "else": {
+           "kind": "if",
+           "cond": "abs(a5 - 21) < 0.5",
+           "then": {
+            "kind": "text",
+            "text": "对：16 + 4 + 1 = 21。",
+            "tone": "success"
+           },
+           "else": {
+            "kind": "text",
+            "text": "从右往左每一位代表 1、2、4、8、16，把是 1 的位加起来。",
+            "tone": "warning"
+           }
+          }
+         }
+        ]
        }
       ]
      },
@@ -2061,14 +1713,21 @@
       "cond": "secs >= 90",
       "then": {
        "kind": "text",
-       "text": "时间到：没做完也没关系，接着做完，再看结果页里错的是哪一位。",
+       "text": "时间到：没做完也没关系，接着做完，看看卡在哪一位。",
        "tone": "warning"
       },
       "else": null
      }
     ]
    },
-   "fallback": "二进制换十进制：从右往左每一位代表 1、2、4、8、16……，把是 1 的位加起来。1011₂ = 8 + 2 + 1 = 11，1101₂ = 13，10000₂ = 16，111₂ = 7，10101₂ = 21。最右一位是 1 的一定是奇数。"
+   "fallback": "二进制换十进制：从右往左每一位代表 1、2、4、8、16……，把是 1 的位加起来。1011₂ = 8 + 2 + 1 = 11，1101₂ = 13，10000₂ = 16，111₂ = 7，10101₂ = 21。最右一位是 1 的一定是奇数。",
+   "probes": [
+    {
+     "set": {
+      "a1": 11
+     }
+    }
+   ]
   },
   "group": "reveal"
  },
@@ -2348,32 +2007,26 @@
   "group": "timeline"
  },
  {
-  "name": "小程序（第四层）",
-  "use": "只在积木做不到时用：连续的画布动画、3D、物理模拟、像游戏的练习。沙盒里的 HTML，必须调用 evowiki.ready()，作答用 evowiki.item 回报，块要有完整的 fallback",
+  "name": "交互小程序",
+  "use": "只在已有声明式节点做不到时用：连续的画布动画、3D、物理模拟、像游戏的动手练习。沙盒里的 HTML，必须调用 evowiki.ready()，作答用 evowiki.item 回报，块要有完整的 fallback",
   "block": {
    "type": "evoui",
-   "title": "驻波：两列波叠出不动的点",
-   "question": "两列反向传播的波叠在一起，为什么有些点永远不动？光看静态图看不出「一直在动却有点不动」。",
+   "title": "驻波：找出始终不动的波节",
+   "question": "两列反向传播的波叠加后，哪些点始终不动？观察动画，直接在波上点出一个波节。",
    "state": {},
    "derived": {},
    "body": {
     "kind": "box",
     "children": [
      {
-      "kind": "text",
-      "text": "两列振幅相同、方向相反的波（虚线）叠在一起成了实线。看动画：实线只上下摆，不往前走，红点那几处始终不动。",
-      "tone": "secondary",
-      "size": "sm"
-     },
-     {
       "kind": "app",
-      "id": "wave",
-      "height": 380,
-      "html": "<style>\nbody{margin:0;color:var(--text,#222);font:14px/1.5 system-ui,-apple-system,\"Segoe UI\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif}\n*{box-sizing:border-box}\ncanvas{display:block;width:100%;height:180px;border-radius:12px;background:var(--surface,#f5f5f7)}\n.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}\nbutton{font:inherit;color:inherit;background:var(--bg,#fff);border:1px solid var(--line,#e3e3e3);border-radius:10px;padding:6px 12px;cursor:pointer}\n.ok{border-color:var(--known,#2f9e5b)}.no{border-color:var(--gap,#d9483b)}\n.mute{color:var(--text-2,#5c5c5c)}\n</style>\n<canvas id=\"cv\" aria-label=\"两列反向传播的波和它们的叠加\"></canvas>\n<div class=\"bar\"><button id=\"play\">暂停</button><button id=\"parts\">隐藏两列分波</button><span class=\"mute\" id=\"tm\">t = 0.00</span></div>\n<p style=\"margin:8px 0 6px;font-weight:600\">图上红点那几处始终不动（波节）。每列分波的振幅是 A，波节处叠加后的振幅是多少？</p>\n<div class=\"bar\" id=\"opts\"><button data-v=\"0\">0</button><button data-v=\"A\">A</button><button data-v=\"2A\">2A</button></div>\n<div class=\"mute\" id=\"fb\"></div>\n<script>\n(function () {\n  var cv = document.getElementById(\"cv\"), g = cv.getContext(\"2d\"), play = document.getElementById(\"play\"), partsBtn = document.getElementById(\"parts\");\n  var calm = matchMedia(\"(prefers-reduced-motion: reduce)\").matches, t = 0, playing = !calm, parts = true, raf = 0, last = 0, shown = Date.now();\n  function col(n, d) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim() || d; }\n  function draw() {\n    var w = cv.clientWidth, h = cv.clientHeight, r = window.devicePixelRatio || 1;\n    if (cv.width !== Math.round(w * r)) { cv.width = Math.round(w * r); cv.height = Math.round(h * r); }\n    g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);\n    var mid = h / 2, amp = h * 0.2, k = 4 * Math.PI / w;\n    function curve(f, c, lw, dash) { g.beginPath(); for (var x = 0; x <= w; x += 2) { var y = mid - f(x) * amp; if (x) g.lineTo(x, y); else g.moveTo(x, y); } g.strokeStyle = c; g.lineWidth = lw; g.setLineDash(dash); g.stroke(); }\n    if (parts) { curve(function (x) { return Math.sin(k * x - 2 * t); }, col(\"--viz-1\", \"#2f6fdf\"), 1.5, [5, 4]); curve(function (x) { return Math.sin(k * x + 2 * t); }, col(\"--viz-2\", \"#e07b2a\"), 1.5, [5, 4]); }\n    curve(function (x) { return Math.sin(k * x - 2 * t) + Math.sin(k * x + 2 * t); }, col(\"--text\", \"#222\"), 2.5, []);\n    g.fillStyle = col(\"--gap\", \"#d9483b\");\n    for (var n = 0; n * Math.PI / k <= w + 1; n++) { g.beginPath(); g.arc(Math.min(n * Math.PI / k, w - 4), mid, 4, 0, 2 * Math.PI); g.fill(); }\n    document.getElementById(\"tm\").textContent = \"t = \" + t.toFixed(2);\n  }\n  function tick(now) { if (!playing) return; if (last) t += Math.min(0.05, (now - last) / 1000); last = now; draw(); raf = requestAnimationFrame(tick); }\n  function setPlaying(p) { playing = p; last = 0; play.textContent = p ? \"暂停\" : \"播放\"; if (p) raf = requestAnimationFrame(tick); else cancelAnimationFrame(raf); }\n  play.onclick = function () { if (calm) { t += 0.25; draw(); } else setPlaying(!playing); };\n  if (calm) play.textContent = \"下一帧\";\n  partsBtn.onclick = function () { parts = !parts; partsBtn.textContent = parts ? \"隐藏两列分波\" : \"显示两列分波\"; draw(); };\n  function answer(v, report) {\n    var right = v === \"0\";\n    [].forEach.call(document.querySelectorAll(\"#opts button\"), function (b) { b.className = b.dataset.v === v ? (right ? \"ok\" : \"no\") : \"\"; });\n    document.getElementById(\"fb\").textContent = right ? \"对：两列波在波节处总是一正一负、大小相等，叠加后始终是 0。\" : \"不对：盯住红点看——两列分波在那里总是大小相等、方向相反，加起来是 0；振幅 2A 出现在两个波节正中间（波腹）。\";\n    if (report) { evowiki.item(\"node\", v, right, false, Date.now() - shown); evowiki.save({ answer: v }); }\n    evowiki.resize();\n  }\n  [].forEach.call(document.querySelectorAll(\"#opts button\"), function (b) { b.onclick = function () { answer(b.dataset.v, true); }; });\n  evowiki.onInit(function (p) { if (p && typeof p.answer === \"string\") answer(p.answer, false); });\n  addEventListener(\"evowiki:theme\", draw);\n  addEventListener(\"resize\", draw);\n  draw();\n  if (playing) raf = requestAnimationFrame(tick);\n  evowiki.ready();\n  evowiki.resize();\n})();\n</script>",
+      "id": "standing-wave",
+      "height": 300,
+      "html": "<style>\nbody{margin:0;font:14px/1.5 system-ui,-apple-system,sans-serif}\n*{box-sizing:border-box}\ncanvas{display:block;width:100%;height:190px;border-radius:12px;background:var(--surface,#f5f5f7);cursor:crosshair}\n.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}\nbutton{font:inherit;color:inherit;background:var(--bg,#fff);border:1px solid var(--line,#e3e3e3);border-radius:10px;padding:6px 12px;cursor:pointer}\n.ok{color:var(--known,#2f9e5b);font-weight:600}.no{color:var(--gap,#d9483b)}\n.mute{color:var(--text-2,#5c5c5c)}\n</style>\n<canvas id=\"cv\" aria-label=\"两列反向传播的波和它们的叠加，点击波上始终不动的波节\"></canvas>\n<div class=\"bar\"><button id=\"play\">暂停</button><button id=\"parts\">隐藏两列分波</button><span class=\"mute\" id=\"tm\">t = 0.00</span></div>\n<div class=\"mute\" id=\"fb\">在画布上点出一个波节（叠加波始终不动的位置）。</div>\n<script>\n(function () {\n  var cv = document.getElementById(\"cv\"), g = cv.getContext(\"2d\"), play = document.getElementById(\"play\"), partsBtn = document.getElementById(\"parts\"), fb = document.getElementById(\"fb\");\n  var calm = matchMedia(\"(prefers-reduced-motion: reduce)\").matches, t = 0, playing = !calm, parts = true, raf = 0, last = 0, shown = Date.now(), mark = null;\n  function col(n, d) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim() || d; }\n  function draw() {\n    var w = cv.clientWidth, h = cv.clientHeight, r = window.devicePixelRatio || 1;\n    if (cv.width !== Math.round(w * r)) { cv.width = Math.round(w * r); cv.height = Math.round(h * r); }\n    g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);\n    var mid = h / 2, amp = h * 0.2, k = 4 * Math.PI / w;\n    g.strokeStyle = col(\"--line\", \"#e3e3e3\"); g.lineWidth = 1; g.beginPath(); g.moveTo(0, mid); g.lineTo(w, mid); g.stroke();\n    function curve(f, c, lw, dash) { g.beginPath(); for (var x = 0; x <= w; x += 2) { var y = mid - f(x) * amp; if (x) g.lineTo(x, y); else g.moveTo(x, y); } g.strokeStyle = c; g.lineWidth = lw; g.setLineDash(dash); g.stroke(); }\n    if (parts) { curve(function (x) { return Math.sin(k * x - 2 * t); }, col(\"--viz-1\", \"#2f6fdf\"), 1.5, [5, 4]); curve(function (x) { return Math.sin(k * x + 2 * t); }, col(\"--viz-2\", \"#e07b2a\"), 1.5, [5, 4]); }\n    curve(function (x) { return Math.sin(k * x - 2 * t) + Math.sin(k * x + 2 * t); }, col(\"--text\", \"#222\"), 2.5, []);\n    if (mark) { g.fillStyle = mark.ok ? col(\"--known\", \"#2f9e5b\") : col(\"--gap\", \"#d9483b\"); g.beginPath(); g.arc(mark.u * w, mid, 6, 0, 2 * Math.PI); g.fill(); }\n    document.getElementById(\"tm\").textContent = \"t = \" + t.toFixed(2);\n  }\n  function tick(now) { if (!playing) return; if (last) t += Math.min(0.05, (now - last) / 1000); last = now; draw(); raf = requestAnimationFrame(tick); }\n  function setPlaying(p) { playing = p; last = 0; play.textContent = p ? \"暂停\" : \"播放\"; if (p) raf = requestAnimationFrame(tick); else cancelAnimationFrame(raf); }\n  play.onclick = function () { if (calm) { t += 0.25; draw(); } else setPlaying(!playing); };\n  if (calm) play.textContent = \"下一帧\";\n  partsBtn.onclick = function () { parts = !parts; partsBtn.textContent = parts ? \"隐藏两列分波\" : \"显示两列分波\"; draw(); };\n  function judge(u, report) {\n    var dist = Math.min.apply(null, [0, 0.25, 0.5, 0.75, 1].map(function (p) { return Math.abs(u - p); }));\n    var ok = dist <= 0.045;\n    mark = { u: u, ok: ok };\n    fb.className = ok ? \"ok\" : \"no\";\n    fb.textContent = ok ? \"找对了：这里两列分波始终大小相等、方向相反，叠加振幅恒为 0，就是波节。\" : \"这里还在上下摆动：顺着中线找，两列虚线波总是一上一下互相抵消的位置才是波节。\";\n    draw();\n    if (report) { evowiki.item(\"node\", Math.round(u * 100) / 100, ok, false, Date.now() - shown); evowiki.save({ u: u }); }\n    evowiki.resize();\n  }\n  cv.onclick = function (e) { var rect = cv.getBoundingClientRect(); judge((e.clientX - rect.left) / rect.width, true); };\n  evowiki.onInit(function (p) { if (p && typeof p.u === \"number\") judge(p.u, false); });\n  addEventListener(\"evowiki:theme\", draw);\n  addEventListener(\"resize\", draw);\n  draw();\n  if (playing) raf = requestAnimationFrame(tick);\n  evowiki.ready();\n  evowiki.resize();\n})();\n</script>",
       "items": [
        {
         "id": "node",
-        "label": "波节处叠加后的振幅",
+        "label": "在驻波上找出始终不动的波节",
         "cell": "c1.interpret"
        }
       ]

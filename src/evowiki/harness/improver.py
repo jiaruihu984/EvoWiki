@@ -436,7 +436,7 @@ SPEC_OPS_DOC = ("spec_ops 改讲解规则（add_item / edit_item / remove_item�
 BANNED = "{what} 以前被学习者拒绝、撤销或自动撤回过，不能再提"
 
 _CITES = {"type": "array", "items": {"type": "string"},
-          "description": "引用的 id：signal:<id>、trace:<run_id>、cmp:…"}
+          "description": "引用的 id：signal:<id>、trace:<run_id>、cmp:…，或 read_experience 返回的 sources 原始 id"}
 
 
 # --- read_pack: which keys are listed, and how a structural key is described ---------------------
@@ -1549,7 +1549,7 @@ def _opening(user_id: str, cases: CaseSet, deps: ImproverDeps) -> str:
     return (f"学习者 {user_id}，这一轮（{deps.round_id}）有 {len(deps.signals)} 条反馈、"
             f"{len(cases.problem)} 段出问题的输入和 {len(cases.anchors)} 段范例。"
             f"问题：{cases.finding or '（没有归到一类）'}。"
-            + ("这一轮的反馈都是助手的回答，能改的是助手的设置（H1.assistant、H2.assistant.<工具>），"
+            + ("这一轮的反馈都是助手的回答，能改的是助手的设置（H1.assistant、H2.assistant.<工具> 以及 H3/H4/H5，以 read_pack 为准），"
                "设置改不了而你有 propose_patch 时就用它。"
                if cases.problem and all(c.kind == "assistant" for c in cases.problem) else "")
             + "先调用 read_signals。")

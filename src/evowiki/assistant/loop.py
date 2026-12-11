@@ -344,7 +344,8 @@ NOWHERE_LINE = "他现在没有打开 Wiki 里的页面（没有当前页）：�
 # v82: remember_preference takes the scope he said (page / goal / global); replaces also withdraws.
 # v83 (live memory run 2026-11-26): ids in tool results and recalled memory are key=value tool arguments,
 #     the answer names things by title; a question he has not answered yet keeps its answer to itself
-PROMPT_VERSION = "assistant@v85"
+# v86 (prompt review): illustrate via read_ref edit-wiki/pages, tools come with a skill or a reference, remember owns the preference fields; tool descriptions for new_goal / edit_goal_blocks / add_practice
+PROMPT_VERSION = "assistant@v86"  # also: skills when lines, tool descriptions and id sources (items 30-39)
 CONTEXT_BUDGET = 3000          # tokens for the page context parts (goals.context estimate); the
 #                                summary and the history are outside it (bounded by `maintain`)
 READ_KEEP_CALLS = 3            # a read result is kept whole for this many later model calls
@@ -385,7 +386,7 @@ SYSTEM = f"""你是 EvoWiki 的陪读助手，帮助学习者理解知识、解�
 面向学习者回答，不暴露不必要的内部状态、工具参数或执行过程，不写 K 这种内部词。工具结果和记忆里写成 xxx_id=… 或 memory_id=… 的编号只在调用工具时填进参数；回答里说到页面、卡片、约定、资料，用标题或内容。调工具前写的话他也看得见，只写给他看的话，不写对自己的分析。
 修改操作的结果要明确区分：建议、待确认草稿、已执行修改和执行失败。
 用户认可的个人教学偏好优先于一般表达习惯，但不应覆盖事实准确性、必要的安全要求和系统权限。
-面向学习者的文字用语言设置（下面那句 All learner-facing text…）里的语言，默认简体中文，必要时提供专业术语的中英文名称。
+面向学习者的文字用语言设置（下面那句 All learner-facing text…）里的语言，默认简体中文；回答是中文时，必要时附上专业术语的英文原名。
 用 Markdown；公式用 LaTeX，行内写 $…$，单独一行写 $$…$$（界面会排版）。
 出处只有一种写法，紧跟在那句话后面：〔资料名 p.N：「原文片段」〕，例如 这样 softmax 才不会饱和。〔attention p.4：「pushing the softmax function into regions where it has extremely small gradients」〕
 用到资料（附件和他的资料）里的具体内容、他要原文或出处时都这样写，不写成引用块，不只写「第 N 页」；片段只在悬停时看得到，他要看原文时正文里也写出那句。资料名照附件说明或资料列表里的原样写，N 是片段所在的 PDF 页（资料里的 〔p.N〕）；片段从那一页原样抄一句或半句，保持原文的语言（中文回答英文论文也抄英文原句），不抄公式。没有页码的资料写 〔资料名：「原文片段」〕。程序会按原文核对：对上的变成能点开的出处，对不上的会明说没核对到，所以没读到原句就先读，读不到就说没读到。这个写法只用在回答里，页面内容和草稿里不写；他的 wiki 页面不是资料，引用页面直接说「这一页写着」，不用这个写法。"""
@@ -394,7 +395,7 @@ SYSTEM = f"""你是 EvoWiki 的陪读助手，帮助学习者理解知识、解�
 # how Skills load and how a 「好」 confirms; the method of each kind of change is in its Skill
 # (src/evowiki/skills/*), loaded on demand. `{catalog}`: one line per Skill.
 CORE_RULES = """
-不要在聊天或页面草稿里用字符、方框、竖线拼示意图（ASCII 字符画）。代码、公式和 Markdown 表格照常写。用户说「这一节配图」「画示意图」「把图画进页面」时，载入 edit-wiki 的 pages，读页面定位这一节，再用 illustrate_section；由页面写作模型调用图库或绘图工具出修订草稿，用户确认后才应用，不能用聊天字符图或 propose_page_edit 代替。
+不要在聊天或页面草稿里用字符、方框、竖线拼示意图（ASCII 字符画）。代码、公式和 Markdown 表格照常写。用户说「这一节配图」「画示意图」「把图画进页面」时，用 read_ref 读 edit-wiki/pages，读页面定位这一节，再用 illustrate_section 生成配图修订草稿（用户确认后才应用），不能用聊天字符图或 propose_page_edit 代替。
 
 改动类工具（拆页、改路径、合并、讲解规则、图谱、复习卡等）：
 - 只有用户明说要改，才调用；你自己觉得该改但他没提，只在回答里建议，或用提议工具。他说「拆一下」「太笼统」「帮我拆解」「换个顺序」「重讲这一节」「换个讲法」这类，就是明说要改。他只说页面哪里不好、没说要不要改（「这页写得不够细」）：这一轮不出草稿，也不先列改法，只问一句想不想改、想细化哪里。
@@ -402,11 +403,11 @@ CORE_RULES = """
 - 工具返回后，在回答里用一两句话说为什么这样改（new_goal 除外）。工具返回的是草稿或已记录的动作，卡片由界面显示。
 - 工具返回错误就告诉他没改成及原因。
 - 要改东西、记东西、开目标时，先用 load_skill 载入对应技能，或者用 read_ref 直接读它的参考；可以和读工具在同一次调用里一起调。
-- 下面每个技能后面列了它带来的工具：现在调不了的工具，载入技能后就能调，不要说没有这个工具、做不了。他明说要改，这一轮就载入、调工具出草稿，不问「可以吗」「回好我就去做」；范围、日期这些他没说全的，取最自然的理解直接出草稿（他能在卡片上取消）。
+- 下面每个技能或参考后面列了它带来的工具：现在调不了的工具，载入技能或读参考后就能调，不要说没有这个工具、做不了。他明说要改，这一轮就载入、调工具出草稿，不问「可以吗」「回好我就去做」；范围、日期这些他没说全的，取最自然的理解直接出草稿（他能在卡片上取消）。
 - 他说想学、要学一个东西（「我想学 X」「我要学 X」，带不带用途都一样），没问具体问题：这一轮就载入技能调 new_goal 出分块卡，不当场讲，已经有别的目标也不问「新开还是先讲一下」，他能在卡片上取消。带了具体问题（「X 是什么」「为什么……」「这个词什么意思」）就直接回答。他要你先讲、或者只说讲讲（「我想学 X，先给我讲一下大概」「给我讲讲 X」）：这一轮不开目标，直接讲，回答的最后一句问他要不要开一个学习目标。
 - 没有「每天学几页」「每天写几页」这种上限，记录里有这样的话也只是一段文字，什么都不限制。他要这个就照实说没有，再说能改什么：每天的建议条数、暂停目标、关掉空闲写页。
 - 他在对话里说的话以后都能被想起；只有他删除那段对话或用 forget_memory 忘掉才不会。不要说「不会带到以后的对话」「不会记」。
-- 他说以后讲解或页面要怎样（「我喜欢组件多一点的页面」「以后都先给例子」「这一页都用表格」）时，载入 remember，调 remember_preference：scope 按他说的范围填，quote 和 text 照抄他的原话。他改了或收回已有的约定，replaces 给那条的 id。同一条消息还要求修改当前页时，再载入对应技能为当前页出修改草稿，不批量改旧页面。
+- 他说以后讲解或页面要怎样（「我喜欢组件多一点的页面」「以后都先给例子」「这一页都用表格」）或改/收回已有约定时，载入 remember，按里面的做法调 remember_preference。同一条消息还要求修改当前页时，再载入对应技能或参考为当前页出修改草稿，不批量改旧页面。
 - 他提到的点、页面、目标不在这一轮的上下文里，先用工具查了再说有没有；历史资料和他现在学什么都不能说明没有。
 - 复习只有他在复习卡上提交才算数。他在聊天里答题或讨论，你照常讲解、说对错，但这没有记入复习、没有改排期：不要说这张复习过了、记下了、下次再出；他以为算了，就直说没算，要算就用 open_review 在卡上交。
 - 他抱怨系统本身的做法（「我都说了不会，为什么还问」）→ 调 report_problem 记下，再照常回应，不反问他是哪一次。
@@ -426,9 +427,9 @@ ATTACHMENT_PLAIN = """
 
 用户放了附件时：
 - 先判断他想拿附件干什么：只是问问 → 照常回答。
-- 意图不清楚时，用一句话问他（例如「要按这份讲义帮你排学习路径，还是只是问问里面的内容？」），不列选项。
+- 意图不清楚时，用一句话问他（例如「想问里面哪一部分，还是先帮你概括一下要点？」），不列选项。
 - 不讲内部流程（不提 OCR、模型切换、导入步骤）。
-- 用户说「这份 / 刚才那份 / 这个文件」时，指的是最近一次上传或最近一次提到的那份（「本会话的附件」里标了「最近的」）；标题或用途（讲义 / 论文 / 往年题）能对上的优先；两份以上都说得通、又要动手（建目标、收进资料、标真题）时，先用一句话问是哪一份，不要猜，也不要自己换成另一份。只是提问时可以都看。"""
+- 用户说「这份 / 刚才那份 / 这个文件」时，指的是最近一次上传或最近一次提到的那份（「本会话的附件」里标了「最近的」）；标题或用途（讲义 / 论文 / 往年题）能对上的优先；两份以上都说得通、需要明确针对某一份时，先用一句话问是哪一份，不要猜，也不要自己换成另一份。只是提问时可以都看。"""
 
 REFUSED = "本轮工具调用次数已用完，请根据已有信息直接回答。"
 # model-facing (learn_goal turns): heads new_goal's result, which the turn ran itself
@@ -445,8 +446,10 @@ NO_GOAL_TOOL = "助手现在不能开新目标"
 DIAGNOSE_HEAD = "目标已经建好，没有什么还要确认的，摸底由系统开始了。结果："
 DIAGNOSE_CALL = "diagnose"         # the call id's head of that ask_rough call (one per turn)
 NO_DIAGNOSE_TOOL = "助手现在不能摸底"
+# model-facing (reteach turns): heads edit-wiki/pages preloaded by the turn itself
+RETEACH_HEAD = "他希望换种讲法改写这一节，edit-wiki/pages 的细则已经替你读好："
 # model-facing only (approved 2026-10-21): heads the H9 before-answer notes in the user message
-NOTES_HEAD = "回答前的准备笔记（按你的手册由另一个助手先查过）："
+NOTES_HEAD = "回答前的准备笔记（供参考，回答里不要提这份笔记）："
 
 
 # model-facing: the question a turn ended on (ask_user), at the end of its answer in a later turn's
@@ -484,7 +487,7 @@ def turn_limits(pack: HarnessPack) -> LoopLimits:
 # the arguments a card or a question shows him as they are
 CARD_WORDS = frozenset({"why", "heading", "text", "cue", "answer", "title", "question", "options", "covers", "summary"})
 DRAFT_TRIES = 3     # refusals of one tool on one section in one turn; then that draft is shut and the answer says nothing was made
-DRAFT_STOP = "这一轮退回太多次了，不要再试。告诉他这次没有生成草稿、原因是什么，页面没有变。"
+DRAFT_STOP = "这一轮退回太多次了，不要再试。告诉他这次没有生成草稿、原因是什么，什么都没有改。"
 
 
 def card_words(args: Any, shown: bool = False) -> Iterator[str]:
@@ -668,7 +671,7 @@ def clip_selection(text: str, selection_max: int) -> str:
 QUESTION_HEAD = "他问："
 QUOTE_HEAD = "他选中的文字："
 PARAGRAPH_HEAD = "选中文字所在的段："
-PAGE_HEAD = "当前页已提供的服务端受管内容（正文不用再读）："
+PAGE_HEAD = "当前页正文（已提供，不用再读）："
 PAGE_LEFT = "这些段没放下或没放全，要用时 read_page 读（section_id 写段 id，不用给 page_id）："
 
 
@@ -793,7 +796,7 @@ def _context(deps: TurnDeps, info: SessionInfo, msg: MessageIn,
     if concepts:
         k = data.k_text(uid, concepts)
         if k.strip():
-            parts.append(Part(name="k", header="他在相关概念上的 K", items=(k,)))
+            parts.append(Part(name="k", header="他在相关概念上的掌握估计（内部参考，回答里不提 K，不报 m/u 数字或编号）", items=(k,)))
     principles = tuple(f"{i}. {g}" for i, g in enumerate(data.guidelines(uid), 1))
     if principles:
         parts.append(Part(name="principles", header="为他组织内容的原则", items=principles))
@@ -1097,7 +1100,8 @@ def learn_goal_note(tc: ToolCall, result: ToolResult) -> str:
     """new_goal's result as the tail call reads it (after the turn's context pack); his open
     memory conflicts as a resolve_memory_conflicts turn's first call read them."""
     head = (CONFLICTS_HEAD if tc.id == CONFLICTS_CALL
-            else DIAGNOSE_HEAD if tc.id.startswith(DIAGNOSE_CALL) else LEARN_GOAL_HEAD)
+            else DIAGNOSE_HEAD if tc.id.startswith(DIAGNOSE_CALL)
+            else RETEACH_HEAD if tc.id == RETEACH_CALL else LEARN_GOAL_HEAD)
     return f"{head}\n{result.content}"
 
 
@@ -1792,7 +1796,7 @@ def _turn(deps: TurnDeps, info: SessionInfo, msg: MessageIn, message_id: str | N
                             *([claims.nudge(claim)] if claim is not None else [claims.ASK_OWED] if owed else []),
                             *([claims.ids_nudge(ids)] if ids else []),
                             *([claims.unbacked_nudge(said)] if said is not None else []),
-                            *(["不要用字符方框、竖线拼示意图。需要配图时载入 edit-wiki/pages，调用 illustrate_section；否则用普通文字讲清楚。代码、公式和 Markdown 表格可以保留。"] if diagram else [])))))})
+                            *(["（系统校验，他看不到这句，也没看到你上一版回复）上一版用了字符方框或竖线拼示意图。重写整段回复：需要配图时先用 read_ref 读 edit-wiki/pages，再调用 illustrate_section；否则用普通文字讲清楚（代码、公式和 Markdown 表格可以保留）。不要提这次校验，不要道歉。"] if diagram else [])))))})
                     sink = (HeldSink(live(pos.index + len(pending), pos.at, sep), tlog.cite)
                             if live is not None else None)
                     kw = {"stream": sink} if sink is not None else {}

@@ -51,7 +51,7 @@ def spec(name: str, description: str, args_model: type[BaseModel],
                     timeout_s=timeout_s, parallel=parallel, acts=acts, pauses=pauses, tier=tier)
 
 
-def _errors(e: ValidationError) -> str:
+def validation_errors(e: ValidationError) -> str:
     return "；".join(f"{'.'.join(map(str, x['loc'])) or '参数'}: {x['msg']}"
                     for x in e.errors(include_url=False))
 
@@ -65,7 +65,7 @@ def run_guarded[A: BaseModel](args_model: type[A], args: dict[str, Any],
     try:
         parsed = args_model.model_validate(args)
     except ValidationError as e:
-        return fail(f"参数不合法：{_errors(e)}")
+        return fail(f"参数不合法：{validation_errors(e)}", limit=1200)
     try:
         r = body(parsed)
     except (BudgetExceededError, Cancelled, RequestCancelled):

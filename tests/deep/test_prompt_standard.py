@@ -11,7 +11,7 @@ from evowiki.deep.tools import BUILTIN_TEXT
 from evowiki.teach.standard import CHECKLIST, SECTION_KEYS, marker
 
 WRITE_KEYS = {"order", "terms_first", "spoken_first", "step_trace", "tables_after",
-              "visual_question", "interactive_tiers", "templates", "two_views", "depth", "learner",
+              "visual_question", "two_views", "depth", "learner",
               "language",
               "personal_examples", "sources", "reading"}
 
@@ -26,7 +26,7 @@ def test_write_system_injects_exactly_its_sections_and_keeps_the_library_rule():
     from evowiki.deep import skill
     assert _present(agent.WRITE_SYSTEM) == set()
     assert _present(skill.ref("teaching")) | _present(skill.ref("sources")) | _present(skill.ref("reading")) == (
-        WRITE_KEYS - {"visual_question", "interactive_tiers", "templates"})
+        WRITE_KEYS - {"visual_question"})
     # (was: 「只能从「可用的交互组件」清单里选」/「不能自己写」, sentences the prompt lost before EvoUI v2)
     assert "不得编造不存在的组件" in skill.ref("interaction")
     assert "HTML 和脚本只能写在 app 节点里" in agent.WRITE_SYSTEM
@@ -41,7 +41,7 @@ def test_write_system_guides_the_learning_nodes_and_the_app_tier():
 
 
 def test_prompt_version_bumped():
-    assert agent.PROMPT_VERSION == "deep@v43"
+    assert agent.PROMPT_VERSION == "deep@v48"
 
 
 def test_builtin_rules_come_from_the_checklist():

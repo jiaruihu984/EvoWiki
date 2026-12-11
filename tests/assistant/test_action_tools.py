@@ -480,7 +480,7 @@ def test_a_turn_that_calls_split_page_yields_text_an_action_event_and_a_ledger_d
     assert st.messages[-1].actions == (act.action_id,)
     assert [c.action_id for c in st.actions] == [act.action_id]
     # the system prompt of a turn with action tools says drafts are not done
-    assert prov.chat_calls[0].prompt_version.startswith("assistant@v85+core+")   # every Skill
+    assert prov.chat_calls[0].prompt_version.startswith("assistant@v86+core+")   # every Skill
 
 
 def test_a_turn_with_bad_args_has_no_card_and_a_claim_without_a_tool_makes_none(tmp_path, env):

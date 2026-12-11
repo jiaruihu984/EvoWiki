@@ -95,7 +95,7 @@ function options(opts: readonly string[], picked: number | null, correct: number
     if (i === correct) { b.classList.add("ew-right"); if (pop !== null) { b.classList.add("ew-pop"); resumeAnimations(b, pop); } }
     else if (i === picked) {
       b.classList.add("ew-wrong");
-      if (misconception) b.append(el("span", "misconception", misconception));
+      if (misconception) b.append(inlineEl("span", "misconception", misconception));
     }
   };
   opts.forEach((t, i) => {

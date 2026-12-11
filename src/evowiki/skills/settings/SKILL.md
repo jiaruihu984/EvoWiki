@@ -1,7 +1,7 @@
 ---
 key: settings
 name: 学习设置
-when: 讲解规则、Bot 设置、样板页、抱怨系统和 Bot 做过什么
+when: 讲解规则、按规则重写旧页面、Bot 设置、样板页、抱怨系统和 Bot 做过什么、撤销操作、忘掉记忆或档案、取消待确认卡片
 order: 70
 tools: [remember_preference, remember_about_me, restyle_pages, read_rules, bot_settings, set_exemplar, report_problem, why, read_activity, undo, forget_memory, forget_about_me, cancel_card]
 ---

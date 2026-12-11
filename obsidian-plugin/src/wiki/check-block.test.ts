@@ -305,3 +305,31 @@ describe("CheckBlockHub / mountCheckBlock", () => {
     expect(n).toBe(0);
   });
 });
+
+describe("a page's checks are one quiz, one question at a time", () => {
+  it("the first block draws 1/2 and the other draws nothing; 下一题 appears once answered and shows the second", async () => {
+    const s = setup();
+    const read = s.api.openPage.bind(s.api);
+    s.api.openPage = async (id) => {
+      const page = await read(id);
+      const check = page.sections.find((x) => x.id === "s5")!;
+      return { ...page, sections: [...page.sections, { ...check, id: "s6", check: { ...check.check!, stem: "第二题" } }] };
+    };
+    await firstPage(s.c);
+    const hub = new CheckBlockHub();
+    hub.set(s.c);
+    const first = document.createElement("div");
+    const second = document.createElement("div");
+    mountCheckBlock(first, SRC, hub);
+    mountCheckBlock(second, "page: p1\nsection: s6\n", hub);
+    expect(second.hidden).toBe(true);
+    expect(first.querySelector(".ew-qpg-n")?.textContent).toBe("1/2");
+    expect(first.querySelector(".ew-qpg-next")).toBeNull();
+    options(first)[0]!.click();
+    await until(() => first.querySelector(".ew-qpg-next") !== null);
+    btns(first, ".ew-qpg-next")[0]!.click();
+    expect(first.querySelector(".ew-qpg-n")?.textContent).toBe("2/2");
+    expect(first.querySelector(".ew-stem")?.textContent).toBe("第二题");
+    expect(second.hidden).toBe(true);
+  });
+});

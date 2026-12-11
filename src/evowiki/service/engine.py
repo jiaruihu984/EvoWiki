@@ -167,7 +167,7 @@ def _blocks() -> str:
 
 
 def _page_fit() -> str:
-    """Whether an existing page fits another goal's point (page-fit@v3, goals/page_fit.py)."""
+    """Whether an existing page fits another goal's point (page-fit@v4, goals/page_fit.py)."""
     return page_fit.fit_prompt(goal="〈这个目标〉", point="〈知识点〉", about="〈它是什么〉", written_for="〈写这一页时的目标〉",
                                page=page_fit.PageText(title="〈页面标题〉", profile="", sections=(("〈小节〉", "〈正文〉"),)),
                                language=LANG)

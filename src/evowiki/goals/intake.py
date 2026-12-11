@@ -376,11 +376,13 @@ class _RawKnown(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     part: str = Field(default="", description="这一部分的 name（照上面 parts 里写的），或已有节点的 id")
-    aspect: str = Field(default="", description="可选：这一部分的一个层面；不写 = 这一部分整个")
+    aspect: str = Field(default="", description=(
+        "可选：这一部分的一个层面（term / purpose / notation / procedure / interpret / mechanism 之一）；不写 = 这一部分整个"))
     level: str = Field(default="", description=(
         "unlearned=不会、没学过；beginner=有点印象但模糊、学过但忘了；intermediate=现在会用；"
         "advanced=他说很熟练"))
-    quote: str = Field(default="", description="支持这个判断的原话，从他的话里原样摘出")
+    quote: str = Field(default="", description=(
+        "支持这个判断的原话，只能从「他自己说过的话」里原样摘出（不要抄学习者档案）"))
 
     @field_validator("*", mode="before")
     @classmethod
@@ -548,10 +550,10 @@ ONE_LEVEL_PROMPT = """你在为一个个人学习 Wiki 拆解学习目标。这�
 """ + DECOMPOSE_GUIDE + """
 - 每一部分写：name（只写它是什么，不写他会不会；通用的知识点名字不带对象）、definition（这个知识点本身是什么，不提这个目标的具体对象，别的目标也会读这句话）、summary（一句话说它在这个目标里讲什么）、atomic（true = 它已经是一件能独立学、独立检验的事，不用再拆；false = 它里面还有几件能分开学、分开检验的事，学的人进入它时会再拆一层）。
 - atomic：一次能学完、能检验的就是 true，里面有几个小点也一样；只有它明显是几件要分开学的事才是 false。
-- 部分不能只有一个；也不能就是这一块本身或它的上级，换个说法也不行。
+- 拆开时部分不能只有一个；也不能就是这一块本身或它的上级，换个说法也不行。
 - 可以写 aspects：从这个固定的层面列表里选出适用的（""" + ASPECT_LINE + """）；不写也可以。
 {recommended_rule}
-- 这一层里，哪一部分是在另一部分的基础上讲的，就用 recommended 写出这一条（from 是基础的那部分）。
+- 这一层里，只有某一部分明显建立在另一部分的基础上、先看后者才更好懂时，才用 recommended 写出这一条（from 是基础的那部分）；单纯先后顺序不用写。
 {reuse}{keep}{question}{estimate}
 一个例子（学习目标「{example_goal}」里的一块「{example_block}」，空的 Wiki），只演示格式，不演示拆几部分：
 {example}
@@ -581,7 +583,7 @@ ESTIMATE_BLOCK = """他自己说过的话（只有这些算他的话）：
 再写 known：他的话说到哪一部分（或它的某个层面）现在会不会，就写一条；没说到的部分不写。
 - 「还会」「现在会」「还在用」是 intermediate（他说很熟练才是 advanced）；「学过但忘了」「记不清」是 beginner；「没学过」「不会」是 unlearned。只说「学过」、没说现在会不会：不写。
 - 只说到这一整块的话已经记在这一块上了，不要摊到各部分上。
-- quote 从他的话里原样摘出。
+- quote 从他的话里原样摘出（只摘上面这一段，不要抄学习者档案）。
 """
 EXAMPLE_KNOWN = [{"part": "真值表", "aspect": "procedure", "level": "intermediate",
                   "quote": "〈他说真值表还会算的原话〉"}]

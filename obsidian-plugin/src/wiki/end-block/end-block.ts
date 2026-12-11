@@ -132,8 +132,9 @@ export function createEndBlock(pageId: string, hub: EndHub): EndBlock {
       b.append(startChecks);
     } else startChecks.remove();
     const visibleQuestions = questions.filter((section) => !isMasteredCheck(section) && !section.folded && !(page.kind === "open" && page.page.collapsed && !section.pinned));
-    const cards = visibleQuestions.map((section) => renderCheckBlock(
-      `page: ${pageId}\nsection: ${section.id}`, src, undefined, page.kind === "open" ? page : null,
+    // the first question draws the run, one question at a time (check-block.ts)
+    const cards = visibleQuestions.slice(0, 1).map((section) => renderCheckBlock(
+      `page: ${pageId}\nsection: ${section.id}`, src, undefined, page.kind === "open" ? page : null, update,
     ));
     // redrawn only when a card changed (check-block.ts mountCheckBlock): each streamed section is a state change
     const key = cards.map((c) => c.outerHTML).join("");

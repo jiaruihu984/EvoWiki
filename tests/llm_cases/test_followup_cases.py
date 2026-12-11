@@ -1,4 +1,4 @@
-"""review.followup_check (followup-check@v5) offline cases. Information flow (the product specification
+"""review.followup_check (followup-check@v7) offline cases. Information flow (the product specification
 2026-10-11-llm-information-flow.md): rule ASK — the confirmation question asks again about a
 cell the learner just answered wrong, so it sees that evidence (the original question, what he
 picked, why he says he missed it — 粗心 / 学会了 — and K for the cell) and never re-tests what

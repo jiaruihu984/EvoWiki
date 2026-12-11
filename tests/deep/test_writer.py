@@ -206,7 +206,7 @@ def test_english_writer_carries_output_language_after_chinese_reference_and_tool
     for request in requests:
         directive = request.messages[-1]
         assert directive.role == "user" and language_rule("en") in directive.text
-        assert "outline and section headings" in directive.text
+        assert "headings, body text" in directive.text
         assert "HTML/EvoUI" in directive.text and "original source quotations" in directive.text
         assert request.system == requests[0].system
         assert language_rule("en") not in request.system

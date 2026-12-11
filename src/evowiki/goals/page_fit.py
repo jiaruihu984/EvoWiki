@@ -2,7 +2,7 @@
 2026-11-04: a point is an abstract concept, a page explains it for one goal; sharing the point
 shares neither the page nor what is asked of the learner)?
 
-ONE call (purpose `goals.page_fit`, page-fit@v3, step 「已有页面能否复用」) reads the point, this goal
+ONE call (purpose `goals.page_fit`, page-fit@v4, step 「已有页面能否复用」) reads the point, this goal
 and the page's whole text and fills structured fields; code derives the verdict from them:
 - `full`: every check holds (the page is not written around another object, by the model's own check
   with its evidence), everything is left, no difference to state. Opened as it is, no write;
@@ -29,7 +29,7 @@ from evowiki.goals.observe import JsonLLM, refused
 
 PURPOSE = "goals.page_fit"
 STEP = "page_fit"
-FIT_VERSION = "page-fit@v3"
+FIT_VERSION = "page-fit@v4"
 Verdict = Literal["full", "partial", "none"]
 
 
@@ -78,14 +78,14 @@ class _FitOut(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True)
 
     core_question: str = ""
-    same_answer: bool = False
     definition: _Check = _Check()
     scope: _Check = _Check()
     examples: _Check = _Check()
     steps: _Check = _Check()
     own_object: _Check = _Check()
-    remaining: Literal["all", "most", "little"] = "little"
     differences: list[_Difference] = []
+    same_answer: bool = False
+    remaining: Literal["all", "most", "little"] = "little"
     why: str = Field(default="", description="一句话，为什么")
     note: str = ""
 
@@ -104,7 +104,7 @@ Wiki 里已有一页讲这个知识点，是为「{written_for}」写的：
 - same_answer：只看 core_question 这一句，不看页面里顺带讲的通用内容。它问的是做法或原理，换个对象思路还能用：true；它问的就是那个对象自己的东西（它的数值、它特有的结构），换个对象就是另一个问题：false。
 - remaining：把只对那个对象成立的内容（它的数值、做法、例子）都去掉，还剩多少对这个目标有用：all 全部；most 主要内容还在；little 只剩零散的常识或框架。
 - differences：这个目标和页面不同的地方，每条写页面的说法和这个目标里的具体说法，按你知道的写。说不出具体说法就不写这条；「以资料为准」「自己查一下」不算。
-- note：有 differences 时，学习者读完这一页接着读的一小段话，把这些差异讲清楚，不重复页面讲过的，用普通文字，不用 Markdown。
+- note：有 differences 时，学习者读完这一页接着读的一小段话，把这些差异讲清楚，不重复页面讲过的，用普通文字，不用 Markdown；没有 differences 时填空字符串。
 
 例子（只演示怎么判）：
 - 《这款卡车的标准胎压是多少》给「轿车」：答案就是这款卡车的数值，same_answer 是 false，remaining 是 little。
@@ -113,7 +113,7 @@ Wiki 里已有一页讲这个知识点，是为「{written_for}」写的：
 {retry}只回复一个 JSON 对象，字段按这个顺序：core_question、definition、scope、examples、steps、own_object（这五项各有 fits、evidence）、differences（各有 page_says、here）、same_answer、remaining、why、note。先写前面的，再根据它们定 same_answer 和 remaining。
 {language_rule}"""
 RETRY = "你上一次的回答没法使用：{problem}\n"
-FAILED_CHECK = "{names} 不成立，却没有写出和这个目标不同的地方。写出具体差异；说不出来就把 remaining 写成 little。"
+FAILED_CHECK = "{names} 不成立，却没有写出和这个目标不同的地方。写出具体差异（differences）并在 note 里写明；说不出来就把 remaining 写成 little。"
 
 
 @dataclass(frozen=True)

@@ -90,7 +90,7 @@ def test_prompt_separates_issue_from_action_and_allows_several_aspects():
     assert "一条反馈可以同时说几件事" in p and "「问题」和「改法」分开写" in p
     assert "quote 原样抄他的原话片段" in p and "不要把改法写进问题里" in p
     assert '"aspects": [{"aspect"' in p and f"aspects 最多 {MAX_ASPECTS} 条" in p
-    assert PROMPT_VERSION == "feedback-understand@v14"
+    assert PROMPT_VERSION == "feedback-understand@v16"
 
 
 def test_prompt_says_no_template_and_carries_no_canned_reading():

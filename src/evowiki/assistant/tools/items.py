@@ -23,7 +23,7 @@ class ItemArg(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     stem: str = Field(min_length=1, max_length=400,
-                      description="题干：问清楚问的是什么，纯文本，不用 LaTeX")
+                      description="题干：问清楚问的是什么；公式写成单行 $…$")
     options: list[Option] = Field(min_length=2, max_length=8,
                                   description="选项，只有一个对；不要写「不知道」，界面会自己加")
     answer: int = Field(ge=0, le=7, description="正确选项的序号（从 0 开始）")

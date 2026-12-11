@@ -167,7 +167,7 @@ def test_goal_key_normalizes_text_and_target_order():
 
 
 def test_the_page_title_is_the_models_even_for_one_concept(tmp_path):
-    # path@v10: a page's title is never derived from a node name; no title → the targets' names
+    # path@v12: a page's title is never derived from a node name; no title → the targets' names
     g = transformer()
     titles = ["从向量到权重", "", "把注意力叠起来"]
     answer = {"pages": [{**p, "title": t} for p, t in zip(GOOD["pages"], titles, strict=True)]}

@@ -276,7 +276,7 @@ def test_coder_prompt_explains_host_calls_and_shows_cassettes():
     req = _req(_ex(["a"]))
     ws = start_workspace(req)
     text = first_message(req, ws, host_docs={"read_page": "读一页的正文"}).text
-    assert PROMPT_VERSION == "forge-tool@v2"
+    assert PROMPT_VERSION == "forge-tool@v3"
     assert "host.call" in text and "read_page" in text and "读一页的正文" in text
     assert "host.install" in text and "HostError" in text
     assert '"page_id": "a"' in examples_json(req)

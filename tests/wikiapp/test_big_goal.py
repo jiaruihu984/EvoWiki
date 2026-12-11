@@ -172,7 +172,7 @@ def learn(env, cells, n=3):
 def test_versions_and_no_verifier_purpose():
     # the diagnosis's questions are the assistant's (stage 3 T11): no goals.probe call any more
     assert PROBE not in JSON_PROMPT_VERSION and PROBE not in PURPOSE_GROUPS
-    assert JSON_PROMPT_VERSION["goals.intake"] == "intake@v38"
+    assert JSON_PROMPT_VERSION["goals.intake"] == "intake@v39"
     assert "goals.diagnostic.verify" not in JSON_PROMPT_VERSION
 
 

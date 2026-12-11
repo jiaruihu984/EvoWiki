@@ -62,13 +62,15 @@ def test_no_generator_and_no_verifier_left():
 
 @pytest.mark.parametrize("text", [
     "x^2 + y_i = 3", "z = (x − μ) / σ", "$5 和 $10", "$5-$10", 'print("a\nb")',
-    r're.match(r"\d+", s)', "Σ x 和 ∂f/∂x", "A 的转置 Aᵀ", "f(x) = 2x，[1, 2]"])
+    r're.match(r"\d+", s)', "Σ x 和 ∂f/∂x", "A 的转置 Aᵀ", "f(x) = 2x，[1, 2]",
+    # inline math the plugin typesets in stems and options (inline-md.ts, 2026-12-10)
+    "$x^2$ 等于？", r"等于 $\mu$ 吗", r"$\frac{1}{2}$ 和 $A^\top$"])
 def test_plain_text_math_is_not_latex(text):
     assert diagnostic.latex_in(text) is None
 
 
 @pytest.mark.parametrize("text, found", [
-    ("$x^2$ 等于？", "$x^2$"), (r"等于 $\mu$ 吗", r"$\mu$"), ("$$ a $$", "$$"),
+    ("$$ a $$", "$$"), ("$$x$$", "$$"), (r"a_{ij} 在 $x$ 外", "_{"),
     (r"\frac{1}{2}", r"\frac"), (r"\(x\)", r"\(x\)"), (r"\[a\]", r"\[a\]"), ("x^{2}", "^{"),
     ("a_{ij}", "_{"), (r"\alpha 是", r"\alpha"), (r"\sum_i x_i", r"\sum")])
 def test_latex_markup_is_found(text, found):

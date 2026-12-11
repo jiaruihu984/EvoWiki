@@ -56,7 +56,7 @@ def test_intake_carries_no_teaching_standard():
 
 def test_path_gets_path_order_overview_first_and_a_short_order_excerpt():
     p = path_prompt(transformer(), {})
-    only(p, "path_order", "overview_first", "order")     # path@v10: no 「scope」 (default separate)
+    only(p, "path_order", "overview_first", "order")     # path@v12: no 「scope」 (default separate)
     assert "真正互不相关的两件事才分两页" not in p
     assert "先学协方差，再学特征值与特征向量" in p
     assert "7. 可迁移的规则" not in p                                # only the opening of `order`
@@ -65,7 +65,7 @@ def test_path_gets_path_order_overview_first_and_a_short_order_excerpt():
 
 def test_prompt_versions_were_bumped_and_verify_removed():
     v = JSON_PROMPT_VERSION
-    assert (v["goals.intake"], v["goals.path"]) == ("intake@v38", "path@v10")
+    assert (v["goals.intake"], v["goals.path"]) == ("intake@v39", "path@v12")
     assert "goals.ask" not in v                     # record_evidence in the turn (stage 3 T9)
     assert not set(REMOVED_PURPOSES) & set(v)
     assert "goals.diagnostic.verify" not in v and "goals.diagnostic.generate" not in v

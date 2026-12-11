@@ -71,7 +71,7 @@ def test_dont_get_prompt_has_why_words_evidence_keep_rule_and_the_graph_place():
     mixed_answers(repo, ids)
     s, _ = run(repo, ids, answer(), words="AB 和 BA 到底为什么不一样")
     req = s.requests(PURPOSE)[0]
-    assert req.prompt_version == "enter@v5" and req.params["source"] == "dont_get"
+    assert req.prompt_version == "enter@v6" and req.params["source"] == "dont_get"
     p = req.prompt
     for want in ("学习者说这个点看不懂", "看不懂只是需要换个讲法", "AB 和 BA 到底为什么不一样",
                  "题目：AB 和 BA 一样吗？；选了「一样」，答错了", "这是他知识图谱里「线性代数」下面的「矩阵乘法」",

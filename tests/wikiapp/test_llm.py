@@ -29,7 +29,7 @@ def test_verifier_goes_to_deepseek_and_generator_to_anthropic():
     assert s.roles("goals.enter") == ["anthropic"]
     assert s.roles("other.check") == ["deepseek"]
     req = s.requests("goals.enter")[0]
-    assert req.prompt_version == JSON_PROMPT_VERSION["goals.enter"] == "enter@v5"
+    assert req.prompt_version == JSON_PROMPT_VERSION["goals.enter"] == "enter@v6"
     assert req.subject == "u1" and req.prompt == "p1"
     assert req.system == prepend_style("只回复 JSON。", DEFAULT_LANGUAGE_STYLE)
     assert "goals.diagnostic.verify" not in JSON_PROMPT_VERSION      # no verification call

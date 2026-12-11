@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from evowiki.goals.contracts import SectionRole
 from evowiki.goals.fold import Page
 
-READ_SCOPE = "这里只包含服务端受管内容，不包含本地个人笔记；看不到笔记不代表没有笔记。"
+READ_SCOPE = "这里只包含 Wiki 生成的页面内容，不包含学习者本地写的个人笔记；看不到笔记不代表没有笔记。"
 
 
 def check_status_lines(page: Page, answers: Mapping[str, int] | None) -> dict[str, str]:

@@ -45,7 +45,7 @@ from evowiki.deep.contracts import (
 from evowiki.deep.evoui.contracts import MAX_APP_HTML, MAX_FALLBACK_CHARS, BlockDraft, EvoUIBlock
 from evowiki.deep.evoui.validate import validate as validate_block
 from evowiki.deep.images import PROVIDER_NAMES, ImageCandidate, ImageRejected, ImageSearch
-from evowiki.deep.language import messages_in_language, output_rule
+from evowiki.deep.language import messages_in_language
 from evowiki.deep.library import catalog_text
 from evowiki.goals.language import Language
 from evowiki.llm.budget import BudgetExceededError
@@ -60,27 +60,33 @@ log = logging.getLogger("evowiki.deep.visual")
 PURPOSE = "deep.visual"
 DECIDE_PURPOSE = "deep.visual.decide"
 RECHECK_PURPOSE = "deep.visual.recheck"
-PROMPT_VERSION = "visual@v5"
+PROMPT_VERSION = "visual@v8"   # v8: the look may keep the picture, recheck has its own short system, the language rule only at the end; v7: draw-visual says the 292px narrow check, a control that changes the picture, image id rules; v6: decide only judges 看懂 pictures, says what show/invisible hold; a skipped section tells the writer not to call draw_visual
 MAX_QUERIES = 3
 CANDIDATES_PER_QUERY = 4
 MAX_PROBES = 3
 MAX_DRAWING = 4                          # pictures of one page drawn at once (each opens its own browser for its checks)
 
-VISUAL_GUIDE = """⟦g:visual_guide⟧围绕学习者当前卡住的具体问题设计图示，让没学过的人能看出关键关系或变化。
-用具体、准确的图形帮助理解，不用装饰、文字堆砌或单纯读数代替解释。
-需要交互时，让操作前后的变化说明一个明确的道理；已经能用正文讲清楚的内容不必重复画。⟦/g⟧"""
+VISUAL_GUIDE = """⟦g:visual_guide⟧只在文字难以讲清结构、过程或变化时配图；正文已经讲明白的内容不必重复画。
+形式服从内容，让没学过的人一看就能看出关键关系，不把文字换个样式当成图，也不用装饰或单纯读数代替解释。
+需要动手时，让操作前后的变化说明一个明确的道理；不需要动手就做好一张清楚的图。⟦/g⟧"""
 
 LOOK = ("上面是你写的小程序的真实渲染：依次是刚打开、做完 probes 每一步、窄屏、深色模式。\n{notes}\n"
         "只看图判断：把文字遮住，一个没学过的人能看出这个概念吗？动手前后的变化说明问题吗？哪里挤、哪里被裁、哪里看不清、"
-        "哪里其实只是文字或读数？图上画的和教程一致吗？这个形式适合这个主题吗？字和线是不是太大、配色是不是太闹？\n"
-        "<review>里写判断和要改的地方</review>，然后按原来的格式输出修改后的完整几段（不用再写 <search>，<images> 要保留）。")
-LOOK_COMPONENT = ("上面是这个组件的真实渲染。{notes}\n只看图判断：它真的让人看懂这一段要讲的东西吗？够就只回 <keep/>；"
-                  "不够就按原来的格式现写一个小程序，写出完整的几段。")
-NO_CONFIG = "组件 {cid} 的 config 格式：\n{schema}\n{why}写出 <component>，或者不用它、现写小程序。"
-BAD_COMPONENT = "组件用不了：{why}\n改好，或者不用它、现写小程序。"
-REVISE = "这是这一段现在的小程序：\n<current>{html}</current>\n写页面的人要改的：{change}\n只改需要改的，已有的图片留着，按原来的格式输出完整的几段。"
-RECHECK = ("这一段的正文改过了：\n{body}\n\n之前发现的不一致：{conflict}\n小程序：\n{html}\n\n现在还对不上吗？"
-           "对上了只回 <ok/>；还对不上写 <conflict>哪里对不上</conflict>。")
+        "哪里其实只是把文字换个样子或堆读数？图上画的和教程一致吗？这个形式适合这个主题吗？字和线是不是太大、配色是不是太闹？\n"
+        "<review>里写判断（需要改时写清改哪里）</review>；已经够好就只再写 <keep/>，不用重写；"
+        "不够好就按原来的格式输出修改后的完整几段（不用再写 <search>，已用的 <images> 要保留）。")
+LOOK_COMPONENT = ("上面是这个组件的真实渲染（刚打开、操作后、窄屏）。\n{notes}\n"
+                  "只看图判断：它真的让人看懂这一段要讲的东西吗？动手前后的变化说明问题吗？窄屏有没有被裁或太挤？"
+                  "够好就只回 <keep/>；不够好就不用这个组件，按原来的格式现写一个小程序，写出完整的几段。")
+NO_CONFIG = "组件 {cid} 的 config 格式：\n{schema}\n{why}按此格式写出 <component>{{\"id\":\"{cid}\",\"config\":{{...}}}}</component>，或者不用它、按原来的格式现写小程序。"
+BAD_COMPONENT = "组件用不了：{why}\n改好后重新写出 <component>，或者不用它、按原来的格式现写小程序。"
+REVISE = ("这是这一段现在的小程序：\n<current>{html}</current>\n写页面的人要改的：{change}\n"
+          "只改需要改的地方，已有的图片和用图方式留着，按原来的格式输出完整的几段"
+          "（不用写 <search> 或 <component>；如果仍有和正文对不上的地方再写 <conflict>）。")
+RECHECK_SYSTEM = "你核对修改后的教程正文与图示是否还存在不一致。只做核对，不重画。"
+RECHECK = ("这一段的正文改过了：\n{body}\n\n之前发现的不一致：{conflict}\n\n图示内容：\n{html}\n\n"
+           "只核对修改后的正文和图示现在是否一致：对上了只回 <ok/>；"
+           "还对不上只回 <conflict>正文说什么；图示里是什么</conflict>。")
 REPAIR = "渲染检查没过：{why}\n改好后按原来的格式输出完整的几段。"
 NO_VERDICT = "没有读到判断。只输出要求的这几段，第一段是 <decide>draw</decide> 或 <decide>skip</decide>。"
 TRIED = "\n\n上一次画这一段没有成功：{why}\n这次避开这个问题，必要时换一种画法。"
@@ -269,7 +275,7 @@ class VisualStep:
         if self.cancel is not None and self.cancel.is_set():
             raise RequestCancelled("the run was cancelled")
         turn, call = self.gw.converse("generator", ChatRequest(
-            purpose=PURPOSE, prompt_version=PROMPT_VERSION, subject=self.page_id, system=system_text() + "\n" + output_rule(self.language),
+            purpose=PURPOSE, prompt_version=PROMPT_VERSION, subject=self.page_id, system=system_text(),
             messages=messages_in_language(messages, self.language)), account=self.account)
         self.calls.append(call)
         return _parse(turn.text, turn.echo)
@@ -278,7 +284,7 @@ class VisualStep:
         if self.cancel is not None and self.cancel.is_set():
             raise RequestCancelled("the run was cancelled")
         turn, call = self.gw.converse("generator", ChatRequest(
-            purpose=purpose, prompt_version=PROMPT_VERSION, subject=self.page_id, system=system + "\n" + output_rule(self.language),
+            purpose=purpose, prompt_version=PROMPT_VERSION, subject=self.page_id, system=system,
             messages=messages_in_language(messages, self.language)), account=self.account)
         self.calls.append(call)
         return turn
@@ -290,8 +296,8 @@ class VisualStep:
         text = (f"页面：{self.title}\n目标：{self.goal}\n学习者：{self.known}\n"
                 + (f"本页各段：{' / '.join(outline)}\n" if outline else "")
                 + f"\n这一段：{heading}\n{_no_placeholders(body)}"
-                + ("\n\n本页已经画了：\n" + "\n".join(decided) if decided else "")
-                + ("\n\n写页面的人的建议：\n" + "\n".join(hints) if hints else ""))
+                + ("\n\n本页已安排配图：\n" + "\n".join(decided) if decided else "")
+                + ("\n\n本页规划里的配图建议（整页的，不一定对应这一段，不必照办）：\n" + "\n".join(hints) if hints else ""))
         msgs = (ChatMessage(role="user", text=text),)
         try:
             turn = self._plain(DECIDE_PURPOSE, decide_text(), msgs)
@@ -315,8 +321,8 @@ class VisualStep:
     def conflict_left(self, body: str, conflict: str, html: str) -> str:
         """After the text was corrected: what still disagrees ("" = nothing). No answer: it stays open."""
         try:
-            raw = self._plain(RECHECK_PURPOSE, load_skill("draw-visual").body, (ChatMessage(
-                role="user", text=RECHECK.format(body=body, conflict=conflict, html=html)),)).text
+            raw = self._plain(RECHECK_PURPOSE, RECHECK_SYSTEM, (ChatMessage(
+                role="user", text=RECHECK.format(body=_no_placeholders(body), conflict=conflict, html=html)),)).text
         except (ProviderOutputError, ProviderUnavailableError, DeadlineExceeded):
             return conflict
         return _tag(raw, "conflict") or ("" if "<ok" in raw else conflict)
@@ -351,9 +357,14 @@ class VisualStep:
             raise VisualFailed(f"模型没有答复（{type(exc).__name__}）") from exc
 
     def _prompt(self, b: Brief) -> str:
+        points = [x for x in (
+            f"看不见的：{b.invisible}" if b.invisible else "",
+            f"画什么：{b.draw}" if b.draw else "",
+            f"动手：{b.touch}" if b.touch else "",
+        ) if x]
         return (f"页面：{self.title}\n目标：{self.goal}\n学习者：{self.known}\n\n"
-                f"这一段：{b.heading}\n{b.body}\n\n"
-                f"写页面的人的回答：\n看不见的：{b.invisible}\n画什么：{b.draw}\n动手：{b.touch}"
+                f"这一段：{b.heading}\n{_no_placeholders(b.body)}"
+                + ("\n\n图示要点：\n" + "\n".join(points) if points else "")
                 + (f"\n\n预制组件：\n{catalog_text(list(self.components.values()))}" if self.components else "")
                 + tried_note(b))
 
@@ -539,7 +550,7 @@ class VisualStep:
             parts, found, words = self._candidates(b.photos[:MAX_QUERIES])
             if parts:
                 shown = tuple(parts)
-                first += f"\n\n图库里找到的候选（图在前面，按这个顺序）：\n{words}\n能用就用（<images>），看不清就画。"
+                first += f"\n\n图库里找到的候选（图在前面，按顺序对应方括号里的编号）：\n{words}\n能用就用（在 <images> 里填对应编号），看不清就直接画。"
         msgs = [ChatMessage(role="user", text=first, parts=shown)]
         r = self._ask(msgs)
         if r.search and not r.html:
@@ -547,8 +558,8 @@ class VisualStep:
             found = {**found, **more}
             msgs += [ChatMessage(role="assistant", text=r.raw, echo=r.echo),
                      ChatMessage(role="user", parts=tuple(parts),
-                                 text=(f"候选图片，方括号里是编号（按上面的顺序）：\n{words}\n选能用的，写出完整的几段。"
-                                       if parts else "这些词没有找到能转载的图片。不用真实图片，画出来，写出完整的几段。"))]
+                                 text=(f"候选图片，方括号里是编号（按上面的顺序）：\n{words}\n选能用的，写出完整的几段（不要再写 <search>）。"
+                                       if parts else "这些词没有找到能转载的图片。不用真实图片，直接画出来，写出完整的几段（不要再写 <search>）。"))]
             r = self._ask(msgs)
         if r.component is not None and not r.html:
             drawn, r = self._with_component(b, msgs, r)
@@ -588,6 +599,7 @@ class VisualStep:
                 log.warning("visual %s/%s: no revision: %s", self.page_id, b.block_id, type(exc).__name__)
                 r2 = None                     # a version already passed: it stands
             if r2 is not None and r2.keep and not r2.html:
+                review = r2.review or review
                 r2 = None                     # the model looked and is content: nothing to repair
             if r2 is not None:
                 r2 = _carried(r2, r)

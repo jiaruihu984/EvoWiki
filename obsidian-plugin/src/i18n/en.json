@@ -1149,5 +1149,7 @@
   "note.header.sections": "{{section}} / {{of}} sections",
   "api.version.serviceOlder": "The EvoWiki service is {{service}} and the plugin is {{plugin}}. Right-click the tray icon and click Update EvoWiki.",
   "api.version.pluginOlder": "The plugin is {{plugin}} and the EvoWiki service is {{service}}. Right-click the tray icon, click Restart service, then restart Obsidian.",
-  "api.version.serviceUnknown": "The EvoWiki service is older than plugin {{plugin}}. Right-click the tray icon and click Stop service and exit, run git pull --ff-only in the EvoWiki folder, then open EvoWiki.exe again."
+  "api.version.serviceUnknown": "The EvoWiki service is older than plugin {{plugin}}. Right-click the tray icon and click Stop service and exit, run git pull --ff-only in the EvoWiki folder, then open EvoWiki.exe again.",
+  "wiki.check.prev": "Previous question",
+  "wiki.check.next": "Next question"
 }

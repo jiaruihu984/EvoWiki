@@ -152,7 +152,7 @@ def test_compact_stores_handoff_checked_learning_and_code_edits(tmp_path):
     req = prov.calls[0]
     assert "[m0] 用户：问0" in req.prompt and "问6" not in req.prompt
     assert "（这一轮改了页面：改写了小节「均值」；系统已记下）" in req.prompt
-    assert req.purpose == "assistant.compact" and req.prompt_version == "compact@v16"
+    assert req.purpose == "assistant.compact" and req.prompt_version == "compact@v17"
     assert req.params[THINKING_PARAM] is False       # thinking off (user ruling 2026-11-03)
     assert call.purpose == "assistant.compact"
 

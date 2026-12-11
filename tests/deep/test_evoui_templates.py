@@ -9,9 +9,9 @@ from evowiki.deep.evoui import JS_PATH, TIERS_RULE, node_keys, spec_for_prompt, 
 from evowiki.deep.evoui.contracts import EvoUIBlock
 from evowiki.deep.render import PlaywrightChecker
 
-NAMES = ["参数实验室", "诊断测验", "闪卡 → 测验", "步骤动画", "播放参数扫描", "多参数 + 大号结果", "计算器",
-         "情景切换 + 时序图", "阶段链", "练习翻页", "限时练习", "选择学习方式", "面积图 + 悬停读数", "时间线", "深入一点",
-         "小程序（第四层）"]
+NAMES = ["参数实验室", "闪卡", "步骤动画", "播放参数扫描", "多参数 + 大号结果", "计算器",
+         "情景切换 + 时序图", "练习翻页", "限时练习", "选择学习方式", "面积图 + 悬停读数", "时间线", "深入一点",
+         "交互小程序"]
 
 
 def kinds(block) -> set[str]:
@@ -56,26 +56,23 @@ def test_every_template_is_name_use_block_and_valid():
 
 def test_the_templates_cover_the_chatgpt_patterns():
     b = by_name()
-    quiz = lambda n: next(x for x in node_keys(b[n]).values() if x["kind"] == "quiz")
-    d = quiz("诊断测验")
-    assert d["layout"] == "paged" and d["cases"]
-    assert {q.get("type", "single") for q in d["questions"]} == {"single", "multi", "tf"}
-    assert all("feedback" in q and "cell" in q for q in d["questions"]) and any("hint" in q for q in d["questions"])
-    assert {"flashcards", "reveal", "quiz"} <= kinds(b["闪卡 → 测验"]) and quiz("闪卡 → 测验")["layout"] == "paged"
+    # practice and 辨析 in page bodies are not multiple choice (user, 2026-12-11)
+    assert all(not ({"quiz", "fill-blank"} & kinds(t["block"])) for t in templates())
+    assert "flashcards" in kinds(b["闪卡"])
     assert {"player", "plot", "transition", "reveal", "celebrate", "grid"} <= kinds(b["步骤动画"])
     sort = b["步骤动画"]                       # two algorithms side by side, one player, four input presets
     assert sum(1 for _ in _walk(sort["body"], "plot")) == 2 and sum(1 for _ in _walk(sort["body"], "player")) == 1
     assert [o["value"] for o in next(_walk(sort["body"], "choice"))["options"]] == ["rand", "near", "up", "down"]
     timer_badge = next(_walk(b["限时练习"]["body"], "badge"))["text"]
     assert "时间到" in timer_badge and "超时" not in timer_badge   # a bound countdown stops at its seconds
-    assert {"player", "slider", "plot", "quiz"} <= kinds(b["播放参数扫描"])
-    assert {"pager", "fill-blank", "sentence"} <= kinds(b["练习翻页"])
-    assert {"timer", "quiz"} <= kinds(b["限时练习"])
+    assert {"player", "slider", "plot", "reveal"} <= kinds(b["播放参数扫描"])
+    assert {"pager", "sentence", "input", "reveal"} <= kinds(b["练习翻页"])
+    assert {"timer", "pager", "input"} <= kinds(b["限时练习"])
     route = next(x for x in node_keys(b["选择学习方式"]).values() if x["kind"] == "route")
     assert route["preference"] == "teaching_mode" and all(o["next"] for o in route["options"])
     chart = next(x for x in b["面积图 + 悬停读数"]["body"]["children"] if x["kind"] == "chart")
     assert chart["chart"] == "area" and chart["stack"] and chart["hover"] in b["面积图 + 悬停读数"]["state"]
-    app = [n for n in node_keys(b["小程序（第四层）"]).values() if n["kind"] == "app"]
+    app = [n for n in node_keys(b["交互小程序"]).values() if n["kind"] == "app"]
     assert len(app) == 1 and "evowiki.ready()" in app[0]["html"] and "evowiki.item(" in app[0]["html"]
     assert all("app" not in kinds(t["block"]) for t in templates()[:-1])     # tier 4 only in the last one
 
@@ -85,8 +82,8 @@ def test_spec_for_prompt_carries_the_templates_in_order_and_max_examples_keeps_t
     pos = [full.index(f"### {n}（") for n in NAMES]
     assert pos == sorted(pos)
     two = spec_for_prompt(2)
-    assert "### 参数实验室（" in two and "### 诊断测验（" in two and "### 闪卡 → 测验（" not in two
-    assert "小程序（第四层）" not in two.split("## 模板")[1]
+    assert "### 参数实验室（" in two and "### 闪卡（" in two and "### 步骤动画（" not in two
+    assert "交互小程序" not in two.split("## 模板")[1]
     assert "四层" in TIERS_RULE and "app" in TIERS_RULE and "fallback" in TIERS_RULE
     assert "不要为它写 app" in full and "翻转的卡片堆" not in full     # flip cards are `flashcards`, not tier 4
 

@@ -56,11 +56,11 @@ BAND_LABEL = {
     Band.NONE: "没有证据",
 }
 
-# what `check_outline` refuses as LaTeX (`diagnostic.LATEX`), said up front (organizer@v13: a check
-# stem with `^\\top` sent a whole outline back, 89 s on the 2026-10-21 live run). The plugin renders
-# check stems, options and review cards as plain text (no MathJax there), so this stays.
-PLAIN_CHECK = ("题干和选项是纯文本：公式照纯文本写，上下标用 Unicode 字符（例如 x²、ℝ³、xᵢ、A 的转置写 Aᵀ），"
-               "不要用 LaTeX（不要 $…$、\\(…\\)、\\frac、\\top、^{…}、_{…} 这类记号）")
+# how a check writes formulas, said up front: what `diagnostic.latex_in` refuses is what the
+# plugin cannot typeset there (it renders inline $…$ in stems, options and cues since 2026-12-10,
+# obsidian-plugin/src/ui/inline-md.ts)
+CHECK_MATH = ("题干和选项里的公式写成单行的 $…$（$ 和内容之间不留空格，例如 $x^2$、$\\mathbb{R}^3$、$A^\\top$），"
+              "代码片段用反引号；不用 $$…$$、\\(…\\)、\\[…\\]，也不把 LaTeX 命令写在 $ 外面")
 
 
 def assumable_text(spec: PageSpec, bands: dict[str, Band]) -> str:

@@ -28,7 +28,7 @@ from evowiki.llm.chat import ChatMessage, ChatRequest, ToolDef
 if TYPE_CHECKING:
     from evowiki.contracts.harness_pack import HarnessPack
 
-PROMPT_VERSION = "forge-tool@v2"   # v2: host-call section + cassettes in examples.json (P2 T5)
+PROMPT_VERSION = "forge-tool@v3"   # v3: reconcile pure-function wording with host_tools, clarify examples.json read-only
 PURPOSE = "forge.tool"
 AGENT = "forge"
 READ_ONLY = frozenset({"examples.json"})
@@ -43,7 +43,7 @@ SYSTEM = """你是 EvoWiki 的工具锻造工程师。你在一个只有几个�
 用提供的工具读、写、改文件，在沙箱里跑测试，做完调用 submit。你只能通过工具做事；回复里的文字不会被执行。
 
 ## 工具的形态（必须遵守）
-- `tool.py`：定义 `def run(args: dict) -> dict`，参数和返回值都是 JSON 能表示的 dict。纯函数：同样的参数永远得到同样的结果。
+- `tool.py`：定义 `def run(args: dict) -> dict`，参数和返回值都是 JSON 能表示的 dict。保持确定性：同样的参数（以及同样的只读 host 返回）永远得到同样的结果。
 - 只用 Python 标准库，不 import 第三方包。
 - 不访问网络、不读写文件、不起子进程、不读环境变量、不用随机数或当前时间。沙箱会拦下这些操作，工具会直接失败。
 - 出错时不要抛异常吞掉信息：参数不合法就返回说明问题的 dict（例如 {"ok": false, "error": "..."}），除非样例要求别的形状。
@@ -63,7 +63,7 @@ SYSTEM = """你是 EvoWiki 的工具锻造工程师。你在一个只有几个�
 
 ## 规则
 - 改文件前先读它；工具结果里的错误（找不到文本、语法错误等）说明这次修改没有生效，按提示改正后重试。
-- 文件名只能是 xxx.py、schema.json、examples.json、README.md。
+- 文件名只能是 xxx.py、schema.json、README.md（examples.json 只读，不能改）。
 - 保持简单：一个清楚的实现，不加用不到的功能。
 """
 

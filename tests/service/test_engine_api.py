@@ -46,12 +46,12 @@ def test_default_user(client):
     out = engine(client)
     assert [p.step for p in out.prompts] == STEPS
     assert [(p.ver, p.model) for p in out.prompts] == [
-        ("intake@v38 · enter@v5 · page-fit@v3", "DeepSeek · 好 / DeepSeek · 快"),
+        ("intake@v39 · enter@v6 · page-fit@v4", "DeepSeek · 好 / DeepSeek · 快"),
         (DEEP, "DeepSeek · 快"),     # the page writer never thinks (2026-10-28)
         (DEEP, "DeepSeek · 快"),
-        (f"{DEEP} · followup-check@v5", "DeepSeek · 快"),
-        ("feedback-understand@v14", "DeepSeek · 好"),
-        ("card-rewrite@v9", "DeepSeek · 快")]
+        (f"{DEEP} · followup-check@v7", "DeepSeek · 快"),
+        ("feedback-understand@v16", "DeepSeek · 好"),
+        ("card-rewrite@v11", "DeepSeek · 快")]
     assert all(p.text for p in out.prompts)
     assert [p.path for p in out.params] == list(ip.PATHS)
     assert all(p.default and p.tuned_at is None and p.why is None for p in out.params)

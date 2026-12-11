@@ -287,7 +287,7 @@ def test_compact_sees_old_summary_and_folded_turns_only(tmp_path):
                        "learning": {"unclear": [], "understood": []}, "edits": [],
                        "first_kept": "m3"}
     [req] = prov.calls
-    assert req.purpose == "assistant.compact" and req.prompt_version == "compact@v16"
+    assert req.purpose == "assistant.compact" and req.prompt_version == "compact@v17"
     p = req.prompt
     for must in ("[m0] 用户：z 分数是什么", "助手：是离均值几个标准差", "[m2] 用户：那负数呢"):
         assert must in p, must
@@ -578,8 +578,8 @@ def test_recompaction_folds_the_previous_summary_and_replaces_it_raw_turns_stay(
         assert list(run_turn(deps, INFO, MessageIn(text=f"问{i}")))[-1].type == "done"
     reqs = [r for r in prov.calls if r.purpose == COMPACT_PURPOSE]
     assert len(reqs) == 2
-    expected_system = prepend_style(strip_marks(COMPACT_SYSTEM), DEFAULT_LANGUAGE_STYLE)
-    assert all(r.prompt_version == "compact@v16" and r.system.startswith(expected_system)
+    expected_system = strip_marks(COMPACT_SYSTEM)      # a handoff record: no language style
+    assert all(r.prompt_version == "compact@v17" and r.system.startswith(expected_system)
                for r in reqs)
     assert "之前已确认的交接信息" not in reqs[0].prompt
     first = Recap(handoff=Handoff(summary="第一次摘要"))

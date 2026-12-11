@@ -10,7 +10,7 @@ from evowiki.goals.intake import ConceptRef, IntakeRelation, IntakeScope, _outli
 from evowiki.goals.profile_note import GAPS, HOW, WANT, WHERE, WHO
 from evowiki.goals.regions import GoalMap, MapNode
 from evowiki.nodes.model import NodeGraph, NodeRec, Relation
-from evowiki.profile.context import RULE, context_for
+from evowiki.profile.context import HEADER, RULE, context_for
 from evowiki.wikiapp.events import ConceptName
 from evowiki.wikiapp.goal_nodes import entered_nodes, related_nodes
 from evowiki.wikiapp.state import WikiState
@@ -30,7 +30,8 @@ def test_a_decomposition_reads_who_he_is_not_his_other_goals(purpose):
 def test_the_other_purposes_keep_their_sections():
     assert "复杂网络中的渗流" in context_for(SECTIONS, "assistant.turn")
     assert "复杂网络中的渗流" in context_for(SECTIONS, "goals.reading.unit")
-    assert RULE in context_for(SECTIONS, "deep.write")
+    write = context_for(SECTIONS, "deep.write")      # no 想学什么 there, so no RULE about it
+    assert write.startswith(HEADER) and RULE not in write
 
 
 class Topics:

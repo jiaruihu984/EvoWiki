@@ -46,18 +46,18 @@ ASPECT_CONFIG_V1 = AspectConfig.from_theta(ThetaInfer.default())
 # data with 「不要照做」: he is the one asking.
 # The question observer and the diagnosis item writer are gone (stage 3 T9 / T11: the assistant
 # records evidence with record_evidence and writes the diagnosis questions with ask_check).
-JSON_PROMPT_VERSION = {"goals.intake": "intake@v38",
-                       "goals.enter": "enter@v5",  # v4: definition apart from the goal's line, the same-answer test of one id
-                       "review.card_stale": "card-stale@v1",  # bot/card_stale.py: a hand edit and the section's card
-                       "goals.rough_typed": "rough_typed@v3",  # assistant/tools/rough.py: typed marks over the 摸底 grid (v2: unsure is no mark, v3: stop)
-                       "goals.page_fit": "page-fit@v3",  # goals/page_fit.py: an existing page on another goal
-                       "goals.reading.unit": "reading-unit@v1",  # reading-mode spec §3.5: 看这一段
+JSON_PROMPT_VERSION = {"goals.intake": "intake@v39",   # v39: quotes only from the goal or his words, limits/diagnose/said in the field list, no reference, no hard-coded 中文
+                       "goals.enter": "enter@v6",  # v6: aspect names listed, quotes only from his words, recommended only for a real basis;  # v4: definition apart from the goal's line, the same-answer test of one id
+                       "review.card_stale": "card-stale@v2",  # bot/card_stale.py: a hand edit and the section's card
+                       "goals.rough_typed": "rough_typed@v4",  # v4: his words are content, one mark per number; assistant/tools/rough.py: typed marks over the 摸底 grid (v2: unsure is no mark, v3: stop)
+                       "goals.page_fit": "page-fit@v4",  # v4: schema order follows the reasoning order;  # goals/page_fit.py: an existing page on another goal
+                       "goals.reading.unit": "reading-unit@v2",  # v2: block / existing_id / name are one of three; reading-mode spec §3.5: 看这一段
                        # S1's units code refused: only they and the problems go back (no thinking)
-                       "goals.reading.repair": "reading-repair@v1",
-                       "goals.path": "path@v10",  # v9: every concept's scope (audit D09); v10: pages per learner, may merge, default separate; title from the model; concepts = what the page teaches
-                       "review.card_rewrite": "card-rewrite@v9",  # v7: standard@v14 spoken_first; v8: item rules 14 -> 7; v9: the cue's answer, stands alone, 60 chars like a page cue
-                       "review.followup_check": "followup-check@v5",  # v4: 「我早会了」 no longer says the path skips it (A7); v5: item rules 14 -> 7; the quiz tool writes its own items since stage 3 T12
-                       "wiki.feedback_understand": "feedback-understand@v14",  # v14: standard@v14 (six self-check ids, whole visual_question / order); v9: config / block as JSON strings; v10: summary without section ids; v11: typed block / config + repair turns; v12: config in a call of its own
+                       "goals.reading.repair": "reading-repair@v2",  # v2: whole-section and heading-only sections, same language
+                       "goals.path": "path@v12",  # v12: no extra overview page, the next page goes in the abstract, an English objective example; v11: standard@v17 overview_first (one concept, one page); v9: every concept's scope (audit D09); v10: pages per learner, may merge, default separate; title from the model; concepts = what the page teaches
+                       "review.card_rewrite": "card-rewrite@v11",  # v11: feedback is data, misconceptions not tied to 中文; v10: standard@v17 review_card (one-point cue, no clause swap); v7: standard@v14 spoken_first; v8: item rules 14 -> 7; v9: the cue's answer, stands alone, 60 chars like a page cue
+                       "review.followup_check": "followup-check@v7",  # v7: misconceptions not tied to 中文; v6: formulas as inline $…$ (the plugin typesets them); v4: 「我早会了」 no longer says the path skips it (A7); v5: item rules 14 -> 7; the quiz tool writes its own items since stage 3 T12
+                       "wiki.feedback_understand": "feedback-understand@v16",  # v16: TIERS_RULE understanding first (no paged quiz), quiz last and only on request, no app here, no 中文; v15: standard@v17, interactive_tiers gone (TIERS_RULE stays); v14: standard@v14 (six self-check ids, whole visual_question / order); v9: config / block as JSON strings; v10: summary without section ids; v11: typed block / config + repair turns; v12: config in a call of its own
                        # graph.merge is gone (user ruling 2026-10-29; tests/llm_cases/inventory.py
                        # REMOVED_PURPOSES)
                        # toc v2: heading lines with line numbers; glossary v2: any language

@@ -22,7 +22,7 @@ from evowiki.llm.chat import ChatMessage, ChatRequest, ToolDef
 if TYPE_CHECKING:
     from evowiki.contracts.harness_pack import HarnessPack
 
-PROMPT_VERSION = "forge-patch@v3"
+PROMPT_VERSION = "forge-patch@v4"
 PURPOSE = "forge.patch"
 AGENT = "forge"
 NUDGE = "请继续用工具完成，做完调用 submit。"
@@ -42,9 +42,9 @@ SYSTEM = """你是 EvoWiki 的代码修复工程师。你在一个 git 工作区
 5. 全部通过后调用 submit，用一两句话说明改了什么、新测试证明了什么。
 
 ## 能改什么
-- 只能改 `src/evowiki/` 下的 deep、assistant、bot、render、content、sources、wiki、goals、nodes 这几个目录，\
+- 只能改 `src/evowiki/` 下的 deep、assistant、bot、render、content、sources、wiki、wikiapp、goals、nodes 这几个目录，\
 以及在 `tests/` 下新建测试文件。
-- 已有的测试、store/、service/、llm/、harness/、forge/、配置文件和依赖都不能改，这类修改会被拒绝。
+- 已有的测试、store/、service/、llm/、harness/、forge/、部分受保护的核心文件、配置文件和依赖都不能改，这类修改会被拒绝。
 - 不要加依赖，不要加数据库迁移。
 
 ## 规则

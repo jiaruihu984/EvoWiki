@@ -130,7 +130,10 @@ describe("the end block = app.js endBlock", () => {
     await h.c.openWikiPage("p1");
     expect(next(h.el).dataset.kind).toBe("goal-done");
     await h.c.finishPage("p1");
-    expect(h.el.querySelectorAll(".ew-goal-checks .ew-check")).toHaveLength(2);
+    // one question at a time: 1/2, and no 下一题 before it is answered
+    expect(h.el.querySelectorAll(".ew-goal-checks .ew-check")).toHaveLength(1);
+    expect(h.el.querySelector(".ew-goal-checks .ew-qpg-n")!.textContent).toBe("1/2");
+    expect(h.el.querySelector(".ew-goal-checks .ew-qpg-next")).toBeNull();
     const footer = h.el.querySelector(".ew-act")!;
     expect(footer.compareDocumentPosition(h.el.querySelector(".ew-goal-checks")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const grade = h.api.answerCheck.bind(h.api);
@@ -141,6 +144,10 @@ describe("the end block = app.js endBlock", () => {
       h.el.querySelector<HTMLButtonElement>(".ew-goal-checks .ew-o")!.click();
       await vi.waitFor(() => expect(graphChanged).toHaveBeenCalledOnce());
       expect(answer).toHaveBeenCalledWith("p1", "goal_check_1", 0, expect.any(String));
+      await vi.waitFor(() => expect(h.el.querySelector(".ew-goal-checks .ew-qpg-next")).not.toBeNull());
+      h.el.querySelector<HTMLButtonElement>(".ew-goal-checks .ew-qpg-next")!.click();
+      expect(h.el.querySelector(".ew-goal-checks .ew-qpg-n")!.textContent).toBe("2/2");
+      expect(h.el.querySelector(".ew-goal-checks .ew-qpg-next")).toBeNull();
       const n = h.api.calls.filter((call) => call.method === "done").length;
       await h.c.finishPage("p1");
       expect(h.api.calls.filter((call) => call.method === "done")).toHaveLength(n);

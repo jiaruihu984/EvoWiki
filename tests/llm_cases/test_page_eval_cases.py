@@ -1,4 +1,4 @@
-"""eval.page.judge (page-eval@v1, src/evowiki/evaluation/page.py), offline with a scripted judge: the page evaluator's core kept from RSI-B's Gate judge (both orders, the
+"""eval.page.judge (page-eval@v2, src/evowiki/evaluation/page.py), offline with a scripted judge: the page evaluator's core kept from RSI-B's Gate judge (both orders, the
 missing-prerequisite veto, the length rule, the static floor, the anchor veto)."""
 
 from evowiki.evaluation import page as pe

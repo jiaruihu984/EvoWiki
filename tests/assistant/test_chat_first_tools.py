@@ -195,7 +195,7 @@ ACTION_RULES = _all_rules()
 
 
 def test_the_prompt_asks_which_part_first_and_names_the_new_tools():
-    assert PROMPT_VERSION == "assistant@v85"
+    assert PROMPT_VERSION == "assistant@v86"
     guidance = marked(SYSTEM)["assistant"]              # the user's 回答原则 1–9 (assistant@v55)
     assert guidance.startswith("1. **理解用户意图**：先判断学习者是在询问知识")
     assert "只有确实无法判断他卡在哪里时才追问" in guidance

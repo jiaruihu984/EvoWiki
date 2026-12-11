@@ -86,7 +86,7 @@ class FakeForge:
             raise self.error
         if self.converse:
             from evowiki.llm.chat import ChatMessage, ChatRequest
-            deps.converse(ChatRequest(purpose="forge.tool", prompt_version="forge-tool@v2",
+            deps.converse(ChatRequest(purpose="forge.tool", prompt_version="forge-tool@v3",
                                       subject=req.name, system="s",
                                       messages=(ChatMessage(role="user", text="造"),)))
         with self.pool.connection() as conn:

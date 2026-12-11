@@ -38,7 +38,7 @@ DESCRIPTION = (
     "用户在某一页上贴了 / 附了资料，或者说「按这个改」「按讲义改」「老师讲的不一样」时用："
     "有新的网址或文字就先 add_source，再把它给的资料 id 放进 source_ids；用户没说是哪份资料就"
     "不给 source_ids（EvoWiki 自己找讲到这一页的资料）。不要让用户从资料列表里挑。"
-    "用户自己的笔记不能改。没有资料、只是要重写或重讲，不用这个，用 propose_page_edit。")
+    "用户自己的笔记不能改。没有资料时不用这个：重讲或改某一节用 propose_page_edit，整页按现有讲解规则重写载入 settings。")
 
 
 class RevisePageArgs(_A):

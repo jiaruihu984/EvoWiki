@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
 from evowiki.agent.loop import Converse, LoopResult, run_loop
 from evowiki.agent.spec import AgentSpec, LoopLimits, RequestState
+from evowiki.agent.tool_helpers import validation_errors
 from evowiki.agent.tools import Tool, ToolContext, ToolResult, ToolSpec
 from evowiki.agent.trace import NO_TRACE, TraceSink, finish_failed
 from evowiki.contracts.harness_keys import HOOK_OUTPUT_MAX, REPORT_NOTE_MAX
@@ -23,14 +24,15 @@ from evowiki.contracts.harness_steps import HookStep
 from evowiki.llm.chat import ChatMessage, ChatRequest, ToolDef
 from evowiki.llm.models import LLMCall
 
-PROMPT_VERSION = "hook@v1"
+PROMPT_VERSION = "hook@v2"   # v2: read-only, notes say where and how to fix, ok=true leaves notes empty
 
 # model-facing only (approved 2026-10-21); never shown to the user
 HOOK_SYSTEM = (
-    "你在为另一个写作者或助手准备材料，自己不写页面内容。"
-    "只用给你的工具，按下面的说明做。"
-    "有 report 工具时，做完调用 report 交回结果：没发现问题 ok 为 true，"
-    "每个问题写一条 notes。没有 report 工具时，直接用简短的文字回答，写给那个写作者看。")
+    "你在为后续的写作者或助手做前置准备或写后检查，只读不改，不直接写页面正文或回复学习者。"
+    "只用给你的工具，按下面的说明执行。"
+    "有 report 工具时，检查完调用 report 交回结果：没发现问题时 ok 为 true、notes 留空；"
+    "发现问题时 ok 为 false，每个问题写一条具体可执行的 notes（写清位置和改法，不写空泛评价）。"
+    "没有 report 工具时，直接输出简短、具体、可执行的要点，供后续写作者或助手参考，不复述已有原文。")
 
 CLIP_MARK = "…（已截断）"
 REPORT_RECEIVED = "已收到"
@@ -53,13 +55,13 @@ class _ReportArgs(BaseModel):
 
 _REPORT_SPEC = ToolSpec(
     name="report",
-    description="交回检查结果。ok：没发现问题时为 true；notes：每个要改的问题一条，"
-                f"每条不超过 {REPORT_NOTE_MAX} 字。",
+    description="交回检查结果。没发现问题时 ok 为 true、notes 留空；有问题时 ok 为 false，"
+                f"notes 每个要改的问题一条（写清段 id 或位置及改法），每条不超过 {REPORT_NOTE_MAX} 字。",
     parameters={
         "type": "object",
         "properties": {
-            "ok": {"type": "boolean", "description": "没发现问题时为 true"},
-            "notes": {"type": "array", "description": "每个要改的问题一条",
+            "ok": {"type": "boolean", "description": "没发现问题时为 true，有必须修改的问题时为 false"},
+            "notes": {"type": "array", "description": "每个要改的问题一条（写清位置与具体改法；ok 为 true 时给空数组）",
                       "items": {"type": "string", "minLength": 1,
                                 "maxLength": REPORT_NOTE_MAX}},
         },
@@ -88,7 +90,7 @@ class _Report:
         try:
             a = _ReportArgs.model_validate(args)
         except ValidationError as exc:
-            raise ValueError(f"report 的参数不对：{exc.errors()[0]['msg']}") from exc
+            raise ValueError(f"report 的参数不对：{validation_errors(exc)}") from exc
         notes = tuple(n.strip() for n in a.notes)
         if any(not n or len(n) > REPORT_NOTE_MAX for n in notes):
             raise ValueError(f"notes 每条要有内容，不超过 {REPORT_NOTE_MAX} 字")

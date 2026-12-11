@@ -1,4 +1,4 @@
-import { labelNode } from "../i18n/index";
+import { labelNode, tr } from "../i18n/index";
 /**
  * The `evowiki-check` code block in a wiki note (note/format.ts writes it): the block names only the page and the
  * section; the question, the options and the answer come from the wiki controller and are drawn here,
@@ -12,7 +12,7 @@ import { s as svg } from "../ui/svg";
 import { WIKI_COPY } from "./copy";
 import { type FollowupHost, renderCheckFollow } from "./followup";
 import { errorText } from "./format";
-import { isMasteredCheck } from "./goal-checks";
+import { isGoalCheck, isMasteredCheck } from "./goal-checks";
 import { letter } from "./render-common";
 import { type CheckOut, IDK } from "./schema";
 import type { WikiState } from "./state";
@@ -145,7 +145,7 @@ function card(ref: CheckRef, pageTitle: string, c: CheckOut, s: WikiState, error
     if (answered && i === c.correct_index) b.classList.add("ew-right");
     else if (answered && i === c.answered) {
       b.classList.add("ew-wrong");
-      if (misconception) b.append(el("span", "misconception", misconception));
+      if (misconception) b.append(inlineEl("span", "misconception", misconception));
     }
     b.onclick = () => answer(i);
     return b;
@@ -170,8 +170,18 @@ function card(ref: CheckRef, pageTitle: string, c: CheckOut, s: WikiState, error
 /** A plain line in place of the card when the question is not at hand. */
 const line = (text: string): HTMLElement => el("div", "muted", text);
 
+type Section = OpenPageView["page"]["sections"][number];
+
+/** A page's checks are one quiz in two runs (the page's own checks and the goal checks at the end block), shown one question at a time. */
+const sameRun = (a: Section, b: { id: string; role: string }): boolean => a.role === "check" && isGoalCheck(a) === isGoalCheck(b);
+const shownIn = (p: OpenPageView, sec: Section): boolean =>
+  !isMasteredCheck(sec) && !sec.folded && !(p.page.collapsed && !sec.pinned);
+/** The question each run shows (page id + run), kept across redraws; a question that leaves the run gives way to the first unanswered one. */
+const current = new Map<string, string>();
+
 /** A previously read note keeps its question while another page is active. Unread notes offer to load theirs. */
-export function renderCheckBlock(source: string, from: CheckSource | null, open: OpenCheckPage = () => undefined, retained: OpenPageView | null = null): HTMLElement {
+export function renderCheckBlock(source: string, from: CheckSource | null, open: OpenCheckPage = () => undefined, retained: OpenPageView | null = null,
+  redraw: () => void = () => undefined): HTMLElement {
   const ref = parseCheckBlock(source);
   if (ref === null) return line(WIKI_COPY.checkUnreadable);
   const opener = (): HTMLElement => {
@@ -187,25 +197,58 @@ export function renderCheckBlock(source: string, from: CheckSource | null, open:
   if (p.kind !== "open" || p.page.page_id !== ref.pageId) return opener();
   const sec = p.page.sections.find((x) => x.id === ref.sectionId);
   if (!sec || sec.check === null) return line(WIKI_COPY.checkGone);
-  if (isMasteredCheck(sec) || sec.folded || (p.page.collapsed && !sec.pinned)) {
-    const hidden = el("span"); hidden.hidden = true; return hidden;
+  const hidden = (): HTMLElement => { const h = el("span"); h.hidden = true; return h; };
+  if (!shownIn(p, sec)) return hidden();
+  // The run's first shown block draws the whole run; the others draw nothing.
+  const run = p.page.sections.filter((x) => x.check !== null && sameRun(x, sec) && shownIn(p, x));
+  if (run[0]?.id !== ref.sectionId) return hidden();
+  const runKey = `${ref.pageId}:${isGoalCheck(sec) ? "goal" : "page"}`;
+  const firstOpen = run.find((x) => x.check!.answered === null) ?? run[0];
+  const kept = run.findIndex((x) => x.id === current.get(runKey));
+  const shown = kept < 0 ? run.indexOf(firstOpen) : kept;
+  const q = run[shown]!;
+  const box = questionCard(from, ref.pageId, p, q, open);
+  if (run.length > 1) {
+    const go = (i: number) => { current.set(runKey, run[i]!.id); redraw(); };
+    const nav = (label: string, text: string, i: number): HTMLButtonElement => {
+      const b = el("button", "qpg-step", text);
+      b.type = "button";
+      b.setAttribute("aria-label", label);
+      b.disabled = i < 0 || i >= run.length;
+      b.onclick = () => { go(i); };
+      return b;
+    };
+    const pager = el("span", "qpg");
+    pager.append(nav(tr("wiki.check.prev"), "‹", shown - 1), el("span", "qpg-n", `${shown + 1}/${run.length}`), nav(tr("wiki.check.next"), "›", shown + 1));
+    box.querySelector(".ew-h")?.append(pager);
+    if (q.check!.answered !== null && shown < run.length - 1) {
+      const next = btn(() => tr("wiki.check.next"), "primary qpg-next", () => { go(shown + 1); });
+      box.append(next);
+    }
   }
-  const note = p.sectionNotes[ref.sectionId];
-  const error = s.page.kind === "error" && s.page.pageId === ref.pageId ? s.page.message
+  return box;
+}
+
+/** One question of the run, answered through the controller like the sidebar. */
+function questionCard(from: CheckSource, pageId: string, p: OpenPageView, sec: Section, open: OpenCheckPage): HTMLElement {
+  const s = from.state;
+  const sid = sec.id;
+  const note = p.sectionNotes[sid];
+  const error = s.page.kind === "error" && s.page.pageId === pageId ? s.page.message
     : note && note.tone === "error" ? note.text : null;
-  const artifact = sec.check.artifact_id;
+  const artifact = sec.check!.artifact_id;
   const answer = async (choice: number): Promise<void> => {
     if (from.state.busy !== null) return;
-    const current = from.state.page;
-    if (current.kind !== "open" || current.page.page_id !== ref.pageId) await open(ref.pageId);
+    const now = from.state.page;
+    if (now.kind !== "open" || now.page.page_id !== pageId) await open(pageId);
     const loaded = from.state.page;
     // Navigation may win while loading, or a rewrite may replace the question: never apply an old choice elsewhere.
-    if (loaded.kind !== "open" || loaded.page.page_id !== ref.pageId
-      || loaded.page.sections.find((x) => x.id === ref.sectionId)?.check?.artifact_id !== artifact) return;
-    await from.answerCheck(ref.sectionId, choice);
+    if (loaded.kind !== "open" || loaded.page.page_id !== pageId
+      || loaded.page.sections.find((x) => x.id === sid)?.check?.artifact_id !== artifact) return;
+    await from.answerCheck(sid, choice);
   };
-  return card(ref, p.page.title, sec.check, s, error, (choice) => { void answer(choice).catch((e: unknown) => ewNotice(errorText(e))); }, followupHostOf(from),
-    p.misconceptions?.[ref.sectionId] ?? null);
+  return card({ pageId, sectionId: sid }, p.page.title, sec.check!, s, error, (choice) => { void answer(choice).catch((e: unknown) => ewNotice(errorText(e))); }, followupHostOf(from),
+    p.misconceptions?.[sid] ?? null);
 }
 
 /** Draws the block into `host` (inside a `div.ew.ew-inline`) and redraws it on every hub change; returns the cleanup. */
@@ -216,7 +259,7 @@ export function mountCheckBlock(host: HTMLElement, source: string, hub: CheckBlo
   const ref = parseCheckBlock(source);
   let shown: string | null = null;
   const draw = () => {
-    const content = renderCheckBlock(source, hub.current, open, ref === null ? null : hub.page(ref.pageId));
+    const content = renderCheckBlock(source, hub.current, open, ref === null ? null : hub.page(ref.pageId), () => { draw(); });
     // Every state change redraws (each streamed section of the page): an unchanged card stays, with its focus and hover.
     const key = content.hidden ? "" : content.outerHTML;
     if (key === shown) return;

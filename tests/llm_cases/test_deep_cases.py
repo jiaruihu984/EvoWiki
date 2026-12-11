@@ -227,7 +227,7 @@ def test_single_path_page_has_no_neighbor_deferral(env):
     inp = replace(inp, path=context)
     for prompt in (first_message(inp), write_prompt(inp, (), planned(inp))):
         assert "没有后续页面，本页目标在本页讲完" in prompt
-        assert "如果存在后续页，各页沿用它" in prompt
+        assert "存在后续页时沿用它" in prompt
         assert "后面各页一直用它" not in prompt
 
 

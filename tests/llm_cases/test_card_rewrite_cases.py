@@ -212,14 +212,14 @@ def test_cue_prompt_does_not_ask_for_a_summary_outside_the_prohibition(env):
     """card-rewrite@v6: the injected review-card standard no longer says a cue recalls
     「这一段讲的是什么」 (CUE_RULES forbids exactly that); the phrase is left only in the rule
     that forbids it, and the standard asks for one specific point instead."""
-    from evowiki.wikiapp.review_cards import CUE_CLAUSE, CUE_RULES
+    from evowiki.wikiapp.review_cards import CUE_RULES
     pid = organized_learned_page(env)
     env[1].push(PURPOSE, {"cue": "z 告诉你离均值几个标准差", "answer": "一句答案"})
     fb(env, card_id(pid, "s2", "cue"), "unclear", "")
     p = strip_marks(prompt_of(env))
-    assert strip_marks(CUE_RULES) in p and CUE_CLAUSE in p
+    assert strip_marks(CUE_RULES) in p and "针对正文里一个具体的点" in p
     assert "讲的是什么" not in p.replace(strip_marks(CUE_RULES), "")
-    assert env[1].requests(PURPOSE)[0].prompt_version == "card-rewrite@v9"
+    assert env[1].requests(PURPOSE)[0].prompt_version == "card-rewrite@v11"
 
 
 @pytest.mark.parametrize("kind", sorted(FLAWED))

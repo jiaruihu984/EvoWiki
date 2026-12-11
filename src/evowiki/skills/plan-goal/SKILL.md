@@ -1,7 +1,7 @@
 ---
 key: plan-goal
 name: 目标规划
-when: 想学一个新东西、改分块、改目标的条件、暂停或继续目标、设考试日期
+when: 想学一个新东西、带读一篇资料、改分块或带读分段、改目标的条件、暂停或继续目标、设考试日期
 order: 20
 tools: [new_goal, edit_goal_blocks, edit_path_blocks, edit_reading, set_goal_limits, pause_goal, set_deadline, remember_about_me, ask_rough, skip_diagnosis, ask_check]
 ---

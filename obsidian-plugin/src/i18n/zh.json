@@ -1149,5 +1149,7 @@
   "note.header.sections": "{{section}} / {{of}} 节",
   "api.version.serviceOlder": "EvoWiki 服务是 {{service}}，插件是 {{plugin}}。请右键托盘图标，点击「更新 EvoWiki」",
   "api.version.pluginOlder": "插件是 {{plugin}}，EvoWiki 服务是 {{service}}。请右键托盘图标，点击「重启服务」，然后重启 Obsidian",
-  "api.version.serviceUnknown": "EvoWiki 服务版本低于插件 {{plugin}}。请右键托盘图标，点击「停止服务并退出」，在 EvoWiki 目录运行 git pull --ff-only，然后重新打开 EvoWiki.exe"
+  "api.version.serviceUnknown": "EvoWiki 服务版本低于插件 {{plugin}}。请右键托盘图标，点击「停止服务并退出」，在 EvoWiki 目录运行 git pull --ff-only，然后重新打开 EvoWiki.exe",
+  "wiki.check.prev": "上一题",
+  "wiki.check.next": "下一题"
 }

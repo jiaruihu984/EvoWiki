@@ -6,22 +6,21 @@ into observations. There is no question generator here any more: the old per-cel
 structural checks of `CheckItem` (a stem, 2–8 distinct options, the key in range) make an item
 gradable, and a gradable item counts as evidence.
 
-Plain text only (the same rule as page text, goals/text.py): a question's stem and options
-must not carry LaTeX markup, because the learner sees them as plain text. `latex_in` is the shared
-structural check every producer applies (the probe, follow-up checks, review-card rewrites, the
-organizer's check sections): an item with LaTeX is refused like an ungradable one. What counts as
-LaTeX (`LATEX`):
+Formulas in a question's stem and options are single-line inline math, `$…$` (the plugin typesets
+it there since 2026-12-10, obsidian-plugin/src/ui/inline-md.ts, with the same rule: `$` followed by
+a non-space, a closing `$` preceded by a non-space and not followed by a digit). `latex_in` is the
+shared structural check every producer applies (the probe, follow-up checks, review-card rewrites,
+the writer's check sections): after the inline formulas are taken out, what the plugin cannot render
+is refused like an ungradable item (`LATEX`):
 
-- inline math in dollars, pandoc's rule: `$` followed by a non-space, a closing `$` preceded by a
-  non-space and not followed by a digit (`$x^2$`, `$\sigma$`); and `$$`. So "$5 和 $10" or
-  "$5-$10" (prices) pass;
+- display math `$$`;
 - the delimiters `\(`…`\)` and `\[`…`\]`;
-- a TeX command (`TEX_COMMANDS`: `\frac`, `\sum`, `\alpha`, `\mathbf`, `\cdot`, …) not followed
-  by a letter. Other backslashes (`"a\nb"`, `\d+` in a Python or regex question, a Windows path)
-  pass;
-- TeX grouping after a super- / subscript: `^{` and `_{` (`x^{2}`, `a_{ij}`).
+- a TeX command (`TEX_COMMANDS`: `\frac`, `\sum`, `\alpha`, `\mathbf`, `\cdot`, …) outside `$…$`,
+  not followed by a letter. Other backslashes (`"a\nb"`, `\d+` in a Python or regex question, a
+  Windows path) pass;
+- TeX grouping after a super- / subscript outside `$…$`: `^{` and `_{` (`x^{2}`, `a_{ij}`).
 
-Plain-text math passes: `x^2`, `x_i`, `z = (x − μ) / σ`, `√2`, `Σ`, `∂f/∂x`.
+Plain-text math passes too: `x^2`, `z = (x − μ) / σ`, `√2`; prices ("$5 和 $10") pass.
 
 Options are shuffled deterministically (seeded by sha256 of cell + stem, so the same question always
 gets the same order and the key is not always first) and the key is remapped."""
@@ -47,19 +46,20 @@ TEX_COMMANDS = (
     "perp parallel angle prime alpha beta gamma delta epsilon varepsilon zeta eta theta "
     "vartheta iota kappa lambda mu nu xi pi rho sigma tau upsilon phi varphi chi psi omega Gamma "
     "Delta Theta Lambda Xi Pi Sigma Phi Psi Omega")
+INLINE_MATH = re.compile(r"\$(?=\S)[^$\n]*?\S\$(?!\d)")   # what inline-md.ts typesets
 LATEX = re.compile(
     r"\$\$"                                     # display math
-    r"|\$(?=\S)[^$\n]+(?<=\S)\$(?!\d)"          # inline math (pandoc's rule)
     r"|\\\((?s:.*?)\\\)|\\\[(?s:.*?)\\\]"       # \( … \)  \[ … \]
     r"|\\(?:" + "|".join(TEX_COMMANDS.split()) + r")(?![A-Za-z])"   # \frac \sum \alpha …
     r"|[\^_]\{")                                # x^{2} a_{ij}
-LATEX_WHY = "题干或选项用了 LaTeX 记号「{found}」，只用纯文本（例如 x²、ℝ³、z = (x − μ) / σ）"
+LATEX_WHY = "题干或选项里的「{found}」显示不出来：公式写成单行的 $…$（例如 $x^2$、$A^\\top$），不用 $$…$$、\\(…\\) 或写在 $ 外面的 LaTeX 命令"
 
 
 def latex_in(*texts: str) -> str | None:
     """The first LaTeX markup (module doc) in any of `texts`, or None: plain text."""
     for t in texts:
-        if m := LATEX.search(t):
+        # `$$` before the inline formulas come out: "$$x$$" holds the inline "$x$"
+        if m := LATEX.search(t if "$$" in t else INLINE_MATH.sub(" ", t)):
             return m.group(0)[:40]
     return None
 

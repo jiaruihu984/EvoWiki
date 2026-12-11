@@ -144,8 +144,8 @@ class OutlineTool(_Base):
 class EditFileTool(_Base):
     def __init__(self, holder: PatchHolder):
         super().__init__(holder)
-        self.spec = spec("edit_file", "把文件里的 old_string 换成 new_string，old_string 必须唯一。只能改允许的目录；"
-                         "改出语法错误会被拒绝，文件保持原样。", EditArgs, "read", "action")
+        self.spec = spec("edit_file", "把文件里的 old_string 换成 new_string（old_string 须唯一，或设 replace_all）。"
+                         "只能改允许的目录；改出语法错误会被拒绝，文件保持原样。", EditArgs, "read", "action")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         def body(a: EditArgs) -> ToolResult:

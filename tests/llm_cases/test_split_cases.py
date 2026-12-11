@@ -92,7 +92,7 @@ def test_a_good_answer_keeps_every_part_with_its_atomic_and_recommended_only():
     assert all(c.atomic is True for c in res.concepts) and not res.kept
     assert [r.kind for r in res.relations] == ["recommended"]
     [req] = s.requests(ENTER_PURPOSE)
-    assert req.prompt_version == "enter@v5"
+    assert req.prompt_version == "enter@v6"
     many = {"parts": [{"name": f"第 {i} 件事"} for i in range(12)]}
     assert len(_split(many)[1].concepts) == 12                                     # no cap
 

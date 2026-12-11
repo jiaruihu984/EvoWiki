@@ -130,7 +130,7 @@ def carry_over(store: SessionStore, info: SessionInfo, forgotten: Forgotten = NO
 def carry_parts(recent: tuple[str, ...], statements: tuple[str, ...]) -> list[Part]:
     return [Part(name='recent', header='这一页上次对话最后的原话（从新到旧）。其中的临时要求和当时的情况只在那次有效',
                  items=recent),
-            Part(name='prev', header='本页及以前明确讨论过的目标背景（历史资料，不代表当前选择了某个目标）', items=statements)]
+            Part(name='prev', header='本页及以前明确讨论过的目标背景（历史资料，不代表当前选择了某个目标；方括号里的编号仅供定位，回答里不写）', items=statements)]
 
 
 def render_carry(carry: CarryOver) -> str:

@@ -159,14 +159,15 @@ def test_page_spec_targets_must_be_concepts():
 
 
 def test_a_check_with_latex_is_refused_like_a_malformed_one():
-    tex = {"cell": "z_score.interpret", "stem": r"$z=1$ 时？", "options": ["a", "b", "c"],
+    tex = {"cell": "z_score.interpret", "stem": r"\frac{1}{2} 时？", "options": ["a", "b", "c"],
            "answer": 0}
-    plain = {**tex, "stem": "z=1 时？", "options": ["x^2", "b", "c"]}
+    # inline $…$ renders in stems and options (inline-md.ts)
+    plain = {**tex, "stem": "$z=1$ 时？", "options": ["x^2", "$x^2$", "c"]}
     add = lambda chk: lambda r: r["sections"].append(
         {"id": "c", "heading": "确认", "role": "check", "check": chk})
     v = _check(_draft(add(tex)))
-    assert _rules(v) == {"shape"} and "LaTeX" in v[0].message
-    assert "「$z=1$」" in v[0].message     # the retry is told which markup to take out
+    assert _rules(v) == {"shape"} and "单行的 $…$" in v[0].message
+    assert r"「\frac」" in v[0].message     # the retry is told which markup to take out
     assert _check(_draft(add(plain))) == []
 
 

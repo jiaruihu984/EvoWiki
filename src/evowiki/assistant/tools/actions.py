@@ -596,7 +596,7 @@ def _merge_pages(a: MergePagesArgs, snap: Snapshot, ctx: ToolContext, d: ActionD
 class AddPracticeArgs(_A):
     page: str | None = Field(default=None, description="页面 id 或标题，省略=当前页")
     kind: Literal["question", "card", "interactive"] = Field(
-        description="question=练习题，card=记忆卡，interactive=交互")
+        description="question=选择题练习（quiz），card=记忆闪卡，interactive=动手交互（可视化演示、步骤/计算练习或分类辨析）")
     covers: str = Field(default="", max_length=400, description="练习要覆盖页面里的什么，可省略")
 
 
@@ -645,7 +645,7 @@ def _illustrate_section(a: IllustrateSectionArgs, snap: Snapshot, ctx: ToolConte
         if d.ledger.open_page_revise(ctx.user_id, pid) is not None:
             raise Refused("这一页已经有一份草稿，请先确认或取消")
         if d.illustrate is None:
-            raise Refused("配图的页面写作还没有接上")
+            raise Refused("现在还不能给页面配图")
         draft = d.illustrate(ctx.user_id, pid, a.section_id, a.request.strip(), _step_key(ctx))
     except ActionRefused as exc:
         raise Refused(str(exc)) from exc
@@ -784,7 +784,7 @@ class NewGoalArgs(_A):
                                   description="这次会话里用户上传的资料 id（要按它学或读懂它时）")
     use: Literal["reference", "follow", "understand"] | None = Field(default=None, description=(
         "附了资料时，他说了怎么用它才写：reference=只当参考（按目标本身分块，资料只用来对照），"
-        "follow=按这份资料的顺序学，understand=带他读懂这一篇；他没说就省略"))
+        "follow=按这份资料的顺序学，understand=带他读懂这一篇（仅限 1 份资料）；他没说就省略"))
     notes: str = Field(default="", max_length=1500, description=(
         "你刚用 web_search 查到的、关于这个目标所在领域的要点，几句话（例如一个俗称一般指什么、"
         "要注意的安全问题、要看地区或版本的地方）；没查就省略"))
@@ -1436,7 +1436,7 @@ def _edit_goal_blocks(a: EditGoalBlocksArgs, snap: Snapshot, ctx: ToolContext,
 
 
 class PauseGoalArgs(_A):
-    goal_id: str
+    goal_id: str = Field(description="目标：路径 id 或大目标 id（read_goals 里有）")
     paused: bool = Field(default=True, description="true=暂停，false=继续")
 
 
@@ -1553,7 +1553,7 @@ class RelationEnd(_A):
 class EditRelationArgs(_A):
     op: Literal["remove", "add", "change"]
     src: str = Field(description="关系的起点（id 或名字）。prerequisite：src 是 dst 的前置")
-    dst: str
+    dst: str = Field(description="关系的终点（id 或名字）")
     kind: Literal["part_of", "prerequisite", "recommended", "kind_of", "related"] = "prerequisite"
     phrase: str = Field(default="", max_length=200)
     to: RelationEnd | None = Field(default=None, description="op=change：改成什么")
@@ -1600,7 +1600,7 @@ def _mark_known(a: MarkKnownArgs, snap: Snapshot, ctx: ToolContext, d: ActionDep
 
 
 class MoveNodeArgs(_A):
-    node: str
+    node: str = Field(description="要挪的点（id 或名字，见 read_graph）")
     parent: str = Field(description="新的上级点")
     keep_old: bool = Field(default=False, description="true=保留原来的上级，同时属于两个")
     why: str = Field(default="", max_length=300)
@@ -1628,7 +1628,7 @@ class CardCheck(ItemArg):
 
 
 class CardSpec(_A):
-    section_id: str
+    section_id: str = Field(description="段 id（见 read_page 大纲）")
     cue: str | None = Field(default=None, max_length=200, description=CUE_DESC)
     answer: str | None = Field(default=None, max_length=ANSWER_MAX, description="一两句话回答 cue，不提这一页的例子；给 cue 时必须给")
     check: CardCheck | None = Field(default=None, description="另外加的一道确认题，你写好")
@@ -1671,7 +1671,7 @@ def _make_cards(a: MakeCardsArgs, snap: Snapshot, ctx: ToolContext, d: ActionDep
 
 
 class FixCardArgs(_A):
-    card_id: str
+    card_id: str = Field(description="复习卡 id（见 read_reviews）")
     opinion: str = Field(min_length=1, max_length=500, description="这张卡哪里有问题")
     cue: str | None = Field(default=None, max_length=200, description=CUE_DESC + "；改回想卡时给")
     answer: str | None = Field(default=None, max_length=ANSWER_MAX, description="一两句话回答 cue，不提这一页的例子；改回想卡时给")
@@ -1718,7 +1718,7 @@ def _fix_card(a: FixCardArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) -
 
 
 class DropCardArgs(_A):
-    card_id: str
+    card_id: str = Field(description="复习卡 id（见 read_reviews）")
 
 
 def _drop_card(a: DropCardArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) -> Plan:
@@ -1814,8 +1814,8 @@ SETTING_NAMES = {"today_cap": "每天的建议条数", "paused": "暂停",
 class BotSettingsArgs(_A):
     changes: dict[str, Any] = Field(min_length=1, description=(
         "要改的设置字段和新值：today_cap 每天往「今天」放几条建议（0-50，不是页数）；"
-        "paused 暂停（no / 其他值见错误提示）；daily_hour 每天几点提醒（0-23）；kinds 每种提醒的开关；"
-        "levels 哪些动作要先问，只能改得更严，如 {\"levels\": {\"new_page\": \"ask\"}}。"
+        "paused 暂停（no / until 配合 paused_until / always）；daily_hour 每天几点提醒（0-23）；"
+        "kinds 每种提醒的开关；levels 哪些动作要先问，只能改得更严，如 {\"levels\": {\"new_page\": \"ask\"}}。"
         "没有每天学几页、写几页的上限。他要的东西这里没有就照实说，不改别的字段代替。"))
 
 
@@ -1839,7 +1839,7 @@ def _bot_settings(a: BotSettingsArgs, snap: Snapshot, ctx: ToolContext, d: Actio
 class MarkSourceUseArgs(_A):
     source_id: str = Field(min_length=1, description="附件或资料的 source_id（见「本会话的附件」或 list_sources）")
     use: Literal["exam", "learn", "understand"] = Field(description=(
-        "exam=往年题 / 真题；learn=收进资料以后学；understand=要读懂的文章"))
+        "exam=往年题 / 真题；learn=收进资料以后学（要读懂一篇是开目标，用 new_goal，不要只在这里标 understand）"))
 
 
 _USE_ZH = {"exam": "往年题", "learn": "以后要学的资料", "understand": "要读懂的文章"}
@@ -2176,7 +2176,7 @@ class ReportProblemTool:
                          now=d.clock())
         if d.feedback_notify is not None:
             d.feedback_notify(ctx.user_id)
-        return ToolResult(content=f"{REPORTED}，改进系统的那一步会看到。")
+        return ToolResult(content=f"{REPORTED}。")
 
 
 class RememberAboutMeArgs(_A):
@@ -2263,7 +2263,7 @@ def _forget_about_me(a: ForgetAboutMeArgs, snap: Snapshot, ctx: ToolContext, d: 
     hits = [(sec, ln) for sec, lines in d.profile_lines(ctx.user_id).items() for ln in lines
             if sec in FACT_SECTIONS and (want in squash(ln) or squash(ln) in want)]
     if not hits:
-        raise Refused("档案「我」里没有这一句；还在等确认的卡片，点卡片上的取消就行")
+        raise Refused("档案「我」里没有这一句；如果是还在等确认的卡片，用 cancel_card 取消")
     if len(hits) > 1:
         raise Refused("档案里有几句都对得上：" + "、".join(f"「{ln}」" for _, ln in hits) + "，line 写全要删的那一句")
     section, text = hits[0]
@@ -2372,8 +2372,8 @@ class RememberAboutMeTool(_ActionTool):
         card = card_of(row) if row is not None else None
         if got.status == "active":
             return ToolResult(content=f"已记进档案「{a.section}」：{line}", action=card)
-        return ToolResult(content=f"还没记下，已生成等他确认的卡片：档案「{a.section}」"
-                                  f"{line}。他确认前不会记进档案。（action_id={got.action_id}）", action=card)
+        return ToolResult(content=f"还没记下，已生成等他确认的卡片：档案「{a.section}」：{line}。"
+                                  f"他确认前不会记进档案；回答里请他看卡片确认，不要说已经记进档案。（action_id={got.action_id}）", action=card)
 
 
 # ============================== other tools ==============================
@@ -2423,8 +2423,9 @@ class UndoTool:
 
     def __init__(self, deps: ActionDeps):
         self._d = deps
-        self.spec = spec("undo", "撤销账本里的一个已执行动作（用户说「撤销」「改回去」时用）。"
-                         "动作 id 在之前的工具结果里；不知道就用 last。", UndoArgs, "propose",
+        self.spec = spec("undo", "撤销一个已执行的动作（用户说「撤销」「改回去」时用）。"
+                         "action_id 见本轮开头的可撤销操作或工具结果，不指定就用 last；"
+                         "要撤别的对话里的改动先用 other_sessions=true 查。", UndoArgs, "propose",
                          "action", acts=True)
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -2552,11 +2553,12 @@ def build_action_tools(deps: ActionDeps) -> list[Any]:
               SplitPageArgs, _split_page),
         draft("merge_pages", "几页合成一页：新页写完后原页进回收站。返回草稿，用户确认后才做。",
               MergePagesArgs, _merge_pages),
-        draft("add_practice", "给已写好的一页加练习题 / 记忆卡 / 交互：现在就写好并检查，草稿直接显示"
-              "在那一页里（标成草稿，可以试），用户确认后才加进页面。", AddPracticeArgs, _add_practice),
-        draft("illustrate_section", "给当前页面指定这一节配图、画示意图或把图画进页面。先 read_page 确认"
-              "section_id；由页面写作模型用图库或 draw_visual 生成，只改这一节，返回页面里的修订草稿。"
-              "用户确认后才应用，可撤销；不要在聊天或 propose_page_edit 里拼字符图。",
+        draft("add_practice", "给已写好的一页加练习题 / 记忆卡 / 动手交互（写进页面的草稿，聊天里随口出题不用此工具；"
+              "给某节配示意图用 illustrate_section）：现在就生成并检查，草稿直接显示在页面里可试做，用户确认后才加进页面。",
+              AddPracticeArgs, _add_practice),
+        draft("illustrate_section", "给页面指定这一节配图、画示意图或把图画进页面。先 read_page 确认 "
+              "section_id；生成只改这一节的配图修订草稿，用户确认后才应用，可撤销。"
+              "不要在聊天或 propose_page_edit 里拼字符图。",
               IllustrateSectionArgs, _illustrate_section),
         draft("write_page", "写一页新页面（可以围绕图谱里或只在笔记里出现的点）；给 path_id 就放进那条路径。",
               WritePageArgs, _write_page),
@@ -2567,14 +2569,15 @@ def build_action_tools(deps: ActionDeps) -> list[Any]:
         draft("postpone", "把路径上某几页往后放。", PostponeArgs, _postpone),
         draft("set_deadline", "给目标设考试 / 截止日期：复习间隔压到考前；路径顺序不变。",
               DeadlineArgs, _deadline),
-        draft("new_goal", "开一个新学习目标：用户说想学一个新东西时用。先根据目标拆解学习路径，"
-              "返回分块草稿（卡片上每行一块，用户可以拖动、去掉、加一块再确认；确认后在聊天里一题一题"
-              "做摸底）。用户附了资料并想按它学或读懂它时，把资料 id 放进 source_ids；goal 写用户的原话，"
-              "附了资料时可以空；先用 web_search 查过这个领域时，把要点放进 notes。结果里有分块和"
-              "写回复用的几句（开头、提醒、主线、从哪里开始、问题）。", NewGoalArgs, _new_goal),
-        draft("edit_goal_blocks", "改这次会话里还没确认的分块草稿：用户说哪几块合并、哪块不学、改名、"
-              "加一块、调顺序、改分级、把某个小主题挪到另一块时用，他回答了分块时问的问题、要换排法时也用；"
-              "他改了这个目标的条件（时间、形式）时给 limits。按顺序给出改动，块用草稿里的名字指；"
+        draft("new_goal", "开一个新学习目标：用户说想学一个新东西或读懂一份资料时用。先根据目标拆解学习路径，"
+              "返回分块草稿（卡片上每行一块，用户可以拖动、去掉、加一块再确认；确认后按需要做摸底或直接开始）。"
+              "goal 写用户的原话（附了资料时可以空），他为这个目标说过的其他原话（条件、基础）逐句放进 words；"
+              "附了资料时把资料 id 放进 source_ids，他说了怎么用才填 use；先用 web_search 查过这个领域时把要点放进 notes。"
+              "结果里有分块和写回复用的几句（开头、提醒、主线、从哪里开始、问题）。", NewGoalArgs, _new_goal),
+        draft("edit_goal_blocks", "改这次会话里还没确认的分块草稿（已确认的目标用 edit_path_blocks）："
+              "用户说哪几块合并、哪块不学、改名、加一块、调顺序、改分级、把某个小主题挪到另一块时用，"
+              "他回答了分块时问的问题、要换排法时也用；他改了这个目标的条件（时间、形式）时给 limits。"
+              "合并用 merge（保留两块内容，不要用改名加删除代替）。按顺序给出改动，块用草稿里的名字指；"
               "返回一张新的分块草稿（旧的那张作废）和改了什么。",
               EditGoalBlocksArgs, _edit_goal_blocks),
         draft("edit_reading", "改这次会话里还没确认的带读草稿的分段：相邻几段合成一段、某一段不读、"
@@ -2584,7 +2587,7 @@ def build_action_tools(deps: ActionDeps) -> list[Any]:
               "时用；给出改完以后的全部条件。条件只是一段文字，以后拆块时参考，不限制每天学或写几页。"
               "还没确认的分块草稿用 edit_goal_blocks 的 limits。直接生效，可撤销。",
               GoalLimitsArgs, _goal_limits, "settings"),
-        draft("edit_path_blocks", "改已经确认的目标的学习路径：合并、删一块、改名、加一块、调顺序。"
+        draft("edit_path_blocks", "改已经确认的目标的学习路径：合并、删一块、改名、加一块、调顺序（从某块开始即移到第 1 位）。"
               "合并用 merge，保留原来的内容；不能用改名加删除代替合并。马上生效，可撤销。"
               "还没确认的分块草稿用 edit_goal_blocks。", EditPathBlocksArgs, _edit_path_blocks, "settings"),
         draft("pause_goal", "暂停（paused=true）或继续（false）一个目标：暂停后不再空闲写它的页、"

@@ -32,7 +32,7 @@ from evowiki.llm.prices import PriceTable
 from evowiki.llm.usage import Account
 from evowiki.llm.usage_control import UsageControl
 from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style
-from evowiki.profile.context import RULE, context_for
+from evowiki.profile.context import HEADER, RULE, context_for
 from evowiki.profile.service import ProfileService
 from evowiki.profile.store import MemoryProfileStore
 from evowiki.wikiapp.events import PathRecord, PathSaved, UsageAdded, UsageRecord, WikiEvent
@@ -158,7 +158,7 @@ SECTIONS = {WHO: ("护士",), WANT: ("给照片按尺寸重命名",), HOW: ("先
 ])
 def test_each_purpose_gets_its_sections(purpose, has, lacks):
     block = context_for(SECTIONS, purpose)
-    assert RULE in block
+    assert block.startswith(HEADER) and (RULE in block) == (WANT in has)   # RULE is about 想学什么
     for s in has:
         assert f"## {s}" in block, s
     for s in lacks:

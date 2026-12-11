@@ -27,7 +27,7 @@ from evowiki.agent.tool_helpers import fail, run_guarded, spec
 from evowiki.agent.tools import Pause, Reply, ToolContext, ToolResult
 from evowiki.assistant.tools.items import ItemArg, ItemRefused, checked_item
 from evowiki.goals.contracts import CheckItem, split_cell
-from evowiki.goals.diagnostic import IDK, latex_in
+from evowiki.goals.diagnostic import IDK, LATEX_WHY, latex_in
 from evowiki.goals.guardrails import ASPECT_ZH
 from evowiki.goals.probe import CheckPick, Means, ProbeQuestion, answered_question
 from evowiki.teach.textsim import squash
@@ -100,7 +100,7 @@ Option = Annotated[str, Field(min_length=1, max_length=60)]
 
 class QuizCheck(ItemArg):
     misconceptions: tuple[str, ...] = Field(default=(), description=(
-        "每个错误选项对应的错误想法，简短中文（约 80 字以内）；正确选项留空，未知可留空"))
+        "每个错误选项对应的错误想法，简短写明（约 80 字以内）；正确选项留空，未知可留空"))
     presupposes: list[str] = Field(default_factory=list, max_length=20,
                                    description="区域掌握题：答对它必须会的成员 id（可以为空）")
 
@@ -183,7 +183,7 @@ class AskCheckTool:
             if len(set(options)) != len(options):
                 raise ValueError("选项重复了")
             if (found := latex_in(sr.stem, *options)) is not None:
-                raise ValueError(f"用了 LaTeX 记号「{found}」，只用纯文本")
+                raise ValueError(LATEX_WHY.format(found=found))
             means: list[Means] = list(sr.means)
             return answered_question(pick, stem=" ".join(sr.stem.split()), options=options,
                                      means=means)

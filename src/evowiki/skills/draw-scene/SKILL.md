@@ -6,7 +6,7 @@ description: 用块标记给教程的一段画一个能看懂、能动手的可�
 
 先想清楚，写进 <design>，两三句：读文字时看不见、要自己想象的是什么？这个主题最直接的形式是什么（从内容出发：结构图、流程、对比、模拟、函数图、时间线、树或网络……）？动哪里，什么跟着变，这个变化说明了什么？内容没有动手的必要就只画图。
 
-主要篇幅给图本身。算出来的东西用表达式真算，不写死结果。打开时就处在一眼能看出意思的状态。只画教程里说到的东西，不添加教程没有的事实；不是数字的内容标明「示意」。算出来或看到的和这段正文对不上时，不要自己挑一个不吭声：写 <conflict>正文说什么；你算出或看到的是什么</conflict>，由写页面的人决定。
+主要篇幅给图本身，不要把文字卡片、要点清单或普通表格换个样式当成图。算出来的东西用表达式真算，不写死结果。打开时就处在一眼能看出意思的状态。只画教程里说到的东西，不添加教程没有的事实；不是数字的内容标明「示意」。算出来或看到的和这段正文对不上时，不要自己挑一个不吭声：写 <conflict>正文说什么；你算出或看到的是什么</conflict>，由写页面的人决定。
 
 ## 写法
 
@@ -38,9 +38,9 @@ description: 用块标记给教程的一段画一个能看懂、能动手的可�
 
 **手势**（任何图形，也可以是 box）：`onClick={a = 1; b = i}`；`onDrag={p = clamp(mx, 0, 10)}`，mx my 是指针的坐标，约束就写在表达式里。能拖的东西画大一点。`tip="悬停的字"`。
 
-**颜色** 只用名字，深色模式自动适配：blue orange green red yellow purple teal gray，大面积用 blue-soft 这种；中性 text muted line bg surface。不靠颜色单独传达。
+**颜色** 只用名字，深色模式自动适配：blue orange green red yellow purple teal gray，大面积用 blue-soft 这种；中性 text muted line bg surface；无填充用 none。不靠颜色单独传达。
 
-**界面元素**：`box`(竖排) `row`(横排，wrap) `grid`(columns) 都有 gap(0–4) border，还有 background width height flex radius padding align clip，这些可以是表达式，宽度可以是 "30%"（条形图可以直接用 box 拼）。文字 `text`(size xs/sm/lg, weight, color) `title`(大号结论，size lg/xl/2xl) `caption` `badge`，`**粗体**`。控件 `slider`(bind min max step label) `choice`(bind options={[{label,value}]}) `select` `toggle`(bind label) `button`(onClick, 文字写在里面) `player`(bind min max step interval_ms loop label：逐步播放一个过程，第几步由它推进)。还有 `table`(columns rows) `math`(tex)。
+**界面元素**：`box`(竖排，可加 border) `row`(横排，可加 wrap) 都有 gap(0–4) 以及 background width height flex radius padding align clip（这些可以是表达式，宽度可以是 "30%"，条形图可以直接用 box 拼）；`grid` 有 columns(1–4) 和 gap(0–4)。文字 `text`(size xs/sm/lg, weight, color) `title`(大号结论，size lg/xl/2xl) `caption` `badge`，`**粗体**`。控件 `slider`(bind min max step label) `choice`(bind options={[{label,value}]}) `select` `toggle`(bind label) `button`(onClick, 文字写在里面) `player`(bind min max step interval_ms loop label：逐步播放一个过程，第几步由它推进)。还有 `table`(columns rows) `math`(tex)。
 
 **函数**：sin cos tan asin acos atan atan2 sqrt abs min max round floor ceil exp log log2 log10 pow hypot sign clamp(x,a,b) lerp(a,b,t) remap(x,a,b,c,d) rand(i)（同一个 i 永远同一个 0–1 的数）fmt(x,位数) deg2rad PI；range(n) map filter fold(列表,初值,(累计,x)=>…) iterate(n,初值,f)（[初值,f(初值),…] 共 n 项，模拟过程用，状态可以是 [列表,i,j]，里面不能有字符串）sum len slice concat reverse sort put(列表,i,v) swap(列表,i,j) repeat(v,n) indexOf has join str；arc(cx,cy,r,起角,止角) 给 path 用的 d。`{#each 列表 as x, i}` 嵌套时换名字（最多 2000 项，1000 个小方块没问题），`{@const}` 也可以写在 each、if 里面。文字表可以 `steps[k].cap` 这样按数字取；不能拿文字当下标。
 

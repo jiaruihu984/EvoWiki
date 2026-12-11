@@ -10,22 +10,13 @@
     template: 参数实验室
   grade:
   - block_renders: {}
-- id: template-02
-  kind: control
-  topic: EvoUI-诊断测验
-  source:
-    ref: src/evowiki/deep/evoui/examples.json：官方模板「诊断测验」。曾在插件里显示不出的 3 个（步骤动画、播放参数扫描、面积图+悬停读数）见 pages.md 待审核 11，现已通过
-  fixture:
-    template: 诊断测验
-  grade:
-  - block_renders: {}
 - id: template-03
   kind: control
-  topic: EvoUI-闪卡 → 测验
+  topic: EvoUI-闪卡
   source:
-    ref: src/evowiki/deep/evoui/examples.json：官方模板「闪卡 → 测验」。曾在插件里显示不出的 3 个（步骤动画、播放参数扫描、面积图+悬停读数）见 pages.md 待审核 11，现已通过
+    ref: src/evowiki/deep/evoui/examples.json：官方模板「闪卡」。曾在插件里显示不出的 3 个（步骤动画、播放参数扫描、面积图+悬停读数）见 pages.md 待审核 11，现已通过
   fixture:
-    template: 闪卡 → 测验
+    template: 闪卡
   grade:
   - block_renders: {}
 - id: template-04

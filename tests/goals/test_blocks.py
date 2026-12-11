@@ -92,7 +92,7 @@ def test_one_call_makes_the_blocks_and_it_looks_its_draft_over_itself(tmp_path):
     assert [r.purpose for r in gen.calls] == [OUTLINE]                     # one call
     p = gen.calls[0].prompt
     assert "输出前检查\n检查目标内容是否遗漏、不同块是否明显重复" in p
-    assert "mainline 中的块名必须与最终 blocks 一致" in p
+    assert "mainline 中的名称必须与最终的 blocks（读懂资料时含 units）一致" in p
     assert res.stated_beginner is False and res.beginner_quote == ""
 
 

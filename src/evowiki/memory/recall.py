@@ -39,7 +39,7 @@ FEEDBACK_LABEL = "以前的反馈"         # an episode carrying his 👍 / 👎
 # what the memory's own head can't say for a material (it is shared with what the simulator imports)
 RECALLED_NOTE = "这些是以前的对话，不是这一轮读到的。要说资料某页写了什么，这一轮先用 read_source 读；没读就说没读。"
 # live 2026-12-03: 「（memory_id:item:mem_…）」 cited as a source after the answer
-IDS_NOTE = "条目末尾的 memory_id 只在调用工具时填进参数，回答里不写。"
+IDS_NOTE = "条目里的编号和 memory_id 只在调用工具时使用，回答里不写。"
 _ANSWER = "助手："
 _PAGE_REF = re.compile(r"p\.\s*\d+(?:\s*[–-]\s*\d+)?|第\s*\d+(?:\s*[–-]\s*\d+)?\s*页")
 
@@ -133,7 +133,8 @@ def recall_block(ports: "MemoryPorts", *, info: SessionInfo, query: str, page_id
     has_current_decision = any(h.kind == "decision" and h.status == "active" for h in hits)
     context_note = RECALLED_NOTE
     if has_current_decision:
-        context_note = "标为「当前有效的决定」的条目来自本轮读取的约定记录。旧对话只作参考。"
+        context_note = ("标为「当前有效的决定」的条目来自本轮读取的约定记录。"
+                        "其他条目是以前的对话，不是这一轮读到的；要说资料某页写了什么，这一轮先用 read_source 读，没读就说没读。")
     if auto_memory.page_decisions_cleared:
         context_note = (context_note if has_current_decision else "本轮已读取约定记录。") + "本页先前保存的约定都已失效。"
     context_note += IDS_NOTE

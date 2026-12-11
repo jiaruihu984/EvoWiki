@@ -209,7 +209,7 @@ def test_cue_rewrite_prompt_asks_for_recall_and_injects_review_card_and_spoken_f
     req = s.requests(PURPOSE)[0]
     _only_sections(req.prompt, "review_card", "spoken_first")
     assert "你能不能自己说出来" in req.prompt and "而不是认出一个术语" in req.prompt
-    assert req.prompt_version == JSON_PROMPT_VERSION[PURPOSE] == "card-rewrite@v9"
+    assert req.prompt_version == JSON_PROMPT_VERSION[PURPOSE] == "card-rewrite@v11"
 
 
 def test_check_rewrite_prompt_is_recall_flavoured_and_injects_review_card_only(env):

@@ -240,6 +240,6 @@ def test_a_scripted_page_write_outlines_then_writes_every_section(env, ideas):
     first = next(r for r in ds.requests if r.purpose == "deep.write").messages[0].text
     assert "这一页还没有大纲。首次调用 plan_page 时，同时提交 outline。" in first
     assert "规划要求" in first and "出题规则" in first and "⟦" not in first
-    assert "这些段都要写" not in first and "提交后检查目标内容是否覆盖" in first
+    assert "这些段都要写" not in first and "提交前检查目标内容是否覆盖" in first
     second = [r for r in ds.requests if r.purpose == "deep.write"][1]
     assert second.messages[0].text == first                 # one first message per round

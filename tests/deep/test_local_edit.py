@@ -37,7 +37,7 @@ def test_one_section_edit_drafts_only_that_section(env):
     res = PageWriter(llm=ds.llm(), checker=FakeChecker(), library=library()).write(inp)
     assert [s.section_id for s in res.outcome.draft.sections] == [third]
     refused = [m.text for r in ds.requests if r.purpose == "deep.write" for m in r.messages
-               if m.role == "tool" and "不在这次精修的范围内" in m.text]
+               if m.role == "tool" and "不在这次改写的范围内" in m.text]
     assert refused and "s2" in refused[0]
     first = next(r for r in ds.requests if r.purpose == "deep.write").messages[0].text
     assert SIMPLER in first

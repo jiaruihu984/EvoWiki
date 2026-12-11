@@ -68,6 +68,7 @@ def test_source_preview_and_full_text_paging():
         if not page.data['has_more']:
             break
         cursor = page.data['next_cursor']
+        assert f"cursor={cursor}" in page.content                 # the model reads content, not data
     assert 'FINAL_SENTINEL' in ''.join(collected)
 
 

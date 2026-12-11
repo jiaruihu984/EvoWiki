@@ -482,8 +482,8 @@ def build_read_tools(deps: ReadDeps) -> list[Any]:
         t("read_path", "读某个目标的学习路径：每一行的 key、标题、状态（读过 / 写好 / 还没写）、"
           "你加的、已跳过。改路径之前先读它，行 key 要用在 reorder_path / postpone / split_page 里。",
           ReadPathArgs, read_path),
-        t("read_goals", "列出用户的学习目标和进度（path_id、几页学完了、下一页）。", ReadReviewsArgs,
-          read_goals),
+        t("read_goals", "列出用户的学习目标和进度（path_id、大目标 goal_id、分块顺序与条件、未完成摸底的 draft_id、已学页数和下一页）。",
+          ReadReviewsArgs, read_goals),
         t("read_graph", "读知识图谱里一个点：定义、上级、子点、前置（带一句话）、掌握档位、证据。"
           "改图谱之前先读它。", ReadGraphArgs, read_graph),
         t("read_reviews", "今天到期的复习卡和其余所有复习卡（card_id、哪一页哪一段、问题）。改或删卡之前先读。",

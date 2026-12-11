@@ -91,7 +91,7 @@ def test_ask_check_refuses_an_item_that_does_not_fit_the_pick(goal):
     for bad in ({"pick_id": pick.pick_id, "self_report": {"stem": "学过吗", "options": ["会", "不会"],
                                                           "means": ["know", "dont"]}},   # a quiz pick
                 {"pick_id": pick.pick_id, "quiz": {**quiz(), "options": ["1", "1", "2"]}},
-                {"pick_id": pick.pick_id, "quiz": {**quiz(), "stem": "$z$ 是多少"}},
+                {"pick_id": pick.pick_id, "quiz": {**quiz(), "stem": r"\(z\) 是多少"}},   # the quiz card cannot typeset \( \)
                 {"pick_id": "dr_x:1", "quiz": quiz()},
                 {"pick_id": pick.pick_id, "quiz": quiz(), "self_report": None, "cell": "c2.term"}):
         assert ask.run(bad, CTX).error is not None, bad

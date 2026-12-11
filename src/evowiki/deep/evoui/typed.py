@@ -161,15 +161,15 @@ BlockSpec = QuizSpec | FlashcardsSpec | FillBlankSpec | SentenceSpec | StepsSpec
 KINDS: tuple[str, ...] = ("quiz", "flashcards", "fill_blank", "sentence", "steps", "lab", "timeline", "deep_dive")
 
 GUIDE = """块按下面的类型之一写（kind）：
-- quiz：选择题测验（questions；layout paged 一页一题当场判，list 一次全给）
-- flashcards：记忆闪卡（cards，至少 2 张）
-- fill_blank：填空，点一个候选填进空里（items，每道正好一个 ___）
-- sentence：拼句 / 配对，按顺序点词填满所有空（items，每道 1–8 个 ___，answer 按空的顺序给词的序号）
-- steps：一步一步揭开的讲解（steps）
 - lab：拖滑块看数值怎么变（controls 是滑块，derived 用表达式由滑块算出的量，chart 是随滑块变的图，readouts 用 {表达式} 显示）
+- steps：一步一步揭开的讲解（steps）
 - timeline：按先后排的事件或阶段（events；顺序本身就是要记的东西时用：历史事件、发展阶段、一个过程的几个环节）
 - deep_dive：折叠起来的「深入一点」（paragraphs）：正文不需要、但有人想知道的推导、例外、来龙去脉；读者自己点开才看，
   所以必须读的内容不要放进去
+- flashcards：记忆闪卡（cards，至少 2 张）
+- fill_blank：填空，点一个候选填进空里（items，每道正好一个 ___）
+- sentence：拼句 / 配对，按顺序点词填满所有空（items，每道 1–8 个 ___，answer 按空的顺序给词的序号）
+- quiz：选择题测验（questions；layout paged 一页一题当场判，list 一次全给；仅在学习者明确要求加选择题练习时用，一般讲解不用）
 所有文字都是纯文字（不是 HTML、不是 Markdown）。没有的可选文字给空字符串。"""
 
 
