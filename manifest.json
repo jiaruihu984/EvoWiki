@@ -1,7 +1,7 @@
 {
   "id": "evowiki",
   "name": "EvoWiki",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "minAppVersion": "1.15.0",
   "description": "Personal learning wiki: goal-based explanations, quick checks and review beside your notes.",
   "author": "shenzhiyiji",
