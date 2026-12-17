@@ -334,11 +334,16 @@ def compact(state: SessionState, gateway: Gateway, account: Account | None, *, c
     return payload, call
 
 
+def _turn_at(state: SessionState, message_id: str) -> int:
+    return next((i for i, t in enumerate(state.turns) if t.message_id == message_id), len(state.turns))
+
+
 def maintain(state: SessionState, gateway: Gateway, account: Account | None, *,
              policy: CompactPolicy, language: Language,
              append: Callable[[dict[str, Any]], None],
              refold: Callable[[], SessionState],
              consolidate: Callable[[SessionState, int, int], list[LLMCall]] | None = None,
+             keep: str | None = None,
              ) -> tuple[SessionState, list[LLMCall]]:
     """Keep the history within `policy`: compact when `plan_cut` says so, and when that fails
     (ValueError — a bad summary, LLMParseError included) or the live turns still exceed the
@@ -348,10 +353,16 @@ def maintain(state: SessionState, gateway: Gateway, account: Account | None, *,
     turns it folded, and returns its model calls (it fails the turn only on a budget error).
     Returns the
     state and the successful model calls; a failed attempt raised inside `compact`, so its call
-    is in the CallLog only. Afterwards `history_tokens(state) <= policy.hard_cap`."""
+    is in the CallLog only. Afterwards `history_tokens(state) <= policy.hard_cap`, unless `keep`
+    stops it: the message id of a paused turn this message resumes (its run's own messages come
+    back whole, so that turn and the ones after it are never folded nor dropped).
+    """
     calls: list[LLMCall] = []
     first: int | None = None         # set when a summary landed (its first folded turn)
     cut = plan_cut(state, policy)
+    if cut is not None and keep is not None:
+        limit = _turn_at(state, keep)
+        cut = min(cut, limit) if limit > state.first_kept else None
     if cut is not None:
         # a traced step (plan 2026-10-29): the call with its full input, an unusable reply as a
         # rejection, and the summary entry appended inside the run; under the session's runs
@@ -379,6 +390,8 @@ def maintain(state: SessionState, gateway: Gateway, account: Account | None, *,
     live = _live(state)
     d = overflow_drop([turn_tokens(state.turns[i]) for i in live],
                       estimate_tokens(state.summary), policy)
+    if keep is not None:
+        d = min(d, sum(1 for i in live if i < _turn_at(state, keep)))
     if d:
         kept = state.turns[live[d]].message_id if d < len(live) else None
         old = recap_payload(state.recap) if state.recap is not None else {"summary": ""}

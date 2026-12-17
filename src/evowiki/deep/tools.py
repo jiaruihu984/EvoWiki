@@ -785,7 +785,10 @@ def draw_waiting(ws: Workspace) -> str:
                                 touch=w.touch, photos=w.photos if ws.image_search is not None else (),
                                 tried=ws.failed_why.get(sid, "")))
 
+    landed: set[str] = set()
+
     def land(b: Brief, got: Drawn) -> None:
+        landed.add(b.section_id)
         s = ws.sections[b.section_id]
         if not re.search(rf"\{{\{{(?:block|interactive):{re.escape(b.block_id)}\}}\}}", s.body):
             place = placeholder(b.block_id) if got.component is not None else block_placeholder(b.block_id)
@@ -805,7 +808,8 @@ def draw_waiting(ws: Workspace) -> str:
             ws.changed(b.section_id)
             lines.append(f"{b.section_id}：这张图没有画成（{got}）。这一段用文字讲清楚。")
             continue
-        land(b, got)                  # a durable replay did not run `land` during the step
+        if b.section_id not in landed:      # a durable replay did not run `land` during the step
+            land(b, got)
         if got.conflict:
             lines.append(f"{b.section_id}：图画好了（{b.block_id}），但和正文对不上：{got.conflict}。不能两边各写各的：正文错了就用 "
                          f"write_section 改这一段（改完会再核对）；图错了就调用 draw_visual（section_id={b.section_id}，revise=要改什么）。")

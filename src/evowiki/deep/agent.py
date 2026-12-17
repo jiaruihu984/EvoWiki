@@ -61,18 +61,18 @@ from uuid import uuid4
 
 from evowiki.agent import durable
 from evowiki.agent.errors import Cancelled, classify
-from evowiki.agent.fence import fence
 from evowiki.agent.loop import LoopResult, elide, run_loop, run_tool
-from evowiki.agent.spec import AgentSpec, ElidePolicy, LoopLimits, RequestState
+from evowiki.agent.spec import ELIDE_OVER_CHARS, AgentSpec, ElidePolicy, LoopLimits, RequestState
 from evowiki.agent.tool_helpers import clip
 from evowiki.agent.tools import Tool, ToolContext, ToolResult
 from evowiki.agent.trace import NO_TRACE, TraceSink, finish_failed
 from evowiki.behavior import apply
 from evowiki.behavior.apply import pack_for_run
+from evowiki.contracts.fence import fence
 from evowiki.contracts.harness_keys import HOOKS, STEPS_H10
 from evowiki.contracts.harness_pack import HarnessInvalid, HarnessPack
 from evowiki.contracts.harness_steps import HookStep, Preset
-from evowiki.contracts.prompt_steps import apply_marks
+from evowiki.contracts.prompt_steps import apply_marks, keys_of
 from evowiki.deep import pack_apply, skill
 from evowiki.deep.contracts import (
     DroppedInteractive,
@@ -240,7 +240,8 @@ MAX_TRUNCATED = 1              # truncated write replies retried per round
 # v46 (prompt review): EvoUI references give the validator's real limits and built-ins, drop soft counts; templates lose 阶段链 (text in boxes) and the app no longer hides a multiple-choice question
 # v47 (prompt review): first-message parts: interactive bias names 「四、交互」 and drops 宁多勿少; a revision from materials teaches the checked claim, not the material's error; a practice run gets no image rule
 # v48 (prompt review): mid-loop notes say what to do next (nudge, a fix round fills unwritten sections, stubs fit every read tool); tool descriptions match the code (plan fixed once writing starts, placement_id, auto render check, who draws)
-PROMPT_VERSION = "deep@v48"
+# v49 (cache audit): a fix round's first message carries the EvoUI index too, so its stable prefix is the first round's
+PROMPT_VERSION = "deep@v49"
 SECTION_IN_PROMPT = 2500       # chars of each written section the hook brief shows
 # Forged tools (coding-agent RSI phase 2, plan T11): a bound `ForgeRun.tools` - the run's forged tools
 # to append to a round's built-ins, fixed for the whole run (prompt cache). `ForgeOpener(run_id,
@@ -414,7 +415,7 @@ Change = Callable[[Workspace, str], None]           # (workspace, section id) af
 
 
 def _language_message(inp: "RefineInput") -> ChatMessage:
-    return ChatMessage(role="user", text=output_rule(inp.language))
+    return ChatMessage(role="user", text=output_rule(inp.language), transient=True)
 
 
 # deep@v32: the page writer's system prompt is the write-page skill's SKILL.md (deep.skill); its
@@ -661,20 +662,18 @@ IMAGES_RULE = """真实图片（find_image / place_image）：
 - 用法：find_image 用英文检索词找（具体的名词比抽象词好，生物、矿物、器官用学名或解剖学名），看缩略图和说明挑一张真正对得上的；place_image 放到那一段，正文里单独一行写 {{image:<image_id>}}，并在图的前后自然点出要看图里的哪一部分或注意什么。来源、作者和授权会自动用小字写在图下面，正文里不用再写。"""
 
 
-def write_prompt_stable(ws: Workspace, must_fix: tuple[str, ...], *, resume: bool = False,
-                        skills: PackSkills = NO_SKILLS, glossary: str = "") -> str:
+def write_prompt_stable(ws: Workspace, *, skills: PackSkills = NO_SKILLS,
+                        glossary: str = "") -> str:
     """The leading part of the write prompt that is the same for every page of a user (and every
     user with the same component library): the EvoUI format index (deep@v31: `spec_index`, the
     details and templates are read with read_evoui; the tiers are the system prompt's, not repeated
-    here; a fix round that is not a resume leaves the index out) and, last because it follows the
-    library, the component catalog. It comes first so the provider caches it once
+    here; every round carries it, so a fix round reads the first round's cached prefix) and, last
+    because it follows the library, the component catalog. It comes first so the provider caches it once
     (`ChatMessage.stable_prefix`). `skills`: the pack's H8 extra EvoUI templates (named in the
     index) and catalog notes / presets.
     `glossary` (deep@v17, `glossary_text`): the materials' notation, last — it follows the
     materials, so every page written from the same materials shares the prefix through it."""
-    parts = [skill.ref("teaching")]
-    if not must_fix or resume:
-        parts.append(skill.ref("evoui/index"))
+    parts = [skill.ref("teaching"), skill.ref("evoui/index")]
     if ws.components:
         # This is developer reference material, shared across output languages.
         # Keep its labels canonical; the per-call footer controls learner-facing text.
@@ -697,7 +696,7 @@ def write_message(inp: RefineInput, must_fix: tuple[str, ...], ws: Workspace, *,
                   skills: PackSkills = NO_SKILLS,
                   guidance: Mapping[str, str] | None = None) -> ChatMessage:
     """The first user message of a write round, with its stable prefix marked for caching."""
-    stable = write_prompt_stable(ws, must_fix, resume=resume, skills=skills,
+    stable = write_prompt_stable(ws, skills=skills,
                                  glossary=glossary_text(inp))
     return ChatMessage(role="user", text=write_prompt(inp, must_fix, ws, resume=resume,
                                                       notes=notes, skills=skills,
@@ -746,8 +745,8 @@ def write_prompt(inp: RefineInput, must_fix: tuple[str, ...], ws: Workspace, *,
     `notes`: the H9 before-write notes (a part right after the plan); `skills`: the pack's H8
     values (the spec parts read up front among them; the part is left out when they are none).
     `guidance`: the run's step guidance (the pack's H1 values) for the outline part's marked
-    spans (列大纲 / 确认题; the gateway applies guidance to system prompts only); every marker is
-    removed either way."""
+    spans (列大纲 / 确认题; the gateway applies guidance to system prompts only); deep.write's step
+    markers are removed either way, marker look-alikes in the page data are left as written."""
     pre = preread_spec(inp.teaching, skills.write_parts)
     outline_first = ws.plan is None and inp.spec is not None and ws.planned is None
     if ws.plan is None:
@@ -757,7 +756,7 @@ def write_prompt(inp: RefineInput, must_fix: tuple[str, ...], ws: Workspace, *,
             plan.append(outline_of(inp))
     else:
         plan = [f"规划（已定，按它写）：\n{plan_json(ws.plan)}"]
-    parts = [write_prompt_stable(ws, must_fix, resume=resume, skills=skills,
+    parts = [write_prompt_stable(ws, skills=skills,
                                  glossary=glossary_text(inp)),
              INTERACTIVE_BIAS[inp.teaching.params.interactive_bias],
              params_text(inp),
@@ -796,7 +795,7 @@ def write_prompt(inp: RefineInput, must_fix: tuple[str, ...], ws: Workspace, *,
                          "完成后自查一遍并调用 finish。")
     else:
         parts.append("开始吧：先调用 plan_page。" if ws.plan is None else "开始吧：直接写第一段。")
-    return apply_marks(PROMPT_SEP.join(parts), guidance or {})[0]
+    return apply_marks(PROMPT_SEP.join(parts), guidance or {}, keys_of("deep.write"))[0]
 
 
 # ---- steps ----
@@ -812,7 +811,8 @@ WRITER_LIMITS = LoopLimits(max_tool_calls=MAX_TOOL_CALLS, on_cap="stop", text_is
                            tool_error_max=2000,
                            refused_text="本轮工具次数用完了。")
 WRITER_ELIDE = ElidePolicy(read_tools=READ_TOOLS, write_tools=WRITE_TOOLS, keep_turns=KEEP_READS,
-                           stub_over=STUB_OVER, read_stub=READ_STUB, write_stub=WRITE_STUB)
+                           stub_over=STUB_OVER, read_stub=READ_STUB, write_stub=WRITE_STUB,
+                           over_chars=ELIDE_OVER_CHARS)
 
 
 def _elide(messages: Sequence[ChatMessage], aged: Mapping[int, int],
@@ -1343,7 +1343,7 @@ def practice_message(inp: RefineInput, ws: Workspace, must_fix: tuple[str, ...],
     """A practice round's first message: the stable part a write round has (tiers, EvoUI format,
     catalog: the same cached prefix), then the page with its text and what to add."""
     assert inp.practice is not None and ws.page is not None
-    stable = write_prompt_stable(ws, (), skills=skills)
+    stable = write_prompt_stable(ws, skills=skills)
     ask = inp.practice
     parts = [stable,
              f"页面 page_id={inp.page_id}《{inp.title}》 目标：{inp.goal}",

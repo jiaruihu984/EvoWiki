@@ -36,10 +36,6 @@ def defaults() -> dict[str, Value]:
         "H4.deep.max_nudges": deep_agent.MAX_NUDGES,
         "H4.deep.max_truncated": deep_agent.MAX_TRUNCATED,
         "H4.assistant.max_tool_calls": assistant_loop.MAX_TOOL_CALLS,
-        # the Bot has no model loop any more (the planner is gone), but contracts/harness_keys.py still
-        # lists the three Bot keys, so each needs a shown default: the last values the planner had
-        "H4.bot.max_tool_calls": 4,
-        "H4.bot.max_nudges": 1,
         "H5.deep.keep_reads": deep_agent.KEEP_READS,
         "H5.deep.stub_over": deep_agent.STUB_OVER,
         "H5.assistant.context_budget": ctx.context_budget,
@@ -68,7 +64,6 @@ def defaults() -> dict[str, Value]:
         "H10.deep.plan.tier": "deep",
         "H10.deep.write.tier": "deep",
         "H10.assistant.turn.tier": _tier("assistant", assistant_loop.PURPOSE),
-        "H10.bot.plan.tier": _tier("proactive", "bot_plan"),
         # one key, one shown default: the tool level's. Without a pack value a code patch is
         # written on the deep tier (apply.forge_tier: None -> round._patch_step uses deep), so
         # this "good" is the default of forged tools only

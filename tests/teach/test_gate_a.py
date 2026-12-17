@@ -125,8 +125,8 @@ def test_mismatched_outcome_sets_raise(monkeypatch):
     real = mod.predict_outcomes
     calls = []
 
-    def fake(evs, base, infer, domain_of):
-        out = real(evs, base, infer, domain_of)
+    def fake(evs, base, infer, domain_of, *, trusted):
+        out = real(evs, base, infer, domain_of, trusted=trusted)
         calls.append(1)
         return out[:-1] if len(calls) == 2 else out
 

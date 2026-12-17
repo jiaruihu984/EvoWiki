@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from evowiki.agent.fence import DATA_BEGIN, DATA_END
+from evowiki.contracts.fence import DATA_BEGIN, DATA_END
 from evowiki.llm.providers import ProviderRejectedError
 from evowiki.llm.usage import Account, BudgetExceededError
 from evowiki.runtime.llm_calls import PURPOSE_GROUPS, LLMUnavailable

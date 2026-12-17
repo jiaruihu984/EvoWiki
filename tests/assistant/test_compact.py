@@ -398,7 +398,7 @@ def _real(st):
     return store, put, lambda: fold(INFO, store.entries("s1"))
 
 
-def _maintain(tmp_path, reply, st, policy=SMALL):
+def _maintain(tmp_path, reply, st, policy=SMALL, keep=None):
     _, gw = _gw(tmp_path, reply)
     _, put, refold = _real(st)
     log = []
@@ -410,7 +410,7 @@ def _maintain(tmp_path, reply, st, policy=SMALL):
     folded = refold()
     assert folded.first_kept == st.first_kept
     return maintain(folded, gw, ACC, policy=policy, language="zh", append=append,
-                    refold=refold), log
+                    refold=refold, keep=keep), log
 
 
 def test_maintain_compacts_when_over_budget(tmp_path):
@@ -423,6 +423,13 @@ def test_maintain_compacts_when_over_budget(tmp_path):
     assert "讲了 z 分数" in st.summary and "他说不懂或答错过：\n- 负的 z" in st.summary
     assert [e.concept for e in st.recap.learning.unclear] == ["负的 z"]
     assert history_tokens(st) <= SMALL.history_budget
+
+
+def test_maintain_never_folds_the_paused_turn_a_message_resumes(tmp_path):
+    (st, _calls), log = _maintain(tmp_path, GOOD, state(10, size=50), keep="m3")
+    assert log[0]["first_kept"] == "m3" and st.first_kept == 3
+    (st, _calls), log = _maintain(tmp_path / "b", "坏", state(16, size=50, summary="旧"), keep="m2")
+    assert log[0]["first_kept"] == "m2" and log[0]["omitted"] == 2
 
 
 def test_maintain_does_nothing_within_budget(tmp_path):

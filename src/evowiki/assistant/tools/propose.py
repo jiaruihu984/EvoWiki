@@ -34,9 +34,12 @@ DESCRIPTION = ("提议修改用户的 Wiki 页面：add_section 在某一节后�
 OK = "已生成修改提议，等用户在卡片上确认（「改写」或「添加」）或拒绝（「暂不改写」或「暂不添加」）。在用户确认前页面不会变。"
 _SENTENCE = re.compile(r"[^。！？!?\n]+[。！？!?]?")
 DROPPED_SHOWN = 8
-_FORMULA = re.compile(r"\$\$.*?\$\$|\$[^$\n]+\$", re.DOTALL)
+# inline math as Pandoc reads it: no space inside either $, and a closing $ is not followed by a
+# digit, so two prices on a line ($10 和 $20) are no formula
+_INLINE = r"\$(?=\S)[^$\n]*?(?<=\S)\$(?!\d)"
+_FORMULA = re.compile(rf"\$\$.*?\$\$|{_INLINE}", re.DOTALL)
 # what a sentence check cannot see: formulas, links, pictures, a block's or a component's place
-_MARK = re.compile(r"\$\$.*?\$\$|\$[^$\n]+\$|!?\[[^\]\n]*\]\([^)\n]*\)|\[\[[^\]\n]*\]\]|\{\{[^}\n]*\}\}", re.DOTALL)
+_MARK = re.compile(r"\$\$.*?\$\$|" + _INLINE + r"|!?\[[^\]\n]*\]\([^)\n]*\)|\[\[[^\]\n]*\]\]|\{\{[^}\n]*\}\}", re.DOTALL)
 LONG_PARAGRAPH = 12    # chars: a shorter paragraph may stand in other words by chance
 
 
@@ -55,6 +58,8 @@ def _compact(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
+# he asked for the section anew: a pinned section's sentences need not stay
+_REWRITE = re.compile(r"重写|重讲|重新(?:讲|写)|改写|换个?(?:讲法|说法|方式)|\b(?:rewrite|rephrase)\b", re.IGNORECASE)
 _SHORTER = re.compile(r"改短|缩短|写短|短一点|精简|简短|\b(?:shorten|shorter|concise|condense|abridge)\b", re.IGNORECASE)
 
 
@@ -201,8 +206,9 @@ class ProposePageEditTool:
             if (a.text.strip() or not a.paragraphs) and (gone := marks_gone(old.body, new, a.removed)):
                 return fail(f"这些公式、链接或图草稿里没有原样留下：{'、'.join(gone[:DROPPED_SHOWN])}。放回去再提议一次；"
                             "他明说要删或要改掉的，原样写进 removed。")
-            if wp.page.state(a.section_id).pinned and not a.paragraphs and (
-                    gone := sentences_gone(old.body, new, a.removed)):
+            if (wp.page.state(a.section_id).pinned and not a.paragraphs
+                    and not any(_REWRITE.search(w) for w in ctx.current_words) and (
+                    gone := sentences_gone(old.body, new, a.removed))):
                 listed = "；".join(f"「{s[:40]}」" for s in gone[:DROPPED_SHOWN])
                 return fail(f"这一节他亲手改过，这些句子草稿里没有了：{listed}。放回去再提议一次；他明说要删的，原样写进 removed。")
         elif not new.strip():

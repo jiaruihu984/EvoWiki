@@ -111,6 +111,15 @@ def test_core_tool_cache_breakpoint_survives_loading_skill_tools():
     assert _ttls(later) == ["1h", "1h", "5m", "5m"]
     ref = ModelRef(provider="anthropic", model="claude-sonnet-5-5")
     assert chat_input_hash(ref, core) == chat_input_hash(ref, _req(TURN1, tools=(T1,)))
+    # Two system breakpoints (global style + task): the core tools keep theirs and the final
+    # message keeps the moving tail; the first user message (an old turn) gives way.
+    from evowiki.llm.writing_style import prepend_style
+    styled = _req(TURN3, system=prepend_style("TASK", "清楚解释。" * 300)).model_copy(
+        update={"stable_tools": 1})
+    kw, _ = _call(styled)
+    assert _markers(kw) == [("tools", 0), ("system", 0), ("system", 1),
+                            ("messages", len(kw["messages"]) - 1, 0)]
+    assert _ttl_order_ok(kw)
 
 
 def _strip(kw):
@@ -402,13 +411,13 @@ def test_deep_write_shares_tools_system_and_stable_block_across_pages_and_turns(
         assert kw["system"][0]["cache_control"] == MARK_1H
         first = kw["messages"][0]["content"]
         assert [b.get("cache_control") for b in first] == [MARK_1H, MARK]
-    # The final request-only language contract has its own moving-tail marker.
+    # The request-only language footer is never the moving tail: the next request has newer
+    # messages before it, so the marker goes on the message before the footer.
     from evowiki.deep.language import output_rule
 
-    # The short default shares the task's system block, leaving all three message slots.
-    assert _ttls(a1) == _ttls(a3) == ["1h", "1h", "5m", "5m"]
-    assert all(kw["messages"][-1]["content"][-1] == {
-        "type": "text", "text": output_rule("zh"), "cache_control": MARK} for kw in kws)
+    assert _ttls(a1) == ["1h", "1h", "5m"] and _ttls(a3) == ["1h", "1h", "5m", "5m"]
+    assert all(kw["messages"][-1] == {"role": "user", "content": output_rule("zh")} for kw in kws)
+    assert a3["messages"][-2]["content"][-1]["cache_control"] == MARK
     # byte-identical shared prefix: tools, system and the stable block
     for kw in (a3, b1, b3):
         assert kw["tools"] == a1["tools"] and kw["system"] == a1["system"]
@@ -440,10 +449,11 @@ def test_a_truncated_write_retry_keeps_the_system_and_appends_the_note(tmp_path)
     assert k1["system"] == k2["system"] == k3["system"] and k1["tools"] == k2["tools"]
     assert TRUNCATED_NOTE not in k1["system"][0]["text"]
     assert k2["messages"][0] == k1["messages"][0]                  # the first prompt unchanged
-    # The persisted retry note follows the tool result; the request-only language
-    # contract is reasserted after it and carries the moving-tail cache marker.
-    assert k2["messages"][-2] == {"role": "user", "content": TRUNCATED_NOTE}
-    assert k2["messages"][-1]["content"][-1] == k1["messages"][-1]["content"][-1]
+    # The persisted retry note follows the tool result and carries the moving-tail cache marker;
+    # the request-only language contract is reasserted after it, unmarked.
+    assert k2["messages"][-2] == {"role": "user", "content": [
+        {"type": "text", "text": TRUNCATED_NOTE, "cache_control": MARK}]}
+    assert k2["messages"][-1] == k1["messages"][-1]
     assert TRUNCATED_NOTE in str(k3["messages"])                    # stays in the history
     assert all(_ttl_order_ok(k) for k in (k1, k2, k3))
 
@@ -506,7 +516,7 @@ def test_cache_switch_is_out_of_the_hash_only_when_on():
     from evowiki.llm.chat import CHAT_SCHEMA
     dumped = req.model_dump(mode="json", exclude={
         "cache": True, "deferred": True, "stable_tools": True, "messages": {
-            "__all__": {"stable_prefix": True, "origin": True, "parts": {"__all__": {"data_b64"}}}}})
+            "__all__": {"stable_prefix": True, "origin": True, "transient": True, "parts": {"__all__": {"data_b64"}}}}})
     for m in dumped["messages"]:
         del m["parts"]
     blob = json.dumps({"kind": CHAT_SCHEMA, "provider": "anthropic",
@@ -528,8 +538,8 @@ def test_deep_write_shares_stable_cache_prefix_across_output_languages(tmp_path)
         assert "All learner-facing text must be written" not in a["system"][0]["text"]
         assert a["tools"] == b["tools"]
         assert a["messages"][0]["content"][0] == b["messages"][0]["content"][0]
-        assert a["messages"][-1]["content"][-1]["text"] == output_rule("zh")
-        assert b["messages"][-1]["content"][-1]["text"] == output_rule("en")
+        assert a["messages"][-1]["content"] == output_rule("zh")
+        assert b["messages"][-1]["content"] == output_rule("en")
         assert _ttl_order_ok(a) and _ttl_order_ok(b)
 
 

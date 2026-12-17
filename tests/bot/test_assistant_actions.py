@@ -79,8 +79,7 @@ def _flow(services, tmp_path, settings):
                                          complete=lambda m, r: json.dumps(ASK_REPLY))})
     clock = FixedClock(NOW)
     services.actions = ledger = ActionLedger(services.pool, clock, ids, {})
-    services.assistant = build_assistant(services.pool, gw, services.ctx.content,
-                                         services.embedder, clock, ids, ledger=ledger)
+    services.assistant = build_assistant(services.pool, gw, services.embedder, clock, ids, ledger=ledger)
     assert isinstance(services.assistant, AssistantService)
     sid = client.post("/assistant/sessions", json={"page_id": page_id},
                       headers=H("u1")).json()["session_id"]

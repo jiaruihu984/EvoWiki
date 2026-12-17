@@ -21,6 +21,7 @@ from evowiki.bot.rules import (
     RuleInput,
     chip_hash,
     evaluate,
+    iso_week,
     situation,
 )
 from evowiki.bot.schedule import Slot, local_day_bounds, nominal_time
@@ -54,6 +55,7 @@ WRITTEN_DETAIL = "这些页面反馈在提交时已分别处理，本次不再�
 MANUAL_DETAIL = "讲解调整已设为手动，本次未自动调整"
 WEEKLY_DETAIL = "本周已调整过讲解，下周再统一处理"
 RSI_BUSY_DETAIL = "讲解调整正在进行"
+STALE_REVIEW_DETAIL = "该周的回顾已过期"
 RSI_UNAVAILABLE_DETAIL = "本次未调整讲解"
 # the cycle's improvement round failed on a provider / infra error (signals kept, retried later)
 RSI_GATE_ERROR_DETAIL = "复核时模型调用失败，未修改，之后会重试"   # a rewrite / judge call at the Gate
@@ -122,7 +124,7 @@ def scan_events(pool, user_id: str, *, now: datetime, new_id: NewId) -> list[str
             log.warning("bot rule %s failed for %s: %s", rule_id, user_id, err)
         out = _insert_intents(conn, user_id, intents, now, new_id)
         store_bot.set_cursor(conn, user_id, wiki_max, aspect_max, now)
-        return out
+        return store_bot.by_priority(conn, out)
 
 
 def run_daily(pool, user_id: str, slot: Slot, *, now: datetime, new_id: NewId) -> list[str]:
@@ -144,7 +146,7 @@ def run_daily(pool, user_id: str, slot: Slot, *, now: datetime, new_id: NewId) -
             log.exception("weekly goal review failed for %s; retried at the next daily check",
                           user_id)
             weekly = []
-        return ids + weekly
+        return store_bot.by_priority(conn, ids + weekly)
 
 
 def week_start_of(d: date) -> date:
@@ -157,7 +159,8 @@ def _weekly(conn, user_id: str, slot: Slot, settings: BotSettings, facts: UserFa
     """The weekly goal review (B5 spec §1.1), inside the daily check's transaction: on the
     review weekday or a later day of the same ISO week, once per week (a week with a snapshot
     row is done; a week the computer was off throughout is skipped, never caught up later).
-    Intents and the week's snapshot rows (`bot_goal_review`) are written together."""
+    Intents and the week's snapshot rows (`bot_goal_review`) are written together; a review card
+    that meets a full day or a paused Bot waits (gate: one-shot kind) until it goes out that week."""
     d = slot.local_date
     start = week_start_of(d)
     if week_start_of(_local_date(now, settings)) != start:
@@ -267,7 +270,8 @@ def _gate_context(conn, row: store_bot.TriggerRow, settings: BotSettings, now: d
     return GateContext(
         settings=settings, now=now, placed_today=placed_today, placed_on_page=placed_on_page,
         last_suggested_at=last,
-        counters=store_bot.get_counters(conn, row.user_id, row.dedup_key))
+        counters=store_bot.get_counters(conn, row.user_id, row.dedup_key),
+        ignored=store_bot.ignored_streak(conn, row.user_id, row.dedup_key, now))
 
 
 def _settings_of(pool, user_id: str) -> BotSettings:
@@ -377,9 +381,12 @@ def _dispatch(pool, trigger_id: str, *, now: datetime, new_id: NewId, ledger: An
                                        reason=reason, at=now, detail=detail)
             return Dispatched(trigger_id, outcome, reason, status, suggestion_id, rsi_attempt)
 
+        if row.kind == "goal_review" and row.payload.get("week") != iso_week(
+                _local_date(now, settings)):
+            return finish("gated", "skip", "empty", detail=STALE_REVIEW_DETAIL)
         if row.kind == "goal_review" and row.payload.get("situation") == "normal":
             # no card, so no cap / cooldown: only a paused Bot or the kind turned off stops it
-            if d.outcome == "skip" and d.reason in ("paused", "kind_off"):
+            if d.reason in ("paused", "kind_off"):
                 return finish("gated", "skip", d.reason, detail=d.detail)
             return finish("gated", "pass", None, detail=f"每周回顾：{row.reason}")
         if d.outcome == "skip":
@@ -482,13 +489,26 @@ def page_chips(pool, user_id: str, page_id: str, *, now: datetime, new_id: NewId
 
 
 def undispatched(pool, *, now: datetime) -> list[tuple[str, str]]:
-    """(user_id, trigger_id) of triggers still `new` more than 60 s after creation."""
+    """(user_id, trigger_id) of triggers still `new` more than 60 s after creation. Left alone
+    until they can pass: a paused dispatch kind (repeated failures), and a trigger deferred by a
+    Bot that is still paused or by today's full cap (tomorrow has room)."""
     with pool.connection() as conn:
         rows = store_bot.new_triggers(conn, now - SWEEP_AGE)
-        # a paused dispatch kind (repeated failures) is left alone until its pause is over
-        paused = {u for u in {r.user_id for r in rows}
+        users = {r.user_id for r in rows}
+        settings = {u: store_bot.get_settings(conn, u) for u in users}
+        paused = {u for u in users
                   if store_bot.kind_paused_until(conn, u, "dispatch", now) is not None}
-    return [(r.user_id, r.trigger_id) for r in rows if r.user_id not in paused]
+    return [(r.user_id, r.trigger_id) for r in rows
+            if r.user_id not in paused and not _still_deferred(r, settings[r.user_id], now)]
+
+
+def _still_deferred(row: store_bot.TriggerRow, settings: BotSettings, now: datetime) -> bool:
+    if row.gate_outcome != "defer" or row.gated_at is None:
+        return False
+    if row.gate_reason == "paused":
+        return effective_paused(settings, now)
+    return (row.gate_reason == "cap_reached"
+            and row.gated_at >= local_day_bounds(now, settings.timezone)[0])
 
 
 # --- strategy feedback -> RSI (B5c, spec 2026-10-15 §2) -------------------------------------

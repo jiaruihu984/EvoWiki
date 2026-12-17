@@ -5,7 +5,7 @@ once more with the problems, then IntakeError. Fake JsonLLM only."""
 
 import pytest
 
-from evowiki.agent.fence import DATA_BEGIN
+from evowiki.contracts.fence import DATA_BEGIN
 from evowiki.contracts.intake import IntakeError
 from evowiki.goals.intake import ConceptRef
 from evowiki.goals.reading_unit import PURPOSE, UnitInput, UnitRow, analyze_unit, unit_prompt

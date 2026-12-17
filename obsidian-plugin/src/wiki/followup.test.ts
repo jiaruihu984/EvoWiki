@@ -8,7 +8,6 @@ import { firstPage, setup, until, view, type Setup } from "./controller-test-kit
 import { WIKI_COPY } from "./copy";
 import { EmbedHub } from "./embed/embed-block";
 import { useTransportForTests } from "./evoui/frame-host";
-import { trustEngineForTests } from "./evoui/frame/engine-safety";
 import { inlineTransport } from "./evoui/frame/inline-transport";
 import { type EvouiPort, mountEvouiBlock } from "./evoui/evoui-block";
 import { FakeWikiApi } from "./fake";
@@ -456,7 +455,7 @@ describe("confirmation questions in the review", () => {
 });
 
 describe("an evoui quiz has no follow-up buttons (its evidence is still kept)", () => {
-  beforeEach(() => { useTransportForTests(inlineTransport); trustEngineForTests(true); vi.spyOn(console, "warn").mockImplementation(() => undefined); });
+  beforeEach(() => { useTransportForTests(inlineTransport); vi.spyOn(console, "warn").mockImplementation(() => undefined); });
   afterEach(() => { vi.restoreAllMocks(); document.body.replaceChildren(); });
   const quiz = { type: "evoui", title: "题", question: "?", state: {}, derived: {}, fallback: "f",
     body: { kind: "box", children: [{ kind: "quiz", questions: [{ q: "二加二？", options: ["三", "四"], correct: 1, why: "因为二加二等于四" }] }] } };

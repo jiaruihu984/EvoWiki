@@ -14,5 +14,5 @@ def test_long_locks_leave_the_only_pool_connection_available(app_db_url):
         with _object_publisher(pool, "u", "key") as acquired, generation_guard(pool, "u"):
             assert acquired
             with pool.connection(timeout=0.5) as conn:
-                assert not conn.execute("select pg_try_advisory_xact_lock(hashtext(%s)) as ok",
+                assert not conn.execute("select pg_try_advisory_xact_lock(hashtextextended(%s, 0)) as ok",
                                         ("memory:generation:u",)).fetchone()["ok"]

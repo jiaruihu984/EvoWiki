@@ -154,7 +154,8 @@ def list_sources(svc: Svc, uid: User) -> list[SourceOut]:
     """参数 → 资料: a chat attachment nobody kept (only ever used to ask) stays in its
     conversation (spec §7 C4); it is listed once it has another use."""
     with svc.pool.connection() as conn:
-        rows = [(r, store.uses_of(conn, uid, r.source_id)) for r in store.list_sources(conn, uid)]
+        uses = store.uses_of_all(conn, uid)
+        rows = [(r, uses.get(r.source_id, [])) for r in store.list_sources(conn, uid)]
     return [source_out(r, u) for r, u in rows if not material_uses.ask_only(u)]
 
 

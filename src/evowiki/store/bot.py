@@ -127,6 +127,25 @@ def insert_trigger(conn: psycopg.Connection, row: TriggerRow) -> str | None:
     return None if r is None else r["trigger_id"]
 
 
+def by_priority(conn: psycopg.Connection, ids: list[str]) -> list[str]:
+    """The trigger ids in dispatch order: highest priority first, then oldest (the daily cap goes
+    to the cards that matter most)."""
+    if not ids:
+        return []
+    rows = fetch_all(conn, "select trigger_id from bot_trigger where trigger_id = any(%s) "
+                           "order by priority desc, created_at, trigger_id", (ids,))
+    return [r["trigger_id"] for r in rows]
+
+
+def later_sections(conn: psycopg.Connection, row: TriggerRow) -> set[str]:
+    """Sections a later trigger of the same kind and page also covers (card_stale: that trigger
+    reads the newer text)."""
+    rows = fetch_all(conn, "select payload from bot_trigger where user_id = %s and kind = %s "
+                           "and page_id = %s and (created_at, trigger_id) > (%s, %s)",
+                     (row.user_id, row.kind, row.page_id, row.created_at, row.trigger_id))
+    return {s for r in rows for s in r["payload"].get("sections", ())}
+
+
 def trigger_exists(conn: psycopg.Connection, user_id: str, source_key: str) -> bool:
     return fetch_one(conn, "select 1 as x from bot_trigger where user_id = %s and source_key = %s",
                      (user_id, source_key)) is not None
@@ -158,7 +177,7 @@ def set_trigger_gate(conn: psycopg.Connection, trigger_id: str, *, status: str,
 def new_triggers(conn: psycopg.Connection, older_than: datetime,
                  limit: int = 200) -> list[TriggerRow]:
     rows = fetch_all(conn, "select * from bot_trigger where status = 'new' and created_at < %s "
-                           "order by created_at limit %s", (older_than, limit))
+                           "order by priority desc, created_at limit %s", (older_than, limit))
     return [_row(TriggerRow, r) for r in rows]
 
 
@@ -243,8 +262,9 @@ def review_card(conn: psycopg.Connection, user_id: str, dedup_key: str, now: dat
 
 def mark_shown(conn: psycopg.Connection, suggestion_id: str) -> bool:
     """pending -> shown, only if it is still pending (a concurrent reaction wins)."""
-    r = fetch_one(conn, "update bot_suggestion set status = 'shown' where suggestion_id = %s "
-                        "and status = 'pending' returning suggestion_id", (suggestion_id,))
+    r = fetch_one(conn, "update bot_suggestion set status = 'shown', seen = true "
+                        "where suggestion_id = %s and status = 'pending' returning suggestion_id",
+                  (suggestion_id,))
     return r is not None
 
 
@@ -311,6 +331,35 @@ def last_suggested_at(conn: psycopg.Connection, user_id: str, dedup_key: str) ->
     r = fetch_one(conn, "select max(created_at) as t from bot_suggestion "
                         "where user_id = %s and dedup_key = %s", (user_id, dedup_key))
     return r["t"]
+
+
+def ignored_streak(conn: psycopg.Connection, user_id: str, dedup_key: str, now: datetime,
+                   limit: int = 4) -> int:
+    """How many of the latest cards of this dedup key, in a row, were shown and ran out without
+    any reaction (a card never shown is not counted)."""
+    rows = fetch_all(conn, "select status, expires_at from bot_suggestion where user_id = %s "
+                           "and seen "
+                           "and dedup_key = %s order by created_at desc limit %s",
+                     (user_id, dedup_key, limit))
+    n = 0
+    for r in rows:
+        if not (r["status"] == "expired"
+                or (r["status"] in ("pending", "shown") and r["expires_at"] <= now)):
+            break
+        n += 1
+    return n
+
+
+def has_events_after_cursor(conn: psycopg.Connection, user_id: str) -> bool:
+    """The user's wiki / K logs have events the trigger scan has not read yet."""
+    r = fetch_one(
+        conn,
+        "with c as (select coalesce(max(wiki_seq), 0) as w, coalesce(max(aspect_seq), 0) as a "
+        "from trigger_cursor where user_id = %s) "
+        "select exists(select 1 from wiki_event, c where user_id = %s and seq > c.w) "
+        "or exists(select 1 from aspect_event, c where user_id = %s and seq > c.a) as x",
+        (user_id, user_id, user_id))
+    return r["x"]
 
 
 def count_suggestions(conn: psycopg.Connection, user_id: str, *, since: datetime,

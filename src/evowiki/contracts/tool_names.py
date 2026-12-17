@@ -105,10 +105,6 @@ TOOLS: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType({
         "skip_diagnosis": ("draft_id", "start_from"),
         "edit_path_blocks": ("asked", "goal_id", "ops"),
     },
-    "bot": {
-        "suggest": ("action", "title", "why"),
-        "no_action": ("reason",),
-    },
 })
 
 

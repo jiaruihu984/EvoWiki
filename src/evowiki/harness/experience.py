@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from evowiki.llm.models import LLMRequest
 from evowiki.memory.lexical import rank as lexical_rank
 from evowiki.store.db import fetch_all, fetch_one
-from evowiki.store.locks import lock_connection
+from evowiki.store.locks import session_lock, xact_lock
 
 
 def dump(value: Any) -> str:
@@ -335,13 +335,8 @@ def comparison_batches(records: Sequence[dict], size: int = 8):
 def _object_publisher(pool, user_id: str, key: str):
     """Serialize model work without an open transaction across the provider request."""
     lock_key = f"dream:object:{user_id}:{key}"
-    with lock_connection(pool) as conn:
-        locked = fetch_one(conn, "select pg_try_advisory_lock(hashtext(%s)) as locked", (lock_key,))["locked"]
-        try:
-            yield locked
-        finally:
-            if locked:
-                conn.execute("select pg_advisory_unlock(hashtext(%s))", (lock_key,))
+    with session_lock(pool, lock_key) as locked:
+        yield locked
 
 
 def update_object_digests(pool, user_id: str, gateway, account, *, now: datetime) -> int:
@@ -401,7 +396,7 @@ def update_object_digests(pool, user_id: str, gateway, account, *, now: datetime
                             raise ValueError("object digest cites an unread source")
                     setattr(output, name, (getattr(output, name) + claims)[-cap:])
             with pool.connection() as conn:
-                conn.execute("select pg_advisory_xact_lock(hashtext(%s))", ('memory:user:' + user_id,))
+                xact_lock(conn, "memory:user:" + user_id)
                 # Re-read before publication: a concurrent observation/delete invalidates the work.
                 current = [d for d in load_dossiers(conn, user_id) if key in d["objects"]
                            and (d["observations"] or d["gates"])]

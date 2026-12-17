@@ -38,7 +38,7 @@ def test_structured_values_are_normalised():
     ("H3.deep.read_k", None, "要是 true 或 false"),
     ("H10.deep.write.tier", "fast", "只能是 deep、good 之一"),
     ("H10.deep.write.tier", 1, "只能是 deep、good 之一"),
-    ("H10.bot.plan.thinking", 0, "要是 true 或 false"),
+    ("H10.assistant.turn.thinking", 0, "要是 true 或 false"),
     ("H8.deep.spec.plan", ["items", "items"], "里有重复的项"),
     ("H8.deep.spec.plan", ["nope"], "只能含 items、exemplar"),
     ("H8.deep.spec.plan", "items", "要是文字列表"), ("H8.deep.spec.plan", [1], "要是文字列表"),

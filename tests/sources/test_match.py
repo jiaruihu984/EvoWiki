@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from evowiki.agent.fence import DATA_BEGIN, DATA_END, DATA_NOTE
+from evowiki.contracts.fence import DATA_BEGIN, DATA_END, DATA_NOTE
 from evowiki.goals.contracts import OutlineSection, PageOutline, SectionRole, SectionText
 from evowiki.goals.fold import Page
 from evowiki.llm.gateway import LLMParseError

@@ -5,9 +5,9 @@ import json
 
 import pytest
 
-from evowiki.agent.fence import DATA_BEGIN, DATA_END
 from evowiki.agent.tools import ToolResult, ToolSpec
 from evowiki.content.models import Lang
+from evowiki.contracts.fence import DATA_BEGIN, DATA_END
 from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.forge import switch
 from evowiki.forge.run import UNAVAILABLE

@@ -39,4 +39,4 @@ def user_data(state: WikiState, events: Sequence[AspectEvent]) -> UserData:
         return len(observed) if t is None else sum(1 for ts in observed if ts > t)
 
     return UserData(events=events, domain_of=domain_of, domain_label=label,
-                    signals_since=signals_since)
+                    signals_since=signals_since, trusted=state.graph.trusted_pairs())

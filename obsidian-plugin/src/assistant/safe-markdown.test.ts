@@ -119,13 +119,16 @@ describe("more remote-load vectors", () => {
     expect(r.querySelector("mjx-container svg g")).not.toBeNull();
   });
 
-  it("scripts, event handlers and script / html URLs are gone", () => {
-    const r = clean('<script>alert(1)</script><p onclick="x()" title="t">p</p><a href="javascript:alert(1)">j</a><a href=" JaVa\tScript:alert(1)">k</a><iframe src="data:text/html,<b>x</b>"></iframe><iframe src="app://local/frame.html"></iframe>');
-    expect(r.querySelector("script")).toBeNull();
+  it("scripts, event handlers, frames and script / document URLs are gone", () => {
+    const r = clean('<script>alert(1)</script><p onclick="x()" title="t">p</p><a href="javascript:alert(1)">j</a><a href=" JaVa\tScript:alert(1)">k</a>'
+      + '<iframe srcdoc="<script>parent.require(1)</script>"></iframe><iframe src="app://local/frame.html"></iframe><embed src="local.svg"><object data="data:image/svg+xml,<svg onload=x()>"></object>'
+      + '<img id="svg" src="data:image/svg+xml,<svg/>"><img id="png" src="data:image/png;base64,AA"><svg><use href="data:image/svg+xml,<svg id=a/>#a"/></svg><a href="obsidian://open?vault=v">o</a>');
+    expect(r.querySelector("script,iframe,embed,object,use")).toBeNull();
     expect(r.querySelector("p")!.hasAttribute("onclick")).toBe(false);
     expect(r.querySelector("p")!.getAttribute("title")).toBe("t");
-    for (const a of r.querySelectorAll("a")) expect(a.hasAttribute("href")).toBe(false);
-    expect([...r.querySelectorAll("iframe")].map((f) => f.getAttribute("src"))).toEqual([null, "app://local/frame.html"]);
+    expect([...r.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual([null, null, "obsidian://open?vault=v"]);
+    expect(r.querySelector("#svg")!.hasAttribute("src")).toBe(false);
+    expect(r.querySelector("#png")!.getAttribute("src")).toBe("data:image/png;base64,AA");
   });
 
   it("content added after the render promise resolved is sanitized too (a late processor, a late src change)", async () => {

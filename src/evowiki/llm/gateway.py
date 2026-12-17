@@ -18,7 +18,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, ValidationError
 
 from evowiki.contracts.harness_pack import EMPTY, HarnessPack, HarnessSource
-from evowiki.contracts.prompt_steps import apply_marks
+from evowiki.contracts.prompt_steps import apply_marks, keys_of
 from evowiki.llm import budget, run_context
 from evowiki.llm.chat import ChatRequest, ChatResponse, ChatTurn, StreamSink, chat_input_hash
 from evowiki.llm.deadline import (
@@ -649,10 +649,12 @@ class Gateway:
         """`request` with its guidance markers applied, style prepended and profile appended (class doc).
         Both texts are code-built prompts: a JSON call's prompt holds the step's rules next to
         the call's data (the markers sit in the builder's literals; user text is only
-        interpolated around them)."""
+        interpolated around them): only the purpose's own steps are rendered, so a marker look-alike
+        in that data is never parsed."""
         ov = self._guidance(account)
-        system, a1 = apply_marks(request.system, ov)
-        prompt, a2 = apply_marks(request.prompt, ov)
+        keys = keys_of(request.purpose)
+        system, a1 = apply_marks(request.system, ov, keys)
+        prompt, a2 = apply_marks(request.prompt, ov, keys)
         system = self._with_profile(system, request.purpose, account)
         updates = {"system": system, "prompt": prompt,
                    "prompt_version": request.prompt_version + (USER_VERSION if a1 or a2 else "")}
@@ -682,7 +684,7 @@ class Gateway:
         appended (class doc): messages carry user and tool text, which is sent exactly as
         written, markers or not."""
         ov = self._guidance(account, pinned)
-        system, applied = apply_marks(request.system, ov)
+        system, applied = apply_marks(request.system, ov, keys_of(request.purpose))
         system = self._with_profile(system, request.purpose, account)
         version = request.prompt_version + (USER_VERSION if applied else "")
         guided = request.model_copy(update={"system": system, "prompt_version": version})

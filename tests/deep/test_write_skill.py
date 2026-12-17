@@ -35,7 +35,7 @@ def test_the_evoui_format_has_one_source_and_each_group_carries_its_templates():
 
 def test_the_stable_prefix_preloads_teaching_and_the_index_but_no_group():
     from evowiki.deep.tools import Workspace
-    stable = agent.write_prompt_stable(Workspace(None), ())
+    stable = agent.write_prompt_stable(Workspace(None))
     assert skill.ref("teaching") in stable and skill.ref("evoui/index") in stable
     assert skill.ref("evoui/core").splitlines()[0] not in stable
     assert skill.ref("interaction").splitlines()[0] not in stable

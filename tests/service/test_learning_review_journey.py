@@ -82,8 +82,7 @@ def test_learning_wrong_answer_reteach_retry_delayed_review(wiki, services, tmp_
     gateway = Gateway(GatewayConfig(generator=ref, verifier=ref, allow_single_provider=True),
                       CallLog(tmp_path / "calls.jsonl"), mode="record",
                       providers={"scripted": ScriptedChatProvider("scripted", explain)})
-    services.assistant = build_assistant(services.pool, gateway, services.ctx.content,
-                                         services.embedder, services.clock, services.new_id)
+    services.assistant = build_assistant(services.pool, gateway, services.embedder, services.clock, services.new_id)
     response = client.patch("/usage/settings", headers=H("u1"), json={"confirm_budget": True})
     assert response.status_code == 200, response.text
     response = client.post("/assistant/sessions", headers=H("u1"), json={"page_id": pid})

@@ -251,7 +251,7 @@ def main(argv: list[str] | None = None) -> None:
     svc.page_writing = writing(PgRepo(svc.pool), model)
     svc.page_writing.writer.before_write = model.reset
     svc.assistant = build_assistant(
-        svc.pool, assistant_gateway(script), svc.ctx.content, svc.embedder, svc.clock, svc.new_id,
+        svc.pool, assistant_gateway(script), svc.embedder, svc.clock, svc.new_id,
         runs=DbosTurnRuns(url), ledger=svc.actions,
         import_source=lambda uid, req: assistant_import(svc, uid, req),
         revise=lambda uid, pid, sids, key: assistant_revise(svc, uid, pid, sids, key),

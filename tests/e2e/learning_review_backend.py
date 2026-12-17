@@ -83,7 +83,7 @@ def serve(pool, port: int, out: Path):
                       CallLog(out / f"calls-{uuid4().hex}.jsonl"), mode="record",
                       providers={"scripted": ScriptedChatProvider("scripted", explain)})
     svc.actions = ActionLedger(pool, clock, svc.new_id, executors={})
-    svc.assistant = build_assistant(pool, gateway, svc.ctx.content, svc.embedder, clock, svc.new_id,
+    svc.assistant = build_assistant(pool, gateway, svc.embedder, clock, svc.new_id,
                                     ledger=svc.actions)
     page = repo.load(USER).state.pages[pid].page
     check = next(s.check for s in page.outline.sections if s.id == SECTION)

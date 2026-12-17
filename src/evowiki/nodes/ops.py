@@ -57,7 +57,7 @@ def split(
         if graph.node(r) is None:
             raise GraphError("unknown_id", f"no node {r!r} to reuse")
         if r == parent_id or r in graph.ancestors(parent_id):
-            raise GraphError("cycle", f"{r!r} is {parent_id!r} or above it")
+            raise GraphError("part_of_cycle", f"{r!r} is {parent_id!r} or above it")
     parts = kid_ids | set(reused)
     known = kid_ids | {n.id for n in graph.nodes}
     for r in links:

@@ -36,6 +36,7 @@ from evowiki.belief.aspects import (
     Claim,
     Observe,
     RevokeInference,
+    TrustedPrereqs,
     effective_weight,
 )
 from evowiki.goals.contracts import CellBelief, split_cell
@@ -94,15 +95,18 @@ def _prior_kind(b: CellBelief, sums: Mapping[str, float]) -> str:
 
 
 def predict_outcomes(events: Sequence[AspectEvent], base: AspectConfig, infer: InferParams,
-                     domain_of: Mapping[str, str]) -> list[Outcome]:
+                     domain_of: Mapping[str, str], *,
+                     trusted: TrustedPrereqs = frozenset()) -> list[Outcome]:
     """One Outcome per counted test, in log order. Events are applied in the given order.
+    `trusted`: the prerequisites inference follows, the set the live K replays with
+    (`wikiapp.repo.inference_trust`), so a fitted θ_infer is scored on the K it will run in.
 
     The first RevokeInference of an earlier Observe that the candidate rejects (its source added
     no inferred evidence under this θ_infer, e.g. inference_strength 0) is a no-op and skipped;
     every other rejection raises AspectRejected (a second revoke of the same source, a revoke of
     a non-Observe, a repeated event id, an Observe on an unknown cell): the log must replay
     cleanly."""
-    k = AspectK(base.with_infer(infer))
+    k = AspectK(base.with_infer(infer), trusted=trusted)
     sums: dict[str, dict[str, float]] = defaultdict(dict)    # cell -> kind -> direct weight
     seen: set[str] = set()
     observes: set[str] = set()

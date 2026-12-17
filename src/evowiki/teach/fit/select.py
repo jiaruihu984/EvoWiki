@@ -28,7 +28,7 @@ monitored by the cycle either way."""
 from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 
-from evowiki.belief.aspects import AspectConfig, AspectEvent
+from evowiki.belief.aspects import AspectConfig, AspectEvent, TrustedPrereqs
 from evowiki.teach import anchors
 from evowiki.teach import infer_paths as ip
 from evowiki.teach.contracts import FitModel, InferParams
@@ -84,11 +84,14 @@ def neighbours(m: FitModel) -> list[tuple[str, FitModel]]:
 
 def _held_out(events: Sequence[AspectEvent], base: AspectConfig, start: InferParams,
               domain_of: Mapping[str, str], model: FitModel, priors: Mapping[str, PathPrior],
-              cutoff: datetime) -> tuple[Pairs, InferParams]:
+              cutoff: datetime, trusted: TrustedPrereqs = frozenset()
+              ) -> tuple[Pairs, InferParams]:
     """((p, y) of every outcome at or after `cutoff`, the fitted θ) for `model` fitted on
     ts < cutoff from `start`."""
-    fit = fit_infer(events, base, start, domain_of, model=model, priors=priors, cutoff=cutoff)
-    pairs = [(o.p, o.y) for o in predict_outcomes(events, base, fit.params, domain_of)
+    fit = fit_infer(events, base, start, domain_of, model=model, priors=priors, cutoff=cutoff,
+                    trusted=trusted)
+    pairs = [(o.p, o.y) for o in predict_outcomes(events, base, fit.params, domain_of,
+                                                  trusted=trusted)
              if o.ts >= cutoff]
     if not pairs:
         raise ValueError("no held-out outcomes at or after the cutoff: nothing to compare")
@@ -120,7 +123,8 @@ def compare(events: Sequence[AspectEvent], base: AspectConfig, start: InferParam
 def select_model(events: Sequence[AspectEvent], base: AspectConfig, start: InferParams,
                  domain_of: Mapping[str, str], current: FitModel,
                  priors: Mapping[str, PathPrior], *, cutoff: datetime,
-                 seed: str, banned: Collection[StructureKey] = ()
+                 seed: str, banned: Collection[StructureKey] = (),
+                 trusted: TrustedPrereqs = frozenset()
                  ) -> tuple[str, FitModel, dict] | None:
     """(label, model, comparison of current vs it) of the best neighbour that predicts the
     held-out outcomes strictly better: ci_low > 0 at the Bonferroni level ALPHA / k (k = the
@@ -134,11 +138,12 @@ def select_model(events: Sequence[AspectEvent], base: AspectConfig, start: Infer
     moves = [(label, m) for label, m in neighbours(current) if structure_key(m) not in banned]
     if not moves:
         return None
-    base_pairs, fitted = _held_out(events, base, start, domain_of, current, priors, cutoff)
+    base_pairs, fitted = _held_out(events, base, start, domain_of, current, priors, cutoff,
+                                   trusted)
     alpha = ALPHA / len(moves)
     best: tuple[tuple[float, int, str], str, FitModel, dict] | None = None
     for label, m in moves:
-        pairs, _ = _held_out(events, base, fitted, domain_of, m, priors, cutoff)
+        pairs, _ = _held_out(events, base, fitted, domain_of, m, priors, cutoff, trusted)
         cmp = _compare_pairs(base_pairs, pairs, seed_of(f"{seed}/{label}"), alpha=alpha,
                              n_boot=SELECT_BOOT)
         if not cmp["ci_low"] > 0.0:

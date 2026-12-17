@@ -1,11 +1,7 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { fallbackOf, MAX_BLOCK_CHARS, parseEvouiSource } from "../block";
 import { adapterProblem, expressionProblem, validateBlock } from "./validate";
-import { trustEngineForTests } from "./engine-safety";
 import { EXAMPLES, fence, SONNET } from "../evoui-fixtures";
-
-// The checked-in renderer fails the self-test until D1 fixes it at the root: these tests are about the validation itself.
-beforeEach(() => { trustEngineForTests(true); });
 
 const base = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   type: "evoui", title: "t", question: "q", state: { a: 1 }, derived: {}, fallback: "看文字",

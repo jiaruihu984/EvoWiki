@@ -1,13 +1,10 @@
-"""search_wiki: what THIS user's Wiki says, and which reviewed library segments cover a topic.
-Returns numbered snippets with sources (Claude Code `Grep`: hits and where, not whole files —
-the model reads a section with read_page if it needs more). User pages are matched by words
-(they are not embedded); the library reuses store/vectors.search_segments."""
+"""search_wiki: what THIS user's Wiki says. Returns numbered snippets with sources (Claude Code
+`Grep`: hits and where, not whole files — the model reads a section with read_page if it needs
+more). User pages are matched by words (they are not embedded)."""
 
 import re
-from collections.abc import Sequence
-from typing import Any, Protocol
+from typing import Any
 
-import psycopg
 from pydantic import BaseModel, ConfigDict, Field
 
 from evowiki.agent.tool_helpers import (
@@ -19,55 +16,15 @@ from evowiki.agent.tool_helpers import (
     spec,
 )
 from evowiki.agent.tools import Source, ToolContext, ToolResult
-from evowiki.content.loaded import LoadedContent
 from evowiki.goals.contracts import OutlineSection
 from evowiki.goals.page_reader import PageStore, WikiPage
-from evowiki.retrieval.embed import Embedder
-from evowiki.schema import PUBLISHABLE
-from evowiki.store.vectors import search_segments
 
-DESCRIPTION = ("在用户自己的 Wiki 页面和已审核的内容库里找相关内容。用户问「我之前学过的…」、"
-               "或回答前想先看他的 Wiki 里怎么讲时用。返回编号片段和出处（页面段 / 内容库段），"
+DESCRIPTION = ("在用户自己的 Wiki 页面里找相关内容。用户问「我之前学过的…」、"
+               "或回答前想先看他的 Wiki 里怎么讲时用。返回编号片段和出处（页面段），"
                "要看全文再用 read_page。最多 8 条，结果最多 4000 字。")
 
 _LATIN = re.compile(r"[a-z0-9]+")
 _HAN = re.compile(r"[\u4e00-\u9fff]+")
-
-
-class SegmentHit(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    segment_id: str
-    title: str
-    text: str
-    score: float
-
-
-class ContentSearch(Protocol):
-    def search(self, query: str, k: int) -> Sequence[SegmentHit]: ...
-
-
-class VectorContentSearch:
-    """Reviewed library segments by embedding similarity (same embedder tag only)."""
-
-    def __init__(self, conn: psycopg.Connection, content: LoadedContent, embedder: Embedder):
-        self._conn, self._content, self._embedder = conn, content, embedder
-        self._by_id = {s.id: s for s in content.graph.segments}
-
-    def search(self, query: str, k: int) -> Sequence[SegmentHit]:
-        rows = search_segments(self._conn, self._content.version_id, self._embedder, query,
-                               k=k * 2)
-        out: list[SegmentHit] = []
-        for sid, sim in rows:
-            seg = self._by_id.get(sid)
-            if seg is None or seg.review_status not in PUBLISHABLE:
-                continue
-            name = self._content.graph.concept(seg.concept_id).name_zh
-            out.append(SegmentHit(segment_id=sid, title=f"{name} · {seg.kind.value}",
-                                  text=seg.body, score=sim))
-            if len(out) == k:
-                break
-        return out
 
 
 def _terms(query: str) -> list[str]:
@@ -107,13 +64,12 @@ class Args(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query: str = Field(min_length=1, max_length=200)
-    limit: int = Field(default=5, ge=1, le=8,
-                       description="Wiki 和内容库各最多返回几条，1–8")
+    limit: int = Field(default=5, ge=1, le=8, description="最多返回几条，1–8")
 
 
 class SearchWikiTool:
-    def __init__(self, pages: PageStore, content: ContentSearch | None = None):
-        self._pages, self._content = pages, content
+    def __init__(self, pages: PageStore):
+        self._pages = pages
         self.spec = spec("search_wiki", DESCRIPTION, Args, "read")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -138,43 +94,23 @@ class SearchWikiTool:
                 headings = "；".join(s.heading for s in wp.page.outline.sections)
                 scored.append((title_score, wp, None, headings))
         scored.sort(key=lambda x: -x[0])
-        # (block text without its [Wn]/[Cn] number, its source), in display order
-        found: list[tuple[str, str, Source]] = []
-        for _, wp, s, body in scored[:a.limit]:
-            name = wp.display_title if s is None else f"{wp.display_title} › {s.heading}"
-            title = clip(name, TITLE_CHARS)
-            where = f"page_id={wp.page_id}" + ("" if s is None else f"，section_id={s.id}")
-            found.append(("W", f"《{title}》（{where}）\n{snippet(a.query, body)}",
-                          Source(title=title, page_id=wp.page_id)))
-        tail = ""
-        if self._content is not None:
-            try:
-                hits = list(self._content.search(a.query, a.limit))[:a.limit]
-            except Exception:  # noqa: BLE001 — the user's own pages are still worth returning
-                hits, tail = [], "\n（内容库暂时不可用）"
-            for h in hits:
-                title = clip(h.title or h.segment_id, TITLE_CHARS)
-                entry = (f"内容库 · {title}（segment_id={h.segment_id}）\n"
-                        f"{snippet(a.query, h.text)}")
-                found.append(("C", entry, Source(title=title, segment_id=h.segment_id)))
-        if not found:
-            return ToolResult(content="没有找到相关内容" + tail)
-        # Whole blocks only, and a source only for a block the model actually sees; the tail's
-        # room is reserved up front so a long result can't push out the "library down" note.
-        budget = SEARCH_CHARS - len(tail)
+        if not scored:
+            return ToolResult(content="没有找到相关内容")
         blocks: list[str] = []
         sources: list[Source] = []
-        counts = {"W": 0, "C": 0}
         used = 0
-        for tag, entry, src in found:
-            block = f"[{tag}{counts[tag] + 1}] {entry}"
+        for _, wp, sec, body in scored[:a.limit]:
+            name = wp.display_title if sec is None else f"{wp.display_title} › {sec.heading}"
+            title = clip(name, TITLE_CHARS)
+            where = f"page_id={wp.page_id}" + ("" if sec is None else f"，section_id={sec.id}")
+            block = f"[W{len(blocks) + 1}] 《{title}》（{where}）\n{snippet(a.query, body)}"
+            # whole blocks only, and a source only for a block the model actually sees
             cost = len(block) + (2 if blocks else 0)
-            if used + cost > budget:
+            if used + cost > SEARCH_CHARS:
                 if blocks:
                     break
-                block, cost = clip(block, budget), budget   # pathological ids: show its head
-            counts[tag] += 1
+                block, cost = clip(block, SEARCH_CHARS), SEARCH_CHARS   # pathological ids: its head
             blocks.append(block)
-            sources.append(src)
+            sources.append(Source(title=title, page_id=wp.page_id))
             used += cost
-        return ToolResult(content="\n\n".join(blocks) + tail, sources=tuple(sources))
+        return ToolResult(content="\n\n".join(blocks), sources=tuple(sources))

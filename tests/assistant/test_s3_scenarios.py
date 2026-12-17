@@ -257,6 +257,19 @@ def test_s3_3_one_bound_op_and_ok_runs_exactly_it_with_its_evidence(tmp_path):
     assert second == {"message_id": mid, "session_id": "s1", "role": "user", "quote": "好"}
 
 
+def test_s3_3_a_compaction_before_the_ok_keeps_what_the_op_needs(tmp_path):
+    from datetime import UTC, datetime
+    w = World(tmp_path, [])
+    _propose(w)
+    [op] = w.state().turns[-1].pending_ops
+    w.store.append("s1", "ent_compact", "compaction", {"summary": "拆页", "first_kept": None},
+                   datetime(2026, 12, 17, tzinfo=UTC))
+    assert w.state().skills == ("edit-wiki",)
+    w.script += [call("confirm", 3, pending_id=op["pending_id"], asked="好"), say("已经拆好了。")]
+    w.turn("好")
+    assert w.splits.executed == ["act_1"]
+
+
 def test_s3_3_the_draft_call_itself_binds(tmp_path):
     """S3 live run 2026-10-28: DeepSeek never called offer after split_page, so 「好」 confirmed
     nothing. The draft call itself binds it: no second call."""
@@ -550,6 +563,27 @@ def test_s3_6_a_provider_refusing_a_changed_tool_list_is_downgraded_keeping_the_
     assert retry.params["tool_exposure"] == "two_phase"
     assert retry.params.get("exposure_reason") == "tool_list_rejected"
     assert "split_page" in [t.name for t in retry.tools]        # given mid-turn, kept (M10)
+
+
+def test_s3_6_a_refused_mixed_batch_is_retried_with_the_list_the_provider_accepted(tmp_path):
+    usage = FakeTool("read_usage", "read", ToolResult(content="本月：$1.25。"))
+    refused = _BadRequest("messages.1.content.0: Invalid `signature` in `thinking` block")
+    mixed = ChatTurn(tool_calls=(ToolCall(id="c1", name="read_ref", args={"path": "edit-wiki/path"}),
+                                 ToolCall(id="c2", name="read_usage", args={})))
+    w = World(tmp_path, [mixed, refused, say("好的")])
+    w.tools.append(usage)
+    ev = w.turn("把这页拆开")
+    assert ev[-1].type == "done"
+    assert "split_page" in [t.name for t in w.prov.chat_calls[1].tools]    # the refused request
+    assert w.sent_tools(2) == w.sent_tools(0)                  # not the refused list again
+
+
+def test_s3_6_a_folded_load_note_goes_before_his_words(tmp_path, monkeypatch):
+    monkeypatch.setattr(loop_mod, "_exposure", lambda *a, **k: (ToolExposure.two_phase, ""))
+    w = World(tmp_path, _scripted_split())
+    w.turn("把这页拆开")
+    last = w.prov.chat_calls[1].messages[-1].text
+    assert last.index("已载入：") < last.rindex("他问：") and last.endswith("把这页拆开")
 
 
 def test_s3_6_an_unrelated_400_is_not_a_downgrade(tmp_path):

@@ -51,6 +51,7 @@ import psycopg
 
 from evowiki.store import harness as pack_store
 from evowiki.store.db import fetch_all
+from evowiki.store.locks import TRACE_PRUNE, xact_lock
 from evowiki.teach.textsim import find_squashed, squash
 
 REDACTED = "（来源已删除）"
@@ -330,6 +331,6 @@ def forget_rounds(conn: psycopg.Connection, user_id: str, round_ids: Sequence[st
               "(select 1 from unnest(%(ids)s::text[]) rid where "
               "starts_with(agent_run.run_id,'harness:' || rid || ':'))"),
         {'u': user_id, 'roots': roots, 'ids': ids})]
-    conn.execute("select pg_advisory_xact_lock(hashtext('trace:prune'))")
+    xact_lock(conn, TRACE_PRUNE)
     counts.update(delete_runs(conn, user_id, runs, subjects=ids))
     return counts

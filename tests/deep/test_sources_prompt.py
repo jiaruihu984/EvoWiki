@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 
-from evowiki.agent.fence import DATA_BEGIN, DATA_END, DATA_NOTE
+from evowiki.contracts.fence import DATA_BEGIN, DATA_END, DATA_NOTE
 from evowiki.contracts.prompt_steps import apply_marks
 from evowiki.deep import agent
 from evowiki.deep.agent import write_message, write_prompt
@@ -97,7 +97,7 @@ def test_without_sources_the_prompts_carry_nothing_new(inp):
     for p in prompts(inp):
         assert "资料" not in p and DATA_BEGIN not in p and marker("reading") not in p
     msg = write_message(inp, (), ws)
-    assert msg.text[:msg.stable_prefix] == agent.write_prompt_stable(ws, ())
+    assert msg.text[:msg.stable_prefix] == agent.write_prompt_stable(ws)
 
 
 def test_a_reads_excerpt_says_it_is_a_guided_reading_page(inp):
@@ -112,7 +112,7 @@ def test_the_write_system_carries_the_sources_and_reading_sections():
     from evowiki.deep import skill
     assert standard.section("sources") in skill.ref("sources")
     assert standard.section("reading") in skill.ref("reading")      # only on a 带读页
-    assert agent.PROMPT_VERSION == "deep@v48"
+    assert agent.PROMPT_VERSION == "deep@v49"
 
 
 def test_material_text_that_gives_orders_stays_inside_the_data_block(inp):

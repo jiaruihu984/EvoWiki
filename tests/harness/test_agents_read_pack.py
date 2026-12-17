@@ -164,17 +164,17 @@ class Source:
 
 
 def test_pack_for_run_outside_a_workflow_is_a_plain_read(tmp_path):
-    src = Source(HarnessPack(3, {"H4.bot.max_tool_calls": 2}))
+    src = Source(HarnessPack(3, {"H4.deep.max_tool_calls": 20}))
     gw = Gateway(CFG, CallLog(tmp_path / "c.jsonl"), mode="record", harness=src)
-    assert pack_for_run(gw, "u1") == HarnessPack(3, {"H4.bot.max_tool_calls": 2})
+    assert pack_for_run(gw, "u1") == HarnessPack(3, {"H4.deep.max_tool_calls": 20})
     assert src.reads == 1
 
 
 def test_pack_for_run_in_a_workflow_is_a_recorded_step(tmp_path, monkeypatch):
     """`virtual_workflow` checkpoints nothing, so the recovery is played by a recorder standing
     in for `durable.step`: the second read in the same run replays the first step's value."""
-    src = Source(HarnessPack(3, {"H4.bot.max_tool_calls": 2}),
-                 HarnessPack(4, {"H4.bot.max_tool_calls": 7}))
+    src = Source(HarnessPack(3, {"H4.deep.max_tool_calls": 20}),
+                 HarnessPack(4, {"H4.deep.max_tool_calls": 70}))
     gw = Gateway(CFG, CallLog(tmp_path / "c.jsonl"), mode="record", harness=src)
     recorded: dict[str, object] = {}
     real = durable.step
@@ -189,17 +189,17 @@ def test_pack_for_run_in_a_workflow_is_a_recorded_step(tmp_path, monkeypatch):
         first = pack_for_run(gw, "u1")
         again = pack_for_run(gw, "u1")
     assert list(recorded) == ["harness.pack"]
-    assert recorded["harness.pack"] == {"version": 3, "values": {"H4.bot.max_tool_calls": 2}}
-    assert first == again == HarnessPack(3, {"H4.bot.max_tool_calls": 2}) and src.reads == 1
+    assert recorded["harness.pack"] == {"version": 3, "values": {"H4.deep.max_tool_calls": 20}}
+    assert first == again == HarnessPack(3, {"H4.deep.max_tool_calls": 20}) and src.reads == 1
 
 
 def test_pack_for_run_step_value_is_json(tmp_path):
     gw = Gateway(CFG, CallLog(tmp_path / "c.jsonl"), mode="record",
-                 harness=lambda uid: HarnessPack(2, {"H2.bot.suggest": "新说明"}))
+                 harness=lambda uid: HarnessPack(2, {"H2.deep.finish": "新说明"}))
     with durable.virtual_workflow("wf2"):
         pack = pack_for_run(gw, "u1")
-    assert pack == HarnessPack(2, {"H2.bot.suggest": "新说明"})
-    assert harness_apply._dump(pack) == {"version": 2, "values": {"H2.bot.suggest": "新说明"}}
+    assert pack == HarnessPack(2, {"H2.deep.finish": "新说明"})
+    assert harness_apply._dump(pack) == {"version": 2, "values": {"H2.deep.finish": "新说明"}}
 
 
 # ---- narrow accessors ----

@@ -39,7 +39,7 @@ What the model gets:
   it came with (「随第 N 条消息」, `Order.origin`) and 「最近的」 on the one most recently attached or
   mentioned by title (`Order.recent`, `order`), so 「这份 / 刚才那份」 can be resolved.
 
-Material text is untrusted data: every text part is fenced (`agent.fence.fence`). Image bytes are
+Material text is untrusted data: every text part is fenced (`contracts.fence.fence`). Image bytes are
 loaded here when the request is built and never logged: the session log holds attachment ids.
 
 A document may come as a `Digest` (its sizes, without sections or page texts: a durable turn's
@@ -57,7 +57,7 @@ from typing import Literal, Protocol
 
 from psycopg_pool import ConnectionPool
 
-from evowiki.agent.fence import fence
+from evowiki.contracts.fence import fence
 from evowiki.conversation.contracts import AttachmentOut, AttachmentRead
 from evowiki.goals.context import ContextOverBudget, estimate_tokens
 from evowiki.llm.chat import DocPart, Part

@@ -868,7 +868,7 @@ def main(argv: list[str] | None = None) -> None:
         refuse_claude(pool, clock)
     svc.assistant = build_assistant(
         pool, (routed(script, assistant_providers(script), pool, clock) if a.route_picks
-               else assistant_gateway(script)), ctx.content, svc.embedder, clock, ids, ledger=ledger,
+               else assistant_gateway(script)), svc.embedder, clock, ids, ledger=ledger,
         practice=writer.compose)
     seed_library(pool)
     svc.library = PgLibrary(pool)

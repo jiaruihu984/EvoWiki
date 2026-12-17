@@ -43,7 +43,8 @@ const ctx = await esbuild.context({
   treeShaking: true,
   // Dev builds only: the demo fixture and the demo wiki (fakes and their data) are dropped from the production bundle.
   define: { __EVOWIKI_DEV__: prod ? "false" : "true" },
-  minifySyntax: prod,
+  minify: prod,
+  legalComments: "none",
   outfile: "main.js",
   logLevel: "info",
   plugins: [evouiFrame, devOnly],

@@ -22,7 +22,7 @@ from datetime import datetime
 
 import numpy as np
 
-from evowiki.belief.aspects import AspectConfig, AspectEvent
+from evowiki.belief.aspects import AspectConfig, AspectEvent, TrustedPrereqs
 from evowiki.schema import days_between
 from evowiki.teach import infer_paths as ip
 from evowiki.teach.contracts import FitModel, InferParams
@@ -67,7 +67,8 @@ def _quantile(values: Sequence[float], logpost: Sequence[float], q: float) -> fl
 def fit_infer(events: Sequence[AspectEvent], base: AspectConfig, start: InferParams,
               domain_of: Mapping[str, str], *, model: FitModel,
               priors: Mapping[str, PathPrior], cutoff: datetime | None,
-              grid: int = 21, sweeps: int = 3) -> FitResult:
+              grid: int = 21, sweeps: int = 3,
+              trusted: TrustedPrereqs = frozenset()) -> FitResult:
     if model.algorithm not in ("coord_map@1", "coord_map_recency@1"):
         raise ValueError(f"unknown fit algorithm {model.algorithm!r}")
     if grid < 2 or sweeps < 1:
@@ -76,7 +77,7 @@ def fit_infer(events: Sequence[AspectEvent], base: AspectConfig, start: InferPar
     if missing:
         raise ValueError(f"no prior for fit paths {missing}")
 
-    outs0 = predict_outcomes(events, base, start, domain_of)
+    outs0 = predict_outcomes(events, base, start, domain_of, trusted=trusted)
     train = [o for o in outs0 if cutoff is None or o.ts < cutoff]
     if not train:
         raise ValueError("no training outcomes before the cutoff: nothing to fit")
@@ -99,7 +100,7 @@ def fit_infer(events: Sequence[AspectEvent], base: AspectConfig, start: InferPar
         hit = cache.get(key)
         if hit is None:
             wsum = usum = 0.0
-            for o in predict_outcomes(prefix, base, params, domain_of):
+            for o in predict_outcomes(prefix, base, params, domain_of, trusted=trusted):
                 if o.event_id in train_ids:
                     ll = -log_loss(o.p, o.y)
                     wsum += weight[o.event_id] * ll

@@ -184,6 +184,19 @@ def test_a_decision_restating_a_landed_preference_is_left_to_it(tmp_path):
     assert [i.kind for i in r.items_written] == ["decision"]     # nothing landed: it stays
 
 
+def test_a_quote_with_other_punctuation_is_his_words(world):
+    r = world.run([cand("decision", "atomic 由知识本身决定", ev("a1", "assistant"),
+                        ev("m2", quote="可以,就这样"))])
+    assert [i.kind for i in r.items_written] == ["decision"]
+
+
+def test_a_goal_decision_without_a_goal_id_stays_on_its_page(world):
+    r = world.run([cand("decision", "以后数学题先解释符号", ev("m3", quote="以后数学题都先解释符号"),
+                        scope_type="goal")])
+    [it] = r.items_written
+    assert (it.scope_type, it.scope_id) == ("page", "p1")
+
+
 def test_quote_not_in_that_message_drops(world):
     r = world.run([cand("decision", "x", ev("a1", "assistant"), ev("m2", quote="不行不行不行"))])
     assert reasons(r) == ["quote_mismatch"]
@@ -449,7 +462,7 @@ def test_pg_lock_is_free_during_the_model_call_and_the_later_commit_writes_nothi
         if not free:
             with w.pool.connection() as conn, conn.transaction():
                 free.append(conn.execute("select pg_try_advisory_xact_lock("
-                                         "hashtext('consolidate:' || 's1')) as ok").fetchone())
+                                         "hashtextextended('consolidate:' || 's1', 0)) as ok").fetchone())
             inner = w.run([DECISION])            # another run, completing first
             assert len(inner.items_written) == 1
         return [DECISION]
@@ -611,6 +624,7 @@ def test_what_the_turns_remember_tool_wrote_gets_no_card():
     assert _already_landed(cand("about_me", "计算机专业大三学生"), ev, entries)     # another order
     assert not _already_landed(cand("about_me", "每周跑三次步"), ev, entries)        # the message's other fact
     assert not _already_landed(cand("preference", "计算机专业大三学生"), ev, entries)
+    assert not _already_landed(cand("about_me", "不是计算机专业大三学生"), ev, entries)  # its negation
 
 
 @pytest.mark.parametrize("forget_during_guard", [False, True])

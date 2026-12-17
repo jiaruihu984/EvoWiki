@@ -432,7 +432,8 @@ def replay_turn(case: Case, candidate: PackDiff, *, base_pack: HarnessPack,
     `agent.trace.NotReplayable` for one that sent attachments, HarnessInvalid for a candidate that
     does not apply or is not measurable, and ReplayFailed (with the spend and the run) when the
     replayed turn fails after a model call was made."""
-    from evowiki.assistant.loop import PURPOSE, SEGMENT_SEP, turn_elide, turn_limits
+    from evowiki.assistant.loop import NEVER_ELIDED, PURPOSE, SEGMENT_SEP, turn_elide, turn_limits
+    from evowiki.assistant.tools.memory import MEMORY_TOOLS
     check_candidate(candidate)
     pack = apply_diff(base_pack, candidate)
     traced = _traced(case, deps)
@@ -490,7 +491,8 @@ def replay_turn(case: Case, candidate: PackDiff, *, base_pack: HarnessPack,
 
     trace = deps.trace
     spec = AgentSpec(name=PURPOSE, tools=offered, limits=limits, request=request, elide=elide,
-                     fence_reads=True, allowed=lambda name: name in shown[0],
+                     fence_reads=True, unfenced=NEVER_ELIDED | MEMORY_TOOLS,
+                     allowed=lambda name: name in shown[0],
                      sent=lambda r: gw.as_sent(r, account, pack.guidance()),
                      **({"trace": trace, "run_id": run_id} if trace is not None else {}))
     ctx = ToolContext(user_id=case.user_id, session_id=traced.request.subject, page_id=traced.page_id)

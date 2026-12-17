@@ -4,10 +4,10 @@ from dataclasses import replace
 import pytest
 
 from evowiki.agent.compact import CompactPolicy, tool_pairs_intact
-from evowiki.agent.fence import DATA_BEGIN, DATA_END, DATA_NOTE, fence
 from evowiki.agent.tools import ProposalDraft, ToolResult
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import MAX_TOOL_CALLS, READ_STUB, TurnDeps, run_turn
+from evowiki.contracts.fence import DATA_BEGIN, DATA_END, DATA_NOTE, fence
 from evowiki.conversation.contracts import Selection
 from evowiki.conversation.session import MemorySessionStore, SessionInfo, fold
 from evowiki.llm.chat import ChatTurn, ToolCall
@@ -328,7 +328,7 @@ def test_system_prompt_is_the_core_prompt_without_standard_sections(tmp_path):
     deps, prov, _ = setup(tmp_path, [ChatTurn(text="答")])
     list(run_turn(deps, INFO, MessageIn(text="问")))
     system = prov.chat_calls[0].system
-    assert PROMPT_VERSION == "assistant@v86" and prov.chat_calls[0].prompt_version == PROMPT_VERSION
+    assert PROMPT_VERSION == "assistant@v87" and prov.chat_calls[0].prompt_version == PROMPT_VERSION
     assert system.startswith(STYLE_HEADER + "\n")
     style, core = system.split(STYLE_END + "\n\n", 1)
     assert DEFAULT_LANGUAGE_STYLE in style
@@ -425,7 +425,8 @@ def test_unusable_compaction_reply_skips_compaction_and_the_turn_still_answers(t
     assert not any(e.type == "compaction" for e in store.entries("s1"))
 
 
-def test_long_read_results_older_than_three_model_calls_become_stubs(tmp_path):
+def test_long_read_results_older_than_three_model_calls_become_stubs(tmp_path, monkeypatch):
+    monkeypatch.setattr("evowiki.assistant.loop.ELIDE_OVER_CHARS", 0)   # a short history stubs too
     script = [ChatTurn(tool_calls=(call("read_k", i),)) for i in range(1, 6)]
     script.append(ChatTurn(text="答"))
     deps, prov, _ = setup(tmp_path, script,

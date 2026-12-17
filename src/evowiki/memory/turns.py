@@ -3,23 +3,24 @@ tool result or a rendered profile is never his words)."""
 
 from evowiki.contracts.memory import PastTurn
 from evowiki.conversation.session import SessionStore, fold
-from evowiki.teach.textsim import squash  # wikiapp.guidelines.quoted_in uses the same squash
+from evowiki.teach.textsim import normalize
 
 QUOTE_MIN = 4
 
 
 def verify_quote(store: SessionStore, user_id: str, session_id: str, message_id: str,
                  quote: str) -> bool:
-    """`quote` (whitespace ignored, at least QUOTE_MIN characters, a short Latin name (c++, Go), or his whole message: a bare
-    「可以」) is in the text of that `user` message of that user's session."""
-    q = squash(quote)
+    """`quote` (compared after NFKC and case folding, without whitespace or punctuation: a model
+    writes 「，」 as 「,」; at least QUOTE_MIN characters, a short Latin name (c++, Go), or his whole
+    message: a bare 「可以」) is in the text of that `user` message of that user's session."""
+    q = normalize(quote)
     if not q:
         return False
     hit = store.find_message(session_id, message_id)
     if hit is None:
         return False
     info, entry = hit
-    text = squash(entry.payload.get("text") or "")
+    text = normalize(entry.payload.get("text") or "")
     return (info.user_id == user_id and entry.type == "user" and q in text
             and (len(q) >= QUOTE_MIN or q == text or (len(q) >= 2 and q[0].isascii() and q[0].isalpha())))
 

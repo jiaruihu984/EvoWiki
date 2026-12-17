@@ -6,14 +6,14 @@
  * `<input type=image>` is replaced by a link (http/https) or plain text (protocol-relative), built with h() (text nodes
  * only, never parsed markup); remote SVG `<image>` / `<feImage>` / `<use>` and `<link>` / `<style>` that fetch are removed;
  * a remote `src` / `srcset` / `poster` / `data` / `background` (and a remote `href` on anything but a link) and a `style`
- * that fetches a remote URL lose that attribute. Everything the old code let through stays: local / vault / data media,
+ * that fetches a remote URL lose that attribute. Local / vault / raster data: media,
  * links (a remote `<a href>` is not loaded), classes, ids, data-* and the other attributes Obsidian renders with.
  *
- * DOMPurify is the tag allow-list and the traversal (it also defends against mutation-XSS: scripts, namespace tricks,
- * comments). Its attribute allow-list is replaced by the hook below, because Obsidian's output carries attributes the
- * default list drops (target, data-href, contenteditable, ...) and URL schemes it does not know (app://, obsidian://):
- * every attribute is kept unless the hook denies it (on* handlers, javascript: / vbscript: / data:text/html URLs, a remote
- * loader, a fetching style).
+ * DOMPurify is the tag and attribute allow-list and the traversal (it also defends against mutation-XSS: scripts,
+ * namespace tricks, comments). Frames (iframe / embed / object) are not allowed at all: an answer never needs one, and a
+ * frame's srcdoc or data: document would run in the plugin's window. The allow-list is widened only by what Obsidian's
+ * output carries (target, contenteditable, app:// and obsidian:// URLs); the hook denies on top of it (on* handlers,
+ * javascript: / vbscript: / non-raster data: URLs, a remote loader, a fetching style).
  *
  * Content added after the Markdown promise resolved (an async code-block processor of another plugin) is handled by a
  * MutationObserver on the panel element that runs the same sanitizer on every added node / changed URL attribute. That is
@@ -40,7 +40,10 @@ const URL_ATTRS = new Set([...LOADING_ATTRS, ...HREF_ATTRS, "action", "formactio
 const LINKS = new Set(["a", "area"]);
 /** SVG elements that load their href. */
 const SVG_LOADERS = new Set(["image", "feimage", "use", "mpath", "textpath", "script"]);
-const BAD_SCHEME = /^(?:javascript|vbscript|data:text\/html)/i;
+/** Script schemes, and every data: URL but a raster image (an SVG or HTML document can carry script). */
+const BAD_SCHEME = /^(?:javascript:|vbscript:|data:(?!image\/(?:png|gif|jpe?g|webp|avif|bmp)[;,]))/i;
+/** DOMPurify's default URL allow-list plus the schemes Obsidian renders local files and links with. */
+const ALLOWED_URI = /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|app|obsidian):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 const CSS_FETCHES = /(?:url|image-set|image|src|cross-fade|element)\s*\(|@import/i;
 const CSS_REMOTE = /(?:^|[\s'"(,])(?:https?:)?\/\//i;
 
@@ -95,9 +98,9 @@ function sanitizer(): ReturnType<typeof DOMPurify> {
   });
   p.addHook("uponSanitizeAttribute", (node, data) => {
     const name = data.attrName.toLowerCase(), value = data.attrValue;
-    const deny = (): void => { data.keepAttr = false; data.forceKeepAttr = false; };
+    const deny = (): void => { data.keepAttr = false; };
     if (name.startsWith("on")) return deny();
-    if (name === "style") return cssLoadsRemote(value) ? deny() : void (data.forceKeepAttr = true);
+    if (name === "style") return cssLoadsRemote(value) ? deny() : undefined;
     if (URL_ATTRS.has(name)) {
       // eslint-disable-next-line no-control-regex -- a scheme check ignores the control characters and spaces a browser ignores in a URL
       if (BAD_SCHEME.test(value.replace(/[\u0000- ]/g, ""))) return deny();
@@ -105,7 +108,6 @@ function sanitizer(): ReturnType<typeof DOMPurify> {
       if (loads && (name === "srcset" || name === "imagesrcset"
         ? value.split(",").some((c) => REMOTE.test(c.trim().split(/\s+/)[0] ?? "")) : REMOTE.test(value))) return deny();
     }
-    data.forceKeepAttr = true;
   });
   purify = p;
   return p;
@@ -120,7 +122,8 @@ export function stripRemoteMedia(root: Element): void {
   current = root;
   try {
     p.sanitize(root, {
-      IN_PLACE: true, ADD_TAGS: ["iframe", "embed", "object", "use"], FORBID_TAGS: ["link", "base", "meta"],
+      IN_PLACE: true, ADD_TAGS: ["use"], FORBID_TAGS: ["link", "base", "meta", "iframe", "embed", "object", "frame", "frameset"],
+      ADD_ATTR: ["target", "contenteditable"], ALLOWED_URI_REGEXP: ALLOWED_URI,
       CUSTOM_ELEMENT_HANDLING: { tagNameCheck: /^[a-z][a-z0-9]*-[a-z0-9-]+$/, attributeNameCheck: /./, allowCustomizedBuiltInElements: false },
     });
   } finally { current = outer; }

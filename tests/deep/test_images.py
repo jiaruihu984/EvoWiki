@@ -228,8 +228,8 @@ def _ws(images=None) -> Workspace:
 def test_no_image_search_no_image_tools_and_nothing_in_the_prompt():
     ws = _ws()
     assert not {"find_image", "place_image"} & set(_tools(ws))
-    assert IMAGES_RULE not in write_prompt_stable(ws, ())
-    assert IMAGES_RULE in write_prompt_stable(_ws(FakeImages()), ())
+    assert IMAGES_RULE not in write_prompt_stable(ws)
+    assert IMAGES_RULE in write_prompt_stable(_ws(FakeImages()))
 
 
 def test_find_then_place_an_image_into_the_draft():

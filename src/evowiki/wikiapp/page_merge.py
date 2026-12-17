@@ -10,7 +10,7 @@ the write reads its input from there, not from titles and concepts alone.
   full text (fenced: it is the learner's data, not instructions).
 Pure: no IO, no LLM."""
 
-from evowiki.agent.fence import fence
+from evowiki.contracts.fence import fence
 from evowiki.goals.guardrails import PageSpec
 from evowiki.wikiapp.events import PageRecord
 

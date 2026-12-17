@@ -82,7 +82,7 @@ def _every_kind():
     for part in (["items"], ["exemplar"], ["items", "exemplar"], [], None):
         out += [(KeyOp("H8.deep.spec.plan", part), {}), (KeyOp("H8.deep.spec.write", part), {})]
     for name in ("H10.deep.plan.tier", "H10.deep.write.tier", "H10.assistant.turn.tier",
-                 "H10.bot.plan.tier", "H10.forge.code.tier"):
+                 "H10.forge.code.tier"):
         for v, b in (("good", None), ("fast", "good"), ("deep", "fast"), (None, "deep")):
             out.append((KeyOp(name, v), {name: b}))
             think = name.replace(".tier", ".thinking")

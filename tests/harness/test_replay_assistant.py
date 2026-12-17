@@ -11,7 +11,6 @@ from typing import Any
 
 import pytest
 
-from evowiki.agent.fence import fence
 from evowiki.agent.tools import (
     ActionCard,
     ActionItem,
@@ -23,6 +22,7 @@ from evowiki.agent.tools import (
 from evowiki.agent.trace import REPLAY_RUN_PREFIX, REPLAY_TRIGGER
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop import READ_STUB, REFUSED, SYSTEM, run_turn
+from evowiki.contracts.fence import fence
 from evowiki.contracts.harness_pack import EMPTY, HarnessInvalid, HarnessPack
 from evowiki.contracts.prompt_steps import apply_marks
 from evowiki.deep.agent import SnapshotSeqs
@@ -271,7 +271,8 @@ def _three_reads():
             ChatTurn(tool_calls=(tc("read_k", 3),)), answer("答")]
 
 
-def test_the_candidate_elide_policy_applies(world):
+def test_the_candidate_elide_policy_applies(world, monkeypatch):
+    monkeypatch.setattr("evowiki.assistant.loop.ELIDE_OVER_CHARS", 0)   # a short history stubs too
     diff = PackDiff((KeyOp("H5.assistant.read_keep_calls", 1),
                      KeyOp("H5.assistant.read_stub_over", 100)))
     _, sent = replay(world, diff, _three_reads())

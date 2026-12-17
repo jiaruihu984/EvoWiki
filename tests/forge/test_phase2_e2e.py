@@ -20,11 +20,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from evowiki.agent import durable
-from evowiki.agent.fence import DATA_BEGIN, DATA_END
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.durable import durable_turn_deps
 from evowiki.assistant.loop import run_turn
+from evowiki.contracts.fence import DATA_BEGIN, DATA_END
 from evowiki.forge import change_source as cs
 from evowiki.forge import optin, switch
 from evowiki.forge.models import ForgeDisabled
@@ -192,7 +192,7 @@ def test_assistant_request_tool_story(services, tmp_path, monkeypatch):  # noqa:
         "scripted": ScriptedChatProvider(
             "scripted", chat, complete=lambda m, r: json.dumps(ASK_REPLY))})
     rt = runtime(pool, gw=forge_gw, sandbox=InProcessSandbox())
-    services.assistant = build_assistant(pool, gw, services.ctx.content, services.embedder,
+    services.assistant = build_assistant(pool, gw, services.embedder,
                                          FixedClock(NOW), ids, forge=rt)
 
     def session() -> str:

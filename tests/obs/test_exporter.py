@@ -183,7 +183,7 @@ def test_export_send_keeps_the_generation_fence_until_it_finishes(world):
     class CheckedSpans(InMemorySpanExporter):
         def export(self, spans):
             with world.connection() as conn:
-                row = conn.execute("select pg_try_advisory_xact_lock(hashtext(%s)) as held",
+                row = conn.execute("select pg_try_advisory_xact_lock(hashtextextended(%s, 0)) as held",
                                    ("memory:generation:u1",)).fetchone()
                 assert row["held"] is False
             return super().export(spans)

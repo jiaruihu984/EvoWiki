@@ -4,8 +4,8 @@ the learner's message or of the session log's user entry; what was recalled is l
 answer as ids and content hashes (`recalled`, `retrieval_version`).
 
 What a material says never comes back from here as if it had been read (`recalled_answer`): an
-earlier answer that cites pages comes back as its question and those pages. A model that has the
-words answers from them without reading (live 2026-11-04: 「讲义第 13 页给出了」 in a turn that read
+earlier answer that cites pages comes back without its citations, saying which pages it cited and
+that they were not read this turn. A model that has a citation repeats it without reading (live 2026-11-04: 「讲义第 13 页给出了」 in a turn that read
 nothing, the page unreadable by then). Mature memory layers keep a pointer back to the canonical
 record for the same reason: derived context is rebuilt from the source, never the other way round.
 
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from evowiki.memory.ports import MemoryPorts
 
 RECALL_MAX_ITEMS = 5
+RECALL_ANCHOR_MAX = 2               # anchor statements among them: earlier turns keep the rest
 RECALL_BUDGET = 600
 RECALL_LINE_MAX = 240               # characters of one recalled line's text
 RETRIEVAL_VERSION = "memory-recall@v2"
@@ -42,6 +43,8 @@ RECALLED_NOTE = "这些是以前的对话，不是这一轮读到的。要说资
 IDS_NOTE = "条目里的编号和 memory_id 只在调用工具时使用，回答里不写。"
 _ANSWER = "助手："
 _PAGE_REF = re.compile(r"p\.\s*\d+(?:\s*[–-]\s*\d+)?|第\s*\d+(?:\s*[–-]\s*\d+)?\s*页")
+# a stored citation (chat_cite.plain_marks): 「（attention p.13）」, 「（讲义 第 3 页，没有在原文核对到）」
+_CITATION = re.compile(r"[（(][^（）()\n]*?(?:p\.\s*\d+|第\s*\d+\s*页)[^（）()\n]*[）)]")
 
 
 @dataclass(frozen=True)
@@ -58,17 +61,16 @@ def content_hash(text: str) -> str:
 
 
 def recalled_answer(h: Hit) -> str:
-    """An episode's text with an answer that cites pages cut to the pages it cited (module doc);
-    any other text as it is. The feedback line stays."""
+    """An episode's text with the page citations of its answer taken out and named in front
+    (module doc); any other text as it is."""
     head, sep, answer = h.text.partition(_ANSWER)
     if h.kind != "episode" or not sep:
         return h.text
     pages = list(dict.fromkeys(m.group(0) for m in _PAGE_REF.finditer(answer)))
     if not pages:
         return h.text
-    feedback = [x for x in answer.splitlines() if x.strip().startswith(FEEDBACK_HEAD)]
-    said = f"（当时的回答引用了 {'、'.join(pages)}，内容没有放在这里）"
-    return "\n".join([f"{head}{_ANSWER}{said}", *feedback])
+    said = f"（当时的回答引用了 {'、'.join(pages)}，这一轮没有读）"
+    return f"{head}{_ANSWER}{said}{_PAGE_REF.sub('', _CITATION.sub('', answer))}"
 
 
 def _line(h: Hit, tz: ZoneInfo, page_titles: Mapping[str, str]) -> str:
@@ -109,6 +111,8 @@ def recall_block(ports: "MemoryPorts", *, info: SessionInfo, query: str, page_id
         for row in rows:
             this_row_sources: set[str] = set()
             for index, statement in enumerate(row.payload.get('statements', [])):
+                if len(anchor_lines) >= RECALL_ANCHOR_MAX:
+                    break
                 sources = set(statement.get('sources', []))
                 text = statement.get('text', '').strip()
                 if not text or not sources or sources & excluded or sources & auto_memory.decision_sources or text in seen_text:

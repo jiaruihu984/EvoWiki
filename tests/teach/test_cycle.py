@@ -66,7 +66,7 @@ def _cycle(store, **kw):
 
 def _stub_fit(value):
     """fit_infer stand-in: the self-report weight fitted to `value` (whatever the data say)."""
-    def fit(events, base, start, domain_of, *, model, priors, cutoff):
+    def fit(events, base, start, domain_of, *, model, priors, cutoff, trusted):
         n = sum(1 for o in predict_outcomes(events, base, start, domain_of) if o.ts < cutoff)
         post = PathPosterior(path=SELF, value=value, lo=value - 0.1, hi=value + 0.1,
                              prior_mean=ip.get(D, SELF))

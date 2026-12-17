@@ -32,7 +32,6 @@ def test_every_new_key_is_registered():
     assert KEY_BY_NAME["H9.deep.before_write"].kind == "steps"
     assert KEY_BY_NAME["H11.deep.after_write"].dim == "H11"
     assert KEY_BY_NAME["H10.deep.write.tier"].options == ("deep", "good")
-    assert KEY_BY_NAME["H10.bot.plan.tier"].options == ("fast", "good")
 
 
 def test_approval_marker():

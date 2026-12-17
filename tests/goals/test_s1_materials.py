@@ -5,7 +5,7 @@ tolerance (reading-mode spec §3.2). Pure prompt / helper tests: no call."""
 
 import pytest
 
-from evowiki.agent.fence import fence
+from evowiki.contracts.fence import fence
 from evowiki.contracts.prompt_steps import apply_marks
 from evowiki.goals import blocks
 from evowiki.goals import intake as intake_mod

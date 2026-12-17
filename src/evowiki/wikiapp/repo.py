@@ -751,8 +751,14 @@ class PgRepo:
         evs = _wiki_batch(snap, c)
         state = _advance(snap.state, evs)   # before the append: a bad event writes nothing
         lineage = commit_lineage(uid, snap.state, evs, run_id=current_run_id())
-        k = record_aspect_events(tx, k_config(current_infer(tx.conn, uid)), c.aspect,
-                                 trusted=inference_trust(state))
+        trusted = inference_trust(state)
+        infer_version = current_infer_version(tx.conn, uid)
+        if (not c.aspect and not k_moved and snap.k.trusted == trusted
+                and infer_version == snap.infer_version):
+            k = snap.k                      # no K input changed: skip the replay of the log
+        else:
+            k = record_aspect_events(tx, k_config(current_infer(tx.conn, uid)), c.aspect,
+                                     trusted=trusted)
         seqs = append_wiki_events(tx, [_row(e) for e in evs])
         if seqs:                            # the cache moves with the log, in this transaction
             put_wiki_snapshot(tx.conn, uid, seqs[-1], reducer_fingerprint(),
@@ -765,7 +771,7 @@ class PgRepo:
         for write in c.extra:
             write(tx.conn)
         return Snapshot(uid, state, k, seqs[-1] if seqs else snap.wiki_seq,
-                        last_aspect_seq(tx.conn, uid), current_infer_version(tx.conn, uid))
+                        last_aspect_seq(tx.conn, uid), infer_version)
 
 
 class TurnRepo:

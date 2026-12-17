@@ -80,12 +80,13 @@ def test_lines_are_dated_in_his_zone_labelled_and_carry_ids():
                            "content_hash": content_hash("用户：atomic 怎么定\n助手：答")},)
 
 
-def test_an_answer_that_cites_pages_comes_back_as_its_question_and_those_pages():
+def test_an_answer_that_cites_pages_comes_back_without_its_citations():
     mem = InMemoryMemoryStore()
     _ep(mem, "s1", "m1", "density 公式", answer="讲义第 13 页给出了公式 rho = c/(n-1)（讲义 p.13）")
     r = recall_block(_ports(mem), info=INFO, query="density 公式", page_id="p2", concept_ids=(),
                      state=_state(), known_concepts=frozenset(), now=T)
-    assert "c/(n-1)" not in r.message.text and "第 13 页" in r.message.text
+    assert "rho = c/(n-1)" in r.message.text and "（讲义 p.13）" not in r.message.text
+    assert "当时的回答引用了 第 13 页、p.13，这一轮没有读" in r.message.text
     assert "density 公式" in r.message.text and "不是这一轮读到的" in r.message.text
 
 

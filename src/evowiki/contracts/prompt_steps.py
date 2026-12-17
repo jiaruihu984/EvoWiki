@@ -14,7 +14,7 @@ Only the exact marker forms are touched: other ⟦…⟧ text in a prompt (the w
 left alone."""
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -23,7 +23,8 @@ Category = Literal["global", "planning", "materials", "writing", "review", "assi
 MARK_OPEN = "⟦g:{key}⟧"
 MARK_CLOSE = "⟦/g⟧"
 
-_SPAN = re.compile(r"⟦g:([a-z0-9_]+)⟧(.*?)⟦/g⟧", re.DOTALL)
+# a span's body holds no other marker: a stray open marker cannot swallow the text up to a later span
+_SPAN = re.compile(r"⟦g:([a-z0-9_]+)⟧((?:(?!⟦g:[a-z0-9_]+⟧|⟦/g⟧).)*)⟦/g⟧", re.DOTALL)
 _STRAY = re.compile(r"⟦g:[a-z0-9_]+⟧|⟦/g⟧")
 
 
@@ -106,9 +107,19 @@ def open_mark(key: str) -> str:
     return MARK_OPEN.format(key=key)
 
 
-def apply_marks(text: str, overrides: Mapping[str, str]) -> tuple[str, bool]:
+def keys_of(purpose: str) -> frozenset[str]:
+    """The steps whose marked guidance a `purpose`'s prompts carry (its own steps, and the steps
+    whose rules live in its prompt)."""
+    return frozenset(s.key for s in STEPS if purpose in s.purposes or s.source == purpose)
+
+
+def apply_marks(text: str, overrides: Mapping[str, str],
+                only: Collection[str] | None = None) -> tuple[str, bool]:
     """`text` with every marked span of a step in `overrides` replaced by its override, the other
-    spans kept as written, and every marker removed. The flag: an override was applied."""
+    spans kept as written, and every marker removed. The flag: an override was applied.
+    `only`: a request's text that carries interpolated data (gateway, the writer's first message):
+    only spans of these steps are rendered and no other marker is touched, so marker look-alikes
+    in data stay as written (data fences defuse them: contracts/fence.defuse)."""
     if "⟦" not in text:
         return text, False
     applied = False
@@ -116,12 +127,15 @@ def apply_marks(text: str, overrides: Mapping[str, str]) -> tuple[str, bool]:
     def one(m: re.Match[str]) -> str:
         nonlocal applied
         key = m.group(1)
+        if only is not None and key not in only:
+            return m.group(0)
         if key in overrides:
             applied = True
             return overrides[key]
         return m.group(2)
 
-    return _STRAY.sub("", _SPAN.sub(one, text)), applied
+    rendered = _SPAN.sub(one, text)
+    return (rendered if only is not None else _STRAY.sub("", rendered)), applied
 
 
 def strip_marks(text: str) -> str:

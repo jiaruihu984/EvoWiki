@@ -29,13 +29,22 @@ class LoopLimits:
 @dataclass(frozen=True)
 class ElidePolicy:
     """Old long read results and write-call bodies become stubs after `keep_turns` model calls
-    (never when the history holds signed thinking blocks)."""
+    (never when the history holds signed thinking blocks). `over_chars` > 0: in a loop, stubbing
+    waits until the history as sent passes that many characters, then stubs every aged message
+    at once and keeps them stubbed — the prefix a provider caches automatically (DeepSeek, OpenAI,
+    Gemini ...) changes only at those points, not every turn."""
     read_tools: frozenset[str]
     write_tools: frozenset[str]
     keep_turns: int
     stub_over: int
     read_stub: str
     write_stub: str
+    over_chars: int = 0
+
+
+# History size at which a loop starts stubbing (characters; about as many tokens for Chinese):
+# below it the whole history fits and stays a cached prefix.
+ELIDE_OVER_CHARS = 60_000
 
 
 @dataclass(frozen=True)
@@ -58,7 +67,9 @@ class Restart:
     model call of the same turn; `refresh()` is called first). In a mixed batch the loaders'
     results get `later` appended (their tools come next turn). `active()`: two_phase is in force
     (it may switch on mid-turn: `rejected(exc)` names a provider error refusing a changed list,
-    then `downgrade()` is called once and the step retried, the last pure-load call folded)."""
+    then `downgrade()` is called once and the step retried, the last pure-load call folded).
+    `anchor`: the text in the last user message that starts the learner's own words (the
+    assistant's 「他问：」); the folded note goes before its last occurrence, never after it."""
     loaders: frozenset[str]
     active: Callable[[], bool]
     changed: Callable[[], bool]
@@ -67,6 +78,7 @@ class Restart:
     later: str
     rejected: Callable[[BaseException], bool] = field(default=lambda _e: False)
     downgrade: Callable[[], None] = field(default=lambda: None)
+    anchor: str = ""
 
 
 @dataclass

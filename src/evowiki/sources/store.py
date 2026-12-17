@@ -356,6 +356,16 @@ def uses_of(conn: psycopg.Connection, user_id: str, source_id: str) -> list[dict
               "order by created_at, use_id", (source_id, user_id))
 
 
+def uses_of_all(conn: psycopg.Connection, user_id: str) -> dict[str, list[dict]]:
+    """source id -> its uses (as `uses_of`), for every source of the user in one query."""
+    out: dict[str, list[dict]] = {}
+    for r in fetch_all(conn, "select use_id, source_id, use, goal_id, page_id, session_id, created_at "
+                             "from source_use where user_id = %s order by created_at, use_id",
+                       (user_id,)):
+        out.setdefault(r["source_id"], []).append(r)
+    return out
+
+
 def set_origin(conn: psycopg.Connection, user_id: str, source_id: str, origin: str) -> None:
     """Where the original of a live source lies in the vault; unknown, foreign and deleted ones
     raise LookupError."""

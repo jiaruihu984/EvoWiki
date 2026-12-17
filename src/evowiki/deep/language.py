@@ -16,6 +16,6 @@ def output_rule(language: Language) -> str:
 
 
 def messages_in_language(messages: Sequence[ChatMessage], language: Language) -> tuple[ChatMessage, ...]:
-    """A request copy; stored conversation and image parts remain unchanged."""
-    last = messages[-1]
-    return (*messages[:-1], last.model_copy(update={"text": last.text + "\n\n" + output_rule(language)}))
+    """The request's messages with the output rule as a trailing per-call footer: the stored
+    conversation stays byte-identical across a repair's calls, so its prefix stays cached."""
+    return (*messages, ChatMessage(role="user", text=output_rule(language), transient=True))

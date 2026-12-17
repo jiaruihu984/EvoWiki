@@ -84,38 +84,42 @@ def test_update_without_new_evidence_costs_zero_calls(w):
     assert update(w, info) and len(w.gateway.requests) == 1
 
 
-def test_batches_resume_after_failure_and_preserve_other_sessions(w):
+def test_one_run_takes_every_batch_and_a_failure_keeps_the_published_ones(w):
     a, b = session(w, 'a'), session(w, 'b')
     for i in range(1, 86):
         turn(w, 'a', i)
     turn(w, 'b', 1, 'another session')
-    assert not update(w, a)
-    first = raw(w)
-    assert first.watermarks['a'] == BATCH_TURNS
-    w.gateway.fail = True
+    def second_batch_fails(data):
+        if len(w.gateway.requests) == 2:
+            raise RuntimeError('fake generation failure')
+        return [{'text': r['question'], 'sources': [n]} for n, r in data['raw'].items()][-24:]
+    w.gateway.answer = second_batch_fails
     with pytest.raises(RuntimeError, match='fake generation failure'):
         update(w, a)
-    assert raw(w).version == first.version
-    w.gateway.fail = False
-    for _ in range(10):
-        if update(w, b):
-            break
-    else:
-        pytest.fail('bounded batches did not converge')
+    assert raw(w).watermarks == {'a': BATCH_TURNS}
+    w.gateway.answer = None
+    assert update(w, a) and update(w, b)
     row = raw(w)
     assert row.watermarks == {'a': 85, 'b': 1}
     assert {'session:a', 'session:b'} <= set(row.sources)
     assert all(len(json.loads(r.prompt)['raw']) <= BATCH_TURNS for r in w.gateway.requests)
-    assert update(w, a)
 
 
 def test_changes_during_generation_do_not_publish_stale_context(w):
     info = session(w)
     turn(w, 's1', 1)
     w.gateway.callback = lambda: turn(w, 's1', 2, 'late evidence')
-    assert not update(w, info)
-    assert raw(w) is None
+    assert not update(w, info)          # the late turn waits; the finished batch is kept
+    assert raw(w).watermarks == {'s1': 1}
     assert update(w, info) and raw(w).watermarks == {'s1': 2}
+
+
+def test_a_dirty_anchor_still_serves_its_last_version(w):
+    info = session(w)
+    turn(w, 's1', 1)
+    assert update(w, info)
+    turn(w, 's1', 2)
+    assert raw(w).dirty and w.anchors.readable('u', 'page:p1').watermarks == {'s1': 1}
 
 
 def test_publication_cas_preserves_concurrent_anchor(w):

@@ -281,7 +281,7 @@ def build(url: str, pool) -> tuple[Any, Any, Any]:
     svc.page_writing.writer.before_write = model.reset
     svc.assistant = build_assistant(
         # the user's harness pack read per turn, as the service's gateway does (H9 of check 10)
-        svc.pool, assistant_gateway(script).with_harness(pack_reader(svc.pool)), svc.ctx.content,
+        svc.pool, assistant_gateway(script).with_harness(pack_reader(svc.pool)),
         svc.embedder, svc.clock, svc.new_id,
         runs=DbosTurnRuns(url), ledger=svc.actions,
         import_source=lambda uid, req: assistant_import(svc, uid, req),

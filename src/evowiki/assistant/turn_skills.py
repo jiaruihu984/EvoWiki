@@ -126,6 +126,8 @@ class TurnSkills:
     _available: tuple[str, ...] = ()
     _offered: frozenset[str] = frozenset()
     _frozen: ToolSet | None = None            # two_phase: the list the turn's requests carry
+    _sent: ToolSet | None = None              # the list the last request carried
+    _sent_before: ToolSet | None = None       # the one before it (the provider accepted it)
     exposure: ToolExposure = ToolExposure.mid_turn_swap
     reason: str = ""
     ops: list[PendingOp] = field(default_factory=list)       # bound this turn
@@ -178,6 +180,7 @@ class TurnSkills:
     def request_names(self) -> tuple[str, ...]:
         ts = (self._frozen if self.exposure is ToolExposure.two_phase and self._frozen
               else self.toolset())
+        self._sent_before, self._sent = self._sent, ts
         self._offered = frozenset((*ts.names, *self.deferred_names()))
         return ts.names
 
@@ -355,6 +358,8 @@ class TurnSkills:
     # ---- two_phase ----
 
     def restart(self) -> Restart:
+        from evowiki.assistant.loop import QUESTION_HEAD
+
         def changed() -> bool:
             return self._frozen is None or self.toolset().names != self._frozen.names
 
@@ -362,15 +367,17 @@ class TurnSkills:
             self._frozen = self.toolset()
 
         def downgrade() -> None:
-            # from now on two_phase, with every tool already given this turn kept
+            # from now on two_phase, with the list of the last request the provider accepted (the
+            # rejected one resent as is would be rejected again); folding the last pure-load call
+            # refreshes it to the new list
             self.exposure, self.reason = ToolExposure.two_phase, "tool_list_rejected"
-            self._frozen = self.toolset()
+            self._frozen = self._sent_before or self._frozen
 
         return Restart(loaders=LOADERS,
                        active=lambda: self.exposure is ToolExposure.two_phase,
                        changed=changed, refresh=refresh,
                        note=lambda texts: LOADED_HEAD + "\n\n".join(texts), later=LATER,
-                       rejected=rejects_tool_change, downgrade=downgrade)
+                       rejected=rejects_tool_change, downgrade=downgrade, anchor=QUESTION_HEAD)
 
     # ---- construction ----
 

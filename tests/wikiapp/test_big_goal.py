@@ -264,7 +264,8 @@ def test_region_self_report_is_weak_evidence_on_its_members_then_quizzes_then_kn
 
 def test_a_block_the_diagnosis_called_known_but_k_shows_shaky_is_still_to_learn(env):
     """The `me` case (user ruling 2026-10-28 「整块已会只按 K 算」): the diagnosis decides 线性代数
-    known (its quiz right + 会), K has its term at likely and its members at shaky (the self-report only).
+    known (its quiz right + 会), K has the quizzed term at known, its purpose and its members at shaky
+    (the self-report only).
     It is not known anywhere — map, catalog card, progress — and it can be entered; entering asks
     nothing again (every member has the opening's decision) and plans its pages."""
     repo, s, ids = env
@@ -276,7 +277,7 @@ def test_a_block_the_diagnosis_called_known_but_k_shows_shaky_is_still_to_learn(
     assert {d.node: d.decision for d in final.decisions}[LA] == "known"
     snap = repo.load("u1")
     kv = AspectKView(snap.k, NOW)
-    assert kv.cell(f"{LA}.term").band == Band.LIKELY and kv.cell(f"{LA}.purpose").band == Band.KNOWN
+    assert kv.cell(f"{LA}.term").band == Band.KNOWN and kv.cell(f"{LA}.purpose").band == Band.SHAKY
     view = mapped(env)
     assert by_name(view)["线性代数"].state == "collapsed" and view.next_region == LA
     assert [c.known for c in map_cards(snap.state, snap.k, NOW)] == [0]

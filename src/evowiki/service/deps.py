@@ -25,7 +25,7 @@ from evowiki.assistant.rating_gaps import RatingGaps
 from evowiki.assistant.service import AssistantService
 from evowiki.assistant.tools.actions import ActionDeps, Imported, ImportFailed, ImportRequest
 from evowiki.assistant.turn_runs import DbosTurnRuns, TurnRuns
-from evowiki.assistant.wiki import PooledContentSearch, WikiApplier, WikiData, WikiTools
+from evowiki.assistant.wiki import WikiApplier, WikiData, WikiTools
 from evowiki.bot import prompts
 from evowiki.bot.change_source import LedgerChangeSource
 from evowiki.bot.diffs import Names
@@ -50,7 +50,6 @@ from evowiki.bot.path_actions import PathEditExecutor
 from evowiki.bot.practice import DeepPracticeWriter, PracticeDraft
 from evowiki.bot.revise_schemas import revise_source_ids
 from evowiki.clock import Clock, SystemClock
-from evowiki.content.loaded import LoadedContent
 from evowiki.contracts.harness_pack import HarnessPack, HarnessSource
 from evowiki.deep.images import HttpxHttp, OpenImages
 from evowiki.deep.llm import DeepLLM
@@ -674,7 +673,7 @@ def durable_turns(runs: "TurnRuns | None") -> bool:
     return isinstance(runs, DbosTurnRuns)
 
 
-def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedContent,
+def build_assistant(pool: ConnectionPool, gateway: Gateway,
                     embedder: Embedder, clock: Clock,
                     new_id: Callable[[str], str] = default_new_id,
                     runs: "TurnRuns | None" = None,
@@ -807,8 +806,7 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
             uid, item_id, requested_by="assistant:forget_memory"))
     deps = TurnDeps(gateway=gateway, timezone=zone,
                     tools=forge_factory(
-                        WikiTools(repo, content=PooledContentSearch(pool, content, embedder),
-                                  actions=actions, pool=pool, sources=sources,
+                        WikiTools(repo, actions=actions, pool=pool, sources=sources,
                                   # run_python is offered only when the WASI runtime is there
                                   sandbox=(forge.sandbox if forge is not None else _LazyWasi())
                                   if wasi_runtime.available() else None,
@@ -1039,7 +1037,7 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
                                   profile=profile.context)
         # add_source / revise_page go through the services, built below (read at call time)
         assistant = build_assistant(
-            pool, gateway, ctx.content, embedder, clock, runs=DbosTurnRuns(pool.conninfo),  # turns: DBOS
+            pool, gateway, embedder, clock, runs=DbosTurnRuns(pool.conninfo),  # turns: DBOS
             ledger=ledger, eyes=eyes, forge=forge, forget=forget,
             import_source=lambda uid, req: assistant_import(svc, uid, req),
             await_materials=lambda uid, ids, parse, say: assistant_await_materials(

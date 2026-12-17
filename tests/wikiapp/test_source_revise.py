@@ -8,7 +8,7 @@ from datetime import timedelta
 import pytest
 
 from evowiki.actions.ledger import ActionLedger
-from evowiki.agent.fence import DATA_BEGIN, DATA_END
+from evowiki.contracts.fence import DATA_BEGIN, DATA_END
 from evowiki.deep.agent import RefineFailed, RefineInput, RefineOutcome, revise_block, sources_block
 from evowiki.deep.contracts import RefinedSection, RefinePlan
 from evowiki.deep.store import MemoryAssetStore

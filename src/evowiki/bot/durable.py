@@ -1,4 +1,4 @@
-"""DBOS wiring of the Bot (B3 spec §1, §3): a UTC-minute tick, the per-user `bot` queue
+"""DBOS wiring of the Bot (B3 spec §1, §3): a five-minute tick, the per-user `bot` queue
 (partition concurrency 1), and the check / daily / dispatch workflows around the plain pipeline
 functions. B1b owns the single DBOS launch; the service calls `register` right after it.
 
@@ -34,6 +34,8 @@ log = logging.getLogger(__name__)
 
 QUEUE = "bot"
 SCHEDULE_NAME = "bot:tick"
+# Daily slots stay good all day (schedule.slot_decision), so the tick need not run every minute.
+TICK_SCHEDULE = "*/5 * * * *"
 SWEEP_EVERY_MINUTES = 10
 FLOOD_WINDOW = timedelta(seconds=60)
 # RSI has no overall deadline. Age only triggers a status check; a live cycle can keep running.
@@ -107,7 +109,7 @@ def register(runtime: BotRuntime | None = None, *, schedule: bool = True) -> Non
         if schedule:
             # apply_schedules creates or replaces by name: a restart never duplicates the tick.
             DBOS.apply_schedules([{
-                "schedule_name": SCHEDULE_NAME, "workflow_fn": bot_tick, "schedule": "* * * * *",
+                "schedule_name": SCHEDULE_NAME, "workflow_fn": bot_tick, "schedule": TICK_SCHEDULE,
                 "context": None, "automatic_backfill": False}])
             _scheduled = True
     except BaseException:
@@ -359,11 +361,13 @@ def _rsi(trigger_id: str, run_id: str, now_iso: str) -> Any:
 
 @DBOS.step()
 def _served_users(now_iso: str) -> Any:
-    """The users the Bot works for right now (`bot_serves`)."""
+    """[user, has events the scan has not read] for the users the Bot works for right now
+    (`bot_serves`)."""
     def run():
         now = _dt(now_iso)
         with _rt().pool.connection() as conn:
-            return [u for u, seen in store_bot.last_seen(conn).items()
+            return [[u, store_bot.has_events_after_cursor(conn, u)]
+                    for u, seen in store_bot.last_seen(conn).items()
                     if bot_serves(store_bot.get_settings(conn, u), seen, now)]
     return _safe(run)
 
@@ -553,9 +557,10 @@ def bot_tick(scheduled_at: Any, context: Any = None) -> list:
         for user, tid in _ok("stale_rsi", _stale_rsi(now_iso)):
             enqueue(bot_rsi, user, rsi_id(tid, f"sweep-{stamp}"), tid)
         served = _ok("served", _served_users(now_iso))
-        for user in served:
-            enqueue(bot_check, user, workflow_id("sweep", user, stamp), user)
-        _ok("kick_idle_writes", _kick_idle_writes(served))
+        for user, pending in served:
+            if pending:                  # no new events: a check would only record `no_action`
+                enqueue(bot_check, user, workflow_id("sweep", user, stamp), user)
+        _ok("kick_idle_writes", _kick_idle_writes([user for user, _ in served]))
     if res["errors"]:
         raise RuntimeError("bot_tick: slots failed: " + "; ".join(res["errors"]))
     return [[u, d, s] for u, d, _, s in res["slots"]]

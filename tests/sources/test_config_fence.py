@@ -1,7 +1,7 @@
-"""agent/fence.fence: material text is untrusted data — neither the data markers nor the
+"""contracts/fence.fence: material text is untrusted data — neither the data markers nor the
 prompt-guidance markers (contracts/prompt_steps ⟦g:…⟧ / ⟦/g⟧) inside it keep their meaning."""
 
-from evowiki.agent.fence import DATA_BEGIN, DATA_END, DATA_NOTE, fence
+from evowiki.contracts.fence import DATA_BEGIN, DATA_END, DATA_NOTE, fence
 from evowiki.contracts.prompt_steps import apply_marks
 
 

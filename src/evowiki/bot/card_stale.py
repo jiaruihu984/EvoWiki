@@ -4,7 +4,7 @@ still holds on the new text; when it does not, the card is replaced through the 
 一条今日提醒 says so. The model decides on the text; code only checks the new face is usable."""
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -20,6 +20,10 @@ from evowiki.wikiapp.review_cards import CUE_MAX, card_id, summary_cue
 log = logging.getLogger(__name__)
 KIND = "card_stale"
 PURPOSE = "review.card_stale"
+# Edits of one page within this window get one check, on the text after the last of them.
+DEBOUNCE = timedelta(minutes=10)
+EDITING_DETAIL = "正文仍在修改，稍后检查复习卡"
+SUPERSEDED_DETAIL = "之后的修改会再次检查复习卡"
 
 
 class Verdict(BaseModel):
@@ -48,16 +52,28 @@ def dispatch_card_stale(pool: Any, row: store_bot.TriggerRow, *, now: datetime, 
     with pool.connection() as conn:
         settings = store_bot.get_settings(conn, row.user_id)
         d = gate(_intent_of(row), gate_context(conn, row, settings))
+        later = store_bot.later_sections(conn, row)
         snap = load_in(conn, row.user_id)
+    sections = [s for s in row.payload.get("sections", ()) if s not in later]
+
+    def close(status: str, outcome: str, reason: str | None, detail: str) -> str:
+        with pool.connection() as conn, conn.transaction():
+            store_bot.set_trigger_gate(conn, trigger_id, status=status, outcome=outcome, reason=reason,
+                                       at=now, detail=detail)
+        return status
+
+    if d.outcome == "defer":
+        return close("new", "defer", d.reason, d.detail)          # the sweep retries it
+    if d.outcome == "pass" and not sections:
+        return close("gated", "skip", "empty", SUPERSEDED_DETAIL)
+    if d.outcome == "pass" and now - row.created_at < DEBOUNCE:
+        return close("new", "defer", "busy", EDITING_DETAIL)      # one check after a burst of edits
     rec = snap.state.pages.get(row.page_id or "")
     if d.outcome != "pass" or rec is None or rec.page is None or ledger is None or gateway is None:
-        with pool.connection() as conn, conn.transaction():
-            store_bot.set_trigger_gate(conn, trigger_id, status="gated", outcome="skip", reason=d.reason or "empty",
-                                       at=now, detail=d.detail)
-        return "gated"
+        return close("gated", "skip", d.reason or "empty", d.detail)
     gw = gateway(row.user_id)
     swapped: list[str] = []
-    for sid in row.payload.get("sections", ()):
+    for sid in sections:
         sec = next((s for s in rec.page.outline.sections if s.id == sid), None)
         if sec is None:
             continue

@@ -197,6 +197,13 @@ def test_a_section_he_edited_keeps_its_sentences_in_a_whole_rewrite(page, ctx):
     assert t.run({**whole, "text": "重讲的一节。我手改的一句：孤立节点的度是 0。原来一句。"}, ctx).proposal is not None
     assert t.run({**whole, "removed": ["原来一句。", "我手改的一句：孤立节点的度是 0。"]}, ctx).proposal is not None
     assert t.run({**whole, "paragraphs": [1], "text": "新的一句。"}, ctx).proposal is not None     # he named that paragraph
+    asked = ctx.model_copy(update={"current_words": ("这一节重讲一下",)})
+    assert t.run(whole, asked).proposal is not None             # he asked for the section anew
+
+
+def test_two_prices_on_a_line_are_no_formula(page, ctx):
+    t = ProposePageEditTool(_with_body(page, "票价从 $10 涨到了 $20，涨了一倍。"))
+    assert t.run({**REWRITE, "paragraphs": [], "text": "票价从 $10 涨到 $20。"}, ctx).proposal is not None
 
 
 def test_a_section_he_edited_by_hand_says_so_in_the_outline_and_the_draft(page, ctx):

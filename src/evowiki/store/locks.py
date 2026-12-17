@@ -17,10 +17,27 @@ class UserTx:
     user_id: str
 
 
-def xact_lock(conn: psycopg.Connection, key: str) -> None:
-    """Take the transaction-scoped advisory lock named `key` (released at commit or rollback).
-    Different key strings are different locks: use one prefix per purpose (`bot:`, `undo:`...)."""
-    conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
+# Every advisory lock goes through here: one 64-bit hash of a named key (`hashtextextended(key, 0)`,
+# the SQL fences of migration 0126 use the same), one prefix per purpose (`bot:`, `memory:user:`...).
+# Lock order where two are held together: `memory:user:<uid>` before `trace:prune`.
+_HASH = "hashtextextended(%s, 0)"
+# Trace sinks hold its shared side until they commit, retention / forgetting the exclusive side.
+TRACE_PRUNE = "trace:prune"
+
+
+def _ok(row) -> bool:
+    return bool(row["ok"] if isinstance(row, dict) else row[0])
+
+
+def xact_lock(conn: psycopg.Connection, key: str, *, shared: bool = False) -> None:
+    """Take the transaction-scoped advisory lock named `key` (released at commit or rollback)."""
+    fn = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
+    conn.execute(f"select {fn}({_HASH})", (key,))
+
+
+def try_xact_lock(conn: psycopg.Connection, key: str) -> bool:
+    """Try the transaction-scoped advisory lock once; never waits."""
+    return _ok(conn.execute(f"select pg_try_advisory_xact_lock({_HASH}) as ok", (key,)).fetchone())
 
 
 def lock_connection(pool: ConnectionPool) -> psycopg.Connection:
@@ -30,16 +47,27 @@ def lock_connection(pool: ConnectionPool) -> psycopg.Connection:
 
 
 @contextmanager
+def held(conn: psycopg.Connection, key: str, *, shared: bool = False, wait: bool = True) -> Iterator[bool]:
+    """A session-level advisory lock on `conn` (autocommit) for the block: yields whether it is held
+    (always True when `wait`); released on exit."""
+    sfx = "_shared" if shared else ""
+    if wait:
+        conn.execute(f"select pg_advisory_lock{sfx}({_HASH})", (key,))
+        acquired = True
+    else:
+        acquired = _ok(conn.execute(f"select pg_try_advisory_lock{sfx}({_HASH}) as ok", (key,)).fetchone())
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            conn.execute(f"select pg_advisory_unlock{sfx}({_HASH})", (key,))
+
+
+@contextmanager
 def session_lock(pool: ConnectionPool, key: str) -> Iterator[bool]:
     """Try once on a dedicated session. A local connect is cheap beside a model call."""
-    with lock_connection(pool) as conn:
-        got = conn.execute("select pg_try_advisory_lock(hashtextextended(%s, 0))", (key,)).fetchone()
-        acquired = bool(got["pg_try_advisory_lock"])
-        try:
-            yield acquired
-        finally:
-            if acquired:
-                conn.execute("select pg_advisory_unlock(hashtextextended(%s, 0))", (key,))
+    with lock_connection(pool) as conn, held(conn, key, wait=False) as acquired:
+        yield acquired
 
 
 @contextmanager

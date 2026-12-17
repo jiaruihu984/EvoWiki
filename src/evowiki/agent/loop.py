@@ -34,14 +34,14 @@ Hardening copied from DeepTutor (HKUDS/DeepTutor, Apache-2.0, agents/loop/agent_
 
 import logging
 from collections.abc import Callable, Generator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from evowiki.agent import durable
 from evowiki.agent.errors import Cancelled, FirstToolRefused, PauseUnavailable, ToolLimitExceeded
-from evowiki.agent.fence import fence
 from evowiki.agent.spec import AgentSpec, ElidePolicy, RequestState, Restart
 from evowiki.agent.tools import Pause, PausingTool, Reply, Tool, ToolContext, ToolResult
+from evowiki.contracts.fence import fence
 from evowiki.llm import run_context
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, ToolCall
 from evowiki.llm.deadline import RequestCancelled, cancel_scope
@@ -153,24 +153,48 @@ def _anthropic_history(messages: Sequence[ChatMessage]) -> bool:
     return any(m.role == "assistant" and isinstance(m.echo, list) for m in messages)
 
 
+def _sent_chars(messages: Sequence[ChatMessage]) -> int:
+    return sum(len(m.text) + sum(len(str(c.args)) for c in m.tool_calls) for m in messages)
+
+
+@dataclass
+class Stubbed:
+    """A loop's stubbing so far (elide): the aged messages sent as stubs, and the size of the
+    history as sent right after the last batch."""
+    at: set[int] = field(default_factory=set)
+    base: int = 0
+
+
 def elide(messages: Sequence[ChatMessage], aged: Mapping[int, int], turn: int,
-          policy: ElidePolicy) -> tuple[ChatMessage, ...]:
+          policy: ElidePolicy, stubbed: Stubbed | None = None) -> tuple[ChatMessage, ...]:
     """The history as sent. Messages older than `keep_turns` turns are shortened: a long read result
     becomes a stub (the model can read again), and so do the bodies / HTML of write calls (they are
     in the draft already) — so re-sending them every turn does not eat the page budget.
     Never for an Anthropic history, thinking or not: a thinking signature is bound to the exact
     content before it (a shortened earlier message gets a 400), and prompt caching reads a
     byte-stable prefix (an interior edit makes every later turn miss and re-write the whole history
-    at the cache-write rate)."""
+    at the cache-write rate).
+    `stubbed` (the loop's, kept across its turns): the messages stubbed so far; new ones join it
+    only once the history has grown `policy.over_chars` past its size after the last batch (see
+    ElidePolicy)."""
     if _anthropic_history(messages):
         return tuple(messages)
-    out = []
-    for i, m in enumerate(messages):
-        if i in aged and turn - aged[i] > policy.keep_turns:
-            m = (m.model_copy(update={"text": policy.read_stub}) if m.role == "tool"
-                 else _stub_writes(m, policy))
-        out.append(m)
-    return tuple(out)
+    due = {i for i, at in aged.items() if turn - at > policy.keep_turns}
+    if stubbed is None:
+        return _stubbed(messages, due, policy)
+    out = _stubbed(messages, stubbed.at, policy)
+    if due - stubbed.at and _sent_chars(out) > stubbed.base + policy.over_chars:
+        stubbed.at |= due
+        out = _stubbed(messages, stubbed.at, policy)
+        stubbed.base = _sent_chars(out)
+    return out
+
+
+def _stubbed(messages: Sequence[ChatMessage], stub: set[int],
+             policy: ElidePolicy) -> tuple[ChatMessage, ...]:
+    return tuple((m.model_copy(update={"text": policy.read_stub}) if m.role == "tool"
+                  else _stub_writes(m, policy)) if i in stub else m
+                 for i, m in enumerate(messages))
 
 
 FirstNote = Callable[[ToolCall, ToolResult], str]
@@ -191,7 +215,13 @@ def _fold_loads(msgs: list[ChatMessage], rs: "Restart") -> bool:
     del msgs[i:]
     if msgs and msgs[-1].role == "user" and not msgs[-1].tool_calls:
         last = msgs[-1]
-        msgs[-1] = last.model_copy(update={"text": f"{last.text}\n\n{note}"})
+        at = last.text.rfind(rs.anchor) if rs.anchor else -1
+        if at < 0:
+            msgs[-1] = last.model_copy(update={"text": f"{last.text}\n\n{note}"})
+        else:       # the learner's own words stay last (`Restart.anchor`)
+            msgs[-1] = last.model_copy(update={
+                "text": f"{last.text[:at]}{note}\n\n{last.text[at:]}",
+                "stable_prefix": min(last.stable_prefix, at)})
     else:
         msgs.append(ChatMessage(role="user", text=note))
     rs.refresh()
@@ -207,6 +237,7 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
     msgs = list(messages)
     calls: list[LLMCall] = []
     aged: dict[int, int] = {}        # index of a long read result / a write call -> its turn
+    stubbed = Stubbed()              # the aged ones sent as stubs so far (elide)
     executed = nudges = turns = truncated = 0
     last_error: tuple[str, str] | None = None     # (tool, error) of the last counted attempt
     repeats = 0
@@ -362,7 +393,7 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
         choice: Literal["auto", "none"] = (
             "none" if limits.on_cap == "force_answer" and executed >= limits.max_tool_calls
             else "auto")
-        sent = elide(msgs, aged, turns, spec.elide) if spec.elide else tuple(msgs)
+        sent = elide(msgs, aged, turns, spec.elide, stubbed) if spec.elide else tuple(msgs)
         req = spec.sent(spec.request(RequestState(sent, choice, turns, truncated)))
         try:
             # the spec's cancel also aborts the call in flight (llm.deadline), not only the next one

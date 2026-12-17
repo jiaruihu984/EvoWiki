@@ -1,5 +1,7 @@
+import io
 import sys
 import types
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -104,6 +106,17 @@ def test_unknown_extension_lists_supported_formats():
 def test_corrupt_office_file_is_parse_error():
     with pytest.raises(ParseError):
         parse_bytes("pptx", b"not a zip at all", title_hint="x")
+
+
+@pytest.mark.parametrize("kind", ["pptx", "docx", "xlsx"])
+def test_office_zip_that_unpacks_too_big_is_refused_before_parsing(monkeypatch, kind):
+    from evowiki.sources import parse_other
+    monkeypatch.setattr(parse_other, "MAX_UNPACKED_BYTES", 1000)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("word/document.xml", b"\0" * 100_000)
+    with pytest.raises(ParseError, match="解压后过大"):
+        parse_bytes(kind, buf.getvalue(), title_hint="x")
 
 
 def test_pdf_dispatches_to_parse_pdf(monkeypatch):

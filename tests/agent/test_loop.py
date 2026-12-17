@@ -4,10 +4,10 @@ from typing import Any
 import pytest
 
 from evowiki.agent.errors import Cancelled, ToolLimitExceeded
-from evowiki.agent.fence import DATA_NOTE, fence
 from evowiki.agent.loop import LoopResult, ToolFinished, ToolStarted, elide, run_loop
 from evowiki.agent.spec import AgentSpec, ElidePolicy, LoopLimits, RequestState
 from evowiki.agent.tools import ToolContext, ToolResult, ToolSpec
+from evowiki.contracts.fence import DATA_NOTE, fence
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, ToolCall
 from evowiki.llm.gateway import ProviderOutputError
 from evowiki.llm.models import LLMCall
@@ -313,6 +313,20 @@ def test_elide_stubs_old_long_reads():
     assert script.requests[1].messages[2].text == "long result"      # next call: verbatim
     assert script.requests[2].messages[2].text == "STUB"             # two calls later: stub
     assert res.messages[2].text == "long result"                     # history itself untouched
+
+
+def test_elide_waits_for_the_size_and_then_stubs_in_one_batch():
+    policy = ElidePolicy(read_tools=frozenset({"echo"}), write_tools=frozenset(), keep_turns=1,
+                         stub_over=3, read_stub="STUB", write_stub="W", over_chars=100)
+    spec, _ = make_spec(elide=policy)
+    script = Script(reply(tc("echo", text="a" * 12)), reply(tc("echo", text="b" * 12)),
+                    reply(tc("echo", text="c" * 12)), reply(tc("echo", text="d" * 12)),
+                    reply(text="ok"))
+    run(spec, script)
+    tools = [[m.text for m in r.messages if m.role == "tool"] for r in script.requests]
+    assert tools[2] == ["a" * 12, "b" * 12]                     # aged, but the history is short
+    assert tools[3] == ["STUB", "STUB", "c" * 12]               # past the size: all aged at once
+    assert tools[4] == ["STUB", "STUB", "c" * 12, "d" * 12]     # then the prefix stays put
 
 
 def test_elide_stubs_write_bodies_and_keeps_anthropic_history_verbatim():

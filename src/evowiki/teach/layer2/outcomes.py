@@ -18,7 +18,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from evowiki.belief.aspects import AspectConfig, AspectEvent
+from evowiki.belief.aspects import AspectConfig, AspectEvent, TrustedPrereqs
 from evowiki.i18n import current_language
 from evowiki.teach import anchors
 from evowiki.teach.contracts import (
@@ -200,12 +200,13 @@ def _out(ref: ChangeRef, metrics: Sequence[anchors.Sampled], now: datetime) -> O
 
 def outcome_a(ref: ChangeRef, events: Sequence[AspectEvent], base: AspectConfig,
               domain_of: Mapping[str, str], old: InferParams, new: InferParams, *,
-              now: datetime) -> OutcomeOut:
+              now: datetime, trusted: TrustedPrereqs = frozenset()) -> OutcomeOut:
     """pred_logloss + pred_auc of `new` vs `old` on the outcomes after `ref.applied_at` (paired)."""
     since = ref.applied_at
 
     def after(infer: InferParams) -> dict:
-        return {o.event_id: o for o in predict_outcomes(events, base, infer, domain_of)
+        return {o.event_id: o for o in predict_outcomes(events, base, infer, domain_of,
+                                                        trusted=trusted)
                 if since < o.ts <= now}
     o_old, o_new = after(old), after(new)
     ids = sorted(o_old.keys() & o_new.keys(), key=lambda i: (o_old[i].ts, i))

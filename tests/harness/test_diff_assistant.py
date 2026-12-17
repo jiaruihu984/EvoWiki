@@ -114,11 +114,6 @@ def test_h6_is_refused_on_assistant_grounds_not_as_an_out_of_range_dim():
     assert UNMEASURABLE in got and "不在可自动修改的范围内" not in got
 
 
-def test_bot_keys_stay_closed():
-    assert CLOSED in r(KeyOp("H4.bot.max_tool_calls", 3))
-    assert CLOSED in r(KeyOp("H2.bot.suggest", "x"))
-
-
 def test_h4_assistant_raise_limit_applies():
     # the rule, not today's default (20 sits at the key's upper bound): default 6 -> at most 9
     got = refuse(PackDiff((KeyOp("H4.assistant.max_tool_calls", 10),)), HarnessPack(0, {}), {},

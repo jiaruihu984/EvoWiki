@@ -18,13 +18,12 @@ from evowiki.contracts.harness_steps import HookStep, parse_steps
 from evowiki.llm.models import THINKING_PARAM
 from evowiki.llm.usage import Account
 
-Agent = Literal["deep", "assistant", "bot"]
+Agent = Literal["deep", "assistant"]
 
 _LIMITS: dict[str, dict[str, str]] = {
     "deep": {"max_tool_calls": "H4.deep.max_tool_calls", "max_nudges": "H4.deep.max_nudges",
              "max_truncated": "H4.deep.max_truncated"},
     "assistant": {"max_tool_calls": "H4.assistant.max_tool_calls"},
-    "bot": {"max_tool_calls": "H4.bot.max_tool_calls", "max_nudges": "H4.bot.max_nudges"},
 }
 _ELIDE = {"deep": ("H5.deep.keep_reads", "H5.deep.stub_over"),
           "assistant": ("H5.assistant.read_keep_calls", "H5.assistant.read_stub_over")}
@@ -182,7 +181,7 @@ def chain(pack: HarnessPack, step: Literal["deep.plan", "deep.write"],
     return got
 
 
-def account_for(pack: HarnessPack, step: Literal["assistant.turn", "bot.plan"],
+def account_for(pack: HarnessPack, step: Literal["assistant.turn"],
                 base: Account | None) -> Account | None:
     """base (same object) when unset or base is None; else base with the H10 tier pin."""
     tier = _tier(pack, step)

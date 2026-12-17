@@ -44,6 +44,12 @@ _NOT_DONE = re.compile(r"没|未|不是|可以|能|想|打算|建议|需要|应�
 # 「好，改回来」: the same claim said as an agreement
 _ACK = re.compile(r"(?:好的?|行|嗯|OK)[，,](?:改|撤|记|删|设|关|加)")
 _DRAFT = re.compile(r"草稿|生成")
+# a clause whose subject is code, a command or a mechanism explains what that thing does
+# (「merge 已经把两个分支合并了」「这段代码生成了新列表」), not what the assistant did
+_EXPLAINS = re.compile(
+    rf"\s*(?:(?:执行|运行|调用)\s*)?(?:[A-Za-z_][\w.]*(?:\(\))?\s*)+(?=已|把|将|会|{_VERBS})|"
+    r"\s*(?:这段|这个|这行|这条|该|此)?(?:代码|函数|方法|命令|程序|脚本|算法|语句|循环|模型|梯度|"
+    r"编译器|解释器|数据库|服务器|浏览器)")
 _BLOCKQUOTE = re.compile(r"^\s*>.*$", re.MULTILINE)
 _SENTENCE = re.compile(r"[^。！？!?\n]+[。！？!?]?")
 _CLAUSE = re.compile(r"[，,：:；;（()）—]+")
@@ -133,6 +139,7 @@ def claim_in(text: str, *, drafted: bool = False) -> str | None:
             return sent
         for clause in _clauses(sent):
             if (_OPEN.search(clause) or _NOT_DONE.search(clause) or _EN_NOT.search(clause)
+                    or _EXPLAINS.match(clause)
                     or (drafted and (_DRAFT.search(clause) or _EN_DRAFT.search(clause)))):
                 continue
             done = any(not _NOT_COMPLETED.search(clause[:match.start()]) for match in _DONE.finditer(clause))

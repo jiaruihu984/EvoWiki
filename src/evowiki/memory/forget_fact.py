@@ -21,6 +21,7 @@ from typing import Any
 
 from evowiki.actions.ledger import ActionRefused, register_undo
 from evowiki.store.bot import MEMORY_FORGET_KIND, ActionRow
+from evowiki.store.locks import xact_lock
 
 KIND = MEMORY_FORGET_KIND
 EPISODE = "episode"
@@ -88,7 +89,7 @@ class MemoryForgetExecutor:
         with self._pool.connection() as conn, conn.transaction():
             from evowiki.memory.forget import suppress_sources
 
-            conn.execute("select pg_advisory_xact_lock(hashtext('memory:user:' || %s))", (user_id,))
+            xact_lock(conn, "memory:user:" + user_id)
             hits = fact_hits(self._store, user_id, words)
             cards = waiting_cards(self._ledger, user_id, words)
             # Already rejected cards can still be owned by another reversible forget.
@@ -124,7 +125,7 @@ class MemoryForgetExecutor:
         from evowiki.memory.forget import _invalidate_derived
         from evowiki.store.db import fetch_all
 
-        conn.execute("select pg_advisory_xact_lock(hashtext('memory:user:' || %s))", (user_id,))
+        xact_lock(conn, "memory:user:" + user_id)
         nodes = [r["node"] for r in fetch_all(conn,
             "delete from memory_suppression_closure where user_id=%s and owner=%s returning node",
             (user_id, action.action_id))]

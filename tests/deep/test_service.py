@@ -343,8 +343,13 @@ def test_page_order_places_chains_and_shared_anchors():
     assert page_order(["s1", "s2"], written) == ["t1", "t2", "s1", "a", "b", "s2", "x", "y"]
 
 
-def test_old_reads_and_write_bodies_are_stubbed_in_the_history(env):
+def test_old_reads_and_write_bodies_are_stubbed_in_the_history(env, monkeypatch):
+    from dataclasses import replace
+
+    from evowiki.deep import agent
     from evowiki.deep.tools import READ_STUB, WRITE_STUB
+    # a short history stubs too (in use, stubbing waits for ELIDE_OVER_CHARS)
+    monkeypatch.setattr(agent, "WRITER_ELIDE", replace(agent.WRITER_ELIDE, over_chars=0))
     pid = organized(env)
     long = "长正文。" * 200
     reads = [turn(call("read_spec", i, part="exemplar", offset=0)) for i in range(2, 6)]

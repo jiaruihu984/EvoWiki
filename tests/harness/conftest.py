@@ -32,7 +32,7 @@ class Out(BaseModel):
 
 
 def request() -> LLMRequest:
-    return LLMRequest(purpose="goals.intake", prompt_version="intake@v30",
+    return LLMRequest(purpose="goals.enter", prompt_version="intake@v30",
                       subject="s", system="只回复 JSON。⟦g:decompose⟧系统里的规则。⟦/g⟧",
                       prompt="目标：x\n⟦g:decompose⟧1. 说具体。⟦/g⟧\n只回复 JSON。")
 

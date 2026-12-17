@@ -39,6 +39,7 @@ from evowiki.conversation.lineage import answer_artifact
 from evowiki.conversation.session import PAGE_TAPS, Entry, SessionInfo, SessionStore, latest_ratings
 from evowiki.goals.review import Grade
 from evowiki.store.artifacts import is_artifact_id
+from evowiki.store.locks import try_xact_lock
 from evowiki.teach.contracts import FeedbackChip, Signal, SignalKind
 from evowiki.wikiapp.events import SignalRecorded, WikiEvent
 from evowiki.wikiapp.repo import Commit, Repo, WikiInvalid
@@ -122,9 +123,7 @@ def record_complaint(repo: Repo, user_id: str, *, problem: str, quote: str,
     def handoff(conn):
         if conn is None:
             return
-        got = conn.execute('select pg_try_advisory_xact_lock(hashtext(%s)) as ok',
-                           ('memory:user:' + user_id,)).fetchone()
-        if not got['ok']:
+        if not try_xact_lock(conn, 'memory:user:' + user_id):
             raise ForgetBusy('memory is changing; retry the complaint')
         if not sources_visible(conn, user_id, sources):
             raise ForgetBusy('complaint source is no longer available')

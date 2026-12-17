@@ -9,7 +9,7 @@ from evowiki.agent.tools import Tool
 from evowiki.assistant.tools.memory import ReadPastTurnTool, SearchMemoryTool
 from evowiki.assistant.tools.propose import ProposePageEditTool
 from evowiki.assistant.tools.run_python import RunPythonTool
-from evowiki.assistant.tools.search_wiki import ContentSearch, SearchWikiTool, VectorContentSearch
+from evowiki.assistant.tools.search_wiki import SearchWikiTool
 from evowiki.assistant.tools.web_search import SearchProvider, TavilyProvider, WebSearchTool
 from evowiki.forge.sandbox import Sandbox
 from evowiki.goals.contracts import KView
@@ -20,12 +20,11 @@ from evowiki.sources.fetch_url import Fetcher, FetchUrlTool
 from evowiki.sources.reader import SourceReader
 
 __all__ = [
-    "VectorContentSearch",
     "build_tools",
 ]
 
 
-def build_tools(*, pages: PageStore, kview: KView, content: ContentSearch | None = None,
+def build_tools(*, pages: PageStore, kview: KView,
                 search: SearchProvider | None = None, fetcher: Fetcher | None = None,
                 names: Mapping[str, str] | None = None,
                 more: Sequence[Tool] = (),
@@ -41,13 +40,12 @@ def build_tools(*, pages: PageStore, kview: KView, content: ContentSearch | None
     the result must never be cached across users or turns (read_k would show stale or another
     user's K). `pages` is scoped by `ctx.user_id` at call time.
 
-    What F1 still supplies: `content` — a VectorContentSearch holds a psycopg connection, so give
-    it a per-turn connection (taken from the pool for the turn, returned after); `search` — omitted
+    What F1 still supplies: `search` — omitted
     means Tavily from TAVILY_API_KEY (unset → web_search returns an explicit error); `fetcher` —
     omitted means the guarded UrlFetcher; `names` — concept id → display name for read_k. Network
     control (confirming calls that carry page text, a per-turn network cap) is also F1's."""
     tools: list[Tool] = [
-        SearchWikiTool(pages, content),
+        SearchWikiTool(pages),
         ReadPageTool(pages),
         ReadKTool(kview, names),
         WebSearchTool(search or TavilyProvider.from_env()),

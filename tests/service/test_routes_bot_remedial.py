@@ -50,8 +50,7 @@ def test_wrong_answers_card_to_page_assistant_over_http(client, services, tmp_pa
     gw = Gateway(GatewayConfig(generator=ref, verifier=ref, allow_single_provider=True),
                  CallLog(tmp_path / "calls.jsonl"), mode="record",
                  providers={"scripted": ScriptedChatProvider("scripted", reply)})
-    services.assistant = build_assistant(services.pool, gw, services.ctx.content,
-                                         services.embedder, services.clock, ids)
+    services.assistant = build_assistant(services.pool, gw, services.embedder, services.clock, ids)
     response = client.patch("/usage/settings", headers=H("u1"), json={"confirm_budget": True})
     assert response.status_code == 200, response.text
     response = client.get(f"/wiki/pages/{action['page_id']}", headers=H("u1"))

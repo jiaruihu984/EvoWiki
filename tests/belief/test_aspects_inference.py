@@ -28,7 +28,7 @@ def chain() -> AspectK:
 
 def see(k, eid, cell, pol, strength=1.0):
     k.apply(Observe(event_id=eid, ts=T0, observation=Observation(
-        cell=cell, polarity=pol, strength=strength, kind="quiz", evidence_ref="ev")))
+        cell=cell, polarity=pol, strength=strength, kind="quiz", evidence_ref=f"ev:{eid}")))
 
 
 def test_within_concept_coupling():
@@ -109,7 +109,7 @@ def test_hops_skip_undefined_prereqs_and_cycles_stay_bounded():
                           prereqs=("x",)))
     see(k, "o", "x.procedure", "+")
     assert k.belief("y.term", T0).inferred_pos == pytest.approx(0.5)
-    assert k.belief("x.term", T0).inferred_pos == pytest.approx(0.3 + 0.25)  # within + hop 2
+    assert k.belief("x.term", T0).inferred_pos == pytest.approx(0.3)  # within; the cycle adds nothing
 
 
 def test_revoke_event_round_trips_through_adapter_and_rejection_leaves_state():
@@ -180,9 +180,9 @@ def test_a_prereq_verified_later_carries_earlier_evidence():
     log = [DefineConcept(event_id="dA", ts=T0, concept_id="A", aspects=tuple(Aspect)),
            DefineConcept(event_id="dB", ts=T0, concept_id="B", aspects=tuple(Aspect)),
            Observe(event_id="miss", ts=T0, observation=Observation(
-               cell="A.notation", polarity="-", strength=1.0, kind="quiz", evidence_ref="ev")),
+               cell="A.notation", polarity="-", strength=1.0, kind="quiz", evidence_ref="ev:miss")),
            Observe(event_id="hit", ts=T0, observation=Observation(
-               cell="B.procedure", polarity="+", strength=1.0, kind="quiz", evidence_ref="ev"))]
+               cell="B.procedure", polarity="+", strength=1.0, kind="quiz", evidence_ref="ev:hit"))]
 
     def replay(trusted, extra=()):
         k = AspectK(cfg, trusted=trusted)

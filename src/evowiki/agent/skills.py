@@ -191,6 +191,7 @@ class ReadRefTool:
             if left or (out and sum(map(len, out)) + len(text) > READ_REF_CHARS):
                 left.append(n)
             else:
-                out.append(text[:READ_REF_CHARS])
+                out.append(text if len(text) <= READ_REF_CHARS else
+                           text[:READ_REF_CHARS] + f"\n（{n} 太长，后面 {len(text) - READ_REF_CHARS} 字没有读到）")
         more = f"\n\n（太长，这些下次再读：{'、'.join(left)}）" if left else ""
         return ToolResult(content="\n\n".join(out) + more)

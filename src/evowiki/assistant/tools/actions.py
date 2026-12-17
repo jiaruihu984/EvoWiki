@@ -65,6 +65,7 @@ from evowiki.assistant.tools.items import ItemArg, ItemRefused, checked_item
 from evowiki.bot.bot_schemas import GOAL_RESULT, section_of
 from evowiki.bot.executors_assistant import GOAL_NOT_STARTED, SCOPES, path_fingerprint
 from evowiki.bot.executors_graph import graph_fingerprint
+from evowiki.contracts.fence import defuse
 from evowiki.goals.itemflaws import near_duplicate
 from evowiki.goals.profile_note import FACT_SECTIONS, scoped_line
 from evowiki.i18n import tr
@@ -2502,7 +2503,7 @@ class AddSourceTool:
         except ImportFailed as e:
             return fail(URL_FAILED if e.fetch else f"资料没加成：{e}")
         # the title may come from the fetched page: material data, shown after the note
-        title = clip(" ".join(got.title.split()), TITLE_CHARS).replace("\n", " ")
+        title = defuse(clip(" ".join(got.title.split()), TITLE_CHARS).replace("\n", " "))
         named = f"\n{SOURCE_CONTENT_NOTE}\n资料标题：{title}" if title else ""
         if got.status == "failed":
             return fail(f"资料没读成：{got.error or '读不了'}（source_id={got.source_id}）{named}")

@@ -149,8 +149,37 @@ export interface FrameOptions {
 }
 export interface BlockFrame { retheme(): void; stop(): Promise<void> }
 
-const heights = new Map<string, number>();
-const strikes = new Map<string, number>();
+/** cyrb53: a 53-bit hash of the fence text, so a remembered block costs a number, not its whole source. */
+function blockKey(source: string): number {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < source.length; i++) {
+    const c = source.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+}
+
+/** Per-block numbers for this session, keyed by the fence text's hash; the least recently used go past MAX_REMEMBERED. */
+const MAX_REMEMBERED = 500;
+class BlockMemo {
+  private readonly m = new Map<number, number>();
+  get(source: string): number | undefined {
+    const k = blockKey(source), v = this.m.get(k);
+    if (v !== undefined) { this.m.delete(k); this.m.set(k, v); }
+    return v;
+  }
+  set(source: string, v: number): void {
+    const k = blockKey(source);
+    this.m.delete(k); this.m.set(k, v);
+    if (this.m.size > MAX_REMEMBERED) this.m.delete(this.m.keys().next().value!);
+  }
+  delete(source: string): void { this.m.delete(blockKey(source)); }
+  clear(): void { this.m.clear(); }
+}
+const heights = new BlockMemo();
+const strikes = new BlockMemo();
 /** The height this block's frame last reported (by fence text), null when it never drew: a remount reserves it. */
 export const knownHeight = (source: string): number | null => heights.get(source) ?? null;
 /** 重新加载 on a block left as text: its hangs are forgotten, so its next frame starts. */

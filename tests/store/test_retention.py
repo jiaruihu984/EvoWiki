@@ -294,7 +294,7 @@ def test_retention_waits_for_a_sink_write_in_flight(pool):
     """A sink that reused an existing text has not written its step yet: retention must not run
     past it (it would delete the text the step is about to point at)."""
     with pool.connection() as sink_conn:
-        sink_conn.execute("select pg_advisory_xact_lock_shared(hashtext('trace:prune'))")
+        sink_conn.execute("select pg_advisory_xact_lock_shared(hashtextextended('trace:prune', 0))")
         with pool.connection() as conn:
             conn.execute("set lock_timeout = '300ms'")
             conn.commit()
@@ -361,8 +361,12 @@ def test_policy_from_env():
 def test_the_job_reports_its_run(pool):
     from evowiki.service import retention_job
     _call(pool, "c1", OLD_META)
+    with pool.connection() as conn:
+        assert retention.last_committed(conn) is None
     out = retention_job.apply(pool, POLICY, now=NOW, requested_by="test")
     assert out["counts"]["delete:llm_call"] == 1 and json.dumps(out)
+    with pool.connection() as conn:
+        assert retention.last_committed(conn) is not None      # the hourly check skips until stale
 
 
 # --- DBOS's records ---------------------------------------------------------------------------

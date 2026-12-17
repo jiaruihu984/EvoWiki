@@ -136,6 +136,12 @@ def add_source(pool: ConnectionPool, runs: SourceRuns, uid: str, *, fetcher: Fet
     now = clock()
     created = False
     rerun: ImportJob | None = None
+    pictured = None
+    if kind in ("pdf", "pptx"):
+        # the same file again: its picture check may be newer than the row (read outside the lock)
+        with pool.connection() as conn:
+            if store.find_by_sha(conn, uid, sha) is not None:
+                pictured = image_pages_of(kind, data)
     with user_writer(pool, uid) as tx:
         row = store.find_by_sha(tx.conn, uid, sha)
         before = [] if row is None else store.uses_of(tx.conn, uid, row.source_id)
@@ -147,8 +153,7 @@ def add_source(pool: ConnectionPool, runs: SourceRuns, uid: str, *, fetcher: Fet
                             updated_at=now, deleted_at=None, title_source=title_source)
             store.insert_source(tx.conn, row, data, mime)
             created = True
-        pictured = image_pages_of(kind, data) if not created and kind in ("pdf", "pptx") else None
-        if pictured is not None:                           # the check may be newer than the row
+        if pictured is not None and not created:
             store.set_text_first(tx.conn, uid, row.source_id, text_first=row.text_first,
                                  imprecise_pages=list(row.imprecise_pages), image_pages=pictured)
         if use is None and not created and material_uses.ask_only(before):

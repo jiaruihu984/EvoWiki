@@ -14,7 +14,7 @@ What code checks, per candidate (the reason it is dropped in brackets):
   0. a preference / about_me, or a page / goal decision (remember_preference with that scope),
      the same message's remember tool wrote in that turn [already_landed].
   1. evidence: every message is found (`find_message`) [evidence_missing] and is this user's
-     [evidence_foreign]; a user message's quote is verbatim in it (`verify_quote`)
+     [evidence_foreign]; a user message's quote is in it, punctuation aside (`verify_quote`)
      [quote_mismatch]; at least one is in this segment [evidence_missing]. Others may be his
      earlier messages, of this or another session. An answer a forgotten session's content
      reached reads as forget.PLACEHOLDER: it is not shown and backs nothing [evidence_removed].
@@ -29,8 +29,8 @@ What code checks, per candidate (the reason it is dropped in brackets):
      model's pick [no_content when there is none]. A decision that says what a preference landed
      in this run says (same message of his, close text) is left to that preference, which goes to
      S3 [same_as_preference]. The other way round, by scope: a preference from a message of his
-     that also backs a kept page / goal / concept decision is that decision, not a rule for
-     every page (S3 keeps no page rule either) [same_as_decision].
+     that also backs a kept page / goal / concept decision and says what it says (close text) is
+     that decision, not a rule for every page (S3 keeps no page rule either) [same_as_decision].
   4. open_question: a user message backs it [not_from_user].
   5. a forgotten item (`memory_suppression`) of the same kind shares an evidence message
      [suppressed].
@@ -44,8 +44,9 @@ What code checks, per candidate (the reason it is dropped in brackets):
      only from a message on that page): it goes out of force, nothing replacing it, and a decision
      from the same message that supersedes nothing is dropped [withdrawn_without_replacement].
   9. scope: the model's scope_type; a page decision's id is the page its message was on, another
-     page id is dropped [foreign_page_scope]; a page scope with no page, or a preference /
-     about_me not global, is [bad_scope].
+     page id is dropped [foreign_page_scope]; a goal / concept decision or question without an id
+     (the model is shown none) stays on the page it was said on; a page, goal or concept scope
+     with no page, or a preference / about_me not global, is [bad_scope].
   8. supersedes / resolves name an active item of the same user, kind and scope, else the
      candidate is dropped [bad_status_target].
 
@@ -97,7 +98,7 @@ from evowiki.memory.store import (
 )
 from evowiki.memory.turns import verify_quote
 from evowiki.retrieval.embed import Embedder
-from evowiki.teach.textsim import bigram_jaccard, jaccard, normalize
+from evowiki.teach.textsim import bigram_jaccard, jaccard, negations, normalize
 
 CONSOLIDATE_PURPOSE = "assistant.consolidate"
 CONSOLIDATE_PROMPT_VERSION = "consolidate@v17"   # v17: turns are data, resolves, a question is not a decision
@@ -328,8 +329,10 @@ def _already_landed(c: Candidate, evs: Sequence[_Ev], entries: Sequence[Entry]) 
         if e.type == "user":
             said = e.payload.get("message_id")
         elif e.type == "tool" and said in mine and e.payload.get("name") == tool and e.payload.get("ok"):
-            got = _chars(str((e.payload.get("args") or {}).get("text") or ""))
-            if got and want and len(got & want) / min(len(got), len(want)) >= SAME_CHARS:
+            text = str((e.payload.get("args") or {}).get("text") or "")
+            got = _chars(text)
+            if (got and want and len(got & want) / min(len(got), len(want)) >= SAME_CHARS
+                    and negations(text) == negations(c.content)):     # 「不要只举例子」 ≠ 「举例子」
                 return True
     return False
 
@@ -382,14 +385,14 @@ def unconsolidated(entries: Sequence[Entry], through: int) -> bool:
 
 def candidate_scope(c: Candidate, page_id: str | None = None) -> MemoryScope | None:
     """The candidate's scope; a page scope without an id is the page of the message that backs it.
-    A decision or question of a goal or concept without an id (the model is shown none) stays, as
-    a global item: its text names it; a page scope with no page is none. A preference / about_me
-    is global or nothing."""
+    A decision or question of a goal or concept without an id (the model is shown none) stays on
+    the page it was said on: never widened to every page; with no page it is none. A page scope
+    with no page is none. A preference / about_me is global or nothing."""
     if c.kind in LANDING_TOOLS and c.scope_type != "global":
         return None
     sid = c.scope_id or (page_id if c.scope_type == "page" else None)
     if sid is None and c.scope_type in ("goal", "concept") and c.kind in ("decision", "open_question"):
-        return MemoryScope(scope_type="global")
+        return MemoryScope(scope_type="page", scope_id=page_id) if page_id else None
     try:
         return MemoryScope(scope_type=c.scope_type,
                            scope_id=None if c.scope_type == "global" else sid)
@@ -490,7 +493,7 @@ def consolidate(state: SessionState, *, sessions: SessionStore, store: MemorySto
     changes: list[StatusChange] = []
     prefs: list[tuple[set[str], str]] = []    # landed / waiting preferences: his messages, text
     questions = [i.content for i in active if i.kind == "open_question"]   # the same question is one card
-    local: set[str] = set()                   # his messages behind kept non-global decisions
+    local: list[tuple[set[str], str]] = []    # kept non-global decisions: his messages, text
     withdrawals: dict[str, dict[str, str]] = {}   # withdrawn item id -> his message id -> quote
     for withdrawal in parsed.withdrawn:
         old = by_id.get(withdrawal.item_id)
@@ -508,6 +511,7 @@ def consolidate(state: SessionState, *, sessions: SessionStore, store: MemorySto
     for c in sorted(parsed.items, key=_order):
         evs = _check_evidence(c, user_id=uid, session_id=sid, sessions=sessions,
                               in_range=in_range)
+        written = c                 # as the model wrote it: an about_me's 「topic：」 is not his words
         if c.kind == "about_me":
             c = c.model_copy(update={"content": scoped_line(c.topic, c.content)})
         if not isinstance(evs, str):
@@ -515,7 +519,7 @@ def consolidate(state: SessionState, *, sessions: SessionStore, store: MemorySto
         reason = evs if isinstance(evs, str) else None
         if reason is None and not any(x.in_range for x in evs):
             reason = "evidence_missing"
-        if reason is None and _unbacked(c, evs):
+        if reason is None and _unbacked(written, evs):
             reason = "unbacked"
         if reason is None and _already_landed(c, evs, entries):
             reason = "already_landed"
@@ -531,9 +535,10 @@ def consolidate(state: SessionState, *, sessions: SessionStore, store: MemorySto
             if reason is None and any(mine & ids and jaccard(c.content, text) >= SAME_AS_PREF
                    for ids, text in prefs):
                 reason = "same_as_preference"
-        if reason is None and c.kind == "preference" and any(
-                x.ref.role == "user" and x.ref.message_id in local for x in evs):
-            reason = "same_as_decision"
+        if reason is None and c.kind == "preference":
+            mine = {x.ref.message_id for x in evs if x.ref.role == "user"}
+            if any(mine & ids and jaccard(c.content, text) >= SAME_AS_PREF for ids, text in local):
+                reason = "same_as_decision"
         if reason is None and c.kind == "open_question":
             if any(jaccard(c.content, q) >= SAME_AS_PREF for q in questions):
                 reason = "same_question"
@@ -606,7 +611,7 @@ def consolidate(state: SessionState, *, sessions: SessionStore, store: MemorySto
                     pending_action_id=landed.pending_action_id if landed else None)
         items.append(item)
         if c.kind == "decision" and scope.scope_type != "global":
-            local.update(x.ref.message_id for x in evs if x.ref.role == "user")
+            local.append(({x.ref.message_id for x in evs if x.ref.role == "user"}, c.content))
         for target, status in ((c.supersedes, "superseded"), (c.resolves, "resolved")):
             old = by_id.get(target) if target else None
             if (old is not None and old.kind == c.kind and old.scope_type == scope.scope_type

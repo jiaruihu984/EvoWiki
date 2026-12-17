@@ -40,7 +40,7 @@ from evowiki.llm.usage import Account
 log = logging.getLogger("evowiki.deep.scene")
 
 PURPOSE = "deep.scene"
-PROMPT_VERSION = "scene@v6"   # v6: grid has only columns + gap, the look criteria match visual.py, points only when given, language rule only at the end
+PROMPT_VERSION = "scene@v7"   # v7: the language rule is a trailing message, not appended to the last one; v6: grid has only columns + gap, the look criteria match visual.py, points only when given, language rule only at the end
 REPAIR = "没过检查：{why}\n改好后按原来的格式输出完整的几段。"
 REVISE = ("\n\n这一段已经有一张图（编译后的 JSON）：\n{block}\n要改的地方：{change}\n"
           "其余尽量不动，用标记按原来的格式写出修改后的完整几段（如果仍有和正文对不上的地方再写 <conflict>）。")

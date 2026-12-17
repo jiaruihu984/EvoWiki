@@ -8,6 +8,7 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from evowiki.store.db import fetch_all, fetch_one
+from evowiki.store.locks import xact_lock
 
 MAX_FAILED = 5
 
@@ -90,7 +91,7 @@ def list_summaries(conn: Any, user_id: str, kind: str) -> list[Summary]:
 def publish(conn: Any, user_id: str, kind: str, key: str, *, expected_version: int,
             payload: dict, watermarks: dict, sources: Sequence[str], fingerprint: str,
             now: datetime) -> bool:
-    conn.execute("select pg_advisory_xact_lock(hashtext(%s))", ('memory:user:' + user_id,))
+    xact_lock(conn, "memory:user:" + user_id)
     if not sources_visible(conn, user_id, sources):
         return False
     row = fetch_one(conn, "select version from dream_summary where user_id=%s and kind=%s "

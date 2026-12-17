@@ -94,8 +94,7 @@ def test_assistant_end_to_end_over_postgres(services, tmp_path):
 
     gw = Gateway(CFG, CallLog(tmp_path / "c.jsonl"), mode="record", providers={
         "scripted": ScriptedChatProvider("scripted", lambda m, r: next(outs), complete=complete)})
-    services.assistant = build_assistant(services.pool, gw, services.ctx.content,
-                                         services.embedder, FixedClock(NOW), ids)
+    services.assistant = build_assistant(services.pool, gw, services.embedder, FixedClock(NOW), ids)
 
     r = client.post("/assistant/sessions", json={"page_id": pid}, headers=H("u1"))
     assert r.status_code == 200, r.text
@@ -189,8 +188,7 @@ def test_attachment_turn_over_postgres(services, tmp_path):
         store.add_use(conn, "u1", "src1", "ask", session_id=None, now=NOW)
     prov = ScriptedChatProvider("scripted", lambda m, r: ChatTurn(text="讲的是向量。"))
     gw = Gateway(CFG, CallLog(tmp_path / "c.jsonl"), mode="record", providers={"scripted": prov})
-    services.assistant = build_assistant(services.pool, gw, services.ctx.content,
-                                         services.embedder, FixedClock(NOW), Ids())
+    services.assistant = build_assistant(services.pool, gw, services.embedder, FixedClock(NOW), Ids())
     sid = client.post("/assistant/sessions", json={}, headers=H("u1")).json()["session_id"]
     r = client.post(f"/assistant/sessions/{sid}/messages", json={"attachments": ["src1"]},
                     headers=H("u1"))
@@ -232,8 +230,7 @@ def test_asking_with_an_old_attachment_makes_it_young_again(services, tmp_path):
         store.add_use(conn, "u1", "src1", "ask", session_id="chat-old", now=old)
     prov = ScriptedChatProvider("scripted", lambda m, r: ChatTurn(text="讲的是向量。"))
     gw = Gateway(CFG, CallLog(tmp_path / "c.jsonl"), mode="record", providers={"scripted": prov})
-    services.assistant = build_assistant(services.pool, gw, services.ctx.content,
-                                         services.embedder, FixedClock(NOW), Ids())
+    services.assistant = build_assistant(services.pool, gw, services.embedder, FixedClock(NOW), Ids())
     sid = client.post("/assistant/sessions", json={}, headers=H("u1")).json()["session_id"]
     r = client.post(f"/assistant/sessions/{sid}/messages",
                     json={"text": "讲了什么", "attachments": ["src1"]}, headers=H("u1"))

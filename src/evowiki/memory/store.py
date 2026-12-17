@@ -23,6 +23,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict
 from evowiki.contracts.memory import EvidenceRef, ItemKind, ItemStatus, Provenance, ScopeType
 from evowiki.retrieval.embed import Embedder
 from evowiki.store.db import StateConflict, fetch_all, fetch_one
+from evowiki.store.locks import xact_lock
 
 if TYPE_CHECKING:
     from evowiki.memory.forget import Hidden
@@ -482,7 +483,7 @@ class PgMemoryStore:
         from evowiki.memory.forget import hidden_of
         with self._pool.connection() as conn, conn.transaction():
             lock_consolidation(conn, session_id)
-            conn.execute("select pg_advisory_xact_lock(hashtext('memory:user:' || %s))", (user_id,))
+            xact_lock(conn, "memory:user:" + user_id)
             h = hidden_of(conn, user_id)
             yield (not h.paused and not h.session(session_id)
                    and not any(h.episode(e.session_id or session_id, e.message_id)
@@ -661,7 +662,7 @@ class PgMemoryStore:
                 raise LookupError(f"unknown assistant session {session_id}")
             uid = row["user_id"]
             lock_consolidation(conn, session_id)
-            conn.execute("select pg_advisory_xact_lock(hashtext('memory:user:' || %s))", (uid,))
+            xact_lock(conn, "memory:user:" + uid)
             lock_session(conn, session_id)
             h = hidden_of(conn, uid)
             if h.paused or h.session(session_id) or any(h.item(it) for it in items):

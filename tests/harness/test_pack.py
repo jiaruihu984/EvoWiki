@@ -46,7 +46,7 @@ def test_h2_name_outside_the_tool_registry_is_refused(name):
 
 
 def test_h2_names_of_the_registry_are_accepted():
-    for name in ("H2.deep.place_component", "H2.assistant.search_wiki.query", "H2.bot.no_action"):
+    for name in ("H2.deep.place_component", "H2.assistant.search_wiki.query"):
         assert validate(name, "说明") == "说明"
 
 

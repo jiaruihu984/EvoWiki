@@ -19,17 +19,13 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from psycopg_pool import ConnectionPool
-
 from evowiki.actions.ledger import STALE_DETAIL
 from evowiki.agent import durable
 from evowiki.agent.tools import ProposalDraft, Tool
 from evowiki.assistant.ports import PageSectionView, PageView
-from evowiki.assistant.tools import VectorContentSearch, build_tools
-from evowiki.assistant.tools.search_wiki import ContentSearch, SegmentHit
+from evowiki.assistant.tools import build_tools
 from evowiki.assistant.tools.web_search import SearchProvider
 from evowiki.belief.aspects import AspectK
-from evowiki.content.loaded import LoadedContent
 from evowiki.conversation.session import SessionInfo
 from evowiki.goals.context import PageDigest, page_summary_of
 from evowiki.goals.contracts import Band, PageOutline, SectionRole, SectionText
@@ -50,7 +46,6 @@ from evowiki.goals.observe import k_text
 from evowiki.goals.page_reader import UnwrittenPage, WikiPage, check_status_lines
 from evowiki.goals.page_update import DraftOp, _keep_untouched, apply_ops
 from evowiki.plain_text import norm_name
-from evowiki.retrieval.embed import Embedder
 from evowiki.sources.fetch_url import Fetcher
 from evowiki.sources.reader import SourceReader
 from evowiki.store.users import UnknownUser
@@ -263,18 +258,6 @@ class WikiData:
                      for n in hits[:NAMED_NODES_MAX])
 
 
-class PooledContentSearch:
-    """`ContentSearch` that takes a pool connection for each search and returns it right after
-    (F2's VectorContentSearch holds one connection; a turn never keeps one open)."""
-
-    def __init__(self, pool: ConnectionPool, content: LoadedContent, embedder: Embedder):
-        self._pool, self._content, self._embedder = pool, content, embedder
-
-    def search(self, query: str, k: int) -> Sequence[SegmentHit]:
-        with self._pool.connection() as conn:
-            return VectorContentSearch(conn, self._content, self._embedder).search(query, k)
-
-
 class WikiTools:
     """Per-turn tool factory (`TurnDeps.tools`): F2's six tools for one user at the turn's start,
     with that user's K. Built fresh on every call. With `actions` (a ledger) the turn also gets the
@@ -282,12 +265,12 @@ class WikiTools:
     (drafts through the Bot ledger) (assistant-actions Task 5); with `sources`
     also the three materials tools; with `memory` the three memory tools."""
 
-    def __init__(self, repo: Repo, *, content: ContentSearch | None = None,
+    def __init__(self, repo: Repo, *,
                  search: SearchProvider | None = None, fetcher: Fetcher | None = None,
                  actions: "ActionDeps | None" = None, pool: Any = None,
                  sources: SourceReader | None = None, sandbox: Any = None,
                  memory: Any = None):
-        self._repo, self._content, self._search, self._fetcher = repo, content, search, fetcher
+        self._repo, self._search, self._fetcher = repo, search, fetcher
         self._sources, self._sandbox, self._memory = sources, sandbox, memory
         self._pages = WikiPages(repo)
         self._actions, self._pool = actions, pool
@@ -297,7 +280,7 @@ class WikiTools:
         load. The tools' own reads (wiki search, web search, fetch, page reads, the read / action /
         quiz tools, and the materials reads list_sources / read_source / search_source) happen in
         `Tool.run`, which the loop runs as a step; nothing is read at construction but this."""
-        return WikiTools(DurableRepo(self._repo), content=self._content, search=self._search,
+        return WikiTools(DurableRepo(self._repo), search=self._search,
                          fetcher=self._fetcher, actions=self._actions, pool=self._pool,
                          sources=self._sources,
                          sandbox=self._sandbox, memory=self._memory)
@@ -320,7 +303,7 @@ class WikiTools:
 
     def __call__(self, info: SessionInfo, now: datetime) -> Sequence[Tool]:
         snap = self._repo.load(info.user_id)
-        return tuple(build_tools(pages=self._pages, kview=snap.kview(now), content=self._content,
+        return tuple(build_tools(pages=self._pages, kview=snap.kview(now),
                                  search=self._search, fetcher=self._fetcher,
                                  names=_names(snap.state), more=self._more(now),
                                  sources=self._sources, sandbox=self._sandbox,

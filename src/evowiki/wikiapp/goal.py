@@ -1361,7 +1361,13 @@ def _scope_for(state: WikiState, m: GoalMap, node: MapNode) -> IntakeScope:
     return IntakeScope(goal=f"{m.goal} · {node.name}", region_id=node.id, region_name=node.name,
                        scope=_covers(state, node), parent_goal=m.goal,
                        siblings=tuple((n.name, _covers(state, n)) for n in level),
-                       ancestors=_ancestry(m, node))
+                       ancestors=_ancestry(m, node), foreign=_foreign(state, m))
+
+
+def _foreign(state: WikiState, m: GoalMap) -> tuple[str, ...]:
+    """Node ids on other goals' maps and not on `m` (IntakeScope.foreign)."""
+    own = {n.id for n in m.nodes}
+    return tuple(sorted({n.id for g in state.maps.values() if g is not m for n in g.nodes} - own))
 
 
 def _estimate_words(m: GoalMap, node: MapNode) -> tuple[str, ...]:

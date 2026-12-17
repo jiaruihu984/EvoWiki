@@ -631,22 +631,29 @@ def _mark_split(msg: dict[str, Any], stable: int, *, mark_tail: bool = True) -> 
 
 
 def cache_marked_messages(messages: list[dict[str, Any]],
-                          stable: int = 0, *, max_breakpoints: int = 3) -> list[dict[str, Any]]:
+                          stable: int = 0, *, max_breakpoints: int = 3,
+                          transient_tail: bool = False) -> list[dict[str, Any]]:
     """Breakpoints on the first user message (the round's prompt) and on the last message (the
     moving tail); one marker when they are the same message. `stable` > 0: the first user
     message's leading `stable` characters are shared across requests and get their own 1-hour
     breakpoint (`_mark_split`): at most 3 markers here, 2 without a stable prefix.
-    When only 2 fit, prefer the stable prefix and final message over the first moving tail."""
+    When only 2 fit, prefer the stable prefix and final message over the first moving tail; when
+    only 1 fits (no stable prefix), keep the final message's. `transient_tail`: the final message
+    is a per-call footer (`ChatMessage.transient`) the next request will not have there, so the
+    moving tail goes on the message before it."""
     out = list(messages)
+    tail = len(out) - 2 if transient_tail and len(out) >= 2 else len(out) - 1
     first = next((i for i, m in enumerate(out) if m.get("role") == "user"), None)
+    if first is not None and stable <= 0 and max_breakpoints <= 1 and first != tail:
+        first = None
     if first is not None:
         if stable > 0 and isinstance(out[first]["content"], (str, list)):
             out[first] = _mark_split(
-                out[first], stable, mark_tail=max_breakpoints >= 3 or first == len(out) - 1)
+                out[first], stable, mark_tail=max_breakpoints >= 3 or first == tail)
         else:
             out[first] = _mark_message(out[first])
-    if out and len(out) - 1 != first:
-        out[-1] = _mark_message(out[-1])
+    if tail >= 0 and tail != first:
+        out[tail] = _mark_message(out[tail])
     return out
 
 
@@ -1036,10 +1043,15 @@ class AnthropicProvider:
                     "prefix_mismatch_behavior": "drop_block"}},
                            "betas": [THINKING_BINDING_BETA]}
         if request.cache:
+            stable = first_user.stable_prefix if first_user is not None else 0
+            # Without a stable message prefix, the core tools' breakpoint outranks the first
+            # user message's (an old turn the final message's breakpoint already covers).
+            core_tools = has_system and 0 < request.stable_tools <= len(request.tools)
             messages = cache_marked_messages(
-                messages, stable=first_user.stable_prefix if first_user is not None else 0,
-                max_breakpoints=4 - system_breakpoints - int(bool(request.tools) and not has_system))
-            if has_system and 0 < request.stable_tools <= len(request.tools):
+                messages, stable=stable, transient_tail=request.messages[-1].transient,
+                max_breakpoints=4 - system_breakpoints - int(
+                    bool(request.tools) and (not has_system or (core_tools and stable <= 0))))
+            if core_tools:
                 message_breakpoints = sum(
                     "cache_control" in block
                     for msg in messages if isinstance(msg["content"], list)

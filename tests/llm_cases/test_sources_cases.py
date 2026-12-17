@@ -10,7 +10,7 @@ only, no paid call."""
 
 import pytest
 
-from evowiki.agent.fence import DATA_BEGIN, DATA_END, DATA_NOTE
+from evowiki.contracts.fence import DATA_BEGIN, DATA_END, DATA_NOTE
 from evowiki.llm.gateway import LLMParseError
 from evowiki.retrieval.embed import HashingEmbedder
 from evowiki.runtime.llm_calls import LLMUnavailable

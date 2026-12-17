@@ -5,7 +5,6 @@ from datetime import timedelta
 
 import pytest
 
-from evowiki.agent.fence import DATA_BEGIN
 from evowiki.assistant.attachments import (
     MAX_FIGURE_PAGES,
     TOC_MAX_TOKENS,
@@ -24,6 +23,7 @@ from evowiki.assistant.attachments import (
     toc_text,
     window,
 )
+from evowiki.contracts.fence import DATA_BEGIN
 from evowiki.goals.context import ContextOverBudget, estimate_tokens
 from tests.assistant.attach_fakes import doc, image, png, reader, sec, src
 from tests.assistant.fakes import T0

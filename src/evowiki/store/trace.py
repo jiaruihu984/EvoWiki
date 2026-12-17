@@ -10,7 +10,7 @@ Retention (`store.retention`, migration 0092) expires old texts and deletes old 
 nothing points at. A sink call may reuse a text row that already exists and only later (same
 transaction) write the step that points at it, so sink writes hold the shared side of one advisory
 lock until they commit and retention takes the exclusive side (PRUNE_LOCK): it never sees a text
-that is about to be referenced as unreferenced."""
+that is about to be referenced as unreferenced. Forgetting takes `memory:user:<uid>` first (store.locks)."""
 
 from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
@@ -35,13 +35,11 @@ from evowiki.llm.chat import ChatRequest, ChatTurn
 from evowiki.llm.models import LLMCall, LLMRequest
 from evowiki.llm.run_context import code_version, output_hash
 from evowiki.store.db import fetch_all, fetch_one
-
-_LOCK = "pg_advisory_xact_lock{}(hashtext('trace:prune'))"
-PRUNE_LOCK = _LOCK.format("")
+from evowiki.store.locks import TRACE_PRUNE, try_xact_lock, xact_lock
 
 
 def _sink_lock(conn: psycopg.Connection) -> None:
-    conn.execute("select " + _LOCK.format("_shared"))
+    xact_lock(conn, TRACE_PRUNE, shared=True)
 
 
 def _put_texts(conn: psycopg.Connection, texts: dict[str, str]) -> None:
@@ -161,9 +159,8 @@ class PgRequestLog:
                 from evowiki.store.dreaming import sources_visible
                 if source_user_id is None:
                     raise ValueError('request provenance needs its user')
-                got = conn.execute('select pg_try_advisory_xact_lock(hashtext(%s)) as ok',
-                                   ('memory:user:' + source_user_id,)).fetchone()
-                if not got['ok'] or not sources_visible(conn, source_user_id, source_nodes):
+                # memory:user before trace:prune (_sink_lock below), the order forgetting uses
+                if not try_xact_lock(conn, 'memory:user:' + source_user_id) or not sources_visible(conn, source_user_id, source_nodes):
                     raise ForgetBusy('request source is unavailable; retry after memory changes')
                 with conn.cursor() as cur:
                     cur.executemany('insert into memory_dependency(user_id,source,target,owner) '

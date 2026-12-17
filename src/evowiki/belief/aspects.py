@@ -20,8 +20,9 @@ event, so `last` is set) whose recall is below `BandParams.recall_min` drops fro
 shaky. Only the band changes; m, u and the counts do not, so a fresh recall restores the band.
 Self-reports and 「会」 never set `last`, so they never decay.
 
-Declarations (user decision 2026-11-04). 「会」 (`know`) is kept apart and always wins: the band is
-known until it is cleared. 「不会」 (`dont`) is evidence, in the same calculation as everything else:
+Declarations (user decision 2026-11-04). 「会」 (`know`) is kept apart and wins: the band is known
+until it is cleared, or a counted test's `-` (a real miss) takes it back, the mirror of a `+`
+closing 「不会」; the evidence was never set aside, so the band reads it from then on. 「不会」 (`dont`) is evidence, in the same calculation as everything else:
 what the cell had is set aside and it starts again from DONT_EVIDENCE negative pseudo-counts, plus
 one missed review (FSRS Again, relearning, so it is due now). Later answers move it like any other:
 at the default config 1 and 2 right answers read shaky, 3 likely, 7 known. It stands (`declared`)
@@ -33,7 +34,7 @@ A weaker (or zero-strength) one still adds its pseudo-counts and inference, but 
 `last` or change stability, so an inference-only cell never starts decaying from it.
 
 Memory (FSRS, `belief.memory`): a counted test from a formal review card or a page's question
-(`moves_schedule`; a cell's first test of any origin too) is one FSRS review of the cell, in replay order at its own timestamp: `+` Good (a right answer picked from options: its stability × `CHOICE_RIGHT_DISCOUNT`), `~` Hard, `-` Again. The weight only decides WHETHER it is a
+(`moves_schedule`; a cell's first test of any origin too) is one FSRS review of the cell, in replay order at its own timestamp: `+` Good (a right answer picked from options: its stability × `CHOICE_RIGHT_DISCOUNT`, never below the stability before it), `~` Hard, `-` Again. The weight only decides WHETHER it is a
 review (w >= MIN_TEST_WEIGHT: a full review at its grade; below: none). FSRS grades are discrete
 and its stability update is fitted on whole reviews, so a partial weight is not interpolated into
 it; the weight keeps scaling the Beta evidence as before. Massed answers (the same day) take
@@ -68,7 +69,8 @@ The contract's default numbers are nominal; only the ratio is used:
 Claims (wrong-answer follow-up): every quiz / check / recall `-` / `~` Observe remembers the direct
 counts it added (`misses`). A `slip` Claim on it subtracts slip_claim × those counts; a `learned`
 Claim adds learned_claim to `a`. Each claim remembers its exact delta, which a refuted
-`ResolveClaim` subtracts again (a confirmed one keeps it). Claims are applied in log order, so a
+`ResolveClaim` subtracts again (a confirmed one keeps it), from the set-aside evidence when a
+「不会」 put it aside in the meantime. Claims are applied in log order, so a
 prediction made while a claim stands sees it (RSI-A learns the two trust levels from the
 confirmation questions). An answer can be claimed once.
 
@@ -92,7 +94,13 @@ verified (retroactive, user ruling 2026-10-24). K is never cached — every load
 the whole log with the current set — so the next replay after a verification is the re-replay.
 Order: c's stored trusted prereqs first (log order), then trusted pairs not stored yet (sorted).
 A pair whose concept is not defined yet at an event adds nothing for that event (no cells).
-`trusted=None` (the default) follows every stored prereq, exactly as before (golden unchanged).
+`trusted=None` (the default) follows every stored prereq.
+
+Inference counts each answer once per cell: an answer (evidence_ref, ts — a multi-cell review card
+is one answer on each of its cells) that observed the cell directly adds no inferred evidence to
+it, and of its other sources only the strongest entry counts; one source reaching a cell by
+several prerequisite paths keeps the strongest path, and a cycle back to the observed concept adds
+nothing. The down-propagation of a miss is weighed by recall, as the miss itself is.
 Replaying the same events with the same config AND the same trusted set gives the same state."""
 
 import hashlib
@@ -410,17 +418,19 @@ def _page_answer(o: Observation) -> bool:
 
 class _SetAside:
     """What a standing 「不会」 put aside, for `Declare(None / know)`. `memory`: (stability, difficulty,
-    last, relearning, studied) before it, dropped by the next counted test."""
+    last, relearning, studied) before it, dropped by the next counted test. `claims`: the open
+    claims whose delta is in `a` / `b` (a refuted one is taken back from here)."""
 
-    __slots__ = ("a", "b", "inferred", "memory", "selfs")
+    __slots__ = ("a", "b", "claims", "inferred", "memory", "selfs")
 
     def __init__(self, a: float, b: float, inferred: dict[str, list[float]], memory: tuple | None,
-                 selfs: dict[str, float]):
+                 selfs: dict[str, float], claims: dict[str, tuple[float, float]]):
         self.a, self.b, self.inferred, self.memory, self.selfs = a, b, inferred, memory, selfs
+        self.claims = claims
 
     def clone(self) -> "_SetAside":
         return _SetAside(self.a, self.b, {k: list(v) for k, v in self.inferred.items()},
-                         self.memory, dict(self.selfs))
+                         self.memory, dict(self.selfs), dict(self.claims))
 
 
 class _Right:
@@ -438,9 +448,9 @@ class _Right:
 
 
 class _Cell:
-    __slots__ = ("a", "aside", "b", "claims", "declared", "difficulty", "inferred", "last",
-                 "missed_last", "misses", "open_miss", "relearning", "right", "selfs", "stability",
-                 "studied")
+    __slots__ = ("a", "answers", "aside", "b", "claims", "declared", "difficulty", "inferred",
+                 "last", "missed_last", "misses", "open_miss", "relearning", "right", "selfs",
+                 "stability", "studied")
 
     def __init__(self):
         self.a = 0.0
@@ -459,6 +469,7 @@ class _Cell:
         self.aside: _SetAside | None = None     # only while a 「不会」 stands
         self.open_miss: str | None = None       # see `AspectK.open_miss`
         self.right: _Right | None = None        # the latest test, when a right choice answer
+        self.answers: set[tuple[str, datetime]] = set()   # answers observed on it directly
 
     def dump(self) -> dict:
         d = {"a": self.a, "b": self.b, "inferred": self.inferred, "declared": self.declared,
@@ -469,6 +480,8 @@ class _Cell:
             d["claims"] = {k: list(v) for k, v in self.claims.items()}
         if self.aside is not None:
             d["aside"] = {"a": self.aside.a, "b": self.aside.b, "inferred": self.aside.inferred}
+            if self.aside.claims:
+                d["aside"]["claims"] = {k: list(v) for k, v in self.aside.claims.items()}
         return d
 
     def clone(self) -> "_Cell":
@@ -480,6 +493,7 @@ class _Cell:
         c.misses, c.claims, c.selfs = dict(self.misses), dict(self.claims), dict(self.selfs)
         c.aside = None if self.aside is None else self.aside.clone()
         c.open_miss = self.open_miss
+        c.answers = set(self.answers)
         if self.right is not None:
             r = c.right = _Right.__new__(_Right)
             for f in _Right.__slots__:
@@ -533,6 +547,7 @@ class AspectK:
         self._notes: dict[str, dict[str, NoteEntry]] = {}
         self._retired_notes: set[str] = set()        # retired entry ids are never reused
         self._claimed: set[str] = set()              # answers (Observe ids) already claimed
+        self._answer: dict[str, tuple[str, datetime]] = {}   # Observe id -> its answer (ref, ts)
 
     # ---- read ----
     def aspects(self, concept_id: str) -> tuple[Aspect, ...]:
@@ -598,8 +613,7 @@ class AspectK:
         k = self._cells.get(cell)
         if k is None:
             raise KeyError(cell)
-        ipos = sum(v[0] for v in k.inferred.values())
-        ineg = sum(v[1] for v in k.inferred.values())
+        ipos, ineg = self._inferred(k)
         A = self._prior[0] + k.a + ipos
         B = self._prior[1] + k.b + ineg
         n = A + B
@@ -610,6 +624,18 @@ class AspectK:
                           inferred_pos=ipos, inferred_neg=ineg, declared=k.declared,
                           band=self._band(m, u, direct, ipos, k.declared,
                                           rec if decay else 1.0, decay and k.relearning, k.missed_last))
+
+    def _inferred(self, k: _Cell) -> tuple[float, float]:
+        """(pos, neg) inferred evidence on `k`. One answer counts once per cell (module doc,
+        Inference): the strongest entry of its sources, nothing when it observed `k` directly."""
+        best: dict[tuple[str, datetime], list[float]] = {}
+        for source, (pos, neg) in k.inferred.items():
+            answer = self._answer[source]
+            if answer in k.answers:
+                continue
+            v = best.setdefault(answer, [0.0, 0.0])
+            v[0], v[1] = max(v[0], pos), max(v[1], neg)
+        return sum(v[0] for v in best.values()), sum(v[1] for v in best.values())
 
     def _band(self, m: float, u: float, direct: float, ipos: float,
               declared: str | None, recall: float, relearning: bool = False,
@@ -658,6 +684,7 @@ class AspectK:
         out._notes = {c: dict(v) for c, v in self._notes.items()}   # entries are frozen
         out._retired_notes = set(self._retired_notes)
         out._claimed = set(self._claimed)
+        out._answer = dict(self._answer)
         return out
 
     def self_reports(self, cell: str) -> tuple[str, ...]:
@@ -667,7 +694,8 @@ class AspectK:
 
     def open_claims(self, cell: str) -> tuple[str, ...]:
         """Ids of the claims on `cell` that are not resolved yet."""
-        return tuple(self._require_cell(cell).claims)
+        k = self._require_cell(cell)
+        return (*k.claims, *(k.aside.claims if k.aside is not None else ()))
 
     # ---- write ----
     def apply(self, ev: DefineConcept | Observe | RevokeInference | Declare | AddNote
@@ -713,16 +741,18 @@ class AspectK:
         elif isinstance(ev, PageRead):
             k = self._require_cell(ev.cell)
             if k.stability is None:
-                k.stability, k.difficulty = memory.review(None, None, None, "+", ev.ts)
+                k.stability, k.difficulty = memory.review(None, None, None, "+", ev.ts, scale=1.0)
                 k.last, k.studied = ev.ts, True
         elif isinstance(ev, ResolveClaim):
-            owner = next((c for c in self._cells.values() if ev.claim_event_id in c.claims), None)
-            if owner is None:
+            held = next((h for c in self._cells.values()
+                         for h in (c, c.aside) if h is not None and ev.claim_event_id in h.claims),
+                        None)
+            if held is None:
                 raise AspectRejected(f"no open claim {ev.claim_event_id}")
-            da, db = owner.claims.pop(ev.claim_event_id)
-            if ev.outcome == "refuted":
-                owner.a = max(0.0, owner.a - da)
-                owner.b = max(0.0, owner.b - db)
+            da, db = held.claims.pop(ev.claim_event_id)
+            if ev.outcome == "refuted":         # from where its delta is now (a 「不会」's aside)
+                held.a = max(0.0, held.a - da)
+                held.b = max(0.0, held.b - db)
         else:
             raise AspectRejected(f"unknown event {type(ev).__name__}")
         self._seen.add(ev.event_id)
@@ -738,6 +768,7 @@ class AspectK:
                       or (c.aside is not None and source in c.aside.selfs)), None)
         if owner is None:
             raise AspectRejected(f"no standing self-report {source}")
+        owner.answers.discard(self._answer[source])
         if source in owner.selfs:
             owner.a = max(0.0, owner.a - owner.selfs.pop(source))
         else:
@@ -766,11 +797,13 @@ class AspectK:
         if ev.value == "dont":
             old = k.aside
             memory_before = (k.stability, k.difficulty, k.last, k.relearning, k.studied)
-            k.aside = _SetAside(k.a, k.b, k.inferred, memory_before, k.selfs) if old is None else _SetAside(
+            k.aside = _SetAside(k.a, k.b, k.inferred, memory_before, k.selfs, k.claims) if old is None else _SetAside(
                 old.a + k.a, old.b + max(0.0, k.b - DONT_EVIDENCE),
-                {**old.inferred, **k.inferred}, old.memory, {**old.selfs, **k.selfs})
-            k.a, k.b, k.inferred, k.selfs = 0.0, DONT_EVIDENCE, {}, {}
-            k.stability, k.difficulty = memory.review(k.stability, k.difficulty, k.last, "-", ev.ts)
+                {**old.inferred, **k.inferred}, old.memory, {**old.selfs, **k.selfs},
+                {**old.claims, **k.claims})
+            k.a, k.b, k.inferred, k.selfs, k.claims = 0.0, DONT_EVIDENCE, {}, {}, {}
+            k.stability, k.difficulty = memory.review(k.stability, k.difficulty, k.last, "-", ev.ts,
+                                                      scale=self.config.infer.forgetting_scale)
             k.last, k.relearning, k.studied = ev.ts, True, True
             k.open_miss = None
             k.missed_last = False
@@ -780,6 +813,7 @@ class AspectK:
             k.b = max(0.0, k.b - DONT_EVIDENCE) + aside.b
             k.inferred = {**aside.inferred, **k.inferred}
             k.selfs = {**aside.selfs, **k.selfs}
+            k.claims = {**aside.claims, **k.claims}
             if aside.memory is not None:
                 k.stability, k.difficulty, k.last, k.relearning, k.studied = aside.memory
         k.declared = ev.value
@@ -841,9 +875,7 @@ class AspectK:
                 o = r.ev.observation
                 k.missed_last = False
                 if moves_schedule(o) or k.stability is None:
-                    k.stability, k.difficulty = memory.review(k.stability, k.difficulty, k.last,
-                                                              "~", r.ev.ts)
-                    k.stability *= CHOICE_RIGHT_DISCOUNT
+                    k.stability, k.difficulty = self._right_choice_review(k, "~", r.ev.ts)
                     k.relearning = False
                     k.last = r.ev.ts
                     if k.aside is not None:
@@ -871,6 +903,8 @@ class AspectK:
             da, db = 0.0, w * rec
         k.a += da
         k.b += db
+        self._answer[ev.event_id] = (o.evidence_ref, ev.ts)
+        k.answers.add((o.evidence_ref, ev.ts))
         if o.polarity == "+" and o.kind == "self":
             k.selfs[ev.event_id] = da
         if o.polarity != "+" and o.kind in RECALL_KINDS:
@@ -878,10 +912,12 @@ class AspectK:
         if o.kind in RECALL_KINDS and w >= MIN_TEST_WEIGHT:
             k.missed_last = o.polarity != "+"
             if moves_schedule(o) or k.stability is None:
-                k.stability, k.difficulty = memory.review(k.stability, k.difficulty, k.last,
-                                                          o.polarity, ev.ts)
                 if o.polarity == "+" and o.kind in GUESS_KINDS:
-                    k.stability *= CHOICE_RIGHT_DISCOUNT
+                    k.stability, k.difficulty = self._right_choice_review(k, "+", ev.ts)
+                else:
+                    k.stability, k.difficulty = memory.review(
+                        k.stability, k.difficulty, k.last, o.polarity, ev.ts,
+                        scale=infer.forgetting_scale)
                 if o.polarity == "+":
                     k.relearning = False
                 elif rec < self.config.bands.recall_min:     # forgotten, then missed
@@ -896,46 +932,62 @@ class AspectK:
                 k.open_miss = ev.event_id
         if k.declared == "dont" and o.polarity == "+" and o.kind in RECALL_KINDS:
             self._close_dont(k)
-        self._infer(ev.event_id, o, w)
+        elif (k.declared == "know" and o.polarity == "-" and o.kind in RECALL_KINDS
+              and w >= MIN_TEST_WEIGHT):
+            k.declared = None               # a counted miss takes 「会」 back (module doc)
+        self._infer(ev.event_id, o, w, rec)
+
+    def _right_choice_review(self, k: _Cell, polarity: str, ts: datetime) -> tuple[float, float]:
+        """FSRS review of a right answer picked from options: its stability × CHOICE_RIGHT_DISCOUNT,
+        never below the stability before it (a right answer does not shorten the schedule)."""
+        before = k.stability
+        s, d = memory.review(k.stability, k.difficulty, k.last, polarity, ts,
+                             scale=self.config.infer.forgetting_scale)
+        s *= CHOICE_RIGHT_DISCOUNT
+        return (s if before is None else max(before, s)), d
 
     def _close_dont(self, k: _Cell) -> None:
         """Enough right answers: the 「不会」 is history. What it set aside is not coming back."""
-        ipos = sum(v[0] for v in k.inferred.values())
-        ineg = sum(v[1] for v in k.inferred.values())
+        ipos, ineg = self._inferred(k)
         A, B = self._prior[0] + k.a + ipos, self._prior[1] + k.b + ineg
         if A / (A + B) >= self.config.bands.likely_min_m:
+            if k.aside is not None:         # their delta went with the aside: nothing to take back
+                k.claims.update(dict.fromkeys(k.aside.claims, (0.0, 0.0)))
             k.declared, k.aside = None, None
 
     def _add_inferred(self, source: str, cell: str, pos: float, neg: float) -> None:
         k = self._cells.get(cell)
         if k is None or (pos == 0.0 and neg == 0.0):   # zero weight: no entry, revoke rejects
             return
-        v = k.inferred.setdefault(source, [0.0, 0.0])
-        v[0] += pos
-        v[1] += neg
+        v = k.inferred.setdefault(source, [0.0, 0.0])   # several paths: the strongest
+        v[0], v[1] = max(v[0], pos), max(v[1], neg)
 
-    def _infer(self, source: str, o: Observation, w: float) -> None:
+    def _infer(self, source: str, o: Observation, w: float, rec: float) -> None:
         w = w * self.config.infer.inference_strength
         c, a = split_cell(o.cell)
         if o.polarity == "+":
             for b2, f in WITHIN.get(a, {}).items():
                 self._add_inferred(source, cell_id(c, b2), f * w, 0.0)
             if a is not Aspect.TERM:
-                self._hop(source, self._followed(c, self._concepts[c].prereqs), HOP_START, 1, w)
-        elif a in DOWN_SOURCE:
+                self._hop(source, c, self._followed(c, self._concepts[c].prereqs), HOP_START, 1, w)
+        elif a in DOWN_SOURCE:              # weighed by recall, as the miss itself is
             for d, spec in self._concepts.items():
                 if c in self._followed(d, spec.prereqs):
                     for b2 in DOWN_TARGET:
-                        self._add_inferred(source, cell_id(d, b2), 0.0, DOWN_FACTOR * w)
+                        self._add_inferred(source, cell_id(d, b2), 0.0, DOWN_FACTOR * w * rec)
 
-    def _hop(self, source: str, ids: list[str], f: float, depth: int, w: float) -> None:
-        # Literal port of the prototype: no visited-set; depth bounds it at MAX_HOPS.
+    def _hop(self, source: str, origin: str, ids: list[str], f: float, depth: int,
+             w: float) -> None:
+        # Depth bounds it at MAX_HOPS; a cell reached by several paths keeps the strongest
+        # (`_add_inferred`), and a cycle back to the observed concept adds nothing.
         for p in ids:
+            if p == origin:
+                continue
             for b2 in HOP_ASPECTS:
                 self._add_inferred(source, cell_id(p, b2), f * w, 0.0)
             spec = self._concepts.get(p)
             if depth < MAX_HOPS and spec is not None:
-                self._hop(source, self._followed(p, spec.prereqs), f / 2, depth + 1, w)
+                self._hop(source, origin, self._followed(p, spec.prereqs), f / 2, depth + 1, w)
 
 
 class AspectKView:

@@ -57,6 +57,7 @@ from evowiki.service.refine_runs import start_refine, start_refine_run
 from evowiki.store import harness_rsi
 from evowiki.store.aspects import observe_count_since
 from evowiki.store.db import fetch_all, fetch_one
+from evowiki.store.locks import try_xact_lock
 from evowiki.store.rsi import PgRsiStore
 from evowiki.store.rsi_layer2 import PgLayer2Store
 from evowiki.teach.contracts import ChangeOut, RsiSettings
@@ -144,8 +145,7 @@ def rsi_decider(svc: Services, uid: str, lock: bool) -> Iterator[RsiCycle]:
     if lock and pinned.wiki_is_pinned(svc.pool):
         # Ledger undo holds this until its final status commits, including native RSI writes.
         with pinned.connection(svc.pool) as conn:
-            if not fetch_one(conn, "select pg_try_advisory_xact_lock(hashtextextended(%s, 0)) as ok",
-                             (_lock_key(uid),))["ok"]:
+            if not try_xact_lock(conn, _lock_key(uid)):
                 raise CycleBusy()
             yield _cycle(svc, uid)
         return

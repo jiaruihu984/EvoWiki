@@ -541,7 +541,10 @@ def fold(info: SessionInfo, entries: Sequence[Entry], *, language: str = "zh") -
                     raise ValueError(f"compaction {e.entry_id} keeps unknown turn {kept}")
             recap = read_recap(p)
             summary, first_kept = render_handoff(recap), idx
-            skills, skill_refs = (), ()
+            # the Skills carried on are dropped with the history they were loaded in, unless the
+            # last answer still waits on him (ops to confirm, a paused question): those need them
+            if not (turns and (turns[-1].pending_ops or turns[-1].paused is not None)):
+                skills, skill_refs = (), ()
             if p.get("omitted"):
                 messages.append(MessageOut(message_id=f"omit_{e.entry_id}", role="assistant",
                                            text=OMITTED_TEXT.format(n=p["omitted"])))

@@ -223,7 +223,7 @@ def test_register_schedule_is_idempotent_and_fires_a_tick(bot, pool):
     durable.register(rt)
     durable.register(rt)
     scheds = [s for s in DBOS.list_schedules() if s["schedule_name"] == "bot:tick"]
-    assert len(scheds) == 1 and scheds[0]["schedule"] == "* * * * *"
+    assert len(scheds) == 1 and scheds[0]["schedule"] == durable.TICK_SCHEDULE
     assert scheds[0]["automatic_backfill"] is False
     DBOS.trigger_schedule("bot:tick").get_result()           # a datetime crosses the serializer
     assert [s[0] for s in slots(pool)] == ["2026-10-13", "2026-10-14"]
@@ -290,6 +290,7 @@ def test_stale_scheduler_tick_is_skipped_with_a_log_line(bot, pool, caplog):
 
 def test_an_account_nobody_has_in_front_of_him_gets_no_bot(bot, pool, clock):
     """The failure: live test accounts got daily slots, sweeps and (idle) page writing."""
+    seed_idle_goal(pool)                                  # u1 has events the scan has not read
     make_user(pool, "on-demand-live-1")                   # only ever driven by a script
     make_user(pool, "away")
     at = NOW.replace(minute=10)
@@ -304,8 +305,16 @@ def test_an_account_nobody_has_in_front_of_him_gets_no_bot(bot, pool, clock):
     assert len(sweeps) == 1 and sweeps[0].startswith("bot:sweep:u1:")
 
 
+def test_sweep_checks_only_a_user_with_unread_events(bot, pool, clock):
+    at = NOW.replace(minute=10)
+    clock.now = at
+    tick("bot-quiet", at)
+    assert DBOS.list_workflows(workflow_id_prefix="bot:sweep:") == []
+
+
 def test_paused_user_gets_no_daily_slot_and_no_sweep_check(bot, pool, clock):
     from evowiki.contracts.bot_settings import BotSettings
+    seed_idle_goal(pool)
     with pool.connection() as conn:
         store.put_settings(conn, "u1", BotSettings(paused="always"), NOW)
     at = NOW.replace(minute=10)

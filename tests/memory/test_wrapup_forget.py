@@ -230,7 +230,7 @@ def test_two_new_sessions_ask_for_one_run_and_the_old_session_stays_free(w, queu
     assert sum(r["status"] == "SUCCESS" for r in _workflows(w)) == 1
     assert queue.summaries.count("memory_anchor") == 1
     assert _compactions(w, "D") == 0
-    assert w.count("select 1 from dream_summary") == 0  # changed raw revision rejects publication
+    assert w.count("select 1 from dream_summary") == 1  # the finished batch is kept; d9 waits
 
 
 def test_deleting_the_session_during_its_run_commits_and_writes_nothing_back(w, queue):

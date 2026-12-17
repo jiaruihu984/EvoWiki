@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 
-from evowiki.belief.aspects import AspectConfig, AspectEvent
+from evowiki.belief.aspects import AspectConfig, AspectEvent, TrustedPrereqs
 from evowiki.teach.contracts import GateResult, InferParams
 from evowiki.teach.infer_paths import complexity
 from evowiki.teach.metrics import brier, log_loss, paired_bootstrap, seed_of
@@ -25,7 +25,8 @@ def _mean(xs: Sequence[float]) -> float:
 
 
 def gate_a(patch_id: str, events: Sequence[AspectEvent], base: AspectConfig, old: InferParams,
-           new: InferParams, *, cutoff: datetime, domain_of: Mapping[str, str]) -> GateResult:
+           new: InferParams, *, cutoff: datetime, domain_of: Mapping[str, str],
+           trusted: TrustedPrereqs = frozenset()) -> GateResult:
     """Does `new` predict this user's outcomes at or after `cutoff` better than `old`?
 
     Fewer than MIN_OUTCOMES test outcomes → not passed with veto "insufficient_outcomes" (the
@@ -33,8 +34,10 @@ def gate_a(patch_id: str, events: Sequence[AspectEvent], base: AspectConfig, old
     (bootstrap ci_low of logloss_old − logloss_new is not > 0), "brier_worse" (mean Brier gain
     < −BRIER_TOL), "domain_regressed:<d>" (a domain with ≥ MIN_DOMAIN outcomes whose mean
     logloss_new − logloss_old > DOMAIN_TOL)."""
-    olds = {o.event_id: o for o in predict_outcomes(events, base, old, domain_of) if o.ts >= cutoff}
-    news = {o.event_id: o for o in predict_outcomes(events, base, new, domain_of) if o.ts >= cutoff}
+    olds = {o.event_id: o for o in predict_outcomes(events, base, old, domain_of, trusted=trusted)
+            if o.ts >= cutoff}
+    news = {o.event_id: o for o in predict_outcomes(events, base, new, domain_of, trusted=trusted)
+            if o.ts >= cutoff}
     if olds.keys() != news.keys():
         raise ValueError(f"old and new outcome sets differ: {sorted(olds.keys() ^ news.keys())[:5]}")
     common = {"patch_id": patch_id, "channel": "A", "complexity_before": complexity(old),

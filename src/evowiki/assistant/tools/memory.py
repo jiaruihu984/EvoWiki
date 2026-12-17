@@ -54,6 +54,10 @@ def _split_id(memory_id: str) -> tuple[str, str] | None:
     return kind, rest
 
 
+# their results are fenced as history already: the loop does not fence them again as material
+MEMORY_TOOLS = frozenset({"search_memory", "read_past_turn"})
+
+
 class SearchArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

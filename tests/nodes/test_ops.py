@@ -95,7 +95,7 @@ def test_split_refusals():
     assert e.value.code == "unknown_id"
     with pytest.raises(GraphError) as e:          # reusing the node's ancestor as its part
         split(base(), "b", kids(), [], change_id="s", at=AT, why="", summary="", reused=["a"])
-    assert e.value.code == "cycle"
+    assert e.value.code == "part_of_cycle"
 
 
 def test_split_reuses_an_existing_node_and_its_undo_takes_only_the_part_of():

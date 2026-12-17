@@ -41,7 +41,6 @@ def test_structural_keys_have_defaults_and_approval(client):
     assert by["H10.deep.write.tier"]["default"] == "deep"
     assert by["H10.deep.write.tier"]["options"] == ["deep", "good"]
     assert by["H10.assistant.turn.tier"]["default"] in ("fast", "good")
-    assert by["H10.bot.plan.tier"]["options"] == ["fast", "good"]
     assert by["H10.deep.plan.thinking"]["default"] is None
     assert by["H4.deep.max_rewrites"]["approval"] == "auto"
     assert {k: v["default"] for k, v in by.items()} == defaults()
@@ -60,13 +59,11 @@ def test_structure_lists_allow_lists(client, services):
     tools = {(t["agent"], t["tool"]): t["locked"] for t in s["tools"]}
     assert tools[("deep", "finish")] is True
     assert tools[("deep", "read_spec")] is False
-    assert tools[("bot", "suggest")] is True
     assert [h["at"] for h in s["hooks"]] == [
         "deep.before_write", "deep.after_write", "assistant.before_answer"]
     assert s["hooks"][1]["kinds"] == ["self_check"] and s["hooks"][1]["output_to"] == "context.must_fix"
     assert [x["step"] for x in s["steps"]] == [
-        "deep.plan", "deep.write", "assistant.turn", "bot.plan", "forge.code"]
-    assert s["steps"][3] == {"step": "bot.plan", "purpose": "bot_plan", "tiers": ["fast", "good"]}
+        "deep.plan", "deep.write", "assistant.turn", "forge.code"]
     assert s["spec_parts"] == ["items", "exemplar"]
     assert s["hook_max_tool_calls"] == hk.HOOK_MAX_TOOL_CALLS
     assert isinstance(s["components"], list)

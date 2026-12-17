@@ -7,7 +7,6 @@ from evowiki.retrieval.embed import HashingEmbedder
 from evowiki.service.app import create_app
 from evowiki.service.deps import Services, import_deps
 from evowiki.sources.runs import InlineSourceRuns
-from evowiki.store.vectors import index_segments
 from evowiki.wikiapp.page_run_store import PgPageRunStore
 from evowiki.wikiapp.page_runs import InlinePageRuns
 from evowiki.wikiapp.repo import PgRepo
@@ -30,8 +29,6 @@ class Ids:
 def services(pool) -> Services:
     ctx = seed_runtime(pool)
     emb = HashingEmbedder()
-    with pool.connection() as conn:
-        index_segments(conn, ctx.content, emb)
     # pages are written by the scripted page writer (the test's Script), runs inline
     svc = Services(pool=pool, ctx=ctx, clock=FixedClock(T0), embedder=emb, gateway=None,
                    new_id=Ids(),

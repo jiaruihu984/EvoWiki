@@ -49,8 +49,6 @@ def test_other_agents_and_forge_keys_closed():
 @pytest.mark.parametrize("op", [
     KeyOp("H3.assistant.a_tool", True),                           # forged opt-in, approval auto
     KeyOp("H3.assistant.a_tool", None),
-    KeyOp("H10.bot.plan.tier", "good"),
-    KeyOp("H10.bot.plan.thinking", False),
     KeyOp("H12.tool.assistant.a_tool", {"candidate_id": "fc_a"}),  # agent is the 3rd segment
     KeyOp("H12.tool.assistant.a_tool", None),
 ])

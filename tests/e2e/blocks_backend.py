@@ -456,7 +456,7 @@ def main(argv: list[str] | None = None) -> None:
     ledger.register("goal_new", GoalNewExecutor(PgRepo(pool), lambda uid: require(gateway, uid),
                                                 clock, ids, pool=pool, runs=lambda: None,
                                                 cancel_writes=cancel_writes))
-    svc.assistant = build_assistant(pool, assistant_gateway(script), ctx.content, svc.embedder,
+    svc.assistant = build_assistant(pool, assistant_gateway(script), svc.embedder,
                                     clock, ids, ledger=ledger)
     # the change list (GET /wiki/rsi/changes) as the real server has it: the graph's changes and
     # the ledger's rows (个性化 → 活动记录 draws them, 撤销 undoes them)

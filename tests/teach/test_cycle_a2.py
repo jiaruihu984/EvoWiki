@@ -56,7 +56,7 @@ class FakeSelect:
         self.picks, self.calls = list(picks), []
 
     def __call__(self, events, base, start, domain_of, current, priors, *, cutoff, seed,
-                 banned=()):
+                 banned=(), trusted):
         self.calls.append({"current": current, "cutoff": cutoff, "start": start, "seed": seed,
                            "n_events": len(events), "banned": set(banned)})
         pick = self.picks.pop(0)
@@ -277,7 +277,7 @@ def test_an_undone_a2_structure_is_never_selected_again(enabled):
 def test_select_model_skips_banned_neighbours(monkeypatch):
     seen = []
 
-    def held_out(events, base, start, domain_of, model, priors, cutoff):
+    def held_out(events, base, start, domain_of, model, priors, cutoff, trusted):
         seen.append(model)
         return [(0.5, 1.0)] * 3, InferParams()
     monkeypatch.setattr(select, "_held_out", held_out)

@@ -15,8 +15,10 @@ from evowiki.memory.forget import generation_guard
 from evowiki.memory.lexical import rank
 from evowiki.store import dreaming
 from evowiki.store.db import fetch_one
+from evowiki.store.locks import xact_lock
 
 BATCH_TURNS = 40
+MAX_BATCHES = 10            # batches of one key in one run; more waits for the next run
 RAW_CHARS = 60000
 TURN_CHARS = 1500
 _UNCLEAR = re.compile(r"不(?:懂|理解|明白|会|清楚)|没(?:懂|理解|明白|搞懂)|困惑|理解有困难|don['’]t (?:understand|know|get it)|do not (?:understand|know)|can(?:not|['’]t) understand|not (?:clear|sure)|confused", re.IGNORECASE)
@@ -42,6 +44,33 @@ class AnchorReply(BaseModel):
 def _hash(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
                                      default=str).encode('utf-8')).hexdigest()
+
+
+def _ratings(annotations: list[dict], member: str, nodes: set[str]) -> dict:
+    """His latest rating of each of `nodes` (turns of session `member`)."""
+    out = {}
+    for entry in annotations:
+        value = entry['payload']
+        mid = value.get('turn_id') or value.get('message_id')
+        if entry['type'] == 'rating' and f'turn:{member}/{mid}' in nodes:
+            out[member + '/' + mid] = {'value': value.get('value'),
+                                       'note': str(value.get('note') or '')[:600],
+                                       'chips': value.get('chips', [])}
+    return out
+
+
+def _scoped(items: list, key: str) -> list:
+    """The active decisions / questions this anchor key stands beside."""
+    return [i for i in items if i.status == 'active' and (
+        (key.startswith('page:') and i.scope_type == 'page' and i.scope_id == key[5:])
+        or (key.startswith('goal:') and i.scope_type == 'goal' and i.scope_id == key[5:])
+        or key == 'memory_item:' + i.item_id)]
+
+
+def _checkpoint(group: list, annotations: list, member: str, count: int) -> dict:
+    """What the first `count` records of `member` were when they were summarised."""
+    return {'prefix': _hash(group[:count]),
+            'annotations': _hash(_ratings(annotations, member, {r['node'] for r in group[:count]}))}
 
 
 def covered_messages(row: dreaming.Summary, session_id: str) -> frozenset[str]:
@@ -83,7 +112,11 @@ class AnchorMemory:
             return None
         with self.pool.connection() as conn:
             row = dreaming.get(conn, user_id, 'anchor', key)
-            if row is None or row.dirty or not dreaming.sources_visible(conn, user_id, row.sources):
+            # A dirty row (new turns since) still serves its last version: the carry-over adds
+            # the uncovered turns. An invalidated row (forget: payload emptied) and hidden
+            # sources stay closed.
+            if (row is None or not row.payload
+                    or not dreaming.sources_visible(conn, user_id, row.sources)):
                 return None
         # Authority stays with the item store, including status changes not yet rebuilt.
         if any((item := self.store.get_item(user_id, identity)) is None
@@ -203,8 +236,7 @@ class AnchorMemory:
                            if dreaming.sources_visible(conn, uid, [r['node']])]
         annotations = [e.model_dump(mode='json') for e in entries
                        if e.type in ('rating', 'decision', 'observed')]
-        return {'info': info, 'records': records, 'annotations': annotations,
-                'version': _hash([e.model_dump(mode='json') for e in entries])}
+        return {'info': info, 'records': records, 'annotations': annotations}
 
     def update(self, info: Any, *, gateway: Any, account: Any, now: datetime) -> bool:
         uid, sid = info.user_id, info.session_id
@@ -231,7 +263,12 @@ class AnchorMemory:
         for key in sorted(keys):
             if not self._exists(uid, key):
                 continue
-            if not self._update_key(uid, sid, key, items, gateway, account, now, assignments):
+            outcome = 'more'
+            for _ in range(MAX_BATCHES):
+                outcome = self._update_key(uid, sid, key, items, gateway, account, now, assignments)
+                if outcome != 'more':
+                    break
+            if outcome != 'done':
                 done = False
         with self.pool.connection() as conn:
             row = fetch_one(conn, 'select revision from dream_pending where user_id=%s '
@@ -243,7 +280,9 @@ class AnchorMemory:
         return done
 
     def _update_key(self, uid: str, sid: str, key: str, items: list, gateway: Any,
-                    account: Any, now: datetime, assignments: dict) -> bool:
+                    account: Any, now: datetime, assignments: dict) -> Literal['done', 'more', 'lost']:
+        """One batch: 'more' when turns are left after it, 'lost' when nothing was published
+        (a source hidden, the consumed turns or this key's items changed meanwhile)."""
         with self.pool.connection() as conn:
             old = dreaming.get(conn, uid, 'anchor', key)
         members = {sid}
@@ -256,18 +295,14 @@ class AnchorMemory:
         all_raw = {r['node']: r for group in records.values() for r in group}
         marks = dict(old.watermarks) if old else {}
         checkpoints = old.payload.get('checkpoints', {}) if old else {}
-        active_items = [i for i in items if i.status == 'active' and (
-            (key.startswith('page:') and i.scope_type == 'page' and i.scope_id == key[5:])
-            or (key.startswith('goal:') and i.scope_type == 'goal' and i.scope_id == key[5:])
-            or key == 'memory_item:' + i.item_id)]
+        active_items = _scoped(items, key)
         refs = [{'id': i.item_id, 'content': i.content} for i in active_items]
         reset = bool(old and not old.payload)
         for member, count in marks.items():
             group = records.get(member, [])
             checkpoint = checkpoints.get(member, {})
-            if (count > len(group) or checkpoint.get('prefix') != _hash(group[:count])
-                    or checkpoint.get('annotations') != _hash(states[member]['annotations']
-                                                               if member in states else [])):
+            annotations = states[member]['annotations'] if member in states else []
+            if count > len(group) or checkpoint != _checkpoint(group, annotations, member, count):
                 reset = True
         if old and old.payload.get('items_fingerprint') != _hash(refs):
             reset = True
@@ -282,12 +317,13 @@ class AnchorMemory:
         pending = [r for member, group in records.items() for r in group[int(marks.get(member, 0)):]]
         if not pending and old and not reset:
             if not old.dirty:
-                return True
+                return 'done'
             # Dirty notifications may contain no new semantic input. Clear without a model call.
             with self.pool.connection() as conn:
-                return dreaming.publish(conn, uid, 'anchor', key, expected_version=old.version,
-                                        payload=old.payload, watermarks=marks, sources=old.sources,
-                                        fingerprint=old.fingerprint, now=now)
+                return 'done' if dreaming.publish(
+                    conn, uid, 'anchor', key, expected_version=old.version, payload=old.payload,
+                    watermarks=marks, sources=old.sources, fingerprint=old.fingerprint,
+                    now=now) else 'lost'
         raw = {}
         kept_previous = []
         # The editable draft is bounded, and every sentence is accompanied by original text.
@@ -309,13 +345,7 @@ class AnchorMemory:
         # Read only annotations attached to this bounded group, never the entire chat again.
         feedback = {}
         for member, data in states.items():
-            for entry in data['annotations']:
-                value = entry['payload']
-                mid = value.get('turn_id') or value.get('message_id')
-                if entry['type'] == 'rating' and f'turn:{member}/{mid}' in raw:
-                    feedback[member + '/' + mid] = {
-                        'value': value.get('value'), 'note': str(value.get('note') or '')[:600],
-                        'chips': value.get('chips', [])}
+            feedback.update(_ratings(data['annotations'], member, set(raw)))
 
         sources = set(raw) | {'session:' + member for member in states}
         sources.update('item:' + i.item_id for i in active_items)
@@ -346,7 +376,7 @@ class AnchorMemory:
             with generation_guard(self.pool, uid):
                 with self.pool.connection() as conn:
                     if not dreaming.sources_visible(conn, uid, sorted(sources)):
-                        return False
+                        return 'lost'
                 reply, call = gateway.call('generator', request, AnchorReply,
                                            account=account if gateway.metered else None)
                 with self.pool.connection() as conn:
@@ -385,9 +415,8 @@ class AnchorMemory:
             member = record['node'][5:].split('/', 1)[0]
             marks[member] = int(marks.get(member, 0)) + 1
         for member, group in records.items():
-            count = int(marks.get(member, 0))
-            checkpoints[member] = {'prefix': _hash(group[:count]),
-                                   'annotations': _hash(states[member]['annotations'])}
+            checkpoints[member] = _checkpoint(group, states[member]['annotations'], member,
+                                              int(marks.get(member, 0)))
         payload = {'statements': statements, 'learning': list(latest.values()),
                    'item_ids': [i.item_id for i in active_items], 'checkpoints': checkpoints,
                    'items_fingerprint': _hash(refs),
@@ -397,22 +426,28 @@ class AnchorMemory:
         with self.pool.connection() as conn:
             # Share publication's user lock with session writes/forget; inspect current input
             # again after the model finishes so a correction cannot publish stale evidence.
-            conn.execute('select pg_advisory_xact_lock(hashtext(%s))', ('memory:user:' + uid,))
+            xact_lock(conn, "memory:user:" + uid)
             conn.execute('select session_id from assistant_session where user_id=%s '
                          'and session_id=any(%s) order by session_id for update',
                          (uid, sorted(states)))
-            for member, before in states.items():
-                after = self._session(uid, member, self.store.items(uid, kinds=['decision', 'open_question']),
-                                      assignments)
-                if after is None or after['version'] != before['version']:
-                    return False
+            # Only what was consumed must be unchanged: turns after the watermark wait for the
+            # next batch instead of discarding this one.
             current_items = self.store.items(uid, kinds=['decision', 'open_question'])
-            if _hash([i.model_dump(mode='json') for i in current_items]) != _hash(
-                    [i.model_dump(mode='json') for i in items]):
-                return False
+            if _hash([{'id': i.item_id, 'content': i.content}
+                      for i in _scoped(current_items, key)]) != _hash(refs):
+                return 'lost'
+            for member in states:
+                after = self._session(uid, member, current_items, assignments)
+                if after is None:
+                    return 'lost'
+                group = [r for r in after['records'] if key in r['keys']]
+                if _checkpoint(group, after['annotations'], member,
+                               int(marks.get(member, 0))) != checkpoints[member]:
+                    return 'lost'
             if not dreaming.publish(conn, uid, 'anchor', key,
                                     expected_version=old.version if old else 0,
                                     payload=payload, watermarks=marks, sources=sorted(sources),
                                     fingerprint=fingerprint, now=now):
-                return False
-        return all(int(marks.get(member, 0)) >= len(group) for member, group in records.items())
+                return 'lost'
+        return ('done' if all(int(marks.get(member, 0)) >= len(group)
+                              for member, group in records.items()) else 'more')

@@ -37,10 +37,8 @@ def test_declaration_is_stored_apart_from_evidence():
     assert b.direct == 0 and b.m == pytest.approx(0.3)
     k.apply(Observe(event_id="o", ts=T0, observation=Observation(
         cell="z.mechanism", polarity="-", strength=1.0, kind="quiz", evidence_ref="e")))
-    b = k.belief("z.mechanism", T0)
-    assert b.declared == "know" and b.band is Band.KNOWN and b.direct == pytest.approx(1.0)
-    k.apply(Declare(event_id="y", ts=T0, cell="z.mechanism", value=None))
-    assert k.belief("z.mechanism", T0).band is Band.GAP
+    b = k.belief("z.mechanism", T0)       # a counted miss takes 「会」 back
+    assert b.declared is None and b.band is Band.GAP and b.direct == pytest.approx(1.0)
     k.apply(Declare(event_id="w", ts=T0, cell="z.term", value="dont"))
     b = k.belief("z.term", T0)
     assert b.band is Band.GAP and b.declared == "dont" and b.direct == DONT_EVIDENCE

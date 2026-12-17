@@ -119,7 +119,7 @@ def main(argv: list[str] | None = None) -> None:
     svc.actions = ledger = ActionLedger(pool, clock, ids, {})
     ledger.register("stated_rule", PreferenceExecutor(repo, lambda uid: None, clock, ids))
     svc.change_sources = (LedgerChangeSource(ledger),)     # 参数 → 最近更新, as in production
-    svc.assistant = build_assistant(pool, assistant_gateway(script), ctx.content, svc.embedder,
+    svc.assistant = build_assistant(pool, assistant_gateway(script), svc.embedder,
                                     clock, ids, ledger=ledger)
     app = create_app(svc)
     seeded = seed_goal(app, a.user)

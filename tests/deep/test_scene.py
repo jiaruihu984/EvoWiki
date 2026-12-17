@@ -60,7 +60,7 @@ def test_draws_on_the_first_reply():
 def test_a_bad_reply_goes_back_once_with_the_reason():
     gw = Gw(['<block title="t" question="q"><nope/></block>', GOOD])
     d = step(gw).draw(BRIEF)
-    assert gw.asked == 2 and "nope" in gw.last.messages[-1].text and "nope" in d.notes[0]
+    assert gw.asked == 2 and "nope" in gw.last.messages[-2].text and "nope" in d.notes[0]
 
 
 def test_two_bad_replies_fail_closed():
@@ -108,7 +108,7 @@ REVISED = GOOD.replace("<design>想法</design>", "<review>字压线</review><de
 def test_the_author_sees_its_picture_and_may_keep_it():
     gw = Gw([GOOD, "<review>够了</review><keep/>"])
     d = _looking(gw).draw(BRIEF)
-    assert gw.asked == 2 and d.design == "想法" and d.review == "够了" and gw.last.messages[-1].parts[0].name == "刚打开"
+    assert gw.asked == 2 and d.design == "想法" and d.review == "够了" and gw.last.messages[-2].parts[0].name == "刚打开"
 
 
 def test_the_author_sees_its_picture_and_may_revise_it():
@@ -120,7 +120,7 @@ def test_the_author_sees_its_picture_and_may_revise_it():
 def test_a_revision_that_fails_goes_back_once_then_what_passed_stands():
     gw = Gw([GOOD, REVISED, REVISED])
     d = _looking(gw, fail_from=2).draw(BRIEF)
-    assert gw.asked == 3 and "没变化" in gw.last.messages[-1].text and d.design == "想法" and d.review == "字压线"
+    assert gw.asked == 3 and "没变化" in gw.last.messages[-2].text and d.design == "想法" and d.review == "字压线"
 
 
 def test_the_repaired_revision_counts():
@@ -132,7 +132,7 @@ def test_the_repaired_revision_counts():
 def test_a_model_without_eyes_keeps_what_passed():
     class Blind(Gw):
         def converse(self, role, request, account=None):
-            if request.messages[-1].parts:
+            if request.messages[-2].parts:
                 raise ImagesNotSupported("no eyes")
             return super().converse(role, request, account)
     assert _looking(Blind([GOOD])).draw(BRIEF).design == "想法"
@@ -171,7 +171,7 @@ def test_visual_passes_frozen_english_language_to_scene_repairs_without_extra_ca
     for request in gw.requests:
         assert "All learner-facing text must be written in English" in request.messages[-1].text
         assert "HTML/EvoUI" in request.messages[-1].text
-    assert "nope" in gw.requests[-1].messages[-1].text
+    assert "nope" in gw.requests[-1].messages[-2].text
 
 
 def test_visual_decision_and_program_requests_keep_the_same_language():

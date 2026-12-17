@@ -103,13 +103,13 @@ def test_it_writes_checks_looks_once_and_keeps_the_revision():
     got = step(m, Eyes()).draw(BRIEF)
     assert len(m.requests) == 2 and got.review == "圆太小" and "r='18'" in got.block.block.body["html"]
     assert got.block.block.fallback == "文字版" and got.block.block.body["kind"] == "app"
-    assert [p.kind for p in m.requests[1].messages[-1].parts] == ["image"]     # it really saw the screenshot
+    assert [p.kind for p in m.requests[1].messages[-2].parts] == ["image"]     # it really saw the screenshot
 
 
 def test_a_revision_that_fails_goes_back_once_then_what_passed_stands():
     m = Model(reply(), reply("BROKEN"), reply(HTML.replace("r='10'", "r='18'")))
     assert "r='18'" in step(m, Eyes(bad="BROKEN")).draw(BRIEF).block.block.body["html"]
-    assert "渲染检查没过" in m.requests[2].messages[-1].text
+    assert "渲染检查没过" in m.requests[2].messages[-2].text
     got = step(Model(reply(), reply("BROKEN"), reply("BROKEN")), Eyes(bad="BROKEN")).draw(BRIEF)
     assert got.block.block.body["html"] == HTML
 
@@ -117,7 +117,7 @@ def test_a_revision_that_fails_goes_back_once_then_what_passed_stands():
 def test_a_failure_goes_back_once_then_it_fails_closed():
     m = Model(reply("BROKEN"), reply(), reply())
     assert step(m, Eyes(bad="BROKEN")).draw(BRIEF).block.block.body["html"] == HTML
-    assert "渲染检查没过：" in m.requests[1].messages[-1].text and "出错了" in m.requests[1].messages[-1].text
+    assert "渲染检查没过：" in m.requests[1].messages[-2].text and "出错了" in m.requests[1].messages[-2].text
     with pytest.raises(VisualFailed):
         step(Model(reply("BROKEN"), reply("BROKEN")), Eyes(bad="BROKEN")).draw(BRIEF)
 
@@ -125,7 +125,7 @@ def test_a_failure_goes_back_once_then_it_fails_closed():
 def test_the_repair_of_a_revision_carries_the_whole_conversation_and_a_failure_keeps_what_passed():
     m = Model(reply(), reply("BROKEN"), reply(HTML.replace("r='10'", "r='18'")))
     step(m, Eyes(bad="BROKEN")).draw(BRIEF)
-    assert [x.role for x in m.requests[2].messages] == ["user", "assistant", "user", "assistant", "user"]
+    assert [x.role for x in m.requests[2].messages] == ["user", "assistant", "user", "assistant", "user", "user"]
     assert step(Model(reply(), ProviderTransientError("busy")), Eyes()).draw(BRIEF).block.block.body["html"] == HTML
     got = step(Model(reply(), reply("BROKEN"), ProviderTransientError("busy")), Eyes(bad="BROKEN")).draw(BRIEF)
     assert got.block.block.body["html"] == HTML
@@ -141,7 +141,7 @@ def test_too_big_a_program_fails_closed_with_text():
     m = Model(reply(huge), reply(huge))
     with pytest.raises(VisualFailed):
         step(m, Eyes()).draw(BRIEF)
-    assert "太长" in m.requests[1].messages[-1].text
+    assert "太长" in m.requests[1].messages[-2].text
 
 
 def test_a_model_that_does_not_answer_is_a_failed_picture_not_a_failed_page():
@@ -154,7 +154,7 @@ def test_it_sees_thumbnails_and_the_app_gets_the_chosen_picture():
     m = Model('<design>d</design><search>["Poecilia reticulata male"]</search>', reply(extra=pick), reply(extra=pick))
     eyes = Eyes()
     got = step(m, eyes, Gallery()).draw(BRIEF)
-    assert [p.kind for p in m.requests[1].messages[-1].parts] == ["image"]     # the thumbnail
+    assert [p.kind for p in m.requests[1].messages[-2].parts] == ["image"]     # the thumbnail
     im = got.block.block.body["images"][0]
     assert (im["id"], im["license"], im["author"], im["asset"]) == ("male", "CC BY 4.0", "A", "net-male")
     assert eyes.pictures[0] == {"male": got.images[0].data_b64} and got.images[0].image_id == "net-male"
@@ -176,7 +176,7 @@ def test_the_author_may_keep_a_library_component_after_seeing_it():
     got = s.draw(BRIEF)
     assert got.component == "walk" and got.block is None and got.interactive.interactive_id == "net"
     assert "walk" in m.requests[0].messages[0].text                 # it was shown the catalog
-    assert [p.kind for p in m.requests[1].messages[-1].parts] == ["image"]
+    assert [p.kind for p in m.requests[1].messages[-2].parts] == ["image"]
 
 
 def test_the_author_may_drop_the_component_and_write_its_own():
@@ -386,7 +386,7 @@ def test_an_unreadable_decision_goes_back_once_with_what_was_wrong():
     ws = _ws()
     _, m = _tool(ws, "", "<decide>skip</decide><why>字说得清</why>")
     _visual_note(ws, ws.sections["s1"])
-    assert ws.decisions["s1"].why == "字说得清" and len(m.requests) == 2 and "<decide>" in m.requests[1].messages[-1].text
+    assert ws.decisions["s1"].why == "字说得清" and len(m.requests) == 2 and "<decide>" in m.requests[1].messages[-2].text
 
 
 def test_a_section_without_a_decision_is_recorded_as_not_drawn():

@@ -12,7 +12,7 @@ from typing import Any
 from PIL import Image, UnidentifiedImageError
 
 from evowiki.sources.document import BBox, Block, BlockKind, DocPage, Heading, SourceDocument
-from evowiki.sources.parse_other import MSG_BROKEN
+from evowiki.sources.parse_other import MSG_BROKEN, check_office_zip
 from evowiki.sources.parsed import ParsedDoc, ParseError
 
 SECTION = re.compile(r"^\s*(\d{1,2})\s*[·.、]\s*(\S.{0,30})$")
@@ -125,6 +125,7 @@ def _title(items: list[_Item]) -> _Item | None:
 
 def read_pptx(data: bytes) -> SourceDocument:
     from pptx import Presentation
+    check_office_zip(data)
     try:
         prs = Presentation(BytesIO(data))
         w, h = float(prs.slide_width), float(prs.slide_height)

@@ -359,7 +359,7 @@ def test_memory_publication_lock_rejects_without_waiting_under_wiki_lock(world):
     from concurrent.futures import ThreadPoolExecutor
 
     with ThreadPoolExecutor(1) as executor, world.pool.connection() as conn:
-        conn.execute("select pg_advisory_xact_lock(hashtext(%s))", ("memory:user:u1",))
+        conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", ("memory:user:u1",))
         pending = executor.submit(report, world)
         out = pending.result(timeout=2)
         assert out.error is not None and "ForgetBusy" in out.content

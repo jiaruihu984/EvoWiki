@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 
 from evowiki.content.loaded import LoadedContent
 from evowiki.store.db import fetch_one
+from evowiki.store.locks import xact_lock
 
 
 def import_snapshot(conn: psycopg.Connection, doc: Mapping[str, Any], now: datetime) -> str:
@@ -45,7 +46,7 @@ def initialize_content(conn: psycopg.Connection, now: datetime) -> LoadedContent
     """A new personal wiki starts empty; never seed it with research/demo content."""
     with conn.transaction():
         # Serialize first starts so they cannot replace a content version activated by each other.
-        conn.execute("select pg_advisory_xact_lock(184245731)")
+        xact_lock(conn, "content:initialize")
         if active_version(conn) is None:
             cv = import_snapshot(conn, {
                 "content_version": {"id": "cv_empty", "created_at": "2026-10-27T00:00:00Z",

@@ -1,11 +1,10 @@
 /**
  * Whether a block may be drawn, inside the sandboxed frame: the spec's rules (D1's JS validator, which mirrors validate.py)
- * plus the guard (src/evowiki/deep/evoui/guard.js, one script shared with the server's render check) and the self-test.
+ * plus the guard (src/evowiki/deep/evoui/guard.js, one script shared with the server's render check).
  * Isolation is the main defence; these stay as they are until isolation has passed its security tests.
  */
 import "../../../../../src/evowiki/deep/evoui/guard.js";
 import { evoEngine } from "./engine";
-import { engineIsSafe } from "./engine-safety";
 
 export interface EvouiBlock {
   type: "evoui"; title: string; question: string; state: Record<string, unknown>; derived: Record<string, string>;
@@ -29,7 +28,6 @@ export type Validated = { ok: true; block: EvouiBlock } | { ok: false; errors: s
 
 /** Pure: it draws nothing and throws nothing. */
 export function validateBlock(block: unknown): Validated {
-  if (!engineIsSafe()) return { ok: false, errors: ["renderer failed the safety self-test"] };
   const problem = adapterProblem(block);
   if (problem !== null) return { ok: false, errors: [problem] };
   const engine = evoEngine();

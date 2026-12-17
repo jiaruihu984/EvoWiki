@@ -5,7 +5,6 @@ import { setup } from "../controller-test-kit";
 import { WIKI_COPY } from "../copy";
 import { EmbedHub } from "../embed/embed-block";
 import { useTransportForTests, resetFramesForTests } from "./frame-host";
-import { trustEngineForTests } from "./frame/engine-safety";
 import { inlineTransport } from "./frame/inline-transport";
 import { EXAMPLES, fence, SONNET } from "./evoui-fixtures";
 import type { BlockProgressData } from "./block-event";
@@ -38,7 +37,6 @@ const mount = (src: string, p: EvouiPort, hub = new EmbedHub()): { el: HTMLEleme
 let warn: ReturnType<typeof vi.spyOn>;
 let err: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
-  trustEngineForTests(true);          // the self-test has its own tests (engine-safety.test.ts)
   useTransportForTests(inlineTransport);
   resetFramesForTests();
   resetTrustForTests();
@@ -308,14 +306,6 @@ describe("slider input is coalesced per animation frame", () => {
     expect(label.textContent).toContain("2.4");
   });
 
-  it("a block refused by the self-test shows its fallback instead of drawing", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    trustEngineForTests(false);
-    const { el } = mount(fence(EXAMPLES[0]), port());
-    expect(el.querySelector(".evoui")).toBeNull();
-    expect(el.querySelector(".evowiki-evoui-fallback")?.textContent).toBe(String(EXAMPLES[0]!.fallback));
-    warn.mockRestore();
-  });
 });
 
 describe("math nodes go through Obsidian's MathJax", () => {

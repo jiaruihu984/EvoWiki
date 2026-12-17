@@ -113,7 +113,7 @@ def test_the_trace_has_the_request_as_sent(pool, tmp_path):
     sink.start("r1", user_id="u1", agent="t", subject="s", pack_version=4, input={})
     spec = AgentSpec(
         name="t", tools=(), limits=LoopLimits(max_tool_calls=1, on_cap="stop", text_is_answer=True),
-        request=lambda s: ChatRequest(purpose="t", prompt_version="t@v1", subject="s",
+        request=lambda s: ChatRequest(purpose="goals.enter", prompt_version="t@v1", subject="s",
                                       system="规则。⟦g:decompose⟧默认的话。⟦/g⟧",
                                       messages=s.messages, tool_choice=s.tool_choice),
         sent=lambda r: gw.as_sent(r, ACC), trace=sink, run_id="r1")
@@ -136,7 +136,7 @@ def test_as_sent_uses_the_pinned_guidance(make_gateway):
     reads = []
     gw = make_gateway(
         harness=lambda uid: reads.append(uid) or HarnessPack(2, {"H1.decompose": "新的。"}))
-    req = ChatRequest(purpose="t", prompt_version="t@v1", subject="s",
+    req = ChatRequest(purpose="goals.enter", prompt_version="t@v1", subject="s",
                       system="规则。⟦g:decompose⟧默认的话。⟦/g⟧",
                       messages=(ChatMessage(role="user", text="问"),))
     sent = gw.as_sent(req, ACC, {"decompose": "旧的。"})

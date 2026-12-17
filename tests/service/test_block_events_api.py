@@ -110,7 +110,7 @@ def test_result_replay_is_retryable_while_forget_publication_lock_is_held(wiki, 
     client, _ = wiki
     aid = _asset(wiki, services)
     with services.pool.connection() as conn, conn.transaction():
-        conn.execute("select pg_advisory_xact_lock(hashtext(%s))", ("memory:user:u1",))
+        conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", ("memory:user:u1",))
         response = client.post(f"/wiki/assets/{aid}/results", headers=H("u1"), json={"events": [ALL[0]]})
         assert response.status_code == 409, response.text
     replay = client.post(f"/wiki/assets/{aid}/results", headers=H("u1"), json={"events": [ALL[0]]})

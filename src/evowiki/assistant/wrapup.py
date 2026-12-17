@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 QUEUE = "assistant-wrapup"
 RETRY_DELAYS_S = (60.0, 600.0, 3600.0)
 MAX_SEGMENTS = 3              # consolidations of one run (each covers SEGMENT_TURNS_MAX turns)
+QUIET_S = 600.0               # the periodic sweep takes a session this long after its last turn
 
 Reason = Literal["budget", "failed", "postponed"]
 
@@ -199,6 +200,8 @@ def _opened(deps: Any, info: SessionInfo) -> list[Job]:
         return jobs
     if mem is not None and mem.anchors is not None:
         for row in mem.anchors.pending(info.user_id):
+            if row['session_id'] == info.session_id:
+                continue          # the conversation going on now waits for the sweep (QUIET_S)
             try:
                 session = deps.store.info(row['session_id'])
             except LookupError:
@@ -371,5 +374,12 @@ def _wake_pending() -> None:
                 continue
             entries = deps.store.entries(info.session_id)
             job = job_of(info, entries, version=pending['revision'])
-            if job is not None and is_idle(entries):
+            if job is not None and is_idle(entries) and _quiet(entries, deps.clock()):
                 _enqueue_job(job)
+
+
+def _quiet(entries: list[Entry], now: Any) -> bool:
+    """No turn or rating of the session in the last QUIET_S seconds."""
+    last = max((e.at for e in entries if e.type in ("user", "assistant", "turn_error", "rating")),
+               default=None)
+    return last is None or (now - last).total_seconds() >= QUIET_S

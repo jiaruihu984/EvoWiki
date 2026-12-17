@@ -20,8 +20,7 @@ Kind = Literal["text", "int", "bool", "enum", "list", "steps", "json"]
 Approval = Literal["auto", "ask"]
 
 TEXT_MAX = {"H1": 4000, "H2": 1000}     # H1: bot/prompts.MAX_CHARS; H2: ToolSpec.description
-AGENTS = ("deep", "assistant", "bot")
-_H2 = re.compile(r"^H2\.(deep|assistant|bot)\.[a-z][a-z0-9_]{1,40}(\.[a-z][a-z0-9_]{0,40})?$")
+_H2 = re.compile(r"^H2\.(deep|assistant)\.[a-z][a-z0-9_]{1,40}(\.[a-z][a-z0-9_]{0,40})?$")
 
 CODER_MAX_TOOL_CALLS = 60          # hard ceiling; the pack's H4.forge.* may only lower it (phase 2)
 L2_MAX_TOOL_CALLS = 200            # coder ceiling; H4 forge.patch.max_tool_calls may only lower it
@@ -65,8 +64,6 @@ KEYS: tuple[Key, ...] = (
     _int("H4.deep.max_nudges", 0, 4, "写页面：未调用工具时的提醒次数上限"),
     _int("H4.deep.max_truncated", 0, 3, "写页面：回复截断时的重试次数上限"),
     _int("H4.assistant.max_tool_calls", 1, 20, "助手：每轮工具调用次数上限"),
-    _int("H4.bot.max_tool_calls", 1, 8, "Bot：每次工具调用次数上限"),
-    _int("H4.bot.max_nudges", 0, 3, "Bot：未调用工具时的提醒次数上限"),
     _int("H5.deep.keep_reads", 1, 20, "写页面：读取结果压缩为摘要前保留轮数"),
     _int("H5.deep.stub_over", 100, 20000, "写页面：读取结果压缩为摘要的长度阈值"),
     _int("H5.assistant.context_budget", 500, 20000, "助手：页面上下文 token 上限"),
@@ -98,7 +95,6 @@ TOGGLE_TOOLS: Mapping[str, tuple[str, ...]] = MappingProxyType({
 })
 LOCKED_TOOLS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "deep": ("write_section", "set_lecture", "read_ref", "write_block", "render_check", "finish"),
-    "bot": ("suggest", "no_action"),
     "assistant": _ASSISTANT_LOCKED,
 })
 
@@ -135,7 +131,6 @@ STEPS_H10: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType({
     "deep.plan": ("deep.plan", ("deep", "good")),
     "deep.write": ("deep.write", ("deep", "good")),
     "assistant.turn": ("assistant.turn", ("fast", "good")),
-    "bot.plan": ("bot_plan", ("fast", "good")),
     "forge.code": ("forge.code", ("good", "deep")),
 })
 
@@ -159,7 +154,7 @@ _HOOK_DOC = {"H9.deep.before_write": "写页面：写作前的准备步骤",
              "H9.assistant.before_answer": "助手：回答前的准备步骤",
              "H11.deep.after_write": "写页面：完成后的自查步骤"}
 _H10_DOC = {"deep.plan": "页面规划", "deep.write": "写页面", "assistant.turn": "助手回答",
-            "bot.plan": "Bot 规划", "forge.code": "创建工具和修改代码"}
+            "forge.code": "创建工具和修改代码"}
 
 STRUCTURAL_KEYS: tuple[Key, ...] = (
     *(Key(f"H3.{a}.{t}", "H3", "bool", None, None, f"{_AGENT_DOC[a]}：允许使用 {t}", "ask")

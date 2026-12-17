@@ -111,6 +111,16 @@ TOPICS = [TopicRef(id="hub-la", name="某领域", members=("c1", "c2"))]
 RELS = [IntakeRelation(kind="part_of", src="c2", dst="hub-la", phrase="最常用的运算")]
 
 
+def test_another_goals_node_is_never_taken_over_by_name(tmp_path):
+    llm, _ = _llm(tmp_path, {"blocks": [blk("矩阵乘法"), {"existing_id": "c1", "page": True}]})
+    res = decompose_one_level(llm, SCOPE.goal, (), list(EXISTING), evidence_ref="s",
+                              scope=SCOPE.model_copy(update={"foreign": ("c1", "c2")}),
+                              topics=TOPICS, graph_relations=RELS)
+    assert [(c.id, c.name, c.reused) for c in res.concepts] == [
+        ("c3", "矩阵乘法", False), ("c1", "矩阵", True)]
+    assert res.resolutions == ()
+
+
 def test_a_part_reuses_an_existing_node_by_id_or_exact_name(tmp_path):
     out = {"blocks": [{"existing_id": "c1", "summary": "基本对象", "page": True},
                       blk(" 矩阵 乘法"), {"existing_id": "zz", "name": "新点", "page": True},

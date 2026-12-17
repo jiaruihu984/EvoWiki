@@ -50,7 +50,7 @@ from evowiki.conversation.pg import lock_consolidation
 from evowiki.conversation.session import Entry, SessionInfo, conversation_title, fold
 from evowiki.memory import forget_rsi
 from evowiki.store.db import fetch_all, fetch_one
-from evowiki.store.locks import lock_connection
+from evowiki.store.locks import TRACE_PRUNE, held, lock_connection, try_xact_lock, xact_lock
 
 PLACEHOLDER = "这条回答引用了已删除的会话内容，已移除"
 TOOL_PLACEHOLDER = "（引用了已删除的会话内容，已移除）"
@@ -174,7 +174,7 @@ def _invalidate_derived(conn, user_id: str, nodes: Sequence[str], *, purge: bool
         runs = [n.removeprefix("run:") for n in nodes if n.startswith("run:")]
         attempts = [n.removeprefix("attempt:") for n in nodes if n.startswith("attempt:")]
         if runs:
-            conn.execute("select pg_advisory_xact_lock(hashtext('trace:prune'))")
+            xact_lock(conn, TRACE_PRUNE)
             delete_runs(conn, user_id, runs)
         if attempts:
             conn.execute("delete from llm_attempt where id=any(%s)", (attempts,))
@@ -188,7 +188,7 @@ def _invalidate_derived(conn, user_id: str, nodes: Sequence[str], *, purge: bool
                      (user_id, sessions))
         calls = [n.removeprefix("call:") for n in nodes if n.startswith("call:")]
         if calls:
-            conn.execute("select pg_advisory_xact_lock(hashtext('trace:prune'))")
+            xact_lock(conn, TRACE_PRUNE)
             runs = [r["run_id"] for r in fetch_all(conn,
                 "select distinct s.run_id from agent_step s join agent_run r using(run_id) "
                 "where r.user_id=%s and s.call_id=any(%s)", (user_id, calls))]
@@ -229,14 +229,10 @@ def generation_guard(pool: ConnectionPool, user_id: str) -> Iterator[None]:
     any generation still has content or provenance to persist.
     """
     key = "memory:generation:" + user_id
-    with lock_connection(pool) as conn:
-        conn.execute("select pg_advisory_lock_shared(hashtext(%s))", (key,))
-        try:
-            if memory_reads_paused(conn, user_id):
-                raise ForgetBusy("memory generation paused while forgetting")
-            yield
-        finally:
-            conn.execute("select pg_advisory_unlock_shared(hashtext(%s))", (key,))
+    with lock_connection(pool) as conn, held(conn, key, shared=True):
+        if memory_reads_paused(conn, user_id):
+            raise ForgetBusy("memory generation paused while forgetting")
+        yield
 
 
 def memory_reads_paused(conn, user_id: str) -> bool:
@@ -258,7 +254,7 @@ def closure_batch(conn, request_id: str, *, batch_size: int = CLOSURE_BATCH) -> 
     A request advisory lock serializes workers. Expansion and the expanded markers commit together;
     a crash replays at most one batch. The request's write fence keeps the graph stable.
     """
-    conn.execute("select pg_advisory_xact_lock(hashtext('forget:closure:' || %s))", (request_id,))
+    xact_lock(conn, "forget:closure:" + request_id)
     req = fetch_one(conn, "select * from forget_request where request_id = %s",
                     (request_id,))
     if req is None:
@@ -317,11 +313,9 @@ def taint_closure(conn, user_id: str, session_id: str) -> Taint:
 
 
 def _persisted_taint(conn, user_id: str, session_id: str, request_id: str) -> Taint:
-    locked = fetch_one(conn, "select pg_try_advisory_xact_lock(hashtext(%s)) as locked",
-                       ("memory:generation:" + user_id,))["locked"]
-    if not locked:
+    if not try_xact_lock(conn, "memory:generation:" + user_id):
         raise ForgetBusy("a memory generation is still persisting its call provenance")
-    conn.execute("select pg_advisory_xact_lock(hashtext('memory:user:' || %s))", (user_id,))
+    xact_lock(conn, "memory:user:" + user_id)
     # Late in-flight call provenance is allowed, and the graph trigger persists its new frontier.
     # Under the final publication lock no more edges can arrive before the deletion commits.
     while not closure_batch(conn, request_id):
@@ -1158,11 +1152,11 @@ class ForgetService:
 
         def body(conn) -> None:
             conn.execute("select evowiki_forget_open(%s)", (rid,))
+            t = _persisted_taint(conn, uid, sid, rid)       # takes memory:user first (store.locks order)
             # the exclusive side of store.trace's prune lock: a trace sink write that reuses an
             # llm_text row holds the shared side until it commits, so the texts this delete
             # (and harness forget_session's) finds unreferenced really are
-            conn.execute("select pg_advisory_xact_lock(hashtext('trace:prune'))")
-            t = _persisted_taint(conn, uid, sid, rid)
+            xact_lock(conn, TRACE_PRUNE)
             _invalidate_derived(conn, uid, list(t.paths), purge=True)
             _note(conn, rid, "closure checkpoint nodes", len(t.paths))
             exact = [turn_workflow_prefix(s) + m for s, m in sorted(t.turns)]

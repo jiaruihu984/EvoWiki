@@ -15,7 +15,7 @@ import re
 
 import pytest
 
-from evowiki.agent.fence import DATA_BEGIN, DATA_END
+from evowiki.contracts.fence import DATA_BEGIN, DATA_END
 from evowiki.deep.store import MemoryAssetStore
 from evowiki.deep.writer import PageWriter
 from evowiki.sources import store

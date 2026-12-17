@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 from pydantic import BaseModel
 
-from evowiki.agent.fence import fence
+from evowiki.contracts.fence import fence
 from evowiki.goals.observe import JsonLLM
 from evowiki.runtime.llm_calls import LLM_FAILURES
 from evowiki.sources.config import PAGE_MARK_RE

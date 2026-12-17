@@ -60,3 +60,6 @@ def test_read_ref_tool_heads_each_ref_lists_choices_and_splits_long_reads(tmp_pa
     assert "how、sub/one" in tool.run({"names": ["nope"]}, CTX).error
     both = tool.run({"names": ["how", "sub/one"]}, CTX)
     assert len(both.content) <= 11000 and "这些下次再读：sub/one" in both.content
+    over = ReadRefTool([load_skill("demo", _skill(tmp_path / "b", refs={"how": "长" * READ_REF_CHARS, "sub/one": "一类"}))])
+    cut = over.run({"names": ["how"]}, CTX).content
+    assert len(cut) <= 11000 and cut.endswith("（how 太长，后面 6 字没有读到）")   # the 【how】 head is 6 chars

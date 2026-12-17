@@ -5,6 +5,7 @@ pages only. These parsers mark EMPTY pages (picture-only slide, image-only docx,
 read_by="none" themselves."""
 
 import re
+import zipfile
 from io import BytesIO
 
 from evowiki.sources.models import SourceKind
@@ -13,6 +14,13 @@ from evowiki.sources.parsed import OutlineEntry, PageText, ParsedDoc, ParseError
 MSG_BROKEN = "无法打开该文件，可能已损坏"
 MSG_EMPTY = "文件中没有可读取的文字"
 MSG_URL_UNREADABLE = "无法打开该网址，请粘贴正文"
+MSG_UNPACKS_TOO_BIG = "文件解压后过大，无法读取"
+
+# An Office file is a zip; its parsers inflate every part in memory. A real 50 MB deck or workbook unpacks to well
+# under these (pictures are stored compressed); a zip bomb does not. zipfile never inflates a part past the size its
+# header states, so checking the headers bounds what the parsers can inflate.
+MAX_UNPACKED_BYTES = 1024 * 1024 * 1024
+MAX_ZIP_ENTRIES = 20_000
 
 _HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t#]*$")
 _FENCE = re.compile(r"^\s*(```|~~~)")
@@ -82,8 +90,21 @@ def parse_plain(text: str, kind: SourceKind, *, title_hint: str | None,
                      outline=outline, headings_inline=md)
 
 
+def check_office_zip(data: bytes) -> None:
+    """Refuses an Office file whose parts unpack to more than MAX_UNPACKED_BYTES or that has more than MAX_ZIP_ENTRIES
+    parts; a file that is not a zip is left to the parser (which reports it as broken)."""
+    try:
+        with zipfile.ZipFile(BytesIO(data)) as z:
+            infos = z.infolist()
+    except (zipfile.BadZipFile, ValueError):
+        return
+    if len(infos) > MAX_ZIP_ENTRIES or sum(i.file_size for i in infos) > MAX_UNPACKED_BYTES:
+        raise ParseError(MSG_UNPACKS_TOO_BIG)
+
+
 def _markitdown(kind: str, data: bytes) -> str:
     from markitdown import MarkItDown
+    check_office_zip(data)
     try:
         return MarkItDown().convert_stream(BytesIO(data), file_extension=_EXT[kind]).markdown
     except Exception as e:                      # corrupt zip, bad XML, missing extra ...

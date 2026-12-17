@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 
 from evowiki.conversation.session import Entry, EntryConflict, EntryType, same_entry
 from evowiki.store.db import fetch_one
+from evowiki.store.locks import xact_lock
 
 _ENTRY_COLS = "session_id, seq, entry_id, type, payload, occurred_at as at"
 
@@ -14,7 +15,7 @@ _ENTRY_COLS = "session_id, seq, entry_id, type, payload, occurred_at as at"
 def lock_consolidation(conn, session_id: str) -> None:
     """What a background write about a session and a forget request of it serialise on (inside the
     caller's transaction): whichever comes second sees the other's commit."""
-    conn.execute("select pg_advisory_xact_lock(hashtext('consolidate:' || %s))", (session_id,))
+    xact_lock(conn, "consolidate:" + session_id)
 
 
 def lock_session(conn, session_id: str) -> dict:

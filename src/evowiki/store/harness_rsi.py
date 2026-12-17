@@ -17,6 +17,7 @@ from psycopg_pool import ConnectionPool
 
 from evowiki.i18n import tr
 from evowiki.store.db import StateConflict, fetch_all, fetch_one
+from evowiki.store.locks import try_xact_lock
 from evowiki.store.usage import month_start
 from evowiki.teach.memory import HALF_LIFE_DAYS
 
@@ -105,9 +106,7 @@ def sweep_interrupted_rounds(pool: ConnectionPool, *, now: datetime) -> int:
         count = 0
         for row in rows:
             uid = row["user_id"]
-            got = fetch_one(conn, "select pg_try_advisory_xact_lock(hashtextextended(%s, 0)) as ok",
-                            (f"evowiki.rsi:{uid}",))
-            if got["ok"]:
+            if try_xact_lock(conn, f"evowiki.rsi:{uid}"):
                 count += conn.execute("update harness_round set status = 'error', reason = %s, "
                                       "finished_at = %s where user_id = %s and status = 'running'",
                                       (tr("The service restarted before this round finished.",

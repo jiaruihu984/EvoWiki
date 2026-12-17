@@ -28,6 +28,7 @@ class GateContext:
     placed_on_page: int            # for placement "page": suggestions for this page today
     last_suggested_at: datetime | None
     counters: Counters
+    ignored: int = 0               # the latest cards of this dedup key that expired unanswered, in a row
 
 
 @dataclass(frozen=True)
@@ -38,8 +39,10 @@ class GateDecision:
     detail: str = field(default="", compare=False)
 
 
-# Kinds fired once by an event the cursor then passes: a skip would lose them for good.
-ONE_SHOT_KINDS = frozenset({"source_added", "card_stale"})
+# Kinds fired once (by an event the cursor then passes, or once a week): a skip would lose them for good.
+ONE_SHOT_KINDS = frozenset({"source_added", "card_stale", "goal_review"})
+# An ignored card doubles the cooldown, up to 2**3 (cooldown_hours 20 -> about a week).
+MAX_IGNORED_DOUBLINGS = 3
 _WAIT_REASONS = frozenset({"paused", "cap_reached"})
 
 
@@ -65,9 +68,10 @@ def _gate(intent: Intent, ctx: GateContext) -> GateDecision:
         return GateDecision("skip", "cap_reached", f"本页今日提示已达 {cap} 条上限" if on_page
                             else f"今日待办已达 {cap} 项上限")
     cooldown = timedelta(hours=s.cooldown_hours)
-    if ctx.last_suggested_at is not None and ctx.now - ctx.last_suggested_at < cooldown:
+    wait = cooldown * 2 ** min(ctx.ignored, MAX_IGNORED_DOUBLINGS)
+    if ctx.last_suggested_at is not None and ctx.now - ctx.last_suggested_at < wait:
         return GateDecision("skip", "cooldown", md_hm(
-            ctx.last_suggested_at + cooldown, s.timezone) + " 后再提醒")
+            ctx.last_suggested_at + wait, s.timezone) + " 后再提醒")
     until = suppressed_until(ctx.counters, cooldown)
     if until is not None and until > ctx.now:
         return GateDecision("skip", "suppressed",

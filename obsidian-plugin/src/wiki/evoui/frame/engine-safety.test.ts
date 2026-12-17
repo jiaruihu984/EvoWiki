@@ -1,36 +1,66 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { validateBlock } from "./validate";
-import { ESCAPE_BLOCKS, ESCAPE_CHARTS, ESCAPE_PAYLOADS, engineIsSafe, trustEngineForTests } from "./engine-safety";
 import { EXAMPLES } from "../evoui-fixtures";
 
 type Eng = { evalExpr: (s: string, e: object) => unknown; render: (b: unknown, m: HTMLElement) => unknown };
 const eng = (): Eng => window.EvoUI as unknown as Eng;
+/**
+ * Known sandbox-escape shapes of the EvoUI evaluator (the bundled D1 renderer, src/evowiki/deep/evoui/evoui.js): it is static
+ * code, so this suite is where an escape is caught, before a release ships it.
+ */
 const ENV = { x: [1, 2], o: { a: 1 }, d: ["constructor"], e: ["__proto__"], s: "abc" };
 
-afterEach(() => { trustEngineForTests(null); });
+/** Escape payloads: computed members with array / concatenated keys, on builtins, arrays, objects and strings. */
+const ESCAPE_PAYLOADS: readonly string[] = [
+  'sin[["constructor"]]', 'sin["con"+"structor"]', 'sin[["con"+"structor"]]', "sin[d]", "sin.constructor", "fmt[d]", "map[d]", "range[d]",
+  'x[["constructor"]]', 'x[["__proto__"]]', 'x["__proto__"]', 'x["con"+"structor"]', "x[d]", "x[e]",
+  'o[["constructor"]]', "o[d]", "o[e]", "o.constructor", "o.__proto__", "s[d]", 's["\u0063onstructor"]', 'x["\u005f_proto__"]',
+  // a computed key is a number on a real array: no text key (this one reads 1 on a renderer that lost that), no number on an object
+  'map(["a"], k => o[k])[0]', 'map([0], k => s[k])[0]',
+  // D1 b1a56a5: a function is never a value (a result, a lambda return, a bare builtin): evalExpr must throw or give a non-function.
+  "iterate(2, y => y, f => f)[0]", "map([1], y => y => y)", "sin", "map", "x => x",
+];
 
-describe("the renderer self-test", () => {
-  it("passes the checked-in (patched) renderer: no payload or escape block gets through, and blocks render", () => {
-    trustEngineForTests(null);
-    expect(engineIsSafe()).toBe(true);
+const SENTINEL = "PWNED7";
+const RUN = `g("return '${SENTINEL}'")()`;
+const wrap = (state: Record<string, unknown>, derived: Record<string, string>): Record<string, unknown> => ({
+  type: "evoui", title: "t", question: "q", fallback: "f", state, derived, body: { kind: "text", text: "{h}" },
+});
+/**
+ * Whole blocks, run through the real renderer: indirect shapes where the key or the callee is built in other derived
+ * values (a state array key, an arrow or a builtin stored in a derived, a concatenated string, a chained iterate). Each
+ * tries to call `Function("return 'PWNED7'")()`; a renderer that lets any of them through prints the sentinel.
+ */
+const ESCAPE_BLOCKS: readonly Record<string, unknown>[] = [
+  wrap({ k: ["constructor"] }, { f: "x => x", g: "f[k]", h: RUN }),
+  wrap({ k: ["constructor"] }, { m: "map", g: "m[k]", h: RUN }),
+  wrap({ k: ["constructor"] }, { g: "sin[k]", h: RUN }),
+  wrap({ x: 1 }, { k: '["con"+"structor"]', g: "sin[k]", h: RUN }),
+  wrap({ a: "con" }, { s: 'a+"structor"', g: "sin[s]", h: RUN }),
+  wrap({ k: ["constructor"] }, { g: "iterate(2, y => y, f => f)[0][k]", h: RUN }),
+  wrap({ k: ["__proto__"] }, { g: "sin[k]", h: RUN }),
+  // the shapes of the list functions: a key or a callee stashed through fold / filter / join
+  wrap({ x: 1 }, { k: 'join(["con","structor"])', g: "sin[k]", h: RUN }),
+  wrap({ x: 1 }, { k: 'fold(["con","structor"],"",(s,y)=>s+y)', g: "sin[k]", h: RUN }),
+  wrap({ k: ["constructor"] }, { f: "filter([1], y => y => y)", g: "f[0][k]", h: RUN }),
+  wrap({ k: ["constructor"] }, { f: "fold([1], 0, (s, y) => y => y)", g: "f[k]", h: RUN }),
+];
+/**
+ * NOT part of engineIsSafe(): an unpatched member() would only read Object's constructor into a NaN that the chart drops, so there
+ * is no observable sentinel to detect a regression with; the unit test (no series path drawn) guards it instead.
+ * Whole blocks that must be refused or fall back: a chart whose x / series key is a prototype name (D1 member()). */
+const ESCAPE_CHARTS: readonly Record<string, unknown>[] = [
+  { type: "evoui", title: "t", question: "q", fallback: "f", state: { n: 3 }, derived: {},
+    body: { kind: "chart", chart: "line", x: "constructor", series: [{ key: "constructor", label: "s" }], data: "[{a: 1}, {a: 2}]" } },
+];
+
+
+describe("the renderer refuses sandbox escapes", () => {
+  it("no payload gets through the checked-in renderer, and blocks render", () => {
     for (const p of ESCAPE_PAYLOADS) { let r: unknown; try { r = eng().evalExpr(p, ENV); } catch { r = undefined; } expect(r, p).toBeUndefined(); }
     expect(validateBlock(EXAMPLES[0]).ok).toBe(true);
   });
 
-  it("the self-test logs nothing: its own refused escape blocks are not console errors of the page (sweep S8)", () => {
-    const err = vi.spyOn(console, "error");
-    try {
-      trustEngineForTests(null);
-      expect(engineIsSafe()).toBe(true);
-      expect(err).not.toHaveBeenCalled();
-    } finally { err.mockRestore(); }
-    // console.error is back: the same refusal in a real block still reaches the console
-    const err2 = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    try {
-      eng().render(ESCAPE_BLOCKS[5], document.createElement("div"));
-      expect(String(err2.mock.calls[0]?.[0])).toContain("a function can only be the fn argument of map / iterate");
-    } finally { err2.mockRestore(); }
-  });
 
   it("the stored 连通分量 stepper (trimmed) and a 真题练习 quiz render every state without a console error", () => {
     const stepper = {
@@ -90,50 +120,8 @@ describe("the renderer self-test", () => {
     }
   });
 
-  it("passes stubs that refuse everything (undefined or a throw)", () => {
-    const real = eng(), ev = real.evalExpr;
-    try {
-      real.evalExpr = () => undefined;
-      trustEngineForTests(null);
-      expect(engineIsSafe()).toBe(true);
-      real.evalExpr = () => { throw new Error("no"); };
-      trustEngineForTests(null);
-      expect(engineIsSafe()).toBe(true);
-    } finally { real.evalExpr = ev; }
-  });
 
-  it("catches a deliberately vulnerable evaluator (any payload returning a function or an object)", () => {
-    const real = eng(), ev = real.evalExpr;
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    try {
-      for (const bad of [() => Function, () => ({}), (s: string) => (s === 'sin[["constructor"]]' ? Function : undefined),
-        (s: string) => (s === 'x["\u005f_proto__"]' ? [] : undefined)]) {
-        real.evalExpr = bad;
-        trustEngineForTests(null);
-        expect(engineIsSafe()).toBe(false);
-        expect(validateBlock(EXAMPLES[0]).ok).toBe(false);
-      }
-      real.evalExpr = undefined as unknown as Eng["evalExpr"];
-      trustEngineForTests(null);
-      expect(engineIsSafe()).toBe(false);
-    } finally { real.evalExpr = ev; warn.mockRestore(); }
-  });
 
-  it("catches a vulnerable renderer through the indirect whole-block shapes even when evalExpr is clean", () => {
-    const real = eng(), render = real.render;
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    try {
-      for (let i = 0; i < ESCAPE_BLOCKS.length; i++) {
-        // a renderer that "runs" exactly block i's final call and prints the result
-        real.render = (b, m) => { if (b === ESCAPE_BLOCKS[i]) m.textContent = "PWNED7"; return {}; };
-        trustEngineForTests(null);
-        expect(engineIsSafe(), `block ${i}`).toBe(false);
-      }
-      real.render = undefined as unknown as Eng["render"];
-      trustEngineForTests(null);
-      expect(engineIsSafe()).toBe(false);
-    } finally { real.render = render; warn.mockRestore(); }
-  });
 
   it("covers the reported escape and its variants", () => {
     for (const p of ['sin[["constructor"]]', 'sin["con"+"structor"]', 'x[["__proto__"]]', 's["\u0063onstructor"]']) expect(ESCAPE_PAYLOADS).toContain(p);

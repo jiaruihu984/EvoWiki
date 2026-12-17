@@ -34,10 +34,8 @@ def test_empty_pack_returns_every_input_object():
     acct = Account(user_id="u", group="assistant")
     params = {"max_tokens": 10}
     assert apply.toolset(EMPTY, "deep", tools) is tools
-    assert apply.toolset(EMPTY, "bot", tools) is tools
     assert apply.chain(EMPTY, "deep.write", roster) is roster["deep"]
     assert apply.account_for(EMPTY, "assistant.turn", acct) is acct
-    assert apply.account_for(EMPTY, "bot.plan", None) is None
     assert apply.thinking_params(EMPTY, "deep.write", params) is params
     assert apply.hook_steps(EMPTY, "deep.before_write") == ()
     default = ("items",)
@@ -66,14 +64,14 @@ def test_account_for_sets_the_pin():
     base = Account(user_id="u", group="assistant")
     out = apply.account_for(P({"H10.assistant.turn.tier": "good"}), "assistant.turn", base)
     assert out.tier_pin == "good" and base.tier_pin is None
-    assert apply.account_for(P({"H10.bot.plan.tier": "fast"}), "bot.plan", None) is None
+    assert apply.account_for(P({"H10.assistant.turn.tier": "fast"}), "assistant.turn", None) is None
 
 
 def test_thinking_params_sets_the_key_on_a_copy():
     params = {"max_tokens": 10}
     out = apply.thinking_params(P({"H10.deep.write.thinking": False}), "deep.write", params)
     assert out == {"max_tokens": 10, THINKING_PARAM: False} and params == {"max_tokens": 10}
-    assert apply.thinking_params(P({"H10.bot.plan.thinking": True}), "bot.plan", {})[
+    assert apply.thinking_params(P({"H10.assistant.turn.thinking": True}), "assistant.turn", {})[
         THINKING_PARAM] is True
 
 

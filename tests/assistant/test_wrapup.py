@@ -53,8 +53,9 @@ def test_pending_watermark_finds_old_sessions(tmp_path):
     _, gw = _gw(tmp_path)
     mem = SimpleNamespace(background_allowed=lambda uid: True,
                           anchors=SimpleNamespace(pending=lambda uid: [
-        {'session_id': old.session_id, 'revision': 99}]))
+        {'session_id': old.session_id, 'revision': 99}, {'session_id': 'new7', 'revision': 3}]))
     jobs = _opened(_deps(store, gw, mem), store.info('new7'))
+    # the conversation that just answered is not taken: the sweep takes it once it is quiet
     assert [(j.session_id, j.version) for j in jobs] == [('old', 99)]
 
 

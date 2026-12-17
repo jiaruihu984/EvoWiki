@@ -15,28 +15,37 @@ not change. Pure and deterministic: no clock, no randomness.
   has no way to start a card from a custom stability without inventing a previous review, so the
   concept difficulty prior (`Forgetting.S0_by_difficulty`) no longer enters K.
 - `retrievability`: FSRS-6's power forgetting curve R(t) = (1 + F·t/S)^-decay, evaluated here on
-  fractional days (py-fsrs' own helper floors to whole days; its review update still uses whole
-  days, as FSRS is fitted on). `scale` is θ_infer's `forgetting_scale`: it stretches the curve,
-  R(t / scale) — the same as an effective stability S·scale, the meaning the knob had before.
-  The stored FSRS state is unscaled (FSRS updates at its default parameters)."""
+  fractional days (py-fsrs' own helper floors to whole days). Its review update uses whole days,
+  as FSRS is fitted on: calendar days (Anki's day boundary), 0 being its same-day short-term path.
+  K has no calendar, only elapsed time, so `review` rounds it to whole days: unbiased for a random
+  time of day, where flooring would send every review under 24 h (a stability below a day, due
+  before then) down the same-day path forever. `scale` is
+  θ_infer's `forgetting_scale`: it stretches the curve, R(t / scale) — the same as an effective
+  stability S·scale, the meaning the knob had before. The stored FSRS state is unscaled and
+  `review` sees the same stretched time (t / scale), so the recall FSRS updates from is the one
+  the schedule used."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fsrs import Card, Rating, Scheduler, State
 
 SCHEDULER = Scheduler(learning_steps=(), relearning_steps=(), enable_fuzzing=False)
 DECAY = SCHEDULER.parameters[20]                 # w20 > 0; R = (1 + F·t/S) ** -DECAY
 FACTOR = 0.9 ** (-1.0 / DECAY) - 1.0             # so that R(S) = 0.9
+HALF_DAY = timedelta(hours=12)
 RATING: dict[str, Rating] = {"+": Rating.Good, "~": Rating.Hard, "-": Rating.Again}
 
 
 def review(stability: float | None, difficulty: float | None, last: datetime | None,
-           polarity: str, ts: datetime) -> tuple[float, float]:
+           polarity: str, ts: datetime, *, scale: float) -> tuple[float, float]:
     """(stability, difficulty) after one graded test at `ts` (aware). A never-tested cell
-    (`stability` None) starts from FSRS's initial state for the grade."""
+    (`stability` None) starts from FSRS's initial state for the grade. The time since `last` is
+    stretched by `scale` (`retrievability`) before FSRS sees it."""
     if stability is None:
         card = Card(card_id=0, due=ts)                       # Learning, no steps: one review
     else:
+        if last is not None:             # py-fsrs floors: floor(t / scale + 1/2) whole days
+            last = ts - (ts - last) / scale - HALF_DAY
         card = Card(card_id=0, state=State.Review, stability=stability, difficulty=difficulty,
                     due=ts, last_review=last)
     out, _ = SCHEDULER.review_card(card, RATING[polarity], ts)

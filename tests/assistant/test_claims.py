@@ -73,6 +73,7 @@ def test_a_character_diagram_with_a_pausing_question_is_removed_without_dropping
     "已经把「繁殖与育苗」和「健康与疾病」合成一块「繁殖与疾病」，放在原来繁殖那块的位置。",
     "我把第一段改短了。",
     "第一段已经缩短成两句。",
+    "好，Python 笔记我已经更新了。",
 ])
 def test_a_claim_is_found(text):
     assert claim_in(text)
@@ -96,6 +97,9 @@ def test_a_claim_is_found(text):
     "渗流目标以前的条件曾被改成「每天最多 30 分钟」，但你后来撤销了那次改动，现在它不生效。",
     "以前的记录里写着，那次改动后来被你撤销了。",
     "我们已经把方程化简到这一步。",
+    # explaining what code or a command does
+    "执行 git merge 后，Git 已经把两个分支合并了。",
+    "这段代码生成了新列表。",
 ])
 def test_not_a_claim(text):
     assert claim_in(text) is None

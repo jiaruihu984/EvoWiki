@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from evowiki.agent.fence import DATA_BEGIN, DATA_END
+from evowiki.contracts.fence import DATA_BEGIN, DATA_END
 from evowiki.deep.agent import REVISE_FOLLOW, ReviseContext, write_prompt
 from evowiki.sources.excerpts import SourceExcerpt
 from evowiki.wikiapp.repo import MemoryRepo

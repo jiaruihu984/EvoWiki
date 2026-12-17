@@ -77,7 +77,7 @@ from datetime import UTC, datetime, timedelta
 from math import ceil
 from typing import Any, Protocol
 
-from evowiki.belief.aspects import AspectConfig, AspectEvent, Observe
+from evowiki.belief.aspects import AspectConfig, AspectEvent, Observe, TrustedPrereqs
 from evowiki.goals.contracts import split_cell
 from evowiki.i18n import current_language, tr
 from evowiki.teach import infer_paths as ip
@@ -229,6 +229,7 @@ class UserData:
     domain_of: Mapping[str, str]
     domain_label: Mapping[str, str]
     signals_since: Callable[[datetime | None], int]   # observable signals after a time (None = all)
+    trusted: TrustedPrereqs = frozenset()   # the prerequisites the live K follows (wikiapp.repo)
 
 
 @dataclass
@@ -507,7 +508,8 @@ class RsiCycle:
         if a:
             try:
                 targets = [_utc(o.ts) for o in predict_outcomes(data.events, self.base,
-                                                                InferParams(), data.domain_of)]
+                                                                InferParams(), data.domain_of,
+                                                                trusted=data.trusted)]
             except Exception:  # broad on purpose: a count must not hide the change list
                 log.exception("track A after-side counts failed for %s", user_id)
             else:
@@ -743,7 +745,8 @@ class RsiCycle:
 
     def _run_a2(self, user_id: str, data: UserData, now: datetime) -> tuple[str, int | None]:
         # the target set does not depend on θ, so the default θ counts the same outcomes
-        outcomes = predict_outcomes(data.events, self.base, InferParams(), data.domain_of)
+        outcomes = predict_outcomes(data.events, self.base, InferParams(), data.domain_of,
+                                    trusted=data.trusted)
         n = len(outcomes)
         n_test = max(a2.A2_MIN_OUTCOMES, ceil(TEST_SHARE * n))
         if n - n_test < MIN_SPLIT:
@@ -772,7 +775,7 @@ class RsiCycle:
         try:
             pick = a2.select_model(data.events, self.base, InferParams(), data.domain_of, model,
                                    self.priors, cutoff=cutoff, seed=f"{user_id}/a2/{n}",
-                                   banned=banned)
+                                   banned=banned, trusted=data.trusted)
         except Exception as e:  # broad on purpose: reported, nothing written
             # counts as a run (a2_n = n): a persistent failure is retried after A2_EVERY new
             # outcomes, not on every cycle (each try costs 1 + k fits)
@@ -895,7 +898,8 @@ class RsiCycle:
             return f"awaiting_user {waiting.patch.patch_id}"
         cur = registry.current(self.store, user_id, "A")
         infer = self._infer_of(cur.infer)
-        outcomes = predict_outcomes(data.events, self.base, infer, data.domain_of)
+        outcomes = predict_outcomes(data.events, self.base, infer, data.domain_of,
+                                    trusted=data.trusted)
         n = len(outcomes)
         n_test = max(MIN_OUTCOMES, ceil(TEST_SHARE * n))
         if n - n_test >= MIN_SPLIT:
@@ -909,7 +913,7 @@ class RsiCycle:
             return "too_few_outcomes"
         model = self.fit_model(user_id)
         fit = fit_infer(data.events, self.base, infer, data.domain_of, model=model,
-                        priors=self.priors, cutoff=cutoff)
+                        priors=self.priors, cutoff=cutoff, trusted=data.trusted)
         moved = []
         for post in fit.posteriors:
             lo, hi = ip.bounds(post.path)
@@ -961,7 +965,8 @@ class RsiCycle:
             raise ValueError(f"channel-A candidate {pid} has no cutoff")
         infer = registry.infer_for(self.store, user_id)
         cutoff = _utc(rec.cutoff)
-        n_test = sum(1 for o in predict_outcomes(data.events, self.base, infer, data.domain_of)
+        n_test = sum(1 for o in predict_outcomes(data.events, self.base, infer, data.domain_of,
+                                                 trusted=data.trusted)
                      if o.ts >= cutoff)
         if n_test - rec.last_gate_outcomes < REGATE_MIN_NEW:
             return f"waiting {pid}", ()
@@ -977,13 +982,14 @@ class RsiCycle:
         new = self._apply(old, self._a_values(p))
         assert rec.cutoff is not None
         g = gate_a(pid, data.events, self.base, old, new, cutoff=_utc(rec.cutoff),
-                   domain_of=data.domain_of)
+                   domain_of=data.domain_of, trusted=data.trusted)
         n_gate = g.n_outcomes or 0
         if "insufficient_outcomes" in g.vetoes:
             self.store.put_patch(replace(rec, last_gate_outcomes=n_gate, updated_at=now))
             return f"candidate {pid}", (pid,)
         rec = replace(rec, gate_runs=rec.gate_runs + 1, last_gate_outcomes=n_gate, updated_at=now)
-        n_all = len(predict_outcomes(data.events, self.base, old, data.domain_of))
+        n_all = len(predict_outcomes(data.events, self.base, old, data.domain_of,
+                                     trusted=data.trusted))
         close = {"gate": g, "domain": self._domain_of_patch(p, data), "old": old,
                  "n_outcomes": n_all, "now": now}
         if g.passed and self._asks(user_id, TEACHING_PARAMS):   # the user approves it first
@@ -1015,7 +1021,8 @@ class RsiCycle:
             close = {"gate": GateResult(patch_id=p.patch_id, channel="A", passed=False,
                                         vetoes=("max_gate_runs",)),
                      "domain": self._domain_of_patch(p, data), "old": infer,
-                     "n_outcomes": len(predict_outcomes(data.events, self.base, infer, data.domain_of)),
+                     "n_outcomes": len(predict_outcomes(data.events, self.base, infer,
+                                                        data.domain_of, trusted=data.trusted)),
                      "now": now}
         self.store.put_patch(replace(rec, patch=p.model_copy(update={"status": "rejected"}),
                                      updated_at=now))
@@ -1037,7 +1044,7 @@ class RsiCycle:
             series[o.change_id].append(o)
         # the target set does not depend on θ: one replay under the default θ counts them all
         targets = [_utc(o.ts) for o in predict_outcomes(data.events, self.base, InferParams(),
-                                                        data.domain_of)]
+                                                        data.domain_of, trusted=data.trusted)]
         out = []
         for rec in recs:
             p = rec.patch
@@ -1054,7 +1061,8 @@ class RsiCycle:
                             else None, signal_kinds=())
             out.append((p.patch_id, outcome_a(ref, data.events, self.base, data.domain_of,
                                               self._infer_at(user_id, p.from_version),
-                                              self._infer_at(user_id, p.to_version), now=now)))
+                                              self._infer_at(user_id, p.to_version), now=now,
+                                              trusted=data.trusted)))
         return out
 
     def _apply_outcomes_a(self, user_id: str, measured: Sequence[tuple[str, OutcomeOut]],

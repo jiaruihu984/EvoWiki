@@ -232,13 +232,25 @@ def test_card_for_failure_marks_trigger_failed(pool, repo, caplog):
     assert undispatched(pool, now=NOW + timedelta(hours=1)) == []
 
 
-def test_deferred_trigger_is_swept_after_60_seconds(pool, repo):
+def test_deferred_trigger_is_swept_once_the_bot_is_unpaused(pool, repo):
     put(pool, trig("t1", kind="source_added", dedup="source_added:src1"))
     with pool.connection() as conn:
         store.put_settings(conn, "u1", DEFAULT_SETTINGS.model_copy(update={"paused": "always"}), NOW)
     assert dispatch(pool, "t1", now=NOW, new_id=new_id).outcome == "defer"
+    assert undispatched(pool, now=NOW + timedelta(seconds=61)) == []     # still paused
+    with pool.connection() as conn:
+        store.put_settings(conn, "u1", DEFAULT_SETTINGS, NOW)
     assert undispatched(pool, now=NOW + timedelta(seconds=30)) == []
     assert undispatched(pool, now=NOW + timedelta(seconds=61)) == [("u1", "t1")]
+
+
+def test_a_trigger_deferred_by_the_full_cap_waits_for_the_next_day(pool, repo):
+    put(pool, trig("t1", kind="source_added", dedup="source_added:src1"))
+    with pool.connection() as conn:
+        store.set_trigger_gate(conn, "t1", status="new", outcome="defer", reason="cap_reached",
+                               at=NOW)
+    assert undispatched(pool, now=NOW + timedelta(minutes=10)) == []
+    assert undispatched(pool, now=NOW + timedelta(days=1)) == [("u1", "t1")]
 
 
 def test_source_added_card_and_kind_gate(pool, repo):

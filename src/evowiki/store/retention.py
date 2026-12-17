@@ -42,6 +42,7 @@ from psycopg.types.json import Jsonb
 
 from evowiki.store import trace
 from evowiki.store.db import fetch_all
+from evowiki.store.locks import TRACE_PRUNE, xact_lock
 
 RETENTION_FLOOR_DAYS = 30          # 0092's evowiki_retention_open refuses anything shorter
 
@@ -149,6 +150,12 @@ def _expire_dbos(conn: psycopg.Connection, cutoff: datetime) -> dict[str, int]:
     return n
 
 
+def last_committed(conn: psycopg.Connection) -> datetime | None:
+    """When the last committed retention run started; None before the first."""
+    return fetch_all(conn, "select max(started_at) as t from retention_run "
+                           "where state = 'committed'")[0]["t"]
+
+
 def run(conn: psycopg.Connection, policy: RetentionPolicy, *, now: datetime,
         requested_by: str, dry_run: bool = False) -> RetentionReport:
     """Apply `policy` as of `now` in one transaction (module doc). Returns what was done;
@@ -176,7 +183,6 @@ def run(conn: psycopg.Connection, policy: RetentionPolicy, *, now: datetime,
 
 def _run(conn: psycopg.Connection, policy: RetentionPolicy, now: datetime, text_cut: datetime,
          meta_cut: datetime, signal_cut: datetime, requested_by: str) -> RetentionReport:
-    conn.execute("select " + trace.PRUNE_LOCK)           # no sink write in flight (trace module doc)
     rid = conn.execute("select evowiki_retention_open(%s, %s, %s, %s) as rid",
                        (requested_by, Jsonb(asdict(policy)), text_cut, meta_cut)).fetchone()["rid"]
     report = RetentionReport(rid, text_cut, meta_cut)
@@ -245,6 +251,9 @@ def _run(conn: psycopg.Connection, policy: RetentionPolicy, now: datetime, text_
         note(table, rows)
 
     # --- texts nothing live points at any more ---
+    # Only this step needs sink writes to wait (trace module doc): the exclusive side is taken here,
+    # so the scans and deletes above never hold up model calls.
+    xact_lock(conn, TRACE_PRUNE)
     note("text:texts", conn.execute(
         "delete from llm_text t where not exists (select 1 from ("
         "select payload->>'system_hash' as h from agent_step s join agent_run r using (run_id) "

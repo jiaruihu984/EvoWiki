@@ -130,10 +130,11 @@ def test_vague_keeps_part_of_the_right_answer_and_reviews_it_as_hard():
     da = _ab(plain)[0] - _ab(before)[0]
     assert _ab(k) == pytest.approx((_ab(before)[0] + CONFIDENCE_KEEP["vague"] * da, _ab(before)[1]))
     m0 = before.memory(CELL)
-    s, d = memory.review(m0.stability, m0.difficulty, m0.last_tested, "~", T0 + timedelta(hours=1))
-    assert k.memory(CELL).stability == pytest.approx(s * CHOICE_RIGHT_DISCOUNT)
+    s, d = memory.review(m0.stability, m0.difficulty, m0.last_tested, "~", T0 + timedelta(hours=1),
+                         scale=1.0)
+    assert k.memory(CELL).stability == pytest.approx(max(m0.stability, s * CHOICE_RIGHT_DISCOUNT))
     assert k.memory(CELL).difficulty == pytest.approx(d)
-    assert k.memory(CELL).stability < plain.memory(CELL).stability     # Hard, not Good
+    assert k.memory(CELL).difficulty > plain.memory(CELL).difficulty   # Hard, not Good
     assert k.memory(CELL).last_tested == T0 + timedelta(hours=1)       # still a test
 
 

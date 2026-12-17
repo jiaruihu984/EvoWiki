@@ -211,7 +211,8 @@ def _open_questions(conn: Any, user_id: str, opened_at: dict[str, datetime]
         conn, 'select session_id,page_id from assistant_session where user_id=%s', (user_id,))}
     forgotten = forgotten_words(conn, user_id)
     for summary in dreaming.list_summaries(conn, user_id, 'anchor'):
-        if (summary.dirty or not dreaming.sources_visible(conn, user_id, summary.sources)):
+        # a dirty anchor serves its last version (memory/anchors.py readable); a forget empties it
+        if not summary.payload or not dreaming.sources_visible(conn, user_id, summary.sources):
             continue
         for item in summary.payload.get('learning', []):
             nodes = item.get('sources', [])

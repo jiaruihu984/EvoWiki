@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 
 from pydantic import BaseModel, ConfigDict
 
-from evowiki.agent.fence import fence
+from evowiki.contracts.fence import fence
 from evowiki.goals.contracts import Aspect, cell_id
 from evowiki.goals.observe import JsonLLM
 from evowiki.llm.providers import ProviderRejectedError

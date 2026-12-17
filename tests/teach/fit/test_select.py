@@ -95,7 +95,7 @@ def _scripted(monkeypatch, losses):
     fit returns FITTED; the calls (model, start) are recorded and returned."""
     calls = []
 
-    def fake(events, base, start, domain_of, model, priors, cutoff):
+    def fake(events, base, start, domain_of, model, priors, cutoff, trusted):
         calls.append((model, start))
         key = (model.paths, model.prior_strength)
         return [(math.exp(-x), 1.0) for x in losses.get(key, losses["base"])], FITTED
