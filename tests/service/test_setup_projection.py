@@ -23,8 +23,8 @@ def fake_svc():
                            clock=lambda: datetime(2026, 11, 9, tzinfo=UTC), gateway=None, deep=None)
 
 
-def test_rsi_missing_learning_and_improver_model_does_not_look_available():
-    assert routes.rsi_blockers(fake_svc(), {}) == ["learning_model_missing", "improver_model_missing"]
+def test_rsi_missing_learning_model_does_not_look_available():
+    assert routes.rsi_blockers(fake_svc(), {}) == ["learning_model_missing"]
 
 
 def test_rsi_on_one_vendor_needs_no_second_key():

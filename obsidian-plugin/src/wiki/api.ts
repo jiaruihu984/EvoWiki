@@ -33,14 +33,16 @@ import type { FileOut } from "./schema";
  * `body`: a JSON string, or an ArrayBuffer (multipart upload) whose `contentType` is also given (requestUrl takes it as
  * its own option). `binary`: the caller wants the response bytes (`bytes`); `text` is then only read for an error body.
  */
-/** A graph read may rebuild its layout. */
+/** A graph read may rebuild its layout; a forced backup runs pg_dump. */
 export const SLOW_READ_TIMEOUT_MS = 15 * 60_000;
+/** A write whose request runs a model call before it answers (the transport's write default is 60 s). */
+export const MODEL_WRITE_TIMEOUT_MS = 5 * 60_000;
 /** One fast-tier key extraction for 讲课, including provider retries (it only stores its result; the player plays without keys). */
 const LECTURE_TIMEOUT_MS = 5 * 60_000;
 export interface WikiHttpRequest {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; url: string; headers: Record<string, string>; body?: string | ArrayBuffer;
   contentType?: string; binary?: boolean;
-  /** How long the caller waits instead of the transport's default (reads 20 s, writes no limit). */
+  /** How long the caller waits instead of the transport's default (reads 20 s, writes 60 s, uploads 180 s). */
   timeoutMs?: number;
 }
 /** Resolves with any HTTP status; throws OfflineError only when the server is unreachable. */
@@ -296,13 +298,13 @@ export class HttpWikiClient implements WikiApi {
 
   answerDraft(draftId: string, body: AnswersIn): Promise<GoalDraftOut> {
     const wire = body.skip ? { skip: true } : { answers: body.answers };
-    return this.call("POST", `/wiki/goals/${enc(draftId)}/answers`, wire);
+    return this.call("POST", `/wiki/goals/${enc(draftId)}/answers`, wire, MODEL_WRITE_TIMEOUT_MS);
   }
   organize(pageId: string, on: (e: OrganizeEvent) => void, o: StreamOpts = {}): Promise<void> {
     return this.stream(`${page(pageId)}/organize${o.fresh === true ? "?fresh=true" : ""}`, undefined, ORGANIZE_NAMES, (m) => on(m as OrganizeEvent), o.signal);
   }
   openPage(pageId: string, opts: { rewrite?: boolean } = {}): Promise<PageOut> {
-    return this.call("POST", `${page(pageId)}/open${opts.rewrite === true ? "?rewrite=1" : ""}`);
+    return this.call("POST", `${page(pageId)}/open${opts.rewrite === true ? "?rewrite=1" : ""}`, undefined, MODEL_WRITE_TIMEOUT_MS);
   }
   fold(pageId: string, sid: string, folded: boolean): Promise<SectionOut> {
     return this.call("POST", `${section(pageId, sid)}/fold`, { folded });
@@ -314,12 +316,12 @@ export class HttpWikiClient implements WikiApi {
     return this.call("POST", `${section(pageId, sid)}/keys`, undefined, LECTURE_TIMEOUT_MS);
   }
   feedbackKnow(pageId: string, sid: string, artifactId?: string | null): Promise<FeedbackOut> {
-    return this.call("POST", `${section(pageId, sid)}/feedback`, withArtifact({ kind: "know" }, artifactId));
+    return this.call("POST", `${section(pageId, sid)}/feedback`, withArtifact({ kind: "know" }, artifactId), MODEL_WRITE_TIMEOUT_MS);
   }
   answerCheck(pageId: string, sid: string, choice: number, artifactId?: string | null): Promise<CheckAnswerOut> {
-    return this.call("POST", `${page(pageId)}/checks/${enc(sid)}`, withArtifact({ choice }, artifactId));
+    return this.call("POST", `${page(pageId)}/checks/${enc(sid)}`, withArtifact({ choice }, artifactId), MODEL_WRITE_TIMEOUT_MS);
   }
-  done(pageId: string): Promise<DoneOut> { return this.call("POST", `${page(pageId)}/done`); }
+  done(pageId: string): Promise<DoneOut> { return this.call("POST", `${page(pageId)}/done`, undefined, MODEL_WRITE_TIMEOUT_MS); }
   expand(pageId: string): Promise<ShelveOut> { return this.call("POST", `${page(pageId)}/expand`); }
   collapse(pageId: string): Promise<ShelveOut> { return this.call("POST", `${page(pageId)}/collapse`); }
   catalog(): Promise<CatalogOut> { return this.call("GET", "/wiki"); }
@@ -327,7 +329,7 @@ export class HttpWikiClient implements WikiApi {
   async reviewFirst(body: ReviewFirstIn): Promise<void> { await this.call("POST", "/wiki/progress/review-first", body); }
   kGrid(): Promise<KGridOut> { return this.call("GET", "/wiki/k"); }
   declare(cell: string, value: Declared | null): Promise<DeclareOut> {
-    return this.call("POST", `/wiki/k/cells/${enc(cell)}/declare`, { value });
+    return this.call("POST", `/wiki/k/cells/${enc(cell)}/declare`, { value }, MODEL_WRITE_TIMEOUT_MS);
   }
   getSettings(): Promise<SettingsIO> { return this.call("GET", "/wiki/settings"); }
   putSettings(s: SettingsPut): Promise<SettingsIO> {
@@ -357,13 +359,13 @@ export class HttpWikiClient implements WikiApi {
     if (b.page_round === true) wire.page_round = true;
     if (b.page_id !== null) wire.page_id = b.page_id;
     if (b.section_id !== null) wire.section_id = b.section_id;
-    return this.call("POST", "/wiki/review/grade", withArtifact(wire, b.artifact_id));
+    return this.call("POST", "/wiki/review/grade", withArtifact(wire, b.artifact_id), MODEL_WRITE_TIMEOUT_MS);
   }
 
   pageFeedback(pageId: string, b: PageFeedbackIn): Promise<PageFeedbackOut> {
     const wire: Record<string, unknown> = { chips: b.chips, text: b.text, section_id: b.section_id };
     if (b.apply !== undefined) wire.apply = b.apply;
-    return this.call("POST", `${page(pageId)}/feedback`, withArtifact(wire, b.artifact_id));
+    return this.call("POST", `${page(pageId)}/feedback`, withArtifact(wire, b.artifact_id), MODEL_WRITE_TIMEOUT_MS);
   }
   undoFeedback(pageId: string, feedbackId: string): Promise<FeedbackUndoOut> {
     return this.call("POST", `${page(pageId)}/feedback/${enc(feedbackId)}/undo`);
@@ -384,10 +386,10 @@ export class HttpWikiClient implements WikiApi {
   followup(pageId: string, sid: string, b: CheckFollowupIn): Promise<CheckFollowupOut> {
     const wire: Record<string, unknown> = { choice: b.choice };
     if (b.answer_ref !== undefined && b.answer_ref !== null) wire.answer_ref = b.answer_ref;
-    return this.call("POST", `${page(pageId)}/checks/${enc(sid)}/followup`, withArtifact(wire, b.artifact_id));
+    return this.call("POST", `${page(pageId)}/checks/${enc(sid)}/followup`, withArtifact(wire, b.artifact_id), MODEL_WRITE_TIMEOUT_MS);
   }
   confirmAnswer(followupId: string, b: ConfirmAnswerIn): Promise<ConfirmAnswerOut> {
-    return this.call("POST", `/wiki/review/confirms/${enc(followupId)}`, withArtifact({ choice: b.choice }, b.artifact_id));
+    return this.call("POST", `/wiki/review/confirms/${enc(followupId)}`, withArtifact({ choice: b.choice }, b.artifact_id), MODEL_WRITE_TIMEOUT_MS);
   }
   botSuggestions(placement: "today" | "page", pageId?: string): Promise<SuggestionOut[]> {
     const q = new URLSearchParams({ placement });
@@ -410,7 +412,7 @@ export class HttpWikiClient implements WikiApi {
     return this.call("POST", `/wiki/bot/actions/${enc(id)}/${op}`, op === "undo" ? undefined : { expected_hash: expectedHash });
   }
   botRedraft(id: string, expectedHash: string): Promise<ActionOut> {
-    return this.call("POST", `/wiki/bot/actions/${enc(id)}/redraft`, { expected_hash: expectedHash });
+    return this.call("POST", `/wiki/bot/actions/${enc(id)}/redraft`, { expected_hash: expectedHash }, MODEL_WRITE_TIMEOUT_MS);
   }
   botWhy(q: { triggerId: string } | { suggestionId: string }): Promise<WhyOut> {
     const p = "triggerId" in q ? new URLSearchParams({ trigger_id: q.triggerId }) : new URLSearchParams({ suggestion_id: q.suggestionId });
@@ -449,13 +451,13 @@ export class HttpWikiClient implements WikiApi {
   botPark(pathId: string, park: boolean): Promise<BotGoalOut> {
     return this.call("POST", `/wiki/bot/goals/${enc(pathId)}/${park ? "park" : "resume"}`);
   }
-  replanPath(pathId: string): Promise<PathEditOut> { return this.call("POST", `${path(pathId)}/replan`); }
+  replanPath(pathId: string): Promise<PathEditOut> { return this.call("POST", `${path(pathId)}/replan`, undefined, MODEL_WRITE_TIMEOUT_MS); }
   postReading(batchId: string, entries: ReadingEntry[]): Promise<BotReadingOut> {
     return this.call("POST", "/wiki/reading", { batch_id: batchId, entries });
   }
   components(): Promise<ComponentOut[]> { return this.call("GET", "/wiki/components"); }
   graph(): Promise<GraphOut> { return this.call("GET", "/wiki/graph", undefined, SLOW_READ_TIMEOUT_MS); }
-  splitNode(nodeId: string): Promise<SplitOut> { return this.call("POST", `${node(nodeId)}/split`); }
+  splitNode(nodeId: string): Promise<SplitOut> { return this.call("POST", `${node(nodeId)}/split`, undefined, MODEL_WRITE_TIMEOUT_MS); }
   wantNode(nodeId: string, mapId: string): Promise<NodeActionOut> { return this.call("POST", `${node(nodeId)}/want`, { map_id: mapId }); }
   editPath(pathId: string, edit: PathEditIn): Promise<PathEditOut> {
     const wire: Record<string, unknown> = edit.op === "move" ? { op: "move", from: edit.from, to: edit.to }
@@ -466,7 +468,7 @@ export class HttpWikiClient implements WikiApi {
     if (edit.op === "add" && edit.to_index !== undefined) wire.to_index = edit.to_index;
     return this.call("POST", `${path(pathId)}/edits`, wire);
   }
-  splitRow(pathId: string, pageKey: string): Promise<PathEditOut> { return this.call("POST", `${path(pathId)}/rows/${enc(pageKey)}/split`); }
+  splitRow(pathId: string, pageKey: string): Promise<PathEditOut> { return this.call("POST", `${path(pathId)}/rows/${enc(pageKey)}/split`, undefined, MODEL_WRITE_TIMEOUT_MS); }
   undoSplitRow(pathId: string, pageKey: string, changeId: string): Promise<PathEditOut> {
     return this.call("POST", `${path(pathId)}/rows/${enc(pageKey)}/split/undo`, { change_id: changeId });
   }
@@ -506,7 +508,7 @@ export class HttpWikiClient implements WikiApi {
     return res.text;
   }
   async blockEvents(assetId: string, events: readonly BlockEvent[]): Promise<{ inK: boolean }> {
-    const out = await this.call<BlockResultsOut>("POST", `${asset(assetId)}/results`, { events });
+    const out = await this.call<BlockResultsOut>("POST", `${asset(assetId)}/results`, { events }, MODEL_WRITE_TIMEOUT_MS);
     return { inK: out.events.some((e) => e.status === "k") };
   }
   blockProgress(assetId: string): Promise<BlockProgressOut> { return this.call("GET", `${asset(assetId)}/progress`); }

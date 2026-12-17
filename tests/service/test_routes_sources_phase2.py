@@ -218,7 +218,7 @@ def test_the_assistant_sees_images_when_its_turns_go_to_anthropic(services, tmp_
         assert import_deps(services).assistant_sees_images("u1") is want
 
 
-def test_eyes_gateway_needs_an_anthropic_key_and_a_priced_model(pool):
+def test_eyes_gateway_needs_a_configured_model_that_sees(pool):
     from evowiki.llm.prices import load_prices
     from evowiki.service.deps import build_eyes_gateway
     prices = load_prices()
@@ -227,9 +227,9 @@ def test_eyes_gateway_needs_an_anthropic_key_and_a_priced_model(pool):
     assert gw is not None and gw.metered
     assert gw.config.generator.model == "claude-sonnet-5-5"
     assert gw.route_provider("generator") == "anthropic"
-    with pytest.raises(ValueError):
-        build_eyes_gateway({"EVOWIKI_VISION_MODEL": "no-such-model"}, pool, None, prices,
-                           {"anthropic": object()}, lambda: T0)
+    other = build_eyes_gateway({}, pool, None, prices, {"deepseek": object(), "openai": object()},
+                               lambda: T0)
+    assert other is not None and other.route_provider("generator") == "openai"
 
 
 def test_the_durable_runtime_closes_the_local_reader_on_stop(services, monkeypatch):

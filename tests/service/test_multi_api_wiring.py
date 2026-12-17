@@ -1,4 +1,4 @@
-"""Actual PostgreSQL service construction for non-Claude installations and price gates."""
+"""Actual PostgreSQL service construction for non-Claude installations and unpriced models."""
 import pytest
 
 from evowiki.llm.catalog import PROVIDERS
@@ -51,9 +51,6 @@ def test_new_provider_only_wires_chat_memory_and_writer(db_url, monkeypatch, tmp
     if provider in {"kimi", "openai_compatible"}:
         model = spec.default_model or "custom-unit-model"
         env.update({spec.model_env: model, spec.base_url_env: "http://unit.invalid/v1"})
-        price_file = tmp_path / "synthetic-prices.toml"
-        price_file.write_text(f'[models."{provider}:{model}"]\ninput_per_mtok=1\noutput_per_mtok=2\n', encoding="utf-8")
-        env["EVOWIKI_PRICES_FILE"] = str(price_file)
     monkeypatch.setattr(deps, "runtime_providers", lambda _: {provider: object()})
     monkeypatch.setattr(deps, "runtime_deep_providers", lambda _: {provider: object()})
     svc = build_services(env, clock=FixedClock(T0))
@@ -68,34 +65,17 @@ def test_new_provider_only_wires_chat_memory_and_writer(db_url, monkeypatch, tmp
         svc.pool.close()
 
 
-def test_unpriced_optional_model_does_not_disable_priced_models(db_url, monkeypatch, tmp_path):
-    env = {"EVOWIKI_DATABASE_URL": db_url, "EVOWIKI_EMBEDDER": "hash", "OPENAI_API_KEY": "fake",
-           "EVOWIKI_OPENAI_MODELS": "private-unknown-model",
-           "EVOWIKI_FORGET_LEDGER": str(tmp_path / "forget.jsonl")}
-    monkeypatch.setattr(deps, "runtime_providers", lambda _: {"openai": object()})
-    monkeypatch.setattr(deps, "runtime_deep_providers", lambda _: {"openai": object()})
-    svc = build_services(env, clock=FixedClock(T0))
-    try:
-        assert "openai/gpt-5.2" in svc.models.configs
-        assert "openai/private-unknown-model" not in svc.models.configs
-        assert svc.models.unavailable["openai/private-unknown-model"] == "pricing_missing"
-        assert svc.gateway.route_ref("generator", Account(user_id="new", group="assistant")).model == "gpt-5.2"
-    finally:
-        svc.pool.close()
-
-
-def test_unpriced_default_never_calls_provider_or_forge(db_url, monkeypatch, tmp_path):
+def test_unpriced_models_stay_usable_and_are_marked_unpriced(db_url, monkeypatch, tmp_path):
     env = {"EVOWIKI_DATABASE_URL": db_url, "EVOWIKI_EMBEDDER": "hash", "MOONSHOT_API_KEY": "fake",
+           "EVOWIKI_KIMI_MODELS": "private-unknown-model",
            "EVOWIKI_FORGET_LEDGER": str(tmp_path / "forget.jsonl")}
     monkeypatch.setattr(deps, "runtime_providers", lambda _: {"kimi": object()})
     monkeypatch.setattr(deps, "runtime_deep_providers", lambda _: {"kimi": object()})
     svc = build_services(env, clock=FixedClock(T0))
     try:
-        assert svc.gateway is not None
-        assert svc.models.unavailable["kimi/kimi-k3.1-pro"] == "pricing_missing"
-        with pytest.raises(ValueError, match="默认模型"):
-            svc.gateway.route_ref("generator", Account(user_id="new", group="assistant"))
-        with pytest.raises(ValueError, match="重新选择"):
-            svc.deep.llm.writer_config("new")
+        assert {"kimi/kimi-k3.1-pro", "kimi/private-unknown-model"} <= set(svc.models.configs)
+        assert "kimi/kimi-k3.1-pro" in svc.models.unpriced and not svc.models.unavailable
+        assert svc.gateway.route_ref("generator", Account(user_id="new", group="assistant")).model == "kimi-k3.1-pro"
+        assert svc.deep.llm.writer_config("new").generator.model == "kimi-k3.1-pro"
     finally:
         svc.pool.close()

@@ -1,7 +1,7 @@
 // The send slot's stop (controller.stopTurn): the composer is free at once, the turn ends on the stream it was already
 // followed on, a message sent before that end waits for it, a card that comes out meanwhile still arrives.
 import { describe, expect, it, vi } from "vitest";
-import { ApiError } from "../api/errors";
+import { ApiError, OfflineError } from "../api/errors";
 import { AssistantController } from "./controller";
 import { FakeAssistantApi } from "./fake-api";
 import type { AssistantEvent } from "./types";
@@ -21,7 +21,10 @@ function rig() {
   let finish: () => void = () => {};
   const open = new Promise<void>((r) => { finish = r; });
   const send = api.sendMessage.bind(api);
-  vi.spyOn(api, "sendMessage").mockImplementationOnce(async (_s, _b, onEvent) => { push = onEvent; await open; });
+  vi.spyOn(api, "sendMessage").mockImplementationOnce(async (_s, _b, onEvent, signal) => {
+    push = onEvent;
+    await Promise.race([open, new Promise((r) => { signal?.addEventListener("abort", r); })]);
+  });
   return { api, ctl, send, push: (e: AssistantEvent) => push(e), finish: () => finish() };
 }
 
@@ -118,6 +121,40 @@ describe("stopTurn", () => {
     expect(r.ctl.state.canStop).toBe(true);
     expect(r.ctl.state.conv!.turns[0]!.stopping).toBe(false);
     r.push(DONE(false)); r.finish(); await sent;
+  });
+
+  it("a stop while a dropped stream waits to resume ends the turn at once", async () => {
+    const api = new FakeAssistantApi();
+    const ctl = new AssistantController({ api, identity: () => ID, newId: () => "l1", store: { get: () => null, set: () => Promise.resolve() },
+      sleep: () => new Promise<void>(() => {}) });
+    ctl.show({ kind: "none" });
+    api.messageReplies.push({ events: [{ type: "text_delta", text: "半", at: 0 }], lastId: "m1:0" });
+    api.resumeReplies.push({ throws: new OfflineError() });
+    typed(ctl, "问");
+    const sent = ctl.send();
+    await settle();
+    await ctl.stopTurn();
+    await sent;
+    expect(api.resumed).toHaveLength(1);
+    expect(ctl.state.conv!.turns[0]).toMatchObject({ status: "done", stopped: true, answer: "半" });
+  });
+
+  it("a stop answered 404 again and again is asked a few times, then the turn ends here", async () => {
+    vi.useFakeTimers();
+    try {
+      const r = rig();
+      for (let i = 0; i < 20; i++) r.api.stopReplies.push(new ApiError(404, "x"));
+      typed(r.ctl, "问");
+      const sent = r.ctl.send();
+      await vi.advanceTimersByTimeAsync(0);
+      const stop = r.ctl.stopTurn();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await stop;
+      await sent;
+      expect(r.api.stops).toHaveLength(6);
+      expect(r.ctl.state.conv!.turns[0]).toMatchObject({ status: "done", stopped: true });
+      r.finish();
+    } finally { vi.useRealTimers(); }
   });
 
   it("the stream lost after the stop: stopped, not an error", async () => {

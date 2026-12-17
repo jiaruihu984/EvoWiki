@@ -1,6 +1,6 @@
 import { pickNotesFolder } from "./ui/folder-picker";
 import { resolveProfilePath } from "./wiki/profile-path";
-import { type App, type Command, type Component, getLanguage, type MarkdownPostProcessorContext, MarkdownRenderChild, MarkdownView, normalizePath, Notice, Plugin, TFile, View, type WorkspaceLeaf } from "obsidian";
+import { type App, type Command, type Component, FileSystemAdapter, getLanguage, type MarkdownPostProcessorContext, MarkdownRenderChild, MarkdownView, normalizePath, Notice, Plugin, TFile, View, type WorkspaceLeaf } from "obsidian";
 import { renderMarkdown } from "./ui/render-markdown";
 import { AccountCheck } from "./account";
 import { EvoWikiClient } from "./api/client";
@@ -19,7 +19,7 @@ import { quoteFor, resolveActiveNote } from "./assistant/target";
 import { readConceptId } from "./concept/mapping";
 import { ConnectionMonitor } from "./connection";
 import { prepareInitialSetup, type SetupDeps } from "./initial-setup";
-import { LocalSetupClient } from "./local-setup";
+import { LocalSetupClient, parseLocalSetup } from "./local-setup";
 import { SetupService } from "./setup-service";
 import { setupText } from "./setup-copy";
 import { localizedText } from "./i18n";
@@ -180,6 +180,10 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
   private folderReady: Promise<void> = Promise.resolve();
 
   private notStarted = false;
+  /** A patch-release difference with the service is said once per session. */
+  private versionHinted = false;
+  /** Page notes already opened this session (readWikiPage switches each to Reading view once). */
+  private readonly readPages = new Set<string>();
 
   /**
    * Obsidian's own loadData answers null for a data.json it cannot parse: the plugin would run on the default server and
@@ -193,16 +197,24 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
 
   override async onload(): Promise<void> {
     const trustDialog = activeDocument.querySelector(".mod-trust-folder");
+    const dataPath = `${this.manifest.dir}/data.json`;
     try {
       this.data = loadPluginData(await this.loadData());
-      this.data.settings = accountFolder(this.data, this.data.settings, (path) => this.app.vault.getAbstractFileByPath(path) !== null);
-      await this.saveData(this.data);
     } catch (e) {
       console.error("EvoWiki: data.json is unreadable; not starting", e);
       this.notStarted = true;
-      new Notice(COPY.dataUnreadable(`${this.manifest.dir}/data.json`), 0);
+      new Notice(COPY.dataUnreadable(dataPath), 0);
       return;
     }
+    try {
+      this.data.settings = accountFolder(this.data, this.data.settings, (path) => this.app.vault.getAbstractFileByPath(path) !== null);
+    } catch (e) {
+      console.error("EvoWiki: the account's notes folder is invalid; not starting", e);
+      this.notStarted = true;
+      new Notice(tr("main.folderInvalid", { folder: this.data.settings.notesFolder, path: dataPath }), 0);
+      return;
+    }
+    await this.saveData(this.data);
     this.register(phaseLockLoops(activeDocument.body));
     // Dev only (plugin data `fixture: "demo"`): the real wiki, assistant and usage section on the demo's data.
     setUiLanguage(this.data.bootstrapLanguage ?? localeOf(obsidianLocale()));
@@ -315,8 +327,8 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
         changed: () => { this.wiki?.wikiChanged(); },
         created: (topic) => { this.wiki?.goalCreated(topic); },
         lastGoal: {
-          load: () => window.localStorage.getItem(`evowikiLastGoal:${this.data.settings.userId}`),
-          save: (id) => { window.localStorage.setItem(`evowikiLastGoal:${this.data.settings.userId}`, id); },
+          load: () => window.localStorage.getItem(`evowikiLastGoal:${JSON.stringify([this.data.settings.serverUrl, this.data.settings.userId])}`),
+          save: (id) => { window.localStorage.setItem(`evowikiLastGoal:${JSON.stringify([this.data.settings.serverUrl, this.data.settings.userId])}`, id); },
         },
         kept: recordStore(() => this.data.goalRuns, () => this.saveData(this.data), MAX_GOAL_RUNS),
         // 重新写 on the card after the chat's first page was stopped
@@ -513,8 +525,9 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     // A page not written yet: its title, 目标 and 开始生成 (the write's note then opens in that tab).
     this.registerView(START_PAGE_VIEW_TYPE, (leaf) => new StartPageView(leaf, {
       start: (p) => {
-        if (p.pageId !== "") { void this.wikiController().startPage(p.pageId, p.title, p.goal); return; }
-        this.writeFirstPage({ pathId: p.pathId ?? null, pageId: null, title: p.title, goal: p.goal, ...(p.key !== undefined ? { key: p.key } : {}) })
+        // The promise is returned: 开始生成 stays disabled until the start settles.
+        if (p.pageId !== "") return this.wikiController().startPage(p.pageId, p.title, p.goal);
+        return this.writeFirstPage({ pathId: p.pathId ?? null, pageId: null, title: p.title, goal: p.goal, ...(p.key !== undefined ? { key: p.key } : {}) })
           .catch((e: unknown) => { ewNotice(e instanceof Error && e.message !== "" ? e.message : WIKI_COPY.failed); });
       } }));
     // 设置 (main-area tab, app.js renderSettings): the same content as the settings tab.
@@ -814,11 +827,15 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
     return isWikiNote(note, wikiNotesFolder(this.data.settings)) ? note.pageId : null;
   }
 
-  /** An EvoWiki page note opens in Reading view (讲课, 要点 and the page's controls live there); Ctrl+E still edits it. */
+  /**
+   * An EvoWiki page note opens in Reading view the first time it is opened in a session (讲课, 要点 and the page's controls
+   * live there); after that the mode he chose (Ctrl+E) is kept.
+   */
   private readWikiPage(f: TFile | null): void {
-    if (f === null || f.extension !== "md") return;
+    if (f === null || f.extension !== "md" || this.readPages.has(f.path)) return;
     const raw: unknown = (this.frontmatter(f) as Record<string, unknown> | undefined)?.evowiki_page_id;
     if (typeof raw !== "string") return;
+    this.readPages.add(f.path);
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (view?.file !== f || view.getMode() !== "source") return;
     const leaf = view.leaf, state = leaf.getViewState();
@@ -851,7 +868,9 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
    */
   private async reconnect(): Promise<void> {
     await this.conn.retryNow();
-    if (this.account.state.kind === "error") await this.account.init();
+    const state = this.account.state;
+    if (state.kind === "error") await this.account.init();
+    else if (state.kind === "ready" && state.setupPending) await this.openInitialSetup().catch((error: unknown) => { ewNotice(error instanceof Error ? error.message : setupText("failed")); });
   }
 
   /**
@@ -860,7 +879,13 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
    */
   private makeAccount(): AccountCheck {
     return new AccountCheck({
-      me: async () => { if (this.fixture === null) await this.client.checkServer(); return this.client.me(); },
+      me: async () => {
+        if (this.fixture === null) {
+          const hint = await this.client.checkServer();
+          if (hint && !this.versionHinted) { this.versionHinted = true; ewNotice(hint); }
+        }
+        return this.client.me();
+      },
       createUser: (body) => this.client.createUser(body), conn: this.conn, settings: () => this.data.settings,
       uiLocale: () => obsidianLocale(),
       registerFailed: (text) => { ewNotice(text); },
@@ -870,25 +895,29 @@ export default class EvoWikiPlugin extends Plugin implements SettingsHost {
         this.budgetSetup?.abort();
         this.budgetSetup = new AbortController();
         const config = { baseUrl: this.data.settings.serverUrl, userId: this.data.settings.userId };
-        await prepareInitialSetup(this.app, this.setupDeps(config), this.budgetSetup.signal);
+        // Closing the setup unfinished keeps reading and settings; LLM calls stay blocked by the server until it is done.
+        if (!await prepareInitialSetup(this.app, this.setupDeps(config), this.budgetSetup.signal)) return "setup-pending";
       },
     });
   }
 
   private setupDeps(config = { baseUrl: this.data.settings.serverUrl, userId: this.data.settings.userId }): SetupDeps {
     const identity = JSON.stringify([config.baseUrl, config.userId]);
+    const native = parseLocalSetup(this.data.localSetup);
     return {
       api: new HttpWikiClient(() => config, obsidianWikiHttp, nodeStreamTransport),
       setup: new SetupService(() => config, obsidianWikiHttp),
       usage: new UsageClient(() => config, obsidianWikiHttp),
       assistant: new AssistantClient(() => config, obsidianWikiHttp, nodeStreamTransport),
       profile: new ProfileClient(() => config, obsidianWikiHttp),
-      native: this.data.localSetup ? new LocalSetupClient(this.data.localSetup) : null,
+      native: native ? new LocalSetupClient(native) : null,
+      localSetupInvalid: native === null && this.data.localSetup !== undefined,
+      vaultPath: () => (this.app.vault.adapter instanceof FileSystemAdapter ? this.app.vault.adapter.getBasePath() : null),
       settings: () => this.data.settings,
       updateSettings: (patch) => this.updateSettings(patch),
       bookmark: () => Number(this.data.setupSteps?.[identity] ?? 0),
       saveBookmark: async (step) => { (this.data.setupSteps ??= {})[identity] = String(step); await this.saveData(this.data); },
-      finished: async () => { await this.profile?.sync(); await this.openWiki(false); },
+      finished: async () => { this.account.setupDone(); await this.profile?.sync(); await this.openWiki(false); },
     };
   }
 

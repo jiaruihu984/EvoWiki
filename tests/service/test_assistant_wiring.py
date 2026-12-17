@@ -135,8 +135,8 @@ def test_assistant_end_to_end_over_postgres(services, tmp_path):
 
 
 def test_build_services_wires_chat_attachments(db_url, pool, monkeypatch):
-    """Production always has the attachment reader and image routing; eyes only in DeepSeek
-    mode with an Anthropic key (the main model cannot see), metered."""
+    """Production always has the attachment reader and image routing; eyes whenever a configured
+    model sees (the user can pick one that does not), metered."""
     from evowiki.assistant.attachments import PgAttachmentReader
     from evowiki.llm.usage import Account
     seed_runtime(pool)
@@ -145,7 +145,7 @@ def test_build_services_wires_chat_attachments(db_url, pool, monkeypatch):
     cases = [({"deepseek": object(), DEEPSEEK_NOTHINK: object()}, "deepseek", False, False),
              ({"deepseek": object(), DEEPSEEK_NOTHINK: object(), "anthropic": object()},
               "deepseek", False, True),
-             ({"anthropic": object(), "deepseek": object()}, "anthropic", True, False)]
+             ({"anthropic": object(), "deepseek": object()}, "anthropic", True, True)]
     for providers, mode, sees, has_eyes in cases:
         monkeypatch.setattr(deps, "runtime_providers", lambda e, p=providers: p)
         monkeypatch.setattr(deps, "runtime_deep_providers", lambda e: {})

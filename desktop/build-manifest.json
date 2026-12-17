@@ -1,6 +1,6 @@
 {
   "source": "desktop/EvoWikiDesktop.cs",
-  "source_sha256": "af2c9accc3668340f85e669df9fc4b6a46ebad8f2b9bed5598ed92c0e8e67c3e",
+  "source_sha256": "c04c06d3a84c625bc9a86b139a7a6ff2136f9cc3e7bc8a73ad3a72979375bfac",
   "application_manifest_sha256": "40770e8e6ec6e4423c8f0772ffc214f70dee759754d7fc5754fefa3e1c6827e0",
   "icons": {
     "desktop/icons/running.ico": "ac36037c268bd9d05d33b0d6966b7aa6b2c908b9d94909f2e6efdc4b31ca434c",
@@ -32,7 +32,7 @@
     "desktop\\EvoWikiDesktop.cs"
   ],
   "output": "EvoWiki.exe",
-  "output_sha256": "d8641ea44268b9c9bab1c26298837c4504de0cdadf3f285790bbbac8ef63440d",
+  "output_sha256": "5934a176912b57a768a1531c5a89113f4c396b30caa304b95607ccf737321533",
   "signed": false,
   "byte_reproducible": false,
   "note": "Legacy Framework csc has no deterministic switch; hashes identify this build only."

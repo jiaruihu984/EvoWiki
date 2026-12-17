@@ -26,8 +26,11 @@ class ColdStartSurvey(BaseModel):
     dl: Literal["none", "experienced"]
 
 
-def background_for(s: ColdStartSurvey) -> str:
-    """Map survey answers to a θ_infer.prior_by_background key (most advanced answer wins)."""
+def background_for(s: ColdStartSurvey | None) -> str:
+    """Map survey answers to a θ_infer.prior_by_background key (most advanced answer wins); no
+    survey (the product does not ask one) is "none"."""
+    if s is None:
+        return "none"
     if s.dl == "experienced":
         return "dl_experienced"
     if s.ml == "experienced":
@@ -43,7 +46,7 @@ class CreateUserIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     user_id: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")
-    survey: ColdStartSurvey
+    survey: ColdStartSurvey | None = None
     condition: Literal["S0", "S1", "S2", "S3"] = "S2"
     lang: Lang = Lang.EN
 

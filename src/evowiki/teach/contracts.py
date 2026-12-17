@@ -39,7 +39,7 @@ Authority = Literal["user", "rsi", "pending"]
 RevBy = Literal["user", "rsi", "system"]
 HARNESS_REF = "harness:"                 # origin_ref prefix of a harness (track H) change
 # The default rules (decision 3; the user's classification of 2026-10-28,
-# the product specification): d12 simplifications said
+# claude/default-rules-classification-b812ab:the product specification): d12 simplifications said
 # aloud, d16 interactives from the component library, d18 one right answer, d20 no internal
 # wording are base constraints RSI never changes on its own (`protected`). d06 / d13 / d15 are
 # teaching strategy, but each carries a floor (runnable code; no unfounded "already known";

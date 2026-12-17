@@ -14,12 +14,11 @@ from evowiki.memory.tombstone import (
     CLOSED_DETAIL,
     Ledger,
     LedgerError,
-    ReconcileError,
     ledger_path,
     reconcile,
 )
 from evowiki.service.app import create_app
-from tests.memory.forget_world import TAINTED, build
+from tests.memory.forget_world import CLEAN, TAINTED, build
 
 BACKED_UP = ("memory_dependency", "memory_suppression_closure", "dream_summary",
              "dream_source", "dream_pending", "assistant_session", "assistant_entry", "memory_episode", "memory_item")
@@ -95,10 +94,12 @@ def test_concurrent_processes_append_complete_ledger_rows(tmp_path):
     assert not overlap.is_set()
 
 
-def test_a_corrupt_ledger_fails_closed(tmp_path, pool):
-    (tmp_path / "l.jsonl").write_text('{"request_id": "r1"\n', encoding="utf-8")
-    with pytest.raises(LedgerError):
-        Ledger(tmp_path / "l.jsonl").requests()
+def test_an_unreadable_ledger_line_is_skipped(tmp_path):
+    led = Ledger(tmp_path / "l.jsonl")
+    led.append("r1", "u1", "A", None, "requested")
+    with (tmp_path / "l.jsonl").open("a", encoding="utf-8") as f:
+        f.write('{"request_id": "r2"\n')                   # a torn last line
+    assert list(led.requests()) == ["r1"]
 
 
 def test_unwritable_ledger_leaves_no_request(pool, tmp_path):
@@ -119,12 +120,22 @@ def test_reconcile_finishes_a_request_left_requested(w):
     assert w.count("select 1 from assistant_session where session_id = 'A'") == 0
 
 
-def test_reconcile_raises_while_a_delete_keeps_failing(w):
+def test_a_failing_delete_stays_hidden_without_closing_the_assistant(w):
     w.harness.fail = RuntimeError("rsi down")
     rid = w.service.request_session("u1", "A", requested_by="test")
-    with pytest.raises(ReconcileError):
-        reconcile(w.pool, w.ledger, w.service)
-    assert _state(w, rid) == "failed"
+    report = reconcile(w.pool, w.ledger, w.service)       # passes: the assistant opens
+    assert report.run == [] and _state(w, rid) == "failed"
+    assert w.sessions.entries("A") == []
+    answers = {}
+    for sid in ("B", "C", "D"):
+        mid = None
+        for e in w.sessions.entries(sid):
+            if e.type == "user":
+                mid = e.payload["message_id"]
+            elif e.type == "assistant":
+                answers[(sid, mid)] = e.payload["text"]
+    assert {k for k, v in answers.items() if v == PLACEHOLDER} == set(TAINTED)
+    assert all(answers[k] != PLACEHOLDER for k in CLEAN)
     w.harness.fail = None
     assert reconcile(w.pool, w.ledger, w.service).run == [rid]
 

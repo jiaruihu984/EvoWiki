@@ -52,6 +52,7 @@ import contextlib
 import json
 import logging
 import os
+import queue
 import re
 import signal
 import threading
@@ -92,6 +93,7 @@ BLANK_MAX_PX = 200         # the tallest vertical gap with nothing drawn the con
 BLANK_WIDTH = 1280
 MAX_MESSAGES = 10
 MSG_CHARS = 300
+RECYCLE_AFTER = 50         # checks on one browser before it is relaunched (memory)
 CHECK_DEADLINE_S = 180    # a whole check: page.evaluate has no timeout of its own, and a block can hang its page
 
 _OVERFLOW_JS = """() => {
@@ -980,12 +982,17 @@ def _browser_pid(browser: Any) -> list[int]:
 
 
 class PlaywrightChecker:
-    """`RenderChecker` over headless Chromium. One browser per `check`, on a fresh thread of its own:
-    sync Playwright objects must stay on the thread that made them, and refuse a thread that already
-    runs an asyncio loop (a server thread, another Playwright)."""
+    """`RenderChecker` over headless Chromium. One browser per process, reused: it lives on a worker
+    thread of its own (sync Playwright objects must stay on the thread that made them, and refuse a
+    thread that already runs an asyncio loop), every check opens its own context on it, and the
+    browser is relaunched after RECYCLE_AFTER checks or when it died. One check at a time; a check
+    past CHECK_DEADLINE_S kills the browser (the next check launches a new one)."""
 
     def __init__(self, launch: Callable[[Any], Any] | None = None) -> None:
         self._launch = launch or (lambda pw: pw.chromium.launch(headless=True))
+        self._lock = threading.Lock()
+        self._jobs: queue.Queue | None = None     # the live worker's queue; None: start one
+        self._browser_pid: list[int] = []
 
     def check(self, draft: InteractiveDraft) -> RenderCheck:
         return self._run(lambda b: check_with_browser(b, draft), draft.interactive_id,
@@ -1018,44 +1025,67 @@ class PlaywrightChecker:
         return got[0] if got else BlockLook(notes=(c.detail or "打不开，没有截图",))
 
     def _run(self, fn: Callable[[Any], RenderCheck], rid: str, probes: int) -> RenderCheck:
-        got: list[RenderCheck] = []
-        browser_pid: list[int] = []
+        with self._lock:
+            if self._jobs is None:
+                self._jobs = queue.Queue()
+                threading.Thread(target=self._serve, args=(self._jobs,), name="render-check",
+                                 daemon=True).start()
+            got: list[RenderCheck] = []
+            done = threading.Event()
+            self._jobs.put((fn, rid, probes, got, done))
+            if done.wait(CHECK_DEADLINE_S):
+                return got[0]
+            log.warning("render check of %s passed its deadline; killing its browser", rid)
+            for pid in self._browser_pid:
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGTERM)
+            if not done.wait(10):   # the dead browser ends the blocked call
+                log.error("render check thread of %s is still stuck after its browser was killed; "
+                          "starting a new one", rid)
+                self._jobs = None
+            return RenderCheck(interactive_id=rid, ok=False, probes_total=probes,
+                               detail=f"渲染检查超时（{CHECK_DEADLINE_S} 秒）：这个块算得太久，把页面卡住了，减少数据量或循环次数")
 
-        def work() -> None:
-            got.append(self._in_thread(fn, rid, probes, browser_pid))
+    def _serve(self, jobs: "queue.Queue") -> None:
+        """The worker thread: Playwright and the browser are made, used and closed here only."""
+        pw: Any = None
+        browser: Any = None
+        used = 0
 
-        worker = threading.Thread(target=work, name="render-check", daemon=True)
-        worker.start()
-        worker.join(CHECK_DEADLINE_S)
-        if not worker.is_alive():
-            return got[0]
-        log.warning("render check of %s passed its deadline; killing its browser", rid)
-        for pid in browser_pid:
-            with contextlib.suppress(OSError):
-                os.kill(pid, signal.SIGTERM)
-        worker.join(10)         # the dead browser ends the blocked call; a thread still stuck is a daemon, and is logged
-        if worker.is_alive():
-            log.error("render check thread of %s is still stuck after its browser was killed", rid)
-        return RenderCheck(interactive_id=rid, ok=False, probes_total=probes,
-                           detail=f"渲染检查超时（{CHECK_DEADLINE_S} 秒）：这个块算得太久，把页面卡住了，减少数据量或循环次数")
-
-    def _in_thread(self, fn: Callable[[Any], RenderCheck], rid: str, probes: int,
-                   browser_pid: list[int] | None = None) -> RenderCheck:
-        def unavailable(why: str) -> RenderCheck:
-            return RenderCheck(interactive_id=rid, ok=False, probes_total=probes, detail=why[:1000])
-        try:
-            from playwright.sync_api import sync_playwright  # optional extra `deep`
-        except ImportError:
-            return unavailable("渲染检查不可用：没有安装 playwright（uv sync --extra deep）")
-        try:
-            with sync_playwright() as pw:
-                browser = self._launch(pw)
-                if browser_pid is not None:
-                    browser_pid.extend(_browser_pid(browser))
-                try:
-                    return fn(browser)
-                finally:
+        def close_browser() -> None:
+            nonlocal browser
+            if browser is not None:
+                with contextlib.suppress(Exception):
                     browser.close()
-        except Exception as exc:  # noqa: BLE001 - no browser (e.g. chromium not installed)
-            log.warning("render check could not start a browser: %s", exc)
-            return unavailable(f"渲染检查不可用：{exc}（uv run playwright install chromium）")
+            browser = None
+
+        try:
+            while True:
+                fn, rid, probes, got, done = jobs.get()
+                try:
+                    if browser is not None and (used >= RECYCLE_AFTER or not browser.is_connected()):
+                        close_browser()
+                    if browser is None:
+                        if pw is None:
+                            from playwright.sync_api import sync_playwright  # optional extra `deep`
+                            pw = sync_playwright().start()
+                        browser, used = self._launch(pw), 0
+                        self._browser_pid[:] = _browser_pid(browser)
+                    used += 1
+                    got.append(fn(browser))
+                except ImportError:
+                    got.append(RenderCheck(interactive_id=rid, ok=False, probes_total=probes,
+                                           detail="渲染检查不可用：没有安装 playwright（uv sync --extra deep）"))
+                except Exception as exc:  # noqa: BLE001 - no browser (e.g. chromium not installed), or it was killed
+                    log.warning("render check could not run in the browser: %s", exc)
+                    close_browser()
+                    got.append(RenderCheck(
+                        interactive_id=rid, ok=False, probes_total=probes,
+                        detail=f"渲染检查不可用：{exc}（uv run playwright install chromium）"[:1000]))
+                finally:
+                    done.set()
+        finally:
+            close_browser()
+            if pw is not None:
+                with contextlib.suppress(Exception):
+                    pw.stop()

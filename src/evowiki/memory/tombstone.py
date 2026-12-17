@@ -8,9 +8,13 @@ backup restored) and that was made again under a new id (`replaces`), since the 
 mints request ids itself.
 
 `reconcile` runs before the service answers the assistant: every ledger request is brought back
-and run until committed, committed ones are checked again (a restored backup brings deleted rows
-back; a clean database makes that a no-op), and any failure raises ReconcileError: the
-assistant stays closed (503) and the reconcile is tried again."""
+into the database and run, committed ones are checked again (a restored backup brings deleted
+rows back; a clean database makes that a no-op). A request that fails stays open in the
+database, where `forget.hidden_of` hides what it reaches, and is retried in the background; only
+a request that cannot be put back (or a committed one whose rows are still stored) raises
+ReconcileError: the assistant stays closed (503) and the reconcile is tried again. A ledger line
+that cannot be parsed is skipped and logged: lines are written inside the request's transaction
+before it commits, so a torn line names a request that never committed."""
 
 import json
 import logging
@@ -35,7 +39,7 @@ log = logging.getLogger(__name__)
 
 
 class LedgerError(RuntimeError):
-    """The ledger file cannot be written, or a line of it cannot be read."""
+    """The ledger file cannot be written, or (strict read) a line of it cannot be read."""
 
 
 class ReconcileError(RuntimeError):
@@ -94,7 +98,9 @@ class Ledger:
         except OSError as exc:
             raise LedgerError(f"forget ledger {self._path} not written: {exc}") from exc
 
-    def rows(self) -> list[LedgerRow]:
+    def rows(self, *, strict: bool = False) -> list[LedgerRow]:
+        """The readable rows; an unreadable line is logged with its number and skipped, or with
+        `strict` (a backup's copy) raises LedgerError."""
         if not self._path.exists():
             return []
         out = []
@@ -113,7 +119,10 @@ class Ledger:
                         delete_source_ids=tuple(d.get("delete_source_ids") or ()),
                         replaces=d.get("replaces")))
                 except (ValueError, KeyError, TypeError) as exc:
-                    raise LedgerError(f"forget ledger {self._path} line {n} unreadable") from exc
+                    if strict:
+                        raise LedgerError(f"forget ledger {self._path} line {n} unreadable; "
+                                          "delete or repair that line") from exc
+                    log.warning("forget ledger %s line %d unreadable; skipped", self._path, n)
         return out
 
     def requests(self) -> dict[str, LedgerRow]:
@@ -188,12 +197,9 @@ def _remake(pool, ledger: Ledger, row: LedgerRow, report: ReconcileReport) -> st
 
 
 def reconcile(pool, ledger: Ledger, service: ForgetService) -> ReconcileReport:
-    """Bring the database in line with the ledger (module doc); ReconcileError on any failure."""
+    """Bring the database in line with the ledger (module doc)."""
     report = ReconcileReport()
-    try:
-        rows = ledger.requests()
-    except LedgerError as exc:
-        raise ReconcileError(str(exc)) from exc
+    rows = ledger.requests()
     with pool.connection() as conn:
         db = {r["request_id"]: r for r in fetch_all(
             conn, "select request_id, user_id, session_id, item_id, state from forget_request")}
@@ -220,12 +226,15 @@ def reconcile(pool, ledger: Ledger, service: ForgetService) -> ReconcileReport:
             todo.append(rid)
     for rid in dict.fromkeys(todo):
         out = service.run(rid)
-        if out.state != "committed":
-            raise ReconcileError(f"forget request {rid} did not commit: {out.error}")
+        if out.state != "committed":     # stays open: hidden while start_background retries it
+            log.warning("forget request %s did not commit: %s", rid, out.error)
+            continue
         report.run.append(rid)
     with pool.connection() as conn:
+        still_open = {r["request_id"] for r in fetch_all(
+            conn, "select request_id from forget_request where state <> 'committed'")}
         for row in ledger.requests().values():
-            if row.state == "superseded":
+            if row.state == "superseded" or row.request_id in still_open:
                 continue
             left = (residue(conn, row.user_id, row.session_id) if row.session_id is not None
                     else _item_left(conn, row))

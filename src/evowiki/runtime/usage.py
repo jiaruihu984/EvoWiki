@@ -5,16 +5,17 @@ the same model on the non-thinking provider (DEEPSEEK_NOTHINK), the good tier th
 import os
 from collections.abc import Mapping
 
-from evowiki.llm.catalog import ModelSpec, reasoning_levels
+from evowiki.llm.catalog import (
+    DEFAULT_DEEP_MODEL,
+    DEFAULT_DEEPSEEK_FAST_MODEL,
+    DEFAULT_RUNTIME_FAST_MODEL,
+    ModelSpec,
+    reasoning_levels,
+)
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.providers import ENV_KEYS
 from evowiki.llm.usage_control import Tier
 from evowiki.runtime.llm import ANTHROPIC_THINK, DEEPSEEK_NOTHINK, runtime_gateway_config
-
-DEFAULT_IMPROVER_MODEL = "claude-opus-5-5"          # report 2026-11-05-rsi-why: 7/9 effective patches, Sonnet 5/9
-DEFAULT_RUNTIME_FAST_MODEL = "claude-haiku-4-5"
-DEFAULT_DEEPSEEK_FAST_MODEL = "deepseek-v4-flash"  # anthropic-mode fast verifier
-DEFAULT_DEEP_MODEL = "claude-sonnet-5-5"            # deep refine writer (plan rev 3.3 §10.2)
 
 
 def runtime_tier_configs(env: Mapping[str, str] = os.environ) -> dict[Tier, GatewayConfig]:
@@ -79,11 +80,13 @@ def runtime_visual_config(env: Mapping[str, str] = os.environ) -> GatewayConfig 
 
 
 def runtime_improver_ref(env: Mapping[str, str] = os.environ) -> ModelRef | None:
-    """The harness improver's own model (`harness.improver`): EVOWIKI_IMPROVER_MODEL, thinking on, whatever the product
-    runs on (user ruling 2026-11-05: never the product's cheap model). None without an Anthropic key: the good tier."""
-    if not env.get(ENV_KEYS["anthropic"]):
+    """The harness improver's own model (`harness.improver`): EVOWIKI_IMPROVER_MODEL on Anthropic,
+    thinking on, when it is set and an Anthropic key is there. None otherwise: the model the user
+    picked for the rsi area (its good tier), never a model he did not choose."""
+    model = env.get("EVOWIKI_IMPROVER_MODEL")
+    if not model or not env.get(ENV_KEYS["anthropic"]):
         return None
-    return ModelRef(provider=ANTHROPIC_THINK, model=env.get("EVOWIKI_IMPROVER_MODEL", DEFAULT_IMPROVER_MODEL))
+    return ModelRef(provider=ANTHROPIC_THINK, model=model)
 
 
 def runtime_deep_fallback_config(env: Mapping[str, str] = os.environ) -> GatewayConfig | None:

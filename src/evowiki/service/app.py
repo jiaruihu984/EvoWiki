@@ -21,7 +21,13 @@ from evowiki.bot.prompts import PromptInvalid
 from evowiki.bot.suggestions import BotConflict
 from evowiki.i18n import language_context, tr
 from evowiki.llm import run_context
-from evowiki.llm.providers import ProviderBusyError, ProviderTimeoutError, notice_error
+from evowiki.llm.providers import (
+    FAILURE_TEXT,
+    ProviderBusyError,
+    ProviderTimeoutError,
+    failure_kind,
+    notice_error,
+)
 from evowiki.llm.usage import BudgetExceededError
 from evowiki.memory.forget import ForgetUnavailable
 from evowiki.memory.tombstone import LedgerError
@@ -49,7 +55,7 @@ from evowiki.service import (
 )
 from evowiki.service.deps import Services
 from evowiki.service.drain import DrainMiddleware, RequestGate
-from evowiki.service.request_boundary import LOCAL_HOSTS, OriginMiddleware
+from evowiki.service.request_boundary import OriginMiddleware, allowed_hosts
 from evowiki.service.rsi_runs import CycleBusy, NotUndoable
 from evowiki.service.sse import Answered
 from evowiki.store.db import StateConflict
@@ -132,14 +138,13 @@ def _request_language(request: Request) -> str:
     uid = request.headers.get("x-evowiki-user")
     pool = getattr(request.app.state.services, "pool", None)
     if uid and pool is not None:  # router-only applications have no account store
-        from evowiki.store.wiki import wiki_language
-        with pool.connection() as conn:
-            if locale := wiki_language(conn, uid):
-                return locale
+        from evowiki.store.wiki import cached_wiki_language
+        if locale := cached_wiki_language(pool, uid):
+            return locale
     return "en" if request.headers.get("accept-language", "").lower().startswith("en") else "zh"
 
 
-def create_app(services: Services) -> FastAPI:
+def create_app(services: Services, extra_hosts: tuple[str, ...] = ()) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         # every model call of a user is a step of a traced run while the app runs
@@ -239,7 +244,7 @@ def create_app(services: Services) -> FastAPI:
     app.state.request_gate = gate
     app.add_middleware(DrainMiddleware, gate=gate)
     app.add_middleware(OriginMiddleware)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS, www_redirect=False)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[*allowed_hosts(), *extra_hosts], www_redirect=False)
     for module in (routes_users, routes_wiki, routes_teach, routes_assistant, routes_usage, routes_rsi, routes_refine,
                    routes_components, routes_bot, routes_reading, routes_prompts, routes_harness,
                    routes_sources, routes_revise, routes_health, routes_exam, routes_setup):
@@ -249,6 +254,11 @@ def create_app(services: Services) -> FastAPI:
 
     for exc_type, status in _STATUS:
         async def handler(request: Request, exc: BaseException, status: int = status):
+            if (kind := failure_kind(exc)) is not None:     # a cause the user can act on
+                log.warning("%s %s → %d: %s", request.method, request.url.path, status, f"{type(exc).__name__}: {exc}")
+                return JSONResponse(status_code=status, content={
+                    "detail": tr(FAILURE_TEXT[kind], lang=_request_language(request)),
+                    "code": f"llm_{kind}", "params": {}})
             notice = notice_error(exc)   # e.g. an LLMFailed raised from a busy provider
             if notice is not None:
                 return JSONResponse(status_code=503 if notice.code == "llm_busy" else 504,
@@ -257,7 +267,9 @@ def create_app(services: Services) -> FastAPI:
                                                           lang=_request_language(request)),
                                              "code": notice.code, "params": {}})
             detail = _detail(exc, lang=_request_language(request))
-            if detail != str(exc).strip():
+            if type(exc) is KeyError:   # usually a bug (a missing dict key), read as "not found": keep its traceback
+                log.error("%s %s → %d: KeyError %s", request.method, request.url.path, status, exc, exc_info=exc)
+            elif detail != str(exc).strip():
                 log.warning("%s %s → %d: %s", request.method, request.url.path, status, f"{type(exc).__name__}: {exc}")
             public = _public_error(exc)
             content = {"detail": detail, "code": getattr(public, "error_code", None) or type(exc).__name__,
@@ -293,13 +305,16 @@ def create_app(services: Services) -> FastAPI:
         # Only schema-declared field names cross this boundary; never input values, custom
         # validator text, dictionary keys, credentials or Pydantic's raw error context.
         declared: set[str] = set()
-        route = request.scope.get("route")
-        for field in getattr(getattr(route, "dependant", None), "body_params", ()):
+        dependant = getattr(request.scope.get("route"), "dependant", None)
+        for field in getattr(dependant, "body_params", ()):
             model = getattr(getattr(field, "field_info", None), "annotation", None)
             declared.update(getattr(model, "model_fields", {}))
-        fields = sorted({str(error["loc"][1]) for error in exc.errors()
-                         if len(error["loc"]) > 1 and error["loc"][0] == "body"
-                         and error["loc"][1] in declared})
+        params = {getattr(f, "alias", None) for kind in ("query_params", "path_params")
+                  for f in getattr(dependant, kind, ())}
+        # a nested body error names its top-level field; a query / path error its parameter
+        fields = sorted({str(error["loc"][1]) for error in exc.errors() if len(error["loc"]) > 1 and (
+            (error["loc"][0] == "body" and error["loc"][1] in declared)
+            or (error["loc"][0] in ("query", "path") and error["loc"][1] in params))})
         public = {
             "source_title_empty": ("A material name cannot be empty.", {}),
             "source_title_too_long": ("A material name can contain at most {limit} characters.", {"limit": 200}),
@@ -314,7 +329,8 @@ def create_app(services: Services) -> FastAPI:
                     "detail": tr(message, lang=_request_language(request), **params)})
         return JSONResponse(status_code=422, content={
             "code": "invalid_request", "params": {"fields": fields},
-            "detail": tr("Check the highlighted fields and try again.", lang=_request_language(request))})
+            "detail": tr("Check the highlighted fields and try again." if fields else "The action failed. Try again.",
+                         lang=_request_language(request))})
     app.add_exception_handler(RequestValidationError, invalid_request)
 
     async def answered(_request: Request, exc: BaseException) -> Response:
@@ -326,6 +342,10 @@ def create_app(services: Services) -> FastAPI:
         # what no handler above maps (a bug): the same JSON shape as every other error, so the
         # client shows its line instead of failing to parse a plain-text 500; the cause is logged
         log.error("%s %s → 500", request.method, request.url.path, exc_info=exc)
+        if (kind := failure_kind(exc)) is not None:    # a provider error no domain error wrapped
+            return JSONResponse(status_code=502, content={
+                "code": f"llm_{kind}", "params": {},
+                "detail": tr(FAILURE_TEXT[kind], lang=_request_language(request))})
         return JSONResponse(status_code=500, content={
             "code": "internal", "params": {},
             "detail": tr("The action failed. Try again.", lang=_request_language(request))})

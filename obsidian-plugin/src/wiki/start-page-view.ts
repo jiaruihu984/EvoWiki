@@ -14,12 +14,13 @@ export const START_PAGE_VIEW_TYPE = "evowiki-start-page";
 export interface StartPage { pageId: string; title: string; goal: string; pathId?: string; key?: string }
 
 export interface StartPageHost {
-  /** 开始生成: the write of this page starts (its note opens as it is written). */
-  start(page: StartPage): void;
+  /** 开始生成: the write of this page starts (its note opens as it is written); the button stays off until it settles. */
+  start(page: StartPage): Promise<unknown>;
 }
 
 export class StartPageView extends ItemView {
   private page: StartPage = { pageId: "", title: "", goal: "" };
+  private starting = false;
   /** Navigable: the note that 开始生成 opens replaces this tab (Obsidian's getLeaf(false) reuses it). */
   override navigation = true;
 
@@ -51,7 +52,13 @@ export class StartPageView extends ItemView {
     const meta = el("dl", "meta");
     meta.append(el("dt", null, () => (WIKI_COPY.pageGoal)), el("dd", null, this.page.goal));
     const row = el("div", "row start");
-    row.append(btn(() => (WIKI_COPY.startPage), "primary", () => { if (this.page.pageId !== "" || this.page.key !== undefined) this.host.start(this.page); }));
+    const start = btn(() => (WIKI_COPY.startPage), "primary", () => {
+      if (this.starting || (this.page.pageId === "" && this.page.key === undefined)) return;
+      this.starting = true; start.disabled = true;
+      void Promise.resolve(this.host.start(this.page)).catch(() => undefined).finally(() => { this.starting = false; start.disabled = false; });
+    });
+    start.disabled = this.starting;
+    row.append(start);
     const note = el("article", "note");
     note.append(el("h1", null, () => (this.page.title || WIKI_COPY.unnamedPage)), meta, row);
     const scroll = el("div", "scroll");

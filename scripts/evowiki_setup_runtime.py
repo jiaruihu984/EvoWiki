@@ -1,11 +1,18 @@
 """Internal owned-runtime bridge; accepts only inspect/restart, no configuration input."""
 import argparse
 import contextlib
-import io
 import json
 import os
+import re
 import sys
+import tempfile
+import traceback
+from datetime import UTC, datetime
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LOG = ROOT / ".evowiki-run" / "setup.log"
+_SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|DATABASE_URL", re.IGNORECASE)
 
 
 def operate(op: str) -> dict:
@@ -13,7 +20,7 @@ def operate(op: str) -> dict:
     from envfile import read_env_file
     from evowiki_args import default_vault
 
-    root = Path(__file__).resolve().parent.parent
+    root = ROOT
     if ctl.dev_db.main_checkout().resolve() != root:
         raise ctl.Refused("wrong instance")
     env = read_env_file(root / ".env")
@@ -29,10 +36,7 @@ def operate(op: str) -> dict:
     identity = ctl.backend_identity(port)
     if identity and (process is None or not ctl.matches_identity(paths, identity)):
         raise ctl.Refused("unknown instance")
-    if entry and process is None:
-        raise ctl.Refused("unverified runtime record")
-    if state.get("supervisor") and ctl.owned_process(state["supervisor"]) is None:
-        raise ctl.Refused("unverified supervisor")
+    # A recorded process that is gone (and nothing else serves the port) is simply stopped.
     if op == "inspect" or process is None:
         return {"state": "running" if process else "stopped", "port": port}
     args = argparse.Namespace(db=False, port=port, no_bot=not entry.get("bot", True),
@@ -45,28 +49,52 @@ def operate(op: str) -> dict:
     return {"state": "restarted", "port": state["backend"]["port"]}
 
 
+def redact(text: str) -> str:
+    """The text with every secret-looking .env value replaced."""
+    try:
+        from envfile import read_env_file
+        env = read_env_file(ROOT / ".env", missing_ok=True)
+    except Exception:  # noqa: BLE001 - an unreadable .env has no values to hide
+        env = {}
+    for name, value in env.items():
+        if value and len(value) >= 4 and _SECRET_NAME.search(name):
+            text = text.replace(value, f"[{name}]")
+    return text
+
+
 def main() -> int:
     if len(sys.argv) != 2 or sys.argv[1] not in {"inspect", "restart"}:
         print(json.dumps({"ok": False, "code": "invalid_request"}))
         return 1
-    try:
-        # Lifecycle diagnostics can contain environment-derived paths. Keep the wire
-        # response bounded and nonsecret, including failures from dependencies.
+    # Lifecycle output can contain environment-derived text: it goes to .evowiki-run/setup.log
+    # (secrets redacted), never over the wire.
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    failure = ""
+    with tempfile.TemporaryFile(dir=LOG.parent) as sink:
         stdout_fd, stderr_fd = os.dup(1), os.dup(2)
         try:
-            with open(os.devnull, "w") as sink:
-                os.dup2(sink.fileno(), 1)
-                os.dup2(sink.fileno(), 2)
-                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                    restart = operate(sys.argv[1])
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os.dup2(sink.fileno(), 1)
+            os.dup2(sink.fileno(), 2)
+            restart = operate(sys.argv[1])
+            result = {"ok": True, "restart": restart}
+        except Exception:  # noqa: BLE001 -- never send environment-derived exception text over the wire
+            failure = traceback.format_exc()
+            result = {"ok": False, "code": "runtime_ownership_or_restart_failed"}
         finally:
+            with contextlib.suppress(Exception):
+                sys.stdout.flush()
+                sys.stderr.flush()
             os.dup2(stdout_fd, 1)
             os.dup2(stderr_fd, 2)
             os.close(stdout_fd)
             os.close(stderr_fd)
-        result = {"ok": True, "restart": restart}
-    except Exception:  # noqa: BLE001 -- never send environment-derived exception text over the wire
-        result = {"ok": False, "code": "runtime_ownership_or_restart_failed"}
+        sink.seek(0)
+        output = sink.read().decode("utf-8", "replace")
+    with contextlib.suppress(OSError), LOG.open("a", encoding="utf-8") as log:
+        log.write(f"--- {datetime.now(UTC).isoformat()} {sys.argv[1]}: {'ok' if result['ok'] else 'failed'}\n")
+        log.write(redact(output + failure))
     print(json.dumps(result))
     return 0
 

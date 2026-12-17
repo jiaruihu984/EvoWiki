@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -41,7 +42,7 @@ if __name__ == "__main__":
         sys.exit(show_help(Path(__file__).resolve().parent.parent, sys.argv[1:]))
     parse_launcher_args(sys.argv[1:], wrapper=True)
 
-from envfile import read_env_file
+from envfile import apply_system_proxy, config_problem, read_env_file
 from git_runtime import git_runtime_dir
 
 VC_RUNTIME_HELP = ("请从 https://aka.ms/vc14/vc_redist.x64.exe 安装 Microsoft Visual C++ v14 x64 运行库；"
@@ -100,16 +101,46 @@ def missing_vc_runtime() -> list[str]:
     return missing
 
 
+def instance_id(root: Path, *, create: bool = False) -> str | None:
+    """This instance's stable id (.evowiki-run/instance-id): ownership records name it, so moving
+    or renaming the EvoWiki folder keeps everything it created its own."""
+    path = root / ".evowiki-run" / "instance-id"
+    try:
+        return path.read_text(encoding="utf-8").strip() or None
+    except FileNotFoundError:
+        if not create:
+            return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8") as target:
+            target.write(uuid.uuid4().hex)
+    except FileExistsError:
+        pass
+    return path.read_text(encoding="utf-8").strip()
+
+
+def owner_record(root: Path) -> dict[str, str]:
+    return {"instance_id": instance_id(root, create=True), "instance_root": str(root.resolve())}
+
+
+def owned_by(record: object, root: Path) -> bool:
+    """An ownership record (owner_record) names this instance: its id, or this very directory."""
+    if not isinstance(record, dict):
+        return False
+    mine = instance_id(root)
+    if mine and record.get("instance_id") == mine:
+        return True
+    where = record.get("instance_root")
+    return isinstance(where, str) and bool(where) and Path(where).resolve() == root.resolve()
+
+
 def vault_ownership_error(vault: Path, root: Path) -> bool:
     """Existing user vaults are opt-in; managed vaults must belong to this instance."""
     marker = vault / ".evowiki-owner.json"
     if not marker.exists():
         return False
     try:
-        data = json.loads(marker.read_text(encoding="utf-8"))
-        return (not isinstance(data, dict) or not isinstance(data.get("instance_root"), str)
-                or not data["instance_root"]
-                or Path(data["instance_root"]).resolve() != root.resolve())
+        return not owned_by(json.loads(marker.read_text(encoding="utf-8")), root)
     except (OSError, ValueError):
         return True
 
@@ -135,7 +166,7 @@ def initialize(root: Path) -> bool:
             target.write('["evowiki"]\n')
     owner = vault.parent / ".evowiki-owner.json"
     if new_vault and not owner.exists():
-        owner.write_text(json.dumps({"instance_root": str(root.resolve())}), encoding="utf-8")
+        owner.write_text(json.dumps(owner_record(root)), encoding="utf-8")
     return created
 
 
@@ -185,8 +216,9 @@ def diagnose(root: Path, env: dict[str, str]) -> int:
         failures.append("config")
     try:
         url = urlsplit(env.get("EVOWIKI_DATABASE_URL", ""))
-        valid_db = url.scheme in ("postgresql", "postgres") and url.hostname in ("localhost", "127.0.0.1") and bool(url.path.strip('/'))
-        port = url.port or 5432
+        port = url.port
+        valid_db = (url.scheme in ("postgresql", "postgres") and url.hostname in ("localhost", "127.0.0.1")
+                    and bool(url.path.strip('/')) and port is not None)
     except ValueError:
         valid_db, port = False, 0
     if not valid_db:
@@ -201,8 +233,11 @@ def diagnose(root: Path, env: dict[str, str]) -> int:
             failures.append("model")
             print(cli_format('必需模型：{p0}', p0=error))
     from evowiki_setup import SetupError, validate
+    if (root / ".env").is_file() and (problem := config_problem((root / ".env").read_bytes())):
+        failures.append("configuration syntax")
+        print(cli_format('配置错误：{p0} {p1}', p0=root / '.env', p1=cli_format(problem[0], **problem[1])))
     try:
-        validate(env, root, require_prices=False)
+        validate(env, root)
     except SetupError as exc:
         failures.append("configuration syntax")
         print(cli_format('配置错误：{p0}: {p1}', p0=exc.field, p1=exc.code))
@@ -256,7 +291,14 @@ def runtime_args(env: dict[str, str], root: Path | None = None) -> list[str]:
     if device not in ("cpu", "cuda"):
         raise ValueError("EVOWIKI_EMBED_PROVIDERS 必须是 cpu 或 cuda")
     extra = "embed-gpu" if device == "cuda" else "embed"
-    args = ["--locked", "--exact", "--extra", "llm", "--extra", extra, "--extra", "deep"]
+    args = ["--locked", "--exact", "--extra", "llm", "--extra", extra, "--extra", "deep", "--extra", "local-pg"]
+    # Runtime installs leave out the test tools; a checkout whose environment already has them
+    # (a developer's) keeps them, since --exact would otherwise uninstall them.
+    venv = root / ".venv" if root else None
+    if venv is None or not any(hit for pattern in ("Lib/site-packages/pytest-*.dist-info",
+                                                    "lib/python*/site-packages/pytest-*.dist-info")
+                               for hit in venv.glob(pattern)):
+        args.append("--no-dev")
     if env.get("EVOWIKI_SOURCE_EMBEDDER") == "qwen3":
         args += ["--extra", "embed-qwen"]
     # Both wheels share files. Repair only a missing/wrong runtime; reinstalling DLLs
@@ -390,22 +432,20 @@ def main() -> int:
             ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
             cwd=here, text=True, encoding="utf-8", stderr=subprocess.DEVNULL).strip()).parent
     except (OSError, subprocess.CalledProcessError):
-        if parsed.cmd != "doctor":
-            raise RuntimeError("无法识别 Git 仓库；请安装 Git，并在完整 checkout 中运行") from None
-        main_root = here.parent
+        main_root = here.parent         # a downloaded archive without .git: only update needs Git
     if parsed.cmd == "init":
         initialize(main_root)
         print("初始化完成。运行 EvoWiki.exe，然后在应用中完成首次设置。")
         return 0
-    if parsed.cmd in ("up", "doctor"):
-        from evowiki_setup import ensure_integrity, parse_config
-        ensure_integrity(main_root)
+    apply_system_proxy()
+    if parsed.cmd == "doctor":
+        return diagnose(main_root, {**read_env_file(main_root / ".env", missing_ok=True), **os.environ})
+    if parsed.cmd == "up":
+        from evowiki_setup import parse_config
         file_env = parse_config((main_root / ".env").read_bytes()) if (main_root / ".env").exists() else {}
     else:
         file_env = read_env_file(main_root / ".env", missing_ok=True)
     env = {**file_env, **os.environ}
-    if parsed.cmd == "doctor":
-        return diagnose(main_root, env)
     uv = shutil.which("uv")
     if uv is None:
         raise RuntimeError("找不到 uv；请按 README 安装后重试")
@@ -417,9 +457,8 @@ def main() -> int:
         if initialize(main_root):
             env = {**parse_config((main_root / ".env").read_bytes()), **os.environ}
             print("已创建配置和空白笔记库。")
-        from evowiki_setup import ensure_integrity, validate
-        ensure_integrity(main_root)
-        validate(env, main_root, require_prices=False)
+        from evowiki_setup import validate
+        validate(env, main_root)
         if (error := model_configuration_error(env)) and not initial_setup_needed(env):
             raise RuntimeError(error)
         if initial_setup_needed(env):

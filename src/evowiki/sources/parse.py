@@ -25,6 +25,9 @@ SUPPORTED = {".pdf": "pdf", ".pptx": "pptx", ".docx": "docx", ".xlsx": "xlsx",
              ".md": "md", ".markdown": "md", ".txt": "text",
              ".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image"}
 MSG_URL = "无法打开该网址，请粘贴正文"
+_FETCH_MESSAGES = {"timeout": "打开该网址超时，请检查网络后重试，或粘贴正文",
+                   "refused": "该网站拒绝了访问，请粘贴正文",
+                   "unsupported": "不支持该网址的内容类型，请粘贴正文"}
 _OFFICE = ("pptx", "docx", "xlsx")
 _IMAGE_MAGIC = (b"\x89PNG", b"\xff\xd8\xff", b"RIFF")
 
@@ -69,8 +72,10 @@ def default_fetcher() -> UrlFetcher:
 def _fetch(url: str, fetcher: Fetcher) -> Fetched:
     try:
         f = fetcher.fetch(url)
-    except (UrlBlocked, FetchError) as e:
-        raise ParseError(MSG_URL) from e
+    except UrlBlocked as e:
+        raise ParseError(f"不能打开该网址：{e}") from e
+    except FetchError as e:
+        raise ParseError(_FETCH_MESSAGES.get(e.kind, MSG_URL)) from e
     if f.truncated:
         raise ParseError(f"该网址的内容过大（超过 {config.max_bytes() // 1024 // 1024} MB），"
                          "请粘贴所需部分")
@@ -116,7 +121,8 @@ def parse_fetched(data: bytes, mime: str, *, url: str, title_hint: str | None = 
 def fetch_and_parse(url: str, fetcher: Fetcher) -> tuple[ParsedDoc, bytes, str]:
     """(doc, raw bytes, content type). The content type keeps its parameters (charset), so the
     import re-parses the stored bytes with the same charset. Unreachable / blocked / empty
-    pages all say the same thing."""
+    pages: one short line for the cause (timeout, refused by the site, blocked address,
+    unsupported type), else the generic line."""
     f = _fetch(url, fetcher)
     return parse_fetched(f.body, f.content_type, url=f.final_url), f.body, f.content_type.strip()
 

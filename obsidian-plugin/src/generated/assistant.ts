@@ -404,6 +404,7 @@ export interface ModelOut {
   reason: string;
   levels: LevelOut[];
   vision: boolean;
+  priced: boolean;
 }
 
 /** assistant/contracts.py AreaModelOut: One area's pick (设置 · 模型): the model its calls use and their thinking level. */

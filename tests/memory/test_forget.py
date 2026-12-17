@@ -225,12 +225,14 @@ def test_hidden_as_soon_as_requested_and_after_a_failure(w):
             w.mem, None, "u1", "pandas 处理数据", mode="history", k=10) if h.message_ids}
         return eps, items, listed, hits, sessions
 
-    for _ in range(2):            # right after the request, and again after a failed run
+    for attempt in range(2):      # right after the request, and again after a failed run
         eps, items, listed, hits, sessions = visible()
         assert not eps & {("A", "a1"), ("A", "a2"), *TAINTED}
-        assert eps == set()  # uncertain derived reads pause until the durable closure finishes
-        assert w.mem.episodes_by_key("u1", keys) == []
-        assert items == set()
+        if attempt == 0:          # uncertain derived reads pause until the durable closure finishes
+            assert eps == set() and items == set()
+            assert w.mem.episodes_by_key("u1", keys) == []
+        else:                     # the failed run computed the closure: only what it reached hides
+            assert eps and eps <= set(CLEAN)
         assert "A" not in listed and {"B", "C", "D"} <= listed
         assert not any(h.startswith("A/") for h in hits)
         with pytest.raises(LookupError):

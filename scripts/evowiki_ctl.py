@@ -17,13 +17,13 @@ The remaining steps are:
                   a port Windows reserved is explained.
   2. migrations - apply pending SQL migrations; a pg_dump backup is taken first and a failed
                   migration stops everything (its transaction is rolled back; the backup path is printed).
-  3. port       - the preferred port (8002) if free; else the next free
-                  port that is not 8001 (another app of the user) and the plugin's serverUrl follows.
+  3. port       - the preferred port (8002) if free; else the next free port, and the plugin's
+                  serverUrl follows.
   4. backend    - `python -m evowiki.service serve`, started through WMI so it outlives this window
                   and Claude-app updates. Its pid goes into <main>/.evowiki-run/state.json.
-  5. plugin     - rebuild obsidian-plugin/ when its sources are newer than main.js, copy main.js,
-                  manifest.json and styles.css into <vault>/.obsidian/plugins/evowiki when they
-                  differ, and check settings.serverUrl in its data.json.
+  5. plugin     - rebuild obsidian-plugin/ when its sources are newer than main.js, replace main.js,
+                  manifest.json and styles.css in <vault>/.obsidian/plugins/evowiki one file at a
+                  time when they differ, and check settings.serverUrl in its data.json.
 
 Code, .env and the data dir all come from the MAIN checkout (like dev_db.py), also when this script
 is run from a git worktree; pass --root to serve another checkout.
@@ -69,12 +69,12 @@ import psutil
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import dev_db
+from envfile import NETWORK_ENV, apply_system_proxy
 from evowiki_args import BACKEND_PORT, default_vault, parse_launcher_args
-from evowiki_run import runtime_args, vault_ownership_error
+from evowiki_run import owned_by, owner_record, release_version, runtime_args, vault_ownership_error
 from launcher_i18n import cli_format, cli_text, print
 from uv_args import env_file_arg
 
-RESERVED_PORTS = frozenset({8001})          # another app of the user: never used, never touched
 PORT_SEARCH = 20
 PLUGIN_FILES = ("main.js", "manifest.json", "styles.css")
 READY_TIMEOUT = 180
@@ -88,6 +88,9 @@ RESTART_CODE = 75                           # supervisor exit code: its .cmd sta
 FORGE_OFF = ("off", "0", "false")           # evowiki.forge.switch.OFF
 PAUSE_FALLBACK = "启动失败，已回到之前的版本；自动改动已暂停"
 PAUSE_TWICE = "连续两次启动失败；自动改动已暂停"
+# loopback requests never go through a configured or system proxy
+LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+PROVIDER_PREFIXES = ("EVOWIKI_", "ANTHROPIC_", "DEEPSEEK_", "TAVILY_", "OPENAI_", "GEMINI_", "MOONSHOT_", "ZAI_")
 
 
 class Refused(Exception):
@@ -174,7 +177,7 @@ def runtime_signature(paths: Paths) -> str:
     h = hashlib.sha256()
     transient = {"EVOWIKI_NO_PAUSE", "EVOWIKI_COMMIT", "EVOWIKI_INSTANCE_ROOT", "EVOWIKI_LIVE_ROOT", "EVOWIKI_START_DRAINED", "EVOWIKI_CLI_LANGUAGE"}
     for name, value in sorted(os.environ.items()):
-        if ((name.startswith(("EVOWIKI_", "ANTHROPIC_", "DEEPSEEK_", "TAVILY_")) and name not in transient) or
+        if ((name.startswith(PROVIDER_PREFIXES) and name not in transient) or name in NETWORK_ENV or
                 name in ("HF_HOME", "HUGGINGFACE_HUB_CACHE", "FASTEMBED_CACHE_PATH", "PLAYWRIGHT_BROWSERS_PATH")):
             h.update(name.encode("utf-8") + b"=" + value.encode("utf-8") + b"\0")
     inputs = [paths.env, paths.root / "pyproject.toml", paths.root / "uv.lock"]
@@ -191,12 +194,22 @@ def runtime_signature(paths: Paths) -> str:
 read_env = dev_db.read_env
 
 
+def has_git(root: Path) -> bool:
+    """A git checkout; a downloaded archive (no .git) runs without git, and only `update` needs it."""
+    return (root / ".git").exists()
+
+
 def git_head(root: Path) -> str:
+    if not has_git(root):
+        return release_version(root)
     r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=root, capture_output=True, text=True, check=False)
     return r.stdout.strip() if r.returncode == 0 else "?"
 
 
 def git_head_full(root: Path) -> str:
+    """The build identity /health reports: the commit, or the release version without .git."""
+    if not has_git(root):
+        return f"release-{release_version(root)}"
     r = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=root, capture_output=True, text=True,
                        check=False)
     if r.returncode != 0 or not r.stdout.strip():
@@ -295,7 +308,7 @@ def step_db(paths: Paths, state: dict) -> str:
     state["db"] = {"pid": p.pid, "create_time": p.create_time(),
                    "data_dir": str(paths.data_dir.resolve()), "instance_root": str(paths.main.resolve())} if p is not None else {}
     if not existed:
-        (paths.data_dir / ".evowiki-owner.json").write_text(json.dumps({"instance_root": str(paths.main.resolve())}), encoding="utf-8")
+        (paths.data_dir / ".evowiki-owner.json").write_text(json.dumps(owner_record(paths.main)), encoding="utf-8")
     say(1, "数据库", "已启动", cli_format('127.0.0.1:{p0}，日志 {p1}', p0=port, p1=dev_db.log_path(paths.data_dir)))
     return url
 
@@ -349,6 +362,14 @@ def step_migrate(paths: Paths, url: str, backend_running: bool) -> None:
         if not pending:
             say(2, "迁移", "跳过", "没有待应用的迁移")
             return
+        if len(pending) == len(list(MIGRATIONS_DIR.glob("*.sql"))):     # a new, empty database: nothing to back up
+            try:
+                applied = migrate(conn)
+            except psycopg.Error as exc:
+                from evowiki.service.backup import scrub
+                raise Refused(cli_format('新数据库的迁移失败：{p0}', p0=scrub(str(exc), url))) from exc
+            say(2, "迁移", "已应用", cli_format('新数据库，{p0} 条迁移', p0=len(applied)))
+            return
         paths.backups.mkdir(parents=True, exist_ok=True)
         from evowiki.service.backup import BackupFailed, backup_before_migration, scrub
         print(cli_format('迁移前备份：数据库与最新遗忘账本 → {p0}', p0=paths.backups), flush=True)
@@ -379,7 +400,7 @@ def port_free(port: int, host: str = "127.0.0.1") -> bool:
 
 def is_evowiki(port: int, timeout: float = 2.0) -> bool:
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/openapi.json", timeout=timeout) as r:
+        with LOCAL.open(f"http://127.0.0.1:{port}/openapi.json", timeout=timeout) as r:
             body = json.loads(r.read())
             info = body.get("info") if isinstance(body, dict) else None
             return isinstance(info, dict) and info.get("title") == "EvoWiki"
@@ -404,11 +425,7 @@ def matches_identity(paths: Paths, identity: dict | None) -> bool:
 
 def choose_port(preferred: int, free=port_free) -> int:
     """Choose a free port; occupied listeners are never adopted."""
-    if preferred in RESERVED_PORTS:
-        raise Refused(cli_format('端口 {p0} 属于其他应用，不能用', p0=preferred))
     for port in range(preferred, preferred + PORT_SEARCH + 1):
-        if port in RESERVED_PORTS:
-            continue
         if free(port):
             return port
     raise Refused(cli_format('{p0}–{p1} 都被其他程序占用；用 --port 指定一个空闲端口', p0=preferred, p1=preferred + PORT_SEARCH))
@@ -461,10 +478,10 @@ def write_backend_cmd(paths: Paths, port: int, uv: str, bot: bool, commit: str |
              f'set "EVOWIKI_PG_DUMP={esc(env.get("EVOWIKI_PG_DUMP") or str(pg_dump_path()))}"',
              f'set "EVOWIKI_START_DRAINED={"1" if start_drained else ""}"',
              f'set "EVOWIKI_BOT={esc(env.get("EVOWIKI_BOT", "") if bot else "off")}"']
-    # WMI does not inherit this shell's cache locations. Keep preparation and the detached
-    # backend on the same explicit caches, without writing API keys into a command file.
+    # WMI does not inherit this shell's environment. Keep preparation and the detached backend on
+    # the same caches, proxy, mirrors and certificates, without writing API keys into a command file.
     for name in ("HF_HOME", "HUGGINGFACE_HUB_CACHE", "FASTEMBED_CACHE_PATH",
-                 "PLAYWRIGHT_BROWSERS_PATH", "EVOWIKI_SOURCE_EMBEDDER"):
+                 "PLAYWRIGHT_BROWSERS_PATH", "EVOWIKI_SOURCE_EMBEDDER", *NETWORK_ENV):
         if env.get(name):
             lines.append(f'set "{name}={esc(env[name])}"')
     lines.append(f'set "EVOWIKI_COMMIT={esc(commit or git_head_full(paths.root))}"')
@@ -638,12 +655,35 @@ def build_plugin(paths: Paths) -> list[str]:
     return did
 
 
+def _replace_file(path: Path, data: bytes) -> None:
+    temporary = path.with_name(path.name + ".evowiki-tmp")
+    try:
+        temporary.write_bytes(data)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def clear_stale_install(paths: Paths) -> None:
+    """Remove the staging folders an older whole-folder install could leave next to the plugin,
+    keeping a data.json the plugin folder lacks."""
+    for stale in (paths.plugin_dest.with_name(".evowiki-installing"), paths.plugin_dest.with_name(".evowiki-previous")):
+        if not stale.exists():
+            continue
+        _bounded_path(stale, paths.vault)
+        settings = stale / "data.json"
+        if settings.is_file() and not (paths.plugin_dest / "data.json").exists():
+            paths.plugin_dest.mkdir(exist_ok=True)
+            shutil.copy2(settings, paths.plugin_dest / "data.json")
+        shutil.rmtree(stale)
+
+
 def step_plugin(paths: Paths, port: int) -> None:
     uv = shutil.which("uv")
     if uv is None:
         raise Refused("找不到 uv")
     local_setup = {"root": str(paths.main.resolve()), "executable": str(Path(uv).resolve()),
-                   "args": ["run", "--isolated", "--no-project", "--with", "python-dotenv==1.2.4",
+                   "args": ["run", "--isolated", "--no-project",
                             "python", str(paths.main.resolve() / "scripts" / "evowiki_run.py"), "setup"]}
     check_vault(paths.vault, paths.main)
     _bounded_path(paths.plugin_dest, paths.vault)
@@ -658,43 +698,23 @@ def step_plugin(paths: Paths, port: int) -> None:
     did = build_plugin(paths)
     paths.plugin_dest.parent.mkdir(parents=True, exist_ok=True)
     copied = [f for f in PLUGIN_FILES if digest(src / f) != digest(paths.plugin_dest / f)]
-    stage = paths.plugin_dest.with_name(".evowiki-installing")
-    previous = paths.plugin_dest.with_name(".evowiki-previous")
-    if stage.exists() or previous.exists():
-        raise Refused(cli_format('插件安装残留目录 {p0} 或 {p1}；检查并保留 data.json 后移走，再重试 up', p0=stage, p1=previous))
+    clear_stale_install(paths)
     if not copied and _owned_marker(marker, paths.main):
         how = sync_settings(paths.plugin_dest / "data.json", f"http://127.0.0.1:{port}", local_setup=local_setup)
         enable_managed_default_plugin(paths)
         say(5, "插件", "跳过" if how == "same" else "OK", cli_format('已是最新，serverUrl = http://127.0.0.1:{p0}（{p1}）', p0=port, p1=paths.vault))
         return
-    stage.mkdir()
-    try:
-        if paths.plugin_dest.exists():
-            for existing in paths.plugin_dest.iterdir():
-                if existing.is_file() and existing.name not in PLUGIN_FILES:
-                    shutil.copy2(existing, stage / existing.name)
-                elif existing.is_dir():
-                    shutil.copytree(existing, stage / existing.name)
-        for f in PLUGIN_FILES:
-            if not (src / f).is_file():
-                raise Refused(cli_format('插件构建缺少 {p0}；请重新运行 up', p0=f))
-            shutil.copy2(src / f, stage / f)
-        how = sync_settings(stage / "data.json", f"http://127.0.0.1:{port}", local_setup=local_setup)
-        (stage / ".evowiki-install.json").write_text(json.dumps({"instance_root": str(paths.main.resolve()),
-                                                               "files": {f: digest(stage / f) for f in PLUGIN_FILES}}), encoding="utf-8")
-        if paths.plugin_dest.exists():
-            paths.plugin_dest.rename(previous)
-        try:
-            stage.rename(paths.plugin_dest)
-        except OSError:
-            if previous.exists():
-                previous.rename(paths.plugin_dest)
-            raise
-        if previous.exists():
-            shutil.rmtree(previous)
-    finally:
-        if stage.exists():
-            shutil.rmtree(stage)
+    for f in PLUGIN_FILES:
+        if not (src / f).is_file():
+            raise Refused(cli_format('插件构建缺少 {p0}；请重新运行 up', p0=f))
+    paths.plugin_dest.mkdir(exist_ok=True)
+    # One file at a time (temp file + os.replace): Obsidian holding the plugin folder open does not
+    # block it, and an interruption leaves complete files only.
+    for f in copied:
+        _replace_file(paths.plugin_dest / f, (src / f).read_bytes())
+    how = sync_settings(paths.plugin_dest / "data.json", f"http://127.0.0.1:{port}", local_setup=local_setup)
+    _replace_file(marker, json.dumps({**owner_record(paths.main),
+                                      "files": {f: digest(paths.plugin_dest / f) for f in PLUGIN_FILES}}).encode("utf-8"))
     enable_managed_default_plugin(paths)
     if copied:
         did.append(cli_format('已复制 {p0}', p0=', '.join(copied)))
@@ -718,6 +738,7 @@ def write_supervisor_cmd(paths: Paths, port: int, uv: str) -> None:
     lines = ["@echo off", "chcp 65001 >nul",
              f'set "PATH={_esc(os.environ.get("PATH", ""))}"',
              'set "PYTHONIOENCODING=utf-8"', 'set "PYTHONUNBUFFERED=1"',
+             *(f'set "{name}={_esc(os.environ[name])}"' for name in NETWORK_ENV if os.environ.get(name)),
              f'cd /d "{paths.root}"',
              ":loop",
              f'echo ==== %date% %time% supervise port {port} >> "{paths.supervisor_log}"',
@@ -758,7 +779,7 @@ def _http(method: str, url: str, body: dict | None = None, timeout: float = 2.0)
     req = urllib.request.Request(url, data=data, method=method,
                                  headers={"Content-Type": "application/json"} if data else {})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with LOCAL.open(req, timeout=timeout) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, b""
@@ -969,11 +990,12 @@ def cmd_preflight(paths: Paths, args) -> int:
     """0: same healthy runtime, 75: safe to sync dependencies; errors fail closed."""
     check_vault(paths.vault, paths.main)
     git_head_full(paths.root)
+
     try:
         dev_db.configured_port(paths.env)
     except ValueError as exc:
         raise Refused(str(exc)) from None
-    if _git(paths.root, "diff", "--name-only", "--diff-filter=U").stdout.strip():
+    if has_git(paths.root) and _git(paths.root, "diff", "--name-only", "--diff-filter=U").stdout.strip():
         raise Refused("工作区有未解决的 Git 冲突；先处理冲突，再重新 up")
     state = load_state(paths.state)
     proc = owned_backend(paths, state)
@@ -998,8 +1020,6 @@ def cmd_preflight(paths: Paths, args) -> int:
 
 
 def cmd_up(paths: Paths, args) -> int:
-    if args.port in RESERVED_PORTS:
-        raise Refused(cli_format('端口 {p0} 属于其他应用，不能用', p0=args.port))
     reusable = cmd_preflight(paths, args) == 0
     state = load_state(paths.state)
     if reusable:
@@ -1130,8 +1150,7 @@ def _directory_install(dest: Path) -> bool:
 
 def _owned_marker(path: Path, main: Path) -> bool:
     try:
-        marker = json.loads(path.read_text(encoding="utf-8"))
-        return bool(isinstance(marker, dict) and marker.get("instance_root") and _same_path(marker["instance_root"], main))
+        return owned_by(json.loads(path.read_text(encoding="utf-8")), main)
     except (OSError, ValueError, TypeError):
         return False
 
@@ -1331,6 +1350,7 @@ def main(argv: list[str] | None = None) -> int:
     for s in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError, ValueError):
             s.reconfigure(errors="replace")
+    apply_system_proxy()
     args = parse_launcher_args(argv)
     main_root = dev_db.main_checkout()
     configured_vault = read_env(main_root / ".env").get("EVOWIKI_VAULT")

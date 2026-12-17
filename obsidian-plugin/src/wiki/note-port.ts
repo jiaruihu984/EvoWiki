@@ -28,3 +28,11 @@ export interface NoteSync {
   /** Whether the user is in this note now: a hand edit goes up when he leaves it. */
   isOpen(path: string): boolean;
 }
+
+/** Two or more notes carry the same evowiki_page_id (a copied note): which one is the page's is not guessed. */
+export class NoteClaimConflict extends Error {
+  constructor(readonly pageId: string, readonly paths: readonly string[]) {
+    super(`EvoWiki: ${String(paths.length)} notes claim page ${pageId}: ${paths.join(", ")}`);
+    this.name = "NoteClaimConflict";
+  }
+}

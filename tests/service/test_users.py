@@ -6,6 +6,7 @@ def test_create_user_maps_survey_to_background(client):
     assert r.status_code == 201 and r.json() == {"user_id": "u1", "background": "ml_beginner",
                                                  "condition": "S2", "lang": "en"}
     assert client.post("/users", json={"user_id": "u1", "survey": SURVEY}).status_code == 409
+    assert client.post("/users", json={"user_id": "u4"}).json()["background"] == "none"   # no survey asked
 
 
 def test_survey_is_strict_and_conditions_limited(client):

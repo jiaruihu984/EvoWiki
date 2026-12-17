@@ -29,14 +29,19 @@ it.each([
   expect(fail).toHaveBeenCalledWith(expect.any(OfflineError));
 });
 
-it("never cuts a write short: it may still land, and a retry would write twice", async () => {
+it.each([
+  { what: "a write", req: { method: "POST" as const, url: "http://h/wiki/pages/p/fold", headers: {}, body: "{}" }, ms: 60_000 },
+  { what: "an upload", req: { method: "POST" as const, url: "http://h/wiki/sources", headers: {}, body: new ArrayBuffer(1), contentType: "x" }, ms: 180_000 },
+])("ends $what after its default bound", async ({ req, ms }) => {
   vi.useFakeTimers();
-  let answer: (v: never) => void = () => {};
-  vi.mocked(requestUrl).mockReturnValueOnce(new Promise((r) => { answer = r; }) as ReturnType<typeof requestUrl>);
-  const got = obsidianWikiHttp.request({ method: "POST", url: "http://h/wiki/nodes/n/split", headers: {} });
-  await vi.advanceTimersByTimeAsync(60 * 60_000);
-  answer({ status: 200, text: "{}" } as never);
-  await expect(got).resolves.toEqual({ status: 200, text: "{}" });
+  vi.mocked(requestUrl).mockReturnValueOnce(new Promise(() => {}) as ReturnType<typeof requestUrl>);
+  const fail = vi.fn();
+  const result = obsidianWikiHttp.request(req).catch(fail);
+  await vi.advanceTimersByTimeAsync(ms - 1);
+  expect(fail).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await result;
+  expect(fail).toHaveBeenCalledWith(expect.any(OfflineError));
 });
 
 it("passes status and text through without throwing on HTTP errors", async () => {

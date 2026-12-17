@@ -163,7 +163,7 @@ def run(root: Path, *, timeout: int, resume_bootstrap: bool = False,
     uv = shutil.which("uv")
     if uv is None:
         raise RuntimeError("Install uv before running this check.")
-    launcher = [uv, "run", "--isolated", "--no-project", "--with", "python-dotenv==1.2.4",
+    launcher = [uv, "run", "--isolated", "--no-project",
                 "python", str(root / "scripts" / "evowiki_run.py")]
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root,
                                      text=True, env=env).strip()

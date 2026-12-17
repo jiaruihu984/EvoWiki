@@ -154,6 +154,7 @@ export const WIKI_COPY = {
   get evouiRun() { return tr("wiki.copy.WIKI_COPY.evouiRun.168"); },
   get evouiRunWhy() { return [tr("wiki.copy.WIKI_COPY.evouiRunWhy.169"), tr("wiki.copy.WIKI_COPY.evouiRunWhy.170")]; },
   get evouiRunWhyLabel() { return tr("wiki.copy.WIKI_COPY.evouiRunWhyLabel.171"); },
+  get evouiReload() { return tr("wiki.evouiReload"); },
   get evouiUnreadable() { return tr("wiki.copy.WIKI_COPY.evouiUnreadable.172"); }, get blockResultRejected() { return tr("wiki.copy.WIKI_COPY.blockResultRejected.173"); }, get blockProgressRejected() { return tr("wiki.copy.WIKI_COPY.blockProgressRejected.174"); }, get blockProgressStale() { return tr("wiki.copy.WIKI_COPY.blockProgressStale.175"); }, get evouiMissing() { return tr("wiki.copy.WIKI_COPY.evouiMissing.176"); },
   knowFolded: (h: string) => tr("wiki.copy.WIKI_COPY.knowFolded.177", { v0: h }),
   knowShort: (h: string) => tr("wiki.copy.WIKI_COPY.knowShort.178", { v0: h }),
@@ -168,6 +169,7 @@ export const WIKI_COPY = {
   fileRenamedBack: (title: string): string => tr("wiki.copy.WIKI_COPY.fileRenamedBack.189", { v0: title }),
   get noteBackupFailed() { return tr("wiki.copy.WIKI_COPY.noteBackupFailed.190"); },
   get noteSyncFailed() { return tr("wiki.copy.WIKI_COPY.noteSyncFailed.191"); },
+  noteClaimConflict: (paths: readonly string[]) => tr("wiki.noteClaimConflict", { v0: paths.join("、") }),
   get otherUsersNote() { return tr("wiki.copy.WIKI_COPY.otherUsersNote.192"); },
   knownRetracted: (lines: readonly string[]): string =>
     (lines.length > 1 ? tr("wiki.copy.WIKI_COPY.knownRetracted.193", { v0: lines[0], v1: lines.length }) : tr("wiki.copy.WIKI_COPY.knownRetracted.194", { v0: lines[0] })),

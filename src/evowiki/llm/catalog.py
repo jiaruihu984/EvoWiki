@@ -1,10 +1,9 @@
 """Concrete model capabilities. No SDK calls or credentials in responses."""
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 
-from evowiki.llm.prices import Capability, load_capabilities
+from evowiki.llm.prices import Capability, base_model, load_capabilities
 
 
 @dataclass(frozen=True)
@@ -17,6 +16,11 @@ class ProviderSpec:
     models_env: str
     default_model: str
 
+
+# The tier defaults the runtime routes to (runtime.usage) and the picker lists: one source for both.
+DEFAULT_RUNTIME_FAST_MODEL = "claude-haiku-4-5"
+DEFAULT_DEEPSEEK_FAST_MODEL = "deepseek-v4-flash"
+DEFAULT_DEEP_MODEL = "claude-sonnet-5-5"
 
 PROVIDERS = {
     "anthropic": ProviderSpec("Anthropic", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "https://api.anthropic.com", "EVOWIKI_RUNTIME_MODEL", "EVOWIKI_ANTHROPIC_MODELS", "claude-sonnet-5-5"),
@@ -45,10 +49,7 @@ def _capability(provider: str, model: str) -> Capability | None:
     base model), else the longest `*` prefix key; None for an unknown ID (text-only, default level)."""
     if provider == "anthropic-think":
         provider = "anthropic"
-    if provider == "anthropic":
-        model = re.sub(r"-\d{8}$", "", model)
-    elif provider == "openai":
-        model = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model)
+    model = base_model(provider, model)
     table = _capabilities()
     exact = table.get(f"{provider}:{model}")
     if exact is not None:
@@ -96,9 +97,10 @@ def model_specs(env: Mapping[str, str] | None = None) -> tuple[ModelSpec, ...]:
     for provider, s in PROVIDERS.items():
         names = [env.get(s.model_env) or s.default_model]
         if provider == "anthropic":
-            names += [env.get("EVOWIKI_RUNTIME_FAST_MODEL", "claude-haiku-5-5"), env.get("EVOWIKI_DEEP_MODEL", "claude-sonnet-5-5"), "claude-opus-5-5"]
+            names += [env.get("EVOWIKI_RUNTIME_FAST_MODEL", DEFAULT_RUNTIME_FAST_MODEL),
+                      env.get("EVOWIKI_DEEP_MODEL", DEFAULT_DEEP_MODEL), "claude-haiku-5-5", "claude-opus-5-5"]
         elif provider == "deepseek":
-            names += [env.get("EVOWIKI_DEEPSEEK_FAST_MODEL", "deepseek-v4-flash")]
+            names += [env.get("EVOWIKI_DEEPSEEK_FAST_MODEL", DEFAULT_DEEPSEEK_FAST_MODEL)]
         names += env.get(s.models_env, "").split(",")
         names += live["models"].get(provider, [])
         if provider == "openai_compatible" and not any(n.strip() for n in names):

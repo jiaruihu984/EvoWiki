@@ -107,7 +107,7 @@ def test_serve_binds_allowed_hosts(host, extra, monkeypatch):
     seen = {}
     monkeypatch.setattr(deps_mod, "build_services", lambda env, **k: fake)
     monkeypatch.setattr(cli, "_preflight", lambda dsn: None)
-    monkeypatch.setattr(app_mod, "create_app", lambda svc: "APP")
+    monkeypatch.setattr(app_mod, "create_app", lambda svc, hosts=(): "APP")
     monkeypatch.setattr(uvicorn, "run", lambda app, **k: seen.update(app=app, **k))
     env = {"EVOWIKI_DATABASE_URL": "postgresql:///unused", "EVOWIKI_BOT": "off"}
     assert main(["serve", "--host", host, "--port", "8123", *extra], env) == 0
@@ -134,7 +134,7 @@ def _serve_with_fakes(monkeypatch, env_extra, durable=...):
     # the CLI never launches DBOS itself any more (B1b's lifespan is the one launch point)
     monkeypatch.setattr(dbos_app, "launch", lambda *a, **k: events.append("dbos_launch"))
     monkeypatch.setattr(dbos_app, "shutdown", lambda: events.append("dbos_shutdown"))
-    monkeypatch.setattr(app_mod, "create_app", lambda svc: "APP")
+    monkeypatch.setattr(app_mod, "create_app", lambda svc, hosts=(): "APP")
     monkeypatch.setattr(uvicorn, "run", lambda app, **k: events.append("run"))
     env = {"EVOWIKI_DATABASE_URL": "postgresql:///unused", **env_extra}
     return main(["serve"], env), events, fake

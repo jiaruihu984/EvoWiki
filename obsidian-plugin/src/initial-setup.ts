@@ -5,7 +5,7 @@ import type { AssistantClient } from "./assistant/client";
 import type { ModelOut, ModelsOut } from "./generated/assistant";
 import { modelReasoning } from "./model-reasoning";
 import { localizedText, localizedAttribute, onLanguageChange, setUiLanguage, uiLanguage } from "./i18n";
-import type { LocalSetupClient, LocalSetupRequest, LocalSetupResult } from "./local-setup";
+import { LocalSetupError, type LocalSetupClient, type LocalSetupRequest, type LocalSetupResult } from "./local-setup";
 import { setupLevelName, setupProviderName, setupText as text } from "./setup-copy";
 import { btn, el } from "./ui/ew";
 import { selectBox, settingRow, statusLine, switchButton, textInput, setStatus } from "./ui/settings-rows";
@@ -19,20 +19,26 @@ import type { SetupService, SetupSnapshot } from "./setup-service";
 import type { UsageSettingsOut } from "./generated/service";
 import { prepareBudget } from "./budget-setup";
 
+let modelListIds = 0;
 const steps = ["language", "api", "background", "budgets", "automation", "summary"] as const;
 export interface SetupDeps {
   api: WikiApi; usage: UsageClient; assistant: Pick<AssistantClient, "listModels" | "pickModel">;
   setup: SetupService;
   profile: ProfileClient; native: LocalSetupClient | null;
+  /** data.json names a launcher entry that fails its safety check (kept, not erased). */
+  localSetupInvalid?: boolean;
+  /** This vault's folder on disk (null off the desktop): the line that binds it to an EvoWiki instance names it. */
+  vaultPath?(): string | null;
   settings(): EvoWikiSettings; updateSettings(patch: Partial<EvoWikiSettings>): Promise<void>;
   bookmark(): number; saveBookmark(step: number): Promise<void>;
   finished(): Promise<void>;
 }
-export async function prepareInitialSetup(app: App, deps: SetupDeps, signal?: AbortSignal, reopen = false): Promise<void> {
+/** True when the budget is confirmed afterwards; false when the setup was closed unfinished. */
+export async function prepareInitialSetup(app: App, deps: SetupDeps, signal?: AbortSignal, reopen = false): Promise<boolean> {
   signal?.throwIfAborted();
   const settings = await deps.api.getSettings();
   signal?.throwIfAborted(); setUiLanguage(settings.language);
-  return prepareBudget(deps.usage, (required) => new Promise((resolve, reject) => new InitialSetupModal(app, deps, required, signal, resolve, reject).open()), signal, reopen);
+  return prepareBudget(deps.usage, (required) => new Promise<boolean>((resolve) => new InitialSetupModal(app, deps, required, signal, resolve).open()), signal, reopen);
 }
 
 export class InitialSetupModal extends Modal {
@@ -74,7 +80,7 @@ export class InitialSetupModal extends Modal {
   private catalogRequest: Promise<void> | null = null;
   private readonly abort = (): void => { this.close(); };
   constructor(app: App, private readonly deps: SetupDeps, private readonly required: boolean, private readonly signal: AbortSignal | undefined,
-    private readonly resolve: () => void, private readonly reject: (reason: unknown) => void) {
+    private readonly resolve: (done: boolean) => void) {
     super(app); this.step = Math.min(5, Math.max(0, deps.bookmark()));
   }
   override onOpen(): void {
@@ -150,7 +156,7 @@ export class InitialSetupModal extends Modal {
   }
   private apiStep(): void {
     if (!this.models || (this.deps.native && !this.nativeStatus)) return;
-    if (!this.deps.native) this.stage.append(el("div", "muted", () => text("nativeUnavailable")));
+    if (!this.deps.native) this.nativeGuide();
     else {
       const providers = this.nativeStatus?.providers ?? [];
       const select = selectBox(providers.map((p) => [p.id, () => setupProviderName(p)] as const), this.provider, () => text("provider"));
@@ -167,14 +173,13 @@ export class InitialSetupModal extends Modal {
       key.dataset.field = "api-key";
       localizedAttribute(key, "placeholder", () => text(configured ? "keyKeep" : "keyPaste")); key.oninput = () => { this.key = key.value; };
       settingRow(this.stage, () => text("key"), null, key);
-      const names = this.providerModels();
-      const model = selectBox(names.map((name) => [name, name] as const), this.model, () => text("model"));
-      model.onchange = () => {
-        this.model = model.value; this.reasoning = null;
-        this.drawNativeReasoning();
-      };
+      // A typed model ID is accepted: compatible services may not list their models.
+      const model = textInput(this.model, () => text("model")); model.autocomplete = "off"; model.spellcheck = false;
+      const list = el("datalist"); list.id = `setup-models-${++modelListIds}`; list.dataset.field = "local-models";
+      model.setAttribute("list", list.id); this.fillModelList(list);
+      model.oninput = () => { this.model = model.value.trim(); this.reasoning = null; this.drawNativeReasoning(); };
       model.dataset.field = "local-model";
-      settingRow(this.stage, () => text("model"), null, model);
+      settingRow(this.stage, () => text("model"), null, model).row.append(list);
       this.drawNativeReasoning();
       const refresh = btn(() => text("getModels"), "", () => { void this.refreshProviderModels(); });
       refresh.dataset.nativeAction = "true"; refresh.disabled = this.catalogRequest !== null;
@@ -192,6 +197,20 @@ export class InitialSetupModal extends Modal {
       ...(this.models?.models.filter((model) => model.provider === this.provider).map((model) => model.name) ?? []),
       this.model,
     ].filter(Boolean))];
+  }
+  private fillModelList(list: HTMLElement): void {
+    list.replaceChildren(...this.providerModels().map((name) => new Option(name, name)));
+  }
+  private nativeGuide(): void {
+    const vault = this.deps.vaultPath?.() ?? null;
+    this.stage.append(el("div", "", () => text(this.deps.localSetupInvalid ? "invalidInstance" : vault ? "nativeBind" : "nativeUnavailable")));
+    if (!vault) return;
+    const line = `EVOWIKI_VAULT="${vault.replace(/\\/g, "/")}"`;
+    const row = el("div", "row"); row.dataset.field = "vault-line";
+    const copy = btn(() => text("copy"), "", () => { void navigator.clipboard.writeText(line).then(() => setStatus(this.status, text("copied")), () => setStatus(this.status, text("copyFailed"))); });
+    copy.dataset.action = "copy-vault-line";
+    row.append(el("code", "", line), copy);
+    this.stage.append(row);
   }
   private catalogFingerprint(): string { return JSON.stringify([this.provider, this.endpoint, this.key]); }
   private refreshProviderModels(): void {
@@ -211,12 +230,11 @@ export class InitialSetupModal extends Modal {
       this.discoveredModels.set(`${provider}
 ${endpoint}`, result.model_catalog);
       if (this.busy) return;
-      const select = this.stage.querySelector<HTMLSelectElement>('[data-field="local-model"]');
-      if (select) {
-        const names = this.providerModels();
-        select.replaceChildren(...names.map((name) => new Option(name, name)));
-        select.value = this.model || names[0] || "";
-        this.model = select.value;
+      const input = this.stage.querySelector<HTMLInputElement>('[data-field="local-model"]');
+      const list = this.stage.querySelector<HTMLDataListElement>('[data-field="local-models"]');
+      if (input && list) {
+        this.fillModelList(list);
+        if (!this.model) { this.model = this.providerModels()[0] ?? ""; input.value = this.model; }
         this.drawNativeReasoning();
       }
       setStatus(this.status, "");
@@ -341,8 +359,11 @@ ${endpoint}`, result.model_catalog);
       const canonical = applied.providers.find((p) => p.id === this.provider && p.configured);
       if (!canonical) throw new Error(text("apiRequired"));
       if (canonical.model !== this.model) this.reasoning = null;
+      // A new key or endpoint alone keeps each area's model; only a changed model is applied to every area.
+      if (this.provider !== saved.provider || canonical.model !== saved.model) this.pendingModelPick = true;
       this.endpoint = canonical.base_url; this.model = canonical.model; this.key = ""; this.rememberApi();
-      this.pendingModelPick = true;
+      this.models = await this.deps.assistant.listModels();
+      this.snapshot = await this.deps.setup.get(); this.revalidateChoices();
     }
     if (!this.live) return;
     setStatus(this.status, text("loadingModels"));
@@ -369,9 +390,8 @@ ${endpoint}`, result.model_catalog);
     }
     if (/revision|conflict/.test(result.code)) return text("conflict");
     if (result.code === "invalid_env") return text("invalidConfiguration");
-    if (result.code === "interrupted_write") return text("interruptedConfiguration");
     const field = result.errors[0]?.field ?? "";
-    if (field.includes("price") || result.code === "missing_price") return text("invalidPrice"); if (field.includes("key")) return text("invalidKey");
+    if (field.includes("price")) return text("invalidPrice"); if (field.includes("key")) return text("invalidKey");
     if (field.includes("url")) return text("invalidEndpoint"); if (field.includes("model")) return text("invalidModel");
     return text(result.restart?.state === "failed" ? "restartFailed" : "failed");
   }
@@ -387,26 +407,27 @@ ${endpoint}`, result.model_catalog);
     const usage = renderUsageSection(this.stage, { client: this.deps.usage, configured: () => true, deferConfirmation: true });
     this.disposeStep = () => usage.dispose(); this.settleStep = () => usage.settled();
     if (this.bot) {
-      const timezone = textInput(this.bot.timezone, () => text("timezone"));
-      timezone.onchange = () => { if (this.bot) this.bot = { ...this.bot, timezone: timezone.value }; };
-      settingRow(this.stage, () => text("timezone"), null, timezone);
       const time = textInput(`${String(this.bot.daily_hour).padStart(2, "0")}:${String(this.bot.daily_minute).padStart(2, "0")}`, () => text("time")); time.type = "time";
       time.onchange = () => { const [hour, minute] = time.value.split(":").map(Number); if (this.bot && Number.isInteger(hour) && Number.isInteger(minute)) this.bot = { ...this.bot, daily_hour: hour!, daily_minute: minute! }; };
       settingRow(this.stage, () => text("time"), null, time);
     }
   }
   private automationStep(): void {
+    const advanced = el("details"); advanced.append(el("summary", "", () => text("advanced")));
     for (const key of ["rsi", "confirm", "proactive", "idle", "tool", "patch"] as const) {
       const control = switchButton(this.choices[key], () => text(key), (value) => {
         this.choices[key] = value; if (key === "proactive" && !value) this.choices.idle = false; this.draw();
       });
       control.dataset.field = key;
       control.disabled = key === "rsi" && !this.snapshot?.rsi.available && !this.choices.rsi || (key === "tool" || key === "patch") && this.forgeBlocked(key) || key === "idle" && !this.choices.proactive;
-      const name = settingRow(this.stage, () => text(key), null, control).left.querySelector(".ew-n")!;
+      // Generated tools and code changes are folded under 高级设置.
+      const name = settingRow(key === "tool" || key === "patch" ? advanced : this.stage, () => text(key), null, control).left.querySelector(".ew-n")!;
       if (key === "rsi" && !this.snapshot?.rsi.available) name.append(qTip(() => (this.snapshot?.rsi.blockers ?? []).map((code) => this.blocker(code)), () => text("rsi")));
       if ((key === "tool" || key === "patch") && this.forgeBlocked(key)) name.append(qTip(() => text(key === "tool" ? "toolDisabled" : "patchDisabled"), () => text(key)));
       if (key === "proactive") name.append(qTip(() => text("backgroundWorkHelp"), () => text(key)));
     }
+    advanced.open = this.choices.tool || this.choices.patch;
+    this.stage.append(advanced);
   }
   private forgeBlocked(level: "tool" | "patch"): boolean {
     return !this.snapshot?.forge.global_allowed || this.snapshot.forge.blockers.includes(`${level}_globally_disabled`);
@@ -442,7 +463,7 @@ ${endpoint}`, result.model_catalog);
         if (!this.live) return;
         setStatus(this.status, "");
       }
-      if (this.step === 2) await this.saveBackground(); this.key = "";
+      if (this.step === 2) await this.saveBackground();
       const next = Math.max(0, Math.min(5, this.step + delta));
       await this.deps.saveBookmark(next); this.step = next;
       if (this.step === 5) { this.budget = await this.deps.usage.settings(); this.snapshot = await this.deps.setup.get(); this.revalidateChoices(); }
@@ -457,7 +478,9 @@ ${endpoint}`, result.model_catalog);
       await this.requireModel(); this.snapshot = await this.deps.setup.get(); this.revalidateChoices(); await this.saveBackground(); if (!this.bot) throw new Error(text("failed"));
       const current = await this.deps.api.botSettings();
       const bot = { ...current, kinds: { ...current.kinds }, levels: { ...current.levels } };
-      for (const field of ["timezone", "daily_hour", "daily_minute"] as const) if (this.required || this.bot[field] !== this.originalBot?.[field]) Object.assign(bot, { [field]: this.bot[field] });
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (zone) bot.timezone = zone;
+      for (const field of ["daily_hour", "daily_minute"] as const) if (this.required || this.bot[field] !== this.originalBot?.[field]) Object.assign(bot, { [field]: this.bot[field] });
       if (this.required || this.choices.proactive !== this.originalChoices.proactive) { bot.paused = this.choices.proactive ? "no" : "always"; bot.paused_until = null; }
       if (this.required || this.choices.idle !== this.originalChoices.idle) bot.kinds.idle_write = this.choices.idle;
       if (this.required || this.choices.confirm !== this.originalChoices.confirm) { bot.levels.rsi = this.choices.confirm ? "ask" : "auto_undo"; bot.levels.teaching_params = bot.levels.rsi; }
@@ -468,11 +491,11 @@ ${endpoint}`, result.model_catalog);
       }
       if (this.required || this.choices.rsi !== this.originalChoices.rsi) { const rsi = await this.deps.api.putRsiSwitch(this.choices.rsi); if (rsi.on !== this.choices.rsi) throw new Error(text("failed")); }
       const budget = await this.deps.usage.patch({ confirm_budget: true }); if (!budget.budget_confirmed) throw new Error(text("failed"));
-      await this.deps.saveBookmark(0); await this.deps.finished(); this.completed = true; this.resolve(); this.close();
+      await this.deps.saveBookmark(0); await this.deps.finished(); this.completed = true; this.resolve(true); this.close();
     });
   }
   private blocker(code: string): string {
-    switch (code) { case "learning_model_missing": return text("learningModelMissing"); case "improver_model_missing": return text("improverModelMissing"); case "judge_model_missing": return text("judgeModelMissing"); default: return text("failed"); }
+    switch (code) { case "learning_model_missing": return text("learningModelMissing"); case "judge_model_missing": return text("judgeModelMissing"); default: return text("failed"); }
   }
   private async run(action: () => Promise<void>): Promise<void> {
     if (this.busy || !this.live) return; this.busy = true; setStatus(this.status, "");
@@ -481,13 +504,31 @@ ${endpoint}`, result.model_catalog);
     try { await action(); } catch (error: unknown) { this.showError(error); } finally { this.busy = false; this.draw(); }
   }
   private showError(error: unknown): void {
-    if (error instanceof Error && error.message === "local_setup_timeout") { setStatus(this.status, text("helperTimeout")); return; }
-    if (error instanceof Error && error.message === "local_setup_in_progress") { setStatus(this.status, text("helperRunning")); return; }
-    setStatus(this.status, error instanceof ApiError ? error.detail : error instanceof Error && !error.message.startsWith("local_setup_") ? error.message : text("processFailed"));
+    if (error instanceof Error && error.message.startsWith("local_setup_")) {
+      setStatus(this.status, this.helperFailure(error));
+      if (error instanceof LocalSetupError && error.detail) {
+        const details = el("details"); details.append(el("summary", "", () => text("details")), el("pre", "", error.detail));
+        this.status.append(details);
+      }
+      return;
+    }
+    setStatus(this.status, error instanceof ApiError ? error.detail : error instanceof Error ? error.message : text("processFailed"));
+  }
+  private helperFailure(error: Error): string {
+    const path = error instanceof LocalSetupError ? error.path : "";
+    switch (error.message) {
+      case "local_setup_timeout": return text("helperTimeout");
+      case "local_setup_in_progress": return text("helperRunning");
+      case "local_setup_invalid_instance": return text("invalidInstance");
+      case "local_setup_missing_instance": return text("instanceMissing", { path });
+      case "local_setup_could_not_start": return text("helperNotStarted", { path });
+      case "local_setup_invalid_response": return text("helperInvalidResponse");
+      default: return text("processFailed");
+    }
   }
   override onClose(): void {
     this.live = false; this.localeWindow?.removeEventListener("focus", this.refreshLocale); this.key = ""; this.attemptedCatalogs.clear(); this.disposeStep?.(); this.offLanguage?.(); this.signal?.removeEventListener("abort", this.abort);
-    if (!this.completed) { if (this.required) this.reject(new ApiError(403, text("cancel"), "budget_confirmation_required")); else this.resolve(); }
+    if (!this.completed) this.resolve(false);
     this.contentEl.replaceChildren();
   }
 }

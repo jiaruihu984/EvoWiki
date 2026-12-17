@@ -7,16 +7,16 @@ vi.mock("node:child_process", () => { const spawn = vi.fn(); return { spawn, def
 vi.mock("node:fs/promises", () => { const realpath = (value: string) => Promise.resolve(value); return { realpath, default: { realpath } }; });
 afterEach(() => { vi.clearAllMocks(); vi.useRealTimers(); });
 const root = resolve("中文 空格", "checkout");
-const metadata: LocalSetupMetadata = { root, executable: resolve("tools", "uv.exe"), args: ["run", "--isolated", "--no-project", "--with", "python-dotenv==1.2.4", "python", resolve(root, "scripts", "evowiki_run.py"), "setup"] };
-it("only the fixed executable and setup script are accepted, including Unicode and spaces", () => {
+const metadata: LocalSetupMetadata = { root, executable: resolve("tools", "uv.exe"), args: ["run", "--isolated", "--no-project", "python", resolve(root, "scripts", "evowiki_run.py"), "setup"] };
+it("only the instance's own setup script with the setup subcommand is accepted, including Unicode and spaces", () => {
   expect(parseLocalSetup(metadata)).toEqual(metadata);
-  expect(parseLocalSetup({ ...metadata, executable: resolve("tools", "cmd.exe") })).toBeNull();
+  expect(parseLocalSetup({ ...metadata, executable: "uv" })).toBeNull();
   expect(parseLocalSetup({ ...metadata, args: [...metadata.args, "--anything"] })).toBeNull();
-  expect(parseLocalSetup({ ...metadata, args: metadata.args.map((arg, index) => index === 6 ? resolve("other", "scripts", "evowiki_run.py") : arg) })).toBeNull();
+  expect(parseLocalSetup({ ...metadata, args: metadata.args.map((arg, index) => index === 4 ? resolve("other", "scripts", "evowiki_run.py") : arg) })).toBeNull();
 });
 it("credentials travel only in stdin, never process arguments or returned results", async () => {
   const child = Object.assign(new EventEmitter(), { stdin: { on: vi.fn(), end: vi.fn() },
-    stdout: Object.assign(new EventEmitter(), { setEncoding: vi.fn() }), stderr: { resume: vi.fn() }, kill: vi.fn() });
+    stdout: Object.assign(new EventEmitter(), { setEncoding: vi.fn() }), stderr: Object.assign(new EventEmitter(), { setEncoding: vi.fn() }), kill: vi.fn() });
   vi.mocked(spawn).mockReturnValue(child as never);
   const pending = new LocalSetupClient(metadata).request({ op: "check", language: "en", provider: "anthropic", api_key: "synthetic-qa-key" });
   await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce());
@@ -27,24 +27,30 @@ it("credentials travel only in stdin, never process arguments or returned result
   expect(vi.mocked(spawn).mock.calls[0]?.[2]).toMatchObject({ shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
 });
 
-it("a slow restart stays serialized after its uncertain deadline until its process closes", async () => {
+it("a timeout kills the helper, releases the instance and keeps the redacted stderr tail", async () => {
   vi.useFakeTimers();
-  const child = Object.assign(new EventEmitter(), { stdin: { on: vi.fn(), end: vi.fn() }, stdout: Object.assign(new EventEmitter(), { setEncoding: vi.fn() }), stderr: { resume: vi.fn() }, kill: vi.fn() });
+  const child = Object.assign(new EventEmitter(), { stdin: { on: vi.fn(), end: vi.fn() }, stdout: Object.assign(new EventEmitter(), { setEncoding: vi.fn() }), stderr: Object.assign(new EventEmitter(), { setEncoding: vi.fn() }), kill: vi.fn() });
   vi.mocked(spawn).mockReturnValue(child as never);
-  const client = new LocalSetupClient(metadata);
-  const pending = client.request({ op: "apply", language: "en" });
-  const rejected = expect(pending).rejects.toThrow("local_setup_timeout");
-  await vi.advanceTimersByTimeAsync(120_001);
-  expect(child.kill).not.toHaveBeenCalled();
-  await expect(client.request({ op: "apply", language: "en" })).rejects.toThrow("local_setup_in_progress");
-  await vi.advanceTimersByTimeAsync(540_000); await rejected;
-  await expect(new LocalSetupClient(metadata).request({ op: "apply", language: "en" })).rejects.toThrow("local_setup_in_progress");
-  expect(child.kill).not.toHaveBeenCalled(); child.emit("close", 0);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const pending = new LocalSetupClient(metadata).request({ op: "status", language: "en", api_key: "synthetic-secret" });
+  const rejected = expect(pending).rejects.toMatchObject({ message: "local_setup_timeout", detail: expect.stringContaining("proxy stalled") });
+  await vi.advanceTimersByTimeAsync(0);
+  child.stderr.emit("data", "proxy stalled api_key=synthetic-secret\n");
+  await vi.advanceTimersByTimeAsync(90_001); await rejected;
+  expect(child.kill).toHaveBeenCalled();
+  expect(JSON.stringify(warn.mock.calls)).not.toContain("synthetic-secret");
+  const next = Object.assign(new EventEmitter(), { stdin: { on: vi.fn(), end: vi.fn() }, stdout: Object.assign(new EventEmitter(), { setEncoding: vi.fn() }), stderr: Object.assign(new EventEmitter(), { setEncoding: vi.fn() }), kill: vi.fn() });
+  vi.mocked(spawn).mockReturnValue(next as never);
+  const retry = new LocalSetupClient(metadata).request({ op: "status", language: "en" }).catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(spawn).toHaveBeenCalledTimes(2);
+  next.emit("close", 1); await retry;
+  warn.mockRestore();
 });
 
 it("model discovery sends its draft only over stdin and returns the provider catalog", async () => {
   const child = Object.assign(new EventEmitter(), { stdin: { on: vi.fn(), end: vi.fn() },
-    stdout: Object.assign(new EventEmitter(), { setEncoding: vi.fn() }), stderr: { resume: vi.fn() }, kill: vi.fn() });
+    stdout: Object.assign(new EventEmitter(), { setEncoding: vi.fn() }), stderr: Object.assign(new EventEmitter(), { setEncoding: vi.fn() }), kill: vi.fn() });
   vi.mocked(spawn).mockReturnValue(child as never);
   const pending = new LocalSetupClient(metadata).request({ op: "models", language: "en", provider: "anthropic", api_key: "synthetic-model-key" });
   await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce());

@@ -51,7 +51,7 @@ const set = (tab: EvoWikiSettingTab): HTMLElement => {
   if (!s) throw new Error("no .ew > .ew-set");
   return s;
 };
-const sections = (s: HTMLElement): HTMLElement[] => [...s.querySelectorAll<HTMLElement>(":scope > section")];
+const sections = (s: HTMLElement): HTMLElement[] => [...s.querySelectorAll<HTMLElement>(":scope > section, :scope > details > section")];
 const section = (s: HTMLElement, title: string): HTMLElement => {
   const x = sections(s).find((y) => y.querySelector(":scope > h2")?.textContent === title);
   if (!x) throw new Error(`no section ${title}`);
@@ -146,6 +146,9 @@ it("committing a user id: invalid → flagged, nothing saved; valid → saved, t
   expect(p.updateSettings).not.toHaveBeenCalled();
   commit(userInput, "jerry");
   await settle();
+  expect(p.updateSettings).not.toHaveBeenCalled();             // switching accounts is confirmed first
+  s.querySelector<HTMLButtonElement>("[data-action=confirm-user-switch]")!.click();
+  await settle();
   expect(p.updateSettings).toHaveBeenCalledWith({ userId: "jerry" });
   expect(userInput.hasAttribute("aria-invalid")).toBe(false);
   expect(s.textContent).not.toContain("仅支持英文字母");
@@ -189,7 +192,7 @@ it("server address: an invalid one is flagged with its reason; a valid one is sa
   await settle();
   expect(url.getAttribute("aria-invalid")).toBe("true");
   expect(url.closest(".ew-srow")?.querySelector(".ew-muted")?.textContent).toBe("请以 http:// 或 https:// 开头。");
-  commit(url, "http://127.0.0.1:9999/x");
+  commit(url, "http://127.0.0.1:9999/");
   await settle();
   expect(p.updateSettings).toHaveBeenCalledWith({ serverUrl: "http://127.0.0.1:9999" });
   expect(p.languageHost).toHaveBeenCalledTimes(2);

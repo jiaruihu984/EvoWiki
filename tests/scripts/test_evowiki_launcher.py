@@ -26,18 +26,6 @@ def test_preferred_port_is_used_when_free(ev):
     assert ev.choose_port(8002, free=lambda p: True) == 8002
 
 
-def test_a_foreign_port_is_skipped_never_8001(ev):
-    seen = []
-    port = ev.choose_port(8000, free=lambda p: seen.append(p) or p == 8003)
-    assert port == 8003
-    assert 8001 not in seen
-
-
-def test_reserved_port_is_refused(ev):
-    with pytest.raises(ev.Refused):
-        ev.choose_port(8001, free=lambda p: True)
-
-
 def test_no_free_port_fails_closed(ev):
     with pytest.raises(ev.Refused):
         ev.choose_port(8002, free=lambda p: False)
@@ -508,7 +496,7 @@ def test_pid_creation_time_alone_does_not_authorize_another_root(ev, tmp_path):
         ev.owned_backend(paths, state)
 
 
-def test_failed_plugin_copy_keeps_whole_previous_install(ev, tmp_path, monkeypatch):
+def test_plugin_files_are_replaced_one_by_one_and_a_failure_leaves_complete_files(ev, tmp_path, monkeypatch):
     paths = ev.Paths(tmp_path, tmp_path, tmp_path / "vault")
     paths.plugin_src.mkdir()
     paths.plugin_dest.mkdir(parents=True)
@@ -518,18 +506,25 @@ def test_failed_plugin_copy_keeps_whole_previous_install(ev, tmp_path, monkeypat
     (paths.plugin_dest / "data.json").write_text('{"sessions":{"mine":1}}', encoding="utf-8")
     (paths.plugin_dest / ".evowiki-install.json").write_text(
         json.dumps({"instance_root": str(paths.main)}), encoding="utf-8")
+    stale = paths.plugin_dest.with_name(".evowiki-previous")      # left by the old whole-folder install
+    stale.mkdir()
+    (stale / "main.js").write_text("older", encoding="utf-8")
     monkeypatch.setattr(ev, "needs_build", lambda src: False)
-    original = ev.shutil.copy2
-    def copy(source, target):
-        if Path(source).name == "manifest.json":
-            raise OSError("simulated disk error")
+    original = ev.os.replace
+    def replace(source, target):
+        if Path(target).name == "manifest.json":
+            raise PermissionError("held open by Obsidian")
         return original(source, target)
-    monkeypatch.setattr(ev.shutil, "copy2", copy)
-    with pytest.raises(OSError, match="disk"):
+    monkeypatch.setattr(ev.os, "replace", replace)
+    with pytest.raises(PermissionError):
         ev.step_plugin(paths, 19000)
-    assert all((paths.plugin_dest / name).read_text(encoding="utf-8") == "old" for name in ev.PLUGIN_FILES)
+    contents = {name: (paths.plugin_dest / name).read_text(encoding="utf-8") for name in ev.PLUGIN_FILES}
+    assert set(contents.values()) <= {"old", "new"} and contents["manifest.json"] == "old"
     assert json.loads((paths.plugin_dest / "data.json").read_text(encoding="utf-8"))["sessions"] == {"mine": 1}
-    assert not paths.plugin_dest.with_name(".evowiki-installing").exists()
+    assert not stale.exists() and not list(paths.plugin_dest.glob("*.evowiki-tmp"))
+    monkeypatch.setattr(ev.os, "replace", original)
+    ev.step_plugin(paths, 19000)                                  # the same command again finishes it
+    assert all((paths.plugin_dest / name).read_text(encoding="utf-8") == "new" for name in ev.PLUGIN_FILES)
 
 
 def test_plugin_from_the_community_directory_is_taken_over(ev, tmp_path, monkeypatch):

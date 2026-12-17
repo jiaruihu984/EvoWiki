@@ -13,12 +13,12 @@ import type { UsageSettingsIn, UsageSettingsOut } from "./generated/service";
 
 const mounted: InitialSetupModal[] = [];
 afterEach(() => { for (const modal of mounted.splice(0)) modal.onClose(); document.body.replaceChildren(); setUiLanguage("zh"); });
-const currentModel: ModelOut = { id: "fake/Synthetic model", name: "Synthetic model", provider: "fake", provider_name: "Fake", vision: false, available: true, reason: "", levels: [{ reasoning: "low", name: "低" }, { reasoning: "high", name: "高" }] };
+const currentModel: ModelOut = { id: "fake/Synthetic model", name: "Synthetic model", provider: "fake", provider_name: "Fake", vision: false, priced: true, available: true, reason: "", levels: [{ reasoning: "low", name: "低" }, { reasoning: "high", name: "高" }] };
 function setup(required = true, step = 0, forgeAllowed = false, models: ModelsOut = { current: currentModel.id, reasoning: "low", areas: [], models: [currentModel] }) {
   const api = new FakeWikiApi({ delayMs: 0 });
   let budget: UsageSettingsOut = { budget_confirmed: !required, daily_limit_usd: 5, monthly_limit_usd: 30 };
   const patches: UsageSettingsIn[] = [];
-  const snapshot: SetupSnapshot = { model_configured: true, rsi: { on: false, available: false, blockers: ["improver_model_missing"] },
+  const snapshot: SetupSnapshot = { model_configured: true, rsi: { on: false, available: false, blockers: ["judge_model_missing"] },
     forge: { tool: false, patch: false, requested_tool: false, requested_patch: false, global_allowed: forgeAllowed, blockers: forgeAllowed ? ["patch_globally_disabled"] : ["forge_globally_disabled"] },
     background: { paused: false, includes_memory: true, idle_write: true }, backup: { enabled: true, directory: "D:/backups", keep: 14, every_seconds: 86400 }, usage_timezone: "Asia/Shanghai" };
   const http: WikiHttp = { request: (request) => {
@@ -35,7 +35,7 @@ function setup(required = true, step = 0, forgeAllowed = false, models: ModelsOu
     return Promise.resolve({ status: 200, text: JSON.stringify(answer) });
   } };
   const config = () => ({ baseUrl: "http://fake:8002", userId: "first-use" });
-  const done = vi.fn(); const reject = vi.fn(); const saveBookmark = vi.fn(() => Promise.resolve());
+  const done = vi.fn(); const saveBookmark = vi.fn(() => Promise.resolve());
   const deps: SetupDeps = { api, usage: new UsageClient(config, http), profile: new ProfileClient(config, http), setup: new SetupService(config, http),
     native: null, assistant: { listModels: () => Promise.resolve(models), pickModel: (pick) => {
       models = { ...models, current: pick.model ?? models.current, reasoning: pick.reasoning ?? models.reasoning };
@@ -44,14 +44,14 @@ function setup(required = true, step = 0, forgeAllowed = false, models: ModelsOu
     settings: () => DEFAULT_SETTINGS, updateSettings: () => Promise.resolve(), bookmark: () => step, saveBookmark,
     finished: () => Promise.resolve() };
   const app = { vault: { adapter: {}, getName: () => "Synthetic vault" } } as unknown as App;
-  const modal = new InitialSetupModal(app, deps, required, undefined, done, reject);
+  const modal = new InitialSetupModal(app, deps, required, undefined, done);
   mounted.push(modal); document.body.append(modal.containerEl); modal.onOpen();
   const wait = async (name: string): Promise<void> => { await vi.waitFor(() => {
     expect(modal.contentEl.querySelector("[data-setup-step]")?.getAttribute("data-setup-step")).toBe(name);
     expect(modal.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-next], [data-action=setup-finish]")?.disabled).toBe(false);
   }); };
   const next = (): void => { modal.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-next]")!.click(); };
-  return { modal, api, deps, snapshot, patches, budget: () => budget, done, reject, wait, next, saveBookmark };
+  return { modal, api, deps, snapshot, patches, budget: () => budget, done, wait, next, saveBookmark };
 }
 it("the six real steps keep budget unconfirmed until Finish and default risky automation off", async () => {
   setUiLanguage("en"); const s = setup(); await s.wait("language");
@@ -60,14 +60,14 @@ it("the six real steps keep budget unconfirmed until Finish and default risky au
   }
   expect(s.modal.contentEl.textContent).not.toMatch(/\p{Script=Han}/u);
   s.modal.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-finish]")!.click();
-  await vi.waitFor(() => expect(s.done).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(s.done).toHaveBeenCalledExactlyOnceWith(true));
   expect(s.budget().budget_confirmed).toBe(true);
   const bot = await s.api.botSettings(); expect(bot.paused).toBe("always"); expect(bot.kinds.idle_write).toBe(false); expect(bot.levels.rsi).toBe("ask");
   expect((await s.api.rsiSwitch()).on).toBe(false);
 });
 it("cancelling the wizard never confirms a new account's budget", async () => {
   const s = setup(); await s.wait("language"); s.modal.onClose();
-  expect(s.reject).toHaveBeenCalledOnce(); expect(s.patches).toEqual([]); expect(s.budget().budget_confirmed).toBe(false);
+  expect(s.done).toHaveBeenCalledExactlyOnceWith(false); expect(s.patches).toEqual([]); expect(s.budget().budget_confirmed).toBe(false);
 });
 it("an unfinished flow resumes its bookmarked step with saved service values", async () => {
   const s = setup(true, 2); await s.wait("background"); expect(s.modal.contentEl.querySelector<HTMLTextAreaElement>("[data-field=background-who]")!.value).toContain("Synthetic background");
@@ -154,7 +154,7 @@ function nativeApiSetup(configured = true) {
   };
   const select = (field: string, value: string): void => {
     const control = s.modal.contentEl.querySelector<HTMLSelectElement>(`[data-field="${field}"], [data-setup-model="${field}"]`)!;
-    control.value = value; control.dispatchEvent(new Event("change"));
+    control.value = value; control.dispatchEvent(new Event("input")); control.dispatchEvent(new Event("change"));
   };
   return { ...s, request, pick, status, enter, select };
 }
@@ -172,7 +172,7 @@ it("native setup uses one model field initialized from the current chat and prov
   for (const control of controls) expect(reasoning.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(s.modal.contentEl.textContent).not.toContain("删除已保存的密钥");
   expect(s.modal.contentEl.querySelectorAll('button[role="switch"]')).toHaveLength(1);
-  expect([...s.modal.contentEl.querySelector<HTMLSelectElement>('[data-field="local-model"]')!.options].map((option) => option.value)).toEqual(["fake-default", "Synthetic model"]);
+  expect([...s.modal.contentEl.querySelector<HTMLDataListElement>('[data-field="local-models"]')!.options].map((option) => option.value)).toEqual(["fake-default", "Synthetic model"]);
   provider.value = "anthropic"; provider.dispatchEvent(new Event("change"));
   expect(s.modal.contentEl.querySelector<HTMLSelectElement>('[data-field="local-model"]')!.value).toBe("provider-default");
 });
@@ -256,7 +256,7 @@ it.each(["bad key", "restart failed", "timeout"] as const)("a %s error keeps the
   expect(s.request).toHaveBeenCalledWith(expect.objectContaining({ op: "apply", api_key: "corrected-test-key" }));
 });
 it("a network error after saving retries model selection without writing the key or restarting again", async () => {
-  const s = nativeApiSetup(); await s.wait("api"); s.enter("api-key", "test-draft");
+  const s = nativeApiSetup(); await s.wait("api"); s.enter("api-key", "test-draft"); s.select("local-model", "fake-default");
   s.pick.mockRejectedValueOnce(new Error("offline"));
   s.next(); await s.wait("api"); expect(s.modal.contentEl.textContent).toContain("offline");
   expect(s.modal.contentEl.querySelector<HTMLInputElement>("[data-field=api-key]")!.value).toBe("");
@@ -264,9 +264,26 @@ it("a network error after saving retries model selection without writing the key
   expect(s.request.mock.calls.filter(([r]) => r.op === "apply")).toHaveLength(1);
   expect(s.pick).toHaveBeenCalledTimes(2);
 });
+it("a typed model ID that no catalogue lists is saved", async () => {
+  const s = nativeApiSetup(); await s.wait("api");
+  s.enter("local-model", "my-relay-model"); s.next(); await s.wait("background");
+  expect(s.request).toHaveBeenCalledWith(expect.objectContaining({ op: "apply", model: "my-relay-model" }));
+});
+it("a new key alone keeps each area's model choice", async () => {
+  const s = nativeApiSetup(); await s.wait("api"); s.enter("api-key", "test-draft");
+  s.next(); await s.wait("background");
+  expect(s.request).toHaveBeenCalledWith(expect.objectContaining({ op: "apply", api_key: "test-draft" }));
+  expect(s.pick).not.toHaveBeenCalled();
+});
+it("Back keeps a typed key", async () => {
+  const s = nativeApiSetup(); await s.wait("api"); s.enter("api-key", "test-draft");
+  s.modal.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-back]")!.click(); await s.wait("language");
+  s.next(); await s.wait("api");
+  expect(s.modal.contentEl.querySelector<HTMLInputElement>("[data-field=api-key]")!.value).toBe("test-draft");
+});
 it("a missing helper shows a retry and allows Back and reentry", async () => {
   const s = nativeApiSetup(); s.request.mockRejectedValueOnce(new Error("local_setup_could_not_start"));
-  await s.wait("api"); expect(s.modal.contentEl.textContent).toContain("无法运行本机配置助手");
+  await s.wait("api"); expect(s.modal.contentEl.textContent).toContain("无法启动");
   s.modal.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-back]")!.click(); await s.wait("language");
   s.next(); await s.wait("api");
   expect(s.modal.contentEl.querySelector("[data-action=setup-next]")!.textContent).toBe("重试");
@@ -282,12 +299,13 @@ it("setup without a native helper retains one model selector", async () => {
 it("catalogue refresh merges only provider models and preserves the key and model controls", async () => {
   const s = nativeApiSetup(); await s.wait("api");
   const key = s.modal.contentEl.querySelector<HTMLInputElement>('[data-field="api-key"]')!;
-  const model = s.modal.contentEl.querySelector<HTMLSelectElement>('[data-field="local-model"]')!;
+  const model = s.modal.contentEl.querySelector<HTMLInputElement>('[data-field="local-model"]')!;
+  const list = s.modal.contentEl.querySelector<HTMLDataListElement>('[data-field="local-models"]')!;
   key.value = "fake-draft-key"; key.dispatchEvent(new Event("input"));
   const status = s.status;
   vi.spyOn(s.deps.native!, "request").mockResolvedValueOnce({ ...status, model_catalog: { provider: "fake", models: ["new-model", "known-new-model", "fake-default"], levels: { "known-new-model": ["minimal", "high"] } } });
   [...s.modal.contentEl.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "获取模型")!.click();
-  await vi.waitFor(() => expect([...model.options].map((option) => option.value)).toEqual(["new-model", "known-new-model", "fake-default", "Synthetic model"]));
+  await vi.waitFor(() => expect([...list.options].map((option) => option.value)).toEqual(["new-model", "known-new-model", "fake-default", "Synthetic model"]));
   expect(s.modal.contentEl.querySelector('[data-field="api-key"]')).toBe(key); expect(key.value).toBe("fake-draft-key");
   expect(s.modal.contentEl.querySelector('[data-field="local-model"]')).toBe(model); expect(model.value).toBe("Synthetic model");
   s.select("local-model", "new-model"); expect(s.modal.contentEl.querySelector('[data-setup-model="reasoning"]')).toBeNull();
@@ -313,7 +331,7 @@ it.each([
   refresh.click();
   await vi.waitFor(() => expect(s.modal.contentEl.textContent).toContain(message));
   expect(refresh.disabled).toBe(false);
-  expect([...s.modal.contentEl.querySelector<HTMLSelectElement>('[data-field="local-model"]')!.options].map((option) => option.value)).toEqual(["fake-default", "Synthetic model"]);
+  expect([...s.modal.contentEl.querySelector<HTMLDataListElement>('[data-field="local-models"]')!.options].map((option) => option.value)).toEqual(["fake-default", "Synthetic model"]);
 });
 
 it("configured providers load automatically and stale results cannot cross provider boundaries", async () => {
@@ -328,5 +346,5 @@ it("configured providers load automatically and stale results cannot cross provi
   provider.value = "anthropic"; provider.dispatchEvent(new Event("change"));
   complete({ ...status, model_catalog: { provider: "fake", models: ["wrong-provider-model"], levels: {} } });
   await vi.waitFor(() => expect(request).toHaveBeenCalledWith(expect.objectContaining({ op: "models", provider: "anthropic" })));
-  expect([...s.modal.contentEl.querySelector<HTMLSelectElement>('[data-field="local-model"]')!.options].map((option) => option.value)).toEqual(["provider-default"]);
+  expect([...s.modal.contentEl.querySelector<HTMLDataListElement>('[data-field="local-models"]')!.options].map((option) => option.value)).toEqual(["provider-default"]);
 });

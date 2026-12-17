@@ -19,7 +19,7 @@
 import { onLanguageChange, uiLanguage } from "../../i18n";
 import { h } from "../../ui/dom";
 import { WIKI_COPY } from "../copy";
-import { OFFER_AFTER_MS, runOffer } from "../run-offer";
+import { isTrusted, OFFER_AFTER_MS, runOffer, trust } from "../run-offer";
 import type { BlockEvent } from "../evoui/block-event";
 
 export const EMBED_FENCE = "embedded-html";
@@ -383,12 +383,12 @@ export function mountEmbedBlock(el: HTMLElement, source: string, notePath: strin
           stopListening = () => { stopLocale(); f.removeEventListener("load", sendLocale); stop?.(); };
         }
       };
-      if (cleared === html) { show(); return; }
+      if (cleared === html || isTrusted(html)) { show(); return; }
       stopListening?.();
       shown = { kind: "none" };
       root.replaceChildren(head());       // while the server is asked: nothing running
       let pressed = false;
-      const run = (): void => { if (!pressed && !stopped && mine === gen) { pressed = true; show(); } };
+      const run = (): void => { if (!pressed && !stopped && mine === gen) { pressed = true; trust(html); show(); } };
       // a server just started or gone answers in seconds: the offer does not wait for it
       const offer = window.setTimeout(() => { if (!pressed && !stopped && mine === gen) { release(); root.replaceChildren(head(), runOffer(run)); } }, OFFER_AFTER_MS);
       void (port.isGenerated?.(html) ?? Promise.resolve(false)).catch((e: unknown) => {

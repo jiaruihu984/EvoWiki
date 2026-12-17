@@ -3,6 +3,7 @@
 The forge supervisor restarts the service only at an idle point (`in_flight == 0`) and sets the drain flag
 first, so new background work and business requests stop entering until the restart finishes."""
 
+import functools
 import os
 from collections.abc import Callable
 
@@ -43,6 +44,13 @@ def health(request: Request) -> dict:
             "version": VERSION, "in_flight": int(in_flight()) + request.app.state.request_gate.active, "drained": lifecycle.drained()}
 
 
+@functools.cache
+def _expected_migrations() -> frozenset[str]:
+    """The migrations this build ships (fixed while the process runs)."""
+    from evowiki.store.migrate import MIGRATIONS_DIR
+    return frozenset(p.stem for p in MIGRATIONS_DIR.glob("*.sql"))
+
+
 @router.get("/health/ready", response_model=None)
 def ready(request: Request) -> dict | JSONResponse:
     if not request.app.state.memory_ready:
@@ -50,8 +58,7 @@ def ready(request: Request) -> dict | JSONResponse:
     svc = request.app.state.services
     if svc.durable is not None and not dbos_app.launched():
         return JSONResponse({"code": "runtime_recovering", "detail": "后台任务尚未启动"}, status_code=503)
-    from evowiki.store.migrate import MIGRATIONS_DIR
-    expected = {p.stem for p in MIGRATIONS_DIR.glob("*.sql")}
+    expected = _expected_migrations()
     try:
         with svc.pool.connection() as conn:
             applied = {r["id"] for r in conn.execute("select id from schema_migrations").fetchall()}

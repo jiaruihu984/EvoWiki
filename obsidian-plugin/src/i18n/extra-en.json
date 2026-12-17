@@ -312,5 +312,10 @@
   "wiki.prompt.help.compact": "Summarizes earlier messages for later replies when a conversation gets long. Changing it affects how the summary recaps the conversation so far and what it keeps.",
   "wiki.prompt.help.feedback": "Analyzes your feedback on learning content. Changing it affects how unclear points are identified and what is added or adjusted.",
   "wiki.prompt.help.graph_group_naming": "Names the groups the knowledge map forms on its own and writes a one-line description of each. Changing it affects only those names and descriptions, not the topics, the groups, or the pages.",
-  "wiki.prompt.help.source_match": "Finds which existing pages a new material relates to. Changing it affects which pages are suggested for an update when materials change."
+  "wiki.prompt.help.source_match": "Finds which existing pages a new material relates to. Changing it affects which pages are suggested for an update when materials change.",
+  "wiki.evouiReload": "Reload",
+  "notes.folderRelative": "Use a vault-relative folder with / separators.",
+  "notes.folderDots": "'..' and '.' are not allowed.",
+  "notes.folderReserved": "Top-level folders starting with . cannot be used.",
+  "wiki.noteClaimConflict": "Several notes belong to the same page; nothing was changed. Delete or move the extra copies: {{v0}}"
 }

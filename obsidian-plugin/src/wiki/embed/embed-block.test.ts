@@ -1,5 +1,6 @@
 import { setUiLanguage } from "../../i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetTrustForTests } from "../run-offer";
 import { WIKI_COPY } from "../copy";
 import { DEMO_ASSET, embedBlock } from "../fixtures";
 import {
@@ -254,6 +255,7 @@ describe("mountEmbedBlock", () => {
 
   it("a file the server did not store, or no answer: the title and 运行这个交互; nothing runs until the press, which holds for this mount", async () => {
     for (const isGenerated of [() => Promise.resolve(false), () => Promise.reject(new Error("offline")), undefined]) {
+      resetTrustForTests();
       const el = document.createElement("div");
       const hub = new EmbedHub();
       const asked: string[] = [];
@@ -318,7 +320,7 @@ describe("componentItemOf (a graded component's report)", () => {
 });
 
 describe("mountEmbedBlock: a graded component's report", () => {
-  afterEach(() => { document.body.replaceChildren(); });
+  afterEach(() => { document.body.replaceChildren(); resetTrustForTests(); });
   const ANSWER = { evowikiComponentItem: { item: "1", target: "a" } };
   const mounted = async (notePath: string, source = SRC) => {
     const el = document.createElement("div");
@@ -356,7 +358,7 @@ describe("mountEmbedBlock: a graded component's report", () => {
 });
 
 describe("mountEmbedBlock: the height handshake", () => {
-  afterEach(() => { document.body.replaceChildren(); forgetEmbedHeightsForTests(); });
+  afterEach(() => { document.body.replaceChildren(); forgetEmbedHeightsForTests(); resetTrustForTests(); });
   const mounted = async () => {
     const el = document.createElement("div");
     document.body.append(el);

@@ -12,7 +12,7 @@ export type Lang = "en" | "zh";
 /** service/routes_users.py CreateUserIn */
 export interface CreateUserIn {
   user_id: string;
-  survey: ColdStartSurvey;
+  survey?: ColdStartSurvey | null;
   condition?: "S0" | "S1" | "S2" | "S3";
   lang?: Lang;
 }

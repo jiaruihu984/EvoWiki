@@ -7,7 +7,7 @@ supported Windows 11 platform. Users do not need a Python installation to run
 the tray; the ordinary EvoWiki launcher still requires the README prerequisites.
 
 The application creates a notification-area icon and invokes the existing
-`uv run --isolated --no-project --with python-dotenv==1.2.4 python
+`uv run --isolated --no-project python
 scripts/evowiki_run.py` commands. It contains no model calls, downloader,
 PowerShell loader, dynamic compilation or separate service manager. The normal
 launcher downloads product dependencies as documented. Starting the desktop

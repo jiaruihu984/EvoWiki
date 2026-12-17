@@ -51,7 +51,6 @@ from evowiki.bot.practice import DeepPracticeWriter, PracticeDraft
 from evowiki.bot.revise_schemas import revise_source_ids
 from evowiki.clock import Clock, SystemClock
 from evowiki.content.loaded import LoadedContent
-from evowiki.contracts.bot_settings import effective_paused
 from evowiki.contracts.harness_pack import HarnessPack, HarnessSource
 from evowiki.deep.images import HttpxHttp, OpenImages
 from evowiki.deep.llm import DeepLLM
@@ -60,13 +59,13 @@ from evowiki.deep.store import AssetStore, PgAssetStore, PgJobStore, PgLibrary
 from evowiki.deep.writer import PageWriter
 from evowiki.goals.profile_note import owned_lines
 from evowiki.harness.change_source import HarnessChanges, HarnessForgeFilter
-from evowiki.llm.catalog import model_specs, supports_images
+from evowiki.llm.catalog import PROVIDERS, model_specs, supports_images
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.live_models import live_prices
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.prices import PriceTable, runtime_prices
 from evowiki.llm.usage import Account, Area, UsageMeter
-from evowiki.llm.usage_control import ModelPick, UsageControl, check_prices
+from evowiki.llm.usage_control import ModelPick, UsageControl
 from evowiki.memory.anchors import AnchorMemory
 from evowiki.memory.conflicts import RESOLVE_KIND, ConflictResolveExecutor, ConflictService
 from evowiki.memory.forget import ForgetService, RsiHarnessForget, S3SpecForget
@@ -554,39 +553,55 @@ def naming_deps(svc: Services) -> "NamingDeps":
         clock=svc.clock, new_id=svc.new_id)
 
 
+def _vision_ref(env: Mapping[str, str], providers: Mapping[str, Any], prices: PriceTable,
+                prefer: str | None) -> ModelRef | None:
+    """The first configured provider whose model sees: `prefer` (the main generator's provider)
+    first, then the catalog order. Anthropic reads with EVOWIKI_VISION_MODEL (Q5); another
+    provider with its configured model, if the catalog says it sees."""
+    for name in dict.fromkeys([*([prefer] if prefer else []), *PROVIDERS]):
+        if name not in providers:
+            continue
+        if name == "anthropic":
+            return ModelRef(provider="anthropic", model=vision_model(dict(env)))
+        spec = PROVIDERS.get(name)
+        model = (env.get(spec.model_env) or spec.default_model).strip() if spec else ""
+        if model and supports_images(name, model, env):
+            return ModelRef(provider=name, model=model)
+    return None
+
+
 def build_eyes_gateway(env: Mapping[str, str], pool: ConnectionPool, meter: UsageMeter,
                        prices: PriceTable, providers: Mapping[str, Any],
-                       clock: Clock, profile: Callable[[str, str], str] | None = None
-                       ) -> Gateway | None:
-    """The gateway that reads page images with Claude (EVOWIKI_VISION_MODEL, Q5): the runtime's
-    Anthropic provider (whether or not the main generator is Anthropic), metered to the user's
-    account without tiers (as the deep tier is), every call logged. None without an Anthropic
-    key. An unpriced vision model fails startup (`check_prices`)."""
+                       clock: Clock, profile: Callable[[str, str], str] | None = None,
+                       prefer: str | None = None) -> Gateway | None:
+    """The gateway that reads page and chat images (`_vision_ref`: any configured provider whose
+    model sees), metered to the user's account without tiers (as the deep tier is), every call
+    logged. None when no configured provider sees. An unpriced vision model records tokens with
+    no cost."""
 
-    anthropic = providers.get("anthropic")
-    if anthropic is None:
+    ref = _vision_ref(env, providers, prices, prefer)
+    if ref is None:
         return None
-    ref = ModelRef(provider="anthropic", model=vision_model(dict(env)))
     config = GatewayConfig(generator=ref, verifier=ref, allow_single_provider=True)
-    check_prices([config], prices)
-    return Gateway(config, PgCallLog(pool), mode="record", providers={"anthropic": anthropic},
+    return Gateway(config, PgCallLog(pool), mode="record",
+                   providers={ref.provider: providers[ref.provider]},
                    attempts=PgAttemptLog(pool), clock=clock, record_max_attempts=1,
                    usage=UsageControl(meter, prices, clock=clock), profile=profile, harness=pack_reader(pool))
 
 
 def build_page_readers(env: Mapping[str, str], pool: ConnectionPool, meter: UsageMeter,
                        prices: PriceTable, providers: Mapping[str, Any],
-                       clock: Clock
+                       clock: Clock, prefer: str | None = None
                        ) -> "tuple[VisionReader, VisionReader, LayoutParser | None]":
     """(local, claude, layout) of the import: one LayoutWorker (MinerU / Docling) serves as both
     the local page reader and the layout parser when EVOWIKI_LAYOUT_PYTHON is set (NoVision and
-    None otherwise); ClaudePages over `build_eyes_gateway` when there is an Anthropic key,
+    None otherwise); ClaudePages over `build_eyes_gateway` when a configured model sees,
     NoVision otherwise."""
 
     worker = (LayoutWorker(env[ENV_PYTHON], backend=env.get(ENV_BACKEND) or None)
               if env.get(ENV_PYTHON) else None)
     local: VisionReader = worker if worker is not None else NoVision()
-    eyes = build_eyes_gateway(env, pool, meter, prices, providers, clock)
+    eyes = build_eyes_gateway(env, pool, meter, prices, providers, clock, prefer=prefer)
     # ClaudePages meters each import to its user (`for_user`); without a user nothing is metered
     claude: VisionReader = ClaudePages(eyes, lambda: None) if eyes is not None else NoVision()
     return local, claude, worker
@@ -689,7 +704,7 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
     Chat attachments are always wired (a turn never runs with them missing): the materials are
     read from Postgres (`PgAttachmentReader`), the turn's model sees images when the gateway
     routes this account's assistant turns to Anthropic (its tier), and `eyes` (a Claude gateway,
-    `build_eyes_gateway`; None: no Anthropic key, or the main model already sees) takes the
+    `build_eyes_gateway`; None: no configured model sees) takes the
     turns with pictures the main model cannot get. `import_source` / `revise` back the
     assistant's add_source / revise_page (`assistant_import`, `assistant_revise`; None: those
     tools refuse). `forge`: the turn's forged tools after the built-ins (`ForgeToolFactory`);
@@ -704,6 +719,7 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
     by its authority now (`authority_status` over the wiki state and `profile_sections`, the
     profile's `sections`; None: a ProfileService of its own)."""
     from evowiki.forge.registry import _LazyWasi
+    from evowiki.forge.sandbox import runtime as wasi_runtime
 
     # one snapshot per turn for every wiki port below (`TurnRepo`; `TurnDeps.turn_scope` opens it)
     repo = TurnRepo(PgRepo(pool))
@@ -765,8 +781,9 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
                          authority=authority, undone=undone, new_id=new_id,
                          conflicts=build_conflicts(pool, clock, new_id))
     def memory_background_allowed(uid: str) -> bool:
+        # its own switch: pausing the Bot's suggestions does not stop memory consolidation
         with pool.connection() as conn:
-            return not effective_paused(bot_store.get_settings(conn, uid), clock())
+            return bot_store.get_settings(conn, uid).memory_consolidation
     memory = replace(memory, anchors=AnchorMemory(pool, store, memory.store, repo=repo),
                      background_allowed=memory_background_allowed)
     actions = None
@@ -792,7 +809,9 @@ def build_assistant(pool: ConnectionPool, gateway: Gateway, content: LoadedConte
                     tools=forge_factory(
                         WikiTools(repo, content=PooledContentSearch(pool, content, embedder),
                                   actions=actions, pool=pool, sources=sources,
-                                  sandbox=forge.sandbox if forge is not None else _LazyWasi(),
+                                  # run_python is offered only when the WASI runtime is there
+                                  sandbox=(forge.sandbox if forge is not None else _LazyWasi())
+                                  if wasi_runtime.available() else None,
                                   memory=memory),
                         forge),
                     store=store, data=data,
@@ -927,11 +946,9 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
     writer_configs = runtime_writer_configs(env)          # the writer of each pickable model
     prices = live_prices(env).overlay(runtime_prices(env))   # prices.toml and the file win over LiteLLM
     catalog = model_specs(env)
-    unavailable = {spec.id: "pricing_missing"
-                   for spec in catalog if spec.id in model_configs
-                   and prices.price(spec.provider, spec.model) is None}
-    model_configs = {mid: cfg for mid, cfg in model_configs.items() if mid not in unavailable}
-    writer_configs = {mid: cfg for mid, cfg in writer_configs.items() if mid not in unavailable}
+    # an unpriced model stays usable: its calls record tokens with no cost (outside the USD limits)
+    unpriced = frozenset(spec.id for spec in catalog if prices.price(spec.provider, spec.model) is None)
+    unavailable: dict[str, str] = {}
     tz = usage_tz(env)  # a bad EVOWIKI_USAGE_TZ fails before the pool
     pool = make_pool(database_url(env))
     try:
@@ -991,7 +1008,7 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
         # Usage control: calls that carry an account (the wiki flows) are budget-checked,
         # metered and routed to their tier; calls without one are unchanged.
         meter = PgUsageMeter(pool, clock=clock, tz=tz)
-        # An unavailable default remains unavailable. An explicitly selected, priced model
+        # An unavailable default remains unavailable. An explicitly selected model
         # can still serve without changing vendors behind the user's back.
         usage = UsageControl(meter, prices, tier_configs=tiers, tiers=meter, clock=clock,
                              model_configs=routable, default_model=default_model(config))
@@ -1007,19 +1024,19 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
                                 providers=providers, attempts=PgAttemptLog(pool), clock=clock,
                                 record_max_attempts=RUNTIME_RECORD_MAX_ATTEMPTS,
                                 usage=UsageControl(meter, prices, clock=clock), requests=PgRequestLog(pool))
-        if provider_config_problem(forge_config, providers) or any(prices.price(ref.provider, ref.model) is None
-               for ref in (forge_config.generator, forge_config.verifier)):
+        if provider_config_problem(forge_config, providers):
             forge_gateway = None
     forge = build_forge(pool, forge_gateway, embedder, clock)
     forget_ledger, forget = build_forget(env, pool, clock)
     local, claude, layout = build_page_readers(env, pool, PgUsageMeter(pool, clock=clock, tz=tz),
-                                               prices, providers, clock)
+                                               prices, providers, clock,
+                                               prefer=config.generator.provider)
     if gateway is not None:
-        # pictures the main model cannot get go to Claude (same meter, the user's assistant
-        # account); not needed when the main generator is Anthropic already
-        eyes = (None if config.generator.provider == "anthropic"
-                else build_eyes_gateway(env, pool, meter, prices, providers, clock,
-                                        profile=profile.context))
+        # pictures the model the user picked cannot get go to a model that sees (same meter,
+        # the user's assistant account); built even when the main generator sees, since the
+        # user can pick a model that does not
+        eyes = build_eyes_gateway(env, pool, meter, prices, providers, clock,
+                                  profile=profile.context)
         # add_source / revise_page go through the services, built below (read at call time)
         assistant = build_assistant(
             pool, gateway, ctx.content, embedder, clock, runs=DbosTurnRuns(pool.conninfo),  # turns: DBOS
@@ -1071,7 +1088,7 @@ def build_services(env: Mapping[str, str] = os.environ, *, clock: Clock | None =
     svc = Services(pool, ctx, clock, embedder, gateway,
                     assistant=assistant, deep=deep, library=library,
                     actions=ledger, profile=profile,
-                    models=ModelChoice(routable, default_model(config), catalog, unavailable, health_since),
+                    models=ModelChoice(routable, default_model(config), catalog, unavailable, health_since, unpriced),
                     change_sources=(*graph_change_sources(pool, default_new_id),
                                     *harness_change_sources(pool, default_new_id),
                                     LedgerChangeSource(ledger, ledger_stale(pool),

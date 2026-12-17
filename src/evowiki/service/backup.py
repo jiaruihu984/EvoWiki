@@ -264,7 +264,9 @@ def _current_schema_bundle(path: Path) -> bool:
 
 
 def inventory(conn) -> dict:
-    """Content fingerprints include Wiki events, conversations and attachment references."""
+    """Per table: its row count and an order-independent content fingerprint (the sum of each
+    row's 64-bit hash), computed in the server without sorting or sending the rows. A restore
+    compares it with the manifest's."""
     conn.execute("set local timezone to 'UTC'")
     conn.execute("set local datestyle to 'ISO, YMD'")
     conn.execute("set local intervalstyle to 'postgres'")
@@ -274,14 +276,10 @@ def inventory(conn) -> dict:
         "select tablename from pg_tables where schemaname='public' order by 1")]
     out = {}
     for table in tables:
-        h, count = hashlib.sha256(), 0
-        with conn.cursor(name="backup_inventory") as cursor:
-            cursor.execute(psycopg.sql.SQL('select row_to_json(t)::text collate "C" from public.{} t order by 1')
-                           .format(psycopg.sql.Identifier(table)))
-            for (row,) in cursor:
-                h.update(row.encode("utf-8") + b"\n")
-                count += 1
-        out[table] = {"rows": count, "sha256": h.hexdigest()}
+        count, total = conn.execute(psycopg.sql.SQL(
+            "select count(*), coalesce(sum(('x' || left(md5(row_to_json(t)::text), 16))::bit(64)::bigint::numeric), 0)::text "
+            "from public.{} t").format(psycopg.sql.Identifier(table))).fetchone()
+        out[table] = {"rows": count, "fingerprint": total}
     return out
 
 
@@ -368,7 +366,7 @@ def _run_once(cfg, now, dump, *, force):
             # Parse a stable copy: a concurrent append cannot leave a half JSON line unnoticed.
             ledger_part = ledger.with_suffix(".part")
             shutil.copyfile(cfg.ledger, ledger_part)
-            Ledger(ledger_part).rows()
+            Ledger(ledger_part).rows(strict=True)
             ledger_part.replace(ledger)
             sidecars.append(ledger)
             manifest["files"][ledger.name] = file_hash(ledger)

@@ -312,5 +312,10 @@
   "wiki.prompt.help.compact": "对话较长时整理前面的内容，供后续回答参考。修改后影响交接里怎么写来龙去脉、保留哪些内容。",
   "wiki.prompt.help.feedback": "分析你对学习内容的反馈。修改后影响如何识别没懂的地方，以及需要补充或调整的内容。",
   "wiki.prompt.help.graph_group_naming": "给知识图谱自动分出的组起名字、写一句描述。修改后影响分组的名字和描述，不改变知识点、分组本身或页面内容。",
-  "wiki.prompt.help.source_match": "找出新资料与哪些已有页面相关。修改后影响资料更新时选择哪些页面作为更新候选。"
+  "wiki.prompt.help.source_match": "找出新资料与哪些已有页面相关。修改后影响资料更新时选择哪些页面作为更新候选。",
+  "wiki.evouiReload": "重新加载",
+  "notes.folderRelative": "请填写库内的相对文件夹路径，用 / 分隔。",
+  "notes.folderDots": "文件夹路径中不能包含 .. 或 .。",
+  "notes.folderReserved": "以 . 开头的顶层文件夹不能使用。",
+  "wiki.noteClaimConflict": "有多篇笔记属于同一页面，未作任何更改。请删除或移走多余的副本：{{v0}}"
 }

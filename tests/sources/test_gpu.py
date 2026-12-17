@@ -108,21 +108,20 @@ def ocr(tmp_path, monkeypatch):
 
 # -- the provider check (fail closed) --
 
-def test_cuda_requested_but_session_on_cpu_is_an_error(fakes):
+def test_cuda_session_on_cpu_falls_back_to_the_cpu_embedder(fakes, caplog):
     fakes.active = ["CPUExecutionProvider"]          # e.g. CUDA 12 wheels: silent fallback
     e = FastEmbedEmbedder(providers="cuda")
-    with pytest.raises(RuntimeError, match="refusing a CPU embedder"):
-        e.check_gpu()
-    with pytest.raises(RuntimeError, match="refusing a CPU embedder"):
-        e.embed_documents(["a"])
-    assert fakes.preloaded == 2 and e._model is None
+    e.check_gpu()
+    assert not e.on_gpu and e._model is not None and "CUDA unavailable" in caplog.text
+    assert e.embed_documents(["a"]) == [[1.0, 0.0, 0.0]]
+    assert fakes.preloaded == 1 and fakes.made[-1].get("providers") is None
 
 
-def test_onnxruntime_without_cuda_provider_is_an_error(fakes):
+def test_onnxruntime_without_cuda_provider_falls_back_to_the_cpu(fakes):
     fakes.available = ["CPUExecutionProvider"]       # the CPU package overwrote onnxruntime-gpu
-    with pytest.raises(RuntimeError, match="has no CUDA provider"):
-        FastEmbedEmbedder(providers="cuda").embed_query("q")
-    assert fakes.made == []
+    e = FastEmbedEmbedder(providers="cuda")
+    assert e.embed_query("q") == [0.0, 1.0, 0.0]
+    assert not e.on_gpu and len(fakes.made) == 1 and fakes.made[0].get("providers") is None
 
 
 def test_cuda_embedder_preloads_dlls_batches_64_and_caps_memory(fakes):

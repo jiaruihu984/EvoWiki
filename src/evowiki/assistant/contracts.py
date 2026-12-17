@@ -425,6 +425,7 @@ class ModelOut(BaseModel):
     reason: str = ""
     levels: tuple[LevelOut, ...] = ()   # the thinking levels it has (the picker's second section)
     vision: bool = False
+    priced: bool = True   # False: no price known; its spend is not counted toward the USD limits
 
 
 class AreaModelOut(BaseModel):

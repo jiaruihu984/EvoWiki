@@ -31,6 +31,7 @@ it("normalises server URLs and flags non-loopback hosts", () => {
   expect(normalizeServerUrl(" http://127.0.0.1:8000/ ")).toEqual({ ok: true, url: "http://127.0.0.1:8000", loopback: true });
   expect(normalizeServerUrl("http://[::1]:8000")).toEqual({ ok: true, url: "http://[::1]:8000", loopback: true });
   expect(normalizeServerUrl("https://evo.example.com")).toEqual({ ok: true, url: "https://evo.example.com", loopback: false });
+  expect(normalizeServerUrl("https://host.example/evowiki/")).toEqual({ ok: true, url: "https://host.example/evowiki", loopback: false });
   expect(normalizeServerUrl("ftp://x")).toMatchObject({ ok: false });
   expect(normalizeServerUrl("not a url")).toMatchObject({ ok: false });
 });

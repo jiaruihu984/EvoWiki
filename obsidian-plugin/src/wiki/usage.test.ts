@@ -41,7 +41,8 @@ it("parseLimit: only numbers", () => {
   expect(parseLimit(" 2 ")).toBe(2);
   expect(parseLimit("0.5")).toBe(0.5);
   expect(parseLimit("0")).toBe(0);
-  for (const bad of ["-1", "abc", "1e3", "NaN", "Infinity", "1,5", "$2", ".", "1.", "0x10"]) expect(parseLimit(bad), bad).toBeUndefined();
+  expect(parseLimit("$5")).toBe(5);
+  for (const bad of ["-1", "abc", "1e3", "NaN", "Infinity", "1,5", "$-2", ".", "1.", "0x10"]) expect(parseLimit(bad), bad).toBeUndefined();
 });
 
 it("formatUsd", () => {

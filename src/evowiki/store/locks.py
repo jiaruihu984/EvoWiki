@@ -44,6 +44,10 @@ def session_lock(pool: ConnectionPool, key: str) -> Iterator[bool]:
 
 @contextmanager
 def user_writer(pool: ConnectionPool, user_id: str) -> Iterator[UserTx]:
-    with pinned.wiki_connection(pool) as conn, conn.transaction():
-        xact_lock(conn, f"evowiki.user:{user_id}")
-        yield UserTx(conn, user_id)
+    from evowiki.store.wiki import forget_language
+    try:
+        with pinned.wiki_connection(pool) as conn, conn.transaction():
+            xact_lock(conn, f"evowiki.user:{user_id}")
+            yield UserTx(conn, user_id)
+    finally:
+        forget_language(user_id)      # after the commit: a language_set takes effect at once

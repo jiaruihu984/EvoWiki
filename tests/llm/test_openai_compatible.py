@@ -327,3 +327,33 @@ def test_memory_then_mixed_image_and_text_attachments_keep_order():
     assert content[1] == {"type": "text", "text": "图前说明"}
     assert content[2]["type"] == "image_url"
     assert content[3:] == [{"type": "text", "text": "图后说明"}, {"type": "text", "text": "当前问题"}]
+
+
+@pytest.mark.parametrize("name,model", [("glm", "glm-5.3"), ("kimi", "kimi-k3.1-pro")])
+def test_thinking_off_on_an_always_thinking_model_clamps_to_its_lowest_level(name, model):
+    from evowiki.llm.gateway import _reasoned
+    client = Client()
+    request = _reasoned(REQ.model_copy(update={"params": {"thinking": False, "temperature": 0}}),
+                        ModelRef(provider=name, model=model))
+    OpenAICompatibleProvider(name=name, client=client).complete(model, request, SCHEMA)
+    assert client.kwargs["reasoning_effort"] == "low"
+
+
+def test_custom_endpoint_gets_no_effort_and_drops_a_refused_response_format_once():
+    class Picky(Client):
+        calls = 0
+
+        def create(self, **kwargs):
+            Picky.calls += 1
+            if "response_format" in kwargs:
+                raise type("BadRequestError", (Exception,), {"status_code": 400})(
+                    "Unrecognized request argument: response_format")
+            return super().create(**kwargs)
+
+    client = Picky()
+    provider = OpenAICompatibleProvider(name="openai_compatible", client=client)
+    thinking_off = REQ.model_copy(update={"params": {"thinking": False}})
+    assert provider.complete("m", thinking_off, SCHEMA).raw_output == '{"answer":"中文"}'
+    assert "reasoning_effort" not in client.kwargs and Picky.calls == 2
+    provider.complete("m", REQ, SCHEMA)
+    assert Picky.calls == 3                      # remembered: not sent again

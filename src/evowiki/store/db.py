@@ -40,9 +40,15 @@ def role_problem(conn: psycopg.Connection) -> str | None:
             "  (select count(*) from pg_tables where schemaname = 'public' and tableowner = current_user) "
             "from pg_roles r where r.rolname = current_user").fetchone()
     if superuser or forget_owner or owned:
-        return (f"database role {conn.info.user} may not serve: it is "
-                f"{'a superuser' if superuser else 'evowiki_forget_owner' if forget_owner else 'a table owner'}; "
-                f"connect as {APP_ROLE} (EVOWIKI_DATABASE_URL) and keep the owner in {ADMIN_ENV_VAR}")
+        info = conn.info
+        host = f"[{info.host}]" if ":" in info.host else info.host
+        app_url = f"postgresql://{APP_ROLE}@{host}:{info.port}/{info.dbname}"
+        return (f"database role {info.user} may not serve: it is "
+                f"{'a superuser' if superuser else 'evowiki_forget_owner' if forget_owner else 'a table owner'}. "
+                f"In .env move the current EVOWIKI_DATABASE_URL to {ADMIN_ENV_VAR} (migrations run as "
+                f"it and create the {APP_ROLE} role), then set EVOWIKI_DATABASE_URL={app_url} "
+                f"(add :password after {APP_ROLE} if the server asks for one; set it with "
+                f"`alter role {APP_ROLE} password '...'`)")
     return None
 
 

@@ -140,15 +140,15 @@ def output_cap(meter: Any, account: Account, prices: PriceTable, provider: str, 
                text: str, *, pending_usd: float = 0.0) -> OutputCap | None:
     """The request's cap from what the job has left (`meter.remaining()`, minus `pending_usd`: what
     this call's earlier attempts cost, not yet recorded); None when the meter has no limit.
-    PageBudgetExceeded when the input alone, or one output token more, does not fit; a ValueError
-    for a model the price table does not know (the limit could not hold)."""
+    PageBudgetExceeded when the input alone, or one output token more, does not fit; None for a
+    model the price table does not know (its calls cost None and stay outside the USD limit)."""
     remaining = getattr(meter, "remaining", None)
     left = remaining() if remaining is not None else None
     if left is None:
         return None
     price = prices.price(provider, model)
     if price is None:
-        raise ValueError(f"no price for {provider}:{model}: the page limit cannot hold for it")
+        return None
     in_rate = max(price.input_per_mtok, price.cache_write_per_mtok or 0.0,
                   price.cache_write_1h_per_mtok or 0.0)
     prompt = estimate_tokens(text)

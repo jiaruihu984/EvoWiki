@@ -18,7 +18,7 @@ import evouiFrame from "virtual:evoui-frame";
 import type { BlockEvent, BlockProgressData } from "./block-event";
 import { frameTheme } from "./frame-theme";
 import { onLanguageChange, uiLanguage } from "../../i18n";
-import { typeset } from "./math";
+import { isTypeset, typeset } from "./math";
 import { type FromFrame, readFromFrame, type ToFrame } from "./protocol";
 
 const SANDBOX = "allow-scripts";
@@ -31,10 +31,13 @@ export const APP_CSP = `default-src 'none'; script-src 'unsafe-inline' ${APP_CDN
 const HANG_MS = 5_000;
 const TICK_MS = 1_000;
 const PROBE_MS = 1_000;
+/** Probes before the watchdog stops waiting for the hung process and restarts the blocks anyway (about half a minute). */
+const MAX_PROBES = 30;
 const STRIKES_TO_TEXT = 2;
 const MESSAGE_WINDOW_MS = 10_000;
 const MAX_MESSAGES_PER_WINDOW = 3_000;
-const MAX_MATH_REQUESTS = 300;
+/** Formulas a block may have typeset per MESSAGE_WINDOW_MS (one already typeset is not counted). */
+const MAX_MATH_PER_WINDOW = 300;
 const MAX_EVENTS = 2_000;
 const FIRST_HEIGHT = 160;
 
@@ -138,8 +141,11 @@ export interface FrameOptions {
   image?(asset: string): Promise<ArrayBuffer | null>;
   /** The frame is about to load (first, or again after a hang): `host` must be in the document for it to run. */
   onStart(): void;
-  /** The block cannot be shown (refused, hung, flooding): show its fallback. */
-  onFallback(why: string): void;
+  /**
+   * The block cannot be shown (refused, hung, flooding): show its fallback. `recoverable`: it stopped responding or
+   * flooded, so a reload (forgetHangs, then a new frame) may draw it; a refused block would be refused again.
+   */
+  onFallback(why: string, recoverable: boolean): void;
 }
 export interface BlockFrame { retheme(): void; stop(): Promise<void> }
 
@@ -147,6 +153,8 @@ const heights = new Map<string, number>();
 const strikes = new Map<string, number>();
 /** The height this block's frame last reported (by fence text), null when it never drew: a remount reserves it. */
 export const knownHeight = (source: string): number | null => heights.get(source) ?? null;
+/** 重新加载 on a block left as text: its hangs are forgotten, so its next frame starts. */
+export const forgetHangs = (source: string): void => { strikes.delete(source); };
 
 class Session implements BlockFrame {
   private offLanguage: (() => void) | null = null;
@@ -162,6 +170,7 @@ class Session implements BlockFrame {
   private generation = 0;
   private messages = 0;
   private windowStart = 0;
+  private mathWindowStart = 0;
   private mathRequests = 0;
   private events = 0;
   lastPong = 0;
@@ -175,7 +184,7 @@ class Session implements BlockFrame {
   start(): void {
     if (this.stopped) return;
     this.offLanguage ??= onLanguageChange(() => { if (this.initialized) this.post({ t: "locale", locale: uiLanguage() }); });
-    if ((strikes.get(this.o.source) ?? 0) >= STRIKES_TO_TEXT) { this.end("this block stopped responding twice"); return; }
+    if ((strikes.get(this.o.source) ?? 0) >= STRIKES_TO_TEXT) { this.end("this block stopped responding twice", true); return; }
     this.lastPong = Date.now();
     this.initialized = false; this.boot = null;
     const generation = ++this.generation;
@@ -190,10 +199,10 @@ class Session implements BlockFrame {
   post(m: ToFrame): void { this.transport?.post(m); }
 
   /** Terminal: the frame goes and the fallback stays. */
-  private end(why: string): void {
+  private end(why: string, recoverable = false): void {
     this.offLanguage?.(); this.offLanguage = null;
     this.halt();
-    if (!this.stopped) this.o.onFallback(why);
+    if (!this.stopped) this.o.onFallback(why, recoverable);
     watchdog.forget(this);
   }
 
@@ -204,7 +213,8 @@ class Session implements BlockFrame {
   }
 
   get source(): string { return this.o.source; }
-  showHung(): void { this.halt(); if (!this.stopped) this.o.onFallback("the block stopped responding"); }
+  /** The watchdog restarts it once the hung process is gone: no reload offered meanwhile. */
+  showHung(): void { this.halt(); if (!this.stopped) this.o.onFallback("the block stopped responding", false); }
 
   private receive(m: FromFrame): void {
     // A snapshot posted before the parent's close can still be queued in another renderer process.
@@ -230,7 +240,7 @@ class Session implements BlockFrame {
     if (this.stopped || this.transport === null || (!this.initialized && m.t !== "up")) return;
     const now = Date.now();
     if (now - this.windowStart > MESSAGE_WINDOW_MS) { this.windowStart = now; this.messages = 0; }
-    if (++this.messages > MAX_MESSAGES_PER_WINDOW) { strikes.set(this.o.source, STRIKES_TO_TEXT); this.end("too many messages"); return; }
+    if (++this.messages > MAX_MESSAGES_PER_WINDOW) { strikes.set(this.o.source, STRIKES_TO_TEXT); this.end("too many messages", true); return; }
     this.lastPong = now;
     switch (m.t) {
       case "up": {
@@ -266,7 +276,10 @@ class Session implements BlockFrame {
         break;
       case "math": {
         const generation = this.generation;
-        if (++this.mathRequests > MAX_MATH_REQUESTS) break;
+        if (!isTypeset(m.tex, m.display)) {
+          if (now - this.mathWindowStart > MESSAGE_WINDOW_MS) { this.mathWindowStart = now; this.mathRequests = 0; }
+          if (++this.mathRequests > MAX_MATH_PER_WINDOW) { this.post({ t: "math", id: m.id, html: null, css: null }); break; }
+        }
         void typeset(m.tex, m.display, this.o.root.ownerDocument).then((r) => {
           if (this.generation !== generation || this.stopped) return;
           // MathJax's sheet grows as formulas need new glyphs: only the new rules go, so the frame does not re-read
@@ -322,6 +335,8 @@ class Watchdog {
   private lastTick = 0;
   private n = 0;
   private recovering = false;
+  private probes = 0;
+  private probeFrame: { remove(): void } | null = null;
   /** Sessions waiting to restart after a hang, one at a time. */
   private queue: Session[] = [];
   private restarting: Session | null = null;
@@ -335,7 +350,10 @@ class Watchdog {
   forget(s: Session): void {
     this.sessions.delete(s);
     this.queue = this.queue.filter((x) => x !== s);
-    if (this.sessions.size === 0 && this.timer !== null) { window.clearInterval(this.timer); this.timer = null; }
+    if (this.sessions.size === 0) {
+      if (this.timer !== null) { window.clearInterval(this.timer); this.timer = null; }
+      this.probeFrame?.remove(); this.probeFrame = null; this.recovering = false;   // every block gone (plugin unloaded)
+    }
     this.settled(s);
   }
 
@@ -368,16 +386,19 @@ class Watchdog {
     this.queue = [...this.sessions];
     for (const s of this.sessions) s.showHung();
     this.recovering = true;
+    this.probes = 0;
     this.probe();
   }
 
   /** A throwaway frame each second runs once the hung process is gone. A frame left waiting would pin that process, so each is removed. */
   private probe(): void {
+    if (!this.recovering) return;
+    if (++this.probes > MAX_PROBES) { this.recovering = false; this.next(); return; }
     const f = createEl("iframe");
     f.setAttribute("sandbox", SANDBOX);
     f.classList.add("ew-u-hide");
     f.srcdoc = `<iframe sandbox="${SANDBOX}" srcdoc="${attr("<script>parent.parent.postMessage('evoui-probe','*')</script>")}"></iframe>`;
-    const done = (): void => { window.clearTimeout(timer); window.removeEventListener("message", onMessage); f.remove(); };
+    const done = (): void => { window.clearTimeout(timer); window.removeEventListener("message", onMessage); f.remove(); this.probeFrame = null; };
     const onMessage = (e: MessageEvent): void => {
       if (e.source === null || e.source !== childOf(f) || e.data !== "evoui-probe") return;
       done();
@@ -386,6 +407,7 @@ class Watchdog {
     };
     const timer = window.setTimeout(() => { done(); this.probe(); }, PROBE_MS);
     window.addEventListener("message", onMessage);
+    this.probeFrame = { remove: done };
     activeDocument.body.append(f);
   }
 

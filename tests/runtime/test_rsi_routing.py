@@ -13,7 +13,7 @@ from evowiki.llm.usage import Account
 from evowiki.llm.usage_control import UsageControl
 from evowiki.rules import guard
 from evowiki.runtime import llm as runtime_llm
-from evowiki.runtime.usage import DEFAULT_IMPROVER_MODEL, runtime_improver_ref
+from evowiki.runtime.usage import runtime_improver_ref
 from evowiki.teach.contracts import TeachingSpec
 
 
@@ -95,8 +95,8 @@ def test_pinned_gateway_keeps_logging_and_does_not_change_judge(gateway):
     assert (judged.provider, judged.model) == ("deepseek", "judge-test")
 
 
-def test_improver_default_override_and_missing_key():
-    assert runtime_improver_ref({"ANTHROPIC_API_KEY": "fake"}).model == DEFAULT_IMPROVER_MODEL
+def test_improver_only_when_set_explicitly():
+    assert runtime_improver_ref({"ANTHROPIC_API_KEY": "fake"}) is None    # the user's rsi pick
     assert runtime_improver_ref({"ANTHROPIC_API_KEY": "fake", "EVOWIKI_IMPROVER_MODEL": "custom"}).model == "custom"
     assert runtime_improver_ref({}) is None
 

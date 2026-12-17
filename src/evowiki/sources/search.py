@@ -223,6 +223,7 @@ class _Lru:
 
 
 _lexical_cache = _Lru(8)          # scope + versions -> (chunks, BM25 index)
+_source_tokens = _Lru(256)        # scope + one source + its version -> (chunks, tokens)
 _complete_vector_cache = _Lru(8)  # scope + versions + vector space -> coverage counts
 _RERANK_MAX_CHUNKS = 4096
 _RERANK_MAX_TEXT_BYTES = 8 * 2**20
@@ -260,8 +261,21 @@ def _cached_corpus(conn: psycopg.Connection, user_id: str,
                          "from source_chunk where source_id = any(%s)", (wanted,))
         if size["bytes"] > text_bytes_limit:
             return wanted, [], None, False
-    chunks = store.chunks_of(conn, user_id, wanted)
-    retriever = _index([tokenize(c.text) for c in chunks])
+    # chunks and tokens are cached per source, so another subset of the same sources only
+    # rebuilds the index (BM25 statistics are over the subset), not the DB read and jieba
+    scope, versions = key
+    parts = {sid: _source_tokens.get((scope, sid, version)) for sid, version, _ in versions}
+    missing = [sid for sid, part in parts.items() if part is None]
+    if missing:
+        loaded: dict[str, list[ChunkRow]] = {sid: [] for sid in missing}
+        for c in store.chunks_of(conn, user_id, missing):
+            loaded[c.source_id].append(c)
+        for sid, version, _ in versions:
+            if sid in loaded:
+                parts[sid] = (loaded[sid], [tokenize(c.text) for c in loaded[sid]])
+                _source_tokens.put((scope, sid, version), parts[sid])
+    chunks = [c for sid in wanted for c in parts[sid][0]]
+    retriever = _index([t for sid in wanted for t in parts[sid][1]])
     _lexical_cache.put(key, (chunks, retriever))
     return wanted, chunks, retriever, False
 

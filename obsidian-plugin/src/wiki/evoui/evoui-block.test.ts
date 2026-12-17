@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetTrustForTests } from "../run-offer";
 import { OfflineError } from "../../api/errors";
 import { setup } from "../controller-test-kit";
 import { WIKI_COPY } from "../copy";
@@ -40,6 +41,7 @@ beforeEach(() => {
   trustEngineForTests(true);          // the self-test has its own tests (engine-safety.test.ts)
   useTransportForTests(inlineTransport);
   resetFramesForTests();
+  resetTrustForTests();
   warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   err = vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
@@ -388,8 +390,9 @@ describe("a block with an app node runs by itself only when the server stored it
     } finally { vi.useRealTimers(); }
   });
 
-  it("not generated, failing or no way to ask: its text and 运行这个交互; nothing runs until the press, and the press is for this mount", async () => {
+  it("not generated, failing or no way to ask: its text and 运行这个交互; nothing runs until the press, which holds for this content", async () => {
     for (const isGenerated of [() => Promise.resolve(false), () => Promise.reject(new Error("offline")), undefined]) {
+      resetTrustForTests();
       const { el } = mount(fence(app()), port({}, isGenerated === undefined ? {} : { isGenerated }));
       await flush();
       expect(el.querySelector(".evowiki-evoui-fallback")?.textContent).toBe("文字版");
@@ -400,7 +403,8 @@ describe("a block with an app node runs by itself only when the server stored it
       expect(run(el)).toBeNull();
       const again = mount(fence(app()), port({}, { isGenerated: () => Promise.resolve(false) }));
       await flush();
-      expect(run(again.el)).not.toBeNull();                      // the same block in a new mount asks again
+      expect(run(again.el)).toBeNull();                          // the same content in a new mount (a note switch) runs
+      expect(again.el.querySelector(".evoui")).not.toBeNull();
     }
   });
 

@@ -12,9 +12,9 @@ import type { ModelIn, ModelsOut } from "./types";
 
 const LEVELS = [{ reasoning: "none", name: "关闭" }, { reasoning: "high", name: "高" }] as const;
 const MODELS: ModelsOut = { current: "deepseek/deepseek-v4-pro", reasoning: "high", areas: [], models: [
-  { id: "deepseek/deepseek-v4-pro", name: "DeepSeek V4 Pro", provider: "deepseek", provider_name: "DeepSeek", vision: false, available: true, reason: "", levels: [...LEVELS] },
-  { id: "openai/gpt-5.4", name: "GPT-5.4", provider: "openai", provider_name: "OpenAI", vision: true, available: true, reason: "", levels: [{ reasoning: "minimal", name: "极低" }, { reasoning: "low", name: "低" }] },
-  { id: "anthropic/claude-opus-4-6", name: "Claude Opus 4.6", provider: "anthropic", provider_name: "Claude", vision: true, available: false, reason: "未配置 API key", levels: [] }] };
+  { id: "deepseek/deepseek-v4-pro", name: "DeepSeek V4 Pro", provider: "deepseek", provider_name: "DeepSeek", vision: false, priced: true, available: true, reason: "", levels: [...LEVELS] },
+  { id: "openai/gpt-5.4", name: "GPT-5.4", provider: "openai", provider_name: "OpenAI", vision: true, priced: true, available: true, reason: "", levels: [{ reasoning: "minimal", name: "极低" }, { reasoning: "low", name: "低" }] },
+  { id: "anthropic/claude-opus-4-6", name: "Claude Opus 4.6", provider: "anthropic", provider_name: "Claude", vision: true, priced: true, available: false, reason: "未配置 API key", levels: [] }] };
 const view = (open: boolean) => ({ list: MODELS.models, current: MODELS.current, reasoning: MODELS.reasoning, open });
 
 const actions = (): AssistantActions & Record<string, ReturnType<typeof vi.fn>> => ({

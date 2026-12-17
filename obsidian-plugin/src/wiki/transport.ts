@@ -3,15 +3,16 @@ import { OfflineError } from "../api/errors";
 import { SLOW_READ_TIMEOUT_MS, type WikiHttp, type WikiHttpRequest } from "./api";
 
 const READ_TIMEOUT_MS = 20_000;
+/** A write without a model call is a few database statements; a write that calls a model passes its own longer bound. */
+const WRITE_TIMEOUT_MS = 60_000;
+/** A multipart upload sends the whole file before the server answers. */
+const UPLOAD_TIMEOUT_MS = 180_000;
 
-/**
- * How long the caller waits (null: no limit): the request's own `timeoutMs`, else 20 s for a read and no limit for a
- * write. A write that took longer than expected may still land, so failing it early would invite a duplicate write.
- */
-function timeoutMs(req: WikiHttpRequest): number | null {
+/** How long the caller waits: the request's own `timeoutMs`, else 20 s for a read, 60 s for a write, 180 s for an upload. */
+function timeoutMs(req: WikiHttpRequest): number {
   if (req.timeoutMs !== undefined) return req.timeoutMs;
-  if (req.method !== "GET") return null;
-  return req.binary ? SLOW_READ_TIMEOUT_MS : READ_TIMEOUT_MS;
+  if (req.method === "GET") return req.binary ? SLOW_READ_TIMEOUT_MS : READ_TIMEOUT_MS;
+  return req.body instanceof ArrayBuffer ? UPLOAD_TIMEOUT_MS : WRITE_TIMEOUT_MS;
 }
 
 /**
@@ -28,7 +29,7 @@ export const obsidianWikiHttp: WikiHttp = {
       const sent = requestUrl({ url: req.url, method: req.method, headers: req.headers, body: req.body,
         ...(req.contentType === undefined ? {} : { contentType: req.contentType }), throw: false });
       // requestUrl has no AbortSignal. Bound the caller's wait; only the winning result reaches the UI.
-      const r = ms === null ? await sent : await Promise.race([sent, new Promise<never>((_, reject) => {
+      const r = await Promise.race([sent, new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new DOMException("Request timed out", "TimeoutError")), ms);
       })]);
       if (!req.binary) return { status: r.status, text: r.text };

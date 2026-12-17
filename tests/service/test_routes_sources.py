@@ -234,7 +234,7 @@ def test_url_unreachable_422(c):
 def test_internal_url_422(c):
     r = c.post("/wiki/sources", headers=H("u1"), data={"url": "http://127.0.0.1/secret"})
     assert r.status_code == 422
-    assert r.json()["detail"] == MSG_URL
+    assert r.json()["detail"] == "不能打开该网址：127.0.0.1 指向本机或内网地址"
 
 
 def test_other_user_gets_404(c):

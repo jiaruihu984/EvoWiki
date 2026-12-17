@@ -323,11 +323,14 @@ export class SourcesController {
     }
   }
 
-  /** Why nothing can be changed now (offline, not set up, the demo, a write running), or null. */
+  /**
+   * Why nothing can be changed now (offline, not set up, the demo, a short write running), or null. A page being
+   * written does not block: a source is its own record, and a write takes minutes.
+   */
   private blocked(): string | null {
     const s = this.h.get();
     if (s.demo) return SOURCES_COPY.blockedDemo;
-    return writeBlockedReason(s);
+    return writeBlockedReason(s, ["organize"]);
   }
 
   /**

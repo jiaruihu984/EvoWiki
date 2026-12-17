@@ -1150,6 +1150,11 @@
   "api.version.serviceOlder": "EvoWiki 服务是 {{service}}，插件是 {{plugin}}。请右键托盘图标，点击「更新 EvoWiki」",
   "api.version.pluginOlder": "插件是 {{plugin}}，EvoWiki 服务是 {{service}}。请右键托盘图标，点击「重启服务」，然后重启 Obsidian",
   "api.version.serviceUnknown": "EvoWiki 服务版本低于插件 {{plugin}}。请右键托盘图标，点击「停止服务并退出」，在 EvoWiki 目录运行 git pull --ff-only，然后重新打开 EvoWiki.exe",
+  "api.version.serviceOlder.other": "EvoWiki 服务是 {{service}}，插件是 {{plugin}}。请在 EvoWiki 文件夹运行 evowiki_run.py update。",
+  "api.version.pluginOlder.other": "插件是 {{plugin}}，EvoWiki 服务是 {{service}}。请在 EvoWiki 文件夹运行 evowiki_run.py up，然后重启 Obsidian。",
+  "api.version.serviceUnknown.other": "EvoWiki 服务版本低于插件 {{plugin}}。请在 EvoWiki 文件夹运行 git pull --ff-only，再运行 evowiki_run.py up。",
+  "api.version.patch": "插件是 {{plugin}}，EvoWiki 服务是 {{service}}。方便时请更新到同一版本。",
+  "main.folderInvalid": "EvoWiki 未启动：当前账号的笔记文件夹（{{folder}}）无效或与另一个账号的文件夹重叠。请修改 {{path}} 中的 noteFolders，然后重新加载插件。",
   "wiki.check.prev": "上一题",
   "wiki.check.next": "下一题"
 }

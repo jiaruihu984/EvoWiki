@@ -23,6 +23,7 @@ import { renderNext } from "./render-next";
 import { progressOf, updateSourceCard } from "./sources/render-sources";
 import { type Tab, TABS, type WikiState } from "./state";
 import { TODAY_COPY } from "./today-copy";
+import { setupText } from "../setup-copy";
 
 const TAB_LABEL: Record<Tab, string> = { get today() { return TODAY_COPY.tabToday; }, get assistant() { return TODAY_COPY.tabAssistant; }, get engine() { return TODAY_COPY.tabEngine; } };
 const SVG = "http://www.w3.org/2000/svg";
@@ -115,8 +116,9 @@ export class WikiRenderer {
       localizedAttribute(b, "aria-label", () => (k > 0 ? TODAY_COPY.tabCountLabel(TAB_LABEL[t], k) : TAB_LABEL[t]));
     }
     const off = s.conn === "offline";
-    const message = account?.kind === "error" ? account.message : account?.kind === "loading" ? WIKI_COPY.loading : null;
-    const status = message === null ? (off ? "offline" : "") : `${account?.kind}:${message}`;
+    const pending = account?.kind === "ready" && account.setupPending === true;
+    const message = account?.kind === "error" ? account.message : account?.kind === "loading" ? WIKI_COPY.loading : pending ? setupText("cancel") : null;
+    const status = message === null ? (off ? "offline" : "") : `${account?.kind}:${pending}:${message}`;
     if (status !== this.connectionStatus) {
       this.connectionStatus = status;
       let line = offlineBanner(off, () => this.actions.retryConnection(), this.ctx().installUrl);
@@ -129,6 +131,11 @@ export class WikiRenderer {
           const retry = btn(() => (WIKI_COPY.retry), "link", () => this.actions.retryConnection());
           retry.dataset.action = "retry-connection";
           line.append(" ", retry);
+        } else if (pending) {
+          // retryConnection reopens the unfinished first-run setup (main.ts reconnect).
+          const resume = btn(() => setupText("continue"), "link", () => this.actions.retryConnection());
+          resume.dataset.action = "continue-setup";
+          line.append(" ", resume);
         }
       }
       this.offline.replaceChildren(...(line ? [line] : []));

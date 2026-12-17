@@ -38,15 +38,18 @@ export async function jsonCall<T, M extends string>(http: JsonRequester<M>, conf
  * wiki/usage.ts) on the transports above.
  */
 export class EvoWikiClient {
-  /** `pluginVersion`: this plugin's manifest version; the service must report the same release (one version per release). */
-  constructor(private readonly config: () => ClientConfig, private readonly http: JsonTransport, private readonly pluginVersion: string) {}
+  /** `pluginVersion`: this plugin's manifest version; the service must report the same major.minor release. */
+  constructor(private readonly config: () => ClientConfig, private readonly http: JsonTransport, private readonly pluginVersion: string,
+    private readonly windows = process.platform === "win32") {}
 
   me(): Promise<UserOut> { return this.call("GET", "/me"); }
-  async checkServer(): Promise<void> {
+  /** Throws for an incompatible service; resolves with a mild update hint when only the patch release differs. */
+  async checkServer(): Promise<string | null> {
     const health = await this.call<{ version?: string }>("GET", "/health");
-    const mismatch = versionMismatch(health.version, this.pluginVersion);
-    if (mismatch !== null) throw new ApiError(409, mismatch, "version_mismatch");
+    const check = versionCheck(health.version, this.pluginVersion, this.windows);
+    if (check?.blocking) throw new ApiError(409, check.text, "version_mismatch");
     await this.call("GET", "/health/ready");
+    return check?.text ?? null;
   }
   createUser(body: CreateUserIn): Promise<UserOut> { return this.call("POST", "/users", body); }
   /** His window is in front of him: the Bot works only for someone who is there (contracts.bot_settings.bot_serves). */
@@ -57,11 +60,31 @@ export class EvoWikiClient {
   }
 }
 
-/** The fix for a service of another release, or null when both are the same. A service without `version` predates it. */
-export function versionMismatch(service: string | undefined, plugin: string): string | null {
+type Version = { core: number[]; pre: string };
+function parseVersion(v: string): Version | null {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v.trim());
+  return m ? { core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ?? "" } : null;
+}
+/** < 0: a is older. A prerelease is older than its release; prereleases compare as text. */
+function compareVersions(a: Version, b: Version): number {
+  const d = a.core.map((n, i) => n - b.core[i]!).find((x) => x !== 0);
+  if (d !== undefined) return d;
+  if (a.pre === b.pre) return 0;
+  if (!a.pre || !b.pre) return a.pre ? -1 : 1;
+  return a.pre < b.pre ? -1 : 1;
+}
+
+/**
+ * Null when both are the same release. Another major.minor (or an unreadable or missing version) blocks with the fix; another
+ * patch or prerelease of the same major.minor only hints at an update. The fix names the tray only on Windows.
+ */
+export function versionCheck(service: string | undefined, plugin: string, windows: boolean): { blocking: boolean; text: string } | null {
   if (service === plugin) return null;
-  if (typeof service !== "string") return tr("api.version.serviceUnknown", { plugin });
-  const a = service.split(".").map(Number), b = plugin.split(".").map(Number);
-  const order = a.map((n, i) => n - (b[i] ?? 0)).find((d) => d !== 0) ?? a.length - b.length;
-  return tr(order < 0 ? "api.version.serviceOlder" : "api.version.pluginOlder", { service, plugin });
+  const os = windows ? "" : ".other";
+  const a = typeof service === "string" ? parseVersion(service) : null, b = parseVersion(plugin);
+  if (a === null || b === null) return { blocking: true, text: tr(`api.version.serviceUnknown${os}`, { plugin }) };
+  const order = compareVersions(a, b);
+  if (order === 0) return null;
+  if (a.core[0] === b.core[0] && a.core[1] === b.core[1]) return { blocking: false, text: tr("api.version.patch", { service, plugin }) };
+  return { blocking: true, text: tr(`${order < 0 ? "api.version.serviceOlder" : "api.version.pluginOlder"}${os}`, { service, plugin }) };
 }

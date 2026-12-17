@@ -231,3 +231,27 @@ def test_other_400s_and_credit_text_on_other_codes_are_refused_not_rejected():
     with pytest.raises(ProviderBadRequestError) as ei:
         _each_call(_Recorder(E404("x")))["anthropic.complete"]()
     assert ei.value.status_code == 404
+
+
+def test_failure_kind_names_the_causes_a_user_can_act_on():
+    from evowiki.llm.providers import failure_kind
+
+    def kind_of(exc, name="deepseek.chat"):
+        with pytest.raises(ProviderOutputError) as ei:
+            _each_call(_Recorder(exc))[name]()
+        try:
+            raise RuntimeError("wrapped") from ei.value   # as a domain error wraps it
+        except RuntimeError as wrapped:
+            return failure_kind(wrapped)
+
+    class E(Exception):
+        def __init__(self, status, message):
+            super().__init__(message)
+            self.status_code, self.body = status, {"error": {"message": message}}
+
+    assert kind_of(E(401, "Authentication Fails")) == "bad_key"
+    assert kind_of(E(402, "Insufficient Balance")) == "no_balance"
+    assert kind_of(E(429, "You exceeded your current quota (insufficient_quota)")) == "no_balance"
+    assert kind_of(E(429, "Rate limit reached")) == "rate_limited"
+    assert kind_of(E(400, "This model's maximum context length is 131072 tokens")) == "context_too_long"
+    assert kind_of(E(400, "max_tokens: too large")) is None

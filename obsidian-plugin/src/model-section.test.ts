@@ -7,9 +7,9 @@ import { renderModelSection } from "./model-section";
 
 const LEVELS = [{ reasoning: "low", name: "低" }, { reasoning: "high", name: "高" }];
 const CATALOG = [
-  { id: "deepseek/deepseek-v4-pro", name: "deepseek-v4-pro", provider: "deepseek", provider_name: "DeepSeek", vision: false, available: true, reason: "", levels: LEVELS },
-  { id: "openai/gpt-5.2", name: "gpt-5.2", provider: "openai", provider_name: "OpenAI", vision: true, available: true, reason: "", levels: LEVELS },
-  { id: "gemini/gemini-4-argon", name: "gemini-4-argon", provider: "gemini", provider_name: "Gemini", vision: true, available: true, reason: "", levels: [{ reasoning: "default", name: "默认" }] },
+  { id: "deepseek/deepseek-v4-pro", name: "deepseek-v4-pro", provider: "deepseek", provider_name: "DeepSeek", vision: false, priced: true, available: true, reason: "", levels: LEVELS },
+  { id: "openai/gpt-5.2", name: "gpt-5.2", provider: "openai", provider_name: "OpenAI", vision: true, priced: true, available: true, reason: "", levels: LEVELS },
+  { id: "gemini/gemini-4-argon", name: "gemini-4-argon", provider: "gemini", provider_name: "Gemini", vision: true, priced: true, available: true, reason: "", levels: [{ reasoning: "default", name: "默认" }] },
 ];
 const AREA = ["page", "assistant", "background", "rsi"] as const;
 

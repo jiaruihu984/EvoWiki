@@ -29,8 +29,8 @@ The same fixed helper can change the existing global forge gate and backup direc
 
 - `invalid_env`: repair the UTF-8 `.env` syntax locally. Duplicate names, incomplete assignments and malformed quotes are rejected. Do not share the file.
 - `setup_busy`: another setup operation owns `.evowiki-run/setup.lock`. Wait for it to finish. If a process crashed, confirm that no setup process is running before removing the stale empty lock file.
-- `interrupted_write`: writing may have been interrupted. Startup is blocked while `.evowiki-run/setup-write.json` exists. Inspect and repair the canonical `.env` locally, re-entering credentials where necessary. Once its complete contents have been checked, remove that nonsecret marker and run `doctor`, then `up`. The marker contains a hash, not a recoverable configuration copy.
 - `runtime_ownership_or_restart_failed`: use `status` to check which checkout and process own the service. Stop an unrecognized runtime from its original launcher; setup will not take it over or kill it. If a restart failed after saving, repair the reported installation/runtime problem and run `up`.
-- `invalid_prices` / `missing_price`: correct the checkout-local TOML price file or choose a model with known prices. Price entries use USD per million tokens and the existing `models."provider:model"` format.
+- `invalid_prices`: the file named by `EVOWIKI_PRICES_FILE` cannot be read; fix that TOML file (any path) or clear the setting. Price entries use USD per million tokens and the `models."provider:model"` format. A model without a price still works: its tokens are recorded and its spend is not counted toward the USD limits.
+- `invalid_env`: `doctor` names the `.env` line and key that cannot be read or is set twice; saving the API settings again keeps the last of duplicated values.
 
 No temporary plaintext copy of `.env` is created. Writes hold the setup lock and an exclusive file lock, flush the sole secret file and verify its bytes. This avoids a second secret file, but it cannot guarantee restoration of old credentials after power loss. The interruption marker deliberately stops startup until the configuration is repaired.

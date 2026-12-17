@@ -2,6 +2,7 @@ import { tr } from "./i18n/index";
 /** Backup status stays in Settings; reads and explicit retries never produce notices. */
 import { jsonCall, type ClientConfig, type JsonTransport } from "./api/client";
 import { ApiError, OfflineError } from "./api/errors";
+import { SLOW_READ_TIMEOUT_MS } from "./wiki/api";
 import { btn, el } from "./ui/ew";
 import { setStatus, settingRow, statusLine } from "./ui/settings-rows";
 
@@ -17,7 +18,8 @@ export interface BackupStatus {
 export class MaintenanceClient {
   constructor(private readonly config: () => ClientConfig, private readonly http: JsonTransport) {}
   status(): Promise<BackupStatus> { return jsonCall(this.http, this.config(), "GET", "/health/backup"); }
-  backup(): Promise<BackupStatus> { return jsonCall(this.http, this.config(), "POST", "/health/backup/run"); }
+  /** A forced backup runs pg_dump before it answers. */
+  backup(): Promise<BackupStatus> { return jsonCall(this.http, this.config(), "POST", "/health/backup/run", undefined, undefined, SLOW_READ_TIMEOUT_MS); }
 }
 
 export const MAINTENANCE_COPY = {

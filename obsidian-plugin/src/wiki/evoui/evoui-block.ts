@@ -16,8 +16,8 @@ import { h } from "../../ui/dom";
 import { WIKI_COPY } from "../copy";
 import type { EmbedHub } from "../embed/embed-block";
 import { fallbackOf, parseEvouiSource } from "./block";
-import { OFFER_AFTER_MS, runOffer } from "../run-offer";
-import { type BlockFrame, hasAppNode, knownHeight, openBlockFrame } from "./frame-host";
+import { isTrusted, OFFER_AFTER_MS, runOffer, trust } from "../run-offer";
+import { type BlockFrame, forgetHangs, hasAppNode, knownHeight, openBlockFrame } from "./frame-host";
 import type { BlockEvent, BlockProgressData } from "./block-event";
 
 export type { BlockEvent };
@@ -99,10 +99,10 @@ export function mountEvouiBlock(el: HTMLElement, source: string, port: EvouiPort
       });
       return;
     }
-    if (!hasAppNode(raw)) { open(raw, assetId, saved); return; }
+    if (!hasAppNode(raw) || isTrusted(text)) { open(raw, assetId, saved); return; }
     showFallback(raw);        // while the server is asked: nothing running
     let pressed = false;
-    const run = (): void => { if (!pressed && !stopped && mine === drawn) { pressed = true; open(raw, assetId, saved); } };
+    const run = (): void => { if (!pressed && !stopped && mine === drawn) { pressed = true; trust(text); open(raw, assetId, saved); } };
     // a server just started or gone answers in seconds: the offer does not wait for it
     const offer = window.setTimeout(() => { if (!pressed && !stopped && mine === drawn) offerRun(raw, run); }, OFFER_AFTER_MS);
     void (port.isGenerated?.(text) ?? Promise.resolve(false)).catch((e: unknown) => {
@@ -131,7 +131,16 @@ export function mountEvouiBlock(el: HTMLElement, source: string, port: EvouiPort
       },
       image: (asset) => port.image?.(asset) ?? Promise.resolve(null),
       onStart: () => { release(); root.replaceChildren(host); },
-      onFallback: () => { release(); showFallback(raw); },
+      onFallback: (_why, recoverable) => {
+        release(); showFallback(raw);
+        if (!recoverable) return;
+        root.append(h("div", { class: "ew evowiki-evoui-offer" }, h("button", { class: "ew-btn", onclick: () => {
+          if (stopped) return;
+          forgetHangs(source);
+          void stopFrame();
+          open(raw, assetId, saved);
+        } }, () => WIKI_COPY.evouiReload)));
+      },
     });
   };
 

@@ -225,7 +225,7 @@ def test_peer_check_stops_dns_rebinding(loopback_server):
     before any request is sent."""
     srv, handler = loopback_server
     port = srv.server_address[1]
-    fetcher = UrlFetcher(resolve=PUBLIC, allowed_ports=None,
+    fetcher = UrlFetcher(resolve=PUBLIC, allowed_ports=None, proxies={},
                          connect_host=lambda host: "127.0.0.1")
     with pytest.raises(UrlBlocked) as ei:
         fetcher.fetch(f"http://rebind.test:{port}/")
@@ -270,7 +270,7 @@ def raw_listener():
 @pytest.mark.parametrize("scheme", ["http", "https"])
 def test_rebinding_sends_zero_bytes_http_and_https(scheme, raw_listener):
     port, received, accepted, t = raw_listener
-    fetcher = UrlFetcher(resolve=PUBLIC, allowed_ports=None,
+    fetcher = UrlFetcher(resolve=PUBLIC, allowed_ports=None, proxies={},
                          connect_host=lambda host: "127.0.0.1")
     with pytest.raises(UrlBlocked):
         fetcher.fetch(f"{scheme}://rebind.test:{port}/")
@@ -284,7 +284,7 @@ def test_default_connect_path_checks_peer(raw_listener, monkeypatch):
     fooled into passing, a socket that lands on 127.0.0.1 sends nothing."""
     port, received, accepted, t = raw_listener
     monkeypatch.setattr(fetch_mod, "check_url", lambda url, *a, **k: url)
-    fetcher = UrlFetcher(resolve=PUBLIC, allowed_ports=None)
+    fetcher = UrlFetcher(resolve=PUBLIC, allowed_ports=None, proxies={})
     with pytest.raises(UrlBlocked):
         fetcher.fetch(f"http://127.0.0.1:{port}/")
     assert accepted.wait(2)
@@ -327,7 +327,7 @@ def lab(scripted_server, monkeypatch):
     relaxed to accept 127.0.0.1, every URL check stays real."""
     port, routes, seen = scripted_server
     monkeypatch.setattr(fetch_mod, "_peer_allowed", lambda ip: ip == "127.0.0.1")
-    fetcher = UrlFetcher(resolve=PUBLIC, allowed_ports=None, max_bytes=100,
+    fetcher = UrlFetcher(resolve=PUBLIC, allowed_ports=None, proxies={}, max_bytes=100,
                          connect_host=lambda host: "127.0.0.1")
     return f"http://site.test:{port}", routes, seen, fetcher
 
@@ -366,7 +366,7 @@ def test_redirect_loop_limited(lab):
     routes["/loop"] = (307, {"Location": "/loop"}, b"")
     with pytest.raises(FetchError, match="重定向太多"):
         fetcher.fetch(base + "/loop")
-    assert len(seen) == 4          # first request + max_redirects (3)
+    assert len(seen) == 9          # first request + max_redirects (8)
 
 
 @pytest.mark.parametrize("path,status,headers,match", [
@@ -382,15 +382,19 @@ def test_fetch_errors(lab, path, status, headers, match):
         fetcher.fetch(base + path)
 
 
-def test_system_proxy_is_ignored(lab, monkeypatch):
-    base, routes, _seen, _fetcher = lab
-    for var in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY"):
-        monkeypatch.setenv(var, "http://203.0.113.9:3128")
+def test_system_proxy_is_used_and_target_still_checked(scripted_server, monkeypatch):
+    """The proxy is on loopback (as a desktop proxy is); the target host is judged first."""
+    port, routes, seen = scripted_server
+    for var in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"):
+        monkeypatch.setenv(var, f"http://127.0.0.1:{port}")
     monkeypatch.delenv("NO_PROXY", raising=False)
     monkeypatch.delenv("no_proxy", raising=False)
-    routes["/a"] = (200, {"Content-Type": "text/plain"}, b"direct")
-    fresh = UrlFetcher(resolve=PUBLIC, allowed_ports=None, connect_host=lambda h: "127.0.0.1")
-    assert fresh.fetch(base + "/a").body == b"direct"
+    routes["http://site.test/a"] = (200, {"Content-Type": "text/plain"}, b"via proxy")
+    fetcher = UrlFetcher(resolve=PUBLIC)
+    assert fetcher.fetch("http://site.test/a").body == b"via proxy"
+    with pytest.raises(UrlBlocked):
+        fetcher.fetch("http://10.0.0.5/")
+    assert seen == ["http://site.test/a"]
 
 
 def test_unreachable_is_fetch_error(monkeypatch):
@@ -399,7 +403,7 @@ def test_unreachable_is_fetch_error(monkeypatch):
     port = s.getsockname()[1]
     s.close()                        # nothing listens there now
     monkeypatch.setattr(fetch_mod, "_peer_allowed", lambda ip: True)
-    fetcher = UrlFetcher(resolve=PUBLIC, allowed_ports=None, timeout=2,
+    fetcher = UrlFetcher(resolve=PUBLIC, allowed_ports=None, proxies={}, timeout=2,
                          connect_host=lambda h: "127.0.0.1")
     with pytest.raises(FetchError):
         fetcher.fetch(f"http://site.test:{port}/")
@@ -465,7 +469,7 @@ def drip_server():
 def test_slow_drip_hits_whole_read_deadline(drip_server, monkeypatch):
     import time
     monkeypatch.setattr(fetch_mod, "_peer_allowed", lambda ip: ip == "127.0.0.1")
-    fetcher = UrlFetcher(resolve=PUBLIC, allowed_ports=None, timeout=0.4,
+    fetcher = UrlFetcher(resolve=PUBLIC, allowed_ports=None, proxies={}, timeout=0.4,
                          connect_host=lambda h: "127.0.0.1")
     t0 = time.monotonic()
     with pytest.raises(FetchError, match="读取超时"):
@@ -478,7 +482,7 @@ def test_accept_param_controls_pdf(lab):
     routes["/f.pdf"] = (200, {"Content-Type": "application/pdf"}, b"%PDF-1.4 x")
     with pytest.raises(FetchError, match="不支持的内容类型"):
         fetcher.fetch(base + "/f.pdf")                      # default: still refused
-    wide = UrlFetcher(resolve=PUBLIC, allowed_ports=None, max_bytes=100,
+    wide = UrlFetcher(resolve=PUBLIC, allowed_ports=None, proxies={}, max_bytes=100,
                       connect_host=lambda host: "127.0.0.1",
                       accept=fetch_mod.TEXT_TYPES + ("application/pdf",))
     assert wide.fetch(base + "/f.pdf").body.startswith(b"%PDF")

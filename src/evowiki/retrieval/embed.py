@@ -11,7 +11,7 @@ from typing import Protocol, runtime_checkable
 
 _TOKEN = re.compile(r"[a-z0-9]+|[㐀-鿿]")  # ASCII words, single CJK characters
 DEFAULT_EMBED_MODEL = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
-ENV_PROVIDERS = "EVOWIKI_EMBED_PROVIDERS"     # unset / "cpu": CPU; "cuda": GPU, no CPU fallback
+ENV_PROVIDERS = "EVOWIKI_EMBED_PROVIDERS"     # unset / "cpu": CPU; "cuda": GPU, CPU when CUDA fails
 ENV_GPU_MEM_MB = "EVOWIKI_EMBED_GPU_MEM_MB"   # optional cap of the CUDA arena (MB)
 GPU_BATCH = 64                                # faster than fastembed's 256 on the GPU (measured)
 QWEN_SOURCE_MODEL = "Qwen/Qwen3-Embedding-0.6B"
@@ -96,8 +96,8 @@ class FastEmbedEmbedder:
     `providers="cuda"` (extra `embed-gpu`, env EVOWIKI_EMBED_PROVIDERS=cuda) runs the session on
     the CUDA execution provider, batches of GPU_BATCH. ONNX Runtime falls back to the CPU silently
     when the CUDA libraries do not load (e.g. CUDA 12 wheels under onnxruntime-gpu 1.31), so the
-    loaded session is checked and a session without CUDAExecutionProvider is an error, never a
-    slow CPU embedder. On the GPU every call holds `evowiki.gpu.exclusive` (it evicts an idle
+    loaded session is checked; without CUDAExecutionProvider the embedder says so in the log and
+    runs on the CPU from then on (slower, same vectors). On the GPU every call holds `evowiki.gpu.exclusive` (it evicts an idle
     local OCR worker first) and the session is dropped when another GPU user takes the card
     (`release_gpu`); it loads again on the next call. A query (`embed_query`, at search time)
     follows the same rule: while a local OCR read runs it waits for that page (~9 s); an idle,
@@ -136,8 +136,15 @@ class FastEmbedEmbedder:
             import fastembed
 
             self._meta()
-            self._model = (self._load_cuda(fastembed) if self.on_gpu
-                           else fastembed.TextEmbedding(model_name=self._name))
+            if self.on_gpu:
+                try:
+                    self._model = self._load_cuda(fastembed)
+                except Exception as exc:  # noqa: BLE001 - any CUDA failure means the CPU
+                    log.warning("embedder %s: CUDA unavailable, running on the CPU (%s)",
+                                self._name, exc)
+                    self.on_gpu = False
+            if self._model is None:
+                self._model = fastembed.TextEmbedding(model_name=self._name)
         return self._model
 
     def _load_cuda(self, fastembed):
@@ -161,13 +168,13 @@ class FastEmbedEmbedder:
             raise RuntimeError(
                 f"{ENV_PROVIDERS}=cuda but the embedding session runs on {active}: the CUDA "
                 "libraries did not load (onnxruntime-gpu 1.31 needs the CUDA 13 wheels of the "
-                "`embed-gpu` extra); refusing a CPU embedder")
+                "`embed-gpu` extra)")
         log.info("embedder %s on the GPU (%s)", self._name, ", ".join(active))
         return model
 
     def check_gpu(self) -> None:
-        """Service start: load the model once so a CUDA session that fell back to the CPU
-        fails here (raises), then free the VRAM again. No-op on the CPU."""
+        """Service start: load the model once (a CUDA failure falls back to the CPU here, logged),
+        then free the VRAM again. No-op on the CPU."""
         if self.on_gpu:
             from evowiki import gpu
             with gpu.exclusive(self):
@@ -176,7 +183,7 @@ class FastEmbedEmbedder:
 
     def release_gpu(self) -> None:
         """Drop the CUDA session (frees its VRAM); called under the GPU lock (`evowiki.gpu`)."""
-        if self._model is not None:
+        if self.on_gpu and self._model is not None:
             self._model = None
             gc.collect()
             log.info("embedder %s: GPU session released", self._name)

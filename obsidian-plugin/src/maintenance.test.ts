@@ -31,7 +31,7 @@ describe("Maintenance settings", () => {
     await client.backup();
     expect(request.mock.calls).toEqual([
       [{ method: "GET", url: "http://127.0.0.1:8123/health/backup", headers: { "X-EvoWiki-User": "first" } }],
-      [{ method: "POST", url: "http://127.0.0.1:8124/health/backup/run", headers: { "X-EvoWiki-User": "second" } }],
+      [{ method: "POST", url: "http://127.0.0.1:8124/health/backup/run", headers: { "X-EvoWiki-User": "second" }, timeoutMs: 900_000 }],
     ]);
   });
 

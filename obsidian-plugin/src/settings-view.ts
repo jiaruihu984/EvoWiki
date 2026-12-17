@@ -114,13 +114,22 @@ export function renderSettingsInto(parent: HTMLElement, host: SettingsHost): Dis
   const user = textInput(cur.userId, () => (SETTINGS_COPY.userName));
   const userRow = settingRow(a, () => (SETTINGS_COPY.userName), null, user);
   const userLine = userRow.left.appendChild(statusLine());
-  commitOnChange(user, async (v) => {
-    const ok = isValidUserId(v.trim());
+  user.addEventListener("change", () => {
+    const id = user.value.trim();
+    const ok = isValidUserId(id);
     flag(user, ok);
     setStatus(userLine, ok ? "" : SETTINGS_COPY.userIdInvalid);
-    if (!ok) return;
-    try { await host.updateSettings({ userId: v.trim() }); } catch (e) { failed(userLine, e, SETTINGS_COPY.legacySaveFailed); return; }
-    if (alive) redrawIdentity();
+    if (!ok || id === host.currentSettings().userId) return;
+    // Switching accounts closes this account's notes and may register a new user: asked once in the row.
+    setStatus(userLine, setupText("switchUser", { id }));
+    const yes = btn(() => setupText("switchUserConfirm"), "link", () => {
+      setStatus(userLine, "");
+      void host.updateSettings({ userId: id }).then(() => { if (alive) redrawIdentity(); }, (e: unknown) => { failed(userLine, e, SETTINGS_COPY.legacySaveFailed); });
+    });
+    yes.dataset.action = "confirm-user-switch";
+    const no = btn(() => setupText("switchUserCancel"), "link", () => { user.value = host.currentSettings().userId; setStatus(userLine, ""); });
+    no.dataset.action = "cancel-user-switch";
+    userLine.append(" ", yes, " ", no);
   });
   const folder = textInput(cur.notesFolder, () => (SETTINGS_COPY.notesFolderName));
   const folderControls = el("div", "row");

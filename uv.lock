@@ -502,6 +502,10 @@ llm = [
     { name = "anthropic" },
     { name = "openai" },
 ]
+local-pg = [
+    { name = "pixeltable-pgserver" },
+    { name = "psutil" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -520,7 +524,7 @@ dev = [
 requires-dist = [
     { name = "anthropic", marker = "extra == 'llm'", specifier = ">=1.11.0" },
     { name = "bm25s", specifier = ">=0.2" },
-    { name = "dbos", specifier = ">=3.2,<4" },
+    { name = "dbos", specifier = ">=3.2,<3.3" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "fastembed", marker = "extra == 'embed'", specifier = ">=0.5" },
     { name = "fastembed-gpu", marker = "extra == 'embed-gpu'", specifier = ">=0.8,<0.9" },
@@ -546,7 +550,9 @@ requires-dist = [
     { name = "opentelemetry-sdk", specifier = ">=1.45" },
     { name = "pgvector", specifier = ">=0.3" },
     { name = "pillow", specifier = ">=12.0" },
+    { name = "pixeltable-pgserver", marker = "extra == 'local-pg'", specifier = ">=0.3" },
     { name = "playwright", marker = "extra == 'deep'", specifier = ">=1.50" },
+    { name = "psutil", marker = "extra == 'local-pg'", specifier = ">=7" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "psycopg-pool", specifier = ">=3.2" },
     { name = "pydantic", specifier = ">=2.12" },
@@ -564,7 +570,7 @@ requires-dist = [
     { name = "uvicorn", specifier = ">=0.32" },
     { name = "wasmtime", specifier = ">=25" },
 ]
-provides-extras = ["llm", "embed", "embed-qwen", "embed-gpu", "fit", "deep"]
+provides-extras = ["llm", "embed", "embed-qwen", "embed-gpu", "fit", "deep", "local-pg"]
 
 [package.metadata.requires-dev]
 dev = [

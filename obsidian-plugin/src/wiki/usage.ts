@@ -17,9 +17,9 @@ export class UsageClient {
   patch(body: UsageSettingsIn): Promise<UsageSettingsOut> { return jsonCall(this.http, this.config(), "PATCH", "/usage/settings", body); }
 }
 
-/** "" → null (no limit); a plain non-negative decimal → the number; anything else → undefined (invalid, not sent). */
+/** "" → null (no limit); a plain non-negative decimal (a leading $ allowed) → the number; anything else → undefined (invalid, not sent). */
 export function parseLimit(text: string): number | null | undefined {
-  const t = text.trim();
+  const t = text.trim().replace(/^\$\s*/, "");
   if (t === "") return null;
   if (!/^\d+(\.\d+)?$/.test(t)) return undefined;
   const n = Number(t);

@@ -592,14 +592,14 @@ def test_error_mapping_rejected_is_llm_unavailable_not_retryable():
     assert error_payload(RuntimeError("x"))["code"] == "internal"
 
 
-def test_a_provider_rejected_402_on_a_json_route_is_503(ewiki):
+def test_a_provider_rejected_402_on_a_json_route_says_to_top_up(ewiki):
     from evowiki.llm.providers import ProviderRejectedError
     client, out, _ = start(ewiki)
     s = ewiki[1]
     s.fail["goals.path"] = ProviderRejectedError(
         "deepseek rejected the request: HTTP 402 Insufficient Balance", status_code=402)
     r = client.post(f"/wiki/goals/{out.draft_id}/answers", headers=H("u1"), json={"skip": True})
-    assert r.status_code == 503 and r.json() == {"detail": "请切换模型重试", "code": "LLMUnavailable", "params": {}}
+    assert r.status_code == 503 and r.json() == {"detail": "模型账户余额不足，请充值后重试", "code": "llm_no_balance", "params": {}}
 
 
 def test_a_goals_first_page_through_the_routes(wiki):

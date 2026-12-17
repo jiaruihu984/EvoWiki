@@ -165,7 +165,7 @@ class UsageControl:
                 raise ModelUnavailableError("所选模型已不可用，请重新选择模型")
             return model, effort
         if self.default_model is not None and self.default_model not in self.model_configs:
-            raise ModelUnavailableError("默认模型未配置完整或缺少价格，请选择可用模型")
+            raise ModelUnavailableError("默认模型未配置完整，请选择可用模型")
         return self.default_model, effort
 
     def usage_of(self, provider: str, model: str, model_version: str | None,

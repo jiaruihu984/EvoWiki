@@ -41,6 +41,8 @@ def test_english_validation_hides_raw_input(api):  # noqa: F811
     assert response.json()["code"] == "invalid_request"
     assert response.json()["params"] == {"fields": ["text"]}
     assert response.json()["detail"] == "Check the highlighted fields and try again."
+    response = api.get("/assistant/sessions?limit=0", headers=H("u1"))     # a query parameter
+    assert response.status_code == 422 and response.json()["params"] == {"fields": ["limit"]}
     secret = "fake-sensitive-input-do-not-echo"
     response = api.post("/assistant/model", headers=H("u1"), json={"reasoning": secret})
     assert secret not in response.text and "input" not in response.json()

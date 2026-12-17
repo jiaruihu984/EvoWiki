@@ -64,6 +64,7 @@ class UsageSettings:
 
 class BudgetNotConfirmed(PermissionError):
     error_code = "budget_confirmation_required"
+    public_message = "Confirm model costs and the usage budget before you start learning."
 
     def __init__(self):
         super().__init__("请先确认模型费用和使用预算，再开始学习")

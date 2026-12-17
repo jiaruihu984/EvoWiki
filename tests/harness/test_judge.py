@@ -292,15 +292,19 @@ def test_deepseek_writer_gets_anthropic_cheap_judge():
 def test_missing_judge_config_is_unavailable():
     with pytest.raises(JudgeUnavailable) as e:
         judge_for("anthropic", JudgeConfigs(deepseek=None, anthropic=HAIKU))
-    assert "DeepSeek" in e.value.reason
+    assert e.value.reason
     with pytest.raises(JudgeUnavailable):
         judge_for("deepseek", JudgeConfigs(deepseek=DS, anthropic=None))
 
 
-def test_unknown_writer_is_unavailable():
-    with pytest.raises(JudgeUnavailable) as e:
-        judge_for("scripted", BOTH)
-    assert e.value.reason
+def test_any_other_configured_provider_judges():
+    gpt = ModelRef(provider="openai", model="gpt-5.2")
+    assert judge_for("gemini", BOTH) == DS
+    assert judge_for("deepseek", JudgeConfigs(deepseek=DS, anthropic=None, others=(gpt,))) == gpt
+    assert judge_for("openai", JudgeConfigs(deepseek=None, anthropic=None, others=(gpt,
+                     ModelRef(provider="glm", model="glm-5.3")))).provider == "glm"
+    c = judge_configs({"OPENAI_API_KEY": "k", "DEEPSEEK_API_KEY": "k"})
+    assert [r.provider for r in c.others] == ["openai"] and not c.same_vendor
 
 
 def test_same_family_config_is_never_used():
@@ -324,9 +328,8 @@ def test_judge_configs_from_env():
     assert c.anthropic == ModelRef(provider="anthropic", model="h-x")
     only_ds = judge_configs({"DEEPSEEK_API_KEY": "k"})
     assert only_ds.anthropic is None
-    with pytest.raises(JudgeUnavailable) as e:
+    with pytest.raises(JudgeUnavailable):
         judge_for("deepseek", only_ds)
-    assert "Anthropic" in e.value.reason
     assert judge_configs({}) == JudgeConfigs(deepseek=None, anthropic=None)
 
 

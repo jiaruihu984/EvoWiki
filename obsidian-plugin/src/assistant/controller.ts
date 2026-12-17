@@ -165,6 +165,8 @@ const UNWRITTEN_POLL_MS = 10_000;
 /** After a failed read of /wiki/writes the next try comes this late (ms). */
 const WRITES_RETRY_MS = 5000;
 const STOP_RETRY_MS = 300;
+/** A stop the server answers 404 (its turn has not started, or is already over there) is asked this many times more. */
+const STOP_404_RETRIES = 5;
 /** A broken stream is resumed again after each of these waits (ms; about 60 s in all: a backend restart takes that long to be back). */
 export const RESUME_WAITS_MS: readonly number[] = [1000, 2000, 4000, 8000, 15000, 15000, 15000];
 /** A page a card just made may have no run for a moment (the request is queued after the commit): it is asked for this many times. */
@@ -271,6 +273,8 @@ export class AssistantController {
   private readonly unread = new WeakSet<Conversation>();
   private readonly subs = new Set<() => void>();
   private readonly abort = new AbortController();
+  /** The running turns' streams: `broken` while it waits to resume a dropped stream (a stop then ends it here at once). */
+  private readonly turnStreams = new Map<Turn, { ctl: AbortController; broken: boolean }>();
   private active: ActiveNote = { kind: "none" };
   /** A goal's first turn is running (startGoalChat): its run has no id yet, nothing may bring back the goal before it. */
   private goalStarting = 0;
@@ -817,7 +821,8 @@ export class AssistantController {
   /**
    * The send slot's stop: what is shown stays and the composer is free at once. The server ends the turn on the stream
    * `run` is still following, so a card that comes out meanwhile still arrives; a message sent before that end waits for it
-   * (`run`). A 404 before the turn has started on the server is asked again until the turn is over.
+   * (`run`). A stream that dropped and waits to resume is ended here at once. A 404 (the turn has not started on the
+   * server yet, or is over there) is asked again STOP_404_RETRIES times; then the turn is ended here.
    */
   async stopTurn(): Promise<void> {
     const c = this.conv();
@@ -826,11 +831,14 @@ export class AssistantController {
     turn.stopping = true; turn.thinking = false; turn.statusLine = ""; turn.rev++;
     c.busy = false; c.ending = c.running ?? null;
     this.notify();
+    const stream = this.turnStreams.get(turn);
+    if (stream?.broken) stream.ctl.abort();
     try {
       const sid = await this.session(c);
-      while (turn.status === "streaming" && !this.abort.signal.aborted) {
+      for (let i = 0; turn.status === "streaming" && !this.abort.signal.aborted; i++) {
         try { await this.deps.api.stopTurn(sid); return; } catch (e) {
           if (!(e instanceof ApiError && e.status === 404)) throw e;
+          if (i >= STOP_404_RETRIES) { this.turnStreams.get(turn)?.ctl.abort(); return; }
         }
         await new Promise((r) => { window.setTimeout(r, STOP_RETRY_MS); });
       }
@@ -2106,6 +2114,8 @@ export class AssistantController {
     this.pollAt = null;
     this.untrack?.(); this.untrack = null;
     this.abort.abort();
+    for (const { ctl } of this.turnStreams.values()) ctl.abort();
+    this.turnStreams.clear();
     for (const ctl of this.follows.values()) ctl.abort();
     this.follows.clear();
     for (const run of this.goalRuns.values()) run.dispose();
@@ -2185,6 +2195,7 @@ export class AssistantController {
       failTurn(turn, err);
     } finally {
       turn.afterRun?.();
+      this.turnStreams.get(turn)?.ctl.abort(); this.turnStreams.delete(turn);
       if (c.running === mine) { c.busy = false; c.ending = null; this.background.delete(c); }   // its turn ended: the server has it; a history row reads it back
       ended();
       this.notify();
@@ -2219,31 +2230,41 @@ export class AssistantController {
    */
   private async follow(c: Conversation, sid: string, turn: Turn, counted: () => void): Promise<void> {
     const api = this.deps.api;
+    const stream = { ctl: new AbortController(), broken: false };
+    if (this.abort.signal.aborted) stream.ctl.abort();
+    this.turnStreams.set(turn, stream);
+    const signal = stream.ctl.signal;
     let lastId: string | null = null;
-    const onEvent = this.sink(c, turn, counted);
+    const sink = this.sink(c, turn, counted);
+    const onEvent = (e: AssistantEvent): void => { stream.broken = false; sink(e); };
     const onId = (id: string): void => { lastId = id; };
     let failure: { error: unknown } | null = null;
     try {
-      await api.sendMessage(sid, messageBody(turn, this.viewing), onEvent, this.abort.signal, onId);
+      await api.sendMessage(sid, messageBody(turn, this.viewing), onEvent, signal, onId);
     } catch (e) { failure = { error: e }; }
+    const stoppedHere = (): boolean => signal.aborted && !this.abort.signal.aborted;   // stopTurn ended it, not an unload
+    if (stoppedHere()) return;
     // A dropped socket can reconnect quickly. Once the idle deadline expires, give control back to the learner.
     const canResume = (e: unknown): boolean => !(e instanceof OfflineError && e.timedOut)
       && ["offline", "broken"].includes(classifyError(e, "message").kind);
     const broke = failure === null || canResume(failure.error);
-    if (lastId !== null && api.resumeMessage && turn.status === "streaming" && broke && !this.abort.signal.aborted) {
+    if (lastId !== null && api.resumeMessage && turn.status === "streaming" && broke) {
       const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((r) => { window.setTimeout(r, ms); }));
+      const aborted = new Promise<void>((r) => { signal.addEventListener("abort", () => r(), { once: true }); });
       for (let i = 0; ; i++) {
+        stream.broken = true;
         try {
-          await api.resumeMessage(sid, lastId, onEvent, this.abort.signal, onId);
-          if (turn.status !== "streaming" || this.abort.signal.aborted) return;
+          await api.resumeMessage(sid, lastId, onEvent, signal, onId);
+          if (turn.status !== "streaming" || signal.aborted) return;
           throw new Error("Assistant resume stream ended without a terminal event");
         } catch (e) {
-          const again = i < RESUME_WAITS_MS.length && turn.status === "streaming" && !this.abort.signal.aborted
-            && canResume(e);
+          if (stoppedHere()) return;
+          const again = i < RESUME_WAITS_MS.length && turn.status === "streaming" && !signal.aborted && canResume(e);
           if (!again) { turn.lost = true; throw e; }
         }
-        await sleep(RESUME_WAITS_MS[i]!);
-        if (this.abort.signal.aborted || !this.live()) return;
+        stream.broken = true;
+        await Promise.race([sleep(RESUME_WAITS_MS[i]!), aborted]);
+        if (signal.aborted || !this.live()) return;
       }
     }
     if (failure !== null) {

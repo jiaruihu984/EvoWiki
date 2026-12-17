@@ -155,6 +155,7 @@ export interface BotSettings {
   timezone: string;
   paused: Paused;
   paused_until: string | null;
+  memory_consolidation: boolean;
   kinds: Partial<Record<BotKind, boolean>>;
   today_cap: number;
   page_cap: number;
@@ -181,6 +182,7 @@ export interface BotSettingsInput {
   timezone?: string;
   paused?: Paused;
   paused_until?: string | null;
+  memory_consolidation?: boolean;
   kinds?: Partial<Record<BotKind, boolean>>;
   today_cap?: number;
   page_cap?: number;

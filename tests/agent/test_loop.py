@@ -342,11 +342,11 @@ def test_read_tools_run_as_steps_in_a_workflow_draft_tools_in_the_body(monkeypat
     spec, _ = make_spec()
     with durable.virtual_workflow("loop-1"):
         _, res = run(spec, Script(reply(tc("echo", text="a")), reply(text="ok")))
-        assert names == ["agent.cancelled", "agent.cancelled", "tool:echo", "agent.cancelled"]
+        assert names == ["tool:echo"]
         assert res.text == "ok"
         names.clear()
         run(spec, Script(reply(tc("draft")), reply(text="ok")))
-        assert names == ["agent.cancelled"] * 3
+        assert names == []
     names.clear()
     run(spec, Script(reply(tc("echo", text="a")), reply(text="ok")))   # outside: no step
     assert names == []

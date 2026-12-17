@@ -170,9 +170,15 @@ def test_url_pdf_goes_to_parse_pdf(monkeypatch):
     assert called["a"] == (b"%PDF-1.4", "https://site.test/p.pdf")
 
 
-@pytest.mark.parametrize("error", [UrlBlocked("内网"), FetchError("HTTP 404")])
-def test_url_unreachable_message(error):
-    with pytest.raises(ParseError, match=UNREACHABLE):
+@pytest.mark.parametrize("error,message", [
+    (UrlBlocked("10.0.0.5 指向本机或内网地址"), "不能打开该网址：10.0.0.5 指向本机或内网地址"),
+    (FetchError("HTTP 404"), UNREACHABLE),
+    (FetchError("连接超时", "timeout"), "打开该网址超时"),
+    (FetchError("HTTP 403", "refused"), "该网站拒绝了访问"),
+    (FetchError("不支持的内容类型 image/png", "unsupported"), "不支持该网址的内容类型"),
+])
+def test_url_failure_names_the_cause(error, message):
+    with pytest.raises(ParseError, match=message):
         fetch_and_parse("https://site.test/x", FakeFetcher(error=error))
 
 
@@ -191,8 +197,8 @@ def test_url_too_big_is_refused():
 @pytest.mark.parametrize("url", ["http://127.0.0.1/a", "http://10.0.0.5/", "http://localhost/",
                                  "file:///etc/passwd"])
 def test_internal_address_refused_by_real_fetcher(url):
-    fetcher = UrlFetcher(resolve=lambda h: ["93.184.216.34"])
-    with pytest.raises(ParseError, match=UNREACHABLE):
+    fetcher = UrlFetcher(resolve=lambda h: ["93.184.216.34"], proxies={})
+    with pytest.raises(ParseError, match="不能打开该网址："):
         fetch_and_parse(url, fetcher)
 
 

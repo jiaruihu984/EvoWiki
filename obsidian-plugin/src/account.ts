@@ -11,7 +11,7 @@ import { type EvoWikiSettings, isValidUserId } from "./settings";
  * `ready` no longer carries the concept catalog (GET /concepts is gone).
  */
 export type AccountState =
-  | { kind: "needs-settings" } | { kind: "loading" } | { kind: "ready"; user: UserOut } | { kind: "error"; message: string };
+  | { kind: "needs-settings" } | { kind: "loading" } | { kind: "ready"; user: UserOut; setupPending?: true } | { kind: "error"; message: string };
 
 export interface AccountDeps {
   me(): Promise<UserOut>;
@@ -24,7 +24,8 @@ export interface AccountDeps {
   registerFailed: (text: string) => void;
   /** A new user now exists: what was read before that (404s) is read again. */
   registered?: () => void;
-  prepareUser?: () => Promise<void>;
+  /** "setup-pending": the first-run setup was closed unfinished (reading works; the sidebar offers 继续设置). */
+  prepareUser?: () => Promise<"setup-pending" | void>;
 }
 
 /** The survey a registered user starts from: every background answer "none" (POST /users, service/routes_users.py). */
@@ -96,14 +97,18 @@ export class AccountCheck {
       if (live() && afterUserCheck) await afterUserCheck();
     }
     if (!live()) return;
-    try { await this.d.prepareUser?.(); } catch (e) {
+    let prepared: "setup-pending" | void;
+    try { prepared = await this.d.prepareUser?.(); } catch (e) {
       if (live()) this.set({ kind: "error", message: errorMessage(e) });
       return;
     }
     if (!live()) return;
-    this.set({ kind: "ready", user });
+    this.set(prepared === "setup-pending" ? { kind: "ready", user, setupPending: true } : { kind: "ready", user });
     if (created) this.d.registered?.();
   }
+
+  /** The first-run setup finished after it was closed unfinished. */
+  setupDone(): void { if (this._state.kind === "ready" && this._state.setupPending) this.set({ kind: "ready", user: this._state.user }); }
 
   dispose(): void { this.token++; this.unsubConn(); this.listeners.clear(); }
 

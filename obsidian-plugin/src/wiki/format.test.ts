@@ -181,6 +181,8 @@ describe("errors", () => {
     expect(errorText(new ApiError(500, "x"))).toBe("未能完成，请重试。");
     expect(errorText(new ApiError(429, LIMIT, "budget_exceeded"))).toBe(LIMIT);
     expect(errorText(new ApiError(429, "Too Many Requests"))).toBe(WIKI_COPY.budget);
+    expect(errorText(new ApiError(502, "模型账户余额不足，请充值后重试", "llm_no_balance"))).toBe("模型账户余额不足，请充值后重试");
+    expect(errorText(new ApiError(403, "请先确认模型费用和使用预算，再开始学习", "budget_confirmation_required"))).toBe("请先确认模型费用和使用预算，再开始学习");
     expect(errorText(new Error("x"))).toBe("未能完成，请重试。");
     expect(errorText(new Error("malformed event stream"))).toBe(WIKI_COPY.failed);
     expect(errorText("weird")).toBe(WIKI_COPY.failed);

@@ -106,7 +106,8 @@ def _models(svc: Svc, uid: str, area: Area = "assistant") -> ModelsOut:
                               lambda providers, model: latest_attempt(
                                   conn, providers, model, since=choice.health_since if choice else None),
                               choice.catalog if choice else None,
-                              choice.unavailable if choice else None)
+                              choice.unavailable if choice else None,
+                              choice.unpriced if choice else frozenset())
 
     def pick(of: Area) -> AreaModelOut:
         current = choice.current(picked.get(of)) if choice else picked.get(of)
@@ -116,9 +117,8 @@ def _models(svc: Svc, uid: str, area: Area = "assistant") -> ModelsOut:
     areas = tuple(pick(of) for of in AREAS)
     own = next(a for a in areas if a.area == area)
     return ModelsOut(models=tuple(ModelOut(
-        id=m.id, name=m.name, provider=m.provider, provider_name=m.provider_name, vision=m.vision,
-        available=m.available, reason=tr({"pricing_missing": "Model pricing is not configured. Open model settings.",
-                                        "provider_unavailable": "The model connection is not ready. Check its API key and SDK."}.get(m.reason, m.reason), lang=lang),
+        id=m.id, name=m.name, provider=m.provider, provider_name=m.provider_name, vision=m.vision, priced=m.priced,
+        available=m.available, reason=tr({"provider_unavailable": "The model connection is not ready. Check its API key and SDK."}.get(m.reason, m.reason), lang=lang),
         levels=tuple(LevelOut(reasoning=level, name=tr(LEVEL_NAMES[level], lang=lang)) for level in m.levels))
         for m in states), current=own.current, reasoning=own.reasoning, areas=areas)
 

@@ -51,7 +51,7 @@ def merge_ledger(archived: Path, latest: Path, target: Path) -> None:
         raise backup.BackupFailed("latest external forget ledger is missing; provide --ledger before restoring")
     seen, lines = set(), []
     for path in (archived, latest):
-        Ledger(path).rows()
+        Ledger(path).rows(strict=True)
         for line in path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
@@ -85,8 +85,8 @@ def validate_application(env: dict[str, str], admin: str, ledger: Path) -> dict:
     safe_env.update(EVOWIKI_DATABASE_URL=make_conninfo(env["EVOWIKI_DATABASE_URL"],
                                                     dbname=conninfo_to_dict(admin)["dbname"]),
                     EVOWIKI_ADMIN_DATABASE_URL=admin, EVOWIKI_FORGET_LEDGER=str(ledger),
-                    EVOWIKI_VAULT=str(validation_vault),
-                    EVOWIKI_BOT="off", EVOWIKI_BACKUP_DIR="off", EVOWIKI_OTEL_ENDPOINT="")
+                    EVOWIKI_VAULT=str(validation_vault), EVOWIKI_EMBEDDER="hash",
+                    EVOWIKI_SOURCE_EMBEDDER="shared", EVOWIKI_BOT="off", EVOWIKI_BACKUP_DIR="off", EVOWIKI_OTEL_ENDPOINT="")
     with psycopg.connect(safe_env["EVOWIKI_DATABASE_URL"], connect_timeout=10) as conn:
         if problem := role_problem(conn):
             raise backup.BackupFailed(problem)
@@ -112,8 +112,7 @@ def validate_application(env: dict[str, str], admin: str, ledger: Path) -> dict:
 def restore_backup(env: dict[str, str], path: Path, database: str, target: Path,
                    *, latest_ledger: Path | None = None) -> dict:
     from evowiki.memory.tombstone import Ledger, ledger_path
-    from evowiki.store.db import APP_ROLE
-    from evowiki.store.migrate import MIGRATIONS_DIR, migrate
+    from evowiki.store.migrate import MIGRATIONS_DIR
     manifest = inspect_backup(path)
     known = sorted(p.stem for p in MIGRATIONS_DIR.glob("*.sql"))
     applied = manifest["migrations"]
@@ -130,8 +129,33 @@ def restore_backup(env: dict[str, str], path: Path, database: str, target: Path,
     latest = latest_ledger or ledger_path(env)
     if not latest.is_file():
         raise backup.BackupFailed("latest external forget ledger is missing; provide --ledger")
-    Ledger(latest).rows()
+    Ledger(latest).rows(strict=True)
     target.mkdir(parents=True)
+    created: list[str] = []          # the database, once this restore has created it
+    try:
+        return _restore_into(env, path, manifest, applied, admin, database, target, latest, created)
+    except BaseException:
+        _discard_restore(admin, created, target)
+        raise
+
+
+def _discard_restore(admin: str, created: list[str], target: Path) -> None:
+    """A failed restore removes what it created, so the same command can simply be run again."""
+    shutil.rmtree(target, ignore_errors=True)
+    if not created:
+        return
+    database = created[0]
+    try:
+        with psycopg.connect(make_conninfo(admin, dbname="postgres"), autocommit=True, connect_timeout=10) as conn:
+            conn.execute(psycopg.sql.SQL("drop database if exists {} with (force)").format(psycopg.sql.Identifier(database)))
+    except psycopg.Error as exc:
+        print(json.dumps({"cleanup": f"could not drop database {database}: {backup.scrub(str(exc), admin)}"},
+                         ensure_ascii=False), file=sys.stderr)
+
+
+def _restore_into(env, path, manifest, applied, admin, database, target, latest, created):
+    from evowiki.store.db import APP_ROLE
+    from evowiki.store.migrate import migrate
     merged = target / "forget-ledger.jsonl"
     merge_ledger(path.with_suffix(".ledger.jsonl"), latest, merged)
     restored = make_conninfo(admin, dbname=database)
@@ -153,9 +177,14 @@ def restore_backup(env: dict[str, str], path: Path, database: str, target: Path,
         if not conn.execute("select 1 from pg_available_extensions where name='vector'").fetchone():
             raise backup.BackupFailed("pgvector is not installed on the target PostgreSQL server")
         conn.execute(psycopg.sql.SQL("create database {} template template0").format(psycopg.sql.Identifier(database)))
+        created.append(database)
     _pg_restore(restored, path, pg_dump=env.get("EVOWIKI_PG_DUMP"))
     with psycopg.connect(restored) as conn:
-        if backup.inventory(conn) != manifest["inventory"]:
+        got, want = backup.inventory(conn), manifest["inventory"]
+        if any("sha256" in v for v in want.values()):   # a backup made before fingerprints: counts only
+            got = {t: {"rows": v["rows"]} for t, v in got.items()}
+            want = {t: {"rows": v["rows"]} for t, v in want.items()}
+        if got != want:
             raise backup.BackupFailed("restored table content differs from the backup snapshot")
         actual = [r[0] for r in conn.execute("select id from schema_migrations order by id")]
         if actual != applied:

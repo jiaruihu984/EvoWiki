@@ -58,6 +58,8 @@ class BotSettings(BaseModel):
     timezone: str = "Asia/Shanghai"
     paused: Paused = "no"
     paused_until: AwareDatetime | None = None
+    # background memory consolidation after chats; independent of `paused` (the Bot's suggestions)
+    memory_consolidation: bool = True
     kinds: dict[TriggerKind, bool] = Field(
         default_factory=lambda: {k: k not in OFF_BY_DEFAULT for k in TRIGGER_KINDS})
     today_cap: int = Field(default=5, ge=0, le=50)

@@ -4467,9 +4467,6 @@ msgstr "This model is unavailable."
 msgid "This model does not support this reasoning level."
 msgstr "This model does not support this reasoning level."
 
-msgid "Model pricing is not configured. Open model settings."
-msgstr "Model pricing is not configured. Open model settings."
-
 msgid "The model connection is not ready. Check its API key and SDK."
 msgstr "The model connection is not ready. Check its API key and SDK."
 
@@ -5126,3 +5123,18 @@ msgstr "This question cannot be answered on the page."
 
 msgid "That choice does not fit this question."
 msgstr "That choice does not fit this question."
+
+msgid "Confirm model costs and the usage budget before you start learning."
+msgstr "Confirm model costs and the usage budget before you start learning."
+
+msgid "The model API key is invalid or has expired. Replace the key and try again."
+msgstr "The model API key is invalid or has expired. Replace the key and try again."
+
+msgid "The model account balance is too low. Top it up and try again."
+msgstr "The model account balance is too low. Top it up and try again."
+
+msgid "Too many model requests. Wait a moment and try again."
+msgstr "Too many model requests. Wait a moment and try again."
+
+msgid "The content is longer than this model can handle. Use a model with a longer context."
+msgstr "The content is longer than this model can handle. Use a model with a longer context."

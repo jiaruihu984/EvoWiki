@@ -2,7 +2,7 @@
  * 设置 → 用量 (app.js renderSettings): 「今日花费 $x · 本月 $y」, one `.ew-muted` line per purpose group that spent
  * something (「页面：今日 $… · 本月 $…」), then `.ew-srow`s: 每日费用上限（美元） / 每月费用上限（美元） (text inputs; empty = no
  * limit). Appended to the section the caller made. Two reads on open; one PATCH per
- * change, carrying only the changed field; single flight while it runs; never retried. Saved → notice 已保存。; a
+ * change, carrying only the changed field; changes queue in order (the other field stays editable); never retried. Saved → notice 已保存。; a
  * failed read or save → a `.ew-muted` line in the section (with 重新读取 for a read) and a notice.
  */
 import { btn, el } from "../ui/ew";
@@ -28,7 +28,10 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
   let saveError: Error | null = null;
   const body = el("div");
   sec.append(body);
-  const handle = { dispose(): void { alive = false; }, async settled(): Promise<void> { await pendingSave; if (saveError) throw saveError; } };
+  let invalid = (): boolean => false;
+  const handle = { dispose(): void { alive = false; }, async settled(): Promise<void> {
+    await pendingSave; if (saveError) throw saveError; if (invalid()) throw new Error(USAGE_COPY.invalidLimit);
+  } };
   if (!deps.configured()) {
     body.append(el("div", "muted", () => (USAGE_COPY.needsSettings)));
     return handle;
@@ -53,7 +56,7 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
 
   const drawForm = (u: UsageOut, first: UsageSettingsOut): void => {
     let settings = first;
-    let busy = false;
+    let inFlight = 0;
     const summary = el("div");
     const rows = el("div");
     const status = statusLine();
@@ -66,8 +69,8 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
       lines[f] = settingRow(rows, name, null, i).left.appendChild(statusLine());
       inputs[f] = i;
     }
-    const confirm = btn(() => (USAGE_COPY.confirmBudget), "primary", () => save({ confirm_budget: true }, () => {}));
-    const controls = (): (HTMLInputElement | HTMLButtonElement)[] => [...Object.values(inputs), confirm];
+    const confirm = btn(() => (USAGE_COPY.confirmBudget), "primary", () => save({ confirm_budget: true }, null));
+    invalid = () => Object.values(inputs).some((input) => parseLimit(input.value) === undefined);
     const fill = (s: UsageSettingsOut): void => {
       for (const f of ["daily_limit_usd", "monthly_limit_usd"] as const) {
         inputs[f].value = limitText(s[f]);
@@ -81,38 +84,37 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
         (e: unknown) => { if (alive) readFailed(summary, e, refreshUsage); });
     };
 
-    /** One PATCH; everything disabled while it runs; on failure the reason and `revert()`, no retry. */
-    const save = (patch: UsageSettingsIn, revert: () => void): void => {
+    /** One PATCH, queued after any in flight; on failure the reason and the field's saved value again, no retry. */
+    const save = (patch: UsageSettingsIn, field: LimitField | null): void => {
       saveError = null;
-      busy = true;
-      for (const c of controls()) c.disabled = true;
+      inFlight++;
+      confirm.disabled = true;
       setStatus(status, USAGE_COPY.saving);
-      const done = (): void => { busy = false; for (const c of controls()) c.disabled = false; };
-      pendingSave = client.patch(patch).then((s) => {
-        if (!alive) return;
-        done();
+      pendingSave = pendingSave.then(() => client.patch(patch)).then((s) => {
         settings = s;
-        fill(s);
-        setStatus(status, "");
+        if (!alive) return;
+        if (field) { inputs[field].value = limitText(s[field]); inputs[field].removeAttribute("aria-invalid"); }
+        confirm.hidden = deps.deferConfirmation === true || s.budget_confirmed;
         ewNotice(USAGE_COPY.saved);
         refreshUsage();
         if (patch.confirm_budget && s.budget_confirmed) deps.confirmed?.();
       }, (e: unknown) => {
         saveError = e instanceof Error ? e : new Error(String(e));
         if (!alive) return;
-        done();
-        revert();
+        if (field) inputs[field].value = limitText(settings[field]);
         const text = e instanceof ApiError ? e.detail : errorText(e);
         setStatus(status, text);
         ewNotice(text);
+      }).finally(() => {
+        if (--inFlight > 0 || !alive) return;
+        confirm.disabled = false;
+        if (saveError === null) setStatus(status, "");
       });
     };
 
     for (const f of ["daily_limit_usd", "monthly_limit_usd"] as const) {
       const input = inputs[f];
-      const revert = (): void => { input.value = limitText(settings[f]); };
       input.addEventListener("change", () => {
-        if (busy) { revert(); return; }
         const v = parseLimit(input.value);
         if (v === undefined) {
           input.setAttribute("aria-invalid", "true");
@@ -122,7 +124,7 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
         }
         input.removeAttribute("aria-invalid");
         setStatus(lines[f], "");
-        save(f === "daily_limit_usd" ? { daily_limit_usd: v } : { monthly_limit_usd: v }, revert);
+        save(f === "daily_limit_usd" ? { daily_limit_usd: v } : { monthly_limit_usd: v }, f);
       });
     }
 

@@ -247,5 +247,12 @@
   "代码已更新到 {p0}，但服务没有重启成功；请查看上方输出，修复后右键托盘图标点击「启动服务」（或运行 .\\evowiki-cli up）": "The code was updated to {p0}, but the service did not restart. Read the output above, fix the problem, then right-click the tray icon and click Start service (or run .\\evowiki-cli up).",
   "已更新到 {p0}，服务已重启": "Updated to {p0}. The service has restarted.",
   "。托盘程序已更新，重新打开 EvoWiki.exe 后生效": ". The tray app was updated; open EvoWiki.exe again to use it.",
-  "更新失败：{p0}": "Update failed: {p0}"
+  "更新失败：{p0}": "Update failed: {p0}",
+  "配置错误：{p0} {p1}": "Configuration error: {p0} {p1}",
+  "文件不是 UTF-8 编码": "the file is not UTF-8 encoded",
+  "第 {line} 行无法解析": "line {line} cannot be parsed",
+  "第 {line} 行 {key} 缺少 =": "line {line}: {key} has no =",
+  "{key} 重复出现（第 {first} 行和第 {line} 行）；删除其中一行": "{key} appears twice (lines {first} and {line}); delete one of them",
+  "新数据库，{p0} 条迁移": "new database, {p0} migrations",
+  "新数据库的迁移失败：{p0}": "Migrating the new database failed: {p0}"
 }

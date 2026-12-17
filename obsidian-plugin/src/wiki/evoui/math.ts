@@ -45,6 +45,9 @@ async function mathStyles(doc: Document): Promise<string> {
 
 export interface Typeset { html: string; css: string }
 
+/** Whether `tex` was typeset already (a block drawn again asks for it at no cost). */
+export const isTypeset = (tex: string, display: boolean): boolean => done.has(`${String(display)}:${tex}`);
+
 /** `tex` typeset by Obsidian's MathJax (display = its own line), or null. Never throws. */
 export async function typeset(tex: string, display: boolean, doc: Document): Promise<Typeset | null> {
   try {

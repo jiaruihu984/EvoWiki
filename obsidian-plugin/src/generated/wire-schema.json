@@ -1569,6 +1569,9 @@
      },
      "type": "object"
     },
+    "memory_consolidation": {
+     "type": "boolean"
+    },
     "open_question_days": {
      "maximum": 60,
      "minimum": 1,
@@ -1656,6 +1659,7 @@
     "timezone",
     "paused",
     "paused_until",
+    "memory_consolidation",
     "kinds",
     "today_cap",
     "page_cap",
@@ -5695,6 +5699,9 @@
     "name": {
      "type": "string"
     },
+    "priced": {
+     "type": "boolean"
+    },
     "provider": {
      "type": "string"
     },
@@ -5716,7 +5723,8 @@
     "available",
     "reason",
     "levels",
-    "vision"
+    "vision",
+    "priced"
    ],
    "type": "object"
   },

@@ -4,6 +4,7 @@ import { switchButton } from "../ui/settings-rows";
 import { type WikiActions, writeBlocked } from "./actions";
 import { settingsSection } from "./bot/render-settings";
 import { ENGINE_COPY } from "./engine-copy";
+import { setupText } from "../setup-copy";
 import { PROMPT_COPY } from "./prompt-copy";
 import { qTip } from "./q-tip";
 import { settingReady } from "./render-common";
@@ -89,7 +90,10 @@ export function mountEngineSettings(box: HTMLElement, host: EngineSettingsHost):
   let alive = true;
   let previous: WikiState | null = null;
   const bot = el("section"), rsi = el("section"), prompts = el("section"), params = el("section");
-  box.append(bot, rsi, prompts, params);
+  // Prompt editors and the assessment parameters are for tuning, folded under 高级设置.
+  const advanced = el("details"); advanced.dataset.section = "advanced";
+  advanced.append(el("summary", "", () => setupText("advanced")), prompts, params);
+  box.append(bot, rsi, advanced);
   const refresh = (): void => {
     if (!alive) return;
     const s = host.state(), p = previous;
@@ -111,5 +115,5 @@ export function mountEngineSettings(box: HTMLElement, host: EngineSettingsHost):
   refresh();
   const unsubscribe = host.subscribe(refresh);
   for (const section of ["botSettings", "rsiSwitch", "prompts", "engine"] as const) host.load(section);
-  return { dispose: () => { alive = false; unsubscribe(); bot.remove(); rsi.remove(); prompts.remove(); params.remove(); } };
+  return { dispose: () => { alive = false; unsubscribe(); bot.remove(); rsi.remove(); advanced.remove(); } };
 }

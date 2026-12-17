@@ -35,8 +35,8 @@ next to postgres.exe) and logs through Postgres' logging_collector into <main>/.
 weekday, so at most 7). Without the service the WMI path is used unchanged; its `<data_dir>.log` is
 rotated by size before each start (`rotate_log`).
 
-Put the printed line into .env (gitignored). Dev-only: uses the dev dependency
-pixeltable-pgserver, which nothing under src/evowiki imports. Production uses any
+Put the printed line into .env (gitignored). Uses pixeltable-pgserver (the `local-pg` extra),
+which nothing under src/evowiki imports. Production uses any
 Postgres >= 16 with the pgvector extension."""
 
 import argparse
@@ -91,9 +91,13 @@ def prepare_windows_bins(bin_dir: Path) -> None:
 
 
 def main_checkout(start: Path = HERE) -> Path:
-    """The main working tree of this repo (the parent of the common .git dir), also from a worktree."""
-    out = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                         cwd=start, capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
+    """The main working tree of this repo (the parent of the common .git dir), also from a worktree;
+    the scripts' parent folder for a downloaded archive without .git (or without Git)."""
+    try:
+        out = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                             cwd=start, capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return start.resolve().parent
     return Path(out).parent
 
 

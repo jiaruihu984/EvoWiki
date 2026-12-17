@@ -64,3 +64,24 @@ def test_a_big_table_that_fits_still_draws() -> None:
     got = render.PlaywrightChecker().check_block("ia_1", _block(
         {"a": "range(500)", "b": "map(a, i => a)", "d": "sum(map(a, i => len(b[0]) + n))"}))
     assert "too large" not in got.detail and "step limit" not in got.detail
+
+
+def test_one_browser_serves_many_checks_and_is_recycled(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("playwright")
+    monkeypatch.setattr(render, "RECYCLE_AFTER", 2)
+    launched: list[object] = []
+
+    class Fake:
+        def new_browser_cdp_session(self) -> None:
+            raise RuntimeError("no CDP")
+
+        def is_connected(self) -> bool:
+            return True
+
+        def close(self) -> None:
+            pass
+
+    checker = render.PlaywrightChecker(launch=lambda pw: launched.append(Fake()) or launched[-1])
+    seen = [checker._run(lambda b: render.RenderCheck(interactive_id=str(id(b)), ok=True), "x", 0)
+            for _ in range(3)]
+    assert len(launched) == 2 and seen[0].interactive_id == seen[1].interactive_id != seen[2].interactive_id

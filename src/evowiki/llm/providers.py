@@ -161,6 +161,14 @@ class ProviderRejectedError(ProviderOutputError):
         super().__init__(message, **kw)
         self.status_code = status_code
 
+    @property
+    def kind(self) -> str | None:
+        """bad_key (401 / 403), no_balance (402, or a balance / quota text), or None."""
+        text = " ".join(str(self).split()).lower()
+        if self.status_code == 402 or any(p in text for p in _BALANCE_PHRASES):
+            return "no_balance"
+        return "bad_key" if self.status_code in (401, 403) else None
+
 
 class ProviderBadRequestError(ProviderOutputError):
     """The provider refused this one request (any other HTTP 4xx: a thinking block, a limit, a
@@ -174,6 +182,37 @@ class ProviderBadRequestError(ProviderOutputError):
         super().__init__(message, **kw)
         self.status_code = status_code
         self.body = body
+
+
+# The causes a user can act on, by `failure_kind`, and what to do about each (never naming the
+# provider). Any other model failure stays 「请切换模型重试」.
+FAILURE_TEXT: dict[str, str] = {
+    "bad_key": "The model API key is invalid or has expired. Replace the key and try again.",
+    "no_balance": "The model account balance is too low. Top it up and try again.",
+    "rate_limited": "Too many model requests. Wait a moment and try again.",
+    "context_too_long": "The content is longer than this model can handle. Use a model with a longer context.",
+}
+_CONTEXT_PHRASES = ("context length", "context_length", "maximum context", "context window",
+                    "prompt is too long", "too many tokens", "input is too long")
+_BALANCE_PHRASES = ("credit balance", "insufficient balance", "insufficient_quota", "quota")
+
+
+def failure_kind(exc: BaseException | None) -> str | None:
+    """The user-actionable cause behind `exc` (along its __cause__ / __context__ chain), a key
+    of FAILURE_TEXT, or None."""
+    seen = 0
+    while exc is not None and seen < 20:
+        if isinstance(exc, ProviderRejectedError):
+            return exc.kind
+        if isinstance(exc, ProviderBusyError) and getattr(exc, "rate_limited", False):
+            return "rate_limited"
+        if isinstance(exc, ProviderBadRequestError):
+            text = " ".join(str(exc).split()).lower()
+            if any(p in text for p in _CONTEXT_PHRASES):
+                return "context_too_long"
+        exc = exc.__cause__ or exc.__context__
+        seen += 1
+    return None
 
 
 _REJECTED_CODES = frozenset({401, 402, 403})
@@ -263,6 +302,11 @@ def _sdk_call(provider: str, request: Any, create: Callable[..., Any], **kwargs:
         where = f"{provider} request failed for {request.purpose}/{request.subject}"
         queued = isinstance(exc, NoProgress) and not exc.started
         code = _status_code(exc)
+        if code == 429 and "insufficient_quota" in f"{getattr(exc, 'body', '')} {_short_message(exc)}":
+            # OpenAI-compatible services answer an exhausted quota with 429: waiting cannot help
+            raise ProviderRejectedError(
+                f"{provider} rejected the request for {request.purpose}/{request.subject}: "
+                f"HTTP 429 insufficient_quota", status_code=402) from exc
         if queued or code in _BUSY_CODES:
             why = f"NoProgress ({exc})" if queued else f"HTTP {code} {_short_message(exc)}".rstrip()
             busy = ProviderBusyError(f"{BUSY_TEXT}: {where}: {why}", provider=provider)

@@ -150,6 +150,7 @@ def test_search_cache_reuses_index_and_invalidates_content(seeded, monkeypatch):
     from evowiki.sources import search
 
     search._lexical_cache.clear()
+    search._source_tokens.clear()
     first = diagnose_search(seeded, "u1", "Hermitian", embedder=EMB)
     assert not first.diagnostics.cache_hit
     original = store.chunks_of
@@ -196,6 +197,17 @@ def test_lexical_cache_is_bounded_by_entry_count(seeded, monkeypatch):
     assert not scoped("s2").diagnostics.cache_hit
     second = scoped("s1")
     assert not second.diagnostics.cache_hit and second.hits == before.hits
+
+
+def test_another_subset_of_warm_sources_does_not_reload_them(seeded, monkeypatch):
+    diagnose_search(seeded, "u1", "特征值", embedder=EMB)        # both sources, tokens cached
+
+    def no_reload(*args):
+        raise AssertionError("a subset of warm sources was reloaded")
+
+    monkeypatch.setattr(store, "chunks_of", no_reload)
+    hits = diagnose_search(seeded, "u1", "特征值", embedder=EMB, source_ids=["s1"]).hits
+    assert hits and {h.source_id for h in hits} == {"s1"}
 
 
 def test_empty_search_does_not_embed(pool):

@@ -19,10 +19,14 @@ export class ConnectionMonitor {
   get state(): ConnState { return this._state; }
   onChange(fn: (s: ConnState) => void): () => void { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 
-  /** Wraps any server call: unreachable → offline (rethrown); any HTTP answer → online. */
+  /**
+   * Wraps any server call: unreachable → offline (rethrown); any HTTP answer → online. A call that only timed out is
+   * one slow request, not a lost server: a ping decides.
+   */
   async track<T>(p: Promise<T>): Promise<T> {
     try { const v = await p; this.online(); return v; } catch (e) {
-      if (e instanceof OfflineError) this.offline(); else if (!(e instanceof Error && e.name === "AbortedError")) this.online();
+      if (e instanceof OfflineError) { if (e.timedOut) void this.probe(); else this.offline(); }
+      else if (!(e instanceof Error && e.name === "AbortedError")) this.online();
       throw e;
     }
   }

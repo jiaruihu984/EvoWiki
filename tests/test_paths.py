@@ -35,3 +35,15 @@ def test_paths_follow_a_different_checkout_and_its_worktrees(tmp_path):
                                 cwd=tmp_path, env=env, text=True, capture_output=True, encoding="utf-8", check=True)
         assert result.stdout.splitlines() == [str(root), str(live), str(tmp_path / "my-wiki-forge"),
                                              str(root / ".forge/runtime/python-wasi")]
+
+
+def test_paths_work_without_git(tmp_path):
+    root = tmp_path / "EvoWiki-main"           # a ZIP download on a machine without git
+    package = root / "src" / "evowiki"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    shutil.copy2(Path(__file__).resolve().parents[1] / "src" / "evowiki" / "paths.py", package / "paths.py")
+    env = {**os.environ, "PYTHONPATH": str(root / "src"), "PATH": "", "PYTHONIOENCODING": "utf-8"}
+    result = subprocess.run([sys.executable, "-c", "from evowiki import paths; print(paths.ROOT)"],
+                            cwd=tmp_path, env=env, text=True, capture_output=True, encoding="utf-8", check=True)
+    assert result.stdout.strip() == str(root)

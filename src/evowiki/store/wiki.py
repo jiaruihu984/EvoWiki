@@ -2,6 +2,8 @@
 (pages, drafts, curator ledger, settings, guidelines, usage) is the replay of wiki_event; K
 evidence stays in aspect_event."""
 
+import threading
+import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import NamedTuple
@@ -44,6 +46,32 @@ def wiki_language(conn: psycopg.Connection, user_id: str) -> str | None:
         from app_user u where u.user_id = %s
         """, (user_id,))
     return row["lang"] if row else None
+
+
+# wiki_language per user for the request middleware: dropped when a user_writer transaction of
+# that user ends (a language_set is appended in one); the TTL bounds a read that raced the commit
+LANGUAGE_TTL_S = 300.0
+_languages: dict[str, tuple[str, float]] = {}
+_languages_lock = threading.Lock()
+
+
+def cached_wiki_language(pool, user_id: str) -> str | None:
+    now = time.monotonic()
+    with _languages_lock:
+        hit = _languages.get(user_id)
+    if hit is not None and now - hit[1] < LANGUAGE_TTL_S:
+        return hit[0]
+    with pool.connection() as conn:
+        lang = wiki_language(conn, user_id)
+    if lang is not None:                  # an unknown user is not remembered (sign-up follows)
+        with _languages_lock:
+            _languages[user_id] = (lang, now)
+    return lang
+
+
+def forget_language(user_id: str) -> None:
+    with _languages_lock:
+        _languages.pop(user_id, None)
 
 
 def append_wiki_events(tx: UserTx,

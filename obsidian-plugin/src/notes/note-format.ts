@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 const MAX_NAME = 120; // code points
 /**
@@ -25,12 +26,12 @@ export function sanitizeFileName(name: string, conceptId: string): string {
 export function validateNotesFolder(input: string): { ok: true; folder: string } | { ok: false; reason: string } {
   const raw = input.trim();
   if (raw === "") return { ok: true, folder: "EvoWiki" };
-  if (/^[/\\]|^[A-Za-z]:|\\/.test(raw)) return { ok: false, reason: "Use a vault-relative folder with / separators." };
+  if (/^[/\\]|^[A-Za-z]:|\\/.test(raw)) return { ok: false, reason: tr("notes.folderRelative") };
   const parts = raw.split("/").filter((x) => x !== "");
-  if (parts.some((x) => x === ".." || x === ".")) return { ok: false, reason: "'..' and '.' are not allowed." };
+  if (parts.some((x) => x === ".." || x === ".")) return { ok: false, reason: tr("notes.folderDots") };
   // a top-level dot folder is Obsidian's config folder (whatever its name: it must start with a dot), EvoWiki's internal
   // area, or another folder Obsidian leaves out of the vault
-  if (parts[0]?.startsWith(".")) return { ok: false, reason: "That folder is reserved." };
+  if (parts[0]?.startsWith(".")) return { ok: false, reason: tr("notes.folderReserved") };
   return { ok: true, folder: parts.join("/") };
 }
 

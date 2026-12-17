@@ -2,10 +2,10 @@
 both orders, with a quote check.
 
 Routing (`judge_for`): the judge only has to come from another family than the writer of the texts
-it judges, and it is the other family's cheap (fast) tier. Writer Anthropic (the deep tier's
-Sonnet) → DeepSeek's fast model with thinking off; writer DeepSeek (the fallback, any of its
-thinking modes) → the Anthropic fast tier (Haiku). Any other writer, or the needed judge not
-configured (no key) → `JudgeUnavailable` with a plain reason; the round skips and shows it.
+it judges. Writer Anthropic → DeepSeek's fast model with thinking off; writer DeepSeek → the
+Anthropic fast tier (Haiku); otherwise (or that one not configured) the first configured judge of
+another family: DeepSeek, Anthropic, then the other providers' configured models. None of another
+family → `JudgeUnavailable` with a plain reason; the round skips and shows it.
 A same-family judge is used only when the app runs on one vendor (the user-approved spec §8
 single-provider downgrade, `JudgeConfigs.same_vendor`): then the judge is the model the user picked
 for RSI (`own`, set per round), since no other vendor is configured; otherwise never.
@@ -48,6 +48,7 @@ from evowiki.harness.judge_prompt import (
     judge_prompt,
 )
 from evowiki.harness.replay import Case, ReplayResult
+from evowiki.llm.catalog import PROVIDERS, ModelSpec, configured, reasoning_levels
 from evowiki.llm.gateway import Gateway, Provider
 from evowiki.llm.models import GatewayConfig, LLMCall, LLMRequest, ModelRef
 from evowiki.llm.providers import ENV_KEYS, ProviderTimeoutError
@@ -110,6 +111,7 @@ class JudgeConfigs:
     anthropic: ModelRef | None      # the Anthropic fast tier (Haiku); judges DeepSeek writers
     same_vendor: bool = False       # the app runs on one vendor (spec §8): `own` judges its writer
     own: ModelRef | None = None     # the user's RSI model, set per round when `same_vendor`
+    others: tuple[ModelRef, ...] = ()   # the other configured providers' models
 
 
 # Both families' fast models come from one config: the runtime fast tier as it is built with two
@@ -128,8 +130,15 @@ def judge_configs(env: Mapping[str, str] = os.environ) -> JudgeConfigs:
     ds = (ModelRef(provider=DEEPSEEK_NOTHINK, model=fast.verifier.model)
           if env.get(ENV_KEYS["deepseek"]) else None)
     an = fast.generator if env.get(ENV_KEYS["anthropic"]) else None
-    one_vendor = runtime_gateway_config(env).single_provider and (ds is None or an is None)
-    return JudgeConfigs(deepseek=ds, anthropic=an, same_vendor=one_vendor)
+    others = []
+    for name, spec in PROVIDERS.items():
+        model = (env.get(spec.model_env) or spec.default_model).strip()
+        if name not in ("anthropic", "deepseek") and configured(name, env) and model:
+            level = ModelSpec(name, model, reasoning_levels(name, model)).default_reasoning
+            others.append(ModelRef(provider=name, model=model, reasoning_effort=level))
+    vendors = sum(r is not None for r in (ds, an)) + len(others)
+    one_vendor = runtime_gateway_config(env).single_provider and vendors < 2
+    return JudgeConfigs(deepseek=ds, anthropic=an, same_vendor=one_vendor, others=tuple(others))
 
 
 def judge_providers(env: Mapping[str, str] = os.environ) -> dict[str, Provider]:
@@ -142,22 +151,14 @@ def judge_providers(env: Mapping[str, str] = os.environ) -> dict[str, Provider]:
 def judge_for(writer_provider: str, configs: JudgeConfigs) -> ModelRef:
     """The judge for texts written by `writer_provider` (module doc)."""
     fam = family(writer_provider)
+    preferred = {"anthropic": configs.deepseek, "deepseek": configs.anthropic}.get(fam)
+    for ref in (preferred, configs.deepseek, configs.anthropic, *configs.others):
+        if ref is not None and family(ref.provider) != fam:
+            return ref
     own = configs.own if configs.same_vendor and configs.own is not None and family(configs.own.provider) == fam else None
-    if fam == "anthropic":
-        ref, name = configs.deepseek, "DeepSeek"
-    elif fam == "deepseek":
-        ref, name = configs.anthropic, "Anthropic"
-    elif own is not None:
+    if own is not None:
         return own
-    else:
-        raise JudgeUnavailable(f"写作模型来自 {writer_provider}，没有对应的评审模型")
-    if ref is None and own is not None:
-        return own
-    if ref is None:
-        raise JudgeUnavailable(f"没有可用的 {name} 评审模型（缺少 {name} 的 API key），本轮跳过")
-    if family(ref.provider) == fam:
-        raise JudgeUnavailable("评审模型与写作模型来自同一提供商，本轮跳过")
-    return ref
+    raise JudgeUnavailable("没有和写作模型来自不同提供商的评审模型（需要再配置一个提供商的 API key），本轮跳过")
 
 
 def judge_gateway(llm: DeepLLM, judge: ModelRef, *, providers: Mapping[str, Provider],

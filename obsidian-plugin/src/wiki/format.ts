@@ -173,8 +173,12 @@ export function reviewNote(o: {
   return parts.join("");
 }
 
+/** Server codes whose detail says what the user can do (store/usage.py BudgetNotConfirmed, llm/providers.py FAILURE_TEXT). */
+const ACTIONABLE_CODES = new Set(["budget_confirmation_required", "llm_bad_key", "llm_no_balance", "llm_rate_limited", "llm_context_too_long"]);
+
 export function errorText(e: unknown): string {
   if (e instanceof OfflineError) return e.timedOut ? tr("api.responseTimeout") : WIKI_COPY.offline;
+  if (e instanceof ApiError && e.code !== null && ACTIONABLE_CODES.has(e.code) && e.detail.trim() !== "") return e.detail;
   if (isBusyApiError(e)) return busyText();
   if (isTimeoutApiError(e)) return TIMEOUT_TEXT;
   if (e instanceof ApiError) {

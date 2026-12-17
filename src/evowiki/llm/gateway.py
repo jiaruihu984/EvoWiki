@@ -55,12 +55,20 @@ USER_VERSION = "+user"     # appended to prompt_version when a user's guidance r
 def _reasoned[T: LLMRequest | ChatRequest](request: T, ref: ModelRef) -> T:
     effort = ref.reasoning_effort
     if effort is None:
-        return request
+        # Only GLM-5.3 and Kimi K3 refuse thinking off (openai_compatible raises); other models
+        # turn it off without an effort. For those two, thinking off means their lowest level.
+        always_thinks = ((ref.provider == "glm" and ref.model.startswith("glm-5.3"))
+                         or (ref.provider == "kimi" and ref.model.startswith("kimi-k3")))
+        if request.params.get(THINKING_PARAM) is not False or not always_thinks:
+            return request
+        from evowiki.llm.catalog import reasoning_levels
+
+        effort = reasoning_levels(ref.provider, ref.model)[0]
     if effort == "default":
         params = {k: v for k, v in request.params.items() if k not in (THINKING_PARAM, "reasoning_effort")}
         return request.model_copy(update={"params": params})
     params = {**request.params, "reasoning_effort": effort}
-    if params.get(THINKING_PARAM) is False:
+    if params.get(THINKING_PARAM) is False and ref.reasoning_effort is not None:
         from evowiki.llm.catalog import reasoning_levels
 
         levels = reasoning_levels(ref.provider, ref.model)
@@ -70,6 +78,8 @@ def _reasoned[T: LLMRequest | ChatRequest](request: T, ref: ModelRef) -> T:
         params[THINKING_PARAM] = effort not in ("none", "default")
     if ref.provider == "kimi" and ref.model.startswith("kimi-k3"):
         params.pop("temperature", None)  # fixed by the API, including compression requests
+    if params.get(THINKING_PARAM) is False and effort != "none":
+        params[THINKING_PARAM] = True
     params.setdefault(THINKING_PARAM, effort != "none")
     return request.model_copy(update={"params": params})
 

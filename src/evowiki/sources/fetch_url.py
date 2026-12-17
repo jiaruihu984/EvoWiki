@@ -2,7 +2,9 @@
 summarising model call). SSRF guard in two layers: the URL's host must resolve only to public
 addresses, and the socket's actual peer must be public too (stops DNS rebinding) - checked on the
 bare TCP connection, before a single request or TLS byte is written. Redirects are followed by
-hand and re-checked; no system proxy (the peer would always be the proxy); http/https only."""
+hand and re-checked; http/https only. With a system / environment proxy configured (desktop users
+behind one), the request goes through it: the target host is still resolved and judged public
+first, but the peer is the proxy the user configured, so the peer check does not apply."""
 
 import http.client
 import ipaddress
@@ -36,6 +38,9 @@ DEFAULT_PORTS = frozenset({80, 443, 8080, 8443})
 TEXT_TYPES = ("text/html", "application/xhtml+xml", "text/plain", "text/markdown",
               "application/json")
 REDIRECTS = {301, 302, 303, 307, 308}
+REFUSED = {401, 403, 407, 429, 451}
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/131.0.0.0 Safari/537.36")
 TRUNCATED_NOTE = "\n（页面过大，只读了前 2 MB）"
 _BAD_SUFFIXES = (".localhost", ".local", ".internal")
 # Legacy inet_aton spellings (2130706433, 0x7f.1, 0177.0.0.1, 127.1): the OS resolver turns them
@@ -54,7 +59,12 @@ class UrlBlocked(Exception):
 
 
 class FetchError(Exception):
-    pass
+    """`kind`: "timeout", "refused" (the site said 401/403/429...), "unsupported" (content type)
+    or "failed" (anything else)."""
+
+    def __init__(self, message: str, kind: str = "failed"):
+        super().__init__(message)
+        self.kind = kind
 
 
 def _resolve(host: str) -> Sequence[str]:
@@ -141,12 +151,18 @@ def _peer_allowed(ip: str) -> bool:
     return ip_allowed(ip)
 
 
-def _guarded_connections(connect_host: Callable[[str], str] | None):
+def _guarded_connections(connect_host: Callable[[str], str] | None,
+                         proxies: frozenset[tuple[str, int]]):
     def open_socket(conn: http.client.HTTPConnection) -> None:
         # Our own dial instead of HTTPConnection.connect: that one would write a CONNECT line
-        # (proxy tunnel) before we could look at the peer. Proxies are disabled anyway.
-        if getattr(conn, "_tunnel_host", None):
-            raise UrlBlocked("不允许经代理连接")
+        # (proxy tunnel) before we could look at the peer.
+        if getattr(conn, "_tunnel_host", None) or (conn.host, conn.port) in proxies:
+            # through the user's proxy: the target was judged public by check_url already
+            conn.sock = socket.create_connection((conn.host, conn.port), conn.timeout,
+                                                 conn.source_address)
+            if conn._tunnel_host:
+                conn._tunnel()
+            return
         target = conn.host if connect_host is None else connect_host(conn.host)
         sock = socket.create_connection((target, conn.port), conn.timeout,
                                        conn.source_address)
@@ -167,7 +183,8 @@ def _guarded_connections(connect_host: Callable[[str], str] | None):
     class Https(http.client.HTTPSConnection):
         def connect(self) -> None:
             open_socket(self)                       # TCP only; TLS starts after the check
-            self.sock = self._context.wrap_socket(self.sock, server_hostname=self.host)
+            self.sock = self._context.wrap_socket(
+                self.sock, server_hostname=self._tunnel_host or self.host)
 
     return Http, Https
 
@@ -180,20 +197,35 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _proxy_endpoints(proxies: dict[str, str]) -> frozenset[tuple[str, int]]:
+    out = set()
+    for scheme in ("http", "https"):
+        if scheme in proxies:
+            parts = urlsplit(proxies[scheme] if "://" in proxies[scheme]
+                             else f"http://{proxies[scheme]}")
+            if parts.hostname:
+                out.add((parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)))
+    return frozenset(out)
+
+
 class UrlFetcher:
-    """The real fetcher. `allowed_ports=None` and `connect_host` exist for tests only: no port
-    limit (loopback test servers use random ports), and a host → dial-address map that simulates
-    DNS changing its answer after the pre-check."""
+    """The real fetcher. `proxies=None` reads the system / environment proxy (urllib's
+    getproxies, NO_PROXY honoured); `{}` means direct. `allowed_ports=None` and `connect_host`
+    exist for tests only: no port limit (loopback test servers use random ports), and a host →
+    dial-address map that simulates DNS changing its answer after the pre-check."""
 
     def __init__(self, *, resolve: Resolver = _resolve,
                  allowed_ports: frozenset[int] | None = DEFAULT_PORTS,
-                 max_bytes: int = 2_000_000, timeout: float = 10.0, max_redirects: int = 3,
+                 max_bytes: int = 2_000_000, timeout: float = 10.0, max_redirects: int = 8,
                  connect_host: Callable[[str], str] | None = None,
-                 accept: tuple[str, ...] = TEXT_TYPES):
+                 accept: tuple[str, ...] = TEXT_TYPES,
+                 proxies: dict[str, str] | None = None):
         self._resolve, self._ports = resolve, allowed_ports
         self._accept = accept
         self._max, self._timeout, self._redirects = max_bytes, timeout, max_redirects
-        http_cls, https_cls = _guarded_connections(connect_host)
+        proxies = urllib.request.getproxies() if proxies is None else proxies
+        proxies = {k: v for k, v in proxies.items() if k in ("http", "https", "no")}
+        http_cls, https_cls = _guarded_connections(connect_host, _proxy_endpoints(proxies))
 
         class H(urllib.request.HTTPHandler):
             def http_open(self, req):
@@ -203,18 +235,18 @@ class UrlFetcher:
             def https_open(self, req):
                 return self.do_open(https_cls, req, context=self._context)
 
-        # A bare OpenerDirector: no ProxyHandler from the environment (ProxyHandler({}) is the
-        # explicit "none"), no FTP/file/data handlers, no automatic redirects, no cookies.
+        # A bare OpenerDirector: only the given proxies, no FTP/file/data handlers, no automatic
+        # redirects, no cookies.
         self._opener = urllib.request.OpenerDirector()
-        for h in (urllib.request.ProxyHandler({}), H(), S(), _NoRedirect(),
+        for h in (urllib.request.ProxyHandler(proxies), H(), S(), _NoRedirect(),
                   urllib.request.HTTPDefaultErrorHandler(), urllib.request.HTTPErrorProcessor(),
                   urllib.request.UnknownHandler()):
             self._opener.add_handler(h)
 
     def _open(self, url: str) -> Any:
         req = urllib.request.Request(url, headers={
-            "User-Agent": "EvoWiki-Assistant/1",
-            "Accept": ",".join(self._accept)})
+            "User-Agent": USER_AGENT,
+            "Accept": ",".join(self._accept) + ",*/*;q=0.8"})
         try:
             return self._opener.open(req, timeout=self._timeout)
         except urllib.error.HTTPError:
@@ -222,7 +254,11 @@ class UrlFetcher:
         except urllib.error.URLError as e:
             if isinstance(e.reason, UrlBlocked):
                 raise e.reason from None
+            if isinstance(e.reason, TimeoutError):
+                raise FetchError("连接超时", "timeout") from None
             raise FetchError(f"连接失败：{type(e.reason).__name__}") from None
+        except TimeoutError:
+            raise FetchError("连接超时", "timeout") from None
         except (OSError, http.client.HTTPException, ValueError) as e:
             raise FetchError(f"连接失败：{type(e).__name__}") from None
 
@@ -240,7 +276,9 @@ class UrlFetcher:
                 chunks.append(chunk)
                 size += len(chunk)
                 if time.monotonic() > deadline:
-                    raise FetchError("读取超时")
+                    raise FetchError("读取超时", "timeout")
+        except TimeoutError:
+            raise FetchError("读取超时", "timeout") from None
         except (OSError, http.client.HTTPException) as e:
             raise FetchError(f"读取中断：{type(e).__name__}") from None
         return b"".join(chunks)
@@ -256,11 +294,12 @@ class UrlFetcher:
                 if e.code in REDIRECTS and location:
                     current = check_url(urljoin(current, location), self._resolve, self._ports)
                     continue
-                raise FetchError(f"HTTP {e.code}") from None
+                raise FetchError(f"HTTP {e.code}",
+                                 "refused" if e.code in REFUSED else "failed") from None
             with resp:
                 ctype = resp.headers.get("Content-Type", "")
                 if ctype.split(";")[0].strip().lower() not in self._accept:
-                    raise FetchError(f"不支持的内容类型 {ctype or '未知'}")
+                    raise FetchError(f"不支持的内容类型 {ctype or '未知'}", "unsupported")
                 body = self._read(resp)
             return Fetched(final_url=current, content_type=ctype, body=body[:self._max],
                            truncated=len(body) > self._max)

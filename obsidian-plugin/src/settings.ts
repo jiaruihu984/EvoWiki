@@ -1,6 +1,5 @@
 import { tr } from "./i18n/index";
 import { validateNotesFolder } from "./notes/note-format";
-import { parseLocalSetup, type LocalSetupMetadata } from "./local-setup";
 
 export interface EvoWikiSettings {
   serverUrl: string; userId: string; allowSelectionContext: boolean;
@@ -32,7 +31,8 @@ export interface PluginData {
   profilePaths?: Record<string, string>;
   /** JSON [serverUrl, userId] → independent vault root; never evicted while its files exist. */
   noteFolders?: Record<string, string>;
-  localSetup?: LocalSetupMetadata;
+  /** The launcher's helper entry, kept as stored (parseLocalSetup checks it at use): never dropped on load. */
+  localSetup?: unknown;
   /** UI bookmark per identity; no credentials or authoritative service settings. */
   setupSteps?: Record<string, string>;
   /** Last fully synced wiki event sequence per [serverUrl, userId]. */
@@ -74,7 +74,8 @@ export function normalizeServerUrl(input: string):
   let u: URL;
   try { u = new URL(input.trim()); } catch { return { ok: false, reason: tr("settings.reason.1") }; }
   if (u.protocol !== "http:" && u.protocol !== "https:") return { ok: false, reason: tr("settings.reason.2") };
-  return { ok: true, url: `${u.protocol}//${u.host}`, loopback: LOOPBACK.has(u.hostname) || u.hostname === "::1" };
+  // A reverse-proxy path prefix (https://host/evowiki) is part of the address; only trailing slashes go.
+  return { ok: true, url: `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, "")}`, loopback: LOOPBACK.has(u.hostname) || u.hostname === "::1" };
 }
 
 const obj = (x: unknown): Record<string, unknown> =>
@@ -102,7 +103,6 @@ export function loadPluginData(raw: unknown): PluginData {
   const setupSteps = recentStrings(r.setupSteps, MAX_PROFILE_BASES);
   const noteCursors = Object.fromEntries(Object.entries(obj(r.noteCursors))
     .filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isSafeInteger(entry[1]) && entry[1] >= 0));
-  const localSetup = parseLocalSetup(r.localSetup);
   const settings: EvoWikiSettings = {
     serverUrl: typeof s.serverUrl === "string" ? s.serverUrl : DEFAULT_SETTINGS.serverUrl,
     userId: typeof s.userId === "string" ? s.userId : DEFAULT_SETTINGS.userId,
@@ -114,7 +114,7 @@ export function loadPluginData(raw: unknown): PluginData {
     ...(r.bootstrapLanguage === "zh" || r.bootstrapLanguage === "en" ? { bootstrapLanguage: r.bootstrapLanguage } : {}),
     ...(Object.keys(profilePaths).length ? { profilePaths } : {}),
     ...(Object.keys(noteFolders).length ? { noteFolders } : {}),
-    ...(localSetup ? { localSetup } : {}),
+    ...(r.localSetup !== undefined ? { localSetup: r.localSetup } : {}),
     ...(Object.keys(setupSteps).length ? { setupSteps } : {}),
     ...(Object.keys(noteCursors).length ? { noteCursors } : {}),
     goalRuns: recentStrings(r.goalRuns, MAX_GOAL_RUNS),

@@ -44,7 +44,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--unsafe-expose", action="store_true",
                    help="allow a non-loopback host although v1 has NO authentication")
     sub.add_parser("status", help="DB, content, embeddings, LLM config (key set/unset only)")
-    sub.add_parser("prepare", help="install/check Chromium and register missing built-in components")
+    sub.add_parser("prepare", help="install/check Chromium and register missing built-in components "
+                                   "(a missing browser is reported, never fatal)")
     return p
 
 
@@ -134,21 +135,18 @@ def _run_services(args, env, clock) -> int:
     from evowiki.llm import live_models
     from evowiki.service.deps import build_services  # imports FastAPI only when needed
 
-    env = live_models.write(env, Path(".evowiki-run/cache/live-models.json"))
+    env, _ = live_models.write(env, live_models.DEFAULT_FILE)
     if live_models.ENV in env:   # code that reads os.environ sees the same catalog
         os.environ[live_models.ENV] = env[live_models.ENV]
     try:
-        _ensure_browser()
         svc = build_services(env, clock=clock)
-    except RuntimeError as exc:  # browser/GPU preflight or service wiring failed
+    except RuntimeError as exc:  # GPU preflight or service wiring failed
         print(f"{args.cmd} failed: {exc}", file=sys.stderr)
         return 1
     try:
         import uvicorn
 
         from evowiki.service.app import create_app
-
-        _initialize_library(svc.pool)
 
         if env.get("EVOWIKI_BOT") != "off":
             try:
@@ -157,7 +155,9 @@ def _run_services(args, env, clock) -> int:
                 print(f"serve failed: the Bot could not start ({exc}); fix it or set "
                       "EVOWIKI_BOT=off to run without it.", file=sys.stderr)
                 return 1
-        uvicorn.run(create_app(svc), host=args.host, port=args.port)
+        # --unsafe-expose: a wildcard bind is reached by addresses we can't list, a specific one by its own
+        exposed = () if is_loopback(args.host) else ("*",) if args.host in ("0.0.0.0", "::") else (args.host,)
+        uvicorn.run(create_app(svc, exposed), host=args.host, port=args.port)
         return 0
     except RuntimeError as exc:
         print(f"serve failed: {exc}", file=sys.stderr)
@@ -190,25 +190,28 @@ def _initialize_library(pool) -> None:
                 raise RuntimeError("内置组件检查失败：" + "；".join(f"{r.component_id}: {r.error}" for r in failed))
 
 
-def _ensure_browser() -> None:
-    """Check the actual runtime interpreter's browser before any paid work can begin."""
+def _ensure_browser() -> str | None:
+    """Install or complete Chromium for the render check (`prepare`, before the backend starts);
+    why it is unavailable, or None. Without it interactive blocks fail their render check and
+    pages are written without them: the backend still starts."""
     try:
         from playwright.sync_api import sync_playwright
-    except ImportError as exc:
-        raise RuntimeError("缺少渲染依赖，请使用 EvoWiki-start.cmd 安装并启动") from exc
+    except ImportError:
+        return "缺少渲染依赖（uv sync --extra deep）"
     # The Chromium executable can exist while a previous download left its headless
     # shell or other required components missing. The official installer checks the
     # whole bundle and reuses complete downloads without network access.
     log.info("正在检查并补全 Chromium 运行组件（已安装的组件会复用）")
     result = subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"], check=False)
     if result.returncode != 0:
-        raise RuntimeError("Chromium 安装失败，请检查网络后重新启动")
+        return "Chromium 下载失败"
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
             browser.close()
-    except Exception as exc:
-        raise RuntimeError(f"Chromium 无法启动：{exc}") from exc
+    except Exception as exc:  # noqa: BLE001 - reported, the backend starts without the render check
+        return f"Chromium 无法启动：{exc}"
+    return None
 
 
 def _add_bot_hook(svc, clock) -> None:
@@ -247,9 +250,11 @@ def _add_bot_hook(svc, clock) -> None:
 def _run(args, pool, env, clock) -> int:
     match args.cmd:
         case "prepare":
-            _ensure_browser()
-            _initialize_library(pool)
-            print("浏览器与内置组件已就绪")
+            if problem := _ensure_browser():
+                print(f"交互组件暂不可用：{problem}。检查网络后重新启动服务即可补全", file=sys.stderr)
+            else:
+                _initialize_library(pool)
+                print("浏览器与内置组件已就绪")
         case "import-content":
             with pool.connection() as conn:
                 cv = import_snapshot_file(conn, args.path, clock())

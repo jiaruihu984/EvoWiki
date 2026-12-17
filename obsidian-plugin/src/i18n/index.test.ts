@@ -73,3 +73,9 @@ it("bundled setup copy has English coverage without untranslated system text", (
  const setup = Object.keys(chinese).filter((key) => key.startsWith("setup.")); expect(setup.length).toBeGreaterThan(60);
  for (const key of setup) { expect(english[key], key).toBeTruthy(); expect(english[key], key).not.toMatch(/\p{Script=Han}/u); }
 });
+it("Chinese copy names the action: no bare 进入 / 加上 labels, no 加一块 / 在这些地方用着", () => {
+  for (const [key, value] of Object.entries({ ...zh, ...extraZh } as Record<string, string>)) {
+    expect(["进入", "加上"], key).not.toContain(value.trim());
+    expect(value, key).not.toMatch(/加一块|在这些地方用着/);
+  }
+});

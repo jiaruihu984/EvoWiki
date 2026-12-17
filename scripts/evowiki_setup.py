@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from io import StringIO
 from pathlib import Path
@@ -15,23 +16,30 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from dotenv.parser import parse_stream
+from envfile import parse_stream
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 from evowiki.file_lock import file_lock
+from evowiki.llm import live_models
 from evowiki.llm.catalog import PROVIDERS, configured, model_specs, reasoning_levels
 from evowiki.llm.live_models import is_chat_model_id, model_id
-from evowiki.llm.prices import load_prices
+from evowiki.llm.prices import PriceTable, load_prices
 
 FIELDS = {"op", "expected_revision", "language", "provider", "api_key", "clear_key",
           "base_url", "model", "models", "prices_file", "forge_enabled", "backup_directory", "backup_keep"}
 
 
+MAX_MODELS_RESPONSE = 8 * 1024 * 1024   # aggregators (OpenRouter) list thousands of models
+
+
 class SetupError(RuntimeError):
-    def __init__(self, code, field="configuration"):
+    """`detail`: what the command line prints after the code (a path, a line, a key name); never
+    on the wire and never a value."""
+
+    def __init__(self, code, field="configuration", detail=""):
         self.code, self.field = code, field
-        super().__init__(code)
+        super().__init__(f"{code}: {detail}" if detail else code)
 
 
 def validate_url(address: str) -> None:
@@ -66,10 +74,10 @@ def discover_models(request: dict, env: dict[str, str]) -> dict:
     key = draft.get(spec.key_env, "")
     if not key:
         raise SetupError("required", "api_key")
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "application/json", "User-Agent": live_models.USER_AGENT}
     if name == "anthropic":
         headers.update({"x-api-key": key, "anthropic-version": "2023-06-01"})
-        endpoint = address.rstrip("/") + "/v1/models"
+        endpoint = address.rstrip("/").removesuffix("/v1") + "/v1/models"
     else:
         headers["Authorization"] = "Bearer " + key
         endpoint = address.rstrip("/") + "/models"
@@ -89,16 +97,16 @@ def discover_models(request: dict, env: dict[str, str]) -> dict:
             with opener.open(Request(url, headers=headers), timeout=min(10, remaining)) as result:
                 chunks = []
                 size = 0
-                while size <= 524288:
+                while size <= MAX_MODELS_RESPONSE:
                     if time.monotonic() >= deadline:
                         raise SetupError("models_timeout", "models")
-                    chunk = result.read1(min(65536, 524289 - size))
+                    chunk = result.read1(min(65536, MAX_MODELS_RESPONSE + 1 - size))
                     if not chunk:
                         break
                     chunks.append(chunk)
                     size += len(chunk)
                 payload = b"".join(chunks)
-            if len(payload) > 524288:
+            if len(payload) > MAX_MODELS_RESPONSE:
                 raise SetupError("models_invalid_response", "models")
             page = json.loads(payload)
         except HTTPError as exc:
@@ -121,7 +129,7 @@ def discover_models(request: dict, env: dict[str, str]) -> dict:
             if (not isinstance(model, str) or not model or len(f"{name}/{model}") > 256
                     or any(c.isspace() or c in ",\x00" for c in model)
                     or any(secret and secret in model for secret in secrets)):
-                raise SetupError("models_invalid_response", "models")
+                continue   # one unusable ID does not void the list
             models[model] = None
         more = page.get("has_more", False)
         if not isinstance(more, bool) or (name == "anthropic" and "has_more" not in page):
@@ -162,24 +170,31 @@ def revision(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def ensure_integrity(root: Path) -> None:
-    marker = root / ".evowiki-run" / "setup-write.json"
-    if marker.exists():
-        raise SetupError("interrupted_write")
-
-
 def parse_config(raw: bytes) -> dict[str, str]:
     try:
         text = raw.decode("utf-8")
-        bindings = list(parse_stream(StringIO(text)))
-        if any(b.error or (b.key and b.value is None) for b in bindings):
-            raise ValueError
-        keys = [b.key for b in bindings if b.key]
-        if len(keys) != len(set(keys)):
-            raise ValueError
-        return {b.key: b.value for b in bindings if b.key}
-    except (UnicodeError, ValueError):
-        raise SetupError("invalid_env") from None
+    except UnicodeError:
+        raise SetupError("invalid_env", detail=".env is not UTF-8") from None
+    bindings = list(parse_stream(StringIO(text)))
+    seen: dict[str, int] = {}
+    for b in bindings:
+        line = b.original.line
+        if b.error or (b.key and b.value is None):
+            raise SetupError("invalid_env", detail=f".env line {line} cannot be read" + (f" ({b.key})" if b.key else ""))
+        if b.key in seen:
+            raise SetupError("invalid_env", detail=f".env line {line} sets {b.key} again (first on line {seen[b.key]})")
+        if b.key:
+            seen[b.key] = line
+    return {b.key: b.value for b in bindings if b.key}
+
+
+def duplicate_keys(raw: bytes) -> set[str]:
+    try:
+        bindings = list(parse_stream(StringIO(raw.decode("utf-8"))))
+    except UnicodeError:
+        return set()
+    keys = [b.key for b in bindings if b.key and not b.error]
+    return {k for k in keys if keys.count(k) > 1}
 
 
 def repair_metadata(raw: bytes) -> dict[str, str]:
@@ -196,7 +211,7 @@ def repair_metadata(raw: bytes) -> dict[str, str]:
     return recovered
 
 
-def validate(env: dict[str, str], root: Path, *, require_prices: bool = True) -> None:
+def validate(env: dict[str, str], root: Path) -> None:
     try:
         keep = int(env.get("EVOWIKI_BACKUP_KEEP", "14"))
         if not 1 <= keep <= 365:
@@ -214,25 +229,37 @@ def validate(env: dict[str, str], root: Path, *, require_prices: bool = True) ->
                 and (not address or not env.get(spec.model_env))):
             raise SetupError("required", "base_url" if not address else "model")
     try:
-        specs = model_specs(env)
+        model_specs(env)
     except ValueError:
         raise SetupError("invalid_model", "model") from None
-    try:
-        prices = load_prices()
-        if custom := env.get("EVOWIKI_PRICES_FILE"):
-            path = Path(custom)
-            path = (path if path.is_absolute() else root / path).resolve()
-            if root.resolve() not in path.parents or path.suffix.lower() != ".toml":
+    prices(env, root)
+
+
+def prices(env: dict[str, str], root: Path) -> PriceTable:
+    """The table the backend prices with: the last discovered LiteLLM prices, then prices.toml,
+    then EVOWIKI_PRICES_FILE (any readable .toml; relative to the checkout)."""
+    cache = root / live_models.DEFAULT_FILE
+    table = live_models.live_prices({live_models.ENV: str(cache)} if cache.is_file() else {})
+    table = table.overlay(load_prices())
+    if custom := env.get("EVOWIKI_PRICES_FILE"):
+        path = Path(custom)
+        path = path if path.is_absolute() else root / path
+        try:
+            if path.suffix.lower() != ".toml":
                 raise ValueError
-            prices = prices.overlay(load_prices(path))
-    except (OSError, ValueError):
-        raise SetupError("invalid_prices", "prices_file") from None
-    for model in specs:
-        if require_prices and configured(model.provider, env) and prices.price(model.provider, model.model) is None:
-            raise SetupError("missing_price", "model")
+            table = table.overlay(load_prices(path))
+        except (OSError, ValueError):
+            raise SetupError("invalid_prices", "prices_file", detail=str(path)) from None
+    return table
 
 
-def summary(env: dict[str, str]) -> dict:
+def summary(env: dict[str, str], root: Path | None = None) -> dict:
+    """`priced` per provider: its selected model has a price (None when unknown: no root, or the
+    price file cannot be read); an unpriced model records tokens with no cost."""
+    try:
+        table = prices(env, root) if root is not None else None
+    except SetupError:
+        table = None
     secrets = [env.get(spec.key_env, "") for spec in PROVIDERS.values()]
     def public(value: str) -> str:
         return "" if any(secret and secret in value for secret in secrets) else value
@@ -257,6 +284,8 @@ def summary(env: dict[str, str]) -> dict:
             "providers": [{"id": name, "provider_name": s.name, "configured": configured(name, env),
                            "base_url": endpoint(env.get(s.base_url_env) or s.base_url),
                            "model": public(env.get(s.model_env) or s.default_model),
+                           "priced": None if table is None or not (env.get(s.model_env) or s.default_model)
+                           else table.price(name, env.get(s.model_env) or s.default_model) is not None,
                            "models": [public(v.strip()) for v in env.get(s.models_env, "").split(",") if v.strip()]}
                           for name, s in PROVIDERS.items()]}
 
@@ -328,6 +357,8 @@ def render(raw: bytes, updates: dict[str, str]) -> bytes:
     for line in lines:
         match = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
         key = match[1] if match else None
+        if key in updates and key not in remaining:
+            continue   # a later duplicate of a key just written: the written value wins
         if key in remaining:
             value = remaining.pop(key).replace("\\", "\\\\").replace("'", "\\'")
             # Keep comments outside quoted values, including on edited settings.
@@ -353,6 +384,28 @@ def render(raw: bytes, updates: dict[str, str]) -> bytes:
         value = value.replace("\\", "\\\\").replace("'", "\\'")
         out.append(f"{key}='{value}'\n")
     return "".join(out).encode("utf-8")
+
+
+def write_atomic(path: Path, payload: bytes) -> None:
+    """Replace the file whole (temp file in the same directory, fsync, os.replace): an
+    interrupted write leaves the old file or the new one, never a mix. Called under setup.lock:
+    a temp file left by a killed earlier write is removed first."""
+    for stale in path.parent.glob(".env.*.part"):
+        stale.unlink(missing_ok=True)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".env.", suffix=".part")
+    try:
+        if os.name != "nt":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as part:
+            part.write(payload)
+            part.flush()
+            os.fsync(part.fileno())
+        try:
+            os.replace(name, path)
+        except PermissionError as exc:   # another program holds .env open (an editor, antivirus)
+            raise SetupError("configuration_unavailable", detail=str(path)) from exc
+    finally:
+        Path(name).unlink(missing_ok=True)
 
 
 def runtime(root: Path, op: str) -> dict:
@@ -385,21 +438,22 @@ def handle(request: dict, root: Path = ROOT, control=runtime) -> dict:
         raw = path.read_bytes() if path.exists() else b""
         response.update(revision=revision(raw))
         if request["op"] == "models":
-            ensure_integrity(root)
             catalog = discover_models(request, repair_metadata(raw))
             response.update(ok=True, code="ok", model_catalog=catalog)
             return response
         if request["op"] == "status":
             response.update(**summary(repair_metadata(raw)))
-        ensure_integrity(root)
         try:
             env = parse_config(raw)
         except SetupError:
             if request["op"] == "status":
                 raise
-            # Only supplied fixed fields can be repaired. All other lines survive and
-            # the complete candidate must be valid; unknown broken lines fail closed.
-            updates = proposed(request, repair_metadata(raw), root)
+            # Only supplied fixed fields can be repaired, plus duplicated keys (kept at the
+            # value the backend reads: the last one). All other lines survive and the
+            # complete candidate must be valid; unknown broken lines fail closed.
+            repaired = repair_metadata(raw)
+            updates = {**{k: repaired[k] for k in duplicate_keys(raw) if k in repaired},
+                       **proposed(request, repaired, root)}
             env = parse_config(render(raw, updates))
         if request["op"] == "status":
             response.update(**summary(env))
@@ -407,9 +461,11 @@ def handle(request: dict, root: Path = ROOT, control=runtime) -> dict:
             if set(request) - {"op", "language"}:
                 raise SetupError("invalid_request")
             validate(env, root)
-            response.update(**summary(env))
+            response.update(**summary(env, root))
         else:
-            updates = proposed(request, env, root)
+            dupes = duplicate_keys(raw)
+            repaired = repair_metadata(raw)
+            updates = {**{k: repaired[k] for k in dupes if k in repaired}, **proposed(request, env, root)}
             new = {**env, **updates}
             validate(new, root)
             if request["op"] == "apply":
@@ -420,40 +476,16 @@ def handle(request: dict, root: Path = ROOT, control=runtime) -> dict:
                 run.mkdir(exist_ok=True)
                 lock = run / "setup.lock"
                 with file_lock(lock):
-                    ensure_integrity(root)
                     if (path.read_bytes() if path.exists() else b"") != raw:
                         raise SetupError("revision_conflict", "expected_revision")
                     payload = render(raw, updates)
                     if parse_config(payload) != new:
                         raise SetupError("invalid_env")
-                    marker = run / "setup-write.json"
-                    # Exclusive byte lock on the sole secret file; no second plaintext copy.
-                    with path.open("r+b" if path.exists() else "w+b") as target:
-                        if os.name == "nt":
-                            import msvcrt
-                            msvcrt.locking(target.fileno(), msvcrt.LK_NBLCK, max(1, len(raw)))
-                        else:
-                            import fcntl
-                            fcntl.flock(target.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        if target.read() != raw:
-                            raise SetupError("revision_conflict", "expected_revision")
-                        with marker.open("w", encoding="utf-8") as marker_file:
-                            marker_file.write(json.dumps({"expected_hash": revision(payload)}))
-                            marker_file.flush()
-                            os.fsync(marker_file.fileno())
-                        target.seek(0)
-                        target.write(payload)
-                        target.truncate()
-                        target.flush()
-                        os.fsync(target.fileno())
-                        target.seek(0)
-                        if target.read() != payload or not os.path.samestat(path.stat(), os.fstat(target.fileno())):
-                            raise SetupError("interrupted_write")
-                    marker.unlink()
-                    response.update(revision=revision(payload), **summary(new))
+                    write_atomic(path, payload)
+                    response.update(revision=revision(payload), **summary(new, root))
                     response["restart"] = control(root, "restart") if restart["state"] == "running" else restart
             else:
-                response.update(**summary(new))
+                response.update(**summary(new, root))
         response.update(ok=True, code="ok")
     except BlockingIOError:
         response.update(code="setup_busy", errors=[{"field": "configuration", "code": "setup_busy"}])

@@ -22,7 +22,8 @@ import { KIND_LABEL, pageRanges, sourceProgressText, SOURCES_COPY } from "./sour
 /** The server's longest source title (`名称过长，最多 200 字`). */
 const TITLE_MAX = 200;
 
-const blockedFor = (s: WikiState): boolean => writeBlocked(s) || s.demo;
+/** A page being written does not block sources (sources-controller `blocked`). */
+const blockedFor = (s: WikiState): boolean => writeBlocked(s.busy?.what === "organize" ? { ...s, busy: null } : s) || s.demo;
 
 /** app.js `srcStatus` ("" for a source read in full: the card says nothing then). */
 export function statusText(x: SourceOut, p: SourceProgress | null | undefined): string {

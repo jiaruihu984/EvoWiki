@@ -339,7 +339,8 @@ class Hidden:
     sessions: frozenset[str] = frozenset()
     messages: frozenset[tuple[str, str]] = frozenset()   # tainted turns: user msg + answers
     items: frozenset[str] = frozenset()
-    paused: bool = False
+    paused: bool = False        # a request is open: memory generation waits
+    unbounded: bool = False     # an open request's closure is not computed yet: every derived read hides
 
     def __bool__(self) -> bool:
         return bool(self.paused or self.sessions or self.messages or self.items)
@@ -348,10 +349,10 @@ class Hidden:
         return session_id in self.sessions
 
     def episode(self, session_id: str, message_id: str) -> bool:
-        return self.paused or session_id in self.sessions or (session_id, message_id) in self.messages
+        return self.unbounded or session_id in self.sessions or (session_id, message_id) in self.messages
 
     def item(self, item: Any) -> bool:
-        if self.paused or item.item_id in self.items or item.session_id in self.sessions:
+        if self.unbounded or item.item_id in self.items or item.session_id in self.sessions:
             return True
         return any(e.session_id is not None and (e.session_id in self.sessions or (
             e.message_id is not None and (e.session_id, e.message_id) in self.messages))
@@ -359,7 +360,7 @@ class Hidden:
 
     def memory_id(self, memory_id: str) -> bool:
         """`ep:<session>/<message>` or `item:<id>` (an item's session is not known here)."""
-        if self.paused:
+        if self.unbounded:
             return True
         if memory_id.startswith("item:"):
             return memory_id.removeprefix("item:") in self.items
@@ -373,15 +374,25 @@ NO_HIDDEN = Hidden()
 def hidden_of(conn, user_id: str) -> Hidden:
     """Hide uncertain derived reads immediately, without computing a closure on each read.
 
-    Other original conversations remain visible; model outputs are temporarily masked until
-    the indexed durable traversal and atomic deletion establish which ones are safe.
+    Other original conversations remain visible. While an open request's durable closure
+    (`forget_frontier`) is still being computed every model output is masked; once it is
+    complete (a request that failed after it included) only the turns, episodes and items it
+    reached are.
     """
-    rows = fetch_all(conn, "select session_id, item_id from forget_request where user_id = %s "
-                           "and state <> 'committed'", (user_id,))
+    rows = fetch_all(conn, "select r.request_id, r.session_id, r.item_id, "
+                           "  not exists (select 1 from forget_frontier f where f.request_id = r.request_id) "
+                           "  or exists (select 1 from forget_frontier f where f.request_id = r.request_id "
+                           "             and not f.expanded) as unbounded "
+                           "from forget_request r where r.user_id = %s and r.state <> 'committed'",
+                     (user_id,))
     suppressed = [r["node"] for r in fetch_all(
         conn, "select distinct node from memory_suppression_closure where user_id=%s", (user_id,))]
     if not rows and not suppressed:
         return NO_HIDDEN
+    bounded = [r["request_id"] for r in rows if not r["unbounded"]]
+    if bounded:
+        suppressed += [r["node"] for r in fetch_all(
+            conn, "select distinct node from forget_frontier where request_id = any(%s)", (bounded,))]
     turn_keys = [n.removeprefix("turn:") for n in suppressed if n.startswith("turn:")]
     messages = {tuple(n.removeprefix("message:").split("/", 1)) for n in suppressed
                 if n.startswith("message:")}
@@ -392,13 +403,14 @@ def hidden_of(conn, user_id: str) -> Hidden:
                   messages=frozenset(messages),
                   items=frozenset({r["item_id"] for r in rows if r["item_id"]}
                                   | {n.removeprefix("item:") for n in suppressed
-                                     if n.startswith("item:")}), paused=bool(rows))
+                                     if n.startswith("item:")}),
+                  paused=bool(rows), unbounded=any(r["unbounded"] for r in rows))
 
 
 def mask_entries(entries: Sequence[Entry], hidden: Hidden) -> list[Entry]:
     """A session's entries as reads see them while a request is open: the tainted turns' answers
     and tool results read as they will after the delete; the learner's words stay."""
-    if not hidden.paused and not hidden.messages:
+    if not hidden.unbounded and not hidden.messages:
         return list(entries)
     out: list[Entry] = []
     current: str | None = None
@@ -407,11 +419,11 @@ def mask_entries(entries: Sequence[Entry], hidden: Hidden) -> list[Entry]:
         if e.type == "user":
             current = p.get("message_id")
         mids = {current, p.get("message_id")} if e.type == "assistant" else {p.get("message_id")}
-        if e.type in ("assistant", "tool") and (hidden.paused or any(
+        if e.type in ("assistant", "tool") and (hidden.unbounded or any(
                 (e.session_id, m) in hidden.messages for m in mids)):
             p = _redacted(e.type, p, frozenset())
             e = e.model_copy(update={"payload": p})
-        if e.type == "compaction" and (hidden.paused or any(
+        if e.type == "compaction" and (hidden.unbounded or any(
                 sid == e.session_id for sid, _ in hidden.messages)):
             continue  # fold original turns again rather than reuse an unsafe compaction
         out.append(e)

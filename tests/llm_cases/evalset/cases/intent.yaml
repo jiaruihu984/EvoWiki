@@ -6,7 +6,7 @@
   topic: 贝叶斯
   world: r1
   source:
-    ref: docs/audit/2026-11-04/assistant.md 工具逐个结果：new_goal「我想学贝叶斯定理」修前当场开讲（没开目标）
+    ref: audit/full-walk-2026-11-04:docs/audit/2026-11-04/assistant.md 工具逐个结果：new_goal「我想学贝叶斯定理」修前当场开讲（没开目标）
     failed: 当场开讲，没有调 new_goal
   steps:
   - say: 我想学贝叶斯定理
@@ -61,7 +61,7 @@
   topic: 渗流
   world: r1
   source:
-    ref: docs/audit/2026-11-04/assistant.md 工具逐个结果：propose_page_edit「第一段改短」触发；改写请求要走草稿
+    ref: audit/full-walk-2026-11-04:docs/audit/2026-11-04/assistant.md 工具逐个结果：propose_page_edit「第一段改短」触发；改写请求要走草稿
   steps:
   - say: 把这页第一节写得再细一点
     page: 度与度分布
@@ -86,7 +86,7 @@
   topic: 渗流
   world: r1
   source:
-    ref: docs/audit/2026-11-04/assistant.md 工具逐个结果：add_practice「加几道练习题」触发（首次猜错 id）
+    ref: audit/full-walk-2026-11-04:docs/audit/2026-11-04/assistant.md 工具逐个结果：add_practice「加几道练习题」触发（首次猜错 id）
   purposes:
   - assistant.turn
   - deep.write

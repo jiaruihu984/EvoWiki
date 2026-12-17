@@ -6,7 +6,7 @@
 import { assetIdsIn, evouiAssetIdsIn, imageAssetIdsIn } from "../embed/assets";
 import { toWikiNoteInput } from "../note-input";
 import { skeleton } from "../writes-watcher";
-import type { NoteSync, WikiNoteInput } from "../note-port";
+import { NoteClaimConflict, type NoteSync, type WikiNoteInput } from "../note-port";
 import { ApiError } from "../../api/errors";
 import { type ChangeOut, type PageOut } from "../schema";
 import type { FileOut } from "../schema";
@@ -339,6 +339,7 @@ export class Notes {
         let completed = false;
         if (!this.core.disposed && job.valid?.() !== false) {
           let ns: NoteSyncState;
+          let claimConflict: NoteClaimConflict | null = null;
           try {
             // A streamed write leaves the note to the full sync that follows (its text is not the page yet).
             const up = job.partial ? { input: job.input } : await this.takeHandEdit(sync, job.input, false, false, job.valid);
@@ -352,6 +353,7 @@ export class Notes {
           } catch (e) {
             // A5: nothing was written; show it, do not retry. A page not shown has no sync line: log it.
             ns = { kind: "error" };
+            if (e instanceof NoteClaimConflict) claimConflict = e;
             const shown = this.core.state.page;
             if (shown.kind !== "open" || shown.page.page_id !== job.pageId) console.warn("EvoWiki wiki: note sync failed", e);
             if (this.lastSynced.get(job.pageId) === job.json) this.lastSynced.delete(job.pageId);
@@ -364,7 +366,7 @@ export class Notes {
           completed = ns.kind === "done" && !["backup_failed", "move_failed", "superseded", "dirty"].includes(ns.result);
           if (!this.syncQueue.has(job.pageId)) this.core.patchView(job.pageId, () => ({ noteSync: ns }));
           // the page has no status area of its own any more (the note is the page): a failed write says so here
-          if (ns.kind === "error") this.core.deps.notice?.(WIKI_COPY.noteSyncFailed);
+          if (ns.kind === "error") this.core.deps.notice?.(claimConflict ? WIKI_COPY.noteClaimConflict(claimConflict.paths) : WIKI_COPY.noteSyncFailed);
         }
         if (!completed && this.lastSynced.get(job.pageId) === job.json) this.lastSynced.delete(job.pageId);
         for (const w of job.waiters) w(completed);

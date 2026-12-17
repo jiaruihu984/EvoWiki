@@ -249,7 +249,7 @@ def test_harness_off_is_never_due_but_a_manual_round_runs(pool):
 def test_no_judge_for_the_writer_family_skips_before_anything_runs(pool):
     env = Env(pool, judges=JudgeConfigs(deepseek=None, anthropic=None))
     r = env.run()
-    assert r.status == "skipped" and "DeepSeek" in r.reason
+    assert r.status == "skipped" and "评审模型" in r.reason
     (row,) = env.rounds()
     assert (row.status, row.reason, row.cost) == ("skipped", r.reason, 0.0)
     assert env.selected == 0 and env.improver.seen == [] and env.replay.calls == []

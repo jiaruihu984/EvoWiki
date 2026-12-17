@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, OfflineError } from "./errors";
-import { EvoWikiClient, type HttpRequest, type JsonTransport } from "./client";
+import { EvoWikiClient, type HttpRequest, type JsonTransport, versionCheck } from "./client";
 
 const cfg = () => ({ baseUrl: "http://127.0.0.1:8000", userId: "jerry" });
 const client = (t: JsonTransport): EvoWikiClient => new EvoWikiClient(cfg, t, "0.1.1");
@@ -46,14 +46,24 @@ describe("server readiness before account access", () => {
   });
 
   it.each([
-    [{ version: "0.1.0" }, "EvoWiki 服务是 0.1.0，插件是 0.1.1。请右键托盘图标，点击「更新 EvoWiki」"],
+    [{ version: "0.0.9" }, "EvoWiki 服务是 0.0.9，插件是 0.1.1。请右键托盘图标，点击「更新 EvoWiki」"],
     [{ version: "0.2.0" }, "插件是 0.1.1，EvoWiki 服务是 0.2.0。请右键托盘图标，点击「重启服务」，然后重启 Obsidian"],
-    [{ version: "0.1.10" }, "插件是 0.1.1，EvoWiki 服务是 0.1.10。请右键托盘图标，点击「重启服务」，然后重启 Obsidian"],
+    [{ version: "1.0.0-beta.1" }, "插件是 0.1.1，EvoWiki 服务是 1.0.0-beta.1。请右键托盘图标，点击「重启服务」，然后重启 Obsidian"],
     [{ protocol_version: 3 }, "EvoWiki 服务版本低于插件 0.1.1。请右键托盘图标，点击「停止服务并退出」，在 EvoWiki 目录运行 git pull --ff-only，然后重新打开 EvoWiki.exe"],
   ])("a service of another release (%j) names both versions and the fix, before readiness or account operations", async (health, detail) => {
     const t = json(200, health);
     await expect(client(t).checkServer()).rejects.toMatchObject({ status: 409, code: "version_mismatch", detail });
     expect(t.calls.map((r) => r.url)).toEqual(["http://127.0.0.1:8000/health"]);
+  });
+
+  it.each(["0.1.0", "0.1.10", "0.1.1-beta.2"])("a patch or prerelease of the same major.minor (%s) only hints at an update", async (version) => {
+    const request = vi.fn((r: HttpRequest) => Promise.resolve({ status: 200, text: JSON.stringify(r.url.endsWith("/health") ? { version } : { ok: true }) }));
+    await expect(client({ request }).checkServer()).resolves.toContain(version);
+  });
+
+  it("off Windows the fix names no tray or exe", () => {
+    expect(versionCheck("0.0.9", "0.1.1", false)?.text).not.toMatch(/托盘|tray|\.exe/i);
+    expect(versionCheck(undefined, "0.1.1", false)?.text).not.toMatch(/托盘|tray|\.exe/i);
   });
 
   it("an unready server retains its actionable reason and does not retry itself", async () => {

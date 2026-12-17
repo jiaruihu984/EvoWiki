@@ -33,24 +33,29 @@ def test_official_installer_checks_whole_bundle_before_launch(monkeypatch, tmp_p
     commands = []
     monkeypatch.setattr(cli.subprocess, "run", lambda args, **kw: commands.append(args) or
                         SimpleNamespace(returncode=0))
-    cli._ensure_browser()
+    assert cli._ensure_browser() is None
     assert commands == [[sys.executable, "-m", "playwright", "install", "chromium"]]
     assert calls == ["launch", "close"]
 
 
-def test_failed_download_stops_before_browser_work(monkeypatch, tmp_path):
+def test_failed_download_is_reported_before_browser_work(monkeypatch, tmp_path):
     calls = browser(monkeypatch, tmp_path)
     monkeypatch.setattr(cli.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1))
-    with pytest.raises(RuntimeError, match="安装失败"):
-        cli._ensure_browser()
+    assert "下载失败" in cli._ensure_browser()
     assert calls == []
 
 
-def test_broken_browser_stops_startup(monkeypatch, tmp_path):
+def test_broken_browser_is_reported(monkeypatch, tmp_path):
     browser(monkeypatch, tmp_path, installed=True, launches=False)
     monkeypatch.setattr(cli.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=0))
-    with pytest.raises(RuntimeError, match="Chromium 无法启动"):
-        cli._ensure_browser()
+    assert "Chromium 无法启动" in cli._ensure_browser()
+
+
+def test_prepare_without_browser_skips_components_and_succeeds(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_ensure_browser", lambda: "Chromium 下载失败")
+    monkeypatch.setattr(cli, "_initialize_library", lambda pool: pytest.fail("needs the browser"))
+    assert cli._run(SimpleNamespace(cmd="prepare"), None, {}, None) == 0
+    assert "Chromium 下载失败" in capsys.readouterr().err
 
 
 def test_interrupted_bundle_with_chromium_present_can_finish_installing(monkeypatch, tmp_path):
@@ -72,5 +77,5 @@ def test_interrupted_bundle_with_chromium_present_can_finish_installing(monkeypa
 
     monkeypatch.setattr(cli.subprocess, "run", install)
     monkeypatch.setitem(sys.modules, "playwright.sync_api", SimpleNamespace(sync_playwright=playwright))
-    cli._ensure_browser()
+    assert cli._ensure_browser() is None
     assert calls == ["launch", "close"]

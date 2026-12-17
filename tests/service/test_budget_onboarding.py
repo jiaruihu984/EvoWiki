@@ -146,3 +146,5 @@ def test_unconfirmed_assistant_stream_explains_budget_without_a_provider_call(se
     with pytest.raises(BudgetNotConfirmed) as info:
         meter.check(Account(user_id=INFO.user_id, group='page'))
     assert error_payload(info.value) == {'code': 'refused', 'retryable': False, 'detail': error.detail}
+    from evowiki.service.app import _detail
+    assert '确认模型费用和使用预算' in _detail(info.value)    # JSON endpoints too, not 「没有权限」

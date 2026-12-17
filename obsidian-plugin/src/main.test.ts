@@ -56,7 +56,7 @@ it("the account check: GET /me on layout ready; an unknown user is registered on
     "resendOffline").mockResolvedValue();
   const me = vi.fn(() => Promise.reject(new ApiError(404, "unknown user")));
   const createUser = vi.fn(() => Promise.reject(new ApiError(422, "bad")));
-  const checkServer = vi.fn(() => Promise.resolve());
+  const checkServer = vi.fn(() => Promise.resolve(null));
   Object.assign((p as unknown as { client: object }).client, { me, createUser, checkServer });
   clearEwNotices();
   for (const c of onLayoutReady.mock.calls) (c[0] as () => void)();
@@ -80,7 +80,7 @@ it("the account check: GET /me on layout ready; an unknown user is registered on
   await p.account.init();
   expect(p.account.state.kind).toBe("error");
   expect(resend).not.toHaveBeenCalled();
-  Object.assign(client, { checkServer: () => Promise.resolve() });
+  Object.assign(client, { checkServer: () => Promise.resolve(null) });
   const settings = vi.spyOn(UsageClient.prototype, "settings").mockResolvedValue(SETTINGS_FIXTURE);
   const language = vi.spyOn(HttpWikiClient.prototype, "getSettings").mockResolvedValue({ language: "en", review_per_day: 20, page_limit_usd: null });
   try {
@@ -169,9 +169,9 @@ describe("personal wiki wiring", () => {
   it("updates the open composer pill after an assistant model change in settings", async () => {
     const { p, registerView } = loadRig({ settings: { serverUrl: "http://x", userId: "u" } });
     const models: ModelsOut = { current: "gemini/flash", reasoning: "low", areas: [], models: [
-      { id: "gemini/flash", name: "Flash", provider: "gemini", provider_name: "Gemini", vision: true, available: true,
+      { id: "gemini/flash", name: "Flash", provider: "gemini", provider_name: "Gemini", vision: true, priced: true, available: true,
         reason: "", levels: [{ reasoning: "low", name: "低" }] },
-      { id: "gemini/argon", name: "Argon", provider: "gemini", provider_name: "Gemini", vision: true, available: true,
+      { id: "gemini/argon", name: "Argon", provider: "gemini", provider_name: "Gemini", vision: true, priced: true, available: true,
         reason: "", levels: [{ reasoning: "default", name: "默认" }] },
     ] };
     const list = vi.spyOn(AssistantClient.prototype, "listModels").mockResolvedValue(models);
@@ -392,7 +392,7 @@ describe("personal wiki wiring", () => {
     const settingsDocument = document.implementation.createHTMLDocument();
     Object.assign(p.app, { setting: settings });
     const user = { user_id: "me", background: "beginner", condition: "main", lang: "zh" } as const;
-    vi.spyOn(EvoWikiClient.prototype, "checkServer").mockResolvedValue();
+    vi.spyOn(EvoWikiClient.prototype, "checkServer").mockResolvedValue(null);
     vi.spyOn(EvoWikiClient.prototype, "seen").mockResolvedValue();
     vi.spyOn(EvoWikiClient.prototype, "me").mockRejectedValueOnce(new ApiError(404, "unknown user")).mockResolvedValue(user);
     const create = vi.spyOn(EvoWikiClient.prototype, "createUser").mockResolvedValue(user);
@@ -419,7 +419,7 @@ describe("personal wiki wiring", () => {
       expect(p.account.state.kind).toBe("loading");
       dialogs[0]!.onClose();
       await vi.advanceTimersByTimeAsync(1);
-      expect(p.account.state.kind).toBe("error");
+      expect(p.account.state).toMatchObject({ kind: "ready", setupPending: true });
       expect(leaf.setViewState.mock.calls).toEqual([[{ type: "evowiki-wiki", active: false }]]);
       expect(revealLeaf).toHaveBeenCalledOnce();
     } finally {

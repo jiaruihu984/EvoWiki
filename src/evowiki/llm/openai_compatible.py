@@ -6,6 +6,7 @@ use their documented OpenAI-compatible endpoints, not DeepSeek's extensions.
 
 import copy
 import json
+import logging
 import os
 import time
 from collections.abc import Callable, Mapping
@@ -24,6 +25,7 @@ from evowiki.llm.deadline import (
 from evowiki.llm.models import LLMRequest, ProviderResponse
 from evowiki.llm.providers import (
     CLIENT_TIMEOUT_S,
+    ProviderBadRequestError,
     ProviderEmptyOutputError,
     ProviderRefusalError,
     ProviderTransientError,
@@ -34,6 +36,9 @@ from evowiki.llm.providers import (
     _part_label,
     deepseek_messages,
 )
+
+log = logging.getLogger(__name__)
+_OPTIONAL_PARAMS = ("stream_options", "response_format")
 
 BASE_URLS = {
     "openai": "https://api.openai.com/v1",
@@ -168,6 +173,7 @@ class OpenAICompatibleProvider:
             client = OpenAI(api_key=api_key or env[KEY_NAMES[name]], base_url=url,
                             timeout=CLIENT_TIMEOUT_S, max_retries=0)
         self._client = client
+        self._unsupported: set[str] = set()
 
     def _kwargs(self, model: str, request: Any) -> dict[str, Any]:
         k3 = self.name == "kimi" and model.startswith("kimi-k3")
@@ -223,7 +229,8 @@ class OpenAICompatibleProvider:
             if thinking is False:
                 if effort not in (None, "none"):
                     raise ValueError("thinking off conflicts with reasoning_effort")
-                effort = "none"
+                # a custom endpoint may not know reasoning_effort at all: off is just not asking
+                effort = None if self.name == "openai_compatible" else "none"
             if effort is not None:
                 if not isinstance(effort, str) or not effort.strip():
                     raise ValueError("reasoning_effort must be a concrete provider level")
@@ -235,8 +242,29 @@ class OpenAICompatibleProvider:
         return out
 
     def _create(self, request: Any, pick: Callable[..., Any], **kwargs: Any) -> Any:
-        return _bounded_create(self.name, self._client, request, pick,
-                               self._timeout_for, self._http_client_factory, **kwargs)
+        for name in self._unsupported:
+            kwargs.pop(name, None)
+        try:
+            return _bounded_create(self.name, self._client, request, pick,
+                                   self._timeout_for, self._http_client_factory, **kwargs)
+        except ProviderBadRequestError as e:
+            dropped = self._unsupported_param(e, kwargs)
+            if dropped is None:
+                raise
+            log.warning("%s endpoint refused %s; sending without it from now on",
+                        self.name, dropped)
+            self._unsupported.add(dropped)
+            kwargs.pop(dropped)
+            return _bounded_create(self.name, self._client, request, pick,
+                                   self._timeout_for, self._http_client_factory, **kwargs)
+
+    def _unsupported_param(self, e: ProviderBadRequestError, kwargs: dict[str, Any]) -> str | None:
+        """A custom endpoint's 400 that names stream_options / response_format: that optional
+        parameter, to drop once (the JSON schema is in the prompt anyway)."""
+        if self.name != "openai_compatible" or e.status_code != 400:
+            return None
+        text = f"{e} {e.body} {e.__cause__}".lower()
+        return next((p for p in _OPTIONAL_PARAMS if p in kwargs and p in text), None)
 
     def complete(self, model: str, request: LLMRequest,
                  json_schema: dict[str, Any]) -> ProviderResponse:

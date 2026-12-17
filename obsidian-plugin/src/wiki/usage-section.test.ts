@@ -155,26 +155,25 @@ describe("用量 section", () => {
     expect(input(USAGE_COPY.monthly).value).toBe("");
   });
 
-  it("while a PATCH runs, everything is disabled (single flight)", async () => {
+  it("a change made while a PATCH runs is queued after it, never reverted", async () => {
     const f = open();
     await flush();
     let release: (r: Answer) => void = () => undefined;
     f.queue("PATCH /usage/settings", new Promise<Answer>((r) => { release = r; }));
     change(input(USAGE_COPY.daily), "4");
     await flush();
-    const controls = [...el.querySelectorAll<HTMLInputElement>("input")];
-    expect(controls.length).toBe(2);
-    for (const c of controls) expect(c.disabled).toBe(true);
+    for (const c of el.querySelectorAll<HTMLInputElement>("input")) expect(c.disabled).toBe(false);
     expect(text()).toContain("正在保存…");
     change(input(USAGE_COPY.monthly), "9");
     await flush();
     expect(f.log.slice(2)).toEqual(["PATCH /usage/settings"]);
+    expect(input(USAGE_COPY.monthly).value).toBe("9");
+    f.queue("PATCH /usage/settings", { status: 200, text: JSON.stringify({ ...SETTINGS_FIXTURE, daily_limit_usd: 4, monthly_limit_usd: 9 }) });
     release({ status: 200, text: JSON.stringify({ ...SETTINGS_FIXTURE, daily_limit_usd: 4 }) });
     await flush();
-    for (const c of controls) expect(c.disabled).toBe(false);
+    expect(f.bodies.filter((_, i) => f.log[i] === "PATCH /usage/settings")).toEqual([{ daily_limit_usd: 4 }, { monthly_limit_usd: 9 }]);
     expect(input(USAGE_COPY.daily).value).toBe("4");
-    expect(input(USAGE_COPY.monthly).value).toBe("");
-    expect(f.log.slice(2)).toEqual(["PATCH /usage/settings", "GET /usage"]);
+    expect(input(USAGE_COPY.monthly).value).toBe("9");
   });
 
   it("a failed read: the reason and 重新读取 (one click, one read)", async () => {

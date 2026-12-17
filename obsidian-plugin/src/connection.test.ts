@@ -19,6 +19,21 @@ describe("ConnectionMonitor", () => {
     expect(m.state).toBe("online");
   });
 
+  it("a timed-out call goes offline only when a ping also fails", async () => {
+    const { t } = fakeTimers();
+    let up = true;
+    const m = new ConnectionMonitor(() => (up ? Promise.resolve() : Promise.reject(new OfflineError())), t);
+    const timedOut = () => new OfflineError(new DOMException("Request timed out", "TimeoutError"));
+    await m.track(Promise.resolve());
+    await m.track(Promise.reject(timedOut())).catch(() => {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(m.state).toBe("online");
+    up = false;
+    await m.track(Promise.reject(timedOut())).catch(() => {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(m.state).toBe("offline");
+  });
+
   it("re-pings on the fixed schedule and then keeps to the last interval until the server answers", async () => {
     const { t, q, fire } = fakeTimers();
     const ping = vi.fn(() => Promise.reject(new OfflineError()));

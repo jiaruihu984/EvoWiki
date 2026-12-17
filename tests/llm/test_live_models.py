@@ -55,7 +55,8 @@ def test_discover_keeps_priced_current_chat_models(tmp_path):
 
 def test_a_failing_provider_keeps_its_built_in_models(tmp_path):
     get, _ = fake(anthropic_fails=True)
-    env = live_models.write(ENV, tmp_path / "live.json", get)
+    assert live_models.refresh(ENV, tmp_path / "live.json", get)
+    env = {**ENV, live_models.ENV: str(tmp_path / "live.json")}
     ids = [s.id for s in model_specs(env)]
     assert "gemini/gemini-9-flash" in ids and "anthropic/claude-opus-5-5" in ids
     assert not any(i.startswith("anthropic/claude-opus-9") for i in ids)
@@ -63,7 +64,8 @@ def test_a_failing_provider_keeps_its_built_in_models(tmp_path):
 
 def test_catalog_lists_live_models_with_catalog_levels_and_live_prices(tmp_path):
     get, _ = fake()
-    env = live_models.write(ENV, tmp_path / "live.json", get)
+    assert live_models.refresh(ENV, tmp_path / "live.json", get)
+    env = {**ENV, live_models.ENV: str(tmp_path / "live.json")}
     specs = {s.id: s for s in model_specs(env)}
     assert specs["gemini/gemini-9-flash"].levels == ("default",)
     assert specs["gemini/gemini-3.1-pro-preview"].levels == ("low", "medium", "high")
@@ -86,6 +88,25 @@ def test_price_list_is_cached_for_a_day_and_its_copy_used_offline(tmp_path):
 
 def test_no_price_list_at_all_leaves_the_built_in_catalog(tmp_path):
     get, _ = fake(table=None)
-    env = live_models.write(ENV, tmp_path / "live.json", get)
+    env, worker = live_models.write(ENV, tmp_path / "live.json", get)
+    worker.join(10)
     assert live_models.ENV not in env and not (tmp_path / "live.json").exists()
     assert json.dumps([s.id for s in model_specs(env)]) == json.dumps([s.id for s in model_specs(ENV)])
+
+
+def test_startup_serves_the_last_file_without_waiting_on_the_network(tmp_path):
+    import threading
+
+    path = tmp_path / "live.json"
+    get, _ = fake()
+    assert live_models.refresh(ENV, path, get)
+    release = threading.Event()
+
+    def slow(url, headers):
+        release.wait(10)
+        return get(url, headers)
+    env, worker = live_models.write(ENV, path, slow)
+    assert env[live_models.ENV] == str(path) and worker.is_alive()
+    assert "gemini/gemini-9-flash" in [s.id for s in model_specs(env)]
+    release.set()
+    worker.join(10)

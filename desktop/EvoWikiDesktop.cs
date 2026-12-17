@@ -147,9 +147,12 @@ internal static class EvoWikiDesktop
         {
             string path = Path.Combine(runDirectory, "state.json");
             if (!File.Exists(path)) return null;
-            var state = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
+            Dictionary<string, object> state;
+            // A damaged record means "no backend known here"; the launcher reports it on status/down.
+            try { state = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8)); }
+            catch (Exception) { return null; }
             object value;
-            if (!state.TryGetValue("backend", out value)) return null;
+            if (state == null || !state.TryGetValue("backend", out value)) return null;
             var backend = value as Dictionary<string, object>;
             if (backend == null || !backend.TryGetValue("instance_root", out value) ||
                 !String.Equals(Path.GetFullPath(Convert.ToString(value)).TrimEnd(Path.DirectorySeparatorChar), root, StringComparison.OrdinalIgnoreCase)) return null;
@@ -171,7 +174,7 @@ internal static class EvoWikiDesktop
             if (Busy()) return;
             try
             {
-                var args = new List<string> { "run", "--isolated", "--no-project", "--with", "python-dotenv==1.2.4", "python", Path.Combine(root, "scripts", "evowiki_run.py"), action };
+                var args = new List<string> { "run", "--isolated", "--no-project", "python", Path.Combine(root, "scripts", "evowiki_run.py"), action };
                 if (action == "up") args.AddRange(launcherArguments);
                 else
                 {
@@ -287,7 +290,10 @@ internal static class EvoWikiDesktop
         }
         private static string Protect(string text)
         {
-            text = Regex.Replace(text, @"(?im)[^\r\n]*(?:api[_-]?key|authorization|password|secret|token)[^\r\n]*", "[credential-bearing line omitted]");
+            // Redact credential values only; the rest of the line is the error the user needs.
+            text = Regex.Replace(text, @"(?i)\b(\w*(?:api[_-]?key|authorization|password|secret|token)\w*""?\s*[:=]\s*""?)(?:bearer\s+)?(?!\d+\b)[^\s""',;]+", "$1[redacted]");
+            text = Regex.Replace(text, @"(?i)\bbearer\s+[\w.~+/=-]{8,}", "Bearer [redacted]");
+            text = Regex.Replace(text, @"\bsk-[\w-]{8,}", "sk-[redacted]");
             return Regex.Replace(text, @"(?i)(https?://)[^\s/@:]+:[^\s/@]+@", "$1[redacted]@");
         }
         private void WriteLog(string text) { File.AppendAllText(log, "[" + DateTime.Now.ToString("s") + "] " + Protect(text) + Environment.NewLine, Encoding.UTF8); }

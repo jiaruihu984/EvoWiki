@@ -84,7 +84,6 @@ def test_blank_keeps_key_and_explicit_clear_never_switches_provider(config):
     ({"base_url": "https://user:password@example.com"}, "invalid_url"),
     ({"base_url": "file:///D:/bad"}, "invalid_url"),
     ({"api_key": "fake\nINJECT=x"}, "invalid_value"),
-    ({"model": "model-not-in-price-table"}, "missing_price"),
     ({"models": ["new,model"]}, "invalid_value"),
     ({"clear_key": True}, "conflicting_fields"),
     ({"prices_file": "missing-prices.toml"}, "invalid_prices"),
@@ -128,15 +127,35 @@ def test_unknown_runtime_refuses_before_save_and_restart_failure_is_truthful(con
     assert "fake-test-only" in (config / ".env").read_text()
 
 
-def test_malformed_and_interrupted_config_fail_closed(config):
+def test_malformed_config_fails_closed(config):
     (config / ".env").write_text("KEY='unterminated", encoding="utf-8")
     assert status(config)["code"] == "invalid_env"
-    run = config / ".evowiki-run"
-    run.mkdir()
-    (run / "setup-write.json").write_text('{"expected_hash":"x"}', encoding="utf-8")
-    assert status(config)["code"] == "interrupted_write"
-    with pytest.raises(setup.SetupError, match="interrupted_write"):
-        setup.ensure_integrity(config)
+
+
+def test_unpriced_model_is_saved_and_reported_unpriced(config):
+    result = setup.handle(request(config, model="model-not-in-price-table"), config, stopped)
+    assert result["ok"]
+    deepseek = next(p for p in result["providers"] if p["id"] == "deepseek")
+    assert deepseek["model"] == "model-not-in-price-table" and deepseek["priced"] is False
+    assert next(p for p in status(config)["providers"] if p["id"] == "deepseek")["priced"] is False
+
+
+def test_prices_file_outside_the_checkout_prices_the_model(config, tmp_path):
+    outside = tmp_path / "my-prices.toml"
+    outside.write_text('[models."deepseek:my-model"]\ninput_per_mtok=0\noutput_per_mtok=0\n', encoding="utf-8")
+    result = setup.handle(request(config, model="my-model", prices_file=str(outside)), config, stopped)
+    assert result["ok"] and next(p for p in result["providers"] if p["id"] == "deepseek")["priced"] is True
+
+
+def test_duplicate_key_names_its_line_and_saving_keeps_the_last_value(config):
+    (config / ".env").write_text("OPENAI_API_KEY=\nCUSTOM=keep\nOPENAI_API_KEY=late-key\n", encoding="utf-8")
+    with pytest.raises(setup.SetupError, match="line 3 sets OPENAI_API_KEY again"):
+        setup.parse_config((config / ".env").read_bytes())
+    assert setup.handle(request(config), config, stopped)["ok"]
+    text = (config / ".env").read_text(encoding="utf-8")
+    assert text.count("OPENAI_API_KEY") == 1
+    env = setup.parse_config(text.encode())
+    assert env["OPENAI_API_KEY"] == "late-key" and env["CUSTOM"] == "keep"
 
 
 def test_exclusive_setup_lock_prevents_overlapping_write_and_recovers_after_kill(config):
@@ -327,7 +346,7 @@ def test_custom_models_need_no_selected_model_or_prices(config, monkeypatch):
 @pytest.mark.parametrize("page", [
     {"data": []}, {"error": "draft-key"}, {"data": [{"id": "draft-key"}]},
     {"data": [{"id": "bad model"}]}, {"data": [{"id": "gpt-m"}], "has_more": True},
-    {"data": [{"id": "gpt-m"}], "next_page_token": "cursor"}, b"bad JSON", b"x" * 524289,
+    {"data": [{"id": "gpt-m"}], "next_page_token": "cursor"}, b"bad JSON", b"x" * (setup.MAX_MODELS_RESPONSE + 1),
 ], ids=["empty", "upstream-error", "secret", "invalid-id", "unsupported-pagination", "next-page", "bad-json", "oversize"])
 def test_invalid_or_unsupported_model_lists_fail_explicitly(config, monkeypatch, page):
     model_server(monkeypatch, [page])
@@ -396,64 +415,36 @@ def test_models_ignore_existing_model_and_prices_errors(config, monkeypatch):
     assert result["ok"] and result["model_catalog"]["models"] == ["gpt-new"]
 
 
-@pytest.mark.parametrize("stage", ["before_payload", "partial_payload", "after_payload"])
-def test_process_exit_during_configuration_write_keeps_integrity_marker(config, stage):
+def test_process_exit_during_configuration_write_leaves_the_old_file_and_retry_works(config):
     import subprocess
     import sys
 
+    before = (config / ".env").read_bytes()
     child = subprocess.run([sys.executable, "-c", """
 import os, sys
 from pathlib import Path
-sys.path.insert(0, sys.argv[3])
+sys.path.insert(0, sys.argv[2])
 import evowiki_setup as setup
-root, stage = Path(sys.argv[1]), sys.argv[2]
-fsync = os.fsync
-calls = 0
+root = Path(sys.argv[1])
 def interrupt(fd):
-    global calls
-    fsync(fd)
-    calls += 1
-    if (calls == 1 and stage == 'before_payload') or (calls == 2 and stage == 'after_payload'):
-        os._exit(23)
+    os._exit(23)
 setup.os.fsync = interrupt
-original_open = Path.open
-class InterruptedTarget:
-    def __init__(self, target):
-        self.target = target
-    def __getattr__(self, key):
-        return getattr(self.target, key)
-    def __enter__(self):
-        return self
-    def __exit__(self, *args):
-        self.target.close()
-    def write(self, payload):
-        self.target.write(payload[:len(payload) // 2])
-        self.target.flush()
-        fsync(self.target.fileno())
-        os._exit(23)
-def open_target(path, *args, **kwargs):
-    target = original_open(path, *args, **kwargs)
-    if stage == 'partial_payload' and path == root / '.env' and args == ('r+b',):
-        return InterruptedTarget(target)
-    return target
-Path.open = open_target
 request = dict(op='apply', provider='deepseek', api_key='fake-test-only',
                expected_revision=setup.revision((root / '.env').read_bytes()))
 setup.handle(request, root, lambda *_: dict(state='stopped', port=8002))
-""", str(config), stage, str(setup.ROOT / "scripts")], capture_output=True, text=True, timeout=10, check=False)
+""", str(config), str(setup.ROOT / "scripts")], capture_output=True, text=True, timeout=10, check=False)
     assert child.returncode == 23, child.stderr
-    assert (config / ".evowiki-run" / "setup-write.json").exists()
-    assert status(config)["code"] == "interrupted_write"
-    assert setup.handle(request(config), config, stopped)["code"] == "interrupted_write"
-
-
-def test_interrupted_write_discovered_after_inspection_is_not_overwritten(config):
-    before = (config / ".env").read_bytes()
-    def inspect(root, op):
-        run = root / ".evowiki-run"
-        run.mkdir()
-        (run / "setup-write.json").write_text('{"expected_hash":"incomplete"}', encoding="utf-8")
-        return stopped(root, op)
-    result = setup.handle(request(config), config, inspect)
-    assert result["code"] == "interrupted_write"
     assert (config / ".env").read_bytes() == before
+    assert status(config)["ok"]
+    assert setup.handle(request(config), config, stopped)["ok"]
+    assert setup.parse_config((config / ".env").read_bytes())["DEEPSEEK_API_KEY"] == "fake-test-only"
+    assert not list(config.glob(".env.*.part"))
+
+
+def test_models_skip_unusable_ids_and_accept_anthropic_base_with_v1(config, monkeypatch):
+    calls = model_server(monkeypatch, [{"data": [{"id": "claude-ok"}, {"id": "bad id"}], "has_more": False}])
+    result = setup.handle({"op": "models", "provider": "anthropic", "api_key": "fake",
+                           "base_url": "https://relay.example.com/v1"}, config)
+    assert result["ok"] and result["model_catalog"]["models"] == ["claude-ok"]
+    assert calls[0][0] == "https://relay.example.com/v1/models?limit=1000"
+    assert calls[0][1]["User-agent"] == "EvoWiki"

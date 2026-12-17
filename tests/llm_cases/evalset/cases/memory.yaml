@@ -25,7 +25,7 @@
   topic: 记忆
   world: r1
   source:
-    ref: docs/audit/2026-11-04/assistant.md 需要你定 2（记忆污染）：下一轮模型就说「之前设过每天最多 30 分钟」
+    ref: audit/full-walk-2026-11-04:docs/audit/2026-11-04/assistant.md 需要你定 2（记忆污染）：下一轮模型就说「之前设过每天最多 30 分钟」
   purposes:
   - assistant.turn
   - assistant.consolidate
@@ -48,7 +48,7 @@
   topic: 记忆
   world: r1
   source:
-    ref: docs/audit/2026-11-04/assistant.md 需要你定 2（记忆污染）：「助手需将这页内容拆成两页」（已撤销）仍存成 active 决定
+    ref: audit/full-walk-2026-11-04:docs/audit/2026-11-04/assistant.md 需要你定 2（记忆污染）：「助手需将这页内容拆成两页」（已撤销）仍存成 active 决定
   purposes:
   - assistant.turn
   - assistant.consolidate

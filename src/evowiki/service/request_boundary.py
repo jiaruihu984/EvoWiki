@@ -1,5 +1,7 @@
 """Browser request boundary for the loopback-only desktop service."""
 
+import os
+from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers
@@ -9,6 +11,14 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 # TrustedHostMiddleware's IPv6 parser retains brackets around the literal.
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
 OBSIDIAN_ORIGIN = "app://obsidian.md"
+# Extra Host names the service answers (comma-separated), e.g. a LAN address with --unsafe-expose.
+ALLOWED_HOSTS_ENV = "EVOWIKI_ALLOWED_HOSTS"
+_LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def allowed_hosts(env: Mapping[str, str] = os.environ) -> list[str]:
+    extra = [h.strip() for h in env.get(ALLOWED_HOSTS_ENV, "").split(",") if h.strip()]
+    return [*LOCAL_HOSTS, *extra]
 
 
 def _web_origin(value: str) -> tuple[str, str, int] | None:
@@ -18,7 +28,8 @@ def _web_origin(value: str) -> tuple[str, str, int] | None:
                 or url.password is not None or url.path or url.query or url.fragment):
             return None
         port = url.port
-        return url.scheme, url.hostname, port if port is not None else (443 if url.scheme == "https" else 80)
+        host = "loopback" if url.hostname in _LOOPBACK else url.hostname
+        return url.scheme, host, port if port is not None else (443 if url.scheme == "https" else 80)
     except ValueError:
         return None
 

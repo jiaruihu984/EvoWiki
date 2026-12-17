@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { realpath } from "node:fs/promises";
-import { basename, isAbsolute, join, normalize } from "node:path";
+import { isAbsolute, join, normalize } from "node:path";
 import type { UiLanguage } from "./i18n";
 
 export interface LocalSetupMetadata { root: string; executable: string; args: string[] }
@@ -17,43 +17,68 @@ export interface LocalSetupRequest {
   model?: string; models?: string[]; prices_file?: string;
   forge_enabled?: boolean; backup_directory?: string; backup_keep?: number;
 }
-const prefix = ["run", "--isolated", "--no-project", "--with", "python-dotenv==1.2.4", "python"];
+/** Safety invariants only: absolute paths, the instance's own scripts/evowiki_run.py, the `setup` subcommand last. */
 export function parseLocalSetup(value: unknown): LocalSetupMetadata | null {
   if (!value || typeof value !== "object") return null;
   const m = value as Record<string, unknown>;
   if (typeof m.root !== "string" || typeof m.executable !== "string" || !isAbsolute(m.root) || !isAbsolute(m.executable)
-    || !/^uv(?:\.exe)?$/i.test(basename(m.executable)) || !Array.isArray(m.args) || m.args.length !== 8) return null;
+    || !Array.isArray(m.args) || !m.args.every((arg) => typeof arg === "string")) return null;
   const args = m.args;
-  if (!prefix.every((part, i) => part === args[i]) || args[7] !== "setup" || typeof args[6] !== "string"
-    || normalize(args[6]) !== normalize(join(m.root, "scripts", "evowiki_run.py"))) return null;
-  return { root: m.root, executable: m.executable, args: args as string[] };
+  if (args[args.length - 1] !== "setup" || setupScript(m.root, args) === null) return null;
+  return { root: m.root, executable: m.executable, args };
+}
+const setupScript = (root: string, args: string[]): string | null =>
+  args.find((arg) => isAbsolute(arg) && normalize(arg) === normalize(join(root, "scripts", "evowiki_run.py"))) ?? null;
+
+/** A helper failure: `message` is the code; `detail` is the redacted end of the helper's stderr (console and 详情 only). */
+export class LocalSetupError extends Error {
+  constructor(code: string, readonly detail = "", readonly path = "") { super(code); }
+}
+const STDERR_TAIL = 4096;
+// Short operations get a short deadline; apply waits for the backend restart (the helper allows it 600 s).
+const TIMEOUT_MS: Record<LocalSetupRequest["op"], number> = { status: 90_000, check: 90_000, models: 90_000, apply: 660_000 };
+export function redactSetupLog(text: string, secrets: string[] = []): string {
+  let out = text;
+  for (const secret of secrets) if (secret.length >= 4) out = out.split(secret).join("[REDACTED]");
+  return out
+    .replace(/((?:api[_-]?key|token|secret|password|authorization)["']?\s*[:=]\s*["']?)(?:Bearer\s+)?[^\s"',]+/gi, "$1[REDACTED]")
+    .replace(/\b(?:sk|ak|pk)-[A-Za-z0-9_-]{8,}/g, "[REDACTED]");
 }
 
 const runningInstances = new Set<string>();
 
-/** Native desktop pipe only. Keys never enter argv, plugin storage, or error text. */
+/** Native desktop pipe only. Keys never enter argv or plugin storage; stderr is kept only redacted. */
 export class LocalSetupClient {
   constructor(private readonly metadata: LocalSetupMetadata) {}
   async request(request: LocalSetupRequest): Promise<LocalSetupResult> {
     const m = parseLocalSetup(this.metadata);
-    if (!m) throw new Error("local_setup_invalid_instance");
-    const [root, script] = await Promise.all([realpath(m.root), realpath(m.args[6]!)]);
-    if (normalize(script).toLowerCase() !== normalize(join(root, "scripts", "evowiki_run.py")).toLowerCase()) throw new Error("local_setup_invalid_instance");
+    if (!m) throw new LocalSetupError("local_setup_invalid_instance");
+    const scriptArg = setupScript(m.root, m.args)!;
+    let root: string, script: string;
+    try { [root, script] = await Promise.all([realpath(m.root), realpath(scriptArg)]); } catch { throw new LocalSetupError("local_setup_missing_instance", "", m.root); }
+    if (normalize(script).toLowerCase() !== normalize(join(root, "scripts", "evowiki_run.py")).toLowerCase()) throw new LocalSetupError("local_setup_invalid_instance");
     const instance = normalize(root).toLowerCase();
-    if (runningInstances.has(instance)) throw new Error("local_setup_in_progress");
+    if (runningInstances.has(instance)) throw new LocalSetupError("local_setup_in_progress");
     runningInstances.add(instance);
+    const secrets = request.api_key ? [request.api_key] : [];
     return new Promise((resolve, reject) => {
       const child = spawn(m.executable, m.args, { cwd: root, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" } });
-      let output = ""; let settled = false;
-      const fail = (code: string): void => { if (!settled) { settled = true; window.clearTimeout(timeout); reject(new Error(code)); } };
-      // Helper control takes at most 600s; allow uv startup. Unknown outcomes stay locked until close.
-      const timeout = window.setTimeout(() => fail("local_setup_timeout"), 660_000);
-      child.on("error", () => { runningInstances.delete(instance); fail("local_setup_could_not_start"); });
+      let output = ""; let stderr = ""; let settled = false;
+      const tail = (): string => redactSetupLog(stderr, secrets).slice(-STDERR_TAIL);
+      const fail = (code: string, path = ""): void => {
+        if (settled) return;
+        settled = true; window.clearTimeout(timeout);
+        const detail = tail();
+        if (detail) console.warn(`EvoWiki: local setup helper failed (${code})\n${detail}`);
+        reject(new LocalSetupError(code, detail, path));
+      };
+      const timeout = window.setTimeout(() => { fail("local_setup_timeout"); child.kill(); runningInstances.delete(instance); }, TIMEOUT_MS[request.op]);
+      child.on("error", () => { runningInstances.delete(instance); fail("local_setup_could_not_start", m.executable); });
       child.stdin.on("error", () => fail("local_setup_pipe_failed"));
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk: string) => { output += chunk; if (output.length > 1_000_000) { child.kill(); fail("local_setup_invalid_response"); } });
-      // Drain stderr without storing or displaying it: native failures return a safe code on stdout.
-      child.stderr.resume();
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-4 * STDERR_TAIL); });
       child.on("close", () => {
         runningInstances.delete(instance);
         if (settled) return;

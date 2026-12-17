@@ -33,17 +33,17 @@ def rank(user_id: str, scope: str, docs: Sequence[tuple[str, str]], query: str,
     key = (user_id, scope)
     with _lock:
         cached = _cache.get(key)
-        if cached is None or cached[0] != fingerprint:
-            index = _index([tokenize(text) for _, text in docs])
-            _cache[key] = (fingerprint, index)
-        else:
-            index = cached[1]
+    if cached is None or cached[0] != fingerprint:
+        cached = (fingerprint, _index([tokenize(text) for _, text in docs]))   # outside the lock
+    with _lock:
+        _cache[key] = cached
         _cache.move_to_end(key)
         while len(_cache) > 32:
             _cache.popitem(last=False)
-        if index is None:
-            return []
-        scores = index.get_scores(words)
-        order = sorted((i for i in range(len(docs)) if scores[i] > 0),
-                       key=lambda i: (-float(scores[i]), docs[i][0]))
-        return [(docs[i][0], float(scores[i])) for i in order[:k]]
+    index = cached[1]
+    if index is None:
+        return []
+    scores = index.get_scores(words)
+    order = sorted((i for i in range(len(docs)) if scores[i] > 0),
+                   key=lambda i: (-float(scores[i]), docs[i][0]))
+    return [(docs[i][0], float(scores[i])) for i in order[:k]]

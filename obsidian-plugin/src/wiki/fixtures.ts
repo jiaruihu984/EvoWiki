@@ -320,7 +320,7 @@ export const BOT_WHY: Readonly<Record<string, WhyOut>> = {
 };
 /** B3 defaults (contracts/bot_settings.py) with the spec's approval levels (page_body / new_page / structure 直接做可撤销, delete_merge / teaching_params / rsi 要我批准). */
 export const DEFAULT_BOT_SETTINGS: BotSettings = {
-  timezone: "Asia/Shanghai", paused: "no", paused_until: null,
+  timezone: "Asia/Shanghai", paused: "no", paused_until: null, memory_consolidation: true,
   kinds: { review_due: true, wrong_answers: true, goal_idle: true, strategy_negative: true, source_added: true, card_stale: true, open_question: true, chat: true, idle_write: true,
     goal_review: true },
   today_cap: 5, page_cap: 2, wrong_count: 3, wrong_days: 7, idle_days: 3, open_question_days: 3, daily_hour: 8, daily_minute: 0,

@@ -45,6 +45,7 @@ class ModelState:
     available: bool
     reason: str = ""
     vision: bool = False
+    priced: bool = True   # False: no price; its calls record tokens with no cost
 
 
 def refusal_reason(attempt: Mapping | None) -> str:
@@ -62,7 +63,8 @@ def refusal_reason(attempt: Mapping | None) -> str:
 
 def model_states(configs: Mapping[str, object], latest: Callable,
                  catalog: tuple[ModelSpec, ...] | None = None,
-                 unavailable: Mapping[str, str] | None = None) -> list[ModelState]:
+                 unavailable: Mapping[str, str] | None = None,
+                 unpriced: frozenset[str] = frozenset()) -> list[ModelState]:
     out = []
     for spec in catalog if catalog is not None else model_specs():
         reason = (unavailable or {}).get(spec.id, "")
@@ -71,7 +73,7 @@ def model_states(configs: Mapping[str, object], latest: Callable,
         elif not reason:
             reason = refusal_reason(latest((spec.provider,), spec.model))
         out.append(ModelState(spec.id, spec.model, spec.provider, PROVIDERS[spec.provider].name,
-                              spec.levels, not reason, reason, spec.vision))
+                              spec.levels, not reason, reason, spec.vision, spec.id not in unpriced))
     return out
 
 
@@ -82,6 +84,7 @@ class ModelChoice:
     catalog: tuple[ModelSpec, ...] = field(default_factory=model_specs)
     unavailable: Mapping[str, str] = field(default_factory=dict)
     health_since: datetime | None = None
+    unpriced: frozenset[str] = frozenset()
 
     def current(self, picked: str | None) -> str:
         # Never silently send a removed explicit choice to a different vendor.

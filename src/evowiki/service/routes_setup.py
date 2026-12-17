@@ -1,5 +1,4 @@
 """Read setup authorities; permission writes use the existing forge switch."""
-import importlib.util
 import os
 from collections.abc import Mapping
 from typing import Annotated
@@ -32,9 +31,8 @@ def rsi_blockers(svc: Services, env: Mapping[str, str] = os.environ) -> list[str
     judges = judge_configs(env)
     if svc.gateway is None or deep is None:
         blockers.append("learning_model_missing")
-    # one vendor (spec §8): the improver and the judge are the user's RSI model, no Anthropic key needed
-    if not judges.same_vendor and (not env.get("ANTHROPIC_API_KEY") or importlib.util.find_spec("anthropic") is None):
-        blockers.append("improver_model_missing")
+    # the improver is the model the user picked for RSI (`runtime_improver_ref`); only the judge
+    # needs a second provider, unless the app runs on one vendor (spec §8)
     if deep is not None:
         try:
             judge_for(deep.config.generator.provider, replace(judges, own=deep.config.generator))

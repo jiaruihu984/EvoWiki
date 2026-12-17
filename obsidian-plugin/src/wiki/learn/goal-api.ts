@@ -28,7 +28,7 @@
  * Every route but GET makes LLM calls on the real server: tests use a recording transport only.
  */
 import { jsonCall } from "../../api/client";
-import type { WikiConfig, WikiHttp } from "../api";
+import { MODEL_WRITE_TIMEOUT_MS, type WikiConfig, type WikiHttp } from "../api";
 import type {
   GraphPlacesOut, GoalDraftOut, GoalMapOut, MapEditOpIn, MapEditOut, PathEditIn, PathEditOut, PathNextOut, PathOut, ProgressOut, ReadingUnitOpenOut, SplitOut, WriteOut,
 } from "../schema";
@@ -71,33 +71,33 @@ const enc = encodeURIComponent;
 /** The live client on the wiki HTTP transport (jsonCall: X-EvoWiki-User, non-2xx → ApiError, unreachable → OfflineError). */
 export class HttpGoalApi implements GoalApi {
   readonly live = true;
-  graphPlaces(blocks: { id: string; name: string; scope: string }[]): Promise<GraphPlacesOut> { return this.call("POST", "/wiki/graph/places", { blocks }); }
+  graphPlaces(blocks: { id: string; name: string; scope: string }[]): Promise<GraphPlacesOut> { return this.call("POST", "/wiki/graph/places", { blocks }, MODEL_WRITE_TIMEOUT_MS); }
   constructor(private readonly config: () => WikiConfig, private readonly http: WikiHttp) {}
-  private call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
-    return jsonCall<T, "GET" | "POST">(this.http, this.config(), method, path, body);
+  private call<T>(method: "GET" | "POST", path: string, body?: unknown, timeoutMs?: number): Promise<T> {
+    return jsonCall<T, "GET" | "POST">(this.http, this.config(), method, path, body, undefined, timeoutMs);
   }
   answer(draftId: string, body: GoalAnswer): Promise<GoalDraftOut> {
     const wire = "skip" in body ? { skip: true } : { answers: body.answers };
-    return this.call("POST", `/wiki/goals/${enc(draftId)}/answers`, wire);
+    return this.call("POST", `/wiki/goals/${enc(draftId)}/answers`, wire, MODEL_WRITE_TIMEOUT_MS);
   }
   getMap(mapId: string): Promise<GoalMapOut> { return this.call("GET", `/wiki/maps/${enc(mapId)}`); }
   enterRegion(mapId: string, regionId: string): Promise<GoalDraftOut> {
-    return this.call("POST", `/wiki/maps/${enc(mapId)}/regions/${enc(regionId)}/enter`);
+    return this.call("POST", `/wiki/maps/${enc(mapId)}/regions/${enc(regionId)}/enter`, undefined, MODEL_WRITE_TIMEOUT_MS);
   }
   splitNode(nodeId: string, mapId: string): Promise<SplitOut> {
-    return this.call("POST", `/wiki/nodes/${enc(nodeId)}/split`, { map_id: mapId, reason: "requested" });
+    return this.call("POST", `/wiki/nodes/${enc(nodeId)}/split`, { map_id: mapId, reason: "requested" }, MODEL_WRITE_TIMEOUT_MS);
   }
   getPath(pathId: string): Promise<PathOut> { return this.call("GET", `/wiki/paths/${enc(pathId)}`); }
   pathNext(pathId: string): Promise<PathNextOut> { return this.call("POST", `/wiki/paths/${enc(pathId)}/next`); }
   getDraft(draftId: string): Promise<GoalDraftOut> { return this.call("GET", `/wiki/goals/${enc(draftId)}`); }
   progress(): Promise<ProgressOut> { return this.call("GET", "/wiki/progress"); }
   openUnit(readingId: string, unitId: string, start: boolean): Promise<ReadingUnitOpenOut> {
-    return this.call("POST", `/wiki/readings/${enc(readingId)}/units/${enc(unitId)}/open`, { start });
+    return this.call("POST", `/wiki/readings/${enc(readingId)}/units/${enc(unitId)}/open`, { start }, MODEL_WRITE_TIMEOUT_MS);
   }
   editMap(mapId: string, ops: MapEditOpIn[]): Promise<MapEditOut> { return this.call("POST", `/wiki/maps/${enc(mapId)}/edits`, { ops }); }
   editPath(pathId: string, edit: PathEditIn): Promise<PathEditOut> { return this.call("POST", `/wiki/paths/${enc(pathId)}/edits`, edit); }
   splitRow(pathId: string, pageKey: string): Promise<PathEditOut> {
-    return this.call("POST", `/wiki/paths/${enc(pathId)}/rows/${enc(pageKey)}/split`);
+    return this.call("POST", `/wiki/paths/${enc(pathId)}/rows/${enc(pageKey)}/split`, undefined, MODEL_WRITE_TIMEOUT_MS);
   }
   writes(pageIds: string[]): Promise<WriteOut[]> {
     return this.call("GET", `/wiki/writes?page_ids=${enc(pageIds.join(","))}&unwritten=true`);

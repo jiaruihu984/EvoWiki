@@ -9,7 +9,8 @@ from evowiki_run import diagnose, initialize, model_configuration_error, runtime
 @pytest.mark.parametrize(("device", "extra"), [("cpu", "embed"), ("cuda", "embed-gpu")])
 def test_selects_exactly_one_embedding_extra(device, extra):
     args = runtime_args({"EVOWIKI_EMBED_PROVIDERS": device})
-    assert args == ["--locked", "--exact", "--extra", "llm", "--extra", extra, "--extra", "deep"]
+    assert args == ["--locked", "--exact", "--extra", "llm", "--extra", extra, "--extra", "deep",
+                    "--extra", "local-pg", "--no-dev"]
 
 
 def test_unknown_device_is_rejected():

@@ -8,6 +8,7 @@ import { ewNotice } from "../../ui/ew-notice";
 import { claimsPage, parseWikiFile, personalRemainder, renderWikiNote, updateWikiNote } from "./format";
 import { placementFolder, placeNote } from "./placement";
 import type { WikiNoteInput } from "./types";
+import { NoteClaimConflict } from "../note-port";
 import { keepWritten, type WrittenStore } from "./written";
 import { obsidianBackupStore } from "../../notes/backup-store";
 import { pruneBackups, type BackupStore } from "../profile-backup";
@@ -82,7 +83,7 @@ async function writeNote(d: SyncDeps, folderSetting: string, input: WikiNoteInpu
   const claimants = await claimantsIn(d.store, d.store.claimedBy?.(v.folder, input.pageId) ?? [], input.pageId);
   if (claimants.length === 0) claimants.push(...await claimantsIn(d.store, d.store.listMarkdown(v.folder), input.pageId));
   if (claimants.length > 1) {
-    throw new Error(`EvoWiki: ${claimants.length} notes claim page ${input.pageId}: ${claimants.map((c) => c.path).join(", ")}`);
+    throw new NoteClaimConflict(input.pageId, claimants.map((c) => c.path));
   }
   if (d.valid?.() === false) return "superseded";
   const own = claimants[0] ?? null;

@@ -5,7 +5,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
-# magika calls dotenv.load_dotenv() on import, which finds a .env in a parent directory and
+# magika calls dotenv.load_dotenv() on import, which finds D:/Example/.env above any worktree and
 # puts real keys into os.environ. Tests never get keys implicitly; the live harness reads its
 # env file explicitly (tests/llm_cases/live/harness.py dev_env).
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
@@ -41,6 +41,25 @@ def _no_graph_listener_leak():
     from evowiki.wikiapp.repo import listen_graph
 
     listen_graph(None)
+
+
+@pytest.fixture(autouse=True)
+def _no_search_cache_leak():
+    """`sources.search` caches per source id and version, process-global; tests reuse both."""
+    yield
+    from evowiki.sources import search
+
+    for cache in (search._lexical_cache, search._source_tokens, search._complete_vector_cache):
+        cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_language_cache_leak():
+    """`store.wiki`'s request-language cache is process-global; tests reuse user ids."""
+    yield
+    from evowiki.store import wiki
+
+    wiki._languages.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -137,6 +156,15 @@ def pool(app_db_url):
 _RECORDED: set[int] = set()
 
 
+def pytest_sessionstart(session):
+    if not (Path(__file__).parent / "frozen_paths.json").exists():  # the public export has no research code
+        return
+    from tests.frozen_paths import changes
+
+    if problem := changes():
+        pytest.exit(problem, returncode=pytest.ExitCode.USAGE_ERROR)
+
+
 def pytest_configure(config):
     if os.environ.get("EVOWIKI_SEED_RECORD"):
         from evowiki.simulator.crn import CRN
@@ -190,6 +218,8 @@ def _browser_helpers(module) -> set[str]:
 def pytest_collection_modifyitems(config, items):
     helpers: dict[str, set[str]] = {}
     for item in items:
+        if item.get_closest_marker("live"):
+            item.add_marker("enable_socket")   # real paid calls, only with EVOWIKI_LIVE=1
         module, fn = getattr(item, "module", None), getattr(item, "function", None)
         if module is None or fn is None:
             continue

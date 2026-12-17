@@ -1150,6 +1150,11 @@
   "api.version.serviceOlder": "The EvoWiki service is {{service}} and the plugin is {{plugin}}. Right-click the tray icon and click Update EvoWiki.",
   "api.version.pluginOlder": "The plugin is {{plugin}} and the EvoWiki service is {{service}}. Right-click the tray icon, click Restart service, then restart Obsidian.",
   "api.version.serviceUnknown": "The EvoWiki service is older than plugin {{plugin}}. Right-click the tray icon and click Stop service and exit, run git pull --ff-only in the EvoWiki folder, then open EvoWiki.exe again.",
+  "api.version.serviceOlder.other": "The EvoWiki service is {{service}} and the plugin is {{plugin}}. Run evowiki_run.py update in the EvoWiki folder.",
+  "api.version.pluginOlder.other": "The plugin is {{plugin}} and the EvoWiki service is {{service}}. Run evowiki_run.py up in the EvoWiki folder, then restart Obsidian.",
+  "api.version.serviceUnknown.other": "The EvoWiki service is older than plugin {{plugin}}. Run git pull --ff-only in the EvoWiki folder, then run evowiki_run.py up.",
+  "api.version.patch": "The plugin is {{plugin}} and the EvoWiki service is {{service}}. Update both to the same version when convenient.",
+  "main.folderInvalid": "EvoWiki could not start: this account's notes folder ({{folder}}) is invalid or overlaps another account's folder. Edit noteFolders in {{path}}, then reload the plugin.",
   "wiki.check.prev": "Previous question",
   "wiki.check.next": "Next question"
 }

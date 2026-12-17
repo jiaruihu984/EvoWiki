@@ -70,3 +70,16 @@ def test_multiple_origins_are_rejected_before_state_change(app):
     result = client.post("/health/drain", headers=[("Origin", "http://localhost"), ("Origin", "app://obsidian.md")], json={"on": True})
     assert result.status_code == 403
     assert not DRAINED.is_set()
+
+
+def test_loopback_names_are_one_origin(app):
+    client = TestClient(app, base_url="http://127.0.0.1:8002", client=("127.0.0.1", 1234))
+    result = client.post("/health/drain", headers={"Origin": "http://localhost:8002"}, json={"on": True})
+    assert result.status_code == 200
+
+
+def test_allowed_hosts_setting_admits_a_lan_address(monkeypatch):
+    monkeypatch.setenv("EVOWIKI_ALLOWED_HOSTS", "192.168.1.2")
+    application = create_app(SimpleNamespace(forget=None, durable=None, pool=None))
+    client = TestClient(application, base_url="http://192.168.1.2:8002")
+    assert client.get("/health").status_code == 200

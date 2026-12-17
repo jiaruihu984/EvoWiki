@@ -227,10 +227,9 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
     paused: list[Paused] = []        # the question that ends the run (one per run)
 
     def check_cancelled() -> None:
-        # A replay must see the same decision before it reaches recorded tool and model steps.
-        cancelled = (durable.step("agent.cancelled", spec.cancelled) if durable.in_workflow()
-                     else spec.cancelled())
-        if cancelled:
+        # Read live, not recorded: a replay can only stop earlier than the run it recovers (the
+        # stop came after the crash), never go on past a stop that ended the original.
+        if spec.cancelled():
             raise Cancelled("cancelled")
 
     def result_of(stop: StopReason, text: str) -> LoopResult:

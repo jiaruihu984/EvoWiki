@@ -10,7 +10,7 @@ const USER: UserOut = { user_id: "jerry", background: "none", condition: "S2", l
 const NOT_FOUND = () => Promise.reject(new ApiError(404, "unknown user jerry"));
 
 function rig(o: { me: () => Promise<UserOut>; createUser?: (b: CreateUserIn) => Promise<UserOut>; userId?: string; locale?: string;
-  prepareUser?: () => Promise<void>; registered?: () => void }) {
+  prepareUser?: () => Promise<"setup-pending" | void>; registered?: () => void }) {
   let onConn: ((s: ConnState) => void) | null = null;
   let tracked = 0;
   const conn = { track: <T,>(p: Promise<T>): Promise<T> => { tracked++; return p; },
@@ -139,18 +139,13 @@ describe("AccountCheck", () => {
     expect(registered).toHaveBeenCalledOnce();
   });
 
-  it("cancelling budget confirmation keeps the account blocked and an explicit retry can confirm", async () => {
-    const prepareUser = vi.fn().mockRejectedValueOnce(new ApiError(403, "请先确认预算", "budget_confirmation_required"))
-      .mockResolvedValueOnce(undefined);
-    const r = rig({ me: () => Promise.resolve(USER), prepareUser });
+  it("closing the first-run setup unfinished keeps the account usable with setup pending until it is done", async () => {
+    const r = rig({ me: () => Promise.resolve(USER), prepareUser: () => Promise.resolve("setup-pending" as const) });
     await r.a.init();
-    expect(r.a.state).toEqual({ kind: "error", message: "请先确认预算" });
+    expect(r.a.state).toEqual({ kind: "ready", user: USER, setupPending: true });
     expect(r.registerFailed).not.toHaveBeenCalled();
-    expect(prepareUser).toHaveBeenCalledOnce();
-    await r.a.init();
-    expect(r.a.state.kind).toBe("ready");
-    expect(prepareUser).toHaveBeenCalledTimes(2);
-    expect(r.createUser).not.toHaveBeenCalled();
+    r.a.setupDone();
+    expect(r.a.state).toEqual({ kind: "ready", user: USER });
   });
 
   it("a failed budget read never marks the account ready", async () => {

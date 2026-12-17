@@ -1,5 +1,5 @@
 """Skills: a task's entry text (SKILL.md) and its references, read on demand (design
-the product specification A4; first user: the page writer).
+claude/assistant-skills-design-8f5dcb:the product specification A4; first user: the page writer).
 
 Files: `src/evowiki/skills/<name>/SKILL.md` and `src/evowiki/skills/<name>/references/<ref>.md`
 (a ref may sit one folder down, e.g. `evoui/chart`). SKILL.md starts with a frontmatter block:

@@ -1,15 +1,20 @@
 """Each configured provider's current chat models, priced from LiteLLM's open price list.
 
-At `serve` start: every configured provider's model list (its own `/models` endpoint, the
-server's key), kept when LiteLLM's `model_prices_and_context_window.json` prices it as a chat
-model that is not deprecated. The result (names per provider, prices, vision hints)
-is written to `.evowiki-run/cache/live-models.json`; `catalog.model_specs` and the service's price
-table read it through `EVOWIKI_LIVE_MODELS_FILE`. A provider whose list fails keeps the built-in
-catalog (logged); the price list is cached for a day and its last good copy is reused offline.
+At `serve` start the last discovered file serves at once and a background thread refreshes it
+(startup never waits on the network; the refreshed file applies from the next start): every
+configured provider's model list (its own `/models` endpoint, the server's key), kept when
+LiteLLM's `model_prices_and_context_window.json` prices it as a chat model that is not
+deprecated. The result (names per provider, prices, vision hints) is written to
+`.evowiki-run/cache/live-models.json`; `catalog.model_specs` and the service's price table read it
+through `EVOWIKI_LIVE_MODELS_FILE`. A provider whose list fails keeps the built-in catalog
+(logged); the price list is cached for a day and its last good copy is reused offline.
 `prices.toml` and `EVOWIKI_PRICES_FILE` still win over LiteLLM for any model they price."""
 
 import json
 import logging
+import os
+import tempfile
+import threading
 import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +33,8 @@ log = logging.getLogger(__name__)
 LITELLM_URL = ("https://raw.githubusercontent.com/BerriAI/litellm/main/"
                "model_prices_and_context_window.json")
 ENV = "EVOWIKI_LIVE_MODELS_FILE"
+DEFAULT_FILE = Path(".evowiki-run/cache/live-models.json")   # relative to the checkout
+USER_AGENT = "EvoWiki"
 PRICE_MAX_AGE_S = 86_400
 TIMEOUT_S = 10.0
 
@@ -49,7 +56,8 @@ Getter = Callable[[str, Mapping[str, str]], Any]   # (url, headers) -> parsed JS
 def _http_get(url: str, headers: Mapping[str, str]) -> Any:
     import httpx
 
-    r = httpx.get(url, headers=dict(headers), timeout=TIMEOUT_S, follow_redirects=False)
+    r = httpx.get(url, headers={"User-Agent": USER_AGENT, **headers}, timeout=TIMEOUT_S,
+                  follow_redirects=False)
     r.raise_for_status()
     return r.json()
 
@@ -61,6 +69,7 @@ def provider_models(provider: str, env: Mapping[str, str], get: Getter = _http_g
     key = env[s.key_env]
     if provider == "anthropic":
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+        base = base.removesuffix("/v1")
         out: list[str] = []
         after = None
         for _ in range(20):
@@ -93,9 +102,20 @@ def litellm_prices(cache: Path, get: Getter = _http_get, now: Callable[[], float
             log.warning("LiteLLM price list download failed; using the copy from %s", cache, exc_info=True)
             return json.loads(cache.read_text(encoding="utf-8"))
         raise
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps(data), encoding="utf-8")
+    _atomic_write(cache, json.dumps(data))
     return data
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """Replace `path` whole: a reader never sees a half-written file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".part")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
 
 
 def _entry(provider: str, model: str, table: Mapping[str, Any]) -> Mapping[str, Any] | None:
@@ -163,19 +183,28 @@ def discover(env: Mapping[str, str], cache_dir: Path, get: Getter = _http_get,
     return out
 
 
-def write(env: Mapping[str, str], path: Path, get: Getter = _http_get) -> dict[str, str]:
-    """Discover, write `path`, and return env with EVOWIKI_LIVE_MODELS_FILE pointing at it; the
-    env unchanged when discovery fails as a whole (no price list, no cached copy)."""
+def refresh(env: Mapping[str, str], path: Path, get: Getter = _http_get) -> bool:
+    """Discover and write `path`; False (logged, `path` untouched) when discovery fails as a whole
+    (no price list, no cached copy)."""
     try:
         found = discover(env, path.parent, get)
     except Exception:
         log.warning("live model lists unavailable; the built-in catalog is used", exc_info=True)
-        return dict(env)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(found, ensure_ascii=False, indent=1), encoding="utf-8")
+        return False
+    _atomic_write(path, json.dumps(found, ensure_ascii=False, indent=1))
     counts = ", ".join(f"{p} {len(m)}" for p, m in found["models"].items())
     log.info("live model lists: %s", counts or "none")
-    return {**env, ENV: str(path)}
+    return True
+
+
+def write(env: Mapping[str, str], path: Path, get: Getter = _http_get) -> tuple[dict[str, str], threading.Thread]:
+    """Env with EVOWIKI_LIVE_MODELS_FILE pointing at `path` when an earlier refresh left one
+    (unchanged otherwise: the built-in catalog), and the started background `refresh` of it."""
+    out = {**env, ENV: str(path)} if path.is_file() else dict(env)
+    worker = threading.Thread(target=refresh, args=(dict(env), path, get),
+                              name="live-models-refresh", daemon=True)
+    worker.start()
+    return out, worker
 
 
 def load(env: Mapping[str, str]) -> dict:

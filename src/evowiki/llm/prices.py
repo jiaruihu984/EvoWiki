@@ -11,6 +11,7 @@ off-peak window (`llm.offpeak`); the caller says whether a call was off-peak.
 rate card, chosen per request by prompt length, cached tokens included. A malformed file fails closed."""
 
 import math
+import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -50,12 +51,24 @@ class Capability:
     reasoning: tuple[str, ...] | None = None
 
 
+def base_model(provider: str, model: str) -> str:
+    """A dated Anthropic / OpenAI snapshot ID as its base model (`claude-sonnet-5-5-20261001` ->
+    `claude-sonnet-5-5`); any other ID unchanged."""
+    if provider in {"anthropic", "anthropic-think"}:
+        return re.sub(r"-\d{8}$", "", model)
+    if provider == "openai":
+        return re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model)
+    return model
+
+
 class PriceTable:
     def __init__(self, prices: Mapping[str, Price]):
         self._prices = MappingProxyType(dict(prices))
 
     def price(self, provider: str, model: str) -> Price | None:
-        return self._prices.get(f"{provider}:{model}")
+        """The model's own entry, else its base model's (a dated snapshot)."""
+        return (self._prices.get(f"{provider}:{model}")
+                or self._prices.get(f"{provider}:{base_model(provider, model)}"))
 
     def overlay(self, other: "PriceTable") -> "PriceTable":
         return PriceTable({**self._prices, **other._prices})
