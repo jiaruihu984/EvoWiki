@@ -3,7 +3,7 @@ import { ApiError, OfflineError } from "./errors";
 import { EvoWikiClient, type HttpRequest, type JsonTransport, versionCheck } from "./client";
 
 const cfg = () => ({ baseUrl: "http://127.0.0.1:8000", userId: "robin" });
-const client = (t: JsonTransport): EvoWikiClient => new EvoWikiClient(cfg, t, "0.1.1");
+const client = (t: JsonTransport): EvoWikiClient => new EvoWikiClient(cfg, t, "0.1.1", true);
 function json(status: number, body: unknown): JsonTransport & { calls: HttpRequest[] } {
   const calls: HttpRequest[] = [];
   return { calls, request: vi.fn((r: HttpRequest) => { calls.push(r); return Promise.resolve({ status, text: JSON.stringify(body) }); }) };
