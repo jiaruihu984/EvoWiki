@@ -1,4 +1,4 @@
-"""The fixed decision rule of an offline round (spec §5.3, as corrected by the simulation in
+"""The fixed decision rule of an offline round (as corrected by the simulation in
 `simulate.py`), an anchor like harness/anchors.py: only the user changes these numbers. The
 bootstrap unit is the case: several samples of one case are not independent evidence.
 

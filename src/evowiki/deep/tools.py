@@ -1,8 +1,8 @@
-"""The refine agent's tools (plan rev 3.3 §10.2 point 6): plan_page, read_k, read_page, read_spec,
+"""The refine agent's tools (point 6): plan_page, read_k, read_page, read_spec,
 write_section, place_component, render_check, finish. They share the agent tool contract
 (`agent.tools.Tool`: validate, never raise, short results) and read_k / read_page tools.
 
-Interactives come only from the component library (B5): `place_component` puts a registered component
+Interactives come only from the component library: `place_component` puts a registered component
 (by id) on a section; its html, height and probes are the library's, never the model's. A configurable
 component also takes the model's `config` for this page's topic — validated against the component's
 schema (invalid → an error back to the model, nothing placed) and injected into the HTML
@@ -11,7 +11,7 @@ schema (invalid → an error back to the model, nothing placed) and injected int
 render check (on component + config) and the asset store like any interactive. With an empty library
 `place_component` is not offered at all — refine then writes text only (fail closed).
 
-`plan_page` (deep@v28, LLM-call consolidation stage 4) comes first: the plan (`PlanAnswers`; `known`
+`plan_page` (deep@v28, LLM-call consolidation) comes first: the plan (`PlanAnswers`; `known`
 is code's) and, when the page has no outline yet or is being reorganized (`OutlineSetup`), the
 outline, checked by code (`goals.outline_context.accept_draft`; what it refuses goes back as a tool
 error). Every write tool refuses until a plan is accepted; a re-plan replaces it only while no
@@ -35,20 +35,30 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from evowiki.agent.read_k import ReadKTool
 from evowiki.agent.read_page import ReadPageTool
-from evowiki.agent.tool_helpers import clip, fail, run_guarded, spec, validation_errors
+from evowiki.agent.tool_helpers import (
+    clip,
+    fail,
+    run_guarded,
+    spec,
+    strip_schema_titles,
+    validation_errors,
+)
 from evowiki.agent.tools import Tool, ToolContext, ToolResult
 from evowiki.deep.components import ConfigInvalid, cell_problems, instantiate
+from evowiki.deep.compose import Piece
 from evowiki.deep.contracts import (
     BUILTIN_REVIEW_RULES,
+    PLACED,
     BlockChecker,
     Depth,
     ImageDraft,
     InteractiveDraft,
     LibraryComponent,
+    PageCard,
     PlanAnswers,
     RefineDraft,
     RefinedSection,
@@ -56,13 +66,15 @@ from evowiki.deep.contracts import (
     RenderCheck,
     RenderChecker,
     ReviewFinding,
+    block_images,
     image_placeholder,
+    section_input,
 )
-from evowiki.deep.evoui import app_images, block_json, quiz_cells
+from evowiki.deep.evoui import block_json, quiz_cells
 from evowiki.deep.evoui import validate as validate_block
 from evowiki.deep.evoui.contracts import BlockDraft, EvoUIBlock, block_placeholder
 from evowiki.deep.images import MIME, PROVIDER_NAMES, ImageCandidate, ImageRejected, ImageSearch
-from evowiki.deep.visual import Brief, Decision, Drawn, VisualFailed, VisualStep
+from evowiki.deep.visual import Brief, Drawn, VisualFailed, VisualStep, Wanted
 from evowiki.goals.contracts import (
     KView,
     OutlineSection,
@@ -76,8 +88,9 @@ from evowiki.goals.guardrails import RETIRED_ROLES, DraftOutline, PageSpec
 from evowiki.goals.outline_checks import accept_outline_checks
 from evowiki.goals.outline_context import accept_draft
 from evowiki.goals.page_reader import InMemoryPageStore, WikiPage
-from evowiki.goals.reading_annotations import KeyQuote, LectureBeat, annotate, block_targets
+from evowiki.goals.reading_annotations import KeyQuote, annotate
 from evowiki.goals.series import SeriesUpdate
+from evowiki.goals.text import CUE_ANSWER, CUE_ASK, CUE_MAX
 from evowiki.llm.chat import ImagePart
 from evowiki.llm.run_context import reject
 from evowiki.teach.contracts import TeachingSpec
@@ -90,20 +103,7 @@ if TYPE_CHECKING:   # the material tools are the assistant's: imported where the
 log = logging.getLogger("evowiki.deep.tools")
 
 SPEC_CHUNK = 6000
-# What `agent.loop.elide` puts in place of an old read result / an old write call's long arguments
-# (deep.agent.WRITER_ELIDE). A write whose body is one of these is the model copying the elided
-# history (live run 2026-10-21: 19 such writes on one page, two of them committed as section text):
-# refused, see `section_problem`.
-READ_STUB = ("（系统省略：这里原来是之前读到的内容，已从对话历史中省去。不要为了核对重复读取；"
-             "只有确实需要查看原文细节时再重读。）")
-WRITE_STUB = "（系统省略：这里原来是你写入草稿的内容，已经存进草稿，只是从对话历史里省去。这不是正文，不要照抄。）"
-ELIDED_BODY = ("正文是对话记录里的省略标记，不是正文。草稿里这一段还是你之前写的完整正文"
-               "（用 read_page 可以看）；只有要改它时才重写，而且要给出完整正文")
-UNWRITTEN_ELIDED = "正文是对话记录里的省略标记，不是正文。这一段还没写：body 要写这一段的完整正文"
 PLACEHOLDER = "{{{{interactive:{}}}}}"
-PLACED = re.compile(r"\{\{(?:interactive|block|image):([^{}\s]+)\}\}")   # every kind of placeholder
-# deep@v32: organizer / compare are no longer offered (stored sections keep them)
-WRITABLE_ROLES = ("explain", "recap", "line")
 NO_PLAN = "先调用 plan_page"
 # Reference and schema errors include the usable IDs or the field paths needed for a repair.
 draft_error = partial(fail, limit=4000)
@@ -189,9 +189,11 @@ class Workspace:
                  components: Mapping[str, LibraryComponent] | None = None,
                  required: Collection[str] = (),
                  on_change: "Callable[[Workspace, str], None] | None" = None,
-                 image_search: ImageSearch | None = None):
+                 image_search: ImageSearch | None = None,
+                 memory_snapshot: str = ""):
         self.page = page
         self.image_search = image_search                     # None = no image tools
+        self.memory_snapshot: str = memory_snapshot          # unified MEMORY.md / topic.md snapshot
         self.required = tuple(x for x in required if page is None or not page.state(x).pinned)
         self.on_change = on_change
         self.components: dict[str, LibraryComponent] = dict(components or {})   # the library, by id
@@ -212,13 +214,15 @@ class Workspace:
         self.drawn_images: set[str] = set()                     # images that live inside a drawn app
         self.failed_draws: dict[str, int] = {}                  # section id -> pictures that did not work out
         self.failed_why: dict[str, str] = {}                    # section id -> why the last try failed (the next one says so)
-        self.decisions: dict[str, Decision] = {}                # section id -> the visual model's call on it
-        self.queued: dict[str, tuple[str, Decision]] = {}       # section id -> block id and what to show, drawn at finish
-        self.drawn_sections: dict[str, str] = {}                # section id -> the block drawn for it
+        self.queued: dict[str, tuple[str, Wanted]] = {}       # section id -> block id and what to show, drawn at finish
+        self.drawn_sections: dict[str, str] = {}
+        self.teaching_spec: TeachingSpec | None = None
+        self.visual_reminded = False
+        self.independent: tuple[str, ...] = ()
+        self.pieces: tuple[Piece, ...] = ()                     # the page's text, written before the loop (`deep.compose`)
+        self.ready: dict[str, str] = {}                         # section id -> its piece, once the outline is accepted
         self.open_conflicts: dict[str, str] = {}                # section id -> where its text and picture disagree
         self.conflict_refusals = 0                              # finish calls refused over them
-        # the step has a model of its own: pictures go there, and the writer's blocks are practice (`deep.agent`)
-        self.visual_first = False
         self.plan: RefinePlan | None = None                     # plan_page's, once accepted
         self.planned: Page | None = None    # the page plan_page outlined (None: the input's own)
         # a practice run (`deep.agent.practice`): no plan, no text; one interactive is submitted
@@ -293,8 +297,6 @@ class Workspace:
         if bad := [c for c in s.cells if c not in self.page_cells]:
             return (f"段 {s.section_id} 的这些格子不属于本页概念：{', '.join(bad)}。"
                     f"可用格子：{', '.join(sorted(self.page_cells)) or '无'}")
-        if WRITE_STUB in s.body or READ_STUB in s.body:
-            return ELIDED_BODY if s.section_id in self.sections else UNWRITTEN_ELIDED
         return None
 
     def ordered(self) -> list[RefinedSection]:
@@ -302,14 +304,28 @@ class Workspace:
         return [self.sections[sid] for sid in page_order(self.outline_ids(), self.sections)
                 if sid in self.sections]
 
+    def _seat(self) -> None:
+        """On a page whose text was written first, the writer does not write bodies, so what it placed
+        without a placeholder goes to the end of its section."""
+        in_apps = {im.get("asset") or im.get("id") for b in self.blocks.values() for im in block_images(b.block)}
+        for sid, marker in (*((d.section_id, placeholder(i)) for i, d in self.interactives.items()),
+                            *((b.section_id, block_placeholder(i)) for i, b in self.blocks.items()),
+                            *((m.section_id, image_placeholder(i)) for i, m in self.images.items()
+                              if i not in in_apps and i not in self.drawn_images)):
+            s = self.sections.get(sid)
+            if s is not None and not any(marker in x.body for x in self.sections.values()):
+                self.sections[sid] = s.model_copy(update={"body": f"{s.body.rstrip()}\n\n{marker}"})
+
     def draft(self, page_id: str) -> RefineDraft:
         """Raises ValueError (pydantic's ValidationError included) when the draft is unusable.
         Sections come in final page order."""
+        if self.pieces:
+            self._seat()
         if self.plan is None:
             raise ValueError(NO_PLAN)
         if not self.sections:
             raise ValueError(f"还没有写任何段。先用 write_section 写正文，可用段：{', '.join(self.writable_ids()) or '无'}")
-        in_apps = {im.get("asset") for b in self.blocks.values() for im in app_images(b.block)}
+        in_apps = {im.get("asset") or im.get("id") for b in self.blocks.values() for im in block_images(b.block)}
         return RefineDraft(page_id=page_id, plan=self.plan, sections=tuple(self.ordered()),
                            interactives=tuple(self.interactives.values()),
                            blocks=tuple(self.blocks.values()),
@@ -327,7 +343,7 @@ class Workspace:
         except ValueError:
             pass
         try:
-            return without_interactives(RefineDraft(
+            return without_interactives(RefineDraft.model_construct(
                 page_id=page_id, plan=self.plan, sections=tuple(self.ordered())),
                 set(placed_ids("\n".join(x.body for x in self.sections.values()))))
         except ValueError:
@@ -418,7 +434,7 @@ def spec_part_text(teaching: TeachingSpec, part: str) -> str:
 def preread_spec(teaching: TeachingSpec, parts: Sequence[str] = ("items", "exemplar")) -> str:
     """What the writer's opening read_spec calls returned (the items, then the first chunk of the
     first exemplar), given up front in the write prompt (deep@v17): every page began with these
-    reads, two turns before the first section. `parts` narrows it (H8); "" when empty."""
+    reads, two turns before the first section. `parts` narrows it; "" when empty."""
     return "\n\n".join(t for p in parts if (t := spec_part_text(teaching, p)))
 
 
@@ -465,6 +481,23 @@ class PlanPageArgs(BaseModel):
                 return json.loads(v)
         return v
 
+    @field_validator("outline")
+    @classmethod
+    def _align(cls, outline: DraftOutline | None) -> DraftOutline | None:
+        if outline is None:
+            return None
+        sections = []
+        for section in outline.sections:
+            check = section.check
+            if (check and 0 <= check.answer < len(check.options)
+                    and len(check.misconceptions) == len(check.options) - 1):
+                hints = list(check.misconceptions)
+                hints.insert(check.answer, "")
+                section = section.model_copy(update={
+                    "check": check.model_copy(update={"misconceptions": tuple(hints)})})
+            sections.append(section)
+        return outline.model_copy(update={"sections": tuple(sections)})
+
 
 class PlanPageTool:
     """The writer's first call: the plan, and the outline when `setup` is given. The outline goes
@@ -502,11 +535,14 @@ class PlanPageTool:
             return draft_error(f"plan 不合法：{validation_errors(e)}")
         if self._setup is None or a.outline is None:
             ws.plan = plan
+            ws.independent = tuple(a.plan.independent_sections)
             return ToolResult(content="规划已记下。开始写第一段。")
+        if ws.pieces and (why := _fit_pieces(a.outline, ws.pieces)):
+            return draft_error(why)
         got = accept_draft(a.outline, self._setup.spec, self._setup.kview)
         if got.outline is None:
             lines = "\n".join(f"- {v.message}" for v in got.problems)
-            # the outline the model gave, refused: a rejection on the write run (plan 2026-10-29)
+            # the outline the model gave, refused: a rejection on the write run
             reject("outline refused", problems=[v.message for v in got.problems])
             return ToolResult(content=clip(f"大纲没有记下，这些问题要改（改好后再调用 plan_page，"
                                            f"给完整的大纲）：\n{lines}", 4000),
@@ -525,6 +561,8 @@ class PlanPageTool:
             self._on_outline(page)          # raises: nothing is set (run_guarded: an error)
         ws.plan, ws.page, ws.planned = plan, page, page
         ws.required = tuple(x.id for x in outline.sections if x.role is not SectionRole.CHECK)
+        ws.ready = {sid: p.body for sid, p in zip(ws.required, ws.pieces, strict=False)}
+        ws.independent = () if ws.ready else tuple(a.plan.independent_sections)
         parts = [f"大纲和规划已记下：{len(outline.sections)} 段（"
                  + "、".join(f"{x.id} {x.heading}" + ("（确认题已保存）" if x.role is SectionRole.CHECK else "")
                             for x in outline.sections) + "）。"]
@@ -536,9 +574,21 @@ class PlanPageTool:
         return ToolResult(content=clip("\n\n".join(parts), 4000))
 
 
+def _fit_pieces(outline: DraftOutline, pieces: Sequence[Piece]) -> str:
+    """The outline of a page whose text is written: its text sections are the text's pieces, one each
+    in order (their headings are the text's). Returns what is wrong, "" when it fits."""
+    texts = [s for s in outline.sections if s.role != SectionRole.CHECK.value]
+    if len(texts) != len(pieces):
+        return (f"正文写好的是 {len(pieces)} 段，大纲里的正文段却有 {len(texts)} 个。正文段要和写好的各段一一对应、顺序相同："
+                + "、".join(p.heading or "（开头，没有标题）" for p in pieces) + "。确认题段另外放在最后。")
+    for s, p in zip(texts, pieces, strict=True):
+        s.heading = p.heading or s.heading
+    return ""
+
+
 PLAN_PAGE_DESCRIPTION = ("动笔前先调用：提交本页规划（plan）；本页还没有大纲时同时提交大纲（outline）。"
                          "大纲不合格会返回要改的问题。开始写正文前可重新调用修改，开始写正文后规划和大纲都不能再改。")
-# The outline review (pass 2's effect, stage 4) is asked for in the writer's first message
+# The outline review (pass 2's effect) is asked for in the writer's first message
 # (deep.agent.outline_part), not here: every deep tool result is fenced as material
 # (AgentSpec.fence_reads, all deep tools have effect "read"), so a request in a result would
 # read as data.
@@ -563,40 +613,29 @@ class WriteSectionArgs(BaseModel):
         return RETIRED_ROLES.get(v, v) if isinstance(v, str) else v
     depth: Depth
     cells: list[str] = Field(default_factory=list, description="这一段讲的 K 格子 id；改写时省略 = 保留原来的")
-    cue: str = Field(min_length=1, max_length=60, description="复习题，问一个具体的点；学习者看不到页面，不提这一页的例子")
-    answer: str = Field(min_length=1, max_length=200, description="一两句话回答 cue（≤ 200 字），不提这一页的例子")
-    body: str = Field(min_length=1, max_length=20_000,
-                      description="Markdown 正文；交互或图片单独一行写占位符（{{interactive:<id>}} / {{block:<id>}} / {{image:<id>}}）")
-    simplifications: list[str] = Field(default_factory=list, max_length=6,
-                                       description="为了好懂做的简化，会在页面上注明")
+    cue: str = Field(min_length=1, max_length=CUE_MAX, description=f"复习卡的正面：{CUE_ASK}")
+    answer: str = Field(min_length=1, max_length=200, description=f"复习卡的背面：{CUE_ANSWER}（≤ 200 字）")
+    body: str = Field(default="", max_length=20_000,
+                      description="Markdown 正文（消息里已有写好的正文时留空，系统放进原文）；交互或图片单独一行写占位符（{{interactive:<id>}} / {{block:<id>}} / {{image:<id>}}）")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize(cls, data: Any) -> Any:
+        data = section_input(data)
+        if isinstance(data, dict):
+            data.pop("simplifications", None)
+            if isinstance(data.get("body"), str) and isinstance(data.get("heading"), str):
+                data["body"] = _without_heading(data["body"], data["heading"])
+        return data
+
     keys: list[KeyQuote] = Field(default_factory=list, description="从正文原样摘出的段落关键句，连起来能读出主线")
-    lecture: list[LectureBeat] = Field(default_factory=list, description="一般留空，写完后用 set_lecture 添加旁白；若在此处填，只能引用上次 write_section 返回的目标 id，且正文和 keys 必须保持不变")
 
 
 def _without_heading(body: str, heading: str) -> str:
     """The note writes `heading` above the body: the same heading again as the body's first line
-    (live run 2026-11-04) would show twice."""
+    (live run) would show twice."""
     first, _, rest = body.lstrip().partition("\n")
     return rest.lstrip("\n") if first.lstrip("#").strip() == heading.strip() and first.startswith("#") else body
-
-
-def _lecture_problem(section: RefinedSection, beats: Sequence[LectureBeat]) -> str | None:
-    annotations = annotate(section.section_id, section.heading, section.body, section.keys)
-    ids = {k.id for k in annotations.keys} | {t.id for t in block_targets(section.body)}
-    if not ids:
-        return (f"段 {section.section_id} 没有讲课目标。用 write_section 在 keys 中摘录正文原句，"
-                "再用返回的目标 id 添加旁白。")
-    choices = "本段可用的目标 id：" + "、".join(sorted(ids))
-    for beat in beats:
-        where = f"段 {section.section_id} 的旁白 {beat.id}"
-        if beat.kind != "narration":
-            return f"{where} 的 kind 是 {beat.kind}。请使用 narration，板书由系统生成。"
-        if not beat.target_ids:
-            return f"{where} 的 target_ids 为空。请至少填写一个目标 id。{choices}"
-        unknown = [target for target in beat.target_ids if target not in ids]
-        if unknown:
-            return f"{where} 引用了本段没有的目标 id：{'、'.join(unknown)}。{choices}"
-    return None
 
 
 class WriteSectionTool:
@@ -615,122 +654,55 @@ class WriteSectionTool:
 
     def _run(self, a: WriteSectionArgs) -> ToolResult:
         from evowiki.agent.text_visuals import has_character_diagram
-        if has_character_diagram(a.body):
+        # the text written before the loop goes in as it is; only a later call may correct it
+        done = self._ws.sections.get(a.section_id)
+        ready = self._ws.ready.get(a.section_id, "") if done is None else "" if a.body.strip() else done.body
+        if not ready and not a.body.strip():
+            return draft_error(f"段 {a.section_id} 没有写好的正文，body 必填")
+        if not ready and has_character_diagram(a.body):
             return fail("不要用字符拼示意图；使用 draw_visual 画示意图，或用 find_image/place_image 配真实图片。代码、公式和表格照常写。")
         ws = self._ws
         if ws.plan is None:
             return fail(NO_PLAN)
         old = ws.outline_section(a.section_id)
         cells = tuple(a.cells) if a.cells or old is None else old.cells
-        body = _without_heading(a.body, a.heading)
+        body = ready or a.body
         try:
             s = RefinedSection(section_id=a.section_id, after=None if old else a.after,
-                               heading=a.heading, role=SectionRole(a.role), depth=a.depth,
+                               heading=old.heading if ready and old is not None else a.heading, role=SectionRole(a.role), depth=a.depth,
                                cells=cells, cue=a.cue, answer=a.answer,
                                body=body,
-                               keys=tuple(a.keys),
-                               lecture=tuple(a.lecture),
-                               simplifications=tuple(a.simplifications))
+                               keys=tuple(a.keys))
         except ValidationError as e:
             return draft_error(f"段 {a.section_id} 不合法：{validation_errors(e)}")
         if why := ws.section_problem(s):
             return draft_error(why)
-        if a.lecture:
-            previous = ws.sections.get(s.section_id)
-            if previous is None or (previous.body, previous.heading, previous.keys) != (s.body, s.heading, s.keys):
-                return fail(f"请先用 write_section 提交段 {s.section_id} 的正文、标题和 keys，省略 lecture。"
-                            "再用返回的目标 id 调用 set_lecture 添加旁白。")
-            if why := _lecture_problem(s, a.lecture):
-                return draft_error(why)
         ws.sections[s.section_id] = s
         ws.finished = None
         ws.changed(s.section_id)
         kind = ("新段" if old is None else
                 "改写" if ws.page is not None and s.section_id in ws.page.texts else "写好")
+        kept = ("；用的是写好的原文，你给的 body 没有放进去，确实要改这一段就再调用一次"
+                if ready and a.body.strip() not in ("", ready.strip()) else "")
         left = ws.missing()
         todo = f"；还没写：{', '.join(left)}" if left else ""
-        annotations = annotate(s.section_id, s.heading, s.body, s.keys)
-        targets = [*annotations.keys, *block_targets(s.body)]
-        lecture_targets = "\n讲课目标：" + json.dumps([t.model_dump() for t in targets], ensure_ascii=False) if targets else ""
-        return ToolResult(content=f"已写入草稿：{s.section_id}（{kind}，{len(s.body)} 字）{todo}{_visual_note(ws, s)}{lecture_targets}")
+        return ToolResult(content=f"已写入草稿：{s.section_id}（{kind}，{len(s.body)} 字）{kept}{todo}{_conflict_note(ws, s)}")
 
 
-class SetLectureArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    section_id: str = Field(min_length=1, max_length=64, description="已用 write_section 写好的段 id")
-    lecture: list[LectureBeat] = Field(min_length=1, max_length=20,
-                                       description="讲课旁白列表；只引用 write_section 返回的讲课目标 id")
-
-
-class SetLectureTool:
-    """Attach lecture narration + ink beats to an already-written section without re-sending body/keys."""
-
-    def __init__(self, ws: Workspace):
-        self._ws = ws
-        self.spec = spec("set_lecture", "为已写好的段添加讲课旁白和激光笔强调（无需重发正文）。",
-                         SetLectureArgs, "read", "draft")
-
-    def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-        return run_guarded(SetLectureArgs, args, self._run)
-
-    def _run(self, a: SetLectureArgs) -> ToolResult:
-        ws = self._ws
-        if ws.plan is None:
-            return fail(NO_PLAN)
-        previous = ws.sections.get(a.section_id)
-        if previous is None:
-            if why := ws.placement_problem(a.section_id):
-                return draft_error(why)
-            return fail(f"段 {a.section_id} 还没写。请先用 write_section 写入正文。"
-                        f"已写好的段：{'、'.join(ws.sections) or '无'}。")
-        if why := _lecture_problem(previous, a.lecture):
-            return draft_error(why)
-        ws.sections[a.section_id] = previous.model_copy(update={"lecture": tuple(a.lecture)})
-        ws.finished = None
-        ws.changed(a.section_id)
-        return ToolResult(content=f"已写入讲课旁白：{a.section_id}（{len(a.lecture)} 条）")
-
-
-def _visual_note(ws: Workspace, s: RefinedSection) -> str:
-    """After a section is written, with a visualization step of its own: the corrected text is held against the picture
-    it disagreed with, and a section not decided yet gets the visual model's call."""
-    if not ws.visual_first or ws.visual is None:
+def _conflict_note(ws: Workspace, s: RefinedSection) -> str:
+    """After a section with an open text/picture disagreement is revised, re-check only that
+    conflict (no legacy visual_first auto-decide dual track)."""
+    if ws.visual is None or s.section_id not in ws.open_conflicts:
         return ""
     sid = s.section_id
-    if sid in ws.open_conflicts:
-        block = ws.blocks.get(ws.drawn_sections.get(sid, ""))
-        drawn = "" if block is None else block.block.body.get("html") or block_json(block.block)
-        left = ws.visual.conflict_left(s.body, ws.open_conflicts[sid], drawn)
-        if left:
-            ws.open_conflicts[sid] = left
-            return f"\n正文和图仍然对不上：{left}"
-        del ws.open_conflicts[sid]
-        return "\n正文和图对上了。"
-    if sid in ws.decisions or sid in ws.drawn_sections or "```evoui" in s.body:
-        return ""
-    decided = tuple(f"{ws.sections[i].heading}：{d.show or d.why}" for i, d in ws.decisions.items() if d.draw and i in ws.sections)
-    hints = tuple(q for q in ws.plan.visual_questions if not q.lstrip().startswith("练熟或辨析")) if ws.plan else ()
-    outline = tuple(o.heading for o in ws.page.outline.sections if o.role is not SectionRole.CHECK) if ws.page is not None else ()
-    got = ws.visual.decide(s.heading, s.body, hints, decided, outline)
-    ws.decisions[sid] = got
-    if got.unanswered:
-        return f"\n（这一段没有得到判断，按不画处理：{got.why}，不用调用 draw_visual。）"
-    if not got.draw:
-        reason = f"（{got.why}）" if got.why else ""
-        return f"\n这一段不配图{reason}，用文字讲清即可，不用调用 draw_visual。"
-    reason = f"（{got.why}）" if got.why else ""
-    detail = " ".join(x for x in (f"图上：{got.show}" if got.show else "", f"动手：{got.touch}" if got.touch else "") if x)
-    return (f"\n这一段会配一张图{reason}。{detail}\n"
-            f"不用调用 draw_visual：调用 finish 时所有的图一起画好，放在这一段末尾；想放在别处，正文里单独一行写 "
-            f"{block_placeholder(_block_id_for(ws, sid))}。")
-
-
-def _block_id_for(ws: Workspace, sid: str) -> str:
-    """The block of a picture nobody named: a placeholder the writer left in the section, else one of its own."""
-    s = ws.sections.get(sid)
-    left = [] if s is None else [x for x in re.findall(r"\{\{block:([^{}\s]+)\}\}", s.body) if x not in ws.blocks]
-    return left[0] if left else re.sub(r"[^a-z0-9-]", "-", f"viz-{sid}".lower())
+    block = ws.blocks.get(ws.drawn_sections.get(sid, ""))
+    drawn = "" if block is None else block.block.body.get("html") or block_json(block.block)
+    left = ws.visual.conflict_left(s.body, ws.open_conflicts[sid], drawn)
+    if left:
+        ws.open_conflicts[sid] = left
+        return f"\n正文和图仍然对不上：{left}"
+    del ws.open_conflicts[sid]
+    return "\n正文和图对上了。"
 
 
 def _without_placeholder(ws: Workspace, sid: str, bid: str) -> None:
@@ -765,15 +737,11 @@ def _place_drawn(ws: Workspace, sid: str, bid: str, got: Drawn, why: str) -> Non
 
 def draw_waiting(ws: Workspace) -> str:
     """Draws what the page is waiting for, side by side, on the text as it now stands (`VisualStep.draw_many`): what draw_visual
-    queued, and every section the visual model decided to draw. Returns what the writer has to know, "" when nothing waited.
+    queued. Returns what the writer has to know, "" when nothing waited.
     A finished picture lands in its section at once: at the end of it, unless the writer left a placeholder elsewhere."""
     if ws.visual is None:
         return ""
     waiting = dict(ws.queued)
-    if ws.visual_first:
-        for sid, d in ws.decisions.items():
-            if d.draw and sid in ws.sections and sid not in ws.drawn_sections and sid not in ws.failed_draws:
-                waiting.setdefault(sid, (_block_id_for(ws, sid), d))
     if not waiting:
         return ""
     briefs = []
@@ -784,6 +752,9 @@ def draw_waiting(ws: Workspace) -> str:
             briefs.append(Brief(block_id=bid, section_id=sid, heading=s.heading, body=s.body, invisible=w.invisible, draw=w.show,
                                 touch=w.touch, photos=w.photos if ws.image_search is not None else (),
                                 tried=ws.failed_why.get(sid, "")))
+    if not briefs:
+        ws.queued.clear()
+        return ""
 
     landed: set[str] = set()
 
@@ -839,7 +810,7 @@ def place_component_schema(components: Mapping[str, LibraryComponent]) -> dict[s
     """`PlaceComponentArgs`' JSON Schema typed for this library: `component_id` an enum of its ids,
     `config` null or one configurable component's own `config_schema` (each branch titled with its
     component id), so the model reads every config's fields, types, enums and descriptions as JSON
-    Schema (the live run 2026-10-28 could not decode the old one-line shape notation). Not strict on
+    Schema (the live run could not decode the old one-line shape notation). Not strict on
     either provider: `instantiate` still validates the config against the chosen component's schema."""
     out = PlaceComponentArgs.model_json_schema()
     if not components:
@@ -857,7 +828,7 @@ def place_component_schema(components: Mapping[str, LibraryComponent]) -> dict[s
 class PlaceComponentTool:
     """Places a library component on a section. Only ids in the library are accepted; the same
     component placed again moves to the new section. With a `checker` the placement is render-checked
-    at once and the result says how it went (stage 4 T4; a failure is a tool error, the component
+    at once and the result says how it went (a failure is a tool error, the component
     stays placed for the writer to fix or drop). The tool's schema is this library's
     (`place_component_schema`): a workspace without one (the harness's empty build) gets the plain args."""
 
@@ -979,8 +950,8 @@ def check_block(ws: Workspace, checker: BlockChecker, b: BlockDraft) -> RenderCh
     """Runs (or reuses) the check of this exact block; a pass is remembered."""
     if (got := ws.valid_block_check(b.block_id)) is not None:
         return got
-    pictures = {im["id"]: ws.images[im["asset"]].data_b64 for im in app_images(b.block)
-                if im.get("asset") in ws.images}
+    pictures = {im["id"]: ws.images[im.get("asset") or im["id"]].data_b64 for im in block_images(b.block)
+                if (im.get("asset") or im.get("id")) in ws.images}
     result = checker.check_block(b.block_id, b.block, pictures) if pictures else checker.check_block(b.block_id, b.block)
     if result.ok:
         ws.block_checks[b.block_id] = (block_json(b.block), result)
@@ -1000,7 +971,15 @@ class WriteBlockArgs(BaseModel):
     section_id: str = Field(description="放在哪一段")
     why: str = Field(min_length=1, max_length=300,
                      description="它的用处，一句话：练熟、辨析、轻量补充（时间线、计算器、「深入一点」），或学习者明确要求的测验。帮学习者看懂的图走配图 / draw_visual 流程")
-    block: dict[str, Any] = Field(description="EvoUI 块。直接传 JSON 对象，格式见 EvoUI 格式说明。")
+    block: dict[str, Any] | None = Field(
+        default=None, description="EvoUI 块 JSON 对象（与 markup 二选一，不能同时提供或都为空）。",
+    )
+    markup: str | None = Field(
+        default=None, description="EvoUI 简写标记文本（与 block 二选一，不能同时提供或都为空）。",
+    )
+    title: str | None = Field(default=None, max_length=120, description="使用 markup 时的块标题（省略则用 why）")
+    question: str | None = Field(default=None, max_length=200, description="使用 markup 时的引导问题")
+    fallback: str | None = Field(default=None, max_length=400, description="使用 markup 时的静态回退说明")
 
     @field_validator("block", mode="before")
     @classmethod
@@ -1011,6 +990,14 @@ class WriteBlockArgs(BaseModel):
             except json.JSONDecodeError as exc:
                 raise ValueError(f"直接传 JSON 对象；这个字符串在第 {exc.pos + 1} 个字符有 JSON 错误：{exc.msg}") from exc
         return v
+
+    @model_validator(mode="after")
+    def _exclusive_block_or_markup(self) -> "WriteBlockArgs":
+        has_block = self.block is not None
+        has_markup = self.markup is not None and bool(self.markup.strip())
+        if has_block == has_markup:
+            raise ValueError("必须且只能提供 block 或 markup 其中之一，不能同时提供或都为空")
+        return self
 
 
 MAX_BLOCK_ERRORS = 8
@@ -1028,7 +1015,7 @@ def _draws_a_picture(node: Any) -> bool:
 class WriteBlockTool:
     """Composes an EvoUI block. The block must pass the validator (the same rules as the renderer);
     the problems go back to the model and nothing is stored until it does. A stored block is
-    render-checked at once when there is a `checker` (stage 4 T4), as place_component does."""
+    render-checked at once when there is a `checker`, as place_component does."""
 
     def __init__(self, ws: Workspace, checker: "Checker | None" = None):
         self._ws, self._checker = ws, checker
@@ -1046,14 +1033,27 @@ class WriteBlockTool:
             return fail(NO_PLAN)
         if why := ws.placement_problem(a.section_id):
             return draft_error(f"块 {a.block_id}：{why}")
-        if ws.visual_first and (_draws_a_picture(a.block.get("body"))):
-            return fail("包含 chart / plot 节点的图应走配图 / draw_visual 流程（已自动配图的段不用再调用）；write_block 不画 chart / plot，用于练熟、辨析、轻量补充或用户要求的测验")
+        if a.markup is not None:
+            from evowiki.deep.evoui.markup import MarkupError, compile_markup
+
+            try:
+                block_data = compile_markup(
+                    a.markup,
+                    title=(a.title or a.why)[:120],
+                    question=(a.question or a.why)[:200],
+                    fallback=(a.fallback or a.why)[:400],
+                )
+            except MarkupError as exc:
+                return draft_error(f"块 {a.block_id}（段 {a.section_id}）标记编译失败：{exc}")
+        else:
+            assert a.block is not None
+            block_data = a.block
         if a.block_id in ws.interactives or a.block_id in ws.images:
             return fail(f"{a.block_id} 已被组件或图片使用，换一个未使用的 block_id")
-        problems = validate_block(a.block)
-        if app_images(a.block) and not all(im.get("asset") in ws.drawn_images for im in app_images(a.block)):
+        problems = validate_block(block_data)
+        if any((im.get("asset") or im.get("id")) not in ws.drawn_images for im in block_images(block_data)):
             problems.append("小程序的 images 只能由 draw_visual 放")
-        foreign = sorted(c for c in quiz_cells(a.block) if c not in ws.page_cells)
+        foreign = sorted(c for c in quiz_cells(block_data) if c not in ws.page_cells)
         if foreign:          # a quiz answer / flashcard rating / app item becomes K evidence: only this page's cells
             problems.append(f"交互中的 cell 只能用这一页的格子（可用：{', '.join(sorted(ws.page_cells)) or '无'}），"
                             f"不能用 {', '.join(foreign)}；没有对应格子时省略 cell")
@@ -1063,7 +1063,7 @@ class WriteBlockTool:
                                f"改好后用同一 block_id 重试：{'；'.join(problems[:MAX_BLOCK_ERRORS])}{more}")
         try:
             draft = BlockDraft(block_id=a.block_id, section_id=a.section_id, why=a.why,
-                               block=EvoUIBlock.model_validate(a.block))
+                               block=EvoUIBlock.model_validate(block_data))
         except ValidationError as e:
             return draft_error(f"块 {a.block_id} 不合法：{validation_errors(e)}")
         ws.blocks[draft.block_id] = draft
@@ -1232,22 +1232,17 @@ class DrawVisualTool:
                         + ("这是预制组件，请保留现有图。" if done in ws.interactives else "要改就用 revise 说改什么。"))
         if a.revise and done not in ws.blocks:
             return fail(f"{done} 是预制组件，不能用 revise 修改；请保留现有组件，或用 write_section 调整正文使其与组件一致")
-        decision = ws.decisions.get(a.section_id)
-        if decision is not None and not decision.draw and not a.revise:
-            return fail(f"这一段不用画（{decision.why}）。请用文字讲清，正文里不要放它的占位符。")
         if ws.failed_draws.get(a.section_id, 0) >= MAX_FAILED_DRAWS:
             return fail("这一段的图已经试过了，没有画成。用文字讲清楚，正文里不要放它的占位符。")
+        wanted = Wanted(invisible=a.invisible, show=a.draw, touch=a.touch, photos=tuple(a.photos))
         queued = ws.queued.get(a.section_id)
         if not a.revise and not ws.practice:
             block_id = queued[0] if queued else a.block_id
-            ws.queued[a.section_id] = (block_id, decision if decision is not None else Decision(
-                True, invisible=a.invisible, show=a.draw, touch=a.touch, photos=tuple(a.photos)))
+            ws.queued[a.section_id] = (block_id, wanted)
             ws.finished = None
             return ToolResult(content=f"排上了：调用 finish 时和其他图一起画，放在这一段末尾；想放在别处，正文里单独一行写 {block_placeholder(block_id)}。")
         heading = sec.heading if sec is not None else (old.heading if old is not None else a.section_id)
         body = sec.body if sec is not None else section_text_of(ws, a.section_id)
-        wanted = decision if decision is not None else Decision(True, invisible=a.invisible, show=a.draw, touch=a.touch,
-                                                                photos=tuple(a.photos))
         block_id = done or a.block_id
         brief = Brief(block_id=block_id, section_id=a.section_id, heading=heading, body=body,
                       invisible=wanted.invisible, draw=wanted.show, touch=wanted.touch,
@@ -1255,8 +1250,8 @@ class DrawVisualTool:
                       tried=ws.failed_why.get(a.section_id, ""))
         try:
             if a.revise:
-                used = {im["id"]: (ws.images[im["asset"]], im) for im in app_images(ws.blocks[block_id].block)
-                        if im.get("asset") in ws.images}
+                used = {im["id"]: (ws.images[im.get("asset") or im["id"]], im) for im in block_images(ws.blocks[block_id].block)
+                        if (im.get("asset") or im.get("id")) in ws.images}
                 got = ws.visual.revise(brief, ws.blocks[block_id], a.revise, used)
             else:
                 got = ws.visual.draw(brief)
@@ -1299,9 +1294,11 @@ BUILTIN_TEXT = {c.id: c.text for c in CHECKLIST}
 
 
 def check_rules(teaching: TeachingSpec) -> dict[str, str]:
-    """Every rule the self-check covers: the builtin keys, then each spec item in force."""
+    """Every rule the self-check covers: the builtin keys (is it right, is anything missing), then the
+    rules the learner made his own. The default way of telling it is not ticked off point by point:
+    a page written to satisfy every line of it reads like a form."""
     return {**{r: BUILTIN_TEXT[r] for r in BUILTIN_REVIEW_RULES},
-            **{i.item_id: writing_item_text(i) for i in teaching.items}}
+            **{i.item_id: writing_item_text(i) for i in teaching.items if i.authority == "user"}}
 
 
 class SelfCheckArgs(BaseModel):
@@ -1324,6 +1321,20 @@ class SeriesArgs(BaseModel):
     summary: str = Field(description="这一页讲了什么，一句话")
 
 
+class PageCardArgs(BaseModel):
+    """Structured 5-field page card emitted at `finish` for `page_fit` Listwise screening."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    written_for: str = Field(max_length=80, description="这一页是为哪个学习目标或语境写的")
+    generality: Literal["general", "domain_bound", "object_bound"] = Field(
+        description="通用性：general（通用原理）、domain_bound（绑定特定学科或框架）、object_bound（绑定具体对象或案例）",
+    )
+    bound_object: str = Field(default="", max_length=60, description="绑定的具体对象、框架或案例（通用页留空字符串）")
+    core_question: str = Field(max_length=120, description="这一页回答的核心问题（一句话）")
+    headings: list[str] = Field(default_factory=list, max_length=8, description="本页一级小节标题骨架（最多 8 条）")
+
+
 class FinishArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1331,20 +1342,54 @@ class FinishArgs(BaseModel):
         description="写完后按自查清单逐条检查的结果，每条规则一项；发现问题先用工具改好再填")
     series: SeriesArgs | None = Field(
         default=None, description="这一页给整个系列留下的笔记（例子、新术语、记号、一句话概括）")
+    page_card: PageCardArgs | None = Field(
+        default=None,
+        description="本页结构化 5 字段索引卡（written_for/generality/bound_object/core_question/headings），供目录展示与 page_fit 复用粗筛",
+    )
 
 
 def finish_schema(rules: Mapping[str, str]) -> dict[str, Any]:
     """`FinishArgs`' JSON Schema with `self_check[].rule` an enum of this run's rule ids
     (`check_rules(teaching)`: the builtin rules plus the spec items in force, so it follows the spec;
-    the live run 2026-10-28 mixed up two id series and was refused twice). No rules (the harness's
-    empty build): the plain string."""
-    out = FinishArgs.model_json_schema()
+    the live run mixed up two id series and was refused twice). No rules (the harness's
+    empty build): the plain string. Pydantic metadata `title` keys are stripped via
+    `strip_schema_titles()`."""
+    out = strip_schema_titles(FinishArgs.model_json_schema())
     if rules:
         rule = out["$defs"]["SelfCheckArgs"]["properties"]["rule"]
         for k in ("minLength", "maxLength"):
             rule.pop(k, None)
         rule["enum"] = list(rules)
     return out
+
+
+_VISUAL_PREF_POS = re.compile(
+    r"视觉|配图|插图|示意图|组件|图解|可视化|diagram|visual|illustration", re.IGNORECASE
+)
+_VISUAL_PREF_NEG = re.compile(r"不要|无需|不需要|禁止|避免|without|no visual", re.IGNORECASE)
+
+
+def _has_visual_preference(snapshot: str) -> bool:
+    """Inspect unified `<memory_snapshot>` lines for an explicit visual/diagram preference.
+    Later sections (`topic.md` after `MEMORY.md`) override earlier ones (`topic > global`)."""
+    if not snapshot:
+        return False
+    preferred = False
+    for raw_line in snapshot.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith((
+            "<",
+            "#",
+            "[",
+            "记忆冲突裁决优先级",
+            "【记忆与指令优先级",
+            "当前主题记忆（",
+            "可用主题记忆",
+        )):
+            continue
+        if _VISUAL_PREF_POS.search(line):
+            preferred = not bool(_VISUAL_PREF_NEG.search(line))
+    return preferred
 
 
 class FinishTool:
@@ -1385,6 +1430,12 @@ class FinishTool:
             return draft_error(f"这些段还没写，写完再提交：{', '.join(left)}")
         if told := draw_waiting(ws):      # the gate: a page is not submitted before its pictures are drawn
             return ToolResult(content=clip(told, 6000))
+        if (not ws.visual_reminded and ws.memory_snapshot and not draft.needs_assets
+                and not any("```evoui" in s.body for s in draft.sections)
+                and _has_visual_preference(ws.memory_snapshot)):
+            ws.visual_reminded = True
+            return ToolResult(content="学习者有配图偏好，本页还没有图。可用 draw_visual 补一张核心概念图，"
+                                      "文字已足够清楚也可直接再次 finish。")
         markers = {placeholder(i) for i in ws.interactives}
         markers.update(block_placeholder(b) for b in ws.blocks)
         markers.update(image_placeholder(m) for m in ws.images)
@@ -1413,6 +1464,30 @@ class FinishTool:
                 return draft_error(f"series 不合法：{validation_errors(e)}")
         if update is not None:      # a finish without `series` keeps an earlier finish's update in this run
             ws.series_update = update
+        page_card: PageCard | None = None
+        if a.page_card is not None:
+            headings = tuple(h.strip() for h in a.page_card.headings if h.strip())[:8]
+            if not headings:
+                headings = tuple(s.heading for s in draft.sections)[:8]
+            page_card = PageCard(
+                written_for=a.page_card.written_for.strip()[:80],
+                generality=a.page_card.generality,
+                bound_object=a.page_card.bound_object.strip()[:60],
+                core_question=a.page_card.core_question.strip()[:120],
+                headings=headings,
+            )
+        raw_summary = (
+            (page_card.compact_summary() if page_card is not None else "")
+            or (update.summary if update is not None else "")
+            or ""
+        ).strip()
+        updates: dict[str, Any] = {}
+        if page_card is not None:
+            updates["page_card"] = page_card
+        if raw_summary:
+            updates["summary"] = raw_summary[:320]
+        if updates:
+            draft = draft.model_copy(update=updates)
         ws.finished = draft
         return ToolResult(content="已提交。")
 
@@ -1494,7 +1569,7 @@ class DraftPageStore:
         if self._ws.sections:
             page, _ = merge_sections(page, self._ws.sections, lambda s: SectionText(
                 section_id=s.section_id, cue=s.cue, answer=s.answer, body=s.body,
-                reading_annotations=annotate(s.section_id, s.heading, s.body, s.keys, s.lecture),
+                reading_annotations=annotate(s.section_id, s.heading, s.body, s.keys),
                 cache_key=f"draft:{s.section_id}"))
         return WikiPage(page_id=self._page_id, title=self._title, page=page)
 
@@ -1523,6 +1598,7 @@ def build_tools(ws: Workspace, *, user_id: str, page_id: str, title: str, kview:
     read_source / search_source (shared read tools; the loop fences their results as
     material); None = none of them."""
     from evowiki.sources.agent_tools import ListSourcesTool, ReadSourceTool, SearchSourceTool
+    ws.teaching_spec = teaching
     pages = DraftPageStore(ws, user_id, page_id, title, other_pages)
     place: list[Tool] = [PlaceComponentTool(ws, checker)] if ws.components else []
     material: list[Tool] = ([ListSourcesTool(sources), ReadSourceTool(sources),
@@ -1531,7 +1607,7 @@ def build_tools(ws: Workspace, *, user_id: str, page_id: str, title: str, kview:
                           else [])
     return [PlanPageTool(ws, known=known, setup=setup, on_outline=on_outline),
             ReadKTool(kview, names), ReadPageTool(pages), ReadSpecTool(teaching), *material,
-            *images, WriteSectionTool(ws), SetLectureTool(ws), *place, _read_ref(ws, guidance), DrawVisualTool(ws), WriteBlockTool(ws, checker),
+            *images, WriteSectionTool(ws), *place, _read_ref(ws, guidance), DrawVisualTool(ws), WriteBlockTool(ws, checker),
             RenderCheckTool(ws, checker),
             FinishTool(ws, page_id, None, check_rules(teaching))]
 
@@ -1541,15 +1617,17 @@ def without_interactives(draft: RefineDraft, ids: Collection[str]) -> RefineDraf
     (a body that would be left empty keeps one line saying the interactive was left out)."""
     gone = set(ids)
     # the pictures inside a dropped block go with it
-    gone |= {im.get("asset") for b in draft.blocks if b.block_id in ids for im in app_images(b.block)}
+    gone |= {im.get("asset") or im.get("id") for b in draft.blocks if b.block_id in ids for im in block_images(b.block)}
 
     def body(text: str) -> str:
-        lines = [ln for ln in text.splitlines()
-                 if not (ln.strip() and set(placed_ids(ln)) & gone and not PLACED.sub("", ln).strip())]
+        lines = []
+        for line in text.splitlines():
+            if not set(placed_ids(line)) & gone:
+                lines.append(line)
+                continue
+            rest = PLACED.sub(lambda m: "" if m[1] in gone else f"\n{m[0]}\n", line)
+            lines.extend(part.strip() for part in rest.splitlines() if part.strip())
         out = "\n".join(lines)
-        for iid in gone:
-            out = (out.replace(placeholder(iid), "").replace(block_placeholder(iid), "")
-                   .replace(image_placeholder(iid), ""))
         return out.strip() or "（这里原本有一个交互，没通过检查，已去掉。）"
 
     return RefineDraft(

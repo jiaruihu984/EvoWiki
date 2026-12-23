@@ -162,6 +162,8 @@ def _evoui_title(m: re.Match[str], asset: Callable[[str], str] | None = None) ->
     ref = _ASSET.fullmatch(m.group(1).strip())
     if ref is not None:                       # a stored block (`asset_fence`): its title is in the asset
         return asset(ref.group(1)) if asset is not None else "互动"
+    if title := _embed_fields(m).get("title"):  # `kind: html` evoui asset reference carries its title inline
+        return title
     try:
         title = json.loads(m.group(1)).get("title")
     except (ValueError, AttributeError):
@@ -179,7 +181,7 @@ def shown_body(body: str, titles: dict[str, str],
         f = _embed_fields(m)
         return interactive_line(f.get("title") or titles.get(f.get("id", ""), "互动"))
 
-    body = _EMBED.sub(embed, body)
+    body = _EMBED.sub(embed, body.replace("\r\n", "\n").replace("\r", "\n"))
     body = _EVOUI.sub(lambda m: interactive_line(_evoui_title(m, asset)), body)
     body = _IMAGE.sub(lambda m: image_line(_image_title(m)), body)
     body = _IMAGE_PLACED.sub(lambda m: image_line(titles.get(m.group(1), "图片")), body)
@@ -357,7 +359,7 @@ def diff_for(row: ActionRow, names: Names) -> list[Line]:
     if row.kind in ("rsi_patch", "rsi_method"):
         return rsi_change(row)
     if row.kind == "path_edit" and row.content.get("op") in ("move", "add"):
-        return path_edit(row)                    # the Bot's (B5b); the assistant's has none
+        return path_edit(row)                    # the Bot's; the assistant's has none
     if row.kind == "bot_write" and isinstance(row.content.get("picks"), list):
         return [add(str(p.get("title", ""))) for p in row.content["picks"]]    # 要写 N 页
     return []

@@ -1,4 +1,4 @@
-"""Reading mode's objects (spec 2026-10-28-reading-mode-design §2.1, §2.2, §4): the reading
+"""Reading mode's objects: the reading
 snapshot event replays into the state, older page / path records still parse, paragraphs and
 spans locate a unit by section + paragraphs (+ pages when the material has them), the structure
 check refuses each invalid shape, and the stability ops keep ids and frozen locations. Pure."""
@@ -29,7 +29,7 @@ from evowiki.wikiapp.state import replay
 
 NOW = datetime(2026, 10, 28, 9, 0, tzinfo=UTC)
 
-# §4 with page marks: six paragraphs over pages 7–9 (paragraph 2 runs from page 7 into page 8)
+# with page marks: six paragraphs over pages 7–9 (paragraph 2 runs from page 7 into page 8)
 S4 = ("〔p.7〕\n4 实验\n\n第一组实验用小球藻。\n\n标记十秒以后取样，\n〔p.8〕\n立刻杀死细胞。\n\n"
       "结果一：三碳化合物先出现。\n\n〔p.9〕\n第二组实验改变光照。\n\n结果二：五碳糖积累。")
 # the same section without page numbers
@@ -112,7 +112,7 @@ def test_new_unit_id_uses_the_injected_source():
     assert new_unit_id(lambda p: f"{p}_7") == "ru_7"
 
 
-# --- the structure check (§2.2) ---------------------------------------------------------------
+# --- the structure check ---------------------------------------------------------------
 
 SECTIONS = (TocSection(id="x0", label="§摘要", title="摘要", chars=200),
             TocSection(id="x1", label="§1", title="1 引言", chars=800),
@@ -146,7 +146,7 @@ def test_a_good_plan_has_no_problem():
     (_units([P("x4", 0, 6)]), "超出范围"),
     (_units([P("x4", 3, 2)]), "超出范围"),
     (_units([UnitSpan(section_id="x4", para_from=1)]), "段落范围不完整"),
-    (_units([W("x0"), W("x4")]), "原文不连续"),          # §1 and §2.1 skipped in between
+    (_units([W("x0"), W("x4")]), "原文不连续"),          # and skipped in between
     (_units([P("x4", 0, 2), P("x4", 4, 5)]), "原文不连续"),
     (_units([P("x1", 0, 1), W("x21")]), "原文不连续"),    # §1's last paragraph left behind
     (_units([P("x4", 0, 3)], [P("x4", 3, 5)]), "同时在"),
@@ -168,7 +168,7 @@ def test_orders_must_run_from_one_and_a_section_without_a_count_is_whole_only():
                for p in check_units(_units([P("x4", 0, 1)]), SECTIONS, {}))
 
 
-# --- stability ops (§2.1) ----------------------------------------------------------------------
+# --- stability ops ----------------------------------------------------------------------
 
 def test_merge_keeps_the_first_id_and_moves_the_rest_up():
     r = _reading(_units([P("x4", 0, 2)], [P("x4", 3, 5)], [W("x9")], ids=["ru_a", "ru_b", "ru_c"]))
@@ -229,7 +229,7 @@ def test_reanchor_not_found_reads_the_whole_section_and_says_so():
     out = reanchor(r, "x4", new)
     a, b = out.units[0].spans[0], out.units[1].spans[0]
     assert not a.uncertain and (a.para_from, a.para_to) == (0, 2)
-    # the paragraphs after a: marked, never overlapping a (M8)
+    # the paragraphs after a: marked, never overlapping a
     assert b.uncertain and (b.para_from, b.para_to) == (3, 5) and (b.page_from, b.page_to) == (8, 9)
     assert check_units(out.units, [SECTIONS[4]], {"x4": len(new)}) == []
     # the section's only span not found: the section whole, marked

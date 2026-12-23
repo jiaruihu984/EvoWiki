@@ -1,4 +1,4 @@
-"""The level above goals (ruling 「大类让模型分」): the model's grouping, no level invented, the last grouping standing on a failure."""
+"""The level above goals (「大类让模型分」): the model's grouping, no level invented, the last grouping standing on a failure."""
 
 from datetime import UTC, datetime
 from types import SimpleNamespace

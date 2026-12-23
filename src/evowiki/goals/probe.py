@@ -1,8 +1,8 @@
 """Adaptive diagnosis (big-goal design §Flow 2) by Knowledge Space Theory (goals/kst.py, a port of
-the R package mycaas; design note the product specification).
+the R package mycaas).
 
 The algorithm does all the deciding, the cell included; the assistant writes the question it picked
-in the chat (stage 3 T11: `next_check` returns the pick, `ask_check` asks it; no model call here).
+in the chat (`next_check` returns the pick, `ask_check` asks it; no model call here).
 
 Items. Every node is an item of the knowledge structure: a region (a curator topic) is a
 *mastery* item (a question only someone who really knows the field answers: 线性代数 → 奇异值分解
@@ -48,17 +48,17 @@ counts on the region item and on each member item (the cells probe_observations 
 region without member items: on itself) — and a quiz (the key → right; another option or 不知道 →
 wrong) at kst.BETA_QUIZ / ETA_QUIZ.
 
-Failed below (user ruling 2026-10-24: 「我上面都说了我不会了，还在问什么」). An item whose
+Failed below (「我上面都说了我不会了，还在问什么」). An item whose
 prerequisites or whose unverified dependencies (`ProbeNode.builds_on`: the model's `recommended`
 edges and unverified prerequisites, goal.py) reach an item answered wrong / 不知道 / 没学过 is not
 asked and is decided *teach* (source inferred), unless it was quizzed itself or has fixed evidence. This is a
-failure-only, downward use of edges that never enter the surmise relation (ruling 2026-10-14: an
+failure-only, downward use of edges that never enter the surmise relation (an
 unverified prerequisite must not infer mastery): at worst a wrong edge costs one unasked question
 and one more page, it never makes anything known. A self-report 「不会 / 没学过」 (means `dont`) is
 as strong as a wrong quiz answer (kst.BETA_DONT): it resolves the block and its members *teach*
 at once, so no focus question follows on it; 「熟悉」 / 「学过但忘了」 / 「说不清」 still get theirs.
 
-Known only from answers (user ruling: key points are verified by actual answers, never by
+Known only from answers (key points are verified by actual answers, never by
 self-assessment). Two likelihoods are kept: `a` (full evidence: prior + description + self-reports
 + K + the opening + quizzes; half-split and the reported probabilities) and `strong` (a uniform
 start + K, the opening's decisions and quizzes only).
@@ -149,7 +149,6 @@ SOURCE_LABEL: dict[str, str] = {"quiz": "小测", "self_report": "自评", "desc
 # a decision's source, best first (a region: the best among it and its members)
 SOURCE_ORDER: tuple[Source, ...] = ("quiz", "self_report", "k", "opening", "inferred",
                                     "described", "none")
-ANSWERED_SOURCES = frozenset({"quiz", "self_report", "k", "opening"})
 STRONG_SOURCES = frozenset({"quiz", "k", "opening"})
 INTENT_LABEL: dict[str, str] = {"mastery": "区域掌握题", "goal_use": "目标用到的知识点",
                                 "self_report": "自评"}
@@ -196,10 +195,6 @@ class ProbeNode(BaseModel):
     def concepts(self) -> tuple[str, ...]:
         """The concept ids whose cells the node covers, in order."""
         return tuple(dict.fromkeys(split_cell(c)[0] for c in self.cells))
-
-    def open_concepts(self) -> tuple[str, ...]:
-        """Its concepts K had no evidence for."""
-        return tuple(c for c in self.concepts if c not in self.evidenced)
 
     @property
     def own_cells(self) -> tuple[str, ...]:
@@ -274,7 +269,7 @@ class NodeDecision(BaseModel):
 
 
 class CheckPick(BaseModel):
-    """What the next check asks (stage 3 T11): the item kind, the node, and the cell its answer is
+    """What the next check asks: the item kind, the node, and the cell its answer is
     recorded on (`cell`: a quiz's; "" for a self-report and a mastery item on a region with no cell
     of its own); `covers`: the cells a self-report counts on (the node's, a region: its members').
     `pick_id` = `{draft_id}:{round}`, set by the caller. The rest is what the question is written
@@ -576,7 +571,7 @@ class _State:
     def decisions(self) -> tuple[NodeDecision, ...]:
         """Per node: a leaf by its own item; a node with parts by its leaves (the aggregate: a
         right answer on the big node is not the whole field) and, once it was quizzed itself, by
-        its own item too (its direct evidence: neither overrides the other, spec 2026-10-13 §2)."""
+        its own item too (its direct evidence: neither overrides the other)."""
         out = []
         for n in self.nodes:
             members = self.leaves(n) if n.region else []
@@ -610,7 +605,7 @@ class _State:
                 and not set(n.concepts) & set(self.described) and n.id not in self.described]
 
     def unconfirmed(self, candidates: Sequence[str]) -> list[str]:
-        """Claims to confirm (user ruling 2026-10-11: 对关键知识点用实际答题验证): candidates the
+        """Claims to confirm (对关键知识点用实际答题验证): candidates the
         full evidence (prior, description, self-reports) puts in the most likely state but the
         strong evidence does not. Regions first — one mastery answer confirms the region and the
         members it presupposes — then concepts, each group in half-split order (most uncertain

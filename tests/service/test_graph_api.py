@@ -1,4 +1,4 @@
-"""GET /wiki/graph over HTTP (plan T5, wire contract §4) on the
+"""GET /wiki/graph over HTTP (plan T5, wire contract) on the
 Postgres service fixtures: a user with a goal (seeded path), a legacy two-tier user converted by the
 an empty wiki."""
 
@@ -55,7 +55,7 @@ def test_an_empty_wiki(services, client):
 
 
 def test_a_graph_read_makes_no_model_call(services, client):
-    """Audit 2026-10-27 D12: reading the graph used to name unnamed groups after the response (a
+    """reading the graph used to name unnamed groups after the response (a
     paid call that also raced the learning flow). A read only reads: fallback names are served
     until the groups are named (the naming run a graph change enqueues)."""
     signup(client, "u1")
@@ -72,7 +72,7 @@ def test_a_graph_read_makes_no_model_call(services, client):
 
 
 def test_a_graph_placed_by_the_old_layout_is_laid_out_again_once(services, client):
-    """Bug 2026-10-15: a user migrated by the old centre spiral (no layout version) gets one
+    """Bug: a user migrated by the old centre spiral (no layout version) gets one
     `relayout` on the first GET; groups are apart; the next GET changes nothing."""
     from tests.nodes.synthetic_shape import migrated_graph
     signup(client, "u1")

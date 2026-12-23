@@ -1,10 +1,10 @@
-"""The goal record (S1, D07 / D09) through the assistant's tools and the goal_new executor: a chat
+"""The goal record (S1) through the assistant's tools and the goal_new executor: a chat
 edit keeps the stated beginner and can change the limits, `words` must be his, set_goal_limits
 refuses what changes nothing, and a block added on the card of a beginner's goal is not
 diagnosed (neither before nor after the confirm)."""
 
 from evowiki.agent.tools import ToolContext
-from evowiki.assistant.tools.actions import WORDS_NOT_QUOTED
+from evowiki.assistant.tools.actions.common import WORDS_NOT_QUOTED
 from evowiki.goals.intake import OUTLINE_PURPOSE
 from tests.assistant.test_goal_blocks_tools import BLOCKS, GOAL, env  # noqa: F401 — the fixture
 

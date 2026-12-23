@@ -35,7 +35,7 @@ def test_recording_is_synthetic_and_listed(fix_dir: Path):
     assert manifest["synthetic_fixture_only"] is True
     assert isinstance(manifest["single_provider"], bool)
     assert isinstance(manifest["reportable"], bool)
-    if manifest["single_provider"]:  # spec §8 downgrade: never reported as results
+    if manifest["single_provider"]:  # downgrade: never reported as results
         assert manifest["reportable"] is False
     datetime.fromisoformat(manifest["generated_at"])
     listed = {e["input_hash"]: e for e in manifest["entries"]}

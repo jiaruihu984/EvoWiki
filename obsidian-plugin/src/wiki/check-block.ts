@@ -15,19 +15,19 @@ import { errorText } from "./format";
 import { isGoalCheck, isMasteredCheck } from "./goal-checks";
 import { letter } from "./render-common";
 import { type CheckOut, IDK } from "./schema";
-import type { WikiState } from "./state";
+import { exclusiveBusy, type PageView, type RetainedCheckPage, type WikiState } from "./state";
 
 type OpenCheckPage = (pageId: string) => void | Promise<void>;
 type OpenPageView = Extract<WikiState["page"], { kind: "open" }>;
 
 /** Where a check block points: the page and the section of its question. */
-export interface CheckRef { pageId: string; sectionId: string }
+interface CheckRef { pageId: string; sectionId: string }
 
 /** What a check block reads and calls: WikiController satisfies it. */
-export interface CheckSource extends Partial<FollowupHost> {
+interface CheckSource extends Partial<FollowupHost> {
   readonly state: WikiState;
   subscribe(fn: () => void): () => void;
-  answerCheck(sid: string, choice: number): unknown;
+  answerCheck(sid: string, choice: number, retained?: RetainedCheckPage): unknown;
 }
 
 /** The 粗心答错 / 现已掌握 / 尚未掌握 row needs the three of the controller's follow-up methods. */
@@ -63,6 +63,17 @@ export class CheckBlockHub<T extends CheckSource = CheckSource> {
   private readonly pages = new Map<string, OpenPageView>();
   /** Whether a note (its vault path; null when not known) is the current user's: another user's note gets no blocks (main.ts). */
   owns: (notePath: string | null) => boolean = () => true;
+  /** The vault path of the note the view holding `el` shows now (main.ts); undefined when not known. */
+  fileOf: (el: HTMLElement) => string | null | undefined = () => undefined;
+  private readonly fileListeners = new Set<() => void>();
+  /** Told on every file-open / layout change (main.ts): a tab may now show another note. */
+  onFileChange(fn: () => void): () => void {
+    this.fileListeners.add(fn);
+    return () => { this.fileListeners.delete(fn); };
+  }
+  fileChanged(): void {
+    for (const fn of [...this.fileListeners]) { try { fn(); } catch (e) { console.warn("EvoWiki: a file change listener failed", e); } }
+  }
 
   get current(): T | null { return this.source; }
 
@@ -83,6 +94,14 @@ export class CheckBlockHub<T extends CheckSource = CheckSource> {
   }
 
   page(pageId: string): OpenPageView | null { return this.pages.get(pageId) ?? null; }
+
+  patchRetained(pageId: string, update: (view: PageView) => Partial<PageView>): void {
+    const page = this.pages.get(pageId);
+    if (page) {
+      this.pages.set(pageId, { ...page, ...update(page) });
+      this.notify();
+    }
+  }
 
   private record(): void {
     const p = this.source?.state.page;
@@ -128,7 +147,7 @@ export const questionIcon = (): SVGElement => svg("svg", { viewBox: "0 0 24 24" 
 function card(ref: CheckRef, pageTitle: string, c: CheckOut, s: WikiState, error: string | null, answer: (choice: number) => void, fu: FollowupHost | null,
   misconception: string | null = null): HTMLElement {
   const answered = c.answered !== null;
-  const disabled = answered || s.busy !== null;
+  const disabled = answered || s.answeringChecks.has(`${ref.pageId}:${ref.sectionId}`);
   const box = el("div", "check");
   box.dataset.answered = String(answered);
   // the question its buttons answer: part of the card's markup, so a redraw sees a replaced question (mountCheckBlock)
@@ -153,17 +172,17 @@ function card(ref: CheckRef, pageTitle: string, c: CheckOut, s: WikiState, error
   c.options.forEach((o, i) => opts.append(option(i, `${letter(i)}. ${o}`, "o")));
   opts.append(option(IDK, WIKI_COPY.idk, "o idk"));
   box.append(opts);
-  // User review: no verdict sentence; the options' colours say it. Wrong or 不知道: the follow-ups under the options
+  // no verdict sentence; the options' colours say it. Wrong or 不知道: the follow-ups under the options
   // (after 不知道 there is no 粗心答错).
   if (fu !== null && answered) {
     const target = { kind: "check" as const, pageId: ref.pageId, pageTitle, sid: ref.sectionId, idk: c.answered === IDK, artifactId: c.artifact_id };
-    box.append(renderCheckFollow(fu, target, false, c.correct === true ? "right" : c.answered === IDK ? "miss" : "wrong"));
+    box.append(renderCheckFollow(fu, target, false, c.correct === true ? "right" : c.answered === IDK ? "miss" : "wrong", c.followup));
   }
   if (error !== null && !answered) {
     const e = el("div", "muted", error);
     e.setAttribute("role", "alert");
     box.append(e);
-  } else if (!answered && s.busy !== null) box.append(el("div", "muted", WIKI_COPY.reviewBlockedBusy));   // why the options are off
+  }
   return box;
 }
 
@@ -177,39 +196,52 @@ const sameRun = (a: Section, b: { id: string; role: string }): boolean => a.role
 const shownIn = (p: OpenPageView, sec: Section): boolean =>
   !isMasteredCheck(sec) && !sec.folded && !(p.page.collapsed && !sec.pinned);
 /** The question each run shows (page id + run), kept across redraws; a question that leaves the run gives way to the first unanswered one. */
-const current = new Map<string, string>();
+const kept0 = new Map<string, string>();
+/** Forgets every kept question (tests: the kept map outlives a mounted block). Mounted blocks keep their own. */
+export function forgetCurrentChecks(): void { kept0.clear(); }
 
 /** A previously read note keeps its question while another page is active. Unread notes offer to load theirs. */
 export function renderCheckBlock(source: string, from: CheckSource | null, open: OpenCheckPage = () => undefined, retained: OpenPageView | null = null,
-  redraw: () => void = () => undefined): HTMLElement {
+  redraw: () => void = () => undefined, current: Map<string, string> = kept0, patch?: RetainedCheckPage["patch"]): HTMLElement {
   const ref = parseCheckBlock(source);
   if (ref === null) return line(WIKI_COPY.checkUnreadable);
   const opener = (): HTMLElement => {
     const b = btn(() => (WIKI_COPY.checkOpen), "sm", () => { void Promise.resolve(open(ref.pageId)).catch((e: unknown) => ewNotice(errorText(e))); });
     b.dataset.action = "check-open";
-    b.disabled = (from?.state.busy ?? null) !== null;
+    b.disabled = from !== null && exclusiveBusy(from.state);
     return b;
   };
   if (from === null) return opener();
   const s = from.state;
   const p = s.page.kind === "open" && s.page.page.page_id === ref.pageId ? s.page : retained ?? s.page;
   if (p.kind === "loading" && p.pageId === ref.pageId) return line(WIKI_COPY.checkLoading);
+  if (p.kind === "error" && p.pageId === ref.pageId) {
+    const box = el("div", "muted");
+    box.setAttribute("role", "alert");
+    const retry = btn(() => WIKI_COPY.retry, "link", () => { void Promise.resolve(open(ref.pageId)).catch((e: unknown) => ewNotice(errorText(e))); });
+    retry.dataset.action = "check-retry";
+    retry.disabled = exclusiveBusy(s);
+    box.append(el("span", "", p.message), " ", retry);
+    return box;
+  }
   if (p.kind !== "open" || p.page.page_id !== ref.pageId) return opener();
+  const hidden = (): HTMLElement => { const h = el("span"); h.hidden = true; return h; };
+  if (!p.page.organized || p.page.write?.draft) return hidden();
   const sec = p.page.sections.find((x) => x.id === ref.sectionId);
   if (!sec || sec.check === null) return line(WIKI_COPY.checkGone);
-  const hidden = (): HTMLElement => { const h = el("span"); h.hidden = true; return h; };
   if (!shownIn(p, sec)) return hidden();
   // The run's first shown block draws the whole run; the others draw nothing.
   const run = p.page.sections.filter((x) => x.check !== null && sameRun(x, sec) && shownIn(p, x));
   if (run[0]?.id !== ref.sectionId) return hidden();
   const runKey = `${ref.pageId}:${isGoalCheck(sec) ? "goal" : "page"}`;
   const firstOpen = run.find((x) => x.check!.answered === null) ?? run[0];
-  const kept = run.findIndex((x) => x.id === current.get(runKey));
-  const shown = kept < 0 ? run.indexOf(firstOpen) : kept;
+  const at = run.findIndex((x) => x.id === current.get(runKey));
+  const shown = at < 0 ? run.indexOf(firstOpen) : at;
   const q = run[shown]!;
-  const box = questionCard(from, ref.pageId, p, q, open);
+  const go = (i: number): void => { current.set(runKey, run[i]!.id); redraw(); };
+  // Answering, and the feedback after it, keep this question on screen: only 下一题 and the pager move on.
+  const box = questionCard(from, ref.pageId, p, q, open, () => { current.set(runKey, q.id); }, patch);
   if (run.length > 1) {
-    const go = (i: number) => { current.set(runKey, run[i]!.id); redraw(); };
     const nav = (label: string, text: string, i: number): HTMLButtonElement => {
       const b = el("button", "qpg-step", text);
       b.type = "button";
@@ -230,7 +262,8 @@ export function renderCheckBlock(source: string, from: CheckSource | null, open:
 }
 
 /** One question of the run, answered through the controller like the sidebar. */
-function questionCard(from: CheckSource, pageId: string, p: OpenPageView, sec: Section, open: OpenCheckPage): HTMLElement {
+function questionCard(from: CheckSource, pageId: string, p: OpenPageView, sec: Section, open: OpenCheckPage, lock: () => void = () => undefined,
+  patch?: RetainedCheckPage["patch"]): HTMLElement {
   const s = from.state;
   const sid = sec.id;
   const note = p.sectionNotes[sid];
@@ -238,9 +271,16 @@ function questionCard(from: CheckSource, pageId: string, p: OpenPageView, sec: S
     : note && note.tone === "error" ? note.text : null;
   const artifact = sec.check!.artifact_id;
   const answer = async (choice: number): Promise<void> => {
-    if (from.state.busy !== null) return;
+    if (from.state.answeringChecks.has(`${pageId}:${sid}`)) return;
+    lock();
     const now = from.state.page;
-    if (now.kind !== "open" || now.page.page_id !== pageId) await open(pageId);
+    if (now.kind !== "open" || now.page.page_id !== pageId) {
+      if (exclusiveBusy(from.state) && patch) {
+        await from.answerCheck(sid, choice, { view: p, patch });
+        return;
+      }
+      await open(pageId);
+    }
     const loaded = from.state.page;
     // Navigation may win while loading, or a rewrite may replace the question: never apply an old choice elsewhere.
     if (loaded.kind !== "open" || loaded.page.page_id !== pageId
@@ -258,8 +298,11 @@ export function mountCheckBlock(host: HTMLElement, source: string, hub: CheckBlo
   host.replaceChildren(root);
   const ref = parseCheckBlock(source);
   let shown: string | null = null;
+  // the question this block shows: a second pane of the same note pages on its own
+  const own = new Map<string, string>();
   const draw = () => {
-    const content = renderCheckBlock(source, hub.current, open, ref === null ? null : hub.page(ref.pageId), () => { draw(); });
+    const content = renderCheckBlock(source, hub.current, open, ref === null ? null : hub.page(ref.pageId), () => { draw(); }, own,
+      ref ? (update) => hub.patchRetained(ref.pageId, update) : undefined);
     // Every state change redraws (each streamed section of the page): an unchanged card stays, with its focus and hover.
     const key = content.hidden ? "" : content.outerHTML;
     if (key === shown) return;

@@ -157,7 +157,7 @@ def test_every_assistant_case_has_one_budget_and_non_assistant_steps_are_exclude
         else:
             assert not budgets, case.id
     if language == "zh":
-        assert summary["total"] == 166 and summary["applicable"] == 145
+        assert summary["total"] == 165 and summary["applicable"] == 144
         assert len(summary["not_applicable"]) == 21
     else:
         assert summary["total"] == summary["applicable"] == 18
@@ -180,9 +180,9 @@ def test_profiles_reject_unrelated_exploration_even_within_budget(profile):
     ("path_edit", ("load_skill", "read_ref", "read_path", "reorder_path"), "edit-wiki/path"),
     ("graph_edit", ("load_skill", "read_ref", "read_graph", "split_node"), "edit-wiki/graph"),
     ("review_edit", ("load_skill", "read_ref", "read_reviews", "fix_card"), "assess/cards"),
-    ("remember", ("load_skill", "remember_about_me", "remember_preference"), None),
+    ("remember", ("load_skill", "remember", "remember"), None),
     ("source_read", ("load_skill", "list_sources", "search_source", "read_source", "read_source"), None),
-    ("new_goal", ("load_skill", "web_search", "new_goal", "remember_about_me"), None),
+    ("new_goal", ("load_skill", "web_search", "new_goal", "remember"), None),
 ])
 def test_production_skill_activation_and_required_reads_fit_profiles(profile, names, reference):
     assert tool_efficiency(record(*names, reference=reference), **policy(profile, 1)).ok
@@ -222,7 +222,7 @@ def test_path_list_then_detail_are_distinct_necessary_queries():
 
 def test_multi_turn_budget_requires_complete_record_and_counts_every_answer():
     budget = policy("remember", 2)
-    rec = record("remember_about_me")
+    rec = record("remember")
     assert tool_efficiency(rec, **budget).undecided
     rec["turns"] += record()["turns"]
     rec["assistant_model_rounds"] = 3

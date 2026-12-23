@@ -1,4 +1,4 @@
-"""The interactive component library (B5; spec the product specification §4.1).
+"""The interactive component library.
 
 A global catalogue of interactives that already passed the render check. Deep refine and the feedback
 understanding call may only *place* a component from here by id — they never write free HTML. A
@@ -140,8 +140,8 @@ def catalog_line(c: LibraryComponent) -> str:
 
 
 def _with_extras(c: LibraryComponent, note: str | None, presets: Sequence[Preset]) -> str:
-    """The catalog line with the user's usage note instead of the description (H8) and one indented
-    line per preset (H8)."""
+    """The catalog line with the user's usage note instead of the description and one indented
+    line per preset."""
     lines = [_line(c, note if note else c.description)]
     lines += [f"  预设「{p.name}」（{p.use}）：config "
               f"{json.dumps(p.config, ensure_ascii=False, separators=(',', ':'))}" for p in presets]

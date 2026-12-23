@@ -14,7 +14,7 @@ MAX_SECTION_DEPTH = 2
 
 
 class UseIn(BaseModel):
-    """`auto`: the material decides (exam, paper → understand, else learn; T14)."""
+    """`auto`: the material decides (exam, paper → understand, else learn)."""
 
     model_config = ConfigDict(extra="forbid")
 

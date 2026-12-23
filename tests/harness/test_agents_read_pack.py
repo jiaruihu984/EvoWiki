@@ -1,5 +1,5 @@
 """The three agents read their limits, context sizes, compaction policy and tool texts from the
-user's harness pack (Task 5): an empty pack sends exactly today's requests, a set value takes
+user's harness pack: an empty pack sends exactly today's requests, a set value takes
 effect, a bad one fails the run, and agent code reads the pack only through the accessors in
 `behavior.apply` and `deep.pack_apply`.
 Scripted providers only: no paid API."""
@@ -11,7 +11,8 @@ import pytest
 
 from evowiki.agent import durable
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.behavior import apply as harness_apply
 from evowiki.behavior.apply import pack_for_run
 from evowiki.contracts.harness_pack import EMPTY, HarnessPack

@@ -119,7 +119,7 @@ def test_page_default_request_is_unchanged():
 
 
 def test_page_prompt_text_is_byte_identical():
-    """The page judge is a protected anchor: only the user changes it (v2, 2026-11-05)."""
+    """The page judge is a protected anchor: only the user changes it (v2)."""
     p = "|".join([judge_prompt("甲文", "乙文", signals="例子不够", anchor=True),
                   judge_prompt("x", "y", signals="", anchor=False),
                   SYSTEM, JUDGE_VERSION, JUDGE_PURPOSE])

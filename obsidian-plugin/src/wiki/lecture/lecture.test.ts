@@ -1,267 +1,231 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { OfflineError } from "../../api/errors";
+import { setUiLanguage } from "../../i18n";
 import type { LectureBeat } from "../schema";
-import { isFolded, targetRects } from "./geometry";
+import { targetRects } from "./geometry";
 import { LectureInk } from "./ink";
-import { createLectureView, LecturePlayer, type LectureSection } from "./player";
+import { createLectureView, LecturePlayer, type Lecture } from "./player";
 
 function element(tag: string, text = "", cls = ""): HTMLElement {
   const e = document.createElement(tag); e.textContent = text; e.className = cls; return e;
 }
-const box = (x = 50, y = 80, width = 120, height = 20): DOMRect => new DOMRect(x, y, width, height);
-const beat = (id: string, target: string, kind: LectureBeat["kind"] = "board", ink: LectureBeat["ink"] = "none", keep = false): LectureBeat => ({
-  id, kind, target_ids: [target], narration: kind === "narration" ? `${id} 独立旁白。` : "", ink, keep,
-});
+const box = (x = 50, y = 80, width = 160, height = 20): DOMRect => new DOMRect(x, y, width, height);
+const beat = (section: string, say: string, board = "", point = ""): LectureBeat => ({ section, say, board, point });
+const TALK: Lecture = {
+  heading: (id) => ({ a: "离散程度", b: "标准差" })[id] ?? "",
+  beats: [beat("a", "两个班平均分一样，哪个班更齐？"), beat("a", "先把分数摆出来。", "甲：73 到 77"), beat("a", "乙班呢？", "乙：50 到 100", "50 到 100"),
+    beat("b", "量一量散得多开。", "标准差"), beat("b", "回头看乙。", "", "散得多开")],
+};
+const draw = (md: string, into: HTMLElement): Promise<void> => { into.append(element("p", md)); return Promise.resolve(); };
 class Observer {
   static instances: Observer[] = [];
   readonly observe = vi.fn(); readonly disconnect = vi.fn();
   constructor(readonly callback: ResizeObserverCallback) { Observer.instances.push(this); }
   fire(): void { this.callback([], this as unknown as ResizeObserver); }
 }
-/** A rendered section as Obsidian draws it: one div per block (heading, two paragraphs, a list, a display formula). */
-function fixture(beats: LectureBeat[] = [beat("say", "k1", "narration", "line")]) {
-  const leaf = element("div", "", "workspace-leaf mod-active"), root = element("div");
-  const block = (...children: (Node | string)[]): HTMLElement => { const d = element("div"); d.append(...children); return d; };
-  const k1 = element("span", "关键句一。", "evowiki-key"), k2 = element("span", "关键句二。", "evowiki-key");
-  const p1 = element("p"); p1.append("背景。", k1, "细节。");
-  const p2 = element("p"); p2.append(k2);
-  const li1 = element("li", "第一项"), li2 = element("li", "第二项"), ul = element("ul"); ul.append(li1, li2);
-  const math = element("mjx-container"); math.append(element("span", "x"));
-  const heading = block(element("h2", "概念")), b1 = block(p1), b2 = block(p2), list = block(ul), formula = block(math);
-  const after = element("div", "这页内容对你有帮助吗？");
-  root.append(heading, b1, b2, list, formula, after); leaf.append(root); document.body.append(leaf);
-  const data: LectureSection = { id: "s", roots: [heading, b1, b2, list, formula], beats, keyIds: ["k1", "k2"],
-    targets: new Map([["k1", [k1]], ["k2", [k2]], ["m", [math]]]) };
-  const sections = [data]; const player = new LecturePlayer(root, () => sections);
-  return { leaf, root, heading, b1, b2, list, li1, li2, formula, math, after, k1, k2, data, sections, player };
+interface Run { on: Element; frames: Keyframe[]; duration: number; easing: string | undefined; finish: () => void; cancel: ReturnType<typeof vi.fn> }
+/** Web Animations as the tests see them: `held` ones finish only when told to. */
+let runs: Run[] = [], held = false;
+const flush = async (): Promise<void> => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+
+/** A reading view as Obsidian builds it, with the plugin's controls bar and the page's 小测. */
+function fixture() {
+  const leaf = element("div", "", "workspace-leaf mod-active"), pane = element("div", "", "markdown-reading-view"),
+    page = element("div", "", "markdown-preview-view evowiki-page"), root = element("div", "", "markdown-preview-sizer evowiki-points-on"),
+    bar = element("div", "", "evowiki-points-controls"), text = element("p", "这一页的正文。"), quiz = element("div", "小测", "evowiki-check");
+  root.append(element("div", "标准差", "mod-header"), bar, text, quiz); page.append(root); pane.append(page); leaf.append(pane); document.body.append(leaf);
+  return { leaf, pane, root, bar, text, quiz, before: root.outerHTML };
 }
-const pending = (e: HTMLElement): boolean => e.classList.contains("evowiki-lecture-pending");
-function key(value: string, target: EventTarget = document): KeyboardEvent {
+const stage = (): HTMLElement | null => document.querySelector(".evowiki-lecture-stage");
+const said = (): string | undefined => stage()?.querySelector(".evowiki-lecture-narration")?.textContent;
+const onBoard = (): string[] => [...stage()!.querySelectorAll(".evowiki-lecture-item:not(.evowiki-lecture-pending)")].map((e) => [...e.children].map((c) => c.textContent).join("｜"));
+const key = (value: string, target: EventTarget = document): KeyboardEvent => {
   const e = new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }); target.dispatchEvent(e); return e;
-}
+};
+const step = async (p: LecturePlayer, n = 1): Promise<void> => { for (; n > 0; n--) { p.next(); await flush(); } };
+
 beforeEach(() => {
-  Observer.instances = [];
+  Observer.instances = []; runs = []; held = false;
   vi.stubGlobal("ResizeObserver", Observer);
   vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => window.setTimeout(() => fn(0), 0));
   vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
   Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: vi.fn(() => [box()]) });
+  Object.defineProperty(Element.prototype, "getAnimations", { configurable: true, value: () => [] });
+  Object.defineProperty(Element.prototype, "animate", { configurable: true, value: function (this: Element, frames: Keyframe[], t: KeyframeAnimationOptions) {
+    let finish = (): void => undefined;
+    const finished = held ? new Promise<void>((r) => { finish = r; }) : Promise.resolve(), cancel = vi.fn();
+    runs.push({ on: this, frames, duration: t.duration as number, easing: t.easing, finish, cancel });
+    return { finished, cancel };
+  } });
 });
-afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => {
+  setUiLanguage("zh"); document.body.replaceChildren(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals();
+  delete (Element.prototype as Partial<Element>).animate; delete (Element.prototype as Partial<Element>).getAnimations;
+});
 
-describe("lecture playback", () => {
-  it("a lost connection ends preparation after the first failed section and allows another lecture", async () => {
-    const f = fixture([]);
-    const sections = ["s1", "s2"].map((id) => ({ ...f.data, id, needsKeys: true }));
-    const prepare = vi.fn((id: string) => {
-      sections.find((s) => s.id === id)!.needsKeys = false;
-      return Promise.resolve();
-    }).mockRejectedValueOnce(new OfflineError());
-    const view = createLectureView(f.root, () => sections, { prepare });
-    const button = (text: string) => [...view.controls.querySelectorAll("button")].find((b) => b.textContent === text)!;
-    button("讲课").click();
-    expect(button("准备中").disabled).toBe(true);
-    await vi.waitFor(() => expect(view.player.active).toBe(true));
-    expect(view.controls.querySelector<HTMLElement>('[role="alert"]')!.hidden).toBe(false);
-    expect(prepare.mock.calls).toEqual([["s1"]]);
-    button("退出").click();
-    expect(button("讲课").disabled).toBe(false);
-    button("讲课").click();
-    await vi.waitFor(() => expect(view.player.active).toBe(true));
-    expect(prepare.mock.calls).toEqual([["s1"], ["s1"], ["s2"]]);
-    expect(view.controls.querySelector<HTMLElement>('[role="alert"]')!.hidden).toBe(true);
-    view.destroy();
+describe("讲课", () => {
+  it("plays the talk one step at a time: what is said changes, what is written stays, a taught section fades back", async () => {
+    const f = fixture(), p = new LecturePlayer(f.root, draw);
+    p.start(TALK); await flush();
+    expect(p.total).toBe(5);
+    expect([onBoard(), said()]).toEqual([["离散程度"], "两个班平均分一样，哪个班更齐？"]);
+    await step(p, 2);
+    expect([onBoard(), said()]).toEqual([["离散程度", "甲：73 到 77", "乙：50 到 100"], "乙班呢？"]);
+    expect(stage()!.querySelector(".evowiki-lecture-narration")!.previousElementSibling!.textContent).toBe("乙：50 到 100");
+    await step(p);
+    expect(onBoard()[3]).toBe("标准差｜标准差");
+    expect([...stage()!.querySelectorAll(".evowiki-lecture-item")].map((e) => e.classList.contains("evowiki-lecture-past"))).toEqual([true, true, true, false]);
+    // Back: later writing is off the board, and comes back as it was, not drawn twice.
+    p.back(); await flush();
+    expect(onBoard()).toHaveLength(3); expect(said()).toBe("乙班呢？");
+    await step(p); expect(onBoard()).toHaveLength(4); expect(stage()!.querySelectorAll(".evowiki-lecture-item")).toHaveLength(4);
+    // The page itself was never touched.
+    p.exit(); expect(stage()).toBeNull(); expect(f.root.outerHTML).toBe(f.before); expect(f.pane.className).toBe("markdown-reading-view");
   });
 
-  it("shows whole blocks in reading order (heading with the first one, list items one by one), the page's tail at the end", () => {
-    const f = fixture([]); f.b1.classList.add("evowiki-points");
-    f.player.start();
-    expect(f.player.total).toBe(5);
-    expect([f.heading, f.b1].map(pending)).toEqual([false, false]);
-    expect([f.b2, f.list, f.formula, f.after].map(pending)).toEqual([true, true, true, true]);
-    expect(f.b1.classList.contains("evowiki-points")).toBe(false);   // 要点's in-paragraph hiding is off: the whole paragraph shows
-    expect(f.root.querySelector(".evowiki-lecture-mark.line")).not.toBeNull(); // its key sentence is underlined
-    f.player.next(); expect(pending(f.b2)).toBe(false); expect(f.b1.classList.contains("evowiki-lecture-past")).toBe(true);
-    f.player.next(); expect([pending(f.list), pending(f.li1), pending(f.li2)]).toEqual([false, false, true]);
-    expect(f.root.querySelector(".evowiki-lecture-mark")).toBeNull();
-    f.player.next(); expect(pending(f.li2)).toBe(false);
-    f.player.next(); expect(pending(f.formula)).toBe(false); expect(pending(f.after)).toBe(false);
-    f.player.back(); expect(pending(f.after)).toBe(true);
-    f.player.exit(); expect(f.player.active).toBe(false);
-    expect(f.b1.classList.contains("evowiki-points")).toBe(true);
-    expect(f.root.querySelector(".evowiki-lecture-pending, .evowiki-lecture-past")).toBeNull();
-    expect(f.root.querySelector(".evowiki-lecture-ink")).toBeNull(); expect(Observer.instances[0]!.disconnect).toHaveBeenCalledOnce();
+  it("draws the red line only under the words a step points at, and none when they are not on the board", async () => {
+    const f = fixture(), p = new LecturePlayer(f.root, draw), marks = (): number => stage()!.querySelectorAll(".evowiki-lecture-mark").length;
+    p.start(TALK); await flush(); expect(marks()).toBe(0);
+    await step(p); expect(marks()).toBe(0);
+    await step(p); expect(marks()).toBe(1);
+    expect([...stage()!.querySelectorAll(".evowiki-key")].map((e) => e.textContent)).toEqual(["50 到 100"]);
+    await step(p); expect(marks()).toBe(0); expect(stage()!.querySelector(".evowiki-key")).toBeNull();
+    await step(p); expect(marks()).toBe(0); // said, never written
+    p.exit();
   });
 
-  it("puts a model narration right under the block holding its targets, with its ink, and removes it on the next step", () => {
-    const f = fixture([beat("on-formula", "m", "narration", "box"), beat("say", "k1", "narration", "line")]);
-    vi.spyOn(f.math, "getBoundingClientRect").mockReturnValue(box(60, 150, 200, 40));
-    f.player.start(); f.player.next();
-    expect(f.b1.nextElementSibling?.textContent).toBe("say 独立旁白。");
-    expect(f.root.querySelector(".evowiki-lecture-mark.line")).not.toBeNull();
-    f.player.next(); expect(f.root.querySelector(".evowiki-lecture-narration")).toBeNull();
-    while (f.player.index < f.player.total - 1) f.player.next();
-    expect(f.formula.nextElementSibling?.textContent).toBe("on-formula 独立旁白。");
-    expect(f.root.querySelector(".evowiki-lecture-mark.box")).not.toBeNull();
-    f.player.exit();
+  it("says what to do with a picture above it, not out of sight below", async () => {
+    const f = fixture(), p = new LecturePlayer(f.root, (md, into) => { into.append(element("p", md), element("div", "图", "block-language-evoui")); return Promise.resolve(); });
+    p.start(TALK); await flush(); await step(p);
+    const strip = stage()!.querySelector(".evowiki-lecture-narration")!;
+    expect([strip.previousElementSibling!.textContent, strip.nextElementSibling!.className]).toEqual(["甲：73 到 77", "block-language-evoui"]); p.exit();
   });
 
-  it("scopes keyboard controls to the active leaf, ignores typing, and removes handlers on exit", () => {
-    const f = fixture(); f.player.start();
-    f.leaf.classList.remove("mod-active"); expect(key("ArrowRight").defaultPrevented).toBe(false); expect(f.player.index).toBe(0);
+  it("a quick click past a step still being drawn shows the later one, with the earlier writing on the board", async () => {
+    const f = fixture(); let release = (): void => undefined;
+    const slow = (md: string, into: HTMLElement): Promise<void> => md.startsWith("甲") ? new Promise((r) => { release = () => { into.textContent = md; r(); }; }) : draw(md, into);
+    const p = new LecturePlayer(f.root, slow);
+    p.start(TALK); await flush(); p.next(); p.next(); await flush();
+    expect(said()).toBe("乙班呢？"); release(); await flush();
+    expect(said()).toBe("乙班呢？"); expect(onBoard()).toEqual(["离散程度", "甲：73 到 77", "乙：50 到 100"]);
+    p.exit();
+  });
+
+  it("keys drive the active leaf only, typing and focused buttons are left alone, Escape ends it", async () => {
+    const f = fixture(), p = new LecturePlayer(f.root, draw); p.start(TALK); await flush();
+    f.leaf.classList.remove("mod-active"); expect(key("ArrowRight").defaultPrevented).toBe(false); expect(p.index).toBe(0);
     f.leaf.classList.add("mod-active");
-    const input = element("input"); f.root.append(input); key(" ", input); expect(f.player.index).toBe(0);
-    expect(key(" ").defaultPrevented).toBe(true); expect(f.player.index).toBe(1);
-    key("ArrowRight"); expect(f.player.index).toBe(2); key("ArrowLeft"); expect(f.player.index).toBe(1);
-    expect(key("Escape").defaultPrevented).toBe(true); expect(f.player.active).toBe(false);
-    expect(key("ArrowRight").defaultPrevented).toBe(false); expect(f.player.index).toBe(-1);
+    const input = element("input"), focused = element("button"); f.leaf.append(input, focused);
+    key(" ", input); key(" ", focused); expect(p.index).toBe(0);
+    expect(key(" ").defaultPrevented).toBe(true); key("ArrowRight"); expect(p.index).toBe(2); key("ArrowLeft"); expect(p.index).toBe(1);
+    expect(key("Escape").defaultPrevented).toBe(true); expect(p.active).toBe(false);
+    expect(key("ArrowRight").defaultPrevented).toBe(false);
   });
 
-  it("advances on a click in the page, preserves interactive clicks, and returns to the normal page after completion", () => {
-    const f = fixture([]); f.player.start();
-    const link = element("a", "原文"); f.root.append(link); link.click(); expect(f.player.index).toBe(0);
-    f.k1.click(); expect(f.player.index).toBe(1);
-    for (let i = 0; i < 4; i++) f.player.next();
-    expect(f.player.active).toBe(false); expect(f.root.querySelector(".evowiki-lecture-ink")).toBeNull();
-    f.k1.click(); expect(f.player.index).toBe(-1);
+  it("a click on the board goes on, a click on something to press does not, and a tab showing another note ends it", async () => {
+    const f = fixture(), p = new LecturePlayer(f.root, draw); let here = true; p.stillHere = () => here;
+    p.start(TALK); await flush();
+    const link = element("a", "原文"); stage()!.append(link); link.click(); expect(p.index).toBe(0);
+    stage()!.querySelector<HTMLElement>(".evowiki-lecture-item")!.click(); expect(p.index).toBe(1);
+    here = false; key("ArrowRight"); expect(p.active).toBe(false); expect(stage()).toBeNull();
   });
 
-  it("keeps retained ink through later steps, removes it when rewinding past it, and clears everything on exit", () => {
-    const f = fixture([beat("keep", "k1", "narration", "box", true), beat("hl", "k1", "narration", "hl")]);
-    f.player.start(); f.player.next(); f.player.next();
-    expect(f.root.querySelector(".evowiki-lecture-mark.box")).not.toBeNull(); expect(f.root.querySelector(".evowiki-lecture-mark.hl")).not.toBeNull();
-    f.player.next(); expect(f.root.querySelector(".evowiki-lecture-mark.box")).not.toBeNull(); expect(f.root.querySelector(".evowiki-lecture-mark.hl")).toBeNull();
-    f.player.back(); f.player.back(); f.player.back();
-    expect(f.root.querySelector(".evowiki-lecture-mark.box")).toBeNull();
-    f.player.exit(); expect(f.root.querySelector(".evowiki-lecture-ink")).toBeNull();
-  });
-
-  it("skips mastery-folded sections without changing their DOM fold state", () => {
-    const f = fixture([]); const folded = element("div", "", "callout is-collapsed"), target = element("span", "已掌握"); folded.append(target); f.root.prepend(folded);
-    f.sections.unshift({ id: "folded", roots: [folded], beats: [beat("skip", "folded", "narration")], targets: new Map([["folded", [target]]]) });
-    f.player.start(); expect(f.player.total).toBe(5); expect(pending(folded)).toBe(false);
-    f.player.exit(); expect(folded.className).toBe("callout is-collapsed");
-  });
-
-  it("drops a narration whose target is not rendered, with a warning, instead of pointing at another target", () => {
-    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const f = fixture([beat("invalid", "missing", "narration", "dot")]);
-    f.player.start(); expect(f.player.total).toBe(5);
-    expect(warning).toHaveBeenCalledWith("EvoWiki: lecture target missing; beat dropped", "invalid"); f.player.exit();
-  });
-
-  it("keeps narration readable if its block is subsequently folded", () => {
-    const f = fixture(); f.player.start(); f.b1.classList.add("callout", "is-collapsed"); f.player.next();
-    expect(f.root.querySelector(":scope > .evowiki-lecture-narration")?.textContent).toBe("say 独立旁白。");
-    expect(f.root.querySelector(".evowiki-lecture-mark")).toBeNull(); f.player.exit();
-  });
-
-  it("mounts only control labels, shows for any section with blocks, and disposes playback when the view is destroyed", () => {
-    const f = fixture([]); const view = createLectureView(f.root, () => f.sections); document.body.append(view.controls);
-    expect(view.controls.hidden).toBe(false);
-    expect([...view.controls.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["讲课", "上一步", "下一步", "退出"]);
-    view.controls.querySelector("button")!.click(); expect(view.player.active).toBe(true);
-    view.destroy(); expect(document.querySelector(".evowiki-lecture-controls")).toBeNull(); expect(document.querySelector(".evowiki-lecture-ink")).toBeNull();
-  });
-
-  it("temporarily pins virtualized offscreen blocks when revealed and unpins them on rewind or exit", () => {
-    const f = fixture([]);
-    const detached = element("div"); detached.append(element("p", "离屏段落。"));
-    f.sections.push({ id: "s2", roots: [detached], beats: [], targets: new Map() });
-    f.player.start();
-    for (let i = 0; i < 5; i++) f.player.next();
-    expect(detached.isConnected).toBe(true);
-    expect(detached.parentElement).toBe(f.root);
-    f.player.back(); expect(detached.isConnected).toBe(false);
-    f.player.next(); expect(detached.isConnected).toBe(true);
-    f.player.exit(); expect(detached.isConnected).toBe(false);
+  it("goes over into the 小测 after the last step: the stage fades, the card is scrolled to, the page is as it was", async () => {
+    vi.useFakeTimers();
+    const f = fixture(), p = new LecturePlayer(f.root, draw), scroll = vi.fn(); f.quiz.scrollIntoView = scroll;
+    f.quiz.getBoundingClientRect = () => box();
+    p.start(TALK); await flush(); await step(p, 4); expect(p.active).toBe(true);
+    p.next(); await vi.advanceTimersByTimeAsync(0);
+    expect(p.active).toBe(false); expect(stage()).not.toBeNull(); // still covering the page while it settles
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(scroll).toHaveBeenCalled(); expect(stage()).toBeNull();
+    expect(runs.some((r) => r.on === f.quiz && r.frames[0]!.opacity === 0)).toBe(true);
+    expect(f.root.outerHTML).toBe(f.before);
   });
 });
 
-describe("glyph geometry and ink lifecycle", () => {
-  it("restarts in-flight laser travel at the new geometry when narration causes reflow", async () => {
+describe("讲课 controls", () => {
+  const button = (c: HTMLElement, text: string): HTMLButtonElement => [...c.querySelectorAll("button")].find((b) => b.textContent === text)!;
+
+  it("准备中 while the talk is written, then plays; a failure says so and leaves the page", async () => {
+    const f = fixture(), active = vi.fn(); let resolve!: (l: Lecture) => void;
+    const prepare = vi.fn(() => new Promise<Lecture>((r) => { resolve = r; }));
+    const view = createLectureView(f.root, { prepare, draw, onActive: active }); f.bar.append(view.controls);
+    button(view.controls, "讲课").click(); expect(button(view.controls, "准备中").disabled).toBe(true);
+    resolve(TALK); await flush();
+    expect(active).toHaveBeenLastCalledWith(true); expect(view.controls.textContent).toContain("1 / 5"); expect(stage()!.contains(view.controls)).toBe(true);
+    button(view.controls, "退出").click(); expect(active).toHaveBeenLastCalledWith(false); expect(f.bar.contains(view.controls)).toBe(true);
+    prepare.mockRejectedValueOnce(new Error("模型没有返回"));
+    button(view.controls, "讲课").click(); await flush();
+    expect(view.player.active).toBe(false); expect(view.controls.querySelector('[role="alert"]')!.textContent).toContain("讲课准备失败，请重试");
+    view.destroy(); expect(f.bar.childElementCount).toBe(0);
+  });
+
+  it.each(["cancel", "destroy"] as const)("a talk that arrives after %s never starts by itself", async (how) => {
+    const f = fixture(); let resolve!: (l: Lecture) => void;
+    const view = createLectureView(f.root, { prepare: () => new Promise((r) => { resolve = r; }), draw });
+    button(view.controls, "讲课").click(); view[how](); resolve(TALK); await flush();
+    expect(view.player.active).toBe(false); expect(stage()).toBeNull(); view.destroy();
+  });
+
+  it("names the last step's button in the interface language", async () => {
+    const f = fixture(), view = createLectureView(f.root, { prepare: () => Promise.resolve(TALK), draw });
+    button(view.controls, "讲课").click(); await flush(); await step(view.player, 4);
+    const last = button(view.controls, "完成并去答题"); expect(last).toBeDefined();
+    setUiLanguage("en"); expect(last.textContent).toBe("Finish and take quiz"); view.destroy();
+  });
+});
+
+describe("the red line", () => {
+  function inked() {
+    const container = element("div"), target = element("span", "目标"); container.append(target); document.body.append(container);
+    return { container, target, ink: new LectureInk(container, container) };
+  }
+
+  it("moves at one speed whatever the length", async () => {
+    const { target, ink } = inked();
+    vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([box(50, 80, 80), box(50, 110, 400)] as unknown as DOMRectList);
+    ink.set([target]); await flush();
+    const lines = runs.filter((r) => r.on.classList.contains("evowiki-lecture-mark"));
+    expect(lines.map((r) => r.easing)).toEqual(["linear", "linear"]);
+    expect(80 / lines[0]!.duration).toBeCloseTo(400 / lines[1]!.duration);
+    ink.destroy(); expect(runs.every((r) => r.cancel.mock.calls.length > 0)).toBe(true);
+  });
+
+  it("waits until its text is written (also with the system's animations off); a reflow that moves nothing does not start it over", async () => {
     vi.useFakeTimers();
-    const running: { frames: Keyframe[]; finish: () => void; cancel: ReturnType<typeof vi.fn> }[] = [];
-    const animate = vi.fn((frames: Keyframe[]) => {
-      let finish = (): void => undefined;
-      const finished = new Promise<void>((resolve) => { finish = resolve; });
-      const cancel = vi.fn(); running.push({ frames, finish, cancel });
-      return { finished, cancel } as unknown as Animation;
-    });
-    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
-    const container = element("div"), target = element("span", "目标"); container.append(target); document.body.append(container);
-    const range = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([box()] as unknown as DOMRectList);
-    const ink = new LectureInk(container, container);
-    try {
-      ink.set([{ targets: [target], ink: "line", keep: false }]);
-      // A browser ResizeObserver fires after the new narration has changed page height.
-      vi.runOnlyPendingTimers();
-      expect(animate).toHaveBeenCalledOnce();
-      range.mockReturnValue([box(90, 110)] as unknown as DOMRectList);
-      Observer.instances[0]!.fire(); vi.runOnlyPendingTimers();
-      expect(animate).toHaveBeenCalledTimes(2);
-      expect(running[0]!.cancel).toHaveBeenCalled();
-      expect(running[1]!.frames[1]?.transform).toBe("translate(90px,132px)");
-      running[1]!.finish(); await Promise.resolve(); await Promise.resolve();
-      expect(ink.layer.querySelector<HTMLElement>(".line")?.style.left).toBe("90px");
-      expect(animate).toHaveBeenCalledTimes(4); // renewed travel, ink draw and pointer tracing
-      for (const animation of running) animation.finish();
-      await Promise.resolve();
-    } finally {
-      ink.destroy(); delete (Element.prototype as Partial<Element>).animate;
-    }
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce") }));
+    const { target, ink } = inked(); let written = (): void => undefined;
+    const writing = { finished: new Promise<void>((r) => { written = r; }) } as unknown as Animation;
+    Object.defineProperty(target, "getAnimations", { value: () => [writing] });
+    ink.set([target], [target]); await vi.advanceTimersByTimeAsync(400);
+    expect(ink.layer.querySelector(".evowiki-lecture-mark")).toBeNull();
+    written(); await vi.advanceTimersByTimeAsync(0);
+    expect(ink.layer.querySelectorAll(".evowiki-lecture-mark")).toHaveLength(1);
+    const drawn = runs.length; Observer.instances[0]!.fire(); await vi.advanceTimersByTimeAsync(50); expect(runs).toHaveLength(drawn);
+    ink.destroy();
   });
 
-  it("uses text ranges and one rendered MathJax container, in the scrolling container's coordinates", () => {
-    const container = element("div"), text = element("span", "两行文字"), math = element("mjx-container"); math.append(element("span", "x")); container.append(text, math); document.body.append(container);
-    container.scrollLeft = 7; container.scrollTop = 100;
-    vi.spyOn(container, "getBoundingClientRect").mockReturnValue(box(10, 20, 500, 300));
-    vi.spyOn(math, "getBoundingClientRect").mockReturnValue(box(60, 150, 200, 40));
-    const ranges = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([box(50, 80, 100, 20), box(50, 100, 40, 20)] as unknown as DOMRectList);
-    expect(targetRects([text, math], container)).toEqual([{ x: 47, y: 160, w: 100, h: 20 }, { x: 47, y: 180, w: 40, h: 20 }, { x: 57, y: 230, w: 200, h: 40 }]);
-    expect(ranges).toHaveBeenCalledOnce(); text.remove(); expect(targetRects([text], container)).toEqual([]);
-    container.classList.add("callout", "is-collapsed"); expect(isFolded(math)).toBe(true); expect(targetRects([math], container)).toEqual([]);
+  it("is drawn again where the words stand after a reflow", async () => {
+    vi.useFakeTimers(); held = true;
+    const { target, ink } = inked(); ink.set([target]); await vi.advanceTimersByTimeAsync(0);
+    vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([box(90, 110)] as unknown as DOMRectList);
+    Observer.instances[0]!.fire(); await vi.advanceTimersByTimeAsync(50);
+    expect(runs[0]!.cancel).toHaveBeenCalled();
+    const marks = ink.layer.querySelectorAll<HTMLElement>(".evowiki-lecture-mark");
+    expect([marks.length, marks[0]!.style.left]).toEqual([1, "90px"]);
+    ink.destroy();
   });
 
-  it("merges a target's pieces into one rect per line, and one box around the whole target", () => {
+  it("lies in the scrolling container's coordinates: one line per row of text, a formula as one piece", () => {
     const container = element("div"), target = element("span"); document.body.append(container); container.append(target);
-    const a = element("span", "前半"), math = element("mjx-container"), b = element("span", "后半"); target.append(a, math, b);
-    vi.spyOn(container, "getBoundingClientRect").mockReturnValue(box(0, 0, 500, 300));
-    vi.spyOn(math, "getBoundingClientRect").mockReturnValue(box(80, 8, 30, 24));
+    container.scrollLeft = 7; container.scrollTop = 100;
+    const math = element("mjx-container"); target.append(element("span", "前半"), math, element("span", "后半"));
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue(box(10, 20, 500, 300));
+    vi.spyOn(math, "getBoundingClientRect").mockReturnValue(box(80, 28, 30, 24));
     vi.spyOn(Range.prototype, "getClientRects")
-      .mockReturnValueOnce([box(10, 10, 70, 20)] as unknown as DOMRectList)
-      .mockReturnValueOnce([box(110, 10, 90, 20), box(10, 40, 60, 20)] as unknown as DOMRectList);
-    expect(targetRects([target], container)).toEqual([{ x: 10, y: 8, w: 190, h: 24 }, { x: 10, y: 40, w: 60, h: 20 }]);
-    vi.spyOn(Range.prototype, "getClientRects")
-      .mockReturnValueOnce([box(10, 10, 70, 20)] as unknown as DOMRectList)
-      .mockReturnValueOnce([box(110, 10, 90, 20), box(10, 40, 60, 20)] as unknown as DOMRectList);
-    expect(targetRects([target, a], container, false)).toEqual([{ x: 10, y: 8, w: 190, h: 52 }]);
-  });
-
-  it.each(["dot", "line", "box", "hl"] as const)("creates %s ink and recomputes its position on reflow and scroll", (kind) => {
-    vi.useFakeTimers(); const container = element("div"), target = element("span", "目标"); container.append(target); document.body.append(container);
-    const range = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([box()] as unknown as DOMRectList);
-    const ink = new LectureInk(container, container); ink.set([{ targets: [target], ink: kind, keep: true }], false);
-    const first = ink.layer.querySelector<HTMLElement>(`.evowiki-lecture-mark.${kind}`)!; expect(first).not.toBeNull();
-    expect(first.style.left).toBe(kind === "box" ? "38px" : "50px"); if (kind === "box") expect(first.querySelector("rect")?.getAttribute("pathLength")).toBe("1");
-    range.mockReturnValue([box(90, 110)] as unknown as DOMRectList); Observer.instances[0]!.fire(); vi.runOnlyPendingTimers();
-    expect(ink.layer.querySelector<HTMLElement>(`.${kind}`)?.style.left).toBe(kind === "box" ? "78px" : "90px");
-    container.scrollTop = 40; container.dispatchEvent(new Event("scroll")); vi.runOnlyPendingTimers();
-    expect(ink.layer.querySelector<HTMLElement>(`.${kind}`)?.style.top).toBe(kind === "box" ? "146px" : kind === "line" ? "171px" : "150px");
-    ink.destroy(); expect(container.style.position).toBe(""); expect(container.querySelector(".evowiki-lecture-ink")).toBeNull();
-    const calls = range.mock.calls.length; container.dispatchEvent(new Event("scroll")); vi.runOnlyPendingTimers(); expect(range.mock.calls.length).toBe(calls);
-  });
-
-  it("uses Web Animations for laser travel and drawing, and cancels animations on exit", async () => {
-    const animations: { cancel: ReturnType<typeof vi.fn>; finished: Promise<void> }[] = [];
-    const animate = vi.fn(() => { const a = { cancel: vi.fn(), finished: Promise.resolve() }; animations.push(a); return a as unknown as Animation; });
-    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
-    const container = element("div"), target = element("span", "目标"); container.append(target); document.body.append(container);
-    const ink = new LectureInk(container, container); ink.set([{ targets: [target], ink: "line", keep: false }]);
-    await Promise.resolve(); await Promise.resolve();
-    expect(animate.mock.contexts.some((e) => e instanceof Element && e.classList.contains("evowiki-lecture-dot"))).toBe(true);
-    expect(animate.mock.contexts.some((e) => e instanceof Element && e.classList.contains("line"))).toBe(true);
-    expect(ink.layer.querySelector(".line")).not.toBeNull();
-    ink.destroy(); expect(animations.every((a) => a.cancel.mock.calls.length >= 1)).toBe(true);
-    delete (Element.prototype as Partial<Element>).animate;
+      .mockReturnValueOnce([box(20, 30, 60, 20)] as unknown as DOMRectList)
+      .mockReturnValueOnce([box(110, 30, 90, 20), box(20, 60, 60, 20)] as unknown as DOMRectList);
+    expect(targetRects([target], container)).toEqual([{ x: 17, y: 108, w: 180, h: 24 }, { x: 17, y: 140, w: 60, h: 20 }]);
+    target.remove(); expect(targetRects([target], container)).toEqual([]);
   });
 });

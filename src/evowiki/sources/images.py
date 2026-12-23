@@ -4,7 +4,7 @@ import base64
 import hashlib
 from io import BytesIO
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from evowiki.llm.chat import ImageMedia, ImagePart
 from evowiki.sources.parsed import ParseError
@@ -27,21 +27,40 @@ def _encode(img: Image.Image, fmt: str) -> bytes:
     return buf.getvalue()
 
 
+def check_image(data: bytes) -> None:
+    if not (data.startswith((b"\x89PNG", b"\xff\xd8\xff")) or
+            (len(data) >= 12 and data.startswith(b"RIFF") and data[8:12] == b"WEBP")):
+        raise ParseError(MSG_BAD_IMAGE)
+    try:
+        with Image.open(BytesIO(data)) as im:
+            im.verify()
+            # Pillow stops at IEND before checking its four CRC bytes.
+            if im.format == "PNG" and not data.endswith(bytes.fromhex("00000000 49454e44 ae426082")):
+                raise ParseError(MSG_BAD_IMAGE)
+        with Image.open(BytesIO(data)) as img:
+            img.load()
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, SyntaxError) as exc:
+        raise ParseError(MSG_BAD_IMAGE) from exc
+
+
 def prepare_image(data: bytes) -> tuple[ImageMedia, bytes]:
     """Long edge above MAX_EDGE is scaled down in proportion; PNG/JPEG/WebP keep their format
     (anything else becomes PNG); a result over MAX_BYTES is saved as JPEG q=85 instead."""
     try:
         img = Image.open(BytesIO(data))
         img.load()
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+        original = img.format
+        orientation = img.getexif().get(274, 1)
+        img = ImageOps.exif_transpose(img)
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, SyntaxError) as exc:
         raise ParseError(MSG_BAD_IMAGE) from exc
-    fmt, media = _FORMATS.get(img.format or "", ("PNG", "image/png"))
+    fmt, media = _FORMATS.get(original or "", ("PNG", "image/png"))
     resized = max(img.size) > MAX_EDGE
     if resized:
         scale = MAX_EDGE / max(img.size)
         img = img.resize((max(1, round(img.width * scale)), max(1, round(img.height * scale))),
                          Image.LANCZOS)
-    elif img.format in _FORMATS and len(data) <= MAX_BYTES:
+    elif orientation == 1 and original in _FORMATS and len(data) <= MAX_BYTES:
         return media, data   # already fine: send the bytes untouched
     try:
         out = _encode(img, fmt)

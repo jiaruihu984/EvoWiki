@@ -1,7 +1,7 @@
-"""S1 with an attached material (goals/blocks.py, intake@v33; materials spec 2026-10-20 §7): the
+"""S1 with an attached material (goals/blocks.py, intake@v33): the
 table of contents is fenced as untrusted data with each section's size and the heading-only rule
 (按这份学), and a 读懂这篇 plan's unit spans name their sections by label, looked up with parsing
-tolerance (reading-mode spec §3.2). Pure prompt / helper tests: no call."""
+tolerance. Pure prompt / helper tests: no call."""
 
 import pytest
 
@@ -57,7 +57,7 @@ def test_a_span_section_is_looked_up_with_parsing_tolerance(written, label):
     assert (found.label if found is not None else None) == label
 
 
-# a paper whose sections have no numbers (the 2026-10-29 live run): the toc labels them by their
+# a paper whose sections have no numbers (the live run): the toc labels them by their
 # first 12 characters and prints 「§Gut bacteria Gut bacterial proteins …」; the model wrote the whole
 # line, or 「§」 + the title, and both were refused twice (IntakeError) before this lookup
 PAPER = SourceToc(source_id="p2", title="Human-Gut PPIs", sections=tuple(
@@ -77,7 +77,7 @@ PAPER = SourceToc(source_id="p2", title="Human-Gut PPIs", sections=tuple(
     ("§Outstanding  Outstanding Questions Box", "§Outstanding"),
     ("1·§Outstanding Questions Box", "§Outstanding"),
     ("§Gut bacteria", "§Gut bacteria"), ("§Abstract", "§Abstract"),
-    ("§Gut bacterial proteins", None), ("§Concluding", "§Concluding r")])
+    ("§Gut bacterial proteins", "§Gut bacteria"), ("§Concluding", "§Concluding r")])
 def test_a_titled_label_is_found_as_the_whole_toc_line_or_by_its_title(written, label):
     found = blocks._Sections(PAPER).find(written)
     assert (found.label if found is not None else None) == label
@@ -87,7 +87,7 @@ def test_a_titled_label_is_found_as_the_whole_toc_line_or_by_its_title(written, 
 
 
 def test_a_title_two_sections_have_is_the_first_not_named_yet():
-    """Live 2026-11-04 (sample lecture): units wrote 「§Short exercise」, the toc had it twice; the plan was refused."""
+    """Live (sample lecture): units wrote 「§Short exercise」, the toc had it twice; the plan was refused."""
     toc = blocks.SourceToc(source_id="s", title="t", sections=tuple(
         blocks.TocSection(id=i, label=f"§{i}", title="Short exercise", depth=0, pages="", lead="", chars=9)
         for i in ("a", "b")))

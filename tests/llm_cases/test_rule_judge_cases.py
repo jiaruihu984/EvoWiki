@@ -1,4 +1,4 @@
-"""teach.rule_conflict (rule-conflict@v3) offline cases (rule provenance contract §2,
+"""teach.rule_conflict (rule-conflict@v3) offline cases (rule provenance,
 decision 4). The judge sees only the candidate rule and the
 user's rules and decisions it is compared with (each tagged with its id@rev), never the wiki; the
 texts are fenced as data. Harness (fail closed): a conflict blocks, unsure or a malformed reply or
@@ -56,7 +56,7 @@ def test_no_conflict_passes_and_nothing_to_compare_makes_no_call():
 
 
 def test_same_passes_with_the_restated_rule_and_a_restated_rejection_blocks():
-    """Live run B (2026-10-29): consolidation backfilled his pending card in other words; "same"
+    """Live run B: consolidation backfilled his pending card in other words; "same"
     names the rule so Memory lands it as that one."""
     s = Script().push(PURPOSE, {"verdict": "same", "against": ["si1@2"], "why": "同一个要求"})
     r = check_rule(SPEC, Decisions(), Candidate("需要的时候先举个例子"), judge=_judge(s))

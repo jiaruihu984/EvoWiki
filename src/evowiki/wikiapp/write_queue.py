@@ -1,4 +1,4 @@
-"""Write-all: the page write queue (assistant-actions spec 2026-10-15 §4, Task 7).
+"""Write-all: the page write queue.
 
 A path row is a page the learner is meant to read, so it is written without being asked. Pages are
 written one at a time per user, through the page runs' per-user queue (`page_runs`):
@@ -21,7 +21,7 @@ and the learner's `ask` level for new pages (one proposed row 「要写 N 页」
 batch). Every idle write is a `bot_write` ledger row with its cost (`after_write`), undoable: the page
 goes back to unwritten (the trash) and is not written again by the Bot.
 
-Off-peak (spec 2026-10-21-offpeak-writes): when the user's page writer has an off-peak rate
+Off-peak: when the user's page writer has an off-peak rate
 (`off_peak_writer`: DeepSeek), idle writing outside the window writes only each path's next page
 (the first page new to the reader, `paths.next_item`); the other pages wait for the window (the
 Bot's tick kicks again). An approved `ask` batch queues its next pages at once and leaves the rest
@@ -41,6 +41,7 @@ from evowiki.wikiapp import path_order
 from evowiki.wikiapp.events import PageMarkedStale, PathRecord, WikiEvent
 from evowiki.wikiapp.page_run_store import PageRunRow
 from evowiki.wikiapp.page_runs import PageJob, PageRuns, spawn_thread
+from evowiki.wikiapp.page_version import page_fingerprint
 from evowiki.wikiapp.path_edits import map_paths
 from evowiki.wikiapp.paths import ahead_pages, next_item, plan_page
 from evowiki.wikiapp.progress import section_progress
@@ -55,8 +56,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("evowiki.wikiapp.write_queue")
 
-# a run that was dropped, not one that failed ("preempted": stopped for the user's own write)
-NOT_FAILURES = ("cancelled", "unfinishable", "preempted")
+# a run that was dropped, not one that failed ("preempted": stopped for the user's own write;
+# "paused": stopped when the Bot / goal was paused or idle_write was turned off)
+NOT_FAILURES = ("cancelled", "unfinishable", "preempted", "paused")
+RESUMABLE_IDLE_FAILURES = frozenset({"preempted", "paused"})
 FAILURE_STOP = 3                  # idle failures of one kind in a row: no more idle writing today
 # a held idle write starts only when this long ahead is all off-peak (one page write ≈ 16 min)
 DEFER_LEAD = timedelta(minutes=20)
@@ -75,12 +78,59 @@ class IdlePick:
     title: str
 
 
-def _active_paths(state: WikiState, parked: Collection[str]) -> list[str]:
-    inactive = set(parked) | {gid for gid, gs in state.goal_settings.items() if gs.archived}
+def archived_paths(state: WikiState) -> set[str]:
+    """Path ids whose goal (or parent goal map) is archived."""
+    archived = {gid for gid, gs in state.goal_settings.items() if gs.archived}
+    for mid in state.maps:
+        if mid in archived:
+            archived.update(map_paths(state, mid))
+    return archived
+
+
+def _inactive_paths(state: WikiState, parked: Collection[str]) -> set[str]:
+    inactive = set(parked) | archived_paths(state)
     for mid in state.maps:
         if mid in inactive:
             inactive.update(map_paths(state, mid))
+    return inactive
+
+
+def _active_paths(state: WikiState, parked: Collection[str]) -> list[str]:
+    inactive = _inactive_paths(state, parked)
     return [pid for pid in state.path_order if pid not in inactive]
+
+
+def eligible_batch_picks(
+    state: WikiState,
+    picks: Iterable[dict[str, Any]],
+    *,
+    parked: Collection[str] = (),
+) -> tuple[list[dict[str, Any]], bool]:
+    """Filter batch picks to currently active, startable, unwritten, non-trashed pages.
+    Returns `(eligible, saw_archived)` so approval can report archived goals explicitly."""
+    archived = archived_paths(state)
+    inactive = _inactive_paths(state, parked)
+    eligible: list[dict[str, Any]] = []
+    saw_archived = False
+    for p in picks:
+        path_id = p.get("path_id")
+        if path_id in archived:
+            saw_archived = True
+            continue
+        if path_id in inactive:
+            continue
+        rec = state.paths.get(path_id)
+        row = None if rec is None else next(
+            (i for i in path_order.startable(rec) if i.key == p.get("key")), None)
+        if rec is None or row is None:
+            continue
+        pid = rec.page_ids[path_order.stored_index(rec, row.key)]
+        if pid is not None:
+            page = state.pages.get(pid)
+            if page is None or page.has_body or pid in state.trashed_pages:
+                continue
+        eligible.append(p)
+    return eligible, saw_archived
 
 
 def idle_candidates(state: WikiState, parked: Collection[str] = (),
@@ -106,18 +156,6 @@ def idle_candidates(state: WikiState, parked: Collection[str] = (),
     return [*(p[0] for p in per_path if p), *(x for p in per_path for x in p[1:])]
 
 
-def next_idle(snap: Snapshot, user_id: str, settings: BotSettings, *,
-              parked: Collection[str] = (), exclude: Collection[str] = ()) -> IdlePick | None:
-    """The page the idle Bot writes next, None when there is nothing to write or the learner turned
-    「空闲时写页面」 off."""
-    if snap.user_id != user_id:
-        raise ValueError(f"snapshot of {snap.user_id}, not {user_id}")
-    if not settings.kinds["idle_write"]:
-        return None
-    found = idle_candidates(snap.state, parked, exclude)
-    return found[0] if found else None
-
-
 # ---- what kick needs from the Bot's side ----------------------------------------------------------
 
 class IdleEnv(Protocol):
@@ -126,7 +164,7 @@ class IdleEnv(Protocol):
         """When his client was last in front of him (`contracts.bot_settings.bot_serves`)."""
         ...
     def parked(self, user_id: str) -> Collection[str]:
-        """Path ids of the goals the learner / the Bot paused (B5)."""
+        """Path ids of the goals the learner / the Bot paused."""
         ...
     def cap_hit(self, user_id: str, now: datetime) -> Literal["day", "month"] | None:
         """The spending cap the learner set that is reached (None: no cap, or still under it)."""
@@ -201,16 +239,37 @@ class WriteQueue:
     def forget(self, user_id: str, page_id: str) -> None:
         """The Bot's write of this page was taken back: its finished run, unread, is not replayed
         when the page is opened again (it would show a page that is in the trash)."""
-        row = self._runs.store.latest_of(user_id, [page_id]).get(page_id)
+        row = self._runs.store.latest_of(user_id, [page_id], kind="organize").get(page_id)
         if row is not None and row.status == "done" and row.consumed_at is None:
             self._runs.store.consume(row.run_id, self._clock())
 
-    def cancel(self, user_id: str, page_ids: Collection[str]) -> list[str]:
-        """Stops the queued / writing runs of these pages (the money already spent stays recorded).
+    def has_live_run(self, user_id: str, page_id: str) -> bool:
+        """Whether `page_id` currently has an active (queued or writing) run."""
+        return any(r.page_id == page_id for r in self._runs.store.live_of(user_id))
+
+    def has_newer_run(self, user_id: str, page_id: str, run_id: str) -> bool:
+        """Whether a newer completed organize run exists for `page_id` after `run_id`."""
+        cur = self._runs.store.get(run_id)
+        latest = self._runs.store.latest_of(user_id, [page_id], kind="organize").get(page_id)
+        if latest is None or latest.run_id == run_id:
+            return False
+        if latest.discarded_at is not None or latest.status != "done":
+            return False
+        return cur is None or latest.n > cur.n
+
+    def cancel(self, user_id: str, page_ids: Collection[str] | None, *,
+               failure: str = "cancelled", origin: str | None = None) -> list[str]:
+        """Stops the queued / writing runs of these pages (None: all; the money already spent stays
+        recorded). Never beside a `kick`: one that read the settings before a pause has its run
+        stored, and so stopped, first.
+        `origin`: when set, only stops runs of that origin (e.g. `"idle"` when pausing the Bot).
         Returns the run ids discarded."""
         now = self._clock()
-        return [r.run_id for r in self._runs.store.live_of(user_id)
-                if r.page_id in page_ids and self._runs.discard(r.run_id, now)]
+        with self._lock(user_id):
+            return [r.run_id for r in self._runs.store.live_of(user_id)
+                    if (page_ids is None or r.page_id in page_ids)
+                    and (origin is None or r.origin == origin)
+                    and self._runs.discard(r.run_id, now, failure=failure)]
 
     # ---- idle writing -----------------------------------------------------------------------
 
@@ -285,11 +344,13 @@ class WriteQueue:
         return self.request(user_id, [page_id], origin="idle")[0]
 
     def _awaiting_retry(self, user_id: str, state: WikiState) -> set[str]:
-        """A failed user write or a cancelled run waits for the learner. Preempted idle work may resume."""
+        """A failed user write or an explicitly cancelled run waits for the learner.
+        Preempted or paused idle work resumes automatically once unpaused."""
         unwritten = [pid for pid, rec in state.pages.items() if not rec.has_body]
         latest = self._runs.store.latest_of(user_id, unwritten, kind="organize")
         return {pid for pid, r in latest.items() if r.status == "failed"
-                and (r.origin == "open" or r.discarded_at is not None and r.failure != "preempted")}
+                and (r.origin == "open"
+                     or (r.discarded_at is not None and r.failure not in RESUMABLE_IDLE_FAILURES))}
 
     def _asks(self, user_id: str) -> bool:
         return self._ledger is not None and self._ledger.level(user_id, "new_page") == "ask"
@@ -361,10 +422,15 @@ class WriteQueue:
         writes (they go one at a time, behind whatever the user asks for). With a deferring writer
         only each path's next page is queued; the rest is idle writing's (off-peak, `_approved`)."""
         defers = self._defers(user_id)
-        nxt = self._next_pages(user_id, self._repo.load(user_id).state) if defers else set()
+        state = self._repo.load(user_id).state
+        nxt = self._next_pages(user_id, state) if defers else set()
+        eligible, _ = eligible_batch_picks(state, picks, parked=self._env.parked(user_id))
         page_ids, left = [], False
-        for p in picks:
-            rec = self._repo.load(user_id).state.paths.get(p.get("path_id"))
+        for p in eligible:
+            state = self._repo.load(user_id).state
+            if p.get("path_id") in _inactive_paths(state, self._env.parked(user_id)):
+                continue
+            rec = state.paths.get(p.get("path_id"))
             row = None if rec is None else next(
                 (i for i in path_order.startable(rec) if i.key == p.get("key")), None)
             if rec is None or row is None:
@@ -374,8 +440,11 @@ class WriteQueue:
                 continue
             pid = rec.page_ids[path_order.stored_index(rec, row.key)] or self._create(
                 user_id, IdlePick(rec.path.path_id, row.key, 0, None, row.title))
-            written = pid is not None and self._repo.load(user_id).state.pages[pid].has_body
-            if pid is not None and not written:
+            if pid is None:
+                continue
+            latest_state = self._repo.load(user_id).state
+            written = latest_state.pages[pid].has_body or pid in latest_state.trashed_pages
+            if not written:
                 page_ids.append(pid)
         out = self.request(user_id, page_ids, origin="idle")
         if left:
@@ -398,7 +467,7 @@ class WriteQueue:
 
     def _mark_if_reordered(self, job: PageJob, run_id: str) -> None:
         """The page was written for the pages that were before it when it was queued; if the path
-        changed meanwhile it is marked out of date and rewritten when opened (spec §4). Idempotent
+        changed meanwhile it is marked out of date and rewritten when opened. Idempotent
         (a retried step marks once). A run that was discarded meanwhile marks nothing."""
         if job.before is None:
             return
@@ -520,6 +589,11 @@ class WriteQueue:
             if asked is not None:
                 content["asked"] = asked
             why = f"你请求的页面：{asked}" if asked is not None else "你请求的页面"
+        undo: dict[str, Any] = {"page_id": job.page_id, "run_id": run_id}
+        if rec is not None and rec.page is not None:
+            undo["after_version"] = page_fingerprint(rec)
+            if rec.written is not None:
+                undo["written_job_id"] = rec.written.job_id
         self._ledger.record(
             job.user_id, kind="bot_write" if idle else "user_write", scope="new_page",
             source="bot",
@@ -527,7 +601,7 @@ class WriteQueue:
             key=f"{'bot_write' if idle else 'user_write'}:{run_id}",
             result={"cost_usd": float(getattr(done, "cost_usd", 0.0) or 0.0),
                     "calls": int(getattr(done, "llm_calls", 0) or 0)},
-            undo={"page_id": job.page_id}, page_id=job.page_id, run_id=run_id)
+            undo=undo, page_id=job.page_id, run_id=run_id)
 
     # ---- the live status --------------------------------------------------------------------
 
@@ -635,7 +709,7 @@ def predecessors_changed(was: tuple[str | None, ...], was_path: str | None,
 # ---- Postgres env -----------------------------------------------------------------------------
 
 class PgIdleEnv:
-    """`IdleEnv` on the service's tables: the Bot's settings, the parked goals (B5), the usage
+    """`IdleEnv` on the service's tables: the Bot's settings, the parked goals, the usage
     caps, the assistant's running turns."""
 
     def __init__(self, pool: Any, tz: tzinfo, new_id: Callable[[str], str],

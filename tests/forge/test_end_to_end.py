@@ -1,4 +1,4 @@
-"""Phase-1 forge flow end to end with a scripted coder (plan T9): propose → build → promote (gate
+"""Phase-1 forge flow end to end with a scripted coder: propose → build → promote (gate
 fake) → pinned view → run the tool → run-scoped overlay of an improved candidate → undo → kill
 switch. Runs once with the in-process fake sandbox and once in the real WASI sandbox (skipped when
 the runtime is not installed)."""
@@ -9,13 +9,13 @@ from datetime import UTC, datetime
 import pytest
 
 from evowiki.agent.tools import ToolContext
-from evowiki.content.models import Lang
 from evowiki.forge import switch, undo
 from evowiki.forge.api import ForgeDeps, propose
 from evowiki.forge.models import Evidence, ToolExample, ToolRequest
 from evowiki.forge.registry import promote, view
 from evowiki.forge.sandbox import runtime
 from evowiki.llm.chat import ChatTurn, ToolCall
+from evowiki.schema import Lang
 from evowiki.store import forge as store
 from evowiki.store.users import UserRow, create_user
 from tests.forge.fakes import InProcessSandbox, ScriptedConverse, accounted_fake

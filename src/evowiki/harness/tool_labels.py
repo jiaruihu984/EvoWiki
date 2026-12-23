@@ -3,9 +3,8 @@
 The user never sees an internal name: a toggle row says what the agent does with the tool
 ("写页面时不再查看讲解规则和范例页"). `ACTIONS` holds one verb phrase per toggleable tool of
 `keys.TOGGLE_TOOLS`; `tests/harness/test_tool_labels.py` keeps the two in step, so a new toggleable
-tool cannot ship without its label. `tier` (H10 tier values, the plugin's 质量优先 / 速度优先
-wording), `spec_parts` (H8 spec parts) and `COMPONENT` / `component_ref` (an H8 component by its
-library name) cover the other values 3b's improver writes."""
+tool cannot ship without its label. `spec_parts` (H8 spec parts) and `COMPONENT` / `component_ref`
+(an H8 component by its library name) cover the other values 3b's improver writes."""
 
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -17,7 +16,6 @@ FORGED_TOOL = "一个自己做的工具"
 FORGED_REF = "forged:"               # forged_ref's prefix
 DOES_REF = "does:"                   # a forged tool's plain sentence, by candidate id (`load_titles`)
 COMPONENT = "一个交互组件"            # an H8 component whose library name is not known
-TIERS: Mapping[str, str] = MappingProxyType({"good": "质量优先", "fast": "速度优先", "deep": "最强"})
 SPEC_PARTS: Mapping[str, str] = MappingProxyType({"items": "讲解规则条目", "exemplar": "范例页"})
 _WHO = {"deep": "写页面时", "assistant": "助手"}
 
@@ -41,6 +39,9 @@ ACTIONS: Mapping[str, Mapping[str, str]] = MappingProxyType({
         "web_search": "联网搜索",
         "fetch_url": "打开网页读内容",
         "run_python": "试运行给你的代码",
+        "show_visual": "在聊天里画一张互动图示",
+        "read_memory": "查看你的个人记忆文件",
+        "remember": "把新信息记入记忆文件",
         "propose_page_edit": "提出修改某一页的建议",
         "illustrate_section": "给某一节配图并生成修订草稿",
         "read_path": "查看学习路径",
@@ -54,9 +55,6 @@ ACTIONS: Mapping[str, Mapping[str, str]] = MappingProxyType({
         "why": "查某条提醒为什么会出现",
         "read_activity": "查看 Bot 最近做了什么",
         "read_usage": "查看用量和上限",
-        "read_rules": "查看你的讲解规则",
-        "read_memory_conflicts": "查看待确认的记忆",
-        "resolve_memory_conflict": "处理一组待确认的记忆",
         "split_page": "把一页拆成几页",
         "merge_pages": "把几页合成一页",
         "add_practice": "给页面加练习",
@@ -79,9 +77,7 @@ ACTIONS: Mapping[str, Mapping[str, str]] = MappingProxyType({
         "drop_card": "删掉某张复习卡",
         "postpone_reviews": "把到期的复习往后推",
         "restyle_pages": "按新的讲解规则重写旧页面",
-        "remember_preference": "把你在聊天里说的偏好记成原则",
         "report_problem": "记下你对系统做法的抱怨",
-        "remember_about_me": "把你说起自己的话记进档案「我」",
         "bot_settings": "改 Bot 的设置",
         "undo": "撤销已经做的动作",
         "add_source": "收进你给的资料",
@@ -94,7 +90,6 @@ ACTIONS: Mapping[str, Mapping[str, str]] = MappingProxyType({
         "read_past_turn": "读以前的一整轮对话",
         "forget_memory": "按你的要求提议忘掉一件事",
         "cancel_card": "按你的要求取消一张等确认的卡片",
-        "forget_about_me": "按你的要求提议删掉档案里的一句",
         "load_skill": "按需载入做某类事的方法",
         "read_ref": "按需查看做某类事的参考",
         "offer": "记下等你同意的操作",
@@ -141,13 +136,6 @@ def forged_line(agent: str, on: bool, title: str | None = None) -> str:
     if current_language() == "en":
         return f"{who(agent)} {'started using' if on else 'stopped using'} {title or 'a generated tool'}"
     return f"{who(agent)}{'开始用' if on else '不再用'}{title or FORGED_TOOL}"
-
-
-def tier(value: object) -> str:
-    """An H10 tier value in plain words (质量优先 / 速度优先 / 最强); never the identifier."""
-    if current_language() == "en":
-        return {"good": "Quality", "fast": "Speed", "deep": "Highest capability"}.get(str(value), "Another model tier")
-    return TIERS.get(str(value), "另一档")
 
 
 def spec_parts(parts: object) -> str:

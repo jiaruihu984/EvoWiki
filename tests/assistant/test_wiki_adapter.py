@@ -7,7 +7,7 @@ import pytest
 
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.contracts import MessageIn, SessionCreateIn
-from evowiki.assistant.loop import TurnDeps
+from evowiki.assistant.loop.context import TurnDeps
 from evowiki.assistant.service import AssistantService
 from evowiki.assistant.wiki import (
     WikiApplier,
@@ -97,7 +97,6 @@ def test_page_view_digests_k_text_guidelines_and_prereqs(wiki):
     assert data.k_text("u1", ["c1", "zz"]) == k_text(snap.kview(NOW), ["c1"], names)
     assert "z 分数" in data.k_text("u1", ["c1"])
     assert data.k_text("u1", ["zz"]) == ""
-    assert list(data.guidelines("u1")) == ["先给例子"]
     # intake writes no prerequisite (relation layers): K records none for c1
     assert data.prereqs("u1", ["c1"]) == () and data.prereqs("u1", ["zz"]) == ()
     assert data.pages("ghost") == () and data.k_text("ghost", ["c1"]) == ""
@@ -115,7 +114,7 @@ def test_page_store_only_serves_organized_pages(wiki):
 @pytest.mark.parametrize("answer", [None, "correct", "wrong", "idk"])
 def test_check_state_uses_the_same_page_snapshot_in_reads_and_context(wiki, env, monkeypatch, answer):
     from evowiki.agent.read_page import ReadPageTool
-    from evowiki.assistant.loop import _page_part
+    from evowiki.assistant.loop.context import _page_part
     from evowiki.goals.contracts import SectionText
     from evowiki.goals.page_reader import READ_SCOPE
     from evowiki.wikiapp.events import PageSaved
@@ -159,7 +158,7 @@ def test_check_state_uses_the_same_page_snapshot_in_reads_and_context(wiki, env,
 
 
 def test_read_page_on_a_page_not_written_yet_says_what_it_covers(wiki):
-    """Live S3 run 2026-10-28: a path page with no text answered 「找不到页面」 while read_path
+    """Live S3 run: a path page with no text answered 「找不到页面」 while read_path
     listed it, and the model would not split it. It reads as the page's plan instead."""
     from evowiki.agent.read_page import NOT_WRITTEN, ReadPageTool
     repo, pid, raw = wiki

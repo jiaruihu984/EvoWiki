@@ -2,7 +2,7 @@
 definitions, the wiki's concepts as intake sees them, a page's `PageSpec` (with the roles worked
 out from the pages, `concept_roles`), and the in-memory K a request reasons over before it commits.
 
-Note text is raw content only (D21): the user's quote, the chosen option text, the question stem.
+Note text is raw content only: the user's quote, the chosen option text, the question stem.
 Its kind is derived from the evidence_ref prefix (goal:/quiz:/check:/feedback:/ask:/declare:).
 Quiz/check notes also carry a display `label` 「题目：<题干>；选了「…」」 (old notes: None)."""
 
@@ -21,7 +21,7 @@ from evowiki.goals.contracts import Aspect, ConceptRole, Observation
 from evowiki.goals.fold import is_stale
 from evowiki.goals.guardrails import OtherPage, PageConcept, PageSpec
 from evowiki.goals.intake import DEFAULT_ASPECTS, ConceptRef, IntakeConcept, Subitem
-from evowiki.wiki.catalog import concept_label
+from evowiki.wikiapp.catalog import concept_label
 from evowiki.wikiapp.events import PageRecord
 from evowiki.wikiapp.repo import Snapshot
 from evowiki.wikiapp.state import WikiState
@@ -56,7 +56,7 @@ def observation_events(obs: Sequence[Observation], *, ts: datetime, new_id: Ids,
                        note_text: Callable[[Observation], str] | None = None,
                        note_label: Callable[[Observation], str | None] | None = None
                        ) -> list[AspectEvent]:
-    """Per observation: Observe, then an AddNote on the same cell (D13), text ≤ 240 chars.
+    """Per observation: Observe, then an AddNote on the same cell, text ≤ 240 chars.
     Default note text = the observation's quote (self-reports); `note_label` (if given) fills
     AddNote.label."""
     text_of = note_text or _default_note
@@ -137,8 +137,11 @@ def page_spec(state: WikiState, k: AspectK, page_id: str, *, user_id: str = "",
                                     prereqs=_prereqs(k, c), subitems=subs,
                                     definition=goal_definition(state, page_id, c)
                                     or (node.definition if node is not None else "")))
+    from evowiki.wikiapp.page_version import effective_page_summary
+
     others = tuple(OtherPage(page_id=p, title=state.pages[p].title,
-                             concepts=state.pages[p].concepts)
+                             concepts=state.pages[p].concepts,
+                             summary=effective_page_summary(state.pages[p]))
                    for p in state.page_order if p != page_id and state.pages[p].has_body
                    and p not in state.trashed_pages)
     roles = concept_roles(state, page_id)
@@ -149,8 +152,7 @@ def page_spec(state: WikiState, k: AspectK, page_id: str, *, user_id: str = "",
 
 
 def concept_roles(state: WikiState, page_id: str | None = None) -> dict[str, ConceptRole]:
-    """Roles worked out from the pages, never stored and never from K (spec 2026-10-29
-    retire-curate §3: a learned concept can still be a support). On page `page_id`: its targets
+    """Roles worked out from the pages, never stored and never from K (retire-curate: a learned concept can still be a support). On page `page_id`: its targets
     are 在学, its other concepts 支撑, or 参考 when they are a target of a shelved page. Without a
     page (the K grid): a target of a page not shelved is 在学, a target of only shelved pages 参考,
     a concept only used by pages 支撑; a concept on no page has none."""
@@ -171,7 +173,7 @@ def concept_roles(state: WikiState, page_id: str | None = None) -> dict[str, Con
 
 def is_page_stale(state: WikiState, k: AspectK, record: PageRecord, now: datetime, *,
                   user_id: str = "") -> bool:
-    """「待更新」 (D7): K moved since the page's snapshot. An unorganized page, or one a run is
+    """「待更新」: K moved since the page's snapshot. An unorganized page, or one a run is
     writing, is never stale."""
     if not record.has_body:
         return False

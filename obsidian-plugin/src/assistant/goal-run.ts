@@ -1,11 +1,10 @@
 import { tr } from "../i18n/index";
 import { ewNotice } from "../ui/ew-notice";
 /**
- * A goal confirmed in the chat (free chat, a PDF: 学点新的 is not driving it) goes on where the learner is (user ruling
- * 2026-10-24, "the diagnosis appears where the user is"): under its card the chat shows the diagnosis one question at a
+ * A goal confirmed in the chat (free chat, a PDF: 学点新的 is not driving it) goes on where the learner is ("the diagnosis appears where the user is"): under its card the chat shows the diagnosis one question at a
  * time, 跳过 plans the path with the evidence so far (answers {skip: true}); when the opening diagnosis ends a big goal
  * enters the block its map names next (`next_region`, else the first block not known). Entering a block only shows its
- * parts (spec 2026-10-28): the run stops there and the learner picks one in 学点新的 — never the first part by itself. Once
+ * parts: the run stops there and the learner picks one in 学点新的 — never the first part by itself. Once
  * a point is opened and its path planned (a diagnosis over it first, here, when it needs one), its first page is written at once — a direct request, whatever the Bot's idle writing says — with the writing status, then
  * a link to the page.
  *
@@ -33,7 +32,7 @@ export interface FirstPage { pathId: string | null; pageId: string | null; title
 /** A diagnosis turn already has a user-facing failure line in the chat. */
 export class DiagnosisTurnError extends Error {}
 
-export interface GoalRunHost {
+interface GoalRunHost {
   api: GoalApi;
   /**
    * 学点新的's 生成第一页: the wiki controller writes the first page and opens it (POST paths/{id}/next + organize);
@@ -53,10 +52,15 @@ export interface GoalRunHost {
   restartWrite?(pageId: string): Promise<void>;
   /** Something the card shows changed. */
   changed(): void;
+  /**
+   * He asked for a block and its diagnosis is asked in the chat: the 助手 comes to the front, or the question would wait
+   * behind another sidebar tab. `other`: a diagnosis of another block is still open and comes first.
+   */
+  showDiagnosis?(other: boolean): void;
   /** The writes watcher's clock: a page being written is read on it (absent: its writing card is not followed). */
   writes?: WritesFeed;
   /**
-   * The diagnosis's questions are asked in the chat (stage 3 T11: the assistant writes each with ask_check): a message
+   * The diagnosis's questions are asked in the chat (the assistant writes each with ask_check): a message
    * that starts draft `draftId`'s (this run's, the card the learner clicked) in the conversation showing this run;
    * resolves when that turn has ended. Absent: nothing starts it. `back`: he came back to the goal: the turn goes out
    * unless a grid still waits for him there (with his taps); the server shows only what he has not answered.
@@ -67,7 +71,7 @@ export interface GoalRunHost {
 /** While a page is being written, its status is read this often (ms) for its writing card. */
 export const WRITING_POLL_MS = 2000;
 
-export type GoalRunView =
+type GoalRunView =
   | { kind: "working"; text: string }
   | { kind: "round"; round: LearnRound; question: number; of: number; busy: boolean }
   | { kind: "writing"; pageId: string | null; title: string; progress: WriteProgressOut | null }
@@ -77,7 +81,7 @@ export type GoalRunView =
   /** An entered block's parts are shown and none is picked: the learner picks one in 学点新的. */
   | { kind: "choose"; name: string }
   /**
-   * 读懂这一篇 (reading-mode spec §5): the next step is a unit of the material, read in 学点新的 — the first one not read
+   * 读懂这一篇: the next step is a unit of the material, read in 学点新的 — the first one not read
    * (`order`, `title`); `uses`: the points it uses that are not learned yet (the 先补 hint beside it, never a block).
    */
   | { kind: "read"; order: number; title: string; uses: string[] }
@@ -106,6 +110,8 @@ export const GOAL_RUN_COPY = {
   get stop() { return tr("assistant.goal-run.GOAL_RUN_COPY.stop.19"); },
   get stopped() { return tr("assistant.goal-run.GOAL_RUN_COPY.stopped.20"); },
   get restart() { return tr("assistant.goal-run.GOAL_RUN_COPY.restart.21"); },
+  /** The page that did not come out, by its real title (a second page is not 「第一页」). */
+  pageNotWritten: (title: string) => tr("assistant.goal-run.GOAL_RUN_COPY.pageNotWritten", { v0: title }),
   get notWritten() { return tr("assistant.goal-run.GOAL_RUN_COPY.notWritten.22"); },
   /** No question was asked (a stated beginner): where he starts, said in the chat (the demo's 「从 X 开始」). */
   startsAt: (name: string) => tr("assistant.goal-run.GOAL_RUN_COPY.startsAt.23", { v0: name }),
@@ -290,7 +296,7 @@ export class GoalRun {
 
   /** 第一页没写成 on `pageId` (null: no page made yet), watched until it is written again elsewhere. */
   private notWritten(pageId: string | null, title: string): void {
-    this.failure = GOAL_RUN_COPY.notWritten;
+    this.failure = title.trim() !== "" ? GOAL_RUN_COPY.pageNotWritten(title) : GOAL_RUN_COPY.notWritten;
     if (pageId === null) return;
     this.failedPage = { pageId, title };
     this.track(pageId, true);
@@ -321,7 +327,7 @@ export class GoalRun {
       const mapRead = this.flow.state.map === null ? null : this.host.api.getMap(mapId).then(
         (map) => ({ map }), (error: unknown) => ({ error }),
       );
-      if (await this.backToDiagnosis(mapId) || this.failure !== "") return;
+      if (await this.backToDiagnosis(mapId, (step) => { this.host.showDiagnosis?.(region !== null && step.region_id !== region); }) || this.failure !== "") return;
       if (this.flow.state.map === null) await this.flow.openGoal({ draftId: null, mapId });
       else if (mapRead !== null) {
         const fresh = await mapRead;
@@ -344,12 +350,13 @@ export class GoalRun {
    * The goal has a diagnosis under way (GET /wiki/progress, the one source): the chat goes back to it, nothing is entered.
    * False: none, the goal goes on. An unreadable progress fails closed: its line, 重试 reads it again.
    */
-  private async backToDiagnosis(mapId: string): Promise<boolean> {
+  private async backToDiagnosis(mapId: string, found?: (step: StepOut) => void): Promise<boolean> {
     if (!this.host.api.progress) return false;
     let step: StepOut | null;
     try { step = this.stepOf(await this.host.api.progress()); } catch (err) { this.failure = learnErrorText(err, "other"); return false; }
     if (step?.kind !== "diagnosis" || step.draft_id === null) return false;
     const draftId = step.draft_id;
+    found?.(step);
     await this.flow.openGoal({ draftId, mapId });
     if (this.failure !== "") return true;
     this.auto = true;
@@ -435,6 +442,15 @@ export class GoalRun {
   private diagnosed = "";
   /** The diagnosis went on in the chat (the model said where he starts); false: none was asked (a stated beginner). */
   get askedInChat(): boolean { return this.diagnosed !== ""; }
+  /**
+   * The block's first page is the one being made (nothing earlier on it is written): only then 「从…开始，正在生成第一页」
+   * is true; a later page of the block, or one written long after, must not bring that line back into the chat.
+   */
+  get onFirstPage(): boolean {
+    const rows = this.flow.state.entered?.rows ?? [];
+    const first = rows[0];
+    return first === undefined || first.pageId === null || first.pageId === this.writingId || first.state === "planned" || first.state === "writing" || first.state === "failed";
+  }
   /** The block entered, by name (null: none yet). */
   get enteredName(): string | null { return this.flow.state.entered?.name ?? null; }
 
@@ -449,6 +465,7 @@ export class GoalRun {
       const key = s.draftId;
       if (this.diagnosed === key) return;
       this.diagnosed = key;
+      this.host.showDiagnosis?.(false);
       const draftId = s.draftId, mapId = this.mapId, diagnose = this.host.diagnose.bind(this.host);
       void this.run(async () => {
         // the turn asked nothing and left the diagnosis open (he said no 摸底 earlier): nothing would ever move, so it ends here
@@ -624,7 +641,7 @@ export class GoalRun {
  * depth, or an entered node waiting for a pick (entering it again only shows its parts) — else the first top block not known.
  * A 读懂 goal enters none: its next step is a unit of the material (the run's `read` view; its prerequisites are 先补 rows).
  */
-export function nextRegion(s: LearnState): string | null {
+function nextRegion(s: LearnState): string | null {
   if ((s.map?.reading ?? null) !== null) return null;
   const named = s.map?.next_region ?? null;
   const n = named === null ? undefined : nodeOf(s.map, named);

@@ -1,4 +1,4 @@
-"""`teach.approval.Approvals` over the action ledger (spec 2026-10-14 §4): the RSI cycle asks the
+"""`teach.approval.Approvals` over the action ledger: the RSI cycle asks the
 user's level of teaching_params / rsi, and a change that waits for the user becomes a `proposed`
 ledger row written on the RSI store's pinned connection (`store.pinned`), so the awaiting record and
 its row commit together."""

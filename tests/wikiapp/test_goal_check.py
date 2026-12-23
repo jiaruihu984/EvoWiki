@@ -3,11 +3,10 @@
 import pytest
 
 from evowiki.goals.path import LearningPath, PathPage
-from evowiki.runtime.llm_calls import LLMFailed, LLMUnavailable
 from evowiki.store.locks import session_lock
 from evowiki.wikiapp.events import PathRecord, PathSaved, WikiEvent
 from evowiki.wikiapp.followup import PURPOSE
-from evowiki.wikiapp.goal_check import PREFIX, complete_page, goal_cells
+from evowiki.wikiapp.goal_check import PREFIX, check_due, complete_page, goal_cells, write_due_check
 from evowiki.wikiapp.kchange import answer_check
 from evowiki.wikiapp.page import mark_done
 from evowiki.wikiapp.repo import Commit, PgRepo, WikiConflict
@@ -88,31 +87,30 @@ def test_correct_wrong_and_duplicate_answers_use_existing_evidence(env):
     assert out.correct is False and repo.load("u1").kview(NOW).cell(wrong.check.cell).m < before
 
 
-def test_failed_generation_is_atomic_and_retryable(env):
+def test_done_is_kept_when_the_questions_cannot_be_written_and_they_come_later(env):
     repo, script, _, pid = env
     script.push(PURPOSE, {**QUESTION, "answer": 99})
-    before = repo.load("u1")
-    with pytest.raises(LLMFailed):
-        finish(env)
-    assert repo.load("u1").wiki_seq == before.wiki_seq
-    assert not repo.load("u1").state.pages[pid].done and checks(env) == []
-    script_questions(env)
     finish(env)
-    assert checks(env)
+    after = repo.load("u1")
+    assert after.state.pages[pid].done and checks(env) == [] and check_due(after, pid)
+    assert write_due_check(repo, None, "u1", pid, now=NOW, new_id=env[2]) is False      # still no model
+    script_questions(env)
+    assert write_due_check(repo, script.gateway(), "u1", pid, now=NOW, new_id=env[2])
+    assert checks(env) and not check_due(repo.load("u1"), pid)
 
 
-def test_missing_model_fails_and_old_done_page_can_retry(env):
+def test_a_page_marked_done_before_can_still_get_its_questions(env):
     repo, _, ids, pid = env
-    with pytest.raises(LLMUnavailable):
-        finish(env, gateway=False)
     mark_done(repo, "u1", pid, now=NOW, new_id=ids)
     before = repo.load("u1")
+    assert not check_due(before, pid)                       # an old page's opening writes nothing
     script_questions(env)
     finish(env)
     assert checks(env)
     after = repo.load("u1")
     assert after.aspect_seq == before.aspect_seq
-    assert after.wiki_seq == before.wiki_seq + 1  # only the page's questions; no second done usage
+    done = [e for e in repo.wiki_events_of("u1", ["usage_added"])]
+    assert len(done) == 1                                   # no second done usage
 
 
 def test_goal_cells_exclude_prerequisites_outside_the_goal_targets(env):

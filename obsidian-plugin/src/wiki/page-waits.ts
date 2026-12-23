@@ -20,25 +20,14 @@ import type { WikiState } from "./state";
 
 /** A materials draft, or a practice draft shown in the page: decided in the page's review mode, not by a wait bar. */
 const inPage = (a: ActionOut): boolean => a.kind === REVISE_KIND || (a.kind === PRACTICE_KIND && a.revise?.state === "ready");
-/** A fact he said about himself, waiting: decided in 个性化 (render-personal.ts), next to 待确认的记忆. */
-const FACT_KIND = "profile_fact";
 const EDIT_KIND = "assistant_edit";
-
-/** The profile facts waiting for a yes / no, newest first. */
-export function pendingFacts(s: WikiState, now: number = Date.now()): ActionOut[] {
-  if (s.bot.actions.kind !== "ready") return [];
-  return s.bot.actions.value.filter((a) => a.kind === FACT_KIND && waiting(a, now))
-    .sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at));
-}
-/** A fact's words: its section and text, without the action's 「记进档案：」. */
-export const factText = (a: ActionOut): string => a.summary.trim();
 
 /** The waits of one page (`pageId` null: the ones with no page, shown on 知识图谱), newest first. */
 export function pageWaitActions(s: WikiState, pageId: string | null, now: number = Date.now()): ActionOut[] {
   if (s.bot.actions.kind !== "ready") return [];
   const page = (a: ActionOut): string | null => (a.page_id == null || a.page_id === "" ? null : a.page_id);
   return s.bot.actions.value
-    .filter((a) => waiting(a, now) && !inPage(a) && a.kind !== FACT_KIND && page(a) === pageId)
+    .filter((a) => waiting(a, now) && !inPage(a) && page(a) === pageId)
     .sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at));
 }
 

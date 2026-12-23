@@ -1,4 +1,4 @@
-"""B0 probes on Postgres (spec 2026-10-14 §8 B0): a hard crash (os._exit) between steps, a crash
+"""B0 probes on Postgres: a hard crash (os._exit) between steps, a crash
 after a committed DB effect but before its step returned, and a stream written from the workflow
 body across a crash. Each scenario: run the child with CRASH_AT, then run it again to recover."""
 import os

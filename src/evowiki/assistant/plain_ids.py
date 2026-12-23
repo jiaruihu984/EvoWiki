@@ -1,6 +1,6 @@
 """An answer's internal ids: finding them (`leaked_ids`, what the turn re-asks on) and showing them as
 names (`plain_ids`, output normalisation, not a judgement of what it means). Tools speak in ids so the
-model can call them back (live 2026-11-04: 「对应概念 c11」, 「原页的开头和第 s1–s3 段」; 2026-11-05: 「（段 id：
+model can call them back (live: 「对应概念 c11」, 「原页的开头和第 s1–s3 段」;: 「（段 id：
 s2）」). A short id counts only if this learner's graph or page really has it; a long one by its shape; a
 tool name only if it has an underscore (`confirm` is a word). Code blocks, formulas, citations and link
 targets stay as written, and a token he said, the page says or the answer's code uses is literal."""
@@ -26,10 +26,6 @@ _WORD = re.compile(r"(?<![A-Za-z0-9_.-])[A-Za-z][A-Za-z0-9_-]*(?![A-Za-z0-9_.-])
 _SHORT = re.compile(r"[cs]\d+")
 _LONG = re.compile(r"(?:[a-z]+_)+[0-9a-f]{6,}|(?:path|map)-[0-9a-f]{12}")
 _DIGIT = re.compile(r"\d")
-
-
-def has_internal_ids(text: str) -> bool:
-    return _ID.search(_KEEP.sub(" ", text)) is not None
 
 
 def any_id_word(text: str) -> bool:
@@ -69,7 +65,7 @@ def _words(text: str, nodes: Mapping[str, str], sections: Sequence[tuple[str, st
     order = {sid: i for i, (sid, _) in enumerate(sections, 1)}
     heading = dict(sections)
 
-    def paren(m: re.Match[str]) -> str:      # 「连通分量」（c10）: it was named right there
+    def paren(m: re.Match[str]) -> str:      # 「连通分量」: it was named right there
         return "" if m.group(1) in nodes or m.group(1) in heading else m.group(0)
 
     def span(m: re.Match[str]) -> str:

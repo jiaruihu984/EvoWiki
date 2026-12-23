@@ -1,5 +1,5 @@
 """POST /wiki/nodes/{id}/split and the graph's changes in the RSI change
-list (GET /wiki/rsi/changes, POST /wiki/rsi/patches/g_…/undo) over HTTP (plan T6, wire §4).
+list (GET /wiki/rsi/changes, POST /wiki/rsi/patches/g_…/undo) over HTTP (plan T6, wire).
 Scripted LLM only."""
 
 from datetime import timedelta

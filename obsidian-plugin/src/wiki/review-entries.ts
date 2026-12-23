@@ -10,7 +10,7 @@ export function reviewMinutes(count: number): number {
   return Math.max(1, count); // the demo: one minute per card
 }
 
-/** `seen` key of a confirmation card (cells key the others). */
+/** `seen` key of a confirmation card (its card id keys any other: one cell can have a card on two pages). */
 export const confirmKey = (followupId: string): string => `confirm:${followupId}`;
 
 /** One card of the in-place review: a normal item, or a due confirmation question (those come first, they are short). */
@@ -18,20 +18,20 @@ export type ReviewEntry =
   | { kind: "item"; key: string; item: ReviewItemOut }
   | { kind: "confirm"; key: string; confirm: ConfirmCardOut };
 
-/** Every card of today's review not removed (the server lists only confirmation questions that are due). */
+/** Every card of today's review (the server lists only confirmation questions that are due). */
 export function reviewEntries(s: WikiState): ReviewEntry[] {
   const r = s.review;
   if (r.today.kind !== "ready") return [];
   return [
     ...r.today.value.confirms.map((c): ReviewEntry => ({ kind: "confirm", key: confirmKey(c.followup_id), confirm: c })),
-    ...r.today.value.items.filter((i) => !r.removed.includes(i.cell)).map((i): ReviewEntry => ({ kind: "item", key: i.cell, item: i })),
+    ...r.today.value.items.map((i): ReviewEntry => ({ kind: "item", key: i.card_id, item: i })),
   ];
 }
 
 const answered = (s: WikiState, e: ReviewEntry): boolean =>
   e.kind === "item" ? s.review.results[e.key] !== undefined : s.review.confirmResults[e.confirm.followup_id] !== undefined;
 
-/** The cards still to do: not removed, not moved past, not answered (confirmation questions count). */
+/** The cards still to do: not moved past, not answered (confirmation questions count). */
 export function pendingEntries(s: WikiState): ReviewEntry[] {
   return reviewEntries(s).filter((e) => !s.review.seen.includes(e.key) && !answered(s, e));
 }
@@ -41,7 +41,7 @@ export function pendingCount(s: WikiState): number {
   return pendingEntries(s).length;
 }
 
-/** The card the in-place review shows: the first one not removed and not moved past (an answered one waits for 下一张). */
+/** The card the in-place review shows: the first one not moved past (an answered one waits for 下一张). */
 export function currentEntry(s: WikiState): ReviewEntry | null {
   return reviewEntries(s).find((e) => !s.review.seen.includes(e.key)) ?? null;
 }

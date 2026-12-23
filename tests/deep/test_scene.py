@@ -174,13 +174,11 @@ def test_visual_passes_frozen_english_language_to_scene_repairs_without_extra_ca
     assert "nope" in gw.requests[-1].messages[-2].text
 
 
-def test_visual_decision_and_program_requests_keep_the_same_language():
+def test_visual_program_requests_keep_the_same_language():
     from evowiki.llm.chat import ChatMessage
 
-    gw = Gw(["<decide>skip</decide>", "<fallback>English text</fallback>"])
+    gw = Gw(["<fallback>English text</fallback>"])
     visual = _visual(gw, language="en")
-    visual.decide("An English heading", "English body", (), ())
-    assert "written in English" in gw.last.messages[-1].text
     original = ChatMessage(role="user", text="原始开发说明")
     visual._ask([original])
     assert "written in English" in gw.last.messages[-1].text

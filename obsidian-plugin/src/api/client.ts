@@ -3,7 +3,7 @@ import type { CreateUserIn, UserOut } from "../generated/service";
 import { tr } from "../i18n";
 
 export interface HttpRequest { method: "GET" | "POST" | "DELETE"; url: string; headers: Record<string, string>; body?: string }
-export interface HttpResponse { status: number; text: string }
+interface HttpResponse { status: number; text: string }
 /** Resolves with any HTTP status; throws OfflineError only when the server is unreachable. */
 export interface JsonTransport { request(req: HttpRequest): Promise<HttpResponse> }
 /** Calls onChunk with decoded text for 2xx bodies; for other statuses resolves with the body as `text`. */
@@ -12,7 +12,7 @@ export interface StreamTransport {
 }
 export interface ClientConfig { baseUrl: string; userId: string }
 /** Any transport that sends a JSON request with one of the methods `M` (JsonTransport, wiki/api.ts WikiHttp). */
-export interface JsonRequester<M extends string> {
+interface JsonRequester<M extends string> {
   request(req: { method: M; url: string; headers: Record<string, string>; body?: string; timeoutMs?: number }): Promise<HttpResponse>;
 }
 
@@ -45,12 +45,19 @@ export class EvoWikiClient {
   me(): Promise<UserOut> { return this.call("GET", "/me"); }
   /** Throws for an incompatible service; resolves with a mild update hint when only the patch release differs. */
   async checkServer(): Promise<string | null> {
-    const health = await this.call<{ version?: string }>("GET", "/health");
+    const health = await this.call<{ version?: string; protocol_version?: unknown; code_version?: unknown }>("GET", "/health");
+    this.onBuild?.(buildOf(health));
     const check = versionCheck(health.version, this.pluginVersion, this.windows);
     if (check?.blocking) throw new ApiError(409, check.text, "version_mismatch");
     await this.call("GET", "/health/ready");
     return check?.text ?? null;
   }
+  /** GET /health's build (C1: protocol_version, code_version). Absent fields stay absent (an older service). */
+  async build(): Promise<{ protocol_version?: number; code_version?: string }> {
+    return buildOf(await this.call<{ protocol_version?: unknown; code_version?: unknown }>("GET", "/health"));
+  }
+  /** Told every build the account check's /health reports (main.ts: the connection monitor remembers the first). */
+  onBuild: ((b: { protocol_version?: number; code_version?: string }) => void) | null = null;
   createUser(body: CreateUserIn): Promise<UserOut> { return this.call("POST", "/users", body); }
   /** His window is in front of him: the Bot works only for someone who is there (contracts.bot_settings.bot_serves). */
   seen(): Promise<void> { return this.call("POST", "/me/seen"); }
@@ -58,6 +65,11 @@ export class EvoWikiClient {
   private call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
     return jsonCall<T, "GET" | "POST">(this.http, this.config(), method, path, body);
   }
+}
+
+function buildOf(h: { protocol_version?: unknown; code_version?: unknown }): { protocol_version?: number; code_version?: string } {
+  return { ...(typeof h.protocol_version === "number" ? { protocol_version: h.protocol_version } : {}),
+    ...(typeof h.code_version === "string" ? { code_version: h.code_version } : {}) };
 }
 
 type Version = { core: number[]; pre: string };

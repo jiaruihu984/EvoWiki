@@ -23,11 +23,17 @@ export const ENGINE_COPY = {
   get rsiSetupIncomplete() { return tr("wiki.engine-copy.ENGINE_COPY.rsiSetupIncomplete"); },
   get rsiHelpLabel() { return tr("wiki.engine-copy.ENGINE_COPY.rsiHelpLabel.13"); },
   paramHelpLabel: (label: string): string => tr("wiki.engine-copy.ENGINE_COPY.paramHelpLabel.14", { v0: label }),
+  get rsiInboxMutedLabel() { return tr("wiki.engine-copy.rsiInboxMutedLabel"); },
+  rsiInboxMutedNotice: (failureClass: string): string => tr("wiki.engine-copy.rsiInboxMutedNotice", { v0: failureClass }),
+  rsiInboxUnmuteLabel: (failureClass: string): string => tr("wiki.engine-copy.rsiInboxUnmuteLabel", { v0: failureClass }),
+  rsiInboxUnmutedNotice: (failureClass: string): string => tr("wiki.engine-copy.rsiInboxUnmutedNotice", { v0: failureClass }),
+  get rsiMuteClassButton() { return tr("wiki.engine-copy.rsiMuteClassButton"); },
+  get rsiMutedClassTag() { return tr("wiki.engine-copy.rsiMutedClassTag"); },
 } as const;
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-/** "2026-10-09" → "10月9日"; anything else → null (fail closed: no invented date). */
+/** "" → "10月9日"; anything else → null (fail closed: no invented date). */
 function monthDay(iso: string | null): string | null {
   const m = iso === null ? null : ISO_DATE.exec(iso);
   return m ? tr("wiki.engine-copy..15", { v0: Number(m[2]), v1: Number(m[3]) }) : null;

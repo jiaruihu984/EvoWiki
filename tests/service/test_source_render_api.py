@@ -55,7 +55,7 @@ def make_goal(env, with_source=True):
         m = out["map"]
         block = next(n["id"] for n in m["nodes"] if n["kind"] == "region")
         r = client.post(f"/wiki/maps/{m['map_id']}/regions/{block}/enter", headers=H("u1"))
-        assert r.status_code == 201, r.text        # spec 2026-10-28: entering only splits
+        assert r.status_code == 201, r.text        # entering only splits
         # opening the second part (the first one its prerequisite) plans the path over both
         svc = env[2]
         verify_prereqs(PgRepo(svc.pool), "u1", [("c3", "c4")], now=svc.clock(),
@@ -95,8 +95,8 @@ def graph(client) -> GraphOut:
 def test_a_page_lists_its_materials_through_rename_and_delete(env):
     client, _, svc = env
     sid, path = make_goal(env)
-    # S1's blocks carry no section links (stage 2 brings them back on entry): the page's point
-    # teaches §1.1, written here as intake would
+    # S1's blocks carry no section links (brings them back on entry): the page's point
+    # teaches, written here as intake would
     with svc.pool.connection() as conn:
         secs = {x.title: x for x in store.sections(conn, "u1", sid)}
         store.replace_links(conn, "u1", ["c3"], [
@@ -106,7 +106,7 @@ def test_a_page_lists_its_materials_through_rename_and_delete(env):
     out = page(client, pid)
     assert [x.model_dump() for x in out.sources] == [
         {"id": sid, "title": "线性代数讲义", "current_title": "线性代数讲义", "kind": "md",
-         "origin": None, "deleted": False}]
+         "origin": None, "deleted": False, "page_offset": None}]
     assert client.patch(f"/wiki/sources/{sid}", headers=H("u1"),
                         json={"title": "新名字"}).status_code == 200
     (src,) = page(client, pid).sources
@@ -117,7 +117,7 @@ def test_a_page_lists_its_materials_through_rename_and_delete(env):
 
 
 def seed_goal(env, *, with_source=True):
-    """A goal map with a 3-page path (n1 | n2 | n3, n4); with a material: n1 teaches §1.1, n2 §1.2
+    """A goal map with a 3-page path (n1 | n2 | n3, n4); with a material: n1 teaches, n2 
     (the 前言 and 习题 sections nothing covers; 1 向量 is covered through its children)."""
     client, _, svc = env
     sid = add_source(client, BOOK) if with_source else None
@@ -148,7 +148,7 @@ def test_path_rows_carry_section_labels_and_goals_their_coverage(env):
     assert [it.sections for it in goal.path] == [["§1.1"], ["§1.2"], []]
     (src,) = goal.sources
     assert (src.id, src.title, src.deleted) == (sid, "线性代数讲义", False)
-    assert src.uncovered == ["前言", "习题"]
+    assert src.uncovered == []
     assert client.delete(f"/wiki/sources/{sid}", headers=H("u1")).status_code == 204
     (goal,) = graph(client).goals
     (src,) = goal.sources

@@ -1,11 +1,12 @@
 """The periodic database backup (service/backup.py): pg_dump is replaced by a function that writes a file."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from evowiki.service.backup import KEEP, BackupBusy, BackupConfig, BackupFailed, run_once
+from evowiki.service.backup import KEEP, BackupBusy, BackupConfig, BackupFailed, run_once, status
 
 
 def cfg(tmp_path: Path, **o) -> BackupConfig:
@@ -35,6 +36,60 @@ def test_a_restart_within_the_day_does_not_dump_again(tmp_path):
     assert run_once(c, now + timedelta(hours=3), dump) is None
     assert run_once(c, now + timedelta(hours=21), dump) is not None
     assert len(list(c.folder.glob("*.dump"))) == 2
+
+
+def test_a_clock_set_back_still_backs_up_and_keeps_the_new_file(tmp_path):
+    c = cfg(tmp_path, keep=2)
+    ahead = datetime(2026, 11, 5, 9, 0, tzinfo=UTC)
+    for d in (0, 1):
+        run_once(c, ahead + timedelta(days=d), dump)
+    now = ahead - timedelta(days=30)
+    made = run_once(c, now, dump)
+    assert made is not None and made.is_file() and len(list(c.folder.glob("*.dump"))) == 2
+    assert run_once(c, now + timedelta(hours=1), dump) is None
+
+
+def test_after_the_clock_was_set_back_the_order_is_that_of_writing(tmp_path):
+    """Status and rotation follow what was written last, not the times in the names."""
+    c = cfg(tmp_path, keep=3)
+    ahead = datetime(2026, 11, 5, 9, 0, tzinfo=UTC)
+    run_once(c, ahead, dump)
+    back = ahead - timedelta(days=30)
+    made = [run_once(c, back + timedelta(days=d), dump) for d in range(3)]
+    assert {p.name for p in c.folder.glob("*.dump")} == {p.name for p in made}
+    got = status(c)
+    assert got["last_success_file"] == str(made[-1]) and got["files"] == [str(p) for p in made]
+    assert got["last_success_at"] == (back + timedelta(days=2)).isoformat() and got["warning"] is None
+
+
+def test_an_old_backup_that_cannot_be_removed_does_not_fail_the_new_one(tmp_path, monkeypatch):
+    c = cfg(tmp_path, keep=1)
+    day = datetime(2026, 11, 1, tzinfo=UTC)
+    old = run_once(c, day, dump)
+    unlink = Path.unlink
+
+    def held(self, missing_ok=False):
+        if self.name == old.name:
+            raise PermissionError("in use")
+        unlink(self, missing_ok=missing_ok)
+    monkeypatch.setattr(Path, "unlink", held)
+    made = run_once(c, day + timedelta(days=1), dump)
+    got = status(c)
+    assert got["last_success_file"] == str(made) and got["last_failure_at"] is None and old.is_file()
+    monkeypatch.undo()
+    last = run_once(c, day + timedelta(days=2), dump)
+    assert [p.name for p in c.folder.glob("*.dump")] == [last.name]
+
+
+def test_a_status_without_a_zone_or_with_a_deleted_file_is_read(tmp_path):
+    c = cfg(tmp_path)
+    c.folder.mkdir(parents=True)
+    c.state_file.parent.mkdir(parents=True)
+    c.state_file.write_text(json.dumps({"last_success_at": "2026-11-05T09:00:00",
+                                        "last_success_file": str(c.folder / "gone.dump")}), encoding="utf-8")
+    assert status(c)["last_success_file"] is None and status(c)["last_success_at"] is None
+    run_once(c, datetime(2026, 11, 6, 9, 0, tzinfo=UTC), dump)
+    assert status(c)["last_success_at"] == "2026-11-06T09:00:00+00:00"
 
 
 def test_a_failed_dump_leaves_nothing_that_looks_whole_and_keeps_the_old_ones(tmp_path):
@@ -91,7 +146,7 @@ def test_the_password_never_reaches_a_message(tmp_path, monkeypatch):
     seen = {}
 
     def fake_run(cmd, env, **_kw):
-        seen.update(cmd=cmd, env=env, service=Path(env["PGSERVICEFILE"]).read_text(encoding="utf-8"))
+        seen.update(cmd=cmd, env=env)
         return subprocess.CompletedProcess(cmd, 1, "", 'FATAL: password "s3cret!" rejected for dbname=evowiki password=s3cret!')
 
     monkeypatch.setattr(backup, "pg_dump_path", lambda: "pg_dump")
@@ -99,7 +154,7 @@ def test_the_password_never_reaches_a_message(tmp_path, monkeypatch):
     with pytest.raises(BackupFailed) as e:
         backup._pg_dump(c, tmp_path / "x.part")
     assert "s3cret" not in str(e.value) and "***" in str(e.value)
-    assert "s3cret" not in " ".join(seen["cmd"]) and "password=s3cret!" in seen["service"]
+    assert "s3cret" not in " ".join(seen["cmd"]) and seen["env"]["PGPASSWORD"] == "s3cret!"
 
 
 def test_pg_dump_is_found_from_config_path_or_the_stable_copy_and_never_by_a_guess(tmp_path, monkeypatch):
@@ -369,26 +424,22 @@ def test_database_tools_preserve_all_libpq_options_without_password_argv(tmp_pat
     import subprocess
 
     import evowiki_backup
-    from psycopg.conninfo import make_conninfo
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
     from evowiki.service import backup
 
     options = {"host": "db.example", "hostaddr": "192.0.2.1", "port": "5433", "dbname": "archive",
                    "user": "backup", "password": "fake-db-secret", "sslmode": "verify-full",
                    "sslrootcert": "D:/证书/root.pem", "sslcert": "D:/cert/client.pem", "sslkey": "D:/cert/client.key",
-                   "sslpassword": "fake-key-secret", "options": "-c statement_timeout=4321",
+                   "options": "-c statement_timeout=4321",
                    "keepalives_idle": "23", "application_name": "backup test"}
     seen = {}
     def fake_run(cmd, env, **kwargs):
         assert "fake-db-secret" not in " ".join(cmd)
         assert "fake-key-secret" not in " ".join(cmd)
-        if "PGSERVICEFILE" in env:
-            service = Path(env["PGSERVICEFILE"])
-            seen["service"] = service
-            content = service.read_text(encoding="utf-8")
-            seen["options"] = dict(line.split("=", 1) for line in content.splitlines() if "=" in line)
-        else:
-            seen["options"] = {"host": env.get("PGHOST"), "sslmode": env.get("PGSSLMODE")}
+        assert "PGSERVICEFILE" not in env
+        seen["options"] = conninfo_to_dict(cmd[cmd.index("--dbname") + 1])
+        seen["options"]["password"] = env["PGPASSWORD"]
         return subprocess.CompletedProcess(cmd, 0, "", "")
     monkeypatch.setattr(backup.subprocess, "run", fake_run)
     monkeypatch.setenv("PGSSLMODE", "disable")
@@ -398,7 +449,6 @@ def test_database_tools_preserve_all_libpq_options_without_password_argv(tmp_pat
     else:
         evowiki_backup._pg_restore(url, tmp_path / "x", pg_dump="pg_dump")
     assert seen["options"] == options
-    assert not seen["service"].exists()
 
 
 @pytest.mark.parametrize("operation", ["dump", "restore"])
@@ -416,10 +466,10 @@ def test_database_tools_resolve_named_service_with_libpq(db_url, tmp_path, monke
     source.write_text("[test_service]\n" + "".join(f"{k}={v}\n" for k, v in original.items()), encoding="utf-8")
     monkeypatch.setenv("PGSERVICEFILE", str(source))
     def fake_run(cmd, env, **kwargs):
-        path = Path(env["PGSERVICEFILE"])
-        assert path != source
-        values = dict(line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines() if "=" in line)
-        assert "service" not in values
+        assert "PGSERVICEFILE" not in env
+        values = conninfo_to_dict(cmd[cmd.index("--dbname") + 1])
+        assert "service" not in values and "password" not in values
+        values["password"] = env["PGPASSWORD"]
         assert values.items() >= original.items()
         assert "fake-test-password" not in " ".join(cmd)
         return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -430,3 +480,136 @@ def test_database_tools_resolve_named_service_with_libpq(db_url, tmp_path, monke
     else:
         evowiki_backup._pg_restore(url, tmp_path / "x", pg_dump="pg_dump")
     assert source.exists()
+
+
+def test_shared_backup_dir_isolates_instances_by_port_and_preserves_legacy_manifests(tmp_path):
+    """Two instances with the same DB name on different ports sharing one backup
+    directory with keep=1 must not skip on or prune each other's backups; legacy manifests of
+    unknown ownership are preserved read-only with explanation."""
+    import json
+
+    from evowiki.service import backup
+
+    shared = tmp_path / "shared-backups"
+    cfg_a = BackupConfig("postgresql://postgres@127.0.0.1:15432/evowiki", "evowiki", shared,
+                         tmp_path / "state-a" / "backup.json", keep=1)
+    cfg_b = BackupConfig("postgresql://postgres@127.0.0.1:25432/evowiki", "evowiki", shared,
+                         tmp_path / "state-b" / "backup.json", keep=1)
+
+    # Plant a legacy backup without instance/target ownership metadata
+    shared.mkdir(parents=True)
+    legacy_dump = shared / "evowiki-20261001-000000.dump"
+    legacy_dump.write_bytes(b"PGDMPlegacy-body")
+    legacy_manifest = legacy_dump.with_suffix(".manifest.json")
+    legacy_manifest.write_text(json.dumps({
+        "format": 1, "created_at": "2026-10-01T00:00:00+00:00", "database": "evowiki",
+        "files": {legacy_dump.name: backup.file_hash(legacy_dump)}, "migrations": [], "inventory": {},
+    }), encoding="utf-8")
+
+    day = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)
+    made_a = run_once(cfg_a, day, dump)
+    assert made_a is not None
+
+    # B runs 1 hour later (within FRESH_S): must NOT skip based on A's backup, nor prune A or legacy
+    made_b1 = run_once(cfg_b, day + timedelta(hours=1), dump, force=False)
+    assert made_b1 is not None, "B must not skip backup based on A's backup"
+    assert made_a.exists(), "B must not prune A's backup"
+    assert legacy_dump.exists(), "B must not prune legacy backup of unknown ownership"
+
+    # B runs again next day with keep=1: only B's older backup is pruned; A and legacy stay
+    made_b2 = run_once(cfg_b, day + timedelta(days=1, hours=1), dump, force=False)
+    assert made_b2 is not None
+    assert not made_b1.exists()
+    assert made_a.exists(), "A's backup must remain untouched"
+    assert legacy_dump.exists(), "legacy unknown-ownership backup must remain read-only/preserved"
+
+    st_b = backup.status(cfg_b)
+    assert st_b["files"] == [str(made_b2)]
+    assert str(legacy_dump) in st_b.get("legacy_files", [])
+    assert st_b.get("legacy_notice")
+
+
+def test_live_worktree_uses_instance_root_for_backup_config(tmp_path, monkeypatch):
+    """Running from a sibling live worktree resolves the main checkout via
+    EVOWIKI_INSTANCE_ROOT so backups are not silently disabled."""
+    from evowiki.service import backup
+
+    main_root = tmp_path / "EvoWiki"
+    live_root = tmp_path / "EvoWiki-live"
+    main_root.mkdir()
+    (live_root / "src" / "evowiki" / "service").mkdir(parents=True)
+    db = "postgresql://evowiki_app:pw@127.0.0.1:15432/evowiki"
+    (main_root / ".env").write_text(f"EVOWIKI_DATABASE_URL={db}\n", encoding="utf-8")
+
+    fake_file = live_root / "src" / "evowiki" / "service" / "backup.py"
+    fake_file.write_text("", encoding="utf-8")
+    monkeypatch.setattr(backup, "__file__", str(fake_file))
+
+    env = {"EVOWIKI_DATABASE_URL": db, "EVOWIKI_INSTANCE_ROOT": str(main_root)}
+    c = BackupConfig.from_env(env)
+    assert c is not None, "sibling live worktree with EVOWIKI_INSTANCE_ROOT must not disable backups"
+    assert c.folder == main_root / ".evowiki-run" / "backups"
+    assert c.state_file.is_relative_to(main_root / ".evowiki-run" / "backup-state")
+
+
+def test_corrupted_truncated_dump_is_exposed_triggers_replacement_and_preserves_last_good(tmp_path, monkeypatch):
+    """Truncating a backup down to only the PGDMP header while keeping its manifest
+    must be exposed by status, allow replacement backup to run, preserve the last known-good
+    backup, and avoid re-hashing intact dumps on every UI refresh."""
+    from evowiki.service import backup
+
+    def full_dump(_c: BackupConfig, out: Path) -> None:
+        out.write_bytes(b"PGDMP" + b"0123456789abcdef" * 64)
+
+    c = cfg(tmp_path, keep=2)
+    day = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)
+    good1 = run_once(c, day, full_dump)
+    good2 = run_once(c, day + timedelta(days=1), full_dump)
+    assert good1 is not None and good2 is not None
+
+    # Repeated UI status refreshes on intact dumps must NOT re-hash the dump file
+    hash_calls: list[Path] = []
+    real_hash = backup.file_hash
+
+    def spy_hash(path: Path) -> str:
+        hash_calls.append(path)
+        return real_hash(path)
+
+    monkeypatch.setattr(backup, "file_hash", spy_hash)
+    st_ok1 = backup.status(c)
+    st_ok2 = backup.status(c)
+    assert st_ok1["warning"] is None and st_ok2["warning"] is None
+    assert hash_calls == [], f"UI status refreshes must not re-hash intact dumps: {hash_calls}"
+
+    # Truncate latest dump to only the 5-byte PGDMP header while keeping its manifest intact
+    good2.write_bytes(b"PGDMP")
+    st_bad = backup.status(c)
+    assert st_bad["warning"] is not None and "corrupt" in st_bad["warning"].lower()
+    assert st_bad["last_success_file"] == str(good1), "last known-good backup must be surfaced"
+    assert str(good2) in st_bad.get("corrupted_files", [])
+    assert str(good2) not in st_bad["files"]
+
+    # Replacement backup MUST trigger (not skip within FRESH_S) and MUST NOT lose good1
+    good3 = run_once(c, day + timedelta(days=1, hours=1), full_dump, force=False)
+    assert good3 is not None, "replacement backup must trigger when latest dump is corrupted"
+    assert good1.exists(), "last known-good backup must not be pruned due to a corrupted dump"
+    assert backup.status(c)["warning"] is None
+
+
+def test_backup_before_migration_rejects_mismatched_admin_and_app_database_target(tmp_path):
+    """App and admin connections may use different roles, but pre-migration backup
+    must refuse when they point to different databases (host/port/dbname)."""
+    from evowiki.service import backup
+
+    env_file = tmp_path / ".env"
+    app_url = "postgresql://evowiki_app:pw@127.0.0.1:15432/evowiki"
+    admin_wrong_port = "postgresql://postgres:pw@127.0.0.1:25432/evowiki"
+    env_file.write_text(
+        f"EVOWIKI_DATABASE_URL={app_url}\nEVOWIKI_ADMIN_DATABASE_URL={admin_wrong_port}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(BackupFailed, match="different database|same database"):
+        backup.backup_before_migration(
+            {"EVOWIKI_DATABASE_URL": app_url, "EVOWIKI_ADMIN_DATABASE_URL": admin_wrong_port},
+            env_file, tmp_path / "backups",
+        )

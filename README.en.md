@@ -213,7 +213,7 @@ cd EvoWiki
 .\EvoWiki.exe
 ```
 
-Once the EvoWiki icon appears in the notification area, it creates the configuration and an Obsidian vault named `EvoWiki` in the installation folder, then downloads dependencies. The first start takes a few minutes; a notification appears when it is done.
+Once the EvoWiki icon appears in the notification area, it creates the configuration and an Obsidian vault named `EvoWiki` in the installation folder, then downloads dependencies. How long the first start takes depends on your connection: dependencies come from PyPI, npm and Hugging Face, which can take over half an hour on a slow one. Keep the tray app running; a notification appears when it is done.
 
 **3. Finish initial setup in Obsidian**
 

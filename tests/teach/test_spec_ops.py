@@ -84,13 +84,3 @@ def test_describe_is_plain_chinese():
         "把「类比允许程度」调低了一些"
     assert spec_ops.describe(SpecPatchOp(op="remove_item", item_id="s2"), s).startswith(
         "去掉了「用简练")
-
-
-def test_describe_for_model_keeps_the_informative_format():
-    s = spec()
-    assert spec_ops.describe_for_model(
-        ParamPatchOp(track="B", path="analogy_level", value=0), s) == "调整参数「类比允许程度」：1 → 0"
-    assert spec_ops.describe_for_model(SpecPatchOp(op="remove_item", item_id="s2"), s).startswith(
-        "删除教学规范：「用简练")
-    assert spec_ops.describe(ParamPatchOp(track="B", path="analogy_level", value=1), s) == \
-        "把「类比允许程度」调整了"

@@ -1,4 +1,4 @@
-"""The page writer (single writer, 2026-10-10): every page and every section rewrite is written by the deep
+"""The page writer (single writer): every page and every section rewrite is written by the deep
 agent (`deep.agent.refine`) — Claude when an Anthropic key is configured, DeepSeek's good tier as the
 fallback (or the only writer without that key). This module runs one write: it builds the writers from the
 deep tier (`DeepLLM.gateways`: primary + fallback, one JobMeter on the job's budget, `llm.budget`),
@@ -72,7 +72,7 @@ class PageWriter:
     llm: DeepLLM | None                       # None: no deep tier configured → llm_unavailable
     checker: Checker
     library: ComponentLibrary | None = None
-    forge: "ForgeRuntime | None" = None       # forged tools (coding-agent RSI phase 2); None = none
+    forge: "ForgeRuntime | None" = None       # forged tools (coding-agent RSI); None = none
     images: ImageSearch | None = None         # find_image / place_image; None = no image tools
 
     @property
@@ -135,14 +135,10 @@ class PageWriter:
         that records the writer at every switch. WriteFailed without a deep tier."""
         if self.llm is None:
             raise WriteFailed(RefineFailed("llm_unavailable", "没有配置写作模型"), 0.0, "")
-        roster: dict | None = None
         budget = budget if budget is not None else JobBudget()
         spent0 = budget.spent              # what the job spent before (its planning calls)
-        if self.llm.tiers is not None:      # the pack's H10 step tiers and hook steps
-            roster, meter = self.llm.roster(None, inp.user_id, budget=budget)
-            gws = roster["deep"]
-        else:
-            gws, meter = self.llm.gateways(None, inp.user_id, budget=budget)
+        roster, meter = self.llm.roster(None, inp.user_id, budget=budget)
+        gws = roster["deep"]
 
         def spent() -> float:
             return round(meter.spent - spent0, 6)

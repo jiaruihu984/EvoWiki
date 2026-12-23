@@ -1,4 +1,4 @@
-"""Test double of the page writer (`deep.writer.PageWriter`, single writer 2026-10-10) for wikiapp / service
+"""Test double of the page writer (`deep.writer.PageWriter`, single writer) for wikiapp / service
 tests: no agent loop, no LLM. It calls the real plan_page tool first: a page without an outline
 (`RefineInput.spec`) takes its outline from the next scripted PLAN_PAGE answer (a DraftOutline dict,
 what the writer would pass; a refused one takes the next, at most OUTLINE_TRIES), and the accepted

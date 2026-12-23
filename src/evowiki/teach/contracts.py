@@ -1,5 +1,4 @@
-"""Teaching spec, feedback and per-user RSI shared contracts (plan rev 3.3 §10.4–10.5; architecture spec
-§0 / §7). Pure data — no IO, no LLM.
+"""Teaching spec, feedback and per-user RSI shared contracts. Pure data — no IO, no LLM.
 
 RSI stays as defined in the architecture spec: model weights never change; the system recursively changes
 only θ_infer,u (how evidence becomes K for this user), θ_rep,u (how the wiki is organized and explained for
@@ -27,7 +26,7 @@ SpecScope = Literal["any", "concept", "exercise", "quick"]
 SUGGESTED_SPEC_ITEMS = 30                # prompt guidance only (RSI proposer): never enforced in code
 MAX_ITEM_TEXT = 500
 
-# Rule provenance contract (the product specification §1.1):
+# Rule provenance contract:
 # `origin` = where a rule FIRST came from (never changes), `authority` = who may change it NOW,
 # `origin_ref` = the reference of that origin (message / ledger row / patch id / seed name), `rev` =
 # the rule's own content version (text, scope or domain changed → +1), `rev_by` = who made the last
@@ -37,14 +36,13 @@ Origin = Literal["default", "seed", "user_ui", "user_chat", "assistant_drafted",
                  "memory_backfill", "rsi_b", "rsi_h", "legacy_unknown"]
 Authority = Literal["user", "rsi", "pending"]
 RevBy = Literal["user", "rsi", "system"]
-HARNESS_REF = "harness:"                 # origin_ref prefix of a harness (track H) change
-# The default rules (decision 3; the user's classification of 2026-10-28,
-# claude/default-rules-classification-b812ab:the product specification): d12 simplifications said
+HARNESS_REF = "harness:"                 # origin_ref prefix of a harness change
+# The default rules (decision 3; the user's classification of): d12 simplifications said
 # aloud, d16 interactives from the component library, d18 one right answer, d20 no internal
 # wording are base constraints RSI never changes on its own (`protected`). d06 / d13 / d15 are
 # teaching strategy, but each carries a floor (runnable code; no unfounded "already known";
 # accurate, accessible figures) that is not yet a protected rule or a code check of its own: until
-# it is, RSI does not change them automatically either (HELD_DEFAULTS). The other 15 are RSI's to
+# it is, RSI does not change them automatically either (HELD_DEFAULTS). The others are RSI's to
 # tune after validation. The user edits any of them freely (the edit makes it theirs).
 PROTECTED_DEFAULTS: frozenset[str] = frozenset({"d12", "d16", "d18", "d20"})
 HELD_DEFAULTS: frozenset[str] = frozenset({"d06", "d13", "d15"})
@@ -61,8 +59,8 @@ class SpecItem(_M):
     """One teaching rule (ACE playbook item). Pages log which item ids were in force, so a failure can be
     traced back to items (the spec's `triggered_by_rule_id`).
 
-    Provenance (rule provenance contract §1.1): `origin` / `authority` / `origin_ref` / `rev` /
-    `rev_by` / `protected`. No user predates the contract (user ruling 2026-10-28: 「旧的一律删了就
+    Provenance (rule provenance contract): `origin` / `authority` / `origin_ref` / `rev` /
+    `rev_by` / `protected`. No user predates the contract (「旧的一律删了就
     好了」; the old events were deleted): an item in the old shape (a `source`, a free-text
     `origin`) is invalid, never read or mapped."""
 
@@ -91,7 +89,7 @@ class Exemplar(_M):
 
 
 class RepParams(_M):
-    """Numeric part of θ_rep,u, clamped (plan Phase 5 (b))."""
+    """Numeric part of θ_rep,u, clamped."""
 
     recap_max_per_page: int = Field(default=4, ge=0, le=8)
     analogy_level: int = Field(default=1, ge=0, le=2)          # 0 none · 1 known-only · 2 liberal
@@ -106,7 +104,7 @@ class TeachingSpec(_M):
     items: tuple[SpecItem, ...]
     exemplars: tuple[Exemplar, ...] = Field(default=(), max_length=3)
     params: RepParams = RepParams()
-    # the RepParams paths the user set themself (rule provenance contract §1.3 for params: an
+    # the RepParams paths the user set themself (rule provenance for params: an
     # automatic change never moves them; stamped by the checkpoint, `teach.rule_authority`)
     user_params: tuple[str, ...] = ()
 
@@ -121,7 +119,7 @@ class TeachingSpec(_M):
         return self
 
     def complexity(self) -> int:
-        """Architecture spec §7.4: Complexity = #items + #params away from default."""
+        """Complexity = #items + #params away from default."""
         default = RepParams()
         moved = sum(getattr(self.params, f) != getattr(default, f) for f in RepParams.model_fields)
         return len(self.items) + moved
@@ -142,7 +140,7 @@ _DEFAULT_WEIGHTS: dict[str, float] = {"quiz": 1.0, "check": 1.0, "self": 0.6, "f
 
 
 class InferParams(_M):
-    """Whitelisted, clamped θ_infer,u paths (architecture spec §7.3). Safety constants stay out (plan §5)."""
+    """Whitelisted, clamped θ_infer,u paths. Safety constants stay out."""
 
     evidence_weight: dict[EvidenceKind, float] = Field(default_factory=lambda: dict(_DEFAULT_WEIGHTS))
     forgetting_scale: float = Field(default=1.0, ge=0.5, le=2.0)   # × the default half-life
@@ -194,7 +192,7 @@ class PageFeedbackIn(BaseModel):
     # the section version the user was shown (its `artifact_id`; 0091); None = page-level
     artifact_id: str | None = Field(default=None, pattern=r"^art_[0-9a-f]{24}$")
     # 「也按这条调整以后页面的讲法」(default on): with text, the feedback is answered with `rsi` =
-    # "queued"; since RSI-B retired (2026-10-29) it reaches the harness round like any signal
+    # "queued"; since RSI-B retired it reaches the harness round like any signal
     apply: bool = True
 
     @model_validator(mode="after")
@@ -223,7 +221,7 @@ SignalKind = Literal["section_know", "section_deeper", "section_other", "page_fe
 # session's page. Not a page section's failure: the harness round's improver reads it.
 # check_unclear: after a wrong answer the user said 「看不懂」, or a 「我学会了」 failed its confirmation
 # question — the section that teaches the cell did not land (section_id = that teaching section).
-# How strongly a signal speaks about the artifact it targets (RSI observability plan 2026-10-29 §3, the
+# How strongly a signal speaks about the artifact it targets (the
 # user's grading): strong = names a problem (page feedback, 看不懂, self-report, card feedback);
 # medium = a wrong answer / block result / complaint (hard to understand, or a bad question);
 # medium_weak = a review grade (memory more than teaching); weak = an assistant 👎; not_quality = an
@@ -269,7 +267,7 @@ class Signal(_M):
 
 
 class SectionLog(_M):
-    """Per-section structured log written whenever a page is organized, patched or refined (plan Phase 5
+    """Per-section structured log written whenever a page is organized, patched or refined (
     step 1). This is what the localizer traces back through."""
 
     page_id: str
@@ -290,9 +288,9 @@ class SectionLog(_M):
 
 Track = Literal["A", "B"]
 FailureClass = Literal[
-    # RSI-A (architecture spec §7.2)
+    # RSI-A
     "overconfident", "underconfident", "stale", "propagation_error",
-    # RSI-B (spec §7.2 + plan rev 3.3 §10.4)
+    # RSI-B
     "redundant", "prereq_omitted", "misframed", "missed_connection", "hub_rejected", "navigation_cost",
     "unclear", "too_long", "no_example", "too_shallow", "too_hard"]
 
@@ -336,9 +334,9 @@ FitAlgorithm = Literal["coord_map@1", "coord_map_recency@1"]
 # (the unpacking form: the plugin's schema-parity reader skips tuples it cannot read statically)
 _FIT_PATHS = (*("evidence_weight." + k for k in get_args(EvidenceKind)),
               "forgetting_scale", "slip", "guess_scale", "inference_strength", "start_known")
-# start_known is fitted by default (Task 20): left out, a user who starts out knowing more than the
+# start_known is fitted by default: left out, a user who starts out knowing more than the
 # K's prior pushes slip down and guess_scale up (the ASSISTments finding); when the start is the
-# default it stays there and the fit is unchanged (the product specification).
+# default it stays there and the fit is unchanged.
 # The implicit A2 v1 (`layer2.method_registry.DEFAULT_FIT_MODEL`) uses these, so it now fits 7 paths
 # under the same version 1; stored v1 rows keep the paths they stored.
 DEFAULT_FIT_PATHS = ("slip", "guess_scale", "forgetting_scale", "evidence_weight.self",
@@ -398,7 +396,7 @@ PatchStatus = Literal["candidate", "gate_failed", "awaiting_user", "personal_acc
 
 
 class Patch(_M):
-    """One patch per track per cycle (plan §10.4). Lifecycle from architecture spec §7.5; global_* states
+    """One patch per track per cycle. Lifecycle; global_* states
     are out of scope while there is one user."""
 
     patch_id: str
@@ -449,7 +447,7 @@ AnchorMetric = Literal["pred_logloss", "pred_auc", "check_correct", "unclear_rat
                        "feedback_too_hard", "undo_rate", "child_helpful", "page_cost",
                        "page_latency", "assistant_down_rate"]
 # child_helpful (layer 2): share of decided child changes judged helpful under a method version
-# page_cost / page_latency (harness RSI, design 2026-10-21 §5.7): mean cost (USD) / summed model
+# page_cost / page_latency (harness RSI): mean cost (USD) / summed model
 # latency (s) of one deep write run; only `harness.observe` computes them
 # assistant_down_rate (harness RSI, 助手回答评价): the 👎 share of the rated assistant answers
 # (down / (up + down), one per answer, placed by the answer's time); only `harness.observe` computes it
@@ -457,8 +455,8 @@ Verdict = Literal["pending", "helpful", "harmful", "no_effect"]
 
 
 class PatchMemoryEntry(_M):
-    """Architecture spec §7.6: (failure signature, patch, θ path, validation, ΔU, complexity, online
-    performance). Counts decay; one noisy outcome never bans a direction forever (Stage 0 HB lesson)."""
+    """(failure signature, patch, θ path, validation, ΔU, complexity, online
+    performance). Counts decay; one noisy outcome never bans a direction forever (HB lesson)."""
 
     patch_id: str
     track: Track
@@ -501,12 +499,12 @@ class OutcomeOut(_M):
 
 # ---- layer 2: method registry (A2 = FitModel versions) ----
 
-# B2 (BMethod versions of the retired RSI-B) left with it on 2026-10-29 (migration 0099)
+# B2 (BMethod versions of the retired RSI-B) left with it (migration 0099)
 MethodKind = Literal["A2"]
 
 
 class MethodVersion(_M):
-    """Method registry row: one version of A1's FitModel (A2) for one user. The carried model's
+    """Method registry row: one version of A1's FitModel for one user. The carried model's
     own `version` equals the row's."""
 
     kind: MethodKind
@@ -567,18 +565,18 @@ class PolicyVersion(_M):
 
 class RsiSettings(_M):
     # manual (the default): never due, nothing runs until the user turns RSI on (`RSI_SWITCH_ON`).
-    # weekly (what the switch turns on, 2026-10-28): at most once a week, and only when at least
+    # weekly (what the switch turns on): at most once a week, and only when at least
     # `cycle.WEEKLY_MIN_SIGNALS` new signals arrived since the last run, so an unused wiki never
-    # runs one (with `harness` on: since the last harness round, design 2026-10-21 §5.1; a Bot
+    # runs one (with `harness` on: since the last harness round; a Bot
     # trigger obeys the same week, `rsi_runs.bot_rsi_runner`). every_10_feedback: once 10 new
     # signals arrived; every_5_feedback is kept for old settings
     cycle: Literal["every_10_feedback", "every_5_feedback", "weekly", "manual"] = "manual"
-    # the one RSI improvement round (design 2026-10-21 §5, `harness.round`): on, a cycle runs one
+    # the one RSI improvement round (`harness.round`): on, a cycle runs one
     # harness round after track A; off, a cycle runs track A (+ A2 and the observation of changes
     # in force) only. Off until the user turns it on (their decision; not a cost cap)
     harness: bool = False
     # the harness rounds' spend this month (`store.harness_rsi.month_cost`); None = no cap
-    harness_month_limit_usd: float | None = Field(default=None, ge=0.0)
+    harness_month_limit_usd: Annotated[float, Field(allow_inf_nan=False, ge=0.0, le=10000.0)] | None = None
 
 
 # The settings' one switch (PUT /wiki/rsi/switch). Running takes all three values: the round on, a
@@ -596,7 +594,7 @@ def rsi_on(s: RsiSettings) -> bool:
     return s.harness and s.cycle != "manual" and s.harness_month_limit_usd != 0.0
 
 
-# ---- feedback understanding (Obsidian flow design §4.1, B1) ----
+# ---- feedback understanding ----
 
 class SectionAddition(_M):
     section_id: str
@@ -659,7 +657,7 @@ class ChangeOut(BaseModel):
     (a change no longer applied says who rolled it back, never 「还在观察」). `can_undo` is False
     for a track-A patch while a newer accepted patch changed one of its values (undo that one
     first). Rows of an external source (track "G") carry whatever layer / target / outcome fields
-    the source sets. `pages_waiting` (track B): how many pages this change marked out of date that
+    the source sets. `pages_waiting`: how many pages this change marked out of date that
     are still waiting for their rewrite, which starts when the learner next opens each one;
     `pages_failed`: how many of the pages it marked stopped retrying after their rewrite failed
     twice under the current spec (still out of date; a later spec change re-arms them)."""

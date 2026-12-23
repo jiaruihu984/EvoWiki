@@ -1,4 +1,4 @@
-"""The page writer's skill (deep@v32, design 2026-10-28 A4 / A5): `skills/write-page`. SKILL.md is
+"""The page writer's skill (deep@v32 A4 / A5): `skills/write-page`. SKILL.md is
 the writer's system prompt; its references are read with `read_ref` or put in the first message
 by code when the run surely needs them (`preload`): teaching always, outline + assessment for a
 page without an outline, sources with materials, the EvoUI index always. Interaction and the

@@ -1,6 +1,6 @@
 """goals/probe.py: the KST diagnosis picks every question (the node and the cell), updates on
 every answer and decides when to stop; the scripted assistant only writes the picked question
-(stage 3 T11: ask_check). Offline, no model."""
+(ask_check). Offline, no model."""
 
 import json
 
@@ -45,7 +45,7 @@ SELF_LA = {"kind": "self_report", "target": "hub-la", "stem": "学过线性代�
 
 
 class FakeLLM:
-    """The scripted assistant (stage 3 T11: the assistant writes the picked question with
+    """The scripted assistant (the assistant writes the picked question with
     ask_check): queued outputs in the old probe model's shape (`{"questions": [...]}`; the item for
     the picked node is used), then the default question (goal_script.build_question). It is never
     a model call: `prompts` stays empty."""
@@ -430,7 +430,7 @@ def test_an_empty_or_odd_presupposes_is_allowed():
     assert st.status("m1") is None and st.status("m2") is None
 
 
-# --- 不会 / 没学过 ends a block, a failure prunes what builds on it (user rulings 2026-10-24) ---
+# --- 不会 / 没学过 ends a block, a failure prunes what builds on it ---
 
 # the user's case (复杂网络中的渗流): blocks without members, no edges between them
 BLOCKS = [ProbeNode(id=f"c{i}", name=n, cells=(f"c{i}.term",), region=True)

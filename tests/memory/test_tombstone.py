@@ -1,4 +1,4 @@
-"""The out-of-database forget ledger and the startup reconcile (plan Task 14). Postgres; fakes for
+"""The out-of-database forget ledger and the startup reconcile (plan). Postgres; fakes for
 RSI's and S3's steps (tests/memory/forget_world.py); no model call."""
 
 import multiprocessing
@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from evowiki.memory import tombstone
 from evowiki.memory.forget import PLACEHOLDER
 from evowiki.memory.tombstone import (
     CLOSED_DETAIL,
@@ -21,7 +22,7 @@ from evowiki.service.app import create_app
 from tests.memory.forget_world import CLEAN, TAINTED, build
 
 BACKED_UP = ("memory_dependency", "memory_suppression_closure", "dream_summary",
-             "dream_source", "dream_pending", "assistant_session", "assistant_entry", "memory_episode", "memory_item")
+             "dream_source", "assistant_session", "assistant_entry", "memory_episode", "memory_item")
 
 
 @pytest.fixture
@@ -140,6 +141,32 @@ def test_a_failing_delete_stays_hidden_without_closing_the_assistant(w):
     assert reconcile(w.pool, w.ledger, w.service).run == [rid]
 
 
+def test_what_is_left_of_one_deletion_is_reported_and_retried(w, monkeypatch):
+    first = w.service.forget_session("u1", "A", requested_by="test")
+    second = w.service.forget_session("u1", "B", requested_by="test")
+    real = tombstone.residue
+    monkeypatch.setattr(tombstone, "residue", lambda conn, user, sid, **kw: (
+        ["memory_item"] if sid == "A" else real(conn, user, sid, **kw)))
+    state = SimpleNamespace(memory_ready=False, forget_left=[])
+    monkeypatch.setattr(tombstone, "LEFT_RETRY_SECONDS", 0.0)
+    thread, stop = tombstone.start_background(state, w.pool, w.ledger, w.service, every=0.02)
+    try:
+        assert wait_for(lambda: state.memory_ready and state.forget_left == [first.request_id])
+        assert second.state == "committed"
+        monkeypatch.setattr(tombstone, "residue", real)      # the rows can be deleted now
+        assert wait_for(lambda: state.forget_left == [])
+    finally:
+        stop.set()
+        thread.join(5)
+
+
+def wait_for(ok, seconds=10.0) -> bool:
+    end = time.monotonic() + seconds
+    while not ok() and time.monotonic() < end:
+        time.sleep(0.02)
+    return ok()
+
+
 def _backup(admin_pool) -> None:
     with admin_pool.connection() as conn:
         for t in BACKED_UP:
@@ -192,3 +219,69 @@ def test_assistant_is_closed_until_reconcile_passes():
     open_ = TestClient(create_app(SimpleNamespace(assistant=None)), base_url="http://127.0.0.1")
     assert open_.get("/assistant/sessions",
                      headers={"X-EvoWiki-User": "u1"}).json()["detail"] != CLOSED_DETAIL
+
+
+def test_transactional_ledger_exports_external_copy_and_recovers_after_file_failure(pool, tmp_path):
+    """DB-backed transactional ledger exports an external durable copy for
+    request-only and committed transitions, never stores raw body text, tracks export
+    gaps when file write fails after DB commit, and retries idempotently."""
+    from tests.memory.forget_world import WORDS
+
+    external = tmp_path / "forget-ledger.jsonl"
+    w = build(pool, tmp_path)
+    ledger = Ledger(external, pool=pool)
+    w.ledger = ledger
+    w.service = w.service.__class__(
+        pool, ledger, harness=w.harness, spec=w.spec,
+        clock=w.service._clock, new_id=w.service._new_id,
+    )
+
+    # 1. Request-only transition is persisted in DB AND exported to external durable copy
+    rid = w.service.request_session("u1", "A", requested_by="test")
+    assert external.is_file()
+    ext_rows = Ledger(external).requests()
+    assert rid in ext_rows and ext_rows[rid].state == "requested"
+    assert WORDS["a1"] not in external.read_text(encoding="utf-8")
+
+    # 2. Simulate DB commit succeeds while external file write fails (e.g. path blocked by directory)
+    external.unlink()
+    external.mkdir()
+    try:
+        out = w.service.run(rid)
+        assert out.state == "committed"
+        assert ledger.requests()[rid].state == "committed"
+        assert getattr(ledger, "export_pending", False) is True
+    finally:
+        external.rmdir()
+
+    # 3. Retry export (and simulated process restart): external file catches up idempotently
+    ledger.export_external()
+    assert getattr(ledger, "export_pending", True) is False
+    ext_rows = Ledger(external).requests()
+    assert ext_rows[rid].state == "committed"
+    assert WORDS["a1"] not in external.read_text(encoding="utf-8")
+
+    restarted = Ledger(external, pool=pool)
+    assert restarted.requests()[rid].state == "committed"
+    assert len(restarted.rows()) == len(ledger.rows())
+
+
+def test_transactional_ledger_preserves_nonempty_migrated_file_across_restarts(pool, tmp_path):
+    """importing a legacy/merged non-empty JSONL file into PG must NOT rename it away,
+    and repeated restarts must not duplicate rows."""
+    external = tmp_path / "merged-ledger.jsonl"
+    legacy = Ledger(external)
+    legacy.append("req_legacy_1", "u1", "A", None, "requested", delete_source_ids=("src_1",))
+    legacy.append("req_legacy_1", "u1", "A", None, "committed")
+
+    led1 = Ledger(external, pool=pool)
+    assert external.is_file(), "external ledger must stay in place instead of being renamed to .migrated"
+    assert led1.requests()["req_legacy_1"].state == "committed"
+    assert led1.requests()["req_legacy_1"].delete_source_ids == ("src_1",)
+    count_after_first = len(led1.rows())
+
+    # Second startup must be idempotent with no duplicate rows
+    led2 = Ledger(external, pool=pool)
+    assert external.is_file()
+    assert len(led2.rows()) == count_after_first
+    assert len(Ledger(external).rows(strict=True)) == count_after_first

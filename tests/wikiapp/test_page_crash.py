@@ -1,4 +1,4 @@
-"""Crash tests for durable page writing (B1b spec §reliability, Task 11): real process deaths
+"""Crash tests for durable page writing (spec §reliability): real process deaths
 (os._exit) in a child, then a second child that recovers the pending workflow. The model is scripted;
 no network. Each test: the crash child exits 1, the resume child exits 0, then the log (one line per
 provider call, per checker call, per stream item) and the database say what ran how often."""
@@ -172,7 +172,7 @@ def test_crash_after_commit_commits_once(seeded, db_url, pool, tmp_path, referen
     assert run_child("organize", "resume", db_url, log, p1) == 0
     ls = lines(log)
     assert "crash after_commit" in ls and "result done" in ls
-    # the first commit is the outline's, inside plan_page's tool call (T3): the crash came right
+    # the first commit is the outline's, inside plan_page's tool call: the crash came right
     # after the plan_page turn, before any section was written
     assert ls.index("returned deep.write 1") < ls.index("crash after_commit") < ls.index(
         "provider deep.write 2")

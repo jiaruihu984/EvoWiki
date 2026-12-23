@@ -3,7 +3,7 @@ import { localizedAttribute } from "../../i18n/index";
  * 参数 · 开启 Bot: heading with the master switch, 「Bot 权限」 (the kind switches, then the six levels 执行前确认 / 自动执行),
  * 「提醒规则」 (sentence rows with their numbers, and the daily check time). Every change is a patch of only the touched fields (botSaveSettings; the controller merges it onto the latest settings and PUTs the whole); an invalid number or time goes
  * back without a request and says why in one line under its row; a refused PUT is redrawn from the unchanged settings by the controller.
- * No 时区 row: the Bot's day follows this computer's zone (BotController.followSystemZone, ruling 2026-10-28).
+ * No 时区 row: the Bot's day follows this computer's zone (BotController.followSystemZone).
  */
 import { el } from "../../ui/ew";
 import { switchButton } from "../../ui/settings-rows";

@@ -1,4 +1,4 @@
-"""goals/kst.py: the mycaas port (half_split, updating, stopping_criterion, the assessment loop)
+"""goals/kst.py: the mycaas port (half_split, updating, the assessment loop)
 and the knowledge structure built from a prerequisite map. Pure numbers, no LLM."""
 
 import numpy as np
@@ -68,7 +68,7 @@ def test_components_factor_the_structure_exactly():
     pre = {"b": ["a"], "d": ["c"]}
     assert kst.components(items, pre) == [["a", "b"], ["c", "d"]]
     a = Assessment.build(items, pre)
-    assert a.n_states == 9 and [len(p.states) for p in a.parts] == [3, 3]
+    assert [len(p.states) for p in a.parts] == [3, 3]
     whole_states = kst.downsets(items, pre)              # one enumeration of the same map
     whole = kst.uniform(whole_states)
     for q, r in (("b", 1), ("c", 0), ("a", 1)):
@@ -108,20 +108,6 @@ def test_updating_matches_a_hand_calculation():
         kst.updating(np.array([1.0] + [0.0] * 10), states, 2, 1, 0.0, 0.0)  # impossible answer
 
 
-def test_stopping_criterion_both_rules():
-    states = masks(EXAMPLE)
-    lik = np.zeros(11)
-    lik[7], lik[10] = .49, .51
-    assert kst.stopping_criterion(lik, states, "likelihood_maximization", (0.5,))
-    assert not kst.stopping_criterion(lik, states, "likelihood_maximization", (0.8,))
-    assert not kst.stopping_criterion(lik, states, "items_discrimination", (0.2, 0.8), n_items=5)
-    lik2 = np.zeros(11)
-    lik2[10] = 1.0
-    assert kst.stopping_criterion(lik2, states, "items_discrimination", (0.2, 0.8), n_items=5)
-    with pytest.raises(ValueError):
-        kst.stopping_criterion(lik, states, "items_discrimination", (0.5,))
-
-
 # --- the loop ----------------------------------------------------------------------------------
 
 ML_ITEMS = ["LA", "PR", "OPT", "SL", "c1", "c2", "c3", "c4", "c5", "c6", "c7"]
@@ -131,8 +117,13 @@ ML_PRE = {"c2": ["c1"], "c4": ["c3"], "c6": ["c2", "c5"], "LA": ["c1", "c2"], "P
 
 def run(true: set[str]):
     a = Assessment.build(ML_ITEMS, ML_PRE)
-    return kst.run_assessment(a, ML_ITEMS, lambda q: (int(q in true), kst.BETA_QUIZ,
-                                                      kst.ETA_QUIZ))
+    pool, asked = list(ML_ITEMS), []
+    while pool and not a.stop():          # one step per diagnosis round, as goals/probe.py runs it
+        q = a.pick(pool)
+        pool.remove(q)
+        asked.append((q, int(q in true)))
+        a = a.update(q, asked[-1][1], kst.BETA_QUIZ, kst.ETA_QUIZ)
+    return a, asked
 
 
 def test_half_split_picks_the_item_closest_to_one_half():

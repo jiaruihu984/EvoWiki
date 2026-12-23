@@ -1,4 +1,4 @@
-"""ask_rough, the 摸底 grid (stage 3 phase 2): the opening diagnosis's blocks in one card, his marks
+"""ask_rough, the 摸底 grid: the opening diagnosis's blocks in one card, his marks
 come back in the message's reply_data, each marked block is one self-report on its cells (the
 self-report table), a block marked 不会 gets no 细问, and a stated beginner gets no grid. Memory
 repo, scripted chat; nothing paid."""
@@ -7,7 +7,8 @@ import pytest
 
 from evowiki.agent.tools import Pause, Reply, ToolContext
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.assistant.tools.check import block_of, open_pick
 from evowiki.assistant.tools.rough import NO_DIAGNOSIS, AskRoughTool
 from evowiki.assistant.wiki import WikiData
@@ -110,7 +111,7 @@ def test_a_block_marked_on_the_grid_is_verified_with_a_quiz_never_asked_again(en
 
 
 def test_the_last_answer_names_the_block_the_goal_enters_next(env):
-    """Review of side-07 (2026-10-29): the chat line 「从「X」开始」, the block 学点新的 enters and the row it
+    """Review of side-07: the chat line 「从「X」开始」, the block 学点新的 enters and the row it
     highlights are one block — the diagnosis's last tool result names GoalMapOut.next_region (K's answer: a block
     is skipped only when every cell is likely or known)."""
     import re
@@ -162,7 +163,7 @@ def _grid_then_quizzes(env, marks: dict, right) -> tuple:
 
 
 def test_a_grid_mastered_block_whose_quiz_is_answered_right_is_known_and_skipped(env):
-    """User ruling 2026-10-29 「算会，跳过（和 demo 一致）」: 掌握 on the grid + its verifying quiz right → the whole
+    """ 「算会，跳过（和 demo 一致）」: 掌握 on the grid + its verifying quiz right → the whole
     block is known (state known, 掌握 in 学点新的), next_region moves on and the start line names the next block."""
     out, m, ids = _grid_then_quizzes(env, {"认识黑壳虾": "know", "把水养好": "partly", "日常喂养": "dont", "繁殖": "dont"},
                                      lambda name: name == "认识黑壳虾")
@@ -243,7 +244,7 @@ def test_the_grid_end_to_end_a_pause_then_a_message_with_reply_data(env, tmp_pat
 
 
 def test_reply_data_is_given_only_to_the_ask_rough_it_resumes():
-    from evowiki.assistant.loop import _reply
+    from evowiki.assistant.loop.resumes import _reply
     from evowiki.conversation.session import PendingAsk
     from evowiki.llm.chat import ChatMessage
     msg = MessageIn(text="好", reply_data={"marks": {"b1": "know"}})

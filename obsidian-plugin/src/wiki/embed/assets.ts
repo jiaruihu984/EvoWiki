@@ -13,8 +13,7 @@ import { validateNotesFolder } from "../../notes/note-format";
 import type { App } from "obsidian";
 import { type BinaryVault, type NoteVault, ObsidianNoteVault } from "../../notes/note-service";
 import type { WikiApi } from "../api";
-import { EVOUI_FENCE, parseEvouiSource } from "../evoui/block";
-import { assetIdOfSrc, validAssetId, EMBED_FENCE, parseEmbedBlock } from "./embed-block";
+import { assetIdOfSrc, EMBED_FENCE, embedSource, EVOUI_FENCE, parseEvouiSource, validAssetId } from "../evoui/block";
 import { IMAGE_FENCE, parseImageBlock } from "./image-block";
 import { INTERACTIVE_MAX_BYTES } from "../../generated/wiki";
 
@@ -27,7 +26,7 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 export type AssetSource = Pick<WikiApi, "assetGenerated" | "assetMeta" | "assetHtml">;
 export type AssetStore = Pick<NoteVault, "occupied" | "ensureFolder" | "create"> & BinaryVault;
 /** written: fetched and saved; present: already there; failed: nothing written (logged); unavailable: 503, silent. */
-export type FetchResult = "written" | "present" | "failed" | "unavailable";
+type FetchResult = "written" | "present" | "failed" | "unavailable";
 
 /** `<wiki folder>/assets`, or null when the wiki folder is not a valid vault folder. */
 export function assetsFolder(wikiFolder: string): string | null {
@@ -35,19 +34,22 @@ export function assetsFolder(wikiFolder: string): string | null {
   return v.ok && wikiFolder.trim() !== "" ? `${v.folder}/assets` : null;
 }
 
-/** The asset ids of the embedded-html blocks in `markdown` whose src is `assets/<id>.html` (each once, in order). */
+/**
+ * The asset ids of the HTML interactives in `markdown` (each once, in order): the evoui `kind: html` references and the old
+ * embedded-html blocks whose src is `assets/<id>.html`.
+ */
 export function assetIdsIn(markdown: string): string[] {
   const ids: string[] = [];
-  const fence = new RegExp(`^\`\`\`${EMBED_FENCE}[ \\t]*\\r?\\n([\\s\\S]*?)^\`\`\`[ \\t]*$`, "gm");
+  const fence = new RegExp(`^\`\`\`(${EMBED_FENCE}|${EVOUI_FENCE})[ \\t]*\\r?\\n([\\s\\S]*?)^\`\`\`[ \\t]*$`, "gm");
   for (const m of markdown.matchAll(fence)) {
-    const b = parseEmbedBlock(m[1]!);
-    const id = b === null ? null : assetIdOfSrc(b.src);
+    const src = m[1] === EMBED_FENCE ? embedSource(m[2]!) : parseEvouiSource(m[2]!);
+    const id = src.kind === "html" ? assetIdOfSrc(src.block.src) : null;
     if (id !== null && !ids.includes(id)) ids.push(id);
   }
   return ids;
 }
 
-/** The asset ids of the `evoui` blocks in `markdown` that are `asset: <id>` references (each once, in order). */
+/** The asset ids of the `evoui` blocks in `markdown` that are `asset: <id>` references to an EvoUI block (each once, in order). */
 export function evouiAssetIdsIn(markdown: string): string[] {
   const ids: string[] = [];
   const fence = new RegExp(`^\`\`\`${EVOUI_FENCE}[ \\t]*\\r?\\n([\\s\\S]*?)^\`\`\`[ \\t]*$`, "gm");
@@ -70,7 +72,7 @@ export function imageAssetIdsIn(markdown: string): string[] {
 }
 
 /** html: an HTML interactive saved as `<id>.html`; evoui: an EvoUI block's JSON saved as `<id>.json`; image: `<id>.webp`. */
-export type AssetKind = "html" | "evoui" | "image";
+type AssetKind = "html" | "evoui" | "image";
 const EXT: Record<AssetKind, string> = { html: "html", evoui: "json", image: "webp" };
 
 /** The bytes of a base64 WebP (RIFF....WEBP), or null when it is not one. */
@@ -116,12 +118,13 @@ export class AssetFetcher {
     return dir === null || !validAssetId(assetId) ? null : `${dir}/${assetId}.${EXT[kind]}`;
   }
 
-  /** One asset; a second call for an id already being fetched waits for the first. */
+  /** One asset; a second call for an id already being fetched under the same scope waits for the first. */
   retrieve(assetId: string, kind: AssetKind = "html"): Promise<FetchResult> {
-    const key = `${kind}:${assetId}`;
+    const startScope = this.scope();
+    const key = `${startScope}\0${kind}:${assetId}`;
     const running = this.inFlight.get(key);
     if (running) return running;
-    const p = this.run(assetId, kind).finally(() => { this.inFlight.delete(key); });
+    const p = this.run(assetId, kind, startScope).finally(() => { this.inFlight.delete(key); });
     this.inFlight.set(key, p);
     return p;
   }
@@ -131,7 +134,8 @@ export class AssetFetcher {
     for (const id of ids) await this.retrieve(id, kind);
   }
 
-  private async run(assetId: string, kind: AssetKind): Promise<FetchResult> {
+  private async run(assetId: string, kind: AssetKind, startScope: string): Promise<FetchResult> {
+    const stale = (): boolean => this.scope() !== startScope;
     const dir = assetsFolder(this.wikiFolder());
     const path = this.pathFor(assetId, kind);
     if (dir === null || path === null) {
@@ -140,8 +144,10 @@ export class AssetFetcher {
     }
     try {
       if (await this.store.occupied(path)) return "present";
+      if (stale()) return "failed";
       const api = this.api();
       const meta = await api.assetMeta(assetId);
+      if (stale()) return "failed";
       if (meta.asset_id !== assetId || typeof meta.sha256 !== "string" || !SHA256_HEX.test(meta.sha256)) {
         console.warn("EvoWiki: interactive not saved (unexpected meta)", assetId);
         return "failed";
@@ -152,7 +158,8 @@ export class AssetFetcher {
         return "failed";
       }
       const html = await api.assetHtml(assetId);
-      if (kind === "image") return await this.saveImage(assetId, dir, path, html, meta.sha256);
+      if (stale()) return "failed";
+      if (kind === "image") return await this.saveImage(assetId, dir, path, html, meta.sha256, startScope);
       if (typeof html !== "string" || new TextEncoder().encode(html).length > MAX_ASSET_BYTES) {
         console.warn("EvoWiki: interactive not saved (too large)", assetId);
         return "failed";
@@ -163,18 +170,22 @@ export class AssetFetcher {
       }
       // Checked again right before writing: create never overwrites (it rejects an existing path).
       if (await this.store.occupied(path)) return "present";
+      if (stale()) return "failed";
       await this.store.ensureFolder(dir);
+      if (stale()) return "failed";
       await this.store.create(path, html);
     } catch (e) {
       if (e instanceof ApiError && e.status === 503) return "unavailable";
       console.warn("EvoWiki: interactive not fetched", assetId, e);
       return "failed";
     }
+    if (stale()) return "failed";
     this.onWritten(assetId);
     return "written";
   }
 
-  private async saveImage(assetId: string, dir: string, path: string, b64: unknown, sha: string): Promise<FetchResult> {
+  private async saveImage(assetId: string, dir: string, path: string, b64: unknown, sha: string, startScope: string): Promise<FetchResult> {
+    if (this.scope() !== startScope) return "failed";
     if (typeof b64 !== "string" || b64.length > MAX_IMAGE_B64) {
       console.warn("EvoWiki: image not saved (too large)", assetId);
       return "failed";
@@ -189,8 +200,11 @@ export class AssetFetcher {
       return "failed";
     }
     if (await this.store.occupied(path)) return "present";
+    if (this.scope() !== startScope) return "failed";
     await this.store.ensureFolder(dir);
+    if (this.scope() !== startScope) return "failed";
     await this.store.createBinary(path, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+    if (this.scope() !== startScope) return "failed";
     this.onWritten(assetId);
     return "written";
   }

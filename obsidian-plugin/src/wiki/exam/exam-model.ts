@@ -11,10 +11,12 @@ import { tr } from "../../i18n/index";
  * Also the 常考 tag of a path row (its words: GRAPH_COPY) and the 真题 line of a material card. The other words are here.
  */
 import { ApiError } from "../../api/errors";
-import { GRAPH_COPY } from "../graph-page/copy";
+import { GRAPH_COPY } from "../graph/copy";
 import { IDK, type ExamItemOut, type ExamSelfIn, type ExamSelfOut, type ExamSummaryOut, type PageExamOut } from "../schema";
 
 export type ExamResult = ExamSelfIn["result"];
+export interface ExamSubmitOpts { pageId?: string; itemVersion?: string | null }
+export const EXAM_DUPLICATE_CODE = "exam_duplicate";
 
 export const EXAM_COPY = {
   get title() { return tr("wiki.exam.exam-model.EXAM_COPY.title.1"); },
@@ -35,6 +37,7 @@ export const EXAM_COPY = {
   get extracting() { return tr("wiki.exam.exam-model.EXAM_COPY.extracting.13"); },
   extracted: (items: number) => tr("wiki.exam.exam-model.EXAM_COPY.extracted.14", { v0: items }),
   unattached: (n: number) => tr("wiki.exam.exam-model.EXAM_COPY.unattached.15", { v0: n }),
+  linkFailed: (n: number) => tr("exam.linkFailed", { v0: n }),
   unreadable: (n: number) => tr("wiki.exam.exam-model.EXAM_COPY.unreadable.16", { v0: n }),
   /** A failed extraction without the server's line. */
   get extractFailed() { return tr("wiki.exam.exam-model.EXAM_COPY.extractFailed.17"); },
@@ -51,12 +54,16 @@ export interface ExamItemUi {
   /** The choice reported this session (null: none yet). */ pick: ExamResult | null;
   /** The report on its way (its buttons are off). */ sending: ExamResult | null;
   /** The last report failed (未能记录，请重试). */ failed: boolean;
-  /** A graded multi question's options picked before 提交答案. */ chosen: number[];
+  /** The last failed self-report choice, preserved so the user can retry. */ retryResult: ExamResult | null;
+  /** A graded question's options picked (multi before 提交答案, or any failed graded choice). */ chosen: number[];
+  /** The last failed graded choice, preserved so the user can retry. */ retryChoice: number[] | null;
   /** A graded answer on its way. */ answering: boolean;
 }
-export const freshItemUi = (): ExamItemUi => ({ shown: false, pick: null, sending: null, failed: false, chosen: [], answering: false });
+export const freshItemUi = (): ExamItemUi => ({
+  shown: false, pick: null, sending: null, failed: false, retryResult: null, chosen: [], retryChoice: null, answering: false,
+});
 
-export interface ExamButton { result: ExamResult | null; label: string; pressed: boolean; disabled: boolean }
+interface ExamButton { result: ExamResult | null; label: string; pressed: boolean; disabled: boolean }
 export interface ExamItemView {
   kind: "self";
   id: string;
@@ -69,6 +76,7 @@ export interface ExamItemView {
   answer: string | null; explanation: string | null;
   buttons: ExamButton[];
   error: string | null;
+  canRetry: boolean;
 }
 /** A graded question, drawn like the page's 小测. */
 export interface ExamCheckView {
@@ -82,17 +90,18 @@ export interface ExamCheckView {
   multi: boolean;
   /** Today's answer ([-1] = 不知道), null before. */ answered: number[] | null;
   correct: number[] | null;
-  /** The options picked so far (a multi question before 提交答案). */ chosen: number[];
+  /** The options picked so far (a multi question before 提交答案, or a failed graded choice). */ chosen: number[];
   sending: boolean;
   explanation: string | null;
   /** What the follow-ups after a wrong answer name; null after a right one or without K evidence. */
   followup: { answerRef: string; sectionId: string; idk: boolean } | null;
   error: string | null;
+  canRetry: boolean;
 }
-export interface ExamView { tip: string | null; items: (ExamItemView | ExamCheckView)[] }
+interface ExamView { tip: string | null; items: (ExamItemView | ExamCheckView)[] }
 
 /** 《X》p.12: the printed page when known, else the PDF page; no page → just 《X》. */
-export function citeOf(it: ExamItemOut): string {
+function citeOf(it: ExamItemOut): string {
   if (it.source_title === "") return "";
   const page = it.printed_page ?? (it.page === null ? null : String(it.page));
   return page === null ? `《${it.source_title}》` : `《${it.source_title}》p.${page}`;
@@ -104,7 +113,7 @@ function itemView(it: ExamItemOut, ui: ExamItemUi): ExamItemView {
   const busy = ui.sending !== null;
   const reported = ui.pick !== null || it.done;
   const button = (result: ExamResult, label: string): ExamButton =>
-    ({ result, label, pressed: ui.pick === result, disabled: busy || reported });
+    ({ result, label, pressed: ui.pick === result || (ui.failed && ui.retryResult === result), disabled: busy || reported });
   let buttons: ExamButton[];
   let reveal = false;
   let answer: string | null = null;
@@ -123,6 +132,7 @@ function itemView(it: ExamItemOut, ui: ExamItemUi): ExamItemView {
     cite: citeOf(it), context: it.context !== null && it.context.trim() !== "" ? it.context : null, stem: it.stem, options,
     reveal, answer, explanation: explanation !== null && explanation.trim() !== "" ? explanation : null, buttons,
     error: ui.failed && !busy ? EXAM_COPY.failed : null,
+    canRetry: ui.failed && !busy && ui.retryResult !== null,
   };
 }
 
@@ -140,6 +150,7 @@ function checkView(it: ExamItemOut, ui: ExamItemUi): ExamCheckView {
     followup: wrong && it.answer_ref != null && it.section_id != null
       ? { answerRef: it.answer_ref, sectionId: it.section_id, idk: answered.length === 1 && answered[0] === IDK } : null,
     error: ui.failed && !ui.answering ? EXAM_COPY.failed : null,
+    canRetry: ui.failed && !ui.answering && ui.retryChoice !== null && ui.retryChoice.length > 0,
   };
 }
 
@@ -154,12 +165,13 @@ export function examView(out: PageExamOut | null, ui: (itemId: string) => ExamIt
 }
 
 /**
- * How a self-report ended: k / score / done → recorded; duplicate and a 409 (a racing report for the same question got
- * there first) → already (the server kept an earlier report, which this one may not match); anything else failed.
+ * How a self-report or graded answer ended: k / score / done → recorded; explicit duplicate status or a 409 with
+ * `code === "exam_duplicate"` → already (the server kept an earlier report); generic 409 conflicts (e.g. wiki_conflict,
+ * exam_item_changed) and all other errors → failed so the UI preserves the user's choice and offers retry.
  */
 export function reportOutcome(r: { ok: true; status: ExamSelfOut["status"] } | { ok: false; error: unknown }): "recorded" | "already" | "failed" {
   if (r.ok) return r.status === "duplicate" ? "already" : "recorded";
-  return r.error instanceof ApiError && r.error.status === 409 ? "already" : "failed";
+  return r.error instanceof ApiError && r.error.status === 409 && r.error.code === EXAM_DUPLICATE_CODE ? "already" : "failed";
 }
 
 /** A path row's 常考 tag: its ? text, or null when the row is not 常考 (the server sends 0 below the threshold). */
@@ -168,14 +180,16 @@ export function examTagTip(exam: number | undefined): string | null {
 }
 
 /** A material card's 真题 line: 正在提取题目 / 已提取 N 道题 · M 道未关联 · K 道无法识别 / the failure; null without an exam use. */
-export interface ExamLine { text: string; failed: boolean; tip: string[] }
+interface ExamLine { text: string; failed: boolean; tip: string[] }
 export function examLine(e: ExamSummaryOut | null | undefined): ExamLine | null {
   if (e === null || e === undefined) return null;
   if (e.state === "extracting") return { text: EXAM_COPY.extracting, failed: false, tip: [] };
   if (e.state === "failed") return { text: e.detail !== null && e.detail.trim() !== "" ? e.detail : EXAM_COPY.extractFailed, failed: true, tip: [] };
   const parts: string[] = [EXAM_COPY.extracted(e.items)];
   if (e.unattached > 0) parts.push(EXAM_COPY.unattached(e.unattached));
+  // questions whose link to the path could not be made yet: shown as a failure with 重试, never as a finished extraction
+  if (e.pending > 0) parts.push(EXAM_COPY.linkFailed(e.pending));
   if (e.unreadable > 0) parts.push(EXAM_COPY.unreadable(e.unreadable));
   const tip = [...e.unattached_items, ...(e.detail !== null && e.detail.trim() !== "" ? [e.detail] : [])];
-  return { text: parts.join(" · "), failed: false, tip };
+  return { text: parts.join(" · "), failed: e.pending > 0, tip };
 }

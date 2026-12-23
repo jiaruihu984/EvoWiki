@@ -100,7 +100,8 @@ class PgSessionStore:
                 return False
             last = fetch_one(conn, "select coalesce(max(seq), 0) as seq from assistant_entry "
                                    "where session_id = %s and type in "
-                                   "('user', 'assistant', 'turn_error')", (session_id,))["seq"]
+                                   "('user', 'assistant', 'turn_error', 'compaction')",
+                             (session_id,))["seq"]
             if last != version:
                 return False
             self._append(conn, session_id, entry_id, type, payload, at)
@@ -220,6 +221,49 @@ class PgSessionStore:
                 "and e.type = 'user') order by s.created_at, s.session_id", (user_id,))
         h = self._hidden(user_id)
         return [SessionInfo.model_validate(r) for r in rows if not h.session(r["session_id"])]
+
+    def sessions_updated_after(
+        self,
+        user_id: str,
+        *,
+        since: datetime | None = None,
+        since_session_id: str | None = None,
+    ) -> list[tuple[SessionInfo, datetime]]:
+        """Lightweight SQL scan for AutoDream (/ R-05): filter sessions by
+        `(max(occurred_at), session_id) > (since, since_session_id)` in Postgres BEFORE loading
+        any entry payloads, ordered deterministically ascending by `(last_at, session_id)`."""
+        cursor_sid = since_session_id or ""
+        with self._pool.connection() as conn:
+            rows = fetch_all(
+                conn,
+                "select s.session_id, s.user_id, s.page_id, s.note_concept_id, s.created_at, "
+                "max(e.occurred_at) as last_at "
+                "from assistant_session s "
+                "join assistant_entry e on e.session_id = s.session_id "
+                "where s.user_id = %s "
+                "group by s.session_id, s.user_id, s.page_id, s.note_concept_id, s.created_at "
+                "having bool_or(e.type = 'user') and bool_or(e.type = 'assistant') "
+                "and (%s::timestamptz is null "
+                "  or max(e.occurred_at) > %s::timestamptz "
+                "  or (%s::text <> '' and max(e.occurred_at) = %s::timestamptz and s.session_id > %s::text)) "
+                "order by last_at asc, s.session_id asc",
+                (user_id, since, since, cursor_sid, since, cursor_sid),
+            )
+        h = self._hidden(user_id)
+        return [
+            (
+                SessionInfo(
+                    session_id=r["session_id"],
+                    user_id=r["user_id"],
+                    page_id=r["page_id"],
+                    note_concept_id=r["note_concept_id"],
+                    created_at=r["created_at"],
+                ),
+                r["last_at"],
+            )
+            for r in rows
+            if not h.session(r["session_id"])
+        ]
 
     def recent_sessions(self, user_id: str, *, limit: int, page_id: str | None = None,
                         exclude: str | None = None) -> list[SessionInfo]:

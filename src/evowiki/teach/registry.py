@@ -1,4 +1,4 @@
-"""Policy Registry (architecture spec §7.5): versioned θ_infer,u (track A) and θ_rep,u (track B) per user.
+"""Policy Registry: versioned θ_infer,u and θ_rep,u per user.
 
 A user with no rows is on an implicit v1: `InferParams()` for track A; for track B, whatever the user's
 `SpecStore` holds now (imported / hand-written rules), or `TeachingSpec(version=1, items=())` when reading

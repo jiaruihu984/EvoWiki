@@ -19,7 +19,7 @@ from evowiki.harness.diff import (
 from evowiki.service.harness_defaults import defaults
 
 D = defaults()
-STEP = {"at": "assistant.before_answer", "kind": "delegate", "tier": "fast",
+STEP = {"at": "assistant.before_answer", "kind": "delegate", "area": "background",
         "tools": ["read_page"], "instruction": "先查相关页面", "output_to": "context.notes",
         "max_tool_calls": 3}
 
@@ -42,10 +42,6 @@ ALLOWED = [
     KeyOp("H4.assistant.max_tool_calls", 8),
     KeyOp("H4.assistant.max_tool_calls", 4),
     KeyOp("H4.assistant.max_tool_calls", None),
-    KeyOp("H5.assistant.read_keep_calls", 5),
-    KeyOp("H5.assistant.read_keep_calls", None),
-    KeyOp("H5.assistant.read_stub_over", 3000),
-    KeyOp("H5.assistant.read_stub_over", None),
 ]
 
 
@@ -63,9 +59,6 @@ UNMEASURED = [
     *(KeyOp(k.name, k.lo) for k in KEYS if k.dim == "H6"),
     KeyOp("H9.assistant.before_answer", [STEP]),
     KeyOp("H9.assistant.before_answer", None),
-    KeyOp("H10.assistant.turn.tier", "good"),
-    KeyOp("H10.assistant.turn.tier", None),
-    KeyOp("H10.assistant.turn.thinking", True),
 ]
 
 
@@ -73,6 +66,16 @@ UNMEASURED = [
 def test_unmeasured_assistant_and_h6_keys_are_refused(op):
     got = r(op)
     assert got is not None and UNMEASURABLE in got
+
+
+@pytest.mark.parametrize("op", [
+    KeyOp("H10.assistant.turn.tier", "good"),
+    KeyOp("H10.assistant.turn.tier", None),
+    KeyOp("H10.assistant.turn.thinking", True),
+], ids=lambda o: f"{o.name}={o.value!r}")
+def test_retired_h10_assistant_keys_are_refused_as_unknown(op):
+    got = r(op)
+    assert got is not None and "不存在该设置" in got
 
 
 def test_every_static_assistant_key_is_classified():
@@ -137,8 +140,9 @@ def test_approval_is_unchanged_for_assistant_structural_keys():
     for t in TOGGLE_TOOLS["assistant"]:
         assert needs_approval(f"H3.assistant.{t}")
     assert needs_approval("H9.assistant.before_answer")
-    assert needs_approval("H10.assistant.turn.tier")
-    assert needs_approval("H10.assistant.turn.thinking")
+    for retired in ("H10.assistant.turn.tier", "H10.assistant.turn.thinking"):
+        with pytest.raises(KeyError):
+            needs_approval(retired)
     assert needs_ask(PackDiff((KeyOp("H3.assistant.web_search", False),)))
     assert not needs_ask(PackDiff((KeyOp("H2.assistant.search_wiki", "x"),)))
     assert key_of("H4.assistant.max_tool_calls").approval == "auto"
@@ -157,7 +161,7 @@ def test_the_materials_tools_are_builtin_and_open_under_r1(tool):
 
 
 def test_agents_touched_maps_each_op_to_the_cases_it_can_change():
-    """#11: which case kinds the final probe replays for a diff."""
+    """which case kinds the final probe replays for a diff."""
     from evowiki.harness.diff import agents_touched
     from evowiki.teach.contracts import SpecPatchOp
 

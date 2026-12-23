@@ -1,33 +1,32 @@
-import type { ProfileOut } from "../generated/wiki";
 import { jsonCall, type StreamTransport } from "../api/client";
 import { ApiError, apiErrorOf } from "../api/errors";
 import { SseDecoder, type SseMessage } from "../api/sse";
-import { MEMORY_CONFLICTS_PATH, writeOut } from "../assistant/client";
+import { writeOut } from "../assistant/client";
 import { ContractError } from "../assistant/parse";
 import type { PageChangesOut, WriteOut } from "./schema";
 import type { BlockEvent, BlockProgressIn, BlockProgressOut } from "./evoui/block-event";
 import type {
-  ActionOut, ActivityOut, BadgeOut, BotSettings, BotGoalOut, PauseUntil, Reaction, ReadingEntry, ReviewReaction, ReviewReminderOut, BotReadingOut, SourceReviseOut, SuggestionOut, WhyOut,
+  ActionOut, ActivityOut, BotSettings, BotGoalOut, PauseUntil, Reaction, ReadingEntry, ReviewReaction, ReviewReminderOut, BotReadingOut, SourceReviseOut, SuggestionOut, WhyOut,
 } from "./bot/bot-schema";
-import type { NodeActionOut } from "./graph-page/parse";
-import { type MemoryConflictOut, parseConflicts } from "./memory-conflicts";
+import type { NodeActionOut } from "./graph/parse";
 import { buildMultipart } from "./multipart";
 import {
   ORGANIZE_EVENTS, SOURCE_EVENTS,
-  type AnswersIn, type ProgressOut, type ReviewFirstIn, type CatalogOut, type CheckAnswerOut, type DeclareOut,
-  type Declared, type DoneOut, type ShelveOut, type FeedbackOut, type GoalDraftOut, type GuidelineIn,
-  type GuidelineOut, type GuidelinesOut, type KGridOut, type OrganizeEvent,
+  type ProgressOut, type ReviewFirstIn, type CatalogOut, type CheckAnswerOut, type DeclareOut,
+  type Declared, type DoneOut, type ShelveOut, type FeedbackOut, type GoalDraftOut, type KGridOut, type WriteEvent,
   type PageOut, type PathNextOut, type PathOut, type PathPageDoneOut, type ReviewGradeIn,
   type ReviewGradeOut, type ReviewTodayOut, type SectionOut, type SettingsIO, type SettingsPut,
-  type AssetGeneratedOut, AssetMeta, type ExemplarIn, type HandEditIn, type HandEditOut, type SignalCreatedOut,
-  type ComponentOut, type FeedbackUndoOut, type PageFeedbackIn,
+  type AssetGeneratedOut, AssetMeta, type HandEditIn, type HandEditOut, type SignalCreatedOut,
+  type FeedbackUndoOut, type PageFeedbackIn,
   type CheckFollowupIn, type CheckFollowupOut, type ConfirmAnswerIn, type ConfirmAnswerOut,
-  type EngineOut, type PromptStepOut, type PageFeedbackOut, type RsiChangeOut, type RsiSwitch, type SpecItemIn, type SpecItemPatchIn, type TeachSpecOut,
+  type EngineOut, type PromptStepOut, type PageFeedbackOut, type RsiChangeOut, type RsiInboxPrefOut, type RsiSwitch, type SpecItemIn, type SpecItemPatchIn, type TeachSpecOut,
+
   type GraphOut, type PathEditIn, type PathEditOut, type SplitOut,
   type BlockResultsOut, type ExamSelfIn, type ExamSelfOut, type PageExamOut,
   type SectionEditIn, type SourceDetail, type SourceEvent, type SourceOut, type SourceUploadIn, type SourceUseIn, type SourceUseOut,
 } from "./schema";
-import type { FileOut } from "./schema";
+import type { ExamSubmitOpts } from "./exam/exam-model";
+import type { FileOut, LectureOut } from "./schema";
 
 /**
  * `body`: a JSON string, or an ArrayBuffer (multipart upload) whose `contentType` is also given (requestUrl takes it as
@@ -57,17 +56,17 @@ function withArtifact<T extends Record<string, unknown>>(body: T, id: string | n
 export interface StreamOpts { signal?: AbortSignal; fresh?: boolean; artifactId?: string | null }
 
 export interface WikiApi {
-  /** The next diagnosis round (same draft_id), or what the goal finished as (page / path / map). */
-  answerDraft(draftId: string, body: AnswersIn): Promise<GoalDraftOut>;
-  organize(pageId: string, on: (e: OrganizeEvent) => void, o?: StreamOpts): Promise<void>;
+  /** POST /wiki/goals/{draft_id}/stop: 「够了，开始学」 — finish diagnosis with evidence so far. */
+  stopDraft(draftId: string): Promise<GoalDraftOut>;
+  organize(pageId: string, on: (e: WriteEvent) => void, o?: StreamOpts): Promise<void>;
   /** POST /wiki/pages/{id}/open: the user opens the page. `rewrite`: the page view's open; only then may the backend start a page rewrite an RSI change is waiting for. Re-opens after an action leave it off. Never writes an unwritten page. */
   openPage(pageId: string, opts?: { rewrite?: boolean }): Promise<PageOut>;
   /** GET /wiki/pages/{id}: the page, read only (nothing is opened, called or started). For background work. */
   getPage(pageId: string): Promise<PageOut>;
   fold(pageId: string, sid: string, folded: boolean): Promise<SectionOut>;
   pin(pageId: string, sid: string, pinned: boolean): Promise<SectionOut>;
-  /** POST /wiki/pages/{id}/sections/{sid}/keys: key sentences and lecture beats for the section's current body. */
-  lectureKeys(pageId: string, sid: string): Promise<SectionOut>;
+  /** POST /wiki/pages/{id}/lecture: 讲课 for the page's present text, written now unless the page has it. */
+  lecture(pageId: string): Promise<LectureOut>;
   /** `artifactId` = the section version the user was shown (RSI feedback targets exactly that); absent = not sent. */
   feedbackKnow(pageId: string, sid: string, artifactId?: string | null): Promise<FeedbackOut>;
   answerCheck(pageId: string, sid: string, choice: number, artifactId?: string | null): Promise<CheckAnswerOut>;
@@ -85,9 +84,6 @@ export interface WikiApi {
   getSettings(): Promise<SettingsIO>;
   /** Sends only the fields given (the server leaves absent ones alone). */
   putSettings(s: SettingsPut): Promise<SettingsIO>;
-  guidelines(): Promise<GuidelinesOut>;
-  addGuideline(body: GuidelineIn): Promise<GuidelineOut>;
-  deleteGuideline(id: string): Promise<void>;
   getPath(pathId: string): Promise<PathOut>;
   pathNext(pathId: string, key?: string): Promise<PathNextOut>;
   pathPageDone(pathId: string, index: number): Promise<PathPageDoneOut>;
@@ -111,6 +107,12 @@ export interface WikiApi {
   rsiChanges(): Promise<RsiChangeOut[]>;
   rsiSwitch(): Promise<RsiSwitch>;
   putRsiSwitch(on: boolean): Promise<RsiSwitch>;
+  /** Quiet RSI inbox preferences (permanently muted failure classes + 7-day badge cooldown state). */
+  rsiInboxPreferences(): Promise<RsiInboxPrefOut>;
+  /** Permanently mute a `failure_class` from entering the quiet RSI inbox. */
+  muteRsiFailureClass(failureClass: string): Promise<RsiInboxPrefOut>;
+  /** Remove a `failure_class` from the permanently muted quiet RSI inbox list (idempotent). */
+  unmuteRsiFailureClass(failureClass: string): Promise<RsiInboxPrefOut>;
   /** 撤销 any shown change (every layer; the backend dispatches by id). */
   undoPatch(patchId: string): Promise<RsiChangeOut>;
   /** 采用 / 不要 a code change waiting for review (`forgep:…`): 409 when it is not under review (or approve while code changes are off). */
@@ -124,10 +126,6 @@ export interface WikiApi {
   putPrompt(step: string, text: string): Promise<PromptStepOut>;
   /** Back to the default wording (DELETE); returns the step with the default text. */
   resetPrompt(step: string): Promise<PromptStepOut>;
-  /** `cardId` = ReviewItemOut.card_id. */
-  components(): Promise<ComponentOut[]>;
-  /** 个性化's 待确认的记忆: the open groups of possibly conflicting memories (MEMORY_CONFLICTS_PATH; read only). */
-  memoryConflicts(): Promise<MemoryConflictOut[]>;
   // teaching spec; `base` = ?base_version= (409 when it is not the current version)
   teachSpec(): Promise<TeachSpecOut>;
   addSpecItem(body: SpecItemIn, base?: number): Promise<TeachSpecOut>;
@@ -135,7 +133,6 @@ export interface WikiApi {
   deleteSpecItem(itemId: string, base?: number): Promise<TeachSpecOut>;
   /** 设为我的偏好 without an edit: a pending or RSI rule becomes the user's (POST …/take_over). */
   takeOverSpecItem(itemId: string, base?: number): Promise<TeachSpecOut>;
-  addExemplar(body: ExemplarIn, base?: number): Promise<TeachSpecOut>;
   deleteExemplar(exemplarId: string, base?: number): Promise<TeachSpecOut>;
   /** One LLM call; nothing in the spec changes. */
   // interactives
@@ -164,7 +161,8 @@ export interface WikiApi {
   confirmAnswer(followupId: string, body: ConfirmAnswerIn): Promise<ConfirmAnswerOut>;
   // Bot (/wiki/bot/*)
   /** Pending / shown suggestions; "page" needs `pageId`. */
-  botSuggestions(placement: "today" | "page", pageId?: string): Promise<SuggestionOut[]>;
+  /** `seen` false: a background read, the user is not looking at the list (an unseen card is not one they ignored). */
+  botSuggestions(placement: "today" | "page", pageId?: string, seen?: boolean): Promise<SuggestionOut[]>;
   /** 409 when the suggestion already has a final reaction; 404 unknown. */
   botReact(id: string, reaction: Reaction): Promise<SuggestionOut>;
   botReviewReminder(): Promise<ReviewReminderOut>;
@@ -195,10 +193,9 @@ export interface WikiApi {
    * GET /wiki/pages/{id}/run/stream: replays and follows the page's live write run (the organize events) without
    * starting, consuming or opening anything. Rejects with ApiError 404 when the page has no live run.
    */
-  runStream(pageId: string, runId: string, on: (e: OrganizeEvent) => void, o?: StreamOpts): Promise<void>;
+  runStream(pageId: string, runId: string, on: (e: WriteEvent) => void, o?: StreamOpts): Promise<void>;
   /** 「停止」: POST /wiki/pages/{id}/run/cancel cancels the page's live write run (204). ApiError 404 when it has none. */
   cancelRun(pageId: string): Promise<void>;
-  botBadge(): Promise<BadgeOut>;
   botSettings(): Promise<BotSettings>;
   putBotSettings(s: BotSettings): Promise<BotSettings>;
   botPause(until: PauseUntil): Promise<BotSettings>;
@@ -210,7 +207,7 @@ export interface WikiApi {
   replanPath(pathId: string): Promise<PathEditOut>;
   /** B5 reading time: one batch of active reading seconds per page (a resent batch id is not counted twice). */
   postReading(batchId: string, entries: ReadingEntry[]): Promise<BotReadingOut>;
-  // the node graph (知识图谱, plan 2026-10-13-unified-node-graph §4)
+  // the node graph (知识图谱)
   /** GET /wiki/graph: nodes, relations, groups (levels 1 and 2) and the goals with their paths. */
   graph(): Promise<GraphOut>;
   /** 看不懂: the model splits the node into finer children (one LLM call). */
@@ -257,16 +254,16 @@ export interface WikiApi {
   pageExam(pageId: string): Promise<PageExamOut>;
   /**
    * POST /wiki/exam/items/{id}/self: 我答对了 / 没答对 / 我已完成. 404 an unknown item, 422 right / wrong on an item without an
-   * answer; a report racing another for the same item can get 409 (the caller treats it as already recorded).
+   * answer; 409 with code `exam_duplicate` means an earlier report won, generic 409 conflict means not recorded.
    */
-  examSelf(itemId: string, result: ExamSelfIn["result"]): Promise<ExamSelfOut>;
+  examSelf(itemId: string, result: ExamSelfIn["result"], opts?: ExamSubmitOpts): Promise<ExamSelfOut>;
   /** POST /wiki/exam/items/{id}/answer: a graded question answered on the page ([-1] = 不知道); duplicate: answered today. */
-  examAnswer(itemId: string, choice: number[]): Promise<ExamSelfOut>;
+  examAnswer(itemId: string, choice: number[], opts?: ExamSubmitOpts): Promise<ExamSelfOut>;
 }
 
 type Method = WikiHttpRequest["method"];
 const enc = encodeURIComponent;
-const ORGANIZE_NAMES: ReadonlySet<string> = new Set(ORGANIZE_EVENTS);
+const ORGANIZE_NAMES: ReadonlySet<string> = new Set([...ORGANIZE_EVENTS, "stage"]);
 const SOURCE_NAMES: ReadonlySet<string> = new Set(SOURCE_EVENTS);
 const page = (pageId: string): string => `/wiki/pages/${enc(pageId)}`;
 const section = (pageId: string, sid: string): string => `${page(pageId)}/sections/${enc(sid)}`;
@@ -280,15 +277,6 @@ const UPLOAD_FIELDS = ["title", "origin", "use", "goal_id", "page_id", "session_
 /** `?base_version=<n>` when given (an integer ≥ 1); nothing when undefined. */
 const based = (url: string, base: number | undefined): string => (base === undefined ? url : `${url}?base_version=${base}`);
 
-/** The learner profile 「我」 (GET / PUT /wiki/profile): the note's text as the server keeps it, and his saved text merged. */
-export class ProfileClient {
-  constructor(private readonly config: () => WikiConfig, private readonly http: WikiHttp) {}
-  get(): Promise<ProfileOut> { return jsonCall<ProfileOut, Method>(this.http, this.config(), "GET", "/wiki/profile"); }
-  put(text: string, base: string | null): Promise<ProfileOut> { return jsonCall<ProfileOut, Method>(this.http, this.config(), "PUT", "/wiki/profile", { text, base }); }
-  /** What a deleted line of 已经会的 took back counts again (its ledger row's undo). */
-  undoRetract(actionId: string): Promise<unknown> { return jsonCall<unknown, Method>(this.http, this.config(), "POST", `/wiki/bot/actions/${encodeURIComponent(actionId)}/undo`); }
-}
-
 export class HttpWikiClient implements WikiApi {
   constructor(
     private readonly config: () => WikiConfig,
@@ -296,12 +284,11 @@ export class HttpWikiClient implements WikiApi {
     private readonly sse: StreamTransport,
   ) {}
 
-  answerDraft(draftId: string, body: AnswersIn): Promise<GoalDraftOut> {
-    const wire = body.skip ? { skip: true } : { answers: body.answers };
-    return this.call("POST", `/wiki/goals/${enc(draftId)}/answers`, wire, MODEL_WRITE_TIMEOUT_MS);
+  stopDraft(draftId: string): Promise<GoalDraftOut> {
+    return this.call("POST", `/wiki/goals/${enc(draftId)}/stop`, undefined, MODEL_WRITE_TIMEOUT_MS);
   }
-  organize(pageId: string, on: (e: OrganizeEvent) => void, o: StreamOpts = {}): Promise<void> {
-    return this.stream(`${page(pageId)}/organize${o.fresh === true ? "?fresh=true" : ""}`, undefined, ORGANIZE_NAMES, (m) => on(m as OrganizeEvent), o.signal);
+  organize(pageId: string, on: (e: WriteEvent) => void, o: StreamOpts = {}): Promise<void> {
+    return this.stream(`${page(pageId)}/organize${o.fresh === true ? "?fresh=true" : ""}`, undefined, ORGANIZE_NAMES, (m) => on(m as WriteEvent), o.signal);
   }
   openPage(pageId: string, opts: { rewrite?: boolean } = {}): Promise<PageOut> {
     return this.call("POST", `${page(pageId)}/open${opts.rewrite === true ? "?rewrite=1" : ""}`, undefined, MODEL_WRITE_TIMEOUT_MS);
@@ -312,8 +299,8 @@ export class HttpWikiClient implements WikiApi {
   pin(pageId: string, sid: string, pinned: boolean): Promise<SectionOut> {
     return this.call("POST", `${section(pageId, sid)}/pin`, { pinned });
   }
-  lectureKeys(pageId: string, sid: string): Promise<SectionOut> {
-    return this.call("POST", `${section(pageId, sid)}/keys`, undefined, LECTURE_TIMEOUT_MS);
+  lecture(pageId: string): Promise<LectureOut> {
+    return this.call("POST", `${page(pageId)}/lecture`, undefined, LECTURE_TIMEOUT_MS);
   }
   feedbackKnow(pageId: string, sid: string, artifactId?: string | null): Promise<FeedbackOut> {
     return this.call("POST", `${section(pageId, sid)}/feedback`, withArtifact({ kind: "know" }, artifactId), MODEL_WRITE_TIMEOUT_MS);
@@ -340,9 +327,6 @@ export class HttpWikiClient implements WikiApi {
     if (s.page_limit_usd !== undefined) wire.page_limit_usd = s.page_limit_usd;
     return this.call("PUT", "/wiki/settings", wire);
   }
-  guidelines(): Promise<GuidelinesOut> { return this.call("GET", "/wiki/guidelines"); }
-  addGuideline(body: GuidelineIn): Promise<GuidelineOut> { return this.call("POST", "/wiki/guidelines", { text: body.text }); }
-  deleteGuideline(id: string): Promise<void> { return this.call("DELETE", `/wiki/guidelines/${enc(id)}`); }
   getPath(pathId: string): Promise<PathOut> { return this.call("GET", path(pathId)); }
   pathNext(pathId: string, key?: string): Promise<PathNextOut> { return this.call("POST", `${path(pathId)}/next`, key !== undefined ? { key } : undefined); }
   pathPageDone(pathId: string, index: number): Promise<PathPageDoneOut> {
@@ -376,6 +360,13 @@ export class HttpWikiClient implements WikiApi {
   rsiChanges(): Promise<RsiChangeOut[]> { return this.call("GET", "/wiki/rsi/changes"); }
   rsiSwitch(): Promise<RsiSwitch> { return this.call("GET", "/wiki/rsi/switch"); }
   putRsiSwitch(on: boolean): Promise<RsiSwitch> { return this.call("PUT", "/wiki/rsi/switch", { on }); }
+  rsiInboxPreferences(): Promise<RsiInboxPrefOut> { return this.call("GET", "/wiki/rsi/inbox/preferences"); }
+  muteRsiFailureClass(failureClass: string): Promise<RsiInboxPrefOut> {
+    return this.call("POST", "/wiki/rsi/inbox/mute", { failure_class: failureClass });
+  }
+  unmuteRsiFailureClass(failureClass: string): Promise<RsiInboxPrefOut> {
+    return this.call("DELETE", `/wiki/rsi/inbox/mute/${enc(failureClass)}`);
+  }
   engine(): Promise<EngineOut> { return this.call("GET", "/wiki/engine"); }
   prompts(): Promise<PromptStepOut[]> { return this.call("GET", "/wiki/prompts"); }
   putPrompt(step: string, text: string): Promise<PromptStepOut> { return this.call("PUT", `/wiki/prompts/${enc(step)}`, { text }); }
@@ -391,9 +382,10 @@ export class HttpWikiClient implements WikiApi {
   confirmAnswer(followupId: string, b: ConfirmAnswerIn): Promise<ConfirmAnswerOut> {
     return this.call("POST", `/wiki/review/confirms/${enc(followupId)}`, withArtifact({ choice: b.choice }, b.artifact_id), MODEL_WRITE_TIMEOUT_MS);
   }
-  botSuggestions(placement: "today" | "page", pageId?: string): Promise<SuggestionOut[]> {
+  botSuggestions(placement: "today" | "page", pageId?: string, seen = true): Promise<SuggestionOut[]> {
     const q = new URLSearchParams({ placement });
     if (pageId !== undefined) q.set("page_id", pageId);
+    if (!seen) q.set("seen", "false");
     return this.call("GET", `/wiki/bot/suggestions?${q.toString()}`);
   }
   botReact(id: string, reaction: Reaction): Promise<SuggestionOut> {
@@ -436,11 +428,10 @@ export class HttpWikiClient implements WikiApi {
     if (!Array.isArray(r)) throw new ContractError("files is not a list");
     return r.map(fileOut);
   }
-  runStream(pageId: string, runId: string, on: (e: OrganizeEvent) => void, o: StreamOpts = {}): Promise<void> {
-    return this.stream(`${page(pageId)}/run/stream?run_id=${encodeURIComponent(runId)}`, undefined, ORGANIZE_NAMES, (m) => on(m as OrganizeEvent), o.signal, "GET");
+  runStream(pageId: string, runId: string, on: (e: WriteEvent) => void, o: StreamOpts = {}): Promise<void> {
+    return this.stream(`${page(pageId)}/run/stream?run_id=${encodeURIComponent(runId)}`, undefined, ORGANIZE_NAMES, (m) => on(m as WriteEvent), o.signal, "GET");
   }
   cancelRun(pageId: string): Promise<void> { return this.call("POST", `${page(pageId)}/run/cancel`); }
-  botBadge(): Promise<BadgeOut> { return this.call("GET", "/wiki/bot/badge"); }
   botSettings(): Promise<BotSettings> { return this.call("GET", "/wiki/bot/settings"); }
   reviseFromSource(sourceId: string, pageIds: string[]): Promise<SourceReviseOut> {
     return this.call("POST", `/wiki/sources/${enc(sourceId)}/revise`, { page_ids: pageIds });
@@ -455,7 +446,6 @@ export class HttpWikiClient implements WikiApi {
   postReading(batchId: string, entries: ReadingEntry[]): Promise<BotReadingOut> {
     return this.call("POST", "/wiki/reading", { batch_id: batchId, entries });
   }
-  components(): Promise<ComponentOut[]> { return this.call("GET", "/wiki/components"); }
   graph(): Promise<GraphOut> { return this.call("GET", "/wiki/graph", undefined, SLOW_READ_TIMEOUT_MS); }
   splitNode(nodeId: string): Promise<SplitOut> { return this.call("POST", `${node(nodeId)}/split`, undefined, MODEL_WRITE_TIMEOUT_MS); }
   wantNode(nodeId: string, mapId: string): Promise<NodeActionOut> { return this.call("POST", `${node(nodeId)}/want`, { map_id: mapId }); }
@@ -472,7 +462,6 @@ export class HttpWikiClient implements WikiApi {
   undoSplitRow(pathId: string, pageKey: string, changeId: string): Promise<PathEditOut> {
     return this.call("POST", `${path(pathId)}/rows/${enc(pageKey)}/split/undo`, { change_id: changeId });
   }
-  async memoryConflicts(): Promise<MemoryConflictOut[]> { return parseConflicts(await this.call("GET", MEMORY_CONFLICTS_PATH)); }
   teachSpec(): Promise<TeachSpecOut> { return this.call("GET", "/wiki/teach/spec"); }
   addSpecItem(b: SpecItemIn, base?: number): Promise<TeachSpecOut> {
     return this.call("POST", based("/wiki/teach/items", base), { text: b.text, scope: b.scope, domain: b.domain });
@@ -489,10 +478,6 @@ export class HttpWikiClient implements WikiApi {
   }
   takeOverSpecItem(itemId: string, base?: number): Promise<TeachSpecOut> {
     return this.call("POST", based(`/wiki/teach/items/${enc(itemId)}/take_over`, base));
-  }
-  addExemplar(b: ExemplarIn, base?: number): Promise<TeachSpecOut> {
-    const wire = b.kind === "wiki_page" ? { kind: b.kind, ref: b.ref } : { kind: b.kind, ref: b.ref, title: b.title, text: b.text };
-    return this.call("POST", based("/wiki/teach/exemplars", base), wire);
   }
   deleteExemplar(exemplarId: string, base?: number): Promise<TeachSpecOut> {
     return this.call("DELETE", based(`/wiki/teach/exemplars/${enc(exemplarId)}`, base));
@@ -520,11 +505,17 @@ export class HttpWikiClient implements WikiApi {
   listSources(): Promise<SourceOut[]> { return this.call("GET", "/wiki/sources"); }
   getSource(sourceId: string): Promise<SourceDetail> { return this.call("GET", source(sourceId)); }
   pageExam(pageId: string): Promise<PageExamOut> { return this.call("GET", `${page(pageId)}/exam`); }
-  examSelf(itemId: string, result: ExamSelfIn["result"]): Promise<ExamSelfOut> {
-    return this.call("POST", `/wiki/exam/items/${enc(itemId)}/self`, { result });
+  examSelf(itemId: string, result: ExamSelfIn["result"], opts?: ExamSubmitOpts): Promise<ExamSelfOut> {
+    const body: Record<string, unknown> = { result };
+    if (opts?.pageId) body.page_id = opts.pageId;
+    if (opts?.itemVersion) body.item_version = opts.itemVersion;
+    return this.call("POST", `/wiki/exam/items/${enc(itemId)}/self`, body);
   }
-  examAnswer(itemId: string, choice: number[]): Promise<ExamSelfOut> {
-    return this.call("POST", `/wiki/exam/items/${enc(itemId)}/answer`, { choice });
+  examAnswer(itemId: string, choice: number[], opts?: ExamSubmitOpts): Promise<ExamSelfOut> {
+    const body: Record<string, unknown> = { choice };
+    if (opts?.pageId) body.page_id = opts.pageId;
+    if (opts?.itemVersion) body.item_version = opts.itemVersion;
+    return this.call("POST", `/wiki/exam/items/${enc(itemId)}/answer`, body);
   }
   async uploadSource(input: SourceUploadIn): Promise<SourceOut> {
     const fields: [string, string][] = [];
@@ -612,7 +603,7 @@ export class HttpWikiClient implements WikiApi {
 }
 
 /** One entry of GET /wiki/files, checked (a malformed one is a contract error, not a guess). */
-export function fileOut(x: unknown): FileOut {
+function fileOut(x: unknown): FileOut {
   if (x === null || typeof x !== "object" || Array.isArray(x)) throw new ContractError("FileOut is not an object");
   const o = x as Record<string, unknown>;
   if (typeof o.page_id !== "string" || typeof o.title !== "string" || typeof o.folder !== "string"

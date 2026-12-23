@@ -654,7 +654,8 @@
     "检查全部": "Check all",
     "显示答案": "Show answers",
     "重置": "Reset",
-    "待放的项目": "Unplaced items"
+    "待放的项目": "Unplaced items",
+    "放回": "Put back"
   },
   "step-process": {
     "复制一份 DNA：每一格按规则配对": "Replicate DNA: follow the pairing rules at each position",

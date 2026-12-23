@@ -10,11 +10,14 @@ from evowiki.wikiapp.events import (
     PageRecord,
     PageSaved,
     SectionLogsSaved,
+    SignalRecorded,
     WikiEvent,
 )
-from evowiki.wikiapp.goal import _taught
+from evowiki.wikiapp.goal.common import _taught
+from evowiki.wikiapp.kchange import answer_check
+from evowiki.wikiapp.lineage import check_artifact
 from evowiki.wikiapp.organize import organize_stream
-from evowiki.wikiapp.page import mark_done, open_page_flow
+from evowiki.wikiapp.page import mark_done, open_page_flow, set_pin
 from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict
 from evowiki.wikiapp.wiki_schemas import (
     ORGANIZE_PAYLOADS,
@@ -480,6 +483,52 @@ def test_this_page_changing_meanwhile_is_a_conflict_and_nothing_is_written(env):
     assert names(items)[-1] == "error"
     assert (items[-1][1].code, items[-1][1].retryable) == ("conflict", True)
     assert repo.load("u1").state.pages[pid].page.texts["s1"].body == "别人改的"
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_answer_during_reorganize_survives_only_for_same_question(env, replace):
+    repo, s, ids = env
+    pid = page1(env)
+    script_page(s)
+    run(env, pid)
+    before = repo.load("u1").aspect_seq
+    last = OUTLINE["sections"][-1]
+    if replace:
+        last = {**last, "check": {**last["check"], "stem": "What is a z-score of -1?"}}
+    script_page(s, outline={**OUTLINE, "sections": [*OUTLINE["sections"][:-1], last]})
+
+    def answer(repo):
+        answer_check(repo, None, "u1", pid, "s4", CHECK_KEY, now=NOW, new_id=ids)
+
+    items, _ = run(env, pid, writing=meddling(env, answer))
+    assert names(items)[-1] == "done"
+    snap = repo.load("u1")
+    assert snap.state.pages[pid].checks == ({} if replace else {"s4": CHECK_KEY})
+    assert snap.aspect_seq > before
+    assert any(isinstance(e.body, SignalRecorded) and e.body.signal.kind == "check_answer"
+               for e in repo.wiki_log("u1"))
+
+
+def test_answer_rebases_over_a_concurrent_pin(env, monkeypatch):
+    repo, s, ids = env
+    pid = page1(env)
+    script_page(s)
+    run(env, pid)
+    item = repo.load("u1").state.pages[pid].page.outline.sections[-1].check
+    commit = repo.commit
+
+    def pin_first(snap, changes):
+        monkeypatch.setattr(repo, "commit", commit)
+        set_pin(repo, "u1", pid, "s2", True, now=NOW, new_id=ids)
+        return commit(snap, changes)
+
+    monkeypatch.setattr(repo, "commit", pin_first)
+    answer_check(repo, None, "u1", pid, "s4", item.answer, now=NOW, new_id=ids,
+                 shown=check_artifact("u1", pid, "s4", item))
+    rec = repo.load("u1").state.pages[pid]
+    assert rec.page.state("s2").pinned and rec.checks == {"s4": item.answer}
+    assert sum(isinstance(e.body, SignalRecorded) and e.body.signal.kind == "check_answer"
+               for e in repo.wiki_log("u1")) == 1
 
 
 def test_page_opened_meanwhile_does_not_conflict(env):

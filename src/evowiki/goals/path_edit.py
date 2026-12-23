@@ -1,4 +1,4 @@
-"""User edits of a learning path (unified node graph plan T7, spec §4 「学习路径可编辑」).
+"""User edits of a learning path (unified node graph plan T7 「学习路径可编辑」).
 
 A stored path keeps the pages the planner made (`LearningPath.pages`, stored order) plus the
 user's edits, in the order they were made (`PathRecord.edits`). What the user sees is
@@ -54,7 +54,7 @@ PathBy = Literal["user", "assistant", "bot"]
 
 
 class _Edit(BaseModel):
-    """`by`: who made the edit. The Bot only moves and adds (B5 spec §1.3); its edits are shown
+    """`by`: who made the edit. The Bot only moves and adds; its edits are shown
     like the user's but a replan may re-order them (they are not the user's fixed choices). The
     reading assistant acts on the user's request in chat: its edits ("assistant") count as the
     user's own (fixed through a replan, never touched by the Bot)."""

@@ -9,12 +9,12 @@ from psycopg_pool import ConnectionPool
 
 from evowiki.retrieval.embed import Embedder
 from evowiki.sources import store
-from evowiki.sources.claude_pages import ClaudePages
 from evowiki.sources.config import PAGE_MARK_RE
 from evowiki.sources.document import SourceDocument
 from evowiki.sources.models import SectionRow, SourceRow
 from evowiki.sources.precise import read_precise
 from evowiki.sources.search import SourceHit, diagnose_search, lexical_sources
+from evowiki.sources.vision_pages import VisionPages
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,7 @@ class PooledSourceReader:
     after (a turn never keeps one open). Deleted sources are invisible."""
 
     def __init__(self, pool: ConnectionPool, embedder: Embedder,
-                 pages: ClaudePages | None = None,
+                 pages: VisionPages | None = None,
                  clock: Callable[[], datetime] = lambda: datetime.now(UTC)):
         self._pool, self._embedder, self._page_reader, self._clock = pool, embedder, pages, clock
 

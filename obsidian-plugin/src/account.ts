@@ -1,5 +1,6 @@
 import { ApiError, OfflineError } from "./api/errors";
-import type { CreateUserIn, Lang, UserOut } from "./generated/service";
+import type { CreateUserIn, UserOut } from "./generated/service";
+import type { Lang } from "./generated/wiki";
 import type { ConnectionMonitor } from "./connection";
 import { COPY } from "./copy";
 import { tr } from "./i18n";
@@ -13,7 +14,7 @@ import { type EvoWikiSettings, isValidUserId } from "./settings";
 export type AccountState =
   | { kind: "needs-settings" } | { kind: "loading" } | { kind: "ready"; user: UserOut; setupPending?: true } | { kind: "error"; message: string };
 
-export interface AccountDeps {
+interface AccountDeps {
   me(): Promise<UserOut>;
   createUser(body: CreateUserIn): Promise<UserOut>;
   conn: Pick<ConnectionMonitor, "track" | "onChange">;
@@ -29,7 +30,7 @@ export interface AccountDeps {
 }
 
 /** The survey a registered user starts from: every background answer "none" (POST /users, service/routes_users.py). */
-export const DEFAULT_SURVEY = { math: "none", ml: "none", dl: "none" } as const;
+const DEFAULT_SURVEY = { math: "none", ml: "none", dl: "none" } as const;
 
 /** Obsidian's UI locale → the backend's Lang: "zh" for any Chinese locale, else "en". */
 export const langFromLocale = (locale: string): Lang => (locale.trim().toLowerCase().startsWith("zh") ? "zh" : "en");
@@ -50,6 +51,7 @@ const isNotFound = (e: unknown): boolean => e instanceof ApiError && e.status ==
 export class AccountCheck {
   private _state: AccountState = { kind: "loading" };
   private token = 0;
+  private activeInit: Promise<void> | null = null;
   private readonly listeners = new Set<() => void>();
   private readonly unsubConn: () => void;
 
@@ -61,11 +63,21 @@ export class AccountCheck {
 
   get state(): AccountState { return this._state; }
   subscribe(fn: () => void): () => void { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; }
+  async waitForInit(): Promise<void> { await this.activeInit; }
 
   async init(afterUserCheck?: () => Promise<void>): Promise<void> {
+    const run = this.runInit(afterUserCheck);
+    this.activeInit = run;
+    try { await run; } finally { if (this.activeInit === run) this.activeInit = null; }
+  }
+
+  private async runInit(afterUserCheck?: () => Promise<void>): Promise<void> {
     const t = ++this.token;
-    const { userId } = this.d.settings();
-    const live = (): boolean => t === this.token;
+    const { serverUrl, userId } = this.d.settings();
+    const live = (): boolean => {
+      const cur = this.d.settings();
+      return t === this.token && cur.serverUrl === serverUrl && cur.userId === userId;
+    };
     let user: UserOut;
     let created = false;
     try {
@@ -97,10 +109,23 @@ export class AccountCheck {
       if (live() && afterUserCheck) await afterUserCheck();
     }
     if (!live()) return;
-    let prepared: "setup-pending" | void;
-    try { prepared = await this.d.prepareUser?.(); } catch (e) {
-      if (live()) this.set({ kind: "error", message: errorMessage(e) });
-      return;
+    let prepared: "setup-pending" | void = undefined;
+    if (this.d.prepareUser) {
+      let aborted: unknown = null;
+      try {
+        prepared = await this.d.conn.track(this.d.prepareUser().catch((e: unknown) => {
+          if (e instanceof Error && e.name === "AbortError") {
+            aborted = e;
+            const sentinel = new Error(e.message);
+            sentinel.name = "AbortedError";
+            throw sentinel;
+          }
+          throw e;
+        }));
+      } catch (e) {
+        if (live()) this.set({ kind: "error", message: errorMessage(aborted ?? e) });
+        return;
+      }
     }
     if (!live()) return;
     this.set(prepared === "setup-pending" ? { kind: "ready", user, setupPending: true } : { kind: "ready", user });

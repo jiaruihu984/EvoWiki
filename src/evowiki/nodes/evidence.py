@@ -1,4 +1,4 @@
-"""Evidence on a node (spec §2 证据): direct and aggregate, both kept, both shown.
+"""Evidence on a node (证据): direct and aggregate, both kept, both shown.
 
 - direct: the band of each of the node's OWN cells (a right answer on 线性代数's essence question
   is evidence about 线性代数 itself);

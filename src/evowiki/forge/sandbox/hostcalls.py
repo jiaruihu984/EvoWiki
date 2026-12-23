@@ -1,4 +1,4 @@
-"""Host read-only RPC for forged tools by deterministic re-execution (plan P2 T5).
+"""Host read-only RPC for forged tools by deterministic re-execution.
 
 The WASI guest's stdin is a file, so it cannot block on a reply. A forged tool is a pure function,
 so re-running it is safe (Temporal / DBOS replay): each execution gets the host results recorded so

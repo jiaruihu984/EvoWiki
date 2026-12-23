@@ -1,10 +1,10 @@
-"""Review in the wiki app (spec §9.3): today's list, self-grading, the digest. Scheduling,
+"""Review in the wiki app: today's list, self-grading, the digest. Scheduling,
 recall evidence and the digest are goals/review.py; this module only gathers the inputs (every
 organized page's cues and verified checks, the active goals' concepts, today's count) and sends
 a grade down the one K-change path (kchange.k_changed): the given page — else the current one —
 folds / unfolds / patches, other pages become 待更新. today and digest make 0 LLM calls.
 
-Note text is raw (D21): a self-grade is its grade value (recalled / fuzzy / forgot); a check
+Note text is raw: a self-grade is its grade value (recalled / fuzzy / forgot); a check
 answer is the chosen option text, or the stem for 不知道. evidence_ref is
 `review:{page_id or '-'}:{section_id or '-'}:{id}` for both modes. A self-grade is `recall`
 Observe evidence; a check-mode answer is `check` Observe evidence. Both notes show as kind
@@ -39,7 +39,8 @@ from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.kchange import _require_cell, k_changed
 from evowiki.wikiapp.kwrite import Ids, apply_in_memory, concept_name, observation_events
 from evowiki.wikiapp.lineage import card_artifact, followup_artifact
-from evowiki.wikiapp.repo import Commit, Repo, WikiInvalid
+from evowiki.wikiapp.reading_view import reading_path_id
+from evowiki.wikiapp.repo import Commit, Repo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.signals import GRADE_OUTCOME, GRADE_TEXT, IDK_TEXT, signal_event
 from evowiki.wikiapp.state import WikiState
 from evowiki.wikiapp.views import page_title
@@ -58,6 +59,8 @@ from evowiki.wikiapp.wiki_schemas import (
 )
 
 REVIEW_ACTION = "review"
+CARD_CHANGED = "这张卡在你作答时已经变了，请刷新后再答"
+ALREADY_RIGHT_TODAY = "这张卡今天已经答对过了，明天再来"
 
 
 def card_id(page_id: str, section_id: str, mode: str) -> str:
@@ -114,25 +117,45 @@ def goal_concepts(state: WikiState) -> frozenset[str]:
     return frozenset(out)
 
 
+def goal_path_ids(state: WikiState, goal_id: str) -> list[str]:
+    """the paths a goal's settings reach: a lone path itself; a goal map's every path - the
+    ones its nodes hang (a path made under the map later included: it inherits the map's
+    settings) and a 读懂这篇 reading's own path, which hangs on no node. Unknown: []."""
+    if goal_id in state.paths and goal_id not in state.maps:
+        return [goal_id]
+    m = state.maps.get(goal_id)
+    if m is None:
+        return []
+    out = [n.path_id for n in m.nodes if n.path_id is not None and n.path_id in state.paths]
+    out += [rp for r in state.readings.values() if r.map_id == goal_id
+            if (rp := reading_path_id(r.reading_id)) in state.paths]
+    return list(dict.fromkeys(out))
+
+
 def deadline_days(state: WikiState, now: datetime, timezone: str) -> dict[str, float]:
     """Days left until the nearest exam date of a goal, per concept of that goal's pages (goals
     with a deadline still ahead, not archived; paused goals count: reviews go on). A deadline
     ends at 23:59:59 of that date in `timezone` (the Bot setting's zone; an unknown one raises).
-    The review scheduler pulls what would be forgotten before then (`goals.review.fading`)."""
+    A goal map's setting reaches every path of the map (`goal_path_ids`), a path made
+    after it was set included. The review scheduler pulls what would be forgotten before then
+    (`goals.review.fading`)."""
     zone = ZoneInfo(timezone)
     out: dict[str, float] = {}
     for gid, st in state.goal_settings.items():
-        rec = state.paths.get(gid)
-        if st.deadline is None or st.archived or rec is None:
+        if st.deadline is None or st.archived:
             continue
         end = datetime(st.deadline.year, st.deadline.month, st.deadline.day, 23, 59, 59,
                        tzinfo=zone)
         days = (end - now).total_seconds() / 86400.0
         if days <= 0:
             continue
-        for page in rec.path.pages:
-            for c in page.concepts:
-                out[c] = min(days, out.get(c, days))
+        for pid in goal_path_ids(state, gid):
+            ps = state.goal_settings.get(pid)
+            if ps is not None and ps.archived:
+                continue
+            for page in state.paths[pid].path.pages:
+                for c in page.concepts:
+                    out[c] = min(days, out.get(c, days))
     return out
 
 
@@ -191,7 +214,7 @@ def today_out(state: WikiState, k: AspectK, plan: ReviewPlan, done: int, now: da
             recall_now=it.recall_now, days_to_threshold=it.days_to_threshold,
             in_goal=it.in_goal, exam=it.exam,
             artifact_id=(card_artifact(user_id, it.page_id, it.section_id, it.heading, it.mode,
-                                       cue=it.cue, check=it.check) if user_id else None)))
+                                       cue=it.cue, answer=it.answer, check=it.check) if user_id else None)))
     return ReviewTodayOut(items=items, due=plan.due, done_today=done, page_round_today=page_round,
                           limit=state.review.max_per_day, streak_days=streak)
 
@@ -226,16 +249,62 @@ def review_page(repo: Repo, user_id: str, page_id: str, *, now: datetime, timezo
     if page_id not in snap.state.pages or page_id in snap.state.trashed_pages:
         raise LookupError(f"没有这个页面：{page_id}")
     events = repo.aspect_events(user_id)
+    # Rotate misses, but never offer a card whose positive grade we would refuse.
     plan = page_cards(snap.k, now, tuple(s for s in sources(snap.state) if s.page_id == page_id),
                       goal_concepts(snap.state), exam_concepts,
-                      last_answered(events, day_start(now, timezone)))
+                      last_answered(events, now + timedelta(microseconds=1)))
+    completed = _right_today(events, True, now, timezone)
+    remaining = tuple(it for it in plan.items if (it.page_id, it.section_id, it.mode) not in completed)
+    plan = ReviewPlan(items=remaining, due=len(remaining))
     return today_out(snap.state, snap.k, plan, _done_today(events, now, timezone), now, user_id=user_id,
                      streak=streak_days(events, now, timezone),
                      page_round=_page_round_today(events, now, timezone))
 
 
+def _check_card(state: WikiState, user_id: str, page_id: str, section_id: str, mode: str,
+                body: ReviewGradeIn) -> None:
+    """The card a grade names must be one the user can be shown: not hidden (WikiInvalid), and
+    the version he was shown (`artifact_id`) must still be the card's current one (WikiConflict
+    409: the card changed under him)."""
+    if card_id(page_id, section_id, mode) in state.hidden_cards:
+        raise WikiInvalid("这张卡已被隐藏，不再复习")
+    rec = state.pages.get(page_id)
+    if body.artifact_id is not None and user_id and rec is not None and rec.page is not None:
+        src = next((s for s in sources_from_page(rec.page.outline, rec.page.texts)
+                    if s.section_id == section_id), None)
+        valid = src is not None and (bool(src.cue) if mode == "cue" else src.check is not None)
+        current = (card_artifact(user_id, page_id, section_id, src.heading, mode,
+                                 cue=src.cue if mode == "cue" else "",
+                                 answer=src.answer if mode == "cue" else "",
+                                 check=src.check if mode == "check" else None)
+                   if valid and src is not None else None)
+        if current != body.artifact_id:
+            raise WikiConflict(CARD_CHANGED)
+
+
+def _right_today(events: Sequence[AspectEvent], page_round: bool, now: datetime,
+                 timezone: str) -> set[tuple[str, str, str]]:
+    """The page round and daily batch count positive evidence independently."""
+    start = day_start(now, timezone)
+    result = set()
+    for ev in events:
+        if not isinstance(ev, Observe) or not start <= ev.ts <= now:
+            continue
+        obs = ev.observation
+        if obs.polarity != "+" or obs.kind not in ("recall", "check"):
+            continue
+        parts = obs.evidence_ref.split(":", 3)
+        if len(parts) == 4 and parts[0] == "review" and _in_round(obs.evidence_ref) == page_round:
+            result.add((parts[1], parts[2], "cue" if obs.kind == "recall" else "check"))
+    return result
+
+
+def _in_round(ref: str) -> bool:
+    return ref.split(":", 3)[-1].startswith(f"{PAGE_ROUND_ID}_")
+
+
 def grade_review(repo: Repo, gw: CountingGateway | None, user_id: str, body: ReviewGradeIn, *,
-                 now: datetime, new_id: Ids) -> ReviewGradeOut:
+                 now: datetime, new_id: Ids, timezone: str = DEFAULT_TZ) -> ReviewGradeOut:
     """One answered card: a self-grade (recall evidence for each cell of the card, `cell` plus
     `cells`, one shared evidence_ref) or a check answer (check evidence on its one cell), then
     the K-change pass on the given page, else the current one. Unknown cell / page / section →
@@ -257,9 +326,13 @@ def grade_review(repo: Repo, gw: CountingGateway | None, user_id: str, body: Rev
         if rec.page is None or all(s.id != body.section_id for s in rec.page.outline.sections):
             raise LookupError(f"没有这一段：{body.section_id}")
         section = section_of(rec.page.outline, body.section_id)
-    if len(graded) > 1 and (body.grade is None or section is None
-                            or not set(graded) <= set(section.cells)):
+    if len(graded) > 1 and (body.grade is None or section is None):
         raise WikiInvalid("一张卡只能评这一段回想提示里的格子")
+    if section is not None and body.grade is not None and not set(graded) <= set(section.cells):
+        raise WikiInvalid("一张卡只能评这一段回想提示里的格子")
+    if rec is not None and section is not None:
+        _check_card(snap.state, user_id, rec.page_id, section.id,
+                    "check" if body.choice is not None else "cue", body)
     ref = (f"review:{body.page_id or '-'}:{body.section_id or '-'}:"
            f"{new_id(PAGE_ROUND_ID if body.page_round else 'rv')}")
     correct: bool | None = None
@@ -286,6 +359,11 @@ def grade_review(repo: Repo, gw: CountingGateway | None, user_id: str, body: Rev
         observations = [recall_observation(c, body.grade, ref) for c in graded]
         text = body.grade
         sig_text, outcome = GRADE_TEXT[body.grade], GRADE_OUTCOME[body.grade]
+    positive = any(o.polarity == "+" for o in observations)
+    if positive and rec is not None and section is not None:
+        card = (rec.page_id, section.id, "check" if body.choice is not None else "cue")
+        if card in _right_today(repo.aspect_events(user_id), body.page_round, now, timezone):
+            raise WikiConflict(ALREADY_RIGHT_TODAY, code="review_already_right")
     aspect = observation_events(observations, ts=now, new_id=new_id,
                                 note_text=lambda _o: text)
     k_after = apply_in_memory(snap, aspect)

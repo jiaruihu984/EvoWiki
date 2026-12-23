@@ -20,7 +20,7 @@ class SpecRegistry(Protocol):
                at: datetime, undo: bool = False, actor: str = "rsi") -> PolicyVersion:
         """Save `spec` (derived from version `spec.version`) as the next version; raises when the
         stored spec moved past `spec.version`. History is never rewritten: a rollback (`undo`) is a
-        new version too. `actor`: who makes the change (rule provenance contract §1.3; "rsi" unless
+        new version too. `actor`: who makes the change (rule provenance contract; "rsi" unless
         it is the user's own undo) — `rules.authority.RuleAuthorityError` when it may not."""
         ...
 

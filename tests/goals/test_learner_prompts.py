@@ -46,7 +46,7 @@ def captured(fn) -> str:
 
 
 def test_intake_carries_no_teaching_standard():
-    """intake@v15 (user ruling 2026-10-14): the planning questions are a page-writing rule,
+    """intake@v15: the planning questions are a page-writing rule,
     unrelated to decomposition; neither S1 nor an entered block's outline carries standard text."""
     only(blocks_prompt("我想学方差", ("我会算平均数",), []))     # S1
     p = intake_prompt("我想学方差", [], SCOPE)                 # the entered block's outline
@@ -65,7 +65,7 @@ def test_path_gets_path_order_overview_first_and_a_short_order_excerpt():
 
 def test_prompt_versions_were_bumped_and_verify_removed():
     v = JSON_PROMPT_VERSION
-    assert (v["goals.intake"], v["goals.path"]) == ("intake@v39", "path@v12")
-    assert "goals.ask" not in v                     # record_evidence in the turn (stage 3 T9)
+    assert (v["goals.intake"], v["goals.path"]) == ("intake@v40", "path@v13")
+    assert "goals.ask" not in v                     # record_evidence in the turn
     assert not set(REMOVED_PURPOSES) & set(v)
     assert "goals.diagnostic.verify" not in v and "goals.diagnostic.generate" not in v

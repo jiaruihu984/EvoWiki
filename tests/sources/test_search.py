@@ -10,7 +10,6 @@ from evowiki.sources.search import (
     bm25_hits,
     diagnose_search,
     lexical_sources,
-    phrase_hits,
     rrf,
     search_sources,
     tokenize,
@@ -101,7 +100,7 @@ def test_search_survives_symbol_only_chunks(pool):
         _seed(conn, "s9", "u1", texts)
         conn.commit()
     hits = search_sources(pool, "u1", "特征值", embedder=EMB, k=5)
-    assert {h.chunk_id for h in hits} == {"s9-c0", "s9-c1"}  # vector results kept
+    assert hits == []  # symbol-only chunks fall below the cosine threshold
 
 
 def test_vector_hits_skips_deleted_without_cascade(seeded):
@@ -172,17 +171,6 @@ def test_search_cache_reuses_index_and_invalidates_content(seeded, monkeypatch):
     assert changed.diagnostics.lexical_hits == 1
 
 
-def test_lexical_search_reuses_hybrid_cache_and_keeps_all_token_rule(seeded, monkeypatch):
-    diagnose_search(seeded, "u1", "特征值", embedder=EMB)
-    with seeded.connection() as conn:
-        chunks = store.chunks_of(conn, "u1", ["s1", "s2"])
-    expected = phrase_hits(chunks, ["特征值", "Hermitian imaginary"], k=20)
-
-    def no_reload(*args):
-        raise AssertionError("lexical search reloaded a warm corpus")
-
-    monkeypatch.setattr(store, "chunks_of", no_reload)
-    assert lexical_sources(seeded, "u1", ["特征值", "Hermitian imaginary"]) == expected
 
 
 def test_lexical_cache_is_bounded_by_entry_count(seeded, monkeypatch):
@@ -252,6 +240,8 @@ def test_search_version_rollback_and_vector_updates(seeded):
 def test_source_ids_filter(seeded):
     hits = search_sources(seeded, "u1", "Hermitian eigenvalues", embedder=EMB,
                           source_ids=["s1"], k=8)
+    assert hits == []
+    hits = search_sources(seeded, "u1", S1[1], embedder=EMB, source_ids=["s1"], k=8)
     assert hits and {h.source_id for h in hits} == {"s1"}
     with seeded.connection() as conn:
         v = vector_hits(conn, "u1", EMB.embed_query(S2[1]), source_ids=["s1"], k=8,
@@ -269,6 +259,8 @@ def test_deleted_source_not_found(seeded):
         store.soft_delete(conn, "u1", "s2", NOW)
         conn.commit()
     hits = search_sources(seeded, "u1", "Hermitian eigenvalues", embedder=EMB, k=8)
+    assert hits == []
+    hits = search_sources(seeded, "u1", S1[1], embedder=EMB, k=8)
     assert hits and all(h.source_id == "s1" for h in hits)
     assert search_sources(seeded, "u1", "Hermitian", embedder=EMB, source_ids=["s2"]) == []
 
@@ -307,37 +299,106 @@ def test_chunks_without_vectors_are_found_by_bm25_then_by_vector(pool, monkeypat
     assert [h.chunk_id for h in got] == ["s3-c1"]
     # The lexical cache stays warm across an embedding backfill.
     result = diagnose_search(pool, "u1", S1[1], embedder=EMB)
-    assert result.diagnostics.cache_hit and result.diagnostics.vector_hits == len(S1)
+    assert result.diagnostics.cache_hit and result.diagnostics.vector_hits == 1
 
 
 # --- tokenize once per call -------------------------------------------------------------------
 
 
-def _old_phrase_hits(chunks, phrases, *, k):
-    best = {}
-    for phrase in phrases:
-        need = set(tokenize(phrase))
-        if not need:
-            continue
-        for h in bm25_hits(chunks, phrase, k=len(chunks)):
-            if need <= set(tokenize(h.text)) and (
-                    h.chunk_id not in best or h.score > best[h.chunk_id].score):
-                best[h.chunk_id] = h
-    return sorted(best.values(), key=lambda h: (-h.score, h.chunk_id))[:k]
+def test_lexical_title_only_match_and_body_priority_controls(pool, monkeypatch):
+    """a unique term only in a source or section title must match on the lexical path
+    (no vector embedder needed), while body matches still rank ahead of title-only matches and
+    unrelated terms return empty."""
+    from dataclasses import replace
 
+    make_user(pool, "u1")
+    make_user(pool, "u2")
+    with pool.connection() as conn:
+        # s_title: "Photosynthesis" appears ONLY in source title, not in body
+        store.insert_source(conn, replace(_src("s_title", "u1"), title="Photosynthesis"),
+                            b"x", "text/markdown")
+        store.replace_sections(conn, "u1", "s_title", [SectionRow(
+            section_id="s_title-sec", source_id="s_title", parent_id=None, ord=0, depth=0,
+            title="Overview", page_from=1, page_to=1,
+            text="Plants convert sunlight into chemical energy.", tokens=10,
+            summary=None, read_by="text")])
+        store.put_chunks(conn, "u1", "s_title", [
+            ChunkRow("s_title-c0", "s_title-sec", "s_title", 0, 1,
+                     "Plants convert sunlight into chemical energy.")])
 
-def test_phrase_hits_same_as_per_phrase_retokenising_and_tokenises_each_text_once(monkeypatch):
-    from evowiki.sources import search as srch
-    chunks = _chunks("a", S1 + S2)
-    phrases = ["特征值", "矩阵", "real eigenvalues", "imaginary eigenvalues",
-               "real real eigenvalues", "不存在的词", "", "特征方程"]
-    expected = _old_phrase_hits(chunks, phrases, k=10)
-    calls = []
-    real = srch.tokenize
-    monkeypatch.setattr(srch, "tokenize", lambda t: (calls.append(t), real(t))[1])
-    got = srch.phrase_hits(chunks, phrases, k=10)
-    assert [(h.chunk_id, h.score) for h in got] == [(h.chunk_id, h.score) for h in expected]
-    assert got
-    texts = [c.text for c in chunks]
-    assert all(calls.count(t) == 1 for t in texts)              # each chunk text once
-    assert len(calls) == len(texts) + len(phrases)              # + one per phrase
+        # s_sec_title: "Chloroplast" appears ONLY in section heading (e.g. md heading stripped from text)
+        store.insert_source(conn, replace(_src("s_sec", "u1"), title="Leaf Anatomy"),
+                            b"x", "text/markdown")
+        store.replace_sections(conn, "u1", "s_sec", [SectionRow(
+            section_id="s_sec-sec", source_id="s_sec", parent_id=None, ord=0, depth=0,
+            title="Chloroplast", page_from=1, page_to=1,
+            text="Green organelle containing pigment membranes.", tokens=10,
+            summary=None, read_by="text")])
+        store.put_chunks(conn, "u1", "s_sec", [
+            ChunkRow("s_sec-c0", "s_sec-sec", "s_sec", 0, 1,
+                     "Green organelle containing pigment membranes.")])
+
+        # s_body: strong body match for Photosynthesis, unrelated title
+        store.insert_source(conn, replace(_src("s_body", "u1"), title="Biology Notes"),
+                            b"x", "text/markdown")
+        store.replace_sections(conn, "u1", "s_body", [SectionRow(
+            section_id="s_body-sec", source_id="s_body", parent_id=None, ord=0, depth=0,
+            title="Energy", page_from=1, page_to=1,
+            text="Photosynthesis converts light energy. Photosynthesis drives plant growth.",
+            tokens=12, summary=None, read_by="text")])
+        store.put_chunks(conn, "u1", "s_body", [
+            ChunkRow("s_body-c0", "s_body-sec", "s_body", 0, 1,
+                     "Photosynthesis converts light energy. Photosynthesis drives plant growth.")])
+
+        # s_other: completely unrelated
+        store.insert_source(conn, replace(_src("s_other", "u1"), title="Chemistry Notes"),
+                            b"x", "text/markdown")
+        store.replace_sections(conn, "u1", "s_other", [SectionRow(
+            section_id="s_other-sec", source_id="s_other", parent_id=None, ord=0, depth=0,
+            title="Acids", page_from=1, page_to=1,
+            text="Acids and bases react to form salt and water.", tokens=10,
+            summary=None, read_by="text")])
+        store.put_chunks(conn, "u1", "s_other", [
+            ChunkRow("s_other-c0", "s_other-sec", "s_other", 0, 1,
+                     "Acids and bases react to form salt and water.")])
+        conn.commit()
+
+    # 1. Title-only lexical match (no vector embedder)
+    title_only = lexical_sources(pool, "u1", ["Photosynthesis"], source_ids=["s_title"])
+    assert [h.source_id for h in title_only] == ["s_title"]
+    assert title_only[0].chunk_id == "s_title-c0"
+
+    # 2. Section-title-only lexical match (Markdown heading stripped from body)
+    sec_only = lexical_sources(pool, "u1", ["Chloroplast"], source_ids=["s_sec"])
+    assert [h.source_id for h in sec_only] == ["s_sec"]
+    assert sec_only[0].section_id == "s_sec-sec"
+
+    # 3. Controls: body match works; unrelated term returns empty
+    assert [h.source_id for h in lexical_sources(pool, "u1", ["Plants"], source_ids=["s_title"])] == ["s_title"]
+    assert lexical_sources(pool, "u1", ["QuantumMechanics"]) == []
+    assert lexical_sources(pool, "u2", ["Photosynthesis"]) == []
+
+    # 4. Ranking control: strong body match MUST rank ahead of title-only match, unrelated excluded
+    both = lexical_sources(pool, "u1", ["Photosynthesis"])
+    assert [h.source_id for h in both] == ["s_body", "s_title"]
+    assert both[0].score > both[1].score > 0
+
+    # 5. diagnose_search lexical path (no vectors, embed_query forbidden)
+    with monkeypatch.context() as m:
+        m.setattr(EMB, "embed_query", lambda _: pytest.fail("No indexed vector in this scope"))
+        res_only = diagnose_search(pool, "u1", "Photosynthesis", embedder=EMB, source_ids=["s_title"])
+        assert [h.source_id for h in res_only.hits] == ["s_title"]
+        res_all = diagnose_search(pool, "u1", "Photosynthesis", embedder=EMB)
+        assert [h.source_id for h in res_all.hits] == ["s_body", "s_title"]
+        assert diagnose_search(pool, "u1", "QuantumMechanics", embedder=EMB).hits == []
+
+    # 6. Title rename and soft-delete immediately reflect in lexical search
+    with pool.connection() as conn:
+        store.rename(conn, "u1", "s_title", "Botany Primer")
+        conn.commit()
+    assert lexical_sources(pool, "u1", ["Photosynthesis"], source_ids=["s_title"]) == []
+    assert [h.source_id for h in lexical_sources(pool, "u1", ["Botany"], source_ids=["s_title"])] == ["s_title"]
+    with pool.connection() as conn:
+        store.soft_delete(conn, "u1", "s_title", NOW)
+        conn.commit()
+    assert lexical_sources(pool, "u1", ["Botany"], source_ids=["s_title"]) == []

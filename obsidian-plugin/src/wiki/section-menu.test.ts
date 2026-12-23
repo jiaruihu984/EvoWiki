@@ -44,7 +44,13 @@ describe("noteHeadings", () => {
   });
 });
 
-describe("matchSection (R4.1)", () => {
+describe("matchSection", () => {
+  it("also names a 一行带过 section that is written under its own heading (several paragraphs)", async () => {
+    const { c } = await opened();
+    const st = withSections(c.state, (x) => (x.id === "s3" ? { ...x, role: "line" as const, heading: "多段一行带过", body: "第一段。\n\n第二段。" } : x));
+    expect(matchSection(st, { pageId: page(st).page.page_id, heading: "多段一行带过", ordinal: 0 })?.id).toBe("s3");
+  });
+
   it("matches the heading text the note writes, same-name headings in order; another page or no match → null", async () => {
     const { c } = await opened();
     const st = withSections(c.state, (x) => (x.id === "s3" ? { ...x, role: "compare" as const, heading: "z = ±1 是什么意思" } : x));

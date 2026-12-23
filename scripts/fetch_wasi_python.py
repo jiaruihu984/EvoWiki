@@ -35,7 +35,7 @@ PY = "python3.13"
 def _git(probe: Path, *args: str) -> str | None:
     try:
         out = subprocess.run(["git", "-C", str(probe), *args],
-                             capture_output=True, text=True, check=False)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     except FileNotFoundError:
         return None
     return out.stdout.strip() if out.returncode == 0 else None
@@ -141,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
             shutil.rmtree(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(wasm.parent, dest)
-        (dest / ".gitignore").write_text("*\n", encoding="utf-8")
+        (dest / ".gitignore").write_text("*\n", encoding="utf-8", errors="replace")
     print("byte-compiling the stdlib inside WASI")
     precompile(dest)
     print(f"installed CPython {VERSION} WASI at {dest}")

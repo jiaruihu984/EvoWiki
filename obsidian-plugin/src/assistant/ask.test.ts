@@ -12,7 +12,7 @@ import { applyEvent, newTurn, waitingAsk } from "./turn";
 import type { AskEvent, AssistantEvent, SessionOut } from "./types";
 
 const NOTE: Target = { kind: "note", path: "ML/PCA.md", conceptId: "pca", title: "PCA" };
-const JERRY: Identity = { server: "http://127.0.0.1:8000", user: "jerry" };
+const ROBIN: Identity = { server: "http://127.0.0.1:8000", user: "robin" };
 const ASK: AskEvent = { type: "ask", call_id: "c1", kind: "ask_user", payload: { question: "你学过线性代数吗？", options: ["学过", "没学过"] } };
 const done = (id: string): AssistantEvent =>
   ({ type: "done", message_id: id, tool_calls: 1, llm_calls: 1, cost_usd: null, attachments: [], session_attachments: [], stopped: false, confirmed: false });
@@ -23,7 +23,7 @@ const GOES_ON = (text: string) => ({ events: [{ type: "text_delta", text, at: 0 
 function rig(api: FakeAssistantApi) {
   const store: AssistantSessionStore = { get: () => null, set: () => Promise.resolve() };
   let n = 0;
-  return new AssistantController({ api, store, identity: () => JERRY, newId: () => `t${++n}` });
+  return new AssistantController({ api, store, identity: () => ROBIN, newId: () => `t${++n}` });
 }
 
 async function asked(api: FakeAssistantApi) {
@@ -117,7 +117,7 @@ describe("ask_user in the controller", () => {
 
   it("a reload shows the pending question from the session, still answerable", async () => {
     const api = new FakeAssistantApi();
-    const out: SessionOut = { gone_sources: [], session_id: "ses_old", page_id: null, recap: null, decisions: [], proposals: [], actions: [], messages: [
+    const out: SessionOut = { gone_sources: [], visuals: [], session_id: "ses_old", page_id: null, recap: null, decisions: [], proposals: [], actions: [], messages: [
       { message_id: "m1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "讲讲", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
       { message_id: "m2", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, text: "好。", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null,
         asks: [{ call_id: "c1", kind: "ask_user", payload: { question: "学过吗？", options: ["学过", "无"] }, status: "waiting" }] }] };
@@ -136,7 +136,7 @@ describe("ask_user in the controller", () => {
 
   it("a restored answered question is no longer answerable", async () => {
     const api = new FakeAssistantApi();
-    api.sessionOuts.set("ses_old", { gone_sources: [], session_id: "ses_old", page_id: null, recap: null, decisions: [], proposals: [], actions: [], messages: [
+    api.sessionOuts.set("ses_old", { gone_sources: [], visuals: [], session_id: "ses_old", page_id: null, recap: null, decisions: [], proposals: [], actions: [], messages: [
       { message_id: "m1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "讲讲", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
       { message_id: "m2", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, text: "好。", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null,
         asks: [{ call_id: "c1", kind: "ask_user", payload: { question: "学过吗？", options: [] }, status: "answered" }] },
@@ -164,6 +164,17 @@ const st = (c: Conversation): AssistantState =>
   ({ configured: true, active: NOTE, conv: c, focusTick: 0, history: HIST0, writes: new Map(), canAttach: true });
 
 describe("ask_user in the panel", () => {
+  it("formulas in the question, its pills, his answer and a quoted page question are drawn, never left as LaTeX", async () => {
+    const t = newTurn("t1", "$P(A)$ 吧", { text: "题目：已知 $P(A)>0$", heading: null, kind: "wrong_answer" });
+    applyEvent(t, { ...ASK, payload: { question: "$P(B\\mid A)$ 哪里卡住？", options: ["$P(A)$ 的读法"] } });
+    applyEvent(t, done("m_a"));
+    const r = new AssistantRenderer(actions(), hooks);
+    r.update(st(conv({ turns: [t], quote: t.quote })));
+    await new Promise((res) => setTimeout(res, 0));
+    for (const where of [".ew-amsg p", ".ew-sugg button", ".ew-ubub", ".ew-uquote", ".ew-qchip"])
+      expect(r.root.querySelectorAll(`${where} mjx-container`), where).toHaveLength(1);
+  });
+
   it("the question is the assistant's line, options are reply pills, the composer answers it like any message", () => {
     const t = newTurn("t1", "讲讲", null);
     applyEvent(t, { type: "text_delta", text: "先问一句。", at: 0 });

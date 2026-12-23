@@ -98,7 +98,7 @@ def test_real_split_entry_saves_concept_first_positions_before_saving_its_map(en
         GraphSaved,
         WikiEvent,
     )
-    from evowiki.wikiapp.goal import enter_region
+    from evowiki.wikiapp.goal.planning import enter_region
     from evowiki.wikiapp.llm import require
     from evowiki.wikiapp.node_split import split_node
     from evowiki.wikiapp.repo import Commit

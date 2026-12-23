@@ -1,9 +1,9 @@
-"""The L2 coder's tools over a `PatchWorkspace` (design §4; plan P3 T6). Names and semantics follow
+"""The L2 coder's tools over a `PatchWorkspace`. Names and semantics follow
 Claude Code (Read/Edit/Write/Glob/Grep) and SWE-agent's ACI; `outline` is stdlib `ast` (no
 tree-sitter dependency). Edits are action steps (idempotent on replay: the same text is written
 again); reads and `run_cmd` are read steps (their result is recorded and not re-run).
 
-`run_cmd` runs only the allowlisted argv shapes (`commands.parse`, ruling R4) through the sandbox
+`run_cmd` runs only the allowlisted argv shapes (`commands.parse`) through the sandbox
 `Runner` (Job Object, workspace-write), with the allowlist-built child env (no API keys, no dev
 DB). Test counts come from the junit file, never from screen output. Failures come back as error
 results, never exceptions."""

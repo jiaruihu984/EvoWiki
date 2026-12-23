@@ -21,8 +21,8 @@ const spec = (m: TeachModel): TeachSpecOut => {
 };
 const last = (api: FakeWikiApi) => api.calls[api.calls.length - 1];
 /** An exemplar set elsewhere (the assistant's 照这一页的写法写), before the section reads the spec. */
-const withExemplar = async (api: FakeWikiApi): Promise<void> => {
-  await api.addExemplar({ kind: "vault_note", ref: "Notes/写法.md", title: "写法", text: "先举例，再讲公式。" });
+const withExemplar = (api: FakeWikiApi): void => {
+  api.__seedExemplar({ kind: "vault_note", ref: "Notes/写法.md", title: "写法", text: "先举例，再讲公式。" });
   api.calls.length = 0;
 };
 
@@ -62,7 +62,7 @@ describe("TeachModel: reading", () => {
 describe("TeachModel: 样板页 删除", () => {
   it("DELETE with base_version, the returned spec shown (no GET); 404 → exemplarGone and a re-read", async () => {
     const { api, m } = rig();
-    await withExemplar(api);
+    withExemplar(api);
     await m.open();
     const id = spec(m).exemplars[0]!.exemplar_id;
     const v = spec(m).version;
@@ -78,7 +78,7 @@ describe("TeachModel: 样板页 删除", () => {
 
   it("409: re-read the spec and say so", async () => {
     const { api, m } = rig();
-    await withExemplar(api);
+    withExemplar(api);
     await m.open();
     api.failNext("deleteExemplar", new ApiError(409, "version"));
     await m.deleteExemplar(spec(m).exemplars[0]!.exemplar_id);
@@ -88,7 +88,7 @@ describe("TeachModel: 样板页 删除", () => {
 
   it("refused (422) → its own sentence; never the detail", async () => {
     const { api, m } = rig();
-    await withExemplar(api);
+    withExemplar(api);
     await m.open();
     api.failNext("deleteExemplar", new ApiError(422, "server detail"));
     await m.deleteExemplar(spec(m).exemplars[0]!.exemplar_id);
@@ -100,7 +100,7 @@ describe("TeachModel: 样板页 删除", () => {
     const { api, conn, m, setConfigured } = rig();
     await m.deleteExemplar("ex1");
     expect(m.state.note).toEqual({ text: TEACH_COPY.notReady, tone: "error" });
-    await withExemplar(api);
+    withExemplar(api);
     await m.open();
     api.calls.length = 0;
     conn.emit("offline");

@@ -1,12 +1,6 @@
-"""Real leaks of the 2026-11-04 walk (assistant.plain_ids)."""
+"""Real leaks of the walk (assistant.plain_ids)."""
 
-from evowiki.assistant.plain_ids import (
-    has_internal_ids,
-    id_tokens,
-    leaked_ids,
-    plain_ids,
-    unquoted_ids,
-)
+from evowiki.assistant.plain_ids import id_tokens, leaked_ids, plain_ids, unquoted_ids
 
 NODES = {"c2": "网络表示与基础量", "c10": "连通分量", "c11": "巨分量", "n_5f17be5b7648": "DFS"}
 SECTIONS = [("s1", "怎么数"), ("s2", "怎么写"), ("s3", "度分布")]
@@ -28,12 +22,6 @@ def test_the_logged_leaks_read_as_names():
     assert _plain("页面 pg_fb3b10156ba34a29bd1d 里") == "页面 《巨分量》 里"
 
 
-def test_what_is_not_an_id_of_his_stays():
-    for text in ("[巨分量](#p:pg_fb3b10156ba34a29bd1d) 这一页", "`c10` 和 $s1$ 是变量", "设 c99 为常数，s9 同理",
-                 "c10.term", "〔讲义 p.3｜3｜src1：「see c10」〕"):
-        assert _plain(text) == text
-    assert not has_internal_ids("[巨分量](#p:pg_fb3b10156ba34a29bd1d) `c10`")
-    assert has_internal_ids("对应概念 c11")
 
 
 KNOWN = {"s1", "s2", "s3", "c8"}

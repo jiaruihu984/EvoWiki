@@ -1,5 +1,5 @@
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import quotes_wrong_answer
+from evowiki.assistant.loop.context import quotes_wrong_answer
 from evowiki.assistant.tools.propose import _SHORTER
 from evowiki.assistant.turn_skills import _ABOUT_WAITING
 from evowiki.conversation.contracts import Selection

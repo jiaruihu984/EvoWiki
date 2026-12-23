@@ -1,4 +1,4 @@
-"""Watching applied harness changes (design 2026-10-21 §5.7, §6.2): the fixed anchor metrics before
+"""Watching applied harness changes: the fixed anchor metrics before
 vs after each change in force, an automatic rollback after two harmful looks in a row, and the
 lessons the outcome earns. No LLM call; `teach.cycle.RsiCycle.run` runs it at the start of every
 cycle with the harness loop on (through `round.HarnessRounds.observe`).
@@ -12,7 +12,7 @@ pending below MIN_EVENTS per side, Bonferroni over the metrics that can decide):
 - page_cost / page_latency: per page job (the deep write runs of one refine, which share the run id
   prefix before ":write:", harness replays left out), the summed `llm_call.cost` of its model
   steps / the wall time from its first round's start to its last round's end, lower is better.
-  These are the two anchor metrics §5.7 adds; `teach/anchors.py` belongs to the user, so they are
+  These are the two anchor metrics adds; `teach/anchors.py` belongs to the user, so they are
   defined here and go through its `rate_sampled` / `judge` unchanged. A job left out of them (a
   call without a price, a round not finished, rounds under two pack versions) is counted per side
   in `dropped` (on the result, the stored point and the lesson's evidence), never dropped silently.
@@ -25,7 +25,7 @@ population only): it starts at the later of the previous harness change (applied
 back) and the moment the pack version before this change became current (the last
 `harness_version` row before `applied_at`), so older drift never decides. Signals carry no run id,
 so they split by time alone; the round's trigger signals stay on the before side (the retired
-RSI-B outcome's rule). A signal on a page still written by the old pack (not yet rewritten on open, design §5.7's
+RSI-B outcome's rule). A signal on a page still written by the old pack (not yet rewritten on open's
 lazy rewrite) counts on the after side; with the rewrite on open this is a short lag, accepted.
 Page jobs split by pack version and their first round's start: after = started in the window with
 pack_version ≥ the change's version, before = started in the before window with an older version
@@ -45,7 +45,7 @@ A helpful verdict writes one `effective` lesson, the first time only. No verdict
 no_effect) writes no lesson. Each change is re-read under the user's harness lock and skipped
 unless it is still applied.
 
-Assistant changes (harness 3b follow-ups, #12; 助手回答评价): a change's metrics follow the agents
+Assistant changes (harness 3b follow-ups; 助手回答评价): a change's metrics follow the agents
 it touches (`diff.agents_touched`, `_metrics`). The page metrics above, which an assistant-only
 change cannot move, judge every change that touches the deep agent (and every code patch); a
 change that touches the assistant is judged by
@@ -62,7 +62,7 @@ pending until both sides have MIN_EVENTS, two harmful points in a row roll it ba
 `rated` wired (no session store) the metric has no data, so an assistant-only change stays
 pending. Its apply time bounds the windows of the changes around it as before.
 
-Code patches (harness 3b, Task 10): a forge patch a harness round evaluated (its `gate_ref` is a
+Code patches (harness 3b): a forge patch a harness round evaluated (its `gate_ref` is a
 `harness_gate` row of this user with subject "patch:<cid>") is watched the same way once it is
 `landed`: the after side starts at the forge supervisor's newest `land` event for it (no event
 yet: not watched this time) and ends at the next watched event (a change applied or another watched
@@ -88,6 +88,7 @@ from typing import Any, Literal
 from psycopg_pool import ConnectionPool
 
 from evowiki.agent.trace import REPLAY_RUN_PREFIX, REPLAY_TRIGGER
+from evowiki.contracts.h1_rules import FailedMutation
 from evowiki.forge.patch import land as forge_land
 from evowiki.harness import diff as diff_mod
 from evowiki.harness.change_source import undo_change
@@ -96,10 +97,11 @@ from evowiki.store import forge_patch as patch_store
 from evowiki.store import harness as pack_store
 from evowiki.store import harness_rsi, pinned
 from evowiki.store.db import fetch_all, fetch_one
+from evowiki.store.harness_rsi_ledger import HarnessRsiStore
 from evowiki.teach import anchors
 from evowiki.teach.contracts import AnchorDelta, AnchorMetric, OutcomeOut, Signal
 from evowiki.teach.layer2.outcomes import NOTE_AUTO_ROLLBACK, REACTION_KINDS
-from evowiki.teach.layer2.store import confirmed_harmful, due_for_point, is_new_point
+from evowiki.teach.layer2.store import confirmed_harmful
 from evowiki.teach.spec_registry import SpecRegistry
 
 log = logging.getLogger("evowiki.harness.observe")
@@ -128,6 +130,7 @@ class ObserveDeps:
     # user -> (answer time, 👎?) of every rated assistant answer (`signals.rated_answers`);
     # None: no session store, the assistant metric has no data
     rated: Callable[[str], Sequence[tuple[datetime, bool]]] | None = None
+    rsi_ledger: HarnessRsiStore | None = None  # records FailedMutation(L2_canary) on rollback
 
 
 @dataclass(frozen=True)
@@ -295,8 +298,16 @@ class _Sides:
     after: dict[AnchorMetric, list[float]]
     dropped: dict
 
-    def n_after(self) -> int:
-        return max((len(v) for v in self.after.values()), default=0)
+    def counts_after(self) -> dict[AnchorMetric, int]:
+        return {m: len(values) for m, values in self.after.items()}
+
+    def due_for_point(self, last: OutcomeOut | None) -> bool:
+        previous = {d.metric: d.n_after for d in last.deltas} if last else {}
+        for metric, count in self.counts_after().items():
+            old = previous.get(metric, 0)
+            if count >= anchors.MIN_EVENTS and (old < anchors.MIN_EVENTS or count - old >= anchors.MIN_EVENTS):
+                return True
+        return False
 
 
 def _rated_values(rated: Sequence[tuple[datetime, bool]], w: _Window, now: datetime
@@ -453,10 +464,8 @@ def _observe_one(user_id: str, subj: _Subject, w: _Window, signals: Sequence[Sig
         refused = bool(stored) and stored[-1].note == ROLLBACK_REFUSED
         sides = _sides(w, signals, jobs, trigger, now, rated, subj.metrics)
         new: OutcomeOut | None = None
-        if due_for_point(pts, sides.n_after()):
-            o = _outcome(cid, sides, now)
-            if is_new_point(pts[-1] if pts else None, o):
-                new = o
+        if sides.due_for_point(pts[-1] if pts else None):
+            new = _outcome(cid, sides, now)
         last = new or (pts[-1] if pts else None)
         dropped = sides.dropped if new is not None else (stored[-1].dropped if stored else {})
         if new is None and (refused or not confirmed_harmful(pts)):
@@ -498,9 +507,31 @@ def _observe_one(user_id: str, subj: _Subject, w: _Window, signals: Sequence[Sig
             return ObserveResult(cid, "harmful", res.deltas, point=res.point,
                                  lesson="harmful" if hid else res.lesson,
                                  note=BLOCKED.format(e=e), dropped=dropped, kind=kind)
-        return ObserveResult(cid, "harmful", res.deltas, point=res.point, rolled_back=True,
-                             lesson="harmful" if hid else res.lesson, note=ROLLED_BACK,
-                             dropped=dropped, kind=kind)
+    if deps.rsi_ledger is not None:
+        if kind == "patch":
+            eff_scope = f"patch:{cid}"
+        else:
+            ops_raw = (subj.change or {}).get("ops") or [] if isinstance(subj.change, Mapping) else []
+            eff_scope = (
+                str(ops_raw[0].get("name"))
+                if ops_raw and isinstance(ops_raw[0], Mapping)
+                else "H7.teaching_spec"
+            )
+        delta_note = "; ".join(f"{k}={v:+.3f}" for k, v in sorted(res.deltas.items()))
+        deps.rsi_ledger.record_failed_mutation(
+            user_id,
+            FailedMutation(
+                mutation_id=f"l2_obs_{cid}"[:80],
+                scope=eff_scope[:120],
+                summary=f"L2 canary rollback of {eff_scope} ({cid})"[:240],
+                failed_stage="L2_canary",
+                why=f"{ROLLED_BACK}（{delta_note}）"[:400] if delta_note else ROLLED_BACK,
+                created_at=now,
+            ),
+        )
+    return ObserveResult(cid, "harmful", res.deltas, point=res.point, rolled_back=True,
+                         lesson="harmful" if hid else res.lesson, note=ROLLED_BACK,
+                         dropped=dropped, kind=kind)
 
 
 def observe_changes(user_id: str, deps: ObserveDeps, *, now: datetime) -> list[ObserveResult]:

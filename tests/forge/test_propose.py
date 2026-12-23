@@ -3,7 +3,6 @@ from datetime import UTC, datetime
 
 import pytest
 
-from evowiki.content.models import Lang
 from evowiki.forge import switch
 from evowiki.forge.api import ForgeDeps, propose
 from evowiki.forge.models import (
@@ -17,6 +16,7 @@ from evowiki.forge.models import (
 )
 from evowiki.forge.sandbox import SandboxUnavailable
 from evowiki.llm.chat import ChatTurn, ToolCall
+from evowiki.schema import Lang
 from evowiki.store import forge as store
 from evowiki.store.users import UserRow, create_user
 from tests.forge.fakes import InProcessSandbox, ScriptedConverse, accounted_fake

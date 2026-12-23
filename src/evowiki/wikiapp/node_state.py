@@ -1,4 +1,4 @@
-"""A knowledge node's decomposition state (on-demand decomposition, spec 2026-10-28 §2.2).
+"""A knowledge node's decomposition state (on-demand decomposition).
 
 Two independent properties: `atomic` is stored on the knowledge node (`ConceptName.atomic`,
 shared by every goal), `expanded` is derived from the graph (the node has part_of children).
@@ -19,18 +19,21 @@ reading mode; both gone, their maps stay usable) is "learn": opening it plans it
 (goal._enter_members).
 Every "learn" node can still be split further (「继续拆细」, wikiapp.node_split). Pure functions."""
 
+import hashlib
+import json
 from collections.abc import Iterable, Mapping
 from typing import Literal
 
 from evowiki.belief.aspects import AspectKView
 from evowiki.goals.contracts import cell_id
+from evowiki.goals.page_fit import FIT_VERSION, PageFit
 from evowiki.goals.regions import LEARNED_BANDS, GoalMap, MapNode, covered
 from evowiki.wikiapp.events import ConceptName, ConceptsNamed
+from evowiki.wikiapp.page_version import page_text_fingerprint
 from evowiki.wikiapp.state import WikiState
 
 EnterKind = Literal["split", "children", "learn"]
-from evowiki.goals.page_fit import PageFit, fit_context
-from evowiki.wikiapp.page_version import page_text_fingerprint
+FIT_CONTEXT_VERSION = "page-fit-ctx@v6"
 
 
 def graph_children(state: WikiState, node_id: str) -> tuple[str, ...]:
@@ -80,14 +83,45 @@ def pages_elsewhere(state: WikiState, m: GoalMap, node_id: str) -> list[str]:
     return out
 
 
-def fit_key(m: GoalMap, node: MapNode) -> str:
-    return fit_context(m.goal, node.name, node.scope, m.limits)
+def node_definition(state: WikiState | None, node_id: str) -> str:
+    """Authoritative graph definition of `node_id` (empty when absent from graph)."""
+    if state is None:
+        return ""
+    rec = state.graph.node(node_id)
+    return rec.definition if rec is not None else ""
+
+
+def fit_key(
+    m: GoalMap,
+    node: MapNode,
+    state: WikiState | None = None,
+    *,
+    definition: str | None = None,
+) -> str:
+    """Unified foreground/background page-fit context fingerprint (v6: includes node definition)."""
+    defn = node_definition(state, node.id) if definition is None else definition
+    payload = json.dumps(
+        [FIT_VERSION, FIT_CONTEXT_VERSION, m.title or m.goal, node.name, defn, node.scope, list(m.limits)],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.blake2b(payload.encode("utf-8"), digest_size=8).hexdigest()
 
 
 def fit_current(state: WikiState, m: GoalMap, node: MapNode, fit: PageFit) -> bool:
-    """Does the judgement still hold: same page version, same goal context, same way of judging."""
+    """Does the judgement still hold: same map/node, non-archived goal, non-trashed live page with
+    body, same title+text fingerprint, same goal context (including node definition) and fit version."""
+    if fit.map_id != m.map_id or fit.node_id != node.id:
+        return False
+    if getattr(m, "archived", False):
+        return False
+    gs = state.goal_settings.get(m.map_id)
+    if gs is not None and gs.archived:
+        return False
+    if fit.page_id in state.trashed_pages:
+        return False
     rec = state.pages.get(fit.page_id)
-    return rec is not None and rec.has_body and fit.fresh(page_text_fingerprint(rec), fit_key(m, node))
+    return rec is not None and rec.has_body and fit.fresh(page_text_fingerprint(rec), fit_key(m, node, state))
 
 
 def live_page(state: WikiState, m: GoalMap, n: MapNode) -> str | None:
@@ -195,12 +229,14 @@ def grid_missed(state: WikiState, m: GoalMap, kv: AspectKView) -> frozenset[str]
     return frozenset(out)
 
 
-def grid_known(state: WikiState, m: GoalMap) -> frozenset[str]:
-    """Blocks the opening diagnosis showed he knows (user ruling 2026-10-29: 「算会，跳过（和 demo 一致）」): marked
+def grid_known(state: WikiState, m: GoalMap, kv: AspectKView | None = None) -> frozenset[str]:
+    """Blocks the opening diagnosis showed he knows (: 「算会，跳过（和 demo 一致）」): marked
     掌握 (know) on the 摸底 grid and every quiz of that diagnosis on the block or its points answered right — at
     least one. Such a block counts as known as a whole (shown 掌握, skipped by next_region) whatever K says of
     its other cells; a wrong answer or 不知道, a 熟悉 mark, or no quiz leaves it to K. Read from the recorded draft
-    (its grid marks and answered rounds), never stored apart."""
+    (its grid marks and answered rounds), never stored apart. With `kv` (K now) it holds only while K has not
+    taken it back since: a cell of the block he said 不会 (`declared` dont) or one forgetting has taken down
+    (`AspectKView.decayed`) ends it, and K is what shows again."""
     d = next((d for d in reversed(list(state.drafts.values()))
               if d.map_id == m.map_id and d.region_id is None and d.rough), None)
     if d is None:
@@ -213,6 +249,16 @@ def grid_known(state: WikiState, m: GoalMap) -> frozenset[str]:
         inside = set(covered(m, n))
         got = [(q, a) for r in d.rounds for q, a in zip(r.questions, r.answers or (), strict=False)
                if q.kind == "quiz" and (q.node or "") in inside]
-        if got and all(a == q.answer for q, a in got):
+        if got and all(a == q.answer for q, a in got) and not (kv is not None and _taken_back(inside, kv)):
             out.add(b)
     return frozenset(out)
+
+
+def _taken_back(concepts: Iterable[str], kv: AspectKView) -> bool:
+    """A cell of these concepts said 不会, or decayed (forgetting / relearning) below what its evidence reads."""
+    for c in concepts:
+        for a in kv.aspects(c):
+            x = cell_id(c, a)
+            if kv.cell(x).declared == "dont" or kv.decayed(x):
+                return True
+    return False

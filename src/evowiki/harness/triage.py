@@ -49,7 +49,8 @@ def worth_a_round(remarks: Sequence[str], gateway: Gateway, user_id: str, *,
                      prompt=triage_prompt(remarks),
                      params={'source_user_id': user_id, 'source_nodes': list(source_nodes)})
     try:
-        out, _ = gateway.call("generator", req, TriageOut, account=Account(user_id=user_id, group="rsi"))
+        acct = Account(user_id=user_id, group="rsi") if getattr(gateway, "metered", True) else None
+        out, _ = gateway.call("generator", req, TriageOut, account=acct)
     except Exception:  # broad on purpose: a background tick; no round is the safe end
         log.exception("the light review of %s failed", user_id)
         if strict:

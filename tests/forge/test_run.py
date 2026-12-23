@@ -6,13 +6,13 @@ import pytest
 
 from evowiki.agent import durable
 from evowiki.agent.tools import ToolContext, ToolResult, ToolSpec
-from evowiki.content.models import Lang
 from evowiki.forge import optin, registry, switch
 from evowiki.forge import run as forge_run
 from evowiki.forge.registry import SandboxedTool
 from evowiki.forge.run import ForgeRuntime
 from evowiki.llm.usage import Account
 from evowiki.retrieval.embed import HashingEmbedder
+from evowiki.schema import Lang
 from evowiki.store import forge as store
 from evowiki.store.users import UserRow, create_user
 from tests.forge.fakes import InProcessSandbox
@@ -240,7 +240,7 @@ def test_request_tool_refuses_builtin_names_and_bad_args(pool, users):
 
 def test_request_tool_with_host_tools_is_refused_before_any_model_call(pool, users):
     """Model-written examples carry no host recordings: a data-reading tool would always fail its
-    build after the coder was paid, so request_tool forges pure tools only (spec §11)."""
+    build after the coder was paid, so request_tool forges pure tools only."""
     request_on(pool)
     gw = Gw()
     run = pin(runtime(pool, gw))
@@ -367,3 +367,22 @@ def test_collision_with_an_actual_builtin_the_static_list_misses_fails_closed(po
     assert any("collide" in r.message for r in caplog.records)
     assert names(run.tools([ReadPage()], CTX)) == ["mark_source_use", "call_tool",
                                                    "request_tool"]
+
+
+def test_builtin_call_tool_coexists_with_forged_tools_instead_of_returning_empty(pool, users):
+    """when built-ins already include the unified `call_tool`, ForgeRun.tools omits its
+    duplicate CallToolTool without wiping out first-class forged tools, find_tool, or request_tool."""
+    from evowiki.agent.catalog import UnifiedCallTool
+
+    live(pool, "fc_a", "double", DOUBLE, title="翻倍")
+    request_on(pool)
+    run = pin(runtime(pool))
+    tools = run.tools([ReadPage(), UnifiedCallTool()], CTX)
+    assert names(tools) == ["double", "request_tool"]
+    assert "double" in run.reachable
+    # Legacy args and new arguments both work on CallToolTool; conflicting ones are rejected
+    standalone = run.tools([ReadPage()], CTX)
+    ct = next(t for t in standalone if t.spec.name == "call_tool")
+    assert json.loads(ct.run({"name": "double", "arguments": {"n": 6}}, CTX).content) == {"n": 12}
+    assert json.loads(ct.run({"name": "double", "args": {"n": 6}}, CTX).content) == {"n": 12}
+    assert ct.run({"name": "double", "arguments": {"n": 6}, "args": {"n": 7}}, CTX).error is not None

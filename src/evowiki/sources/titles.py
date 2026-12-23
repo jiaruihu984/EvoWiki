@@ -1,6 +1,5 @@
 """A material's title: the title the user gave; else, for a PDF, its own title (metadata Title, else
-a first top-level bookmark that looks like a title: `parse_pdf.pdf_title`, follow-up B
-2026-10-22); else an arXiv url's title from the API (`sources.arxiv`); else the first heading the
+a first top-level bookmark that looks like a title: `parse_pdf.pdf_title`, follow-up B); else an arXiv url's title from the API (`sources.arxiv`); else the first heading the
 layout parse read (`importer`); else the uploaded file's name or the url, where a PDF's metadata
 Title still stands in when that name is generic (empty, a hash, 「untitled」, 「document」 …). Every
 title is cleaned (control characters out, whitespace collapsed, at most TITLE_MAX characters),
@@ -27,6 +26,7 @@ def clean_title(text: str | None) -> str:
     to TITLE_MAX characters."""
     s = "".join(" " if c.isspace() else c for c in (text or "")
                 if c.isspace() or unicodedata.category(c) not in ("Cc", "Cf"))
+    s = s.translate(str.maketrans("｜〔〕", "|()"))
     return re.sub(r" {2,}", " ", s).strip()[:TITLE_MAX].strip()
 
 

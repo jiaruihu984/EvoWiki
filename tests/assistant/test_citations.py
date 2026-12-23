@@ -7,10 +7,10 @@ import pytest
 
 from evowiki.assistant.citations import HeldSink, MemoryCitations, TurnCitations, _chat_source
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import run_turn
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.conversation.session import fold as fold_session
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, DocPart, memory_fenced
-from evowiki.llm.providers import ProviderTransientError
+from evowiki.llm.providers.base import ProviderTransientError
 from evowiki.llm.scripted import ScriptedStreamFailure
 from evowiki.sources.chat_cite import (
     ChatSource,
@@ -172,7 +172,6 @@ def page_image(source_id="src_a", page=5):
 
 @pytest.mark.parametrize("route,pages,section_only", [
     ("anthropic", None, False),  # imported photo: unpaged, stored image read is page 1
-    ("deepseek", None, False),   # eyes receives the same attachment through the hand-off
     ("anthropic", None, True),   # its words are available in the material text only
     ("anthropic", 1, False),     # a material represented as paged must match page 1
 ])
@@ -192,12 +191,8 @@ def test_a_photo_turn_checks_only_the_shown_material(tmp_path, route, pages, sec
     missing = "这句原文没有写在板书上"
     marks = f"〔课堂板书{page}：「{DENSITY}」〕〔实验记录{page}：「{DENSITY}」〕〔课堂板书{page}：「{missing}」〕"
     script = [ChatTurn(text=marks)]
-    deps, direct, eyes = setup(tmp_path, [(a, png()) for a in contents], route=route,
-                               script=script if route == "anthropic" else (),
-                               eyes=script if route == "deepseek" else None)
+    deps, _direct, _ = setup(tmp_path, [(a, png()) for a in contents], route=route, script=script)
     events = turn(replace(deps, citations=catalog), ids=("photo",))
-    if eyes is not None:
-        assert len(eyes.chat_calls) == 1 and not direct.chat_calls
     expected = (f"〔课堂板书｜photo：「{DENSITY}」〕〔实验记录｜未核对：「{DENSITY}」〕" if pages is None else
                 f"〔课堂板书 p.1｜1｜photo：「{DENSITY}」〕〔实验记录 p.1｜1｜此前读取｜other：「{DENSITY}」〕")
     assert events[-1].type == "done"

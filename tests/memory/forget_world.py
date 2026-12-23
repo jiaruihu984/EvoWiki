@@ -57,7 +57,7 @@ class FakeSpec:
     def items_from_session(self, user_id, session_id):
         return SessionPrefs(rules=(RuleRow("si1", "先给例子再讲定义", "user"),))
 
-    def redact_session_evidence(self, conn, user_id, session_id, *, request_id):
+    def redact_session_evidence(self, conn, user_id, session_id, *, request_id, revoked_rule_ids, quotes):
         conn.execute("select evowiki_forget_note(%s, 'preferences.fake', 0)", (request_id,))
         self.redacted.append(session_id)
         return {}

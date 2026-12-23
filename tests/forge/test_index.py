@@ -1,9 +1,9 @@
 from datetime import UTC, datetime
 
-from evowiki.content.models import Lang
 from evowiki.forge import index
 from evowiki.forge.registry import ForgedTool
 from evowiki.retrieval.embed import HashingEmbedder
+from evowiki.schema import Lang
 from evowiki.store import forge as store
 from evowiki.store.users import UserRow, create_user
 

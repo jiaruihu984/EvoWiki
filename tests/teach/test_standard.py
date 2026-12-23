@@ -26,7 +26,6 @@ def test_checklist_ids_are_unique_and_the_self_check_section_lists_them():
     assert ids == ["accuracy", "coverage", "fits_learner", "coherence", "useful", "structure"]
     sc = section("self_check")
     assert all(f"{c.id}. {c.text}" in sc for c in CHECKLIST)
-    assert standard.checklist_text(("coherence",)).startswith("coherence.")
 
 
 def test_the_standard_covers_the_users_rules_and_nothing_private():
@@ -42,14 +41,14 @@ def test_the_standard_covers_the_users_rules_and_nothing_private():
                  "〔资料名 p.页码：「原文片段」〕", "⟦和资料不同：", "资料原话：「", "不编页码",
                  "不把有问题的说法当成事实来教",
                  "限定和分寸", "带读页", "逐句讲",
-                 # v11: citations only in section text (final review #16)
+                 # v11: citations only in section text
                  "出处只标在小节正文里，不写进 EvoUI 块和互动组件",
-                 # v12: live run 2026-10-21 (later extension, count claims, prerequisite links)
+                 # v12: live run (later extension, count claims, prerequisite links)
                  "资料后面才讲的扩展或变体", "不要当成这一页的主模型",
                  "说了数目（「四句话」「三个步骤」），后面逐条讲的就是这么多条",
                  "链接到讲它的那一页（路径里补过的前置页）"):
         assert must in full, must
-    assert not any(p in full for p in ("Jerry", "Zotero", "Ingestion Log", "Ctrl+Enter",
+    assert not any(p in full for p in ("Robin", "Zotero", "Ingestion Log", "Ctrl+Enter",
                                        "embedded-html", "Obsidian"))
     assert standard.STANDARD_VERSION == "standard@v17"
     assert {"language", "personal_examples", "feedback_split", "sources",
@@ -66,6 +65,6 @@ def test_excerpt_is_the_marker_plus_the_first_lines():
 
 def test_v8_does_not_compress_pages():
     """standard@v8: notebook-style code with only the teaching lines; no page-length cap."""
-    assert "一页的量有限" not in standard.checklist_text()
+    assert "一页的量有限" not in " ".join(c.text for c in CHECKLIST)
     trace = standard.section("step_trace")
     assert "只展示与当前知识有关的细节" in trace and "独立运行" not in trace

@@ -133,7 +133,7 @@ def test_roundtrip():
 
 
 def test_relation_layers_recommended_and_verified():
-    """Relation layers (2026-10-14): `recommended` is its own kind (never a cycle refusal: it is
+    """Relation layers: `recommended` is its own kind (never a cycle refusal: it is
     only an ordering hint); every relation carries `verified` (default False)."""
     graph = NodeGraph.of([n(i) for i in "abc"], [
         Relation(kind="prerequisite", src="a", dst="b", verified=True),

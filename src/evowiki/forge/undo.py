@@ -1,4 +1,4 @@
-"""Forged tools in the change list (track H, design 2026-10-22 §6.1, §6.3). `changes` gives the
+"""Forged tools in the change list. `changes` gives the
 rows the harness change list shows; `undo` rolls one back. Text is plain Chinese for the learner:
 no internal words.
 
@@ -94,12 +94,11 @@ def undo(conn: psycopg.Connection, user_id: str, change_id: str, *, by: str = "u
     return None
 
 
-# --- L2 patches: rows `forgep:<candidate_id>` (plan P3 T12; review mode, ruling 2026-10-23) ------
+# --- L2 patches: rows `forgep:<candidate_id>` (review mode) ------
 PATCH_PREFIX = "forgep:"
-# patch state -> (row status, line prefix). Every built patch is listed: under review it waits for
+# patch state -> (row status, line prefix). Every reviewed patch is listed: under review it waits for
 # the user (approve / discard), approved it waits for the supervisor, landed it can be undone.
 _PATCH_ROWS: dict[str, tuple[str, str]] = {
-    "built": ("awaiting_user", "等你审阅的代码改动"),
     "awaiting_approval": ("awaiting_user", "等你审阅的代码改动"),
     "queued": ("personal_accepted", "已批准、还没生效的代码改动"),
     "landed": ("personal_accepted", "修改了代码"),
@@ -113,8 +112,8 @@ DISCARDED_LINE = "没采用的代码改动"
 
 
 def patch_changes(conn: psycopg.Connection, user_id: str) -> list[dict[str, Any]]:
-    """Every built patch, newest first. A patch is global in effect, so every user sees every row
-    (and may decide or undo it). `status`: awaiting_user (built / awaiting_approval: the user
+    """Every reviewed patch, newest first. A patch is global in effect, so every user sees every row
+    (and may decide or undo it). `status`: awaiting_user (awaiting_approval: the user
     approves or discards), personal_accepted (queued or landed), rejected (the user discarded it),
     rolled_back (reverted, withdrawn, canary failed; revert_queued too: the learner asked, the
     supervisor acts at the next idle). `can_undo` only for a landed patch."""

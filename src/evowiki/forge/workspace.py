@@ -1,4 +1,4 @@
-"""The coder's workspace: an immutable in-memory dict of files (design 2026-10-22 §6.2). Every
+"""The coder's workspace: an immutable in-memory dict of files. Every
 change returns a new `Workspace`; nothing touches disk. Names, sizes and Python syntax are checked
 on every write so a bad edit never lands (SWE-agent ACI: syntax-checked edits, capped search,
 explicit empty result). Pure: no IO."""

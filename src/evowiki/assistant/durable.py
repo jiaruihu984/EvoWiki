@@ -1,4 +1,4 @@
-"""Durable ports for one reading-assistant turn (B1c, spec 2026-10-14 §1–§2): the turn generator
+"""Durable ports for one reading-assistant turn (B1c): the turn generator
 `loop.run_turn` is the workflow body unchanged; everything it reads or writes outside the gateway
 and the loop's tool steps goes through a port whose calls are recorded steps inside a durable
 workflow and plain calls outside one (`agent.durable`).
@@ -38,7 +38,7 @@ from evowiki.assistant.attachments import (
     TextMode,
     digested,
 )
-from evowiki.assistant.loop import TurnDeps
+from evowiki.assistant.loop.context import TurnDeps
 from evowiki.assistant.ports import AssistantData, PageView
 from evowiki.conversation.session import Entry, EntryType, SessionInfo, SessionStore
 from evowiki.goals.context import PageDigest
@@ -113,10 +113,6 @@ class DurableAssistantData:
     def k_text(self, user_id: str, concept_ids: Sequence[str]) -> str:
         return durable.step("assistant.data.k_text",
                             lambda: self._inner.k_text(user_id, concept_ids))
-
-    def guidelines(self, user_id: str) -> Sequence[str]:
-        return durable.step("assistant.data.guidelines",
-                            lambda: list(self._inner.guidelines(user_id)))
 
     def language(self, user_id: str) -> Language:
         return durable.step("assistant.data.language", lambda: self._inner.language(user_id))

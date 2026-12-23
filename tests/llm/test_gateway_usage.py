@@ -1,4 +1,4 @@
-"""Gateway.call(account=...) metering (plan rev 3.2 §9.4)."""
+"""Gateway.call(account=...) metering."""
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -9,7 +9,7 @@ from evowiki.llm.gateway import Gateway, LLMParseError, MissingRecordingError
 from evowiki.llm.log import AttemptLog, CallLog
 from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef, ProviderResponse
 from evowiki.llm.prices import Price, PriceTable
-from evowiki.llm.providers import ProviderEmptyOutputError
+from evowiki.llm.providers.base import ProviderEmptyOutputError
 from evowiki.llm.scripted import ScriptedProvider
 from evowiki.llm.usage import Account, BudgetExceededError, Usage
 from evowiki.llm.usage_control import UsageControl
@@ -67,11 +67,11 @@ class TokenProvider:
                                 input_tokens=1000, output_tokens=200)
 
 
-def _gw(tmp_path, provider, meter, *, tiers=None, mode="record", log=None):
+def _gw(tmp_path, provider, meter, *, area_defaults=None, mode="record", log=None):
     return Gateway(GOOD, log or CallLog(tmp_path / "calls.jsonl"), mode=mode,
                    providers={"gen": provider, "ver": TokenProvider([])},
                    clock=lambda: T0, attempts=AttemptLog(tmp_path / "att.jsonl"),
-                   usage=UsageControl(meter, PRICES, tier_configs=tiers))
+                   usage=UsageControl(meter, PRICES, area_defaults=area_defaults))
 
 
 def test_no_account_is_byte_identical_and_never_meters(tmp_path, monkeypatch):
@@ -91,8 +91,8 @@ def test_no_account_is_byte_identical_and_never_meters(tmp_path, monkeypatch):
     metered = Gateway(GOOD, CallLog(metered_dir / "c.jsonl"), mode="record",
                       providers=providers(), clock=lambda: T0,
                       attempts=AttemptLog(metered_dir / "a.jsonl"),
-                      usage=UsageControl(meter, PRICES, tier_configs={"fast": FAST,
-                                                                      "good": GOOD}))
+                      usage=UsageControl(meter, PRICES, area_defaults={"background": FAST,
+                                                                       "page": GOOD}))
     outs = []
     for gw in (plain, metered):
         outs.append([gw.call("generator", _req(), Answer), gw.call("generator", _req(), Answer),
@@ -190,9 +190,9 @@ def test_unreachable_provider_is_not_billed(tmp_path):
     assert meter.records() == []
 
 
-def test_tier_picks_the_model(tmp_path):
+def test_area_default_picks_the_model(tmp_path):
     meter, p = SpyMeter(), TokenProvider(['{"value": 1}', '{"value": 2}'])
-    gw = _gw(tmp_path, p, meter, tiers={"fast": FAST, "good": GOOD})
+    gw = _gw(tmp_path, p, meter, area_defaults={"background": FAST, "page": GOOD})
     _, fast_call = gw.call("generator", _req(), Answer, account=CURATOR)
     _, good_call = gw.call("generator", _req(), Answer, account=PAGE)
     assert p.models == ["g-fast", "g-1"]
@@ -201,12 +201,18 @@ def test_tier_picks_the_model(tmp_path):
                                                          pytest.approx(0.0014)]
 
 
-def test_tier_follows_the_request_purpose(tmp_path):
-    meter, p = SpyMeter(), TokenProvider(['{"value": 1}', '{"value": 2}'])
-    gw = _gw(tmp_path, p, meter, tiers={"fast": FAST, "good": GOOD})
-    gw.call("generator", _req(purpose="graph.group_naming"), Answer, account=CURATOR)   # purpose: good
-    gw.call("generator", _req(purpose="sources.toc"), Answer, account=PAGE)     # purpose: fast
-    assert p.models == ["g-1", "g-fast"]
+def test_area_defaults_route_strictly_by_account_area(tmp_path):
+    meter, p = SpyMeter(), TokenProvider(['{"value": 1}', '{"value": 2}', '{"value": 3}'])
+    gw = Gateway(GOOD, CallLog(tmp_path / "calls.jsonl"), mode="record",
+                 providers={"gen": p, "ver": TokenProvider([])},
+                 clock=lambda: T0, attempts=AttemptLog(tmp_path / "att.jsonl"),
+                 usage=UsageControl(meter, PRICES,
+                                    area_defaults={"page": GOOD, "assistant": GOOD,
+                                                   "background": FAST}))
+    gw.call("generator", _req(purpose="goals.path"), Answer, account=PAGE)
+    gw.call("generator", _req(purpose="sources.toc"), Answer, account=PAGE)
+    gw.call("generator", _req(purpose="assistant.compact"), Answer, account=CURATOR)
+    assert p.models == ["g-1", "g-1", "g-fast"]
 
 
 class CacheProvider:

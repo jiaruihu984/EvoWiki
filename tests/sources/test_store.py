@@ -54,6 +54,22 @@ def test_insert_get_list_and_isolation(db):
     assert store.get_file(db, "u1", "s1") == (b"abc", "application/pdf")
 
 
+def test_get_sources_batch_respects_user_and_soft_delete(db):
+    store.insert_source(db, _src("s1", "u1", sha="a1", title="一"), b"a", "application/pdf")
+    store.insert_source(db, _src("s2", "u1", sha="a2", title="二"), b"b", "application/pdf")
+    store.insert_source(db, _src("s3", "u1", sha="a3", title="三"), b"c", "application/pdf")
+    store.insert_source(db, _src("s4", "u2", sha="a4", title="他"), b"d", "application/pdf")
+    store.soft_delete(db, "u1", "s3", NOW)
+
+    assert store.get_sources(db, "u1", []) == {}
+    got = store.get_sources(db, "u1", ["s2", "s1", "s2", "s3", "s4", "missing"])
+    assert set(got) == {"s1", "s2"}
+    assert got["s1"].title == "一" and got["s2"].title == "二"
+    with_del = store.get_sources(db, "u1", ["s1", "s3", "s4"], include_deleted=True)
+    assert set(with_del) == {"s1", "s3"} and with_del["s3"].deleted_at == NOW
+    assert store.get_sources(db, "u2", ["s1", "s4"]) == {"s4": store.get_source(db, "u2", "s4")}
+
+
 def test_find_by_sha_skips_failed_and_deleted(db):
     store.insert_source(db, _src("s1", sha="h"), b"a", "x/y")
     assert store.find_by_sha(db, "u1", "h").source_id == "s1"

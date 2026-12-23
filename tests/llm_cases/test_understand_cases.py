@@ -2,7 +2,7 @@
 feedback and returns a reading + aspects (each: issue 问题 kept apart from action 改法) + page plan +
 missing concepts + style proposal.
 
-Information flow (the product specification), rule OWN_WORDS: the
+Information flow, rule OWN_WORDS: the
 call works only from the user's own words (verbatim), the chips they picked (their labels) and the
 page — its sections (id, heading, opening), its and its path's concepts, K's bands for them, the
 teaching rules in force on it and the component library it may pick from. No template: the prompt
@@ -90,7 +90,7 @@ def test_prompt_separates_issue_from_action_and_allows_several_aspects():
     assert "一条反馈可以同时说几件事" in p and "「问题」和「改法」分开写" in p
     assert "quote 原样抄他的原话片段" in p and "不要把改法写进问题里" in p
     assert '"aspects": [{"aspect"' in p and f"aspects 最多 {MAX_ASPECTS} 条" in p
-    assert PROMPT_VERSION == "feedback-understand@v16"
+    assert PROMPT_VERSION == "feedback-understand@v17"
 
 
 def test_prompt_says_no_template_and_carries_no_canned_reading():

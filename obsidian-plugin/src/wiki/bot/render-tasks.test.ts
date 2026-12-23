@@ -11,7 +11,7 @@ afterEach(() => { document.body.replaceChildren(); });
 
 const ready = { kind: "ready" } as const;
 const item = (cell: string): ReviewItemOut => ({
-  card_id: `card-${cell}`, cell, cells: [cell], concept_id: "c1", concept_name: "均值", aspect: "procedure", band: "likely", mode: "cue",
+  card_id: cell, cell, cells: [cell], concept_id: "c1", concept_name: "均值", aspect: "procedure", band: "likely", mode: "cue",
   page_id: "p1", page_title: "页一", section_id: "s1", heading: `小节${cell}`, cue: `线索${cell}`, answer: "", check: null, recall_now: 0.5, exam: false,
   days_to_threshold: -1, in_goal: true, artifact_id: null });
 const sugg = (id: string, kind: string, over: Partial<SuggestionOut> = {}): SuggestionOut => ({

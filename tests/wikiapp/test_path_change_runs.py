@@ -10,18 +10,14 @@ import pytest
 from evowiki.goals.path_edit import MoveEdit, RemoveEdit, SkipEdit
 from evowiki.wikiapp import path_order
 from evowiki.wikiapp.events import PageRewriteFailed, PageSaved, PathSaved, WikiEvent, WriteMark
-from evowiki.wikiapp.path_edits import (
-    commit_path_edit,
-    edit_path,
-    off_path_changed,
-    on_path_changed,
-)
+from evowiki.wikiapp.path_edits import edit_path, off_path_changed, on_path_changed
 from evowiki.wikiapp.paths import next_path_page
 from evowiki.wikiapp.refine_apply import path_context
 from evowiki.wikiapp.repo import Commit
 from evowiki.wikiapp.stale import RETRY_AFTER, reorder_due, reorder_stale, rewrite_due
 from evowiki.wikiapp.wiki_schemas import PathRemoveIn
 from evowiki.wikiapp.write_queue import predecessors_changed
+from tests.wikiapp.drive import commit_path_edit
 from tests.wikiapp.test_k1_replay import PAGE1, PAGE2, PAGE3
 from tests.wikiapp.test_write_queue import NOW, build, no_idle, script_page, world  # noqa: F401
 

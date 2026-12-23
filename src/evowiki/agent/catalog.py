@@ -1,5 +1,5 @@
 """The assistant's Skill catalog: the method text it loads on demand, and the tools that come
-with it (design A4, B2; stage 3 T2/T3). The page writer's skills (write-page: entry text,
+with it. The page writer's skills (write-page: entry text,
 references with includes) are read by `agent.skills`; both live under `src/evowiki/skills/`.
 Unifying the two loaders is a follow-up (whoever merged first owns the loader: the writer's).
 
@@ -11,9 +11,9 @@ A Skill is a directory `skills/<key>/` with a `SKILL.md` (YAML frontmatter + the
     name: 目标规划               # the catalog's name
     when: 想学新东西、改分块…    # the catalog's one line
     order: 10                   # catalog order (tool order follows it: stable request prefixes)
-    tools: [new_goal, ...]      # registered once the Skill is loaded
+    tools: [new_goal,...]      # registered once the Skill is loaded
     refs:                       # references/<name>.md; tools registered once it is read
-      graph: {when: 改图谱时, tools: [read_graph, ...]}
+      graph: {when: 改图谱时, tools: [read_graph,...]}
     turn_rule: wrong-answer     # optional: a reference placed in the user message of a turn whose
     ---                         #   code signal holds (the loop decides; BRIDGE)
     rules…
@@ -34,6 +34,7 @@ Skills are active is derived from logged results, never from mutable state outsi
 list of tool names a request offers."""
 
 import hashlib
+import json
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -44,7 +45,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from evowiki.agent.tool_helpers import fail, run_guarded, spec
-from evowiki.agent.tools import ToolContext, ToolResult
+from evowiki.agent.tools import Tool, ToolContext, ToolResult
 
 SKILLS_ROOT = Path(__file__).resolve().parent.parent / "skills"
 SKILL_FILE = "SKILL.md"
@@ -54,6 +55,8 @@ _REF_KEYS = frozenset({"when", "tools"})
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 LOAD_SKILL = "load_skill"
 READ_REF = "read_ref"
+CALL_TOOL = "call_tool"
+META_TOOLS = frozenset({CALL_TOOL, LOAD_SKILL, READ_REF})
 
 
 class SkillError(ValueError):
@@ -191,7 +194,7 @@ def load_skill_dir(d: Path, registry: Collection[str] | None = None) -> Skill:
     raw = _lf(f.read_bytes())         # the hash ignores the checkout's line ends
     meta, rules = _frontmatter(raw.decode("utf-8"), where)
     unknown = set(meta) - _KEYS
-    if unknown:     # tiers, permissions and grants are code only (B3.1 #2)
+    if unknown:     # tiers, permissions and grants are code only (B3.1)
         raise SkillError(f"{where}: unknown frontmatter keys {sorted(unknown)}")
     key = _text(meta, "key", where)
     if not _NAME.fullmatch(key) or key != d.name:
@@ -354,19 +357,143 @@ class ReadRefArgs(BaseModel):
     path: str = Field(min_length=3, max_length=80, description="参考的路径，如 edit-wiki/graph")
 
 
+class UnifiedCallArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=64, description="要调用的目标工具名")
+    arguments: dict[str, Any] | str | None = Field(
+        default=None, description="目标工具的 JSON 参数对象（或 JSON 对象字符串）",
+    )
+    args: dict[str, Any] | str | None = Field(
+        default=None, description="兼容旧调用的参数对象（与 arguments 等价，不可传入不同内容）",
+    )
+
+
+UNIFIED_CALL_DESC = (
+    "按工具名调用已载入技能/参考的扩展工具或动态生成的工具。"
+    "传入目标工具名 name 与参数对象 arguments（兼容 args）；调用技能工具前需先 load_skill 或 read_ref。"
+)
+
+
+def _decode_arg_object(val: Any, label: str) -> dict[str, Any] | ToolResult:
+    if isinstance(val, dict):
+        return val
+    if isinstance(val, str):
+        raw = val.strip()
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return fail(f"{label} 不是合法的 JSON 对象")
+        if not isinstance(parsed, dict):
+            return fail(f"{label} 必须是 JSON 对象")
+        return parsed
+    return fail(f"{label} 必须是 JSON 对象")
+
+
+def decode_call_tool_args(raw_args: dict[str, Any]) -> tuple[str, dict[str, Any]] | ToolResult:
+    """Validate and normalize `call_tool` inputs.
+
+    Supports both `arguments` (new unified spec) and legacy `args` (dict or JSON string),
+    refusing calls that supply both with differing values, rejecting unknown extra fields, and
+    blocking recursive invocation of any meta-tool (`call_tool`, `load_skill`, `read_ref`)."""
+    if not isinstance(raw_args, dict):
+        return fail("参数不合法：需要对象")
+    extra = sorted(set(raw_args) - {"name", "arguments", "args"})
+    if extra:
+        return fail(f"参数不合法：不支持的字段 {'、'.join(extra)}")
+    name_raw = raw_args.get("name")
+    if not isinstance(name_raw, str) or not (1 <= len(name_raw.strip()) <= 64):
+        return fail("参数不合法：name 必须为 1–64 字符的非空字符串")
+    name = name_raw.strip()
+    if name in META_TOOLS:
+        return fail(f"禁止通过 call_tool 递归调用元工具 {name}，请直接调用 {name}")
+    has_arguments = "arguments" in raw_args and raw_args["arguments"] is not None
+    has_args = "args" in raw_args and raw_args["args"] is not None
+    decoded_arguments: dict[str, Any] | None = None
+    decoded_args: dict[str, Any] | None = None
+    if has_arguments:
+        res = _decode_arg_object(raw_args["arguments"], "arguments")
+        if isinstance(res, ToolResult):
+            return res
+        decoded_arguments = res
+    if has_args:
+        res = _decode_arg_object(raw_args["args"], "args")
+        if isinstance(res, ToolResult):
+            return res
+        decoded_args = res
+    if decoded_arguments is not None and decoded_args is not None and decoded_arguments != decoded_args:
+        return fail("参数冲突：arguments 与 args 不能同时传入不同内容")
+    target_args = decoded_arguments if decoded_arguments is not None else (decoded_args or {})
+    return name, target_args
+
+
+def format_tool_signature(tool: Tool) -> str:
+    """Compact one-line signature for a cold tool unlocked by a Skill or Reference."""
+    params = tool.spec.parameters or {}
+    props = params.get("properties") if isinstance(params, dict) else None
+    req = set(params.get("required") or ()) if isinstance(params, dict) else set()
+    parts: list[str] = []
+    if isinstance(props, dict):
+        for pname, pschema in props.items():
+            ptype = "any"
+            if isinstance(pschema, dict):
+                if isinstance(pschema.get("type"), str):
+                    ptype = pschema["type"]
+                elif isinstance(pschema.get("enum"), list):
+                    ptype = "|".join(str(x) for x in pschema["enum"][:5])
+                elif isinstance(pschema.get("anyOf"), list):
+                    types = [x.get("type") for x in pschema["anyOf"]
+                             if isinstance(x, dict) and isinstance(x.get("type"), str) and x.get("type") != "null"]
+                    if types:
+                        ptype = "|".join(dict.fromkeys(types))
+            star = "*" if pname in req else "?"
+            parts.append(f"{pname}{star}: {ptype}")
+    desc = (tool.spec.description or "").strip().splitlines()[0][:100]
+    sig = f"{tool.spec.name}({', '.join(parts)})"
+    return f"- {sig} — {desc}" if desc else f"- {sig}"
+
+
+def _signatures_block(names: Sequence[str], tool_lookup: Callable[[str], Tool | None] | None) -> str:
+    if tool_lookup is None or not names:
+        return ""
+    lines = [format_tool_signature(t) for n in names if (t := tool_lookup(n)) is not None]
+    if not lines:
+        return ""
+    return "\n可用工具（通过 call_tool(name, arguments) 调用）：\n" + "\n".join(lines)
+
+
+class UnifiedCallTool:
+    """Public `call_tool` spec for the assistant (actual execution is pre-resolved in
+    `agent.loop.run_loop` via `AgentSpec.resolve_call`)."""
+
+    def __init__(self, *, description: str = UNIFIED_CALL_DESC):
+        self.spec = spec(CALL_TOOL, description, UnifiedCallArgs, "read", tier="read")
+
+    def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        decoded = decode_call_tool_args(args)
+        if isinstance(decoded, ToolResult):
+            return decoded
+        name, _ = decoded
+        return fail(f"没有这个工具：{name}")
+
+
 LOAD_DESC = "载入一个或几个技能：返回它们的做法，它们的工具从下一次调用开始可以用。"
 READ_DESC = "读一个技能的参考（例如 edit-wiki/graph）：返回参考正文，它的工具从下一次调用开始可以用。"
 
 
-def _skill_text(s: Skill) -> str:
+def _skill_text(s: Skill, tool_lookup: Callable[[str], Tool | None] | None = None) -> str:
     refs = "\n".join(f"- {r.path}：{r.when}" for r in s.refs.values())
     more = f"\n可以读的参考（read_ref）：\n{refs}" if refs else ""
-    return f"【技能·{s.name}】\n{s.rules}{more}"
+    sigs = _signatures_block(s.tools, tool_lookup)
+    return f"【技能·{s.name}】\n{s.rules}{more}{sigs}"
 
 
 class LoadSkillTool:
-    def __init__(self, activation: Callable[[], Activation]):
+    def __init__(self, activation: Callable[[], Activation],
+                 tool_lookup: Callable[[str], Tool | None] | None = None):
         self._act = activation
+        self._lookup = tool_lookup
         self.spec = spec(LOAD_SKILL, LOAD_DESC, LoadSkillArgs, "read", tier="read")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -380,15 +507,18 @@ class LoadSkillTool:
         if unknown:       # nothing is loaded: never a silent partial
             return fail(f"没有这些技能：{'、'.join(unknown)}；可以载入的：{'、'.join(lib.keys())}")
         ruled = act.ruled()          # rules already given (a read_ref alone gives none)
-        parts = [f"【技能·{s.name}】已经载入了，照上面的做法做" if s.key in ruled else _skill_text(s)
+        parts = [f"【技能·{s.name}】已经载入了，照上面的做法做" if s.key in ruled
+                 else _skill_text(s, self._lookup)
                  for s in (lib.get(k) for k in keys) if s is not None]
         return ToolResult(content="\n\n".join(parts), loaded=tuple(keys),
                           summary="、".join(k for k in keys))
 
 
 class ReadRefTool:
-    def __init__(self, activation: Callable[[], Activation]):
+    def __init__(self, activation: Callable[[], Activation],
+                 tool_lookup: Callable[[str], Tool | None] | None = None):
         self._act = activation
+        self._lookup = tool_lookup
         self.spec = spec(READ_REF, READ_DESC, ReadRefArgs, "read", tier="read")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -403,5 +533,6 @@ class ReadRefTool:
         seen = act.where_read(path)
         if seen is not None:
             return ToolResult(content=seen, loaded=(ref.path,), summary=ref.path)
-        return ToolResult(content=f"【参考·{ref.path}】\n{ref.body}", loaded=(ref.path,),
+        sigs = _signatures_block(ref.tools, self._lookup)
+        return ToolResult(content=f"【参考·{ref.path}】\n{ref.body}{sigs}", loaded=(ref.path,),
                           summary=ref.path)

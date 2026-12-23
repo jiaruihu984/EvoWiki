@@ -1,4 +1,4 @@
-"""A page's outline as the writer plans it (LLM-call consolidation stage 4): the page inputs the
+"""A page's outline as the writer plans it (LLM-call consolidation): the page inputs the
 writer's first message carries when the page has no outline yet (K summary — band and evidence,
 no m / u —, the cells `assumed` may hold, the cells a check must not ask, the related pages, the
 user's principles; the outline and check rules are the write-page skill's outline and assessment
@@ -9,18 +9,16 @@ Only an outline that cannot be used goes back to the model (`check_outline`: unr
 ungradable), plus its misaligned / flawed check sections (`check_problems`). A check on a cell K
 already settles (`settled_cells`) cannot change the page: it is taken out and reported, never sent
 back. How the outline fits K (`diagnose_outline`) is returned as notes for the model's own review,
-never a refusal (user ruling 2026-10-10). Kept check items get their options shuffled
+never a refusal. Kept check items get their options shuffled
 (`diagnostic._shuffled`, deterministic) like every generated check."""
 
 from dataclasses import dataclass
 
 from evowiki.goals.context import (
-    ContextPack,
     PageDigest,
     Part,
     assemble,
     digest_line,
-    estimate_tokens,
     rank_pages,
 )
 from evowiki.goals.contracts import Band, KView, PageOutline, SectionRole, cell_id, split_cell
@@ -57,7 +55,7 @@ BAND_LABEL = {
 }
 
 # how a check writes formulas, said up front: what `diagnostic.latex_in` refuses is what the
-# plugin cannot typeset there (it renders inline $…$ in stems, options and cues since 2026-12-10,
+# plugin cannot typeset there (it renders inline $…$ in stems, options and cues,
 # obsidian-plugin/src/ui/inline-md.ts)
 CHECK_MATH = ("题干和选项里的公式写成单行的 $…$（$ 和内容之间不留空格，例如 $x^2$、$\\mathbb{R}^3$、$A^\\top$），"
               "代码片段用反引号；不用 $$…$$、\\(…\\)、\\[…\\]，也不把 LaTeX 命令写在 $ 外面")
@@ -106,30 +104,17 @@ def k_summary(spec: PageSpec, k: KView) -> str:
     return "\n".join(lines)
 
 
-def page_context(spec: PageSpec) -> ContextPack:
-    """The user's principles (numbered) and the most related other pages (ranked by shared and
-    prerequisite concepts, at most TOP_K_PAGES); the pages get PAGE_CONTEXT_BUDGET tokens."""
+def other_pages_text(spec: PageSpec) -> str:
+    """The most related other pages (ranked by shared and prerequisite concepts, at most
+    TOP_K_PAGES, within PAGE_CONTEXT_BUDGET tokens)."""
     digests = [PageDigest(page_id=p.page_id, title=p.title, concepts=p.concepts,
                           summary=p.summary) for p in spec.other_pages]
     prereqs = {x for c in spec.concepts for x in c.prereqs}
     ranked = rank_pages(digests, [c.id for c in spec.concepts], prereqs,
                         exclude={spec.page_id})[:TOP_K_PAGES]
-    # required: principles_hash covers every principle, so none may be dropped. They are bounded by
-    # the spec itself (30 items x 500 characters), so they always fit: the budget is theirs plus
-    # PAGE_CONTEXT_BUDGET for the related pages (a full spec no longer fails every page).
-    guidelines = Part(name="guidelines", required=True,
-                      items=tuple(f"{i}. {g}" for i, g in enumerate(spec.guidelines, 1)))
-    own = sum(estimate_tokens(g) + 1 for g in guidelines.items)
-    return assemble([guidelines, Part(name="pages", items=tuple(digest_line(d) for d in ranked))],
-                    own + PAGE_CONTEXT_BUDGET)
-
-
-def other_pages_text(spec: PageSpec) -> str:
-    return page_context(spec).text("pages") or "（无）"
-
-
-def guidelines_text(spec: PageSpec) -> str:
-    return page_context(spec).text("guidelines") or "（暂无）"
+    pages = assemble([Part(name="pages", items=tuple(digest_line(d) for d in ranked))],
+                     PAGE_CONTEXT_BUDGET)
+    return pages.text("pages") or "（无）"
 
 
 def flawed_checks(draft: DraftOutline) -> list[tuple[int, Violation]]:
@@ -150,7 +135,7 @@ def flawed_checks(draft: DraftOutline) -> list[tuple[int, Violation]]:
 
 def untaught_checks(draft: DraftOutline, spec: PageSpec) -> list[tuple[int, Violation]]:
     """Check sections on a cell of a concept this page does not teach (deep@v32, skills design
-    A7 #3): a page's checks collect evidence on what it teaches (`spec.targets`, the path's
+    A7): a page's checks collect evidence on what it teaches (`spec.targets`, the path's
     teaches); a prerequisite it only mentions gets no check. Sent back, like a misaligned one."""
     out: list[tuple[int, Violation]] = []
     for i, s in enumerate(draft.sections):

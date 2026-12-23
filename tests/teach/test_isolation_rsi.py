@@ -2,7 +2,7 @@
 sees (pattern: tests/rsib/test_isolation.py).
 
 1. Static: `evowiki/teach/**/*.py` import only evowiki.teach, evowiki.belief, evowiki.goals.contracts,
-   evowiki.timeutil, evowiki.llm.models and the pure gettext presentation helper evowiki.i18n.
+   evowiki.timeutil, evowiki.llm.models, evowiki.contracts.h1_rules (the shape of one failed attempt) and the pure gettext presentation helper evowiki.i18n.
 2. Static: no hidden-state name (the RSI-B list) is ever named in evowiki/teach.
 3. Runtime: importing `evowiki.teach.cycle` in a fresh interpreter loads no simulator, experiment,
    simulation-harness or store module.
@@ -21,7 +21,8 @@ from tests.service.conftest import client, services  # noqa: F401 — fixtures f
 
 TEACH = Path(__file__).resolve().parents[2] / "src" / "evowiki" / "teach"
 ALLOWED = ("evowiki.teach", "evowiki.belief", "evowiki.goals.contracts", "evowiki.timeutil",
-           "evowiki.schema", "evowiki.plain_text", "evowiki.llm.models", "evowiki.i18n")
+           "evowiki.schema", "evowiki.plain_text", "evowiki.llm.models", "evowiki.i18n",
+           "evowiki.contracts.h1_rules")
 ASPECT_EVENT_TYPES = typing.get_args(typing.get_args(AspectEvent)[0])
 
 

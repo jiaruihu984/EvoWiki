@@ -1,5 +1,5 @@
 /**
- * A hand edit in a wiki note, read back into sections (user ruling 2026-11-04: 「手改内容和那一段直接不改，进正文」). Pure: the
+ * A hand edit in a wiki note, read back into sections (「手改内容和那一段直接不改，进正文」). Pure: the
  * caller reads the note and its written copy and sends the result to POST /wiki/pages/{id}/hand-edit.
  *
  * The note's block is diffed line by line against what was written, and every line lands in a section: a kept line in
@@ -23,6 +23,7 @@ import { isGoalCheck } from "../goal-checks";
 import { CHECK_BLOCK, fromNoteBlock, KNOWN_CALLOUT, noteBlock, normalizeBody, oneLineMarkdown, parseWikiFile, wikiHash } from "./format";
 import { editSummary, regionOf, type Written, type WrittenSection } from "./edit-diff";
 import { FenceScanner } from "./fences";
+import { embeddedHtmlFences } from "./migrate-embedded-html";
 import type { HandEditIn, HandEditSectionIn, PageSourceOut } from "../schema";
 
 export type UnsafeWhy = "block" | "fence" | "check" | "heading" | "cue" | "first" | "source" | "all" | "large";
@@ -33,9 +34,9 @@ export type HandEditPlan =
   | { kind: "unsafe"; why: UnsafeWhy; label: string };
 
 /** The longest recall cue the server keeps (SectionText.cue). */
-const MAX_CUE = 60;
+const MAX_CUE = 120;
 const DIFF_MAX_EDITS = 6000;
-/** The fences that point at something stored (embed-block.ts, evoui/block.ts, image-block.ts; named here: this module also runs outside the app, scripts/demo-vault). */
+/** The fences that point at something stored (evoui/block.ts: evoui and the old embedded-html, image-block.ts; named here: this module also runs outside the app, scripts/demo-vault). */
 const PROTECTED = new Set(["embedded-html", "evoui", "evowiki-image", CHECK_BLOCK]);
 
 const blank = (l: string): boolean => l.trim() === "";
@@ -90,39 +91,75 @@ const unquoted = (l: string): string => l.replace(/^> ?/, "");
 interface Parsed { heading?: string; title?: string; text: string[]; open?: boolean }
 
 /** The section's parts as it now stands in the note, by the form it was written in; null when that form is gone. */
-function parsed(lines: string[], first: string): Parsed | null {
-  if (first.startsWith(`> [!${KNOWN_CALLOUT}]`)) {
+function parsed(lines: string[], first: string, src: WrittenSection["src"]): Parsed | null {
+  if (src.folded) {
+    if (!first.startsWith(`> [!${KNOWN_CALLOUT}]`)) return { text: lines };
     const m = CALLOUT.exec(lines[0]!);
     if (m === null) return null;
     const rest = lines.slice(1);
     return { title: m[1]!.trim(), text: rest.map((l) => (l.startsWith(">") ? unquoted(l) : l)), open: rest.some((l) => !blank(l) && !l.startsWith(">")) };
   }
+  if (src.role === "organizer") return { text: lines };
+  if (src.role === "line" && first.startsWith("- **")) {
+    const m = /^- \*\*(.+?)\*\*：(.*)$/.exec(lines[0]!);
+    return m === null ? null : { heading: m[1]!, text: [m[2]!, ...lines.slice(1)] };
+  }
   if (first.startsWith("## ")) {
     const m = /^## +(.+)$/.exec(lines[0]!);
     return m === null ? null : { heading: m[1]!.trim(), text: lines.slice(1) };
   }
-  if (first.startsWith("- **")) {
-    const m = /^- \*\*(.+?)\*\*：(.*)$/.exec(lines[0]!);
-    return m === null ? null : { heading: m[1]!, text: [m[2]!, ...lines.slice(1)] };
-  }
   return { text: lines };
 }
 
-/** The reading text of `note`: a line the page had is its source line, byte for byte; any other is converted back. */
+/** A line no note has: stands for one moved block while the lines around it are paired. */
+const MOVED = "\u0000moved\u0000";
+
+/**
+ * The reading text of `note`: a line the page had is its source line, byte for byte; any other is converted back.
+ *
+ * TODO(remove-after-v1-migration): an old embedded-html block the note writer moved to evoui (migrate-embedded-html.ts)
+ * reads back whole, as the server's own text; while lines are paired it counts as one line on both sides.
+ */
 function readingBody(note: string, sections: readonly WrittenSection[], sources: PageSourceOut[]): string {
+  const moved = sections.flatMap((s) => embeddedHtmlFences(s.src.body).map((from) => ({ from, shown: noteBlock(from, sources) })));
+  const swap = (text: string, pick: (m: { from: string; shown: string }) => string): string =>
+    moved.reduce((t, m) => t.split(pick(m)).join(MOVED), text);
   const back = new Map<string, string[]>();
   for (const s of sections) {
-    const shown = (s.src.noteBody ?? noteBlock(s.src.body, sources)).split("\n");
-    const source = s.src.body.replace(/\n+$/, "").split("\n");
+    const shown = swap(s.src.noteBody ?? noteBlock(s.src.body, sources), (m) => m.shown).split("\n");
+    const source = swap(s.src.body.replace(/\n+$/, ""), (m) => m.from).split("\n");
     if (shown.length !== source.length) continue;
     shown.forEach((l, i) => { const q = back.get(l); if (q) q.push(source[i]!); else back.set(l, [source[i]!]); });
   }
-  const body = fromNoteBlock(note, sources).split("\n");
-  return note.split("\n").map((l, i) => back.get(l)?.shift() ?? body[i]!).join("\n");
+  const restore = new Map(moved.map((m) => [m.shown, m.from] as const));
+  const out: string[] = [];
+  let run: string[] = [];
+  const flush = (): void => {
+    if (run.length === 0) return;
+    const body = fromNoteBlock(run.join("\n"), sources).split("\n");
+    out.push(...run.map((l, i) => back.get(l)?.shift() ?? body[i]!));
+    run = [];
+  };
+  const scan = new FenceScanner();
+  let fence: string[] | null = null;
+  for (const l of note.split("\n")) {
+    const k = scan.step(l);
+    if (k === "open") { fence = [l]; continue; }
+    if (fence === null) { run.push(l); continue; }
+    fence.push(l);
+    if (k !== "close") continue;
+    const from = restore.get(fence.join("\n"));
+    if (from === undefined) run.push(...fence);
+    else { flush(); out.push(from); }
+    fence = null;
+  }
+  if (fence !== null) run.push(...fence);
+  flush();
+  return out.join("\n");
 }
 
 /** The plan for `text` (a note claiming written.pageId, written as `written`), read against what was written. */
-export function planHandEdit(text: string, written: Written, sources: PageSourceOut[] = []): HandEditPlan {
+export function planHandEdit(text: string, written: Written, sources: PageSourceOut[] = [], opts?: { requireFingerprint?: boolean }): HandEditPlan {
   const p = parseWikiFile(text);
   if (p.kind !== "one" || p.version !== 2 || p.pageId !== written.pageId || p.hash !== written.hash) return { kind: "none" };
   if (wikiHash(p.pageId, p.body) === p.hash) return { kind: "none" };
@@ -147,6 +184,16 @@ export function planHandEdit(text: string, written: Written, sources: PageSource
     if (s.src !== undefined && isGoalCheck({ id: s.id, role: s.src.role })) continue;
     const old = trimmed(before.slice(s.from, s.to));
     const now = trimmed(al.kept[k + 1]!);
+    if (old.length === 0) {
+      // a section that had no text (an empty organizer is only blank lines) can't have been deleted by hand: leave it alone
+      if (now.length === 0) continue;
+      // text typed where it stood is that section's own text now; never dropped (a sync would write over it)
+      if (s.src === undefined) return { kind: "unsafe", why: "source", label: s.label };
+      if (s.src.role === "check") return { kind: "unsafe", why: "check", label: s.label };
+      if (s.src.body.trim() !== "") return { kind: "unsafe", why: "source", label: s.label };
+      parts.push({ s, p: { text: now }, text: now, changed: true });
+      continue;
+    }
     if (now.length === 0) { removed.push(s.id); continue; }
     const same = now.length === old.length && now.every((l, i) => l === old[i]);
     if (s.src === undefined) {
@@ -158,14 +205,17 @@ export function planHandEdit(text: string, written: Written, sources: PageSource
       parts.push({ s, p: { text: now }, text: now, changed: false });
       continue;
     }
-    const form = parsed(now, old[0]!);
+    const form = parsed(now, old[0]!, s.src);
     if (form !== null) {
       const body = trimmed(form.text);
       // only a heading or cue is left: all of the text was deleted
-      if (body.length === 0) { removed.push(s.id); continue; }
+      // (a section that had no text to begin with, untouched, is not a deletion)
+      if (body.length === 0) { if (same) parts.push({ s, p: form, text: body, changed: false }); else removed.push(s.id); continue; }
       parts.push({ s, p: form, text: body, changed: !same });
       continue;
     }
+    // untouched plain text is not a continuation of the section before it
+    if (same) { parts.push({ s, p: { text: now }, text: now, changed: false }); continue; }
     const prev = [...parts].reverse().find((x) => x.s.src?.role !== "check" && x.s.src !== undefined);
     if (prev === undefined) return { kind: "unsafe", why: "first", label: s.label };
     prev.text = [...prev.text, "", ...now];
@@ -201,6 +251,7 @@ export function planHandEdit(text: string, written: Written, sources: PageSource
     }
     if (form.open === true) out.folded = false;
     if (src.fingerprint) out.fingerprint = src.fingerprint;
+    else if (written.draft === true || opts?.requireFingerprint === true) return { kind: "unsafe", why: "source", label: s.label };
     sections.push(out);
   }
   const deletions = [];

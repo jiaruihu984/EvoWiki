@@ -1,8 +1,8 @@
-"""Materials, stage 3 (spec 2026-10-28-on-demand-decomposition-design §2.5, §6 第 3 阶段): the
+"""Materials, stage 3 (第 3 阶段): the
 first-level blocks keep their section links (`source_link` by "blocks", many-to-many); entering a
 block gets a TOC trimmed to its linked sections and writes its parts' finer links (by "enter")
 in the same commit; a point with no links of its own uses its parent block's for the page
-writer; a goal's material use (reference / follow / understand) is decided by the §2.5 table and
+writer; a goal's material use (reference / follow / understand) is decided by the table and
 stored on the map apart from the material's own use. Scripted LLM only."""
 
 from datetime import UTC, datetime
@@ -14,7 +14,9 @@ from evowiki.goals.intake import NodeSectionLink, SourceToc, TocSection
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources.excerpts import MemorySourceExcerpts, with_parents
 from evowiki.sources.models import LinkRow, SectionRow, SourceRow
-from evowiki.wikiapp.goal import create_goal_from_blocks, enter_region, stop_draft
+from evowiki.wikiapp.goal.blocks import create_goal_from_blocks
+from evowiki.wikiapp.goal.lifecycle import stop_draft
+from evowiki.wikiapp.goal.planning import enter_region
 from evowiki.wikiapp.goal_sources import Material, material_use, trimmed_toc
 from evowiki.wikiapp.refine_apply import concept_ancestors
 from evowiki.wikiapp.repo import MemoryRepo
@@ -163,7 +165,7 @@ def test_entering_a_block_passes_its_sections_and_writes_the_parts_links(env, us
         NodeSectionLink(node_id=kids["换水"], section_id="x21", source_id="s1", role="teaches",
                         by="enter"),
         NodeSectionLink(node_id=kids["pH"], section_id="x22", source_id="s1", role="teaches",
-                        by="enter")}                     # §9 unknown, §3 not in the trimmed TOC
+                        by="enter")}                     # unknown, not in the trimmed TOC
     assert src.written == [out.links]
 
 
@@ -218,7 +220,7 @@ def test_with_parents_takes_the_nearest_ancestor_that_has_links():
     assert with_parents([up], ["c"], {"c": ("b", "a")}) == [up]
 
 
-# --- the use table (§2.5): six inputs ---------------------------------------------------------
+# --- the use table: six inputs ---------------------------------------------------------
 
 def _material(*titles: str, pages: int = 10) -> Material:
     row = ROW.__class__(**{**ROW.__dict__, "pages": pages})

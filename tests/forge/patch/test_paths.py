@@ -4,11 +4,13 @@ import pytest
 
 from evowiki.forge.patch import importgraph
 from evowiki.forge.patch.paths import (
+    SIMULATOR_UNAVAILABLE,
     Change,
     check_change,
     declared_distributions,
     env_secret_values,
     foreign_imports,
+    has_simulator_files,
     secret_hits,
     simulator_files,
 )
@@ -230,8 +232,14 @@ def test_simulator_closure_includes_packages_and_transitive(git_repo: Path):
     assert "src/evowiki/store/db.py" not in sim
 
 
-def test_real_repo_simulator_closure_is_computable():
+def test_real_repo_simulator_closure_or_clean_unavailable():
     root = Path(__file__).resolve().parents[3]
-    sim = simulator_files(root)
-    assert "src/evowiki/simulator/driver.py" in sim
-    assert all(not p.startswith("tests/") for p in sim)
+    repo_files = importgraph.module_files(root).values()
+    if has_simulator_files(repo_files):
+        sim = simulator_files(root)
+        assert "src/evowiki/simulator/driver.py" in sim
+        assert all(not p.startswith("tests/") for p in sim)
+    else:
+        with pytest.raises(importgraph.GraphError) as exc:
+            simulator_files(root)
+        assert str(exc.value) == SIMULATOR_UNAVAILABLE

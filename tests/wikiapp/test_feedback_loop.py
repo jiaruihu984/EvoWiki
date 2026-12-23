@@ -59,7 +59,7 @@ def test_understood_feedback_patches_the_page_and_places_the_component(env):  # 
     sid = out.component.section_id
     order = [s.id for s in rec.page.outline.sections]
     assert order.index(sid) == order.index("s2") + 1
-    assert "embedded-html" in rec.page.texts[sid].body and rec.changed[sid] == "inserted"
+    assert "```evoui\nasset: " in rec.page.texts[sid].body and rec.changed[sid] == "inserted"
     [asset] = store.for_page("u1", pid)
     assert asset.interactive_id == "variance-dots" and asset.asset_id == out.component.asset_id
     mark = feedback_out(rec)
@@ -201,7 +201,7 @@ def test_understanding_prompt_injects_checklist_writing_rules_and_routes(env):  
     assert "原样接在那一节正文后面" in req.prompt
     assert "（coherence）" in req.prompt and "直接回应他的原话" in req.prompt
     assert "交互按四层选" in req.prompt and "沙盒小程序" in req.prompt     # TIERS_RULE (EvoUI v2)
-    assert req.prompt_version == JSON_PROMPT_VERSION[PURPOSE] == "feedback-understand@v16"
+    assert req.prompt_version == JSON_PROMPT_VERSION[PURPOSE] == "feedback-understand@v17"
 
 
 # ---- configurable components (component-library) ----

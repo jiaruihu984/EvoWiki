@@ -3,9 +3,9 @@ from datetime import UTC, datetime
 
 import pytest
 
+from evowiki.llm.usage import Account
 from evowiki.retrieval.embed import HashingEmbedder, QwenSourceEmbedder
-from evowiki.runtime.llm import DEEPSEEK_NOTHINK
-from evowiki.runtime.usage import runtime_tier_configs
+from evowiki.runtime.usage import area_default_configs
 from evowiki.service import deps
 from evowiki.service.deps import build_services, default_new_id
 from evowiki.store.llm_logs import PgAttemptLog, PgCallLog
@@ -16,8 +16,7 @@ from tests.runtime.helpers import T0, FixedClock, seed_runtime
 def test_qwen_source_runtime_keeps_memory_on_shared_embedder(env, monkeypatch):
     checked = []
     monkeypatch.setattr(QwenSourceEmbedder, "check_gpu", lambda self: checked.append(self))
-    monkeypatch.setattr(deps, "runtime_providers",
-                        lambda e: {"deepseek": object(), DEEPSEEK_NOTHINK: object()})
+    monkeypatch.setattr(deps, "runtime_providers", lambda e: {"deepseek": object()})
     svc = build_services({**env, "EVOWIKI_RUNTIME_PROVIDER": "deepseek",
                           "EVOWIKI_SOURCE_EMBEDDER": "qwen3"}, clock=FixedClock(T0))
     try:
@@ -43,18 +42,15 @@ def test_default_new_id_is_prefixed_and_unique():
     ({"ANTHROPIC_API_KEY": "fake", "DEEPSEEK_API_KEY": "fake"}, "anthropic"),
 ])
 def test_each_supported_key_setup_wires_assistant_and_pages(env, monkeypatch, keys, expected):
-    providers = {"anthropic": object(), "anthropic-think": object(),
-                 "deepseek": object(), DEEPSEEK_NOTHINK: object()}
+    providers = {"anthropic": object(), "deepseek": object()}
     selected = {name: value for name, value in providers.items()
-                if ("ANTHROPIC_API_KEY" if name.startswith("anthropic") else "DEEPSEEK_API_KEY") in keys}
+                if ("ANTHROPIC_API_KEY" if name == "anthropic" else "DEEPSEEK_API_KEY") in keys}
     monkeypatch.setattr(deps, "runtime_providers", lambda _: selected)
-    monkeypatch.setattr(deps, "runtime_deep_providers", lambda _: selected)
     svc = build_services({**env, **keys}, clock=FixedClock(T0))
     try:
         assert svc.assistant is not None and svc.gateway is not None
         assert svc.gateway.config.generator.provider == expected
-        writer = DEEPSEEK_NOTHINK if expected == "deepseek" else expected   # pages never think
-        assert svc.deep.llm is not None and svc.deep.llm.config.generator.provider == writer
+        assert svc.deep.llm is not None and svc.deep.llm.config.generator.provider == expected
     finally:
         svc.pool.close()
 
@@ -67,7 +63,7 @@ def test_new_database_can_build_services_and_register_a_user(db_url):
     svc = build_services({"EVOWIKI_DATABASE_URL": db_url, "EVOWIKI_EMBEDDER": "hash"},
                          clock=FixedClock(T0))
     try:
-        assert svc.ctx.content.version_id == "cv_empty"
+        assert svc.ctx.policy is not None
         # Include real DBOS launch/shutdown, not only isolated route calls.
         with TestClient(create_app(svc), base_url="http://127.0.0.1") as client:
             response = client.post("/users", json={"user_id": "first_user",
@@ -90,50 +86,44 @@ def test_build_services_without_llm_keys_degrades(env):
     try:
         assert svc.gateway is None
         assert isinstance(svc.embedder, HashingEmbedder)
-        assert svc.ctx.content.version_id
+        assert svc.ctx.policy is not None
     finally:
         svc.pool.close()
 
 
-def test_single_provider_mode_logs_to_postgres_and_warns(env, monkeypatch, caplog):
-    monkeypatch.setattr(deps, "runtime_providers",
-                        lambda e: {"deepseek": object(), DEEPSEEK_NOTHINK: object()})
+def test_single_provider_mode_logs_to_postgres(env, monkeypatch):
+    monkeypatch.setattr(deps, "runtime_providers", lambda e: {"deepseek": object()})
     env = {**env, "EVOWIKI_RUNTIME_PROVIDER": "deepseek"}
-    with caplog.at_level(logging.WARNING, logger="evowiki.service"):
-        svc = build_services(env, clock=FixedClock(T0))
+    svc = build_services(env, clock=FixedClock(T0))
     try:
         gw = svc.gateway
         assert gw is not None and gw.mode == "record" and gw.config.single_provider
         assert gw._record_max_attempts == 1  # no record-mode retries: 5-min job lease budget
         assert isinstance(gw._log, PgCallLog) and isinstance(gw._attempts, PgAttemptLog)
-        assert any("single-provider mode" in r.getMessage() for r in caplog.records)
     finally:
         svc.pool.close()
 
 
-def test_missing_role_provider_degrades_instead_of_a_half_working_gateway(env, monkeypatch,
-                                                                          caplog):
-    # default two-provider mode (generator anthropic, verifier deepseek) with only deepseek set
+def test_missing_role_provider_degrades_instead_of_a_half_working_gateway(env, monkeypatch, caplog):
+    # the default model is Anthropic's, whose key is not set
     monkeypatch.setattr(deps, "runtime_providers", lambda e: {"deepseek": object()})
     with caplog.at_level(logging.WARNING, logger="evowiki.service"):
         svc = build_services({**env, "EVOWIKI_RUNTIME_PROVIDER": "anthropic"}, clock=FixedClock(T0))
     try:
         assert svc.gateway is None
-        warn = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-        assert any("anthropic" in m and "EVOWIKI_RUNTIME_PROVIDER" in m for m in warn)
+        assert any("ANTHROPIC_API_KEY" in r.getMessage() for r in caplog.records)
     finally:
         svc.pool.close()
 
 
-def test_deepseek_mode_wires_metering_and_both_tiers(env, monkeypatch):
-    monkeypatch.setattr(deps, "runtime_providers",
-                        lambda e: {"deepseek": object(), DEEPSEEK_NOTHINK: object()})
+def test_deepseek_mode_wires_metering_and_unified_area_defaults(env, monkeypatch):
+    monkeypatch.setattr(deps, "runtime_providers", lambda e: {"deepseek": object()})
     env = {**env, "EVOWIKI_RUNTIME_PROVIDER": "deepseek"}
     svc = build_services(env, clock=FixedClock(T0))
     try:
         usage = svc.gateway._usage
         assert isinstance(usage.meter, PgUsageMeter) and usage.tiers is usage.meter
-        assert dict(usage.tier_configs) == runtime_tier_configs(env)
+        assert dict(usage.area_defaults) == area_default_configs(env)
     finally:
         svc.pool.close()
 
@@ -141,13 +131,12 @@ def test_deepseek_mode_wires_metering_and_both_tiers(env, monkeypatch):
 def test_forge_records_the_deepseek_off_peak_cost(env, monkeypatch):
     from evowiki.forge.binding import ForgeConverse
     from evowiki.llm.chat import ChatMessage, ChatRequest
-    from evowiki.llm.providers import DeepSeekProvider
-    from evowiki.llm.usage import Account
+    from evowiki.llm.providers.deepseek import DeepSeekProvider
     from tests.llm.test_providers_chat import _DS, _ds_msg
     from tests.runtime.helpers import make_user
 
     model = DeepSeekProvider(client=_DS(_ds_msg("回答")))
-    monkeypatch.setattr(deps, "runtime_providers", lambda _env: {"deepseek": model, DEEPSEEK_NOTHINK: model})
+    monkeypatch.setattr(deps, "runtime_providers", lambda _env: {"deepseek": model})
     built = deps.build_forge
     forge = []
 
@@ -158,7 +147,8 @@ def test_forge_records_the_deepseek_off_peak_cost(env, monkeypatch):
 
     monkeypatch.setattr(deps, "build_forge", capture)
     sunday = datetime(2026, 11, 22, tzinfo=UTC)
-    svc = build_services({**env, "EVOWIKI_RUNTIME_PROVIDER": "deepseek", "DEEPSEEK_API_KEY": "fake"},
+    svc = build_services({**env, "EVOWIKI_RUNTIME_PROVIDER": "deepseek", "DEEPSEEK_API_KEY": "fake",
+                          "EVOWIKI_ENABLE_LAB": "1"},
                          clock=FixedClock(sunday))
     try:
         make_user(svc.pool, "u_forge")
@@ -182,19 +172,19 @@ def test_anthropic_mode_meters_but_keeps_one_config(env, monkeypatch):
     svc = build_services(env, clock=FixedClock(T0))
     try:
         usage = svc.gateway._usage
-        assert isinstance(usage.meter, PgUsageMeter) and usage.tier_configs is None
+        assert isinstance(usage.meter, PgUsageMeter)
     finally:
         svc.pool.close()
 
 
-def test_missing_fast_tier_provider_degrades(env, monkeypatch, caplog):
-    monkeypatch.setattr(deps, "runtime_providers", lambda e: {"deepseek": object()})
+def test_missing_deepseek_provider_degrades(env, monkeypatch, caplog):
+    monkeypatch.setattr(deps, "runtime_providers", lambda e: {})
     env = {**env, "EVOWIKI_RUNTIME_PROVIDER": "deepseek"}
     with caplog.at_level(logging.WARNING, logger="evowiki.service"):
         svc = build_services(env, clock=FixedClock(T0))
     try:
         assert svc.gateway is None
-        assert any(DEEPSEEK_NOTHINK in r.getMessage() for r in caplog.records)
+        assert any("DEEPSEEK_API_KEY" in r.getMessage() for r in caplog.records)
     finally:
         svc.pool.close()
 

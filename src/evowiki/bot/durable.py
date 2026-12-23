@@ -1,8 +1,8 @@
-"""DBOS wiring of the Bot (B3 spec §1, §3): a five-minute tick, the per-user `bot` queue
+"""DBOS wiring of the Bot: a five-minute tick, the per-user `bot` queue
 (partition concurrency 1), and the check / daily / dispatch workflows around the plain pipeline
 functions. B1b owns the single DBOS launch; the service calls `register` right after it.
 
-Every step catches its own exceptions and returns JSON only (`{"error": "internal", ...}` on
+Every step catches its own exceptions and returns JSON only (`{"error": "internal",...}` on
 failure); the workflow body re-raises so DBOS marks the workflow ERROR. Time and ids come from
 steps (`runtime.clock()` / `runtime.new_id`), never from the workflow body.
 
@@ -24,7 +24,7 @@ from psycopg_pool import ConnectionPool
 from evowiki.agent import dbos_app, lifecycle
 from evowiki.bot import pipeline, runs
 from evowiki.bot.gate import allow_check
-from evowiki.bot.schedule import Slot, daily_slots, slot_decision
+from evowiki.bot.schedule import Slot, check_owed, daily_slots, slot_decision, today_slot
 from evowiki.clock import Clock
 from evowiki.contracts.bot_settings import bot_serves
 from evowiki.store import bot as store_bot
@@ -37,6 +37,10 @@ SCHEDULE_NAME = "bot:tick"
 # Daily slots stay good all day (schedule.slot_decision), so the tick need not run every minute.
 TICK_SCHEDULE = "*/5 * * * *"
 SWEEP_EVERY_MINUTES = 10
+# A failed daily check is tried again this long after each failure, then given up for the day.
+DAILY_RETRY_AFTER = (timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=60))
+TICK_SLACK = timedelta(minutes=1)      # a wait that ends just after a tick does not cost another
+FAILED_STATES = ("ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_EXCEEDED")
 FLOOD_WINDOW = timedelta(seconds=60)
 # RSI has no overall deadline. Age only triggers a status check; a live cycle can keep running.
 RUN_LOST_AFTER = timedelta(hours=1)
@@ -55,7 +59,7 @@ class BotRuntime:
     # B5c: runs the user's RSI cycle for a strategy_negative trigger (pipeline.RsiRunner,
     # service.rsi_runs.bot_rsi_runner); None: such triggers fail closed
     rsi: Any = None
-    # B5b: the action ledger (svc.actions); the weekly review re-orders a path through it. None:
+    # the action ledger (svc.actions); the weekly review re-orders a path through it. None:
     # cards only, no path edit
     actions: Any = None
     # the write queue (wikiapp.write_queue): the tick starts the idle page writing it may have missed
@@ -236,13 +240,57 @@ def _slot_status(conn, user_id: str, slot_date: date) -> str | None:
     return store_bot.slot_status(conn, user_id, slot_date)
 
 
+def _daily_attempts(user_id: str, slot_date: date) -> list[str]:
+    """The workflow id of each try of that day's check (DBOS runs an id once, failed or not)."""
+    day = ("slot", "daily", user_id, slot_date.isoformat())
+    return [workflow_id(*day), *(workflow_id(*day, n + 2) for n in range(len(DAILY_RETRY_AFTER)))]
+
+
+def _daily_states(ids: list[str]) -> dict[str, Any]:
+    return {w.workflow_id: w for w in DBOS.list_workflows(workflow_ids=ids, load_input=False,
+                                                          load_output=False)}
+
+
+def _next_attempt(conn, user_id: str, slot_date: date, now: datetime) -> str | None:
+    """The workflow id to enqueue for that day's check now; None: it runs, it ran, it waits for its
+    next try, or every try failed."""
+    ids = _daily_attempts(user_id, slot_date)
+    states = _daily_states(ids)
+    ready = now
+    for n, wid in enumerate(ids):
+        w = states.get(wid)
+        if w is None:
+            return wid if ready <= now + TICK_SLACK else None
+        if w.status not in FAILED_STATES or n == len(DAILY_RETRY_AFTER):
+            return None
+        run = store_bot.get_run(conn, wid)
+        ended = (run.finished_at if run is not None and run.finished_at is not None
+                 else datetime.fromtimestamp((w.updated_at or w.created_at) / 1000, UTC))
+        ready = ended + DAILY_RETRY_AFTER[n]
+    return None
+
+
+def _last_check(conn, user_id: str, today: date) -> date | None:
+    """The day of the last check before `today`. One that failed with tries left (the computer went
+    off) counts as the day before it; one that failed every try counts as done, so a lasting fault
+    does not use up today's tries at midnight."""
+    last = store_bot.last_slot_before(conn, user_id, today)
+    if last is None:
+        return None
+    ids = _daily_attempts(user_id, last)
+    states = _daily_states(ids)
+    tried = [states[i].status for i in ids if i in states]
+    cut_short = tried and tried[-1] in FAILED_STATES and len(tried) < len(ids)
+    return last - timedelta(days=1) if cut_short else last
+
+
 @DBOS.step()
 def _due_slots(now_iso: str) -> Any:
     """Record this minute's daily slots. Returns {"slots": [[user, date, slot_at, status]] (newly
-    recorded only), "enqueue": [[user, date, slot_at]] (every due slot whose row says `enqueued`,
-    new or from an earlier run of this step: the workflow id dedups, so re-enqueueing is free and
-    a step re-run after its commit cannot lose a daily), "errors": [...]}. One failing user does
-    not hide the rest."""
+    recorded only), "enqueue": [[user, date, slot_at, workflow id]] (every slot whose row says
+    `enqueued` and whose check was not started, or failed and may be tried again: a step re-run
+    after its commit cannot lose a daily), "errors": [...]}. Today's slot comes before its time
+    when the last one was missed (`check_owed`). One failing user does not hide the rest."""
     def run():
         rt = _rt()
         now = _dt(now_iso)
@@ -256,7 +304,12 @@ def _due_slots(now_iso: str) -> Any:
                     if not bot_serves(settings, seen, now):
                         log.debug("bot slots: %s is not served, no daily slot recorded", user)
                         continue
-                    for slot in daily_slots(now, settings):
+                    slots, today = daily_slots(now, settings), today_slot(now, settings)
+                    if today not in slots and (
+                            _slot_status(conn, user, today.local_date) == "enqueued"
+                            or check_owed(now, settings, _last_check(conn, user, today.local_date))):
+                        slots.append(today)
+                    for slot in slots:
                         if slot_decision(slot, now, settings.timezone) == "run":
                             status, reason = "enqueued", ""
                         else:
@@ -268,8 +321,10 @@ def _due_slots(now_iso: str) -> Any:
                                         slot.at.isoformat(), status])
                         if status == "enqueued" and (new or _slot_status(
                                 conn, user, slot.local_date) == "enqueued"):
-                            to_enqueue.append([user, slot.local_date.isoformat(),
-                                               slot.at.isoformat()])
+                            wid = _next_attempt(conn, user, slot.local_date, now)
+                            if wid is not None:
+                                to_enqueue.append([user, slot.local_date.isoformat(),
+                                                   slot.at.isoformat(), wid])
             except Exception as exc:
                 log.exception("bot slots failed for %s", user)
                 errors.append(f"{user}: {str(exc)[:200]}")
@@ -546,8 +601,8 @@ def bot_tick(scheduled_at: Any, context: Any = None) -> list:
         return []
     now_iso = _ok("now", _now())
     res = _ok("due_slots", _due_slots(now_iso))
-    for user, local_date, slot_at in res["enqueue"]:
-        enqueue(bot_daily, user, workflow_id("slot", "daily", user, local_date), user, local_date, slot_at)
+    for user, local_date, slot_at, wid in res["enqueue"]:
+        enqueue(bot_daily, user, wid, user, local_date, slot_at)
     if at.minute % SWEEP_EVERY_MINUTES == 0:
         stamp = f"{at:%Y%m%dT%H%M}"
         for user, tid in _ok("undispatched", _undispatched(now_iso)):

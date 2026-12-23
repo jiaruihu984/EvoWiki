@@ -1,7 +1,7 @@
 /**
  * Final-review fixes: a failed refresh GET after a successful write keeps the write's result line (Important 1);
- * 「写入库里」 for an organized page without a note (Important 2) and noteMissing in the note-sync area (Task 6);
- * a stream transport that resolves normally after an abort counts as stopped (Task 7 hardening).
+ * 「写入库里」 for an organized page without a note (Important 2) and noteMissing in the note-sync area;
+ * a stream transport that resolves normally after an abort counts as stopped (hardening).
  */
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, OfflineError } from "../api/errors";
@@ -340,8 +340,8 @@ describe("an existing note is re-rendered when its page is first viewed this ses
   });
 });
 
-describe("final review #15: a material deleted since re-syncs an existing note on open", () => {
-  const src = { id: "s1", title: "讲义", current_title: "讲义", kind: "pdf" as const, origin: "EvoWiki/资料/讲义.pdf", deleted: false };
+describe("a material deleted since re-syncs an existing note on open", () => {
+  const src = { id: "s1", title: "讲义", current_title: "讲义", kind: "pdf" as const, origin: "EvoWiki/资料/讲义.pdf", deleted: false, page_offset: null };
   class WithSource extends FakeWikiApi {
     deleted = false;
     current = "讲义";
@@ -390,5 +390,326 @@ describe("the wiki changed elsewhere (a chat goal, a background write, a merge s
     await flush();
     expect(files).toHaveBeenCalledOnce();
     expect(s.api.progressReads).toBe(reads + 1);
+  });
+});
+
+describe("page sync, ordering, stale file check, busy note write, reconnect", () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+  }
+
+  it("two checks answered concurrently on the same page — stale GET1 arriving after GET2 does NOT revert Q2 to unanswered", async () => {
+    const s = setup();
+    await firstPage(s.c);
+    // Inject a second check section s6 into the page state & fake API
+    const basePage = structuredClone(view(s.c).page);
+    const s5 = basePage.sections.find((x) => x.id === "s5")!;
+    const s6 = {
+      ...structuredClone(s5),
+      id: "s6",
+      check: { ...structuredClone(s5.check!), stem: "第二题", answered: null, correct_index: null, correct: null, artifact_id: "art_000000000000000000000006" },
+    };
+    const twoCheckPage: PageOut = { ...basePage, sections: [...basePage.sections, s6] };
+    vi.spyOn(s.api, "openPage").mockResolvedValueOnce(twoCheckPage);
+    await s.c.openWikiPage("p1");
+    expect(view(s.c).page.sections.find((x) => x.id === "s5")?.check?.answered).toBeNull();
+    expect(view(s.c).page.sections.find((x) => x.id === "s6")?.check?.answered).toBeNull();
+
+    // Stub answerCheck to succeed immediately for both s5 and s6
+    vi.spyOn(s.api, "answerCheck").mockImplementation((_pid, sid, choice) => Promise.resolve({
+      correct: choice === 1,
+      correct_index: 1,
+      misconception: null,
+      answer_ref: `ref_${sid}`,
+      band: { cell: "c1.interpret", from: "likely", to: "known" },
+      change: { rewritten: [], inserted: [], moved: [], folded: [], unfolded: [], other_pages_stale: [], llm_calls: 0, unresolved_conflicts: [], conflicts: [], budget_exceeded: false },
+    }));
+
+    // Control openPage GET1 (from Q1, only s5 answered) and GET2 (from Q2, both s5 and s6 answered)
+    const get1 = deferred<PageOut>();
+    const get2 = deferred<PageOut>();
+    const openReplies = [get1, get2];
+    vi.spyOn(s.api, "openPage").mockImplementation(() => openReplies.shift()!.promise);
+
+    const a1 = s.c.answerCheck("s5", 1);
+    await until(() => openReplies.length === 1); // GET1 is now in flight
+    const a2 = s.c.answerCheck("s6", 0);
+    await until(() => openReplies.length === 0); // GET2 is now in flight
+
+    const snapAfterQ1: PageOut = {
+      ...structuredClone(twoCheckPage),
+      sections: twoCheckPage.sections.map((x) => x.id === "s5" ? { ...x, check: { ...x.check!, answered: 1, correct_index: 1, correct: true } } : x),
+    };
+    const snapAfterQ2: PageOut = {
+      ...structuredClone(twoCheckPage),
+      sections: twoCheckPage.sections.map((x) => {
+        if (x.id === "s5") return { ...x, check: { ...x.check!, answered: 1, correct_index: 1, correct: true } };
+        if (x.id === "s6") return { ...x, check: { ...x.check!, answered: 0, correct_index: 1, correct: false } };
+        return x;
+      }),
+    };
+
+    // GET2 arrives FIRST, then stale GET1 arrives SECOND
+    get2.resolve(snapAfterQ2);
+    await a2;
+    expect(view(s.c).page.sections.find((x) => x.id === "s5")?.check?.answered).toBe(1);
+    expect(view(s.c).page.sections.find((x) => x.id === "s6")?.check?.answered).toBe(0);
+
+    get1.resolve(snapAfterQ1);
+    await a1;
+    // Q2 MUST NOT be reverted to unanswered!
+    expect(view(s.c).page.sections.find((x) => x.id === "s5")?.check?.answered).toBe(1);
+    expect(view(s.c).page.sections.find((x) => x.id === "s6")?.check?.answered).toBe(0);
+    s.c.dispose();
+  });
+
+  it("T09 #14 control: stale GET1 failing after GET2 succeeded does NOT attach spurious error note", async () => {
+    const s = setup();
+    await firstPage(s.c);
+    const basePage = structuredClone(view(s.c).page);
+    const s5 = basePage.sections.find((x) => x.id === "s5")!;
+    const s6 = {
+      ...structuredClone(s5),
+      id: "s6",
+      check: { ...structuredClone(s5.check!), stem: "第二题", answered: null, correct_index: null, correct: null, artifact_id: "art_000000000000000000000006" },
+    };
+    const twoCheckPage: PageOut = { ...basePage, sections: [...basePage.sections, s6] };
+    vi.spyOn(s.api, "openPage").mockResolvedValueOnce(twoCheckPage);
+    await s.c.openWikiPage("p1");
+
+    vi.spyOn(s.api, "answerCheck").mockImplementation((_pid, sid, choice) => Promise.resolve({
+      correct: choice === 1, correct_index: 1, misconception: null, answer_ref: `ref_${sid}`,
+      band: { cell: "c1.interpret", from: "likely", to: "known" },
+      change: { rewritten: [], inserted: [], moved: [], folded: [], unfolded: [], other_pages_stale: [], llm_calls: 0, unresolved_conflicts: [], conflicts: [], budget_exceeded: false },
+    }));
+
+    const get1 = deferred<PageOut>();
+    const get2 = deferred<PageOut>();
+    const openReplies = [get1, get2];
+    vi.spyOn(s.api, "openPage").mockImplementation(() => openReplies.shift()!.promise);
+
+    const a1 = s.c.answerCheck("s5", 1);
+    await until(() => openReplies.length === 1);
+    const a2 = s.c.answerCheck("s6", 0);
+    await until(() => openReplies.length === 0);
+
+    const snapAfterQ2: PageOut = {
+      ...structuredClone(twoCheckPage),
+      sections: twoCheckPage.sections.map((x) => {
+        if (x.id === "s5") return { ...x, check: { ...x.check!, answered: 1, correct_index: 1, correct: true } };
+        if (x.id === "s6") return { ...x, check: { ...x.check!, answered: 0, correct_index: 1, correct: false } };
+        return x;
+      }),
+    };
+
+    get2.resolve(snapAfterQ2);
+    await a2;
+    get1.reject(new ApiError(500, "stale error"));
+    await a1;
+
+    expect(view(s.c).page.sections.find((x) => x.id === "s6")?.check?.answered).toBe(0);
+    expect(view(s.c).sectionNotes.s5).toBeUndefined();
+    s.c.dispose();
+  });
+
+  it("T09 #15a: empty vault initial sync where one page fails -> retry backfills missing page while preserving already-synced/edited note", async () => {
+    const s = setup();
+    await firstPage(s.c);
+    const page1 = await s.api.getPage("p1");
+    const page2: PageOut = { ...structuredClone(page1), page_id: "p2", title: "第二页" };
+    s.api.filesNow = [
+      { page_id: "p1", title: "第一页", folder: "", parent_name: "", trashed: false, organized: true },
+      { page_id: "p2", title: "第二页", folder: "", parent_name: "", trashed: false, organized: true },
+    ];
+    s.sync.pages = [];
+    s.sync.runs.length = 0;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    let failP2 = true;
+    vi.spyOn(s.api, "getPage").mockImplementation((id) => {
+      if (id === "p1") return Promise.resolve(page1);
+      if (id === "p2" && failP2) return Promise.reject(new ApiError(503, "temp error"));
+      return Promise.resolve(page2);
+    });
+
+    // First initial sync: p1 succeeds, p2 fails
+    expect(await s.c.reconcileFiles()).toBe(false);
+    expect(s.sync.runs.map((r) => r.pageId)).toEqual(["p1"]);
+
+    // Vault now has p1 (and user may have edited p1)
+    s.sync.pages = ["p1"];
+    s.sync.runs.length = 0;
+    failP2 = false;
+
+    // Recovery/retry: p1 is only placed (placeOnly: true, body preserved), p2 is backfilled!
+    expect(await s.c.reconcileFiles()).toBe(true);
+    const p1Run = s.sync.runs.find((r) => r.pageId === "p1");
+    const p2Run = s.sync.runs.find((r) => r.pageId === "p2");
+    expect(p1Run?.placeOnly).toBe(true);
+    expect(p2Run).toBeDefined();
+    expect(p2Run?.placeOnly).toBeUndefined();
+    s.c.dispose();
+  });
+
+  it("T09 #15b: empty vault initial sync where ALL pages fail -> retry backfills all pages (wroteAll does not block)", async () => {
+    const s = setup();
+    await firstPage(s.c);
+    const page1 = await s.api.getPage("p1");
+    const page2: PageOut = { ...structuredClone(page1), page_id: "p2", title: "第二页" };
+    s.api.filesNow = [
+      { page_id: "p1", title: "第一页", folder: "", parent_name: "", trashed: false, organized: true },
+      { page_id: "p2", title: "第二页", folder: "", parent_name: "", trashed: false, organized: true },
+    ];
+    s.sync.pages = [];
+    s.sync.runs.length = 0;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    let failAll = true;
+    vi.spyOn(s.api, "getPage").mockImplementation((id) => {
+      if (failAll) return Promise.reject(new OfflineError());
+      return Promise.resolve(id === "p1" ? page1 : page2);
+    });
+
+    expect(await s.c.reconcileFiles()).toBe(false);
+    expect(s.sync.runs).toEqual([]);
+
+    failAll = false;
+    await s.c.retryConnection();
+    expect(s.sync.runs.map((r) => r.pageId).sort()).toEqual(["p1", "p2"]);
+    s.c.dispose();
+  });
+
+  it("switching from ungenerated page A to page B while A's file check is in flight does NOT pop up A's start page over B", async () => {
+    const s = setup();
+    await firstPage(s.c);
+    const pageB = await s.api.getPage("p1");
+    const pageA: PageOut = { ...structuredClone(pageB), page_id: "pA", title: "未生成A", organized: false, sections: [] };
+    vi.spyOn(s.api, "openPage").mockImplementation((id) => Promise.resolve(id === "pA" ? pageA : pageB));
+
+    const findA = deferred<string | null>();
+    s.sync.find = (id: string) => {
+      s.sync.finds.push(id);
+      if (id === "pA") return findA.promise;
+      return Promise.resolve(`Wiki/${id}.md`);
+    };
+
+    const openA = s.c.openWikiPage("pA");
+    await until(() => s.sync.finds.includes("pA"));
+    // Switch to page B before A's find resolves
+    await s.c.openWikiPage("p1");
+    expect(view(s.c).page.page_id).toBe("p1");
+
+    // Now A's stale find resolves null (or anything)
+    findA.resolve(null);
+    await openA;
+
+    expect(s.startPages).toEqual([]);
+    expect(view(s.c).page.page_id).toBe("p1");
+    s.c.dispose();
+  });
+
+  it("while writing page A, opening organized page B without a local file writes B's note and opens it", async () => {
+    const s = setup();
+    await firstPage(s.c);
+    const pageA = await s.api.getPage("p1");
+    const pageB: PageOut = { ...structuredClone(pageA), page_id: "pB", title: "服务端已有B", organized: true };
+    vi.spyOn(s.api, "openPage").mockImplementation((id) => Promise.resolve(id === "pB" ? pageB : pageA));
+
+    const orgGate = deferred<void>();
+    s.api.organize = async (id, on) => {
+      on({ event: "outline", data: { page_id: id, source: "organizer", profile: "", assumed: [], sections: pageA.sections.filter((x) => !x.check), dropped_checks: [] } });
+      await orgGate.promise;
+      on({ event: "done", data: { page_id: id, llm_calls: 0, cost_usd: 0, model: "fake", fallback: false, prefetched: false } });
+    };
+
+    // Start writing page A (busy is { what: "organize", abortable: true })
+    const writingA = s.c.organize();
+    await until(() => s.c.state.busy?.what === "organize" && s.c.state.writingPages.has("p1"));
+
+    // Page B has no local file yet until sync.run writes it
+    s.sync.runs.length = 0;
+    s.opened.length = 0;
+    s.sync.find = (id: string) => {
+      s.sync.finds.push(id);
+      return Promise.resolve(s.sync.runs.some((r) => r.pageId === id) ? `Wiki/${id}.md` : null);
+    };
+
+    await s.c.openWikiPage("pB");
+    await flush();
+
+    // B MUST have written its note and opened without being blocked by A's organize busy!
+    expect(s.sync.runs.some((r) => r.pageId === "pB")).toBe(true);
+    expect(s.opened).toContain("Wiki/pB.md");
+    expect(s.c.state.busy?.what).toBe("organize");
+
+    orgGate.resolve();
+    await writingA;
+    s.c.dispose();
+  });
+
+  it("first page GET fails offline -> retryConnection() recovers current page without closing/reopening", async () => {
+    const s1 = setup();
+    await firstPage(s1.c);
+    // Fresh controller over same server where p1 hasn't been opened yet
+    const s = setup({ api: s1.api });
+    s.conn.emit("offline");
+    s.api.failNext("openPage", offline());
+
+    await s.c.followPage("p1");
+    expect(s.c.state.page).toEqual({ kind: "error", pageId: "p1", message: WIKI_COPY.offline });
+
+    // Reconnect and retryConnection() -> MUST recover current page without closing/reopening!
+    s.conn.state = "online";
+    await s.c.retryConnection();
+    expect(s.c.state.page.kind).toBe("open");
+    expect(view(s.c).page.page_id).toBe("p1");
+    s1.c.dispose();
+    s.c.dispose();
+  });
+
+  it("T09 #52 control: server connected (200) but page does not exist (404) -> retryConnection() does NOT retry endlessly", async () => {
+    const s = setup();
+    await s.c.init();
+    const openSpy = vi.spyOn(s.api, "openPage").mockRejectedValue(new ApiError(404, "page not found"));
+
+    await s.c.followPage("p_missing");
+    expect(s.c.state.page.kind).toBe("error");
+    expect(openSpy).toHaveBeenCalledTimes(1);
+
+    // Calling retryConnection must NOT re-fetch a 404 page
+    await s.c.retryConnection();
+    await s.c.retryConnection();
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    s.c.dispose();
+  });
+
+  it("failed auto-recovery stays retryable, and a subsequent 404 stops further auto-retries", async () => {
+    const s1 = setup();
+    await firstPage(s1.c);
+    const s = setup({ api: s1.api });
+    const openSpy = vi.spyOn(s.api, "openPage");
+    openSpy.mockRejectedValueOnce(offline());
+    await s.c.followPage("p1");
+    expect(s.c.state.page).toEqual({ kind: "error", pageId: "p1", message: WIKI_COPY.offline });
+
+    // First auto-recovery fails with 503 -> still retryable
+    openSpy.mockRejectedValueOnce(FAILED);
+    await s.c.retryConnection();
+    expect(s.c.state.page.kind).toBe("error");
+    expect(openSpy).toHaveBeenCalledTimes(2);
+
+    // Second retry returns 404 -> permanent error, no further auto-retries
+    openSpy.mockRejectedValueOnce(new ApiError(404, "gone"));
+    await s.c.retryConnection();
+    expect(s.c.state.page.kind).toBe("error");
+    expect(openSpy).toHaveBeenCalledTimes(3);
+
+    await s.c.retryConnection();
+    expect(openSpy).toHaveBeenCalledTimes(3);
+    s1.c.dispose();
+    s.c.dispose();
   });
 });

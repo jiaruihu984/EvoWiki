@@ -2,16 +2,16 @@ import type { FollowupView } from "./followup";
 /** State of the personal-wiki sidebar. Pure data; WikiController owns every transition. */
 import type { ConnState } from "../connection";
 import { WIKI_COPY } from "./copy";
-import type { ConflictView } from "./memory-conflicts";
+import type { MemoryFilesOut, MemoryMigrationPreviewOut } from "./memory-files";
 import type { BotSlot } from "./bot/bot-state";
 import { INITIAL_BOT } from "./bot/bot-state";
 import type { SyncResult } from "./note-port";
 import type {
   ExamSummaryOut,
   ProgressOut, CatalogOut, CellChangeOut, Changed, ConfirmAnswerOut, EngineOut, Grade, KGridOut, PageOut, PathOut,
-  PromptStepOut, ReviewTodayOut, RsiChangeOut, SourceOut, SourceProgress, TeachSpecOut,
+  PromptStepOut, ReviewTodayOut, RsiChangeOut, RsiInboxPrefOut, SourceOut, SourceProgress,
 } from "./schema";
-import type { Recommendation } from "./starmap/frontier";
+import type { Recommendation } from "./graph/frontier";
 
 /** The three sidebar tabs, in order (今天 / 助手 / 个性化; 个性化's id stays "engine"). */
 export const TABS = ["today", "assistant", "engine"] as const;
@@ -38,10 +38,15 @@ export type Load<T> = { kind: "idle" } | { kind: "loading" } | { kind: "ready"; 
 export interface ResultNote { text: string; tone: "ok" | "error"; retry?: RetryAction; sub?: string }
 export type RetryAction = { kind: "organize" };
 /** Live text of one section while a stream runs (the last section_delta wins); heading null = unchanged. */
-export interface StreamingSection { cue: string; body: string; heading: string | null }
+interface StreamingSection { cue: string; body: string; heading: string | null }
 /** `missing`: an organized page whose note was not found in the vault (offers 「写入库里」). */
 export type NoteSyncState =
   | { kind: "idle" } | { kind: "syncing" } | { kind: "done"; result: SyncResult } | { kind: "error" } | { kind: "missing" };
+export interface RetainedCheckPage {
+  view: PageView;
+  patch(update: (view: PageView) => Partial<PageView>): void;
+}
+
 export interface PageView {
   page: PageOut;
   /** Live text from section_delta while a stream runs. */
@@ -62,6 +67,13 @@ export interface PageView {
    */
   streamWriter: { fallback: boolean; reason: string } | null;
 }
+/**
+ * One exclusive write in flight. `what: "organize"` is derived, never set directly: it shows while any page is being written
+ * (`WikiState.writingPages`), so every guard that waits for "no write" keeps waiting for it; the page writes themselves
+ * only block the page they write (core.ts `realBusy`).
+ */
+/** Another kind of write than a page's own holds everything (settings, a decision, 下一页 …); page writes never do. */
+export const exclusiveBusy = (s: Pick<WikiState, "busy">): boolean => s.busy !== null && s.busy.what !== "organize";
 export type Busy = null | { what: string; sid?: string; abortable: boolean };
 /** The learning path tab: pathId null = the path list (drawn from the catalog's paths); note = 下一页 / 学完 results. */
 export interface PathSlot { pathId: string | null; view: Load<PathOut>; note: ResultNote | null }
@@ -73,10 +85,12 @@ export interface ReviewResult {
   band: CellChangeOut; grade: Grade | null; correct: boolean | null; correctIndex: number | null; choice: number | null; line: ResultNote;
   /** The picked wrong option's misconception (check mode), shown inside that option. */
   misconception?: string | null;
+  /** The server said the card is gone or no longer valid (404 / 422): no verdict, only 下一张 / 刷新. */
+  closed?: boolean;
 }
 /** One answered confirmation question (by followup_id): what was picked, the server's verdict and its plain result line. */
 /** `line`: only the reason a card closed (gone / already answered); an answered card has no verdict sentence. */
-export interface ConfirmResult { choice: number; out: ConfirmAnswerOut; line: ResultNote | null; /** The server said gone / already answered: no verdict, only 下一张. */ closed?: boolean }
+interface ConfirmResult { choice: number; out: ConfirmAnswerOut; line: ResultNote | null; /** The server said gone / already answered: no verdict, only 下一张. */ closed?: boolean }
 /**
  * 今日复习: the list, which cues were uncovered (看答案), the answered items by cell, the cards the user moved past
  * (下一张; the shown card is the first item not in `seen`), and the area's note.
@@ -89,8 +103,6 @@ export interface ReviewSlot {
   active: boolean;
   /** The last card was just done: 下一步 says 复习完了。 until a refresh brings new cards. */
   finished: boolean;
-  /** Cells whose card was removed by 太简单了 / 不想要了 (only after the backend said yes). */
-  removed: string[];
   /** app.js TODAY.barAt: where the progress bar was last drawn (done cards); null = not drawn this round. Written by the renderer. */
   barAt: number | null;
   /** The answer just recorded (card key + ms): its right-answer pop and 答对了 line animate for a short while (app.js TODAY.fresh). */
@@ -105,7 +117,7 @@ export interface ReviewSlot {
   pageRoundBase: number; pageRoundDone: number | null;
 }
 /** The pill chosen in the 「读完了」 block of a page: none or one (kept per page; nothing is written to the note). */
-export interface EndDraft { chips: Feel[] }
+interface EndDraft { chips: Feel[] }
 /** The block's own line: saved (a plain line, e.g. the last page of a path) or an error line (继续学习 failed). */
 export type EndPhase = { kind: "idle" } | { kind: "saved"; text: string } | { kind: "error"; text: string };
 /** A failed request can be retried. A final conflict is resolved by reading the current page. */
@@ -120,7 +132,7 @@ export interface PageEnd { draft: EndDraft; phase: EndPhase; undo: UndoState; ha
 export const EMPTY_END: PageEnd = {
   draft: { chips: [] }, phase: { kind: "idle" }, undo: { kind: "idle" }, handFailed: null, handLine: false,
 };
-export type PageSlot =
+type PageSlot =
   | { kind: "none" } | { kind: "loading"; pageId: string } | { kind: "error"; pageId: string; message: string }
   | ({ kind: "open" } & PageView);
 /**
@@ -133,20 +145,23 @@ export interface SourceUi {
 }
 export const INITIAL_SOURCE_UI: SourceUi = { confirm: null, rename: null, renameDraft: "", notes: {} };
 /**
- * 个性化's local state (app.js PREFS.manage / edit / log / older): 管理偏好 shown in place of the tab body, the rule being
- * edited there, 活动记录 expanded, its 更早 rows shown.
+ * 个性化's local state: 活动记录 expanded, its 更早 rows shown, 资料 expanded, 我的记忆 expanded, 管理记忆 open, the entry being
+ * changed (its `raw`), and the text typed so far ("new" = the one being added, else the entry's `raw`).
  */
 export interface PersonalUi {
-  manage: boolean; edit: string | null; log: boolean; older: boolean;
-  /** 我的学习偏好 / 资料 expanded (app.js PREFS.rulesOpen / srcOpen; folded by default, like 活动记录). */
-  rules: boolean; sources: boolean;
-  /** Text typed in a textarea (`p:<id>` a pending rule, `e:<id>` the rule being edited), kept across redraws. */
-  drafts: Record<string, string>;
+  log: boolean; older: boolean;
+  sources: boolean;
+  memory: boolean; manage: boolean; edit: string | null; drafts: Readonly<Record<string, string>>;
 }
-export const INITIAL_PERSONAL: PersonalUi = { manage: false, edit: null, log: false, older: false, rules: false, sources: false, drafts: {} };
+export const INITIAL_PERSONAL: PersonalUi = {
+  log: false, older: false, sources: false, memory: false, manage: false, edit: null, drafts: {},
+};
 export interface WikiState {
   conn: ConnState; demo: boolean; configured: boolean;
   tab: Tab; busy: Busy;
+  answeringChecks: ReadonlySet<string>;
+  /** Pages whose write this controller streams now. Several may write at once; reading other pages stays free. */
+  writingPages: ReadonlySet<string>;
   catalog: Load<CatalogOut>; catalogNote: ResultNote | null;
   /** GET /wiki/progress, read with the catalog (after every write that changes progress): where learning goes on. */
   progress: Load<ProgressOut>;
@@ -163,16 +178,21 @@ export interface WikiState {
    */
   rsi: Load<RsiChangeOut[]>; rsiNote: RsiNote | null;
   /** 设置 · 自动改进: whether rounds run (GET /wiki/rsi/switch). */
-  rsiSwitch: Load<boolean>;
+  rsiSwitch: Load<boolean> | { kind: "unavailable" };
+  /** The kinds of suggestion he turned off and the 7-day badge cooldown (GET /wiki/rsi/inbox/preferences). */
+  rsiInboxPref: Load<RsiInboxPrefOut> | { kind: "unavailable" };
   /**
    * 参数: GET /wiki/engine (学习状态评估) and the teaching rules of GET /wiki/teach/spec (讲解方式, read
    * only). Read when the tab is shown (loadEngine); a failed re-read keeps what is shown.
    */
   engine: Load<EngineOut>;
-  /** 个性化: the whole teaching spec read with the rules (我的学习偏好, 待确认的偏好, the decisions of 管理偏好). */
-  prefs: Load<TeachSpecOut>;
-  /** 个性化's 待确认的记忆 (GET MEMORY_CONFLICTS_PATH, read with the tab): each open group as the card draws it. */
-  conflicts: Load<ConflictView[]>;
+  /** 个性化 · 我的记忆: MEMORY.md, topics/*.md and AutoDream state (MemoryFilesClient.listFiles). */
+  memory: Load<MemoryFilesOut>;
+  /** Legacy migration preview when `!memory.migrated` (MemoryFilesClient.getMigration); null when already migrated. */
+  memoryMigration: Load<MemoryMigrationPreviewOut | null>;
+  /** True while manual AutoDream consolidation (MemoryFilesClient.triggerAutoDream) is running. */
+  /** True while one-click legacy profile migration (MemoryFilesClient.executeMigration) is running. */
+  migratingMemory: boolean;
   personal: PersonalUi;
   /** Prompt 设置: GET /wiki/prompts (every step's wording, the user's edit or the default). Read with the tab; a failed re-read keeps what is shown. */
   prompts: Load<PromptStepOut[]>;
@@ -201,23 +221,24 @@ export interface WikiState {
   /** The goal the open page came from (a learning path, the chat's run): only its note shows; null = no goal context (the file tree, a page link): every goal's. */
   pageGoal: { pageId: string; mapId: string } | null;
 }
-export interface StoppedWrite { pageId: string; title: string; goal: string; runId?: string | null }
+interface StoppedWrite { pageId: string; title: string; goal: string; runId?: string | null }
 /** `patchId` null: about the list itself (a failed re-read while a list is shown). */
-export interface RsiNote { patchId: string | null; note: ResultNote }
+interface RsiNote { patchId: string | null; note: ResultNote }
 
 export const INITIAL_WIKI_STATE: WikiState = {
   conn: "unknown", demo: false, configured: true,
-  tab: "today", busy: null,
+  tab: "today", busy: null, answeringChecks: new Set<string>(), writingPages: new Set<string>(),
   catalog: { kind: "idle" }, catalogNote: null,
   progress: { kind: "idle" },
   learnTopic: "",
   page: { kind: "none" },
   path: { pathId: null, view: { kind: "idle" }, note: null },
-  review: { today: { kind: "idle" }, revealed: [], results: {}, confirmResults: {}, seen: [], note: null, active: false, finished: false, removed: [], barAt: null, fresh: null, roundDone: false, roundBase: [], pageRound: null, pageRoundBase: 0, pageRoundDone: null },
+  review: { today: { kind: "idle" }, revealed: [], results: {}, confirmResults: {}, seen: [], note: null, active: false, finished: false, barAt: null, fresh: null, roundDone: false, roundBase: [], pageRound: null, pageRoundBase: 0, pageRoundDone: null },
   k: { kind: "idle" }, kSelected: null, kNote: null,
-  rsi: { kind: "idle" }, rsiNote: null, rsiSwitch: { kind: "idle" },
+  rsi: { kind: "idle" }, rsiNote: null, rsiSwitch: { kind: "idle" }, rsiInboxPref: { kind: "idle" },
   engine: { kind: "idle" }, prompts: { kind: "idle" },
-  prefs: { kind: "idle" }, conflicts: { kind: "idle" }, personal: INITIAL_PERSONAL,
+  memory: { kind: "idle" }, memoryMigration: { kind: "idle" }, migratingMemory: false,
+  personal: INITIAL_PERSONAL,
   sources: { kind: "idle" }, sourceProgress: {}, sourceUi: INITIAL_SOURCE_UI, sourceExam: {},
   pathPlans: {},
   pageEnd: {},

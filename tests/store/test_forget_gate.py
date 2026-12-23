@@ -1,5 +1,5 @@
 # tests/store/test_forget_gate.py — 0082: the controlled delete / redact channel of the append-only
-# tables (forget request + SECURITY DEFINER functions + audit) and the role split it rests on. `pool`
+# tables (forget request + SECURITY DEFINER functions +) and the role split it rests on. `pool`
 # connects as evowiki_app, as the service does; `db_url` is the migrating superuser's.
 import json
 from datetime import UTC, datetime

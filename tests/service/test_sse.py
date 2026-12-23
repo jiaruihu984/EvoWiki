@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from evowiki.assistant.contracts import TextDelta
-from evowiki.service import routes_sources, routes_wiki
+from evowiki.service import routes_sources, routes_users, routes_wiki
 from evowiki.service.app import create_app
 from evowiki.service.sse import closing_stream, event
 from tests.service.conftest import leave_mid_stream, parse_sse
@@ -124,6 +124,10 @@ def test_every_close_runs_when_one_raises():
 # ---- every streaming route closes its producer when the client leaves ----
 
 def _wiki_app(monkeypatch, **svc):
+    state = SimpleNamespace(pages={"p1": object()}, trashed_pages=set())
+    monkeypatch.setattr(routes_users, "check_user", lambda s, uid: None)
+    monkeypatch.setattr(routes_wiki, "PgRepo",
+                        lambda pool: SimpleNamespace(load=lambda uid: SimpleNamespace(state=state)))
     monkeypatch.setattr(routes_wiki, "require", lambda gw, uid: object())
     monkeypatch.setattr(routes_wiki, "rsi_tick", lambda svc, uid: None)
     base = {"gateway": object(), "pool": None, "clock": lambda: None, "new_id": lambda p: p,
@@ -144,7 +148,8 @@ def test_organize_closes_its_run_follower(monkeypatch, at_once):
                             headers=U1, at_once=at_once)
     assert sent[0]["status"] == 200
     if not at_once:
-        assert _body_events(sent)[0] == ("section_delta", {"n": 0, "text": "主成分"})
+        events = _body_events(sent)
+        assert events[0] == ("stage", {"stage": "section_delta", "page_id": "p1", "attempt": 1})
     assert p.closed or not p.started
 
 

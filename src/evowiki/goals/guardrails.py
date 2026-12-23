@@ -1,4 +1,4 @@
-"""Outline guardrails (plan rev 3 Phase 1; the page writer's plan_page since stage 4, 底线 ①–⑤): deterministic checks on an outline draft.
+"""Outline guardrails (the page writer's plan_page since stage 4, 底线 ①–⑤): deterministic checks on an outline draft.
 They never arrange a page; they list violations, which go back to the LLM verbatim. Behaviour of
 the accepted prototype (evowiki-mini-v5 `guardrails`):
   ① every target cell and every shaky / gap cell is covered (a section or `assumed`), and a
@@ -104,16 +104,13 @@ class PageSpec(BaseModel):
 
 class PageLimits(BaseModel):
     """Size of the deterministic fallback outline only (`fallback._compact`). An LLM outline has no
-    section / recap / check cap: its length follows the topic (user ruling 2026-10-10)."""
+    section / recap / check cap: its length follows the topic."""
 
     model_config = ConfigDict(frozen=True)
 
     sections: int = Field(default=8, ge=3)
     recap: int = Field(default=3, ge=1)
     check: int = Field(default=2, ge=0)
-
-
-DEFAULT_LIMITS = PageLimits()  # frozen, so a shared default is safe
 
 
 class DraftCheck(BaseModel):
@@ -199,7 +196,7 @@ def _label(spec: PageSpec, bands: dict[str, Band], x: str) -> str:
 
 def _check_problem(chk: DraftCheck | None, bands: dict[str, Band]) -> str | None:
     """What is wrong with a check section's question, named so that the retry fixes that and not
-    something else (live run 2026-11-04: a question without `cell`, told only that it was not
+    something else (live run: a question without `cell`, told only that it was not
     「合格」, was rewritten three times, its stem and options changed, the cell still missing)."""
     if chk is None:
         return "没有 check 字段"
@@ -236,7 +233,7 @@ def _lookup(s: DraftSection, tag: str) -> list[Violation]:
 def check_outline(draft: DraftOutline, spec: PageSpec, bands: dict[str, Band]) -> list[Violation]:
     """What makes an outline unusable: it cannot be rendered or graded (no sections, an unknown
     role, a cell not on this page, a malformed check, a check on a non-check section, malformed
-    needs_lookup). Only these send a draft back (user ruling 2026-10-10: no caps or coverage
+    needs_lookup). Only these send a draft back (no caps or coverage
     floors as refusal conditions — some topics have more to say, some less). How well the
     outline fits K is `diagnose_outline`, recorded, never refused."""
     if not draft.sections:
@@ -259,7 +256,7 @@ def check_outline(draft: DraftOutline, spec: PageSpec, bands: dict[str, Band]) -
 
 def misaligned_checks(draft: DraftOutline) -> list[tuple[int, Violation]]:
     """Check sections whose `check.cell` is not in the cells of any explain or compare section of
-    the same outline (spec 2026-10-11-llm-wheels-reuse 三: a page's confirm question asks about
+    the same outline (三: a page's confirm question asks about
     what the page explains), as (section index, violation with rule check_alignment). The
     organizer drops them; it never sends a draft back for this."""
     explained = {c for s in draft.sections
@@ -278,7 +275,7 @@ def diagnose_outline(draft: DraftOutline, spec: PageSpec, bands: dict[str, Band]
     """How the outline departs from the organizer's guidance (a known cell explained at length, an
     analogy from something not known, a non-known cell assumed, a weak or target cell left out or
     not taught). Diagnostics only: logged and shown in calibration, never a reason to refuse or
-    retry (user ruling 2026-10-10)."""
+    retry."""
     out: list[Violation] = []
     known = {c for c, b in bands.items() if b is Band.KNOWN}
     covered = set(draft.assumed)
@@ -351,7 +348,7 @@ def to_outline(draft: DraftOutline, spec: PageSpec, bands: dict[str, Band], *,
                            answer=s.check.answer, misconceptions=s.check.misconceptions)
                  if role is SectionRole.CHECK and s.check is not None else None)
         sections.append(OutlineSection(
-            id=sid, heading=s.heading.strip() or f"第 {i + 1} 段", role=role,
+            id=sid, heading=s.heading.strip() or ("确认题" if role is SectionRole.CHECK else f"第 {i + 1} 段"), role=role,
             cells=tuple(c for c in s.cells if c in bands), why=s.why, notes=s.notes,
             analogy_sources=tuple(s.analogy_sources),
             needs_lookup=tuple(x.strip() for x in s.needs_lookup), check=check))

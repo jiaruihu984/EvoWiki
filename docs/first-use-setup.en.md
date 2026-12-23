@@ -1,10 +1,10 @@
 # Local initial setup
 
-Start EvoWiki first, then complete **Initial setup** in the Obsidian plugin. No model key is required to start the local components. Learning remains unavailable until its selected provider has a key, an endpoint and a model with configured prices.
+Start EvoWiki first, then complete **Initial setup** in the Obsidian plugin. No model key is required to start the local components. Learning remains unavailable until its selected provider has a key and a model (a custom OpenAI-compatible provider also needs an endpoint). A model without a configured price still works: its tokens are recorded, but its spend is not counted toward the USD limits.
 
 Choose a provider, verify its API address and enter the key. An empty key field preserves the saved key. Reopening setup shows only whether a key is configured; it never retrieves the saved key or a suffix.
 
-**Check configuration** checks local syntax, addresses, model names and price records. It makes no inference request and cannot establish key validity, account balance or model access. Real inference verification, if used after setup and budget confirmation, is a separate paid operation.
+**Check configuration** checks local syntax, addresses, model names and the price file (if one is set). It makes no inference request and cannot establish key validity, account balance or model access. Real inference verification, if used after setup and budget confirmation, is a separate paid operation.
 
 Choose a provider, then select its model from the dropdown. A configured provider's
 model directory loads automatically; **Get models** refreshes it using the supplied
@@ -27,7 +27,7 @@ The same fixed helper can change the existing global forge gate and backup direc
 
 ## Recovery
 
-- `invalid_env`: repair the UTF-8 `.env` syntax locally. Duplicate names, incomplete assignments and malformed quotes are rejected. Do not share the file.
+- `invalid_env`: repair the UTF-8 `.env` syntax locally. Duplicate names, incomplete assignments and malformed quotes are rejected when the file is read; saving the settings repairs duplicated names of the supplied fields, keeping the last value. Do not share the file.
 - `setup_busy`: another setup operation owns `.evowiki-run/setup.lock`. Wait for it to finish. If a process crashed, confirm that no setup process is running before removing the stale empty lock file.
 - `runtime_ownership_or_restart_failed`: use `status` to check which checkout and process own the service. Stop an unrecognized runtime from its original launcher; setup will not take it over or kill it. If a restart failed after saving, repair the reported installation/runtime problem and run `up`.
 - `invalid_prices`: the file named by `EVOWIKI_PRICES_FILE` cannot be read; fix that TOML file (any path) or clear the setting. Price entries use USD per million tokens and the `models."provider:model"` format. A model without a price still works: its tokens are recorded and its spend is not counted toward the USD limits.

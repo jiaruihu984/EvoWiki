@@ -11,7 +11,7 @@ export const REVISE_COPY = {
   get barTip() { return tr("wiki.revise.copy.REVISE_COPY.barTip.6"); },
   get seeInPage() { return tr("wiki.revise.copy.REVISE_COPY.seeInPage.7"); },
   get undone() { return tr("wiki.revise.copy.REVISE_COPY.undone.8"); },
-  /** 确认替换 / 撤销 went through but the note could not be brought to the page (copy guide §7: what failed, then 重试). */
+  /** 确认替换 / 撤销 went through but the note could not be brought to the page (what failed, then 重试). */
   get noteFailed() { return tr("wiki.revise.copy.REVISE_COPY.noteFailed.9"); },
   get retry() { return tr("wiki.revise.copy.REVISE_COPY.retry.10"); },
   /** A draft that no longer fits its page (its section gone or renamed): written again for the page as it is now. */

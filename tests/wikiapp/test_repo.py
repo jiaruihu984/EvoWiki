@@ -361,11 +361,13 @@ def test_benign_only_commit_never_conflicts(repo):
     assert same(repo.load("u1"), s2)
 
 
-def test_first_commit_on_a_stale_unstarted_snapshot_conflicts(repo):
+def test_two_first_commits_both_land_unless_they_write_the_same_record(repo):
     s0 = repo.load("u1")
     repo.commit(repo.load("u1"), Commit(wiki=[page_saved("p1")]))
+    out = repo.commit(s0, Commit(wiki=[page_saved("p2")]))
+    assert set(out.state.pages) == {"p1", "p2"} and same(repo.load("u1"), out)
     with pytest.raises(WikiConflict):
-        repo.commit(s0, Commit(wiki=[page_saved("p2")]))
+        repo.commit(s0, Commit(wiki=[page_saved("p1")]))
 
 
 def _bare(body) -> WikiEvent:

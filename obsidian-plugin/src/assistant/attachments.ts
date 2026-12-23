@@ -1,5 +1,5 @@
 /**
- * Chat attachments (materials phase 2): the port main.ts injects (upload / follow, over the /wiki/sources client) and the
+ * Chat attachments (materials): the port main.ts injects (upload / follow, over the /wiki/sources client) and the
  * pure state of a draft's attachments and of a sent turn's. The UI never shows how the model read an attachment (user
  * decision: no process text); a card has the file and its state. What to do with a file comes from the chat: the
  * assistant infers it and acts (new_goal / mark_source_use), so a card has no buttons.
@@ -40,7 +40,7 @@ function progressOf(e: SourceEvent): AttachProgress {
   }
 }
 
-export type DraftStatus = "uploading" | "reading" | "ready" | "partial" | "failed";
+type DraftStatus = "uploading" | "reading" | "ready" | "partial" | "failed";
 /**
  * One attachment in the composer. `thumb`: an object URL of an image file (the composer revokes it on removal).
  * `progress`: for the bar only (the card says 正在解析, never the server's counts or message).

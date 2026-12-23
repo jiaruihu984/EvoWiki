@@ -14,7 +14,7 @@ export const cardActions = () => ({
 }) satisfies Partial<AssistantActions>;
 
 export const PAGE: Target = { kind: "page", pageId: "page_pca", title: "主成分分析" };
-export const ID = { server: "http://127.0.0.1:8000", user: "jerry" };
+export const ID = { server: "http://127.0.0.1:8000", user: "robin" };
 
 /**
  * A renderer wired to a real controller over the fake API, attached to the document (focus works): what the card tests drive.
@@ -40,6 +40,7 @@ export function cardRig(extra: { showPage?: (id: string) => void; showInParams?:
     redraftAction: (id) => void ctl.redraftAction(id), undoAction: (id) => void ctl.undoAction(id),
     moveDraft: (id, a, b) => ctl.moveDraft(id, a, b), removeDraft: (id, k) => ctl.removeDraft(id, k), addDraft: (id, t) => ctl.addDraft(id, t),
     showPage: spies.showPage, showInParams: spies.showInParams,
+    ...(extra.results ? { showResult: (id: string) => ctl.showResult(id) } : {}),
     answerQuiz: (id, c) => void ctl.answerQuiz(id, c), nextQuiz: (id) => ctl.nextQuiz(id),
     goalRun: (id) => ctl.goalRun(id), pickGoal: (id, k) => ctl.pickGoal(id, k), skipGoal: (id) => ctl.skipGoal(id), retryGoal: (id) => ctl.retryGoal(id),
     restartGoal: (id) => ctl.restartGoal(id), stopTurn: () => void ctl.stopTurn(),

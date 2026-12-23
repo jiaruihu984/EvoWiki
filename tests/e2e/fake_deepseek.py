@@ -51,9 +51,9 @@ def main() -> None:
     port, answer = sys.argv[1], sys.argv[2]
     server = fake(answer)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    from evowiki.llm import providers
-    providers.DEEPSEEK_BASE_URL = f"http://127.0.0.1:{FAKE_PORT}"
-    providers.DEEPSEEK_BETA_BASE_URL = f"http://127.0.0.1:{FAKE_PORT}"
+    from evowiki.llm.providers import deepseek, openai_family
+    deepseek.DEEPSEEK_BASE_URL = openai_family.DEEPSEEK_BASE_URL = f"http://127.0.0.1:{FAKE_PORT}"
+    deepseek.DEEPSEEK_BETA_BASE_URL = openai_family.DEEPSEEK_BETA_BASE_URL = f"http://127.0.0.1:{FAKE_PORT}"
     from evowiki.service.cli import main as service
     raise SystemExit(service(["serve", "--port", port]))
 

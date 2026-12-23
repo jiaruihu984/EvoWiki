@@ -8,7 +8,7 @@ function http(status = 201, text = "{}"): WikiHttp & { calls: WikiHttpRequest[] 
   const calls: WikiHttpRequest[] = [];
   return { calls, request: vi.fn((r: WikiHttpRequest) => { calls.push(r); return Promise.resolve({ status, text }); }) };
 }
-const cfg = { baseUrl: "http://h:1", userId: "jerry" };
+const cfg = { baseUrl: "http://h:1", userId: "robin" };
 const shape = (r: WikiHttpRequest): [string, string, unknown] => [r.method, r.url, r.body === undefined ? undefined : JSON.parse(r.body as string)];
 
 describe("HttpGoalApi (the big-goal routes on master)", () => {
@@ -34,7 +34,7 @@ describe("HttpGoalApi (the big-goal routes on master)", () => {
       ["POST", "http://h:1/wiki/paths/p1/next", undefined],
       ["GET", "http://h:1/wiki/writes?page_ids=pg%2F1&unwritten=true", undefined],
     ]);
-    expect(t.calls.every((r) => r.headers["X-EvoWiki-User"] === "jerry")).toBe(true);
+    expect(t.calls.every((r) => r.headers["X-EvoWiki-User"] === "robin")).toBe(true);
     // 跳过 is answers {skip: true}, never the /stop route.
     expect(t.calls.some((r) => r.url.endsWith("/stop"))).toBe(false);
   });
@@ -67,7 +67,7 @@ describe("HttpGoalApi (the big-goal routes on master)", () => {
     await api.getMap("m");
     c = { baseUrl: "http://other:2", userId: "amy" };
     await api.getMap("m");
-    expect(t.calls.map((r) => [r.url, r.headers["X-EvoWiki-User"]])).toEqual([["http://h:1/wiki/maps/m", "jerry"], ["http://other:2/wiki/maps/m", "amy"]]);
+    expect(t.calls.map((r) => [r.url, r.headers["X-EvoWiki-User"]])).toEqual([["http://h:1/wiki/maps/m", "robin"], ["http://other:2/wiki/maps/m", "amy"]]);
   });
 
   it("a non-2xx is an ApiError with its status (409 / 404 / 503 / 429); unreachable stays an OfflineError", async () => {

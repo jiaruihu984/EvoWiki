@@ -9,16 +9,12 @@ from evowiki.wikiapp.goal_groups import goal_groups
 from evowiki.wikiapp.graph_changes import GraphChanges, GraphUndoRefused
 from evowiki.wikiapp.llm import require
 from evowiki.wikiapp.node_split import split_node
-from evowiki.wikiapp.path_edits import (
-    commit_path_edit,
-    off_path_changed,
-    on_path_changed,
-    undo_split_row,
-)
+from evowiki.wikiapp.path_edits import off_path_changed, on_path_changed, undo_split_row
 from evowiki.wikiapp.path_order import shown
 from evowiki.wikiapp.paths import next_path_page
 from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict
 from evowiki.wikiapp.state import replay
+from tests.wikiapp.drive import commit_path_edit
 from tests.wikiapp.script import Script
 from tests.wikiapp.split_answers import PURPOSE
 from tests.wikiapp.test_path_edits import MAP_ID, NAMES, PATH_ID, Ids, seed_events

@@ -1,0 +1,179 @@
+/* ===== learn: big-goal-demo.html lines 22–78 after build.py's token swaps (no header, one grid row), value for
+   value; every class prefixed ew- and scoped under div.ew.ew-learn. Where the EXACT block styles the same class
+   differently (.ew-btn font-size / nowrap, inputs at 14px with width 100%), the rules here restore the big-goal values. ===== */
+.workspace-leaf-content[data-type="evowiki-learn"] > .view-content { padding: 0; overflow: hidden; }
+body .ew.ew-learn{height:100%;background:var(--bg-0);color:var(--tx-1);font:14px/1.6 var(--font-ui)}
+body .ew-learn .ew-app{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:100%}
+body .ew-learn .ew-panel{overflow-y:auto;scrollbar-gutter:stable;padding-inline:16px;padding-block:16px;display:flex;flex-direction:column;gap:14px;border-right:1px solid var(--border);background:var(--bg-0)}
+body .ew-learn .ew-cloudwrap{position:relative;min-height:360px;background:var(--cloud-bg)}
+body .ew-learn canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+body .ew-learn .ew-sigma{position:absolute;inset:0;cursor:grab}body .ew-learn .ew-sigma:active{cursor:grabbing}
+/* the cloud's group titles (sigma-cloud.ts: an HTML layer over the canvas; background and colour set from the tokens) */
+body .ew .ew-gwash{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}body .ew .ew-gtitles{position:absolute;inset:0;pointer-events:none;overflow:hidden}body .ew .ew-gtitle{position:absolute;transform:translate(-50%,-100%);padding:1px 6px;border-radius:4px;font-weight:700;line-height:1.3;white-space:nowrap;pointer-events:auto;cursor:pointer}body .ew .ew-gtitle-top{font-size:16px}body .ew .ew-gtitle-l1{font-size:13px}
+body .ew-learn .ew-cloud-empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--tx-3);font-size:13px;pointer-events:none}body .ew-learn .ew-cloud-empty[hidden]{display:none}
+body .ew-learn .ew-tip{position:absolute;z-index:2;pointer-events:none;background:var(--bg-0);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12px;box-shadow:0 6px 20px rgba(0,0,0,.12);max-width:240px}
+body .ew-learn .ew-tip[hidden]{display:none}
+body .ew-learn .ew-legend{position:absolute;left:8px;bottom:8px;padding:4px 8px;border-radius:6px;background:var(--cloud-bg);display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--tx-2);font-family:inherit}
+body .ew-learn .ew-legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:0}
+body .ew-learn .ew-card{border:1px solid var(--border);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;background:var(--bg-0)}
+body .ew-learn .ew-card.ew-done{background:var(--bg-1)}
+body .ew-learn .ew-eyebrow{font-size:11px;letter-spacing:.06em;color:var(--tx-3)}
+body .ew-learn .ew-card h2{font-size:15px;margin:0;font-weight:650;text-wrap:balance}
+body .ew-learn .ew-why{font-size:12.5px;color:var(--tx-2);background:var(--accent-soft);border-radius:6px;padding:6px 9px}
+body .ew-learn .ew-why b{color:var(--accent);font-weight:600}
+body .ew-learn label.ew-field{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--tx-2)}
+body .ew-learn input[type=text],body .ew-learn textarea{font:inherit;color:var(--tx-1);background:var(--bg-1);border:1px solid var(--border);border-radius:6px;padding:6px 9px;box-sizing:content-box;width:auto}
+body .ew-learn textarea{resize:vertical;min-height:52px}
+body .ew-learn .ew-btn{font:inherit;border:1px solid var(--border);background:var(--bg-0);color:var(--tx-1);border-radius:7px;padding:5px 12px;cursor:pointer;white-space:normal}
+body .ew-learn .ew-btn:hover{background:var(--bg-2)}
+body .ew-learn .ew-btn.ew-primary{background:var(--accent);border-color:var(--accent);color:var(--accent-tx);font-weight:600}
+body .ew-learn .ew-btn.ew-primary:hover{filter:brightness(1.06);background:var(--accent)}
+body .ew-learn .ew-btn.ew-link{border:0;background:none;color:var(--tx-2);padding:4px 2px;text-decoration:underline;text-underline-offset:3px}
+body .ew-learn .ew-btn:disabled{opacity:.45;cursor:default}
+body .ew-learn .ew-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+body .ew-learn .ew-q{display:flex;flex-direction:column;gap:5px;border-top:1px dashed var(--border);padding-top:9px}
+body .ew-learn .ew-q:first-of-type{border-top:0;padding-top:0}
+body .ew-learn .ew-q .ew-stem{font-family:var(--font-text);font-size:14.5px}
+body .ew-learn .ew-q .ew-kind{font-size:11px;color:var(--tx-3)}
+body .ew-learn .ew-q .ew-qwhy{font-size:12px;color:var(--tx-2)}
+body .ew-learn .ew-opt{display:flex;gap:7px;align-items:flex-start;font-size:13.5px;cursor:pointer}
+body .ew-learn .ew-opt input{margin-top:4px;accent-color:var(--accent)}
+body .ew-learn .ew-opt.ew-right{color:var(--known)}
+body .ew-learn .ew-opt.ew-wrong{color:var(--gap)}
+body .ew-learn .ew-regions{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+body .ew-learn .ew-regions li{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:8px;align-items:start;font-size:13px}
+body .ew-learn .ew-regions .ew-dot{width:10px;height:10px;border-radius:50%;margin-top:6px}
+body .ew-learn .ew-regions .ew-scope{color:var(--tx-2);font-size:12.5px}
+body .ew-learn .ew-chip{font-size:11.5px;border:1px solid currentColor;border-radius:999px;padding:0 8px;white-space:nowrap}
+body .ew-learn .ew-chip.ew-skip{color:var(--known)}
+body .ew-learn .ew-chip.ew-next{color:var(--accent)}
+body .ew-learn .ew-chip.ew-later{color:var(--tx-3)}
+body .ew-learn .ew-skipped .ew-rname{text-decoration:line-through;color:var(--tx-3)}
+body .ew-learn .ew-pages{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px;font-size:13px}
+body .ew-learn .ew-pages span{color:var(--tx-2)}
+body .ew-learn .ew-thinking{font-size:12.5px;color:var(--tx-3);display:flex;align-items:center}
+body .ew-learn .ew-thinking .ew-spin{margin-right:8px}
+body .ew-learn .ew-goaltext{font-size:14px;color:var(--tx-1)}
+body .ew-learn .ew-assess{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:650;color:var(--tx-1)}
+body .ew-learn .ew-assess svg{width:15px;height:15px;stroke:var(--tx-2);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+body .ew-learn .ew-lead{display:flex;flex-direction:column;gap:2px;padding-left:12px}
+body .ew-learn .ew-lead .ew-sub{font-size:14px;color:var(--tx-1)}
+body .ew-learn .ew-lead .ew-desc{font-size:12.5px;color:var(--tx-2)}
+body .ew-learn :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* 上传附件 and the material card (full-demo big-goal-demo.html at 08b25fb7: .attach, .card.dragover, .mat, .faint, .toc) */
+body .ew-learn .ew-attach{align-self:flex-start;font:inherit;font-size:12.5px;border:0;background:none;color:var(--tx-2);cursor:pointer;padding:2px 0}
+body .ew-learn .ew-attach:hover{color:var(--tx-1)}
+body .ew-learn .ew-card.ew-dragover{border-color:var(--accent);border-style:dashed}
+body .ew-learn .ew-mat{display:flex;flex-direction:column;gap:5px;border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--bg-1);font-size:12.5px}
+body .ew-learn .ew-mat .ew-mt{display:flex;gap:8px;align-items:baseline}
+body .ew-learn .ew-mat .ew-mn{font-weight:600;font-size:13px;word-break:break-all}
+body .ew-learn .ew-mat .ew-ms{color:var(--tx-2);margin-left:auto;white-space:nowrap}
+body .ew-learn .ew-mat .ew-x{border:0;background:none;color:var(--tx-3);cursor:pointer;font-size:15px;line-height:1;padding:2px 5px;border-radius:5px}
+body .ew-learn .ew-mat .ew-x:hover{background:var(--bg-2);color:var(--tx-1)}
+body .ew-learn .ew-faint{font-size:12px;color:var(--tx-3)}
+body .ew-learn .ew-pages .ew-sec{font-size:12px;font-weight:400;color:var(--tx-3);margin-left:8px;white-space:nowrap}
+body .ew-learn .ew-pages .ew-exam{font-size:11px;color:var(--tx-2);border:1px solid var(--border);border-radius:4px;padding:0 5px;margin-left:6px;white-space:nowrap}
+body .ew-learn .ew-pages .ew-exam+.ew-qtip{vertical-align:-4px;margin-left:2px}
+body .ew-learn .ew-pages .ew-qtip .ew-tipbox{color:var(--accent-tx)}
+body .ew-learn .ew-toc{list-style:none;margin:2px 0;padding:0;display:flex;flex-direction:column;gap:2px}
+body .ew-learn .ew-toc li{display:flex;align-items:center;gap:6px;font-size:12.5px}
+body .ew-learn .ew-toc .ew-tn{flex:1;min-width:0;text-align:left;font:inherit;border:0;background:none;color:var(--tx-1);cursor:text;padding:1px 4px;border-radius:5px}
+body .ew-learn .ew-toc .ew-tn:hover{background:var(--bg-2)}
+body .ew-learn .ew-toc .ew-pg{color:var(--tx-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+body .ew-learn .ew-toc .ew-lv{border:1px solid var(--border);background:var(--bg-0);color:var(--tx-2);border-radius:5px;font-size:11px;line-height:1;padding:2px 6px;cursor:pointer}
+body .ew-learn .ew-toc .ew-lv:hover:not(:disabled){background:var(--bg-2)}
+body .ew-learn .ew-toc .ew-lv:disabled{opacity:.35;cursor:default}
+body .ew-learn input[type=file][hidden]{display:none}
+/* editable rows: the 学习路径 card and a block's pages (big-goal-demo.html.elist /.ops /.grip /.more /.menu) */
+body .ew-learn .ew-tg{font-size:11px;font-weight:400;border:1px solid currentColor;border-radius:999px;padding:0 6px;color:var(--tx-2);margin-left:6px;white-space:nowrap}
+body .ew-learn .ew-elist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+body .ew-learn .ew-elist li{position:relative;display:grid;grid-template-columns:12px minmax(0,1fr) 48px 40px;gap:8px;align-items:center;font-size:13px;border-bottom:1px dashed var(--border);padding:6px 6px 6px 8px;border-radius:8px}
+body .ew-learn .ew-elist.ew-pg>li{grid-template-columns:16px minmax(0,1fr) 40px}
+body .ew-learn .ew-elist.ew-units li{grid-template-columns:12px minmax(0,1fr) auto}
+body .ew-learn .ew-elist li:last-child{border-bottom:0}
+body .ew-learn .ew-elist li[draggable="true"]{cursor:grab}
+body .ew-learn .ew-elist li.ew-sort-ghost{opacity:.4;border-top:2px solid var(--tx-2)}
+body .ew-learn .ew-elist li.ew-sort-drag{background:var(--bg-0);box-shadow:0 10px 30px rgba(0,0,0,.14)}
+body .ew-learn .ew-elist .ew-dot{width:10px;height:10px;border-radius:50%;transition:background-color .3s}
+body .ew-learn .ew-elist .ew-dot.ew-asking{animation:ew-ask 1.2s ease-in-out infinite}
+@keyframes ew-ask{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--shaky) 55%,transparent)}50%{box-shadow:0 0 0 5px color-mix(in srgb,var(--shaky) 0%,transparent)}}
+@media (prefers-reduced-motion:reduce){body .ew-learn .ew-elist .ew-dot.ew-asking{animation:none}}
+/* the EXACT block's .ew-known is a 讲解 callout: the state word keeps only its own look */
+body .ew-learn .ew-elist li.ew-cur{background:var(--bg-1);border-bottom-color:transparent}body .ew-learn .ew-elist li.ew-cur .ew-rname{font-weight:650}
+body .ew-learn .ew-elist .ew-act{display:flex;justify-content:flex-end}
+body .ew-learn .ew-elist .ew-go{min-width:64px;width:auto;height:auto;min-height:26px;padding:2px 8px;white-space:normal;font:inherit;font-size:12.5px;border:1px solid var(--border);border-radius:6px;background:none;color:var(--tx-2);cursor:pointer}
+body .ew-learn .ew-elist .ew-go:hover{background:var(--bg-2);color:var(--tx-1)}
+body .ew-learn .ew-elist.ew-pg .ew-go:not(:disabled),body .ew-learn .ew-elist .ew-go[data-pct]:not(:disabled){position:relative;z-index:1;background:var(--bg-0);border-color:var(--tx-3);color:var(--tx-1)}
+body .ew-learn .ew-elist .ew-ops{justify-content:flex-end;opacity:0;transition:opacity .15s}
+body .ew-learn .ew-elist li:not(.ew-nest):hover>.ew-ops,body .ew-learn .ew-elist li:not(.ew-nest):focus-within>.ew-ops,body .ew-learn .ew-elist .ew-ops:has([aria-expanded="true"]){opacity:1}
+@media (hover:none){body .ew-learn .ew-elist .ew-ops{opacity:1}}
+body .ew-learn .ew-cloudwrap canvas{cursor:default}
+/* 学点新的's pinned block names (sigma-cloud.ts pinned: the grow demo's region labels, 600 13px, placed clear of others) */
+body .ew-learn .ew-gtitle.ew-gpin{font-size:13px;font-weight:600;padding:0;background:none;white-space:nowrap}
+body .ew-learn .ew-elist .ew-n{color:var(--tx-3);font-variant-numeric:tabular-nums}
+body .ew-learn .ew-elist .ew-t{font-weight:600}
+body .ew-learn .ew-elist .ew-scope{color:var(--tx-2);font-size:12.5px}
+body .ew-learn .ew-elist .ew-sec{font-size:12px;font-weight:400;color:var(--tx-3);margin-left:8px;white-space:nowrap}
+body .ew-learn .ew-elist .ew-exam{font-size:11px;font-weight:400;color:var(--tx-2);border:1px solid var(--border);border-radius:4px;padding:0 5px;margin-left:6px;white-space:nowrap}
+body .ew-learn .ew-elist .ew-exam+.ew-qtip{vertical-align:-4px;margin-left:2px}
+body .ew-learn .ew-elist .ew-qtip .ew-tipbox{color:var(--accent-tx)}
+body .ew-learn .ew-elist .ew-edit{grid-column:2 / -1}
+/* a block's pages are cards; each title's background is its page's writing progress (--p: sections written / all, real
+   status from /wiki/writes; 0% = the card's own background, 100% = all pale green). big-goal-demo.html.elist.pg */
+@property --p{syntax:"<percentage>";inherits:false;initial-value:0%}
+body .ew-learn{--pg-fill:color-mix(in srgb,var(--known) 22%,transparent)}
+body .ew-learn{--pg-stripe:rgba(255,255,255,.5)}
+/* dark: the white stripes at the light theme's strength drown the text; the same stripes, faint */
+body.theme-dark .ew-learn{--pg-stripe:rgba(255,255,255,.1)}
+body .ew-learn .ew-elist.ew-pg{gap:8px}
+body .ew-learn .ew-elist.ew-pg>li{position:relative;overflow:hidden;border:1px solid var(--border);border-radius:10px;padding:8px 10px;background:var(--bg-0)}
+/* a page card being written (writing-fill.ts; the approved writing-card demo): the whole card fills with the pale green to its
+   progress, white 45° stripes scroll on it and its right edge is a small wave (a mask); written: full and plain */
+body .ew-learn .ew-elist.ew-pg>li>*:not(.ew-fill){position:relative}
+body .ew-learn .ew-elist.ew-pg .ew-fill{position:absolute;inset:0 auto 0 0;width:0;background-color:var(--pg-fill);transition:width 1s ease-out;pointer-events:none}
+body .ew-learn .ew-elist.ew-pg .ew-fill[data-state=writing]{background-image:linear-gradient(45deg,var(--pg-stripe) 25%,transparent 25% 50%,var(--pg-stripe) 50% 75%,transparent 75%);background-size:32px 32px;
+  -webkit-mask:linear-gradient(#000,#000) 0 0/calc(100% - 3px) 100% no-repeat,url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='48'%3E%3Cpath d='M0 0 H2 Q4 12 2 24 Q0 36 2 48 H0 Z'/%3E%3C/svg%3E") 100% 0/4px 48px repeat-y;
+  mask:linear-gradient(#000,#000) 0 0/calc(100% - 3px) 100% no-repeat,url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='48'%3E%3Cpath d='M0 0 H2 Q4 12 2 24 Q0 36 2 48 H0 Z'/%3E%3C/svg%3E") 100% 0/4px 48px repeat-y}
+body .ew-learn .ew-elist.ew-pg>li:last-child{border-bottom:1px solid var(--border)}
+
+/* 学习路径's rows: the text takes the column's whole width: the one button, ⋮⋮ / ⋯ at the first line's right end,
+   room kept for them there so no text is ever under them; name and 基础 on one line while they fit, flush left when they wrap */
+body .ew-learn .ew-elist.ew-blocks>li{grid-template-columns:12px minmax(0,1fr) auto}
+body .ew-learn .ew-elist.ew-blocks>li>.ew-act:empty{display:none}
+body .ew-learn .ew-elist.ew-blocks>li>.ew-ops{position:absolute;right:6px;top:6px}
+body .ew-learn .ew-elist.ew-blocks>li:has(>.ew-act>*)>.ew-ops{right:78px}
+@media (hover:none){body .ew-learn .ew-elist.ew-blocks>li{grid-template-columns:12px minmax(0,1fr) auto auto}body .ew-learn .ew-elist.ew-blocks>li>.ew-ops{position:static}body .ew-learn .ew-elist.ew-blocks .ew-rname{padding-right:0}}
+body .ew-learn .ew-elist.ew-blocks .ew-rname{display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;padding-right:48px}
+body .ew-learn .ew-elist.ew-blocks .ew-rname>.ew-tg{margin:0}
+/* what a row of 学习路径 opens stays in the list, under it and indented, like a folder: its parts (the same rows), or its pages */
+body .ew-learn .ew-elist.ew-parts>li>.ew-ops>.ew-grip{display:none}
+body .ew-learn .ew-elist.ew-parts>li>div>.ew-rname{padding-right:24px}
+body .ew-learn .ew-elist.ew-parts>li>.ew-ops{top:4px}
+body .ew-learn .ew-elist>li:has(+li.ew-nest){margin-bottom:-6px;background:var(--bg-1);border-bottom-color:transparent;border-radius:8px 8px 0 0}
+body .ew-learn .ew-elist>li.ew-nest{display:block;padding:0 8px 8px 16px;border:0;border-radius:0 0 8px 8px;background:var(--bg-1)}
+body .ew-learn .ew-nest .ew-elist:not(.ew-pg)>li:not(.ew-nest){border-bottom:0;background:none}
+body .ew-learn .ew-nest .ew-elist>li.ew-nest{padding:0 0 4px 16px;background:none}
+body .ew-learn .ew-elist.ew-pg{margin-bottom:8px}
+body .ew-learn .ew-elist.ew-pg>li{grid-template-columns:16px minmax(0,1fr) auto;padding-right:6px}
+body .ew-learn .ew-elist.ew-pg>li>.ew-ops{position:absolute;right:78px;top:6px}
+@media (hover:none){body .ew-learn .ew-elist.ew-pg>li{grid-template-columns:16px minmax(0,1fr) auto auto}body .ew-learn .ew-elist.ew-pg>li>.ew-ops{position:static}}
+body .ew-learn .ew-elist.ew-pg .ew-t{padding-right:48px}
+body .ew-learn .ew-elist .ew-pct{display:block;width:64px;height:26px;line-height:26px;text-align:center;font-size:12.5px;color:var(--tx-2);font-variant-numeric:tabular-nums}
+body .ew-learn .ew-elist .ew-rowhit{cursor:pointer}
+body .ew-learn .ew-ops{display:flex;gap:4px;align-items:center}
+body .ew-learn .ew-grip{color:var(--tx-3);cursor:grab;user-select:none;font-size:14px;line-height:1.4}
+body .ew-learn .ew-more{border:0;background:none;color:var(--tx-3);cursor:pointer;border-radius:5px;padding:0 6px;font-size:16px;line-height:1.3}
+body .ew-learn .ew-more:hover,body .ew-learn .ew-more[aria-expanded="true"]{background:var(--bg-2);color:var(--tx-1)}
+body .ew-learn .ew-menu{position:absolute;z-index:30;right:0;top:24px;min-width:150px;background:var(--bg-0);border:1px solid var(--border);border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.14);padding:5px;font-size:13.5px}
+body .ew-learn .ew-menu button{display:flex;width:100%;text-align:left;border:0;background:none;padding:6px 10px;border-radius:5px;cursor:pointer;color:var(--tx-1);font:inherit;justify-content:flex-start}
+body .ew-learn .ew-menu button:hover{background:var(--bg-2)}
+body .ew-learn .ew-card input[type=text]{font:inherit;font-size:13px;color:var(--tx-1);background:var(--bg-1);border:1px solid var(--border);border-radius:6px;padding:5px 9px;min-width:0;flex:1}
+/* the demo's iframe narrows with its pane; in Obsidian the pane narrows inside a wide window (a 1000×800 window leaves
+   学点新的 about 360px): the same rule on the tab's own width */
+body .ew-learn{container-type:inline-size}
+@container (max-width:760px){
+  body .ew-learn .ew-app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto;align-content:start;height:100%;overflow-y:auto}
+  body .ew-learn .ew-cloudwrap{min-height:max(520px,var(--cloud-min,0px))}
+  body .ew-learn .ew-panel{border-right:0;overflow:visible}
+}
+/* ===== /T11 ===== */

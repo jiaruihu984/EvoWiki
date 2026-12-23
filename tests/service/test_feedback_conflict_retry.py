@@ -9,8 +9,8 @@ from evowiki.wikiapp.events import SignalRecorded
 from evowiki.wikiapp.feedback import page_feedback_flow
 from evowiki.wikiapp.organize import PageChanged
 from evowiki.wikiapp.repo import WikiConflict
-from tests.service.conftest import H, signup
-from tests.service.test_wiki_api import wiki  # noqa: F401 — fixture
+from tests.service.conftest import H
+from tests.service.test_wiki_api import new_page, wiki  # noqa: F401 — fixture
 from tests.wikiapp.script import Script
 from tests.wikiapp.test_goal import NOW, Ids
 from tests.wikiapp.test_page import organized
@@ -65,15 +65,15 @@ def test_page_changed_under_a_feedback_is_409_with_its_text(wiki, monkeypatch): 
     """The section / page a feedback is about was rewritten meanwhile (PageChanged): 409, the
     status the section rewrite's `conflict` error event has, with the flow's plain text."""
     client, _ = wiki
-    signup(client, "u1")
+    pid = new_page(wiki)
 
     def changed(*_a, **_k):
         raise PageChanged("这一节刚被别的流程改过，这次没有改，请刷新后重试")
     monkeypatch.setattr(routes_wiki, "feedback_know", changed)
     monkeypatch.setattr(routes_wiki, "page_feedback_loop", changed)
-    r = client.post("/wiki/pages/p1/sections/s2/feedback", headers=H("u1"), json={"kind": "know"})
+    r = client.post(f"/wiki/pages/{pid}/sections/s2/feedback", headers=H("u1"), json={"kind": "know"})
     assert r.status_code == 409 and r.json() == {
         "detail": "该部分内容已在别处修改，反馈未应用，请刷新后重试", "code": "feedback_stale", "params": {}}
-    r = client.post("/wiki/pages/p1/feedback", headers=H("u1"), json={"text": "看不懂"})
+    r = client.post(f"/wiki/pages/{pid}/feedback", headers=H("u1"), json={"text": "看不懂"})
     assert r.status_code == 409 and r.json() == {
         "detail": "该部分内容已在别处修改，反馈未应用，请刷新后重试", "code": "feedback_stale", "params": {}}

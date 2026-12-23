@@ -43,7 +43,7 @@ async function mathStyles(doc: Document): Promise<string> {
   return inlined;
 }
 
-export interface Typeset { html: string; css: string }
+interface Typeset { html: string; css: string }
 
 /** Whether `tex` was typeset already (a block drawn again asks for it at no cost). */
 export const isTypeset = (tex: string, display: boolean): boolean => done.has(`${String(display)}:${tex}`);

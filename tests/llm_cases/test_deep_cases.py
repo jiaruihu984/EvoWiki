@@ -2,7 +2,7 @@
 used by wikiapp/organize.py for every page and by deep refine / kchange for rewrites) offline cases.
 Scripted gateways and a fake render checker only (tests/deep/fakes.py).
 
-Information flow (the product specification rule WRITER): the page
+Information flow ( rule WRITER): the page
 writer sees the path context (previous / next page), K, the teaching rules, exemplars and the component
 catalog. Here: the path line (`wikiapp.refine_apply.path_context`) is in the first message before and
 after plan_page for a learning-path page; K's 确定会 / 可能会 cells (+ profile) are `known` — written
@@ -28,12 +28,11 @@ import pytest
 
 from evowiki.agent.tools import ToolContext
 from evowiki.contracts.prompt_steps import strip_marks
-from evowiki.deep.agent import WRITE_SYSTEM, write_prompt
+from evowiki.deep.agent import WRITE_SYSTEM, compose_prompt, write_prompt
 from evowiki.deep.tools import Workspace, build_tools, check_rules
 from evowiki.deep.writer import PageWriter, WriteFailed
 from evowiki.goals.contracts import OutlineSection, PageOutline, SectionRole
 from evowiki.goals.fold import Page, states_for
-from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style
 from evowiki.wikiapp.paths import next_path_page
 from evowiki.wikiapp.refine_apply import path_context, refine_input
 from evowiki.wikiapp.refine_spec import WikiSpecSource
@@ -117,7 +116,7 @@ def test_write_prompt_carries_plan_known_order_catalog_and_self_check(env):
     res = writer(ds, lib=library("pair-demo", "other-demo")).write(inp)
     first = requests(ds, "deep.write")[0]
     text = first.messages[0].text
-    assert first.system.startswith(prepend_style(strip_marks(WRITE_SYSTEM), DEFAULT_LANGUAGE_STYLE))
+    assert first.system.startswith(strip_marks(WRITE_SYSTEM))
     assert inp.known == res.outcome.draft.plan.known and inp.known in text   # known is K's
     assert "这些段都要写，按这个顺序：s1, s2, s3" in text
     assert "pair-demo：拼一条链" in text and "other-demo：" in text         # component catalog
@@ -183,6 +182,15 @@ def test_path_page_sees_its_previous_and_next_page(env):
     assert "上一页讲过的只提一句" in inp.path
     assert "下一页的内容这里不展开" in inp.path
     assert "没有后续页面" not in inp.path
+
+
+def test_the_whole_page_call_sees_the_path_what_he_knows_and_the_sample_not_the_rules(env):
+    """deep.compose: the text of a new page, one call before the writer (tests/deep/test_compose.py)."""
+    inp = _path_page_input(env, 2)
+    text = compose_prompt(inp)
+    assert inp.path in text and inp.known in text and inp.title in text
+    assert inp.teaching.exemplars[0].text.strip() in text
+    assert not any(i.text in text for i in inp.teaching.items)
 
 
 def test_path_line_links_pages_that_exist_only(env):
@@ -311,7 +319,7 @@ def test_an_interactive_not_in_the_library_is_refused(env):
 
 
 def test_an_interactive_failing_the_render_check_is_dropped_without_another_round(env):
-    """Stage 4 T4: a render failure never costs a round — the interactive is dropped at finish."""
+    """a render failure never costs a round — the interactive is dropped at finish."""
     inp = rewrite_input(env, organized(env))
     ds = DeepScript().plan().write(*simple_round(1, with_interactive=True))
     res = writer(ds, FakeChecker(lambda d: "按钮点了没反应")).write(inp)
@@ -356,7 +364,7 @@ def test_write_prompt_lists_the_five_behaviours_the_cue_rule_and_facts_are_not_s
     # deep@v31: the six dimensions (the five behaviours are covered by them)
     for key in DIMENSIONS:
         assert f"- {key}: {rules[key]}" in text
-    assert "知识准确" in rules["accuracy"] and "几天后单独看到也能读懂" in WRITE_SYSTEM
+    assert "知识准确" in rules["accuracy"] and "像老师隔了几天随口考他一句那样问" in WRITE_SYSTEM
     assert "读到它的人能想起这一段讲的是什么" not in WRITE_SYSTEM
 
 

@@ -11,7 +11,7 @@ import type { ActionEvent } from "./types";
 
 const EV: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "rv1", kind: "page_revise", title: "按资料改「主成分分析」", status: "proposed", confirm: true, can_undo: false, items: [] };
 const row = (over: Partial<ActionOut> = {}, state: "writing" | "ready" | "failed" = "ready", pageId = PAGE.kind === "page" ? PAGE.pageId : "p"): ActionOut => ({
-  content_hash: "v1", action_id: "rv1", kind: "page_revise", scope: "page_body", level: "ask", status: "proposed", source: "assistant", summary: "按资料改「主成分分析」",
+  draft_hash: "v1", content_hash: "v1", action_id: "rv1", kind: "page_revise", scope: "page_body", level: "ask", status: "proposed", source: "assistant", summary: "按资料改「主成分分析」",
   why: "", content: {}, page_id: pageId, detail: "", created_at: "2026-10-21T08:00:00Z", decided_at: null, expires_at: null, can_undo: false,
   diff: [], confirm: true, cost_usd: null, made: [], section_id: null,
   revise: { state, page_id: pageId, run_id: "run1", detail: "", sources: [{ source_id: "s1", title: "线性代数讲义.pdf", deleted: false }],
@@ -30,7 +30,7 @@ describe("the materials draft card in the chat", () => {
   it("while written: 生成中 with the spinner; ready: the one-line button 草稿已在页面中 · 拟修改 N 节 › that opens the page", async () => {
     const showRevise = vi.fn();
     const rig = cardRig();
-    (rig.r as unknown as { actions: { showRevise?: (id: string) => void } }).actions.showRevise = showRevise;
+    rig.r.actions.showRevise = showRevise;
     await rig.ask([EV]);
     expect(rig.q(".ew-revmini .ew-spin")).not.toBeNull();
     expect(line(rig)).toBe("正在生成取消");
@@ -42,7 +42,7 @@ describe("the materials draft card in the chat", () => {
     expect(b.querySelector(".ew-ri svg")).not.toBeNull();
     expect(b.querySelector(".ew-rg svg")).not.toBeNull();
     b.click();
-    expect(showRevise).toHaveBeenCalledWith("page_pca");
+    expect(showRevise).toHaveBeenCalledWith("page_pca", expect.any(String));
     rig.dispose();
   });
 
@@ -110,7 +110,7 @@ describe("the practice draft card in the chat (app.js actCard a.prac)", () => {
   it("keeps 确认添加 / 取消 and, once the ledger shows the draft in the page, 在页面中查看 opens it; 确认添加 → the note follows", async () => {
     const showRevise = vi.fn();
     const rig = cardRig();
-    (rig.r as unknown as { actions: { showRevise?: (id: string) => void } }).actions.showRevise = showRevise;
+    rig.r.actions.showRevise = showRevise;
     const edited = vi.fn();
     (rig.ctl as unknown as { deps: { pageEdited?: unknown } }).deps.pageEdited = edited;
     await rig.ask([PEV]);
@@ -122,7 +122,7 @@ describe("the practice draft card in the chat (app.js actCard a.prac)", () => {
     expect(rig.q(".ew-propcard .ew-subrow")!.textContent).toBe("加交互在页面中查看");
     expect(rig.q(".ew-propcard .ew-row [data-op=see]")).toBeNull();
     rig.q<HTMLButtonElement>(".ew-propcard button[data-op=see]")!.click();
-    expect(showRevise).toHaveBeenCalledWith("page_pca");
+    expect(showRevise).toHaveBeenCalledWith("page_pca", expect.any(String));
     rig.api.actionRows.set("pr1", prow({ status: "executed", can_undo: true, revise: null }));
     rig.all<HTMLButtonElement>(".ew-propcard button").find((x) => x.textContent === "确认添加")!.click();
     await flush();

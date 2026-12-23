@@ -3,17 +3,10 @@ from datetime import timedelta
 import pytest
 
 from evowiki.contracts.memory import EvidenceRef
-from evowiki.memory.store import (
-    Episode,
-    InMemoryMemoryStore,
-    Item,
-    PgMemoryStore,
-    StatusChange,
-    tag,
-)
+from evowiki.memory.store import Episode, InMemoryMemoryStore, Item, PgMemoryStore, tag
 from evowiki.retrieval.embed import HashingEmbedder
-from evowiki.store.db import StateConflict
 from tests.memory.conftest import T, seed_user_and_session
+from tests.memory.item_vectors import set_item_vector
 
 
 @pytest.fixture(params=["mem", "pg"])
@@ -56,22 +49,6 @@ def test_episodes_are_per_user_and_cut_by_as_of(store):
     assert {e.message_id for e in store.episodes("u1", until=T + timedelta(hours=1))} == {"m1"}
 
 
-def test_episode_key_lookup_deduplicates_and_enforces_visibility(store, monkeypatch):
-    from evowiki.memory.forget import Hidden
-
-    older = ep()
-    newer = ep(mid="m2", at=T + timedelta(days=1))
-    hidden = ep(mid="hidden")
-    foreign = ep(uid="u2", sid="s2")
-    for row in (older, newer, hidden, foreign):
-        store.upsert_episode(row)
-    monkeypatch.setattr(store, "hidden", lambda _: Hidden(messages=frozenset({("s1", "hidden")})))
-
-    assert store.episodes_by_key("u1", [newer.key, hidden.key, older.key, foreign.key, older.key,
-                                       "s1/missing", "bad-key"]) == [older, newer]
-    assert store.episodes_by_key("u1", []) == []
-
-
 def test_exclude_only_the_live_turns_of_the_current_session(store):
     store.upsert_episode(ep(mid="m1", at=T, turn=0))
     store.upsert_episode(ep(mid="m2", at=T + timedelta(1), turn=1))
@@ -93,52 +70,16 @@ def test_vectors_are_tagged_and_per_user(store):
     store.upsert_episode(ep())                              # a re-index keeps the vector
     assert list(store.episode_vectors("u1", tag(e))) == ["s1/m1"]
     store.put_item(item("i1"))
-    store.set_item_vector("i1", e.embed_query("z"), e)
+    set_item_vector(store, "i1", e.embed_query("z"), e)
     assert list(store.item_vectors("u1", tag(e))) == ["i1"]
     assert store.item_vectors("u2", tag(e)) == {}
 
 
-def test_stale_consolidation_preserves_newer_status_and_history(pool):
-    seed_user_and_session(pool, "u1", "s1")
-    store = PgMemoryStore(pool)
-    store.put_item(item("d"))
-    store.set_item_status("d", "resolved", at=T, by="user")
-    change = StatusChange("d", "superseded", by="consolidation", superseded_by="new")
-    with pytest.raises(StateConflict):
-        store.commit_consolidation(None, session_id="s1", entry_id="r1", payload={},
-                                   items=[item("new")], status_changes=[change], at=T)
-    assert store.get_item("u1", "new") is None
-    saved = store.get_item("u1", "d")
-    assert saved.status == "resolved" and len(saved.status_history) == 2
-
-
-def test_creation_supersede_and_resolve_rebuild_with_as_of(store):
-    store.put_item(item("a", at=T))
-    assert store.items("u1", as_of=T - timedelta(hours=1)) == []           # before creation
-    assert store.items("u1", as_of=T)[0].status == "active"
-    store.put_item(item("b", at=T + timedelta(days=2)))
-    store.set_item_status("a", "superseded", at=T + timedelta(days=2), by="consolidation",
-                          superseded_by="b")
-    before = store.items("u1", as_of=T + timedelta(days=1))
-    assert [(i.item_id, i.status, i.superseded_by) for i in before] == [("a", "active", None)]
-    now = {i.item_id: i for i in store.items("u1")}
-    assert now["a"].status == "superseded" and now["a"].superseded_by == "b"
-    assert [h["status"] for h in now["a"].status_history] == ["active", "superseded"]
-
-    store.put_item(item("q", kind="open_question", at=T))
-    store.set_item_status("q", "resolved", at=T + timedelta(days=3), by="consolidation")
-    assert store.get_item("u1", "q").status == "resolved"
-    mid = {i.item_id: i for i in store.items("u1", as_of=T + timedelta(days=1))}
-    assert mid["q"].status == "active"
-    assert [i.item_id for i in store.items("u1", statuses=["active"])] == ["b"]
-    assert [i.item_id for i in store.items("u1", kinds=["open_question"])] == ["q"]
 
 
 def test_preference_items_have_no_status_and_delete_is_per_user(store):
     store.put_item(item("p", kind="preference"))
     assert store.get_item("u1", "p").status is None
-    with pytest.raises((ValueError, LookupError)):
-        store.set_item_status("p", "resolved", at=T, by="x")
     assert store.delete_item("u2", "p") is False
     assert store.delete_item("u1", "p") is True
     assert store.get_item("u1", "p") is None

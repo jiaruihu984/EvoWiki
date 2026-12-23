@@ -1,7 +1,7 @@
 """What an approved draft writes, by card click and by 「好」 in chat alike.
 
 A split (and a merge) only creates its pages; each is written when the learner opens it (the
-learner's ruling 2026-10-29): no page_run row on approve, one when the page is opened. write_page
+learner's): no page_run row on approve, one when the page is opened. write_page
 is an explicit "write this page now", so its approve still starts the write. (S3 live-run
 follow-up: ConfirmTool approves inside the turn's DBOS step, where DBOS starts no workflow, so a
 write request failed and the row only said `write_error`; the approve now runs off the step,

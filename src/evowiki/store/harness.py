@@ -1,4 +1,4 @@
-"""The harness pack in Postgres (migration 0063, design 2026-10-21 §3.2). Plain functions over a
+"""The harness pack in Postgres (migration 0063). Plain functions over a
 connection; the caller owns the transaction. Every change appends one harness_version row; the
 user's pack version is the highest of them."""
 

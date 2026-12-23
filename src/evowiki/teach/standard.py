@@ -27,20 +27,6 @@ Sections (`SECTION_KEYS`):
 
 from dataclasses import dataclass
 
-# v10: sources (citing materials) + reading (guided reading); v11: citations only in section text;
-# v12 (live run 2026-10-21): an extension from later in the material is not the main model, a
-# count claim matches what follows, a guided-reading page links the prerequisite pages it uses;
-# v13 (EvoUI timeline / deep-dive): history and stages -> a timeline, a skipped derivation or exception ->
-# 「深入一点」 folded away
-# v14 (writer prompt rework 2026-10-28, the user's draft): order / terms_first / spoken_first /
-# step_trace / tables_after / visual_question / interactive_tiers / templates / two_views / depth /
-# learner / language / personal_examples rewritten (no fixed seven steps, no micro rules); a wrong
-# material: its words and the checked explanation side by side; CHECKLIST = six dimensions
-# v15 (outline rework 2026-10-28): scope no longer asks every page for a contrast (普通做法 vs 新东西)
-# v16 (reading mode 2026-10-28): reading says 这一段 (a unit: several sections merged or part of one)
-# v17 (prompt review 2026-12-11): visual_question 以看懂为主; review_card asks for one point (the
-# length is the card prompt's); the page-end check counts by coverage; unused sections (planning_questions, scope,
-# templates, curate, interactive_tiers) removed
 STANDARD_VERSION = "standard@v17"
 
 
@@ -50,7 +36,6 @@ class ChecklistItem:
     text: str
 
 
-# v14 (writer prompt rework 2026-10-28): six dimensions instead of c01–c18. Old ids live on only as
 # plain strings (a stored job's `self_check` findings, a calibration scores file with its own
 # checklist); nothing looks them up.
 CHECKLIST: tuple[ChecklistItem, ...] = (
@@ -151,8 +136,3 @@ def excerpt(key: str, lines: int) -> str:
     """The marker plus the first `lines` lines of a section (a short excerpt for a step that needs
     only its opening; the marker stays so tests can see it was injected)."""
     return "\n".join(section(key).splitlines()[:lines])
-
-
-def checklist_text(ids: tuple[str, ...] | None = None) -> str:
-    """`c01. …` lines (all, or the given ids in CHECKLIST order)."""
-    return "\n".join(f"{c.id}. {c.text}" for c in CHECKLIST if ids is None or c.id in ids)

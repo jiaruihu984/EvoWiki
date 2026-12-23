@@ -3,17 +3,24 @@
 import re
 
 
+def closes_fence(line: str, marker: str) -> bool:
+    stripped = line.strip()
+    return len(stripped) >= len(marker) and not stripped.strip(marker[0])
+
+
 def has_character_diagram(text: str) -> bool:
     lines = []
-    fenced = False
+    fenced = ""
     diagram_fence = False
     for line in text.splitlines():
         if match := re.match(r"^\s*(```+|~~~+)\s*(\S*)", line):
             if fenced:
-                fenced = False
+                if not closes_fence(line, fenced):
+                    continue
+                fenced = ""
                 diagram_fence = False
             else:
-                fenced = True
+                fenced = match[1]
                 diagram_fence = match[2].lower() in {"", "text", "plain", "plaintext", "ascii"}
             continue
         if not fenced or diagram_fence:

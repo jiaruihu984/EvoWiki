@@ -1,6 +1,5 @@
-"""What the wire shows of a user's materials (materials task 7): the materials of a page, the §
-labels of path rows and the sections a goal's materials leave uncovered. A 读懂 goal (reading-mode
-spec §5): a point a unit teaches is labelled 「在《T》的第 N 段里读」 for the section that unit
+"""What the wire shows of a user's materials (materials): the materials of a page, the §
+labels of path rows and the sections a goal's materials leave uncovered. A 读懂 goal: a point a unit teaches is labelled 「在《T》的第 N 段里读」 for the section that unit
 reads (not 「§3.2」), and the sections its units read (a skipped one's not) count as covered. The
 readers take an open connection and raise on a database error (fail closed: never a result
 missing its material info); `graph_out` / `path_items` stay pure and receive the result."""
@@ -13,16 +12,15 @@ import psycopg
 from evowiki.goals.regions import GoalMap
 from evowiki.sources import labels, store
 from evowiki.sources.exam_store import exam_counts
-from evowiki.wikiapp.events import PageRecord
 from evowiki.wikiapp.path_order import shown
 from evowiki.wikiapp.reading_view import reading_path_id
 from evowiki.wikiapp.state import WikiState
-from evowiki.wikiapp.wiki_schemas import GoalSourceOut, PageSourceOut
+from evowiki.wikiapp.wiki_schemas import GoalSourceOut
 
 
 @dataclass(frozen=True)
 class SourceInfo:
-    """`labels_by_node`: node id -> 「§3.2」 labels (「讲义 §3.2」 when its goal has several
+    """`labels_by_node`: node id -> 「§3.2」 labels (「讲义 .2」 when its goal has several
     materials); `goals`: map id and path id -> that goal's materials."""
 
     labels_by_node: dict[str, list[str]] = field(default_factory=dict)
@@ -33,7 +31,7 @@ class SourceInfo:
 
 
 def read_in(title: str, order: int) -> str:
-    """A section a 读懂 goal's unit reads, as its label shows (reading-mode spec §5)."""
+    """A section a 读懂 goal's unit reads, as its label shows."""
     return f"在《{title}》的第 {order} 段里读"
 
 
@@ -70,20 +68,6 @@ def reading_labels(conn: psycopg.Connection, user_id: str, state: WikiState,
     return labels.section_names(store.sections(conn, user_id, r.source_id))
 
 
-def page_sources_out(conn: psycopg.Connection, user_id: str,
-                     record: PageRecord) -> list[PageSourceOut]:
-    """The materials the page was written from; a deleted one stays listed with `deleted`."""
-    out = []
-    for ps in record.sources:
-        row = store.get_source(conn, user_id, ps.source_id)
-        if row is None:
-            continue
-        out.append(PageSourceOut(id=ps.source_id, title=ps.title, current_title=row.title,
-                                 kind=row.kind, origin=row.origin,
-                                 deleted=row.deleted_at is not None))
-    return out
-
-
 def _goal_nodes(state: WikiState, m: GoalMap) -> set[str]:
     """The map's nodes, its regions' members and the nodes of the pages of its paths."""
     out = {n.id for n in m.nodes}
@@ -104,6 +88,7 @@ def read_source_info(conn: psycopg.Connection, user_id: str, state: WikiState) -
     for rec in state.paths.values():
         nodes.update(i for it in shown(rec) for i in it.node_ids)
     wanted = {s for m in state.maps.values() for s in m.sources}
+    wanted.update(r.source_id for r in state.readings.values())
     wanted.update(s for rec in state.paths.values() for s in rec.sources)
     if not wanted:
         return SourceInfo(exam_counts=counts)
@@ -163,5 +148,5 @@ def _goal_sources(source_ids: Iterable[str], nodes: set[str], rows: dict, secs: 
         by_id = {s.section_id: s for s in secs[sid]}
         gaps = labels.uncovered(secs[sid], mine, {sec for src, sec in read if src == sid})
         out.append(GoalSourceOut(id=sid, title=row.title, deleted=False,
-                                 uncovered=[by_id[g].title.strip() for g, _ in gaps]))
+                                 uncovered=[by_id[g].title.strip() for g, exercise in gaps if not exercise]))
     return out

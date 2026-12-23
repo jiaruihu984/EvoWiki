@@ -39,8 +39,8 @@ export type FromFrame =
   | { t: "image"; id: number; asset: string };
 
 /** What a block may ask of the page (the block is untrusted, so the cap is on this side). The tallest real block measured is about 1050 px; a longer one scrolls inside its frame. */
-export const MAX_FRAME_HEIGHT = 6_000;
-export const MAX_TEX_CHARS = 5_000;
+const MAX_FRAME_HEIGHT = 6_000;
+const MAX_TEX_CHARS = 5_000;
 const MAX_EVENT_CHARS = 8_000;
 const MAX_PROGRESS_CHARS = 200_000;
 const MAX_WHY_CHARS = 500;

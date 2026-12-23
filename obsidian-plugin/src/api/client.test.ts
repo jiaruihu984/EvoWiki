@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError, OfflineError } from "./errors";
 import { EvoWikiClient, type HttpRequest, type JsonTransport, versionCheck } from "./client";
 
-const cfg = () => ({ baseUrl: "http://127.0.0.1:8000", userId: "jerry" });
+const cfg = () => ({ baseUrl: "http://127.0.0.1:8000", userId: "robin" });
 const client = (t: JsonTransport): EvoWikiClient => new EvoWikiClient(cfg, t, "0.1.1");
 function json(status: number, body: unknown): JsonTransport & { calls: HttpRequest[] } {
   const calls: HttpRequest[] = [];
@@ -11,18 +11,18 @@ function json(status: number, body: unknown): JsonTransport & { calls: HttpReque
 
 describe("me", () => {
   it("GETs /me with the user header and returns the user", async () => {
-    const user = { user_id: "jerry", background: "b", condition: "S2", lang: "zh" };
+    const user = { user_id: "robin", background: "b", condition: "S2", lang: "zh" };
     const t = json(200, user);
     expect(await client(t).me()).toEqual(user);
-    expect(t.calls).toEqual([{ method: "GET", url: "http://127.0.0.1:8000/me", headers: { "X-EvoWiki-User": "jerry" } }]);
+    expect(t.calls).toEqual([{ method: "GET", url: "http://127.0.0.1:8000/me", headers: { "X-EvoWiki-User": "robin" } }]);
   });
 
   it("POSTs /users with exactly the body as JSON and the user header", async () => {
-    const t = json(201, { user_id: "jerry", background: "none", condition: "S2", lang: "zh" });
-    const body = { user_id: "jerry", survey: { math: "none", ml: "none", dl: "none" }, lang: "zh" } as const;
+    const t = json(201, { user_id: "robin", background: "none", condition: "S2", lang: "zh" });
+    const body = { user_id: "robin", survey: { math: "none", ml: "none", dl: "none" }, lang: "zh" } as const;
     expect((await client(t).createUser(body)).lang).toBe("zh");
     expect(t.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8000/users",
-      headers: { "X-EvoWiki-User": "jerry", "Content-Type": "application/json" } });
+      headers: { "X-EvoWiki-User": "robin", "Content-Type": "application/json" } });
     expect(JSON.parse(t.calls[0]!.body!)).toEqual(body);
   });
 

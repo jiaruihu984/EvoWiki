@@ -109,7 +109,7 @@ describe("diffNote", () => {
   });
 });
 
-describe("unknown section headings (controller ruling: never the section id, as web format.ts)", () => {
+describe("unknown section headings (never the section id, as web format.ts)", () => {
   it("one unknown section → 另一页上的一段, unquoted; several → 另一页上的 N 段; known ones first", () => {
     expect(WIKI_COPY.otherPageSection).toBe("另一页上的一段");
     expect(foldTail(change({ folded: ["zz9"] }), heading)).toBe("已折叠另一页上的一段（你已掌握，全文仍保留在折叠内容中）");
@@ -157,7 +157,7 @@ describe("notes, verdicts, done", () => {
     expect(reviewNote({ ...o, band: { ...o.band, to: "gap" } })).toBe("已记录。你对「株」似乎还不太熟悉。");
     // 没证据 is not a tier: a change from or to it is neither more nor less sure.
     expect(reviewNote({ ...o, band: { ...o.band, from: "none", to: "shaky" } })).toBe("已记录。");
-    // A check answer has no verdict sentence (user review): nothing, or only what changed.
+    // A check answer has no verdict sentence: nothing, or only what changed.
     for (const correct of [true, false, null]) expect(reviewNote({ ...o, check: true, correct })).toBe("");
     expect(reviewNote({ ...o, check: true, correct: false, band: { ...o.band, to: "gap" } })).toBe("你对「株」似乎还不太熟悉。");
     expect(reviewNote({ ...o, change: { ...none, unfolded: ["s1", "s2"], folded: ["s3"], rewritten: ["s2", "s4"], inserted: ["s4", "s5"] } }))

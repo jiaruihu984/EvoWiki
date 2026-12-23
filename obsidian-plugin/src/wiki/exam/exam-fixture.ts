@@ -50,7 +50,7 @@ export class ExamStore {
 
 const graded = (o: Partial<ExamItemOut> & Pick<ExamItemOut, "item_id" | "stem" | "options" | "kind" | "correct">): ExamItemOut => ({
   number: null, context: null, has_key: true, graded: true, answer: null, explanation: null, source_title: "", page: null,
-  printed_page: null, done: false, answered: null, answer_ref: null, section_id: "s3", ...o,
+  printed_page: null, done: false, answered: null, answer_ref: null, section_id: "s3", item_version: null, ...o,
 });
 
 /** app.js EXAM: two graded questions, then 第 7 题 (an answer, the 大题 passage) and 第 12 题 (no answer). */
@@ -67,9 +67,9 @@ export function demoPageExam(): PageExamOut {
       { item_id: "e7", number: "7", context: "已知矩阵 A = [[4, 1], [2, 3]]。", stem: "（2）求 A 的全部特征值和特征向量。", options: [], kind: "open",
         has_key: true, graded: false, answer: "λ₁ = 2，特征向量 k[1, −2]；λ₂ = 5，特征向量 k[1, 1]（k ≠ 0）。",
         explanation: "|A − λE| = (4 − λ)(3 − λ) − 2 = (λ − 2)(λ − 5)，令它等于 0。", source_title: "线性代数期末试卷 2023",
-        page: 3, printed_page: "3", done: false, answered: null, correct: null, answer_ref: null, section_id: null },
+        page: 3, printed_page: "3", done: false, answered: null, correct: null, answer_ref: null, section_id: null, item_version: null },
       { item_id: "e12", number: "12", context: null, stem: "证明：n 阶矩阵 A 可逆，当且仅当 0 不是 A 的特征值。", options: [], kind: "open",
-        has_key: false, graded: false, answer: null, explanation: null, source_title: "考研数学一真题", page: 14, printed_page: "12", done: false, answered: null, correct: null, answer_ref: null, section_id: null },
+        has_key: false, graded: false, answer: null, explanation: null, source_title: "考研数学一真题", page: 14, printed_page: "12", done: false, answered: null, correct: null, answer_ref: null, section_id: null, item_version: null },
     ],
   };
 }

@@ -1,4 +1,4 @@
-"""record_evidence (stage 3 T9 / T10, design B6.1 / Q8, B9 S3-5): the assistant records bounded
+"""record_evidence (design B6.1 / Q8, B9 S3-5): the assistant records bounded
 objective events of this message in its own turn; code bounds the cells, the quote, the count, the
 strength and the kinds, and K only aggregates (no band is set, nothing is declared)."""
 
@@ -6,7 +6,8 @@ import pytest
 
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.assistant.tools.evidence import MAX_EVENTS, RecordEvidenceTool
 from evowiki.assistant.wiki import WikiData, WikiTools
 from evowiki.belief.aspects import AddNote, Declare, Observe

@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -39,12 +40,12 @@ class Meter:
 
 
 def gw(tmp_path, chat, *, mode="record", meter=None, attempts=None, max_attempts=3,
-       tiers=None):
+       area_defaults=None):
     """Metered by default (a spy Meter), so tests pass ACC; meter=False builds no usage
     control at all."""
     prov = ScriptedChatProvider("scripted", chat)
     usage = None if meter is False else UsageControl(
-        meter=Meter() if meter is None else meter, prices=PRICES, tier_configs=tiers)
+        meter=Meter() if meter is None else meter, prices=PRICES, area_defaults=area_defaults)
     g = Gateway(CFG, CallLog(tmp_path / "calls.jsonl"), mode=mode,
                 providers={"scripted": prov}, usage=usage, attempts=attempts,
                 record_max_attempts=max_attempts,
@@ -77,7 +78,7 @@ def test_account_is_not_in_the_request_but_keys_the_log(tmp_path):
     g, prov = gw(tmp_path, lambda m, r: ChatTurn(text="答"))
     g.converse("generator", req(), account=ACC)
     g.converse("generator", req(), account=Account(user_id="u2", group="page"))
-    assert len(prov.chat_calls) == 2          # never another user's recording (plan §8 P0)
+    assert len(prov.chat_calls) == 2          # never another user's recording (P0)
     assert "u1" not in prov.chat_calls[0].model_dump_json()
 
 
@@ -134,7 +135,7 @@ def test_tier_routing_applies_to_converse(tmp_path):
         models.append(model)
         return ChatTurn(text="答", input_tokens=10, output_tokens=5)
 
-    g, _ = gw(tmp_path, chat, meter=meter, tiers={"fast": fast, "good": CFG})
+    g, _ = gw(tmp_path, chat, meter=meter, area_defaults={"background": fast, "assistant": CFG})
     _, fast_call = g.converse("generator", req(), account=Account(user_id="u1", group="curator"))
     _, good_call = g.converse("generator", req(), account=ACC)
     assert models == ["m-fast", "m"]
@@ -223,10 +224,9 @@ def test_retryable_provider_error_gives_up_after_max_attempts(tmp_path):
 
 def test_provider_without_chat_is_unavailable(tmp_path):
     from evowiki.llm.gateway import ProviderUnavailableError
-    from evowiki.llm.scripted import ScriptedProvider
     meter = Meter()
     g = Gateway(CFG, CallLog(tmp_path / "c.jsonl"), mode="record",
-                providers={"scripted": ScriptedProvider("scripted", lambda m, r: "{}")},
+                providers={"scripted": SimpleNamespace(name="scripted", complete=None)},
                 usage=UsageControl(meter=meter, prices=PRICES))
     with pytest.raises(ProviderUnavailableError):
         g.converse("generator", req(), account=ACC)

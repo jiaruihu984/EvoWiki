@@ -1,4 +1,4 @@
-"""T15: the assistant's `mark_source_use` on real Postgres - a material's use recorded through the
+"""the assistant's `mark_source_use` on real Postgres - a material's use recorded through the
 ledger (`source_use`, level auto, no confirm card) and `sources.uses.apply_use`, which starts the
 full import of a chat attachment. Fake source runs; nothing here calls a paid API."""
 
@@ -6,7 +6,8 @@ import pytest
 
 from evowiki.actions.ledger import ActionLedger
 from evowiki.agent.tools import ToolContext
-from evowiki.assistant.tools.actions import ActionDeps, build_action_tools
+from evowiki.assistant.tools.actions.common import ActionDeps
+from evowiki.assistant.tools.actions.registry import build_action_tools
 from evowiki.bot.executors_assistant import SourceUseExecutor
 from evowiki.sources import store, uses
 from evowiki.sources.reader import PooledSourceReader
@@ -37,7 +38,12 @@ class Env:
 def env(pool):
     make_user(pool, "u1")
     make_user(pool, "u2")
+    with pool.connection() as conn:
+        conn.execute("insert into assistant_session (session_id, user_id, created_at) "
+                     "values ('s1', 'u1', %s)", (NOW,))
     add(pool, "att", "2023 年期末考试", ("一、选择题",))           # a chat attachment (ask only)
+    with pool.connection() as conn:
+        store.set_origin(conn, "u1", "att", "chat_temp")
     add(pool, "theirs", "别人的讲义", ("第一章",), user="u2")
     return Env(pool, Runs())
 
@@ -54,7 +60,9 @@ def test_exam_is_recorded_at_once_and_starts_the_full_import(env):
     assert "已执行" in res.content and "可以在卡片上撤销" in res.content
     assert recorded(env.pool, "att") == ["ask", "exam"]
     with env.pool.connection() as conn:
-        use = next(u for u in store.uses_of(conn, "u1", "att") if u["use"] == "exam")
+        recorded_uses = store.uses_of(conn, "u1", "att")
+        assert not uses.ask_only(recorded_uses, origin=store.get_source(conn, "u1", "att").origin)
+        use = next(u for u in recorded_uses if u["use"] == "exam")
     assert use["session_id"] == "s1"
     assert [(j.source_id, j.mode) for j in env.runs.started] == [("att", "full")]
 

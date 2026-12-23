@@ -1,4 +1,4 @@
-"""The forge's own throwaway Postgres for sandboxed tests (plan P3 T4). The child gets only this
+"""The forge's own throwaway Postgres for sandboxed tests. The child gets only this
 cluster's URL (as EVOWIKI_TEST_DATABASE_URL); `tests/pg.py` inside the child builds its template
 and fresh databases there as usual. Never the dev DB: refuse when it is the same server (fail
 closed with SandboxUnavailable)."""

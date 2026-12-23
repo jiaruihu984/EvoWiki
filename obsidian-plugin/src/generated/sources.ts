@@ -76,8 +76,8 @@ export interface SourcePreview {
   next_offset: number | null;
 }
 
-/** service/source_schemas.py SourcePatchIn: A new title, and / or where its original now lies in the vault (the plugin saved a copy). */
-export interface SourcePatchIn {
+/** service/routes_sources.py RenameSourceIn */
+export interface RenameSourceIn {
   title?: string | null;
   origin?: string | null;
 }
@@ -89,7 +89,7 @@ export interface SectionEditIn {
   depth?: number | null;
 }
 
-/** service/source_schemas.py UseIn: `auto`: the material decides (exam, paper → understand, else learn; T14). */
+/** service/source_schemas.py UseIn: `auto`: the material decides (exam, paper → understand, else learn). */
 export interface SourceUseIn {
   use: SourceUse | "auto";
   goal_id?: string | null;

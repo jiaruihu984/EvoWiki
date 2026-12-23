@@ -1,4 +1,4 @@
-// 删除对话 (full-demo asst.js forgetDialog, the user's mockup of 2026-10-28): the forget calls' contract checks, the client's
+// 删除对话 (full-demo asst.js forgetDialog, the user's mockup of): the forget calls' contract checks, the client's
 // requests, the controller's dialog / 「删除中」 state and the renderer's rows and dialog. No server, no model.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, OfflineError } from "../api/errors";
@@ -52,7 +52,7 @@ describe("contract checks", () => {
 });
 
 describe("client", () => {
-  const cfg = () => ({ baseUrl: "http://127.0.0.1:8000", userId: "jerry" });
+  const cfg = () => ({ baseUrl: "http://127.0.0.1:8000", userId: "robin" });
   const http = (status: number, body: unknown) => {
     const reqs: { method: string; url: string; body?: string }[] = [];
     const t: JsonTransport = { request: vi.fn((r: HttpRequest) => { reqs.push(r); return Promise.resolve({ status, text: JSON.stringify(body) }); }) };
@@ -93,7 +93,7 @@ class ForgetApi extends FakeAssistantApi {
   forgetRequests(): Promise<ForgetPendingOut[]> { return Promise.resolve(clone(this.pending)); }
 }
 const NOTE: Target = { kind: "note", path: "ML/PCA.md", conceptId: "pca", title: "PCA" };
-const JERRY: Identity = { server: "http://127.0.0.1:8000", user: "jerry" };
+const ROBIN: Identity = { server: "http://127.0.0.1:8000", user: "robin" };
 const ROW = (id: string, title: string, at = "2026-10-28T10:05:00Z"): SessionSummaryOut => ({ session_id: id, title, page_id: null, page_title: "均值和方差",
   note_concept_id: null, created_at: at, last_activity_at: at, message_count: 2 });
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -102,7 +102,7 @@ const notices = () => [...document.querySelectorAll(".ew-notice")].map((n) => n.
 function rig(stored: Record<string, string> = {}, memoryForgotten?: () => void) {
   const api = new ForgetApi(); const mem = { ...stored };
   const store: AssistantSessionStore = { get: (k) => mem[k] ?? null, set: (k, v) => { delete mem[k]; if (v) mem[k] = v; return Promise.resolve(); } };
-  const ctl = new AssistantController({ api, store, identity: () => JERRY, newId: () => "t", ...(memoryForgotten ? { memoryForgotten } : {}) });
+  const ctl = new AssistantController({ api, store, identity: () => ROBIN, newId: () => "t", ...(memoryForgotten ? { memoryForgotten } : {}) });
   api.sessionList = [ROW("c2", "为什么方差要平方而不是取绝对值"), ROW("c3", "协方差为负是什么意思", "2026-10-27T21:40:00Z")];
   return { api, mem, ctl };
 }
@@ -134,8 +134,8 @@ describe("controller", () => {
     expect(api.deletes).toEqual([]);
   });
   it("删除对话 (200): one DELETE with the ticks, 「已删除」, the conversation showing it is emptied and its stored id cleared", async () => {
-    const { api, mem, ctl } = rig({ [sessionKey(JERRY, NOTE)]: "c2" });
-    api.sessionOuts.set("c2", { gone_sources: [], session_id: "c2", page_id: null, recap: null, messages: [
+    const { api, mem, ctl } = rig({ [sessionKey(ROBIN, NOTE)]: "c2" });
+    api.sessionOuts.set("c2", { gone_sources: [], visuals: [], session_id: "c2", page_id: null, recap: null, messages: [
       { message_id: "m1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "为什么方差要平方而不是取绝对值？", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
     ], decisions: [], proposals: [], actions: [] });
     ctl.show(NOTE); await flush();
@@ -257,7 +257,7 @@ describe("renderer (asst.js historyView / convMenu / forgetDialog)", () => {
     expect(secs.map((s) => [s.querySelector(".ew-fg-st")!.textContent, s.querySelector(".ew-fg-ss")!.textContent])).toEqual([
       ["同时删除已保存的学习偏好与背景", "默认不删除。如需一并删除，可勾选并选择具体内容。"],
       ["同时删除这段对话使用过的资料", "默认不删除。如需一并删除，可勾选并选择具体内容。"]]);
-    expect(secs.some((s) => s.querySelector(".ew-fg-sh input"))).toBe(false);     // no box on the section heading (the user's ruling)
+    expect(secs.some((s) => s.querySelector(".ew-fg-sh input"))).toBe(false);     // no box on the section heading
     const rows = [...m.querySelectorAll(".ew-fg-item")];
     expect(rows.map((x) => [x.querySelector(".ew-fg-it")!.textContent, x.querySelector(".ew-fg-ik")!.firstChild!.textContent])).toEqual([
       ["讲概念时先给一个生活里的例子", "学习偏好"], ["在学线性代数，目标是看懂 PCA", "学习背景"],

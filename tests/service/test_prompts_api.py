@@ -1,4 +1,4 @@
-"""/wiki/prompts (plan 2026-10-21 参数 redesign, D1 / D3): every step with its default guidance,
+"""/wiki/prompts (参数 redesign, D1 / D3): every step with its default guidance,
 the user's own wording (validated, 422 with the plain reason), back to the default, and each change
 an undoable row of GET /wiki/rsi/changes. Real Postgres, no LLM."""
 
@@ -105,6 +105,14 @@ def test_put_refuses_with_the_plain_reason(client, services, text, reason):
     assert pack_reader(services.pool)("u1").guidance() == {} and rows(services) == []
 
 
+@pytest.mark.parametrize("text", ["必须输出 read: 字段", "每节一页"])
+def test_understand_rejects_old_format(client, services, text):
+    response = put(client, "understand", text)
+    assert response.status_code == 422
+    assert response.json()["detail"] == tr(prompts.FORMAT)
+    assert pack_reader(services.pool)("u1").guidance() == {} and rows(services) == []
+
+
 def test_format_reason_wording():
     assert prompts.FORMAT == "此处仅填写执行方式；输出格式固定，不可在此修改。"
     assert prompts.validate("长" * 4000) == "长" * 4000
@@ -117,21 +125,21 @@ def test_unknown_step_is_404(client):
 
 
 def test_delete_restores_the_default(client, services):
-    put(client, "card", NEW)
-    r = client.delete("/wiki/prompts/card", headers=H("u1"))
+    put(client, "followup", NEW)
+    r = client.delete("/wiki/prompts/followup", headers=H("u1"))
     assert r.status_code == 200, r.text
     out = PromptStepOut.model_validate(r.json())
-    assert not out.edited and out.text == out.default_text == default_texts()["card"]
-    assert not get_all(client)["card"].edited
-    assert [r["summary"] for r in rows(services)] == ["已修改「复习卡生成」的写法", "已将「复习卡生成」恢复为默认写法"]
+    assert not out.edited and out.text == out.default_text == default_texts()["followup"]
+    assert not get_all(client)["followup"].edited
+    assert [r["summary"] for r in rows(services)] == ["已修改「替换确认题生成」的写法", "已将「替换确认题生成」恢复为默认写法"]
 
 
 def test_no_change_writes_no_row(client, services):
-    assert client.delete("/wiki/prompts/card", headers=H("u1")).status_code == 200
-    r = put(client, "card", default_texts()["card"])               # the default = no override
+    assert client.delete("/wiki/prompts/followup", headers=H("u1")).status_code == 200
+    r = put(client, "followup", default_texts()["followup"])               # the default = no override
     assert r.status_code == 200 and not r.json()["edited"]
-    put(client, "card", NEW)
-    put(client, "card", NEW)
+    put(client, "followup", NEW)
+    put(client, "followup", NEW)
     assert len(rows(services)) == 1
 
 
@@ -241,15 +249,15 @@ def test_undo_after_a_change_back_is_refused_for_the_older_row(client, services)
     of the same step exists, so it is refused; the newest still undoes."""
     a, b = "第一种写法。", "第二种写法。"
     for t in (a, b, a):
-        assert put(client, "card", t).status_code == 200
+        assert put(client, "followup", t).status_code == 200
     r1, _r2, r3 = rows(services)
     assert (r1["content"]["after"], r3["content"]["after"]) == (a, a)
     r = client.post(f"/wiki/rsi/patches/{r1['action_id']}/undo", headers=H("u1"))
     assert r.status_code == 409 and "请先撤销后续修改" in r.json()["detail"]
-    assert get_all(client)["card"].text == a                       # nothing moved
+    assert get_all(client)["followup"].text == a                       # nothing moved
     r = client.post(f"/wiki/rsi/patches/{r3['action_id']}/undo", headers=H("u1"))
     assert r.status_code == 200, r.text
-    assert get_all(client)["card"].text == b
+    assert get_all(client)["followup"].text == b
 
 
 def test_malformed_row_undo_is_409(client, services):
@@ -273,9 +281,9 @@ def test_change_list_marks_a_superseded_override_not_undoable_and_carries_the_sc
     """Only the newest executed override of a step can be undone; the list says so, and a track-G
     row's `kind` is the action's scope."""
     for t in ("第一种写法。", "第二种写法。"):
-        assert put(client, "card", t).status_code == 200
+        assert put(client, "followup", t).status_code == 200
     put(client, "assistant", "别的步骤。")
-    card = [r for r in rows(services) if r["content"]["step"] == "card"]
+    card = [r for r in rows(services) if r["content"]["step"] == "followup"]
     old, new = card
     other = next(r for r in rows(services) if r["content"]["step"] == "assistant")
     by_id = {c["patch_id"]: c for c in client.get("/wiki/rsi/changes", headers=H("u1")).json()}
@@ -291,11 +299,20 @@ def test_change_list_marks_a_superseded_override_not_undoable_and_carries_the_sc
 
 def test_undo_of_a_wording_the_old_format_cleanup_removed_says_why(client, services):
     """scripts/archive_h1_understand.py removes an old-format 「带你读一篇」 wording as a harness
-    version, not a ledger row: undoing his change of it then says the format changed (reading-mode
-    spec §7 item 1), not 「先撤销后来的那次」 (there is nothing to undo first)."""
+    version, not a ledger row: undoing his change of it then says the format changed (item 1), not 「先撤销后来的那次」 (there is nothing to undo first)."""
     from evowiki.store import harness as harness_store
     from evowiki.store import prompts as prompt_store
-    assert put(client, "understand", "- read：要带读的节，一节一个。").status_code == 200
+    from evowiki.teach.understand_format import FORMAT_NOTE
+
+    # Recreate a historical override and its ledger entry before the format guard existed.
+    old = "- read：要带读的节，一节一个。"
+    with services.pool.connection() as conn:
+        prompt_store.set_override(conn, "u1", "understand", old, services.clock())
+        services.actions.record_in(
+            conn, "u1", kind=prompts.KIND, scope=prompts.SCOPE, source=prompts.SOURCE,
+            summary="修改读懂写法", why=prompts.WHY, key="prompt:historical",
+            content={"step": "understand", "before": None, "after": old})
+    assert get_all(client)["understand"].format_note == FORMAT_NOTE
     with services.pool.connection() as conn:
         harness_store.set_value(conn, "u1", "H1.understand", None, source="rollback",
                                 why=prompt_store.FORMAT_RETIRED_WHY, now=services.clock())
@@ -307,7 +324,7 @@ def test_undo_of_a_wording_the_old_format_cleanup_removed_says_why(client, servi
 
 
 def test_a_kept_unsure_understand_wording_carries_the_format_note(client):
-    """Reading-mode spec §7 item 1: the 参数 panel tells him a wording of 带你读一篇 the old-format
+    """ item 1: the 参数 panel tells him a wording of 带你读一篇 the old-format
     rules could not place (拿不准) may not fit the new output; other wordings and steps say nothing."""
     from evowiki.harness.understand_format import FORMAT_NOTE, classify, format_note
     unsure = "讲的时候按节和页对上，别跳着讲。"

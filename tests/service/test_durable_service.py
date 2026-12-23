@@ -1,4 +1,4 @@
-"""The service on DBOS (B1b Task 10): the app's lifespan launches DBOS, the organize route starts a
+"""The service on DBOS: the app's lifespan launches DBOS, the organize route starts a
 page workflow and follows its stream; without the launch, `DbosPageRuns.start` fails closed."""
 
 from datetime import UTC, datetime
@@ -12,7 +12,7 @@ from evowiki.service.deps import DurableRuntime, page_deps
 from evowiki.wikiapp import page_flows
 from evowiki.wikiapp.page_run_store import PgPageRunStore
 from evowiki.wikiapp.page_runs import DbosPageRuns, PageJob
-from tests.service.conftest import parse_sse
+from tests.service.conftest import parse_sse, signup
 from tests.service.test_wiki_api import new_page, organize, script_page
 from tests.wikiapp.script import Script
 
@@ -39,7 +39,7 @@ def test_lifespan_launches_dbos_organize_streams_and_the_run_row_is_done(durable
         r = organize(client, pid)
         assert r.status_code == 200, r.text
         events = parse_sse(r.text)
-        assert next(e for e, _ in events if e != "planning") == "outline" and events[-1][0] == "done"
+        assert next(e for e, _ in events if e not in ("planning", "stage")) == "outline" and events[-1][0] == "done"
         row = PgPageRunStore(pool).get(f"page:u1:{pid}:1")
         assert row is not None and row.status == "done" and row.consumed_at is not None
         # the first run was read to the end: a reorganize starts run 2
@@ -113,7 +113,7 @@ def test_the_sweep_runs_after_launch_before_the_hooks(services, db_url):
 def test_lifespan_installs_the_assistant_and_a_turn_streams_on_dbos(durable_svc, tmp_path,
                                                                     monkeypatch):
     from evowiki.assistant import turn_runs
-    from evowiki.assistant.loop import TurnDeps
+    from evowiki.assistant.loop.context import TurnDeps
     from evowiki.assistant.service import AssistantService
     from evowiki.assistant.turn_runs import DbosTurnRuns
     from evowiki.conversation.session import MemorySessionStore
@@ -146,6 +146,7 @@ def test_lifespan_installs_the_assistant_and_a_turn_streams_on_dbos(durable_svc,
     with TestClient(create_app(svc), base_url="http://127.0.0.1") as client:
         assert at_launch["turns"] is svc.assistant and at_launch["pages"] is not None
         assert turn_runs.installed() is svc.assistant
+        signup(client, "u1")
         sid = client.post("/assistant/sessions", json={"page_id": "p1"},
                           headers=h).json()["session_id"]
         r = client.post(f"/assistant/sessions/{sid}/messages", json={"text": "问"}, headers=h)

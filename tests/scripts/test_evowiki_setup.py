@@ -448,3 +448,112 @@ def test_models_skip_unusable_ids_and_accept_anthropic_base_with_v1(config, monk
     assert result["ok"] and result["model_catalog"]["models"] == ["claude-ok"]
     assert calls[0][0] == "https://relay.example.com/v1/models?limit=1000"
     assert calls[0][1]["User-agent"] == "EvoWiki"
+
+
+def test_t10_58_failed_up_after_down_requires_restart_on_retry_and_never_accepts_stopped(config):
+    """Audit #58 (evowiki_setup): after attempt 1 fails during restart (down succeeded, up failed),
+    attempt 2 must NOT treat 'stopped' from inspect as success; it must invoke restart and fail if still stopped."""
+    ops = []
+    phase = {"step": 1}
+
+    def flaky_control(root, op):
+        ops.append((phase["step"], op))
+        if phase["step"] == 1:
+            if op == "inspect":
+                return {"state": "running", "port": 8002}
+            # down succeeded, up failed
+            raise setup.SetupError("restart_failed", "restart")
+        if phase["step"] == 2:
+            # service is now stopped from attempt 1's down; simulate control still returning stopped on restart
+            if op == "inspect":
+                return {"state": "stopped", "port": 8002}
+            return {"state": "stopped", "port": 8002}
+        # restart actually starts the service
+        if op == "inspect":
+            return {"state": "stopped", "port": 8002}
+        return {"state": "restarted", "port": 8002}
+
+    first = setup.handle(request(config), config, flaky_control)
+    assert not first["ok"] and first["restart"]["state"] == "failed"
+
+    # Attempt 2: control reports stopped -> MUST NOT succeed!
+    phase["step"] = 2
+    second = setup.handle(request(config, api_key=""), config, flaky_control)
+    assert not second["ok"], "applying again after down+failed-up must NOT treat stopped as success"
+    assert (2, "restart") in ops
+
+    # Attempt 3: restart succeeds -> now ok and state is restarted
+    phase["step"] = 3
+    third = setup.handle(request(config, api_key=""), config, flaky_control)
+    assert third["ok"] and third["restart"] == {"state": "restarted", "port": 8002}
+
+
+def test_t10_58_setup_runtime_restarts_service_after_down_succeeded_and_up_failed(tmp_path, monkeypatch):
+    """Audit #58 (evowiki_setup_runtime): when down pops backend from state.json and up fails,
+    subsequent inspect reports restart_pending and subsequent restart runs cmd_up preserving intent."""
+    import evowiki_ctl as ctl
+    import evowiki_setup_runtime as rt
+
+    root = tmp_path / "inst"
+    vault = tmp_path / "vault"
+    (root / ".evowiki-run").mkdir(parents=True)
+    (vault / ".obsidian").mkdir(parents=True)
+    (root / ".env").write_text("DEEPSEEK_API_KEY=fake\n", encoding="utf-8")
+
+    state_file = root / ".evowiki-run" / "state.json"
+    ctl.save_state(state_file, {
+        "backend": {
+            "pid": 4242,
+            "create_time": 123.0,
+            "port": 8005,
+            "vault": str(vault),
+            "root": str(root),
+            "bot": False,
+            "from": "master",
+        },
+    })
+
+    running = {"alive": True}
+    up_attempts = []
+
+    monkeypatch.setattr(rt, "ROOT", root)
+    monkeypatch.setattr(ctl.dev_db, "main_checkout", lambda: root)
+    monkeypatch.setattr(ctl, "owned_backend", lambda paths, st: object() if (running["alive"] and st.get("backend")) else None)
+    monkeypatch.setattr(ctl, "backend_identity", lambda port: None)
+
+    def fake_down(paths, args):
+        running["alive"] = False
+        st = ctl.load_state(paths.state)
+        st.pop("backend", None)
+        ctl.save_state(paths.state, st)
+        return 0
+
+    def fake_up(paths, args):
+        up_attempts.append({"port": args.port, "no_bot": args.no_bot, "vault": paths.vault.resolve()})
+        if len(up_attempts) == 1:
+            return 1  # first up fails after down succeeded
+        running["alive"] = True
+        st = ctl.load_state(paths.state)
+        st["backend"] = {"pid": 5252, "create_time": 456.0, "port": args.port, "vault": str(paths.vault.resolve()), "bot": not args.no_bot}
+        ctl.save_state(paths.state, st)
+        return 0
+
+    monkeypatch.setattr(ctl, "cmd_down", fake_down)
+    monkeypatch.setattr(ctl, "cmd_up", fake_up)
+
+    # Attempt 1: down succeeds, up fails
+    with pytest.raises(ctl.Refused, match="restart failed"):
+        rt._operate_locked("restart")
+    assert len(up_attempts) == 1
+
+    # Inspect must NOT report plain 'stopped' — restart is still pending!
+    inspected = rt._operate_locked("inspect")
+    assert inspected["state"] == "restart_pending"
+    assert inspected["port"] == 8005
+
+    # Attempt 2: restart actually invokes cmd_up with preserved port/no_bot/vault and succeeds
+    restarted = rt._operate_locked("restart")
+    assert restarted == {"state": "restarted", "port": 8005}
+    assert len(up_attempts) == 2
+    assert up_attempts[1] == {"port": 8005, "no_bot": True, "vault": vault.resolve()}
+    assert "restart_pending" not in ctl.load_state(state_file)

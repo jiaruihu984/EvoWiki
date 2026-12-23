@@ -13,7 +13,7 @@ from evowiki.assistant.durable import (
     DurableSessionStore,
     durable_turn_deps,
 )
-from evowiki.assistant.loop import run_turn
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.conversation.session import EntryConflict, MemorySessionStore, fold
 from evowiki.llm.chat import ChatTurn
 from tests.assistant.fakes import INFO, T0, Data
@@ -128,7 +128,7 @@ def test_ports_are_steps_for_a_read_tool_and_a_propose_tool(tmp_path, monkeypatc
     for want in ("assistant.entries", "assistant.append", "llm.converse:assistant.turn",
                  "tool:read_k", "tool:propose_page_edit", "new_id",
                  "clock", "assistant.data.language", "assistant.data.page",
-                 "assistant.data.k_text", "assistant.data.guidelines", "assistant.data.pages",
+                 "assistant.data.k_text", "assistant.data.pages",
                  "assistant.data.prereqs"):
         assert want in names, (want, names)
     assert names.count("llm.converse:assistant.turn") == 2
@@ -140,7 +140,6 @@ def test_data_and_store_wrappers_round_trip_json():
         assert d.page("u1", "p1") == Data().page("u1", "p1") and d.page("u1", "zz") is None
         assert d.pages("u1") == Data().pages("u1")
         assert d.prereqs("u1", ["x"]) == ("mean",) and d.language("u1") == "zh"
-        assert list(d.guidelines("u1")) == Data().guidelines("u1")
         store = DurableSessionStore(MemorySessionStore())
         store.create(INFO)
         e = store.append("s1", "e1", "user", {"message_id": "m", "text": "x"}, T0)

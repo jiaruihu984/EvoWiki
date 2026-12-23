@@ -1,8 +1,8 @@
 from datetime import UTC, date, datetime, timedelta
 
-from evowiki.content.models import Lang
 from evowiki.contracts.bot_settings import DEFAULT_SETTINGS
 from evowiki.contracts.bot_suppression import Counters
+from evowiki.schema import Lang
 from evowiki.store import bot as store
 from evowiki.store.users import UserRow, create_user
 
@@ -95,7 +95,7 @@ def test_suggestions_and_counters(pool):
             "s2", placement="page", page_id="p1", created_at=T0 + timedelta(hours=1)))
         assert [s.suggestion_id for s in store.suggestions(conn, "u1")] == ["s2", "s1"]
         assert [s.suggestion_id for s in store.suggestions(conn, "u1", page_id="p1")] == ["s2"]
-        assert store.count_suggestions(conn, "u1", since=T0, placement="today") == 1
+        assert store.count_suggestions(conn, "u1", since=T0, placement="page", page_id="p1") == 0    # review_due takes no room
         assert store.last_suggested_at(conn, "u1", "d") == T0 + timedelta(hours=1)
         assert store.last_suggested_at(conn, "u1", "zz") is None
         assert store.lock_suggestion(conn, "s1") == _suggestion("s1")
@@ -106,7 +106,6 @@ def test_suggestions_and_counters(pool):
         c = Counters(accepted=1, not_interested=2, later=3, last_not_interested_at=T0)
         store.put_counters(conn, "u1", "d", c)
         assert store.get_counters(conn, "u1", "d") == c
-        assert store.all_user_ids(conn) == ["u1"]
 
 
 def test_set_suggestion_stamps_reacted_at_only_for_reactions(pool):

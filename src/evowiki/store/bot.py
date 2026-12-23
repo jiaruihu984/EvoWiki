@@ -86,6 +86,10 @@ def get_settings(conn: psycopg.Connection, user_id: str) -> BotSettings:
     return DEFAULT_SETTINGS if r is None else BotSettings.model_validate(r["settings"])
 
 
+def lock_settings(conn: psycopg.Connection, user_id: str) -> None:
+    conn.execute("select 1 from bot_settings where user_id=%s for update", (user_id,))
+
+
 def put_settings(conn: psycopg.Connection, user_id: str, s: BotSettings, now: datetime) -> None:
     conn.execute(
         "insert into bot_settings (user_id, settings, updated_at) values (%s, %s, %s) "
@@ -174,6 +178,12 @@ def set_trigger_gate(conn: psycopg.Connection, trigger_id: str, *, status: str,
         (status, outcome, reason, at, run_id, detail, trigger_id))
 
 
+def retry_trigger(conn: psycopg.Connection, trigger_id: str, *, failed: int, at: datetime) -> None:
+    """How often its work failed and when it is tried again (`new_triggers` leaves it alone until then)."""
+    conn.execute("update bot_trigger set payload = payload || %s where trigger_id = %s",
+                 (Jsonb({"failed": failed, "retry_at": at.isoformat()}), trigger_id))
+
+
 def new_triggers(conn: psycopg.Connection, older_than: datetime,
                  limit: int = 200) -> list[TriggerRow]:
     rows = fetch_all(conn, "select * from bot_trigger where status = 'new' and created_at < %s "
@@ -191,6 +201,14 @@ def record_slot(conn: psycopg.Connection, user_id: str, slot_date: date, status:
         "values (%s,%s,%s,%s,%s,%s) on conflict do nothing returning user_id",
         (user_id, slot_date, status, reason, slot_at, at))
     return r is not None
+
+
+def last_slot_before(conn: psycopg.Connection, user_id: str,
+                     slot_date: date) -> date | None:
+    """The latest day before `slot_date` whose daily check was enqueued."""
+    r = fetch_one(conn, "select slot_date from bot_slot where user_id = %s and slot_date < %s "
+                        "and status = 'enqueued' order by slot_date desc limit 1", (user_id, slot_date))
+    return None if r is None else r["slot_date"]
 
 
 def record_check(conn: psycopg.Connection, user_id: str, at: datetime, dropped: bool) -> None:
@@ -364,8 +382,9 @@ def has_events_after_cursor(conn: psycopg.Connection, user_id: str) -> bool:
 
 def count_suggestions(conn: psycopg.Connection, user_id: str, *, since: datetime,
                       placement: str, page_id: str | None = None) -> int:
+    # a review reminder has its own place in the panel, not a card's: it takes no card's room
     sql = ("select count(*) as n from bot_suggestion where user_id = %s and created_at >= %s "
-           "and placement = %s")
+           "and placement = %s and kind <> 'review_due'")
     params: list = [user_id, since, placement]
     if page_id is not None:
         sql += " and page_id = %s"
@@ -399,10 +418,6 @@ def put_counters(conn: psycopg.Connection, user_id: str, dedup_key: str, c: Coun
         "not_interested = excluded.not_interested, later = excluded.later, "
         "last_not_interested_at = excluded.last_not_interested_at",
         (user_id, dedup_key, c.accepted, c.not_interested, c.later, c.last_not_interested_at))
-
-
-def all_user_ids(conn: psycopg.Connection) -> list[str]:
-    return [r["user_id"] for r in fetch_all(conn, "select user_id from app_user order by user_id")]
 
 
 def last_seen(conn: psycopg.Connection) -> dict[str, datetime | None]:
@@ -502,14 +517,6 @@ def get_action(conn: psycopg.Connection, action_id: str) -> ActionRow | None:
 
 def lock_action(conn: psycopg.Connection, action_id: str) -> ActionRow | None:
     return _action(conn, "action_id", action_id, " for update")
-
-
-def waiting_facts(conn: psycopg.Connection, user_id: str, section: str) -> list[ActionRow]:
-    """All profile cards still waiting in this section, including those from older chats."""
-    rows = fetch_all(conn, "select * from agent_action where user_id = %s and kind = 'profile_fact' "
-                     "and status = 'proposed' and content ->> 'section' = %s "
-                     "order by created_at desc, action_id", (user_id, section))
-    return [_row(ActionRow, r) for r in rows]
 
 
 def get_action_by_key(conn: psycopg.Connection, key: str) -> ActionRow | None:
@@ -692,6 +699,21 @@ def unsettled_merges(conn: psycopg.Connection, user_id: str, new_page: str) -> l
     return [_row(ActionRow, r) for r in rows]
 
 
+def dependent_merges(conn: psycopg.Connection, user_id: str, page_id: str,
+                     *, exclude_action_id: str | None = None) -> list[ActionRow]:
+    """Executed `page_merge` rows that consume `page_id` as one of their originals."""
+    rows = fetch_all(
+        conn,
+        "select * from agent_action where user_id = %s and kind = 'page_merge' "
+        "and status = 'executed' "
+        "and (coalesce(undo -> 'originals', '[]'::jsonb) @> %s "
+        "     or coalesce(result -> 'originals', '[]'::jsonb) @> %s) "
+        "and (%s::text is null or action_id <> %s) "
+        "order by created_at desc, action_id",
+        (user_id, Jsonb([page_id]), Jsonb([page_id]), exclude_action_id, exclude_action_id))
+    return [_row(ActionRow, r) for r in rows]
+
+
 def list_change_rows(conn: psycopg.Connection, user_id: str, *, sources: Sequence[str],
                      statuses: Sequence[str], limit: int) -> list[ActionRow]:
     """Decided rows of `sources` for the change list, newest first."""
@@ -717,10 +739,11 @@ def count_pending(conn: psycopg.Connection, user_id: str, now: datetime | None =
 
 
 def set_action_content(conn: psycopg.Connection, action_id: str, content: dict,
-                       content_hash: str) -> None:
+                       content_hash: str, *, summary: str | None = None) -> None:
     """The user's edited draft replaces the proposal's content (re-hashed by the caller)."""
-    conn.execute("update agent_action set content = %s, content_hash = %s where action_id = %s",
-                 (Jsonb(content), content_hash, action_id))
+    conn.execute("update agent_action set content = %s, content_hash = %s, "
+                 "summary = coalesce(%s, summary) where action_id = %s",
+                 (Jsonb(content), content_hash, summary, action_id))
 
 
 def set_action_redrafted(conn: psycopg.Connection, action_id: str, content: dict,

@@ -1,4 +1,4 @@
-"""`propose("patch", ...)` end to end with fakes (plan P3 T9): scripted coder, FakeRunner, a temp
+"""`propose("patch",...)` end to end with fakes: scripted coder, FakeRunner, a temp
 repo with an `rsi/live` branch. No model, no pytest child, no sandbox."""
 import subprocess
 from dataclasses import replace
@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from evowiki.agent.tool_helpers import fail
-from evowiki.content.models import Lang
 from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.forge import limits, switch
 from evowiki.forge.api import PatchDeps, propose
@@ -23,6 +22,7 @@ from evowiki.forge.patch.coder import PROMPT_VERSION, PURPOSE
 from evowiki.forge.patch.git import Git
 from evowiki.forge.patch.tools import SubmitTool
 from evowiki.llm.chat import ChatTurn, ToolCall
+from evowiki.schema import Lang
 from evowiki.store import forge as store
 from evowiki.store import forge_patch as patch_store
 from evowiki.store.users import UserRow, create_user

@@ -43,7 +43,7 @@ describe("tabs", () => {
     expect(methods(api).filter((m) => m === "kGrid")).toHaveLength(1);
     const s2 = setup();
     const d = s2.api.__goal("g");
-    await s2.api.answerDraft(d.draft_id ?? "", { answers: null, skip: true });
+    await s2.api.stopDraft(d.draft_id ?? "");
     const n = s2.api.calls.length;
     await s2.c.followPage("p1");
     expect(methods(s2.api).slice(n)).toEqual(["openPage", "kGrid"]);
@@ -54,7 +54,7 @@ describe("tabs", () => {
   it("init reads the catalog, K, today's review list and the changes in parallel, each failing on its own", async () => {
     const ok = setup();
     await ok.c.init();
-    expect([...methods(ok.api)].sort()).toEqual(["catalog", "kGrid", "memoryConflicts", "reviewToday", "rsiChanges", "teachSpec"]);
+    expect([...methods(ok.api)].sort()).toEqual(["catalog", "kGrid", "reviewToday", "rsiChanges"]);
     expect([ok.c.state.catalog.kind, ok.c.state.k.kind, ok.c.state.review.today.kind, ok.c.state.rsi.kind])
       .toEqual(["ready", "ready", "ready", "ready"]);
     const bad = setup();

@@ -1,5 +1,4 @@
-"""From wiki state to the agent's input, and from a finished draft back to the page (plan rev 3.3
-§10.2). Pure: no IO, no LLM.
+"""From wiki state to the agent's input, and from a finished draft back to the page. Pure: no IO, no LLM.
 
 `refine_input` writes the plan's `known` from K: the page concepts' and their prerequisites' 确定会 /
 可能会 cells — the model never writes it.
@@ -10,14 +9,14 @@ objective), so it neither re-teaches the previous page nor takes over the next o
 (its id, `check`, notes and fold state are kept; cells too when the draft leaves them empty); a new id is
 inserted after `after` (None = page top), in draft order. Nothing is deleted. Each written section gets
 its recall cue and change mark (rewritten / inserted); `written_record` puts the result on the record
-with a `WriteMark`. Component placeholders become `embedded-html` blocks pointing at their stored asset;
+with a `WriteMark`. Component placeholders become `evoui` blocks pointing at their stored asset;
 EvoUI block placeholders become ```evoui fences holding the block JSON (the block is also stored as an
 `evoui` asset). `stream_body` is what a section shows while the page is still being written (blocks
 inline, components only once committed).
 
-Materials (Task 6): `with_sources` adds the material sections the page's concepts map to (the one read
+Materials: `with_sources` adds the material sections the page's concepts map to (the one read
 here, through the caller's `SourceExcerpts`); `page_sources` is what the written record keeps of them.
-A reading page (reading-mode spec §4, `PageRecord.kind`) reads its unit's own paragraphs instead
+A reading page (`PageRecord.kind`) reads its unit's own paragraphs instead
 (`for_spans`), and its input carries the unit's 讲解重点 and the pages of the prerequisites it uses
 (`reading_fields`)."""
 
@@ -25,10 +24,12 @@ import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from typing import Any, Literal
+from weakref import ReferenceType, ref
 
 import psycopg
 from pydantic import TypeAdapter
@@ -36,6 +37,7 @@ from pydantic import TypeAdapter
 from evowiki.agent import durable
 from evowiki.agent.tools import ToolResult
 from evowiki.agent.trace import TraceSink
+from evowiki.contracts.memory import visible_memory_generation
 from evowiki.deep.agent import RefineInput, SnapshotSeqs
 from evowiki.deep.contracts import (
     AssetMeta,
@@ -43,11 +45,12 @@ from evowiki.deep.contracts import (
     RefineDraft,
     RefinedSection,
     RenderCheck,
+    block_images,
     embed_block,
     image_fence,
     image_placeholder,
 )
-from evowiki.deep.evoui import app_images, asset_fence, block_fence, block_json
+from evowiki.deep.evoui import asset_fence, block_fence, block_json
 from evowiki.deep.evoui.contracts import EvoUIBlock, block_placeholder
 from evowiki.deep.render import has_app
 from evowiki.deep.store import StoredAsset, sha256
@@ -61,7 +64,7 @@ from evowiki.goals.contracts import (
 from evowiki.goals.fold import Page, keep_locked
 from evowiki.goals.guardrails import BAND_ZH, PageSpec, cell_label
 from evowiki.goals.page_reader import WikiPage
-from evowiki.goals.reading_annotations import annotate_transformed
+from evowiki.goals.reading_annotations import KeyQuote, annotate, rebind_annotations
 from evowiki.goals.scope import ConceptScope
 from evowiki.goals.series import render
 from evowiki.llm.chat import ChatRequest, ChatTurn
@@ -97,7 +100,6 @@ from evowiki.wikiapp.state import WikiState
 from evowiki.wikiapp.teachspec import applicable, page_kind
 
 KNOWN_MAX = 1200
-SIMPLIFIED = "这里简化了"
 _EXCERPTS = TypeAdapter(tuple[SourceExcerpt, ...])
 
 
@@ -238,6 +240,14 @@ def refine_input(snap: Snapshot, page_id: str, now: datetime, specs: SpecSource,
     required = tuple(s.id for s in page.outline.sections
                      if s.role is not SectionRole.CHECK) if mode == "page" and page else ()
     reading = reading_fields(state, rec)
+    snap_fn = getattr(specs, "memory_snapshot", None)
+    files = getattr(specs, "memory_files", None)
+    gen = visible_memory_generation(files, snap.user_id)
+    mem_snapshot = snap_fn(snap, page_id) if callable(snap_fn) and gen is not None else ""
+
+    def memory_current() -> bool:
+        return visible_memory_generation(files, snap.user_id) == gen
+
     return RefineInput(user_id=snap.user_id, page_id=page_id, title=rec.title, goal=rec.goal,
                        page=page, kview=kv, names=names, known=_clip("\n".join(lines), KNOWN_MAX),
                        gaps="\n".join(gaps), page_cells=page_cells,
@@ -247,11 +257,13 @@ def refine_input(snap: Snapshot, page_id: str, now: datetime, specs: SpecSource,
                        series=series_note(state, page_id),
                        other_pages=other_written_pages(state, page_id), concept_scope=scopes,
                        snapshot_seqs=SnapshotSeqs(snap.wiki_seq, snap.aspect_seq, snap.infer_version),
-                       given_page=given, domain=dom, spec=outline_spec, **reading)
+                       given_page=given, domain=dom, spec=outline_spec,
+                       memory_snapshot=mem_snapshot,
+                       memory_current=memory_current if mem_snapshot and files is not None else None, **reading)
 
 
 def reading_fields(state: WikiState, rec: PageRecord) -> dict[str, Any]:
-    """A reading page's part of its input (reading-mode spec §4): `page_kind`, its unit's
+    """A reading page's part of its input: `page_kind`, its unit's
     `focus`, the pages of the unit's uses that have one (id, title) and the unit's material and
     spans; {} for a learn page.
     A reading page whose reading or unit is gone is a LookupError (fail closed: never written
@@ -277,9 +289,15 @@ def reading_fields(state: WikiState, rec: PageRecord) -> dict[str, Any]:
 
 def concept_ancestors(state: WikiState, concepts: Sequence[str]) -> dict[str, tuple[str, ...]]:
     """Each concept's part_of ancestors in the graph, nearest first (none when the graph lacks
-    it): where a point with no material links of its own takes them from (stage 3)."""
+    it): where a point with no material links of its own takes them from."""
     g = state.graph
     return {c: g.ancestors(c) if g.node(c) is not None else () for c in concepts}
+
+
+# Some writer entry points check citations after leaving capture(). Bind the
+# delivered reads to this write only. A failed write must not retain its inputs.
+_write_reads: ContextVar[tuple[ReferenceType[RefineInput], list[PageSource]] | None] = ContextVar(
+    "write_reads", default=None)
 
 
 def with_sources(inp: RefineInput, concepts: Sequence[str],
@@ -287,10 +305,9 @@ def with_sources(inp: RefineInput, concepts: Sequence[str],
                  parents: Mapping[str, Sequence[str]] | None = None) -> RefineInput:
     """`inp` with the material sections the page's concepts (`PageRecord.concepts`, the ones
     `page_spec` lists) map to — a concept with no links of its own uses its nearest ancestor's
-    (`parents`, `concept_ancestors`; spec 2026-10-28 §2.5); unchanged when no material reader is
+    (`parents`, `concept_ancestors`); unchanged when no material reader is
     configured. A reading page
-    gets its unit's own paragraphs (`for_spans`: a split section only its part, reading-mode spec
-    §4), never the whole sections its points link to. A failing read raises (fail closed: the
+    gets its unit's own paragraphs (`for_spans`: a split section only its part), never the whole sections its points link to. A failing read raises (fail closed: the
     page is never silently written without its materials).
     `readable`: the writer gets the material tools (a reader is configured)."""
     if excerpts is None:
@@ -309,7 +326,9 @@ def with_sources(inp: RefineInput, concepts: Sequence[str],
                                           lambda: _EXCERPTS.dump_python(read(), mode="json")))
     else:
         found = read()
-    return replace(inp, sources=found, sources_readable=readable)
+    result = replace(inp, sources=found, sources_readable=readable)
+    _write_reads.set((ref(result), []) if readable and found else None)
+    return result
 
 
 class PageSourceTrace:
@@ -341,6 +360,9 @@ class PageSourceTrace:
 
     @contextmanager
     def capture(self):
+        scope = _write_reads.get()
+        if scope is not None:
+            _write_reads.set((scope[0], self.reads))
         token = capture_page_source_reads.set(True)
         try:
             yield
@@ -350,6 +372,9 @@ class PageSourceTrace:
 
 def page_sources(inp: RefineInput, tool_reads: Sequence[PageSource] = ()) -> tuple[PageSource, ...]:
     """The material text supplied to this write, including the range of a reading excerpt."""
+    # Source revision builds its input directly and collects page_sources before checking.
+    if inp.revise is not None and tool_reads:
+        _write_reads.set((ref(inp), list(tool_reads)))
     groups: dict[tuple[str, str, int | None], list[SourceTextFingerprint]] = {}
     # A material revision uses its selected excerpts, even on a reading page. Only for_spans
     # returns a slice per reading span, in exactly that order.
@@ -418,13 +443,18 @@ def validate_sources(uid: str, sources: tuple[PageSource, ...]):
 
 
 def checked_citations(draft: RefineDraft, inp: RefineInput,
-                      excerpts: SourceExcerpts | None) -> tuple[RefineDraft, tuple[CiteIssue, ...]]:
+                      excerpts: SourceExcerpts | None, tool_reads: Sequence[PageSource] = ()
+                      ) -> tuple[RefineDraft, tuple[CiteIssue, ...]]:
     """The draft with every section body's citations and disagreement marks checked against the
-    materials' own text (`sources.cite.verify`, Task 6b), and the issues (each with its section).
+    materials' own text (`sources.cite.verify`), and the issues (each with its section).
     The pages read come through `excerpts`: N and N+1 of every quoted citation, plus the mapped
     sections' pages for a disagreement's quote (a section given in full uses that text). A read
     that fails raises (fail closed); a citation that needs a read without `excerpts` raises too."""
-    srcs = page_sources(inp)
+    scope = _write_reads.get()
+    if scope is not None and scope[0]() is inp:
+        tool_reads = tool_reads or scope[1]
+    srcs = page_sources(inp, tool_reads)
+    _write_reads.set(None)
     wanted: dict[str, set[int]] = {}
     for s in draft.sections:
         for sid, pages in cited_pages(s.body, srcs).items():
@@ -455,9 +485,17 @@ def checked_citations(draft: RefineDraft, inp: RefineInput,
     for s in draft.sections:
         # the stored text the write started from (none on a page the writer outlined)
         before = inp.page.texts.get(s.section_id) if inp.page is not None else None
-        body, found = verify(s.body, srcs, page_text, mapped,
-                             kept=stored_marks(before.body) if before is not None else ())
-        sections.append(s.model_copy(update={"body": body}) if body != s.body else s)
+        kept = stored_marks(before.body) if before is not None else ()
+        body, found = verify(s.body, srcs, page_text, mapped, kept=kept)
+        if body != s.body and not s.keys:
+            s = s.model_copy(update={"body": body})
+        elif body != s.body:
+            rebound = rebind_annotations(
+                s.section_id, s.heading, s.body, body, s.keys,
+                lambda text, kept=kept: verify(text, srcs, page_text, mapped, kept=kept)[0])
+            keys = tuple(KeyQuote(quote=k.quote, occurrence=k.occurrence) for k in rebound.keys)
+            s = s.model_copy(update={"body": body, "keys": keys})
+        sections.append(s)
         issues += [i.model_copy(update={"section_id": s.section_id}) for i in found]
     located = _located(issues, inp.user_id, excerpts)
     return draft.model_copy(update={"sections": tuple(sections)}), located
@@ -523,8 +561,10 @@ def make_assets(draft: RefineDraft, checks: Mapping[str, RenderCheck], *, user_i
 def stored_images(block: EvoUIBlock, assets: Mapping[str, str]) -> dict[str, Any]:
     """The block as stored: each of its app's images points at its asset (a draft's points at its ImageDraft)."""
     d = block.model_dump(mode="json")
-    for im in app_images(d):
-        im["asset"] = assets[im["asset"]]
+    for im in block_images(d):
+        ref = im.get("asset") or im.get("id")
+        if ref in assets:
+            im["asset"] = assets[ref]
     return d
 
 
@@ -533,12 +573,6 @@ def image_check(m: ImageDraft) -> RenderCheck:
     (`deep.images.prepare`), which is the check."""
     return RenderCheck(interactive_id=m.image_id, ok=True,
                        detail=f"image {m.width}x{m.height} re-encoded server side")
-
-
-def _simplified(body: str, simplifications: tuple[str, ...]) -> str:
-    if simplifications:
-        body = body.rstrip() + "\n\n" + "\n".join(f"> {SIMPLIFIED}：{s}" for s in simplifications)
-    return body
 
 
 def stream_body(ws: Workspace, sid: str, *, blocks: bool = True) -> str:
@@ -562,12 +596,12 @@ def stream_body(ws: Workspace, sid: str, *, blocks: bool = True) -> str:
         if PLACED.search(ln) and not out.strip():
             continue
         lines.append(out)
-    return _simplified("\n".join(lines), s.simplifications)
+    return "\n".join(lines)
 
 
 def _body(body: str, simplifications: tuple[str, ...], assets: Mapping[str, StoredAsset],
           images: Mapping[str, ImageDraft]) -> str:
-    """Placeholders become what a note carries: a component → its `embedded-html` block pointing at
+    """Placeholders become what a note carries: a component → its `evoui` block pointing at
     the asset; an EvoUI block → a ```evoui `asset: <id>` fence (results and progress report to it);
     an image → a ```evowiki-image fence (the asset id and the attribution)."""
     for iid, a in assets.items():
@@ -578,7 +612,7 @@ def _body(body: str, simplifications: tuple[str, ...], assets: Mapping[str, Stor
             body = body.replace(block_placeholder(iid), asset_fence(a.meta.asset_id))
         else:
             body = body.replace(placeholder(iid), embed_block(a.meta, asset_src(a.meta.asset_id)))
-    return _simplified(body, simplifications)
+    return body
 
 
 def apply_draft(page: Page, draft: RefineDraft, assets: list[StoredAsset], *,
@@ -597,9 +631,7 @@ def apply_draft(page: Page, draft: RefineDraft, assets: list[StoredAsset], *,
         body = _body(s.body, s.simplifications, by_iid, images)
         return SectionText(section_id=s.section_id, cue=s.cue, answer=s.answer, body=body,
                            cache_key=f"deep:{job_id}:{s.section_id}",
-                           reading_annotations=annotate_transformed(
-                               s.section_id, s.heading, s.body, body, s.keys, s.lecture,
-                               expand=lambda text: _body(text, (), by_iid, images)))
+                           reading_annotations=annotate(s.section_id, s.heading, body, s.keys))
 
     page, changed = merge_sections(page, drafted, stored_text)
     return page, dict(changed)
@@ -633,16 +665,32 @@ def written_record(rec: PageRecord, draft: RefineDraft, assets: list[StoredAsset
     untouched = {sid for sid, t in new_page.texts.items() if sid not in changed and old.get(sid) == t}
     kept_sources, kept_issues = kept_marks(rec, untouched, new_page)
     merged = for_written_sections(rec.sources, sources, kept_sources, tuple(changed), untouched)
-    return rec.model_copy(update={"page": new_page, "changed": changed, "written": mark,
-                                  "sources": merged,
-                                  "cite_issues": (*kept_issues, *cite_issues)})
+    out = rec.model_copy(update={"page": new_page, "changed": changed, "written": mark,
+                                 "sources": merged,
+                                 "cite_issues": (*kept_issues, *cite_issues),
+                                 "summary_card": None})
+    raw_summary = (draft.summary or "").strip()
+    if raw_summary:
+        from evowiki.wikiapp.events import PageSummaryCard
+        from evowiki.wikiapp.page_version import summary_content_version
+
+        card = PageSummaryCard(
+            summary=raw_summary[:320],
+            content_version=summary_content_version(out),
+            covered_concepts=out.concepts,
+            section_count=len(new_page.texts),
+            generated_at=now,
+            source="finish",
+        )
+        out = out.model_copy(update={"summary_card": card})
+    return out
 
 
 def kept_marks(rec: PageRecord, untouched: set[str],
                page: Page) -> tuple[list[PageSource], list[CiteIssue]]:
     """The record's sources still cited (stored marks, by the title written then) anywhere on the
     new page — untouched sections and marks a rewritten section carried over — once per
-    (source_id, title), so a material renamed or deleted since still resolves (final review #4);
+    (source_id, title), so a material renamed or deleted since still resolves;
     and the untouched sections' earlier citation issues, plus the verified records of marks a
     rewritten section carried over (their quote is only there)."""
     titles = set().union(*(stored_titles(t.body) for t in page.texts.values()))

@@ -328,18 +328,27 @@ def test_the_service_binpath_names_data_dir_and_port():
     assert dev_db.parse_service_binpath("C:\\x.exe -k netsvcs") == (None, None)
 
 
-class FakeService:
-    def __init__(self, status="running", binpath=BINPATH):
-        self.d = {"status": status, "binpath": binpath}
-
-    def as_dict(self):
-        return self.d
-
-
-def _service(monkeypatch, dev_db, svc):
-    import psutil
+def _service(monkeypatch, dev_db, status="running", binpath=BINPATH):
     monkeypatch.setattr(dev_db.sys, "platform", "win32")
-    monkeypatch.setattr(psutil, "win_service_get", lambda name: svc, raising=False)
+    monkeypatch.setattr(dev_db, "_service_rows", lambda: [("EvoWikiPG", status, binpath)])
+
+
+def test_pg_service_discovery_by_data_dir(monkeypatch, tmp_path):
+    dev_db = load()
+    monkeypatch.setattr(dev_db.sys, "platform", "win32")
+    data = tmp_path / "自定义 PG" / ".pgdata"
+    custom = BINPATH.replace("EvoWikiPG", "LearningPG").replace("D:/Example/.pgdata", str(data))
+    rows = [("EvoWikiPG", "running", BINPATH), ("LearningPG", "stopped", custom)]
+    monkeypatch.setattr(dev_db, "_service_rows", lambda: rows)
+    calls = []
+    monkeypatch.setattr(dev_db, "_sc", lambda verb, name: calls.append((verb, name)))
+    monkeypatch.setattr(dev_db, "wait_ready", lambda *a: True)
+    assert dev_db.service_info(tmp_path / "unrelated") is None
+    assert dev_db.ensure_service(data, 15432) == "started"
+    assert calls == [("start", "LearningPG")]
+    rows.append(("SecondPG", "running", custom.replace("LearningPG", "SecondPG")))
+    with pytest.raises(RuntimeError, match="多个"):
+        dev_db.service_info(data)
 
 
 def test_a_service_for_another_data_dir_is_not_ours(monkeypatch, tmp_path):
@@ -347,7 +356,7 @@ def test_a_service_for_another_data_dir_is_not_ours(monkeypatch, tmp_path):
     data = tmp_path / "owned service" / ".pgdata"
     binpath = (f'"{tmp_path.as_posix()}/bin/pg_ctl.exe" runservice -N "EvoWikiPG" '
                f'-D "{data.as_posix()}" -w -t 300 -o "-h 127.0.0.1 -p 15432"')
-    _service(monkeypatch, dev_db, FakeService(binpath=binpath))
+    _service(monkeypatch, dev_db, binpath=binpath)
     assert dev_db.service_info(tmp_path / "another instance" / ".pgdata") is None
     info = dev_db.service_info(data)
     assert info["port"] == 15432 and info["status"] == "running"
@@ -355,7 +364,7 @@ def test_a_service_for_another_data_dir_is_not_ours(monkeypatch, tmp_path):
 
 def test_a_service_on_another_port_is_refused_not_used(monkeypatch):
     dev_db = load()
-    _service(monkeypatch, dev_db, FakeService())
+    _service(monkeypatch, dev_db)
     monkeypatch.setattr(dev_db, "_sc", lambda *a: (_ for _ in ()).throw(AssertionError("started")))
     with pytest.raises(RuntimeError, match="端口 15432.*5433"):
         dev_db.ensure_service(Path("D:/Example/.pgdata"), 5433)
@@ -368,7 +377,7 @@ class PortInfo(FakeInfo):
 def test_a_stopped_service_is_started_and_waited_for(monkeypatch):
     dev_db = load()
     _clock(monkeypatch, dev_db)
-    _service(monkeypatch, dev_db, FakeService("stopped"))
+    _service(monkeypatch, dev_db, "stopped")
     calls, reads = [], iter([None, PortInfo(True, "starting"), PortInfo(True, "ready")])
     monkeypatch.setattr(dev_db, "_sc", lambda verb, name: calls.append((verb, name)))
     monkeypatch.setattr(dev_db, "_info", lambda d: next(reads))

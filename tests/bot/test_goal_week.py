@@ -1,4 +1,4 @@
-"""The weekly review's facts (bot.goal_week.load_goal_week, B5 spec §1.2) on a real store."""
+"""The weekly review's facts (bot.goal_week.load_goal_week) on a real store."""
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta

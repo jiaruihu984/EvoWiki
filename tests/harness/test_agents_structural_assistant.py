@@ -1,10 +1,15 @@
-"""The assistant turn reads the structural pack keys (phase 3a Task 7): H3 tool
-toggles, H10 tier pin / thinking, H9 before-answer delegate notes. An empty pack sends exactly
+"""The assistant turn reads the structural pack keys: H3 tool
+toggles, H9 before-answer delegate notes (routed via unified 6-role areas), and retired H10
+keys ignored so user 6-role settings always win. An empty pack sends exactly
 today's requests on today's models. Scripted providers only: no paid API."""
 
+import pytest
+
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import NOTES_HEAD, TurnDeps, run_turn
-from evowiki.contracts.harness_pack import EMPTY, HarnessPack
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.prompts import NOTES_HEAD
+from evowiki.assistant.loop.runner import run_turn
+from evowiki.contracts.harness_pack import EMPTY, HarnessInvalid, HarnessPack, validate
 from evowiki.conversation.session import MemorySessionStore
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import Gateway, ProviderUnavailableError
@@ -29,13 +34,15 @@ GOOD = GatewayConfig(generator=ModelRef(provider="scripted", model="m-good"),
 
 
 class Chosen:
-    """The user's explicit group tier (engine panel); None = no choice."""
+    """The user's explicit per-area model pick (engine panel); None = area default."""
 
-    def __init__(self, tier=None):
-        self.tier = tier
+    def __init__(self, model=None):
+        self.model = model
 
-    def chosen_tier(self, account):
-        return self.tier
+    def model_pick(self, account):
+        if account.group == "assistant" and self.model is not None:
+            return (self.model, None)
+        return (None, None)
 
 
 def dumps(requests):
@@ -54,8 +61,12 @@ def gateway(tmp_path, pack, script, *, chosen=None):
         return out
 
     prov = ScriptedChatProvider("scripted", answer)
-    usage = UsageControl(meter=_Meter(), prices=PriceTable({}),
-                         tier_configs={"fast": FAST, "good": GOOD}, tiers=Chosen(chosen))
+    usage = UsageControl(
+        meter=_Meter(), prices=PriceTable({}),
+        model_configs={"scripted/m-fast": FAST, "scripted/m-good": GOOD},
+        area_defaults={"assistant": GOOD, "background": FAST},
+        tiers=Chosen(chosen),
+    )
     extra = {} if pack is NO_SOURCE else {"harness": lambda uid: pack}
     gw = Gateway(GOOD, CallLog(tmp_path / "c.jsonl"), mode="record",
                  providers={"scripted": prov}, usage=usage, **extra)
@@ -79,7 +90,7 @@ def read_k_then_answer():
 
 
 def delegate(**kw):
-    return {"at": "assistant.before_answer", "kind": "delegate", "tier": "fast",
+    return {"at": "assistant.before_answer", "kind": "delegate", "area": "background",
             "tools": ["read_k"], "instruction": "先读他的 K", "output_to": "context.notes",
             "max_tool_calls": 2, **kw}
 
@@ -125,19 +136,26 @@ def test_assistant_tool_switched_on_is_the_default(tmp_path):
     assert dumps(p1.chat_calls) == dumps(p2.chat_calls)
 
 
-# ---- (c) H10 tier ----
+# ---- (c) H10 retired: user 6-role settings win ----
 
 def test_assistant_tier_pin_routes_the_turn_and_the_users_choice_wins(tmp_path):
+    """R4-04 retired H10.*.tier: a historical pack holding H10.assistant.turn.tier is ignored at
+    runtime so the assistant role's default or user's explicit choice always wins."""
+    with pytest.raises(HarnessInvalid):
+        validate("H10.assistant.turn.tier", "fast")
     pack = HarnessPack(1, {"H10.assistant.turn.tier": "fast"})
     _, models, events, _, _ = assistant_run(tmp_path / "a", pack, read_k_then_answer())
-    assert events[-1].type == "done" and models == ["m-fast", "m-fast"]
-    _, models, _, _, _ = assistant_run(tmp_path / "b", pack, read_k_then_answer(), chosen="good")
+    assert events[-1].type == "done" and models == ["m-good", "m-good"]
+    _, models, _, _, _ = assistant_run(tmp_path / "b", pack, read_k_then_answer(), chosen="scripted/m-good")
     assert models == ["m-good", "m-good"]
+    pack_good = HarnessPack(1, {"H10.assistant.turn.tier": "good"})
+    _, models, _, _, _ = assistant_run(tmp_path / "c", pack_good, read_k_then_answer(), chosen="scripted/m-fast")
+    assert models == ["m-fast", "m-fast"]
 
 
 def test_assistant_compaction_keeps_the_unpinned_tier_while_the_turn_is_pinned(tmp_path):
-    """H10.assistant.turn pins only the turn's own calls: the compaction request goes on the
-    unpinned account (the assistant group's default, good)."""
+    """R4-04: compaction always routes on the background (curator) role while the turn ignores
+    any legacy H10.assistant.turn.tier and routes on the assistant role."""
     from evowiki.agent.compact import CompactPolicy
     from evowiki.assistant.compact import COMPACT_PURPOSE
 
@@ -154,8 +172,12 @@ def test_assistant_compaction_keeps_the_unpinned_tier_while_the_turn_is_pinned(t
         return SUMMARY
 
     prov = ScriptedChatProvider("scripted", answer, summarise)
-    usage = UsageControl(meter=_Meter(), prices=PriceTable({}),
-                         tier_configs={"fast": FAST, "good": GOOD}, tiers=Chosen())
+    usage = UsageControl(
+        meter=_Meter(), prices=PriceTable({}),
+        model_configs={"scripted/m-fast": FAST, "scripted/m-good": GOOD},
+        area_defaults={"assistant": GOOD, "background": FAST},
+        tiers=Chosen(),
+    )
     pack = HarnessPack(1, {"H10.assistant.turn.tier": "fast"})
     gw = Gateway(GOOD, CallLog(tmp_path / "c.jsonl"), mode="record",
                  providers={"scripted": prov}, usage=usage, harness=lambda uid: pack)
@@ -170,15 +192,18 @@ def test_assistant_compaction_keeps_the_unpinned_tier_while_the_turn_is_pinned(t
     assert any(e.type == "compaction" for e in store.entries(INFO.session_id))
     compactions = [m for p, m in routed if p == COMPACT_PURPOSE]
     turns = [m for p, m in routed if p == "assistant.turn"]
-    assert compactions and set(compactions) == {"m-good"}
-    assert len(turns) == 5 and set(turns) == {"m-fast"}
+    assert compactions and set(compactions) == {"m-fast"}
+    assert len(turns) == 5 and set(turns) == {"m-good"}
 
 
 def test_assistant_thinking_param(tmp_path):
+    """R4-04 retired H10.*.thinking: rejected by validate and ignored when present in a legacy pack."""
+    with pytest.raises(HarnessInvalid):
+        validate("H10.assistant.turn.thinking", False)
     pack = HarnessPack(1, {"H10.assistant.turn.thinking": False})
     prov, _, _, _, _ = assistant_run(tmp_path, pack, [ChatTurn(text="答")])
     params = prov.chat_calls[0].params
-    assert params[THINKING_PARAM] is False and "message_id" in params
+    assert THINKING_PARAM not in params and "message_id" in params
 
 
 # ---- (e) H9 before_answer ----
@@ -213,14 +238,28 @@ def test_assistant_delegate_notes_reach_the_turn(tmp_path):
 
 
 def test_assistant_hook_routes_by_its_own_tier_not_the_turns_pin(tmp_path):
-    pack = HarnessPack(1, {"H10.assistant.turn.tier": "fast",
-                           "H9.assistant.before_answer": [delegate(tier="good")]})
-    script = [ChatTurn(text="他已经会均值"), ChatTurn(text="答")]
-    prov, models, events, _, _ = assistant_run(tmp_path, pack, script)
+    """R4-04: hook steps route by area via account_for_area (background -> curator/fast,
+    assistant -> assistant/good), while legacy H10.assistant.turn.tier is ignored."""
+    bg_step = {k: v for k, v in delegate().items() if k != "tier"}
+    bg_step["area"] = "background"
+    pack_bg = HarnessPack(1, {"H9.assistant.before_answer": [bg_step]})
+    prov, models, events, _, _ = assistant_run(
+        tmp_path / "bg", pack_bg, [ChatTurn(text="他已经会均值"), ChatTurn(text="答")])
     assert events[-1].type == "done"
     assert [r.purpose for r in prov.chat_calls] == ["hook.assistant.before_answer",
                                                     "assistant.turn"]
-    assert models == ["m-good", "m-fast"]
+    assert models == ["m-fast", "m-good"]
+
+    asst_step = {k: v for k, v in delegate().items() if k != "tier"}
+    asst_step["area"] = "assistant"
+    pack_asst = HarnessPack(1, {"H10.assistant.turn.tier": "fast",
+                                "H9.assistant.before_answer": [asst_step]})
+    prov2, models2, events2, _, _ = assistant_run(
+        tmp_path / "asst", pack_asst, [ChatTurn(text="他已经会均值"), ChatTurn(text="答")])
+    assert events2[-1].type == "done"
+    assert [r.purpose for r in prov2.chat_calls] == ["hook.assistant.before_answer",
+                                                     "assistant.turn"]
+    assert models2 == ["m-good", "m-good"]
 
 
 def test_assistant_hook_naming_a_tool_turned_off_fails_before_any_call(tmp_path):

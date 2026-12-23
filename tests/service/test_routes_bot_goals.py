@@ -1,4 +1,4 @@
-"""/wiki/bot/goals: parked or not, the latest review, reading time; park / resume (B5a)."""
+"""/wiki/bot/goals: parked or not, the latest review, reading time; park / resume."""
 
 from datetime import date, timedelta
 

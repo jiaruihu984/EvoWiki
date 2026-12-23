@@ -218,13 +218,15 @@ describe("the top line's priority; the fallback writer is never shown (single wr
 });
 
 describe("sections stream into the note", () => {
-  it("each written section lands in the note as it comes (checks with the outline); the new page's note opens with the first", async () => {
+  it("each written section lands in the note as it comes (checks only on commit); the new page's note opens with the first", async () => {
     const s = setup();
     await firstPage(s.c);
     const all = view(s.c).page.sections.map((x) => x.id);
     const runs = s.sync.streamed.map((r) => r.sections.map((x) => x.id));
     // Streamed (partial) writes, growing section by section in page order; then one full sync of the done GET's page.
     expect(runs.length).toBeGreaterThan(1);
+    expect(all).toContain("s5");
+    for (const r of runs) expect(r).not.toContain("s5");
     expect(runs[0]!.length).toBeLessThan(all.length);
     for (let i = 1; i < runs.length; i++) expect(runs[i]!.length).toBeGreaterThan(runs[i - 1]!.length);
     for (const r of runs) expect(r).toEqual(all.filter((id) => r.includes(id)));

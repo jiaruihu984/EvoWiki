@@ -1,5 +1,7 @@
 """/wiki/bot/*: Bot suggestions, reactions, badge, settings and pause."""
 
+import logging
+from collections.abc import Collection
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -49,13 +51,15 @@ from evowiki.wikiapp.revise import KIND as PAGE_REVISE
 from evowiki.wikiapp.source_revise import RevisePending, fail_stuck_draft
 
 router = APIRouter(prefix="/wiki/bot")
+log = logging.getLogger(__name__)
 Svc = Annotated[Services, Depends(get_services)]
 User = Annotated[str, Depends(current_user)]
 
 
 @router.get("/suggestions", response_model=list[SuggestionOut])
 def list_suggestions(svc: Svc, uid: User, placement: Literal["today", "page"] = "today",
-                     page_id: Annotated[str | None, Query()] = None):
+                     page_id: Annotated[str | None, Query()] = None,
+                     seen: Annotated[bool, Query()] = True):
     check_user(svc, uid)
     if placement == "page" and not page_id:
         raise HTTPException(422, "placement=page needs page_id")
@@ -65,7 +69,7 @@ def list_suggestions(svc: Svc, uid: User, placement: Literal["today", "page"] = 
             page_chips(svc.pool, uid, page_id, now=now, new_id=svc.new_id)
         except UnknownPage as e:
             raise HTTPException(404, str(e)) from e
-    rows = sugg.list_suggestions(svc.pool, uid, placement=placement, page_id=page_id, now=now)
+    rows = sugg.list_suggestions(svc.pool, uid, placement=placement, page_id=page_id, now=now, seen=seen)
     return _suggestions(svc, uid, rows)
 
 
@@ -262,7 +266,9 @@ def park_goal(path_id: str, svc: Svc, uid: User):
     """Park a goal: no 继续 card and no weekly review for it until resumed (nothing else
     changes). 404 for an unknown path."""
     check_user(svc, uid)
-    return set_parked(svc.pool, uid, path_id, True, now=svc.clock())
+    out = set_parked(svc.pool, uid, path_id, True, now=svc.clock())
+    _stop_idle(svc, uid, _path_pages(svc, uid, path_id))   # its in-flight idle writes stop
+    return out
 
 
 @router.post("/goals/{path_id}/resume", response_model=GoalOut)
@@ -279,6 +285,25 @@ def _kick(svc: Services, uid: str) -> None:
         svc.write_queue.kick_soon(uid)
 
 
+def _path_pages(svc: Services, uid: str, path_id: str) -> set[str]:
+    rec = PgRepo(svc.pool).load(uid).state.paths.get(path_id)
+    return {p for p in rec.page_ids if p is not None} if rec is not None else set()
+
+
+def _stop_idle(svc: Services, uid: str, page_ids: Collection[str] | None = None) -> list[str]:
+    """a pause (the Bot, a goal parked, 「空闲时写页面」 turned off) also stops the idle page
+    writes already queued or writing (of `page_ids`; None: all), so they stop spending. A
+    write the user asked for (opening a page) is not idle and goes on. Never raises."""
+    wq = svc.write_queue
+    if wq is None:
+        return []
+    try:
+        return wq.cancel(uid, page_ids, failure="paused", origin="idle")
+    except Exception:
+        log.exception("could not stop the idle page writes of %s", uid)
+        return []
+
+
 @router.get("/settings", response_model=BotSettings)
 def get_settings(svc: Svc, uid: User):
     check_user(svc, uid)
@@ -290,7 +315,11 @@ def get_settings(svc: Svc, uid: User):
 def put_settings(body: BotSettings, svc: Svc, uid: User):
     check_user(svc, uid)
     with svc.pool.connection() as conn:
+        before = store.get_settings(conn, uid)
         store.put_settings(conn, uid, body, svc.clock())
+    if (before.kinds.get("idle_write") and not body.kinds.get("idle_write")) or (
+            before.paused == "no" and body.paused != "no"):
+        _stop_idle(svc, uid)    # turned off / paused: what it queued stops too
     _kick(svc, uid)             # 「空闲时写页面」 may have been turned on
     return body
 
@@ -309,5 +338,7 @@ def pause(body: PauseIn, svc: Svc, uid: User):
             update = {"paused": "no", "paused_until": None}
         s = s.model_copy(update=update)
         store.put_settings(conn, uid, s, now)
+    if s.paused != "no":
+        _stop_idle(svc, uid)    # a paused Bot leaves no idle write running
     _kick(svc, uid)             # the Bot may be running again
     return s

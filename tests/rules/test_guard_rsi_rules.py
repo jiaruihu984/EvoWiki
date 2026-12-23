@@ -1,5 +1,5 @@
 """The unified guard also compares a harness change with RSI's own and the default rules (RSI-B's
-review conflict / duplicate check, retired 2026-10-29): opt-in (`rsi_rules`, the harness guard
+review conflict / duplicate check, retired): opt-in (`rsi_rules`, the harness guard
 only; Memory's consolidation keeps comparing with the user's rules and decisions alone), the items
 the diff edits or removes left out. Fake judges and a scripted gateway: no model call."""
 
@@ -43,7 +43,7 @@ class FakeJudge:
 
 
 def test_an_assistant_prompt_is_not_held_to_the_rules_for_writing_pages():
-    """Round 2ec34dc3 of 2026-11-04 was blocked on d01 / d09, rules the assistant does not write under."""
+    """Round 2ec34dc3 was blocked on d01 / d09, rules the assistant does not write under."""
     assert _assistant_key("H1.assistant") and _assistant_key("H2.assistant.resolve_memory_conflict")
     assert not _assistant_key("H1.write") and not _assistant_key("H7 add_item r9")
 

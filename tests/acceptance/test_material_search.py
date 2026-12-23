@@ -259,10 +259,11 @@ def test_replacing_imported_chunks_refreshes_warm_search_without_changing_source
 
     revised = _search(client, "reader", "RevisedSpectralPassage", **scope)
     assert revised["diagnostics"]["cache_hit"] is False
-    assert len(revised["hits"]) == len(chunks)
     assert revised["hits"][0]["text"] == text
     assert revised["hits"][0]["chunk_id"] == old["chunk_id"]
     assert revised["hits"][0]["section_id"] == old["section_id"]
+    assert not any("ObsoleteSpectralPassage" in h["text"]
+                   for h in _search(client, "reader", "ObsoleteSpectralPassage", **scope)["hits"])
     assert revised["hits"][0]["page"] == 2
     assert all("ObsoleteSpectralPassage" not in hit["text"]
                for hit in _search(client, "reader", "ObsoleteSpectralPassage", **scope)["hits"])

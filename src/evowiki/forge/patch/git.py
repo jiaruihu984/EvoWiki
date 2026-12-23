@@ -1,7 +1,7 @@
-"""The forge's only git caller (plan P3 T3). argv lists, never a shell; external diff drivers and
-textconv off (a .gitattributes cannot run commands: it is not an allowed path anyway); hooks off
+"""The forge's only git caller. argv lists, never a shell; external diff drivers and
+textconv off (a.gitattributes cannot run commands: it is not an allowed path anyway); hooks off
 (`core.hooksPath` = the null device); every inherited `GIT_*` variable dropped (no `GIT_DIR`,
-`GIT_EXTERNAL_DIFF`, ...); a ref or sha that could be read as an option is refused. A fixed author
+`GIT_EXTERNAL_DIFF`,...); a ref or sha that could be read as an option is refused. A fixed author
 per forge commit (aider: one attributed commit per change, undo = git revert).
 
 Diffs and patches are produced and applied by git itself (R3); this module parses only git's

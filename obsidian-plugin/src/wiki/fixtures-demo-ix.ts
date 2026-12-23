@@ -1,9 +1,9 @@
 /**
  * The demo fixture's interactive (fixtures-demo.ts, asset `demo-ix`): app.js `interactive()` of the approved full demo
- * (the product specification) as one standalone page, for the test vault
+ * as one standalone page, for the test vault
  * (`EvoWiki/assets/demo-ix.html`, the scripts/ demo-vault script) and the fixture's assetHtml.
  *
- * Only the inside of the demo's box: the plugin's embedded-html block (embed/embed-block.ts) already draws the `.ix` box
+ * Only the inside of the demo's box: the plugin's HTML interactive block (evoui/evoui-block.ts) already draws the `.ix` box
  * (`.evowiki-embed`: border, radius, padding, gap) and its title from the block's `title:` line (`.evowiki-embed-title`
  * = `.ix .t`), with the iframe as the box's last child. So this page holds the rest of app.js interactive() — `.how`,
  * `.grid2` with the svg and the side column (slider, big text, status) — in a borderless `.ix` column with the demo's
@@ -12,12 +12,12 @@
  * --known). The title stays as the document <title> (for opening the file on its own).
  *
  * Theme: inside the plugin's iframe the host injects `:root { --bg-0: …; --viz-1: …; …; color-scheme: light|dark }`
- * before this file (embed-block.ts themeStyle, read at the note's `.evowiki-page`). This file's own token values are the
+ * before this file (evoui/html-frame.ts themeStyle, read at the note's `.evowiki-page`). This file's own token values are the
  * demo's light / dark values under `:where(…)` (no specificity), so an injected value always wins and a missing one falls
  * back to the demo's; the script reads color-scheme and sets data-theme. Opened on its own, prefers-color-scheme decides.
  * The box's outer margin (`margin:18px 0` in the demo) belongs to the note around the iframe, so it is 0 here.
  *
- * Size: the page reports its body's height to the plugin (`parent.postMessage({ evowikiFrameHeight })`, embed-block.ts
+ * Size: the page reports its body's height to the plugin (`parent.postMessage({ evowikiFrameHeight })`, evoui/html-frame.ts
  * frameHeightOf) on load and whenever the body resizes, so the frame is exactly the content, as the demo's box is.
  */
 export const DEMO_IX_HTML = `<!doctype html>
@@ -95,7 +95,7 @@ html,body{margin:0;overflow:hidden;background:var(--bg-0);color:var(--tx-1);font
   }
   r.addEventListener("input", draw);
   draw();
-  // The height handshake (opt-in, embed-block.ts): the body's height, on load and whenever it changes.
+  // The height handshake (opt-in, evoui/html-frame.ts): the body's height, on load and whenever it changes.
   function report() {
     if (window.parent === window) return;
     parent.postMessage({ evowikiFrameHeight: Math.ceil(document.documentElement.scrollHeight) }, "*");

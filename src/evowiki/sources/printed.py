@@ -17,7 +17,9 @@ _LONE_NUMBER = re.compile(r"^[-–—\s]*(?:(?i:page)\s*|第\s*)?(\d{1,4})\s*(?:
 def _candidates(p: PageText) -> set[int]:
     lines = [ln.strip() for ln in p.text.splitlines() if ln.strip()]
     edges = lines[:EDGE_LINES] + lines[EDGE_LINES:][-EDGE_LINES:]
-    return {int(m.group(1)) for ln in edges if (m := _LONE_NUMBER.match(ln))}
+    nums = {int(m.group(1)) for ln in edges if (m := _LONE_NUMBER.match(ln))}
+    nums.update(int(n) for ln in edges for n in re.findall(r"^\d{1,4}(?=\s)|(?<=\s)\d{1,4}$", ln))
+    return nums
 
 
 def find_page_offset(pages: Sequence[PageText]) -> int | None:

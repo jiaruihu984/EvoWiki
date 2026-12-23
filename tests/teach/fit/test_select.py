@@ -6,7 +6,7 @@ nothing about what the user knows) the default FitModel — which does not fit t
 reads them at the default 0.3 and mispredicts the recalls; adding the path fixes that. With the
 default θ as the truth no neighbour should be better. 300 tests: a 180 / 120 split.
 Measured while choosing the log size (not to pick the seed, which stays 7): with the
-Bonferroni-adjusted rule (fix round 1), seeds 1, 3, 4 and 7 select the ask path and seeds 2 and 5
+Bonferroni-adjusted rule, seeds 1, 3, 4 and 7 select the ask path and seeds 2 and 5
 select nothing (power ≈ 4/6 at 120 held-out tests; before the adjustment it was 5/6, and on seed 2
 even the true θ's held-out gain is inside its interval). The default-truth log gives None on
 seeds 3, 5 and 7 (tested below). One select_model run takes ≈ 20–35 s alone, more on a loaded

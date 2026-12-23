@@ -70,7 +70,7 @@ class Stage4State:
         # the gateway serves a request whose hash is in its llm_call log from the log (record mode
         # too). Off here: a rerun of a stopped write sends the same requests as the stopped run and
         # would be answered from its recorded turns without calling the scripted model (seen in
-        # this walkthrough; see the README). POST /test/stage4/cache?on=true turns it back on.
+        # this; see the README). POST /test/stage4/cache?on=true turns it back on.
         self.cache = False
 
     def hold(self, n: int) -> None:

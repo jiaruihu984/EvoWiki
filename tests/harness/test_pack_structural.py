@@ -6,7 +6,7 @@ from evowiki.contracts.harness_pack import EMPTY, HarnessInvalid, HarnessPack, v
 
 def _step(at="deep.before_write"):
     h = HOOKS[at]
-    return {"at": at, "kind": h.kinds[0], "tier": h.tiers[0], "tools": ["read_k"],
+    return {"at": at, "kind": h.kinds[0], "area": h.areas[0], "tools": ["read_k"],
             "instruction": "先读", "output_to": h.output_to, "max_tool_calls": 2}
 
 
@@ -17,9 +17,7 @@ EXAMPLE = {"name": "选择题", "use": "检查理解", "block": {"type": "x"}}
 @pytest.mark.parametrize("name,value,out", [
     ("H3.deep.read_k", False, False),
     ("H3.assistant.web_search", True, True),
-    ("H10.deep.write.tier", "good", "good"),
-    ("H10.assistant.turn.thinking", False, False),
-    ("H8.deep.spec.plan", ["exemplar", "items"], ["exemplar", "items"]),
+    ("H8.deep.spec.write", ["exemplar", "items"], ["exemplar", "items"]),
     ("H8.deep.spec.write", [], []),
     ("H8.component.number-line.note", "  讲分布时用  ", "讲分布时用"),
 ])
@@ -36,12 +34,14 @@ def test_structured_values_are_normalised():
 @pytest.mark.parametrize("name,value,reason", [
     ("H3.deep.read_k", 1, "要是 true 或 false"), ("H3.deep.read_k", "false", "要是 true 或 false"),
     ("H3.deep.read_k", None, "要是 true 或 false"),
-    ("H10.deep.write.tier", "fast", "只能是 deep、good 之一"),
-    ("H10.deep.write.tier", 1, "只能是 deep、good 之一"),
-    ("H10.assistant.turn.thinking", 0, "要是 true 或 false"),
-    ("H8.deep.spec.plan", ["items", "items"], "里有重复的项"),
-    ("H8.deep.spec.plan", ["nope"], "只能含 items、exemplar"),
-    ("H8.deep.spec.plan", "items", "要是文字列表"), ("H8.deep.spec.plan", [1], "要是文字列表"),
+    ("H10.deep.write.tier", "good", "没有这个设置"),
+    ("H10.deep.write.tier", "fast", "没有这个设置"),
+    ("H10.deep.write.tier", 1, "没有这个设置"),
+    ("H10.assistant.turn.thinking", False, "没有这个设置"),
+    ("H10.assistant.turn.thinking", 0, "没有这个设置"),
+    ("H8.deep.spec.write", ["items", "items"], "里有重复的项"),
+    ("H8.deep.spec.write", ["nope"], "只能含 items、exemplar"),
+    ("H8.deep.spec.write", "items", "要是文字列表"), ("H8.deep.spec.write", [1], "要是文字列表"),
     ("H8.component.number-line.note", "", "不能是空的"),
     ("H8.component.number-line.note", "x" * 401, "最多 400 个字"),
     ("H8.component.number-line.note", "⟦", "里不能有 ⟦ 或 ⟧"),
@@ -61,20 +61,20 @@ def test_bad_values_are_refused(name, value, reason):
 
 def test_accessors_on_an_empty_pack():
     assert EMPTY.flag("H3.deep.read_k", True) is True
-    assert EMPTY.choice("H10.deep.write.tier", None) is None
-    assert EMPTY.choice("H10.deep.write.tier", "deep") == "deep"
     assert EMPTY.items("H9.deep.before_write") is None
     assert EMPTY.items("H8.component.abc.presets") is None
     with pytest.raises(KeyError):
         EMPTY.flag("H3.deep.finish", True)
+    with pytest.raises(KeyError):
+        EMPTY.choice("H10.deep.write.tier", None)
 
 
 @pytest.mark.parametrize("call", [
-    lambda: EMPTY.flag("H10.deep.write.tier", True),
+    lambda: EMPTY.flag("H8.deep.spec.write", True),
     lambda: EMPTY.flag("H4.deep.max_tool_calls", True),
     lambda: EMPTY.choice("H3.deep.read_k", None),
     lambda: EMPTY.choice("H8.deep.spec.write", None),
-    lambda: EMPTY.items("H10.deep.write.tier"),
+    lambda: EMPTY.items("H3.deep.read_k"),
     lambda: EMPTY.items("H8.component.abc.note"),
 ])
 def test_accessor_of_the_wrong_kind_is_a_type_error(call):
@@ -86,12 +86,17 @@ def test_accessors_read_values():
     p = HarnessPack(2, {"H3.deep.read_k": False, "H10.deep.plan.tier": "good",
                         "H8.deep.spec.write": ["items"], "H9.deep.before_write": [_step()]})
     assert p.flag("H3.deep.read_k", True) is False
-    assert p.choice("H10.deep.plan.tier", None) == "good"
     assert p.items("H8.deep.spec.write") == ["items"]
     assert p.items("H9.deep.before_write")[0]["at"] == "deep.before_write"
+    # Historical H10 values remain readable in raw stored values, while pack accessors reject retired keys.
+    assert p.values["H10.deep.plan.tier"] == "good"
+    with pytest.raises(KeyError):
+        p.get("H10.deep.plan.tier")
+    with pytest.raises(KeyError):
+        p.choice("H10.deep.plan.tier", None)
 
 
-def test_stored_tier_the_step_may_not_use_fails_on_read():
-    p = HarnessPack(1, {"H10.deep.write.tier": "fast"})
-    with pytest.raises(HarnessInvalid, match="只能是 deep、good 之一"):
-        p.choice("H10.deep.write.tier", None)
+def test_bad_stored_structural_value_fails_on_read():
+    p = HarnessPack(1, {"H3.deep.read_k": "not-a-bool"})
+    with pytest.raises(HarnessInvalid, match="要是 true 或 false"):
+        p.flag("H3.deep.read_k", True)

@@ -10,8 +10,7 @@ import { placementFolder, placeNote } from "./placement";
 import type { WikiNoteInput } from "./types";
 import { NoteClaimConflict } from "../note-port";
 import { keepWritten, type WrittenStore } from "./written";
-import { obsidianBackupStore } from "../../notes/backup-store";
-import { pruneBackups, type BackupStore } from "../profile-backup";
+import { obsidianBackupStore, pruneBackups, type BackupStore } from "../../notes/backup-store";
 
 export type SyncResult = "dirty" | "superseded" | "created" | "updated" | "unchanged" | "user_edited" | "backup_failed" | "trashed"
   /** A page in the trash whose note held the user's own text: the note stays with that text only (trashNote). */
@@ -33,7 +32,7 @@ export interface WikiNoteVault extends NoteVault, WrittenStore, BackupStore {
   /** Into Obsidian's trash, the way the user set it (system trash or .trash). */
   trash(path: string): Promise<void>;
 }
-export interface SyncDeps {
+interface SyncDeps {
   dirty?: (path: string, disk: string) => boolean;
   valid?: () => boolean;
   store: WikiNoteVault; now: () => Date; rand: () => string;
@@ -43,7 +42,7 @@ export interface SyncDeps {
   onPath?: (path: string, moved: "no" | "yes" | "failed") => void;
 }
 
-/** 2026-10-08T08:00:00.123Z → 20261008T080000123Z */
+/** 00:00.123Z → 20261008T080000123Z */
 const stamp = (d: Date) => d.toISOString().replace(/[-:.]/g, "");
 const noteBase = (path: string) => path.replace(/^.*\//, "").replace(/\.md$/i, "");
 
@@ -80,8 +79,15 @@ async function writeNote(d: SyncDeps, folderSetting: string, input: WikiNoteInpu
   const fresh = renderWikiNote(input, now); // throws on an unwritable page id
   // Each streamed section syncs: the index names the note at once; only a note it does not know yet (or a v1 note) needs
   // every file in the folder read.
-  const claimants = await claimantsIn(d.store, d.store.claimedBy?.(v.folder, input.pageId) ?? [], input.pageId);
-  if (claimants.length === 0) claimants.push(...await claimantsIn(d.store, d.store.listMarkdown(v.folder), input.pageId));
+  const indexed = d.store.claimedBy?.(v.folder, input.pageId) ?? [];
+  const claimants = await claimantsIn(d.store, indexed, input.pageId);
+  // The index (the metadata cache) lags behind a file just created or pasted: a second claimant it has not seen is found by
+  // reading the rest of the folder. A streamed section (partial sync) only does this when the index knew no note at all.
+  if (claimants.length === 0 || input.status !== "writing") {
+    const seen = new Set(indexed);
+    claimants.push(...await claimantsIn(d.store, d.store.listMarkdown(v.folder).filter((p) => !seen.has(p)), input.pageId));
+    claimants.sort((a, b) => (a.path < b.path ? -1 : 1));
+  }
   if (claimants.length > 1) {
     throw new NoteClaimConflict(input.pageId, claimants.map((c) => c.path));
   }
@@ -105,7 +111,7 @@ async function writeNote(d: SyncDeps, folderSetting: string, input: WikiNoteInpu
   }
   if (input.placeOnly === true) { d.onPath?.("", "no"); return "unchanged"; }
   // Q8: the copy of what is written goes first (a failed note write then leaves only a harmless orphan copy).
-  await keepWritten(d.store, input);
+  if (!(await keepWritten(d.store, input))) return "backup_failed";
   await d.store.ensureFolder(placementFolder(v.folder, input.folder));
   if (d.valid?.() === false) return "superseded";
   await d.store.create(path, fresh.markdown);
@@ -152,16 +158,15 @@ async function trashNote(d: SyncDeps, note: { path: string; text: string }): Pro
 }
 
 /**
- * v1 or v2 note, unedited → rewritten as v2 (migration included); edited → the note stays as typed (user_edited, R1.4)
+ * v1 or v2 note, unedited → rewritten as v2 (migration included); edited → the note stays as typed (user_edited)
  * until the server holds the edit: `accepted` is the exact note text whose edit it took, and only that text is written
  * over (the block then reads what he typed, with the page's other sections brought up to date). The new text is computed
  * before the backup, and written only if the file is still exactly what was backed up.
  */
 async function update(d: SyncDeps, note: { path: string; text: string }, input: WikiNoteInput, now: Date, accepted?: string): Promise<SyncResult> {
   const u = updateWikiNote(note.text, input, now, accepted === note.text);
-  // An unedited note that is current: its body is exactly this render, so its copy can be kept now if it is missing
-  // (notes written before the copies existed).
-  if (u.kind === "unchanged") { await keepWritten(d.store, input); return "unchanged"; }
+  // An unedited note that is current: its body is exactly this render, so its copy can be kept or upgraded now.
+  if (u.kind === "unchanged") { return (await keepWritten(d.store, input)) ? "unchanged" : "backup_failed"; }
   if (u.kind !== "write") return u.kind;
 
   const dir = `.evowiki/backups/${stamp(now)}-${d.rand()}`;
@@ -182,7 +187,7 @@ async function update(d: SyncDeps, note: { path: string; text: string }, input: 
     });
   }
 
-  await keepWritten(d.store, input);
+  if (!(await keepWritten(d.store, input))) return "backup_failed";
   let changed = false;
   await d.store.process(note.path, (data) => {
     // The file must be exactly what was backed up; any concurrent edit, inside or outside the markers, aborts.

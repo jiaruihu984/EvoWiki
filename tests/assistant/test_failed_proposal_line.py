@@ -15,9 +15,11 @@ def lines(status):
     return TurnSkills._ops_lines(me)
 
 
-def test_a_failed_proposal_is_named_with_its_reason_and_an_accepted_one_is_not():
+def test_proposals_show_their_latest_decision_and_failure_reason():
     assert "「谁的朋友最多」没有生效（页面改过了）" in lines("failed")
-    assert lines("accepted") == ""
+    assert "已执行" in lines("accepted")
+    assert "已撤销" in lines("undone")
+    assert "已取消" in lines("rejected")
 
 
 def test_a_cards_state_now_is_read_from_its_row_whatever_the_summary_said():

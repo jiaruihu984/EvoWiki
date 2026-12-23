@@ -1,4 +1,4 @@
-"""Deep replays take a forged-tool candidate overlay (harness 3b, Task 6)."""
+"""Deep replays take a forged-tool candidate overlay (harness 3b)."""
 from types import SimpleNamespace
 
 import pytest

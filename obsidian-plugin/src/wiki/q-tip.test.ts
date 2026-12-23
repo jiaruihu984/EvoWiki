@@ -1,6 +1,6 @@
 /**
  * The shared "?" tooltip: placed by @floating-ui/dom where the demo's CSS puts it, kept inside the window (follow-up
- * 2026-10-22: it was cut off at the sidebar's left edge); one at a time; Esc and a click outside close it.
+ *: it was cut off at the sidebar's left edge); one at a time; Esc and a click outside close it.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { at, rect, settle, sized, viewport } from "../ui/floating-test-kit";

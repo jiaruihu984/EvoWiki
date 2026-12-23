@@ -1,4 +1,4 @@
-"""Undoing a harness change that promoted a forged tool (harness 3b, Task 7): the user's undo and
+"""Undoing a harness change that promoted a forged tool (harness 3b): the user's undo and
 observe's automatic rollback both roll the forge registry back with the pack keys; the forge's own
 change-list row of a harness promote is hidden and its undo refused (`HarnessForgeFilter`), while
 other forge rows stay. Real Postgres and forge registry; the round is the fake round of
@@ -58,9 +58,9 @@ def test_at_an_ask_level_a_forged_tool_with_another_change_waits_with_it(pool):
 
 def test_the_reason_is_whole_and_names_no_setting():
     long = "三条被点踩的回答都是同一毛病：" + "问题" * 150
-    out = _why(f"{long}改 H2.assistant.resolve_memory_conflict 的触发条件；同时改 `H1.write`、H2.deep.zz\n技术细节")
+    out = _why(f"{long}改 H2.assistant.remember 的触发条件；同时改 `H1.write`、H2.deep.zz\n技术细节")
     assert out.startswith(long) and "H1" not in out and "H2" not in out and "技术细节" not in out
-    assert "助手「处理一组待确认的记忆」这个工具的说明的触发条件" in out and "」的写法" in out and out.endswith("工具说明")
+    assert "助手「把新信息记入记忆文件」这个工具的说明的触发条件" in out and "」的写法" in out and out.endswith("工具说明")
 
 
 def _tools(pool):

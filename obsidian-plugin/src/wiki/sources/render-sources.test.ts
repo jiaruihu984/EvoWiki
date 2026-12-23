@@ -305,3 +305,57 @@ it("typed progress localizes in place while server messages and source titles re
  expect(card.textContent).toContain("User 中文 title"); expect(p.message).toBe("旧中文系统进度");
  updateSourceCard(root, x, { ...p, done: 7 }); setUiLanguage("zh"); expect(line.textContent).toBe("正在读取章节 · 7/12");
 });
+
+describe("IME: Enter that picks a candidate does not save a rename", () => {
+  it("the rename box ignores a composing Enter", async () => {
+    const src = (await import("node:fs")).readFileSync("src/wiki/sources/render-sources.ts", "utf8");
+    expect(src).toContain('e.key === "Enter" && !e.isComposing');
+  });
+});
+
+describe("C31 vision error settings link and exam.pending retry button", () => {
+  it.each([
+    ["zh", "打开图片查看模型设置"],
+    ["en", "Open image-viewing model settings"],
+  ] as const)("renders a vision settings link on scanned-page vision errors in %s and invokes openVisionSettings", (lang, label) => {
+    setUiLanguage(lang);
+    const openVisionSettings = vi.fn();
+    for (const item of [
+      src({ id: "v1", status: "failed", error: "部分页面未能识别", error_code: "vision_failed" }),
+      src({ id: "v2", status: "failed", error: "未配置看图模型", error_code: "needs_vision" }),
+      src({ id: "v3", status: "partial", unreadable_pages: [1, 2], note: "部分页面未能识别", error_code: "vision_failed" }),
+    ]) {
+      const a = Object.assign(fakeActions(), { openVisionSettings });
+      const root = document.createElement("section");
+      sourcesSection(root, state([item]), a);
+      const links = root.querySelectorAll<HTMLButtonElement>('[data-action="open-vision-settings"]');
+      expect(links).toHaveLength(1);
+      expect(links[0]!.textContent).toBe(label);
+      links[0]!.click();
+    }
+    expect(openVisionSettings).toHaveBeenCalledTimes(3);
+  });
+
+  it("falls back to openSettings when openVisionSettings is not injected", () => {
+    const { root, a } = draw(state([src({ status: "failed", error: "看图失败", error_code: "vision_failed" })]));
+    q<HTMLButtonElement>(root, '[data-action="open-vision-settings"]').click();
+    expect(a.openSettings).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["zh", "重试待关联题目"],
+    ["en", "Retry pending questions"],
+  ] as const)("renders a dedicated retry button when exam.pending > 0 in %s and triggers sourceRetryExam", (lang, label) => {
+    setUiLanguage(lang);
+    const pendingExam = {
+      state: "done" as const, items: 5, attached: 3, unattached: 0, pending: 2, unreadable: 0, incomplete: 0,
+      unattached_items: [], detail: null,
+    };
+    const { root, a } = draw(state([src({ id: "p1", status: "ready", can_retry: true })], { sourceExam: { p1: pendingExam } }));
+    const retryPending = q<HTMLButtonElement>(root, '[data-action="src-retry-exam-pending"]');
+    expect(retryPending.textContent).toBe(label);
+    retryPending.click();
+    expect(a.sourceRetryExam).toHaveBeenCalledWith("p1");
+    expect(a.sourceRetryImport).not.toHaveBeenCalled();
+  });
+});

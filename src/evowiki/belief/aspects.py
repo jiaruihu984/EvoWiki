@@ -1,9 +1,8 @@
-"""Aspect K: concept × fixed-aspect cells (plan rev 3.1 Phase 1, §8.B). Pure and deterministic.
+"""Aspect K: concept × fixed-aspect cells. Pure and deterministic.
 
-Reference behaviour is the prototype artifact v5 (`stats` / `band` / `observe`,
-the product specification on r2-verify), which the user accepted;
+Reference behaviour is the prototype artifact v5 (`stats` / `band` / `observe` on r2-verify), which the user accepted;
 its weights are copied literally and are not tuning surfaces. Forgetting (stability, recall) is
-FSRS-6 through py-fsrs (`belief.memory`, user ruling 2026-10-24). Every change is an
+FSRS-6 through py-fsrs (`belief.memory`). Every change is an
 `AspectEvent`; `AspectK.apply` is the only writer, so replaying the same events gives the same
 state.
 
@@ -15,12 +14,12 @@ Deviation from the prototype: v5 uses `Number(strength)||0.5`, which turns stren
 Here strength 0 means weight 0 (`Observation` bounds strength to [0, 1]), so a zero-strength
 observation adds no direct evidence and no inferred entry.
 
-Forgetting enters the band (plan rev 3.2 §9.3): a tested cell (one with a quiz / check / recall
+Forgetting enters the band: a tested cell (one with a quiz / check / recall
 event, so `last` is set) whose recall is below `BandParams.recall_min` drops from known / likely to
 shaky. Only the band changes; m, u and the counts do not, so a fresh recall restores the band.
 Self-reports and 「会」 never set `last`, so they never decay.
 
-Declarations (user decision 2026-11-04). 「会」 (`know`) is kept apart and wins: the band is known
+Declarations. 「会」 (`know`) is kept apart and wins: the band is known
 until it is cleared, or a counted test's `-` (a real miss) takes it back, the mirror of a `+`
 closing 「不会」; the evidence was never set aside, so the band reads it from then on. 「不会」 (`dont`) is evidence, in the same calculation as everything else:
 what the cell had is set aside and it starts again from DONT_EVIDENCE negative pseudo-counts, plus
@@ -41,7 +40,7 @@ it; the weight keeps scaling the Beta evidence as before. Massed answers (the sa
 FSRS's short-term path and barely move stability; 「有点模糊」 (Hard) never lowers it, only a miss
 (Again) does. A never-tested cell has no stability (None) and recall 1.0.
 
-Relearning cap (user ruling a): a recall-kind miss or fuzzy answer (`-` / `~`) on a cell whose
+Relearning cap (a): a recall-kind miss or fuzzy answer (`-` / `~`) on a cell whose
 recall at that moment is below `recall_min` marks it relearning. That answer resets `last`, so
 recall is fresh again, but the band stays capped at shaky until the next counted recall-kind `+`
 clears the flag. 「会」 still wins, and 「不会」 sets the flag too. Self, feedback and ask never set or
@@ -83,14 +82,14 @@ x CHOICE_RIGHT_DISCOUNT: it was picked from options) and keeps the right answer'
 guess is no test at all (review, `last`, flags and a closed 「不会」 as before the answer). Any later
 test on the cell, or a 「会 / 不会」, ends the chance to amend it (its schedule has moved on).
 
-Trusted prerequisites (relation layers, user ruling 2026-10-14): K cannot drop a stored prereq, so
+Trusted prerequisites (relation layers): K cannot drop a stored prereq, so
 which prereqs inference may follow is decided when K is built, never written into the log.
 `AspectK(config, trusted=pairs)`: inference (the hop up to prereqs, the down-propagation to
 dependants) follows prereq p of concept c iff (p, c) is in `pairs` — the node graph's verified
 prerequisites as of NOW (`NodeGraph.trusted_pairs`, wired by `wikiapp.repo`), whether or not the
 log has stored p as a prereq of c yet. So the relation set is the current one for EVERY event of
 the replay: a prerequisite verified later also carries the evidence recorded before it was
-verified (retroactive, user ruling 2026-10-24). K is never cached — every load / commit replays
+verified (retroactive). K is never cached — every load / commit replays
 the whole log with the current set — so the next replay after a verification is the re-replay.
 Order: c's stored trusted prereqs first (log order), then trusted pairs not stored yet (sorted).
 A pair whose concept is not defined yet at an event adds nothing for that event (no cells).
@@ -140,8 +139,12 @@ KIND_CAP = {"ask": 0.6}
 FUZZY_A, FUZZY_B = 0.4, 0.8
 RECALL_KINDS = frozenset({"quiz", "check", "recall"})
 # A quiz / check / recall below this effective weight does not count as a test (no `last`, no
-# stability change, no relearning flag). Equals the default BandParams.min_direct_evidence.
-MIN_TEST_WEIGHT = 0.25
+# stability change, no relearning flag). The one definition: the default BandParams.min_direct_evidence.
+MIN_TEST_WEIGHT: float = BandParams.model_fields["min_direct_evidence"].default
+# The K bands that read as learned (likely or above) and as weak: the one definition of the band
+# thresholds' sets (the numbers themselves are BandParams').
+LEARNED_BANDS = frozenset({Band.KNOWN, Band.LIKELY})
+WEAK_BANDS = frozenset({Band.SHAKY, Band.GAP})
 # Tests that update mastery only (`moves_schedule`): the opening diagnosis, 「我早会了」's confirm question,
 # and the chat quiz's answers in old logs.
 MASTERY_ONLY_REFS = ("probe:", "known:", "quiz:asst:")
@@ -170,7 +173,7 @@ BASE_GUESS = 0.25                     # 1 / 4 options
 BASE_SLIP = _DEFAULT_INFER.slip
 MAX_GUESS = 0.75
 GUESS_KINDS = frozenset({"quiz", "check"})   # recall is self-graded, no options to guess from
-# A right answer picked from options can be recognised or guessed (user ruling 2026-11-04: page, component and
+# A right answer picked from options can be recognised or guessed (page, component and
 # review choice questions alike): FSRS Good with its new stability, kept, times this; the difficulty stays Good's.
 # Only the schedule: the Beta evidence still reads it as right.
 CHOICE_RIGHT_DISCOUNT = 0.6
@@ -188,6 +191,12 @@ class AspectRejected(ValueError):
 def _require_aware(as_of: datetime) -> None:
     if as_of.tzinfo is None:
         raise ValueError("as_of must be timezone-aware")
+
+
+def _later(last: datetime | None, ts: datetime) -> datetime:
+    """The cell's last test time after a test at `ts`: never earlier than it was (an event logged
+    with an older timestamp does not move `last_tested` back)."""
+    return ts if last is None or ts > last else last
 
 
 class AspectConfig(BaseModel):
@@ -303,7 +312,7 @@ class ResolveClaim(_Event):
 
 
 class PageRead(_Event):
-    """He finished reading a page that has a card on this cell (user ruling 2026-11-04, Anki's new card
+    """He finished reading a page that has a card on this cell (Anki's new card
     studied once): the cell's FSRS memory starts as after a first good review, so the card comes up in
     about two days. No evidence: m, u, band and inference stay. A cell already tested keeps its memory."""
 
@@ -346,27 +355,6 @@ class CellMemory(BaseModel):
     difficulty: float | None = None
 
 
-class ConceptSummary(BaseModel):
-    """Concept-level roll-up of its aspect cells (concept-level K is kept as a summary)."""
-
-    model_config = ConfigDict(frozen=True)
-
-    concept_id: str
-    bands: dict[Band, int]
-    mean_m: float
-
-
-def render_note(entries: tuple[NoteEntry, ...]) -> str:
-    """Markdown note for an LLM prompt. Entry format after DeepTutor services/memory/document.py
-    (Apache-2.0; https://github.com/HKUDS/DeepTutor): one bullet per entry, `<!--id-->` anchor,
-    footnote citing the evidence. Format only; no code copied."""
-    if not entries:
-        return ""
-    lines = [f"- {e.text} <!--{e.entry_id}-->[^{i}]" for i, e in enumerate(entries, 1)]
-    refs = [f"[^{i}]: {e.cell} · {e.evidence_ref}" for i, e in enumerate(entries, 1)]
-    return "\n".join(lines) + "\n\n" + "\n".join(refs) + "\n"
-
-
 def effective_weight(o: Observation, infer: InferParams | None = None) -> float:
     w = min(o.strength, KIND_CAP.get(o.kind, 1.0))
     if o.kind == "self":
@@ -403,7 +391,7 @@ def _studied(o: Observation) -> bool:
 
 
 def moves_schedule(o: Observation) -> bool:
-    """Whether a counted test is one FSRS review (user rulings 2026-11-04): a formal review card's
+    """Whether a counted test is one FSRS review: a formal review card's
     submission, and an answer on a page (a check or an EvoUI block / component item), right or wrong:
     it amounts to a review. The others (`MASTERY_ONLY_REFS`) keep their weight, guess / slip and
     polarity in the Beta evidence, so mastery moves as before; a cell's first test of any origin still
@@ -548,6 +536,8 @@ class AspectK:
         self._retired_notes: set[str] = set()        # retired entry ids are never reused
         self._claimed: set[str] = set()              # answers (Observe ids) already claimed
         self._answer: dict[str, tuple[str, datetime]] = {}   # Observe id -> its answer (ref, ts)
+        # open claims whose delta went with a closed 「不会」's aside: claim id -> its cell
+        self._void_claims: dict[str, str] = {}
 
     # ---- read ----
     def aspects(self, concept_id: str) -> tuple[Aspect, ...]:
@@ -597,14 +587,6 @@ class AspectK:
         """Whether the cell was answered after studying it (`_studied`), not only probed."""
         return self._cells[cell].studied
 
-    def concept_summary(self, concept_id: str, as_of: datetime) -> ConceptSummary:
-        bs = [self.belief(cell_id(concept_id, a), as_of) for a in self.aspects(concept_id)]
-        counts = {b: 0 for b in Band}
-        for b in bs:
-            counts[b.band] += 1
-        return ConceptSummary(concept_id=concept_id, bands=counts,
-                              mean_m=sum(b.m for b in bs) / len(bs))
-
     def belief(self, cell: str, as_of: datetime, *, decay: bool = True) -> CellBelief:
         """Raises ValueError for a naive `as_of`, KeyError for an unknown cell. With
         ``decay=False`` the band is the pure evidence band: neither forgetting nor the relearning
@@ -644,9 +626,9 @@ class AspectK:
         if declared == "know":
             return Band.KNOWN
         band = self._evidence_band(m, u, direct, ipos)
-        if band in (Band.KNOWN, Band.LIKELY) and (relearning or recall < p.recall_min):
+        if band in LEARNED_BANDS and (relearning or recall < p.recall_min):
             return Band.SHAKY
-        # his latest answer was not right: not known yet, whatever came before it (user ruling 2026-11-04)
+        # his latest answer was not right: not known yet, whatever came before it
         return Band.LIKELY if band is Band.KNOWN and missed_last else band
 
     def _evidence_band(self, m: float, u: float, direct: float, ipos: float) -> Band:
@@ -685,17 +667,14 @@ class AspectK:
         out._retired_notes = set(self._retired_notes)
         out._claimed = set(self._claimed)
         out._answer = dict(self._answer)
+        out._void_claims = dict(self._void_claims)
         return out
-
-    def self_reports(self, cell: str) -> tuple[str, ...]:
-        """Ids of the `+` self-reports that count on `cell` (set aside by a 「不会」 included)."""
-        k = self._require_cell(cell)
-        return (*k.selfs, *(k.aside.selfs if k.aside is not None else ()))
 
     def open_claims(self, cell: str) -> tuple[str, ...]:
         """Ids of the claims on `cell` that are not resolved yet."""
         k = self._require_cell(cell)
-        return (*k.claims, *(k.aside.claims if k.aside is not None else ()))
+        return (*k.claims, *(k.aside.claims if k.aside is not None else ()),
+                *(c for c, x in self._void_claims.items() if x == cell))
 
     # ---- write ----
     def apply(self, ev: DefineConcept | Observe | RevokeInference | Declare | AddNote
@@ -742,17 +721,20 @@ class AspectK:
             k = self._require_cell(ev.cell)
             if k.stability is None:
                 k.stability, k.difficulty = memory.review(None, None, None, "+", ev.ts, scale=1.0)
-                k.last, k.studied = ev.ts, True
+                k.last, k.studied = _later(k.last, ev.ts), True
         elif isinstance(ev, ResolveClaim):
             held = next((h for c in self._cells.values()
                          for h in (c, c.aside) if h is not None and ev.claim_event_id in h.claims),
                         None)
             if held is None:
-                raise AspectRejected(f"no open claim {ev.claim_event_id}")
-            da, db = held.claims.pop(ev.claim_event_id)
-            if ev.outcome == "refuted":         # from where its delta is now (a 「不会」's aside)
-                held.a = max(0.0, held.a - da)
-                held.b = max(0.0, held.b - db)
+                if ev.claim_event_id not in self._void_claims:
+                    raise AspectRejected(f"no open claim {ev.claim_event_id}")
+                del self._void_claims[ev.claim_event_id]    # its delta went with a closed 「不会」
+            else:
+                da, db = held.claims.pop(ev.claim_event_id)
+                if ev.outcome == "refuted":     # from where its delta is now (a 「不会」's aside)
+                    held.a = max(0.0, held.a - da)
+                    held.b = max(0.0, held.b - db)
         else:
             raise AspectRejected(f"unknown event {type(ev).__name__}")
         self._seen.add(ev.event_id)
@@ -804,7 +786,7 @@ class AspectK:
             k.a, k.b, k.inferred, k.selfs, k.claims = 0.0, DONT_EVIDENCE, {}, {}, {}
             k.stability, k.difficulty = memory.review(k.stability, k.difficulty, k.last, "-", ev.ts,
                                                       scale=self.config.infer.forgetting_scale)
-            k.last, k.relearning, k.studied = ev.ts, True, True
+            k.last, k.relearning, k.studied = _later(k.last, ev.ts), True, True
             k.open_miss = None
             k.missed_last = False
         elif k.aside is not None:
@@ -877,13 +859,13 @@ class AspectK:
                 if moves_schedule(o) or k.stability is None:
                     k.stability, k.difficulty = self._right_choice_review(k, "~", r.ev.ts)
                     k.relearning = False
-                    k.last = r.ev.ts
+                    k.last = _later(k.last, r.ev.ts)
                     if k.aside is not None:
                         k.aside.memory = None
                 k.studied = k.studied or _studied(o)
                 k.open_miss = None
                 if k.declared == "dont":
-                    self._close_dont(k)
+                    self._close_dont(k, ev.cell)
         k.right = None
         self._claimed.add(ev.source_event_id)
 
@@ -922,7 +904,7 @@ class AspectK:
                     k.relearning = False
                 elif rec < self.config.bands.recall_min:     # forgotten, then missed
                     k.relearning = True
-                k.last = ev.ts
+                k.last = _later(k.last, ev.ts)
                 if k.aside is not None:
                     k.aside.memory = None
             k.studied = k.studied or _studied(o)
@@ -931,7 +913,7 @@ class AspectK:
             elif o.polarity == "-" and _page_answer(o):
                 k.open_miss = ev.event_id
         if k.declared == "dont" and o.polarity == "+" and o.kind in RECALL_KINDS:
-            self._close_dont(k)
+            self._close_dont(k, o.cell)
         elif (k.declared == "know" and o.polarity == "-" and o.kind in RECALL_KINDS
               and w >= MIN_TEST_WEIGHT):
             k.declared = None               # a counted miss takes 「会」 back (module doc)
@@ -946,13 +928,14 @@ class AspectK:
         s *= CHOICE_RIGHT_DISCOUNT
         return (s if before is None else max(before, s)), d
 
-    def _close_dont(self, k: _Cell) -> None:
+    def _close_dont(self, k: _Cell, cell: str) -> None:
         """Enough right answers: the 「不会」 is history. What it set aside is not coming back."""
         ipos, ineg = self._inferred(k)
         A, B = self._prior[0] + k.a + ipos, self._prior[1] + k.b + ineg
         if A / (A + B) >= self.config.bands.likely_min_m:
             if k.aside is not None:         # their delta went with the aside: nothing to take back
-                k.claims.update(dict.fromkeys(k.aside.claims, (0.0, 0.0)))
+                for claim in k.aside.claims:   # still open (resolvable), but no placeholder in `claims`
+                    self._void_claims[claim] = cell
             k.declared, k.aside = None, None
 
     def _add_inferred(self, source: str, cell: str, pos: float, neg: float) -> None:
@@ -1012,6 +995,10 @@ class AspectKView:
 
     def cell(self, cell: str) -> CellBelief:
         return self._k.belief(cell, self._as_of)
+
+    def decayed(self, cell: str) -> bool:
+        """Forgetting or the relearning cap has taken the cell's band below its evidence band."""
+        return self.cell(cell).band != self._k.belief(cell, self._as_of, decay=False).band
 
     def cells(self, concept_ids: tuple[str, ...]) -> dict[str, CellBelief]:
         return {cell_id(c, a): self.cell(cell_id(c, a))

@@ -4,8 +4,8 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from evowiki.agent.tools import ToolResult
-from evowiki.content.models import Lang
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, ToolCall, ToolDef
+from evowiki.schema import Lang
 from evowiki.store import trace
 from evowiki.store.users import UserRow, create_user
 

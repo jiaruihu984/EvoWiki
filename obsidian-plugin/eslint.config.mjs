@@ -13,4 +13,9 @@ export default tseslint.config(
       "no-restricted-globals": ["error", { name: "fetch", message: "Use the injected transports (CORS)." }],
     },
   },
+  {
+    // Vitest asymmetric matchers (expect.any / stringMatching) are typed `any`.
+    files: ["**/*.test.ts", "test/**/*.ts"],
+    rules: { "@typescript-eslint/no-unsafe-assignment": "off" },
+  },
 );

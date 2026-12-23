@@ -12,8 +12,11 @@ import type { EditedSync } from "./helpers";
 import type { WikiCore } from "./core";
 import type { Notes } from "./notes";
 
+/** What he typed in the page's note could not go up: the draft must not touch the page. */
+class HandEditBlocked extends Error {}
+
 /** The Bot's ledger and the page opener (the facade wires them). */
-export interface ReviseHooks {
+interface ReviseHooks {
   ledgerChanged(): Promise<void>;
   openWikiPage(pageId: string): Promise<void>;
   jumpToSection(sid: string): void | Promise<unknown>;
@@ -87,7 +90,7 @@ export class Revise {
   private reviseBusy = new Set<string>();
 
   /**
-   * A materials draft (UI principles 2026-10-21 §三): 确认替换 (approve, no draft body) / 取消 (reject) / 撤销 (undo) through
+   * A materials draft (UI principles §三): 确认替换 (approve, no draft body) / 取消 (reject) / 撤销 (undo) through
    * the ledger, then the ledger is read again (the overlay, the bar, the top line and the cards follow it). After approve and
    * undo the note is brought to the page as the server now has it (pageEditedElsewhere: the same sync as any page save);
    * before 确认替换 nothing is ever written to the note. A failure says why in a notice and changes nothing.
@@ -110,16 +113,19 @@ export class Revise {
     if (own) this.core.set({ busy: { what: "rsi", sid: actionId, abortable: false } });
     let done = false;
     try {
+      // what he typed in the page's note goes up first, so the version the draft checks is the one he sees
+      if (pageId !== null && op !== "reject" && !(await this.notes.handEditFirst(pageId))) throw new HandEditBlocked();
       const out = await this.core.call(() => this.core.deps.api.botDecide(actionId, op, expectedHash));
       done = true;
       if (shared !== undefined) shared.settle(actionId, out);
       if (op === "undo") this.core.deps.notice?.(REVISE_COPY.undone);
     } catch (e) {
-      if (shared !== undefined && dop !== null && retryable(e)) shared.fail(actionId, dop);
+      if (shared !== undefined && dop !== null && (e instanceof HandEditBlocked || retryable(e))) shared.fail(actionId, dop);
       else {
         if (shared !== undefined) shared.clear(actionId);
-        this.core.deps.notice?.(decideErrorText(e));
+        this.core.deps.notice?.(e instanceof HandEditBlocked ? WIKI_COPY.handEditBlocked : decideErrorText(e));
       }
+      if (e instanceof HandEditBlocked && shared !== undefined && dop !== null) this.core.deps.notice?.(WIKI_COPY.handEditBlocked);
     } finally {
       this.reviseBusy.delete(actionId);
       if (own && this.core.state.busy?.what === "rsi" && this.core.state.busy.sid === actionId) this.core.set({ busy: null });
@@ -185,12 +191,13 @@ export class Revise {
    * 在页面中查看 (参数) / the chat's 草稿在页面里 card: open the page's note at the first section the draft marks (the note
    * opens where any page open puts it when no section is known).
    */
-  async openRevise(pageId: string): Promise<void> {
+  async openRevise(pageId: string, actionId?: string): Promise<void> {
     if (this.core.disposed) return;
     await this.h.openWikiPage(pageId);
     const p = this.core.state.page;
-    if (p.kind !== "open" || p.page.page_id !== pageId || pendingRevise(this.core.state, pageId) === null) return;
-    const row = pendingRevise(this.core.state, pageId)!;
+    // the draft the card names (a page may hold several): that one, else the newest
+    const row = pendingRevise(this.core.state, pageId, actionId) ?? pendingRevise(this.core.state, pageId);
+    if (p.kind !== "open" || p.page.page_id !== pageId || row === null) return;
     const sid = row.revise.sections.find((x) => x.status !== "added" && p.page.sections.some((y) => y.id === x.section_id))?.section_id;
     if (sid !== undefined) await this.h.jumpToSection(sid);
     // a practice draft is one block added at the end of its section: the section's heading alone leaves it below the fold

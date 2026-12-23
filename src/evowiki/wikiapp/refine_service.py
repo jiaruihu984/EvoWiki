@@ -1,4 +1,4 @@
-"""Deep refine jobs (plan rev 3.3 §10.2): start, run in the background, commit once.
+"""Deep refine jobs: start, run in the background, commit once.
 
 `DeepService.start` records a queued `RefineJob`; `run` (on a worker thread, after the response) loads
 the page, runs the agent and commits the draft through one wiki commit — the page record plus its
@@ -11,7 +11,7 @@ interactive assets (`Commit.extra`) — or records why not. It never raises.
 - **page_changed:** the draft was written against the page's outline and texts; if another flow changed
   them before the commit, nothing is written. Display state (folds, pins, answers) may change freely.
 - **dry_run:** returns the draft and writes nothing — no job rows, no assets, no page.
-- **replay_section** (harness RSI, design 2026-10-21 §5.4): a dry run of one section on the snapshot a
+- **replay_section** (harness RSI): a dry run of one section on the snapshot a
   past run was built from (`Repo.load_at`), under a given teaching spec and harness pack source. Its
   trace is written like any run's, under `REPLAY_RUN_PREFIX` ids with the `harness_replay` job marker
   (and the candidate it ran, `job.candidate`). Its writer is the model the past run wrote with
@@ -60,7 +60,6 @@ from evowiki.deep.llm import FORGE_UNAVAILABLE, GROUP, DeepLLM, JobMeter, forge_
 from evowiki.deep.store import AssetStore, JobStore, StoredAsset
 from evowiki.goals.fold import Page
 from evowiki.goals.page_update import recheck, writer_instruction
-from evowiki.llm.gateway import Gateway
 from evowiki.llm.models import ModelRef
 from evowiki.llm.usage import Account
 from evowiki.sources.cite import CiteIssue
@@ -71,6 +70,7 @@ from evowiki.teach.contracts import TeachingSpec
 from evowiki.wikiapp.durable_repo import DurableRepo
 from evowiki.wikiapp.events import PageSaved, WikiEvent
 from evowiki.wikiapp.kwrite import page_spec
+from evowiki.wikiapp.page import writable_page
 from evowiki.wikiapp.refine_apply import (
     KEEP_DOMAIN,
     PageSourceTrace,
@@ -158,7 +158,7 @@ def pinned_writer(llm: DeepLLM, user_id: str, want: ModelRef) -> DeepLLM:
     else the default config. LookupError (MODEL_GONE) when no writer config routes to `want`."""
     def wanted(cfg: Any) -> bool:
         return (cfg.generator.provider, cfg.generator.model) == (want.provider, want.model)
-    base = replace(llm, fallback=None)
+    base = llm
     if wanted(llm.writer_config(user_id)):
         return base
     for m, cfg in (llm.writers or {}).items():
@@ -217,10 +217,10 @@ class DeepService:
     new_id: Callable[[str], str]
     library: ComponentLibrary | None = None   # the interactives refine may place; None = text only
     # the material sections a page's concepts map to, and the materials' reader for the writer's
-    # read_source / search_source (materials Task 6); None = no materials
+    # read_source / search_source (materials); None = no materials
     sources: SourceExcerpts | None = None
     reader: SourceReader | None = None
-    # forged tools for the writer (coding-agent RSI phase 2); None = none (tests, forge not built)
+    # forged tools for the writer (coding-agent RSI); None = none (tests, forge not built)
     forge: "ForgeRuntime | None" = None
     # the writer's find_image / place_image (Commons, Openverse); None = no image tools
     images: ImageSearch | None = None
@@ -250,7 +250,8 @@ class DeepService:
         stopped. Model calls are steps in the gateways `llm` builds. Outside a workflow every
         wrapper is a plain delegate."""
         repo = DurableRepo(self.repo, page_run_id=page_run_id)
-        specs = WikiSpecSource(repo, self.specs.memory) if isinstance(self.specs, WikiSpecSource) else self.specs
+        specs = (WikiSpecSource(repo, self.specs.memory, memory_files=self.specs.memory_files)
+                 if isinstance(self.specs, WikiSpecSource) else self.specs)
         return dataclasses.replace(
             self, repo=repo, specs=specs, jobs=DurableJobStore(self.jobs),
             checker=DurableChecker(self.checker),
@@ -262,19 +263,26 @@ class DeepService:
         """Records a queued job. LookupError: unknown user / page; ValueError: page not organized
         or still being written (`STILL_WRITING`);
         JobRunning: one is already queued or running."""
-        rec = self.repo.load(user_id).state.pages.get(page_id)
-        if rec is None:
-            raise LookupError(f"没有这个页面：{page_id}")
+        rec = writable_page(self.repo.load(user_id), page_id)
         if rec.page is None:
             raise ValueError("页面还没生成，不能精修")
         if not rec.has_body:            # its first write is running or stopped part-way
             raise ValueError(STILL_WRITING)
         if (cur := self.running(user_id, page_id)) is not None:
             raise JobRunning(f"页面正在精修（{cur.job_id}）")
+        now = self.clock()
         job = RefineJob(job_id=self.new_id("rf"), page_id=page_id, trigger=trigger,
-                        stage="queued", started_at=self.clock(),
+                        stage="queued", started_at=now,
                         model=self.llm.model_for(user_id) if self.llm is not None else "")
-        self.jobs.save(user_id, job)
+        starter = getattr(self.jobs, "start", None)
+        if callable(starter):
+            existing, live_run = starter(user_id, job, now=now, lost_after=LOST_AFTER)
+            if existing is not None:
+                raise JobRunning(f"页面正在精修（{existing.job_id}）")
+            if live_run is not None:
+                raise JobRunning(f"页面正在精修（{live_run}）")
+        else:
+            self.jobs.save(user_id, job)
         return job
 
     def run(self, user_id: str, job: RefineJob, scope: RefineScope | None = None) -> RefineResult:
@@ -329,7 +337,7 @@ class DeepService:
             raise LookupError(f"快照里的页面 {page_id} 没有这一段：{section_id}")
         replay_id = self.new_id("hr")
         tr = _ReplayTrace(llm.trace, replay_id, candidate)
-        svc = dataclasses.replace(self, specs=OnlySpec(spec), llm=replace(
+        svc = dataclasses.replace(self, specs=OnlySpec(spec, memory=self.specs), llm=replace(
             llm.with_harness(harness), trace=tr, salt=replay_id),
             images=NoImages() if self.images is not None else None)
         job = RefineJob(job_id=replay_id, page_id=page_id, trigger="harness_replay",
@@ -372,14 +380,25 @@ class DeepService:
         only). Never raises."""
         dry = scope.dry_run
         state = {"job": job}
+        if not dry:
+            existing = self.jobs.get(user_id, job.job_id)
+            if existing is not None and existing.stage == "cancelled":
+                return RefineResult(job=existing)
 
         def save(draft: RefineDraft | None = None, **up: Any) -> RefineJob:
             state["job"] = state["job"].model_copy(update=up)
             if not dry:
                 try:
-                    self.jobs.save(user_id, state["job"], draft)
+                    saved = self.jobs.save(user_id, state["job"], draft)
                 except Exception:
                     log.exception("refine %s: could not save the job", job.job_id)
+                else:
+                    if saved is False:
+                        cur = self.jobs.get(user_id, job.job_id)
+                        if cur is not None:
+                            state["job"] = cur
+                        if cur is not None and cur.stage == "cancelled":
+                            raise PageRunStopped(job.job_id)
             return state["job"]
 
         def fail(failure: RefineFailure, detail: str, meter: JobMeter | None,
@@ -399,12 +418,8 @@ class DeepService:
             return fail("internal", f"{type(exc).__name__}: {exc}", None)
         if self.llm is None:
             return fail("llm_unavailable", "没有配置精修模型", None)
-        roster: dict[str, list[Gateway]] | None = None
-        if self.llm.tiers is not None:
-            roster, meter = self.llm.roster(limit, user_id)
-            gws = roster["deep"]
-        else:
-            gws, meter = self.llm.gateways(limit, user_id)
+        roster, meter = self.llm.roster(limit, user_id)
+        gws = roster["deep"]
         account = Account(user_id=user_id, group=GROUP)
 
         writer = {"model": self.llm.model_for(user_id), "reason": ""}
@@ -420,6 +435,8 @@ class DeepService:
 
         try:
             snap = load(user_id)
+            if not dry:
+                writable_page(snap, job.page_id)
             inp = refine_input(snap, job.page_id, self.clock(), self.specs,
                                scope=scope.sections, spec_version=scope.spec_version, mode=mode,
                                instruction=instruction, page=page, domain=domain)
@@ -440,9 +457,16 @@ class DeepService:
                                  forge=forge_opener(self.forge, inp, meter.charge,
                                                     candidate=forge_candidate, on_missing=on_missing),
                                  images=self.images)
-            # citations checked against the materials (Task 6b); a failing read fails the job
+            # citations checked against the materials; a failing read fails the job
             draft, cite_issues = checked_citations(outcome.draft, inp, self.sources)
             outcome = dataclasses.replace(outcome, draft=draft)
+        except PageRunStopped:
+            cur = self.jobs.get(user_id, job.job_id) if not dry else None
+            if cur is not None and cur.stage == "cancelled":
+                return RefineResult(job=cur)
+            return RefineResult(job=save(stage="cancelled", failure="cancelled",
+                                         finished_at=self.clock(),
+                                         cost_usd=round(meter.spent, 6)))
         except RefineFailed as exc:
             return fail(exc.failure, exc.detail, meter, exc.draft)
         except (LookupError, ValueError) as exc:
@@ -455,13 +479,16 @@ class DeepService:
         if dry:
             return RefineResult(job=save(stage="done", finished_at=self.clock(), **rounds),
                                 draft=outcome.draft, outcome=outcome)
-        save(stage="commit", **rounds)
         try:
+            save(stage="commit", **rounds)
             assets = self._commit(user_id, job, outcome, base, inp.teaching,
                                   model=writer["model"], reason=writer["reason"],
                                   cost_usd=meter.spent, sources=page_sources(inp, trace.reads),
                                   cite_issues=cite_issues)
         except PageRunStopped:
+            cur = self.jobs.get(user_id, job.job_id)
+            if cur is not None and cur.stage == "cancelled":
+                return RefineResult(job=cur)
             return RefineResult(job=save(stage="cancelled", failure="cancelled",
                                          finished_at=self.clock(), **rounds))
         except _PageChanged as exc:
@@ -488,7 +515,7 @@ class DeepService:
         for _ in range(COMMIT_TRIES):
             snap = self.repo.load(user_id)
             rec = snap.state.pages.get(job.page_id)
-            if rec is None or content(rec) != base:
+            if job.page_id in snap.state.trashed_pages or rec is None or content(rec) != base:
                 raise _PageChanged("页面在精修期间被别的流程改过，这次精修没有写入")
             checked = current_sources(self.repo, user_id, sources, self.reader)
             new = written_record(rec, outcome.draft, assets, job_id=job.job_id, now=now,
@@ -496,6 +523,7 @@ class DeepService:
                                  spec_version=teaching.version, kind="rewrite",
                                  cost_usd=cost_usd, fallback_reason=reason, sources=checked,
                                  cite_issues=cite_issues)
+            new = new.model_copy(update={"hand_edit": None})
             assert new.page is not None
             teach = PageTeach(items=teaching.items, params=teaching.params,
                               version=teaching.version)

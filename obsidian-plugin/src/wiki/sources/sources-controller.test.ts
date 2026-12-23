@@ -6,7 +6,7 @@ import { freeOriginalPath, originalsFolder, writeOriginal } from "./save-origina
 import { SOURCES_COPY } from "./sources-copy";
 import { ApiError, OfflineError } from "../../api/errors";
 import { WIKI_COPY } from "../copy";
-import { EXAM_POLL_MS, SourceBlocked, SourceRefused } from "./sources-controller";
+import { EXAM_POLL_MS, SourceBlocked, SourceRefused, SourcesController } from "./sources-controller";
 
 const bytes = (s: string): ArrayBuffer => new TextEncoder().encode(s).buffer;
 
@@ -359,7 +359,7 @@ describe("SourcesController for 学点新的: refusal vs a state, one stream per
   });
 });
 
-describe("SourcesController: a watched stream that keeps breaking (review fix round 2)", () => {
+describe("SourcesController: a watched stream that keeps breaking (review)", () => {
   it("reconnects at most twice while listSources says reading, then tells failed with the stream-lost line and stops", async () => {
     const s = setup({ sourcePort: memPort() });
     s.c.setTab("engine"); s.c.setTab("today"); // 参数 left: the upload starts no stream of its own
@@ -476,6 +476,132 @@ describe("SourcesController: 真题 summaries (the card's 真题 line)", () => {
   });
 });
 
+describe("SourcesController openAt lifecycle & identity guards (/ R-34)", () => {
+  function rig(origin: string | null) {
+    let disposed = false;
+    let sameId = true;
+    let identity = "srvA:alice#1";
+    const row = { id: "s1", title: "Private", kind: "pdf" as const, uses: [], status: "ready" as const, progress: null, origin };
+    const state = { configured: true, conn: "online", demo: false, busy: null, sourceUi: { notes: {} }, sources: { kind: "ready", value: [row] }, sourceProgress: {}, sourceExam: {} };
+    const openFile = vi.fn(() => Promise.resolve(true));
+    const originalPath = vi.fn((n: string) => Promise.resolve(`A/资料/${n}`));
+    const writeOriginal = vi.fn(() => Promise.resolve(undefined));
+    const port: SourcePort = {
+      exists: vi.fn(() => origin !== null && !/^https?:\/\//i.test(origin)),
+      openFile,
+      originalPath,
+      writeOriginal,
+    };
+    let resolveDetail!: (d: unknown) => void;
+    let resolveFile!: (buf: ArrayBuffer) => void;
+    const notice = vi.fn();
+    const api = {
+      getSource: vi.fn(() => new Promise((res) => { resolveDetail = res; })),
+      sourceFile: vi.fn(() => new Promise<ArrayBuffer>((res) => { resolveFile = res; })),
+      setSourceOrigin: vi.fn(() => Promise.resolve(undefined)),
+    };
+    const ctrl = new SourcesController({
+      api: api as never,
+      port,
+      get: () => state as never,
+      notice,
+      configured: () => true,
+      disposed: () => disposed,
+      sameIdentity: () => sameId,
+      identity: () => identity,
+      call: <T>(fn: () => Promise<T>) => fn(),
+      patch: (p) => Object.assign(state, p),
+      progress: (p) => { state.sourceProgress = p; },
+    });
+    return {
+      ctrl, row, port, openFile, writeOriginal, api, notice,
+      resolveDetail: (over: Record<string, unknown> = {}) => resolveDetail({ ...row, sections: [], exam: null, ...over }),
+      resolveFile: (text = "PDF") => resolveFile(bytes(text)),
+      dispose: () => { disposed = true; },
+      invalidateIdentity: () => { sameId = false; },
+      setIdentity: (next: string) => { identity = next; },
+    };
+  }
+
+  it("does not open local file when controller is disposed while awaiting source detail", async () => {
+    const r = rig("A/private.pdf");
+    const opening = r.ctrl.openAt("s1", 4);
+    r.dispose();
+    r.resolveDetail();
+    expect(await opening).toBe("failed");
+    expect(r.openFile).not.toHaveBeenCalled();
+    expect(r.notice).not.toHaveBeenCalled();
+  });
+
+  it("does not open local file when controller is disposed while downloading original", async () => {
+    const r = rig(null);
+    const opening = r.ctrl.openAt("s1", 2);
+    r.resolveDetail({ origin: null });
+    await vi.waitFor(() => expect(r.api.sourceFile).toHaveBeenCalledTimes(1));
+    r.dispose();
+    r.resolveFile("secret");
+    expect(await opening).toBe("failed");
+    expect(r.writeOriginal).not.toHaveBeenCalled();
+    expect(r.openFile).not.toHaveBeenCalled();
+    expect(r.notice).not.toHaveBeenCalled();
+  });
+
+  it("does not open URL when controller is disposed while awaiting source detail", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      const r = rig("https://private.invalid/paper.pdf");
+      const opening = r.ctrl.openAt("s1", 4);
+      r.dispose();
+      r.resolveDetail();
+      expect(await opening).toBe("failed");
+      expect(openSpy).not.toHaveBeenCalled();
+      expect(r.notice).not.toHaveBeenCalled();
+    } finally { openSpy.mockRestore(); }
+  });
+
+  it.each([
+    { label: "same server, different user", act: (r: ReturnType<typeof rig>) => r.setIdentity("srvA:bob#2") },
+    { label: "different server, same user", act: (r: ReturnType<typeof rig>) => r.setIdentity("srvB:alice#2") },
+    { label: "A → B → A generation mismatch", act: (r: ReturnType<typeof rig>) => r.invalidateIdentity() },
+  ])("blocks local file and URL openAt when account identity changes ($label)", async ({ act }) => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      const local = rig("A/private.pdf");
+      const p1 = local.ctrl.openAt("s1", 4);
+      act(local);
+      local.resolveDetail();
+      expect(await p1).toBe("failed");
+      expect(local.openFile).not.toHaveBeenCalled();
+      expect(local.notice).not.toHaveBeenCalled();
+
+      const remote = rig("https://private.invalid/doc");
+      const p2 = remote.ctrl.openAt("s1", 1);
+      act(remote);
+      remote.resolveDetail();
+      expect(await p2).toBe("failed");
+      expect(openSpy).not.toHaveBeenCalled();
+      expect(remote.notice).not.toHaveBeenCalled();
+    } finally { openSpy.mockRestore(); }
+  });
+
+  it("opens both local file and URL normally when controller is alive and identity matches", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      const local = rig("A/public.pdf");
+      const p1 = local.ctrl.openAt("s1", 4);
+      local.resolveDetail();
+      expect(await p1).toBe("opened");
+      expect(local.openFile).toHaveBeenCalledWith("A/public.pdf", 4);
+
+      const remote = rig("https://example.invalid/doc");
+      const p2 = remote.ctrl.openAt("s1", 1);
+      remote.resolveDetail();
+      expect(await p2).toBe("opened");
+      expect(openSpy).toHaveBeenCalledWith("https://example.invalid/doc", "_blank", "noopener");
+    } finally { openSpy.mockRestore(); }
+  });
+});
+
 it("a budget stop offers explicit metered retry after settings change, and success clears its code", async () => {
   const s = setup({ sourcePort: memPort() }); s.c.setTab("engine");
   let raised = false;
@@ -493,4 +619,128 @@ it("a budget stop offers explicit metered retry after settings change, and succe
   await until(() => list(s)[0]?.status === "ready");
   expect(retry).toHaveBeenCalledOnce(); expect(list(s)[0]?.error_code).toBeNull();
   s.c.dispose();
+});
+
+describe("SourcesController: source lifetime during reconnect", () => {
+  it("a failed delete keeps both watchers, a successful delete ends them and cancels the stale refresh", async () => {
+    const s = setup({ sourcePort: memPort() });
+    const follow = vi.spyOn(s.api, "followSource").mockImplementation(() => new Promise(() => undefined));
+    const { id } = await s.c.sourceAttach(pdf("user.pdf", "1"));
+    const a = vi.fn(), b = vi.fn();
+    s.c.sourceWatch(id, a);
+    s.c.sourceWatch(id, b);
+    vi.spyOn(s.api, "deleteSource").mockRejectedValueOnce(new Error("busy"));
+    await s.c.sourceConfirmDelete(id);
+    expect(a).not.toHaveBeenCalled();
+    expect(b).not.toHaveBeenCalled();
+    const old = await s.api.listSources();
+    let finish!: () => void;
+    s.api.listSources = () => new Promise((resolve) => { finish = () => resolve(old); });
+    s.c.sourceRetryFollow(id);
+    await s.c.sourceConfirmDelete(id);
+    finish();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(list(s)).toEqual([]);
+    expect(follow).toHaveBeenCalledTimes(1);
+    for (const on of [a, b]) {
+      expect(on).toHaveBeenCalledTimes(1);
+      expect(on).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
+    }
+  });
+
+  it("does not revert a rename that completed during a pending refresh", async () => {
+    const s = setup({ sourcePort: memPort() });
+    s.api.followSource = () => new Promise(() => undefined);
+    const { id } = await s.c.sourceAttach(pdf("user.pdf", "1"));
+    const old = structuredClone(await s.api.listSources());
+    let finish!: () => void;
+    s.api.listSources = () => new Promise((resolve) => { finish = () => resolve(old); });
+    s.c.sourceRetryFollow(id);
+    s.c.sourceStartRename(id);
+    s.c.sourceSetRenameDraft("new");
+    await s.c.sourceCommitRename();
+    finish();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(list(s)[0]?.title).toBe("new");
+  });
+
+  it.each([true, false])("bounds identical replays even across stages, watched=%s", async (watched) => {
+    const s = setup({ sourcePort: memPort() });
+    const follow = vi.spyOn(s.api, "followSource").mockImplementation((_id, on) => {
+      for (const stage of ["parse", "toc"] as const) {
+        on({ event: "progress", data: { stage, done: 0, total: 1, message: "replay" } });
+      }
+      return Promise.resolve();
+    });
+    vi.useFakeTimers();
+    try {
+      const upload = s.c.sourceAttach(pdf("user.pdf", "1"));
+      await vi.advanceTimersByTimeAsync(50);
+      const { id } = await upload;
+      const change = vi.fn();
+      if (watched) s.c.sourceWatch(id, change);
+      expect(follow).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(follow).toHaveBeenCalledTimes(3);
+      expect(s.c.state.sourceUi.notes[id]?.retry).toBe("progress");
+      if (watched) expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ status: "failed" }));
+      follow.mockImplementation((_id, on) => {
+        on({ event: "done", data: { title: null, status: "ready", pages: 1, sections: 1, unreadable_pages: [], note: null } });
+        return Promise.resolve();
+      });
+      s.c.sourceRetryFollow(id);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(list(s)[0]?.status).toBe("ready");
+      expect(s.c.state.sourceUi.notes[id]).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("C31 SourcesController.retryImport dedup and disposed guards", () => {
+  it("deduplicates concurrent retryImport calls for the same id and releases pending in finally", async () => {
+    const s = setup({ sourcePort: memPort() });
+    s.api.followSource = () => new Promise(() => undefined);
+    const { id } = await s.c.sourceAttach(pdf("scan.pdf", "1"));
+    let finish!: (v: Awaited<ReturnType<typeof s.api.retrySource>>) => void;
+    let fail!: (e: unknown) => void;
+    const retrySpy = vi.spyOn(s.api, "retrySource")
+      .mockImplementationOnce(() => new Promise((_ok, bad) => { fail = bad; }))
+      .mockImplementationOnce(() => new Promise((ok) => { finish = ok; }));
+
+    // Two concurrent clicks: second must be dropped while first is in flight
+    s.c.sourceRetryImport(id);
+    s.c.sourceRetryImport(id);
+    expect(retrySpy).toHaveBeenCalledTimes(1);
+
+    // Reject first attempt: pending must clear in finally so a subsequent retry can run
+    fail(new ApiError(500, "temporary failure"));
+    await until(() => s.c.state.sourceUi.notes[id] !== undefined);
+    expect(s.c.state.sourceUi.notes[id]?.text).toBe("temporary failure");
+
+    s.c.sourceRetryImport(id);
+    s.c.sourceRetryImport(id);
+    expect(retrySpy).toHaveBeenCalledTimes(2);
+    const cur = list(s)[0]!;
+    finish({ ...cur, status: "reading", error: null, error_code: null });
+    await until(() => s.c.state.sourceUi.notes[id] === undefined);
+    s.c.dispose();
+  });
+
+  it("drops retryImport resolve and reject after dispose without mutating state or starting followSource", async () => {
+    const s = setup({ sourcePort: memPort() });
+    const followSpy = vi.spyOn(s.api, "followSource").mockImplementation(() => new Promise(() => undefined));
+    const { id } = await s.c.sourceAttach(pdf("scan2.pdf", "1"));
+    const cur = list(s)[0]!;
+    const callsBefore = followSpy.mock.calls.length;
+    let finish!: (v: typeof cur) => void;
+    vi.spyOn(s.api, "retrySource").mockImplementationOnce(() => new Promise((ok) => { finish = ok; }));
+
+    s.c.sourceRetryImport(id);
+    s.c.dispose();
+    finish({ ...cur, title: "should-not-apply", status: "reading" });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(list(s)[0]?.title).toBe(cur.title);
+    expect(followSpy).toHaveBeenCalledTimes(callsBefore);
+  });
 });

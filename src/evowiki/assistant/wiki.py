@@ -1,13 +1,13 @@
-"""The reading assistant over E1's wiki storage (plan rev 3.2 §9.1): the ports the turn loop is
+"""The reading assistant over E1's wiki storage: the ports the turn loop is
 given (`AssistantData`, `ProposalApplier`), F2's `PageStore`, and the
 per-turn tool factory - all reading one `wikiapp.Repo` (PgRepo in the service, MemoryRepo in
 tests). Every read loads a snapshot; in the service that repo is a `TurnRepo`, so the reads of one
 turn share one snapshot (re-read when the user's logs moved), and nothing outlives the turn.
 
-Question as evidence: the assistant's own `record_evidence` tool (stage 3 T9, built with the action
+Question as evidence: the assistant's own `record_evidence` tool (built with the action
 tools here); there is no observer call after the answer.
 
-Page edits (`WikiApplier`): an accepted proposal is applied as a Phase 1 minimal patch through
+Page edits (`WikiApplier`): an accepted proposal is applied as a minimal patch through
 goals/patch's own pieces (`apply_ops`, the patch guardrails, `to_outline`) and saved as one
 `PageSaved(action="assistant")`. The section text is the assistant's own text (no LLM rewrite).
 Anything the patch cannot do raises `ApplyRefused` with a user-facing reason, which the service
@@ -27,7 +27,7 @@ from evowiki.assistant.tools import build_tools
 from evowiki.assistant.tools.web_search import SearchProvider
 from evowiki.belief.aspects import AspectK
 from evowiki.conversation.session import SessionInfo
-from evowiki.goals.context import PageDigest, page_summary_of
+from evowiki.goals.context import PageDigest
 from evowiki.goals.contracts import Band, PageOutline, SectionRole, SectionText
 from evowiki.goals.guardrails import (
     WEAK,
@@ -59,14 +59,18 @@ from evowiki.wikiapp.events import (
     WriteMark,
 )
 from evowiki.wikiapp.kwrite import page_spec
-from evowiki.wikiapp.page_version import page_fingerprint, section_fingerprint
+from evowiki.wikiapp.page_version import (
+    effective_page_summary,
+    page_fingerprint,
+    same_page,
+    section_fingerprint,
+)
 from evowiki.wikiapp.repo import CONFLICT_DETAIL, Commit, Repo, Snapshot, WikiConflict
 from evowiki.wikiapp.sectionlog import partial_write
 from evowiki.wikiapp.state import WikiState
-from evowiki.wikiapp.teachspec import assistant_guidelines
 
 if TYPE_CHECKING:
-    from evowiki.assistant.tools.actions import ActionDeps
+    from evowiki.assistant.tools.actions.common import ActionDeps
 
 log = logging.getLogger(__name__)
 
@@ -111,7 +115,7 @@ class WikiPages:
 
     def get(self, user_id: str, page_id: str) -> WikiPage | None:
         snap = _load(self._repo, user_id)
-        rec = snap.state.pages.get(page_id) if snap is not None else None
+        rec = snap.state.pages.get(page_id) if snap is not None and page_id not in snap.state.trashed_pages else None
         if rec is None or rec.page is None:
             return None
         return WikiPage(page_id=rec.page_id, title=rec.title, page=rec.page,
@@ -155,7 +159,7 @@ class WikiData:
 
     def page(self, user_id: str, page_id: str) -> PageView | None:
         snap = _load(self._repo, user_id)
-        rec = snap.state.pages.get(page_id) if snap is not None else None
+        rec = snap.state.pages.get(page_id) if snap is not None and page_id not in snap.state.trashed_pages else None
         if rec is None:
             return None
         sections: tuple[PageSectionView, ...] = ()
@@ -172,13 +176,13 @@ class WikiData:
     def page_version(self, user_id: str, page_id: str) -> str | None:
         """The page's fingerprint now (a proposal remembers it); None for an unknown page."""
         snap = _load(self._repo, user_id)
-        rec = snap.state.pages.get(page_id) if snap is not None else None
+        rec = snap.state.pages.get(page_id) if snap is not None and page_id not in snap.state.trashed_pages else None
         return None if rec is None else page_fingerprint(rec)
 
     def section_version(self, user_id: str, page_id: str, section_id: str) -> str | None:
         """One section's fingerprint now (`section_fingerprint`); None for an unknown page."""
         snap = _load(self._repo, user_id)
-        rec = snap.state.pages.get(page_id) if snap is not None else None
+        rec = snap.state.pages.get(page_id) if snap is not None and page_id not in snap.state.trashed_pages else None
         return None if rec is None else section_fingerprint(rec, section_id)
 
     def pages(self, user_id: str) -> Sequence[PageDigest]:
@@ -191,7 +195,7 @@ class WikiData:
                 continue
             rec = snap.state.pages[pid]
             out.append(PageDigest(page_id=pid, title=rec.title or pid, concepts=rec.concepts,
-                                  summary=page_summary_of(rec.page) if rec.page else ""))
+                                  summary=effective_page_summary(rec)))
         return out
 
     def k_text(self, user_id: str, concept_ids: Sequence[str]) -> str:
@@ -201,9 +205,6 @@ class WikiData:
         known = _known(snap.k, concept_ids)
         return k_text(snap.kview(self._clock()), known, _names(snap.state)) if known else ""
 
-    def guidelines(self, user_id: str) -> Sequence[str]:
-        snap = _load(self._repo, user_id)
-        return assistant_guidelines(snap.state) if snap is not None else ()
 
     def known_concepts(self, user_id: str, concept_ids: Sequence[str]) -> frozenset[str]:
         """Those of `concept_ids` whose every aspect K holds as Band.KNOWN (确定会), read only
@@ -221,7 +222,7 @@ class WikiData:
 
     def open_diagnoses(self, user_id: str, draft_ids: Sequence[str]) -> tuple[str, ...]:
         """Those of `draft_ids` whose diagnosis is still open (a question to ask)."""
-        from evowiki.wikiapp.goal import rough_blocks
+        from evowiki.wikiapp.goal.lifecycle import rough_blocks
         snap = _load(self._repo, user_id)
         if snap is None:
             return ()
@@ -262,7 +263,7 @@ class WikiTools:
     """Per-turn tool factory (`TurnDeps.tools`): F2's six tools for one user at the turn's start,
     with that user's K. Built fresh on every call. With `actions` (a ledger) the turn also gets the
     read tools (path, goals, graph, reviews, why, activity, usage, today), the action tools
-    (drafts through the Bot ledger) (assistant-actions Task 5); with `sources`
+    (drafts through the Bot ledger) (assistant-actions); with `sources`
     also the three materials tools; with `memory` the three memory tools."""
 
     def __init__(self, repo: Repo, *,
@@ -288,7 +289,7 @@ class WikiTools:
     def _more(self, now: datetime) -> list[Tool]:
         if self._actions is None:
             return []
-        from evowiki.assistant.tools.actions import build_action_tools
+        from evowiki.assistant.tools.actions.registry import build_action_tools
         from evowiki.assistant.tools.check import AskCheckTool
         from evowiki.assistant.tools.evidence import RecordEvidenceTool
         from evowiki.assistant.tools.read_more import ReadDeps, build_read_tools
@@ -360,7 +361,7 @@ def new_violations(cand: DraftOutline, old: PageOutline, spec: PageSpec,
                    bands: dict[str, Band]) -> list[Violation]:
     """What the patched draft breaks that the page did not: only what makes it unusable
     (`check_outline` - cannot be rendered or graded). How the edit fits K (coverage, a known cell
-    explained) never refuses the user's edit (user ruling 2026-10-10). Violations are compared by
+    explained) never refuses the user's edit. Violations are compared by
     structural key (`_keyed`), so renaming or moving a section does not make its old violations
     new."""
     old_keys = {k for _, k in _keyed(draft_of(old), spec, bands)}
@@ -419,8 +420,10 @@ class WikiApplier:
             snap = _load(self._repo, user_id)
             if snap is None:
                 raise ApplyRefused(f"没有这个用户：{user_id}")
+            if draft.page_id in snap.state.trashed_pages:
+                raise ApplyRefused("页面已在回收站，无法修改")
             rec = snap.state.pages.get(draft.page_id)
-            if expect_version is not None and page_fingerprint(rec) != expect_version                     and not _reanchors(rec, draft, section_version):
+            if expect_version is not None and not same_page(rec, expect_version)                     and not _reanchors(rec, draft, section_version):
                 raise ApplyRefused(STALE_DETAIL, code="page_changed")
             now = self._clock()
             record, sid = self._patched(snap, draft, now)
@@ -475,9 +478,9 @@ class WikiApplier:
         for attempt in range(1, self._tries + 1):
             snap = _load(self._repo, user_id)
             rec = snap.state.pages.get(data["page_id"]) if snap is not None else None
-            if rec is None or rec.page is None:
+            if rec is None or (snap is not None and data["page_id"] in snap.state.trashed_pages) or rec.page is None:
                 raise ApplyRefused(UNDO_GONE)
-            if page_fingerprint(rec) != data["after_version"]:
+            if not same_page(rec, data["after_version"]):
                 raise ApplyRefused(UNDO_STALE)
             page = rec.page
             texts = {k: v for k, v in page.texts.items() if k != sid}
@@ -514,6 +517,8 @@ class WikiApplier:
 
     def _patched(self, snap: Snapshot, draft: ProposalDraft,
                  now: datetime) -> tuple[PageRecord, str]:
+        if draft.page_id in snap.state.trashed_pages:
+            raise ApplyRefused("页面已在回收站，无法修改")
         rec = snap.state.pages.get(draft.page_id)
         if rec is None:
             raise ApplyRefused(f"没有这个页面：{draft.page_id}")

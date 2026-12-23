@@ -1,7 +1,8 @@
 import pytest
 
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.runtime.llm_calls import LLMUnavailable
+from evowiki.sources.parse import parse_bytes, parse_fetched
 from evowiki.sources.parsed import OutlineEntry, PageText, ParsedDoc
 from evowiki.sources.toc import TocEntry, TocPlan, build_toc
 from tests.sources._fakes import FakeLLM, fixture_doc, id_gen, pdf
@@ -129,6 +130,76 @@ def test_markdown_headings():
     assert all(s.page_from is None and "〔p." not in s.text for s in toc.sections)
 
 
+def test_markdown_fences_four_tildes_backticks_indent_unclosed_and_chinese():
+    from evowiki.sources.parse_other import headings
+
+    # 4-tilde fence containing 3-tilde line and fake # Inside, then real # Real
+    md_tilde = "~~~~\n~~~\n# Inside\n~~~~\n# Real\nreal body\n"
+    doc = ParsedDoc("md", "t", (PageText(1, md_tilde, "text"),), (), True)
+    toc = build_toc(doc, "src", llm=None, new_id=id_gen())
+    assert [s.title for s in toc.sections] == ["前面的内容", "Real"]
+    assert [o.title for o in headings(md_tilde)] == ["Real"]
+
+    # Backticks (4+ containing 3), up to 3-space indent, closing fence with extra chars,
+    # Chinese heading, and unclosed trailing fence
+    md_rich = (
+        "# 概览\nintro\n"
+        "````\n"
+        "```python\n"
+        "# Fake Backtick\n"
+        "```\n"
+        "````\n"
+        "   ~~~~\n"
+        "   ~~~\n"
+        "## Fake Indented\n"
+        "   ~~~~~\n"
+        "## 中文标题\n"
+        "正文内容\n"
+        "~~~~\n"
+        "## 未闭合里的假标题\n"
+        "~~~\n"
+        "# Still Inside\n"
+    )
+    doc2 = ParsedDoc("md", "t", (PageText(1, md_rich, "text"),), (), True)
+    toc2 = build_toc(doc2, "src", llm=None, new_id=id_gen())
+    assert [(s.title, s.depth) for s in toc2.sections] == [("概览", 0), ("中文标题", 1)]
+    assert [(o.title, o.depth) for o in headings(md_rich)] == [("概览", 0), ("中文标题", 1)]
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_markdown_real_heading_named_like_preamble(remote):
+    data = "前言\n# 前面的内容\n正文".encode()
+    doc = (parse_fetched(data, "text/markdown", url="https://example.org/a.md") if remote
+           else parse_bytes("md", data, title_hint=None))
+    toc = build_toc(doc, "src", llm=None, new_id=id_gen())
+    assert toc.mode == "headings"
+    assert [(s.title, s.text) for s in toc.sections] == [("前面的内容", "前言"), ("前面的内容", "正文")]
+    assert toc.sections[0].section_id != toc.sections[1].section_id
+
+
+@pytest.mark.parametrize("prefix", ["", "# 代码\n\n"])
+def test_markdown_indented_code_stays_code_after_section_split(prefix):
+    body = "    # 示例注释\n    print(42)"
+    doc = parse_bytes("md", (prefix + body).encode(), title_hint=None)
+    toc = build_toc(doc, "src", llm=None, new_id=id_gen())
+    assert toc.mode == ("headings" if prefix else "pages")
+    assert len(toc.sections) == 1
+    assert toc.sections[0].text.endswith(body)
+
+
+def test_docx_markdown_does_not_promote_indented_code_to_title(monkeypatch):
+    from evowiki.sources import parse_other
+
+    md = "    # 示例注释\n    print(42)\n# 实际标题\n正文"
+    monkeypatch.setattr(parse_other, "_markitdown", lambda kind, data: md)
+    doc = parse_bytes("docx", b"x", title_hint="file")
+    assert doc.title == "实际标题"
+    assert [entry.title for entry in doc.outline] == ["实际标题"]
+    toc = build_toc(doc, "src", llm=None, new_id=id_gen())
+    assert toc.sections[0].text == "    # 示例注释\n    print(42)"
+    assert toc.sections[1].title == "实际标题"
+
+
 def test_markdown_without_headings_is_one_section():
     doc = ParsedDoc("md", "t", (PageText(1, "just text", "text"),), (), True)
     toc = build_toc(doc, "src", llm=FakeLLM(), new_id=id_gen())
@@ -206,7 +277,7 @@ def test_heading_keeps_hash_in_title():
         "C#", "Closing"]
 
 
-# ---- bookmark depths checked against section numbering (materials 3+4, Task 14) ----
+# ---- bookmark depths checked against section numbering (materials 3+4) ----
 
 def test_flat_bookmarks_with_multilevel_numbers_use_the_numbers():
     outline = [("第1章 绪论", 0, 1), ("1.1 背景", 0, 2), ("1.1.1 历史", 0, 3), ("1.2 目标", 0, 4),
@@ -220,13 +291,12 @@ def test_flat_bookmarks_with_multilevel_numbers_use_the_numbers():
     assert any("编号" in d for d in toc.diagnostics)
 
 
-def test_bookmark_depths_mostly_off_from_the_numbers_use_the_numbers():
+def test_constant_bookmark_offset_preserves_the_book_root():
     outline = [("书名", 0, 1), ("1 引言", 1, 2), ("1.1 问题", 2, 3), ("2 理论", 1, 4),
                ("2.1 定义", 2, 5), ("附录", 1, 7)]
     toc = build_toc(pdf(8, outline=outline), "src", llm=None, new_id=id_gen())
-    # unnumbered entries move with the chapters (bookmarked one level down here)
-    assert [s.depth for s in toc.sections] == [0, 0, 1, 0, 1, 0]
-    assert toc.diagnostics
+    assert [s.depth for s in toc.sections] == [0, 1, 2, 1, 2, 1]
+    assert toc.diagnostics == ()
 
 
 def test_bookmark_depths_that_agree_with_the_numbers_are_kept():
@@ -256,7 +326,7 @@ def test_flat_unnumbered_bookmarks_kept_when_the_llm_cannot_help():
                                                                              "More"]
 
 
-# ---- PDFs without bookmarks: sections start at a line (materials 3+4, Task 17) ----
+# ---- PDFs without bookmarks: sections start at a line (materials 3+4) ----
 
 PAPER_TOC = [("前面的内容", 0, 1, 1), ("Abstract", 0, 1, 1), ("1 Introduction", 0, 1, 2),
              ("2 Related Work", 0, 2, 2), ("2.1 Retrieval Practice", 1, 2, 2),
@@ -383,7 +453,7 @@ def test_bookmarks_start_at_the_line_their_title_is_on():
     assert b.text == "〔p.2〕\nB\nbody b"
 
 
-# ---- sources-toc@v3 (spec 2026-10-29-sources-verifiable-extraction §P0-2) ----
+# ---- sources-toc@v3 ----
 
 def _body(n: int, seed: str) -> list[str]:
     """n full-width text lines of a paragraph (the last one short and ending it)."""
@@ -393,7 +463,7 @@ def _body(n: int, seed: str) -> list[str]:
 
 
 def _paper() -> ParsedDoc:
-    """A 13-page paper laid out like the 2026-10-23 live one (llm_8dc9…, recorded in
+    """A 13-page paper laid out like the live one (llm_8dc9…, recorded in
     tests/fixtures/sources/recorded/toc_v2_paper.json): an unnumbered title wrapped over two lines,
     unnumbered section titles in the middle of pages 1, 2 and 4, a running footer with the page
     number, Acknowledgements / References late on page 6, boxes and figures at the end."""

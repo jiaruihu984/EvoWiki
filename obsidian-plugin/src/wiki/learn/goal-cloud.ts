@@ -1,5 +1,5 @@
-import { realId, type Scene } from "../graph-page/scene";
-import { GraphCloud, type GraphCloudHandle, type Hover } from "../graph-page/sigma-cloud";
+import { realId, type Scene } from "../graph/scene";
+import { GraphCloud, type GraphCloudHandle, type Hover } from "../graph/sigma-cloud";
 import type { LearnScene } from "./learn-scene";
 import { learnScene } from "./learn-scene";
 import { bandOf, topRegions } from "./learn-flow";

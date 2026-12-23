@@ -17,13 +17,13 @@ WS_MAX_FILES = 200
 WS_MAX_BYTES = 1 << 20
 WS_ALLOWED = (r"^[a-z0-9_]+\.py$", r"^schema\.json$", r"^examples\.json$", r"^README\.md$")
 CODER_MAX_NUDGES = 2
-GREP_TIMEOUT_S = 0.5               # per line; a model-written regex must not hang the host (spec §10)
-# Repeated-work detector (AWM / ASI; plan P2 T9): read fan-out in successful traces.
+GREP_TIMEOUT_S = 0.5               # per line; a model-written regex must not hang the host
+# Repeated-work detector (AWM / ASI): read fan-out in successful traces.
 DETECT_FANOUT_MIN = 3              # distinct values of one argument of one read tool in one run
 DETECT_RUNS_MIN = 3                # in this many distinct finished runs of the same user and agent
 DETECT_WINDOW_DAYS = 14            # runs started within this many days
 DETECT_SAMPLES_MAX = 6             # newest sample runs turned into examples
-DETECT_RESULT_CHARS = 8000         # = host RPC result clip (T5): a longer result can't be an example
+DETECT_RESULT_CHARS = 8000         # = host RPC result clip: a longer result can't be an example
 ROUND_MAX_PROPOSALS = 2            # propose calls (each one coder run) per forge round
 FIRST_CLASS_MAX = 8                # forged tools offered first-class in a run tool list
 FIND_TOOL_K = 5                    # find_tool returns the top-k by description similarity
@@ -31,7 +31,7 @@ REUSE_SIM = 0.88                   # nearest existing tool at or above this: reu
 REQUEST_TOOL_MAX_PER_RUN = 1       # request_tool forgings per agent run (page write / chat turn)
 HOLDOUT_MIN_EXAMPLES = 2          # fewer examples than this: nothing is held out (LATM validation)
 HOLDOUT_DIVISOR = 3               # hold out max(1, n // HOLDOUT_DIVISOR) examples
-# Host read-only RPC (plan P2 T5): the agent's own read tools a forged tool may call, per agent.
+# Host read-only RPC: the agent's own read tools a forged tool may call, per agent.
 HOST_READ_TOOLS = {"deep": ("read_k", "read_page"),
                    "assistant": ("read_k", "read_page", "search_wiki"),
                    "bot": ()}
@@ -40,7 +40,7 @@ HOST_RESULT_CHARS = 8000           # one host result as the guest sees it
 HOST_ARGS_CHARS = 2000             # one host call's arguments, as JSON
 HOST_TOTAL_WALL_S = 30.0           # all executions of one tool run together
 
-# --- L2 code patches (phase 3) -------------------------------------------------------------
+# --- L2 code patches -------------------------------------------------------------
 L2 = SandboxLimits(wall_s=600.0, fuel=0, memory_bytes=2 << 30, output_bytes=64 << 10)  # fuel unused
 L2_MAX_PROCESSES = 16              # Job Object active-process cap (pytest + git + ruff, no servers)
 L2_CMD_WALL_S = 600.0              # one run_cmd / one SWE pytest run

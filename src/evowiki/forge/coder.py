@@ -1,4 +1,4 @@
-"""The coding agent of the tool forge (design 2026-10-22 §4, plan T6): an `AgentSpec("forge")` on
+"""The coding agent of the tool forge: an `AgentSpec("forge")` on
 the shared `agent.loop.run_loop` with the Claude-Code-style workspace tools of `coding_tools`.
 LATM maker practice: the examples from the evidence are given up front and the agent writes the
 tests from them first. The coder's own claims are never trusted: `build` re-runs everything.

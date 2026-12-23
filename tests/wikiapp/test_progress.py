@@ -1,5 +1,5 @@
 """One source of progress (usability reset item 1, wikiapp.progress): page states, a goal done only
-when every block is, 今天 and the end of a page agree. Acceptance cases from the 2026-10-27 Codex
+when every block is, 今天 and the end of a page agree. Acceptance cases from the Codex
 audits: U2, D04, D05, D22, D25, D38–D40. Scripted LLM only."""
 
 from datetime import timedelta
@@ -14,13 +14,16 @@ from evowiki.goals.path_edit import MoveEdit
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp import progress
 from evowiki.wikiapp.events import PageSaved, PagesTrashed, WikiEvent, WritingMark
-from evowiki.wikiapp.goal import _taught, create_goal_from_blocks, enter_region, stop_draft
+from evowiki.wikiapp.goal.blocks import create_goal_from_blocks
+from evowiki.wikiapp.goal.common import _taught
+from evowiki.wikiapp.goal.lifecycle import stop_draft
+from evowiki.wikiapp.goal.planning import enter_region
 from evowiki.wikiapp.kwrite import observation_events, page_spec
 from evowiki.wikiapp.page import mark_done
 from evowiki.wikiapp.page_run_store import PageRunRow
-from evowiki.wikiapp.path_edits import commit_path_edit
-from evowiki.wikiapp.paths import next_path_page, path_page_done
+from evowiki.wikiapp.paths import next_path_page
 from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict
+from tests.wikiapp.drive import commit_path_edit, path_page_done
 from tests.wikiapp.goal_script import auto_probe, push_no_question, push_pages
 from tests.wikiapp.script import Script
 from tests.wikiapp.test_goal import NOW, Ids
@@ -79,7 +82,7 @@ def goal6(env):
 
 
 def enter(env, map_id, region, *pages):
-    """Enters a block and opens the point the pages are for (spec 2026-10-28: entering splits one
+    """Enters a block and opens the point the pages are for (entering splits one
     level and plans nothing; opening a point plans its path). The block splits into the pages'
     concepts (plus one part K shows known when there is only one: a split needs 2 parts); the
     last concept needs the others first, so opening it plans ONE path over all of them, hung on
@@ -264,7 +267,7 @@ def test_a_failed_rewrite_keeps_the_written_page_readable(env):
 
 
 def test_t3_a_page_being_written_is_not_taught_read_or_done(env):
-    """Stage 4 T3: a run commits the outline and each section as it writes them, under a
+    """a run commits the outline and each section as it writes them, under a
     WritingMark. Until its final commit the page is writing or failed, never
     taught, finishable or mastered, and the next step stays on it."""
     repo, _, ids = env

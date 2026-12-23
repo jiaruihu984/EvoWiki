@@ -7,7 +7,6 @@ import { type NoteLocator, WikiController } from "./controller";
 import { FakeWikiApi } from "./fake";
 import { DEFAULT_BOT_SETTINGS } from "./fixtures";
 import type { HandEditPlan, NoteSync, SyncResult, WikiNoteInput } from "./note-port";
-import { IDK } from "./schema";
 import type { SourcePort } from "./sources/ports";
 import type { PageView } from "./state";
 import { PageNotWritten } from "./controller/learn";
@@ -92,7 +91,8 @@ export interface Setup {
 export function setup(o: { api?: FakeWikiApi; demo?: boolean; configured?: boolean; delayMs?: number;
   noteChanges?: WikiControllerDeps["noteChanges"];
   assets?: { retrieveAll(ids: readonly string[]): Promise<void> }; learnNew?: (topic: string, start?: boolean) => void; sourcePort?: SourcePort; blockEventStore?: WikiControllerDeps["blockEventStore"]; blockProgressStore?: WikiControllerDeps["blockProgressStore"];
-  decisions?: WikiControllerDeps["decisions"]; continueGoal?: WikiControllerDeps["continueGoal"]; resolveMemoryConflicts?: () => void; profileChanged?: () => void } = {}): Setup {
+  decisions?: WikiControllerDeps["decisions"]; continueGoal?: WikiControllerDeps["continueGoal"];
+  memory?: WikiControllerDeps["memory"]; syncMemoryFiles?: WikiControllerDeps["syncMemoryFiles"]; openMemoryFile?: WikiControllerDeps["openMemoryFile"]; editMemory?: WikiControllerDeps["editMemory"]; readLegacyProfile?: WikiControllerDeps["readLegacyProfile"]; } = {}): Setup {
   const api = o.api ?? new FakeWikiApi({ delayMs: o.delayMs ?? 0, bot: { settings: { ...structuredClone(DEFAULT_BOT_SETTINGS), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } } });
   const conn = new FakeConn();
   const sync = new RecSync();
@@ -124,8 +124,11 @@ export function setup(o: { api?: FakeWikiApi; demo?: boolean; configured?: boole
     ...(o.sourcePort ? { sourcePort: o.sourcePort } : {}),
     ...(o.decisions ? { decisions: o.decisions } : {}),
     ...(o.continueGoal ? { continueGoal: o.continueGoal } : {}),
-    ...(o.resolveMemoryConflicts ? { resolveMemoryConflicts: o.resolveMemoryConflicts } : {}),
-    ...(o.profileChanged ? { profileChanged: o.profileChanged } : {}),
+    ...(o.memory ? { memory: o.memory } : {}),
+    ...(o.syncMemoryFiles ? { syncMemoryFiles: o.syncMemoryFiles } : {}),
+    ...(o.openMemoryFile ? { openMemoryFile: o.openMemoryFile } : {}),
+    ...(o.editMemory ? { editMemory: o.editMemory } : {}),
+    ...(o.readLegacyProfile ? { readLegacyProfile: o.readLegacyProfile } : {}),
     learnNew: o.learnNew ?? ((t) => { learned.push(t); }),
   });
   apis.set(c, api);
@@ -165,6 +168,6 @@ export async function newGoal(c: WikiController, goal: string): Promise<void> {
   if (api === undefined) throw new Error("newGoal takes a controller made by setup()");
   const d = api.__goal(goal);
   if (d.path_id !== null) { await c.openPath(d.path_id); await c.reloadCatalog(); return; }
-  const pageId = d.draft_id !== null ? (await api.answerDraft(d.draft_id, { answers: [IDK, 0, 1], skip: false })).page_id : d.page_id;
+  const pageId = d.draft_id !== null ? (await api.stopDraft(d.draft_id)).page_id : d.page_id;
   try { await c.learnWritePage(pageId ?? "", d.title, goal.trim()); } catch (e) { if (!(e instanceof PageNotWritten)) throw e; }
 }

@@ -18,7 +18,7 @@ import { changeKey } from "./change-rows";
 import type { BotAction, BotSettings, PauseUntil, Reaction, SettingsPatch, SourceReviseOut, SuggestionOut } from "./bot-schema";
 import { pendingBotDraft, reviseProgress, type BotSlot } from "./bot-state";
 
-export interface BotHost {
+interface BotHost {
   api: WikiApi;
   get(): WikiState;
   patch(p: Partial<WikiState>): void;
@@ -30,7 +30,9 @@ export interface BotHost {
   /** 查看: 个性化 · 活动记录, then the row `[data-chg=key]` scrolled into view with the ants frame. */
   showChange(key: string): void;
   /** A page's materials draft: the page in review mode at its first marked section. */
-  openRevise(pageId: string): void;
+  openRevise(pageId: string, actionId?: string): void;
+  /** A ledger row was decided here: what a decision changes elsewhere (the notes' files, the conflicts) is read again like after a chat card's decision. */
+  decided?(): void;
   /** Opens the page's note (resolves once it is open, or not). */
   openWikiPage(id: string): Promise<void>;
   openPath(id: string): Promise<void> | void;
@@ -41,14 +43,14 @@ export interface BotHost {
   askAssistant(text: string, pageId?: string): void;
   /** 个性化 is the tab on screen (the live writing status is read only then). */
   engineShown(): boolean;
+  /** 今天 is on screen now: a list read then is one the user sees. */
+  todayShown(): boolean;
   /** Paints the running writes' status and cost into the 最近做了什么 rows in place (no redraw). */
   paintWrites(writes: ReadonlyMap<string, WriteOut>): void;
   /** The writes watcher: its clock reads the rows' writes, from its own read of the live writes when it has them. */
   writes?: WritesFeed;
   /** Re-read 个性化 · 活动记录 (a decided action may have rolled a change row back). */
   reloadRsi(): Promise<void> | void;
-  /** A decided action may have written 我的背景 (a fact he said about himself, a rule): the note follows. */
-  profileChanged(): void;
 }
 
 /** While a visible write row is running, its write is read this often (ms); after a failed read, this late. */
@@ -56,7 +58,7 @@ export const WRITES_POLL_MS = 1100;
 const REVISE_POLL_MS = 1500;
 const WRITES_RETRY_MS = 5000;
 
-export type WhyQuery = { triggerId: string } | { suggestionId: string };
+type WhyQuery = { triggerId: string } | { suggestionId: string };
 /** The local review card's key (a suggestion id otherwise). */
 export const REVIEW_KEY = "review";
 
@@ -116,9 +118,10 @@ export class BotController {
     if (!this.canRead()) { if (this.host.configured()) this.missed = true; return; }
     this.missed = false;
     const seq = ++this.seq.today;
+    const seen = this.host.todayShown();
     const today = async (): Promise<void> => {
       try {
-        const [all, reminder] = await this.host.call(() => Promise.all([this.host.api.botSuggestions("today"), this.host.api.botReviewReminder()]));
+        const [all, reminder] = await this.host.call(() => Promise.all([this.host.api.botSuggestions("today", undefined, seen), this.host.api.botReviewReminder()]));
         const list = all.filter(shown);
         if (seq !== this.seq.today) return;
         const ids = new Set(list.map((s) => s.suggestion_id));
@@ -129,6 +132,12 @@ export class BotController {
     };
     // The 助手 chips are gated by the settings (kinds.chat, page_cap): read them here too while not loaded.
     await Promise.all([today(), this.loadActions(), ...(this.slot.settings.kind === "ready" ? [] : [this.readSettings()])]);
+  }
+
+  /** 今天 is on screen: cards only read in the background so far are read again, as seen. */
+  async lookedAt(): Promise<void> {
+    const t = this.slot.today;
+    if (t.kind === "ready" && t.value.some((s) => s.status === "pending") && this.host.todayShown()) await this.refresh();
   }
 
   /** A failed read of a live draft ends the progress display and offers the Today retry. */
@@ -291,7 +300,7 @@ export class BotController {
     const first = b === undefined ? key : reviseProgress(b, acts).firstWait;     // no batch: the key is the draft's own row
     const act = first === undefined ? undefined : acts.find((a) => a.action_id === first);
     const pid = act?.revise?.page_id || act?.page_id || "";
-    if (pid !== "") this.host.openRevise(pid);
+    if (pid !== "") this.host.openRevise(pid, act?.action_id);
   }
 
   /** Background reads keep ready settings. Explicit reads in Settings show loading, then the value or the error. */
@@ -565,7 +574,7 @@ export class BotController {
         const a = await this.host.call(() => this.host.api.botDecide(id, op, expectedHash));
         this.host.notice(op === "approve" ? BOT_COPY.approved(a.detail) : op === "reject" ? BOT_COPY.rejected
           : a.kind === "bot_write" ? BOT_COPY.writeUndone : BOT_COPY.undone);
-        this.host.profileChanged();
+        this.host.decided?.();
       } catch (e) {
         this.host.notice(decideErrorText(e));
       }

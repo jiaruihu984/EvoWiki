@@ -19,7 +19,7 @@ it("settings copy is Chinese with no research-stage wording", () => {
 
 it("the account words: no 'create it in the web app' message (unknown users are registered); a failed registration names the id", () => {
   expect(Object.keys(COPY).sort()).toEqual(["dataUnreadable", "offline", "registerFailed"]);
-  expect(COPY.registerFailed("jerry", "boom")).toBe("未能在 EvoWiki 中创建 jerry：boom");
+  expect(COPY.registerFailed("robin", "boom")).toBe("未能在 EvoWiki 中创建 robin：boom");
 });
 
 it("settings copy has no English command names (only product names and 'id'); no 旧版 toggle any more (其他 now holds the connection)", () => {

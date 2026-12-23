@@ -9,6 +9,7 @@ from evowiki.sources.fetch_url import (
     UrlBlocked,
     UrlFetcher,
 )
+from evowiki.sources.images import check_image
 from evowiki.sources.models import SourceKind
 from evowiki.sources.parse_other import (
     MSG_EMPTY,
@@ -29,7 +30,7 @@ _FETCH_MESSAGES = {"timeout": "打开该网址超时，请检查网络后重试�
                    "refused": "该网站拒绝了访问，请粘贴正文",
                    "unsupported": "不支持该网址的内容类型，请粘贴正文"}
 _OFFICE = ("pptx", "docx", "xlsx")
-_IMAGE_MAGIC = (b"\x89PNG", b"\xff\xd8\xff", b"RIFF")
+
 
 
 def detect_kind(filename: str, data: bytes) -> SourceKind:
@@ -54,8 +55,7 @@ def parse_bytes(kind: SourceKind, data: bytes, *, title_hint: str) -> ParsedDoc:
     if kind in ("md", "text"):
         return parse_plain(decode_text(data), kind, title_hint=title_hint)
     if kind == "image":
-        if not data.startswith(_IMAGE_MAGIC):
-            raise ParseError("无法打开该图片文件，可能已损坏")
+        check_image(data)
         return parse_image(title_hint)
     raise ParseError("不支持该资料类型")
 

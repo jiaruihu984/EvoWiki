@@ -64,6 +64,7 @@ class SourceMatchFact:
     source_id: str
     title: str                           # the material's title (untrusted text)
     pages: tuple[tuple[str, str], ...]   # (page_id, page title), at most 3
+    page_id: str | None = None           # the later match of this one new page (`SourceMatched.page_id`)
 
 
 @dataclass(frozen=True)
@@ -119,7 +120,7 @@ class StuckPage:
 @dataclass(frozen=True)
 class GoalWeek:
     """What the weekly goal review reads of one active (unfinished, not parked) learning path, over
-    the 7 local days before the review (B5 spec §1.2). All deterministic facts, no LLM. JSON-able
+    the 7 local days before the review. All deterministic facts, no LLM. JSON-able
     (`dataclasses.asdict`): stored as the week's snapshot."""
     path_id: str
     title: str
@@ -139,7 +140,7 @@ class GoalWeek:
     known_share: float | None        # remaining pages' cells already known (None: no cells)
     idle_declines: int               # goal_idle cards of this goal declined in the last 30 days
     days_since_open: int             # since a path page was last opened (or the path was made)
-    reading_seconds: int | None      # this week on the path's pages; None: unknown (§1.6)
+    reading_seconds: int | None      # this week on the path's pages; None: unknown
     stuck: StuckPage | None          # the unfinished page read longest this week (when known)
     last_week: dict | None = None    # the previous review's snapshot of this path
 
@@ -153,7 +154,12 @@ class PageFacts:
 
 
 def question_key(evidence_ref: str) -> str:
-    """The stable key of the question an answer's evidence reference is about."""
+    """The stable key of the question an answer's evidence reference is about. A review of a
+    page section's check is that check (`check:{page}:{sid}`), so either answer clears the other."""
+    if evidence_ref.startswith("review:"):
+        parts = evidence_ref.split(":")
+        if len(parts) >= 4 and "-" not in (parts[1], parts[2]):
+            return f"check:{parts[1]}:{parts[2]}"
     if evidence_ref.startswith(("review:", "block:")):
         head, sep, _ = evidence_ref.rpartition(":")
         return head if sep else evidence_ref

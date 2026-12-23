@@ -1,4 +1,4 @@
-/** The personal sidebar contains only preferences, pending preferences, activity and sources. */
+/** The personal sidebar contains only memory, activity and sources. */
 import type { WikiActions } from "./actions";
 import { renderPersonal } from "./render-personal";
 import { sideBody, statusLines } from "./render-today";

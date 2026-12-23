@@ -12,7 +12,7 @@ create trigger rsi_policy_version_append_only before update or delete on rsi_pol
 create trigger rsi_policy_version_no_truncate before truncate on rsi_policy_version
   for each statement execute function evowiki_forbid_mutation();
 
--- Patches (mutable: status moves through the §7.5 lifecycle). body = the whole Patch.
+-- Patches (mutable: status moves through the lifecycle). body = the whole Patch.
 -- updated_at is nullable: PatchRecord.updated_at is None until the first gate/status update.
 create table rsi_patch (
   patch_id           text primary key,
@@ -28,7 +28,7 @@ create table rsi_patch (
 );
 create index rsi_patch_user on rsi_patch (user_id, created_at);
 
--- Patch Memory (§7.6): one row per closed patch; online counts decay, so rows are upserted.
+-- Patch Memory: one row per closed patch; online counts decay, so rows are upserted.
 -- entry = the whole PatchMemoryEntry. Track B rows: direction 0, from/to null.
 create table rsi_memory (
   patch_id           text primary key,

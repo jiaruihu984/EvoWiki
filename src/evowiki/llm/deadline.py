@@ -269,11 +269,18 @@ def call_with_deadline[T](fn: Callable[[], T], seconds: float, abort: Callable[[
 
 def call_with_watchdog[T](fn: Callable[[], T], seconds: float, abort: Callable[[], None],
                           progress: Progress, *, grace: float = ABORT_GRACE_S,
-                          poll: float = POLL_S) -> T:
-    """As call_with_deadline, but the bound is `seconds` with no progress: from the start until
-    the first beat, then from each beat to the next. Past it: abort and raise NoProgress. A
-    cancellation (`cancel_requested`, looked at every `poll`) aborts and raises RequestCancelled."""
+                          poll: float = POLL_S, first_byte_s: float | None = None,
+                          total_s: float | None = None) -> T:
+    """As call_with_deadline, with layered streaming bounds:
+    - `first_byte_s` (defaults to `seconds`): max wait before the first beat (`NoProgress(started=False)`).
+    - `seconds`: max idle wait between consecutive beats once streaming started (`NoProgress(started=True)`).
+    - `total_s` (optional): overall wall-clock ceiling across the whole stream (`DeadlineExceeded`).
+    Cancellation (`cancel_requested`, polled every `poll`) aborts and raises `RequestCancelled`."""
     _positive(seconds)
+    fb = seconds if first_byte_s is None else first_byte_s
+    _positive(fb)
+    if total_s is not None:
+        _positive(total_s)
     clock = progress.clock
     start = clock()          # before the worker starts
 
@@ -281,11 +288,20 @@ def call_with_watchdog[T](fn: Callable[[], T], seconds: float, abort: Callable[[
         while True:
             if cancel_requested():
                 return RequestCancelled()
+            now = clock()
             last = progress.last
-            left = (start if last is None else last) + seconds - clock()
-            if left <= 0:
-                return NoProgress(seconds, started=last is not None)
-            if done.wait(min(left, poll)):
+            if total_s is not None and start + total_s - now <= 0:
+                return DeadlineExceeded(total_s)
+            if last is None:
+                idle_left = start + fb - now
+                if idle_left <= 0:
+                    return NoProgress(fb, started=False)
+            else:
+                idle_left = last + seconds - now
+                if idle_left <= 0:
+                    return NoProgress(seconds, started=True)
+            wait_s = idle_left if total_s is None else min(idle_left, start + total_s - now)
+            if done.wait(min(wait_s, poll)):
                 return None
 
     return _supervised(fn, abort, grace, expired)
@@ -353,23 +369,24 @@ def _supervised[T](fn: Callable[[], T], abort: Callable[[], None], grace: float,
 
 def bounded_sdk_call[T](client: Any, call: Callable[[Any], T], seconds: float,
                         http_client_factory: HttpClientFactory | None,
-                        progress: Progress | None = None) -> T:
+                        progress: Progress | None = None, *,
+                        first_byte_s: float | None = None,
+                        total_s: float | None = None) -> T:
     """call(sdk_client) under a total deadline of `seconds`, or, with `progress` (a streamed
-    request whose reader beats it), under the no-progress watchdog of `seconds`. With a factory
-    and an SDK client that has `with_options`, the request runs on its own HTTP client with SDK
-    retries off (max_retries=0: one HTTP attempt per call); the abort closes that client, and it
-    is closed after every call."""
+    request whose reader beats it), under layered first-byte / idle / total watchdog bounds."""
     switch = AbortSwitch()
     http = None
     bound = client
+    http_timeout = seconds if first_byte_s is None else max(seconds, first_byte_s)
     if http_client_factory is not None and hasattr(client, "with_options"):
-        http = http_client_factory(seconds, switch.event_hooks())
+        http = http_client_factory(http_timeout, switch.event_hooks())
         switch.on_abort(http.close)
         bound = client.with_options(http_client=http, max_retries=0)
     try:
         if progress is None:
             return call_with_deadline(lambda: call(bound), seconds, switch.abort)
-        return call_with_watchdog(lambda: call(bound), seconds, switch.abort, progress)
+        return call_with_watchdog(lambda: call(bound), seconds, switch.abort, progress,
+                                  first_byte_s=first_byte_s, total_s=total_s)
     finally:
         if http is not None and not switch.aborted:
             http.close()

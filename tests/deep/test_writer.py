@@ -1,16 +1,14 @@
-"""The single page writer (2026-10-10): a page written from its outline (every non-check section required,
-streamed through `on_change`), the writer fallback (Claude → DeepSeek in the same workspace, reported),
-cancel, and budget errors that never fall back. Scripted gateways only."""
+"""The single page writer: a page written from its outline (every non-check section required,
+streamed through `on_change`), explicit fail-closed on provider unavailability (no silent cross-vendor
+fallback, R4-05), cancel, and budget errors. Scripted gateways only."""
 
 from threading import Event
 
 import pytest
 
-from evowiki.deep.agent import RESUME_NOTE
 from evowiki.deep.writer import PageWriter, WriteFailed
 from evowiki.goals.fold import Page, states_for
-from evowiki.llm.models import GatewayConfig, ModelRef
-from evowiki.llm.providers import ProviderTransientError
+from evowiki.llm.providers.base import ProviderTransientError
 from evowiki.llm.usage import BudgetExceededError
 from evowiki.wikiapp.refine_apply import refine_input, stream_body
 from evowiki.wikiapp.refine_spec import WikiSpecSource
@@ -20,9 +18,6 @@ from tests.deep.test_evoui_parity import BASE as BLOCK
 from tests.wikiapp.script import Script
 from tests.wikiapp.test_goal import NOW, Ids
 from tests.wikiapp.test_page import organized
-
-DEEPSEEK = ModelRef(provider="deepseek", model="deepseek-v4-pro")
-FALLBACK = GatewayConfig(generator=DEEPSEEK, verifier=DEEPSEEK, allow_single_provider=True)
 
 
 @pytest.fixture
@@ -39,12 +34,8 @@ def outline_input(env, pid):
     return refine_input(snap, pid, NOW, WikiSpecSource(env[0]), page=fresh, mode="page")
 
 
-def writer(ds: DeepScript, fallback=None, meter=None) -> PageWriter:
-    llm = ds.llm(meter)
-    if fallback is not None:
-        from dataclasses import replace
-        llm = replace(llm, fallback=fallback)
-    return PageWriter(llm=llm, checker=FakeChecker(), library=library())
+def writer(ds: DeepScript, meter=None) -> PageWriter:
+    return PageWriter(llm=ds.llm(meter), checker=FakeChecker(), library=library())
 
 
 def write_all(i: int = 1) -> list[dict]:
@@ -104,7 +95,7 @@ def test_three_identical_finish_failures_end_the_round(env):
         turn(finish(5)),
         turn(section("s3", role="recap", depth="quick"), finish(6)))   # the next round
 
-    result = writer(ds, FALLBACK).write(outline_input(env, pid))
+    result = writer(ds).write(outline_input(env, pid))
 
     assert result.outcome.rounds == 2 and ds.pending() == {}
     assert [s.section_id for s in result.outcome.draft.sections] == ["s1", "s2", "s3"]
@@ -122,26 +113,21 @@ def test_read_page_shows_what_the_writer_just_wrote(env):
 
 
 @pytest.mark.usefixtures("no_transient_retry")
-def test_unavailable_primary_falls_back_in_the_same_workspace(env):
+def test_unavailable_primary_fails_closed_without_silent_fallback(env):
+    """R4-05: transient failure mid-page fails closed without silently switching providers."""
     pid = organized(env)
     notes = []
     ds = DeepScript().plan().write(
         turn(section("s1", role="organizer", depth="quick")),
-        ProviderTransientError("429 rate limited"),          # Claude goes away mid-page
-        turn(section("s2")), turn(section("s3", role="recap", depth="quick")), turn(finish()))
-    res = writer(ds, FALLBACK).write(outline_input(env, pid),
-                                     on_writer=lambda m, fb, why: notes.append((m, fb, why)))
-    assert [s.section_id for s in res.outcome.draft.sections] == ["s1", "s2", "s3"]
-    assert notes[0] == ("anthropic:claude-sonnet-5-5", False, "")
-    assert notes[1][:2] == ("deepseek:deepseek-v4-pro", True) and "429" in notes[1][2]
-    assert res.model == "deepseek:deepseek-v4-pro" and "429" in res.fallback_reason
+        ProviderTransientError("429 rate limited"))          # Claude goes away mid-page
+    with pytest.raises(WriteFailed) as exc:
+        writer(ds).write(outline_input(env, pid),
+                         on_writer=lambda m, fb, why: notes.append((m, fb, why)))
+    assert exc.value.failure == "llm_unavailable"
+    assert exc.value.model == "anthropic:claude-sonnet-5-5"
+    assert notes == [("anthropic:claude-sonnet-5-5", False, "")]
     served = [p for p, purpose in ds.served if purpose == "deep.write"]
-    # plan_page and s1 on Claude, the 429, then DeepSeek in the same workspace (plan kept)
-    assert served[:3] == ["anthropic"] * 3 and set(served[3:]) == {"deepseek"}
-    resumed = [r for r in ds.requests if r.purpose == "deep.write"][3].messages[0].text
-    assert "规划（已定，按它写）" in resumed and "先调用 plan_page" not in resumed
-    assert RESUME_NOTE in resumed and "s1 精修正文" in resumed   # the draft is shown again
-    assert "EvoUI 索引" in resumed
+    assert served == ["anthropic", "anthropic", "anthropic"]
 
 
 @pytest.mark.usefixtures("no_transient_retry")
@@ -164,7 +150,7 @@ def test_budget_never_falls_back(env):
             raise AssertionError("nothing may be billed")
     ds = DeepScript()
     with pytest.raises(WriteFailed) as e:
-        writer(ds, FALLBACK, meter=Spent()).write(outline_input(env, pid))
+        writer(ds, meter=Spent()).write(outline_input(env, pid))
     assert e.value.failure == "budget_exceeded" and ds.served == []
 
 

@@ -15,7 +15,7 @@ default is calibrated on them and a global move (slip, guess, a test weight) pay
 there. Measured margins (seeds 0–4, mean log-loss gain vs the default, single-path moves to the
 bounds and half-way): overconfident_self best = self → 0 (≈0.10–0.13; next slip → 0.3 ≈0.06–0.08);
 forgetting_fast: forgetting_scale → 0.5 gains ≈0.006–0.015 (seeds 0–2), monotone in the scale,
-but it is no longer the best single path: K's memory is FSRS (belief/memory.py, 2026-10-24), whose
+but it is no longer the best single path: K's memory is FSRS (belief/memory.py), whose
 power-law curve is flat over 10–40 days and whose per-cell stability already drops on every miss,
 so a 0.5–2× stretch moves predicted recall little and slip → 0.3 / start_known → 0.05 explain the
 misses as well (≈0.02). Under the old exponential model it was ≈0.06–0.08. calibrated: every

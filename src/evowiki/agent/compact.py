@@ -64,6 +64,86 @@ def overflow_drop(turn_tokens: Sequence[int], summary_tokens: int, policy: Compa
     return n
 
 
+def adaptive_policy(
+    *,
+    context_window: int | None = None,
+    output_reserve: int = 4_000,
+    tool_overhead: int = 2_000,
+    image_overhead: int = 0,
+    soft_default: int = 16_000,
+    hard_default: int = 30_000,
+    keep_turns: int = 4,
+    summary_max_tokens: int = 4_000,
+) -> CompactPolicy:
+    """Build a dynamic soft/hard compaction policy: defaults to 16k/30k with keep_turns=4,
+    scaling down proportionally for smaller model `context_window` after reserving output, tool,
+    and image token overhead while guaranteeing `soft < hard` and `hard >= soft + summary_max_tokens`."""
+    if context_window is None:
+        soft = soft_default
+        hard = max(hard_default, soft + summary_max_tokens)
+        eff_summary = summary_max_tokens
+    else:
+        usable = max(1_600, context_window - max(0, output_reserve) - max(0, tool_overhead) - max(0, image_overhead))
+        hard = min(hard_default, max(1_200, int(usable * 0.85)))
+        eff_summary = min(summary_max_tokens, max(200, hard // 4))
+        max_soft = max(400, hard - eff_summary)
+        soft = min(soft_default, max_soft, max(400, int(usable * 0.50)))
+        if soft >= hard:
+            soft = max(200, hard - eff_summary)
+            if soft >= hard:
+                eff_summary = max(100, hard // 5)
+                soft = max(100, hard - eff_summary)
+    keep_budget = min(soft, max(200, int(soft * 0.75)))
+    return CompactPolicy(
+        history_budget=soft,
+        keep_turns=max(1, keep_turns),
+        keep_budget=keep_budget,
+        hard_cap=hard,
+        summary_max_tokens=eff_summary,
+    )
+
+
+def policy_for_window(
+    policy: CompactPolicy,
+    context_window: int | None,
+    *,
+    output_reserve: int = 4_000,
+    tool_overhead: int = 2_000,
+    image_overhead: int = 0,
+) -> CompactPolicy:
+    """Scale `policy` down dynamically via `adaptive_policy` when the active model's
+    `context_window` is smaller than `policy` expects; keep already-tighter policies intact."""
+    if context_window is None:
+        return policy
+    scaled = adaptive_policy(
+        context_window=context_window,
+        output_reserve=output_reserve,
+        tool_overhead=tool_overhead,
+        image_overhead=image_overhead,
+        soft_default=policy.history_budget,
+        hard_default=policy.hard_cap,
+        keep_turns=policy.keep_turns,
+        summary_max_tokens=policy.summary_max_tokens,
+    )
+    if (
+        policy.hard_cap <= scaled.hard_cap
+        and policy.history_budget <= scaled.history_budget
+        and policy.summary_max_tokens <= scaled.summary_max_tokens
+    ):
+        return policy
+    keep_budget = min(policy.keep_budget, scaled.keep_budget, scaled.history_budget)
+    return CompactPolicy(
+        history_budget=scaled.history_budget,
+        keep_turns=scaled.keep_turns,
+        keep_budget=keep_budget,
+        hard_cap=scaled.hard_cap,
+        summary_max_tokens=scaled.summary_max_tokens,
+    )
+
+
+ASYNC_DEFAULT_POLICY = adaptive_policy()
+
+
 def tool_pairs_intact(messages: Sequence[ChatMessage]) -> bool:
     """Whether every tool call is answered exactly once, right after the assistant message that made
     it, and no tool result stands without its call — what the provider APIs require of a history."""

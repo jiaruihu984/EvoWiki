@@ -3,10 +3,12 @@ from datetime import timedelta
 import pytest
 
 from evowiki.conversation.session import (
+    OMITTED_TEXT,
     EntryConflict,
     MemorySessionStore,
     SessionInfo,
     fold,
+    omitted_text,
     session_out,
 )
 from evowiki.conversation.summary import render_handoff
@@ -134,7 +136,7 @@ def test_assistant_message_replays_the_turns_stored_tool_calls():
 
 def test_a_restored_remember_about_me_row_says_what_happened_to_the_fact():
     """The quiet row's label depends on its ledger card (logged as `quiet_action`): a restored
-    session labelled a kept fact 「仅本次生效，未记入档案」 (stage3 walk check 13)."""
+    session labelled a kept fact 「仅本次生效，未记入档案」 (walk check 13)."""
     store = run(MemorySessionStore())
     a = lambda i, t, p: store.append("s1", f"e{i}", t, p, T0 + timedelta(seconds=i))
     card = {"action_id": "act_1", "kind": "profile_fact", "title": "记下了：护士",
@@ -246,6 +248,47 @@ def test_omitted_compaction_is_a_visible_notice_and_keeps_the_summary():
     assert notice.role == "assistant" and notice.text == "更早的 2 轮对话已省略（摘要生成失败）"
     assert notice.message_id.startswith("omit_")
     assert session_out(st).messages[-1] == notice
+
+
+def test_omitted_compaction_respects_language_and_hides_raw_call_tool_entries():
+    assert omitted_text(2, "zh") == OMITTED_TEXT.format(n=2) == "更早的 2 轮对话已省略（摘要生成失败）"
+    assert omitted_text(1, "en") == "1 earlier turn omitted (summary generation failed)"
+    assert omitted_text(3, "en") == "3 earlier turns omitted (summary generation failed)"
+
+    store = MemorySessionStore()
+    store.create(INFO)
+    entries = [
+        *_turn(1),
+        *_turn(2),
+        ("compaction", {**V7, "first_kept": "m2", "omitted": 1, "reason": "summary_failed"}),
+        ("user", {"message_id": "m3", "text": "问三", "selection": None}),
+        ("tool", {"message_id": "m3", "call_id": "ct1", "name": "call_tool", "effect": "read",
+                  "args": {"name": "read_page", "arguments": "{bad"}, "ok": False,
+                  "content": "arguments 不是合法的 JSON 对象", "sources": []}),
+        ("assistant", {"message_id": "a3", "text": "答三", "sources": [], "proposals": [],
+                       "tool_calls": 1, "llm_calls": 1}),
+        ("compaction", {**V7, "first_kept": "m3", "omitted": 2, "reason": "summary_failed"}),
+    ]
+    for n, (type_, p) in enumerate(entries, start=1):
+        store.append("s1", f"e{n}", type_, p, T0 + timedelta(seconds=n))
+
+    st_en = fold(INFO, store.entries("s1"), language="en")
+    omits_en = [m.text for m in st_en.messages if m.message_id.startswith("omit_")]
+    assert omits_en == [
+        "1 earlier turn omitted (summary generation failed)",
+        "2 earlier turns omitted (summary generation failed)",
+    ]
+    assert all(not any("\u4e00" <= c <= "\u9fff" for c in txt) for txt in omits_en)
+    # Raw unresolved call_tool row is hidden on restore
+    a3 = next(m for m in st_en.messages if m.message_id == "a3")
+    assert a3.tools == ()
+
+    st_zh = fold(INFO, store.entries("s1"), language="zh")
+    omits_zh = [m.text for m in st_zh.messages if m.message_id.startswith("omit_")]
+    assert omits_zh == [
+        "更早的 1 轮对话已省略（摘要生成失败）",
+        "更早的 2 轮对话已省略（摘要生成失败）",
+    ]
 
 
 def test_recent_sessions_newest_first_by_page_and_exclude():

@@ -96,7 +96,7 @@ describe("pin / fold", () => {
 });
 
 describe("check", () => {
-  it("answer: POST checks → local answer, no verdict line (user review) → GET page + catalog; again sends nothing", async () => {
+  it("answer: POST checks → local answer, no verdict line → GET page + catalog; again sends nothing", async () => {
     const { api, sync, c } = setup();
     await firstPage(c);
     const n = api.calls.length;
@@ -162,7 +162,7 @@ describe("rewrite", () => {
     expect(c.state.busy).toBeNull();
   });
 
-  it("single-flight: while a write runs, every other page action sends nothing", async () => {
+  it("single-flight: while a write runs, other edits are blocked but a check can be submitted", async () => {
     const { api, c } = setup({ delayMs: 15 });
     await firstPage(c);
     const p = c.organize();
@@ -170,8 +170,9 @@ describe("rewrite", () => {
     const n = api.calls.length;
     await Promise.all([c.know("s3"), c.toggleFold("s3"), c.togglePin("s3"),
       c.answerCheck("s5", 1), c.done(), c.expand(), c.retry({ kind: "organize" })]);
-    expect(api.calls.length).toBe(n);
+    expect(api.calls.slice(n).map((x) => x.method)).toEqual(["answerCheck", "catalog", "kGrid"]);
     await p;
+    expect(view(c).page.sections.find((s) => s.id === "s5")?.check?.answered).toBe(1);
   });
 });
 
@@ -249,7 +250,7 @@ describe("guards", () => {
   it("an unorganized page: page actions send nothing", async () => {
     const { api, c } = setup();
     const d = api.__goal("g");
-    await api.answerDraft(d.draft_id ?? "", { answers: null, skip: true });
+    await api.stopDraft(d.draft_id ?? "");
     await c.openWikiPage("p1");
     const n = api.calls.length;
     await Promise.all([c.know("s1"), c.toggleFold("s3"), c.togglePin("s1"), c.answerCheck("s5", 1), c.done(), c.expand()]);

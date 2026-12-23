@@ -1,4 +1,4 @@
-"""`finish` carries the page's series update (plan B2): stored on the workspace, handed out on the
+"""`finish` carries the page's series update: stored on the workspace, handed out on the
 outcome, refused (draft not frozen) when a field breaks the limits. Scripted gateways only."""
 
 from evowiki.deep.writer import PageWriter

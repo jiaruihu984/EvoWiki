@@ -296,7 +296,7 @@ VALID: dict[str, object] = {
     "flashcards 40 cards": with_fc(cards=[{"front": f"f{i}", "back": f"b{i}"} for i in range(40)]),
     "flashcards shuffle true": with_fc(shuffle=True),
     "flashcards with an id": with_fc(id="q-x"),
-    # ---- Task 5a: reveal, animate, transition, celebrate, timer, player ----
+    # ---- reveal, animate, transition, celebrate, timer, player ----
     "reveal (click by default)": add(rv()),
     "reveal click spelled out, label template": add(rv(mode="click", label="看答案（{deg}°）")),
     "reveal steps with an id": add(rv(mode="steps", id="why", children=[T, T, {"kind": "math", "tex": "x^2"}])),
@@ -550,7 +550,7 @@ INVALID: dict[str, object] = {
 }
 
 
-# ---- Task 5b: fill-blank, sentence, pager, route ----
+# ---- fill-blank, sentence, pager, route ----
 def fb(**kw) -> dict:
     return {"kind": "fill-blank", "sentence": "z 是离均值几个 ___ 。",
             "options": [{"label": "标准差"}, {"label": "分"}], "correct": 0, "why": "z 的单位是标准差。", **kw}
@@ -759,7 +759,7 @@ INVALID.update({
     "chart donut text": add(ch("pie", donut="yes")),
 })
 
-# ---- app (Task 7): the sandboxed mini-app ----
+# ---- app: the sandboxed mini-app ----
 APP_HTML = ("<p id=o>0</p><button onclick=\"evowiki.item('a', 1, true)\">go</button>"
             "<script>evowiki.ready()</script>")
 
@@ -908,7 +908,7 @@ INVALID.update({
     "app external poster": add(ap("<video poster=\"https://evil.example/a.png\"></video>")),
     "app external with leading blanks": add(ap('<script src="  https://evil.example/x.js"></script>')),
     "app ftp URL": add(ap("<a href='ftp://evil.example/f'>f</a>")),
-    # navigation, WebRTC, resource hints (fix round 1)
+    # navigation, WebRTC, resource hints
     "app location =": add(ap("<script>location = 'about:blank'</script>")),
     "app location.href =": add(ap("<script>location.href = u</script>")),
     "app window.location.replace": add(ap("<script>window.location.replace(u)</script>")),
@@ -920,7 +920,7 @@ INVALID.update({
     "app link dns-prefetch": add(ap("<link rel='dns-prefetch' href='#x'>")),
     "app link preconnect": add(ap("<LINK REL=preconnect href='#x'>")),
     "app link prefetch": add(ap("<link rel=prefetch href='#x'>")),
-    # an app-shaped object outside the node tree keeps its html in the block cap (fix round 1)
+    # an app-shaped object outside the node tree keeps its html in the block cap
     "app-shaped state value over the cap": mutate(lambda b: b["state"].update(
         {"box": {"kind": "app", "html": "x" * 45_000}})),
 })

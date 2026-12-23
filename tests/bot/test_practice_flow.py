@@ -1,4 +1,4 @@
-"""add_practice's practice run on DBOS (stage 4 T5): its own workflow `practice:<step key>`, every
+"""add_practice's practice run on DBOS: its own workflow `practice:<step key>`, every
 model call and tool call a recorded step, the same key returning the same draft without a second
 run. Real Postgres + DBOS, scripted writer only."""
 

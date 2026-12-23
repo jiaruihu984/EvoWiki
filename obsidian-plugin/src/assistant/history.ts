@@ -4,7 +4,7 @@ import type { SessionSummaryOut } from "./types";
 import { dayDiff, formatWhen, parseWhen } from "../ui/dates";
 
 export const TITLE_MAX = 24;
-export type HistoryGroup = "today" | "yesterday" | "earlier";
+type HistoryGroup = "today" | "yesterday" | "earlier";
 export const HISTORY_GROUPS: readonly HistoryGroup[] = ["today", "yesterday", "earlier"];
 export const HISTORY_LABEL = { get today() { return tr("assistant.history.HISTORY_LABEL.today.1"); }, get yesterday() { return tr("assistant.history.HISTORY_LABEL.yesterday.2"); }, get earlier() { return tr("assistant.history.HISTORY_LABEL.earlier.3"); } };
 

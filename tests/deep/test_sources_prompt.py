@@ -112,7 +112,7 @@ def test_the_write_system_carries_the_sources_and_reading_sections():
     from evowiki.deep import skill
     assert standard.section("sources") in skill.ref("sources")
     assert standard.section("reading") in skill.ref("reading")      # only on a 带读页
-    assert agent.PROMPT_VERSION == "deep@v49"
+    assert agent.PROMPT_VERSION == "deep@v52"
 
 
 def test_material_text_that_gives_orders_stays_inside_the_data_block(inp):
@@ -173,7 +173,7 @@ def test_the_writer_reads_a_section_and_finishes(inp):
 
 
 def test_with_two_materials_the_citation_line_names_both(inp):
-    """Final review #17: the writer is not nudged to the first material's name only."""
+    """the writer is not nudged to the first material's name only."""
     other = replace(excerpt("x1", "2·§1", "1 绪论", "〔p.1〕绪论。", pages=(1, 1)),
                     source_id="s2", source_title="概率讲义")
     for p in prompts(replace(inp, sources=(excerpt(), other))):

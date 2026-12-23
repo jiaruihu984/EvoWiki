@@ -12,8 +12,8 @@ from evowiki.llm.catalog import reasoning_levels, supports_images
     ("gemini-3.1-pro-preview", ("low", "medium", "high")),
     ("gemini-3-flash-preview", ("minimal", "low", "medium", "high")),
     ("gemini-3.1-flash-lite-preview", ("minimal", "low", "medium", "high")),
-    ("gemini-3-unknown-future", ("default",)),
-    ("gemini-3.8-unverified", ("default",)),
+    ("gemini-3-unknown-future", ("minimal", "low", "medium", "high")),
+    ("gemini-3.8-unverified", ("minimal", "low", "medium", "high")),
 ])
 def test_gemini_models_have_distinct_verified_controls(model, levels):
     assert reasoning_levels("gemini", model) == levels

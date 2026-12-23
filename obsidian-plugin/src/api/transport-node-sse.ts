@@ -18,10 +18,10 @@ export const nodeStreamTransport: StreamTransport = {
       if (signal?.aborted) { reject(new AbortedError()); return; }
       const url = new URL(req.url);
       const mod = url.protocol === "https:" ? https : http;
-      let idle: ReturnType<typeof setTimeout> | null = null;
+      let idle: number | null = null;
       const arm = (): void => {
-        if (idle !== null) clearTimeout(idle);
-        idle = setTimeout(() => r.destroy(new Error("stream stalled")), STREAM_IDLE_MS);
+        if (idle !== null) window.clearTimeout(idle);
+        idle = window.setTimeout(() => r.destroy(new Error("stream stalled")), STREAM_IDLE_MS);
       };
       const r = mod.request(url, { method: req.method, headers: { ...req.headers, Accept: "text/event-stream" } }, (res) => {
         res.setEncoding("utf8"); // decodes multi-byte characters split across chunks
@@ -36,7 +36,7 @@ export const nodeStreamTransport: StreamTransport = {
       });
       const onAbort = () => r.destroy();
       r.on("error", fail);
-      r.on("close", () => { if (idle !== null) clearTimeout(idle); signal?.removeEventListener("abort", onAbort); });
+      r.on("close", () => { if (idle !== null) window.clearTimeout(idle); signal?.removeEventListener("abort", onAbort); });
       signal?.addEventListener("abort", onAbort, { once: true });
       if (req.body !== undefined) r.write(req.body);
       r.end();

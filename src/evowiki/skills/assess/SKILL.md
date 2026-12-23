@@ -3,7 +3,7 @@ key: assess
 name: 学习评估
 when: 复习卡要改、要删、不想再看到、要新做（他引用「这张卡片：…」或说「复习卡…」都算）、推迟复习、这个我早会了、引用了一道答错的题、摸底他会什么
 order: 30
-tools: [read_reviews, make_cards, fix_card, drop_card, postpone_reviews, mark_known, ask_rough, skip_diagnosis, ask_check]
+tools: [read_reviews, fix_card, drop_card, ask_rough, skip_diagnosis, ask_check, postpone_reviews, mark_known]
 refs:
   cards: {when: 做复习卡、改卡、不再出某张卡、推迟复习时}
   wrong-answer: {when: 他引用了一道答错的题时}

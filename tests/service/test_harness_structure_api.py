@@ -1,4 +1,4 @@
-"""GET /wiki/harness shows the structural keys (H3 / H8 / H9 / H10 / H11) with approval and
+"""GET /wiki/harness shows the structural keys with approval and
 options; GET /wiki/harness/structure lists the static allow-lists. Real Postgres, no LLM."""
 
 import pytest
@@ -12,7 +12,7 @@ from evowiki.store import harness as store
 from tests.deep.fakes import component
 from tests.service.conftest import H, signup
 
-STEP = {"at": "deep.before_write", "kind": "delegate", "tier": "fast", "tools": ["read_k"],
+STEP = {"at": "deep.before_write", "kind": "delegate", "area": "background", "tools": ["read_k"],
         "instruction": "先读一遍知识点", "output_to": "context.notes", "max_tool_calls": 3}
 
 
@@ -33,15 +33,11 @@ def test_structural_keys_have_defaults_and_approval(client):
     assert by["H3.deep.read_k"]["default"] is True and by["H3.deep.read_k"]["approval"] == "ask"
     assert by["H9.deep.before_write"]["default"] == []
     assert by["H11.deep.after_write"]["approval"] == "ask"
-    assert by["H8.deep.spec.plan"]["default"] == ["items"]
     assert by["H8.deep.spec.write"]["default"] == ["items", "exemplar"]
     assert by["H8.deep.spec.write"]["options"] == ["items", "exemplar"]
     assert by["H8.deep.spec.write"]["approval"] == "auto"
     assert by["H8.deep.evoui_examples"]["default"] == []
-    assert by["H10.deep.write.tier"]["default"] == "deep"
-    assert by["H10.deep.write.tier"]["options"] == ["deep", "good"]
-    assert by["H10.assistant.turn.tier"]["default"] in ("fast", "good")
-    assert by["H10.deep.plan.thinking"]["default"] is None
+    assert not any(k.startswith("H10.") for k in by)  # R4-04: H10 step tiers/thinking retired
     assert by["H4.deep.max_rewrites"]["approval"] == "auto"
     assert {k: v["default"] for k, v in by.items()} == defaults()
 
@@ -62,8 +58,8 @@ def test_structure_lists_allow_lists(client, services):
     assert [h["at"] for h in s["hooks"]] == [
         "deep.before_write", "deep.after_write", "assistant.before_answer"]
     assert s["hooks"][1]["kinds"] == ["self_check"] and s["hooks"][1]["output_to"] == "context.must_fix"
-    assert [x["step"] for x in s["steps"]] == [
-        "deep.plan", "deep.write", "assistant.turn", "forge.code"]
+    assert s["hooks"][0]["areas"] == ["page", "background"]
+    assert "tiers" not in s["hooks"][0] and "steps" not in s
     assert s["spec_parts"] == ["items", "exemplar"]
     assert s["hook_max_tool_calls"] == hk.HOOK_MAX_TOOL_CALLS
     assert isinstance(s["components"], list)

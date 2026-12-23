@@ -1,4 +1,4 @@
-/** View types the plugin registered before and no longer does: the concept-era sidebar and graph (retired 2026-10-21). */
+/** View types the plugin registered before and no longer does: the concept-era sidebar and graph (retired). */
 export const REMOVED_VIEW_TYPES: readonly string[] = ["evowiki-sidebar", "evowiki-graph"];
 
 /**

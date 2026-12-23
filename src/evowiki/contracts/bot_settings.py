@@ -1,5 +1,5 @@
-"""Bot settings (spec 2026-10-14 §3 thresholds, §7 "Bot 设置"). A user without a stored row gets
-DEFAULT_SETTINGS. Approval levels (spec §4 table) are per user: page_body / new_page /
+"""Bot settings (thresholds, "Bot 设置"). A user without a stored row gets
+DEFAULT_SETTINGS. Approval levels (table) are per user: page_body / new_page /
 delete_merge / structure / teaching_params / rsi choose `ask` or `auto_undo`; user_notes (`never`)
 and suggestion (`auto`) are fixed; preference (a 不感兴趣 click) is fixed `auto_undo`.
 
@@ -9,9 +9,9 @@ delete_merge - the assistant's goal / graph / page-split drafts wait for the use
 that passed waits for the user instead of going live (`teach.approval`); new_page - every page is
 created on the user's own click (a goal, a closed draft, 「下一页」), which is never gated; the
 Bot's idle writing (`wikiapp.write_queue`, kind `idle_write`) checks this level: `auto_undo` writes
-and records `bot_write` rows, `ask` proposes one 「要写 N 页」 row and waits; path (B5b, 「学习路径顺序」) - the weekly review's
+and records `bot_write` rows, `ask` proposes one 「要写 N 页」 row and waits; path (「学习路径顺序」) - the weekly review's
 move / insert of a learning-path page waits in the ledger instead of being applied. The demo's 「讲解规则和学习状态评估」 row sets
-teaching_params and rsi together, so both default to `ask` (user ruling 2026-11-04: an RSI change to a prompt needs his approval)."""
+teaching_params and rsi together, so both default to `ask` (an RSI change to a prompt needs his approval)."""
 
 from datetime import datetime, timedelta
 from typing import Literal
@@ -24,9 +24,9 @@ TriggerKind = Literal["review_due", "wrong_answers", "goal_idle", "strategy_nega
 TRIGGER_KINDS: tuple[TriggerKind, ...] = ("review_due", "wrong_answers", "goal_idle",
                                           "strategy_negative", "source_added", "open_question",
                                           "chat", "idle_write", "goal_review", "card_stale")
-# `chat` (page suggestion chips): removed from the UI 2026-10-21; code kept until the architecture
+# `chat` (page suggestion chips): removed from the UI; code kept until the architecture
 # cleanup (its rule is not registered either)
-# `idle_write`: writing pages nobody asked for spends money unseen; he turns it on (2026-11-04)
+# `idle_write`: writing pages nobody asked for spends money unseen; he turns it on
 OFF_BY_DEFAULT: frozenset[str] = frozenset({"chat", "idle_write"})
 Scope = Literal["user_notes", "page_body", "new_page", "delete_merge", "structure",
                 "teaching_params", "rsi", "suggestion", "preference", "path"]
@@ -72,7 +72,7 @@ class BotSettings(BaseModel):
     daily_minute: int = Field(default=0, ge=0, le=59)
     cooldown_hours: float = Field(default=20.0, gt=0, le=24 * 30)
     failure_streak: int = Field(default=3, ge=1, le=20)
-    # weekly goal review (B5 spec §1): runs at the daily check of this weekday (0 = Monday) or the
+    # weekly goal review: runs at the daily check of this weekday (0 = Monday) or the
     # first daily check after it in the same ISO week
     review_weekday: int = Field(default=0, ge=0, le=6)
     weekly_debt_ratio: float = Field(default=2.0, gt=0, le=20)      # due + overdue >= ratio x max/day

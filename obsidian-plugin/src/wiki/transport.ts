@@ -23,14 +23,14 @@ function timeoutMs(req: WikiHttpRequest): number {
  */
 export const obsidianWikiHttp: WikiHttp = {
   async request(req) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: number | undefined;
     try {
       const ms = timeoutMs(req);
       const sent = requestUrl({ url: req.url, method: req.method, headers: req.headers, body: req.body,
         ...(req.contentType === undefined ? {} : { contentType: req.contentType }), throw: false });
       // requestUrl has no AbortSignal. Bound the caller's wait; only the winning result reaches the UI.
       const r = await Promise.race([sent, new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new DOMException("Request timed out", "TimeoutError")), ms);
+        timer = window.setTimeout(() => reject(new DOMException("Request timed out", "TimeoutError")), ms);
       })]);
       if (!req.binary) return { status: r.status, text: r.text };
       const ok = r.status >= 200 && r.status < 300;
@@ -38,7 +38,7 @@ export const obsidianWikiHttp: WikiHttp = {
     } catch (e) {
       throw new OfflineError(e);
     } finally {
-      clearTimeout(timer);
+      window.clearTimeout(timer);
     }
   },
 };

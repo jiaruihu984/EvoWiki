@@ -1,4 +1,4 @@
-"""Scripting the goal flow for wikiapp / service tests: the diagnosis's questions (stage 3 T11: the
+"""Scripting the goal flow for wikiapp / service tests: the diagnosis's questions (the
 KST diagnosis picks the node and the cell, the ASSISTANT writes the question in the chat with
 ask_check — here a scripted assistant) and the path model's answer.
 
@@ -19,7 +19,7 @@ from evowiki.goals.contracts import CheckItem
 from evowiki.goals.diagnostic import IDK, _shuffled
 from evowiki.goals.probe import CheckPick, ProbeQuestion, ProbeRound, answered_question
 from evowiki.wikiapp.events import GoalMapSaved, WikiEvent
-from evowiki.wikiapp.goal import NO_PROBE_LINE
+from evowiki.wikiapp.goal.lifecycle import NO_PROBE_LINE
 from evowiki.wikiapp.repo import Commit
 
 PROBE = "goals.probe"      # the scripted assistant's item queue on a Script (no model purpose)
@@ -158,7 +158,7 @@ def answer_round(repo, gw, user_id: str, draft_id: str, answers, *, now, new_id)
     pick after another). The result carries every answered question."""
     import dataclasses
 
-    from evowiki.wikiapp.goal import answer_check
+    from evowiki.wikiapp.goal.lifecycle import answer_check
     answered: list = []
     res = None
     for a in answers:
@@ -252,7 +252,7 @@ def plan_and_make(repo, gw, user_id: str, goal: str, words: Sequence[str] = (), 
     the card, unedited). `calls` counts S1 too."""
     import dataclasses
 
-    from evowiki.wikiapp.goal import create_goal_from_blocks, plan_goal_blocks
+    from evowiki.wikiapp.goal.blocks import create_goal_from_blocks, plan_goal_blocks
     before = gw.calls
     res = plan_goal_blocks(repo.load(user_id), gw, user_id, goal, words, now=now, sources=sources,
                            use=use, mode=mode)
@@ -268,10 +268,10 @@ def chat_goal(client, uid: str, goal: str, source_ids=(), *, words=(), use=None)
     """A goal as the chat makes it, on the app's services (the old POST /wiki/goals is gone): S1
     over the attached materials (`plan_goal_blocks`, one call: the assistant's new_goal) and the
     learner's 确认 of the card as it is (`create_goal_from_blocks_with_sources`). `use`: how the
-    goal uses its materials (reference / follow; None: §2.5's default). The result as the goal
+    goal uses its materials (reference / follow; None: .5's default). The result as the goal
     routes answer it (GoalDraftOut JSON, its map attached)."""
     from evowiki.service.routes_wiki import _draft_out
-    from evowiki.wikiapp.goal import plan_goal_blocks
+    from evowiki.wikiapp.goal.blocks import plan_goal_blocks
     from evowiki.wikiapp.goal_sources import (
         create_goal_from_blocks_with_sources,
         load_materials,

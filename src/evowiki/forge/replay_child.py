@@ -1,12 +1,11 @@
-"""`python -m evowiki.forge.replay_child`: the replay half that runs the **patched** code (plan P3
-T10, spec §5.2.3). Started by `forge.patch.replay.run_replay` in a Job Object, with the candidate's
+"""`python -m evowiki.forge.replay_child`: the replay half that runs the **patched** code. Started by `forge.patch.replay.run_replay` in a Job Object, with the candidate's
 worktree as cwd and `src` first on PYTHONPATH, with the secret-free test env: no API keys.
 
 Protocol (JSON lines; stdout is the only channel to the parent):
-  stdin, first line:  {"entry": str, "cases": [dict, ...]}
+  stdin, first line:  {"entry": str, "cases": [dict,...]}
   stdout, per call:   {"op": "converse", "id": n, "request": <ChatRequest JSON>}
   stdin, the answer:  {"id": n, "turn": <ChatTurn JSON>, "call": <LLMCall JSON>} | {"id": n, "error": str}
-  stdout, at the end: {"op": "done", "outputs": [dict | {"error": str}, ...]}, exit 0.
+  stdout, at the end: {"op": "done", "outputs": [dict | {"error": str},...]}, exit 0.
 
 Anything the replayed code prints goes to stderr (sys.stdout is swapped before any entry runs), so
 it cannot speak the protocol by accident. On purpose it still could (it runs in this process), which

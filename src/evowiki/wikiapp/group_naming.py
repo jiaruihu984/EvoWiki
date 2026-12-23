@@ -1,4 +1,4 @@
-"""The graph's groups named soon after the graph changes (spec 2026-10-29 retire-curate §5): code's
+"""The graph's groups named soon after the graph changes (retire-curate): code's
 names first (`graph_groups.settle`), the model step `graph_group_naming` only for the groups code
 cannot name (`graph_groups.name_groups`), as a DBOS workflow `evowiki.graph_groups` on the queue
 `graph-groups`, one run at a time per user. It never changes the graph or K: its only event is

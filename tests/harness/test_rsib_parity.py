@@ -1,4 +1,4 @@
-"""What the harness loop took over from the retired RSI-B (2026-10-29): `set_param` in H7 (the
+"""What the harness loop took over from the retired RSI-B: `set_param` in H7 (the
 RepParams values through the same apply / commit / undo path), the ban on re-proposing a change the
 user rejected or undid or that was rolled back, the permission check at proposal time (and again at
 commit and approval), and the marking of the pages a rule change left out of date. Fake improver,
@@ -186,17 +186,17 @@ def test_the_commit_checks_again_with_the_decisions_in_force(pool):
 
 
 def test_a_user_edit_while_the_change_waits_makes_its_approval_stale(pool):
-    diff = PackDiff(spec_ops=(SpecPatchOp(op="edit_item", item_id="d22",
+    diff = PackDiff(spec_ops=(SpecPatchOp(op="edit_item", item_id="d14",
                                           text="例子优先用学习者学过的页面里的内容。"),))
     env, repo, ids = _wiki_env(pool, diff, approvals=FakeApprovals(ask=True))
     r = env.run()
     assert r.status == "asked"
-    edit_item_flow(repo, U, "d22", SpecItemPatchIn(text="例子用我熟悉的东西"), now=NOW, new_id=ids)
+    edit_item_flow(repo, U, "d14", SpecItemPatchIn(text="例子用我熟悉的东西"), now=NOW, new_id=ids)
     with pytest.raises(PendingStale) as e:
         HarnessRounds(env.deps).approve(U, "h_" + r.change_id, now=NOW, on_accept=Effect())
     assert str(e.value) == STALE_SPEC and env.changes()[0]["status"] == "rejected"
-    d22 = next(i for i in tspec.effective_spec(repo.load(U).state).items if i.item_id == "d22")
-    assert (d22.text, d22.authority) == ("例子用我熟悉的东西", "user")
+    d14 = next(i for i in tspec.effective_spec(repo.load(U).state).items if i.item_id == "d14")
+    assert (d14.text, d14.authority) == ("例子用我熟悉的东西", "user")
 
 
 def test_the_guard_runs_again_at_approval(pool):

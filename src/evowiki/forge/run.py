@@ -1,4 +1,4 @@
-"""The per-run forged-tool surface (design 2026-10-22 §6.2, plan P2 T8).
+"""The per-run forged-tool surface.
 
 `ForgeRuntime` is built once by the service; `for_run` pins one agent run's forged tools and
 returns a `ForgeRun`, whose `tools(builtins, ctx)` is what the agent appends to its built-in list.
@@ -42,7 +42,8 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from evowiki.agent import durable
-from evowiki.agent.tool_helpers import clip, fail
+from evowiki.agent.catalog import decode_call_tool_args
+from evowiki.agent.tool_helpers import clip, fail, strip_schema_titles
 from evowiki.agent.tools import Tool, ToolContext, ToolResult, ToolSpec
 from evowiki.agent.trace import TraceSink
 from evowiki.forge import index, optin, registry, switch
@@ -219,7 +220,7 @@ class ForgeRun:
     runtime: ForgeRuntime
     session_id: str | None = None
     titles: dict[str, str] = field(default_factory=dict)
-    version: int = 0                   # the user's registry head when pinned (H12)
+    version: int = 0                   # the user's registry head when pinned
     global_version: int = 0
     requested: int = 0                 # request_tool forgings this run (cap REQUEST_TOOL_MAX_PER_RUN)
     on_cost: Callable[[float | None], None] | None = None   # see `ForgeRuntime.for_run`
@@ -248,7 +249,9 @@ class ForgeRun:
         `contracts.tool_names.TOOLS`, which can lag) → no forged tools at all, logged at error level;
         the same built-ins give the same answer every round, so the list stays fixed."""
         names = {t.spec.name for t in builtins}
-        clash = sorted(names & (self._pinned | {CALL_TOOL, FIND_TOOL, REQUEST_TOOL}))
+        # Built-in unified `call_tool` coexists with forged tools instead of wiping them out:
+        # only forged tool names or `find_tool`/`request_tool` colliding with built-ins fail closed.
+        clash = sorted(names & (self._pinned | {FIND_TOOL, REQUEST_TOOL}))
         if clash:
             log.error("forged tools %s collide with %s's built-ins: no forged tools this run %s",
                       clash, self.agent, self.run_id)
@@ -256,7 +259,7 @@ class ForgeRun:
         port = host_port(builtins, self.agent, ctx)
         out: list[Tool] = [SandboxedTool(self._first[n], self.runtime.sandbox, host=port)
                            for n in self.first_class]
-        if self._pinned or self.request_tool_on:
+        if (self._pinned or self.request_tool_on) and CALL_TOOL not in names:
             out.append(CallToolTool(self, port))
         if len(self._pinned) > len(self.first_class):
             out.append(FindToolTool(self))
@@ -273,7 +276,12 @@ class _Args(BaseModel):
 
 class CallArgs(_Args):
     name: str = Field(min_length=1, max_length=64, description="工具名")
-    args: dict[str, Any] = Field(default_factory=dict, description="按该工具的参数说明填写")
+    arguments: dict[str, Any] | str | None = Field(
+        default=None, description="按该工具的参数说明填写（JSON 对象或 JSON 字符串）",
+    )
+    args: dict[str, Any] | str | None = Field(
+        default=None, description="按该工具的参数说明填写（兼容旧参数名）",
+    )
 
 
 class FindArgs(_Args):
@@ -295,13 +303,13 @@ class RequestArgs(_Args):
 
 # request_tool forges pure tools only: the examples are model-written, so a tool reading host data
 # has no recorded host results to build against and its held-out examples would always fail after
-# the coder was paid (spec §11). Refused before any model call; the agent reads the data itself
+# the coder was paid. Refused before any model call; the agent reads the data itself
 # and passes it in as arguments.
 PURE_ONLY = ("request_tool 只能准备纯计算的工具（不读取数据）：先用你自己的工具把需要的内容读出来，"
              "再作为参数传给新工具；去掉 host_tools 重新请求")
 
 
-# Tool descriptions (P3 T1). The P2 T13 live run: the assistant hand-computed 20 z-scores instead
+# Tool descriptions. The P2 T13 live run: the assistant hand-computed 20 z-scores instead
 # of preparing a tool, because the old text only said when NOT to. Anthropic tool-use guidance:
 # say when to use it, with the concrete trigger shape and the gain; the agent decides. No code
 # triggers (user rule: fix generation in prompt / harness). Constant per run -> prompt cache safe;
@@ -322,13 +330,34 @@ CALL_TOOL_DESCRIPTION = (
 
 
 def _spec(name: str, description: str, model: type[BaseModel], category: str) -> ToolSpec:
-    return ToolSpec(name=name, description=description, parameters=model.model_json_schema(),
+    return ToolSpec(name=name, description=description,
+                    parameters=strip_schema_titles(model.model_json_schema()),
                     effect="read", category=category)  # type: ignore[arg-type]
 
 
 def _errors(e: ValidationError) -> str:
     return "；".join(f"{'.'.join(map(str, x['loc'])) or '参数'}: {x['msg']}"
                     for x in e.errors(include_url=False))
+
+
+class ForgeTargetTool:
+    """Resolved execution adapter for a single reachable forged tool invoked via `call_tool`."""
+
+    def __init__(self, run: ForgeRun, port: HostPort, name: str):
+        self.run_ = run
+        self.port = port
+        self._name = name
+        self._sandboxed = SandboxedTool(run.reachable[name], run.runtime.sandbox, host=port)
+        self.spec = self._sandboxed.spec
+
+    def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        r = self.run_
+        tool = r.reachable.get(self._name)
+        if tool is None:
+            names = "、".join(sorted(r.reachable)[:10]) or "（暂无）"
+            return fail(f"没有这个工具：{self._name}。可用的有：{names}")
+        res = SandboxedTool(tool, r.runtime.sandbox, host=self.port).run(args, ctx)
+        return res.model_copy(update={"summary": f"用了「{r.title(self._name)}」"})
 
 
 class CallToolTool:
@@ -340,17 +369,17 @@ class CallToolTool:
         self.spec = _spec(CALL_TOOL, CALL_TOOL_DESCRIPTION, CallArgs, "read")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-        try:
-            a = CallArgs.model_validate(args)
-        except ValidationError as e:
-            return fail(f"参数不合法：{_errors(e)}")
+        decoded = decode_call_tool_args(args)
+        if isinstance(decoded, ToolResult):
+            return decoded
+        name, target_args = decoded
         r = self.run_
-        tool = r.reachable.get(a.name)
+        tool = r.reachable.get(name)
         if tool is None:
             names = "、".join(sorted(r.reachable)[:10]) or "（暂无）"
-            return fail(f"没有这个工具：{a.name}。可用的有：{names}")
-        res = SandboxedTool(tool, r.runtime.sandbox, host=self.port).run(a.args, ctx)
-        return res.model_copy(update={"summary": f"用了「{r.title(a.name)}」"})
+            return fail(f"没有这个工具：{name}。可用的有：{names}")
+        res = SandboxedTool(tool, r.runtime.sandbox, host=self.port).run(target_args, ctx)
+        return res.model_copy(update={"summary": f"用了「{r.title(name)}」"})
 
 
 class FindToolTool:

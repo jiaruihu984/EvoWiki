@@ -6,7 +6,8 @@ from datetime import datetime
 
 from evowiki.llm.catalog import PROVIDERS, ModelSpec, configured, model_specs
 from evowiki.llm.models import GatewayConfig, ModelRef
-from evowiki.llm.usage_control import Tier
+from evowiki.llm.prices import canonical_model_key
+from evowiki.llm.usage_control import UnsupportedReasoning
 
 NO_KEY = "没有配置密钥"
 NO_BALANCE = "余额不足，充值后可用"
@@ -20,8 +21,9 @@ def model_config(spec: ModelSpec, reasoning: str | None = None) -> GatewayConfig
     return GatewayConfig(generator=ref, verifier=ref, allow_single_provider=True)
 
 
-def runtime_model_configs(env: Mapping[str, str] = os.environ) -> dict[str, dict[Tier, GatewayConfig]]:
-    return {spec.id: {"fast": model_config(spec), "good": model_config(spec)}
+def runtime_model_configs(env: Mapping[str, str] = os.environ) -> dict[str, GatewayConfig]:
+    """Single concrete `GatewayConfig` per configured model id (R-07: no legacy fast/good pairs)."""
+    return {spec.id: model_config(spec)
             for spec in model_specs(env) if configured(spec.provider, env)}
 
 
@@ -30,9 +32,8 @@ def runtime_writer_configs(env: Mapping[str, str] = os.environ) -> dict[str, Gat
 
 
 def default_model(config: GatewayConfig) -> str:
-    provider = {"anthropic-think": "anthropic", "deepseek-nothink": "deepseek"}.get(
-        config.generator.provider, config.generator.provider)
-    return f"{provider}/{config.generator.model}"
+    provider, model = canonical_model_key(config.generator.provider, config.generator.model)
+    return f"{provider}/{model}"
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class ModelState:
     provider_name: str
     levels: tuple[str, ...]
     available: bool
+    configured: bool
     reason: str = ""
     vision: bool = False
     priced: bool = True   # False: no price; its calls record tokens with no cost
@@ -73,13 +75,14 @@ def model_states(configs: Mapping[str, object], latest: Callable,
         elif not reason:
             reason = refusal_reason(latest((spec.provider,), spec.model))
         out.append(ModelState(spec.id, spec.model, spec.provider, PROVIDERS[spec.provider].name,
-                              spec.levels, not reason, reason, spec.vision, spec.id not in unpriced))
+                              spec.levels, not reason, spec.id in configs or spec.id in (unavailable or {}),
+                              reason, spec.vision, spec.id not in unpriced))
     return out
 
 
 @dataclass(frozen=True)
 class ModelChoice:
-    configs: Mapping[str, Mapping[Tier, GatewayConfig]]
+    configs: Mapping[str, GatewayConfig]
     default: str
     catalog: tuple[ModelSpec, ...] = field(default_factory=model_specs)
     unavailable: Mapping[str, str] = field(default_factory=dict)
@@ -95,6 +98,8 @@ class ModelChoice:
 
     def reasoning(self, model: str, picked: str | None) -> str | None:
         spec = self.spec(model)
-        if spec is None or (picked is not None and picked not in spec.levels):
+        if spec is None:
             return None
+        if picked is not None and picked not in spec.levels:
+            raise UnsupportedReasoning("所选模型不支持这个思考强度，请重新选择")
         return picked if picked is not None else spec.default_reasoning

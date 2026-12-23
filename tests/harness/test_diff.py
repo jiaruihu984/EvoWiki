@@ -129,7 +129,7 @@ def test_refuse_rsi_judge_review_and_method_steps(step):
 
 
 def test_closed_steps_are_the_feedback_step_only():
-    # RSI-B's gate / reviewer / proposer / B2 steps retired (2026-10-29): no step is an RSI step
+    # RSI-B's gate / reviewer / proposer / B2 steps retired: no step is an RSI step
     assert not any(p.startswith("rsi.") for s in STEPS for p in (*s.purposes, s.source))
     assert H1_JUDGE_STEPS == frozenset()
     # the evidence: the feedback reader (RSI's signals), rule provenance contract P0
@@ -138,17 +138,15 @@ def test_closed_steps_are_the_feedback_step_only():
     assert closed_h1("H1.feedback") and not closed_h1("H1.write") and not closed_h1("H2.feedback")
 
 
-def test_evaluation_prompts_carry_no_guidance_marks():
+def test_judge_prompts_carry_no_guidance_marks():
     # the judges' text is the same under every override the improver may write: they carry no
     # marked span at all
     import inspect
 
     from evowiki.contracts.prompt_steps import apply_marks, marked
-    from evowiki.evaluation import page as page_eval
     from evowiki.harness import judge_prompt
 
-    texts = (inspect.getsource(judge_prompt), inspect.getsource(page_eval))
-    assert not {k for t in texts for k in marked(t)}
+    text = inspect.getsource(judge_prompt)
+    assert not list(marked(text))
     open_overrides = {s.key: "改过" for s in STEPS if s.key not in H1_CLOSED_STEPS}
-    for t in texts:
-        assert apply_marks(t, open_overrides)[0] == apply_marks(t, {})[0]
+    assert apply_marks(text, open_overrides)[0] == apply_marks(text, {})[0]

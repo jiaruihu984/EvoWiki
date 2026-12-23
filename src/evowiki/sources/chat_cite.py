@@ -72,20 +72,49 @@ class _Cited:
     quote: str | None
 
 
-def _parse(body: str) -> _Cited | None:
-    """The citation a bracket holds, in any of the forms above; None when it is no citation."""
-    head, quote = body, None
-    if (q := _QUOTED.search(body)) is not None:
-        head, quote = body[:q.start()], q.group("quote").strip()
+@dataclass(frozen=True)
+class ParsedCitation:
+    title: str
+    printed_page: int | None
+    pdf_page: int | None
+    source_id: str | None
+    quote: str | None
+    checked: bool
+    earlier: bool
+
+
+def _parsed(body: str) -> ParsedCitation | None:
+    head, quote = body.strip(), None
+    if (q := _QUOTED.search(head)) is not None:
+        head, quote = head[:q.start()].strip(), q.group("quote").strip()
     fields = head.split("｜")
-    found = _PAGE.search(fields[0])
-    name = (fields[0] if found is None else fields[0][:found.start()]).strip()
-    page = None if found is None else int(found.group("page"))
-    if len(fields) > 1 and fields[1].strip().isdigit():
-        page = int(fields[1])                  # the stored form's PDF page (p. there is printed)
-    if page is None and quote is None:
+    failed = len(fields) > 1 and fields[-1] == NOT_CHECKED
+    sid = None
+    if failed:
+        fields.pop()
+    elif (len(fields) > 1 and re.fullmatch(r"[A-Za-z0-9_-]+", fields[-1])
+          and (not fields[-1].isdigit() or len(fields) > 2 and fields[-2].isdigit())):
+        sid = fields.pop()
+    earlier = len(fields) > 1 and fields[-1] == EARLIER
+    if earlier:
+        fields.pop()
+    pdf = None
+    if len(fields) > 1 and fields[-1].isdigit() and _PAGE.search(fields[-2]):
+        pdf = int(fields.pop())
+    name = "｜".join(fields)
+    found = re.search(r"(?:^|\s)p\.\s*(\d+)(?:[–—~-]\d+)?\s*$", name)
+    printed = int(found[1]) if found else None
+    if found:
+        name = name[:found.start()].strip()
+    if printed is None and quote is None:
         return None
-    return _Cited(name, page, quote)
+    return ParsedCitation(name, printed, pdf if pdf is not None else printed, sid, quote,
+                          not failed and (sid is not None or pdf is not None), earlier)
+
+
+def _parse(body: str) -> _Cited | None:
+    c = _parsed(body)
+    return _Cited(c.title, c.pdf_page, c.quote) if c else None
 
 
 def _failed(c: _Cited) -> str:

@@ -1,10 +1,9 @@
 """Shared bits for the offline-eval tests: a few cases and a DeepService on the in-memory world.
 Scripted providers only; nothing reaches a real model."""
 
-from dataclasses import replace
 
 from evowiki.deep.store import MemoryAssetStore, MemoryJobStore
-from evowiki.harness.offline.evalset import OfflineCase, RubricItem, profiles
+from evowiki.harness.offline.evalset import OfflineCase, RubricItem, learners
 from evowiki.wikiapp.refine_service import DeepService
 from evowiki.wikiapp.refine_spec import WikiSpecSource
 from tests.deep.fakes import (
@@ -28,10 +27,9 @@ def case(i: int, topic: str, *, source: str = "C", said: str = "这段看不懂"
 
 
 def service(repo, ds: DeepScript, cases=()) -> DeepService:
-    """The writer's gateways carry the cases' profiles (`evalset.profiles`), as online."""
-    llm = replace(ds.llm(), profile=profiles(cases, user_id=USER))
     return DeepService(repo=repo, jobs=MemoryJobStore(), assets=MemoryAssetStore(),
-                       specs=WikiSpecSource(repo), checker=FakeChecker(), llm=llm,
+                       specs=WikiSpecSource(repo, memory_files=learners(cases, user_id=USER)),
+                       checker=FakeChecker(), llm=ds.llm(),
                        clock=lambda: NOW, new_id=Ids(), library=library_empty())
 
 

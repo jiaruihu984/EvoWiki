@@ -6,7 +6,9 @@ import pytest
 from evowiki.agent.compact import CompactPolicy, tool_pairs_intact
 from evowiki.agent.tools import ProposalDraft, ToolResult
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import MAX_TOOL_CALLS, READ_STUB, TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.prompts import MAX_TOOL_CALLS
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.contracts.fence import DATA_BEGIN, DATA_END, DATA_NOTE, fence
 from evowiki.conversation.contracts import Selection
 from evowiki.conversation.session import MemorySessionStore, SessionInfo, fold
@@ -17,7 +19,7 @@ from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.prices import PriceTable
 from evowiki.llm.scripted import ScriptedChatProvider
 from evowiki.llm.usage import Account, BudgetExceededError, NullMeter
-from evowiki.llm.usage_control import DefaultTiers, UsageControl
+from evowiki.llm.usage_control import UsageControl
 from tests.assistant.fakes import T0, Data, FakeTool, Ids, tools
 
 REF = ModelRef(provider="scripted", model="m")
@@ -52,7 +54,7 @@ def types(events):
 def test_plain_answer_streams_then_done_with_no_observer_call(tmp_path):
     deps, _, _ = setup(tmp_path, [ChatTurn(text="z 分数是" + "很" * 200)])
     ev = list(run_turn(deps, INFO, MessageIn(text="z 分数是什么？")))
-    # no question observer after the answer (stage 3 T9): evidence is record_evidence's
+    # no question observer after the answer: evidence is record_evidence's
     assert types(ev)[-1] == "done" and "observed" not in types(ev) and types(ev)[0] == "text_delta"
     assert "".join(e.text for e in ev if e.type == "text_delta").startswith("z 分数是")
     assert ev[-1].tool_calls == 0 and ev[-1].llm_calls == 1
@@ -76,7 +78,7 @@ def test_read_and_network_calls_are_rows_from_start_to_end(tmp_path):
 
 def test_the_tool_line_names_what_the_tool_says_it_read():
     from evowiki.agent.tools import Source, ToolResult
-    from evowiki.assistant.loop import tool_summary
+    from evowiki.assistant.loop.attachments_wire import tool_summary
     assert tool_summary({"path_id": "p1"}, ToolResult(content="x", summary="学会 PCA")) == "学会 PCA"
     assert tool_summary({"query": "方差"}, ToolResult(content="x")) == "方差"
     one = ToolResult(content="x", sources=(Source(title="均值和方差", page_id="p1"),))
@@ -252,7 +254,7 @@ def test_metered_gateway_gets_the_users_assistant_account(tmp_path):
 
 
 def test_selection_and_paragraph_are_a_fenced_material_part_and_the_question_comes_last(tmp_path):
-    # assistant@v29 (audit 2026-10-27 D01): the selection and its paragraph are material in a part
+    # assistant@v29: the selection and its paragraph are material in a part
     # of their own, the context pack and then the question are the message text; the system
     # prompt stays the same across the session's turns (prompt caching)
     deps, prov, _ = setup(tmp_path, [ChatTurn(text="答")])
@@ -261,7 +263,8 @@ def test_selection_and_paragraph_are_a_fenced_material_part_and_the_question_com
     req = prov.chat_calls[0]
     msg = req.messages[-1]
     assert msg.text.endswith("他问：\n这是啥")
-    assert "先给公式再讲直觉" in msg.text and "[均值](#p:p2)" in msg.text
+    assert "[均值](#p:p2)" in msg.text
+    assert "先给公式再讲直觉" not in msg.text  # legacy guidelines no longer injected
     assert "用均值和标准差做单位" not in msg.text
     quote, _page = msg.parts
     assert quote.text == (f"他选中的文字：\n{fence('用均值和标准差做单位' + chr(10) + '（所在小节：公式）')}"
@@ -301,11 +304,12 @@ def test_a_long_selection_is_placed_whole_and_again_in_the_next_turns_history(tm
     assert long in prov.chat_calls[0].messages[-1].parts[0].text
     list(run_turn(deps, INFO, MessageIn(text="再说说")))
     first = prov.chat_calls[1].messages[0]
-    assert first.text == "最后一段讲什么" and fence(long) in first.parts[0].text
+    assert first.text == prov.chat_calls[0].messages[-1].text
+    assert first.text.endswith("他问：\n最后一段讲什么") and fence(long) in first.parts[0].text
 
 
 def test_a_lower_pack_selection_max_says_what_it_left_out():
-    from evowiki.assistant.loop import clip_selection
+    from evowiki.assistant.loop.context import clip_selection
 
     assert clip_selection("一二三", 3) == "一二三"
     assert clip_selection("一二三四五", 2) == "一二……（选中的文字共 5 字，这里只放了前 2 字）"
@@ -321,14 +325,14 @@ def test_a_node_he_names_is_in_the_turn_as_it_is_now(tmp_path):
 
 
 def test_system_prompt_is_the_core_prompt_without_standard_sections(tmp_path):
-    from evowiki.assistant.loop import PROMPT_VERSION
+    from evowiki.assistant.loop.prompts import PROMPT_VERSION
     from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, STYLE_END, STYLE_HEADER
     from evowiki.teach.standard import marker
 
     deps, prov, _ = setup(tmp_path, [ChatTurn(text="答")])
     list(run_turn(deps, INFO, MessageIn(text="问")))
     system = prov.chat_calls[0].system
-    assert PROMPT_VERSION == "assistant@v87" and prov.chat_calls[0].prompt_version == PROMPT_VERSION
+    assert PROMPT_VERSION == "assistant@v90" and prov.chat_calls[0].prompt_version == PROMPT_VERSION
     assert system.startswith(STYLE_HEADER + "\n")
     style, core = system.split(STYLE_END + "\n\n", 1)
     assert DEFAULT_LANGUAGE_STYLE in style
@@ -341,14 +345,17 @@ def test_system_prompt_is_the_core_prompt_without_standard_sections(tmp_path):
         assert marker(key) not in system
 
 
-def test_second_turn_sees_first_turn_text_not_its_tool_results(tmp_path):
+def test_second_turn_keeps_first_turn_canonical_prefix_for_cache_hit(tmp_path):
     deps, prov, _ = setup(tmp_path, [ChatTurn(tool_calls=(call("read_k"),)), ChatTurn(text="答一"),
                                      ChatTurn(text="答二")])
     list(run_turn(deps, INFO, MessageIn(text="问一")))
     list(run_turn(deps, INFO, MessageIn(text="问二")))
-    msgs = prov.chat_calls[2].messages
-    assert [(m.role, m.text) for m in msgs[:2]] == [("user", "问一"), ("assistant", "答一")]
-    assert len(msgs) == 3 and msgs[2].role == "user" and msgs[2].text.endswith("他问：\n问二")
+    t1_last = prov.chat_calls[1].messages
+    t2_msgs = prov.chat_calls[2].messages
+    # Turn 2 replays Turn 1's exact canonical prefix byte-for-byte before Turn 1's final answer
+    assert t2_msgs[:len(t1_last)] == t1_last
+    assert t2_msgs[len(t1_last)].role == "assistant" and t2_msgs[len(t1_last)].text == "答一"
+    assert t2_msgs[-1].role == "user" and t2_msgs[-1].text.endswith("他问：\n问二")
     # the system prompt is the same for both turns (it is read from the prompt cache)
     assert prov.chat_calls[2].system == prov.chat_calls[0].system
 
@@ -395,10 +402,11 @@ def test_compaction_keeps_recent_turns_verbatim(tmp_path):
     last = [r for r in prov.chat_calls if r.purpose == "assistant.turn"][-1]
     texts = [m.text for m in last.messages]
     assert texts[-1].endswith(f"他问：\n问{n}" + "字" * 30)
-    assert any(t.startswith(f"问{n - 1}") for t in texts)
-    assert any(t.startswith(f"问{n - 2}") for t in texts)
-    assert not any(t.startswith("问0") for t in texts)
-    assert "早先问过问0" in last.system and "这次对话更早部分的交接" in last.system
+    assert any(f"问{n - 1}" in t for t in texts)
+    assert any(f"问{n - 2}" in t for t in texts)
+    assert not any("问0" in t for t in texts[1:])
+    assert "早先问过问0" in last.messages[0].text and "这次对话更早部分的交接" in last.messages[0].text
+    assert "这次对话更早部分的交接" not in last.system
 
 
 def test_unusable_compaction_reply_skips_compaction_and_the_turn_still_answers(tmp_path):
@@ -425,8 +433,9 @@ def test_unusable_compaction_reply_skips_compaction_and_the_turn_still_answers(t
     assert not any(e.type == "compaction" for e in store.entries("s1"))
 
 
-def test_long_read_results_older_than_three_model_calls_become_stubs(tmp_path, monkeypatch):
-    monkeypatch.setattr("evowiki.assistant.loop.ELIDE_OVER_CHARS", 0)   # a short history stubs too
+def test_read_results_stay_append_only_within_epoch_no_mid_epoch_elide(tmp_path):
+    """G4.2 invariant: within a single epoch, earlier tool results are NEVER elided in-place
+    so prompt-cache prefixes remain byte-identical across turns."""
     script = [ChatTurn(tool_calls=(call("read_k", i),)) for i in range(1, 6)]
     script.append(ChatTurn(text="答"))
     deps, prov, _ = setup(tmp_path, script,
@@ -435,13 +444,12 @@ def test_long_read_results_older_than_three_model_calls_become_stubs(tmp_path, m
     assert ev[-1].type == "done"
     msgs = prov.chat_calls[5].messages
     results = {m.tool_call_id: m.text for m in msgs if m.role == "tool"}
-    assert results["c1"] == READ_STUB and results["c2"] == READ_STUB
-    assert all(results[c] == fence("长" * 2000) for c in ("c3", "c4", "c5"))
+    assert all(results[c] == fence("长" * 2000) for c in ("c1", "c2", "c3", "c4", "c5"))
     assert tool_pairs_intact(msgs)
 
 
 def test_history_over_the_hard_cap_is_never_sent(tmp_path, monkeypatch):
-    monkeypatch.setattr("evowiki.assistant.loop.maintain",
+    monkeypatch.setattr("evowiki.assistant.loop.resumes.maintain",
                         lambda state, *a, **k: (state, []))
     deps, prov, _ = setup(tmp_path, [ChatTurn(text="不该被调用")])
     deps.compaction = CompactPolicy(history_budget=500, keep_turns=8, keep_budget=500,
@@ -540,18 +548,18 @@ def test_tool_hitting_the_budget_ends_the_turn_with_budget_exceeded(tmp_path):
 
 
 def test_classify_transient_provider_error_is_retryable_llm_unavailable():
-    from evowiki.assistant.loop import _classify
-    from evowiki.llm.providers import ProviderTransientError
+    from evowiki.assistant.loop.attachments_wire import _classify
+    from evowiki.llm.providers.base import ProviderTransientError
     assert _classify(ProviderTransientError("APITimeoutError")) == ("llm_unavailable", True)
 
 
 def test_stored_unsupported_reasoning_fails_before_calling_the_model(tmp_path):
-    class StoredPick(DefaultTiers):
+    class StoredPick:
         def model_pick(self, account):
             return "m", "low"  # the scripted model only supports default
 
     usage = UsageControl(NullMeter(), PriceTable({}), tiers=StoredPick(),
-                         model_configs={"m": {"fast": CFG, "good": CFG}})
+                         model_configs={"m": CFG})
     deps, provider, _ = setup(tmp_path, [], usage=usage)
     events = list(run_turn(deps, INFO, MessageIn(text="问")))
     error = events[-1]
@@ -596,8 +604,6 @@ def test_first_turn_carries_raw_history_without_closing_compaction(tmp_path, pag
                      T0 - timedelta(days=1))
     store.create(INFO)
     deps = TurnDeps(gateway=gw, tools=tools(), store=store, data=Data(), new_id=Ids(), clock=lambda: T0)
-    from evowiki.assistant.wrapup import InlineWrapups
-    deps.wrapups = InlineWrapups(deps)
     ev = list(run_turn(deps, INFO, MessageIn(text="问")))
     assert ev[-1].type == "done"
     last = store.entries("s0")[-1]
@@ -665,7 +671,7 @@ class _PageSeen(FakeTool):
 
 
 def test_a_free_chat_reads_the_note_open_as_he_sends(tmp_path):
-    """User report 2026-10-28: a free chat read back from 历史对话 had no page, so 「这页没有组件」 failed read_page
+    """a free chat read back from 历史对话 had no page, so 「这页没有组件」 failed read_page
     with 「没有当前页」; the message's page_id is the turn's 当前页 now."""
     deps, prov, ts = setup(tmp_path, [ChatTurn(tool_calls=(call("read_page", 1),)), ChatTurn(text="这页确实只有文字。")],
                            ts=[_PageSeen("read_page", "read")])
@@ -693,7 +699,7 @@ def test_the_current_page_is_in_the_message_as_material_so_a_question_about_it_n
     deps, prov, _ = setup(tmp_path, [ChatTurn(text="答")])
     list(run_turn(deps, INFO, MessageIn(text="这页理解有困难")))
     msg = prov.chat_calls[0].messages[-1]
-    from evowiki.assistant.loop import PAGE_HEAD
+    from evowiki.assistant.loop.context import PAGE_HEAD
     from evowiki.goals.page_reader import READ_SCOPE
     page = next(p.text for p in msg.parts if p.text.startswith(PAGE_HEAD))
     assert READ_SCOPE in page
@@ -704,7 +710,7 @@ def test_the_current_page_is_in_the_message_as_material_so_a_question_about_it_n
 
 
 def test_a_long_page_is_cut_by_section_and_names_the_rest_for_read_page():
-    from evowiki.assistant.loop import _page_part
+    from evowiki.assistant.loop.context import _page_part
     from evowiki.assistant.ports import PageSectionView, PageView
 
     def view(*bodies):
@@ -749,6 +755,149 @@ def test_a_second_draft_of_a_section_replaces_the_first(tmp_path):
 
 
 def test_a_reteach_turn_reads_its_own_head_not_the_new_goal_one():
-    from evowiki.assistant.loop import LEARN_GOAL_HEAD, RETEACH_CALL, RETEACH_HEAD, learn_goal_note
+    from evowiki.assistant.loop.prompts import LEARN_GOAL_HEAD, RETEACH_HEAD
+    from evowiki.assistant.loop.resumes import RETEACH_CALL, learn_goal_note
     note = learn_goal_note(ToolCall(id=RETEACH_CALL, name="read_ref", args={}), ToolResult(content="细则"))
     assert note.startswith(RETEACH_HEAD) and LEARN_GOAL_HEAD not in note
+
+
+def _live_recorder():
+    sinks = []
+
+    def live(base_index, base_at, prefix):
+        rec = {"base": (base_index, base_at, prefix), "text": []}
+        sinks.append(rec)
+
+        class S:
+            def text(self, chunk):
+                rec["text"].append(chunk)
+
+        return S()
+
+    return live, sinks
+
+
+def _with_action_skill_env(deps, ledger=None):
+    from evowiki.agent.tools import ToolSpec
+    from tests.assistant.memory_ledger import MemoryLedger, RecordingExecutor
+
+    class _DummyActionTool:
+        spec = ToolSpec(
+            name="pause_goal", description="暂停目标", effect="propose",
+            category="action", acts=True,
+            parameters={"type": "object", "properties": {"goal_id": {"type": "string"}}},
+        )
+
+        def run(self, args, ctx):
+            return ToolResult(content="ok")
+
+    led = ledger if ledger is not None else MemoryLedger(executors={"goal_pause": RecordingExecutor()})
+    return replace(deps, ledger=led, tools=[*deps.tools, _DummyActionTool()])
+
+
+def test_wrapped_and_direct_record_evidence_finish_in_one_call_and_suppress_takeback(tmp_path):
+    """both direct `record_evidence` and wrapped `call_tool(name='record_evidence')`
+    complete in 1 model call, preserve outer call_id, record observation, and suppress empty-string
+    streaming take-back on success."""
+    from evowiki.assistant.contracts import TextDelta
+    from tests.assistant.stream_text import visible_answer
+
+    answer = "名单写有哪些人，关系写谁认识谁；没有朋友的人也必须列在名单里。"
+    for label, tc in (
+        ("direct", ToolCall(id="ev_direct", name="record_evidence", args={})),
+        ("wrapped", ToolCall(id="ev_wrap", name="call_tool",
+                             args={"name": "record_evidence", "arguments": {}})),
+    ):
+        deps, provider, _ = setup(
+            tmp_path / label,
+            [ChatTurn(text=answer, tool_calls=(tc,)), ChatTurn(text="should_not_run")],
+            ts=[*tools(), _evidence_tool()],
+        )
+        deps = _with_action_skill_env(deps)
+        live, sinks = _live_recorder()
+        events = list(run_turn(deps, INFO, MessageIn(text="这句看不懂"), live=live))
+
+        assert events[-1].type == "done", label
+        assert len(provider.chat_calls) == 1, label
+        assert any(kind == "observed" for kind, _ in _entries(deps)), label
+        tool_entry = next(p for k, p in _entries(deps) if k == "tool")
+        assert tool_entry["call_id"] == tc.id and tool_entry["name"] == "record_evidence"
+        # Streaming client sees no empty-string take-back when record_evidence succeeds
+        deltas = [e for e in events if e.type == "text_delta"]
+        assert [(d.at, d.text) for d in deltas] == [(0, answer)]
+        live_prefix = [TextDelta(at=0, text="".join(sinks[0]["text"]))]
+        assert visible_answer([*live_prefix, *events]) == answer
+
+
+def test_wrapped_record_evidence_failure_takes_back_live_stream_and_retries(tmp_path):
+    """when wrapped `call_tool(name='record_evidence')` fails, the loop must NOT deliver
+    the false claim, MUST emit an empty-string take-back for streamed text, and MUST run a second
+    model call that sees the error."""
+    from evowiki.assistant.contracts import TextDelta
+    from tests.assistant.stream_text import visible_answer
+
+    failed = FakeTool("record_evidence", "read", ToolResult(content="原话不匹配", error="not quoted"))
+    tc = ToolCall(id="ev_fail", name="call_tool", args={"name": "record_evidence", "arguments": {}})
+    deps, provider, _ = setup(
+        tmp_path,
+        [
+            ChatTurn(text="我已经记下了。", tool_calls=(tc,)),
+            ChatTurn(text="这次没有记下。名单是对象列表，关系是连接列表。"),
+        ],
+        ts=[*tools(), failed],
+    )
+    deps = _with_action_skill_env(deps)
+    live, sinks = _live_recorder()
+    events = list(run_turn(deps, INFO, MessageIn(text="这句看不懂"), live=live))
+
+    assert events[-1].type == "done"
+    assert len(provider.chat_calls) == 2
+    assert not any(kind == "observed" for kind, _ in _entries(deps))
+    # Outer call_id preserved in the tool result sent back to the model
+    tool_msgs = [m for m in provider.chat_calls[1].messages if m.role == "tool"]
+    assert len(tool_msgs) == 1 and tool_msgs[0].tool_call_id == "ev_fail" and tool_msgs[0].is_error
+    # Streaming client gets empty-string take-back clearing live text before the retry answer
+    deltas = [(e.at, e.text) for e in events if e.type == "text_delta"]
+    assert deltas == [(0, ""), (0, "这次没有记下。名单是对象列表，关系是连接列表。")]
+    live_prefix = [TextDelta(at=0, text="".join(sinks[0]["text"]))]
+    shown = visible_answer([*live_prefix, *events])
+    assert "我已经记下了" not in shown and "没有记下" in shown
+
+
+def test_wrapped_pausing_tool_via_call_tool_commits_text_and_keeps_outer_call_id(tmp_path):
+    """a pausing tool invoked through `call_tool` is recognized via `_effective_tool_name`
+    so accompanying text is committed (not taken back) and AskEvent keeps the outer `call_id`."""
+    lead = "开始前我先确认一下你的目标。"
+    tc = ToolCall(
+        id="ask_wrap_1",
+        name="call_tool",
+        args={"name": "ask_user", "arguments": {"question": "你想学多深？", "options": ["入门", "进阶"]}},
+    )
+    deps, provider, _ = setup(tmp_path, [ChatTurn(text=lead, tool_calls=(tc,))])
+    deps = _with_action_skill_env(deps)
+    live, _sinks = _live_recorder()
+    events = list(run_turn(deps, INFO, MessageIn(text="我想学统计"), live=live))
+
+    assert events[-1].type == "done" and len(provider.chat_calls) == 1
+    asks = [e for e in events if e.type == "ask"]
+    assert len(asks) == 1 and asks[0].call_id == "ask_wrap_1"
+    deltas = [(e.at, e.text) for e in events if e.type == "text_delta"]
+    assert deltas == [(0, lead)]
+
+
+def test_assistant_turn_context_overflow_returns_recoverable_message_without_calling_provider(
+    tmp_path, monkeypatch,
+):
+    """P1-02 end-to-end: when a single turn's message exceeds the model's context window cap,
+    `run_turn` makes zero provider calls and delivers a recoverable message cleanly."""
+    import evowiki.llm.catalog as llm_catalog
+    from evowiki.agent.loop import CONTEXT_OVERFLOW_TEXT
+
+    monkeypatch.setattr(llm_catalog, "context_window", lambda _p, _m=None, **_kw: 100)
+    deps, provider, _ = setup(tmp_path, [ChatTurn(text="never")])
+    events = list(run_turn(deps, INFO, MessageIn(text="超长输入 " * 600)))
+
+    assert provider.chat_calls == []
+    assert events[-1].type == "done" and events[-1].llm_calls == 0
+    delivered = "".join(e.text for e in events if e.type == "text_delta")
+    assert delivered == CONTEXT_OVERFLOW_TEXT

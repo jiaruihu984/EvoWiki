@@ -1,4 +1,4 @@
-"""Prompt steps and guidance markers (plan 2026-10-21 参数 redesign, D1 / D2): the step registry
+"""Prompt steps and guidance markers (参数 redesign, D1 / D2): the step registry
 covers every product purpose, each step's guidance is marked in its prompts, markers vanish before
 a request is hashed or sent, and a user's override replaces only its span."""
 
@@ -10,14 +10,14 @@ import pytest
 from pydantic import BaseModel
 
 from evowiki.assistant import compact as compact_mod
-from evowiki.assistant import loop as loop_mod
+from evowiki.assistant.loop import prompts as loop_mod
 from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.contracts.prompt_steps import (
     MARK_CLOSE,
+    MARK_OPEN,
     STEPS,
     apply_marks,
     marked,
-    open_mark,
     step_of,
     strip_marks,
 )
@@ -45,25 +45,23 @@ ANY_MARK = re.compile(r"⟦g:[a-z0-9_]+⟧|⟦/g⟧")
 
 # Fixed extraction and evaluation protocols have no editable task step. They remain inventoried;
 # the shared language-style prefix is separate from task-specific guidance.
-NOT_STEPPED = {"sources.toc", "sources.glossary",
+NOT_STEPPED = {"assistant.vision", "memory.autodream", "rsi.experience.digest", "sources.toc", "sources.glossary",
                "sources.exam", "sources.exam_attach",
                # the repair of a refused reading plan: its own fixed prompt, not one the user can edit
                "goals.reading.repair",
                # fixed slot-filling and yes/no prompts, nothing a user would tune
-               "goals.rough_typed", "review.card_stale",
+               "goals.rough_typed", "goals.check_typed", "review.card_stale", "goals.page_fit.backfill", "goals.page_fit.coarse",
+               "goals.disambiguate",
                # the rule guard's judge (rule provenance contract): never a step, so no H1 key
                # (and no user prompt override) reaches its prompt
-               "teach.rule_conflict", "profile.fact_judge",
-               # the conversation summary's fixed evaluator (evaluation/compact.py, protected):
-               # never a step, so neither H1 nor a user override reaches its judge prompt
-               "eval.compact.judge",
-               # the page-writing evaluator's core (evaluation/page.py, protected), likewise
-               "eval.page.judge",
-               # cross-session memory's background calls (memory/): no step, no user override
-               "assistant.consolidate", "memory.conflicts", "memory_anchor",
-               # Verbatim OCR, verbatim key quotes and diagram consistency checking retain their
+               "teach.rule_conflict",
+               # looking at a rendered picture: fixed questions about what it shows
+               "deep.visual.look",
+               # 讲课 of a written page: how to teach is its whole prompt; the page it tells follows the steps
+               "reading.lecture", "reading.keys",
+               # Verbatim OCR and diagram consistency checking retain their
                # fixed protocols.
-               "source.vision", "reading.keys",
+               "source.vision",
                "deep.visual.recheck"}
 
 
@@ -105,7 +103,6 @@ RENDERED = {
     "write": lambda: deep_agent.WRITE_SYSTEM,
     "check": lambda: engine._outline(),
     "followup": lambda: engine._followup(),
-    "card": lambda: engine._card_cue(),
     "assistant": lambda: loop_mod.SYSTEM,
     "compact": lambda: compact_mod.COMPACT_SYSTEM,
     "feedback": lambda: engine._understand(),
@@ -118,14 +115,14 @@ def test_every_step_has_a_marked_prompt():
     assert set(RENDERED) == {s.key for s in STEPS if s.category != "global"}
     for key, render in RENDERED.items():
         text = render()
-        assert open_mark(key) in text, key
+        assert MARK_OPEN.format(key=key) in text, key
         assert text.count(MARK_CLOSE) >= text.count("⟦g:"), key
 
 
 def test_rendered_prompts_have_one_span_per_step_and_no_stray_markers():
     for key in ("decompose", "source_outline", "source_reference", "understand", "blocks",
                 "page_fit", "reading_unit",
-                "outline", "check", "followup", "card",
+                "outline", "check", "followup",
                 "assistant", "compact", "feedback",
                 "graph_group_naming", "source_match"):
         text = RENDERED[key]()
@@ -139,8 +136,8 @@ def test_rendered_prompts_have_one_span_per_step_and_no_stray_markers():
 ALL_RENDERS = (
     engine._intake, engine._enter, RENDERED["source_outline"], RENDERED["source_reference"],
     RENDERED["understand"], engine._blocks, engine._page_fit, engine._reading_unit,
-    engine._outline, lambda: deep_agent.WRITE_SYSTEM, engine._followup, engine._card_cue,
-    engine._card_check, lambda: loop_mod.SYSTEM, lambda: compact_mod.COMPACT_SYSTEM,
+    engine._outline, lambda: deep_agent.WRITE_SYSTEM, engine._followup,
+ lambda: loop_mod.SYSTEM, lambda: compact_mod.COMPACT_SYSTEM,
     engine._understand,
     RENDERED["graph_group_naming"], RENDERED["source_match"])
 
@@ -311,7 +308,7 @@ def test_converse_without_override_sends_the_unmarked_text(tmp_path):
     g = _gateway(tmp_path, lambda uid: {}, prov)
     _, call = g.converse("generator", _chat_request(), account=ACC)
     sent = prov.chat_calls[0]
-    assert sent.system == prepend_style("你是作者。\n- 先讲人话。\n用 write_section 写。", DEFAULT_LANGUAGE_STYLE)
+    assert sent.system == "你是作者。\n- 先讲人话。\n用 write_section 写。"    # the sample page is its style
     assert sent.messages[0] == _chat_request().messages[0]      # messages are never processed
     assert sent.prompt_version == call.prompt_version == "deep@v18"
 
@@ -321,9 +318,16 @@ def test_converse_applies_the_users_override(tmp_path):
     g = _gateway(tmp_path, lambda uid: {"write": "例子要能算出结果。"}, prov)
     _, call = g.converse("generator", _chat_request(), account=ACC)
     sent = prov.chat_calls[0]
-    assert sent.system == prepend_style("你是作者。\n例子要能算出结果。\n用 write_section 写。", DEFAULT_LANGUAGE_STYLE)
+    assert sent.system == "你是作者。\n例子要能算出结果。\n用 write_section 写。"
     assert sent.messages[0] == _chat_request().messages[0]      # messages are never processed
     assert sent.prompt_version == call.prompt_version == "deep@v18+user"
+
+
+def test_a_style_the_user_set_is_put_on_the_page_writer_too(tmp_path):
+    prov = ScriptedChatProvider("scripted", lambda m, r: ChatTurn(text="好"))
+    _gateway(tmp_path, lambda uid: {"language_style": "简短幽默"}, prov).converse(
+        "generator", _chat_request(), account=ACC)
+    assert prov.chat_calls[0].system == prepend_style("你是作者。\n- 先讲人话。\n用 write_section 写。", "简短幽默")
 
 
 def test_real_prompt_through_the_gateway_is_todays_text(tmp_path):
@@ -367,7 +371,8 @@ def test_chat_pinned_blank_survives_serialization_and_converse(tmp_path):
     gateway.converse("generator", restored, account=ACC)
     actual = provider.chat_calls[0]
     assert actual.system == sent.system
-    assert actual.system.count(STYLE_HEADER) == 1
+    assert actual.params == original.params
+    assert STYLE_HEADER not in actual.system
     assert "live style" not in actual.system and DEFAULT_LANGUAGE_STYLE not in actual.system
     assert "pinned rules" in actual.system
     assert actual.messages == original.messages
@@ -381,24 +386,21 @@ def test_no_account_requests_receive_default_style_without_reading_overrides(tmp
     assert provider.calls[0].system == prepend_style(strip_marks(_request().system), DEFAULT_LANGUAGE_STYLE)
 
 
-def test_style_prefix_precedes_fixed_task_and_mutable_profile(tmp_path):
+def test_style_prefix_precedes_fixed_task(tmp_path):
     provider = ScriptedChatProvider("scripted", lambda m, r: ChatTurn(text="好"))
     gateway = _gateway(tmp_path, lambda uid: {"language_style": "same prefix"}, provider)
-    gateway._profile = lambda uid, purpose: "Learner profile\nmutable account context"
     request = _chat_request()
     sent = gateway.as_sent(request, ACC)
     style, body = sent.system.split(f"\n{STYLE_END}\n\n", 1)
     assert style.startswith(STYLE_HEADER + "\n")
     assert style.endswith("same prefix")
-    assert body.startswith(strip_marks(request.system))
-    assert body.endswith("Learner profile\nmutable account context")
+    assert body == strip_marks(request.system)
     assert gateway.as_sent(ChatRequest.model_validate_json(sent.model_dump_json()), ACC) == sent
 
 
 @pytest.mark.parametrize("purpose", ["rsi.h.improve", "rsi.h.triage", "rsi.h.judge",
                                     "rsi.experience.digest", "forge.tool", "forge.patch",
-                                    "forge.replay", "forge.replay.probe", "eval.page.judge",
-                                    "eval.compact.judge"])
+                                    "forge.replay", "forge.replay.probe"])
 def test_internal_calls_do_not_receive_style(tmp_path, purpose):
     provider = ScriptedProvider("scripted", lambda m, r: '{"text": "好"}')
     gateway = _gateway(tmp_path, lambda uid: {"language_style": "user style"}, provider)

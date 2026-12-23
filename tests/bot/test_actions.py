@@ -98,7 +98,7 @@ def test_approve_twice_executes_once(env):
     assert wiki_events(pool) == before + 1
 
 
-def test_crash_after_commit_leaves_executed_and_no_second_event(env):
+def test_crash_before_result_rolls_back_wiki_and_allows_retry(env):
     pool, clock, _, _ = env
     ex = FakeExecutor(pool, crash_after=True)
     ledger = ActionLedger(pool, clock, new_id, {"assistant_edit": ex})
@@ -107,9 +107,12 @@ def test_crash_after_commit_leaves_executed_and_no_second_event(env):
     with pytest.raises(RuntimeError):
         ledger.approve("u1", a.action_id)
     with pool.connection() as conn:
-        assert store.get_action(conn, a.action_id).status == "executed"
-    assert ledger.approve("u1", a.action_id).status == "executed"
-    assert ex.commits == 1 and wiki_events(pool) == before + 1
+        assert store.get_action(conn, a.action_id).status == "approved"
+    assert wiki_events(pool) == before
+    ex.crash_after = False
+    done = ledger.approve("u1", a.action_id)
+    assert done.status == "executed" and done.result["done"] and done.wiki_event_ids
+    assert wiki_events(pool) == before + 1
 
 
 def test_crash_before_execute_leaves_approved_and_retry_runs(env):

@@ -5,8 +5,8 @@ import { renderEngine } from "./render-engine";
 import { btn, btns, fakeActions, fakeCtx } from "./render-test-kit";
 import { renderToday } from "./render-today";
 import type { CatalogOut, GoalProgressOut, ReviewItemOut, StepOut } from "./schema";
-import { buildStarMap, frontier } from "./starmap";
-import { protoK } from "./starmap/fixture";
+import { buildStarMap, frontier } from "./graph";
+import { protoK } from "./graph/starmap-fixture";
 import { INITIAL_WIKI_STATE, type ReviewSlot, type WikiState } from "./state";
 
 afterEach(() => { document.body.replaceChildren(); vi.useRealTimers(); });
@@ -22,7 +22,7 @@ const err = { kind: "error", message: "x" } as const;
 const loaded = { ...INITIAL_WIKI_STATE, conn: "online" as const, catalog: { ...ready, value: { paths: [], maps: [], learning: [], current_page: null } as never } };
 
 describe("todayView: the body and its blocks in order", () => {
-  it("an .ew-side-body (full height, border-box) with 待办事项, 想学点新的？ and 知识图谱; never 需要你看的 (user review: 个性化 has it)", () => {
+  it("an.ew-side-body (full height, border-box) with 待办事项, 想学点新的？ and 知识图谱; never 需要你看的 (个性化 has it)", () => {
     const { root } = draw(loaded);
     expect(root.className).toBe("ew-side-body ew-u-full-h");   // height 100%, border-box
     expect([...root.children].map((c) => (c as HTMLElement).dataset.section)).toEqual(["next", "learn", "map"]);
@@ -82,7 +82,7 @@ describe("todayView: the body and its blocks in order", () => {
 
 // ---- 待办事项 and the in-place review ----
 const item = (cell: string, over: Partial<ReviewItemOut> = {}): ReviewItemOut => ({
-  card_id: `card-${cell}`, cell, cells: [cell], concept_id: "c1", concept_name: "均值", aspect: "procedure", band: "likely", mode: "cue",
+  card_id: cell, cell, cells: [cell], concept_id: "c1", concept_name: "均值", aspect: "procedure", band: "likely", mode: "cue",
   page_id: "p1", page_title: "页一", section_id: "s1", heading: `小节${cell}`, cue: `线索${cell}`, answer: `正文${cell}`, check: null, recall_now: 0.5,
   days_to_threshold: -1, in_goal: true, exam: false, artifact_id: null, ...over });
 const check = (cell: string): ReviewItemOut => item(cell, { mode: "check", cue: "", check: { stem: `题目${cell}`, options: ["甲", "乙", "丙"] } });
@@ -126,7 +126,7 @@ describe("待办事项 (nextBlock)", () => {
     expect(a.botStart).toHaveBeenCalledWith("review");
   });
 
-  it("no cards but a path with a next page: where learning goes on (the goal, 继续学习), never 今天的学习已完成 (D05)", () => {
+  it("no cards but a path with a next page: where learning goes on (the goal, 继续学习), never 今天的学习已完成", () => {
     const { root, a } = draw(today([], { paths: [pcaCard], plan: true, review: { finished: true }, ...botReady() }));
     expect(next(root).querySelector(".ew-alldone")).toBeNull();
     expect(next(root).querySelector(".ew-card h2")!.textContent).toBe("主成分分析");
@@ -134,7 +134,7 @@ describe("待办事项 (nextBlock)", () => {
     expect(a.continueLearning).toHaveBeenCalledOnce();
   });
 
-  it("no goal at all: nothing to do is not something done — no 今天的学习已完成 box (D05)", () => {
+  it("no goal at all: nothing to do is not something done — no 今天的学习已完成 box", () => {
     const { root } = draw(today([], { paths: [], review: { finished: true }, ...botReady() }));
     expect(next(root).querySelector(".ew-alldone, button[data-action=continue]")).toBeNull();
     expect(next(root).querySelector("[data-role=next-empty]")?.textContent).toBe("暂无待办");
@@ -201,11 +201,11 @@ describe("待办事项 (nextBlock)", () => {
 describe("in-place review (reviewCard)", () => {
   const active = { active: true };
   const card = (root: HTMLElement): HTMLElement => root.querySelector<HTMLElement>(".ew-card[data-role=review]")!;
-  it("a .ew-card: .ew-rvtop (bar + 反馈 + ×), .ew-rv-q = the recall cue, .ew-rv-src 页面 · 小节; the answer hidden: 先试着回忆，再查看答案。 + primary 查看答案", () => {
+  it("a .ew-card: .ew-rvtop (bar + 反馈 + ×), .ew-rv-q = the recall cue, no page or section line; the answer hidden: 先试着回忆，再查看答案。 + primary 查看答案", () => {
     const { root, a } = draw(today([item("a"), item("b")], { review: active }));
     const c = card(root);
     expect(c.className).toBe("ew-card");
-    expect(c.querySelector(".ew-rv-src")?.textContent).toBe("页一 · 小节a");
+    expect(c.querySelector(".ew-rv-src")).toBeNull();
     expect([...c.querySelectorAll(".ew-rvtop > *")].map((x) => x.className)).toEqual(["ew-rvbar", "ew-btn ew-ghost", "ew-ib"]);
     expect(c.querySelector(".ew-rv-q")?.textContent).toBe("线索a");
     expect(c.textContent).not.toContain("正文a");
@@ -258,7 +258,7 @@ describe("in-place review (reviewCard)", () => {
     expect(a.answerReview).toHaveBeenLastCalledWith("k", -1);
   });
 
-  it("an answered check: options off with ew-right / ew-wrong, no result sentence (user review), follow-ups after a wrong one, then 下一张", () => {
+  it("an answered check: options off with ew-right / ew-wrong, no result sentence, follow-ups after a wrong one, then 下一张", () => {
     const res = (choice: number, correct: boolean) => ({ k: { band: { cell: "k", from: "likely", to: "shaky" }, grade: null, correct, correctIndex: 0, choice,
       line: { text: "x", tone: "ok" } } }) as never;
     const wrong = draw(today([check("k")], { review: { ...active, results: res(2, false) } })).root;
@@ -283,7 +283,7 @@ describe("in-place review (reviewCard)", () => {
   it("follow-ups once noted: no sentence, the row stays (chosen aria-pressed, others disabled); 看不懂 adds no link", () => {
     const res = { k: { band: { cell: "k", from: "likely", to: "shaky" }, grade: null, correct: false, correctIndex: 0, choice: 1, line: { text: "x", tone: "ok" } } } as never;
     const unclear = { kind: "done", choice: "unclear", note: "" } as const;
-    const { root } = draw(today([check("k")], { review: { ...active, results: res }, followups: { "card:card-k": unclear } }));
+    const { root } = draw(today([check("k")], { review: { ...active, results: res }, followups: { "card:k": unclear } }));
     const f = root.querySelector<HTMLElement>("[data-role=followup]")!;
     expect(f.querySelector(".ew-res, .ew-muted")).toBeNull();
     const row = btns(f, ".ew-row > button");
@@ -291,14 +291,14 @@ describe("in-place review (reviewCard)", () => {
       ["粗心答错", null, true], ["现已掌握", null, true], ["尚未掌握", "true", false]]);
     expect(f.querySelector("button.ew-lk")).toBeNull();      // 看不懂 only goes to the assistant: no 去复习 link
     const slip = { kind: "done", choice: "slip", note: "" } as const;
-    const s2 = draw(today([check("k")], { review: { ...active, results: res }, followups: { "card:card-k": slip } })).root;
+    const s2 = draw(today([check("k")], { review: { ...active, results: res }, followups: { "card:k": slip } })).root;
     expect(s2.querySelector("[data-role=followup] .ew-res, [data-role=followup] .ew-muted")).toBeNull();
     expect(s2.querySelector("[data-role=followup] [aria-pressed=true]")?.textContent).toBe("粗心答错");
     expect(s2.querySelector("[data-role=followup] button.ew-lk")).toBeNull();
   });
 
-  it("removed cards leave the count; 反馈 (a ghost text button) and × (结束复习, an icon button) in .ew-rvtop", () => {
-    const { root, a } = draw(today([item("a"), item("b")], { review: { ...active, removed: ["a"] } }));
+  it("反馈 (a ghost text button) and × (结束复习, an icon button) in .ew-rvtop", () => {
+    const { root, a } = draw(today([item("b")], { review: active }));
     expect(root.querySelector(".ew-rv-q")?.textContent).toBe("线索b");
     const pause = btn(root, "[data-action=review-pause]");
     const row = pause.parentElement!;

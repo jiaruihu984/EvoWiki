@@ -537,7 +537,7 @@ def test_any_item_left_open_over_an_hour_reports_the_server_bound(browser):
     page.close()
 
 
-# ---- final review (M2, M3) ----
+# ---- final review ----
 
 def test_a_transition_ghost_never_boots_a_second_copy_of_its_app(browser):
     """The leaving copy of a transition's content holds an empty box where the app frame was: a cloned

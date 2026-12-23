@@ -19,7 +19,7 @@ from evowiki.llm.gateway import Gateway
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.prices import runtime_prices
 from evowiki.llm.usage import Account, Usage
-from evowiki.llm.usage_control import TierSource, UsageControl, check_prices
+from evowiki.llm.usage_control import ModelSource, UsageControl, check_prices
 from evowiki.runtime.llm import (
     DEFAULT_RUNTIME_MODEL,
     RUNTIME_RECORD_MAX_ATTEMPTS,
@@ -29,7 +29,7 @@ from evowiki.runtime.llm import (
 )
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.runtime.models import default_model, runtime_model_configs
-from evowiki.runtime.usage import runtime_tier_configs
+from evowiki.runtime.usage import area_default_configs
 from evowiki.wikiapp.llm import GatewayJsonLLM
 from tests.runtime.llm_helpers import MemoryAttemptLog, MemoryCallLog
 
@@ -167,26 +167,29 @@ class Live:
         return out
 
 
-def live_gateway(name: str, *, choices: TierSource | None = None) -> Live:
+def live_gateway(name: str, *, choices: ModelSource | None = None) -> Live:
     """A metered gateway using the product's model defaults and optional stored choices."""
     env = dev_env()
     config = runtime_gateway_config(env)
-    tiers = runtime_tier_configs(env)
+    areas = area_default_configs(env)
     if (only := ONE_MODEL.get(os.environ.get("EVOWIKI_LIVE_MODEL", ""))) is not None:
-        config, tiers = _one_model(tiers, *only)
+        ref = ModelRef(provider=only[0], model=only[1])
+        config = GatewayConfig(generator=ref, verifier=ref, allow_single_provider=True)
+        areas = {a: config for a in areas}
     prices = runtime_prices(env)
-    check_prices(list(tiers.values()), prices)
+    check_prices([config, *areas.values()], prices)
     providers = runtime_providers(env)
     if (problem := provider_config_problem(config, providers)) is not None:
         raise RuntimeError(f"live case {name}: {problem}")
-    models = {model: configs for model, configs in runtime_model_configs(env).items()
-              if all(provider_config_problem(cfg, providers) is None
-                     and prices.price(cfg.generator.provider, cfg.generator.model) is not None
-                     for cfg in configs.values())}
+    models = {model: cfg for model, cfg in runtime_model_configs(env).items()
+              if provider_config_problem(cfg, providers) is None
+              and prices.price(cfg.generator.provider, cfg.generator.model) is not None}
     meter = MemoryMeter()
     clock = SystemClock()
-    usage = UsageControl(meter, prices, clock=clock, tier_configs=tiers, tiers=choices if choices is not None else meter,
-                         model_configs=models, default_model=default_model(config))
+    usage = UsageControl(meter, prices, clock=clock,
+                         tiers=choices if choices is not None else meter,
+                         model_configs=models, default_model=default_model(config),
+                         area_defaults=areas)
     attempts = MemoryAttemptLog()       # every attempt's raw output, the rejected ones too
     gw = Gateway(config, MemoryCallLog(), mode="record", providers=providers,
                  record_max_attempts=RUNTIME_RECORD_MAX_ATTEMPTS, usage=usage,
@@ -203,18 +206,16 @@ class LiveDeep(Live):
     llm: object = None            # evowiki.wikiapp.refine_service.DeepLLM
 
 
-def live_deep(name: str, *, choices: TierSource | None = None) -> LiveDeep:
+def live_deep(name: str, *, choices: ModelSource | None = None) -> LiveDeep:
     """Meter page writing with the product's default or an explicit page model selection."""
     from evowiki.deep.llm import DeepLLM
-    from evowiki.runtime.llm import runtime_deep_providers
     from evowiki.runtime.models import runtime_writer_configs
-    from evowiki.runtime.usage import runtime_visual_config
 
     env = dev_env()
     runtime = runtime_gateway_config(env)
     default = default_model(runtime)
     prices = runtime_prices(env)
-    providers = runtime_deep_providers(env)
+    providers = runtime_providers(env)
     writers = {key: cfg for key, cfg in runtime_writer_configs(env).items()
                if provider_config_problem(cfg, providers) is None
                and prices.price(cfg.generator.provider, cfg.generator.model) is not None}
@@ -222,8 +223,6 @@ def live_deep(name: str, *, choices: TierSource | None = None) -> LiveDeep:
         raise RuntimeError(f"live case {name}: the default page model {default} is not configured")
     config = writers[default]
     model_tiers = {key: configs for key, configs in runtime_model_configs(env).items() if key in writers}
-    tiers = runtime_tier_configs(env) if runtime.generator.provider == "deepseek" else {"fast": runtime, "good": runtime}
-    visual = runtime_visual_config(env)
 
     choose = getattr(choices, "model_pick", None)
 
@@ -234,8 +233,6 @@ def live_deep(name: str, *, choices: TierSource | None = None) -> LiveDeep:
     meter = MemoryMeter()
     llm = DeepLLM(config=config, providers=providers, log=MemoryCallLog(), prices=prices,
                   meter=meter, clock=SystemClock(), writers=writers, pick=pick,
-                  tiers={key: cfg for key, cfg in tiers.items() if provider_config_problem(cfg, providers) is None},
-                  model_tiers=model_tiers,
-                  visual=visual if visual is not None and provider_config_problem(visual, providers) is None else None)
+                  model_tiers=model_tiers)
     gw, _ = llm.gateway(None)
     return LiveDeep(name=name, gateway=gw, meter=meter, llm=llm)

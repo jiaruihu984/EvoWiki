@@ -1,8 +1,9 @@
-"""Page runs (B1b Task 6): a page is written by a run the server owns. Inline runs (the caller's
+"""Page runs: a page is written by a run the server owns. Inline runs (the caller's
 deps, a virtual workflow named by the run id) and DBOS runs (workflow + stream + page_run row) carry
 the same items; followers replay and attach; a follower that leaves does not cancel the run; the
 body names its steps. Scripted LLMs only."""
 
+import queue
 import threading
 
 import pytest
@@ -257,10 +258,31 @@ def test_execute_in_a_virtual_workflow_names_its_steps(env, monkeypatch):
     assert status == "done" and out[-1] == "done"
     assert seen[:2] == ["clock", "run.begin"] and "repo.load" in seen
     assert not any(n.startswith("llm.") for n in seen)    # no model call before the writer
-    # the outline, each of the three sections as it is written (T3), then the final commit
+    # the outline, each of the three sections as it is written, then the final commit
     assert seen.count("repo.commit") == 5
     assert seen[-1] == "run.finish"   # (no after-write hook here: no run.after step)
     assert deps.store.get(row.run_id).status == "done"
+
+
+def test_the_first_text_of_a_page_is_told_once_not_a_rewrite(env):
+    """`on_first_text` starts the page's match with the older materials: a page written anew was told then."""
+    repo, s, ids = env
+    pid = page1(env)
+    told: queue.Queue = queue.Queue()
+    deps = PageDeps(repo=repo, gateway=lambda _u: CountingGateway(s.gateway()), writing=writing(env),
+                    store=InlinePageRuns().store, clock=lambda: NOW, new_id=ids,
+                    on_first_text=lambda uid, page: told.put((uid, page)))
+    job = PageJob(kind="organize", user_id="u1", page_id=pid, now=NOW)
+    for expected in ([("u1", pid)], []):
+        script_page(s)
+        row, _ = deps.store.open_run(user_id="u1", page_id=pid, kind="organize", origin="open", job={},
+                                     now=NOW, attach=False)
+        with durable.virtual_workflow(row.run_id):
+            assert page_flows.execute(job, row.run_id, lambda _n, _p: None, deps) == "done"
+        for t in threading.enumerate():
+            if t.name == "page-first-text":
+                t.join(5)
+        assert [told.get_nowait() for _ in range(told.qsize())] == expected
 
 
 def _feedback_steps(env, monkeypatch, push):
@@ -505,10 +527,11 @@ def test_an_idle_run_commits_its_page_and_keeps_its_cost_for_the_status(env):
     assert items[-1][0] == "done" and items[-1][1].prefetched
 
 
-def test_dbos_runs_of_one_user_go_one_at_a_time_and_the_users_own_goes_first(dbos_env):
+def test_dbos_runs_of_one_user_go_one_at_a_time_and_the_users_own_goes_first(dbos_env, monkeypatch):
     import time
 
     from evowiki.wikiapp.page_runs import DbosPageRuns
+    monkeypatch.setenv("EVOWIKI_PAGE_CONCURRENCY", "1")  # this test explicitly verifies serial priority order
     repo, s, ids, kit, store = dbos_env
     runs = DbosPageRuns(store)
     _, [p1, p2, p3] = path_pages((repo, s, ids))
@@ -599,10 +622,35 @@ def test_dbos_the_users_write_preempts_a_running_bot_write_which_runs_again_afte
     assert __import__("dbos").DBOS.get_workflow_status(bot).status == "CANCELLED"
 
 
-def test_dbos_runs_queued_across_a_restart_are_dispatched_in_order(db_url, pool):
+def test_dbos_different_pages_run_concurrently_by_default(dbos_env):
+    """Round 5 control: production default EVOWIKI_PAGE_CONCURRENCY=2 lets two different pages
+    of the same user execute concurrently."""
+    from evowiki.wikiapp.page_runs import DbosPageRuns
+
+    repo, s, ids, kit, store = dbos_env
+    runs = DbosPageRuns(store)
+    p1 = page1((repo, s, ids))
+    p2 = page1((repo, s, ids))
+    script_page(s)
+    script_page(s)
+    both_entered = threading.Barrier(2)
+    kit.writer.before_write = lambda: both_entered.wait(timeout=15)
+    deps = page_flows.installed()
+    a, _ = runs.start(PageJob(kind="organize", user_id="u1", page_id=p1, now=NOW, origin="open"),
+                      deps, attach=True)
+    b, _ = runs.start(PageJob(kind="organize", user_id="u1", page_id=p2, now=NOW, origin="open"),
+                      deps, attach=True)
+    assert list(runs.follow(a))[-1][0] == "done"
+    assert list(runs.follow(b))[-1][0] == "done"
+    assert repo.load("u1").state.pages[p1].has_body is True
+    assert repo.load("u1").state.pages[p2].has_body is True
+
+
+def test_dbos_runs_queued_across_a_restart_are_dispatched_in_order(db_url, pool, monkeypatch):
     """Two runs of one user sit enqueued in the system database while no process listens (a stop
     between the enqueue and the dispatch); the next launch registers the queue after launch (as the
     service's `after_launch` hook) and both run, the first one first."""
+    monkeypatch.setenv("EVOWIKI_PAGE_CONCURRENCY", "1")
     from dbos import DBOSClient
 
     from evowiki.agent import dbos_app
@@ -880,7 +928,7 @@ def test_inline_prune_drops_failed_discarded_and_never_attachable_logs(env):
     assert {failed, discarded, refine}.isdisjoint(runs._logs)
 
 
-# ---- stuck `writing` rows (final review finding 1) ----
+# ---- stuck `writing` rows (finding 1) ----
 
 def _dbos_row(store, pid, *, now=NOW, attach=True):
     """A `writing` row (run 1) for the page, as `DbosPageRuns.start` would have inserted it."""
@@ -953,7 +1001,7 @@ def test_dbos_an_old_row_without_a_workflow_is_failed_and_the_next_run_opened(db
     from evowiki.wikiapp.page_runs import DbosPageRuns
     repo, s, ids, _kit, store = dbos_env
     pid = page1((repo, s, ids))
-    job, old = _dbos_row(store, pid)             # started_at = NOW (2026-01-01), nobody started it
+    job, old = _dbos_row(store, pid)             # started_at = NOW, nobody started it
     _second_run_is_written(DbosPageRuns(store), store, repo, s, pid, job, old)
 
 
@@ -1036,3 +1084,147 @@ def test_retry_salt_only_after_a_failed_run_not_a_stopped_one():
     assert retry_salt(store, job).salt is None
     ended(None, "done")
     assert retry_salt(store, job).salt is None
+
+
+def test_fresh_after_unconsumed_organize_and_feedback_writes_anew_without_consuming_feedback(env):
+    """write A completes unconsumed, same-page feedback B completes, then fresh=True must
+    produce a new write result instead of consuming B and replaying A."""
+    repo, s, ids = env
+    pid = page1(env)
+    runs = InlinePageRuns()
+    script_page(s)
+    # Write A finishes unconsumed (simulate follower leaving before reading done)
+    a = stream(env, pid, runs)
+    next(a)
+    a.close()
+    row_a = runs.store.get(f"page:u1:{pid}:1")
+    assert row_a is not None and row_a.status == "done" and row_a.consumed_at is None
+    # Feedback B completes on the same page
+    s.push(WRITE, text("s3", "更深入的标准差解释"))
+    deps = PageDeps(repo=repo, gateway=lambda _u: CountingGateway(s.gateway()),
+                    writing=writing(env), store=runs.store, clock=lambda: NOW, new_id=ids)
+    fb_id, created = runs.start(
+        PageJob(kind="feedback", user_id="u1", page_id=pid, now=NOW, origin="open",
+                feedback=FeedbackArgs(section_id="s3", kind="deeper")),
+        deps, attach=False)
+    assert created and fb_id == f"page:u1:{pid}:2"
+    row_b = runs.store.get(fb_id)
+    assert row_b is not None and row_b.status == "done" and row_b.consumed_at is None
+    # fresh=True organize MUST write anew (run :3), consuming A (:1) and NOT consuming feedback B (:2)
+    script_page(s)
+    again = list(stream(env, pid, runs, fresh=True))
+    assert names(again)[-1] == "done" and s.pending() == {}
+    assert sorted(r.n for r in runs.store._rows.values()) == [1, 2, 3]
+    assert runs.store.get(row_a.run_id).consumed_at is not None
+    assert runs.store.get(fb_id).consumed_at is None
+    assert repo.wiki_log("u1")[-2].body.action == "reorganized"
+
+
+def test_dbos_sweep_rechecks_grace_skipped_row_without_server_restart(dbos_env):
+    """crash between row commit and DBOS enqueue. Restart at +20s (within 60s grace) skips
+    the row and schedules a later recheck; once clock passes grace, the recheck closes the row
+    without another server restart."""
+    from datetime import UTC, datetime, timedelta
+
+    from evowiki.wikiapp.page_runs import DbosPageRuns
+
+    repo, s, ids, _kit, store = dbos_env
+    pid = page1((repo, s, ids))
+    t0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    clock_now = [t0]
+    _, row = _dbos_row(store, pid, now=t0)  # committed row, crashed before DBOS enqueue
+    scheduled: list[tuple[float, object]] = []
+
+    class FakeTimer:
+        def __init__(self, delay, fn):
+            self.delay = delay
+            self.fn = fn
+            self.cancelled = False
+            scheduled.append((delay, self))
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            self.cancelled = True
+
+    runs = DbosPageRuns(store, clock=lambda: clock_now[0], scheduler=FakeTimer)
+    closed: list[str] = []
+    # Restart 20s after row creation (inside 60s grace): skipped, recheck scheduled
+    clock_now[0] = t0 + timedelta(seconds=20)
+    assert runs.sweep(on_closed=lambda r: closed.append(r.run_id)) == 0
+    assert store.get(row.run_id).status == "writing"
+    assert closed == []
+    assert len(scheduled) == 1 and 35.0 <= scheduled[0][0] <= 45.0
+    # Advance clock past 60s grace and fire scheduled recheck (no restart)
+    clock_now[0] = t0 + timedelta(seconds=65)
+    scheduled[0][1].fn()
+    assert store.get(row.run_id).status == "failed"
+    assert store.get(row.run_id).failure == "unfinishable"
+    assert closed == [row.run_id]
+
+
+def test_dbos_sweep_handles_all_four_dbos_status_cases(dbos_env, monkeypatch):
+    """sweep checks original run_id and handles active (even hours old), terminated,
+    not_found, and status-query timeout/error without killing slow active tasks."""
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from dbos import DBOS
+
+    from evowiki.agent import dbos_app
+    from evowiki.wikiapp.page_runs import DbosPageRuns
+
+    repo, s, ids, _kit, store = dbos_env
+    p_active = page1((repo, s, ids))
+    p_term = page1((repo, s, ids))
+    p_missing = page1((repo, s, ids))
+    p_timeout = page1((repo, s, ids))
+    t0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    now = t0 + timedelta(hours=3)  # 3 hours old!
+    _, r_active = _dbos_row(store, p_active, now=t0)
+    _, r_term = _dbos_row(store, p_term, now=t0)
+    _, r_missing = _dbos_row(store, p_missing, now=t0)
+    _, r_timeout = _dbos_row(store, p_timeout, now=t0)
+
+    checked: list[str] = []
+
+    def fake_status(wf_id):
+        checked.append(wf_id)
+        if wf_id == r_active.run_id:
+            return SimpleNamespace(status="PENDING", app_version=dbos_app.app_version())
+        if wf_id == r_term.run_id:
+            return SimpleNamespace(status="ERROR", app_version=dbos_app.app_version())
+        if wf_id == r_missing.run_id:
+            return None
+        if wf_id == r_timeout.run_id:
+            raise TimeoutError("dbos status lookup timed out")
+        return None
+
+    monkeypatch.setattr(DBOS, "get_workflow_status", fake_status)
+    scheduled: list[object] = []
+
+    class FakeTimer:
+        def __init__(self, delay, fn):
+            self.delay, self.fn = delay, fn
+            scheduled.append(self)
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            pass
+
+    runs = DbosPageRuns(store, clock=lambda: now, scheduler=FakeTimer)
+    closed: list[str] = []
+    n = runs.sweep(on_closed=lambda r: closed.append(r.run_id))
+    assert set(checked) == {r_active.run_id, r_term.run_id, r_missing.run_id, r_timeout.run_id}
+    assert n == 2
+    assert set(closed) == {r_term.run_id, r_missing.run_id}
+    # Slow active task (3h old!) MUST NOT be killed
+    assert store.get(r_active.run_id).status == "writing"
+    # Query timeout MUST NOT crash sweep or falsely kill row, and MUST schedule recheck
+    assert store.get(r_timeout.run_id).status == "writing"
+    assert len(scheduled) == 1
+    assert store.get(r_term.run_id).status == "failed"
+    assert store.get(r_missing.run_id).status == "failed"

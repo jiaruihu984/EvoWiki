@@ -12,7 +12,7 @@ const labelAttribute = (node: HTMLElement, label: Label): void => {
   else node.setAttribute("aria-label", label);
 };
 
-export interface SettingRow { row: HTMLDivElement; left: HTMLDivElement }
+interface SettingRow { row: HTMLDivElement; left: HTMLDivElement }
 
 /** app.js `row(box, name, desc, ctl)`: appended to `box`. */
 export function settingRow(box: HTMLElement, name: Label, desc: Label | null, ctl: HTMLElement): SettingRow {

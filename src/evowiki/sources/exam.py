@@ -1,9 +1,8 @@
-"""Exam items (真题) extracted from an imported material (materials phase 5 F, fast tier,
+"""Exam items (真题) extracted from an imported material (fast tier,
 `sources.exam`). One call per batch of section text (plan decision 6); the model transcribes
 each question (decision 7). The code only rejects what cannot be shown or graded (decision 8):
 an empty stem, options that do not fit the kind, an answer that is not one of the options, a
-sub-question whose group is missing — and, since sources-exam@v3 (spec
-2026-10-29-sources-verifiable-extraction §P1), a stem or option that is not in the batch's text
+sub-question whose group is missing — and, since sources-exam@v3, a stem or option that is not in the batch's text
 (`stem_not_in_text` / `option_not_in_text`: whitespace, line breaks, page marks and full-width
 forms aside; a stem may skip handwriting mixed into the print, `STEM_SPREAD`). Such an item is
 kept as incomplete — never practiced, never attached — not saved as if it were the material's.
@@ -37,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from evowiki.contracts.fence import fence
 from evowiki.goals.observe import JsonLLM
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.runtime.llm_calls import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
 from evowiki.sources.config import PAGE_MARK_RE
 from evowiki.sources.models import ExamItem, SectionRow

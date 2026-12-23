@@ -4,7 +4,7 @@ import pytest
 from evowiki.agent import durable
 from evowiki.agent.effects import EffectConflict
 from evowiki.wikiapp.durable_repo import DurableRepo
-from evowiki.wikiapp.repo import Commit, MemoryRepo, PgRepo, WikiConflict
+from evowiki.wikiapp.repo import K_SCOPE, Commit, MemoryRepo, PgRepo, WikiConflict
 from tests.runtime.helpers import make_user
 from tests.wikiapp.test_repo import define, observe, same, usage
 
@@ -54,7 +54,7 @@ def test_commit_once_applies_once_and_skips_the_version_check(pool):
     again = repo.commit(snap, c, once="k1")      # snap is stale now: no WikiConflict
     assert same(again, first) and _n_wiki(pool) == n
     with pytest.raises(WikiConflict):             # without a key the stale snapshot does conflict
-        repo.commit(snap, Commit(aspect=[define("c2")]))
+        repo.commit(snap, Commit(aspect=[define("c2")], depends=frozenset({K_SCOPE})))
 
 
 def test_commit_once_same_key_other_payload_conflicts(pool):
@@ -143,4 +143,4 @@ def test_durable_repo_events_roundtrip_and_wiki_conflict_keeps_its_class():
                 ] == [(2, "usage_added")]
         assert [e.type for e in repo.aspect_events("u1")] == ["define_concept"]
         with pytest.raises(WikiConflict):          # s is stale now
-            repo.commit(s, Commit(aspect=[define("c2")]))
+            repo.commit(s, Commit(aspect=[define("c2")], depends=frozenset({K_SCOPE})))

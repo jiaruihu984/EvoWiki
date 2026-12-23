@@ -1,12 +1,12 @@
-"""Harness changes in the change list and their undo (task 10). Real Postgres, in-memory spec registry."""
+"""Harness changes in the change list and their undo. Real Postgres, in-memory spec registry."""
 
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from evowiki.content.models import Lang
 from evowiki.harness.change_source import HarnessChanges, undo_change
 from evowiki.harness.diff import KeyOp, PackDiff, diff_to_json
+from evowiki.schema import Lang
 from evowiki.store import bot as bot_store
 from evowiki.store import harness as store
 from evowiki.store import harness_rsi as hr
@@ -306,7 +306,7 @@ def test_a_refused_rollback_reads_as_held_back(env):
 
 
 def test_an_observe_rollback_leaves_a_rule_the_user_took_over_but_their_undo_goes(env):
-    """Rule provenance contract §1.4: an automatic rollback only reverts what is still RSI's (the
+    """Rule provenance: an automatic rollback only reverts what is still RSI's (the
     rule the change added is the user's now: refused, nothing written); the user's own undo is
     always allowed (committed as the user)."""
     pool, rid = env

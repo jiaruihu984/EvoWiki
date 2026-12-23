@@ -3,7 +3,7 @@ import pytest
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.prices import Price, PriceTable, load_prices
 from evowiki.llm.usage_control import check_prices
-from evowiki.runtime.usage import runtime_tier_configs
+from evowiki.runtime.usage import area_default_configs
 
 GOOD = GatewayConfig(generator=ModelRef(provider="gen", model="g-1"),
                      verifier=ModelRef(provider="ver", model="v-1"))
@@ -26,23 +26,21 @@ def test_missing_models_listed_once_sorted():
     assert "gen:g-1" not in msg
 
 
-@pytest.mark.parametrize("env", [{}, {"EVOWIKI_RUNTIME_PROVIDER": "deepseek"}])
+@pytest.mark.parametrize("env", [{"ANTHROPIC_API_KEY": "k"}, {"EVOWIKI_RUNTIME_PROVIDER": "deepseek"}])
 def test_shipped_defaults_are_priced(env):
-    check_prices(runtime_tier_configs(env).values(), load_prices())
+    check_prices(area_default_configs(env).values(), load_prices())
 
 
 def test_env_override_to_unpriced_model_refuses():
-    env = {"EVOWIKI_RUNTIME_PROVIDER": "deepseek", "EVOWIKI_DEEPSEEK_FAST_MODEL": "deepseek-x"}
-    with pytest.raises(ValueError, match="deepseek-nothink:deepseek-x"):
-        check_prices(runtime_tier_configs(env).values(), load_prices())
+    env = {"EVOWIKI_RUNTIME_PROVIDER": "deepseek", "EVOWIKI_DEEPSEEK_MODEL": "deepseek-x"}
+    with pytest.raises(ValueError, match="deepseek:deepseek-x"):
+        check_prices(area_default_configs(env).values(), load_prices())
 
 
-def test_both_deepseek_tiers_are_priced_under_their_own_provider_names():
-    tiers = runtime_tier_configs({"EVOWIKI_RUNTIME_PROVIDER": "deepseek"})
+def test_deepseek_real_provider_resolves_and_retired_alias_does_not():
+    areas = area_default_configs({"EVOWIKI_RUNTIME_PROVIDER": "deepseek"})
     prices = load_prices()
-    good, fast = tiers["good"].generator, tiers["fast"].generator
-    assert good.provider != fast.provider
-    assert prices.price(good.provider, good.model) is not None
-    assert prices.price(fast.provider, fast.model) is not None
-    # an env override of the fast model to pro is priced too
-    assert prices.price(fast.provider, "deepseek-v4-pro") is not None
+    gen = areas["assistant"].generator
+    assert gen.provider == "deepseek"
+    assert prices.price(gen.provider, gen.model) is not None
+    assert prices.price("deepseek-nothink", gen.model) is None

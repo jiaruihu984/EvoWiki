@@ -1,4 +1,4 @@
-"""The page run `source_revise` (materials phase 6 §7 D): a whole-page draft from materials written into
+"""The page run `source_revise` (D): a whole-page draft from materials written into
 its `page_revise` ledger row, the page untouched. Real Postgres for the ledger, a memory wiki, a
 scripted writer and `MemorySourceReader`; no LLM."""
 
@@ -20,10 +20,11 @@ from evowiki.sources.excerpts import MemorySourceExcerpts
 from evowiki.sources.models import LinkRow
 from evowiki.sources.reader import MemorySourceReader, PooledSourceReader
 from evowiki.wikiapp.events import PageSaved, WikiEvent
+from evowiki.wikiapp.kchange import answer_check
 from evowiki.wikiapp.organize import Writing
 from evowiki.wikiapp.page_flows import PageDeps
 from evowiki.wikiapp.page_runs import PageJob, ReviseArgs
-from evowiki.wikiapp.page_version import page_fingerprint
+from evowiki.wikiapp.page_version import page_fingerprint, revision_fingerprint
 from evowiki.wikiapp.refine_spec import WikiSpecSource
 from evowiki.wikiapp.repo import Commit, MemoryRepo
 from evowiki.wikiapp.revise import KIND, RevisionDraft
@@ -145,7 +146,7 @@ class Env:
         return self.ledger.propose(
             "u1", kind=KIND, scope="page_body", source="user", summary="按资料改", why="",
             content=content, key=f"revise:{self.ids('k')}", page_id=self.pid,
-            page_version=page_fingerprint(rec), level="ask")
+            page_version=revision_fingerprint(rec), level="ask")
 
     def links(self, *section_ids: str) -> MemorySourceExcerpts:
         """`source_link` rows from the page's first concept to these sections of 「讲义」."""
@@ -187,7 +188,7 @@ def test_the_draft_goes_into_the_row_and_the_page_stays(env):
     assert "section_delta" in names(items) and "section_done" in names(items)
     assert row.status == "proposed" and row.content["state"] == "ready"
     draft = RevisionDraft.model_validate(row.content["draft"])
-    assert draft.page_id == env.pid and draft.base_version == before
+    assert draft.page_id == env.pid and draft.base_version == revision_fingerprint(env.rec())
     assert page_fingerprint(env.rec()) == before                 # the page is not committed
     assert [(s.source_id, s.title) for s in draft.sources] == [("src1", "讲义")]
     assert draft.sources[0].section_ids == ("src1-s1",)        # the section the search found
@@ -294,6 +295,18 @@ def test_a_row_that_is_not_waiting_is_left_alone(env):
     assert env.ledger.get("u1", row.action_id).content["state"] == "writing"
 
 
+def test_answer_during_source_revision_does_not_invalidate_draft(env):
+    class AnsweringWriter(ReviseWriter):
+        def write(self, *args, **kwargs):
+            answer_check(env.repo, None, "u1", env.pid, "s4", 0, now=NOW, new_id=env.ids)
+            return super().write(*args, **kwargs)
+
+    row, _, run = env.run(AnsweringWriter())
+    assert run.status == "done" and row.content["state"] == "ready"
+    assert env.rec().checks == {"s4": 0}
+    assert row.page_version == revision_fingerprint(env.rec())
+
+
 def test_a_page_changed_since_the_proposal_is_not_written(env):
     w = ReviseWriter()
     row = env.propose()
@@ -335,13 +348,13 @@ EMB = HashingEmbedder()
 
 
 def test_the_real_search_picks_only_a_material_that_names_the_page(env):
-    """Hybrid search always returns a vector neighbour; the pick needs a word-for-word hit on
+    """Hybrid search filters weak vector neighbours. The pick needs a word-for-word hit on
     the page title or a concept name."""
     make = env.pool
     with make.connection() as conn:
         seed_pg(conn, "bio", "u1", ["光合作用把光能变成化学能。"], EMB)
     reader = PooledSourceReader(make, EMB)
-    assert reader.search("u1", "z 分数 标准差", None, 5).hits   # the vector side finds it anyway
+    assert not reader.search("u1", "z 分数 标准差", None, 5).hits
     w = ReviseWriter()
     row, _, run = env.run(w, source_ids=(), reader=reader)
     assert row.content["state"] == "failed" and row.content["detail"] == NO_MATCH
@@ -355,7 +368,72 @@ def test_the_real_search_picks_only_a_material_that_names_the_page(env):
         "stats"]
 
 
-# ---- linked sections and checked citations (materials Task 11) ----
+def test_revise_pick_matches_title_only_term_and_ranks_body_match_first(env):
+    """source_revise._pick must match a unique term appearing ONLY in the source title
+    on the lexical path (both PooledSourceReader without vectors and MemorySourceReader), while
+    never ranking a title-only or unrelated source ahead of a stronger body match."""
+    from evowiki.sources import store
+    from evowiki.sources.models import ChunkRow, SectionRow
+    from evowiki.wikiapp.source_revise import _pick
+
+    # PooledSourceReader without any vectors embedded
+    with env.pool.connection() as conn:
+        store.insert_source(conn, src("s_title", "u1", "Photosynthesis", status="ready"),
+                            b"x", "text/markdown")
+        store.replace_sections(conn, "u1", "s_title", [SectionRow(
+            section_id="s_title-s1", source_id="s_title", parent_id=None, ord=0, depth=0,
+            title="Intro", page_from=1, page_to=1,
+            text="Plants convert sunlight into energy.", tokens=10, summary=None, read_by="text")])
+        store.put_chunks(conn, "u1", "s_title", [
+            ChunkRow("s_title-c0", "s_title-s1", "s_title", 0, 1,
+                     "Plants convert sunlight into energy.")])
+        store.insert_source(conn, src("s_unrel", "u1", "History Notes", status="ready"),
+                            b"x", "text/markdown")
+        store.replace_sections(conn, "u1", "s_unrel", [SectionRow(
+            section_id="s_unrel-s1", source_id="s_unrel", parent_id=None, ord=0, depth=0,
+            title="Intro", page_from=1, page_to=1,
+            text="Ancient trade routes across continents.", tokens=10, summary=None, read_by="text")])
+        store.put_chunks(conn, "u1", "s_unrel", [
+            ChunkRow("s_unrel-c0", "s_unrel-s1", "s_unrel", 0, 1,
+                     "Ancient trade routes across continents.")])
+        conn.commit()
+
+    pooled = PooledSourceReader(env.pool, EMB)
+    assert _pick(pooled, "u1", ["Photosynthesis"]) == ["s_title"]
+    assert _pick(pooled, "u1", ["Plants"]) == ["s_title"]
+    assert _pick(pooled, "u1", ["UnrelatedTermXYZ"]) == []
+
+    # Add a stronger body match -> body match MUST rank ahead of title-only match
+    with env.pool.connection() as conn:
+        store.insert_source(conn, src("s_body", "u1", "Biology Textbook", status="ready"),
+                            b"x", "text/markdown")
+        store.replace_sections(conn, "u1", "s_body", [SectionRow(
+            section_id="s_body-s1", source_id="s_body", parent_id=None, ord=0, depth=0,
+            title="Ch 1", page_from=1, page_to=1,
+            text="Photosynthesis is how plants turn light into glucose. Photosynthesis uses chlorophyll.",
+            tokens=15, summary=None, read_by="text")])
+        store.put_chunks(conn, "u1", "s_body", [
+            ChunkRow("s_body-c0", "s_body-s1", "s_body", 0, 1,
+                     "Photosynthesis is how plants turn light into glucose. Photosynthesis uses chlorophyll.")])
+        conn.commit()
+    assert _pick(pooled, "u1", ["Photosynthesis"]) == ["s_body", "s_title"]
+
+    # Same contract on MemorySourceReader
+    mem = MemorySourceReader({"u1": [
+        (src("m_title", "u1", "Photosynthesis", status="ready"),
+         [sec("m_title-s1", "m_title", 0, "Intro", 1, 1, "〔p.1〕\nPlants convert sunlight.")]),
+        (src("m_body", "u1", "Biology Notes", status="ready"),
+         [sec("m_body-s1", "m_body", 0, "Ch 1", 1, 1, "〔p.1〕\nPhotosynthesis uses sunlight.")]),
+        (src("m_reading", "u1", "Photosynthesis Draft", status="reading"),
+         [sec("m_reading-s1", "m_reading", 0, "Ch 1", 1, 1, "〔p.1〕\nPending.")]),
+        (src("m_unrel", "u1", "Chemistry", status="ready"),
+         [sec("m_unrel-s1", "m_unrel", 0, "Ch 1", 1, 1, "〔p.1〕\nSalt and water.")]),
+    ]})
+    assert _pick(mem, "u1", ["Photosynthesis"]) == ["m_body", "m_title"]
+    assert _pick(mem, "u1", ["UnrelatedTermXYZ"]) == []
+
+
+# ---- linked sections and checked citations (materials) ----
 
 def test_the_linked_sections_are_used_and_not_the_search(env):
     """The page's concept is linked to the appendix: that section goes in, not the one the search

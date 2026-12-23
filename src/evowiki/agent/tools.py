@@ -10,6 +10,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from evowiki.goals.text import ANSWER_MAX, CUE_MAX
 from evowiki.llm.chat import ImagePart
 
 ToolEffect = Literal["read", "network", "propose"]
@@ -85,7 +86,7 @@ class Source(BaseModel):
 
 class ProposalDraft(BaseModel):
     """A change only the user can apply (effect="propose"). `kind` maps to an existing flow:
-    add_section / rewrite_section → Phase 1 minimal patch on `page_id`."""
+    add_section / rewrite_section → minimal patch on `page_id`."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -96,8 +97,8 @@ class ProposalDraft(BaseModel):
     cells: tuple[str, ...] = ()
     text: str = Field(min_length=1, max_length=4000)
     why: str = Field(min_length=1, max_length=300)
-    cue: str = Field(default="", max_length=60)      # the section's review card, written with the text
-    answer: str = Field(default="", max_length=200)
+    cue: str = Field(default="", max_length=CUE_MAX)      # the section's review card, written with the text
+    answer: str = Field(default="", max_length=ANSWER_MAX)
 
 
 class ActionItem(BaseModel):
@@ -115,7 +116,7 @@ class ActionItem(BaseModel):
 
 
 class ActionCard(BaseModel):
-    """The ledger row an action tool wrote, as the chat card shows it (spec 2026-10-15 §2). The
+    """The ledger row an action tool wrote, as the chat card shows it. The
     card and 参数's row are the SAME ledger record: `action_id`. `confirm`: a draft the learner
     confirms (确认 / 取消); `status` is the ledger's word at the time the card was made."""
 
@@ -174,6 +175,22 @@ class Reply(BaseModel):
     data: dict[str, Any] = Field(default_factory=dict)
 
 
+class VisualCard(BaseModel):
+    """An interactive EvoUI visual preview shown in the assistant chat (G4.4b `show_visual`).
+    Previewing writes nothing to WikiState or the Vault; the learner may explicitly click
+    「插入当前页面」 to insert it after re-checking account/page/section/lock/version."""
+
+    model_config = ConfigDict(frozen=True)
+
+    visual_id: str
+    title: str
+    block: dict[str, Any]
+    fallback: str = ""
+    page_id: str | None = None
+    section_id: str | None = None
+    message_id: str = ""
+
+
 class ToolResult(BaseModel):
     """What the model sees (`content`, kept short) plus what the UI shows. `action`: the ledger
     row an action tool wrote (the loop turns it into an `action` event), a fact only a tool result
@@ -213,6 +230,8 @@ class ToolResult(BaseModel):
     # what an observe-tier tool wrote into K (`record_evidence`): {observations: n, changes:
     # [{cell, from_band, to_band}]}; the turn logs one `observed` entry and event from them
     observed: dict[str, Any] | None = None
+    # an interactive visual preview produced by show_visual (never writes to the page itself)
+    visual: VisualCard | None = None
 
 
 class ToolContext(BaseModel):
@@ -232,7 +251,7 @@ class ToolContext(BaseModel):
     selection_text: str | None = None
     selection_heading: str | None = None
     # the learner's own typed messages of the session, this turn's first (what a quote of his words
-    # must be found in: remember_preference / report_problem)
+    # must be found in: report_problem)
     user_words: tuple[str, ...] = ()
     # this message only (what an `asked` quote must come from: assistant.tools.grounding); a turn
     # that resumes a question (ask_user) also has the message it asked in

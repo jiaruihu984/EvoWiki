@@ -1,4 +1,4 @@
-"""Replays of the runs most signals point at (final review I1): a page's first write (organize gives the
+"""Replays of the runs most signals point at (I1): a page's first write (organize gives the
 writer a fresh outline with no texts) and a 「再讲深一点」 rewrite (kchange gives it the feedback outline).
 Neither page is in the run's snapshot, so the run traces the page it was given; `select_cases` checks
 the section against it and `replay` writes from it. Real organize / feedback paths on a `pool`,
@@ -18,13 +18,13 @@ from evowiki.harness.replay import ReplayDeps, replay
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.store import trace
 from evowiki.teach.contracts import Signal, TeachingSpec
-from evowiki.wikiapp.kchange import feedback_rewrite_stream
 from evowiki.wikiapp.organize import Writing, organize_stream
 from evowiki.wikiapp.refine_service import DeepService
 from evowiki.wikiapp.refine_spec import WikiSpecSource
 from evowiki.wikiapp.repo import PgRepo
 from tests.deep.fakes import DeepScript, FakeChecker, finish, library, section, turn
 from tests.runtime.helpers import make_user
+from tests.wikiapp.drive import feedback_rewrite_stream
 from tests.wikiapp.runs import runs_for
 from tests.wikiapp.script import Script
 from tests.wikiapp.test_goal import NOW, Ids
@@ -87,7 +87,7 @@ def world(pool):
 
 
 def test_a_first_write_is_no_replay_case_since_the_writer_outlines_it(world):
-    """Stage 4: a first write's input has no page (the writer outlines it with plan_page inside
+    """a first write's input has no page (the writer outlines it with plan_page inside
     the round), so its trace carries no page to replay from and the frozen harness
     (`select_cases`) yields no case for it. Known gap, reported with stage 4; rewrites still
     replay (below)."""

@@ -1,4 +1,4 @@
-"""sources/titles.py (final review #5): the uploaded file's name is the title, a PDF's metadata
+"""sources/titles.py: the uploaded file's name is the title, a PDF's metadata
 Title only for a generic name; every title cleaned (control characters, whitespace, 80
 characters); a title shown in a prompt outside the fence has its marker look-alikes defused."""
 

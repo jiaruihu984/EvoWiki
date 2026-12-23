@@ -13,7 +13,7 @@ export const START_PAGE_VIEW_TYPE = "evowiki-start-page";
 /** `pageId` "": a path row with no page yet (`pathId`, `key`): 开始生成 makes it. */
 export interface StartPage { pageId: string; title: string; goal: string; pathId?: string; key?: string }
 
-export interface StartPageHost {
+interface StartPageHost {
   /** 开始生成: the write of this page starts (its note opens as it is written); the button stays off until it settles. */
   start(page: StartPage): Promise<unknown>;
 }

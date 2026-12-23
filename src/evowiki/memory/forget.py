@@ -1,13 +1,12 @@
-"""Deleting an assistant session or one memory item (plan Task 13; memory spec §4.1–§4.3).
+"""Deleting an assistant session or one memory item (plan).
 
 State machine of a request (migration 0082's channel; every step audited in `forget_audit`):
 
   requested  the server checked the user owns the session and called `evowiki_forget_request`;
-             in the same transaction the out-of-database ledger (`tombstone.Ledger`) got the row
-             and was fsynced, so a ledger that cannot be written leaves no request behind.
+             the transaction also records the tombstone (legacy files are fsynced).
   deleting   one transaction: `evowiki_forget_open`, then every step below, then
              `evowiki_forget_close`; it commits as a whole or not at all.
-  committed  the ledger gets a `committed` row after the commit.
+  committed  the PG ledger closes in that transaction. File ledgers append after commit.
   failed     the transaction rolled back (nothing deleted); `evowiki_forget_fail` records the
              error; the ledger stays `requested` and `retry_open` / `tombstone.reconcile` run it
              again until it commits: a real request of the learner, a failure does not cancel it.
@@ -57,7 +56,7 @@ TOOL_PLACEHOLDER = "（引用了已删除的会话内容，已移除）"
 CLOSURE_BATCH = 512
 WRAPUP_WAIT_S = 30.0
 WRAPUP_POLL_S = 0.2
-MEMORY_TOOLS = frozenset({"search_memory", "read_past_turn"})
+MEMORY_TOOLS = frozenset({"search_memory", "read_past_turn", "read_memory"})
 UNAVAILABLE = "删除没完成，请再试一次"
 RETRY_DETAIL = "删除没有完成，会自动重试"
 KEEP_NOTE = "没有勾选的规则和档案会继续生效，只是不再显示它们来自这段对话的原话。"
@@ -183,9 +182,6 @@ def _invalidate_derived(conn, user_id: str, nodes: Sequence[str], *, purge: bool
             rid = fetch_one(conn, "select current_setting('evowiki.forget') as rid")["rid"]
             for table, count in forget_rsi.forget_rounds(conn, user_id, rounds).items():
                 _note(conn, rid, "derived round." + table, count)
-        sessions = [n.removeprefix("session:") for n in nodes if n.startswith("session:")]
-        conn.execute("delete from dream_pending where user_id=%s and session_id=any(%s)",
-                     (user_id, sessions))
         calls = [n.removeprefix("call:") for n in nodes if n.startswith("call:")]
         if calls:
             xact_lock(conn, TRACE_PRUNE)
@@ -199,11 +195,6 @@ def _invalidate_derived(conn, user_id: str, nodes: Sequence[str], *, purge: bool
         conn.execute("delete from memory_dependency where user_id = %s "
                      "and (source = any(%s) or target = any(%s) or owner = any(%s))",
                      (user_id, list(nodes), list(nodes), list(nodes)))
-
-
-def sources_suppressed(conn, user_id: str, nodes: Sequence[str]) -> bool:
-    return fetch_one(conn, "select 1 from memory_suppression_closure where user_id = %s "
-                           "and node = any(%s) limit 1", (user_id, list(nodes))) is not None
 
 
 def suppress_sources(conn, user_id: str, owner: str, roots: Sequence[str]) -> list[str]:
@@ -401,11 +392,22 @@ def hidden_of(conn, user_id: str) -> Hidden:
                   paused=bool(rows), unbounded=any(r["unbounded"] for r in rows))
 
 
+def _legacy_redaction(e: Entry) -> bool:
+    """Older committed forgets left derived fields attached to placeholder rows."""
+    p = e.payload
+    if e.type == "assistant":
+        return p.get("text") == PLACEHOLDER and any(
+            k in p for k in ("intermediate", "sources", "prefix_messages"))
+    return (e.type == "tool" and p.get("content") == TOOL_PLACEHOLDER
+            and p.get("args") == {} and p.get("summary") == ""
+            and any(k in p for k in ("visual", "memory_delta", "sources", "sources_sessions")))
+
+
 def mask_entries(entries: Sequence[Entry], hidden: Hidden) -> list[Entry]:
     """A session's entries as reads see them while a request is open: the tainted turns' answers
     and tool results read as they will after the delete; the learner's words stay."""
     if not hidden.unbounded and not hidden.messages:
-        return list(entries)
+        return [_mask_derived(e) if _legacy_redaction(e) else e for e in entries]
     out: list[Entry] = []
     current: str | None = None
     for e in entries:
@@ -413,10 +415,9 @@ def mask_entries(entries: Sequence[Entry], hidden: Hidden) -> list[Entry]:
         if e.type == "user":
             current = p.get("message_id")
         mids = {current, p.get("message_id")} if e.type == "assistant" else {p.get("message_id")}
-        if e.type in ("assistant", "tool") and (hidden.unbounded or any(
+        if e.type in ("assistant", "tool") and (hidden.unbounded or _legacy_redaction(e) or any(
                 (e.session_id, m) in hidden.messages for m in mids)):
-            p = _redacted(e.type, p, frozenset())
-            e = e.model_copy(update={"payload": p})
+            e = _mask_derived(e)
         if e.type == "compaction" and (hidden.unbounded or any(
                 sid == e.session_id for sid, _ in hidden.messages)):
             continue  # fold original turns again rather than reuse an unsafe compaction
@@ -424,10 +425,18 @@ def mask_entries(entries: Sequence[Entry], hidden: Hidden) -> list[Entry]:
     return out
 
 
+def _mask_derived(e: Entry) -> Entry:
+    return e.model_copy(update={"payload": _redacted(e.type, e.payload, frozenset())})
+
+
 def _redacted(type_: str, p: Mapping[str, Any], gone: frozenset[str]) -> dict[str, Any]:
     q = json.loads(json.dumps(p))
+    # Both tool rows and the final answer carry copies of source titles and URLs.
+    q.pop("sources", None)
     if type_ == "assistant":
         q["text"] = PLACEHOLDER
+        q.pop("intermediate", None)
+        q.pop("prefix_messages", None)      # the turn's messages as sent, answers and tool results
         q["recalled"] = [{**r, "deleted": True} if isinstance(r, dict) and r.get("id") in gone
                          else r for r in q.get("recalled") or ()]
         if not q["recalled"]:
@@ -437,6 +446,9 @@ def _redacted(type_: str, p: Mapping[str, Any], gone: frozenset[str]) -> dict[st
         q["summary"] = ""
         q["args"] = {}
         q.pop("memory_ids", None)
+        q.pop("visual", None)
+        q.pop("memory_delta", None)
+        q.pop("sources_sessions", None)
     return q
 
 
@@ -471,7 +483,8 @@ class SpecForget(Protocol):
     def items_from_session(self, user_id: str, session_id: str) -> SessionPrefs: ...
 
     def redact_session_evidence(self, conn, user_id: str, session_id: str, *,
-                                request_id: str) -> dict[str, int]: ...
+                                request_id: str, revoked_rule_ids: Sequence[str],
+                                quotes: Sequence[str]) -> dict[str, int]: ...
 
     def revoking(self, user_id: str, rule_ids: Sequence[str], fact_keys: Sequence[str],
                  body: Callable[[Any], None], *, now: datetime) -> None:
@@ -484,7 +497,7 @@ class LedgerPort(Protocol):
     def append(self, request_id: str, user_id: str, session_id: str | None,
                item_id: str | None, state: str, *, revoke_rule_ids: Sequence[str] = (),
                revoke_fact_keys: Sequence[str] = (), delete_source_ids: Sequence[str] = (),
-               replaces: str | None = None) -> None: ...
+               replaces: str | None = None, conn=None) -> None: ...
 
     def revoke_of(self, request_id: str) -> tuple[tuple[str, ...], tuple[str, ...]]: ...
 
@@ -515,12 +528,13 @@ class S3SpecForget:
             rules=tuple(RuleRow(i.item_id, i.text, i.authority) for i in got.rules),
             facts=tuple(FactRow(key, sec, line) for sec, line, key in got.facts))
 
-    def redact_session_evidence(self, conn, user_id, session_id, *, request_id) -> dict[str, int]:
+    def redact_session_evidence(self, conn, user_id, session_id, *, request_id, revoked_rule_ids,
+                                quotes) -> dict[str, int]:
         from evowiki.wikiapp.preferences import redact_session_evidence
-        return redact_session_evidence(conn, user_id, session_id, request_id=request_id)
+        return redact_session_evidence(conn, user_id, session_id, request_id=request_id,
+                                       revoked_rule_ids=revoked_rule_ids, quotes=quotes)
 
     def revoking(self, user_id, rule_ids, fact_keys, body, *, now) -> None:
-        from evowiki.bot.executors_profile import _without
         from evowiki.goals.profile_note import line_key
         from evowiki.wikiapp import teachspec as tspec
         from evowiki.wikiapp.preferences import close_pending
@@ -536,26 +550,29 @@ class S3SpecForget:
                 for sec, lines in list(p.owned.items()):
                     for line in lines:
                         if line_key(sec, line) in facts and line in p.owned.get(sec, ()):
-                            p = _without(p, sec, line, "")
+                            p = _without_line(p, sec, line)
                 return p
             self._profiles.update_in(conn, user_id, change)
 
-        snap = self._repo.load(user_id)
-        live = {i.item_id for i in tspec.effective_spec(snap.state).items}
-        rules = [r for r in rule_ids if r in live]     # a retry: already revoked ones are gone
-        if not rules:
-            with self._pool.connection() as conn, conn.transaction():
+        from evowiki.store import pinned
+
+        # Enlist PgRepo's user_writer and commit hooks in this same transaction.
+        with pinned.wiki_transaction(self._pool) as conn:
+            xact_lock(conn, "memory:user:" + user_id)
+            snap = self._repo.load(user_id)
+            live = {i.item_id for i in tspec.effective_spec(snap.state).items}
+            rules = [r for r in rule_ids if r in live]     # a retry: already revoked ones are gone
+            if not rules:
                 drop_facts(conn)
                 body(conn)
-            return
+                return
 
-        def change(s):        # every ticked rule in ONE version (commit_spec: previous + 1)
-            from evowiki.memory.conflicts import one_version
-            return one_version(s, [tspec.RemoveRule(r) for r in rules])
-        commit_spec(self._repo, snap, change, actor="user", action="guideline", now=now,
-                    new_id=self._new_id,
-                    commit_extra=[*(close_pending(user_id, r, now) for r in rules), drop_facts,
-                                  body])
+            def change(s):        # every ticked rule in ONE version (commit_spec: previous + 1)
+                return _one_version(s, [tspec.RemoveRule(r) for r in rules])
+            commit_spec(self._repo, snap, change, actor="user", action="guideline", now=now,
+                        new_id=self._new_id,
+                        commit_extra=[*(close_pending(user_id, r, now) for r in rules), drop_facts,
+                                      body])
 
 
 # ---------- the service ----------
@@ -585,6 +602,26 @@ class ForgetOutcome:
 
 
 ItemOutcome = Literal["committed", "failed", "not_found", "elsewhere"]
+
+
+def _without_line(p: Any, section: str, text: str) -> Any:
+    """The stored profile without one of his lines."""
+    from evowiki.goals.profile_note import line_key
+
+    owned = {k: tuple(x for x in v if k != section or x != text) for k, v in p.owned.items()}
+    return p.model_copy(update={
+        "owned": {k: v for k, v in owned.items() if v},
+        "fact_meta": {k: v for k, v in p.fact_meta.items() if k != line_key(section, text)}})
+
+
+def _one_version(spec: Any, ops: Sequence[Any], *, start: Any = None) -> Any:
+    """`ops` written by him (actor user, each through the rule checkpoint) as ONE next version of
+    `spec` (commit_spec takes exactly previous + 1); `start`: `spec` with earlier changes."""
+    from evowiki.wikiapp import teachspec as tspec
+    s = spec if start is None else start
+    for op in ops:
+        s = tspec.write(s, op, actor="user")
+    return s.model_copy(update={"version": spec.version + 1})
 
 
 def _hash(payload: Any) -> str:
@@ -689,12 +726,14 @@ def redact_turn_actions(conn, user_id: str, session_id: str, message_id: str) ->
     summary and why redacted; id, status, undo and result kept, so the row still undoes. A
     preference row is S3's (his own words) and left to it."""
     from evowiki.agent.effects import payload_hash
+    from evowiki.wikiapp.preferences import FACT_KIND, PENDING_KIND, STATED_KIND
     run = f"assistant:{session_id}:{message_id}"
     rows = fetch_all(
         conn, "select action_id, content from agent_action where user_id = %s "
-              "and scope <> 'preference' and (run_id = %s or starts_with(run_id, %s) "
+              "and kind not in (%s, %s, %s) and scope <> 'preference' "
+              "and (run_id = %s or starts_with(run_id, %s) "
               "or (content ->> 'session_id' = %s and content ->> 'message_id' = %s))",
-        (user_id, run, run + ":", session_id, message_id))
+        (user_id, PENDING_KIND, STATED_KIND, FACT_KIND, run, run + ":", session_id, message_id))
     for r in rows:
         c = _scrub_action(r["content"])
         conn.execute("update agent_action set content = %s, content_hash = %s, summary = %s, "
@@ -829,7 +868,17 @@ def forget_materials(conn, user_id: str, session_id: str, delete_ids: Sequence[s
     if delete_ids:
         xact_lock(conn, f"evowiki.user:{user_id}")
         for sid in delete_ids:             # a retry finds an already deleted one: no-op
-            n["source"] += int(soft_delete(conn, user_id, sid, now))
+            n["source"] += int(soft_delete(conn, user_id, sid, now, counts=n))
+        params = (user_id, list(delete_ids))
+        n["redacted"] = conn.execute(
+            "update source set title='[已删除]', earlier_titles='{}', title_source='given', "
+            "glossary='[]', glossary_coverage=null, origin=null, error=null, progress='{}', "
+            "unreadable_pages='{}', imprecise_pages='{}', image_pages='{}' "
+            "where user_id=%s and source_id=any(%s) and deleted_at is not null", params).rowcount
+        n["source_use"] = conn.execute(
+            "delete from source_use where user_id = %s and (session_id = %s or source_id = any(%s))",
+            (user_id, session_id, list(delete_ids))).rowcount
+        return n
     n["source_use"] = conn.execute("delete from source_use where user_id = %s "
                                    "and session_id = %s", (user_id, session_id)).rowcount
     return n
@@ -864,10 +913,10 @@ def wrapup_workflow_prefix(user_id: str) -> str:
 
 
 def source_workflow_ids(user_id: str, source_id: str) -> tuple[list[str], list[str]]:
-    """(exact ids, id prefixes) of a material's import workflows (sources.runs.workflow_id /
-    start_workflow_id: `source:<user>:<source>[:<gen>]`, `start:` + that)."""
+    """Exact IDs and generation prefixes for import, matching and exam extraction."""
     base = f"source:{user_id}:{source_id}"
-    return [base, "start:" + base], [base + ":", "start:" + base + ":"]
+    exact = [base, "start:" + base, f"source_match:{user_id}:{source_id}"]
+    return exact, [base + ":", "start:" + base + ":", f"source_match:{user_id}:{source_id}:", f"source_exam:{user_id}:{source_id}:"]
 
 
 def dbos_workflows(conn, exact: Sequence[str], prefixes: Sequence[str]) -> list[dict[str, Any]]:
@@ -925,24 +974,65 @@ def forget_artifacts(conn, user_id: str, answer_ids: Sequence[str],
     return {"artifact": n, "artifact_dependency": int(edges)}
 
 
-def residue(conn, user_id: str, session_id: str) -> list[str]:
+def residue(conn, user_id: str, session_id: str, *,
+            delete_source_ids: Sequence[str] = ()) -> list[str]:
     """What of a forgotten session is still stored (empty: nothing): its rows anywhere, or a
     tainted turn not handled."""
     left = []
     checks = (
-        ("assistant_session", "select 1 from assistant_session where session_id = %s"),
-        ("assistant_entry", "select 1 from assistant_entry where session_id = %s"),
-        ("memory_episode", "select 1 from memory_episode where session_id = %s"),
-        ("memory_item", ("select 1 from memory_item where session_id = %s or exists ("
-                         "select 1 from jsonb_array_elements(evidence) e "
-                         "where e ->> 'session_id' = %s)")),
-        ("llm_call", "select 1 from llm_call where subject = %s"),
-        ("source_use", "select 1 from source_use where session_id = %s"),
+        ("assistant_session", "session_id = %s and user_id = %s"),
+        ("assistant_entry", ("session_id = %s and exists (select 1 from assistant_session s "
+                            "where s.session_id = assistant_entry.session_id and s.user_id = %s)")),
+        ("memory_episode", "session_id = %s and user_id = %s"),
+        ("memory_item", ("(session_id = %s or exists (select 1 from jsonb_array_elements(evidence) e "
+                        "where e ->> 'session_id' = %s)) and user_id = %s")),
+        ("llm_call", ("subject = %s and (user_id = %s or (user_id is null and not exists "
+                      "(select 1 from assistant_session s where s.session_id = llm_call.subject "
+                      "and s.user_id <> %s)))")),
+        ("source_use", "session_id = %s and user_id = %s"),
     )
-    for name, sql in checks:
-        args = (session_id, session_id) if sql.count("%s") == 2 else (session_id,)
-        if fetch_one(conn, sql + " limit 1", args) is not None:
+    for name, predicate in checks:
+        args = (session_id, session_id, user_id) if name == "memory_item" else (session_id, user_id)
+        if name == "llm_call":
+            args = (session_id, user_id, user_id)
+        if fetch_one(conn, f"select 1 from {name} where {predicate} limit 1", args) is not None:
             left.append(name)
+    has_weak = fetch_one(conn, "select to_regclass('public.rsi_weak_signal') is not null as ok")
+    if (
+        has_weak
+        and has_weak["ok"]
+        and fetch_one(
+            conn,
+            "select 1 from rsi_weak_signal where user_id = %s and session_id = %s limit 1",
+            (user_id, session_id),
+        )
+        is not None
+    ):
+        left.append("rsi_weak_signal")
+    has_ad = fetch_one(conn, "select to_regclass('public.memory_autodream_state') is not null as ok")
+    if (
+        has_ad
+        and has_ad["ok"]
+        and fetch_one(
+            conn,
+            "select 1 from memory_autodream_state where user_id = %s and watermark_session_id = %s limit 1",
+            (user_id, session_id),
+        )
+        is not None
+    ):
+        left.append("memory_autodream_state")
+    has_mf = fetch_one(conn, "select to_regclass('public.memory_file') is not null as ok")
+    if (
+        has_mf
+        and has_mf["ok"]
+        and fetch_one(
+            conn,
+            "select 1 from memory_file where user_id = %s and strpos(content, %s) > 0 limit 1",
+            (user_id, f"<!-- sid:{session_id} -->"),
+        )
+        is not None
+    ):
+        left.append("memory_file:provenance")
     if _session_runs(conn, user_id, session_id):
         left.append("agent_run")
     if _candidates_of(conn, user_id, session_id, None):
@@ -955,7 +1045,8 @@ def residue(conn, user_id: str, session_id: str) -> list[str]:
                  (user_id, list(t.paths))) is not None:
         left.append("dream_source")
     calls = [n.removeprefix("call:") for n in t.paths if n.startswith("call:")]
-    if calls and fetch_one(conn, "select 1 from llm_call where id=any(%s) limit 1", (calls,)):
+    if calls and fetch_one(conn, "select 1 from llm_call where id=any(%s) "
+                           "and (user_id=%s or user_id is null) limit 1", (calls, user_id)):
         left.append("llm_call:derived")
     for turn in t._turns:
         if any(r["type"] == "assistant" and r["payload"].get("text") != PLACEHOLDER
@@ -973,6 +1064,21 @@ def residue(conn, user_id: str, session_id: str) -> list[str]:
     if t.items and fetch_one(conn, "select 1 from memory_item where item_id = any(%s) limit 1",
                              (sorted(t.items),)) is not None:
         left.append("memory_item:tainted")
+    if delete_source_ids:
+        sids = list(dict.fromkeys(delete_source_ids))
+        if fetch_one(conn, "select 1 from source where user_id = %s and source_id = any(%s) "
+                           "and (deleted_at is null or title <> '[已删除]' "
+                           "or cardinality(earlier_titles) > 0 or origin is not null) limit 1",
+                     (user_id, sids)) is not None:
+            left.append("source:unredacted")
+        if fetch_one(conn, "select 1 from source_use where user_id = %s "
+                           "and source_id = any(%s) limit 1", (user_id, sids)) is not None:
+            left.append("source_use:deleted_source")
+        for tbl in ("source_file", "source_section", "source_item"):
+            if fetch_one(conn, f"select 1 from {tbl} where source_id = any(%s) limit 1",
+                         (sids,)) is not None:
+                left.append("source:content")
+                break
     return left
 
 
@@ -984,6 +1090,7 @@ class ForgetService:
                  harness: HarnessForget | None, spec: SpecForget | None,
                  clock: Callable[[], datetime], new_id: Callable[[str], str]):
         self._pool, self._ledger = pool, ledger
+        self._transactional = getattr(ledger, "transactional", False) is True
         self._harness, self._spec = harness, spec
         self._clock, self._new_id = clock, new_id
 
@@ -1031,37 +1138,60 @@ class ForgetService:
 
     # ---- a session ----
 
-    def open_request(self, user_id: str, session_id: str) -> str | None:
-        with self._pool.connection() as conn:
-            r = fetch_one(conn, "select request_id from forget_request where user_id = %s "
-                                "and session_id = %s and state <> 'committed' "
-                                "order by requested_at limit 1", (user_id, session_id))
-        return None if r is None else r["request_id"]
-
     def request_session(self, user_id: str, session_id: str, *,
                         revoke_rule_ids: Sequence[str] = (), revoke_fact_keys: Sequence[str] = (),
                         delete_source_ids: Sequence[str] = (), requested_by: str) -> str:
         """The request (state requested) and its ledger row, in one transaction: a ledger that
-        cannot be written leaves no request. An open request of the session is reused.
+        cannot be written leaves no request. An open request of the session is reused; when it did not
+        commit and the choices are others now, they replace its own.
         `delete_source_ids` must be materials of the session (`session_materials`; else
         LookupError and no request)."""
         self._require()
-        if (rid := self.open_request(user_id, session_id)) is not None:
-            return rid
         with self._pool.connection() as conn, conn.transaction():
+            xact_lock(conn, f"forget:session:{user_id}:{session_id}")
+            previous = fetch_one(conn, "select request_id, state from forget_request r "
+                                 "where user_id=%s and session_id=%s and (state <> 'committed' "
+                                 "or exists (select 1 from forgotten_session f where "
+                                 "f.user_id=r.user_id and f.session_id=r.session_id)) "
+                                 "order by requested_at desc limit 1", (user_id, session_id))
+            chosen = (tuple(revoke_rule_ids), tuple(revoke_fact_keys), tuple(dict.fromkeys(delete_source_ids)))
+            if previous:
+                rid = previous["request_id"]
+                if previous["state"] != "committed" and chosen != (*self._ledger.revoke_of(rid), self._ledger.sources_of(rid)):
+                    self._check_materials(conn, user_id, session_id, delete_source_ids)
+                    self._ledger.append(rid, user_id, session_id, None, "requested", chosen=True,
+                                        **({"conn": conn} if self._transactional else {}),
+                                        revoke_rule_ids=chosen[0], revoke_fact_keys=chosen[1],
+                                        delete_source_ids=chosen[2])
+                return rid
             lock_consolidation(conn, session_id)      # after a landing in flight, before the next
             self._owned(conn, user_id, session_id)
-            mine = {m.source_id for m in session_materials(conn, user_id, session_id)}
-            if not set(delete_source_ids) <= mine:
-                raise LookupError(f"not materials of {session_id}: "
-                                  f"{sorted(set(delete_source_ids) - mine)}")
+            self._check_materials(conn, user_id, session_id, delete_source_ids)
             rid = conn.execute("select evowiki_forget_request(%s, %s, null, %s) as rid",
                                (user_id, session_id, requested_by)).fetchone()["rid"]
             self._ledger.append(rid, user_id, session_id, None, "requested",
-                                revoke_rule_ids=tuple(revoke_rule_ids),
-                                revoke_fact_keys=tuple(revoke_fact_keys),
-                                delete_source_ids=tuple(dict.fromkeys(delete_source_ids)))
+                                **({"conn": conn} if self._transactional else {}),
+                                revoke_rule_ids=chosen[0], revoke_fact_keys=chosen[1],
+                                delete_source_ids=chosen[2])
+        self._sync_ledger()
         return rid
+
+    @staticmethod
+    def _check_materials(conn, user_id: str, session_id: str, source_ids: Sequence[str]) -> None:
+        mine = {m.source_id for m in session_materials(conn, user_id, session_id)}
+        if not set(source_ids) <= mine:
+            raise LookupError(f"not materials of {session_id}: {sorted(set(source_ids) - mine)}")
+
+    def _sync_ledger(self) -> None:
+        if not self._transactional:
+            return
+        sync = getattr(self._ledger, "_try_export_external", None) or getattr(self._ledger, "export_external", None)
+        if sync is None:
+            return
+        try:
+            sync()
+        except Exception:
+            log.warning("forget ledger external export failed; will retry", exc_info=True)
 
     def forget_session(self, user_id: str, session_id: str, *,
                        revoke_rule_ids: Sequence[str] = (), revoke_fact_keys: Sequence[str] = (),
@@ -1084,6 +1214,11 @@ class ForgetService:
     def run(self, request_id: str) -> ForgetOutcome:
         """One attempt of the deleting transaction; committed, or failed with the error (the
         request is left `failed` for a retry; nothing was deleted)."""
+        # Closure batches commit independently. Wait outside the business pool.
+        with lock_connection(self._pool) as conn, held(conn, "forget:run:" + request_id):
+            return self._run_locked(request_id)
+
+    def _run_locked(self, request_id: str) -> ForgetOutcome:
         req = self._request(request_id)
         if req["state"] == "committed":
             return ForgetOutcome(request_id, "committed")
@@ -1108,7 +1243,8 @@ class ForgetService:
                     return ForgetOutcome(request_id, "committed")
                 raise
             return ForgetOutcome(request_id, "failed", err)
-        self._committed(req)
+        if not self._transactional:
+            self._committed(req)
         return ForgetOutcome(request_id, "committed")
 
     def _committed(self, req: Mapping[str, Any]) -> None:
@@ -1141,6 +1277,8 @@ class ForgetService:
             self.run(r["request_id"])
 
     def _run_session(self, req: Mapping[str, Any]) -> None:
+        from evowiki.store.retention import forget_bot_evidence
+
         self._require()
         assert self._spec is not None and self._harness is not None
         rid, uid, sid = req["request_id"], req["user_id"], req["session_id"]
@@ -1170,9 +1308,11 @@ class ForgetService:
             before = {s: {r["entry_id"]: _hash(r["payload"]) for r in rows}
                       for s, rows in t._rows.items()}
             changed = self._treat_tainted(conn, rid, uid, t, now)
-            own = fetch_all(conn, "select type, entry_id, payload ->> 'message_id' as mid "
+            own = fetch_all(conn, "select type, entry_id, payload ->> 'message_id' as mid, "
+                                  "payload ->> 'text' as words, "
+                                  "payload ->> 'memory_delta' as memory_delta "
                                   "from assistant_entry where session_id = %s "
-                                  "and type in ('assistant', 'compaction')", (sid,))
+                                  "and type in ('user', 'assistant', 'compaction', 'tool')", (sid,))
             answers = [r["mid"] for r in own if r["type"] == "assistant"]
             answers += [a for turn in t._turns for a in turn.answer_ids]
             comps = [r["entry_id"] for r in own if r["type"] == "compaction"]
@@ -1180,14 +1320,34 @@ class ForgetService:
                       if r["type"] == "compaction" and r["entry_id"] in changed]
             for k, v in forget_artifacts(conn, uid, answers, comps).items():
                 _note(conn, rid, k, v)
+            messages = [m for _, m in t.turns] + answers + [r["mid"] for r in own if r["mid"]]
+            messages += [r["entry_id"] for r in own] + list(changed)
+            memory_deltas = [
+                r["memory_delta"] for r in own if r["type"] == "tool" and r["memory_delta"]
+            ]
+            quotes = [
+                *t.quotes,
+                *(r["words"] for r in own if r["type"] == "user" and r["words"]),
+                *memory_deltas,
+            ]
+            quotes = list(dict.fromkeys([*quotes, *forget_rsi.fragments(quotes)]))
+            for k, v in forget_bot_evidence(conn, uid, sid, messages, quotes).items():
+                _note(conn, rid, k, v)
             self._delete_memory(conn, rid, uid, sid, t, [*rules, *facts])
             runs = delete_runs(conn, uid, _session_runs(conn, uid, sid), [sid])
             for k, v in runs.items():
                 _note(conn, rid, f"session.{k}", v)
+            from evowiki.wikiapp.preferences import FACT_KIND, PENDING_KIND, STATED_KIND
+            if facts:
+                n = conn.execute(
+                    "delete from agent_action where user_id=%s and kind=%s "
+                    "and content ->> 'line_key'=any(%s)", (uid, FACT_KIND, list(facts))).rowcount
+                _note(conn, rid, "agent_action revoked facts", n)
             n = conn.execute(
-                "delete from agent_action where user_id = %s and scope <> 'preference' and ("
+                "delete from agent_action where user_id = %s and kind not in (%s, %s, %s) "
+                "and scope <> 'preference' and ("
                 "starts_with(run_id, %s) or content ->> 'session_id' = %s)",
-                (uid, f"assistant:{sid}:", sid)).rowcount
+                (uid, PENDING_KIND, STATED_KIND, FACT_KIND, f"assistant:{sid}:", sid)).rowcount
             _note(conn, rid, "agent_action", n)
             for k, v in forget_candidates(conn, uid, _candidates_of(conn, uid, sid, None),
                                           cites=f"trace:assistant:{sid}:",
@@ -1195,8 +1355,13 @@ class ForgetService:
                 _note(conn, rid, f"session.{k}", v)
             for k, v in forget_materials(conn, uid, sid, sources, now).items():
                 _note(conn, rid, f"materials.{k}", v)
-            spec.redact_session_evidence(conn, uid, sid, request_id=rid)
-            harness.forget(conn, uid, sid, quotes=t.quotes)
+            spec.redact_session_evidence(conn, uid, sid, request_id=rid,
+                                         revoked_rule_ids=rules, quotes=quotes)
+            harness.forget(conn, uid, sid, quotes=quotes)
+            from evowiki.store.harness_rsi_ledger import scrub_for_forget_in
+
+            for k, v in scrub_for_forget_in(conn, uid, session_id=sid, terms=quotes).items():
+                _note(conn, rid, f"rsi.{k}", v)
             n = conn.execute("delete from assistant_turn_stop where session_id = %s",
                              (sid,)).rowcount
             _note(conn, rid, "assistant_turn_stop", n)
@@ -1206,10 +1371,30 @@ class ForgetService:
                          "values (%s, %s, %s) on conflict (session_id) do nothing",
                          (uid, sid, now))
             _note(conn, rid, "forgotten_session", 1)
-            self._check(conn, uid, sid, t, before, changed)
+            from evowiki.memory.files_store import (
+                bump_forget_generation_in,
+                rollback_autodream_watermark_in,
+                scrub_auto_dreamed_in,
+            )
+
+            scrub_auto_dreamed_in(
+                conn,
+                uid,
+                quotes,
+                session_id=sid,
+                memory_deltas=memory_deltas,
+                now=now,
+            )
+            if rollback_autodream_watermark_in(conn, uid, sid, now=now):
+                _note(conn, rid, "memory_autodream_state.watermark_rollback", 1)
+            bump_forget_generation_in(conn, uid, now=now)
+            self._check(conn, uid, sid, t, before, changed, delete_source_ids=sources)
             conn.execute("select evowiki_forget_close(%s)", (rid,))
+            if self._transactional:
+                self._ledger.append(rid, uid, req["session_id"], req["item_id"], "committed", conn=conn)
 
         spec.revoking(uid, rules, facts, body, now=now)
+        self._sync_ledger()
 
     def _treat_tainted(self, conn, rid: str, uid: str, t: Taint, now: datetime) -> set[str]:
         """Placeholder answers, redacted tool results, deleted episodes / traces of the tainted
@@ -1278,7 +1463,6 @@ class ForgetService:
 
     def _delete_memory(self, conn, rid: str, uid: str, sid: str, t: Taint,
                        revoked: Sequence[str] = ()) -> None:
-        from evowiki.memory.conflicts import drop_with
 
         mids = [r["payload"]["message_id"] for r in fetch_all(
             conn, "select payload from assistant_entry where session_id = %s "
@@ -1289,15 +1473,14 @@ class ForgetService:
             (uid, sorted(t.items), sid))
         gone = [r["item_id"] for r in rows]
         _note(conn, rid, "memory_item", len(gone))
-        # a fact from these words still waiting for his yes is in no profile yet: its card would
-        # go on telling the chat what he deleted (a pending rule is listed in the dialog instead)
+        # Keep confirmable fact cards; discard orphaned stubs or explicitly revoked lines.
         n = conn.execute("delete from agent_action where user_id = %s and action_id = any(%s) "
-                         "and kind = 'profile_fact' and status = 'proposed'",
+                         "and kind = 'profile_fact' and status = 'proposed' "
+                         "and (content ->> 'text' is null or content ->> 'line_key' = any(%s))",
                          (uid, [r["pending_action_id"] for r in rows
-                                if r["pending_action_id"]])).rowcount
+                                if r["pending_action_id"]], list(revoked))).rowcount
         _note(conn, rid, "agent_action waiting fact", n)
         # the conflict groups naming what goes (its items, the rules / lines he ticked)
-        _note(conn, rid, "memory_conflict", drop_with(conn, uid, [*gone, *revoked]))
         n = conn.execute("delete from memory_episode where session_id = %s", (sid,)).rowcount
         _note(conn, rid, "memory_episode", n)
         n = conn.execute("delete from memory_suppression where user_id = %s "
@@ -1305,7 +1488,7 @@ class ForgetService:
         _note(conn, rid, "memory_suppression", n)
 
     def _check(self, conn, uid: str, sid: str, t: Taint, before: Mapping[str, Mapping[str, str]],
-               changed: set[str]) -> None:
+               changed: set[str], *, delete_source_ids: Sequence[str] = ()) -> None:
         """Every node handled; every other entry of the touched sessions unchanged."""
         for s, hashes in before.items():
             now_rows = {r["entry_id"]: _hash(r["payload"]) for r in fetch_all(
@@ -1314,7 +1497,7 @@ class ForgetService:
             for eid, h in hashes.items():
                 if eid not in changed and now_rows.get(eid) != h:
                     raise ForgetIntegrityError(f"untainted entry {eid} of {s} changed")
-        if left := residue(conn, uid, sid):
+        if left := residue(conn, uid, sid, delete_source_ids=delete_source_ids):
             raise ForgetIntegrityError(f"left after forgetting {sid}: {left}")
 
     # ---- one item ----
@@ -1332,24 +1515,30 @@ class ForgetService:
         with self._pool.connection() as conn, conn.transaction():
             rid = conn.execute("select evowiki_forget_request(%s, null, %s, %s) as rid",
                                (user_id, item_id, requested_by)).fetchone()["rid"]
-            self._ledger.append(rid, user_id, None, item_id, "requested")
+            self._ledger.append(rid, user_id, None, item_id, "requested",
+                                **({"conn": conn} if self._transactional else {}))
+        self._sync_ledger()
         return "committed" if self.run(rid).state == "committed" else "failed"
 
     def _run_item(self, req: Mapping[str, Any]) -> None:
         from evowiki.memory.store import _ITEM_COLS, _item, suppression_of
 
         rid, uid, item_id = req["request_id"], req["user_id"], req["item_id"]
+        self._await_wrapups(uid)
         with self._pool.connection() as conn, conn.transaction():
+            xact_lock(conn, "memory:user:" + uid)
             conn.execute("select evowiki_forget_open(%s)", (rid,))
             t = _persisted_taint(conn, uid, "", rid)
             suppress_sources(conn, uid, rid, list(t.paths))
+            xact_lock(conn, TRACE_PRUNE)
+            exact = [turn_workflow_prefix(s) + m for s, m in sorted(t.turns)]
+            for k, v in delete_dbos_workflows(conn, exact, [wrapup_workflow_prefix(uid)]).items():
+                _note(conn, rid, k, v)
             _invalidate_derived(conn, uid, list(t.paths), purge=True)
             self._treat_tainted(conn, rid, uid, t, self._clock())
             r = fetch_one(conn, f"delete from memory_item where user_id = %s and item_id = %s "
                                 f"returning {_ITEM_COLS}", (uid, item_id))
             _note(conn, rid, "memory_item", 0 if r is None else 1)
-            from evowiki.memory.conflicts import drop_with
-            _note(conn, rid, "memory_conflict", drop_with(conn, uid, [item_id]))
             if r is not None:
                 it = _item(r)
                 roots = [f"item:{item_id}"] + [
@@ -1363,8 +1552,20 @@ class ForgetService:
                     (uid, it.item_id, it.kind, sorted(suppression_of(it).evidence_message_ids),
                      it.scope_type, it.scope_id, self._clock())).rowcount
                 _note(conn, rid, "memory_suppression", n)
+            from evowiki.memory.files_store import bump_forget_generation_in, scrub_auto_dreamed_in
+            from evowiki.store.harness_rsi_ledger import scrub_for_forget_in
+
+            now_item = self._clock()
+            item_terms = [it.content, *t.quotes] if r is not None else list(t.quotes)
+            for k, v in scrub_for_forget_in(conn, uid, terms=item_terms).items():
+                _note(conn, rid, f"rsi.{k}", v)
+            scrub_auto_dreamed_in(conn, uid, item_terms, now=now_item)
+            bump_forget_generation_in(conn, uid, now=now_item)
             self._delete_memory(conn, rid, uid, "", t)
             conn.execute("select evowiki_forget_close(%s)", (rid,))
+            if self._transactional:
+                self._ledger.append(rid, uid, req["session_id"], req["item_id"], "committed", conn=conn)
+        self._sync_ledger()
 
     # ---- retries ----
 

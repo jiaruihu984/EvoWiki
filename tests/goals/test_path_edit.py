@@ -315,7 +315,7 @@ def test_a_soft_edge_never_moves_a_page_the_user_moved():
     assert shown.index(pa.page_id) < shown.index(pc.page_id)       # a stays before c
 
 
-# --- the Bot's edits (B5b): moves / adds the Bot made can be re-ordered by a replan ----------
+# --- the Bot's edits: moves / adds the Bot made can be re-ordered by a replan ----------
 
 def test_bot_edits_default_to_the_user_and_round_trip():
     assert MoveEdit(page_key="k", to_index=0).by == "user"

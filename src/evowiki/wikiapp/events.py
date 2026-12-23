@@ -37,7 +37,7 @@ class _M(BaseModel):
 
 
 class ConceptName(_M):
-    """`atomic` (on-demand decomposition, spec 2026-10-28 §2.2): the current graph's call on
+    """`atomic` (on-demand decomposition): the current graph's call on
     whether this node is already one independently learnable and checkable thing (True), still
     to be split (False), or not judged yet (None: every older event). Written only by a
     decomposition (a block: False; a split's parts: the model's call) and by 「继续拆细」 (False);
@@ -84,7 +84,7 @@ class Draft(_M):
     # "understand" (读懂这篇); none in older drafts and goals without a material
     sources: tuple[str, ...] = ()
     source_use: str | None = None
-    # the 摸底 grid (ask_rough, stage 3 phase 2): block id -> his mark (know / partly / dont), and
+    # the 摸底 grid (ask_rough): block id -> his mark (know / partly / dont), and
     # the calls whose marks are recorded (once per call). A block marked dont is taught as it is
     rough: dict[str, str] = {}
     rough_calls: tuple[str, ...] = ()
@@ -103,11 +103,14 @@ class GuidelineProposal(_M):
     evidence: str
 
 
-class UsageRecord(_M):
+class ActivityRecord(_M):
     action: str
     page: str | None = None
     heading: str | None = None
     text: str | None = None
+
+
+UsageRecord = ActivityRecord
 
 
 class CellChange(_M):
@@ -117,7 +120,7 @@ class CellChange(_M):
 
 
 class DiffNote(_M):
-    """「自你上次来」, structured (D17)."""
+    """「自你上次来」, structured."""
 
     cell_changes: tuple[CellChange, ...] = ()
     folded: tuple[str, ...] = ()
@@ -133,7 +136,7 @@ WHOLE_PAGE_WRITES = frozenset({"page", "rewrite"})
 
 
 class WriteMark(_M):
-    """Who wrote this page's current text (single writer, 2026-10-10): the deep writer's run, the
+    """Who wrote this page's current text (single writer): the deep writer's run, the
     model that finished it, what it cost, and — when the primary writer was unavailable and the
     fallback wrote it — why (`fallback_reason`; None = the primary). `sections`: the sections that
     run wrote (page order); `assets`: interactive asset ids it placed. `kind`: a whole page from its
@@ -172,6 +175,21 @@ class MergedFrom(_M):
     text: str
 
 
+class PageSummaryCard(_M):
+    """Semantic page summary (~150 chars) produced atomically on `finish`.
+
+    Distinct from directory `PageCardOut`. Bound to `content_version` (title + outline + texts
+    fingerprint) so title rename, hand edit, partial revision, rewrite, or undo automatically
+    invalidates stale cards."""
+
+    summary: str = Field(min_length=1, max_length=320)
+    content_version: str = Field(min_length=1)
+    covered_concepts: tuple[str, ...] = ()
+    section_count: int = Field(default=0, ge=0)
+    generated_at: AwareDatetime
+    source: Literal["finish", "backfill"] = "finish"
+
+
 class PageRecord(_M):
     page_id: str
     title: str
@@ -179,43 +197,46 @@ class PageRecord(_M):
     concepts: tuple[str, ...]
     targets: tuple[str, ...]
     # the wiki folder the page lives in: chosen when it was created (`wikiapp.page_folder`), it never
-    # moves (spec 2026-10-29 retire-curate). "" = the Wiki root.
+    # moves (retire-curate). "" = the Wiki root.
     folder: str = ""
     page: Page | None = None                     # None until organized; carries unresolved_conflicts
     changed: dict[str, SectionChange] = Field(default_factory=dict)
     checks: dict[str, int] = Field(default_factory=dict)    # section id -> choice (-1 = 不知道)
     diff: DiffNote | None = None
-    # 收为参考卡 (spec 2026-10-29 retire-curate §4): the learner shelved the page; its fold
+    # 收为参考卡 (retire-curate): the learner shelved the page; its fold
     # (`collapse_applied`) is applied on shelving, or on the next open after a regeneration
     shelved: bool = False
     collapse_applied: bool = False               # the reference-card fold has been applied
     done: bool = False
+    # 「学完」 of a goal's last page is recorded before its questions are written; true until they are
+    goal_check_due: bool = False
     created_at: AwareDatetime
     domain: str | None = None                    # teaching-spec domain (R1), set when organized
     written: WriteMark | None = None             # the writer run behind the current text
-    feedback: "FeedbackMark | None" = None       # 「这一页按你的反馈改了：…· 撤回」 (B1)
+    feedback: "FeedbackMark | None" = None       # 「这一页按你的反馈改了：…· 撤回」
     hand_edit: "HandEditMark | None" = None      # the user's last hand edit in the note (· 撤销)
     # confirmed revisions from materials (`wikiapp.revise`; PageSaved actions "source_revise" /
     # "source_revise_undo"); at REVISE_REBUILD_AFTER the next one rewrites from the materials
     revisions: int = Field(default=0, ge=0)
-    # the materials the last write used (each write replaces it: materials Task 6)
+    # the materials the last write used (each write replaces it: materials)
     sources: tuple[PageSource, ...] = ()
-    # citation / disagreement marks the last write's check did not keep as written (Task 6b; for
+    # citation / disagreement marks the last write's check did not keep as written (for
     # RSI, never shown)
     cite_issues: tuple[CiteIssue, ...] = ()
     # a merged page: the pages it merges, as approved (its first write keeps their content)
     merged_from: tuple[MergedFrom, ...] = ()
     writing: WritingMark | None = None           # a run is writing the page (or stopped part-way)
-    # a reading page (reading-mode spec §4): one unit `unit_id` of the reading `reading_id`, read
+    # a reading page: one unit `unit_id` of the reading `reading_id`, read
     # along the material; the writer knows it by `kind` (older pages: "learn", None, None)
     kind: Literal["learn", "reading"] = "learn"
     unit_id: str | None = None
     reading_id: str | None = None
+    summary_card: PageSummaryCard | None = None
 
     @property
     def has_body(self) -> bool:
         """The page has its finished text: organized, and no run is writing it. Only such a
-        page counts as taught, read or done (D04, D39); a page a run is writing, or one it left
+        page counts as taught, read or done; a page a run is writing, or one it left
         part-way, shows its committed sections and nothing more."""
         return self.page is not None and self.writing is None
 
@@ -252,7 +273,7 @@ class DraftClosed(_M):
 class ProbeAnswered(_M):
     """Answers to round `round_index` (1-based) of a draft, and the next round (its pick; None:
     the diagnosis ended). `questions`: the question the assistant wrote on the round's pick
-    (stage 3 T11: the round carried only the pick until it was asked)."""
+    (the round carried only the pick until it was asked)."""
 
     type: Literal["probe_answered"] = "probe_answered"
     draft_id: str
@@ -291,7 +312,7 @@ class GoalMapSaved(_M):
 
 
 class ReadingSaved(_M):
-    """A whole reading of a 读懂 goal (reading-mode spec §2.1; snapshot, the last one wins, as
+    """A whole reading of a 读懂 goal (snapshot, the last one wins, as
     GoalMapSaved): `planned` on confirm, `edited` by a merge / skip / unskip, `unit_analyzed`
     after a unit's 「看这一段」 call, `page_started` when a unit's page is made, `uses_added` when
     a prerequisite found while reading joins a unit."""
@@ -302,7 +323,7 @@ class ReadingSaved(_M):
 
 
 class FeedbackMark(_M):
-    """The page-feedback patch now on the page (Obsidian flow §4.2): what it changed and how to undo
+    """The page-feedback patch now on the page (Obsidian flow): what it changed and how to undo
     it (POST /wiki/pages/{id}/feedback/{feedback_id}/undo)."""
 
     feedback_id: str
@@ -386,7 +407,7 @@ class PageOpened(_M):
 
 class UsageAdded(_M):
     type: Literal["usage_added"] = "usage_added"
-    record: UsageRecord
+    record: ActivityRecord
 
 
 class GuidelineAdded(_M):
@@ -418,7 +439,7 @@ class GuidelineProposalRejected(_M):
 
 
 class PathRecord(_M):
-    """A learning path (spec §9.2) as V holds it: the goal hub with ordered pages
+    """A learning path as V holds it: the goal hub with ordered pages
     (`path.hub()`), plus the wiki page each page became once started (`page_ids`, aligned with
     `path.pages`). Statuses shown to the user are derived (paths.path_out). `edits`: the user's
     edits in order (goals.path_edit; what is shown = `apply_edits(path.pages, edits)`); older
@@ -471,7 +492,7 @@ class TeachingSpecSaved(_M):
 
 
 class StaleMark(_M):
-    """A page an RSI (track B) change left out of date: `patch_id` = the latest change that marked
+    """A page an RSI change left out of date: `patch_id` = the latest change that marked
     it, `spec_version` = the teaching-spec version that change produced. The page stays out of
     date while it was last written under an older version (`wikiapp.stale`). `failures` = how many
     lazy rewrites of the page failed in a row under the teaching-spec version `failed_version`
@@ -538,8 +559,7 @@ class ReorderMark(_M):
 
 
 class PageMarkedStale(_M):
-    """A page was written for a path order that has changed since (assistant-actions spec 2026-10-15
-    §4): the run `job_id` wrote it after its predecessors were different. It is rewritten when next
+    """A page was written for a path order that has changed since: the run `job_id` wrote it after its predecessors were different. It is rewritten when next
     opened (`wikiapp.stale.rewrite_due`) and the mark ends with the next whole-page write."""
 
     type: Literal["page_marked_stale"] = "page_marked_stale"
@@ -669,7 +689,7 @@ GraphAction = Literal["migrated", "goal_nodes", "split", "undone",
 
 
 class GraphSaved(_M):
-    """The whole unified node graph (spec 2026-10-13; snapshot, the last one wins). `migrated` / `reset`:
+    """The whole unified node graph (snapshot, the last one wins). `migrated` / `reset`:
     written by the removed legacy two-tier conversion (still replayed for stored events);
     `relayout`: every node placed again once by the current layout (`wikiapp.graph_layout`).
     `layout`: the `nodes.place.LAYOUT_VERSION` this snapshot's positions were made by when it
@@ -731,7 +751,7 @@ class SeriesUpdated(_M):
 
 
 class GoalSettings(_M):
-    """One goal's own settings (assistant-actions §1.3; goal id = its path id, or its map id for a
+    """One goal's own settings (assistant-actions; goal id = its path id, or its map id for a
     big goal): `deadline` - the exam date the review scheduler works towards (goals.review); `archived` - the
     goal was taken back (undo of a new goal), hidden from the goal lists; `skippable` - no longer
     written or read (skill design A7: 可以跳过 is derived from K, `wikiapp.paths.skippable`); kept
@@ -775,12 +795,15 @@ class MatchedPage(_M):
 class SourceMatched(_M):
     """A supplement material finished importing and was matched against the user's pages
     (`wikiapp.source_match_flow`, once per source): the pages judged to be about the same concept, most
-    relevant first, at most 3; () when none is. The state ignores it; the Bot reads it as a fact."""
+    relevant first, at most 3; () when none is. `page_id`: the material was matched before and this is the
+    later match of that one page, written since (once per page and material, only when it is about the same
+    concept). The state ignores it; the Bot reads it as a fact."""
 
     type: Literal["source_matched"] = "source_matched"
     source_id: str
     title: str                        # the material's title
     pages: tuple[MatchedPage, ...]
+    page_id: str | None = None
 
 
 WikiEventBody = Annotated[

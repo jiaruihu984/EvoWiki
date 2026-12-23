@@ -5,15 +5,15 @@ import pytest
 from evowiki.deep.llm import DeepLLM
 from evowiki.llm.prices import PriceTable
 from evowiki.llm.usage import Account, NullMeter
-from evowiki.llm.usage_control import GROUPS, THINKING_PURPOSES, UsageControl
+from evowiki.llm.usage_control import GROUPS, UsageControl
 from evowiki.runtime.llm import runtime_gateway_config
 from evowiki.runtime.models import default_model, runtime_model_configs, runtime_writer_configs
 from evowiki.runtime.usage import runtime_deep_config
 from tests.runtime.llm_helpers import MemoryCallLog
 
 ENV = {"ANTHROPIC_API_KEY": "fake-a", "DEEPSEEK_API_KEY": "fake-d", "OPENAI_API_KEY": "fake-o"}
-TASKS = ("assistant.turn", "goals.intake", "goals.probe", "goals.path", "graph.group_naming",
-         "sources.toc", "memory.extract", "bot.reflect", *THINKING_PURPOSES)
+TASKS = ("assistant.turn", "goals.intake", "goals.enter", "goals.reading.unit", "goals.probe",
+         "goals.path", "graph.group_naming", "sources.toc", "memory.extract", "bot.reflect")
 PICKS = (("deepseek/deepseek-v4-pro", "deepseek", "deepseek-v4-pro"),
          ("anthropic/claude-opus-5-5", "anthropic", "claude-opus-5-5"),
          ("openai/gpt-5.2", "openai", "gpt-5.2"))
@@ -53,7 +53,7 @@ def test_user_without_pick_gets_server_model_and_default_reasoning():
     configs = runtime_model_configs(env)
     uc = UsageControl(NullMeter(), PriceTable({}), tiers=Picks(None),
                       model_configs=configs, default_model=default_model(config))
-    assert uc.config_for(Account(user_id="u", group="page"), config, "goals.path") == configs[default_model(config)]["good"]
+    assert uc.config_for(Account(user_id="u", group="page"), config, "goals.path") == configs[default_model(config)]
 
 
 def test_picks_and_reasoning_are_isolated_between_users():
@@ -67,14 +67,15 @@ def test_picks_and_reasoning_are_isolated_between_users():
         assert got.generator.reasoning_effort == efforts[user]
 
 
-def test_planning_retains_minimum_thinking_without_changing_the_selected_model():
+def test_planning_respects_selected_reasoning_effort():
     configs = runtime_model_configs(ENV)
     uc = UsageControl(NullMeter(), PriceTable({}), tiers=Picks(PICKS[0][0], "none"), model_configs=configs)
     account = Account(user_id="u", group="assistant")
     chat = uc.config_for(account, runtime_gateway_config(ENV), "assistant.turn").generator
-    plan = uc.config_for(account, runtime_gateway_config(ENV), "goals.intake").generator
-    assert (chat.provider, chat.model) == (plan.provider, plan.model)
-    assert chat.reasoning_effort == "none" and plan.reasoning_effort == "low"
+    for purpose in ("goals.intake", "goals.enter", "goals.reading.unit", "goals.path", "graph.group_naming"):
+        plan = uc.config_for(account, runtime_gateway_config(ENV), purpose).generator
+        assert (chat.provider, chat.model) == (plan.provider, plan.model)
+        assert chat.reasoning_effort == "none" and plan.reasoning_effort == "none"
 
 
 @pytest.mark.parametrize("configs", [runtime_model_configs(ENV), {}])
@@ -89,15 +90,15 @@ def _deep(pick):
     configs, writers = runtime_model_configs(ENV), runtime_writer_configs(ENV)
     providers = dict.fromkeys(("anthropic", "deepseek", "openai"), object())
     return DeepLLM(config=runtime_deep_config(ENV), providers=providers, log=MemoryCallLog(),
-                   prices=PriceTable({}), meter=NullMeter(), fallback=writers[PICKS[0][0]],
-                   tiers=configs[PICKS[1][0]], pick=pick, writers=writers, model_tiers=configs)
+                   prices=PriceTable({}), meter=NullMeter(),
+                   pick=pick, writers=writers, model_tiers=configs)
 
 
 @pytest.mark.parametrize("picked,provider,model", PICKS)
 def test_writer_and_all_step_tiers_follow_exact_pick_without_cross_vendor_fallback(picked, provider, model):
     llm = _deep(lambda uid: (picked, "high"))
     roster, _ = llm.roster(None, "u")
-    assert set(roster) == {"deep", "fast", "good"}
+    assert set(roster) == {"deep"}
     for gateways in roster.values():
         assert len(gateways) == 1
         ref = gateways[0].config.generator
@@ -116,17 +117,16 @@ def test_writer_roster_reads_one_selection_for_all_its_gateways():
                 for gateways in roster.values() for g in gateways} == {(provider, effort)}
 
 
-def test_writer_without_explicit_pick_retains_server_fallback():
+def test_writer_without_explicit_pick_has_no_silent_cross_vendor_fallback():
     llm = _deep(lambda uid: (None, None))
     gateways, _ = llm.gateways(None, "u")
-    assert [g.config.generator.provider for g in gateways] == ["anthropic", "deepseek"]
+    assert [g.config.generator.provider for g in gateways] == ["anthropic"]
     assert gateways[0].config == llm.config
 
 
-def test_removed_writer_choice_cannot_silently_use_default_writer_or_tier():
+def test_removed_writer_choice_cannot_silently_use_default_writer():
     llm = _deep(lambda uid: ("openai/removed", None))
     with pytest.raises(ValueError, match="所选模型"):
         llm.gateways(None, "u")
-    from evowiki.llm.budget import JobMeter
     with pytest.raises(ValueError, match="所选模型"):
-        llm.tier_gateway("good", JobMeter(NullMeter(), None), "u")
+        llm.roster(None, "u")

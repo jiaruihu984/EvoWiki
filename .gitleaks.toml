@@ -20,3 +20,27 @@ condition = "AND"
 paths = ['''(^|[/\\])tests[/\\]forge[/\\]patch[/\\]test_paths\.py$''']
 regexTarget = "secret"
 regexes = ['''^[s][k]\-[0][1][2][3][4][5][6][7][8][9][a][b][c][d][e][f]$''']
+
+[[allowlists]]
+description = "Exact fake keys of the provider setup tests"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|[/\\])tests[/\\]service[/\\]test_(g23_)?setup_providers\.py$''']
+regexTarget = "secret"
+regexes = ['''^[s][k]-compat-secret-1234$''', '''^[s][k]-partial-1234$''']
+
+[[allowlists]]
+description = "Exact fake key of the redaction test"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|[/\\])tests[/\\]test_global_guards_and_redaction\.py$''']
+regexTarget = "secret"
+regexes = ['''^[s][k]-1234567890abcdef$''']
+
+[[allowlists]]
+description = "Exact fake Google key of the routing test"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|[/\\])tests[/\\]test_routing_pricing_and_models\.py$''']
+regexTarget = "secret"
+regexes = ['''^[A]IzaSyD1234567890x9K2$''']

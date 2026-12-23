@@ -5,7 +5,7 @@ Usage:
       --local-out .data/public/derived/a2-offline \
       --report .data/public/derived/a2-offline/generated-report.md
 
-Design and pass criterion: the product specification (written
+Design and pass criterion: (written
 before the run). Per dataset of `fit_priors.DATASETS` found under --data: students with
 >= --min-outcomes outcomes, a seeded sample of at most --max-students (random.Random
 "<dataset>/<seed>"), each truncated to its first --max-outcomes outcomes, split by time

@@ -1,6 +1,6 @@
 """Architecture audit stage 3: store/ is the persistence layer.
 
-It may use domain contracts and the foundation (teach, belief, llm, agent, content, schema,
+It may use domain contracts and the foundation (teach, belief, llm, agent, schema,
 retrieval). The Bot's settings and suppression contracts import nothing of evowiki. Store never
 imports the application or HTTP layers. And the Bot's tables are
 read and written only through store/ (one writer per table)."""
@@ -11,7 +11,7 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "evowiki"
 UPPER = ("evowiki.wikiapp", "evowiki.service", "evowiki.assistant", "evowiki.deep",
-         "evowiki.goals", "evowiki.wiki", "evowiki.nodes", "evowiki.runtime", "evowiki.bot")
+         "evowiki.goals", "evowiki.content", "evowiki.evidence", "evowiki.nodes", "evowiki.runtime", "evowiki.bot")
 BOT_CONTRACTS = ("evowiki.contracts.bot_settings", "evowiki.contracts.bot_suppression")
 BOT_SQL = re.compile(r"\b(from|into|update|join)\s+bot_[a-z_]+", re.IGNORECASE)
 

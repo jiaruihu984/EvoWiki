@@ -1,4 +1,4 @@
-"""The weekly goal review inside the daily check (B5 spec §1.1 / §1.4): once per ISO week on or
+"""The weekly goal review inside the daily check: once per ISO week on or
 after the review weekday, snapshots written with the intents, cards per situation, a quiet
 normal week."""
 

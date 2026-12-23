@@ -1,4 +1,4 @@
-"""Assistant turns as replay cases in a harness round (harness 3b follow-up 3, plan task 4): two
+"""Assistant turns as replay cases in a harness round (harness 3b follow-up 3, plan): two
 rejected assistant proposals, each on its own traced turn (recorded by the real assistant loop into
 the test database), become turn cases next to one deep case; the improver's assistant H2 change is
 replayed for real (`replay_assistant.replay_turn`, tools from the cassette) on the round's scripted
@@ -11,8 +11,9 @@ from dataclasses import replace
 from datetime import timedelta
 
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import PURPOSE as TURN
-from evowiki.assistant.loop import TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.prompts import PURPOSE as TURN
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.conversation.session import MemorySessionStore
 from evowiki.harness import replay as replay_mod
@@ -201,7 +202,7 @@ def test_three_rejected_turns_give_an_applied_assistant_h2_change(pool):
 
 
 def test_an_assistant_only_diff_does_not_replay_the_deep_cases(pool):
-    """#11: deep cases and anchors are listed as skipped (not affected), never replayed; the
+    """deep cases and anchors are listed as skipped (not affected), never replayed; the
     smoke check writes the first turns only."""
     sent: list = []
     fake = FakeReplay()
@@ -258,7 +259,7 @@ def test_a_mixed_diff_replays_both_kinds(pool):
 
 
 def test_a_failed_turn_replay_is_unusable_in_plain_words(pool, caplog):
-    """#13: the reason speaks of an answer, with no failure code or raw error; the detail is in
+    """the reason speaks of an answer, with no failure code or raw error; the detail is in
     the log."""
     def failing(case_, candidate, *, base_pack, base_spec, deps):
         if case_.kind == "assistant" and candidate.ops:
@@ -315,13 +316,14 @@ def test_an_assistant_key_the_replay_cannot_measure_is_refused_at_propose(pool):
     for name, value, why in (
             ("H5.assistant.top_k_pages", 3, UNMEASURABLE),
             ("H5.assistant.context_budget", 4000, UNMEASURABLE),
-            ("H10.assistant.turn.tier", "good", UNMEASURABLE),
+            ("H9.assistant.before_answer", None, UNMEASURABLE),
+            ("H10.assistant.turn.tier", "good", "不存在该设置"),
             ("H6.keep_budget", 2000, UNMEASURABLE),
             ("H3.assistant.web_search", True, "不能自动开启")):
         res = propose(name, value)
         assert res.error is not None and why in res.content, name
     for name, value in (("H2.assistant.read_k", NEW_DOC), ("H3.assistant.web_search", False),
-                        ("H5.assistant.read_keep_calls", 3)):
+                        ("H4.assistant.max_tool_calls", 6)):
         assert propose(name, value).error is None, name
 
 

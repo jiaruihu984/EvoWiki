@@ -1,4 +1,4 @@
-"""assistant.pending (stage 3 T5): the op shapes, offer's checks and confirm's rules, without a
+"""assistant.pending: the op shapes, offer's checks and confirm's rules, without a
 turn (the turn-level flows are in test_s3_scenarios)."""
 
 import pytest
@@ -14,7 +14,7 @@ from evowiki.assistant.pending import (
     PendingOp,
     args_hash,
 )
-from evowiki.assistant.tools.actions import Grounded
+from evowiki.assistant.tools.grounding import Grounded
 from evowiki.contracts.memory import EvidenceRef, MemoryScope
 from tests.assistant.test_grounded_actions import Undo
 
@@ -68,7 +68,7 @@ def test_offer_checks_the_tool_tier_and_its_schema_and_runs_nothing():
     assert offer.run({"tool": "nope", "args": {}, "title": "x"}, CTX).error is not None
     assert offer.run({"title": "x"}, CTX).error is not None          # no tool
     # a draft card is bound by its own call; offer(action_id) only binds a
-    # preference waiting for his yes (T6)
+    # preference waiting for his yes
     assert offer.run({"action_id": "act_7"}, CTX).error is not None
     card = ActionCard(action_id="act_7", kind="pending_preference", title="以后先给例子",
                       status="proposed", confirm=True)

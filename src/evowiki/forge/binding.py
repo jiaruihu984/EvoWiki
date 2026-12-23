@@ -2,7 +2,8 @@
 is billed to, so `llm_call.cost` and `propose`'s `cost_usd` are real. `propose` refuses any other
 converse (`ForgeMisconfigured`). The group is the caller's: "page" for request_tool in a page write,
 "assistant" in a chat turn, "rsi" for a harness improver round.
-RSI's forge.tool / forge.patch use EVOWIKI_IMPROVER_MODEL, independent of product tiers."""
+All forge calls route uniformly via the gateway's 6-role area config (`rsi`, `page`, `assistant`)
+with no hardcoded vendor override."""
 
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -15,8 +16,6 @@ ROLE = "generator"
 
 
 class _Gw(Protocol):
-    def with_model(self, ref: Any) -> "_Gw": ...
-
     def converse(self, role: Any, request: ChatRequest, *, account: Account | None = None
                  ) -> tuple[ChatTurn, LLMCall]: ...
 
@@ -27,14 +26,7 @@ class ForgeConverse:
     account: Account
 
     def __call__(self, req: ChatRequest) -> tuple[ChatTurn, LLMCall]:
-        gateway = self.gateway
-        if self.account.group == "rsi" and req.purpose in ("forge.tool", "forge.patch"):
-            from evowiki.runtime.usage import runtime_improver_ref
-
-            ref = runtime_improver_ref()
-            if ref is not None:
-                gateway = gateway.with_model(ref)
-        return gateway.converse(ROLE, req, account=self.account)
+        return self.gateway.converse(ROLE, req, account=self.account)
 
 
 def accounted(converse: object) -> bool:

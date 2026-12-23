@@ -1,4 +1,4 @@
-"""The service's code-patch hooks (harness 3b, Task 10): built only with an L2 sandbox and the forge's
+"""The service's code-patch hooks (harness 3b): built only with an L2 sandbox and the forge's
 test database (else None: the improver is never offered `propose_patch`); the PatchDeps they build
 carry an accounted converse on the given gateway and the round's pack."""
 

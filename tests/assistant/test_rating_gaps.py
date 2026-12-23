@@ -5,7 +5,8 @@ and rating twice records once. Memory repo, scripted chat; nothing paid."""
 import pytest
 
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.assistant.rating_gaps import RatingGaps, says_gap
 from evowiki.assistant.service import AssistantService
 from evowiki.assistant.tools.check import open_pick

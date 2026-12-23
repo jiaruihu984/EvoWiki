@@ -58,7 +58,8 @@ def test_read_ref_tool_heads_each_ref_lists_choices_and_splits_long_reads(tmp_pa
     assert got.error is None and got.content.startswith("【sub/one】\n一类")
     assert tool.run({"names": ["nope"]}, CTX).error is not None
     assert "how、sub/one" in tool.run({"names": ["nope"]}, CTX).error
-    both = tool.run({"names": ["how", "sub/one"]}, CTX)
+    assert "一类" not in tool.run({"names": ["demo/sub/one.md"]}, CTX).content
+    both = ReadRefTool([load_skill("demo", root)]).run({"names": ["how", "sub/one"]}, CTX)
     assert len(both.content) <= 11000 and "这些下次再读：sub/one" in both.content
     over = ReadRefTool([load_skill("demo", _skill(tmp_path / "b", refs={"how": "长" * READ_REF_CHARS, "sub/one": "一类"}))])
     cut = over.run({"names": ["how"]}, CTX).content

@@ -1,4 +1,4 @@
-"""Program-verified citations (materials Task 6b). The page writer cites a material as
+"""Program-verified citations (materials). The page writer cites a material as
 `〔名 p.N：「原文片段」〕` (N = the PDF page the fragment is on, as the material's 〔p.N〕 marks say)
 and flags a disagreement as `⟦和资料不同：说明；资料原话：「…」⟧`. `verify` checks each against the
 material's own text before the page is stored. Pure: the page text comes from the caller.
@@ -43,12 +43,12 @@ CiteKind = Literal["quote_not_found", "no_quote", "unknown_source", "differs_unv
 NO_MISMATCH: frozenset[str] = frozenset({"differs_verified", "verified"})  # recorded, not a problem
 
 # the stored (verified) form 〔名 p.印码｜PDF页〕
-STORED_RE = re.compile(r"(?P<lead>[ \t　]*)(?P<mark>〔(?P<name>[^〔〕｜\n]+?)\s*p\.\s*\d+｜"
+STORED_RE = re.compile(r"(?P<lead>[ \t　]*)(?P<mark>〔(?P<name>[^〔〕\n]+?)\s*p\.\s*\d+｜"
                        r"(?P<page>\d+)〕)")
 
-# 〔名 p.N：「片段」〕 / 〔名 p.N〕 / 〔名 p.N–M〕 (the name holds no 〔〕｜, so the stored
+# 〔名 p.N：「片段」〕 / 〔名 p.N〕 / 〔名 p.N–M〕 (the name holds no 〔〕, so the stored
 # 〔名 p.印码｜N〕 never matches); `lead`: the spaces before it, removed with a dropped mark
-CITE_RE = re.compile(r"(?P<lead>[ \t　]*)〔(?P<name>[^〔〕｜\n]+?)\s*p\.\s*(?P<page>\d+)"
+CITE_RE = re.compile(r"(?P<lead>[ \t　]*)〔(?P<name>[^〔〕\n]+?)\s*p\.\s*(?P<page>\d+)"
                      r"(?:\s*[–—\-~～]\s*\d+)?"
                      r"\s*(?:[：:]\s*「(?P<quote>[^」\n]*)」)?\s*〕")
 DIFFERS_RE = re.compile(r"⟦和资料不同[：:](?P<note>[^⟧]*?)"

@@ -16,7 +16,7 @@ import { BOT_KIND } from "./bot-copy";
 import type { SuggestionOut } from "./bot-schema";
 import { orphanRevises, reviseProgress } from "./bot-state";
 
-export interface TaskCardView {
+interface TaskCardView {
   key: string; title: string;
   /** The right-aligned faint text in the head: the review card's 「N 张 · 约 M 分钟」, a goal card's 「第 k / n 页」 (null: none). */
   faint: string | null;
@@ -48,7 +48,7 @@ function startLabel(g: SuggestionOut): string {
 }
 
 /** app.js `taskTitle`. */
-export let REVIEW_CARD_TITLE = tr("wiki.bot.render-tasks.REVIEW_CARD_TITLE.4");
+let REVIEW_CARD_TITLE = tr("wiki.bot.render-tasks.REVIEW_CARD_TITLE.4");
 onLanguageChange(() => { REVIEW_CARD_TITLE = tr("wiki.bot.render-tasks.REVIEW_CARD_TITLE.4"); });
 const GO_LABEL: Readonly<Record<string, string>> = { get review_due() { return tr("wiki.bot.render-tasks.GO_LABEL.review_due.5"); }, get wrong_answers() { return tr("wiki.bot.render-tasks.GO_LABEL.wrong_answers.6"); }, get open_question() { return tr("wiki.bot.render-tasks.GO_LABEL.open_question.7"); }, get goal_idle() { return tr("wiki.bot.render-tasks.GO_LABEL.goal_idle.8"); } };
 /**

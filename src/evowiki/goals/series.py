@@ -1,4 +1,4 @@
-"""Series note (plan B2): what the pages of one learning path have already said (running example,
+"""Series note: what the pages of one learning path have already said (running example,
 terms, notation, one line per page), so the next page can continue instead of restarting.
 
 Pure: `merge` folds the writer's `finish` report into the note and enforces the size cap,

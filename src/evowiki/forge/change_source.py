@@ -1,7 +1,7 @@
-"""Forged tools in the one RSI change list as track "H" (design 2026-10-22 §6.1): a
+"""Forged tools in the one RSI change list as track "H": a
 `teach.change_source.ChangeSource` over `forge.undo`. Ids are the registry's `forge:<scope>:<n>`.
-The plugin accepts track "H" since harness phase 2 merged (`PLUGIN_ACCEPTS_H`; False hides every
-row: `forge_change_sources` returns ()). Text for the learner is plain:
+The plugin accepts track "H" since harness merged (`PLUGIN_ACCEPTS_H`; False hides every
+row: `forge_change_sources` returns). Text for the learner is plain:
 reasons, evidence and cost live in `why` (the ? tooltip) only."""
 
 from collections.abc import Callable
@@ -70,7 +70,7 @@ class Refused(ValueError):
 
 class ForgePatchChangeSource:
     rsi_related = True
-    """L2 code patches (`forgep:<candidate_id>`), review mode (ruling 2026-10-23): a built patch is
+    """L2 code patches (`forgep:<candidate_id>`), review mode: a built patch is
     one row awaiting the user's review (`approve` / `discard`); a landed one can be undone."""
     prefix = forge_undo.PATCH_PREFIX
 

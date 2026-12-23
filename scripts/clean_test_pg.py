@@ -1,13 +1,13 @@
 """Find the per-run test clusters killed pytest runs left behind (%TEMP%\\evowiki-pg-*) and, with
 --apply, stop and remove the ones nobody uses.
 
-  uv run python scripts/clean_test_pg.py [--dir DIR ...] [--apply]
+  uv run python scripts/clean_test_pg.py [--dir DIR...] [--apply]
 
 Dry run by default: prints one line per cluster (remove / keep and why) and changes nothing.
 Before tests/pg.py moved to one long-lived test cluster (reuse audit B8), every pytest run made a
 pgserver cluster in %TEMP%\\evowiki-pg-XXXX and removed it at exit; a killed run left it, often
 with its postmaster still running. A cluster is removed only when ALL of these hold:
-  - no pid in its .handle_pids.json (pgserver's list of the processes using it: the pytest runs)
+  - no pid in its.handle_pids.json (pgserver's list of the processes using it: the pytest runs)
     is still that run: a live Python / uv process started before the dir counts as alive; a pid
     now held by another program, or by a process started after the dir, is a reused pid;
   - its postmaster is not running, or it runs and we can connect and see no client connection

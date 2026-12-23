@@ -100,7 +100,7 @@ def compare(run: dict[str, Any], previous: dict[str, Any] | None) -> str:
 
 
 def side_metrics(records: list[dict]) -> dict[str, Any]:
-    """What is not being optimized, seen per category (proposal §9.4.7): answer length, tool calls,
+    """What is not being optimized, seen per category (proposal): answer length, tool calls,
     questions back. A big move here is reported whatever the pass counts did."""
     n = sum(len(r.get("turns", ())) for r in records) or 1
     text = [t["answer"] for r in records for t in r.get("turns", ())]

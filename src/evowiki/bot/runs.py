@@ -41,6 +41,8 @@ def pause_after_failure(pool, user_id: str, kind: str, *, now: datetime,
     """After a failed run: when the last `failure_streak` runs of this kind all failed, the kind
     pauses until the user's next daily slot (`bot_kind_pause`). Only logged - the user is not
     told (system faults are not theirs to handle). Returns the pause end, or None."""
+    if kind == "daily":
+        return None             # its retries are few and spaced (durable.DAILY_RETRY_AFTER)
     n = settings.failure_streak
     with pool.connection() as conn, conn.transaction():
         xact_lock(conn, f"bot:{user_id}")

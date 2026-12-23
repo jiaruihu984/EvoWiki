@@ -1,8 +1,8 @@
-"""Harness changes in the RSI change list (track "H", ids prefixed "h_"; design 2026-10-21 §7).
+"""Harness changes in the RSI change list (track "H", ids prefixed "h_").
 
 `list`: the user's applied / undone / rolled-back `harness_change` rows as `ChangeOut`: one plain line
-(one part per changed key, `summary`: what changed, and for a number / tier key what it was; every H4
-and H10 key also what one replayed section cost more or less, the mean of the round's replays), the
+(one part per changed key, `summary`: what changed, and for a number key what it was; every H4
+key also what one replayed section cost more or less, the mean of the round's replays), the
 why behind the ? tooltip, and the outcome series of its `harness_observation` points (`layer2.outcomes.effect_line`, as track A's).
 `undo_change`: restores every key's stored `before` (`store.harness.set_value`, source "rollback") and
 the teaching-spec ops through the spec registry (`teach.spec_ops.revert` + `SpecRegistry.commit(undo=True)`,
@@ -12,7 +12,7 @@ settles `undone` and writes a `harmful` lesson (`_undo_lesson`), so the improver
 said no; the observation's rollback (`status="rolled_back"`) reuses it. Refused (ValueError,
 plain Chinese) when a newer applied change touched the same key, when the key's value is no longer what
 the change set, or when a spec rule was changed again since. A forged tool the change promoted (an
-H12.tool value, harness 3b Task 7) is rolled back in the forge registry first (`forging.undo_tool` on
+H12.tool value, harness 3b) is rolled back in the forge registry first (`forging.undo_tool` on
 the registry version the pack's value carries, on the caller's connection and transaction); a value
 without one is refused (forging.UNDO_GONE) before anything is written. The pack lock is taken first.
 
@@ -32,11 +32,20 @@ from datetime import datetime
 from typing import Any, Literal
 
 from psycopg_pool import ConnectionPool
+from pydantic import ValidationError
 
+from evowiki.contracts.h1_rules import H1RuleError, RuleItem, migrate_legacy_h1, parse_h1_value
 from evowiki.contracts.harness_keys import h12_tool_key, is_forged_opt_in, key_of
+from evowiki.contracts.harness_pack import HarnessInvalid
 from evowiki.contracts.prompt_steps import STEP_BY_KEY
 from evowiki.harness import forge_entries, forging, tool_labels
-from evowiki.harness.diff import PackDiff, diff_from_json, h12_tool
+from evowiki.harness.diff import (
+    PackDiff,
+    _resolve_h1_op,
+    diff_from_json,
+    h12_tool,
+    is_h1_delta_list,
+)
 from evowiki.i18n import current_language, tr
 from evowiki.rules import authority
 from evowiki.runtime.harness_outcomes import MAX_SHOWN_POINTS, points
@@ -90,8 +99,6 @@ def _shown(v, name: str = "") -> str:
         return "开"
     if v is False:
         return "关"
-    if name.startswith("H10.") and name.endswith(".tier"):
-        return tool_labels.tier(v)
     return str(v)
 
 
@@ -133,7 +140,7 @@ def _count(v) -> int:
 
 
 def _line(name: str, value, before, cost: str, titles: Mapping[str, str] | None = None) -> str:
-    """One op's plain line, never an internal identifier. `cost`: the cost note (H4 / H10 ops);
+    """One op's plain line, never an internal identifier. `cost`: the cost note (H4 ops);
     `titles` (`load_titles`): candidate id -> title of a forged tool / code patch
     (forge_candidate.spec->>'title'; a patch without one is PATCH_LINE), component_ref(id) -> an
     H8 component's library name."""
@@ -141,7 +148,7 @@ def _line(name: str, value, before, cost: str, titles: Mapping[str, str] | None 
         return _english_line(name, value, before, titles) + cost
     k = key_of(name)
     if k is None:
-        return f"改了设置 {name}"
+        return "更新了运行设置" + cost
     parts = name.split(".")
     if k.dim == "H12":
         if parts[1] == "patch":
@@ -280,7 +287,7 @@ def folded(d: PackDiff, name: str) -> bool:
 def summary(diff: dict, cost_before: float | None, cost_after: float | None,
             titles: Mapping[str, str] | None = None) -> str:
     """The change's one plain line: one part per key op (a forged tool's opt-in folded into its
-    tool's line; the cost note on every H4 / H10 op), then the rule ops' count and one part per
+    tool's line; the cost note on every H4 op), then the rule ops' count and one part per
     teaching-spec param (set_param)."""
     d, before, _ = diff_from_json(diff)
     cost = _cost_note(cost_before, cost_after)
@@ -295,16 +302,94 @@ def summary(diff: dict, cost_before: float | None, cost_after: float | None,
 
 
 def costed(name: str) -> bool:
-    """An H4 or H10 key: its line carries the round's replay cost change."""
+    """An H4 key: its line carries the round's replay cost change."""
     k = key_of(name)
-    return k is not None and k.dim in ("H4", "H10")
+    return k is not None and k.dim == "H4"
+
+
+def _h1_op_changes(op, before_val: Any) -> tuple[dict[str, RuleItem], set[str]] | None:
+    """Compute `(added_or_modified_by_id, removed_ids)` that a structured H1 `op` introduced
+    relative to `before_val`. Returns None if `op` is not a valid structured H1 op."""
+    if not _is_structured_h1_op(op):
+        return None
+    try:
+        if is_h1_delta_list(op.value):
+            resolved = _resolve_h1_op(op.name, before_val, op.value,
+                                      sources=None, strict_legacy=False)
+            applied_items = () if resolved is None else parse_h1_value(op.name, resolved)
+        else:
+            applied_items = parse_h1_value(op.name, op.value)
+        if before_val is None:
+            before_items: tuple[RuleItem, ...] = ()
+        elif isinstance(before_val, str):
+            legacy_sources = {
+                it.source for it in applied_items if it.rule_id.startswith("r_legacy_")
+            }
+            inferred = next(iter(legacy_sources)) if len(legacy_sources) == 1 else "user"
+            before_items = migrate_legacy_h1(op.name, before_val, source=inferred)
+        else:
+            before_items = parse_h1_value(op.name, before_val)
+    except (H1RuleError, HarnessInvalid, ValidationError, ValueError):
+        return None
+    before_by_id = {it.rule_id: it for it in before_items}
+    applied_by_id = {it.rule_id: it for it in applied_items}
+    added_or_modified = {
+        rid: it for rid, it in applied_by_id.items()
+        if rid not in before_by_id or before_by_id[rid] != it
+    }
+    removed_ids = {rid for rid in before_by_id if rid not in applied_by_id}
+    return added_or_modified, removed_ids
+
+
+def _h1_touched_rule_ids(ops, before: Mapping[str, Any]) -> set[str] | None:
+    """Rule ids touched on one structured H1 key by `ops`, or None for a whole-key conflict."""
+    touched: set[str] = set()
+    for op in ops:
+        changes = _h1_op_changes(op, before.get(op.name))
+        if changes is None:
+            return None
+        added_or_modified, removed_ids = changes
+        part = set(added_or_modified) | removed_ids
+        if not part:
+            return None
+        touched |= part
+    return touched
+
+
+def _diffs_overlap(my_diff: PackDiff, my_before: Mapping[str, Any],
+                   other_diff: PackDiff, other_before: Mapping[str, Any]) -> bool:
+    my_by_name: dict[str, list] = {}
+    for op in my_diff.ops:
+        my_by_name.setdefault(op.name, []).append(op)
+    other_by_name: dict[str, list] = {}
+    for op in other_diff.ops:
+        other_by_name.setdefault(op.name, []).append(op)
+    for name in my_by_name.keys() & other_by_name.keys():
+        my_ids = _h1_touched_rule_ids(my_by_name[name], my_before)
+        other_ids = _h1_touched_rule_ids(other_by_name[name], other_before)
+        if my_ids is None or other_ids is None or (my_ids & other_ids):
+            return True
+    return False
 
 
 def _newer_touch(rows: list[harness_rsi.ChangeRow], row: harness_rsi.ChangeRow) -> bool:
-    mine = {o.name for o in diff_from_json(row.diff)[0].ops}
-    return any(r.change_id != row.change_id and r.status == "applied"
-               and (r.created_at, r.change_id) > (row.created_at, row.change_id)
-               and mine & {o.name for o in diff_from_json(r.diff)[0].ops} for r in rows)
+    my_diff, my_before, _ = diff_from_json(row.diff)
+    for r in rows:
+        if (r.change_id == row.change_id or r.status != "applied"
+                or (r.created_at, r.change_id) <= (row.created_at, row.change_id)):
+            continue
+        other_diff, other_before, _ = diff_from_json(r.diff)
+        if _diffs_overlap(my_diff, my_before, other_diff, other_before):
+            return True
+    return False
+
+
+def _row_by_id(conn, user_id: str, change_id: str) -> harness_rsi.ChangeRow:
+    row = fetch_one(conn, "select * from harness_change where change_id = %s and user_id = %s",
+                    (change_id, user_id))
+    if row is None:
+        raise LookupError(f"没有这次设置改动：{change_id}")
+    return harness_rsi.ChangeRow(**row)
 
 
 def _rows(conn, user_id: str) -> list[harness_rsi.ChangeRow]:
@@ -374,12 +459,47 @@ def _registry_version(cur) -> bool:
     return isinstance(rv, int) and not isinstance(rv, bool)
 
 
-def _pack_refusal(pack, diff) -> str | None:
+def _is_structured_h1_op(op) -> bool:
+    from evowiki.contracts.harness_keys import key_of
+
+    k = key_of(op.name)
+    return k is not None and k.dim == "H1" and isinstance(op.value, (list, tuple))
+
+
+def _h1_selective_holds(cur, op, before_val: Any = None) -> bool:
+    """True when a structured H1 list still holds the exact rules added/modified/removed by `op`
+    (computed against `before_val`), even if an earlier independent RSI rule was undone or the user
+    later appended their own `source='user'` rules (selective rollback preserves user rules)."""
+    if not isinstance(cur, list) or not isinstance(op.value, (list, tuple)):
+        return _holds(cur, op)
+    changes = _h1_op_changes(op, before_val)
+    if changes is None:
+        return _holds(cur, op)
+    added_or_modified, removed_ids = changes
+    if not added_or_modified and not removed_ids:
+        return _holds(cur, op)
+    try:
+        cur_items = parse_h1_value(op.name, cur)
+    except (H1RuleError, ValidationError, ValueError):
+        return False
+    cur_by_id = {it.rule_id: it for it in cur_items}
+    return (
+        all(cur_by_id.get(rid) == expected for rid, expected in added_or_modified.items())
+        and all(rid not in cur_by_id for rid in removed_ids)
+    )
+
+
+def _pack_refusal(pack, diff, before: Mapping[str, Any] | None = None) -> str | None:
     """Why the pack no longer lets `diff` be undone (a later edit of a key it set, or a forged
     tool's promote that cannot be rolled back), else None."""
     for op in diff.ops:
         cur = pack.values.get(op.name)
-        if not _holds(cur, op):
+        before_val = None if before is None else before.get(op.name)
+        holds = (
+            _h1_selective_holds(cur, op, before_val)
+            if _is_structured_h1_op(op) else _holds(cur, op)
+        )
+        if not holds:
             return NEWER
         if _is_tool(op) and not _registry_version(cur):
             return forging.UNDO_GONE               # the promote it made cannot be rolled back
@@ -388,9 +508,10 @@ def _pack_refusal(pack, diff) -> str | None:
 
 def _can_undo(pack, rows, r) -> bool:
     """The list's 撤销: what `undo_change` checks before it changes anything (no spec check)."""
+    diff, before, _ = diff_from_json(r.diff)
     return (r.status == "applied" and not r.diff.get("source_deleted")
             and not _newer_touch(rows, r)
-            and _pack_refusal(pack, diff_from_json(r.diff)[0]) is None)
+            and _pack_refusal(pack, diff, before) is None)
 
 
 def undo_change(conn, user_id: str, change_id: str, *, registry: SpecRegistry | None,
@@ -402,11 +523,7 @@ def undo_change(conn, user_id: str, change_id: str, *, registry: SpecRegistry | 
     registry's, the order a round's apply and an approval take them (`round._commit`: pack lock,
     then `promote_for` -> `registry.promote`); the checks below read the pack under it."""
     store.lock_key(conn, user_id)
-    row = fetch_one(conn, "select * from harness_change where change_id = %s and user_id = %s",
-                    (change_id, user_id))
-    if row is None:
-        raise LookupError(f"没有这次设置改动：{change_id}")
-    row = harness_rsi.ChangeRow(**row)
+    row = _row_by_id(conn, user_id, change_id)
     if row.status != "applied":
         raise ValueError("这次改动已经不在生效中，不能再撤销")
     if row.diff.get("source_deleted"):        # memory.forget_rsi: its quoted words were removed
@@ -415,7 +532,7 @@ def undo_change(conn, user_id: str, change_id: str, *, registry: SpecRegistry | 
         raise ValueError(NEWER)
     diff, before, spec_version = diff_from_json(row.diff)
     pack = store.load_pack(conn, user_id)
-    reason = _pack_refusal(pack, diff)
+    reason = _pack_refusal(pack, diff, before)
     if reason is not None:
         raise ValueError(reason)
     if diff.spec_ops:
@@ -430,8 +547,8 @@ def undo_change(conn, user_id: str, change_id: str, *, registry: SpecRegistry | 
                 spec = spec_ops.revert(spec, old.spec, op, actor="user")
             if status == "rolled_back":
                 # an automatic rollback only reverts what is still RSI's (rule provenance
-                # contract §1.4); checked before anything is written (the commit checks again,
-                # with the user's decisions)
+                # contract); checked before anything is written (the commit checks again,
+                # with)
                 authority.check(cur.spec, spec, actor="rsi")
         except spec_ops.PatchError as e:
             raise ValueError("这次改动之后，讲解规则又被改过了，要先撤销后面那次") from e
@@ -440,8 +557,11 @@ def undo_change(conn, user_id: str, change_id: str, *, registry: SpecRegistry | 
     for op in diff.ops:
         if _is_tool(op):
             forging.undo_tool(conn, user_id, pack.values[op.name])
+    from evowiki.harness.diff import rollback_diff
+
+    rolled = rollback_diff(pack, diff, before)
     for op in diff.ops:
-        store.set_value(conn, user_id, op.name, before.get(op.name), source="rollback",
+        store.set_value(conn, user_id, op.name, rolled.values.get(op.name), source="rollback",
                         why=UNDO_WHY, now=now)
     harness_rsi.settle_change(conn, change_id, status, now=now)
     from evowiki.store.bot import sync_rsi_undone
@@ -548,8 +668,7 @@ class HarnessChanges:
         bare = change_id.removeprefix(PREFIX)
         with pinned.wiki_connection(self.pool) as conn:
             undo_change(conn, user_id, bare, registry=self.registry, now=now)
-            rows = _rows(conn, user_id)
-            out = next(r for r in rows if r.change_id == bare)
+            out = _row_by_id(conn, user_id, bare)
             obs = _obs(conn, user_id, [out])
             titles = load_titles(conn, candidate_ids([out.diff]), user_id)
         from evowiki.wikiapp.repo import PgRepo
@@ -589,13 +708,11 @@ class HarnessForgeFilter:
 _SETTING_LABELS = {
     "max_tool_calls": "Tool calls per turn", "max_rewrites": "Rewrite rounds",
     "max_nudges": "Reminders to call tools", "max_truncated": "Retries after truncated replies",
-    "keep_reads": "Read-result retention", "stub_over": "Read-result summarization threshold",
     "context_budget": "Page context budget", "selection_max": "Selected-text limit",
     "paragraph_max": "Paragraph context limit", "top_k_pages": "Related-page count",
-    "read_keep_calls": "Read-result retention", "read_stub_over": "Read-result summarization threshold",
     "history_budget": "Conversation compression threshold", "keep_turns": "Recent turns to retain",
     "keep_budget": "Retained conversation budget", "hard_cap": "Conversation hard limit",
-    "summary_max_tokens": "Summary length limit", "tier": "Model tier", "thinking": "Reasoning",
+    "summary_max_tokens": "Summary length limit",
     "evoui_examples": "Interactive examples", "before_write": "Steps before writing",
     "before_answer": "Steps before answering", "after_write": "Checks after writing",
     "plan": "Planning guidance", "write": "Writing guidance", "assistant": "Assistant guidance",
@@ -641,5 +758,5 @@ def _english_line(name: str, value, before, titles: Mapping[str, str] | None) ->
             return "default"
         if isinstance(item, bool):
             return "on" if item else "off"
-        return tool_labels.tier(item) if parts[-1] == "tier" else str(item)
+        return str(item)
     return f"{label}: {shown(before)} → {shown(value)}"

@@ -1,4 +1,4 @@
-"""Path edits 2 (assistant-actions task 2): `add` at an index, `replace` (拆成多页) and its undo
+"""Path edits 2 (assistant-actions): `add` at an index, `replace` (拆成多页) and its undo
 (`unreplace`), on planned rows and on rows of the user's own alike, and replanning over them."""
 
 import pytest

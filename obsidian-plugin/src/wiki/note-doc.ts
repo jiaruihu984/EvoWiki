@@ -35,7 +35,7 @@ export function hasMineAfter(doc: Text, endTo: number): boolean {
 }
 
 /** Whether some line of `doc` between `from` and `to` contains `%%` (a marker line, or one being typed). */
-export function touchesMarker(doc: Text, from: number, to: number): boolean {
+function touchesMarker(doc: Text, from: number, to: number): boolean {
   for (let n = doc.lineAt(from).number, last = doc.lineAt(to).number; n <= last; n++) if (doc.line(n).text.includes("%%")) return true;
   return false;
 }

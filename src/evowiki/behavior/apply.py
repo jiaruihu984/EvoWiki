@@ -1,4 +1,4 @@
-"""Apply a pack to an agent's settings (design 2026-10-21 §3.1 H2 / H4 / H5 / H6). Pure: each
+"""Apply a pack to an agent's settings. Pure: each
 function takes the agent's own default object and returns it unchanged — the same object — when
 the pack sets nothing for it, so an empty pack cannot change a request or a limit."""
 
@@ -9,14 +9,13 @@ from typing import Any, Literal
 
 from evowiki.agent import durable
 from evowiki.agent.compact import CompactPolicy
-from evowiki.agent.spec import ElidePolicy, LoopLimits
+from evowiki.agent.spec import LoopLimits
 from evowiki.agent.tools import Tool, ToolContext, ToolResult, ToolSpec
 from evowiki.behavior.hooks import HookOutput, check_tools, run_hook  # noqa: F401 - apply.run_hook
-from evowiki.contracts.harness_keys import HOOKS, STEPS_H10, TOGGLE_TOOLS
+from evowiki.contracts.harness_keys import HOOKS, TOGGLE_TOOLS
 from evowiki.contracts.harness_pack import HarnessInvalid, HarnessPack
 from evowiki.contracts.harness_steps import HookStep, parse_steps
-from evowiki.llm.models import THINKING_PARAM
-from evowiki.llm.usage import Account
+from evowiki.llm.usage import Account, PurposeGroup
 
 Agent = Literal["deep", "assistant"]
 
@@ -25,8 +24,6 @@ _LIMITS: dict[str, dict[str, str]] = {
              "max_truncated": "H4.deep.max_truncated"},
     "assistant": {"max_tool_calls": "H4.assistant.max_tool_calls"},
 }
-_ELIDE = {"deep": ("H5.deep.keep_reads", "H5.deep.stub_over"),
-          "assistant": ("H5.assistant.read_keep_calls", "H5.assistant.read_stub_over")}
 _H6 = ("history_budget", "keep_turns", "keep_budget", "hard_cap", "summary_max_tokens")
 _CONTEXT = ("context_budget", "selection_max", "paragraph_max", "top_k_pages")
 
@@ -37,13 +34,6 @@ def _set(pack: HarnessPack, names: Mapping[str, str]) -> dict[str, Any]:
 
 def limits(pack: HarnessPack, agent: Agent, base: LoopLimits) -> LoopLimits:
     changes = _set(pack, _LIMITS[agent])
-    return replace(base, **changes) if changes else base
-
-
-def elide(pack: HarnessPack, agent: Literal["deep", "assistant"],
-          base: ElidePolicy) -> ElidePolicy:
-    keep, over = _ELIDE[agent]
-    changes = _set(pack, {"keep_turns": keep, "stub_over": over})
     return replace(base, **changes) if changes else base
 
 
@@ -79,7 +69,7 @@ def max_rewrites(pack: HarnessPack, default: int) -> int:
 class _Described:
     """A tool with other description text; runs the original. Everything else is the original's
     (`resume` of a pausing tool included: a reworded ask_user is still resumed by the reply), so an H2
-    text never changes what a tool does (2026-10-28 audit, constraint 5)."""
+    text never changes what a tool does (constraint 5)."""
 
     def __init__(self, inner: Tool, spec: ToolSpec):
         self._inner = inner
@@ -138,22 +128,26 @@ def _dump(p: HarnessPack) -> dict:
     return {"version": p.version, "values": dict(p.values)}
 
 
-# --- Structural keys (phase 3a): H3 tool toggles, H10 step tiers / thinking, H9 / H11 hook steps,
-# --- H8 skills. Each returns its input object unchanged when the pack sets nothing for it.
+# --- Structural keys: H3 tool toggles, H9 / H11 hook steps, H8 skills.
+# --- Each function returns its input object unchanged when the pack sets nothing for it.
+
+_AREA_GROUP: dict[str, PurposeGroup] = {
+    "assistant": "assistant",
+    "planner": "planner",
+    "page": "page",
+    "vision": "vision",
+    "background": "curator",
+    "rsi": "rsi",
+}
+
 
 def toolset(pack: HarnessPack, agent: Agent, tools: Sequence[Tool]) -> Sequence[Tool]:
-    """The tools minus those the pack turns off (H3). Returns `tools` itself when the pack turns
+    """The tools minus those the pack turns off. Returns `tools` itself when the pack turns
     nothing off among them. Locked tools have no key, so they can never be off."""
     toggle = TOGGLE_TOOLS.get(agent, ())
     off = {t.spec.name for t in tools
            if t.spec.name in toggle and not pack.flag(f"H3.{agent}.{t.spec.name}", True)}
     return tools if not off else tuple(t for t in tools if t.spec.name not in off)
-
-
-def _tier(pack: HarnessPack, step: str) -> str | None:
-    if step not in STEPS_H10:
-        raise KeyError(step)
-    return pack.choice(f"H10.{step}.tier", None)
 
 
 def forge_limits(pack: HarnessPack, level: Literal["tool", "patch"], cap: int) -> int:
@@ -163,54 +157,31 @@ def forge_limits(pack: HarnessPack, level: Literal["tool", "patch"], cap: int) -
     return min(cap, pack.int(name, cap))
 
 
-def forge_tier(pack: HarnessPack, level: Literal["tool", "patch"]) -> str | None:
-    """H10 forge.code: the tier the pack picked for forging, None = the forge's default
-    (tool -> good, patch -> deep). `level` is accepted for symmetry; one key covers both."""
-    return _tier(pack, "forge.code")
-
-
-def chain(pack: HarnessPack, step: Literal["deep.plan", "deep.write"],
-          roster: Mapping[str, Sequence[Any]]) -> Sequence[Any]:
-    """The writer chain for a deep step (H10): roster["deep"] (the same object) when unset, else
-    roster[tier]. A tier the roster lacks is HarnessInvalid; the message carries the detail and
-    the agent maps it to the plain user text."""
-    tier = _tier(pack, step) or "deep"
-    got = roster.get(tier)
-    if got is None:
-        raise HarnessInvalid(f"手册里给「{step}」选的模型档现在用不了（档位 {tier}）")
-    return got
-
-
-def account_for(pack: HarnessPack, step: Literal["assistant.turn"],
-                base: Account | None) -> Account | None:
-    """base (same object) when unset or base is None; else base with the H10 tier pin."""
-    tier = _tier(pack, step)
-    return base if tier is None else account_for_tier(base, tier)
-
-
-def thinking_params(pack: HarnessPack, step: str, params: Mapping[str, Any]) -> dict[str, Any]:
-    """params (same object) when H10.<step>.thinking is unset; else a copy with THINKING_PARAM."""
-    if step not in STEPS_H10:
-        raise KeyError(step)
-    on = pack.get(f"H10.{step}.thinking")
-    if on is None:
-        return params  # type: ignore[return-value]
-    return {**params, THINKING_PARAM: bool(on)}
-
-
 def hook_steps(pack: HarnessPack, at: str) -> tuple[HookStep, ...]:
     """The H9 / H11 steps at a hook point; () when unset."""
     hook = HOOKS.get(at)
     if hook is None:
         raise KeyError(at)
     key = f"{'H9' if 'delegate' in hook.kinds else 'H11'}.{at}"
-    value = pack.items(key)
-    return () if value is None else parse_steps(key, value)
+    raw = pack.values.get(key)
+    if raw is None:
+        return ()
+    if isinstance(raw, list):
+        normalized = []
+        for item in raw:
+            if isinstance(item, dict) and "area" not in item and "tier" in item:
+                cleaned = {k: v for k, v in item.items() if k != "tier"}
+                cleaned["area"] = hook.areas[0]
+                normalized.append(cleaned)
+            else:
+                normalized.append(item)
+        return parse_steps(key, normalized)
+    return parse_steps(key, raw)
 
 
 def check_hook_tools(pack: HarnessPack, agent: Agent, steps: Sequence[HookStep]) -> None:
     """Fail closed before any model call: a hook step that names a tool the pack switches off
-    (H3) is the HarnessInvalid run_hook would raise later, after the plan call or the turn setup."""
+    is the HarnessInvalid run_hook would raise later, after the plan call or the turn setup."""
     off = {n for n in TOGGLE_TOOLS.get(agent, ()) if not pack.flag(f"H3.{agent}.{n}", True)}
     if not off:
         return
@@ -218,16 +189,16 @@ def check_hook_tools(pack: HarnessPack, agent: Agent, steps: Sequence[HookStep])
         check_tools(s, set(s.tools) - off)
 
 
-def spec_parts(pack: HarnessPack, step: Literal["deep.plan", "deep.write"],
-               default: tuple[str, ...]) -> tuple[str, ...]:
-    """The teaching-standard parts a deep step reads first (H8); `default` when unset."""
-    value = pack.items(f"H8.deep.spec.{step.split('.')[1]}")
-    return default if value is None else tuple(value)
+def spec_parts(pack: HarnessPack, default: tuple[str, ...]) -> tuple[str, ...]:
+    """The teaching-standard parts the writer reads up front."""
+    got = pack.get("H8.deep.spec.write")
+    return default if got is None else tuple(got)
 
 
-def account_for_tier(base: Account | None, tier: str) -> Account | None:
-    """The account a hook step's model call is metered and routed on: base with the step's tier
-    pinned (fast / good; the user's own group choice still wins in usage_control.tier_for)."""
+def account_for_area(base: Account | None, area: str) -> Account | None:
+    """The account a hook step's model call is metered and routed on via the unified 6-role
+    area."""
     if base is None:
         return None
-    return base.model_copy(update={"tier_pin": tier})
+    group = _AREA_GROUP.get(area, base.group)
+    return base if group == base.group else base.model_copy(update={"group": group})

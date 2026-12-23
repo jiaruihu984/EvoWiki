@@ -1,4 +1,4 @@
-"""Memory search (spec §3.2 / §3.3): hard filters, then BM25 + exact cosine fused by RRF, then
+"""Memory search: hard filters, then BM25 + exact cosine fused by RRF, then
 ranking boosts, then (auto mode only) an admission gate.
 
   auto     what the turn recalls by itself: episodes, active decisions and open questions only;
@@ -38,7 +38,7 @@ from evowiki.retrieval.embed import Embedder
 from evowiki.sources.search import bm25_rank, rrf_ids, tokenize
 from evowiki.teach.textsim import squash
 
-AUTO_TAU = 0.35                    # vector channel threshold (calibrated in plan Task 14)
+AUTO_TAU = 0.35                    # vector channel threshold (calibrated in plan)
 AUTO_KINDS = ("episode", "decision", "open_question")
 BOOST_CONCEPT = 1.5
 BOOST_PAGE = 1.3

@@ -26,7 +26,7 @@ export function undoButton(off: boolean, run: () => unknown): HTMLButtonElement 
 
 /**
  * The "?" of a decided materials draft (its text is the backend's 「X」按《A》更新了 N 节): the backend's reason, then
- * the materials and the citation check (app.js changeRow, copy guide §2). Null for any other row, or when the draft is not
+ * the materials and the citation check (app.js changeRow, copy guide). Null for any other row, or when the draft is not
  * loaded (the backend's reason alone then).
  */
 export function reviseChangeTip(act: ActionOut | null, why: string | null): string[] | null {

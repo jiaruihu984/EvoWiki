@@ -1,4 +1,4 @@
-"""A learner's self-report as typed evidence (stage 3 T10, design A7 #2 / #8, B9 S3-5).
+"""A learner's self-report as typed evidence (design A7 #2 / #8, B9 S3-5).
 
 「我会这个」「学过」「没学过」 is a claim of one kind (`self_claim`), recorded on the cells it names
 at a fixed strength under the evidence kind `self`. K's own rules weigh it (`evidence_weight["self"]`
@@ -14,9 +14,8 @@ from typing import Literal
 from evowiki.goals.contracts import Observation, Polarity
 
 SelfClaim = Literal["studied", "partly", "can_do", "fluent", "never"]
-SELF_CLAIMS: tuple[SelfClaim, ...] = ("studied", "partly", "can_do", "fluent", "never")
 # claim -> (polarity, strength): 学过，不一定还记得 / 熟悉 (the 摸底 grid's) / 会用 (its 掌握) / 熟练 / 没学过.
-# 熟悉 is a positive claim, weaker than 会用, not half wrong (user ruling 2026-11-04). Alone it leaves a cell
+# 熟悉 is a positive claim, weaker than 会用, not half wrong. Alone it leaves a cell
 # 熟悉 (shaky); with one right answer the cell is known (BandParams), a right answer from nothing only likely.
 # 「学过但忘了」 is not 熟悉: studied, and one right answer stops at likely.
 SELF_CLAIM: dict[SelfClaim, tuple[Polarity, float]] = {

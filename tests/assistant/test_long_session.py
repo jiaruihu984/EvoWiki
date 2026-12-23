@@ -1,17 +1,18 @@
-"""B1d acceptance (§6.4): a 50-turn conversation stays within budget, tool calls are never split
+"""B1d acceptance: a 50-turn conversation stays within budget, tool calls are never split
 from their results, and a failing summary shows the omitted-turns notice."""
 from evowiki.agent.compact import tool_pairs_intact
 from evowiki.agent.tools import ToolResult
 from evowiki.assistant.compact import COMPACT_PURPOSE, DEFAULT_POLICY, history_tokens, turn_tokens
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.conversation.session import MemorySessionStore, fold, session_out
 from evowiki.goals.context import estimate_tokens
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
-from evowiki.llm.providers import ProviderRefusalError
+from evowiki.llm.providers.base import ProviderRefusalError
 from evowiki.llm.scripted import ScriptedChatProvider
 from tests.assistant.fakes import INFO, T0, Data, FakeTool, Ids
 
@@ -73,8 +74,11 @@ def test_fifty_turns_stay_within_budget_and_never_split_tool_calls(tmp_path):
     # history_budget // one-turn-size turns stay, plus the turn just answered
     live = len(st.turns) - st.first_kept
     assert len(st.turns) == 50 and live <= DEFAULT_POLICY.history_budget // turn_tokens(st.turns[0]) + 1
-    # every 3rd question (0, 3, ..., 48 = 17 of them) read the page, and the result reached the model
-    assert len([r for r in turns if any(m.role == "tool" for m in r.messages)]) == 17
+    # every 3rd question (0, 3,..., 48 = 17 of them) read the page, and the result reached the model
+    # (keeps intra-epoch tool exchanges in canonical prefix until compaction folds them)
+    tool_entries = [e for e in store.entries("s1") if e.type == "tool" and e.payload["name"] == "read_page"]
+    assert len(tool_entries) == 17
+    assert len([r for r in turns if any(m.role == "tool" for m in r.messages)]) >= 17
 
 
 def test_failing_summaries_drop_oldest_turns_with_a_visible_notice(tmp_path):
@@ -86,7 +90,7 @@ def test_failing_summaries_drop_oldest_turns_with_a_visible_notice(tmp_path):
     assert notices and all(t.endswith("轮对话已省略（摘要生成失败）") for t in notices)
     assert not any(e.type == "compaction" and not e.payload.get("omitted")
                    for e in store.entries("s1"))
-    # the notice is written before the question of the turn that dropped the turns (ruling 3)
+    # the notice is written before the question of the turn that dropped the turns
     msgs = out.messages
     for i, m in enumerate(msgs):
         if m.message_id.startswith("omit_"):

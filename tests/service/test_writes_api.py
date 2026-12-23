@@ -1,4 +1,4 @@
-"""GET /wiki/writes (write-all, assistant-actions Task 7): where each page's write is, read from the
+"""GET /wiki/writes (write-all, assistant-actions): where each page's write is, read from the
 user's page runs; the write queue is wired as `build_services` does it (inline runs here)."""
 from datetime import UTC
 

@@ -33,13 +33,6 @@ tests/llm_cases/gold/lecturebank_ml.json
 .evowiki-run/
 .phoenix/
 
-# Local workspace and private assistant instructions
+# Local workspace
 node_modules/
 .eval-venv/
-.claude/
-.run/
-.superpowers/
-CLAUDE.md
-CODEX.md
-AGENTS.md
-codex_work.md

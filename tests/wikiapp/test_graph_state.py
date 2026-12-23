@@ -1,4 +1,4 @@
-"""GraphSaved / GroupsNamed (plan T2): reducer, replay from stored JSON equals the runtime state,
+"""GraphSaved / GroupsNamed: reducer, replay from stored JSON equals the runtime state,
 old logs (no graph events) still replay with an empty graph, and the pure sync helpers."""
 
 from datetime import UTC, datetime

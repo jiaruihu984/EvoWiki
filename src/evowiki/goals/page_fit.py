@@ -1,5 +1,4 @@
-"""Does a page written for one goal fit another goal that has the same knowledge point (user rulings
-2026-11-04: a point is an abstract concept, a page explains it for one goal; sharing the point
+"""Does a page written for one goal fit another goal that has the same knowledge point (a point is an abstract concept, a page explains it for one goal; sharing the point
 shares neither the page nor what is asked of the learner)?
 
 ONE call (purpose `goals.page_fit`, page-fit@v4, step 「已有页面能否复用」) reads the point, this goal
@@ -11,15 +10,14 @@ and the page's whole text and fills structured fields; code derives the verdict 
 - `none`: the page's core answer belongs to the other object, little is left, or it can state no
   difference although the page does not fit as it is. This goal gets its own page.
 
-Whether a page fits is the model's judgement, on its evidence; code matches no words in the page (user
-ruling 2026-11-04). An answer that contradicts itself is asked again once with the problem, then
+Whether a page fits is the model's judgement, on its evidence; code matches no words in the page. An answer that contradicts itself is asked again once with the problem, then
 `none`: an own page is always correct. A call error propagates. Pure: the LLM is injected; goals/
 never imports the LLM layer."""
 
-import hashlib
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -28,14 +26,98 @@ from evowiki.goals.language import Language, language_rule
 from evowiki.goals.observe import JsonLLM, refused
 
 PURPOSE = "goals.page_fit"
+COARSE_PURPOSE = "goals.page_fit.coarse"
+PREFETCH_PURPOSE = "goals.page_fit.prefetch"
+BACKFILL_PURPOSE = "goals.page_fit.backfill"
 STEP = "page_fit"
-FIT_VERSION = "page-fit@v4"
+FIT_VERSION = "page-fit@v5"
 Verdict = Literal["full", "partial", "none"]
+FitStage = Literal["full_text", "coarse_rejected", "coarse_unselected"]
+PageCardGenerality = Literal["general", "domain_bound", "object_bound"]
+_GEN_TO_ZH: dict[PageCardGenerality, str] = {
+    "general": "通用原理",
+    "domain_bound": "领域限定",
+    "object_bound": "对象绑定",
+}
+_ZH_TO_GEN: dict[str, PageCardGenerality] = {
+    **{v: k for k, v in _GEN_TO_ZH.items()},
+    "general": "general",
+    "domain_bound": "domain_bound",
+    "object_bound": "object_bound",
+}
+_CARD_META_RE = re.compile(
+    r"\[(?P<gen>通用原理|领域限定|对象绑定|general|domain_bound|object_bound)\]"
+    r"(?:\s*对象：(?P<obj>[^；\n]+?))?"
+    r"(?:\s*原目标：(?P<wf>[^；\n]+?))?$"
+)
+
+
+def format_page_card_summary(
+    *,
+    written_for: str = "",
+    generality: PageCardGenerality = "domain_bound",
+    bound_object: str = "",
+    core_question: str = "",
+    headings: Sequence[str] = (),
+) -> str:
+    """Format a 5-field `PageCard` into a compact <=320-char summary string (lossless for
+    `parse_page_card_summary` while remaining human-readable for legacy summary displays)."""
+    parts: list[str] = []
+    cq = " ".join(core_question.split()).strip()[:120]
+    if cq:
+        parts.append(cq)
+    meta = f"[{_GEN_TO_ZH[generality]}]"
+    bo = " ".join(bound_object.split()).strip()[:60]
+    if bo:
+        meta += f" 对象：{bo}"
+    wf = " ".join(written_for.split()).strip()[:80]
+    if wf:
+        meta += f" 原目标：{wf}"
+    parts.append(meta)
+    clean_headings = [" ".join(h.split()).strip() for h in headings if str(h).strip()][:8]
+    if clean_headings:
+        parts.append("小节：" + " / ".join(clean_headings))
+    return "；".join(parts)[:320]
+
+
+def parse_page_card_summary(summary: str) -> dict[str, Any]:
+    """Recover structured 5-field `PageCard` fields from a `format_page_card_summary` string.
+    Returns empty dict for unstructured legacy summaries."""
+    text = (summary or "").strip()
+    if not text:
+        return {}
+    segments = [seg.strip() for seg in text.split("；") if seg.strip()]
+    meta_idx = next((i for i, seg in enumerate(segments) if _CARD_META_RE.match(seg)), None)
+    if meta_idx is None:
+        return {}
+    m = _CARD_META_RE.match(segments[meta_idx])
+    assert m is not None
+    out: dict[str, Any] = {
+        "generality": _ZH_TO_GEN[m.group("gen")],
+        "bound_object": (m.group("obj") or "").strip(),
+        "written_for": (m.group("wf") or "").strip(),
+        "core_question": "；".join(segments[:meta_idx]).strip(),
+        "headings": (),
+    }
+    for seg in segments[meta_idx + 1:]:
+        if seg.startswith("小节："):
+            raw = seg.removeprefix("小节：").strip()
+            out["headings"] = tuple(h.strip() for h in raw.split(" / ") if h.strip())[:8]
+            break
+    return out
 
 
 class PageFit(BaseModel):
     """One judgement, kept per point, page version and goal context (the key is `fresh`'s): opening
-    the point again reads this, no call."""
+    the point again reads this, no call.
+
+    `stage` distinguishes how a `none` verdict was produced:
+    - `full_text`: full-text `judge_fit` verdict (settled for this page version + context).
+    - `coarse_rejected`: Listwise coarse screen returned `best_page_id=None` (all candidates
+      rejected as wrong object/scope; settled for this version + context).
+    - `coarse_unselected`: another candidate was picked as top-1 by coarse screen; NOT full-text
+      rejected, so if the top-1 pick fails full-text verification, secondary candidates remain
+      eligible for re-screening within budget."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -48,16 +130,10 @@ class PageFit(BaseModel):
     why: str = ""
     note: str = ""                  # partial: what this goal adds; "" otherwise
     written_for: str = ""           # the goal the page was written for
+    stage: FitStage = "full_text"
 
     def fresh(self, page_version: str, context: str) -> bool:
         return self.page_version == page_version and self.context == context
-
-
-def fit_context(goal: str, point: str, scope: str, limits: Sequence[str]) -> str:
-    """What a judgement depends on besides the page: a change here means judging again (the way of
-    judging too)."""
-    text = "\n".join((FIT_VERSION, goal, point, scope, *limits))
-    return hashlib.blake2b(text.encode(), digest_size=8).hexdigest()
 
 
 class _Check(BaseModel):
@@ -150,13 +226,159 @@ def _problem(out: _FitOut) -> str:
     return ""
 
 
+class PageCardCandidate(BaseModel):
+    """Compact 5-field page card input for Tier-3 Listwise coarse screening."""
+
+    model_config = ConfigDict(frozen=True)
+
+    page_id: str
+    title: str
+    written_for: str = ""
+    summary: str = ""
+    generality: Literal["", "general", "domain_bound", "object_bound"] = ""
+    bound_object: str = ""
+    core_question: str = ""
+    headings: tuple[str, ...] = ()
+
+
+class PageCardBackfillOut(BaseModel):
+    """Structured 5-field `PageCard` produced by lazy backfill for legacy pages."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    written_for: str = ""
+    generality: PageCardGenerality = "domain_bound"
+    bound_object: str = ""
+    core_question: str = ""
+    headings: list[str] = Field(default_factory=list)
+
+
+BACKFILL_CARD_PROMPT = """请为下面这篇已写好的 Wiki 页面生成一张紧凑的 5 字段结构化索引卡（用于后续目标复用粗筛，总长不超过 150 字）：
+原目标提示：{written_for}
+{page}
+
+字段要求：
+- written_for：这篇页面是为哪个学习目标/语境写的（<=80 字）。
+- generality：只能是 "general"（通用原理，不绑定具体对象）、"domain_bound"（绑定特定学科或框架）、"object_bound"（绑定具体对象/物种/产品案例）之一。
+- bound_object：绑定的具体对象、框架或案例名称；如果是通用页填 ""。
+- core_question：这篇页面回答的核心问题，一句话（<=120 字）。
+- headings：本页一级小节骨架标题列表（最多 8 条）。
+
+只回复一个 JSON 对象：{{"written_for":"...","generality":"general|domain_bound|object_bound","bound_object":"...","core_question":"...","headings":["..."]}}
+{language_rule}"""
+
+
+def backfill_page_card(
+    llm: JsonLLM,
+    *,
+    page: PageText,
+    written_for: str = "",
+    language: Language = "zh",
+    purpose: str = BACKFILL_PURPOSE,
+) -> PageCardBackfillOut:
+    """Single-shot structured 5-field `PageCard` backfill for a legacy un-carded page."""
+    prompt = BACKFILL_CARD_PROMPT.format(
+        written_for=written_for or "（未标明）",
+        page=_fence(page.rendered()[:6000]),
+        language_rule=language_rule(language),
+    )
+    out = llm("generator", purpose, prompt, PageCardBackfillOut)
+    headings = [h.strip() for h in out.headings if h.strip()][:8] or [
+        h for h, _ in page.sections if h.strip()
+    ][:8]
+    return PageCardBackfillOut(
+        written_for=(out.written_for.strip() or written_for)[:80],
+        generality=out.generality,
+        bound_object=out.bound_object.strip()[:60],
+        core_question=(out.core_question.strip() or page.title)[:120],
+        headings=headings,
+    )
+
+
+class PageFitCoarseOut(BaseModel):
+    """Structured output of Tier-3 Listwise coarse screening: at most ONE candidate page_id,
+    or None if all candidates clearly belong to another object/scope."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    best_page_id: str | None = None
+    confidence: Literal["high", "medium", "none"] = "none"
+    reason: str = ""
+
+
+COARSE_FIT_PROMPT = """学习者在学「{goal}」，现在要学其中的知识点「{point}」。{about}
+以下是 Wiki 中为其他学习目标写过的多篇候选页面的摘要卡片（只包含摘要，不含全文）：
+{cards}
+
+请你做一次快速粗筛（Listwise）：
+- 从上述候选页面中最多挑出 **1 篇** 最有可能直接复用或仅补少量差异即可复用的页面，将其 page_id 写入 `best_page_id`。
+- 如果所有候选明显都是针对完全不同的具体对象（例如给另一种动物/另一款产品写的专有参数）或范围完全不符，请将 `best_page_id` 设为 `null`，`confidence` 设为 `"none"`。
+- `best_page_id` 只能是上面列表中的某一个精确 page_id 或 `null`，严禁编造。
+
+只回复一个 JSON 对象：{{"best_page_id": "<page_id 或 null>", "confidence": "high|medium|none", "reason": "一句话理由"}}
+{language_rule}"""
+
+
+def coarse_screen_fit(
+    llm: JsonLLM,
+    *,
+    goal: str,
+    point: str,
+    definition: str,
+    scope: str,
+    candidates: Sequence[PageCardCandidate],
+    language: Language = "zh",
+    purpose: str = COARSE_PURPOSE,
+) -> PageFitCoarseOut:
+    """Tier-3 Listwise coarse screen over Page Cards (at most 1 LLM call; 0 calls when empty)."""
+    if not candidates:
+        return PageFitCoarseOut(best_page_id=None, confidence="none", reason="no_candidates")
+    about = "".join(f"{x}。" for x in (definition, scope if scope != definition else "") if x)
+    lines = []
+    valid_ids = {c.page_id for c in candidates}
+    for c in candidates:
+        parts: list[str] = []
+        if c.written_for:
+            parts.append(f"原目标：{c.written_for}")
+        if c.generality:
+            parts.append(f"通用性：{_GEN_TO_ZH[c.generality]}")
+        if c.bound_object:
+            parts.append(f"绑定对象：{c.bound_object}")
+        if c.core_question:
+            parts.append(f"核心问题：{c.core_question}")
+        if c.headings:
+            parts.append("小节：" + " / ".join(c.headings[:8]))
+        summary = (c.summary or "").strip().replace("\n", " ")[:320]
+        if summary and not c.core_question:
+            parts.append(summary)
+        detail = "；".join(parts) or "（无摘要）"
+        lines.append(f"- [{c.page_id}] 《{c.title}》：{detail}")
+    prompt = COARSE_FIT_PROMPT.format(
+        goal=goal,
+        point=point,
+        about=about,
+        cards=_fence("\n".join(lines)),
+        language_rule=language_rule(language),
+    )
+    out = llm("generator", purpose, prompt, PageFitCoarseOut)
+    chosen = out.best_page_id.strip() if isinstance(out.best_page_id, str) and out.best_page_id.strip() else None
+    if chosen is not None and chosen not in valid_ids:
+        return PageFitCoarseOut(
+            best_page_id=None,
+            confidence="none",
+            reason=f"unknown_candidate_fallback_none:{chosen}",
+        )
+    return PageFitCoarseOut(best_page_id=chosen, confidence=out.confidence, reason=out.reason.strip())
+
+
 def judge_fit(llm: JsonLLM, *, goal: str, point: str, definition: str, scope: str, page: PageText,
-              written_for: str, language: Language = "zh") -> tuple[Verdict, str, str]:
+              written_for: str, language: Language = "zh",
+              purpose: str = PURPOSE) -> tuple[Verdict, str, str]:
     """(verdict, why, note) for the page on this goal's point (module doc)."""
     about = "".join(f"{x}。" for x in (definition, scope if scope != definition else "") if x)
     problem = ""
     for attempt in range(2):
-        out = llm("generator", PURPOSE, fit_prompt(goal=goal, point=point, about=about, written_for=written_for,
+        out = llm("generator", purpose, fit_prompt(goal=goal, point=point, about=about, written_for=written_for,
                                                    page=page, problem=problem, language=language), _FitOut)
         why = out.why.strip()
         if out.remaining == "little" or not out.same_answer:

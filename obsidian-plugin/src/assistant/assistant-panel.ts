@@ -1,6 +1,5 @@
 /**
- * The reading-assistant panel as one DOM node: the renderer bound to the shared AssistantController (one per plugin,
- * Ruling R8.1) plus the active-note tracking. Mounted by the wiki sidebar's 助手 tab and by the old AssistantView; both
+ * The reading-assistant panel as one DOM node: the renderer bound to the shared AssistantController (one per plugin) plus the active-note tracking. Mounted by the wiki sidebar's 助手 tab and by the old AssistantView; both
  * show the same conversation. Showing a note sends nothing (a stored session is read once, by the controller).
  * The root is the demo's `.ew-asst`; whoever mounts it puts it inside an element with class `ew`.
  */
@@ -15,7 +14,7 @@ import type { ActiveNote } from "./session-store";
 import { onLanguageChange } from "../i18n";
 
 /** The Bot's page chips, from main.ts (backed by BotController): the list, the settings gate, a click and a change feed. */
-export interface AssistantChips {
+interface AssistantChips {
   list(pageId: string): SuggestionOut[];
   settings(): ChipSettings | null;
   onChip(s: SuggestionOut): void;
@@ -43,6 +42,7 @@ export class AssistantPanel {
       retry: (turnId) => void ctl.retry(turnId),
       decide: (turnId, proposalId, d) => void ctl.decide(turnId, proposalId, d),
       undoProposal: (turnId, proposalId) => void ctl.undoProposal(turnId, proposalId),
+      insertVisual: (turnId, visualId) => void ctl.insertVisual(turnId, visualId),
       newSession: () => void ctl.newSession(),
       reload: () => void ctl.reload(),
       toggleHistory: () => ctl.toggleHistory(),
@@ -69,7 +69,7 @@ export class AssistantPanel {
       showInParams: (id) => this.chips?.ledger?.show(id),
       // 查看详情: what the action made or changed; an RSI row's result is its row in 个性化 · 活动记录
       showResult: (id) => { if (!ctl.showResult(id)) this.chips?.ledger?.show(id); },
-      showRevise: (pageId) => { if (host.openRevise) host.openRevise(pageId); else host.openSource?.({ title: "", page_id: pageId, url: null, segment_id: null, source_id: null, source_page: null }); },
+      showRevise: (pageId, actionId) => { if (host.openRevise) host.openRevise(pageId, actionId); else host.openSource?.({ title: "", page_id: pageId, url: null, segment_id: null, source_id: null, source_page: null }); },
       answerQuiz: (id, choice) => void ctl.answerQuiz(id, choice),
       answerAsk: (callId, text) => void ctl.answerAsk(callId, text),
       markRough: (callId, block, v) => { ctl.markRough(callId, block, v); },
@@ -82,12 +82,16 @@ export class AssistantPanel {
       rate: (turnId, next) => void ctl.rate(turnId, next),
       toggleModels: (open) => ctl.toggleModels(open),
       openSettings: host.openSettings === undefined ? undefined : () => host.openSettings?.(),
+      openKeySetup: host.openKeySetup === undefined ? undefined : () => host.openKeySetup?.(),
+      openPageModel: host.openPageModel === undefined ? undefined : () => host.openPageModel?.(),
+      openVisionModel: host.openVisionModel === undefined ? undefined : () => host.openVisionModel?.(),
       pickModel: (pick) => void ctl.pickModel(pick),
       openForget: (id) => void ctl.openForget(id), pickForget: (kind, id, on) => ctl.pickForget(kind, id, on),
       closeForget: () => ctl.closeForget(), confirmForget: () => void ctl.confirmForget(),
     }, {
       renderMarkdown: (el, md, waitMs) => host.renderMarkdown(el, md, owner, waitMs),
       conceptName: (id) => host.conceptName(id),
+      ...(host.mountVisual ? { mountVisual: (el, blockJson) => host.mountVisual!(el, blockJson) } : {}),
     });
     this.root = this.renderer.root;
   }
@@ -97,6 +101,7 @@ export class AssistantPanel {
     if (this.opened) return;
     this.opened = true;
     const ctl = this.controller;
+    this.renderer.languageChanged(); // it may have changed while the panel was closed
     this.paint();
     // The writing status is read only while this panel is on screen.
     this.unsubs = [ctl.observeVisible(() => visible(this.renderer.root)), ctl.subscribe(() => this.paint()), this.host.onActiveChange(() => void this.refresh())];
@@ -133,6 +138,7 @@ export class AssistantPanel {
     this.unsubs = [];
     this.opened = false;
     this.token++;
+    this.renderer.dispose();
   }
 
   private async refresh(): Promise<void> {

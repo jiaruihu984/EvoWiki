@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 import pytest
 
-from evowiki.content.models import Lang
+from evowiki.schema import Lang
 from evowiki.store import forge as store
 from evowiki.store.users import UserRow, create_user
 

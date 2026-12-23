@@ -1,4 +1,4 @@
-"""The bands K gives on the paths the user ruled on (2026-11-04), and reading a page starting its memory
+"""The bands K gives on the paths the user ruled on, and reading a page starting its memory
 without touching K. Default config: what the learner reads is a function of the band (BAND_WORD)."""
 
 from datetime import UTC, datetime, timedelta

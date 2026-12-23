@@ -1,4 +1,4 @@
-"""A concept's scope as the goal's split defined it (product audit 2026-10-27, D09).
+"""A concept's scope as the goal's split defined it (product).
 
 The outline / split writes each concept's summary (kept as the node's definition) and its aspects
 (K's cells); the aspects it does not have are out of scope. D09: 「特征值概念」, defined without the

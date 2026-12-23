@@ -1,4 +1,4 @@
-"""The live side channel of a durable assistant turn (spec 2026-10-15 §3).
+"""The live side channel of a durable assistant turn.
 
 A DBOS stream may only be written from the workflow body, but a model's tokens arrive inside its
 step. So the tokens of the call in flight go to this in-process bus instead, keyed by workflow id;
@@ -8,8 +8,7 @@ returns, and the follower (`turn_runs`) merges both.
 One snapshot per turn: `(base_index, base_at, text)`. `base_index` is the position in the
 DBOS stream the call's committed text will take, `base_at` its character position in the turn's
 answer, `text` is what was streamed so far (with the paragraph separator the committed text will
-have). Streamed text is never taken back: the gateway does not retry an attempt that showed text. Memory only: one service process
-(spec 2026-10-14 §1); after a crash the follower falls back to the durable stream."""
+have). Streamed text is never taken back: the gateway does not retry an attempt that showed text. Memory only: one service process; after a crash the follower falls back to the durable stream."""
 
 import logging
 import threading

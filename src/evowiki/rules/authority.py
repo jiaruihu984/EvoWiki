@@ -1,4 +1,4 @@
-"""The one write checkpoint of teaching rules (rule provenance contract §1.3 / §1.4).
+"""The one write checkpoint of teaching rules (rule provenance contract).
 
 `settle(base, new, actor=...)` compares the spec about to be saved with the spec it was derived
 from, item by item, and either raises `RuleAuthorityError` (nothing may be written) or returns the
@@ -19,8 +19,8 @@ Per item:
 - actor `rsi`: may change or remove only `authority=rsi` items that are not `protected`, never
   change an authority, add only `authority=rsi` items, and never (re-)add an item a decision in
   force blocks
-- actor `system`: adds only a seed pack item (origin seed, authority rsi; §7.1 #13) or Memory's
-  backfill through S3's land_preference (origin memory_backfill, authority pending; §7.1 #23),
+- actor `system`: adds only a seed pack item (origin seed, authority rsi) or Memory's
+  backfill through S3's land_preference (origin memory_backfill, authority pending),
   and changes or removes nothing; the user's confirmation is their own write (actor user) (same rule id, or a near-duplicate text in an overlapping scope:
   `rules.decisions`). Approving an RSI deployment does not change who owns its rules."""
 

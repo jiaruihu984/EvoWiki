@@ -1,4 +1,4 @@
-"""Patched-code replays (harness 3b, Task 8): the forge replay child's entries `deep.refine` and
+"""Patched-code replays (harness 3b): the forge replay child's entries `deep.refine` and
 `assistant.turn`, and the parent-side codec that turns a replay case into the JSON the child gets.
 
 The child (`python -m evowiki.forge.replay_child`) runs the candidate's code with no keys and no
@@ -6,8 +6,8 @@ database. So everything a replay reads travels in the case:
 
 - **deep.refine**: the user's wiki and aspect events up to the case's snapshot seqs, as the repo
   stores them, plus θ_infer of the snapshot's version (the K config is `k_config(infer)`; it is
-  not in the logs), the teaching spec, the harness pack minus every `H10.*` key (P10: the child has
-  one model route, the parent's deep tier), the component library the writer may place, and the
+  not in the logs), the teaching spec, the harness pack (known active keys only; the child has
+  one model route, the parent's page route), the component library the writer may place, and the
   parent's "now" (K's recall and the page context are read as of it). The child loads the events
   into a `MemoryRepo` (the same folding as `PgRepo.load_at`) and runs
   `DeepService.replay_section` on it: a dry run, no forged tools. A page whose concepts map to
@@ -41,6 +41,7 @@ from evowiki.agent.spec import AgentSpec, LoopLimits, RequestState
 from evowiki.agent.tools import ToolContext, ToolResult, ToolSpec
 from evowiki.agent.trace import request_from
 from evowiki.belief.aspects import AspectEvent, AspectEventAdapter
+from evowiki.contracts.harness_keys import key_of
 from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.deep.agent import PlanAnswers, SnapshotSeqs
 from evowiki.deep.contracts import LibraryComponent
@@ -67,13 +68,9 @@ from evowiki.wikiapp.repo import MemoryRepo, Repo
 Converse = Callable[[ChatRequest], tuple[ChatTurn, LLMCall]]
 
 ERROR_CHARS = 300
-H10_PREFIX = "H10."
 RPC_PROVIDER = "parent"         # the child's only provider name: the parent's converse
 RPC_REF = ModelRef(provider=RPC_PROVIDER, model="rpc")
 RPC_CONFIG = GatewayConfig(generator=RPC_REF, verifier=RPC_REF, allow_single_provider=True)
-# every model tier a pack's hook step may pick (H9 / H11 `tier`) goes to the same parent route:
-# the child has one converse (P10)
-RPC_TIERS = {"fast": RPC_CONFIG, "good": RPC_CONFIG}
 MISSING_RECORD = "重放时没有这次工具调用的记录"
 SCHEMA_PARAM = "json_schema"    # a JSON call's schema, carried in ChatRequest.params over the RPC
 # the JSON calls a replay entry makes (`Gateway.call` in the agent code), by purpose: the parent
@@ -84,7 +81,7 @@ JSON_CALLS: Mapping[str, type[BaseModel]] = MappingProxyType({"deep.plan": PlanA
 # writer's plan and write steps (deep/agent.py) and its H9 / H11 hook steps (behavior/hooks.py,
 # `hook.<at>`); the assistant entry replays the turn's own calls only (no hooks, compaction or
 # carry-over: the traced first request already holds their results)
-DEEP_PURPOSES = frozenset({"deep.plan", "deep.write", "hook.deep.before_write",
+DEEP_PURPOSES = frozenset({"deep.plan", "deep.compose", "deep.write", "hook.deep.before_write",
                            "hook.deep.after_write"})
 ASSISTANT_PURPOSES = frozenset({"assistant.turn"})
 
@@ -93,10 +90,10 @@ class CaseNotEncodable(ValueError):
     """A case the child cannot replay faithfully (parent side, before any child starts)."""
 
 
-def strip_h10(pack: HarnessPack) -> HarnessPack:
-    """`pack` without its `H10.*` keys (P10): every step runs on the deep tier."""
+def known_keys_pack(pack: HarnessPack) -> HarnessPack:
+    """`pack` without retired / unknown keys (tolerates historical stored packs)."""
     return HarnessPack(pack.version, {k: v for k, v in pack.values.items()
-                                      if not k.startswith(H10_PREFIX)})
+                                      if key_of(k) is not None})
 
 
 def _error(case: Mapping[str, Any], e: BaseException) -> dict[str, Any]:
@@ -147,7 +144,7 @@ def encode_deep_case(conn: Any, repo: Repo, case: Case, pack: HarnessPack, spec:
         "snapshot": asdict(s), "mode": case.mode, "instruction": case.instruction,
         "page": case.page, "page_seq": case.page_seq,
         "now": (now or datetime.now(UTC)).isoformat(),
-        "pack": {"version": pack.version, "values": dict(strip_h10(pack).values)},
+        "pack": {"version": pack.version, "values": dict(known_keys_pack(pack).values)},
         "spec": spec.model_dump(mode="json"),
         "infer": snap.k.config.infer.model_dump(mode="json"),
         "wiki_events": [e.model_dump(mode="json") for e in wiki],
@@ -325,7 +322,7 @@ def deep_service(case: Mapping[str, Any], rpc: _RpcProvider,
     library = (None if case.get("library") is None else
                MemoryLibrary([LibraryComponent.model_validate(c) for c in case["library"]]))
     llm = DeepLLM(config=RPC_CONFIG, providers={RPC_PROVIDER: rpc}, log=_Calls(),
-                  prices=PriceTable({}), meter=NullMeter(), clock=clock, tiers=RPC_TIERS)
+                  prices=PriceTable({}), meter=NullMeter(), clock=clock)
     svc = DeepService(repo=repo, jobs=MemoryJobStore(), assets=MemoryAssetStore(),
                       specs=OnlySpec(spec), checker=checker or _render_checker(), llm=llm,
                       clock=clock, new_id=_new_id, library=library)
@@ -400,7 +397,7 @@ def assistant_turn(case: dict[str, Any], converse: Converse) -> dict[str, Any]:
     """Entry `assistant.turn`: the traced turn's first request answered again by this process's
     agent loop under the assistant's limits, tools from the cassette. `{"case_id", "text"}` (the
     texts of every model call, joined as `run_turn` joins them), or `{"case_id", "error"}`."""
-    from evowiki.assistant.loop import MAX_TOOL_CALLS, PURPOSE, REFUSED, SEGMENT_SEP
+    from evowiki.assistant.loop.prompts import MAX_TOOL_CALLS, PURPOSE, REFUSED, SEGMENT_SEP
     try:
         req = ChatRequest.model_validate(case["request"])
         if req.purpose != PURPOSE:

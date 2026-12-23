@@ -1,5 +1,5 @@
 """`run.py seal`: move the sealed share of the categories that have enough cases out of the repo to
-the configured sealed directory (proposal §4: categories 1, 2, 3, 5, and only at SEALED_MIN or more).
+the configured sealed directory (proposal: categories 1, 2, 3, 5, and only at SEALED_MIN or more).
 
 Which cases go is `spec.is_sealed_unit` (a hash of the case's unit, subject plus failure, and a fixed seed: a
 unit never crosses the line, and nobody picks). The case's text moves verbatim, with its local file (a lecture's pages and

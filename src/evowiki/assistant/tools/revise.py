@@ -1,4 +1,4 @@
-"""`revise_page(page_id?, source_ids?)` (materials spec 2026-10-20 §7 D): the assistant drafts a
+"""`revise_page(page_id?, source_ids?)` (D): the assistant drafts a
 whole-page revision of a wiki page from the learner's materials.
 
 Chat-first: the learner, on a page, pastes or attaches a material or says 「按这个改」「老师讲的不
@@ -25,7 +25,7 @@ from pydantic import Field
 from evowiki.actions.ledger import ActionRow
 from evowiki.agent.tool_helpers import fail, run_guarded, spec
 from evowiki.agent.tools import ToolContext, ToolResult
-from evowiki.assistant.tools.actions import _A, ActionDeps, _step_key, card_of
+from evowiki.assistant.tools.actions.common import _A, ActionDeps, _step_key, card_of
 from evowiki.wikiapp.repo import WikiInvalid
 from evowiki.wikiapp.source_revise import NOT_STARTED, RevisePending
 

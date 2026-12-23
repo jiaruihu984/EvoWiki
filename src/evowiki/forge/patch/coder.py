@@ -1,4 +1,4 @@
-"""The L2 coder (design §4; plan P3 T9): the same `agent.loop.run_loop` as the L1 coder, with the L2
+"""The L2 coder: the same `agent.loop.run_loop` as the L1 coder, with the L2
 tools over a real git worktree (`patch.tools`), the deep tier (the caller's converse) and its own
 prompt. SWE-bench practice: reproduce first (a new failing test), then the smallest fix, then the
 related old tests. The coder's claims are never trusted: `build_patch` re-runs everything on a

@@ -1,4 +1,4 @@
-"""`Repo` for page-writing workflows (spec 2026-10-14 §4, B1b): inside a durable workflow every read
+"""`Repo` for page-writing workflows: inside a durable workflow every read
 and every commit is a checkpointed step, outside one every method is a plain delegate.
 
 A `Snapshot` is not JSON, so a step records only the three numbers that identify it

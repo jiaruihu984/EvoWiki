@@ -9,7 +9,7 @@ from evowiki.contracts.harness_steps import Preset, parse_examples, parse_preset
 
 def components(pack: HarnessPack, comps: Sequence[Any]
                ) -> tuple[Mapping[str, str], Mapping[str, tuple[Preset, ...]]]:
-    """(notes, presets) for the catalog (H8), keyed by component id. Fail closed: a note or preset
+    """(notes, presets) for the catalog, keyed by component id. Fail closed: a note or preset
     of a component not in `comps`, a preset of a fixed-content component, or a preset config that
     does not validate (the check place_component runs) is HarnessInvalid."""
     stored = pack.with_prefix("H8.component.")
@@ -40,8 +40,8 @@ def components(pack: HarnessPack, comps: Sequence[Any]
 
 
 def evoui_examples(pack: HarnessPack) -> tuple[dict[str, Any], ...]:
-    """Extra EvoUI templates [{name, use, block, group}] (H8); each block must pass the EvoUI validator,
-    else HarnessInvalid. () when unset."""
+    """Extra EvoUI templates [{name, use, block, group}]; each block must pass the EvoUI validator,
+    else HarnessInvalid. when unset."""
     value = pack.items("H8.deep.evoui_examples")
     if value is None:
         return ()

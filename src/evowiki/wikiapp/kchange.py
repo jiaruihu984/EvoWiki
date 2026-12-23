@@ -1,19 +1,19 @@
-"""The one K-change path (plan Task 9): K change → fold the current page and hand its conflicts to
+"""The one K-change path (plan): K change → fold the current page and hand its conflicts to
 the page writer → other pages
 marked 「待更新」. Section feedback, embedded check answers and cell declarations
 all compute their aspect events first, apply them in memory (`apply_in_memory`), call `k_changed`
-and commit aspect + wiki events in one transaction (D2).
+and commit aspect + wiki events in one transaction.
 
 `k_changed` reuses `page.update_page` for the current page (0 calls, as on open). Other
-pages are never touched (D7): `other_pages_stale` lists the organized pages whose bands moved
+pages are never touched: `other_pages_stale` lists the organized pages whose bands moved
 between the snapshot K and the new K, 0 calls.
 
-Results are structured (D17): `ChangeOut` has no note. Note text is raw (D21): the section heading
+Results are structured: `ChangeOut` has no note. Note text is raw: the section heading
 (feedback), the chosen option text or the stem for 不知道 (check), and
 "know" / "dont" / "clear" (declare)."""
 
 import logging
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -52,8 +52,8 @@ from evowiki.wikiapp.kwrite import (
     observation_events,
     page_spec,
 )
+from evowiki.wikiapp.lineage import check_artifact
 from evowiki.wikiapp.organize import (
-    OrganizeItem,
     PageChanged,
     SourcesFailed,
     WriterMissing,
@@ -65,8 +65,8 @@ from evowiki.wikiapp.organize import (
     write_from_sources,
     writer_reader,
 )
-from evowiki.wikiapp.page import section_changes, update_page
-from evowiki.wikiapp.page_runs import FeedbackArgs, PageJob, PageRun, PageRuns
+from evowiki.wikiapp.page import section_changes, update_page, writable_page
+from evowiki.wikiapp.page_runs import PageRun
 from evowiki.wikiapp.refine_apply import (
     content,
     current_sources,
@@ -100,6 +100,8 @@ from evowiki.wikiapp.wiki_schemas import (
 )
 
 log = logging.getLogger(__name__)
+
+CHECK_CHANGED = "这道确认题在你作答时已经变了，请刷新后再答"
 
 # usage records (prototype action labels); the curator reads them later
 KNOW_USAGE = "这部分我懂"
@@ -230,7 +232,7 @@ def k_change_again(first: KChange, first_snap: Snapshot, snap: Snapshot, page_id
     made:
 
     - "recompute": `first` made no model call (the K-change pass makes none since the outline-patch
-      step was removed, 2026-10-28): call `k_changed` again on `snap` (0 calls);
+      step was removed): call `k_changed` again on `snap` (0 calls);
     - "reuse": it made a call (a patch, or a call that failed and degraded) and everything it
       read is unchanged on `snap` (same K: aspect log position, θ_infer version, trusted prereqs;
       the same stored and passed record, page spec and teaching spec): the caller re-applies
@@ -279,10 +281,7 @@ def _usage(new_id: Ids, now: datetime, action: str, page_id: str, *, heading: st
 
 
 def _record(snap: Snapshot, page_id: str) -> PageRecord:
-    rec = snap.state.pages.get(page_id)
-    if rec is None:
-        raise LookupError(f"没有这个页面：{page_id}")
-    return rec
+    return writable_page(snap, page_id)
 
 
 def _organized_section(snap: Snapshot, page_id: str, sid: str):
@@ -303,8 +302,8 @@ def _feedback_target(snap: Snapshot, page_id: str, sid: str):
 
 
 def _commit(repo: Repo, snap: Snapshot, aspect: list[AspectEvent],
-            wiki: list[WikiEvent]) -> Snapshot:
-    return repo.commit(snap, Commit(aspect=aspect, wiki=wiki))
+            wiki: list[WikiEvent], *, depends: frozenset[str] = frozenset()) -> Snapshot:
+    return repo.commit(snap, Commit(aspect=aspect, wiki=wiki, depends=depends))
 
 
 # ---- section feedback ----
@@ -356,7 +355,7 @@ def feedback_know(repo: Repo, gw: CountingGateway | None, user_id: str, page_id:
                 signal_event(snap.state, "section_know", now=now, new_id=new_id,
                              page_id=page_id, section_id=sid, target=shown)]
         try:
-            done = _commit(repo, snap, aspect, wiki)
+            done = _commit(repo, snap, aspect, wiki, depends=frozenset({f"page:{page_id}"}))
             break
         except WikiConflict:
             if attempt + 1 == COMMIT_TRIES:
@@ -366,29 +365,6 @@ def feedback_know(repo: Repo, gw: CountingGateway | None, user_id: str, page_id:
                                                   done.state.pages[page_id], sid,
                                                   user_id=user_id),
                        change=kc.change)
-
-
-def feedback_rewrite_stream(repo: Repo, gw: CountingGateway, user_id: str, page_id: str,
-                            sid: str, kind: Literal["deeper", "other"], *, now: datetime,
-                            new_id: Ids, writing: Writing | None,
-                            runs: PageRuns, shown: str | None = None) -> Iterator[OrganizeItem]:
-    """「再讲深一点」 / 「换个讲法」 as SSE items, written by the page writer (single writer): only
-    this section is rewritten (scope), streamed as it is written. Validates eagerly (unknown page /
-    section → LookupError, check or pinned section → WikiInvalid) before any item, then starts a
-    `feedback` page run in `runs` (required: inline runs use the arguments given here, the service's DBOS
-    runs their installed deps) and follows it. Every click is its own run (`attach=False`); leaving the stream does not
-    cancel the write."""
-    if kind not in REWRITE_USAGE:
-        raise WikiInvalid(f"未知的反馈：{kind}")
-    _feedback_target(repo.load(user_id), page_id, sid)
-    from evowiki.wikiapp.page_flows import PageDeps  # page_flows imports this module
-
-    deps = PageDeps(repo=repo, gateway=lambda _uid: gw, writing=writing, store=runs.store,
-                    clock=lambda: now, new_id=new_id)
-    run_id, _ = runs.start(
-        PageJob(kind="feedback", user_id=user_id, page_id=page_id, now=now,
-                feedback=FeedbackArgs(section_id=sid, kind=kind, shown=shown)), deps, attach=False)
-    return runs.follow(run_id)
 
 
 def _rewrite(run: PageRun, repo: Repo, gw: CountingGateway, snap: Snapshot, rec: PageRecord,
@@ -430,8 +406,8 @@ def _rewrite(run: PageRun, repo: Repo, gw: CountingGateway, snap: Snapshot, rec:
         for attempt in range(REWRITE_COMMIT_TRIES):
             if attempt:                    # the wiki moved during the write: a fresh snapshot
                 cur_snap = repo.load(snap.user_id)
-                cur = cur_snap.state.pages.get(page_id)
-                if cur is None or content(cur) != base:
+                cur = writable_page(cur_snap, page_id)
+                if content(cur) != base:
                     raise PageChanged("这一页在改写的时候被别的流程改过，这次没有写入")
             sources = current_sources(repo, snap.user_id, given_sources, writing.reader)
             done = _rewrite_events(cur_snap, cur, draft, stored, result, inp, spec, teach, kview,
@@ -443,6 +419,7 @@ def _rewrite(run: PageRun, repo: Repo, gw: CountingGateway, snap: Snapshot, rec:
                 first = (cur_snap, fed, aspect, kc)
             try:
                 repo.commit(cur_snap, Commit(aspect=aspect, wiki=wiki,
+                                             depends=frozenset({f"page:{page_id}"}),
                                              extra=[validate_sources(snap.user_id, sources), *extra]))
                 break
             except WikiConflict:
@@ -538,7 +515,18 @@ def answer_check(repo: Repo, gw: CountingGateway | None, user_id: str, page_id: 
     answer into a `check` observation and runs the K-change pass; an unverified one (only on
     pages stored before verification removed such sections) is refused with WikiInvalid (422)
     and never reveals the key."""
-    snap = repo.load(user_id)
+    # A simultaneous edit can win the commit. Recompute on the latest K and page,
+    # rechecking the displayed question and duplicate guard on every attempt.
+    for _ in range(COMMIT_TRIES if shown is not None else 1):
+        out = _answer_check(repo, gw, repo.load(user_id), page_id, sid, choice, now, new_id, shown)
+        if out is not None:
+            return out
+    raise WikiConflict()
+
+
+def _answer_check(repo: Repo, gw: CountingGateway | None, snap: Snapshot, page_id: str, sid: str,
+                  choice: int, now: datetime, new_id: Ids, shown: str | None) -> CheckAnswerOut | None:
+    user_id = snap.user_id
     rec, s = _organized_section(snap, page_id, sid)
     item = s.check
     if s.role is not SectionRole.CHECK or item is None:
@@ -547,6 +535,8 @@ def answer_check(repo: Repo, gw: CountingGateway | None, user_id: str, page_id: 
         raise WikiInvalid(f"这道确认题没有通过独立核对，已不再显示：{sid}")
     if sid in rec.checks:      # part of reading the page; review cards come back on the schedule
         raise WikiConflict(ANSWERED)
+    if shown is not None and shown != check_artifact(user_id, page_id, sid, item):
+        raise WikiConflict(CHECK_CHANGED)     # the question changed under him: refresh first
     if choice != IDK and not 0 <= choice < len(item.options):
         raise WikiInvalid(f"没有这个选项：{choice}")
     calls0 = _calls(gw)
@@ -562,15 +552,20 @@ def answer_check(repo: Repo, gw: CountingGateway | None, user_id: str, page_id: 
         label = answer_label(item.stem, IDK_LABEL if choice == IDK else item.options[choice])
         aspect = observation_events((obs,), ts=now, new_id=new_id, note_text=lambda _o: note,
                                     note_label=lambda _o: label)
+        # a check section has no prose of its own to keep folded, so the pass runs without
+        # `skip` and the page's recorded conflicts are re-derived from the latest K.
         kc = k_changed(snap, apply_in_memory(snap, aspect), page_id, gw,
-                       skip=sid,
+                       skip=None,
                        now=now, new_id=new_id, record=answered, action="check", calls0=calls0)
         change, wiki = kc.change, list(kc.wiki)
     wiki.append(signal_event(
         snap.state, "check_answer", now=now, new_id=new_id, page_id=page_id, section_id=sid,
         text=IDK_TEXT if choice == IDK else item.options[choice],
         outcome=1.0 if choice == item.answer else 0.0, target=shown))
-    _commit(repo, snap, aspect, wiki)
+    try:
+        _commit(repo, snap, aspect, wiki, depends=frozenset({f"page:{page_id}"}))
+    except WikiConflict:
+        return None
     wrong = choice not in (IDK, item.answer)
     return CheckAnswerOut(correct=None if choice == IDK else choice == item.answer,
                           correct_index=item.answer, change=change,

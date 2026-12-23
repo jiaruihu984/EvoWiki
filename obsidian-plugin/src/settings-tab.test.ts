@@ -126,7 +126,7 @@ it("用量 unconfigured: the setup line, no request; configured: reads", () => {
   expect(section(set(tab), "用量").textContent).toContain("请先在上方填写服务器地址和用户名。");
   expect(p.usageLog).toEqual([]);
   tab.hide();
-  const q = plugin({ userId: "jerry" });
+  const q = plugin({ userId: "robin" });
   const t2 = tabFor(q);
   t2.display();
   expect(q.usageLog).toEqual(["GET http://h:1/usage", "GET http://h:1/usage/settings"]);
@@ -144,12 +144,12 @@ it("committing a user id: invalid → flagged, nothing saved; valid → saved, t
   expect(userInput.getAttribute("aria-invalid")).toBe("true");
   expect(s.textContent).toContain("仅支持英文字母、数字及 _ . -");   // says why
   expect(p.updateSettings).not.toHaveBeenCalled();
-  commit(userInput, "jerry");
+  commit(userInput, "robin");
   await settle();
   expect(p.updateSettings).not.toHaveBeenCalled();             // switching accounts is confirmed first
   s.querySelector<HTMLButtonElement>("[data-action=confirm-user-switch]")!.click();
   await settle();
-  expect(p.updateSettings).toHaveBeenCalledWith({ userId: "jerry" });
+  expect(p.updateSettings).toHaveBeenCalledWith({ userId: "robin" });
   expect(userInput.hasAttribute("aria-invalid")).toBe(false);
   expect(s.textContent).not.toContain("仅支持英文字母");
   expect(p.teachHost).toHaveBeenCalledTimes(2);        // 样板页 drawn again for the new identity

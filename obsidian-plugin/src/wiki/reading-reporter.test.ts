@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
+import { WorkspaceEvents } from "../bootstrap/events";
+import { HttpWikiClient } from "./api";
 import type { ReadingEntry } from "./bot/bot-schema";
+import { Blocks } from "./controller/blocks";
 import { FLUSH_MS, IDLE_MS, MAX_ENTRIES, ReadingReporter, SEND_TIMEOUT_MS, TICK_MS } from "./reading-reporter";
 
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 function make(o: { page?: string | null; attentive?: boolean; canSend?: boolean; start?: number } = {}) {
   let t = o.start ?? new Date(2026, 9, 15, 12, 0).getTime();
@@ -122,5 +125,165 @@ describe("ReadingReporter", () => {
     m.env.hang = false;
     await m.r.flush();
     expect(m.env.sent.map((b) => b.id)).toEqual(["b-1"]);
+  });
+});
+
+describe("ReadingReporter account isolation (/ R-17)", () => {
+  const switches = [
+    { name: "different server & user", next: { serverUrl: "https://b.invalid", userId: "B" } },
+    { name: "same server, different user", next: { serverUrl: "https://a.invalid", userId: "B" } },
+    { name: "different server, same user", next: { serverUrl: "https://b.invalid", userId: "A" } },
+  ];
+
+  for (const sc of switches) {
+    it(`isolates offline accumulation and failed retry batches on ${sc.name}, and resumes A with original batch_id after A → B → A`, async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("activeDocument", { visibilityState: "visible", hasFocus: () => true });
+      const calls: { url: string; user: string; body: { batch_id: string; entries: ReadingEntry[] } }[] = [];
+      let failFirst = true;
+      let gen = 1;
+      const host: {
+        wikiDemo: boolean;
+        wiki: { canReportReading(): boolean; reportReading(id: string, entries: ReadingEntry[]): Promise<void> };
+        data: { settings: { serverUrl: string; userId: string } };
+        settingsSide: { currentAccountGen(): number };
+      } = {
+        wikiDemo: false,
+        data: { settings: { serverUrl: "https://a.invalid", userId: "A" } },
+        settingsSide: { currentAccountGen: () => gen },
+        wiki: { canReportReading: () => true, reportReading: () => Promise.reject(new Error("init")) },
+      };
+
+      const wireWiki = (): void => {
+        const snap = { baseUrl: host.data.settings.serverUrl, userId: host.data.settings.userId };
+        const api = new HttpWikiClient(() => snap, {
+          request: (req) => {
+            const bodyText = typeof req.body === "string" ? req.body : "{}";
+            calls.push({ url: req.url, user: req.headers["X-EvoWiki-User"] ?? "", body: JSON.parse(bodyText) as { batch_id: string; entries: ReadingEntry[] } });
+            if (failFirst) { failFirst = false; return Promise.resolve({ status: 503, text: "offline" }); }
+            return Promise.resolve({ status: 200, text: '{"accepted":1,"dropped":0,"duplicate":false}' });
+          },
+        }, {} as never);
+        const blocks = new Blocks({ disposed: false, deps: { api, demo: false, configured: () => true, conn: { state: "online" } }, call: <T>(f: () => Promise<T>) => f() } as never, {} as never);
+        host.wiki = { canReportReading: () => blocks.canReportReading(), reportReading: blocks.reportReading.bind(blocks) };
+      };
+
+      wireWiki();
+      const events = new WorkspaceEvents(host as never);
+      vi.spyOn(events, "activeWikiPageId").mockReturnValue("page-of-A");
+
+      events.reading.activity();
+      events.reading.tick();
+      vi.advanceTimersByTime(5_000);
+      events.reading.tick();
+      await events.reading.flush(); // fails with 503 -> kept in A's retry queue
+
+      expect(calls).toHaveLength(1);
+      const originalBatchId = calls[0]!.body.batch_id;
+      expect(events.reading.unsent.queue.map((b) => b.id)).toEqual([originalBatchId]);
+
+      // Switch A -> B: flushing on B must never send A's batch
+      host.data.settings = { ...sc.next };
+      gen++;
+      wireWiki();
+      await events.reading.flush();
+      expect(calls).toHaveLength(1);
+      expect(events.reading.unsent.queue).toEqual([]);
+
+      // Time spent on B must not be credited to A when returning
+      vi.advanceTimersByTime(30_000);
+      events.reading.tick();
+
+      // Switch B -> A: flush resumes A's pending batch with the exact original batch_id
+      host.data.settings = { serverUrl: "https://a.invalid", userId: "A" };
+      gen++;
+      wireWiki();
+      await events.reading.flush();
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.url).toBe("https://a.invalid/wiki/reading");
+      expect(calls[1]!.user).toBe("A");
+      expect(calls[1]!.body.batch_id).toBe(originalBatchId);
+      expect(calls[1]!.body.entries.map((e) => [e.page_id, e.seconds])).toEqual([["page-of-A", 5]]);
+    });
+  }
+
+  it("stops sending subsequent batches inside a single flush when account switches mid-flight, then resumes on A", async () => {
+    let t = new Date(2026, 9, 15, 12, 0).getTime();
+    let account = "A";
+    let gen = 1;
+    let canSend = false;
+    let page: string | null = "pg_0";
+    let n = 0;
+    let releaseFirst!: () => void;
+    const sent: { account: string; gen: number; id: string; count: number }[] = [];
+
+    const r = new ReadingReporter({
+      now: () => t,
+      currentPage: () => page,
+      attentive: () => true,
+      canSend: () => canSend,
+      accountKey: () => account,
+      accountGen: () => gen,
+      newBatchId: () => `batch-${++n}`,
+      send: (id, entries) => {
+        sent.push({ account, gen, id, count: entries.length });
+        if (sent.length === 1) return new Promise<void>((res) => { releaseFirst = res; });
+        return Promise.resolve();
+      },
+    });
+
+    r.tick();
+    for (let i = 0; i < MAX_ENTRIES + 5; i++) {
+      page = `pg_${i}`;
+      t += TICK_MS;
+      r.activity();
+      r.tick();
+    }
+    canSend = true;
+    const flushing = r.flush();
+    expect(sent).toEqual([{ account: "A", gen: 1, id: "batch-1", count: MAX_ENTRIES }]);
+
+    // Switch A -> B while batch-1 is in flight
+    account = "B";
+    gen = 2;
+    releaseFirst();
+    await flushing;
+
+    // batch-2 must NOT have been sent to B
+    expect(sent).toHaveLength(1);
+    expect(r.unsent.queue).toEqual([]);
+
+    // Switch B -> A: batch-2 is still queued under A with its original batch_id
+    account = "A";
+    gen = 3;
+    expect(r.unsent.queue.map((b) => b.id)).toEqual(["batch-2"]);
+    await r.flush();
+    expect(sent).toEqual([
+      { account: "A", gen: 1, id: "batch-1", count: MAX_ENTRIES },
+      { account: "A", gen: 3, id: "batch-2", count: 5 },
+    ]);
+  });
+
+  it("refuses reading send when Blocks controller is disposed or stale", async () => {
+    const postReading = vi.fn(() => Promise.resolve({ accepted: 1, dropped: 0, duplicate: false }));
+    let same = true;
+    const core = {
+      disposed: false,
+      deps: { api: { postReading }, demo: false, configured: () => true, conn: { state: "online" }, sameIdentity: () => same },
+      call: <T>(f: () => Promise<T>) => f(),
+    };
+    const blocks = new Blocks(core as never, {} as never);
+    expect(blocks.canReportReading()).toBe(true);
+
+    same = false;
+    expect(blocks.canReportReading()).toBe(false);
+    await expect(blocks.reportReading("b-1", [])).rejects.toThrow();
+    expect(postReading).not.toHaveBeenCalled();
+
+    same = true;
+    core.disposed = true;
+    expect(blocks.canReportReading()).toBe(false);
+    await expect(blocks.reportReading("b-1", [])).rejects.toThrow();
+    expect(postReading).not.toHaveBeenCalled();
   });
 });

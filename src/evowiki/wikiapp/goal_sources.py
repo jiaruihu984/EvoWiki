@@ -1,13 +1,12 @@
-"""A goal made from attached materials (materials plan task 16): the assistant's `goal_new`
+"""A goal made from attached materials (materials plan): the assistant's `goal_new`
 executor, for a goal made from the blocks the learner confirmed in chat.
 
 `create_goal_from_blocks_with_sources` checks every material before anything is written (unknown,
 another user's or deleted: 404; still being read: 409; failed, or only split by pages: 422), then
 makes the goal from the blocks and writes the blocks' node → section links (by "blocks") and one
-use per material (`sources.uses.record_use`, phase 2's `apply_use` writes) INSIDE the goal's own
+use per material (`sources.uses.record_use`, 's `apply_use` writes) INSIDE the goal's own
 commit: the goal and its material records land together or not at all. The goal's own material
-use (`material_use`) is stored on the map. A 读懂 goal is made by `wikiapp.reading` (reading-mode
-spec §3.1, §6). No code writes `reads` links any more (old goals' rows stay readable). A refusal
+use (`material_use`) is stored on the map. A 读懂 goal is made by `wikiapp.reading`. No code writes `reads` links any more (old goals' rows stay readable). A refusal
 is a `GoalSourceError` (status + learner-language detail); the executor answers it as a failed
 row. `read_materials` runs the checks over any source reader (the assistant plans the blocks from
 the tables of contents before any row).
@@ -37,7 +36,9 @@ from evowiki.sources.models import LinkRow, SectionRow, SourceRow, Use
 from evowiki.sources.runs import SourceRuns
 from evowiki.sources.use import guess_material_use, guess_text_use
 from evowiki.wikiapp import source_events
-from evowiki.wikiapp.goal import DraftResult, Ids, create_goal_from_blocks
+from evowiki.wikiapp.goal.blocks import create_goal_from_blocks
+from evowiki.wikiapp.goal.common import DraftResult
+from evowiki.wikiapp.kwrite import Ids
 from evowiki.wikiapp.repo import Repo
 
 MSG_SOURCE_NOT_FOUND = "未找到该资料"
@@ -108,7 +109,7 @@ def read_materials(get: Callable[[str], SourceRow | None],
 
 @dataclasses.dataclass(frozen=True)
 class MaterialUse:
-    """How a goal uses its materials (spec 2026-10-28 §2.5, decision Q2): `use` (None = ask
+    """How a goal uses its materials (decision Q2): `use` (None = ask
     first), `default` (no stated intent: the learner is told in one sentence and can change it)."""
     use: GoalUse | None
     default: bool = False
@@ -116,7 +117,7 @@ class MaterialUse:
 
 def material_use(goal: str, use: GoalUse | None,
                  materials: Sequence[Material]) -> MaterialUse | None:
-    """The decided table of §2.5: no material → None (a use only means something for
+    """The decided table: no material → None (a use only means something for
     materials). A stated intent wins and is never asked again: the caller's `use` (the assistant
     read the sentence; its value is checked by the schema), else the goal text's plain wording
     (`guess_text_use`). Only without either the defaults apply: goal text → reference; no text,

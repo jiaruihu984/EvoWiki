@@ -2,7 +2,7 @@ import { labelNode } from "../i18n/index";
 /**
  * The in-place review on 今天 (app.js `reviewCard` / `confirmCard` / `followups`), one `.ew-card` at a time:
  * `.ew-rvtop` (progress bar + the ghost 反馈 button + × 结束复习), `.ew-rv-q`, then
- * - a cue card: the recall cue is the question, `.ew-rv-src` 页面 · 小节; 先试着回忆，再查看答案。 + 查看答案 → `.ew-tipcard
+ * - a cue card: the recall cue is the question; 先试着回忆，再查看答案。 + 查看答案 → `.ew-tipcard
  *   .ew-rv-answer` (the card's short answer, rendered as the note renders it) + 跳转至这一节 + `.ew-grades`;
  *   `.ew-grades` 忘了 / 模糊 / 熟悉 → the next card by itself once the grade is recorded (wiring: gradeReview then
  *   nextReview; no result line; 下一张 / 完成 shows only until then);
@@ -46,7 +46,7 @@ const act = <T extends HTMLElement>(e: T, action: string, extra: Record<string, 
 
 /**
  * app.js `okLine`: the check tick + 答对了 (the tick draws itself on the fresh render only).
- * The demo's result sentence after it is not drawn here (user review).
+ * The demo's result sentence after it is not drawn here.
  */
 function okLine(fresh: number | null): HTMLDivElement {
   const d = el("div", "okline" + (fresh !== null ? " anim" : ""));
@@ -116,27 +116,37 @@ function options(opts: readonly string[], picked: number | null, correct: number
   return box;
 }
 
+/** A card the server no longer takes (404 / 422): its reason, then 下一张 and 刷新; never the follow-ups of an answer. */
+function goneBody(s: WikiState, key: string, line: string, rest: boolean, a: WikiActions): HTMLElement[] {
+  const out: HTMLElement[] = [muted(line, "review-error")];
+  const next = nextButton(s, key, rest, a);
+  if (next !== null) out.push(next);
+  out.push(act(btn(() => (WIKI_COPY.reviewRefresh), "", () => a.reloadReview()), "review-refresh", { cell: key }));
+  return out;
+}
+
 function cueBody(s: WikiState, item: ReviewItemOut, a: WikiActions, rest: boolean, ctx: RenderCtx): HTMLElement[] {
-  const cell = item.cell;
-  if (!s.review.revealed.includes(cell)) {
-    return [muted(WIKI_COPY.reviewThinkFirst), act(btn(() => (WIKI_COPY.reviewReveal), "primary", () => a.revealCue(cell)), "review-reveal", { cell })];
+  const key = item.card_id;
+  if (!s.review.revealed.includes(key)) {
+    return [muted(WIKI_COPY.reviewThinkFirst), act(btn(() => (WIKI_COPY.reviewReveal), "primary", () => a.revealCue(key)), "review-reveal", { cell: key })];
   }
-  const r = s.review.results[cell];
+  const r = s.review.results[key];
+  if (r?.closed === true) return goneBody(s, key, r.line.text, rest, a);
   if (r !== undefined) {
     // 熟悉: the review moves on by itself (wiring), 下一张 shows only until it does. 忘了 / 模糊: 现已掌握 / 尚未掌握 first.
-    const next = nextButton(s, cell, rest, a);
+    const next = nextButton(s, key, rest, a);
     const miss = r.grade !== "recalled" ? [renderCheckFollow(followupHost(s, a), {
-      kind: "card", cardId: item.card_id, cell, pageId: item.page_id, pageTitle: item.page_title, sid: item.section_id, idk: true, artifactId: item.artifact_id,
+      kind: "card", cardId: item.card_id, cell: item.cell, pageId: item.page_id, pageTitle: item.page_title, sid: item.section_id, idk: true, artifactId: item.artifact_id,
     }, true, "miss")] : [];
     return next !== null ? [...miss, next] : miss;
   }
   const g = el("div", "grades");
   for (const x of GRADES) {
-    const b = act(btn(x.label, "", () => a.gradeReview(cell, x.grade)), "review-grade", { cell, value: x.grade });
+    const b = act(btn(x.label, "", () => a.gradeReview(key, x.grade)), "review-grade", { cell: key, value: x.grade });
     b.disabled = writeBlocked(s);
     g.append(b);
   }
-  const jump = act(el("button", "rv-jump", () => (WIKI_COPY.reviewToSection)), "review-to-section", { cell });
+  const jump = act(el("button", "rv-jump", () => (WIKI_COPY.reviewToSection)), "review-to-section", { cell: key });
   jump.type = "button";
   jump.onclick = () => a.goToChange(item.page_id, item.section_id);
   const why = blockedWhy(s);
@@ -149,25 +159,26 @@ function cueBody(s: WikiState, item: ReviewItemOut, a: WikiActions, rest: boolea
 function checkBody(s: WikiState, item: ReviewItemOut, a: WikiActions, rest: boolean): HTMLElement[] {
   const check = item.check;
   if (check === null) return [];
-  const cell = item.cell;
-  const r = s.review.results[cell];
+  const key = item.card_id;
+  const r = s.review.results[key];
+  if (r?.closed === true) return goneBody(s, key, r.line.text, rest, a);
   const picked = r === undefined ? null : r.choice;
   const right = r?.correct === true;
-  const fresh = right ? freshAt(s, cell) : null;
-  const out: HTMLElement[] = [options(check.options, picked, r?.correctIndex ?? null, writeBlocked(s), fresh, (i) => a.answerReview(cell, i), "review-answer", { cell }, r?.misconception ?? null)];
+  const fresh = right ? freshAt(s, key) : null;
+  const out: HTMLElement[] = [options(check.options, picked, r?.correctIndex ?? null, writeBlocked(s), fresh, (i) => a.answerReview(key, i), "review-answer", { cell: key }, r?.misconception ?? null)];
   if (r === undefined) {
     const why = blockedWhy(s);
     if (why !== null) out.push(muted(why, "blocked-why"));
     return out;
   }
   if (right) out.push(okLine(fresh));
-  // No verdict sentence (user review): the options' colours say it. Right: how sure; wrong: the misconception, then why.
+  // No verdict sentence: the options' colours say it. Right: how sure; wrong: the misconception, then why.
   if (r.choice !== null) {
     out.push(renderCheckFollow(followupHost(s, a), {
-      kind: "card", cardId: item.card_id, cell, pageId: item.page_id, pageTitle: item.page_title, sid: item.section_id, idk: r.choice === -1, artifactId: item.artifact_id,
+      kind: "card", cardId: item.card_id, cell: item.cell, pageId: item.page_id, pageTitle: item.page_title, sid: item.section_id, idk: r.choice === -1, artifactId: item.artifact_id,
     }, true, right ? "right" : r.choice === -1 ? "miss" : "wrong"));
   }
-  const next = nextButton(s, cell, rest, a);
+  const next = nextButton(s, key, rest, a);
   if (next !== null) out.push(next);
   return out;
 }
@@ -255,10 +266,10 @@ export function renderReviewCard(s: WikiState, a: WikiActions, ctx: RenderCtx): 
   }
   const item = entry.item;
   const question = item.mode === "check" ? item.check?.stem ?? "" : item.cue;
-  const fb = act(btn(() => (WIKI_COPY.reviewProblem), "ghost", () => a.askAboutCard(item.cell)), "card-fb");
+  const fb = act(btn(() => (WIKI_COPY.reviewProblem), "ghost", () => a.askAboutCard(item.card_id)), "card-fb");
   top.append(fb, end);
   card.append(top, inlineEl("div", "rv-q", question));
-  if (item.mode === "cue") card.append(el("div", "rv-src", `${item.page_title} · ${item.heading}`), ...cueBody(s, item, a, rest, ctx));
+  if (item.mode === "cue") card.append(...cueBody(s, item, a, rest, ctx));
   else card.append(...checkBody(s, item, a, rest));
   const note = errorNote(s.review.note);
   if (note !== null) card.append(note);

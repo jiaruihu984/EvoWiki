@@ -1,4 +1,4 @@
-"""Execution traces of agent loop runs (design 2026-10-21 §9.1): what each model call was sent and
+"""Execution traces of agent loop runs: what each model call was sent and
 answered, and what each tool call returned, in order. The loop reports to a `TraceSink`; the
 Postgres sink is store/trace.py, and `NO_TRACE` keeps runs without a sink unchanged.
 
@@ -27,12 +27,11 @@ from typing import Any, Protocol
 from evowiki.agent.tools import ToolResult
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, Part, ToolDef
 
-# Traced steps (observability plan 2026-10-29 §5 1a): every product step is an agent_run. They live
+# Traced steps (1a): every product step is an agent_run. They live
 # in llm/run_context.py (the gateway appends to the current run and must not import this package);
 # re-exported here as the interface step code uses.
 from evowiki.llm.run_context import (  # noqa: F401
     StepRun,
-    bind_run,
     current_run_id,
     reject,
     traced_step,

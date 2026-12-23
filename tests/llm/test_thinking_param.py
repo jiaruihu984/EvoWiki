@@ -4,7 +4,8 @@ import pytest
 
 from evowiki.llm.chat import ChatMessage, ChatRequest
 from evowiki.llm.models import THINKING_PARAM, LLMRequest
-from evowiki.llm.providers import AnthropicProvider, DeepSeekProvider
+from evowiki.llm.providers.anthropic import AnthropicProvider
+from evowiki.llm.providers.deepseek import DeepSeekProvider
 
 SCHEMA = {"type": "object", "properties": {"value": {"type": "integer"}}}
 
@@ -142,7 +143,7 @@ def test_default_built_pipeline_clients_have_no_hidden_sdk_retries(monkeypatch):
     anthropic = pytest.importorskip("anthropic")   # optional extra `llm`
     pytest.importorskip("openai")
 
-    from evowiki.llm.providers import CLIENT_TIMEOUT_S
+    from evowiki.llm.providers.base import CLIENT_TIMEOUT_S
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k-test")
     a = AnthropicProvider()._client

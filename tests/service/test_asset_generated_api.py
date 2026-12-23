@@ -8,7 +8,7 @@ import pytest
 from evowiki.deep.evoui import block_fence, block_json, stored_form
 from evowiki.deep.evoui.contracts import EvoUIBlock
 from evowiki.deep.store import PgAssetStore, sha256
-from tests.service.conftest import H
+from tests.service.conftest import H, signup
 from tests.service.test_wiki_api import organized_page, wiki  # noqa: F401 - fixture
 from tests.wikiapp.test_block_results import stored
 
@@ -45,6 +45,7 @@ def test_the_route_answers_for_this_user_and_this_content(wiki, services):  # no
         assert r.status_code == 200, r.text
         return r.json()["generated"]
 
+    signup(client, "someone-else")
     assert ask(text)                                                     # the asset file
     assert ask(json.dumps(json.loads(text), ensure_ascii=False, indent=1))  # the same block as an inline fence
     assert not ask(text, "someone-else")                                 # another user's asset is not yours
@@ -70,6 +71,7 @@ def test_an_html_file_counts_only_byte_for_byte_for_this_user(wiki, services):  
         assert r.status_code == 200, r.text
         return r.json()["generated"]
 
+    signup(client, "someone-else")
     assert ask(html)
     assert not ask(html + " ")
     assert not ask(html, "someone-else")

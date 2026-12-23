@@ -6,25 +6,34 @@ import { WIKI_COPY } from "./copy";
 import { FakeWikiApi } from "./fake";
 import { ENGINE_PARAMS, ENGINE_PROMPTS, PROMPT_STEPS } from "./fixtures";
 
-describe("个性化: loadEngine (GET /wiki/engine + GET /wiki/teach/spec + GET /assistant/memory/conflicts)", () => {
-  it("reads both (loading first), then the prompts / params and the rules", async () => {
+describe("个性化: loadEngine (GET /wiki/engine + GET /wiki/prompts + GET /assistant/memory/files)", () => {
+  it("reads engine, prompts, rsiSwitch, rsiInboxPref, bot, and sources", async () => {
     const { c, api } = setup();
     const p = c.loadEngine();
     expect(c.state.engine.kind).toBe("loading");
-    expect(c.state.prefs.kind).toBe("loading");
     await p;
     expect(c.state.engine).toEqual({ kind: "ready", value: { prompts: [...ENGINE_PROMPTS], params: [...ENGINE_PARAMS] } });
-    const r = c.state.prefs;
-    if (r.kind !== "ready") throw new Error(r.kind);
-    expect(r.value.items.map((i) => i.origin)).toEqual(r.value.items.map(() => "default"));
-    expect(methods(api).sort()).toEqual(["botActions", "botRecent", "botSettings", "engine", "listSources", "memoryConflicts", "prompts", "rsiSwitch", "teachSpec"]);
+    expect(c.state.rsiInboxPref.kind).toBe("ready");
+    expect(methods(api).sort()).toEqual([
+      "botActions", "botRecent", "botSettings", "engine",
+      "listSources", "prompts", "rsiInboxPreferences", "rsiSwitch",
+    ]);
+  });
+
+  it("a server without the inbox (404) says nothing", async () => {
+    const { c, api, notices } = setup();
+    api.failNext("rsiInboxPreferences", new ApiError(404, "Not Found"));
+    await c.loadEngine();
+    expect(c.state.engine.kind).toBe("ready");
+    expect(c.state.rsiInboxPref).toEqual({ kind: "unavailable" });
+    expect(notices).toEqual([]);
   });
 
   it("showing 个性化 reads them; showing it again re-reads (what is shown stays meanwhile)", async () => {
     const { c, api } = setup();
     c.setTab("engine");
     await vi.waitFor(() => expect(c.state.engine.kind).toBe("ready"));
-    await vi.waitFor(() => expect(c.state.prefs.kind).toBe("ready"));
+    await vi.waitFor(() => expect(c.state.prompts.kind).toBe("ready"));
     c.setTab("today");
     const before = methods(api).filter((m) => m === "engine").length;
     c.setTab("engine");
@@ -37,18 +46,18 @@ describe("个性化: loadEngine (GET /wiki/engine + GET /wiki/teach/spec + GET /
     api.failNext("engine", new ApiError(500, "boom"));
     await c.loadEngine();
     expect(c.state.engine.kind).toBe("error");
-    expect(c.state.prefs.kind).toBe("ready");
-    api.failNext("teachSpec", new OfflineError());
+    expect(c.state.prompts.kind).toBe("ready");
+    api.failNext("prompts", new OfflineError());
     await c.loadEngine();
     expect(c.state.engine.kind).toBe("ready");
-    expect(c.state.prefs.kind).toBe("ready"); // a failed re-read keeps what is shown
+    expect(c.state.prompts.kind).toBe("ready"); // a failed re-read keeps what is shown
   });
 
   it("unconfigured: nothing is sent, both say so", async () => {
     const { c, api } = setup({ configured: false });
     await c.loadEngine();
     expect(c.state.engine).toEqual({ kind: "error", message: WIKI_COPY.needsSettings });
-    expect(c.state.prefs).toEqual({ kind: "error", message: WIKI_COPY.needsSettings });
+    expect(c.state.memory).toEqual({ kind: "error", message: WIKI_COPY.needsSettings });
     expect(methods(api)).toEqual([]);
   });
 
@@ -74,17 +83,15 @@ describe("个性化: loadEngine (GET /wiki/engine + GET /wiki/teach/spec + GET /
     expect(e.value.prompts.length).toBe(ENGINE_PROMPTS.length);
   });
 
-  it("an undone change re-reads 个性化 once it was read (the rules may have changed); not before", async () => {
+  it("an undone change re-reads 个性化 once it was read; not before", async () => {
     const { c, api } = setup();
     await c.init();
-    const read = methods(api).filter((m) => m === "teachSpec").length;   // 个性化's dot: the spec read with 今天
+    const read = methods(api).filter((m) => m === "engine").length;
     await c.undoPatch("pm1");
-    expect(methods(api).filter((m) => m === "teachSpec").length).toBe(read);
+    expect(methods(api).filter((m) => m === "engine").length).toBe(read);
     await c.loadEngine();
-    const r0 = c.state.prefs;
-    if (r0.kind !== "ready") throw new Error(r0.kind);
     await c.undoPatch("pa2");
-    await vi.waitFor(() => expect(methods(api).filter((m) => m === "teachSpec").length).toBe(read + 2));
+    await vi.waitFor(() => expect(methods(api).filter((m) => m === "engine").length).toBe(read + 2));
   });
 
   it("openSettings runs the injected opener (absent: nothing happens)", () => {

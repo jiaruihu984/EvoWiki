@@ -1,4 +1,4 @@
-"""The page run `source_revise` (materials spec 2026-10-20 §7 D): the page writer rewrites a whole page
+"""The page run `source_revise` (D): the page writer rewrites a whole page
 from the learner's materials (a pasted text or URL is imported as a material first), and the result goes into the `page_revise`
 ledger row that asked for it (`wikiapp.revise`, `bot.executors_revise`) as a draft. The page is never
 committed here: the learner confirms or rejects the whole draft through the ledger.
@@ -55,7 +55,7 @@ from evowiki.deep.agent import RefineFailed, ReviseContext
 from evowiki.deep.contracts import RefineDraft
 from evowiki.goals.contracts import SectionRole
 from evowiki.llm.budget import JobBudget
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.runtime.llm_calls import (
     LLM_BUDGET,
     LLM_FAILURES,
@@ -66,6 +66,7 @@ from evowiki.sources.cite import CiteIssue
 from evowiki.sources.config import full_text_tokens
 from evowiki.sources.excerpts import DocumentSource, SourceExcerpt, excerpts_for, pages_of
 from evowiki.sources.models import LinkRow
+from evowiki.sources.search import bm25_rank, phrase_matches
 from evowiki.store import bot as bot_store
 from evowiki.wikiapp.durable_repo import DurableRepo
 from evowiki.wikiapp.kwrite import concept_name
@@ -78,7 +79,7 @@ from evowiki.wikiapp.organize import (
     write_from_sources,
 )
 from evowiki.wikiapp.page_runs import PageJob, PageRun, ReviseArgs
-from evowiki.wikiapp.page_version import page_fingerprint
+from evowiki.wikiapp.page_version import matches_revision, revision_fingerprint
 from evowiki.wikiapp.refine_apply import checked_citations, refine_input
 from evowiki.wikiapp.refine_service import STILL_WRITING
 from evowiki.wikiapp.repo import WikiConflict, WikiInvalid
@@ -168,10 +169,27 @@ def _statuses(reader: "SourceReader", user_id: str, source_ids: tuple[str, ...])
 def _pick(reader: "SourceReader", user_id: str, phrases: list[str]) -> list[str]:
     """At most `PICK_MAX` materials, readable (`ready` / `partial`) and not deleted, that talk
     about the page: a lexical hit on its title or one of its concept names (`reader.lexical`; a
-    vector neighbour alone never counts, there always is one), in hit order."""
-    readable = {s.source_id for s in reader.list(user_id) if s.status in ("ready", "partial")}
+    vector neighbour alone never counts, there always is one), in hit order. Sources whose title
+    alone matches a phrase fill remaining slots strictly after body-text hits."""
+    readable_rows = [s for s in reader.list(user_id) if s.status in ("ready", "partial")]
+    readable = {s.source_id for s in readable_rows}
     hits = reader.lexical(user_id, phrases, None, PICK_K)
-    return list(dict.fromkeys(h.source_id for h in hits if h.source_id in readable))[:PICK_MAX]
+    picked = list(dict.fromkeys(h.source_id for h in hits if h.source_id in readable))[:PICK_MAX]
+    if len(picked) < PICK_MAX and phrases:
+        seen = set(picked)
+        title_docs = [(s.source_id, s.title) for s in readable_rows
+                      if s.source_id not in seen and phrase_matches(s.title, phrases)]
+        if title_docs:
+            best_score: dict[str, float] = {}
+            for phrase in phrases:
+                for sid, score in bm25_rank(title_docs, phrase, k=len(title_docs)):
+                    if score > best_score.get(sid, 0.0):
+                        best_score[sid] = score
+            ranked_titles = sorted(
+                (sid for sid, _ in title_docs),
+                key=lambda sid: (-best_score.get(sid, 0.0), sid))
+            picked.extend(ranked_titles[:PICK_MAX - len(picked)])
+    return picked
 
 
 def _leading(secs: "list[SectionRow]", budget: int) -> "list[SectionRow]":
@@ -372,8 +390,8 @@ def _write(job: PageJob, run: PageRun, deps: "PageDeps", reader: "SourceReader |
         raise _stop(USER_NOTE, "invalid")
     if not rec.has_body:              # its first write is running or stopped part-way
         raise _stop(STILL_WRITING, "conflict", retryable=True)
-    base = page_fingerprint(rec)
-    if base != page_version:     # the executor would refuse the draft as stale: don't write it
+    base = page_version
+    if base is None or not matches_revision(rec, base):     # the executor would refuse the draft as stale: don't write it
         raise _stop(PAGE_MOVED, "conflict", retryable=True)
     page = rec.page
     scope = tuple(s.id for s in page.outline.sections if s.role is not SectionRole.CHECK)
@@ -446,7 +464,7 @@ def _write(job: PageJob, run: PageRun, deps: "PageDeps", reader: "SourceReader |
             checks=tuple(outcome.checks.values()),
             cite_issues=tuple(CiteIssue.model_validate(i) for i in got["issues"]))
         cur = repo.load(job.user_id).state.pages.get(job.page_id)
-        if page_fingerprint(cur) != base:
+        if not matches_revision(cur, base):
             raise PageChanged("该页面在生成草稿期间已被其他流程修改")
     except (PageChanged, WriterMissing, SourcesFailed, RefineFailed, SpecInvalid, *LLM_FAILURES,
             *LLM_UNAVAILABLE, *LLM_BUDGET) as exc:
@@ -559,7 +577,7 @@ def start_revise(*, ledger: "ActionLedger", repo: "Repo", runs: "PageRuns",
     row, created = ledger.propose_unless(
         user_id, lambda conn: bot_store.open_page_revise(conn, user_id, page_id),
         kind=KIND, scope="page_body", source=source, summary=f"根据资料修改「{rec.title}」", why="",
-        content=content, key=key, page_id=page_id, page_version=page_fingerprint(rec),
+        content=content, key=key, page_id=page_id, page_version=revision_fingerprint(rec),
         level="ask")
     if not created:
         raise RevisePending(row)

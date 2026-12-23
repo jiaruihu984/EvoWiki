@@ -46,15 +46,22 @@ if (-not $DataDir) { $DataDir = Join-Path $Main '.pgdata' }
 if (-not $BinRoot) { $BinRoot = Join-Path $Main '.pg18' }
 if (-not $LogDir) { $LogDir = Join-Path $Main '.pglog' }
 
-$svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+. (Join-Path $PSScriptRoot 'pg_service_guard.ps1')
+$BinRoot = [IO.Path]::GetFullPath($BinRoot)
+$svc = Get-OwnedPgService $ServiceName $DataDir $BinRoot $Account
+if ($RemoveBinaries) { Assert-PgBinaryRoot $BinRoot }
 if ($svc) {
-    if ($svc.Status -ne 'Stopped') {
+    if ($svc.State -ne 'Stopped') {
         try { Stop-Service -Name $ServiceName } catch { Fail "停止服务 $ServiceName 失败：$($_.Exception.Message)" }
         Say '1/3 服务' '已停止' $ServiceName
     }
     & sc.exe delete $ServiceName | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail "sc delete $ServiceName 失败（退出码 $LASTEXITCODE）" }
-    for ($i = 0; $i -lt 20 -and (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
+    for ($i = 0; $i -lt 20; $i++) {
+        if (-not (Get-OwnedPgService $ServiceName $DataDir $BinRoot $Account)) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    if ($i -eq 20) { Fail '服务尚未删除，保留权限和程序目录，请稍后重试' }
     Say '1/3 服务' '已删除' $ServiceName
 } else {
     Say '1/3 服务' '跳过' "没有服务 $ServiceName"
@@ -62,19 +69,20 @@ if ($svc) {
 
 $sid = (New-Object Security.Principal.NTAccount $Account).Translate([Security.Principal.SecurityIdentifier]).Value
 foreach ($d in $DataDir, $LogDir, $BinRoot) {
-    if (Test-Path $d) {
+    if ($svc -and (Test-Path -LiteralPath $d)) {
         & icacls $d /remove:g "*$sid" /T /C /Q | Out-Null
         if ($LASTEXITCODE -ne 0) { Fail "icacls $d 撤销授权失败（退出码 $LASTEXITCODE）" }
     }
 }
-Say '2/3 权限' '已撤销' "$Account 在 $DataDir、$LogDir、$BinRoot 上的授权"
+if ($svc) { Say '2/3 权限' '已撤销' "$Account 在 $DataDir、$LogDir、$BinRoot 上的授权" }
 
 if ($RemoveBinaries -and (Test-Path $BinRoot)) {
     $full = [IO.Path]::GetFullPath($BinRoot)
     $inUse = @(Get-Process -Name postgres, pg_ctl -ErrorAction SilentlyContinue |
                Where-Object { $_.Path -and $_.Path.StartsWith($full + '\', [StringComparison]::OrdinalIgnoreCase) })
     if ($inUse.Count -gt 0) { Fail "$full 里的二进制还在运行（pid $(($inUse | ForEach-Object { $_.Id }) -join ', ')），没有删除" }
-    Remove-Item -Recurse -Force $full
+    Assert-PgBinaryRoot $full
+    Remove-Item -Recurse -Force -LiteralPath $full
     Say '3/3 二进制' '已删除' $full
 } else {
     Say '3/3 二进制' '保留' "$BinRoot（加 -RemoveBinaries 删除）"

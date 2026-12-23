@@ -10,8 +10,9 @@ from evowiki.llm.chat import ChatMessage, ChatRequest
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef
-from evowiki.llm.openai_compatible import OpenAICompatibleProvider
-from evowiki.llm.providers import AnthropicProvider, DeepSeekProvider
+from evowiki.llm.providers.anthropic import AnthropicProvider
+from evowiki.llm.providers.deepseek import DeepSeekProvider
+from evowiki.llm.providers.openai_compatible import OpenAICompatibleProvider
 
 
 class Answer(BaseModel):
@@ -47,10 +48,10 @@ def test_real_sdk_receives_concrete_model_and_reasoning(provider, model, effort,
     try:
         result, call = gw.call("generator", request, Answer)
         assert result.value == 3
-        expected = ("none" if provider in {"openai", "gemini"} else "low") if policy_off else effort
-        assert seen[0]["model"] == model and seen[0]["reasoning_effort"] == expected
+        # User's explicit ref.reasoning_effort always wins, even if legacy params carried thinking=False.
+        assert seen[0]["model"] == model and seen[0]["reasoning_effort"] == effort
         assert call.provider == provider and call.model == model
-        assert call.params["reasoning_effort"] == expected
+        assert call.params["reasoning_effort"] == effort
         if provider == "kimi":
             assert "temperature" not in seen[0] and "temperature" not in call.params
     finally:
@@ -88,9 +89,9 @@ def test_anthropic_concrete_effort_is_read_from_request():
     assert provider._effort_for_request("claude-sonnet-5-5", request) == "medium"
 
 
-@pytest.mark.parametrize("effort,requests", [("max", 2), ("low", 1)])
-def test_starved_always_thinking_model_uses_valid_minimum_once(tmp_path, effort, requests):
-    from evowiki.llm.providers import ProviderEmptyOutputError
+@pytest.mark.parametrize("effort,attempts", [("max", 1), ("max", 2), ("low", 1)])
+def test_starved_always_thinking_model_keeps_explicit_effort_without_lowering(tmp_path, effort, attempts):
+    from evowiki.llm.providers.base import ProviderEmptyOutputError
 
     class Provider:
         def __init__(self):
@@ -103,12 +104,13 @@ def test_starved_always_thinking_model_uses_valid_minimum_once(tmp_path, effort,
     provider = Provider()
     ref = ModelRef(provider="kimi", model="kimi-k3.1-pro", reasoning_effort=effort)
     gw = Gateway(GatewayConfig(generator=ref, verifier=ref, allow_single_provider=True),
-        CallLog(tmp_path / "calls.jsonl"), mode="record", providers={"kimi": provider})
+        CallLog(tmp_path / "calls.jsonl"), mode="record", providers={"kimi": provider},
+        record_max_attempts=attempts)
     with pytest.raises(ProviderEmptyOutputError):
         gw.call("generator", LLMRequest(purpose="p", prompt_version="t", subject="s", system="", prompt="q"), Answer)
-    assert len(provider.seen) == requests
-    assert provider.seen[-1]["reasoning_effort"] == "low"
-    assert all(p["thinking"] for p in provider.seen)
+    assert len(provider.seen) == attempts
+    assert all(p["reasoning_effort"] == effort for p in provider.seen)
+    assert all(p["thinking"] is True for p in provider.seen)
 
 
 def test_deepseek_selected_reasoning_is_sent_to_chat():

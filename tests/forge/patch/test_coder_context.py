@@ -39,8 +39,8 @@ def test_diagnosis_reaches_fake_coder(git_repo, tmp_path):
     first = _first(git_repo, tmp_path, request=request)
     text = first.messages[0].text
     assert all(part in text for part in (request.goal, request.failing_case, request.paths_hint[0]))
-    instruction = next(line for line in SYSTEM.splitlines() if "propose_patch" in line)
-    assert all(word in instruction for word in ("根因", "goal", "paths_hint", "相关文件"))
+    assert any(all(word in line for word in ("propose_patch", "根因", "goal", "paths_hint", "相关文件"))
+               for line in SYSTEM.splitlines())
 
 
 def test_fake_coder_starts_with_project_map_and_rules(git_repo, tmp_path):

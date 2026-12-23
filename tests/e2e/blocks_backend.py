@@ -1,5 +1,4 @@
-"""Disposable /wiki backend for the chat-first blocks walkthrough in REAL Obsidian (plan
-2026-10-23-chat-first-blocks, task V; driver obsidian-plugin/scripts/real-obsidian/
+"""Disposable /wiki backend for the chat-first blocks walkthrough in REAL Obsidian (task V; driver obsidian-plugin/scripts/real-obsidian/
 blocks-walkthrough.mjs live). Test-only, modelled on tests/e2e/materials_backend.py.
 
 Fresh Postgres database (bundled pgserver or EVOWIKI_TEST_DATABASE_URL — never the dev server),
@@ -17,10 +16,10 @@ prompt, so the clicks may come in any order.
   edit_goal_blocks(place 生长与繁殖 second) and the demo's sentence, 「…自己养…」 → no change, one
   sentence. Anything else is unscripted.
 - goals.intake, S1 (intake@v32, 「把学习目标分成几大块」; one call per goal, it looks its draft
-  over itself, D08): the demo's six 黑壳虾 blocks with levels (分类与鉴别〔基础〕, 水质与环境〔基础〕,
+  over itself): the demo's six 黑壳虾 blocks with levels (分类与鉴别〔基础〕, 水质与环境〔基础〕,
   开缸与日常〔核心〕, 营养与摄食〔核心〕, 生长与繁殖〔进阶〕, 疾病与风险〔进阶〕) and, for a chat card, the
   learner-facing lines (framing / caveat / mainline / start / question); his words saying 零基础 /
-  完全没学过 are answered stated_beginner with those words (D07), 「尽快」 a limit 「尽快读到第一页」;
+  完全没学过 are answered stated_beginner with those words, 「尽快」 a limit 「尽快读到第一页」;
   读懂这篇 (「学习者要读懂这一篇资料」): one prerequisite block and the first three sections, one
   reading unit each (intake@v34).
   「其实不急」 in the chat → edit_goal_blocks(limits=[]); 「帮我读懂这篇」 with a PDF → new_goal on it.
@@ -42,15 +41,15 @@ Fail closed: an unscripted LLM call raises wiki_backend's `Unscripted` (a BaseEx
 listed by GET /test/wiki-script. The user (default `walk-user`) is created at start and printed as
 JSON on the first stdout line. The RSI cycle is manual (as in wiki_backend).
 
-`--copy-user U` (chat tails walkthrough, 2026-10-24): the fresh database first gets a COPY of U's
+`--copy-user U` (chat tails): the fresh database first gets a COPY of U's
 rows from the dev database (tests/e2e/copy_user.py: the source opened read-only, its URL from
-the current checkout .env EVOWIKI_DATABASE_URL or EVOWIKI_COPY_SOURCE_URL), and the walkthrough runs as U over it.
+the current checkout.env EVOWIKI_DATABASE_URL or EVOWIKI_COPY_SOURCE_URL), and the walkthrough runs as U over it.
 An entered block's parts name which part builds on the first one (`recommended`, intake@v28's
 line), so a 不知道 on the first part drops the questions on the others (probe §Failed below).
 `WRITE_SECTION_S`: the scripted writer waits that long before each section (the page cards'
 progress can be watched filling).
 
-`--pending-pref TEXT` (个性化 walkthrough, 2026-10-28): after the user exists (copied or made), one
+`--pending-pref TEXT` (个性化): after the user exists (copied or made), one
 teaching-spec rule waiting for confirmation is written through the system actor's normal write path
 (`commit_spec`, actor "system": rules/authority.py SYSTEM_ADDS allows exactly origin memory_backfill /
 authority pending), with `--pending-why` as its evidence line, so 个性化 · 待确认的偏好 shows it.
@@ -71,7 +70,7 @@ from pathlib import Path
 import uvicorn
 
 from evowiki.actions.ledger import ActionLedger
-from evowiki.assistant.loop import LEARN_GOAL_HEAD
+from evowiki.assistant.loop.prompts import LEARN_GOAL_HEAD
 from evowiki.bot.change_source import LedgerChangeSource
 from evowiki.bot.executors_assistant import GoalNewExecutor
 from evowiki.clock import SystemClock
@@ -117,7 +116,7 @@ PDF = Path(__file__).resolve().parents[1] / "fixtures" / "sources" / "outline.pd
 
 # ---- the fake models ------------------------------------------------------------------------
 
-# The approved demo's 黑壳虾 first reply (the product specification
+# The approved demo's 黑壳虾 first reply (
 # FIRST_REPLY) and its six blocks with levels (big-goal-demo.html TOPIC), as the one blocks call
 # (intake@v29) answers them.
 FRAMING = "这份大纲不是一份养虾教程，而是先把它认清楚，再把它养活，最后能自己判断出了什么问题。"
@@ -237,17 +236,27 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
         time.sleep(SLOW_S)
         return ChatTurn(text="想好了：这一轮慢一些，是为了试一下中途开新对话。")
     after = msgs[users[-1] + 1:] if users else ()
-    # stage 3: a load_skill call of this script (id "ls-…") is not a tool result to word
+    # a load_skill call of this script (id "ls-…") is not a tool result to word,
+    # and under G4.1 static tool schemas cold tools stay behind `call_tool` after `load_skill`.
+    loaded_ids = {m.tool_call_id for m in after if m.role == "tool" and (m.tool_call_id or "").startswith("ls-")}
     told = "\n".join(m.text for m in after if m.role == "tool"
                      and not (m.tool_call_id or "").startswith("ls-"))
     offered = {t.name for t in request.tools}
 
     def needs(name: str, skill: str) -> ChatTurn | None:
         """A Skill tool this request does not offer yet: load its Skill first (as a model does)."""
-        if name in offered or request.tool_choice == "none":
+        if name in offered or f"ls-{name}" in loaded_ids or request.tool_choice == "none":
             return None
         return ChatTurn(tool_calls=(ToolCall(id=f"ls-{name}", name="load_skill",
                                              args={"skills": [skill]}),))
+
+    def invoke(call_id: str, name: str, args: dict) -> ChatTurn:
+        """Direct call when `name` is hot, or G4.1 `call_tool` proxy when `name` is cold."""
+        if name not in offered and "call_tool" in offered:
+            return ChatTurn(tool_calls=(ToolCall(
+                id=call_id, name="call_tool", args={"name": name, "arguments": args},
+            ),))
+        return ChatTurn(tool_calls=(ToolCall(id=call_id, name=name, args=args),))
     if "这页" in said and "当前页：" in said:   # 「这页…」 with the turn's 当前页 (assistant@v42): read it, then answer
         if not told:
             return ChatTurn(tool_calls=(ToolCall(id="p1", name="read_page", args={}),))
@@ -267,28 +276,30 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
             return ChatTurn(text=f"可以，「{a}」并进了「{b}」，原来的{had}都在这一块里，排在前面讲。")
         if (load := needs("edit_goal_blocks", "plan-goal")) is not None:
             return load
-        return ChatTurn(tool_calls=(ToolCall(id="e1", name="edit_goal_blocks", args={
-            "ops": [{"op": "merge", "names": [b, a]}]}),))   # the first named stays (BlockEditArg)
+        return invoke("e1", "edit_goal_blocks", {
+            "ops": [{"op": "merge", "names": [b, a]}]})   # the first named stays (BlockEditArg)
     if re.search(r"了解|研究|原理", said) and "养" not in said and len(users) > 1:
         if told:
             return ChatTurn(text="可以，按研究这种生物来排：「分类与鉴别」「生长与繁殖」放到前面，"
                                  "开缸和日常照顾只讲到能看懂原理为止。")
         if (load := needs("edit_goal_blocks", "plan-goal")) is not None:
             return load
-        return ChatTurn(tool_calls=(ToolCall(id="e2", name="edit_goal_blocks", args={
-            "ops": [{"op": "place", "name": "生长与繁殖", "position": 2}]}),))
+        return invoke("e2", "edit_goal_blocks", {
+            "ops": [{"op": "place", "name": "生长与繁殖", "position": 2}]})
     if "其实不急" in said and len(users) > 1:      # his condition changed: limits only (S1)
         if told:
             return ChatTurn(text="好，那就不赶了：分块不变，以后讲得细一点。")
-        return ChatTurn(tool_calls=(ToolCall(id="e3", name="edit_goal_blocks", args={
-            "limits": []}),))
+        if (load := needs("edit_goal_blocks", "plan-goal")) is not None:
+            return load
+        return invoke("e3", "edit_goal_blocks", {"limits": []})
     if "帮我读懂这篇" in said and len(users) == 1:    # 读懂这篇: S1 in this turn, the reading card
         if told:
             return ChatTurn(text="卡片在上面，确认以后就按这篇来带读。")
         ids = _SOURCE_ID.findall("\n".join(m.text for m in msgs))
+        if ids and (load := needs("new_goal", "plan-goal")) is not None:
+            return load
         if ids:
-            return ChatTurn(tool_calls=(ToolCall(id="g3", name="new_goal", args={
-                "goal": "帮我读懂这篇", "source_ids": [ids[-1]]}),))
+            return invoke("g3", "new_goal", {"goal": "帮我读懂这篇", "source_ids": [ids[-1]]})
     if "自己养" in said and len(users) > 1:
         return ChatTurn(text="可以，就按自己养来排，顺序不变；分类和生理只讲到能看懂操作为止。")
     if "帮我整理这一篇" in said and len(users) == 1:
@@ -300,8 +311,7 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
         if ids and (load := needs("new_goal", "plan-goal")) is not None:
             return load
         if ids:
-            return ChatTurn(tool_calls=(ToolCall(id="g2", name="new_goal", args={
-                "goal": "", "source_ids": [ids[-1]]}),))
+            return invoke("g2", "new_goal", {"goal": "", "source_ids": [ids[-1]]})
     goal = re.search(r"(我要学[^\n]+)", said)
     # a new conversation may carry the last one's turns (cross-session carryover): then his
     # message comes after 「他问：」
@@ -312,10 +322,9 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
             return load
         bg = re.search(r"背景：([^\n]+)", said)
         # S1: his own words for the goal, verbatim (the 背景 line he typed)
-        return ChatTurn(tool_calls=(ToolCall(
-            id="g1", name="new_goal", args={
-                "goal": goal.group(1).strip(), "words": [bg.group(1).strip()] if bg else [],
-                "notes": NOTES}),))
+        return invoke("g1", "new_goal", {
+            "goal": goal.group(1).strip(), "words": [bg.group(1).strip()] if bg else [],
+            "notes": NOTES})
     what = f"{request.purpose}/{request.subject}: {said[-60:]!r}"
     script.unscripted.append(what)
     print(f"[blocks_backend] UNSCRIPTED ASSISTANT TURN: {what}", file=sys.stderr, flush=True)

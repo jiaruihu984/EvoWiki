@@ -1,4 +1,4 @@
-"""Page revisions from materials (materials spec 2026-10-20 §7 D): start a whole-page draft.
+"""Page revisions from materials (D): start a whole-page draft.
 
 - `POST /wiki/pages/{page_id}/revise` (the assistant's tool, the Bot, tests; no page button calls
   it): a `page_revise` ledger row (`source="user"`, always ask) and the `source_revise` run that
@@ -30,7 +30,7 @@ from evowiki.service.deps import Services, check_user, current_user, get_service
 from evowiki.service.routes_sources import MSG_NOT_FOUND, _import, get_fetcher
 from evowiki.sources import store as source_store
 from evowiki.sources.fetch_url import Fetcher
-from evowiki.wikiapp.repo import PgRepo, WikiInvalid
+from evowiki.wikiapp.repo import PgRepo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.source_revise import RevisePending, revisable, start_revise
 
 Svc = Annotated[Services, Depends(get_services)]
@@ -84,6 +84,8 @@ def post_source_revise(source_id: str, body: SourceReviseIn, svc: Svc, uid: User
         src = source_store.get_source(conn, uid, source_id)
     if src is None or src.deleted_at is not None:
         raise HTTPException(404, MSG_NOT_FOUND)
+    if src.status not in ("ready", "partial"):
+        raise HTTPException(409, "资料尚未就绪，请等待解析完成后再修订。")
     page_ids = list(dict.fromkeys(body.page_ids))
     repo = PgRepo(svc.pool)
     free = []
@@ -93,7 +95,7 @@ def post_source_revise(source_id: str, body: SourceReviseIn, svc: Svc, uid: User
             free.append(pid)
         except RevisePending:
             continue                     # it has a draft already: no second one
-        except (LookupError, WikiInvalid) as e:
+        except (LookupError, WikiConflict, WikiInvalid) as e:
             # deleted / in the trash / a user note since the suggestion: the other pages still go
             log.info("source %s: page %s/%s skipped: %s", source_id, uid, pid, e)
     started = []
@@ -102,6 +104,6 @@ def post_source_revise(source_id: str, body: SourceReviseIn, svc: Svc, uid: User
             started.append(_start(svc, uid, pid, [source_id], source="bot", origin="background"))
         except RevisePending:
             continue
-        except (LookupError, WikiInvalid) as e:
+        except (LookupError, WikiConflict, WikiInvalid) as e:
             log.info("source %s: page %s/%s skipped: %s", source_id, uid, pid, e)
     return SourceReviseOut(started=started)

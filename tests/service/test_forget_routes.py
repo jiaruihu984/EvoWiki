@@ -1,5 +1,5 @@
 """GET /assistant/sessions/{id}/forget-preview, DELETE /assistant/sessions/{id}, DELETE
-/assistant/memory/{id} (memory plan Task 13) over a fake delete flow (the flow itself:
+/assistant/memory/{id} (memory plan) over a fake delete flow (the flow itself:
 tests/memory/test_forget.py). No database, no model call."""
 
 from datetime import UTC, datetime

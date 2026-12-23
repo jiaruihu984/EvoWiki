@@ -1,4 +1,4 @@
-"""Path edits and node actions in the wiki app (unified node graph plan T7, wire contract §4).
+"""Path edits and node actions in the wiki app (unified node graph plan T7, wire contract).
 
 - `save_paths` / `save_path`: the one place a path edit is stored (one PathSaved(user_edit) per
   changed path, with any events that belong in the same commit; who made each edit is on the
@@ -6,7 +6,7 @@
   assistant, Bot).
 - `commit_paths` / `commit_path_edit`: keyed edits checked (`_check`), stamped with their
   `source` and stored through `save_paths`. Every function below goes through them; the Bot's
-  weekly-review edits (`bot_edited`, B5b) store through `save_path` directly.
+  weekly-review edits (`bot_edited`) store through `save_path` directly.
 - `edit_path`: move / remove / add on a path as the user sees it (indices 0-based into the shown
   path), through `commit_path_edit`.
 - `split_row` 「拆成多页」: the row's node is split (the shared one-level split, wikiapp.node_split,
@@ -77,6 +77,7 @@ from evowiki.wikiapp.wiki_schemas import (
 )
 
 SKIP_WORDS = "你说：我会了"
+LAST_PAGE = "路径里至少要留一页"     # a path with no page left would read as done
 log = logging.getLogger(__name__)
 
 PathSource = PathBy             # who made a path edit (`PathEdit.by`)
@@ -190,13 +191,18 @@ def edited(state: WikiState, rec: PathRecord, edit: PathEditIn) -> PathRecord:
         case PathMoveIn():
             _index(items, edit.from_)
             _index(items, edit.to)
+            item = items[edit.from_]
+            if item.page is not None and rec.page_ids[stored_index(rec, item.key)] in state.trashed_pages:
+                raise WikiConflict("这一页在回收站里", code="page_trashed")
             if edit.from_ == edit.to:
                 return rec
             return _with(state.graph, rec,
-                         MoveEdit(page_key=items[edit.from_].key, to_index=edit.to))
+                         MoveEdit(page_key=item.key, to_index=edit.to))
         case PathRemoveIn():
             if edit.page_key not in {i.key for i in items}:
                 raise WikiInvalid(f"路径里没有这一页：{edit.page_key}")
+            if len(items) == 1:
+                raise WikiConflict(LAST_PAGE, code="last_page", public_message="A path needs at least one page.")
             return _with(state.graph, rec, RemoveEdit(page_key=edit.page_key))
         case PathUnremoveIn():
             return _with(state.graph, rec, UnremoveEdit(page_key=edit.page_key))
@@ -233,6 +239,11 @@ def _check(rec: PathRecord, edit: PathEdit) -> None:
         case UnreplaceEdit():
             if edit.page_key not in every - shown_keys:
                 raise WikiInvalid(f"这一页没有被拆开：{edit.page_key}")
+        case RemoveEdit():
+            if edit.page_key not in shown_keys:
+                raise WikiInvalid(f"路径里没有这一页：{edit.page_key}")
+            if shown_keys == {edit.page_key}:
+                raise WikiConflict(LAST_PAGE, code="last_page", public_message="A path needs at least one page.")
         case _:
             if edit.page_key not in shown_keys:
                 raise WikiInvalid(f"路径里没有这一页：{edit.page_key}")
@@ -285,7 +296,7 @@ def save_paths(repo: Repo, snap: Snapshot, records: Sequence[PathRecord], *, now
 def save_path(repo: Repo, snap: Snapshot, new: PathRecord, *, now: datetime, new_id: Ids,
               extra: Sequence[Callable[[Any], None]] = (), source: PathSource = "user"):
     """Commit one edited path record (`save_paths` for one record): the Bot's moves / inserts and
-    their undo (B5b) store through here, with `source="bot"`. `extra`: writes that land in the
+    their undo store through here, with `source="bot"`. `extra`: writes that land in the
     same commit. WikiConflict when the wiki moved since `snap`."""
     return save_paths(repo, snap, [new], now=now, new_id=new_id, source=source, extra=extra)
 
@@ -316,17 +327,6 @@ def commit_paths(repo: Repo, snap: Snapshot, changes: dict[str, list[PathEdit]],
     done = save_paths(repo, snap, [after[pid] for pid in changed], now=now, new_id=new_id,
                       source=source, aspect=aspect, wiki=wiki, extra=extra)
     return after, done
-
-
-def commit_path_edit(repo: Repo, user_id: str, path_id: str, edits: list[PathEdit], *,
-                     now: datetime, new_id: Ids, source: PathSource) -> PathRecord:
-    """`commit_paths` for the edits of one path. Every path edit goes through here or
-    `commit_paths` — the user's (`edit_path`), the assistant's and the Bot's (`source`). An edit
-    on a page the path does not show → WikiInvalid; unknown path or node → LookupError; a no-op
-    commits nothing. Returns the record now stored."""
-    snap = repo.load(user_id)
-    after, _ = commit_paths(repo, snap, {path_id: edits}, now=now, new_id=new_id, source=source)
-    return after[path_id]
 
 
 def _request_key(edit: PathAddIn, path_id: str) -> str:
@@ -363,7 +363,7 @@ def _edit_path_once(repo: Repo, user_id: str, path_id: str, edit: PathEditIn, *,
     if isinstance(edit, PathRetitleIn):
         return _retitle(repo, snap, rec, edit, now=now, new_id=new_id)
     if isinstance(edit, PathAddIn) and edit.node_id is None:
-        # D34: a page the learner adds is a real page: it gets a node of its own (named like the
+        # a page the learner adds is a real page: it gets a node of its own (named like the
         # title) in the same commit, so 「下一页」 / the goal's run writes it like any other row
         node = NodeRec(id=new_id("n"), name=edit.title)
         # under the block the path hangs on: else it is a stray point, grouped with whatever
@@ -400,6 +400,8 @@ def _retitle(repo: Repo, snap: Snapshot, rec: PathRecord, edit: PathRetitleIn, *
                     if w == page_id and p.page_id != edit.page_key and p.page_id in {i.key for i in shown(other)}]
             if keys:
                 changes.setdefault(pid, []).extend(RetitleEdit(page_key=k, title=edit.title) for k in keys)
+        if page_id in state.trashed_pages:
+            raise WikiConflict("这一页在回收站里")
         page = state.pages.get(page_id)
         if page is not None and page.title != edit.title:
             wiki = (WikiEvent(event_id=new_id("wev"), ts=now,
@@ -447,6 +449,8 @@ def split_row(repo: Repo, gw: CountingGateway | None, user_id: str, path_id: str
         raise WikiInvalid(f"路径里没有这一页：{page_key}")
     if not row.node_ids:
         raise WikiInvalid("这一页没有对应的点，不能拆成多页")
+    if row.page is not None and rec.page_ids[stored_index(rec, row.key)] in snap.state.trashed_pages:
+        raise WikiConflict("这一页在回收站里", code="page_trashed")
     if len(row.node_ids) > 1:
         edit = ReplaceEdit(page_key=page_key, items=_rows_for(snap.state.graph, rec, row.node_ids))
         after, done = commit_paths(repo, snap, {path_id: [edit]}, now=now, new_id=new_id,
@@ -495,6 +499,8 @@ def undo_split_row(repo: Repo, user_id: str, path_id: str, page_key: str, change
                 if i.key == page_key and i.removed), None)
     if active is None or row is None:
         raise WikiInvalid(f"这一页没有被拆开：{page_key}")
+    if any(rec.page_ids[stored_index(rec, item.page_key)] is not None for item in active.items):
+        raise WikiConflict("拆分后的页面已经开始学习，不能撤销")
     kids = {i.node_id for i in active.items}
     graph = snap.state.graph
     if change_id == ROWS_UNDO:
@@ -517,14 +523,14 @@ def undo_split_row(repo: Repo, user_id: str, path_id: str, page_key: str, change
     return PathEditOut(path=path_items(done.state, after[path_id], done.k, now))
 
 
-# --- the Bot's edits (B5b) -------------------------------------------------------------------
+# --- the Bot's edits -------------------------------------------------------------------
 
 def _touched_by_user(i) -> bool:
     return i.moved or i.removed or i.mine or bool(i.skipped_nodes)
 
 
 def bot_edited(state: WikiState, rec: PathRecord, content: dict) -> PathRecord:
-    """The record after the Bot's edit (weekly review, B5 spec §1.3): `op` "move" puts the page
+    """The record after the Bot's edit (weekly review): `op` "move" puts the page
     `page_key` right before `before_key` in the shown order; "add" inserts a page of its own for
     graph node `node_id` (title `title`) right before `before_key`. The Bot only moves and adds:
     it never touches a page the user moved, removed, added or skipped, and never adds a node the

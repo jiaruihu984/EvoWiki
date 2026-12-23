@@ -1,4 +1,4 @@
-"""The assistant's page-edit proposals go through the action ledger (spec §4): one `proposed`
+"""The assistant's page-edit proposals go through the action ledger: one `proposed`
 row per proposal, exactly-once execution with the page version checked, and the session's
 `decision` entry written by the executor whichever door the user used (assistant routes or
 参数 /wiki/bot/actions). Scripted LLM only; real Postgres."""
@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from evowiki.actions.ledger import STALE_DETAIL, ActionLedger
-from evowiki.assistant.loop import _replace_proposal
+from evowiki.assistant.loop.resumes import _replace_proposal
 from evowiki.assistant.pg_store import PgSessionStore
 from evowiki.assistant.service import AssistantService
 from evowiki.contracts.bot_settings import DEFAULT_SETTINGS, BotSettings
@@ -34,7 +34,7 @@ from tests.wikiapp.script import Script
 from tests.wikiapp.test_goal import NOW
 from tests.wikiapp.test_page import organized
 
-pytestmark = pytest.mark.usefixtures("every_skill")   # tools called without a load (stage 3)
+pytestmark = pytest.mark.usefixtures("every_skill")   # tools called without a load
 
 services = _services_fixture      # reuse the service tests' fixture (pool, seeded runtime)
 NEW_TEXT = "比均值低一个标准差。"
@@ -369,14 +369,18 @@ class _RaceExecutor:
             t.start()
             assert self.b_in.wait(10)
             out = self.real.execute(user_id, action, effect)
-            self.a_done.set()
-            t.join(10)
+            self.worker = t
             return out
         self.b_in.set()                                       # B
         assert self.a_done.wait(10)
         return self.real.execute(user_id, action, effect)
 
     def decided(self, user_id, action):
+        # The wiki write commits with the result after execute returns. B must
+        # observe that commit before A mirrors its decision into the session.
+        self.a_done.set()
+        self.worker.join(10)
+        assert not self.worker.is_alive()
         self.real.decided(user_id, action)
 
     def rejected(self, user_id, action):

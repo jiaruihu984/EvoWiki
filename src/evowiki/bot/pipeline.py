@@ -1,6 +1,6 @@
-"""Trigger pipeline (B3 spec §3): scan -> intents -> gate -> direct card / hand-off, plus the
+"""Trigger pipeline: scan -> intents -> gate -> direct card / hand-off, plus the
 sweep query. Plain functions over a psycopg pool; each operation is its own transaction and safe
-to re-run. No DBOS here (Task 6 wraps these)."""
+to re-run. No DBOS here (wraps these)."""
 
 import logging
 import re
@@ -156,9 +156,10 @@ def week_start_of(d: date) -> date:
 
 def _weekly(conn, user_id: str, slot: Slot, settings: BotSettings, facts: UserFacts, *,
             now: datetime, new_id: NewId) -> list[str]:
-    """The weekly goal review (B5 spec §1.1), inside the daily check's transaction: on the
+    """The weekly goal review, inside the daily check's transaction: on the
     review weekday or a later day of the same ISO week, once per week (a week with a snapshot
-    row is done; a week the computer was off throughout is skipped, never caught up later).
+    row is done). It looks back over the last 7 days, so after a week with the computer off the
+    next Monday's review covers that week: nothing older is caught up.
     Intents and the week's snapshot rows (`bot_goal_review`) are written together; a review card
     that meets a full day or a paused Bot waits (gate: one-shot kind) until it goes out that week."""
     d = slot.local_date
@@ -282,7 +283,7 @@ def _settings_of(pool, user_id: str) -> BotSettings:
 def dispatch(pool, trigger_id: str, *, now: datetime, new_id: NewId,
              ledger: Any = None, gateway: Any = None) -> Dispatched:
     """Gate one trigger and make its card / hand-off. `ledger` (ActionLedger): a weekly review
-    that found a weak prerequisite also re-orders the path (B5b): the ledger row is written with
+    that found a weak prerequisite also re-orders the path: the ledger row is written with
     the card in this transaction (`auto_undo` -> approved, `ask` -> proposed) and an approved row
     is executed right after it commits; a failed execution says so on the card. Without a ledger
     the card is made without any path edit."""
@@ -503,6 +504,8 @@ def undispatched(pool, *, now: datetime) -> list[tuple[str, str]]:
 
 
 def _still_deferred(row: store_bot.TriggerRow, settings: BotSettings, now: datetime) -> bool:
+    if (at := row.payload.get("retry_at")) is not None and datetime.fromisoformat(at) > now:
+        return True                                   # its work failed: not before its next try
     if row.gate_outcome != "defer" or row.gated_at is None:
         return False
     if row.gate_reason == "paused":
@@ -511,7 +514,7 @@ def _still_deferred(row: store_bot.TriggerRow, settings: BotSettings, now: datet
             and row.gated_at >= local_day_bounds(now, settings.timezone)[0])
 
 
-# --- strategy feedback -> RSI (B5c, spec 2026-10-15 §2) -------------------------------------
+# --- strategy feedback -> RSI (B5c) -------------------------------------
 
 # runner(user_id, trigger_id) -> {"status": "ran" | "busy" | "manual" | "not_due" | "unavailable", ...};
 # "ran" carries the cycle's `a` / `b` lines and `patch_ids` (service glue:
@@ -540,7 +543,7 @@ def _a_line(a: str) -> str:
 
 def _b_line(b: str) -> str:
     """The cycle's improvement-round status (`CycleResult.b`) in one line. The track-B states
-    below stay for cycle records written before RSI-B retired (2026-10-29). A harness round's line
+    below stay for cycle records written before RSI-B retired. A harness round's line
     is "harness <status> [round id]: <reason>" (`harness.round.HarnessRounds.run`); a failed
     observation of the changes in force is appended as "; observe error: …" (`teach.cycle`)."""
     b = b.split("; observe error", 1)[0]

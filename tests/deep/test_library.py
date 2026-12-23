@@ -1,4 +1,4 @@
-"""The component library (B5): register only after a passing render check, catalog text, the Postgres
+"""The component library: register only after a passing render check, catalog text, the Postgres
 store (migration 0027) and the seed file (its metadata, and the real render check when Chromium is
 installed)."""
 

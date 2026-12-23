@@ -7,7 +7,7 @@ export const BOT_KIND: Readonly<Record<string, string>> = {
 };
 /** What the user did with a suggestion (app.js REACT); `chat` kind: `已点击「<title>」`. */
 export const BOT_REACT: Readonly<Record<string, string>> = { get accepted() { return tr("wiki.bot.bot-copy.BOT_REACT.accepted.11"); }, get not_interested() { return tr("wiki.bot.bot-copy.BOT_REACT.not_interested.12"); }, get done() { return tr("wiki.bot.bot-copy.BOT_REACT.done.13"); } };
-export let BOT_REACT_NONE = tr("wiki.bot.bot-copy.BOT_REACT_NONE.14");
+let BOT_REACT_NONE = tr("wiki.bot.bot-copy.BOT_REACT_NONE.14");
 onLanguageChange(() => { BOT_REACT_NONE = tr("wiki.bot.bot-copy.BOT_REACT_NONE.14"); });
 /** The reaction line of a suggestion (REACT label; a `chat` card that was accepted names its title). */
 export function reactLabel(kind: string, status: string, title: string): string {
@@ -48,7 +48,7 @@ export const BOT_COPY = {
 export const RUNS_COPY = {
   /** The pill on a write that was taken back (app.js `r.undone`). */
   get writeUndonePill() { return tr("wiki.bot.bot-copy.RUNS_COPY.writeUndonePill.39"); },
-  /** The circled-? tooltip button's aria-label (copy guide §2). */
+  /** The circled-? tooltip button's aria-label (copy guide). */
   get why() { return tr("wiki.bot.bot-copy.RUNS_COPY.why.40"); },
   get whyLoading() { return tr("wiki.bot.bot-copy.RUNS_COPY.whyLoading.41"); },
   get whyFailed() { return tr("wiki.bot.bot-copy.RUNS_COPY.whyFailed.42"); },

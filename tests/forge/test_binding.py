@@ -2,13 +2,13 @@ from datetime import UTC, datetime
 
 import pytest
 
-from evowiki.content.models import Lang
 from evowiki.forge import undo
 from evowiki.forge.api import ForgeDeps, propose
 from evowiki.forge.binding import ForgeConverse
 from evowiki.forge.models import ForgeMisconfigured, ToolExample, ToolRequest
 from evowiki.forge.registry import promote
 from evowiki.llm.usage import Account
+from evowiki.schema import Lang
 from evowiki.store.users import UserRow, create_user
 from tests.forge.fakes import InProcessSandbox, accounted_fake
 from tests.forge.test_propose import EVI, REQ, Ids, Trace, script

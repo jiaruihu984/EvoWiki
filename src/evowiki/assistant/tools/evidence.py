@@ -1,4 +1,4 @@
-"""record_evidence (stage 3 T9, design B6.1 / Q8): the assistant records, in its own turn, a bounded
+"""record_evidence (design B6.1 / Q8): the assistant records, in its own turn, a bounded
 objective learning event this message shows — a question on a cell, 看不懂 on a section, a
 self-report — instead of a separate observer call after the answer.
 

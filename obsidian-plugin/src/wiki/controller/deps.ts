@@ -3,18 +3,20 @@ import type { BlockProgressStore } from "../evoui/progress-store";
 import type { BlockEventStore } from "../evoui/event-store";
 import type { ConnState } from "../../connection";
 import type { WikiApi } from "../api";
+import type { MemoryApi, MemoryFileOut, MemoryFilesOut } from "../memory-files";
 import type { NoteChanges } from "../writes-watcher";
 import type { EwNoticeAction } from "../../ui/ew-notice";
 import type { SourcePort } from "../sources/ports";
 import type { NoteSync } from "../note-port";
-import type { Recommendation } from "../starmap/frontier";
+import type { Recommendation } from "../graph/frontier";
 import type { DraftDecisions } from "../revise/decisions";
 import type { StartPage } from "../start-page-view";
 
 /** Reads a note's text and says which 0-based line to scroll to (null = none found: just open the note). */
 export type NoteLocator = (text: string) => number | null;
 
-export interface PageRoundMemo { pageId: string; answered: string[] }
+/** `day`: the local day it was begun on (localDayKey); a round of another day is not gone on with. */
+export interface PageRoundMemo { pageId: string; answered: string[]; day?: string }
 
 export interface WikiControllerDeps {
   noteChanges?: NoteChanges;
@@ -22,6 +24,11 @@ export interface WikiControllerDeps {
   /** Null only for demo/test wiring; real controllers always have account-scoped durable storage. */
   blockEventStore: BlockEventStore | null;
   blockProgressStore: BlockProgressStore | null;
+  /** Stable account identity and runtime generation carried onto written note snapshots. */
+  accountId?: string;
+  noteGeneration?: string;
+  /** True only while the active settings identity and account generation still match this controller's construction-time account. */
+  sameIdentity?: () => boolean;
   conn: { readonly state: ConnState; track<T>(p: Promise<T>): Promise<T>; onChange(fn: (s: ConnState) => void): () => void };
   /** null = sync disabled (demo). */
   sync: NoteSync | null;
@@ -33,8 +40,16 @@ export interface WikiControllerDeps {
   openNote: (path: string, at?: NoteLocator, frame?: boolean) => boolean;
   configured: () => boolean;               // server URL + user id set (real client); always true for the fake
   demo: boolean;
-  /** A preference or a change went through: 我的背景 is brought up to date (main.ts syncProfile); absent = not kept in step (tests). */
-  profileChanged?: () => void;
+  /** Canonical Markdown memory API (MemoryFilesClient); optional for tests/demo. */
+  memory?: MemoryApi;
+  /** Pulls `MEMORY.md` and `topics/*.md` into the Vault and returns the response; absent = direct `memory.listFiles`. */
+  syncMemoryFiles?: () => Promise<MemoryFilesOut>;
+  /** Opens `MEMORY.md` or `topics/<slug>.md` in Obsidian (syncing down first if needed). */
+  openMemoryFile?: (slug: string) => Promise<void> | void;
+  /** One edit of `MEMORY.md` (null from `edit` = nothing to change); null = not saved: a conflict waits for his answer. */
+  editMemory?: (edit: (content: string) => string | null) => Promise<MemoryFileOut | null>;
+  /** Reads legacy `我的背景.md` / `My background.md` from the Vault for one-click migration (strictly read-only). */
+  readLegacyProfile?: () => Promise<string | null>;
   /** A short Obsidian Notice (the 「⋯」 menu's 太浅了 / 有点难 results); absent = not shown. */
   notice?: (text: string) => void;
   /** A notice with buttons (the Bot's 查看 / 撤回); absent = the plain text only. */
@@ -53,6 +68,8 @@ export interface WikiControllerDeps {
   decisions?: DraftDecisions;
   /** Shows the wiki sidebar; absent = nothing to show. */
   showSidebar?: () => void;
+  /** Whether the wiki sidebar is on screen; absent = it is. */
+  sidebarShown?: () => boolean;
   /** The unfinished 「考考我这页」 round (page, cards answered), kept over a reload; absent = not kept (tests). */
   pageRoundMemo?: { load(): PageRoundMemo | null; save(m: PageRoundMemo | null): void };
   /** A page not written yet was opened (no note): its 开始生成 tab (start-page-view.ts); absent = nothing shown. */
@@ -71,8 +88,6 @@ export interface WikiControllerDeps {
    * (nothing quoted: the turn already knows the page); absent = nothing happens (tests).
    */
   assistantSendFresh?: (pageId: string, title: string, text: string) => void;
-  /** 待确认的记忆 · 处理: the 助手 tab with a new chat sent as intent resolve_memory_conflicts; absent = nothing happens (tests). */
-  resolveMemoryConflicts?: () => void;
   /** The Bot's 问助手 / chips: switch to the 助手 tab, put the text in the draft and send it; absent = nothing happens (tests). */
   assistantSend?: (text: string, page?: { pageId: string; title: string }) => void;
   /** 想学点新的's recommendations instead of the frontier of K (the dev-only demo fixture, fixtures-demo.ts); absent = computed. */
@@ -81,8 +96,6 @@ export interface WikiControllerDeps {
   openSettings?: () => void;
   /** Prompt 设置: opens the centre-pane editor of a step ("rules" = 讲解方式); absent = nothing (tests). */
   openPrompt?: (key: string) => void;
-  /** 我 in 个性化: his profile note opens. */
-  openProfile?: () => void;
   /** 参数 · 资料: the vault side (picker, bytes, originals, open); absent = no vault (tests, the demo). */
   sourcePort?: SourcePort;
 }

@@ -10,14 +10,14 @@ import pytest
 from evowiki.agent.errors import classify
 from evowiki.llm.chat import ChatMessage, ChatRequest
 from evowiki.llm.deadline import NoProgress, Progress, call_with_watchdog
-from evowiki.llm.providers import (
+from evowiki.llm.providers.base import (
     BUSY_TEXT,
     TIMEOUT_TEXT,
-    DeepSeekProvider,
     ProviderBusyError,
     ProviderTimeoutError,
     notice_error,
 )
+from evowiki.llm.providers.deepseek import DeepSeekProvider
 
 S = 60.0     # the per-purpose timeout (fake seconds)
 CHAT = ChatRequest(purpose="assistant.turn", prompt_version="a@v1", subject="s1", system="SYS",

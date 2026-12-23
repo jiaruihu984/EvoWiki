@@ -17,7 +17,7 @@ import { PURPOSE_GROUPS, type UsageOut, type UsageSettingsIn, type UsageSettings
 /** How long the read may take before 加载中 shows. */
 const LOADING_DELAY_MS = 150;
 
-export interface UsageSectionDeps { client: UsageClient; configured: () => boolean; confirmed?: () => void; deferConfirmation?: boolean }
+interface UsageSectionDeps { client: UsageClient; configured: () => boolean; confirmed?: () => void; deferConfirmation?: boolean }
 type LimitField = "daily_limit_usd" | "monthly_limit_usd";
 
 const limitText = (v: number | null): string => (v === null ? "" : String(v));
@@ -37,6 +37,14 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
     return handle;
   }
   const { client } = deps;
+  const startIdentity = typeof client.identity === "function" ? client.identity() : null;
+  const boundClient = typeof client.bound === "function" ? client.bound() : client;
+  const active = (): boolean => {
+    if (!alive) return false;
+    if (!startIdentity || typeof client.identity !== "function") return true;
+    const now = client.identity();
+    return now.baseUrl === startIdentity.baseUrl && now.userId === startIdentity.userId;
+  };
 
   const readFailed = (target: HTMLElement, e: unknown, again: () => void): void => {
     const r = el("div", "row");
@@ -62,6 +70,7 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
     const status = statusLine();
     const inputs = {} as Record<LimitField, HTMLInputElement>;
     const lines = {} as Record<LimitField, HTMLElement>;
+    const fieldSeq: Record<LimitField, number> = { daily_limit_usd: 0, monthly_limit_usd: 0 };
     for (const [f, name] of [["daily_limit_usd", () => USAGE_COPY.daily], ["monthly_limit_usd", () => USAGE_COPY.monthly]] as const) {
       const i = textInput("", name);
       i.inputMode = "decimal";
@@ -80,33 +89,40 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
     };
 
     const refreshUsage = (): void => {
-      client.usage().then((v) => { if (alive) drawSummary(summary, v); },
-        (e: unknown) => { if (alive) readFailed(summary, e, refreshUsage); });
+      if (!active()) return;
+      boundClient.usage().then((v) => { if (active()) drawSummary(summary, v); },
+        (e: unknown) => { if (active()) readFailed(summary, e, refreshUsage); });
     };
 
     /** One PATCH, queued after any in flight; on failure the reason and the field's saved value again, no retry. */
     const save = (patch: UsageSettingsIn, field: LimitField | null): void => {
+      if (!active()) return;
       saveError = null;
       inFlight++;
       confirm.disabled = true;
       setStatus(status, USAGE_COPY.saving);
-      pendingSave = pendingSave.then(() => client.patch(patch)).then((s) => {
+      const submitted = field ? { text: inputs[field].value, seq: ++fieldSeq[field] } : null;
+      const fieldUntouched = (): boolean =>
+        submitted !== null && field !== null && fieldSeq[field] === submitted.seq && inputs[field].value === submitted.text;
+      pendingSave = pendingSave.then(() => (active() ? boundClient.patch(patch) : null)).then((s) => {
+        if (s === null) return;
         settings = s;
-        if (!alive) return;
-        if (field) { inputs[field].value = limitText(s[field]); inputs[field].removeAttribute("aria-invalid"); }
+        saveError = null;
+        if (!active()) return;
+        if (fieldUntouched()) { inputs[field!].value = limitText(s[field!]); inputs[field!].removeAttribute("aria-invalid"); }
         confirm.hidden = deps.deferConfirmation === true || s.budget_confirmed;
         ewNotice(USAGE_COPY.saved);
         refreshUsage();
         if (patch.confirm_budget && s.budget_confirmed) deps.confirmed?.();
       }, (e: unknown) => {
         saveError = e instanceof Error ? e : new Error(String(e));
-        if (!alive) return;
-        if (field) inputs[field].value = limitText(settings[field]);
+        if (!active()) return;
+        if (fieldUntouched()) inputs[field!].value = limitText(settings[field!]);
         const text = e instanceof ApiError ? e.detail : errorText(e);
         setStatus(status, text);
         ewNotice(text);
       }).finally(() => {
-        if (--inFlight > 0 || !alive) return;
+        if (--inFlight > 0 || !active()) return;
         confirm.disabled = false;
         if (saveError === null) setStatus(status, "");
       });
@@ -114,6 +130,7 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
 
     for (const f of ["daily_limit_usd", "monthly_limit_usd"] as const) {
       const input = inputs[f];
+      input.addEventListener("input", () => { fieldSeq[f]++; });
       input.addEventListener("change", () => {
         const v = parseLimit(input.value);
         if (v === undefined) {
@@ -134,10 +151,11 @@ export function renderUsageSection(sec: HTMLElement, deps: UsageSectionDeps): { 
   };
 
   const load = (): void => {
+    if (!active()) return;
     // 加载中 only for a slow read: shown at once, it made the section jump on every 设置 open (the read is usually quick)
-    const slow = window.setTimeout(() => { if (alive) body.replaceChildren(el("div", "muted", () => (USAGE_COPY.loading))); }, LOADING_DELAY_MS);
-    Promise.all([client.usage(), client.settings()]).then(([u, s]) => { window.clearTimeout(slow); if (alive) drawForm(u, s); },
-      (e: unknown) => { window.clearTimeout(slow); if (alive) readFailed(body, e, load); });
+    const slow = window.setTimeout(() => { if (active()) body.replaceChildren(el("div", "muted", () => (USAGE_COPY.loading))); }, LOADING_DELAY_MS);
+    Promise.all([boundClient.usage(), boundClient.settings()]).then(([u, s]) => { window.clearTimeout(slow); if (active()) drawForm(u, s); },
+      (e: unknown) => { window.clearTimeout(slow); if (active()) readFailed(body, e, load); });
   };
   load();
   return handle;

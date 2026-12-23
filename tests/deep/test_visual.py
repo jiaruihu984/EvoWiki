@@ -13,8 +13,7 @@ from evowiki.deep.images import ImageCandidate, PreparedImage
 from evowiki.deep.render import PlaywrightChecker
 from evowiki.deep.visual import Brief, VisualFailed, VisualStep
 from evowiki.llm.chat import ChatTurn
-from evowiki.llm.gateway import ProviderOutputError
-from evowiki.llm.providers import ProviderTransientError
+from evowiki.llm.providers.base import ProviderTransientError
 from evowiki.wikiapp.refine_apply import stored_images
 
 BRIEF = Brief(block_id="net", section_id="s1", heading="度", body="度是连着的边数。", invisible="边数看不见",
@@ -170,21 +169,27 @@ def _library() -> dict[str, Any]:
 
 
 def test_the_author_may_keep_a_library_component_after_seeing_it():
-    m = Model('<design>现成的够了</design><component>{"id":"walk"}</component>', "<keep/>")
+    """a green library component skips LOOK by default (`skipped_deterministic`, 1 LLM call)."""
+    m = Model('<design>现成的够了</design><component>{"id":"walk"}</component>')
     s = step(m, Eyes())
     s.components = _library()
     got = s.draw(BRIEF)
     assert got.component == "walk" and got.block is None and got.interactive.interactive_id == "net"
+    assert got.look_status == "skipped_deterministic"
+    assert len(m.requests) == 1
     assert "walk" in m.requests[0].messages[0].text                 # it was shown the catalog
-    assert [p.kind for p in m.requests[1].messages[-2].parts] == ["image"]
 
 
 def test_the_author_may_drop_the_component_and_write_its_own():
+    """When LOOK runs on a component (e.g. look_components=True), the author may still drop it and
+    write its own app."""
     m = Model('<design>d</design><component>{"id":"walk"}</component>', reply(), reply())
     s = step(m, Eyes())
     s.components = _library()
+    s.look_components = True
     got = s.draw(BRIEF)
     assert got.component is None and got.block.block.body["kind"] == "app"
+    assert [p.kind for p in m.requests[1].messages[-2].parts] == ["image"]
 
 
 def test_with_its_own_step_the_writers_blocks_are_practice_not_pictures():
@@ -208,7 +213,6 @@ def _ws() -> Any:
     from tests.deep.fakes import PLAN
     ws = Workspace(None)
     ws.plan = RefinePlan(known="k", one_at_a_time=tuple(PLAN["one_at_a_time"]), spoken_answer=PLAN["spoken_answer"])
-    ws.visual_first = True
     ws.sections["s1"] = RefinedSection(section_id="s1", heading="度", role=SectionRole.EXPLAIN, depth="quick", cells=(),
                                        cue="度是什么？", answer="边数", body="度是 3。\n{{block:net}}")
     return ws
@@ -242,30 +246,22 @@ def test_a_section_is_drawn_once_whatever_id_is_used_and_a_change_goes_through_r
     assert "<current>" in m.requests[calls].messages[0].text and "r='18'" in ws.blocks["net"].block.body["html"]
 
 
-def test_the_visual_models_skip_stands():
-    from evowiki.deep.visual import Decision
-    ws = _ws()
-    t, m = _tool(ws)
-    ws.decisions["s1"] = Decision(False, why="只是过渡")
-    assert "不用画" in _call(t, block_id="net", section_id="s1").content and not m.requests
-
-
-def test_a_decided_picture_is_drawn_without_the_writer_asking_and_lands_at_the_end_of_its_section():
-    from evowiki.deep.visual import Decision
+def test_a_queued_picture_lands_at_the_end_of_its_section():
+    from evowiki.deep.visual import Wanted
     ws = _ws()
     ws.sections["s1"] = ws.sections["s1"].model_copy(update={"body": "度是 3。"})
     _, m = _tool(ws, reply(), reply())
-    ws.decisions["s1"] = Decision(True, invisible="i", show="s", touch="t")
+    ws.queued["s1"] = ("viz-s1", Wanted(invisible="i", show="s", touch="t"))
     told = _draw(ws)
     assert "viz-s1" in ws.blocks and ws.sections["s1"].body.endswith("{{block:viz-s1}}") and "网络" in told
     assert ws.drawn_sections["s1"] == "viz-s1" and _draw(ws) == "" and len(m.requests) == 2
 
 
 def test_a_placeholder_the_writer_left_is_used():
-    from evowiki.deep.visual import Decision
+    from evowiki.deep.visual import Wanted
     ws = _ws()
     _tool(ws, reply(), reply())
-    ws.decisions["s1"] = Decision(True, invisible="i", show="s", touch="t")
+    ws.queued["s1"] = ("net", Wanted(invisible="i", show="s", touch="t"))
     _draw(ws)
     assert "net" in ws.blocks and ws.sections["s1"].body.count("{{block:") == 1
 
@@ -273,7 +269,7 @@ def test_a_placeholder_the_writer_left_is_used():
 def test_pictures_are_drawn_side_by_side_on_the_finished_text():
     import threading
 
-    from evowiki.deep.visual import Decision
+    from evowiki.deep.visual import Wanted
     ws = _ws()
     ws.sections["s2"] = ws.sections["s1"].model_copy(update={"section_id": "s2", "body": "第二段"})
     ws.sections["s1"] = ws.sections["s1"].model_copy(update={"body": "第一段改过了"})
@@ -286,7 +282,8 @@ def test_pictures_are_drawn_side_by_side_on_the_finished_text():
             return ChatTurn(text=reply()), object()
     m = Together()
     ws.visual = step(m, Eyes())
-    ws.decisions = {"s1": Decision(True, invisible="i", show="s", touch="t"), "s2": Decision(True, invisible="i", show="s", touch="t")}
+    want = Wanted(invisible="i", show="s", touch="t")
+    ws.queued = {"s1": ("viz-s1", want), "s2": ("viz-s2", want)}
     told = []
     ws.on_change = lambda w, sid: told.append(sid)
     _draw(ws)
@@ -295,21 +292,21 @@ def test_pictures_are_drawn_side_by_side_on_the_finished_text():
 
 
 def test_a_failed_picture_leaves_the_text_and_its_placeholder_goes():
-    from evowiki.deep.visual import Decision
+    from evowiki.deep.visual import Wanted
     ws = _ws()
     _tool(ws, "没有", "还是没有")
-    ws.decisions["s1"] = Decision(True, invisible="i", show="s", touch="t")
+    ws.queued["s1"] = ("net", Wanted(invisible="i", show="s", touch="t"))
     told = _draw(ws)
     assert "没有画成" in told and "{{block:" not in ws.sections["s1"].body and "s1" in ws.failed_draws
     assert _draw(ws) == ""
 
 
 def test_a_stop_while_drawing_ends_the_run():
-    from evowiki.deep.visual import Decision
+    from evowiki.deep.visual import Wanted
     from evowiki.llm.deadline import RequestCancelled
     ws = _ws()
     _tool(ws, RequestCancelled("stop"))
-    ws.decisions["s1"] = Decision(True, invisible="i", show="s", touch="t")
+    ws.queued["s1"] = ("viz-s1", Wanted(invisible="i", show="s", touch="t"))
     with pytest.raises(RequestCancelled):
         _draw(ws)
 
@@ -339,14 +336,14 @@ def test_a_failed_revision_tried_again_carries_the_reason_too():
 
 
 def test_a_disagreement_comes_back_to_the_writer_and_a_corrected_text_is_checked_again():
-    from evowiki.deep.tools import _visual_note
+    from evowiki.deep.tools import _conflict_note
     ws = _ws()
     said = reply(extra="<conflict>正文说 3，算出 4</conflict>")
     t, _ = _tool(ws, said, said, "<conflict>还是 3 对 4</conflict>", "<ok/>")
     _call(t, block_id="net", section_id="s1", invisible="i", draw="d", touch="t")
     assert "正文说 3，算出 4" in _draw(ws) and ws.open_conflicts["s1"]
-    assert "仍然对不上" in _visual_note(ws, ws.sections["s1"]) and "还是 3 对 4" in ws.open_conflicts["s1"]
-    assert "对上了" in _visual_note(ws, ws.sections["s1"]) and not ws.open_conflicts
+    assert "仍然对不上" in _conflict_note(ws, ws.sections["s1"]) and "还是 3 对 4" in ws.open_conflicts["s1"]
+    assert "对上了" in _conflict_note(ws, ws.sections["s1"]) and not ws.open_conflicts
 
 
 def test_a_picture_that_stays_in_conflict_leaves_the_page():
@@ -357,52 +354,6 @@ def test_a_picture_that_stays_in_conflict_leaves_the_page():
     ws.open_conflicts["s1"] = "x"
     ws.drop_drawn("s1")
     assert "net" not in ws.blocks and "{{block:net}}" not in ws.sections["s1"].body and not ws.open_conflicts
-
-
-def test_each_section_gets_one_decision():
-    from evowiki.deep.tools import _visual_note
-    ws = _ws()
-    answer = "<decide>draw</decide><why>有结构</why><invisible>i</invisible><show>s</show><touch>t</touch><photos>[]</photos>"
-    _, m = _tool(ws, answer)
-    assert "配一张图" in _visual_note(ws, ws.sections["s1"]) and ws.decisions["s1"].show == "s"
-    assert _visual_note(ws, ws.sections["s1"]) == "" and len(m.requests) == 1
-
-
-def test_the_decision_sees_what_is_already_drawn_and_not_the_writers_placeholders():
-    from evowiki.deep.tools import _visual_note
-    from evowiki.deep.visual import Decision
-    ws = _ws()
-    ws.sections["s0"] = ws.sections["s1"].model_copy(update={"section_id": "s0", "heading": "前一段"})
-    ws.decisions["s0"] = Decision(True, show="一张网络图")
-    ws.sections["s1"] = ws.sections["s1"].model_copy(update={"body": "度是边数。\n{{block:net}}\n后面"})
-    _, m = _tool(ws, "<decide>skip</decide><why>画过了</why>")
-    _visual_note(ws, ws.sections["s1"])
-    said = m.requests[0].messages[0].text
-    assert "前一段：一张网络图" in said and "{{block" not in said and "后面" in said
-
-
-def test_an_unreadable_decision_goes_back_once_with_what_was_wrong():
-    from evowiki.deep.tools import _visual_note
-    ws = _ws()
-    _, m = _tool(ws, "", "<decide>skip</decide><why>字说得清</why>")
-    _visual_note(ws, ws.sections["s1"])
-    assert ws.decisions["s1"].why == "字说得清" and len(m.requests) == 2 and "<decide>" in m.requests[1].messages[-2].text
-
-
-def test_a_section_without_a_decision_is_recorded_as_not_drawn():
-    from evowiki.deep.tools import _visual_note
-    ws = _ws()
-    _tool(ws, "说不清", "还是说不清")
-    note = _visual_note(ws, ws.sections["s1"])
-    assert ws.decisions["s1"].draw is False and "没有得到判断" in note
-    assert "s1" not in [sid for sid, d in ws.decisions.items() if d.draw]
-
-
-def test_a_model_down_on_the_decision_is_recorded_the_same_way():
-    from evowiki.deep.tools import _visual_note
-    ws = _ws()
-    _tool(ws, ProviderOutputError("boom"))
-    assert "没有得到判断" in _visual_note(ws, ws.sections["s1"]) and ws.decisions["s1"].draw is False
 
 
 def test_the_text_recheck_has_its_own_purpose_so_it_does_not_count_as_a_decision():

@@ -1,4 +1,4 @@
-"""Path edits 2 (assistant-actions task 2): `commit_path_edit` + `on_path_changed` hooks, add at an
+"""Path edits 2 (assistant-actions): `commit_path_edit` + `on_path_changed` hooks, add at an
 index, 「拆成多页」 `split_row` (children rows in place, one commit, undo) on a seeded path with a
 scripted call of the shared one-level split (goals.enter, source path_row) — no real LLM."""
 
@@ -22,7 +22,6 @@ from evowiki.wikiapp.llm import require
 from evowiki.wikiapp.node_state import atomic_of
 from evowiki.wikiapp.path_edits import (
     ROWS_UNDO,
-    commit_path_edit,
     edit_path,
     off_path_changed,
     on_path_changed,
@@ -34,6 +33,7 @@ from evowiki.wikiapp.paths import next_path_page
 from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.state import replay
 from evowiki.wikiapp.wiki_schemas import PathAddIn
+from tests.wikiapp.drive import commit_path_edit
 from tests.wikiapp.script import Script
 from tests.wikiapp.split_answers import PURPOSE, keep
 from tests.wikiapp.split_answers import parts as two
@@ -92,7 +92,7 @@ def test_add_at_index_via_the_endpoint_function(env):
 
 
 def test_a_title_only_page_the_learner_adds_first_is_written_first(env):
-    """D34: 加一页 sent a title and no node; the row was shown but never stored as a page, so
+    """加一页 sent a title and no node; the row was shown but never stored as a page, so
     「下一页」 skipped it. It gets a node of its own (named like the title) in the same commit."""
     repo, ids = env
     out = edit_path(repo, "u1", PATH_ID, PathAddIn(op="add", request_id="test-3", title="我自己加的一页", to_index=0),
@@ -107,13 +107,18 @@ def test_a_title_only_page_the_learner_adds_first_is_written_first(env):
 
 
 def test_every_page_removed_and_one_added_the_path_writes_it(env):
-    """D34: delete every row, add one of your own: the path said 「这条路径的页都已经开始了」."""
+    """delete every row, add one of your own: the path said 「这条路径的页都已经开始了」."""
     from evowiki.wikiapp.paths import path_out
     from evowiki.wikiapp.wiki_schemas import PathRemoveIn
     repo, ids = env
-    for _ in range(len(shown(rec(repo)))):
+    def drop_first():
         edit_path(repo, "u1", PATH_ID, PathRemoveIn(op="remove", page_key=shown(rec(repo))[0].key), now=NOW, new_id=ids)
+    while len(shown(rec(repo))) > 1:
+        drop_first()
+    with pytest.raises(WikiConflict):        # a path with no page left would read as done
+        drop_first()
     edit_path(repo, "u1", PATH_ID, PathAddIn(op="add", request_id="test-4", title="只剩我这一页"), now=NOW, new_id=ids)
+    drop_first()
     snap = repo.load("u1")
     view = path_out(snap.state, snap.k, PATH_ID, NOW)
     assert [p.title for p in view.pages] == ["只剩我这一页"] and view.next_index is not None

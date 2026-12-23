@@ -1,8 +1,8 @@
-"""Confirming a 读懂 goal (reading-mode spec §3.4, plan stage 4 Task 3): `create_reading_goal`
+"""Confirming a 读懂 goal (plan): `create_reading_goal`
 writes the prerequisite blocks (as a learning goal's blocks: `block_goal`), a map with only them
 on top and the one material as its source, and the reading's units as planned — one commit, no
 model call (the opening diagnosis over the prerequisites only picks: stage 3 T11, the assistant
-writes its question in the chat). The invariants of §2.3 / §8.1
+writes its question in the chat). The invariants 
 (不变量, 诊断和 K): a unit is never a node (not in ConceptName, GraphSaved, a map or K); no
 「读懂《T》」 block, no 「《T》§…」 node. Scripted LLM only; the use row against the test DB."""
 
@@ -13,7 +13,6 @@ from evowiki.goals.intake import SourceToc, TocSection
 from evowiki.goals.reading import ReadingPlan, ReadingUnit, UnitSpan
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources.labels import paragraphs
-from evowiki.wikiapp import goal as goal_mod
 from evowiki.wikiapp import goal_sources
 from evowiki.wikiapp.events import (
     ConceptsNamed,
@@ -21,7 +20,9 @@ from evowiki.wikiapp.events import (
     GraphSaved,
     ReadingSaved,
 )
-from evowiki.wikiapp.goal import GOAL_IN_PROGRESS, DraftResult
+from evowiki.wikiapp.goal import blocks as goal_mod
+from evowiki.wikiapp.goal.blocks import GOAL_IN_PROGRESS
+from evowiki.wikiapp.goal.common import DraftResult, _Work
 from evowiki.wikiapp.reading import (
     MSG_PLAN_NOT_FRESH,
     MSG_PLAN_OTHER_SOURCE,
@@ -57,7 +58,7 @@ UNIT_IDS = tuple(u.unit_id for u in UNITS)
 
 @pytest.fixture
 def env(monkeypatch):
-    """create_goal_from_blocks must not be the way a 读懂 goal is made (§8.1 入口)."""
+    """create_goal_from_blocks must not be the way a 读懂 goal is made (入口)."""
     def refuse(*_a, **_k):
         raise AssertionError("a reading goal went through the learning goal flow")
     for mod in (goal_mod, goal_sources):
@@ -189,7 +190,7 @@ def test_same_goal_again_replaces_an_unstarted_reading_and_refuses_a_started_one
     started = reading.model_copy(update={"units": (
         reading.units[0].model_copy(update={"page_id": "pg_x"}), *reading.units[1:])})
     snap = repo.load("u1")
-    w = goal_mod._Work(snap, None, "u1", now=NOW, new_id=ids)
+    w = _Work(snap, None, "u1", now=NOW, new_id=ids)
     w.add(ReadingSaved(record=started, action="page_started"))
     w.commit(repo)
     with pytest.raises(WikiConflict) as exc:
@@ -205,7 +206,7 @@ def test_an_analyzed_unit_is_progress_too(env):
     reading = next(iter(state(env).readings.values()))
     seen = reading.model_copy(update={"units": (
         reading.units[0].model_copy(update={"analyzed": True}), *reading.units[1:])})
-    w = goal_mod._Work(repo.load("u1"), None, "u1", now=NOW, new_id=ids)
+    w = _Work(repo.load("u1"), None, "u1", now=NOW, new_id=ids)
     w.add(ReadingSaved(record=seen, action="unit_analyzed"))
     w.commit(repo)
     with pytest.raises(WikiConflict) as exc:
@@ -246,7 +247,7 @@ def test_on_commit_gets_the_map_and_reading(env):
 
 
 def test_understand_use_writes_the_source_use_row(pool):
-    """The commit's material write (§3.4 item 4): one `understand` use with the map as its goal,
+    """The commit's material write (item 4): one `understand` use with the map as its goal,
     through the store function goal_sources._record uses; no link."""
     from evowiki.retrieval.embed import HashingEmbedder
     from evowiki.sources import store as source_store

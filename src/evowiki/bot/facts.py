@@ -1,14 +1,16 @@
-"""Rule inputs: what the Bot's pure rules see of one user (B3 spec §3), read in one transaction.
+"""Rule inputs: what the Bot's pure rules see of one user, read in one transaction.
 
-`load_facts(conn, ...)` and `new_event_ids(conn, ...)` use the passed connection only (the
+`load_facts(conn,...)` and `new_event_ids(conn,...)` use the passed connection only (the
 pipeline calls them inside the transaction that also locks the cursor and writes intents).
 
 Adapter rules:
 - Wrong answer = an aspect `Observe` whose observation kind is quiz / check / recall and whose
   polarity is not "+", minus those the user claimed as a slip (`Claim` slip) unless a later
   `ResolveClaim` refuted the claim. A later correct answer to that question clears its earlier
-  errors. `learned` claims do not exclude it. Future, trashed and hidden evidence is excluded.
-- `question_key`: `check:{page}:{sid}` stays whole (one check per section); `review:…:{id}` and
+  errors, unless he called it a guess (`Claim` guess). A `learned` claim excludes it once
+  confirmed (an open one does not). Future, trashed and hidden evidence is excluded.
+- `question_key`: `check:{page}:{sid}` stays whole (one check per section); a section review
+  `review:{page}:{sid}:{id}` is that check's key; `review:-:-:{id}` and
   `block:…:{rid}.{i}` drop their last `:`-segment (the per-attempt id), so repeated attempts at
   one question share a key.
 - Misconception: a block quiz answer's is the `case` of the quiz question, found by reading the
@@ -155,8 +157,13 @@ def _wrong_answers(conn: Any, user_id: str, events: list, now: datetime,
         return ()
     refuted = {e.claim_event_id for e in events
                if isinstance(e, ResolveClaim) and e.outcome == "refuted"}
+    confirmed = {e.claim_event_id for e in events
+                 if isinstance(e, ResolveClaim) and e.outcome == "confirmed"}
     slipped = {e.source_event_id for e in events
-               if isinstance(e, Claim) and e.claim == "slip" and e.event_id not in refuted}
+               if isinstance(e, Claim) and e.event_id not in refuted
+               and (e.claim == "slip" or (e.claim == "learned" and e.event_id in confirmed))}
+    # a right answer he later called a guess clears nothing
+    guessed = {e.source_event_id for e in events if isinstance(e, Claim) and e.claim == "guess"}
     since = now - timedelta(days=settings.wrong_days)
     cache: dict[str, Any] = {}
     picked = {(e.cell, e.evidence_ref): e.text for e in events if isinstance(e, AddNote)}
@@ -176,7 +183,8 @@ def _wrong_answers(conn: Any, user_id: str, events: list, now: datetime,
             questions[e.event_id] = question_key(ref), misc
         key = e.observation.cell, questions[e.event_id][0]
         if e.observation.polarity == "+":
-            unresolved[key] = []
+            if e.event_id not in guessed:
+                unresolved[key] = []
         else:
             unresolved.setdefault(key, []).append(e)
     active = {e.event_id for attempts in unresolved.values() for e in attempts}
@@ -206,31 +214,7 @@ def _open_questions(conn: Any, user_id: str, opened_at: dict[str, datetime]
     # Learning records have their own evidence and lifecycle; prose statements and
     # memory_item.open_question are different inputs and never become learning here.
     learning: list[dict] = []
-    covered: set[str] = set()
-    source_pages = {row['session_id']: row['page_id'] for row in fetch_all(
-        conn, 'select session_id,page_id from assistant_session where user_id=%s', (user_id,))}
     forgotten = forgotten_words(conn, user_id)
-    for summary in dreaming.list_summaries(conn, user_id, 'anchor'):
-        # a dirty anchor serves its last version (memory/anchors.py readable); a forget empties it
-        if not summary.payload or not dreaming.sources_visible(conn, user_id, summary.sources):
-            continue
-        for item in summary.payload.get('learning', []):
-            nodes = item.get('sources', [])
-            if (item.get('state') not in ('unclear', 'understood') or not nodes
-                    or not set(nodes) <= set(summary.sources)
-                    or not all(node.startswith('turn:') for node in nodes)
-                    or not dreaming.sources_visible(conn, user_id, nodes)):
-                continue
-            sid = nodes[0][5:].split('/', 1)[0]
-            page_id = source_pages.get(sid)
-            if page_id is None:
-                continue
-            covered.update(nodes)
-            learning.append({'page_id': page_id, 'session_id': sid,
-                             'concept': item.get('concept') or item['text'],
-                             'text': item['text'], 'state': item['state'],
-                             'at': datetime.fromisoformat(item['recorded_at'])
-                                   if item.get('recorded_at') else summary.updated_at})
     rows = fetch_all(
         conn,
         "select distinct on (s.session_id) s.session_id, s.page_id, e.payload, e.occurred_at "
@@ -244,7 +228,7 @@ def _open_questions(conn: Any, user_id: str, opened_at: dict[str, datetime]
         for state in ('unclear', 'understood'):
             for item in getattr(recap.learning, state):
                 node = f"turn:{row['session_id']}/{item.evidence_id}"
-                if node in covered or not dreaming.sources_visible(conn, user_id, [node]):
+                if not dreaming.sources_visible(conn, user_id, [node]):
                     continue
                 learning.append({'page_id': row['page_id'], 'session_id': row['session_id'],
                                  'concept': item.concept, 'text': item.concept,
@@ -279,18 +263,21 @@ def _source_matches(conn: Any, user_id: str, now: datetime, upto_seq: int
         if isinstance(body, SourceMatched) and body.pages:
             out.append(SourceMatchFact(
                 event_id=s.event_id, source_id=body.source_id, title=body.title,
-                pages=tuple((p.page_id, p.title) for p in body.pages[:3])))
+                pages=tuple((p.page_id, p.title) for p in body.pages[:3]),
+                page_id=body.page_id))
     return tuple(out)
 
 
 def _hand_edits(conn: Any, user_id: str, now: datetime, upto_seq: int) -> tuple[HandEditFact, ...]:
     since = now - timedelta(days=SOURCE_MATCH_DAYS)
+    undone = {s.payload["edit_id"] for s in wiki_events_of_type(conn, user_id, ["hand_edit_undone"])
+              if s.seq <= upto_seq}
     out = []
     for s in wiki_events_of_type(conn, user_id, ["hand_edited"]):
         if s.seq > upto_seq or s.occurred_at < since:
             continue
         body = _from_row(s.event_id, s.occurred_at, s.payload).body
-        if isinstance(body, HandEdited):
+        if isinstance(body, HandEdited) and body.edit_id not in undone:
             written = tuple(c.section_id for c in body.changes if c.after_text is not None)
             if written:
                 out.append(HandEditFact(event_id=s.event_id, page_id=body.page_id, sections=written))
@@ -377,7 +364,7 @@ def load_facts(conn: Any, user_id: str, *, now: datetime, settings: BotSettings)
     due = DueReview(count=plan.due, cells=tuple(c for i in plan.items for c in i.cells),
                     first_page_id=plan.items[0].page_id if plan.items else None)
 
-    parked = bot_goals.parked(conn, user_id)          # parked goals: no goal_idle card (B5a)
+    parked = bot_goals.parked(conn, user_id)          # parked goals: no goal_idle card
     goals = tuple(g for g in _goals(state) if g.path_id not in parked)
     questions = _open_questions(conn, user_id, state.opened_at)
 

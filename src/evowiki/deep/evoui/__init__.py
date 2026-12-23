@@ -90,12 +90,6 @@ def _script_json(text: str) -> str:
     return text.replace("<", "\\u003c")          # nothing inside can close the <script> element
 
 
-def app_images(block: EvoUIBlock | dict[str, Any]) -> list[dict[str, Any]]:
-    """The images every app node of the block declares (`app.images`), in document order."""
-    d = block if isinstance(block, dict) else block.model_dump(mode="json")
-    return [im for n in node_keys(d).values() if n.get("kind") == "app" for im in n.get("images") or ()]
-
-
 _HARNESS_IMAGES = ("{image:(im)=>{const b=(window.__evouiImages||{})[im.id];if(!b)return null;"
                    "return{mime:'image/webp',bytes:Uint8Array.from(atob(b),c=>c.charCodeAt(0)).buffer};}}")
 
@@ -209,19 +203,8 @@ TIERS_RULE = """交互按四层选，从轻到重，先用前面的：
 三样都没有，就不做交互，用文字和例子讲清楚。"""
 
 
-def spec_for_prompt(max_examples: int | None = None,
-                    extra: Sequence[Mapping[str, Any]] = ()) -> str:
-    """The EvoUI format as a model reads it: spec.md plus the templates (name, when to use it and
-    the block as compact JSON); `max_examples` keeps only the first few (None: all). `extra`
-    templates (the user's H8 examples, same fields) follow the built-in ones."""
-    ts = templates() if max_examples is None else templates()[:max_examples]
-    ex = "\n\n".join(f"### {t['name']}（{t['use']}）\n{block_json(t['block'])}"
-                     for t in [*ts, *extra])
-    return f"{spec_text()}\n\n## 模板（照着结构写，内容换成这一页的）\n\n{ex}"
-
-
 # The format's prose lives in the page-writing skill (one source: skills/write-page/references/evoui,
-# design 2026-10-28 A5): core (blocks, nodes, expressions, limits) and one file per group of
+# A5): core (blocks, nodes, expressions, limits) and one file per group of
 # nodes; each group's templates are the examples.json entries with that `group`.
 GROUPS = ("chart", "quiz", "flashcard", "timeline", "reveal", "player", "practice", "app",
           "progress")

@@ -14,8 +14,9 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from evowiki.agent.catalog import SKILLS_ROOT
 from evowiki.agent.skills import load_skill
-from evowiki.deep.contracts import BlockChecker, RenderCheck
+from evowiki.deep.contracts import BlockChecker, BlockLook, RenderCheck
 from evowiki.deep.evoui import block_json
 from evowiki.deep.evoui.contracts import MAX_FALLBACK_CHARS, BlockDraft, EvoUIBlock
 from evowiki.deep.evoui.markup import MarkupError, compile_markup
@@ -25,8 +26,13 @@ from evowiki.deep.visual import (
     VISUAL_GUIDE,
     Brief,
     Drawn,
+    LookStatus,
+    LookTarget,
     VisualFailed,
+    _look_capability,
     _no_placeholders,
+    _run_vision_look,
+    _vision_review_prompt,
     tried_note,
 )
 from evowiki.goals.language import Language
@@ -35,7 +41,8 @@ from evowiki.llm.chat import ChatMessage, ChatRequest, ImagePart, ImagesNotSuppo
 from evowiki.llm.deadline import DeadlineExceeded, RequestCancelled
 from evowiki.llm.gateway import Gateway, ProviderOutputError, ProviderUnavailableError
 from evowiki.llm.models import LLMCall
-from evowiki.llm.usage import Account
+from evowiki.llm.usage import Account, ModelUnavailableError
+from evowiki.llm.usage_control import UnsupportedReasoning
 
 log = logging.getLogger("evowiki.deep.scene")
 
@@ -49,12 +56,18 @@ LOOK = ("上面是你画的图的真实渲染：依次是刚打开、改变控�
         "哪里其实只是把文字换个样子或堆读数？图上画的和教程一致吗？这个形式适合这个主题吗？字和线是不是太大、配色是不是太闹？\n"
         "<review>里写判断（需要改时写清改哪里）</review>；已经够好就只再写 <keep/>，不用重写；"
         "不够好就按原来的格式输出修改后的完整几段。")
+VISION_REVISE = (
+    "审图员查看了你刚画出的真实渲染截图，给出了以下修改意见：\n<review>{review}</review>\n"
+    "请根据这些具体修改点修改你的图示，按原来的格式输出修改后的完整几段。"
+)
 MAX_REASONS = 6
 
 
 @cache
 def system_text() -> str:
-    return load_skill("draw-scene").body + "\n\n" + VISUAL_GUIDE
+    # the markup's syntax has one text, which the chat's `show_visual` reads too
+    markup = (SKILLS_ROOT / "interact/references/evoui.md").read_text(encoding="utf-8").partition("\n")[2].strip()
+    return load_skill("draw-scene").body.replace("{markup}", markup) + "\n\n" + VISUAL_GUIDE
 
 
 def _tag(text: str, tag: str) -> str:
@@ -119,7 +132,8 @@ class SceneStep:
             return self._draw(b, extra)
         except (BudgetExceededError, RequestCancelled):
             raise
-        except (ProviderOutputError, ProviderUnavailableError, DeadlineExceeded) as exc:
+        except (ProviderOutputError, ProviderUnavailableError, DeadlineExceeded,
+                ImagesNotSupported, ModelUnavailableError, UnsupportedReasoning) as exc:
             log.warning("scene %s/%s: %s: %s", self.page_id, b.block_id, type(exc).__name__, exc)
             raise VisualFailed(f"模型没有答复（{type(exc).__name__}）") from exc
 
@@ -149,29 +163,92 @@ class SceneStep:
         if draft is None or check is None:
             raise VisualFailed(why[:400])
         design, conflict, review = _tag(turn.text, "design"), _tag(turn.text, "conflict"), ""
-        seen = self.checker.look_block(b.block_id, draft.block, ())
+        look_status: LookStatus = "skipped_deterministic"
+        skip_det = getattr(self.checker, "skip_look_deterministic", None)
+        cap: LookTarget = "primary"
+        if callable(skip_det) and skip_det():
+            seen = BlockLook()
+        else:
+            cap = _look_capability(self.gw, self.account, PURPOSE)
+            if cap in ("skipped_no_vision", "failed"):
+                look_status = cap
+                seen = BlockLook()
+            else:
+                seen = self.checker.look_block(b.block_id, draft.block, ())
         if seen.shots:
             parts = tuple(ImagePart(media_type="image/jpeg", sha256=hashlib.sha256(data.encode()).hexdigest(),
                                     data_b64=data, name=name) for name, data in seen.shots)
-            looked = [*msgs, ChatMessage(role="assistant", text=turn.text, echo=turn.echo),
-                      ChatMessage(role="user", parts=parts, text=LOOK.format(notes="\n".join(seen.notes)))]
-            try:
-                again = self._ask(looked)
-                review = _tag(again.text, "review")
-                if "<block" in again.text:
-                    d2, c2, why2 = self._version(b, again.text)
-                    if d2 is None:          # it just said what is wrong with what passed: the revision goes back once
-                        again = self._ask([*looked, ChatMessage(role="assistant", text=again.text, echo=again.echo),
-                                           ChatMessage(role="user", text=REPAIR.format(why=why2))])
+            via_vision = False
+            vis_keep = True
+            if cap == "vision":
+                look_status, review, vis_keep = _run_vision_look(
+                    self.gw,
+                    self.account,
+                    self.calls,
+                    page_id=self.page_id,
+                    block_id=b.block_id,
+                    language=self.language,
+                    prompt_version=PROMPT_VERSION,
+                    parts=parts,
+                    prompt_text=_vision_review_prompt(b, seen.notes),
+                    cancel=self.cancel,
+                )
+                via_vision = True
+            else:
+                looked = [*msgs, ChatMessage(role="assistant", text=turn.text, echo=turn.echo),
+                          ChatMessage(role="user", parts=parts, text=LOOK.format(notes="\n".join(seen.notes)))]
+                try:
+                    again = self._ask(looked)
+                    look_status = "ran"
+                    review = _tag(again.text, "review")
+                    if "<block" in again.text:
                         d2, c2, why2 = self._version(b, again.text)
-                    if d2 is not None and c2 is not None:
-                        draft, check, design = d2, c2, _tag(again.text, "design") or design
-                        conflict = _tag(again.text, "conflict") or conflict
-                    else:
-                        log.warning("scene %s/%s: the revision is dropped: %s", self.page_id, b.block_id, why2)
-            except ImagesNotSupported:
-                pass                      # a model without eyes: what passed stands
-            except (ProviderOutputError, ProviderUnavailableError, DeadlineExceeded) as exc:
-                log.warning("scene %s/%s: no look: %s", self.page_id, b.block_id, type(exc).__name__)
+                        if d2 is None:          # it just said what is wrong with what passed: the revision goes back once
+                            again = self._ask([*looked, ChatMessage(role="assistant", text=again.text, echo=again.echo),
+                                               ChatMessage(role="user", text=REPAIR.format(why=why2))])
+                            d2, c2, why2 = self._version(b, again.text)
+                        if d2 is not None and c2 is not None:
+                            draft, check, design = d2, c2, _tag(again.text, "design") or design
+                            conflict = _tag(again.text, "conflict") or conflict
+                        else:
+                            log.warning("scene %s/%s: the revision is dropped: %s", self.page_id, b.block_id, why2)
+                except ImagesNotSupported:
+                    look_status, review, vis_keep = _run_vision_look(
+                        self.gw,
+                        self.account,
+                        self.calls,
+                        page_id=self.page_id,
+                        block_id=b.block_id,
+                        language=self.language,
+                        prompt_version=PROMPT_VERSION,
+                        parts=parts,
+                        prompt_text=_vision_review_prompt(b, seen.notes),
+                        cancel=self.cancel,
+                    )
+                    via_vision = True
+                except (ProviderOutputError, ProviderUnavailableError, DeadlineExceeded) as exc:
+                    log.warning("scene %s/%s: no look: %s", self.page_id, b.block_id, type(exc).__name__)
+                    look_status = "failed"
+            if via_vision and look_status == "ran" and not vis_keep and review:
+                revise_msgs = [
+                    *msgs,
+                    ChatMessage(role="assistant", text=turn.text, echo=turn.echo),
+                    ChatMessage(role="user", text=VISION_REVISE.format(review=review)),
+                ]
+                try:
+                    revised = self._ask(revise_msgs)
+                except (ProviderOutputError, ProviderUnavailableError, DeadlineExceeded,
+                        ImagesNotSupported, ModelUnavailableError, UnsupportedReasoning) as exc:
+                    log.warning("scene %s/%s: vision-guided revision failed: %s",
+                                self.page_id, b.block_id, type(exc).__name__)
+                else:
+                    if "<block" in revised.text:
+                        d2, c2, why2 = self._version(b, revised.text)
+                        if d2 is not None and c2 is not None:
+                            draft, check, design = d2, c2, _tag(revised.text, "design") or design
+                            conflict = _tag(revised.text, "conflict") or conflict
+                        else:
+                            log.warning("scene %s/%s: vision-guided revision dropped: %s",
+                                        self.page_id, b.block_id, why2)
         return Drawn(block=draft, images=(), check=check, design=design, review=review, notes=(*notes, *seen.notes),
-                     conflict=conflict)
+                     conflict=conflict, route="scene", look_status=look_status)

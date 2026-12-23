@@ -1,23 +1,31 @@
 import pytest
 
-from evowiki.contracts import tool_names
+from evowiki.behavior import apply
+from evowiki.contracts import harness_keys, tool_names
 from evowiki.contracts.harness_keys import (
     HOOKS,
     KEY_BY_NAME,
     LOCKED_TOOLS,
     SPEC_PARTS,
-    STEPS_H10,
     TOGGLE_TOOLS,
     key_of,
     needs_approval,
 )
+from evowiki.contracts.harness_pack import EMPTY, HarnessInvalid, validate
+from evowiki.contracts.harness_steps import HookStep
+from evowiki.harness.diff import KeyOp, PackDiff, apply_diff
+from evowiki.llm.usage import AREAS
 
 NEW = (
     *(f"H3.deep.{t}" for t in TOGGLE_TOOLS["deep"]),
     *(f"H3.assistant.{t}" for t in TOGGLE_TOOLS["assistant"]),
-    "H8.deep.spec.plan", "H8.deep.spec.write", "H8.deep.evoui_examples",
+    "H8.deep.spec.write", "H8.deep.evoui_examples",
     "H9.deep.before_write", "H9.assistant.before_answer", "H11.deep.after_write",
-    *(f"H10.{s}.tier" for s in STEPS_H10), *(f"H10.{s}.thinking" for s in STEPS_H10),
+)
+RETIRED_H10 = tuple(
+    f"H10.{step}.{field}"
+    for step in ("deep.plan", "deep.write", "assistant.turn", "forge.code")
+    for field in ("tier", "thinking")
 )
 
 
@@ -31,13 +39,23 @@ def test_every_new_key_is_registered():
     assert (spec.kind, spec.options, spec.lo, spec.hi) == ("list", SPEC_PARTS, 0, len(SPEC_PARTS))
     assert KEY_BY_NAME["H9.deep.before_write"].kind == "steps"
     assert KEY_BY_NAME["H11.deep.after_write"].dim == "H11"
-    assert KEY_BY_NAME["H10.deep.write.tier"].options == ("deep", "good")
+    assert not hasattr(harness_keys, "STEPS_H10")
+    for n in RETIRED_H10:
+        assert n not in KEY_BY_NAME and key_of(n) is None, n
+        val = "good" if n.endswith(".tier") else False
+        with pytest.raises(HarnessInvalid):
+            validate(n, val)
+        with pytest.raises(HarnessInvalid):
+            apply_diff(EMPTY, PackDiff((KeyOp(n, val),)))
 
 
 def test_approval_marker():
     for n in NEW:
-        if n.split(".")[0] in ("H3", "H9", "H10", "H11"):
+        if n.split(".")[0] in ("H3", "H9", "H11"):
             assert needs_approval(n), n
+    for n in RETIRED_H10:
+        with pytest.raises(KeyError):
+            needs_approval(n)
     assert needs_approval("H8.component.x1.presets")
     assert not needs_approval("H8.component.x1.note")
     assert not needs_approval("H8.deep.evoui_examples")
@@ -81,6 +99,15 @@ def test_component_pattern_keys():
 
 
 def test_deep_tells_bad_values_from_missing_tiers_with_every_anchored_tier():
-    from evowiki.deep.agent import _EVERY_TIER
+    """R4-04: hook steps resolve onto unified 6-role areas anchored in HOOKS and mapped by apply."""
+    from evowiki.deep import agent as deep_agent
 
-    assert set(_EVERY_TIER) == {"deep", "fast", "good"}
+    assert not hasattr(deep_agent, "_EVERY_TIER")
+    for at, hook in HOOKS.items():
+        assert not hasattr(hook, "tiers"), at
+        assert hook.areas and set(hook.areas) <= set(AREAS), at
+        for area in hook.areas:
+            assert area in apply._AREA_GROUP
+            step = HookStep(at=at, kind=hook.kinds[0], area=area, tools=(),
+                            instruction="检查一下", output_to=hook.output_to, max_tool_calls=0)
+            assert step.area == area

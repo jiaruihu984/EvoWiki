@@ -1,4 +1,4 @@
-"""EvoUI v2 result events (D3/D4): every item event graded against the stored block into K or the
+"""EvoUI v2 result events: every item event graded against the stored block into K or the
 score, summaries / routes / requests into the block_result signal, resent events skipped, progress
 stored only when newer. The block is a plain dict with the node fields later tasks add (it is not
 validated here). MemoryRepo + MemoryProgressStore, no network, no LLM."""
@@ -442,7 +442,7 @@ def test_task_5b_events_from_a_validated_block(env):
 
 
 def test_route_values_compare_numbers_numerically(env):
-    """Fix round 1: a stored route value 2.0 equals the client's 2 (JavaScript has one number type), so the
+    """a stored route value 2.0 equals the client's 2 (JavaScript has one number type), so the
     post is accepted; a bool never equals a number and text never equals a number."""
     from evowiki.wikiapp.block_results import _same
     assert _same(2.0, 2) and _same(2, 2.0) and _same("a", "a")

@@ -1,5 +1,5 @@
-"""/wiki/paths/{id}/edits, /wiki/paths/{id}/replan, /wiki/nodes/{id}/want (plan T7)
-over HTTP: wire shapes (plan §4), status codes, one commit per action."""
+"""/wiki/paths/{id}/edits, /wiki/paths/{id}/replan, /wiki/nodes/{id}/want
+over HTTP: wire shapes, status codes, one commit per action."""
 
 import pytest
 
@@ -40,7 +40,7 @@ def test_edits_move_remove_add(seeded):
                                                       "node_id": "n5"})
     assert r.status_code == 200 and r.json()["path"][-1]["mine"] is True
     r = post(client, f"/wiki/paths/{PATH_ID}/edits", {"op": "add", "request_id": "api-test-2", "title": "读一篇综述"})
-    assert len(r.json()["path"][-1]["node_ids"]) == 1               # a node of its own (D34)
+    assert len(r.json()["path"][-1]["node_ids"]) == 1               # a node of its own
     got = client.get(f"/wiki/paths/{PATH_ID}", headers=H("u1")).json()
     assert [p["index"] for p in got["pages"]] == [3, 2, 4, 5]       # stored indices, shown order
 

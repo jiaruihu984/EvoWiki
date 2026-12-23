@@ -200,7 +200,7 @@ def test_review_endpoints(wiki, services):
     r = client.get("/wiki/review/today", headers=H("u1"))
     assert r.status_code == 200, r.text
     today = ReviewTodayOut.model_validate(r.json())
-    # s2's one cue covers both cells: one card (D15), not the same prompt twice
+    # s2's one cue covers both cells: one card, not the same prompt twice
     assert len(today.items) == today.due == 1 and today.limit == 10 and today.done_today == 0
     first = today.items[0]
     assert sorted(first.cells) == sorted(CELLS) and first.cell == first.cells[0]

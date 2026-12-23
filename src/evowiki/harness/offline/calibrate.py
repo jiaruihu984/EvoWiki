@@ -1,4 +1,4 @@
-"""Judge calibration (spec §4): before a judge may gate anything, measure how often it agrees with a
+"""Judge calibration: before a judge may gate anything, measure how often it agrees with a
 person on labelled pairs, how often swapping the order changes its mind, and whether it prefers the
 longer text more than the person does. The bars are anchors (only the user changes them)."""
 

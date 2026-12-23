@@ -22,9 +22,6 @@ export const whenText = (iso: string, now: Date = new Date()): string => formatW
 
 const titleOf = (a: ActivityOut): string => a.title !== "" ? a.title : a.suggestion_title ?? a.reason;
 
-/** The data-wrun / data-wcost key of a page-write row. */
-export const writeWhyKey = (run: ActivityOut): string => `w:${run.run_id ?? run.write?.page_id ?? ""}`;
-
 /** The "?" tooltip of a run; the first ask reads the chain (hover, focus or click) so the details can show. */
 function runTip(s: WikiState, a: WikiActions, key: string | null, lines: (why: WhyOut | null) => string[]): HTMLElement {
   const w = key === null ? undefined : s.bot.why[key];

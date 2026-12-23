@@ -5,6 +5,10 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { AbortedError, OfflineError } from "./errors";
 import { nodeStreamTransport, STREAM_IDLE_MS } from "./transport-node-sse";
 
+// In Obsidian the transport runs in the renderer, whose timers are window's; plain Node has no window.
+const g = globalThis as { window?: unknown };
+if (g.window === undefined) g.window = globalThis;
+
 let server: Server; let base = "";
 beforeAll(async () => {
   server = createServer((req, res) => {

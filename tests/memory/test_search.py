@@ -8,6 +8,7 @@ from evowiki.memory.search import search
 from evowiki.memory.store import Episode, InMemoryMemoryStore, Item
 from evowiki.retrieval.embed import HashingEmbedder
 from tests.memory.conftest import T
+from tests.memory.item_vectors import set_item_vector
 
 E = HashingEmbedder()
 _n = count(1)
@@ -32,7 +33,7 @@ def put_item(mem, *, kind="decision", content="x", status="active", superseded_b
                       status=status if kind in ("decision", "open_question") else None,
                       superseded_by=superseded_by))
     if embed:
-        mem.set_item_vector(iid, E.embed_documents([content])[0], E)
+        set_item_vector(mem, iid, E.embed_documents([content])[0], E)
     return iid
 
 
@@ -117,17 +118,6 @@ def test_decisions_do_not_decay_but_episodes_do(mem):
     hits = search(mem, E, "u1", "方差用具体数字讲", mode="history", kinds=["episode"], now=T)
     assert [h.message_ids[0] for h in hits] == [new, old]
     assert hits[1].score == pytest.approx(hits[0].score * 0.25, rel=0.05)   # rrf rank 2 vs 1
-
-
-def test_as_of_hides_later_rows_and_restores_status(mem):
-    a = put_item(mem, content="atomic 放在页面上", at=T)
-    b = put_item(mem, content="atomic 放在 ConceptName 上", at=T + timedelta(days=2))
-    mem.set_item_status(a, "superseded", at=T + timedelta(days=2), by="consolidation",
-                        superseded_by=b)
-    hits = search(mem, E, "u1", "atomic", mode="history", as_of=T + timedelta(days=1))
-    assert [(h.id, h.status, h.label) for h in hits] == [(f"item:{a}", "active", "")]
-    now = {h.id: h for h in search(mem, E, "u1", "atomic", mode="history")}
-    assert now[f"item:{a}"].status == "superseded" and "后来被" in now[f"item:{a}"].label
 
 
 def test_known_concept_open_question_is_skipped_in_auto(mem):

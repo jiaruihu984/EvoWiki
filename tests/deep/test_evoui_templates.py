@@ -1,16 +1,16 @@
-"""The writer's EvoUI templates (examples.json, EvoUI v2 Task 8): each one is a {name, use, block} that
+"""The writer's EvoUI templates (examples.json, EvoUI v2): each one is a {name, use, block} that
 passes both validators (Python here; the JS one also in Chromium, and in `test_evoui_parity.py`) and
 the block render check (headless Chromium, skipped saying why without it); the prompt text carries them
 in the order that `max_examples` relies on (most broadly useful first, the tier-4 app last)."""
 
 import pytest
 
-from evowiki.deep.evoui import JS_PATH, TIERS_RULE, node_keys, spec_for_prompt, templates, validate
+from evowiki.deep.evoui import JS_PATH, node_keys, templates, validate
 from evowiki.deep.evoui.contracts import EvoUIBlock
 from evowiki.deep.render import PlaywrightChecker
 
-NAMES = ["参数实验室", "闪卡", "步骤动画", "播放参数扫描", "多参数 + 大号结果", "计算器",
-         "情景切换 + 时序图", "练习翻页", "限时练习", "选择学习方式", "面积图 + 悬停读数", "时间线", "深入一点",
+NAMES = ["参数实验室", "闪卡", "步骤动画", "播放参数扫描", "计算器",
+         "情景切换 + 时序图", "练习翻页", "限时练习", "选择学习方式", "时间线", "深入一点",
          "交互小程序"]
 
 
@@ -56,36 +56,25 @@ def test_every_template_is_name_use_block_and_valid():
 
 def test_the_templates_cover_the_chatgpt_patterns():
     b = by_name()
-    # practice and 辨析 in page bodies are not multiple choice (user, 2026-12-11)
+    # practice and 辨析 in page bodies are not multiple choice (user)
     assert all(not ({"quiz", "fill-blank"} & kinds(t["block"])) for t in templates())
     assert "flashcards" in kinds(b["闪卡"])
-    assert {"player", "plot", "transition", "reveal", "celebrate", "grid"} <= kinds(b["步骤动画"])
-    sort = b["步骤动画"]                       # two algorithms side by side, one player, four input presets
-    assert sum(1 for _ in _walk(sort["body"], "plot")) == 2 and sum(1 for _ in _walk(sort["body"], "player")) == 1
-    assert [o["value"] for o in next(_walk(sort["body"], "choice"))["options"]] == ["rand", "near", "up", "down"]
+    # write_block refuses chart / plot while a visualization step exists (the default): no template draws with them
+    assert all(not ({"chart", "plot"} & kinds(t["block"])) for t in templates())
+    assert {"player", "svg", "each", "reveal"} <= kinds(b["步骤动画"])
+    assert sum(1 for _ in _walk(b["步骤动画"]["body"], "player")) == 1
     timer_badge = next(_walk(b["限时练习"]["body"], "badge"))["text"]
     assert "时间到" in timer_badge and "超时" not in timer_badge   # a bound countdown stops at its seconds
-    assert {"player", "slider", "plot", "reveal"} <= kinds(b["播放参数扫描"])
+    assert {"player", "slider", "svg"} <= kinds(b["播放参数扫描"])
     assert {"pager", "sentence", "input", "reveal"} <= kinds(b["练习翻页"])
     assert {"timer", "pager", "input"} <= kinds(b["限时练习"])
     route = next(x for x in node_keys(b["选择学习方式"]).values() if x["kind"] == "route")
     assert route["preference"] == "teaching_mode" and all(o["next"] for o in route["options"])
-    chart = next(x for x in b["面积图 + 悬停读数"]["body"]["children"] if x["kind"] == "chart")
-    assert chart["chart"] == "area" and chart["stack"] and chart["hover"] in b["面积图 + 悬停读数"]["state"]
     app = [n for n in node_keys(b["交互小程序"]).values() if n["kind"] == "app"]
     assert len(app) == 1 and "evowiki.ready()" in app[0]["html"] and "evowiki.item(" in app[0]["html"]
     assert all("app" not in kinds(t["block"]) for t in templates()[:-1])     # tier 4 only in the last one
 
 
-def test_spec_for_prompt_carries_the_templates_in_order_and_max_examples_keeps_the_first():
-    full = spec_for_prompt()
-    pos = [full.index(f"### {n}（") for n in NAMES]
-    assert pos == sorted(pos)
-    two = spec_for_prompt(2)
-    assert "### 参数实验室（" in two and "### 闪卡（" in two and "### 步骤动画（" not in two
-    assert "交互小程序" not in two.split("## 模板")[1]
-    assert "四层" in TIERS_RULE and "app" in TIERS_RULE and "fallback" in TIERS_RULE
-    assert "不要为它写 app" in full and "翻转的卡片堆" not in full     # flip cards are `flashcards`, not tier 4
 
 
 @pytest.fixture(scope="module")

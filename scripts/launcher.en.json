@@ -102,6 +102,7 @@
   "Windows 服务 {p0}（127.0.0.1:{p1}）": "Windows service {p0} (127.0.0.1:{p1})",
   "跳过": "Skipped",
   "已在运行（127.0.0.1:{p0}）": "Already running (127.0.0.1:{p0})",
+  "数据库端口 {p0} 不可用（被其他程序占用或被 Windows 保留），已改用 {p1} 并写入 {p2}": "Database port {p0} is not available (another program uses it or Windows reserved it). Now using {p1}, written to {p2}",
   "dev_db.py 启动失败：\n{p0}": "dev_db.py failed to start:\n{p0}",
   "dev_db.py 返回成功但 Postgres 没在运行；看日志 {p0}": "dev_db.py returned success but PostgreSQL is not running. Check log {p0}.",
   "{p0} 里没有 src/evowiki/store/migrate.py": "src/evowiki/store/migrate.py is missing from {p0}",
@@ -166,7 +167,8 @@
   "drain({p0}) 没有成功：{p1}": "drain({p0}) failed: {p1}",
   "读不到开关：{p0}": "Could not read switch: {p0}",
   "live 已变基到新的 master，重启监督进程以加载新代码": "live was rebased onto the new master. Restarting the supervisor to load the new code.",
-  "排空等待超过 {p0} 秒；后端仍保留且暂停新请求，请检查 status 和日志后重试 down": "Drain timed out after {p0}s. The backend remains paused for new requests. Check status and logs, then retry down.",
+  "排空等待超过 {p0} 秒；后端仍保留，已请求恢复接收新请求，请检查 status 和日志后重试 down": "Drain timed out after {p0}s. The backend is still running and was asked to resume accepting requests. Check status and logs, then retry down.",
+  "后端 {p0} 秒没有应答，按卡死处理：不再等待排空，直接结束它": "The backend has not answered for {p0}s and is treated as stuck. It is stopped without waiting for a drain.",
   "首次准备未完成，请根据上面的错误修复后重新启动": "Initial preparation did not finish. Repair the error above and restart.",
   "后端在运行，但不是本脚本从 live 启动的，监督进程不能重启它；先 down 再 up --from live": "Backend is running but was not started from live by this launcher. Run down, then up --from live.",
   "自动改动：已暂停（{p0}）；up --from live --resume 恢复": "Automatic changes paused ({p0}). Resume with up --from live --resume.",
@@ -254,5 +256,12 @@
   "第 {line} 行 {key} 缺少 =": "line {line}: {key} has no =",
   "{key} 重复出现（第 {first} 行和第 {line} 行）；删除其中一行": "{key} appears twice (lines {first} and {line}); delete one of them",
   "新数据库，{p0} 条迁移": "new database, {p0} migrations",
-  "新数据库的迁移失败：{p0}": "Migrating the new database failed: {p0}"
+  "新数据库的迁移失败：{p0}": "Migrating the new database failed: {p0}",
+  "{p0} 是其他实例的托管库或归属记录损坏；用 --vault 指定其他库": "{p0} is a managed vault of another instance, or its ownership record is damaged. Use --vault to choose another vault.",
+  "EVOWIKI_EMBED_PROVIDERS=cuda 与 EVOWIKI_SOURCE_EMBEDDER=qwen3 不能同时安装；向量模型将改用 CPU（Qwen3 仍用 GPU）": "EVOWIKI_EMBED_PROVIDERS=cuda and EVOWIKI_SOURCE_EMBEDDER=qwen3 cannot be installed together. The embedding model will use the CPU (Qwen3 still uses the GPU).",
+  "默认笔记库属于其他实例或归属记录损坏；请选择独立 EVOWIKI_VAULT": "The default vault belongs to another instance, or its ownership record is damaged. Choose an independent EVOWIKI_VAULT.",
+  "无法安全停止服务，代码保持原样；请查看上方输出后重试": "The service could not be stopped safely; the code was left unchanged. Check the output above and try again.",
+  "警告：{p0}": "Warning: {p0}",
+  "已有运行记录，但项目运行环境不完整；请先从原运行环境安全停止后端，不能覆盖正在运行的依赖": "A run record exists, but the project environment is incomplete. Stop the backend safely from its original environment first; running dependencies cannot be overwritten.",
+  "PostgreSQL 缺少 Git for Windows 运行库；请重新安装 README 链接的完整官方 Git，重新打开终端并运行 doctor。": "PostgreSQL is missing the Git for Windows runtime. Reinstall the complete official Git linked in the README, then reopen the terminal and run doctor."
 }

@@ -1,4 +1,4 @@
-"""`bot_write` in the real action ledger (assistant-actions Task 7): a page the Bot wrote is a row with
+"""`bot_write` in the real action ledger (assistant-actions): a page the Bot wrote is a row with
 its cost that can be undone (the page goes to the trash and is not written again); at the `ask`
 level the Bot proposes one 「要写 N 页」 row and one approval queues the whole batch. Postgres, a
 seeded path, runs that never start (nothing here calls a model)."""
@@ -14,7 +14,7 @@ from evowiki.contracts.bot_settings import BotSettings
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.store import bot as store
 from evowiki.wikiapp.events import PagesTrashed, WikiEvent
-from evowiki.wikiapp.goal import page_events_for
+from evowiki.wikiapp.goal.common import page_events_for
 from evowiki.wikiapp.page_flows import PageDeps
 from evowiki.wikiapp.page_run_store import MemoryPageRunStore
 from evowiki.wikiapp.page_runs import InlinePageRuns

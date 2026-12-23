@@ -7,7 +7,7 @@
 import type { AssistantController } from "./controller";
 import type { Target } from "./session-store";
 
-export type SendPage = { pageId: string; title: string };
+type SendPage = { pageId: string; title: string };
 type Port = Pick<AssistantController, "show" | "sendText" | "setDraft" | "state">;
 
 export async function sendToAssistant(a: Port, text: string, page: SendPage | undefined, lost: (text: string) => void): Promise<void> {

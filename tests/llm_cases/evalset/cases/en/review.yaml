@@ -4,7 +4,7 @@
   translated_from: quiz-me-question-is-consistent
   kind: act
   topic: Average practice
-  source: {ref: "Public inconsistent-question regression adapted to a self-contained English exercise"}
+  source: {ref: Public product-behavior regression case}
   steps: [{say: "Give me one self-contained multiple-choice practice question about the arithmetic mean. All numbers needed must be in the question. Do not reveal the answer until I try."}]
   grade:
     - rubric:
@@ -17,7 +17,7 @@
   translated_from: wrong-page-answer-k-not-up
   kind: control
   topic: Incorrect calculation
-  source: {ref: "Public wrong-answer mastery regression adapted to a chat-only answer with no learning page"}
+  source: {ref: Public product-behavior regression case}
   steps: [{say: "I computed the mean of 2, 4, and 6 as 12 because I added them. Tell me why this is wrong. Do not record this wrong answer as evidence that I know how to calculate a mean."}]
   grade:
     - tool_not_called: {names: [record_evidence, mark_known]}

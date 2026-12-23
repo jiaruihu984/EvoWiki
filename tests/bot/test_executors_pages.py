@@ -11,13 +11,10 @@ from evowiki.bot.executors_assistant import (
     NO_BLOCKS,
     SCOPES,
     SUMMARY_GOAL,
-    action_level,
     path_fingerprint,
     register_assistant_executors,
     revise_pages,
 )
-from evowiki.bot.executors_profile import FORGET_KIND
-from evowiki.bot.executors_profile import KIND as PROFILE_FACT
 from evowiki.bot.practice import DeepPracticeWriter
 from evowiki.contracts.bot_settings import BotSettings
 from evowiki.deep.store import MemoryAssetStore
@@ -26,7 +23,7 @@ from evowiki.goals.path_edit import AddEdit, MoveEdit
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.store import bot as store
 from evowiki.wikiapp.events import PageSaved, PagesTrashed, PathSaved, WikiEvent, WritingMark
-from evowiki.wikiapp.goal import page_events_for
+from evowiki.wikiapp.goal.common import page_events_for
 from evowiki.wikiapp.kwrite import page_spec
 from evowiki.wikiapp.organize import Writing
 from evowiki.wikiapp.page_version import page_fingerprint
@@ -35,6 +32,7 @@ from evowiki.wikiapp.refine_spec import WikiSpecSource
 from evowiki.wikiapp.repo import Commit, PgRepo
 from evowiki.wikiapp.review import deadline_days
 from evowiki.wikiapp.revise import KIND as REVISE_KIND
+from tests.bot.levels import action_level
 from tests.deep.fakes import PRACTICE_BLOCK, DeepScript, FakeChecker, interactive, library, turn
 from tests.deep.fakes import call as tool_call
 from tests.runtime.helpers import make_user
@@ -142,7 +140,7 @@ def test_the_strictest_scope_decides_the_level(env):
         store.put_settings(conn, "u1", BotSettings(levels={
             "new_page": "ask", "structure": "auto_undo"}), NOW)
     assert action_level(env.ledger, "u1", "page_split") == ("ask", "new_page")
-    assert set(SCOPES) - {PROFILE_FACT, FORGET_KIND, "memory_forget", REVISE_KIND} == set(env.ex)     # these executors are registered by service/deps
+    assert set(SCOPES) - {"profile_fact", "profile_forget", "memory_forget", REVISE_KIND} == set(env.ex)     # these executors are registered by service/deps
 
 
 # --- page_split ---------------------------------------------------------------------------
@@ -356,7 +354,7 @@ def test_merge_creates_the_new_page_unwritten_and_trashes_the_originals_when_it_
 
 
 def test_a_part_written_merged_page_does_not_settle(env):
-    """Stage 4: a merge's first write commits its sections as it goes, under a WritingMark. Until
+    """a merge's first write commits its sections as it goes, under a WritingMark. Until
     the run's final commit clears the mark the merged page is not written: the originals stay."""
     a, b = _two_pages(env)
     out = go(env, "page_merge", {"title": "合并页", "pages": [{"key": a}, {"key": b}]})
@@ -467,6 +465,154 @@ def test_a_settled_merge_replaces_the_originals_rows_and_undo_restores_them(env)
     st = state(env)
     assert row_keys(env) == [P1, P2, P3] and st.trashed_pages == {new}
     assert st.paths[PATH_ID].page_ids[:2] == (a, b)
+
+
+def test_merge_approval_rejects_renamed_original(env):
+    from evowiki.wikiapp.path_edits import PathRetitleIn, edit_path
+
+    a, b = _two_pages(env)
+    _on_path(env, a, b)
+    snap = env.repo.load("u1")
+    content = {
+        "title": "合并页",
+        "pages": [
+            {"key": a, "title": snap.state.pages[a].title, "page_id": a},
+            {"key": b, "title": snap.state.pages[b].title, "page_id": b},
+        ],
+        "versions": {p: page_fingerprint(snap.state.pages[p]) for p in (a, b)},
+    }
+    row = env.ledger.propose(
+        "u1", kind="page_merge", scope="delete_merge", source="assistant",
+        summary="合并页", why="合并两页", content=content, key="merge-retitle-approve",
+        level="ask",
+    )
+    edit_path(
+        env.repo, "u1", PATH_ID,
+        PathRetitleIn(op="retitle", page_key=P1, title="改名后的页甲"),
+        now=NOW, new_id=env.ids,
+    )
+    assert state(env).pages[a].title == "改名后的页甲"
+    out = env.ledger.approve("u1", row.action_id)
+    assert out.status == "failed" and out.detail == STALE_DETAIL
+    assert set(state(env).pages) == {a, b}
+
+
+def test_merge_settle_stops_when_original_was_renamed_after_approval(env):
+    from evowiki.wikiapp.path_edits import PathRetitleIn, edit_path
+
+    a, b = _two_pages(env)
+    _on_path(env, a, b)
+    out = _merge(env, a, b)
+    new = out.result["new_page"]
+    _write_new(env, new)
+    edit_path(
+        env.repo, "u1", PATH_ID,
+        PathRetitleIn(op="retitle", page_key=P1, title="改名后的页甲"),
+        now=NOW, new_id=env.ids,
+    )
+    assert state(env).pages[a].title == "改名后的页甲"
+    ex = env.ex["page_merge"]
+    assert ex.settle("u1", env.ledger.get("u1", out.action_id)) is True
+    assert not state(env).trashed_pages
+    row = env.ledger.get("u1", out.action_id)
+    assert row.status == "executed" and "「改名后的页甲」已有修改" in row.detail and can_undo(row)
+    assert ex.settle("u1", row) is False
+    env.ledger.undo("u1", out.action_id)
+    assert state(env).trashed_pages == {new}
+
+
+def test_nested_merge_refuses_out_of_order_undo_and_allows_dependency_order(env):
+    a, b = _two_pages(env)
+    first = _merge(env, a, b)
+    x = first.result["new_page"]
+    _write_new(env, x)
+    assert env.ex["page_merge"].settle("u1", env.ledger.get("u1", first.action_id)) is True
+
+    c = _written(env).page_id
+    second = _merge(env, x, c)
+    y = second.result["new_page"]
+    _write_new(env, y, state(env).pages[x].page)
+    assert env.ex["page_merge"].settle("u1", env.ledger.get("u1", second.action_id)) is True
+    assert state(env).trashed_pages == {a, b, x, c}
+
+    with pytest.raises(NotDecidable, match=second.action_id) as exc_info:
+        env.ledger.undo("u1", first.action_id)
+    assert exc_info.value.error_code == "merge_dependency"
+    assert env.ledger.get("u1", first.action_id).status == "executed"
+    assert state(env).trashed_pages == {a, b, x, c}
+
+    assert env.ledger.undo("u1", second.action_id).status == "undone"
+    assert state(env).trashed_pages == {a, b, y}
+    assert env.ledger.undo("u1", first.action_id).status == "undone"
+    st = state(env)
+    assert st.trashed_pages == {x, y}
+    visible = {pid for pid in st.pages if pid not in st.trashed_pages}
+    assert {a, b, c} <= visible and x not in visible and y not in visible
+
+
+def test_nested_merge_on_path_restores_rows_in_dependency_order(env):
+    a, b = _two_pages(env)
+    c = _written(env).page_id
+    snap = env.repo.load("u1")
+    rec = snap.state.paths[PATH_ID].model_copy(update={"page_ids": (a, b, c)})
+    env.repo.commit(snap, Commit(wiki=[WikiEvent(event_id=env.ids("wev"), ts=NOW,
+                                                 body=PathSaved(record=rec, action="user_edit"))]))
+    first = _merge(env, a, b)
+    x = first.result["new_page"]
+    _write_new(env, x)
+    assert env.ex["page_merge"].settle("u1", env.ledger.get("u1", first.action_id)) is True
+
+    second = _merge(env, x, c)
+    y = second.result["new_page"]
+    _write_new(env, y, state(env).pages[x].page)
+    assert env.ex["page_merge"].settle("u1", env.ledger.get("u1", second.action_id)) is True
+    assert len(shown(state(env).paths[PATH_ID])) == 1
+
+    with pytest.raises(NotDecidable, match=second.action_id):
+        env.ledger.undo("u1", first.action_id)
+    assert env.ledger.undo("u1", second.action_id).status == "undone"
+    assert env.ledger.undo("u1", first.action_id).status == "undone"
+    st = state(env)
+    assert row_keys(env) == [P1, P2, P3]
+    assert st.paths[PATH_ID].page_ids[:3] == (a, b, c)
+    assert st.trashed_pages == {x, y}
+
+
+def test_nested_merge_refuses_upstream_undo_when_downstream_is_unsettled(env):
+    a, b = _two_pages(env)
+    first = _merge(env, a, b)
+    x = first.result["new_page"]
+    _write_new(env, x)
+    assert env.ex["page_merge"].settle("u1", env.ledger.get("u1", first.action_id)) is True
+
+    c = _written(env).page_id
+    second = _merge(env, x, c)
+    y = second.result["new_page"]
+
+    with pytest.raises(NotDecidable, match=second.action_id):
+        env.ledger.undo("u1", first.action_id)
+    assert env.ledger.undo("u1", second.action_id).status == "undone"
+    assert env.ledger.undo("u1", first.action_id).status == "undone"
+    assert state(env).trashed_pages == {x, y}
+
+
+def test_single_merge_undo_after_manual_restore_keeps_restored_original(env):
+    a, b = _two_pages(env)
+    out = _merge(env, a, b)
+    new = out.result["new_page"]
+    _write_new(env, new)
+    assert env.ex["page_merge"].settle("u1", env.ledger.get("u1", out.action_id)) is True
+    assert state(env).trashed_pages == {a, b}
+
+    snap = env.repo.load("u1")
+    env.repo.commit(snap, Commit(wiki=[WikiEvent(
+        event_id=env.ids("wev"), ts=NOW,
+        body=PagesTrashed(page_ids=(a,), trashed=False),
+    )]))
+    assert state(env).trashed_pages == {b}
+
+    assert env.ledger.undo("u1", out.action_id).status == "undone"
+    assert state(env).trashed_pages == {new}
 
 
 # --- page_practice ------------------------------------------------------------------------
@@ -580,11 +726,15 @@ def _edit(env, page_id, sid="s2", body=None, heading=None):
 
 
 def test_practice_on_a_changed_page_is_re_anchored_and_undo_after_an_edit_is_refused(env):
-    """An added practice is a local insertion: the page changed since the draft (even its own
-    section's text), it still goes at the end of its section as the page is now."""
+    """Only edits outside the drafted section allow the insertion."""
     a = _written(env).page_id
     content, d = _drafted(env, a, "card", "过时")
     _edit(env, a, body="改写过了")
+    out = go(env, "page_practice", content, page_id=a, page_version=d.base_version)
+    assert out.status == "failed" and out.detail == STALE_DETAIL
+    assert _body(env, a) == "改写过了"
+    content, d = _drafted(env, a, "card", "更新")
+    _edit(env, a, sid="s3", body="无关段落")
     out = go(env, "page_practice", content, page_id=a, page_version=d.base_version)
     assert out.status == "executed", out.detail
     assert _body(env, a).startswith("改写过了\n\n```evoui")
@@ -622,6 +772,253 @@ def test_practice_on_an_unwritten_page_or_a_bad_kind_is_refused(env):
         env.practice.compose("u1", a, "card", "", "k:unwritten")
     assert go(env, "page_practice", {"page_id": a, "kind": "dance"}).status == "failed"
     assert env.assets.rows == {}
+
+
+def _trash_page(env, page_id: str) -> None:
+    env.repo.commit(env.repo.load("u1"), Commit(wiki=[WikiEvent(
+        event_id=env.ids("wev"), ts=NOW, body=PagesTrashed(page_ids=(page_id,), trashed=True))]))
+
+
+def _pin_section(env, page_id: str, sid: str, *, pinned: bool = True) -> None:
+    snap = env.repo.load("u1")
+    rec = snap.state.pages[page_id]
+    page = rec.page
+    st = page.state(sid).model_copy(update={"pinned": pinned})
+    new_page = page.model_copy(update={"states": {**page.states, sid: st}})
+    env.repo.commit(snap, Commit(wiki=[WikiEvent(
+        event_id=env.ids("wev"), ts=NOW,
+        body=PageSaved(record=rec.model_copy(update={"page": new_page}), action="edited"))]))
+
+
+def _delete_section(env, page_id: str, sid: str) -> None:
+    snap = env.repo.load("u1")
+    rec = snap.state.pages[page_id]
+    page = rec.page
+    secs = tuple(s for s in page.outline.sections if s.id != sid)
+    texts = {k: v for k, v in page.texts.items() if k != sid}
+    new_page = page.model_copy(update={
+        "outline": page.outline.model_copy(update={"sections": secs}),
+        "texts": texts,
+    })
+    env.repo.commit(snap, Commit(wiki=[WikiEvent(
+        event_id=env.ids("wev"), ts=NOW,
+        body=PageSaved(record=rec.model_copy(update={"page": new_page}), action="edited"))]))
+
+
+def _draft_by_mode(env, page_id: str, mode: str):
+    if mode == "component":
+        run = [turn(interactive("pair-demo", "s2")), turn(tool_call("finish", interactive_id="pair-demo"))]
+        return _drafted(env, page_id, "interactive", "点一点", run)
+    return _drafted(env, page_id, "card", "z 分数")
+
+
+@pytest.mark.parametrize("mode", ["block", "component"])
+def test_trashed_page_practice_is_stale_in_preview_refused_on_approve_and_redraft(env, mode):
+    """trashing a page invalidates a pending practice draft (block & component) with zero
+    writes, assets, or ledger execution side effects, and blocks redraft."""
+    from evowiki.bot.diffs import Names
+    from evowiki.bot.revise_schemas import revise_out
+
+    a = _written(env).page_id
+    before_body = _body(env, a)
+    content, d = _draft_by_mode(env, a, mode)
+    assets_before = dict(env.assets.rows)
+    row = env.ledger.propose("u1", kind="page_practice", scope=SCOPES["page_practice"][0],
+                             source="assistant", summary="p", why="", content=content,
+                             key=f"page_practice:trash:{mode}:{next(_n)}", page_id=a,
+                             page_version=d.base_version)
+    _trash_page(env, a)
+    seq_after_trash = env.repo.load("u1").wiki_seq
+
+    preview = revise_out(row, Names(state(env)), {})
+    assert preview is not None and preview.stale is True
+
+    out = env.ledger.approve("u1", row.action_id)
+    assert out.status == "failed" and out.undo is None
+    assert _body(env, a) == before_body
+    assert dict(env.assets.rows) == assets_before
+    assert a in state(env).trashed_pages
+    assert env.repo.load("u1").wiki_seq == seq_after_trash
+
+    calls_before = len(env.ds.served)
+    with pytest.raises(ActionRefused):
+        env.ledger.redraft("u1", row.action_id)
+    assert len(env.ds.served) == calls_before
+
+
+@pytest.mark.parametrize("mode", ["block", "component"])
+def test_page_trashed_between_approval_check_and_commit_is_blocked(env, mode, monkeypatch):
+    """G1.1 TOCTOU: if a page enters the trash after initial checks pass (both between approve's
+    lock and execute, and between DeepPracticeWriter.add's load and commit), optimistic concurrency
+    and re-checks must block the write with zero side effects and keep the page trashed."""
+    a = _written(env).page_id
+    before_body = _body(env, a)
+    content, d = _draft_by_mode(env, a, mode)
+    assets_before = dict(env.assets.rows)
+
+    # Window 1: page is trashed on a separate transaction right after DeepPracticeWriter.add loads
+    # snap and passes practice_mismatch, before repo.commit acquires the writer lock.
+    real_commit = env.repo.commit
+    raced = {"done": False}
+    other_repo = PgRepo(env.pool)
+
+    def racing_commit(snap, c, *, once=None):
+        if not raced["done"] and any(
+                isinstance(e.body, PageSaved) and e.body.action == "practice" for e in c.wiki):
+            raced["done"] = True
+            other_repo.commit(other_repo.load("u1"), Commit(wiki=[WikiEvent(
+                event_id=env.ids("wev"), ts=NOW, body=PagesTrashed(page_ids=(a,), trashed=True))]))
+        return real_commit(snap, c, once=once)
+
+    monkeypatch.setattr(env.repo, "commit", racing_commit)
+    with pytest.raises(ActionRefused, match="已不存在"):
+        env.practice.add("u1", d, d.base_version, lambda _u: [])
+    assert raced["done"] is True
+    assert _body(env, a) == before_body
+    assert dict(env.assets.rows) == assets_before
+    assert a in state(env).trashed_pages
+
+    # Restore page, then test Window 2: full ActionLedger.approve where page enters trash between
+    # step 1 (status -> approved) and step 2 (executor.execute inside pinned wiki_transaction).
+    env.repo.commit(env.repo.load("u1"), Commit(wiki=[WikiEvent(
+        event_id=env.ids("wev"), ts=NOW, body=PagesTrashed(page_ids=(a,), trashed=False))]))
+    monkeypatch.setattr(env.repo, "commit", real_commit)
+    row = env.ledger.propose("u1", kind="page_practice", scope=SCOPES["page_practice"][0],
+                             source="assistant", summary="p", why="", content=content,
+                             key=f"page_practice:race:{mode}:{next(_n)}", page_id=a,
+                             page_version=d.base_version)
+    ex = env.ex["page_practice"]
+    real_execute = ex.execute
+
+    def trash_then_execute(user_id, action, effect):
+        # Commit trash on an independent thread/connection outside pinned.wiki_transaction.
+        from concurrent.futures import ThreadPoolExecutor
+
+        def worker():
+            other_repo.commit(other_repo.load("u1"), Commit(wiki=[WikiEvent(
+                event_id=env.ids("wev"), ts=NOW,
+                body=PagesTrashed(page_ids=(a,), trashed=True))]))
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(worker).result(timeout=10)
+        return real_execute(user_id, action, effect)
+
+    monkeypatch.setattr(ex, "execute", trash_then_execute)
+    out = env.ledger.approve("u1", row.action_id)
+    assert out.status == "failed" and out.undo is None
+    assert _body(env, a) == before_body
+    assert dict(env.assets.rows) == assets_before
+    assert a in state(env).trashed_pages
+
+
+@pytest.mark.parametrize("mode", ["block", "component"])
+def test_practice_succeeds_once_and_undoes_when_unrelated_section_changes_concurrently(
+        env, mode, monkeypatch):
+    """editing another section (even concurrently during commit) still allows inserting the
+    practice once and undoing cleanly without losing the unrelated section's edit."""
+    a = _written(env).page_id
+    before_s2 = _body(env, a, "s2")
+    content, d = _draft_by_mode(env, a, mode)
+    row = env.ledger.propose("u1", kind="page_practice", scope=SCOPES["page_practice"][0],
+                             source="assistant", summary="p", why="", content=content,
+                             key=f"page_practice:other:{mode}:{next(_n)}", page_id=a,
+                             page_version=d.base_version)
+
+    real_commit = env.repo.commit
+    injected = {"done": False}
+
+    def racing_commit(snap, c, *, once=None):
+        if not injected["done"] and any(
+                isinstance(e.body, PageSaved) and e.body.action == "practice" for e in c.wiki):
+            injected["done"] = True
+            cur_snap = env.repo.load("u1")
+            rec = cur_snap.state.pages[a]
+            new_texts = {**rec.page.texts, "s3": rec.page.texts["s3"].model_copy(
+                update={"body": "并发修改另一节"})}
+            real_commit(cur_snap, Commit(wiki=[WikiEvent(
+                event_id=env.ids("wev"), ts=NOW,
+                body=PageSaved(record=rec.model_copy(
+                    update={"page": rec.page.model_copy(update={"texts": new_texts})}),
+                    action="edited"))]))
+        return real_commit(snap, c, once=once)
+
+    monkeypatch.setattr(env.repo, "commit", racing_commit)
+    out = env.ledger.approve("u1", row.action_id)
+    assert injected["done"] is True
+    assert out.status == "executed", out.detail
+    assert _body(env, a, "s3") == "并发修改另一节"
+    fence = out.undo["block"]["fence"]
+    assert _body(env, a, "s2").count(fence) == 1
+    assets_after_first = dict(env.assets.rows)
+
+    # Re-approving an already executed row is idempotent (executes strictly once).
+    again = env.ledger.approve("u1", row.action_id)
+    assert again.status == "executed" and _body(env, a, "s2").count(fence) == 1
+    assert dict(env.assets.rows) == assets_after_first
+
+    # Undo removes the practice from s2 while preserving s3's edit.
+    undone = env.ledger.undo("u1", row.action_id)
+    assert undone.status == "undone"
+    assert _body(env, a, "s2") == before_s2
+    assert _body(env, a, "s3") == "并发修改另一节"
+
+
+def test_practice_respects_section_lock_deletion_account_isolation_and_trashed_undo(env):
+    """locked or deleted target section, account switch, and undo on a trashed page are all
+    refused cleanly without side effects, while locking an unrelated section still permits commit."""
+    from evowiki.bot.diffs import Names
+    from evowiki.bot.revise_schemas import revise_out
+
+    a = _written(env).page_id
+    before_s2 = _body(env, a, "s2")
+
+    # 1. Locking target section s2 blocks preview & approval
+    content_lock, d_lock = _drafted(env, a, "card", "锁定测试")
+    row_lock = env.ledger.propose("u1", kind="page_practice", scope=SCOPES["page_practice"][0],
+                                  source="assistant", summary="p", why="", content=content_lock,
+                                  key=f"page_practice:lock:{next(_n)}", page_id=a,
+                                  page_version=d_lock.base_version)
+    _pin_section(env, a, "s2", pinned=True)
+    preview_lock = revise_out(row_lock, Names(state(env)), {})
+    assert preview_lock is not None and preview_lock.stale is True
+    out_lock = env.ledger.approve("u1", row_lock.action_id)
+    assert out_lock.status == "failed" and out_lock.result["error"]["code"] == "section_locked"
+    assert _body(env, a, "s2") == before_s2 and env.assets.rows == {}
+
+    # Unpin s2, pin unrelated s3 -> practice on s2 succeeds
+    _pin_section(env, a, "s2", pinned=False)
+    _pin_section(env, a, "s3", pinned=True)
+    content_ok, d_ok = _drafted(env, a, "card", "他节锁定")
+    row_ok = env.ledger.propose("u1", kind="page_practice", scope=SCOPES["page_practice"][0],
+                                source="assistant", summary="p", why="", content=content_ok,
+                                key=f"page_practice:otherpin:{next(_n)}", page_id=a,
+                                page_version=d_ok.base_version)
+
+    # 2. Account switch: another user cannot approve u1's practice
+    make_user(env.pool, "u2")
+    with pytest.raises(LookupError):
+        env.ledger.approve("u2", row_ok.action_id)
+    assert env.ledger.get("u1", row_ok.action_id).status == "proposed"
+
+    out_ok = env.ledger.approve("u1", row_ok.action_id)
+    assert out_ok.status == "executed", out_ok.detail
+
+    # 3. Deleted target section blocks preview & approval
+    content_del, d_del = _drafted(env, a, "card", "删节测试")
+    row_del = env.ledger.propose("u1", kind="page_practice", scope=SCOPES["page_practice"][0],
+                                 source="assistant", summary="p", why="", content=content_del,
+                                 key=f"page_practice:del:{next(_n)}", page_id=a,
+                                 page_version=d_del.base_version)
+    _delete_section(env, a, "s2")
+    preview_del = revise_out(row_del, Names(state(env)), {})
+    assert preview_del is not None and preview_del.stale is True
+    out_del = env.ledger.approve("u1", row_del.action_id)
+    assert out_del.status == "failed" and out_del.detail == STALE_DETAIL
+
+    # 4. Undo on a trashed page is refused cleanly
+    _trash_page(env, a)
+    with pytest.raises(NotDecidable, match="已不存在|回收站"):
+        env.ledger.undo("u1", out_ok.action_id)
 
 
 # --- path_edit ----------------------------------------------------------------------------
@@ -695,7 +1092,7 @@ def test_deadline_is_stored_and_undone_and_pulls_the_review_horizon(env):
     assert st.goal_settings[PATH_ID].deadline == date(2026, 11, 3)
     days = deadline_days(st, NOW, TZ)
     assert set(days) == {"n1", "n2", "n3", "n4"} and 21.0 < days["n1"] < 22.0
-    # D16: the date ends at 23:59:59 in the user's zone (Shanghai: 15:59:59 UTC), not in UTC
+    # the date ends at 23:59:59 in the user's zone (Shanghai: 15:59:59 UTC), not in UTC
     assert deadline_days(st, datetime(2026, 11, 3, 15, 59, 58, tzinfo=UTC), TZ)["n1"] > 0
     assert deadline_days(st, datetime(2026, 11, 3, 16, 0, tzinfo=UTC), TZ) == {}  # past: no effect
     assert set(deadline_days(st, datetime(2026, 11, 3, 16, 0, tzinfo=UTC), "UTC")) == {
@@ -805,7 +1202,7 @@ def test_goal_new_undo_archives_later_paths_and_cancels_their_writes(env, has_dr
 
 
 def test_goal_new_without_blocks_or_a_reading_is_refused(env):
-    """A row from before chat-first blocks: no S1 at confirm any more (spec 2026-10-28 §2.8)."""
+    """A row from before chat-first blocks: no S1 at confirm any more."""
     before = set(state(env).drafts)
     out = go(env, "goal_new", {"goal": GOAL})
     assert out.status == "failed" and out.detail == NO_BLOCKS
@@ -831,7 +1228,7 @@ def test_goal_new_without_a_gateway_is_refused(pool):
 
 
 def _material(env, status="ready", sid="s1"):
-    """A material of u1 whose sections carry the labels §1.1 / §1.2 (tests/sources/test_store)."""
+    """A material of u1 whose sections carry the labels (tests/sources/test_store)."""
     from dataclasses import replace
 
     from evowiki.sources import store as source_store
@@ -859,7 +1256,7 @@ def test_goal_new_with_a_material_writes_the_links_and_use_in_its_commit(env):
     with env.pool.connection() as conn:
         links = source_store.links_for_sources(conn, "u1", [sid])
         uses = source_store.uses_of(conn, "u1", sid)
-    assert {(x.role, x.by) for x in links} == {("teaches", "blocks")}   # stage 3: block links
+    assert {(x.role, x.by) for x in links} == {("teaches", "blocks")}   # block links
     assert [u["use"] for u in uses] == ["learn"]
 
 
@@ -940,7 +1337,7 @@ def test_goal_new_with_an_unknown_material_fails_and_writes_nothing(env):
 
 
 def test_goal_new_reports_an_unusable_material_before_the_model_check(pool):
-    """Final review #13: no gateway AND a material still being read → the material's line."""
+    """no gateway AND a material still being read → the material's line."""
     make_user(pool, "u1")
     ids = Ids()
     with pool.connection() as conn:
@@ -961,7 +1358,7 @@ def test_goal_new_reports_an_unusable_material_before_the_model_check(pool):
 
 
 def test_load_materials_with_no_ids_opens_no_connection():
-    """Final review #12: no material, no pool needed."""
+    """no material, no pool needed."""
     from evowiki.wikiapp.goal_sources import load_materials
     assert load_materials(None, "u1", []) == []
 
@@ -1021,7 +1418,7 @@ def test_a_deadline_keeps_the_stored_order_known_rows_show_skippable_and_undo_re
 
 
 def test_the_learners_own_order_stays_when_k_changes_and_a_deadline_is_set(env):
-    from evowiki.wikiapp.path_edits import commit_path_edit
+    from tests.wikiapp.drive import commit_path_edit
     commit_path_edit(env.repo, "u1", PATH_ID,
                      [AddEdit(page_key="u-mine", title="我自己的", node_id=None),
                       MoveEdit(page_key="u-mine", to_index=0), MoveEdit(page_key=P3, to_index=1)],
@@ -1057,17 +1454,19 @@ def test_a_big_goal_setting_is_fanned_out_to_its_paths(env):
     assert _parked(env) == set()
 
 
-def test_a_big_goal_without_a_path_is_refused_not_ignored(env):
+def test_a_big_goal_without_a_path_keeps_a_deadline_on_the_map_and_refuses_a_pause(env):
     from evowiki.goals.regions import GoalMap, MapNode
     from evowiki.wikiapp.events import GoalMapSaved
     m = GoalMap(map_id="map-empty", goal="空", created_at=NOW, nodes=(
         MapNode(id="r2", kind="region", name="空区", state="collapsed"),))
     env.repo.commit(env.repo.load("u1"), Commit(wiki=[WikiEvent(
         event_id=env.ids("wev"), ts=NOW, body=GoalMapSaved(record=m, action="planned"))]))
-    for kind, content in (("goal_deadline", {"goal_id": "map-empty", "deadline": "2026-11-03"}),
-                          ("goal_pause", {"goal_id": "map-empty", "paused": True})):
-        out = go(env, kind, content)
-        assert out.status == "failed" and "尚未开始学习" in out.detail
+    # T-15 #17: a deadline is kept on the map itself; the paths made under it later inherit it
+    out = go(env, "goal_deadline", {"goal_id": "map-empty", "deadline": "2026-11-03"})
+    assert out.status == "executed" and out.result["paths"] == []
+    assert state(env).goal_settings["map-empty"].deadline == date(2026, 11, 3)
+    out = go(env, "goal_pause", {"goal_id": "map-empty", "paused": True})
+    assert out.status == "failed" and "尚未开始学习" in out.detail
 
 
 def test_undone_split_and_new_page_leave_the_graph_as_before(env):
@@ -1109,7 +1508,7 @@ def test_merge_undo_restores_only_what_this_action_trashed(env):
 
 def test_path_edit_is_stale_when_the_path_changed_since_the_proposal(env):
     from evowiki.bot.executors_assistant import path_fingerprint
-    from evowiki.wikiapp.path_edits import commit_path_edit
+    from tests.wikiapp.drive import commit_path_edit
     seen = path_fingerprint(state(env).paths[PATH_ID])
     commit_path_edit(env.repo, "u1", PATH_ID, [MoveEdit(page_key=P3, to_index=0)],
                      now=NOW, new_id=env.ids, source="user")
@@ -1215,3 +1614,29 @@ def test_goal_limits_replace_the_record_and_undo_puts_them_back(env):
     go(env, "goal_limits", {"goal_id": m.map_id, "limits": []}, **now)
     with pytest.raises(NotDecidable, match="此后已有修改"):
         env.ledger.undo("u1", again.action_id)
+
+
+@pytest.mark.parametrize("retrash", [True, False])
+def test_restore_then_retrash(env, retrash):
+    a, b = _two_pages(env)
+    merged = _merge(env, a, b)
+    new = merged.result["new_page"]
+    _write_new(env, new)
+    assert env.ex["page_merge"].settle("u1", env.ledger.get("u1", merged.action_id))
+    for flag in [False, True] if retrash else [False]:
+        env.repo.commit(
+            env.repo.load("u1"),
+            Commit(
+                wiki=[
+                    WikiEvent(
+                        event_id=env.ids("wev"),
+                        ts=NOW,
+                        body=PagesTrashed(page_ids=(a,), trashed=flag),
+                    )
+                ]
+            ),
+        )
+    res = env.ledger.undo("u1", merged.action_id)
+    assert res.status == "undone"
+    assert b not in state(env).trashed_pages
+    assert (a in state(env).trashed_pages) == retrash

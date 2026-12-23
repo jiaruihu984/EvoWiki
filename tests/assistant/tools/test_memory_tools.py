@@ -15,7 +15,7 @@ from evowiki.memory.ports import MemoryPorts
 from evowiki.memory.store import Episode, InMemoryMemoryStore, Item
 from evowiki.retrieval.embed import HashingEmbedder
 
-T = datetime(2026, 10, 27, 15, 30, tzinfo=UTC)       # 2026-10-27 23:30 in Shanghai
+T = datetime(2026, 10, 27, 15, 30, tzinfo=UTC)       # 23:30 in Shanghai
 
 
 @pytest.fixture
@@ -59,7 +59,7 @@ def test_search_is_fenced_carries_ids_and_sessions(ports):
 
 def test_dates_are_his_zone(ports):
     tool = SearchMemoryTool(ports)
-    # 2026-10-27 15:30Z is 10-27 23:30 in Shanghai: in "10-27", not in "10-28"
+    # 15:30Z is 10-27 23:30 in Shanghai: in "10-27", not in "10-28"
     assert tool.run({"query": "那种讲法", "since": "2026-10-27", "until": "2026-10-27"},
                     ctx()).data["hits"]
     assert tool.run({"query": "那种讲法", "since": "2026-10-28"}, ctx()).data["hits"] == []

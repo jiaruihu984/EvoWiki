@@ -1,4 +1,4 @@
-"""The improver sees and proposes structural keys (harness RSI phase 3b, Task 5): read_pack lists
+"""The improver sees and proposes structural keys (harness RSI ): read_pack lists
 every key diff.refuse lets it change, with kind / options / approval / hook schema; propose takes
 any JSON value and hands refuse's plain reason back; the prompt is improver@v5 (was v1 text with step 5
 rewritten for the smoke check). Scripted model, fake writer: nothing reaches a real provider."""
@@ -30,7 +30,7 @@ from tests.runtime.helpers import make_user
 
 MORE = re.compile(r"\n（还有 \d+ 字，用 offset=(\d+) 接着读）$")
 KEY_ROW = re.compile(r"^- (H\d+\.[^｜]+)｜", re.MULTILINE)
-STEP = {"at": "deep.before_write", "kind": "delegate", "tier": "good", "tools": ["read_k"],
+STEP = {"at": "deep.before_write", "kind": "delegate", "area": "page", "tools": ["read_k"],
         "instruction": "先读这一段要用到的前置概念，列出学习者还不会的。",
         "output_to": "context.notes", "max_tool_calls": 3}
 NONE = mturn(tc("compose", 9, decision="none", ops=[], spec_ops=[], citations=["signal:sig1"],
@@ -64,17 +64,13 @@ def _propose(pool, *ops) -> list[str]:
 
 # --- read_pack -----------------------------------------------------------------------------------
 
-def test_read_pack_h10_lists_the_deep_tiers_with_options_and_approval(pool):
+def test_read_pack_h10_is_rejected_as_unknown_dim(pool):
     make_user(pool, "u1")
     imp = Improver(mturn(tc("read_pack", 1, dim="H10")), NONE)
     run_improver("u1", CASES, deps=deps(pool, imp))
     (text,) = imp.results[1]
-    assert "H10.deep.write.tier" in text and "deep" in text and "good" in text
-    assert "要你批准" in text
-    assert "assistant.turn" not in text and "bot.plan" not in text and "forge.code" not in text
-    assert ("- H10.deep.write.tier｜写页面使用的模型档位｜来源 默认｜现在：（未设，用默认）｜"
-            "默认：\"deep\"｜只能是 deep、good 之一｜要你批准") in text
-    assert "- H10.deep.write.thinking｜写页面启用深度思考｜来源 默认｜现在：（未设，用默认）｜默认：（没有固定值）｜true 或 false｜要你批准" in text
+    assert "H10" not in _pack(pool)
+    assert "参数不合格" in text and "'H10'" not in text
 
 
 def test_every_listed_key_is_one_refuse_lets_through(pool):
@@ -86,9 +82,9 @@ def test_every_listed_key_is_one_refuse_lets_through(pool):
         value = False if n.startswith("H3.assistant.") else None
         assert refuse(PackDiff((KeyOp(n, value),)), EMPTY, {}, defaults=defaults()) is None, n
     dims = {n.split(".")[0] for n in names}
-    assert dims == {"H1", "H2", "H3", "H4", "H5", "H8", "H9", "H10", "H11", "H12"}
-    for gone in ("H6.", "H4.forge", "H10.forge", "H12.patch", ".bot.", "zz_lookup",
-                 "H9.assistant", "H10.assistant", "H5.assistant.context_budget",
+    assert dims == {"H1", "H2", "H3", "H4", "H8", "H9", "H11", "H12"}
+    for gone in ("H6.", "H4.forge", "H10.", "H12.patch", ".bot.", "zz_lookup",
+                 "H9.assistant", "H5.assistant.context_budget",
                  "H5.assistant.top_k_pages", "H12.tool.assistant"):
         assert not any(gone in n for n in names), gone
 
@@ -96,7 +92,7 @@ def test_every_listed_key_is_one_refuse_lets_through(pool):
 def test_read_pack_lists_exactly_the_measured_assistant_keys(pool):
     """Harness 3b follow-up 3 (rule R1): the assistant keys read_pack lists are exactly those an
     assistant replay measures: H1.assistant, the built-in tools' H2 texts, H3 switch-offs, H4
-    max_tool_calls and the two H5 elide keys."""
+    max_tool_calls."""
     from evowiki.contracts.tool_names import TOOLS
     from evowiki.harness.diff import ASSISTANT_MEASURED
     text = _pack(pool)
@@ -118,7 +114,7 @@ def test_structural_rows_carry_kind_options_approval_and_the_hook_schema(pool):
     assert "- H8.deep.spec.write｜" in text and "列表，从 items、exemplar 里选 0–2 项｜自动" in text
     assert "- H8.deep.evoui_examples｜" in text and '"block": 交互块}｜自动' in text
     hook = HOOKS["deep.before_write"]
-    assert (f'"at": "deep.before_write", "kind": "delegate", "tier": fast、good、deep 之一, '
+    assert (f'"at": "deep.before_write", "kind": "delegate", "area": page、background 之一, '
             f'"tools": [从 {"、".join(hook.tools)} 里选], "instruction": 说明（最多 {HOOK_TEXT_MAX} 字）, '
             f'"output_to": "context.notes", "max_tool_calls": 0–{HOOK_MAX_TOOL_CALLS}}}｜要你批准') in text
     assert '- H11.deep.after_write｜' in text and '"kind": "self_check"' in text
@@ -137,7 +133,7 @@ def test_forged_tools_are_listed_only_when_given_and_only_for_improver_agents(po
             '默认：（没有固定值）｜{"candidate_id": "fc_…"}｜自动') in text
     # the opt-in sits under the H3 block (before H8), the record in its own H12 block at the end
     assert (text.index("H3 工具开关") < text.index("- H3.deep.check_balanced")
-            < text.index("- H8.deep.spec.plan") < text.index("- H12.tool.deep.check_balanced"))
+            < text.index("- H8.deep.spec.write") < text.index("- H12.tool.deep.check_balanced"))
     assert "zz_lookup" not in text                       # assistant is not an improver agent
     assert "H12.tool.deep.read_k" not in text         # a built-in is never a forged tool
     h12 = _pack(pool, "H12", forged={"deep": ("check_balanced",)})
@@ -184,21 +180,23 @@ def test_the_round_passes_the_library_components_to_the_improver(pool, with_libr
 # --- propose -------------------------------------------------------------------------------------
 
 def test_propose_takes_structural_values_and_hands_back_refuse_reasons(pool):
-    bad_step = {**STEP, "tier": "deep", "tools": ["write_block"]}
+    bad_step = {**STEP, "area": "page", "tools": ["write_block"]}
     preset = {"name": "二分查找", "use": "讲算法一步步怎么缩小范围时", "config": CFG}
-    ok, toggle, bad, tier, think, pre, note = _propose(
+    ok, unmeas, retired_asst, bad, tier, think, pre, note = _propose(
         pool,
         {"name": "H9.deep.before_write", "value": [STEP]},
-        {"name": "H10.assistant.turn.tier", "value": "good"},    # R1: a replay cannot measure it
+        {"name": "H5.assistant.top_k_pages", "value": 3},        # R1: a replay cannot measure it
+        {"name": "H10.assistant.turn.tier", "value": "good"},    # R4-04: retired H10 key
         {"name": "H9.deep.before_write", "value": [bad_step]},
         {"name": "H10.deep.write.tier", "value": "good"},
         {"name": "H10.deep.write.thinking", "value": True},
         {"name": "H8.component.steps-demo.presets", "value": [preset]},
         {"name": "H8.component.pair-demo.note", "value": "要让学习者亲手试配对规则时用"})
     assert ok.startswith("已记录针对性候选：1 个设置改动")
-    assert "重放无法验证该设置的效果" in toggle
+    assert "重放无法验证该设置的效果" in unmeas
+    assert "不存在该设置" in retired_asst
     assert bad == "这个改动不能用：H9.deep.before_write 第 1 步：这里不能用工具 write_block"
-    assert tier.startswith("已记录") and think.startswith("已记录")
+    assert "不存在该设置" in tier and "不存在该设置" in think
     assert pre.startswith("已记录") and note.startswith("已记录")
 
 
@@ -211,21 +209,21 @@ def test_the_op_schema_takes_any_json_value():
 
 # --- prompt --------------------------------------------------------------------------------------
 
-def test_the_prompt_is_v5_and_covers_both_agents_and_code(pool):
+def test_the_prompt_is_v7_and_covers_all_agents_and_code(pool):
     p = improver_prompt
-    assert p.PROMPT_VERSION == "improver@v6" and p.PURPOSE == "rsi.h.improve"
-    for word in ("陪读助手", "写页面", "propose_patch", "评测集", "某一条记忆", "H10", "只是数据"):
+    assert p.PROMPT_VERSION == "improver@v8" and p.PURPOSE == "rsi.h.improve"
+    for word in ("陪读助手", "写页面", "路径规划", "六角色", "propose_patch", "评测集", "某一条记忆", "只是数据"):
         assert word in p.SYSTEM, word
-    for absent in ("deepseek", "anthropic", "claude", "sonnet", "opus"):
-        assert absent not in p.SYSTEM.lower(), absent
+    for absent in ("deepseek", "anthropic", "claude", "sonnet", "opus", "H10"):
+        assert absent not in p.SYSTEM.lower() and absent not in p.SYSTEM, absent
     make_user(pool, "u1")
     imp = Improver(NONE)
     run_improver("u1", CASES, deps=deps(pool, imp))
     req = imp.requests[0]
-    assert req.system == p.SYSTEM and req.prompt_version == "improver@v6"
+    assert req.system == p.SYSTEM and req.prompt_version == "improver@v8"
     (pack_tool,) = [t for t in req.tools if t.name == "read_pack"]
     assert pack_tool.parameters["properties"]["dim"]["enum"] == [
-        "H1", "H2", "H3", "H4", "H5", "H7", "H8", "H9", "H10", "H11", "H12"]
+        "H1", "H2", "H3", "H4", "H7", "H8", "H9", "H11", "H12"]
 
 
 def test_read_pack_lists_the_materials_tools_with_their_default_texts(pool):

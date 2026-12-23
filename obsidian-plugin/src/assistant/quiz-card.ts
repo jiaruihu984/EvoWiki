@@ -10,7 +10,7 @@ import { checkSvg } from "../ui/svg";
 import { bandOf, pointRight, type QuizState } from "./card-state";
 import { QUIZ_COPY as T } from "./copy";
 
-export interface QuizCardHooks {
+interface QuizCardHooks {
   /** `choice`: the option index, -1 = 不知道. */
   answer: (quizId: string, choice: number) => void;
   next: (quizId: string) => void;

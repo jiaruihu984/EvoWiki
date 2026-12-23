@@ -1,8 +1,8 @@
-"""One-time relayout of a graph placed by an older layout (bug 2026-10-15: graphs migrated with the
+"""One-time relayout of a graph placed by an older layout (bug: graphs migrated with the
 first `place_missing` sat in one blob around the centre, unrelated topics interleaved, so the 知识图谱
 page drew every group title on top of each other).
 
-Positions are stored and never move afterwards (spec §4); a graph whose positions came from an
+Positions are stored and never move afterwards; a graph whose positions came from an
 older layout (`WikiState.graph_layout` < `nodes.place.LAYOUT_VERSION`) is laid out again ONCE with
 `nodes.place.relayout` and the result recorded as `GraphSaved(action="relayout",
 layout=LAYOUT_VERSION)`: the event log says when and why every position changed, replay gives the
@@ -14,7 +14,7 @@ it is never relaid. Nothing else changes: nodes, relations, the change log and n
 left to the next read; positions are only display, so any failure leaves the stored graph as it was
 and the caller serves it (logged).
 
-The map does not depend on the window (2026-11-04): world coordinates, stored on the nodes, the same for 知识图谱, 学点新的 and 今天's
+The map does not depend on the window: world coordinates, stored on the nodes, the same for 知识图谱, 学点新的 and 今天's
 thumbnail; a view only moves its camera. It does change with the data: position = f(data, previous positions). When the set of top groups
 changes (a goal added, a cluster changed) `arrange` runs once, on the graph read that first sees it, and stores the result (GraphSaved, so
 a reload replays the same map): each top group is a rigid picture; its place comes from stress majorization towards distances given by its

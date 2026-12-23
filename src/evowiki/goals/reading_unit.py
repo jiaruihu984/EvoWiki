@@ -1,12 +1,12 @@
-"""「看这一段」 (reading-mode spec §3.5): when the learner enters a unit of a 读懂 goal that is not
+"""「看这一段」: when the learner enters a unit of a 读懂 goal that is not
 analyzed yet, ONE call (purpose `goals.reading.unit`, reading-unit@v1, step 「看这一段讲什么」)
 reads the unit's own text and says what it explains (`teaches`), what it uses without explaining
 (`uses`: the goal's prerequisite blocks, existing nodes, or a prerequisite found now) and what the
 page should explain closely (`focus`).
 
-Only 「怎么做」 is in the prompt (§11: the text moves into a read-paper skill later); what each
+Only 「怎么做」 is in the prompt (the text moves into a read-paper skill later); what each
 field holds is the schema's (`_UnitOut`, strict: a malformed field fails the call in the model
-step). Code checks what code can (§2.3), then asks once more with the problems, then IntakeError
+step). Code checks what code can, then asks once more with the problems, then IntakeError
 (nothing written, the unit stays unanalyzed): at least one teaches; every `existing_id` the wiki
 has, every `block` one of the goal's prerequisite blocks; teaches unique across the reading's
 units (a point an earlier unit teaches is a use here); teaches ∩ uses = ∅; a teaches point is
@@ -16,7 +16,7 @@ use, a point both taught and used here stays taught. Names are
 compared normalized (`norm_name`), as `wikiapp.goal._block_ids` resolves a new name — so a name
 that passes here resolves to an id no other unit teaches. Pure: the LLM is injected."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -87,7 +87,7 @@ class UnitInput:
     """What the 「看这一段」 call reads. `text`: the unit's own text (`SourceExcerpts.for_spans`;
     a summary when it is too long), already joined; `units`: every unit of the reading in order;
     `order`: this one's; `blocks`: the goal's prerequisites (id, name): every node of its map,
-    an entered block's parts too (a point on the map is never taught, §2.3);
+    an entered block's parts too (a point on the map is never taught);
     `taught`: what the reading's other units teach (id → name); the existing graph as S1 sees it
     (`existing`, `annotations`: K's evidence, `topics`, `graph_relations`)."""
 
@@ -102,6 +102,7 @@ class UnitInput:
     topics: Sequence[TopicRef] = ()
     graph_relations: Sequence[IntakeRelation] = ()
     language: Language = "zh"
+    shown: Collection[str] | None = None        # the existing nodes that get a row (None: all)
 
 
 @dataclass(frozen=True)
@@ -127,7 +128,7 @@ class UnitAnalysis:
 # --- prompt -----------------------------------------------------------------------------------
 
 # How to read one unit (step 「看这一段讲什么」, marked so the 参数 tab can edit it). Only how to do
-# it (spec §11); the fields are explained in the schema.
+# it; the fields are explained in the schema.
 UNIT_GUIDE = """⟦g:reading_unit⟧- 只看这一段原文本身：它讲清楚了哪些知识点（通常是这篇自己的方法、模型、结论里的概念），用到了哪些它没有讲的知识点。
 - 前面的段已经讲过的点，这一段再用到时算用到，不算讲清楚。
 - 用到的点是这个目标的前置块或图谱里已有的节点时，指向它；都不是时才算新发现的前置，只列这一段真正离不开的。
@@ -158,7 +159,8 @@ def unit_prompt(inp: UnitInput, problems: Sequence[str] = ()) -> str:
     blocks, the existing graph with K's evidence (only when the wiki has nodes), the guide;
     `problems`: why the last answer could not be used."""
     refs = _refs(inp.existing, inp.topics)
-    rows = "\n".join(_known_rows(refs, inp.annotations, inp.topics, inp.graph_relations))
+    rows = "\n".join(_known_rows(refs, inp.annotations, inp.topics, inp.graph_relations,
+                                 inp.shown))
     return UNIT_PROMPT.format(
         title=inp.title, order=inp.order,
         units="\n".join(_row(u, inp.order) for u in inp.units),
@@ -168,7 +170,7 @@ def unit_prompt(inp: UnitInput, problems: Sequence[str] = ()) -> str:
         language_rule=language_rule(inp.language))
 
 
-# --- parsing and the checks code can do (§2.3) ------------------------------------------------
+# --- parsing and the checks code can do ------------------------------------------------
 
 def _parse(out: _UnitOut, inp: UnitInput) -> tuple[UnitAnalysis | None, list[str]]:
     known = {c.id: c.name for c in _refs(inp.existing, inp.topics)}

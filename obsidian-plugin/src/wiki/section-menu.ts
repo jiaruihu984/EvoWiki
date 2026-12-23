@@ -2,7 +2,7 @@ import { localizedAttribute } from "../i18n/index";
 /**
  * The 「⋯」 menu next to a section heading in a wiki note (Reading view and Live Preview; section-menu-view.ts draws it).
  * Pure logic: which `##` lines of a note are page sections, which section of the controller's open page a heading is
- * (R4.1: by heading text, same-name headings in order; no match → no menu), and what the menu offers. The actions are
+ * (by heading text, same-name headings in order; no match → no menu), and what the menu offers. The actions are
  * the controller's own section actions, the ones the sidebar used to call.
  */
 import { el } from "../ui/ew";
@@ -25,7 +25,7 @@ import type { ResultNote, WikiState } from "./state";
 export interface HeadingRef { pageId: string; heading: string; ordinal: number }
 
 /** The `##` headings of a wiki note, by 0-based line number. */
-export interface NoteHeadings { pageId: string; byLine: Map<number, HeadingRef> }
+interface NoteHeadings { pageId: string; byLine: Map<number, HeadingRef> }
 
 const H2 = /^## +(.*?)[ \t]*$/;
 
@@ -80,7 +80,7 @@ export function docHeadings(doc: { toString(): string }): NoteHeadings | null {
 }
 
 /** A cheap first look: only a text with a START line can be a wiki note (the editor asks for every open note). */
-export const mayBeWikiNote = (text: string): boolean => text.includes(WIKI_START);
+const mayBeWikiNote = (text: string): boolean => text.includes(WIKI_START);
 
 function parse(text: string): NoteHeadings | null {
   const p = parseWikiFile(text);
@@ -107,7 +107,8 @@ function pageHeadings(page: PageOut): Map<string, string | null> {
   const own = new Map<number, string>();
   for (const x of input.sections) {
     const chunk = sectionLines(input.pageId, x).join("\n").split("\n");
-    if ((x.role === "explain" || x.role === "compare" || x.role === "recap") && !x.folded) own.set(lines.length, x.id);
+    // A 一行带过 section with several paragraphs (or a fence) is written under its own `##` too.
+    if (x.role !== "organizer" && x.role !== "check" && !x.folded && chunk[0]?.startsWith("## ")) own.set(lines.length, x.id);
     lines.push(...chunk);
   }
   const out = new Map<string, string | null>();
@@ -118,7 +119,7 @@ function pageHeadings(page: PageOut): Map<string, string | null> {
 const pageCache = new WeakMap<PageOut, Map<string, string | null>>();
 
 /**
- * R4.1: the section of the controller's open page that `ref` names. The note's ordinal-th `## T` is mapped to the
+ * the section of the controller's open page that `ref` names. The note's ordinal-th `## T` is mapped to the
  * ordinal-th `## T` of the block written from the current page, and counts only when that line is a section's own
  * heading (never a `##` inside a section's text). Null when the open page is another one (or none), or nothing matches.
  */
@@ -143,9 +144,9 @@ export function menuKey(s: WikiState): string {
     p.page.sections.map((x) => [x.id, x.heading, x.role, x.folded, x.body.trim() === "" ? 0 : x.body])]);
 }
 
-export type SectionAction = "know" | "unknow" | "dont" | "pin";
+type SectionAction = "know" | "unknow" | "dont" | "pin";
 /** Where an entry sits in the menu (app.js sectionMenu): marks, then the lock entry, a separator between. */
-export type MenuGroup = "mark" | "more";
+type MenuGroup = "mark" | "more";
 /** `hint`: why a disabled entry is off, when the user can fix it (the view appends it to the title; a Menu has no tooltip). */
 export interface MenuEntry { action: SectionAction; title: string; disabled: boolean; group: MenuGroup; hint?: string }
 
@@ -204,7 +205,7 @@ export function knownMenu(s: WikiState, ref: KnownRef): { sid: string; entries: 
 }
 
 /** What the menu calls: WikiController satisfies it. */
-export interface SectionActions {
+interface SectionActions {
   know(sid: string): unknown;
   /** 取消已掌握: the folded section is unfolded by hand. */
   toggleFold(sid: string): unknown;
@@ -273,7 +274,7 @@ export function menuButton(ref: HeadingRef, hub: SectionHub, open: OpenMenu): HT
  * What a section heading shows besides its text (app.js sectionEl): the tags, the 「⋯」 button, 「正在写…」. `revised`: the
  * confirmed materials draft changed this section (app.js `s.tag` 已更新, gone again with 撤销).
  */
-export interface HeadingView { tag: boolean; revised: boolean; pin: boolean; menu: boolean }
+interface HeadingView { tag: boolean; revised: boolean; pin: boolean; menu: boolean }
 
 export function headingView(s: WikiState | null, ref: HeadingRef): HeadingView {
   const x = s === null ? null : matchSection(s, ref);
@@ -292,7 +293,7 @@ export function headingView(s: WikiState | null, ref: HeadingRef): HeadingView {
  * order, after the heading text) `span.ew-tag` 按你的反馈改过, `span.ew-pin` 已钉住 and `button.ew-more` 「⋯」. Parts that do not apply are
  * left out of the DOM (as app.js leaves them out), not hidden.
  */
-export interface HeadingParts { inline: HTMLElement; update(): void }
+interface HeadingParts { inline: HTMLElement; update(): void }
 
 export function createHeadingParts(ref: HeadingRef, hub: SectionHub, open: OpenMenu): HeadingParts {
   const inline = el("span");

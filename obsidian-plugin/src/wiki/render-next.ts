@@ -7,7 +7,7 @@
  * 重试); offline the block says nothing about it (the sidebar's one 未连接到服务器 line does). Path goals and aims are
  * text nodes.
  */
-import { btn, el } from "../ui/ew";
+import { btn, el, inFlight } from "../ui/ew";
 import { withSettingsLink } from "../ui/settings-link";
 import { type RenderCtx, type WikiActions, writeBlocked } from "./actions";
 import { REVIEW_KEY } from "./bot/bot-controller";
@@ -97,9 +97,9 @@ function stepCard(step: StepOut, a: WikiActions, off: boolean): HTMLDivElement {
     card.append(el("div", "muted", () => [step.title, failedPage === null ? "" : failedStepLabel(step)].filter((t) => t !== "").join(" · ")));
   }
   const hint = step.review_first;
-  if (hint !== null) card.append(reviewFirstRow(hint, (choice) => { a.answerReviewFirst(hint, choice); }));
+  if (hint !== null) card.append(reviewFirstRow(hint, (choice) => a.answerReviewFirst(hint, choice)));
   const go = failedPage === null
-    ? btn(stepLabel(step), "primary", () => a.continueLearning())
+    ? btn(stepLabel(step), "primary", inFlight(() => a.continueLearning()))
     : btn(() => LEARN_COPY.pageOpen, "primary", () => a.openWikiPage(failedPage));
   go.dataset.action = failedPage === null ? "continue" : "open-page";
   go.disabled = off;

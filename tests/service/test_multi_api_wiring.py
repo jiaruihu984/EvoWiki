@@ -17,9 +17,8 @@ def test_deleted_default_key_can_be_repaired_by_explicitly_selecting_another_ava
     env = {"EVOWIKI_DATABASE_URL": db_url, "EVOWIKI_EMBEDDER": "hash",
            "EVOWIKI_RUNTIME_PROVIDER": "anthropic", "DEEPSEEK_API_KEY": "fake",
            "EVOWIKI_FORGET_LEDGER": str(tmp_path / "forget.jsonl")}
-    providers = {"deepseek": object(), "deepseek-nothink": object()}
+    providers = {"deepseek": object()}
     monkeypatch.setattr(deps, "runtime_providers", lambda _: providers)
-    monkeypatch.setattr(deps, "runtime_deep_providers", lambda _: providers)
     svc = build_services(env, clock=FixedClock(T0))
     try:
         svc.durable = None  # No workflow is invoked; retain the real memory-reconciliation gate.
@@ -52,7 +51,6 @@ def test_new_provider_only_wires_chat_memory_and_writer(db_url, monkeypatch, tmp
         model = spec.default_model or "custom-unit-model"
         env.update({spec.model_env: model, spec.base_url_env: "http://unit.invalid/v1"})
     monkeypatch.setattr(deps, "runtime_providers", lambda _: {provider: object()})
-    monkeypatch.setattr(deps, "runtime_deep_providers", lambda _: {provider: object()})
     svc = build_services(env, clock=FixedClock(T0))
     try:
         assert svc.assistant is not None and svc.gateway is not None and svc.deep.llm is not None
@@ -70,11 +68,10 @@ def test_unpriced_models_stay_usable_and_are_marked_unpriced(db_url, monkeypatch
            "EVOWIKI_KIMI_MODELS": "private-unknown-model",
            "EVOWIKI_FORGET_LEDGER": str(tmp_path / "forget.jsonl")}
     monkeypatch.setattr(deps, "runtime_providers", lambda _: {"kimi": object()})
-    monkeypatch.setattr(deps, "runtime_deep_providers", lambda _: {"kimi": object()})
     svc = build_services(env, clock=FixedClock(T0))
     try:
         assert {"kimi/kimi-k3.1-pro", "kimi/private-unknown-model"} <= set(svc.models.configs)
-        assert "kimi/kimi-k3.1-pro" in svc.models.unpriced and not svc.models.unavailable
+        assert "kimi/private-unknown-model" in svc.models.unpriced and not svc.models.unavailable
         assert svc.gateway.route_ref("generator", Account(user_id="new", group="assistant")).model == "kimi-k3.1-pro"
         assert svc.deep.llm.writer_config("new").generator.model == "kimi-k3.1-pro"
     finally:

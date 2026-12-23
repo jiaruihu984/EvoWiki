@@ -1,4 +1,4 @@
-"""K is built with the user's θ_infer,u (RSI track A): default = exactly as before, a committed
+"""K is built with the user's θ_infer,u (RSI): default = exactly as before, a committed
 track-A version shows up in `load` / `commit`, a rollback restores the default."""
 
 from datetime import UTC, datetime, timedelta

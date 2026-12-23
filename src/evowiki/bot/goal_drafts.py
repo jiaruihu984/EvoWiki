@@ -9,7 +9,8 @@ settle it. Done when the ledger is read, so it holds however the goal came to ex
 from collections.abc import Sequence
 
 from evowiki.actions.ledger import ActionLedger, ActionRow, NotDecidable
-from evowiki.wikiapp.goal import GOAL_LEAD, norm_name, same_goal
+from evowiki.plain_text import norm_name
+from evowiki.wikiapp.goal.blocks import GOAL_LEAD, same_goal
 from evowiki.wikiapp.repo import Repo
 from evowiki.wikiapp.state import WikiState
 

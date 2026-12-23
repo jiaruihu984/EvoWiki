@@ -13,6 +13,10 @@ import type { FirstPage } from "./goal-run";
 import { goalResultOf } from "./goal-chat";
 import type { ActionEvent, SessionOut } from "./types";
 
+/** The run's diagnose port (GoalRunner.diagnoseIn, the controller's goal part), as the run itself calls it. */
+const diagnoseIn = (ctl: AssistantController, id: string, draft: string): Promise<boolean> =>
+  (ctl as unknown as { ctx: { goals: { diagnoseIn(id: string, draft: string): Promise<boolean> } } }).ctx.goals.diagnoseIn(id, draft);
+
 /** The goal_new row new_goal writes for 「我要学黑壳虾」 (content pages = the blocks). */
 const blocks = (id: string, names: [string, string, string][]): ActionEvent => ({
   type: "action", goal_title: "黑壳虾", replaces: "", page_id: null, content_hash: "v1", action_id: id, kind: "goal_new", title: `「黑壳虾」分成 ${names.length} 块`, status: "proposed", confirm: true, can_undo: false,
@@ -24,7 +28,7 @@ const FIVE = blocks("g1", [["id", "认识黑壳虾", "它是什么虾、身体�
 const FOUR = { ...blocks("g2", [["id", "认识黑壳虾", "它是什么虾"], ["keep", "养起来", "水温、开缸"], ["br", "繁殖", "公母比例"], ["sick", "生病和出问题", "常见病"]]),
   replaces: "g1" };
 const row = (id: string, status: string, over: Partial<ActionOut> = {}): ActionOut => ({
-  content_hash: "v1", action_id: id, kind: "goal_new", scope: "goal", level: "ask", status, source: "assistant", summary: "", why: "", content: {}, page_id: null, detail: "",
+  draft_hash: "v1", content_hash: "v1", action_id: id, kind: "goal_new", scope: "goal", level: "ask", status, source: "assistant", summary: "", why: "", content: {}, page_id: null, detail: "",
   created_at: "2026-10-23T09:00:00Z", decided_at: null, expires_at: null, can_undo: status === "executed", confirm: true, cost_usd: null, diff: [], made: [],
   revise: null, result: {}, section_id: null, ...over });
 
@@ -64,7 +68,7 @@ describe("the goal_new card (asst.js draftList a.unit = 块, app.js blocksAct)",
   });
 
   it.each(["center", "sidebar"])("%s restores the pending goal from its saved conversation with no new message or action", async (first) => {
-    const session: SessionOut = { gone_sources: [], session_id: "ses_saved", page_id: null, recap: null, decisions: [], proposals: [],
+    const session: SessionOut = { gone_sources: [], visuals: [], session_id: "ses_saved", page_id: null, recap: null, decisions: [], proposals: [],
       actions: [{ ...FIVE, title: "「梯度下降」分成5块", goal_title: "梯度下降", items: FIVE.items.map((item, i) => ({ ...item, title: ["导数基础", "偏导数", "损失函数", "梯度与下降方向", "手算一次参数更新"][i]!, covers: null })), result: {}, detail: "", section_id: null }], messages: [
         { message_id: "m1", role: "user", card_at: null, stopped: false, intent: "learn_goal", draft_id: null, text: "我想学会梯度下降，从导数基础开始", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null, asks: [] },
         { message_id: "m2", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, text: "分成五块", sources: [], proposals: [], actions: ["g1"], selection: null, tools: [], attachments: [], rating: null, asks: [] }] };
@@ -229,7 +233,7 @@ describe("the goal_new card (asst.js draftList a.unit = 块, app.js blocksAct)",
     const gate = new Promise<void>((r) => { release = r; });
     const real = api.getSession.bind(api);
     api.getSession = async (id: string) => { await gate; return real(id); };
-    api.sessionOuts.set("s-old", { gone_sources: [], session_id: "s-old", page_id: null, note_concept_id: null, messages: [
+    api.sessionOuts.set("s-old", { gone_sources: [], visuals: [], session_id: "s-old", page_id: null, note_concept_id: null, messages: [
       { message_id: "m0", role: "user", text: "以前的问题", tool_calls: [], sources: [], created_at: "2026-10-22T09:00:00Z" }] } as unknown as SessionOut);
     const saved: (string | null)[] = [];
     const store: AssistantSessionStore = { get: (k) => (k.includes("free") ? "s-old" : null), set: (_k, v) => { saved.push(v); return Promise.resolve(); } };
@@ -489,7 +493,7 @@ describe("a goal confirmed in the chat goes on in the chat (D3a)", () => {
     rig.dispose();
   });
 
-  it("after a plugin reload the waiting diagnosis comes back under its card, kept here or not (rebuilt from the server: D03)", async () => {
+  it("after a plugin reload the waiting diagnosis comes back under its card, kept here or not (rebuilt from the server)", async () => {
     const { out, goals } = await goalsOf();
     const progress = memStore();
     const first = await confirmed({ ...goals, kept: progress }, out);
@@ -499,7 +503,7 @@ describe("a goal confirmed in the chat goes on in the chat (D3a)", () => {
     // a new controller (the reload) reads the stored session back: the card carries the row's result
     const card = { content_hash: "v1", action_id: "g1", kind: "goal_new", goal_title: "黑壳虾", title: "为「黑壳虾」拆解学习路径", status: "executed", confirm: true, can_undo: true, detail: "", replaces: "",
       result: { draft_id: out.draft_id, map_id: out.map_id }, items: FIVE.items, page_id: null, section_id: null };
-    const session: SessionOut = { gone_sources: [], session_id: "ses_g", page_id: null, recap: null, decisions: [], proposals: [], actions: [card], messages: [
+    const session: SessionOut = { gone_sources: [], visuals: [], session_id: "ses_g", page_id: null, recap: null, decisions: [], proposals: [], actions: [card], messages: [
       { message_id: "m1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, text: "帮我整理这一篇", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null, asks: [] },
       { message_id: "m2", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, text: "分成 5 块", sources: [], proposals: [], actions: ["g1"], selection: null, tools: [], attachments: [], rating: null, asks: [] }] };
     for (const [kept, shown] of [[progress, true], [memStore(), true]] as const) {
@@ -516,7 +520,7 @@ describe("a goal confirmed in the chat goes on in the chat (D3a)", () => {
   it("after a reload, a conversation 学点新的 started (its message stored with intent learn_goal) shows its waiting draft in the chat: nothing else shows it now", async () => {
     const card = { content_hash: "v1", action_id: "g1", kind: "goal_new", goal_title: "黑壳虾", title: "为「黑壳虾」拆解学习路径", status: "proposed", confirm: true, can_undo: false, detail: "", replaces: "",
       result: {}, items: FIVE.items, page_id: null, section_id: null };
-    const msgs = (intent: "learn_goal" | null): SessionOut => ({ gone_sources: [], session_id: "ses_l", page_id: null, recap: null, decisions: [], proposals: [], actions: [card], messages: [
+    const msgs = (intent: "learn_goal" | null): SessionOut => ({ gone_sources: [], visuals: [], session_id: "ses_l", page_id: null, recap: null, decisions: [], proposals: [], actions: [card], messages: [
       { draft_id: null, message_id: "m1", role: "user", card_at: null, stopped: false, intent, text: "我要学黑壳虾", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null, asks: [] },
       { message_id: "m2", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, text: "已分成 5 个学习主题，可以在左侧修改，改好后点「确认」。", sources: [], proposals: [], actions: ["g1"], selection: null, tools: [], attachments: [], rating: null, asks: [] }] });
     for (const [intent, shown] of [["learn_goal", true], [null, true]] as const) {
@@ -538,6 +542,26 @@ describe("a goal confirmed in the chat goes on in the chat (D3a)", () => {
     const mapId = rig.ctl.goalRun("g1")!.mapId;
     expect(mapId).not.toBeNull();
     expect(JSON.parse(Object.values(kept.rec)[0]!)).toMatchObject({ mapId });
+    rig.dispose();
+  });
+
+  it("undoing a confirmed goal_new drops its run, its kept record and its place as the current / saved goal; the card draws no diagnosis any more", async () => {
+    const { out, goals } = await goalsOf();
+    const kept = memStore(), saved: string[] = [];
+    const rig = await confirmed({ ...goals, kept, lastGoal: { load: () => null, save: (id) => { saved.push(id); } } }, out);
+    expect(rig.ctl.goalRun("g1")).toBeDefined();
+    expect(rig.ctl.currentGoal()).toBe(rig.ctl.goalRun("g1"));
+    expect(saved).toEqual(["g1"]);
+    expect(Object.keys(kept.rec)).toHaveLength(1);
+    expect(rig.q(".ew-goalrun")).not.toBeNull();
+    const run = rig.ctl.goalRun("g1")!, dispose = vi.spyOn(run, "dispose");
+    rig.api.actionReplies.push(row("g1", "undone", { can_undo: false }));
+    await rig.ctl.undoAction("g1"); await settle();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(rig.ctl.goalRun("g1")).toBeUndefined();
+    expect(rig.ctl.currentGoal()).toBeNull();
+    expect(kept.rec).toEqual({});
+    expect(rig.q(".ew-goalrun")).toBeNull();
     rig.dispose();
   });
 
@@ -613,11 +637,11 @@ describe("a goal confirmed in the chat goes on in the chat (D3a)", () => {
     rig.dispose();
   });
 
-  describe("after a reload the goal knows its conversation (user decision 13)", () => {
+  describe("after a reload the goal knows its conversation", () => {
     const KEY = JSON.stringify([ID.server, ID.user, "g1"]);
     const MOLINO = { kind: "page", pageId: "pg_grinder", title: "磨豆机" } as const;
     const storedGoal = (out: { draft_id: string | null; map_id: string | null }): SessionOut => ({
-      gone_sources: [], session_id: "ses_g", page_id: null, recap: null, decisions: [], proposals: [],
+      gone_sources: [], visuals: [], session_id: "ses_g", page_id: null, recap: null, decisions: [], proposals: [],
       actions: [{ content_hash: "v1", action_id: "g1", kind: "goal_new", goal_title: "手冲咖啡", title: "「手冲咖啡」分成 5 块", status: "executed", confirm: true, can_undo: true, detail: "", replaces: "",
         result: { draft_id: out.draft_id, map_id: out.map_id }, items: FIVE.items, page_id: null, section_id: null }],
       messages: [
@@ -681,7 +705,7 @@ describe("a goal confirmed in the chat goes on in the chat (D3a)", () => {
       const { rig } = await reloaded({ sessionId: "ses_deleted", target: { kind: "free" } }, api);       // getSession: 404
       await rig.ctl.resumeGoal(); await settle();
       const before = api.calls.sendMessage.length;
-      await (rig.ctl as unknown as { diagnoseIn(id: string, draft: string): Promise<void> }).diagnoseIn("g1", "dr_block");
+      await diagnoseIn(rig.ctl, "g1", "dr_block");
       await settle();
       expect(api.calls.sendMessage.length).toBe(before + 1);
       expect(rig.ctl.state.conv!.sessionId).not.toBe("ses_deleted");
@@ -694,7 +718,7 @@ describe("a goal confirmed in the chat goes on in the chat (D3a)", () => {
       const api = new FakeAssistantApi();
       api.sessionOuts.set("ses_g", { throws: new OfflineError() });
       const { rig } = await reloaded({ sessionId: "ses_g", target: { kind: "free" } }, api);
-      await expect((rig.ctl as unknown as { diagnoseIn(id: string, draft: string): Promise<void> }).diagnoseIn("g1", "dr_block")).rejects.toThrow();
+      await expect(diagnoseIn(rig.ctl, "g1", "dr_block")).rejects.toThrow();
       expect(api.calls.sendMessage.length).toBe(0);
       rig.dispose();
     });

@@ -1,4 +1,4 @@
-"""The background OTel exporter (observability plan §5 1d, rulings 1 and 5): tails committed agent
+"""The background OTel exporter (observability): tails committed agent
 runs in Postgres and sends each as one trace (obs.spans) to a local Phoenix over OTLP/HTTP.
 Read-only on the product's tables; its one table is the ledger `otel_export` (migration 0093).
 
@@ -26,6 +26,7 @@ Fail closed: a delete Phoenix does not confirm keeps the ledger row and is tried
 (logged); the user's export stays paused while their request is open, whatever Phoenix says."""
 
 import logging
+import math
 import os
 import threading
 from collections import Counter
@@ -59,6 +60,9 @@ class ExportConfig:
     link_base: str = "http://127.0.0.1:8002"
     every: float = 30.0
     api_key: str | None = None     # only if Phoenix runs with auth
+
+    def __post_init__(self):
+        _check_interval(self.every)
 
     @classmethod
     def from_env(cls, env: Any = os.environ) -> "ExportConfig | None":
@@ -108,6 +112,11 @@ def session_in(run: dict[str, Any], ancestors: Sequence[dict[str, Any]]) -> str 
     return None
 
 
+def _check_interval(every: float) -> None:
+    if not math.isfinite(every) or every <= 0:
+        raise ValueError("every must be positive and finite")
+
+
 class Exporter:
     def __init__(self, pool: ConnectionPool, config: ExportConfig, *, spans: SpanExporter,
                  deleter: Deleter, clock: Callable[[], datetime],
@@ -119,11 +128,38 @@ class Exporter:
         self._clock = clock
         self._hidden = hidden
         self._resource = sp.resource(config.project)
+        self._failures = 0
+        self._retry_at: datetime | None = None
+        self._closed = False
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._spans.shutdown()
+        finally:
+            if close := getattr(self._deleter, "close", None):
+                close()
 
     def tick(self) -> TickReport:
         report = TickReport()
-        self._delete(report)
-        self._export(report)
+        if self._closed or (self._retry_at and self._clock() < self._retry_at):
+            return report
+        try:
+            self._delete(report)
+            if not report.failed:
+                self._export(report)
+        except (PhoenixError, httpx.HTTPError):
+            report.failed += 1
+            log.warning("Phoenix unavailable", exc_info=True)
+        if report.failed:
+            self._failures += 1
+            wait = min(600, self._cfg.every * 2 ** min(self._failures - 1, 12))
+            self._retry_at = self._clock() + timedelta(seconds=wait)
+        else:
+            self._failures = 0
+            self._retry_at = None
         return report
 
     # ---------- deleting ----------
@@ -150,26 +186,23 @@ class Exporter:
             # a Phoenix session goes when its session is hidden or none of its traces stays
             doomed = sorted((keys - store.sessions_left(conn, sorted(keys), sorted(rows)))
                             | (hidden_keys & keys))
-        failed_keys: set[str] = set()
         if doomed:
             try:
                 self._deleter.delete_sessions(doomed)     # cascades to their traces
                 report.sessions_deleted += len(doomed)
             except (PhoenixError, httpx.HTTPError) as exc:   # rows kept: tried again next tick
-                failed_keys = set(doomed)
                 report.failed += 1
                 log.warning("otel export: deleting %d Phoenix sessions failed: %s", len(doomed),
                             exc)
+                return
         done: list[str] = []
-        for tid, key in rows.items():
-            if key in failed_keys:
-                continue
+        for tid in rows:
             try:     # also when its session went (cascaded there): a 404 is fine
                 self._deleter.delete_trace(tid)
             except (PhoenixError, httpx.HTTPError) as exc:   # kept: tried again next tick
                 report.failed += 1
                 log.warning("otel export: deleting trace %s in Phoenix failed: %s", tid, exc)
-                continue
+                break
             done.append(tid)
         if done:
             with self._pool.connection() as conn:
@@ -189,12 +222,16 @@ class Exporter:
         for user_id, limit in users.items():
             try:
                 with generation_guard(self._pool, user_id):
-                    self._export_user(report, user_id, limit=limit)
+                    snapshot = self._snapshot(user_id, limit=limit)
+                if snapshot:
+                    self._send(report, *snapshot)
+                if report.failed:
+                    break
             except ForgetBusy:
                 # Its durable deletion owns the next action; retry on a later tick.
                 continue
 
-    def _export_user(self, report: TickReport, user_id: str, *, limit: int) -> None:
+    def _snapshot(self, user_id: str, *, limit: int):
         now = self._clock()
         with self._pool.connection() as conn:
             todo = store.runs_to_export(
@@ -220,6 +257,10 @@ class Exporter:
                 return
             # the row before the send: a trace that may be in Phoenix is always in the ledger
             store.mark(conn, ledger, "sent", now)
+        return batch, ledger
+
+    def _send(self, report: TickReport, batch, ledger) -> None:
+        now = self._clock()
         with self._pool.connection() as conn:
             # a forget request that arrived since the runs were read: send nothing of that user
             paused = store.paused_users(conn)
@@ -252,9 +293,16 @@ def build(pool: ConnectionPool, config: ExportConfig, clock: Callable[[], dateti
 
 
 def start_background(exporter: Exporter, every: float) -> tuple[threading.Thread, threading.Event]:
+    _check_interval(every)
     stop = threading.Event()
 
     def loop() -> None:
+        try:
+            poll()
+        finally:
+            exporter.close()
+
+    def poll() -> None:
         while not stop.is_set():
             try:
                 exporter.tick()

@@ -10,11 +10,12 @@ from evowiki.llm.usage import BudgetExceededError
 from evowiki.runtime.llm_calls import PURPOSE_GROUPS, CountingGateway
 from evowiki.wikiapp.kwrite import concept_roles
 from evowiki.wikiapp.llm import JSON_PROMPT_VERSION
-from evowiki.wikiapp.paths import next_path_page, path_out, path_page_done
+from evowiki.wikiapp.paths import next_path_page, path_out
 from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict
 from evowiki.wikiapp.views import catalog_out, goal_draft_out
 from tests.runtime.helpers import T0
 from tests.runtime.llm_helpers import GW_CONFIG
+from tests.wikiapp.drive import path_page_done
 from tests.wikiapp.flat_goal import flat_goal
 from tests.wikiapp.goal_script import PROBE, push_no_question
 from tests.wikiapp.script import Script
@@ -65,8 +66,8 @@ def big_goal(env, gw=None):
 
 
 def test_path_purpose_is_versioned_and_metered_as_page():
-    assert JSON_PROMPT_VERSION["goals.path"] == "path@v12"
-    assert PURPOSE_GROUPS["goals.path"] == "page"
+    assert JSON_PROMPT_VERSION["goals.path"] == "path@v13"
+    assert PURPOSE_GROUPS["goals.path"] == "planner"
 
 
 def test_big_goal_builds_a_path_without_questions_or_page(env):
@@ -158,7 +159,7 @@ def test_done_on_started_page_and_refusal_on_not_started(env):
     out = next_path_page(repo, "u1", res.path_id, now=NOW, new_id=ids)
     with pytest.raises(WikiConflict, match="这一页还没开始"):
         path_page_done(repo, "u1", res.path_id, 2, now=NOW, new_id=ids)
-    with pytest.raises(WikiConflict, match="还没写好"):               # no body yet (D39)
+    with pytest.raises(WikiConflict, match="还没写好"):               # no body yet
         path_page_done(repo, "u1", res.path_id, 1, now=NOW, new_id=ids)
     write_body(env, out.page_id)
     done = path_page_done(repo, "u1", res.path_id, 1, now=NOW, new_id=ids)
@@ -206,12 +207,16 @@ def test_catalog_lists_paths(env):
 
 
 class _PageGroupOverBudget:
-    """Over budget for the "page" usage group only: intake and probe (diagnostic) pass,
-    goals.path not."""
+    """Over budget on the second planner call (goals.enter passes, goals.path fails)."""
+
+    def __init__(self) -> None:
+        self._planner_calls = 0
 
     def check(self, account):
-        if account.group == "page":
-            raise BudgetExceededError(account, "day", 1.0)
+        if account.group == "planner":
+            self._planner_calls += 1
+            if self._planner_calls >= 2:
+                raise BudgetExceededError(account, "day", 1.0)
 
     def record(self, account, purpose, usage, *, replayed):
         return None

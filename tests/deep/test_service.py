@@ -4,7 +4,7 @@ the rewrite cap, fail-closed paths, page_changed, the page budget and dry_run.""
 import pytest
 
 from evowiki.deep.agent import TRUNCATED_NOTE
-from evowiki.deep.contracts import BUILTIN_REVIEW_RULES, RefineScope, RefineSettings
+from evowiki.deep.contracts import RefineScope, RefineSettings
 from evowiki.deep.store import MemoryAssetStore, MemoryJobStore
 from evowiki.goals.language import language_rule
 from evowiki.llm.usage import BudgetExceededError
@@ -81,7 +81,7 @@ def test_plan_write_self_check_render_commit(env):
     asset_id = job.interactives[0]
     body = page.texts["s2"].body
     assert "{{interactive:" not in body
-    assert f"```embedded-html\ntype: embedded-html\nid: pair-demo\nsrc: assets/{asset_id}.html" in body
+    assert f"```evoui\nasset: {asset_id}\nkind: html\n" in body
     assert page.texts["s2"].cue == "A 对 T，G 对 C"
     assert page.state("s2").folded and page.state("s2").fold_locked       # fold kept
     s2 = next(s for s in page.outline.sections if s.id == "s2")
@@ -95,7 +95,7 @@ def test_plan_write_self_check_render_commit(env):
     log = env[0].load("u1").state.section_log(pid, "s2")          # R1 structured log
     assert (log.producer, log.spec_version, log.cells) == ("refine", 1,
                                                            ("c1.procedure", "c1.interpret"))
-    assert log.spec_items == RULES[len(BUILTIN_REVIEW_RULES):]
+    assert log.spec_items == ("d20", "d13", "d18", "d16")   # the floor; not self-checked
     for r in ds.requests:                                          # language rule on every prompt
         assert language_rule("zh") in r.messages[-1].text
     spec_read = next(m.text for r in ds.requests if r.purpose == "deep.write"
@@ -139,7 +139,7 @@ def test_known_is_written_from_k_not_by_the_model(env):
     res = refine(service(env, ds), pid)
     known = res.draft.plan.known
     assert known.splitlines()[0] == "确定会：标准差·术语 / 定义"       # the only known cell
-    # D10: neither the goal's background nor the organizer's own 画像 reaches the writer as his
+    # neither the goal's background nor the organizer's own 画像 reaches the writer as his
     # words; what he said about himself comes only from the profile block (the gateway)
     assert "画像" not in known and "我会算 z 分数" not in known
     assert "z 分数" not in known.splitlines()[0]                      # 模糊 / 没证据 cells stay out
@@ -149,7 +149,7 @@ def test_known_is_written_from_k_not_by_the_model(env):
 
 def test_the_writer_gets_every_page_concept_scope_from_the_graph_and_k(env):
     """The scope the goal's split wrote (the node's definition) and the concept's layers in K
-    reach the writer (audit D09)."""
+    reach the writer."""
     from dataclasses import replace
 
     from evowiki.deep.agent import scope_block
@@ -343,13 +343,13 @@ def test_page_order_places_chains_and_shared_anchors():
     assert page_order(["s1", "s2"], written) == ["t1", "t2", "s1", "a", "b", "s2", "x", "y"]
 
 
-def test_old_reads_and_write_bodies_are_stubbed_in_the_history(env, monkeypatch):
-    from dataclasses import replace
+def test_old_reads_and_write_bodies_stay_verbatim_in_epoch_history(env):
+    """within an epoch, earlier reads and write bodies stay verbatim so prompt caches
+    never bust mid-round across any provider, and the final saved draft stays whole."""
+    from evowiki.deep import tools as deep_tools
 
-    from evowiki.deep import agent
-    from evowiki.deep.tools import READ_STUB, WRITE_STUB
-    # a short history stubs too (in use, stubbing waits for ELIDE_OVER_CHARS)
-    monkeypatch.setattr(agent, "WRITER_ELIDE", replace(agent.WRITER_ELIDE, over_chars=0))
+    assert not hasattr(deep_tools, "READ_STUB")
+    assert not hasattr(deep_tools, "WRITE_STUB")
     pid = organized(env)
     long = "长正文。" * 200
     reads = [turn(call("read_spec", i, part="exemplar", offset=0)) for i in range(2, 6)]
@@ -358,17 +358,17 @@ def test_old_reads_and_write_bodies_are_stubbed_in_the_history(env, monkeypatch)
                  turn(finish()))
           )
     assert refine(service(env, ds), pid).job.stage == "done"
-    last = [r for r in ds.requests if r.purpose == "deep.write"][-1]
+    reqs = [r for r in ds.requests if r.purpose == "deep.write"]
+    last = reqs[-1]
     first_reply, first_result = last.messages[3], last.messages[4]   # after plan_page's call / result
-    assert first_reply.tool_calls[1].args["body"] == WRITE_STUB
-    assert first_reply.tool_calls[1].args["cue"] == "A 对 T，G 对 C"          # short args kept
-    assert first_result.text == READ_STUB
-    assert last.messages[-1].text != READ_STUB                                # recent read kept
+    assert first_reply.tool_calls[1].args["body"] == long
+    assert first_reply.tool_calls[1].args["cue"] == "A 对 T，G 对 C"
+    assert "（系统省略：" not in first_result.text
     assert record(env, pid).page.texts["s2"].body == long                     # the draft is whole
 
 
 def cut() -> Exception:
-    from evowiki.llm.providers import ProviderEmptyOutputError
+    from evowiki.llm.providers.base import ProviderEmptyOutputError
     return ProviderEmptyOutputError("truncated at max_tokens", status="truncated",
                                     input_tokens=1000, output_tokens=32768)
 
@@ -474,7 +474,7 @@ def test_page_limit_stops_the_job_at_its_stage(env):
     assert (res.job.stage, res.job.failure) == ("failed", "budget_exceeded")
     assert res.job.failure_detail.startswith("stage=write") and "本页花费已达上限" in \
         res.job.failure_detail
-    # D26: each request is bounded by what is left: the write turn whose input alone (estimated,
+    # each request is bounded by what is left: the write turn whose input alone (estimated,
     # at the dearest input rate) does not fit is refused before it is sent; nothing overshoots
     # (deep@v32: the first message is small enough that the plan turn fits; the big turn does not)
     assert res.job.cost_usd <= 0.05 and ds.count("deep.write") <= 1
@@ -579,7 +579,7 @@ def test_job_cost_is_every_priced_deep_call(env):
     assert res.job.cost_usd == pytest.approx(3 * 0.007)
 
 
-# ---- interactives come only from the library (B5) ----
+# ---- interactives come only from the library ----
 
 def tool_names(ds) -> set[str]:
     first = next(r for r in ds.requests if r.purpose == "deep.write")
@@ -745,7 +745,7 @@ def test_a_block_quiz_may_only_name_this_pages_cells(env):
     assert any("交互中的 cell 只能用这一页的格子" in m and "zz.term" in m for m in msgs)
 
 
-# ---- as a workflow body (B1b) ----
+# ---- as a workflow body ----
 
 def _spy_steps(monkeypatch, *, replay: list | None = None):
     """Records every step's name and output; with `replay`, the first len(replay) steps return

@@ -55,6 +55,17 @@ describe("the collapsed-page line (恢复为完整页 entry point on the note)",
     expect(line.el.children.length).toBe(0);
   });
 
+  it("a reference card with a feedback line keeps 恢复为完整页 beside it (P1)", async () => {
+    const h = await harness();
+    const pageId = h.c.state.page.kind === "open" ? h.c.state.page.page.page_id : "";
+    h.api.__collapse(pageId);
+    await h.c.followPage(pageId);
+    const s = h.c.state;
+    const withFeedback = s.page.kind === "open" ? { ...s, page: { ...s.page, page: { ...s.page.page, feedback: { feedback_id: "f1", summary: "本页已更新：改了例子", at: "2026-12-17T00:00:00", can_undo: true, sections: [] } } } } : s;
+    const t = topLine(withFeedback as WikiState, pageId);
+    expect(t).toMatchObject({ kind: "changed", restore: { busy: false } });
+  });
+
   it("no card line: 本页已折叠。", async () => {
     const h = await harness();
     const pageId = h.c.state.page.kind === "open" ? h.c.state.page.page.page_id : "";

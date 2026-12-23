@@ -1,5 +1,4 @@
-"""list_sources / read_source / search_source: the user's uploaded materials (资料), read-only
-(design 2026-10-20-materials §7).
+"""list_sources / read_source / search_source: the user's uploaded materials (资料), read-only.
 
 Material text is untrusted data: the agent loop fences every read result as material
 (agent.loop._framed), and the text is passed on verbatim, never interpreted. Every read is scoped by `ctx.user_id`;

@@ -1,4 +1,4 @@
-"""The Bot's learning-path edits (B5b, spec 2026-10-15 §1.3 / §1.5): ledger action `path_edit`,
+"""The Bot's learning-path edits: ledger action `path_edit`,
 scope `path` (「学习路径顺序」, default auto_undo). The weekly review moves the page that teaches a
 weak prerequisite right before the next page, or inserts a page for it; never deletes, never
 touches the user's own path edits.

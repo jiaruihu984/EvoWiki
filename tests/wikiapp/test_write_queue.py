@@ -1,4 +1,4 @@
-"""Write-all (assistant-actions Task 7): the user's page write queue. Inline runs (a user's runs go one
+"""Write-all (assistant-actions): the user's page write queue. Inline runs (a user's runs go one
 at a time, lower priority number first, like the DBOS queue), a scripted writer, fake Bot settings /
 ledger. Nothing here calls a model."""
 
@@ -23,13 +23,8 @@ from evowiki.wikiapp.path_edits import edit_path
 from evowiki.wikiapp.paths import ahead_pages, next_path_page, path_out, prefetch_out
 from evowiki.wikiapp.repo import Commit, MemoryRepo
 from evowiki.wikiapp.wiki_schemas import PathMoveIn
-from evowiki.wikiapp.write_queue import (
-    WriteQueue,
-    idle_candidates,
-    next_idle,
-    streak,
-    write_status,
-)
+from evowiki.wikiapp.write_queue import WriteQueue, idle_candidates, streak, write_status
+from tests.wikiapp.drive import next_idle
 from tests.wikiapp.fake_writer import PLAN_PAGE as ORGANIZE
 from tests.wikiapp.fake_writer import writing
 from tests.wikiapp.flat_goal import flat_goal
@@ -474,7 +469,8 @@ def test_an_idle_write_is_a_bot_write_row_with_its_cost_and_undo(world):
     row = ledger.rows[0]
     p1 = pages_of(repo, path_id)[0]
     assert (row["kind"], row["scope"], row["source"]) == ("bot_write", "new_page", "bot")
-    assert row["page_id"] == p1 and row["undo"] == {"page_id": p1}
+    assert row["page_id"] == p1 and row["undo"]["page_id"] == p1
+    assert row["undo"]["run_id"] and row["undo"]["after_version"]
     assert row["result"] == {"cost_usd": 0.0, "calls": 3} and row["key"].startswith("bot_write:")
     assert "第 1 页" in row["why"]
 
@@ -489,7 +485,8 @@ def test_a_page_written_for_the_user_is_a_user_write_row_not_a_bot_write(world):
     assert written(repo) == [p1]
     [row] = ledger.rows
     assert (row["kind"], row["source"], row["key"].startswith("user_write:")) == ("user_write", "bot", True)
-    assert row["undo"] == {"page_id": p1} and row["content"]["origin"] == "open"
+    assert row["undo"]["page_id"] == p1 and row["undo"]["run_id"] and row["undo"]["after_version"]
+    assert row["content"]["origin"] == "open"
 
 
 def test_undoing_a_bot_write_puts_the_page_back_and_it_is_not_written_again(world, monkeypatch):
@@ -900,7 +897,7 @@ def test_a_trashed_page_or_a_dropped_row_is_not_opened_by_the_bookkeeping_shortc
     assert items[-1][0] == "done" and not items[-1][1].prefetched      # written, not "opened"
 
 
-# ---- off-peak (spec 2026-10-21-offpeak-writes) -------------------------------------------------
+# ---- off-peak -------------------------------------------------
 
 PEAK = datetime(2026, 10, 8, 9, 0, tzinfo=UTC)          # Thursday 17:00 Beijing
 OFF_PEAK = datetime(2026, 10, 8, 12, 0, tzinfo=UTC)     # Thursday 20:00 Beijing

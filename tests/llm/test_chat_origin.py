@@ -3,7 +3,8 @@ from pydantic import ValidationError
 
 from evowiki.llm.chat import MEMORY_FENCE_HEAD, ChatMessage, ChatRequest, chat_input_hash
 from evowiki.llm.models import ModelRef
-from evowiki.llm.providers import anthropic_messages, deepseek_messages
+from evowiki.llm.providers.anthropic import anthropic_messages
+from evowiki.llm.providers.openai_family import deepseek_messages
 
 REF = ModelRef(provider="deepseek", model="deepseek-chat")
 

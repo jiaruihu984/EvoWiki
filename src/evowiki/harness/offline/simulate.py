@@ -1,4 +1,4 @@
-"""Monte Carlo of the decision rules (spec §5.3) under a simple writer / judge noise model, to see
+"""Monte Carlo of the decision rules under a simple writer / judge noise model, to see
 what each step of the offline round buys before any paid run. Numbers here are only as good as the
 model's assumptions (written in `Model`); the calibration run measures the real judge.
 
@@ -98,7 +98,7 @@ def _winners(rng, effect: np.ndarray, m: Model, swap: bool) -> np.ndarray:
     return w
 
 
-# the judge measured on the 2026-10-28 A/A run (DeepSeek writer, Haiku 4.5 judge, 18 pairs):
+# the judge measured on the A/A run (DeepSeek writer, Haiku 4.5 judge, 18 pairs):
 # never "same", the text shown second picked 72 %, `fit` → no tie band and a pull of −0.9 to the
 # first; the length rule voided 3 of the 5 candidate wins
 MEASURED = Model(judge_noise=0.5, tie_band=0.0, position=-0.9)

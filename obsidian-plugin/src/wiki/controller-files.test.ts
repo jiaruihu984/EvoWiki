@@ -1,7 +1,7 @@
-/** Task 13 (fix round 1): files follow the graph - parent name from the backend, write end, reconcile, trash. */
+/** files follow the graph - parent name from the backend, write end, reconcile, trash. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
-import { firstPage, setup, type Setup } from "./controller-test-kit";
+import { firstPage, methods, setup, type Setup, until } from "./controller-test-kit";
 import type { FileOut, PageOut } from "./schema";
 
 const last = <T>(xs: readonly T[]): T | undefined => xs[xs.length - 1];
@@ -28,7 +28,7 @@ describe("the end of a write", () => {
   it("opens a failed first write as a recoverable note even when no section was written, then rewrites only on request", async () => {
     const s = setup();
     const goal = s.api.__goal("g");
-    await s.api.answerDraft(goal.draft_id ?? "", { answers: null, skip: true });
+    await s.api.stopDraft(goal.draft_id ?? "");
     s.sync.find = () => Promise.resolve(s.sync.runs.length ? "Wiki/p1.md" : null);
     const failed = { ...await s.api.getPage("p1"),
       write: { state: "failed" as const, failure: "llm_failed", progress: null, draft: false } };
@@ -123,6 +123,18 @@ describe("reconcileFiles", () => {
     const i = last(s.sync.runs)!;
     expect([i.placeOnly, i.folder, i.title]).toEqual([true, "统计", "均值"]);
     expect(s.api.calls.slice(calls).map((x) => x.method)).toEqual(["files"]);      // no openPage, no peek
+  });
+
+  it("a page renamed while a full pass runs is looked at again after it", async () => {
+    const s = setup();
+    await firstPage(s.c);
+    s.sync.pages = ["p1"];
+    s.api.filesNow = [file()];
+    const full = s.c.reconcileFiles();
+    await until(() => methods(s.api).includes("files"));
+    s.api.filesNow = [file({ title: "平均数" })];
+    await Promise.all([full, s.c.reconcileFiles(["p1"])]);
+    expect(last(s.sync.runs)).toMatchObject({ placeOnly: true, title: "平均数" });
   });
 
   it("no note of this user in the vault yet: every written page gets its note from the read-only GET, once", async () => {

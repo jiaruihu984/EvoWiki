@@ -2,10 +2,8 @@
 import { h } from "../ui/dom";
 import { btn, el } from "../ui/ew";
 import { setStatus } from "../ui/settings-rows";
-import { withSettingsLink } from "../ui/settings-link";
-import type { WikiActions } from "./actions";
 import { WIKI_COPY } from "./copy";
-import type { Load, ResultNote, WikiState } from "./state";
+import type { Load, WikiState } from "./state";
 
 /** A, B, C… for option labels. */
 export const letter = (i: number): string => String.fromCharCode(65 + i);
@@ -81,41 +79,6 @@ export function errorLine(text: string | null): HTMLElement | null {
   return text === null ? null : h("div", { class: "evowiki-wiki-error" }, text);
 }
 
-/** The refresh-failed line under a write's result (ResultNote.sub), or null. */
-function subLine(n: ResultNote): HTMLElement | null {
-  return n.sub === undefined ? null : h("div", { class: "evowiki-wiki-sub evowiki-wiki-error" }, n.sub);
-}
-
-/** A result line (ok / error), with a retry button when the note carries a retry action, then its refresh line. */
-export function resultLine(n: ResultNote, cls: string, a: WikiActions, blocked: boolean): HTMLElement {
-  const retry = n.retry;
-  return h("div", { class: `${cls} ${n.tone === "error" ? "evowiki-wiki-error" : "evowiki-wiki-ok"}` },
-    h("span", {}, ...withSettingsLink(n.text, () => a.openSettings())),
-    retry ? h("button", { "data-action": "retry", disabled: blocked, onclick: () => a.retry(retry) }, () => (WIKI_COPY.retry)) : null,
-    subLine(n));
-}
-
-/** A multi-line note: one div per line, then its refresh line. */
-export function multiLine(n: ResultNote, cls: string): HTMLElement {
-  return h("div", { class: `${cls} ${n.tone === "error" ? "evowiki-wiki-error" : "evowiki-wiki-ok"}` },
-    ...n.text.split("\n").map((line) => h("div", {}, line)), subLine(n));
-}
-
 export function chip(text: string, cls = ""): HTMLElement {
   return h("span", { class: cls ? `evowiki-wiki-chip ${cls}` : "evowiki-wiki-chip" }, text);
-}
-
-/** Why a write button is off, or null. The demo, an unset connection, offline and another write in flight each say so. */
-export function blockedReason(s: WikiState): string | null {
-  if (s.demo) return WIKI_COPY.attnBlockedDemo;
-  if (!s.configured) return WIKI_COPY.needsSettings;
-  if (s.conn === "offline") return WIKI_COPY.offline;
-  if (s.busy !== null) return s.busy.what === "rsi" ? WIKI_COPY.attnWorking : WIKI_COPY.attnBlockedBusy;
-  return null;
-}
-
-/** The one muted line that says why the buttons below it are off (nothing when they are on). */
-export function reasonLine(s: WikiState): HTMLElement | null {
-  const reason = blockedReason(s);
-  return reason === null ? null : h("p", { class: "evowiki-muted evowiki-wiki-reason", "data-role": "blocked", role: "status" }, reason);
 }

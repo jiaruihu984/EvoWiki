@@ -1,4 +1,4 @@
-"""K1 scenario (Task 8): a big goal → learning path, path pages organized on demand, the
+"""K1 scenario: a big goal → learning path, path pages organized on demand, the
 review_per_day setting, a review 58 days later graded 「没想起来」, 「学完」 on a path page, a
 second big goal's first page. The runtime state the last commit returned equals the replay of the
 stored wiki log (every prefix replays), and the same run on PgRepo ends in the same wiki state and
@@ -12,13 +12,14 @@ from evowiki.belief.aspects import Observe
 from evowiki.goals.contracts import Observation
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.organize import organize_stream
-from evowiki.wikiapp.paths import next_path_page, path_page_done
+from evowiki.wikiapp.paths import next_path_page
 from evowiki.wikiapp.repo import Commit, MemoryRepo, PgRepo, Repo
 from evowiki.wikiapp.review import grade_review, review_today
 from evowiki.wikiapp.settings import put_settings
 from evowiki.wikiapp.state import replay
 from evowiki.wikiapp.wiki_schemas import ReviewGradeIn, SettingsIO
 from tests.runtime.helpers import T0, FixedClock, make_user
+from tests.wikiapp.drive import path_page_done
 from tests.wikiapp.e2e_driver import USER, Ids, RecordingRepo
 from tests.wikiapp.fake_writer import PLAN_PAGE as ORGANIZE
 from tests.wikiapp.fake_writer import WRITE, writing

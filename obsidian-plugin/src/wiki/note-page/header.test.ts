@@ -170,7 +170,7 @@ describe("where the header goes", () => {
   });
 });
 
-describe("the header and the 用资料改这一页 bar together (live check 2026-10-21: Obsidian froze)", () => {
+describe("the header and the 用资料改这一页 bar together (live check: Obsidian froze)", () => {
   const d = (cls: string, ...kids: HTMLElement[]): HTMLElement => { const e = document.createElement("div"); e.className = cls; e.append(...kids); return e; };
   const hub = { current: null, subscribe: () => () => undefined };
   const tick = async (n = 30): Promise<void> => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };

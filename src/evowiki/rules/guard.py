@@ -1,5 +1,5 @@
-"""The guard on automatic rule changes (rule provenance contract §2, §4.1, decision 4): one entry
-point, `check_auto_rule`, shared by Memory's consolidation, H7 and the H1 / H2 / H8 text edits.
+"""The guard on automatic rule changes (rule provenance, decision 4): one entry
+point, `check_auto_rule`, shared by H7 and the H1 / H2 / H8 text edits.
 Only automatic changes are checked; a user's own action always passes.
 
 In order:
@@ -11,7 +11,7 @@ In order:
    meaning but differ in strength);
 3. the judge (`teach.rule_judge`, through the user's model gateway) says conflict → Block,
    no_conflict → Pass, same (a restatement of one of the user's own / pending rules) → Pass with
-   `same_as` (Memory lands it as that rule, not a second one; a restated rejection is a Block),
+   `same_as` (a restated rejection is a Block),
    unsure → NeedsConfirm;
 4. no judge, a failed judge call, or anything unsure → NeedsConfirm: the change is not deployed
    automatically, it is asked.
@@ -52,7 +52,6 @@ JUDGE_FAILED = "判断模型本次未返回结果，需要你确认"
 UNSURE = "无法确定是否与你的规则冲突，需要你确认"
 CONFLICT = "与你的规则或曾拒绝的规则冲突"
 DUP_DECISION = "与你删除或拒绝过的规则几乎相同"
-DUP_RULE = "与你自己的规则几乎相同"
 DUP_OWN = "与已有的讲解规则几乎相同"
 CONFLICT_OWN = "与已有的讲解规则冲突"
 
@@ -200,21 +199,8 @@ def check_many(spec: TeachingSpec, decisions: Decisions, cands: Sequence[Candida
     return GuardResult(worst.outcome, worst.reason, tuple(records))
 
 
-def check_auto_rule(state, text: str, scope: SpecScope = "any", domain: str | None = None, *,
-                    effective_spec: Callable[[Any], TeachingSpec],
-                    actor: Literal["user", "rsi", "system"] = "rsi",
-                    judge: RuleJudge | None = None,
-                    embedder: Embedder | None = None) -> GuardResult:
-    """The contract's entry point over a wiki state (its effective spec and decisions). A user's
-    own action always passes."""
-    if actor == "user":
-        return PASS
-    return check_rule(effective_spec(state), Decisions.of(state),
-                      Candidate(text, scope, domain, "rule"), judge=judge, embedder=embedder)
-
-
 def _traced(user_id: str, subject: str, check: Callable[[], GuardResult]) -> GuardResult:
-    """A guard check as a traced step (plan 2026-10-29): its judge calls, and a veto (block or
+    """A guard check as a traced step: its judge calls, and a veto (block or
     confirm) as a rejection with the records."""
     with traced_step(GUARD_STEP, subject, user_id) as step:
         res = check()
@@ -225,7 +211,7 @@ def _traced(user_id: str, subject: str, check: Callable[[], GuardResult]) -> Gua
 
 
 GUARD_STEP = "rule_guard"       # the traced step of a guard check (llm/run_context.py)
-GUARDED_DIMS = ("H1", "H2", "H8")       # text an agent reads as an instruction (§4.1)
+GUARDED_DIMS = ("H1", "H2", "H8")       # text an agent reads as an instruction
 
 
 def harness_candidates(diff: Any) -> list[Candidate]:
@@ -250,15 +236,10 @@ def edited_items(diff: Any) -> frozenset[str]:
 def harness_guard(repo: Any, gateway: Any,
                   effective_spec: Callable[[Any], TeachingSpec]) -> Callable[[str, Any], GuardResult]:
     """The harness round's guard (`RoundDeps.guard`): the user's effective spec and decisions read
-    now, RSI's own / the default rules included (`rsi_rules`, minus `edited_items`), the judge
-    using EVOWIKI_IMPROVER_MODEL, metered to the user (`runtime.llm_calls.CountingGateway`; no gateway → no judge, so anything to
+    now, RSI's own / the default rules included (`rsi_rules`, minus `edited_items`), routed through
+    the user's gateway (`runtime.llm_calls.CountingGateway`; no gateway → no judge, so anything to
     compare against is asked)."""
     from evowiki.runtime.llm_calls import CountingGateway
-    from evowiki.runtime.usage import runtime_improver_ref
-
-    ref = runtime_improver_ref()
-    if gateway is not None and ref is not None:
-        gateway = gateway.with_model(ref)
 
     def guard(user_id: str, diff: Any) -> GuardResult:
         cands = harness_candidates(diff)

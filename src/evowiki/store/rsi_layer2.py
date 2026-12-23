@@ -103,7 +103,7 @@ class PgLayer2Store:
             status = MIRROR_STATUS.get(c.status)
             if row is not None and c.status == "rolled_back":
                 sync_rsi_undone(conn, user_id)
-            elif row is not None and status is not None:     # the action ledger's copy (spec §4)
+            elif row is not None and status is not None:     # the action ledger's copy
                 mirror_action(
                     conn, user_id=user_id, kind="rsi_method", scope="rsi", source="rsi",
                     key=method_key(user_id, c.change_id), status=status,
@@ -116,5 +116,5 @@ class PgLayer2Store:
 
 def _version_body(body: dict) -> dict:
     """A stored method version without the `b_method` key A2 rows carried (always null) while
-    B2 existed (retired 2026-10-29)."""
+    B2 existed (retired)."""
     return {k: v for k, v in body.items() if k != "b_method"}

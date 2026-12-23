@@ -1,4 +1,4 @@
-"""The Bot's explanations (spec §7): the "why" chain of one suggestion / trigger and the recent
+"""The Bot's explanations: the "why" chain of one suggestion / trigger and the recent
 activity list. Read-only."""
 
 from datetime import datetime, timedelta
@@ -74,10 +74,10 @@ def _result(t: store.TriggerRow, has_suggestion: bool) -> str | None:
     if t.status in ("handed_off", "awaiting_rsi"):
         return "handed_to_rsi"
     if t.status == "failed":
-        return None                   # a fault, not an activity: never shown (spec §4)
+        return None                   # a fault, not an activity: never shown
     if (t.kind == "goal_review" and t.payload.get("situation") == "normal"
             and t.status == "gated" and t.gate_outcome == "pass"):
-        return "reviewed"            # a quiet week: one line, no card (B5 spec §5.4)
+        return "reviewed"            # a quiet week: one line, no card
     if t.status == "gated" and t.gate_outcome == "pass" and has_suggestion:
         return "suggested"
     if (t.status == "gated" and t.gate_outcome == "skip") or (

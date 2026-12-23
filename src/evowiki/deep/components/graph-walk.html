@@ -9,15 +9,15 @@
 :root{
   --bg:var(--evowiki-bg,#ffffff);--bg-1:var(--evowiki-bg-1,#f6f6f7);--bg-2:var(--evowiki-bg-2,#ececef);
   --line:var(--evowiki-line,#d9d9de);--tx:var(--evowiki-tx,#1f1f24);--tx-2:var(--evowiki-tx-2,#55555e);
-  --tx-3:var(--evowiki-tx-3,#76767f);--accent:var(--evowiki-accent,#6b4fd6);--accent-tx:#ffffff;
-  --accent-soft:var(--evowiki-accent-soft,#eeeafc);--good:#22804d;--warn:#a66a00;--bad:#c23b2e;
+  --tx-3:var(--evowiki-tx-3,#76767f);--accent:var(--evowiki-accent,#6b4fd6);--accent-tx:var(--evowiki-accent-tx,#ffffff);
+  --accent-soft:var(--evowiki-accent-soft,#eeeafc);--good:var(--evowiki-good,#22804d);--warn:var(--evowiki-warn,#a66a00);--bad:var(--evowiki-bad,#c23b2e);
   --font:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-  --mono:ui-monospace,"Cascadia Code",Consolas,monospace;color-scheme:light dark}
+  --mono:ui-monospace,"Cascadia Code",Consolas,monospace;color-scheme:var(--evowiki-scheme,light dark)}
 @media (prefers-color-scheme:dark){:root{
   --bg:var(--evowiki-bg,#1e1e21);--bg-1:var(--evowiki-bg-1,#26262a);--bg-2:var(--evowiki-bg-2,#313136);
   --line:var(--evowiki-line,#3d3d44);--tx:var(--evowiki-tx,#e6e6ea);--tx-2:var(--evowiki-tx-2,#b0b0b8);
-  --tx-3:var(--evowiki-tx-3,#8c8c95);--accent:var(--evowiki-accent,#a48ff2);--accent-tx:#17141f;
-  --accent-soft:var(--evowiki-accent-soft,#2f2945);--good:#5cc98a;--warn:#e0a43a;--bad:#f0786b}}
+  --tx-3:var(--evowiki-tx-3,#8c8c95);--accent:var(--evowiki-accent,#a48ff2);--accent-tx:var(--evowiki-accent-tx,#17141f);
+  --accent-soft:var(--evowiki-accent-soft,#2f2945);--good:var(--evowiki-good,#5cc98a);--warn:var(--evowiki-warn,#e0a43a);--bad:var(--evowiki-bad,#f0786b)}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 var(--font)}
@@ -126,29 +126,29 @@ function pathTo(par,t){const nodes=[t],edges=[];let c=t,g=0;while(par[c]&&g++<10
 const pstr=p=>p.nodes.map(nm).join(' → ');
 function run(){
   const vis=[],par={};let q=[S];
-  const mk=o=>Object.assign({cur:-1,pe:-1,newE:[],front:q.slice(),vis:vis.slice(),tree:vis.filter(v=>par[v]).map(v=>par[v].e),dist:null,path:[],done:false,text:''},o);
-  const found=(st,verb)=>{st.done=true;const p=pathTo(par,T);if(p){st.path=p.edges;st.pn=p.nodes;st.text+=verb(p)}};
+  const mk=o=>Object.assign({cur:-1,pe:-1,newE:[],front:q.slice(),vis:vis.slice(),tree:vis.filter(v=>par[v]).map(v=>par[v].e),dist:null,path:[],done:false,text:()=>''},o);
+  const found=(st,verb)=>{st.done=true;const p=pathTo(par,T);if(p){st.path=p.edges;st.pn=p.nodes;const was=st.text;st.text=()=>was()+verb(p)}};
   if(alg==='bfs'){
     const seen=new Set([S]);
-    steps.push(mk({text: ewt("从「{0}」出发：先把它放进队列。", [nm(S)])}));
+    steps.push(mk({text:()=> ewt("从「{0}」出发：先把它放进队列。", [nm(S)])}));
     while(q.length){
       const u=q.shift();vis.push(u);const ne=[],disc=[];
       for(const {v,e} of adj[u])if(!seen.has(v)){seen.add(v);q.push(v);par[v]={u,e};disc.push(v);ne.push(e)}
-      const st=mk({cur:u,pe:par[u]?par[u].e:-1,newE:ne,text: ewt("取出队首「{0}」并访问它。", [nm(u)])+(disc.length? ewt("它的新邻居 {0} 排到队尾。", [nameList(disc)]): ewt("它没有新邻居（都见过了）。"))});
+      const st=mk({cur:u,pe:par[u]?par[u].e:-1,newE:ne,text:()=> ewt("取出队首「{0}」并访问它。", [nm(u)])+(disc.length? ewt("它的新邻居 {0} 排到队尾。", [nameList(disc)]): ewt("它没有新邻居（都见过了）。"))});
       steps.push(st);
       if(u===T){found(st,p=> ewt("到达终点。路径 {0}，共 {1} 条边。BFS 一层一层向外找，所以第一次碰到终点时走的边数最少。", [pstr(p),p.edges.length]));break}
     }
   }else if(alg==='dfs'){
     const seen=new Set();q=[S];let stack=[{n:S,p:null}];
     const mk2=o=>mk(Object.assign({front:stack.map(s=>s.n)},o));
-    steps.push(mk2({text: ewt("从「{0}」出发：先把它压进栈。", [nm(S)])}));
+    steps.push(mk2({text:()=> ewt("从「{0}」出发：先把它压进栈。", [nm(S)])}));
     while(stack.length){
       const top=stack.pop(),u=top.n;
-      if(seen.has(u)){steps.push(mk2({cur:u,text: ewt("弹出栈顶「{0}」，它已经访问过，直接跳过。", [nm(u)])}));continue}
+      if(seen.has(u)){steps.push(mk2({cur:u,text:()=> ewt("弹出栈顶「{0}」，它已经访问过，直接跳过。", [nm(u)])}));continue}
       seen.add(u);vis.push(u);if(top.p)par[u]=top.p;
       const ne=[],pushed=[];
       for(const {v,e} of adj[u].slice().reverse())if(!seen.has(v)){stack.push({n:v,p:{u,e}});pushed.unshift(v);ne.unshift(e)}
-      const st=mk2({cur:u,pe:par[u]?par[u].e:-1,newE:ne,text: ewt("弹出栈顶「{0}」并访问它。", [nm(u)])+(pushed.length? ewt("把没访问过的邻居 {0} 压栈，最先要走的放在栈顶。", [nameList(pushed)]): ewt("没有新邻居，下一步退回到栈里剩下的节点。"))});
+      const st=mk2({cur:u,pe:par[u]?par[u].e:-1,newE:ne,text:()=> ewt("弹出栈顶「{0}」并访问它。", [nm(u)])+(pushed.length? ewt("把没访问过的邻居 {0} 压栈，最先要走的放在栈顶。", [nameList(pushed)]): ewt("没有新邻居，下一步退回到栈里剩下的节点。"))});
       steps.push(st);
       if(u===T){found(st,p=> ewt("到达终点。路径 {0}，共 {1} 条边。DFS 沿一条路走到底才回头，所以找到的路径不一定最短。", [pstr(p),p.edges.length]));break}
     }
@@ -156,21 +156,21 @@ function run(){
     const dist=N.map(()=>Infinity),done=new Set(),ord=[S];dist[S]=0;
     const fr=()=>ord.filter(v=>!done.has(v)).sort((a,b)=>dist[a]-dist[b]||ord.indexOf(a)-ord.indexOf(b));
     const mk3=o=>mk(Object.assign({front:fr(),dist:dist.slice()},o));
-    steps.push(mk3({text: ewt("从「{0}」出发：它到自己的距离是 0，其余都还是 ∞。", [nm(S)])}));
+    steps.push(mk3({text:()=> ewt("从「{0}」出发：它到自己的距离是 0，其余都还是 ∞。", [nm(S)])}));
     while(true){
       const f=fr();if(!f.length)break;
       const u=f[0];done.add(u);vis.push(u);
       const ne=[],ups=[];
       for(const {v,e,w} of adj[u])if(!done.has(v)&&dist[u]+w<dist[v]){const old=dist[v];dist[v]=dist[u]+w;if(!ord.includes(v))ord.push(v);par[v]={u,e};ne.push(e);ups.push(`「${nm(v)}」${fmt(old)} → ${fmt(dist[v])}`)}
-      const st=mk3({cur:u,pe:par[u]?par[u].e:-1,newE:ne,text: ewt("在待处理的节点里取距离最小的「{0}」（{1}{2}），它的最短距离就此确定。", [nm(u),fmt(dist[u]),unit])+(ups.length? ewt("再看它的出边，更近的就更新：{0}。", [ups.join('，')]): ewt("它的出边没有带来更近的路。"))});
+      const st=mk3({cur:u,pe:par[u]?par[u].e:-1,newE:ne,text:()=> ewt("在待处理的节点里取距离最小的「{0}」（{1}{2}），它的最短距离就此确定。", [nm(u),fmt(dist[u]),unit])+(ups.length? ewt("再看它的出边，更近的就更新：{0}。", [ups.join('，')]): ewt("它的出边没有带来更近的路。"))});
       steps.push(st);
       if(u===T){found(st,p=> ewt("终点「{0}」的最短距离是 {1}{2}，路径 {3}。", [nm(T),fmt(dist[T]),unit,pstr(p)]));break}
     }
   }
   const last=steps[steps.length-1];
-  if(!last.done){last.done=true;
-    if(T>=0&&!vis.includes(T))last.text+= ewt("没有路可以到达「{0}」。", [nm(T)]);
-    else last.text+=alg==='dijkstra'? ewt("所有能到的节点都确定了最短距离，结束。"): ewt("{0}空了，遍历结束。访问顺序：{1}。", [alg==='bfs'? ewt("队列"): ewt("栈"),vis.map(nm).join('、')])}
+  if(!last.done){last.done=true;const was=last.text,none=T>=0&&!vis.includes(T),visited=vis.slice();
+    last.text=()=>was()+(none? ewt("没有路可以到达「{0}」。", [nm(T)])
+      :alg==='dijkstra'? ewt("所有能到的节点都确定了最短距离，结束。"): ewt("{0}空了，遍历结束。访问顺序：{1}。", [alg==='bfs'? ewt("队列"): ewt("栈"),visited.map(nm).join('、')]))}
 }
 run();
 
@@ -197,10 +197,11 @@ function draw(){
   const s=steps[cur];
   const W=Math.max(280,Math.round($('stage').clientWidth-16)),H=Math.round(Math.min(400,Math.max(280,W*.62)));
   const svg=$('plot');EvoWikiLocale.attr(svg,'viewBox',()=>`0 0 ${W} ${H}`);EvoWikiLocale.attr(svg,'height',()=>H);svg.querySelectorAll(':scope > :not(desc)').forEach(c=>c.remove());
-  const R=N.map(n=>({rx:Math.max(20,(tw(n.label)+16)/2),ry:16}));
+  const R=N.map(n=>({rx:Math.min(Math.max(20,(tw(n.label)+16)/2),Math.max(20,W*.3)),ry:16}));
   const P=N.map((n,i)=>{const L=LAY[i];return {x:Math.min(W-R[i].rx-6,Math.max(R[i].rx+6,28+L.x*(W-56))),y:34+L.y*(H-34-40)}});
-  const edge=(a,b)=>{const dx=P[b].x-P[a].x,dy=P[b].y-P[a].y,d=Math.hypot(dx,dy)||1,ux=dx/d,uy=dy/d;
-    const t=i=>1/Math.sqrt((ux/R[i].rx)**2+(uy/R[i].ry)**2);return [P[a].x+ux*(t(a)+1),P[a].y+uy*(t(a)+1),P[b].x-ux*(t(b)+3),P[b].y-uy*(t(b)+3),ux,uy]};
+  const edge=(a,b)=>{const dx=P[b].x-P[a].x,dy=P[b].y-P[a].y,d=Math.hypot(dx,dy),ux=d>1e-6?dx/d:1,uy=d>1e-6?dy/d:0;
+    /* a long label widens its ellipse until two nodes clamp onto one spot: 0*Infinity made NaN and the edge vanished */
+    const t=i=>{const q=(ux/R[i].rx)**2+(uy/R[i].ry)**2;return q>0?1/Math.sqrt(q):0};return [P[a].x+ux*(t(a)+1),P[a].y+uy*(t(a)+1),P[b].x-ux*(t(b)+3),P[b].y-uy*(t(b)+3),ux,uy]};
   const inSet=(arr,k)=>arr.includes(k);
   E.forEach((e,k)=>{
     const [x1,y1,x2,y2,ux,uy]=edge(e.a,e.b);
@@ -232,7 +233,7 @@ function show(){
   if(alg==='dijkstra')h+=line( ewt("已知的最短距离")+(unit?'（'+esc(unit)+'）':''),N.map((n,i)=>esc(n.label)+' '+fmt(s.dist[i])).join('，'));
   if(s.pn)h+=line( ewt("找到的路径"),s.pn.map(i=>esc(nm(i))).join(' → '));
   EvoWikiLocale.prop($('read'),"innerHTML",()=>h);
-  EvoWikiLocale.prop($('result'),"textContent",()=>(cur? ewt("第 {0} 步：", [cur]):'')+s.text);
+  EvoWikiLocale.prop($('result'),"textContent",()=>(cur? ewt("第 {0} 步：", [cur]):'')+s.text());
   const end=cur>=last;$('step').disabled=end;$('auto').disabled=end;
   draw();
 }
@@ -245,7 +246,7 @@ $('auto').addEventListener('click',()=>{
   if(timer){stop();return}
   EvoWikiLocale.attr($('auto'),'aria-pressed',()=>'true');EvoWikiLocale.prop($('auto'),"textContent",()=> ewt("暂停"));tick();
 });
-$('reset').addEventListener('click',()=>{stop();cur=0;show();EvoWikiLocale.prop($('result'),"textContent",()=> ewt("已重置。")+steps[0].text)});
+$('reset').addEventListener('click',()=>{stop();cur=0;show();EvoWikiLocale.prop($('result'),"textContent",()=> ewt("已重置。")+steps[0].text())});
 EvoWikiLocale.prop($('title'),"textContent",()=>C.title);EvoWikiLocale.prop($('question'),"textContent",()=>C.question);
 EvoWikiLocale.prop($('legend'),"textContent",()=> ewt("实心 = 已访问；虚线圈 = 在")+(alg==='dfs'? ewt("栈"):alg==='bfs'? ewt("队列"): ewt("待处理名单"))+ ewt("里等着；双层圈 = 当前节点；粗虚线边 = 刚发现的边；实线 = 走过的路")+(alg==='dijkstra'? ewt("；节点下方的数字 = 目前已知的最短距离（粗体 = 已确定）"): ewt("；节点下方的数字 = 访问顺序"))+'。');
 new ResizeObserver(()=>draw()).observe($('stage'));

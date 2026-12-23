@@ -1,14 +1,13 @@
 """deep@v17: what the writer used to read first (spec items, the first exemplar chunk, the page's K)
-is in the write prompt, so the first reply can write the first section (live run 2026-10-21: every
+is in the write prompt, so the first reply can write the first section (live run: every
 page began with 4–5 read calls, two turns before any section)."""
 
 import pytest
 
 from evowiki.agent.tools import ToolContext
+from evowiki.deep import tools as deep_tools
 from evowiki.deep.agent import WRITE_SYSTEM, write_prompt
 from evowiki.deep.tools import (
-    READ_STUB,
-    WRITE_STUB,
     ReadSpecTool,
     Workspace,
     WriteSectionTool,
@@ -64,18 +63,17 @@ def test_the_system_prompt_asks_for_the_first_section_first_and_one_whole_page_r
     assert "动笔前调用 plan_page" in WRITE_SYSTEM and "规划完成后按规划写作" in WRITE_SYSTEM
 
 
-@pytest.mark.parametrize("stub", [WRITE_STUB, READ_STUB])
-def test_write_section_refuses_the_elision_stub_as_a_body(env, stub):
-    # live run 2026-10-21: the writer copied the stub of its own elided write calls as section
-    # text 19 times on one page; two sections were committed with it
+def test_legacy_elision_stubs_are_removed_and_heading_prefix_is_stripped(env):
+    """dead READ_STUB / WRITE_STUB constants are deleted from deep.tools; normal writes and
+    duplicate heading stripping keep working."""
+    assert not hasattr(deep_tools, "READ_STUB")
+    assert not hasattr(deep_tools, "WRITE_STUB")
     inp = outline_input(env, organized(env))
     ws = planned(inp, Workspace(inp.page, page_cells=inp.page_cells))
     sid = ws.outline_ids()[0]
     write = WriteSectionTool(ws)
     args = {"section_id": sid, "heading": "标题", "role": "explain", "depth": "quick",
             "cue": "一个具体的点？", "answer": "一句答案"}
-    got = write.run({**args, "body": stub}, CTX)
-    assert got.error is not None and "省略标记" in got.content and sid not in ws.sections
     assert write.run({**args, "body": "真正的正文。"}, CTX).error is None
     assert ws.sections[sid].body == "真正的正文。"
     # the section's own heading again as the body's first line would show twice in the note

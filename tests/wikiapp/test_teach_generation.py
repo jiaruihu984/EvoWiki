@@ -11,7 +11,7 @@ from evowiki.deep.tools import Workspace
 from evowiki.goals.contracts import Band
 from evowiki.retrieval.embed import HashingEmbedder
 from evowiki.teach.contracts import RepParams
-from evowiki.teach.default_spec import DEFAULT_ITEMS
+from evowiki.teach.default_spec import DEFAULT_ITEMS, FLOOR_DEFAULTS
 from evowiki.teach.render import param_lines
 from evowiki.wikiapp.events import (
     PageSaved,
@@ -35,8 +35,10 @@ from tests.wikiapp.test_kchange import rewrite
 from tests.wikiapp.test_organize import page1, run, script_page, text
 from tests.wikiapp.test_page import LINE, declare, open_, organized
 
-CONCEPT_IDS = tuple(i.item_id for i in DEFAULT_ITEMS if i.scope in ("any", "concept", "exercise"))
-QUICK_IDS = tuple(i.item_id for i in DEFAULT_ITEMS if i.scope in ("any", "quick"))
+CONCEPT_IDS = tuple(i.item_id for i in DEFAULT_ITEMS
+                    if i.item_id in FLOOR_DEFAULTS and i.scope in ("any", "concept", "exercise"))
+QUICK_IDS = tuple(i.item_id for i in DEFAULT_ITEMS
+                  if i.item_id in FLOOR_DEFAULTS and i.scope in ("any", "quick"))
 
 
 class SpyRepo(MemoryRepo):
@@ -175,8 +177,9 @@ def test_the_writer_prompt_carries_items_and_params_lines(env):
     run(env, pid, writing=kit)
     inp = kit.writer.inputs[0]                     # the page writer's input and first message
     prompt = first_message(inp)
-    assert DEFAULT_ITEMS[0].text in prompt         # the outline part's principles and the spec
-    assert DEFAULT_ITEMS[0].text in [i.text for i in inp.teaching.items]
+    for i in DEFAULT_ITEMS:                        # the floor once; the sample page shows the rest
+        assert prompt.count(i.text) == (i.item_id in CONCEPT_IDS), i.item_id
+    assert "讲法样板" in prompt and tuple(i.item_id for i in inp.teaching.items) == CONCEPT_IDS
     assert all(line in prompt for line in param_lines(RepParams()))
     quick_only = next(i for i in DEFAULT_ITEMS if i.scope == "quick")
     assert quick_only.text not in prompt

@@ -1,4 +1,4 @@
-"""One agent run as OTLP spans, metadata only (observability plan ruling 1).
+"""One agent run as OTLP spans, metadata only (observability plan).
 
 What a span carries: ids, the agent / step_key, purpose, model and provider, prompt / code / pack
 versions, hashes (input, system prompt, tool definitions), cost, latency, token counts, status and
@@ -26,6 +26,8 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import Event, ReadableSpan
 from opentelemetry.sdk.util.instrumentation import InstrumentationScope
 from opentelemetry.trace import Link, SpanContext, SpanKind, Status, StatusCode, TraceFlags
+
+from evowiki.contracts.redact import redact_secrets
 
 SCOPE = InstrumentationScope("evowiki.obs", "1")
 ASSISTANT_PREFIX = "assistant:"
@@ -59,12 +61,19 @@ def reason(text: str | None) -> str | None:
     quote the learner or the model."""
     if not text:
         return None
-    head = text.split(":", 1)[0].strip()
-    return head if _CODE.fullmatch(head) else "other"
+    head = redact_secrets(text).split(":", 1)[0].strip()
+    if not _CODE.fullmatch(head) or head.startswith(("sk-", "AIza", "tvly-", "postgresql")):
+        return "other"
+    if head.endswith(("Error", "Exception", "Refused", "Failed")) or head in {
+        "finished", "answered", "rejected", "max_steps", "paused", "tool_cap", "cancelled",
+        "repeated_error", "no_tool_calls", "stopped", "failed", "done", "completed", "ok",
+    }:
+        return head
+    return "other"
 
 
 def resource(project: str) -> Resource:
-    return Resource.create({"service.name": "evowiki", "openinference.project.name": project})
+    return Resource.create({"service.name": "evowiki", "openinference.project.name": _safe_text(project)})
 
 
 def _ns(t: datetime) -> int:
@@ -75,8 +84,20 @@ def _ctx(tid: int, sid: int) -> SpanContext:
     return SpanContext(tid, sid, is_remote=False, trace_flags=TraceFlags(TraceFlags.SAMPLED))
 
 
+def _safe_text(value: str) -> str:
+    return re.sub(r"postgresql(?:\+\w+)?://\S+", "***REDACTED***",
+                  redact_secrets(value), flags=re.IGNORECASE)
+
+
 def _clean(attrs: Mapping[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in attrs.items() if v is not None}
+    def clean(value):
+        if isinstance(value, (tuple, list)):
+            return tuple(clean(item) for item in value)
+        if isinstance(value, str):
+            return _safe_text(value)
+        return value
+
+    return {k: clean(v) for k, v in attrs.items() if v is not None and "title" not in k.lower()}
 
 
 def _call_attrs(call: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -169,7 +190,7 @@ def run_spans(run: Mapping[str, Any], steps: Sequence[Mapping[str, Any]],
                      "evowiki.error_type": err}
             name = f"tool {payload.get('name') or ''}".strip()
         spans.append(ReadableSpan(
-            name=name, context=_ctx(tid, span_id(run_id, str(s["seq"]))), parent=root,
+            name=_safe_text(name), context=_ctx(tid, span_id(run_id, str(s["seq"]))), parent=root,
             resource=resource,
             attributes=_clean({**common, **attrs, "evowiki.step_kind": kind,
                                "evowiki.seq": s["seq"]}),
@@ -183,7 +204,8 @@ def run_spans(run: Mapping[str, Any], steps: Sequence[Mapping[str, Any]],
     events = [Event("artifact", _clean({
         "artifact.id": a["artifact"].get("artifact_id"),
         "artifact.kind": a["artifact"].get("kind"),
-        "artifact.version_key": a["artifact"].get("version_key"),
+        "artifact.version_key": (trace_id(a["artifact"]["version_key"])
+                                 if a["artifact"].get("version_key") else None),
         "artifact.parent_ids": tuple(p["id"] for p in a["parents"]) or None,
         "artifact.parent_roles": tuple(p.get("role") or "" for p in a["parents"]) or None,
     }), timestamp=_ns(as_time(a["artifact"]["created_at"]) if a["artifact"].get("created_at")
@@ -192,7 +214,7 @@ def run_spans(run: Mapping[str, Any], steps: Sequence[Mapping[str, Any]],
     links = ([Link(_ctx(int(trace_id(parent_run), 16), span_id(parent_run, "run")))]
              if parent_run else [])
     spans.insert(0, ReadableSpan(
-        name=run.get("step_key") or run["agent"], context=root, parent=None, resource=resource,
+        name=_safe_text(run.get("step_key") or run["agent"]), context=root, parent=None, resource=resource,
         links=links,
         attributes=_clean({
             **common,

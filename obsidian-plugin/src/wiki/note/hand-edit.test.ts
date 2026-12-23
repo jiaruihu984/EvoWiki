@@ -11,6 +11,8 @@ const sec = (id: string, heading: string, body: string, o: Partial<WikiNoteSecti
 const SRC: PageSourceOut = { source_id: "src1", title: "教材", kind: "pdf", origin: "资料/教材.pdf", deleted: false } as unknown as PageSourceOut;
 const WEB: PageSourceOut = { source_id: "src2", title: "网页", kind: "url", origin: "https://x.org", deleted: false } as unknown as PageSourceOut;
 const EMBED = "```embedded-html\ntype: embedded-html\nid: ia1\nsrc: assets/ia1.html\ntitle: 拖一拖\nheight: 400\n```";
+/** EMBED as the note shows it: the note writer moves it to evoui (migrate-embedded-html.ts); the server keeps EMBED. */
+const EMBED_NOTE = "```evoui\nasset: ia1\nkind: html\nid: ia1\ntitle: 拖一拖\nheight: 400\n```";
 const EVOUI = "```evoui\nasset: ia2\n```";
 const IMAGE = "```evowiki-image\nasset: ia3\nalt: 图\ntitle: 图\nlicense: CC0\nsource: Wikimedia Commons\n```";
 
@@ -51,6 +53,20 @@ const PAGE = input([
 ]);
 
 describe("the way back from note Markdown", () => {
+  it("a section with no text of its own is never read as deleted", () => {
+    const i = input([...PAGE.sections.slice(0, 2), sec("s5", "空节", ""), ...PAGE.sections.slice(2)]);
+    const e = plan(i, (body) => body.replace("第一句。", "改过的第一句。"));
+    expect(e.removed?.map((r) => r.section_id) ?? []).not.toContain("s5");
+  });
+  it("text typed into a section that had no text becomes that section's text, never dropped", () => {
+    const i = input([sec("s1", "开篇", "第一句。", { role: "organizer" }), sec("s5", "空节", "", { role: "organizer" }), ...PAGE.sections.slice(1)]);
+    const text = edited(i, (body) => body.replace("第一句。\n\n\n\n", "第一句。\n\n\n我自己写的一段。\n"));
+    const p = planHandEdit(text, writtenFrom(i), i.sources);
+    expect(p.kind).toBe("ok");
+    const e = (p as Extract<typeof p, { kind: "ok" }>).edit;
+    expect((e.sections ?? []).find((x) => x.note_body.includes("我自己写的一段。"))?.section_id).toBe("s5");
+    expect(e.removed ?? []).toEqual([]);
+  });
   it("editing prose preserves completion checks drawn outside the editable body", () => {
     const i = input([...PAGE.sections, sec("goal_check_1", "确认题", "", { role: "check" })]);
     const e = plan(i, (body) => body.replace("第一句。", "改过的第一句。"));
@@ -218,13 +234,13 @@ describe("planHandEdit: fails closed", () => {
   const bad = (edit: (b: string) => string): unknown => planHandEdit(edited(PAGE, edit), writtenFrom(PAGE), PAGE.sources);
 
   it("an interactive changed in part", () => {
-    expect(bad((b) => b.replace("src: assets/ia1.html", "src: assets/other.html"))).toMatchObject({ kind: "unsafe", why: "block", label: "方差" });
+    expect(bad((b) => b.replace("asset: ia1\n", "asset: other\n"))).toMatchObject({ kind: "unsafe", why: "block", label: "方差" });
     expect(bad((b) => b.replace("asset: ia2", "asset: ia9"))).toMatchObject({ kind: "unsafe", why: "block" });
     expect(bad((b) => b.replace("license: CC0", "license: 我的"))).toMatchObject({ kind: "unsafe", why: "block" });
   });
 
   it("a block deleted whole is a real edit", () => {
-    const e = plan(PAGE, (b) => b.replace(`${EMBED}\n\n`, ""));
+    const e = plan(PAGE, (b) => b.replace(`${EMBED_NOTE}\n\n`, ""));
     expect(e.sections![0]!.body).not.toContain("embedded-html");
     expect(e.sections![0]!.body).toContain(EVOUI);
   });
@@ -265,4 +281,43 @@ it("deletion carries the fingerprint of the original section", () => {
   const i = input([sec("s1", "One", "First.", { fingerprint: "fp1" }), sec("s2", "Two", "Second.", { fingerprint: "fp2" })]);
   const e = plan(i, (b) => b.slice(0, b.indexOf("## Two")));
   expect(e.removed).toEqual([{ section_id: "s2", fingerprint: "fp2" }]);
+});
+
+describe("audit #69 and #71 regressions", () => {
+  it("a streaming draft without an official fingerprint fails closed instead of omitting fingerprint", () => {
+    const draft = input([sec("s1", "一", "第一段。", { fingerprint: "" })]);
+    const w = writtenFrom({ ...draft, status: "writing" });
+    const text = edited(draft, (b) => b.replace("第一段。", "我改了第一段。"));
+    expect(planHandEdit(text, w, draft.sources)).toMatchObject({ kind: "unsafe", why: "source" });
+  });
+
+  it("organizer starting with a level-2 heading preserves heading and user YAML across two consecutive round-trips", () => {
+    const base = input([
+      sec("s1", "导读", "## 导读小标题\n第二行原文。", { role: "organizer", fingerprint: "fp-s1" }),
+      sec("s2", "正文", "另一段。", { role: "explain", fingerprint: "fp-s2" }),
+    ]);
+    const userProps = "tags:\n  - 概率\n复习日期: 2026-10-15\n复习计划:\n  下次: 2026-10-20\n  重点:\n    - 导读\n";
+    let note = renderWikiNote(base, NOW).markdown.replace("---\n", `---\n${userProps}`);
+    let current = base;
+
+    for (const [from, to] of [["第二行原文。", "第二行改一次。"], ["第二行改一次。", "第二行改两次。"]] as const) {
+      const editedNote = note.replace(from, to);
+      const p = planHandEdit(editedNote, writtenFrom(current), current.sources);
+      expect(p.kind).toBe("ok");
+      const edit = (p as Extract<typeof p, { kind: "ok" }>).edit;
+      expect(edit.sections).toHaveLength(1);
+      expect(edit.sections![0]!.section_id).toBe("s1");
+      expect(edit.sections![0]!.heading).toBeUndefined();
+      expect(edit.sections![0]!.body).toBe(`## 导读小标题\n${to}`);
+      expect(edit.sections![0]!.note_body).toBe(`## 导读小标题\n${to}`);
+      current = applied(current, edit);
+      const u = updateWikiNote(editedNote, current, NOW, true);
+      expect(u.kind).toBe("write");
+      note = (u as Extract<typeof u, { kind: "write" }>).text;
+      expect(note).toContain("## 导读小标题\n" + to);
+      expect(note).toContain("tags:\n  - 概率\n");
+      expect(note).toContain("复习日期: 2026-10-15\n");
+      expect(note).toContain("复习计划:\n  下次: 2026-10-20\n  重点:\n    - 导读\n");
+    }
+  });
 });

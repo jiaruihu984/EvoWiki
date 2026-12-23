@@ -118,12 +118,19 @@ def _atomic_write(path: Path, text: str) -> None:
         Path(name).unlink(missing_ok=True)
 
 
-def _entry(provider: str, model: str, table: Mapping[str, Any]) -> Mapping[str, Any] | None:
+def _entries_for(provider: str, table: Mapping[str, Any]) -> dict[str, dict]:
+    """Translate LiteLLM's slash-separated keys once, preserving prefix priority."""
+    from evowiki.llm.prices import canonical_model_key
+
+    provider, _ = canonical_model_key(provider, "")
+    out = {}
     for prefix in _LITELLM_PREFIXES.get(provider, ()):
-        hit = table.get(prefix + model)
-        if isinstance(hit, dict):
-            return hit
-    return None
+        for key, value in table.items():
+            if key.startswith(prefix) and isinstance(value, dict):
+                model = key.removeprefix(prefix)
+                if model.startswith(_FAMILY[provider]):
+                    out.setdefault(f"{provider}:{model}", value)
+    return out
 
 
 def is_chat_model_id(provider: str, model: str) -> bool:
@@ -147,6 +154,17 @@ def _price(entry: Mapping[str, Any]) -> dict[str, float]:
                      ("cache_creation_input_token_cost", "cache_write_per_mtok")):
         if isinstance(entry.get(src), int | float):
             out[dst] = entry[src] * 1e6
+    for key in ("cache_creation_input_token_cost_above_1hr", "cache_creation_input_token_cost_above_1h",
+                "cache_creation_input_token_cost_1h", "cache_creation_input_token_cost_above_1hr_tokens"):
+        if isinstance(entry.get(key), int | float):
+            out["cache_write_1h_per_mtok"] = entry[key] * 1e6
+            break
+    for side in ("input", "output"):
+        base = entry[f"{side}_cost_per_token"]
+        long = entry.get(f"{side}_cost_per_token_above_200k_tokens")
+        if isinstance(long, int | float) and long > base > 0:
+            out["long_prompt_over_tokens"] = 200000
+            out["long_prompt_factor"] = max(out.get("long_prompt_factor", 1), long / base)
     return out
 
 
@@ -155,6 +173,8 @@ def discover(env: Mapping[str, str], cache_dir: Path, get: Getter = _http_get,
     """{"models": {provider: [model]}, "prices": {"provider:model": {...}},
     "hints": {"provider/model": {"vision": bool}}} for the configured
     providers whose list could be read (openai_compatible is the user's own server: skipped)."""
+    from evowiki.llm.prices import lookup_model
+
     today = today or datetime.now(UTC).date()
     table = litellm_prices(cache_dir / "litellm-prices.json", get)
     providers = [p for p in PROVIDERS if p != "openai_compatible" and configured(p, env)]
@@ -171,9 +191,10 @@ def discover(env: Mapping[str, str], cache_dir: Path, get: Getter = _http_get,
         for p, names in pool.map(one, providers):
             if names is None:
                 continue
+            entries = _entries_for(p, table)
             kept = []
             for m in dict.fromkeys(names):
-                e = _entry(p, m, table)
+                e = lookup_model(entries, p, m)
                 if not _usable(p, m, e, today):
                     continue
                 kept.append(m)
@@ -197,11 +218,20 @@ def refresh(env: Mapping[str, str], path: Path, get: Getter = _http_get) -> bool
     return True
 
 
-def write(env: Mapping[str, str], path: Path, get: Getter = _http_get) -> tuple[dict[str, str], threading.Thread]:
+def write(env: Mapping[str, str], path: Path, get: Getter = _http_get, *,
+          on_updated: Callable[[], None] | None = None) -> tuple[dict[str, str], threading.Thread]:
     """Env with EVOWIKI_LIVE_MODELS_FILE pointing at `path` when an earlier refresh left one
     (unchanged otherwise: the built-in catalog), and the started background `refresh` of it."""
     out = {**env, ENV: str(path)} if path.is_file() else dict(env)
-    worker = threading.Thread(target=refresh, args=(dict(env), path, get),
+    snapshot = dict(env)
+
+    def run():
+        if refresh(snapshot, path, get):
+            _read.cache_clear()
+            if on_updated:
+                on_updated()
+
+    worker = threading.Thread(target=run,
                               name="live-models-refresh", daemon=True)
     worker.start()
     return out, worker
@@ -210,7 +240,7 @@ def write(env: Mapping[str, str], path: Path, get: Getter = _http_get) -> tuple[
 def load(env: Mapping[str, str]) -> dict:
     """The file `write` made, or empty lists when there is none."""
     name = env.get(ENV)
-    if not name:
+    if not name or not Path(name).is_file():
         return {"models": {}, "prices": {}, "hints": {}}
     return _read(name, Path(name).stat().st_mtime)
 

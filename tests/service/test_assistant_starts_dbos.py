@@ -26,7 +26,7 @@ _box: dict[str, Any] = {}
 
 def _both(user_id: str, page_id: str) -> dict[str, Any]:
     """What the assistant's two action tools do, from inside a step."""
-    from evowiki.assistant.tools.actions import ImportRequest
+    from evowiki.assistant.tools.actions.common import ImportRequest
     svc = _box["svc"]
     req = ImportRequest(url=None, text="老师讲：z=-1 表示低一个标准差。", title="课堂",
                         use="supplement", page_id=page_id, session_id="s1")

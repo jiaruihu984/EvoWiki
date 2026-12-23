@@ -1,4 +1,4 @@
-"""Stable placement (spec §4: the map is one picture whose positions never jump).
+"""Stable placement (the map is one picture whose positions never jump).
 
 A node gets x, y once, when it first appears, and keeps them. Units are the page's (graph.html
 `layout`): a node is drawn at centre + x·spread·1.15, y·spread, so a small graph sits in about

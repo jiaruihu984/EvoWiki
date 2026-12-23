@@ -1,4 +1,4 @@
-"""The harness pack's keys (design 2026-10-21 §3.1): which settings of the product's agents a pack
+"""The harness pack's keys: which settings of the product's agents a pack
 may hold, of what kind, within which bounds. The bounds are anchors — only the user changes this
 file (same rule as teach/anchors.py). Defaults are not here: each stays the constant of the module
 that uses it (service/harness_defaults.py lists them for display), so this module imports no agent.
@@ -15,20 +15,17 @@ from typing import Literal
 from evowiki.contracts import tool_names
 from evowiki.contracts.prompt_steps import STEPS
 
-Dim = Literal["H1", "H2", "H3", "H4", "H5", "H6", "H8", "H9", "H10", "H11", "H12"]
+Dim = Literal["H1", "H2", "H3", "H4", "H5", "H6", "H8", "H9", "H11", "H12"]
 Kind = Literal["text", "int", "bool", "enum", "list", "steps", "json"]
 Approval = Literal["auto", "ask"]
 
 TEXT_MAX = {"H1": 4000, "H2": 1000}     # H1: bot/prompts.MAX_CHARS; H2: ToolSpec.description
 _H2 = re.compile(r"^H2\.(deep|assistant)\.[a-z][a-z0-9_]{1,40}(\.[a-z][a-z0-9_]{0,40})?$")
 
-CODER_MAX_TOOL_CALLS = 60          # hard ceiling; the pack's H4.forge.* may only lower it (phase 2)
+CODER_MAX_TOOL_CALLS = 60          # hard ceiling; the pack's H4.forge.* may only lower it
 L2_MAX_TOOL_CALLS = 200            # coder ceiling; H4 forge.patch.max_tool_calls may only lower it
 FORGE_CAP = CODER_MAX_TOOL_CALLS
 FORGE_PATCH_CAP = L2_MAX_TOOL_CALLS
-FORGED_NAME = re.compile(r"^[a-z][a-z0-9_]{1,40}$")    # a forged tool's name (phase 3b P3)
-
-
 @dataclass(frozen=True)
 class Key:
     name: str
@@ -64,14 +61,10 @@ KEYS: tuple[Key, ...] = (
     _int("H4.deep.max_nudges", 0, 4, "写页面：未调用工具时的提醒次数上限"),
     _int("H4.deep.max_truncated", 0, 3, "写页面：回复截断时的重试次数上限"),
     _int("H4.assistant.max_tool_calls", 1, 20, "助手：每轮工具调用次数上限"),
-    _int("H5.deep.keep_reads", 1, 20, "写页面：读取结果压缩为摘要前保留轮数"),
-    _int("H5.deep.stub_over", 100, 20000, "写页面：读取结果压缩为摘要的长度阈值"),
     _int("H5.assistant.context_budget", 500, 20000, "助手：页面上下文 token 上限"),
     _int("H5.assistant.selection_max", 200, 8000, "助手：选中文字的字数上限"),
     _int("H5.assistant.paragraph_max", 200, 8000, "助手：所在段落的字数上限"),
     _int("H5.assistant.top_k_pages", 0, 20, "助手：相关页面数量"),
-    _int("H5.assistant.read_keep_calls", 1, 20, "助手：读取结果压缩为摘要前保留调用次数"),
-    _int("H5.assistant.read_stub_over", 100, 20000, "助手：读取结果压缩为摘要的长度阈值"),
     _int("H6.history_budget", 2000, 100000, "对话压缩的 token 阈值"),
     _int("H6.keep_turns", 1, 40, "压缩时保留最近原文的轮数"),
     _int("H6.keep_budget", 1000, 100000, "保留原文的 token 上限"),
@@ -81,12 +74,12 @@ KEYS: tuple[Key, ...] = (
     _int("H4.forge.patch.max_tool_calls", 1, FORGE_PATCH_CAP, "修改代码：每次工具调用次数上限"),
 )
 
-# --- Structural keys (phase 3a: H3 / H8 / H9 / H10 / H11). Anchors: only the user changes them. ---
+# --- Structural keys. Anchors: only the user changes them. ---
 
-# H3 (rulings R1–R3): tools a key may switch off, and tools that are always on.
+# H3 (R1–R3): tools a key may switch off, and tools that are always on.
 # stage 3's Skill / confirmation tools and its K writers are core contracts, never switched off by a
 # key (RSI constraint 1: K updates are not steerable through H keys)
-_ASSISTANT_LOCKED = ("load_skill", "read_ref", "offer", "confirm", "record_evidence",
+_ASSISTANT_LOCKED = ("load_skill", "read_ref", "call_tool", "offer", "confirm", "record_evidence",
                      "ask_check", "ask_rough", "skip_diagnosis")
 TOGGLE_TOOLS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "deep": ("read_k", "read_page", "read_spec", "place_component",
@@ -94,80 +87,69 @@ TOGGLE_TOOLS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "assistant": tuple(sorted(set(tool_names.TOOLS["assistant"]) - set(_ASSISTANT_LOCKED))),
 })
 LOCKED_TOOLS: Mapping[str, tuple[str, ...]] = MappingProxyType({
-    "deep": ("write_section", "set_lecture", "read_ref", "write_block", "render_check", "finish"),
+    "deep": ("write_section", "read_ref", "write_block", "render_check", "finish"),
     "assistant": _ASSISTANT_LOCKED,
 })
 
 
-# H9 / H11 hook points (spec §3.3; ruling R4)
+HookArea = Literal["page", "assistant", "background"]
+
+
+# H9 / H11 hook points (R4)
 @dataclass(frozen=True)
 class Hook:
     kinds: tuple[Literal["delegate", "self_check"], ...]
-    tiers: tuple[Literal["fast", "good", "deep"], ...]
     tools: tuple[str, ...]          # read tools of that agent the step may use
     output_to: str
+    areas: tuple[HookArea, ...] = ()
 
 
 HOOKS: Mapping[str, Hook] = MappingProxyType({
-    "deep.before_write": Hook(("delegate",), ("fast", "good", "deep"),
+    "deep.before_write": Hook(("delegate",),
                               ("read_k", "read_page", "read_spec", "list_sources",
-                               "read_source", "search_source"), "context.notes"),
-    "deep.after_write": Hook(("self_check",), ("fast", "good", "deep"),
+                               "read_source", "search_source"), "context.notes",
+                              ("page", "background")),
+    "deep.after_write": Hook(("self_check",),
                              ("read_k", "read_page", "read_spec", "list_sources",
-                              "read_source", "search_source"), "context.must_fix"),
-    "assistant.before_answer": Hook(("delegate",), ("fast", "good"),
+                              "read_source", "search_source"), "context.must_fix",
+                             ("page", "background")),
+    "assistant.before_answer": Hook(("delegate",),
                                     ("search_wiki", "read_page", "read_k", "web_search",
                                      "fetch_url", "read_path", "read_goals", "read_graph",
-                                     "read_reviews", "read_activity", "read_rules",
-                                     "today_plan", "why", "read_usage"), "context.notes"),
+                                     "read_reviews", "read_activity", "read_memory",
+                                     "today_plan", "why", "read_usage"), "context.notes",
+                                    ("assistant", "background")),
 })
 HOOK_MAX_TOOL_CALLS = 12
 HOOK_TEXT_MAX = 2000          # a step's instruction
-HOOK_OUTPUT_MAX = 4000        # clip of a delegate's output (ruling R8)
+HOOK_OUTPUT_MAX = 4000        # clip of a delegate's output (R8)
 REPORT_NOTE_MAX = 300         # one note of a self-check's report call
-
-# H10 (ruling R5): step -> (purpose, allowed tiers)
-STEPS_H10: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType({
-    "deep.plan": ("deep.plan", ("deep", "good")),
-    "deep.write": ("deep.write", ("deep", "good")),
-    "assistant.turn": ("assistant.turn", ("fast", "good")),
-    "forge.code": ("forge.code", ("good", "deep")),
-})
 
 # H8
 SPEC_PARTS = ("items", "exemplar")      # teaching-standard parts a step may read
-H8_SPEC_STEPS = ("deep.plan", "deep.write")
 COMPONENT_NOTE_MAX = 400                # LibraryComponent.description
 SKILL_NAME_MAX = 40                     # an H8 preset's / EvoUI example's name
 SKILL_USE_MAX = 200                     # ... and its "when to pick it" text
 _H8_COMPONENT = re.compile(r"^H8\.component\.([a-z0-9][a-z0-9_-]{1,60})\.(note|presets)$")
 
-# Phase 3b: a forged tool's opt-in (H3) and the record of an applied forged tool / code patch (H12)
+# a forged tool's opt-in and the record of an applied forged tool / code patch
 _H3_FORGED = re.compile(r"^H3\.(deep|assistant)\.([a-z][a-z0-9_]{1,40})$")
 _H12 = re.compile(
     r"^H12\.(?:(tool)\.(?:deep|assistant)\.[a-z][a-z0-9_]{1,40}|(patch)\.fc_[A-Za-z0-9]{1,40})$")
 
 _AGENT_DOC = {"deep": "写页面", "assistant": "助手"}
-_SPEC_DOC = {"deep.plan": "页面规划时读取的教学规范部分",
-             "deep.write": "写页面前预先读取的教学规范部分"}
 _HOOK_DOC = {"H9.deep.before_write": "写页面：写作前的准备步骤",
              "H9.assistant.before_answer": "助手：回答前的准备步骤",
              "H11.deep.after_write": "写页面：完成后的自查步骤"}
-_H10_DOC = {"deep.plan": "页面规划", "deep.write": "写页面", "assistant.turn": "助手回答",
-            "forge.code": "创建工具和修改代码"}
 
 STRUCTURAL_KEYS: tuple[Key, ...] = (
     *(Key(f"H3.{a}.{t}", "H3", "bool", None, None, f"{_AGENT_DOC[a]}：允许使用 {t}", "ask")
       for a in ("deep", "assistant") for t in TOGGLE_TOOLS[a]),
-    *(Key(f"H8.deep.spec.{s.split('.')[1]}", "H8", "list", 0, len(SPEC_PARTS), _SPEC_DOC[s],
-          "auto", SPEC_PARTS) for s in H8_SPEC_STEPS),
+    Key("H8.deep.spec.write", "H8", "list", 0, len(SPEC_PARTS), "写页面前预先读取的教学规范部分",
+        "auto", SPEC_PARTS),
     Key("H8.deep.evoui_examples", "H8", "json", None, None, "写页面：额外的交互块示例"),
     *(Key(n, n.split(".", 1)[0], "steps", None, None, d, "ask")  # type: ignore[arg-type]
       for n, d in _HOOK_DOC.items()),
-    *(Key(f"H10.{s}.tier", "H10", "enum", None, None, f"{_H10_DOC[s]}使用的模型档位", "ask",
-          tiers) for s, (_, tiers) in STEPS_H10.items()),
-    *(Key(f"H10.{s}.thinking", "H10", "bool", None, None, f"{_H10_DOC[s]}启用深度思考", "ask")
-      for s in STEPS_H10),
 )
 KEYS = (*KEYS, *STRUCTURAL_KEYS)
 KEY_BY_NAME: Mapping[str, Key] = MappingProxyType({k.name: k for k in KEYS})
@@ -206,12 +188,8 @@ def h12_tool_key(agent: str, tool: str) -> str:
     return f"H12.tool.{agent}.{tool}"
 
 
-def h12_patch_key(candidate_id: str) -> str:
-    return f"H12.patch.{candidate_id}"
-
-
 def needs_approval(name: str) -> bool:
-    """True when a change to `name` must be approved by the user (spec §7). KeyError for an
+    """True when a change to `name` must be approved by the user. KeyError for an
     unknown name."""
     k = key_of(name)
     if k is None:

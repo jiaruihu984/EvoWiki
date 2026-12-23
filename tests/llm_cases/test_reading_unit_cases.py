@@ -1,6 +1,6 @@
-"""Offline cases of goals.reading.unit (「看这一段」, reading-mode spec §3.5, reading-unit@v2): the
+"""Offline cases of goals.reading.unit (「看这一段」, reading-unit@v2): the
 prompt carries the unit's fenced text, its place in the reading, the goal's prerequisite blocks
-and the existing graph (rule CREATE: ids to reuse); the answer is checked by code (§2.3) and asked
+and the existing graph (rule CREATE: ids to reuse); the answer is checked by code and asked
 once more with the problems, then IntakeError. Fake JsonLLM only."""
 
 import pytest
@@ -56,14 +56,14 @@ def test_a_good_answer_resolves_blocks_ids_and_new_points():
 
 
 def test_a_narrower_point_named_by_its_blocks_id_is_a_new_point():
-    """Live 2026-11-04 (Haiku): 「稳定分布的自相似性」 with the block 稳定分布's id, twice: the unit stayed unanalyzed (502)."""
+    """Live (Haiku): 「稳定分布的自相似性」 with the block 稳定分布's id, twice: the unit stayed unanalyzed (502)."""
     block_id = INPUT.blocks[0][0]
     got = analyze_unit(Fake({"teaches": [{"name": "矩阵乘法的结合律", "existing_id": block_id}]}), INPUT)
     assert [(t.name, t.existing_id) for t in got.teaches] == [("矩阵乘法的结合律", "")]
 
 
 def test_what_code_can_settle_is_settled_without_asking_again():
-    """Live 2026-11-04 (Haiku, 「稀疏性与密度」): twice the same node in teaches and uses and the unit
+    """Live (Haiku, 「稀疏性与密度」): twice the same node in teaches and uses and the unit
     stayed unanalyzed. On the map or taught before: a use. Taught and used here: taught."""
     fake = Fake({"teaches": [{"name": "矩阵乘法"}, {"name": "序列建模的瓶颈"}, {"name": "缩放点积"}],
                  "uses": [{"name": "缩放点积"}, {"block": "矩阵乘法"}]})

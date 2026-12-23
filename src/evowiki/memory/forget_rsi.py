@@ -231,8 +231,15 @@ def forget_session(conn: psycopg.Connection, user_id: str, session_id: str, *,
     handled per table."""
     marker = _marker(session_id)
     like = _like(marker)
-    frags = fragments(_session_quotes(conn, session_id) if quotes is None else quotes)
+    raw_quotes = _session_quotes(conn, session_id) if quotes is None else list(quotes)
+    frags = fragments(raw_quotes)
     n: dict[str, int] = _scrub_quotes(conn, user_id, frags, now or datetime.now(UTC))
+    from evowiki.store.harness_rsi_ledger import scrub_for_forget_in
+
+    for k, v in scrub_for_forget_in(
+        conn, user_id, session_id=session_id, terms=list(dict.fromkeys([*raw_quotes, *frags]))
+    ).items():
+        n[k] = n.get(k, 0) + v
 
     rounds = _rounds(conn, user_id, marker)
     round_ids = [r["round_id"] for r in rounds]

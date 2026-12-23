@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from evowiki.agent import durable
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.retrieval.embed import HashingEmbedder
 from evowiki.sources import store
 from evowiki.sources.importer import (

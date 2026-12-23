@@ -138,7 +138,6 @@ ROUTE_OPTION_FIELDS: tuple[tuple[str, ...], tuple[str, ...]] = (("label", "value
 # Apache-2.0): ideas only, no code copied.
 TIMELINE_EVENT_FIELDS: tuple[tuple[str, ...], tuple[str, ...]] = (("title",), ("text", "tone", "when"))
 MIN_EVENTS = 2
-DEEP_DIVE_LABEL = "深入一点"
 REVEAL_MODES: tuple[str, ...] = ("click", "steps", "after")   # default "click"
 ANIMATE_EFFECTS: tuple[str, ...] = ("rise", "fade")           # default "rise"
 TIMER_MODES: tuple[str, ...] = ("countdown", "stopwatch")
@@ -200,7 +199,6 @@ MAX_FALLBACK_CHARS = 1500
 MAX_COLUMNS = 4               # grid columns / grid-item span
 MAX_ANNOTATIONS = 8           # chart annotations
 MIN_WINDOW = 3                # chart window: at least 3 points shown
-MAX_EXPR_ROWS = 200           # render guard: a table whose rows are an expression shows at most this many
 MAX_CASES = 6                 # diagnostic quiz cases
 MAX_TEX_CHARS = 600           # one math formula (plain LaTeX, no templates)
 

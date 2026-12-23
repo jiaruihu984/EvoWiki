@@ -8,6 +8,8 @@ from typing import Literal
 SourceKind = Literal["pdf", "pptx", "docx", "xlsx", "image", "md", "text", "url"]
 SourceStatus = Literal["reading", "ready", "partial", "failed"]
 ReadBy = Literal["text", "vision", "none"]
+PageReadBy = Literal["local", "claude", "vision"]
+VISION_READ_BY: frozenset[str] = frozenset({"vision", "claude"})
 Use = Literal["learn", "understand", "ask", "supplement", "exam"]
 LinkRole = Literal["teaches", "exercises", "reads"]
 ItemKind = Literal["single", "multi", "tf", "open", "group"]
@@ -86,17 +88,17 @@ class LinkRow:
     source_id: str
     role: LinkRole
     # who wrote it: the older intake / a reading block, the curator, the user, S1's blocks, the
-    # one-level split of an entered block (stage 3, migration 0086), a reading unit's teaches
-    # (reading-mode spec §2.3, migration 0088)
+    # one-level split of an entered block (migration 0086), a reading unit's teaches
+    # (migration 0088)
     by: Literal["intake", "curator", "user", "blocks", "enter", "reading"]
 
 
 @dataclass(frozen=True)
 class PageRead:
-    """One page as read by one reader (migration 0062); text None = read but nothing came out."""
+    """One page as read by one reader (migrations 0062/0130); text None = read but nothing came out."""
     page: int
     text: str | None
-    by: Literal["local", "claude"]
+    by: PageReadBy
     figure: bool
 
 
@@ -124,3 +126,4 @@ class ExamItem:
     cell: str | None = None
     attach: Literal["pending", "attached", "unattached"] = "pending"
     attach_note: str | None = None   # why it was not attached (short Chinese, shown in the ? hover)
+    grading_revision: int = 0

@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, OfflineError } from "../../api/errors";
 import { noticeHost } from "../../ui/ew-notice";
 import { sortDrag } from "../../ui/reorder-test-kit";
-import { FakeSigma } from "../graph-page/fake-sigma";
-import { GraphFixture } from "../graph-page/fixture";
-import { graphBus } from "../graph-page/bus";
-import type { GraphSource } from "../graph-page/store";
+import { FakeSigma } from "../graph/fake-sigma";
+import { GraphFixture } from "../graph/fixture";
+import { graphBus } from "../graph/bus";
+import type { GraphSource } from "../graph/store";
 import { FakeGoalApi, fakeBlocks, registerBlockGoal } from "./goal-fake";
 import type { GoalApi } from "./goal-api";
 import { LEARN_VIEW_TYPE, LearnView, type LearnHost, type LearnSources } from "./learn-view";
@@ -126,7 +126,7 @@ describe("学点新的 view (big-goal-demo.html as build.py transforms it)", () 
     expect(app.className).toBe("ew-app");
     expect([...app.children].map((c) => c.className)).toEqual(["ew-panel", "ew-cloudwrap"]);
     const wrap = app.children[1]!;
-    expect([...wrap.children].map((c) => `${c.tagName.toLowerCase()}.${c.className}`)).toEqual(["div.ew-sigma", "div.ew-cloud-empty", "div.ew-tip", "div.ew-legend"]);
+    expect([...wrap.children].map((c) => `${c.tagName.toLowerCase()}.${c.className}`)).toEqual(["div.ew-sigma", "div.ew-cloud-empty", "div.ew-tip", "div.ew-legend", "div.ew-cloud-empty ew-cloud-loading"]);
     expect(wrap.querySelector(".ew-sigma")!.hasAttribute("aria-label")).toBe(false);   // Obsidian would show it as a hover tooltip
     expect((wrap.children[2] as HTMLElement).hidden).toBe(true);
     expect([...wrap.querySelectorAll(".ew-legend span")].map((s) => [s.textContent, (s.firstElementChild as HTMLElement).style.background]))
@@ -148,7 +148,7 @@ describe("学点新的 view (big-goal-demo.html as build.py transforms it)", () 
     expect(m.panel().querySelector<HTMLInputElement>("input[type=text]")!.value).toBe("贝叶斯定理");
   });
 
-  it("goal + 背景 over the message's limit (as the 助手 shows it): n/4000 under the form and 开始 waits; nothing is cut or sent (D28)", async () => {
+  it("goal + 背景 over the message's limit (as the 助手 shows it): n/4000 under the form and 开始 waits; nothing is cut or sent", async () => {
     const sent: string[] = [];
     const m = make({ start: (text) => { sent.push(text); return null; } });
     await m.view.onOpen();
@@ -254,7 +254,7 @@ describe("学点新的 view (big-goal-demo.html as build.py transforms it)", () 
     expect((go() as HTMLButtonElement).disabled).toBe(false);
     row = { page_id: "pg_1", state: "writing", progress: { section: 1, of: 4, pass: 1 } };
     await m.runFlow!.readPath(); await flush();
-    expect([go().tagName, go().textContent]).toEqual(["SPAN", "25%"]);
+    expect([go().tagName, go().textContent]).toEqual(["SPAN", "正在生成 25%"]);
     row = { page_id: "pg_1", state: "written", progress: null };
     await m.runFlow!.readPath(); await flush();
     expect(go().textContent).toBe("打开");
@@ -291,7 +291,7 @@ describe("学点新的 view (big-goal-demo.html as build.py transforms it)", () 
     await m.view.onOpen();
     await toPath(m);
     expect(m.heads()).toContain("学习路径");
-    m.button("新建目标").click();
+    m.button("+ 另起目标").click();
     expect(m.cards().length).toBe(1);
     const box = m.panel().querySelector<HTMLInputElement>("input[type=text]")!;
     box.value = "傅里叶"; box.dispatchEvent(new Event("input"));
@@ -360,7 +360,7 @@ describe("Obsidian's View lifecycle", () => {
   });
 });
 
-describe("学点新的 uses the chosen topic (user review)", () => {
+describe("学点新的 uses the chosen topic", () => {
   it("switches a planned path through parallel fresh reads and two renders instead of three serial reads and renders", async () => {
     const api = new NestedGoalApi();
     await api.enterRegion(NESTED_MAP, "A"); await api.enterRegion(NESTED_MAP, "A2");
@@ -379,7 +379,8 @@ describe("学点新的 uses the chosen topic (user review)", () => {
       pages: out.pages.map((p) => ({ ...p, page_id: "existing-page", state: "written" as const })),
     }))));
     Object.assign(api, { progress: () => delayed("progress", () => Promise.resolve({ goals: [], today: {} } as unknown as ProgressOut)) });
-    const render = vi.spyOn(m.view, "render");
+    // the panel part draws (the view's own render() only hands over to it): its draws are counted
+    const render = vi.spyOn((m.view as unknown as { ctx: { panel: { render(): void } } }).ctx.panel, "render");
     const start = Date.now();
     m.panel().querySelector<HTMLButtonElement>('li[data-part="A2"] .ew-go')!.click();
     await vi.advanceTimersByTimeAsync(200);
@@ -723,7 +724,7 @@ function pick(m: ReturnType<typeof make>, f: File): void {
 }
 const notices = (): string[] => [...document.querySelectorAll(".ew-notices .ew-notice")].map((n) => n.textContent ?? "");
 
-describe("学点新的 · 上传附件 (full-demo goalCard, user rulings 2026-10-21)", () => {
+describe("学点新的 · 上传附件 (full-demo goalCard)", () => {
   it("📎 上传附件 → the material card: name, 正在解析, ✕; 开始 disabled until the material is read; then a 目录 link", async () => {
     const src = fakeSources();
     const m = make({ sources: src.port });
@@ -775,7 +776,7 @@ describe("学点新的 · 上传附件 (full-demo goalCard, user rulings 2026-10
     expect(m.cards()[0]!.querySelector(".ew-faint")!.textContent).toBe("📎 讲义.pdf");
   });
 
-  it("only a material, no goal: the thinking line names the material, never empty quotes (final review #7)", async () => {
+  it("only a material, no goal: the thinking line names the material, never empty quotes", async () => {
     const api = new FakeGoalApi({ roundMs: 0 });
     const src = fakeSources();
     const m = make({ api, sources: src.port, start: () => ({ key: "c1", done: new Promise<boolean>(() => {}) }) });
@@ -787,7 +788,7 @@ describe("学点新的 · 上传附件 (full-demo goalCard, user rulings 2026-10
     expect(m.panel().querySelector(".ew-thinking")!.textContent).toBe("正在为「按《讲义.pdf》学习」拆解学习路径…");
   });
 
-  it("a goal without a map: the path's rows show their § labels and the coverage line sits under the path (final review #2)", async () => {
+  it("a goal without a map: the path's rows show their § labels and the coverage line sits under the path", async () => {
     const api = new FakeGoalApi({ roundMs: 0 });
     const flat = { draft_id: null, page_id: null, path_id: "P1", map_id: null, title: "按《讲义》学习", concepts: [],
       notes: { from_background: 0, reused_concepts: 0, dropped_questions: 0 }, round: 0, round_title: "", round_why: "", map: null,
@@ -862,7 +863,7 @@ describe("学点新的 · 上传附件 (full-demo goalCard, user rulings 2026-10
     await m.view.onOpen();
     pick(m, pdf()); await flush();
     expect(m.panel().querySelector(".ew-mat")).toBeNull();
-    expect(notices()).toEqual(["无法打开该文件"]);
+    expect(notices()).toEqual(["不支持这种文件"]);      // the refusal's own line (SourceRefused.message)
     noticeHost().replaceChildren();
     const src = fakeSources();
     const m2 = make({ sources: src.port });
@@ -1136,7 +1137,7 @@ describe("学点新的 · chat-first blocks (big-goal-demo.html start → blocks
     m.runs.g1 = { actionId: "g1", flow, view: idleRun, enterBlock: (r) => flow.enter(r ?? "id") };
     m.row(row({ phase: "live", result: { draftId: "x", mapId: "y" } }));
     expect(m.view.state).toBe(flow);
-    expect(m.cards().map((c) => c.querySelector("h2")?.textContent)).toEqual(["新的目标", "学习路径"]);
+    expect(m.cards().map((c) => c.querySelector("h2")?.textContent)).toEqual(["当前目标", "学习路径"]);
     expect(m.panel().querySelectorAll(".ew-q").length).toBe(0);
     await flow.enter("wq"); await flush();
     expect(m.panel().querySelector<HTMLElement>("[data-entered]")!.dataset.entered).toBe("wq");
@@ -1152,7 +1153,7 @@ describe("学点新的 · chat-first blocks (big-goal-demo.html start → blocks
     const host = (m.view as unknown as { host: LearnHost }).host;
     host.assistant!.run = () => m.runs.g1!;
     await m.view.onOpen();
-    expect(m.cards().map((c) => c.querySelector("h2")?.textContent)).toEqual(["新的目标", "学习路径"]);
+    expect(m.cards().map((c) => c.querySelector("h2")?.textContent)).toEqual(["当前目标", "学习路径"]);
     expect(m.panel().querySelector<HTMLElement>("[data-entered]")!.dataset.entered).toBe("wq");
   });
 
@@ -1319,7 +1320,7 @@ describe("a block's page cards fill with their pages' writing, from the rows' se
   });
 });
 
-describe("学点新的 · entering splits on demand (spec 2026-10-28 §2.2): a node's parts are rows, the learner picks", () => {
+describe("学点新的 · entering splits on demand: a node's parts are rows, the learner picks", () => {
   async function nested(progress?: () => ProgressOut | null) {
     const api = new NestedGoalApi();
     const m = make({ api, run: true, ...(progress ? { progress } : {}) });
@@ -1478,7 +1479,7 @@ describe("学点新的 · entering splits on demand (spec 2026-10-28 §2.2): a n
   });
 });
 
-describe("学点新的 · 读懂这一篇 (reading-mode spec §5, §8.1 进度和展示): 先补 and 按原文阅读", () => {
+describe("学点新的 · 读懂这一篇 (进度和展示): 先补 and 按原文阅读", () => {
   async function reading(o: { openPage?: LearnHost["openPage"]; writeFirstPage?: LearnHost["writeFirstPage"] } = {}) {
     const api = new ReadingGoalApi();
     const m = make({ api, run: true, ...o });
@@ -1492,7 +1493,7 @@ describe("学点新的 · 读懂这一篇 (reading-mode spec §5, §8.1 进度�
 
   it("two blocks: 先补 (the map's prerequisite rows as ever, none primary) and 按原文阅读 (the units in order: title, location, about, status)", async () => {
     const m = await reading();
-    expect(m.heads()).toEqual(["新的目标", LEARN_COPY.prereqTitle, LEARN_COPY.readTitle]);
+    expect(m.heads()).toEqual(["当前目标", LEARN_COPY.prereqTitle, LEARN_COPY.readTitle]);
     const pre = m.cards()[1]!;
     expect([...pre.querySelectorAll("ol.ew-elist > li .ew-rname")].map((x) => x.firstChild!.textContent)).toEqual(["水质", "喂养"]);
     // the block rows of the diagnosis redesign: 开始学习 is the row's quiet .ew-go, never a primary button

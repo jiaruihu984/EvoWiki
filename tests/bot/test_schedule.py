@@ -2,6 +2,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from evowiki.bot.schedule import (
     Slot,
+    check_owed,
     daily_slots,
     local_day_bounds,
     next_daily_slot,
@@ -27,6 +28,15 @@ def test_slot_stays_good_to_the_end_of_its_local_day():
     slot = Slot(date(2026, 10, 14), datetime(2026, 10, 14, 0, 0, tzinfo=UTC))    # 08:00 Shanghai
     assert slot_decision(slot, slot.at + timedelta(hours=13), "Asia/Shanghai") == "run"    # 21:00
     assert slot_decision(slot, slot.at + timedelta(hours=16), "Asia/Shanghai") == "missed"  # 00:00
+
+
+def test_a_missed_day_is_owed_before_todays_time():
+    early = datetime(2026, 10, 13, 23, 0, tzinfo=UTC)        # 07:00 Shanghai on the 14th
+    assert check_owed(early, DEFAULT_SETTINGS, date(2026, 10, 12))
+    assert not check_owed(early, DEFAULT_SETTINGS, date(2026, 10, 13))
+    assert not check_owed(early, DEFAULT_SETTINGS, None)     # a new user is owed nothing
+    # today's check ran early: the next night owes nothing
+    assert not check_owed(early + timedelta(hours=18), DEFAULT_SETTINGS, date(2026, 10, 14))
 
 
 def test_cooldown_counts_from_the_slot_of_a_caught_up_check():

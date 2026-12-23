@@ -1,4 +1,4 @@
-"""One offline round (spec §5.2–5.4): the current pack's samples, an optional A/A health check
+"""One offline round: the current pack's samples, an optional A/A health check
 (an unbalanced A/A voids the round before any candidate is written), every candidate on the dev
 cases, the best passing one once on the held-out cases.
 
@@ -71,7 +71,7 @@ def results(cases: Sequence[OfflineCase], cand: Arm, base: Arm, judge: Judge,
             c.id, c.exemplar, pairs,
             rubric_cand=_mean([score(c, x) for x in a]) if score else None,
             rubric_base=_mean([score(c, y) for y in b]) if score else None,
-            cost_cand=sum(x.cost for x in a), cost_base=sum(y.cost for y in b),
+            cost_cand=sum(x.cost or 0.0 for x in a), cost_base=sum(y.cost or 0.0 for y in b),
             len_cand=sum(len(x.text) for x in a) / len(a),
             len_base=sum(len(y.text) for y in b) / len(b)))
     return out

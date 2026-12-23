@@ -18,8 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-# LectureBank has no license (README asks only for a citation): its excerpt is never committed
-# (user ruling 2026-10-11); build_gold.py builds it from a local clone and its checks skip without it.
+# LectureBank has no license (README asks only for a citation): its excerpt is never committed; build_gold.py builds it from a local clone and its checks skip without it.
 LECTUREBANK = "lecturebank_ml.json"
 HAS_LECTUREBANK = (HERE / LECTUREBANK).exists()
 # a prerequisite is core when at least this fraction of the goal's anchors needs it (transitively)
@@ -29,7 +28,7 @@ SUPPORT_FRACTION = 0.25
 # outline does not. Metacademy is finer-grained (42 core concepts, 12 of them course internals such
 # as 「四个基本子空间」 that a goal-level decomposition need not name) than LectureBank (17).
 MIN_ML_COVERAGE = {"metacademy_ml.json": 0.35, "lecturebank_ml.json": 0.5}
-# The two parts are judged separately too (user ruling 2026-10-11, README.md "Threshold"): the
+# The two parts are judged separately too (README.md "Threshold"): the
 # goal's own core topics (its anchors, `core_score`) and what must be known before it
 # (`prereq_score`). The reference clears both with margin; its math-only half fails the core floor
 # and its core-only half fails the prereq floor, so listing one part well never hides the other.

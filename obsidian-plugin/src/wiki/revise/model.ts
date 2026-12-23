@@ -1,5 +1,5 @@
 /**
- * A `page_revise` draft (materials spec 2026-10-20 §7 D, UI principles 2026-10-21 §三) shown inside the wiki page as track
+ * A `page_revise` draft (D, UI principles §三) shown inside the wiki page as track
  * changes: what the overlay, the sticky bar, the top line, the chat card and the 参数 row show, as pure functions of the
  * ledger rows (`ActionOut.revise`) and the note's text. Nothing here writes the note: the draft reaches the file only
  * through the note sync after 确认替换 (the ledger's approve).
@@ -20,7 +20,7 @@
 import { diffArrays, diffChars } from "diff";
 import type { ActionOut, ReviseOut, RevisedSectionOut } from "../bot/bot-schema";
 import { FenceScanner } from "../note/fences";
-import { noteBlock, WIKI_END, WIKI_START } from "../note/format";
+import { noteBlock, visibleBlanks, WIKI_END, WIKI_START } from "../note/format";
 import type { PageSourceOut } from "../schema";
 import { matchSection, noteHeadings } from "../section-menu";
 import type { WikiState } from "../state";
@@ -31,8 +31,8 @@ import { pendingRevise } from "./rows";
 export type DiffOp = ["=" | "-" | "+", string];
 
 /** The most edits (inserted + deleted characters) a character diff searches for, and the longest it may run (ms). */
-export const WORD_DIFF_MAX_EDITS = 6000;
-export const WORD_DIFF_TIMEOUT_MS = 2000;
+const WORD_DIFF_MAX_EDITS = 6000;
+const WORD_DIFF_TIMEOUT_MS = 2000;
 
 /**
  * app.js `wordDiff`: a character diff (jsdiff's Myers diff over code points, `diffChars`; not `diffWords`, which cannot
@@ -87,14 +87,14 @@ export function paragraphs(body: string): string[] {
 }
 
 /** The text a paragraph shows (page links as their text, emphasis marks and escapes dropped; math is left as written). */
-export function shownText(p: string): string {
+function shownText(p: string): string {
   return p.replace(/\[([^[\]\n]+)\]\(#p:[A-Za-z0-9_-]+\)/g, "$1").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/\\([\\`*_{}[\]()#+\-.!|~<>%])/g, "$1");
 }
 
 /** The most paragraph edits a paragraph diff searches for. */
-export const PARA_DIFF_MAX_EDITS = 4000;
+const PARA_DIFF_MAX_EDITS = 4000;
 
-export type ParaOp = { kind: "same"; i: number; j: number } | { kind: "change"; i: number; j: number } | { kind: "del"; i: number } | { kind: "ins"; j: number };
+type ParaOp = { kind: "same"; i: number; j: number } | { kind: "change"; i: number; j: number } | { kind: "del"; i: number } | { kind: "ins"; j: number };
 
 /**
  * Old vs new paragraphs: equal ones (LCS on the text) are kept; between two kept ones, old and new paragraphs are paired
@@ -214,7 +214,7 @@ function sectionRanges(s: WikiState, text: string, lines: readonly string[]): Ma
   const p = s.page;
   const first = p.kind === "open" ? p.page.sections[0] : undefined;
   if (first !== undefined && first.role === "organizer" && !first.folded && !out.has(first.id) && first.body.trim() !== "") {
-    const own = noteBlock(first.body, p.kind === "open" ? p.page.sources ?? [] : []).split("\n");
+    const own = visibleBlanks(noteBlock(first.body, p.kind === "open" ? p.page.sources ?? [] : [])).split("\n");
     const stop = heads.find((x) => x.sid !== null || x.related)?.line ?? end;
     for (let k = start + 1; k + own.length <= stop; k++) {
       if (own.every((l, q) => lines[k + q] === l)) { out.set(first.id, { from: k - 1, to: k + own.length, headless: true }); break; }
@@ -234,7 +234,7 @@ interface Cites { old: PageSourceOut[]; new: PageSourceOut[] }
 function citesOf(s: WikiState, r: ReviseOut): Cites {
   const own = s.page.kind === "open" ? s.page.page.sources ?? [] : [];
   const extra = r.sources.filter((x) => !own.some((o) => o.id === x.source_id))
-    .map((x): PageSourceOut => ({ id: x.source_id, title: x.title, current_title: x.title, kind: "text", origin: null, deleted: x.deleted }));
+    .map((x): PageSourceOut => ({ id: x.source_id, title: x.title, current_title: x.title, kind: "text", origin: null, deleted: x.deleted, page_offset: null }));
   return { old: own, new: [...own, ...extra] };
 }
 

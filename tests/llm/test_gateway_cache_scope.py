@@ -1,4 +1,4 @@
-"""Per-user call-log keys and logical calls on a cache hit (observability plan §8 P0)."""
+"""Per-user call-log keys and logical calls on a cache hit (P0)."""
 from datetime import UTC, datetime
 
 from pydantic import BaseModel
@@ -8,7 +8,7 @@ from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import AttemptLog, CallLog
 from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef, ProviderResponse
 from evowiki.llm.prices import PriceTable
-from evowiki.llm.providers import ProviderEmptyOutputError
+from evowiki.llm.providers.base import ProviderEmptyOutputError
 from evowiki.llm.usage import Account
 from evowiki.llm.usage_control import UsageControl
 

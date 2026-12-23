@@ -3,10 +3,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from evowiki.content.models import Lang
 from evowiki.forge import switch, undo
 from evowiki.forge.models import ForgeNotFound, PromoteRefused
 from evowiki.forge.registry import promote, rollback, view
+from evowiki.schema import Lang
 from evowiki.store import forge as store
 from evowiki.store.users import UserRow, create_user
 from tests.forge.fakes import InProcessSandbox

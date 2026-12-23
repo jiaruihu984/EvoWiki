@@ -37,7 +37,7 @@ export class LocalSetupError extends Error {
 const STDERR_TAIL = 4096;
 // Short operations get a short deadline; apply waits for the backend restart (the helper allows it 600 s).
 const TIMEOUT_MS: Record<LocalSetupRequest["op"], number> = { status: 90_000, check: 90_000, models: 90_000, apply: 660_000 };
-export function redactSetupLog(text: string, secrets: string[] = []): string {
+function redactSetupLog(text: string, secrets: string[] = []): string {
   let out = text;
   for (const secret of secrets) if (secret.length >= 4) out = out.split(secret).join("[REDACTED]");
   return out

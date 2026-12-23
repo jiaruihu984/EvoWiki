@@ -13,11 +13,13 @@ def test_a_deadline_pulls_reviews_that_would_lapse_before_it():
     quiz(k, "y.term")
     day5 = T0 + timedelta(days=1)
     assert fading(k, day5) == ()                                  # FSRS S = 2.31 d: not due yet
-    due = fading(k, day5, deadline_days={"z": 20.0})
+    due = fading(k, day5, deadline_days={"z": 10.0})
     assert [f.cell for f in due] == ["z.term"]                    # only the goal's concept
     plan = schedule(k, day5, (cue_src("z.term"), cue_src("y.term")),
-                    deadline_days={"z": 20.0})
+                    deadline_days={"z": 10.0})
     assert [i.cell for i in plan.items] == ["z.term"]
+    # a deadline beyond the pre-exam window pulls nothing forward
+    assert fading(k, day5, deadline_days={"z": 20.0}) == ()
 
 
 def test_a_nearer_deadline_than_the_horizon_or_none_changes_nothing():

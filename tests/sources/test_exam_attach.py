@@ -1,10 +1,10 @@
-"""sources.exam_attach (materials phase 5 F): candidates (exercise nodes first, then cosine),
+"""sources.exam_attach: candidates (exercise nodes first, then cosine),
 one batch call per ATTACH_BATCH items, pick checks, failures. HashingEmbedder + fake JsonLLM."""
 
 import pytest
 
 from evowiki.llm.gateway import LLMParseError
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.llm.usage import BudgetExceededError
 from evowiki.retrieval.embed import HashingEmbedder
 from evowiki.runtime.llm_calls import LLMUnavailable
@@ -140,7 +140,7 @@ def test_provider_rejection_and_budget_propagate(exc):
         _run([_item(1, "特征值")], exc)
 
 
-# ---- fixed cases (spec 2026-10-29-sources-verifiable-extraction §P2): the design is unchanged
+# ---- fixed cases: the design is unchanged
 
 def test_fixed_case_a_question_on_several_points_keeps_one_of_its_candidates():
     """「求 A 的特征值，并判断 A 能否对角化」 tests two points; the model names both: the first

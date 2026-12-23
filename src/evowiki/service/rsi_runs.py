@@ -29,8 +29,8 @@ With the action ledger wired (`svc.actions`), the cycle asks the user's Bot leve
 teaching_params / rsi is `ask` waits in /wiki/bot/actions; the ledger's approve / reject reach it
 through `rsi_decider` (approve under the user's cycle lock).
 
-The harness loop (`harness.round`, design 2026-10-21 §5) is the one improvement round (RSI-B and
-B2 retired on 2026-10-29): with `RsiSettings.harness` on the cycle runs one harness round
+The harness loop (`harness.round`) is the one improvement round (RSI-B and
+B2 retired on): with `RsiSettings.harness` on the cycle runs one harness round
 (`_harness`; without a deep tier or gateway the round is recorded skipped, never anything else);
 the tick is then due by the signals since the last harness round. A page a harness change marked is
 rewritten with refine trigger "harness" (run kind harness_rewrite). Its changes waiting for the
@@ -42,6 +42,7 @@ by one scoped refine (trigger "patch", run kind patch_rewrite, `patch_write`) on
 nothing else is due."""
 
 import logging
+import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -105,7 +106,10 @@ def cycle_lock(svc: Services, uid: str) -> Iterator[bool]:
     """Try the user's RSI lock: yields True when this caller holds it (released on exit), False
     when someone else does. Session-level on its own connection, committed right away, so no
     transaction stays open while the cycle (and its LLM call) runs on other connections."""
-    with svc.pool.connection() as conn:
+    from evowiki.store.locks import lock_connection
+
+    with (lock_connection(svc.pool) if getattr(svc.pool, "conninfo", None)
+          else svc.pool.connection()) as conn:
         row = fetch_one(conn, "select pg_try_advisory_lock(hashtextextended(%s, 0)) as ok",
                         (_lock_key(uid),))
         conn.commit()
@@ -159,9 +163,12 @@ def rsi_decider(svc: Services, uid: str, lock: bool) -> Iterator[RsiCycle]:
 def _cycle(svc: Services, uid: str) -> RsiCycle:
     """The user's cycle over Postgres: track A, A2 (`PgLayer2Store`), the change sources and the
     harness loop. `uid` is unused (kept so every caller names the user it builds the cycle for)."""
+    from evowiki.store.harness_rsi_ledger import PgHarnessRsiStore
+
     return RsiCycle(PgRsiStore(svc.pool), ASPECT_CONFIG_V1, new_id=svc.new_id,
                     layer2=PgLayer2Store(svc.pool), sources=svc.change_sources,
-                    approvals=_approvals(svc), harness=_harness(svc))
+                    approvals=_approvals(svc), harness=_harness(svc),
+                    rsi_ledger=PgHarnessRsiStore(svc.pool))
 
 
 def _harness(svc: Services) -> "HarnessRounds":
@@ -181,12 +188,18 @@ def _harness(svc: Services) -> "HarnessRounds":
         harness_relevant,
     )
     from evowiki.harness.evidence import evaluate
-    from evowiki.harness.judge import judge_configs, judge_providers
+    from evowiki.harness.judge import (
+        JudgeUnavailable,
+        judge_configs,
+        judge_for,
+        judge_gateway,
+        judge_providers,
+    )
     from evowiki.harness.replay_assistant import pg_deps
-    from evowiki.harness.round import HarnessRounds, RoundDeps
+    from evowiki.harness.round import HarnessRounds, RoundDeps, judge_rubric
     from evowiki.rules.guard import harness_guard
-    from evowiki.runtime.usage import runtime_improver_ref
     from evowiki.service.harness_defaults import defaults
+    from evowiki.store.harness_rsi_ledger import PgHarnessRsiStore
     from evowiki.store.trace import PgTraceSink
     from evowiki.store.usage import usage_tz
     from evowiki.wikiapp.spec_store import RepoSignals, RepoSpecRegistry
@@ -207,6 +220,29 @@ def _harness(svc: Services) -> "HarnessRounds":
             return observe_count_since(conn, uid, since)
     store = PgRsiStore(svc.pool)
     trace = PgTraceSink(svc.pool, svc.clock)
+
+    def _production_rubric_judge(items, case_item, cand_res, *, gw=None, account=None, same_vendor=False):
+        """Production L1 atomic binary rubric judge routed through the round's cross-family
+        judge gateway (which records spend on `_RecordingLog`). Direct standalone invocations
+        without a round gateway still enforce cross-family `judge_for` and never fall back to
+        `svc.gateway`."""
+        from evowiki.llm.usage import Account
+
+        if not items:
+            return []
+        if gw is None:
+            cfg = judge_configs()
+            ref = judge_for(cand_res.writer_provider, cfg)
+            deep_llm = getattr(svc.deep, "llm", None) if svc.deep is not None else None
+            if deep_llm is None:
+                raise JudgeUnavailable("缺少评审网关上下文，无法执行跨家族盲评")
+            gw = judge_gateway(deep_llm, ref, providers=judge_providers())
+            same_vendor = cfg.same_vendor
+        acct = account or Account(user_id=getattr(case_item, "user_id", "system"), group="rsi")
+        return judge_rubric(items, case_item, cand_res, gw=gw, account=acct, same_vendor=same_vendor)
+
+    _production_rubric_judge._uses_round_judge_gateway = True  # type: ignore[attr-defined]
+
     return HarnessRounds(RoundDeps(
         pool=svc.pool, repo=repo, deep=svc.deep, gateway=svc.gateway,
         registry=RepoSpecRegistry(repo, svc.new_id), settings=store.settings,
@@ -221,14 +257,170 @@ def _harness(svc: Services) -> "HarnessRounds":
         assistant_replay=lambda gw: pg_deps(svc.pool, gw, trace=trace),
         evidence=evaluate, propose_only=not JUDGE_CALIBRATED, redlines=harness_redlines(),
         regression=harness_regression(), evals=harness_evals(), relevant=harness_relevant(), patch_regression=harness_patch_regression(),
-        improver=runtime_improver_ref(),
-        memory_items=lambda uid: _memory_items(svc, uid)))
+        memory_items=lambda uid: _memory_items(svc, uid),
+        rsi_ledger=PgHarnessRsiStore(svc.pool),
+        rubric_judge=_production_rubric_judge if svc.gateway is not None else None,
+        enforce_l1_probe_mix=True))
 
 
-def _memory_items(svc: Services, uid: str) -> list[str]:
-    """His rules, profile lines and decisions in force (`memory.conflicts.library`), by their text."""
-    conflicts = getattr(svc, "conflicts", None)
-    return [] if conflicts is None else [e.text for e in conflicts.library(uid)]
+def record_weak_signal(
+    svc: Services,
+    uid: str,
+    *,
+    failure_class: str,
+    kind: str,
+    session_id: str,
+    summary: str = "",
+):
+    """Silently persist an implicit weak friction signal and return multi-day/multi-session
+    corroboration status. Never interrupts the user or emits a popup."""
+    from evowiki.harness.inbox import WeakImplicitSignal, record_and_check_weak_signal
+    from evowiki.store.harness_rsi_ledger import PgHarnessRsiStore
+    from evowiki.store.usage import usage_tz
+
+    now = svc.clock()
+    local_day = now.astimezone(usage_tz()).date()
+    sig = WeakImplicitSignal(
+        signal_id=svc.new_id("wsig"),
+        user_id=uid,
+        failure_class=failure_class,
+        kind=kind,  # type: ignore[arg-type]
+        session_id=session_id,
+        local_day=local_day,
+        summary=summary[:240],
+        created_at=now,
+    )
+    return record_and_check_weak_signal(PgHarnessRsiStore(svc.pool), sig)
+
+
+def record_weak_signal_safe(
+    svc: Services,
+    uid: str,
+    *,
+    failure_class: str,
+    kind: str,
+    session_id: str,
+    summary: str = "",
+) -> None:
+    """Fail-soft wrapper around `record_weak_signal` for HTTP route hooks."""
+    if (
+        getattr(svc, "pool", None) is None
+        or getattr(svc, "clock", None) is None
+        or getattr(svc, "new_id", None) is None
+    ):
+        return
+    try:
+        record_weak_signal(
+            svc,
+            uid,
+            failure_class=failure_class,
+            kind=kind,
+            session_id=session_id,
+            summary=summary,
+        )
+    except Exception:
+        log.warning(
+            "weak signal recording failed for %s/%s (%s)",
+            uid,
+            session_id,
+            kind,
+            exc_info=True,
+        )
+
+
+_BULLET_PREFIX_RE = re.compile(r"^\s*(?:[-*+•·]|\d+[.)、])\s+")
+_MAX_RUBRIC_MEMORY_ITEMS = 30
+_MAX_MEMORY_ITEM_CHARS = 200
+
+
+def _clean_memory_line(line: str) -> str:
+    from evowiki.memory.markdown import strip_entry_provenance
+
+    s = line.strip()
+    if not s or s.startswith(("#", "<!--")):
+        return ""
+    cleaned = strip_entry_provenance(s).strip()
+    if not cleaned:
+        return ""
+    cleaned = _BULLET_PREFIX_RE.sub("", cleaned).strip()
+    cleaned = " ".join(cleaned.split())
+    return cleaned[:_MAX_MEMORY_ITEM_CHARS]
+
+
+def _extract_doc_memory_items(content: str) -> tuple[list[str], list[str]]:
+    """Extract cleaned `(pinned_items, auto_items)` from a Markdown memory document."""
+    from evowiki.memory.markdown import parse_memory_doc
+
+    doc = parse_memory_doc(content)
+    pinned: list[str] = []
+    if doc.has_pinned_markers:
+        for block in doc.pinned_blocks:
+            for ln in block.splitlines():
+                item = _clean_memory_line(ln)
+                if item:
+                    pinned.append(item)
+    else:
+        for ln in doc.outside_auto.splitlines():
+            item = _clean_memory_line(ln)
+            if item:
+                pinned.append(item)
+
+    auto: list[str] = []
+    for block in doc.auto_blocks:
+        for ln in block.splitlines():
+            item = _clean_memory_line(ln)
+            if item:
+                auto.append(item)
+    return pinned, auto
+
+
+def _memory_items(svc: Services, uid: str, *, max_items: int = _MAX_RUBRIC_MEMORY_ITEMS) -> list[str]:
+    """User memory lines from canonical Markdown memory (`MEMORY.md` + `topics/*.md`),
+    prioritizing `user_pinned` items over `auto_dreamed` items so atomic binary Rubric
+    generation and leak checks anchor to the user's unified Markdown memory."""
+    files = svc.memory_files
+    if files is None:
+        return []
+    from evowiki.contracts.memory import visible_memory_generation
+
+    try:
+        gen = visible_memory_generation(files, uid)
+        if gen is None:
+            return []
+        mem_file = files.get(uid, "MEMORY")
+        topics = list(files.list_files(uid, kind="topic"))
+    except Exception:
+        log.warning("reading Markdown memory files for rubric failed for %s", uid, exc_info=True)
+        return []
+
+    topics.sort(
+        key=lambda f: (
+            -(f.updated_at.timestamp() if getattr(f, "updated_at", None) is not None else 0.0),
+            f.slug,
+        )
+    )
+
+    mem_pinned, mem_auto = (
+        _extract_doc_memory_items(mem_file.content) if mem_file is not None else ([], [])
+    )
+    topic_pinned: list[str] = []
+    topic_auto: list[str] = []
+    for topic in topics:
+        tp, ta = _extract_doc_memory_items(topic.content)
+        topic_pinned.extend(tp)
+        topic_auto.extend(ta)
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in (*mem_pinned, *topic_pinned, *mem_auto, *topic_auto):
+        key = item.casefold()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(item)
+        if len(out) >= max_items:
+            break
+    return out if visible_memory_generation(files, uid) == gen else []
 
 
 def _forge_hooks(svc: Services) -> "ForgeHooks | None":

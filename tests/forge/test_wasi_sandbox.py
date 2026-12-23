@@ -1,4 +1,4 @@
-"""WASI sandbox (plan 2026-10-22 coding-agent RSI phase 1, Task 1).
+"""WASI sandbox (coding-agent RSI).
 
 Real-sandbox tests need the pinned CPython WASI runtime
 (``uv run python scripts/fetch_wasi_python.py``) and skip cleanly without it.
@@ -137,7 +137,7 @@ def test_run_tests_import_failure_is_reported(sb):
     assert rep.cases == () and "nope_missing" in rep.error and rep.stats.exit == "error"
 
 
-# --- host read-only RPC in the real guest (plan P2 T5) --------------------------------------------
+# --- host read-only RPC in the real guest --------------------------------------------
 
 TWO_PAGES = ("import host\n"
              "def run(args):\n"

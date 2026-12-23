@@ -1,7 +1,7 @@
 """Product acceptance checks: what a learner does, through the running service (tests/acceptance/
 product.py: build_services + create_app, DBOS, Postgres, HTTP / SSE; scripted models only). One test
 per product statement. A check that fails because of a known audit item is a strict xfail naming the
-item (docs/product-audit-2026-10-27*.md): once the item is fixed the check passes, the XPASS fails
+item (docs/product-audit-*.md): once the item is fixed the check passes, the XPASS fails
 the run, and the marker must be removed."""
 
 import time
@@ -12,7 +12,7 @@ from tests.acceptance.plugin import offered_next
 from tests.acceptance.product import SLOW_ANSWER, SLOW_TURN, running_product
 
 GOAL = "我要学黑壳虾"
-OWNERS = {  # assigned by 陪读助手, 2026-10-27
+OWNERS = {  # assigned by 陪读助手
     "U2": "the server-progress session (local_b52b91d8)",
     "D07": "the big-goal session (local_c276ca5f)",
 }
@@ -120,7 +120,7 @@ def test_when_the_first_block_is_done_the_next_step_is_the_second_block(product)
     second = blocks[1]
     map_id = (shown.get("map") or {}).get("map_id") or shown["map_id"]
     out, paths = shown, []
-    # block 1 (spec 2026-10-28 §2.2): entering it shows its parts; each part the learner opens
+    # block 1: entering it shows its parts; each part the learner opens
     # gets its own path — read every page of each, 学完 on each, until the next step leaves it
     for _ in range(12):
         path = p.until_first_path(out, "idk")

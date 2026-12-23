@@ -3,6 +3,7 @@ import dataclasses
 import hashlib
 import json
 import logging
+import math
 import random
 import re
 import sys
@@ -20,7 +21,14 @@ from pydantic import BaseModel, ValidationError
 from evowiki.contracts.harness_pack import EMPTY, HarnessPack, HarnessSource
 from evowiki.contracts.prompt_steps import apply_marks, keys_of
 from evowiki.llm import budget, run_context
-from evowiki.llm.chat import ChatRequest, ChatResponse, ChatTurn, StreamSink, chat_input_hash
+from evowiki.llm.chat import (
+    ChatMessage,
+    ChatRequest,
+    ChatResponse,
+    ChatTurn,
+    StreamSink,
+    chat_input_hash,
+)
 from evowiki.llm.deadline import (
     POLL_S,
     RequestCancelled,
@@ -42,7 +50,7 @@ from evowiki.llm.models import (
 )
 from evowiki.llm.usage import Account, Usage
 from evowiki.llm.usage_control import UsageControl
-from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style, uses_language_style
+from evowiki.llm.writing_style import default_style, prepend_style, uses_language_style
 
 log = logging.getLogger(__name__)
 
@@ -53,34 +61,21 @@ USER_VERSION = "+user"     # appended to prompt_version when a user's guidance r
 
 
 def _reasoned[T: LLMRequest | ChatRequest](request: T, ref: ModelRef) -> T:
+    from evowiki.llm.catalog import model_capability, reasoning_levels
+
+    cap = model_capability(ref.provider, ref.model)
     effort = ref.reasoning_effort
     if effort is None:
-        # Only GLM-5.3 and Kimi K3 refuse thinking off (openai_compatible raises); other models
-        # turn it off without an effort. For those two, thinking off means their lowest level.
-        always_thinks = ((ref.provider == "glm" and ref.model.startswith("glm-5.3"))
-                         or (ref.provider == "kimi" and ref.model.startswith("kimi-k3")))
-        if request.params.get(THINKING_PARAM) is not False or not always_thinks:
+        if request.params.get(THINKING_PARAM) is not False or not cap.always_thinks:
             return request
-        from evowiki.llm.catalog import reasoning_levels
-
         effort = reasoning_levels(ref.provider, ref.model)[0]
     if effort == "default":
         params = {k: v for k, v in request.params.items() if k not in (THINKING_PARAM, "reasoning_effort")}
         return request.model_copy(update={"params": params})
     params = {**request.params, "reasoning_effort": effort}
-    if params.get(THINKING_PARAM) is False and ref.reasoning_effort is not None:
-        from evowiki.llm.catalog import reasoning_levels
-
-        levels = reasoning_levels(ref.provider, ref.model)
-        # Explicit compression/extraction constraints use this model's valid minimum.
-        effort = "none" if "none" in levels else levels[0]
-        params["reasoning_effort"] = effort
-        params[THINKING_PARAM] = effort not in ("none", "default")
-    if ref.provider == "kimi" and ref.model.startswith("kimi-k3"):
+    if cap.fixed_temperature:
         params.pop("temperature", None)  # fixed by the API, including compression requests
-    if params.get(THINKING_PARAM) is False and effort != "none":
-        params[THINKING_PARAM] = True
-    params.setdefault(THINKING_PARAM, effort != "none")
+    params[THINKING_PARAM] = effort != "none"
     return request.model_copy(update={"params": params})
 
 RECORD_MAX_ATTEMPTS = 3  # output attempts per input in record mode (incl. the first)
@@ -89,25 +84,21 @@ RETRYABLE_STATUSES: frozenset[AttemptStatus] = frozenset(
 # SDK retries are off so the gateway can audit each send and stop once text is visible.
 # Honour short Retry-After hints and give up on long ones. Without a hint, back off with jitter.
 # Per output attempt: up to 3 sends for transient failures, 4 for 429s, or 6 if mixed.
-# Only an output problem starts another such group (up to 3 groups by default, 4 with
-# the structured thinking-off retry). An exhausted transport retry ends the call.
+# Only an output problem starts another such group (up to 3 groups by default). An exhausted
+# transport retry ends the call.
 RATE_LIMIT_RETRIES = 3
 RATE_LIMIT_BACKOFF_S = 1.0
 RATE_LIMIT_WAIT_MAX_S = 30.0
 TRANSIENT_RETRIES = 2
 TRANSIENT_BACKOFF_S = 1.0
 
-# A structured reply cut at max_tokens or empty: with a thinking model, the hidden reasoning ate
-# the output budget. Retried once with thinking off, never as the same request (`_thinking_off`).
-STARVED_STATUSES: frozenset[AttemptStatus] = frozenset({"truncated", "empty_output"})
-
 REDACTED = "[client context redacted]"
 
 # Purposes whose input is public and deterministic, so a reply recorded for one user may serve
 # another from the call log. Every other call with a user is keyed by that user too (`_scoped`).
 # Empty on purpose: every product call with an account carries that user's context (at least the
-# learner-profile block, `_with_profile`; most also their pages, goals, notes or materials), and
-# two users whose profiles happen to be empty must not share a reply either. A call without a user
+# memory; most also their pages, goals, notes or materials), and
+# two users whose memories happen to be empty must not share a reply either. A call without a user
 # (offline tools, frozen experiments) is keyed as before.
 SHARED_PURPOSES: frozenset[str] = frozenset()
 
@@ -123,7 +114,46 @@ def _workflow_durable() -> Any:
 
 
 # Costs charged by the metered path of the durable step that is running (None outside one).
-_charged: ContextVar[list[float] | None] = ContextVar("gateway_charged", default=None)
+_charged: ContextVar[list[float | None] | None] = ContextVar("gateway_charged", default=None)
+
+
+@dataclasses.dataclass
+class UsageCollector:
+    """Per-turn / per-scope accumulator of every non-replayed Usage recorded by Gateway._run_metered.
+    Scoped via ContextVar so concurrent turns sharing the same wall-clock window never mix."""
+
+    scope_id: str
+    costs: list[float | None] = dataclasses.field(default_factory=list)
+    entries: list[Usage] = dataclasses.field(default_factory=list)
+    _lock: threading.Lock = dataclasses.field(default_factory=threading.Lock, repr=False)
+
+    def add(self, usage: Usage) -> None:
+        with self._lock:
+            self.entries.append(usage)
+            self.costs.append(usage.cost_usd)
+
+    def add_cost(self, cost_usd: float | None) -> None:
+        with self._lock:
+            self.costs.append(cost_usd)
+
+    def total_cost_usd(self) -> float | None:
+        """Exact sum of recorded paid attempts in this scope; None if any attempt had unknown cost."""
+        with self._lock:
+            if any(c is None for c in self.costs):
+                return None
+            return sum(self.costs)
+
+
+_usage_collector: ContextVar[UsageCollector | None] = ContextVar("gateway_usage_collector", default=None)
+
+
+@contextmanager
+def use_collector(collector: UsageCollector | None) -> Iterator[UsageCollector | None]:
+    token = _usage_collector.set(collector)
+    try:
+        yield collector
+    finally:
+        _usage_collector.reset(token)
 
 # Pipelines without a timeout and progress-bounded streams leave the retry window open.
 _retry_deadline = ContextVar[float]("llm_retry_deadline")
@@ -196,6 +226,7 @@ class ProviderOutputError(RuntimeError):
     (possibly paid) response so the attempt audit can record it."""
 
     default_status: AttemptStatus = "empty_output"
+    overloaded = False
     rate_limited = False               # HTTP 429 has its own retry budget
     retry_transient = False
     retry_after: float | None = None   # its Retry-After header, in seconds
@@ -211,11 +242,67 @@ class ProviderOutputError(RuntimeError):
         self.model_version = model_version
         self.cost = cost
         self.status: AttemptStatus = status or self.default_status
-        self.input_tokens = input_tokens    # paid failures are metered too (plan rev 3.2 §9.4)
+        self.input_tokens = input_tokens    # paid failures are metered too
         self.output_tokens = output_tokens
         self.cache_read_tokens = cache_read_tokens    # prompt-cache tokens of a paid failure
         self.cache_write_tokens = cache_write_tokens
         self.cache_write_1h_tokens = cache_write_1h_tokens   # the 1-hour part of the writes
+
+
+class TrafficGate:
+    def __init__(self, cooldown: float = 4.0, clock: Callable[[], float] = time.monotonic):
+        self._lock = threading.Lock()
+        self._active = 0
+        self._until = float("-inf")
+        self._until_by_provider: dict[str, float] = {}
+        self._cooldown = cooldown
+        self._now = clock
+
+    @contextmanager
+    def foreground_active(self) -> Iterator[None]:
+        with self._lock:
+            self._active += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._active -= 1
+
+    def cool_down(self, provider: str | None = None) -> None:
+        with self._lock:
+            until = self._now() + self._cooldown
+            if provider is None:
+                self._until = until
+            else:
+                self._until_by_provider[provider] = until
+
+    def check(self, provider: str | None = None) -> None:
+        with self._lock:
+            now = self._now()
+            provider_until = (self._until_by_provider.get(provider, float("-inf"))
+                              if provider is not None else float("-inf"))
+            if self._active or now < self._until or now < provider_until:
+                raise BackgroundDeferred("Background model request deferred. Retry later.")
+
+
+class BackgroundDeferred(ProviderOutputError):
+    default_status = "provider_error"
+    retry_transient = True
+
+
+_TRAFFIC = TrafficGate()
+foreground_active = _TRAFFIC.foreground_active
+_BACKGROUND = ("sources.glossary",)
+_WRITE_BACKOFF = (2.0, 5.0, 15.0, 30.0)
+_BLANK_STYLE = "_evowiki_blank_style"
+
+
+def _status(callback: Any, event: str, attempt: int) -> None:
+    if callable(callback):
+        try:
+            callback({"type": event, "attempt": attempt})
+        except Exception:
+            log.warning("LLM status callback failed", exc_info=True)
 
 
 class _Streamed:
@@ -237,15 +324,6 @@ class _Streamed:
 def _shown(rec: _Streamed | None) -> bool:
     """The attempt streamed text the learner may have seen."""
     return rec is not None and rec.streamed != ""
-
-
-def _thinking_off(request: LLMRequest, ref: ModelRef | None = None) -> LLMRequest:
-    """`request` with thinking off (DeepSeek: thinking disabled; Anthropic: effort low,
-    providers.py), so the whole output budget goes to the answer. The structured retry of
-    DeepTutor (HKUDS/DeepTutor, Apache-2.0, services/llm/structured_retry.py: ask the same model
-    for the same thing with its thinking turned down)."""
-    lowered = request.model_copy(update={"params": {**request.params, THINKING_PARAM: False}})
-    return _reasoned(lowered, ref) if ref is not None else lowered
 
 
 class Provider(Protocol):
@@ -374,7 +452,7 @@ def input_hash(ref: ModelRef, request: LLMRequest, schema_name: str) -> str:
 
 _STRAY = " \t\r\n}]"      # what may follow a complete object (`_parse`)
 # A backslash JSON does not allow (`\sigma`, `\(`): LaTeX in a string, seen from Gemini in a
-# judge's quote (2026-12-10). It can only mean the character itself, so it is doubled; an escaped
+# judge's quote. It can only mean the character itself, so it is doubled; an escaped
 # backslash pair is kept as it is.
 _BAD_ESCAPE = re.compile(r'\\\\|\\(?![\\"/bfnrt]|u[0-9a-fA-F]{4})')
 
@@ -451,23 +529,22 @@ class Gateway:
     (only outputs that parse are logged, so a failed call can be retried). In record mode
     every provider call, failed or not, is also appended to the optional attempt log.
     Record mode retries parse_error / truncated / empty_output outcomes up to
-    record_max_attempts output attempts (default RECORD_MAX_ATTEMPTS). Each may resend after
-    a 429 or transient failure before any text was shown. A `call` reply that is truncated or empty is
-    retried once with thinking off, then fails (`_record_attempts`); an empty `converse` turn is
-    resent once beyond record_max_attempts; a `converse` attempt that streamed text is never
-    retried (`converse`).
+    record_max_attempts output attempts (default RECORD_MAX_ATTEMPTS) with the same request,
+    model, and reasoning params. Each may resend after a 429 or transient failure before any text
+    was shown. An empty `converse` turn is resent once beyond record_max_attempts; a `converse`
+    attempt that streamed text is never retried (`converse`).
 
     request.redact (audit-only): a redacted request never reads the cache, is never replayed
     (MissingRecordingError in replay mode) and is stored as a non-replayable execution with its
     own id; only the PERSISTED call/attempt copies are redacted (every attempt of the retry
     loop, before truncation), the caller gets the live output.
 
-    usage (plan rev 3.2 §9.4): with call(account=...) or converse(account=...), the tier picks
+    usage: with call(account=...) or converse(account=...), the tier picks
     the model, the budget is checked before any provider call, and every paid provider response
     (retries and paid failures included) or cache replay is recorded. Without an account nothing
     changes.
 
-    requests (design 2026-10-21 §9.1): when a `call` makes a new llm_call, the system and prompt
+    requests: when a `call` makes a new llm_call, the system and prompt
     it sent (guidance applied, redacted like the persisted call) go to this log under the call's
     id, just before the call is appended; a cache replay records nothing (the input is already
     there).
@@ -477,12 +554,7 @@ class Gateway:
     is replaced by the account's guidance for that step (the user's harness pack, `harness`, or
     the plain `overrides` mapping; one of them, consulted only with an account) and the markers there are removed; an applied override adds USER_VERSION to the
     request's prompt_version. With no override the text is the unmarked prompt, byte for byte.
-
-    Learner profile (`profile`, evowiki.profile): a call or turn with an account gets the profile
-    block for its purpose appended to the end of its system prompt (after the static text, so the
-    cached prefix stays), before it is hashed, logged or sent. One place for every pipeline: no
-    caller builds its own learner context. A block already in the system (a request `as_sent`
-    built) is not added twice: the block's first line is the check."""
+"""
 
     def __init__(
         self,
@@ -499,8 +571,8 @@ class Gateway:
         harness: HarnessSource | None = None,
         requests: RequestLog | None = None,
         salt: str | None = None,
-        profile: Callable[[str, str], str] | None = None,
         sleep: Callable[[float], None] = cancellable_sleep,
+        traffic_gate: TrafficGate = _TRAFFIC,
     ):
         if harness is not None and overrides is not None:
             raise ValueError("pass harness or overrides, not both")
@@ -516,12 +588,12 @@ class Gateway:
         self._clock = clock
         self._record_max_attempts = record_max_attempts
         self._sleep = sleep
+        self._traffic = traffic_gate
         self._usage = usage
         self.overrides = overrides
         self._harness = harness
         self._requests = requests
         self._salt = salt
-        self._profile = profile
 
     @property
     def config(self) -> GatewayConfig:
@@ -584,8 +656,8 @@ class Gateway:
         out = copy.copy(self)
         out._config = GatewayConfig(generator=ref, verifier=ref, allow_single_provider=True)
         if self._usage is not None:
-            out._usage = dataclasses.replace(self._usage, tier_configs=None, model_configs=None,
-                                             default_model=None)
+            out._usage = dataclasses.replace(self._usage, model_configs=None,
+                                             default_model=None, area_defaults=None)
         return out
 
     def with_budget(self, job: "budget.JobBudget") -> "Gateway":
@@ -617,7 +689,7 @@ class Gateway:
         return hashlib.sha256(f"{h}|user:{user_id}".encode()).hexdigest()
 
     def _served(self, call: LLMCall, user_id: str | None, latency: float) -> LLMCall:
-        """A call answered from the log, as a logical call of its own (ruling 2026-10-29): a
+        """A call answered from the log, as a logical call of its own: a
         non-replayable row for this user with `served_from` the recorded call, cost 0 and the
         lookup's latency, so call counts and lineage stay whole and nothing is billed twice. A call
         without a user (offline tools, frozen experiments) writes nothing and gets the recording."""
@@ -631,22 +703,13 @@ class Gateway:
         return hit
 
     def harness_for(self, user_id: str | None) -> HarnessPack:
-        """The user's harness pack (design 2026-10-21 §3), EMPTY without a source or a user."""
+        """The user's harness pack, EMPTY without a source or a user."""
         if user_id is None or self._harness is None:
             return EMPTY
         return self._harness(user_id)
 
-    def _with_profile(self, system: str, purpose: str, account: Account | None) -> str:
-        """`system` with the account's profile block for `purpose` at its end (class doc)."""
-        if account is None or self._profile is None:
-            return system
-        block = self._profile(account.user_id, purpose)
-        if not block or block.partition("\n")[0] in system:   # as_sent added it already
-            return system
-        return f"{system}\n\n{block}" if system else block
-
     def _guided_request(self, request: LLMRequest, account: Account | None) -> LLMRequest:
-        """`request` with its guidance markers applied, style prepended and profile appended (class doc).
+        """`request` with its guidance markers applied and style prepended (class doc).
         Both texts are code-built prompts: a JSON call's prompt holds the step's rules next to
         the call's data (the markers sit in the builder's literals; user text is only
         interpolated around them): only the purpose's own steps are rendered, so a marker look-alike
@@ -655,7 +718,6 @@ class Gateway:
         keys = keys_of(request.purpose)
         system, a1 = apply_marks(request.system, ov, keys)
         prompt, a2 = apply_marks(request.prompt, ov, keys)
-        system = self._with_profile(system, request.purpose, account)
         updates = {"system": system, "prompt": prompt,
                    "prompt_version": request.prompt_version + (USER_VERSION if a1 or a2 else "")}
         guided = request.model_copy(update=updates)
@@ -666,7 +728,7 @@ class Gateway:
     ) -> T:
         if not uses_language_style(request.purpose):
             return request
-        text = guidance.get("language_style", DEFAULT_LANGUAGE_STYLE)
+        text = guidance.get("language_style", default_style(request.purpose))
         return request.model_copy(update={"system": prepend_style(request.system, text)})
 
     def as_sent(self, request: ChatRequest, account: Account | None,
@@ -680,14 +742,27 @@ class Gateway:
 
     def _guided_chat(self, request: ChatRequest, account: Account | None,
                      pinned: Mapping[str, str] | None = None) -> ChatRequest:
-        """`request` with its guidance markers applied to the system only and the profile
-        appended (class doc): messages carry user and tool text, which is sent exactly as
-        written, markers or not."""
+        """`request` with its guidance markers applied to the system and to `origin="task"`
+        messages, the code-built prompts (class doc): the other messages carry user and tool
+        text, which is sent exactly as written, markers or not."""
         ov = self._guidance(account, pinned)
-        system, applied = apply_marks(request.system, ov, keys_of(request.purpose))
-        system = self._with_profile(system, request.purpose, account)
+        keys = keys_of(request.purpose)
+        system, applied = apply_marks(request.system, ov, keys)
+        messages = []
+        for m in request.messages:
+            if m.origin == "task":
+                text, hit = apply_marks(m.text, ov, keys)
+                m, applied = m.model_copy(update={"text": text}), applied or hit
+            messages.append(m)
         version = request.prompt_version + (USER_VERSION if applied else "")
-        guided = request.model_copy(update={"system": system, "prompt_version": version})
+        guided = request.model_copy(update={"system": system, "messages": tuple(messages),
+                                            "prompt_version": version})
+        # An intentionally blank style has no header. Preserve that choice across
+        # serialization, then remove this internal flag before hashing and dispatch.
+        if request.params.get(_BLANK_STYLE):
+            return guided
+        if uses_language_style(request.purpose) and ov.get("language_style") == "":
+            return guided.model_copy(update={"params": {**guided.params, _BLANK_STYLE: True}})
         return self._styled(guided, ov)
 
     def route_provider(self, role: Role, account: Account | None = None,
@@ -723,20 +798,25 @@ class Gateway:
         if usage is None:
             return run(provider)
         assert account is not None
-        usage.meter.check(account)
-        metered = _MeteredProvider(provider, usage, ref.provider, account)
-        made: str | None = None
-        try:
-            out = run(metered)
-            made = call_id
-            return out
-        finally:
-            for u in metered.seen:
-                u = u.model_copy(update={"call_id": made})
-                usage.meter.record(account, purpose, u, replayed=False)
+        slot = getattr(usage.meter, "acquire_slot", None)
+        with slot(account) if slot is not None else nullcontext():
+            usage.meter.check(account)
+            metered = _MeteredProvider(provider, usage, ref.provider, account)
+            made: str | None = None
+            try:
+                out = run(metered)
+                made = call_id
+                return out
+            finally:
+                collector = _usage_collector.get()
                 charged = _charged.get()
-                if charged is not None and u.cost_usd:
-                    charged.append(u.cost_usd)
+                for u in metered.seen:
+                    u = u.model_copy(update={"call_id": made})
+                    usage.meter.record(account, purpose, u, replayed=False)
+                    if collector is not None:
+                        collector.add(u)
+                    if charged is not None and (u.cost_usd is None or u.cost_usd):
+                        charged.append(u.cost_usd)
 
     @staticmethod
     def _record_replay(usage: UsageControl | None, account: Account | None, purpose: str,
@@ -754,23 +834,37 @@ class Gateway:
                         request: LLMRequest | ChatRequest, *, rec: "_Streamed | None" = None,
                         persisted: tuple[str, ...] = ()) -> Any:
         """Audit each failed send while the single-flight lock holds. A stopped run ends the wait."""
+        callback = getattr(rec._sink, "on_status", None) if rec else None
+        foreground = request.purpose.startswith(("assistant.", "chat.", "page_run"))
+        background = request.purpose.startswith(_BACKGROUND)
+        writer = request.purpose.startswith(("deep.", "page.write", "page_run"))
         rate_limits = transients = 0
         token = _retry_deadline.set(float("inf"))
         try:
             while True:
                 start = time.perf_counter()
                 try:
-                    return send()
+                    with self._traffic.foreground_active() if foreground else nullcontext():
+                        if background:
+                            self._traffic.check(ref.provider)
+                        return send()
+                except BackgroundDeferred:
+                    raise
                 except ProviderOutputError as exc:
+                    if exc.rate_limited:
+                        self._traffic.cool_down(ref.provider)
                     self._audit(ref, h, request, exc.status, start=start, raw_output=exc.raw_output,
                                 model_version=exc.model_version, cost=exc.cost, error=exc,
                                 persisted=persisted)
                     if _shown(rec):
                         raise
-                    if exc.rate_limited and rate_limits < RATE_LIMIT_RETRIES:
+                    long_wait = writer and not exc.overloaded
+                    retries = len(_WRITE_BACKOFF) if long_wait else RATE_LIMIT_RETRIES
+                    if (exc.rate_limited or exc.overloaded) and rate_limits < retries:
                         wait = exc.retry_after
-                        if wait is None:
-                            wait = self._backoff(RATE_LIMIT_BACKOFF_S, rate_limits)
+                        if wait is None or not math.isfinite(wait) or wait < 0:
+                            wait = (_WRITE_BACKOFF[rate_limits] if long_wait else
+                                    self._backoff(RATE_LIMIT_BACKOFF_S, rate_limits))
                         elif not 0 <= wait <= RATE_LIMIT_WAIT_MAX_S:
                             raise
                         rate_limits += 1
@@ -784,6 +878,7 @@ class Gateway:
                         raise
                     log.info("%s:%s %s for %s, retry in %.1f s", ref.provider, ref.model,
                              type(exc).__name__, request.purpose, wait)
+                    _status(callback, "retrying", 1 + transients + rate_limits)
                     self._sleep(wait)
                     if time.monotonic() >= end:
                         raise
@@ -899,7 +994,7 @@ class Gateway:
             if provider is None:
                 raise ProviderUnavailableError(
                     f"provider {ref.provider!r} is not configured; set its API key env var "
-                    f"(see `python -m evowiki.pipeline status`)"
+                    f"(see `python -m evowiki.service status`)"
                 )
             # Each accepted redacted execution gets its own id; never the canonical cache id. A
             # cache row whose texts expired (store.retention) still holds the canonical id. The id
@@ -909,7 +1004,7 @@ class Gateway:
                 cid = f"{cid}_r{uuid.uuid4().hex}"
             elif self._log.taken(cid):
                 cid = f"{cid}_e{uuid.uuid4().hex}"
-            resp, parsed, latency, params = self._run_metered(
+            resp, parsed, latency = self._run_metered(
                 usage, account, request.purpose, ref, provider,
                 lambda p: self._record_attempts(ref, h, request, schema, p, persisted), cid)
             call = LLMCall(
@@ -921,7 +1016,7 @@ class Gateway:
                 provider=ref.provider,
                 model=ref.model,
                 model_version=resp.model_version,
-                params=params,                  # as sent: thinking off after a starved reply
+                params=request.params,
                 raw_output=resp.raw_output,
                 parsed_output=parsed.model_dump(mode="json"),
                 cost=resp.cost,
@@ -951,40 +1046,29 @@ class Gateway:
     def _record_attempts[T: BaseModel](
         self, ref: ModelRef, h: str, request: LLMRequest, schema: type[T], provider: Provider,
         persisted: tuple[str, ...] = (),
-    ) -> tuple[ProviderResponse, T, float, dict[str, Any]]:
+    ) -> tuple[ProviderResponse, T, float]:
         """persisted: escaped redaction needles (empty = no redaction); applied to EVERY
         audited attempt's raw_output and error_message, before truncation. Returns the accepted
-        response, its parsed value, its latency and the params it was sent with.
+        response, its parsed value, and its latency.
 
-        A truncated or empty reply (STARVED_STATUSES) is retried once with thinking off
-        (`_thinking_off`), one attempt beyond record_max_attempts, then fails closed; a request
-        already sent with thinking off fails at once. parse_error is retried as before."""
+        parse_error / truncated / empty_output outcomes (RETRYABLE_STATUSES) are retried up to
+        record_max_attempts using the exact same request, model, and reasoning params."""
         json_schema = schema.model_json_schema()
         wasted: float | None = None     # cost of the attempts whose reply did not parse
-        sent, lowered, attempt = request, False, 0
-        while True:
-            attempt += 1
+        for attempt in range(1, self._record_max_attempts + 1):
             start = time.perf_counter()
             last = attempt >= self._record_max_attempts
             try:
-                resp = self._past_transient(lambda sent=sent: provider.complete(ref.model, sent, json_schema),
-                                            ref, h, sent, persisted=persisted)
+                resp = self._past_transient(lambda: provider.complete(ref.model, request, json_schema),
+                                            ref, h, request, persisted=persisted)
             except ProviderOutputError as exc:
-                if exc.status in STARVED_STATUSES:
-                    if lowered or sent.params.get(THINKING_PARAM) is False:
-                        raise
-                    candidate = _thinking_off(sent, ref)
-                    if candidate.params == sent.params:
-                        raise
-                    sent, lowered = candidate, True
-                    continue
                 if last or exc.status not in RETRYABLE_STATUSES:
                     raise
                 continue
             except RequestCancelled:    # the run was stopped: no attempt row, no retry
                 raise
             except Exception as exc:
-                self._audit(ref, h, sent, "provider_error", start=start, error=exc,
+                self._audit(ref, h, request, "provider_error", start=start, error=exc,
                             persisted=persisted)
                 raise
             latency = time.perf_counter() - start
@@ -996,15 +1080,16 @@ class Gateway:
                 if resp.cost is not None:
                     wasted = (wasted or 0.0) + resp.cost
                 err.cost = wasted
-                self._audit(ref, h, sent, "parse_error", start=start,
+                self._audit(ref, h, request, "parse_error", start=start,
                             raw_output=resp.raw_output, model_version=resp.model_version,
                             cost=resp.cost, error=err, persisted=persisted)
                 if last:
                     raise err
                 continue
-            self._audit(ref, h, sent, "accepted", start=start, raw_output=resp.raw_output,
+            self._audit(ref, h, request, "accepted", start=start, raw_output=resp.raw_output,
                         model_version=resp.model_version, cost=resp.cost, persisted=persisted)
-            return resp, parsed, latency, sent.params
+            return resp, parsed, latency
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def converse(self, role: Role, request: ChatRequest, *, account: Account | None = None,
                  stream: StreamSink | None = None) -> tuple[ChatTurn, LLMCall]:
@@ -1015,9 +1100,7 @@ class Gateway:
         and is never retried: the learner saw that text, a second attempt would show it twice or
         mixed (DeepTutor's `output_emitted` rule, HKUDS/DeepTutor agents/loop/agent_loop.py)."""
         if request.deferred:
-            # native_deferred (llm.exposure): no provider here sends deferred tools yet (the
-            # Anthropic shape awaits its live check, plan T19); fail closed, the caller retries the
-            # call two_phase
+            # deferred tools are unsupported under unified static_epoch exposure
             from evowiki.llm.exposure import ToolSearchFailed
             raise ToolSearchFailed("deferred tools are not supported by this provider yet")
         # a chat call outside an agent loop is appended to the current run with its full message
@@ -1069,22 +1152,38 @@ class Gateway:
         stopped = getattr(durable, "workflow_cancel_check", lambda: None)()
 
         def step() -> dict[str, Any]:
-            charged: list[float] = []
+            charged: list[float | None] = []
             token = _charged.set(charged)
             try:
                 with cancel_scope(stopped):
                     out = run()
             except Exception as exc:  # noqa: BLE001 - crosses the step as JSON, re-raised below
-                return {"raised": durable.encode_exc(exc), "charged": sum(charged)}
+                unknown = any(c is None for c in charged)
+                known = sum(c for c in charged if c is not None)
+                return {"raised": durable.encode_exc(exc), "charged": known,
+                        **({"unknown_cost": True} if unknown else {})}
             finally:
                 _charged.reset(token)
-            return {**out, "charged": sum(charged)}
+            unknown = any(c is None for c in charged)
+            known = sum(c for c in charged if c is not None)
+            return {**out, "charged": known, **({"unknown_cost": True} if unknown else {})}
 
         out, ran = durable.step_ran(name, step)
-        if not ran and out["charged"] and account is not None and self._usage is not None:
-            restore = getattr(self._usage.meter, "restore", None)
-            if restore is not None:
-                restore(out["charged"])
+        if not ran:
+            if out["charged"] and account is not None and self._usage is not None:
+                restore = getattr(self._usage.meter, "restore", None)
+                if restore is not None:
+                    restore(out["charged"])
+            if out.get("unknown_cost") and account is not None and self._usage is not None:
+                note_unknown = getattr(getattr(self._usage.meter, "budget", None), "note_unknown", None)
+                if note_unknown is not None:
+                    note_unknown()
+            collector = _usage_collector.get()
+            if collector is not None:
+                if out.get("unknown_cost"):
+                    collector.add_cost(None)
+                elif out["charged"]:
+                    collector.add_cost(out["charged"])
         if "raised" in out:
             raise durable.decode_exc(out["raised"])
         return out
@@ -1100,6 +1199,9 @@ class Gateway:
         log is recorded as a zero-token replay. `account` never enters the request; its user
         keys the call-log entry (`_scoped`); an account without usage control is a ValueError."""
         request = self._guided_chat(request, account)
+        if _BLANK_STYLE in request.params:
+            request = request.model_copy(update={
+                "params": {k: v for k, v in request.params.items() if k != _BLANK_STYLE}})
         usage, ref = self._route(role, account, request.purpose)
         request = _reasoned(request, ref)
         user = account.user_id if account is not None else run_context.current_user_id()
@@ -1122,6 +1224,8 @@ class Gateway:
                 raise ProviderUnavailableError(
                     f"provider {ref.provider!r} is not configured for tool calling")
             cid = f"llm_{h[:20]}"
+            if self._log.taken(cid):
+                cid = f"{cid}_e{uuid.uuid4().hex[:8]}"
             resp, latency = self._run_metered(
                 usage, account, request.purpose, ref, provider,
                 lambda p: self._record_chat_attempts(ref, h, request, p, stream), cid)
@@ -1130,7 +1234,8 @@ class Gateway:
                 prompt_version=request.prompt_version, subject=request.subject,
                 provider=ref.provider, model=ref.model, model_version=resp.model_version,
                 params=request.params, raw_output=resp.turn.model_dump_json(),
-                parsed_output=resp.turn.model_dump(mode="json"), cost=resp.cost,
+                parsed_output=resp.turn.model_dump(mode="json"),
+                cost=resp.cost,
                 latency=latency, ts=self._clock(), user_id=user,
                 run_id=run_context.current_run_id())
             self._log.append(call)
@@ -1144,19 +1249,26 @@ class Gateway:
                               ) -> tuple[ChatResponse, float]:
         live = stream is not None and bool(getattr(provider, "streams", False))
         rec: _Streamed | None = None
-        attempt, resent_empty = 0, False
+        callback = getattr(stream, "on_status", None)
+        attempt, resent_empty, corrected = 0, False, False
         while True:
             attempt += 1
             start = time.perf_counter()
             last = attempt >= self._record_max_attempts
-            if live:              # a retry only ever follows an attempt that showed nothing
-                assert stream is not None
+            if attempt > 1:
+                _status(callback, "retrying", attempt)
+            timer = None
+            if callable(callback):
+                timer = threading.Timer(20.0, _status, args=(callback, "slow_warning", attempt))
+                timer.daemon = True
+                timer.start()
+            if stream is not None:  # status events also apply to non-streaming providers
                 rec = _Streamed(stream)
             try:
                 try:
                     resp = self._past_transient(
-                        (lambda rec=rec: provider.chat(ref.model, request, stream=rec)) if live
-                        else (lambda: provider.chat(ref.model, request)), ref, h, request, rec=rec)
+                        (lambda rec=rec, request=request: provider.chat(ref.model, request, stream=rec)) if live
+                        else (lambda request=request: provider.chat(ref.model, request)), ref, h, request, rec=rec)
                 except Exception as exc:
                     if rec is not None and rec.streamed:
                         exc.partial_text = rec.streamed    # type: ignore[attr-defined]
@@ -1170,8 +1282,15 @@ class Gateway:
             except Exception as exc:
                 self._audit(ref, h, request, "provider_error", start=start, error=exc)
                 raise
+            finally:
+                if timer is not None:
+                    timer.cancel()
+            malformed = (resp.turn.stop_reason or "").lower() == "malformed_function_call"
+            if malformed:
+                resp = resp.model_copy(update={"turn": resp.turn.model_copy(
+                    update={"stop_reason": "malformed_function_call"})})
             raw = resp.turn.model_dump_json()
-            if resp.turn.empty:
+            if resp.turn.empty or malformed:
                 err = ProviderOutputError(
                     f"{ref.provider}:{ref.model} returned an empty turn for "
                     f"{request.purpose}/{request.subject}", raw_output=raw,
@@ -1180,9 +1299,16 @@ class Gateway:
                     err.partial_text = rec.streamed    # type: ignore[attr-defined]
                 self._audit(ref, h, request, "empty_output", start=start, raw_output=raw,
                             model_version=resp.model_version, cost=resp.cost, error=err)
-                if _shown(rec) or (last and resent_empty):
+                if _shown(rec) or corrected or (last and resent_empty):
                     raise err
-                # an empty turn (e.g. Gemini's MALFORMED_FUNCTION_CALL) is resent once beyond
+                if malformed:
+                    corrected = True
+                    hint = ChatMessage(role="user", transient=True, text=(
+                        "Retry with simple valid JSON tool arguments. Avoid long escaped strings "
+                        "and keep reasoning brief."))
+                    request = request.model_copy(update={"messages": (*request.messages, hint)})
+                    continue
+                # An empty turn is resent once beyond
                 # record_max_attempts, like `call`'s starved retry: a one-writer chain has no fallback
                 resent_empty = resent_empty or last
                 continue

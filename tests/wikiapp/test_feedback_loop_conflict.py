@@ -1,4 +1,4 @@
-"""Phase 3b follow-up 2: the understood-feedback flows (page feedback, 「这部分我懂」) retry once on a
+"""the understood-feedback flows (page feedback, 「这部分我懂」) retry once on a
 fresh snapshot when a background curate commits between their load and their commit, and never
 repeat a model call (scripted gateway, MemoryRepo, no network).
 

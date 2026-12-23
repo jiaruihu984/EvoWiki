@@ -5,9 +5,10 @@ import pytest
 
 from evowiki.agent.tools import ToolResult, ToolSpec
 from evowiki.behavior import apply
-from evowiki.contracts.harness_pack import EMPTY, HarnessInvalid, HarnessPack
+from evowiki.contracts.harness_pack import EMPTY, HarnessInvalid, HarnessPack, validate
 from evowiki.deep import pack_apply
-from evowiki.llm.models import THINKING_PARAM
+from evowiki.deep.agent import RefineFailed, _write_chain
+from evowiki.harness.diff import KeyOp, PackDiff, apply_diff
 from evowiki.llm.usage import Account
 from tests.deep.fakes import component, library
 from tests.deep.test_components import CFG, configurable
@@ -30,16 +31,13 @@ def P(values):
 
 def test_empty_pack_returns_every_input_object():
     tools = [_T("read_k"), _T("finish")]
-    roster = {"deep": [object()], "good": [object()]}
     acct = Account(user_id="u", group="assistant")
-    params = {"max_tokens": 10}
     assert apply.toolset(EMPTY, "deep", tools) is tools
-    assert apply.chain(EMPTY, "deep.write", roster) is roster["deep"]
-    assert apply.account_for(EMPTY, "assistant.turn", acct) is acct
-    assert apply.thinking_params(EMPTY, "deep.write", params) is params
+    assert apply.account_for_area(acct, "assistant") is acct
+    assert apply.account_for_area(None, "background") is None
     assert apply.hook_steps(EMPTY, "deep.before_write") == ()
     default = ("items",)
-    assert apply.spec_parts(EMPTY, "deep.plan", default) is default
+    assert apply.spec_parts(EMPTY, default) is default
     assert pack_apply.components(EMPTY, [component()]) == ({}, {})
     assert pack_apply.evoui_examples(EMPTY) == ()
 
@@ -53,36 +51,66 @@ def test_toolset_drops_an_off_tool_and_keeps_order():
 
 
 def test_chain_picks_tier_and_refuses_a_missing_one():
+    """R4-04 retired apply.chain and H10.*.tier: deep.write always uses the page writer chain and
+    refuses a missing deep chain; H10 tier diffs are rejected."""
+    assert not hasattr(apply, "chain")
+    for key in ("H10.deep.write.tier", "H10.deep.plan.tier"):
+        with pytest.raises(HarnessInvalid):
+            validate(key, "good")
+        with pytest.raises(HarnessInvalid):
+            apply_diff(EMPTY, PackDiff((KeyOp(key, "good"),)))
     roster = {"deep": ["d"], "good": ["g"]}
-    assert apply.chain(P({"H10.deep.write.tier": "good"}), "deep.write", roster) == ["g"]
-    assert apply.chain(P({"H10.deep.plan.tier": "deep"}), "deep.plan", roster) is roster["deep"]
-    with pytest.raises(HarnessInvalid, match="deep.plan"):
-        apply.chain(P({"H10.deep.plan.tier": "good"}), "deep.plan", {"deep": ["d"]})
+    assert _write_chain(roster, "p1") is roster["deep"]
+    with pytest.raises(RefineFailed, match="llm_unavailable"):
+        _write_chain({"good": ["g"]}, "p1")
 
 
 def test_account_for_sets_the_pin():
+    """R4-04 retired Account.tier_pin / apply.account_for / apply.account_for_tier in favor of
+    unified 6-role area mapping via apply.account_for_area."""
+    assert not hasattr(apply, "account_for")
+    assert not hasattr(apply, "account_for_tier")
     base = Account(user_id="u", group="assistant")
-    out = apply.account_for(P({"H10.assistant.turn.tier": "good"}), "assistant.turn", base)
-    assert out.tier_pin == "good" and base.tier_pin is None
-    assert apply.account_for(P({"H10.assistant.turn.tier": "fast"}), "assistant.turn", None) is None
+    assert not hasattr(base, "tier_pin")
+    assert apply.account_for_area(base, "assistant") is base
+    assert apply.account_for_area(base, "background") == Account(user_id="u", group="curator")
+    assert apply.account_for_area(base, "page") == Account(user_id="u", group="page")
+    assert apply.account_for_area(base, "planner") == Account(user_id="u", group="planner")
+    assert apply.account_for_area(base, "vision") == Account(user_id="u", group="vision")
+    assert apply.account_for_area(base, "rsi") == Account(user_id="u", group="rsi")
+    assert base.group == "assistant"
+    assert apply.account_for_area(None, "background") is None
 
 
 def test_thinking_params_sets_the_key_on_a_copy():
-    params = {"max_tokens": 10}
-    out = apply.thinking_params(P({"H10.deep.write.thinking": False}), "deep.write", params)
-    assert out == {"max_tokens": 10, THINKING_PARAM: False} and params == {"max_tokens": 10}
-    assert apply.thinking_params(P({"H10.assistant.turn.thinking": True}), "assistant.turn", {})[
-        THINKING_PARAM] is True
+    """R4-04 retired apply.thinking_params and H10.*.thinking: rejected by validate/apply_diff,
+    and historical packs containing H10 keys still allow valid keys to be read."""
+    assert not hasattr(apply, "thinking_params")
+    for key in ("H10.deep.write.thinking", "H10.assistant.turn.thinking"):
+        with pytest.raises(HarnessInvalid):
+            validate(key, False)
+        with pytest.raises(HarnessInvalid):
+            apply_diff(EMPTY, PackDiff((KeyOp(key, True),)))
+    legacy = P({"H10.deep.write.thinking": False, "H3.deep.read_page": False})
+    with pytest.raises(KeyError):
+        legacy.get("H10.deep.write.thinking")
+    assert [t.spec.name for t in apply.toolset(legacy, "deep", [_T("read_k"), _T("read_page")])] == [
+        "read_k"
+    ]
 
 
 def test_hook_steps_and_spec_parts():
-    step = {"at": "deep.before_write", "kind": "delegate", "tier": "fast", "tools": ["read_k"],
-            "instruction": "先查一下", "output_to": "context.notes", "max_tool_calls": 3}
-    got = apply.hook_steps(P({"H9.deep.before_write": [step]}), "deep.before_write")
-    assert len(got) == 1 and got[0].instruction == "先查一下"
-    assert apply.hook_steps(P({"H9.deep.before_write": [step]}), "deep.after_write") == ()
-    assert apply.spec_parts(P({"H8.deep.spec.write": ["exemplar"]}), "deep.write",
-                            ("items",)) == ("exemplar",)
+    # Legacy persisted step with retired `tier` key (and no `area`) is tolerated on read without crashing.
+    legacy_step = {"at": "deep.before_write", "kind": "delegate", "tier": "fast", "tools": ["read_k"],
+                   "instruction": "先查一下", "output_to": "context.notes", "max_tool_calls": 3}
+    got = apply.hook_steps(P({"H9.deep.before_write": [legacy_step]}), "deep.before_write")
+    assert len(got) == 1 and got[0].instruction == "先查一下" and got[0].area == "page"
+    area_step = {"at": "deep.before_write", "kind": "delegate", "area": "background", "tools": ["read_k"],
+                 "instruction": "再查一下", "output_to": "context.notes", "max_tool_calls": 2}
+    got_area = apply.hook_steps(P({"H9.deep.before_write": [area_step]}), "deep.before_write")
+    assert len(got_area) == 1 and got_area[0].area == "background"
+    assert apply.hook_steps(P({"H9.deep.before_write": [area_step]}), "deep.after_write") == ()
+    assert apply.spec_parts(P({"H8.deep.spec.write": ["exemplar"]}), ("items",)) == ("exemplar",)
 
 
 def test_components_notes_and_presets():

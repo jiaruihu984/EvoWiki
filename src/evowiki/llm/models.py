@@ -19,7 +19,7 @@ class GatewayConfig(BaseModel):
 
     generator: ModelRef
     verifier: ModelRef
-    # Spec §8 requires distinct providers. Single-provider mode is an explicit, user-approved
+    # requires distinct providers. Single-provider mode is an explicit, user-approved
     # downgrade (only one API key available); content it produces is weaker evidence.
     allow_single_provider: bool = False
 
@@ -38,8 +38,7 @@ class GatewayConfig(BaseModel):
         return self.generator if role == "generator" else self.verifier
 
 
-TEMPERATURE_PARAM = "temperature"   # request.params[TEMPERATURE_PARAM]: DeepSeek without thinking only
-THINKING_PARAM = "thinking"   # request.params[THINKING_PARAM]: bool, set only by a harness pack (H10)
+THINKING_PARAM = "thinking"   # request.params[THINKING_PARAM]: bool, set only by a harness pack
 
 
 class LLMRequest(BaseModel):
@@ -63,7 +62,7 @@ class ProviderResponse(BaseModel):
     model_version: str | None = None
     cost: float | None = None
     # Token counts as the provider reported them (None: not reported). Read only by usage
-    # accounting (plan rev 3.2 §9.4); never persisted, so llm_call rows are unchanged.
+    # accounting; never persisted, so llm_call rows are unchanged.
     input_tokens: int | None = Field(default=None, ge=0)
     output_tokens: int | None = Field(default=None, ge=0)
     # Prompt-cache tokens (Anthropic cache_read_input_tokens / cache_creation_input_tokens;
@@ -77,7 +76,7 @@ class ProviderResponse(BaseModel):
 
 
 class LLMCall(BaseModel):
-    """One recorded LLM boundary call (spec §4.2 llm_call): one accepted provider execution.
+    """One recorded LLM boundary call (llm_call): one accepted provider execution.
 
     Every accepted provider execution whose output is returned to or referenced by downstream
     runtime state has its own llm_call.id. Failed/unaccepted executions remain represented only
@@ -116,7 +115,7 @@ AttemptStatus = Literal[
 
 
 class LLMAttempt(BaseModel):
-    """One provider call made in record mode, successful or not (audit only, never replayed)."""
+    """One provider call made in record mode, successful or not (only, never replayed)."""
 
     model_config = ConfigDict(frozen=True)
 

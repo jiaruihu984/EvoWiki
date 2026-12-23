@@ -29,9 +29,8 @@ stops at once with a Chinese message (fail closed); nothing after the failed ste
   5. stop old  stop the server currently running on the data dir (the WMI-started one) cleanly:
                pg_ctl stop -m fast. Other sessions' connections drop here.
   6. ACLs      NetworkService gets Modify on the data dir and the log dir, Read+Execute on .pg18.
-  7. start     Start-Service, then SELECT 1 and CREATE EXTENSION IF NOT EXISTS vector (in a
-               transaction that is rolled back) through the copied psql.
-  8. .env      set the port of EVOWIKI_DATABASE_URL in <main>\.env to <port>; every other byte of
+  7. start     Start-Service, then SELECT 1 and CREATE EXTENSION IF NOT EXISTS vector (admin role) through the copied psql.
+  8. .env      set the port of EVOWIKI_DATABASE_URL (and EVOWIKI_ADMIN_DATABASE_URL) in <main>\.env to <port>; every other byte of
                the file is kept, no value is printed.
 
 Service account: NT AUTHORITY\NetworkService - built in, no password to store or expire, not an
@@ -143,6 +142,7 @@ function Copy-PgBinaries([string]$src, [string]$dest) {
     foreach ($need in 'bin\postgres.exe', 'bin\pg_ctl.exe', 'lib\postgresql\vector.dll', 'share') {
         if (-not (Test-Path (Join-Path $src $need))) { Fail "$src 里没有 $need：先在主仓库运行 uv sync" }
     }
+    Assert-PgBinaryRoot $dest
     $stamp = Get-SourceStamp $src
     $stampFile = Join-Path $dest '.evowiki-source'
     if ((Test-Path $stampFile) -and ((Get-Content $stampFile -Raw).Trim() -eq $stamp) -and
@@ -152,8 +152,7 @@ function Copy-PgBinaries([string]$src, [string]$dest) {
         return
     }
     $dll = Find-WinPthread
-    $staging = "$dest.new"
-    if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+    $staging = "$dest.$([guid]::NewGuid()).new"
     New-Item -ItemType Directory -Force $staging | Out-Null
     Copy-Item -Path (Join-Path $src '*') -Destination $staging -Recurse -Force
     Copy-Item -Path $dll -Destination (Join-Path $staging 'bin') -Force
@@ -166,7 +165,7 @@ function Copy-PgBinaries([string]$src, [string]$dest) {
             Fail ("{0} 里的二进制正在运行（pid {1}），不能替换：先停掉它们（服务 Stop-Service {2}；测试集群 pg_ctl -D <目录> stop）再运行" -f
                   $dest, (($inUse | ForEach-Object { $_.Id }) -join ', '), $ServiceName)
         }
-        try { Remove-Item -Recurse -Force $dest } catch { Fail "删不掉旧的 ${dest}：$($_.Exception.Message)" }
+        try { Remove-Item -Recurse -Force -LiteralPath $dest } catch { Fail "删不掉旧的 $($dest)：$($_.Exception.Message)" }
     }
     Rename-Item -Path $staging -NewName (Split-Path -Leaf $dest)
     [IO.File]::WriteAllText($stampFile, $stamp, $Utf8NoBom)
@@ -234,33 +233,23 @@ function Test-PortUsable([int]$port) {
 # ---------- 4. register ----------
 
 function Get-ServiceRow([string]$name) {
-    return Get-CimInstance Win32_Service -Filter "Name='$name'" -ErrorAction SilentlyContinue
-}
-
-function Test-ServiceMatches($row, [string]$pgctl, [string]$data, [int]$port, [string]$account) {
-    # pg_ctl register writes canonical paths (forward slashes): compare with backslashes, case-insensitively
-    $p = $row.PathName.Replace('/', '\').ToLower()
-    $okBin = $p.Contains(($pgctl -replace '\.exe$', '').ToLower())
-    $okData = $p.Contains(('-D "{0}"' -f $data).ToLower())
-    $okPort = $p -match ("-p {0}(\D|$)" -f $port)
-    $okAcct = ($row.StartName -replace '\s', '').ToLower() -eq ($account -replace '\s', '').ToLower()
-    return ($okBin -and $okData -and $okPort -and $okAcct)
+    $row = Get-OwnedPgService $name $DataDir $BinRoot $Account
+    if ($row -and $row.PathName -notmatch ('\s-p\s+{0}(\s|"|$)' -f $Port)) {
+        Fail "服务 $name 的端口不匹配，请核对 -Port"
+    }
+    return $row
 }
 
 function Register-PgService([string]$bin, [string]$data, [int]$port) {
     $pgctl = Join-Path $bin 'pg_ctl.exe'
     $row = Get-ServiceRow $ServiceName
     if ($row) {
-        if (-not (Test-ServiceMatches $row $pgctl $data $port $Account)) {
-            Fail ("已有服务 {0}，但配置不同（{1}，账户 {2}）：先运行 scripts\uninstall_pg_service.ps1 再运行本脚本" -f
-                  $ServiceName, $row.PathName, $row.StartName)
-        }
         Say '4/8 服务' '跳过' "$ServiceName 已注册（$($row.State)）"
     } else {
         & $pgctl register -N $ServiceName -U $Account -D $data -S auto -w -t 300 -o "-h 127.0.0.1 -p $port"
         if ($LASTEXITCODE -ne 0) { Fail "pg_ctl register 失败（退出码 $LASTEXITCODE）" }
         $row = Get-ServiceRow $ServiceName
-        if (-not $row -or -not (Test-ServiceMatches $row $pgctl $data $port $Account)) {
+        if (-not $row) {
             Fail "pg_ctl register 返回成功，但服务配置不对：$($row.PathName)"
         }
         & sc.exe description $ServiceName 'EvoWiki dev Postgres (scripts/install_pg_service.ps1)' | Out-Null
@@ -296,10 +285,16 @@ function Stop-OldServer([string]$bin, [string]$data) {
     $proc = Get-Process -Id $pmPid -ErrorAction SilentlyContinue
     if (-not $proc -or $proc.ProcessName -ne 'postgres') { Say '5/8 旧服务器' '跳过' "postmaster.pid 是旧的（pid $pmPid 不在运行）"; return }
     $svc = Get-ServiceRow $ServiceName
-    if ($svc -and $svc.State -eq 'Running' -and $svc.ProcessId -gt 0) {
-        $parent = (Get-CimInstance Win32_Process -Filter "ProcessId=$pmPid" -ErrorAction SilentlyContinue).ParentProcessId
-        if ($parent -eq $svc.ProcessId) { Say '5/8 旧服务器' '跳过' "数据目录由服务 $ServiceName 运行"; return }
+    if (-not $svc) { Fail "无法核验已注册服务，未停止旧服务器" }
+    if ($svc.State -eq 'Running') {
+        if ($svc.ProcessId -le 0) { Fail "无法核验运行中的服务进程，未停止旧服务器" }
+        $parent = (Get-CimInstance Win32_Process -Filter "ProcessId=$pmPid" -ErrorAction Stop).ParentProcessId
+        if (-not $parent) { Fail "无法核验进程 $pmPid 的父进程，未停止旧服务" }
+        if ($parent -ne $svc.ProcessId) { Fail "运行中的服务与数据目录的进程不匹配，未停止旧服务器" }
+        Say '5/8 旧服务器' '跳过' "数据目录由服务 $ServiceName 运行"
+        return
     }
+    if ($svc.State -ne 'Stopped') { Fail "服务正在切换状态，请稍后重试" }
     & (Join-Path $bin 'pg_ctl.exe') stop -D $data -m fast -w -t 120
     if ($LASTEXITCODE -ne 0) { Fail "pg_ctl stop -m fast 失败（退出码 $LASTEXITCODE）；旧服务器（pid $pmPid）还在运行，没有做后面的步骤" }
     Say '5/8 旧服务器' '已停止' "pid $pmPid（pg_ctl stop -m fast）"
@@ -314,35 +309,45 @@ function Grant-Acl([string]$path, [string]$sid, [string]$rights) {
 
 # ---------- 7. start + verify ----------
 
-function Get-EnvUrl([string]$envPath) {
-    if (-not (Test-Path $envPath)) { Fail "$envPath 不存在" }
-    $m = [regex]::Match([IO.File]::ReadAllText($envPath), '(?m)^\s*(?:export\s+)?EVOWIKI_DATABASE_URL\s*=\s*["'']?([^\r\n"'']+)')
-    if (-not $m.Success) { Fail "$envPath 里没有 EVOWIKI_DATABASE_URL" }
-    return $m.Groups[1].Value.Trim()
-}
-
-function Test-Database([string]$bin, [int]$port, [string]$url) {
-    $ErrorActionPreference = 'Continue'     # 5.1: psql's stderr under 2>&1 must not throw; exit codes are checked
-    $u = [regex]::Match($url, '^[a-z]+://(?:([^:@/]*)(?::([^@/]*))?@)?[^/:]+(?::\d+)?/?([^?]*)')
+function Split-DbUrl([string]$url) {
+    # returns @(user, password-or-empty, database); no value is printed
+    $u = [regex]::Match($url, '^[a-z+]+://(?:([^:@/]*)(?::([^@/]*))?@)?[^/:]+(?::\d+)?/?([^?]*)')
     $user = if ($u.Groups[1].Value) { [Uri]::UnescapeDataString($u.Groups[1].Value) } else { 'postgres' }
+    $pass = if ($u.Groups[2].Value) { [Uri]::UnescapeDataString($u.Groups[2].Value) } else { '' }
     $db = if ($u.Groups[3].Value) { [Uri]::UnescapeDataString($u.Groups[3].Value) } else { 'postgres' }
-    if ($u.Groups[2].Value) { $env:PGPASSWORD = [Uri]::UnescapeDataString($u.Groups[2].Value) }
-    $psql = Join-Path $bin 'psql.exe'
-    $one = (& $psql -X -w -h 127.0.0.1 -p $port -U $user -d $db -tAc 'select 1' 2>&1 | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $one -ne '1') { Fail "SELECT 1 失败（用户 $user，库 $db）：$one" }
-    $ext = (& $psql -X -q -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $port -U $user -d $db -tAc `
-            "begin; create extension if not exists vector; select extversion from pg_extension where extname = 'vector'; rollback;" 2>&1 | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0) { Fail "CREATE EXTENSION vector 失败：$ext" }
-    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
-    $ver = ($ext -split "`r?`n" | Where-Object { $_ -match '^\d' } | Select-Object -First 1)
-    Say '7/8 检查' 'OK' "SELECT 1 通过；pgvector $ver 可用（库 $db，检查用的事务已回滚）"
+    return @($user, $pass, $db)
 }
 
-function Start-PgService([string]$bin, [int]$port, [string]$url, [bool]$restart) {
-    $svc = Get-Service -Name $ServiceName
+function Test-Database([string]$bin, [int]$port, [string]$url, [string]$adminUrl) {
+    $ErrorActionPreference = 'Continue'     # 5.1: psql's stderr under 2>&1 must not throw; exit codes are checked
+    $psql = Join-Path $bin 'psql.exe'
+    $user, $pass, $db = Split-DbUrl $url
+    $previousPassword = $env:PGPASSWORD
     try {
-        if ($svc.Status -eq 'Running' -and $restart) { Restart-Service -Name $ServiceName; $how = '已重启（日志配置有变化）' }
-        elseif ($svc.Status -eq 'Running') { $how = '跳过（已在运行）' }
+        if ($pass) { $env:PGPASSWORD = $pass } else { Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue }
+        $one = (& $psql -X -w -h 127.0.0.1 -p $port -U $user -d $db -tAc 'select 1' 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $one -ne '1') { Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue; Fail "SELECT 1 失败（用户 $user，库 $db）：$one" }
+        # CREATE EXTENSION needs the owner/superuser role: the app role is deliberately unprivileged.
+        if (-not $adminUrl) { $adminUrl = $url }
+        $adminUser, $adminPass, $adminDb = Split-DbUrl $adminUrl
+        if ($adminPass) { $env:PGPASSWORD = $adminPass } else { Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue }
+        $ext = (& $psql -X -q -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $port -U $adminUser -d $adminDb -tAc `
+                "create extension if not exists vector; select extversion from pg_extension where extname = 'vector';" 2>&1 | Out-String).Trim()
+        $extCode = $LASTEXITCODE
+    } finally {
+        $env:PGPASSWORD = $previousPassword
+    }
+    if ($extCode -ne 0) { Fail "CREATE EXTENSION vector 失败（管理员用户 $adminUser，库 $adminDb）：$ext" }
+    $ver = ($ext -split "`r?`n" | Where-Object { $_ -match '^\d' } | Select-Object -First 1)
+    Say '7/8 检查' 'OK' "SELECT 1 通过（用户 $user）；pgvector $ver 可用（管理员用户 $adminUser，库 $adminDb）"
+}
+
+function Start-PgService([string]$bin, [int]$port, [string]$url, [string]$adminUrl, [bool]$restart) {
+    $svc = Get-ServiceRow $ServiceName
+    if (-not $svc) { Fail "服务 $ServiceName 已不存在，未启动" }
+    try {
+        if ($svc.State -eq 'Running' -and $restart) { Restart-Service -Name $ServiceName; $how = '已重启（日志配置有变化）' }
+        elseif ($svc.State -eq 'Running') { $how = '跳过（已在运行）' }
         else { Start-Service -Name $ServiceName; $how = '已启动' }
     } catch {
         Fail ("服务 {0} 启动失败：{1}`n  看 {2} 里的日志和事件查看器（Windows 日志 → 应用程序，来源 PostgreSQL）；" -f
@@ -350,28 +355,67 @@ function Start-PgService([string]$bin, [int]$port, [string]$url, [bool]$restart)
              "要回到原来的方式：运行 scripts\uninstall_pg_service.ps1，再双击 EvoWiki.exe"
     }
     Say '7/8 启动' $how "$ServiceName，127.0.0.1:$port"
-    Test-Database $bin $port $url
+    Test-Database $bin $port $url $adminUrl
 }
 
 # ---------- 8. .env ----------
 
-function Update-EnvPort([string]$envPath, [int]$port) {
+function Update-EnvPort([string]$envPath, [int]$port, [switch]$CheckOnly, [hashtable]$Expected) {
+    # Parse and edit the same supported subset of dotenv, including inline comments.
+    if ($port -lt 1 -or $port -gt 65535) { Fail 'Port 必须在 1 到 65535 之间' }
     $bytes = [IO.File]::ReadAllBytes($envPath)
     $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
-    $text = (New-Object System.Text.UTF8Encoding $false).GetString($bytes, $(if ($bom) { 3 } else { 0 }), $bytes.Length - $(if ($bom) { 3 } else { 0 }))
-    $re = [regex]'(?m)^(\s*(?:export\s+)?EVOWIKI_DATABASE_URL\s*=\s*["'']?[a-z+]+://[^@/\r\n]*@?(?:127\.0\.0\.1|localhost):)(\d+)'
-    $m = $re.Matches($text)
-    if ($m.Count -ne 1) { Fail "$envPath 里 EVOWIKI_DATABASE_URL 不是一行 127.0.0.1:<端口> 形式（找到 $($m.Count) 处），没有改它；请手动把端口改成 $port" }
-    $old = [int]$m[0].Groups[2].Value
+    $offset = if ($bom) { 3 } else { 0 }
+    $text = (New-Object System.Text.UTF8Encoding $false, $true).GetString($bytes, $offset, $bytes.Length - $offset)
+    $keys = @('EVOWIKI_DATABASE_URL', 'EVOWIKI_ADMIN_DATABASE_URL')
+    $changes = @()
+    $urls = @{}
+    $new = $text
+    foreach ($key in $keys) {
+        $decl = '(?m)^[ \t]*(?:export[ \t]+)?' + $key + '[ \t]*='
+        $keyPattern = '(?m)^[ \t]*(?:export[ \t]+)?''?' + $key + '''?[ \t]*='
+        $count = [regex]::Matches($new, $keyPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase).Count
+        if ($key -eq 'EVOWIKI_ADMIN_DATABASE_URL' -and $count -eq 0) { continue }
+        $pattern = $decl + '[ \t]*(?<quote>["'']?)(?<url>postgres(?:ql)?(?:\+[a-z]+)?://(?:[^@/\s"''?#]*@)?(?:127\.0\.0\.1|localhost):(?<port>\d{1,5})/(?<db>[^/?#\s"''@]+)(?:\?[^#\s"'']+)?)\k<quote>(?:[ \t]+#.*)?[ \t]*\r?$'
+        $m = [regex]::Match($new, $pattern)
+        if ($count -ne 1 -or -not $m.Success) { Fail "$key 需要唯一的本地 PostgreSQL URL，含端口和库名；没有修改配置" }
+        $url = $m.Groups['url'].Value
+        $old = [int]$m.Groups['port'].Value
+        $db = [Uri]::UnescapeDataString($m.Groups['db'].Value)
+        if ($old -lt 1 -or $old -gt 65535 -or $db -match '[=/\\\x00-\x1f]' -or
+            [Uri]::UnescapeDataString($url) -match '[?&](host|hostaddr|port|dbname|service)=') {
+            Fail "$key 数据库目标无效或存在连接覆盖参数"
+        }
+        if ($urls.Count -and ($old -ne $appPort -or $db -cne $appDb)) { Fail '应用和管理员 URL 必须指向同一端口和数据库' }
+        $appPort = $old
+        $appDb = $db
+        $urls[$key] = $url
+        if ($old -eq $port) { continue }
+        $group = $m.Groups['port']
+        $new = $new.Remove($group.Index, $group.Length).Insert($group.Index, [string]$port)
+        $changes += ("{0} 端口 {1} → {2}" -f $key, $old, $port)
+    }
+    if ($CheckOnly) { return $urls }
+    if ($Expected) {
+        foreach ($key in $keys) {
+            if ($urls[$key] -cne $Expected[$key]) { Fail "安装期间 $key 已变化，未覆盖配置。请核对服务端口 $port" }
+        }
+    }
     $others = @([regex]::Matches($text, '(?m)^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=') |
-                ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne 'EVOWIKI_DATABASE_URL' })
-    if ($old -eq $port) { Say '8/8 .env' '跳过' "EVOWIKI_DATABASE_URL 端口已是 $port"; return }
-    $new = $re.Replace($text, ('${1}' + $port), 1)
+                ForEach-Object { $_.Groups[1].Value } | Where-Object { $keys -notcontains $_ })
+    if ($changes.Count -eq 0) { Say '8/8 .env' '跳过' "数据库地址端口已是 $port"; return }
     $out = $Utf8NoBom.GetBytes($new)
     if ($bom) { $out = [byte[]](@(0xEF, 0xBB, 0xBF) + $out) }
-    [IO.File]::WriteAllBytes($envPath, $out)
-    Say '8/8 .env' '已修改' ("EVOWIKI_DATABASE_URL 端口 {0} → {1}；其他 {2} 个键没动（{3}），值都没显示" -f
-                             $old, $port, $others.Count, ($others -join ', '))
+    # Same-directory replacement keeps an interrupted write from truncating the original.
+    $temp = "$envPath.$([guid]::NewGuid()).tmp"
+    try {
+        [IO.File]::WriteAllBytes($temp, $out)
+        [IO.File]::Replace($temp, $envPath, [System.Management.Automation.Language.NullString]::Value)
+    } finally {
+        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+    }
+    Say '8/8 .env' '已修改' ("{0}；其他 {1} 个键没动（{2}），值都没显示" -f
+                             ($changes -join '；'), $others.Count, ($others -join ', '))
 }
 
 # ---------- main ----------
@@ -395,6 +439,7 @@ $Source = Join-Path $Main '.venv\Lib\site-packages\pixeltable_pgserver\pginstall
 $Bin = Join-Path $BinRoot 'bin'
 $EnvPath = Join-Path $Main '.env'
 
+. (Join-Path $PSScriptRoot 'pg_service_guard.ps1')
 if ($CopyOnly) { Copy-PgBinaries $Source $BinRoot; exit 0 }
 if ($ConfigOnly) { Write-LoggingConf $DataDir $LogDir | Out-Null; exit 0 }
 
@@ -402,12 +447,15 @@ if (-not (Test-Admin)) { Fail '需要管理员权限：右键 PowerShell →“�
 if (-not (Test-Path (Join-Path $DataDir 'PG_VERSION'))) { Fail "$DataDir 不是 Postgres 数据目录（没有 PG_VERSION）" }
 $pgv = (Get-Content (Join-Path $DataDir 'PG_VERSION') -TotalCount 1).Trim()
 if ($pgv -ne '18') { Fail "$DataDir 是 Postgres $pgv 的数据目录，这里的二进制是 18" }
-$url = Get-EnvUrl $EnvPath
+$urls = Update-EnvPort $EnvPath $Port -CheckOnly
+$url = $urls['EVOWIKI_DATABASE_URL']
+$adminUrl = $urls['EVOWIKI_ADMIN_DATABASE_URL']
 
+Get-ServiceRow $ServiceName | Out-Null
 Copy-PgBinaries $Source $BinRoot
 $confChanged = Write-LoggingConf $DataDir $LogDir
 $row = Get-ServiceRow $ServiceName
-if ($row -and $row.State -eq 'Running' -and (Test-ServiceMatches $row (Join-Path $Bin 'pg_ctl.exe') $DataDir $Port $Account)) {
+if ($row -and $row.State -eq 'Running') {
     Say '3/8 端口' '跳过' "$ServiceName 已在 $Port 运行"
 } else {
     Test-PortUsable $Port
@@ -419,13 +467,13 @@ Grant-Acl $DataDir $sid 'M'
 Grant-Acl $LogDir $sid 'M'
 Grant-Acl $BinRoot $sid 'RX'
 Say '6/8 权限' 'OK' "$Account：$DataDir、$LogDir 修改；$BinRoot 读取和执行"
-Start-PgService $Bin $Port $url $confChanged
-Update-EnvPort $EnvPath $Port
+Start-PgService $Bin $Port $url $adminUrl $confChanged
+Update-EnvPort $EnvPath $Port -Expected $urls
 
 Write-Host ''
 Write-Host "完成：开发库现在是 Windows 服务 $ServiceName（自动启动，127.0.0.1:$Port，日志 $LogDir）。" -ForegroundColor Green
 Write-Host '接下来（普通 PowerShell 即可，不需要管理员）：'
 Write-Host "  1. 重启后端，让它读到新端口：在托盘菜单选择 Restart service（重启服务）"
-Write-Host '     其他会话自己启动的后端（例如 8002 上的）也要各自重启；写死旧端口的地方要改成新端口。'
+Write-Host '     其他已经在运行的后端也要各自重启；写死旧端口的地方要改成新端口。'
 Write-Host "  2. 查看状态：Get-Service $ServiceName；uv run python scripts\evowiki_ctl.py status"
-Write-Host "  3. 撤销：以管理员身份运行 scripts\uninstall_pg_service.ps1"
+Write-Host "  3. 撤销：以管理员身份运行 scripts\uninstall_pg_service.ps1，使用安装时的 -ServiceName 和目录参数"

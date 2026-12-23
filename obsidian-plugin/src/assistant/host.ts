@@ -24,11 +24,16 @@ export interface AssistantHost {
   /** A source chip in an answer: a wiki page (page_id) opens in the wiki, an http(s) url in the browser. */
   openSource?(src: Source): void;
   openSettings?(): void;
+  openKeySetup?(): void;
+  openPageModel?(): void;
+  openVisionModel?(): void;
   /** 「帮我复习」's card in the chat: 今天's review round as it stands now (main.ts); `owner` owns its rendered Markdown. */
   reviewCard?(owner: Component): HTMLElement;
   reviewLive?(): boolean;
   /** A materials draft card: the page in review mode, at its first mark. */
-  openRevise?(pageId: string): void;
+  openRevise?(pageId: string, actionId?: string): void;
+  /** Mounts an interactive EvoUI visual preview card in chat outside Markdown (returns dispose cleanup). */
+  mountVisual?(el: HTMLElement, blockJson: string): () => void;
   /**
    * A file dragged in from Obsidian's file explorer: the drop's text (an obsidian:// link or a vault path), read through
    * the vault (reads only). A File when it reads; "unreadable" for an obsidian:// link that does not (or not a kind the
@@ -36,6 +41,11 @@ export interface AssistantHost {
    */
   readDropped?(text: string): Promise<File | "unreadable" | null>;
 }
+
+/** A file read from the vault has no MIME type; an image gets one from its extension (so the card shows its thumbnail). */
+const IMAGE_MIME: Readonly<Record<string, string>> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp",
+};
 
 /** The vault path a drop's text names: an obsidian://open?...&file=<path> link, else the text's first line. */
 export function droppedVaultPath(text: string): { path: string; link: boolean } | null {
@@ -51,7 +61,7 @@ export function droppedVaultPath(text: string): { path: string; link: boolean } 
 }
 
 export function createObsidianHost(app: App, conceptName: (id: string) => string, openPage?: (pageId: string) => void,
-  openRevise?: (pageId: string) => void): AssistantHost {
+  openRevise?: (pageId: string, actionId?: string) => void): AssistantHost {
   return {
     ...(openRevise ? { openRevise } : {}),
     async activeNote() {
@@ -78,9 +88,12 @@ export function createObsidianHost(app: App, conceptName: (id: string) => string
         : (app.vault.getAbstractFileByPath(ref.path) ?? app.metadataCache.getFirstLinkpathDest(ref.path, ""));
       if (!(f instanceof TFile)) return ref.link ? "unreadable" : null;
       if (!isSupportedName(f.name)) return "unreadable";
-      try { return new File([await app.vault.readBinary(f)], f.name); } catch { return "unreadable"; }
+      try { return new File([await app.vault.readBinary(f)], f.name, { type: IMAGE_MIME[f.extension.toLowerCase()] ?? "" }); } catch { return "unreadable"; }
     },
     openSettings() { openEvoWikiSettings(app, "usage-limit"); },
+    openKeySetup() { openEvoWikiSettings(app, "api-keys"); },
+    openPageModel() { openEvoWikiSettings(app, "page-model"); },
+    openVisionModel() { openEvoWikiSettings(app, "vision-model"); },
     openSource(src) {
       const pageId = src.page_id ?? "";
       const url = src.url ?? "";

@@ -1,4 +1,4 @@
-"""Embedded check items: structural checks only (user ruling 2026-10-11: the separate
+"""Embedded check items: structural checks only (the separate
 verification call was 「多余」). A `CheckItem` already guarantees what makes a question gradable — a
 stem, 2–8 distinct options, the key in range — so every check item the organizer or a patch writes is
 accepted as is and marked `verified` (the flag means "may count as evidence"). No LLM call."""

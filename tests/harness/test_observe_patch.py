@@ -1,4 +1,4 @@
-"""Watching landed code patches a harness round evaluated (harness 3b, Task 10): the after side
+"""Watching landed code patches a harness round evaluated (harness 3b): the after side
 starts at the forge's `land` event, points go to `harness_patch_observation`, two harmful points
 in a row ask the forge to revert the patch (`revert_queued`) with a harmful lesson, a refused
 revert is a ROLLBACK_REFUSED point. Real Postgres with real forge rows; fake signals."""

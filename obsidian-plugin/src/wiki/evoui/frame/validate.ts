@@ -6,7 +6,7 @@
 import "../../../../../src/evowiki/deep/evoui/guard.js";
 import { evoEngine } from "./engine";
 
-export interface EvouiBlock {
+interface EvouiBlock {
   type: "evoui"; title: string; question: string; state: Record<string, unknown>; derived: Record<string, string>;
   body: unknown; fallback: string; probes?: unknown;
 }
@@ -24,7 +24,7 @@ interface EvoUIGuard {
 const guard = (window as unknown as { EvoUIGuard: EvoUIGuard }).EvoUIGuard;
 export const { lexExpr, expressionProblem, taintProblem, adapterProblem, MAX_EXPR_COST, MAX_BLOCK_COST } = guard;
 
-export type Validated = { ok: true; block: EvouiBlock } | { ok: false; errors: string[] };
+type Validated = { ok: true; block: EvouiBlock } | { ok: false; errors: string[] };
 
 /** Pure: it draws nothing and throws nothing. */
 export function validateBlock(block: unknown): Validated {

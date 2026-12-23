@@ -65,7 +65,7 @@ def _clean(text: str) -> str:
 
 def _title(doc: pdfium.PdfDocument, title_hint: str) -> str:
     """The uploaded file's name (`title_hint`); the metadata Title only when that name is generic
-    and the metadata is not (sources/titles, final review #5). Cleaned either way."""
+    and the metadata is not (sources/titles). Cleaned either way."""
     if not generic_title(title_hint):
         return clean_title(title_hint)
     try:
@@ -77,7 +77,7 @@ def _title(doc: pdfium.PdfDocument, title_hint: str) -> str:
 
 @_locked
 def pdf_title(data: bytes) -> str | None:
-    """The PDF's own title for an upload the user did not name (follow-up B, 2026-10-22): the
+    """The PDF's own title for an upload the user did not name (follow-up B): the
     metadata Title, else the first top-level bookmark when it looks like a title, else None (the
     caller falls back to the file name). Cleaned; a file that does not open → None (the import
     reports it)."""

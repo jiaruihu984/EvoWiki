@@ -1,4 +1,4 @@
-"""One source of learning progress (usability reset 2026-10-27, item 1). Pure functions over a
+"""One source of learning progress (usability reset, item 1). Pure functions over a
 loaded state, K and the pages' latest write runs; 0 LLM calls, no IO. Every view that says where
 the learner is (今天, the end of a page, a path row, 学点新的, the chat goal run) reads it here, so
 the plugin never guesses.
@@ -11,18 +11,18 @@ A page row's state: planned → writing → written → read → mastered, plus 
 - mastered: written, and K puts every target cell at likely or above (goals.path.page_learned);
 - trashed: the page is in the trash. A trashed row is out of the way: not the next step, not
   counted (the learner put it away; the path view offers 重新写).
-A skipped row counts as done. Only a page with a body counts as taught or done (D04, D39).
+A skipped row counts as done. Only a page with a body counts as taught or done.
 
 A path is done when every row is done; a block (any node of a goal map) when it is known — not
 entered and K puts every cell it covers at likely or above (`regions.block_known`; read from K
 every time, never from the map) — or its path / page / parts are done; a goal when every block is
 (U2). A node entered whose parts none has begun is `choosing`: its step re-enters it (the parts
-are shown, the learner picks one; spec 2026-10-28 §4). A path hangs on any map node. The next step of a path is its
-first row in the SHOWN order that is not done (D40: a reordered page never hides earlier rows).
+are shown, the learner picks one). A path hangs on any map node. The next step of a path is its
+first row in the SHOWN order that is not done (a reordered page never hides earlier rows).
 The shape follows DeepTutor's learning policy (next_objective / is_mastered)."""
 
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from evowiki.belief.aspects import AspectKView
 from evowiki.goals.contracts import cell_id
@@ -58,10 +58,13 @@ def learned(targets: Iterable[str], kv: AspectKView) -> bool:
 
 def page_state(state: WikiState, kv: AspectKView, page_id: str | None,
                run: PageRunRow | None, *, row: PathPage | None = None,
-               assume_read: Collection[str] = ()) -> PageState:
+               assume_read: Collection[str | tuple[str, str]] = (),
+               goal_id: str | None = None) -> PageState:
     """The state of a wiki page (a path row's: `row`, whose targets K is read for; else the
     page's own). `run`: the page's latest write run. `assume_read`: pages to count as read (what
-    the end of a page shows is the step after 学完)."""
+    the end of a page shows is the step after 学完): a page id (in any goal), or a (goal id, page
+    id) pair, read only in that goal (`goal_id`: the goal this page is read in; a page shared by
+    two goals is assumed read in the one it was finished in, not in the other)."""
     if page_id is None:
         return "planned"
     if page_id in state.trashed_pages:
@@ -70,7 +73,7 @@ def page_state(state: WikiState, kv: AspectKView, page_id: str | None,
     if rec is None:
         return "planned"
     if rec.has_body:
-        if rec.done or page_id in assume_read:
+        if rec.done or page_id in assume_read or (goal_id, page_id) in assume_read:
             return "read"
         targets = row.targets if row is not None else rec.targets
         if (row is not None and row.status is PageStatus.DONE) or learned(targets, kv):
@@ -155,12 +158,16 @@ class Ctx:
     state: WikiState
     kv: AspectKView
     runs: Mapping[str, PageRunRow]
-    assume_read: Collection[str] = ()
+    assume_read: Collection[str | tuple[str, str]] = ()
+    goal_id: str | None = None       # the goal being read (map id / lone path id)
 
     def page(self, page_id: str | None, row: PathPage | None = None) -> PageState:
         run = self.runs.get(page_id) if page_id is not None else None
         return page_state(self.state, self.kv, page_id, run, row=row,
-                          assume_read=self.assume_read)
+                          assume_read=self.assume_read, goal_id=self.goal_id)
+
+    def of(self, goal_id: str) -> "Ctx":
+        return self if self.goal_id == goal_id else replace(self, goal_id=goal_id)
 
 
 def path_rows(ctx: Ctx, rec: PathRecord) -> list[Row]:
@@ -229,7 +236,7 @@ class Block:
 
 
 def _parts(ctx: Ctx, m: GoalMap, n: MapNode) -> list[MapNode]:
-    """The node's parts on the map, any kind (spec 2026-10-28: a part can be entered again or
+    """The node's parts on the map, any kind (a part can be entered again or
     opened to learn). An older map's member — a concept node always `expanded`, with nothing
     of its own (no path, page, parts or open diagnosis) — is learned on its region's path and
     is no part here; nor is a part not entered that another node's path teaches (a point's
@@ -267,7 +274,7 @@ def _pick_top(ctx: Ctx, m: GoalMap, tops: list[Block]) -> Block | None:
                and b.out.state in ("learning", "diagnosing") and not _begun_elsewhere(ctx, m, b)]
     if working:
         return working[0]
-    nid = next_region(m, ctx.kv, taught_on_paths(ctx.state, m), grid_known(ctx.state, m))
+    nid = next_region(m, ctx.kv, taught_on_paths(ctx.state, m), grid_known(ctx.state, m, ctx.kv))
     node = m.node(nid) if nid is not None else None
     if node is None:
         return next((b for b in tops if b.step is not None), None)
@@ -285,12 +292,16 @@ def block(ctx: Ctx, m: GoalMap, n: MapNode, base: StepOut) -> Block:
     out = BlockOut(region_id=n.id, name=n.name, level=n.level, state="not_started",
                    path_id=n.path_id)
     here = base.model_copy(update={"map_id": m.map_id, "region_id": n.id, "region_name": n.name})
-    if block_known(m, n, ctx.kv) or (n.path_id is None and n.page_id is None and n.id in grid_known(ctx.state, m)):
+    if block_known(m, n, ctx.kv) or (n.path_id is None and n.page_id is None
+                                     and n.id in grid_known(ctx.state, m, ctx.kv)):
         return Block(out.model_copy(update={"state": "known"}), None)
     if n.path_id is not None and n.path_id in ctx.state.paths:
         rec = ctx.state.paths[n.path_id]
         done, total = _counts(path_rows(ctx, rec))
         step = path_step(ctx, rec, here)
+        if not total:            # nothing on the path to learn: not done (a path is done by its pages)
+            return Block(out.model_copy(update={"state": "not_started"}),
+                         here.model_copy(update={"kind": "enter_block"}))
         return Block(out.model_copy(update={"state": "learning" if step else "done",
                                             "pages_done": done, "pages_total": total}), step)
     if n.page_id is not None:
@@ -319,8 +330,7 @@ def block(ctx: Ctx, m: GoalMap, n: MapNode, base: StepOut) -> Block:
         nxt = _pick(kids)
         if nxt is not None and not any(k.out.state in ("learning", "diagnosing", "choosing", "done")
                                        for k in kids):
-            # entered, parts shown, none begun: the learner picks one (never the first by itself,
-            # spec 2026-10-28 §4); the step re-enters it, which only shows the parts. Once a part is
+            # entered, parts shown, none begun: the learner picks one (never the first by itself); the step re-enters it, which only shows the parts. Once a part is
             # read, going on is the next part: naming this node again would go nowhere.
             return Block(out.model_copy(update={"state": "choosing", "pages_done": done,
                                                 "pages_total": total}),
@@ -335,6 +345,7 @@ def block(ctx: Ctx, m: GoalMap, n: MapNode, base: StepOut) -> Block:
 
 
 def map_progress(ctx: Ctx, m: GoalMap) -> GoalProgressOut:
+    ctx = ctx.of(m.map_id)
     base = StepOut(kind="goal_done", goal_id=m.map_id, goal=m.title or m.goal, map_id=m.map_id)
     tops = [block(ctx, m, n, base) for n in ordered([c for c in m.children(None)
                                                        if c.kind == "region"])]
@@ -358,11 +369,15 @@ def map_progress(ctx: Ctx, m: GoalMap) -> GoalProgressOut:
 
 def lone_path_progress(ctx: Ctx, rec: PathRecord) -> GoalProgressOut:
     pid = rec.path.path_id
+    ctx = ctx.of(pid)
     base = StepOut(kind="goal_done", goal_id=pid, goal=rec.path.goal)
     rows = path_rows(ctx, rec)
     done, total = _counts(rows)
     step = path_step(ctx, rec, base)
     begun = any(r.page_id is not None for r in rows)
+    if not total:                    # no page to learn: never done (pages_total > 0 first)
+        return GoalProgressOut(goal_id=pid, kind="path", goal=rec.path.goal, state="not_started",
+                               path_ids=[pid], step=base.model_copy(update={"kind": "none"}))
     state = "done" if step is None else ("learning" if begun else "not_started")
     return GoalProgressOut(goal_id=pid, kind="path", goal=rec.path.goal, state=state,
                            path_ids=[pid], pages_done=done, pages_total=total,
@@ -393,8 +408,23 @@ def goals(ctx: Ctx) -> list[GoalProgressOut]:
     return out
 
 
-def goal_of_page(state: WikiState, page_id: str) -> str | None:
-    """The goal (map id, else lone path id) a page belongs to; None: on no goal."""
+def goals_of_page(state: WikiState, page_id: str) -> list[str]:
+    """Every goal (map id, else lone path id) the page is on, in path then map order, taken-back
+    goals left out: a page shared by goals is tracked per (goal, page)."""
+    on_map = map_paths(state)
+    out = [on_map.get(pid, pid) for pid, rec in state.paths.items() if page_id in rec.page_ids]
+    out += [m.map_id for m in state.maps.values() for n in m.nodes if n.page_id == page_id]
+    return [g for g in dict.fromkeys(out) if not _archived(state, g)]
+
+
+def goal_of_page(state: WikiState, page_id: str, prefer: str | None = None) -> str | None:
+    """The goal (map id, else lone path id) a page belongs to; None: on no goal. `prefer`: the
+    goal it is read in, when the page is on it (a page shared by goals)."""
+    gs = goals_of_page(state, page_id)
+    if prefer is not None and prefer in gs:
+        return prefer
+    if gs:
+        return gs[0]
     on_map = map_paths(state)
     for pid, rec in state.paths.items():
         if page_id in rec.page_ids:
@@ -406,9 +436,10 @@ def goal_of_page(state: WikiState, page_id: str) -> str | None:
 def progress(state: WikiState, kv: AspectKView, runs: Mapping[str, PageRunRow]) -> ProgressOut:
     """GET /wiki/progress. `runs`: the latest write run of each page (`page_ids`)."""
     gs = goals(Ctx(state, kv, runs))
-    current = goal_of_page(state, state.current_page) if state.current_page else None
+    # the page he is on may be on several goals: the first of them still open
+    current = set(goals_of_page(state, state.current_page)) if state.current_page else set()
     open_ = [g for g in gs if g.state != "done"]
-    pick = next((g for g in open_ if g.goal_id == current), open_[0] if open_ else None)
+    pick = next((g for g in open_ if g.goal_id in current), open_[0] if open_ else None)
     return ProgressOut(today=pick.step if pick is not None else StepOut(kind="none"), goals=gs)
 
 
@@ -418,18 +449,18 @@ def goal_step(state: WikiState, kv: AspectKView, map_id: str) -> StepOut:
 
 
 def page_progress(state: WikiState, kv: AspectKView, runs: Mapping[str, PageRunRow],
-                  page_id: str) -> PageProgressOut:
-    """The page's state and the step after it is read.
-    Unknown page → LookupError."""
+                  page_id: str, goal_id: str | None = None) -> PageProgressOut:
+    """The page's state and the step after it is read, in `goal_id` when the page is on it (a
+    page shared by goals), else its first goal. Unknown page → LookupError."""
     if page_id not in state.pages:
         raise LookupError(f"没有这一页：{page_id}")
     row = next((rec.path.pages[i] for rec in state.paths.values()
                 for i, p in enumerate(rec.page_ids) if p == page_id), None)
     st = page_state(state, kv, page_id, runs.get(page_id), row=row)
-    gid = goal_of_page(state, page_id)
+    gid = goal_of_page(state, page_id, prefer=goal_id)
     after = StepOut(kind="none")
     if gid is not None:
-        ctx = Ctx(state, kv, runs, assume_read=(page_id,))
+        ctx = Ctx(state, kv, runs, assume_read=((gid, page_id),), goal_id=gid)
         g = (map_progress(ctx, state.maps[gid]) if gid in state.maps
              else lone_path_progress(ctx, state.paths[gid]))
         after = g.step

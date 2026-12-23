@@ -1,19 +1,23 @@
-/** Exact rendered-text anchors. Markdown is rendered by Obsidian, including MathJax, before matching. */
-export interface ReadingKey { id: string; quote: string; occurrence: number }
 export interface RenderedKey { id: string; rendered: HTMLElement; occurrence: number; expectedMatches?: number }
 
 type Unit = { node: Text; from: number; to: number; char: string } | { atom: Element; char: string };
 const ATOM = ".math, mjx-container, img";
-const IGNORE = ".evowiki-heading-host, .ew, button, script, style, .evowiki-points-controls, .evowiki-lecture-controls, .evowiki-lecture-ink, .evowiki-lecture-narration";
+const IGNORE = ".evowiki-heading-host, .ew, button, script, style, .evowiki-points-controls, .evowiki-lecture-controls";
 const BLOCK = /^(P|DIV|LI|BLOCKQUOTE|H[1-6]|PRE)$/;
 
+const STATE = /^(?:is-loaded|is-loading|is-visible)$/;
 /** MathJax allocates fresh SVG ids on every render; those ids do not describe the formula. */
 function atomKey(e: Element): string {
   const tex = e.getAttribute("data-latex") ?? e.getAttribute("data-math")
     ?? e.querySelector("annotation[encoding='application/x-tex']")?.textContent;
   if (tex !== null && tex !== undefined) return `tex:${tex}`;
-  // Preserve the glyph suffix: global SVG-cache formulas may differ only in that suffix.
-  return e.outerHTML.replace(/MJX-\d+-/g, "MJX-");
+  // Preserve the glyph suffix: global SVG-cache formulas may differ only in that suffix. State classes MathJax adds once a
+  // formula is typeset (is-loaded) say nothing about it: a formula before and after its load is the same formula.
+  return e.outerHTML.replace(/MJX-\d+-/g, "MJX-")
+    .replace(/ class="([^"]*)"/g, (_m: string, names: string) => {
+      const kept = names.split(/\s+/).filter((c) => c && !STATE.test(c));
+      return kept.length ? ` class="${kept.join(" ")}"` : "";
+    });
 }
 
 function units(root: HTMLElement, atoms: Map<string, string>): { text: string; items: Unit[] } {
@@ -110,15 +114,13 @@ function selectUnits(root: HTMLElement, key: RenderedKey): Unit[] | null {
   return body.items.slice(at, at + quote.length);
 }
 
-/** Block anchors use the exact same match but keep the rendered block intact. */
-export function resolveRenderedTargets(root: HTMLElement, targets: readonly RenderedKey[]): Map<string, Element[]> {
-  const resolved = new Map<string, Element[]>();
-  for (const target of targets) {
-    const selected = selectUnits(root, target);
-    if (!selected) continue;
-    resolved.set(target.id, [...new Set(selected.flatMap((u) => "atom" in u ? [u.atom] : u.node.parentElement ? [u.node.parentElement] : []))]);
-  }
-  return resolved;
+/** Wraps the first place `root` shows the rendered words and returns its spans; none when it does not show them. */
+export function anchorWords(root: HTMLElement, rendered: HTMLElement): HTMLElement[] {
+  const atoms = new Map<string, string>();
+  const body = units(root, atoms), quote = units(rendered, atoms).text, at = quote ? body.text.indexOf(quote) : -1;
+  if (at < 0) return [];
+  wrap(body.items.slice(at, at + quote.length), "point");
+  return [...root.querySelectorAll<HTMLElement>("span.evowiki-key")];
 }
 
 export function clearAnchors(root: HTMLElement): void {

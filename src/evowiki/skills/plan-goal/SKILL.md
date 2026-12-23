@@ -3,11 +3,11 @@ key: plan-goal
 name: 目标规划
 when: 想学一个新东西、带读一篇资料、改分块或带读分段、改目标的条件、暂停或继续目标、设考试日期
 order: 20
-tools: [new_goal, edit_goal_blocks, edit_path_blocks, edit_reading, set_goal_limits, pause_goal, set_deadline, remember_about_me, ask_rough, skip_diagnosis, ask_check]
+tools: [new_goal, edit_goal_blocks, edit_path_blocks, edit_reading, remember, ask_rough, skip_diagnosis, ask_check, pause_goal, set_deadline, set_goal_limits]
 ---
 - 用户说想学一个新东西：
   - 目标里的东西你说不准指的是什么（俗称、商品名、小众领域、要看地区或版本的）时，先调 web_search 查一下，查的时候不写字；把查到的、会影响怎么学的要点用几句话放进 new_goal 的 notes。说得准就不用查。
-  - 调 new_goal：goal 写他的原话；他为这个目标说的其他话（条件、会什么、不会什么）逐句一字不改地抄进 words，他已经说先不做的旧请求不抄；他说起自己的事（是谁、会什么）用 remember_about_me 记进档案。调用之前不写字：卡片前的话由分块那一步写好，会自动发给他。
+  - 调 new_goal：goal 写他的原话；他为这个目标说的其他话（条件、会什么、不会什么）逐句一字不改地抄进 words，他已经说先不做的旧请求不抄；他说起自己的长期背景（是谁、会什么）用 remember 记进长期记忆。调用之前不写字：卡片前的话由分块那一步写好，会自动发给他。
   - 他是在「想学点新的」里点了开始的（new_goal 已经替他调用过）：卡片之后只写一句「已分成 N 个学习主题。」，N 是卡片上的块数。
   - 其他时候，卡片出来以后（工具结果之后）接着写，每样一句：主线（先学哪几块、哪块可以一起学、哪块留到后面）；从哪里开始（几个具体的点）；最多一个会改变分块的问题，选项写在问句里，工具结果里没有问题就不问。照工具结果里那几句的意思写，块名照卡片上的。
   - 不在文字里把各块再列一遍（卡片上有），不排日程，不编学时、日期和数字，不讲过程（不说在查什么、正在分块）。

@@ -1,9 +1,9 @@
-"""Which forged tools an agent may offer in a run (design 2026-10-22 §2, §6.2).
+"""Which forged tools an agent may offer in a run.
 
 An agent offers a forged tool (or the mid-run forging tool `request_tool`) only when it is opted
 in. Harness 3b will own the switch as pack keys `H3.<agent>.<tool>`; until then the forge-local
 settings decide. One resolver reads both, pack first, so the harness keys take over with no change
-here. Default off: phase 2 ships dark until the user or the harness opts in. Fails closed: a value
+here. Default off: ships dark until the user or the harness opts in. Fails closed: a value
 that is present but not a bool counts as off."""
 
 import re

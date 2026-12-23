@@ -1,3 +1,4 @@
+import { copyText } from "../ui/clipboard";
 import { localizedAttribute, localizedText } from "../i18n/index";
 /**
  * The quiet icon row under a finished answer (app.js `rateRow`): `.ew-arow` > `.ew-rbtns` (复制, 👍, 👎 as `.ew-qtip` >
@@ -60,12 +61,12 @@ export class RatingRow {
   constructor(private readonly text: () => string, private readonly rate: (next: Rating) => void, private readonly lead?: HTMLElement) {
     this.root = el("div", lead ? "arow ask" : "arow");
     if (!lead) {
-      const [cw, cb, ct] = this.iconButton(copyIcon(), R.copy, R.copy);
+      const [cw, cb, ct] = this.iconButton(copyIcon(), () => R.copy, () => R.copy);
       cb.onclick = () => void this.copy();
       this.copyTip = ct;
       this.btns.append(cw);
     }
-    const tip = lead ? R.rateAsk : R.rate;
+    const tip = (): string => lead ? R.rateAsk : R.rate;
     for (const [k, icon] of [["up", upIcon()], ["down", downIcon()]] as const) {
       const [w, b] = this.iconButton(icon, tip, tip);
       b.setAttribute("aria-pressed", "false");
@@ -102,10 +103,12 @@ export class RatingRow {
     // The focus leaving the card (a click elsewhere, Tab out, the window) posts a changed note; with a reason stored the
     // card folds away. Moving between its own chips and the note does neither.
     this.panel.addEventListener("focusout", (e) => {
-      const to = e.relatedTarget;
-      if (to instanceof Node && this.panel.contains(to)) return;
+      const target = e.relatedTarget;
+      // cross-window safe: an element of a popout window is no `instanceof` this window's Node / HTMLButtonElement
+      const to = target !== null && "nodeType" in target ? target as Node : null;
+      if (to !== null && this.panel.contains(to)) return;
       // a button pressed elsewhere: folding now moves it from under the mouse and its click is lost (不知道 after 👎)
-      if (to instanceof HTMLButtonElement) {
+      if (to?.instanceOf(HTMLButtonElement)) {
         const once = (): void => { to.removeEventListener("click", once); to.removeEventListener("blur", once); this.leave(); };
         to.addEventListener("click", once); to.addEventListener("blur", once);
         return;
@@ -164,32 +167,31 @@ export class RatingRow {
   }
 
   private async copy(): Promise<void> {
-    try {
-      if (!navigator.clipboard) throw new Error("no clipboard");
-      await navigator.clipboard.writeText(this.text());
-    } catch (e) {
-      console.warn("EvoWiki assistant: could not copy the answer", e);
+    if (!await copyText(this.text(), this.root.ownerDocument)) {
+      console.warn("EvoWiki assistant: could not copy the answer");
       ewNotice(R.copyFailed);
       return;
     }
     const tip = this.copyTip;
     if (tip === null) return;
     localizedText(tip, () => (R.copied));
-    if (this.copyTimer !== null) window.clearTimeout(this.copyTimer);
-    this.copyTimer = window.setTimeout(() => { this.copyTimer = null; localizedText(tip, () => (R.copy)); }, COPIED_MS);
+    const win = this.root.ownerDocument.defaultView ?? window;
+    if (this.copyTimer !== null) win.clearTimeout(this.copyTimer);
+    this.copyTimer = win.setTimeout(() => { this.copyTimer = null; localizedText(tip, () => (R.copy)); }, COPIED_MS);
   }
 
   /**
    * app.js: span.qtip > button.ib (icon, aria-label, aria-describedby) + span.tipbox[role=tooltip]; the tip is placed as the
    * circled ?'s is (wiki/q-tip.ts attachTip: floating-ui, flipped / shifted at the pane's edges, one at a time, Esc hides it).
    */
-  private iconButton(icon: SVGElement, label: string, tip: string): [HTMLSpanElement, HTMLButtonElement, HTMLSpanElement] {
+  private iconButton(icon: SVGElement, label: () => string, tip: () => string): [HTMLSpanElement, HTMLButtonElement, HTMLSpanElement] {
     const w = el("span", "qtip");
     const b = el("button", "ib");
     b.type = "button";
     b.append(icon);
-    b.setAttribute("aria-label", label);
-    const t = el("span", "tipbox", tip);
+    localizedAttribute(b, "aria-label", label);
+    const t = el("span", "tipbox");
+    localizedText(t, tip);
     t.setAttribute("role", "tooltip");
     t.id = `ew-rtip-${++seq}`;
     b.setAttribute("aria-describedby", t.id);

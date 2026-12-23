@@ -10,13 +10,12 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from evowiki.agent import durable
+from evowiki.contracts.memory import MAX_TOPIC_LINES, visible_memory_generation
 from evowiki.conversation.session import SessionInfo, SessionState, SessionStore
 from evowiki.llm.chat import ChatMessage
-from evowiki.llm.gateway import Gateway
-from evowiki.llm.models import LLMCall
-from evowiki.llm.usage import Account
 from evowiki.memory import index
-from evowiki.memory.lander import NullPreferenceLander, NullRuleGuard, PreferenceLander, RuleGuard
+from evowiki.memory.files_store import MemoryFileStore
+from evowiki.memory.markdown import normalize_slug, prepare_injection
 from evowiki.memory.store import MemoryStore
 from evowiki.retrieval.embed import Embedder
 
@@ -25,6 +24,81 @@ if TYPE_CHECKING:
     from evowiki.memory.search import AuthorityOf, AutoMemory, UndoneOf
 
 log = logging.getLogger(__name__)
+
+MEMORY_PRIORITY_RULE = (
+    "记忆冲突裁决优先级（必须严格遵守）：本轮用户显式指令 > 当前目标 topic.md > 全局 MEMORY.md。"
+)
+
+
+def render_memory_snapshot(
+    files: MemoryFileStore | None,
+    user_id: str,
+    *,
+    topic_slug: str | None = None,
+    include_priority: bool = True,
+) -> str:
+    """Render a bounded `<memory_snapshot>` block from `MEMORY.md`, an optional current
+    `topics/<slug>.md`, and the available topics index."""
+    if files is None:
+        return ""
+    generation = visible_memory_generation(files, user_id)
+    if generation is None:
+        return ""
+    mem = files.get(user_id, "MEMORY")
+    topics = [f for f in files.list_files(user_id, kind="topic")]
+    topic_rec = None
+    if topic_slug:
+        raw_slug = topic_slug.strip()
+        if raw_slug and raw_slug.upper() != "MEMORY":
+            try:
+                norm_topic = normalize_slug(raw_slug)
+            except ValueError:
+                norm_topic = ""
+            if norm_topic and norm_topic != "MEMORY":
+                topic_rec = files.get(user_id, norm_topic)
+
+    if mem is None and topic_rec is None and not topics:
+        return ""
+
+    parts: list[str] = []
+    if mem is not None:
+        view = prepare_injection(mem.content)
+        if view.text:
+            parts.append(view.text)
+        if view.uninjected_notice:
+            parts.append(f"[提示] {view.uninjected_notice}")
+        if view.merge_diff:
+            parts.append(f"[合并去重建议]\n{view.merge_diff.strip()}")
+
+    if topic_rec is not None:
+        tview = prepare_injection(topic_rec.content, max_lines=MAX_TOPIC_LINES)
+        t_parts: list[str] = []
+        if tview.text:
+            t_parts.append(tview.text)
+        if tview.uninjected_notice:
+            t_parts.append(f"[提示] {tview.uninjected_notice}")
+        if tview.merge_diff:
+            t_parts.append(f"[合并去重建议]\n{tview.merge_diff.strip()}")
+        if t_parts:
+            t_label = (
+                f"{topic_rec.slug}（{topic_rec.title}）"
+                if topic_rec.title and topic_rec.title != topic_rec.slug
+                else topic_rec.slug
+            )
+            parts.append(f"当前主题记忆（topics/{topic_rec.slug}.md — {t_label}）：\n" + "\n".join(t_parts))
+
+    if topics:
+        idx = "、".join(
+            f"{t.slug}（{t.title}）" if t.title and t.title != t.slug else t.slug for t in topics[:20]
+        )
+        parts.append(f"可用主题记忆（需细节时用 read_memory 读取）：{idx}")
+
+    if not parts:
+        return ""
+    body_parts = [MEMORY_PRIORITY_RULE, *parts] if include_priority else parts
+    if visible_memory_generation(files, user_id) != generation:
+        return ""
+    return "<memory_snapshot>\n" + "\n".join(body_parts) + "\n</memory_snapshot>"
 
 
 @dataclass(frozen=True)
@@ -37,10 +111,6 @@ class MemoryPorts:
     # (user id, concept ids) -> those K holds as KNOWN (read only); None: none known
     known_concepts: Callable[[str, Sequence[str]], frozenset[str]] | None = None
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
-    # consolidation: S3's land_preference (S3PreferenceLander; Null: every preference waits)
-    # and the rule contract's guard (AutoRuleGuard; Null: nothing blocked)
-    lander: PreferenceLander = field(default_factory=NullPreferenceLander)
-    guard: RuleGuard = field(default_factory=NullRuleGuard)
     # history search: user id -> (preference / fact item -> its authority status); None: such
     # hits are labelled unchecked
     authority: "AuthorityOf | None" = None
@@ -50,12 +120,27 @@ class MemoryPorts:
     # (user id, item id) -> "committed" | "failed" | "not_found" | "elsewhere": forgetting one
     # item through a forget request (memory/forget.py); None: the store's own forget_item
     forget_item: Callable[[str, str], str] | None = None
-    # after a committed consolidation: his library read for conflicts (memory/conflicts.py
-    # ConflictService); None: not checked
-    conflicts: Any = None
     steps: bool = False               # True: each call is a durable step (durable())
-    anchors: Any = None
     background_allowed: Callable[[str], bool] = field(default=lambda uid: True)
+    # G5 canonical Markdown memory store (`MEMORY.md` + `topics/<slug>.md`); None = legacy only
+    files: MemoryFileStore | None = None
+
+    def memory_snapshot(
+        self,
+        user_id: str,
+        *,
+        topic_slug: str | None = None,
+        include_priority: bool = True,
+    ) -> str:
+        """Bounded, epoch-frozen `<memory_snapshot>` block from `MEMORY.md`, optional current
+        `topics/<slug>.md`, and topic directory. Returns empty string when `files` is unwired or
+        user has no Markdown memory yet."""
+        return render_memory_snapshot(
+            self.files,
+            user_id,
+            topic_slug=topic_slug,
+            include_priority=include_priority,
+        )
 
     def durable(self) -> "MemoryPorts":
         return replace(self, steps=True)
@@ -114,41 +199,3 @@ class MemoryPorts:
         msg = raw["message"]
         return Recall(None if msg is None else ChatMessage.model_validate(msg),
                       tuple(raw["recalled"]))
-
-    def consolidate(self, state: SessionState, *, gateway: Gateway, account: Account | None,
-                    first: int, through: int, language: str = "zh") -> list[LLMCall]:
-        """Consolidate `state`'s session up to turn `through` (memory/consolidate.py); one
-        recorded step. Returns the model calls made. Failures propagate: the caller is the
-        session's background wrap-up, which records and retries them (assistant/wrapup.py)."""
-        from evowiki.memory.consolidate import consolidate
-
-        def run() -> dict:
-            r = consolidate(state, sessions=self.sessions, store=self.store, gateway=gateway,
-                            account=account, lander=self.lander, guard=self.guard, first=first,
-                            through=through, now=self.clock(), new_id=self.new_id,
-                            language=language, embedder=self.embedder,  # type: ignore[arg-type]
-                            undone=self.undone)
-            return None if r.call is None else r.call.model_dump(mode="json")
-        raw = self._step("assistant.memory.consolidate", run)
-        return [] if raw is None else [LLMCall.model_validate(raw)]
-
-    def check_conflicts(self, user_id: str, gateway: Gateway, account: Account | None) -> None:
-        """His memory library read for conflicts unless it is the one read last time (no model
-        call then). Failures propagate, as `consolidate`'s."""
-        if self.conflicts is not None:
-            self.conflicts.check(user_id, gateway, account)
-
-    def retry_pending(self, user_id: str) -> int:
-        """`retry_pending_landings` for this user (one step); 0 and a warning on failure. With
-        the Null lander nothing can land, so nothing is read."""
-        from evowiki.memory.consolidate import retry_pending_landings
-
-        if isinstance(self.lander, NullPreferenceLander):
-            return 0
-        try:
-            return int(self._step("assistant.memory.retry", lambda: retry_pending_landings(
-                self.store, self.sessions, self.lander, user_id, self.clock(), self.new_id,
-                guard=self.guard)))
-        except Exception:
-            log.warning("retrying pending preferences failed for %s", user_id, exc_info=True)
-            return 0

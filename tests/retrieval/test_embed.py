@@ -80,7 +80,7 @@ def test_qwen_source_config_and_query_instruction(monkeypatch):
 def test_embedder_from_env_is_multilingual_by_default():
     assert isinstance(embedder_from_env({"EVOWIKI_EMBEDDER": "hash"}), HashingEmbedder)
     default = embedder_from_env({})  # lazy: nothing is downloaded here
-    assert default.id == "fastembed:sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+    assert default.id == "fastembed:intfloat/multilingual-e5-small"
     assert embedder_from_env({"EVOWIKI_EMBED_MODEL": "Qwen/Qwen3-Embedding-0.6B-Q"}).id \
         == "fastembed:Qwen/Qwen3-Embedding-0.6B-Q"
 

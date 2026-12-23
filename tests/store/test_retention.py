@@ -303,7 +303,7 @@ def test_retention_waits_for_a_sink_write_in_flight(pool):
 
 
 def test_an_expired_turn_cannot_be_replayed(pool):
-    from evowiki.assistant.loop import PURPOSE
+    from evowiki.assistant.loop.prompts import PURPOSE
     from evowiki.harness.replay_assistant import (
         TRACE_EXPIRED,
         ReplaySourceMissing,

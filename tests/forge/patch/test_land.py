@@ -2,18 +2,19 @@ from datetime import UTC, datetime
 
 import pytest
 
-from evowiki.content.models import Lang
 from evowiki.forge import switch
 from evowiki.forge.models import ForgeNotFound, PromoteRefused
 from evowiki.forge.patch import land
+from evowiki.schema import Lang
 from evowiki.store import forge as fstore
 from evowiki.store import forge_patch as ps
+from evowiki.store import harness_rsi
 from evowiki.store.users import UserRow, create_user, get_user
 
 T = datetime(2026, 10, 23, 9, tzinfo=UTC)
 
 
-def seed(conn, cid="p1", *, user="u1", state="built", status="built", goal="修好加法。其他",
+def seed(conn, cid="fc_p1", *, user="u1", state="built", status="built", goal="修好加法。其他",
          note="答案总被判错", cost=0.5, title="修好加法"):
     for u in sorted({user, "u1", "u2"}):
         if get_user(conn, u) is None:
@@ -29,7 +30,7 @@ def seed(conn, cid="p1", *, user="u1", state="built", status="built", goal="修�
         gate_ref=None, cost_usd=cost, created_at=T, updated_at=T))
 
 
-def promote(conn, cid="p1", ok=True, ref="g1"):
+def promote(conn, cid="fc_p1", ok=True, ref="g1"):
     return land.promote_patch(conn, cid, gate_ref=ref, gate_ok=lambda r: ok, by="round", why="w",
                               now=T)
 
@@ -49,8 +50,8 @@ def test_promote_refused_without_gate(conn):
         promote(conn, ok=False)
     with pytest.raises(PromoteRefused):
         promote(conn, ref=" ")
-    assert ps.get_patch(conn, "p1").state == "built"
-    assert fstore.get_candidate(conn, "p1").status == "built"
+    assert ps.get_patch(conn, "fc_p1").state == "built"
+    assert fstore.get_candidate(conn, "fc_p1").status == "built"
 
 
 def test_promote_refused_wrong_state_or_switch(conn):
@@ -68,12 +69,12 @@ def test_promote_refused_wrong_state_or_switch(conn):
 def test_promote_waits_for_the_users_review(conn):
     seed(conn)
     assert promote(conn) == "awaiting_approval"
-    assert ps.get_patch(conn, "p1").state == "awaiting_approval"
-    assert ps.get_patch(conn, "p1").gate_ref == "g1"
+    assert ps.get_patch(conn, "fc_p1").state == "awaiting_approval"
+    assert ps.get_patch(conn, "fc_p1").gate_ref == "g1"
 
 
 def test_patches_always_need_approval_and_it_cannot_be_turned_off(conn):
-    """Review mode (ruling 2026-10-23): a code patch never lands without the user's approval; a
+    """Review mode: a code patch never lands without the user's approval; a
     stored `approve.patch = false` (old auto-apply setting) changes nothing."""
     assert land.needs_approval(conn, "u1") is True
     assert land.needs_approval(conn, None) is True
@@ -84,43 +85,50 @@ def test_patches_always_need_approval_and_it_cannot_be_turned_off(conn):
     assert promote(conn) == "awaiting_approval"
 
 
-@pytest.mark.parametrize("state", ["built", "awaiting_approval"])
-def test_approve_queues_a_reviewed_patch(conn, state):
-    seed(conn, state=state, status="built" if state == "built" else "promoted")
-    land.approve(conn, "p1", by="u2", now=T)              # any user who sees the row
-    assert ps.get_patch(conn, "p1").state == "queued"
-    assert fstore.get_candidate(conn, "p1").status == "promoted"
+def reviewed(conn, cid="fc_p1"):
+    """A patch whose round passed its gate and now waits for the user."""
+    seed(conn, cid)
+    rid = harness_rsi.start_round(conn, "u1", finding=None, now=T)
+    ref = harness_rsi.record_gate(conn, "u1", rid, f"patch:{cid}", "pass", [], {}, now=T)
+    promote(conn, cid, ref=ref)
+
+
+def test_approve_queues_a_reviewed_patch(conn):
+    reviewed(conn)
+    land.approve(conn, "fc_p1", by="u2", now=T)              # any user who sees the row
+    assert ps.get_patch(conn, "fc_p1").state == "queued"
+    assert fstore.get_candidate(conn, "fc_p1").status == "promoted"
     with pytest.raises(PromoteRefused):
-        land.approve(conn, "p1", by="u1", now=T)
+        land.approve(conn, "fc_p1", by="u1", now=T)
     with pytest.raises(ForgeNotFound):
         land.approve(conn, "nope", by="u1", now=T)
 
 
 def test_approve_refused_when_patches_are_switched_off(conn, monkeypatch):
-    seed(conn)
+    reviewed(conn)
     switch.set_enabled(conn, None, "patch", False, T)
     with pytest.raises(PromoteRefused):
-        land.approve(conn, "p1", by="u1", now=T)
+        land.approve(conn, "fc_p1", by="u1", now=T)
     switch.set_enabled(conn, None, "patch", True, T)
     monkeypatch.setenv("EVOWIKI_FORGE", "off")
     with pytest.raises(PromoteRefused):
-        land.approve(conn, "p1", by="u1", now=T)
-    assert ps.get_patch(conn, "p1").state == "built"
+        land.approve(conn, "fc_p1", by="u1", now=T)
+    assert ps.get_patch(conn, "fc_p1").state == "awaiting_approval"
 
 
-@pytest.mark.parametrize("state", ["built", "awaiting_approval"])
-def test_discard_withdraws_a_patch_under_review(conn, state):
+def test_discard_withdraws_a_patch_under_review(conn):
     seed(conn)
-    if state == "awaiting_approval":
-        promote(conn)
-    land.discard(conn, "p1", by="u2", now=T)
-    assert ps.get_patch(conn, "p1").state == "withdrawn"
-    assert ps.get_patch(conn, "p1").reason == land.DISCARDED
-    assert fstore.get_candidate(conn, "p1").status == "withdrawn"
     with pytest.raises(PromoteRefused):
-        land.discard(conn, "p1", by="u1", now=T)
+        land.discard(conn, "fc_p1", by="u2", now=T)
+    promote(conn)
+    land.discard(conn, "fc_p1", by="u2", now=T)
+    assert ps.get_patch(conn, "fc_p1").state == "withdrawn"
+    assert ps.get_patch(conn, "fc_p1").reason == land.DISCARDED
+    assert fstore.get_candidate(conn, "fc_p1").status == "withdrawn"
     with pytest.raises(PromoteRefused):
-        land.approve(conn, "p1", by="u1", now=T)
+        land.discard(conn, "fc_p1", by="u1", now=T)
+    with pytest.raises(PromoteRefused):
+        land.approve(conn, "fc_p1", by="u1", now=T)
     with pytest.raises(ForgeNotFound):
         land.discard(conn, "nope", by="u1", now=T)
 
@@ -135,18 +143,18 @@ def test_discard_refused_once_queued_or_landed(conn):
 
 def test_any_user_who_sees_the_row_can_undo(conn):
     seed(conn, state="landed", status="promoted")
-    land.revert_patch(conn, "u2", "p1", by="user", now=T)   # not the requester, not the operator
-    assert ps.get_patch(conn, "p1").state == "revert_queued"
+    land.revert_patch(conn, "u2", "fc_p1", by="user", now=T)   # not the requester, not the operator
+    assert ps.get_patch(conn, "fc_p1").state == "revert_queued"
     with pytest.raises(ValueError):
-        land.revert_patch(conn, "u2", "p1", by="user", now=T)
+        land.revert_patch(conn, "u2", "fc_p1", by="user", now=T)
     with pytest.raises(ForgeNotFound):
         land.revert_patch(conn, "u1", "zzz", by="user", now=T)
 
 
 def test_revert_patch_by_requester(conn):
     seed(conn, state="landed", status="promoted")
-    land.revert_patch(conn, "u1", "p1", by="user", now=T)
-    assert ps.get_patch(conn, "p1").state == "revert_queued"
+    land.revert_patch(conn, "u1", "fc_p1", by="user", now=T)
+    assert ps.get_patch(conn, "fc_p1").state == "revert_queued"
 
 
 def test_revert_all_writes_one_request(conn):

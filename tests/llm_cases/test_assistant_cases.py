@@ -1,6 +1,6 @@
-"""assistant.turn (assistant@v4, src/evowiki/assistant/loop.py) and assistant.compact (compact@v7,
+"""assistant.turn (assistant@v4, src/evowiki/assistant/loop/runner.py) and assistant.compact (compact@v7,
 src/evowiki/assistant/compact.py) offline cases, fakes only (ScriptedChatProvider, the fakes of
-tests/assistant). Information flow (the product specification):
+tests/assistant). Information flow:
 neither purpose creates nodes, asks quiz questions or writes pages, so the general rules do not
 apply; the purpose-specific lists below are what the code does (verified here).
 
@@ -54,14 +54,9 @@ from evowiki.assistant.compact import (
     plan_cut,
 )
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import (
-    PROMPT_VERSION,
-    PURPOSE,
-    SYSTEM,
-    TurnDeps,
-    quotes_wrong_answer,
-    run_turn,
-)
+from evowiki.assistant.loop.context import TurnDeps, quotes_wrong_answer
+from evowiki.assistant.loop.prompts import PROMPT_VERSION, PURPOSE, SYSTEM
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.assistant.tools import build_tools
 from evowiki.belief.aspects import AspectConfig, AspectK, AspectKView, DefineConcept
 from evowiki.contracts.prompt_steps import strip_marks
@@ -81,7 +76,7 @@ from evowiki.goals.page_reader import InMemoryPageStore
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import Gateway, ProviderOutputError
 from evowiki.llm.log import CallLog
-from evowiki.llm.providers import ProviderEmptyOutputError, ProviderTransientError
+from evowiki.llm.providers.base import ProviderEmptyOutputError, ProviderTransientError
 from evowiki.llm.scripted import ScriptedChatProvider
 from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style
 from evowiki.teach.standard import section
@@ -115,7 +110,7 @@ class RecordingData(Data):
 
     def __getattribute__(self, name):
         attr = super().__getattribute__(name)
-        if name in ("page", "pages", "k_text", "guidelines", "language", "prereqs"):
+        if name in ("page", "pages", "k_text", "language", "prereqs"):
             def wrapped(user_id, *a, **k):
                 self.users.append(user_id)
                 return attr(user_id, *a, **k)
@@ -150,7 +145,6 @@ def test_turn_message_has_selection_paragraph_k_principles_pages_and_system_the_
     asked = "\n".join([*(p.text for p in msg.parts), msg.text])
     for must in ("用均值和标准差做单位", "（所在小节：公式）", "z = (x − μ)/σ",      # selection + paragraph
                  "z_score.interpret 解读结果：不会",                              # K
-                 "1. 先给公式再讲直觉",                                           # principles
                  "[均值](#p:p2)"):                                                # related page
         assert must in asked and must not in s, must
     assert language_rule("zh") in s
@@ -179,7 +173,7 @@ def test_turn_without_selection_has_no_selection_or_paragraph(tmp_path):
     assert "z = (x − μ)/σ" not in s
 
 
-def test_turn_history_carries_text_not_tool_results_nor_errored_turns(tmp_path):
+def test_turn_history_is_kept_word_for_word_without_errored_turns(tmp_path):
     deps, prov, _ = setup(tmp_path, [ChatTurn(tool_calls=(call("read_k"),)), ChatTurn(text="答一"),
                                       ChatTurn(text="答三")])
     list(run_turn(deps, INFO, MessageIn(text="问一")))
@@ -189,10 +183,10 @@ def test_turn_history_carries_text_not_tool_results_nor_errored_turns(tmp_path):
     list(run_turn(deps, INFO, MessageIn(text="问三")))
     last = prov.chat_calls[-1]
     texts = [m.text for m in last.messages]
-    assert texts[:2] == ["问一", "答一"] and len(texts) == 3
-    assert texts[2].endswith("他问：\n问三")
-    assert "read_k 的结果" not in last.system and "失败的问" not in last.system
-    assert not any("失败的问" in t or "read_k 的结果" in t for t in texts)
+    assert texts[0].endswith("他问：\n问一") and "答一" in texts and texts[-1].endswith("他问：\n问三")
+    assert "失败的问" not in last.system and not any("失败的问" in t for t in texts)
+    # what went out before stays word for word, so the provider's prompt cache holds
+    assert texts[:len(prov.chat_calls[1].messages)] == [m.text for m in prov.chat_calls[1].messages]
 
 
 def test_real_read_page_reaches_the_current_page_but_never_another_users(tmp_path):
@@ -313,7 +307,7 @@ def test_compact_provider_no_text_reply_is_a_value_error(tmp_path, exc):
         compact(_state(), gw, None, cut=3)
     assert isinstance(info.value.__cause__, ProviderOutputError)
     # thinking is off, so the gateway's retry of a starved reply (thinking off) has nothing to
-    # try: one paid call, never the extra one the 2026-11-03 live run paid for
+    # try: one paid call, never the extra one the live run paid for
     assert len(prov.calls) == 1
 
 
@@ -443,7 +437,7 @@ def test_long_session_fits_the_default_policy_and_triggers_a_small_one_and_folds
     assert history_tokens(st) > LONG_POLICY.history_budget and len(st.turns) > LONG_POLICY.keep_turns
     assert plan_cut(st, LONG_POLICY) == 6
     assert folded_chars(st) >= 1500
-    # the 2026-10-14 live summary of a three-turn fold was 274 characters: a fold this long
+    # the live summary of a three-turn fold was 274 characters: a fold this long
     # leaves room for a real summary to be shorter
     assert folded_chars(st) > 4 * 274
 
@@ -685,8 +679,9 @@ def test_v6_regression_a_draft_he_never_confirmed_is_not_an_edit(tmp_path):
 
 def test_v6_regression_a_session_request_stays_in_the_session_only(tmp_path):
     """v6 put 「记住以后公式先解释符号」 under 讲过什么. v7 keeps it as an active request for the
-    next turns (in the system prompt), marked as this session's only, and compaction writes no
-    preference (long-term rules only come from the memory flow with its own checks)."""
+    next turns (in the compaction handoff message at messages[0] since G5.4 so system stays static
+    for prompt caching), marked as this session's only, and compaction writes no preference
+    (long-term rules only come from the memory flow with its own checks)."""
     summaries = iter([_reply("讲了标准差和方差的区别", requests=["给公式前先解释每个符号"])])
     deps, prov, store = _compacting_deps(
         tmp_path, lambda r: next(summaries),
@@ -695,8 +690,11 @@ def test_v6_regression_a_session_request_stays_in_the_session_only(tmp_path):
     for text in ("标准差和方差有什么区别？", "记住以后公式先解释符号", "那 z 呢"):
         assert list(run_turn(deps, INFO, MessageIn(text=text)))[-1].type == "done"
     last = [r for r in prov.chat_calls if r.purpose == "assistant.turn"][-1]
-    assert "他在这次对话里提的要求（只在这次对话有效）：\n- 给公式前先解释每个符号" in last.system
-    assert "不是他的授权" in last.system
+    handoff = last.messages[0]
+    assert handoff.role == "user" and handoff.origin == "memory"
+    assert "他在这次对话里提的要求（只在这次对话有效）：\n- 给公式前先解释每个符号" in handoff.text
+    assert "不是他的授权" in handoff.text
+    assert "给公式前先解释每个符号" not in last.system
     assert {e.type for e in store.entries("s1")} <= {"user", "assistant", "compaction"}
     assert "要求仅在本次会话有效" in strip_marks(COMPACT_SYSTEM)
 
@@ -719,30 +717,6 @@ def test_v6_regression_resolved_items_of_the_old_summary_are_not_carried_by_code
     assert "本轮用户明确表示已经理解同一个问题" in COMPACT_SYSTEM
 
 
-def test_v6_regression_a_lone_greeting_costs_no_summary_call(tmp_path):
-    from datetime import timedelta
-    from types import SimpleNamespace
-
-    from evowiki.assistant.wrapup import InlineWrapups
-    from evowiki.conversation.session import SessionInfo
-
-    store = MemorySessionStore()
-    prev = INFO.model_copy(update={"session_id": "s0", "created_at": T0 - timedelta(days=1)})
-    store.create(prev)
-    store.append("s0", "e1", "user", {"message_id": "m0", "text": "你好", "selection": None}, T0)
-    store.append("s0", "e2", "assistant", {"message_id": "a0", "text": "你好！想聊哪一页？",
-                                           "sources": [], "proposals": [], "tool_calls": 0,
-                                           "llm_calls": 1}, T0)
-    new = SessionInfo(session_id="s_new", user_id=INFO.user_id, page_id=INFO.page_id,
-                      note_concept_id=None, created_at=T0)
-    store.create(new)
-    prov, gw = _cgw(tmp_path, _reply("打了招呼"))
-    InlineWrapups(SimpleNamespace(store=store, gateway=gw, memory=None, compaction=DEFAULT_POLICY,
-                                  data=SimpleNamespace(language=lambda uid: "zh"), new_id=Ids(),
-                                  clock=lambda: T0)).opened(new)
-    assert prov.calls == [] and [e.type for e in store.entries("s0")] == ["user", "assistant"]
-
-
 # --- assistant@v9 (still in v14): 「太笼统，帮我拆解」 -> read the outline, then the split draft in the same turn ----
 
 SPLIT_ASK = "这一页太笼统了，帮我拆解一下"
@@ -750,7 +724,7 @@ SPLIT_ASK = "这一页太笼统了，帮我拆解一下"
 
 class ActingTool(FakeTool):
     """A FakeTool whose spec is an action tool (`acts`): the turn then offers its tools through
-    Skills (stage 3), so split_page comes with the edit-wiki/path reference."""
+    Skills, so split_page comes with the edit-wiki/path reference."""
 
     @property
     def spec(self) -> ToolSpec:

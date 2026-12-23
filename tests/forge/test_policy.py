@@ -3,7 +3,9 @@ from pathlib import Path
 import pytest
 
 from evowiki.forge import policy
-from evowiki.forge.patch.paths import Change, check_change, simulator_files
+from evowiki.forge.patch.paths import Change, check_change, has_simulator_files, simulator_files
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize("path", [
@@ -43,8 +45,10 @@ def test_wikiapp_regular_files_are_allowed(exists):
     assert policy.violation("src/evowiki/wikiapp/repo.py", exists=exists) == ""
 
 
+@pytest.mark.skipif(not has_simulator_files(p.relative_to(ROOT).as_posix() for p in ROOT.glob("src/**/*.py")),
+                    reason="this repository has no simulator")
 def test_wikiapp_is_outside_simulator_closure():
-    protected = simulator_files(Path(__file__).resolve().parents[2])
+    protected = simulator_files(ROOT)
     assert not any(p.startswith("src/evowiki/wikiapp/") for p in protected)
 
 

@@ -8,13 +8,13 @@ preference steps; /assistant/* opens once the lifespan's ledger reconcile passed
 ledger is a temp file (EVOWIKI_FORGET_LEDGER), never under the repo.
 
 POST /test/seed (header X-Evowiki-User) seeds, through the real stores (PgSessionStore,
-wikiapp.preferences.land_preference, sources.store), for that user:
+wikiapp.teach, sources.store), for that user:
   A 「为什么方差要平方而不是取绝对值」 (today, latest): his question + an answer, then a second
     turn whose words land one teaching rule 「讲概念时先给一个生活里的例子」 and one profile line
     (想学什么) 「在学线性代数，目标是看懂 PCA」, both active, origin_ref A/<that message>;
   B 「特征值为什么叫「特征」」 (today, earlier) and C 「协方差为负是什么意思」 (yesterday): plain Q/A;
     C's answer recalled A's first turn (`recalled` ep:A/<m>), so C is in A's taint closure;
-  materials used in A: 「线性代数讲义.pdf」 (also used in B) and 「截图 2026-10-21.png」 (only A).
+  materials used in A: 「线性代数讲义.pdf」 (also used in B) and 「截图.png」 (only A).
   -> {"user", "sessions": {"A", "B", "C"}, "rule_id", "fact_key", "sources": {"handout",
       "screenshot"}}
 POST /test/fail-next-forget: the next session delete fails once inside its transaction (the RSI
@@ -36,17 +36,18 @@ from typing import Any
 from fastapi import Request
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.contracts.memory import EvidenceRef, MemoryScope
 from evowiki.conversation.session import SessionInfo
-from evowiki.goals.profile_note import WANT
+from evowiki.goals.profile_note import WANT, FactMeta, line_key
 from evowiki.memory.tombstone import FORGET_LEDGER_ENV
 from evowiki.profile.store import PgProfileStore
 from evowiki.sources.models import SourceRow
 from evowiki.sources.store import add_use, insert_source
 from evowiki.store.db import fetch_all, fetch_one
 from evowiki.wikiapp import teachspec as tspec
-from evowiki.wikiapp.preferences import CurrentMessage, land_preference
+from evowiki.wikiapp.guidelines import stated_evidence
 from evowiki.wikiapp.repo import PgRepo
+from evowiki.wikiapp.teach import commit_spec
+from tests.assistant.old_account import add_fact
 from tests.e2e import audit_backend as ab
 from tests.runtime.helpers import make_user
 
@@ -124,20 +125,19 @@ def seed(svc: Any, uid: str) -> dict[str, Any]:
     _turn(store, new_id, sids["C"], C_Q, C_ANSWER, starts["C"],
           recalled=[f"ep:{sids['A']}/{a1}"])
 
-    # his words in A's second message land a rule and a profile line (the remember_* tools' path)
+    # what his words in A's second message left before the memory files: a rule and a profile line
     repo, profile = PgRepo(pool), PgProfileStore(pool, svc.clock)
-    current = CurrentMessage(message_id=a2, words=(A_PREF,))
-    landed = {}
-    for kind, quote, text, section in (("teaching", RULE, RULE, None),
-                                       ("about_me", "我在学线性代数，目标是看懂 PCA", FACT, WANT)):
-        got = land_preference(
-            repo, repo.load(uid), kind=kind, text=text, provenance="explicit_current",
-            evidence=[EvidenceRef(session_id=sids["A"], message_id=a2, role="user", quote=quote)],
-            scope=MemoryScope(scope_type="global"), section=section, session_id=sids["A"],
-            now=now, new_id=new_id, current=current, profile=profile)
-        if got.status != "active":
-            raise RuntimeError(f"seed: {kind} did not land: {got}")
-        landed[kind] = got.item_id
+    ref = f"{sids['A']}/{a2}"
+    rule_id = new_id("rule")
+    commit_spec(repo, repo.load(uid),
+                lambda s: tspec.write(s, tspec.AddRule(rule_id, RULE, origin="user_chat", authority="user",
+                                                       origin_ref=ref), actor="user"),
+                actor="user", action="guideline", now=now, new_id=new_id,
+                evidence={rule_id: stated_evidence(RULE)})
+    meta = FactMeta(provenance="explicit_current", origin_ref=ref,
+                    evidence=stated_evidence("我在学线性代数，目标是看懂 PCA"))
+    with pool.connection() as conn, conn.transaction():
+        profile.update_in(conn, uid, lambda p: add_fact(p, WANT, FACT, "", meta))
 
     # materials used in A: the handout also in B, the screenshot only in A
     src = {"handout": new_id("src"), "screenshot": new_id("src")}
@@ -152,8 +152,8 @@ def seed(svc: Any, uid: str) -> dict[str, Any]:
                 created_at=starts["C"], updated_at=starts["C"], deleted_at=None), data, mime)
             add_use(conn, uid, src[key], "ask", session_id=sids["A"], now=starts["A"])
         add_use(conn, uid, src["handout"], "ask", session_id=sids["B"], now=starts["B"])
-    out = {"user": uid, "sessions": sids, "rule_id": landed["teaching"],
-           "fact_key": landed["about_me"], "sources": src}
+    out = {"user": uid, "sessions": sids, "rule_id": rule_id,
+           "fact_key": line_key(FACT), "sources": src}
     SEEDS[uid] = out
     return out
 

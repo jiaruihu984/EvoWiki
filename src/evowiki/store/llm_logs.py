@@ -60,7 +60,7 @@ def _insert_attempt(conn: psycopg.Connection, a: LLMAttempt) -> bool:
 
 
 class PgCallLog:
-    """CallStore on Postgres (spec §4.2 llm_call). Each method uses its own short transaction.
+    """CallStore on Postgres (llm_call). Each method uses its own short transaction.
 
     Every accepted provider execution whose output is returned to or referenced by downstream
     runtime state has its own llm_call.id. Failed/unaccepted executions remain represented only

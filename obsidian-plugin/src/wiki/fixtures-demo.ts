@@ -1,6 +1,6 @@
 /**
  * Dev-only fixture (plugin data `fixture: "demo"`, settings.ts): the REAL wiki controller, assistant and usage section
- * run on fakes seeded with the approved full demo's data (the product specification), so
+ * run on fakes seeded with the approved full demo's data, so
  * real Obsidian can be compared side by side with the demo. Not demo mode: no banner, writes enabled, notes are written
  * to the vault (the test vault: scripts/demo-vault script).
  *
@@ -17,9 +17,9 @@
  * - freshAsst(): DemoAssistantApi (a stored session replayed; the next question gets the demo's scripted answer).
  * - Scripted outcomes: page feedback (the computable example in 「特征值和特征向量」 and a waiting 讲法 change), the check (A is right), the three follow-ups, the confirmation question, rewrites, 撤回.
  */
-import type { FileOut } from "./schema";
+import type { FileOut, LectureBeat, LectureOut } from "./schema";
 import type {
-  ActionOut, ActivityOut, BadgeOut, BotSettings, BotGoalOut, PauseUntil, Reaction, ReadingEntry, ReviewReaction, ReviewReminderOut, BotReadingOut, SourceReviseOut, SuggestionOut, WhyOut,
+  ActionOut, ActivityOut, BotSettings, BotGoalOut, PauseUntil, Reaction, ReadingEntry, ReviewReaction, ReviewReminderOut, BotReadingOut, SourceReviseOut, SuggestionOut, WhyOut,
 } from "./bot/bot-schema";
 import { AbortedError, ApiError } from "../api/errors";
 import type { Decision } from "../assistant/client";
@@ -36,42 +36,41 @@ import { FakeWikiApi, provenanceOf, type RuleKind } from "./fake";
 import { demoBotData } from "./fixtures-demo-bot";
 import { DEMO_IX_HTML } from "./fixtures-demo-ix";
 import { DEMO_IMG_B64 } from "./fixtures-demo-img";
+import type { ExamSubmitOpts } from "./exam/exam-model";
 import { ExamStore, demoPageExam } from "./exam/exam-fixture";
 import { embedBlock, outcomePoint, sha256Hex } from "./fixtures";
 import {
-  type AnswersIn, type AssetMeta, type Band,
+  type AssetMeta, type Band,
   type ProgressOut, type StepOut, type CatalogOut, type CellBeliefOut, type CellChangeOut, type CellOut, type ChangeOut, type CheckAnswerOut,
-  type CheckFollowupIn, type CheckFollowupOut, type ComponentOut, type ConfirmAnswerIn, type ConfirmAnswerOut,
+  type CheckFollowupIn, type CheckFollowupOut, type ConfirmAnswerIn, type ConfirmAnswerOut,
   type ConfirmCardOut, type Declared, type DeclareOut,
-  type DoneOut, type EngineOut, type PromptStepOut, type Exemplar, type ExemplarIn, type ShelveOut, type FeedbackMarkOut, type FeedbackOut,
-  type FeedbackUndoOut, type GoalDraftOut, type GuidelineIn, type GuidelineOut,
-  type GuidelinesOut, IDK, type KConceptOut,
+  type DoneOut, type EngineOut, type PromptStepOut, type Exemplar, type ShelveOut, type FeedbackMarkOut, type FeedbackOut,
+  type FeedbackUndoOut, type GoalDraftOut,
+  IDK, type KConceptOut,
   type KGridOut, MAX_EXEMPLARS, MAX_SPEC_ITEMS, type HandEditIn, type HandEditOut, type SignalCreatedOut, type OrganizeEvent, type PageCardOut,
   type PageFeedbackIn, type PageFeedbackOut, type PageOut, type PathNextOut, type PathOut, type PathPageDoneOut,
   type ReviewGradeIn, type ReviewGradeOut, type ReviewItemOut, type ReviewTargetOut,
-  type ReviewTodayOut, type RsiChangeOut, type RsiSwitch, type SectionOut, type SectionRole, type SettingsIO,
+  type ReviewTodayOut, type RsiChangeOut, type RsiInboxPrefOut, type RsiSwitch, type SectionOut, type SectionRole, type SettingsIO,
+
   type SettingsPut, type RuleDecisionOut, type SpecItem, type SpecItemIn, type SpecItemPatchIn, type TeachSpecOut,
   splitCell, CONFIDENCE_CHOICES, type GraphOut, type PathEditIn, type PathEditOut, type SplitOut,
   type SectionEditIn, type SourceDetail, type SourceEvent, type SourceOut, type SourceUploadIn, type SourceUseIn, type SourceUseOut,
   type ExamSelfIn, type ExamSelfOut, type PageExamOut,
 } from "./schema";
-import { CURRENT_GRAPH, GraphFixture } from "./graph-page/fixture";
-import type { NodeActionOut } from "./graph-page/parse";
-import type { Recommendation } from "./starmap";
+import { CURRENT_GRAPH, GraphFixture } from "./graph/fixture";
+import type { NodeActionOut } from "./graph/parse";
+import type { Recommendation } from "./graph";
 import { UsageClient } from "./usage";
-import type { MemoryConflictOut } from "./memory-conflicts";
 import type { UsageOut, UsageSettingsIn, UsageSettingsOut } from "../generated/service";
 
 /** The plugin-data value that switches the fixture on. */
 export const DEMO_FIXTURE = "demo" as const;
 /** layer2.outcomes.effect_line of a change the user undid (the backend's final point note user_undo). */
 const USER_UNDO_LINE = "你已撤销";
-export type FixtureName = typeof DEMO_FIXTURE;
-
 // ---------------------------------------------------------------- K
 
-export interface DemoRegion { id: string; name: string; at: [number, number]; prereqs: string[] }
-export interface DemoConcept { name: string; region: string; band: Band; pre: string[]; page: string | null }
+interface DemoRegion { id: string; name: string; at: [number, number]; prereqs: string[] }
+interface DemoConcept { name: string; region: string; band: Band; pre: string[]; page: string | null }
 /** app.js K, verbatim. */
 export const DEMO_K: { regions: DemoRegion[]; concepts: Record<string, DemoConcept> } = {
   regions: [
@@ -137,7 +136,7 @@ const DEMO_IMG_FENCE = ["```evowiki-image", "asset: demo-mona",
   "source_url: https://commons.wikimedia.org/wiki/File:Mona_Lisa_with_eigenvector.png", "width: 640", "height: 544", "```"].join("\n");
 
 /** app.js CHECK. */
-export const DEMO_CHECK = { stem: "A = [[2, 0], [0, 3]]，v = [0, 1]。A v 等于多少？", options: ["[0, 3]", "[0, 2]", "[2, 3]", "[3, 0]"], correct: 0,
+const DEMO_CHECK = { stem: "A = [[2, 0], [0, 3]]，v = [0, 1]。A v 等于多少？", options: ["[0, 3]", "[0, 2]", "[2, 3]", "[3, 0]"], correct: 0,
   misconceptions: ["", "把 v 的第二个分量乘了 A 的第一个对角元 2；对角矩阵是每个分量乘自己那一行的对角元。", "把 A 的对角元当成了结果，没有乘 v 的分量。", "把两个分量的位置弄反了。"] };
 
 /** app.js's math line (`<span class="math">`), with the plugin's class prefix (the note look is T10's). */
@@ -148,7 +147,7 @@ export const DEMO_FEEDBACK_PARAGRAPH = "举个能算的例子：A = [[3, 0], [0,
 interface SecRec {
   id: string; heading: string; role: SectionRole; cue: string; body: string; folded: boolean; pinned: boolean;
   changed: SectionOut["changed"]; cells: string[]; check: { answered: number | null; correct: boolean | null } | null;
-  reading?: Partial<Pick<SectionOut, "keys" | "lecture_beats" | "lecture_targets" | "citations">>;
+  reading?: Partial<Pick<SectionOut, "keys" | "citations">>;
 }
 interface PageRec { id: DemoPageId; sections: SecRec[]; done: boolean; feedback: FeedbackMarkOut | null }
 
@@ -177,23 +176,14 @@ function freshP2(): PageRec {
       "下面这张图换成了「错切」：右边把整幅画往一侧推斜。蓝箭头被推歪，方向变了；红箭头还是笔直朝上，只是跟着画挪了位置——它就是这个变换的特征向量。",
       DEMO_IMG_FENCE,
       embedBlock(DEMO_IX_ASSET)].join("\n\n"), eig, { reading: { keys: [
-        { id: "k-s1-1", quote: "这种「被变换以后方向不变、只是变长或变短」的箭头，就是这一页要讲的东西。", occurrence: 0 }],
-        lecture_beats: [
-          { id: "a2", kind: "board", target_ids: ["k-s1-1"], narration: "", ink: "none", keep: false }] } }),
+        { id: "k-s1-1", quote: "这种「被变换以后方向不变、只是变长或变短」的箭头，就是这一页要讲的东西。", occurrence: 0 }] } }),
     sec("s2", "特征值和特征向量", "explain", [
       "矩阵 A 乘上向量 v，如果结果正好是 v 的若干倍，就写成：",
       math("A v = λ v"),
       "这时 v 叫 A 的**特征向量**，倍数 λ 叫对应的**特征值**。λ = 2 表示这个方向被拉长到 2 倍；λ = 0.5 表示被压短一半。"].join("\n\n"), eig, { reading: {
         keys: [
           { id: "k-s2-1", quote: "矩阵 A 乘上向量 v，如果结果正好是 v 的若干倍，就写成：", occurrence: 0 },
-          { id: "k-s2-2", quote: "λ = 2 表示这个方向被拉长到 2 倍；λ = 0.5 表示被压短一半。", occurrence: 0 }],
-        lecture_targets: [{ id: "t-s2-eq", quote: "A v = λ v", occurrence: 0, kind: "math" }],
-        lecture_beats: [
-          { id: "b1", kind: "board", target_ids: ["k-s2-1"], narration: "", ink: "none", keep: false },
-          { id: "b2", kind: "board", target_ids: ["t-s2-eq"], narration: "", ink: "none", keep: false },
-          { id: "b3", kind: "narration", target_ids: ["t-s2-eq"], narration: "等式两边是同一个方向：矩阵只改变了 v 的长度。", ink: "box", keep: true },
-          { id: "b4", kind: "board", target_ids: ["k-s2-2"], narration: "", ink: "none", keep: false },
-          { id: "b5", kind: "narration", target_ids: ["k-s2-2"], narration: "λ 就是拉伸的倍数，大于 1 变长，小于 1 变短。", ink: "hl", keep: false }] } }),
+          { id: "k-s2-2", quote: "λ = 2 表示这个方向被拉长到 2 倍；λ = 0.5 表示被压短一半。", occurrence: 0 }] } }),
     sec("s2c", "特征值和特征向量", "check", "", eig, { check: { answered: null, correct: null } }),
     sec("s3", "怎么把它们求出来", "explain", [
       "把 Av = λv 移项得到 (A − λI)v = 0。要有不为零的 v，就要求 A − λI 不可逆，也就是：",
@@ -201,7 +191,7 @@ function freshP2(): PageRec {
       "对 2×2 矩阵 `[[2, 1], [1, 2]]`，这个式子是 (2 − λ)² − 1 = 0，解出 λ = 3 和 λ = 1。下一页的[协方差矩阵](#p:p3)也是这样求的。〔线性代数讲义 p.2｜12〕"].join("\n\n"), eig, { reading: { citations: [
         { id: "cite-s3", mark: "〔线性代数讲义 p.2｜12〕", passages: [{ source_id: "src-la", source_title: "线性代数讲义", page: 12, printed_page: "2",
           quote: "特征值是特征多项式 det(A − λI) 的根。", has_locator: false, deleted: false }] }] } }),
-    sec("s4", "小结", "explain", DEMO_S4_BODY, eig, { reading: DEMO_S4_LECTURE }),
+    sec("s4", "小结", "explain", DEMO_S4_BODY, eig, { reading: { keys: DEMO_S4_KEYS } }),
   ] };
 }
 
@@ -215,34 +205,25 @@ const DEMO_S4_BODY = [
   "> [!definition] 特征分解\n> 对称矩阵 A 可以写成 Q Λ Qᵀ，Q 的每一列是一个特征向量。",
   "单位矩阵什么方向都不改变，所以每个向量都是它的特征向量：\n$$I v = 1 \\cdot v$$",
 ].join("\n\n");
-const DEMO_S4_LECTURE: Pick<SectionOut, "keys" | "lecture_beats" | "lecture_targets"> = {
-  keys: [{ id: "k-s4-1", quote: "特征值：它被拉伸的倍数。", occurrence: 0 },
-    { id: "k-s4-2", quote: "单位矩阵什么方向都不改变，所以每个向量都是它的特征向量：", occurrence: 0 }],
-  lecture_targets: [
-    { id: "t-s4-def", quote: "> [!definition] 特征分解\n> 对称矩阵 A 可以写成 Q Λ Qᵀ，Q 的每一列是一个特征向量。", occurrence: 0, kind: "definition" },
-    { id: "t-s4-eq", quote: "$$I v = 1 \\cdot v$$", occurrence: 0, kind: "math" }],
-  lecture_beats: [
-    { id: "d1", kind: "narration", target_ids: ["k-s4-1"], narration: "倍数可以小于 1，也可以是负数：负数表示方向反过来。", ink: "hl", keep: false },
-    { id: "d2", kind: "narration", target_ids: ["t-s4-def"], narration: "PCA 用的正是这一步：协方差矩阵是对称矩阵。", ink: "box", keep: false },
-    { id: "d3", kind: "narration", target_ids: ["t-s4-eq"], narration: "所有特征值都是 1。", ink: "box", keep: false }],
-};
+const DEMO_S4_KEYS: SectionOut["keys"] = [{ id: "k-s4-1", quote: "特征值：它被拉伸的倍数。", occurrence: 0 },
+  { id: "k-s4-2", quote: "单位矩阵什么方向都不改变，所以每个向量都是它的特征向量：", occurrence: 0 }];
 
-/** What lectureKeys returns for p2's s3 (written without keys, as an old or hand-edited section is). */
-const DEMO_S3_LECTURE: Pick<SectionOut, "keys" | "lecture_beats" | "lecture_targets"> = {
-  keys: [{ id: "k-s3-1", quote: "要有不为零的 v，就要求 A − λI 不可逆，也就是：", occurrence: 0 }],
-  lecture_targets: [{ id: "t-s3-eq", quote: "det(A − λI) = 0", occurrence: 0, kind: "math" }],
-  lecture_beats: [
-    { id: "c2", kind: "board", target_ids: ["k-s3-1"], narration: "", ink: "none", keep: false },
-    { id: "c3", kind: "board", target_ids: ["t-s3-eq"], narration: "", ink: "box", keep: false },
-    { id: "c4", kind: "narration", target_ids: ["t-s3-eq"], narration: "这个方程的根就是全部特征值。", ink: "box", keep: false }],
-};
+/** 讲课 on p2, as the server writes it: what is said, what goes on the board, and the few words pointed at. */
+const DEMO_LECTURE: LectureBeat[] = [
+  { section: "s1", say: "先看两支箭头。整幅画被往一侧推斜以后，它们会怎么样？", board: DEMO_IMG_FENCE, point: "" },
+  { section: "s1", say: "蓝的歪了，红的还是笔直朝上。大多数箭头都像蓝的那样，像红的这样的很少。", board: "", point: "" },
+  { section: "s2", say: "把「方向没变」写成式子：矩阵作用以后，得到的还是它自己的若干倍。", board: "$$A v = λ v$$", point: "" },
+  { section: "s2", say: "这个 v 就叫特征向量，那个倍数 λ 叫特征值。", board: "v：**特征向量**\n\nλ：**特征值**", point: "特征值" },
+  { section: "s3", say: "那怎么把 λ 找出来？移到一边，要有不为零的 v，这个矩阵就不能可逆。", board: "$$det(A − λI) = 0$$", point: "" },
+  { section: "s4", say: "拿一个具体的矩阵算一算，两个倍数是 3 和 1。", board: "| 矩阵 | 特征值 |\n| --- | --- |\n| [[2, 1], [1, 2]] | 3 和 1 |", point: "" },
+];
 
 // ---------------------------------------------------------------- 今天
 
 /** app.js CARDS, as review items (cue / check / check) with their page · section. */
 interface CardFx { cell: string; pageId: DemoPageId; sid: string; heading: string; mode: "cue" | "check"; cue: string; answer?: string;
   stem: string; options: string[]; correct: number; /** Why each wrong option is tempting, by option index. */ why?: Record<number, string> }
-export const DEMO_CARDS: readonly CardFx[] = [
+const DEMO_CARDS: readonly CardFx[] = [
   { cell: cellOfConcept("var"), pageId: "p1", sid: "s1", heading: "方差在量什么", mode: "cue",
     cue: "哪个量可以描述一组数据的离散程度？",
     answer: "方差把「有多分散」变成一个数：每个数离均值多远，平方后取平均。数越分散，方差越大。", stem: "", options: [], correct: 0 },
@@ -254,7 +235,7 @@ export const DEMO_CARDS: readonly CardFx[] = [
     stem: "A v = 2 v 说明什么？", options: ["v 被拉长到 2 倍、方向不变", "v 转了 2 度", "A 的行列式是 2", "v 的长度是 2"], correct: 0 },
 ];
 /** app.js confirmCard(). */
-export const DEMO_CONFIRM = { cell: cellOfConcept("eig"), pageId: "p2" as DemoPageId, stem: "A = [[3, 0], [0, 1]]，下面哪个是 A 的特征向量？",
+const DEMO_CONFIRM = { cell: cellOfConcept("eig"), pageId: "p2" as DemoPageId, stem: "A = [[3, 0], [0, 1]]，下面哪个是 A 的特征向量？",
   options: ["[1, 0]", "[1, 1]", "[2, 1]", "[1, 2]"], correct: 0 };
 
 /** The learning path the two pages belong to (「做完就接着学：pca 第 3 页 · 协方差矩阵」). */
@@ -301,7 +282,7 @@ export function demoRsiLog(now: Date): RsiChangeOut[] {
       why: "开头太长，看得费劲", rule_after: "每页开头先列出要用到的旧知识", outcome: "harmful",
       effect: [outcomePoint("pb-demo-2", daysAgo(now, 2), "pending"), outcomePoint("pb-demo-2", daysAgo(now, 1), "harmful")],
       effect_line: "之后看不懂的比例 12% → 25%，变差" }),
-    // Track A: the 记忆保持系数 tuning (θ_infer forgetting_scale), the backend's plain sentence
+    // the 记忆保持系数 tuning (θ_infer forgetting_scale), the backend's plain sentence
     rsiRow({ patch_id: "pa-demo-3", track: "A", status: "personal_accepted", at: daysAgo(now, 2, 12, 3), summary: "按你的复习记录调整了记忆保持系数",
       why: "你隔 3 天复习大多还记得", signals: ["隔 3 天复习的卡大多答对", "12 道题"], before: "确认题预测误差（log loss）0.52",
       after: "0.41", ...rule, can_undo: true, outcome: "helpful",
@@ -351,7 +332,7 @@ const demoExemplars = (): Exemplar[] => [
 ];
 
 /** app.js renderSettings 用量: 今天 $0.31 · 本月 $4.12, 页面 / 助手 / 出题. */
-export function demoUsage(): UsageOut {
+function demoUsage(): UsageOut {
   const g = (cost_usd: number) => ({ cost_usd, input_tokens: 0, output_tokens: 0, calls: 0, replayed_calls: 0, unpriced_calls: 0, cache_read_tokens: 0, cache_write_tokens: 0 });
   return {
     today: { since: new Date(2026, 9, 10).toISOString(), total_usd: 0.31, by_group: { page: g(0.25), assistant: g(0.04), diagnostic: g(0.02) } },
@@ -390,7 +371,7 @@ interface AnswerRec { ref: string; pageId: DemoPageId; sid: string; cell: string
   choice: number; heading: string; followed: boolean }
 interface ConfirmRec { id: string; kind: "slip" | "learned"; due: Date; outcome: "confirmed" | "refuted" | null }
 
-export interface DemoWikiOptions { delayMs?: number; now?: () => Date }
+interface DemoWikiOptions { delayMs?: number; now?: () => Date }
 
 /**
  * A WikiApi on the demo's data. Everything the demo shows is answered here from its own state; the rest (new goals,
@@ -494,8 +475,6 @@ export class DemoWikiApi implements WikiApi {
     return this.run("rsiChanges", [], () => [...ledger, ...this.rsi].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)));
   }
   teachSpec(): Promise<TeachSpecOut> { return this.run("teachSpec", [], () => this.specOut()); }
-  /** The demo's 个性化 opens without 待确认的记忆 (full-demo: only #conflicts shows the card). */
-  memoryConflicts(): Promise<MemoryConflictOut[]> { return this.run("memoryConflicts", [], () => []); }
   getSettings(): Promise<SettingsIO> { return this.run("getSettings", [], () => this.settings); }
   assetGenerated(text: string, kind: "evoui" | "html"): Promise<{ generated: boolean }> { return this.run("assetGenerated", [text, kind], () => ({ generated: true })); }
   assetMeta(assetId: string): Promise<AssetMeta> {
@@ -522,21 +501,12 @@ export class DemoWikiApi implements WikiApi {
       return this.sectionOut(s);
     });
   }
-  /** 讲课 on a section without keys (s3 of p2): a visible 准备中, then keys and beats for its body. */
-  async lectureKeys(pageId: string, sid: string): Promise<SectionOut> {
+  /** 讲课: a visible 准备中, then the talk written for p2. */
+  async lecture(pageId: string): Promise<LectureOut> {
     await new Promise((r) => window.setTimeout(r, 1200));
-    return this.run("lectureKeys", [pageId, sid], () => {
-      const s = this.section(pageId, sid);
-      if (s.id === "s3") s.reading = { ...s.reading, ...DEMO_S3_LECTURE };
-      else {
-        // Like the server: the first sentence is the key.
-        const quote = /^[^。！？\n]+[。！？]?/.exec(s.body.trim())?.[0];
-        if (!quote) throw http(502, "没有找到可以讲的句子");
-        s.reading = { ...s.reading, keys: [{ id: `k-${s.id}`, quote, occurrence: 0 }], lecture_beats: [
-          { id: `b-${s.id}`, kind: "board", target_ids: [`k-${s.id}`], narration: "", ink: "none", keep: false },
-        ] };
-      }
-      return this.sectionOut(s);
+    return this.run("lecture", [pageId], () => {
+      if (pageId !== "p2") throw http(422, "这一页还没有正文");
+      return { beats: DEMO_LECTURE };
     });
   }
   pin(pageId: string, sid: string, pinned: boolean): Promise<SectionOut> {
@@ -548,7 +518,7 @@ export class DemoWikiApi implements WikiApi {
       if (s.pinned) throw http(409, "这一段已钉住");
       for (const c of s.cells) this.bands.set(c, "known");
       s.folded = true; s.changed = "folded";
-      return { section: this.sectionOut(s), change: noChange({ folded: [sid] }) };
+      return { section: this.sectionOut(s), change: noChange({ folded: [sid] }), page: this.pageOut(this.page(pageId)) };
     });
   }
   organize(pageId: string, on: (e: OrganizeEvent) => void, o: StreamOpts = {}): Promise<void> {
@@ -617,7 +587,7 @@ export class DemoWikiApi implements WikiApi {
           component: null, component_after: null, component_config: null, component_why: "", block: null, block_why: "" } },
         dropped: [], feedback_id, summary: feedback_id === null ? "" : summary,
         sections: feedback_id === null ? [] : [{ section_id: "s2", heading: "特征值和特征向量", change: "added" }],
-        component: null, missing: [], unfolded: [], rsi: queued ? "queued" : text === "" ? "no_text" : "not_requested", llm_calls: 1 };
+        component: null, missing: [], unfolded: [], rsi: queued ? "queued" : text === "" ? "no_text" : "not_requested", llm_calls: 1, page: this.pageOut(p) };
     });
   }
   undoFeedback(pageId: string, feedbackId: string): Promise<FeedbackUndoOut> {
@@ -627,7 +597,7 @@ export class DemoWikiApi implements WikiApi {
       const s2 = p.sections.find((s) => s.id === "s2");
       if (s2) { s2.body = s2.body.replace(`\n\n${DEMO_FEEDBACK_PARAGRAPH}`, ""); s2.changed = null; }
       p.feedback = null;
-      return { feedback_id: feedbackId, page_id: p.id };
+      return { feedback_id: feedbackId, page_id: p.id, page: this.pageOut(p) };
     });
   }
   pageFit(pageId: string): Promise<SignalCreatedOut> {
@@ -793,16 +763,7 @@ export class DemoWikiApi implements WikiApi {
       if (!it) throw http(404, "没有这一条");
       this.spec.items = this.spec.items.filter((i) => i.item_id !== itemId);
       this.decisions.unshift({ decision_id: `rd-demo-${++this.seq}`, rule_id: itemId, text: it.text,
-        action: it.authority === "pending" ? "rejected" : "revoked", via: "ui" });
-    });
-  }
-  addExemplar(body: ExemplarIn, base?: number): Promise<TeachSpecOut> {
-    return this.specWrite("addExemplar", [body, base], base, () => {
-      if (this.spec.exemplars.length >= MAX_EXEMPLARS) throw http(422, `范例最多 ${MAX_EXEMPLARS} 个`);
-      const id = `ex-demo-${++this.seq}`;
-      this.spec.exemplars.push(body.kind === "vault_note"
-        ? { exemplar_id: id, kind: "vault_note", ref: body.ref, title: body.title, text: body.text }
-        : { exemplar_id: id, kind: "wiki_page", ref: body.ref, title: this.page(body.ref).id === "p1" ? DEMO_PAGES.p1.title : DEMO_PAGES.p2.title, text: "" });
+        action: it.authority === "pending" ? "rejected" : "revoked", via: "ui", scope: it.scope, domain: it.domain });
     });
   }
   deleteExemplar(exemplarId: string, base?: number): Promise<TeachSpecOut> {
@@ -814,18 +775,14 @@ export class DemoWikiApi implements WikiApi {
 
   // ---- not part of the demo: the plain fake
 
-  answerDraft(draftId: string, body: AnswersIn): Promise<GoalDraftOut> { return this.rest.answerDraft(draftId, body); }
+  stopDraft(draftId: string): Promise<GoalDraftOut> { return this.rest.stopDraft(draftId); }
   expand(pageId: string): Promise<ShelveOut> { return this.rest.expand(pageId); }
   collapse(pageId: string): Promise<ShelveOut> { return this.rest.collapse(pageId); }
-  guidelines(): Promise<GuidelinesOut> { return this.rest.guidelines(); }
   /** 个性化 tab: the demo's ENGINE.prompts / ENGINE.params, which the plain fake already serves (fixtures.ts). */
   engine(): Promise<EngineOut> { return this.rest.engine(); }
   prompts(): Promise<PromptStepOut[]> { return this.rest.prompts(); }
   putPrompt(step: string, text: string): Promise<PromptStepOut> { return this.rest.putPrompt(step, text); }
   resetPrompt(step: string): Promise<PromptStepOut> { return this.rest.resetPrompt(step); }
-  addGuideline(body: GuidelineIn): Promise<GuidelineOut> { return this.rest.addGuideline(body); }
-  deleteGuideline(id: string): Promise<void> { return this.rest.deleteGuideline(id); }
-  components(): Promise<ComponentOut[]> { return this.rest.components(); }
   // Bot: the fake, seeded with the demo's data (constructor)
   botSuggestions(placement: "today" | "page", pageId?: string): Promise<SuggestionOut[]> { return this.rest.botSuggestions(placement, pageId); }
   botReact(id: string, reaction: Reaction): Promise<SuggestionOut> { return this.rest.botReact(id, reaction); }
@@ -839,7 +796,7 @@ export class DemoWikiApi implements WikiApi {
   /** Dev fixture: the assistant's ledger row (fixtures-demo-asst.ts) is also the 活动记录 row, one object per id. */
   putBotAction(a: ActionOut, ledger: Partial<RsiChangeOut> = {}): void { this.rest.putBotAction(a, ledger); }
   /**
-   * Dev fixture (Task 16 comparison): app.js boot's idle write of 「降维丢了多少信息」 (p6), running at section `sec` of its 4, as
+   * Dev fixture (comparison): app.js boot's idle write of 「降维丢了多少信息」 (p6), running at section `sec` of its 4, as
    * the first Bot 最近做了什么 row (started at `at`) and its GET /wiki/writes run.
    */
   seedWritingRun(at: Date, sec: number): void {
@@ -852,16 +809,18 @@ export class DemoWikiApi implements WikiApi {
     this.rest.writesNow = [...this.rest.writesNow.filter((w) => w.page_id !== "p6"),
       { page_id: "p6", run_id: "r1", kind: "idle_write", state: "writing", section: sec, of: 4, started_at: at.toISOString(), cost_usd: cost, pass: null }];
   }
-  /** Dev fixture (Task 16 comparison): the runs GET /wiki/writes answers with, for the assistant cards and the wiki alike. */
+  /** Dev fixture (comparison): the runs GET /wiki/writes answers with, for the assistant cards and the wiki alike. */
   setWrites(w: WriteOut[]): void { this.rest.writesNow = w; }
   getPage(pageId: string): Promise<PageOut> { return this.run("getPage", [pageId], () => this.pageOut(this.page(pageId))); }
   files(): Promise<FileOut[]> { return this.rest.files(); }
   runStream(pageId: string, runId: string, on: (e: OrganizeEvent) => void, o?: StreamOpts): Promise<void> { return this.rest.runStream(pageId, runId, on, o); }
   cancelRun(pageId: string): Promise<void> { return this.rest.cancelRun(pageId); }
-  botBadge(): Promise<BadgeOut> { return this.rest.botBadge(); }
   botSettings(): Promise<BotSettings> { return this.rest.botSettings(); }
   rsiSwitch(): Promise<RsiSwitch> { return this.rest.rsiSwitch(); }
   putRsiSwitch(on: boolean): Promise<RsiSwitch> { return this.rest.putRsiSwitch(on); }
+  rsiInboxPreferences(): Promise<RsiInboxPrefOut> { return this.rest.rsiInboxPreferences(); }
+  muteRsiFailureClass(failureClass: string): Promise<RsiInboxPrefOut> { return this.rest.muteRsiFailureClass(failureClass); }
+  unmuteRsiFailureClass(failureClass: string): Promise<RsiInboxPrefOut> { return this.rest.unmuteRsiFailureClass(failureClass); }
   putBotSettings(s: BotSettings): Promise<BotSettings> { return this.rest.putBotSettings(s); }
   botPause(until: PauseUntil): Promise<BotSettings> { return this.rest.botPause(until); }
   botGoals(): Promise<BotGoalOut[]> { return this.rest.botGoals(); }
@@ -873,7 +832,7 @@ export class DemoWikiApi implements WikiApi {
   blockProgress(): Promise<{ revision: number; data: null }> { return Promise.resolve({ revision: 0, data: null }); }
   saveBlockProgress(): Promise<{ stale: boolean }> { return Promise.resolve({ stale: false }); }
 
-  // ---- 知识图谱: graph.html's data (graph-page/fixture.ts)
+  // ---- 知识图谱: graph.html's data (graph/fixture.ts)
   graph(): Promise<GraphOut> { return this.run("graph", [], () => this.graphFx.graph()); }
   splitNode(nodeId: string): Promise<SplitOut> { return this.run("splitNode", [nodeId], () => this.graphFx.split(nodeId)); }
   wantNode(nodeId: string, mapId: string): Promise<NodeActionOut> { return this.run("wantNode", [nodeId, mapId], () => this.graphFx.want(nodeId, mapId)); }
@@ -900,11 +859,13 @@ export class DemoWikiApi implements WikiApi {
   pageExam(pageId: string): Promise<PageExamOut> {
     return this.run("pageExam", [pageId], () => (pageId === "p2" ? this.exam.view() : { items: [], sources: [], frequent: false }));
   }
-  examSelf(itemId: string, result: ExamSelfIn["result"]): Promise<ExamSelfOut> {
-    return this.run("examSelf", [itemId, result], () => this.exam.self(itemId, result));
+  examSelf(itemId: string, result: ExamSelfIn["result"], opts?: ExamSubmitOpts): Promise<ExamSelfOut> {
+    const args: unknown[] = opts === undefined ? [itemId, result] : [itemId, result, opts];
+    return this.run("examSelf", args, () => this.exam.self(itemId, result));
   }
-  examAnswer(itemId: string, choice: number[]): Promise<ExamSelfOut> {
-    return this.run("examAnswer", [itemId, choice], () => this.exam.answer(itemId, choice));
+  examAnswer(itemId: string, choice: number[], opts?: ExamSubmitOpts): Promise<ExamSelfOut> {
+    const args: unknown[] = opts === undefined ? [itemId, choice] : [itemId, choice, opts];
+    return this.run("examAnswer", args, () => this.exam.answer(itemId, choice));
   }
 
   /** The assistant's 加进去 (DemoAssistantApi.decide): app.js adds 「为什么 A v 是 [0, 3]」 after 「特征值和特征向量」. */
@@ -978,10 +939,10 @@ export class DemoWikiApi implements WikiApi {
   }
   private sectionOut(s: SecRec): SectionOut {
     const check = s.check === null ? null : { stem: DEMO_CHECK.stem, options: [...DEMO_CHECK.options], answered: s.check.answered,
-      correct_index: s.check.answered === null ? null : DEMO_CHECK.correct, correct: s.check.correct, artifact_id: null };
+      correct_index: s.check.answered === null ? null : DEMO_CHECK.correct, correct: s.check.correct, artifact_id: null, followup: null };
     return { id: s.id, heading: s.heading, role: s.role, cue: s.cue, body: s.body, note_body: null, folded: s.folded, fold_locked: false,
       foldable: s.role === "recap" || s.role === "explain" || s.role === "compare", pinned: s.pinned, changed: s.changed, why: "",
-      cells: s.cells.map((c) => this.cellOut(c)), citations: [], keys: [], lecture_beats: [], lecture_targets: [], ...s.reading, lookups: [], artifact_id: null, fingerprint: "", check };
+      cells: s.cells.map((c) => this.cellOut(c)), citations: [], keys: [], ...s.reading, lookups: [], artifact_id: null, fingerprint: "", check };
   }
   private pageOut(p: PageRec): PageOut {
     const meta = DEMO_PAGES[p.id];
@@ -991,7 +952,7 @@ export class DemoWikiApi implements WikiApi {
       writer: { model: "demo", at: localNoon(10, 10), cost_usd: 0, fallback_reason: null },
       feedback: p.feedback, hand_edit: null, rewriting: false, source_changed: p.id === "p2" ? ["线性代数讲义"] : [],
       sources: p.id === "p2" ? [{ id: "src-la", title: "线性代数讲义", current_title: "线性代数讲义", kind: "pdf",
-        origin: "资料/线性代数讲义.pdf", deleted: false }] : [] };
+        origin: "资料/线性代数讲义.pdf", deleted: false, page_offset: null }] : [], page_version: "" };
   }
   private card(id: DemoPageId): PageCardOut {
     return { page_id: id, title: DEMO_PAGES[id].title, goal: DEMO_PAGES[id].goal, stale: false, done: this.pages[id].done, organized: true };
@@ -1063,8 +1024,8 @@ export class DemoWikiApi implements WikiApi {
 
 /** freshAsst()'s stored session (one question, one answer citing pca（2/4）). */
 export const DEMO_SESSION_ID = "ses_demo_p2";
-export const DEMO_SESSION: SessionOut = {
-  gone_sources: [], session_id: DEMO_SESSION_ID, page_id: "p2", recap: null,
+const DEMO_SESSION: SessionOut = {
+  gone_sources: [], visuals: [], session_id: DEMO_SESSION_ID, page_id: "p2", recap: null,
   messages: [
     { message_id: "m-demo-1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "特征值为什么叫「特征」？", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
     { message_id: "m-demo-2", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, asks: [],
@@ -1100,7 +1061,7 @@ class DemoReplies extends Array<FakeStep> {
 }
 
 /** The assistant on freshAsst(): the stored session, then the demo's scripted answer to every question. */
-export class DemoAssistantApi extends FakeAssistantApi {
+class DemoAssistantApi extends FakeAssistantApi {
   /** `stepMs`: how long each status line stays up before the next event (asst.js shows each step about 0.7 s); 0 = at once. */
   constructor(private readonly wiki: DemoWikiApi, private readonly stepMs: number = 0) {
     super();

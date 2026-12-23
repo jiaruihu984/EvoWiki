@@ -1,4 +1,4 @@
-"""One error classification for every agent (spec 2026-10-14 §2).
+"""One error classification for every agent.
 
 Codes and retryability are the reading assistant's, unchanged. The page writer maps the codes
 it exposes (`budget_exceeded`, `llm_unavailable`, `cancelled`) and folds the rest into `internal`."""
@@ -14,7 +14,7 @@ from evowiki.llm.gateway import (
     ProviderOutputError,
     ProviderUnavailableError,
 )
-from evowiki.llm.providers import ProviderNoticeError, ProviderRejectedError
+from evowiki.llm.providers.base import ProviderNoticeError, ProviderRejectedError
 from evowiki.llm.usage import BudgetExceededError, ModelUnavailableError
 
 log = logging.getLogger(__name__)

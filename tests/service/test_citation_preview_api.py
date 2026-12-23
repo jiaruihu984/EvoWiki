@@ -7,6 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from evowiki.service import routes_assets, routes_users
 from evowiki.service import routes_wiki as routes
 from evowiki.service.deps import get_services
 from evowiki.wikiapp.views import citation_groups
@@ -23,6 +24,7 @@ def preview(monkeypatch):
     data = SimpleNamespace(record=rec, deleted=False, file=(PDF, "application/pdf"))
     def load(uid):
         return SimpleNamespace(state=SimpleNamespace(pages={"p": data.record} if uid == "u" else {}))
+    monkeypatch.setattr(routes_users, "check_user", lambda svc, uid: None)
     monkeypatch.setattr(routes, "PgRepo", lambda pool: SimpleNamespace(load=load))
     def get_source(conn, uid, sid):
         assert (uid, sid) == ("u", "src")
@@ -73,11 +75,10 @@ def test_page_response_carries_source_deletion_state(monkeypatch):
     from evowiki.wikiapp.repo import MemoryRepo
     from evowiki.wikiapp.state import WikiState
     from evowiki.wikiapp.views import page_out
-    from evowiki.wikiapp.wiki_schemas import PageSourceOut
 
     rec = record()
-    src = PageSourceOut(id="src", title="讲义", current_title="讲义", kind="pdf", origin="书.pdf", deleted=True)
-    monkeypatch.setattr(routes, "page_sources_out", lambda conn, uid, record: [src])
+    deleted_src = SimpleNamespace(title="讲义", kind="pdf", origin="书.pdf", deleted_at=True)
+    monkeypatch.setattr(routes_assets.source_store, "get_source", lambda conn, uid, sid: deleted_src)
     svc = SimpleNamespace(pool=SimpleNamespace(connection=lambda: nullcontext(None)))
     out = routes._with_sources(svc, "u", page_out(WikiState(), MemoryRepo(["u"]).load("u").kview(rec.created_at), rec, user_id="u"), rec)
     assert out.sections[0].citations[0].passages[0].deleted

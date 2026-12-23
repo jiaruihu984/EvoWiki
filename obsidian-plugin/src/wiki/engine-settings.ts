@@ -1,5 +1,6 @@
 /** Bot, prompt and assessment sections mounted in the shared Obsidian settings UI. */
-import { el } from "../ui/ew";
+import { localizedAttribute } from "../i18n/index";
+import { btn, el } from "../ui/ew";
 import { switchButton } from "../ui/settings-rows";
 import { type WikiActions, writeBlocked } from "./actions";
 import { settingsSection } from "./bot/render-settings";
@@ -19,22 +20,114 @@ export interface EngineSettingsHost {
   load(section: SettingSection): void;
 }
 
-/** 自动改进讲解和助手: the heading with its ? and the switch (like 开启 Bot); the switch shows only what the server answered. */
-function rsiSection(x: HTMLElement, s: WikiState, a: WikiActions, reload: () => void): void {
-  const heading = el("h2", "row u-between");
-  const name = el("span", "row", () => (ENGINE_COPY.rsiTitle));
-  name.append(qTip(() => (ENGINE_COPY.rsiHelp), () => (ENGINE_COPY.rsiHelpLabel)));
-  heading.append(name);
-  x.append(heading);
-  const st = s.rsiSwitch;
-  if (!settingReady(x, s, st, "rsi-switch-error", reload, "rsi-switch-reload")) return;
-  const sw = switchButton(st.value, () => (ENGINE_COPY.rsiTitle), (on) => {
-    sw.setAttribute("aria-checked", String(st.value));
-    a.setRsiSwitch(on);
-  });
-  sw.id = "rsi-enabled";
-  sw.disabled = writeBlocked(s);
-  heading.append(sw);
+/** The kinds of suggestion he turned off (不再提醒此类建议), each with × to hear of it again; none: nothing. */
+function mutedKinds(s: WikiState, a: WikiActions): HTMLElement | null {
+  const muted = s.rsiInboxPref.kind === "ready" ? s.rsiInboxPref.value.muted_classes : [];
+  if (muted.length === 0) return null;
+  const row = el("div", "row");
+  row.dataset.role = "rsi-inbox-muted-list";
+  row.append(el("span", "faint", () => ENGINE_COPY.rsiInboxMutedLabel));
+  for (const fc of muted) {
+    const chip = el("span", "chip");
+    chip.dataset.mutedClass = fc;
+    const remove = btn("×", "chip-remove", () => { remove.disabled = true; a.unmuteRsiFailureClass(fc); });
+    remove.dataset.action = "rsi-unmute";
+    remove.dataset.failureClass = fc;
+    localizedAttribute(remove, "aria-label", () => ENGINE_COPY.rsiInboxUnmuteLabel(fc));
+    remove.disabled = writeBlocked(s) || s.demo;
+    chip.append(el("span", "", fc), remove);
+    row.append(chip);
+  }
+  return row;
+}
+
+/**
+ * Stateful in-place renderer for 自动改进讲解和助手: updates the switch and the turned-off
+ * kinds in place without tearing down the section container when `s.busy` changes.
+ */
+class RsiSectionPanel {
+  private readonly heading: HTMLHeadingElement = el("h2", "row u-between");
+  private switchBtn: HTMLButtonElement | null = null;
+  private switchValue = false;
+  private switchWriting = false;
+  private statusEl: HTMLDivElement | null = null;
+  private lastSwitchKind: string | null = null;
+  private muted: HTMLElement | null = null;
+
+  constructor(private readonly root: HTMLElement, private readonly host: EngineSettingsHost) {
+    const name = el("span", "row", () => ENGINE_COPY.rsiTitle);
+    name.append(qTip(() => ENGINE_COPY.rsiHelp, () => ENGINE_COPY.rsiHelpLabel));
+    this.heading.append(name);
+    this.root.append(this.heading);
+  }
+
+  update(s: WikiState, gateChanged: boolean, switchChanged: boolean, inboxChanged: boolean): void {
+    const st = s.rsiSwitch;
+    if (st.kind === "unavailable") {
+      if (this.switchBtn) { this.switchBtn.remove(); this.switchBtn = null; }
+      if (this.lastSwitchKind !== "unavailable") {
+        this.clearStatus();
+        this.statusEl = el("div", "muted", () => setupText("labDisabled"));
+        this.heading.after(this.statusEl);
+        this.lastSwitchKind = "unavailable";
+      }
+      this.muted?.remove();
+      return;
+    }
+
+    if (st.kind === "ready") {
+      this.clearStatus();
+      if (s.conn === "offline") {
+        const box = el("div");
+        settingReady(box, s, st, "rsi-switch-error", () => this.host.load("rsiSwitch"), "rsi-switch-reload");
+        if (box.childElementCount > 0) {
+          this.statusEl = box;
+          this.heading.after(box);
+        }
+      }
+      this.lastSwitchKind = "ready";
+      this.switchValue = st.value;
+      if (!this.switchBtn) {
+        const sw = switchButton(st.value, () => ENGINE_COPY.rsiTitle, (on) => {
+          sw.setAttribute("aria-checked", String(this.switchValue));
+          // one write at a time: the switch is off until the server has answered (the redraw gives it its state)
+          const out = this.host.actions.setRsiSwitch(on);
+          if (typeof (out as { then?: unknown } | null)?.then === "function") {
+            this.switchWriting = true;
+            sw.disabled = true;
+            const back = (): void => { this.switchWriting = false; sw.disabled = writeBlocked(this.host.state()); };
+            (out as PromiseLike<unknown>).then(back, back);
+          }
+        });
+        sw.id = "rsi-enabled";
+        this.switchBtn = sw;
+        this.heading.append(sw);
+      } else {
+        this.switchBtn.setAttribute("aria-checked", String(st.value));
+      }
+      this.switchBtn.disabled = writeBlocked(s) || this.switchWriting;
+    } else if (switchChanged || gateChanged || this.lastSwitchKind !== st.kind) {
+      if (this.switchBtn) { this.switchBtn.remove(); this.switchBtn = null; }
+      this.clearStatus();
+      const box = el("div");
+      settingReady(box, s, st, "rsi-switch-error", () => this.host.load("rsiSwitch"), "rsi-switch-reload");
+      if (box.childElementCount > 0) {
+        this.statusEl = box;
+        this.heading.after(box);
+      }
+      this.lastSwitchKind = st.kind;
+    }
+
+    if (inboxChanged || gateChanged || switchChanged) {
+      this.muted?.remove();
+      this.muted = mutedKinds(s, this.host.actions);
+      if (this.muted) this.root.append(this.muted);
+    }
+  }
+
+  private clearStatus(): void {
+    if (this.statusEl) { this.statusEl.remove(); this.statusEl = null; }
+  }
 }
 
 /** 提示词设置: a row per step (「改过」 when the user changed it, 「格式已变更」 when its wording may not fit); a row opens its
@@ -89,7 +182,9 @@ function paramsSection(x: HTMLElement, s: WikiState, reload: () => void): void {
 export function mountEngineSettings(box: HTMLElement, host: EngineSettingsHost): { dispose(): void } {
   let alive = true;
   let previous: WikiState | null = null;
+  let botReadyMounted = false;
   const bot = el("section"), rsi = el("section"), prompts = el("section"), params = el("section");
+  const rsiPanel = new RsiSectionPanel(rsi, host);
   // Prompt editors and the assessment parameters are for tuning, folded under 高级设置.
   const advanced = el("details"); advanced.dataset.section = "advanced";
   advanced.append(el("summary", "", () => setupText("advanced")), prompts, params);
@@ -98,22 +193,39 @@ export function mountEngineSettings(box: HTMLElement, host: EngineSettingsHost):
     if (!alive) return;
     const s = host.state(), p = previous;
     // the sections read only whether a write runs (writeBlocked), not which: a new busy object of the same write redraws nothing
-    const gateChanged = p === null || s.conn !== p.conn || s.configured !== p.configured || (s.busy !== null) !== (p.busy !== null);
-    if (gateChanged || s.bot.settings !== p?.bot.settings) {
+    const connChanged = p === null || s.conn !== p.conn || s.configured !== p.configured;
+    const busyChanged = p === null || (s.busy !== null) !== (p.busy !== null) || s.demo !== p.demo;
+    const gateChanged = connChanged || busyChanged;
+    const botChanged = p === null || s.bot.settings !== p.bot.settings;
+    if (botChanged || connChanged || (busyChanged && !botReadyMounted)) {
       const active = bot.doc.activeElement;
       const focused = active?.instanceOf(HTMLInputElement) && bot.contains(active) ? active : null;
       const id = focused?.id, start = focused?.selectionStart ?? null, end = focused?.selectionEnd ?? null;
       bot.replaceChildren(); settingsSection(bot, s, host.actions, () => host.load("botSettings"));
+      botReadyMounted = s.bot.settings.kind === "ready";
       const next = id ? bot.querySelector<HTMLInputElement>(`[id="${id}"]`) : null;
       if (next && !next.disabled) { next.focus({ preventScroll: true }); if (start !== null && end !== null) next.setSelectionRange(start, end); }
+    } else if (busyChanged && botReadyMounted) {
+      const enabled = bot.querySelector<HTMLButtonElement>("#bot-enabled");
+      if (enabled) enabled.disabled = writeBlocked(s);
     }
-    if (gateChanged || s.rsiSwitch !== p?.rsiSwitch) { rsi.replaceChildren(); rsiSection(rsi, s, host.actions, () => host.load("rsiSwitch")); }
-    if (gateChanged || s.prompts !== p?.prompts) { prompts.replaceChildren(); promptsSection(prompts, s, host.actions, () => host.load("prompts")); }
-    if (gateChanged || s.engine !== p?.engine) { params.replaceChildren(); paramsSection(params, s, () => host.load("engine")); }
+
+    const switchChanged = p === null || s.rsiSwitch !== p.rsiSwitch;
+    const inboxChanged = p === null || s.rsiInboxPref !== p.rsiInboxPref;
+    if (gateChanged || switchChanged || inboxChanged) {
+      rsiPanel.update(s, gateChanged, switchChanged, inboxChanged);
+    }
+
+    if (p === null || s.prompts !== p.prompts || connChanged || (busyChanged && s.prompts.kind !== "ready")) {
+      prompts.replaceChildren(); promptsSection(prompts, s, host.actions, () => host.load("prompts"));
+    }
+    if (p === null || s.engine !== p.engine || connChanged || (busyChanged && s.engine.kind !== "ready")) {
+      params.replaceChildren(); paramsSection(params, s, () => host.load("engine"));
+    }
     previous = s;
   };
   refresh();
   const unsubscribe = host.subscribe(refresh);
-  for (const section of ["botSettings", "rsiSwitch", "prompts", "engine"] as const) host.load(section);
+  for (const section of ["botSettings", "rsiSwitch", "rsiInboxPref", "prompts", "engine"] as const) host.load(section);
   return { dispose: () => { alive = false; unsubscribe(); bot.remove(); rsi.remove(); advanced.remove(); } };
 }

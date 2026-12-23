@@ -49,7 +49,7 @@ def record(pid: str, title: str, body: str) -> PageRecord:
 
 def save(repo: PgRepo, uid: str, *bodies, trashed=()) -> None:
     snap = repo.load(uid)
-    evs = [WikiEvent(event_id=f"ev-{uid}-{i}", ts=NOW, body=b) for i, b in enumerate(bodies)]
+    evs = [WikiEvent(event_id=f"ev-{uid}-{getattr(getattr(b, "record", None), "page_id", i)}", ts=NOW, body=b) for i, b in enumerate(bodies)]
     if trashed:
         evs.append(WikiEvent(event_id=f"ev-{uid}-t", ts=NOW, body=PagesTrashed(page_ids=trashed)))
     repo.commit(snap, Commit(wiki=evs))
@@ -77,7 +77,7 @@ def flow(env):  # noqa: F811
     box = {"llm": None, "notified": [], "import_deps": import_deps}
     deps = MatchDeps(pool=pool, repo=repo, embedder=HashingEmbedder(),
                      llm_for=lambda _u: box["llm"], clock=lambda: NOW,
-                     notify=box["notified"].append)
+                     notify=box["notified"].append, sleep=box.setdefault("slept", []).append)
     return pool, repo, deps, box
 
 
@@ -175,9 +175,34 @@ def test_no_candidate_above_the_line_records_an_empty_match_without_a_call(flow)
                                   BudgetExceededError(Account(user_id="u1", group="other"), "day", 1.0)])
 def test_a_failed_judgement_records_nothing(flow, fail):
     _pool, repo, deps, box = flow
-    box["llm"] = FakeLLM(fail)
+    box["llm"] = FakeLLM(fail, fail, fail)
     assert go(deps) == "failed"
     assert matched(repo) == [] and box["notified"] == []
+    assert tuple(box["slept"]) == source_match_flow.RETRY_WAITS_S
+
+
+def test_a_passing_failure_is_tried_again_in_the_same_run(flow):
+    _pool, repo, deps, box = flow
+    box["llm"] = FakeLLM(LLMParseError("not json"), MatchPlan(verdicts=[MatchVerdict(n=1, sections=[1], why="例子")]))
+    assert go(deps) == "matched" and len(matched(repo)) == 1 and len(box["slept"]) == 1
+
+
+@pytest.mark.parametrize("status, own_id", [("SUCCESS", True), ("PENDING", False), (None, False)])
+def test_the_next_start_tries_an_ended_match_again_under_a_new_id(flow, monkeypatch, status, own_id):
+    pool, _repo, deps, _box = flow
+    started = []
+    monkeypatch.setattr("evowiki.agent.dbos_app.workflow_status", lambda _wid: status)
+    monkeypatch.setattr(durable, "start_root", lambda _wf, wid, *args: started.append((wid, args)))
+    source_match_flow.install(deps)
+    try:
+        source_match_flow.start_pending_matches(pool)
+        use(pool, "supplement")
+        source_match_flow.start_pending_matches(pool)
+    finally:
+        source_match_flow.uninstall()
+    (plain, a), (with_use, b) = started
+    assert a == ("u1", "s1") and b[:2] == ("u1", "s1") and "@" not in b[2]
+    assert plain.endswith("@20261021") == own_id and with_use.endswith("@20261021") == own_id
 
 
 def test_without_a_model_nothing_is_recorded(flow):
@@ -260,7 +285,7 @@ def test_a_supplement_use_starts_the_match_once_committed(flow, monkeypatch):
     pool, _repo, deps, _box = flow
     use(pool, "learn")                                   # not matched on its own
     started: list[tuple[str, str]] = []
-    monkeypatch.setattr(source_match_flow, "start_match", lambda u, s: started.append((u, s)))
+    monkeypatch.setattr(source_match_flow, "start_match", lambda u, s, **_kw: started.append((u, s)))
     source_match_flow.install(deps)
     try:
         with pool.connection() as conn:
@@ -288,7 +313,7 @@ def test_a_rolled_back_supplement_use_starts_nothing(flow, monkeypatch, caplog):
     from evowiki.wikiapp import source_events
     pool, _repo, deps, _box = flow
     started: list[tuple[str, str]] = []
-    monkeypatch.setattr(source_match_flow, "start_match", lambda u, s: started.append((u, s)))
+    monkeypatch.setattr(source_match_flow, "start_match", lambda u, s, **_kw: started.append((u, s)))
     monkeypatch.setattr(source_match_flow, "USE_WAIT_S", 0.3)
     source_match_flow.install(deps)
     try:
@@ -299,6 +324,53 @@ def test_a_rolled_back_supplement_use_starts_nothing(flow, monkeypatch, caplog):
     finally:
         source_match_flow.uninstall()
     assert started == [] and "never became visible" in caplog.text
+
+
+def test_supplement_use_in_user_writer_handles_slow_commit_rollback_revoke_and_restart_recovery(
+        flow, monkeypatch):
+    """under user_writer/pinned transactions, match start waits for commit (beyond old
+    USE_WAIT_S), ignores rollbacks & revoked uses, and recovers missed starts on restart."""
+    import time
+
+    from evowiki.store import pinned
+    from evowiki.store.locks import user_writer
+    from evowiki.wikiapp import source_events
+
+    pool, _repo, deps, _box = flow
+    use(pool, "learn")                                   # s1 not matched until supplement added
+    started: list[str] = []
+    monkeypatch.setattr(source_match_flow, "_start", lambda wid, u, s: started.append(wid))
+    monkeypatch.setattr(source_match_flow, "USE_WAIT_S", 0.05)
+    source_match_flow.install(deps)
+    try:
+        # 1. Slow commit inside user_writer (> USE_WAIT_S): fires only after commit with use_id.
+        with user_writer(pool, "u1") as tx:
+            uid_added = source_events.source_added(tx.conn, "u1", "s1", "supplement", NOW)
+            time.sleep(0.15)
+            assert started == []
+        assert started == [workflow_id("u1", "s1", uid_added)]
+
+        # 2. Rollback inside pinned.wiki_transaction + user_writer: never starts.
+        started.clear()
+        with pytest.raises(RuntimeError), pinned.wiki_transaction(pool), user_writer(pool, "u1") as tx:
+            source_events.source_added(tx.conn, "u1", "s1", "supplement", NOW)
+            raise RuntimeError("abort tx")
+        assert started == []
+
+        # 3. Revoked use: deleting supplement use before start_match(use_id=...) starts nothing.
+        with user_writer(pool, "u1") as tx:
+            uid_rev = store.add_use(tx.conn, "u1", "s1", "supplement", now=NOW)
+        with user_writer(pool, "u1") as tx:
+            assert store.delete_use(tx.conn, "u1", uid_rev) is True
+        source_match_flow.start_match("u1", "s1", use_id=uid_rev)
+        assert started == []
+
+        # 4. Restart catch-up for a committed supplement use whose process crashed before start.
+        monkeypatch.setattr("evowiki.agent.dbos_app.workflow_status", lambda _wid: None)
+        source_match_flow.start_pending_matches(pool)
+        assert started == [workflow_id("u1", "s1", uid_added)]
+    finally:
+        source_match_flow.uninstall()
 
 
 def test_without_a_match_runtime_the_hook_does_nothing(flow):
@@ -329,3 +401,100 @@ def test_matched_sections_carry_their_locators(flow):
     ids = {s.title: f"p1-b{i}" for i, s in enumerate(secs)}
     assert {loc["block_id"] for loc in page.locators} <= set(ids.values())
     assert all(loc["source_id"] == "s1" and loc["page"] == 1 for loc in page.locators)
+
+
+def test_p1_10_revoked_use_aborts_and_readded_use_runs_with_new_use_id(flow, monkeypatch):
+    """revoking a supplement use while judging aborts commit/notify even when learn stays
+    or a replacement supplement use is added; the new supplement use commits cleanly once."""
+    pool, repo, deps, box = flow
+    use(pool, "learn")
+    with pool.connection() as conn:
+        use_1 = store.add_use(conn, "u1", "s1", "supplement", now=NOW)
+
+    box["llm"] = FakeLLM(MatchPlan(verdicts=[
+        MatchVerdict(n=1, sections=[1], why="more"),
+        MatchVerdict(n=2, sections=[]),
+    ]))
+    orig_judge = source_match_flow._judge
+    readded_id: list[str] = []
+
+    def revoke_and_readd(*args, **kwargs):
+        out = orig_judge(*args, **kwargs)
+        with pool.connection() as conn:
+            assert store.delete_use(conn, "u1", use_1) is True
+            # Even if the user immediately re-adds a NEW supplement use_2, use_1's stale run must abort!
+            readded_id.append(store.add_use(conn, "u1", "s1", "supplement", now=NOW))
+        return out
+
+    monkeypatch.setattr(source_match_flow, "_judge", revoke_and_readd)
+    with durable.virtual_workflow(workflow_id("u1", "s1", use_1)):
+        r1 = run_match("u1", "s1", deps, use_id=use_1)
+    assert r1 == "skipped"
+    assert matched(repo) == [] and box["notified"] == []
+
+    # Now the fresh workflow keyed by use_2 succeeds and notifies exactly once.
+    monkeypatch.setattr(source_match_flow, "_judge", orig_judge)
+    box["llm"] = FakeLLM(MatchPlan(verdicts=[MatchVerdict(n=1, sections=[1], why="fresh")]))
+    use_2 = readded_id[0]
+    assert workflow_id("u1", "s1", use_2) != workflow_id("u1", "s1", use_1)
+    with durable.virtual_workflow(workflow_id("u1", "s1", use_2)):
+        r2 = run_match("u1", "s1", deps, use_id=use_2)
+    assert r2 == "matched"
+    assert len(matched(repo)) == 1 and box["notified"] == ["u1"]
+    # Replaying with another use_id does not duplicate the event or notify again
+    with durable.virtual_workflow(workflow_id("u1", "s1", use_2 + "_replay")):
+        r3 = run_match("u1", "s1", deps, use_id=use_2)
+    assert r3 == "skipped"
+    assert len(matched(repo)) == 1 and box["notified"] == ["u1"]
+
+
+def new_page(repo, deps, monkeypatch, pid="pnew", **record_changes):
+    """The page is written after s1 was matched (again: it is there already); the matches started for it."""
+    rec = record(pid, "Average", "the mean is the sum of the values divided by how many values there are")
+    if pid not in repo.load("u1").state.pages:
+        repo.commit(repo.load("u1"), Commit(wiki=[WikiEvent(event_id=f"ev-{pid}", ts=NOW, body=PageSaved(
+            record=rec.model_copy(update=record_changes), action="done"))]))
+    started = []
+    monkeypatch.setattr(durable, "start_root", lambda _wf, wid, *args: started.append((wid, args)))
+    source_match_flow.install(deps)
+    try:
+        assert source_match_flow.match_new_page("u1", pid) == len(started)
+    finally:
+        source_match_flow.uninstall()
+    return started
+
+
+def test_a_page_written_later_is_told_once_about_an_older_material(flow, monkeypatch):
+    _pool, repo, deps, box = flow
+    box["llm"] = FakeLLM(MatchPlan(verdicts=[]))
+    assert go(deps) == "matched"                                   # nothing for the pages of that day
+    [(wid, args)] = new_page(repo, deps, monkeypatch)
+    assert args == ("u1", "s1", None, "pnew") and wid == "source_match:u1:s1:page:pnew"
+    box["llm"] = llm = FakeLLM(MatchPlan(verdicts=[MatchVerdict(n=1, sections=[1], why="例子")]))
+    with durable.virtual_workflow(wid):
+        assert run_match("u1", "s1", deps, page_id="pnew") == "matched"
+    assert "Average" in llm.calls[0][2] and "Median\n##" not in llm.calls[0][2]      # only the new page is asked about
+    last = matched(repo)[-1]
+    assert last.page_id == "pnew" and [p.page_id for p in last.pages] == ["pnew"]
+    assert box["notified"] == ["u1", "u1"]
+    assert new_page(repo, deps, monkeypatch) == []                 # told: not again
+    with durable.virtual_workflow(wid + "x"):
+        assert run_match("u1", "s1", deps, page_id="pnew") == "skipped"
+
+
+def test_a_new_page_the_material_says_nothing_about_records_nothing(flow, monkeypatch):
+    _pool, repo, deps, box = flow
+    box["llm"] = FakeLLM(MatchPlan(verdicts=[]), MatchPlan(verdicts=[]))
+    go(deps)
+    [(wid, _)] = new_page(repo, deps, monkeypatch)
+    with durable.virtual_workflow(wid):
+        assert run_match("u1", "s1", deps, page_id="pnew") == "skipped"
+    assert len(matched(repo)) == 1 and box["notified"] == ["u1"]
+
+
+def test_a_new_page_written_from_the_material_or_before_its_match_starts_nothing(flow, monkeypatch):
+    _pool, repo, deps, box = flow
+    assert new_page(repo, deps, monkeypatch, "pearly") == []        # s1's own match covers it
+    box["llm"] = FakeLLM(MatchPlan(verdicts=[]))
+    go(deps)
+    assert new_page(repo, deps, monkeypatch, sources=(PageSource(source_id="s1", title="s1"),)) == []

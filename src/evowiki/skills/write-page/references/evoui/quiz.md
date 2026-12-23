@@ -2,6 +2,7 @@
 
 > 仅当学习者明确要求加选择题练习时使用；日常正文的练熟和辨析不出选择题，页末确认题由系统单独处理。
 
+- `quiz`：`questions`：`[{"q","options","correct","why","type","feedback","hint","case","cell"}]`、`cases`：`[{"id","label","advice"}]`（最多 6 种）、`layout`、`title`、`id`。
 - 每题 `options` 2–8 个，`correct` 是正确选项的序号（从 0 开始），`why` 是答完后显示的解释。
 - `type`（可选）：`"single"`（默认，单选）、`"multi"`（多选：`correct` 写成序号列表，如 `[0, 2]`，至少一个、
   不重复；要全部选对才算对）、`"tf"`（判断题：正好 2 个选项，如 `["对", "错"]`，`correct` 仍是序号）。

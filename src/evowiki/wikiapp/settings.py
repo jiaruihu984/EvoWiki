@@ -6,7 +6,7 @@ from datetime import datetime
 from evowiki.deep.contracts import RefineSettings
 from evowiki.wikiapp.events import LanguageSet, RefineSettingsSet, ReviewSettingsSet, WikiEvent
 from evowiki.wikiapp.kwrite import Ids
-from evowiki.wikiapp.repo import Commit, Repo
+from evowiki.wikiapp.repo import Commit, Repo, WikiConflict
 from evowiki.wikiapp.views import settings_io
 from evowiki.wikiapp.wiki_schemas import SettingsIO
 
@@ -19,6 +19,18 @@ def get_settings(repo: Repo, user_id: str) -> SettingsIO:
 def put_settings(repo: Repo, user_id: str, body: SettingsIO, *, now: datetime,
                  new_id: Ids) -> SettingsIO:
     """Writes only what the body sends and changed."""
+    from evowiki.store.db import StateConflict
+
+    for attempt in range(4):
+        try:
+            return _put_once(repo, user_id, body, now, new_id)
+        except (StateConflict, WikiConflict) as exc:
+            if attempt == 3 or (isinstance(exc, WikiConflict) and exc.error_code != "wiki_conflict"):
+                raise
+    raise AssertionError("unreachable")
+
+
+def _put_once(repo: Repo, user_id: str, body: SettingsIO, now: datetime, new_id: Ids) -> SettingsIO:
     snap = repo.load(user_id)
     state = snap.state
     sent = body.model_fields_set
@@ -35,3 +47,24 @@ def put_settings(repo: Repo, user_id: str, body: SettingsIO, *, now: datetime,
         snap = repo.commit(snap, Commit(wiki=[WikiEvent(event_id=new_id("wev"), ts=now, body=b)
                                               for b in bodies]))
     return settings_io(snap.state.review, snap.state.language, snap.state.refine)
+
+
+def setting_event(state, namespace, payload):
+    """Validate both legacy wire names and the persisted field names."""
+    if namespace == "language":
+        if set(payload) != {"language"}:
+            raise ValueError("Expected language")
+        return LanguageSet(language=SettingsIO(**payload).language)
+    if namespace == "review":
+        values = dict(payload)
+        if "review_per_day" in values:
+            values["max_per_day"] = values.pop("review_per_day")
+        if values.keys() - type(state.review).model_fields.keys():
+            raise ValueError("Unknown review setting")
+        review = type(state.review).model_validate({**state.review.model_dump(), **values})
+        SettingsIO(review_per_day=review.max_per_day)
+        return ReviewSettingsSet(settings=review)
+    if set(payload) not in ({"page_limit_usd"}, {"per_page_limit_usd"}):
+        raise ValueError("Expected per_page_limit_usd")
+    limit = SettingsIO(page_limit_usd=next(iter(payload.values()))).page_limit_usd
+    return RefineSettingsSet(settings=RefineSettings(per_page_limit_usd=limit))

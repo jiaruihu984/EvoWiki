@@ -8,14 +8,14 @@ import pytest
 from evowiki.llm.chat import ChatMessage, ChatRequest
 from evowiki.llm.gateway import ProviderOutputError
 from evowiki.llm.models import LLMRequest
-from evowiki.llm.providers import (
-    AnthropicProvider,
-    DeepSeekProvider,
+from evowiki.llm.providers.anthropic import AnthropicProvider
+from evowiki.llm.providers.base import (
     ProviderBadRequestError,
     ProviderBusyError,
     ProviderRejectedError,
     ProviderTransientError,
 )
+from evowiki.llm.providers.deepseek import DeepSeekProvider
 
 REQ = LLMRequest(purpose="goals.ask", prompt_version="v1", subject="page-1", system="SYS",
                  prompt="PROMPT")
@@ -81,10 +81,10 @@ def test_per_request_timeout_is_passed_from_the_purpose(name):
 
 @pytest.mark.parametrize("name", ["deepseek.complete", "deepseek.chat",
                                   "anthropic.complete", "anthropic.chat"])
-def test_no_timeout_kwarg_without_timeout_for(name):
+def test_default_timeout_without_timeout_for(name):
     client = _Recorder()
     _each_call(client)[name]()
-    assert "timeout" not in client.calls[0]
+    assert client.calls[0]["timeout"] == 60.0
 
 
 def _http_error(sdk, kind, status=None, body=None):
@@ -158,7 +158,9 @@ def test_capacity_refusals_wait_like_a_rate_limit(sdk, names, status):
         exc = _http_error(sdk, "server", status, body=body)
         with pytest.raises(ProviderBusyError) as ei:
             _each_call(_Recorder(exc))[name]()
-        assert ei.value.__cause__ is exc and ei.value.rate_limited
+        assert ei.value.__cause__ is exc
+        assert ei.value.rate_limited == (status == 429)
+        assert ei.value.overloaded == (status in (503, 529))
         assert f"HTTP {status}" in str(ei.value) and "overloaded" in str(ei.value)
 
 
@@ -234,7 +236,7 @@ def test_other_400s_and_credit_text_on_other_codes_are_refused_not_rejected():
 
 
 def test_failure_kind_names_the_causes_a_user_can_act_on():
-    from evowiki.llm.providers import failure_kind
+    from evowiki.llm.providers.base import failure_kind
 
     def kind_of(exc, name="deepseek.chat"):
         with pytest.raises(ProviderOutputError) as ei:
@@ -251,7 +253,7 @@ def test_failure_kind_names_the_causes_a_user_can_act_on():
 
     assert kind_of(E(401, "Authentication Fails")) == "bad_key"
     assert kind_of(E(402, "Insufficient Balance")) == "no_balance"
-    assert kind_of(E(429, "You exceeded your current quota (insufficient_quota)")) == "no_balance"
+    assert kind_of(E(429, "You exceeded your current quota (insufficient_quota)")) == "quota_exhausted"
     assert kind_of(E(429, "Rate limit reached")) == "rate_limited"
     assert kind_of(E(400, "This model's maximum context length is 131072 tokens")) == "context_too_long"
     assert kind_of(E(400, "max_tokens: too large")) is None

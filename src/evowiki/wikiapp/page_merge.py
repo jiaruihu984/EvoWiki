@@ -1,4 +1,4 @@
-"""A merged page's first write (`page_merge`, assistant-actions §1.2): the merge job carries the
+"""A merged page's first write (`page_merge`, assistant-actions): the merge job carries the
 originals as the learner approved them (`PageRecord.merged_from`: id, title, version, text), and
 the write reads its input from there, not from titles and concepts alone.
 

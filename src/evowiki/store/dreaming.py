@@ -10,8 +10,6 @@ from psycopg.types.json import Jsonb
 from evowiki.store.db import fetch_all, fetch_one
 from evowiki.store.locks import xact_lock
 
-MAX_FAILED = 5
-
 
 @dataclass(frozen=True)
 class Summary:
@@ -58,7 +56,7 @@ def sources_visible(conn: Any, user_id: str, sources: Sequence[str]) -> bool:
                            'where user_id=%s', (user_id,))
     blocked = {message for row in suppressed for message in row['evidence_message_ids']}
     items = {row['item_id'] for row in suppressed}
-    return not any((s.startswith('turn:') and s.rsplit('/', 1)[-1] in blocked)
+    return not any((s.startswith(('turn:', 'message:')) and s.rsplit('/', 1)[-1] in blocked)
                    or (s.startswith('item:') and s[5:] in items) for s in sources)
 
 
@@ -75,17 +73,6 @@ def get(conn: Any, user_id: str, kind: str, key: str) -> Summary | None:
     r = fetch_one(conn, "select * from dream_summary where user_id=%s and kind=%s and key=%s",
                   (user_id, kind, key))
     return _summary(conn, r) if r else None
-
-
-def list_summaries(conn: Any, user_id: str, kind: str) -> list[Summary]:
-    if paused(conn, user_id):
-        return []
-    rows = fetch_all(conn, "select d.*,coalesce((select jsonb_agg(s.source_id order by s.source_id) "
-                     "from dream_source s where s.user_id=d.user_id and s.kind=d.kind "
-                     "and s.key=d.key and s.version=d.version),'[]'::jsonb) as sources "
-                     "from dream_summary d where d.user_id=%s and d.kind=%s order by d.key",
-                     (user_id, kind))
-    return [Summary(**{**r, 'sources': tuple(r['sources'])}) for r in rows]
 
 
 def publish(conn: Any, user_id: str, kind: str, key: str, *, expected_version: int,
@@ -116,11 +103,6 @@ def publish(conn: Any, user_id: str, kind: str, key: str, *, expected_version: i
 def invalidate_sources(conn: Any, user_id: str, nodes: Sequence[str]) -> int:
     if not nodes:
         return 0
-    conn.execute("update dream_pending set revision=revision+1,processed=0 where user_id=%s "
-                 "and session_id in (select substring(s.source_id from 9) from dream_source s "
-                 "join dream_source changed using(user_id,kind,key,version) "
-                 "where s.user_id=%s and s.source_id like 'session:%%' "
-                 "and changed.source_id=any(%s))", (user_id, user_id, list(nodes)))
     return conn.execute("update dream_summary set dirty=true,payload='{}',watermarks='{}' "
                         "where user_id=%s and (kind,key) in "
                         "(select kind,key from dream_source where user_id=%s and source_id=any(%s))",
@@ -131,16 +113,3 @@ def register_consumption(conn: Any, user_id: str, node: str, sources: Sequence[s
     for source in sorted(set(sources)):
         conn.execute('insert into memory_dependency(user_id,source,target,owner) '
                      'values(%s,%s,%s,%s) on conflict do nothing', (user_id, source, node, node))
-
-
-def pending(conn: Any, user_id: str, *, limit: int = 50) -> list[dict]:
-    return fetch_all(conn, "select p.* from dream_pending p where user_id=%s and revision>processed "
-                     "and (select count(*) from assistant_entry e where e.session_id=p.session_id "
-                     "and e.type='wrapup_failed' and e.payload->>'version'=p.revision::text "
-                     "and e.payload->>'reason'='failed') < %s "
-                     "order by updated_at,session_id limit %s", (user_id, MAX_FAILED, limit))
-
-
-def completed(conn: Any, user_id: str, session_id: str, revision: int) -> None:
-    conn.execute("update dream_pending set processed=greatest(processed,%s) "
-                 "where user_id=%s and session_id=%s", (revision, user_id, session_id))

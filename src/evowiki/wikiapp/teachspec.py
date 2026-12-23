@@ -24,8 +24,13 @@ from evowiki.teach.contracts import (
     SpecScope,
     TeachingSpec,
 )
-from evowiki.teach.default_spec import DEFAULT_ITEMS
-from evowiki.teach.render import guideline_lines, item_text
+from evowiki.teach.default_spec import (
+    DEFAULT_ITEMS,
+    FLOOR_DEFAULTS,
+    untouched,
+    with_current_defaults,
+)
+from evowiki.teach.render import guideline_lines
 from evowiki.wikiapp.events import Guideline
 from evowiki.wikiapp.state import WikiState
 
@@ -78,8 +83,9 @@ def migration_evidence(guidelines: Iterable[Guideline]) -> dict[str, str]:
 
 
 def effective_spec(state: WikiState) -> TeachingSpec:
-    """The stored spec, else the virtual v1 (defaults + migrated guidelines)."""
-    return state.spec if state.spec is not None else migrate(state.guidelines)
+    """The stored spec with today's text of the defaults nobody changed, else the virtual v1
+    (defaults + migrated guidelines)."""
+    return with_current_defaults(state.spec) if state.spec is not None else migrate(state.guidelines)
 
 
 def effective_version(state: WikiState) -> int:
@@ -113,10 +119,13 @@ def applicable(spec: TeachingSpec, kind: PageKind, domain: str | None) -> tuple[
     the embedding pick found no label near enough): it then goes to the writer with its domain
     named (`teach.render.item_text`) and the writer, who sees the page, judges whether it fits.
     Only a page whose domain is another one leaves it out. A pending item (waiting for the learner's
-    confirmation, `wikiapp.preferences`) never applies: it teaches nothing until he confirms it."""
+    confirmation, `wikiapp.preferences`) never applies: it teaches nothing until he confirms it. A
+    default nobody has changed applies only when it is one of `FLOOR_DEFAULTS`: the sample page shows
+    the rest, and a page written to fifteen rules reads like fifteen answers."""
     scopes = QUICK_SCOPES if kind == "quick" else CONCEPT_SCOPES
     d = norm_domain(domain)
     return tuple(i for i in spec.items if i.scope in scopes and i.authority != "pending"
+                 and (i.item_id in FLOOR_DEFAULTS or not untouched(i))
                  and (i.domain is None or d is None or _same_domain(i.domain, d)))
 
 
@@ -158,22 +167,6 @@ def page_teach(state: WikiState, page_id: str,
     d = rec.domain if isinstance(domain, _Keep) else domain
     return PageTeach(items=applicable(spec, page_kind(state, page_id), d), params=spec.params,
                      version=effective_version(state))
-
-
-def wiki_texts(state: WikiState) -> tuple[str, ...]:
-    """Wiki-wide principle texts, excluding pending and domain-specific rules."""
-    try:
-        spec = effective_spec(state)
-    except SpecInvalid:
-        return tuple(g.text for g in state.guidelines)
-    return tuple(item_text(i) for i in spec.items if i.authority != "pending" and i.domain is None)
-
-
-def assistant_guidelines(state: WikiState) -> tuple[str, ...]:
-    """Confirmed personal preferences for chat, which has its own default response guidance."""
-    scope_suffix = {"concept": "（用于概念讲解）", "exercise": "（用于练习）", "quick": "（用于速查）"}
-    return tuple(item_text(i) + scope_suffix.get(i.scope, "") for i in effective_spec(state).items
-                 if i.authority == "user")
 
 
 # ---- edits (each returns version + 1) ----
@@ -237,7 +230,7 @@ def add_item(spec: TeachingSpec, *, item_id: str, text: str, scope: SpecScope = 
              domain: str | None = None, origin: Origin = "user_ui",
              authority: Authority = "user", origin_ref: str | None = None) -> TeachingSpec:
     """Appends one item (text stripped, domain stripped / empty → None) with its provenance
-    (rule provenance contract §1.1; who may add what is `rules.authority.settle`'s check)."""
+    (rule provenance contract; who may add what is `rules.authority.settle`'s check)."""
     new = _item(item_id=item_id, text=_text(text), scope=scope, domain=_domain(domain),
                 origin=origin, authority=authority, origin_ref=origin_ref,
                 rev_by="user" if authority != "rsi" else "rsi")
@@ -264,13 +257,6 @@ def set_authority(spec: TeachingSpec, item_id: str, authority: Authority) -> Tea
     n = _index(spec, item_id)
     new = _item(**{**spec.items[n].model_dump(), "authority": authority})
     return _next(spec, items=(*spec.items[:n], new, *spec.items[n + 1:]))
-
-
-def replace_item(spec: TeachingSpec, item: SpecItem) -> TeachingSpec:
-    """The item with `item.item_id` replaced by `item` as it is (source, counts and all): the undo
-    of an edit."""
-    n = _index(spec, item.item_id)
-    return _next(spec, items=(*spec.items[:n], item, *spec.items[n + 1:]))
 
 
 def remove_item(spec: TeachingSpec, item_id: str) -> TeachingSpec:
@@ -307,7 +293,7 @@ def append_imported(spec: TeachingSpec, items: Iterable[SpecItem]) -> TeachingSp
     return _next(spec, items=(*spec.items, *items))
 
 
-# ---- the write checkpoint (rule provenance contract §1.3) ----
+# ---- the write checkpoint (rule provenance contract) ----
 
 @dataclass(frozen=True)
 class AddRule:

@@ -33,7 +33,7 @@ _n = iter(range(100_000))
 
 def test_question_key_forms():
     assert question_key("check:pg_1:s4") == "check:pg_1:s4"
-    assert question_key("review:pg_1:s2:rv_7") == "review:pg_1:s2"
+    assert question_key("review:pg_1:s2:rv_7") == "check:pg_1:s2"   # T-15: the section's check
     assert question_key("review:-:-:rv_7") == "review:-:-"
     assert (question_key("block:pg_1:s2:ia_q:quiz#0.1:rid.3")
             == "block:pg_1:s2:ia_q:quiz#0.1")
@@ -91,7 +91,7 @@ def test_wrong_answers_window_polarity_revoke_and_same_question(pool, repo):
     got = facts(pool).wrong_answers
     assert [w.event_id for w in got] == [a1.event_id, a2.event_id, refuted.event_id,
                                          learned.event_id]
-    assert [w.question for w in got][:2] == ["review:pg_1:s2", "review:pg_1:s2"]
+    assert [w.question for w in got][:2] == ["check:pg_1:s2", "check:pg_1:s2"]
     assert got[0].cell == "c1.interpret" and got[0].at == NOW - timedelta(hours=3)
     assert got[0].misconception is None
 

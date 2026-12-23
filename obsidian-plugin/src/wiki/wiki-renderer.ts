@@ -70,6 +70,11 @@ export class WikiRenderer {
   private connectionStatus = "";
   /** Open / closed state of every <details> seen so far, by key (kept across tab switches). */
   private readonly details = new Map<string, boolean>();
+  /** Ties each tab to its panel (aria-controls / aria-labelledby); one per renderer, as popout windows hold several. */
+  private static count = 0;
+  private readonly uid = ++WikiRenderer.count;
+  private tabId(t: Tab): string { return `ew-tab-${this.uid}-${t}`; }
+  private panelId(t: Tab): string { return `ew-tabpanel-${this.uid}-${t}`; }
 
   /**
    * `assistant`: the assistant panel's root, shown as the 助手 tab (null: the tab is empty). `cloud`: the small
@@ -89,10 +94,23 @@ export class WikiRenderer {
       b.setAttribute("role", "tab");
       b.setAttribute("aria-selected", "false");
       b.dataset.tab = t;
+      b.id = this.tabId(t);
       b.onclick = () => this.actions.setTab(t);
       this.tabs.set(t, b);
       seg.append(b);
     }
+    // roving tabindex: Left / Right (wrapping), Home and End move to a tab and show it
+    seg.addEventListener("keydown", (e) => {
+      const at = TABS.findIndex((t) => this.tabs.get(t) === e.target);
+      if (at < 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const to = e.key === "ArrowRight" ? (at + 1) % TABS.length : e.key === "ArrowLeft" ? (at + TABS.length - 1) % TABS.length
+        : e.key === "Home" ? 0 : e.key === "End" ? TABS.length - 1 : -1;
+      if (to < 0) return;
+      e.preventDefault();
+      const next = TABS[to]!;
+      this.tabs.get(next)?.focus();
+      this.actions.setTab(next);
+    });
     head.append(brand, seg, this.offline);
     this.offline.hidden = true;
     // A grid item defaults to min-width:auto: one long unbreakable line (a prompt's text in 参数) would widen the whole
@@ -109,6 +127,9 @@ export class WikiRenderer {
     const tab = s.tab;
     for (const [t, b] of this.tabs) {
       b.setAttribute("aria-selected", String(t === tab));
+      b.tabIndex = t === tab ? 0 : -1;
+      // only the shown tab has a panel in the document
+      if (t === tab) b.setAttribute("aria-controls", this.panelId(t)); else b.removeAttribute("aria-controls");
       // app.js `updateDots`: the label, then the red count when there is one; the aria-label names it.
       const k = t === "today" ? counts.today : t === "engine" ? counts.engine : 0;
       b.replaceChildren(TAB_LABEL[t]);
@@ -180,9 +201,17 @@ export class WikiRenderer {
     const switched = this.shownTab !== null && this.shownTab !== tab;
     this.shownTab = tab;
     this.assistant?.classList.toggle("ew-u-hide", tab !== "assistant");
+    if (this.assistant) {
+      this.assistant.setAttribute("role", "tabpanel");
+      this.assistant.id = this.panelId("assistant");
+      this.assistant.setAttribute("aria-labelledby", this.tabId("assistant"));
+    }
     if (switched && tab === "assistant" && this.assistant) { this.assistant.classList.remove("ew-fade"); void this.assistant.offsetWidth; this.assistant.classList.add("ew-fade"); }
     if (tab !== "assistant") {
       const body = tab === "engine" ? renderEngine(s, this.actions, counts.log) : renderToday(s, this.actions, ctx);
+      body.setAttribute("role", "tabpanel");
+      body.id = this.panelId(tab);
+      body.setAttribute("aria-labelledby", this.tabId(tab));
       this.slot.insertBefore(body, this.assistant && this.assistant.parentElement === this.slot ? this.assistant : null);
       this.body = body;
       this.bodyTab = tab;

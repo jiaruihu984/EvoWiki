@@ -3,9 +3,9 @@ import type { HttpRequest, StreamTransport } from "../api/client";
 import { ApiError, OfflineError } from "../api/errors";
 import { HttpWikiClient, type WikiApi, type WikiHttp, type WikiHttpRequest } from "./api";
 import { DEFAULT_BOT_SETTINGS } from "./fixtures";
-import type { ExemplarIn, OrganizeEvent, SettingsPut } from "./schema";
+import type { SettingsPut, WriteEvent } from "./schema";
 
-const cfg = () => ({ baseUrl: "http://h:1", userId: "jerry" });
+const cfg = () => ({ baseUrl: "http://h:1", userId: "robin" });
 
 function http(status = 200, text = "{}"): WikiHttp & { calls: WikiHttpRequest[] } {
   const calls: WikiHttpRequest[] = [];
@@ -32,9 +32,8 @@ const EV = { type: "item" as const, block: "a/1", session: "0123456789abcdef", n
   revision: 3, response: [1, 2], correct: true, hintUsed: false, latencyMs: 900 };
 type Case = [string, (c: WikiApi) => Promise<unknown>, WikiHttpRequest["method"], string, unknown];
 const cases: Case[] = [
-  ["answerDraft answers", (c) => c.answerDraft("d1", { answers: [0, -1, 2], skip: false }), "POST", "/wiki/goals/d1/answers",
-    { answers: [0, -1, 2] }],
-  ["answerDraft skip", (c) => c.answerDraft("d1", { answers: null, skip: true }), "POST", "/wiki/goals/d1/answers", { skip: true }],
+  ["stopDraft", (c) => c.stopDraft("d1"), "POST", "/wiki/goals/d1/stop", undefined],
+  ["replanPath", (c) => c.replanPath("path/1"), "POST", "/wiki/paths/path%2F1/replan", undefined],
   ["openPage", (c) => c.openPage("p1"), "POST", "/wiki/pages/p1/open", undefined],
   ["openPage encodes /", (c) => c.openPage("a/b"), "POST", "/wiki/pages/a%2Fb/open", undefined],
   ["openPage from the page view", (c) => c.openPage("a/b", { rewrite: true }), "POST", "/wiki/pages/a%2Fb/open?rewrite=1", undefined],
@@ -100,12 +99,16 @@ const cases: Case[] = [
   ["undoHandEdit", (c) => c.undoHandEdit("p1", "he1"), "POST", "/wiki/pages/p1/hand-edit/he1/undo", undefined],
   // RSI changes
   ["rsiChanges", (c) => c.rsiChanges(), "GET", "/wiki/rsi/changes", undefined],
+  ["rsiInboxPreferences", (c) => c.rsiInboxPreferences(), "GET", "/wiki/rsi/inbox/preferences", undefined],
+  ["muteRsiFailureClass", (c) => c.muteRsiFailureClass("verbose_intro"), "POST", "/wiki/rsi/inbox/mute", { failure_class: "verbose_intro" }],
+  ["unmuteRsiFailureClass", (c) => c.unmuteRsiFailureClass("H1:bad tone"), "DELETE", "/wiki/rsi/inbox/mute/H1%3Abad%20tone", undefined],
   ["engine", (c) => c.engine(), "GET", "/wiki/engine", undefined],
   ["undoPatch", (c) => c.undoPatch("pt/1"), "POST", "/wiki/rsi/patches/pt%2F1/undo", undefined],
   ["approvePatch", (c) => c.approvePatch("forgep:c1"), "POST", "/wiki/rsi/patches/forgep%3Ac1/approve", undefined],
   ["discardPatch", (c) => c.discardPatch("forgep:c1"), "POST", "/wiki/rsi/patches/forgep%3Ac1/discard", undefined],
   // Bot
   ["botSuggestions today", (c) => c.botSuggestions("today"), "GET", "/wiki/bot/suggestions?placement=today", undefined],
+  ["botSuggestions in the background", (c) => c.botSuggestions("today", undefined, false), "GET", "/wiki/bot/suggestions?placement=today&seen=false", undefined],
   ["botSuggestions page", (c) => c.botSuggestions("page", "p/1"), "GET", "/wiki/bot/suggestions?placement=page&page_id=p%2F1", undefined],
   ["botReact", (c) => c.botReact("sg/1", "not_interested"), "POST", "/wiki/bot/suggestions/sg%2F1/react", { reaction: "not_interested" }],
   ["botReviewReminder", (c) => c.botReviewReminder(), "GET", "/wiki/bot/review-reminder", undefined],
@@ -119,7 +122,6 @@ const cases: Case[] = [
   ["botWhy suggestion", (c) => c.botWhy({ suggestionId: "sg1" }), "GET", "/wiki/bot/why?suggestion_id=sg1", undefined],
   ["botRecent", (c) => c.botRecent(false), "GET", "/wiki/bot/recent?days=14&skipped=false", undefined],
   ["botRecent skipped", (c) => c.botRecent(true), "GET", "/wiki/bot/recent?days=14&skipped=true", undefined],
-  ["botBadge", (c) => c.botBadge(), "GET", "/wiki/bot/badge", undefined],
   ["botSettings", (c) => c.botSettings(), "GET", "/wiki/bot/settings", undefined],
   ["putBotSettings", (c) => c.putBotSettings(DEFAULT_BOT_SETTINGS), "PUT", "/wiki/bot/settings", DEFAULT_BOT_SETTINGS],
   ["botPause", (c) => c.botPause("tomorrow"), "POST", "/wiki/bot/pause", { until: "tomorrow" }],
@@ -127,7 +129,6 @@ const cases: Case[] = [
   ["pageFeedback apply false", (c) => c.pageFeedback("p/1", { chips: ["too_hard"], text: "太难", section_id: null, apply: false }),
     "POST", "/wiki/pages/p%2F1/feedback", { chips: ["too_hard"], text: "太难", section_id: null, apply: false }],
   ["undoFeedback", (c) => c.undoFeedback("p/1", "fb/1"), "POST", "/wiki/pages/p%2F1/feedback/fb%2F1/undo", undefined],
-  ["components", (c) => c.components(), "GET", "/wiki/components", undefined],
   ["graph", (c) => c.graph(), "GET", "/wiki/graph", undefined],
   ["splitNode", (c) => c.splitNode("a/b"), "POST", "/wiki/nodes/a%2Fb/split", undefined],
   ["wantNode", (c) => c.wantNode("n1", "m1"), "POST", "/wiki/nodes/n1/want", { map_id: "m1" }],
@@ -155,21 +156,11 @@ const cases: Case[] = [
   ["deleteSpecItem", (c) => c.deleteSpecItem("i1"), "DELETE", "/wiki/teach/items/i1", undefined],
   ["deleteSpecItem base", (c) => c.deleteSpecItem("i1", 4), "DELETE", "/wiki/teach/items/i1?base_version=4", undefined],
   ["takeOverSpecItem", (c) => c.takeOverSpecItem("i1"), "POST", "/wiki/teach/items/i1/take_over", undefined],
-  ["addExemplar wiki_page", (c) => c.addExemplar({ kind: "wiki_page", ref: "p1" }), "POST", "/wiki/teach/exemplars",
-    { kind: "wiki_page", ref: "p1" }],
-  ["addExemplar vault_note, base", (c) => c.addExemplar({ kind: "vault_note", ref: "a.md", title: "A", text: "正文" }, 5),
-    "POST", "/wiki/teach/exemplars?base_version=5", { kind: "vault_note", ref: "a.md", title: "A", text: "正文" }],
-  ["addExemplar wiki_page drops stray keys",
-    (c) => c.addExemplar({ kind: "wiki_page", ref: "p1", title: "x", text: "y" } as ExemplarIn), "POST", "/wiki/teach/exemplars",
-    { kind: "wiki_page", ref: "p1" }],
   ["deleteExemplar", (c) => c.deleteExemplar("e/1"), "DELETE", "/wiki/teach/exemplars/e%2F1", undefined],
   ["deleteExemplar base", (c) => c.deleteExemplar("e1", 1), "DELETE", "/wiki/teach/exemplars/e1?base_version=1", undefined],
   // interactives
   ["editPath retitle", (c) => c.editPath("p1", { op: "retitle", page_key: "k", title: "新" }), "POST", "/wiki/paths/p1/edits", { op: "retitle", page_key: "k", title: "新" }],
   ["assetMeta", (c) => c.assetMeta("a/1"), "GET", "/wiki/assets/a%2F1/meta", undefined],
-  ["guidelines", (c) => c.guidelines(), "GET", "/wiki/guidelines", undefined],
-  ["addGuideline text", (c) => c.addGuideline({ text: "短一点" }), "POST", "/wiki/guidelines", { text: "短一点" }],
-  ["deleteGuideline", (c) => c.deleteGuideline("g1"), "DELETE", "/wiki/guidelines/g1", undefined],
 ];
 
 describe("blockEvents", () => {
@@ -191,7 +182,7 @@ describe("JSON calls", () => {
     const req = t.calls[0]!;
     expect(req.method).toBe(method);
     expect(req.url).toBe("http://h:1" + path);
-    expect(req.headers["X-EvoWiki-User"]).toBe("jerry");
+    expect(req.headers["X-EvoWiki-User"]).toBe("robin");
     if (body === undefined) {
       expect(req.body).toBeUndefined();
       expect(req.headers["Content-Type"]).toBeUndefined();
@@ -201,13 +192,6 @@ describe("JSON calls", () => {
     }
   });
 
-  it("sends only the populated GuidelineIn key even when extra keys are present", async () => {
-    const t = http();
-    const sloppy = { text: "x", proposal_id: undefined };
-    await new HttpWikiClient(cfg, t, noSse).addGuideline(sloppy);
-    expect(JSON.parse(t.calls[0]!.body as string)).toEqual({ text: "x" });
-  });
-
   it("maps 409 to ApiError with status and detail", async () => {
     const p = new HttpWikiClient(cfg, http(409, '{"detail":"page changed"}'), noSse).fold("p1", "s1", true);
     await expect(p).rejects.toBeInstanceOf(ApiError);
@@ -215,7 +199,7 @@ describe("JSON calls", () => {
   });
 
   it("resolves undefined on 204 without parsing", async () => {
-    await expect(new HttpWikiClient(cfg, http(204, ""), noSse).deleteGuideline("g1")).resolves.toBeUndefined();
+    await expect(new HttpWikiClient(cfg, http(204, ""), noSse).deleteSource("src1")).resolves.toBeUndefined();
   });
 
   it("maps a non-JSON 2xx to ApiError", async () => {
@@ -252,7 +236,7 @@ describe("JSON calls", () => {
     expect(t.calls).toHaveLength(1);
     const req = t.calls[0]!;
     expect(req).toMatchObject({ method: "GET", url: "http://h:1/wiki/assets/a%2F1" });
-    expect(req.headers).toEqual({ "X-EvoWiki-User": "jerry", "Cache-Control": "no-cache" });
+    expect(req.headers).toEqual({ "X-EvoWiki-User": "robin", "Cache-Control": "no-cache" });
     expect(req.body).toBeUndefined();
   });
 
@@ -291,10 +275,10 @@ describe("organize (SSE)", () => {
   it("posts to the organize URL and delivers events in order across chunk boundaries", async () => {
     const half = Math.floor(DELTA.length / 2);
     const s = sse([OUTLINE, DELTA.slice(0, half), DELTA.slice(half), DONE]);
-    const seen: OrganizeEvent[] = [];
+    const seen: WriteEvent[] = [];
     await new HttpWikiClient(cfg, http(), s).organize("p/1", (e) => seen.push(e));
     expect(s.reqs[0]).toMatchObject({ method: "POST", url: "http://h:1/wiki/pages/p%2F1/organize",
-      headers: { "X-EvoWiki-User": "jerry" } });
+      headers: { "X-EvoWiki-User": "robin" } });
     expect(s.reqs[0]!.body).toBeUndefined();
     expect(seen.map((e) => e.event)).toEqual(["outline", "section_delta", "done"]);
     expect(seen[1]!.data).toEqual({ section_id: "s1", cue: "c", body: "b" });

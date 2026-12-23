@@ -15,7 +15,7 @@ export interface StreamOpen { pending: boolean; opened: boolean }
 export const placementKey = (i: WikiNoteInput): string => JSON.stringify([i.folder ?? "", i.title, i.parentName ?? null]);
 
 /** `partial`: the page as streamed so far (no asset fetch, no note-edit report; a full sync follows). */
-export interface SyncJob { pageId: string; input: WikiNoteInput; json: string; partial: boolean; bg: boolean; valid?: () => boolean; waiters: ((ok: boolean) => void)[] }
+export interface SyncJob { pageId: string; input: WikiNoteInput; json: string; partial: boolean; bg: boolean; accepted?: string; valid?: () => boolean; waiters: ((ok: boolean) => void)[] }
 /** Where a page action shows its result (P4): under a section, under the question box, or the page status line. */
 export type Spot = { kind: "section"; sid: string } | { kind: "status" };
 /** What a page sync after an edit elsewhere came to (`syncEdited`). */
@@ -42,8 +42,6 @@ export const REWRITE_MAX_MS = 300_000;
 export const MAX_STAR_PATHS = 12;
 /** A changed K is read into the star maps' store after this pause (a burst of changes reads once). */
 export const STAR_REREAD_MS = 400;
-export const MIN_DAYS = 1;
-export const MAX_DAYS = 90;
 export const MIN_REVIEW_PER_DAY = 0;
 export const RETRY_ORGANIZE = { kind: "organize" } as const;
 export const CATALOG: Target = { kind: "area", area: "catalog" };
@@ -77,7 +75,7 @@ export function emptyPage(pageId: string, title: string, goal: string, organized
   return {
     page_id: pageId, next_step: null, write: null, title, folder: "", parent_name: "", trashed: false, goal, organized, source: null, profile: "", assumed: [], sections: [], diff: null,
     unresolved_conflicts: [], conflicts: [], budget_exceeded: false, collapsed: false, can_shelve: false, written_for: "", goal_notes: [], shelf_line: "", done: false, llm_calls: 0,
-    writer: null, feedback: null, hand_edit: null, rewriting: false, source_changed: [], sources: [],
+    writer: null, feedback: null, hand_edit: null, rewriting: false, source_changed: [], sources: [], page_version: "",
   };
 }
 

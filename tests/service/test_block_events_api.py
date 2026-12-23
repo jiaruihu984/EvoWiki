@@ -26,6 +26,24 @@ def _asset(wiki, services) -> str:  # noqa: F811
     return aid
 
 
+def test_oversized_signal_can_be_split_and_replayed(wiki, services):  # noqa: F811
+    aid = _asset(wiki, services)
+    events = [dict(ALL[9], attempt=i + 1, revision=i + 6) for i in range(100)]
+
+    def post(batch):
+        return wiki[0].post(f"/wiki/assets/{aid}/results", headers=H("u1"), json={"events": batch})
+
+    full = post(events)
+    assert full.status_code == 422
+    assert full.json()["code"] == "block_signal_too_large"
+    for i in range(0, len(events), 25):
+        batch = events[i:i + 25]
+        for status in ("signal", "duplicate"):
+            reply = post(batch)
+            assert reply.status_code == 200
+            assert [ev["status"] for ev in reply.json()["events"]] == [status] * len(batch)
+
+
 def test_events_and_progress_routes(wiki, services):  # noqa: F811
     client, _ = wiki
     aid = _asset(wiki, services)

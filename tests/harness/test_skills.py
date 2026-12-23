@@ -5,14 +5,14 @@ from datetime import UTC, datetime
 
 import pytest
 
-from evowiki.content.models import Lang
 from evowiki.contracts.harness_pack import HarnessInvalid
 from evowiki.contracts.harness_steps import Example, Preset
-from evowiki.deep.evoui import spec_for_prompt, spec_text, templates
+from evowiki.deep.evoui import templates
 from evowiki.deep.evoui import validate as validate_block
 from evowiki.deep.library import MemoryLibrary, catalog_line, catalog_text
 from evowiki.deep.tools import preread_spec, spec_part_text
 from evowiki.harness import skills
+from evowiki.schema import Lang
 from evowiki.store import harness as store
 from evowiki.store.users import UserRow, create_user
 from evowiki.teach.contracts import Exemplar, SpecItem, TeachingSpec
@@ -63,18 +63,6 @@ def test_a_preset_adds_an_indented_line():
 
 # ---- EvoUI examples ----
 
-def test_spec_for_prompt_extra():
-    base = spec_for_prompt()
-    assert spec_for_prompt(extra=()) == base
-    ts = templates()
-    assert base.endswith(f"### {ts[-1]['name']}（{ts[-1]['use']}）\n"
-                         + __import__("json").dumps(ts[-1]["block"], ensure_ascii=False,
-                                                    separators=(",", ":")))
-    assert base.startswith(spec_text())
-    extra = [{"name": "我的", "use": "用于我", "block": ts[0]["block"]}]
-    got = spec_for_prompt(2, extra)
-    assert got.startswith(spec_for_prompt(2)) and "### 我的（用于我）\n" in got
-    assert got.index("### 我的") > got.index(f"### {ts[1]['name']}")
 
 
 # ---- spec parts ----

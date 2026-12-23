@@ -1,4 +1,4 @@
-"""Method registry of the layer-2 entries (RSI design §2): versioned A1 FitModel (kind "A2") per
+"""Method registry of the layer-2 entries: versioned A1 FitModel (kind "A2") per
 user. Same rules as `teach.registry`:
 
 - A user with no rows is on an implicit v1: `DEFAULT_FIT_MODEL`. `current_*` return it without

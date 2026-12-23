@@ -1,4 +1,4 @@
-"""Page write runs (spec 2026-10-14 §4, B1b; write-all 2026-10-15 §4): one `page_run` row per DBOS
+"""Page write runs (write-all): one `page_run` row per DBOS
 page workflow.
 
 The row is product data the engine does not know: which page, which kind and origin, whether a
@@ -17,6 +17,8 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict
 
 from evowiki.store import pinned
+from evowiki.store.locks import xact_lock
+from evowiki.wikiapp.repo import WikiConflict
 
 # (prefetch: old rows)
 RunKind = Literal["organize", "prefetch", "feedback", "refine", "rsi_rewrite", "reorder_rewrite",
@@ -26,6 +28,18 @@ Origin = Literal["open", "prefetch", "background", "idle"]                      
 KEEP_FINISHED = timedelta(minutes=30)
 OPEN_TRIES = 5                          # (user, page, n) races before `open_run` gives up
 _ATTACHABLE = ("organize",)
+REFINE_KINDS: frozenset[str] = frozenset({
+    "refine", "rsi_rewrite", "reorder_rewrite", "harness_rewrite", "patch_rewrite",
+})
+
+
+class PageRunConflict(WikiConflict):
+    """A conflicting live run already holds write eligibility for this page (409)."""
+
+
+def page_run_lock_key(user_id: str, page_id: str) -> str:
+    """Per-(user, page) transaction advisory lock key shared by `page_run` and `refine_job`."""
+    return f"evowiki.page_run:{user_id}:{page_id}"
 
 
 class PageRunRow(BaseModel):
@@ -72,9 +86,12 @@ class PageRunStore(Protocol):
                llm_calls: int | None = None, failure: str | None = None) -> None: ...
     def consume(self, run_id: str, at: datetime) -> None: ...
     def discard(self, run_id: str, at: datetime, *, queued_only: bool = False,
-                failure: str = "cancelled") -> bool:
+                failure: str = "cancelled", finalize: bool = True) -> bool:
         """Marks the run discarded unless it was discarded already; True = it took effect.
-        `queued_only`: only a run that has not begun (False if it began meanwhile)."""
+        `queued_only`: only a run that has not begun (False if it began meanwhile).
+        `finalize`: True closes a `writing` row immediately as `failed`; False fences commits
+        (`discarded_at` set, `failure` recorded) while leaving `status='writing'` until the
+        workflow is confirmed terminated."""
         ...
     def has_begun_before(self, user_id: str, page_id: str, n: int) -> bool:
         """Whether an earlier run (number below `n`) of this page ever began. A run dropped while
@@ -94,6 +111,24 @@ def _attachable(r: PageRunRow, now: datetime) -> bool:
         return True
     return (r.status == "done" and r.consumed_at is None and r.finished_at is not None
             and (r.origin == "idle" or now - r.finished_at <= KEEP_FINISHED))
+
+
+def _find_attachable(mine: list[PageRunRow], now: datetime) -> PageRunRow | None:
+    """Any live attachable run first (never two concurrent organizes); else the newest attachable
+    run only if it is still unconsumed and within its replay window."""
+    writing = [r for r in mine if r.kind in _ATTACHABLE and r.discarded_at is None
+               and r.status == "writing"]
+    if writing:
+        return max(writing, key=lambda r: r.n)
+    latest = max((r for r in mine if r.kind in _ATTACHABLE), key=lambda r: r.n, default=None)
+    if latest is not None and _attachable(latest, now):
+        return latest
+    return None
+
+
+def _has_live_refine(mine: list[PageRunRow]) -> PageRunRow | None:
+    return next((r for r in mine if r.kind in REFINE_KINDS and r.status == "writing"
+                 and r.discarded_at is None), None)
 
 
 def _new_row(*, user_id: str, page_id: str, n: int, kind: str, origin: str, job: dict[str, Any],
@@ -116,10 +151,10 @@ class MemoryPageRunStore:
     def open_run(self, *, user_id, page_id, kind, origin, job, now, attach):
         with self._lock:
             mine = [r for r in self._rows.values() if r.user_id == user_id and r.page_id == page_id]
-            if attach and kind in _ATTACHABLE:
-                live = [r for r in mine if _attachable(r, now)]
-                if live:
-                    return max(live, key=lambda r: r.n), False
+            if kind in REFINE_KINDS and (existing := _has_live_refine(mine)) is not None:
+                raise PageRunConflict(f"页面正在精修（{existing.run_id}）", code="refine_running")
+            if attach and kind in _ATTACHABLE and (found := _find_attachable(mine, now)) is not None:
+                return found, False
             row = _new_row(user_id=user_id, page_id=page_id,
                            n=1 + max((r.n for r in mine), default=0), kind=kind, origin=origin,
                            job=job, now=now)
@@ -158,7 +193,8 @@ class MemoryPageRunStore:
 
     def begin(self, run_id, at):
         with self._lock:
-            if self._rows[run_id].began_at is None:
+            row = self._rows.get(run_id)
+            if row is not None and row.began_at is None and row.discarded_at is None and row.status == "writing":
                 self._update(run_id, began_at=at)
 
     def set_progress(self, run_id, progress):
@@ -168,9 +204,14 @@ class MemoryPageRunStore:
 
     def finish(self, run_id, status, at, *, cost_usd=None, llm_calls=None, failure=None):
         with self._lock:
-            if self._rows[run_id].status == "writing":
-                self._update(run_id, status=status, finished_at=at, cost_usd=cost_usd,
-                             llm_calls=llm_calls, failure=failure)
+            row = self._rows.get(run_id)
+            if row is None or row.status != "writing":
+                return
+            if status == "done" and row.discarded_at is not None:
+                return
+            eff_failure = row.failure if (row.discarded_at is not None and row.failure is not None) else failure
+            self._update(run_id, status=status, finished_at=at, cost_usd=cost_usd,
+                         llm_calls=llm_calls, failure=eff_failure)
 
     def consume(self, run_id, at):
         with self._lock:
@@ -181,14 +222,19 @@ class MemoryPageRunStore:
             return any(r.user_id == user_id and r.page_id == page_id and r.n < n
                        and r.began_at is not None for r in self._rows.values())
 
-    def discard(self, run_id, at, *, queued_only=False, failure="cancelled"):
+    def discard(self, run_id, at, *, queued_only=False, failure="cancelled", finalize=True):
         with self._lock:
-            if self._rows[run_id].discarded_at is not None or (
-                    queued_only and self._rows[run_id].began_at is not None):
+            row = self._rows.get(run_id)
+            if row is None or row.discarded_at is not None or (
+                    queued_only and row.began_at is not None):
                 return False
-            if self._rows[run_id].status == "writing":
-                self._update(run_id, status="failed", failure=failure, finished_at=at)
-            self._update(run_id, discarded_at=at)
+            updates: dict[str, Any] = {"discarded_at": at}
+            if row.status == "writing":
+                if finalize:
+                    updates.update(status="failed", failure=failure, finished_at=at)
+                else:
+                    updates["failure"] = failure
+            self._update(run_id, **updates)
             return True
 
 
@@ -203,7 +249,7 @@ class PgPageRunStore:
         self._pool = pool
 
     def _rows(self, sql: str, params: tuple) -> list[PageRunRow]:
-        with pinned.wiki_connection(self._pool) as conn:
+        with pinned.connection(self._pool) as conn:
             return [PageRunRow.model_validate(d) for d in conn.execute(sql, params).fetchall()]
 
     def get(self, run_id):
@@ -244,15 +290,16 @@ class PgPageRunStore:
         raise AssertionError("unreachable")
 
     def _open_once(self, user_id, page_id, kind, origin, job, now, attach):
-        with self._pool.connection() as conn, conn.transaction():
+        with pinned.connection(self._pool) as conn, conn.transaction():
+            xact_lock(conn, page_run_lock_key(user_id, page_id))
             rows = conn.execute(
                 f"select {_COLS} from page_run where user_id = %s and page_id = %s order by n desc",
                 (user_id, page_id)).fetchall()
             mine = [PageRunRow.model_validate(d) for d in rows]
-            if attach and kind in _ATTACHABLE:
-                for r in mine:
-                    if _attachable(r, now):
-                        return r, False
+            if kind in REFINE_KINDS and (existing := _has_live_refine(mine)) is not None:
+                raise PageRunConflict(f"页面正在精修（{existing.run_id}）", code="refine_running")
+            if attach and kind in _ATTACHABLE and (found := _find_attachable(mine, now)) is not None:
+                return found, False
             row = _new_row(user_id=user_id, page_id=page_id,
                            n=1 + max((r.n for r in mine), default=0), kind=kind, origin=origin,
                            job=job, now=now)
@@ -263,11 +310,12 @@ class PgPageRunStore:
             return row, True
 
     def _set(self, sql: str, params: tuple) -> None:
-        with pinned.wiki_connection(self._pool) as conn:
+        with pinned.connection(self._pool) as conn:
             conn.execute(sql, params)
 
     def begin(self, run_id, at):
-        self._set("update page_run set began_at = %s where run_id = %s and began_at is null",
+        self._set("update page_run set began_at = %s where run_id = %s "
+                  "and began_at is null and discarded_at is null and status = 'writing'",
                   (at, run_id))
 
     def set_progress(self, run_id, progress):
@@ -275,29 +323,38 @@ class PgPageRunStore:
                   (Jsonb(progress), run_id))
 
     def finish(self, run_id, status, at, *, cost_usd=None, llm_calls=None, failure=None):
-        self._set("update page_run set status = %s, finished_at = %s, cost_usd = %s, "
-                  "llm_calls = %s, failure = %s where run_id = %s and status = 'writing'",
-                  (status, at, cost_usd, llm_calls, failure, run_id))
+        self._set(
+            "update page_run set status = %s, finished_at = %s, cost_usd = %s, llm_calls = %s, "
+            "failure = case when discarded_at is not null and failure is not null "
+            "then failure else %s end "
+            "where run_id = %s and status = 'writing' and (%s <> 'done' or discarded_at is null)",
+            (status, at, cost_usd, llm_calls, failure, run_id, status))
 
     def consume(self, run_id, at):
         self._set("update page_run set consumed_at = %s where run_id = %s", (at, run_id))
 
     def has_begun_before(self, user_id, page_id, n):
-        with self._pool.connection() as conn:
+        with pinned.connection(self._pool) as conn:
             row = conn.execute("select 1 from page_run where user_id = %s and page_id = %s "
                                "and n < %s and began_at is not null limit 1",
                                (user_id, page_id, n)).fetchone()
             return row is not None
 
-    def discard(self, run_id, at, *, queued_only=False, failure="cancelled"):
-        with pinned.wiki_connection(self._pool) as conn:
-            cur = conn.execute("update page_run set discarded_at = %s where run_id = %s "
-                               "and discarded_at is null" + (" and began_at is null"
-                                                              if queued_only else ""),
-                               (at, run_id))
-            if cur.rowcount == 0:
-                return False
-            # Record the stop reason before a fenced worker can race to finish the row.
-            conn.execute("update page_run set status = 'failed', finished_at = %s, failure = %s "
-                         "where run_id = %s and status = 'writing'", (at, failure, run_id))
-            return True
+    def discard(self, run_id, at, *, queued_only=False, failure="cancelled", finalize=True):
+        guard = " and began_at is null" if queued_only else ""
+        with pinned.connection(self._pool) as conn:
+            if finalize:
+                cur = conn.execute(
+                    "update page_run set discarded_at = %s, "
+                    "status = case when status = 'writing' then 'failed' else status end, "
+                    "finished_at = case when status = 'writing' then %s else finished_at end, "
+                    "failure = case when status = 'writing' then %s else failure end "
+                    f"where run_id = %s and discarded_at is null{guard}",
+                    (at, at, failure, run_id))
+            else:
+                cur = conn.execute(
+                    "update page_run set discarded_at = %s, "
+                    "failure = case when status = 'writing' then %s else failure end "
+                    f"where run_id = %s and discarded_at is null{guard}",
+                    (at, failure, run_id))
+            return cur.rowcount > 0

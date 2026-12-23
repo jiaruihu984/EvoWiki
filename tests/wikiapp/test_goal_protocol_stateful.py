@@ -9,7 +9,9 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_stat
 
 from evowiki.goals.blocks import Block
 from evowiki.runtime.llm_calls import CountingGateway
-from evowiki.wikiapp.goal import answer_check, create_goal_from_blocks, enter_region, stop_draft
+from evowiki.wikiapp.goal.blocks import create_goal_from_blocks
+from evowiki.wikiapp.goal.lifecycle import answer_check, stop_draft
+from evowiki.wikiapp.goal.planning import enter_region
 from evowiki.wikiapp.map_edits import edit_map
 from evowiki.wikiapp.repo import MemoryRepo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.state import replay
@@ -136,6 +138,13 @@ def test_goal_diagnosis_entry_and_edit_sequences():
                 assert len(self.repo.wiki_log("u1")) == before
                 coverage["entry_deduplicated"] += 1
 
+        def asked(self, block):
+            """An open diagnosis has a question on this block (or is about it)."""
+            state = self.repo.load("u1").state
+            return any(region == block or (region is None and any(
+                           r.pick is not None and r.pick.node == block for r in state.drafts[did].rounds))
+                       for did, region in self.drafts.items() if did not in self.closed)
+
         @rule(index=st.integers(0, 12), operation=st.sampled_from(["rename", "drop", "add", "reorder"]))
         def edit_blocks(self, index, operation):
             coverage[operation] += 1
@@ -147,8 +156,8 @@ def test_goal_diagnosis_entry_and_edit_sequences():
                 ops = [{"op": "rename", "id": key, "name": f"renamed{self.sequence}"}]
             elif operation == "drop":
                 ops = [{"op": "drop", "id": key}]
-                if key in self.expanded or len(self.roots) == 1:
-                    with pytest.raises(WikiConflict if key in self.expanded else WikiInvalid):
+                if self.asked(key) or key in self.expanded or len(self.roots) == 1:
+                    with pytest.raises(WikiConflict if self.asked(key) or key in self.expanded else WikiInvalid):
                         self.edit(ops)
                     return
             elif operation == "add":
@@ -174,7 +183,7 @@ def test_goal_diagnosis_entry_and_edit_sequences():
             if not self.undo:
                 return
             before, ops = self.undo[-1]
-            if any(op.op == "drop" and op.id in self.expanded for op in ops):
+            if any(op.op == "drop" and (op.id in self.expanded or self.asked(op.id)) for op in ops):
                 with pytest.raises(WikiConflict):
                     self.edit([op.model_dump(mode="json") for op in ops])
                 return

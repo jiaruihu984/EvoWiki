@@ -10,6 +10,7 @@ relicense third-party libraries, models, documents or user content.
   notices in the installed packages and the built bundle's legal comments.
   Obsidian itself is a separate product and is not redistributed by EvoWiki.
 - The plugin's direct runtime dependencies are Floating UI, eventsource-parser,
+  i18next (MIT, Copyright (c) i18next),
   Graphology and its layout packages, Sigma, SortableJS and WebCola (MIT),
   canvas-confetti (ISC), jsdiff (BSD-3-Clause), and DOMPurify
   (MPL-2.0 OR Apache-2.0). Their licenses remain separate from EvoWiki's MIT

@@ -15,18 +15,21 @@ from evowiki.deep.evoui.typed import QuizSpec
 from evowiki.goals.guardrails import DraftOutline
 from evowiki.llm.gateway import ProviderOutputError, _parse
 from evowiki.llm.models import LLMRequest
-from evowiki.llm.providers import (
+from evowiki.llm.providers.base import ProviderEmptyOutputError, ProviderRejectedError
+from evowiki.llm.providers.deepseek import DeepSeekProvider
+from evowiki.llm.providers.openai_family import (
     DEEPSEEK_BETA_BASE_URL,
     DEEPSEEK_STRICT_FORMATS,
-    DeepSeekProvider,
-    ProviderEmptyOutputError,
-    ProviderRejectedError,
     StrictSchemaError,
     deepseek_strict,
     deepseek_strict_schema,
 )
-from evowiki.view.naming import HubName
 from tests.llm.test_anthropic_output_schemas import output_schemas
+
+
+class HubName(BaseModel):
+    label_en: str
+    label_zh: str
 
 
 class QuestionOut(BaseModel):
@@ -124,7 +127,7 @@ def test_hub_name_request_body_is_exact_with_thinking_off():
     (url, body), = log
     assert url == DEEPSEEK_BETA_BASE_URL
     assert body == {
-        "model": "deepseek-v4-flash", "max_tokens": 64,
+        "model": "deepseek-v4-flash", "max_tokens": 64, "timeout": 60.0,
         "messages": [{"role": "system", "content": "SYS"},
                      {"role": "user", "content": "PROMPT\n\nGive your answer by calling the "
                                                  "`respond` tool exactly once: its arguments "
@@ -290,7 +293,7 @@ def test_a_400_in_strict_mode_is_rejected_and_never_falls_back():
 
 
 def test_a_400_without_strict_is_a_refused_request():
-    from evowiki.llm.providers import ProviderBadRequestError
+    from evowiki.llm.providers.base import ProviderBadRequestError
     client = FakeClient(_BadRequest())
     with pytest.raises(ProviderBadRequestError) as e:
         DeepSeekProvider(client=client, env={}).complete("deepseek-v4-pro", REQ, {})
@@ -380,7 +383,7 @@ def test_the_sdk_client_posts_to_the_beta_path(monkeypatch):
     httpd, seen = _serve(reply, "application/json")
     try:
         url = f"http://127.0.0.1:{httpd.server_address[1]}"
-        monkeypatch.setattr("evowiki.llm.providers.DEEPSEEK_BETA_BASE_URL", url + "/beta")
+        monkeypatch.setattr("evowiki.llm.providers.deepseek.DEEPSEEK_BETA_BASE_URL", url + "/beta")
         client = openai.OpenAI(api_key="local-test", base_url=url, max_retries=0)
         resp = DeepSeekProvider(client=client, env={}, strict=True, thinking=False).complete(
             "deepseek-v4-flash", REQ, HubName.model_json_schema())

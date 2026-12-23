@@ -1,6 +1,6 @@
-import { copyId, type Scene, type SceneGroup1, type SceneNode } from "../graph-page/scene";
+import { copyId, type Scene, type SceneGroup1, type SceneNode } from "../graph/scene";
 import { describe, expect, it } from "vitest";
-import { sceneGraph, zoomTitles, type Colors } from "../graph-page/sigma-cloud";
+import { sceneGraph, zoomTitles, type Colors } from "../graph/sigma-cloud";
 import type { GoalMapOut, MapNodeOut } from "../schema";
 import { draftMap } from "./learn-flow";
 import { learnScene } from "./learn-scene";
@@ -192,5 +192,13 @@ describe("学点新的's scene draws actual map nodes", () => {
     expect(replaced.l2.filter((g) => g.mapId === "fish")).toHaveLength(1);
     for (const [id, node] of scene.nodes) expect(replaced.nodes.get(id)).toEqual(node);
     expect(scene.nodes.get("existing")).toEqual(original);
+  });
+  it("marks the line to a parent block as visual and keeps real prerequisites unmarked", () => {
+    const draft = draftMap([{ key: "wq", name: "Water", scope: "" }]);
+    const child = (id: string, prereqs: string[]): MapNodeOut => ({ ...draft.nodes[0]!, id, name: id, kind: "concept", parent: "wq", scope: "", enter: "learn", prereqs });
+    const map = { ...draft, nodes: [...draft.nodes, child("a", []), child("b", ["a"])] };
+    const { scene } = learnScene(null, map, null, "Goal");
+    expect(scene.nodes.get("a")!.pre).toEqual([{ id: "wq", phrase: "", visual: true }]);
+    expect(scene.nodes.get("b")!.pre).toEqual([{ id: "wq", phrase: "", visual: true }, { id: "a", phrase: "" }]);
   });
 });

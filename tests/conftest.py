@@ -12,9 +12,6 @@ os.environ["PYTHON_DOTENV_DISABLED"] = "1"
 
 import pytest
 
-from evowiki.content.graph import ContentGraph
-from evowiki.content.io import load_graph, load_segments
-from evowiki.content.segments import SegmentIndex
 from tests.pg import ProcessDatabase, build_template, start_admin_url
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -80,25 +77,8 @@ def no_transient_retry(monkeypatch):
 
 
 @pytest.fixture
-def graph() -> ContentGraph:
-    return load_graph(FIXTURES / "seed_graph.json")
-
-
-@pytest.fixture
-def segments(graph: ContentGraph) -> SegmentIndex:
-    return load_segments(FIXTURES / "seed_segments.json", graph)
-
-
-@pytest.fixture
 def t0() -> datetime:
     return datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
-
-
-@pytest.fixture(scope="session")
-def dev():
-    from tests.fixtures.devcontent import build_dev_content
-
-    return build_dev_content()
 
 
 @pytest.fixture(scope="session")
@@ -150,38 +130,13 @@ def pool(app_db_url):
     p.close()
 
 
-# --- seed recorder (R1.1 fresh-population selection, scripts/r1_1_select_seeds.py) ---------
-# With EVOWIKI_SEED_RECORD=<path>, every seed passed to the CRN constructor (the single entry
-# point of learner and world seeds) during the test run is written to <path> as a JSON list.
-_RECORDED: set[int] = set()
-
-
 def pytest_sessionstart(session):
-    if not (Path(__file__).parent / "frozen_paths.json").exists():  # the public export has no research code
+    if not Path(__file__).with_name("frozen_paths.json").is_file():
         return
-    from tests.frozen_paths import changes
+    from tests.frozen_paths import MANIFEST, changes
 
-    if problem := changes():
+    if MANIFEST.is_file() and (problem := changes()):
         pytest.exit(problem, returncode=pytest.ExitCode.USAGE_ERROR)
-
-
-def pytest_configure(config):
-    if os.environ.get("EVOWIKI_SEED_RECORD"):
-        from evowiki.simulator.crn import CRN
-        init = CRN.__init__
-
-        def recording_init(self, seed, *args, **kwargs):
-            if isinstance(seed, int) and not isinstance(seed, bool):
-                _RECORDED.add(seed)
-            init(self, seed, *args, **kwargs)
-        CRN.__init__ = recording_init
-
-
-def pytest_unconfigure(config):
-    path = os.environ.get("EVOWIKI_SEED_RECORD")
-    if path:
-        Path(path).write_text(json.dumps(sorted(_RECORDED)), encoding="utf-8")
-
 
 
 # --- Chromium tests (`browser` marker) -----------------------------------------------------------
@@ -247,10 +202,10 @@ def _no_question(monkeypatch):
     """`goal_script.push_no_question`: the next diagnosis round on the latest Script ends at once
     (a done round with the decisions as they stand), so a test reaches the planned goal without
     answering. Any other round is the real KST pick."""
-    from evowiki.wikiapp import goal
+    from evowiki.wikiapp.goal import blocks, diagnosis, lifecycle, planning
     from tests.wikiapp import goal_script
     goal_script._ASKED.clear()
-    real = goal._probe
+    real = diagnosis._probe
 
     def probe(w, draft, m, rounds):
         r = real(w, draft, m, rounds)
@@ -262,7 +217,8 @@ def _no_question(monkeypatch):
             return r
         del queue[marks[0]]
         return r.model_copy(update={"pick": None, "done": True, "why": "（测试：不问）"})
-    monkeypatch.setattr(goal, "_probe", probe)
+    for mod in (blocks, diagnosis, lifecycle, planning):
+        monkeypatch.setattr(mod, "_probe", probe)
 
 
 @pytest.fixture

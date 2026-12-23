@@ -1,15 +1,16 @@
 /** Citation cards: hover/focus/tap interaction, shared by wiki notes and chat answers.
  * Interaction ideas reviewed in HarryLuoo/unfold (MIT); implementation uses EvoWiki's floatAt.
  */
+import { tr } from "../../i18n";
 import { MarkdownRenderChild, type MarkdownPostProcessorContext } from "obsidian";
 import { floatAt } from "../../ui/floating";
 import type { WikiConfig, WikiHttp } from "../api";
 import type { PageOut, SectionOut } from "../schema";
 import { NameBook } from "../names";
 import { toWikiNoteInput } from "../note-input";
-import { citationLinkText, normalizeBody, parseWikiFile, renderWikiBody, wikiBodyLayout, WIKI_START } from "./format";
+import { citationLinkText, comparableNoteBody, parseWikiFile, renderWikiBody, wikiBodyLayout, WIKI_START } from "./format";
 
-export type OriginalState = "opened" | "gone" | "failed";
+type OriginalState = "opened" | "gone" | "failed";
 export interface PreviewPassage {
   title: string; quote: string; deleted?: boolean;
   /** The printed page, e.g. 「p.2」, shown at the right of the title. */
@@ -18,7 +19,7 @@ export interface PreviewPassage {
   image?: () => Promise<Blob>;
 }
 export class PreviewError extends Error {
-  constructor(readonly deleted: boolean) { super(deleted ? "资料已删除" : "无法读取原件"); }
+  constructor(readonly deleted: boolean) { super(deleted ? tr("preview.deleted") : tr("preview.unreadable")); }
 }
 
 /** Lucide file-text, stroked in the card's muted colour (styles.css). */
@@ -94,7 +95,7 @@ export function bindCitationPreview(anchor: HTMLElement, passages: PreviewPassag
     closeCitationPreview();
     const box = doc.createElement("div");
     box.className = "evowiki-citation-preview"; box.id = `ew-citation-${++serial}`;
-    box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "引用原文");
+    box.setAttribute("role", "dialog"); box.setAttribute("aria-label", tr("preview.dialog"));
     card = box;
     active = { anchor, close };
     anchor.setAttribute("aria-expanded", "true"); anchor.setAttribute("aria-controls", box.id);
@@ -108,33 +109,33 @@ export function bindCitationPreview(anchor: HTMLElement, passages: PreviewPassag
       const status = doc.createElement("div"); status.className = "evowiki-citation-state";
       status.setAttribute("role", "status");
       part.append(head, quote, status); box.append(part);
-      if (passage.deleted) { status.textContent = "资料已删除"; continue; }
+      if (passage.deleted) { status.textContent = tr("preview.deleted"); continue; }
       if (passage.open) {
         const actions = doc.createElement("div"); actions.className = "evowiki-citation-actions";
-        const open = doc.createElement("button"); open.type = "button"; open.textContent = "打开原件";
+        const open = doc.createElement("button"); open.type = "button"; open.textContent = tr("preview.open");
         open.addEventListener("click", () => {
           open.disabled = true;
           void Promise.resolve().then(async () => await passage.open!()).then((result) => {
-            if (result === "gone") { status.textContent = "资料已删除"; open.remove(); }
-            else if (result === "failed") status.textContent = "无法读取原件";
+            if (result === "gone") { status.textContent = tr("preview.deleted"); open.remove(); }
+            else if (result === "failed") status.textContent = tr("preview.unreadable");
             else close();
-          }).catch(() => { status.textContent = "无法读取原件"; }).finally(() => { open.disabled = false; });
+          }).catch(() => { status.textContent = tr("preview.unreadable"); }).finally(() => { open.disabled = false; });
         });
         actions.append(open); part.append(actions);
       }
       if (passage.image) {
-        status.textContent = "正在读取原件…";
+        status.textContent = tr("preview.loading");
         void Promise.resolve().then(passage.image).then((blob) => {
           if (card !== box) return;
           const url = URL.createObjectURL(blob); urls.push(url);
-          const img = doc.createElement("img"); img.alt = passage.title + " 原文片段";
+          const img = doc.createElement("img"); img.alt = tr("preview.alt", { v0: passage.title });
           // The crop of the original replaces the extracted text; the text stays if the crop cannot be shown.
           img.addEventListener("load", () => { if (card === box) { status.textContent = ""; quote.hidden = true; } });
-          img.addEventListener("error", () => { img.remove(); status.textContent = "无法读取原件"; });
+          img.addEventListener("error", () => { img.remove(); status.textContent = tr("preview.unreadable"); });
           img.src = url; part.insertBefore(img, status);
         }).catch((error: unknown) => {
           if (card === box) {
-            status.textContent = error instanceof PreviewError ? error.message : "无法读取原件";
+            status.textContent = error instanceof PreviewError ? error.message : tr("preview.unreadable");
             if (error instanceof PreviewError && error.deleted) part.querySelector("button")?.remove();
           }
         });
@@ -175,8 +176,8 @@ export function bindCitationPreview(anchor: HTMLElement, passages: PreviewPassag
   };
 }
 
-export interface CitationAddress { pageId: string; sectionId: string; citationId: string; index: number }
-export interface CitationPreviewPort {
+interface CitationAddress { pageId: string; sectionId: string; citationId: string; index: number }
+interface CitationPreviewPort {
   image(address: CitationAddress): Promise<Blob>;
   open(sourceId: string, page: number): Promise<OriginalState>;
 }
@@ -253,18 +254,7 @@ export function citationPreviewPostProcessor(hub: PreviewHub, port: CitationPrev
       off(); off = () => {};
       if (!page) return;
       const input = { ...toWikiNoteInput(page, new NameBook()), diffText: null, collapsed: false };
-      const labels = new Map<string, string>();
-      for (const s of page.sections) for (const group of s.citations) {
-        const label = group.mark.slice(1, -1).split("｜")[0]!;
-        labels.set(label, label); labels.set(citationLinkText(label), label);
-      }
-      // Source deletion changes its link's presentation, while the section text version stays the same.
-      const comparable = (text: string): string => {
-        let value = text.replace(/\[\[[^\]\n|]+\|([^\]\n]+)\]\]/g,
-          (link: string, label: string) => labels.get(label) ?? link);
-        for (const [label, plain] of labels) value = value.replaceAll(label + "（已删除）", plain);
-        return normalizeBody(value);
-      };
+      const comparable = (text: string): string => comparableNoteBody(text, page.sections);
       const sectionsBody = comparable(renderWikiBody(input));
       const body = comparable(parsed.body);
       if (!sectionsBody || !body.endsWith(sectionsBody)) return;

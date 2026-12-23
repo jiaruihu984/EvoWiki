@@ -150,6 +150,11 @@ def _answer(events: list[AspectEvent], page_id: str, sid: str, answer_ref: str |
 
     def mine(o: Observation) -> bool:
         if answer_ref is not None:
+            # a page check / review answer must be this section's: an answer_ref of another
+            # page or section is never followed up here
+            if answer_ref.startswith(("check:", "review:")) and not (
+                    answer_ref == refs[0] or answer_ref.startswith(refs[1])):
+                return False
             return o.evidence_ref == answer_ref
         return o.evidence_ref == refs[0] or o.evidence_ref.startswith(refs[1])
 
@@ -181,11 +186,11 @@ def _block_label(note: AddNote | None, ref: str) -> str | None:
 
 def _teaching(state: WikiState, page_id: str, cell: str) -> tuple[PageRecord, OutlineSection] | None:
     """The prose section that teaches `cell`: on the answer's page first, then any organized page
-    in page order."""
+    in page order. Trashed pages never teach."""
     order = [page_id, *(p for p in state.pages if p != page_id)]
     for pid in order:
         rec = state.pages.get(pid)
-        if rec is None or rec.page is None:
+        if rec is None or rec.page is None or pid in state.trashed_pages:
             continue
         for s in rec.page.outline.sections:
             if s.role is not SectionRole.CHECK and cell in s.cells:
@@ -554,18 +559,35 @@ def _confidence(repo: Repo, snap: Snapshot, gw: CountingGateway | None, body: Ch
                             llm_calls=(gw.calls - calls0) if gw is not None else 0)
 
 
+CONFIRM_ANSWERED = "confirm_answered"
+COMMIT_TRIES = 3
+
+
 def confirm_answer(repo: Repo, gw: CountingGateway | None, user_id: str, followup_id: str,
                    choice: int, *, now: datetime, new_id: Ids,
                    shown: str | None = None) -> ConfirmAnswerOut:
     """Answer a confirmation question. 404 unknown follow-up (or an unclear one, which has no
-    question); 409 already answered; 422 no such option. Works without a gateway."""
+    question); 409 already answered (code CONFIRM_ANSWERED); 422 no such option. An unrelated save at the
+    same moment is no reason to lose the answer: it is read again and saved. Works without a gateway."""
+    for _ in range(COMMIT_TRIES - 1):
+        try:
+            return _confirm_answer(repo, gw, user_id, followup_id, choice, now=now, new_id=new_id, shown=shown)
+        except WikiConflict as exc:
+            if exc.error_code == CONFIRM_ANSWERED:
+                raise
+    return _confirm_answer(repo, gw, user_id, followup_id, choice, now=now, new_id=new_id, shown=shown)
+
+
+def _confirm_answer(repo: Repo, gw: CountingGateway | None, user_id: str, followup_id: str, choice: int, *,
+                    now: datetime, new_id: Ids, shown: str | None) -> ConfirmAnswerOut:
     snap = repo.load(user_id)
     state = snap.state
     f = state.followups.get(followup_id)
     if f is None or f.item is None or f.claim_event_id is None:
         raise LookupError(f"没有这道确认题：{followup_id}")
     if followup_id in state.followup_outcomes:
-        raise WikiConflict("这道确认题已经答过了")
+        raise WikiConflict("这道确认题已经答过了", code=CONFIRM_ANSWERED,
+                           public_message="This confirmation question has already been answered.")
     item = f.item
     if choice != IDK and not 0 <= choice < len(item.options):
         raise WikiInvalid(f"没有这个选项：{choice}")
@@ -579,7 +601,8 @@ def confirm_answer(repo: Repo, gw: CountingGateway | None, user_id: str, followu
     aspect.append(ResolveClaim(event_id=new_id("aev"), ts=now, claim_event_id=f.claim_event_id,
                                outcome=outcome))
     k_after = apply_in_memory(snap, aspect)
-    target = f.page_id if f.page_id in state.pages else state.current_page
+    target = (f.page_id if f.page_id in state.pages and f.page_id not in state.trashed_pages
+              else state.current_page)
     kc = k_changed(snap, k_after, target, gw, skip=None, now=now,
                    new_id=new_id, action=FOLLOWUP_ACTION)
     wiki = [*kc.wiki, _wev(new_id, now, FollowupResolved(followup_id=followup_id,

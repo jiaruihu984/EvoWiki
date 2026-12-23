@@ -1,4 +1,4 @@
-"""A revision from materials (materials phase 6 §7 D, deep@v18): the write prompt's 「按资料改」 block —
+"""A revision from materials (D, deep@v18): the write prompt's 「按资料改」 block —
 the rules (the page follows the materials; a material the writer thinks wrong is still followed, with
 a ⟦和资料不同：…；资料原话：「…」⟧ line; citations in the checked 〔名 p.N：「原文片段」〕 form) and the
 rebuild line, after the fenced 「资料」 block of `RefineInput.sources`. No LLM."""

@@ -69,9 +69,9 @@ def test_tail_and_digest_line():
 
 
 def test_goals_and_llm_share_one_token_estimator():
+    from evowiki import tokens
     from evowiki.goals import context
-    from evowiki.llm import providers
     from evowiki.tokens import estimate_tokens
 
-    assert context.estimate_tokens is estimate_tokens is providers.estimate_tokens
+    assert context.estimate_tokens is estimate_tokens is tokens.estimate_tokens
     assert estimate_tokens("abc") == 1       # rounded up overall, not floored

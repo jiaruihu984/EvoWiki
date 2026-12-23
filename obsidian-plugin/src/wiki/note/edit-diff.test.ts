@@ -44,7 +44,7 @@ describe("editSummary", () => {
     expect(editSummary(Array.from({ length: MAX_DIFF_LINES + 1 }, () => "x"), ["y"], layout)).toBe(WIKI_COPY.noteEditTooMany(MAX_DIFF_LINES + 1, 1));
   });
 
-  it("writtenFallback (no copy): the current render only when it is exactly what was written (R4.1)", () => {
+  it("writtenFallback (no copy): the current render only when it is exactly what was written", () => {
     const w = writtenFrom(INPUT);
     expect(writtenFallback(INPUT, w.hash)).toEqual(w);
     expect(writtenFallback({ ...INPUT, title: "x", sections: INPUT.sections.slice(1) }, w.hash)).toBeNull();
@@ -52,7 +52,7 @@ describe("editSummary", () => {
 });
 
 describe("sectionLabel / wikiBodyLayout", () => {
-  it("names like the feedback dialog (R3.2)", () => {
+  it("names like the feedback dialog", () => {
     expect(sectionLabel(sec("a", "organizer", "", "x"))).toBe("开篇");
     expect(sectionLabel(sec("a", "line", "均值", "x"))).toBe("一句话：均值");
     expect(sectionLabel(sec("a", "check", "", "x"))).toBe("确认题");

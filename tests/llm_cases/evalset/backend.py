@@ -69,7 +69,7 @@ def run_tool(tool, args, ctx: ToolContext, error_max: int) -> ToolResult:
 
 
 def install() -> None:
-    from evowiki.assistant import loop as assistant_loop
+    from evowiki.agent import loop as assistant_loop
     agent_loop.run_tool = run_tool
     assistant_loop.run_tool = run_tool
 

@@ -18,7 +18,7 @@ from evowiki.memory.recall import (
 from evowiki.memory.store import Episode, InMemoryMemoryStore, Item
 from evowiki.retrieval.embed import HashingEmbedder
 
-T = datetime(2026, 10, 27, 20, tzinfo=UTC)          # 2026-10-28 04:00 in Asia/Shanghai
+T = datetime(2026, 10, 27, 20, tzinfo=UTC)          # 04:00 in Asia/Shanghai
 E = HashingEmbedder()
 INFO = SessionInfo(session_id="s2", user_id="u1", page_id="p2", note_concept_id=None,
                    created_at=T)

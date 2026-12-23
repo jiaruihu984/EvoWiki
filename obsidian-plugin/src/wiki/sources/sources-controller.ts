@@ -4,6 +4,7 @@
  * nothing is sent offline, unconfigured or in the demo; materials are added in the assistant (chat attachments), not here;
  * deleting a source never deletes a vault file. A progress item updates the card in place (no redraw); only a source that ends redraws the section.
  */
+import { graphBus } from "../graph/bus";
 import { AbortedError, ApiError, OfflineError } from "../../api/errors";
 import { writeBlockedReason } from "../actions";
 import type { WikiApi } from "../api";
@@ -14,7 +15,7 @@ import type { SourceUi, WikiState } from "../state";
 import type { SourcePort } from "./ports";
 import { extOf, isSupportedName, KIND_EXT, SOURCES_COPY } from "./sources-copy";
 
-export interface SourcesHost {
+interface SourcesHost {
   api: WikiApi;
   get(): WikiState;
   patch(p: Partial<WikiState>): void;
@@ -25,6 +26,10 @@ export interface SourcesHost {
   /** Conn-tracked, like WikiController.call. */
   call<T>(f: () => Promise<T>): Promise<T>;
   disposed(): boolean;
+  /** True only while this controller still belongs to the active account identity and generation. */
+  sameIdentity?(): boolean;
+  /** Optional dynamic account identity key (server + user + gen) for callers that do not bind `sameIdentity`. */
+  identity?(): string | null;
   /** The vault side; null = no vault (the demo, tests that do not need it). */
   port: SourcePort | null;
 }
@@ -36,7 +41,7 @@ export interface SourceUpdate { status: SourceStatus; progress: SourceProgress |
 const MAX_SAVE_BYTES = 50 * 1024 * 1024;
 
 /** The server's own user-facing sentence for a refused upload / rename (413 / 415 / 422), else the shared error text. */
-export function sourceErrorText(e: unknown): string {
+function sourceErrorText(e: unknown): string {
   if (e instanceof ApiError && (e.status === 413 || e.status === 415 || e.status === 422) && e.detail.trim() !== "") return e.detail;
   return errorText(e);
 }
@@ -53,8 +58,9 @@ export class SourceBlocked extends Error {}
 /** While a material's 真题 are still being found (state extracting) and 参数 is shown, its summary is read again this often. */
 export const EXAM_POLL_MS = 5000;
 
-/** How often a watched source's stream is reconnected while the server still says it is being read (reset by any event). */
+/** Maximum consecutive reconnects without real progress, shared by the card and the list. */
 const REFOLLOWS = 2;
+interface Reconnects { used: number; high: Map<string, number> }
 
 const refusesFile = (cause: unknown): boolean =>
   cause === undefined || (cause instanceof ApiError && (cause.status === 413 || cause.status === 415 || cause.status === 422));
@@ -70,8 +76,6 @@ export class SourcesController {
   private readonly pending = new Set<string>();
   /** Listeners outside 参数 by source id (watch()): told by the one progress stream follow() runs. */
   private readonly watchers = new Map<string, Set<(u: SourceUpdate) => void>>();
-  /** Reconnects used per watched source since its last event (at most REFOLLOWS). */
-  private readonly refollows = new Map<string, number>();
   /** The vault copy a download made, by source id (open again reuses it instead of writing "(2)"). */
   private readonly downloaded = new Map<string, string>();
   /** Sources keepOriginal already tried this session. */
@@ -82,6 +86,13 @@ export class SourcesController {
   private examSeq = 0;
 
   constructor(private readonly h: SourcesHost) {}
+
+  private isAlive(startIdentity?: string | null): boolean {
+    if (this.h.disposed()) return false;
+    if (this.h.sameIdentity && !this.h.sameIdentity()) return false;
+    if (startIdentity !== undefined && this.h.identity && this.h.identity() !== startIdentity) return false;
+    return true;
+  }
 
   // ---------------- reading ----------------
 
@@ -194,7 +205,7 @@ export class SourcesController {
    * Follows a source being read: progress items update its card in place, the end redraws it. One stream per source;
    * watch() listeners hear the same stream. `force`: start it although 参数 was left (a watcher needs it).
    */
-  follow(id: string, force = false): void {
+  follow(id: string, force = false, retry: Reconnects = { used: 0, high: new Map() }): void {
     if (this.h.disposed() || (this.left && !force) || this.follows.has(id)) return;
     const ctl = new AbortController();
     this.follows.set(id, ctl);
@@ -202,8 +213,13 @@ export class SourcesController {
     let status: SourceStatus = "reading";
     const on = (ev: SourceEvent): void => {
       if (ctl.signal.aborted || this.h.disposed()) return;
-      this.refollows.delete(id); // the stream works: a later loss starts a fresh budget
       if (ev.event === "progress") {
+        // A reconnect can replay the entire stream, including earlier stages.
+        const { stage, done } = ev.data;
+        if (done > (retry.high.get(stage) ?? -1)) {
+          retry.high.set(stage, done);
+          retry.used = 0;
+        }
         // once usable the card says 读好了 and a finished step (74/74 段) is no chapter count; done gives the count
         if (status === "reading" || ev.data.done < ev.data.total) this.h.progress({ ...this.h.get().sourceProgress, [id]: ev.data });
         this.tell(id, { status, progress: ev.data, error: null });
@@ -236,15 +252,18 @@ export class SourcesController {
       }
     };
     void this.h.api.followSource(id, on, { signal: ctl.signal }).then(() => {
-      if (this.follows.get(id) === ctl) this.follows.delete(id);
-      // The stream closed with no end item: read the truth once instead of leaving a card reading forever.
-      if (!ended && !ctl.signal.aborted && !this.h.disposed()) void this.resync(id);
+      if (!ended && !ctl.signal.aborted && !this.h.disposed()) void this.resync(id, ctl, retry);
     }, (e: unknown) => {
-      if (this.follows.get(id) === ctl) this.follows.delete(id);
-      if (ctl.signal.aborted || e instanceof AbortedError || this.h.disposed()) return;
-      this.note(id, SOURCES_COPY.readFailedShort, "progress");
-      // A watcher cannot press 重试: read the truth once for it.
-      if (this.watchers.has(id)) void this.resync(id);
+      if (this.follows.get(id) !== ctl) return;
+      if (ctl.signal.aborted || e instanceof AbortedError || this.h.disposed()) {
+        this.follows.delete(id);
+        return;
+      }
+      if (this.watchers.has(id)) void this.resync(id, ctl, retry);
+      else {
+        this.follows.delete(id);
+        this.note(id, SOURCES_COPY.readFailedShort, "progress");
+      }
     });
   }
 
@@ -254,13 +273,18 @@ export class SourcesController {
 
   /** 重试 on a failed import: it runs again and its card follows it. A refusal says so on the card. */
   async retryImport(id: string): Promise<void> {
+    if (this.h.disposed() || this.pending.has(id)) return;
+    this.pending.add(id);
     this.note(id, null);
     try {
       const out = await this.h.call(() => this.h.api.retrySource(id));
+      if (this.h.disposed()) return;
       this.replace(id, () => out);
       this.follow(id);
     } catch (e) {
-      this.note(id, e instanceof ApiError && e.detail.trim() !== "" ? e.detail : SOURCES_COPY.retryFailed);
+      if (!this.h.disposed()) this.note(id, e instanceof ApiError && e.detail.trim() !== "" ? e.detail : SOURCES_COPY.retryFailed);
+    } finally {
+      this.pending.delete(id);
     }
   }
 
@@ -268,7 +292,7 @@ export class SourcesController {
   async retryExam(id: string): Promise<void> {
     const use = this.list().find((s) => s.id === id)?.uses.find((u) => u.use === "exam");
     const exam = this.h.get().sourceExam[id];
-    if (!use || exam?.state !== "failed" || this.pending.has(id)) return;
+    if (!use || exam === undefined || (exam.state !== "failed" && exam.pending <= 0) || this.pending.has(id)) return;
     const blocked = this.blocked();
     if (blocked !== null) { this.h.notice(blocked); return; }
     this.pending.add(id);
@@ -293,31 +317,48 @@ export class SourcesController {
   retryFollow(id: string): void {
     if (this.h.get().sourceUi.notes[id]?.retry === "exam") { void this.loadExams(); return; }
     this.note(id, null);
-    void this.resync(id);
+    this.follows.get(id)?.abort();
+    const ctl = new AbortController();
+    this.follows.set(id, ctl);
+    void this.resync(id, ctl);
   }
 
-  /** Re-reads the list; a source still reading is followed again; a watcher hears how it ended. */
-  private async resync(id: string): Promise<void> {
+  /** Keep the same abort handle through the list read and backoff, so deletion cancels both. */
+  private async resync(id: string, ctl: AbortController, retry?: Reconnects): Promise<void> {
+    const seq = ++this.seq;
     try {
       const value = await this.h.call(() => this.h.api.listSources());
-      if (this.h.disposed()) return;
-      this.h.patch({ sources: { kind: "ready", value } });
-      void this.loadExams();
-      const s = value.find((x) => x.id === id);
-      if (s?.status === "reading") {
-        if (!this.watchers.has(id)) { this.follow(id); return; }
-        // A watched stream that keeps breaking while the server says "reading": reconnect at most REFOLLOWS times.
-        const used = this.refollows.get(id) ?? 0;
-        if (used >= REFOLLOWS) {
-          this.refollows.delete(id);
-          this.tell(id, { status: "failed", progress: null, error: SOURCES_COPY.streamLost });
-          return;
-        }
-        this.refollows.set(id, used + 1);
-        this.follow(id, true);
-      } else this.tell(id, s ? { status: s.status, progress: s.progress, error: s.error } : { status: "failed", progress: null, error: SOURCES_COPY.streamLost });
+      if (ctl.signal.aborted || this.h.disposed()) return;
+      if (seq === this.seq) {
+        this.h.patch({ sources: { kind: "ready", value } });
+        void this.loadExams();
+      }
+      // A rename, upload or another list read may have overtaken this response.
+      const s = this.list().find((x) => x.id === id);
+      if (s?.status !== "reading") {
+        this.follows.delete(id);
+        this.tell(id, s ? { status: s.status, progress: s.progress, error: s.error }
+          : { status: "failed", progress: null, error: SOURCES_COPY.streamLost });
+        return;
+      }
+      if (retry && retry.used >= REFOLLOWS) {
+        this.follows.delete(id);
+        this.note(id, SOURCES_COPY.readFailedShort, "progress");
+        this.tell(id, { status: "failed", progress: null, error: SOURCES_COPY.streamLost });
+        return;
+      }
+      const reconnect = (): void => {
+        if (ctl.signal.aborted || this.h.disposed()) return;
+        this.follows.delete(id);
+        this.follow(id, this.watchers.has(id), retry);
+      };
+      if (!retry) { reconnect(); return; } // explicit retry
+      const timer = window.setTimeout(reconnect, 200 * 2 ** retry.used);
+      retry.used++;
+      ctl.signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
     } catch {
-      if (this.h.disposed()) return;
+      if (ctl.signal.aborted || this.h.disposed()) return;
+      this.follows.delete(id);
       this.note(id, SOURCES_COPY.readFailedShort, "progress");
       this.tell(id, { status: "failed", progress: null, error: SOURCES_COPY.streamLost });
     }
@@ -355,6 +396,8 @@ export class SourcesController {
    */
   private async addFile(f: File, refuse: (text: string, cause?: unknown) => void): Promise<SourceOut | null> {
     if (!isSupportedName(f.name)) { refuse(SOURCES_COPY.unsupported(f.name)); return null; }
+    // over the server's 50 MB: refused before the file is read into memory and uploaded
+    if (f.size > MAX_SAVE_BYTES) { refuse(SOURCES_COPY.tooBig(f.name)); return null; }
     let data: ArrayBuffer;
     try { data = await f.arrayBuffer(); } catch { refuse(SOURCES_COPY.readFailed(f.name)); return null; }
     const port = this.h.port;
@@ -409,9 +452,8 @@ export class SourcesController {
     this.follow(id, true);
     return () => {
       set.delete(on);
-      if (set.size > 0) return;
+      if (set.size > 0 || this.watchers.get(id) !== set) return;
       this.watchers.delete(id);
-      this.refollows.delete(id);
       if (this.left) { this.follows.get(id)?.abort(); this.follows.delete(id); }
     };
   }
@@ -477,7 +519,12 @@ export class SourcesController {
       this.follows.delete(id);
       const progress = Object.fromEntries(Object.entries(this.h.get().sourceProgress).filter(([k]) => k !== id));
       this.setList(this.list().filter((x) => x.id !== id), { sourceProgress: progress, sourceUi: { ...this.h.get().sourceUi, confirm: null } });
-      this.h.notice(SOURCES_COPY.deleted(s?.title ?? ""));
+      const deleted = SOURCES_COPY.deleted(s?.title ?? "");
+      const listeners = this.watchers.get(id);
+      this.watchers.delete(id);
+      for (const on of [...(listeners ?? [])]) on({ status: "failed", progress: null, error: deleted });
+      this.h.notice(deleted);
+      graphBus.emit();        // the graph and 学点新的 drew this material's points: they read again
     } catch (e) {
       if (!this.h.disposed()) this.h.notice(errorText(e));
     } finally {
@@ -490,6 +537,8 @@ export class SourcesController {
    * (the server keeps it). A link origin opens in the browser.
    */
   async open(id: string): Promise<void> {
+    const startIdentity = this.h.identity?.();
+    if (!this.isAlive(startIdentity)) return;
     const s = this.list().find((x) => x.id === id);
     const port = this.h.port;
     if (s === undefined) return;
@@ -497,30 +546,43 @@ export class SourcesController {
     if (this.h.get().demo) { this.h.notice(SOURCES_COPY.openDemo); return; }
     if (port === null) { this.h.notice(SOURCES_COPY.openFailed(s.title)); return; }
     const origin = s.origin;
-    if (origin !== null && /^https?:\/\//i.test(origin)) { window.open(origin, "_blank", "noopener"); return; }
+    if (origin !== null && /^https?:\/\//i.test(origin)) {
+      if (!this.isAlive(startIdentity)) return;
+      window.open(origin, "_blank", "noopener");
+      return;
+    }
     const tryOpen = async (path: string): Promise<boolean> => {
+      if (!this.isAlive(startIdentity)) return false;
       try { return port.exists(path) && await port.openFile(path); } catch { return false; }
     };
     if (origin !== null && await tryOpen(origin)) return;
+    if (!this.isAlive(startIdentity)) return;
     const again = this.downloaded.get(id);
     if (again !== undefined && await tryOpen(again)) return;
+    if (!this.isAlive(startIdentity)) return;
     try {
-      const path = await this.saveOriginal(s, port);
-      if (!(await tryOpen(path))) this.h.notice(SOURCES_COPY.openFailed(s.title));
+      const path = await this.saveOriginal(s, port, startIdentity);
+      if (!this.isAlive(startIdentity)) return;
+      if (!(await tryOpen(path)) && this.isAlive(startIdentity)) this.h.notice(SOURCES_COPY.openFailed(s.title));
     } catch (e) {
+      if (!this.isAlive(startIdentity)) return;
       this.h.notice(e instanceof ApiError ? errorText(e) : SOURCES_COPY.openFailed(s.title));
     }
   }
 
   /** The original downloaded once into `<notes>/资料/`; the server then knows the path, so citations can link to it. */
-  private async saveOriginal(s: Pick<SourceOut, "id" | "title" | "kind">, port: SourcePort): Promise<string> {
+  private async saveOriginal(s: Pick<SourceOut, "id" | "title" | "kind">, port: SourcePort, startIdentity?: string | null): Promise<string> {
     const data = await this.h.call(() => this.h.api.sourceFile(s.id));
+    if (!this.isAlive(startIdentity)) throw new Error("superseded");
     if (data.byteLength > MAX_SAVE_BYTES) throw new Error("too large for a vault copy");
     const name = hasExt(s.title) ? s.title : `${s.title}.${KIND_EXT[s.kind]}`;
     const path = await port.originalPath(name);
+    if (!this.isAlive(startIdentity)) throw new Error("superseded");
     await port.writeOriginal(path, data);
+    if (!this.isAlive(startIdentity)) throw new Error("superseded");
     this.downloaded.set(s.id, path);
     await this.h.call(() => this.h.api.setSourceOrigin(s.id, path));
+    if (!this.isAlive(startIdentity)) throw new Error("superseded");
     return path;
   }
 
@@ -529,25 +591,36 @@ export class SourcesController {
    * Reads the source itself: a chat attachment need not be in the list 资料 shows.
    */
   async openAt(id: string, page: number): Promise<"opened" | "gone" | "failed"> {
+    const startIdentity = this.h.identity?.();
+    if (!this.isAlive(startIdentity)) return "failed";
     if (this.h.get().demo) { this.h.notice(SOURCES_COPY.openDemo); return "opened"; }
     const port = this.h.port;
     let s: SourceDetail;
     try {
       s = await this.h.call(() => this.h.api.getSource(id));
     } catch (e) {
+      if (!this.isAlive(startIdentity)) return "failed";
       if (e instanceof ApiError && e.status === 404) { this.h.notice(SOURCES_COPY.citedGone); return "gone"; }
       this.h.notice(e instanceof ApiError ? errorText(e) : SOURCES_COPY.openFailed(id));
       return "failed";
     }
+    if (!this.isAlive(startIdentity)) return "failed";
     if (port === null) { this.h.notice(SOURCES_COPY.openFailed(s.title)); return "failed"; }
-    if (s.origin !== null && /^https?:\/\//i.test(s.origin)) { window.open(s.origin, "_blank", "noopener"); return "opened"; }
+    if (s.origin !== null && /^https?:\/\//i.test(s.origin)) {
+      if (!this.isAlive(startIdentity)) return "failed";
+      window.open(s.origin, "_blank", "noopener");
+      return "opened";
+    }
     try {
       const known = [s.origin, this.downloaded.get(id)].find((p): p is string => typeof p === "string" && port.exists(p));
-      const path = known ?? await this.saveOriginal(s, port);
+      const path = known ?? await this.saveOriginal(s, port, startIdentity);
+      if (!this.isAlive(startIdentity)) return "failed";
       if (await port.openFile(path, page)) return "opened";
     } catch (e) {
+      if (!this.isAlive(startIdentity)) return "failed";
       if (e instanceof ApiError) { this.h.notice(errorText(e)); return "failed"; }
     }
+    if (!this.isAlive(startIdentity)) return "failed";
     this.h.notice(SOURCES_COPY.openFailed(s.title));
     return "failed";
   }

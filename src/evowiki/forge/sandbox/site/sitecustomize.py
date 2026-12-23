@@ -9,6 +9,7 @@ answers or changing what grades it. It is not a security boundary (PEP 578 says 
 alias and a superuser on the test Postgres can get past it. Hard isolation needs a second Windows account, which is
 the user's call."""
 
+import ipaddress
 import os
 import sys
 from pathlib import Path
@@ -21,10 +22,25 @@ WRITE_ROOTS_ENV = "EVOWIKI_FORGE_WRITE_ROOTS"
 _READ_EVENTS = frozenset({"open", "os.listdir", "os.scandir", "os.stat", "_winapi.CreateFile"})
 _MOVE_EVENTS = frozenset({"os.rename", "os.link", "os.symlink", "shutil.copyfile", "shutil.move"})
 _REMOVE_EVENTS = frozenset({"os.remove", "os.rmdir", "os.truncate", "shutil.rmtree"})
-_LOCAL = ("127.", "::1", "localhost", "0.0.0.0")
 _PROGRAMS = frozenset({"python", "python3", "pythonw", "git", "ruff", "psql", "pg_ctl", "pg_dump", "pg_dumpall",
                        "pg_restore", "pg_isready", "createdb", "dropdb", "initdb", "postgres"})
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+
+
+def _is_loopback_host(host: object) -> bool:
+    if isinstance(host, bytes):
+        host = host.decode("ascii", errors="replace")
+    if not isinstance(host, str):
+        return False
+    h = host.strip().lower()
+    if h.startswith("[") and h.endswith("]"):
+        h = h[1:-1]
+    if h == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False
 
 
 def _install() -> None:
@@ -40,7 +56,8 @@ def _install() -> None:
             return False
         text = fsdecode(path)
         full = normcase(abspath(text))
-        return full == sealed or full.startswith(sealed + sep) or basename(text).startswith(".env")
+        return (full == sealed or full.startswith(sealed + sep)
+                or basename(normcase(full)).rstrip(". ").lower().startswith(".env"))
 
     def outside(path: object) -> bool:
         """A write here leaves the worktree and the temp folder (no roots given: nothing is confined)."""
@@ -102,11 +119,11 @@ def _install() -> None:
         elif event in ("socket.connect", "socket.sendto") and len(args) > 1:
             addr = args[1]
             host = addr[0] if isinstance(addr, tuple) else addr
-            if not str(host).startswith(_LOCAL):
+            if not _is_loopback_host(host):
                 raise PermissionError(f"forge: no network here: {host}")
         elif event in ("socket.getaddrinfo", "socket.gethostbyname") and args:
-            host = args[0].decode() if isinstance(args[0], bytes) else args[0]
-            if host and not str(host).startswith(_LOCAL):
+            host = args[0]
+            if host not in (None, "", b"") and not _is_loopback_host(host):
                 raise PermissionError(f"forge: no network here: {host}")
     sys.addaudithook(hook)
 

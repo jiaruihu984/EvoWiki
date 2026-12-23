@@ -1,4 +1,4 @@
-"""Planning progress events (assistant-actions Task 9; one pass since stage 4, the writer plans in
+"""Planning progress events (assistant-actions; one pass since stage 4, the writer plans in
 its own loop): `planning{pass:1}` → `outline` → sections, written from the workflow body;
 `GET /wiki/writes` shows `planning` + `pass` until the outline is out."""
 

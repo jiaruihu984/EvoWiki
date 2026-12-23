@@ -1,13 +1,13 @@
 import { localizedText, tr } from "../../i18n";
 /**
- * 「生成中」 in the file tree (Task 13, spec §5): while a page streams, its file's row in Obsidian's file explorer gets the
+ * 「生成中」 in the file tree: while a page streams, its file's row in Obsidian's file explorer gets the
  * class `ew-writing` and a text span 「生成中」 (the demo's `.item.wr` + `span.ws`, 11px, text only). The file explorer is not
  * an official API: the rows are found by `.nav-file-title[data-path]` and the marks are put back when Obsidian redraws the
  * tree. A row that is not in the DOM (folder collapsed, explorer closed) just has no mark; the page's own header shows
  * 「生成中」 from the file's frontmatter then (note-page/header.ts). Nothing here writes to the vault.
  */
-export const WRITING_CLASS = "ew-writing";
-export const WRITING_MARK_CLASS = "ew-writing-mark";
+const WRITING_CLASS = "ew-writing";
+const WRITING_MARK_CLASS = "ew-writing-mark";
 
 const ROW = ".nav-file-title";
 /** A change inside the file tree, or rows added (a folder opened, the explorer drawn again). */

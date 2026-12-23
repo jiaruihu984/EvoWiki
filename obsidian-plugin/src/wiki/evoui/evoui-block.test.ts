@@ -3,7 +3,7 @@ import { resetTrustForTests } from "../run-offer";
 import { OfflineError } from "../../api/errors";
 import { setup } from "../controller-test-kit";
 import { WIKI_COPY } from "../copy";
-import { EmbedHub } from "../embed/embed-block";
+import { EmbedHub } from "./hub";
 import { useTransportForTests, resetFramesForTests } from "./frame-host";
 import { inlineTransport } from "./frame/inline-transport";
 import { EXAMPLES, fence, SONNET } from "./evoui-fixtures";

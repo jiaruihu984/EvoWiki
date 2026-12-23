@@ -145,7 +145,7 @@ def test_a_lost_rsi_run_is_enqueued_again_by_the_sweep(db_url, pool, clock):
 
 
 def test_a_gate_error_records_a_failed_run_not_a_handed_off_rejection(db_url, pool, clock):
-    """Live 2026-10-20: the Gate judge's request was an HTTP 400. The cycle ran, but its track B
+    """Live: the Gate judge's request was an HTTP 400. The cycle ran, but its track B
     round is an error: the trigger is failed with the error line and the rsi run is `failed`
     (failure streak), not `ok` / handed_off as if the patch had been rejected."""
     err = {"status": "ran", "a": "no_cluster", "patch_ids": [],

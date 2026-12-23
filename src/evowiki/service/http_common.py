@@ -4,6 +4,7 @@ flow call."""
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from evowiki.deep.evoui.contracts import APP_CDN_ALLOWLIST
 from evowiki.deep.render import ASSET_CSP
 from evowiki.runtime.llm_calls import (
     LLM_FAILED_DETAIL,
@@ -15,6 +16,17 @@ from evowiki.runtime.llm_calls import (
 
 ASSET_HEADERS = {"Content-Security-Policy": ASSET_CSP, "X-Content-Type-Options": "nosniff",
                  "Referrer-Policy": "no-referrer", "Cache-Control": "private, max-age=3600"}
+
+
+def app_headers(html: str) -> dict[str, str]:
+    """Only the app's declared, trusted origins may load scripts, styles and fonts."""
+    html = html.lower()
+    cdns = " ".join(url for url in APP_CDN_ALLOWLIST if url in html)
+    csp = ASSET_CSP + "; frame-src about:"
+    if cdns:
+        for directive in ("script-src", "style-src", "font-src"):
+            csp = csp.replace(directive, f"{directive} {cdns}")
+    return {**ASSET_HEADERS, "Content-Security-Policy": csp}
 
 
 @contextmanager

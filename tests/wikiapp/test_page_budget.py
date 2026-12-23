@@ -1,4 +1,4 @@
-"""「每页最多花」 covers the whole page job (D26): one budget made by `write_page`, handed to the
+"""「每页最多花」 covers the whole page job: one budget made by `write_page`, handed to the
 writer, whose plan_page and write turns all count against it; no limit = unchanged."""
 import pytest
 
@@ -65,7 +65,7 @@ def set_limit(repo, limit):
 
 @pytest.mark.parametrize("limit", [None, 1.0])
 def test_the_page_budget_is_the_writers_and_covers_the_whole_job(env, limit):  # noqa: F811
-    """Stage 4: no runtime call before the writer (it plans in its own loop), so the writer starts
+    """no runtime call before the writer (it plans in its own loop), so the writer starts
     on an untouched budget and the page's cost is what it spent."""
     repo, s, _ = env
     pid = page1(env)

@@ -1,4 +1,4 @@
-"""The compaction summary (compact@v7, the product specification):
+"""The compaction summary (compact@v7):
 two sets of data from one structured call.
 
 - `handoff`: for the next turns' model only — background and explanations, decisions and why,
@@ -48,7 +48,7 @@ LIST_MAX = 20
 
 
 class Handoff(BaseModel):
-    """No field for what waits or is under way (user ruling 2026-11-04): a card's state is read each
+    """No field for what waits or is under way: a card's state is read each
     turn (assistant.turn_skills' ops line, which says it overrides the summary). A stored summary's
     or a reply's old `pending` is ignored."""
 

@@ -1,4 +1,4 @@
-"""The writer's typed tool schemas (fix/writer-typed-configs, live run 2026-10-28 on pg_nothink_0002):
+"""The writer's typed tool schemas (fix/writer-typed-configs, live run on pg_nothink_0002):
 place_component's `config` is each library component's own config_schema (as JSON Schema, a branch
 per component titled with its id), finish's `self_check[].rule` an enum of the run's rule ids. No
 LLM: the tool schemas are checked with a JSON Schema validator, the tools run on a workspace."""
@@ -13,7 +13,7 @@ from evowiki.deep.components import ConfigInvalid, validate_config
 from evowiki.deep.contracts import LibraryComponent, RefinePlan
 from evowiki.deep.library_seed import load_seed
 from evowiki.deep.tools import FinishTool, PlaceComponentTool, Workspace, check_rules
-from evowiki.llm.providers import deepseek_strict_schema
+from evowiki.llm.providers.openai_family import deepseek_strict_schema
 from evowiki.teach.contracts import TeachingSpec
 from evowiki.teach.default_spec import default_spec
 
@@ -122,10 +122,10 @@ def test_finish_rule_is_an_enum_of_the_runs_rules():
 
 
 def test_the_enum_follows_the_spec():
-    """Built from `check_rules(teaching)`, never a fixed list: a spec with other items gets them."""
+    """Built from `check_rules(teaching)`, never a fixed list: his own rules are in it, the defaults not."""
     base = default_spec()
-    item = base.items[0].model_copy(update={"item_id": "g_mine", "text": "我的规则"})
-    spec = TeachingSpec(version=base.version + 1, items=(item,))
+    item = base.items[0].model_copy(update={"item_id": "g_mine", "text": "我的规则", "authority": "user"})
+    spec = TeachingSpec(version=base.version + 1, items=(item, base.items[1]))
     enum = rule_node(finish_tool(check_rules(spec)))["enum"]
     assert "g_mine" in enum and base.items[1].item_id not in enum
 

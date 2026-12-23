@@ -1,5 +1,4 @@
-"""A K change that leaves a conflict goes to the page writer only (skill design A7 item 5, user
-ruling 2026-10-28; the goals.patch model step is gone): the K-change pass makes no model call, the
+"""A K change that leaves a conflict goes to the page writer only (skill design A7 item 5; the goals.patch model step is gone): the K-change pass makes no model call, the
 section that can fix the conflict waits for the writer (`patch_pending`), and the writer's scoped
 round (trigger "patch") rewrites that one section with the conflict as its instruction — the other
 sections keep their text, and the conflict is cleared once fixed. Real DeepService and page writer

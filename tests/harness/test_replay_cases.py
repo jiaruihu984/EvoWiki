@@ -1,4 +1,4 @@
-"""The forge replay child's entries `deep.refine` / `assistant.turn` (harness 3b, Task 8): a case
+"""The forge replay child's entries `deep.refine` / `assistant.turn` (harness 3b): a case
 encoded in the parent replays in the child to the same text as the in-process replay, with every
 model call through the child's `converse` and no database. Scripted converses only."""
 
@@ -29,9 +29,9 @@ from evowiki.harness.replay_cases import (
     deep_refine,
     encode_assistant_case,
     encode_deep_case,
+    known_keys_pack,
     parent_converse,
     restore,
-    strip_h10,
 )
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, ToolDef
 from evowiki.llm.gateway import Gateway
@@ -117,7 +117,7 @@ class World:
                            clock=lambda: NOW, new_id=self.ids, library=library())
 
     def in_process(self, ds: DeepScript):
-        return replay(self.case, PackDiff(), base_pack=strip_h10(PACK), base_spec=self.spec,
+        return replay(self.case, PackDiff(), base_pack=known_keys_pack(PACK), base_spec=self.spec,
                       deps=ReplayDeps(deep=self.service(ds), repo=self.repo))
 
     def encoded(self) -> dict:
@@ -165,7 +165,7 @@ def test_the_case_carries_the_pack_without_h10_and_the_logs_up_to_the_snapshot(w
     assert case["infer"] and case["spec"]["version"] == world.spec.version
     assert [c["component_id"] for c in case["library"]] == ["pair-demo"]
     assert "domain" not in case                                 # KEEP_DOMAIN: the stored one
-    assert strip_h10(PACK).values == {"H1.write": H1} and strip_h10(PACK).version == 4
+    assert known_keys_pack(PACK).values == {"H1.write": H1} and known_keys_pack(PACK).version == 4
 
 
 def test_later_events_are_not_shipped(world):
@@ -230,7 +230,7 @@ def test_a_page_with_materials_is_not_encodable(world):
 def test_hook_steps_on_any_tier_go_to_the_parent_with_their_own_purpose(world):
     """An H9 delegate step on the fast tier: the child has one route (P10), so it asks the
     parent, purpose `hook.deep.before_write` (one of the entry's allowed purposes)."""
-    step = {"at": "deep.before_write", "kind": "delegate", "tier": "fast", "tools": [],
+    step = {"at": "deep.before_write", "kind": "delegate", "area": "background", "tools": [],
             "instruction": "先读一下这一页的格子", "output_to": "context.notes",
             "max_tool_calls": 0}
     pack = HarnessPack(1, {"H9.deep.before_write": [step]})
@@ -366,7 +366,7 @@ def relabelled(conv):
 
 
 def test_the_writes_reach_the_provider_through_the_chat_path(world):
-    """Stage 4: no deep.plan JSON call any more — plan_page is the first write turn."""
+    """no deep.plan JSON call any more — plan_page is the first write turn."""
     ds = DeepScript().plan().write(*simple_round())
     ref = world.in_process(ds)
     n = len(ds.requests)
@@ -510,7 +510,7 @@ def test_a_postgres_case_replays_like_the_in_process_replay(pool):
     svc = DeepService(repo=repo, jobs=PgJobStore(pool), assets=PgAssetStore(pool),
                       specs=WikiSpecSource(repo), checker=FakeChecker(), llm=ds.llm(),
                       clock=lambda: NOW, new_id=ids, library=library())
-    ref = replay(case, PackDiff(), base_pack=strip_h10(PACK), base_spec=spec,
+    ref = replay(case, PackDiff(), base_pack=known_keys_pack(PACK), base_spec=spec,
                  deps=ReplayDeps(deep=svc, repo=repo))
     with pool.connection() as conn:
         encoded = encode_deep_case(conn, repo, case, PACK, spec, excerpts=None,

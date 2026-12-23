@@ -1,4 +1,4 @@
-"""Data of the tool forge (design 2026-10-22 §6.1). Pure: no IO."""
+"""Data of the tool forge. Pure: no IO."""
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -8,7 +8,7 @@ from evowiki.forge.limits import HOST_READ_TOOLS
 NAME = r"^[a-z][a-z0-9_]{1,40}$"
 ForgeKind = Literal["tool", "patch"]
 CITE_KINDS = ("signal:", "trace:", "cmp:")
-# Names of the fixed meta tools a run offers (design 2026-10-22 §6.2); no forged tool may take one.
+# Names of the fixed meta tools a run offers; no forged tool may take one.
 RESERVED_NAMES = frozenset({"call_tool", "find_tool", "request_tool"})
 
 
@@ -17,7 +17,7 @@ class _F(BaseModel):
 
 
 class HostExchange(_F):
-    """One host read-only call of a forged tool and its result (plan P2 T5)."""
+    """One host read-only call of a forged tool and its result."""
     tool: str
     args: dict[str, Any]
     ok: bool
@@ -62,7 +62,7 @@ class ToolRequest(_F):
         return v
 
 
-class PatchRequest(_F):               # L2 (phase 3)
+class PatchRequest(_F):               # L2
     goal: str = Field(min_length=1, max_length=2000)
     title: str = Field(min_length=2, max_length=16)     # learner-facing: 修改了代码：<title>
     failing_case: str = Field(min_length=1, max_length=4000)
@@ -138,7 +138,7 @@ class BuildReport(_F):
 
 
 class PatchBuildReport(BuildReport):
-    """An L2 build (plan P3 T9). `tests_passed` = FAIL_TO_PASS + still-passing PASS_TO_PASS,
+    """An L2 build. `tests_passed` = FAIL_TO_PASS + still-passing PASS_TO_PASS,
     `tests_failed` = new tests not passing + broken PASS_TO_PASS; `examples_*` are 0."""
     fail_to_pass: tuple[str, ...] = ()
     broken: tuple[str, ...] = ()

@@ -25,7 +25,8 @@ export function phaseLockLoops(root: Node): () => void {
     for (const an of el.getAnimations()) if (an.effect?.getComputedTiming().iterations === Infinity) an.currentTime = now;
   };
   const mo = new MutationObserver((records) => {
-    const now = activeDocument.timeline?.currentTime;
+    // root's own document: right for a popout window, and still there after a test tears down the global one
+    const now = root.doc.timeline?.currentTime;
     if (typeof now !== "number") return;
     for (const r of records) for (const n of r.addedNodes) {
       if (!(n.instanceOf(Element)) || typeof n.getAnimations !== "function") continue;

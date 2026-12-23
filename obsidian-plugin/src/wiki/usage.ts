@@ -8,22 +8,32 @@ import type { WikiConfig, WikiHttp } from "./api";
 import { USAGE_COPY } from "./copy";
 import type { GroupSpendOut, PurposeGroup, UsageOut, UsageSettingsIn, UsageSettingsOut } from "../generated/service";
 
-export const GROUP_LABEL: Record<PurposeGroup, string> = { get page() { return tr("wiki.usage.GROUP_LABEL.page.1"); }, get assistant() { return tr("wiki.usage.GROUP_LABEL.assistant.2"); }, get curator() { return tr("wiki.usage.GROUP_LABEL.curator.3"); }, get diagnostic() { return tr("wiki.usage.GROUP_LABEL.diagnostic.4"); }, get review() { return tr("wiki.usage.GROUP_LABEL.review.5"); }, get other() { return tr("wiki.usage.GROUP_LABEL.other.6"); }, get proactive() { return tr("wiki.usage.GROUP_LABEL.proactive.7"); }, get rsi() { return tr("wiki.usage.GROUP_LABEL.rsi.8"); } };
+export const GROUP_LABEL: Record<PurposeGroup, string> = { get page() { return tr("wiki.usage.GROUP_LABEL.page.1"); }, get assistant() { return tr("wiki.usage.GROUP_LABEL.assistant.2"); }, get planner() { return tr("wiki.usage.GROUP_LABEL.planner.9"); }, get vision() { return tr("wiki.usage.GROUP_LABEL.vision.10"); }, get curator() { return tr("wiki.usage.GROUP_LABEL.curator.3"); }, get diagnostic() { return tr("wiki.usage.GROUP_LABEL.diagnostic.4"); }, get review() { return tr("wiki.usage.GROUP_LABEL.review.5"); }, get other() { return tr("wiki.usage.GROUP_LABEL.other.6"); }, get proactive() { return tr("wiki.usage.GROUP_LABEL.proactive.7"); }, get rsi() { return tr("wiki.usage.GROUP_LABEL.rsi.8"); } };
 
 export class UsageClient {
   constructor(private readonly config: () => WikiConfig, private readonly http: WikiHttp) {}
+  identity(): WikiConfig { return { ...this.config() }; }
+  /** Returns a client bound to the current identity so queued calls never re-read a switched user. */
+  bound(): UsageClient {
+    if (this.constructor !== UsageClient) return this;
+    const fixed = this.identity();
+    return new UsageClient(() => fixed, this.http);
+  }
   usage(): Promise<UsageOut> { return jsonCall(this.http, this.config(), "GET", "/usage"); }
   settings(): Promise<UsageSettingsOut> { return jsonCall(this.http, this.config(), "GET", "/usage/settings"); }
   patch(body: UsageSettingsIn): Promise<UsageSettingsOut> { return jsonCall(this.http, this.config(), "PATCH", "/usage/settings", body); }
 }
 
-/** "" → null (no limit); a plain non-negative decimal (a leading $ allowed) → the number; anything else → undefined (invalid, not sent). */
+export const MAX_LIMIT_USD = 10000;
+
+/** "" → null (no limit); a plain non-negative decimal <= MAX_LIMIT_USD (a leading $ allowed) → the number; anything else → undefined (invalid, not sent). */
 export function parseLimit(text: string): number | null | undefined {
-  const t = text.trim().replace(/^\$\s*/, "");
-  if (t === "") return null;
+  const raw = text.trim();
+  if (raw === "") return null;
+  const t = raw.replace(/^\$\s*/, "");
   if (!/^\d+(\.\d+)?$/.test(t)) return undefined;
   const n = Number(t);
-  return Number.isFinite(n) ? n : undefined;
+  return Number.isFinite(n) && n <= MAX_LIMIT_USD ? n : undefined;
 }
 
 /** 0 → "$0"; < 0.01 → "不足 $0.01"; else "$" + 2 decimals. */

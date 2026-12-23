@@ -7,8 +7,16 @@ from pathlib import Path
 from launcher_i18n import cli_format, cli_text, default_language, set_language
 
 BACKEND_PORT = 8002
+MIN_PORT = 1
+MAX_PORT = 65535
+FORBIDDEN_PORTS = frozenset({8001})
 DEFAULT_VAULT_NAME = "EvoWiki"
 LEGACY_VAULT_NAME = ".evowiki-vault"
+
+
+def valid_backend_port(port: int) -> bool:
+    """Single source of truth for usable backend ports shared by CLI parsing, port selection, and restarts."""
+    return isinstance(port, int) and not isinstance(port, bool) and MIN_PORT <= port <= MAX_PORT and port not in FORBIDDEN_PORTS
 
 
 def default_vault(root: Path) -> Path:
@@ -79,10 +87,10 @@ def parse_launcher_args(argv: list[str] | None = None, *, wrapper: bool = False,
     parser = launcher_parser(wrapper=wrapper, root=root)
     args = parser.parse_args(argv)
     set_language(args.language)
-    if getattr(args, "port", BACKEND_PORT) not in range(1, 65536):
+    if getattr(args, "port", BACKEND_PORT) not in range(MIN_PORT, MAX_PORT + 1):
         parser.error("--port must be between 1 and 65535")
     if args.cmd in ("up", "preflight"):
-        if args.port == 8001:
+        if args.port in FORBIDDEN_PORTS:
             parser.error(cli_text("端口 8001 属于其他应用，不能用"))
         if args.resume and args.from_ != "live":
             parser.error(cli_text("--resume 只能和 --from live 一起用"))

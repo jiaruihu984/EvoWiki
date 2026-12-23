@@ -1,4 +1,4 @@
-"""The tmp git repo fixture of the forge tests, reused by the launcher's live tests (plan P3 T11)."""
+"""The tmp git repo fixture of the forge tests, reused by the launcher's live tests."""
 
 import pytest
 

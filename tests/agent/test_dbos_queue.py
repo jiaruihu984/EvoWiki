@@ -1,5 +1,4 @@
-"""A DBOS queue partitioned by user runs at most one workflow per user at a time (spec §1:
-每用户 Bot 任务并发 1), while two users run concurrently."""
+"""A DBOS queue partitioned by user runs at most one workflow per user at a time (每用户 Bot 任务并发 1), while two users run concurrently."""
 import threading
 import time
 

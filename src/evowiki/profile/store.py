@@ -2,38 +2,12 @@
 
 from collections.abc import Callable
 from datetime import datetime
-from threading import Lock
-from typing import Protocol
 
 from psycopg.errors import ForeignKeyViolation
 from psycopg.types.json import Jsonb
 
 from evowiki.goals.profile_note import Profile
 from evowiki.store.users import UnknownUser
-
-
-class ProfileStore(Protocol):
-    def get(self, user_id: str) -> Profile: ...
-
-    def update(self, user_id: str, fn: Callable[[Profile], Profile]) -> Profile: ...
-    # read, change and write one user's profile atomically; returns the new one
-
-
-class MemoryProfileStore:
-    def __init__(self) -> None:
-        self._rows: dict[str, Profile] = {}
-        self._lock = Lock()
-
-    def get(self, user_id: str) -> Profile:
-        return self._rows.get(user_id, Profile())
-
-    def update(self, user_id: str, fn: Callable[[Profile], Profile]) -> Profile:
-        with self._lock:
-            new = self._rows[user_id] = fn(self.get(user_id))
-            return new
-
-    def update_in(self, conn, user_id: str, fn: Callable[[Profile], Profile]) -> Profile:
-        return self.update(user_id, fn)
 
 
 class PgProfileStore:

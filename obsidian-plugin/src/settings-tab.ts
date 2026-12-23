@@ -1,6 +1,7 @@
 import { type App, PluginSettingTab } from "obsidian";
 import type EvoWikiPlugin from "./main";
 import { renderSettingsInto, type SettingsHost } from "./settings-view";
+import { onLanguageChange } from "./i18n";
 import { el } from "./ui/ew";
 
 export { bindNotesFolder } from "./settings-view";
@@ -11,9 +12,13 @@ export { bindNotesFolder } from "./settings-view";
  */
 export class EvoWikiSettingTab extends PluginSettingTab {
   private handle: { dispose(): void } | null = null;
+  private offLanguage: (() => void) | null = null;
   constructor(app: App, private readonly plugin: EvoWikiPlugin & SettingsHost) { super(app, plugin); }
-  override display(): void {
+  override display(): void { this.draw(); }
+  private draw(): void {
     this.handle?.dispose();
+    // a zh <-> en switch while the tab is open draws every row again in the new language
+    this.offLanguage ??= onLanguageChange(() => { if (this.handle !== null) this.draw(); });
     const wrap = el("div");
     wrap.className = "ew";
     this.containerEl.replaceChildren(wrap);
@@ -23,6 +28,7 @@ export class EvoWikiSettingTab extends PluginSettingTab {
   override hide(): void {
     this.handle?.dispose();
     this.handle = null;
+    this.offLanguage?.(); this.offLanguage = null;
     super.hide();
   }
 }

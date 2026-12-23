@@ -7,7 +7,7 @@
  */
 
 /** An open fence: its character and the length of its opening run. */
-export interface Fence { ch: "`" | "~"; n: number }
+interface Fence { ch: "`" | "~"; n: number }
 
 /** The fence `line` opens, or null. */
 export function fenceOpen(line: string): Fence | null {
@@ -25,7 +25,7 @@ export function fenceCloses(line: string, fence: Fence): boolean {
 }
 
 /** What a line is, read in order: a fence's opening line, its closing line, a line inside it, or text outside code. */
-export type FenceLine = "open" | "close" | "code" | "text";
+type FenceLine = "open" | "close" | "code" | "text";
 
 /** Reads lines in order and says which are fenced code. */
 export class FenceScanner {

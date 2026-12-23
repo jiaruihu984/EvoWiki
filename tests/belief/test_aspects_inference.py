@@ -174,7 +174,7 @@ def test_copy_keeps_the_trusted_set():
 
 
 def test_a_prereq_verified_later_carries_earlier_evidence():
-    """Retroactive prerequisites (user ruling 2026-10-24): replayed with the current trusted set,
+    """Retroactive prerequisites: replayed with the current trusted set,
     evidence recorded before A→B was verified (and before K stored it as a prereq) propagates."""
     cfg = AspectConfig.from_theta(ThetaInfer.default())
     log = [DefineConcept(event_id="dA", ts=T0, concept_id="A", aspects=tuple(Aspect)),

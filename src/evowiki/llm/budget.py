@@ -1,4 +1,4 @@
-"""One job's own spending limit (「每页最多花」, D26): a `JobBudget` is the page job's single meter
+"""One job's own spending limit (「每页最多花」): a `JobBudget` is the page job's single meter
 of spend — every gateway the job uses (planning, writing) is metered through a `JobMeter` sharing
 it — and each request is bounded by what is left.
 
@@ -19,9 +19,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from threading import Lock
+from threading import Condition, Lock
 from typing import Any
 
+from evowiki.llm.deadline import POLL_S, RequestCancelled, cancel_requested
 from evowiki.llm.prices import PriceTable
 from evowiki.llm.usage import Account, BudgetExceededError, Usage, UsageMeter
 from evowiki.tokens import estimate_tokens
@@ -40,20 +41,72 @@ class JobBudget:
     def __init__(self, limit_usd: float | None = None):
         self.limit_usd = limit_usd
         self.spent = 0.0
+        self.unknown_calls = 0
         self._lock = Lock()
+        self._cond = Condition(self._lock)
+        self._in_flight = False
+
+    @property
+    def constrained(self) -> bool:
+        return self.limit_usd is not None
+
+    @property
+    def has_unknown_cost(self) -> bool:
+        with self._lock:
+            return self.unknown_calls > 0
+
+    @property
+    def total_cost_usd(self) -> float | None:
+        """Known total spend, or None when any non-replayed call had unknown cost."""
+        with self._lock:
+            return None if self.unknown_calls > 0 else self.spent
 
     def add(self, cost_usd: float | None) -> None:
         if cost_usd:
             with self._lock:
                 self.spent += cost_usd
 
+    def note_unknown(self) -> None:
+        with self._lock:
+            self.unknown_calls += 1
+
     def remaining(self) -> float | None:
         """What is left (never below 0); None without a limit."""
-        return None if self.limit_usd is None else max(0.0, self.limit_usd - self.spent)
+        if self.limit_usd is None:
+            return None
+        with self._lock:
+            return max(0.0, self.limit_usd - self.spent)
 
     def check(self, account: Account) -> None:
-        if self.limit_usd is not None and self.spent >= self.limit_usd:
-            raise PageBudgetExceeded(account, self.limit_usd)
+        if self.limit_usd is not None:
+            with self._lock:
+                exhausted = self.spent >= self.limit_usd
+            if exhausted:
+                raise PageBudgetExceeded(account, self.limit_usd)
+
+    @contextmanager
+    def acquire_slot(self, account: Account) -> Iterator[None]:
+        """Serialize provider calls sharing a constrained JobBudget without holding `_lock`
+        across network I/O. Uncapped budgets (`limit_usd is None`) do not serialize."""
+        if self.limit_usd is None:
+            yield
+            return
+        with self._cond:
+            while self._in_flight:
+                if cancel_requested():
+                    raise RequestCancelled("cancelled while waiting for page budget slot")
+                self._cond.wait(timeout=POLL_S)
+            if cancel_requested():
+                raise RequestCancelled("cancelled while waiting for page budget slot")
+            if self.spent >= self.limit_usd:
+                raise PageBudgetExceeded(account, self.limit_usd)
+            self._in_flight = True
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._in_flight = False
+                self._cond.notify_all()
 
 
 class JobMeter:
@@ -74,8 +127,23 @@ class JobMeter:
     def spent(self) -> float:
         return self.budget.spent
 
+    @property
+    def unknown_calls(self) -> int:
+        return self.budget.unknown_calls
+
+    @property
+    def has_unknown_cost(self) -> bool:
+        return self.budget.has_unknown_cost
+
+    @property
+    def total_cost_usd(self) -> float | None:
+        return self.budget.total_cost_usd
+
     def remaining(self) -> float | None:
         return self.budget.remaining()
+
+    def acquire_slot(self, account: Account) -> Iterator[None]:
+        return self.budget.acquire_slot(account)
 
     def check(self, account: Account) -> None:
         self.budget.check(account)
@@ -84,7 +152,10 @@ class JobMeter:
     def record(self, account: Account, purpose: str, usage: Usage, *, replayed: bool) -> None:
         self._inner.record(account, purpose, usage, replayed=replayed)
         if not replayed:
-            self.budget.add(usage.cost_usd)
+            if usage.cost_usd is None:
+                self.budget.note_unknown()
+            else:
+                self.budget.add(usage.cost_usd)
 
     def restore(self, cost_usd: float) -> None:
         """Add what a replayed durable step charged earlier (no usage row: it was recorded then)."""
@@ -93,7 +164,17 @@ class JobMeter:
     def charge(self, cost_usd: float | None) -> None:
         """Add what this job's forged-tool builds cost (request_tool; their calls are metered on
         the user's meter by the forge's own gateway, so only the page's spend is added here)."""
-        self.budget.add(cost_usd)
+        if cost_usd is None:
+            self.budget.note_unknown()
+        else:
+            self.budget.add(cost_usd)
+
+
+def is_constrained(gw: Any) -> bool:
+    """True when `gw` is metered by a JobBudget with a finite USD cap."""
+    usage = getattr(gw, "_usage", None)
+    meter = getattr(usage, "meter", None)
+    return getattr(meter, "limit_usd", None) is not None
 
 
 @dataclass
@@ -148,9 +229,11 @@ def output_cap(meter: Any, account: Account, prices: PriceTable, provider: str, 
         return None
     price = prices.price(provider, model)
     if price is None:
-        return None
+        raise PageBudgetExceeded(account, meter.limit_usd)
     in_rate = max(price.input_per_mtok, price.cache_write_per_mtok or 0.0,
                   price.cache_write_1h_per_mtok or 0.0)
+    if provider == "anthropic" and price.cache_write_1h_per_mtok is None:
+        in_rate = max(in_rate, 2 * price.input_per_mtok)
     prompt = estimate_tokens(text)
     factor = price.prompt_factor(prompt)
     left -= pending_usd + prompt * in_rate * factor / 1_000_000

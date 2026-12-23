@@ -1,4 +1,4 @@
-"""User ruling 2026-10-24 (「怎么进入了还问啊，我都说了我不会了」): a block the opening diagnosis
+""" (「怎么进入了还问啊，我都说了我不会了」): a block the opening diagnosis
 decided *teach* because it failed there (不会/没学过, 不知道, wrong) passes that decision to every point
 under it, the points its lazy split makes on 进入 included: entering it asks nothing (no
 goals.probe call) and plans its pages at once, every point teach.
@@ -15,7 +15,7 @@ from pathlib import Path
 from evowiki.belief.aspects import AspectEventAdapter
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import WikiEvent
-from evowiki.wikiapp.goal import enter_region
+from evowiki.wikiapp.goal.planning import enter_region
 from evowiki.wikiapp.repo import MemoryRepo
 from tests.wikiapp.goal_script import PROBE
 from tests.wikiapp.script import Script
@@ -42,7 +42,7 @@ def _path_reply(prompt: str) -> dict:
 
 
 def test_entering_a_block_answered_dont_asks_nothing_and_plans_every_point_teach():
-    """On-demand decomposition (spec 2026-10-28): entering the block only splits it (no probe,
+    """On-demand decomposition: entering the block only splits it (no probe,
     no path); opening one of its points asks nothing either — the block's *teach* reaches the
     point — and plans that point's page, hung on the point."""
     repo, s = _repo(), Script()

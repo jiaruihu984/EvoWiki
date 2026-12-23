@@ -1,4 +1,4 @@
-"""Big goals (big-goal design + reuse rulings 2026-10-11; unified node graph 2026-10-13): a region
+"""Big goals (big-goal design + reuse; unified node graph): a region
 is a graph node whose children (part_of) are its knowledge points, created with the goal and shown
 on the map from the start; decompose sees the graph's
 topics (nodes with children), concepts and evidence and reuses ids (one node for one thing); a
@@ -16,7 +16,7 @@ from evowiki.goals.contracts import Band, Observation
 from evowiki.goals.observe import SELF_DEFAULT_STRENGTH
 from evowiki.goals.path import goal_key
 from evowiki.goals.selfreport import SELF_CLAIM
-from evowiki.nodes.ksync import DEFAULT_ASPECTS, in_step
+from evowiki.nodes.ksync import DEFAULT_ASPECTS
 from evowiki.nodes.model import NodeGraph, NodeRec
 from evowiki.runtime.llm_calls import PURPOSE_GROUPS, CountingGateway
 from evowiki.wikiapp.events import (
@@ -26,7 +26,8 @@ from evowiki.wikiapp.events import (
     GraphSaved,
     ProbeAnswered,
 )
-from evowiki.wikiapp.goal import enter_region, stop_draft
+from evowiki.wikiapp.goal.lifecycle import stop_draft
+from evowiki.wikiapp.goal.planning import enter_region
 from evowiki.wikiapp.kwrite import observation_events
 from evowiki.wikiapp.llm import JSON_PROMPT_VERSION
 from evowiki.wikiapp.maps import map_cards, map_out
@@ -35,6 +36,7 @@ from evowiki.wikiapp.progress import progress
 from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict
 from evowiki.wikiapp.state import replay
 from evowiki.wikiapp.views import goal_draft_out
+from tests.wikiapp.drive import in_step
 from tests.wikiapp.flat_goal import flat_goal, region_goal
 from tests.wikiapp.goal_script import (
     PROBE,
@@ -62,7 +64,7 @@ def rel(kind, src, dst, phrase=""):
 
 
 # Written as intake@v14 nodes + relations, answered as the intake@v20 outline (tests.goals.fakes_intake
-# .to_outline; its prerequisites become unverified `recommended` edges): the four areas are the first-level blocks, ids in learning order (depth-first) —
+#.to_outline; its prerequisites become unverified `recommended` edges): the four areas are the first-level blocks, ids in learning order (depth-first) —
 # c1 线性代数 {c2 矩阵, c3 矩阵乘法}, c4 概率论 {c5 条件概率, c6 贝叶斯公式}, c7 优化 {c8 梯度下降,
 # c9 学习率}, c10 监督学习 {c11 线性回归, c12 损失函数} (the target: its leaves are the targets).
 ML = {"title": "机器学习", "nodes": [
@@ -170,9 +172,9 @@ def learn(env, cells, n=3):
 
 
 def test_versions_and_no_verifier_purpose():
-    # the diagnosis's questions are the assistant's (stage 3 T11): no goals.probe call any more
+    # the diagnosis's questions are the assistant's: no goals.probe call any more
     assert PROBE not in JSON_PROMPT_VERSION and PROBE not in PURPOSE_GROUPS
-    assert JSON_PROMPT_VERSION["goals.intake"] == "intake@v39"
+    assert JSON_PROMPT_VERSION["goals.intake"] == "intake@v40"
     assert "goals.diagnostic.verify" not in JSON_PROMPT_VERSION
 
 
@@ -263,7 +265,7 @@ def test_region_self_report_is_weak_evidence_on_its_members_then_quizzes_then_kn
 
 
 def test_a_block_the_diagnosis_called_known_but_k_shows_shaky_is_still_to_learn(env):
-    """The `me` case (user ruling 2026-10-28 「整块已会只按 K 算」): the diagnosis decides 线性代数
+    """The `me` case (「整块已会只按 K 算」): the diagnosis decides 线性代数
     known (its quiz right + 会), K has the quizzed term at known, its purpose and its members at shaky
     (the self-report only).
     It is not known anywhere — map, catalog card, progress — and it can be entered; entering asks
@@ -432,7 +434,7 @@ def test_the_path_model_sees_the_existing_pages(env):
     enter_region(repo, gw(env), "u1", res.map_id, by_name(view)["线性代数"].id, now=NOW,
                  new_id=ids)
     p = s.requests("goals.path")[-1].prompt
-    # the page 《z》 was made but its body never written: it teaches nothing yet (D04), so it is not listed
+    # the page 《z》 was made but its body never written: it teaches nothing yet, so it is not listed
     assert "页《z》（在学）" not in p
 
 
@@ -559,7 +561,7 @@ def test_entering_a_region_keeps_the_openings_decisions_even_inferred_ones(env):
 def test_entering_a_region_asks_only_members_without_any_answer(env):
     """Only members the opening had no answer on may be asked in the region (here: those of
     监督学习 the opening did not reach); members it decided are fixed."""
-    from evowiki.wikiapp.goal import _opening_decisions
+    from evowiki.wikiapp.goal.diagnosis import _opening_decisions
     repo, _, ids = env
     res = start(env, selfs=[SELFS[0]])
     verify_prereqs(repo, "u1", ML_PREREQS, now=NOW, new_id=ids)
@@ -618,7 +620,8 @@ def test_nested_areas_and_a_shared_part_are_one_node_and_one_item_each(env):
 def test_probe_asks_only_top_level_regions_as_regions(env):
     """With a nested region, the opening round's region items are the top-level regions; the
     nested one is a concept item (its own cells), never a second region item."""
-    from evowiki.wikiapp.goal import _probe_nodes, _Work
+    from evowiki.wikiapp.goal.common import _Work
+    from evowiki.wikiapp.goal.diagnosis import _probe_nodes
 
     repo, s, ids = env
     s.push("goals.intake", {"title": "机器学习", "nodes": [
@@ -646,7 +649,7 @@ def test_probe_asks_only_top_level_regions_as_regions(env):
 def test_unverified_prerequisite_infers_nothing_a_verified_one_does(env):
     """Relation layers: the model's (unverified) edge — here the recommended c2 → c3 — never feeds
     the KST surmise relation, so nothing is ever inferred KNOWN through it; it is used only
-    downward (probe §Failed below, user ruling 2026-10-24): 不知道 on 矩阵 (c2) drops the question
+    downward (probe §Failed below): 不知道 on 矩阵 (c2) drops the question
     on 矩阵乘法 (c3), decided teach by inference. (A right answer on c3 not inferring c2 known:
     tests/goals/test_probe.py, the unverified-edge cases.)"""
     res = start(env, selfs=[SELFS[0]])

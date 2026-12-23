@@ -1,14 +1,14 @@
-"""RSI cycle controller (architecture spec §7.1–7.7): one run = at most one track-A patch (θ_infer,u,
+"""RSI cycle controller: one run = at most one track-A patch (θ_infer,u,
 channel A), A2, the observation of the harness changes in force and, with `RsiSettings.harness`,
-one harness round, then a CycleRecord. Also the user's undo and the change list. (Track B, RSI-B,
-and its layer 2, B2, retired on 2026-10-29: the harness loop is the one improvement round.)
+one harness round, then a CycleRecord. Also the user's undo and the change list. (RSI-B,
+and its layer 2, B2, retired: the harness loop is the one improvement round.)
 
 Track A per run (A1 = statistical fitting; no LLM proposes numbers):
 1. An open `candidate` is the track's one patch: it is re-gated when it has had fewer than
    MAX_GATE_RUNS decisive gate runs and its held-out outcomes grew by ≥ REGATE_MIN_NEW; else it waits.
 2. Otherwise: outcomes under the current θ, a time split (retrospective if there is room, else
    prospective with cutoff = now), `fit.fitter.fit_infer` of the user's FitModel paths on the
-   training side only (ts < cutoff — the fitter never sees the validation window, §7.7). Paths that
+   training side only (ts < cutoff — the fitter never sees the validation window). Paths that
    moved by ≥ MIN_MOVE of their range form one FitPatchOp; none moved → "fit_no_change" (no patch, no
    memory row). The patch is gated by `gate_a` on ts ≥ cutoff.
 3. Decisions write the PatchRecord and its MemoryRecord (a fit patch: path "fit", direction 0,
@@ -46,7 +46,7 @@ Track A per run (A1 = statistical fitting; no LLM proposes numbers):
    of the run goes on; a failed selection still counts as a run (`a2_n`), so it is retried only
    after A2_EVERY new outcomes. The selection runs only in a run with `select_a2` (the background
    tick's `maybe_run`); the manual POST /wiki/rsi/run passes False and reports "deferred".
-8. The harness loop (`HarnessTrack`, design 2026-10-21 §5): every cycle with a harness track
+8. The harness loop (`HarnessTrack`): every cycle with a harness track
    first observes the harness changes in force (`HarnessTrack.observe`: the fast rollback of
    changes with new clear failures, `harness.fast_check`; rollback of confirmed harmful ones,
    lessons), also while the loop is off; its rows join the outcomes, and a failure is logged and
@@ -78,6 +78,7 @@ from math import ceil
 from typing import Any, Protocol
 
 from evowiki.belief.aspects import AspectConfig, AspectEvent, Observe, TrustedPrereqs
+from evowiki.contracts.h1_rules import FailedMutation
 from evowiki.goals.contracts import split_cell
 from evowiki.i18n import current_language, tr
 from evowiki.teach import infer_paths as ip
@@ -237,17 +238,20 @@ class Budget:
     limit_usd: float | None              # None = no cap (spend is still counted)
     spent_usd: float = 0.0
 
-    def can_spend(self, usd: float) -> bool:
-        return usd >= 0 and (self.limit_usd is None or self.spent_usd + usd <= self.limit_usd)
-
     def spend(self, usd: float) -> None:
         if usd < 0:
             raise ValueError("spend must be ≥ 0")
         self.spent_usd += usd
 
 
+class FailedMutationRecorder(Protocol):
+    """Minimal ledger contract for recording user-rejected RSI proposals (`FailedMutation`)."""
+
+    def record_failed_mutation(self, user_id: str, mutation: FailedMutation) -> Any: ...
+
+
 class HarnessTrack(Protocol):
-    """The harness RSI loop (`harness.round.HarnessRounds`, design 2026-10-21 §5): with
+    """The harness RSI loop (`harness.round.HarnessRounds`): with
     `RsiSettings.harness` on, a cycle runs one harness round, and the cycle is due by the signals since the last round (`last_round_at`). `run` owns its writes and
     returns the round's status line (shown in the cycle result's `b`) and its cost; it never
     raises (an error ends the round with a recorded reason). Its changes waiting for the user
@@ -295,7 +299,7 @@ def _utc(t: datetime) -> datetime:
     return t.astimezone(UTC)
 
 
-WEEKLY_MIN_SIGNALS = 10       # a weekly cycle needs this many new signals (user, 2026-10-28)
+WEEKLY_MIN_SIGNALS = 10       # a weekly cycle needs this many new signals (user)
 WEEK = timedelta(days=7)
 
 
@@ -341,10 +345,13 @@ class RsiCycle:
                  layer2: Layer2Store | None = None,
                  sources: Sequence[ChangeSource] = (),
                  approvals: Approvals | None = None,
-                 harness: HarnessTrack | None = None) -> None:
+                 harness: HarnessTrack | None = None,
+                 rsi_ledger: FailedMutationRecorder | None = None) -> None:
         self.store, self.base = store, base
         # the harness RSI loop; its round runs when the user's settings turn it on
         self.harness = harness
+        # optional failed-mutation ledger for recording user-rejected proposals
+        self.rsi_ledger = rsi_ledger
         # the user's approval before a change goes live (`teach.approval`); None: never asked
         self.approvals = approvals
         self.sources: tuple[ChangeSource, ...] = tuple(sources)
@@ -385,7 +392,7 @@ class RsiCycle:
         if self.harness is not None:
             # the harness changes in force are watched before the round, and also while the loop
             # is off (no LLM call; no applied change = one query); a failure is logged and the run
-            # goes on (track A already committed: the cycle record must be written)
+            # goes on (already committed: the cycle record must be written)
             try:
                 outcomes += self.harness.observe(user_id, now=now)
             except Exception as e:  # broad on purpose: recorded in `b`, the run goes on
@@ -562,7 +569,7 @@ class RsiCycle:
         """Apply a change waiting for the user: an A patch or a layer-2 method change in
         status `awaiting_user`. `on_accept()` (the action ledger's exactly-once effect) runs first
         inside the transaction that commits the change, so both commit or neither. What it was
-        checked against must not have moved since the proposal (track A: the θ_infer version; a
+        checked against must not have moved since the proposal (the θ_infer version; a
         method change: its registry version); if it did, the change is
         closed (gate_failed, saying so) without being applied and PendingStale is raised.
         PendingGone: no such change waiting. The caller holds the user's cycle lock. A harness
@@ -579,13 +586,82 @@ class RsiCycle:
         else:
             self._approve_method(user_id, change_id, now, on_accept)
 
+    def _patch_summary(self, user_id: str, p: Patch) -> str:
+        try:
+            start = self._infer_at(user_id, p.from_version)
+            moves = [(path, v > ip.get(start, path)) for path, v in self._a_values(p).items()]
+            if moves:
+                return _a_phrase(moves)
+        except (KeyError, LookupError, ValueError):
+            log.debug("falling back to patch id summary for %s/%s", user_id, p.patch_id)
+        return f"Track A patch {p.patch_id}"
+
+    def _record_user_rejection(
+        self,
+        user_id: str,
+        change_id: str,
+        *,
+        scope: str,
+        summary: str,
+        why: str,
+        now: datetime,
+        check_existing: bool = False,
+    ) -> None:
+        """Fail-soft write of a `user_rejected` FailedMutation to the RSI ledger."""
+        if self.rsi_ledger is None:
+            return
+        try:
+            if check_existing and hasattr(self.rsi_ledger, "list_failed_mutations"):
+                bare = change_id.removeprefix("h_")
+                recent = self.rsi_ledger.list_failed_mutations(user_id, now=now, limit=10)
+                if any(
+                    m.failed_stage == "user_rejected"
+                    and m.created_at == now
+                    and (
+                        change_id in m.mutation_id
+                        or bare in m.mutation_id
+                        or change_id in m.summary
+                        or bare in m.summary
+                    )
+                    for m in recent
+                ):
+                    return
+            self.rsi_ledger.record_failed_mutation(
+                user_id,
+                FailedMutation(
+                    mutation_id=f"rej_{change_id}"[:80],
+                    scope=(scope or "rsi")[:120],
+                    summary=(summary or f"User rejected {change_id}")[:240],
+                    failed_stage="user_rejected",
+                    why=(why or USER_REJECTED)[:400],
+                    created_at=now,
+                ),
+            )
+        except Exception:  # fail-soft: never block user rejection if ledger is unavailable
+            log.warning(
+                "recording user_rejected failed mutation for %s/%s failed",
+                user_id,
+                change_id,
+                exc_info=True,
+            )
+
     def reject_pending(self, user_id: str, change_id: str, *, now: datetime) -> None:
-        """The user rejected a change waiting for them: it is closed `rejected` (never applied)
-        and, for a patch, remembered in Patch Memory as harmful (the proposer's memory of what the
-        user turned down). PendingGone: no such change waiting."""
+        """The user rejected a change waiting for them: it is closed `rejected` (never applied),
+        recorded as a `user_rejected` FailedMutation when `rsi_ledger` is wired, and, for a patch,
+        remembered in Patch Memory as harmful (the proposer's memory of what the user turned down).
+        PendingGone: no such change waiting."""
         now = _utc(now)
         if self.harness is not None and self.harness.owns(change_id):
             self.harness.reject(user_id, change_id, now=now)
+            self._record_user_rejection(
+                user_id,
+                change_id,
+                scope="harness",
+                summary=f"Harness change {change_id}",
+                why=USER_REJECTED,
+                now=now,
+                check_existing=True,
+            )
             return
         rec = next((r for r in self.store.patches(user_id) if r.patch.patch_id == change_id), None)
         if rec is not None and rec.patch.track != "A":
@@ -594,19 +670,37 @@ class RsiCycle:
             with self._tx():
                 rec = self._awaiting_patch(user_id, change_id)
                 p = rec.patch
+                why = f"{USER_REJECTED}。{p.why}"[:600]
                 self.store.put_patch(replace(rec, patch=p.model_copy(update={
-                    "status": "rejected", "why": f"{USER_REJECTED}。{p.why}"[:600]}),
+                    "status": "rejected", "why": why}),
                     updated_at=now))
                 m = self._memory_of(user_id, change_id)
                 if m is not None:
                     self.store.put_memory(bump(self._with_status(m, "rejected"), harmful=1.0,
                                                now=now))
+            self._record_user_rejection(
+                user_id,
+                change_id,
+                scope=f"track_a:{p.localization.failure}",
+                summary=self._patch_summary(user_id, p),
+                why=why,
+                now=now,
+            )
             return
         with l2_transaction(self.layer2):
             c = self._awaiting_method(user_id, change_id)
+            why = f"{USER_REJECTED}。{c.why}"[:600]
             self.layer2.put_method_change(user_id, c.model_copy(update={
                 "status": "rejected", "updated_at": now,
-                "why": f"{USER_REJECTED}。{c.why}"[:600]}))
+                "why": why}))
+        self._record_user_rejection(
+            user_id,
+            change_id,
+            scope=f"method:{c.kind}",
+            summary=c.summary or f"Method change {change_id}",
+            why=why,
+            now=now,
+        )
 
     def _close_rejected(self, user_id: str, now: datetime) -> None:
         """Close every change still waiting whose ledger row the user rejected (the ledger's
@@ -716,7 +810,7 @@ class RsiCycle:
         if stale:
             raise PendingStale(STALE_METHOD)
 
-    # ---- A2 (layer 2 of track A) ----
+    # ---- A2 (layer 2 of) ----
 
     def _a2(self, user_id: str, data: UserData, now: datetime, *, select: bool = True
             ) -> tuple[str, list[dict], int | None]:
@@ -1194,7 +1288,7 @@ class RsiCycle:
 
     @staticmethod
     def _a_values(p: Patch) -> dict[str, float]:
-        """path → value of a track-A patch: a fit (A1) or a pre-A1 set_param body. Anything else
+        """path → value of a track-A patch: a fit or a pre-A1 set_param body. Anything else
         (a track-B body) is refused: track-A code never touches it."""
         if isinstance(p.body, FitPatchOp):
             return dict(p.body.values)

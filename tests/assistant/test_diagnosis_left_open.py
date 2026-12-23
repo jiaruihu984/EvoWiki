@@ -1,19 +1,21 @@
-"""He left a diagnosis half answered (user ruling 2026-11-05): what he did not answer is no information, the goal waits, and
+"""He left a diagnosis half answered: what he did not answer is no information, the goal waits, and
 going back to the goal goes back to the diagnosis at what is left. Memory repo, scripted chat; nothing paid."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import run_turn
-from evowiki.assistant.tools.check import CheckPayload
+from evowiki.assistant.loop.runner import run_turn
+from evowiki.assistant.tools.check import CheckPayload, start_line
 from evowiki.assistant.tools.read_more import ReadDeps, build_read_tools
 from evowiki.assistant.tools.rough import AskRoughTool, SkipDiagnosisTool
 from evowiki.contracts.tool_names import TOOLS
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.runtime.llm_calls import CountingGateway
-from evowiki.wikiapp.goal import enter_region, record_rough, rough_blocks, stop_draft
+from evowiki.wikiapp.goal.lifecycle import record_rough, rough_blocks, stop_draft
+from evowiki.wikiapp.goal.planning import enter_region
 from evowiki.wikiapp.repo import WikiConflict
 from tests.assistant.test_confirm_starts_diagnosis import (  # noqa: F401
     ask_check_of,
@@ -75,14 +77,21 @@ def test_start_in_another_conversation_ends_nothing(env, tmp_path):  # noqa: F81
 
 
 def test_skip_stays_with_the_card_on_screen(env, tmp_path):  # noqa: F811
-    """A card he answers still offers it: 不问了 over a card ends the diagnosis at once."""
+    """A card he answers still unlocks skip_diagnosis via static-epoch call_tool: 不问了 over a card ends the diagnosis at once."""
     repo = env[0]
     res = opened(env)
-    deps, info, _store, chat = turn_env(env, tmp_path, ask_check_of(repo))
+    did = res.draft.draft_id
+    turns = iter([
+        ChatTurn(tool_calls=(ToolCall(id="s1", name="call_tool", args={"name": "skip_diagnosis", "args": {"draft_id": did}}),)),
+        ChatTurn(text="好的，直接开始学。"),
+    ])
+    deps, info, _store, _chat = turn_env(env, tmp_path, ask_check_of(repo))
     deps = with_skip(env, deps)
     list(run_turn(deps, info, confirm(res)))
-    list(run_turn(deps, info, MessageIn(text="这块讲什么？")))
-    assert "skip_diagnosis" in names(chat.seen[0])
+    deps_skip, _, _, _ = turn_env(env, tmp_path, lambda: next(turns))
+    deps_skip = replace(with_skip(env, deps_skip), store=deps.store)
+    list(run_turn(deps_skip, info, MessageIn(text="不问了")))
+    assert did in repo.load("u1").state.closed_drafts
 
 
 def test_no_tool_picks_a_question_on_its_own():
@@ -111,6 +120,20 @@ def test_no_block_is_entered_while_the_opening_diagnosis_is_open(env):  # noqa: 
     map_id = repo.load("u1").state.drafts[did].map_id
     with pytest.raises(WikiConflict):
         enter_region(repo, CountingGateway(s.gateway()), "u1", map_id, blocks[2][0], now=NOW, new_id=ids)
+
+
+def test_a_blocks_own_diagnosis_names_that_block_not_the_first_on_the_map(env):  # noqa: F811
+    """He clicked 开始学习 on a later block: its page is the one written next, so the chat must not name the first block."""
+    repo, s, ids = env
+    did, blocks = half_marked(env)
+    stop_draft(repo, CountingGateway(s.gateway()), "u1", did, now=NOW, new_id=ids)
+    st = repo.load("u1").state
+    map_id, (later, name) = st.drafts[did].map_id, blocks[2]
+    assert f"「{name}」" not in start_line(repo, "u1", map_id, NOW, did)
+    own = st.drafts[did].model_copy(update={"region_id": later})
+    snap = SimpleNamespace(state=SimpleNamespace(maps=st.maps, drafts={"d-own": own}))
+    said = start_line(SimpleNamespace(load=lambda _u: snap), "u1", map_id, NOW, "d-own")
+    assert f"接下来从「{name}」开始" in said
 
 
 def test_ask_rough_in_another_conversation_gives_the_same_grid(env):  # noqa: F811

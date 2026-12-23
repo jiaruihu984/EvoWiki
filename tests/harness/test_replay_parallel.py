@@ -1,4 +1,4 @@
-"""Faster, faithful replays (2026-10-28): the improver's probe replays and the round's smoke replays
+"""Faster, faithful replays: the improver's probe replays and the round's smoke replays
 run at once and are recorded in order (`replay.run_all`); a page replay writes with its traced
 run's model, never reaches the network for images, and its trace names the candidate it ran.
 Fakes and scripted providers only."""
@@ -204,13 +204,13 @@ def test_pinned_writer_picks_the_config_that_writes_with_the_model():
     g = llm.config.generator
     other = GatewayConfig(generator=ModelRef(provider="openai", model="o-x"),
                           verifier=llm.config.verifier)
-    llm = replace(llm, writers={"o": other}, fallback=other)
+    llm = replace(llm, writers={"o": other})
     same = pinned_writer(llm, "u1", g)
-    assert same.fallback is None and same.model_for("u1") == f"{g.provider}:{g.model}"
+    assert same.model_for("u1") == f"{g.provider}:{g.model}"
     ds_pin = pinned_writer(llm, "u1", other.generator)
-    assert ds_pin.model_for("u1") == "openai:o-x" and ds_pin.fallback is None
+    assert ds_pin.model_for("u1") == "openai:o-x"
     default_pin = pinned_writer(replace(llm, pick=lambda _: ("o", None)), "u1", g)
-    assert default_pin.writer_config("u1") == llm.config and default_pin.fallback is None
+    assert default_pin.writer_config("u1") == llm.config
     with pytest.raises(LookupError, match=MODEL_GONE):
         pinned_writer(llm, "u1", ModelRef(provider="openai", model="gone"))
 

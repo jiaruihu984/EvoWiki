@@ -12,29 +12,22 @@ from evowiki.sources.models import LinkRow, SectionRow, SourceRow
 from evowiki.sources.titles import prompt_title
 
 LEAD_CHARS = 160            # table-of-contents excerpt length for the model, not a content guardrail
-TITLE_LABEL_CHARS = 12
 HEAD_CHARS = 60             # a paragraph's opening (`Para.head`): the toc's paragraph line, the anchor
 # 「3.2 …」「第3章」, and an appendix's own number 「A Model」「A.1.2 Alignment」
-_NUM = re.compile(r"^\s*(?:第\s*)?(\d+(?:\.\d+)*|[A-Z](?:\.\d+)*(?=\s))")
+_NUM = re.compile(r"^\s*(?:第\s*)?(\d+(?:\.\d+)*|[A-Z](?:\.\d+)*(?=\s|$))")
 _BLANK = re.compile(r"\n\s*\n")
 
 
-def _short(title: str) -> str:
-    """The title's first TITLE_LABEL_CHARS characters, not ending in half a word."""
-    cut = title[:TITLE_LABEL_CHARS]
-    if len(title) > len(cut) and title[len(cut)].isascii() and title[len(cut)].isalnum() and " " in cut:
-        cut = cut.rsplit(" ", 1)[0]
-    return cut
-
-
 def section_labels(sections: Sequence[SectionRow]) -> dict[str, str]:
-    """section_id -> 「§3.2」「§A.1」: the leading number of the title, else its first 12 characters;
-    repeats within one material get 「（2）」 and so on."""
+    """Stable short labels in document order."""
+    serial = 0
     out: dict[str, str] = {}
     seen: dict[str, int] = {}
     for s in sorted(sections, key=lambda s: (s.ord, s.section_id)):
         m = _NUM.match(s.title)
-        base = "§" + (m.group(1) if m else _short(s.title.strip()).rstrip())
+        if not m:
+            serial += 1
+        base = "§" + (m.group(1) if m else f"S{serial}")
         seen[base] = seen.get(base, 0) + 1
         out[s.section_id] = base if seen[base] == 1 else f"{base}（{seen[base]}）"
     return out
@@ -42,7 +35,7 @@ def section_labels(sections: Sequence[SectionRow]) -> dict[str, str]:
 
 def section_names(sections: Sequence[SectionRow]) -> dict[str, str]:
     """section_id -> what the learner reads for it: 「§3.2」 for a numbered section, else its title
-    (the model's 「§Definitions（2）」 labels are for the prompt)."""
+    (the model's 「§S2」 labels are for the prompt)."""
     return {s.section_id: (f"§{m.group(1)}" if (m := _NUM.match(s.title)) else s.title.strip())
             for s in sections}
 
@@ -73,7 +66,7 @@ def body_chars(title: str, text: str) -> int:
 
 
 def paragraphs(text: str, *, page: int | None = None) -> list[Para]:
-    """A section's paragraphs (reading-mode spec §2.2: the one split that planning, excerpt
+    """A section's paragraphs (the one split that planning, excerpt
     cutting and re-anchoring share): split on blank lines; a chunk that is only a 〔p.N〕 mark
     starts that page and is no paragraph. Each paragraph's `page` is where it starts — the mark
     it opens with, else the page the text before it ended on (`page`: the page the text starts
@@ -97,7 +90,7 @@ def paragraphs(text: str, *, page: int | None = None) -> list[Para]:
 
 def source_toc(source: SourceRow, sections: Sequence[SectionRow], *, prefix: str = "") -> SourceToc:
     """A material's toc for S1 (`TocSection`), with each section's paragraphs; a section longer
-    than the page writer's full-text budget is `long` (reading-mode spec §2.2: the same budget
+    than the page writer's full-text budget is `long` (the same budget
     decides when a reading page cannot get the whole section, so no new threshold)."""
     labels = section_labels(sections)
     ordered = sorted(sections, key=lambda s: (s.ord, s.section_id))
@@ -113,12 +106,18 @@ def source_toc(source: SourceRow, sections: Sequence[SectionRow], *, prefix: str
                        for s in ordered))
 
 
+_SKIP = re.compile(
+    r"习题|练习|思考题|\b(?:exercises?|problems?)\b|"
+    r"^\s*(?:\d+(?:\.\d+)*[.、\s]*)?(?:前置页面|封面|目录|前言|序言?|致谢|参考文献|索引|附录.*|"
+    r"cover|table of contents|preface|acknowledg[e]?ments?|references|bibliography|index|"
+    r"front matter|appendix.*|appendices)\s*$", re.IGNORECASE)
+
+
 def uncovered(sections: Sequence[SectionRow], links: Sequence[LinkRow],
               read: Collection[str] = ()) -> list[tuple[str, bool]]:
     """Topmost sections no node comes from, by `ord`: (section_id, is_exercise). A section whose
-    own, ancestor or descendant link is `teaches`/`reads` is covered; one reached only by
-    `exercises` links is listed with is_exercise=True (an exercise section has no page of its own).
-    `read`: sections a 读懂 goal's units read (reading-mode spec §5: a unit not analyzed yet has no
+    own, ancestor or descendant link is `teaches`/`reads` is covered. Exercises and front/back matter are omitted.
+    `read`: sections a 读懂 goal's units read (a unit not analyzed yet has no
     `teaches` link, so they are passed apart), covered the same way."""
     by_id = {s.section_id: s for s in sections}
     real = {k.section_id for k in links if k.role != "exercises"} | set(read)
@@ -127,7 +126,7 @@ def uncovered(sections: Sequence[SectionRow], links: Sequence[LinkRow],
     def ancestors(sid: str) -> list[str]:
         out: list[str] = []
         p = by_id[sid].parent_id
-        while p is not None and p in by_id:
+        while p is not None and p in by_id and p not in out:
             out.append(p)
             p = by_id[p].parent_id
         return out
@@ -137,9 +136,10 @@ def uncovered(sections: Sequence[SectionRow], links: Sequence[LinkRow],
         for a in ancestors(sid):
             family[a].add(sid)
 
-    # covered: own/ancestor/descendant link, or an ancestor that is itself covered that way
-    bad = {sid for sid in by_id
-           if not any(family[x] & real for x in (sid, *ancestors(sid)))}
-    return [(s.section_id, bool(family[s.section_id] & exer))
+    ignored = {sid for sid, s in by_id.items()
+               if getattr(s, "is_exercise", False) or sid in exer or _SKIP.search(s.title)}
+    bad = {sid for sid in by_id if not family[sid] & real
+           and not {sid, *ancestors(sid)} & ignored}
+    return [(s.section_id, False)
             for s in sorted(sections, key=lambda s: (s.ord, s.section_id))
             if s.section_id in bad and (s.parent_id is None or s.parent_id not in bad)]

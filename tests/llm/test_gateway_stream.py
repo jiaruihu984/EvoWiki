@@ -1,4 +1,4 @@
-"""Gateway.converse(stream=...) (spec 2026-10-15 §1): the provider streams only on a real provider
+"""Gateway.converse(stream=...): the provider streams only on a real provider
 call; a turn served from the log, or a replayed durable step, streams nothing. Logging and
 metering are those of the non-streamed call. An attempt that streamed text is never retried
 (the learner saw it); one that streamed nothing is. A failure carries the text it streamed as
@@ -12,7 +12,7 @@ from evowiki.llm.gateway import Gateway, ProviderOutputError
 from evowiki.llm.log import AttemptLog, CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.prices import Price, PriceTable
-from evowiki.llm.providers import ProviderEmptyOutputError, ProviderTransientError
+from evowiki.llm.providers.base import ProviderEmptyOutputError, ProviderTransientError
 from evowiki.llm.scripted import ScriptedChatProvider, ScriptedStreamFailure
 from evowiki.llm.usage import Account
 from evowiki.llm.usage_control import UsageControl

@@ -1,5 +1,4 @@
-"""Which artifacts a wiki commit saves, and what each was made from (RSI observability plan
-2026-10-29 §5 1b; ruling 3: only at save points). `commit_lineage` reads the events of one commit
+"""Which artifacts a wiki commit saves, and what each was made from (1b; only at save points). `commit_lineage` reads the events of one commit
 against the state before it; the repo writes the result in the commit's own transaction
 (`Repo.commit`), so every writer that saves a page, the graph, a path, the teaching spec or a
 follow-up registers what it saved — no writer can skip it.
@@ -62,8 +61,9 @@ def check_key(check: CheckItem) -> str:
     return text_key("check", _dump(check, exclude={"misconceptions"}))
 
 
-def card_key(heading: str, mode: str, cue: str = "", check: CheckItem | None = None) -> str:
-    return (text_key("card", "cue", heading, cue) if mode == "cue"
+def card_key(heading: str, mode: str, cue: str = "", check: CheckItem | None = None,
+             answer: str = "") -> str:
+    return (text_key("card", "cue", heading, cue, answer) if mode == "cue"
             else text_key("card", "check", _dump(check, exclude={"misconceptions"})))
 
 
@@ -105,9 +105,9 @@ def check_artifact(user_id: str, page_id: str, section_id: str, check: CheckItem
 
 
 def card_artifact(user_id: str, page_id: str, section_id: str, heading: str, mode: str, *,
-                  cue: str = "", check: CheckItem | None = None) -> str:
+                  cue: str = "", answer: str = "", check: CheckItem | None = None) -> str:
     return artifact_id(user_id, "card", card_id(page_id, section_id, mode),
-                       card_key(heading, mode, cue, check))
+                       card_key(heading, mode, cue, check, answer=answer))
 
 
 def asset_artifact(user_id: str, asset_id: str) -> str:
@@ -244,9 +244,9 @@ def _page(b: _Build, state: WikiState, old: PageRecord | None, new: PageRecord,
             if (nid := _node(b, graph, concept)) is not None:
                 b.edge(cid_, nid, "node")
     old_cards = _cards(before) if before is not None else {}
-    for (sid_, mode), (heading, cue, check) in _cards(page).items():
-        key = card_key(heading, mode, cue, check)
-        if old_cards.get((sid_, mode)) == (heading, cue, check):
+    for (sid_, mode), (heading, cue, answer, check) in _cards(page).items():
+        key = card_key(heading, mode, cue, check, answer=answer)
+        if old_cards.get((sid_, mode)) == (heading, cue, answer, check):
             continue
         card = b.made("card", card_id(pid, sid_, mode), key)
         if mode == "cue" and sid_ in section_ids:
@@ -263,14 +263,14 @@ def _page(b: _Build, state: WikiState, old: PageRecord | None, new: PageRecord,
                     b.edge(aid, section_ids[s.id], "section")
 
 
-def _cards(page: Page) -> dict[tuple[str, str], tuple[str, str, CheckItem | None]]:
-    """(section, mode) → (heading, cue, check) of the page's review cards (`sources_from_page`)."""
-    out: dict[tuple[str, str], tuple[str, str, CheckItem | None]] = {}
+def _cards(page: Page) -> dict[tuple[str, str], tuple[str, str, str, CheckItem | None]]:
+    """(section, mode) → (heading, cue, answer, check) of the page's review cards (`sources_from_page`)."""
+    out: dict[tuple[str, str], tuple[str, str, str, CheckItem | None]] = {}
     for src in sources_from_page(page.outline, page.texts):
         if src.cue:
-            out[(src.section_id, "cue")] = (src.heading, src.cue, None)
+            out[(src.section_id, "cue")] = (src.heading, src.cue, src.answer, None)
         if src.check is not None:
-            out[(src.section_id, "check")] = (src.heading, "", src.check)
+            out[(src.section_id, "check")] = (src.heading, "", "", src.check)
     return out
 
 

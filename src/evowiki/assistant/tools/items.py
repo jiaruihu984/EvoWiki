@@ -1,4 +1,4 @@
-"""Check items the assistant writes in a tool's arguments (stage 3 T11 / T12): the quiz, a
+"""Check items the assistant writes in a tool's arguments: the quiz, a
 diagnosis check, a review card's 确认题. One typed shape (`ItemArg`: a nested object, never JSON in a
 string) and one check, run in the tool step on the cell CODE names (the model cannot move the cell):
 it must build as a gradable `CheckItem` (2–8 distinct options, the key in range), carry no LaTeX

@@ -1,4 +1,4 @@
-import { tr } from "../i18n/index";
+import { tr, uiLanguage } from "../i18n/index";
 /**
  * Chinese descriptions of structured results (labels, op results, errors).
  * The backend returns only structure; LLM-written text is passed through verbatim.
@@ -21,20 +21,30 @@ export const ASPECT_LABEL: Record<Aspect, { short: string; full: string }> = {
 /** What the learner reads for a band: K's three levels (guardrails.py BAND_WORD). */
 export const BAND_WORD: Record<Band, string> = { get known() { return tr("wiki.format.BAND_WORD.known.13"); }, get likely() { return tr("wiki.format.BAND_WORD.likely.14"); }, get shaky() { return tr("wiki.format.BAND_WORD.shaky.15"); }, get gap() { return tr("wiki.format.BAND_WORD.gap.16"); }, get none() { return tr("wiki.format.BAND_WORD.none.17"); } };
 export const BAND_LABEL: Record<Band, string> = { get known() { return tr("wiki.format.BAND_LABEL.known.18"); }, get likely() { return tr("wiki.format.BAND_LABEL.likely.19"); }, get shaky() { return tr("wiki.format.BAND_LABEL.shaky.20"); }, get gap() { return tr("wiki.format.BAND_LABEL.gap.21"); }, get none() { return tr("wiki.format.BAND_LABEL.none.22"); } };
-export const NOTE_KIND_LABEL: Record<NoteKind, string> = { get quiz() { return tr("wiki.format.NOTE_KIND_LABEL.quiz.23"); }, get check() { return tr("wiki.format.NOTE_KIND_LABEL.check.24"); }, get self() { return tr("wiki.format.NOTE_KIND_LABEL.self.25"); }, get feedback() { return tr("wiki.format.NOTE_KIND_LABEL.feedback.26"); }, get ask() { return tr("wiki.format.NOTE_KIND_LABEL.ask.27"); }, get declare() { return tr("wiki.format.NOTE_KIND_LABEL.declare.28"); }, get review() { return tr("wiki.format.NOTE_KIND_LABEL.review.29"); } };
-export const GRADE_LABEL: Record<Grade, string> = { get recalled() { return tr("wiki.format.GRADE_LABEL.recalled.30"); }, get fuzzy() { return tr("wiki.format.GRADE_LABEL.fuzzy.31"); }, get forgot() { return tr("wiki.format.GRADE_LABEL.forgot.32"); } };
+const NOTE_KIND_LABEL: Record<NoteKind, string> = { get quiz() { return tr("wiki.format.NOTE_KIND_LABEL.quiz.23"); }, get check() { return tr("wiki.format.NOTE_KIND_LABEL.check.24"); }, get self() { return tr("wiki.format.NOTE_KIND_LABEL.self.25"); }, get feedback() { return tr("wiki.format.NOTE_KIND_LABEL.feedback.26"); }, get ask() { return tr("wiki.format.NOTE_KIND_LABEL.ask.27"); }, get declare() { return tr("wiki.format.NOTE_KIND_LABEL.declare.28"); }, get review() { return tr("wiki.format.NOTE_KIND_LABEL.review.29"); } };
+const GRADE_LABEL: Record<Grade, string> = { get recalled() { return tr("wiki.format.GRADE_LABEL.recalled.30"); }, get fuzzy() { return tr("wiki.format.GRADE_LABEL.fuzzy.31"); }, get forgot() { return tr("wiki.format.GRADE_LABEL.forgot.32"); } };
 export const PATH_STATUS_LABEL: Record<PathPageStatus, string> = { get not_started() { return tr("wiki.format.PATH_STATUS_LABEL.not_started.33"); }, get learning() { return tr("wiki.format.PATH_STATUS_LABEL.learning.34"); }, get done() { return tr("wiki.format.PATH_STATUS_LABEL.done.35"); } };
 export const ERROR_TEXT: Record<ErrorCode, string> = {
   get llm_unavailable() { return tr("wiki.format.ERROR_TEXT.llm_unavailable.36"); }, get llm_busy() { return BUSY_FALLBACK; }, get llm_timeout() { return TIMEOUT_TEXT; }, get llm_failed() { return tr("wiki.format.ERROR_TEXT.llm_failed.37"); },
   get conflict() { return tr("wiki.format.ERROR_TEXT.conflict.38"); }, get not_found() { return tr("wiki.format.ERROR_TEXT.not_found.39"); }, get invalid() { return tr("wiki.format.ERROR_TEXT.invalid.40"); },
   get budget_exceeded() { return WIKI_COPY.budget; }, get internal() { return tr("wiki.format.ERROR_TEXT.internal.41"); } };
 
-export interface OpResult { message: string; llmCalls: number; changed: number }
+interface OpResult { message: string; llmCalls: number; changed: number }
 
+/** Why a model call failed, when the server says: rate limit, retired model, used-up quota, rejected key. */
+const SPECIFIC_FAILURES: Record<string, string> = {
+  rate_limited: "rate_limited", llm_rate_limited: "rate_limited",
+  model_unavailable: "model_gone", llm_model_unavailable: "model_gone", model_gone: "model_gone",
+  quota_exhausted: "quota", llm_quota_exhausted: "quota", llm_no_balance: "quota",
+  llm_bad_key: "bad_key",
+};
 export const isModelFailure = (reason: string | null | undefined): boolean =>
-  reason === "llm_failed" || reason === "llm_busy" || reason === "llm_timeout" || reason === "llm_unavailable";
+  reason === "llm_failed" || reason === "llm_busy" || reason === "llm_timeout" || reason === "llm_unavailable"
+  || (reason != null && SPECIFIC_FAILURES[reason] !== undefined);
 
 export function writeFailureText(reason: string | null | undefined): string {
+  const specific = reason == null ? undefined : SPECIFIC_FAILURES[reason];
+  if (specific !== undefined) return tr(`wiki.format.FAILURE.${specific}`);
   if (isModelFailure(reason)) return ERROR_TEXT.llm_failed;
   if (reason === "budget_exceeded") return WIKI_COPY.budget;
   return ROW_STATUS.failed;
@@ -43,16 +53,18 @@ export function writeFailureText(reason: string | null | undefined): string {
 /** Section id → its heading on the page; null when the page has no such section (web Heading). */
 export type Heading = (sid: string) => string | null;
 
+/** Chinese punctuation in the Chinese UI, Latin punctuation in English. */
+const zhUi = (): boolean => uiLanguage() === "zh";
 /** Known headings quoted 「…」; unknown ones as 另一页上的一段 / 另一页上的 N 段, unquoted, never the id (web quoted). */
 const headingList = (sids: string[], heading: Heading): string => {
   const known: string[] = [];
   let other = 0;
   for (const sid of sids) {
     const h = heading(sid);
-    if (h === null) other++; else known.push(`「${h}」`);
+    if (h === null) other++; else known.push(zhUi() ? `「${h}」` : `“${h}”`);
   }
   const rest = other === 0 ? "" : other === 1 ? WIKI_COPY.otherPageSection : WIKI_COPY.otherPageSections(other);
-  return [known.join(""), rest].filter(Boolean).join("、");
+  return [known.join(""), rest].filter(Boolean).join(zhUi() ? "、" : ", ");
 };
 export function cellLabel(conceptName: string, aspect: Aspect): string {
   return `${conceptName}·${ASPECT_LABEL[aspect].full}`;
@@ -81,13 +93,13 @@ export function foldTail(c: ChangeOut, heading: Heading, skip?: string): string 
   const parts: string[] = [];
   if (folded.length) parts.push(tr("wiki.format..43", { v0: headingList(folded, heading) }));
   if (unfolded.length) parts.push(tr("wiki.format..44", { v0: headingList(unfolded, heading) }));
-  return parts.join("，");
+  return parts.join(zhUi() ? "，" : ", ");
 }
 
 export function opResult(lead: string, c: ChangeOut, heading: Heading, skip?: string): OpResult {
   const tails = [foldTail(c, heading, skip), staleTail(c)].filter(Boolean);
   // A lead that ends a sentence (答对了 ✓。) drops its 。 when more follows, so the line never reads 「。；」.
-  const message = [tails.length ? lead.replace(/。$/, "") : lead, ...tails].filter(Boolean).join("；");
+  const message = [tails.length ? lead.replace(/。$/, "") : lead, ...tails].filter(Boolean).join(zhUi() ? "；" : "; ");
   return { message, llmCalls: c.llm_calls, changed: changedCount(c) };
 }
 
@@ -102,14 +114,14 @@ export function diffNote(d: DiffNoteOut | null, heading: Heading, names: Names):
   const parts: string[] = [];
   if (d.cell_changes.length) {
     const shown = d.cell_changes.slice(0, 4)
-      .map((c) => `${cellLabelById(c.cell, names)} ${BAND_LABEL[c.from]}→${BAND_LABEL[c.to]}`).join("；");
+      .map((c) => `${cellLabelById(c.cell, names)} ${BAND_LABEL[c.from]}→${BAND_LABEL[c.to]}`).join(zhUi() ? "；" : "; ");
     const more = d.cell_changes.length > 4 ? tr("wiki.format.more.45", { v0: d.cell_changes.length }) : "";
     parts.push(tr("wiki.format..46", { v0: shown, v1: more }));
   }
   if (d.folded.length) parts.push(tr("wiki.format..47", { v0: headingList(d.folded, heading) }));
   if (d.unfolded.length) parts.push(tr("wiki.format..48", { v0: headingList(d.unfolded, heading) }));
   if (d.patched.length) parts.push(tr("wiki.format..49", { v0: headingList(d.patched, heading) }));
-  return parts.length ? tr("wiki.format..50", { v0: parts.join("。") }) : null;
+  return parts.length ? tr("wiki.format..50", { v0: parts.join(zhUi() ? "。" : ". ") }) : null;
 }
 
 /** The backend's raw values on a "declare" note. */
@@ -155,7 +167,7 @@ export function reviewNote(o: {
   conceptName: string; sectionId: string; heading: string; band: CellChangeOut; change: ChangeOut; check: boolean; correct: boolean | null;
 }): string {
   const C = WIKI_COPY;
-  // A check answer has no verdict sentence (user review: the options' colours say it); a self-grade leads with 已记录。
+  // A check answer has no verdict sentence (the options' colours say it); a self-grade leads with 已记录。
   const parts: string[] = o.check ? [] : [C.reviewNoted];
   const from = TIER[o.band.from];
   const to = TIER[o.band.to];
@@ -174,7 +186,8 @@ export function reviewNote(o: {
 }
 
 /** Server codes whose detail says what the user can do (store/usage.py BudgetNotConfirmed, llm/providers.py FAILURE_TEXT). */
-const ACTIONABLE_CODES = new Set(["budget_confirmation_required", "llm_bad_key", "llm_no_balance", "llm_rate_limited", "llm_context_too_long"]);
+const ACTIONABLE_CODES = new Set(["budget_confirmation_required", "llm_bad_key", "llm_no_balance", "llm_quota_exhausted", "llm_rate_limited", "llm_context_too_long"]);
+export const isModelFailureText = (text: string): boolean => text === ERROR_TEXT.llm_failed || Object.values(SPECIFIC_FAILURES).some((k) => text === tr(`wiki.format.FAILURE.${k}`));
 
 export function errorText(e: unknown): string {
   if (e instanceof OfflineError) return e.timedOut ? tr("api.responseTimeout") : WIKI_COPY.offline;
@@ -222,13 +235,16 @@ export function followupErrorText(e: unknown): string {
   return e instanceof ApiError && e.status === 429 || e instanceof OfflineError ? errorText(e) : C.followupFailed;
 }
 
+/** The code of a 409 that means the question was answered already (any other 409 can be tried again). */
+export const CONFIRM_ANSWERED = "confirm_answered";
+
 /** A failed answer to a confirmation question. */
 export function confirmErrorText(e: unknown): string {
   const C = WIKI_COPY;
   if (e instanceof ApiError) {
     switch (e.status) {
       case 404: return C.confirmNotFound;
-      case 409: return C.confirmAnswered;
+      case 409: if (e.code === CONFIRM_ANSWERED) return C.confirmAnswered; break;
       case 422: return C.confirmInvalid;
       default: break;
     }

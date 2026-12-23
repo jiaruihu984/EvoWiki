@@ -2,12 +2,14 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from threading import Lock
 
 from pydantic import BaseModel
 
 from evowiki.contracts.intake import IntakeError
 from evowiki.llm.budget import JobBudget
+from evowiki.llm.chat import ChatRequest, ChatTurn
 from evowiki.llm.gateway import (
     Gateway,
     LLMParseError,
@@ -16,13 +18,13 @@ from evowiki.llm.gateway import (
     ProviderUnavailableError,
 )
 from evowiki.llm.models import LLMCall, LLMRequest, Role
-from evowiki.llm.providers import ProviderRejectedError
-from evowiki.llm.usage import Account, BudgetExceededError, PurposeGroup
+from evowiki.llm.providers.base import ProviderRejectedError
+from evowiki.llm.usage import Account, Area, BudgetExceededError, PurposeGroup, area_of
 from evowiki.runtime.deadline import DeadlineExceeded
 
 
 class LLMUnavailable(RuntimeError):
-    """No Gateway is configured (D16: 503 「请切换模型重试」)."""
+    """No Gateway is configured (503 「请切换模型重试」)."""
 
 
 class LLMFailed(RuntimeError):
@@ -50,28 +52,87 @@ LLM_BUDGET: tuple[type[BaseException], ...] = (BudgetExceededError,)
 
 
 PURPOSE_GROUPS: dict[str, PurposeGroup] = {
-    "goals.path": "page", "wiki.feedback_understand": "page", "reading.keys": "page",
-    "graph.group_naming": "curator",
-    "goals.intake": "diagnostic", "goals.enter": "diagnostic",
-    "goals.reading.unit": "diagnostic", "goals.reading.repair": "diagnostic",
-    "goals.page_fit": "diagnostic", "goals.rough_typed": "diagnostic", "review.card_stale": "review",
-    "review.card_rewrite": "review", "review.followup_check": "review",
-    "sources.toc": "other", "sources.summary": "other", "sources.match": "other",
-    "sources.glossary": "other", "sources.exam": "other",
-    "sources.exam_attach": "other", "profile.fact_judge": "other"}
-RSI_H_PREFIX = "rsi.h."         # harness RSI (design 2026-10-21 §13): group "rsi"
+    # Planner (path planning, intake/decompose, reading units, page fit, graph grouping, disambig)
+    "goals.intake": "planner",
+    "goals.enter": "planner",
+    "goals.path": "planner",
+    "goals.disambiguate": "planner",
+    "goals.reading.unit": "planner",
+    "goals.page_fit": "planner",
+    "goals.page_fit.coarse": "planner",
+    "goals.page_fit.prefetch": "planner",
+    "graph.group_naming": "planner",
+    # Vision (explicit image viewing & OCR)
+    "source.vision": "vision",
+    # Page writing & visual generation
+    "deep.compose": "page",
+    "deep.write": "page",
+    "deep.scene": "page",
+    "deep.visual": "page",
+    "deep.visual.recheck": "page",
+    "wiki.feedback_understand": "page",
+    # Assistant conversation
+    "assistant.turn": "assistant",
+    # Background: curation / memory / compaction
+    "assistant.compact": "curator",
+    "reading.lecture": "page",
+    "reading.keys": "curator",
+    "goals.page_fit.backfill": "curator",
+    # Background: diagnostic & repair
+    "goals.reading.repair": "diagnostic",
+    "goals.rough_typed": "diagnostic",
+    "goals.check_typed": "diagnostic",
+    # Background: review
+    "review.card_stale": "review",
+    "review.followup_check": "review",
+    # Background: materials & rule/profile judges
+    "sources.toc": "other",
+    "sources.summary": "other",
+    "sources.match": "other",
+    "sources.glossary": "other",
+    "sources.exam": "other",
+    "sources.exam_attach": "other",
+    "teach.rule_conflict": "other",
+    # RSI
+    "rsi.experience.digest": "rsi",
+}
+# Exact-match overrides for hooks and staged G3/G4/G5 purposes (checked before prefix rules
+# so e.g. deep.visual.look -> vision takes precedence over deep.* -> page).
+_SYSTEM_PURPOSE_GROUPS: dict[str, PurposeGroup] = {
+    "assistant.vision": "vision",
+    "deep.visual.look": "vision",
+    "memory.autodream": "curator",
+    "hook.deep.before_write": "page",
+    "hook.deep.after_write": "page",
+    "hook.assistant.before_answer": "assistant",
+}
+RSI_H_PREFIX = "rsi.h."         # harness RSI: group "rsi"
+PURPOSE_PREFIX_GROUPS: tuple[tuple[str, PurposeGroup], ...] = (
+    (RSI_H_PREFIX, "rsi"),
+    ("forge.", "rsi"),
+    ("deep.", "page"),
+)
 
 
 def purpose_group(purpose: str) -> PurposeGroup:
-    """Usage group of a wiki call's purpose; anything unlisted is "other". The harness round's
-    own calls (`rsi.h.*`: the improver, the judge) are "rsi"."""
-    if purpose.startswith(RSI_H_PREFIX):
-        return "rsi"
-    return PURPOSE_GROUPS.get(purpose, "other")
+    """Usage group of an LLM call's purpose: exact matches take precedence over prefix rules;
+    anything unlisted falls back to "other"."""
+    exact = _SYSTEM_PURPOSE_GROUPS.get(purpose) or PURPOSE_GROUPS.get(purpose)
+    if exact is not None:
+        return exact
+    for prefix, grp in PURPOSE_PREFIX_GROUPS:
+        if purpose.startswith(prefix):
+            return grp
+    return "other"
+
+
+def purpose_area(purpose: str) -> Area:
+    """Effective 6-role Area for `purpose`."""
+    return area_of(purpose_group(purpose))
 
 
 class CountingGateway:
-    """Wraps a Gateway; counts logical calls (D4). Passed wherever goals/wiki take a Gateway.
+    """Wraps a Gateway; counts logical calls. Passed wherever goals/wiki take a Gateway.
     A call answered from the Gateway's log still counts; a section-cache hit never reaches it.
 
     When the Gateway has usage control, every call carries Account(user_id, group of the
@@ -82,6 +143,7 @@ class CountingGateway:
     def __init__(self, gateway: Gateway, user_id: str | None = None):
         self.inner = gateway
         self.user_id = user_id
+        self._scope = ContextVar("budgeted_gateway", default=None)
         self.calls = 0
         self.cost = 0.0          # what the calls through here cost (the organizer, the domain pick, ...)
         self._lock = Lock()      # sections are written concurrently
@@ -99,12 +161,16 @@ class CountingGateway:
         """Within the block the calls through here are metered by the job's budget too
         (`Gateway.with_budget`); the counters go on as before. One job's gateway: a run makes
         its own (`require`)."""
-        inner = self.inner
-        self.inner = inner.with_budget(budget)
+        child = CountingGateway(self.inner.with_budget(budget), self.user_id)
+        # Older callers enter the context and keep calling the parent in this context.
+        token = self._scope.set(child)
         try:
-            yield self
+            yield child
         finally:
-            self.inner = inner
+            self._scope.reset(token)
+            with self._lock:
+                self.calls += child.calls
+                self.cost += child.cost
 
     def _spent(self, out: tuple) -> tuple:
         with self._lock:
@@ -116,12 +182,24 @@ class CountingGateway:
 
     def call[T: BaseModel](self, role: Role, request: LLMRequest,
                            schema: type[T]) -> tuple[T, LLMCall]:
+        if (child := self._scope.get()) is not None:
+            return child.call(role, request, schema)
+        metered = self._metered(request)
+        self._count()
+        return self._spent(self.inner.call(role, request, schema, **metered))
+
+    def converse(self, role: Role, request: ChatRequest) -> tuple[ChatTurn, LLMCall]:
+        """One tool-calling turn, counted and metered as `call` is."""
+        if (child := self._scope.get()) is not None:
+            return child.converse(role, request)
+        metered = self._metered(request)
+        self._count()
+        return self._spent(self.inner.converse(role, request, **metered))
+
+    def _metered(self, request: LLMRequest | ChatRequest) -> dict[str, Account]:
         if not self.inner.metered:
-            self._count()
-            return self._spent(self.inner.call(role, request, schema))
+            return {}
         if not self.user_id:
             raise ValueError(f"metered gateway but no user for {request.purpose}; "
                              "pass user_id to CountingGateway")
-        account = Account(user_id=self.user_id, group=purpose_group(request.purpose))
-        self._count()
-        return self._spent(self.inner.call(role, request, schema, account=account))
+        return {"account": Account(user_id=self.user_id, group=purpose_group(request.purpose))}

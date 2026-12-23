@@ -12,15 +12,25 @@ and `observe`'s rollback.
 
 `layers` is the round's last word: code on whether the task got done, the judge on the content.
 
-`decide` is the stricter evidence rule (spec §5.6), kept for forge code patches
+`decide` is the stricter evidence rule, kept for forge code patches
 (`patch_gate`), whose pass only hands the patch to the user's review."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from evowiki.harness import anchors
 from evowiki.harness.anchors import LAMBDA, MIN_CASES, WIN_MARGIN
 from evowiki.harness.judge import Comparison
+from evowiki.harness.rubric import (
+    L1ProbePlan,
+    RubricItem,
+    RubricVerdict,
+    UtilityResult,
+    compute_composite_utility,
+    select_l1_probes,
+    verify_rubric_verdicts,
+)
 
 
 @dataclass(frozen=True)
@@ -140,3 +150,98 @@ def check(written: int, *, broken: Sequence[tuple[str, str]], complexity: float,
     else:
         verdict, fail = "pass", [f"新设置已生成 {written} 段"]
     return GateDecision(verdict, tuple(fail), 0, 0, 0, 0, -LAMBDA * complexity)
+
+
+@dataclass(frozen=True)
+class RubricGateResult:
+    """Combined L1 probe plan, quote-verified atomic rubric score, and composite utility U."""
+
+    verdict: Literal["pass", "thin", "fail"]
+    reasons: tuple[str, ...]
+    probe_plan: L1ProbePlan
+    verified_verdicts: tuple[RubricVerdict, ...]
+    pass_rate: float
+    violations: tuple[str, ...]
+    utility: UtilityResult
+    judge_calibrated: bool
+
+
+def evaluate_l1_rubric_gate(
+    *,
+    items: Sequence[RubricItem],
+    verdicts: Sequence[RubricVerdict],
+    evaluated_text: str,
+    cost_base: float | None,
+    cost_cand: float | None,
+    latency_base: float | None,
+    latency_cand: float | None,
+    failure_case_ids: Sequence[str],
+    anchor_case_ids: Sequence[str],
+    min_pass_rate: float = 0.6,
+    min_utility: float = 0.0,
+    enforce_probe_mix: bool = True,
+) -> RubricGateResult:
+    """Evaluate L1 probe mix, hardened rubric quote verification, and composite utility U.
+
+    Always reports `anchors.JUDGE_CALIBRATED` honestly (never auto-flips it).
+    """
+    probe_plan = select_l1_probes(failure_case_ids, anchor_case_ids)
+    verified, pass_rate, violations = verify_rubric_verdicts(items, verdicts, evaluated_text)
+    utility = compute_composite_utility(
+        pass_rate=pass_rate,
+        cost_base=cost_base,
+        cost_cand=cost_cand,
+        latency_base=latency_base,
+        latency_cand=latency_cand,
+    )
+
+    reasons: list[str] = []
+    if enforce_probe_mix and not probe_plan.ready:
+        reasons.append(probe_plan.reason)
+        return RubricGateResult(
+            verdict="thin",
+            reasons=tuple(reasons),
+            probe_plan=probe_plan,
+            verified_verdicts=verified,
+            pass_rate=pass_rate,
+            violations=violations,
+            utility=utility,
+            judge_calibrated=anchors.JUDGE_CALIBRATED,
+        )
+
+    if pass_rate < min_pass_rate:
+        reasons.append(
+            f"原子量表通过率 {pass_rate:.2f} 低于阈值 {min_pass_rate:.2f}"
+            + (f"（违例：{', '.join(violations[:3])}）" if violations else "")
+        )
+    if (
+        utility.status == "comparable"
+        and utility.utility is not None
+        and utility.utility < min_utility
+    ):
+        reasons.append(
+            f"综合效用 U={utility.utility:.2f} 低于阈值 {min_utility:.2f}"
+            f"（费用惩罚 {utility.cost_penalty:.2f}，延迟惩罚 {utility.latency_penalty:.2f}）"
+        )
+
+    if reasons:
+        verdict: Literal["pass", "thin", "fail"] = "fail"
+    else:
+        verdict = "pass"
+        note = f"原子量表通过率 {pass_rate:.2f}"
+        if utility.status == "comparable" and utility.utility is not None:
+            note += f"，综合效用 U={utility.utility:.2f}"
+        else:
+            note += f"（效用状态：{utility.status}）"
+        reasons.append(note)
+
+    return RubricGateResult(
+        verdict=verdict,
+        reasons=tuple(reasons),
+        probe_plan=probe_plan,
+        verified_verdicts=verified,
+        pass_rate=pass_rate,
+        violations=violations,
+        utility=utility,
+        judge_calibrated=anchors.JUDGE_CALIBRATED,
+    )

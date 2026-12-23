@@ -80,12 +80,15 @@ def test_reviews_done_counts_self_grades_and_check_mode_reviews_only():
 
 def test_digest_today_follows_deadlines():
     plain = digest(log_(), CFG, NOW, sources=SRCS)
-    far = {"a": 400.0}            # an exam far ahead: what fades before it is due now
+    far = {"a": 14.0}             # an exam inside the pre-exam window: what fades before it is due now
     d = digest(log_(), CFG, NOW, sources=SRCS, deadline_days=far)
     assert len(d.fading) >= len(plain.fading)
     all_fading = fading(replay(log_(), CFG, NOW), NOW, deadline_days=far)
-    assert any(f.cell == "a.notation" for f in all_fading)      # no card covers it: nothing he can act on
+    # a.notation was graded 23 h ago: an exam never pulls a card answered within a day
+    assert all(f.cell != "a.notation" for f in all_fading)
     assert d.fading == tuple(f for f in all_fading if f.cell in SRCS[0].cells)
+    # an exam beyond the window (400 days) no longer keeps every card due
+    assert digest(log_(), CFG, NOW, sources=SRCS, deadline_days={"a": 400.0}).fading == plain.fading
 
 
 def test_weekly_digest_progress_slip_and_fading():

@@ -1,4 +1,4 @@
-"""Local edits stay local (skill design A7 item 5, user ruling 2026-10-28): 「把第三段讲简单一点」 is a
+"""Local edits stay local (skill design A7 item 5): 「把第三段讲简单一点」 is a
 writer round scoped to that one section. The real page writer over a scripted gateway: a write of a
 section outside the scope is refused, and the draft holds only the scoped section — no replan, no
 whole-page rewrite. Scripted gateways only."""

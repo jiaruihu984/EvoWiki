@@ -81,7 +81,7 @@ def test_pg_restore_keeps_ownership_and_grants_and_never_puts_password_in_argv(t
     seen = {}
 
     def fake_run(cmd, env, **_kwargs):
-        seen.update(cmd=cmd, env=env, service=Path(env["PGSERVICEFILE"]).read_text(encoding="utf-8"))
+        seen.update(cmd=cmd, env=env)
         return subprocess.CompletedProcess(cmd, 1, "", "rejected secret")
 
     monkeypatch.setattr(backup, "pg_dump_path", lambda: "D:/pg/bin/pg_dump.exe")
@@ -90,7 +90,8 @@ def test_pg_restore_keeps_ownership_and_grants_and_never_puts_password_in_argv(t
         cli._pg_restore("postgresql://postgres:secret@localhost:1234/new", tmp_path / "x.dump")
     assert "secret" not in str(exc.value) and "secret" not in " ".join(seen["cmd"])
     assert "--no-owner" not in seen["cmd"] and "--no-privileges" not in seen["cmd"]
-    assert "--exit-on-error" in seen["cmd"] and "password=secret" in seen["service"]
+    assert "--exit-on-error" in seen["cmd"] and "PGSERVICEFILE" not in seen["env"]
+    assert seen["env"]["PGPASSWORD"] == "secret"
 
 
 @pytest.mark.parametrize("configured,path_tool,expected", [
@@ -286,3 +287,290 @@ def test_restore_old_dump_replays_latest_forget_ledger_and_preserves_clean_conte
         with psycopg.connect(make_conninfo(db_url, dbname="postgres"), autocommit=True) as conn:
             conn.execute(psycopg.sql.SQL("drop database if exists {} with (force)")
                          .format(psycopg.sql.Identifier(database)))
+
+
+def test_pre_first_backup_forget_request_in_db_succeeds_and_bundles_ledger(pool, db_url, tmp_path):
+    """If a forget request already exists in DB before the first backup runs
+    (and external ledger file does not exist yet), backup must succeed by exporting from DB."""
+    from tests.memory.forget_world import build
+
+    world = build(pool, tmp_path)
+    ledger_file = tmp_path / "missing-before-first-backup.jsonl"
+    ledger = Ledger(ledger_file, pool=pool)
+    world.service = world.service.__class__(
+        pool, ledger, harness=world.harness, spec=world.spec,
+        clock=world.service._clock, new_id=world.service._new_id,
+    )
+    out = world.service.forget_session("u1", "A", requested_by="pre-backup")
+    assert out.state == "committed"
+    # Simulate missing external file before first backup
+    ledger_file.unlink(missing_ok=True)
+    ledger_file.with_name(ledger_file.name + ".meta.json").unlink(missing_ok=True)
+
+    cfg = backup.BackupConfig(
+        db_url, conninfo_to_dict(db_url)["dbname"], tmp_path / "backups",
+        tmp_path / "control" / "backup.json", ledger=ledger_file,
+        pg_dump=str(bin_dir() / ("pg_dump.exe" if sys.platform == "win32" else "pg_dump")),
+    )
+    made = backup.run_once(cfg, datetime.now(UTC), force=True)
+    assert made is not None
+    assert ledger_file.is_file()
+    bundled = Ledger(made.with_suffix(".ledger.jsonl")).requests()
+    assert out.request_id in bundled and bundled[out.request_id].state == "committed"
+
+
+def test_restore_with_transactional_ledger_replays_forgets_and_scrubs_aliases(
+        db_url, app_db_url, pool, tmp_path):
+    """Production wiring (transactional Ledger with pool) -> snapshot S0 ->
+    forget session + renamed source -> restore S0 -> forgotten session & historical aliases stay
+    scrubbed, user B untouched, merged ledger file stays intact (not renamed to.migrated), and
+    repeated merge is idempotent."""
+    from evowiki.service.wiring.store_wiring import build_forget
+    from evowiki.sources.models import SourceRow
+    from evowiki.sources.store import add_use, insert_source, rename
+    from tests.memory.forget_world import build
+
+    ledger_file = tmp_path / "live-forget-ledger.jsonl"
+    world = build(pool, tmp_path)
+    at = datetime.now(UTC)
+    with pool.connection() as conn, conn.transaction():
+        insert_source(
+            conn,
+            SourceRow("src_alias_a", "u1", "md", "私密旧别名_S0", "sha-s0-a", 10, 1, "ready",
+                      None, (), None, {}, "EvoWiki/s0-a.md", at, at, None),
+            b"secret s0", "text/markdown",
+        )
+        rename(conn, "u1", "src_alias_a", "公开新名_S0")
+        add_use(conn, "u1", "src_alias_a", "ask", session_id="A", now=at)
+
+        insert_source(
+            conn,
+            SourceRow("src_keep_b", "u2", "md", "B私密旧名", "sha-s0-b", 10, 1, "ready",
+                      None, (), None, {}, "EvoWiki/s0-b.md", at, at, None),
+            b"keep b", "text/markdown",
+        )
+        rename(conn, "u2", "src_keep_b", "B公开名")
+        add_use(conn, "u2", "src_keep_b", "ask", session_id="E", now=at)
+
+    # Wire transactional ledger just like production store_wiring.build_forget
+    tx_ledger, tx_forget = build_forget({"EVOWIKI_FORGET_LEDGER": str(ledger_file)}, pool, lambda: at)
+    tx_forget = tx_forget.__class__(
+        pool, tx_ledger, harness=world.harness, spec=world.spec,
+        clock=lambda: at, new_id=world.service._new_id,
+    )
+
+    pg_dump = str(bin_dir() / ("pg_dump.exe" if sys.platform == "win32" else "pg_dump"))
+    cfg = backup.BackupConfig(
+        db_url, conninfo_to_dict(db_url)["dbname"], tmp_path / "backups",
+        tmp_path / "control" / "backup.json", ledger=ledger_file, pg_dump=pg_dump,
+    )
+    # Snapshot S0 BEFORE forget
+    s0 = backup.run_once(cfg, at, force=True)
+    assert s0 is not None
+
+    # Forget after S0 via transactional DB ledger
+    out = tx_forget.forget_session("u1", "A", requested_by="audit-01", delete_source_ids=("src_alias_a",))
+    assert out.state == "committed"
+
+    # Repeated merge must be idempotent
+    m1, m2 = tmp_path / "m1.jsonl", tmp_path / "m2.jsonl"
+    cli.merge_ledger(s0.with_suffix(".ledger.jsonl"), ledger_file, m1)
+    cli.merge_ledger(m1, ledger_file, m2)
+    assert m1.read_text(encoding="utf-8") == m2.read_text(encoding="utf-8")
+    assert out.request_id in Ledger(m1).requests()
+
+    database = "restore_t04_" + uuid.uuid4().hex[:12]
+    target = tmp_path / "restored-t04"
+    env = {
+        "EVOWIKI_DATABASE_URL": app_db_url,
+        "EVOWIKI_ADMIN_DATABASE_URL": db_url,
+        "EVOWIKI_FORGET_LEDGER": str(ledger_file),
+        "EVOWIKI_EMBEDDER": "hash",
+        "EVOWIKI_PG_DUMP": pg_dump,
+    }
+    try:
+        report = cli.restore_backup(env, s0, database, target)
+        assert report["ready"] and report["forget_reconciled"]
+        # merged ledger file MUST still exist after validate_application!
+        assert (target / "forget-ledger.jsonl").is_file()
+        assert not (target / "forget-ledger.jsonl.migrated").exists()
+        with psycopg.connect(make_conninfo(db_url, dbname=database)) as conn:
+            assert conn.execute("select count(*) from assistant_session where session_id='A'").fetchone()[0] == 0
+            row_a = conn.execute(
+                "select title, earlier_titles, deleted_at from source where source_id='src_alias_a'"
+            ).fetchone()
+            assert row_a is not None and row_a[2] is not None
+            assert row_a[0] == "[已删除]" and list(row_a[1]) == []
+            row_b = conn.execute(
+                "select title, earlier_titles, deleted_at from source where source_id='src_keep_b'"
+            ).fetchone()
+            assert row_b is not None and row_b[2] is None
+            assert row_b[0] == "B公开名" and list(row_b[1]) == ["B私密旧名"]
+    finally:
+        with psycopg.connect(make_conninfo(db_url, dbname="postgres"), autocommit=True) as conn:
+            conn.execute(psycopg.sql.SQL("drop database if exists {} with (force)")
+                         .format(psycopg.sql.Identifier(database)))
+
+
+def test_restore_refuses_when_old_db_unreachable_and_no_trustworthy_ledger(tmp_path):
+    """When the old DB is unreachable and the provided external ledger is missing,
+    stale (missing archived entries), or has a broken continuity metadata file, refuse restore."""
+    archived = tmp_path / "archived.jsonl"
+    Ledger(archived).append("r_old", "u1", "A", None, "committed")
+
+    # Stale / empty latest ledger missing rows already in snapshot archive -> continuity gap!
+    empty_latest = tmp_path / "empty-latest.jsonl"
+    empty_latest.write_text("", encoding="utf-8")
+    with pytest.raises(backup.BackupFailed, match="continuity|missing|trustworthy|stale|gap"):
+        cli.merge_ledger(archived, empty_latest, tmp_path / "merged1.jsonl")
+
+    # Tampered metadata sidecar (complete=False or digest mismatch)
+    tampered = tmp_path / "tampered.jsonl"
+    tampered.write_bytes(archived.read_bytes())
+    tampered.with_name(tampered.name + ".meta.json").write_text(
+        json.dumps({"format": 1, "complete": False, "ledger_sha256": "deadbeef"}),
+        encoding="utf-8",
+    )
+    with pytest.raises(backup.BackupFailed, match="incomplete|trustworthy|checksum|integrity|meta"):
+        cli.merge_ledger(archived, tampered, tmp_path / "merged2.jsonl")
+
+    # End-to-end restore_backup refusal when old DB is unreachable and no trustworthy latest ledger exists
+    from evowiki.store.migrate import MIGRATIONS_DIR
+    snap_dir = tmp_path / "snap"
+    snap_dir.mkdir()
+    snap_dump = snap_dir / "evowiki-20261101-000000.dump"
+    snap_dump.write_bytes(b"PGDMPbody")
+    snap_ledger = snap_dump.with_suffix(".ledger.jsonl")
+    snap_ledger.write_text("", encoding="utf-8")
+    known = sorted(p.stem for p in MIGRATIONS_DIR.glob("*.sql"))
+    snap_manifest = {
+        "format": 1,
+        "created_at": "2026-11-01T00:00:00+00:00",
+        "database": "evowiki",
+        "migrations": known,
+        "inventory": {"forget_request": {"rows": 1, "fingerprint": "1"}},
+        "postgres_version": 180000,
+        "owner": "postgres",
+        "forget_ledger": {"row_count": 0, "authority": "postgres"},
+        "files": {
+            snap_dump.name: backup.file_hash(snap_dump),
+            snap_ledger.name: backup.file_hash(snap_ledger),
+        },
+    }
+    snap_dump.with_suffix(".manifest.json").write_text(json.dumps(snap_manifest), encoding="utf-8")
+    unreachable_env = {
+        "EVOWIKI_DATABASE_URL": "postgresql://evowiki_app:pw@127.0.0.1:1/evowiki",
+        "EVOWIKI_ADMIN_DATABASE_URL": "postgresql://postgres:pw@127.0.0.1:1/evowiki",
+    }
+    # Missing ledger -> refused
+    with pytest.raises(backup.BackupFailed, match="missing"):
+        cli.restore_backup(unreachable_env, snap_dump, "restored_unreachable", tmp_path / "out1",
+                           latest_ledger=tmp_path / "does-not-exist.jsonl")
+    # Empty untrustworthy ledger without metadata when old DB is unreachable & snapshot had forgets -> refused
+    with pytest.raises(backup.BackupFailed, match="unreachable|trustworthy"):
+        cli.restore_backup(unreachable_env, snap_dump, "restored_unreachable", tmp_path / "out2",
+                           latest_ledger=empty_latest)
+
+
+def test_restore_lifecycle_lock_fences_concurrent_start_and_inner_helpers_do_not_deadlock(
+        tmp_path, monkeypatch):
+    """Confirmed restore holds the outer lifecycle lock across down -> verify -> switch,
+    preventing concurrent starts from reconnecting to the old DB, while inner helpers accept the
+    lock-held entry without deadlocking."""
+    import evowiki_ctl as ctl
+    import evowiki_run as runner
+
+    monkeypatch.setattr(runner.subprocess, "check_output", lambda *a, **kw: str(tmp_path / ".git"))
+    monkeypatch.setattr(runner.shutil, "which", lambda name: name)
+    monkeypatch.setattr(sys, "argv", [
+        "evowiki_run.py", "restore", "--confirm", "--backup", "x.dump",
+        "--database", "new_db", "--target-dir", str(tmp_path / "restore"),
+    ])
+
+    observations: dict[str, list[bool]] = {"concurrent_blocked": [], "inner_entered": []}
+
+    def fake_call(cmd):
+        # 1. A concurrent external caller (no held token) MUST be blocked on lifecycle.lock!
+        old_token = runner.os.environ.pop("EVOWIKI_LIFECYCLE_LOCK_HELD", None)
+        try:
+            with runner.launcher_file_lock()(tmp_path / ".evowiki-run" / "lifecycle.lock", wait=False):
+                observations["concurrent_blocked"].append(False)
+        except BlockingIOError:
+            observations["concurrent_blocked"].append(True)
+        finally:
+            if old_token is not None:
+                runner.os.environ["EVOWIKI_LIFECYCLE_LOCK_HELD"] = old_token
+
+        # 2. Inner helper with the inherited held token MUST NOT deadlock!
+        with ctl.lifecycle_lock(tmp_path):
+            observations["inner_entered"].append(True)
+        return 0
+
+    monkeypatch.setattr(runner.subprocess, "call", fake_call)
+    assert runner.main() == 0
+    assert len(observations["concurrent_blocked"]) == 2
+    assert all(observations["concurrent_blocked"]), "lifecycle.lock must stay held across down and restore"
+    assert observations["inner_entered"] == [True, True]
+
+
+def test_restore_rollback_refuses_when_new_db_received_writes(db_url, tmp_path):
+    """Automatic rollback back to an older snapshot is allowed only when the new DB
+    has received no writes; once writes occur on the new DB, rollback must be refused."""
+    from evowiki.store.migrate import migrate
+
+    new_db = "rollback_guard_" + uuid.uuid4().hex[:12]
+    admin = make_conninfo(db_url, dbname="postgres")
+    with psycopg.connect(admin, autocommit=True) as conn:
+        conn.execute(psycopg.sql.SQL("create database {} template template0")
+                     .format(psycopg.sql.Identifier(new_db)))
+    try:
+        new_url = make_conninfo(db_url, dbname=new_db)
+        with psycopg.connect(new_url) as conn:
+            migrate(conn)
+            baseline_hash = cli.inventory_hash(conn)
+
+        env_file = tmp_path / ".env"
+        old_bytes = b"EVOWIKI_DATABASE_URL=postgresql://evowiki_app:pw@127.0.0.1:15432/old_db\n"
+        new_bytes = f"EVOWIKI_DATABASE_URL=postgresql://evowiki_app:pw@127.0.0.1:15432/{new_db}\n".encode()
+        env_file.write_bytes(new_bytes)
+
+        # Clean new DB -> rollback allowed
+        cli.rollback_switch(env_file, old_bytes, admin_url=db_url, new_database=new_db,
+                            baseline_inventory_hash=baseline_hash)
+        assert env_file.read_bytes() == old_bytes
+
+        # Now switch again and perform a write on the new DB -> automatic rollback MUST be refused!
+        from evowiki.schema import Lang
+        from evowiki.store.users import UserRow, create_user
+        env_file.write_bytes(new_bytes)
+        with psycopg.connect(new_url) as conn:
+            create_user(conn, UserRow(user_id="post_switch_writer", background="none",
+                                      condition="S2", lang=Lang.ZH, created_at=datetime.now(UTC)))
+            conn.commit()
+        with pytest.raises(backup.BackupFailed, match="writes|rollback"):
+            cli.rollback_switch(env_file, old_bytes, admin_url=db_url, new_database=new_db,
+                                baseline_inventory_hash=baseline_hash)
+        assert env_file.read_bytes() == new_bytes
+    finally:
+        with psycopg.connect(admin, autocommit=True) as conn:
+            conn.execute(psycopg.sql.SQL("drop database if exists {} with (force)")
+                         .format(psycopg.sql.Identifier(new_db)))
+
+
+def test_step_migrate_refuses_mismatched_admin_and_app_database_target(tmp_path, monkeypatch):
+    """evowiki_ctl.step_migrate must refuse before connecting/backing up when the
+    migration/admin URL targets a different database (host/port/dbname) than.env's app URL."""
+    import evowiki_ctl as ctl
+
+    paths = ctl.Paths(tmp_path, cli.ROOT, tmp_path / "EvoWiki")
+    paths.env.write_text(
+        "EVOWIKI_DATABASE_URL=postgresql://evowiki_app:pw@127.0.0.1:15432/evowiki\n"
+        "EVOWIKI_ADMIN_DATABASE_URL=postgresql://postgres:pw@127.0.0.1:25432/evowiki\n",
+        encoding="utf-8",
+    )
+    connected: list[str] = []
+    monkeypatch.setattr(psycopg, "connect", lambda url, **_kw: connected.append(url) or (_ for _ in ()).throw(
+        psycopg.OperationalError("should not connect to mismatched admin DB")))
+    with pytest.raises(ctl.Refused, match="数据库|目标|一致|端口"):
+        ctl.step_migrate(paths, "postgresql://postgres:pw@127.0.0.1:25432/evowiki", backend_running=False)
+    assert connected == [], f"step_migrate must refuse before connecting to mismatched DB: {connected}"

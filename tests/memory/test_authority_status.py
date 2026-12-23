@@ -1,4 +1,4 @@
-"""Task 11: a preference / fact's status is read from its authority (S3's draft, the teaching
+"""a preference / fact's status is read from its authority (S3's draft, the teaching
 spec, the profile) at query time and never written back; history search labels it. In-memory
 stores."""
 
@@ -10,10 +10,11 @@ from evowiki.memory.store import InMemoryMemoryStore, Item
 from evowiki.wikiapp import teachspec as tspec
 from evowiki.wikiapp.repo import MemoryRepo
 from evowiki.wikiapp.teach import remove_item_flow, take_over_flow
-from tests.memory.test_lander import IDS, pending_rule
-from tests.wikiapp.test_goal import NOW
+from tests.assistant.old_account import add_rule
+from tests.wikiapp.test_goal import NOW, Ids
 
 U = "u1"
+IDS = Ids()
 PROFILE = {"关于我": ("我是高二学生",)}
 
 
@@ -28,7 +29,7 @@ def _item(iid, kind, content, **kw) -> Item:
 
 def _world():
     repo = MemoryRepo([U])
-    pending_rule(repo, "数学题先解释符号", "mb1")
+    add_rule(repo, "数学题先解释符号", item_id="mb1", authority="pending", origin="memory_backfill", now=NOW)
     mem = InMemoryMemoryStore()
     pref = _item("i1", "preference", "数学题先解释符号", spec_item_id="mb1")
     fact = _item("i2", "about_me", "我是高二学生",

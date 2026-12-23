@@ -1,4 +1,4 @@
-"""Reading assistant shared contracts (plan rev 3.2 §9.1). Pure data and one Protocol — no IO, no LLM.
+"""Reading assistant shared contracts. Pure data and one Protocol — no IO, no LLM.
 
 Lanes build against these types in parallel:
   F1 (loop)     runs turns: model → tool calls → results → model, streams `AssistantEvent`s;
@@ -9,7 +9,7 @@ Changing a type here is a cross-lane change: do it in its own commit and tell th
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from evowiki.agent.tools import (
     ActionItem,
@@ -17,7 +17,6 @@ from evowiki.agent.tools import (
     Source,
     ToolEffect,
 )
-from evowiki.contracts.memory import MemoryConflictOut
 from evowiki.conversation.contracts import AttachmentOut, MessageIntent, ProposalChange, Selection
 from evowiki.llm.usage import Area
 
@@ -30,7 +29,7 @@ class _Ev(BaseModel):
 class TextDelta(_Ev):
     """Answer text. `at` (character position in the turn's answer): the client keeps
     `answer[:at]` and appends `text`, so a resent or corrected piece replaces what was shown
-    from there on (spec 2026-10-15 §3); None appends."""
+    from there on; None appends."""
 
     type: Literal["text_delta"] = "text_delta"
     text: str
@@ -120,8 +119,21 @@ class CellChange(_Ev):
     to_band: str
 
 
+class VisualEvent(_Ev):
+    """An interactive EvoUI visual preview emitted by `show_visual` (G4.4b). Rendered in a
+    dedicated sandboxed card outside answer Markdown; previewing writes nothing to any page."""
+
+    type: Literal["visual"] = "visual"
+    visual_id: str
+    title: str
+    block: dict[str, Any]
+    fallback: str = ""
+    page_id: str | None = None
+    section_id: str | None = None
+
+
 class Observed(_Ev):
-    """After the turn: the deterministic question-as-evidence step (§9.1 point 4)."""
+    """After the turn: the deterministic question-as-evidence step (point 4)."""
 
     type: Literal["observed"] = "observed"
     observations: int
@@ -153,35 +165,73 @@ class ErrorEv(_Ev):
     # model picker, 「请切换模型重试」, 「这张图片现在看不了」; refused: why the tool a turn runs
     # itself (learn_goal's new_goal) did nothing, e.g. 「请切换模型重试」)
     detail: str = ""
-    # answer text was already shown and stays: the answer broke off here (spec 2026-10-15 §4)
+    # answer text was already shown and stays: the answer broke off here
     interrupted: bool = False
 
 
 AssistantEvent = Annotated[
     TextDelta | StatusLine | ToolStart | ToolEnd | ProposalEvent | ActionEvent | AskEvent
-    | Observed | Done | ErrorEv,
+    | VisualEvent | Observed | Done | ErrorEv,
     Field(discriminator="type")]
 
 
 # ---- HTTP shapes ----
 
 class SessionCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     page_id: str | None = None
     note_concept_id: str | None = None
+
+    @field_validator("note_concept_id")
+    @classmethod
+    def validate_note_concept(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if any(ord(c) < 32 for c in value) or not 1 <= len(value.strip()) <= 200:
+            raise ValueError("Invalid concept ID")
+        return value.strip()
 
 
 class SessionCreateOut(BaseModel):
     session_id: str
 
 
-MAX_ATTACHMENTS = 50
-"""Attachments on one message: a runaway guard only, not a product limit."""
+class VisualInsertIn(BaseModel):
+    """POST /assistant/visuals/insert: explicitly insert a chat visual preview into a page after
+    re-checking account, page, trash, section, lock, version, and block validity."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    page_id: str = Field(min_length=1, max_length=200)
+    section_id: str | None = Field(default=None, min_length=1, max_length=200)
+    title: str = Field(min_length=1, max_length=120)
+    block: dict[str, Any]
+    expected_page_version: str | None = Field(default=None, min_length=1, max_length=200)
+    expected_section_version: str | None = Field(default=None, min_length=1, max_length=200)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class VisualInsertOut(BaseModel):
+    page_id: str
+    section_id: str
+    block_id: str
+    asset_id: str
+    action_id: str
+    can_undo: bool = True
+
+
+MAX_ATTACHMENTS = 10
+"""Maximum attachments accepted by a single chat message."""
+
+PRACTICE_ROUTE = (
+    "用户说「给我出几道练习题」「刷题」「考考我」「出几道题练练」时，优先用交互练习卡。"
+    "页面还没有练习卡就先调 make_cards，再调 open_review 进入「今天」栏作答。"
+    "只有用户明确要求口头讨论或不要卡片时，才在聊天里出纯文本题。"
+)
 
 
 RETEACH_INTENT = "reteach_section"              # 「重讲这一节」 as 标记为不会 leaves it in the composer
-CONFLICTS_INTENT = "resolve_memory_conflicts"   # 「处理」 on 个性化's 待确认的记忆 card
-
-
 RoughMark = Literal["know", "partly", "dont"]
 
 
@@ -205,8 +255,7 @@ class MessageIn(BaseModel):
     the turn runs new_goal with `goal` itself and `text` as his words — the form's goal and 背景
     line, as the chat shows them —, then the model writes the tail) or "diagnose" (a goal's
     diagnosis starts in the chat: the turn loads the diagnosis tools and calls ask_rough itself on
-    `draft_id`, the diagnosis of the card he clicked, never his newest open one; stage 3 T11) or "resolve_memory_conflicts" (「处理」 on 个性化's 待确认的记忆 card:
-    the turn loads the 冲突 Skill and reads his open groups first) or "reteach_section" (the turn loads
+    `draft_id`, the diagnosis of the card he clicked, never his newest open one) or "reteach_section" (the turn loads
     edit-wiki's page reference first, so 重讲 comes out as a draft of the quoted section). `goal` belongs to learn_goal only, which
     needs a goal and takes no selection or attachments (422 otherwise)."""
 
@@ -346,41 +395,9 @@ class ForgetOut(BaseModel):
 
 # ---- possibly conflicting memories (memory/conflicts.py; 个性化 「可能矛盾的记忆」) ----
 
-class MemoryConflictListOut(BaseModel):
-    """GET /assistant/memory/conflicts: the open groups (all of whose entries still exist)."""
-
-    conflicts: list[MemoryConflictOut]
-
-
-class MemoryConflictResolveIn(BaseModel):
-    """POST /assistant/memory/conflicts/{id}: `keep` one entry (「保留这条」: the others go out of
-    force, each its own normal way; undoable from the activity log), or `keep_both` (「两条都保留」:
-    nothing changes; the group is not raised again)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    keep: str | None = Field(default=None, min_length=1, max_length=200)
-    keep_both: bool = False
-
-    @model_validator(mode="after")
-    def _one(self) -> "MemoryConflictResolveIn":
-        if (self.keep is None) == (not self.keep_both):
-            raise ValueError("give exactly one of keep / keep_both")
-        return self
-
-
-class MemoryConflictResolveOut(BaseModel):
-    """`action_id`: for `keep`, the activity-log row (kind memory_conflict_resolve) whose undo
-    puts the others back and reopens the group (the usual action undo); None for keep_both."""
-
-    conflict_id: str
-    status: Literal["kept_both", "resolved"]
-    action_id: str | None = None
-
-
 class ProposalDecisionOut(BaseModel):
     """POST /assistant/proposals/{id}/accept|reject. On accept the page change goes through the
-    Phase 1 minimal patch; `applied` lists the section ids written; `action_id` / `can_undo`: its
+    minimal patch; `applied` lists the section ids written; `action_id` / `can_undo`: its
     ledger row, which the card's 撤销 undoes."""
 
     proposal_id: str
@@ -422,9 +439,14 @@ class ModelOut(BaseModel):
     provider: str
     provider_name: str
     available: bool
+    configured: bool = False
     reason: str = ""
     levels: tuple[LevelOut, ...] = ()   # the thinking levels it has (the picker's second section)
     vision: bool = False
+    label: str = ""
+    reasoning_levels: list[str] = Field(default_factory=list)
+    supports_vision: bool = False
+    disabled_reason: str | None = None
     priced: bool = True   # False: no price known; its spend is not counted toward the USD limits
 
 
@@ -441,6 +463,7 @@ class ModelsOut(BaseModel):
     area's (the assistant's by default: the composer's picker); `areas`: every area's."""
 
     models: tuple[ModelOut, ...]
+    by_provider: dict[str, list[ModelOut]] = Field(default_factory=dict)
     current: str | None          # None: no model can be routed at all
     reasoning: str | None
     areas: tuple[AreaModelOut, ...] = ()
@@ -459,5 +482,7 @@ class ModelIn(BaseModel):
     @model_validator(mode="after")
     def _one(self) -> "ModelIn":
         if self.model is None and self.reasoning is None:
+            if self.area == "vision" and "model" in self.model_fields_set:
+                return self
             raise ValueError("pick a model or a reasoning level")
         return self

@@ -1,4 +1,4 @@
-"""GraphChanges (plan T6): the graph's splits as RSI change rows (track G, prefix g_),
+"""GraphChanges: the graph's splits as RSI change rows (prefix g_),
 newest first, plain Chinese without ids, and undo through the repo in one commit."""
 
 from datetime import timedelta

@@ -103,7 +103,7 @@ def test_a_guided_call_records_the_guided_input(make_gateway):
 
 def test_the_trace_has_the_request_as_sent(pool, tmp_path):
     """A loop turn through a gateway with the user's H1 guidance: the traced request is the one
-    the provider got (override text, no markers, prompt_version +user), so phase 2 replays it."""
+    the provider got (override text, no markers, prompt_version +user), so replays it."""
     prov = ScriptedChatProvider("scripted", lambda m, r: ChatTurn(text="好"))
     gw = Gateway(CFG, CallLog(tmp_path / "c.jsonl"), mode="record", providers={"scripted": prov},
                  usage=UsageControl(meter=_Meter(), prices=PriceTable({})),

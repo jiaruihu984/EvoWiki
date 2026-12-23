@@ -1,5 +1,4 @@
-"""A 👎 on a diagnosis question that says 「我说过不会」 / 「没学过」 is his answer to it (stage 3 phase 2,
-rating → K). Code only, at the rating POST: no model call.
+"""A 👎 on a diagnosis question that says 「我说过不会」 / 「没学过」 is his answer to it (rating → K). Code only, at the rating POST: no model call.
 
 When the learner rates down a turn that ended on an ask_check question and the rating says he
 does not know it — the chip 「我说过不会」, or 「我说过不会」 / 「没学过」 in the note — the question's
@@ -74,7 +73,7 @@ class RatingGaps:
             choice = q.means.index("dont")
         else:
             return 0
-        from evowiki.wikiapp.goal import answer_check
+        from evowiki.wikiapp.goal.lifecycle import answer_check
         answer_check(self._repo, self._gateway(user_id), user_id, draft_id, pick.pick_id, q,
                      choice, now=self._clock(), new_id=self._new_id)
         return 1

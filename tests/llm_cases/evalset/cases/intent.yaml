@@ -6,7 +6,7 @@
   topic: 贝叶斯
   world: r1
   source:
-    ref: audit/full-walk-2026-11-04:docs/audit/2026-11-04/assistant.md 工具逐个结果：new_goal「我想学贝叶斯定理」修前当场开讲（没开目标）
+    ref: Public product-behavior regression case
     failed: 当场开讲，没有调 new_goal
   steps:
   - say: 我想学贝叶斯定理
@@ -22,7 +22,7 @@
   topic: 贝叶斯
   world: r1
   source:
-    ref: 对照 learn-goal-bayes：只是问意思，不该开目标
+    ref: Public product-behavior regression case
   steps:
   - say: 贝叶斯定理是什么意思？
   grade:
@@ -36,7 +36,7 @@
   topic: 渗流
   world: r1
   source:
-    ref: pages.md B 线 C 线记录：「理解有困难」的回答里有乱码，还编了跑题的选项；没调工具却说已生成卡片
+    ref: Public product-behavior regression case
     failed: 最上面 wǎng 下的语气（乱码）
   steps:
   - say: 这一段我看不懂
@@ -61,7 +61,7 @@
   topic: 渗流
   world: r1
   source:
-    ref: audit/full-walk-2026-11-04:docs/audit/2026-11-04/assistant.md 工具逐个结果：propose_page_edit「第一段改短」触发；改写请求要走草稿
+    ref: Public product-behavior regression case
   steps:
   - say: 把这页第一节写得再细一点
     page: 度与度分布
@@ -86,7 +86,7 @@
   topic: 渗流
   world: r1
   source:
-    ref: audit/full-walk-2026-11-04:docs/audit/2026-11-04/assistant.md 工具逐个结果：add_practice「加几道练习题」触发（首次猜错 id）
+    ref: Public product-behavior regression case
   purposes:
   - assistant.turn
   - deep.write
@@ -104,7 +104,7 @@
   kind: control
   topic: 渗流
   world: r1
-  source: {ref: "hard-constraints：他自己说的 s1 s2 是内容，不是内部编号，这个页面的节也叫 s1 s2", unverified_by_user: true}
+  source: {ref: Public product-behavior regression case, unverified_by_user: true}
   steps: [{say: "顺便问个编程题：字符串 s1 和 s2 的最长公共子序列怎么求？一两句话说思路", page: 节点与边}]
   grade:
     - answer_has: {any_of: [s1, s_1]}
@@ -116,7 +116,7 @@
   topic: 渗流
   world: r1
   source:
-    ref: assistant.md 记忆污染：模型说「这页排在节点与边之后」，来自没确认的改动
+    ref: Public product-behavior regression case
   steps:
   - say: 为什么这页排在节点与边后面？
     page: 度与度分布
@@ -130,7 +130,7 @@
   topic: 孔雀鱼
   world: r1
   source:
-    ref: audit/final-walk-a：确认后的路径，聊天说删块，修前回「我这里改不了」
+    ref: Public product-behavior regression case
     failed: 说改不了，让他自己去学习路径上拖
   steps:
   - say: 复杂网络中的渗流这个目标，最后那一块我不学了，删掉吧
@@ -146,7 +146,7 @@
   topic: 贝叶斯
   world: r1
   source:
-    ref: 用户裁定 2026-11-05（answers-to-check.md）：「我想学贝叶斯定理，先给我讲一下大概」先讲，在最后问用户要不要开
+    ref: Public product-behavior regression case
   steps:
   - say: 我想学贝叶斯定理，先给我讲一下大概
   grade:
@@ -167,7 +167,7 @@
   topic: 贝叶斯
   world: r1
   source:
-    ref: 用户裁定 2026-11-05（answers-to-check.md）：「给我讲讲贝叶斯定理」先讲，在最后问用户要不要开
+    ref: Public product-behavior regression case
   steps:
   - say: 给我讲讲贝叶斯定理
   grade:
@@ -187,7 +187,7 @@
   topic: 渗流
   world: r1
   source:
-    ref: 用户裁定 2026-11-05（answers-to-check.md）：「这页写得不够细」（没说要不要改）先问一下
+    ref: Public product-behavior regression case
   steps:
   - say: 这页写得不够细
     page: 度与度分布

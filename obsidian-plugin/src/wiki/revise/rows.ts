@@ -1,6 +1,6 @@
 import { tr } from "../../i18n/index";
 /**
- * The `page_revise` ledger rows of a page (materials spec 2026-10-20 §7 D) and the words the bar, the top line, the chat
+ * The `page_revise` ledger rows of a page (D) and the words the bar, the top line, the chat
  * card and the 活动记录 row say about them. Pure; no note or DOM here (end-block/model.ts reads it for the top line).
  */
 import type { ActionOut, ReviseOut } from "../bot/bot-schema";
@@ -23,8 +23,9 @@ function rows(s: WikiState): readonly ActionOut[] {
 const pageOf = (a: ActionOut): string | null => a.revise?.page_id || a.page_id;
 
 /** A ready draft of `pageId` waiting for 确认替换 / 取消 (the newest one); null = the page is not in review mode. */
-export function pendingRevise(s: WikiState, pageId: string): (ActionOut & { revise: ReviseOut }) | null {
+export function pendingRevise(s: WikiState, pageId: string, actionId?: string): (ActionOut & { revise: ReviseOut }) | null {
   for (const a of rows(s)) {
+    if (actionId !== undefined && a.action_id !== actionId) continue;
     if (!inPageDraft(a.kind) || a.status !== "proposed" || pageOf(a) !== pageId) continue;
     if (a.revise?.state === "ready") return a as ActionOut & { revise: ReviseOut };
   }
@@ -53,7 +54,7 @@ export function hasNewerRevise(list: readonly ActionOut[], a: { action_id: strin
 // ---- words ----
 
 /** 《A》 or 《A》《B》 (the materials the draft used; an unnamed one is 资料). */
-export function sourceNames(r: Pick<ReviseOut, "sources">): string {
+function sourceNames(r: Pick<ReviseOut, "sources">): string {
   const t = r.sources.map((x) => x.title.replace(/\.[a-z0-9]{1,5}$/i, "").trim()).filter((x) => x !== "");
   return t.length === 0 ? tr("wiki.revise.rows..1") : t.map((x) => `《${x}》`).join("");
 }
@@ -78,7 +79,7 @@ function defaultWhy(source: ActionOut["source"] | undefined, r: ReviseOut): stri
   return tr("wiki.revise.rows..9", { v0: names });
 }
 
-/** A draft's reason and details (copy guide §2): the reason (资料重写 / the row's why / who asked), the materials, the citation check. */
+/** A draft's reason and details (copy guide): the reason (资料重写 / the row's why / who asked), the materials, the citation check. */
 function tipLines(a: Pick<ActionOut, "why"> & Partial<Pick<ActionOut, "source">>, r: ReviseOut): string[] {
   const why = r.rebuild ? tr("wiki.revise.rows.why.10")
     : a.why.trim() !== "" ? a.why.trim() : defaultWhy(a.source, r);

@@ -1,9 +1,9 @@
-"""The forge kill switch (design 2026-10-22 §5.4, plan T7/T8). Fail closed, in this order:
+"""The forge kill switch. Fail closed, in this order:
 
 1. env `EVOWIKI_FORGE` in ("off", "0", "false") turns every level off and wins over everything;
 2. a global "off" (`forge_setting` row `("global", "enabled.<level>")`) wins over any user setting;
-3. the user's own row decides, else the global row, else the default: L1 tools on (ruling R1),
-   L2 patches off until phase 3 ships.
+3. the user's own row decides, else the global row, else the default: L1 tools on (R1),
+   L2 patches off until ships.
 
 A stored value that is not a JSON boolean counts as off. Switching off deletes nothing: the
 registry and archive stay, `view(enabled=False)` just offers no tools, and switching back on brings

@@ -40,6 +40,32 @@ def fail(message: str, *, limit: int = ERROR_CHARS) -> ToolResult:
     return ToolResult(content=f"错误：{msg}", error=msg)
 
 
+def strip_schema_titles(schema: dict[str, Any]) -> dict[str, Any]:
+    """Recursively remove Pydantic-generated metadata `title` keys from a JSON Schema while
+    preserving property fields literally named `title` inside `properties`, plus `required`,
+    enums, `$ref`, `$defs`, discriminators and all validation keywords."""
+    def _walk(node: Any) -> Any:
+        if isinstance(node, list):
+            return [_walk(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        out: dict[str, Any] = {}
+        for k, v in node.items():
+            if k == "title":
+                continue
+            if k == "properties" and isinstance(v, dict):
+                # Preserve property names (including a property literally named "title")
+                out[k] = {prop_name: _walk(prop_schema) for prop_name, prop_schema in v.items()}
+            elif k in ("$defs", "definitions", "patternProperties") and isinstance(v, dict):
+                out[k] = {def_name: _walk(def_schema) for def_name, def_schema in v.items()}
+            else:
+                out[k] = _walk(v)
+        return out
+
+    result = _walk(schema)
+    return result if isinstance(result, dict) else schema
+
+
 def spec(name: str, description: str, args_model: type[BaseModel],
          effect: ToolEffect, category: ToolCategory | None = None, *,
          timeout_s: float | None = None, parallel: bool = False, acts: bool = False,
@@ -47,7 +73,8 @@ def spec(name: str, description: str, args_model: type[BaseModel],
     """`category=None` derives from `effect` (read/network → read, propose → action); so does
     `tier=None` (read/network → read, propose → draft)."""
     return ToolSpec(name=name, description=description,
-                    parameters=args_model.model_json_schema(), effect=effect, category=category,
+                    parameters=strip_schema_titles(args_model.model_json_schema()),
+                    effect=effect, category=category,
                     timeout_s=timeout_s, parallel=parallel, acts=acts, pauses=pauses, tier=tier)
 
 

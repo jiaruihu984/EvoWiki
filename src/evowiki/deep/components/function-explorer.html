@@ -9,15 +9,15 @@
 :root{
   --bg:var(--evowiki-bg,#ffffff);--bg-1:var(--evowiki-bg-1,#f6f6f7);--bg-2:var(--evowiki-bg-2,#ececef);
   --line:var(--evowiki-line,#d9d9de);--tx:var(--evowiki-tx,#1f1f24);--tx-2:var(--evowiki-tx-2,#55555e);
-  --tx-3:var(--evowiki-tx-3,#76767f);--accent:var(--evowiki-accent,#6b4fd6);--accent-tx:#ffffff;
-  --accent-soft:var(--evowiki-accent-soft,#eeeafc);--good:#22804d;--warn:#a66a00;--bad:#c23b2e;
+  --tx-3:var(--evowiki-tx-3,#76767f);--accent:var(--evowiki-accent,#6b4fd6);--accent-tx:var(--evowiki-accent-tx,#ffffff);
+  --accent-soft:var(--evowiki-accent-soft,#eeeafc);--good:var(--evowiki-good,#22804d);--warn:var(--evowiki-warn,#a66a00);--bad:var(--evowiki-bad,#c23b2e);
   --font:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-  --mono:ui-monospace,"Cascadia Code",Consolas,monospace;color-scheme:light dark}
+  --mono:ui-monospace,"Cascadia Code",Consolas,monospace;color-scheme:var(--evowiki-scheme,light dark)}
 @media (prefers-color-scheme:dark){:root{
   --bg:var(--evowiki-bg,#1e1e21);--bg-1:var(--evowiki-bg-1,#26262a);--bg-2:var(--evowiki-bg-2,#313136);
   --line:var(--evowiki-line,#3d3d44);--tx:var(--evowiki-tx,#e6e6ea);--tx-2:var(--evowiki-tx-2,#b0b0b8);
-  --tx-3:var(--evowiki-tx-3,#8c8c95);--accent:var(--evowiki-accent,#a48ff2);--accent-tx:#17141f;
-  --accent-soft:var(--evowiki-accent-soft,#2f2945);--good:#5cc98a;--warn:#e0a43a;--bad:#f0786b}}
+  --tx-3:var(--evowiki-tx-3,#8c8c95);--accent:var(--evowiki-accent,#a48ff2);--accent-tx:var(--evowiki-accent-tx,#17141f);
+  --accent-soft:var(--evowiki-accent-soft,#2f2945);--good:var(--evowiki-good,#5cc98a);--warn:var(--evowiki-warn,#e0a43a);--bad:var(--evowiki-bad,#f0786b)}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 var(--font)}
@@ -232,9 +232,9 @@ specs.filter(s=>s.adj).forEach((s,i)=>{const d=document.createElement('div');d.c
   const set=(v,how)=>{v=Math.min(s.max,Math.max(s.min,Number(v.toFixed(dec(s)))));const old=P[s.key];P[s.key]=v;$(`p${i}`).value=v;
     last= ewt("{0}从 {1} {2}到 {3}{4}。{5}", [s.label,num3(old),v>old? ewt("调大"):v<old? ewt("调小"): ewt("保持"),num3(v),s.unit?s.unit:'',s.effect?' '+s.effect:'']);sync();draw(true)};
   $(`p${i}`).addEventListener('input',e=>set(Number(e.target.value)));
-  $(`p${i}-inc`).onclick=()=>{let v=P[s.key]+s.step;if(v>s.max+1e-9)v=P[s.key]-s.step;set(v)};
-  $(`p${i}-dec`).onclick=()=>{let v=P[s.key]-s.step;if(v<s.min-1e-9)v=P[s.key]+s.step;set(v)}});
-function sync(){specs.filter(s=>s.adj).forEach(s=>{EvoWikiLocale.prop($(`p${s.i}v`),"textContent",()=>num3(P[s.key])+(s.unit?' '+s.unit:''))})}
+  $(`p${i}-inc`).onclick=()=>{if(P[s.key]<s.max-1e-9)set(P[s.key]+s.step)};
+  $(`p${i}-dec`).onclick=()=>{if(P[s.key]>s.min+1e-9)set(P[s.key]-s.step)}});
+function sync(){specs.filter(s=>s.adj).forEach(s=>{$(`p${s.i}-inc`).disabled=P[s.key]>=s.max-1e-9;$(`p${s.i}-dec`).disabled=P[s.key]<=s.min+1e-9;EvoWikiLocale.prop($(`p${s.i}v`),"textContent",()=>num3(P[s.key])+(s.unit?' '+s.unit:''))})}
 if(cmpP){$('cmpRow').hidden=false;EvoWikiLocale.prop($('cmpTx'),"textContent",()=> ewt("叠加对比曲线：")+EvoWikiLocale.string(cmpCfg.label||''));
   $('compare').addEventListener('change',e=>{showCmp=e.target.checked;last=showCmp? ewt("叠加了对比曲线“{0}”，虚线是它。", [cmpCfg.label]): ewt("去掉了对比曲线。");draw(true)})}
 $('xs').addEventListener('input',e=>{xs=Number(e.target.value)/1000;last= ewt("读取点移动了。");draw(true)});

@@ -1,4 +1,4 @@
-"""D03: restart an actual DBOS correction delivery with a scripted triage provider."""
+"""restart an actual DBOS correction delivery with a scripted triage provider."""
 
 import os
 import sys

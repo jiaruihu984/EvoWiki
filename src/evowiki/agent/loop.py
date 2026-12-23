@@ -33,13 +33,14 @@ Hardening copied from DeepTutor (HKUDS/DeepTutor, Apache-2.0, agents/loop/agent_
   declare `pauses` / has no `resume` fails closed (`PauseUnavailable`)."""
 
 import logging
-from collections.abc import Callable, Generator, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Generator, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from evowiki.agent import durable
 from evowiki.agent.errors import Cancelled, FirstToolRefused, PauseUnavailable, ToolLimitExceeded
-from evowiki.agent.spec import AgentSpec, ElidePolicy, RequestState, Restart
+from evowiki.agent.spec import AgentSpec, RequestState, ResolvedCall
+from evowiki.agent.tool_helpers import clip
 from evowiki.agent.tools import Pause, PausingTool, Reply, Tool, ToolContext, ToolResult
 from evowiki.contracts.fence import fence
 from evowiki.llm import run_context
@@ -51,13 +52,20 @@ from evowiki.llm.usage import BudgetExceededError
 
 log = logging.getLogger(__name__)
 
-StopReason = Literal["answered", "finished", "tool_cap", "no_tool_calls", "paused", "repeated_error"]
+StopReason = Literal[
+    "answered", "finished", "tool_cap", "no_tool_calls", "paused", "repeated_error",
+    "context_overflow",
+]
 # the paused call's result until the learner's next message resumes the run (never sent)
 PLACEHOLDER = ""
 # model-facing: a second pausing call in the batch that already asked
 ONE_QUESTION = "一次只问一个问题：先等他回答上一个。"
 UNPARSED_ARGS = "这次工具调用的参数不是合法 JSON（字符串要加引号），没有执行，改好后重新调用。你写的是：{raw}"
 UNPARSED_SHOWN = 300
+CONTEXT_OVERFLOW_TEXT = (
+    "当前输入或单轮上下文超过了模型窗口上限，未发送请求。"
+    "请缩短本条消息、拆分内容或减少附带材料后重试。"
+)
 
 
 @dataclass(frozen=True)
@@ -98,7 +106,7 @@ class LoopResult:
     text: str                                  # repeated_error: the tool's error, else the last reply text
     calls: tuple[LLMCall, ...]
     tool_calls: int                            # tools executed (refused ones not counted)
-    messages: tuple[ChatMessage, ...]          # full, un-elided history
+    messages: tuple[ChatMessage, ...]          # append-only epoch history
     paused: Paused | None = None               # stop == "paused": the question that ended the run
 
 
@@ -127,105 +135,75 @@ def _framed(tool: Tool | None, result: ToolResult) -> str:
     return fence(result.content)
 
 
-def _stub_args(args: dict[str, Any], policy: ElidePolicy) -> dict[str, Any]:
-    return {k: policy.write_stub if isinstance(v, str) and len(v) > policy.stub_over else v
-            for k, v in args.items()}
+def _signed(value: object) -> bool:
+    if isinstance(value, dict):
+        return ("thought_signature" in value or "thoughtSignature" in value
+                or value.get("type") in ("thinking", "redacted_thinking")
+                or any(_signed(v) for v in value.values()))
+    return isinstance(value, (tuple, list)) and any(_signed(v) for v in value)
 
 
-def _stub_writes(m: ChatMessage, policy: ElidePolicy) -> ChatMessage:
-    """An old assistant message with the big arguments of its write calls (bodies, HTML) stubbed —
-    in `tool_calls` and in the provider's own echo (Anthropic tool_use blocks)."""
-    ids = {c.id for c in m.tool_calls if c.name in policy.write_tools}
-    if not ids:
-        return m
-    calls = tuple(c.model_copy(update={"args": _stub_args(c.args, policy)}) if c.id in ids else c
-                  for c in m.tool_calls)
-    echo = m.echo
-    if isinstance(echo, list):
-        echo = [{**b, "input": _stub_args(b.get("input") or {}, policy)}
-                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("id") in ids
-                else b for b in echo]
-    return m.model_copy(update={"tool_calls": calls, "echo": echo})
+def _estimate_tokens(messages: Sequence[ChatMessage]) -> int:
+    """Fast conservative token estimate for pre-request context-window checks."""
+    total = 0
+    for m in messages:
+        chars = len(m.text) + sum(len(str(c.args)) + len(c.name) for c in m.tool_calls)
+        for p in m.parts:
+            if p.kind in ("doc", "text"):
+                chars += len(p.text)
+            elif p.kind == "image":
+                total += 1600
+        total += max(1, (chars * 2) // 3)
+    return total
 
 
-def _anthropic_history(messages: Sequence[ChatMessage]) -> bool:
-    """An Anthropic echo is always a list of content blocks; DeepSeek's is a dict or None."""
-    return any(m.role == "assistant" and isinstance(m.echo, list) for m in messages)
+def _complete_boundary_indices(messages: Sequence[ChatMessage]) -> list[int]:
+    """Return message indices where a new complete interaction starts (a `user` message that is
+    not splitting an assistant `tool_calls` message from its `tool` responses)."""
+    starts: list[int] = []
+    pending_tool_ids: set[str] = set()
+    for i, m in enumerate(messages):
+        if m.role == "user" and not pending_tool_ids:
+            starts.append(i)
+        elif m.role == "assistant" and m.tool_calls:
+            pending_tool_ids.update(c.id for c in m.tool_calls)
+        elif m.role == "tool" and m.tool_call_id:
+            pending_tool_ids.discard(m.tool_call_id)
+    return starts
 
 
-def _sent_chars(messages: Sequence[ChatMessage]) -> int:
-    return sum(len(m.text) + sum(len(str(c.args)) for c in m.tool_calls) for m in messages)
+def _rollover_epoch(msgs: list[ChatMessage], spec: AgentSpec) -> bool:
+    """Explicit epoch rollover when estimated tokens exceed `spec.max_context_tokens`.
 
-
-@dataclass
-class Stubbed:
-    """A loop's stubbing so far (elide): the aged messages sent as stubs, and the size of the
-    history as sent right after the last batch."""
-    at: set[int] = field(default_factory=set)
-    base: int = 0
-
-
-def elide(messages: Sequence[ChatMessage], aged: Mapping[int, int], turn: int,
-          policy: ElidePolicy, stubbed: Stubbed | None = None) -> tuple[ChatMessage, ...]:
-    """The history as sent. Messages older than `keep_turns` turns are shortened: a long read result
-    becomes a stub (the model can read again), and so do the bodies / HTML of write calls (they are
-    in the draft already) — so re-sending them every turn does not eat the page budget.
-    Never for an Anthropic history, thinking or not: a thinking signature is bound to the exact
-    content before it (a shortened earlier message gets a 400), and prompt caching reads a
-    byte-stable prefix (an interior edit makes every later turn miss and re-write the whole history
-    at the cache-write rate).
-    `stubbed` (the loop's, kept across its turns): the messages stubbed so far; new ones join it
-    only once the history has grown `policy.over_chars` past its size after the last batch (see
-    ElidePolicy)."""
-    if _anthropic_history(messages):
-        return tuple(messages)
-    due = {i for i, at in aged.items() if turn - at > policy.keep_turns}
-    if stubbed is None:
-        return _stubbed(messages, due, policy)
-    out = _stubbed(messages, stubbed.at, policy)
-    if due - stubbed.at and _sent_chars(out) > stubbed.base + policy.over_chars:
-        stubbed.at |= due
-        out = _stubbed(messages, stubbed.at, policy)
-        stubbed.base = _sent_chars(out)
-    return out
-
-
-def _stubbed(messages: Sequence[ChatMessage], stub: set[int],
-             policy: ElidePolicy) -> tuple[ChatMessage, ...]:
-    return tuple((m.model_copy(update={"text": policy.read_stub}) if m.role == "tool"
-                  else _stub_writes(m, policy)) if i in stub else m
-                 for i, m in enumerate(messages))
+    Never mutates messages within an epoch below the ceiling; when over ceiling, rolls over ONLY
+    at a complete interaction boundary so tool_use/tool_result pairs are never split.
+    Returns True if `msgs` fits within the ceiling, or False when no safe boundary can bring it
+    within budget (caller must stop cleanly instead of sending an oversized request)."""
+    cap = spec.max_context_tokens
+    if cap is None or cap <= 0 or _estimate_tokens(msgs) <= cap:
+        return True
+    if spec.on_epoch_rollover is not None:
+        rolled = spec.on_epoch_rollover(tuple(msgs))
+        if rolled is not None:
+            candidate = list(rolled)
+            if _estimate_tokens(candidate) <= cap:
+                msgs[:] = candidate
+                return True
+    starts = _complete_boundary_indices(msgs)
+    # Try dropping oldest complete user-turn prefixes while keeping the latest turn intact.
+    for cut in starts[1:]:
+        candidate = msgs[cut:]
+        if _estimate_tokens(candidate) <= cap:
+            # New epoch: clear stale provider echo blocks that referenced dropped prefix.
+            msgs[:] = [
+                m.model_copy(update={"echo": None}) if m.echo else m
+                for m in candidate
+            ]
+            return True
+    return False
 
 
 FirstNote = Callable[[ToolCall, ToolResult], str]
-
-
-def _fold_loads(msgs: list[ChatMessage], rs: "Restart") -> bool:
-    """two_phase: the last model call, when its tool calls were all loads (and every load
-    worked), and its results become one user-side note (no echo, no signature); True when folded.
-    `rs.refresh()` then lets the next request carry the new tool list."""
-    i = next((j for j in range(len(msgs) - 1, -1, -1) if msgs[j].role == "assistant"), None)
-    if i is None or not msgs[i].tool_calls:
-        return False
-    calls, results = msgs[i].tool_calls, msgs[i + 1:]
-    if (not all(c.name in rs.loaders for c in calls) or len(results) != len(calls)
-            or any(m.role != "tool" or m.is_error for m in results)):
-        return False
-    note = rs.note([m.text for m in results])
-    del msgs[i:]
-    if msgs and msgs[-1].role == "user" and not msgs[-1].tool_calls:
-        last = msgs[-1]
-        at = last.text.rfind(rs.anchor) if rs.anchor else -1
-        if at < 0:
-            msgs[-1] = last.model_copy(update={"text": f"{last.text}\n\n{note}"})
-        else:       # the learner's own words stay last (`Restart.anchor`)
-            msgs[-1] = last.model_copy(update={
-                "text": f"{last.text[:at]}{note}\n\n{last.text[at:]}",
-                "stable_prefix": min(last.stable_prefix, at)})
-    else:
-        msgs.append(ChatMessage(role="user", text=note))
-    rs.refresh()
-    return True
 
 
 def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
@@ -236,9 +214,8 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
     by_name = {t.spec.name: t for t in spec.tools}
     msgs = list(messages)
     calls: list[LLMCall] = []
-    aged: dict[int, int] = {}        # index of a long read result / a write call -> its turn
-    stubbed = Stubbed()              # the aged ones sent as stubs so far (elide)
     executed = nudges = turns = truncated = 0
+    submit_refusal_turns = 0         # consecutive turns ignoring force_submit's reserved final slot
     last_error: tuple[str, str] | None = None     # (tool, error) of the last counted attempt
     repeats = 0
     traced = spec.run_id != ""
@@ -297,41 +274,67 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
         executed += 1
         return result
 
-    def execute(tc: ToolCall) -> Generator[object, None, ToolResult]:
-        """One tool call: its events, the (recorded) run, `after_tool`, the trace, the count. A
+    def execute(tc: ToolCall) -> Generator[object, None, tuple[ToolCall, Tool | None, ToolResult]]:
+        """One tool call: pre-resolves proxy calls (e.g. `call_tool`) before ToolStarted,
+        permission checks, or `durable.step`, then runs the tool, `after_tool`, trace and count. A
         question to the learner (a pausing tool's `pause`) is `Paused` instead of finished: traced
         and counted, no `after_tool` (the caller shows and keeps it)."""
         nonlocal executed
         check_cancelled()
+        eff_tc = tc
         tool = by_name.get(tc.name)
+        step_name = f"tool:{tc.name}"
+        allowed_fn = spec.allowed
+        check_allowed = True
+        resolved_error: ToolResult | None = None
+        if tc.unparsed is None and spec.resolve_call is not None:
+            resolved = spec.resolve_call(tc)
+            if isinstance(resolved, ToolResult):
+                resolved_error = resolved
+            elif isinstance(resolved, ResolvedCall):
+                eff_tc = resolved.effective_call
+                tool = resolved.tool
+                step_name = resolved.durable_step or f"tool:{eff_tc.name}"
+                check_allowed = resolved.check_allowed
+                if resolved.allowed_override is not None:
+                    allowed_fn = resolved.allowed_override
         effect = tool.spec.effect if tool is not None else None
-        yield ToolStarted(tc.id, tc.name, effect, tc.args)
+        # not offered / not loaded: nothing runs (B2.3 (c) + G4.1). The call keeps the name the model
+        # sent (`call_tool`, a hidden row): it loads the tool and calls again, nothing failed for him
+        not_loaded = (tc.unparsed is None and resolved_error is None and tool is not None and check_allowed
+                      and allowed_fn is not None and not allowed_fn(eff_tc.name))
+        wanted = eff_tc.name
+        if not_loaded:
+            eff_tc = tc
+        yield ToolStarted(eff_tc.id, eff_tc.name, effect, eff_tc.args)
         if tc.unparsed is not None:
             result = ToolResult(content=UNPARSED_ARGS.format(raw=tc.unparsed[:UNPARSED_SHOWN]),
                                 error="arguments are not JSON")
+        elif resolved_error is not None:
+            result = resolved_error
         elif tool is None:
-            result = ToolResult(content=f"没有这个工具：{tc.name}",
-                                error=f"unknown tool {tc.name}")
-        elif spec.allowed is not None and not spec.allowed(tc.name):
-            # not offered by the request the model answered: nothing runs (B2.3 (c))
-            result = ToolResult(content=spec.not_loaded(tc.name),
-                                error=f"tool not loaded {tc.name}")
+            result = ToolResult(content=f"没有这个工具：{eff_tc.name}",
+                                error=f"unknown tool {eff_tc.name}")
+        elif not_loaded:
+            result = ToolResult(content=spec.not_loaded(wanted), error=f"tool not loaded {wanted}")
         else:
-            result = recorded(tool, f"tool:{tc.name}",
-                              lambda t=tool, a=tc.args: run_tool(t, a, ctx,
-                                                                 limits.tool_error_max))
+            result = recorded(tool, step_name,
+                              lambda t=tool, a=eff_tc.args: run_tool(t, a, ctx,
+                                                                     limits.tool_error_max))
             if result.pause is not None and result.error is None:
-                pausing(tool, tc.name)
+                pausing(tool, eff_tc.name)
                 if paused:            # the batch already asked: one question at a time
                     result = ToolResult(content=ONE_QUESTION, error="a second question")
                 else:
-                    paused.append(Paused(tc, result.pause))
+                    paused.append(Paused(eff_tc, result.pause))
                     yield paused[0]
                     if traced:
-                        spec.trace.tool(spec.run_id, step(), tc.id, tc.name, tc.args, result)
+                        spec.trace.tool(spec.run_id, step(), eff_tc.id, eff_tc.name, eff_tc.args,
+                                        result)
                     executed += 1
-                    return result
-        return (yield from finish(tc, tool, result))
+                    return eff_tc, tool, result
+        result = yield from finish(eff_tc, tool, result)
+        return eff_tc, tool, result
 
     def resumed(r: Resume) -> Generator[object]:
         """The paused call, answered by his next message: the tool's `resume` (a recorded step)
@@ -373,13 +376,13 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
             raise ValueError("first tool calls need first_note and a last user message")
         notes = []
         for tc in first:
-            result = yield from execute(tc)
+            eff_tc, _eff_tool, result = yield from execute(tc)
             if paused:                # the run ends on this card, no model call: his message resumes
                 break
             if result.error is not None:
                 check_cancelled()
-                raise FirstToolRefused(tc.name, result.error)
-            notes.append(first_note(tc, result))
+                raise FirstToolRefused(eff_tc.name, result.error)
+            notes.append(first_note(eff_tc, result))
         last = msgs[-1]
         msgs[-1] = last.model_copy(update={"text": "\n\n".join([last.text, *notes])})
         if paused:
@@ -393,8 +396,10 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
         choice: Literal["auto", "none"] = (
             "none" if limits.on_cap == "force_answer" and executed >= limits.max_tool_calls
             else "auto")
-        sent = elide(msgs, aged, turns, spec.elide, stubbed) if spec.elide else tuple(msgs)
-        req = spec.sent(spec.request(RequestState(sent, choice, turns, truncated)))
+        if not _rollover_epoch(msgs, spec):
+            return result_of("context_overflow", CONTEXT_OVERFLOW_TEXT)
+        # Strictly append-only within an epoch across all providers
+        req = spec.sent(spec.request(RequestState(tuple(msgs), choice, turns, truncated)))
         try:
             # the spec's cancel also aborts the call in flight (llm.deadline), not only the next one
             with cancel_scope(spec.cancelled), run_context.binding(bound), run_context.own_turn():
@@ -408,14 +413,6 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
                     exc.add_note(f"trace model step failed: {err}")
             if isinstance(exc, RequestCancelled):   # stopped mid-call: never retried
                 raise Cancelled("cancelled") from exc
-            rs = spec.restart
-            if (rs is not None and not rs.active() and rs.rejected(exc)
-                    and not getattr(exc, "partial_text", None)):
-                # the provider refused the changed tool list: two_phase from now on, the last
-                # pure-load call folded, the step asked again (once: active() is now true)
-                rs.downgrade()
-                _fold_loads(msgs, rs)
-                continue
             # a reply that ran out of output tokens is retried; the note goes after the history as
             # a user message and stays there (append-only: the cached prefix and any signed
             # thinking before it are untouched). Not when it streamed text the learner saw
@@ -446,15 +443,11 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
             raise ToolLimitExceeded(f"model called {len(turn.tool_calls)} tool(s) after the cap")
         if len({tc.id for tc in turn.tool_calls}) != len(turn.tool_calls):
             raise ProviderOutputError("model returned duplicate tool call IDs")
-        if spec.elide and any(tc.name in spec.elide.write_tools for tc in turn.tool_calls):
-            aged[len(msgs)] = turns
         msgs.append(ChatMessage(role="assistant", text=turn.text, tool_calls=turn.tool_calls,
                                 echo=turn.echo))
-        rs = spec.restart
-        loads = rs is not None and rs.active() and any(
-            tc.name in rs.loaders for tc in turn.tool_calls)
-        only_loads = loads and all(tc.name in rs.loaders for tc in turn.tool_calls)  # type: ignore[union-attr]
-        for tc in turn.tool_calls:
+        refused_non_submit_this_turn = False
+        ran_any_this_turn = False
+        for index, tc in enumerate(turn.tool_calls):
             if executed >= limits.max_tool_calls:
                 msgs.append(ChatMessage(role="tool", tool_call_id=tc.id, is_error=True,
                                         text=limits.refused_text))
@@ -463,31 +456,55 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
                                     ToolResult(content=limits.refused_text,
                                                error="tool cap reached"))
                 continue
-            result = yield from execute(tc)
-            if paused and paused[0].call is tc:     # its result comes with his next message
+            # G6.1 `force_submit`: reserve the final tool slot strictly for `limits.submit_tool`.
+            if (limits.on_cap == "force_submit" and limits.submit_tool
+                    and limits.max_tool_calls > 0
+                    and executed == limits.max_tool_calls - 1
+                    and not spec.finished()
+                    and tc.name != limits.submit_tool):
+                refused_msg = limits.submit_only_text.format(tool=limits.submit_tool)
+                msgs.append(ChatMessage(role="tool", tool_call_id=tc.id, is_error=True,
+                                        text=refused_msg))
+                if traced:
+                    spec.trace.tool(spec.run_id, step(), tc.id, tc.name, tc.args,
+                                    ToolResult(content=refused_msg,
+                                               error="submit tool required"))
+                refused_non_submit_this_turn = True
+                continue
+            ran_any_this_turn = True
+            eff_tc, eff_tool, result = yield from execute(tc)
+            if paused and paused[0].call.id == tc.id:     # its result comes with his next message
                 msgs.append(ChatMessage(role="tool", tool_call_id=tc.id, text=PLACEHOLDER))
                 continue
-            if (spec.elide and tc.name in spec.elide.read_tools
-                    and len(result.content) > spec.elide.stub_over):
-                aged[len(msgs)] = turns
-            text = (_framed(by_name.get(tc.name), result)
-                    if spec.fence_reads and tc.name not in spec.unfenced else result.content)
-            if loads and not only_loads and tc.name in rs.loaders and result.error is None:  # type: ignore[union-attr]
-                text += rs.later  # type: ignore[union-attr]
+            # Bound oversized tool results BEFORE first insertion into history (never mutate later)
+            if limits.max_tool_result_chars > 0 and len(result.content) > limits.max_tool_result_chars:
+                result = result.model_copy(
+                    update={"content": clip(result.content, limits.max_tool_result_chars)},
+                )
+            text = (_framed(eff_tool, result)
+                    if spec.fence_reads and eff_tc.name not in spec.unfenced else result.content)
             msgs.append(ChatMessage(role="tool", tool_call_id=tc.id, text=text, parts=result.images,
                                     is_error=result.error is not None))
             limit = spec.stop_on_repeated_error
-            if limit and limit[0] in ("*", tc.name):
-                error = (tc.name, result.content) if result.error is not None else None
+            if limit and limit[0] in ("*", eff_tc.name):
+                error = (eff_tc.name, result.content) if result.error is not None else None
                 repeats = repeats + 1 if error == last_error else 1
                 last_error = error
                 if last_error is not None and repeats >= limit[1]:
+                    msgs.extend(ChatMessage(role="tool", tool_call_id=rest.id, is_error=True,
+                                            text="Skipped after repeated tool errors.")
+                                for rest in turn.tool_calls[index + 1:])
                     return result_of("repeated_error", last_error[1])
         if paused:                    # the run ends on its question; his next message resumes it
             return result_of("paused", turn.text)
-        if only_loads and rs is not None and rs.changed() and _fold_loads(msgs, rs):
-            continue                  # two_phase: the same step again, with the new tools
         if spec.finished():
             return result_of("finished", turn.text)
-        if executed >= limits.max_tool_calls and limits.on_cap == "stop":
+        if refused_non_submit_this_turn and not ran_any_this_turn:
+            submit_refusal_turns += 1
+            if submit_refusal_turns > max(1, limits.max_nudges + 1):
+                return result_of("tool_cap", turn.text)
+        else:
+            submit_refusal_turns = 0
+        capped = executed >= limits.max_tool_calls and limits.on_cap in ("stop", "force_submit")
+        if capped:
             return result_of("tool_cap", turn.text)

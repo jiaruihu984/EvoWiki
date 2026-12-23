@@ -1,19 +1,18 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import EvoWikiPlugin from "../main";
+import { pluginClassSource } from "../../test/plugin-source";
 import { AssistantClient } from "./client";
 import type { AssistantController } from "./controller";
 
-const MAIN = readFileSync(join(__dirname, "..", "main.ts"), "utf8");
+const MAIN = pluginClassSource();
 
 afterEach(() => { vi.restoreAllMocks(); });
 
 it("main registers the assistant view, its command and one editor-menu item", () => {
-  expect(MAIN).toContain("this.registerView(ASSISTANT_VIEW_TYPE,");
+  expect(MAIN).toContain("this.host.registerView(ASSISTANT_VIEW_TYPE,");
   expect(MAIN).toContain('id: "open-assistant", name: ASSISTANT_COPY.commandOpen');
   expect((MAIN.match(/ASSISTANT_COPY\.menuAsk/g) ?? []).length).toBe(1);
-  // two explicit-click entry points: the editor menu and the section 「⋯ → 问助手」 (Task 7)
+  // two explicit-click entry points: the editor menu and the section 「⋯ → 问助手」
   expect((MAIN.match(/\.attachQuote\(/g) ?? []).length).toBe(2);
   expect(MAIN).toContain("this.assistant?.dispose()");
 });
@@ -22,12 +21,12 @@ it("settings reinit tells the assistant the identity changed, once, at the end",
   const start = MAIN.indexOf("reinit: async () => {");
   const reinit = MAIN.slice(start, MAIN.indexOf("\n    });", start));
   expect((MAIN.match(/\.identityChanged\(\)/g) ?? []).length).toBe(1);
-  expect(reinit.trimEnd()).toMatch(/this\.assistant\.identityChanged\(\);[^\n]*\s*\},$/);
+  expect(reinit.trimEnd()).toMatch(/this\.host\.assistant\.identityChanged\(\);[^\n]*\s*\},$/);
 });
 
 it("the Bot's chips and 问助手 send through sendToAssistant (sendText, no draft), and the panel gets the chip source", () => {
   const send = MAIN.slice(MAIN.indexOf("assistantSend:"), MAIN.indexOf("askAssistant:"));
-  expect(send).toContain("sendToAssistant(this.assistant, text, page,");
+  expect(send).toContain("sendToAssistant(this.host.assistant, text, page,");
   expect(MAIN).toContain("botChip(s.suggestion_id)");
 });
 
@@ -35,7 +34,7 @@ type Item = { title: string; click: () => void };
 type MenuFn = (m: unknown, e: unknown, i: unknown) => void;
 
 async function loaded(settings: Record<string, unknown> = {}) {
-  vi.spyOn(AssistantClient.prototype, "listModels").mockResolvedValue({ models: [], current: null, reasoning: null, areas: [] });
+  vi.spyOn(AssistantClient.prototype, "listModels").mockResolvedValue({ models: [], by_provider: {}, current: null, reasoning: null, areas: [] });
   const p = new EvoWikiPlugin(...([] as unknown as ConstructorParameters<typeof EvoWikiPlugin>));
   const menus: MenuFn[] = [];
   const active = { path: "ML/PCA.md", basename: "PCA", extension: "md" };
@@ -45,7 +44,7 @@ async function loaded(settings: Record<string, unknown> = {}) {
   const registerView = vi.fn(); const addCommand = vi.fn();
   Object.assign(p, {
     manifest: { id: "evowiki" },
-    loadData: () => Promise.resolve({ bootstrapLanguage: "zh", settings: { serverUrl: "http://127.0.0.1:8000", userId: "jerry", ...settings } }),
+    loadData: () => Promise.resolve({ bootstrapLanguage: "zh", settings: { serverUrl: "http://127.0.0.1:8000", userId: "robin", ...settings } }),
     saveData: () => Promise.resolve(),
     registerView, addSettingTab: vi.fn(), addCommand, registerEvent: vi.fn(), registerMarkdownCodeBlockProcessor: vi.fn(), registerMarkdownPostProcessor: vi.fn(), registerEditorExtension: vi.fn(),
     app: { workspace: { on: (n: string, fn: MenuFn) => { if (n === "editor-menu") menus.push(fn); return {}; }, onLayoutReady: vi.fn(),
@@ -144,7 +143,7 @@ it("the 打开陪读助手 command opens the wiki sidebar on its 助手 tab, nev
 });
 
 it("main mounts the assistant panel in the wiki view (the one shared controller)", () => {
-  expect(MAIN).toContain("(v) => new AssistantPanel(this.assistant, assistantHost, v, {");
+  expect(MAIN).toContain("(v) => new AssistantPanel(this.host.assistant, assistantHost, v, {");
   expect((MAIN.match(/new AssistantController\(/g) ?? []).length).toBe(1);
 });
 

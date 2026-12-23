@@ -8,9 +8,9 @@ import type { OrganizeEvent } from "./schema";
 
 const GOAL = "  学会 z-score 标准化  ";
 
-async function draftAndPage(api: FakeWikiApi, answers: number[] = [-1, 0, 1], background = ""): Promise<string> {
+async function draftAndPage(api: FakeWikiApi, background = ""): Promise<string> {
   const d = api.__goal(GOAL, background);
-  return (await api.answerDraft(d.draft_id ?? "", { answers, skip: false })).page_id ?? "";
+  return (await api.stopDraft(d.draft_id ?? "")).page_id ?? "";
 }
 async function organize(api: FakeWikiApi, pid: string): Promise<OrganizeEvent[]> {
   const evs: OrganizeEvent[] = [];
@@ -101,9 +101,9 @@ describe("calls log and injected failures", () => {
     await organize(api, pid);
     const before = await api.openPage(pid);
     api.__budget(true);
-    for (const p of [api.answerDraft("d1", { answers: null, skip: true }), api.feedbackKnow(pid, "s3"), api.answerCheck(pid, "s5", 0),
+    for (const p of [api.stopDraft("d1"), api.feedbackKnow(pid, "s3"), api.answerCheck(pid, "s5", 0),
       api.done(pid), api.declare("c1.term", "know"), api.putSettings({ review_per_day: 3 }),
-      api.addGuideline({ text: "多举例" }), api.fold(pid, "s3", true), api.pin(pid, "s1", true)]) {
+      api.fold(pid, "s3", true), api.pin(pid, "s1", true)]) {
       await expect(p).rejects.toEqual(new ApiError(429, BUDGET));
     }
     const budget = { event: "error", data: { code: "budget_exceeded", retryable: false, detail: BUDGET } };
@@ -112,7 +112,6 @@ describe("calls log and injected failures", () => {
     await api.catalog();
     await api.kGrid();
     await api.getSettings();
-    await api.guidelines();
     expect((await api.getSettings()).review_per_day).toBe(10);
     api.__budget(false);
     expect((await api.feedbackKnow(pid, "s3")).change.folded).toEqual(["s3"]);
@@ -232,12 +231,12 @@ describe("the new calls under the usage limit", () => {
     await api.assetMeta(DEMO_ASSET.asset_id);
     await api.assetHtml(DEMO_ASSET.asset_id);
     expect((await api.pageFeedback("p1", { chips: ["too_hard"], text: "", section_id: null })).understood).toBe(false);
-    expect((await api.handEdit("p1", { sections: [], removed: [], summary: "x" })).edit_id).toBe("he0");
+    expect((await api.handEdit("p1", { sections: [], summary: "x" })).edit_id).toBe("he0");
     expect((await api.undoPatch("pa2")).status).toBe("rolled_back");
     let spec = await api.addSpecItem({ text: "x", scope: "any", domain: null });
     spec = await api.editSpecItem("d01", { text: "y" });
     spec = await api.deleteSpecItem("d02");
-    spec = await api.addExemplar({ kind: "wiki_page", ref: "p1" });
+    spec = api.__seedExemplar({ kind: "wiki_page", ref: "p1" });
     spec = await api.deleteExemplar(spec.exemplars[0]?.exemplar_id ?? "");
     expect(spec.version).toBe(6);
   });
@@ -290,9 +289,7 @@ describe("Bot API", () => {
 
   it("not_interested writes an undoable preference action and a G-track change row; undo brings the card back", async () => {
     const api = new FakeWikiApi();
-    expect(await api.botBadge()).toEqual({ today_new: 2, pending_actions: 1 });
     const [card] = await api.botSuggestions("today");
-    expect((await api.botBadge()).today_new).toBe(2);   // listed (shown) but unreacted still counts
     const out = await api.botReact(card?.suggestion_id ?? "", "not_interested");
     expect(out.status).toBe("not_interested");
     const id = out.preference_action_id ?? "";
@@ -341,9 +338,8 @@ describe("Bot API", () => {
     const api2 = new FakeWikiApi({ now: () => new Date(t), bot: { actions: [
       { ...merge!, action_id: "rsi1", kind: "rsi_patch", status: "executed", can_undo: false },
       { ...merge!, action_id: "ap", kind: "assistant_edit", scope: "page_body", status: "approved", decided_at: "2026-10-14T23:59:00Z" }] } });
-    expect((await api2.botBadge()).pending_actions).toBe(0);   // approved for 1 minute: still executing
+    expect((await api2.botActions("proposed"))).toEqual([]);   // approved for 1 minute: still executing
     t += 90_000;
-    expect((await api2.botBadge()).pending_actions).toBe(1);
     expect((await api2.botActions("proposed")).map((a) => a.action_id)).toEqual(["ap"]);
     expect(await api2.botDecide("ap", "approve")).toMatchObject({ status: "executed", can_undo: true });
   });
@@ -483,8 +479,8 @@ describe("Bot API", () => {
     api.__budget(true);
     expect(await status(api.botSuggestions("today"))).toBe(0);
     expect(await status(api.botPause("off"))).toBe(0);
-    api.failNext("botBadge", new ApiError(500, "x"));
-    expect(await status(api.botBadge())).toBe(500);
+    api.failNext("rsiChanges", new ApiError(500, "x"));
+    expect(await status(api.rsiChanges())).toBe(500);
   });
 });
 

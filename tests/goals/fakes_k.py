@@ -1,6 +1,6 @@
 """Hand-built aspect K for organizer-lane tests: a `contracts.KView` whose bands are set directly
 (m / u are representative values of the band; the organizer lane reads bands, never thresholds),
-plus the z-score page of plan rev 3 Phase 1: mean and variance procedure shaky, the ±1 reading of
+plus the z-score page of mean and variance procedure shaky, the ±1 reading of
 z unknown, everything else known."""
 
 from evowiki.goals.contracts import Aspect, Band, CellBelief, NoteEntry, cell_id, split_cell

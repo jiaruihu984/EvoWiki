@@ -1,4 +1,4 @@
-"""The group naming after a graph change (`wikiapp.group_naming`, spec 2026-10-29 retire-curate §5):
+"""The group naming after a graph change (`wikiapp.group_naming` retire-curate):
 a graph commit enqueues it, it waits until the groups stop changing, names what code can (one
 member, a group that is its parent's children) and the rest in ONE `graph.group_naming` call, and
 commits only `GroupsNamed`. Scripted LLM only, no paid call."""

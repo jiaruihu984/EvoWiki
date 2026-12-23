@@ -93,7 +93,7 @@ concepts is matched. Field names alone do not raise `score`.
 ## Threshold
 
 Three floors, 机器学习 only; the live case must clear all of them. A decomposition is judged in two
-parts, separately (user ruling 2026-10-11): the goal's own core topics (for ML: training with a
+parts, separately: the goal's own core topics (for ML: training with a
 loss, regularization, generalization / bias-variance, evaluation, the main model families incl.
 neural networks) and its prerequisites (the math before them). Listing the math perfectly but
 missing the core algorithms fails, and so does the reverse.
@@ -157,6 +157,6 @@ has no alias.
 ## LectureBank is local-only
 
 LectureBank has no license file (its README only asks for a citation), so `lecturebank_ml.json` is
-never committed (user ruling 2026-10-11; it is in `.gitignore`). Build it from a local clone with
+never committed (it is in `.gitignore`). Build it from a local clone with
 `python -I tests/llm_cases/gold/build_gold.py <metacademy dir> <LB-Paper dir>`; without it the
 LectureBank checks skip and the live case reports it as absent.

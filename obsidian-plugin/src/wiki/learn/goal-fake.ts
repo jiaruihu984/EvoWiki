@@ -5,14 +5,14 @@
  * PathEditOut). The map carries no positions (the view lays regions out itself, as with the real server); a path page's one
  * concept is the demo's page heading.
  *
- * The way in is the chat-first blocks (the demo's #blocks, user ruling 2026-10-23): the fixture's assistant proposes
+ * The way in is the chat-first blocks (the demo's #blocks): the fixture's assistant proposes
  * `fakeBlocks(goal)` (the topic's regions as blocks), the learner talks them over, and 确认 registers the confirmed blocks
  * (`registerBlockGoal`, the demo's useBlocks: a merged block carries its parts' pages and points, an added block one page
  * of its own, the questions follow their block); GET /wiki/goals/{draft_id} then answers round 1 for them.
  *
  * Every region carries all its concept nodes from the map's creation (grow.html: the knowledge points grow in at once,
  * grey); each round's evidence colours them (a region's mix = its points' bands); 进入 marks the region expanded and, after
- * FAKE_SPLIT_MS (the demo's 正在将「X」拆分为页面…), answers its path. The 学习路径 card's edits (reorder / drop / rename / add,
+ * the demo's 正在将「X」拆分为页面…, answers its path. The 学习路径 card's edits (reorder / drop / rename / add,
  * and the inverse ops 撤销 sends back: insert …) and a block's page list (move / remove / unremove / add, 拆分为多页 = 「X是什么」「X怎么做」 and its undo) answer
  * at once, as the demo does them.
  *
@@ -39,7 +39,7 @@ interface SelfQ { id: string; target: string; stem: string; options: [string, Se
 /** The demo's QUIZ without its trailing 「不知道」 (the client adds it); the correct option is always the first. */
 interface Quiz { id: string; target: string; cell: string; stem: string; options: string[]; only?: Self }
 interface Deep { after: string; region: string; partial: string; skipPages: number; quiz: Quiz }
-export interface Topic { bg?: string; regions: Region[]; children: Record<string, Children>; round1: SelfQ[]; quiz: Record<string, Quiz>; deep: Deep | null }
+interface Topic { bg?: string; regions: Region[]; children: Record<string, Children>; round1: SelfQ[]; quiz: Record<string, Quiz>; deep: Deep | null }
 
 const SELF_OPTS = (a: string, b: string): [string, Self][] => [[a, "know"], [b, "partly"], ["没学过", "dont"], ["说不清", "unsure"]];
 
@@ -79,7 +79,7 @@ export const TOPICS: Record<string, Topic> = {
     deep: { after: "s_pr", region: "pr", partial: "mle", skipPages: 2,
       quiz: { id: "q_pr2", target: "pr", cell: "var", stem: "X 的方差是 1，2X 的方差是？", options: ["4", "2", "1"] } },
   },
-  // 黑壳虾 (user report 2026-10-23, the ChatGPT outline style 1391ae5b): short block names without the topic word (「X与Y」),
+  // 黑壳虾 (the ChatGPT outline style 1391ae5b): short block names without the topic word (「X与Y」),
   // one level word each, one topic in one block (all water quality in 水质与环境)
   "黑壳虾": {
     bg: "学过高中生物，想知道黑壳虾是什么、怎么养。",
@@ -115,19 +115,15 @@ export const TOPICS: Record<string, Topic> = {
 const DEFAULT_TOPIC = "机器学习";
 /** big-goal-demo.html pickTopic: the first topic named in the text, else 机器学习. */
 export const pickTopic = (text: string): string => Object.keys(TOPICS).find((k) => text.includes(k)) ?? DEFAULT_TOPIC;
-
-/** 机器学习's tables (older tests and the screenshot fixture name them). */
-export const REGIONS: Region[] = TOPICS[DEFAULT_TOPIC]!.regions;
-export const CHILDREN: Record<string, Children> = TOPICS[DEFAULT_TOPIC]!.children;
 /**
  * The ids the map's concepts carry. The demo K (fixtures-demo.ts) already holds 矩阵乘法 (mul), 向量 (vec) and 方差 (var):
  * the fixed backend reuses an existing concept's id instead of making a second node, so the fake does too (the cloud
  * merges map nodes by id only). Every other concept is `<region>.<concept>`; the regions' ids (la …) are the demo K's region ids.
  */
-export const REUSED_IDS: Record<string, string> = { "la.mul": "mul", "la.vec": "vec", "pr.var": "var" };
+const REUSED_IDS: Record<string, string> = { "la.mul": "mul", "la.vec": "vec", "pr.var": "var" };
 export const conceptId = (region: string, cid: string): string => REUSED_IDS[`${region}.${cid}`] ?? `${region}.${cid}`;
 /** The goal regions that are existing regions of the demo K (fixtures-demo.ts DEMO_K). */
-export const REUSED_REGIONS: ReadonlySet<string> = new Set(["la"]);
+const REUSED_REGIONS: ReadonlySet<string> = new Set(["la"]);
 const REUSED_CONCEPTS: ReadonlySet<string> = new Set(Object.values(REUSED_IDS));
 
 const SELF: Record<Self, Band> = { know: "likely", partly: "shaky", forgot: "shaky", dont: "gap", unsure: "none" };
@@ -137,14 +133,12 @@ const ROUND1 = { title: "了解你的基础", why: "先了解一下你的学习�
 const ROUND2 = { title: "聚焦关键知识", why: "进一步了解你的知识掌握情况" };
 const ROUND3 = { title: "再确认一点", why: "再确认一个关键知识点" };
 
-export const FAKE_ROUND_MS = 900;
-/** big-goal-demo.html enter(): 正在将「X」拆分为页面… for 900 ms. */
-export const FAKE_SPLIT_MS = 900;
+const FAKE_ROUND_MS = 900;
 
 // ---- the chat-first blocks (app.js startBlocks / blocksAct, big-goal-demo.html useBlocks) ----
 
 /** A block of the draft (the demo's S.draft item): `from` = the topic regions it carries (none for one the learner added). */
-export interface FakeBlock { id: string; name: string; scope: string; level?: string; from: string[]; target?: boolean }
+interface FakeBlock { id: string; name: string; scope: string; level?: string; from: string[]; target?: boolean }
 
 /** The assistant's first draft for a goal: the goal topic's regions, one block each. */
 export function fakeBlocks(goal: string): FakeBlock[] {
@@ -152,7 +146,7 @@ export function fakeBlocks(goal: string): FakeBlock[] {
 }
 
 /** big-goal-demo.html useBlocks: the confirmed blocks as the goal's regions (a merged block carries its parts). */
-export function topicFromBlocks(goal: string, blocks: readonly FakeBlock[]): Topic {
+function topicFromBlocks(goal: string, blocks: readonly FakeBlock[]): Topic {
   const T0 = TOPICS[pickTopic(goal)]!, to: Record<string, string> = {};
   blocks.forEach((b) => b.from.forEach((f) => (to[f] = b.id)));
   const regions: Region[] = blocks.map((b) => {
@@ -185,7 +179,7 @@ export function registerBlockGoal(goal: string, blocks: readonly FakeBlock[]): {
 /** The fixture's 撤销 of an executed blocks row: the goal is closed (its draft answers 404 from now on). */
 export function dropBlockGoal(draftId: string): void { BLOCK_GOALS.delete(draftId); }
 /** Whether this draft / map id is the fake's (FixtureGoalApi routes it there). */
-export const isFakeId = (id: string): boolean => id.startsWith("fake-");
+const isFakeId = (id: string): boolean => id.startsWith("fake-");
 
 const BANDS: Band[] = ["known", "likely", "shaky", "gap", "none"];
 const zero = (): Record<Band, number> => ({ known: 0, likely: 0, shaky: 0, gap: 0, none: 0 });
@@ -349,8 +343,7 @@ export class FakeGoalApi implements GoalApi {
     for (const r of this.T.regions) {
       const kids = this.T.children[r.id]?.concepts ?? [];
       const state = this.isKnown(r) ? "known" : this.expanded.has(r.id) ? "expanded" : "collapsed";
-      // A region's colour is the weighted mix of its points (the demo's regionBands). The demo predates splitting on demand
-      // (spec 2026-10-28): entering one of its blocks plans its pages at once, as opening a point does (enter "learn").
+      // A region's colour is the weighted mix of its points (the demo's regionBands). The demo predates splitting on demand: entering one of its blocks plans its pages at once, as opening a point does (enter "learn").
       const s = summarize(kids.map(([cid]) => this.childBand(r.id, cid)));
       nodes.push({ id: r.id, kind: "region", name: r.name, parent: null, scope: r.scope, level: r.level ?? "", prereqs: [...r.prereqs], target: r.target === true,
         state, path_id: this.planned.has(r.id) ? `fake-path-${r.id}` : null, page_id: null,
@@ -513,7 +506,7 @@ export class FakeGoalApi implements GoalApi {
 }
 
 /**
- * 学点新的 with plugin data `fixture: "demo"` (user review): the scripted fake answers ONLY the goals confirmed in the
+ * 学点新的 with plugin data `fixture: "demo"`: the scripted fake answers ONLY the goals confirmed in the
  * fixture's own chat (their draft ids are the fake's); any other goal is a real goal and goes to the live big-goal routes.
  * The choice is made by getDraft and every later call of the flow goes to the same API. Before a goal is chosen `live` is
  * false (the view then prefills the demo goal when no topic was given, as the screenshot needs).

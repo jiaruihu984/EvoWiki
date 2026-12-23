@@ -1,4 +1,4 @@
-"""Side-effect-free reads for the plugin's files (assistant-actions Task 13): GET /wiki/files,
+"""Side-effect-free reads for the plugin's files (assistant-actions): GET /wiki/files,
 GET /wiki/writes without ids, GET /wiki/pages/{id}/run/stream. None of them opens a page, calls a
 model, starts a run or marks a run read."""
 from datetime import UTC, datetime

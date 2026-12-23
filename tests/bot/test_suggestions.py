@@ -157,3 +157,21 @@ def test_mark_shown_never_overwrites_a_reaction(pool):
     put(pool, "b")
     with pool.connection() as conn:
         assert store.mark_shown(conn, "b") is True
+
+
+def test_a_background_read_is_not_a_look(pool):
+    put(pool, "a", dedup="d1", kind="source_added")
+    rows = list_suggestions(pool, "u1", placement="today", page_id=None, now=NOW, seen=False)
+    assert ids(rows) == ["a"] and get(pool, "a").status == "pending"
+    with pool.connection() as conn:
+        assert store.ignored_streak(conn, "u1", "d1", END) == 0
+    list_suggestions(pool, "u1", placement="today", page_id=None, now=NOW)
+    with pool.connection() as conn:
+        assert store.ignored_streak(conn, "u1", "d1", END) == 1
+
+
+def test_a_review_reminder_takes_no_cards_room(pool):
+    put(pool, "r")
+    put(pool, "a", kind="source_added", dedup="d1")
+    with pool.connection() as conn:
+        assert store.count_suggestions(conn, "u1", since=NOW - timedelta(days=1), placement="today") == 1

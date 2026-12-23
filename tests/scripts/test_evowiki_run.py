@@ -19,6 +19,8 @@ def test_unknown_device_is_rejected():
 
 
 def test_qwen_source_opt_in_adds_runtime_without_replacing_shared_extra():
+    assert "lab" in runtime_args({"EVOWIKI_ENABLE_LAB": "1"})        # --exact would remove its packages
+    assert "lab" not in runtime_args({"EVOWIKI_ENABLE_LAB": "0"})
     args = runtime_args({"EVOWIKI_SOURCE_EMBEDDER": "qwen3"})
     assert "embed" in args and "embed-qwen" in args and "embed-gpu" not in args
 
@@ -446,7 +448,7 @@ def test_update_pulls_the_release_and_restarts_like_the_tray(release, restarts, 
     publish, user = release
     _publish(publish, "0.1.2", tray=True)
     assert update(user, 8003) == 0
-    assert restarts == [["down", "--db", "--port", "8003"], ["up", "--port", "8003"]]
+    assert restarts == [["down", "--port", "8003"], ["up", "--port", "8003"]]
     assert 'version = "0.1.2"' in (user / "pyproject.toml").read_text(encoding="utf-8")
     assert (user / "EvoWiki.exe").read_bytes() == b"tray 0.1.2"
     assert [p.read_bytes() for p in (user / ".evowiki-run").glob("EvoWiki-previous-*.exe")] == [b"tray 0.1.1"]
@@ -482,3 +484,113 @@ def test_update_outside_a_clone_or_offline_says_why(release, tmp_path, restarts)
     with pytest.raises(UpdateFailed, match="无法从远程仓库获取更新，请检查网络后重试"):
         update(release[1], 8002)
     assert restarts == []
+
+
+def test_t10_12_custom_vault_ignores_broken_or_missing_default_vault(tmp_path, monkeypatch):
+    import json
+
+    import evowiki_run as runner
+
+    root = tmp_path / "inst"
+    root.mkdir()
+    (root / ".env.example").write_text(
+        "DEEPSEEK_API_KEY=fake\nEVOWIKI_DATABASE_URL=postgresql://app@127.0.0.1:19999/wiki\n",
+        encoding="utf-8",
+    )
+    custom_vault = tmp_path / "CustomVaultB"
+    (custom_vault / ".obsidian").mkdir(parents=True)
+
+    # Case 1: default vault has broken ownership record -> custom vault MUST NOT fail
+    default_v = root / "EvoWiki"
+    default_v.mkdir()
+    (default_v / ".evowiki-owner.json").write_text(
+        json.dumps({"instance_root": str(tmp_path / "foreign-instance")}),
+        encoding="utf-8",
+    )
+    (root / ".env").write_text(
+        f"DEEPSEEK_API_KEY=fake\nEVOWIKI_DATABASE_URL=postgresql://app@127.0.0.1:19999/wiki\nEVOWIKI_VAULT={custom_vault}\n",
+        encoding="utf-8",
+    )
+    assert runner.initialize(root) is False
+    assert not (default_v / ".obsidian").exists(), "broken default vault must never be modified"
+
+    # Case 2: default vault does not exist and custom vault passed via --vault -> must NOT create default vault
+    (default_v / ".evowiki-owner.json").unlink()
+    default_v.rmdir()
+    (root / ".env").unlink()
+    monkeypatch.delenv("EVOWIKI_VAULT", raising=False)
+    created = runner.initialize(root, custom_vault=custom_vault)
+    assert created is True
+    assert (root / ".env").is_file()
+    assert not default_v.exists(), "default vault must not be created when a custom vault is specified"
+
+
+def test_t10_59_update_holds_lifecycle_lock_during_merge_and_does_not_start_stopped_service_on_failure(
+    release, monkeypatch
+):
+    import json
+    import os
+
+    import evowiki_run as runner
+
+    publish, user = release
+    _publish(publish, "0.1.2", tray=False)
+
+    # Service is STOPPED (no backend in state.json)
+    calls: list[list[str]] = []
+    lock_held_during_down = []
+    lock_blocked_during_merge = []
+
+    def fake_call(cmd):
+        calls.append(cmd[2:])
+        # Inner child must inherit the lock token so it does not deadlock
+        lock_held_during_down.append(bool(os.environ.get(runner.LIFECYCLE_LOCK_HELD_ENV)))
+        with runner.lifecycle_lock(user, wait=False):
+            pass
+        return 0
+
+    monkeypatch.setattr(runner.subprocess, "call", fake_call)
+
+    real_run = runner.subprocess.run
+
+    def intercept_merge(cmd, *a, **kw):
+        if "merge" in cmd:
+            # External caller (without the held token) MUST be blocked by lifecycle_lock during merge!
+            saved = os.environ.pop(runner.LIFECYCLE_LOCK_HELD_ENV, None)
+            try:
+                try:
+                    with runner.lifecycle_lock(user, wait=False):
+                        lock_blocked_during_merge.append(False)
+                except BlockingIOError:
+                    lock_blocked_during_merge.append(True)
+            finally:
+                if saved is not None:
+                    os.environ[runner.LIFECYCLE_LOCK_HELD_ENV] = saved
+            return subprocess.CompletedProcess(cmd, 1, "", "fatal: simulated merge failure")
+        return real_run(cmd, *a, **kw)
+
+    monkeypatch.setattr(runner.subprocess, "run", intercept_merge)
+
+    with pytest.raises(runner.UpdateFailed, match="simulated merge failure"):
+        runner.update(user, 8002)
+
+    assert lock_held_during_down == [True], "outer lifecycle_lock must be held before inner down"
+    assert lock_blocked_during_merge == [True], "lifecycle_lock MUST be held throughout git merge"
+    assert calls == [["down", "--port", "8002"]], "merge failure on originally stopped service must NOT call up"
+
+    # Control: when service WAS running with --no-bot, merge failure restores up WITH --no-bot
+    import psutil
+
+    calls.clear()
+    lock_blocked_during_merge.clear()
+    me = psutil.Process()
+    state_path = user / ".evowiki-run" / "state.json"
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(
+        json.dumps({"backend": {"pid": me.pid, "create_time": me.create_time(), "port": 8005, "bot": False}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(runner.UpdateFailed, match="simulated merge failure"):
+        runner.update(user, 8002)
+    assert lock_blocked_during_merge == [True]
+    assert calls == [["down", "--port", "8005"], ["up", "--port", "8005", "--no-bot"]]

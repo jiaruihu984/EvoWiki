@@ -40,7 +40,7 @@ and pasted text are uploaded, so no URL fetcher is set.
 No deep service is configured (`Services.deep` is None): /wiki/assets/* and the refine routes
 answer 503 here; interactives are tested with the plugin's fake data only. Pages are written by the
 scripted page writer (`tests.wikiapp.fake_writer`), which answers each section from the script's
-`goals.write` queue (single writer, 2026-10-10).
+`goals.write` queue (single writer).
 
   uv run python -m tests.e2e.wiki_backend --port 8767 [--user e2e-user]
 """
@@ -182,7 +182,7 @@ def mount_script_status(app: FastAPI, script: FailClosedScript) -> None:
 def mount_verify(app: FastAPI, svc: Services, user: str) -> None:
     """TEST ONLY: verify a goal's prerequisites as tests/wikiapp/e2e_driver does right after creating
     that goal (`goal=z`: Z_VERIFIED, 均值, 方差 → z 分数; `goal=pca`: PCA_VERIFIED, z 分数, 方差 → PCA).
-    Relation layers (9b305f25, user ruling 2026-10-14): intake writes no verified prerequisite and
+    Relation layers (9b305f25): intake writes no verified prerequisite and
     nothing in the product verifies one yet, so without this the diagnosis and K infer nothing
     along them and the scenario loses its meaning."""
     sets = {"z": Z_VERIFIED, "pca": PCA_VERIFIED}

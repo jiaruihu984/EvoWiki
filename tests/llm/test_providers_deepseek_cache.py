@@ -15,7 +15,9 @@ from evowiki.llm.gateway import Gateway, ProviderOutputError
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef
 from evowiki.llm.prices import load_prices
-from evowiki.llm.providers import DeepSeekProvider, ProviderEmptyOutputError, deepseek_tokens
+from evowiki.llm.providers.base import ProviderEmptyOutputError
+from evowiki.llm.providers.deepseek import DeepSeekProvider
+from evowiki.llm.providers.openai_family import deepseek_tokens
 from evowiki.llm.usage import Account
 from evowiki.llm.usage_control import UsageControl
 
@@ -196,6 +198,6 @@ def test_gateway_meters_a_paid_failure_with_the_split(tmp_path):
     gw, meter = _gw(tmp_path, HIT_MISS, finish="length", content='{"va')
     with pytest.raises(ProviderEmptyOutputError):
         gw.call("generator", REQ, Answer, account=ACCOUNT)
-    assert len(meter.rows) == 2         # cut, then cut again with thinking off: both are paid
+    assert len(meter.rows) == 1         # R4-08: no silent thinking-off retry on truncated; 1 paid attempt
     for _, u, _ in meter.rows:
         assert _tokens(u) == (5_000, 1_000, 55_000, 0) and u.cost_usd == pytest.approx(HIT_COST)

@@ -1,8 +1,7 @@
 import pytest
 
-from evowiki.llm.providers import ProviderRejectedError
-from evowiki.llm.usage import Account
-from evowiki.llm.usage_control import DEFAULT_PURPOSE_TIERS, tier_for
+from evowiki.llm.providers.base import ProviderRejectedError
+from evowiki.llm.usage import area_of
 from evowiki.runtime.llm_calls import PURPOSE_GROUPS, LLMUnavailable
 from evowiki.sources.models import SectionRow
 from evowiki.sources.summary import SectionSummary, needs_summaries, summarize, text_hash
@@ -85,9 +84,7 @@ def test_provider_rejection_propagates():
                   on_done=lambda *_: None)
 
 
-def test_purposes_routed_to_fast_tier():
+def test_purposes_routed_to_background_area():
     for purpose in ("sources.toc", "sources.summary"):
         assert PURPOSE_GROUPS[purpose] == "other"
-        assert DEFAULT_PURPOSE_TIERS[purpose] == "fast"
-        # "other" would be good by group default; the purpose default must win
-        assert tier_for(Account(user_id="u", group="other"), purpose, None) == "fast"
+        assert area_of(PURPOSE_GROUPS[purpose]) == "background"

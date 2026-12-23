@@ -1,4 +1,4 @@
-"""The forge's reserved scope name (spec §10). 'global' is the shared scope of the registry and
+"""The forge's reserved scope name. 'global' is the shared scope of the registry and
 settings; a user id equal to it would read and write the shared scope. Migration 0068 refuses such
 a user in the database; every forge entry point refuses it here too (fail closed, two places)."""
 GLOBAL = "global"

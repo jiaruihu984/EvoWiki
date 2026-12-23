@@ -1,4 +1,4 @@
-"""Task 16: the 偏好 ledger row of a 不感兴趣 click (and its undo), the titles / gate details the
+"""the 偏好 ledger row of a 不感兴趣 click (and its undo), the titles / gate details the
 pipeline persists, and what why / recent show of them. Fakes only."""
 from datetime import UTC, datetime, timedelta
 

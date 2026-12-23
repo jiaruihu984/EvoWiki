@@ -19,17 +19,69 @@
  * Opening 个性化 clears its changes from the count; a change seen once never counts again while its time stays the same; the
  * same change with a newer time (the backend bumps `at` when it rolls a change back automatically) does.
  */
+import type { ActionOut } from "./bot/bot-schema";
 import { waiting } from "./bot/change-rows";
 import { taskCards } from "./bot/render-tasks";
-import { pendingFacts } from "./page-waits";
 import { reviewEntries } from "./review-entries";
 import { changeTime, isCodePatch, newChanges, newestTime } from "./rsi-changes";
 import type { Tab, WikiState } from "./state";
 import { localDayKey } from "../ui/dates";
 
 export const MAX_SEEN_DOTS = 200;
+export const DEFAULT_RSI_COOLDOWN_DAYS = 7;
+const DAY_MS = 86_400_000;
+
+export interface ActionInboxMeta {
+  failure_class: string | null;
+  show_badge: boolean | null;
+}
+
+/** Extract quiet RSI inbox metadata (`action.content.inbox`) when present. */
+export function actionInboxMeta(action: ActionOut | null | undefined): ActionInboxMeta | null {
+  const content = action?.content;
+  if (!content || typeof content !== "object" || Array.isArray(content)) return null;
+  const raw = content.inbox;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const inbox = raw as Record<string, unknown>;
+  const fc = typeof inbox.failure_class === "string" && inbox.failure_class.trim() !== "" ? inbox.failure_class.trim() : null;
+  const showBadge = typeof inbox.show_badge === "boolean" ? inbox.show_badge : null;
+  if (fc === null && showBadge === null) return null;
+  return { failure_class: fc, show_badge: showBadge };
+}
+
+export function mutedFailureClasses(s: WikiState): ReadonlySet<string> {
+  return s.rsiInboxPref.kind === "ready" ? new Set(s.rsiInboxPref.value.muted_classes) : new Set();
+}
+
+/** True while the user is within the quiet RSI inbox badge cooldown window (`last_notified_at + cooldown_days`). */
+export function isRsiInboxInCooldown(s: WikiState, now: Date): boolean {
+  if (s.rsiInboxPref.kind !== "ready") return false;
+  const pref = s.rsiInboxPref.value;
+  const days = Math.max(1, pref.cooldown_days || DEFAULT_RSI_COOLDOWN_DAYS);
+  if (pref.last_notified_at !== null) {
+    const lastMs = Date.parse(pref.last_notified_at);
+    if (Number.isFinite(lastMs)) return now.getTime() < lastMs + days * DAY_MS;
+  }
+  if (pref.next_notify_at !== null) {
+    const nextMs = Date.parse(pref.next_notify_at);
+    if (Number.isFinite(nextMs)) return now.getTime() < nextMs;
+  }
+  return pref.in_cooldown === true;
+}
+
+/** Whether an RSI suggestion / inbox item is allowed to light up a red dot badge. */
+export function allowsRsiBadge(action: ActionOut | null | undefined, s: WikiState, now: Date): boolean {
+  return badgeAllowed(action, mutedFailureClasses(s), isRsiInboxInCooldown(s, now));
+}
+
+function badgeAllowed(action: ActionOut | null | undefined, muted: ReadonlySet<string>, inCooldown: boolean): boolean {
+  const meta = actionInboxMeta(action);
+  if (meta?.failure_class && muted.has(meta.failure_class)) return false;
+  // The first approved badge starts its own cooldown. Only legacy actions lack a delivery decision.
+  return meta?.show_badge ?? !inCooldown;
+}
 /** The tabs that can carry a dot (助手 never does). */
-export type DotTab = "today" | "engine";
+type DotTab = "today" | "engine";
 export interface Pending { today: string[]; engine: string[] }
 /** The red counts on 今天 / 个性化 (0 = none). */
 export interface Counts { today: number; engine: number; log: number }
@@ -41,7 +93,7 @@ const OPENED = "engine@";
 const LOG = "engine|log:";
 const PROP = "engine|prop:";
 /** `log:` keys are new by their own time (already filtered by the last-opened time); `pend:` / `code:` keys stay until decided. */
-const isTransient = (k: string): boolean => k.startsWith("log:") || k.startsWith("pend:") || k.startsWith("code:");
+const isTransient = (k: string): boolean => k.startsWith("log:") || k.startsWith("pend:") || k.startsWith("code:") || k.startsWith("ask:");
 
 const day = localDayKey;
 
@@ -53,23 +105,36 @@ export function pendingKeys(s: WikiState, now: Date, engineSeen: number | null =
   const today: string[] = [];
   const cards = taskCards(s);
   for (const v of cards) today.push(v.suggestion === null ? `review:${reviewEntries(s).length}:${day(now)}` : `card:${v.key}`);
+  const actions = s.bot.actions.kind === "ready" ? s.bot.actions.value : [];
+  const actionsById = new Map(actions.map((a) => [a.action_id, a] as const));
+  const muted = mutedFailureClasses(s);
+  const inCooldown = isRsiInboxInCooldown(s, now);
   // what he did himself (a hand edit, a card he decided or a thing he asked for in the chat) is in the list, but nothing new to look at
-  const own = new Set(s.bot.actions.kind === "ready" ? s.bot.actions.value.filter((a) => a.kind === "hand_edit" || a.source === "user" || a.source === "assistant").map((a) => a.action_id) : []);
+  const own = new Set(actions.filter((a) => a.kind === "hand_edit" || a.source === "user" || a.source === "assistant").map((a) => a.action_id));
   const fresh = s.rsi.kind === "ready" ? newChanges(s.rsi.value, engineSeen).filter((c) => !own.has(c.patch_id)) : [];
-  // waiting for the learner (until decided): preferences to confirm, code changes to review
-  const pend = s.prefs.kind === "ready" ? s.prefs.value.items.filter((i) => i.authority === "pending").map((i) => `pend:${i.item_id}`) : [];
-  const groups = s.conflicts.kind === "ready" ? s.conflicts.value.map((c) => `pend:${c.id}`) : [];
-  const facts = pendingFacts(s, now.getTime()).map((a) => `pend:${a.action_id}`);
-  const review = s.rsi.kind === "ready" ? s.rsi.value.filter((c) => isCodePatch(c) && c.status === "awaiting_user").map((c) => `code:${c.patch_id}`) : [];
+  // waiting for the learner (until decided): code changes to review and RSI proposals
+  const review = s.rsi.kind === "ready"
+    ? s.rsi.value
+      .filter((c) => isCodePatch(c) && c.status === "awaiting_user" && badgeAllowed(actionsById.get(c.patch_id), muted, inCooldown))
+      .map((c) => `code:${c.patch_id}`)
+    : [];
   // an RSI change waiting for his yes in 活动记录 (it has no page to wait on)
-  if (s.bot.actions.kind === "ready") review.push(...s.bot.actions.value.filter((x) => x.kind === "rsi_method" && waiting(x)).map((x) => `ask:${x.action_id}`));
+  if (s.bot.actions.kind === "ready") {
+    review.push(
+      ...actions
+        .filter((x) => (x.kind === "rsi_method" || x.kind === "rsi_patch") && waiting(x) && badgeAllowed(x, muted, inCooldown))
+        .map((x) => `ask:${x.action_id}`),
+    );
+  }
   // Confirmation questions are extra 今天 items (app.js `confirm`), counted only while the local review card is drawn.
   // They are one item for the whole set (the demo pushes a single "confirm"): the sorted ids make the key.
   if (cards.some((v) => v.suggestion === null) && s.review.today.kind === "ready" && s.review.today.value.confirms.length > 0)
     today.push(`confirm:${s.review.today.value.confirms.map((c) => c.followup_id).sort().join(",")}`);
   const tools = s.rsi.kind === "ready" ? s.rsi.value.filter((c) => c.tool_live).map((c) => `tool:${c.patch_id}`) : [];
-  const logged = fresh.filter((c) => !c.tool_live && (!isCodePatch(c) || c.status !== "awaiting_user"));
-  return { today, engine: [...pend, ...groups, ...facts, ...review, ...tools, ...logged.map((c) => `log:${c.patch_id}@${changeTime(c) ?? ""}`)] };
+  const logged = fresh.filter(
+    (c) => !c.tool_live && (!isCodePatch(c) || c.status !== "awaiting_user") && badgeAllowed(actionsById.get(c.patch_id), muted, false),
+  );
+  return { today, engine: [...review, ...tools, ...logged.map((c) => `log:${c.patch_id}@${changeTime(c) ?? ""}`)] };
 }
 
 /** Keeps the seen keys (as `<tab>|<key>`) and the time 个性化 was last opened, and works out the counts. One per sidebar view. */
@@ -98,7 +163,7 @@ export class DotTracker {
       if (top !== null && (this.engineSeen === null || top > this.engineSeen)) { this.engineSeen = top; changed = true; }
     }
     const p = pendingKeys(s, now, this.engineSeen);
-    const logOpen = shown === "engine" && s.personal.log && !s.personal.manage;
+    const logOpen = shown === "engine" && s.personal.log;
     if (shown === "today" || logOpen) {
       const fresh = p[shown].filter((k) => !isTransient(k)).map((k) => `${shown}|${k}`).filter((k) => !this.seen.includes(k));
       if (fresh.length > 0) { this.seen = [...this.seen, ...fresh].slice(-MAX_SEEN_DOTS); changed = true; }

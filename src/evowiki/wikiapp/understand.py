@@ -1,4 +1,4 @@
-"""Understanding one page feedback (Obsidian flow design §4.1, B1): ONE LLM call reads the user's own
+"""Understanding one page feedback: ONE LLM call reads the user's own
 words, the picked feelings, the page's sections (heading + opening), K's bands for the page's concepts,
 the teaching rules in force and the component library, and returns `FeedbackReading`:
 
@@ -52,12 +52,6 @@ from evowiki.wikiapp.repo import Snapshot
 from evowiki.wikiapp.teachspec import page_teach
 
 PURPOSE = "wiki.feedback_understand"
-# v6: issue (问题) and action (改法) written apart, several aspects per feedback; v7: + EvoUI v2 four tiers (app) and templates;
-# v8: interactives have three uses (看懂 / 练熟 / 辨析), standard@v9; v9: component_config and block
-# are JSON strings (an open object is rejected by Anthropic structured outputs); v10: summary names sections by title, never by id;
-# v11: block is a typed template (deep.evoui.typed), component / config typed per call (`reply_schema`), repair turns;
-# v12: the config is a call of its own with the chosen component's schema (the library's configs together exceed
-#      Anthropic's 16 union-typed parameters)
 PROMPT_VERSION = JSON_PROMPT_VERSION[PURPOSE]
 # Teaching standard injected into the prompt: the self-check ids (the style proposal says which one it
 # touches) and the writing rules the `add` paragraphs must follow (they are appended verbatim).
@@ -231,7 +225,7 @@ def prompt(ctx: Context, body: PageFeedbackIn) -> str:
 
 ⟦g:feedback⟧回应“没懂”“太快”这类反馈时，先判断是不是先修缺口：是，就把那个概念填进 missing（只补它）；不是，就把卡住的那一步拆细，add 写得短而具体，不要在原文后面追加大段、不要重复讲过的内容。选了组件时，component_why 写它解决的那个理解障碍（他卡在哪里、看见什么就懂了），并说明“怎么动、看什么”。⟦/g⟧
 
-补进页面的 add 段落会被原样接在那一节正文后面，所以必须是写给学习者的正文，守上面的写法规则：先用人话说，新词先讲后用，术语放在例子之后，不用表格或箭头流程当主要解释，不出现“反馈”“你说”这类系统口吻。
+补进页面的 add 段落会被原样接在那一节正文后面，所以必须是写给学习者的正文，守上面的写法规则：先用直白的话说，新词先讲后用，术语放在例子之后，不用表格或箭头流程当主要解释，不出现“反馈”“你说”这类系统口吻。
 
 他点的感觉：{picked}
 他写的话{where}：「{body.text.strip() or "（没写）"}」
@@ -241,7 +235,7 @@ def prompt(ctx: Context, body: PageFeedbackIn) -> str:
  "aspects": [{{"aspect": "这个方面是什么，几个字", "quote": "他的原话片段，原样照抄，或空字符串", "issue": "问题：对他来说哪里不对，用他的词", "action": "改法：怎么改，一句话"}}],
  "missing": ["他明确说自己不会的概念，只能填上面列出的概念 id，没有就空数组"],
  "page": {{"summary": "这一页会怎么改，一句给学习者看的话；提到小节时用小节标题，不写小节 id",
-          "sections": [{{"section_id": "上面列出的小节 id", "add": "要补进这一节的一段正文，讲人话，直接回应他的话"}}],
+          "sections": [{{"section_id": "上面列出的小节 id", "add": "要补进这一节的一段正文，说得直白，直接回应他的话"}}],
           "component": "组件 id 或 null", "component_after": "插在哪个小节 id 后面，或 null",
           "component_config": null,
           "component_why": "为什么选这个组件、它帮他看见什么（它解决的理解障碍），一句话；不选组件就空字符串",
@@ -391,7 +385,7 @@ def understand(gw: CountingGateway, ctx: Context, body: PageFeedbackIn, *,
         problems = _repairable(out, ctx)
         if not problems or turn == REPAIR_TURNS:
             return validate(_with_config(gw, out, ctx, first, subject), ctx, body)
-        # asked again to repair it: a rejection on the step's run (plan 2026-10-29)
+        # asked again to repair it: a rejection on the step's run
         reject("repair: " + "；".join(problems), call, turn=turn + 1)
         text = (f"{first}\n\n你上一次的回答：\n{json.dumps(out.model_dump(mode='json'), ensure_ascii=False)}\n\n"
                 "其中这些地方没法用：\n" + "\n".join(f"- {x}" for x in problems)

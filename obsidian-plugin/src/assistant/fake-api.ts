@@ -87,7 +87,7 @@ export class FakeAssistantApi implements AssistantApi {
   knownReplies: (KnownAnswerOut | { throws: unknown })[] = [];
 
   private decided(id: string, status: string, over: Partial<ActionOut> = {}): ActionOut {
-    const row = this.actionRows.get(id) ?? { content_hash: "v1", action_id: id, kind: "page_split", scope: "new_page", level: "ask", status: "proposed", source: "assistant" as const,
+    const row = this.actionRows.get(id) ?? { draft_hash: "v1", content_hash: "v1", action_id: id, kind: "page_split", scope: "new_page", level: "ask", status: "proposed", source: "assistant" as const,
       summary: "", why: "", content: {}, page_id: null, detail: "", created_at: "2026-10-15T09:00:00Z", decided_at: null, expires_at: null,
       can_undo: false, diff: [], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null };
     const next: ActionOut = { ...row, status, can_undo: status === "executed", ...over };

@@ -79,6 +79,41 @@ def test_a_finished_import_starts_the_exam_extraction_once(dbos_env):
     start_exam("u1", "s1")                                  # the same id: nothing reruns
     assert DBOS.retrieve_workflow(eid).get_result() == "done"
     assert len(DBOS.list_workflow_steps(eid)) == 4 and len(box["llm"].calls) == 2
+    # A delayed after-use hook for a use covered by that same import must not attach twice.
+    with pool.connection() as conn:
+        covered = store.uses_of(conn, "u1", "s1")[0]["use_id"]
+    start_exam("u1", "s1", use_id=covered)
+    assert DBOS.retrieve_workflow(workflow_id("u1", "s1", gen, covered)).get_result() == "skipped"
+    assert len(box["llm"].calls) == 2
+
+
+def test_restart_recovers_retry_use_without_repeating_failed_extraction(dbos_env):
+    from dbos import DBOS
+
+    pool, _, box = dbos_env
+    box["llm"] = None
+    add_source(pool, "s1", PAPER, kind="md")
+    with pool.connection() as conn:
+        store.add_use(conn, "u1", "s1", "exam", goal_id="m1", now=NOW)
+    runs = DbosSourceRuns(pool)
+    runs.start(ImportJob(user_id="u1", source_id="s1"))
+    assert list(runs.follow("u1", "s1"))[-1][0] == "done"
+    with pool.connection() as conn:
+        gen = store.get_source(conn, "u1", "s1").run_gen
+    assert DBOS.retrieve_workflow(workflow_id("u1", "s1", gen)).get_result() == "failed"
+    assert source_exam_flow.start_pending_exams(pool) == 0
+
+    # Commit a retry without running its on_commit callback, then exercise startup recovery.
+    box["llm"] = FakeLLM(ITEMS, PICKS)
+    with pool.connection() as conn:
+        retry = store.add_use(conn, "u1", "s1", "exam", goal_id="m1", now=NOW)
+    assert source_exam_flow.start_pending_exams(pool) == 1
+    wid = workflow_id("u1", "s1", gen, retry)
+    assert DBOS.retrieve_workflow(wid).get_result() == "done"
+    assert source_exam_flow.start_pending_exams(pool) == 0
+    start_exam("u1", "s1", use_id=retry)
+    assert DBOS.retrieve_workflow(wid).get_result() == "done"
+    assert [call[1] for call in box["llm"].calls] == ["sources.exam", "sources.exam_attach"]
 
 
 def test_the_durable_runtime_installs_the_exam_deps_before_launch(db_url, pool, monkeypatch):

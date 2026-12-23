@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from evowiki.teach.contracts import Exemplar, RepParams, SpecItem, TeachingSpec
-from evowiki.teach.default_spec import DEFAULT_ITEMS, default_spec
+from evowiki.teach.default_spec import DEFAULT_ITEMS, default_spec, with_current_defaults
 from evowiki.teach.render import guideline_lines, param_lines
 from evowiki.wikiapp.events import Guideline, PageRecord
 from evowiki.wikiapp.state import WikiState
@@ -48,15 +48,13 @@ def exemplar(eid):
 def test_default_spec_valid():
     spec = default_spec()
     assert isinstance(spec, TeachingSpec) and spec.version == 1
-    # 22 since the teaching standard v2 (2026-10-10): the standard's rules as editable items, leaving
-    # the user 8 of the 30 slots
     assert 1 <= len(DEFAULT_ITEMS) <= 22
     ids = [i.item_id for i in DEFAULT_ITEMS]
-    assert ids == [f"d{n:02d}" for n in range(1, len(ids) + 1)] and len(set(ids)) == len(ids)
+    assert len(set(ids)) == len(ids) and not {"d02", "d04", "d05", "d07", "d09", "d22"} & set(ids)   # taken in by others
     assert all((i.origin, i.authority) == ("default", "rsi") and i.domain is None for i in DEFAULT_ITEMS)
     assert {i.scope for i in DEFAULT_ITEMS} == {"any", "concept", "exercise", "quick"}
     # 面试 left the list: 「可迁移规则与面试表达」 is part of the standard, not private vault detail
-    private = ("Zotero", "Ingestion", "Jerry", "Obsidian", "Python", "Ctrl")
+    private = ("Zotero", "Ingestion", "Robin", "Obsidian", "Python", "Ctrl")
     assert not any(p in i.text for i in DEFAULT_ITEMS for p in private)
 
 
@@ -89,10 +87,28 @@ def test_migrate_keeps_every_default_and_guideline():
     assert [i.item_id for i in spec.items[len(DEFAULT_ITEMS):]] == [g.guideline_id for g in gls]
 
 
+def test_a_stored_spec_gets_todays_defaults_and_keeps_what_is_his():
+    now = {i.item_id: i for i in DEFAULT_ITEMS}
+    old = [now["d01"].model_copy(update={"item_id": f"d{n:02d}", "text": f"旧规则 {n}", "harmful": n / 10})
+           for n in range(1, 23) if n != 12]                              # he had removed d12
+    old[3] = old[3].model_copy(update={"text": "他改过的 d04", "authority": "user", "rev": 2, "rev_by": "user"})
+    old[9] = old[9].model_copy(update={"text": "RSI 改过的 d10", "rev": 2, "rev_by": "rsi"})
+    mine = now["d01"].model_copy(update={"item_id": "si_1", "text": "多举例", "origin": "user_ui", "authority": "user"})
+    stored = default_spec().model_copy(update={"version": 4, "items": (*old, mine)})
+    spec = with_current_defaults(stored)
+    assert spec.version == 4
+    assert [i.item_id for i in spec.items] == [
+        *(i for i in now if i not in ("d10", "d12")), "d04", "d10", "si_1"]
+    assert all(i.text == now[i.item_id].text for i in spec.items[:-3])
+    assert [i.text for i in spec.items[-3:]] == ["他改过的 d04", "RSI 改过的 d10", "多举例"]
+    assert next(i for i in spec.items if i.item_id == "d01").harmful == 0.1
+    assert with_current_defaults(spec) == spec and with_current_defaults(default_spec()) == default_spec()
+
+
 def test_effective_spec_prefers_stored():
     stored = TeachingSpec(version=4, items=(item("a"),))
     s = WikiState(spec=stored, guidelines=(gl("gl1", "多举例"),))
-    assert effective_spec(s) is stored and effective_version(s) == 4
+    assert effective_spec(s) == stored and effective_version(s) == 4
 
 
 # ---- applicable ----
@@ -131,16 +147,16 @@ def test_edits_increment_version_and_leave_input_untouched():
     new = s2.items[-1]
     assert (new.text, new.scope, new.domain, new.origin) == ("多举例", "concept", "生物", "user_ui")
     s3 = edit_item(s2, "d01", text="改过的")
-    d01 = s3.items[0]
+    d01 = next(i for i in s3.items if i.item_id == "d01")
     # the edit keeps provenance; who owns it afterwards is the checkpoint's (rules.authority)
     assert s3.version == 3 and (d01.item_id, d01.text, d01.origin, d01.scope) == \
-        ("d01", "改过的", "default", "any")
+        ("d01", "改过的", "default", "concept")
     s4 = edit_item(s3, "u1", scope="any")
     assert s4.items[-1].domain == "生物" and s4.items[-1].scope == "any"   # domain kept
     s5 = edit_item(s4, "u1", domain=None)
     assert s5.items[-1].domain is None and s5.items[-1].text == "多举例"
-    s6 = remove_item(s5, "d02")
-    assert s6.version == 6 and "d02" not in {i.item_id for i in s6.items}
+    s6 = remove_item(s5, "d03")
+    assert s6.version == 6 and "d03" not in {i.item_id for i in s6.items}
     s7 = set_params(s6, RepParams(analogy_level=2))
     assert s7.version == 7 and s7.params.analogy_level == 2 and s7.items == s6.items
     s8 = add_exemplar(s7, exemplar("x1"))
@@ -222,3 +238,11 @@ def test_guideline_lines_items_then_params():
     lines = guideline_lines(items, RepParams())
     assert lines[:2] == ("甲", "（默认讲法）乙") and lines[2:] == param_lines(RepParams())
     assert guideline_lines((), RepParams()) == param_lines(RepParams())
+
+
+def test_a_default_rule_only_he_may_change_stays_his():
+    mine = tuple(i.model_copy(update={"authority": "user", "text": "旧文案"}) if i.item_id == "d11" else i
+                 for i in DEFAULT_ITEMS)
+    got = {i.item_id: i for i in with_current_defaults(default_spec().model_copy(update={"items": mine})).items}
+    today = next(i for i in DEFAULT_ITEMS if i.item_id == "d11")
+    assert got["d11"].authority == "user" and got["d11"].text == today.text and got["d10"].authority == "rsi"

@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from evowiki.agent.tools import ActionCard, ProposalDraft, Source, ToolEffect
+from evowiki.agent.tools import ActionCard, ProposalDraft, Source, ToolEffect, VisualCard
 from evowiki.store.artifacts import ARTIFACT_PATTERN
 
 
@@ -25,7 +25,7 @@ AskStatus = Literal["waiting", "answered"]
 
 class AttachmentRead(BaseModel):
     """How one attachment was given to the model in a turn (what the model was told in its
-    「本会话的附件」 block). For debugging and tests: the UIs do not show it (user decision: no
+    「本会话的附件」 block). For debugging and tests: the UIs do not show it (no
     process text). `full`: the whole text; `toc`: the table of contents and each section's first
     line (the model reads more with read_source); `image`: the picture itself; `text_only`: only
     the text read from the picture; `unseen`: neither. `unseen_pages`: pages the model got nothing
@@ -76,7 +76,7 @@ class Selection(BaseModel):
     artifact_id: str | None = Field(default=None, pattern=ARTIFACT_PATTERN)
 
 
-MessageIntent = Literal["chat", "learn_goal", "diagnose", "resolve_memory_conflicts", "reteach_section"]
+MessageIntent = Literal["chat", "learn_goal", "diagnose", "reteach_section"]
 
 
 class ToolCallOut(BaseModel):
@@ -217,6 +217,7 @@ class SessionOut(BaseModel):
     decisions: tuple[ProposalStateOut, ...] = ()   # in the order proposals were first decided
     proposals: tuple[ProposalOut, ...] = ()        # every proposal raised, in raise order
     actions: tuple[ActionCard, ...] = ()           # every action card, in order, with the ledger's status
+    visuals: tuple[VisualCard, ...] = ()           # interactive visual preview cards (show_visual)
     gone_sources: tuple[str, ...] = ()     # materials its answers cite that are deleted or cleaned up
 
 

@@ -5,7 +5,7 @@ import type { ActiveNote } from "./session-store";
 import type { Quote } from "./turn";
 import { MAX_HEADING_CHARS, MAX_QUOTE_CHARS } from "./types";
 
-export interface FileLike { path: string; basename: string; extension: string }
+interface FileLike { path: string; basename: string; extension: string }
 
 /** Personal-wiki block first (page), then evowiki.concept_id (note), else unsupported; no/internal/non-md file → none. */
 export function resolveActiveNote(file: FileLike | null, conceptId: string | null, text: string | null): ActiveNote {

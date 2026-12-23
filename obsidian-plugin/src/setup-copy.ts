@@ -16,6 +16,7 @@ const messages = {
   forgeDisabled: ["此实例尚未允许生成工具或修改代码。可在模型 API 的高级设置中允许，然后分别选择权限。", "This instance does not allow generated tools or code changes yet. Allow them in the advanced Model API settings, then select each permission."],
   globalForge: ["允许此实例生成工具和修改代码", "Allow generated tools and code changes on this instance"],
   backgroundWorkHelp: ["此开关暂停主动建议，不影响后台记忆整理和对话中读取历史。空闲写页也需要打开此开关。", "Pauses proactive suggestions. Background memory organization and reading history in conversations continue. Idle page writing also requires this switch."],
+  labDisabled: ["当前实例未开启实验室（自动改进）功能", "Lab (auto-improvement) is disabled on this instance."],
   learningModelMissing: ["尚未配置学习模型", "No learning model is configured"], judgeModelMissing: ["尚未配置独立判分模型", "No independent judge model is configured"],
   daily: ["每日预算（美元）", "Daily budget (USD)"], monthly: ["每月预算（美元）", "Monthly budget (USD)"], unlimited: ["不限", "Unlimited"], retain: ["保留份数", "Copies retained"], advanced: ["高级设置", "Advanced settings"], backupDirectory: ["备份目录", "Backup directory"], saveLocal: ["保存本机设置并重启", "Save local settings and restart"],
   title: ["首次设置", "Initial setup"], language: ["语言", "Language"], api: ["模型 API", "Model API"], background: ["我的背景", "My background"], budgets: ["费用与后台整理", "Budget and background work"], automation: ["自动改进权限", "Automatic improvement permissions"], summary: ["检查并开始", "Review and start"],

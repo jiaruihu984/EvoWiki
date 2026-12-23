@@ -7,9 +7,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { pluginClassSource } from "../../test/plugin-source";
 
 const WIKI = __dirname;
-const SRC = join(WIKI, "..");
 const TEST_ONLY = /-test-kit\.ts$/;
 const tsIn = (dir: string, prefix: string): string[] => readdirSync(join(WIKI, dir), { withFileTypes: true })
   .filter((e) => e.isFile() && e.name.endsWith(".ts") && !e.name.endsWith(".test.ts")).map((e) => prefix + e.name);
@@ -35,35 +35,33 @@ describe("wiki isolation", () => {
 
   it("test-only helpers are imported by no production file", () => {
     for (const f of prod) expect(text(f), f).not.toMatch(/from\s+["'][^"']*(-test-kit|wire-schema(\.json)?)["']/);
-    const outside = ["main.ts"].map((f) => readFileSync(join(SRC, f), "utf8"));
+    const outside = [pluginClassSource()];
     for (const s of outside) expect(s).not.toMatch(/test-kit|wire-schema|\/fake["']/);
   });
 
-  it("1. never writes the vault, except the profile note 「我」 (a note he owns and edits): through its owned vault port and folder when missing", () => {
+  it("1. never writes the vault, except canonical memory files (MEMORY.md & topics/*.md): through MemoryVaultSync's owned vault port and folder when missing", () => {
     expect(using(/\b(vault|fileManager|adapter)\s*\.|processFrontMatter|\.process\s*\(|\.modify\s*\(|\.create\s*\(|\.createFolder\s*\(|\.trashFile\s*\(/))
-      .toEqual(["profile-backup.ts", "profile-note.ts", "profile-vault.ts", "wiring.ts"]);
+      .toEqual(["memory-sync.ts", "memory-vault.ts", "wiring.ts"]);
     // Nothing is modified, renamed or deleted; no adapter / fileManager.
     expect(using(/fileManager|adapter\s*\.|processFrontMatter|\.modify\s*\(|\.trashFile\s*\(|vault\.(delete|rename|append|modify)/))
       .toEqual([]);
-    expect(using(/\.create(Folder)?\s*\(/)).toEqual(["profile-backup.ts", "profile-note.ts", "profile-vault.ts"]);
-    const pn = code(text("profile-note.ts"));
-    expect(pn).not.toMatch(/\bvault\b|from\s+["']obsidian["']/);
-    expect(pn).toMatch(/port\.create\s*\(/);
-    expect(pn).toMatch(/port\.replace\s*\(/);
-    // the backups touch the vault only through the injected store (notes/backup-store.ts), never directly
-    expect(code(text("profile-backup.ts"))).not.toMatch(/\bvault\b|\badapter\b|from\s+["']obsidian["']/);
-    const pv = code(text("profile-vault.ts"));
-    expect([count(pv, /app\.vault\.process\s*\(/), count(pv, /app\.vault\.create\s*\(/), count(pv, /app\.vault\.createFolder\s*\(/)])
+    expect(using(/\.create(Folder)?\s*\(/)).toEqual(["memory-sync.ts", "memory-vault.ts"]);
+    const ms = code(text("memory-sync.ts"));
+    expect(ms).not.toMatch(/\bvault\b|from\s+["']obsidian["']/);
+    expect(ms).toMatch(/port\.create\s*\(/);
+    expect(ms).toMatch(/port\.replace\s*\(/);
+    const mv = code(text("memory-vault.ts"));
+    expect([count(mv, /app\.vault\.process\s*\(/), count(mv, /app\.vault\.create\s*\(/), count(mv, /app\.vault\.createFolder\s*\(/)])
       .toEqual([1, 1, 1]);
   });
 
-  it("2. never reads vault content or the editor; the only .read( are findWikiNote's (wiring.ts) and 「我」's (profile-vault.ts)", () => {
+  it("2. never reads vault content or the editor; the only .read( are findWikiNote's (wiring.ts) and memory files' (memory-vault.ts)", () => {
     // code only: doc comments may say "the editor." in prose
     expect(prod.filter((f) => /cachedRead|getSelection|metadataCache|getFileCache|getActiveFile|editor\./.test(code(text(f))))).toEqual([]);
-    expect(using(/vault\.read/)).toEqual(["profile-vault.ts"]);
-    expect(using(/\.read\s*\(/)).toEqual(["profile-note.ts", "profile-vault.ts", "wiring.ts"]);
-    expect(code(text("profile-note.ts"))).toMatch(/port\.read\s*\(/);
-    expect(code(text("profile-vault.ts"))).toMatch(/app\.vault\.read\s*\(/);
+    expect(using(/vault\.read/)).toEqual(["memory-vault.ts"]);
+    expect(using(/\.read\s*\(/)).toEqual(["memory-sync.ts", "memory-vault.ts", "wiring.ts"]);
+    expect(code(text("memory-sync.ts"))).toMatch(/port\.read\s*\(/);
+    expect(code(text("memory-vault.ts"))).toMatch(/app\.vault\.read\s*\(/);
     const w = code(text("wiring.ts"));
     expect(count(w, /app\.vault\.read\s*\(/)).toBe(0);
     expect(w).toContain("obsidianWikiNoteVault(app)");
@@ -76,12 +74,11 @@ describe("wiki isolation", () => {
     expect(count(text("wiring.ts"), /syncWikiNote\s*\(/)).toBe(1);
   });
 
-  it("4. no imports of the old sidebar / V / settings / notes / graph / concept (owned profile identity may import settings types; wiring may validate the folder)", () => {
+  it("4. no imports of the old sidebar / V / settings / notes / graph / concept (wiring may validate the folder)", () => {
     const re = /from\s+["']\.\.\/(sidebar|adapters|settings|notes|graph|concept)\b[^"']*["']/;
     // controller/ sits one level down: src/ is ../../ there.
     const reDeep = /from\s+["']\.\.\/\.\.\/(sidebar|adapters|settings|notes|graph|concept)\b[^"']*["']/;
-    expect(prod.filter((f) => (f.startsWith("controller/") ? reDeep : re).test(text(f)))).toEqual(["profile-path.ts", "wiring.ts"]);
-    expect(text("profile-path.ts").split(/\r?\n/).filter((l) => re.test(l))).toEqual(['import type { PluginData } from "../settings";']);
+    expect(prod.filter((f) => (f.startsWith("controller/") ? reDeep : re).test(text(f)))).toEqual(["wiring.ts"]);
     const imports = text("wiring.ts").split(/\r?\n/).filter((l) => re.test(l));
     expect(imports).toEqual(['import { validateNotesFolder } from "../notes/note-format";']);
   });
@@ -106,24 +103,27 @@ describe("wiki isolation", () => {
   it("9. embed/ (interactives) writes only through AssetFetcher's store: ensureFolder + one create, under assets/", () => {
     const dir = join(WIKI, "embed");
     const files = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).sort();
-    expect(files).toEqual(["assets.ts", "embed-block.ts", "image-block.ts"]);
+    expect(files).toEqual(["assets.ts", "image-block.ts"]);
     const image = code(readFileSync(join(dir, "image-block.ts"), "utf8"));
     expect(image).not.toMatch(/\bvault\b|adapter|\.create\s*\(|\.process\s*\(|\.modify\s*\(|from\s+["']obsidian["']/);
-    const block = code(readFileSync(join(dir, "embed-block.ts"), "utf8"));
+    // An HTML interactive is drawn by evoui/evoui-block.ts in its own frame (evoui/html-frame.ts): neither writes anything.
+    const mount = code(readFileSync(join(WIKI, "evoui", "evoui-block.ts"), "utf8"));
+    expect(mount).not.toMatch(/\bvault\b|adapter|\.create\s*\(|\.process\s*\(|\.modify\s*\(|from\s+["']obsidian["']/);
+    const block = code(readFileSync(join(WIKI, "evoui", "html-frame.ts"), "utf8"));
     expect(block).not.toMatch(/\bvault\b|adapter|\.create\s*\(|\.process\s*\(|\.modify\s*\(|from\s+["']obsidian["']/);
-    // allow-scripts only, content only through srcdoc (R8.2).
+    // allow-scripts only, content only through srcdoc.
     expect(block).not.toMatch(/allow-same-origin|allow-top-navigation|allow-popups|allow-forms|getResourcePath/);
     // The host sends only a typed locale to explicitly managed HTML. The gate forwards it only from its parent.
     const host = block.replace(/const GATE_SCRIPT[\s\S]*?;\n/, "");
     expect(count(host, /postMessage/)).toBe(1);
-    expect(host).toContain('html.includes("data-evowiki-locale")');
+    expect(host).toContain('o.html.includes("data-evowiki-locale")');
     expect(host).toContain('f.contentWindow?.postMessage({ t: "locale", locale: uiLanguage() }, "*")');
     expect(host).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|WebSocket/);
     expect(block).toContain("e.source===parent&&e.data&&e.data.t==='locale'");
     expect(block).toContain("e.data.locale==='zh'||e.data.locale==='en'");
     // The one message listener is the frame-height handshake: it accepts only messages from its own frame's window.
     expect(count(block, /win\.addEventListener\(\s*["']message/)).toBe(1);
-    expect(block).toMatch(/ev\.source !== cur\.contentWindow/);
+    expect(block).toMatch(/ev\.source !== f\.contentWindow/);
     const a = code(readFileSync(join(dir, "assets.ts"), "utf8"));
     expect(count(a, /\.create\s*\(/)).toBe(1);
     expect(count(a, /this\.store\.create\(path, html\)/)).toBe(1);
@@ -149,7 +149,7 @@ describe("wiki isolation", () => {
   });
 
   it("8. main.ts registers the wiki view once, each wiki command once, and never syncs notes itself", () => {
-    const main = readFileSync(join(SRC, "main.ts"), "utf8");
+    const main = pluginClassSource();
     expect(count(main, /registerView\(WIKI_VIEW_TYPE/)).toBe(1);
     // 打开个人 Wiki is no longer a command (the sidebar opens at start; 今日复习 / 打开陪读助手 open it); never twice either.
     expect(count(main, /id: "open-wiki"/)).toBeLessThanOrEqual(1);

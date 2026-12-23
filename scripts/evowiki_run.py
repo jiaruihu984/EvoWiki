@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -16,7 +17,13 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from evowiki_args import default_vault, launcher_parser, parse_launcher_args
+from evowiki_args import (
+    BACKEND_PORT,
+    default_vault,
+    launcher_parser,
+    parse_launcher_args,
+    valid_backend_port,
+)
 from launcher_i18n import cli_format, cli_text, print, set_language
 
 
@@ -36,13 +43,41 @@ def show_help(root: Path, args: list[str]) -> int:
     return 0
 
 
+def launcher_options(args: list[str], root: Path):
+    # These options are consumed by the wrapper, never forwarded to the backup CLI.
+    import argparse
+
+    index = 2 if args[0] == "--language" else int(args[0].startswith("--language="))
+    command = args[index] if index < len(args) else ""
+    extra = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    if command == "restore":
+        extra.add_argument("--port", type=int, metavar="PORT")
+    elif command == "update":
+        extra.add_argument("--vault")
+    options, forwarded = extra.parse_known_args(args)
+    parsed = parse_launcher_args(forwarded, wrapper=True, root=root)
+    if command == "restore" and options.port is not None:
+        if not 1 <= options.port <= 65535:
+            extra.error("--port must be between 1 and 65535")
+        parsed.port = options.port
+    if command == "update" and options.vault:
+        parsed.vault = options.vault
+    return parsed, forwarded
+
+
 # Keep even a fresh checkout's help independent of dotenv and local bytecode caches.
 if __name__ == "__main__":
     if len(sys.argv) == 1 or any(a in ("--help", "-h") for a in sys.argv[1:]):
         sys.exit(show_help(Path(__file__).resolve().parent.parent, sys.argv[1:]))
-    parse_launcher_args(sys.argv[1:], wrapper=True)
+    launcher_options(sys.argv[1:], Path(__file__).resolve().parent.parent)
 
-from envfile import apply_system_proxy, config_problem, read_env_file
+from envfile import (
+    apply_system_proxy,
+    config_problem,
+    database_summary,
+    launcher_env,
+    read_env_file,
+)
 from git_runtime import git_runtime_dir
 
 VC_RUNTIME_HELP = ("请从 https://aka.ms/vc14/vc_redist.x64.exe 安装 Microsoft Visual C++ v14 x64 运行库；"
@@ -145,14 +180,22 @@ def vault_ownership_error(vault: Path, root: Path) -> bool:
         return True
 
 
-def initialize(root: Path) -> bool:
-    """Write first-run files only. Existing settings and notes are never changed."""
+def initialize(root: Path, *, custom_vault: Path | str | None = None) -> bool:
+    """Write first-run files only. Existing settings and notes are never changed.
+    When an explicit custom vault is configured (CLI --vault, EVOWIKI_VAULT env, or .env),
+    the managed default vault is never touched, initialized, or validated."""
     created = False
     env_file = root / ".env"
     if not env_file.exists():
         with env_file.open("x", encoding="utf-8", newline="\n") as target:
             target.write((root / ".env.example").read_text(encoding="utf-8"))
         created = True
+    explicit = custom_vault or os.environ.get("EVOWIKI_VAULT") or read_env_file(env_file, missing_ok=True).get("EVOWIKI_VAULT")
+    if explicit:
+        explicit_path = Path(explicit)
+        explicit_path = explicit_path if explicit_path.is_absolute() else root / explicit_path
+        if explicit_path.resolve() != default_vault(root).resolve():
+            return created
     vault = default_vault(root) / ".obsidian"
     new_vault = not vault.parent.exists()
     if root.resolve() not in vault.parent.resolve().parents:
@@ -172,6 +215,7 @@ def initialize(root: Path) -> bool:
 
 def diagnose(root: Path, env: dict[str, str]) -> int:
     """No imports from the project environment, model downloads or paid requests."""
+    print(database_summary(env), file=sys.stderr)
     failures = []
     for name in ("git", "uv", "node", "npm", "powershell"):
         exe = shutil.which(name)
@@ -275,6 +319,8 @@ def diagnose(root: Path, env: dict[str, str]) -> int:
     if env.get("EVOWIKI_EMBED_PROVIDERS", "cpu") not in ("", "cpu", "cuda"):
         failures.append("embedding device")
         print("向量配置无效：EVOWIKI_EMBED_PROVIDERS 必须为 cpu 或 cuda")
+    elif embed_conflict(env):
+        print(cli_format("警告：{p0}", p0=EMBED_CONFLICT_HELP))
     try:
         result = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=root, capture_output=True,
                                 text=True, encoding="utf-8", errors="replace", timeout=10, check=False)
@@ -286,10 +332,28 @@ def diagnose(root: Path, env: dict[str, str]) -> int:
     return 1 if failures else 0
 
 
-def runtime_args(env: dict[str, str], root: Path | None = None) -> list[str]:
+def embed_conflict(env: dict[str, str]) -> bool:
+    """EVOWIKI_EMBED_PROVIDERS=cuda (onnxruntime-gpu, CUDA 13) with EVOWIKI_SOURCE_EMBEDDER=qwen3
+    (torch cu128, CUDA 12): pyproject's extras conflict, so uv cannot install both."""
+    return ((env.get("EVOWIKI_EMBED_PROVIDERS", "cpu") or "cpu") == "cuda"
+            and env.get("EVOWIKI_SOURCE_EMBEDDER") == "qwen3")
+
+
+def embed_device(env: dict[str, str]) -> str:
+    """The ONNX embedding device actually installed and served. Qwen3 runs on torch's own CUDA;
+    with it the ONNX embeddings fall back to the CPU wheel instead of failing the sync."""
     device = env.get("EVOWIKI_EMBED_PROVIDERS", "cpu") or "cpu"
     if device not in ("cpu", "cuda"):
         raise ValueError("EVOWIKI_EMBED_PROVIDERS 必须是 cpu 或 cuda")
+    return "cpu" if embed_conflict(env) else device
+
+
+EMBED_CONFLICT_HELP = ("EVOWIKI_EMBED_PROVIDERS=cuda 与 EVOWIKI_SOURCE_EMBEDDER=qwen3 不能同时安装；"
+                       "向量模型将改用 CPU（Qwen3 仍用 GPU）")
+
+
+def runtime_args(env: dict[str, str], root: Path | None = None) -> list[str]:
+    device = embed_device(env)
     extra = "embed-gpu" if device == "cuda" else "embed"
     args = ["--locked", "--exact", "--extra", "llm", "--extra", extra, "--extra", "deep", "--extra", "local-pg"]
     # Runtime installs leave out the test tools; a checkout whose environment already has them
@@ -301,6 +365,8 @@ def runtime_args(env: dict[str, str], root: Path | None = None) -> list[str]:
         args.append("--no-dev")
     if env.get("EVOWIKI_SOURCE_EMBEDDER") == "qwen3":
         args += ["--extra", "embed-qwen"]
+    if env.get("EVOWIKI_ENABLE_LAB", "").strip().lower() in {"1", "true", "yes", "on"}:    # llm_wiring.lab_enabled
+        args += ["--extra", "lab"]
     # Both wheels share files. Repair only a missing/wrong runtime; reinstalling DLLs
     # on every `up` would fail while an existing Windows backend holds them open.
     package = "onnxruntime-gpu" if device == "cuda" else "onnxruntime"
@@ -338,9 +404,117 @@ def release_version(root: Path) -> str:
     return tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 
 
-def update(root: Path, port: int) -> int:
-    """Fast-forward this checkout to its remote branch, then restart the service as the tray's 重启服务 does
-    (down --db, then up: dependencies, migrations and the matching plugin). Never stashes, resets or merges."""
+LIFECYCLE_LOCK_HELD_ENV = "EVOWIKI_LIFECYCLE_LOCK_HELD"
+
+
+def launcher_file_lock():
+    """evowiki.file_lock (standard library only), also when this script serves from a venv that
+    has not installed the package."""
+    try:
+        from evowiki.file_lock import file_lock
+    except ImportError:
+        sys.path.append(str(Path(__file__).resolve().parents[1] / "src"))
+        from evowiki.file_lock import file_lock
+    return file_lock
+
+
+@contextmanager
+def lifecycle_lock(main: Path, *, wait: bool = True, held_token: str | None = None):
+    """Serialize lifecycle changes across setup, CLI, restore and tray processes.
+    Inner subprocesses spawned by an outer lock holder receive EVOWIKI_LIFECYCLE_LOCK_HELD
+    matching `.evowiki-run/lifecycle.owner.json` so they do not deadlock on the same OS lock."""
+    lock_path = main / ".evowiki-run" / "lifecycle.lock"
+    owner_path = main / ".evowiki-run" / "lifecycle.owner.json"
+    token = held_token or os.environ.get(LIFECYCLE_LOCK_HELD_ENV)
+    if token and owner_path.is_file():
+        try:
+            owner = json.loads(owner_path.read_text(encoding="utf-8"))
+            if (isinstance(owner, dict)
+                    and owner.get("token") == token
+                    and Path(str(owner.get("lock") or "")).resolve() == lock_path.resolve()):
+                yield token
+                return
+        except (OSError, ValueError):
+            pass
+    with launcher_file_lock()(lock_path, wait=wait):
+        new_token = uuid.uuid4().hex
+        owner_path.parent.mkdir(parents=True, exist_ok=True)
+        owner_path.write_text(
+            json.dumps({"pid": os.getpid(), "token": new_token, "lock": str(lock_path.resolve())}),
+            encoding="utf-8",
+        )
+        prev = os.environ.get(LIFECYCLE_LOCK_HELD_ENV)
+        os.environ[LIFECYCLE_LOCK_HELD_ENV] = new_token
+        try:
+            yield new_token
+        finally:
+            if prev is None:
+                os.environ.pop(LIFECYCLE_LOCK_HELD_ENV, None)
+            else:
+                os.environ[LIFECYCLE_LOCK_HELD_ENV] = prev
+            owner_path.unlink(missing_ok=True)
+
+
+def read_state(path: Path) -> dict:
+    """state.json as a dict; a missing, unreadable, corrupt or non-object file reads as {} (the
+    launcher verifies every recorded process again before acting on it)."""
+    try:
+        if not path.exists():
+            return {}
+        with launcher_file_lock()(path.with_name(path.name + ".lock"), wait=True):
+            value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def restart_args(state: dict, port: int) -> list[str]:
+    """The `up` arguments that bring the recorded backend back as it ran: its vault, --no-bot and
+    --from live (an update must not silently turn the Bot on or leave the live worktree)."""
+    entry = state.get("backend") if isinstance(state.get("backend"), dict) else {}
+    chosen = entry.get("port") or port
+    if not valid_backend_port(chosen):
+        chosen = port if valid_backend_port(port) else BACKEND_PORT
+    args = ["up", "--port", str(chosen)]
+    if entry.get("vault"):
+        args += ["--vault", str(entry["vault"])]
+    if entry.get("bot") is False:
+        args.append("--no-bot")
+    if entry.get("from") == "live":
+        args += ["--from", "live"]
+    return args
+
+
+def _backend_was_running(state: dict) -> bool:
+    """True when state.json records a backend process that is currently alive."""
+    entry = state.get("backend") if isinstance(state.get("backend"), dict) else None
+    if not entry or not isinstance(entry.get("pid"), int) or entry["pid"] <= 0:
+        return False
+    pid = entry["pid"]
+    try:
+        import psutil
+    except ImportError:
+        pass
+    else:
+        try:
+            proc = psutil.Process(pid)
+            if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+                return False
+            created = entry.get("create_time")
+            return not (isinstance(created, (int, float)) and abs(proc.create_time() - created) >= 2.0)
+        except psutil.Error:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def update(root: Path, port: int, vault: str | None = None) -> int:
+    """Fast-forward this checkout to its remote branch, then restart the service. The owned service
+    is stopped (down, Postgres kept) BEFORE the merge, so no running backend has files replaced
+    under it, and comes back with the recorded vault / --no-bot / --from. Never stashes, resets or merges."""
     git = shutil.which("git")
     if git is None:
         raise UpdateFailed("找不到 Git；请按 README 安装后重试")
@@ -365,7 +539,7 @@ def update(root: Path, port: int) -> int:
     changed = [line[3:] for line in run("status", "--porcelain", "--untracked-files=no").stdout.splitlines() if line.strip()]
     if changed:
         raise UpdateFailed(cli_format('以下文件有本地修改，没有更新：{p0}。请先撤销或另存这些修改，然后重试', p0=', '.join(changed)))
-    fetched = run("fetch", "--quiet", timeout=180)
+    fetched = run("fetch", "--quiet", timeout=900)
     if fetched.returncode != 0:
         raise UpdateFailed(cli_format('无法从远程仓库获取更新，请检查网络后重试（{p0}）', p0=reason(fetched)))
     before = release_version(root)
@@ -374,34 +548,55 @@ def update(root: Path, port: int) -> int:
         return 0
     if run("merge-base", "--is-ancestor", "HEAD", "@{u}").returncode != 0:
         raise UpdateFailed("本地有远程没有的提交，无法自动更新；请在 EvoWiki 目录运行 git status 查看")
-    # A running EvoWiki.exe cannot be overwritten on Windows, but it can be renamed; the new file takes its place.
-    tray = root / "EvoWiki.exe"
-    moved = None
-    if "EvoWiki.exe" in run("diff", "--name-only", "HEAD", "@{u}").stdout.splitlines() and tray.exists():
-        (root / ".evowiki-run").mkdir(exist_ok=True)
-        for old in (root / ".evowiki-run").glob("EvoWiki-previous-*.exe"):
-            try:
-                old.unlink()
-            except OSError:
-                pass                                        # still running: removed by a later update
-        moved = root / ".evowiki-run" / f"EvoWiki-previous-{os.getpid()}.exe"
-        try:
-            tray.rename(moved)
-        except OSError as exc:
-            raise UpdateFailed(cli_format('无法替换 EvoWiki.exe，没有更新：{p0}', p0=exc.strerror)) from None
-    merged = run("merge", "--ff-only", "--quiet", "@{u}", timeout=120)
-    if merged.returncode != 0:
-        if moved is not None and not tray.exists():
-            moved.rename(tray)
-        raise UpdateFailed(cli_format('代码保持原样（{p0}）', p0=reason(merged)))
-    after = release_version(root)
-    print(cli_format('已从 {p0} 更新到 {p1}，正在重启服务', p0=before, p1=after), flush=True)
     script = str(root / "scripts" / "evowiki_run.py")
-    for step in (["down", "--db", "--port", str(port)], ["up", "--port", str(port)]):
-        if subprocess.call([sys.executable, script, *step]) != 0:
+    # hold the outer lifecycle_lock across down -> tray swap -> git merge -> up/rollback so no
+    # concurrent start can sneak in during merge, while inner child calls inherit the lock token.
+    with lifecycle_lock(root):
+        state = read_state(root / ".evowiki-run" / "state.json")
+        was_running = _backend_was_running(state)
+        up = restart_args(state, port)
+        if vault:
+            if "--vault" in up:
+                up[up.index("--vault") + 1] = vault
+            else:
+                up.extend(["--vault", vault])
+        replace_tray = "EvoWiki.exe" in run("diff", "--name-only", "HEAD", "@{u}").stdout.splitlines()
+        if subprocess.call([sys.executable, script, "down", "--port", up[2]]) != 0:
+            raise UpdateFailed("无法安全停止服务，代码保持原样；请查看上方输出后重试")
+        # A running EvoWiki.exe cannot be overwritten on Windows, but it can be renamed; the new file takes its place.
+        tray = root / "EvoWiki.exe"
+        moved = None
+        if replace_tray and tray.exists():
+            (root / ".evowiki-run").mkdir(exist_ok=True)
+            for old in (root / ".evowiki-run").glob("EvoWiki-previous-*.exe"):
+                try:
+                    old.unlink()
+                except OSError:
+                    pass                                        # still running: removed by a later update
+            moved = root / ".evowiki-run" / f"EvoWiki-previous-{os.getpid()}.exe"
+            try:
+                tray.rename(moved)
+            except OSError as exc:
+                if was_running:
+                    subprocess.call([sys.executable, script, *up])
+                raise UpdateFailed(cli_format('无法替换 EvoWiki.exe，没有更新：{p0}', p0=exc.strerror)) from None
+        try:
+            merged = run("merge", "--ff-only", "--quiet", "@{u}", timeout=120)
+            if merged.returncode != 0:
+                raise UpdateFailed(cli_format('代码保持原样（{p0}）', p0=reason(merged)))
+        except (UpdateFailed, OSError):
+            if moved is not None and not tray.exists():
+                moved.rename(tray)
+            # Only restore a service that was actually running before the update (preserving --no-bot etc.).
+            if was_running:
+                subprocess.call([sys.executable, script, *up])
+            raise
+        after = release_version(root)
+        print(cli_format('已从 {p0} 更新到 {p1}，正在重启服务', p0=before, p1=after), flush=True)
+        if subprocess.call([sys.executable, script, *up]) != 0:
             raise UpdateFailed(cli_format('代码已更新到 {p0}，但服务没有重启成功；请查看上方输出，修复后右键托盘图标点击「启动服务」（或运行 .\\evowiki-cli up）', p0=after))
-    print(cli_format('已更新到 {p0}，服务已重启', p0=after) + (cli_text("。托盘程序已更新，重新打开 EvoWiki.exe 后生效") if moved else ""))
-    return 0
+        print(cli_format('已更新到 {p0}，服务已重启', p0=after) + (cli_text("。托盘程序已更新，重新打开 EvoWiki.exe 后生效") if moved else ""))
+        return 0
 
 
 def main() -> int:
@@ -409,7 +604,7 @@ def main() -> int:
     args = sys.argv[1:]
     if not args or any(a in ("--help", "-h") for a in args):
         return show_help(here.parent, args)
-    parsed = parse_launcher_args(args, wrapper=True, root=here.parent)
+    parsed, args = launcher_options(args, here.parent)
     # Locale is inherited through the launcher environment. Remove this grammar-only
     # flag before forwarding backup arguments or interpreting the command position.
     forwarded = []
@@ -422,11 +617,14 @@ def main() -> int:
         elif not argument.startswith("--language="):
             forwarded.append(argument)
     args = forwarded
+    # Before every dispatch: setup's model discovery and update's git fetch need the system proxy
+    # as much as up does (a tray/WMI-started process has no shell proxy variables).
+    apply_system_proxy()
     if parsed.cmd == "setup":
         from evowiki_setup import main as setup_main
         return setup_main()
     if parsed.cmd == "update":
-        return update(here.parent, parsed.port)
+        return update(here.parent, parsed.port, getattr(parsed, "vault", None) or os.getenv("EVOWIKI_VAULT"))
     try:
         main_root = Path(subprocess.check_output(
             ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -437,15 +635,17 @@ def main() -> int:
         initialize(main_root)
         print("初始化完成。运行 EvoWiki.exe，然后在应用中完成首次设置。")
         return 0
-    apply_system_proxy()
     if parsed.cmd == "doctor":
-        return diagnose(main_root, {**read_env_file(main_root / ".env", missing_ok=True), **os.environ})
+        return diagnose(main_root, launcher_env(read_env_file(main_root / ".env", missing_ok=True), os.environ))
     if parsed.cmd == "up":
         from evowiki_setup import parse_config
         file_env = parse_config((main_root / ".env").read_bytes()) if (main_root / ".env").exists() else {}
     else:
         file_env = read_env_file(main_root / ".env", missing_ok=True)
-    env = {**file_env, **os.environ}
+    env = launcher_env(file_env, os.environ)
+    python = main_root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if parsed.cmd == "status" and preflight_available(python):
+        return subprocess.call([str(python), str(main_root / "scripts" / "evowiki_ctl.py"), *args])
     uv = shutil.which("uv")
     if uv is None:
         raise RuntimeError("找不到 uv；请按 README 安装后重试")
@@ -454,10 +654,11 @@ def main() -> int:
     if parsed.cmd == "up":
         if os.name != "nt":
             raise RuntimeError("一键后台启动目前支持 Windows；其他系统请按 docs/runtime.md 手动运行服务")
-        if initialize(main_root):
-            env = {**parse_config((main_root / ".env").read_bytes()), **os.environ}
+        if initialize(main_root, custom_vault=parsed.vault or env.get("EVOWIKI_VAULT")):
+            env = launcher_env(parse_config((main_root / ".env").read_bytes()), os.environ)
             print("已创建配置和空白笔记库。")
         from evowiki_setup import validate
+        print(database_summary(env), file=sys.stderr)
         validate(env, main_root)
         if (error := model_configuration_error(env)) and not initial_setup_needed(env):
             raise RuntimeError(error)
@@ -495,17 +696,24 @@ def main() -> int:
                 return rc
             reuse = rc == 0
         elif state.exists():
-            recorded = json.loads(state.read_text(encoding="utf-8"))
+            recorded = read_state(state)
             if any(recorded.get(key) for key in ("backend", "supervisor")):
                 raise RuntimeError("已有运行记录，但项目运行环境不完整；请先从原运行环境安全停止后端，不能覆盖正在运行的依赖")
     if parsed.cmd in ("backup", "backups", "restore-check", "restore"):
         restore_confirmed = parsed.cmd == "restore" and parsed.confirm
-        if restore_confirmed:
-            rc = subprocess.call([uv, "run", "--directory", str(main_root), "--no-sync", "python",
-                                  str(main_root / "scripts" / "evowiki_ctl.py"), "down"])
-            if rc:
-                return rc
         command = "list" if parsed.cmd == "backups" else parsed.cmd
+        if restore_confirmed:
+            # Hold the lifecycle lock across stop -> verify -> switch so concurrent starts cannot
+            # reconnect to the old DB during the switch window, while inner helpers inherit the lock.
+            with lifecycle_lock(main_root):
+                recorded = read_state(main_root / ".evowiki-run" / "state.json")
+                port = str(getattr(parsed, "port", None) or restart_args(recorded, BACKEND_PORT)[2])
+                rc = subprocess.call([uv, "run", "--directory", str(main_root), "--no-sync", "python",
+                                      str(main_root / "scripts" / "evowiki_ctl.py"), "down", "--port", port])
+                if rc:
+                    return rc
+                return subprocess.call([uv, "run", "--directory", str(main_root), "--no-sync", "python",
+                                        str(main_root / "scripts" / "evowiki_backup.py"), "--env", str(main_root / ".env"), command, *args[1:]])
         return subprocess.call([uv, "run", "--directory", str(main_root), "--no-sync", "python",
                                 str(main_root / "scripts" / "evowiki_backup.py"), "--env", str(main_root / ".env"), command, *args[1:]])
     # Stop/status/backup never sync dependencies. Network requests have bounded retries.
@@ -513,8 +721,6 @@ def main() -> int:
     os.environ.setdefault("UV_HTTP_RETRIES", "2")
     options = runtime_args(env, main_root) if parsed.cmd == "up" and not reuse else ["--no-sync"]
     remove_runtime = parsed.cmd == "uninstall" and parsed.remove_runtime
-    if remove_runtime and Path(sys.prefix).resolve() == (main_root / ".venv").resolve():
-        raise RuntimeError("删除运行环境请使用独立解释器：.\\evowiki-cli uninstall --remove-runtime（确认预览后加 --apply）")
     rc = subprocess.call([uv, "run", "--directory", main_root.as_posix(), *options,
                           "python", str(main_root / "scripts" / "evowiki_ctl.py"), *args])
     if rc == 0 and remove_runtime and parsed.apply:
@@ -522,6 +728,23 @@ def main() -> int:
         if target.exists():
             if target.is_symlink() or target.is_junction() or main_root.resolve() not in target.resolve().parents:
                 raise RuntimeError("运行环境路径超出本实例边界，拒绝删除")
+            if os.name == "nt" and Path(sys.prefix).resolve() == target.resolve():
+                # An independent process waits out the venv Python redirector and uv.
+                cleanup = """
+                Wait-Process -Id $env:EVOWIKI_PARENT -ErrorAction SilentlyContinue
+                for ($i=0; $i -lt 30; $i++) {
+                    $dir = Get-Item -LiteralPath $env:EVOWIKI_RUNTIME -Force -ErrorAction SilentlyContinue
+                    if (!$dir -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit }
+                    try { Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction Stop; exit }
+                    catch { Start-Sleep -Seconds 1 }
+                }
+                exit 1
+                """
+                subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cleanup],
+                                 env={**os.environ, "EVOWIKI_PARENT": str(os.getpid()), "EVOWIKI_RUNTIME": str(target)},
+                                 cwd=main_root, creationflags=subprocess.CREATE_NO_WINDOW,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return rc
             shutil.rmtree(target.resolve())
             print(cli_format('已删除本实例运行环境：{p0}', p0=target.resolve()))
     return rc

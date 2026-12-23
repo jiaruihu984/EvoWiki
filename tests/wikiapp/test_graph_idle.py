@@ -1,4 +1,4 @@
-"""GET /wiki/graph leaves out a deleted block's points while nothing uses them and nothing is known about them (user 2026-11-04): they stay in the
+"""GET /wiki/graph leaves out a deleted block's points while nothing uses them and nothing is known about them (user): they stay in the
 shared graph and show again on a goal. A point just made or just split out is shown, on a goal or not."""
 
 from datetime import UTC, datetime

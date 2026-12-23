@@ -1,6 +1,6 @@
 /**
  * The EvoWiki sidebar ItemView (the demo's `aside.side`). main owns the controller (and disposes it); the view only
- * subscribes. The 助手 tab is the assistant's own panel (the shared AssistantController, Ruling R8.1), mounted once per
+ * subscribes. The 助手 tab is the assistant's own panel (the shared AssistantController), mounted once per
  * open view and kept across wiki rebuilds; it follows the assistant only while 助手 is shown. The red counts on 今天 / 参数
  * come from a DotTracker whose seen keys persist in plugin data. The small knowledge cloud of 今天 is made once per
  * open view and destroyed on close.
@@ -8,7 +8,7 @@
 import { ItemView, type WorkspaceLeaf } from "obsidian";
 import type { AccountCheck } from "../account";
 import type { RenderCtx, WikiActions } from "./actions";
-import type { MiniCloud } from "./cloud/mini-cloud";
+import type { MiniCloud } from "./graph/mini-cloud";
 import type { WikiController } from "./controller";
 import { WIKI_COPY } from "./copy";
 import { DotTracker, type SeenStore } from "./dots";

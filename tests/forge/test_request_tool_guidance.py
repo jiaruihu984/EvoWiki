@@ -1,5 +1,5 @@
 """request_tool / call_tool descriptions: say WHEN to forge (repeated per-item work, equivalence
-checks), stay byte-stable (prompt cache), and never name internals (P3 T1)."""
+checks), stay byte-stable (prompt cache), and never name internals."""
 import hashlib
 import json
 from datetime import UTC, datetime

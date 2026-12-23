@@ -5,7 +5,7 @@ import psycopg
 import pytest
 
 from evowiki.llm.usage import Account, BudgetExceededError, Usage
-from evowiki.llm.usage_control import DEFAULT_TIERS, GROUPS
+from evowiki.llm.usage_control import GROUPS
 from evowiki.store.usage import (
     PgUsageMeter,
     day_start,
@@ -72,7 +72,7 @@ def test_model_change_during_routing_applies_to_the_next_call(pool, meter, monke
 
     monkeypatch.setattr(usage, "chosen_models", switch_after_read)
     for expected in [(old, "low"), (new, "xhigh")]:
-        ref = router.config_for(PAGE, configs[old]["good"]).generator
+        ref = router.config_for(PAGE, configs[old]).generator
         assert (f"{ref.provider}/{ref.model}", ref.reasoning_effort) == expected
     assert reads == [old, new]
 
@@ -186,7 +186,7 @@ def test_month_limit(pool, meter, clock):
 
 def test_day_boundary_follows_timezone(pool):
     shanghai = ZoneInfo("Asia/Shanghai")
-    early = datetime(2026, 10, 7, 17, 0, tzinfo=UTC)  # 2026-10-08 01:00 in Shanghai
+    early = datetime(2026, 10, 7, 17, 0, tzinfo=UTC)  # 01:00 in Shanghai
     PgUsageMeter(pool, clock=Clock(early), tz=shanghai).record(PAGE, "p", U(1.0),
                                                                 replayed=False)
     with pool.connection() as conn:
@@ -212,45 +212,43 @@ def test_settings_defaults_and_partial_updates(pool):
     with pool.connection() as conn:
         s = get_settings(conn, "u1")
         assert s.daily_limit_usd is None and s.monthly_limit_usd is None
-        assert dict(s.tiers) == dict(DEFAULT_TIERS)
+        assert not hasattr(s, "tiers")
         update_settings(conn, "u1", now=NOW, daily_limit_usd=1.0, monthly_limit_usd=20.0)
-        s = update_settings(conn, "u1", now=NOW, tiers={"page": "fast"})
+        s = get_settings(conn, "u1")
         assert (s.daily_limit_usd, s.monthly_limit_usd) == (1.0, 20.0)
-        assert s.tiers["page"] == "fast" and s.tiers["curator"] == "fast"
-        s = update_settings(conn, "u1", now=NOW, daily_limit_usd=None, tiers={"curator": "good"})
+        s = update_settings(conn, "u1", now=NOW, daily_limit_usd=None)
         assert s.daily_limit_usd is None and s.monthly_limit_usd == 20.0
-        assert s.tiers["page"] == "fast" and s.tiers["curator"] == "good"
         assert get_settings(conn, "u1") == s
-        assert dict(get_settings(conn, "u2").tiers) == dict(DEFAULT_TIERS)
+        assert get_settings(conn, "u2").daily_limit_usd is None
+
+
+def test_existing_tiers_column_in_db_is_tolerated_and_untouched(pool, meter):
+    """existing Postgres `usage_settings.tiers` column is tolerated on SELECT without DROP COLUMN
+    and without reading/writing tier semantics."""
+    from psycopg.types.json import Jsonb
+
+    with pool.connection() as conn:
+        conn.execute(
+            "insert into usage_settings (user_id, tiers, updated_at) values (%s, %s, %s) "
+            "on conflict (user_id) do update set tiers = excluded.tiers",
+            ("u1", Jsonb({"page": "fast"}), NOW),
+        )
+        s = update_settings(conn, "u1", now=NOW, daily_limit_usd=2.5)
+        assert s.daily_limit_usd == 2.5
+        row = conn.execute("select tiers from usage_settings where user_id = %s", ("u1",)).fetchone()
+        assert row is not None and row["tiers"] == {"page": "fast"}
+    assert not hasattr(meter, "tier_for")
+    assert not hasattr(meter, "chosen_tier")
 
 
 @pytest.mark.parametrize("kw, match", [
     ({"daily_limit_usd": -1.0}, "limit"),
     ({"monthly_limit_usd": float("inf")}, "limit"),
     ({"daily_limit_usd": True}, "limit"),
-    ({"tiers": {"nope": "fast"}}, "group"),
-    ({"tiers": {"page": "cheap"}}, "tier"),
 ])
 def test_bad_settings_fail_closed(pool, kw, match):
     with pool.connection() as conn, pytest.raises(ValueError, match=match):
         update_settings(conn, "u1", now=NOW, **kw)
-
-
-def test_tier_for_reads_user_setting(pool, meter):
-    assert meter.tier_for(PAGE) == "good"
-    with pool.connection() as conn:
-        update_settings(conn, "u1", now=NOW, tiers={"page": "fast"})
-    assert meter.tier_for(PAGE) == "fast"
-    assert meter.tier_for(Account(user_id="u2", group="page")) == "good"
-
-
-def test_chosen_tier_is_only_the_users_explicit_choice(pool, meter):
-    assert meter.chosen_tier(PAGE) is None                      # defaults are not a choice
-    with pool.connection() as conn:
-        update_settings(conn, "u1", now=NOW, tiers={"page": "good"})
-    assert meter.chosen_tier(PAGE) == "good"
-    assert meter.chosen_tier(Account(user_id="u1", group="curator")) is None
-    assert meter.chosen_tier(Account(user_id="u2", group="page")) is None
 
 
 @pytest.mark.parametrize("sql", ["update usage_record set cost_usd = 0",
@@ -263,7 +261,7 @@ def test_usage_record_is_append_only(db_url, meter, sql):
 
 
 def test_proactive_group_is_recorded_and_the_check_constraint_allows_it(pool, meter):
-    assert "proactive" in GROUPS and DEFAULT_TIERS["proactive"] == "good"
+    assert "proactive" in GROUPS
     meter.record(Account(user_id="u1", group="proactive"), "bot_probe", U(0.002), replayed=False)
     with pool.connection() as conn:
         assert spend_by_group(conn, "u1", day_start(NOW, UTC))["proactive"].cost_usd == \
@@ -277,9 +275,31 @@ def test_proactive_group_is_recorded_and_the_check_constraint_allows_it(pool, me
 def test_rsi_group_is_recorded_and_the_check_constraint_allows_it(pool, meter):
     """The harness round's own calls (rsi.h.*: improver, judge) are metered in group "rsi"."""
     from evowiki.runtime.llm_calls import purpose_group
-    assert "rsi" in GROUPS and DEFAULT_TIERS["rsi"] == "good"
+    assert "rsi" in GROUPS
     assert purpose_group("rsi.h.improve") == purpose_group("rsi.h.judge") == "rsi"
     meter.record(Account(user_id="u1", group="rsi"), "rsi.h.improve", U(0.003), replayed=False)
     with pool.connection() as conn:
         assert spend_by_group(conn, "u1", day_start(NOW, UTC))["rsi"].cost_usd == \
             pytest.approx(0.003)
+
+
+def test_daily_and_monthly_rules_separate_unknown_unpriced_and_replayed_calls(pool, meter, clock):
+    """Daily/monthly limits sum only non-replayed known USD costs, while unpriced/unknown calls
+    are tracked separately in unpriced_calls and replays in replayed_calls."""
+    clock.t = NOW - timedelta(days=2)
+    meter.record(PAGE, "page.write", U(0.4), replayed=False)
+    meter.record(PAGE, "page.write", U(None, 300, 150, model="unpriced"), replayed=False)
+    clock.t = NOW
+    meter.record(PAGE, "page.write", U(0.2), replayed=False)
+    meter.record(PAGE, "page.write", U(9.0), replayed=True)  # replay never counts toward daily/monthly spend
+    with pool.connection() as conn:
+        day_s = spend_by_group(conn, "u1", day_start(NOW, UTC))["page"]
+        month_s = spend_by_group(conn, "u1", month_start(NOW, UTC))["page"]
+        assert day_s.cost_usd == pytest.approx(0.2)
+        assert (day_s.calls, day_s.replayed_calls, day_s.unpriced_calls) == (1, 1, 0)
+        assert month_s.cost_usd == pytest.approx(0.6)
+        assert (month_s.calls, month_s.replayed_calls, month_s.unpriced_calls) == (3, 1, 1)
+        update_settings(conn, "u1", now=NOW, daily_limit_usd=0.25, monthly_limit_usd=0.6)
+    with pytest.raises(BudgetExceededError) as info:
+        meter.check(PAGE)
+    assert info.value.period == "month"

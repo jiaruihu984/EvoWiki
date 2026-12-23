@@ -1,13 +1,12 @@
-r"""Single-answer questions as evidence (plan rev 3.1 §2 step 2): shared helpers for every question
+r"""Single-answer questions as evidence (step 2): shared helpers for every question
 producer (the adaptive probe `goals/probe.py`, follow-up checks, review cards) and turning answers
 into observations. There is no question generator here any more: the old per-cell generator
-(its purpose string is listed in tests/llm_cases/inventory.py REMOVED_PURPOSES) was deleted (user ruling
-2026-10-11); the probe decides what to ask. There is no separate verification call either: the
+(its purpose string is listed in tests/llm_cases/inventory.py REMOVED_PURPOSES) was deleted; the probe decides what to ask. There is no separate verification call either: the
 structural checks of `CheckItem` (a stem, 2–8 distinct options, the key in range) make an item
 gradable, and a gradable item counts as evidence.
 
 Formulas in a question's stem and options are single-line inline math, `$…$` (the plugin typesets
-it there since 2026-12-10, obsidian-plugin/src/ui/inline-md.ts, with the same rule: `$` followed by
+it there, obsidian-plugin/src/ui/inline-md.ts, with the same rule: `$` followed by
 a non-space, a closing `$` preceded by a non-space and not followed by a digit). `latex_in` is the
 shared structural check every producer applies (the probe, follow-up checks, review-card rewrites,
 the writer's check sections): after the inline formulas are taken out, what the plugin cannot render

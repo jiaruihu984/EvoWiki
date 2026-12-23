@@ -1,4 +1,4 @@
-"""Names for the graph's automatic groups (spec 2026-10-29 retire-curate §5): settled by code when
+"""Names for the graph's automatic groups (retire-curate): settled by code when
 it can (`settle`), else one model call, the prompt step `graph_group_naming` (purpose
 `graph.group_naming`), soon after a graph change (`wikiapp.group_naming`); never on a read. The
 call only names and describes: it creates no concept and never changes the graph.
@@ -17,7 +17,7 @@ call). The model answers by group number; `group_labels` maps the numbers back t
 The names are stored against the graph as it is when they are committed (`names_for`): every group
 of that graph without a name takes the exact or inherited name from the stored names and the new
 ones. A group none fits keeps its fallback name (`graph_out`) until it is named. Until then GET
-/wiki/graph serves the fallback names; no read makes a model call (D12)."""
+/wiki/graph serves the fallback names; no read makes a model call."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -208,7 +208,7 @@ def groups_block(groups: Sequence[GroupAsk]) -> str:
 
 def naming_request(groups: Sequence[GroupAsk], *, language: Language = "zh",
                    user_id: str = "") -> LLMRequest:
-    """The one naming call for `groups` (spec §5). `subject` is the user: the call log (and its
+    """The one naming call for `groups`. `subject` is the user: the call log (and its
     cache) is the user's own."""
     lang = ZH_RULE if language == "zh" else language_rule(language)
     prompt = f"""下面是知识图谱里自动分出来、还没有名字的组。每组起一个名字，写一句描述。

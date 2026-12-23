@@ -1,4 +1,4 @@
-"""Replay child + parent RPC (plan P3 T10). The child runs from the candidate's worktree with no keys;
+"""Replay child + parent RPC. The child runs from the candidate's worktree with no keys;
 every model call comes back to the parent as one JSON line, is validated, re-labelled
 (purpose forge.replay) and made through the parent's accounted converse."""
 

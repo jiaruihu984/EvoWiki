@@ -10,6 +10,7 @@ from datetime import datetime
 from evowiki.teach.contracts import CHIP_LABEL, PageFeedbackIn, SignalKind
 from evowiki.wikiapp.events import UsageAdded, UsageRecord, WikiEvent
 from evowiki.wikiapp.kwrite import Ids
+from evowiki.wikiapp.page import writable_page
 from evowiki.wikiapp.repo import Commit, Repo, Snapshot, WikiConflict, WikiInvalid
 from evowiki.wikiapp.signals import signal_event
 from evowiki.wikiapp.wiki_schemas import SignalCreatedOut
@@ -19,10 +20,8 @@ PAGE_FIT = "基本合适"
 
 
 def _heading(snap: Snapshot, page_id: str, section_id: str | None) -> str | None:
-    """The section's heading; unknown page → LookupError, unknown section → WikiInvalid."""
-    rec = snap.state.pages.get(page_id)
-    if rec is None:
-        raise LookupError(f"没有这个页面：{page_id}")
+    """The section's heading; unknown page → LookupError, trashed → WikiConflict, unknown section → WikiInvalid."""
+    rec = writable_page(snap, page_id)
     if section_id is None:
         return None
     hit = (next((s for s in rec.page.outline.sections if s.id == section_id), None)
@@ -58,7 +57,8 @@ def _record(repo: Repo, user_id: str, page_id: str, section_id: str | None, kind
                              (ev.body.signal.signal_id, user_id, ev.event_id,
                               rsi_requested and bool(signal_text.strip())))
         try:
-            repo.commit(snap, Commit(wiki=[ev, usage_ev], extra=[record_rsi]))
+            repo.commit(snap, Commit(wiki=[ev, usage_ev], extra=[record_rsi],
+                                     depends=frozenset({f"page:{page_id}"})))
             break
         except WikiConflict:
             if attempt:

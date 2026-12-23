@@ -10,7 +10,7 @@ import type { PageOut } from "./schema";
 async function p1(): Promise<{ api: FakeWikiApi; page: PageOut }> {
   const api = new FakeWikiApi();
   const d = api.__goal("学会 z-score 标准化");
-  const pid = (await api.answerDraft(d.draft_id ?? "", { answers: [-1, 0, 1], skip: false })).page_id ?? "";
+  const pid = (await api.stopDraft(d.draft_id ?? "")).page_id ?? "";
   await api.organize(pid, () => undefined);
   return { api, page: await api.openPage(pid) };
 }
@@ -84,14 +84,14 @@ describe("toWikiNoteInput", () => {
     const heading = (sid: string) => page.sections.find((s) => s.id === sid)?.heading ?? null;
     expect(input.diffText).toBe(diffNote(page.diff, heading, names));
     expect(input.diffText).toContain("「z = ±1 是什么意思」");
-    // A section not on the page is 另一页上的一段, never its id (controller ruling, web format.ts).
+    // A section not on the page is 另一页上的一段, never its id (web format.ts).
     expect(input.diffText).toContain("已补充另一页上的一段");
     expect(input.diffText).not.toContain("s9");
     expect(renderWikiNote(input).markdown).not.toContain("[!warning]");
     expect(() => renderWikiNote(input)).not.toThrow();
   });
 
-  it("a collapsed page folds every section (A4)", async () => {
+  it("a collapsed page folds every section", async () => {
     const { api, page: first } = await p1();
     api.__collapse(first.page_id);
     const page = await api.openPage(first.page_id);

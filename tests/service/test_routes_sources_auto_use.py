@@ -1,4 +1,4 @@
-"""T14: `POST /wiki/sources/{id}/uses` with `{"use": "auto"}` (the material decides, then the same
+"""`POST /wiki/sources/{id}/uses` with `{"use": "auto"}` (the material decides, then the same
 path as an explicit use), and the vision quote gone. Inline runs, no LLM."""
 
 import dataclasses
@@ -12,7 +12,7 @@ from evowiki.sources.runs import InlineSourceRuns
 from evowiki.sources.vision import NoVision
 from tests.runtime.helpers import T0
 from tests.service.conftest import H, signup
-from tests.service.test_routes_sources_phase2 import post, started
+from tests.service.test_routes_sources_materials import post, started
 
 PAPER = "# 摘要\n\n本文研究注意力。\n\n# 1 引言\n\n背景。\n\n# 2 方法\n\n方法。\n\n# 参考文献\n\n[1] 某文。"
 NOTES = "# 前言\n\n本讲义。\n\n# 第1章 向量\n\n向量是……\n\n# 第2章 矩阵\n\n矩阵是……"

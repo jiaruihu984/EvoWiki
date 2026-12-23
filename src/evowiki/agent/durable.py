@@ -1,4 +1,4 @@
-"""Durable execution helpers (spec 2026-10-14 §1–§2, B1b): the one place agent and flow code
+"""Durable execution helpers: the one place agent and flow code
 touches DBOS's step API.
 
 A DBOS workflow body is re-executed from the top on recovery; a step whose output was checkpointed
@@ -30,6 +30,7 @@ import json
 import logging
 import threading
 import time
+import types
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -47,6 +48,7 @@ from evowiki.llm.deadline import (
     cancel_scope,
     carried_cancel,
 )
+from evowiki.llm.usage import Account, BudgetExceededError
 
 log = logging.getLogger("evowiki.agent.durable")
 
@@ -132,13 +134,15 @@ def outside_dbos[T](fn: Callable[[], T]) -> T:
     cancel checks."""
     run, lang, cancel = run_context.current(), current_language(), carried_cancel()
     out: list[T] = []
-    errors: list[Exception] = []
+    errors: list[BaseException] = []
 
     def body() -> None:
         try:
             with language_context(lang), cancel_scope(cancel), run_context.binding(run):
                 out.append(fn())
-        except Exception as exc:  # noqa: BLE001 - handed to the caller
+        # BaseException too (a DBOS cancel, SystemExit): a thread swallowing it would leave the
+        # caller reading a value that is not there
+        except BaseException as exc:  # noqa: BLE001 - handed to the caller, re-raised there
             errors.append(exc)
     t = threading.Thread(target=contextvars.Context().run, args=(body,), name="outside-dbos",
                          daemon=True)
@@ -195,12 +199,28 @@ def _jsonable(v: Any) -> bool:
     return True
 
 
-def encode_exc(exc: BaseException) -> dict[str, Any]:
+def encode_exc(exc: BaseException, seen: set[int] | None = None) -> dict[str, Any]:
+    seen = set() if seen is None else seen
+    seen.add(id(exc))
     cls = type(exc)
+    attrs = dict(vars(exc))
+    for base in cls.__mro__:
+        for key, descriptor in vars(base).items():
+            if (key != "args" and not key.startswith("__")
+                    and isinstance(descriptor, (types.MemberDescriptorType, types.GetSetDescriptorType))
+                    and (value := getattr(exc, key, None)) is not None):
+                attrs[key] = value
+    for key in ("status_code", "body"):
+        if hasattr(exc, key):
+            attrs[key] = getattr(exc, key)
+    if isinstance(exc, BudgetExceededError):
+        attrs["account"] = exc.account.model_dump(mode="json")
+    cause = exc.__cause__ or exc.__context__
     return {"module": cls.__module__, "qualname": cls.__qualname__,
             "args": [a if _jsonable(a) else str(a) for a in exc.args],
-            "attrs": {k: v for k, v in vars(exc).items() if _jsonable(v)},
-            "dropped": sorted(k for k, v in vars(exc).items() if not _jsonable(v)),
+            "attrs": {k: v for k, v in attrs.items() if _jsonable(v)},
+            "dropped": sorted(k for k, v in attrs.items() if not _jsonable(v)),
+            "cause": encode_exc(cause, seen) if cause and id(cause) not in seen else None,
             "text": str(exc)}
 
 
@@ -223,13 +243,21 @@ def _resolve(module: str, qualname: str) -> type[Exception] | None:
 def decode_exc(d: dict[str, Any]) -> Exception:
     cls = _resolve(d["module"], d["qualname"])
     if cls is None:
-        return StepFailed(f"{d['qualname']}: {d['text']}")
-    exc = cls.__new__(cls)
-    Exception.__init__(exc, *d["args"])
-    for k, v in d["attrs"].items():
-        setattr(exc, k, v)
-    for k in d.get("dropped", []):      # not JSON: the read does not raise AttributeError, it sees None
-        setattr(exc, k, None)
+        exc = StepFailed(f"{d['qualname']}: {d['text']}")
+    else:
+        exc = cls.__new__(cls, *d["args"])
+        Exception.__init__(exc, *d["args"])
+    for k, v in {**dict.fromkeys(d.get("dropped", [])), **d["attrs"]}.items():
+        if k.startswith("__"):
+            continue
+        if k == "account" and isinstance(exc, BudgetExceededError) and v is not None:
+            v = Account.model_validate(v)
+        try:
+            setattr(exc, k, v)
+        except (AttributeError, TypeError):
+            pass  # read-only descriptors initialized by __new__
+    if d.get("cause"):
+        exc.__cause__ = decode_exc(d["cause"])
     return exc
 
 

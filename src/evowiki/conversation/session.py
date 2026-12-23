@@ -1,6 +1,6 @@
-"""Reading assistant session log (plan rev 3.2 §9.1 point 5): append-only, replayable.
+"""Reading assistant session log (point 5): append-only, replayable.
 
-A session is a header (`SessionInfo`) plus a dense, ordered list of `Entry`s (seq 1, 2, ...).
+A session is a header (`SessionInfo`) plus a dense, ordered list of `Entry`s (seq 1, 2,...).
 Nothing is ever updated: state is `fold(info, entries)`, a pure function, so replaying the log
 rebuilds exactly what the live run saw. Short-term memory only — K, notes and the wiki never
 read it.
@@ -30,7 +30,7 @@ Payloads are plain JSON (pydantic values go in as `model_dump(mode="json")`). Pe
                "dropped" (optional: learning items whose evidence did not check), "first_kept":
                message_id | None, "omitted": int (optional), "reason": "summary_failed" (with
                omitted)} (conversation/summary.py); before v7: {"summary", "fields"?, "first_kept",
-               ...}, read back as text only
+...}, read back as text only
               first_kept = the user message_id of the first turn kept; None = every turn so far
               is folded. omitted > 0 = that many old turns were dropped without a new summary
               (it failed): the summary stays the previous one and the chat shows a notice.
@@ -46,15 +46,7 @@ Payloads are plain JSON (pydantic values go in as `model_dump(mode="json")`). Pe
                ended on (their call id and question), so a 👎 on a question names it; the one
                record of a question's rating (the harness reads it at read time). Appended at any time, also while a
                later turn runs; the latest rating entry of an answer wins, value None clears it.
-  consolidation {"through_message_id", "item_ids": [...], "dropped": [[kind, reason]...],
-               "pending_landing": [Candidate...]} | {"landed": [candidate_key...], "refused":
-               [[candidate_key, reason]...]}   cross-session memory (memory/consolidate.py,
-               migration 0081): what one consolidation took from turns up to through_message_id,
-               or what a later retry of its pending preferences did. Not folded.
-  wrapup_failed {"version": int, "attempt": int, "reason": "budget" | "failed" | "postponed",
-               "error": exception class}   a background wrap-up of this session did not finish
-               (assistant/wrapup.py, migration 0110): the next attempt's workflow id counts these.
-               Not folded; holds no words of the session.
+  consolidation / wrapup_failed   written before AutoDream (memory/autodream.py); not folded.
 
 `message_id` in tool / proposal / observed / turn_error is the user message of the turn; an
 assistant entry carries its own message_id and belongs to the latest turn.
@@ -72,7 +64,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from evowiki.agent.tools import ActionCard, Pause, ProposalDraft, Source, ToolResult
+from evowiki.agent.tools import ActionCard, Pause, ProposalDraft, Source, ToolResult, VisualCard
 from evowiki.conversation.contracts import (
     DECISION_INTERNAL,
     RATING_NOTE_MAX,
@@ -95,6 +87,15 @@ from evowiki.conversation.tool_rows import HIDDEN_ROWS, QUIET_ROWS, done_row
 from evowiki.llm.chat import ChatMessage, ToolCall
 
 OMITTED_TEXT = "更早的 {n} 轮对话已省略（摘要生成失败）"
+OMITTED_TEXT_EN_ONE = "1 earlier turn omitted (summary generation failed)"
+OMITTED_TEXT_EN = "{n} earlier turns omitted (summary generation failed)"
+
+
+def omitted_text(n: int, language: str = "zh") -> str:
+    """Localized notice shown when earlier turns were omitted after compaction summary failure."""
+    if language == "en":
+        return OMITTED_TEXT_EN_ONE if n == 1 else OMITTED_TEXT_EN.format(n=n)
+    return OMITTED_TEXT.format(n=n)
 
 EntryType = Literal["user", "tool", "assistant", "proposal", "decision", "observed",
                     "compaction", "turn_error", "rating", "consolidation", "wrapup_failed"]
@@ -138,9 +139,9 @@ def same_entry(e: "Entry", session_id: str, type: str, payload: dict[str, Any]) 
 
 
 def session_version(entries: "Sequence[Entry]") -> int:
-    """What a session's conversation has reached: the seq of its last user message, answer or
-    failed turn (0: none). A summary or a memory written about it does not move it."""
-    return max((e.seq for e in entries if e.type in ("user", "assistant", "turn_error")),
+    """What a session's conversation has reached: the seq of its last user message, answer,
+    failed turn or summary (0: none)."""
+    return max((e.seq for e in entries if e.type in ("user", "assistant", "turn_error", "compaction")),
                default=0)
 
 
@@ -184,6 +185,18 @@ class SessionStore(Protocol):
 
     def user_sessions(self, user_id: str) -> list[SessionInfo]:
         """This user's sessions that have at least one `user` entry, in no particular order."""
+        ...
+
+    def sessions_updated_after(
+        self,
+        user_id: str,
+        *,
+        since: datetime | None = None,
+        since_session_id: str | None = None,
+    ) -> list[tuple[SessionInfo, datetime]]:
+        """Non-hidden sessions of `user_id` with at least one `user` and `assistant` entry whose
+        `(max(at), session_id)` is strictly after `(since, since_session_id)`, ordered ascending by
+        `(last_at, session_id)`."""
         ...
 
     def recent_sessions(self, user_id: str, *, limit: int, page_id: str | None = None,
@@ -297,6 +310,33 @@ class MemorySessionStore:
         return [i for sid, i in self._infos.items() if i.user_id == user_id
                 and any(e.type == "user" for e in self._entries[sid])]
 
+    def sessions_updated_after(
+        self,
+        user_id: str,
+        *,
+        since: datetime | None = None,
+        since_session_id: str | None = None,
+    ) -> list[tuple[SessionInfo, datetime]]:
+        cursor_sid = since_session_id or ""
+        out: list[tuple[SessionInfo, datetime]] = []
+        for sid, info in self._infos.items():
+            if info.user_id != user_id:
+                continue
+            entries = self._entries.get(sid)
+            if not entries:
+                continue
+            if not (any(e.type == "user" for e in entries) and any(e.type == "assistant" for e in entries)):
+                continue
+            last_at = max(e.at for e in entries)
+            if since is not None:
+                if last_at < since:
+                    continue
+                if last_at == since and (not cursor_sid or info.session_id <= cursor_sid):
+                    continue
+            out.append((info, last_at))
+        out.sort(key=lambda item: (item[1], item[0].session_id))
+        return out
+
     def recent_sessions(self, user_id: str, *, limit: int, page_id: str | None = None,
                         exclude: str | None = None) -> list[SessionInfo]:
         mine = [i for i in self._infos.values()
@@ -361,6 +401,10 @@ class Turn(BaseModel):
     # message may confirm
     pending_ops: tuple[dict[str, Any], ...] = ()
     stopped: bool = False                # he stopped the answer: `answer` is what was out by then
+    # canonical epoch-scoped messages sent for this turn (user context + tool/re-ask
+    # exchanges + assistant reply, without binary attachment parts) so later turns in the same
+    # epoch replay a byte-identical KV-cache prefix until compaction or TTL expiry.
+    prefix_messages: tuple[ChatMessage, ...] = ()
 
 
 class SessionState(BaseModel):
@@ -381,8 +425,9 @@ class SessionState(BaseModel):
     # compaction after it clears both (the task is over for the folded history)
     skills: tuple[str, ...] = ()
     skill_refs: tuple[str, ...] = ()
-    # ledger rows a quiet-row tool wrote (remember_about_me: no card in the chat), in order
+    # ledger rows a quiet-row tool wrote (report_problem: no card in the chat), in order
     quiet_actions: tuple[ActionCard, ...] = ()
+    visuals: tuple[VisualCard, ...] = ()
 
     @property
     def pending(self) -> PendingAsk | None:
@@ -431,7 +476,7 @@ def _tool_call(p: dict[str, Any], *, language: str = "zh") -> ToolCallOut | None
         return ToolCallOut(call_id=p["call_id"], name=p["name"], effect=effect, summary=summary,
                            ok=ok, sources=sources)
     args = p.get("args") if isinstance(p.get("args"), dict) else {}
-    # a quiet row's ledger card (remember_about_me) is logged as `quiet_action`: its label depends
+    # a quiet row's ledger card (report_problem) is logged as `quiet_action`: its label depends
     # on it (kept / waiting for his yes / used this time only), as live (loop._translate)
     quiet = p.get("quiet_action")
     row = done_row(p["name"], args, ToolResult(
@@ -457,12 +502,14 @@ def fold(info: SessionInfo, entries: Sequence[Entry], *, language: str = "zh") -
     pending: list[str] = []              # proposal ids raised in the current turn
     pending_actions: list[str] = []      # action ids the current turn's tools wrote
     cards: dict[str, ActionCard] = {}    # action id -> its card, insertion = first written
+    visuals: list[VisualCard] = []       # show_visual previews across the session, in order
     calls: list[ToolCallOut] = []        # tool calls made in the current turn
     asks: list[AskCardOut] = []              # questions the current turn asked the learner
     waiting: int | None = None           # the message whose question waits for the next message
     summary, first_kept = "", 0
     recap: Recap | None = None
     decisions: dict[str, str] = {}
+    applied_proposals: dict[str, tuple[int, str]] = {}
     latest: dict[str, ProposalStateOut] = {}
     drafts: list[ProposalOut] = []
     raised: dict[str, tuple[int, str]] = {}   # proposal_id -> (turn index, edit label)
@@ -501,6 +548,11 @@ def fold(info: SessionInfo, entries: Sequence[Entry], *, language: str = "zh") -
                 cards[card.action_id] = card
                 if card.action_id not in pending_actions:
                     pending_actions.append(card.action_id)
+            if p.get("visual"):
+                vc = VisualCard.model_validate(p["visual"])
+                if not vc.message_id and p.get("message_id"):
+                    vc = vc.model_copy(update={"message_id": str(p["message_id"])})
+                visuals.append(vc)
         elif e.type == "proposal":
             pending.append(p["proposal_id"])
             drafts.append(ProposalOut(proposal_id=p["proposal_id"],
@@ -511,12 +563,19 @@ def fold(info: SessionInfo, entries: Sequence[Entry], *, language: str = "zh") -
         elif e.type == "assistant":
             if not turns:
                 raise ValueError(f"assistant entry {e.entry_id} before any user entry")
+            raw_prefix = p.get("prefix_messages")
+            prefix_msgs = (
+                tuple(ChatMessage.model_validate(m) for m in raw_prefix)
+                if isinstance(raw_prefix, list) and raw_prefix
+                else ()
+            )
             turns[-1] = turns[-1].model_copy(update={
                 "answer": p["text"], "reads": p.get("reads") or {},
                 "asks": tuple(str(a.payload.get("question", "")) for a in asks),
                 "paused": PendingAsk.model_validate(p["paused"]) if p.get("paused") else None,
                 "pending_ops": tuple(p.get("pending_ops") or ()),
-                "stopped": bool(p.get("stopped"))})
+                "stopped": bool(p.get("stopped")),
+                "prefix_messages": prefix_msgs})
             if asks:
                 waiting = len(messages)
             kept = p.get("skills") or {}
@@ -547,13 +606,19 @@ def fold(info: SessionInfo, entries: Sequence[Entry], *, language: str = "zh") -
                 skills, skill_refs = (), ()
             if p.get("omitted"):
                 messages.append(MessageOut(message_id=f"omit_{e.entry_id}", role="assistant",
-                                           text=OMITTED_TEXT.format(n=p["omitted"])))
+                                           text=omitted_text(int(p["omitted"]), language)))
         elif e.type == "decision":
-            if p["status"] in ("accepted", "rejected"):
+            if p["status"] == "undone" and (prior := applied_proposals.pop(p["proposal_id"], None)):
+                i, label = prior
+                edits = list(turns[i].edits)
+                edits.remove(label)
+                turns[i] = turns[i].model_copy(update={"edits": tuple(edits)})
+            if p["status"] in ("accepted", "rejected", "undone"):
                 decisions[p["proposal_id"]] = p["status"]
             latest[p["proposal_id"]] = decision_state(p)
             hit = raised.pop(p["proposal_id"], None) if p["status"] == "accepted" else None
             if hit is not None:
+                applied_proposals[p["proposal_id"]] = hit
                 i, label = hit
                 turns[i] = turns[i].model_copy(update={"edits": (*turns[i].edits, label)})
         elif e.type == "rating":
@@ -567,7 +632,8 @@ def fold(info: SessionInfo, entries: Sequence[Entry], *, language: str = "zh") -
                         messages=tuple(messages), decisions=decisions, latest=latest,
                         proposals=tuple(drafts), recap=recap,
                         actions=tuple(cards.values()),
-                        skills=skills, skill_refs=skill_refs, quiet_actions=tuple(quiet))
+                        skills=skills, skill_refs=skill_refs, quiet_actions=tuple(quiet),
+                        visuals=tuple(visuals))
 
 
 _TRAILING_Q = re.compile("[？?。]$")
@@ -622,7 +688,7 @@ def session_out(state: SessionState, describe: Describe | None = None) -> Sessio
     return SessionOut(session_id=state.info.session_id, page_id=state.info.page_id,
                       recap=recap_out(state.recap), messages=messages,
                       decisions=tuple(state.latest.values()), proposals=state.proposals,
-                      actions=state.actions)
+                      actions=state.actions, visuals=state.visuals)
 
 
 # ---- ratings (👍 / 👎 on an answer) ----

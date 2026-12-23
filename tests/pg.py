@@ -150,7 +150,7 @@ def file_lock(path: Path, timeout: float = LOCK_TIMEOUT):
 
 def bin_dir() -> Path:
     """The binaries the long-lived cluster runs: the main checkout's stable copy (.pg18, from
-    scripts/install_pg_service.ps1) when present, else the main checkout's .venv, else this venv's."""
+    scripts/install_pg_service.ps1) when present, else the main checkout's.venv, else this venv's."""
     return _dev_db().preferred_bin_dir()
 
 

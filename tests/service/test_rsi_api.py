@@ -71,7 +71,7 @@ def test_the_switch_writes_all_three_values_and_off_stops_every_round(client, se
     assert store.settings("u1") == RsiSettings(cycle="weekly", harness=True, harness_month_limit_usd=None)
     assert client.get("/wiki/rsi/switch", headers=H("u1")).json() == {"on": True}
     assert client.put("/wiki/rsi/switch", headers=H("u1"), json={"on": False}).json() == {"on": False}
-    assert store.settings("u1") == RsiSettings(cycle="manual", harness=False, harness_month_limit_usd=0.0)
+    assert store.settings("u1") == RsiSettings(cycle="manual", harness=False, harness_month_limit_usd=None)
     assert rsi_runs._due_now(services, "u1") is False
 
 
@@ -87,7 +87,7 @@ def test_settings_roundtrip(client):
     assert client.get("/wiki/rsi/settings", headers=H("u1")).json()["cycle"] == "manual"
     assert client.put("/wiki/rsi/settings", headers=H("u1"),
                       json={"cycle": "daily"}).status_code == 422
-    # RSI-B's keys retired (2026-10-29): refused on write …
+    # RSI-B's keys retired: refused on write …
     assert client.put("/wiki/rsi/settings", headers=H("u1"),
                       json={"gate_limit_usd": 0.5}).status_code == 422
     assert client.get("/wiki/rsi/settings", headers=H("ghost")).status_code == 404

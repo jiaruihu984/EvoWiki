@@ -6,19 +6,27 @@ import { InitialSetupModal, type SetupDeps } from "./initial-setup";
 import { setUiLanguage } from "./i18n";
 import { DEFAULT_SETTINGS } from "./settings";
 import { SetupService, type SetupSnapshot } from "./setup-service";
-import { ProfileClient, type WikiHttp } from "./wiki/api";
+import { type WikiHttp } from "./wiki/api";
+import { MemoryFilesClient } from "./wiki/memory-files";
+import { renderCanonicalMemoryDoc } from "./wiki/memory-doc";
 import { FakeWikiApi } from "./wiki/fake";
 import { UsageClient, USAGE_FIXTURE } from "./wiki/usage";
 import type { UsageSettingsIn, UsageSettingsOut } from "./generated/service";
 
 const mounted: InitialSetupModal[] = [];
 afterEach(() => { for (const modal of mounted.splice(0)) modal.onClose(); document.body.replaceChildren(); setUiLanguage("zh"); });
-const currentModel: ModelOut = { id: "fake/Synthetic model", name: "Synthetic model", provider: "fake", provider_name: "Fake", vision: false, priced: true, available: true, reason: "", levels: [{ reasoning: "low", name: "低" }, { reasoning: "high", name: "高" }] };
-function setup(required = true, step = 0, forgeAllowed = false, models: ModelsOut = { current: currentModel.id, reasoning: "low", areas: [], models: [currentModel] }) {
+const currentModel: ModelOut = { id: "fake/Synthetic model", name: "Synthetic model", label: "Synthetic model", provider: "fake", provider_name: "Fake", vision: false, supports_vision: false, priced: true, configured: true, available: true, reason: "", disabled_reason: null, levels: [{ reasoning: "low", name: "低" }, { reasoning: "high", name: "高" }], reasoning_levels: ["low", "high"] };
+function groupByProvider(list: ModelOut[]): Record<string, ModelOut[]> {
+  const out: Record<string, ModelOut[]> = {};
+  for (const m of list) (out[m.provider] ??= []).push(m);
+  return out;
+}
+function setup(required = true, step = 0, forgeAllowed = false, models: ModelsOut = { current: currentModel.id, reasoning: "low", areas: [], models: [currentModel], by_provider: groupByProvider([currentModel]) },
+  rsi: SetupSnapshot["rsi"] = { on: false, available: false, blockers: ["judge_model_missing"] }) {
   const api = new FakeWikiApi({ delayMs: 0 });
   let budget: UsageSettingsOut = { budget_confirmed: !required, daily_limit_usd: 5, monthly_limit_usd: 30 };
   const patches: UsageSettingsIn[] = [];
-  const snapshot: SetupSnapshot = { model_configured: true, rsi: { on: false, available: false, blockers: ["judge_model_missing"] },
+  const snapshot: SetupSnapshot = { model_configured: true, rsi,
     forge: { tool: false, patch: false, requested_tool: false, requested_patch: false, global_allowed: forgeAllowed, blockers: forgeAllowed ? ["patch_globally_disabled"] : ["forge_globally_disabled"] },
     background: { paused: false, includes_memory: true, idle_write: true }, backup: { enabled: true, directory: "D:/backups", keep: 14, every_seconds: 86400 }, usage_timezone: "Asia/Shanghai" };
   const http: WikiHttp = { request: (request) => {
@@ -30,13 +38,22 @@ function setup(required = true, step = 0, forgeAllowed = false, models: ModelsOu
       answer = budget;
     } else if (path === "/wiki/setup") answer = snapshot;
     else if (path === "/wiki/setup/forge") answer = snapshot.forge;
-    else if (path === "/wiki/profile") answer = { text: "## About me\n- Synthetic background\n", version: "v1", locale: "en", format_version: 2, kept: [] };
+    else if (path === "/assistant/memory/files/MEMORY") {
+      if (request.method === "PUT") {
+        const body = JSON.parse(request.body as string) as { content: string; expected_version?: number };
+        answer = { slug: "MEMORY", kind: "index", title: "Memory", version: (body.expected_version ?? 0) + 1, sha256: "sha", updated_by: "user", updated_at: "2026-12-22T00:00:00Z", content: body.content };
+      } else {
+        answer = { slug: "MEMORY", kind: "index", title: "Memory", version: 1, sha256: "sha", updated_by: "user", updated_at: "2026-12-22T00:00:00Z", content: renderCanonicalMemoryDoc("Memory", "## About me\n- Synthetic background") };
+      }
+    } else if (path === "/assistant/memory/migration") {
+      answer = { status: "completed", user_id: "first-use", vault_id: "default", migrated: true, memory_sha256: "sha", conflicts: [], unknown_sections: [] };
+    }
     else throw new Error(`Unexpected fake route: ${path}`);
     return Promise.resolve({ status: 200, text: JSON.stringify(answer) });
   } };
   const config = () => ({ baseUrl: "http://fake:8002", userId: "first-use" });
   const done = vi.fn(); const saveBookmark = vi.fn(() => Promise.resolve());
-  const deps: SetupDeps = { api, usage: new UsageClient(config, http), profile: new ProfileClient(config, http), setup: new SetupService(config, http),
+  const deps: SetupDeps = { api, usage: new UsageClient(config, http), memory: new MemoryFilesClient(config, http), setup: new SetupService(config, http),
     native: null, assistant: { listModels: () => Promise.resolve(models), pickModel: (pick) => {
       models = { ...models, current: pick.model ?? models.current, reasoning: pick.reasoning ?? models.reasoning };
       return Promise.resolve(models);
@@ -132,9 +149,10 @@ it("language step uses the current vault automatically and preserves the saved n
 
 function nativeApiSetup(configured = true) {
   const brands = [["anthropic", "Anthropic"], ["deepseek", "DeepSeek"], ["openai", "OpenAI"], ["gemini", "Google Gemini"], ["kimi", "Kimi"], ["glm", "智谱 GLM"], ["openai_compatible", "OpenAI 兼容接口"]] as const;
-  const models = brands.map(([provider, provider_name]) => ({ ...currentModel, provider, provider_name, id: `${provider}/provider-default`, name: "provider-default", levels: [{ reasoning: "default", name: "默认" }] }));
+  const models: ModelOut[] = brands.map(([provider, provider_name]) => ({ ...currentModel, provider, provider_name, id: `${provider}/provider-default`, name: "provider-default", label: "provider-default", levels: [{ reasoning: "default", name: "默认" }], reasoning_levels: ["default"] }));
+  const allModels: ModelOut[] = [...models, currentModel, { ...currentModel, id: "fake/fake-default", name: "fake-default", label: "fake-default", levels: [{ reasoning: "medium", name: "中" }, { reasoning: "max", name: "最高" }], reasoning_levels: ["medium", "max"] }].map((m) => ({ ...m, configured, available: configured, disabled_reason: configured ? null : m.reason }));
   const s = setup(false, 1, false, { current: configured ? currentModel.id : null, reasoning: configured ? "low" : null, areas: [],
-    models: [...models, currentModel, { ...currentModel, id: "fake/fake-default", name: "fake-default", levels: [{ reasoning: "medium", name: "中" }, { reasoning: "max", name: "最高" }] }].map((m) => ({ ...m, available: configured })) });
+    models: allModels, by_provider: groupByProvider(allModels) });
   const status: LocalSetupResult = { ok: true, code: "ok", revision: "v1", providers: [
     ...brands.map(([id, provider_name]) => ({ id, provider_name, configured, base_url: "http://localhost", model: "provider-default", models: ["provider-default"] })),
     { id: "fake", provider_name: "Fake", configured, base_url: "http://localhost", model: "fake-default", models: ["fake-default"] },
@@ -347,4 +365,270 @@ it("configured providers load automatically and stale results cannot cross provi
   complete({ ...status, model_catalog: { provider: "fake", models: ["wrong-provider-model"], levels: {} } });
   await vi.waitFor(() => expect(request).toHaveBeenCalledWith(expect.objectContaining({ op: "models", provider: "anthropic" })));
   expect([...s.modal.contentEl.querySelector<HTMLDataListElement>('[data-field="local-models"]')!.options].map((option) => option.value)).toEqual(["provider-default"]);
+});
+
+it("explains disabled Lab in automation", async () => {
+  const s = setup(true, 4, false, undefined, { on: false, available: false, blockers: ["lab_disabled"] });
+  await s.wait("automation");
+  expect(s.modal.contentEl.textContent).toContain("当前实例未开启实验室（自动改进）功能");
+});
+
+it.each(["lab_disabled", "judge_model_missing"])("revalidates a previously enabled switch on finish with %s", async (blocker) => {
+  const s = setup(false, 4, false, undefined, { on: true, available: true, blockers: [] });
+  const put = vi.spyOn(s.api, "putRsiSwitch");
+  await s.wait("automation");
+  expect(s.modal.contentEl.querySelector("[data-field=rsi]")?.getAttribute("aria-checked")).toBe("true");
+  s.snapshot.rsi = { on: false, available: false, blockers: [blocker] };
+  s.next();
+  await s.wait("summary");
+  s.modal.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-finish]")!.click();
+  await vi.waitFor(() => expect(s.done).toHaveBeenCalledExactlyOnceWith(true));
+  expect(put.mock.calls).toEqual(blocker === "lab_disabled" ? [] : [[false]]);
+});
+
+it("closing the modal while model verification is in flight stops subsequent Bot and budget writes, and reopening reconciles server state", async () => {
+  const s = setup(true, 5);
+  await s.wait("summary");
+
+  let releaseModels!: (m: ModelsOut) => void;
+  const catalog = await s.deps.assistant.listModels();
+  vi.spyOn(s.deps.assistant, "listModels").mockImplementationOnce(() => new Promise<ModelsOut>((resolve) => { releaseModels = resolve; }));
+  const putBot = vi.spyOn(s.api, "putBotSettings");
+
+  s.modal.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-finish]")!.click();
+  await vi.waitFor(() => expect(typeof releaseModels).toBe("function"));
+
+  // Close the modal before listModels resolves
+  s.modal.onClose();
+  expect(s.done).toHaveBeenCalledExactlyOnceWith(false);
+
+  // Release the paused model check
+  releaseModels(catalog);
+  for (let i = 0; i < 15; i++) await Promise.resolve();
+
+  expect(putBot).not.toHaveBeenCalled();
+  expect(s.patches).toEqual([]);
+  expect(s.budget().budget_confirmed).toBe(false);
+});
+
+it("closing after Bot settings succeeded skips budget confirmation and reopening reflects actual server state", async () => {
+  const s = setup(false, 5);
+  await s.wait("summary");
+
+  // Re-setup where proactive starts true on server, user turns it off
+  s.modal.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-back]")!.click();
+  await s.wait("automation");
+  const proactive = s.modal.contentEl.querySelector<HTMLButtonElement>("[data-field=proactive]")!;
+  expect(proactive.getAttribute("aria-checked")).toBe("true");
+  proactive.click();
+  s.next();
+  await s.wait("summary");
+
+  let releaseBot!: () => void;
+  const origPutBot = s.api.putBotSettings.bind(s.api);
+  vi.spyOn(s.api, "putBotSettings").mockImplementationOnce(async (body) => {
+    const saved = await origPutBot(body);
+    await new Promise<void>((resolve) => { releaseBot = resolve; });
+    return saved;
+  });
+
+  s.modal.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-finish]")!.click();
+  await vi.waitFor(() => expect(typeof releaseBot).toBe("function"));
+
+  // Close while putBotSettings is resolving (Bot already written on server)
+  s.modal.onClose();
+  expect(s.done).toHaveBeenCalledExactlyOnceWith(false);
+  releaseBot();
+  for (let i = 0; i < 15; i++) await Promise.resolve();
+
+  // Budget confirmation MUST NOT have fired after close
+  expect(s.patches).toEqual([]);
+  const botOnServer = await s.api.botSettings();
+  expect(botOnServer.paused).toBe("always");
+
+  // Reopen reconciles from true server state (proactive is now false on server)
+  s.snapshot.background.paused = true;
+  const reopened = new InitialSetupModal(
+    { vault: { adapter: {}, getName: () => "Synthetic vault" } } as unknown as App,
+    { ...s.deps, bookmark: () => 4 },
+    false,
+    undefined,
+    vi.fn(),
+  );
+  mounted.push(reopened);
+  document.body.append(reopened.containerEl);
+  reopened.onOpen();
+  await vi.waitFor(() => {
+    expect(reopened.contentEl.querySelector("[data-setup-step]")?.getAttribute("data-setup-step")).toBe("automation");
+    expect(reopened.contentEl.querySelector<HTMLButtonElement>("[data-field=proactive]")?.getAttribute("aria-checked")).toBe("false");
+  });
+});
+
+it("turning off proactive mode, failing budget save, then turning proactive back on and retrying leaves server with proactive mode ON", async () => {
+  const s = setup(false, 4);
+  await s.wait("automation");
+
+  // Server initially has proactive ON (background.paused = false)
+  const toggleProactive = () => s.modal.contentEl.querySelector<HTMLButtonElement>("[data-field=proactive]")!;
+  expect(toggleProactive().getAttribute("aria-checked")).toBe("true");
+
+  // Turn proactive OFF
+  toggleProactive().click();
+  expect(toggleProactive().getAttribute("aria-checked")).toBe("false");
+  s.next();
+  await s.wait("summary");
+
+  // Fail budget confirmation once (after putBotSettings succeeds!)
+  vi.spyOn(s.deps.usage, "patch").mockRejectedValueOnce(new Error("budget save failed"));
+  s.modal.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-finish]")!.click();
+  await vi.waitFor(() => expect(s.modal.contentEl.textContent).toContain("budget save failed"));
+  expect((await s.api.botSettings()).paused).toBe("always");
+
+  // Go back, turn proactive back ON, retry finish
+  s.modal.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-back]")!.click();
+  await s.wait("automation");
+  expect(toggleProactive().getAttribute("aria-checked")).toBe("false");
+  toggleProactive().click();
+  expect(toggleProactive().getAttribute("aria-checked")).toBe("true");
+  s.next();
+  await s.wait("summary");
+
+  s.modal.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-finish]")!.click();
+  await vi.waitFor(() => expect(s.done).toHaveBeenCalledExactlyOnceWith(true));
+
+  // Server MUST end up with proactive mode ON (paused === "no")
+  expect((await s.api.botSettings()).paused).toBe("no");
+});
+
+it("typing in background textarea while MEMORY.md save is in flight is never wiped by earlier save response", async () => {
+  const s = setup(true, 2);
+  await s.wait("background");
+
+  const putCalls: { content: string; expected_version?: number }[] = [];
+  let releaseFirstPut!: (out: { slug: string; kind: "index"; title: string; version: number; sha256: string; updated_by: string; updated_at: string; content: string }) => void;
+  let putIndex = 0;
+  vi.spyOn(s.deps.memory, "putFile").mockImplementation((_slug, body) => {
+    putCalls.push({ content: body.content, expected_version: body.expected_version });
+    putIndex++;
+    if (putIndex === 1) {
+      return new Promise((resolve) => { releaseFirstPut = resolve; });
+    }
+    return Promise.resolve({ slug: "MEMORY", kind: "index", title: "Memory", version: putIndex + 1, sha256: "sha", updated_by: "user", updated_at: "2026-12-22T00:00:00Z", content: body.content });
+  });
+
+  const who = s.modal.contentEl.querySelector<HTMLTextAreaElement>("[data-field=background-who]")!;
+  who.value = "Initial background";
+  who.dispatchEvent(new Event("input"));
+
+  // Start saving by clicking Next
+  s.next();
+  await vi.waitFor(() => expect(typeof releaseFirstPut).toBe("function"));
+
+  // User keeps typing while the first put is in flight
+  who.value = "Initial background plus newly typed notes";
+  who.dispatchEvent(new Event("input"));
+
+  // Earlier save response returns with only the initial text
+  releaseFirstPut({ slug: "MEMORY", kind: "index", title: "Memory", version: 2, sha256: "sha", updated_by: "user", updated_at: "2026-12-22T00:00:00Z", content: putCalls[0]!.content });
+  await s.wait("budgets");
+
+  // Navigate back to background: newly typed text MUST still be intact
+  s.modal.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-back]")!.click();
+  await s.wait("background");
+  const whoAfter = s.modal.contentEl.querySelector<HTMLTextAreaElement>("[data-field=background-who]")!;
+  expect(whoAfter.value).toBe("Initial background plus newly typed notes");
+
+  // Proceeding again persists the newly typed text using the updated server version 2
+  s.next();
+  await s.wait("budgets");
+  expect(putCalls).toHaveLength(2);
+  expect(putCalls[1]!.expected_version).toBe(2);
+  expect(putCalls[1]!.content).toContain("<!-- user_pinned:start -->");
+  expect(putCalls[1]!.content).toContain("Initial background plus newly typed notes");
+});
+
+it("after a failed restart, applying again does not treat restart.state='stopped' as success", async () => {
+  const s = nativeApiSetup();
+  await s.wait("api");
+  s.enter("api-key", "test-key-58");
+
+  const check1 = { ...s.status, revision: "v1" };
+  const applyFailed = { ...s.status, ok: false, revision: "v2", restart: { state: "failed", port: 8002 } };
+  const check2 = { ...s.status, revision: "v2" };
+  const applyStopped = { ...s.status, ok: true, revision: "v2", restart: { state: "stopped", port: 8002 } };
+  const applyRestarted = { ...s.status, ok: true, revision: "v2", restart: { state: "restarted", port: 8002 } };
+
+  s.request
+    .mockResolvedValueOnce(check1)
+    .mockResolvedValueOnce(applyFailed)
+    .mockResolvedValueOnce(check2)
+    .mockResolvedValueOnce(applyStopped)
+    .mockResolvedValueOnce(check2)
+    .mockResolvedValueOnce(applyRestarted);
+
+  // Attempt 1: restart failed -> stays on api step
+  s.next();
+  await s.wait("api");
+  expect(s.modal.contentEl.textContent).toContain("服务重启失败");
+
+  // Attempt 2: helper erroneously returns ok=true with restart.state='stopped' -> MUST NOT advance!
+  s.next();
+  await s.wait("api");
+  expect(s.modal.contentEl.textContent).toContain("服务重启失败");
+
+  // Attempt 3: helper actually restarts -> advances to background
+  s.next();
+  await s.wait("background");
+});
+
+it("step 3 initializes MEMORY.md via POST /assistant/memory/migration when GET returns 404, then writes user_pinned via PUT", async () => {
+  const { ApiError } = await import("./api/errors");
+  const s = setup(true, 2);
+  await s.wait("background");
+
+  const getSpy = vi.spyOn(s.deps.memory, "getFile")
+    .mockRejectedValueOnce(new ApiError(404, "not found"))
+    .mockResolvedValueOnce({
+      slug: "MEMORY", kind: "index", title: "全局记忆", version: 1, sha256: "init-sha",
+      updated_by: "system", updated_at: "2026-12-22T00:00:00Z", content: renderCanonicalMemoryDoc("全局记忆"),
+    });
+  const migSpy = vi.spyOn(s.deps.memory, "executeMigration");
+  const putSpy = vi.spyOn(s.deps.memory, "putFile");
+
+  // Re-open fresh modal starting on step 2 with 404 on initial GET
+  const fresh = new InitialSetupModal(
+    { vault: { adapter: {}, getName: () => "Synthetic vault" } } as unknown as App,
+    { ...s.deps, bookmark: () => 2 },
+    true,
+    undefined,
+    vi.fn(),
+  );
+  mounted.push(fresh);
+  document.body.append(fresh.containerEl);
+  fresh.onOpen();
+  await vi.waitFor(() => {
+    expect(fresh.contentEl.querySelector("[data-setup-step]")?.getAttribute("data-setup-step")).toBe("background");
+    expect(fresh.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-next]")?.disabled).toBe(false);
+  });
+
+  const who = fresh.contentEl.querySelector<HTMLTextAreaElement>("[data-field=background-who]")!;
+  const want = fresh.contentEl.querySelector<HTMLTextAreaElement>("[data-field=background-want]")!;
+  const how = fresh.contentEl.querySelector<HTMLTextAreaElement>("[data-field=background-how]")!;
+  who.value = "医学生"; who.dispatchEvent(new Event("input"));
+  want.value = "生物统计"; want.dispatchEvent(new Event("input"));
+  how.value = "多给临床例子"; how.dispatchEvent(new Event("input"));
+
+  fresh.contentEl.querySelector<HTMLButtonElement>("[data-action=setup-next]")!.click();
+  await vi.waitFor(() => expect(fresh.contentEl.querySelector("[data-setup-step]")?.getAttribute("data-setup-step")).toBe("budgets"));
+
+  expect(getSpy).toHaveBeenCalledWith("MEMORY");
+  expect(migSpy).toHaveBeenCalledOnce();
+  expect(putSpy).toHaveBeenCalledWith("MEMORY", expect.objectContaining({
+    expected_version: 1,
+    content: expect.stringContaining("<!-- user_pinned:start -->"),
+  }));
+  const written = putSpy.mock.calls[0]![1].content;
+  expect(written).toContain("- 医学生");
+  expect(written).toContain("- 生物统计");
+  expect(written).toContain("- 多给临床例子");
 });

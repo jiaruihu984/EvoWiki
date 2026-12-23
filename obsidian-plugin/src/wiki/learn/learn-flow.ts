@@ -4,7 +4,7 @@ import { tr } from "../../i18n";
  * finished map, 跳过 → the finished map, 进入 → the region expanded with its learning path — driven by a GoalApi (the
  * big-goal routes) instead of the scripted data. The view (learn-view.ts) renders `state` on every change.
  *
- * Chat-first blocks (spec 2026-10-23, the demo's #blocks): 开始 sends the goal (and a 背景 line, the materials) to the
+ * Chat-first blocks (the demo's #blocks): 开始 sends the goal (and a 背景 line, the materials) to the
  * 助手 (`host.startChat`) in a new conversation and follows that conversation's goal_new rows (`goalRow`):
  * a draft with blocks → stage "blocks" (the cloud shows them); executed → GET /wiki/goals/{draft_id} (+ the map) and the
  * flow goes on as before (学习路线 + 第 1 轮); 取消 (rejected, not replaced) or 撤销 → the goal card again. The 学习路径 card
@@ -135,12 +135,12 @@ export function topRegions(map: GoalMapOut | null): MapNodeOut[] {
 /** A node of the goal map by id: a block, a sub-block or a point, at any depth. */
 export const nodeOf = (map: GoalMapOut | null, id: string): MapNodeOut | undefined => map?.nodes.find((n) => n.id === id);
 /**
- * An entered node's parts, in map order (spec 2026-10-28 §2.2: entering shows them and the learner picks one; none is
+ * An entered node's parts, in map order (entering shows them and the learner picks one; none is
  * opened by itself). A part's `enter` says what it is: "split" / "children" a sub-block (进入), "learn" a point (学这个).
  */
 export const partsOf = (map: GoalMapOut | null, id: string): MapNodeOut[] => (map ? map.nodes.filter((n) => n.parent === id) : []);
 /** The map id of the chat's draft drawn as a map (no route takes it). */
-export const DRAFT_MAP_ID = "draft";
+const DRAFT_MAP_ID = "draft";
 /** The chat's draft as a map the cloud can draw (each block a collapsed region, nothing known yet). */
 export function draftMap(blocks: readonly DraftBlock[], title = ""): GoalMapOut {
   return { map_id: DRAFT_MAP_ID, goal: "", title, next_region: null, reading: null, nodes: blocks.map((b) => ({ id: b.key, kind: "region", name: b.name, parent: null, scope: b.scope, level: b.level ?? "",
@@ -155,7 +155,7 @@ export function chatText(goal: string, background: string): string {
  * What 开始 sends to the 助手 as the chat shows it (the goal, or 按《X》学习 for a material, and a 背景 line): one message, so
  * the one limit is the message's (MAX_MESSAGE_CHARS, as typed in the chat); the goal and background have none of their own.
  */
-export function startText(goal: string, background: string, materials: readonly { title: string }[]): string {
+function startText(goal: string, background: string, materials: readonly { title: string }[]): string {
   const g = goal.trim();
   return chatText(g !== "" ? g : LEARN_COPY.byMaterial(materials.map((m) => m.title).join("、")), background);
 }
@@ -181,7 +181,7 @@ export function conceptsOf(map: GoalMapOut | null, region: string): MapNodeOut[]
 }
 
 /** Every knowledge point of a region (its concept nodes, then its `members`), a shared one too: the 进入 card lists these. */
-export function membersOf(map: GoalMapOut | null, region: string): MapNodeOut[] {
+function membersOf(map: GoalMapOut | null, region: string): MapNodeOut[] {
   if (!map) return [];
   const out = map.nodes.filter((n) => n.kind === "concept" && n.parent === region);
   const reg = map.nodes.find((n) => n.kind === "region" && n.id === region);
@@ -527,7 +527,7 @@ export class LearnFlow {
   }
 
   /**
-   * 读懂这一篇 (reading-mode spec §3.5, §5): a unit of the goal's reading entered (POST …/open: 「看这一段」 the first time;
+   * 读懂这一篇: a unit of the goal's reading entered (POST …/open: 「看这一段」 the first time;
    * 正在分析本段内容… on its row meanwhile), `start` also starts its reading page; then the map is read again (the unit's
    * status, points and uses, a prerequisite it added). Null: nothing to open, or the notice said why (a refusal's own line).
    */
@@ -556,7 +556,7 @@ export class LearnFlow {
 
   /**
    * 开始学习 (a row of 学习路径 or of a node's parts, or a click on the region in the cloud): any map node, known or not
-   * (known is a state, K stays as it is; spec 2026-10-28 §2.2). By its `enter`: "split" splits it one level (正在把「X」分成几部分… meanwhile),
+   * (known is a state, K stays as it is). By its `enter`: "split" splits it one level (正在把「X」分成几部分… meanwhile),
    * "children" shows the parts it has (no model call) — either way the parts are shown and the learner picks one; "learn"
    * opens the point: a diagnosis round over it, or its path. A node already planned shows its path again.
    */
@@ -898,7 +898,7 @@ function withoutProgress(path: PathOut | null): PathOut | null {
   return path === null ? null : { ...path, pages: path.pages.map((p) => ({ ...p, progress: null })) };
 }
 
-export function pathRows(path: PathOut): PageRow[] {
+function pathRows(path: PathOut): PageRow[] {
   return path.pages.map((p) => ({ key: p.key, title: p.title !== "" ? p.title : pageHeading(p), aim: pageAim(p.aim),
     exam: p.exam, sections: p.sections, canSplit: p.concepts.some((c) => c.target) && p.page_id === null, pageId: p.page_id,
     state: p.state, progress: p.progress }));

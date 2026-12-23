@@ -1,6 +1,6 @@
 import { ATTACHMENT_READ_MODES, CONTRACT_FIELDS, DECISION_STATUSES, ERROR_CODES, MESSAGE_ROLES, PROPOSAL_KINDS, PROPOSAL_STATE_STATUSES, RATING_CHIPS, RATING_VALUES, TOOL_EFFECTS,
   type AssistantEvent, type CellChange, type ProposalDecisionOut, type ProposalDraft, type SessionCreateOut,
-  type SessionListOut, type SessionOut, type Source, type MessageOut, type KnownItemOut, type KnownAnswerOut, type RatingOut } from "./types";
+  type SessionListOut, type SessionOut, type Source, type MessageOut, type KnownItemOut, type KnownAnswerOut, type RatingOut, type VisualInsertOut } from "./types";
 
 /** The server sent something the shared contract does not allow. Never guessed around (fail closed). */
 export class ContractError extends Error {
@@ -96,6 +96,12 @@ function actionBody(o: O, c: string): void {
   if (o.confirm !== undefined) bool(o, "confirm", c);
   if (o.can_undo !== undefined) bool(o, "can_undo", c);
 }
+function visualBody(o: O, c: string): void {
+  str(o, "visual_id", c); str(o, "title", c);
+  if (o.block === null || typeof o.block !== "object" || Array.isArray(o.block)) throw new ContractError(`${c}.block must be an object`);
+  if (o.fallback !== undefined) str(o, "fallback", c);
+  optStr(o, "page_id", c); optStr(o, "section_id", c);
+}
 const EVENTS: Record<string, (o: unknown) => AssistantEvent> = {
   text_delta: (x) => { const o = record(x, "TextDelta"); str(o, "text", "TextDelta");
     if (o.at !== undefined && o.at !== null) { int(o, "at", "TextDelta"); if ((o.at as number) < 0) throw new ContractError("TextDelta.at must be >= 0"); }
@@ -110,6 +116,7 @@ const EVENTS: Record<string, (o: unknown) => AssistantEvent> = {
   proposal: (x) => { const o = record(x, "ProposalEvent"); str(o, "proposal_id", "ProposalEvent"); draft(o.draft); return o as never; },
   action: (x) => { const o = record(x, "ActionEvent"); actionBody(o, "ActionEvent"); return o as never; },
   ask: (x) => { const o = record(x, "AskEvent"); askBody(o, "AskEvent"); return o as never; },
+  visual: (x) => { const o = record(x, "VisualEvent"); visualBody(o, "VisualEvent"); return o as never; },
   observed: (x) => { const o = record(x, "Observed"); int(o, "observations", "Observed"); optArr(o, "changes", "Observed", change); return o as never; },
   done: (x) => { const o = record(x, "Done"); const c = "Done"; str(o, "message_id", c); int(o, "tool_calls", c); int(o, "llm_calls", c);
     if (o.cost_usd !== undefined && o.cost_usd !== null && typeof o.cost_usd !== "number") throw new ContractError("Done.cost_usd must be a number or null");
@@ -172,13 +179,12 @@ export function parseSessionOut(x: unknown): SessionOut {
   const o = record(x, "SessionOut"); const c = "SessionOut";
   str(o, "session_id", c); optStr(o, "page_id", c);
   if (o.recap != null) { const r = o.recap as O; for (const k of ["understood", "unclear", "edits"]) optArr(r, k, "SessionRecapOut", (v) => { if (typeof v !== "string") throw new ContractError(`SessionRecapOut.${k} must hold strings`); }); }
-  if (o.summary !== undefined) str(o, "summary", c);
   if (!Array.isArray(o.messages)) throw new ContractError("SessionOut.messages must be a list");
   o.messages.forEach(message);
   optArr(o, "decisions", c, decision);
   optArr(o, "proposals", c, proposalOut);
   optArr(o, "actions", c, (a) => { const r = record(a, "ActionCard"); actionBody(r, "ActionCard"); if (r.detail !== undefined) str(r, "detail", "ActionCard"); });
-
+  optArr(o, "visuals", c, (v) => { const r = record(v, "VisualCard"); visualBody(r, "VisualCard"); if (r.message_id !== undefined) str(r, "message_id", "VisualCard"); });
   return o as unknown as SessionOut;
 }
 export function parseDecisionOut(x: unknown): ProposalDecisionOut {
@@ -210,4 +216,10 @@ export function parseKnownAnswerOut(x: unknown): KnownAnswerOut {
   const o = record(x, "KnownAnswerOut"); const c = "KnownAnswerOut";
   bool(o, "correct", c); int(o, "correct_index", c); bool(o, "undone", c); str(o, "message", c);
   return o as unknown as KnownAnswerOut;
+}
+export function parseVisualInsertOut(x: unknown): VisualInsertOut {
+  const o = record(x, "VisualInsertOut"); const c = "VisualInsertOut";
+  for (const k of ["page_id", "section_id", "block_id", "asset_id", "action_id"]) str(o, k, c);
+  bool(o, "can_undo", c);
+  return o as unknown as VisualInsertOut;
 }

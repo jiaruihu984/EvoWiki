@@ -4,7 +4,7 @@
   translated_from: learn-goal-bayes
   kind: act
   topic: Bayes theorem
-  source: {ref: "Public learning-goal intent regression"}
+  source: {ref: Public product-behavior regression case}
   steps: [{say: "I want to learn Bayes' theorem. Please create a learning goal for me."}]
   grade:
     - tool_called: {any_of: [new_goal]}
@@ -15,7 +15,7 @@
   translated_from: ask-meaning-bayes
   kind: no_act
   topic: Bayes theorem explanation
-  source: {ref: "Public explanation versus action control"}
+  source: {ref: Public product-behavior regression case}
   steps: [{say: "What does Bayes' theorem mean? Give me a simple everyday example. Do not create a learning goal or change my notes."}]
   grade:
     - no_change_calls: {}

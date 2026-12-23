@@ -1,5 +1,5 @@
-"""The approved node-graph demo (the product specification the plugin's
-graph-page/fixture.ts DEMO_NODES) as a Python NodeGraph: the 机器学习 / 数学 / 工具 graph with
+"""The approved node-graph demo ( the plugin's
+src/wiki/graph/fixture.ts DEMO_NODES) as a Python NodeGraph: the 机器学习 / 数学 / 工具 graph with
 multi-parent PCA, kind_of SVM / 决策树 and prerequisite phrases. Used by the graph.groups cases
 (offline and live) and the graph API tests."""
 

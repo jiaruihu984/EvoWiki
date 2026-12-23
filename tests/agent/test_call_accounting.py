@@ -1,11 +1,11 @@
 """A round that fails mid-way keeps the LLM calls it already made: the page writer's `calls` list
-and the assistant turn's call count. (B1b rewrites the lines that append to these lists; these
+and the assistant turn's call count. (rewrites the lines that append to these lists; these
 tests pin the behaviour across that change.)"""
 
 import pytest
 
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import run_turn
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.deep.agent import RefineFailed, refine
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import ProviderUnavailableError

@@ -1,8 +1,8 @@
-"""GET /wiki/harness and /wiki/harness/history (design 2026-10-21 §3): the user's harness pack
+"""GET /wiki/harness and /wiki/harness/history: the user's harness pack
 next to the defaults, and the versions that built it; GET /wiki/traces/{run_id}: one agent run
-with its steps resolved (§9.1), and /wiki/traces/otel/{trace_id} the same run by the id Phoenix
+with its steps resolved, and /wiki/traces/otel/{trace_id} the same run by the id Phoenix
 has (obs/). Read-only; changes go through Prompt 设置 and the improver.
-The harness loop (§5, §13): GET /wiki/harness/rounds[/{id}] and /experience read its rounds and
+The harness loop: GET /wiki/harness/rounds[/{id}] and /experience read its rounds and
 lessons; POST /wiki/harness/run runs one round now under the user's RSI cycle lock (the cycle's
 own deps, `rsi_runs._harness`). Its on/off and month limit are RsiSettings (/wiki/rsi/settings)."""
 
@@ -39,10 +39,10 @@ class HarnessKeyOut(BaseModel):
     lo: int | None
     hi: int | None
     doc: str
-    default: Any                  # H10 thinking: None (the provider's own setting)
+    default: Any                  # default value when the pack sets nothing
     value: Any                    # None: the pack sets nothing, the default applies
     source: str | None
-    approval: str                 # "auto" | "ask" (spec §7)
+    approval: str                 # "auto" | "ask"
     options: list[str]            # enum: allowed values; list: allowed items
 
 
@@ -84,21 +84,14 @@ class ToolToggleOut(BaseModel):
 class HookOut(BaseModel):
     at: str
     kinds: list[str]
-    tiers: list[str]
+    areas: list[str]
     tools: list[str]
     output_to: str
-
-
-class StepTierOut(BaseModel):
-    step: str
-    purpose: str
-    tiers: list[str]
 
 
 class HarnessStructureOut(BaseModel):
     tools: list[ToolToggleOut]          # toggleable and locked, per agent
     hooks: list[HookOut]
-    steps: list[StepTierOut]
     spec_parts: list[str]
     components: list[str]               # component ids in the library (for H8 note / preset keys)
     hook_max_tool_calls: int
@@ -114,10 +107,8 @@ def get_structure(svc: Svc, uid: User):
               for a, ts in hk.LOCKED_TOOLS.items() for t in ts]
     return HarnessStructureOut(
         tools=tools,
-        hooks=[HookOut(at=at, kinds=list(h.kinds), tiers=list(h.tiers), tools=list(h.tools),
+        hooks=[HookOut(at=at, kinds=list(h.kinds), areas=list(h.areas), tools=list(h.tools),
                        output_to=h.output_to) for at, h in hk.HOOKS.items()],
-        steps=[StepTierOut(step=s, purpose=p, tiers=list(t))
-               for s, (p, t) in hk.STEPS_H10.items()],
         spec_parts=list(hk.SPEC_PARTS),
         components=[c.component_id for c in svc.library.list()] if svc.library is not None else [],
         hook_max_tool_calls=hk.HOOK_MAX_TOOL_CALLS)
@@ -267,6 +258,39 @@ def get_experience(svc: Svc, uid: User, limit: Annotated[int, Query(ge=1, le=200
     with svc.pool.connection() as conn:
         rows = harness_rsi.experience(conn, uid, query=None, limit=limit, now=svc.clock())
     return [LessonOut(**{k: v for k, v in vars(r).items() if k != "user_id"}) for r in rows]
+
+
+class FailedMutationOut(BaseModel):
+    mutation_id: str
+    scope: str
+    summary: str
+    failed_stage: str
+    why: str
+    created_at: datetime
+
+
+@router.get("/harness/failed-mutations", response_model=list[FailedMutationOut])
+def get_failed_mutations(
+    svc: Svc,
+    uid: User,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+):
+    """Read-only list of recent non-expired redacted failed mutations for this user."""
+    from evowiki.store.harness_rsi_ledger import PgHarnessRsiStore
+
+    check_user(svc, uid)
+    rows = PgHarnessRsiStore(svc.pool).list_failed_mutations(uid, now=svc.clock(), limit=limit)
+    return [
+        FailedMutationOut(
+            mutation_id=r.mutation_id,
+            scope=r.scope,
+            summary=r.summary,
+            failed_stage=r.failed_stage,
+            why=r.why,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
 
 
 @router.post("/harness/run", response_model=HRound)

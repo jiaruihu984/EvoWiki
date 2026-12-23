@@ -9,7 +9,7 @@ export const LEARN_COPY = {
   /** The demo's prefilled goal: only the fake's demo value when no topic was passed. */
   get demoGoal() { return tr("wiki.learn.copy.LEARN_COPY.demoGoal.11"); },
   thinkingMap: (goal: string) => tr("wiki.learn.copy.LEARN_COPY.thinkingMap.12", { v0: goal }),
-  /** No goal text, only a material (final review #7): the material's name, never empty quotes. */
+  /** No goal text, only a material: the material's name, never empty quotes. */
   thinkingMapMaterial: (title: string) => tr("wiki.learn.copy.LEARN_COPY.thinkingMapMaterial.13", { v0: title }),
   get thinkingMapPlain() { return tr("wiki.learn.copy.LEARN_COPY.thinkingMapPlain.14"); },
   get skip() { return tr("wiki.learn.copy.LEARN_COPY.skip.15"); }, get idk() { return tr("wiki.learn.copy.LEARN_COPY.idk.16"); },
@@ -17,13 +17,16 @@ export const LEARN_COPY = {
   /** A block begun (GET /wiki/progress's blocks; not in the demo): its tag, 继续 instead of 进入, 已学完 as the known chip. */
   blockLearning: (done: number, total: number) => (total > 0 ? tr("wiki.learn.copy.LEARN_COPY.blockLearning.20", { v0: done, v1: total }) : tr("wiki.learn.copy.LEARN_COPY.blockLearning.21")),
   get blockDiagnosing() { return tr("wiki.learn.copy.LEARN_COPY.blockDiagnosing.22"); }, get blockDone() { return tr("wiki.learn.copy.LEARN_COPY.blockDone.23"); }, get continueBlock() { return tr("wiki.learn.copy.LEARN_COPY.continueBlock.24"); },
-  /** Not in the demo (spec 2026-10-28 on-demand decomposition): a block entered, its parts shown, none picked yet. */
+  /** Not in the demo (on-demand decomposition): a block entered, its parts shown, none picked yet. */
   get blockChoosing() { return tr("wiki.learn.copy.LEARN_COPY.blockChoosing.25"); },
   aim: (aim: string) => tr("wiki.learn.copy.LEARN_COPY.aim.26") + aim,
   /** A page card while its page is written (the demo's enterCard). */
   get writing() { return tr("wiki.learn.copy.LEARN_COPY.writing.27"); },
-  /** User review: the canvas without an existing map and without a goal map (not in the demo; the user's words). */
+  /** the canvas without an existing map and without a goal map (not in the demo; the user's words). */
   get empty() { return tr("wiki.learn.copy.LEARN_COPY.empty.28"); },
+  get currentGoal() { return tr("wiki.learn.currentGoal"); },
+  get anotherGoal() { return tr("wiki.learn.anotherGoal"); },
+  get placesLoading() { return tr("wiki.learn.placesLoading"); },
   get graphPlacesFailed() { return tr("wiki.learn.copy.LEARN_COPY.graphPlacesFailed.29"); },
   get bandKnown() { return tr("wiki.learn.copy.LEARN_COPY.bandKnown.30"); }, get bandShaky() { return tr("wiki.learn.copy.LEARN_COPY.bandShaky.31"); }, get bandGap() { return tr("wiki.learn.copy.LEARN_COPY.bandGap.32"); },
   /** Not in the demo (its script never fails): the plain lines for a failed goal call; the rest use the wiki's own. */
@@ -35,7 +38,7 @@ export const LEARN_COPY = {
   get errDiagnosing() { return tr("wiki.learn.copy.LEARN_COPY.errDiagnosing.37"); },
   /** Not in the demo: 开始 with no assistant to send the goal to (a goal is made only in the chat). */
   get noAssistant() { return tr("wiki.learn.copy.LEARN_COPY.noAssistant.38"); },
-  /** 上传附件 (full-demo goalCard after the 2026-10-21 rulings): the button, the material card, its 目录. */
+  /** 上传附件 (full-demo goalCard after the): the button, the material card, its 目录. */
   get attach() { return tr("wiki.learn.copy.LEARN_COPY.attach.39"); },
   get attachTitle() { return tr("wiki.learn.copy.LEARN_COPY.attachTitle.40"); },
   get parsing() { return tr("wiki.learn.copy.LEARN_COPY.parsing.41"); },
@@ -47,12 +50,12 @@ export const LEARN_COPY = {
   attached: (name: string) => "📎 " + name,
   /** Not in the demo (its script never fails): any refused upload or failed read (the user's words). */
   get attachFailed() { return tr("wiki.learn.copy.LEARN_COPY.attachFailed.49"); },
-  /** Chat-first blocks (big-goal-demo.html start / pathCard / enterCard, 2026-10-23). */
+  /** Chat-first blocks (big-goal-demo.html start / pathCard / enterCard). */
   thinkingBlocks: (topic: string) => tr("wiki.learn.copy.LEARN_COPY.thinkingBlocks.50", { v0: topic }),
   splittingBlock: (name: string) => tr("wiki.learn.copy.LEARN_COPY.splittingBlock.51", { v0: name }),
   checkingPage: (name: string) => tr("wiki.learn.copy.LEARN_COPY.checkingPage.52", { v0: name }),
   /**
-   * Not in the demo (spec 2026-10-28): 开始学习 on a node splits it one level; its parts are rows under it, indented, with
+   * Not in the demo: 开始学习 on a node splits it one level; its parts are rows under it, indented, with
    * the same button (继续学习 once begun) and, on a point, ⋯ 继续细分.
    */
   splittingParts: (name: string) => tr("wiki.learn.copy.LEARN_COPY.splittingParts.53", { v0: name }),
@@ -85,7 +88,7 @@ export const LEARN_COPY = {
   /** 开始 with a material and no goal words: the chat message (the server's own wording for such a goal). */
   byMaterial: (titles: string) => tr("wiki.learn.copy.LEARN_COPY.byMaterial.87", { v0: titles }),
   /**
-   * 读懂这一篇 (reading-mode spec §5; not in the demo): the goal's prerequisites (the 学习路径 card, rows as ever) and its
+   * 读懂这一篇 (not in the demo): the goal's prerequisites (the 学习路径 card, rows as ever) and its
    * units in the material's order. A unit read shows its points' colour, never 已掌握.
    */
   get prereqTitle() { return tr("wiki.learn.copy.LEARN_COPY.prereqTitle.88"); }, get readTitle() { return tr("wiki.learn.copy.LEARN_COPY.readTitle.89"); },

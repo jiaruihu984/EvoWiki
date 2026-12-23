@@ -1,4 +1,4 @@
-"""`page_revise` (materials phase 6 §7 D): a whole-page draft from materials, confirmed through the
+"""`page_revise` (D): a whole-page draft from materials, confirmed through the
 action ledger as a whole (no draft edits), swapped in one commit with the ledger's effect, undoable.
 Real Postgres; no LLM (drafts are built by hand)."""
 
@@ -181,7 +181,7 @@ def interactive_draft(env) -> RevisionDraft:
     ia = InteractiveDraft(interactive_id="demo", section_id="s1", title="演示",
                           learning_question="会怎样？", html=HTML, height=480,
                           probes=(Probe(target="#b", action="click", expect_change="#out"),))
-    rd = env.draft(sec("s1", "看这个：{{interactive:demo}}", heading="开头"))
+    rd = env.draft(sec("s1", "看这个：\n\n{{interactive:demo}}", heading="开头"))
     draft = rd.draft.model_copy(update={"interactives": (ia,)})
     return rd.model_copy(update={"draft": draft, "checks": (
         RenderCheck(interactive_id="demo", ok=True),)})
@@ -202,7 +202,7 @@ def test_an_interactive_is_stored_in_the_same_commit(pool):
     assert out.status == "executed"
     [asset] = assets.rows.values()
     assert asset.meta.interactive_id == "demo" and out.result["assets"] == [asset.meta.asset_id]
-    assert f"assets/{asset.meta.asset_id}.html" in env.rec().page.texts["s1"].body
+    assert f"```evoui\nasset: {asset.meta.asset_id}\nkind: html\nid: demo\n" in env.rec().page.texts["s1"].body
 
 
 def test_an_executed_revision_records_its_materials_and_citation_issues(env):
@@ -220,3 +220,21 @@ def test_an_executed_revision_records_its_materials_and_citation_issues(env):
     rec = env.rec()
     assert rec.sources == (PageSource(source_id="src_1", title="讲义", page_offset=0),)
     assert rec.cite_issues == (issue,)
+
+
+def test_trashed_page_revision_is_stale_in_preview_and_refused_on_approve(env):
+    """whole-page revision waiting for approval is rejected when the page is trashed."""
+    from evowiki.bot.diffs import Names
+    from evowiki.bot.revise_schemas import revise_out
+    from evowiki.wikiapp.events import PagesTrashed
+
+    before_page = env.rec().page
+    row = env.propose(key="revise:trashed")
+    env.repo.commit(env.repo.load("u1"), Commit(wiki=[WikiEvent(
+        event_id=new_id("wev"), ts=NOW, body=PagesTrashed(page_ids=("pg1",), trashed=True))]))
+    preview = revise_out(row, Names(env.repo.load("u1").state), {})
+    assert preview is not None and preview.stale
+    out = env.ledger.approve("u1", row.action_id)
+    assert out.status == "failed"
+    assert env.rec().page == before_page
+    assert "pg1" in env.repo.load("u1").state.trashed_pages

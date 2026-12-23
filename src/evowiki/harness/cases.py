@@ -1,4 +1,4 @@
-"""Replay cases for the harness-RSI loop (design 2026-10-21 §4): the sections behind the biggest group
+"""Replay cases for the harness-RSI loop: the sections behind the biggest group
 of feedback signals ("problem" cases) and one good section per exemplar page ("anchor" cases), each
 tied to the deep write run and snapshot it is replayed from.
 

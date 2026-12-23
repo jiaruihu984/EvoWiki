@@ -6,9 +6,10 @@ runs inside its own transaction (`wikiapp.repo.Commit.extra`), so a page never p
 that was not stored and a page that was not committed leaves no asset behind."""
 
 import hashlib
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 from psycopg.types.json import Jsonb
@@ -21,7 +22,14 @@ from evowiki.deep.contracts import (
     RefineJob,
     RenderCheck,
 )
+from evowiki.store import pinned
 from evowiki.store.db import fetch_all, fetch_one
+from evowiki.store.locks import xact_lock
+
+TERMINAL_STAGES: frozenset[str] = frozenset({"done", "failed", "cancelled"})
+_REFINE_RUN_KINDS: tuple[str, ...] = (
+    "refine", "rsi_rewrite", "reorder_rewrite", "harness_rewrite", "patch_rewrite",
+)
 
 Writer = Callable[[Any], None]      # gets the commit's connection (None for the memory repo)
 
@@ -114,21 +122,42 @@ class MemoryJobStore:
     def __init__(self) -> None:
         self.rows: list[tuple[str, RefineJob]] = []
         self.drafts: dict[tuple[str, str], RefineDraft | None] = {}   # newest snapshot's draft
+        self._lock = threading.Lock()
 
-    def save(self, user_id: str, job: RefineJob, draft: RefineDraft | None = None) -> None:
-        self.rows.append((user_id, job))
-        self.drafts[(user_id, job.job_id)] = draft
+    def save(self, user_id: str, job: RefineJob, draft: RefineDraft | None = None) -> bool:
+        with self._lock:
+            cur = next((j for u, j in reversed(self.rows)
+                        if u == user_id and j.job_id == job.job_id), None)
+            if cur is not None and cur.stage in TERMINAL_STAGES:
+                return False
+            self.rows.append((user_id, job))
+            self.drafts[(user_id, job.job_id)] = draft
+            return True
+
+    def start(self, user_id: str, job: RefineJob, *, now: datetime,
+              lost_after: timedelta) -> tuple[RefineJob | None, str | None]:
+        with self._lock:
+            cur = next((j for u, j in reversed(self.rows)
+                        if u == user_id and j.page_id == job.page_id), None)
+            if cur is not None and cur.stage not in TERMINAL_STAGES and now - cur.started_at <= lost_after:
+                return cur, None
+            self.rows.append((user_id, job))
+            self.drafts[(user_id, job.job_id)] = None
+            return None, None
 
     def last_draft(self, user_id: str, job_id: str) -> RefineDraft | None:
-        return self.drafts.get((user_id, job_id))
+        with self._lock:
+            return self.drafts.get((user_id, job_id))
 
     def latest(self, user_id: str, page_id: str) -> RefineJob | None:
-        return next((j for u, j in reversed(self.rows) if u == user_id and j.page_id == page_id),
-                    None)
+        with self._lock:
+            return next((j for u, j in reversed(self.rows) if u == user_id and j.page_id == page_id),
+                        None)
 
     def get(self, user_id: str, job_id: str) -> RefineJob | None:
-        return next((j for u, j in reversed(self.rows) if u == user_id and j.job_id == job_id),
-                    None)
+        with self._lock:
+            return next((j for u, j in reversed(self.rows) if u == user_id and j.job_id == job_id),
+                        None)
 
 
 def _asset(r: dict) -> StoredAsset:
@@ -191,27 +220,59 @@ class PgJobStore:
     def __init__(self, pool: ConnectionPool):
         self._pool = pool
 
-    def save(self, user_id: str, job: RefineJob, draft: RefineDraft | None = None) -> None:
-        with self._pool.connection() as conn:
+    def save(self, user_id: str, job: RefineJob, draft: RefineDraft | None = None) -> bool:
+        with pinned.connection(self._pool) as conn, conn.transaction():
+            xact_lock(conn, f"evowiki.page_run:{user_id}:{job.page_id}")
+            cur = fetch_one(conn, "select job->>'stage' as stage from refine_job "
+                                  "where user_id = %s and job_id = %s order by id desc limit 1",
+                            (user_id, job.job_id))
+            if cur is not None and cur["stage"] in TERMINAL_STAGES:
+                return False
             conn.execute("insert into refine_job (job_id, user_id, page_id, job, draft) "
                          "values (%s, %s, %s, %s, %s)",
                          (job.job_id, user_id, job.page_id, Jsonb(job.model_dump(mode="json")),
                           None if draft is None else Jsonb(draft.model_dump(mode="json"))))
+            return True
+
+    def start(self, user_id: str, job: RefineJob, *, now: datetime,
+              lost_after: timedelta) -> tuple[RefineJob | None, str | None]:
+        """Atomically checks under the per-(user, page) advisory lock that no refine job or live
+        refine `page_run` is active, then inserts the queued `job`. Returns `(existing_job, None)`
+        or `(None, live_run_id)` on conflict, `(None, None)` when inserted."""
+        with pinned.connection(self._pool) as conn, conn.transaction():
+            xact_lock(conn, f"evowiki.page_run:{user_id}:{job.page_id}")
+            r = fetch_one(conn, "select job from refine_job where user_id = %s and page_id = %s "
+                                "order by id desc limit 1", (user_id, job.page_id))
+            if r is not None:
+                cur = RefineJob.model_validate(r["job"])
+                if cur.stage not in TERMINAL_STAGES and now - cur.started_at <= lost_after:
+                    return cur, None
+            live = fetch_one(
+                conn,
+                "select run_id from page_run where user_id = %s and page_id = %s "
+                "and kind = any(%s) and status = 'writing' and discarded_at is null limit 1",
+                (user_id, job.page_id, list(_REFINE_RUN_KINDS)))
+            if live is not None:
+                return None, str(live["run_id"])
+            conn.execute("insert into refine_job (job_id, user_id, page_id, job, draft) "
+                         "values (%s, %s, %s, %s, null)",
+                         (job.job_id, user_id, job.page_id, Jsonb(job.model_dump(mode="json"))))
+            return None, None
 
     def last_draft(self, user_id: str, job_id: str) -> RefineDraft | None:
-        with self._pool.connection() as conn:
+        with pinned.connection(self._pool) as conn:
             r = fetch_one(conn, "select draft from refine_job where user_id = %s and job_id = %s "
                                 "order by id desc limit 1", (user_id, job_id))
         return None if r is None or r["draft"] is None else RefineDraft.model_validate(r["draft"])
 
     def latest(self, user_id: str, page_id: str) -> RefineJob | None:
-        with self._pool.connection() as conn:
+        with pinned.connection(self._pool) as conn:
             r = fetch_one(conn, "select job from refine_job where user_id = %s and page_id = %s "
                                 "order by id desc limit 1", (user_id, page_id))
         return None if r is None else RefineJob.model_validate(r["job"])
 
     def get(self, user_id: str, job_id: str) -> RefineJob | None:
-        with self._pool.connection() as conn:
+        with pinned.connection(self._pool) as conn:
             r = fetch_one(conn, "select job from refine_job where user_id = %s and job_id = %s "
                                 "order by id desc limit 1", (user_id, job_id))
         return None if r is None else RefineJob.model_validate(r["job"])

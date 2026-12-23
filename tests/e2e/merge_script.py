@@ -3,7 +3,7 @@ tests/e2e/blocks_backend / sweep_backend) for a real-Obsidian walkthrough, witho
 
 The merge uses these model purposes:
 - `assistant.turn` (the 助手's chat turn): ONE tool call `merge_pages` with
-  `{"pages": [<page id>, <page id>, ...], "title": <merged title>}` (`MergePagesArgs`: >= 2 ids,
+  `{"pages": [<page id>, <page id>,...], "title": <merged title>}` (`MergePagesArgs`: >= 2 ids,
   title 1-120 chars, optional `why`), then — after the tool's answer — one plain sentence.
   `merge_turn` below answers 「把「A」和「B」合成一页」 (optional 「，叫「C」」) that way, finding the
   ids in the turn's context pack (`- [A](#p:<id>)` lines: the pages must be among the related

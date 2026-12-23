@@ -4,13 +4,13 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from evowiki.agent.tools import ToolResult
-from evowiki.content.models import Lang
 from evowiki.forge import optin, round, switch
 from evowiki.forge.api import ForgeDeps, sweep_stale_candidates
 from evowiki.forge.models import ForgeDisabled
 from evowiki.forge.round import NoGate, run_round
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.retrieval.embed import HashingEmbedder
+from evowiki.schema import Lang
 from evowiki.store import forge as store
 from evowiki.store.trace import PgTraceSink
 from evowiki.store.users import UserRow, create_user

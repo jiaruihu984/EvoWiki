@@ -1,12 +1,11 @@
-"""The user's approval before an RSI change goes live (Bot setting 「讲解规则和学习状态评估」 = 要我批准,
-spec 2026-10-14 §4). The statistical Gate still decides whether a change is worth proposing; with
+"""The user's approval before an RSI change goes live (Bot setting 「讲解规则和学习状态评估」 = 要我批准). The statistical Gate still decides whether a change is worth proposing; with
 the user's level `ask` a change that passed is NOT applied: its record waits (`awaiting_user`) and a
 `proposed` row goes into the action ledger (`propose`, inside the record's own store transaction,
 so record and row commit together). The ledger's approve runs `RsiCycle.approve_pending` exactly
 once (its effect commits with the change); reject runs `RsiCycle.reject_pending`.
 
 Scopes (the same as the ledger mirrors of `store.rsi` / `store.rsi_layer2`): track-A fit patches
-are `teaching_params`; the layer-2 method changes (A2) and the harness loop's changes are `rsi`.
+are `teaching_params`; the layer-2 method changes and the harness loop's changes are `rsi`.
 Automatic rollbacks of a harmful change and the user's undo are never asked.
 
 teach/ never imports bot/: the service plugs `bot.rsi_approvals.LedgerApprovals` in. Without an
@@ -55,7 +54,6 @@ class PendingStale(ValueError):
 
 
 STALE_A = "学习状态评估在提议之后又变过了，这条调整已作废，没有应用"
-STALE_B = "讲解规则在提议之后又改过了，这条改动已作废，没有应用"
 STALE_METHOD = "这个方法在提议之后又变过了，这条改动已作废，没有应用"
 
 

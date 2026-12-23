@@ -1,4 +1,4 @@
-"""Confirming a 读懂 goal (reading-mode spec §3.4): `create_reading_goal` writes the goal S1's
+"""Confirming a 读懂 goal: `create_reading_goal` writes the goal S1's
 understand mode planned (`BlocksResult.blocks` = the prerequisites, `BlocksResult.reading` = the
 units) in ONE commit, with no model call except the opening probe round over the prerequisites.
 
@@ -6,10 +6,10 @@ units) in ONE commit, with no model call except the opening probe round over the
   (`goal.block_goal`: graph nodes and K concepts, `ConceptName` with `atomic`, the rename rules,
   his words about a block as a self-report, `GoalMap.words/limits/beginner`); the map holds only
   them, all top-level, `sources=(source_id,)`. No reading block, no 「《T》§…」 node: a unit is never
-  a node (§2.3 不变量).
+  a node (不变量).
 - `ReadingSaved(planned)`: the units as planned (structure only, `analyzed=False`).
 - The opening diagnosis (Q7) asks about the prerequisites only (a block not to diagnose never);
-  no prerequisites → a map with no nodes and no probe. No path is planned (§3.5: entering a unit
+  no prerequisites → a map with no nodes and no probe. No path is planned (entering a unit
   does that).
 - The same goal again (same text, same material: one map id, `reading_map_id`): as
   `create_goal_from_blocks` — a map nobody started is replaced (the reading keeps its id), one
@@ -20,18 +20,17 @@ units) in ONE commit, with no model call except the opening probe round over the
   (`create_reading_goal_with_source`). No `source_link` yet: `teaches` is known only once a unit
   is entered.
 
-Entering a unit (§3.5, §4):
-- `analyze_unit` 「看这一段」: a unit not analyzed gets ONE call (goals/reading_unit.py; asked once
-  more when code cannot use the answer, then IntakeError and nothing written); an analyzed one
-  none. One commit: its teaches and the new prerequisites into the shared graph and K (an
-  existing node only by the id the model wrote, a new name by `goal._block_ids`' same-name
+Entering a unit:
+- `analyze_unit` 「看这一段」: a new unit is one `reading_unit.analyze_unit`; an unusable answer
+  writes nothing. An analyzed unit skips the model. One commit: its teaches and the new prerequisites into the shared graph and K (an
+  existing node by validated id or disambiguation, a new name by `goal._block_ids`' same-name
   rules; ConceptName with the model's `atomic` for a new node, a reused one keeps its own; the
   uses as prerequisites of the teaches: `goal._goal_graph`, whose `add_relations` drops a
   self-loop or cycle), every use not on the map onto its top level (GoalMapSaved edited; the
   teaches never, nor a use another unit of this reading teaches: it stays in `unit.uses` only),
   ReadingSaved(unit_analyzed), and through `on_commit` (`teaches_links`) a
   `source_link(role='teaches', by='reading')` from each teaches node to each section the unit
-  reads. A unit is never a node (§2.3 不变量).
+  reads. A unit is never a node (不变量).
 - `start_unit_page`: no model call. The reading's one path (`reading_path_id`: one PathRecord per
   reading, its pages in unit order, keyed by unit id) gets the unit's PathPage(kind="reading",
   targets = teaches, concepts = teaches + uses); its PageRecord (kind / unit_id / reading_id)
@@ -44,7 +43,7 @@ Entering a unit (§3.5, §4):
   reading of it re-anchored (goals/reading.reanchor), ReadingSaved(edited); fail closed
   (ReanchorFailed) when the result no longer fits the material.
 
-First version's limit (§2.3): which unit owns a point (`teaches`) depends on the order the units
+First version's limit: which unit owns a point (`teaches`) depends on the order the units
 are opened in — the first one opened that explains it teaches it, later ones use it."""
 
 import dataclasses
@@ -77,6 +76,7 @@ from evowiki.goals.reading import (
     anchor_of,
     check_units,
     reanchor,
+    refused_text,
 )
 from evowiki.goals.reading_unit import UnitAnalysis, UnitInput, UnitPoint, UnitRow
 from evowiki.goals.regions import GoalMap, MapNode
@@ -91,24 +91,21 @@ from evowiki.sources.models import LinkRow
 from evowiki.sources.runs import SourceRuns
 from evowiki.wikiapp import source_events
 from evowiki.wikiapp.events import GoalMapSaved, PathRecord, PathSaved, ReadingSaved
-from evowiki.wikiapp.goal import (
+from evowiki.wikiapp.goal.blocks import _block_ids, block_goal
+from evowiki.wikiapp.goal.common import (
     DraftResult,
-    Ids,
     _annotations,
-    _block_ids,
-    _decision_log,
-    _goal_graph,
     _graph_relations,
     _intake_events,
-    _open_or_finish,
-    _prior_region,
-    _probe,
     _topics,
     _with_result,
     _Work,
-    block_goal,
     page_events_for,
 )
+from evowiki.wikiapp.goal.diagnosis import _decision_log, _probe
+from evowiki.wikiapp.goal.helpers import _goal_graph, _prior_region
+from evowiki.wikiapp.goal.lifecycle import _open_or_finish
+from evowiki.wikiapp.goal_nodes import related_nodes
 from evowiki.wikiapp.goal_sources import (
     MSG_LINKS_NOT_SAVED,
     MSG_SOURCE_NOT_FOUND,
@@ -116,10 +113,10 @@ from evowiki.wikiapp.goal_sources import (
     GoalSourceError,
     load_materials,
 )
-from evowiki.wikiapp.kwrite import concept_name, existing_refs
+from evowiki.wikiapp.kwrite import Ids, concept_name, existing_refs
 from evowiki.wikiapp.page_folder import goal_folder
 from evowiki.wikiapp.reading_view import reading_path_id
-from evowiki.wikiapp.repo import Repo, WikiInvalid
+from evowiki.wikiapp.repo import Repo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.state import WikiState
 
 log = logging.getLogger(__name__)
@@ -138,14 +135,14 @@ def reading_map_id(goal: str, source_id: str) -> str:
 def _check_plan(plan: ReadingPlan, source: SourceToc) -> None:
     """Fail closed before anything is written: the plan is for this material, its units are
     structure only (nothing analyzed or started: a confirmed plan is a fresh reading), the
-    structure still fits the material's sections as they are now (`check_units`, §2.2) and each
+    structure still fits the material's sections as they are now (`check_units`) and each
     split span still starts on the paragraph its anchor was taken from (the text changed since
     the draft: replan)."""
     if plan.source_id != source.source_id:
-        raise WikiInvalid(MSG_PLAN_OTHER_SOURCE)
+        raise WikiInvalid(MSG_PLAN_OTHER_SOURCE, public_message=MSG_PLAN_OTHER_SOURCE)
     if any(u.analyzed or u.page_id is not None or u.teaches or u.uses or u.focus
            for u in plan.units):
-        raise WikiInvalid(MSG_PLAN_NOT_FRESH)
+        raise WikiInvalid(MSG_PLAN_NOT_FRESH, public_message=MSG_PLAN_NOT_FRESH)
     counts = {s.id: len(s.paras) for s in source.sections if s.paras}
     problems = check_units(plan.units, source.sections, counts)
     paras = {s.id: s.paras for s in source.sections}
@@ -154,7 +151,7 @@ def _check_plan(plan: ReadingPlan, source: SourceToc) -> None:
              and anchor_of(paras[sp.section_id][sp.para_from]) != sp.anchor]
     if problems or moved:          # a paragraph range on text that changed since the draft
         log.info("reading plan for %s no longer fits: %s %s", source.source_id, problems, moved)
-        raise WikiInvalid(MSG_PLAN_STALE)
+        raise WikiInvalid(MSG_PLAN_STALE, public_message=MSG_PLAN_STALE)
 
 
 @traced_entry("understand", subject="goal")
@@ -253,7 +250,7 @@ def create_reading_goal_with_source(repo: Repo, pool: ConnectionPool,
     return dataclasses.replace(res, source_note=note) if note else res
 
 
-# --- entering a unit (reading-mode spec §3.5, §4) -------------------------------------------------
+# --- entering a unit -------------------------------------------------
 
 MSG_USE_IS_TAUGHT = "这一段讲的就是它，不能再当成这一段的前置"
 MSG_USE_UNKNOWN = "知识图谱里没有这个节点"
@@ -326,10 +323,12 @@ def _unit_input(w: _Work, reading: Reading, unit: ReadingUnit, m: GoalMap,
                           teaches=tuple(name(t) for t in u.teaches))
                   for u in sorted(reading.units, key=lambda u: u.order))
     taught = {t: name(t) for u in reading.units if u.unit_id != unit.unit_id for t in u.teaches}
+    blocks = tuple((n.id, name(n.id)) for n in m.nodes)
+    shown = related_nodes(st, f"{unit.title} {unit.about}", keep=[*(i for i, _ in blocks), *taught])
     return UnitInput(title=reading.title, text=_unit_text(excerpts), units=units,
                      order=unit.order,
-                     blocks=tuple((n.id, name(n.id)) for n in m.nodes),
-                     taught=taught, existing=existing_refs(st, w.k),
+                     blocks=blocks, taught=taught, shown=shown,
+                     existing=existing_refs(st, w.k),
                      annotations=_annotations(st, kv), topics=_topics(st),
                      graph_relations=_graph_relations(st), language=st.language)
 
@@ -380,7 +379,7 @@ def _onto_map(w: _Work, m: GoalMap, ids: Sequence[tuple[str, bool]],
     """Every prerequisite not on the map yet onto its top level (as a block: a region, entered
     or opened as stage 1 does; another map's decision about it is carried over:
     `_prior_region`), except a point a unit of this reading teaches (`taught`): it stays a use
-    of the unit only, never on the map (§2.3). GoalMapSaved(edited) when anything was added."""
+    of the unit only, never on the map. GoalMapSaved(edited) when anything was added."""
     on = {n.id for n in m.nodes} | taught
     add = [_prior_region(w.state, MapNode(id=i, kind="region", parent=None, reused=reused,
                                           name=concept_name(w.state, i, user_id=w.user_id)))
@@ -409,6 +408,21 @@ def _source_links(state: WikiState, reading: Reading) -> tuple[LinkRow, ...]:
                                for k in _links(r, u)))
 
 
+def _plan_unit(w: _Work, goal: str, inp: UnitInput) -> UnitAnalysis:
+    """`reading_unit.analyze_unit`, then a point it named without an id that is the same thing as an
+    existing node becomes that node."""
+    llm = w.llm(goal=goal)
+    got = reading_unit.analyze_unit(llm, inp)
+    points = [*got.teaches, *got.uses]
+    new = [i for i, p in enumerate(points) if not (p.existing_id or p.block_id)]
+    ids = llm.resolve([(points[i].name, points[i].summary) for i in new],
+                      exclude={p.existing_id or p.block_id for p in points})
+    for i, cid in zip(new, ids, strict=True):
+        points[i] = dataclasses.replace(points[i], existing_id=cid)
+    n = len(got.teaches)
+    return dataclasses.replace(got, teaches=tuple(points[:n]), uses=tuple(points[n:]))
+
+
 @traced_entry("reading_unit", subject="reading_id")
 def analyze_unit(repo: Repo, gw: CountingGateway | None, user_id: str, reading_id: str,
                  unit_id: str, *, now: datetime, new_id: Ids,
@@ -417,7 +431,7 @@ def analyze_unit(repo: Repo, gw: CountingGateway | None, user_id: str, reading_i
                  on_commit: Callable[[Any, UnitResult], None] | None = None) -> UnitResult:
     """「看这一段」 (module doc): `excerpts` — the unit's own text (`SourceExcerpts.for_spans`).
     An analyzed unit: no call, nothing written. LookupError: unknown reading / unit / map;
-    ReadingRefused skipped; IntakeError: the answer unusable twice (nothing written); the
+    ReadingRefused skipped; IntakeError: the answer remained unusable (nothing written); the
     gateway's errors propagate."""
     snap = repo.load(user_id)
     reading = _reading(snap.state, reading_id)
@@ -425,18 +439,19 @@ def analyze_unit(repo: Repo, gw: CountingGateway | None, user_id: str, reading_i
     if unit.analyzed:
         return _result(reading, unit_id)
     if unit.skipped:
-        raise ReadingRefused("skipped", unit_id)
+        exc = ReadingRefused("skipped", unit_id)
+        exc.public_message = refused_text(exc)
+        raise exc
     m = _map(snap.state, reading)
     w = _Work(snap, gw, user_id, now=now, new_id=new_id)
-    got: UnitAnalysis = reading_unit.analyze_unit(
-        w.llm(), _unit_input(w, reading, unit, m, excerpts))
+    got = _plan_unit(w, m.goal, _unit_input(w, reading, unit, m, excerpts))
     both = _resolve(w, m.goal, [*got.teaches, *got.uses])     # one pass: new ids never collide
     t_ids, u_ids = both[:len(got.teaches)], both[len(got.teaches):]
     teaches = list(dict.fromkeys(i for i, _ in t_ids))
     uses = list(dict.fromkeys(i for i, _ in u_ids))
     blocks = {n.id for n in m.nodes}         # every map node, an entered block's parts too
     others = {t for u in reading.units if u.unit_id != unit_id for t in u.teaches}
-    if set(teaches) & (others | blocks | set(uses)):
+    if len(teaches) != len(t_ids) or set(teaches) & (others | blocks | set(uses)):
         # the names passed the call's checks but resolve onto another unit's point, a block or
         # a use: never written quietly (reading_unit compares names as _block_ids resolves them)
         raise IntakeError("看这一段的知识点和别的段、前置块或用到的点是同一个节点")
@@ -458,7 +473,7 @@ def analyze_unit(repo: Repo, gw: CountingGateway | None, user_id: str, reading_i
 
 
 def teaches_links(user_id: str, now: datetime) -> Callable[[Any, UnitResult], None]:
-    """The 「看这一段」 commit's material write (§2.3): the material's reading links become what
+    """The 「看这一段」 commit's material write: the material's reading links become what
     its readings teach now (`UnitResult.source_links`, `sources.store.replace_source_links`):
     the unit's new rows written, a row of a point no unit teaches any more (two units merged
     and read again) gone; reading links into any other material kept. A
@@ -469,15 +484,24 @@ def teaches_links(user_id: str, now: datetime) -> Callable[[Any, UnitResult], No
     return write
 
 
+def _require_source(pool: ConnectionPool, user_id: str, reading: Reading) -> None:
+    with pool.connection() as conn:
+        src = source_store.get_source(conn, user_id, reading.source_id)
+    if src is None or src.deleted_at is not None:
+        msg = "这份资料已删除，无法继续分析或创建阅读页。"
+        raise WikiConflict(msg, public_message=msg, code="source_deleted")
+
+
 def analyze_unit_with_source(repo: Repo, pool: ConnectionPool, gw: CountingGateway | None,
                              user_id: str, reading_id: str, unit_id: str, *, now: datetime,
                              new_id: Ids) -> UnitResult:
     """`analyze_unit` with the unit's text read from the store (`PooledSourceExcerpts.for_spans`,
-    fail closed: a material gone is a LookupError) and its links written in the same commit
-    (`teaches_links`). An analyzed unit reads nothing."""
+    fail closed: a material gone is a WikiConflict) and its links written in the same commit
+    (`teaches_links`). An analyzed unit needs only the source status."""
     snap = repo.load(user_id)
     reading = _reading(snap.state, reading_id)
     unit = _unit(reading, unit_id)
+    _require_source(pool, user_id, reading)
     if unit.analyzed or unit.skipped:
         return analyze_unit(repo, gw, user_id, reading_id, unit_id, now=now, new_id=new_id)
     text = PooledSourceExcerpts(pool).for_spans(user_id, reading.source_id, unit.spans)
@@ -525,19 +549,26 @@ def _reading_path(w: _Work, reading: Reading, m: GoalMap, unit: ReadingUnit,
 
 
 def start_unit_page(repo: Repo, user_id: str, reading_id: str, unit_id: str, *, now: datetime,
-                    new_id: Ids, extra: Sequence[Callable[[Any], None]] = ()) -> UnitResult:
+                    new_id: Ids, extra: Sequence[Callable[[Any], None]] = (),
+                    pool: ConnectionPool | None = None) -> UnitResult:
     """The unit's reading page (module doc). No model call. A started unit: its page, nothing
     written. LookupError: unknown reading / unit / map; ReadingRefused not_analyzed (「看这一段」
     first: the API does both in order), skipped."""
     snap = repo.load(user_id)
     reading = _reading(snap.state, reading_id)
     unit = _unit(reading, unit_id)
+    if pool is not None:
+        _require_source(pool, user_id, reading)
     if unit.page_id is not None:
         return _result(reading, unit_id)
     if unit.skipped:
-        raise ReadingRefused("skipped", unit_id)
+        exc = ReadingRefused("skipped", unit_id)
+        exc.public_message = refused_text(exc)
+        raise exc
     if not unit.analyzed or not unit.teaches:
-        raise ReadingRefused("not_analyzed", unit_id)
+        exc = ReadingRefused("not_analyzed", unit_id)
+        exc.public_message = refused_text(exc)
+        raise exc
     m = _map(snap.state, reading)
     w = _Work(snap, None, user_id, now=now, new_id=new_id)
     rec, evs = page_events_for(w.state, w.k, title=unit.title, goal=m.goal,
@@ -556,7 +587,7 @@ def start_unit_page(repo: Repo, user_id: str, reading_id: str, unit_id: str, *, 
 def add_unit_use(repo: Repo, user_id: str, reading_id: str, unit_id: str, *, now: datetime,
                  new_id: Ids, existing_id: str = "", name: str = "", summary: str = "",
                  atomic: bool = False) -> UnitResult:
-    """A prerequisite found while reading (§3.5): the node `existing_id`, or a new one by `name`
+    """A prerequisite found while reading: the node `existing_id`, or a new one by `name`
     (`_block_ids`' rules: this goal's block of that name is that block). It joins the unit's uses
     (a prerequisite of its teaches in the graph) and this map's top level; already a use:
     nothing written. LookupError: unknown reading / unit / map; ReadingRefused not_analyzed;
@@ -565,18 +596,20 @@ def add_unit_use(repo: Repo, user_id: str, reading_id: str, unit_id: str, *, now
     reading = _reading(snap.state, reading_id)
     unit = _unit(reading, unit_id)
     if not unit.analyzed:
-        raise ReadingRefused("not_analyzed", unit_id)
+        exc = ReadingRefused("not_analyzed", unit_id)
+        exc.public_message = refused_text(exc)
+        raise exc
     m = _map(snap.state, reading)
     w = _Work(snap, None, user_id, now=now, new_id=new_id)
     eid = existing_id.strip()
     if eid and eid not in {n.id for n in w.state.graph.nodes} | set(w.state.names):
-        raise WikiInvalid(MSG_USE_UNKNOWN)
+        raise WikiInvalid(MSG_USE_UNKNOWN, public_message=MSG_USE_UNKNOWN)
     if not eid and not name.strip():
-        raise WikiInvalid("要写已有节点的 id 或新知识点的名字")
+        raise WikiInvalid("要写已有节点的 id 或新知识点的名字", public_message="要写已有节点的 id 或新知识点的名字")
     point = UnitPoint(name=name.strip(), summary=summary.strip(), atomic=atomic, existing_id=eid)
     (cid, reused), = _resolve(w, m.goal, [point])
     if cid in unit.teaches:
-        raise WikiInvalid(MSG_USE_IS_TAUGHT)
+        raise WikiInvalid(MSG_USE_IS_TAUGHT, public_message=MSG_USE_IS_TAUGHT)
     if cid in unit.uses:
         return _result(reading, unit_id)
     new = [] if reused else [_concept(w, cid, False, point)]
@@ -589,7 +622,7 @@ def add_unit_use(repo: Repo, user_id: str, reading_id: str, unit_id: str, *, now
     return _result(reading, unit_id)
 
 
-# --- the material's text changed (§2.1 last rule) ------------------------------------------------
+# --- the material's text changed (last rule) ------------------------------------------------
 
 class ReanchorFailed(RuntimeError):
     """Re-anchoring a reading after its material's text changed left a structure that does not

@@ -1,0 +1,101 @@
+/* ===== 知识图谱 graph page: graph.html lines 22–74 value for value (tokens = the EXACT block's, light and dark, which
+   are graph.html's); every class prefixed ew- and scoped under div.ew.ew-graph (the T9 rule gives the tab's.view-content
+   no padding). Where the EXACT block styles the same class differently (.ew-btn 13.5px / 5px 12px / nowrap,.ew-card
+   background, h2 text-wrap,.ew-faint 12.5px,.ew-legend wrap,:focus-visible in the accent, the primary button's hover
+   filter), the rules here restore graph.html's values. The view switch (.seg /.chips) and the change log (.log) are not
+   in the plugin. ===== */
+body .ew.ew-graph{height:100%;background:var(--bg-0);color:var(--tx-1);font:14px/1.6 var(--font-ui)}
+body .ew-graph [hidden]{display:none!important}
+body .ew-graph .ew-app{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:100%}
+body .ew-graph .ew-panel{overflow-y:auto;padding-inline:16px;padding-block:16px;display:flex;flex-direction:column;gap:14px;border-right:1px solid var(--border)}
+body .ew-graph .ew-cloudwrap{position:relative;min-height:420px;background:var(--cloud-bg);overflow:hidden;touch-action:none}
+body .ew-graph .ew-sigma{position:absolute;inset:0;cursor:grab}body .ew-graph .ew-sigma:active{cursor:grabbing}
+body .ew-graph .ew-legend{position:absolute;left:8px;bottom:8px;padding:4px 8px;border-radius:6px;background:var(--cloud-bg);display:flex;gap:12px;font-size:12px;color:var(--tx-2);flex-wrap:nowrap;font-family:inherit}
+body .ew-graph .ew-legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+body .ew-graph .ew-zoom{position:absolute;right:14px;top:14px;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+body .ew-graph .ew-zoom .ew-btns{display:flex;gap:6px}
+body .ew-graph .ew-tip{position:absolute;z-index:2;pointer-events:none;background:var(--bg-0);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12.5px;box-shadow:0 6px 20px rgba(0,0,0,.12);max-width:280px;display:flex;flex-direction:column;gap:3px}
+body .ew-graph .ew-tip .ew-rel{color:var(--tx-2)}
+body .ew-graph .ew-card{border:1px solid var(--border);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;background:none}
+body .ew-graph .ew-card h2{font-size:15px;margin:0;font-weight:650;text-wrap:wrap}
+body .ew-graph .ew-goal{display:flex;flex-direction:column;gap:6px;text-align:left;border:1px solid var(--border);background:var(--bg-0);color:var(--tx-1);border-radius:9px;padding:8px 11px;cursor:pointer;font:inherit}
+body .ew-graph .ew-goal:hover{background:var(--bg-1)}
+body .ew-graph .ew-goal[aria-pressed="true"]{border-color:var(--tx-2);background:var(--bg-1)}
+body .ew-graph .ew-gname{font-size:13.5px;font-weight:600}
+body .ew-graph .ew-bar{display:flex;height:6px;border-radius:999px;overflow:hidden;gap:2px}
+body .ew-graph .ew-bar i{display:block;height:100%}
+body .ew-graph .ew-pages li[draggable="true"]{cursor:pointer}
+body .ew-graph .ew-pages li.ew-sort-ghost{opacity:.4;border-top:2px solid var(--tx-2)}
+body .ew-graph .ew-pages li.ew-sort-drag{background:var(--bg-0);box-shadow:0 10px 30px rgba(0,0,0,.14)}
+body .ew-graph .ew-pages .ew-grip{color:var(--tx-3);cursor:grab;user-select:none;font-size:14px;line-height:1.4}
+body .ew-graph .ew-btn{font:inherit;font-size:13px;border:1px solid var(--border);background:var(--bg-0);color:var(--tx-1);border-radius:7px;padding:4px 11px;cursor:pointer;white-space:normal}
+body .ew-graph .ew-btn:hover:not(:disabled){background:var(--bg-2)}
+body .ew-graph .ew-btn.ew-primary{background:var(--accent);border-color:var(--accent);color:var(--accent-tx);font-weight:600}
+body .ew-graph .ew-btn.ew-primary:hover:not(:disabled){filter:brightness(1.06);background:var(--accent)}
+body .ew-graph .ew-btn.ew-icon{padding:2px 8px;font-size:12px}
+body .ew-graph .ew-btn.ew-link{border:0;background:none;color:var(--tx-2);text-decoration:underline;text-underline-offset:3px;padding:2px}
+body .ew-graph .ew-btn:disabled{opacity:.4;cursor:default}
+body .ew-graph .ew-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+body .ew-graph .ew-muted{font-size:12.5px;color:var(--tx-2)}
+body .ew-graph .ew-faint{font-size:12px;color:var(--tx-3)}
+body .ew-graph .ew-pages{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+body .ew-graph .ew-pages li{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:8px;align-items:start;font-size:13px;border-bottom:1px dashed var(--border);padding-bottom:6px}
+body .ew-graph .ew-pages li:last-child{border-bottom:0}
+body .ew-graph .ew-pages .ew-n{color:var(--tx-3);font-variant-numeric:tabular-nums}
+body .ew-graph .ew-pages .ew-t{font-weight:600}
+body .ew-graph .ew-pages .ew-s{color:var(--tx-2);font-size:12.5px}
+body .ew-graph .ew-pages .ew-skip .ew-t{text-decoration:line-through;color:var(--tx-3)}
+body .ew-graph .ew-pages .ew-ops{display:flex;gap:4px}
+body .ew-graph .ew-mine{white-space:nowrap;font-size:11px;border:1px solid currentColor;border-radius:999px;padding:0 6px;color:var(--tx-2);margin-left:6px;font-weight:400}
+body .ew-graph .ew-pages .ew-sec{font-size:12px;font-weight:400;color:var(--tx-3);margin-left:8px;white-space:nowrap}
+body .ew-graph .ew-pages .ew-exam{font-size:11px;font-weight:400;color:var(--tx-2);border:1px solid var(--border);border-radius:4px;padding:0 5px;margin-left:8px;white-space:nowrap}
+body .ew-graph .ew-pages .ew-exam+.ew-qtip{vertical-align:-4px;margin-left:2px}
+body .ew-graph input[type=text]{font:inherit;font-size:13px;caret-color:var(--tx-1);color:var(--tx-1);background:var(--bg-1);border:1px solid var(--border);border-radius:6px;padding:5px 9px;min-width:0;flex:1}
+body .ew-graph .ew-ev{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--tx-2)}
+body .ew-graph .ew-ev b{color:var(--tx-1);font-weight:600}
+body .ew-graph .ew-card h2.ew-nh{display:flex;align-items:center}
+body .ew-graph .ew-bandw{margin-left:auto;font-size:11.5px;font-weight:400;color:var(--tx-3)}
+body .ew-graph .ew-prh{font-size:12px;color:var(--tx-3);margin-top:4px}
+body .ew-graph .ew-prow{display:flex;align-items:center;gap:0}
+body .ew-graph .ew-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:0}
+body .ew-graph :focus-visible{outline:2px solid var(--tx-2);outline-offset:2px}
+/* Obsidian turns every aria-label into a hover tooltip (the canvas's long label, ＋ / －, the path rows, ×); graph.html
+   shows none (a browser reads aria-label aloud, never on hover). Obsidian skips an element whose --no-tooltip is true. */
+body .ew-graph [aria-label]{--no-tooltip:true}
+/* The EXACT reset's all:revert on li also drops the draggable attribute's own -webkit-user-drag (a presentational hint),
+   so in real Obsidian a path row never started a drag. Put it back. */
+body .ew-graph .ew-pages li[draggable="true"]{-webkit-user-drag:element}
+/* The same for every other draggable row (学点新的's 学习路径 / page lists, the 助手's draft lists): without it a mouse drag
+   never starts in real Obsidian (only Alt + ↑ / ↓ moved a row). */
+body .ew [draggable="true"]{-webkit-user-drag:element}
+/* 学点新的 and the 助手's draft lists: the rows' and ⋯'s aria-labels are for screen readers (the demo shows no hover text
+   there); × keeps its title (去掉这一块), as the demo's browser shows it. */
+body .ew-learn [aria-label],body .ew .ew-alist [aria-label]{--no-tooltip:true}
+/* Path rows (graph.html 77-89): the ⋯ menu, the live status, a row rising in. The menu is positioned from the row. */
+body .ew-graph .ew-pages li{position:relative}
+body .ew-graph .ew-pages .ew-more{border:0;background:none;color:var(--tx-3);cursor:pointer;border-radius:5px;padding:0 6px;font-size:16px;line-height:1.3}
+body .ew-graph .ew-pages .ew-more:hover,body .ew-graph .ew-pages .ew-more[aria-expanded="true"]{background:var(--bg-2);color:var(--tx-1)}
+body .ew-graph .ew-pages .ew-w{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--tx-3)}
+body .ew-graph .ew-pages .ew-w i{width:6px;height:6px;border-radius:50%;background:var(--tx-2);animation:wpulse 1.2s infinite ease-in-out}
+body .ew-graph .ew-pages li.ew-fresh{animation:grise .35s ease-out}
+@keyframes grise{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+body .ew-graph .ew-menu{right:0;top:24px;min-width:150px;box-shadow:0 10px 30px rgba(0,0,0,.14)}
+body .ew-graph .ew-menu button{color:var(--tx-1);font:inherit;justify-content:flex-start}
+@media (prefers-reduced-motion:reduce){body .ew-graph .ew-pages .ew-w i{animation:none}}
+/* Loading / error / empty: one line centred in the cloud (as T9's .ew-bigmap > .ew-mapstate). */
+body .ew-graph .ew-cloudwrap > .ew-mapstate{position:absolute;left:16px;right:16px;top:50%;transform:translateY(-50%);text-align:center}
+/* Offline over a drawn graph: the one 未连接到服务器 · 重试 line at the top of the cloud (no new colours). */
+body .ew-graph .ew-cloudwrap > .ew-mapbanner{position:absolute;left:16px;right:16px;top:12px;text-align:center}
+body .ew-graph{container-type:inline-size}
+@container (max-width:760px){
+  body .ew-graph .ew-app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto;align-content:start;height:100%;overflow-y:auto}
+  body .ew-graph .ew-cloudwrap{grid-row:1;min-height:max(56vh,var(--cloud-min,0px))}
+  body .ew-graph .ew-panel{grid-row:2;border-right:0}
+}
+/* ===== /T14 ===== */
+
+
+/* ===== caret ===== */
+/* The text caret in the plugin's inputs follows the text colour. */
+body .ew :is(input,textarea){caret-color:var(--tx-1)}
+/* ===== /caret ===== */

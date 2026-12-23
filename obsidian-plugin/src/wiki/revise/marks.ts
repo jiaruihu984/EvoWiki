@@ -1,5 +1,5 @@
 /**
- * Track-change marks on rendered Markdown (materials D, UI principles 2026-10-21 §三; live check 2026-10-21 V3 / V4).
+ * Track-change marks on rendered Markdown (materials D, UI principles §三; live check V3 / V4).
  *
  * A changed paragraph is rendered twice the way the note itself is rendered (Obsidian's MarkdownRenderer on the note
  * Markdown model.ts made with the note writer's rules: citations, 和资料不同 strips, escapes), once for the old text and
@@ -75,7 +75,7 @@ function delOf(toks: readonly Tok[]): HTMLElement {
  * Puts the marks of old → new onto `next` (the new text's rendering), in place. `prev` is only read. Returns the diff
  * of the rendered texts (atoms as private-use characters).
  */
-export function markRendered(prev: HTMLElement, next: HTMLElement): DiffOp[] {
+function markRendered(prev: HTMLElement, next: HTMLElement): DiffOp[] {
   const atoms = new Map<string, string>();
   const a = tokens(prev, atoms), b = tokens(next, atoms);
   const ops = wordDiff(a.str, b.str);
@@ -151,7 +151,7 @@ function sameShown(prev: HTMLElement, next: HTMLElement): boolean {
  * The marked nodes of one paragraph from its two renderings (null: no such text): unmarked when they differ only in
  * whitespace; old struck + new added when a block cannot be marked inside; else marks on the new rendering's text.
  */
-export function markedNodes(prev: HTMLElement | null, next: HTMLElement | null, same: boolean): Node[] {
+function markedNodes(prev: HTMLElement | null, next: HTMLElement | null, same: boolean): Node[] {
   if (next === null) return prev === null ? [] : [wholeBlock("del", prev)];
   if (prev === null) return [wholeBlock("ins", next)];
   if (same || sameShown(prev, next)) return [...next.childNodes];

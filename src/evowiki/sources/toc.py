@@ -1,4 +1,4 @@
-"""Table of contents: parsed document -> sections (design §5 step 4, §9).
+"""Table of contents: parsed document -> sections (step 4).
 
 Order of attack: PDF bookmarks (depths checked against the section numbers), headings in the
 text (md / docx; one section per slide for pptx; for a PDF without bookmarks, its heading-like
@@ -7,7 +7,7 @@ model first), one LLM call over candidate lines of each page (PDF, > 3 pages), t
 groups. A section starts at a line of a page, so several can start on one page; its text keeps
 the 〔p.N〕 marks of the pages it covers.
 
-The LLM call (spec 2026-10-29-sources-verifiable-extraction §P0-2): the code finds the candidate
+The LLM call: the code finds the candidate
 lines — each page's first lines, its heading-like lines, the lines bookmark titles are on, and
 loose title lines (short, standing apart, not ending like a clause) — and the model only picks
 among them. The code then checks every pick against the line it names (the title must be that
@@ -31,7 +31,7 @@ from pydantic import BaseModel
 from evowiki.contracts.fence import fence
 from evowiki.goals.context import estimate_tokens
 from evowiki.goals.observe import JsonLLM
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.runtime.deadline import DeadlineExceeded
 from evowiki.runtime.llm_calls import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
 from evowiki.sources.config import (
@@ -41,6 +41,7 @@ from evowiki.sources.config import (
     PAGES_PER_FALLBACK_SECTION,
 )
 from evowiki.sources.models import ReadBy, SectionRow
+from evowiki.sources.parse_other import MarkdownFence, match_heading
 from evowiki.sources.parsed import PageText, ParsedDoc
 
 log = logging.getLogger(__name__)
@@ -49,8 +50,6 @@ TocMode = Literal["outline", "headings", "llm", "pages"]
 LLM_TOC_MIN_PAGES = 4          # "PDF longer than 3 pages"
 HEAD_LINES = 3                 # lines of each page shown to the model
 LEADING_TEXT_TITLE = "前面的内容"
-_HEADING = re.compile(r"^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$")
-_FENCE = re.compile(r"^\s*(```|~~~)")
 # a section number at the start of a title: 「3」「3.2」「3.2.1」 (its parts are its level) or 「第3章」
 _NUMBERED = re.compile(
     r"^\s*(?:(第\s*[0-9一二三四五六七八九十百零〇两]+\s*章)|(\d+(?:\.\d+)*))(?!\d)")
@@ -127,12 +126,9 @@ def _read_by(pages: Sequence[PageText]) -> ReadBy:
     return "none" if pages and all(p.read_by == "none" for p in pages) else "text"
 
 
-def _page_block(p: PageText) -> str:
-    return PAGE_MARK.format(n=p.page) + "\n" + p.text.strip()
-
-
-def _join_pages(pages: Sequence[PageText]) -> str:
-    return "\n\n".join(_page_block(p) for p in pages if p.read_by != "none" and p.text.strip())
+def _page_block(p: PageText, *, inline: bool = False) -> str:
+    text = p.text.strip("\r\n") if inline else p.text.strip()
+    return PAGE_MARK.format(n=p.page) + "\n" + text
 
 
 def _parent_ids(depths: Sequence[int], ids: Sequence[str]) -> list[str | None]:
@@ -287,6 +283,9 @@ def _checked_depths(entries: list[tuple[str, int, int]]
     flat = len({d for _, d, _ in entries}) == 1
     if not numbered:
         return entries, None, flat
+    offsets = Counter(d - n for d, n in numbered if d >= n)
+    if not flat and max(offsets.values(), default=0) * 2 >= len(numbered):
+        return entries, None, False
     off = sum(1 for d, n in numbered if d != n)
     if not (off * 2 > len(numbered) or (flat and len({n for _, n in numbered}) > 1)):
         return entries, None, False
@@ -305,16 +304,16 @@ def _headings(doc: ParsedDoc, source_id: str,
     gets page markers like any paged source."""
     multi = len(doc.pages) > 1
     secs: list[dict] = []      # title, depth, first, last, lines, marked (page of last marker)
-    in_code = False
+    code_fence = MarkdownFence()
     for p in doc.pages:
         if p.read_by == "none":
             continue
         for line in p.text.splitlines():
-            if _FENCE.match(line):
-                in_code = not in_code
-            m = None if in_code else _HEADING.match(line)
-            if m:
-                secs.append({"title": m.group(2).strip(), "depth": len(m.group(1)) - 1,
+            in_code = code_fence.feed(line)
+            parsed = None if in_code else match_heading(line)
+            if parsed is not None:
+                depth, title = parsed
+                secs.append({"title": title, "depth": depth,
                              "first": p.page, "last": p.page, "lines": [], "marked": None})
                 continue
             if not secs:
@@ -326,12 +325,15 @@ def _headings(doc: ParsedDoc, source_id: str,
                 s["marked"] = p.page
             s["lines"].append(line)
             s["last"] = p.page
+    # The localized preamble label can itself be a genuine user heading.
+    if all(s.get("lead") for s in secs):
+        return ()
     secs = [s for s in secs if not (s.get("lead") and not "".join(s["lines"]).strip())]
     ids = [new_id() for _ in secs]
     parents = _parent_ids([s["depth"] for s in secs], ids)
     rows: list[SectionRow] = []
     for i, s in enumerate(secs):
-        text = "\n".join(s["lines"]).strip()
+        text = "\n".join(s["lines"]).strip("\n")
         rows.append(SectionRow(
             section_id=ids[i], source_id=source_id, parent_id=parents[i], ord=i,
             depth=s["depth"], title=s["title"], page_from=s["first"] if multi else None,
@@ -590,7 +592,8 @@ def _fallback(doc: ParsedDoc, source_id: str, new_id: Callable[[], str]) -> Toc:
     for i in range(0, len(pages), size):
         group = pages[i:i + size]
         a, b = group[0].page, group[-1].page
-        text = _join_pages(group)
+        text = "\n\n".join(_page_block(p, inline=doc.headings_inline) for p in group
+                           if p.read_by != "none" and p.text.strip())
         rows.append(SectionRow(
             section_id=new_id(), source_id=source_id, parent_id=None, ord=len(rows), depth=0,
             title=f"第{a}页" if a == b else f"第{a}-{b}页", page_from=a, page_to=b, text=text,
@@ -743,7 +746,7 @@ def build_toc(doc: ParsedDoc, source_id: str, *, llm: JsonLLM | None,
                    None, diags)
     if doc.headings_inline:
         rows = _headings(doc, source_id, new_id)
-        if any(r.title != LEADING_TEXT_TITLE for r in rows):
+        if rows:
             return Toc(rows, "headings", None)
     if doc.layout_heads:
         return (_layout_toc(doc, source_id, heads, llm, new_id) if heads

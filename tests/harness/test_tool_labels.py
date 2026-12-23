@@ -1,5 +1,5 @@
-"""Harness rows in plain Chinese: no internal tool name reaches the change list (task 11b), and
-no internal identifier in any row kind phase 3b renders: H3, H8, H9, H10, H11, H12 (final fix I2)."""
+"""Harness rows in plain Chinese: no internal tool name reaches the change list, and
+no internal identifier in any row kind renders: H3, H8, H9, H10, H11, H12 (final fix I2)."""
 
 import re
 
@@ -57,7 +57,7 @@ def test_before_state_goes_to_the_tooltip():
     assert before_note(diff_to_json(PackDiff((KeyOp("H10.deep.write.tier", "good"),)), {})) == ""
 
 
-STEP = {"at": "deep.before_write", "kind": "delegate", "tier": "fast", "tools": ["read_page"],
+STEP = {"at": "deep.before_write", "kind": "delegate", "area": "background", "tools": ["read_page"],
         "instruction": "先读相关页面写摘要", "output_to": "context.notes", "max_tool_calls": 3}
 EXAMPLE = {"name": "拖拽排序", "use": "排列步骤时", "block": {"kind": "order"}}
 NAMES = {"fc_a": "判断方程式是否配平", "fc_p": "交互块渲染前规范化",
@@ -80,7 +80,7 @@ def _every_kind():
            (KeyOp("H9.assistant.before_answer", None), {"H9.assistant.before_answer": [STEP]}),
            (KeyOp("H11.deep.after_write", [STEP]), {})]
     for part in (["items"], ["exemplar"], ["items", "exemplar"], [], None):
-        out += [(KeyOp("H8.deep.spec.plan", part), {}), (KeyOp("H8.deep.spec.write", part), {})]
+        out += [(KeyOp("H8.deep.spec.write", part), {})]
     for name in ("H10.deep.plan.tier", "H10.deep.write.tier", "H10.assistant.turn.tier",
                  "H10.forge.code.tier"):
         for v, b in (("good", None), ("fast", "good"), ("deep", "fast"), (None, "deep")):

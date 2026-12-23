@@ -1,4 +1,4 @@
-"""/wiki/prompts: Prompt 设置 (plan 2026-10-21 参数 redesign, D1 / D3) — every model step's
+"""/wiki/prompts: Prompt 设置 (参数 redesign, D1 / D3) — every model step's
 guidance, the user's own wording for it, and back to the default. Each change is an undoable row
 of 最近改了什么 (`bot.prompts`)."""
 
@@ -9,10 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from evowiki.actions.ledger import ActionLedger
 from evowiki.bot import prompts
 from evowiki.contracts.prompt_steps import STEPS, Step
-from evowiki.harness.understand_format import format_note
 from evowiki.service.deps import Services, check_user, current_user, get_services
 from evowiki.service.prompt_defaults import default_texts
 from evowiki.store.harness import pack_reader
+from evowiki.teach.understand_format import format_note
 from evowiki.wikiapp.wiki_schemas import PromptIn, PromptStepOut
 
 router = APIRouter(prefix="/wiki/prompts")

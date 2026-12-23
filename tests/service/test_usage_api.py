@@ -1,4 +1,4 @@
-"""Usage API contract (plan rev 3.2 §9.4)."""
+"""Usage API contract."""
 from datetime import UTC, timedelta
 
 import pytest
@@ -13,7 +13,8 @@ from tests.service.conftest import H
 
 GROUP_KEYS = {"cost_usd", "input_tokens", "output_tokens", "calls", "replayed_calls",
               "unpriced_calls", "cache_read_tokens", "cache_write_tokens"}
-GROUPS = {"page", "assistant", "curator", "diagnostic", "review", "other", "proactive", "rsi"}
+GROUPS = {"page", "assistant", "planner", "vision", "curator", "diagnostic", "review",
+          "other", "proactive", "rsi"}
 
 
 @pytest.fixture
@@ -46,11 +47,11 @@ def test_usage_empty(usage_client):
 
 
 def test_usage_by_group_today_and_month(usage_client, services):
-    now = T0 + timedelta(days=3)  # 2026-10-04 09:00 UTC
+    now = T0 + timedelta(days=3)  # 09:00 UTC
     services.clock = FixedClock(now)
     page = Account(user_id="u1", group="page")
     PgUsageMeter(services.pool, clock=FixedClock(T0 - timedelta(hours=10)), tz=UTC).record(
-        page, "p", _u(4.0), replayed=False)  # 2026-09-30: previous month, never counted
+        page, "p", _u(4.0), replayed=False)  # previous month, never counted
     PgUsageMeter(services.pool, clock=FixedClock(now - timedelta(days=1)), tz=UTC).record(
         page, "p", _u(1.0), replayed=False)  # this month, not today
     meter = PgUsageMeter(services.pool, clock=FixedClock(now), tz=UTC)
@@ -100,12 +101,91 @@ def test_user_header_required(usage_client):
     assert usage_client.get("/usage").status_code == 422
 
 
-def test_budget_patch_preserves_internal_tiers(usage_client, services):
-    from evowiki.store.usage import chosen_tiers, update_settings
+def test_budget_patch_preserves_existing_db_tiers_column(usage_client, services):
+    from psycopg.types.json import Jsonb
 
     with services.pool.connection() as conn:
-        update_settings(conn, "u1", now=T0, tiers={"page": "fast"})
+        conn.execute(
+            "insert into usage_settings (user_id, tiers, updated_at) values (%s, %s, %s) "
+            "on conflict (user_id) do update set tiers = excluded.tiers",
+            ("u1", Jsonb({"page": "fast"}), T0),
+        )
     response = usage_client.patch("/usage/settings", headers=H("u1"), json={"daily_limit_usd": 2})
     assert response.status_code == 200 and "tiers" not in response.json()
     with services.pool.connection() as conn:
-        assert chosen_tiers(conn, "u1") == {"page": "fast"}
+        row = conn.execute("select tiers from usage_settings where user_id = %s", ("u1",)).fetchone()
+        assert row is not None and row["tiers"] == {"page": "fast"}
+
+
+@pytest.mark.parametrize("bad", [
+    {"daily_limit_usd": "$"},
+    {"daily_limit_usd": ""},
+    {"daily_limit_usd": "  "},
+    {"daily_limit_usd": "0"},
+    {"daily_limit_usd": -0.01},
+    {"monthly_limit_usd": -5},
+    {"daily_limit_usd": 10000.01},
+    {"daily_limit_usd": "NaN"},
+    {"monthly_limit_usd": "Infinity"},
+    {"daily_limit_usd": False},
+    {"daily_limit_usd": []},
+    {"daily_limit_usd": {}},
+    {"confirm_budget": "true"},
+    {"confirm_budget": None},
+])
+def test_malformed_patch_never_drops_existing_limits_or_legacy_tiers(usage_client, services, bad):
+    """Audit #37 backend: malformed input returns 422 and leaves existing limits and legacy tiers intact."""
+    from psycopg.types.json import Jsonb
+
+    from evowiki.store.usage import update_settings
+
+    with services.pool.connection() as conn:
+        update_settings(conn, "u1", now=T0, daily_limit_usd=5.0, monthly_limit_usd=25.0)
+        conn.execute("update usage_settings set tiers = %s where user_id = %s",
+                     (Jsonb({"page": "fast"}), "u1"))
+    r = usage_client.patch("/usage/settings", headers=H("u1"), json=bad)
+    assert r.status_code == 422, r.text
+    after = usage_client.get("/usage/settings", headers=H("u1")).json()
+    assert after["daily_limit_usd"] == 5.0 and after["monthly_limit_usd"] == 25.0
+    with services.pool.connection() as conn:
+        row = conn.execute("select tiers from usage_settings where user_id = %s", ("u1",)).fetchone()
+        assert row is not None and row["tiers"] == {"page": "fast"}
+
+
+def test_zero_explicit_null_and_empty_patch_semantics(usage_client, services):
+    """Audit #37 backend: 0 sets a $0 cap (never clears), explicit null clears only that field,
+    empty/confirm-only PATCH preserves limits, and raw NaN/Infinity JSON is rejected."""
+    import math
+
+    # Set initial limits
+    r = usage_client.patch("/usage/settings", headers=H("u1"),
+                           json={"daily_limit_usd": 3.5, "monthly_limit_usd": 40.0})
+    assert r.status_code == 200
+
+    # Zero cap (0 and -0.0) sets 0.0, does NOT clear to None
+    r = usage_client.patch("/usage/settings", headers=H("u1"), json={"daily_limit_usd": 0})
+    assert r.status_code == 200
+    assert r.json()["daily_limit_usd"] == 0.0 and r.json()["monthly_limit_usd"] == 40.0
+
+    r = usage_client.patch("/usage/settings",
+                           content='{"daily_limit_usd": -0.0}',
+                           headers={"Content-Type": "application/json", **H("u1")})
+    assert r.status_code == 200
+    assert r.json()["daily_limit_usd"] == 0.0 and not math.copysign(1.0, r.json()["daily_limit_usd"]) < 0
+
+    # Empty / confirm_budget-only PATCH preserves limits
+    r = usage_client.patch("/usage/settings", headers=H("u1"), json={"confirm_budget": True})
+    assert r.status_code == 200
+    assert r.json()["daily_limit_usd"] == 0.0 and r.json()["monthly_limit_usd"] == 40.0
+
+    # Explicit null clears only the specified field
+    r = usage_client.patch("/usage/settings", headers=H("u1"), json={"daily_limit_usd": None})
+    assert r.status_code == 200
+    assert r.json()["daily_limit_usd"] is None and r.json()["monthly_limit_usd"] == 40.0
+
+    # Raw JSON NaN / Infinity rejected with 422 without altering monthly_limit_usd
+    for raw in ('{"monthly_limit_usd": NaN}', '{"monthly_limit_usd": Infinity}'):
+        r = usage_client.patch("/usage/settings", content=raw,
+                               headers={"Content-Type": "application/json", **H("u1")})
+        assert r.status_code == 422, r.text
+    assert usage_client.get("/usage/settings", headers=H("u1")).json()["monthly_limit_usd"] == 40.0

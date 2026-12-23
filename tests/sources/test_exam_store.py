@@ -121,3 +121,44 @@ def test_an_items_locator_roundtrips(db):
     es.replace_items(db, "u1", "s1", [_item("i1", locator=loc), _item("i2", 1)], gen=1, now=NOW)
     a, b = es.items_of_source(db, "u1", "s1")
     assert a.locator == loc and b.locator is None
+
+
+def test_verify_item_for_submit_detects_version_change_revoke_and_delete(db):
+    es.replace_items(db, "u1", "s1", [_item("i1", stem="原题干")], gen=1, now=NOW)
+    got = es.get_item_with_version(db, "u1", "i1")
+    assert got is not None
+    _it, v1 = got
+    assert es.verify_item_for_submit(
+        db, "u1", "i1", expected_source_id="s1", expected_version=v1) == "ok"
+
+    # Replacing with a new generation changes the version token -> "changed"
+    es.replace_items(db, "u1", "s1", [_item("i1", stem="新题干")], gen=2, now=NOW)
+    assert es.verify_item_for_submit(
+        db, "u1", "i1", expected_source_id="s1", expected_version=v1) == "changed"
+    _, v2 = es.get_item_with_version(db, "u1", "i1")
+    assert v2 != v1
+    assert es.verify_item_for_submit(
+        db, "u1", "i1", expected_source_id="s1", expected_version=v2) == "ok"
+
+    # Revoking exam use -> "gone"
+    (use,) = [u for u in store.uses_of(db, "u1", "s1") if u["use"] == "exam"]
+    store.delete_use(db, "u1", use["use_id"])
+    assert es.verify_item_for_submit(
+        db, "u1", "i1", expected_source_id="s1", expected_version=v2) == "gone"
+
+    # Re-adding exam use restores "ok", soft-deleting source -> "gone"
+    store.add_use(db, "u1", "s1", "exam", now=NOW)
+    assert es.verify_item_for_submit(
+        db, "u1", "i1", expected_source_id="s1", expected_version=v2) == "ok"
+    store.soft_delete(db, "u1", "s1", NOW)
+    assert es.verify_item_for_submit(
+        db, "u1", "i1", expected_source_id="s1", expected_version=v2) == "gone"
+
+
+def test_items_for_nodes_populates_versions_from_same_row(db):
+    es.replace_items(db, "u1", "s1", [_item("i1", stem="原题干")], gen=1, now=NOW)
+    versions: dict[str, str] = {}
+    items = es.items_for_nodes(db, "u1", ["n1"], versions=versions)
+    assert [it.item_id for it in items] == ["i1"]
+    assert versions == {"i1": es.get_item_with_version(db, "u1", "i1")[1]}
+    assert versions["i1"].startswith("v1:")

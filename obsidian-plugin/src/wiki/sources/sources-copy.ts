@@ -40,6 +40,7 @@ export const SOURCES_COPY = {
   get blockedDemo() { return tr("wiki.sources.sources-copy.SOURCES_COPY.blockedDemo.31"); },
   saveCopyFailed: (name: string) => tr("wiki.sources.sources-copy.SOURCES_COPY.saveCopyFailed.32", { v0: name }),
   readFailed: (name: string) => tr("wiki.sources.sources-copy.SOURCES_COPY.readFailed.33", { v0: name }),
+  tooBig: (name: string) => tr("sources.tooBig", { v0: name }),
   unsupported: (name: string) => tr("wiki.sources.sources-copy.SOURCES_COPY.unsupported.34", { v0: name }),
 } as const;
 

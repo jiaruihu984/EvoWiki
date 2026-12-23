@@ -2,7 +2,7 @@
 import { AbortedError, ApiError, OfflineError } from "../api/errors";
 import { mergeOut, type TurnAttachment } from "./attachments";
 import { newActionCard, updateActionCard, type ActionCardState, type QuizState } from "./card-state";
-import type { AskEvent, AssistantEvent, ReplyData, DecisionStatus, ErrorCode, Observed, ProposalChange, ProposalDraft, ProposalStateOut, RatingChip, RatingOut, RatingValue, Source, ToolEffect } from "./types";
+import type { AskEvent, AssistantEvent, ReplyData, DecisionStatus, ErrorCode, Observed, ProposalChange, ProposalDraft, ProposalStateOut, RatingChip, RatingOut, RatingValue, Source, ToolEffect, VisualCard, VisualEvent } from "./types";
 import { checkBlock, CHECK_KIND, ROUGH_KIND, roughBlocks, type RoughState } from "./diag-cards";
 
 /** A selection carries its semantic kind independently of its displayed text. */
@@ -46,7 +46,7 @@ export function rowFields(e: { label?: string; group?: string; group_label?: str
   return { done: e.label ?? "", group: e.group ?? "", groupLabel: e.group_label ?? "", items: [...(e.items ?? [])], refs: [...(e.refs ?? [])] };
 }
 /** A restored card can also be `undone` (ProposalStateOut: accepted, then undone in the ledger). */
-export type CardStatus = "open" | "sending" | DecisionStatus | ProposalStateOut["status"] | "error";
+type CardStatus = "open" | "sending" | DecisionStatus | ProposalStateOut["status"] | "error";
 export interface ProposalCard {
   proposalId: string; draft: ProposalDraft; status: CardStatus; applied: string[]; error: TurnError | null;
   /** The decision's server detail ("" if none): for `failed`, the reason the page was not changed. */
@@ -65,17 +65,45 @@ export type TurnError =
   | { kind: "http"; status: number };
 /** The 👍 / 👎 on a finished answer as shown (set at the click; the server's reply, or the last good one on a failure, replaces it). */
 export interface Rating { value: RatingValue | null; chips: RatingChip[]; note: string }
-export const NO_RATING: Readonly<Rating> = { value: null, chips: [], note: "" };
+const NO_RATING: Readonly<Rating> = { value: null, chips: [], note: "" };
 /** A stored rating (MessageOut.rating / the POST reply) as the row shows it. */
 export function ratingOf(r: RatingOut | null | undefined): Rating {
   if (!r || r.value === null) return { ...NO_RATING, chips: [] };
   return { value: r.value, chips: r.value === "down" ? [...(r.chips ?? [])] : [], note: r.value === "down" ? r.note ?? "" : "" };
 }
+export interface VisualCardState {
+  visualId: string;
+  title: string;
+  block: Record<string, unknown>;
+  fallback: string;
+  pageId: string | null;
+  sectionId: string | null;
+  pageVersion?: string | null;
+  sectionVersion?: string | null;
+  status: "idle" | "inserting" | "inserted" | "error";
+  note: string;
+  actionId: string;
+}
+
+export function visualOf(v: Pick<VisualEvent | VisualCard, "visual_id" | "title" | "block" | "fallback" | "page_id" | "section_id">): VisualCardState {
+  return {
+    visualId: v.visual_id,
+    title: v.title,
+    block: v.block,
+    fallback: v.fallback ?? "",
+    pageId: v.page_id ?? null,
+    sectionId: v.section_id ?? null,
+    status: "idle",
+    note: "",
+    actionId: "",
+  };
+}
+
 export interface Turn {
   id: string; messageId: string; rev: number; question: string; quote: Quote | null;
   answer: string; tools: ToolLine[]; proposals: ProposalCard[]; observed: Observed | null;
-  /** The ledger rows and quizzes the turn's tools made (shown after the proposals, in this order). */
-  actions: ActionCardState[]; quizzes: QuizState[];
+  /** The ledger rows, interactive visual previews, and quizzes the turn's tools made. */
+  actions: ActionCardState[]; visuals: VisualCardState[]; quizzes: QuizState[];
   status: "streaming" | "done" | "error"; error: TurnError | null;
   /** The answer broke off: the text shown so far stays, marked as cut (an error with `interrupted`). */
   interrupted: boolean;
@@ -118,12 +146,10 @@ export interface Turn {
   learn?: LearnGoal;
   /** The message that starts this draft's diagnosis in the chat (sent as intent diagnose; GoalRun's host). */
   diagnose?: string;
-  /** 个性化's 待确认的记忆 · 处理: sent as intent resolve_memory_conflicts (the turn reads his open groups first). */
-  conflicts?: boolean;
   /** 标记为不会's 重新讲解这一节, sent as it was left: intent reteach_section (the turn loads the page-edit rule first). */
   reteach?: boolean;
-  /** A turn read back from the session: how its message was sent; live turns carry `learn` / `diagnose` / `conflicts`. */
-  intent?: "learn_goal" | "diagnose" | "resolve_memory_conflicts";
+  /** A turn read back from the session: how its message was sent; live turns carry `learn` / `diagnose`. */
+  intent?: "learn_goal" | "diagnose";
   /** His 摸底 grid sent with this message (MessageIn.reply_data: it answers the waiting ask_rough). */
   replyData?: ReplyData;
   /** Runs each time this turn's send ends (a 摸底 answer: its card says whether it went up). */
@@ -174,8 +200,6 @@ export function closeAsks(turns: Turn[], sent: Turn): void {
 
 /** The turn is 学点新的's 开始 (sent now, or read back from the session log with that intent). */
 export const fromLearn = (t: Pick<Turn, "learn" | "intent">): boolean => t.learn !== undefined || t.intent === "learn_goal";
-/** The turn is 待确认的记忆's 处理 (app.js startMemories: the chat opens on the assistant's first group, no bubble of his). */
-export const fromConflicts = (t: Pick<Turn, "conflicts" | "intent">): boolean => t.conflicts === true || t.intent === "resolve_memory_conflicts";
 
 /** The goal and background 学点新的's 开始 sends with its first message. */
 export interface LearnGoal { goal: string; background: string }
@@ -186,7 +210,7 @@ export function newMessageId(): string {
 
 export function newTurn(id: string, question: string, quote: Quote | null, attachments: TurnAttachment[] = []): Turn {
   return {
-    id, messageId: newMessageId(), rev: 0, question, quote, answer: "", tools: [], proposals: [], observed: null, actions: [], quizzes: [],
+    id, messageId: newMessageId(), rev: 0, question, quote, answer: "", tools: [], proposals: [], observed: null, actions: [], visuals: [], quizzes: [],
     status: "streaming", error: null, restored: null, interrupted: false, stopping: false, stopped: false, thinking: true, statusLine: "", statusSince: 0, sentAt: Date.now(), attachments,
     answerId: null, rating: { ...NO_RATING, chips: [] }, cardAt: null, asks: [], askAt: null,
   };
@@ -270,6 +294,10 @@ export function applyEvent(t: Turn, e: AssistantEvent): void {
       t.thinking = false;
       t.statusLine = "";
       break;
+    case "visual":
+      t.statusLine = "";
+      if (!t.visuals.some((v) => v.visualId === e.visual_id)) t.visuals.push(visualOf(e));
+      break;
     case "observed":
       t.observed = e;
       break;
@@ -310,6 +338,7 @@ export function resetForRetry(t: Turn): void {
   t.tools = [];
   t.proposals = [];
   t.actions = [];
+  t.visuals = [];
   t.quizzes = [];
   t.observed = null;
   t.answerId = null;
@@ -354,7 +383,7 @@ export function attachmentRefusal(e: unknown, hasAttachments: boolean): TurnErro
 
 export function canRetry(err: TurnError, savedReasoning?: string | null): boolean {
   switch (err.kind) {
-    case "event": return err.retryable || (err.code === "reasoning_unsupported" && savedReasoning != null);
+    case "event": return err.retryable || (err.code === "reasoning_unsupported" && savedReasoning != null) || err.code === "needs_vision";
     case "offline": case "broken": case "delivery_unknown": case "session_gone": case "busy": return true;
     case "http": return err.status >= 500;
     case "not_enabled": case "aborted": case "unknown_page": case "attachment": return false;

@@ -16,7 +16,7 @@ async function confirmedGoal(api: FakeGoalApi): Promise<{ draftId: string | null
   return { draftId: out.draft_id, mapId: out.map_id };
 }
 
-describe("the diagnosis asked in the chat (stage 3 T11)", () => {
+describe("the diagnosis asked in the chat", () => {
   it("a round with no question starts one diagnose turn, then reads the draft again and goes on", async () => {
     const api = new FakeGoalApi({ roundMs: 0, splitMs: 0 });
     const result = await confirmedGoal(api);
@@ -246,6 +246,20 @@ describe("a reloaded chat resumes where GET /wiki/progress has the goal (GoalRun
     run.dispose();
   });
 
+  it("he asks for a block: its question comes to the front, and says when another block's is still open; a reload stays quiet", async () => {
+    const api = closedGoal({ state: "expanded" }, null, stepOf({ kind: "diagnosis", region_id: "r1", draft_id: "dr1" }));
+    api.getDraft.mockImplementation(() => Promise.resolve({ ...DRAFT0, draft_id: "dr1", round: 1, questions: [], map: mapOf({ state: "expanded" }) } as GoalDraftOut));
+    const showDiagnosis = vi.fn(), diagnose = vi.fn(() => Promise.resolve(true));
+    const run = new GoalRun({ writes: new WritesClock(), api: api.as, writeFirstPage: () => Promise.resolve(), changed: () => {}, diagnose, showDiagnosis }, "g1", RESULT, false);
+    await Promise.all([run.restore(), run.resumeDiagnosis()]); await flush();
+    expect(showDiagnosis).not.toHaveBeenCalled();
+    await run.enterBlock("r1"); await flush();
+    await run.enterBlock("r2"); await flush();
+    expect(showDiagnosis.mock.calls).toEqual([[false], [true]]);
+    expect(api.enterRegion).not.toHaveBeenCalled();
+    run.dispose();
+  });
+
   it("a turn elsewhere moves nothing while the diagnosis stays open; its end moves the goal on", async () => {
     const open = { ...DRAFT0, draft_id: "dr0", round: 1, questions: [], map: mapOf({ state: "expanded" }) } as GoalDraftOut;
     const closed = { ...DRAFT0, map: mapOf({ state: "expanded" }) } as GoalDraftOut;
@@ -321,7 +335,7 @@ describe("a reloaded chat resumes where GET /wiki/progress has the goal (GoalRun
       const write = vi.fn(() => { api.getPath.mockResolvedValue(pathOf("pg9")); return Promise.resolve(); });
       const run = new GoalRun({ writes: new WritesClock(), api: api.as, writeFirstPage: write, changed: () => {} }, "g1", RESULT, false);
       await run.restore(); await flush();
-      expect(run.view()).toEqual({ kind: "failed", text: GOAL_RUN_COPY.notWritten });
+      expect(run.view()).toEqual({ kind: "failed", text: GOAL_RUN_COPY.pageNotWritten("水温和 pH") });
       expect(write).not.toHaveBeenCalled();
       run.retry(); await flush();
       expect(write).toHaveBeenCalledTimes(1);
@@ -466,7 +480,7 @@ describe("a first page whose write failed is not written (U1)", () => {
     const run = new GoalRun({ writes: new WritesClock(), api: api.as, writeFirstPage: write, changed: () => {} }, "g1", RESULT, false);
     await run.restore(); await flush();
     run.retry(); await flush();                                   // the never-written path: its first write fails
-    expect(run.view()).toEqual({ kind: "failed", text: GOAL_RUN_COPY.notWritten });
+    expect(run.view()).toEqual({ kind: "failed", text: GOAL_RUN_COPY.pageNotWritten("水温和 pH") });
     run.retry(); await flush();
     expect(write.mock.calls[1]![0]).toMatchObject({ pathId: null, pageId: "pg_made" });
     expect(run.view()).toEqual({ kind: "written", pageId: "pg_made", title: "水温和 pH" });
@@ -481,7 +495,7 @@ describe("a first page whose write failed is not written (U1)", () => {
     const write = vi.fn(() => Promise.resolve());
     const run = new GoalRun({ writes: new WritesClock(), api: api.as, writeFirstPage: write, changed: () => {} }, "g1", RESULT, false);
     await run.restore(); await vi.advanceTimersByTimeAsync(0);
-    expect(run.view()).toEqual({ kind: "failed", text: GOAL_RUN_COPY.notWritten });
+    expect(run.view()).toEqual({ kind: "failed", text: GOAL_RUN_COPY.pageNotWritten("水温和 pH") });
     writes.mockResolvedValue([out("writing", 1, 3)]);
     await vi.advanceTimersByTimeAsync(WRITING_POLL_MS);
     expect(run.view()).toMatchObject({ kind: "writing", pageId: "pg9", progress: { section: 1, of: 3 } });
@@ -518,7 +532,7 @@ describe("a first page whose write failed is not written (U1)", () => {
   });
 });
 
-describe("a block entered from the chat only shows its parts (spec 2026-10-28): the learner picks, the run goes on from the pick", () => {
+describe("a block entered from the chat only shows its parts: the learner picks, the run goes on from the pick", () => {
   it("a repeated request to learn the same point joins its enter and its first-page write", async () => {
     const api = new NestedGoalApi();
     const run = new GoalRun({ api, writeFirstPage: () => Promise.resolve(), changed: () => {} }, "g1", { draftId: null, mapId: NESTED_MAP }, true);
@@ -616,7 +630,7 @@ describe("a block entered from the chat only shows its parts (spec 2026-10-28): 
   });
 });
 
-describe("a 读懂 goal in the chat (reading-mode spec §5): 下一步 is the first unit not read, with the 先补 hint", () => {
+describe("a 读懂 goal in the chat: 下一步 is the first unit not read, with the 先补 hint", () => {
   it("after the opening diagnosis no block is entered: the card says which unit to read next, in 学点新的", async () => {
     const api = new ReadingGoalApi();
     const run = new GoalRun({ writes: new WritesClock(), api, writeFirstPage: () => Promise.resolve(), changed: () => {} }, "g1", { draftId: null, mapId: NESTED_MAP }, true);

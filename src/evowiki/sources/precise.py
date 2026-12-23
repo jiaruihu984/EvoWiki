@@ -1,8 +1,8 @@
 """One PDF page read from its image on demand: what read_source gets for a chat attachment's page
 with a picture (`SourceRow.image_pages`), and for `precise=true`.
 
-The read comes from a model that sees (`ClaudePages`), never from the local layout reader, which
-misreads these pages (t²/2 as t−1/2, live 2026-11-04). It is stored as a `PageRead` for later turns
+The read comes from a model that sees (`VisionPages`), never from the local layout reader, which
+misreads these pages (t²/2 as t−1/2, live). It is stored as a `PageRead` for later turns
 and for a later full import (`importer.read_pages` reuses it), and goes nowhere near the sections: a
 running turn's text does not change, and a stored read's `figure` stays False, so it never reroutes
 a later turn. Nothing raises for a page that cannot be read: it is None and the caller says so to
@@ -18,7 +18,7 @@ from psycopg_pool import ConnectionPool
 
 from evowiki.sources import store
 from evowiki.sources.importer import _Deleted, _generation_connection, page_images
-from evowiki.sources.models import PageRead
+from evowiki.sources.models import VISION_READ_BY, PageRead
 from evowiki.sources.parse_pptx import PICTURE_UNREAD, parse_pptx, slide_pictures
 from evowiki.sources.unreadable import PICTURE_AREA
 from evowiki.sources.vision import VisionReader, strip_markup
@@ -31,7 +31,7 @@ def read_precise(pool: ConnectionPool, reader: VisionReader | None, user_id: str
                  say: Callable[[Sequence[int]], None] | None = None) -> dict[int, str | None]:
     """page -> its text as read from its image; None when it could not be read. `say(pages)`
     before the reader looks at the pages that have to be read now, all at once (about 6 seconds a
-    page, live 2026-11-04: one after another a question that needs five pages waits half a minute)."""
+    page, live: one after another a question that needs five pages waits half a minute)."""
     empty: dict[int, str | None] = {p: None for p in pages}
     try:
         with _generation_connection(pool, user_id, source_id, None) as conn:
@@ -41,7 +41,7 @@ def read_precise(pool: ConnectionPool, reader: VisionReader | None, user_id: str
             reads = store.page_reads(conn, user_id, source_id)
     except _Deleted:
         return empty
-    seen = {p: r for p, r in reads.items() if r.by == "claude"}     # a local read does not count
+    seen = {p: r for p, r in reads.items() if r.by in VISION_READ_BY}     # a local read does not count
     out: dict[int, str | None] = {p: seen[p].text if p in seen else None for p in pages}
     # a read that came out empty stays empty: only pages never read go to the reader
     todo = [p for p in pages if p not in seen]
@@ -77,9 +77,10 @@ def read_precise(pool: ConnectionPool, reader: VisionReader | None, user_id: str
         if p in slide and text:
             words = slide[p].replace(PICTURE_UNREAD, "").strip()
             text = f"{words}\n\n图片里的内容：\n{text}".strip()
+        reader_by = reader.name if reader.name in VISION_READ_BY else "vision"
         try:
             with _generation_connection(pool, user_id, source_id, gen) as conn:
-                store.put_page_reads(conn, user_id, source_id, [PageRead(p, text, "claude", False)],
+                store.put_page_reads(conn, user_id, source_id, [PageRead(p, text, reader_by, False)],
                                      now())
         except _Deleted:
             log.info("source %s/%s changed during precise page %d read; discarded", user_id, source_id, p)

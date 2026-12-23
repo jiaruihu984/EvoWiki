@@ -1,4 +1,4 @@
-"""「不会」 is evidence in the one K calculation (user decision 2026-11-04): it reads gap at once, it comes
+"""「不会」 is evidence in the one K calculation: it reads gap at once, it comes
 back in review, one right answer is not mastery, several are, and it can be taken back exactly."""
 
 from datetime import UTC, datetime, timedelta

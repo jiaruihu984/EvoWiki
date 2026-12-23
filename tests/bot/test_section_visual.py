@@ -7,7 +7,8 @@ import pytest
 from evowiki.actions.ledger import ActionRefused
 from evowiki.agent.text_visuals import has_character_diagram
 from evowiki.agent.tools import ToolContext, ToolResult
-from evowiki.assistant.tools.actions import ActionDeps, build_action_tools
+from evowiki.assistant.tools.actions.common import ActionDeps
+from evowiki.assistant.tools.actions.registry import build_action_tools
 from evowiki.bot.diffs import Names
 from evowiki.bot.revise_schemas import revise_out
 from evowiki.bot.section_visual import VisualJob, compose_body
@@ -61,7 +62,7 @@ def test_the_visual_is_previewable_then_only_its_section_changes_and_undo_restor
     data, writer = compose(env)
     draft = RevisionDraft.model_validate(data)
     assert env.rec() == before
-    assert draft.scope == ("s2",) and "embedded-html" in draft.preview["s2"]
+    assert draft.scope == ("s2",) and "```evoui\nasset:" in draft.preview["s2"]
     inp, budget = writer.inputs[0]
     assert inp.scope == inp.required == ("s2",)
     assert budget.limit_usd == env.repo.load("u1").state.refine.per_page_limit_usd
@@ -69,14 +70,14 @@ def test_the_visual_is_previewable_then_only_its_section_changes_and_undo_restor
     names = Names(env.repo.load("u1").state)
     preview = revise_out(row, names, {})
     assert [s.section_id for s in preview.sections] == ["s2"]
-    assert "embedded-html" in preview.sections[0].new_body and preview.unchanged == 2
+    assert "```evoui\nasset:" in preview.sections[0].new_body and preview.unchanged == 2
     applied = env.ledger.approve("u1", row.action_id)
     assert applied.status == "executed"
     after = env.rec()
     for sid in ("s1", "s3"):
         assert after.page.texts[sid] == before.page.texts[sid]
     assert after.page.outline.sections == before.page.outline.sections
-    assert "embedded-html" in after.page.texts["s2"].body
+    assert "```evoui\nasset:" in after.page.texts["s2"].body
     assert env.ledger.undo("u1", row.action_id).status == "undone"
     assert env.rec().page == before.page
 
@@ -100,14 +101,16 @@ def test_the_revision_asset_is_readable_over_http_before_approval(service_fixtur
     row = env.propose(draft=draft)
     service_fixture.deep = SimpleNamespace(assets=env.ex._assets)
     client = TestClient(create_app(service_fixture), base_url="http://127.0.0.1")
-    asset_id = re.search(r"src: assets/([^\s.]+)\.html", draft.preview["s2"])[1]
+    asset_match = re.search(r"```evoui\nasset:\s*(\S+)", draft.preview["s2"])
+    assert asset_match is not None, draft.preview["s2"]
+    asset_id = asset_match.group(1)
     headers = {"X-EvoWiki-User": "u1"}
     meta = client.get(f"/wiki/assets/{asset_id}/meta", headers=headers)
     picture = client.get(f"/wiki/assets/{asset_id}", headers=headers)
     assert meta.status_code == picture.status_code == 200
     assert "看三个数的平衡" in picture.text
     assert env.ledger.get("u1", row.action_id).status == "proposed"
-    assert "embedded-html" not in env.rec().page.texts["s2"].body
+    assert "```evoui\nasset:" not in env.rec().page.texts["s2"].body
 
 
 def test_the_real_page_writer_searches_places_and_previews_a_picture_without_changing_the_page(env):
@@ -181,14 +184,169 @@ def test_replaying_the_durable_visual_job_does_not_repeat_model_or_image_calls(d
     assert len(script.served) == calls
 
 
-def test_a_stale_draft_is_not_proposed(env):
-    def change():
+def test_a_stale_target_section_draft_is_not_proposed_while_unrelated_section_change_stays_valid(env):
+    def change_unrelated():
         rec = env.rec()
-        text = rec.page.texts["s1"].model_copy(update={"body": "刚改过正文"})
+        text = rec.page.texts["s1"].model_copy(update={"body": "无关段落刚改过正文"})
         page = rec.page.model_copy(update={"texts": {**rec.page.texts, "s1": text}})
         env.save(rec.model_copy(update={"page": page}))
+
+    data, _ = compose(env, Writer(mutate=change_unrelated))
+    assert RevisionDraft.model_validate(data).scope == ("s2",)
+
+    def change_target():
+        rec = env.rec()
+        text = rec.page.texts["s2"].model_copy(update={"body": "目标段落刚改过正文"})
+        page = rec.page.model_copy(update={"texts": {**rec.page.texts, "s2": text}})
+        env.save(rec.model_copy(update={"page": page}))
+
     with pytest.raises(ActionRefused, match="已被修改"):
-        compose(env, Writer(mutate=change))
+        compose(env, Writer(mutate=change_target))
+
+
+def test_scoped_visual_preview_and_execute_agree_across_unrelated_and_target_changes(env):
+    """single-section visual on s2 keeps valid draft when s1 changes/locks,
+    and rejects consistently in BOTH preview and execute when s2 changes/locks or page is trashed."""
+    from evowiki.actions.ledger import STALE_DETAIL
+    from evowiki.wikiapp.events import PagesTrashed, WikiEvent
+    from evowiki.wikiapp.page import set_pin
+    from evowiki.wikiapp.repo import Commit
+
+    # (a) Modifying unrelated s1 keeps draft valid in both preview and execute.
+    data_a, _ = compose(env)
+    row_a = env.propose(draft=RevisionDraft.model_validate(data_a), key="vis:mod-s1")
+    rec = env.rec()
+    s1_edited = rec.page.texts["s1"].model_copy(update={"body": "s1 新正文"})
+    env.save(rec.model_copy(update={"page": rec.page.model_copy(update={"texts": {**rec.page.texts, "s1": s1_edited}})}))
+    preview_a = revise_out(row_a, Names(env.repo.load("u1").state), {})
+    assert preview_a is not None and not preview_a.stale
+    done_a = env.ledger.approve("u1", row_a.action_id)
+    assert done_a.status == "executed"
+    assert env.rec().page.texts["s1"].body == "s1 新正文"
+    assert "```evoui\nasset:" in env.rec().page.texts["s2"].body
+    assert env.ledger.undo("u1", row_a.action_id).status == "undone"
+
+    # (b) Modifying target s2 marks preview stale and refuses execute.
+    data_b, _ = compose(env)
+    row_b = env.propose(draft=RevisionDraft.model_validate(data_b), key="vis:mod-s2")
+    rec = env.rec()
+    s2_edited = rec.page.texts["s2"].model_copy(update={"body": "s2 被改过了"})
+    env.save(rec.model_copy(update={"page": rec.page.model_copy(update={"texts": {**rec.page.texts, "s2": s2_edited}})}))
+    preview_b = revise_out(row_b, Names(env.repo.load("u1").state), {})
+    assert preview_b is not None and preview_b.stale
+    failed_b = env.ledger.approve("u1", row_b.action_id)
+    assert (failed_b.status, failed_b.detail) == ("failed", STALE_DETAIL)
+    assert env.rec().page.texts["s2"].body == "s2 被改过了"
+
+    # (c) Locking unrelated s1 keeps draft valid in both preview and execute.
+    data_c, _ = compose(env)
+    row_c = env.propose(draft=RevisionDraft.model_validate(data_c), key="vis:lock-s1")
+    set_pin(env.repo, "u1", "pg1", "s1", True, now=NOW, new_id=new_id)
+    preview_c = revise_out(row_c, Names(env.repo.load("u1").state), {})
+    assert preview_c is not None and not preview_c.stale
+    done_c = env.ledger.approve("u1", row_c.action_id)
+    assert done_c.status == "executed"
+    assert env.rec().page.state("s1").pinned
+    assert "```evoui\nasset:" in env.rec().page.texts["s2"].body
+    assert env.ledger.undo("u1", row_c.action_id).status == "undone"
+
+    # (d) Locking target s2 marks preview stale and refuses execute — never packages no-op as executed.
+    data_d, _ = compose(env)
+    row_d = env.propose(draft=RevisionDraft.model_validate(data_d), key="vis:lock-s2")
+    set_pin(env.repo, "u1", "pg1", "s2", True, now=NOW, new_id=new_id)
+    body_before_d = env.rec().page.texts["s2"].body
+    preview_d = revise_out(row_d, Names(env.repo.load("u1").state), {})
+    assert preview_d is not None and preview_d.stale
+    failed_d = env.ledger.approve("u1", row_d.action_id)
+    assert failed_d.status == "failed"
+    assert env.rec().page.texts["s2"].body == body_before_d
+    set_pin(env.repo, "u1", "pg1", "s2", False, now=NOW, new_id=new_id)
+
+    # (e) Trashing the whole page marks preview stale and refuses execute, keeping body intact.
+    data_e, _ = compose(env)
+    row_e = env.propose(draft=RevisionDraft.model_validate(data_e), key="vis:trash-page")
+    body_before_e = env.rec().page.texts["s2"].body
+    env.repo.commit(env.repo.load("u1"), Commit(wiki=[WikiEvent(
+        event_id=new_id("wev"), ts=NOW, body=PagesTrashed(page_ids=("pg1",), trashed=True))]))
+    preview_e = revise_out(row_e, Names(env.repo.load("u1").state), {})
+    assert preview_e is not None and preview_e.stale
+    failed_e = env.ledger.approve("u1", row_e.action_id)
+    assert failed_e.status == "failed"
+    assert "pg1" in env.repo.load("u1").state.trashed_pages
+    assert env.rec().page.texts["s2"].body == body_before_e
+
+
+def test_scoped_visual_preserves_reorder_mark_and_undo_only_undoes_visual(env):
+    """confirming a single-section visual must NOT clear whole-page reorder_marks."""
+    from evowiki.wikiapp.events import PageMarkedStale, WikiEvent, WriteMark
+    from evowiki.wikiapp.repo import Commit
+
+    rec = env.rec().model_copy(update={
+        "written": WriteMark(job_id="org:1", at=NOW, model="m", sections=("s1", "s2", "s3"), kind="page"),
+    })
+    env.save(rec)
+    env.repo.commit(env.repo.load("u1"), Commit(wiki=[WikiEvent(
+        event_id=new_id("wev"), ts=NOW, body=PageMarkedStale(page_id="pg1", job_id="org:1"))]))
+    assert "pg1" in env.repo.load("u1").state.reorder_marks
+
+    before = env.rec()
+    data, _ = compose(env)
+    row = env.propose(draft=RevisionDraft.model_validate(data), key="vis:reorder-mark")
+    applied = env.ledger.approve("u1", row.action_id)
+    assert applied.status == "executed"
+    assert env.rec().written.kind == "revise"
+    assert "pg1" in env.repo.load("u1").state.reorder_marks
+    assert env.repo.load("u1").state.reorder_marks["pg1"].job_id == "org:1"
+
+    undone = env.ledger.undo("u1", row.action_id)
+    assert undone.status == "undone"
+    assert env.rec().page == before.page
+    assert "pg1" in env.repo.load("u1").state.reorder_marks
+
+
+def test_scoped_visual_preserves_citation_fingerprints_and_freshness_prompt(env):
+    """adding a visual to s2 must preserve citation fingerprints so later OCR edits
+    still trigger source freshness marks."""
+    from evowiki.sources import store as source_store
+    from evowiki.sources.fingerprints import PageSource, SourceTextFingerprint, digest
+    from evowiki.wikiapp.source_freshness import changed_titles, mark_changed
+    from tests.sources.test_store import _sec, _src
+
+    old_s1 = "第一段引用的原始文字。"
+    old_s2 = "均值引用的原始文字。"
+    with env.pool.connection() as conn:
+        source_store.insert_source(conn, _src("s1", title="线性代数讲义", status="ready"),
+                                   b"pdf", "application/pdf")
+        source_store.replace_sections(conn, "u1", "s1", [
+            _sec("sec_1", 0, text=old_s1),
+            _sec("sec_2", 1, text=old_s2),
+        ])
+    fp1 = SourceTextFingerprint(section_id="sec_1", kind="text", digest=digest(old_s1), sections=("s1",))
+    fp2 = SourceTextFingerprint(section_id="sec_2", kind="text", digest=digest(old_s2), sections=("s2",))
+    rec = env.rec().model_copy(update={
+        "sources": (PageSource(source_id="s1", title="线性代数讲义", page_offset=0,
+                               fingerprints=(fp1, fp2)),),
+    })
+    env.save(rec)
+
+    data, _ = compose(env)
+    draft = RevisionDraft.model_validate(data)
+    assert any(fp.section_id == "sec_2" for s in draft.sources for fp in s.fingerprints)
+    row = env.propose(draft=draft, key="vis:fingerprints")
+    assert env.ledger.approve("u1", row.action_id).status == "executed"
+
+    after = env.rec()
+    fps = {fp.section_id: fp for s in after.sources for fp in s.fingerprints}
+    assert "sec_1" in fps and "s1" in fps["sec_1"].sections
+    assert "sec_2" in fps and "s2" in fps["sec_2"].sections
+
+    # Modify the cited OCR text for sec_2 and verify freshness prompt still triggers.
+    updated_sections = [
+        _sec("sec_1", 0, text=old_s1),
+        _sec("sec_2", 1, text="均值引用的更正后文字。"),
+    ]
+    marked = mark_changed(after, "s1", updated_sections, changed=["sec_2"], title="线性代数讲义")
+    assert changed_titles(marked) == ["线性代数讲义"]
 
 
 def test_retrying_a_visual_draft_keeps_the_illustration_request_instead_of_revising_from_materials(env, monkeypatch):

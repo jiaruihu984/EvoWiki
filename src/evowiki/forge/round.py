@@ -1,5 +1,4 @@
-"""One forge round: the forge's own improver loop until harness 3b supplies the real gate (plan
-2026-10-22 P2 T9; design §6.1, §7).
+"""One forge round: the forge's own improver loop until harness 3b supplies the real gate.
 
 detected repeated work (detect.py, AWM / ASI) → requests minus duplicates (Voyager: reuse an
 existing tool rather than forge a near-duplicate) → `propose` each (origin "round"; every

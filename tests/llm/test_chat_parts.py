@@ -10,16 +10,13 @@ from evowiki.llm.chat import (
     TextPart,
     ToolCall,
     chat_input_hash,
-    has_images,
 )
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import AttemptLog, CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
-from evowiki.llm.providers import (
-    anthropic_messages,
-    cache_marked_messages,
-    deepseek_messages,
-)
+from evowiki.llm.providers.anthropic import anthropic_messages
+from evowiki.llm.providers.openai_family import deepseek_messages
+from evowiki.llm.providers.registry import cache_marked_messages
 from evowiki.llm.scripted import ScriptedChatProvider
 from evowiki.llm.usage import Account
 
@@ -94,7 +91,6 @@ def test_deepseek_doc_is_text():
 
 def test_deepseek_rejects_images():
     r = req(doc(), img())
-    assert has_images(r) and not has_images(req(doc()))
     with pytest.raises(ImagesNotSupported):
         deepseek_messages(r)
 

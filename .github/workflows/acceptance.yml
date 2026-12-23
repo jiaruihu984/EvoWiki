@@ -5,7 +5,7 @@
 #
 # ubuntu-latest, not Windows: tests/pg.py takes a disposable server from EVOWIKI_TEST_DATABASE_URL, so a
 # pgvector service container replaces the long-lived local cluster (its WMI start and pixeltable-pgserver
-# binaries are Windows-machine concerns). Python comes from .python-version: `requires-python` alone would
+# binaries are Windows-machine concerns). Python comes from.python-version: `requires-python` alone would
 # take the newest CPython, which the locked wheels (onnxruntime) may not cover yet.
 name: acceptance
 
@@ -78,11 +78,20 @@ jobs:
       - name: Acceptance checks
         run: >-
           uv run pytest tests/acceptance tests/service/test_learning_review_journey.py
-          tests/llm_cases/test_inventory.py tests/llm_cases/test_live_inventory.py
+          tests/llm_cases/test_inventory.py
           -p no:cacheprovider -rA --tb=short
           --log-level=WARNING --allow-hosts=127.0.0.1
       - name: Plugin lint
         run: npm run lint --prefix obsidian-plugin
+      # A manual run (workflow_dispatch) is the full frontend gate; push / PR runs keep the fast lint above.
+      - name: Plugin full checks
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: obsidian-plugin
+        run: |
+          npm run typecheck
+          npx eslint -c eslint.store.config.mjs src
+          npm test
+          npm run build
       - name: Audit regression checks
         run: >-
           uv run pytest

@@ -1,9 +1,9 @@
-"""Artifacts and their lineage (migration 0091; RSI observability plan 2026-10-29 §5 1b, ruling 3).
+"""Artifacts and their lineage (migration 0091; 1b).
 
 An artifact is one saved content version: `(kind, ref, version_key)` of one user. Its id is derived
 from those four (`artifact_id`), so whoever shows a version can name it without a lookup — a page
 view puts the id of each section it shows on the section, the client sends that id back with its
-feedback (ruling 3: the version the user was shown, never the version current at submit time).
+feedback (the version the user was shown, never the version current at submit time).
 
 Rows are written only at save points, in the save's own transaction where it has one
 (`wikiapp.lineage` from a wiki commit; material summaries / glossary; compaction entries). A
@@ -22,10 +22,9 @@ import hashlib
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any
 
 import psycopg
-from psycopg_pool import ConnectionPool
 
 from evowiki.store.db import fetch_all
 
@@ -132,33 +131,6 @@ def artifacts_of(conn: psycopg.Connection, user_id: str,
     return {r["artifact_id"]: r for r in rows}
 
 
-def parents_of(conn: psycopg.Connection, user_id: str,
-               child_id: str) -> list[tuple[str, str]]:
-    """(parent_id, role) of one artifact of the user, in a stable order."""
-    rows = fetch_all(conn, "select d.parent_id, d.role from artifact_dependency d "
-                           "join artifact a on a.artifact_id = d.child_id "
-                           "where a.user_id = %s and d.child_id = %s "
-                           "order by d.role, d.parent_id", (user_id, child_id))
-    return [(r["parent_id"], r["role"]) for r in rows]
-
-
-class ArtifactSink(Protocol):
-    """Registers lineage at a save point that has no transaction of its own to share."""
-
-    def put(self, lin: Lineage) -> None: ...
-
-
-class PgArtifacts:
-    def __init__(self, pool: ConnectionPool):
-        self.pool = pool
-
-    def put(self, lin: Lineage) -> None:
-        if not lin:
-            return
-        with self.pool.connection() as conn, conn.transaction():
-            put_lineage(conn, lin)
-
-
 class MemoryArtifacts:
     """In-memory twin (tests, MemoryRepo): same first-producer-wins rule."""
 
@@ -187,9 +159,6 @@ class MemoryArtifacts:
     def parents(self, child_id: str) -> list[tuple[str, str]]:
         return sorted(((d.parent_id, d.role) for d in self.deps if d.child_id == child_id),
                       key=lambda x: (x[1], x[0]))
-
-
-NO_ARTIFACTS: ArtifactSink = type("_NoArtifacts", (), {"put": lambda self, lin: None})()
 
 
 def merge(parts: Iterable[Lineage]) -> Lineage:

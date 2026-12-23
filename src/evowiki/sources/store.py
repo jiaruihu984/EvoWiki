@@ -97,6 +97,22 @@ def get_source(conn: psycopg.Connection, user_id: str, source_id: str) -> Source
     return None if r is None else _source(r)
 
 
+def get_sources(conn: psycopg.Connection, user_id: str,
+                source_ids: Sequence[str], *,
+                include_deleted: bool = False) -> dict[str, SourceRow]:
+    """Batch lookup of this user's sources by id (missing, foreign, and — unless
+    `include_deleted=True` — soft-deleted sources are omitted)."""
+    ids = list(dict.fromkeys(source_ids))
+    if not ids:
+        return {}
+    deleted = "" if include_deleted else " and deleted_at is null"
+    rows = fetch_all(
+        conn, f"select {_SOURCE_COLS} from source "
+              f"where user_id = %s and source_id = any(%s){deleted}",
+        (user_id, ids))
+    return {r["source_id"]: _source(r) for r in rows}
+
+
 def list_sources(conn: psycopg.Connection, user_id: str) -> list[SourceRow]:
     return [_source(r) for r in fetch_all(
         conn, f"select {_SOURCE_COLS} from source where user_id = %s and deleted_at is null "
@@ -394,7 +410,8 @@ def auto_title(conn: psycopg.Connection, user_id: str, source_id: str, title: st
     return None if r is None else r["was"]
 
 
-def soft_delete(conn: psycopg.Connection, user_id: str, source_id: str, now: datetime) -> bool:
+def soft_delete(conn: psycopg.Connection, user_id: str, source_id: str, now: datetime, *,
+                counts: dict[str, int] | None = None) -> bool:
     """Delete the original, sections and chunks; the source row and its title stay."""
     cur = conn.execute(
         "update source set deleted_at = %s, updated_at = %s "
@@ -402,11 +419,24 @@ def soft_delete(conn: psycopg.Connection, user_id: str, source_id: str, now: dat
         (now, now, source_id, user_id))
     if cur.rowcount == 0:
         return False
-    _drop_content(conn, source_id)
+    _drop_content(conn, user_id, source_id, now, counts)
     return True
 
 
-def _drop_content(conn: psycopg.Connection, source_id: str) -> None:
+def _drop_content(conn: psycopg.Connection, user_id: str, source_id: str, now: datetime,
+                  counts: dict[str, int] | None = None) -> None:
+    from evowiki.sources.vision_pages import evict_source_in
+
+    evict_source_in(conn, user_id, source_id, now)
+    marks = conn.execute(
+        "delete from source_item_mark where user_id = %s and (source_id = %s or "
+        "(source_id is null and item_id in (select item_id from source_item where user_id = %s and source_id = %s)))",
+        (user_id, source_id, user_id, source_id),
+    )
+    items = conn.execute("delete from source_item where user_id = %s and source_id = %s", (user_id, source_id))
+    if counts is not None:
+        counts["source_item_mark"] = counts.get("source_item_mark", 0) + marks.rowcount
+        counts["source_item"] = counts.get("source_item", 0) + items.rowcount
     conn.execute("delete from source_file where source_id = %s", (source_id,))
     conn.execute("delete from source_section where source_id = %s", (source_id,))  # chunks cascade
     conn.execute("delete from source_page_read where source_id = %s", (source_id,))
@@ -531,12 +561,13 @@ def put_page_reads(conn: psycopg.Connection, user_id: str, source_id: str,
 
 
 def page_reads(conn: psycopg.Connection, user_id: str, source_id: str) -> dict[int, PageRead]:
-    """One entry per page; when both readers read it, the claude read wins."""
+    """One entry per page; explicit precedence is vision > claude > local."""
     out: dict[int, PageRead] = {}
     for r in fetch_all(
             conn, "select page, text, by, figure from source_page_read "
-                  "where source_id = %s and user_id = %s order by page, by", (source_id, user_id)):
-        # `by` sorts claude before local; keep the first row of each page
+                  "where source_id = %s and user_id = %s "
+                  "order by page, case by when 'vision' then 0 when 'claude' then 1 "
+                  "when 'local' then 2 else 3 end", (source_id, user_id)):
         out.setdefault(r["page"], PageRead(r["page"], r["text"], r["by"], r["figure"]))
     return out
 
@@ -566,7 +597,7 @@ def stale_ask_only(conn: psycopg.Connection, *, before: datetime,
 def soft_delete_stale_ask(conn: psycopg.Connection, user_id: str, source_id: str, *,
                           before: datetime, now: datetime) -> bool:
     """`soft_delete`, only if the source still is what `stale_ask_only` found, judged now in the
-    caller's transaction: a use or link added since the scan keeps it (D18). The row is locked
+    caller's transaction: a use or link added since the scan keeps it. The row is locked
     first, so a use being recorded (`add_use` locks the row too) has committed and the
     conditional update - a new statement, a new snapshot - sees it, or waits for this delete
     and then finds the source gone."""
@@ -579,14 +610,14 @@ def soft_delete_stale_ask(conn: psycopg.Connection, user_id: str, source_id: str
         (now, now, source_id, user_id, before))
     if cur.rowcount == 0:
         return False
-    _drop_content(conn, source_id)
+    _drop_content(conn, user_id, source_id, now)
     return True
 
 
 # the cleanup's rule over `source s` (one parameter: the cutoff)
 _STALE_ASK = ("s.deleted_at is null "
-              "and (select max(u.created_at) from source_use u "
-              "where u.source_id = s.source_id) < %s "
+              "and coalesce((select max(u.created_at) from source_use u "
+              "where u.source_id = s.source_id), case when s.origin = 'chat_temp' then s.created_at end) < %s "
               "and not exists (select 1 from source_use u where u.source_id = s.source_id "
               "and u.use <> 'ask') "
               "and not exists (select 1 from source_link l join source_section t "

@@ -1,4 +1,4 @@
-"""The diagnosis in the chat (stage 3 T11, design B6.1): code picks what to ask, the assistant writes
+"""The diagnosis in the chat (design B6.1): code picks what to ask, the assistant writes
 the question, his answer is recorded on the cell code picked.
 
 - The open pick of a diagnosis draft (`next_line`, in ask_rough's and ask_check's results): the node, the item kind and
@@ -17,6 +17,7 @@ the question, his answer is recorded on the cell code picked.
 Both are core contracts (RSI constraint 1): no Skill text, tool description or harness key moves
 the cell, the strength or what is recorded."""
 
+import logging
 from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any, Literal
@@ -42,19 +43,29 @@ INTENT_ZH = {"self_report": "自评（问他学没学过）", "goal_use": "小�
              "mastery": "小测（只有真正学会这一块才答得对）"}
 
 
-def start_line(repo: Repo, user_id: str, map_id: str | None, now: datetime) -> str:
+def start_line(repo: Repo, user_id: str, map_id: str | None, now: datetime, draft_id: str | None = None) -> str:
     """The diagnosis's last tool result names where he starts: the step /wiki/progress gives this goal
-    (`progress.goal_step`), so the chat line, 今天 and the row 学点新的 highlights say the same. No map, or nothing left: a plain line."""
+    (`progress.goal_step`), so the chat line, 今天 and the row 学点新的 highlights say the same. No map, or nothing left: a plain line.
+    `draft_id`: a block's own diagnosis (he clicked 开始学习 on it): that block is the one opened next, whatever comes first on the map."""
     from evowiki.wikiapp.progress import goal_step
     snap = repo.load(user_id)
     m = snap.state.maps.get(map_id) if map_id else None
     if m is None:
         return "用一句话告诉他接下来从哪里开始。"
+    draft = snap.state.drafts.get(draft_id) if draft_id else None
+    if draft is not None and draft.region_id is not None and (node := m.node(draft.region_id)) is not None:
+        return f"接下来从「{node.name}」开始：用一句话告诉他从「{node.name}」开始，不要说页面已经在写。"
     step = goal_step(snap.state, snap.kview(now), m.map_id)
     if step.kind == "none":
         return "每一块都不用再学了：用一句话告诉他这个目标已经学完，想再看哪一块可以在左侧点开始学习。不要说接下来从哪一块开始。"
     name = step.title or step.region_name
     return f"接下来从「{name}」开始：用一句话告诉他从「{name}」开始，不要说页面已经在写。"
+
+
+log = logging.getLogger(__name__)
+# his last answer is saved, the path is not: the same draft is finished later, nothing is asked again
+NOT_PLANNED = ("他的回答已记下，摸底答完了，但学习路径这次没排成（模型调用失败）。不要再问他摸底的题；"
+               "调 skip_diagnosis（draft_id：{draft}）再排一次，还不行就告诉他稍后再试。")
 
 
 def _draft_of(pick_id: str) -> str:
@@ -83,7 +94,7 @@ def pick_text(pick: CheckPick) -> str:
         lines.append("它包含：" + "、".join(f"{m} {n}" for m, n in pick.members))
     if pick.cell:
         _, aspect = split_cell(pick.cell)
-        lines.append(f"测的方面：{ASPECT_ZH[aspect]}（格子 {pick.cell}）")
+        lines.append(f"测的方面：{ASPECT_ZH[aspect]}")      # no cell id: it is not an argument, and the model copied it in
     return "\n".join(lines)
 
 
@@ -103,6 +114,19 @@ class QuizCheck(ItemArg):
         "每个错误选项对应的错误想法，简短写明（约 80 字以内）；正确选项留空，未知可留空"))
     presupposes: list[str] = Field(default_factory=list, max_length=20,
                                    description="区域掌握题：答对它必须会的成员 id（可以为空）")
+
+
+def aligned_misconceptions(quiz: QuizCheck) -> tuple[str, ...]:
+    """`quiz.misconceptions` one per option: a model often lists only the wrong options' ideas
+    (one fewer than the options), so an empty entry is inserted at the right option's index.
+    ValueError (the tool error's text) for any other count."""
+    ideas = tuple(quiz.misconceptions)
+    n = len(quiz.options)
+    if len(ideas) == n - 1 and 0 <= quiz.answer < n:
+        ideas = (*ideas[:quiz.answer], "", *ideas[quiz.answer:])
+    if len(ideas) != n:
+        raise ValueError(f"misconceptions 要与 {n} 个选项一一对应（正确选项留空），现在是 {len(quiz.misconceptions)} 条")
+    return ideas
 
 
 class SelfCheck(BaseModel):
@@ -193,9 +217,10 @@ class AskCheckTool:
         try:
             item = checked_item(cell, a.quiz)
             if a.quiz.misconceptions:
+                ideas_in = aligned_misconceptions(a.quiz)
                 # The shared grader normalizes and shuffles options; attach metadata by option.
                 ideas = dict(zip((" ".join(o.split()) for o in a.quiz.options),
-                                 a.quiz.misconceptions, strict=True))
+                                 ideas_in, strict=True))
                 item = CheckItem.model_validate({**item.model_dump(), "misconceptions":
                                                  tuple(ideas[o] for o in item.options)})
         except ItemRefused as exc:
@@ -243,10 +268,15 @@ class AskCheckTool:
             pick = self._pick(a, ctx)
             q = self._question(a, pick)
         except ValueError as exc:            # the pick closed while he was asked: nothing recorded
-            return fail(str(exc))
+            said = reply.text.strip()
+            return fail(f"他说的是：「{said}」。{exc}。如果他在问别的问题，请直接回应他。" if said else str(exc))
         if not reply.text.strip():
             return ToolResult(content=NO_REPLY, summary=q.stem[:200])
         choice = self._choice(q, reply)
+        if choice is None and q.kind == "quiz":       # the composer says 回答上面的问题: a typed answer counts as the option it names
+            from evowiki.assistant.tools.rough import read_choice
+            n = read_choice(self._gateway(ctx.user_id), ctx.user_id, q.stem, (*q.options, IDK_TEXT), reply.text.strip()[:200])
+            choice = IDK if n == len(q.options) else n
         if choice is None:
             from evowiki.assistant.tools.rough import record_typed
             typed = record_typed(self._repo, self._gateway, self._clock, self._new_id, ctx, _draft_of(pick.pick_id), reply.text.strip()[:200])
@@ -255,22 +285,26 @@ class AskCheckTool:
             return ToolResult(content=f"他没有选选项，回答是：「{reply.text.strip()[:200]}」。这题没有记。"
                                       "他在说别的事就先回答他，答完用 ask_check 把同一题原样再问一次；他不想继续摸底就调 skip_diagnosis"
                                       f"（draft_id：{_draft_of(pick.pick_id)}）。", summary=q.stem[:200])
-        from evowiki.wikiapp.goal import answer_check
+        from evowiki.wikiapp.goal.lifecycle import MODEL_FAILED, answer_check
         try:
             res = answer_check(self._repo, self._gateway(ctx.user_id), ctx.user_id,
                                _draft_of(pick.pick_id), pick.pick_id, q, choice,
                                now=self._clock(), new_id=self._new_id)
         except (WikiConflict, WikiInvalid, LookupError) as exc:
-            return fail(f"这一题没有记下：{exc}")
+            return fail(f"他说的是：「{reply.text.strip()}」。这一题没有记下：{exc}。如果他在问别的问题，请直接回应他。")
+        except MODEL_FAILED:
+            log.warning("the path after the last answer of %s was not planned", pick.pick_id, exc_info=True)
+            return fail(NOT_PLANNED.format(draft=_draft_of(pick.pick_id)))
         said = (IDK_TEXT if choice == IDK else q.options[choice])
         verdict = ("" if q.kind == "self_report" else
                    "，答对了" if choice == q.answer else "，没答对")
-        head = f"他选了「{said}」{verdict}，已记下。"
+        typed = "" if self._choice(q, reply) is not None else f"他打字说：「{reply.text.strip()[:200]}」，"
+        head = f"{typed}他选了「{said}」{verdict}，已记下。"
         if res.open:
             return ToolResult(content=head + "还有" + next_line(self._repo.load(ctx.user_id),
                                                                _draft_of(pick.pick_id)),
                               summary=q.stem[:200], data={"next_question_required": True})
         where = ("学习路径排好了" if res.path_id else "页面建好了" if res.page_id
                  else "目标的分块图准备好了" if res.map_id else "摸底结束了")
-        return ToolResult(content=head + f"摸底结束，{where}。" + start_line(self._repo, ctx.user_id, res.map_id, self._clock()),
+        return ToolResult(content=head + f"摸底结束，{where}。" + start_line(self._repo, ctx.user_id, res.map_id, self._clock(), _draft_of(pick.pick_id)),
                           summary=q.stem[:200])

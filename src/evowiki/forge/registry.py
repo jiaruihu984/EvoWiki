@@ -1,10 +1,10 @@
-"""The forged-tool registry as an agent run sees it (design 2026-10-22 §5.3, §6.1, §6.2).
+"""The forged-tool registry as an agent run sees it.
 
 `view()` pins the registry when a run starts (global head, then the user's head on top, like the
 harness pack), so a promote during the run is not seen by it. `with_candidate` is the run-scoped
 overlay a replay uses (like `Gateway.with_harness`): a new view, never a registry write. Forged
 code only ever runs through `Sandbox.run_tool`, and only with the tool's own arguments: no
-`ToolContext` (no user data) reaches it in phase 1. Every refusal fails closed."""
+`ToolContext` (no user data) reaches it in. Every refusal fails closed."""
 
 import json
 from collections.abc import Callable, Collection, Mapping
@@ -137,7 +137,7 @@ class RegistryView:
         return replace(self, tools=MappingProxyType({**self.tools, tool.name: tool}))
 
     def tools_for(self, agent: str, opted_in: Collection[str]) -> list[SandboxedTool]:
-        """The forged tools `agent` may offer this run: those opted in (H3), sorted by name."""
+        """The forged tools `agent` may offer this run: those opted in, sorted by name."""
         builtin = _builtin(agent)
         if not self.enabled:
             return []
@@ -234,7 +234,7 @@ def view(conn: psycopg.Connection, user_id: str, *, enabled: bool,
                         _loader=loader)
 
 
-# --- promote / rollback (design §6.1) -------------------------------------------------------------
+# --- promote / rollback -------------------------------------------------------------
 
 def _now() -> datetime:
     return datetime.now(UTC)

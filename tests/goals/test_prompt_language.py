@@ -4,7 +4,7 @@ import pytest
 
 from evowiki.assistant.compact import compact
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import run_turn
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.goals.blocks import blocks_prompt
 from evowiki.goals.guardrails import DraftOutline, page_bands, to_outline
 from evowiki.goals.intake import IntakeScope

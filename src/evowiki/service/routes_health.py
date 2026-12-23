@@ -24,9 +24,11 @@ _LOCAL_HOSTS = frozenset({"127.0.0.1", "::1"})
 
 
 def dbos_in_flight() -> int:
-    """Workflows of this app version that are PENDING or ENQUEUED. Checked against the dev DB (2026-10-22):
+    """Workflows of this app version that are PENDING or ENQUEUED. Checked against the dev DB:
     no perpetual workflow exists for the current version (the per-minute `bot_tick` schedule finishes at once; the
     PENDING rows there belong to old app versions, which this filter excludes), so nothing is excluded by id."""
+    if not dbos_app.launched():
+        return 0
     from dbos import DBOS
     return len(DBOS.list_workflows(status=["PENDING", "ENQUEUED"], app_version=dbos_app.APP_VERSION,
                                    load_input=False, load_output=False))
@@ -40,6 +42,7 @@ class DrainBody(BaseModel):
 def health(request: Request) -> dict:
     in_flight: InFlight = getattr(request.app.state, "in_flight", None) or (lambda: 0)
     return {"ok": True, "commit": os.environ.get("EVOWIKI_COMMIT", ""), "app_version": dbos_app.APP_VERSION,
+            "code_version": os.environ.get("EVOWIKI_COMMIT") or VERSION,
             "instance_root": os.environ.get("EVOWIKI_INSTANCE_ROOT", ""), "protocol_version": 4,
             "version": VERSION, "in_flight": int(in_flight()) + request.app.state.request_gate.active, "drained": lifecycle.drained()}
 

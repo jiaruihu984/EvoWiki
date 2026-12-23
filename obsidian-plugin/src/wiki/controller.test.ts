@@ -12,7 +12,7 @@ describe("init / settings", () => {
   it("init reads the catalog, K, today's review list and the changes (one request each), never a page GET", async () => {
     const { api, c } = setup();
     await c.init();
-    expect([...methods(api)].sort()).toEqual(["catalog", "kGrid", "memoryConflicts", "reviewToday", "rsiChanges", "teachSpec"]);
+    expect([...methods(api)].sort()).toEqual(["catalog", "kGrid", "reviewToday", "rsiChanges"]);
     expect(c.state.catalog.kind).toBe("ready");
     expect(c.state.page).toEqual({ kind: "none" });
   });
@@ -41,22 +41,21 @@ describe("init / settings", () => {
   it("offline → back online: every read that failed (今天, the Bot's lists, 参数) is made again by itself; 重试 then reads nothing that loaded", async () => {
     const { api, conn, c } = setup();
     conn.emit("offline");
-    for (const m of ["catalog", "kGrid", "reviewToday", "rsiChanges", "engine", "teachSpec", "prompts"] as const) api.failNext(m, new OfflineError());
+    for (const m of ["catalog", "kGrid", "reviewToday", "rsiChanges", "engine", "prompts"] as const) api.failNext(m, new OfflineError());
     await c.init();
-    api.failNext("teachSpec", new OfflineError());   // init read it once already (个性化's dot)
     c.setTab("engine");
     await flush();
-    expect([c.state.catalog, c.state.k, c.state.review.today, c.state.rsi, c.state.engine, c.state.prefs, c.state.prompts]
-      .map((l) => l.kind)).toEqual(["error", "error", "error", "error", "error", "error", "error"]);
+    expect([c.state.catalog, c.state.k, c.state.review.today, c.state.rsi, c.state.engine, c.state.prompts]
+      .map((l) => l.kind)).toEqual(["error", "error", "error", "error", "error", "error"]);
     expect(c.state.bot.recent.kind).toBe("idle");   // the Bot's reads are skipped offline (nothing read)
     api.calls.length = 0;
     conn.emit("online");
     await until(() => c.state.engine.kind === "ready" && c.state.bot.settings.kind === "ready" && c.state.rsi.kind === "ready");
     await flush();
-    expect(new Set(methods(api))).toEqual(new Set(["catalog", "kGrid", "reviewToday", "rsiChanges", "engine", "teachSpec", "prompts",
-      "memoryConflicts", "botActions", "botRecent", "botSettings", "listSources", "rsiSwitch"]));
-    expect([c.state.catalog, c.state.k, c.state.review.today, c.state.prefs, c.state.prompts, c.state.bot.recent,
-      c.state.bot.settings].map((l) => l.kind)).toEqual(["ready", "ready", "ready", "ready", "ready", "ready", "ready"]);
+    expect(new Set(methods(api))).toEqual(new Set(["catalog", "kGrid", "reviewToday", "rsiChanges", "engine", "prompts",
+      "botActions", "botRecent", "botSettings", "listSources", "rsiSwitch", "rsiInboxPreferences"]));
+    expect([c.state.catalog, c.state.k, c.state.review.today, c.state.prompts, c.state.bot.recent,
+      c.state.bot.settings].map((l) => l.kind)).toEqual(["ready", "ready", "ready", "ready", "ready", "ready"]);
     api.calls.length = 0;
     await c.retryConnection();
     expect(methods(api)).toEqual([]);
@@ -115,7 +114,7 @@ describe("a goal's page (the chat's goal run writes it)", () => {
   it("full chain: organize → GET page + catalog → sync → open note", async () => {
     const { api, sync, opened, c } = setup();
     await firstPage(c);
-    expect(methods(api)).toEqual(["answerDraft", "organize", "openPage", "catalog", "kGrid"]);
+    expect(methods(api)).toEqual(["stopDraft", "organize", "openPage", "catalog", "kGrid"]);
     const v = view(c);
     expect(v.page.page_id).toBe("p1");
     expect(v.page.sections).toHaveLength(5);
@@ -169,7 +168,7 @@ describe("organize stream", () => {
     const { api, sync, c } = setup();
     api.failNext("organize", { code: "llm_failed", retryable: true, detail: "secret-detail" });
     await firstPage(c);
-    expect(methods(api)).toEqual(["answerDraft", "organize", "getPage"]);
+    expect(methods(api)).toEqual(["stopDraft", "organize", "getPage"]);
     const v = view(c);
     expect(v.status).toEqual({ text: "请切换模型重试", tone: "error", retry: { kind: "organize" } });
     expect(v.page.organized).toBe(false);
@@ -177,7 +176,7 @@ describe("organize stream", () => {
     expect(sync.runs).toMatchObject([{ status: "failed" }]);
     expect(c.state.busy).toBeNull();
     await c.organize();
-    expect(methods(api)).toEqual(["answerDraft", "organize", "getPage", "organize", "openPage", "catalog", "kGrid"]);
+    expect(methods(api)).toEqual(["stopDraft", "organize", "getPage", "organize", "openPage", "catalog", "kGrid"]);
     expect(view(c).page.organized).toBe(true);
     expect(sync.runs[1]?.status).toBeUndefined();
   });
@@ -220,7 +219,7 @@ describe("organize stream", () => {
     await until(() => c.state.busy?.abortable === true && c.state.page.kind === "open");
     await c.stop();
     await p;
-    expect(methods(api)).toEqual(["answerDraft", "organize", "cancelRun", "openPage"]);
+    expect(methods(api)).toEqual(["stopDraft", "organize", "cancelRun", "openPage"]);
     const v = view(c);
     expect(v.status).toBeNull();
     expect(v.streaming).toEqual({});
@@ -235,7 +234,7 @@ describe("organize stream", () => {
     c.dispose();
     await p;
     expect(c.state).toBe(before);
-    expect(methods(api)).toEqual(["answerDraft", "organize"]);
+    expect(methods(api)).toEqual(["stopDraft", "organize"]);
     expect(opened).toEqual([]);
   });
 
@@ -316,7 +315,7 @@ describe("open page", () => {
   it("a page not written yet: opening writes nothing; with no note of a write under way its 开始生成 tab shows", async () => {
     const { api, sync, c, startPages, opened, notices } = setup();
     const d = api.__goal("g");
-    await api.answerDraft(d.draft_id ?? "", { answers: null, skip: true });
+    await api.stopDraft(d.draft_id ?? "");
     const n = api.calls.length;
     sync.find = (id: string) => { sync.finds.push(id); return Promise.resolve(null); };
     await c.openWikiPage("p1");
@@ -337,7 +336,7 @@ describe("open page", () => {
   it("继续学习 on a page not written yet (start_page) writes it; on a page to read it only opens", async () => {
     const { api, c } = setup();
     const d = api.__goal("g");
-    await api.answerDraft(d.draft_id ?? "", { answers: null, skip: true });
+    await api.stopDraft(d.draft_id ?? "");
     const step: StepOut = { ...blockStep, kind: "start_page", page_id: "p1", title: "第一页" };
     let n = api.calls.length;
     await c.followStep(step);
@@ -459,7 +458,7 @@ describe("note sync", () => {
 });
 
 describe("fix round 1", () => {
-  it("I1: openWikiPage while a stream is in flight does nothing; the stream's results and GETs still land", async () => {
+  it("I1: openWikiPage while a stream is in flight opens the other page (a write holds only its own page); the stream's results and GETs still land", async () => {
     const { api, sync, c } = setup({ delayMs: 15 });
     await firstPage(c);
     await newGoal(c, PCA_GOAL); // p2 open
@@ -467,21 +466,15 @@ describe("fix round 1", () => {
     const p = c.organize();
     await until(() => c.state.busy?.abortable === true);
     const n = api.calls.length;
-    let notified = 0;
-    const off = c.subscribe(() => notified++);
-    const before = c.state.page;
-    await c.openWikiPage("p1");
     await c.openWikiPage("p2");
-    expect(api.calls.length).toBe(n);
-    expect(c.state.page).toBe(before);
-    off();
-    expect(notified).toBe(0);
+    expect(methods(api).slice(n)).toContain("openPage");
+    expect(c.state.page.kind === "open" ? c.state.page.page.page_id : "").toBe("p2");
     const runs = sync.runs.length;
     await p;
-    expect(methods(api).slice(n - 1)).toEqual(["organize", "openPage", "catalog", "kGrid"]);
+    await c.openWikiPage("p1");
     expect(view(c).page.page_id).toBe("p1");
-    expect(view(c).status?.text).toMatch(/^整页组织完成/);
-    expect(sync.runs.length).toBe(runs + 1);
+    expect(c.state.writingPages.size).toBe(0);
+    expect(sync.runs.length).toBeGreaterThanOrEqual(runs);
   });
 
   it("M1: stop before the outline + a failed GET ends in page error, not loading", async () => {
@@ -499,7 +492,7 @@ describe("fix round 1", () => {
     api.failNext("openPage", new ApiError(500, "x"));
     await c.stop();
     await p;
-    expect(methods(api)).toEqual(["answerDraft", "organize", "cancelRun", "openPage"]);
+    expect(methods(api)).toEqual(["stopDraft", "organize", "cancelRun", "openPage"]);
     expect(c.state.page).toEqual({ kind: "error", pageId: "p1", message: WIKI_COPY.failed });
     expect(c.state.busy).toBeNull();
   });

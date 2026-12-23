@@ -1,7 +1,7 @@
 from contextvars import copy_context
 from types import SimpleNamespace
 
-from evowiki.assistant.loop import _turn_language
+from evowiki.assistant.loop.context import _turn_language
 from evowiki.i18n import current_language, language_context
 
 

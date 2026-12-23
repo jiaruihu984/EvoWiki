@@ -1,7 +1,7 @@
-"""The user's rule decisions as the checkpoint and the guard read them (contract §1.2, §6 clause 1).
+"""The user's rule decisions as the checkpoint and the guard read them.
 
 A decision is in force when it is the last one on its rule (`rule_id`), it is `rejected` or
-`revoked`, and no later `reaccepted` / `taken_over` has a near-duplicate text. The old rejection
+`revoked`, and no later `reaccepted` / `taken_over` covers its scope with a near-duplicate text. The old rejection
 texts (`WikiState.rejected_guidelines`, written before `RuleDecided` existed and not migrated yet)
 count as rejections of any scope. Delete ≠ reject: a decision only blocks reviving the same rule
 (same id) or a near-duplicate text in an overlapping scope; anything merely similar goes to the
@@ -16,6 +16,15 @@ from evowiki.teach.textsim import near_duplicate
 
 BLOCKING = ("rejected", "revoked")
 CLEARING = ("reaccepted", "taken_over")
+
+
+def _covers_scope(clearing: RuleDecided, blocking: RuleDecided) -> bool:
+    if clearing.scope not in ("any", blocking.scope):
+        return False
+    return clearing.domain is None or (
+        blocking.domain is not None
+        and clearing.domain.strip().casefold() == blocking.domain.strip().casefold()
+    )
 
 
 def scopes_overlap(a: SpecScope, a_domain: str | None, b: SpecScope, b_domain: str | None) -> bool:
@@ -54,7 +63,7 @@ class Decisions:
             d = self.records[n]
             if d.action not in BLOCKING:
                 continue
-            if any(r.action in CLEARING and near_duplicate(r.text, d.text)
+            if any(r.action in CLEARING and _covers_scope(r, d) and near_duplicate(r.text, d.text)
                    for r in self.records[n + 1:]):
                 continue
             out.append(d)

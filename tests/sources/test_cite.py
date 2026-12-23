@@ -1,4 +1,4 @@
-"""Program-verified citations (materials Task 6b): `sources.cite.verify` is pure; the page text
+"""Program-verified citations (materials): `sources.cite.verify` is pure; the page text
 comes from a dict."""
 
 import pytest

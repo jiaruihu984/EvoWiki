@@ -22,22 +22,69 @@ MSG_UNPACKS_TOO_BIG = "文件解压后过大，无法读取"
 MAX_UNPACKED_BYTES = 1024 * 1024 * 1024
 MAX_ZIP_ENTRIES = 20_000
 
-_HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t#]*$")
-_FENCE = re.compile(r"^\s*(```|~~~)")
+_HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+")
+_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 _IMAGE_MD = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _SHEET = re.compile(r"^## (.+?)\s*$", re.MULTILINE)
 _EXT = {"docx": ".docx", "xlsx": ".xlsx"}
 
 
+class MarkdownFence:
+    """Tracks CommonMark fenced code block state across lines (shared by parser and TOC)."""
+
+    def __init__(self) -> None:
+        self._char: str | None = None
+        self._len: int = 0
+
+    def feed(self, line: str) -> bool:
+        """Advance state with `line`. Returns True when `line` is inside a fenced code block
+        (including its opening and closing fence lines)."""
+        if self._char is None:
+            m = _FENCE_OPEN.match(line)
+            if m is None:
+                return False
+            marker, info = m.group(1), m.group(2)
+            # CommonMark: backtick fence info strings cannot contain backticks.
+            if marker[0] == "`" and "`" in info:
+                return False
+            self._char = marker[0]
+            self._len = len(marker)
+            return True
+        m = _FENCE_CLOSE.match(line)
+        if m is not None and m.group(1)[0] == self._char and len(m.group(1)) >= self._len:
+            self._char = None
+            self._len = 0
+        return True
+
+
+def match_heading(line: str) -> tuple[int, str] | None:
+    """Parse an ATX Markdown heading line -> (depth, title), or None."""
+    m = _HEADING.match(line)
+    if m is None:
+        return None
+    # Check the optional closing run separately. Matching overlapping whitespace
+    # groups against the entire line can take quadratic time on long pasted lines.
+    title = line[m.end():].rstrip(" \t")
+    before_hashes = title.rstrip("#")
+    if not before_hashes:
+        return None
+    if len(before_hashes) < len(title) and before_hashes[-1] in " \t":
+        title = before_hashes
+    title = title.strip()
+    return (len(m.group(1)) - 1, title) if title else None
+
+
 def headings(text: str) -> tuple[OutlineEntry, ...]:
     """`#` headings outside code fences; depth = level - 1; no page number."""
     out: list[OutlineEntry] = []
-    fenced = False
+    fence = MarkdownFence()
     for line in text.splitlines():
-        if _FENCE.match(line):
-            fenced = not fenced
-        elif not fenced and (m := _HEADING.match(line)):
-            out.append(OutlineEntry(m.group(2).strip(), len(m.group(1)) - 1, None))
+        if fence.feed(line):
+            continue
+        if (parsed := match_heading(line)) is not None:
+            depth, title = parsed
+            out.append(OutlineEntry(title, depth, None))
     return tuple(out)
 
 
@@ -79,10 +126,10 @@ def parse_plain(text: str, kind: SourceKind, *, title_hint: str | None,
                 markdown: bool | None = None) -> ParsedDoc:
     """md / txt / pasted text: one page. Markdown keeps its headings inline; `markdown=False`
     makes `#` lines ordinary text (plain text served by a URL)."""
-    text = text.strip()
-    if not text:
+    if not text.strip():
         raise ParseError(MSG_EMPTY)
     md = kind in ("md", "url", "docx") if markdown is None else markdown
+    text = text.strip("\r\n") if md else text.strip()
     outline = headings(text) if md else ()
     first = outline[0].title if outline else None
     title = title_hint or first or _title(text, None)
@@ -126,8 +173,8 @@ def parse_office(kind: SourceKind, data: bytes, *, title_hint: str) -> ParsedDoc
     md = _markitdown(kind, data)
     if kind == "xlsx":
         return _parse_xlsx(md, title_hint)
-    clean = _IMAGE_MD.sub("", md).strip()
-    if not clean:                                         # image-only or empty document
+    clean = _IMAGE_MD.sub("", md)
+    if not clean.strip():                                         # image-only or empty document
         reason = "image" if _IMAGE_MD.search(md) else "no_text"
         return ParsedDoc("docx", title_hint, (PageText(1, "", "none", reason),), (), True)
     doc = parse_plain(clean, "docx", title_hint=None)    # docx: headings in the text

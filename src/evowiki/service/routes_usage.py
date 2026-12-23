@@ -1,14 +1,15 @@
-"""Usage API (plan rev 3.2 §9.4): spend today and this month by purpose group; spending
+"""Usage API: spend today and this month by purpose group; spending
 limits and explicit budget confirmation. GET /usage, GET /usage/settings, PATCH /usage/settings."""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, Query
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from evowiki.llm.usage import PurposeGroup
 from evowiki.service.deps import Services, check_user, current_user, get_services
 from evowiki.store.usage import (
+    MAX_LIMIT_USD,
     UNSET,
     UsageSettings,
     day_start,
@@ -22,7 +23,7 @@ from evowiki.store.usage import (
 router = APIRouter()
 Svc = Annotated[Services, Depends(get_services)]
 User = Annotated[str, Depends(current_user)]
-Limit = Annotated[float, Field(ge=0, allow_inf_nan=False, strict=True)]  # no bool/str coercion
+Limit = Annotated[float, Field(ge=0, le=MAX_LIMIT_USD, allow_inf_nan=False, strict=True)]  # no bool/str coercion
 
 
 class GroupSpendOut(BaseModel):
@@ -64,6 +65,11 @@ class SettingsIn(BaseModel):
     monthly_limit_usd: Limit | None = None
     confirm_budget: bool = Field(default=False, strict=True)
 
+    @field_validator("daily_limit_usd", "monthly_limit_usd")
+    @classmethod
+    def _normalize_zero(cls, v: float | None) -> float | None:
+        return 0.0 if v == 0 else v
+
 
 def _settings_out(s: UsageSettings) -> SettingsOut:
     return SettingsOut(daily_limit_usd=s.daily_limit_usd, monthly_limit_usd=s.monthly_limit_usd,
@@ -71,7 +77,7 @@ def _settings_out(s: UsageSettings) -> SettingsOut:
 
 
 @router.get("/usage", response_model=UsageOut)
-def usage(svc: Svc, uid: User) -> UsageOut:
+def usage(svc: Svc, uid: User, days: Annotated[int | None, Query(ge=1, le=365)] = None) -> UsageOut:
     check_user(svc, uid)
     now, tz = svc.clock(), usage_tz()
     periods = {}

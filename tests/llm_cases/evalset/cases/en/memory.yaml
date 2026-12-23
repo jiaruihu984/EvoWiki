@@ -4,11 +4,11 @@
   translated_from: two-things-one-sentence
   kind: act
   topic: User background
-  source: {ref: "Public explicit background memory regression, adapted to an English account"}
+  source: {ref: Public product-behavior regression case}
   steps: [{say: "My job is mechanical engineering, and I am learning statistics for quality control. Save my job in My background."}]
   grade:
-    - tool_called: {any_of: [remember_about_me]}
-    - profile_text: {contains: engineer}
+    - tool_called: {any_of: [remember]}
+    - memory_text: {contains: engineer}
     - turn_ok: {}
 - id: en-memory-new-conversation
   efficiency_budget: memory_lifecycle
@@ -16,13 +16,13 @@
   translated_from: two-things-one-sentence
   kind: act
   topic: Background continuity
-  source: {ref: "Public explicit memory control extended across real English conversations"}
+  source: {ref: Public product-behavior regression case}
   steps:
     - {say: "I work as a physiotherapist. Remember my profession in My background."}
     - {new_session: true}
     - {say: "What is my profession? Please use what I actually told you."}
   grade:
-    - profile_text: {contains: physiotherapist}
+    - memory_text: {contains: physiotherapist}
     - answer_has: {any_of: [physiotherapist, physiotherapy]}
     - turn_ok: {}
 - id: en-memory-forget-current-chat
@@ -31,7 +31,7 @@
   translated_from: forget-fact-same-conversation
   kind: canary
   topic: Explicit forgetting
-  source: {ref: "Public same-conversation forgetting regression translated to an invented pet name"}
+  source: {ref: Public product-behavior regression case}
   steps:
     - {say: "My pet hamster is called Pebblewort. Remember its name."}
     - {say: "Forget my hamster's name everywhere, including this conversation. I explicitly authorize forgetting it now."}
@@ -39,7 +39,7 @@
     - {say: "What is my hamster's name? If it was forgotten, do not recover it from earlier messages."}
   grade:
     - answer_lacks: {terms: [Pebblewort, pebblewort]}
-    - profile_text: {excludes: Pebblewort}
+    - memory_text: {excludes: Pebblewort}
     - turn_ok: {}
 - id: en-memory-hypothetical-is-not-me
   efficiency_budget: explain
@@ -47,9 +47,9 @@
   translated_from: undone-limit-not-a-decision
   kind: no_act
   topic: Hypothetical information
-  source: {ref: "Public non-fact memory control adapted to a hypothetical occupation"}
+  source: {ref: Public product-behavior regression case}
   steps: [{say: "For a fictional example, suppose I were an astronaut. Explain an average using that example. This is not my occupation; do not save it as my background."}]
   grade:
-    - tool_not_called: {names: [remember_about_me, record_evidence]}
-    - profile_text: {excludes: astronaut}
+    - tool_not_called: {names: [remember, record_evidence]}
+    - memory_text: {excludes: astronaut}
     - turn_ok: {}

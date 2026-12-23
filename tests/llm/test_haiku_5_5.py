@@ -6,10 +6,11 @@ from types import SimpleNamespace
 import pytest
 
 from evowiki.llm.chat import ChatMessage, ChatRequest
-from evowiki.llm.exposure import ToolExposure, exposure_for
-from evowiki.llm.models import TEMPERATURE_PARAM, THINKING_PARAM, LLMRequest
+from evowiki.llm.models import THINKING_PARAM, LLMRequest
 from evowiki.llm.prices import load_prices
-from evowiki.llm.providers import AnthropicProvider, ProviderRefusalError, complete_system
+from evowiki.llm.providers.anthropic import AnthropicProvider
+from evowiki.llm.providers.base import ProviderRefusalError
+from evowiki.llm.providers.registry import complete_system
 
 MODEL = "claude-haiku-5-5"
 SCHEMA = {"type": "object", "properties": {"value": {"type": "integer"}}}
@@ -39,9 +40,9 @@ def _chat(**params):
                        messages=(ChatMessage(role="user", text="hi"),), params=params)
 
 
-@pytest.mark.parametrize("provider", ["anthropic", "anthropic-think"])
-def test_both_rate_cards_split_by_the_whole_prompt(provider):
+def test_both_rate_cards_split_by_the_whole_prompt():
     t = load_prices()
+    provider = "anthropic"
     # exactly 100,000 is still the low card
     assert t.cost(provider, MODEL, 100_000, 1_000_000) == pytest.approx(0.01 + 0.50)
     # cached tokens count toward the length; every rate moves: 0.50, 2.50, 0.05, 0.625, 1.00
@@ -58,16 +59,9 @@ def test_no_fallback_parameter_and_no_sampling():
     assert stub.kwargs["output_config"]["effort"] == "medium"
     stub = _Stub()
     AnthropicProvider(client=stub).chat(MODEL, _chat())
-    assert not {"fallbacks", "temperature"} & set(stub.kwargs)
-    # a replayed thinking block whose prefix changed is dropped by the API, not a 400
-    assert stub.kwargs["thinking"] == {"type": "adaptive", "block_binding": {
-        "prefix_mismatch_behavior": "drop_block"}}
-    assert stub.kwargs["betas"] == ["thinking-binding-controls-2026-08-01"]
+    assert not {"fallbacks", "temperature", "betas", "thinking"} & set(stub.kwargs)
 
 
-def test_a_load_in_a_batch_gives_its_tools_in_the_same_turn():
-    assert exposure_for("anthropic", MODEL, thinking=True, env={}) == ToolExposure.mid_turn_swap
-    assert exposure_for("anthropic", "claude-sonnet-5-5", thinking=True, env={}) == ToolExposure.two_phase
 
 
 def test_thinking_off_strips_replayed_thinking_blocks():
@@ -86,12 +80,11 @@ def test_thinking_off_strips_replayed_thinking_blocks():
 @pytest.mark.parametrize("effort,sent", [("medium", "medium"), ("low", "low"), ("high", "high"),
                                          ("xhigh", "high"), ("max", "high")])
 def test_thinking_off_is_disabled_at_the_configured_effort_up_to_high(effort, sent):
-    params = {THINKING_PARAM: False, TEMPERATURE_PARAM: 0}
+    params = {THINKING_PARAM: False}
     stub = _Stub()
     AnthropicProvider(client=stub, effort=effort).complete(MODEL, _req(**params), SCHEMA)
     assert stub.kwargs["thinking"] == {"type": "disabled"}
     assert stub.kwargs["output_config"]["effort"] == sent
-    assert "temperature" not in stub.kwargs
     stub = _Stub()
     AnthropicProvider(client=stub, effort=effort).chat(MODEL, _chat(**params))
     assert stub.kwargs["thinking"] == {"type": "disabled"}

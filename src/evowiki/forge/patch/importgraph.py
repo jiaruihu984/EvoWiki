@@ -1,4 +1,4 @@
-"""The `ast` import graph of the repository (design §2, §5.1; plan P3 T3).
+"""The `ast` import graph of the repository.
 
 Used for two things: the files the simulator imports (denied to L2 patches, computed here at check
 time, never hand-copied) and the tests that import a changed module (PASS_TO_PASS selection).

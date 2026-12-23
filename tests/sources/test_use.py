@@ -40,7 +40,7 @@ def test_text_asking_to_understand_this_material():
 
 
 def test_text_stating_a_reference_or_learning_by_it():
-    """Spec 2026-10-28 §2.5: 「参考」 and 「按……学」 are stated intents too."""
+    """「参考」 and 「按……学」 are stated intents too."""
     assert guess_text_use("学机器学习，这本书作为参考") == "reference"
     assert guess_text_use("参考这本学线性代数") == "reference"
     assert guess_text_use("按这本教材学机器学习") == "follow"

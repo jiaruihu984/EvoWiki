@@ -1,4 +1,4 @@
-"""End to end (plan B2 Task 5): `write_page` commits the page's series update with the page, and the
+"""End to end: `write_page` commits the page's series update with the page, and the
 next page's writer prompt carries it. Real PageWriter over scripted gateways; no paid calls."""
 
 from datetime import UTC, datetime

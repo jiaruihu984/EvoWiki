@@ -1,4 +1,4 @@
-"""The real writer behind the assistant's `page_practice` action (spec §1.2 `add_practice`): ONE
+"""The real writer behind the assistant's `page_practice` action (`add_practice`): ONE
 practice for a written page — questions, memory cards or an interactive — composed by the page
 writer in practice mode (`deep.agent.practice`: the write round's tools, render check and fence,
 scoped to adding one interactive to one section; no outline, no text), on the same writers, page
@@ -36,7 +36,7 @@ from pydantic import BaseModel, ConfigDict
 
 from evowiki.actions.ledger import ActionRefused
 from evowiki.agent import durable
-from evowiki.deep.contracts import AssetMeta, RenderCheck, embed_block
+from evowiki.deep.contracts import AssetMeta, RenderCheck
 from evowiki.deep.evoui import asset_fence, block_fence, block_json
 from evowiki.deep.evoui.contracts import EvoUIBlock
 from evowiki.deep.render import has_app
@@ -44,9 +44,9 @@ from evowiki.deep.store import AssetStore, StoredAsset, sha256
 from evowiki.goals.contracts import SectionText
 from evowiki.llm.run_context import traced_entry
 from evowiki.wikiapp.events import PageRecord, PageSaved, WikiEvent
-from evowiki.wikiapp.page_version import page_fingerprint
-from evowiki.wikiapp.refine_apply import asset_src, image_check, stored_images
-from evowiki.wikiapp.repo import Commit, Repo
+from evowiki.wikiapp.page_version import page_fingerprint, section_fingerprint
+from evowiki.wikiapp.refine_apply import image_check, stored_images
+from evowiki.wikiapp.repo import Commit, Repo, WikiConflict
 from evowiki.wikiapp.sectionlog import partial_write
 
 if TYPE_CHECKING:
@@ -59,6 +59,10 @@ FAILED = "练习未能生成，请切换模型重试"
 UNAVAILABLE = "请切换模型重试"
 NOT_WRITTEN = "该页面尚未完成写作，无法添加练习"
 NO_WRITER = "添加练习的写作功能未接入"
+PAGE_GONE = "该页面已不存在"
+SECTION_LOCKED = "目标段落已固定，请先取消固定再应用"
+CONFLICT = "该页面正被其他流程修改，本次未修改，请重试"
+COMMIT_TRIES = 3
 # the run's failures that are the model's or the budget's, not the practice's
 _UNAVAILABLE = frozenset({"llm_unavailable", "llm_busy", "llm_timeout", "budget_exceeded"})
 
@@ -77,11 +81,12 @@ class PracticeDraft(BaseModel):
     section_id: str
     # the section's heading when it was drafted (None: a draft from before re-anchoring): a
     # renamed section is another section, the draft does not fit it any more (`fits`)
+    section_version: str | None = None
     section_heading: str | None = None
     why: str
     block_id: str
     # the block's JSON text, not a dict: the row's content is jsonb, which reorders keys, and a block's
-    # `derived` may only read earlier names (a block in jsonb came back invalid: live run 2026-11-04)
+    # `derived` may only read earlier names (a block in jsonb came back invalid: live run)
     block: str | None = None
     component_id: str | None = None
     asset: AssetMeta | None = None
@@ -89,13 +94,37 @@ class PracticeDraft(BaseModel):
     cost_usd: float = 0.0
 
 
-def fits(rec: PageRecord | None, draft: PracticeDraft) -> bool:
-    """The draft can go onto the page as it is now: its section is still there under the same
-    heading (anything else on the page may have changed; the block is appended to the section)."""
-    if rec is None or rec.page is None:
-        return False
+def practice_mismatch(
+    rec: PageRecord | None,
+    draft: PracticeDraft,
+    *,
+    trashed: bool = False,
+) -> Literal["gone", "unwritten", "locked", "stale"] | None:
+    """Shared eligibility check for practice preview (`practice_out`) and execution
+    (`DeepPracticeWriter.add` / `PagePracticeExecutor`): preserves re-anchoring when unrelated
+    sections change, while rejecting trashed/missing pages, unwritten pages, deleted/renamed/edited
+    target sections, and pinned (locked) target sections."""
+    if rec is None or trashed:
+        return "gone"
+    if rec.page is None or not rec.has_body:
+        return "unwritten"
     sec = next((s for s in rec.page.outline.sections if s.id == draft.section_id), None)
-    return sec is not None and (draft.section_heading is None or sec.heading == draft.section_heading)
+    if sec is None:
+        return "stale"
+    state_fn = getattr(rec.page, "state", None)
+    if callable(state_fn) and state_fn(draft.section_id).pinned:
+        return "locked"
+    if draft.section_heading is not None and sec.heading != draft.section_heading:
+        return "stale"
+    if draft.section_version is not None and section_fingerprint(rec, draft.section_id) != draft.section_version:
+        return "stale"
+    return None
+
+
+def fits(rec: PageRecord | None, draft: PracticeDraft, *, trashed: bool = False) -> bool:
+    """The draft can go onto the page as it is now: not trashed, its section is still there under
+    the same heading/version and not pinned (anything else on the page may have changed)."""
+    return practice_mismatch(rec, draft, trashed=trashed) is None
 
 
 def draft_fence(draft: PracticeDraft) -> str:
@@ -103,7 +132,7 @@ def draft_fence(draft: PracticeDraft) -> str:
     reports no results, so playing the draft records nothing); a component as its embed fence (its
     asset is stored when it was drafted)."""
     if draft.asset is not None:
-        return embed_block(draft.asset, asset_src(draft.asset.asset_id))
+        return asset_fence(draft.asset.asset_id)
     return block_fence(json.loads(draft.block or "{}"))
 
 
@@ -144,7 +173,9 @@ def compose_body(job: PracticeJob, repo: Repo, writing: "Writing | None",
     drepo = DurableRepo(repo)
     snap = drepo.load(job.user_id)
     rec = snap.state.pages.get(job.page_id)
-    if rec is None or not rec.has_body:
+    if rec is None or job.page_id in snap.state.trashed_pages:
+        return {"refused": PAGE_GONE}
+    if not rec.has_body:
         return {"refused": NOT_WRITTEN}
     w = durable_writing(writing, drepo)
     if w is None:
@@ -163,6 +194,7 @@ def compose_body(job: PracticeJob, repo: Repo, writing: "Writing | None",
     heading = next((s.heading for s in rec.page.outline.sections if s.id == out.section_id), None)
     base: dict[str, Any] = {"page_id": job.page_id, "base_version": page_fingerprint(rec),
                             "section_id": out.section_id, "section_heading": heading,
+                            "section_version": section_fingerprint(rec, out.section_id),
                             "why": out.why.strip(),
                             "block_id": block_id, "check": out.check, "cost_usd": res.cost_usd}
     if out.block is not None:
@@ -255,8 +287,11 @@ class DeepPracticeWriter:
         from the practice run keyed by the assistant's step `key`. ActionRefused in plain words
         when the page is not written or no usable interactive came back (the reasons go to the
         log)."""
-        rec = self._repo.load(user_id).state.pages.get(page_id)
-        if rec is None or not rec.has_body:
+        snap = self._repo.load(user_id)
+        rec = snap.state.pages.get(page_id)
+        if rec is None or page_id in getattr(snap.state, "trashed_pages", ()):
+            raise ActionRefused(PAGE_GONE)
+        if not rec.has_body:
             raise ActionRefused(NOT_WRITTEN)
         job = PracticeJob(user_id=user_id, page_id=page_id, kind=kind,  # type: ignore[arg-type]
                           covers=covers, now=self._clock(), key=key)
@@ -270,52 +305,80 @@ class DeepPracticeWriter:
             extra_for: ExtraFor) -> dict[str, Any]:
         """The drafted block at the end of its section as the page is now (no model call; the page
         may have changed elsewhere since the draft, `fits`), stored as an asset, in one commit with
-        `extra_for(undo)`; ActionRefused(stale) when its section is gone or renamed.
-        `expect_version` is not checked: the insertion does not depend on the rest of the page."""
-        snap = self._repo.load(user_id)
-        rec = snap.state.pages.get(draft.page_id)
-        if rec is None or not rec.has_body:
-            raise ActionRefused("该页面尚未完成写作，无法添加练习")
-        if not fits(rec, draft):
-            raise ActionRefused("", stale=True)
-        if not draft.check.ok:
-            raise ActionRefused("该练习草稿已失效，未保存")
-        if draft.asset is not None:          # a library component, stored when it was drafted
-            fence = draft_fence(draft)
-            undo = {"section_id": draft.section_id, "fence": fence, "asset_id": draft.asset.asset_id}
+        `extra_for(undo)`; ActionRefused when trashed/missing, unwritten, locked, or stale.
+        Retries on `WikiConflict` up to `COMMIT_TRIES`, re-checking eligibility on every attempt so
+        concurrent trashing or target edits are blocked while concurrent edits to other sections
+        still succeed."""
+        prepared_asset: StoredAsset | None = None
+        for attempt in range(1, COMMIT_TRIES + 1):
+            snap = self._repo.load(user_id)
+            rec = snap.state.pages.get(draft.page_id)
+            trashed = draft.page_id in getattr(snap.state, "trashed_pages", ())
+            mismatch = practice_mismatch(rec, draft, trashed=trashed)
+            if mismatch == "gone":
+                raise ActionRefused(PAGE_GONE)
+            if mismatch == "unwritten":
+                raise ActionRefused(NOT_WRITTEN)
+            if mismatch == "locked":
+                raise ActionRefused(SECTION_LOCKED, code="section_locked")
+            if mismatch is not None:
+                raise ActionRefused("", stale=True)
+            if not draft.check.ok:
+                raise ActionRefused("该练习草稿已失效，未保存")
+            assert rec is not None and rec.page is not None
+            if draft.asset is not None:          # a library component, stored when it was drafted
+                fence = draft_fence(draft)
+                undo = {"section_id": draft.section_id, "fence": fence,
+                        "asset_id": draft.asset.asset_id}
+                writers: list[Callable[[Any], None]] = [*extra_for(undo)]
+            else:
+                if prepared_asset is None:
+                    block = EvoUIBlock.model_validate_json(draft.block or "{}")
+                    content = block_json(block)
+                    prepared_asset = StoredAsset(
+                        user_id=user_id, created_at=self._clock(),
+                        job_id=f"practice:{draft.block_id}", html=content,
+                        meta=AssetMeta(asset_id=self._new_id("ia"), page_id=draft.page_id,
+                                       section_id=draft.section_id, interactive_id=draft.block_id,
+                                       title=block.title, height=400, sha256=sha256(content),
+                                       check=draft.check, kind="evoui"))
+                fence = asset_fence(prepared_asset.meta.asset_id)
+                undo = {"section_id": draft.section_id, "fence": fence,
+                        "asset_id": prepared_asset.meta.asset_id}
+                writers = [self._assets.writer([prepared_asset]), *extra_for(undo)]
             text = rec.page.texts.get(draft.section_id)
             body = (text.body if text is not None else "").rstrip() + "\n\n" + fence
-            self._commit(snap, _with_body(rec, draft.section_id, body, "inserted"), "practice",
-                         [*extra_for(undo)], written=(draft.section_id, draft.block_id))
+            new = _with_body(rec, draft.section_id, body, "inserted")
+            try:
+                self._commit(snap, new, "practice", writers,
+                             written=(draft.section_id, draft.block_id))
+            except WikiConflict:
+                if attempt == COMMIT_TRIES:
+                    break
+                continue
             return {"undo": undo, "block_id": draft.block_id}
-        block = EvoUIBlock.model_validate_json(draft.block or "{}")
-        content = block_json(block)
-        asset = StoredAsset(
-            user_id=user_id, created_at=self._clock(), job_id=f"practice:{draft.block_id}",
-            html=content,
-            meta=AssetMeta(asset_id=self._new_id("ia"), page_id=draft.page_id,
-                           section_id=draft.section_id, interactive_id=draft.block_id,
-                           title=block.title, height=400, sha256=sha256(content), check=draft.check,
-                           kind="evoui"))
-        fence = asset_fence(asset.meta.asset_id)
-        undo = {"section_id": draft.section_id, "fence": fence, "asset_id": asset.meta.asset_id}
-        text = rec.page.texts.get(draft.section_id)
-        body = (text.body if text is not None else "").rstrip() + "\n\n" + fence
-        new = _with_body(rec, draft.section_id, body, "inserted")
-        self._commit(snap, new, "practice", [self._assets.writer([asset]), *extra_for(undo)],
-                     written=(draft.section_id, draft.block_id))
-        return {"undo": undo, "block_id": draft.block_id}
+        raise ActionRefused(CONFLICT)
 
     def remove(self, user_id: str, page_id: str, undo: dict[str, Any],
                extra: Sequence[Callable[[Any], None]]) -> None:
-        snap = self._repo.load(user_id)
-        rec = snap.state.pages.get(page_id)
-        text = rec.page.texts.get(undo["section_id"]) if rec and rec.page else None
-        if text is None or text.body.count(undo["fence"]) != 1:
-            raise ActionRefused("该段落在添加练习后已有修改，为避免覆盖新内容，无法撤销")
-        body = text.body.replace("\n\n" + undo["fence"], "").replace(undo["fence"], "").rstrip()
-        self._commit(snap, _with_body(rec, undo["section_id"], body, "rewritten"),
-                     "practice_undone", list(extra))
+        for attempt in range(1, COMMIT_TRIES + 1):
+            snap = self._repo.load(user_id)
+            rec = snap.state.pages.get(page_id)
+            if rec is None or page_id in getattr(snap.state, "trashed_pages", ()):
+                raise ActionRefused(PAGE_GONE)
+            text = rec.page.texts.get(undo["section_id"]) if rec.page else None
+            if text is None or text.body.count(undo["fence"]) != 1:
+                raise ActionRefused("该段落在添加练习后已有修改，为避免覆盖新内容，无法撤销")
+            body = text.body.replace("\n\n" + undo["fence"], "").replace(undo["fence"], "").rstrip()
+            try:
+                self._commit(snap, _with_body(rec, undo["section_id"], body, "rewritten"),
+                             "practice_undone", list(extra))
+            except WikiConflict:
+                if attempt == COMMIT_TRIES:
+                    break
+                continue
+            return
+        raise ActionRefused(CONFLICT)
 
     def _commit(self, snap, rec: PageRecord, action: str,
                 extra: list[Callable[[Any], None]], *,

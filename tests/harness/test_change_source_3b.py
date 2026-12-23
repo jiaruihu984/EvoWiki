@@ -1,9 +1,9 @@
-"""change_source.summary lines for every key kind (harness phase 3b). Pure: no store."""
+"""change_source.summary lines for every key kind (harness ). Pure: no store."""
 
 from evowiki.harness.change_source import summary
 from evowiki.harness.diff import KeyOp, PackDiff, diff_to_json
 
-STEP = {"at": "deep.before_write", "kind": "delegate", "tier": "fast", "tools": ["read_page"],
+STEP = {"at": "deep.before_write", "kind": "delegate", "area": "background", "tools": ["read_page"],
         "instruction": "先读相关页面写摘要", "output_to": "context.notes", "max_tool_calls": 3}
 EXAMPLE = {"name": "拖拽排序", "use": "排列步骤时", "block": {"kind": "order"}}
 
@@ -18,15 +18,14 @@ def test_h3_builtin_toggle():
         "写页面时会查看已有的页面"
 
 
-def test_h10_tier_carries_the_cost_note():
-    got = s(KeyOp("H10.deep.write.tier", "good"), costs=(0.010, 0.006))
-    assert got == "写页面使用的模型档位改为 质量优先（原来 默认值，重放一节平均约少花 $0.004）", got
-    got = s(KeyOp("H10.assistant.turn.tier", "fast"), before={"H10.assistant.turn.tier": "good"})
-    assert got == "助手回答使用的模型档位改为 速度优先（原来 质量优先）", got
-    got = s(KeyOp("H10.deep.write.tier", None), before={"H10.deep.write.tier": "deep"})
-    assert got == "写页面使用的模型档位改为 默认值（原来 最强）", got
-    think = s(KeyOp("H10.deep.write.thinking", False), costs=(0.010, 0.010))
-    assert "改为 关" in think and "花费差不多" in think, think
+def test_legacy_h10_audit_rows_display_plain_chinese():
+    """Retired historical keys remain readable in plain Chinese without leaking key ids."""
+    assert s(KeyOp("H10.deep.write.tier", "good"), costs=(0.010, 0.006)) == "更新了运行设置"
+    assert s(KeyOp("H10.assistant.turn.tier", "fast"),
+             before={"H10.assistant.turn.tier": "good"}) == "更新了运行设置"
+    assert s(KeyOp("H10.deep.write.tier", None),
+             before={"H10.deep.write.tier": "deep"}) == "更新了运行设置"
+    assert s(KeyOp("H10.deep.write.thinking", False), costs=(0.010, 0.010)) == "更新了运行设置"
 
 
 def test_h9_h11_steps():
@@ -40,8 +39,6 @@ def test_h8_lines():
              before={"H8.deep.evoui_examples": [EXAMPLE, EXAMPLE]}) == "交互块示例改为 1 个"
     assert s(KeyOp("H8.deep.spec.write", ["items"])) == \
         "写页面前预先读取的教学规范部分改为 讲解规则条目"
-    assert s(KeyOp("H8.deep.spec.plan", ["items", "exemplar"])) == \
-        "页面规划时读取的教学规范部分改为 讲解规则条目、范例页"
     assert s(KeyOp("H8.deep.spec.write", [])) == "写页面前预先读取的教学规范部分改为 不读"
     presets = KeyOp("H8.component.quiz-card.presets", [{"name": "a"}, {"name": "b"}])
     assert s(presets) == "交互组件「一个交互组件」的预设改为 2 个"         # no name known

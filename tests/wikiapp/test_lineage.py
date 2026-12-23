@@ -1,12 +1,12 @@
 """Artifact lineage (0091): what a wiki commit registers (`wikiapp.lineage`, hooked in
-`Repo.commit`), the ids views show, and signals targeting the version shown (ruling 3)."""
+`Repo.commit`), the ids views show, and signals targeting the version shown."""
 
 from datetime import timedelta
 
 import pytest
 from pydantic import ValidationError
 
-from evowiki.conversation.lineage import answer_artifact, compaction_artifact
+from evowiki.conversation.lineage import answer_artifact
 from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.goals.review import sources_from_page
 from evowiki.nodes.model import GraphChange, NodeGraph, NodeRec
@@ -21,7 +21,7 @@ from evowiki.wikiapp.events import (
 )
 from evowiki.wikiapp.lineage import commit_lineage, section_artifact
 from evowiki.wikiapp.page import open_page_flow
-from evowiki.wikiapp.repo import Commit, MemoryRepo
+from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict
 from evowiki.wikiapp.review import card_id, grade_review, review_today
 from evowiki.wikiapp.state import WikiState
 from evowiki.wikiapp.wiki_schemas import CheckAnswerIn, ReviewGradeIn
@@ -107,12 +107,12 @@ def test_rewritten_section_points_at_its_previous_version(env):
     assert (old_id, "previous") in repo.artifacts.parents(new_id)
 
 
-def test_signal_targets_the_version_sent_not_the_current_one(env):
+def test_a_card_that_changed_after_it_was_shown_is_not_graded(env):
     repo, _, ids = env
     pid = organized_learned_page(env)
     item = review_today(repo, "u1", now=LATER).items[0]
     shown = item.artifact_id
-    # the page changes after the card was shown: the grade still names what was shown
+    # the page changes after the card was shown: the old card is refused, the new one is graded
     snap = repo.load("u1")
     rec = snap.state.pages[pid]
     texts = dict(rec.page.texts)
@@ -121,12 +121,20 @@ def test_signal_targets_the_version_sent_not_the_current_one(env):
         event_id="wev-cue", ts=LATER, body=PageSaved(
             record=rec.model_copy(update={"page": rec.page.model_copy(update={"texts": texts})}),
             action="card"))]))
-    assert review_today(repo, "u1", now=LATER).items[0].artifact_id != shown
-    grade_review(repo, None, "u1", ReviewGradeIn(cell=item.cell, grade="fuzzy", page_id=pid,
-                                                 section_id=item.section_id, artifact_id=shown),
-                 now=LATER + timedelta(minutes=1), new_id=ids)
+    current = review_today(repo, "u1", now=LATER).items[0].artifact_id
+    assert current != shown
+
+    def grade(artifact_id):
+        grade_review(repo, None, "u1", ReviewGradeIn(cell=item.cell, grade="fuzzy", page_id=pid,
+                                                     section_id=item.section_id, artifact_id=artifact_id),
+                     now=LATER + timedelta(minutes=1), new_id=ids)
+    before = len(signals(repo))
+    with pytest.raises(WikiConflict):
+        grade(shown)
+    assert len(signals(repo)) == before
+    grade(current)
     sig = signals(repo)[-1]
-    assert sig.kind == "review_grade" and sig.target_artifact_id == shown
+    assert sig.kind == "review_grade" and sig.target_artifact_id == current
     assert sig.evidence_type == "medium_weak"
 
 
@@ -183,8 +191,8 @@ def test_session_store_registers_answers_and_chains_compactions():
     store.append("s1", "c1", "compaction", {"summary": "一"}, NOW)
     store.append("s1", "c2", "compaction", {"summary": "二"}, NOW)
     assert answer_artifact("u1", "m1") in store.artifacts.rows
-    assert store.artifacts.parents(compaction_artifact("u1", "c2")) == [
-        (compaction_artifact("u1", "c1"), "previous")]
+    assert store.artifacts.parents(artifact_id("u1", "compaction", "c2", "c2")) == [
+        (artifact_id("u1", "compaction", "c1", "c1"), "previous")]
 
 
 def test_artifact_ids_are_per_user_and_well_formed():

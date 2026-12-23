@@ -1,7 +1,7 @@
-"""Declarative hook steps (design 2026-10-21 §3.3; rulings R4 / R7 / R8): an H9 `delegate` or an
+"""Declarative hook steps (R4 / R7 / R8): an H9 `delegate` or an
 H11 `self_check` step runs as a small agent on `agent.loop.run_loop` with a subset of the main
 agent's read tools, and returns text the main agent puts into its own context (`context.notes` /
-`context.must_fix`). The caller picks `converse` (and so the tier) and decides where the output
+`context.must_fix`). The caller picks `converse` (and so the role) and decides where the output
 goes; this module never picks a model and never blocks anything — a self-check's findings are
 must-fix lines for the existing extra round, not a gate.
 
@@ -26,7 +26,7 @@ from evowiki.llm.models import LLMCall
 
 PROMPT_VERSION = "hook@v2"   # v2: read-only, notes say where and how to fix, ok=true leaves notes empty
 
-# model-facing only (approved 2026-10-21); never shown to the user
+# model-facing only (approved); never shown to the user
 HOOK_SYSTEM = (
     "你在为后续的写作者或助手做前置准备或写后检查，只读不改，不直接写页面正文或回复学习者。"
     "只用给你的工具，按下面的说明执行。"
@@ -143,7 +143,7 @@ def run_hook(step: HookStep, *, brief: str, tools: Sequence[Tool], converse: Con
              ctx: ToolContext, sent: Callable[[ChatRequest], ChatRequest] = lambda r: r,
              trace: TraceSink = NO_TRACE, run_id: str = "", user_id: str = "",
              pack_version: int = 0) -> HookOutput:
-    """One hook step as a small agent (spec §3.3). Tools: the subset of `tools` named in
+    """One hook step as a small agent. Tools: the subset of `tools` named in
     step.tools (a name missing from `tools` raises HarnessInvalid — the main agent's run lacks
     it), none when step.max_tool_calls is 0, plus `report` for a self_check. Request: purpose
     f"hook.{step.at}", PROMPT_VERSION, HOOK_SYSTEM, one user message = instruction + brief.
@@ -182,7 +182,7 @@ def run_hook(step: HookStep, *, brief: str, tools: Sequence[Tool], converse: Con
     if run_id:
         trace.start(run_id, user_id=user_id, agent=purpose, subject=subject,
                     pack_version=pack_version,
-                    input={"at": step.at, "kind": step.kind, "tier": step.tier,
+                    input={"at": step.at, "kind": step.kind, "area": step.area,
                            "tools": list(step.tools), "max_tool_calls": step.max_tool_calls,
                            "instruction": step.instruction, "brief": brief})
     try:

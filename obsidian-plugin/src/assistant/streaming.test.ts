@@ -1,4 +1,4 @@
-/** Streamed answers (spec 2026-10-15): positioned text pieces, the interrupted mark, resume ids, one resume after a break, and no blink at done. */
+/** Streamed answers: positioned text pieces, the interrupted mark, resume ids, one resume after a break, and no blink at done. */
 import { cardActions } from "../../test/card-rig";
 import { describe, expect, it, vi } from "vitest";
 import { OfflineError } from "../api/errors";
@@ -73,13 +73,13 @@ describe("resume ids", () => {
     const body = [frame("m1:0", "text_delta", { type: "text_delta", text: "a", at: 0 }), frame("m1:1", "done", done)];
     const sse: StreamTransport = { stream: (req, onChunk) => { reqs.push(req); body.forEach(onChunk); return Promise.resolve({ status: 200, text: "" }); } };
     const http: JsonTransport = { request: vi.fn() };
-    const c = new AssistantClient(() => ({ baseUrl: "http://h", userId: "jerry" }), http, sse);
+    const c = new AssistantClient(() => ({ baseUrl: "http://h", userId: "robin" }), http, sse);
     const ids: string[] = [];
     await c.sendMessage("s/1", { text: "q" }, () => undefined, undefined, (id) => ids.push(id));
     expect(ids).toEqual(["m1:0", "m1:1"]);
     await c.resumeMessage("s/1", "m1:0", () => undefined);
     expect(reqs[1]).toMatchObject({ method: "GET", url: "http://h/assistant/sessions/s%2F1/events?last_event_id=m1%3A0",
-      headers: { "X-EvoWiki-User": "jerry" } });
+      headers: { "X-EvoWiki-User": "robin" } });
   });
 });
 
@@ -89,7 +89,7 @@ function rig() {
   const mem: Record<string, string> = {};
   const store: AssistantSessionStore = { get: (k) => mem[k] ?? null, set: (k, v) => { delete mem[k]; if (v) mem[k] = v; return Promise.resolve(); } };
   let n = 0;
-  const ctl = new AssistantController({ api, store, identity: () => ({ server: "http://h", user: "jerry" }), newId: () => `t${++n}`,
+  const ctl = new AssistantController({ api, store, identity: () => ({ server: "http://h", user: "robin" }), newId: () => `t${++n}`,
     sleep: (ms) => { waits.push(ms); return Promise.resolve(); } });
   return { api, ctl, waits };
 }

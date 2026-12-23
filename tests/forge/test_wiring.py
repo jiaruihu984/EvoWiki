@@ -1,18 +1,17 @@
-"""Forged tools wired into the page writer, the assistant's tool factory and the service (plan P2
-T11). Fakes only: scripted deep gateway, in-process sandbox, HashingEmbedder."""
+"""Forged tools wired into the page writer, the assistant's tool factory and the service. Fakes only: scripted deep gateway, in-process sandbox, HashingEmbedder."""
 
 import json
 
 import pytest
 
 from evowiki.agent.tools import ToolResult, ToolSpec
-from evowiki.content.models import Lang
 from evowiki.contracts.fence import DATA_BEGIN, DATA_END
 from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.forge import switch
 from evowiki.forge.run import UNAVAILABLE
 from evowiki.forge.sandbox import SandboxUnavailable
 from evowiki.retrieval.embed import HashingEmbedder
+from evowiki.schema import Lang
 from evowiki.service.deps import ForgeToolFactory, build_forge, forge_factory
 from evowiki.store import forge as store
 from evowiki.store.users import UserRow, create_user
@@ -90,7 +89,7 @@ def test_page_writer_runs_a_first_class_forged_tool_and_keeps_the_list_fixed(env
     reqs = write_requests(ds)
     assert len({r.params["round"] for r in reqs}) == 2               # two write rounds
     assert sandbox.calls == [{"n": 4}]                              # ran in the (fake) sandbox
-    # stage 4: reqs[0] is plan_page's turn, so the forged tool's result is the second tool message
+    # reqs[0] is plan_page's turn, so the forged tool's result is the second tool message
     # of reqs[2] (the first is plan_page's)
     results = [m.text for m in reqs[2].messages if m.role == "tool"]
     assert json.loads(unfence(results[1])) == {"n": 8}
@@ -113,7 +112,7 @@ def same_prompts(a: DeepScript, b: DeepScript) -> None:
 def test_without_forge_the_tool_list_is_the_builtins(env, pool, users):
     ds = run_page(env, pool)
     assert {tuple(tool_names(r)) for r in write_requests(ds)} == {(
-        "plan_page", "read_k", "read_page", "read_spec", "write_section", "set_lecture", "place_component", "read_ref",
+        "plan_page", "read_k", "read_page", "read_spec", "write_section", "place_component", "read_ref",
         "draw_visual", "write_block", "render_check", "finish")}
 
 

@@ -162,7 +162,7 @@ class PgRsiStore:
                 status = MIRROR_STATUS.get(p.status)
                 if p.status == "rolled_back":
                     sync_rsi_undone(conn, rec.user_id)
-                elif status is not None:                 # the action ledger's copy (spec §4)
+                elif status is not None:                 # the action ledger's copy
                     mirror_action(
                         conn, user_id=rec.user_id, kind="rsi_patch",
                         scope="rsi" if p.track == "B" else "teaching_params", source="rsi",
@@ -242,7 +242,7 @@ class PgRsiStore:
                          "updated_at = excluded.updated_at", (user_id, _json(s)))
 
 
-# Keys of track B (RSI-B / B2) that retired on 2026-10-29. Migration 0099 removes them from stored
+# Keys of track B (RSI-B / B2) that retired. Migration 0099 removes them from stored
 # rows; until a database ran it, they are dropped on read so the settings still load.
 _RETIRED_KEYS = frozenset({"gate_limit_usd", "strict_gate", "layer2"})
 

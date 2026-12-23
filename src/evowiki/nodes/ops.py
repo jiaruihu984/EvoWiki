@@ -160,14 +160,18 @@ def rewire(
     when the result is invalid (unknown id, self-loop, part_of / prerequisite cycle);
     GraphError("unknown_id") also for a key to remove that is not there (the learner's picture
     of the graph is stale)."""
-    have = {r.key for r in graph.relations}
-    for key in remove:
-        if tuple(key) not in have:
+    def canonical(key):
+        kind, src, dst = key
+        return (kind, *sorted((src, dst))) if kind == "related" else (kind, src, dst)
+
+    kept = {canonical(r.key): r for r in graph.relations}
+    for key in {canonical(k) for k in remove}:
+        if key not in kept:
             raise GraphError("unknown_id", f"no relation {key!r} to remove")
-    gone = {tuple(k) for k in remove}
-    kept = {r.key: r for r in graph.relations if r.key not in gone}
+        del kept[key]
     for r in add:
-        kept[r.key] = merge_relation(kept.get(r.key), r)
+        key = canonical(r.key)
+        kept[key] = merge_relation(kept.get(key), r)
     return graph.updated(relations=kept.values())
 
 

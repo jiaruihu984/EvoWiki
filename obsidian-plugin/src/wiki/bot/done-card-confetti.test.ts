@@ -1,5 +1,5 @@
 // The real canvas-confetti (not mocked) on a fake 2D context: it paints on the card's own canvas, at the 60 fps pace
-// whatever the refresh rate, and still under prefers-reduced-motion (user ruling).
+// whatever the refresh rate, and still under prefers-reduced-motion.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { confetti, CONFETTI_DELAY_MS } from "./done-card";
 
@@ -56,7 +56,7 @@ describe("done-card confetti with the real canvas-confetti", () => {
     expect(calls.fill).toBe(before + 36);
   });
 
-  it("still paints under prefers-reduced-motion (celebrations ignore it, user ruling)", () => {
+  it("still paints under prefers-reduced-motion (celebrations ignore it)", () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduced-motion") }));
     const { cv, ring, calls } = card();
     confetti(cv, ring);

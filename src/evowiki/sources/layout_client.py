@@ -1,4 +1,4 @@
-"""The local layout worker (design §5 step 3, Q3/Q4): MinerU (default) or Docling in a child
+"""The local layout worker (step 3, Q3/Q4): MinerU (default) or Docling in a child
 process, free and offline. It reads page images (`read`, the importer's `local` VisionReader) and
 parses whole PDFs into a `SourceDocument` (`parse_pdf`).
 

@@ -26,7 +26,7 @@ describe("reorderable (SortableJS)", () => {
     const stop = reorderable(ol, { move: vi.fn() });
     const s = Sortable.get(ol)!;
     expect([s.option("forceFallback"), s.option("draggable"), s.option("ghostClass"), s.option("fallbackClass"), s.option("chosenClass")])
-      .toEqual([true, "li", "ew-sort-ghost", "ew-sort-drag", ""]);
+      .toEqual([true, "li:not(.ew-nest)", "ew-sort-ghost", "ew-sort-drag", ""]);
     expect(s.option("filter")).toContain("button");
     stop();
     expect(Sortable.get(ol)).toBeFalsy();

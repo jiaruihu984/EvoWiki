@@ -278,15 +278,26 @@ def test_delete_cancels_and_hides(c):
     assert upload(c).status_code == 201
 
 
-def test_uses(c):
+def test_uses(c, services):
+    from evowiki.wikiapp.repo import PgRepo
+    from tests.wikiapp.test_organize import add_page
+
     sid = upload(c).json()["id"]
+    pid = add_page(PgRepo(services.pool), services.new_id)
+    with services.pool.connection() as conn:
+        conn.execute("insert into assistant_session (session_id, user_id, created_at) "
+                     "values ('s1', 'u1', %s)", (services.clock(),))
     r = c.post(f"/wiki/sources/{sid}/uses", headers=H("u1"),
-               json={"use": "exam", "page_id": "p1", "session_id": "s1"})
+               json={"use": "exam", "page_id": pid, "session_id": "s1"})
     assert r.status_code == 201
     out = r.json()
-    assert out["use"] == "exam" and out["page_id"] == "p1" and out["id"] and out["created_at"]
+    assert out["use"] == "exam" and out["page_id"] == pid and out["id"] and out["created_at"]
     uses = c.get(f"/wiki/sources/{sid}", headers=H("u1")).json()["uses"]
     assert [u["id"] for u in uses] == [out["id"]]
+    assert c.post(f"/wiki/sources/{sid}/uses", headers=H("u1"),
+                  json={"use": "exam", "page_id": "missing"}).status_code == 404
+    assert c.post(f"/wiki/sources/{sid}/uses", headers=H("u1"),
+                  json={"use": "exam", "session_id": "missing"}).status_code == 404
     assert c.post(f"/wiki/sources/{sid}/uses", headers=H("u1"),
                   json={"use": "bogus"}).status_code == 422
 
@@ -417,7 +428,7 @@ def test_detail_has_the_printed_page_offset_and_the_glossary(c):
     sid = upload(c).json()["id"]
     progress(c, sid)
     got = c.get(f"/wiki/sources/{sid}", headers=H("u1")).json()
-    assert got["page_offset"] is None and got["glossary"] == []
+    assert got["page_offset"] == 0 and got["glossary"] == []
     with c.app.state.services.pool.connection() as conn:
         store.set_page_offset(conn, "u1", sid, 4)
         store.set_glossary(conn, "u1", sid, [{"term": "λ", "means": "特征值", "page": 3}])
@@ -494,7 +505,7 @@ def test_patch_sections_refusals(c):
 
 
 def test_an_unnamed_pdf_takes_its_own_title_and_a_given_title_wins(c):
-    """Follow-up B (2026-10-22, replaces final review #5's file-name-wins for PDFs): a PDF the
+    """Follow-up B (replaces final review #5's file-name-wins for PDFs): a PDF the
     user did not name takes its metadata Title over the file name; a title the user gave wins;
     titles are cleaned and capped at 80 characters."""
     data = (FIX / "outline.pdf").read_bytes()
@@ -524,8 +535,8 @@ def test_size_and_title_validation_expose_safe_fields_in_english(c, monkeypatch)
                               "detail": "A material name cannot be empty."}
     secret = "private-title-never-echo" * 20
     too_long = c.patch(f"/wiki/sources/{sid}", headers=H("english"), json={"title": secret})
-    assert too_long.json() == {"code": "source_title_too_long", "params": {"field": "title", "limit": 200},
-                               "detail": "A material name can contain at most 200 characters."}
+    assert too_long.json() == {"code": "source_title_too_long", "params": {"field": "title", "limit": 80},
+                               "detail": "A material name can contain at most 80 characters."}
     assert secret not in too_long.text
     monkeypatch.setenv("EVOWIKI_SOURCE_MAX_MB", "1")
     too_big = c.post("/wiki/sources", headers=H("english"), data={"text": "x" * 1_100_000})

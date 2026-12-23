@@ -1,4 +1,4 @@
-"""One harness round end to end (harness RSI phase 2, Task 9), on a real `pool`: every model is
+"""One harness round end to end (harness RSI), on a real `pool`: every model is
 scripted. Most tests swap the case selection, the improver and the replay for fakes (the judge, the
 gate, the stores and the apply path are real); the last one replays for real (the scripted deep
 writer of tests/harness/test_replay.py) and checks that the round's cost is the sum of the calls it
@@ -195,7 +195,7 @@ class Env:
             registry=self.registry, settings=lambda uid: self.settings,
             signals=lambda uid, since: self.read_since.append(since) or SIGNALS,
             signals_since=lambda uid, since: self.count,
-            defaults=defaults(), judges=JudgeConfigs(deepseek=DS, anthropic=None),
+            defaults=defaults(), judges=JudgeConfigs(candidates=(DS,)),
             judge_providers=lambda: {"deepseek": judge_prov}, tz=UTC, new_id=ids,
             select=select, improve=self.improver, replay=self.replay, mark_stale=mark), **kw)
 
@@ -247,7 +247,7 @@ def test_harness_off_is_never_due_but_a_manual_round_runs(pool):
 # ---- skip reasons ------------------------------------------------------------------------------
 
 def test_no_judge_for_the_writer_family_skips_before_anything_runs(pool):
-    env = Env(pool, judges=JudgeConfigs(deepseek=None, anthropic=None))
+    env = Env(pool, judges=JudgeConfigs())
     r = env.run()
     assert r.status == "skipped" and "评审模型" in r.reason
     (row,) = env.rounds()
@@ -366,7 +366,7 @@ def test_each_status_a_round_ends_with_consumes_or_leaves_the_signals(pool, stat
              "failed": {"replay": FakeReplay(broken={"case:run-1:s2"})},
              "no_change": {"improver": FakeImprover(None, decision="none")},
              "thin": {"cases": caseset(n=1)},
-             "skipped": {"judges": JudgeConfigs(deepseek=None, anthropic=None)},
+             "skipped": {"judges": JudgeConfigs()},
              "error": {"registry": MemoryRegistry()}}[status]     # no teaching spec → error
     env = Env(pool, **{k: v for k, v in setup.items() if k not in ("judges", "registry")})
     if "judges" in setup or "registry" in setup:
@@ -374,7 +374,7 @@ def test_each_status_a_round_ends_with_consumes_or_leaves_the_signals(pool, stat
                                         if k in ("judges", "registry")})
     assert env.run().status == status
     # then a plain applying round for the same user
-    env.deps = replace(env.deps, judges=JudgeConfigs(deepseek=DS, anthropic=None),
+    env.deps = replace(env.deps, judges=JudgeConfigs(candidates=(DS,)),
                        registry=env.registry, approvals=None, improve=FakeImprover(H4),
                        replay=FakeReplay())
     env.cases, env.judge = caseset(), prefer("候选")
@@ -699,7 +699,7 @@ def _world_deps(world, deep, cases) -> RoundDeps:
         registry=RepoSpecRegistry(world.repo, world.ids),
         settings=lambda uid: RsiSettings(harness=True, cycle="weekly"), signals=lambda uid, since: SIGNALS,
         signals_since=lambda uid, since: 10, defaults=defaults(),
-        judges=JudgeConfigs(deepseek=DS, anthropic=None),
+        judges=JudgeConfigs(candidates=(DS,)),
         judge_providers=lambda: {"deepseek": judge_prov}, tz=UTC, new_id=world.ids,
         select=lambda conn, uid, sigs, spec, *, now, repo: cases, improve=FakeImprover(H1),
         writer_models=log_writer_models(world.pool, deep.llm.log))

@@ -1,4 +1,4 @@
-"""Item-writing flaws of a single-answer check question (spec 2026-10-11-llm-wheels-reuse §三,
+"""Item-writing flaws of a single-answer check question (§三,
 information-flow rules ITEM_FLAWS / FOLLOWUP_NEW). Pure code, no LLM.
 
 `ITEM_RULES_ZH` is the prompt fragment every check / confirm producer carries: item-writing
@@ -15,10 +15,11 @@ from collections.abc import Sequence
 from evowiki.goals.contracts import CheckItem
 from evowiki.teach.textsim import bigram_jaccard
 
-# 2026-10-28 (outline rework): 14 rules -> 7; rule 2 follows the cell's aspect (it replaced
+# (outline rework): 14 rules -> 7; rule 2 follows the cell's aspect (it replaced
 # 「考理解和运用：给一个具体情境……不要只考认词或背定义」, which fought term / definition cells).
 # The flaws code can see are still checked below (item_flaws), whatever the prompt says.
 ITEM_RULES_ZH = """出题规则（单选确认题）：
+像老师当面考他那样问，用平常说话的句子：说一个具体的情形或一句常见的想法，问他怎么看、怎么算、为什么。
 1. 一道题只考一个知识点。题干本身是一个完整、清楚的正面问题（不用「哪个不是 / 除了……」这类否定问法），解题需要的条件都写在题干里。
 2. 按格子的层面出题：术语 / 定义格子可以考它是什么意思、和相近的概念怎么区分；公式 / 记号格子考符号的含义、公式的结构或适用条件；计算过程格子给一个具体情境让人算出结果；用途格子问什么时候用、为什么用它；解读格子给一个结果让人解读；原理格子问为什么会这样。
 3. 只有一个明确正确的选项，懂的人不会有争议；不设陷阱，不靠文字游戏让人选错。

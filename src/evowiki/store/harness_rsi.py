@@ -1,5 +1,4 @@
-"""Harness RSI rounds, pack changes and the experience book in Postgres (migration 0065, design
-2026-10-21 §4–§8). Plain functions over a connection; the caller owns the transaction.
+"""Harness RSI rounds, pack changes and the experience book in Postgres (migration 0065). Plain functions over a connection; the caller owns the transaction.
 
 A round starts `running` and finishes once. A change starts `asked` or `applied`;
 `settle_change` records approval, rejection, undo or rollback. Triggers refuse
@@ -156,7 +155,7 @@ def last_round(conn: psycopg.Connection, user_id: str) -> RoundRow | None:
 # The statuses of a round that decided on its evidence (the improver ran, or the gate judged the
 # composed diff): such a round consumes the signals it read. thin (not enough evidence), skipped
 # (nothing ran), error (nothing was decided) and running do not: their signals stay for the next
-# round, so the evidence accumulates (design §5.6).
+# round, so the evidence accumulates.
 CONSUMING: tuple[RoundStatus, ...] = ("applied", "asked", "failed", "no_change")
 
 
@@ -206,30 +205,6 @@ def get_change(conn: psycopg.Connection, user_id: str, change_id: str) -> Change
     r = fetch_one(conn, "select * from harness_change where change_id = %s and user_id = %s",
                   (change_id, user_id))
     return None if r is None else ChangeRow(**r)
-
-
-def change_log(conn: psycopg.Connection, user_id: str, *, limit: int) -> list[dict]:
-    """Read intentions and every observed result, including pending/no_effect.
-
-    No new table: harness_round.decision holds the frozen expectation, harness_change the
-    approval/rollback status, harness_observation the measured signals and refusal reasons.
-    Never infers a result from missing observations or changes any setting.
-    """
-    rows = fetch_all(conn, "select * from harness_change where user_id = %s "
-                     "and status in ('applied', 'undone', 'rolled_back') "
-                     "order by created_at desc, change_id limit %s", (user_id, limit))
-    out = []
-    for row in rows:
-        change = ChangeRow(**row)
-        rnd = get_round(conn, user_id, change.round_id)
-        expected = (rnd.decision or {}).get("expectation") if rnd else None
-        points = observations(conn, user_id, change.change_id)
-        out.append({"change_id": change.change_id, "expectation": expected,
-                    "status": change.status, "rolled_back": change.status == "rolled_back",
-                    "results": [{"verdict": p.verdict, "deltas": p.deltas,
-                                 "reason": p.reason, "note": p.note,
-                                 "dropped": p.dropped, "at": p.at.isoformat()} for p in points]})
-    return out
 
 
 def asked_changes(conn: psycopg.Connection, user_id: str) -> list[ChangeRow]:
@@ -411,7 +386,7 @@ def get_gate(conn: psycopg.Connection, user_id: str, gate_ref: str) -> GateRow |
     return None if r is None else GateRow(**r)
 
 
-# --- landed code patches a harness round evaluated (harness 3b, Task 10) ----------------------
+# --- landed code patches a harness round evaluated (harness 3b) ----------------------
 
 def add_patch_observation(conn: psycopg.Connection, user_id: str, candidate_id: str,
                           verdict: str, deltas: Any, *, note: str = "",

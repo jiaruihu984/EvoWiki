@@ -1,13 +1,13 @@
 """Goal maps in the wiki app (big-goal design): GET a map, catalog cards. A map is planned in
 goal.create_goal_from_blocks and its nodes are entered in goal.enter_region.
 
-A node's colour is a mastery-weighted mix (user ruling: no numbers on the cloud): `mix` is the
+A node's colour is a mastery-weighted mix (no numbers on the cloud): `mix` is the
 share of its cells per band and `mastery` their mean m. A region counts its own K cells (direct
 evidence: since the node graph every region is a K concept, plan T4) and its members' cells (plus,
 on an older map, its expanded concepts'; `regions.covered`); a concept uses its own. A region's id
 is its graph node's id (an existing node reused by id or name, else a goal-local `rg-…`). A
 node's `state` "known" is derived from K (`regions.block_known`), never stored; so are its
-`atomic` and `enter` (wikiapp/node_state: what entering it does, spec 2026-10-28 §2.2)."""
+`atomic` and `enter` (wikiapp/node_state: what entering it does)."""
 
 from collections.abc import Mapping
 from datetime import datetime
@@ -77,7 +77,7 @@ def _tree(m: GoalMap, parent: str | None) -> list[MapNode]:
 
 
 def map_out(state: WikiState, k: AspectK, map_id: str, now: datetime, *,
-            user_id: str = "", labels: Mapping[str, str] = {}) -> GoalMapOut:
+            user_id: str = "", labels: Mapping[str, str] = {}, source_deleted: bool = False) -> GoalMapOut:
     """GET /wiki/maps/{map_id} (0 calls). Unknown map → LookupError. A 读懂 goal's map also
     carries its reading (`labels`: section_id -> 「§3.2」 of its material, for the locations)."""
     m = _record(state, map_id)
@@ -87,7 +87,7 @@ def map_out(state: WikiState, k: AspectK, map_id: str, now: datetime, *,
     return GoalMapOut(map_id=m.map_id, goal=m.goal, title=m.title,
                       nodes=[node_out(state, m, n, kv, user_id=user_id, known=known) for n in _tree(m, None)],
                       next_region=next_region(m, kv, taught_on_paths(state, m), known),
-                      reading=(reading_out(state, kv, reading, labels=labels)
+                      reading=(reading_out(state, kv, reading, labels=labels, source_deleted=source_deleted)
                                if reading is not None else None))
 
 

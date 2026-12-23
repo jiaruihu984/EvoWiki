@@ -1,4 +1,4 @@
-"""Tool categories (B1b Task 2): the page writer's tools and the assistant's carry the right one."""
+"""Tool categories: the page writer's tools and the assistant's carry the right one."""
 
 from unittest.mock import MagicMock
 
@@ -9,7 +9,7 @@ from evowiki.wikiapp.refine_spec import TeachingSpec
 from tests.deep.fakes import PLAN, FakeChecker
 from tests.deep.test_series_prompt import _page
 
-EXPECTED = {"plan_page": "draft", "read_k": "read", "read_page": "read", "read_spec": "read", "write_section": "draft", "set_lecture": "draft",
+EXPECTED = {"plan_page": "draft", "read_k": "read", "read_page": "read", "read_spec": "read", "write_section": "draft",
             "place_component": "draft", "read_ref": "read", "draw_visual": "draft", "write_block": "draft", "render_check": "draft",
             "finish": "draft"}
 
@@ -26,8 +26,9 @@ def test_deep_tools_categories():
 
 
 def test_assistant_tools_categories(monkeypatch):
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
     tools = assistant_tools(pages=MagicMock(), kview=MagicMock())
     assert {n: t.spec.category for n, t in tools.items()} == {
         "search_wiki": "read", "read_page": "read", "read_k": "read",
-        "web_search": "read", "fetch_url": "read", "propose_page_edit": "action"}
+        "web_search": "read", "fetch_url": "read", "propose_page_edit": "action",
+        "show_visual": "read"}

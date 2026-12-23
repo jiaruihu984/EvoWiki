@@ -20,6 +20,7 @@ from collections.abc import Iterator, Mapping, MutableMapping
 from io import StringIO
 from pathlib import Path
 from typing import IO, NamedTuple
+from urllib.parse import urlsplit
 
 _newline = re.compile(r"(\r\n|\n|\r)")
 _multiline_whitespace = re.compile(r"\s*", re.MULTILINE)
@@ -141,7 +142,7 @@ def read_env_file(path: Path, *, missing_ok: bool = False) -> dict[str, str]:
     `=` is skipped. A missing or unreadable file raises OSError, or gives {} with missing_ok=True."""
     path = Path(path)
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except OSError:
         if missing_ok:
             return {}
@@ -154,7 +155,7 @@ def config_problem(raw: bytes) -> tuple[str, dict[str, object]] | None:
     without `=`, a repeated key) as (message template, values) naming the line and key; None when
     it is clean."""
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8-sig")
     except UnicodeError:
         return "文件不是 UTF-8 编码", {}
     seen: dict[str, int] = {}
@@ -171,6 +172,27 @@ def config_problem(raw: bytes) -> tuple[str, dict[str, object]] | None:
         if b.key:
             seen[b.key] = line
     return None
+
+
+DATABASE_KEYS = ("EVOWIKI_DATABASE_URL", "EVOWIKI_ADMIN_DATABASE_URL")
+
+
+def launcher_env(file_env: Mapping[str, str], inherited: Mapping[str, str]) -> dict[str, str]:
+    """Keep desktop DB selection aligned with migration and backup even under WMI."""
+    return {**file_env, **{k: v for k, v in inherited.items() if k.upper() not in DATABASE_KEYS}}
+
+
+def database_summary(env: Mapping[str, str]) -> str:
+    """Only allow literal loopback addresses and numeric ports into logs."""
+    target = "unverified"
+    try:
+        url = urlsplit(env.get("EVOWIKI_DATABASE_URL", ""))
+        if (url.scheme in ("postgres", "postgresql") and url.hostname in ("localhost", "127.0.0.1")
+                and url.port and url.path.strip("/") and not url.query and not url.fragment):
+            target = f"{url.hostname}:{url.port}"
+    except ValueError:
+        pass
+    return f"PostgreSQL: env file (.env), ignoring shell DB URLs | target: {target}"
 
 
 # Network settings a detached (WMI-started) process does not inherit from this shell.

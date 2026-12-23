@@ -6,7 +6,7 @@ import { HttpWikiClient } from "./api";
 import { CheckBlockHub, mountCheckBlock } from "./check-block";
 import { firstPage, setup, until, view, type Setup } from "./controller-test-kit";
 import { WIKI_COPY } from "./copy";
-import { EmbedHub } from "./embed/embed-block";
+import { EmbedHub } from "./evoui/hub";
 import { useTransportForTests } from "./evoui/frame-host";
 import { inlineTransport } from "./evoui/frame/inline-transport";
 import { type EvouiPort, mountEvouiBlock } from "./evoui/evoui-block";
@@ -22,7 +22,7 @@ const CHECK: FollowupTarget = { kind: "check", pageId: "p1", pageTitle: "t", sid
 // One renderer (renderCheckFollow): the review card's row carries data-* hooks, the note's check card none.
 const rows = (el: ParentNode) => btns(el, "[data-action=followup], .ew-follow > .ew-row > button.ew-btn");
 const label = (el: ParentNode) => rows(el).map((b) => b.textContent);
-/** A line on a noted row (already chosen, no assistant); a plain success has none (user review). */
+/** A line on a noted row (already chosen, no assistant); a plain success has none. */
 const note = (el: ParentNode) => el.querySelector("[data-role=followup-note], .ew-follow > .ew-muted")?.textContent ?? null;
 /** The noted choice: the one pressed button (aria-pressed="true"); the others are disabled. */
 const pressed = (el: ParentNode) => rows(el).find((b) => b.getAttribute("aria-pressed") === "true")?.textContent ?? null;
@@ -225,10 +225,10 @@ describe("the review card", () => {
       const e = currentEntry(s.c.state);
       if (e === null || e.kind !== "item") break;
       const card = e.item;
-      if (card.mode === "cue") { s.c.revealCue(card.cell); await s.c.gradeReview(card.cell, "recalled"); s.c.nextReview(card.cell); continue; }
-      await s.c.answerReview(card.cell, pick);
-      if (s.c.state.review.results[card.cell]?.correct !== true) return { s, root: () => renderReviewCard(s.c.state, a, fakeCtx())! };
-      s.c.nextReview(card.cell);
+      if (card.mode === "cue") { s.c.revealCue(card.card_id); await s.c.gradeReview(card.card_id, "recalled"); s.c.nextReview(card.card_id); continue; }
+      await s.c.answerReview(card.card_id, pick);
+      if (s.c.state.review.results[card.card_id]?.correct !== true) return { s, root: () => renderReviewCard(s.c.state, a, fakeCtx())! };
+      s.c.nextReview(card.card_id);
     }
     throw new Error("no wrong check card in the fake data");
   }
@@ -245,8 +245,8 @@ describe("the review card", () => {
     for (let g = 0; g < 20; g++) {
       const e = currentEntry(s.c.state);
       if (e === null || e.kind !== "item") break;
-      if (e.item.mode === "cue") { s.c.revealCue(e.item.cell); await s.c.gradeReview(e.item.cell, "recalled"); s.c.nextReview(e.item.cell); continue; }
-      if (e.item.cell !== cell) { await s.c.answerReview(e.item.cell, 0); s.c.nextReview(e.item.cell); continue; }
+      if (e.item.mode === "cue") { s.c.revealCue(e.item.card_id); await s.c.gradeReview(e.item.card_id, "recalled"); s.c.nextReview(e.item.card_id); continue; }
+      if (e.item.card_id !== cell) { await s.c.answerReview(e.item.card_id, 0); s.c.nextReview(e.item.card_id); continue; }
       await s.c.answerReview(cell, wrong.correctIndex!);
       break;
     }
@@ -282,21 +282,29 @@ describe("the review card", () => {
     const a = wikiActions(() => s.c);
     const e = currentEntry(s.c.state);
     if (e === null || e.kind !== "item" || e.item.mode !== "cue") throw new Error("expected a cue card first");
-    s.c.revealCue(e.item.cell);
-    await s.c.gradeReview(e.item.cell, "forgot");
+    s.c.revealCue(e.item.card_id);
+    await s.c.gradeReview(e.item.card_id, "forgot");
     const root = renderReviewCard(s.c.state, a, fakeCtx())!;
     expect(label(root)).toEqual(["现已掌握", "尚未掌握"]);
     expect(root.querySelector(".ew-res")).toBeNull();
     expect(root.querySelector("[data-action=review-next]")?.className).toBe("ew-btn ew-primary");
   });
 
-  it("a 409 on a follow-up: the row noted (pressed, others off), no line under it", async () => {
+  it("after a restart the row shows the choice the server has, and it cannot be changed; an older server's missing field leaves it open", () => {
+    const host = { followupView: () => ({ kind: "idle" as const, error: null }), followup: () => { throw new Error("sent"); }, followupBlockedWhy: () => null };
+    const target = { kind: "check" as const, pageId: "p1", pageTitle: "", sid: "s5", idk: false, artifactId: null };
+    const drawn = (said?: "vague") => [...renderCheckFollow(host, target, false, "right", said).querySelectorAll("button")].map((b) => [b.getAttribute("aria-pressed"), b.disabled]);
+    expect(drawn("vague")).toEqual([[null, true], ["true", false], [null, true]]);
+    expect(drawn(undefined)).toEqual([[null, false], [null, false], [null, false]]);
+  });
+
+  it("a 409 on a follow-up: the choice just made was not recorded, so none is shown chosen and the row says why", async () => {
     const s = await checkBlock(0);
     s.api.failNext("followup", new ApiError(409, "这道题已选择过「为什么答错」", "followup_already"));
     rows(s.el)[0]!.click();
-    await until(() => rows(s.el)[0]!.getAttribute("aria-pressed") === "true");
-    expect(note(s.el)).toBeNull();
-    expect(othersOff(s.el)).toBe(true);
+    await until(() => note(s.el) !== null);
+    expect(note(s.el)).toBe("这道题已选择过「为什么答错」");
+    expect(rows(s.el).map((b) => [b.getAttribute("aria-pressed"), b.disabled])).toEqual(rows(s.el).map(() => [null, true]));
   });
 
   it("any other 409: nothing was recorded, the row says so and the buttons stay", async () => {
@@ -364,7 +372,7 @@ describe("confirmation questions in the review", () => {
     answers(s.root())[c.check.options.length - 2]!.click();   // the fake turns the original options around: the key was 1
     await until(() => s.c.state.review.confirmResults[c.followup_id] !== undefined);
     const card = s.root();
-    expect(card.querySelector(".ew-res")).toBeNull();   // no verdict sentence (user review)
+    expect(card.querySelector(".ew-res")).toBeNull();   // no verdict sentence
     expect(card.querySelector("[data-role=reteach]")).toBeNull();
     expect(card.querySelectorAll(".ew-o.ew-right")).toHaveLength(1);
     card.querySelector<HTMLButtonElement>("[data-action=review-next]")!.click();
@@ -435,6 +443,21 @@ describe("confirmation questions in the review", () => {
     expect(card.querySelector("[data-role=reteach]")).toBeNull();
     card.querySelector<HTMLButtonElement>("[data-action=review-next]")!.click();
     expect(currentEntry(s.c.state)?.kind).not.toBe("confirm");
+  });
+
+  it("a 409 closes the card only when the question was answered already", async () => {
+    const s = await pending(1);
+    await advance(s, HOUR + 1000);
+    s.c.startReview();
+    const c = confirmEntry(s);
+    s.api.failNext("confirmAnswer", new ApiError(409, "changed elsewhere", "wiki_conflict"));
+    answers(s.root())[0]!.click();
+    await until(() => s.c.state.review.note !== null);
+    expect(s.c.state.review.confirmResults[c.followup_id]).toBeUndefined();
+    s.api.failNext("confirmAnswer", new ApiError(409, "answered", "confirm_answered"));
+    answers(s.root())[0]!.click();
+    await until(() => s.c.state.review.confirmResults[c.followup_id] !== undefined);
+    expect(s.c.state.review.confirmResults[c.followup_id]!.closed).toBe(true);
   });
 
   it("不知道 is a refutation; a failed answer says so in plain words and the question stays", async () => {

@@ -70,10 +70,11 @@ class MadeOut(BaseModel):
     folder: str = ""
 
 
-GOAL_RESULT = ("draft_id", "map_id", "path_id", "page_id", "open")
+GOAL_RESULT = ("block_id", "draft_id", "map_id", "path_id", "page_id", "open")
 
 
 class ActionOut(BaseModel):
+    draft_hash: str = ""
     content_hash: str
     action_id: str
     kind: str
@@ -106,7 +107,7 @@ class ActionOut(BaseModel):
     def of(cls, r: ActionRow, diff: list[dict] | None = None,
            superseded: Collection[str] = (), revise: ReviseOut | None = None) -> "ActionOut":
         data = {k: getattr(r, k) for k in cls.model_fields
-                if k not in ("can_undo", "confirm", "cost_usd", "diff", "made", "revise", "result",
+                if k not in ("draft_hash", "can_undo", "confirm", "cost_usd", "diff", "made", "revise", "result",
                              "section_id")}
         from evowiki.bot.presentation import action_detail, action_summary
         data["summary"] = action_summary(r)
@@ -124,7 +125,7 @@ class ActionOut(BaseModel):
         # the row's own work (cost_usd) plus the assistant turn's calls behind it (turn_cost_usd)
         parts = [float(v) for v in (own, res.get(TURN_COST))
                  if isinstance(v, int | float) and not isinstance(v, bool)]
-        return cls(**data, can_undo=can_undo(r, superseded), confirm=bool(r.content.get("confirm")),
+        return cls(**data, draft_hash=r.content_hash, can_undo=can_undo(r, superseded), confirm=bool(r.content.get("confirm")),
                    cost_usd=sum(parts) if parts else None,
                    diff=[DiffLine(**ln) for ln in diff or []], made=[MadeOut(**m) for m in made_of(r)],
                    revise=revise, result={k: res[k] for k in GOAL_RESULT if k in res},

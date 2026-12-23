@@ -1,9 +1,11 @@
-import { tr, onLanguageChange } from "../i18n/index";
+import { tr, onLanguageChange, i18n } from "../i18n/index";
+/** The server writes action titles in Chinese whatever the UI language: match its prefixes against the Chinese catalog. */
+const titlePrefix = (key: string): string => String(i18n.t(key, { lng: "zh" }));
 /** All Chinese UI copy of the reading assistant. */
 import { TIMEOUT_TEXT } from "../api/busy";
 
 /** An assistant turn's busy line (assistant/loop.py BUSY_SWITCH): the composer has a model picker. */
-export let ASSISTANT_BUSY = tr("assistant.copy.ASSISTANT_BUSY.1");
+let ASSISTANT_BUSY = tr("assistant.copy.ASSISTANT_BUSY.1");
 onLanguageChange(() => { ASSISTANT_BUSY = tr("assistant.copy.ASSISTANT_BUSY.1"); });
 /** How much of the selected words the quote chip and its bubble show. */
 const QUOTE_CHARS = 40;
@@ -19,7 +21,7 @@ export const ASSISTANT_COPY = {
   get citeEarlier() { return tr("assistant.copy.ASSISTANT_COPY.citeEarlier.3"); },
   /** A citation whose material is deleted or cleaned up by now (the page notes' words). */
   get citeDeleted() { return tr("assistant.copy.ASSISTANT_COPY.citeDeleted.4"); },
-  /** The learner's message that starts a goal's diagnosis in the chat (GoalRun; stage 3 T11): his 确认 in 学点新的 (app.js diagStep). */
+  /** The learner's message that starts a goal's diagnosis in the chat (GoalRun): his 确认 in 学点新的 (app.js diagStep). */
   get diagnoseStart() { return tr("assistant.copy.ASSISTANT_COPY.diagnoseStart.5"); },
   /** The first message of a conversation that takes a goal's diagnosis over (there is no card to confirm in it). */
   get diagnoseResume() { return tr("assistant.copy.ASSISTANT_COPY.diagnoseResume.6"); },
@@ -122,6 +124,7 @@ export const ASSISTANT_COPY = {
   /** The words in an error line that open the picker (asst.js errLine). */
   get switchModel() { return tr("assistant.copy.ASSISTANT_COPY.switchModel.81"); },
   get switchModelAndRetry() { return tr("assistant.copy.switchModelAndRetry"); },
+  get openModelSettings() { return tr("assistant.copy.openModelSettings"); },
   get attachRemove() { return tr("assistant.copy.ASSISTANT_COPY.attachRemove.82"); },
   attachRemoveNamed: (name: string) => tr("assistant.copy.ASSISTANT_COPY.attachRemoveNamed.83", { v0: name }),
   /** Beside the paperclip while an attachment is still being read (send is off). */
@@ -195,7 +198,7 @@ export function decidedFailedText(detail: string): string {
   return reason !== "" && !/^[[{]/.test(reason) && !/^(?:\w*(?:Error|Exception)|Traceback)\b/.test(reason) ? tr("assistant.copy..110", { v0: reason }) : ASSISTANT_COPY.decided("add_section").failed;
 }
 
-/** 删除对话 (full-demo asst.js forgetDialog, the user's mockup of 2026-10-28). */
+/** 删除对话 (full-demo asst.js forgetDialog, the user's mockup of). */
 export const FORGET_COPY = {
   get menu() { return tr("assistant.copy.FORGET_COPY.menu.111"); },
   get more() { return tr("assistant.copy.FORGET_COPY.more.112"); },
@@ -303,6 +306,9 @@ export const NOTE_COPY = {
   get undone() { return tr("assistant.copy.NOTE_COPY.undone.158"); },
   get undo() { return tr("assistant.copy.NOTE_COPY.undo.159"); },
   get failed() { return tr("assistant.copy.NOTE_COPY.failed.160"); },
+  get rememberDone() { return tr("assistant.copy.remember.done"); },
+  get rememberUndone() { return tr("assistant.copy.remember.undone"); },
+  get rememberOpen() { return tr("assistant.copy.remember.open"); },
 } as const;
 
 export const ACTION_COPY = {
@@ -380,7 +386,7 @@ export const QUIZ_COPY = {
 export const ROW_STATUS = { get queued() { return tr("assistant.copy.ROW_STATUS.queued.210"); }, get writing() { return tr("assistant.copy.ROW_STATUS.writing.211"); }, get done() { return tr("assistant.copy.ROW_STATUS.done.212"); }, get undone() { return tr("assistant.copy.ROW_STATUS.undone.213"); }, get failed() { return tr("assistant.copy.ROW_STATUS.failed.214"); }, get unwritten() { return tr("assistant.copy.ROW_STATUS.unwritten.215"); } } as const;
 
 /** The words of a ledger card, from the action's kind and the 「」 names in its title (asst.js flows: ask / sub / yes / no / doing / did). */
-export interface ActionWords { ask: string; sub: string; yes: string; no: string; doing: string; did: string }
+interface ActionWords { ask: string; sub: string; yes: string; no: string; doing: string; did: string }
 const quoted = (title: string): string[] => [...title.matchAll(/「([^」]*)」/g)].map((m) => m[1]!);
 /**
  * `title` is the backend's one-line summary (service/assistant tools actions.py), `n` the number of pages in the draft.
@@ -400,10 +406,10 @@ export function actionWords(kind: string, title: string, n: number): ActionWords
       if (x === "" || n === 0) return { ...plain, get yes() { return tr("assistant.copy.yes.223"); } };
       return { get ask() { return tr("assistant.copy.ask.224", { v0: x, v1: n }); }, sub: "", get yes() { return tr("assistant.copy.yes.225"); }, get no() { return tr("assistant.copy.no.226"); }, get doing() { return tr("assistant.copy.doing.227", { v0: x }); }, get did() { return tr("assistant.copy.did.228", { v0: x, v1: n }); } };
     case "path_edit":
-      if (title.startsWith(tr("assistant.copy..229")) && x !== "") {
+      if (title.startsWith(titlePrefix("assistant.copy..229")) && x !== "") {
         return { get ask() { return tr("assistant.copy.ask.230", { v0: x }); }, sub: "", get yes() { return tr("assistant.copy.yes.231"); }, get no() { return tr("assistant.copy.no.232"); }, get doing() { return tr("assistant.copy.doing.233", { v0: x }); }, get did() { return tr("assistant.copy.did.234", { v0: x }); } };
       }
-      return { get ask() { return title.startsWith(tr("assistant.copy.ask.235")) ? tr("assistant.copy.ask.236", { v0: title }) : title; }, sub: "", get yes() { return tr("assistant.copy.yes.237"); }, get no() { return tr("assistant.copy.no.238"); }, get doing() { return tr("assistant.copy.doing.239"); }, get did() { return tr("assistant.copy.did.240"); } };
+      return { get ask() { return title.startsWith(titlePrefix("assistant.copy.ask.235")) ? tr("assistant.copy.ask.236", { v0: title }) : title; }, sub: "", get yes() { return tr("assistant.copy.yes.237"); }, get no() { return tr("assistant.copy.no.238"); }, get doing() { return tr("assistant.copy.doing.239"); }, get did() { return tr("assistant.copy.did.240"); } };
     case "page_merge": {
       // "把 A、B 合成一页「C」" or "把「A」和「B」合成一页「C」".
       const m = /^把 ?(.+?) ?合成一页「(.*)」$/.exec(title);
@@ -413,11 +419,17 @@ export function actionWords(kind: string, title: string, n: number): ActionWords
       return { get ask() { return tr("assistant.copy.ask.244", { v0: both }); }, get sub() { return tr("assistant.copy.sub.245", { v0: m[2] }); }, get yes() { return tr("assistant.copy.yes.246"); }, get no() { return tr("assistant.copy.no.247"); },
         get doing() { return tr("assistant.copy.doing.248", { v0: both }); }, get did() { return tr("assistant.copy.did.249", { v0: m[2] }); } };
     }
-    case "memory_conflict_resolve": {
-      // memory/conflicts.py: 「保留「X」，撤下另外 N 条」 / 「改成「Y」，撤下原来的 N 条」 → app.js cfAnswer 已保留「X」 / 已修改为「Y」
-      const did = title.startsWith(tr("assistant.copy.did.250")) ? tr("assistant.copy.did.251", { v0: x }) : title.startsWith(tr("assistant.copy.did.252")) ? tr("assistant.copy.did.253", { v0: x }) : title;
-      return { ...plain, doing: did, did };
-    }
+    case "remember":
+    case "memory_remember":
+    case "memory_write":
+      return {
+        get ask() { return title.trim() !== "" ? title : tr("assistant.copy.remember.ask"); },
+        sub: "",
+        get yes() { return tr("assistant.copy.remember.yes"); },
+        get no() { return tr("assistant.copy.remember.no"); },
+        get doing() { return tr("assistant.copy.remember.doing"); },
+        get did() { return title.trim() !== "" ? title : tr("assistant.copy.remember.did"); },
+      };
     case "rule":
       return { get ask() { return tr("assistant.copy.ask.254"); }, sub: title.replace(/^记一条讲解规则：/, ""), get yes() { return tr("assistant.copy.yes.255"); }, get no() { return tr("assistant.copy.no.256"); }, get doing() { return tr("assistant.copy.doing.257"); }, get did() { return tr("assistant.copy.did.258"); } };
     case "goal_new": {

@@ -10,7 +10,7 @@ const unit = (order: number, o: Partial<ReadingUnitOut> = {}): ReadingUnitOut =>
   status: "not_started", location: "", teaches: [], uses: [], focus: [], uncertain: false, ...o });
 
 const reading = (units: ReadingUnitOut[]): ReadingOut => ({
-  reading_id: "rd", source_id: "s", title: "T", path_id: null, units, progress: { done: 0, total: units.length } });
+  source_deleted: false, reading_id: "rd", source_id: "s", title: "T", path_id: null, units, progress: { done: 0, total: units.length } });
 
 describe("useTarget (a 先补 chip)", () => {
   const r = reading([unit(1, { teaches: [point("att")] }), unit(2, { uses: [point("att"), point("A", { on_map: true })] })]);

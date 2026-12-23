@@ -12,7 +12,7 @@ import {
 const item = (o: Partial<ExamItemOut> = {}): ExamItemOut => ({
   item_id: "i1", number: "7", context: null, stem: "求 A 的特征值。", options: [], kind: "open", has_key: true, graded: false, answer: "2 和 5",
   explanation: "解特征方程。", source_title: "期末试卷", page: 14, printed_page: "12", done: false, answered: null, correct: null,
-  answer_ref: null, section_id: null, ...o,
+  answer_ref: null, section_id: null, item_version: null, ...o,
 });
 const graded = (o: Partial<ExamItemOut> = {}): ExamItemOut => item({ item_id: "g1", kind: "single", options: ["2", "3"], graded: true,
   answer: null, explanation: null, section_id: "s3", ...o });
@@ -97,10 +97,12 @@ describe("exam-model: what the 真题练习 block shows", () => {
     expect(v({ context: "已知 A。" }).context).toBe("已知 A。");
   });
 
-  it("a report is recorded on k / score / done; duplicate and 409 mean an earlier report was kept; anything else failed", () => {
+  it("a report is recorded on k / score / done; duplicate and explicit exam_duplicate 409 mean already; generic 409 conflict and other errors failed", () => {
     expect(reportOutcome({ ok: true, status: "score" })).toBe("recorded");
     expect(reportOutcome({ ok: true, status: "duplicate" })).toBe("already");
-    expect(reportOutcome({ ok: false, error: new ApiError(409, "这道题刚刚已经记过了") })).toBe("already");
+    expect(reportOutcome({ ok: false, error: new ApiError(409, "这道题刚刚已经记过了", "exam_duplicate") })).toBe("already");
+    expect(reportOutcome({ ok: false, error: new ApiError(409, "数据刚被另一个请求改过，请重试", "wiki_conflict") })).toBe("failed");
+    expect(reportOutcome({ ok: false, error: new ApiError(409, "conflict") })).toBe("failed");
     expect(reportOutcome({ ok: false, error: new ApiError(500, "x") })).toBe("failed");
     expect(reportOutcome({ ok: false, error: new Error("offline") })).toBe("failed");
   });
@@ -132,7 +134,8 @@ function harness(out: PageExamOut | null, self?: ExamSource["examSelf"]) {
   const views = new Map<string, FollowupView>();
   const fu: FollowupHost = { followupView: (k) => views.get(k) ?? { kind: "idle", error: null },
     followup: (t, c) => { followed.push([t, c]); }, followupBlockedWhy: () => null };
-  const src: ExamSource = { pageExam: pe, examSelf: self ?? ((id, r) => api.examSelf(id, r)), examAnswer: (id, c) => api.examAnswer(id, c),
+  const src: ExamSource = { pageExam: pe, examSelf: self ?? ((id, r, opts) => api.examSelf(id, r, opts)),
+    examAnswer: (id, c, opts) => api.examAnswer(id, c, opts),
     examPageTitle: () => "特征值", ...fu };
   const listeners = new Set<() => void>();
   const hub = { current: src as ExamSource | null, subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); } };
@@ -198,8 +201,8 @@ describe("the 真题练习 block = app.js examBlock", () => {
   it("看答案 → the answer + 我答对了 / 没答对; a report turns them off while out, then the pick stays pressed and the block is read again", async () => {
     let release!: () => void;
     const h = harness(demoPageExam());
-    const real = (id: string, r: ExamResult) => h.api.examSelf(id, r);
-    h.src.examSelf = (id, r) => new Promise((ok) => { release = () => { ok(real(id, r)); }; });
+    const real = (id: string, r: ExamResult, opts?: Parameters<ExamSource["examSelf"]>[2]) => h.api.examSelf(id, r, opts);
+    h.src.examSelf = (id, r, opts) => new Promise((ok) => { release = () => { ok(real(id, r, opts)); }; });
     const b = createExamBlock("p1", h.port);
     await b.refresh();
     press(b.el, "e7", "查看答案");
@@ -211,12 +214,12 @@ describe("the 真题练习 block = app.js examBlock", () => {
     await flush(); await flush();
     expect(btns(b.el, "e7").map((x) => [x.textContent, x.disabled, x.getAttribute("aria-pressed")])).toEqual([["我答对了", true, "true"], ["未答对", true, null]]);
     expect(h.pe).toHaveBeenCalledTimes(2);
-    expect(h.api.calls.filter((c) => c.method === "examSelf").map((c) => c.args)).toEqual([["e7", "right"]]);
+    expect(h.api.calls.filter((c) => c.method === "examSelf").map((c) => c.args)).toEqual([["e7", "right", { pageId: "p1" }]]);
   });
 
-  it("409 / duplicate: the server kept an earlier report, so this pick is not shown; no error line, the block is read again", async () => {
-    // a racing report got there first: the server has it (done), this one gets 409
-    const h: ReturnType<typeof harness> = harness(demoPageExam(), async (id, r) => { await h.api.examSelf(id, r); throw new ApiError(409, "这道题刚刚已经记过了"); });
+  it("explicit exam_duplicate 409: the server kept an earlier report, so this pick is not shown; no error line, the block is read again", async () => {
+    // a racing report got there first: the server has it (done), this one gets 409 with code exam_duplicate
+    const h: ReturnType<typeof harness> = harness(demoPageExam(), async (id, r) => { await h.api.examSelf(id, r); throw new ApiError(409, "这道题刚刚已经记过了", "exam_duplicate"); });
     const b = createExamBlock("p1", h.port);
     await b.refresh();
     press(b.el, "e12", "我已完成");
@@ -224,6 +227,106 @@ describe("the 真题练习 block = app.js examBlock", () => {
     expect(b.el.querySelector(".ew-exi .ew-err")).toBeNull();
     expect(btns(b.el, "e12").map((x) => [x.textContent, x.getAttribute("aria-pressed")])).toEqual([["今日已完成", "true"]]);
     expect(h.pe).toHaveBeenCalledTimes(2);
+  });
+
+  it("#80 generic 409 WikiConflict on concurrent answers: i2 succeeds, i1 preserves choice, reports not recorded, and offers retry", async () => {
+    const h = harness(demoPageExam());
+    const realAnswer = (id: string, c: number[]) => h.api.examAnswer(id, c);
+    let failI1 = true;
+    h.src.examAnswer = (id, c) => {
+      if (id === "e3" && failI1) return Promise.reject(new ApiError(409, "数据刚被另一个请求改过，请重试", "wiki_conflict"));
+      return realAnswer(id, c);
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const b = createExamBlock("p1", h.port);
+    await b.refresh();
+
+    // Concurrent answers: e3 gets generic 409 WikiConflict, e5 succeeds
+    opts(b.el, "e3")[0]!.click();
+    opts(b.el, "e5")[0]!.click();
+    await flush(); await flush(); await flush();
+
+    // e5 succeeded normally
+    expect(opts(b.el, "e5")[0]!.classList.contains("ew-right")).toBe(true);
+    expect(b.el.querySelector('.ew-check[data-item="e5"] .ew-err')).toBeNull();
+
+    // e3 MUST NOT be treated as duplicate/answered: preserves choice, shows alert, offers retry
+    const e3Card = b.el.querySelector('.ew-check[data-item="e3"]')!;
+    expect(e3Card.getAttribute("data-answered")).toBe("false");
+    expect(opts(b.el, "e3")[0]!.getAttribute("aria-pressed")).toBe("true");
+    const err = e3Card.querySelector(".ew-err")!;
+    expect(err.textContent).toBe("未能记录，请重试");
+    expect(err.getAttribute("role")).toBe("alert");
+    const retryBtn = e3Card.querySelector<HTMLButtonElement>('[data-k="retry"]')!;
+    expect(retryBtn).not.toBeNull();
+
+    // Clicking retry sends the preserved choice [0] and succeeds
+    failI1 = false;
+    retryBtn.click();
+    await flush(); await flush();
+    expect(b.el.querySelector('.ew-check[data-item="e3"] .ew-err')).toBeNull();
+    expect(b.el.querySelector('.ew-check[data-item="e3"] [data-k="retry"]')).toBeNull();
+    expect(opts(b.el, "e3")[0]!.classList.contains("ew-wrong")).toBe(true);
+    expect(opts(b.el, "e3")[1]!.classList.contains("ew-right")).toBe(true);
+    warn.mockRestore();
+  });
+
+  it("#80 generic 409 WikiConflict on multi-choice and self-report preserves choice and offers retry; network failure behaves the same", async () => {
+    const out = page({ items: [
+      graded({ item_id: "m1", kind: "multi", options: ["甲", "乙", "丙"], correct: [0, 2], answer: "AC", answer_ref: "r" }),
+      item({ item_id: "s1", has_key: false, answer: null, explanation: null }),
+    ] });
+    const h = harness(out);
+    const realAns = (id: string, c: number[]) => h.api.examAnswer(id, c);
+    const realSelf = (id: string, r: ExamResult) => h.api.examSelf(id, r);
+    let mode: "conflict" | "offline" | "ok" = "conflict";
+    h.src.examAnswer = (id, c) => (mode === "conflict"
+      ? Promise.reject(new ApiError(409, "数据刚被另一个请求改过，请重试", "wiki_conflict"))
+      : mode === "offline" ? Promise.reject(new Error("offline")) : realAns(id, c));
+    h.src.examSelf = (id, r) => (mode === "conflict"
+      ? Promise.reject(new ApiError(409, "数据刚被另一个请求改过，请重试", "wiki_conflict"))
+      : realSelf(id, r));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const b = createExamBlock("p1", h.port);
+    await b.refresh();
+
+    // Multi-choice generic 409 keeps chosen [0, 2] and offers retry
+    opts(b.el, "m1")[0]!.click();
+    opts(b.el, "m1")[2]!.click();
+    b.el.querySelector<HTMLButtonElement>('.ew-check[data-item="m1"] [data-k="submit"]')!.click();
+    await flush();
+    expect(opts(b.el, "m1")[0]!.getAttribute("aria-pressed")).toBe("true");
+    expect(opts(b.el, "m1")[2]!.getAttribute("aria-pressed")).toBe("true");
+    expect(b.el.querySelector('.ew-check[data-item="m1"] .ew-err')!.textContent).toBe("未能记录，请重试");
+    expect(b.el.querySelector('.ew-check[data-item="m1"] [data-k="retry"]')).not.toBeNull();
+
+    // Network failure on retry still preserves [0, 2] and retry button
+    mode = "offline";
+    b.el.querySelector<HTMLButtonElement>('.ew-check[data-item="m1"] [data-k="retry"]')!.click();
+    await flush();
+    expect(opts(b.el, "m1")[0]!.getAttribute("aria-pressed")).toBe("true");
+    expect(opts(b.el, "m1")[2]!.getAttribute("aria-pressed")).toBe("true");
+    expect(b.el.querySelector('.ew-check[data-item="m1"] .ew-err')!.textContent).toBe("未能记录，请重试");
+
+    // Self-report generic 409 preserves choice, does not silently mark done, and offers retry
+    mode = "conflict";
+    press(b.el, "s1", "我已完成");
+    await flush();
+    expect(btns(b.el, "s1")[0]!.getAttribute("aria-pressed")).toBe("true");
+    expect(btns(b.el, "s1")[0]!.disabled).toBe(false);
+    expect(b.el.querySelector('.ew-exi[data-item="s1"] .ew-err')!.textContent).toBe("未能记录，请重试");
+    expect(b.el.querySelector('.ew-exi[data-item="s1"] [data-k="retry"]')).not.toBeNull();
+
+    // Retries succeed once conflict clears
+    mode = "ok";
+    b.el.querySelector<HTMLButtonElement>('.ew-check[data-item="m1"] [data-k="retry"]')!.click();
+    b.el.querySelector<HTMLButtonElement>('.ew-exi[data-item="s1"] [data-k="retry"]')!.click();
+    await flush(); await flush();
+    expect(b.el.querySelector('.ew-check[data-item="m1"] .ew-err')).toBeNull();
+    expect(opts(b.el, "m1")[0]!.classList.contains("ew-right")).toBe(true);
+    expect(b.el.querySelector('.ew-exi[data-item="s1"] .ew-err')).toBeNull();
+    expect(btns(b.el, "s1")[0]!.disabled).toBe(true);
+    warn.mockRestore();
   });
 
   it("duplicate after another window said 没答对: 我答对了 is not shown as pressed, the block reads 今日已完成", async () => {
@@ -309,7 +412,7 @@ describe("the 真题练习 block = app.js examBlock", () => {
     expect(follow.map((x) => x.textContent)).toEqual(["粗心答错", "现已掌握", "尚未掌握"]);
     follow[2]!.click();
     expect(h.followed).toEqual([[{ kind: "exam", itemId: "e3", answerRef: "exam:e3:demo", pageId: "p1", pageTitle: "特征值", sid: "s3", idk: false }, "unclear"]]);
-    expect(h.api.calls.filter((c) => c.method === "examAnswer").map((c) => c.args)).toEqual([["e3", [0]]]);
+    expect(h.api.calls.filter((c) => c.method === "examAnswer").map((c) => c.args)).toEqual([["e3", [0], { pageId: "p1" }]]);
   });
 
   it("不知道 is a wrong answer without 粗心答错; a right answer gets no follow-ups", async () => {
@@ -337,7 +440,7 @@ describe("the 真题练习 block = app.js examBlock", () => {
     opts(b.el, "g1")[1]!.click();
     opts(b.el, "g1")[1]!.click();                     // picked again: off
     expect(opts(b.el, "g1").slice(0, 3).map((x) => x.getAttribute("aria-pressed"))).toEqual(["true", "false", "true"]);
-    const real = (id: string, c: number[]) => h.api.examAnswer(id, c);
+    const real = (id: string, c: number[], opts?: Parameters<ExamSource["examAnswer"]>[2]) => h.api.examAnswer(id, c, opts);
     h.src.examAnswer = () => Promise.reject(new ApiError(500, "boom"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     submit()!.click();
@@ -346,7 +449,7 @@ describe("the 真题练习 block = app.js examBlock", () => {
     h.src.examAnswer = real;
     submit()!.click();
     await flush(); await flush();
-    expect(h.api.calls.filter((c) => c.method === "examAnswer").map((c) => c.args)).toEqual([["g1", [0, 2]]]);
+    expect(h.api.calls.filter((c) => c.method === "examAnswer").map((c) => c.args)).toEqual([["g1", [0, 2], { pageId: "p1" }]]);
     expect(submit()).toBeNull();
     expect(opts(b.el, "g1").map((x) => x.classList.contains("ew-right"))).toEqual([true, false, true, false]);
     warn.mockRestore();
@@ -385,5 +488,72 @@ describe("the 真题练习 block = app.js examBlock", () => {
     expect(h.pe).toHaveBeenCalledTimes(2);
     off();
     expect(parent.childElementCount).toBe(1);
+  });
+
+  it("#78 sends displayed pageId and itemVersion on both graded answer and self-report", async () => {
+    const out = page({ items: [
+      graded({ item_id: "g2", correct: [0], answer: "A", item_version: "v1:aaa" }),
+      item({ item_id: "s2", has_key: false, answer: null, explanation: null, item_version: "v1:bbb" }),
+    ] });
+    const h = harness(null);
+    h.api.__setPageExam("p2", out);
+    const b = createExamBlock("p2", h.port);
+    await b.refresh();
+    opts(b.el, "g2")[0]!.click();
+    press(b.el, "s2", "我已完成");
+    await flush(); await flush(); await flush();
+    expect(h.api.calls.filter((c) => c.method === "examAnswer").map((c) => c.args)).toEqual([
+      ["g2", [0], { pageId: "p2", itemVersion: "v1:aaa" }],
+    ]);
+    expect(h.api.calls.filter((c) => c.method === "examSelf").map((c) => c.args)).toEqual([
+      ["s2", "done", { pageId: "p2", itemVersion: "v1:bbb" }],
+    ]);
+  });
+
+  it("C29 drops stale answer() and report() outcomes after A → B → A account switch across await", async () => {
+    const out = page({ items: [
+      graded({ item_id: "g9", correct: [0], answer: "A" }),
+      item({ item_id: "s9", has_key: false, answer: null, explanation: null }),
+    ] });
+    let gen = 1;
+    let releaseAnswer!: () => void;
+    let rejectReport!: (e: unknown) => void;
+    const h = harness(out);
+    h.port.accountGen = () => gen;
+    h.src.examAnswer = () => new Promise((ok) => { releaseAnswer = () => ok({ status: "score" }); });
+    h.src.examSelf = () => new Promise((_ok, bad) => { rejectReport = bad; });
+    const b = createExamBlock("p1", h.port);
+    await b.refresh();
+    expect(h.pe).toHaveBeenCalledTimes(1);
+
+    // Trigger both answer() and report() on Account A (gen 1)
+    opts(b.el, "g9")[0]!.click();
+    press(b.el, "s9", "我已完成");
+    expect(h.port.ui.get("g9")?.answering).toBe(true);
+    expect(h.port.ui.get("s9")?.sending).toBe("done");
+
+    // Simulate A → B → A switch (examUi cleared, accountGen bumped to 3, fresh controller)
+    gen = 2;
+    h.port.ui.clear();
+    h.hub.current = null;
+    gen = 3;
+    const freshUiG = freshItemUi();
+    const freshUiS = freshItemUi();
+    h.port.ui.set("g9", freshUiG);
+    h.port.ui.set("s9", freshUiS);
+    // Even if hub.current points back to a controller with the same identity (or same ref in mock), gen mismatch drops stale outcomes
+    h.hub.current = h.src;
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    releaseAnswer();
+    rejectReport(new ApiError(500, "stale failure"));
+    await flush(); await flush();
+
+    // Fresh account's UI state is untouched and no stale refresh/error occurred
+    expect(freshUiG).toEqual(freshItemUi());
+    expect(freshUiS).toEqual(freshItemUi());
+    expect(h.pe).toHaveBeenCalledTimes(1);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

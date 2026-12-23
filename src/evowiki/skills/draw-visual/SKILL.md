@@ -20,7 +20,7 @@ description: 给教程的一段做一个能看懂、能动手的可视化（draw
 
 真实图片和手绘都能用，只看哪个更让人懂。讲的是真实存在的东西（生物和它的部位、器官、矿物、地点、仪器、文物）时，如果消息里还没有给候选图，可以先搜一次：第一次回复只写 <design> 和 <search>["检索词"]</search>（最多 3 个英文检索词；生物、矿物、器官用学名或解剖学名，地方和实物用专名）。之后你会看到候选缩略图，只选真的看得清你要指的东西的，在 <images>[{"use":"候选编号","id":"小写英文短名","alt":"一句话说清图里有什么"}]</images> 里声明（最多 4 张，id 只用小写字母、数字、连字符或下划线），脚本里用 `evowiki.image("短名").then(url => ...)` 拿到地址放进 <img> 或 SVG <image>，上面可以叠标注。拿不到时（reject）画面也要还能用。不能写图片网址。
 
-技术：一个 HTML 片段（<style> + 标记 + <script>），原生 SVG 或 canvas。不联网；确实需要库时只能从 https://cdn.jsdelivr.net/npm/ 加载。颜色用 CSS 变量：--viz-1（蓝）--viz-2（橙）--viz-1-soft --viz-2-soft（大面积用）--known（绿）--shaky（黄）--gap（红）--accent --text --text-2 --bg --surface --line，背景透明；画布换主题时听 evowiki:theme 事件重画。沙盒里 button、input、select、table 已有和页面协调的默认样式。宽度自适应（最窄约 280px 的窄窗格到桌面宽屏都不横向溢出）；SVG 用 width:100%，不用 100vh，框的高度会自己跟着内容走。状态变了就 evowiki.save(状态)，在 evowiki.onInit(p => ...) 里恢复。画好后必须调用 evowiki.ready()（否则检查不通过）。不用 eval、new Function、localStorage、fetch，变量不要叫 parent、top、location。
+技术：一个 HTML 片段（<style> + 标记 + <script>），原生 SVG 或 canvas。不联网；确实需要库时只能从 https://cdn.jsdelivr.net/、https://unpkg.com/、https://cdnjs.cloudflare.com/ 加载。颜色用 CSS 变量：--viz-1（蓝）--viz-2（橙）--viz-1-soft --viz-2-soft（大面积用）--known（绿）--shaky（黄）--gap（红）--accent --text --text-2 --bg --surface --line，背景透明；画布换主题时听 evowiki:theme 事件重画。沙盒里 button、input、select、table 已有和页面协调的默认样式。宽度自适应（最窄约 238px 的窄窗格到桌面宽屏都不横向溢出）；SVG 用 width:100%，不用 100vh，框的高度会自己跟着内容走。状态变了就 evowiki.save(状态)，在 evowiki.onInit(p => ...) 里恢复。画好后必须调用 evowiki.ready()（否则检查不通过）。不用 eval、new Function、localStorage、fetch，变量不要叫 parent、top、location。
 
 输出这几段，别的都不要：
 <design>上面三问的回答</design>

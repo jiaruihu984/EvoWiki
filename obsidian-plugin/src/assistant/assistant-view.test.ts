@@ -9,7 +9,7 @@ import { type ActiveNote, type AssistantSessionStore, sessionKey, type Target } 
 
 const PCA: Target = { kind: "note", path: "ML/PCA.md", conceptId: "pca", title: "PCA" };
 const PAGE: Target = { kind: "page", pageId: "page_pca", title: "主成分分析" };
-const ID = { server: "http://127.0.0.1:8000", user: "jerry" };
+const ID = { server: "http://127.0.0.1:8000", user: "robin" };
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 function deferred<T>() {

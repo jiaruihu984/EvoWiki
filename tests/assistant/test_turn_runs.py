@@ -10,7 +10,7 @@ import pytest
 from evowiki.assistant import turn_runs
 from evowiki.assistant.contracts import Done, ErrorEv, MessageIn, TextDelta
 from evowiki.assistant.durable import durable_turn_deps
-from evowiki.assistant.loop import TurnDeps
+from evowiki.assistant.loop.context import TurnDeps
 from evowiki.assistant.service import AssistantService, SessionBusy
 from evowiki.assistant.turn_runs import (
     DbosTurnRuns,

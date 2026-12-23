@@ -2,7 +2,7 @@
 import { BOT_KIND, BOT_REACT, GATE_REASON, reactLabel, RULE_ZH, RUNS_COPY as C } from "./bot-copy";
 import type { ActivityOut, WhyOut } from "./bot-schema";
 
-export interface WhyLines { 触发: string; 条件: string; 规划: string; 产出: string; 你的反应: string }
+interface WhyLines { 触发: string; 条件: string; 规划: string; 产出: string; 你的反应: string }
 
 /** A skipped row's reason: the gate's own detail when it has one, else the label of its reason code. */
 export function skipReason(a: ActivityOut): string {
@@ -39,7 +39,7 @@ export function whyLines(w: WhyOut): Omit<WhyLines, "规划"> {
 }
 
 /** The 为什么？ chain of a page-write row, from the row itself (the demo's `trig / gate / plan / out / react`). `running`: the write is not finished. */
-export function writeWhyLines(a: ActivityOut, cost: number, running: boolean): WhyLines {
+function writeWhyLines(a: ActivityOut, cost: number, running: boolean): WhyLines {
   const w = a.write;
   if (w == null) throw new Error("not a page-write row");
   const idle = a.kind === "idle_write";

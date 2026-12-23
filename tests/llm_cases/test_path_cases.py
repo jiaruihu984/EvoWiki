@@ -1,5 +1,4 @@
-"""goals.path (path@v6) offline cases. Information flow (the product specification
-2026-10-11-llm-information-flow.md, rule PATH): path planning sees the goal, every concept of the
+"""goals.path (path@v6) offline cases. Information flow (-10-11-llm-information-flow.md, rule PATH): path planning sees the goal, every concept of the
 goal with its id, name, new cells and prerequisites — listed in the code's topological order, with
 the KST fringe (【现在就能学】) and the concepts existing pages teach (【已有页《…》讲过】) marked —
 the learning targets, and the user's existing pages and paths (`plan_path(existing=..., taught=...)`,
@@ -112,7 +111,7 @@ def test_prompt_lists_concepts_in_code_order_with_fringe_and_taught_marks():
     _, llm = plan(GOOD, g=back, k=k_for(back, {f"vec.{a.value}": Band.KNOWN for a in ALL}),
                   taught={"soft": "softmax 入门"})
     p = llm.prompts[0]
-    rows = [line for line in p.splitlines()   # the order list, not the fenced scope list (D09)
+    rows = [line for line in p.splitlines()   # the order list, not the fenced scope list
             if re.match(r"- (vec|soft|dot|attn|tf) ", line) and "新格子" in line]
     assert [r.split()[1] for r in rows] == ["soft", "vec", "dot", "attn", "tf"]
     assert "【现在就能学】" in rows[2] and "【现在就能学】" not in rows[3]

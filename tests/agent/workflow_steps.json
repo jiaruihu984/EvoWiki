@@ -1,0 +1,225 @@
+{
+ "version": "b3-13",
+ "steps": {
+  "agent/durable.py": [
+   "'new_id'",
+   "'clock'"
+  ],
+  "assistant/durable.py": [
+   "'assistant.info'",
+   "'assistant.entries'",
+   "'assistant.append'",
+   "'assistant.stop_requested'",
+   "'assistant.recent_sessions'",
+   "'assistant.data.page'",
+   "'assistant.data.pages'",
+   "'assistant.data.k_text'",
+   "'assistant.data.language'",
+   "'assistant.data.prereqs'",
+   "'assistant.data.named_nodes'",
+   "'assistant.attachments.load'",
+   "'assistant.attachments.texts'",
+   "'assistant.sees_images'"
+  ],
+  "assistant/loop/attachments_wire.py": [
+   "'assistant.route'",
+   "'assistant.vision.history'",
+   "'assistant.vision.available'",
+   "'assistant.vision.history'",
+   "'assistant.citations'"
+  ],
+  "assistant/loop/postcheck.py": [
+   "'assistant.plain_ids'"
+  ],
+  "assistant/loop/resumes.py": [
+   "'assistant.replace_proposal'"
+  ],
+  "assistant/loop/runner.py": [
+   "'assistant.memory.snapshot'",
+   "'assistant.async_compact.pre'",
+   "'assistant.async_compact.schedule'"
+  ],
+  "assistant/turn_runs.py": [
+   "DBOS.workflow(name='evowiki.assistant_turn') turn_workflow"
+  ],
+  "assistant/turn_skills.py": [
+   "'assistant.bind_proposal'",
+   "'assistant.ops'"
+  ],
+  "assistant/wrapup.py": [
+   "DBOS.workflow(name='evowiki.assistant.wrapup_forget') forget_retry_workflow",
+   "'wrapup.forget_run'",
+   "DBOS.workflow(name='evowiki.assistant.autodream') autodream_workflow",
+   "'wrapup.autodream'",
+   "'wrapup.autodream_forget_open'",
+   "'wrapup.autodream_forget_retry'",
+   "'assistant.wrapup.opened'",
+   "DBOS.workflow(name='evowiki.assistant.memory_sweep') sweep_workflow",
+   "'memory.sweep'"
+  ],
+  "behavior/apply.py": [
+   "'harness.pack'"
+  ],
+  "bot/durable.py": [
+   "DBOS.step() _now",
+   "DBOS.step() _due_slots",
+   "DBOS.step() _undispatched",
+   "DBOS.step() _stale_rsi",
+   "DBOS.step() _close_lost_runs",
+   "DBOS.step() _retry_path_edits",
+   "DBOS.step() _rsi",
+   "DBOS.step() _served_users",
+   "DBOS.step() _scan",
+   "DBOS.step() _daily",
+   "DBOS.step() _dispatch",
+   "DBOS.step() _start_run",
+   "DBOS.step() _finish_run",
+   "DBOS.step() _pause_kind",
+   "DBOS.step() _paused",
+   "DBOS.step() _kick_idle_writes",
+   "DBOS.step() _skip_tick",
+   "DBOS.workflow() bot_tick",
+   "DBOS.workflow() bot_check",
+   "DBOS.workflow() bot_daily",
+   "DBOS.workflow() bot_dispatch",
+   "DBOS.workflow() bot_rsi"
+  ],
+  "bot/practice.py": [
+   "'practice.images'",
+   "'practice.asset'",
+   "'practice.asset'",
+   "DBOS.workflow(name='evowiki.add_practice') practice_workflow"
+  ],
+  "bot/section_visual.py": [
+   "'section-visual.preview'",
+   "DBOS.workflow(name='evowiki.illustrate_section') visual_workflow"
+  ],
+  "deep/agent.py": [
+   "'deep.sections'"
+  ],
+  "deep/durable.py": [
+   "'render.check'",
+   "'render.check_block'",
+   "'render.look_block'",
+   "'render.look_interactive'",
+   "'library.list'",
+   "'library.get'",
+   "'refine.save'",
+   "'images.search'",
+   "'images.thumbnail'",
+   "'images.fetch'"
+  ],
+  "deep/visual.py": [
+   "'deep.draws'"
+  ],
+  "forge/run.py": [
+   "'forge.pin'",
+   "'forge.request_tool'"
+  ],
+  "llm/run_context.py": [
+   "f'trace.run:{step_key}'"
+  ],
+  "service/retention_job.py": [
+   "DBOS.step() _apply_step",
+   "DBOS.workflow() trace_retention"
+  ],
+  "service/rsi_feedback.py": [
+   "DBOS.workflow(name='evowiki.rsi.feedback_sweep') sweep_workflow",
+   "'rsi.feedback.sweep'",
+   "DBOS.workflow(name='evowiki.rsi.feedback') feedback_workflow",
+   "'rsi.feedback.tick'"
+  ],
+  "sources/flows.py": [
+   "DBOS.workflow(name='evowiki.source_import') source_workflow",
+   "DBOS.step(name='source_start.try') _try_step",
+   "DBOS.step(name='source_start.give_up') _give_up_step",
+   "DBOS.workflow(name='evowiki.source_start') source_start_workflow"
+  ],
+  "sources/importer.py": [
+   "'run.finish'",
+   "'source.parse'",
+   "'source.layout'",
+   "'source.keep'",
+   "'source.vision'",
+   "'source.toc'",
+   "'source.keep_late'",
+   "'source.chunk'",
+   "'source.glossary'",
+   "'source.embed'",
+   "'source.ocr'",
+   "'source.patch'",
+   "'source.summary'",
+   "'run.finish'",
+   "'source.match_start'"
+  ],
+  "sources/vision_pages.py": [
+   "'assistant.vision.transcribe'"
+  ],
+  "wikiapp/durable_repo.py": [
+   "'repo.aspect_events'",
+   "'repo.wiki_events_of'",
+   "'repo.wiki_events_since'"
+  ],
+  "wikiapp/group_naming.py": [
+   "'groups.look'",
+   "'groups.look'",
+   "'groups.propose'",
+   "'groups.commit'",
+   "'groups.domains'",
+   "DBOS.workflow(name='evowiki.graph_groups') naming_workflow"
+  ],
+  "wikiapp/organize.py": [
+   "'pick_domain'"
+  ],
+  "wikiapp/page_flows.py": [
+   "'run.after'",
+   "'run.before'",
+   "'run.begin'",
+   "'run.finish'",
+   "'run.finish'",
+   "DBOS.workflow(name='evowiki.page_run') page_workflow"
+  ],
+  "wikiapp/refine_apply.py": [
+   "'page.source_excerpts'"
+  ],
+  "wikiapp/refine_spec.py": [
+   "'wiki.page_agreements'",
+   "'wiki.memory_snapshot'"
+  ],
+  "wikiapp/source_exam_flow.py": [
+   "'exam.reread_plan'",
+   "'exam.reread'",
+   "'exam.patch'",
+   "'exam.reextract'",
+   "'exam.load'",
+   "'exam.stored'",
+   "'exam.extract'",
+   "'exam.extract'",
+   "'exam.fail'",
+   "'exam.attach'",
+   "'exam.fail'",
+   "'exam.attach'",
+   "'exam.commit'",
+   "'exam.revoked'",
+   "'exam.fail'",
+   "DBOS.workflow(name='evowiki.source_exam') exam_workflow"
+  ],
+  "wikiapp/source_match_flow.py": [
+   "'match.uses'",
+   "'match.vectors'",
+   "'match.judge'",
+   "'match.judge'",
+   "'match.commit'",
+   "DBOS.workflow(name='evowiki.source_match') match_workflow"
+  ],
+  "wikiapp/source_revise.py": [
+   "'revise.row'",
+   "'revise.fill'",
+   "'revise.sources'",
+   "'revise.linked'",
+   "'revise.pick'",
+   "'revise.excerpts'",
+   "'revise.cite'"
+  ]
+ }
+}

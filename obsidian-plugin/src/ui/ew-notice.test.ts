@@ -80,3 +80,17 @@ describe("ewNotice (app.js notice + shell .notices/.notice)", () => {
     expect(n.isConnected).toBe(false);
   });
 });
+
+describe("one notice layer per window (popout windows have their own Document)", () => {
+  it("noticeHost(doc) puts the layer on that document's body, and keeps one layer per document", async () => {
+    const { noticeHost } = await import("./ew-notice");
+    const popout = document.implementation.createHTMLDocument("popout");
+    const a = noticeHost(popout), b = noticeHost(popout);
+    expect(a).toBe(b);
+    expect(popout.body.querySelectorAll(".ew-layer")).toHaveLength(1);
+    expect(a.ownerDocument).toBe(popout);
+    expect(noticeHost(document)).not.toBe(a);
+    popout.body.replaceChildren();
+    expect(noticeHost(popout).isConnected).toBe(true);
+  });
+});

@@ -102,10 +102,20 @@ def strip_running_lines(pages: Sequence[PageText]) -> tuple[PageText, ...]:
         return (page.page, line_index) in page_numbers
 
     out: list[PageText] = []
-    for page, lines, idx in zip(pages, split, edges):
+    # Mark all occurrences in qualifying windows, including chapter boundaries.
+    keys = [{_norm(lines[i]) for i in idx} for lines, idx in zip(split, edges)]
+    local = [set() for _ in pages]
+    width = 10
+    if len(pages) > width:
+        for start in range(len(pages) - width + 1):
+            counts = Counter(k for group in keys[start:start + width] for k in group)
+            repeated = {k for k, n in counts.items() if n >= 4 and n >= width * 0.45}
+            for j in range(start, start + width):
+                local[j].update(keys[j] & repeated)
+    for page, lines, idx, nearby in zip(pages, split, edges, local):
         kept = [
             ln for i, ln in enumerate(lines)
-            if not (i in idx and (_norm(ln) in running or is_page_number(page, i)))
+            if not (i in idx and (_norm(ln) in running or _norm(ln) in nearby or is_page_number(page, i)))
         ]
         text = "\n".join(kept)
         out.append(page if text == page.text else replace(page, text=text))

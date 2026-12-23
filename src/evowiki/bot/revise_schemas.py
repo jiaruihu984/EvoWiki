@@ -1,4 +1,4 @@
-"""Wire shapes of page revisions from materials (materials spec 2026-10-20 §7 D): the start routes
+"""Wire shapes of page revisions from materials (D): the start routes
 (`routes_revise`) and `ActionOut.revise`, what the plugin needs to show a `page_revise` draft
 inside the page as track changes (struck old text, added new text per changed section) with
 确认替换 / 取消 (the ledger's approve / reject; approve takes no draft).
@@ -22,7 +22,7 @@ from evowiki.bot.practice import PracticeDraft, draft_fence, fits
 from evowiki.goals.contracts import SectionRole
 from evowiki.sources.cite import NO_MISMATCH
 from evowiki.store.bot import ActionRow
-from evowiki.wikiapp.page_version import page_fingerprint
+from evowiki.wikiapp.page_version import revision_mismatch
 from evowiki.wikiapp.revise import KIND
 
 MAX_SOURCES = 5
@@ -120,9 +120,24 @@ def revise_out(row: ActionRow, names: Names,
     except ValueError:                 # a stored draft that no longer validates
         view, state, detail = None, "failed", detail or "无法读取该草稿"
     titles = {s.source_id: s.title for s in view.draft.sources} if view is not None else {}
+    state_obj = getattr(names, "_state", None)
     rec = names.record(view.draft.page_id) if view is not None else None
-    stale = (row.status == "proposed" and rec is not None and view is not None
-             and page_fingerprint(rec) != view.draft.base_version)
+    trashed = (state_obj is not None and view is not None
+               and view.draft.page_id in state_obj.trashed_pages)
+    has_wiki = state_obj is not None or rec is not None
+    stale = (
+        row.status == "proposed"
+        and view is not None
+        and has_wiki
+        and revision_mismatch(
+            rec,
+            base_version=view.draft.base_version,
+            page_version=row.page_version,
+            scope=view.draft.scope,
+            section_versions=view.draft.section_versions,
+            trashed=trashed,
+        ) is not None
+    )
     out_sources = []
     for sid in revise_source_ids(row):
         title, deleted = sources.get(sid, ("", True))       # the current title, when known
@@ -146,22 +161,32 @@ def revise_out(row: ActionRow, names: Names,
 
 def practice_out(row: ActionRow, names: Names) -> ReviseOut | None:
     """A waiting `page_practice` row as an in-page draft: its section with the drafted block added
-    at the end. None once decided, or when the draft does not parse or its page / section is gone
-    (the card still shows; 确认 then refuses with the reason)."""
+    at the end. Returns stale=True when the target page is trashed/missing or its target section is
+    deleted, renamed, edited, or locked (consistent with `revise_out`)."""
     if row.kind != PRACTICE_KIND or row.status != "proposed":
         return None
     kind = row.content.get("kind")
+    if kind not in ("question", "card", "interactive"):
+        return None
     try:
         draft = PracticeDraft.model_validate(row.content.get("draft"))
     except ValidationError:
         return None
+    state_obj = getattr(names, "_state", None)
+    trashed = state_obj is not None and draft.page_id in state_obj.trashed_pages
     rec = names.record(draft.page_id)
-    if rec is None or rec.page is None or kind not in ("question", "card", "interactive"):
-        return None
+    if rec is None or rec.page is None:
+        if state_obj is None:
+            return None
+        return ReviseOut(
+            state="ready", page_id=draft.page_id, run_id=None, detail="", sources=[],
+            sections=[], unchanged=0, rebuild=False, stale=True, practice=kind)
     sections = [s for s in rec.page.outline.sections if s.role is not SectionRole.CHECK]
     sec = next((s for s in sections if s.id == draft.section_id), None)
     if sec is None:
-        return None
+        return ReviseOut(
+            state="ready", page_id=draft.page_id, run_id=None, detail="", sources=[],
+            sections=[], unchanged=len(sections), rebuild=False, stale=True, practice=kind)
     text = rec.page.texts.get(sec.id)
     old = shown_body(text.body if text is not None else "", {}, names.asset)
     new = (old.rstrip() + "\n\n" if old.strip() else "") + draft_fence(draft)
@@ -170,5 +195,4 @@ def practice_out(row: ActionRow, names: Names) -> ReviseOut | None:
         sections=[RevisedSectionOut(section_id=sec.id, heading=sec.heading, status="changed",
                                     old_heading=sec.heading, old_body=old, new_body=new)],
         unchanged=len(sections) - 1, rebuild=False,
-        # re-anchored on confirm (`practice.fits`): only a renamed section stops it
-        stale=not fits(rec, draft), practice=kind)
+        stale=not fits(rec, draft, trashed=trashed), practice=kind)

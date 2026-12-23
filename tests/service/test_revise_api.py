@@ -1,4 +1,4 @@
-"""Page revisions from materials over HTTP (materials phase 6 §7 D): the start routes, the draft as
+"""Page revisions from materials over HTTP (D): the start routes, the draft as
 `ActionOut.revise` (track changes in the page), approve / undo through the ledger. Real Postgres,
 inline page runs, a scripted page writer (`ReviseWriter`), sources seeded in the tables; no LLM."""
 
@@ -115,6 +115,18 @@ def test_approve_takes_no_draft_then_swaps_the_page_and_undo_puts_it_back(env):
     r = env.client.post(f"/wiki/bot/actions/{aid}/undo", headers=U)
     assert r.status_code == 200 and r.json()["status"] == "undone"
     assert env.rec().page == before
+
+
+def test_answer_while_awaiting_revision_approval_survives_the_swap(env):
+    aid = env.revise(source_ids=["src1"]).json()["action_id"]
+    response = env.client.post(f"/wiki/pages/{env.pid}/checks/s4", json={"choice": 0}, headers=U)
+    assert response.status_code == 200, response.text
+    action = env.action(aid)
+    assert not action["revise"]["stale"]
+    result = env.client.post(f"/wiki/bot/actions/{aid}/approve",
+                             json={"expected_hash": action["content_hash"]}, headers=U)
+    assert result.json()["status"] == "executed"
+    assert env.rec().checks == {"s4": 0}
 
 
 def test_a_ready_draft_of_a_page_changed_since_is_stale(env):
@@ -282,7 +294,7 @@ def test_without_a_ledger_the_routes_say_unavailable(services):
 
 def test_the_assistants_add_source_and_revise_page_go_through_the_services(env):
     """`assistant_import` / `assistant_revise` (what build_services hands the assistant)."""
-    from evowiki.assistant.tools.actions import ImportFailed, ImportRequest
+    from evowiki.assistant.tools.actions.common import ImportFailed, ImportRequest
     from evowiki.service.deps import assistant_import, assistant_revise
 
     req = ImportRequest(url=None, text="老师讲：z=-1 表示低一个标准差。", title="课堂", use="supplement",

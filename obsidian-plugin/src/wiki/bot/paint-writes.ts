@@ -3,7 +3,7 @@ import { tr } from "../../i18n/index";
 import { isWriting, writeLine } from "../../assistant/card-state";
 import type { WriteOut } from "../schema";
 
-export const costText = (c: number): string => (c > 0 ? "$" + c.toFixed(3) : "$0");
+const costText = (c: number): string => (c > 0 ? "$" + c.toFixed(3) : "$0");
 
 /** The status line of a running write: the `<i>` breathing dot (only while it pulses) and the text (P:697-711 `wStatus`). */
 export function fillWline(e: Element, w: WriteOut | undefined): void {

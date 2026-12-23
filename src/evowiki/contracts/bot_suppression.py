@@ -1,11 +1,10 @@
-"""Learned suppression (spec 2026-10-14 §3): explicit reactions per dedup key."""
+"""Learned suppression: explicit reactions per dedup key."""
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal
 
-# 开始 / 不感兴趣, and 完成 on a card that was started. `later` / `saved` are gone (user ruling
-# 2026-10-14: a card is started, declined, or ignored until it expires).
+# 开始 / 不感兴趣, and 完成 on a card that was started. `later` / `saved` are gone (a card is started, declined, or ignored until it expires).
 Reaction = Literal["accepted", "not_interested", "done"]
 
 
@@ -27,8 +26,15 @@ def react(c: Counters, reaction: Reaction, now: datetime) -> Counters:
     return c
 
 
+MAX_COOLDOWN = timedelta(days=90)
+
+
 def suppressed_until(c: Counters, base: timedelta) -> datetime | None:
-    """Each 不感兴趣 doubles the cooldown: last time + base * 2**count; None without any."""
+    """Each 不感兴趣 doubles the cooldown: last time + base * 2**count, at most MAX_COOLDOWN
+    (a long run of declines never overflows); None without any."""
     if c.not_interested == 0 or c.last_not_interested_at is None:
         return None
+    seconds = base.total_seconds() * 2.0 ** min(c.not_interested, 64)
+    if seconds >= MAX_COOLDOWN.total_seconds():
+        return c.last_not_interested_at + MAX_COOLDOWN
     return c.last_not_interested_at + base * 2 ** c.not_interested

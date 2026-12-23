@@ -1,5 +1,5 @@
 """A malformed node's error says what to write instead: a writer that only reads 「not a node」 retried the same shape
-15 times (live run 2026-12-09, vector-visual)."""
+15 times (live run, vector-visual)."""
 
 from evowiki.deep.evoui import validate
 

@@ -1,4 +1,4 @@
-"""Exam items (真题) attached to the nodes of the user's goals (materials phase 5 F, fast tier,
+"""Exam items (真题) attached to the nodes of the user's goals (fast tier,
 `sources.exam_attach`). Candidates first (plan decisions 3-4): the section's `role=exercises`
 nodes, then the nearest nodes by cosine over `embed_documents` vectors (item: its group's
 material, first 200 characters, + stem + options; node: `NodeChoice.text`), up to
@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict
 from evowiki.contracts.fence import fence
 from evowiki.goals.contracts import Aspect, cell_id
 from evowiki.goals.observe import JsonLLM
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.retrieval.embed import Embedder
 from evowiki.runtime.llm_calls import LLM_BUDGET, LLM_FAILURES, LLM_UNAVAILABLE, LLMUnavailable
 from evowiki.sources.models import ExamItem

@@ -8,7 +8,7 @@ Held-out examples (LATM: the maker never sees the validation set) are split off 
 `split_examples`; the coder only ever gets `request_for_coder`, and only this host-side build runs
 the held-out ones. Their failures never name or echo which ones failed.
 
-Host calls (plan P2 T5): a tool with `host_tools` runs each example against that example's
+Host calls: a tool with `host_tools` runs each example against that example's
 cassette (`ToolExample.host`) strictly, VCR "none" record mode: a different, extra or missing host
 call fails the example. No live host tool ever runs during a build.
 """

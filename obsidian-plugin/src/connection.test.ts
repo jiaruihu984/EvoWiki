@@ -10,6 +10,23 @@ function fakeTimers() {
 }
 
 describe("ConnectionMonitor", () => {
+  it("marks the window stale once when the service reports another build than the first one (C1)", async () => {
+    const { t } = fakeTimers();
+    let build: { protocol_version?: number; code_version?: string } = { protocol_version: 3, code_version: "abc" };
+    const m = new ConnectionMonitor(() => Promise.resolve(build), t);
+    const stale = vi.fn();
+    m.onStale(stale);
+    await m.retryNow();
+    expect(m.stale).toBe(false);
+    await m.retryNow();
+    expect(stale).not.toHaveBeenCalled();
+    build = { protocol_version: 3, code_version: "def" };
+    await m.retryNow();
+    await m.retryNow();
+    expect(m.stale).toBe(true);
+    expect(stale).toHaveBeenCalledTimes(1);
+  });
+
   it("goes offline on OfflineError and online on any server answer", async () => {
     const { t } = fakeTimers();
     const m = new ConnectionMonitor(async () => {}, t);

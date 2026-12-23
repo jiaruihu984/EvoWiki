@@ -37,7 +37,7 @@ def test_bad_values_are_refused(name, value):
 
 
 @pytest.mark.parametrize("name", [
-    # phase 3b: an unknown deep / assistant tool name is a forged tool's by pattern, so the
+    # an unknown deep / assistant tool name is a forged tool's by pattern, so the
     # refused names are a bad argument of a built-in, a bot tool, a reserved forge tool, a bad name
     "H2.deep.write_block.nope", "H2.bot.read_page", "H2.deep.call_tool", "H2.assistant.Finish"])
 def test_h2_name_outside_the_tool_registry_is_refused(name):

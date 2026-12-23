@@ -1,4 +1,4 @@
-"""Pure helpers that turn a new node graph into wiki events (spec 2026-10-13, plans T2 / T4).
+"""Pure helpers that turn a new node graph into wiki events.
 
 - `graph_apply`: the `GraphSaved` body for a new graph (every node placed first: positions are
   assigned once, when a node first appears, and never move).

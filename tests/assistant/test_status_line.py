@@ -3,8 +3,8 @@
 import re
 
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import run_turn
-from evowiki.contracts.tool_names import TOOLS
+from evowiki.assistant.loop.runner import run_turn
+from evowiki.contracts.tool_names import RESERVED, TOOLS
 from evowiki.conversation.status_line import (
     FALLBACK,
     LINES,
@@ -22,8 +22,9 @@ NAMES = StatusNames(pages={"p1": "基因配对", "p2": "均值"}, current_page="
 
 
 def test_every_assistant_tool_has_its_own_plain_line():
-    assert set(LINES) == set(TOOLS["assistant"])
-    for name in TOOLS["assistant"]:
+    expected = set(TOOLS["assistant"]) - RESERVED
+    assert set(LINES) == expected
+    for name in expected:
         for names in (NO_NAMES, NAMES):
             line = status_line(name, {}, names)
             assert line.startswith("正在") and line != FALLBACK, name
@@ -73,6 +74,45 @@ def test_unknown_and_forged_tools_say_the_generic_line():
         assert status_line(name, {"x": 1}, NAMES) == FALLBACK == "正在处理…"
 
 
+def test_call_tool_unwraps_target_status_line_in_zh_and_en():
+    en_names = StatusNames(
+        pages={"p1": "基因配对", "p2": "Mean"},
+        current_page="p1",
+        sections={"s2": 2},
+        language="en",
+    )
+    # dict arguments, JSON string arguments, legacy args, and `tool` alias
+    assert status_line("call_tool", {"name": "read_page", "arguments": {"page_id": "p2"}},
+                       NAMES) == "正在读取《均值》"
+    assert status_line("call_tool", {"name": "read_page", "arguments": {"page_id": "p2"}},
+                       en_names) == "Reading a page: Mean"
+    assert status_line("call_tool", {"name": "search_wiki", "arguments": '{"query": "协方差"}'},
+                       NAMES) == "正在搜索 Wiki：协方差"
+    assert status_line("call_tool", {"name": "search_wiki", "arguments": '{"query": "variance"}'},
+                       en_names) == "Searching your Wiki — variance"
+    assert status_line("call_tool", {"name": "pause_goal", "args": {"paused": False}},
+                       NAMES) == "正在准备继续学习目标"
+    assert status_line("call_tool", {"name": "pause_goal", "args": {"paused": False}},
+                       en_names) == "Preparing to resume a goal"
+    assert status_line("call_tool", {"tool": "read_k", "arguments": {}},
+                       NAMES) == "正在查看掌握情况"
+    # pre-parse failure on inner arguments still attributes cleanly to the target tool
+    assert status_line("call_tool", {"name": "read_page", "arguments": "{not-json"},
+                       NAMES) == "正在读取《基因配对》"
+    assert status_line("call_tool", {"name": "read_page", "arguments": "{not-json"},
+                       StatusNames(language="en")) == "Reading a page"
+    # recursive meta-tools, unknown target, or missing name fall back cleanly in zh & en
+    for bad in (
+        {"name": "call_tool", "arguments": {"name": "read_page"}},
+        {"name": "load_skill", "arguments": {"skills": ["plan-goal"]}},
+        {"name": "my_forged_tool", "arguments": {}},
+        {},
+    ):
+        assert status_line("call_tool", bad, NAMES) == FALLBACK
+        assert status_line("call_tool", bad, en_names) == "Working…"
+    assert status_line("call_tool", "not a dict", en_names) == "Working…"  # type: ignore[arg-type]
+
+
 def test_attachments_line():
     assert attachments_line(["线性代数讲义.pdf"]) == "正在读取《线性代数讲义.pdf》"
     assert attachments_line(["a", "b", "c"]) == "正在读取你发送的 3 份资料"
@@ -104,5 +144,5 @@ def test_the_turn_streams_a_status_line_as_each_call_starts(tmp_path):
     # each row ends with what was done (the asking call's own text is narration: not shown)
     assert kinds[:2] == ["tool_start", "tool_end"] and kinds.count("text_delta") == 1
     assert ev[1].label == "已读取《z 分数》第 2 节" and ev[1].group == "read_page"
-    assert kinds[-1:] == ["done"]                       # no observer step any more (stage 3: record_evidence)
+    assert kinds[-1:] == ["done"]                       # no observer step any more (record_evidence)
     assert not any(e.type == "status" for e in deps.store.entries(INFO.session_id))

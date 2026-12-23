@@ -1,4 +1,4 @@
-"""Forged tools from the harness improver (harness 3b, Task 7): the improver's `forge_tool` (offered
+"""Forged tools from the harness improver (harness 3b): the improver's `forge_tool` (offered
 only with forge hooks and the forge's tool switch on; one per run; a built candidate joins the
 forged tools read_pack lists), the forged-name check on proposed diffs, `forging.promote_for` /
 `undo_tool` / `harness_promotes` on real forge rows, and diff.refuse's fail-closed pairing.
@@ -281,7 +281,7 @@ def test_promote_for_promotes_with_a_passing_gate_and_records_the_version(pool):
     ("pass", "tool:fc_zz", U, "t1", "deep"),
     ("pass", f"tool:{CID}", "u2", "t1", "deep"),       # another user's candidate
     ("pass", f"tool:{CID}", U, "t9", "deep"),          # the op names another tool
-    ("pass", f"tool:{CID}", U, "t1", "assistant"),     # a tool built for another agent (M4)
+    ("pass", f"tool:{CID}", U, "t1", "assistant"),     # a tool built for another agent
 ])
 def test_promote_for_refuses(pool, verdict, subject, owner, name, agent):
     make_user(pool, U)
@@ -295,7 +295,7 @@ def test_promote_for_refuses(pool, verdict, subject, owner, name, agent):
         assert fstore.registry_head(conn, U)[0] == 0
 
 
-# ---- diff.refuse: forged pairing fails closed (Task 3 review) ----------------------------------
+# ---- diff.refuse: forged pairing fails closed (review) ----------------------------------
 
 D = {"H4.deep.max_tool_calls": 60}
 
@@ -320,7 +320,7 @@ def test_dropping_the_h12_record_while_the_opt_in_stays_on_is_refused():
     assert _r(KeyOp("H12.tool.deep.t1", None)) is None              # the opt-in is not on
 
 
-# ---- forge anchors mirrored in keys (Task 1 review) --------------------------------------------
+# ---- forge anchors mirrored in keys (review) --------------------------------------------
 
 def test_the_forge_caps_keys_mirror_are_the_forges():
     from evowiki.forge.coder import LIMITS as tool_limits
@@ -339,7 +339,7 @@ def test_the_tool_coder_cap_is_lowered_by_the_pack():
         keys.CODER_MAX_TOOL_CALLS
 
 
-# ---- the replay overlay (Task 6 target) --------------------------------------------------------
+# ---- the replay overlay (target) --------------------------------------------------------
 
 @dataclass(frozen=True)
 class _Deep:
@@ -367,7 +367,8 @@ def test_forge_binding_is_the_rounds(pool):
     forge = FakeForge(pool)
     imp = Improver()
     d = deps(pool, imp)
-    acc = Account(user_id=U, group="rsi", tier_pin="good")
+    acc = Account(user_id=U, group="rsi")
+    assert acc != d.account and not hasattr(acc, "tier_pin")
     run = ImproverRun(U, CASES, replace(d, forge=forge.hooks(pool),
                                         forge_binding=lambda: (d.gateway, acc)))
     run.forge_tool(FORGE_ARGS)

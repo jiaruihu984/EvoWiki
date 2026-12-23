@@ -39,17 +39,17 @@ from evowiki.goals.path import goal_key
 from evowiki.goals.regions import GoalMap, MapNode
 from evowiki.plain_text import norm_name
 from evowiki.runtime.llm_calls import CountingGateway
-from evowiki.wikiapp import goal as g
 from evowiki.wikiapp.events import DraftClosed, GoalMapSaved
+from evowiki.wikiapp.goal import common, diagnosis, helpers, lifecycle
 from evowiki.wikiapp.kwrite import existing_refs
 from evowiki.wikiapp.repo import Commit, Repo
 from tests.goals.fakes_intake import _NEW_ID, known_from_mapper, to_nodes
 
 
 def flat_goal(repo: Repo, gw: CountingGateway, user_id: str, goal: str, description: str = "",
-              *, now: datetime, new_id) -> g.DraftResult:
+              *, now: datetime, new_id) -> common.DraftResult:
     snap = repo.load(user_id)
-    w = g._Work(snap, gw, user_id, now=now, new_id=new_id)
+    w = common._Work(snap, gw, user_id, now=now, new_id=new_id)
     draft_id = new_id("dr")
     kv_before = AspectKView(snap.k, now)
     scope = IntakeScope(goal=goal, region_id="", region_name=goal, parent_goal=goal,
@@ -61,7 +61,7 @@ def flat_goal(repo: Repo, gw: CountingGateway, user_id: str, goal: str, descript
     out = w.llm()("generator", ENTER_PURPOSE,
                   _outline_prompt(goal, existing, scope, snap.state.language, words=words),
                   _EnterOut if words else _OneLevelOut)
-    tree = _Tree(existing, g._topics(snap.state), g._graph_relations(snap.state))
+    tree = _Tree(existing, common._topics(snap.state), common._graph_relations(snap.state))
     tree.add_parts(out.parts, out.recommended)
     if not tree.roots:
         raise IntakeError("the outline returned no usable part")
@@ -73,8 +73,8 @@ def flat_goal(repo: Repo, gw: CountingGateway, user_id: str, goal: str, descript
                        targets=targets, observations=observations,
                        dropped=(*tree.dropped, *dropped), resolutions=tuple(tree.resolutions),
                        relations=relations)
-    g._intake_events(w, res)
-    g._goal_graph(w, res, {})
+    common._intake_events(w, res)
+    helpers._goal_graph(w, res, {})
     map_id = f"map-{goal_key(goal, res.targets)}"
     region = MapNode(id=f"rg-{goal_key(goal, ())}", kind="region", name=goal, state="expanded",
                      members=tuple(c.id for c in res.concepts), target=True)
@@ -83,11 +83,11 @@ def flat_goal(repo: Repo, gw: CountingGateway, user_id: str, goal: str, descript
     m = GoalMap(map_id=map_id, goal=goal, created_at=now, title=res.title, nodes=nodes,
                 words=tuple(x for x in (goal, description) if x.strip()))
     w.add(GoalMapSaved(record=m, action="planned"))
-    draft = g._draft(draft_id, goal, res, map_id=map_id, region_id=region.id,
-                     evidenced=g._evidenced(kv_before, [c.id for c in res.concepts]),
-                     levels=g._levels(res))
-    r = g._probe(w, draft, m, ())
-    out = g._open_or_finish(w, draft, m, r)
+    draft = common._draft(draft_id, goal, res, map_id=map_id, region_id=region.id,
+                     evidenced=common._evidenced(kv_before, [c.id for c in res.concepts]),
+                     levels=common._levels(res))
+    r = diagnosis._probe(w, draft, m, ())
+    out = lifecycle._open_or_finish(w, draft, m, r)
     w.commit(repo)
     return out
 
@@ -183,7 +183,7 @@ def mapped_result(state, k, goal: str, mapper: dict) -> IntakeResult:
 
 
 def region_goal(repo: Repo, gw: CountingGateway, user_id: str, goal: str, description: str,
-                mapper: dict, *, now: datetime, new_id) -> g.DraftResult:
+                mapper: dict, *, now: datetime, new_id) -> common.DraftResult:
     """A goal map whose regions have their members from the start: the mapper fixture's tree
     (`mapped_result`), the description's self-reports (the fixture's observations, checked
     against the description as S2's estimate is: `known_from_mapper`, no model call), the
@@ -191,7 +191,7 @@ def region_goal(repo: Repo, gw: CountingGateway, user_id: str, goal: str, descri
     hangs under it), the graph, then the opening round. The same goal again with a map: its open
     draft, else the map."""
     snap = repo.load(user_id)
-    w = g._Work(snap, gw, user_id, now=now, new_id=new_id)
+    w = common._Work(snap, gw, user_id, now=now, new_id=new_id)
     draft_id = new_id("dr")
     kv_before = AspectKView(snap.k, now)
     res = mapped_result(snap.state, snap.k, goal, mapper)
@@ -203,16 +203,16 @@ def region_goal(repo: Repo, gw: CountingGateway, user_id: str, goal: str, descri
     res = res.model_copy(update={"observations": obs, "dropped": dropped})
     map_id = f"map-{goal_key(goal, res.targets)}"
     if map_id in snap.state.maps:
-        open_ = g._open_draft(snap.state, map_id, None)
+        open_ = helpers._open_draft(snap.state, map_id, None)
         if open_ is not None:
-            return g.DraftResult(draft=open_, page_id=None, calls=w.calls, open=True)
-        return g.DraftResult(draft=g._draft(draft_id, goal, res), page_id=None, calls=w.calls,
+            return common.DraftResult(draft=open_, page_id=None, calls=w.calls, open=True)
+        return common.DraftResult(draft=common._draft(draft_id, goal, res), page_id=None, calls=w.calls,
                              map_id=map_id)
-    g._intake_events(w, res)
-    g._goal_graph(w, res, {r.id: r.id for r in res.regions})
+    common._intake_events(w, res)
+    helpers._goal_graph(w, res, {r.id: r.id for r in res.regions})
     up = {m: r.id for r in res.regions for m in r.members}
     regions = {r.id for r in res.regions}
-    nodes: list[MapNode] = [g._prior_region(snap.state, MapNode(
+    nodes: list[MapNode] = [helpers._prior_region(snap.state, MapNode(
         id=r.id, kind="region", name=r.name, scope=r.scope, parent=up.get(r.id),
         members=tuple(c for c in r.members if c != r.id), target=r.target, reused=r.reused))
         for r in res.regions]
@@ -226,13 +226,13 @@ def region_goal(repo: Repo, gw: CountingGateway, user_id: str, goal: str, descri
             taken.add(c)
     m = GoalMap(map_id=map_id, goal=goal, created_at=now, title=res.title, nodes=tuple(nodes),
                 words=tuple(x for x in (goal, description) if x.strip()))
-    draft = g._draft(draft_id, goal, res, map_id=map_id,
-                     evidenced=g._evidenced(kv_before, [c.id for c in res.concepts]),
-                     levels=g._levels(res))
-    r = g._probe(w, draft, m, ())
-    m = g._decision_log(m, r)
+    draft = common._draft(draft_id, goal, res, map_id=map_id,
+                     evidenced=common._evidenced(kv_before, [c.id for c in res.concepts]),
+                     levels=common._levels(res))
+    r = diagnosis._probe(w, draft, m, ())
+    m = diagnosis._decision_log(m, r)
     w.add(GoalMapSaved(record=m, action="planned"))
-    out = g._open_or_finish(w, draft, m, r)
+    out = lifecycle._open_or_finish(w, draft, m, r)
     w.commit(repo)
     return out
 
@@ -247,13 +247,13 @@ def flat_page(repo: Repo, gw: CountingGateway, user_id: str, draft_id: str, *, n
     snap = repo.load(user_id)
     draft = snap.state.drafts[draft_id]
     if len(draft.concepts) > 1:
-        w = g._Work(snap, gw, user_id, now=now, new_id=new_id)
-        _, path = g._path_for(w, draft, draft.concepts, draft.targets)
+        w = common._Work(snap, gw, user_id, now=now, new_id=new_id)
+        _, path = lifecycle._path_for(w, draft, draft.concepts, draft.targets)
         assert path is None or len(path.pages) == 1, "flat_page: the path model split the goal"
-    rec, evs = g.page_events_for(snap.state, snap.k, title=draft.title, goal=draft.goal,
+    rec, evs = common.page_events_for(snap.state, snap.k, title=draft.title, goal=draft.goal,
                                  concepts=tuple(c.id for c in draft.concepts),
                                  targets=draft.targets, now=now, new_id=new_id, user_id=user_id)
-    evs.append(g._wev(new_id, now, DraftClosed(draft_id=draft_id, outcome=outcome,
+    evs.append(common._wev(new_id, now, DraftClosed(draft_id=draft_id, outcome=outcome,
                                                 page_id=rec.page_id)))
     repo.commit(snap, Commit(wiki=evs))
     return rec.page_id

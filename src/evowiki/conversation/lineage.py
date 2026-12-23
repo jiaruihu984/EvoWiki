@@ -1,4 +1,4 @@
-"""Assistant artifacts (RSI observability plan 2026-10-29 §5 1b): registered by the session stores
+"""Assistant artifacts (1b): registered by the session stores
 when the entry is saved (its own transaction in Postgres).
 
   answer      → the answer's message id (an answer never changes: the id is the version); a 👎 on
@@ -12,10 +12,6 @@ from evowiki.store.artifacts import Artifact, Dependency, Lineage, artifact_id, 
 
 def answer_artifact(user_id: str, message_id: str) -> str:
     return artifact_id(user_id, "answer", message_id, message_id)
-
-
-def compaction_artifact(user_id: str, entry_id: str) -> str:
-    return artifact_id(user_id, "compaction", entry_id, entry_id)
 
 
 def entry_lineage(user_id: str, entry: Entry, previous: Entry | None = None) -> Lineage:

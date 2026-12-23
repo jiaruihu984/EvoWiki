@@ -1,8 +1,7 @@
 """Knowledge Space Theory adaptive assessment: a Python port of the R package **mycaas**
-(My Computerized Adaptive Assessment, version 0.0.1, CRAN 2024-10-11,
+(My Computerized Adaptive Assessment, version 0.0.1, CRAN,
 https://cran.r-project.org/web/packages/mycaas/index.html; authors Andrea Brancaccio and Umberto
 Granziol), used by the goal flow's diagnosis (goals/probe.py). Design note:
-the product specification
 
 Ported from mycaas (R/ file → function → here):
 
@@ -11,17 +10,14 @@ Ported from mycaas (R/ file → function → here):
   states containing q, is closest to 1/2 (min |2·L(q) − 1|, compared at 4 decimals as mycaas does),
   among the items still in the pool.
 - R/Updating_rule.R `updating(likelihood, states, q, r_q, beta, eta)` → `updating`: the
-  multiplicative rule (Falmagne & Doignon 2011, ch. 13 §10): a right answer (r_q = 1) multiplies
+  multiplicative rule (Falmagne & Doignon 2011, ch. 13): a right answer (r_q = 1) multiplies
   states containing q by 1 − beta_q (no careless error) and the others by eta_q (lucky guess); a
   wrong answer multiplies them by beta_q and 1 − eta_q; then renormalise.
-- R/Termination_rule.R `stopping_criterion(likelihood, states, termination, SC)` →
-  `stopping_criterion`: "likelihood_maximization" (stop when some state's probability exceeds SC;
-  Heller & Repitsch 2012) or "items_discrimination" (stop when every item's marginal lies outside
-  [SC1, SC2]; Donadello et al. 2017).
-- R/Assessment.R `assessment(...)` (its adaptive, no-repetition loop) → `run_assessment`: while
-  not stopped and the pool is not empty, pick by half-split, take the item out of the pool, get a
-  response, update. The uniform initial likelihood (`likelihood = NA` → rep(1/|K|)) is `uniform`.
-  The goal flow runs the same loop one step per diagnosis round (goals/probe.py).
+- R/Termination_rule.R "likelihood_maximization" (stop when some state's probability exceeds SC;
+  Heller & Repitsch 2012) → `Assessment.stop`; "items_discrimination" (Donadello et al. 2017) in
+  an asymmetric form → `discriminated`.
+- R/Assessment.R `assessment(...)`: the goal flow runs its adaptive, no-repetition loop one step
+  per diagnosis round (goals/probe.py). The uniform initial likelihood is `uniform`.
 
 Faithful except, deliberately: (1) ties in half-split are broken by the first item in pool order
 (mycaas draws one at random with `sample`) so the same evidence always picks the same item and a
@@ -57,8 +53,7 @@ Parameters (algorithm parameters, not caps; the probe passes them per observatio
   odds of the states containing the item by 9, a wrong one by 1/9.
 - `BETA_SELF` = 0.3, `ETA_SELF` = 0.3: a self-report (「学过线性代数吗？」) or what the learner's own
   description said: weak evidence, the odds move by 7/3 either way (a quiz moves them by 9).
-- `BETA_DONT` = `ETA_DONT` = 0.1: a self-report of 「不会 / 没学过」 (means `dont`; user ruling
-  2026-10-24: 「大块的那个都已经回答不会了就不用聚焦了」): the learner's own word that he never learned
+- `BETA_DONT` = `ETA_DONT` = 0.1: a self-report of 「不会 / 没学过」 (means `dont`; 「大块的那个都已经回答不会了就不用聚焦了」): the learner's own word that he never learned
   it counts as much as a wrong quiz answer, so it resolves the item *teach* on its own (1/2 → 0.1)
   and no focus question follows. It only ever enters the full-evidence likelihood (the strong one
   never sees a self-report), so it can only make an item *teach*, never *known*; 「熟悉」
@@ -70,7 +65,7 @@ Parameters (algorithm parameters, not caps; the probe passes them per observatio
   faithful port of mycaas's loop). The goal flow's diagnosis no longer stops on it (probe@v6): the
   most likely *single state* of a whole map is a product over many items, so on a map of 26 items
   each about 95% decided it stays below 0.5 and half-split keeps asking near-certain items until
-  the pool is empty (live run 4, 2026-10-11: rounds 9–13 asked items at 3%, 2%, 2%, 99%, 0%).
+  the pool is empty (live run 4: rounds 9–13 asked items at 3%, 2%, 2%, 99%, 0%).
 - `SC_TEACH` = 0.2, `SC_KNOWN` = 0.8: mycaas's other termination rule, "items_discrimination"
   (Donadello et al. 2017: stop when every item's marginal lies outside [SC1, SC2]), in the
   probe's asymmetric form (`discriminated`; goals/probe.py): an item is resolved *teach* when its
@@ -143,7 +138,7 @@ prior information in stochastic knowledge assessment. Methodology. Donadello, I.
 ATS-PD. Educational and Psychological Measurement, 77(5). (ALEKS is the best-known product built on
 this theory.)"""
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -168,7 +163,6 @@ TIE_REL_TOL = 1e-9                       # `Assessment.state(rel_tol=…)`: floa
 MAX_ITEMS = 64
 MAX_STATES = 2 ** 20
 
-Termination = Literal["likelihood_maximization", "items_discrimination"]
 Resolved = Literal["known", "teach"]
 
 
@@ -323,23 +317,6 @@ def updating(likelihood: np.ndarray, states: np.ndarray, q: int, r_q: int, beta:
     return likelihood * p / total
 
 
-def stopping_criterion(likelihood: np.ndarray, states: np.ndarray,
-                       termination: Termination = "likelihood_maximization",
-                       sc: Sequence[float] = (0.8,), *, n_items: int | None = None) -> bool:
-    """mycaas stopping_criterion (its default SC = 0.8; `run_assessment` passes STOP_P; the probe
-    uses `discriminated`). `n_items` (items_discrimination): the structure's item count (default:
-    the highest bit set)."""
-    if any(not 0 <= s <= 1 for s in sc):
-        raise ValueError("The stopping criteria need to be between 0 and 1.")
-    if termination == "likelihood_maximization":
-        return bool((likelihood > sc[0]).any())
-    if len(sc) != 2:
-        raise ValueError("items_discrimination stopping criteria required exactly two values in SC.")
-    n = n_items if n_items is not None else (int(states.max()).bit_length() if len(states) else 0)
-    marg = [marginal(likelihood, states, i) for i in range(n)]
-    return all(m > sc[1] or m < sc[0] for m in marg)
-
-
 def discriminated(full: float, strong: float,
                   sc: tuple[float, float] = (SC_TEACH, SC_KNOWN)) -> Resolved | None:
     """items_discrimination for one item in the probe's asymmetric form (module doc): "teach" when
@@ -396,11 +373,6 @@ class Assessment:
                 return k, part.items.index(item)
         raise KeyError(item)
 
-    @property
-    def n_states(self) -> int:
-        """The size of the whole (product) structure."""
-        return int(np.prod([len(p.states) for p in self.parts], dtype=object))
-
     def update(self, item: str, r: int, beta: float, eta: float) -> "Assessment":
         k, i = self._where(item)
         part = self.parts[k]
@@ -453,22 +425,3 @@ class Assessment:
         """stopping_criterion "likelihood_maximization" on the whole map: some state's probability
         (the most likely one's: the product of the parts' maxima) exceeds `sc`."""
         return self.state()[1] > sc
-
-
-def run_assessment(a: Assessment, pool: Sequence[str],
-                   respond: Callable[[str], tuple[int, float, float] | None], *,
-                   sc: float = STOP_P) -> tuple[Assessment, list[tuple[str, int | None]]]:
-    """mycaas assessment() with adaptive = TRUE, repetition = FALSE, likelihood_maximization:
-    `respond(item)` → (r, beta, eta) or None (no evidence: the item is used up all the same).
-    Returns the final assessment and the (item, r) sequence."""
-    left = list(pool)
-    asked: list[tuple[str, int | None]] = []
-    while not a.stop(sc) and left:
-        q = a.pick(left)
-        assert q is not None
-        left.remove(q)
-        res = respond(q)
-        asked.append((q, None if res is None else res[0]))
-        if res is not None:
-            a = a.update(q, *res)
-    return a, asked

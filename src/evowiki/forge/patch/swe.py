@@ -1,4 +1,4 @@
-"""SWE-bench style evaluation of an L2 patch (plan P3 T7).
+"""SWE-bench style evaluation of an L2 patch.
 
 Follows the SWE-bench harness: the test patch (the new test files, plus any test support files the
 patch adds or changes under `tests/`) is applied to the base commit in a throwaway worktree and run;
@@ -79,7 +79,7 @@ def select_p2p(root: Path, changed: Sequence[str], new_tests: Sequence[str]) -> 
 
 def nearest(files: Sequence[str], changed: Sequence[str], limit: int) -> tuple[str, ...]:
     """At most `limit` of the selected test files, those of the changed modules' own packages first: a change to a
-    module many things import selects most of the repo (455 files for the assistant's action tools, 2026-11-05),
+    module many things import selects most of the repo (455 files for the assistant's action tools),
     and refusing it outright meant such a patch could never reach the learner, who reviews every patch anyway.
     The report says how many ran."""
     if len(files) <= limit:

@@ -7,17 +7,25 @@ an episode under `ep:<session>/<message>` with kind "episode". `search.search` h
 `read_past_turn` refuses the episode, consolidation skips its message (any kind of candidate resting
 on it is dropped). A prompt built from a session goes through `conversation.forgotten`: such a turn is
 masked, and a compaction summary loses what names the words (the row's own words, read while it is
-`executed`). Nothing is deleted, so undo restores it all, except that a compaction written while it
+`executed`). His lines in the memory files that name the words are taken out, kept on the row.
+Nothing else is deleted, so undo restores it all, except that a compaction written while it
 was in force was not fed the fact (its turns come back through search and read_past_turn).
 
-The match is by the words themselves, run when the card is shown and again when he confirms:
-the message asking to forget names the fact too, and it is an episode by then. Waiting cards
-(`rule` / `profile_fact` rows) that name the words are rejected with it, and come back on undo."""
+The match is by the words themselves, run when the card is shown (`seen`, kept on the row) and again
+when he confirms: only what the card listed goes, with the message asking to forget (it names the
+fact too, and is an episode by then) and what was derived from those alone. Waiting cards (`rule`
+rows) that name the words are rejected with it, and come back on undo.
+
+Two forgets may cover one thing: it comes back with the last undo. An item or episode keeps one
+closure row per owner; a file line sits on the row that took it, and an undo hands it to a later
+forget still in force that names it."""
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+
+from psycopg.types.json import Jsonb
 
 from evowiki.actions.ledger import ActionRefused, register_undo
 from evowiki.store.bot import MEMORY_FORGET_KIND, ActionRow
@@ -26,6 +34,8 @@ from evowiki.store.locks import xact_lock
 KIND = MEMORY_FORGET_KIND
 EPISODE = "episode"
 SHOWN_CHARS = 60
+NO_ROOM = "Pinned memory is full. Remove an entry, then undo again."
+BROKEN_FILE = "The memory file's region markers are incomplete. Fix them, then undo again."
 
 register_undo(KIND, lambda row: True)
 
@@ -42,18 +52,26 @@ class FactHit:
     text: str
 
 
+def valid_words(words: Sequence[str]) -> bool:
+    return bool(words) and all(len(w.strip()) >= 2 and any(c.isalnum() for c in w) for w in words)
+
+
 def _named(text: str, words: Sequence[str]) -> bool:
-    return any(w in text for w in words)
+    folded = text.casefold()
+    return any(w.casefold() in folded for w in words)
 
 
 def _around(text: str, words: Sequence[str]) -> str:
-    at = min((text.find(w) for w in words if w in text), default=0)
+    folded = text.casefold()
+    at = min((i for w in words if (i := folded.find(w.casefold())) >= 0), default=0)
     start = max(0, at - SHOWN_CHARS // 2)
     return " ".join(text[start:start + SHOWN_CHARS].split())
 
 
 def fact_hits(store: Any, user_id: str, words: Sequence[str]) -> list[FactHit]:
     """What names any of `words`: his items and episodes, newest episodes first."""
+    if not valid_words(words):
+        return []
     out: list[FactHit] = []
     for it in store.items(user_id, include_hidden=True):
         if _named(it.content, words):
@@ -69,22 +87,38 @@ def fact_hits(store: Any, user_id: str, words: Sequence[str]) -> list[FactHit]:
 
 def waiting_cards(ledger: Any, user_id: str, words: Sequence[str], *, limit: int = 50) -> list[ActionRow]:
     """His cards waiting for a yes that name the words."""
-    from evowiki.wikiapp.preferences import FACT_KIND, PENDING_KIND
+    from evowiki.wikiapp.preferences import PENDING_KIND
+    if not valid_words(words):
+        return []
     return [r for r in ledger.list(user_id, status="proposed", limit=limit)
-            if r.kind in (PENDING_KIND, FACT_KIND) and r.content.get("confirm")
+            if r.kind == PENDING_KIND and r.content.get("confirm")
             and _named(f"{r.summary}\n{r.content.get('text') or ''}", words)]
 
 
+def seen(hits: Sequence[FactHit], cards: Sequence[ActionRow], lines: Sequence[str], asking: str) -> dict:
+    """What the card shows, as the row keeps it (the lines by digest)."""
+    from evowiki.memory.files_store import content_sha256
+    return {"keys": [*(h.key for h in hits), asking], "cards": [c.action_id for c in cards],
+            "messages": sorted({m for h in hits for m in h.message_ids}),
+            "lines": sorted({content_sha256(t) for t in lines})}
+
+
+def _listed(h: FactHit, was: dict) -> bool:
+    return h.key in was["keys"] or (h.kind != EPISODE and bool(h.message_ids)
+                                    and set(h.message_ids) <= {*was["messages"], *(
+                                        k.rpartition("/")[2] for k in was["keys"] if k.startswith("ep:"))})
+
+
 class MemoryForgetExecutor:
-    """The row's content is `{words, quote}`; its result records what it hid, for the undo."""
+    """The row's content is `{words, quote, seen}`; its result records what it hid, for the undo."""
 
     def __init__(self, pool: Any, store: Any, ledger: Any, clock: Callable[[], datetime]):
         self._pool, self._store, self._ledger, self._clock = pool, store, ledger, clock
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
         words = tuple(action.content.get("words") or ())
-        if not words:
-            raise ActionRefused("这条记录没有写要忘掉什么")
+        if not valid_words(words):
+            raise ActionRefused("请提供至少 2 个字的具体关键词")
         now = self._clock()
         with self._pool.connection() as conn, conn.transaction():
             from evowiki.memory.forget import suppress_sources
@@ -92,6 +126,10 @@ class MemoryForgetExecutor:
             xact_lock(conn, "memory:user:" + user_id)
             hits = fact_hits(self._store, user_id, words)
             cards = waiting_cards(self._ledger, user_id, words)
+            was = action.content.get("seen")         # None: a card made before it was kept
+            if was is not None:
+                hits = [h for h in hits if _listed(h, was)]
+                cards = [c for c in cards if c.action_id in was["cards"]]
             # Already rejected cards can still be owned by another reversible forget.
             owned = conn.execute(
                 "select distinct jsonb_array_elements_text(result -> 'cards') as id "
@@ -114,18 +152,29 @@ class MemoryForgetExecutor:
                 conn.execute("update agent_action set status = 'rejected', decided_at = %s "
                              "where action_id = %s and user_id = %s and status = 'proposed'",
                              (now, c.action_id, user_id))
+            from evowiki.memory.files_store import bump_forget_generation_in, take_named_lines_in
+
+            lines = take_named_lines_in(conn, user_id, words, now=now,
+                                        only=None if was is None else was["lines"])
+            bump_forget_generation_in(conn, user_id, now=now)
             effect(conn)
-        return {"keys": [h.key for h in hits], "cards": [c.action_id for c in cards]}
+        return {"keys": [h.key for h in hits], "cards": [c.action_id for c in cards],
+                "lines": lines}
 
     def rejected(self, user_id: str, action: ActionRow) -> None:
         pass
 
     def undo(self, conn, user_id: str, action: ActionRow) -> dict:
-        res = action.result or {}
+        from evowiki.contracts.memory import PinnedRegionProtectedError
+        from evowiki.memory.files_store import put_lines_back_in
         from evowiki.memory.forget import _invalidate_derived
-        from evowiki.store.db import fetch_all
+        from evowiki.memory.markdown import MemoryCapacityError
+        from evowiki.store.db import fetch_all, fetch_one
 
         xact_lock(conn, "memory:user:" + user_id)
+        # read under the lock: another undo may just have handed its lines to this row
+        got = fetch_one(conn, "select result from agent_action where action_id = %s", (action.action_id,))
+        res = (got["result"] if got is not None else action.result) or {}
         nodes = [r["node"] for r in fetch_all(conn,
             "delete from memory_suppression_closure where user_id=%s and owner=%s returning node",
             (user_id, action.action_id))]
@@ -142,4 +191,36 @@ class MemoryForgetExecutor:
                      "and owner.status='executed' and owner.action_id<>%s "
                      "and owner.result -> 'cards' ? agent_action.action_id)",
                      (user_id, list(res.get("cards") or ()), KIND, action.action_id))
-        return {"restored": len(res.get("keys") or ())}
+        lines = self._hand_over(conn, user_id, action, res.get("lines") or ())
+        try:
+            put_lines_back_in(conn, user_id, lines, now=self._clock())
+        except MemoryCapacityError as e:
+            raise ActionRefused("固定的记忆已经满了，先删掉一条再撤销", code="memory_full", public_message=NO_ROOM) from e
+        except PinnedRegionProtectedError as e:
+            raise ActionRefused("记忆文件的区域标记不完整，修好以后再撤销", code="memory_file_broken",
+                                public_message=BROKEN_FILE) from e
+        return {"restored": len(res.get("keys") or ()) + len(lines)}
+
+    @staticmethod
+    def _hand_over(conn, user_id: str, action: ActionRow, lines: Sequence[dict]) -> list[dict]:
+        """The lines to put back: one a later forget still in force names goes to that row instead."""
+        from evowiki.memory.markdown import strip_entry_provenance
+        from evowiki.store.db import fetch_all
+
+        later = fetch_all(conn, "select action_id, content, result from agent_action where user_id = %s "
+                                "and kind = %s and status = 'executed' and action_id <> %s and decided_at >= "
+                                "(select decided_at from agent_action where action_id = %s) "
+                                "order by decided_at desc for update",
+                          (user_id, KIND, action.action_id, action.action_id))
+        back: list[dict] = []
+        for x in lines:
+            owner = next((r for r in later if _named(strip_entry_provenance(x["text"]),
+                                                     r["content"].get("words") or ())), None)
+            if owner is None:
+                back.append(x)
+                continue
+            owner["result"] = {**(owner["result"] or {}),
+                               "lines": [*((owner["result"] or {}).get("lines") or ()), x]}
+            conn.execute("update agent_action set result = %s where action_id = %s",
+                         (Jsonb(owner["result"]), owner["action_id"]))
+        return back

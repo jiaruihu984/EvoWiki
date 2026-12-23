@@ -1,4 +1,4 @@
-"""Where a page's file lives (`EvoWiki/Wiki/<folder>/<title>.md`; decision 2026-11-04: stable, apart from the graph's
+"""Where a page's file lives (`EvoWiki/Wiki/<folder>/<title>.md`; decision: stable, apart from the graph's
 groups): chosen once when the page is created and stored in `PageRecord.folder`, never recomputed, so no change to the
 graph or to its grouping moves a file.
 

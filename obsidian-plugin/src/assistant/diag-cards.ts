@@ -17,7 +17,7 @@ import type { RoughMark } from "../wiki/learn/learn-view";
 export const ROUGH_KIND = "ask_rough";
 export const CHECK_KIND = "ask_check";
 
-export const DIAG_COPY = {
+const DIAG_COPY = {
   /** The grid's columns, as the 知识图谱 says them. */
   get cols() { return [["know", tr("assistant.diag-cards.DIAG_COPY.cols.1")], ["partly", tr("assistant.diag-cards.DIAG_COPY.cols.2")], ["dont", tr("assistant.diag-cards.DIAG_COPY.cols.3")]] as const; },
   get submit() { return tr("assistant.diag-cards.DIAG_COPY.submit.4"); },
@@ -30,7 +30,7 @@ export const DIAG_COPY = {
 const WORD: Record<RoughMark, string> = { get know() { return tr("assistant.diag-cards.WORD.know.9"); }, get partly() { return tr("assistant.diag-cards.WORD.partly.10"); }, get dont() { return tr("assistant.diag-cards.WORD.dont.11"); } };
 const SQ: Record<RoughMark, string> = { know: "know", partly: "some", dont: "gap" };
 
-export interface RoughBlock { id: string; name: string }
+interface RoughBlock { id: string; name: string }
 /** The grid as the card shows it: its blocks, his taps so far, whether it was sent. */
 export interface RoughState { blocks: RoughBlock[]; marks: Record<string, RoughMark>; sent: boolean; outcome?: "sending" | "failed" }
 
@@ -53,7 +53,7 @@ export function roughText(st: RoughState): string {
 /** The grid can be sent once every block is marked. */
 export const roughReady = (st: RoughState): boolean => st.blocks.some((b) => st.marks[b.id] !== undefined);
 
-export interface RoughHooks { mark(id: string, v: RoughMark): void; submit(): void }
+interface RoughHooks { mark(id: string, v: RoughMark): void; submit(): void }
 
 export function buildRoughCard(st: RoughState, h: RoughHooks, live: boolean): HTMLElement {
   if (st.sent || !live) {
@@ -100,7 +100,7 @@ export function checkBlock(payload: Record<string, unknown>): { id: string; name
   return typeof id === "string" && id !== "" ? { id, name: typeof name === "string" ? name : "" } : null;
 }
 
-export interface CheckCard { blockName: string; question: string; options: string[]; waiting: boolean }
+interface CheckCard { blockName: string; question: string; options: string[]; waiting: boolean }
 
 /** 细问: the block, the question, the options while it waits; `rating` (the 👍 / 👎 row) goes last, in `.ew-dg-foot`. */
 export function buildCheckCard(q: CheckCard, pick: (option: string) => void, rating: HTMLElement | null): HTMLElement {

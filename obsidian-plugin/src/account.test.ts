@@ -6,8 +6,8 @@ import type { ConnState } from "./connection";
 import { COPY } from "./copy";
 import { DEFAULT_SETTINGS } from "./settings";
 
-const USER: UserOut = { user_id: "jerry", background: "none", condition: "S2", lang: "zh" };
-const NOT_FOUND = () => Promise.reject(new ApiError(404, "unknown user jerry"));
+const USER: UserOut = { user_id: "robin", background: "none", condition: "S2", lang: "zh" };
+const NOT_FOUND = () => Promise.reject(new ApiError(404, "unknown user robin"));
 
 function rig(o: { me: () => Promise<UserOut>; createUser?: (b: CreateUserIn) => Promise<UserOut>; userId?: string; locale?: string;
   prepareUser?: () => Promise<"setup-pending" | void>; registered?: () => void }) {
@@ -20,7 +20,7 @@ function rig(o: { me: () => Promise<UserOut>; createUser?: (b: CreateUserIn) => 
   const registerFailed = vi.fn();
   const a = new AccountCheck({ me, createUser, conn, registerFailed, uiLocale: () => o.locale ?? "en",
     prepareUser: o.prepareUser, registered: o.registered,
-    settings: () => ({ ...DEFAULT_SETTINGS, userId: o.userId ?? "jerry" }) });
+    settings: () => ({ ...DEFAULT_SETTINGS, userId: o.userId ?? "robin" }) });
   return { a, me, createUser, registerFailed, tracked: () => tracked, online: () => onConn?.("online"), connected: () => onConn !== null };
 }
 
@@ -46,7 +46,7 @@ describe("AccountCheck", () => {
     const r = rig({ me: () => (registered ? Promise.resolve(USER) : NOT_FOUND()), locale: "zh-TW",
       createUser: () => { registered = true; return Promise.resolve(USER); } });
     await r.a.init();
-    expect(r.createUser.mock.calls).toEqual([[{ user_id: "jerry", survey: { math: "none", ml: "none", dl: "none" }, lang: "zh" }]]);
+    expect(r.createUser.mock.calls).toEqual([[{ user_id: "robin", survey: { math: "none", ml: "none", dl: "none" }, lang: "zh" }]]);
     expect(r.me).toHaveBeenCalledTimes(2);
     expect(r.a.state).toEqual({ kind: "ready", user: USER });
     expect(r.registerFailed).not.toHaveBeenCalled();
@@ -56,7 +56,7 @@ describe("AccountCheck", () => {
     const r = rig({ me: NOT_FOUND, createUser: () => Promise.reject(new ApiError(422, "bad id")) });
     await r.a.init();
     expect(r.a.state).toEqual({ kind: "error", message: "bad id" });
-    expect(r.registerFailed.mock.calls).toEqual([[COPY.registerFailed("jerry", "bad id")]]);
+    expect(r.registerFailed.mock.calls).toEqual([[COPY.registerFailed("robin", "bad id")]]);
     expect(r.createUser).toHaveBeenCalledOnce();
     await new Promise((res) => setTimeout(res, 0));
     expect(r.createUser).toHaveBeenCalledOnce();             // nothing retries on its own
@@ -70,7 +70,7 @@ describe("AccountCheck", () => {
   it("a 409 from POST /users (the user exists already) counts as registered: /me is read again → ready, no notice", async () => {
     let calls = 0;
     const r = rig({ me: () => (++calls === 1 ? NOT_FOUND() : Promise.resolve(USER)),
-      createUser: () => Promise.reject(new ApiError(409, "user jerry exists")) });
+      createUser: () => Promise.reject(new ApiError(409, "user robin exists")) });
     await r.a.init();
     expect(r.createUser).toHaveBeenCalledOnce();
     expect(r.a.state).toEqual({ kind: "ready", user: USER });
@@ -166,6 +166,43 @@ describe("AccountCheck", () => {
     release();
     await first;
     expect(r.a.state).toBe(latest);
+  });
+
+  it("when prepareUser fails offline, ConnectionMonitor goes offline and recovering online re-runs prepareUser to ready", async () => {
+    const { ConnectionMonitor } = await import("./connection");
+    let prepareOffline = true;
+    let pingFails = false;
+    const timers: (() => void)[] = [];
+    const conn = new ConnectionMonitor(
+      () => (pingFails ? Promise.reject(new OfflineError()) : Promise.resolve()),
+      { set: (fn) => { timers.push(fn); return timers.length; }, clear: () => undefined },
+    );
+    const me = vi.fn(() => Promise.resolve(USER));
+    const prepareUser = vi.fn(() => (prepareOffline ? Promise.reject(new OfflineError()) : Promise.resolve()));
+    const a = new AccountCheck({
+      me,
+      createUser: vi.fn(() => Promise.resolve(USER)),
+      conn,
+      registerFailed: vi.fn(),
+      uiLocale: () => "en",
+      prepareUser,
+      settings: () => ({ ...DEFAULT_SETTINGS, userId: "robin" }),
+    });
+
+    await a.init();
+    expect(a.state).toEqual({ kind: "error", message: COPY.offline });
+    expect(conn.state).toBe("offline");
+    expect(prepareUser).toHaveBeenCalledTimes(1);
+
+    // Network recovers: health ping succeeds
+    prepareOffline = false;
+    pingFails = false;
+    await conn.retryNow();
+
+    await vi.waitFor(() => expect(a.state).toEqual({ kind: "ready", user: USER }));
+    expect(prepareUser).toHaveBeenCalledTimes(2);
+    conn.stop();
+    a.dispose();
   });
 });
 

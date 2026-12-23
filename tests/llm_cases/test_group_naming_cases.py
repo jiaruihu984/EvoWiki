@@ -1,6 +1,6 @@
 """graph.group_naming (group-naming-v1, step `graph_group_naming`) offline cases.
 
-Information flow (the product specification), rule GROUPS: code
+Information flow, rule GROUPS: code
 names what it can (one member: its name; a group that is its part_of parent's children: the
 parent's name, never a much wider parent); the call sees the rest by their members' NAMES and the
 relations among them, never an id, and no page rules, K bands or directory standard; it answers by

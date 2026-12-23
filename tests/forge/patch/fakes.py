@@ -1,4 +1,4 @@
-"""Fakes for the L2 patch tests (plan P3 T4 Step 7): a scripted `Runner` and a junit writer, so the
+"""Fakes for the L2 patch tests (Step 7): a scripted `Runner` and a junit writer, so the
 SWE and build tests never spawn pytest."""
 
 from collections.abc import Callable, Mapping, Sequence
@@ -65,7 +65,7 @@ class FakeRunner:
 
 @dataclass
 class FakeBackend:
-    """Scripted `forge.patch.live.Backend` over a live worktree (plan P3 T8). `boots[i]` is what the
+    """Scripted `forge.patch.live.Backend` over a live worktree. `boots[i]` is what the
     i-th restart does: "ok" (serves the live HEAD), "down" (/health never answers) or "stale" (the
     old process keeps answering with the commit it served before). Carries its own clock: pass
     `sleep=backend.sleep, clock=backend.clock` to the code under test."""

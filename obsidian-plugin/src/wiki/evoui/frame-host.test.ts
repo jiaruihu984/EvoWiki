@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { APP_CSP, declaredImages, gateDocument, hasAppNode, openBlockFrame, STRICT_CSP, useTransportForTests } from "./frame-host";
-import { readFromFrame } from "./protocol";
+import { APP_CSP, buildFrameTheme, declaredImages, gateDocument, hasAppNode, openBlockFrame, resetFramesForTests, STRICT_CSP, useTransportForTests } from "./frame-host";
+import { readFromFrame, type FromFrame, type ToFrame } from "./protocol";
 
 const directives = (csp: string): Map<string, Set<string>> => new Map(csp.split(";").map((d) => {
   const [name, ...values] = d.trim().split(/\s+/);
@@ -74,7 +74,7 @@ describe("an app's images", () => {
 });
 
 
-afterEach(() => useTransportForTests(null));
+afterEach(() => { useTransportForTests(null); resetFramesForTests(); vi.useRealTimers(); document.body.replaceChildren(); });
 describe("frame operation identity", () => {
   it("drains a closing generation snapshot before final acknowledgment and rejects late results", () => {
     let receive!: (m: import("./protocol").FromFrame) => void;
@@ -116,6 +116,17 @@ describe("frame operation identity", () => {
     void frame.stop();
   });
 
+  it("a frame that left the document is halted at once, not after the 1s wait for an acknowledgment", async () => {
+    const removed = vi.fn();
+    useTransportForTests(() => ({ start: () => undefined, post: () => undefined, remove: removed, connected: () => false, setHeight: () => undefined }));
+    const host = document.createElement("div");
+    const frame = openBlockFrame({ host, root: host, source: "detached-stop", block: {}, blockId: "a", progress: null,
+      onEvent: () => undefined, onProgress: () => undefined, onStart: () => undefined, onFallback: () => undefined });
+    const done = frame.stop();
+    expect(removed).toHaveBeenCalledTimes(1);
+    await done;
+  });
+
   it("resends initialization when the same frame window boots a fresh srcdoc document", () => {
     const sent: { t: string }[] = [];
     let receive!: (m: import("./protocol").FromFrame) => void;
@@ -132,5 +143,107 @@ describe("frame operation identity", () => {
     receive({ t: "up", boot: "reloaded-document" });
     expect(sent.filter((m) => m.t === "init")).toHaveLength(2);
     void frame.stop();
+  });
+});
+
+describe("C30 retheme outside-title rule and multi-window watchdog", () => {
+  it("retheme() preserves the titleShownOutside hiding CSS rule across dark/light toggles", () => {
+    const sent: ToFrame[] = [];
+    let receive!: (m: FromFrame) => void;
+    useTransportForTests((_host, on) => {
+      receive = on;
+      return { start: () => undefined, post: (m) => { sent.push(m); if (m.t === "stop") receive({ t: "stopped", progress: null }); }, remove: () => undefined, connected: () => true, setHeight: () => undefined };
+    });
+
+    const outer = document.createElement("div");
+    const heading = document.createElement("h3");
+    heading.textContent = "方差与标准差";
+    const blockBox = document.createElement("div");
+    blockBox.dataset.evouiBlock = "b1";
+    const root = document.createElement("div");
+    blockBox.append(root);
+    outer.append(heading, blockBox);
+    document.body.append(outer);
+
+    const block = { type: "evoui", title: "方差与标准差" };
+    const frame = openBlockFrame({
+      host: root, root, source: "retheme-title-outside", block, blockId: "b1", progress: null,
+      onEvent: () => undefined, onProgress: () => undefined, onStart: () => undefined, onFallback: () => undefined,
+    });
+    receive({ t: "up", boot: "doc-1" });
+    frame.retheme();
+
+    const initMsg = sent.find((m) => m.t === "init");
+    const themeMsg = sent.find((m) => m.t === "theme");
+    expect(initMsg?.t).toBe("init");
+    expect(themeMsg?.t).toBe("theme");
+    if (initMsg?.t === "init" && themeMsg?.t === "theme") {
+      expect(initMsg.theme.css).toContain(".evowiki-evoui .evoui-title,.evowiki-evoui .evoui-pq-title{display:none}");
+      expect(themeMsg.theme.css).toContain(".evowiki-evoui .evoui-title,.evowiki-evoui .evoui-pq-title{display:none}");
+    }
+    // When title is NOT shown outside, buildFrameTheme omits the suppression rule
+    const standalone = document.createElement("div");
+    document.body.append(standalone);
+    expect(buildFrameTheme(standalone, block).css).not.toContain(".evoui-title,.evowiki-evoui .evoui-pq-title{display:none}");
+    void frame.stop();
+  });
+
+  it("Watchdog checks each session's own ownerDocument.hidden so an occluded secondary window never kills visible sessions", async () => {
+    vi.useFakeTimers();
+    const docVisible = document;
+    const docPopout = document.implementation.createHTMLDocument("popout");
+    let popoutHidden = true;
+    Object.defineProperty(docVisible, "hidden", { configurable: true, get: () => false });
+    Object.defineProperty(docPopout, "hidden", { configurable: true, get: () => popoutHidden });
+
+    const hostA = docVisible.createElement("div");
+    docVisible.body.append(hostA);
+    const hostB = docPopout.createElement("div");
+    docPopout.body.append(hostB);
+
+    const pingsA: number[] = [];
+    const pingsB: number[] = [];
+    const fallbackA = vi.fn();
+    const fallbackB = vi.fn();
+
+    useTransportForTests((host, receive) => ({
+      start: () => { receive({ t: "up", boot: "b" }); },
+      post: (m) => {
+        if (m.t === "stop") { receive({ t: "stopped", progress: null }); return; }
+        if (m.t === "ping") {
+          if (host === hostA) { pingsA.push(m.n); receive({ t: "pong", n: m.n }); }
+          else { pingsB.push(m.n); /* occluded popout does not answer pings */ }
+        }
+      },
+      remove: () => undefined,
+      connected: () => true,
+      setHeight: () => undefined,
+    }), true);
+
+    const frameA = openBlockFrame({
+      host: hostA, root: hostA, source: "win-visible", block: {}, blockId: "a", progress: null,
+      onEvent: () => undefined, onProgress: () => undefined, onStart: () => undefined, onFallback: fallbackA,
+    });
+    const frameB = openBlockFrame({
+      host: hostB, root: hostB, source: "win-hidden", block: {}, blockId: "b", progress: null,
+      onEvent: () => undefined, onProgress: () => undefined, onStart: () => undefined, onFallback: fallbackB,
+    });
+
+    // Advance 12s (> 2x HANG_MS) while popout window is hidden: neither session is killed
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(pingsA.length).toBeGreaterThanOrEqual(10);
+    expect(pingsB.length).toBe(0);
+    expect(fallbackA).not.toHaveBeenCalled();
+    expect(fallbackB).not.toHaveBeenCalled();
+
+    // Unhide popout window: first tick resets lastPong grace period, still not killed after 2s
+    popoutHidden = false;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(pingsB.length).toBeGreaterThanOrEqual(1);
+    expect(fallbackA).not.toHaveBeenCalled();
+    expect(fallbackB).not.toHaveBeenCalled();
+
+    await frameA.stop();
+    await frameB.stop();
   });
 });

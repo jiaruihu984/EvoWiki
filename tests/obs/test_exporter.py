@@ -10,11 +10,11 @@ from opentelemetry.sdk.trace.export import SpanExportResult
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from evowiki.agent.tools import ToolResult
-from evowiki.content.models import Lang
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, ToolCall
 from evowiki.obs import spans as sp
 from evowiki.obs.exporter import ExportConfig, Exporter
 from evowiki.obs.phoenix import PhoenixError
+from evowiki.schema import Lang
 from evowiki.store.trace import PgTraceSink
 from evowiki.store.users import UserRow, create_user
 
@@ -179,13 +179,13 @@ def test_snapshot_deleted_by_completed_forget_is_not_exported(world, monkeypatch
     assert spans.get_finished_spans() == ()
 
 
-def test_export_send_keeps_the_generation_fence_until_it_finishes(world):
+def test_export_send_releases_generation_fence_before_http(world):
     class CheckedSpans(InMemorySpanExporter):
         def export(self, spans):
             with world.connection() as conn:
                 row = conn.execute("select pg_try_advisory_xact_lock(hashtextextended(%s, 0)) as held",
                                    ("memory:generation:u1",)).fetchone()
-                assert row["held"] is False
+                assert row["held"] is True
             return super().export(spans)
 
     _run(world, "assistant:s1:m1")
@@ -288,20 +288,21 @@ def test_traces_older_than_the_retention_are_deleted_and_not_exported(world):
 
 def test_a_delete_phoenix_refuses_is_kept_and_tried_again(world):
     _run(world, "deep:p1:j1")
-    ex, _, phoenix = _exporter(world)
+    ex, _, phoenix = _exporter(world, clock=(clock := Clock()))
     ex.tick()
     with world.connection() as conn:
         conn.execute("delete from agent_step where run_id = 'deep:p1:j1'")
         conn.execute("delete from agent_run where run_id = 'deep:p1:j1'")
     phoenix.down = True
     assert ex.tick().failed == 1 and _ledger(world) != {}
+    clock.now += timedelta(minutes=1)
     phoenix.down = False
     assert ex.tick().deleted == 1 and _ledger(world) == {}
 
 
 def test_while_phoenix_is_down_a_hidden_trace_stays_listed_and_nothing_is_sent(world):
     _run(world, "assistant:s1:m1")
-    ex, spans, phoenix = _exporter(world)
+    ex, spans, phoenix = _exporter(world, clock=(clock := Clock()))
     ex.tick()
     _forget_request(world, "s1")
     _run(world, "assistant:s2:m1")
@@ -310,6 +311,7 @@ def test_while_phoenix_is_down_a_hidden_trace_stays_listed_and_nothing_is_sent(w
     assert ex.tick().failed >= 1
     assert sp.trace_id("assistant:s1:m1") in _ledger(world)
     assert spans.get_finished_spans() == ()
+    clock.now += timedelta(minutes=1)
     phoenix.down = False
     ex.tick()
     assert sp.trace_id("assistant:s1:m1") not in _ledger(world)
@@ -329,9 +331,10 @@ def test_a_failed_send_is_sent_again(world):
 
     _run(world, "deep:p1:j1")
     down = Down()
-    ex, _, _ = _exporter(world, spans=down)
+    ex, _, _ = _exporter(world, clock=(clock := Clock()), spans=down)
     assert ex.tick().failed == 1
     assert _ledger(world) == {sp.trace_id("deep:p1:j1"): "sent"}
+    clock.now += timedelta(minutes=1)
     down.fail = False
     assert ex.tick().exported == 1
     assert _ledger(world) == {sp.trace_id("deep:p1:j1"): "exported"}

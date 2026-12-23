@@ -1,11 +1,19 @@
-"""Structured pack values (design 2026-10-21 §3.3 / §3.4): H9 / H11 hook steps, H8 component
+"""Structured pack values: H9 / H11 hook steps, H8 component
 presets and extra EvoUI examples. Pure: shapes and allow-lists only (contracts/harness_keys.py anchors).
 Whether a component exists, or a preset config / example block is valid EvoUI, is checked where the
 value is applied. Every refusal is HarnessInvalid with a plain reason (fail closed)."""
 
-from typing import Any, Literal, get_args
+from types import UnionType
+from typing import Any, Literal, Union, get_args, get_origin
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    ValidationError,
+    field_validator,
+)
 
 from evowiki.contracts.harness_keys import (
     HOOK_MAX_TOOL_CALLS,
@@ -13,6 +21,7 @@ from evowiki.contracts.harness_keys import (
     HOOKS,
     SKILL_NAME_MAX,
     SKILL_USE_MAX,
+    HookArea,
 )
 from evowiki.contracts.harness_pack import HarnessInvalid
 
@@ -33,7 +42,7 @@ def _text(v: str, label: str, hi: int) -> str:
 class HookStep(_M):
     at: str
     kind: Literal["delegate", "self_check"]
-    tier: Literal["fast", "good", "deep"]
+    area: HookArea
     tools: tuple[str, ...] = ()
     instruction: str
     output_to: str
@@ -75,12 +84,26 @@ class Example(_Named):
     group: str = ""
 
 
-_FIELD = {"at": "位置", "kind": "种类", "tier": "档位", "tools": "工具", "instruction": "说明",
+_FIELD = {"at": "位置", "kind": "种类", "area": "角色", "tools": "工具", "instruction": "说明",
           "output_to": "结果去处", "max_tool_calls": "最多调用几次工具", "name": "名字",
           "use": "用途", "config": "配置", "block": "交互块",
           "group": "类别"}
 _TYPE = {"int_type": "整数", "string_type": "文字", "bool_type": "true 或 false",
          "tuple_type": "列表", "list_type": "列表", "dict_type": "键值对象"}
+
+
+def _literal_values(annotation: Any) -> tuple[Any, ...]:
+    origin = get_origin(annotation)
+    if origin is Literal:
+        return get_args(annotation)
+    if origin in (Union, UnionType):
+        out: list[Any] = []
+        for arm in get_args(annotation):
+            if arm is type(None):
+                continue
+            out.extend(_literal_values(arm))
+        return tuple(out)
+    return ()
 
 
 def _reason(model: type[BaseModel], err: Any, *, own_text: bool = True) -> str:
@@ -109,7 +132,7 @@ def _reason(model: type[BaseModel], err: Any, *, own_text: bool = True) -> str:
         return f"「{label}」最少是 {ctx.get('ge')}"
     if t == "literal_error":
         f = model.model_fields.get(field)
-        allowed = "、".join(map(str, get_args(f.annotation))) if f else ""
+        allowed = "、".join(map(str, _literal_values(f.annotation))) if f else ""
         return f"「{label}」只能是 {allowed} 之一"
     if t in _TYPE:
         return f"「{label}」要是{_TYPE[t]}"
@@ -150,8 +173,8 @@ def parse_steps(key: str, value: object) -> tuple[HookStep, ...]:
             raise HarnessInvalid(f"{where}：位置要是 {at}")
         if s.kind != kind:
             raise HarnessInvalid(f"{where}：这里只能是 {kind}")
-        if s.tier not in hook.tiers:
-            raise HarnessInvalid(f"{where}：这里不能用 {s.tier} 这一档")
+        if s.area not in hook.areas:
+            raise HarnessInvalid(f"{where}：这里不能用 {s.area} 角色")
         if len(set(s.tools)) != len(s.tools):
             raise HarnessInvalid(f"{where}：工具重复了")
         bad = [t for t in s.tools if t not in hook.tools]

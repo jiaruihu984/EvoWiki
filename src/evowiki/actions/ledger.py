@@ -1,4 +1,4 @@
-"""Action ledger (spec 2026-10-14 §4): one table for every knowledge-base change an agent makes.
+"""Action ledger: one table for every knowledge-base change an agent makes.
 Approval levels follow the actual side effect and are the user's setting (`BotSettings.levels`,
 defaults `contracts.bot_settings.LEVELS`); `ask` actions wait for the user (a pending item never expires),
 `auto_undo` / `auto` ones are mirrored here after they happened. Approval is exactly-once:
@@ -34,7 +34,6 @@ __all__ = [
     "can_undo",
     "level_for",
     "register_undo",
-    "replace_waiting_fact",
     "strictest",
 ]
 
@@ -53,21 +52,15 @@ class ActionRefused(Exception):
 
     def __init__(self, detail: str, *, stale: bool = False,
                  public_message: str | None = None, code: str = "action_refused",
-                 params: dict[str, object] | None = None):
+                 params: dict[str, object] | None = None,
+                 commit_failure: bool = False):
         super().__init__(detail)
         self.detail = STALE_DETAIL if stale else detail
         self.stale = stale
         self.public_message = public_message
         self.error_code = "page_changed" if stale else code
         self.params = params or {}
-
-
-def replace_waiting_fact(conn, action_id: str, at: datetime) -> None:
-    """Close the matched card in the transaction that applies its replacement."""
-    if not store.set_action_status(conn, action_id, status="rejected", at=at,
-                                   detail=REPLACED, from_statuses=("proposed",)):
-        raise ActionRefused("这张档案卡片已经处理过，请重试",
-                            public_message="This profile card was already handled. Try again.")
+        self.commit_failure = commit_failure
 
 
 def _redraftable(row: ActionRow) -> bool:
@@ -237,10 +230,6 @@ class ActionLedger:
         with self._pool.connection() as conn:
             return store.get_action_by_key(conn, key)
 
-    def waiting_facts(self, user_id: str, section: str) -> list[ActionRow]:
-        with self._pool.connection() as conn:
-            return store.waiting_facts(conn, user_id, section)
-
     def get(self, user_id: str, action_id: str) -> ActionRow | None:
         """The user's action by id (another user's or unknown -> None)."""
         with self._pool.connection() as conn:
@@ -342,6 +331,12 @@ class ActionLedger:
                          "where action_id = %s", (Jsonb(merged), payload_hash(merged), action_id))
             return True
 
+    def _save_draft(self, conn, row: ActionRow, content: dict) -> None:
+        summarize = getattr(self._executor(row.kind), "summary_of", None)
+        summary = summarize(row, content) if summarize else None
+        store.set_action_content(conn, row.action_id, content, payload_hash(content),
+                                 summary=summary[:200] if summary else None)
+
     def edit_draft(self, user_id: str, action_id: str, draft: dict, *,
                    expected_hash: str | None = None) -> ActionRow:
         """The learner's edit of a waiting draft on its card, kept as it happens (a goal's
@@ -359,7 +354,7 @@ class ActionLedger:
             if row.status != "proposed":
                 raise NotDecidable(f"这条改动{_status_zh(row.status)}，草稿不能再改")
             content = revise(row, draft)
-            store.set_action_content(conn, action_id, content, payload_hash(content))
+            self._save_draft(conn, row, content)
             return store.get_action(conn, action_id)
 
     def redraft_base(self, user_id: str, action_id: str, expected_hash: str | None) -> ActionRow:
@@ -402,7 +397,7 @@ class ActionLedger:
 
     def add_result_keys(self, user_id: str, action_id: str, keys: dict) -> bool:
         """Merges `keys` into the user's row's `result` (what the row did, not what it does: the
-        content and its hash stay), e.g. `confirmed_by` after a chat confirmation (stage 3 T5).
+        content and its hash stay), e.g. `confirmed_by` after a chat confirmation.
         False: no such row."""
         with self._pool.connection() as conn, conn.transaction():
             row = store.lock_action(conn, action_id)
@@ -559,7 +554,7 @@ class ActionLedger:
            `approved` (decided_at = now); commit. An executor's `check_approvable` may refuse
            first (NotDecidable; nothing moves).
         2. effect(conn) = apply_once(conn, "action:<key>", {action_id, content_hash}, fn) where fn
-           marks the row `executed`.
+           records the idempotency key. The pinned transaction also writes the result.
         3. executor.execute(user_id, row, effect): the executor checks `page_version` against the
            current page inside its own commit path and passes `effect` in `Commit.extra`, so the
            status change and the wiki write commit together.
@@ -592,7 +587,7 @@ class ActionLedger:
                                                 detail=e.detail, result={**(row.result or {}),
                                                                        "error": {"code": e.error_code, "params": e.params, "message": e.public_message}})
                     else:
-                        store.set_action_content(conn, action_id, content, payload_hash(content))
+                        self._save_draft(conn, row, content)
                 if not revise_refused:
                     store.set_action_status(conn, action_id, status="approved", at=now)
             elif row.status != "approved":
@@ -602,48 +597,56 @@ class ActionLedger:
             self._decided(user_id, row)
             return row
 
+        applied = False
+
         def effect(conn) -> None:
+            nonlocal applied
             # Serialize with a concurrent approve: the row lock is held until this commit ends;
             # whoever comes second sees `executed` and rolls its whole wiki write back.
             if store.lock_action(conn, action_id).status != "approved":
                 raise AlreadyExecuted(action_id)
 
-            def mark() -> dict:
-                at = self._clock()
-                if row.kind == "profile_fact" and row.level == "auto" and row.content.get("replaces"):
-                    replace_waiting_fact(conn, row.content["replaces"], at)
-                store.set_action_status(conn, action_id, status="executed", at=at)
-                return {"action_id": action_id}
             apply_once(conn, f"action:{row.idempotency_key}",
-                       {"action_id": action_id, "content_hash": row.content_hash}, mark)
+                       {"action_id": action_id, "content_hash": row.content_hash},
+                       lambda: {"action_id": action_id})
+            applied = True
 
         try:
-            result = executor.execute(user_id, row, effect)
+            with pinned.wiki_transaction(self._pool) as conn:
+                try:
+                    result = executor.execute(user_id, row, effect) or {}
+                except ActionRefused as e:
+                    if not e.commit_failure or applied:
+                        raise
+                    cur = store.lock_action(conn, action_id)
+                    if cur.status != "approved":
+                        raise AlreadyExecuted(action_id) from e
+                    store.set_action_status(
+                        conn, action_id, status="failed", at=self._clock(),
+                        detail=e.detail,
+                        result={**(cur.result or {}),
+                                "error": {"code": e.error_code, "params": e.params,
+                                          "message": e.public_message}})
+                else:
+                    cur = store.lock_action(conn, action_id)
+                    if applied and cur.status == "approved":
+                        turn_cost = (cur.result or {}).get(TURN_COST)
+                        if turn_cost is not None:
+                            result.setdefault(TURN_COST, turn_cost)
+                        store.set_action_status(conn, action_id, status="executed", at=self._clock(),
+                                                result=result, wiki_event_ids=result.get("wiki_event_ids"))
+                        if isinstance(result.get("undo"), dict):
+                            store.set_action_undo(conn, action_id, result["undo"])
+                    elif cur.status != "executed":
+                        raise ActionRefused("这条改动没有成功应用")
         except ActionRefused as e:
             return self._fail(user_id, action_id, e.detail, code=e.error_code, params=e.params,
                               message=e.public_message)
         except AlreadyExecuted:
             return self._get(action_id)
-        result = result or {}
-        with self._pool.connection() as conn, conn.transaction():
-            cur = store.lock_action(conn, action_id)
-            if cur.status == "executed":
-                # the cost of the model calls that made the proposal (put on the row when it was
-                # proposed) survives the executor's own result
-                turn_cost = (cur.result or {}).get(TURN_COST)
-                if turn_cost is not None and TURN_COST not in result:
-                    result = {**result, TURN_COST: turn_cost}
-                store.set_action_status(
-                    conn, action_id, status="executed", at=cur.decided_at or now,
-                    result=result, wiki_event_ids=result.get("wiki_event_ids"))
-                done = True
-            else:
-                done = False
-        if done:
-            row = self._get(action_id)
-            self._decided(user_id, row)
-            return row
-        return self._fail(user_id, action_id, "这条改动没有成功应用")
+        row = self._get(action_id)
+        self._decided(user_id, row)
+        return row
 
     def _fail(self, user_id: str, action_id: str, detail: str, *,
               code: str = "action_failed", params: dict | None = None,

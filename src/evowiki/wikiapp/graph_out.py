@@ -1,4 +1,4 @@
-"""GET /wiki/graph (plan 2026-10-13-unified-node-graph §4): the whole node graph as the page draws
+"""GET /wiki/graph: the whole node graph as the page draws
 it. Pure, 0 LLM calls.
 
 - Nodes: evidence from K (`nodes.evidence.node_evidence`) over the bands of each node's own cells
@@ -20,7 +20,7 @@ it. Pure, 0 LLM calls.
   the band of each of those nodes (`nodes.evidence.shares`). `path_id`: the last planned
   (`state.path_order`) path among the map's nodes (the one the learner is on), else None. `path`:
   `paths.path_items` of it, i.e. the order the learner sees, with their edits. `reading`: a 读懂
-  goal's units and progress (`reading_view.reading_out`; reading-mode spec §5)."""
+  goal's units and progress (`reading_view.reading_out`)."""
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -264,6 +264,7 @@ def graph_out(state: WikiState, k: AspectK, now: datetime, *,
                    if n.path_id is not None and n.path_id in state.paths],
             sources=info.goals.get(mid, info.goals.get(pid, []) if pid is not None else []),
             reading=(reading_out(state, kv, reading,
+                                 source_deleted=source_info is not None and reading.source_id not in info.section_labels,
                                  labels=info.section_labels.get(reading.source_id, {}))
                      if reading is not None else None)))
 

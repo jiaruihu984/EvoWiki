@@ -1,4 +1,4 @@
-"""The weekly goal review's facts (B5 spec §1.2): `load_goal_week` reads, through the caller's
+"""The weekly goal review's facts: `load_goal_week` reads, through the caller's
 connection only, one `GoalWeek` per active learning path (a page not done, not parked). All
 deterministic; nothing is written.
 
@@ -12,7 +12,8 @@ of the Bot settings' time zone). Path order is the one the user sees (`wikiapp.p
   after it that are not done.
 - Active days: local days in the window with a path page opened, a signal on a path page, or an
   aspect Observe on a cell of the path's concepts.
-- Review: fading cells (`goals.review.fading`, the user's review settings) of the path's concepts.
+- Review: today's due review cards (`goals.review.schedule`'s cards, uncapped) with a cell of the
+  path's concepts. Archived goals are no active path.
 - Wrong: path cells answered wrong on >= `wrong_count` different questions in the window
   (`facts._wrong_answers` rules: slips excluded, one key per question).
 - Weak prerequisites: graph prerequisites of the next page and the two after it (nodes the page
@@ -36,7 +37,7 @@ from evowiki.contracts.bot_settings import BotSettings
 from evowiki.goals.contracts import Band, split_cell
 from evowiki.goals.guardrails import ASPECT_ZH
 from evowiki.goals.path_edit import Item, apply_edits
-from evowiki.goals.review import fading
+from evowiki.goals.review import _cards, fading
 from evowiki.localday import local_date
 from evowiki.store import bot as store_bot
 from evowiki.store import bot_goals
@@ -47,6 +48,7 @@ from evowiki.wikiapp.events import PageOpened, PageSaved, SignalRecorded
 from evowiki.wikiapp.kwrite import concept_name
 from evowiki.wikiapp.path_order import page_needs
 from evowiki.wikiapp.repo import _from_row, load_in
+from evowiki.wikiapp.review import day_start, deadline_days, last_answered, sources
 from evowiki.wikiapp.views import page_title
 
 WEAK = (Band.GAP, Band.SHAKY)
@@ -87,7 +89,11 @@ def load_goal_week(conn: Any, user_id: str, *, now: datetime, settings: BotSetti
     wrong = [w for w in _wrong_answers(conn, user_id, events, now, settings,
                                       hidden_pages=state.trashed_pages, state=state)
              if w.at >= start]
-    fading_cells = {f.cell for f in fading(k, now, state.review, postponed=state.review_postponed)}
+    # due cards as today's review list counts them (one card per due cell group), every one
+    due_cards, _ = _cards(k, fading(k, now, state.review, deadline_days(state, now, tz),
+                                    state.review_postponed),
+                          sources(state), frozenset(), frozenset(),
+                          last_answered(events, day_start(now, tz)))
 
     opened: list[tuple[str, datetime]] = []
     signal_pages: list[tuple[str, datetime]] = []
@@ -113,6 +119,9 @@ def load_goal_week(conn: Any, user_id: str, *, now: datetime, settings: BotSetti
     for path_id in state.path_order:
         rec = state.paths[path_id]
         if path_id in parked:
+            continue
+        st = state.goal_settings.get(path_id)
+        if st is not None and st.archived:
             continue
         items = apply_edits(rec.path.pages, rec.edits)
         shown = path_order.shown(rec)
@@ -199,7 +208,8 @@ def load_goal_week(conn: Any, user_id: str, *, now: datetime, settings: BotSetti
             next_key=nxt.key, next_page_id=nxt_pid, next_title=title_of(nxt),
             next_position=next(n for n, i in enumerate(shown, 1) if i.key == nxt.key),
             active_days=len(days),
-            review_due=sum(1 for c in fading_cells if split_cell(c)[0] in concepts),
+            review_due=sum(1 for card in due_cards
+                           if any(split_cell(c)[0] in concepts for c in card.cells)),
             review_cap=state.review.max_per_day,
             wrong_cells=tuple(_cell_name(state, c, user_id) for c in wrong_cells),
             weak_prereqs=tuple(weak), known_share=known_share,

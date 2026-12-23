@@ -97,7 +97,7 @@ def settings(pool, **kw):
 
 
 def test_no_page_chips_are_made_by_default(pool, env):
-    """Removed from the UI 2026-10-21: the `chat` rule is not registered and its kind is off by
+    """Removed from the UI: the `chat` rule is not registered and its kind is off by
     default, so listing a page's suggestions makes nothing (no trigger, no card)."""
     assert DEFAULT_SETTINGS.kinds["chat"] is False
     session(pool, "as1", "pg_1", OPEN)

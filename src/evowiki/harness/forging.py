@@ -1,4 +1,4 @@
-"""Forged tools from the harness improver (harness 3b, Task 7).
+"""Forged tools from the harness improver (harness 3b).
 
 The improver's `forge_tool` asks the forge to build one tool (`forge.api.propose`, kind "tool",
 agent "deep", user scope; at most FORGE_PER_ROUND per improver run) on the round's recording

@@ -101,7 +101,7 @@ def test_same_slot_twice_is_one_slot_and_one_set_of_triggers(bot, pool):
     assert tick("bot-test-tick-2", NOW) == []               # same scheduled_at, new workflow id
     wid = f"bot:slot:daily:u1:2026-10-14@{dbos_app.app_version()}"
     done = DBOS.retrieve_workflow(wid).get_result()
-    assert len(done) == 2 and n_triggers(pool) == 2     # goal_idle + the weekly review (B5a)
+    assert len(done) == 2 and n_triggers(pool) == 2     # goal_idle + the weekly review
     # the same workflow id enqueued again hands back the first result, nothing re-runs
     h = durable.enqueue(durable.bot_daily, "u1", wid,
                         "u1", "2026-10-14", NOW.isoformat())
@@ -110,7 +110,7 @@ def test_same_slot_twice_is_one_slot_and_one_set_of_triggers(bot, pool):
 
 
 def test_down_for_more_than_a_day_runs_today_and_marks_yesterday_missed(bot, pool, clock):
-    clock.now = datetime(2026, 10, 16, 0, 30, tzinfo=UTC)   # local 2026-10-16 08:30
+    clock.now = datetime(2026, 10, 16, 0, 30, tzinfo=UTC)   # local 08:30
     out = tick("bot-test-late", clock.now)
     assert out == [["u1", "2026-10-15", "missed"], ["u1", "2026-10-16", "enqueued"]]
     assert slots(pool) == [("2026-10-15", "missed", "past_date"),
@@ -128,7 +128,7 @@ def idle_cards(pool) -> int:
 def test_first_start_late_in_the_day_runs_today_once_and_next_morning_is_not_cooled(
         bot, pool, clock):
     seed_idle_goal(pool)
-    clock.now = datetime(2026, 10, 14, 13, 0, tzinfo=UTC)   # local 2026-10-14 21:00, slot was 08:00
+    clock.now = datetime(2026, 10, 14, 13, 0, tzinfo=UTC)   # local 21:00, slot was 08:00
     assert tick("bot-test-evening", clock.now) == [["u1", "2026-10-13", "missed"],
                                                    ["u1", "2026-10-14", "enqueued"]]
     result("slot", "daily", "u1", "2026-10-14")
@@ -253,6 +253,65 @@ def test_tick_enqueues_a_daily_whose_slot_row_exists_without_a_workflow(bot, poo
     assert tick("bot-test-lost", NOW) == [["u1", "2026-10-13", "missed"]]
     result("slot", "daily", "u1", "2026-10-14")
     assert [s for s in slots(pool) if s[0] == "2026-10-14"] == [("2026-10-14", "enqueued", "")]
+
+
+def daily_ids():
+    return sorted(w.workflow_id.split("@")[0].removeprefix("bot:slot:daily:u1:")
+                  for w in DBOS.list_workflows(workflow_id_prefix="bot:slot:daily:u1:"))
+
+
+def wait_daily(*parts):
+    with pytest.raises(Exception, match="database gone"):
+        result("slot", "daily", "u1", *parts)
+
+
+def test_a_failed_daily_is_tried_again_after_5_15_and_60_minutes(bot, pool, clock, monkeypatch):
+    seed_idle_goal(pool)
+    real = durable.pipeline.run_daily
+
+    def boom(*a, **kw):
+        raise RuntimeError("database gone")
+    monkeypatch.setattr(durable.pipeline, "run_daily", boom)
+    day, n = "2026-10-14", 0
+
+    def at(minutes):
+        nonlocal n
+        n += 1
+        clock.now = NOW + timedelta(minutes=minutes)
+        tick(f"bot-retry-{n}", clock.now)
+    at(0)
+    wait_daily(day)
+    at(3)
+    assert daily_ids() == [day]                       # not yet
+    at(5)
+    wait_daily(day, 2)
+    at(15)
+    assert daily_ids() == [day, f"{day}:2"]
+    at(20)
+    wait_daily(day, 3)
+    monkeypatch.setattr(durable.pipeline, "run_daily", real)     # the fault is over
+    at(75)
+    assert len(daily_ids()) == 3
+    at(80)
+    assert result("slot", "daily", "u1", day, 4) and n_triggers(pool) == 2
+    at(200)
+    assert len(daily_ids()) == 4                      # it ran: no more tries
+
+
+def test_after_a_day_off_the_check_runs_before_its_time(bot, pool, clock):
+    tick("bot-day-1", NOW)
+    result("slot", "daily", "u1", "2026-10-14")
+    clock.now = datetime(2026, 10, 14, 23, 0, tzinfo=UTC)        # 07:00 on the 15th: nothing missed
+    tick("bot-day-2-early", clock.now)
+    assert daily_ids() == ["2026-10-14"]
+    clock.now = datetime(2026, 10, 16, 23, 0, tzinfo=UTC)        # 07:00 on the 17th, off for two days
+    tick("bot-day-4-early", clock.now)
+    result("slot", "daily", "u1", "2026-10-17")
+    clock.now = datetime(2026, 10, 17, 0, 30, tzinfo=UTC)        # 08:30: done already
+    tick("bot-day-4", clock.now)
+    clock.now = datetime(2026, 10, 17, 16, 5, tzinfo=UTC)        # 00:05 on the 18th
+    tick("bot-day-5-night", clock.now)
+    assert daily_ids() == ["2026-10-14", "2026-10-17"]
 
 
 # --- a Bot-off process, stale ticks, paused users ---------------------------------------------

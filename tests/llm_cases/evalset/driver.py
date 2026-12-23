@@ -11,7 +11,7 @@ Steps a case can take:
   hand_edit: {page, section, append}    a hand edit in the note: the section's body plus `append`
   organize: title   write that page (the page run behind 开始生成)
   new_session: true the next `say` opens a new conversation (its first turn starts the old one's wrap-up)
-  settle: true      wait until nothing of this user's moves any more (wrap-up, consolidation done)
+  settle: true      wait until nothing of this user's moves any more (wrap-up, AutoDream done)
   answer: {page, correct}  answer that page's own check question right or wrong, as the note's 小测 does,
                     and record the K cell before and after and whether the card is in 考考我这页
   delete_session: n delete the n-th conversation (1 = the first) as the 删除对话 dialog does, wait for it
@@ -85,16 +85,17 @@ def state_summary(repo, conn: psycopg.Connection, user: str) -> dict[str, Any]:
                 "blocks": {n.name: n.model_dump(mode="json") for n in m.children(None) if n.kind == "region"},
                 "limits": list(getattr(m, "limits", ()) or ())} for k, m in st.maps.items()}
     settings = {k: v.model_dump(mode="json") for k, v in st.goal_settings.items()}
-    rows = conn.execute("select count(*) from memory_item where user_id=%s", (user,)).fetchone()
     memory = [{"kind": k, "status": st, "content": c, "provenance": pv} for k, st, c, pv in conn.execute(
         "select kind, status, content, provenance from memory_item where user_id=%s order by created_at",
         (user,))]
+    memory += [{"kind": slug, "status": "active", "content": line, "provenance": "file"}
+               for slug, text in conn.execute("select slug, content from memory_file where user_id=%s order by slug",
+                                              (user,))
+               for line in text.splitlines() if line.startswith("- ")]
     other = {"guidelines": [g.model_dump(mode="json") for g in st.guidelines],
              "hidden_cards": sorted(str(x) for x in st.hidden_cards),
              "review_postponed": sorted(str(x) for x in st.review_postponed),
-             "memory_items": rows[0], "memory": memory, "wiki_seq": snap.wiki_seq}
-    profile = conn.execute("select body->'owned' from learner_profile where user_id=%s", (user,)).fetchone()
-    other["profile"] = profile[0] if profile else {}
+             "memory_items": len(memory), "memory": memory, "wiki_seq": snap.wiki_seq}
     other["complaints"] = conn.execute("select count(*) from wiki_event where user_id=%s "
         "and type='signal_recorded' and payload->'signal'->>'kind'='user_complaint'", (user,)).fetchone()[0]
     other["rsi_cycles"] = conn.execute("select count(*) from rsi_cycle where user_id=%s", (user,)).fetchone()[0]
@@ -200,7 +201,7 @@ class Trial:
         while time.monotonic() - t0 < 600:
             cur = self.conn.execute("select (select count(*) from llm_call where user_id=%s), "
                                     "(select count(*) from agent_run where user_id=%s and finished_at is null), "
-                                    "(select count(*) from memory_item where user_id=%s)",
+                                    "(select coalesce(sum(version), 0) from memory_file where user_id=%s)",
                                     (self.user, self.user, self.user)).fetchone()
             quiet = quiet + 5 if cur == last and not cur[1] else 0
             if quiet >= 20:

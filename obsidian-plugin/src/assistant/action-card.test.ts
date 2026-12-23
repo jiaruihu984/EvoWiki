@@ -141,7 +141,7 @@ describe("确认 / 取消 (the Bot ledger)", () => {
     const rig = cardRig();
     rig.api.actionMade.set("act1", [{ key: "q1", page_id: "pg_a", n: 2, folder: "" }, { key: "q3", page_id: "pg_c", n: 3, folder: "" },
       { key: "new-0", page_id: "pg_new", n: 4, folder: "" }]);
-    rig.api.actionRows.set("act1", { content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status: "proposed", source: "assistant",
+    rig.api.actionRows.set("act1", { draft_hash: "v1", content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status: "proposed", source: "assistant",
       summary: SPLIT.title, why: "", content: { pages: [{ key: "q1", title: "特征向量：不被掰弯的方向" }, { key: "q3", title: "怎么求：det(A − λI) = 0" },
         { key: "new-0", title: "特征值的和" }] }, page_id: null, detail: "", created_at: "", decided_at: null, expires_at: null, can_undo: false,
       diff: [], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null });
@@ -347,7 +347,7 @@ describe("kinds without a page list", () => {
   const RULE: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "act2", kind: "rule", title: "「先给一个能算出结果的小例子，再给定义和公式」改成所有页面都适用",
     status: "proposed", confirm: true, can_undo: false, items: [] };
 
-  const ruleRow = () => ({ content_hash: "v1", action_id: "act2", kind: "rule", scope: "teaching_params", level: "ask", status: "proposed", source: "assistant" as const,
+  const ruleRow = () => ({ draft_hash: "v1", content_hash: "v1", action_id: "act2", kind: "rule", scope: "teaching_params", level: "ask", status: "proposed", source: "assistant" as const,
     summary: RULE.title, why: "", content: { text: "每章先给例子，再解释公式" }, page_id: null, detail: "", created_at: "", decided_at: null,
     expires_at: null, can_undo: false, diff: [], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null });
 
@@ -359,6 +359,44 @@ describe("kinds without a page list", () => {
     await rig.ctl.confirmAction("act2");
     expect(rig.api.actionCalls.filter((c) => c.op === "approve")).toEqual([]);
     rig.dispose();
+  });
+
+  it("keeps an edited rule on its row after a pause (POST …/draft, C6), once for a burst of typing", async () => {
+    vi.useFakeTimers();
+    const rig = cardRig();
+    rig.api.actionRows.set("act2", ruleRow());
+    const sent: unknown[] = [];
+    rig.api.editDraft = (id, draft) => { sent.push(structuredClone(draft)); return Promise.resolve({ ...ruleRow(), action_id: id, draft_hash: "v2", content_hash: "v2", content: { text: (draft as { text: string }).text } }); };
+    await rig.ask([RULE]); await flush();
+    rig.ctl.editRuleText("act2", "每章先给例");
+    rig.ctl.editRuleText("act2", "每章先给例子");
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(sent).toEqual([{ text: "每章先给例子" }]);
+    rig.dispose();
+    vi.useRealTimers();
+  });
+
+  it("a rule edit typed just before sending is kept on the row before the message goes", async () => {
+    vi.useFakeTimers();
+    try {
+      const rig = cardRig();
+      rig.api.actionRows.set("act2", ruleRow());
+      const order: string[] = [];
+      rig.api.editDraft = (id, draft) => {
+        order.push(`draft:${(draft as { text: string }).text}`);
+        return Promise.resolve({ ...ruleRow(), action_id: id, draft_hash: "v2", content_hash: "v2", content: { text: (draft as { text: string }).text } });
+      };
+      await rig.ask([RULE]); await flush();
+      const sendMessage = rig.api.sendMessage.bind(rig.api);
+      rig.api.sendMessage = (...a: Parameters<typeof sendMessage>) => { order.push("message"); return sendMessage(...a); };
+      rig.ctl.editRuleText("act2", "每章先给例子再讲");
+      await rig.ask([], "按刚才改的规则来");                // sent well inside the 600 ms pause
+      expect(order).toEqual(["draft:每章先给例子再讲", "message"]);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(order.filter((x) => x.startsWith("draft:"))).toHaveLength(1);   // not kept a second time by the old timer
+      rig.dispose();
+    } finally { vi.useRealTimers(); }
   });
 
   it("keeps the user's rule and caret through redraws and old ledger polls, then approves exactly the edited text", async () => {
@@ -416,7 +454,7 @@ describe("kinds without a page list", () => {
 
   it("a waiting rule shows 改动对比 from the ledger (no list, no 添加页面) and 确认 / 取消", async () => {
     const rig = cardRig();
-    rig.api.actionRows.set("act2", { content_hash: "v1", action_id: "act2", kind: "rule", scope: "teaching_params", level: "ask", status: "proposed", source: "assistant",
+    rig.api.actionRows.set("act2", { draft_hash: "v1", content_hash: "v1", action_id: "act2", kind: "rule", scope: "teaching_params", level: "ask", status: "proposed", source: "assistant",
       summary: RULE.title, why: "", content: {}, page_id: null, detail: "", created_at: "", decided_at: null, expires_at: null, can_undo: false,
       diff: [{ kind: "del", text: "只在讲概念时" }, { kind: "add", text: "所有页面都适用" }], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null });
     await rig.ask([RULE]);
@@ -445,7 +483,7 @@ describe("the ledger changed in 参数 (the same row)", () => {
   it("the card follows a status it did not decide itself, in place", async () => {
     const rig = cardRig();
     await rig.ask([SPLIT]);
-    const row = (status: string, extra: object = {}) => ({ content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status, source: "assistant" as const,
+    const row = (status: string, extra: object = {}) => ({ draft_hash: "v1", content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status, source: "assistant" as const,
       summary: SPLIT.title, why: "", content: { pages: [{ key: "q1", title: "特征向量：不被掰弯的方向", page_id: "pg_x" }] }, page_id: null, detail: "",
       created_at: "", decided_at: null, expires_at: null, can_undo: status === "executed", diff: [], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null, ...extra });
     rig.ctl.syncLedger([row("executed", { made: [{ key: "q1", page_id: "pg_x", n: 1, folder: "" }] })]);
@@ -459,7 +497,7 @@ describe("the ledger changed in 参数 (the same row)", () => {
   it("a done row that later says why it stopped (a merge whose original changed) shows that line, 撤销 kept", async () => {
     const rig = cardRig();
     await rig.ask([SPLIT]);
-    const done = { content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status: "executed", source: "assistant" as const,
+    const done = { draft_hash: "v1", content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status: "executed", source: "assistant" as const,
       summary: SPLIT.title, why: "", content: { pages: [{ key: "q1", title: "特征向量：不被掰弯的方向", page_id: "pg_x" }] }, page_id: null, detail: "",
       created_at: "", decided_at: null, expires_at: null, can_undo: true, diff: [], confirm: true, cost_usd: null, made: [{ key: "q1", page_id: "pg_x", n: 1, folder: "" }],
       revise: null, result: {}, section_id: null };
@@ -475,7 +513,7 @@ describe("the ledger changed in 参数 (the same row)", () => {
     const rig = cardRig();
     await rig.ask([SPLIT]);
     rig.all<HTMLButtonElement>(".ew-alist .ew-x")[0]!.click();
-    rig.ctl.syncLedger([{ content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status: "proposed", source: "assistant", summary: "", why: "",
+    rig.ctl.syncLedger([{ draft_hash: "v1", content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status: "proposed", source: "assistant", summary: "", why: "",
       content: {}, page_id: null, detail: "", created_at: "", decided_at: null, expires_at: null, can_undo: false, diff: [], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null }]);
     expect(titles(rig)).toHaveLength(2);
     rig.dispose();
@@ -542,7 +580,7 @@ describe("「这个我早会了」: the one confirm question", () => {
 });
 
 describe("round 1 fixes", () => {
-  const row = (status: string, extra: object = {}) => ({ content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status, source: "assistant" as const,
+  const row = (status: string, extra: object = {}) => ({ draft_hash: "v1", content_hash: "v1", action_id: "act1", kind: "page_split", scope: "new_page", level: "ask", status, source: "assistant" as const,
     summary: SPLIT.title, why: "", content: { pages: SPLIT.items.map((i) => ({ key: i.key, title: i.title })) }, page_id: null, detail: "", created_at: "",
     decided_at: null, expires_at: null, can_undo: status === "executed", diff: [], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null, ...extra });
   const made = [{ key: "q1", page_id: "pg_a", n: 2, folder: "" }, { key: "q2", page_id: "pg_b", n: 3, folder: "" }, { key: "q3", page_id: "pg_c", n: 4, folder: "" }];
@@ -681,7 +719,7 @@ describe("a preference the assistant recorded (kind stated_rule): one quiet line
   });
 });
 
-describe("查看详情 opens the action's result (user 2026-10-28: 「那肯定是看这个操作的结果」)", () => {
+describe("查看详情 opens the action's result (user: 「那肯定是看这个操作的结果」)", () => {
   const card = (kind: string, over: Partial<ActionCardState> = {}): ActionCardState => ({
     ...newActionCard({ goal_title: null, content_hash: "v1", action_id: "a1", kind, title: "t", status: "executed", confirm: false, can_undo: true, detail: "", replaces: "", items: [] } as unknown as ActionEvent),
     ...over });
@@ -694,6 +732,8 @@ describe("查看详情 opens the action's result (user 2026-10-28: 「那肯定�
     const pages = [{ key: "k1", title: "新一", page_id: "pn1", covers: null, n: null, level: null }, { key: "k2", title: "新二", page_id: "pn2", covers: null, n: null, level: null }];
     expect(cardResult(card("page_split", { items: pages, at: { pageId: "p_old", sectionId: null, mapId: null } }))).toEqual({ kind: "page", pageId: "pn1", sectionId: null });
     expect(cardResult(card("assistant_edit", { at: { pageId: "p2", sectionId: null, mapId: null } }))).toEqual({ kind: "page", pageId: "p2", sectionId: null });
+    // an action that made / changed an interactive component says which one (result.block_id, C8): 查看详情 lands on it
+    expect(cardResult(card("page_practice", { at: { pageId: "p1", sectionId: "s3", mapId: null, blockId: "ast_9" } }))).toEqual({ kind: "page", pageId: "p1", sectionId: "s3", blockId: "ast_9" });
     for (const k of ["settings", "review_postpone", "node_known", "goal_deadline"]) expect(cardResult(card(k, { at: { pageId: null, sectionId: null, mapId: null } }))).toBeNull();
   });
   it("a card read back with its conversation (ActionCard page_id / section_id) opens its page at that section", () => {
@@ -745,5 +785,71 @@ describe("a change that took effect at once", () => {
     const done: ActionEvent = { type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "act9", kind: "path_blocks", title: "重命名", status: "executed", confirm: false, can_undo: true, items: [] };
     await rig.ask([done], "把最后一块改名");
     expect(rig.q(".ew-asec")).toBeNull();
+  });
+});
+
+describe("unified remember tool action cards", () => {
+  const REMEMBER_DONE: ActionEvent = {
+    type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "rem1",
+    kind: "remember", title: "已记住：讲解概念前先给直觉例子", status: "executed", confirm: false, can_undo: true, items: [],
+    result: { slug: "MEMORY" },
+  } as unknown as ActionEvent;
+
+  it("renders a quiet note line with 打开记忆 (opens MEMORY.md) and 撤销 (updates to 已撤销记忆：...)", async () => {
+    const openMemory = vi.fn();
+    const rig = cardRig({ results: { openPage: vi.fn(), openGoal: vi.fn(), openRules: vi.fn(), openReview: vi.fn(), openMemory } });
+    await rig.ask([REMEMBER_DONE], "以后先给例子");
+    expect(rig.q(".ew-propcard")).toBeNull();
+    expect(rig.q(".ew-asec")).toBeNull();
+    const line = rig.q(".ew-noteline")!;
+    expect(line.querySelector(".ew-nt")!.textContent).toBe("已记住：讲解概念前先给直觉例子");
+    const openBtn = line.querySelector<HTMLButtonElement>("[data-action=details]")!;
+    expect(openBtn.textContent).toBe("打开记忆");
+    openBtn.click();
+    expect(openMemory).toHaveBeenCalledWith("MEMORY");
+    const undoBtn = [...line.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "撤销")!;
+    undoBtn.click();
+    await flush();
+    expect(rig.api.actionCalls[rig.api.actionCalls.length - 1]).toEqual({ op: "undo", id: "rem1" });
+    const after = rig.q(".ew-noteline")!;
+    expect(after.classList.contains("ew-done")).toBe(true);
+    expect(after.textContent).toBe("已撤销记忆：讲解概念前先给直觉例子");
+    expect(after.querySelector("button")).toBeNull();
+    rig.dispose();
+  });
+
+  it("renders a confirmation card with diff when remember requires confirmation (status=proposed)", async () => {
+    const rig = cardRig();
+    const PROPOSED: ActionEvent = {
+      type: "action", goal_title: null, replaces: "", page_id: null, content_hash: "v1", action_id: "rem2",
+      kind: "remember", title: "写入记忆：优先使用数学直觉", status: "proposed", confirm: true, can_undo: false, items: [],
+    };
+    rig.api.actionRows.set("rem2", {
+      draft_hash: "v1", content_hash: "v1", action_id: "rem2", kind: "remember", scope: "memory", level: "ask",
+      status: "proposed", source: "assistant", summary: PROPOSED.title, why: "", content: {}, page_id: null, detail: "",
+      created_at: "", decided_at: null, expires_at: null, can_undo: false,
+      diff: [{ kind: "add", text: "优先使用数学直觉" }], confirm: true, cost_usd: null, made: [], revise: null,
+      result: { slug: "topics/math" }, section_id: null,
+    });
+    await rig.ask([PROPOSED], "记住这个");
+    await flush();
+    const card = rig.q(".ew-propcard")!;
+    expect(card.querySelector(".ew-diff")?.textContent).toContain("+优先使用数学直觉");
+    expect([...card.querySelectorAll(":scope > .ew-row .ew-btn")].map((b) => b.textContent)).toEqual(["确认记住", "取消"]);
+    rig.dispose();
+  });
+
+  it("cardResult maps remember (with topic slug or default MEMORY) to { kind: 'memory', slug }", () => {
+    const c1 = newActionCard({
+      goal_title: null, content_hash: "v1", action_id: "r1", kind: "remember", title: "记住", status: "executed",
+      confirm: false, can_undo: true, detail: "", replaces: "", items: [], result: { slug: "linear-algebra" },
+    } as unknown as ActionEvent);
+    expect(cardResult(c1)).toEqual({ kind: "memory", slug: "linear-algebra" });
+
+    const c2 = newActionCard({
+      goal_title: null, content_hash: "v1", action_id: "r2", kind: "memory_write", title: "记住", status: "executed",
+      confirm: false, can_undo: true, detail: "", replaces: "", items: [], result: {},
+    } as unknown as ActionEvent);
+    expect(cardResult(c2)).toEqual({ kind: "memory", slug: "MEMORY" });
   });
 });

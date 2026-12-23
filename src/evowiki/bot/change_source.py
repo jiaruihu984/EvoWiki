@@ -1,4 +1,4 @@
-"""The action ledger as a `ChangeSource` (spec 2026-10-14 §4): its decided rows join the 参数 change
+"""The action ledger as a `ChangeSource`: its decided rows join the 参数 change
 list (`GET /wiki/rsi/changes`, track "G") and are undone through the same route. Rows of source
 `rsi` are not listed (their native A/B / method rows already are). A page revision from materials says what it did in the demo's words
 (`diffs.revise_label`: 「「X」按《A》更新了 N 节」 and its reason), not its stored 按资料改「X」."""

@@ -1,4 +1,4 @@
-"""Automatic groups (spec §4, after GraphRAG's hierarchical communities): the far and middle zoom
+"""Automatic groups (after GraphRAG's hierarchical communities): the far and middle zoom
 levels show groups found from the graph's connections, not hand-made regions.
 
 Hierarchical Louvain (networkx, fixed seed) over all relations treated as undirected, part_of

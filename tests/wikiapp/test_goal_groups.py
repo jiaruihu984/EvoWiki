@@ -1,4 +1,4 @@
-"""The graph's groups inside a goal and where a page's file lives (decision 2026-11-04): blocks as the map has them, one id on
+"""The graph's groups inside a goal and where a page's file lives (decision): blocks as the map has them, one id on
 several goals, the clustering only of the points on no goal, and folders that no grouping decides."""
 
 from datetime import UTC, datetime
@@ -114,7 +114,7 @@ def test_a_shared_point_written_for_no_goal_goes_with_the_oldest_goal():
 
 
 def test_a_shared_nodes_older_page_is_not_the_goals_first_page():
-    """Live 2026-11-04: 读懂《sample lecture…》 reused a block of 渗流 and its pages went into 渗流's folder."""
+    """Live: 读懂《sample lecture…》 reused a block of 渗流 and its pages went into 渗流's folder."""
     m = coffee()
     other = page("认识", folder="别的目标").model_copy(update={"page_id": "p1", "goal": "别的目标 · 认识"})
     m = m.replace(m.node("认识").model_copy(update={"page_id": "p1"}))

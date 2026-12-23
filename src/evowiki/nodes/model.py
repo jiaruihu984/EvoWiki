@@ -1,4 +1,4 @@
-"""The unified node graph (spec 2026-10-13 §2): one kind of node, typed relations between nodes.
+"""The unified node graph: one kind of node, typed relations between nodes.
 
 There is no region/concept type: a "region" is just a node that currently has children. A node
 may have several parents. Relations carry a one-line phrase written by the model (shown on hover).
@@ -9,7 +9,7 @@ Relation conventions (direction matters for all kinds but `related`):
 - `prerequisite`: strict requires — not knowing `src` makes `dst` impossible to learn. Only a
   `verified` one feeds knowledge inference (the KST surmise relation, K inference along prereqs,
   the K mirror in `nodes.ksync`) and is a hard edge of the learning order; an unverified one is a
-  soft ordering hint (relation layers, user ruling 2026-10-14: a wrong prerequisite makes KST infer
+  soft ordering hint (relation layers: a wrong prerequisite makes KST infer
   mastery wrongly and walls the path).
 - `recommended`: `src` helps understanding `dst` but is not necessary. Soft ordering only; never
   inference.
@@ -61,7 +61,7 @@ class NodeRec(BaseModel):
     once when the node is placed, never recomputed (the map is stable across goals; the one
     exception is the recorded one-time `relayout` of an older layout). None until placed."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
     id: str
     name: str

@@ -1,4 +1,4 @@
-"""The harness loop in the RSI cycle (harness RSI phase 2, Task 9): with `RsiSettings.harness` on a
+"""The harness loop in the RSI cycle (harness RSI): with `RsiSettings.harness` on a
 cycle runs the harness round (the one improvement round since RSI-B retired), is due by the signals
 since the last round, and hands harness changes waiting for the user to the harness track; off, no
 round runs (`b` = "off"). A spy track, memory stores."""
@@ -164,7 +164,7 @@ def test_with_harness_on_applied_changes_are_observed_before_the_round():
 
 
 def test_with_harness_off_applied_changes_are_still_observed_but_no_round_runs():
-    # the loop turned off must not leave its applied changes unwatched (final review I3)
+    # the loop turned off must not leave its applied changes unwatched (I3)
     store, h = MemoryRsiStore(), SpyHarness()
     store.put_settings(U, RsiSettings())
     res = cycle(store, h).run(U, data(10), trigger="every_10_feedback", now=NOW)

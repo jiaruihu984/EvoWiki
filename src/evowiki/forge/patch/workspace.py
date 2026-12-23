@@ -1,5 +1,5 @@
-"""The L2 coder's workspace over a real git worktree (design §4, §5.1; plan P3 T6). The first of
-the three path checks of §5.1: every `write` / `edit` runs `paths.check_change` (the same function
+"""The L2 coder's workspace over a real git worktree. The first of
+the three path checks: every `write` / `edit` runs `paths.check_change` (the same function
 the build and the landing step run) before anything touches disk. Names and semantics follow
 Claude Code (Read/Edit/Write/Glob/Grep) and SWE-agent's ACI: syntax-checked edits refused with an
 echo (the file stays as it was), windowed views, capped search, an explicit 没有结果.
@@ -180,7 +180,7 @@ class PatchWorkspace:
         return not line.startswith("::")
 
     def _check(self, rel: str) -> None:
-        """Edit-time check 1 of 3 (§5.1): the same `check_change` as the build and the landing."""
+        """Edit-time check 1 of 3: the same `check_change` as the build and the landing."""
         status = "M" if rel in self.base_files else "A"
         reasons = check_change([Change(status, rel)], base_files=self.base_files,
                                sim_files=self.sim_files)

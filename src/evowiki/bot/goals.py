@@ -1,4 +1,4 @@
-"""The user's goals as the Bot sees them (B5 spec §1.4, §3): parked or not, the latest weekly
+"""The user's goals as the Bot sees them: parked or not, the latest weekly
 review, this week's reading time; park / resume. Parking touches only the Bot (no goal_idle card,
 no weekly review): the goal and its pages stay as they are, and nothing goes into the wiki event
 log (no 409 for the user's flows)."""
@@ -25,7 +25,7 @@ class GoalOut(BaseModel):
     parked: bool
     parked_at: datetime | None
     last_review: GoalReviewOut | None
-    reading_minutes: int | None          # this review window; None: unknown (§1.6)
+    reading_minutes: int | None          # this review window; None: unknown
 
 
 def list_goals(pool, user_id: str, *, now: datetime) -> list[GoalOut]:

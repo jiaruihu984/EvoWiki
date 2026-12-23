@@ -23,7 +23,9 @@ from evowiki.llm.deadline import (
 )
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef
-from evowiki.llm.providers import AnthropicProvider, DeepSeekProvider, ProviderTransientError
+from evowiki.llm.providers.anthropic import AnthropicProvider
+from evowiki.llm.providers.base import ProviderTransientError
+from evowiki.llm.providers.deepseek import DeepSeekProvider
 from tests.runtime.llm_helpers import MemoryAttemptLog, MemoryCallLog
 
 openai = pytest.importorskip("openai")
@@ -188,10 +190,10 @@ def test_repeated_timeouts_do_not_accumulate_threads():
 
 
 def test_runtime_providers_get_the_abortable_http_client(monkeypatch):
-    from evowiki.runtime.llm import runtime_deep_providers, runtime_providers
+    from evowiki.runtime.llm import runtime_providers
 
     env = {"ANTHROPIC_API_KEY": "k-a", "DEEPSEEK_API_KEY": "k-d"}
-    for got in (runtime_providers(env), runtime_deep_providers(env),
+    for got in (runtime_providers(env),
                 runtime_providers({**env, "EVOWIKI_RUNTIME_PROVIDER": "deepseek"})):
         for p in got.values():
             assert p._http_client_factory in (_anthropic_http, _openai_http)
@@ -238,7 +240,7 @@ def test_deep_writer_falls_back_when_the_primary_hits_its_deadline():
     from evowiki.deep.writer import PageWriter
     from evowiki.wikiapp.repo import MemoryRepo
     from tests.deep.fakes import DeepScript, FakeChecker, library
-    from tests.deep.test_writer import FALLBACK, outline_input, write_all
+    from tests.deep.test_writer import outline_input, write_all
     from tests.wikiapp.script import Script
     from tests.wikiapp.test_goal import Ids
     from tests.wikiapp.test_page import organized
@@ -255,15 +257,16 @@ def test_deep_writer_falls_back_when_the_primary_hits_its_deadline():
             complete = staticmethod(scripted.complete)
             chat = staticmethod(hung.chat)
 
-        llm = replace(ds.llm(), fallback=FALLBACK,
+        llm = replace(ds.llm(),
                       providers={"anthropic": Primary(), "deepseek": ds.provider("deepseek")})
         notes = []
-        res = PageWriter(llm=llm, checker=FakeChecker(), library=library()).write(
-            outline_input(env, pid), on_writer=lambda m, fb, why: notes.append((m, fb, why)))
+        with pytest.raises(Exception) as exc_info:
+            PageWriter(llm=llm, checker=FakeChecker(), library=library()).write(
+                outline_input(env, pid), on_writer=lambda m, fb, why: notes.append((m, fb, why)))
         assert srv.requests == 1
-    assert res.model == "deepseek:deepseek-v4-pro"
-    assert "total deadline" in res.fallback_reason
-    assert notes[1][:2] == ("deepseek:deepseek-v4-pro", True)
+    # R4-05: primary deadline fails closed with llm_timeout without silently switching to DeepSeek
+    assert "llm_timeout" in str(exc_info.value)
+    assert len(notes) == 1 and notes[0][1] is False
     assert wait_until(lambda: not workers())
 
 

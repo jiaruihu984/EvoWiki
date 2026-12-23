@@ -24,6 +24,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
 from evowiki.teach.contracts import ParamPatchOp, PatchBody, SpecPatchOp, TeachingSpec
+from evowiki.teach.default_spec import DEFAULT_ITEMS, FLOOR_DEFAULTS
 from evowiki.wikiapp.events import PagesStaleSet, StaleMark, WikiEvent
 from evowiki.wikiapp.kwrite import Ids
 from evowiki.wikiapp.repo import Commit, Repo, Snapshot, WikiConflict
@@ -34,21 +35,25 @@ log = logging.getLogger("evowiki.wikiapp.rule_stale")
 
 STALE_TRIES = 3                   # commit attempts of one marking pass
 RSI_SPEC_ACTIONS = ("rsi", "rsi_undo")
-# When rule-wide marking of harness changes shipped (RSI-B retired, 2026-10-29): rule changes saved
+# When rule-wide marking of harness changes shipped (RSI-B retired): rule changes saved
 # before it count as compared but never mark a page. Read at call time, so tests can move it.
 STALE_SINCE = datetime(2026, 10, 29, tzinfo=UTC)
 
 # (user id, the spec version's origin) -> the change's spec ops, None when it is not one to follow
 OpsOf = Callable[[str, str], Sequence[PatchBody] | None]
 
+_UNSEEN = {i.item_id for i in DEFAULT_ITEMS} - FLOOR_DEFAULTS
+
 
 def population(snap: Snapshot, ops: Sequence[PatchBody]) -> list[str]:
     """The written pages (page order) the ops can affect: those whose section logs name an item an
-    op edits or removes; every written page when an op adds an item or sets a param."""
+    op edits or removes; every written page when an op adds an item, sets a param, or edits a default that reaches the
+    writer only once it is changed (`teachspec.applicable`)."""
     state = snap.state
     items = {o.item_id for o in ops
              if isinstance(o, SpecPatchOp) and o.op != "add_item" and o.item_id}
-    every = any(isinstance(o, ParamPatchOp) or o.op == "add_item" for o in ops)
+    every = any(isinstance(o, ParamPatchOp) or o.op == "add_item"
+                or (o.op == "edit_item" and o.item_id in _UNSEEN) for o in ops)
     out = []
     for p in state.page_order:
         logs = state.section_logs.get(p)

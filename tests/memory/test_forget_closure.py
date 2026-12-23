@@ -120,7 +120,11 @@ def test_reversible_suppression_hides_paraphrases_and_late_descendants(pool, tmp
     from dataclasses import replace
     from types import SimpleNamespace
 
-    from evowiki.memory.forget import PLACEHOLDER, sources_suppressed
+    from evowiki.memory.forget import PLACEHOLDER
+
+    def sources_suppressed(conn, user_id, nodes):
+        return conn.execute("select 1 from memory_suppression_closure where user_id = %s "
+                            "and node = any(%s) limit 1", (user_id, nodes)).fetchone() is not None
     from evowiki.memory.forget_fact import MemoryForgetExecutor
     from evowiki.store.bot import ActionRow
     from evowiki.store.dreaming import publish, register_consumption

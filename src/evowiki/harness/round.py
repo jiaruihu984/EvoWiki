@@ -1,4 +1,4 @@
-"""One harness round (design 2026-10-21 §5, §7): from the feedback signals since the last round to a
+"""One harness round: from the feedback signals since the last round to a
 gated change of the user's harness pack — applied, asked, or refused with a recorded reason.
 
 `run_round` (the round itself is not durable; it runs under the user's RSI cycle lock):
@@ -42,8 +42,7 @@ gated change of the user's harness pack — applied, asked, or refused with a re
    or one item fails it. The rule guard (step 6) runs here too, because it is far cheaper than what
    follows. After a pass of the evidence below, `RoundDeps.redlines` (the evaluation set's P0 cases,
    `harness.evalset_redlines`): any regression fails it, whatever the judge said.
-   `RoundDeps.evidence` then (`evidence.evaluate`, the corrected rule of report
-   2026-10-28-offline-eval-minimal): k samples per case, canaries, A/A, dev cases, exemplars on
+   `RoundDeps.evidence` then (`evidence.evaluate`, the corrected rule of report): k samples per case, canaries, A/A, dev cases, exemplars on
    average, and the held-out cases the improver never saw (`evidence.held_out_split`, taken before
    the improver runs). A change of the assistant alone then goes through `RoundDeps.regression` in
    place of the red lines: real turns graded by code, which outrank the judge either way
@@ -56,10 +55,9 @@ gated change of the user's harness pack — applied, asked, or refused with a re
    `change_source.undo_change`), `fast_check`'s rollback on new clear failures and `observe`'s
    metric rollback.
 6. pass, and the diff has a key that needs the user's approval (`diff.needs_ask`: H3 built-in
-   toggles, H9 / H10 / H11, H8 presets), the user's `rsi` level asks (`teach.approval`) or the service
-   runs propose-only (`RoundDeps.propose_only`, `anchors.JUDGE_CALIBRATED` is False); a diff
-   that is only one forged tool going live, `diff.tool_only`, does neither: it applies, undoable, and
-   its row tells the user, `ChangeOut.tool_live`:
+   toggles, H9 / H11, H8 presets), the user's `rsi` level asks (`teach.approval`) or the service
+   runs propose-only (`RoundDeps.propose_only`, `anchors.JUDGE_CALIBRATED` is False).
+   A standalone forged tool skips the level check only when automatic application is allowed:
    `harness_change` asked + a ledger proposal (kind METHOD_KIND, content change_id "h_…", kind "H",
    the 改动对比 lines of `change_source._line`) in one transaction → `asked`; nothing applies until
    `approve_change`. A diff that must be asked with no ledger to ask through → `failed`
@@ -73,7 +71,7 @@ gated change of the user's harness pack — applied, asked, or refused with a re
    proposals are checked at proposal time: `rules.authority.check` (actor rsi, with the decisions
    read when the round starts) and the ban on re-proposing a change the user rejected or undid or
    that was rolled back (`ImproverDeps.banned`, `diff.refused_keys`).
-6b. Code patch (harness 3b, Task 10): when the improver asked for one (`propose_patch`, offered
+6b. Code patch (harness 3b): when the improver asked for one (`propose_patch`, offered
    only with `RoundDeps.patch` and the forge's patch switch on) and the key path ended applied,
    asked, failed or no_change: `forge.patch.round.run_patch` builds it (the forge's coder on the
    round's recording gateway) and evaluates it with a `HarnessPatchGate` on the round's problem
@@ -89,16 +87,16 @@ still hold what the change was checked against and `diff.refuse` must still pass
 opt-in switched on alone, harness 3b follow-up 1, against the forge registry's deep tools read at
 that moment: no forge hooks, the tool switch off or the tool gone from the registry refuses it,
 TOOL_GONE; nothing is promoted and no H12 value written for it); a forged tool
-(an H12.tool op, harness 3b Task 7) is promoted in the forge registry inside the pack transaction
+(an H12.tool op, harness 3b) is promoted in the forge registry inside the pack transaction
 (`forging.promote_for`, gated on the round's `harness_gate` row), and the H12 value written and
 stored carries the registry version it got (undo rolls the registry back with it); a refused
 promote fails the change (TOOL_NOT_PROMOTED; an approval: TOOL_GONE); the teaching-spec
-ops (H7) are committed first through the spec registry (`spec_ops.apply` + `SpecRegistry.commit`,
+ops are committed first through the spec registry (`spec_ops.apply` + `SpecRegistry.commit`,
 origin "harness:<round id>"), then the key ops (`store.harness.set_value`, source "improver") and the
 change row in one Postgres transaction. The spec lives in the wiki log, so the two cannot share a
 transaction: when the pack transaction fails the spec commit is undone (`spec_ops.revert` + an undo
 commit). The stored diff carries each key's `before` and the spec version before
-(`diff.diff_to_json`), which `change_source.undo_change` needs. A change with an H4 or H10 key
+(`diff.diff_to_json`), which `change_source.undo_change` needs. A change with an H4 key
 (`diff.cost_keys`) carries `cost_before` / `cost_after`: the mean replay cost of the current pack vs the
 composed diff on the smoke cases.
 
@@ -109,15 +107,18 @@ and is not counted."""
 
 import logging
 import threading
+import uuid
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, tzinfo
 from typing import TYPE_CHECKING, Any, Literal
 
 from psycopg_pool import ConnectionPool
+from pydantic import BaseModel, ConfigDict
 
 from evowiki.agent.trace import NO_TRACE, NotReplayable, TraceSink
-from evowiki.behavior.apply import forge_tier
+from evowiki.contracts.h1_rules import FailedMutation
 from evowiki.contracts.harness_keys import key_of
 from evowiki.contracts.harness_pack import HarnessInvalid, HarnessPack, Value
 from evowiki.contracts.harness_steps import parse_examples, parse_presets
@@ -126,10 +127,18 @@ from evowiki.deep.library import ComponentLibrary
 from evowiki.deep.llm import DeepLLM
 from evowiki.forge.models import Evidence, ForgeNotFound, PromoteRefused
 from evowiki.forge.patch.round import run_patch
+from evowiki.harness import anchors as anchors_mod
 from evowiki.harness import forge_entries, skills
 from evowiki.harness import gate as gate_mod
 from evowiki.harness import judge as judge_mod
-from evowiki.harness.anchors import MIN_CASES, SMOKE_CASES, THIN_NOTICE_AFTER
+from evowiki.harness.anchors import (
+    L1_MAX_PROBES,
+    L1_MIN_ANCHORS,
+    L1_MIN_FAILURES,
+    MIN_CASES,
+    SMOKE_CASES,
+    THIN_NOTICE_AFTER,
+)
 from evowiki.harness.cases import CaseSet, assistant_cases, select_cases, with_assistant
 from evowiki.harness.change_source import (
     _cost_note,
@@ -166,7 +175,18 @@ from evowiki.harness.experience import source_nodes, update_object_digests
 from evowiki.harness.fast_check import FastDeps, FastResult, fast_check
 from evowiki.harness.forging import ForgeHooks, promote_for
 from evowiki.harness.improver import Composition, ImproverDeps, _said, component_infos, run_improver
+from evowiki.harness.inbox import (
+    aggregate_weak_signals,
+    evaluate_inbox_delivery,
+    mark_inbox_notified,
+)
 from evowiki.harness.judge import Comparison, JudgeConfigs, JudgeUnavailable
+from evowiki.harness.l0_gate import (
+    L0SensorInput,
+    compute_prefix_hash,
+    extract_explicit_cited_quotes,
+    run_l0_gate,
+)
 from evowiki.harness.leak import CaseWords, added_only, added_text, leaks
 from evowiki.harness.observe import ObserveDeps, ObserveResult, observe_changes
 from evowiki.harness.patch_gate import HarnessPatchGate, deep_encoder
@@ -179,11 +199,18 @@ from evowiki.harness.replay import (
     run_all,
 )
 from evowiki.harness.replay_assistant import AssistantReplayDeps, check_turn, pg_deps
+from evowiki.harness.rubric import (
+    RubricItem,
+    RubricVerdict,
+    build_rubric_items,
+    compute_composite_utility,
+    select_l1_probes,
+)
 from evowiki.harness.snapshot import SnapshotBoundary
 from evowiki.harness.triage import worth_a_round
-from evowiki.llm.gateway import RECORD_MAX_ATTEMPTS, Gateway
+from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallStore
-from evowiki.llm.models import LLMCall, ModelRef
+from evowiki.llm.models import LLMCall, LLMRequest, ModelRef
 from evowiki.llm.usage import Account
 from evowiki.memory.forget import generation_guard
 from evowiki.rules.authority import RuleAuthorityError
@@ -193,6 +220,7 @@ from evowiki.store import forge_patch as patch_store
 from evowiki.store import harness as pack_store
 from evowiki.store import harness_rsi, pinned
 from evowiki.store import trace as store_trace
+from evowiki.store.harness_rsi_ledger import HarnessRsiStore
 from evowiki.teach import spec_ops
 from evowiki.teach.approval import METHOD_KIND, RSI, Approvals, PendingGone, PendingStale, line
 from evowiki.teach.contracts import ParamPatchOp, RsiSettings, Signal, SpecPatchOp, TeachingSpec
@@ -224,6 +252,7 @@ GROUP = "rsi"
 ESTIMATE_ROUNDS = 3
 STALE_TRIES = 3
 STALE_REASON = "harness"
+RUBRIC_REDLINE_CRITERIA = frozenset({"base_accurate", "base_grounded"})
 
 NOT_DUE = "尚未到下一轮"
 NO_DEEP = "没有可用的页面写作模型，本轮跳过"
@@ -257,14 +286,11 @@ SPEC_LEFT = ("本轮出错（{kind}），运行设置未修改；但讲解规则
 NO_RENDER = "缺少渲染检查，无法添加交互块示例或组件预设"
 NO_LEDGER = "本次改动需要你批准，但无提交入口，本轮不修改"
 PATCH_OFF = "代码修改开关已关闭，本次修改未执行"
-PATCH_NO_TIER = "代码修改所选的模型档位当前不可用，本次修改未执行"
 PATCH_ERROR = "执行本次代码修改时出错，未提交审核"
 PATCH_NOT_PROMOTED = "关卡已通过，但本次代码修改未能提交审核"
 PATCH_STEPS = ("applied", "asked", "failed", "no_change")   # key-path ends that run step 6b
 TOOL_NOT_PROMOTED = "新建的工具未能上线，本次改动未应用"
 TOOL_GONE = "该工具已不可用"
-FORGE_NO_TIER = "创建工具所选的模型档位当前不可用"
-
 Status = Literal["applied", "asked", "thin", "failed", "no_change", "skipped", "error"]
 
 
@@ -283,7 +309,7 @@ class RoundDeps:
     `deep`: the deep service whose writer replays (its `llm`: the deep tier, its call log, prices
     and meter; the judge gateway is built on it). `gateway`: the user's metered gateway; the
     improver's calls go through it with Account(group "rsi") → the good tier. `registry`: the
-    teaching spec (track B of the Policy Registry), base of the H7 ops and the path they apply
+    teaching spec (of the Policy Registry), base of the H7 ops and the path they apply
     through. `signals(user, since)` / `signals_since(user, since)`: the round's signals and the
     cheap count `due` compares (the cycle's own count). `judges` / `judge_providers()`: the judge
     configs and their providers (built once per round). `memory(user)`: Patch Memory rows the
@@ -322,11 +348,11 @@ class RoundDeps:
     render: RenderChecker | None = None
     # code patches (step 6b); None: the improver is never offered `propose_patch`
     patch: PatchHooks | None = None
-    # rule provenance contract §2 / §4.1: (user, diff) → the rule guard's verdict on the rule
+    # rule provenance: (user, diff) → the rule guard's verdict on the rule
     # texts the diff puts in force (H7 adds / edits, H1 / H2 / H8 values; `rules.guard.
     # harness_guard`). block → the round fails, confirm → the change is asked. None: no check.
     guard: Callable[[str, PackDiff], GuardResult] | None = None
-    # forged tools (harness 3b, Task 7); None: the improver is never offered `forge_tool`
+    # forged tools (harness 3b); None: the improver is never offered `forge_tool`
     forge: ForgeHooks | None = None
     # assistant turns as cases (harness 3b follow-up 3)
     sessions: "SessionStore | None" = None
@@ -357,8 +383,19 @@ class RoundDeps:
     relevant: Callable[[Any], Sequence[str]] | None = None
     # (candidate id, main checkout, pack, case ids) -> `Regression` of the patch's code; None: replays only
     patch_regression: Callable[..., Any] | None = None
-    # the improver's own model (`runtime.usage.runtime_improver_ref`); None = the user's good tier
-    improver: ModelRef | None = None
+    # G7 RSI hardening ledger (failed mutations, quiet inbox 7-day cooldown & permanent mute,
+    # and silent weak-signal corroboration); None in unit tests that do not exercise G7 storage.
+    rsi_ledger: HarnessRsiStore | None = None
+    # Enable L0 zero-cost static gate even without a ledger (always active when `rsi_ledger` is wired).
+    enable_l0_gate: bool = False
+    # Optional atomic binary rubric judge (`rubric.RubricItem` -> `rubric.RubricVerdict`), verified
+    # by hardened `verify_rubric_verdicts` + composite utility U in Step 5.
+    rubric_judge: Callable[..., Sequence[RubricVerdict]] | None = None
+    # When True (always True in production `_harness`), Step 4/5 strictly enforces `select_l1_probes`
+    # (>=2 recent failures + >=2 historical anchors). Default False is for isolated unit tests only.
+    enforce_l1_probe_mix: bool = False
+    # Optional canonical failure_class extractor for quiet inbox mute / cooldown routing.
+    failure_class_of: Callable[[PackDiff, CaseSet, Sequence[Signal]], str] | None = None
 
 
 class _RecordingLog:
@@ -414,6 +451,118 @@ class _Skip(Exception):
         self.reason = reason
 
 
+def judge_rubric(
+    items: Sequence[RubricItem],
+    case_item: Case,
+    cand_res: ReplayResult,
+    *,
+    gw: Gateway,
+    account: Account,
+    same_vendor: bool = False,
+) -> list[RubricVerdict]:
+    """Run atomic binary rubric evaluation through a compliant cross-family judge gateway."""
+    class _RubricOut(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        verdicts: list[RubricVerdict]
+
+    if not items:
+        return []
+    writer = "" if same_vendor else judge_mod.family(cand_res.writer_provider)
+    if judge_mod.family(gw.config.verifier.provider) == writer:
+        raise JudgeUnavailable("评审模型与写作模型来自同一提供商，本轮跳过")
+    lines = "\n".join(f"- [{it.criterion_id}] ({it.source}) {it.question}" for it in items)
+    req = LLMRequest(
+        purpose=judge_mod.JUDGE_PURPOSE,
+        prompt_version="rubric-judge@v1",
+        subject=f"{getattr(case_item, 'user_id', 'system')}/{getattr(case_item, 'case_id', 'case')}/{cand_res.run_id}",
+        system=(
+            "你是严谨的评审员。针对给定的每一条原子评估准则，判断候选文本是否满足，"
+            "并必须从候选文本中逐字摘录一段实质性原文作为 quote（不能编造或只摘单个标点/虚词）。"
+        ),
+        prompt=f"评估准则：\n{lines}\n\n候选文本：\n{cand_res.text}",
+    )
+    out, call = gw.call("verifier", req, _RubricOut, account=account)
+    if judge_mod.family(call.provider) == writer:
+        raise JudgeUnavailable("评审模型与写作模型来自同一提供商，本轮跳过")
+    return list(out.verdicts)
+
+
+def _build_l0_sensor(cand_out: ReplayResult, *, pool: ConnectionPool | None = None) -> L0SensorInput:
+    """Extract all 5 deterministic L0 code sensor categories from a candidate `ReplayResult`
+    (format, action consistency, tool calls/error rate, prefix cache hash drift, cited quote
+    grounding), enriching from `agent_step` trace rows when replay telemetry is not inline."""
+    expected_tools = cand_out.expected_tools
+    actual_tools = cand_out.actual_tools or tuple(name for name, _ in cand_out.actions)
+    tool_calls = cand_out.tool_calls
+    tool_errors = cand_out.tool_errors
+    prefix_hashes = cand_out.prefix_hashes
+    source_corpus = cand_out.source_corpus
+    cited_quotes = cand_out.cited_quotes
+
+    need_trace = (
+        pool is not None
+        and bool(cand_out.run_id)
+        and (tool_calls == 0 or not prefix_hashes or not source_corpus)
+    )
+    if need_trace:
+        assert pool is not None
+        with pool.connection() as conn:
+            steps = store_trace.steps(conn, cand_out.run_id)
+        if steps:
+            trace_prefixes: list[str] = []
+            trace_tools: list[str] = []
+            trace_tool_calls = 0
+            trace_tool_errors = 0
+            trace_sources: list[str] = []
+            for s in steps:
+                kind = s.get("kind")
+                if kind == "model" and not s.get("expired"):
+                    trace_prefixes.append(
+                        compute_prefix_hash(str(s.get("system") or ""), s.get("tools") or ())
+                    )
+                elif kind == "tool":
+                    trace_tool_calls += 1
+                    tname = str(s.get("name") or "")
+                    if tname:
+                        trace_tools.append(tname)
+                    res = s.get("result") or {}
+                    if isinstance(res, Mapping):
+                        if res.get("error"):
+                            trace_tool_errors += 1
+                        elif res.get("content"):
+                            trace_sources.append(str(res["content"]))
+            if not prefix_hashes and trace_prefixes:
+                prefix_hashes = tuple(trace_prefixes)
+            if tool_calls == 0 and trace_tool_calls > 0:
+                tool_calls = trace_tool_calls
+                tool_errors = trace_tool_errors
+            if not actual_tools and trace_tools:
+                actual_tools = tuple(trace_tools)
+            if not source_corpus and trace_sources:
+                source_corpus = "\n".join(trace_sources)
+
+    if not cited_quotes and source_corpus:
+        cited_quotes = extract_explicit_cited_quotes(cand_out.text)
+
+    return L0SensorInput(
+        output_text=cand_out.text,
+        expected_tools=expected_tools,
+        actual_tools=actual_tools,
+        tool_errors=tool_errors,
+        tool_calls=tool_calls,
+        prefix_hashes=prefix_hashes,
+        cited_quotes=cited_quotes,
+        source_corpus=source_corpus,
+    )
+
+
+def _diff_scope(raw_diff: Mapping[str, Any] | None, fallback: str = "H7.teaching_spec") -> str:
+    ops = (raw_diff or {}).get("ops") or []
+    if ops and isinstance(ops[0], Mapping) and ops[0].get("name"):
+        return str(ops[0]["name"])
+    return fallback
+
+
 # --- pure helpers -----------------------------------------------------------------------------
 
 def _mean(xs: Sequence[float]) -> float | None:
@@ -465,7 +614,7 @@ def _lines(diff: PackDiff, before: Mapping[str, Value | None],
     removes and adds against the text in force (`defaults` for a key still at its default; what the
     user approves is the change, not a whole prompt to compare by eye); every other key its
     `change_source._line` (a forged tool's opt-in folded into its tool's line; the cost note on
-    H4 / H10 keys)."""
+    H4 keys)."""
     out = [line("ctx", "运行设置")]
     cost = _cost_note(*costs)
     for o in diff.ops:
@@ -732,6 +881,19 @@ def reject_change(user_id: str, change_id: str, deps: RoundDeps, *, now: datetim
         if row is None or row.status != "asked":
             raise PendingGone(f"harness change {change_id} is not waiting for the user")
         harness_rsi.settle_change(conn, change_id, "rejected", now=now)
+    if deps.rsi_ledger is not None:
+        eff_scope = _diff_scope(row.diff)
+        deps.rsi_ledger.record_failed_mutation(
+            user_id,
+            FailedMutation(
+                mutation_id=f"rej_{change_id}"[:80],
+                scope=eff_scope[:120],
+                summary=(row.reason or f"User rejected harness change on {eff_scope}")[:240],
+                failed_stage="user_rejected",
+                why=f"用户拒绝了针对 {eff_scope} 的改进提案（{change_id}）"[:400],
+                created_at=now,
+            ),
+        )
 
 
 def _rule_stale(user_id: str, deps: RoundDeps, now: datetime) -> None:
@@ -765,7 +927,7 @@ def run_round(user_id: str, deps: RoundDeps, *, now: datetime, manual: bool = Fa
     """One round (module doc). Never raises: an error ends the round `error` with the reason
     (logged; a change already applied is named in it), and if even that record fails the HRound
     still says `error`. A cycle the Bot started (trigger "bot") passes manual=False: it keeps the
-    due rule (one round per 10 signals, the user's decision)."""
+    due rule (one round per 10 signals)."""
     settings = deps.settings(user_id)
     with deps.pool.connection() as conn:
         last = harness_rsi.last_round(conn, user_id)
@@ -859,7 +1021,7 @@ def worth_review(sessions: "SessionStore", ledger: ActionLedgerView | None, gate
 
 
 def _own_judge(gateway: Gateway, account: Account) -> ModelRef | None:
-    """The model the user picked for RSI (its area pick, else the good tier): the judge on a one-vendor app."""
+    """The model the user picked for the RSI role (preserving provider and reasoning_effort)."""
     try:
         return gateway.route_ref("generator", account, judge_mod.JUDGE_PURPOSE)
     except ValueError:                  # ModelUnavailableError: no judge, the round skips with judge_for's reason
@@ -873,8 +1035,11 @@ class _Round:
         self.change_id: str | None = None          # set once a change is applied or asked
         self.asked = False                         # the change waits for the user's approval
         self.account = Account(user_id=user_id, group=GROUP)
-        if deps.judges.same_vendor and deps.gateway is not None:
-            self.deps = replace(deps, judges=replace(deps.judges, own=_own_judge(deps.gateway, self.account)))
+        if deps.judges.own is None and deps.gateway is not None:
+            from evowiki.llm.usage_control import has_explicit_pick
+
+            if deps.judges.same_vendor or has_explicit_pick(deps.gateway, self.account):
+                self.deps = replace(deps, judges=replace(deps.judges, own=_own_judge(deps.gateway, self.account)))
         llm = deps.deep.llm if deps.deep is not None else None
         self.log: _RecordingLog | None = _RecordingLog(llm.log) if llm is not None else None
         self.eval_attempts = eval_attempts
@@ -932,6 +1097,8 @@ class _Round:
             raise _Skip(SWITCHED_OFF)
         with self.deps.pool.connection() as conn:
             spent = harness_rsi.month_cost(conn, self.user_id, self.now, self.deps.tz)
+            if spent == 0.0 and limit > 0:
+                return  # A prior month's estimates cannot block the first round.
             # rounds that spent something: a thin or no-change round costs ~0 and says nothing
             # about what a full round costs
             ran = [r.cost for r in harness_rsi.rounds(conn, self.user_id, 50)
@@ -956,19 +1123,10 @@ class _Round:
 
     def _forge_binding(self, pack: HarnessPack) -> tuple[Gateway, Account]:
         """The gateway + account `forge_tool`'s calls go through, on the round's recording log
-        (their spend is the round's): the pack's H10 forge.code tier (`apply.forge_tier`), the
-        good tier by default (the round's gateway, account group "rsi" pinned to good); "deep" is
-        the deep tier's own writer. ValueError (plain) for a tier this deep tier has no config
-        for."""
-        tier = forge_tier(pack, "tool") or "good"
-        if tier == "good":
-            assert self.deps.gateway is not None             # skip_checks
-            return (self.deps.gateway.with_log(self.recording()),
-                    Account(user_id=self.user_id, group=GROUP, tier_pin="good"))
-        if tier != "deep":
-            raise ValueError(FORGE_NO_TIER)
-        gw, _ = self.llm().gateway(None)
-        return gw, self.account
+        (their spend is the round's): unified RSI role routing."""
+        assert self.deps.gateway is not None             # skip_checks
+        return (self.deps.gateway.with_log(self.recording()),
+                Account(user_id=self.user_id, group=GROUP))
 
     def assistant_deps(self) -> AssistantReplayDeps:
         """The assistant replay deps over the round's recording gateway (their spend is the
@@ -988,7 +1146,7 @@ class _Round:
                                         since))
 
     def judge_gw(self, ref: ModelRef) -> Gateway:
-        key = f"{ref.provider}|{ref.model}"
+        key = f"{ref.provider}|{ref.model}|{ref.reasoning_effort or ''}"
         if key not in self._judge_gws:
             if self._providers is None:
                 self._providers = self.deps.judge_providers()
@@ -996,16 +1154,33 @@ class _Round:
                                                            providers=self._providers)
         return self._judge_gws[key]
 
+    def _call_rubric_judge(
+        self,
+        rubric_items: Sequence[RubricItem],
+        case_item: Case,
+        cand_res: ReplayResult,
+    ) -> Sequence[RubricVerdict]:
+        fn = self.deps.rubric_judge
+        assert fn is not None
+        if getattr(fn, "_uses_round_judge_gateway", False):
+            ref = judge_mod.judge_for(cand_res.writer_provider, self.deps.judges)
+            gw = self.judge_gw(ref)
+            return fn(
+                rubric_items,
+                case_item,
+                cand_res,
+                gw=gw,
+                account=self.account,
+                same_vendor=self.deps.judges.same_vendor,
+            )
+        return fn(rubric_items, case_item, cand_res)
+
     def improver_gw(self) -> Gateway:
-        """The improver's gateway, on the recording log: its own model, whatever the product runs on."""
-        ref = self.deps.improver
-        if ref is None:
-            assert self.deps.gateway is not None         # skip_checks
-            return self.deps.gateway.with_log(self.recording())
-        if self._providers is None:
-            self._providers = self.deps.judge_providers()
-        return judge_mod.judge_gateway(self.llm(), ref, providers=self._providers,
-                                       record_max_attempts=RECORD_MAX_ATTEMPTS)
+        """The improver's gateway, on the recording log: routes uniformly through the user's
+        configured `rsi` role model on the main gateway (falling back to the gateway's default
+        model when `rsi` is unset)."""
+        assert self.deps.gateway is not None         # skip_checks
+        return self.deps.gateway.with_log(self.recording())
 
     # --- steps 2-8 ---
     def run(self, since: datetime | None) -> HRound:
@@ -1065,6 +1240,14 @@ class _Round:
         if adeps is not None:
             adeps = replace(adeps, cutoff=boundary.cutoff, excluded_sources=excluded)
             rdeps = replace(rdeps, assistant=adeps)
+        # aggregate weak implicit signals BEFORE the improver runs so it can read
+        # corroborated classes via `read_signals` and act on them.
+        weak_cor = (
+            aggregate_weak_signals(d.rsi_ledger, uid, today=self.now.astimezone(d.tz).date())
+            if d.rsi_ledger is not None
+            else []
+        )
+        corroborated_classes = tuple(w.failure_class for w in weak_cor if w.corroborated)
         comp = d.improve(uid, cs, deps=ImproverDeps(
             pool=d.pool, gateway=self.improver_gw(), account=self.account,
             replay=rdeps, base_pack=base_pack, sources=sources, defaults=d.defaults,
@@ -1076,7 +1259,9 @@ class _Round:
             forge_binding=lambda: self._forge_binding(base_pack),
             signal_runs={s.signal_id: run for s, run in rejected},
             evals=self._evals(base_pack, self._feedback(train_rejected)),
-            decisions=decisions, banned=banned))
+            decisions=decisions, banned=banned,
+            rsi_ledger=d.rsi_ledger,
+            corroborated_weak_classes=corroborated_classes))
         self.rec.update(improver_run_id=comp.run_id, candidates=[
             {"kind": c.kind, "diff": diff_to_json(c.diff, _before(c.diff, base_pack)),
              "rationale": c.rationale, "citations": list(c.citations)} for c in comp.candidates])
@@ -1084,6 +1269,8 @@ class _Round:
             self.comparisons.setdefault(c.cmp_id, _cmp_json(c, False))
         decision: dict[str, Any] = {**self.rec.get("decision", {}), "improver": comp.decision,
                                     "rationale": comp.rationale, "citations": list(comp.citations)}
+        if weak_cor:
+            decision["weak_corroboration"] = [w.model_dump(mode="json") for w in weak_cor]
         self.rec["decision"] = decision
         if comp.patch is not None and d.patch is not None:
             self._patch = _PatchCtx(comp.patch, cs, signals, base_pack, base_spec, rdeps,
@@ -1095,33 +1282,148 @@ class _Round:
         stored = diff_to_json(diff, before, base_spec.version if diff.spec_ops else None)
         self.rec["diff"] = stored
 
-        # step 4: the smoke replays: the candidate pack writes the first SMOKE_CASES cases of the
-        # agents the diff touches (the current pack only for a case the candidate cannot write, and
-        # for the cost line of a cost key)
+        # step 3b (L0 static gate): zero-cost deterministic permission/schema/H1 check BEFORE
+        # spending any smoke replay or L1 judge calls (always active in production via `rsi_ledger`).
+        l0_registered: frozenset[str] = frozenset()
+        l0_enabled = d.enable_l0_gate or d.rsi_ledger is not None
+        if l0_enabled:
+            if alone_on(diff):
+                with d.pool.connection() as conn:
+                    try:
+                        l0_registered = _registered(conn, uid, diff, d)
+                    except _Skip as e:
+                        decision["l0_gate"] = {"passed": False, "failures": [e.reason], "recorded_mutation_id": None}
+                        return self.end("failed", e.reason)
+            l0_pre = run_l0_gate(
+                diff, base_pack, sources, defaults=d.defaults, registered=l0_registered,
+                ledger=d.rsi_ledger, user_id=uid, summary=_why(comp.rationale), now=self.now,
+            )
+            decision["l0_gate"] = {
+                "passed": l0_pre.passed,
+                "failures": list(l0_pre.failures),
+                "recorded_mutation_id": l0_pre.recorded_mutation_id,
+            }
+            if not l0_pre.passed:
+                g_l0 = gate_mod.GateDecision("fail", l0_pre.failures, 0, 0, 0, 0, 0.0)
+                return self._record_end(
+                    {"l0_gate": decision["l0_gate"]}, g_l0, decision, diff,
+                    f"L0 静态门控拒绝：{'；'.join(l0_pre.failures)}",
+                )
+
+        # step 4: the smoke replays. When L1 probe mix is enforced (production), select the full
+        # balanced probe mix (>=2 recent failures + >=2 historical anchors, up to L1_MAX_PROBES)
+        # and fail closed to thin before spending replays when probes are insufficient.
         touched = agents_touched(diff)
+        touched_fail = [c for c in (*cs.problem, *held) if c.kind in touched]
+        touched_anchor = [c for c in cs.anchors if c.kind in touched]
+        probe_plan = select_l1_probes(
+            [c.case_id for c in touched_fail],
+            [c.case_id for c in touched_anchor],
+            min_failures=L1_MIN_FAILURES,
+            min_anchors=L1_MIN_ANCHORS,
+            max_total=L1_MAX_PROBES,
+        )
+        if d.enforce_l1_probe_mix and not probe_plan.ready:
+            comp_cost = complexity(base_pack, diff, d.defaults)
+            g_thin = gate_mod.GateDecision(
+                "thin", (probe_plan.reason,), 0, 0, 0, 0, -gate_mod.LAMBDA * comp_cost
+            )
+            gate_rec_thin: dict[str, Any] = {
+                "written": 0,
+                "utility_delta": g_thin.utility_delta,
+                "complexity": comp_cost,
+                "broken": [],
+                "l1_probes": {
+                    "ready": probe_plan.ready,
+                    "status": probe_plan.status,
+                    "failure_ids": list(probe_plan.failure_ids),
+                    "anchor_ids": list(probe_plan.anchor_ids),
+                    "evaluated_ids": [],
+                    "evaluated_failure_ids": [],
+                    "evaluated_anchor_ids": [],
+                    "judge_calls": 0,
+                    "reason": probe_plan.reason,
+                },
+            }
+            decision["gate"] = {"verdict": g_thin.verdict, "reasons": list(g_thin.reasons), **gate_rec_thin}
+            tool = h12_tool(diff)
+            with d.pool.connection() as conn:
+                decision["gate"]["ref"] = harness_rsi.record_gate(
+                    conn, uid, round_id, f"tool:{tool[2]}" if tool else "diff", g_thin.verdict,
+                    g_thin.reasons, decision["gate"], now=self.now)
+            return self._thin(probe_plan.reason, cs.finding)
+
         unusable: list[tuple[str, str]] = []
         broken: list[tuple[str, str]] = []
-        smoke = [c for c in (*cs.problem, *cs.anchors) if c.kind in touched][:SMOKE_CASES]
+        if d.enforce_l1_probe_mix:
+            by_id: dict[str, Case] = {}
+            for c in (*touched_fail, *touched_anchor):
+                by_id.setdefault(c.case_id, c)
+            smoke = [by_id[cid] for cid in probe_plan.all_ids if cid in by_id]
+        else:
+            smoke = [c for c in (*cs.problem, *cs.anchors) if c.kind in touched][:SMOKE_CASES]
+        smoke_ids = {c.case_id for c in smoke}
         skipped = [(c.case_id, NOT_AFFECTED if c.kind not in touched else NOT_SMOKED)
-                   for c in (*cs.problem, *cs.anchors) if c not in smoke]
+                   for c in (*cs.problem, *cs.anchors) if c.case_id not in smoke_ids]
         priced = bool(cost_keys(diff))
+        need_l1_baseline = d.rubric_judge is not None or d.enforce_l1_probe_mix
+        cached_baselines = (
+            self._cached_baseline_telemetry(base_pack.version)
+            if (need_l1_baseline and not priced)
+            else {}
+        )
         ref_cost, new_cost = [], []
+        smoke_samples: list[tuple[Case, ReplayResult, ReplayResult | None]] = []
         written = 0
-        runs = run_all([lambda c=c: self._smoke(c, diff, base_pack, base_spec, rdeps, priced)
-                        for c in smoke])
-        for res in runs:                         # in case order, as the cases were listed
+        runs = run_all([
+            lambda c=c: self._smoke(
+                c, diff, base_pack, base_spec, rdeps,
+                need_baseline=priced or (need_l1_baseline and c.case_id not in cached_baselines),
+                cached_baseline=None if priced else cached_baselines.get(c.case_id),
+            )
+            for c in smoke
+        ])
+        for case_item, res in zip(smoke, runs, strict=False):   # in case order, as the cases were listed
             if isinstance(res, Exception):
                 raise res                        # not a replay failure: the round fails closed
-            out, why_unusable, why_broken = res
+            out, why_unusable, why_broken, sample_pair = res
             unusable.extend(why_unusable)
             broken.extend(why_broken)
             if out is None:
                 continue
             written += 1
-            new_cost.append(out[0])
+            if out[0] is not None:
+                new_cost.append(out[0])
             if out[1] is not None:
                 ref_cost.append(out[1])
+            if sample_pair is not None:
+                smoke_samples.append((case_item, sample_pair[0], sample_pair[1]))
         self.rec["cases"] = self._cases(cs, unusable, skipped, held=held)
+
+        # Deterministic L0 output gate across ALL 5 sensor categories
+        # (format, action consistency, tool calls/error rate, prefix cache hash, cited quote grounding)
+        if l0_enabled:
+            for _case_item, cand_out, _ref_out in smoke_samples:
+                sensor_in = _build_l0_sensor(cand_out, pool=d.pool)
+                l0_out = run_l0_gate(
+                    diff, base_pack, sources, defaults=d.defaults, registered=l0_registered,
+                    sensor=sensor_in,
+                    ledger=d.rsi_ledger, user_id=uid, summary=_why(comp.rationale), now=self.now,
+                )
+                decision["l0_gate"] = {
+                    "passed": l0_out.passed,
+                    "failures": list(l0_out.failures),
+                    "cache_prefix_ok": l0_out.cache_prefix_ok,
+                    "action_consistent": l0_out.action_consistent,
+                    "tool_error_rate": l0_out.tool_error_rate,
+                    "recorded_mutation_id": l0_out.recorded_mutation_id,
+                }
+                if not l0_out.passed:
+                    g_l0 = gate_mod.GateDecision("fail", l0_out.failures, 0, 0, 0, 0, 0.0)
+                    return self._record_end(
+                        {"l0_gate": decision["l0_gate"]}, g_l0, decision, diff,
+                        f"L0 输出门控拒绝：{'；'.join(l0_out.failures)}",
+                    )
 
         # step 5: the gate, deterministic checks first; the judge only sees what they let through
         g = gate_mod.check(written, broken=broken,
@@ -1133,7 +1435,8 @@ class _Round:
         rule_ask = False
         if g.verdict == "pass":
             g, gate_rec, rule_ask, blocked = self._gate(g, gate_rec, cs, held, diff, before, base_pack,
-                                                        base_spec, rdeps, signals, words, touched)
+                                                        base_spec, rdeps, signals, words, touched,
+                                                        smoke_samples=smoke_samples)
             if blocked is not None:
                 return self._record_end(gate_rec, g, decision, diff, blocked)
         decision["gate"] = {"verdict": g.verdict, "reasons": list(g.reasons), **gate_rec}
@@ -1155,14 +1458,33 @@ class _Round:
         why = _why(comp.rationale)
         costs = ((_mean(ref_cost), _mean(new_cost)) if priced else (None, None))
         ap = d.approvals
-        level_asks = not tool_only(diff) and (d.propose_only or (ap is not None and ap.asks(uid, RSI)))
+        level_asks = d.propose_only or (not tool_only(diff) and ap is not None and ap.asks(uid, RSI))
         if needs_ask(diff) or rule_ask or level_asks:
             if ap is None:
                 return self.end("failed", NO_LEDGER)
+            inbox_meta: dict[str, Any] | None = None
+            if d.rsi_ledger is not None:
+                fc = self._failure_class(diff, cs, signals)
+                delivery = evaluate_inbox_delivery(d.rsi_ledger, uid, fc, now=self.now)
+                decision["inbox_delivery"] = {
+                    "failure_class": fc,
+                    **delivery.model_dump(mode="json"),
+                }
+                if not delivery.deliver_to_inbox:
+                    return self.end("no_change", f"该问题类别（{fc}）已永久静音，跳过提议")
+                inbox_meta = {
+                    "failure_class": fc,
+                    "show_badge": delivery.show_badge_notification,
+                    "popup_interrupt": delivery.popup_interrupt,
+                    "delivery_reason": delivery.reason,
+                }
             says = ((gate_rec.get("layers") or {}).get("task") or {}).get("says", "")
             cid = self.change_id = self._ask(diff, before, stored, why, costs,
-                                             {**(gate_rec.get("evidence") or {}), "task_says": says})
+                                             {**(gate_rec.get("evidence") or {}), "task_says": says},
+                                             inbox_meta=inbox_meta)
             self.asked = True
+            if d.rsi_ledger is not None and inbox_meta is not None and inbox_meta["show_badge"]:
+                mark_inbox_notified(d.rsi_ledger, uid, now=self.now)
             return self.end("asked", f"检查通过，待你批准：{reason}", change_id=cid)
         spec_before = stored["spec_before_version"]
         written: list[dict] = []
@@ -1236,12 +1558,28 @@ class _Round:
                          items=tuple(self.deps.memory_items(self.user_id)),
                          said=tuple(s.text.strip() for s in signals if s.text.strip()))
 
+    def _failure_class(self, diff: PackDiff, cs: CaseSet, signals: Sequence[Signal]) -> str:
+        """Canonical failure_class for quiet inbox mute and 7-day cooldown tracking."""
+        if self.deps.failure_class_of is not None:
+            return self.deps.failure_class_of(diff, cs, signals)
+        chips = [ch for s in signals for ch in getattr(s, "chips", ()) if ch]
+        if chips:
+            return Counter(chips).most_common(1)[0][0]
+        if diff.ops:
+            return diff.ops[0].name
+        if diff.spec_ops:
+            return "H7.teaching_spec"
+        if cs.finding:
+            return cs.finding.strip()[:80]
+        return "harness_general"
+
     def _gate(self, g: gate_mod.GateDecision, rec: dict[str, Any], cs: CaseSet,
               held: tuple[Case, ...], diff: PackDiff, before: Mapping[str, Value | None],
               pack: HarnessPack, spec: TeachingSpec, rdeps: ReplayDeps, signals: Sequence[Signal],
-              words: CaseWords, touched: frozenset[str],
+              words: CaseWords, touched: frozenset[str], *,
+              smoke_samples: Sequence[tuple[Case, ReplayResult, ReplayResult | None]] = (),
               ) -> tuple[gate_mod.GateDecision, dict[str, Any], bool, str | None]:
-        """Past the smoke check: leak, red lines, rule guard, then the evidence (module doc, step 5).
+        """Past the smoke check: leak, red lines, rule guard, L1 probes/rubric/utility, then the evidence (module doc, step 5).
         (decision, gate record, must ask, the round's end reason when the rule guard blocked)."""
         d, uid = self.deps, self.user_id
         def failed(why: str) -> gate_mod.GateDecision:
@@ -1258,6 +1596,217 @@ class _Round:
             if rg.outcome == "block":
                 return failed(f"{RULE_BLOCKED}：{rg.reason}"), rec, False, f"{RULE_BLOCKED}：{rg.reason}"
             rule_ask = rg.outcome == "confirm"
+
+        # G7 L1 probe plan + bounded 5-8 atomic rubric items (always audited in gate record)
+        touched_fail_ids = [c.case_id for c in (*cs.problem, *held) if c.kind in touched]
+        touched_anchor_ids = [c.case_id for c in cs.anchors if c.kind in touched]
+        probe_plan = select_l1_probes(
+            touched_fail_ids, touched_anchor_ids,
+            min_failures=L1_MIN_FAILURES, min_anchors=L1_MIN_ANCHORS, max_total=L1_MAX_PROBES,
+        )
+        actual_fail_ids = [c.case_id for c, _, _ in smoke_samples if not c.anchor]
+        actual_anchor_ids = [c.case_id for c, _, _ in smoke_samples if c.anchor]
+        actual_probe_plan = select_l1_probes(
+            actual_fail_ids, actual_anchor_ids,
+            min_failures=L1_MIN_FAILURES, min_anchors=L1_MIN_ANCHORS, max_total=L1_MAX_PROBES,
+        )
+        effective_plan = actual_probe_plan if (d.enforce_l1_probe_mix and probe_plan.ready) else probe_plan
+        rec["l1_probes"] = {
+            "ready": effective_plan.ready,
+            "status": effective_plan.status,
+            "failure_ids": list(probe_plan.failure_ids),
+            "anchor_ids": list(probe_plan.anchor_ids),
+            "evaluated_ids": [],
+            "evaluated_failure_ids": [],
+            "evaluated_anchor_ids": [],
+            "judge_calls": 0,
+            "reason": effective_plan.reason,
+        }
+        fb_questions = tuple(dict.fromkeys(
+            s.text.strip()[:200] for s in signals if s.text and s.text.strip()
+        ))[:3]
+        mem_questions = tuple(dict.fromkeys(
+            m.strip()[:200] for m in d.memory_items(uid) if m and m.strip()
+        ))[:2]
+        rubric_items = build_rubric_items(
+            feedback_questions=fb_questions,
+            memory_questions=mem_questions,
+        )
+        rec["rubric_items"] = [it.model_dump(mode="json") for it in rubric_items]
+
+        if d.enforce_l1_probe_mix and not effective_plan.ready:
+            return replace(g, verdict="thin", reasons=(effective_plan.reason,)), rec, rule_ask, None
+
+        if d.rubric_judge is not None and smoke_samples:
+            evaluated_ids: list[str] = []
+            evaluated_failure_ids: list[str] = []
+            evaluated_anchor_ids: list[str] = []
+            sample_rates: list[float] = []
+            all_violations: list[str] = []
+            all_warnings: list[str] = []
+            redline_failures: list[str] = []
+            failed_samples: list[tuple[str, str]] = []
+            sample_records: list[dict[str, Any]] = []
+            any_thin = False
+            for case_item, cand_res, ref_res in smoke_samples:
+                raw_verdicts = self._call_rubric_judge(rubric_items, case_item, cand_res)
+                sample_res = gate_mod.evaluate_l1_rubric_gate(
+                    items=rubric_items,
+                    verdicts=raw_verdicts,
+                    evaluated_text=cand_res.text,
+                    cost_base=None if ref_res is None else ref_res.cost,
+                    cost_cand=cand_res.cost,
+                    latency_base=None if ref_res is None else ref_res.latency_s,
+                    latency_cand=cand_res.latency_s,
+                    failure_case_ids=actual_fail_ids,
+                    anchor_case_ids=actual_anchor_ids,
+                    enforce_probe_mix=d.enforce_l1_probe_mix,
+                )
+                evaluated_ids.append(case_item.case_id)
+                if case_item.anchor:
+                    evaluated_anchor_ids.append(case_item.case_id)
+                else:
+                    evaluated_failure_ids.append(case_item.case_id)
+                sample_rates.append(sample_res.pass_rate)
+                # downgrade `ungrounded_fail_quote:*` to a single-item warning so an ungrounded
+                # quote on an already-failed non-redline rubric item does not kill a high-scoring
+                # candidate whose grounded pass rate meets threshold.
+                sample_blocking = [
+                    v for v in sample_res.violations if not v.startswith("ungrounded_fail_quote:")
+                ]
+                sample_warn = [
+                    v for v in sample_res.violations if v.startswith("ungrounded_fail_quote:")
+                ]
+                all_violations.extend(f"{case_item.case_id}:{v}" for v in sample_blocking)
+                all_warnings.extend(f"{case_item.case_id}:{v}" for v in sample_warn)
+                sample_redlines = [
+                    f"{case_item.case_id}:{v.criterion_id}"
+                    for v in sample_res.verified_verdicts
+                    if not v.passed
+                    and (v.criterion_id in RUBRIC_REDLINE_CRITERIA or "redline" in v.criterion_id.lower())
+                ]
+                redline_failures.extend(sample_redlines)
+                if sample_res.verdict == "thin":
+                    any_thin = True
+                elif sample_res.verdict == "fail":
+                    failed_samples.append((case_item.case_id, "；".join(sample_res.reasons)))
+                sample_records.append({
+                    "case_id": case_item.case_id,
+                    "anchor": case_item.anchor,
+                    "base_pack_version": pack.version,
+                    "baseline_cost": None if ref_res is None else ref_res.cost,
+                    "baseline_latency_s": None if ref_res is None else ref_res.latency_s,
+                    "verdict": sample_res.verdict,
+                    "pass_rate": sample_res.pass_rate,
+                    "violations": sample_blocking,
+                    "warnings": sample_warn,
+                    "redline_failures": sample_redlines,
+                    "utility": asdict(sample_res.utility),
+                })
+
+            agg_pass_rate = round(sum(sample_rates) / len(sample_rates), 6)
+            all_have_cost = all(
+                ref is not None and ref.cost is not None and cand.cost is not None
+                for _, cand, ref in smoke_samples
+            )
+            agg_cost_base = (
+                sum(ref.cost for _, _, ref in smoke_samples if ref is not None and ref.cost is not None)
+                if all_have_cost else None
+            )
+            agg_cost_cand = (
+                sum(cand.cost for _, cand, _ in smoke_samples if cand.cost is not None)
+                if all_have_cost else None
+            )
+            all_have_lat = all(
+                ref is not None and ref.latency_s is not None and cand.latency_s is not None
+                for _, cand, ref in smoke_samples
+            )
+            agg_lat_base = (
+                sum(ref.latency_s for _, _, ref in smoke_samples if ref is not None and ref.latency_s is not None)
+                if all_have_lat else None
+            )
+            agg_lat_cand = (
+                sum(cand.latency_s for _, cand, _ in smoke_samples if cand.latency_s is not None)
+                if all_have_lat else None
+            )
+            agg_utility = compute_composite_utility(
+                pass_rate=agg_pass_rate,
+                cost_base=agg_cost_base,
+                cost_cand=agg_cost_cand,
+                latency_base=agg_lat_base,
+                latency_cand=agg_lat_cand,
+            )
+
+            rubric_reasons: list[str] = []
+            if any_thin:
+                rubric_verdict: Literal["pass", "thin", "fail"] = "thin"
+                rubric_reasons.append(effective_plan.reason or "L1 探针样本不足")
+            else:
+                if redline_failures:
+                    rubric_reasons.append(f"红线准则未通过：{', '.join(redline_failures[:4])}")
+                if all_violations:
+                    rubric_reasons.append(f"原子量表引文或格式违例：{', '.join(all_violations[:4])}")
+                if failed_samples:
+                    rubric_reasons.append(
+                        f"样本未通过原子量表：{'；'.join(f'{cid}({why})' for cid, why in failed_samples[:3])}"
+                    )
+                if not rubric_reasons and agg_pass_rate < 0.6:
+                    rubric_reasons.append(f"原子量表聚合通过率 {agg_pass_rate:.2f} 低于阈值 0.60")
+                if (
+                    agg_utility.status == "comparable"
+                    and agg_utility.utility is not None
+                    and agg_utility.utility < 0.0
+                ):
+                    rubric_reasons.append(
+                        f"综合效用 U={agg_utility.utility:.2f} 低于阈值 0.00"
+                        f"（费用惩罚 {agg_utility.cost_penalty:.2f}，延迟惩罚 {agg_utility.latency_penalty:.2f}）"
+                    )
+                if rubric_reasons:
+                    rubric_verdict = "fail"
+                else:
+                    rubric_verdict = "pass"
+                    rubric_reasons.append(
+                        f"原子量表通过率 {agg_pass_rate:.2f}（共评估 {len(evaluated_ids)} 条样本）"
+                    )
+
+            rec["l1_probes"].update({
+                "evaluated_ids": evaluated_ids,
+                "evaluated_failure_ids": evaluated_failure_ids,
+                "evaluated_anchor_ids": evaluated_anchor_ids,
+                "judge_calls": len(evaluated_ids),
+            })
+            rec["rubric_gate"] = {
+                "verdict": rubric_verdict,
+                "pass_rate": agg_pass_rate,
+                "violations": all_violations,
+                "warnings": all_warnings,
+                "redline_failures": redline_failures,
+                "evaluated_ids": evaluated_ids,
+                "evaluated_failure_ids": evaluated_failure_ids,
+                "evaluated_anchor_ids": evaluated_anchor_ids,
+                "judge_calls": len(evaluated_ids),
+                "samples": sample_records,
+                "utility": asdict(agg_utility),
+                "judge_calibrated": anchors_mod.JUDGE_CALIBRATED,
+            }
+            rec["rubric_utility"] = asdict(agg_utility)
+            rec["utility"] = asdict(agg_utility)
+            if rubric_verdict != "pass":
+                if rubric_verdict == "fail" and d.rsi_ledger is not None:
+                    eff_scope = diff.ops[0].name if diff.ops else "H7.teaching_spec"
+                    d.rsi_ledger.record_failed_mutation(
+                        uid,
+                        FailedMutation(
+                            mutation_id=f"l1p_{uuid.uuid4().hex[:12]}",
+                            scope=eff_scope[:120],
+                            summary=f"L1 rubric gate failed on {eff_scope}"[:240],
+                            failed_stage="L1_probe",
+                            why="；".join(rubric_reasons)[:400],
+                            created_at=self.now,
+                        ),
+                    )
+                return replace(g, verdict=rubric_verdict, reasons=tuple(rubric_reasons)), rec, rule_ask, None
+
         def red_lines(passed: gate_mod.GateDecision) -> gate_mod.TaskLayer:
             """After a pass (they cost more than the judge)."""
             if d.redlines is None or passed.verdict != "pass":
@@ -1269,17 +1818,64 @@ class _Round:
             return (gate_mod.TaskLayer("broken", REDLINE.format(what="、".join(bad))) if bad
                     else gate_mod.TaskLayer("unchanged", "红线用例没有变差"))
         if d.evidence is None:
+            if "utility" not in rec and smoke_samples:
+                _c, cand_r, ref_r = smoke_samples[0]
+                util = compute_composite_utility(
+                    pass_rate=1.0 if g.verdict == "pass" else 0.0,
+                    cost_base=None if ref_r is None else ref_r.cost,
+                    cost_cand=cand_r.cost,
+                    latency_base=None if ref_r is None else ref_r.latency_s,
+                    latency_cand=cand_r.latency_s,
+                )
+                rec["utility"] = asdict(util)
             task = red_lines(g)
             return (g if task.outcome == "not_run" else gate_mod.layers(task, g)), rec, rule_ask, None
         dev = tuple(c for c in cs.problem if c.kind in touched)
         anchors = tuple(c for c in cs.anchors if c.kind in touched)
+        ev_lock = threading.Lock()
+        ev_base_lat: list[float] = []
+        ev_cand_lat: list[float] = []
+        ev_any_unpriced = False
+
+        def ev_write(c: EvalCase, df: PackDiff, _i: int) -> ReplayResult:
+            nonlocal ev_any_unpriced
+            out = d.replay(c.case, df, base_pack=pack, base_spec=spec, deps=rdeps)
+            with ev_lock:
+                if out.cost is None:
+                    ev_any_unpriced = True
+                if out.latency_s is not None:
+                    if df.ops or df.spec_ops:
+                        ev_cand_lat.append(out.latency_s)
+                    else:
+                        ev_base_lat.append(out.latency_s)
+            return out
+
         ev = d.evidence(dev, tuple(c for c in held if c.kind in touched), anchors, diff,
-                        write=lambda c, df, _i: d.replay(c.case, df, base_pack=pack, base_spec=spec,
-                                                         deps=rdeps),
+                        write=ev_write,
                         judge=lambda c, a, b: self._compare(c.case, a, b, signals),
                         raw_judge=lambda c, a, b: self._raw_compare(c, a, b, signals),
                         prior_aa=self._prior_aa())
         rec["evidence"] = ev.detail
+        total_judged = ev.wins + ev.losses + ev.ties
+        eff_rate = (ev.wins + 0.5 * ev.ties) / total_judged if total_judged > 0 else 0.0
+        beside_info = ev.detail.get("beside") or {}
+        cost_ratio = None if ev_any_unpriced else beside_info.get("cost_ratio")
+        lat_base = _mean(ev_base_lat)
+        lat_cand = _mean(ev_cand_lat)
+        if lat_base is None or lat_cand is None:
+            lat_ratio = beside_info.get("latency_ratio")
+            if lat_ratio is not None:
+                lat_base, lat_cand = 1.0, lat_ratio
+        util = compute_composite_utility(
+            pass_rate=round(eff_rate, 6),
+            cost_base=1.0 if cost_ratio is not None else None,
+            cost_cand=cost_ratio,
+            latency_base=lat_base,
+            latency_cand=lat_cand,
+        )
+        prev_status = (rec.get("utility") or {}).get("status")
+        if "utility" not in rec or util.status == "comparable" or prev_status != "comparable":
+            rec["utility"] = asdict(util)
         judged = replace(g, verdict=ev.verdict, reasons=ev.reasons, wins=ev.wins, losses=ev.losses,
                          ties=ev.ties, anchor_losses=ev.anchor_losses)
         acted = tuple(ev.detail.get("action_cases") or ())
@@ -1334,7 +1930,7 @@ class _Round:
         text, more, kind = judge_mod.case_inputs(c.case, signals)
         return judge_mod.compare(c.case, a, b, signals_text=text, asked_for_more=more,
                                  gw=self.judge_gw(ref), account=self.account, kind=kind,
-                                 same_vendor=ref == self.deps.judges.own)
+                                 same_vendor=self.deps.judges.same_vendor)
 
     def _cases(self, cs: CaseSet, final_unusable: Sequence[tuple[str, str]],
                skipped: Sequence[tuple[str, str]] = (), *, held: Sequence[Case] = ()) -> dict:
@@ -1349,17 +1945,50 @@ class _Round:
                    if skipped else {}),
                 "finding": cs.finding, "agent": case_agent(cs.problem)}
 
+    def _cached_baseline_telemetry(self, pack_version: int) -> dict[str, tuple[float, float]]:
+        """Reuse the most recent same-probe baseline `(cost, latency_s)` recorded under
+        `pack_version` from earlier rounds so H1/H7 utility gating has baseline telemetry without
+        unnecessarily re-running unchanged baselines."""
+        out: dict[str, tuple[float, float]] = {}
+        with self.deps.pool.connection() as conn:
+            recent = harness_rsi.rounds(conn, self.user_id, 20)
+        for rnd in recent:
+            if rnd.round_id == self.round_id:
+                continue
+            samples = (
+                ((rnd.decision or {}).get("gate") or {})
+                .get("rubric_gate", {})
+                .get("samples")
+                or ()
+            )
+            for s in samples:
+                if not isinstance(s, Mapping):
+                    continue
+                if s.get("base_pack_version") != pack_version:
+                    continue
+                cid = s.get("case_id")
+                b_cost = s.get("baseline_cost")
+                b_lat = s.get("baseline_latency_s")
+                if (
+                    isinstance(cid, str)
+                    and cid not in out
+                    and isinstance(b_cost, (int, float))
+                    and isinstance(b_lat, (int, float))
+                ):
+                    out[cid] = (float(b_cost), float(b_lat))
+        return out
+
     def _smoke(self, case: Case, diff: PackDiff, pack: HarnessPack, spec: TeachingSpec,
-               rdeps: ReplayDeps, priced: bool
-               ) -> tuple[tuple[float, float | None] | None, list[tuple[str, str]],
-                          list[tuple[str, str]]]:
-        """The candidate's replay of `case`: ((its cost, the current pack's cost when `priced`, else
-        None), unusable, broken). When the candidate cannot write it, the current pack tries once:
-        if it cannot either, the case is unusable (a snapshot gone, a provider down, the writer's
-        model gone); if it can, the case is `broken` (the smoke check fails the change on it).
-        Nothing is judged. A priced case replays both packs at once (`run_all`): the current
-        pack's replay is the cost line, or the retry a failed candidate needs. Raises what is not a
-        replay failure."""
+               rdeps: ReplayDeps, need_baseline: bool,
+               cached_baseline: tuple[float, float] | None = None
+               ) -> tuple[tuple[float | None, float | None] | None, list[tuple[str, str]],
+                          list[tuple[str, str]], tuple[ReplayResult, ReplayResult | None] | None]:
+        """The candidate's replay of `case`: ((its cost, the current pack's cost when
+        `need_baseline` or `cached_baseline`, else None), unusable, broken, (candidate
+        ReplayResult, ref ReplayResult | None)). When the candidate cannot write it, the current
+        pack tries once: if it cannot either, the case is unusable; if it can, the case is `broken`.
+        When `need_baseline` is True, replays both packs at once (`run_all`) so L1 composite
+        utility $U$ and cost lines have `cost_base`/`latency_base`."""
         failures = (ReplayFailed, LookupError, PatchError, HarnessInvalid, NotReplayable)
 
         def run(d: PackDiff) -> ReplayResult:
@@ -1370,7 +1999,7 @@ class _Round:
                 return run(PackDiff())
             except failures as e:
                 return e
-        if priced:
+        if need_baseline:
             a_out, b_out = run_all([lambda: run(diff), current])
         else:
             a_out, b_out = run_all([lambda: run(diff)])[0], None
@@ -1388,17 +2017,27 @@ class _Round:
             if b_out is None and not down:
                 b_out = current()
             if down:
-                return None, [(case.case_id, why)], []
+                return None, [(case.case_id, why)], [], None
             if isinstance(b_out, Exception):
                 log.warning("harness round %s of %s: the current pack's replay of %s failed too: "
                             "%r", self.round_id, self.user_id, case.case_id, b_out)
-                return None, [(case.case_id, why)], []
-            return None, [], [(case.case_id, why)]
-        if not priced:
-            return (a_out.cost, None), [], []
+                return None, [(case.case_id, why)], [], None
+            return None, [], [(case.case_id, why)], None
+        if not need_baseline:
+            if cached_baseline is not None:
+                ref_cached = ReplayResult(
+                    case_id=case.case_id,
+                    text="",
+                    writer_provider=a_out.writer_provider,
+                    run_id="cached_baseline",
+                    cost=cached_baseline[0],
+                    latency_s=cached_baseline[1],
+                )
+                return (a_out.cost, cached_baseline[0]), [], [], (a_out, ref_cached)
+            return (a_out.cost, None), [], [], (a_out, None)
         if isinstance(b_out, Exception) or b_out is None:
-            return (a_out.cost, None), [], []    # the cost line goes without this case
-        return (a_out.cost, b_out.cost), [], []
+            return (a_out.cost, None), [], [], (a_out, None)    # the cost line goes without this case
+        return (a_out.cost, b_out.cost), [], [], (a_out, b_out)
 
     def _compare(self, case: Case, a: ReplayResult, b: ReplayResult,
                  signals: Sequence[Signal]) -> Comparison:
@@ -1406,7 +2045,7 @@ class _Round:
         text, more, kind = judge_mod.case_inputs(case, signals)
         cmp = judge_mod.compare(case, a, b, signals_text=text, asked_for_more=more,
                                 gw=self.judge_gw(ref), account=self.account, kind=kind,
-                                same_vendor=ref == self.deps.judges.own)
+                                same_vendor=self.deps.judges.same_vendor)
         self.comparisons[cmp.cmp_id] = _cmp_json(cmp, True)
         return cmp
 
@@ -1468,14 +2107,8 @@ class _Round:
             rec.update(status="off", reason=PATCH_OFF)
             return None
         llm = self.llm()                       # the deep tier over the recording log
-        tier = forge_tier(ctx.base_pack, "patch")
-        config = llm.config if tier in (None, "deep") else (llm.tiers or {}).get(tier)
-        if config is None:
-            rec.update(status="error", reason=PATCH_NO_TIER)
-            return None
-        # no tier picked: the improver's own model writes the code, never the product's cheap one
-        coder_gw = (self.improver_gw() if tier is None and d.improver is not None
-                    else replace(llm, config=config).gateway(None)[0])
+        # Unified RSI role routing: patches run through the user's configured RSI role (or gateway default).
+        coder_gw = self.improver_gw()
         deep_gw, _ = llm.gateway(None)
         pdeps = hooks.deps_for(coder_gw, self.account, ctx.base_pack)
         built: dict[str, Any] = {}
@@ -1584,7 +2217,8 @@ class _Round:
         return sum((made[i].cost or 0.0) for i in cmp.call_ids if i in made)
 
     def _ask(self, diff: PackDiff, before: Mapping[str, Value | None], stored: dict, why: str,
-             costs: tuple[float | None, float | None], evidence: dict | None = None) -> str:
+             costs: tuple[float | None, float | None], evidence: dict | None = None, *,
+             inbox_meta: Mapping[str, Any] | None = None) -> str:
         d, uid = self.deps, self.user_id
         assert d.approvals is not None and self.round_id is not None
         with pinned.transaction(d.pool), pinned.connection(d.pool) as conn:
@@ -1592,13 +2226,19 @@ class _Round:
             cid = harness_rsi.record_change(conn, uid, self.round_id, stored, "asked",
                                             cost_before=costs[0], cost_after=costs[1],
                                             reason=why, now=self.now)
+            content: dict[str, Any] = {
+                "change_id": PREFIX + cid,
+                "kind": "H",
+                "diff": _lines(diff, before, costs, titles, d.defaults),
+            }
+            if inbox_meta is not None:
+                content["inbox"] = dict(inbox_meta)
             d.approvals.propose(uid, kind=METHOD_KIND, scope=RSI, key=ledger_key(uid, cid),
                                 summary=summary(stored, *costs, titles)[:300],
                                 why="\n".join(x for x in (
                                     why, _evidence_words(evidence),
                                     "" if d.redlines is not None else NO_REDLINES) if x),
-                                content={"change_id": PREFIX + cid, "kind": "H",
-                                         "diff": _lines(diff, before, costs, titles, d.defaults)},
+                                content=content,
                                 at=self.now)
         return cid
 
@@ -1661,16 +2301,53 @@ class HarnessRounds:
         rated = (None if sessions is None
                  else lambda uid: rated_answers(sessions, uid))   # assistant_down_rate
         # the fast channel first: a change it rolls back is no longer applied, observe skips it
-        fast = fast_check(user_id, FastDeps(pool=d.pool, registry=d.registry), now=now)
+        fast = fast_check(
+            user_id, FastDeps(pool=d.pool, registry=d.registry, rsi_ledger=d.rsi_ledger), now=now
+        )
         for f in fast:
             if f.rolled_back:
-                clear_marks(d.repo, d.new_id, user_id, f.change_id, now)
+                if d.repo is not None:
+                    clear_marks(d.repo, d.new_id, user_id, f.change_id, now)
+                if d.rsi_ledger is not None:
+                    with d.pool.connection() as conn:
+                        ch_row = harness_rsi.get_change(conn, user_id, f.change_id)
+                    eff_scope = _diff_scope(None if ch_row is None else ch_row.diff)
+                    d.rsi_ledger.record_failed_mutation(
+                        user_id,
+                        FailedMutation(
+                            mutation_id=f"l2_fast_{f.change_id}"[:80],
+                            scope=eff_scope[:120],
+                            summary=f"L2 fast rollback of {eff_scope} ({f.change_id})"[:240],
+                            failed_stage="L2_canary",
+                            why="; ".join(x.signature for x in f.failures)[:400] or f.note or "L2_canary_rollback",
+                            created_at=now,
+                        ),
+                    )
         results = observe_changes(
             user_id, ObserveDeps(pool=d.pool, registry=d.registry, signals=d.signals,
-                                 rated=rated), now=now)
+                                 rated=rated, rsi_ledger=d.rsi_ledger), now=now)
         for r in results:
-            if r.rolled_back and r.kind == "change":    # its pages need no rewrite any more
-                clear_marks(d.repo, d.new_id, user_id, r.change_id, now)
+            if r.rolled_back:
+                if r.kind == "change" and d.repo is not None:    # its pages need no rewrite any more
+                    clear_marks(d.repo, d.new_id, user_id, r.change_id, now)
+                if d.rsi_ledger is not None:
+                    if r.kind == "patch":
+                        eff_scope = f"patch:{r.change_id}"
+                    else:
+                        with d.pool.connection() as conn:
+                            ch_row = harness_rsi.get_change(conn, user_id, r.change_id)
+                        eff_scope = _diff_scope(None if ch_row is None else ch_row.diff)
+                    d.rsi_ledger.record_failed_mutation(
+                        user_id,
+                        FailedMutation(
+                            mutation_id=f"l2_obs_{r.change_id}"[:80],
+                            scope=eff_scope[:120],
+                            summary=f"L2 canary rollback of {eff_scope} ({r.change_id})"[:240],
+                            failed_stage="L2_canary",
+                            why=r.note[:400] or "L2_canary_rollback",
+                            created_at=now,
+                        ),
+                    )
         # every cycle: a rolled-back rule change re-compares its pages, and a marking pass that
         # failed earlier (logged) is retried; idempotent (`stale_checked_version`)
         _rule_stale(user_id, d, now)

@@ -7,7 +7,11 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
+from pydantic import ValidationError
+
 from evowiki.actions.ledger import ActionRefused, ActionRow
+from evowiki.contracts.h1_rules import H1RuleError, parse_h1_value
+from evowiki.contracts.harness_keys import h1_key
 from evowiki.contracts.prompt_steps import STEP_BY_KEY
 from evowiki.store import bot as store
 from evowiki.store import pinned
@@ -94,7 +98,7 @@ class RsiExecutor(RsiMirrorExecutor):
             with self._cycle_for(user_id, True) as cycle:
                 cycle.approve_pending(user_id, ref, now=self._clock(), on_accept=on_accept)
         except PendingStale as exc:
-            raise ActionRefused(str(exc)) from exc
+            raise ActionRefused(str(exc), commit_failure=True) from exc
         except PendingGone as exc:
             raise ActionRefused(GONE_DETAIL) from exc
         return {"applied": ref}
@@ -151,6 +155,18 @@ PROMPT_BROKEN = "该修改记录不完整，无法撤销"
 PROMPT_RETIRED = "「{name}」的输出格式已变更，该旧写法已归档清理，无法撤销"
 
 
+def _valid_prompt_value(step: str, value: Any) -> bool:
+    if value is None or isinstance(value, str):
+        return True
+    if not isinstance(value, list) or not all(isinstance(it, dict) for it in value):
+        return False
+    try:
+        parse_h1_value(h1_key(step), value)
+    except (H1RuleError, ValidationError, ValueError):
+        return False
+    return True
+
+
 class PromptOverrideExecutor:
     """`prompt_override` rows (Prompt 设置, `bot.prompts`) are written already executed; undo puts
     back the text from before the change (or removes the override when there was none). Refused
@@ -171,7 +187,7 @@ class PromptOverrideExecutor:
         key, before, after = content.get("step"), content.get("before"), content.get("after")
         if (not isinstance(key, str) or key not in STEP_BY_KEY or "before" not in content
                 or "after" not in content
-                or not all(v is None or isinstance(v, str) for v in (before, after))):
+                or not all(_valid_prompt_value(key, v) for v in (before, after))):
             raise ActionRefused(PROMPT_BROKEN, public_message=PROMPT_BROKEN, code="prompt_record_incomplete")          # a malformed row: 409, never a crash
         name = STEP_BY_KEY[key].name
         now = self._clock()
@@ -183,7 +199,7 @@ class PromptOverrideExecutor:
             raise ActionRefused(PROMPT_CHANGED.format(name=name), public_message=PROMPT_CHANGED,
                                 code="prompt_changed", params={"name": name})
         if prompt_store.get_override(conn, user_id, key) != after:
-            # the old-format cleanup (reading-mode spec §7 item 1) is no ledger row to undo
+            # the old-format cleanup (item 1) is no ledger row to undo
             message = PROMPT_RETIRED if prompt_store.retired(conn, user_id, key) else PROMPT_CHANGED
             raise ActionRefused(message.format(name=name), public_message=message,
                                 code="prompt_retired" if message == PROMPT_RETIRED else "prompt_changed",

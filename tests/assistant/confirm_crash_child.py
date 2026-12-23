@@ -17,10 +17,10 @@ from evowiki.agent import dbos_app
 from evowiki.agent.tools import ToolResult, ToolSpec
 from evowiki.assistant import pending, turn_runs
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps
+from evowiki.assistant.loop.context import TurnDeps
 from evowiki.assistant.pg_store import PgSessionStore
 from evowiki.assistant.service import AssistantService
-from evowiki.assistant.tools.actions import Grounded
+from evowiki.assistant.tools.grounding import Grounded
 from evowiki.assistant.turn_runs import DbosTurnRuns
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import Gateway

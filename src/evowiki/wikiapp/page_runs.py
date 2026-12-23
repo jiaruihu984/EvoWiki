@@ -1,18 +1,18 @@
-"""Page runs (spec 2026-10-14 §4, B1b): a page is written by a run the server owns, not by the HTTP
+"""Page runs: a page is written by a run the server owns, not by the HTTP
 response that asked for it. A run is one `PageJob` executed by `page_flows.execute`; its SSE items are
 a stream that any number of followers read from the start.
 
 Two implementations of `PageRuns`:
 
 - `DbosPageRuns` (the service): the job is the argument of the DBOS workflow `evowiki.page_run`,
-  enqueued on the queue `pages` (partitioned by user, one at a time) under `SetWorkflowID(run_id)`;
+  enqueued on the queue `pages` (partitioned by user, two by default) under `SetWorkflowID(run_id)`;
   the items are the workflow's stream (`DBOS.write_stream`), `follow` is `DBOS.read_stream`. A
   restart resumes the workflow, the stream continues.
 - `InlinePageRuns` (tests, scripts): the same body runs in a `durable.virtual_workflow(run_id)` with
   the caller's own deps, the items in an in-memory log, one run at a time per user in priority
   order like the queue. Nothing survives the process.
 
-A user's page runs go through that queue one at a time (write-all, spec 2026-10-15 §4): what the user
+A user's page runs share a partition (write-all): what the user
 asks for has priority `USER_PRIORITY`, the Bot's idle writing `IDLE_PRIORITY` (a lower number goes
 first). Both go through `PageRunStore` (`page_run` rows): `open_run` decides new run or attach,
 `consume` marks a done run read to the end. A follower that leaves does not cancel the run (the
@@ -20,13 +20,15 @@ old cancel-on-no-follower is gone by design); only `discard` does (the user's �
 the assistant), and a running DBOS run then stops at its next step (model and tool calls are steps)."""
 
 import logging
+import os
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from heapq import heappop, heappush
+from queue import Empty, SimpleQueue
 from threading import Condition, Lock
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -56,7 +58,16 @@ IDLE_PRIORITY = 100
 # between its row insert and its `start_workflow` (leave it / start it); older, nobody will ever
 # start it (the process died in that gap and recovery has nothing to recover) -> `failed`
 NO_WORKFLOW_GRACE = timedelta(seconds=60)
+UNKNOWN_STATUS_RECHECK = timedelta(seconds=15)
 TERMINAL = frozenset({"SUCCESS", "ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_EXCEEDED"})
+CancelOutcome = Literal["cancelled", "cancelling", "none"]
+WorkflowState = Literal["active", "terminated", "not_found", "unknown"]
+
+
+def _default_timer(delay: float, fn: Callable[[], None]) -> threading.Timer:
+    timer = threading.Timer(delay, fn)
+    timer.daemon = True
+    return timer
 
 
 def spawn_thread(work: Callable[[], None]) -> None:
@@ -185,14 +196,14 @@ class PageRuns(Protocol):
 
 
 # a run that ended like this was stopped, not failed: 重新写 goes on from its recorded calls
-STOPPED_FAILURES = frozenset({"cancelled", "preempted"})
+STOPPED_FAILURES = frozenset({"cancelled", "preempted", "paused"})
 
 
 def retry_salt(store: PageRunStore, job: PageJob) -> PageJob:
     """`job` salted by the page's previous run when that run failed: the gateway's call log would
     otherwise answer the retry's identical requests with the replies that ended in the failure
     (a deterministic dead end). A stopped run (停止, preempted) is not salted: 重新写 after 停止
-    reuses its replies (user ruling 2026-10-28)."""
+    reuses its replies."""
     if job.salt is not None:
         return job
     prev = store.latest_of(job.user_id, [job.page_id]).get(job.page_id)
@@ -212,11 +223,9 @@ def priority_of(job: PageJob) -> int:
 
 
 PREEMPTED = "preempted"     # an idle run stopped for the user's own write (`_preempt_idle`)
-
-
 def _preempt_idle(runs: "PageRuns", job: PageJob) -> None:
     """The user asks for a page (origin `open`: he waits for it) while the Bot writes another page
-    ahead (an idle run that has begun): the queue runs one write per user and never reorders a
+    ahead (an idle run that has begun): the queue never reorders a
     begun run, so the Bot's run is stopped (DBOS cancel; failure `preempted`) and the user's starts
     at once. Discard fences every later page commit. An unfinished first write keeps its already
     committed outline and sections under the writing mark. The Bot writes that page again later
@@ -233,13 +242,13 @@ def _preempt_idle(runs: "PageRuns", job: PageJob) -> None:
 
 def _demote_queued_idle(runs: "PageRuns", job: PageJob, attach: bool) -> None:
     """A user asks for a page the idle Bot has queued but not begun: that run has the idle priority,
-    so it is dropped and the user's run takes the page (a begun run is attached to, it cannot be
-    reordered)."""
+    so it is dropped atomically (`queued_only=True`) and the user's run takes the page (a run that
+    began meanwhile is spared and attached to)."""
     if job.origin == "idle" or not attach:
         return
     for row in runs.store.live_of(job.user_id):
         if row.page_id == job.page_id and row.origin == "idle" and row.began_at is None:
-            runs.discard(row.run_id, job.now)
+            runs.discard(row.run_id, job.now, queued_only=True)
 
 
 # ---- inline -----------------------------------------------------------------------------------
@@ -391,15 +400,85 @@ class InlinePageRuns:
                 failure: str = "cancelled") -> bool:
         return self.store.discard(run_id, at, queued_only=queued_only, failure=failure)
 
+    def cancel_run(self, run_id: str, at: datetime, *, queued_only: bool = False,
+                   failure: str = "cancelled") -> CancelOutcome:
+        return "cancelled" if self.discard(run_id, at, queued_only=queued_only,
+                                           failure=failure) else "none"
+
 
 # ---- DBOS -------------------------------------------------------------------------------------
 
+def milestone_frames(items: Iterator[Item], page_id: str, *, slow_after: float = 60):
+    """Keep the durable stream unchanged. A single reader owns next() and close()."""
+    inbox = SimpleQueue()
+    stopped = threading.Event()
+
+    def read():
+        try:
+            for item in items:
+                if stopped.is_set():
+                    break
+                inbox.put(item)
+        except Exception as exc:  # noqa: BLE001 - re-raised by the consumer
+            inbox.put(exc)
+        finally:
+            inbox.put(None)
+            if close := getattr(items, "close", None):
+                close()
+
+    reader = threading.Thread(target=read, name="page-write", daemon=True)
+    reader.start()
+    attempt = 1
+    section = None
+    warned = False
+
+    def frame(stage):
+        data = {"stage": stage, "page_id": page_id, "attempt": attempt}
+        if section is not None:
+            data["section_id"] = section
+        return "stage", data
+
+    try:
+        while True:
+            try:
+                item = inbox.get(timeout=None if warned else slow_after)
+            except Empty:
+                warned = True
+                yield frame("slow_warning")
+                continue
+            if item is None:
+                return
+            if isinstance(item, Exception):
+                raise item
+            name, payload = item
+            data = payload.model_dump(mode="json")
+            if name == "outline":
+                section = None
+                yield frame("outline")
+            elif name == "section_delta":
+                section = data.get("section_id")
+                yield frame("section_delta")
+                if any(marker in data.get("body", "") for marker in ("```evoui", "```evowiki-image", "![", "{{interactive:")):
+                    yield frame("visual")
+            elif name == "writer" and data.get("fallback"):
+                attempt += 1
+                yield frame("retrying")
+            yield name, data
+    finally:
+        stopped.set()
+        reader.join(timeout=0.5)
+
+
 def page_queue():
-    """The queue every page run goes through: partitioned by user, one run at a time per user.
+    """The queue every page run goes through, partitioned by user.
     Registered right after the DBOS launch (`DurableRuntime.start`); a launch that did not
     register it (tests) gets it here, once."""
     from evowiki.agent import dbos_app
-    return dbos_app.queue(PAGE_QUEUE, partition_concurrency=1)
+    try:
+        limit = int(os.getenv("EVOWIKI_PAGE_CONCURRENCY", "2"))
+    except ValueError:
+        limit = 2
+    return dbos_app.queue(PAGE_QUEUE, partition_concurrency=max(1, limit))
 
 
 def register_queue() -> None:
@@ -412,8 +491,14 @@ class DbosPageRuns:
     """The service's runs: workflows in DBOS, items in the workflow's stream. The deps of a run come
     from `page_flows.install` (recovery has no caller), not from `start`'s argument."""
 
-    def __init__(self, store: PageRunStore):
+    def __init__(self, store: PageRunStore, *, clock: Callable[[], datetime] | None = None,
+                 scheduler: Callable[[float, Callable[[], None]], Any] | None = None):
         self.store = store
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._scheduler = scheduler or _default_timer
+        self._recheck_lock = Lock()
+        self._recheck_timer: Any = None
+        self._stopped = threading.Event()
 
     def start(self, job: PageJob, deps: "PageDeps", *, attach: bool) -> tuple[str, bool]:
         from dbos import SetEnqueueOptions, SetWorkflowID
@@ -429,15 +514,38 @@ class DbosPageRuns:
         row, created = self.store.open_run(attach=attach, **_row_args(job))
         if not created and row.status == "writing" and self._unfinishable(row):
             # a `writing` row that can never finish would block its page forever: close it, open anew
-            self.store.finish(row.run_id, "failed", datetime.now(UTC), failure="unfinishable")
+            self.store.finish(row.run_id, "failed", self._clock(), failure="unfinishable")
             row, created = self.store.open_run(attach=attach, **_row_args(job))
         if created or row.status == "writing":
             # idempotent by id: a crash between the insert and the enqueue is repaired here. One
-            # run at a time per user (the queue's partition), the user's own requests first
-            with SetWorkflowID(row.run_id), SetEnqueueOptions(
-                    queue_partition_key=row.user_id, priority=priority_of(job)):
-                queue.enqueue(page_workflow, row.job)
+            # run at a time per user (the queue's partition), the user's own requests first.
+            # When inside a pinned transaction, enqueue runs only after the row commits.
+            pool = getattr(self.store, "_pool", None)
+
+            def _enqueue() -> None:
+                with SetWorkflowID(row.run_id), SetEnqueueOptions(
+                        queue_partition_key=row.user_id, priority=priority_of(job)):
+                    queue.enqueue(page_workflow, row.job)
+
+            pinned.after_commit(_enqueue, pool=pool)
         return row.run_id, created
+
+    def _workflow_state(self, row: PageRunRow) -> WorkflowState:
+        """Checks the original `row.run_id` in DBOS and classifies it into one of four states:
+        active, terminated, not_found, or unknown (query timeout/error)."""
+        from dbos import DBOS
+
+        from evowiki.agent import dbos_app
+        try:
+            st = DBOS.get_workflow_status(row.run_id)
+        except Exception:
+            log.warning("page run %s: DBOS workflow status lookup failed", row.run_id, exc_info=True)
+            return "unknown"
+        if st is None:
+            return "not_found"
+        if st.status in TERMINAL or st.app_version != dbos_app.app_version():
+            return "terminated"
+        return "active"
 
     def _unfinishable(self, row: PageRunRow) -> bool:
         """A `writing` row only leaves that state through the workflow's own `run.finish` step, which
@@ -445,28 +553,114 @@ class DbosPageRuns:
         Unfinishable = the workflow ended (terminal status: a restart of the same id replays its
         outcome and never runs), or belongs to another application version (recovery only picks
         up its own version's workflows: it stays pending forever; this is what an `APP_VERSION`
-        bump does to the runs that were in flight, FINDINGS B1b), or it does not exist and the row
-        is older than `NO_WORKFLOW_GRACE` (see there). Fail closed: those rows become `failed`;
-        a younger row without a workflow is a concurrent request that is about to start it."""
-        from dbos import DBOS
+        bump does to the runs that were in flight, FINDINGS), or it does not exist and the row
+        is older than `NO_WORKFLOW_GRACE` (see there). Never kills an active workflow by row age
+        or on a transient status lookup error."""
+        state = self._workflow_state(row)
+        if state == "terminated":
+            return True
+        if state == "not_found":
+            return row.discarded_at is not None or self._clock() - row.started_at > NO_WORKFLOW_GRACE
+        return False
 
-        from evowiki.agent import dbos_app
-        st = DBOS.get_workflow_status(row.run_id)
-        if st is None:
-            return datetime.now(UTC) - row.started_at > NO_WORKFLOW_GRACE
-        return st.status in TERMINAL or st.app_version != dbos_app.app_version()
-
-    def sweep(self, on_closed: Callable[[PageRunRow], None] | None = None) -> int:
-        """After launch (and its recovery): closes every `writing` row that can never finish.
-        `on_closed(row)`: what else such a row held (a refine run's job). Returns how many."""
-        n = 0
-        for row in self.store.writing_rows():
-            if self._unfinishable(row):
-                self.store.finish(row.run_id, "failed", datetime.now(UTC), failure="unfinishable")
-                log.warning("page run %s can never finish: marked failed", row.run_id)
+    def _sweep_row(self, row: PageRunRow, on_closed: Callable[[PageRunRow], None] | None
+                   ) -> tuple[bool, float | None]:
+        """Inspects one `writing` row. Returns `(closed, recheck_delay_seconds)`."""
+        now = self._clock()
+        state = self._workflow_state(row)
+        if state == "terminated":
+            failure = (row.failure or "cancelled") if row.discarded_at is not None else "unfinishable"
+            self.store.finish(row.run_id, "failed", now, failure=failure)
+            log.warning("page run %s can never finish: marked failed (%s)", row.run_id, failure)
+            if on_closed is not None:
+                on_closed(row)
+            return True, None
+        if state == "not_found":
+            if row.discarded_at is not None or now - row.started_at > NO_WORKFLOW_GRACE:
+                failure = (row.failure or "cancelled") if row.discarded_at is not None else "unfinishable"
+                self.store.finish(row.run_id, "failed", now, failure=failure)
+                log.warning("page run %s has no workflow past grace: marked failed (%s)",
+                            row.run_id, failure)
                 if on_closed is not None:
                     on_closed(row)
+                return True, None
+            remaining = max(0.0, (NO_WORKFLOW_GRACE - (now - row.started_at)).total_seconds()) + 1.0
+            return False, remaining
+        if state == "active":
+            if row.discarded_at is not None:
+                if self._cancel_workflow(row.run_id):
+                    failure = row.failure or "cancelled"
+                    self.store.finish(row.run_id, "failed", now, failure=failure)
+                    if on_closed is not None:
+                        on_closed(row)
+                    return True, None
+                return False, UNKNOWN_STATUS_RECHECK.total_seconds()
+            return False, None
+        # state == "unknown": transient query error/timeout; do not kill, schedule recheck
+        return False, UNKNOWN_STATUS_RECHECK.total_seconds()
+
+    def _schedule_recheck(self, delay: float,
+                          on_closed: Callable[[PageRunRow], None] | None) -> None:
+        def _run() -> None:
+            if self._stopped.is_set():
+                return
+            try:
+                self.sweep(on_closed=on_closed, schedule_recheck=True)
+            except Exception:
+                log.warning("scheduled page_run recheck failed", exc_info=True)
+
+        with self._recheck_lock:
+            if self._stopped.is_set():
+                return
+            if self._recheck_timer is not None:
+                try:
+                    self._recheck_timer.cancel()
+                except RuntimeError:
+                    log.debug("previous page_run recheck timer could not be cancelled", exc_info=True)
+            timer = self._scheduler(delay, _run)
+            self._recheck_timer = timer
+            timer.start()
+
+    def stop_recheck(self) -> None:
+        """Cancels any pending grace/error recheck timer (called on runtime shutdown)."""
+        self._stopped.set()
+        with self._recheck_lock:
+            timer, self._recheck_timer = self._recheck_timer, None
+        if timer is not None:
+            try:
+                timer.cancel()
+            except RuntimeError:
+                log.debug("page_run recheck timer could not be cancelled on stop", exc_info=True)
+
+    def reconcile_page(self, user_id: str, page_id: str, *,
+                       on_closed: Callable[[PageRunRow], None] | None = None) -> int:
+        """Closes any confirmed-unfinishable `writing` row for this page without disturbing
+        active workflows."""
+        n = 0
+        for row in self.store.writing_rows():
+            if row.user_id != user_id or row.page_id != page_id:
+                continue
+            closed, _ = self._sweep_row(row, on_closed)
+            if closed:
                 n += 1
+        return n
+
+    def sweep(self, on_closed: Callable[[PageRunRow], None] | None = None, *,
+              schedule_recheck: bool = True) -> int:
+        """After launch (and its recovery): closes every `writing` row that can never finish, and
+        schedules a delayed recheck for any row skipped within the grace window or on a transient
+        DBOS lookup error so it does not wait for another server restart. `on_closed(row)`: what
+        else such a row held (a refine run's job). Returns how many were closed."""
+        n = 0
+        min_delay: float | None = None
+        for row in self.store.writing_rows():
+            closed, delay = self._sweep_row(row, on_closed)
+            if closed:
+                n += 1
+            elif delay is not None:
+                min_delay = delay if min_delay is None else min(min_delay, delay)
+        if schedule_recheck and min_delay is not None and not self._stopped.is_set():
+            self._schedule_recheck(min_delay, on_closed)
         return n
 
     def follow(self, run_id: str, *, consume: bool = True) -> Iterator[Item]:
@@ -487,24 +681,64 @@ class DbosPageRuns:
             yield _unfinished_run(self.store, run_id)
             return
         if last == "done" and consume:
-            self.store.consume(run_id, datetime.now(UTC))
+            self.store.consume(run_id, self._clock())
+
+    def cancel_run(self, run_id: str, at: datetime, *, queued_only: bool = False,
+                   failure: str = "cancelled") -> CancelOutcome:
+        """Fences commits immediately, cancels the DBOS workflow, and settles `page_run` as
+        `failed` only once DBOS confirms termination (or reports `cancelling` otherwise)."""
+        existing = self.store.get(run_id)
+        if existing is not None and existing.status == "writing" and existing.discarded_at is not None:
+            if queued_only:
+                return "none"
+            if self._cancel_workflow(run_id):
+                self.store.finish(run_id, "failed", at, failure=existing.failure or failure)
+                return "cancelled"
+            return "cancelling"
+        if not self.store.discard(run_id, at, queued_only=queued_only, failure=failure,
+                                  finalize=False):
+            return "none"
+        pool = getattr(self.store, "_pool", None)
+        if pool is not None and pinned.is_pinned(pool):
+            def _after() -> None:
+                if self._cancel_workflow(run_id):
+                    self.store.finish(run_id, "failed", at, failure=failure)
+
+            pinned.after_commit(_after, pool=pool)
+            return "cancelling"
+        if self._cancel_workflow(run_id):
+            self.store.finish(run_id, "failed", at, failure=failure)
+            return "cancelled"
+        return "cancelling"
 
     def discard(self, run_id: str, at: datetime, *, queued_only: bool = False,
                 failure: str = "cancelled") -> bool:
         """Fence commits and record the stop reason before asking DBOS to stop at its next step."""
-        if not self.store.discard(run_id, at, queued_only=queued_only, failure=failure):
+        if not self.store.discard(run_id, at, queued_only=queued_only, failure=failure,
+                                  finalize=False):
             return False
-        pinned.after_commit(lambda: self._cancel_workflow(run_id, at, failure))
+
+        def _after() -> None:
+            if self._cancel_workflow(run_id):
+                self.store.finish(run_id, "failed", at, failure=failure)
+
+        pinned.after_commit(_after, pool=getattr(self.store, "_pool", None))
         return True
 
-    def _cancel_workflow(self, run_id: str, at: datetime, failure: str) -> None:
+    def _cancel_workflow(self, run_id: str) -> bool:
         from dbos import DBOS
         try:
             st = DBOS.get_workflow_status(run_id)
-            if st is not None and st.status in ("PENDING", "ENQUEUED"):
+            if st is None or st.status in TERMINAL:
+                return True
+            if st.status in ("PENDING", "ENQUEUED"):
                 DBOS.cancel_workflow(run_id)
+                st = DBOS.get_workflow_status(run_id)
+                return st is None or st.status in TERMINAL
+            return False
         except Exception:
             log.warning("could not cancel workflow %s", run_id, exc_info=True)
+            return False
 
 
 # ---- no runner ------------------------------------------------------------------------------

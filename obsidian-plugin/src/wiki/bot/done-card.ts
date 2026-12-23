@@ -2,11 +2,11 @@ import { localizedAttribute } from "../../i18n/index";
 import { tr } from "../../i18n/index";
 /**
  * The review-finished card on 今天 (app.js `doneCard` / `confetti`): a ring that fills, three stat cells (unit in a small span; wrong answers read as 明日待复习), × to close and, on the first draw, confetti from the ring. Finishing always
- * ends on a win. Celebrations ignore reduced motion (user ruling).
+ * ends on a win. Celebrations ignore reduced motion.
  */
 import confettiLib from "canvas-confetti";
 import { isFresh, resumeAnimations } from "../../ui/anim";
-import { btn, el } from "../../ui/ew";
+import { btn, el, inFlight } from "../../ui/ew";
 import { s as svg } from "../../ui/svg";
 import type { WikiActions } from "../actions";
 import { pendingCount } from "../review-entries";
@@ -62,7 +62,7 @@ export function renderDoneCard(s: WikiState, a: WikiActions): HTMLDivElement | n
   const today = s.review.today;
   if (today.kind === "ready" && today.value.due > 0 && pendingCount(s) === 0) {
     const acts = el("div", "acts");
-    const more = btn(() => (TODAY_COPY.doneMore), "primary", () => a.moreReview());
+    const more = btn(() => (TODAY_COPY.doneMore), "primary", inFlight(() => a.moreReview()));
     more.dataset.action = "review-more";
     acts.append(more);
     c.append(acts);
@@ -90,7 +90,7 @@ export const CONFETTI_DELAY_MS = 850;
 /**
  * app.js `confetti`: 36 pieces from the ring, starting 850 ms later and fading out over about 1500 ms, drawn by
  * canvas-confetti on this canvas (its animation is paced at 60 fps whatever the screen's refresh rate, and
- * `disableForReducedMotion: false` because celebrations ignore reduced motion by user ruling). Decorative: any failure draws nothing.
+ * `disableForReducedMotion: false` because celebrations ignore reduced motion). Decorative: any failure draws nothing.
  */
 export function confetti(cv: HTMLCanvasElement, from: HTMLElement): void {
   if (!cv.isConnected) return;

@@ -1,11 +1,11 @@
-"""Keep K (the aspect log) in step with the node graph (plan §0 "K prereqs"): every node is a K
+"""Keep K (the aspect log) in step with the node graph ("K prereqs"): every node is a K
 concept, so any node can hold direct evidence, and every VERIFIED `prerequisite` relation src→dst
-is a K prereq of dst (relation layers, user ruling 2026-10-14: only a verified prerequisite feeds
+is a K prereq of dst (relation layers: only a verified prerequisite feeds
 knowledge inference; an unverified one or a `recommended` edge is never mirrored). Prereqs
 mirrored before this rule stay in K; K inference filters them at replay (`AspectK(trusted=…)`).
 The mirror is not what makes inference follow a prereq: every replay follows the CURRENT verified
 set for all events (`AspectK(trusted=…)`), so evidence recorded before a verification propagates
-through the newly verified prerequisite too (retroactive, user ruling 2026-10-24).
+through the newly verified prerequisite too (retroactive).
 
 Both are reached with `DefineConcept` only (`belief.aspects`): defining a concept K does not have
 yet creates it (default aspects term + purpose, or the caller's choice per node); redefining one K
@@ -75,10 +75,3 @@ def ksync_events(
             out.append(DefineConcept(event_id=new_id("aev"), ts=ts, concept_id=rec.id,
                                      aspects=k.aspects(rec.id), prereqs=missing))
     return out
-
-
-def in_step(graph: NodeGraph, k: KnownConcepts) -> bool:
-    """Every node is a K concept and every verified prerequisite relation is a K prereq."""
-    known = set(k.concept_ids())
-    return all(r.id in known for r in graph.nodes) and all(
-        r.src in k.prereqs(r.dst) for r in graph.prereq_edges() if r.verified)

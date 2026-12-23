@@ -7,6 +7,7 @@ import { WIKI_COPY } from "../copy";
 import type { ReadingEntry } from "../bot/bot-schema";
 import { type BlockEvent, type BlockProgressData, eventKey } from "../evoui/block-event";
 import type { ExamSelfIn, ExamSelfOut, PageExamOut } from "../schema";
+import type { ExamSubmitOpts } from "../exam/exam-model";
 import { MAX_BLOCK_EVENTS } from "./helpers";
 import type { WikiCore } from "./core";
 import type { Reads } from "./reads";
@@ -71,10 +72,13 @@ export class Blocks {
     }
   }
 
-  /** B5 reading time: whether a batch may be sent now (configured, online, not the demo). */
-  canReportReading(): boolean { return !this.core.deps.demo && this.core.deps.configured() && this.core.deps.conn.state !== "offline"; }
+  /** B5 reading time: whether a batch may be sent now (configured, online, not the demo, not disposed/stale). */
+  canReportReading(): boolean {
+    return !this.core.disposed && this.core.deps.sameIdentity?.() !== false && !this.core.deps.demo && this.core.deps.configured() && this.core.deps.conn.state !== "offline";
+  }
   /** B5 reading time: one batch (ReadingReporter); rejects on failure so the batch is kept and resent. */
   async reportReading(batchId: string, entries: ReadingEntry[]): Promise<void> {
+    if (this.core.disposed || this.core.deps.sameIdentity?.() === false) throw new Error("disposed");
     await this.core.call(() => this.core.deps.api.postReading(batchId, entries));
   }
 
@@ -133,15 +137,15 @@ export class Blocks {
   }
 
   /** 我答对了 / 没答对 / 我已完成 on a 真题 (POST /wiki/exam/items/{id}/self); throws when it was not recorded (the block says so). */
-  async examSelf(itemId: string, result: ExamSelfIn["result"]): Promise<ExamSelfOut> {
+  async examSelf(itemId: string, result: ExamSelfIn["result"], opts?: ExamSubmitOpts): Promise<ExamSelfOut> {
     if (this.core.disposed || this.core.deps.demo || !this.core.deps.configured()) throw new Error("exam self-report not available here");
-    return this.core.call(() => this.core.deps.api.examSelf(itemId, result));
+    return this.core.call(() => this.core.deps.api.examSelf(itemId, result, opts));
   }
 
   /** A graded 真题 answered on the page (POST /wiki/exam/items/{id}/answer); throws when it was not recorded. */
-  async examAnswer(itemId: string, choice: number[]): Promise<ExamSelfOut> {
+  async examAnswer(itemId: string, choice: number[], opts?: ExamSubmitOpts): Promise<ExamSelfOut> {
     if (this.core.disposed || this.core.deps.demo || !this.core.deps.configured()) throw new Error("exam answer not available here");
-    return this.core.call(() => this.core.deps.api.examAnswer(itemId, choice));
+    return this.core.call(() => this.core.deps.api.examAnswer(itemId, choice, opts));
   }
 
   /**
@@ -237,7 +241,7 @@ export class Blocks {
         if (!this.staleTold.has(assetId)) { this.staleTold.add(assetId); this.core.deps.notice?.(WIKI_COPY.blockProgressStale); }
       }
     } catch (e) {
-      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 409 && e.status !== 429) {
+      if (permanentRefusal(e)) {
         if (this.core.disposed) return;
         done = true;
         this.unusableProgress.add(sent);
@@ -268,23 +272,44 @@ export class Blocks {
     this.sendingEvents.add(assetId);
     let again = false;
     try {
-      const { inK } = await this.core.deps.api.blockEvents(assetId, sent.map(([, ev]) => ev));
-      if (!this.acknowledgeEvents(assetId, mine, sent)) return;
-      again = mine.size > 0;
-      if (inK && this.core.state.k.kind === "ready") void this.reads.loadK(() => undefined);   // the maps re-read with K
-    } catch (e) {
-      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 409 && e.status !== 429) {
-        if (!this.acknowledgeEvents(assetId, mine, sent)) return;
-        console.error("EvoWiki wiki: block result events refused", e);
-        this.core.deps.notice?.(WIKI_COPY.blockResultRejected + validationText(e.detail));
-        again = mine.size > 0;
-      } else {
-        console.warn("EvoWiki wiki: block result events not sent yet; kept for the next retry", e);
-      }
+      const drained = await this.postEvents(assetId, mine, sent);
+      again = drained && mine.size > 0;
     } finally {
       this.sendingEvents.delete(assetId);
       if (mine.size === 0) this.pendingEvents.delete(assetId);
     }
     if (this.eventsAgain.delete(assetId) || again) await this.sendEvents(assetId);
   }
+
+  /** A signal can exceed the server's text budget even under the event count cap.
+   * Split in order and persist each acknowledgement before starting the next part.
+   * A transient failure stops the split, preserving the entire unconfirmed suffix. */
+  private async postEvents(assetId: string, mine: Map<string, BlockEvent>, sent: [string, BlockEvent][]): Promise<boolean> {
+    if (this.core.disposed) return false;
+    try {
+      const { inK } = await this.core.deps.api.blockEvents(assetId, sent.map(([, ev]) => ev));
+      if (!this.acknowledgeEvents(assetId, mine, sent)) return false;
+      if (inK && this.core.state.k.kind === "ready") void this.reads.loadK(() => undefined);
+      return true;
+    } catch (e) {
+      if (!permanentRefusal(e)) {
+        console.warn("EvoWiki wiki: block result events not sent yet; kept for the next retry", e);
+        return false;
+      }
+      // Older servers report both oversized signals and malformed events as wiki_invalid.
+      if (sent.length > 1 && (e.status === 422 || e.status === 413)) {
+        const mid = Math.floor(sent.length / 2);
+        if (!await this.postEvents(assetId, mine, sent.slice(0, mid))) return false;
+        return this.postEvents(assetId, mine, sent.slice(mid));
+      }
+      if (!this.acknowledgeEvents(assetId, mine, sent)) return false;
+      console.error("EvoWiki wiki: block result events refused", e);
+      this.core.deps.notice?.(WIKI_COPY.blockResultRejected + validationText(e.detail));
+      return true;
+    }
+  }
+}
+
+function permanentRefusal(e: unknown): e is ApiError {
+  return e instanceof ApiError && e.status >= 400 && e.status < 500 && ![408, 409, 429].includes(e.status);
 }

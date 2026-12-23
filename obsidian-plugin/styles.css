@@ -16,7 +16,7 @@ body .ew ::placeholder{all:revert}
   --font-text:"Noto Serif SC","Source Han Serif SC","Songti SC",Georgia,serif;
   --font-mono:ui-monospace,"Cascadia Code",Consolas,monospace;}
 .theme-dark .ew,.theme-dark .evowiki-page,.theme-dark.ew{--bg-0:#1e1e1e; --bg-1:#262626; --bg-2:#303030; --border:#363636;
-  --tx-1:#dadada; --tx-2:#a3a3a3; --tx-3:#6f6f6f; --ph:#5a5a5a; --accent:#e8e8e8; --accent-tx:#161616; --accent-soft:#2a2a2a;
+  --tx-1:#dadada; --tx-2:#b4b4b4; --tx-3:#8f8f8f; --ph:#858585; --accent:#e8e8e8; --accent-tx:#161616; --accent-soft:#2a2a2a;
   --known:#4cc27a; --likely:#e3ad3a; --shaky:#e3ad3a; --gap:#ec6a5e; --none:#5a5a5a;
   --ask:#2ebdb8; --m-none:#3a3a3a; --cloud-bg:#1b1b1b; --viz-1:#6ea2ff; --viz-2:#f2a35c; --edge:#454545; --callout:#1f2a23; --tip:#2a2a2a; --shadow:0 10px 30px rgba(0,0,0,.5); --pg-stripe:rgba(255,255,255,.1);}
 body .ew{background:var(--bg-0);color:var(--tx-1);font:14px/1.6 var(--font-ui)}
@@ -105,8 +105,8 @@ body .ew .ew-follow{display:flex;flex-direction:column;gap:8px;border-top:1px da
 body .ew .ew-elab{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--tx-2)}
 body .ew .ew-follow .ew-btn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-tx);opacity:1}
 body .ew .ew-follow .ew-btn[aria-pressed="true"]:hover:not(:disabled){background:var(--accent)}
-body .ew .ew-follow>.ew-row{flex-wrap:nowrap}
-body .ew .ew-follow>.ew-row>.ew-btn{flex:1 1 0;min-width:0}
+body .ew .ew-follow>.ew-row{flex-wrap:wrap}
+body .ew .ew-follow>.ew-row>.ew-btn{flex:1 1 auto;min-width:0}
 body .ew .ew-follow .ew-lab{font-size:12.5px;color:var(--tx-2)}
 body .ew .ew-follow .ew-lk{border:0;background:none;color:var(--accent);cursor:pointer;padding:0;text-align:left;text-decoration:underline;text-underline-offset:3px;font-size:13.5px}
 body .ew .ew-endb{font-family:var(--font-ui);border-top:1px dashed var(--border);margin-top:34px;padding-top:16px;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.6}
@@ -165,7 +165,7 @@ body .ew .ew-side-head .ew-brand svg{width:16px;height:16px;stroke:var(--accent)
 body .ew .ew-seg{display:grid;grid-template-columns:1fr 1fr 1fr;background:var(--bg-1);border-radius:8px;padding:3px}
 body .ew .ew-seg button{position:relative;border:0;background:none;border-radius:6px;padding:4px;cursor:pointer;color:var(--tx-2);font-size:13.5px}
 body .ew .ew-seg button[aria-selected="true"]{background:var(--bg-0);color:var(--tx-1);box-shadow:0 1px 3px rgba(0,0,0,.08);font-weight:600}
-body .ew .ew-seg button.ew-has-dot::after{content:"";position:absolute;top:3px;right:calc(50% - 22px);width:7px;height:7px;border-radius:50%;background:var(--gap)}
+body .ew .ew-seg button.ew-has-dot::after{content:"";position:absolute;top:3px;right:4px;width:7px;height:7px;border-radius:50%;background:var(--gap)}
 body .ew .ew-side-body.ew-side-set{max-width:none;margin:0;gap:16px;padding-inline:14px;padding-block:14px}
 body .ew .ew-side-set section{padding-top:12px}
 body .ew .ew-side-set .ew-srow{grid-template-columns:minmax(0,1fr) auto;gap:10px}
@@ -205,10 +205,6 @@ body .ew .ew-pz-entry[aria-expanded="true"] .ew-pz-chev,body .ew .ew-pz-more[ari
 body .ew .ew-pz-log{margin-top:4px;border-top:1px solid var(--border)}
 body .ew .ew-pz-when{font-size:12px;color:var(--tx-3);margin:12px 0 0}
 body .ew .ew-pz-when+.ew-pz-it{border-top:0}
-body .ew #pz-conflicts{border-radius:12px}
-body .ew #pz-conflicts>.ew-muted{margin-top:-4px}
-body .ew #pz-conflicts>.ew-pz-mem{margin-top:4px}
-body .ew #pz-conflicts .ew-acts{margin-top:2px}
 body .ew .ew-pz-grp .ew-pz-when{margin:0 0 2px;font-size:13px;font-weight:600;color:var(--tx-1)}
 body .ew .ew-pz-grp .ew-pz-it{padding:5px 0;border-top:0}
 body .ew .ew-pz-grp .ew-pz-t{color:var(--tx-1)}
@@ -315,7 +311,7 @@ body .ew .ew-fg-ik{font-size:12.5px;color:var(--tx-3)}
 body .ew .ew-fg-used{display:flex;align-items:center;gap:4px}
 body .ew .ew-fg-ops{display:flex;justify-content:flex-end;gap:10px;border-top:1px solid var(--border);margin:16px -24px 0;padding:14px 24px 0}
 body .ew .ew-fg-ops .ew-btn{border-radius:999px;padding:6px 20px;font-size:14px}
-body .ew .ew-btn.ew-fg-yes{background:var(--gap);border-color:var(--gap);color:#fff;font-weight:600}
+body .ew .ew-btn.ew-fg-yes{background:var(--gap);border-color:var(--gap);color:var(--accent-tx);font-weight:600}
 body .ew .ew-btn.ew-fg-yes:hover:not(:disabled){background:var(--gap);filter:brightness(1.06)}
 body .ew .ew-thread{overflow-y:auto;overflow-x:hidden;padding-inline:16px;padding-block:18px;display:flex;flex-direction:column;gap:18px}
 body .ew .ew-umsg{align-self:flex-end;max-width:86%;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
@@ -406,7 +402,7 @@ body .ew .ew-dg-sq.ew-some{background:var(--shaky)}
 body .ew .ew-dg-sq.ew-gap{background:var(--gap)}
 body .ew .ew-dg-sq.ew-asking{background:var(--ask)}
 body .ew .ew-dg-btn{height:34px;padding:0 16px;border-radius:10px;font:700 13.5px var(--font-ui);display:inline-flex;align-items:center;border:1px solid var(--border);background:var(--bg-0);color:var(--tx-1);cursor:pointer}
-body .ew .ew-dg-btn.ew-pri{background:var(--tx-1);border-color:#000;color:var(--bg-0)}
+body .ew .ew-dg-btn.ew-pri{background:var(--tx-1);border-color:var(--tx-1);color:var(--bg-0)}
 body .ew .ew-dg-btn:disabled{opacity:.4;cursor:default}
 body .ew .ew-dg-mat{border:1px solid var(--border);border-radius:12px;padding:10px 12px 12px;background:var(--bg-0)}
 body .ew .ew-dg-row{display:grid;grid-template-columns:minmax(0,1fr) 48px 48px 48px;align-items:center;gap:6px;padding:4px 0;font-size:13.5px}
@@ -459,10 +455,10 @@ body .ew .ew-qchip{display:flex;gap:8px;align-items:flex-start;background:var(--
 body .ew .ew-qchip button{border:0;background:none;color:var(--tx-3);cursor:pointer;margin-left:auto;padding:0 2px}
 @media (prefers-reduced-motion:reduce){body .ew .ew-typing i{animation:none;opacity:.6}}
 body .ew .ew-asst{position:relative}
-body .ew .ew-asst.ew-drop::after{content:"放到这里";position:absolute;inset:6px;z-index:20;display:grid;place-items:center;border:2px dashed var(--accent);border-radius:14px;background:var(--bg-1);opacity:.94;font-size:15px;font-weight:600;color:var(--tx-1);pointer-events:none}
+body .ew .ew-asst.ew-drop::after{content:var(--ew-lbl-drop,"");position:absolute;inset:6px;z-index:20;display:grid;place-items:center;border:2px dashed var(--accent);border-radius:14px;background:var(--bg-1);opacity:.94;font-size:15px;font-weight:600;color:var(--tx-1);pointer-events:none}
 body .ew .ew-cleft{display:flex;align-items:center;gap:8px;min-width:0}
-body .ew .ew-mpickw{position:relative;display:inline-flex;flex:none}
-body .ew .ew-mpick{display:inline-flex;align-items:center;gap:2px;height:28px;border:0;background:none;border-radius:8px;padding:0 4px 0 7px;color:var(--tx-3);font-size:12.5px;cursor:pointer}
+body .ew .ew-mpickw{position:relative;display:inline-flex;flex:0 1 auto;min-width:0;max-width:60%}
+body .ew .ew-mpick{display:inline-flex;align-items:center;gap:2px;height:28px;border:0;background:none;border-radius:8px;padding:0 4px 0 7px;color:var(--tx-3);font-size:12.5px;cursor:pointer;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body .ew .ew-mpick:hover,body .ew .ew-mpick[aria-expanded="true"]{background:var(--bg-1);color:var(--tx-2)}
 body .ew .ew-mpick svg,body .ew .ew-mitem svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 body .ew .ew-mmenu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:30;min-width:170px;background:var(--bg-0);border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow);padding:5px;font-size:13.5px}
@@ -528,7 +524,7 @@ body .ew .ew-switch::after{content:"";position:absolute;left:3px;top:3px;width:1
 body .ew .ew-switch[aria-checked="true"]{background:var(--accent)}
 body .ew .ew-switch[aria-checked="true"]::after{left:17px}
 body .ew .ew-scrim{position:fixed;inset:0;background:rgba(0,0,0,.3);display:grid;place-items:start center;padding-top:12vh;z-index:50}
-body .ew .ew-modal{width:min(520px,calc(100vw - 32px));background:var(--bg-0);border-radius:12px;box-shadow:var(--shadow);padding:18px 20px;display:flex;flex-direction:column;gap:12px;max-height:72vh;overflow-y:auto}
+body .ew .ew-modal{box-sizing:border-box;width:min(520px,calc(100vw - 32px));background:var(--bg-0);border-radius:12px;box-shadow:var(--shadow);padding:18px 20px;display:flex;flex-direction:column;gap:12px;max-height:72vh;overflow-y:auto}
 body .ew .ew-modal h2{margin:0;font-size:17px}
 body .ew .ew-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 body .ew .ew-tiles div{background:var(--bg-1);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column}
@@ -580,7 +576,7 @@ body .ew .ew-pal .ew-it:hover,body .ew .ew-pal .ew-it.ew-on{background:var(--bg-
 body .ew .ew-notices{position:fixed;top:12px;right:12px;display:flex;flex-direction:column;gap:8px;z-index:60;max-width:330px}
 body .ew .ew-notice{background:var(--bg-0);border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow);padding:9px 12px;font-size:13px;display:flex;gap:10px;align-items:center}
 body .ew .ew-notice .ew-lk{border:0;background:none;color:var(--accent);cursor:pointer;padding:0;margin-left:auto;font-weight:600}
-body .ew .ew-seg .ew-cnt{position:absolute;top:-3px;left:calc(50% + 12px);min-width:15px;height:15px;padding:0 4px;box-sizing:border-box;border-radius:999px;background:var(--gap);color:var(--bg-0);font-size:10px;line-height:15px;font-weight:600;text-align:center;font-variant-numeric:tabular-nums}
+body .ew .ew-seg .ew-cnt{position:absolute;top:-3px;right:4px;min-width:15px;height:15px;padding:0 4px;box-sizing:border-box;border-radius:999px;background:var(--gap);color:var(--bg-0);font-size:10px;line-height:15px;font-weight:600;text-align:center;font-variant-numeric:tabular-nums}
 body .ew .ew-task{gap:6px}
 body .ew .ew-task .ew-kind{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:22px}
 body .ew .ew-task .ew-kind .ew-btn.ew-link{padding:0 2px;font-size:12px}
@@ -633,7 +629,7 @@ body .ew .ew-src-list{display:flex;flex-direction:column;border-radius:10px;bord
 body .ew .ew-src-list.ew-drag{border-color:var(--accent);background:var(--bg-1)}
 body .ew .ew-src-empty{padding:14px 0}
 body .ew .ew-src-box{position:relative}
-body .ew .ew-src-add{position:absolute;left:49px;top:13px;display:grid;place-items:center;width:18px;height:18px;padding:0;border:0;border-radius:4px;background:none;box-shadow:none;color:var(--tx-3);cursor:pointer}
+body .ew .ew-src-add{position:absolute;right:26px;top:13px;display:grid;place-items:center;width:18px;height:18px;padding:0;border:0;border-radius:4px;background:none;box-shadow:none;color:var(--tx-3);cursor:pointer}
 body .ew .ew-src-add:hover{color:var(--tx-1);background:var(--bg-1)}
 body .ew .ew-src-add:disabled{opacity:.5;cursor:default}
 body .ew .ew-src-t{overflow-wrap:anywhere}
@@ -699,8 +695,8 @@ body .ew .ew-endb hr{border:0;border-top:1px solid var(--border);margin:2px 0;wi
 body .ew .ew-rfirst{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:13.5px}
 body .ew .ew-rfirst-go{display:flex;gap:6px}
 body .ew .ew-side-set .ew-sline{grid-template-columns:minmax(0,1fr)}
-body .ew .ew-revbar{position:sticky;top:10px;z-index:5;display:flex;align-items:center;gap:8px;margin:14px 0 0;padding:6px 8px 6px 14px;font-family:var(--font-ui);font-size:13.5px;line-height:1.4;color:var(--tx-1);background:var(--bg-0);border:1px solid var(--border);border-radius:10px;box-shadow:0 -10px 0 2px var(--bg-0),0 4px 14px rgba(0,0,0,.07)}
-body .ew .ew-revbar .ew-rb-t{font-weight:600;min-width:0}
+body .ew .ew-revbar{flex-wrap:wrap;position:sticky;top:10px;z-index:5;display:flex;align-items:center;gap:8px;margin:14px 0 0;padding:6px 8px 6px 14px;font-family:var(--font-ui);font-size:13.5px;line-height:1.4;color:var(--tx-1);background:var(--bg-0);border:1px solid var(--border);border-radius:10px;box-shadow:0 -10px 0 2px var(--bg-0),0 4px 14px rgba(0,0,0,.07)}
+body .ew .ew-revbar .ew-rb-t{font-weight:600;min-width:min(100%,12em);flex:1 1 12em}
 body .ew .ew-revbar .ew-chip{font-size:11.5px;font-weight:500;border:1px solid var(--border);border-radius:999px;padding:0 8px;color:var(--tx-2);white-space:nowrap}
 body .ew .ew-revbar .ew-qtip .ew-tipbox{right:auto;left:-6px}
 body .ew .ew-revbar .ew-rb-acts{margin-left:auto;display:flex;gap:6px;flex:none}
@@ -718,8 +714,8 @@ body .ew .ew-propcard .ew-subrow .ew-seepage{margin-left:auto}
 body .ew .ew-propcard .ew-row .ew-retry,body .ew .ew-revbar .ew-rb-acts .ew-retry{color:var(--tx-3);font-size:12px;padding:0}
 body .ew .ew-note .ew-netframe{display:block;width:100%;height:560px;border:0;border-radius:8px;background:var(--bg-0)}
 body .ew .ew-trk del::before,body .ew .ew-trk ins::before,body .ew .ew-insblk::before{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-body .ew .ew-trk del::before{content:"删去："}
-body .ew .ew-trk ins::before,body .ew .ew-insblk::before{content:"新增："}
+body .ew .ew-trk del::before{content:var(--ew-lbl-del,"")}
+body .ew .ew-trk ins::before,body .ew .ew-insblk::before{content:var(--ew-lbl-ins,"")}
 body .ew .ew-trk .ew-rchips{vertical-align:2px;font-family:var(--font-ui)}
 body .ew .ew-revmini{flex-direction:row;align-items:center;gap:8px;text-align:left;width:100%;font:inherit;font-size:13px;color:var(--tx-1)}
 body .ew .ew-revmini .ew-ri svg{width:16px;height:16px;display:block;fill:none;stroke:var(--tx-2);stroke-width:1.6;stroke-linejoin:round}
@@ -770,9 +766,9 @@ body .ew .ew-noteline.ew-done .ew-nt{color:var(--tx-3)}
    demo's border-drawn tick; only the demo's rule stays. */
 body .ew .ew-fg-item input:checked::after{position:static;inset:auto;-webkit-mask-image:none;mask-image:none;background:none}
 /* ===== /T7 ===== */
-/* ===== T10 note: a wiki note (cssclasses evowiki-page) = app.js renderNote. Obsidian draws the note, so the demo's
-   .note rules are re-created on Obsidian's DOM here (values verbatim from shell.html); plugin-drawn parts sit in
-   .ew.ew-inline wrappers and use the EXACT block directly. ===== */
+/* ===== note: a wiki note (cssclasses evowiki-page) = app.js renderNote. Obsidian draws the note, so the demo's
+.note rules are re-created on Obsidian's DOM here (values verbatim from shell.html); plugin-drawn parts sit in
+.ew.ew-inline wrappers and use the EXACT block directly. ===== */
 body .ew.ew-inline{display:contents}
 /* A rendered quiz is a card, not a source-code editor: keep Obsidian's hover frame off it. */
 .markdown-source-view.mod-cm6 .cm-embed-block:has(.evowiki-check){--embed-block-shadow-hover:none}
@@ -823,7 +819,7 @@ body .ew.ew-inline{display:contents}
 .evowiki-page .callout[data-callout="evowiki-known"] .callout-title{padding:6px 0;color:var(--tx-2);display:flex;gap:8px;align-items:baseline;cursor:pointer;font-size:inherit;font-weight:normal;line-height:inherit}
 .evowiki-page .callout[data-callout="evowiki-known"] .callout-title::before{content:"▾";color:var(--tx-3);order:-2}
 .evowiki-page .callout[data-callout="evowiki-known"].is-collapsed .callout-title::before{content:"▸"}
-.evowiki-page .callout[data-callout="evowiki-known"] .callout-title::after{content:"已掌握";order:-1;font-size:11.5px;color:var(--known);border:1px solid currentColor;border-radius:999px;padding:0 7px;white-space:nowrap}
+.evowiki-page .callout[data-callout="evowiki-known"] .callout-title::after{content:var(--ew-lbl-known,"");order:-1;font-size:11.5px;color:var(--known);border:1px solid currentColor;border-radius:999px;padding:0 7px;white-space:nowrap}
 .evowiki-page .callout[data-callout="evowiki-known"] .callout-icon,.evowiki-page .callout[data-callout="evowiki-known"] .callout-fold{display:none}
 .evowiki-page .callout[data-callout="evowiki-known"] .callout-title-inner{font-weight:normal;color:var(--tx-2)}
 .evowiki-page .callout[data-callout="evowiki-known"] .evowiki-known-parts{margin-left:auto;display:flex}
@@ -833,6 +829,8 @@ body .ew.ew-inline{display:contents}
 .evowiki-page .callout[data-callout="evowiki-known"] .callout-content{font-family:var(--font-text);font-size:15px;padding:0 0 8px;background:none}
 /* Interactive blocks (embedded-html, evoui) in a wiki note: the .ix box; the iframe takes the full width, no border of its own. */
 .evowiki-page .evowiki-embed,.evowiki-page .evowiki-evoui{font-family:var(--font-ui);border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin:18px 0;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.6}
+/* A narrow note (a side pane, a phone): the box gives up its side padding and reaches into the note's margin, so a component laid out for 375 px is not squeezed to ~200 px in a 280 px pane (test/e2e/test_components.py). Percentages are of the note's width. */
+.evowiki-page .evowiki-embed,.evowiki-page .evowiki-evoui{padding-inline:clamp(4px,calc((100% - 232px) * .15 + 4px),16px);margin-inline:clamp(-20px,calc((100% - 300px) * .5),0px)}
 .evowiki-page .evowiki-embed-title{margin:0;font-size:inherit;font-weight:650;color:var(--tx-1)}
 .evowiki-page .evowiki-embed-frame{width:100%;border:0;border-radius:0}
 .evowiki-page .evowiki-evoui .evoui{border:0;border-radius:0;padding:0;background:none}
@@ -847,11 +845,11 @@ body .ew.ew-inline{display:contents}
    `.note .math`, values verbatim; --tx-1 comes from the `.ew,.evowiki-page` token block. */
 .evowiki-page .ew-math{font-family:var(--font-mono);font-size:.95em;display:block;text-align:center;margin:10px 0;color:var(--tx-1)}
 /* ===== /T10 ===== */
-/* ===== T13 fixes: differences found side by side in real Obsidian ===== */
+/* ===== fixes: differences found side by side in real Obsidian ===== */
 /* Plugin-drawn parts inside a note inherit the note's text (app.js draws them inside .note, not under the .ew body font). */
 body .evowiki-page .ew.ew-inline{font:inherit;color:inherit;background:none}
 /* The `%% evowiki:start %%` comment line leaves an empty first line (a <br>) in the paragraph right after it. */
-.markdown-preview-view.evowiki-page p>br:first-child{display:none}
+.markdown-preview-view.evowiki-page:not(.evowiki-lecture-stage) p>br:first-child{display:none}
 /* The demo has no view header (back / forward / breadcrumb row) above a wiki note or EvoWiki's own tabs. */
 .workspace-leaf-content:has(>.view-content>.markdown-reading-view .evowiki-page)>.view-header,
 .workspace-leaf-content:has(>.view-content>.markdown-source-view.evowiki-page)>.view-header,
@@ -860,7 +858,7 @@ body .evowiki-page .ew.ew-inline{font:inherit;color:inherit;background:none}
 /* Obsidian's floating status bar would cover the bottom of the EvoWiki sidebar (the 助手 composer): hidden while it is open. */
 body:has(.mod-right-split:not(.is-sidedock-collapsed) .workspace-leaf-content[data-type="evowiki-wiki"]) .status-bar{display:none}
 /* Obsidian 1.13 shows properties in Live Preview with `.markdown-source-view.is-live-preview.show-properties
-   .metadata-container:not(.mod-error)`, which outranks the T10 rule: the same selector plus .evowiki-page hides them. */
+.metadata-container:not(.mod-error)`, which outranks the T10 rule: the same selector plus.evowiki-page hides them. */
 .markdown-source-view.is-live-preview.show-properties.evowiki-page .metadata-container:not(.mod-error),
 .markdown-preview-view.show-properties.evowiki-page .metadata-container:not(.mod-error){display:none}
 /* Live Preview draws `%% … %%` comments as dimmed text: the evowiki:start / evowiki:end marker lines are hidden. */
@@ -870,6 +868,14 @@ body .ew mjx-container,body .ew mjx-container *{box-sizing:border-box}
 /* a wide formula scrolls sideways only; overflow-x:auto alone also gives it a vertical scrollbar */
 body .ew .ew-amsg mjx-container[display="true"]{overflow-y:hidden}
 /* ===== /T13 ===== */
+
+/* a live interactive the assistant drew in the chat: its title and 插入, the interactive, what came of 插入 */
+body .ew .ew-visual-card{margin:8px 0}
+body .ew .ew-visual-head{display:flex;align-items:center;gap:8px}
+body .ew .ew-visual-title{flex:1 1 auto;min-width:0;font-weight:600;overflow-wrap:anywhere}
+body .ew .ew-visual-insert{flex:none}
+body .ew .ew-visual-body{min-width:0;overflow-x:auto}
+body .ew .ew-visual-note{font-size:12.5px}
 .evowiki-muted { color: var(--text-muted); }
 .evowiki-row { display: flex; gap: var(--size-4-1); flex-wrap: wrap; align-items: center; }
 .evowiki-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
@@ -1152,7 +1158,6 @@ button.evowiki-wiki-chip { height: auto; box-shadow: none; }
 
 /* 今天 · 想学点新的？ (a card of its own): Obsidian variables only. */
 .evowiki-learn { display: flex; flex-direction: column; gap: var(--size-4-2); padding: var(--size-4-3) var(--size-4-4); background: var(--background-secondary); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); }
-
 /* ===== T9 知识图谱 (app.js renderMap): the tab's .view-content has no padding; div.ew.ew-mapview fills it and holds the
    EXACT .ew-bigmap (absolute fill). [hidden] beats the EXACT display values (canvas block, legend flex) for the states. ===== */
 .workspace-leaf-content[data-type="evowiki-starmap"] > .view-content { padding: 0; overflow: hidden; }
@@ -1170,9 +1175,8 @@ body .ew .ew-bigmap > .ew-mapstate { position: absolute; left: 16px; right: 16px
 /* ===== A 参数 change card's jump (note-frame.ts): the changed section of the note gets the demo's ants frame, drawn
    on a box laid over its lines inside the view's scroller (Obsidian draws the note, so it is outside .ew). ===== */
 .evowiki-sec-frame { position: absolute; pointer-events: none; }
-.evowiki-sec-frame .ew-ants { position: absolute; left: -6px; top: -6px; pointer-events: none; overflow: visible; transition: opacity .8s ease-out; }
-.evowiki-sec-frame .ew-ants rect { fill: none; stroke: var(--text-normal); stroke-width: 1.6; stroke-dasharray: 7 5; animation: ants .8s linear infinite; }
-.evowiki-sec-frame .ew-ants.ew-out { opacity: 0; }
+.evowiki-sec-frame { border-radius: 6px; background: color-mix(in srgb, var(--interactive-accent) 16%, transparent); opacity: 0; animation: evowiki-sec-fade 1.6s ease-in-out forwards; }
+@keyframes evowiki-sec-fade { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
 /* ===== /section frame ===== */
 /* ===== T5 sidebar shell (shell.html aside.side): the wiki view's .view-content has no padding; the .ew wrapper and the
    EXACT .ew-side grid (rows auto / minmax(0,1fr)) fill the leaf, so .ew-side-body scrolls and .ew-asst fills the body. ===== */
@@ -1180,7 +1184,7 @@ body .ew .ew-bigmap > .ew-mapstate { position: absolute; left: 16px; right: 16px
 .workspace-leaf-content[data-type="evowiki-wiki"] > .view-content > .ew { height: 100%; }
 body .ew > .ew-side { height: 100%; box-sizing: border-box; }
 /* ===== /T5 ===== */
-/* ===== T11 learn: big-goal-demo.html lines 22–78 after build.py's token swaps (no header, one grid row), value for
+/* ===== learn: big-goal-demo.html lines 22–78 after build.py's token swaps (no header, one grid row), value for
    value; every class prefixed ew- and scoped under div.ew.ew-learn. Where the EXACT block styles the same class
    differently (.ew-btn font-size / nowrap, inputs at 14px with width 100%), the rules here restore the big-goal values. ===== */
 .workspace-leaf-content[data-type="evowiki-learn"] > .view-content { padding: 0; overflow: hidden; }
@@ -1266,7 +1270,7 @@ body .ew-learn .ew-toc .ew-lv{border:1px solid var(--border);background:var(--bg
 body .ew-learn .ew-toc .ew-lv:hover:not(:disabled){background:var(--bg-2)}
 body .ew-learn .ew-toc .ew-lv:disabled{opacity:.35;cursor:default}
 body .ew-learn input[type=file][hidden]{display:none}
-/* editable rows: the 学习路径 card and a block's pages (big-goal-demo.html .elist / .ops / .grip / .more / .menu, 2026-10-23) */
+/* editable rows: the 学习路径 card and a block's pages (big-goal-demo.html.elist /.ops /.grip /.more /.menu) */
 body .ew-learn .ew-tg{font-size:11px;font-weight:400;border:1px solid currentColor;border-radius:999px;padding:0 6px;color:var(--tx-2);margin-left:6px;white-space:nowrap}
 body .ew-learn .ew-elist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 body .ew-learn .ew-elist li{position:relative;display:grid;grid-template-columns:12px minmax(0,1fr) 48px 40px;gap:8px;align-items:center;font-size:13px;border-bottom:1px dashed var(--border);padding:6px 6px 6px 8px;border-radius:8px}
@@ -1283,7 +1287,7 @@ body .ew-learn .ew-elist .ew-dot.ew-asking{animation:ew-ask 1.2s ease-in-out inf
 /* the EXACT block's .ew-known is a 讲解 callout: the state word keeps only its own look */
 body .ew-learn .ew-elist li.ew-cur{background:var(--bg-1);border-bottom-color:transparent}body .ew-learn .ew-elist li.ew-cur .ew-rname{font-weight:650}
 body .ew-learn .ew-elist .ew-act{display:flex;justify-content:flex-end}
-body .ew-learn .ew-elist .ew-go{width:64px;height:26px;font:inherit;font-size:12.5px;border:1px solid var(--border);border-radius:6px;background:none;color:var(--tx-2);cursor:pointer;padding:0}
+body .ew-learn .ew-elist .ew-go{min-width:64px;width:auto;height:auto;min-height:26px;padding:2px 8px;white-space:normal;font:inherit;font-size:12.5px;border:1px solid var(--border);border-radius:6px;background:none;color:var(--tx-2);cursor:pointer}
 body .ew-learn .ew-elist .ew-go:hover{background:var(--bg-2);color:var(--tx-1)}
 body .ew-learn .ew-elist.ew-pg .ew-go:not(:disabled),body .ew-learn .ew-elist .ew-go[data-pct]:not(:disabled){position:relative;z-index:1;background:var(--bg-0);border-color:var(--tx-3);color:var(--tx-1)}
 body .ew-learn .ew-elist .ew-ops{justify-content:flex-end;opacity:0;transition:opacity .15s}
@@ -1301,7 +1305,7 @@ body .ew-learn .ew-elist .ew-exam+.ew-qtip{vertical-align:-4px;margin-left:2px}
 body .ew-learn .ew-elist .ew-qtip .ew-tipbox{color:var(--accent-tx)}
 body .ew-learn .ew-elist .ew-edit{grid-column:2 / -1}
 /* a block's pages are cards; each title's background is its page's writing progress (--p: sections written / all, real
-   status from /wiki/writes; 0% = the card's own background, 100% = all pale green). big-goal-demo.html .elist.pg, 2026-10-24 */
+   status from /wiki/writes; 0% = the card's own background, 100% = all pale green). big-goal-demo.html.elist.pg */
 @property --p{syntax:"<percentage>";inherits:false;initial-value:0%}
 body .ew-learn{--pg-fill:color-mix(in srgb,var(--known) 22%,transparent)}
 body .ew-learn{--pg-stripe:rgba(255,255,255,.5)}
@@ -1359,18 +1363,23 @@ body .ew-learn{container-type:inline-size}
   body .ew-learn .ew-panel{border-right:0;overflow:visible}
 }
 /* ===== /T11 ===== */
-/* ===== T12 设置 (app.js renderSettings): the 设置 tab's .view-content has no padding; div.ew fills it and its EXACT
-   .ew-scroll (height 100%) scrolls the .ew-set. [hidden] beats the EXACT display of a row (隔几天整理一次 while the mode
+/* ===== 设置 (app.js renderSettings): the 设置 tab's.view-content has no padding; div.ew fills it and its EXACT
+.ew-scroll (height 100%) scrolls the.ew-set. [hidden] beats the EXACT display of a row (隔几天整理一次 while the mode
    is not 每隔几天). ===== */
 .workspace-leaf-content[data-type="evowiki-settings"] > .view-content { padding: 0; overflow: hidden; }
 .workspace-leaf-content[data-type="evowiki-settings"] > .view-content > .ew { height: 100%; }
 body .ew .ew-srow[hidden] { display: none; }
 /* ===== /T12 ===== */
-/* ===== T14 知识图谱 graph page: graph.html lines 22–74 value for value (tokens = the EXACT block's, light and dark, which
-   are graph.html's); every class prefixed ew- and scoped under div.ew.ew-graph (the T9 rule gives the tab's .view-content
-   no padding). Where the EXACT block styles the same class differently (.ew-btn 13.5px / 5px 12px / nowrap, .ew-card
-   background, h2 text-wrap, .ew-faint 12.5px, .ew-legend wrap, :focus-visible in the accent, the primary button's hover
-   filter), the rules here restore graph.html's values. The view switch (.seg / .chips) and the change log (.log) are not
+
+/* 引擎设置: a kind of suggestion he switched off, with × to hear of it again */
+body .ew [data-muted-class]{display:inline-flex;align-items:center;gap:4px;margin:2px 6px 2px 0;padding:0 4px 0 8px;border:1px solid var(--border);border-radius:999px;font-size:12px;color:var(--tx-2)}
+body .ew .ew-chip-remove{height:20px;min-width:20px;padding:0;border:0;background:none;box-shadow:none;color:var(--tx-3)}
+body .ew .ew-chip-remove:hover{color:var(--tx-1)}
+/* ===== 知识图谱 graph page: graph.html lines 22–74 value for value (tokens = the EXACT block's, light and dark, which
+   are graph.html's); every class prefixed ew- and scoped under div.ew.ew-graph (the T9 rule gives the tab's.view-content
+   no padding). Where the EXACT block styles the same class differently (.ew-btn 13.5px / 5px 12px / nowrap,.ew-card
+   background, h2 text-wrap,.ew-faint 12.5px,.ew-legend wrap,:focus-visible in the accent, the primary button's hover
+   filter), the rules here restore graph.html's values. The view switch (.seg /.chips) and the change log (.log) are not
    in the plugin. ===== */
 body .ew.ew-graph{height:100%;background:var(--bg-0);color:var(--tx-1);font:14px/1.6 var(--font-ui)}
 body .ew-graph [hidden]{display:none!important}
@@ -1467,8 +1476,8 @@ body .ew-graph{container-type:inline-size}
 /* The text caret in the plugin's inputs follows the text colour. */
 body .ew :is(input,textarea){caret-color:var(--tx-1)}
 /* ===== /caret ===== */
-/* ===== T17 evoui port: src/evowiki/deep/evoui/evoui.css rules for the classes the hand-written rules above never name, value for
-   value, scoped under .evowiki-evoui (generated by scripts/port-evoui-css.py; do not edit by hand) ===== */
+/* ===== evoui port: src/evowiki/deep/evoui/evoui.css rules for the classes the hand-written rules above never name, value for
+   value, scoped under.evowiki-evoui (generated by scripts/port-evoui-css.py; do not edit by hand) ===== */
 .evowiki-evoui .evoui{
   --eu-bg:var(--bg-0,var(--background-primary));--eu-fg:var(--tx-1,var(--text-normal));--eu-fg2:var(--tx-2,var(--text-muted));
   --eu-line:var(--border,var(--background-modifier-border));--eu-surface:var(--bg-1,var(--background-secondary));
@@ -1850,8 +1859,8 @@ body .ew :is(input,textarea){caret-color:var(--tx-1)}
 .evowiki-evoui .evoui-app-fallback-label{font-size:12px;color:var(--eu-fg2)}
 .evowiki-evoui .evoui-app-fallback-text{font-size:14px;line-height:1.6;white-space:pre-wrap}
 /* ===== /T17 ===== */
-/* ===== T15 evoui paged quiz (layout "paged": the 真题练习 quiz and the writer's paged quizzes): src/evowiki/deep/evoui/evoui.css
-   lines 189–256 value for value, scoped under .evowiki-evoui; its --eu-* tokens map to the note's demo tokens, else Obsidian's. ===== */
+/* ===== evoui paged quiz (layout "paged": the 真题练习 quiz and the writer's paged quizzes): src/evowiki/deep/evoui/evoui.css
+   lines 189–256 value for value, scoped under.evowiki-evoui; its --eu-* tokens map to the note's demo tokens, else Obsidian's. ===== */
 .evowiki-evoui .evoui:has(.evoui-pq){container-type:inline-size;
   --eu-bg:var(--bg-0,var(--background-primary));--eu-fg:var(--tx-1,var(--text-normal));--eu-fg2:var(--tx-2,var(--text-muted));
   --eu-line:var(--border,var(--background-modifier-border));--eu-surface:var(--bg-1,var(--background-secondary));
@@ -1924,7 +1933,7 @@ body .ew :is(input,textarea){caret-color:var(--tx-1)}
 .evowiki-evoui .evoui-pq-rbtns{display:flex;flex-wrap:wrap;gap:10px}
 @container (max-width:520px){.evowiki-evoui .evoui-pq-head{padding:0 12px 0 20px}.evowiki-evoui .evoui-pq-title{padding-top:8px}.evowiki-evoui .evoui-pq-foot{min-height:52px;padding:4px 16px 6px 20px}.evowiki-evoui .evoui-pq-rfoot{padding:14px 16px 16px}.evowiki-evoui .evoui-pq-rfoot .primary{flex:1 1 auto}}
 /* ===== /T15 ===== */
-/* ===== Task 13: 「正在写」 in the file tree (the demo's `.item.wr span.ws`: 11px text, no dot) ===== */
+/* ===== 「正在写」 in the file tree (the demo's `.item.wr span.ws`: 11px text, no dot) ===== */
 .nav-file-title.ew-writing .ew-writing-mark {
   margin-left: 6px;
   font-size: 11px;
@@ -1932,7 +1941,7 @@ body .ew :is(input,textarea){caret-color:var(--tx-1)}
   white-space: nowrap;
 }
 /* ===== Materials D: a draft in the page as track changes (revise/overlay.ts). The marks, the bar and the 和资料不同 line use
-   the EXACT .trk / .revbar / .srcnote rules; these only give the plugin-drawn parts the note's own type (.note p / h2) and
+   the EXACT.trk /.revbar /.srcnote rules; these only give the plugin-drawn parts the note's own type (.note p / h2) and
    hide the note's blocks the marks replace (Reading view; Live Preview replaces the lines). ===== */
 .markdown-preview-view.evowiki-page .evowiki-rv-off>:not(.evowiki-trk-host){display:none}
 .evowiki-page .evowiki-trk-host p.ew-trk{margin:12px 0;font-family:var(--font-text);font-size:16px;line-height:1.9;color:var(--tx-1)}
@@ -1944,7 +1953,7 @@ body .ew :is(input,textarea){caret-color:var(--tx-1)}
    styles; a block that cannot carry word marks (code, display math, a table) is shown old struck, then new added. */
 .evowiki-page .evowiki-trk-host div.ew-trk{margin:0}
 body .ew .ew-delblk{display:block;color:var(--tx-2);background:color-mix(in srgb,var(--gap) 10%,var(--bg-0));text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--gap) 75%,var(--tx-1));text-decoration-thickness:1.5px;padding:2px 8px;margin:6px 0;border-radius:3px}
-body .ew .ew-delblk::before{content:"删去：";position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+body .ew .ew-delblk::before{content:var(--ew-lbl-del,"");position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 /* marks inside a code block: no padding, so the columns stay aligned (the block keeps its monospace and grey box) */
 body .ew .ew-trk pre del,body .ew .ew-trk pre ins{padding:0;border-radius:0}
 /* a code block among the marks keeps the note's own code block look (the .ew reset reverts pre / code to the browser's) */
@@ -1997,29 +2006,25 @@ body{--evowiki-laser:#e5484d}
 body.theme-dark{--evowiki-laser:#ff6369}
 .evowiki-points-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0 12px;font-family:var(--font-ui,var(--font-interface));font-size:13px;line-height:1}
 .evowiki-points-controls button{box-sizing:border-box;height:28px;min-height:28px;padding:0 11px;margin:0;border-radius:7px;border:1px solid var(--border,var(--background-modifier-border));background:var(--bg-0,var(--background-primary));color:var(--tx-2,var(--text-muted));font-family:var(--font-ui,var(--font-interface));font-size:13px;font-weight:400;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;box-shadow:none}
-.evowiki-points-controls button[hidden]{display:none}
+.evowiki-points-controls[hidden],.evowiki-points-controls button[hidden]{display:none}
 .evowiki-points-controls button:hover:not(:disabled){background:var(--bg-2,var(--background-modifier-hover));color:var(--tx-1,var(--text-normal))}
 .evowiki-points-controls button:disabled{opacity:.45;cursor:default}
 .evowiki-points-controls button[aria-pressed="true"],.evowiki-lecture-controls .evowiki-lecture-primary:not(:disabled){background:var(--accent,var(--text-normal));border-color:var(--accent,var(--text-normal));color:var(--accent-tx,var(--background-primary))}
 .evowiki-points-controls button[aria-pressed="true"]:hover:not(:disabled),.evowiki-lecture-controls .evowiki-lecture-primary:hover:not(:disabled){background:var(--accent,var(--text-normal));color:var(--accent-tx,var(--background-primary));filter:brightness(1.06)}
 .evowiki-key{font-weight:inherit}
-.evowiki-points .evowiki-points-hide:not(.evowiki-points-open .evowiki-points-hide){display:none !important}
-.evowiki-points .evowiki-points-partial:not(.evowiki-points-open){font-size:0;line-height:0;visibility:hidden}
-.evowiki-points .evowiki-key,.evowiki-points .evowiki-points-keep{visibility:visible}
-.evowiki-points .evowiki-points-partial:not(.evowiki-points-open) .evowiki-key,.evowiki-points .evowiki-points-partial:not(.evowiki-points-open) .evowiki-points-keep{font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5)}
-.evowiki-points .evowiki-points-more{cursor:pointer}
-.evowiki-points .evowiki-points-lead:not(.evowiki-points-open)::before{content:"⋯ ";font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5);visibility:visible;color:var(--tx-3,var(--text-faint))}
-.evowiki-points .evowiki-points-trail:not(.evowiki-points-open)::after{content:" ⋯";font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5);visibility:visible;color:var(--tx-3,var(--text-faint))}
-.evowiki-points .evowiki-points-open{font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5);visibility:visible}
+.evowiki-points-on .evowiki-points-hide:not(.evowiki-points-open .evowiki-points-hide){display:none !important}
+.evowiki-points-on .evowiki-points-partial:not(.evowiki-points-open){font-size:0;line-height:0;visibility:hidden}
+.evowiki-points-on .evowiki-key,.evowiki-points-on .evowiki-points-keep{visibility:visible}
+.evowiki-points-on .evowiki-points-partial:not(.evowiki-points-open) .evowiki-key,.evowiki-points-on .evowiki-points-partial:not(.evowiki-points-open) .evowiki-points-keep{font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5)}
+.evowiki-points-on .evowiki-points-more{cursor:pointer}
+.evowiki-points-on .evowiki-points-lead:not(.evowiki-points-open)::before{content:"⋯ ";font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5);visibility:visible;color:var(--tx-3,var(--text-faint))}
+.evowiki-points-on .evowiki-points-trail:not(.evowiki-points-open)::after{content:" ⋯";font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5);visibility:visible;color:var(--tx-3,var(--text-faint))}
+.evowiki-points-on .evowiki-points-open{font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5);visibility:visible}
 /* A block with nothing kept: one 「⋯」; a run of them shows one. */
-.evowiki-points.evowiki-points-folded:not(.evowiki-points-open)::before{content:"⋯";display:inline-block;margin:2px 0;padding:0 8px 2px;border-radius:4px;background:var(--bg-1,var(--background-secondary-alt));color:var(--tx-3,var(--text-faint));font-size:14px;line-height:18px;letter-spacing:1px;cursor:pointer}
-:not(.evowiki-lecture-on)>.evowiki-points.evowiki-points-folded:not(.evowiki-points-open)+.evowiki-points.evowiki-points-folded:not(.evowiki-points-open){display:none}
-.evowiki-lecture-on .evowiki-points.evowiki-points-folded::before{display:none}
-/* Figures fold in 要点 but can be lecture board items. */
-.evowiki-lecture-on .evowiki-points .evowiki-points-fig.evowiki-points-hide:not(.evowiki-lecture-pending){display:revert !important}
+.evowiki-points-on .evowiki-points-folded:not(.evowiki-points-open)::before{content:"⋯";display:inline-block;margin:2px 0;padding:0 8px 2px;border-radius:4px;background:var(--bg-1,var(--background-secondary-alt));color:var(--tx-3,var(--text-faint));font-size:14px;line-height:18px;letter-spacing:1px;cursor:pointer}
+.evowiki-points-on .evowiki-points-folded:not(.evowiki-points-open)+.evowiki-points-folded:not(.evowiki-points-open){display:none}
 
-.evowiki-lecture-on{padding-bottom:55vh}
-.evowiki-points-controls:has(.evowiki-lecture-active){position:sticky;top:8px;z-index:45;width:max-content;padding:6px 10px;border:1px solid var(--border,var(--background-modifier-border));border-radius:10px;background:var(--bg-0,var(--background-primary));box-shadow:0 8px 24px rgba(0,0,0,.08)}
+.evowiki-points-controls:has(.evowiki-lecture-active){position:sticky;top:8px;z-index:45;width:max-content;max-width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid var(--border,var(--background-modifier-border));border-radius:10px;background:var(--bg-0,var(--background-primary));box-shadow:0 8px 24px rgba(0,0,0,.08)}
 .theme-dark .evowiki-points-controls:has(.evowiki-lecture-active){box-shadow:0 8px 24px rgba(0,0,0,.45)}
 .evowiki-points-controls:has(.evowiki-lecture-active)>.evowiki-points-mode{display:none}
 .evowiki-lecture-controls{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 0 4px;padding-left:10px;border-left:1px solid var(--border,var(--background-modifier-border))}
@@ -2028,24 +2033,31 @@ body.theme-dark{--evowiki-laser:#ff6369}
 .evowiki-lecture-step{font-size:12px;color:var(--tx-3,var(--text-faint));font-variant-numeric:tabular-nums;padding:0 2px}
 .evowiki-lecture-error{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;color:var(--gap,var(--text-error))}
 .evowiki-lecture-pending{display:none !important}
+/* Takes its place while its Markdown is drawn, then is written in. */
+.evowiki-lecture-writing{visibility:hidden}
+/* 讲课 plays on an isolated stage over the reading pane so Obsidian's virtualizer is never touched or zeroed. */
+.evowiki-lecture-pane{position:relative !important}
+.evowiki-lecture-stage{position:absolute !important;inset:0 !important;z-index:40 !important;overflow-y:auto !important;background:var(--background-primary) !important}
+/* The empty stage going away over the page: the page already takes the clicks. */
+.evowiki-lecture-lifting{pointer-events:none}
+/* Room under the last thing written, so it can be read at 38% of the view (a wiki note's own sizer sets 80px !important). */
+.markdown-preview-view.evowiki-lecture-stage .evowiki-lecture-sheet.evowiki-lecture-sheet{min-height:0 !important;padding-bottom:55vh !important}
+.evowiki-lecture-item{transition:opacity .25s ease}
+.evowiki-lecture-busy::before{content:"";display:inline-block;width:10px;height:10px;margin-right:6px;vertical-align:-1px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:evowiki-lecture-spin .8s linear infinite}
+@keyframes evowiki-lecture-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.evowiki-lecture-busy::before{animation:none}}
 @keyframes evowiki-lecture-wipe{from{opacity:0;clip-path:inset(-12px 100% -12px -240px)}to{opacity:1;clip-path:inset(-12px -40% -12px -240px)}}
 .evowiki-lecture-in{animation:evowiki-lecture-wipe .5s ease-out}
 @keyframes evowiki-lecture-fade-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 .evowiki-lecture-fade{animation:evowiki-lecture-fade-in .26s ease-out}
-/* What was written before the board item being talked about fades back. */
-.evowiki-lecture-past{opacity:.45;transition:opacity .25s ease}
+/* The sections already taught fade back. */
+.evowiki-lecture-past{opacity:.45}
 .evowiki-lecture-ink{position:absolute;inset:0;pointer-events:none;z-index:30}
 .evowiki-lecture-dot{position:absolute;width:12px;height:12px;margin:-6px;border-radius:50%;background:var(--evowiki-laser);box-shadow:0 0 12px 3px color-mix(in srgb,var(--evowiki-laser) 55%,transparent)}
-.evowiki-lecture-mark{position:absolute;transform-origin:left center;pointer-events:none}
-.evowiki-lecture-mark.line{border-radius:2px;background:var(--evowiki-laser)}
-.evowiki-lecture-mark.hl{background:color-mix(in srgb,var(--evowiki-laser) 16%,transparent);border-radius:3px}
-.evowiki-lecture-mark.dot{border-radius:6px;background:color-mix(in srgb,var(--evowiki-laser) 14%,transparent);box-shadow:0 0 8px color-mix(in srgb,var(--evowiki-laser) 35%,transparent)}
-.evowiki-lecture-mark.box{overflow:visible}
-.evowiki-lecture-mark.box rect{fill:none;stroke:var(--evowiki-laser);stroke-width:2;stroke-dasharray:1}
-.evowiki-lecture-kept{opacity:.5}
+.evowiki-lecture-mark{position:absolute;height:2.5px;transform-origin:left center;pointer-events:none;border-radius:2px;background:var(--evowiki-laser)}
 .evowiki-lecture-narration{display:block !important;visibility:visible !important;font-family:var(--font-text) !important;font-size:15px !important;line-height:1.65 !important;color:var(--text-normal);margin:.6em 0 1em;padding:9px 14px;border-left:2px solid var(--background-modifier-border);border-radius:0 8px 8px 0;background:var(--background-secondary)}
 .evowiki-lecture-narration>p{margin:0}
-@media print{.evowiki-lecture-controls,.evowiki-lecture-ink,.evowiki-lecture-narration{display:none !important}.evowiki-lecture-pending{display:revert !important}}
+@media print{.evowiki-lecture-controls,.evowiki-lecture-stage{display:none !important}}
 
 /* Transitions: only what appears for the first time, or a state he changes (a redraw never replays them) */
 body .ew .ew-thread>.ew-enter{animation:rise .22s ease-out}
@@ -2083,3 +2095,59 @@ body .ew .ew-side .ew-fade{animation:ew-fadein .16s ease-out}
 .ew-u-param-value{justify-self:end!important;font-variant-numeric:tabular-nums!important;font-weight:600!important}
 .ew-u-goal-foot{display:flex!important;flex-direction:column!important;gap:8px!important}
 .ew-u-map-title{font-size:15px!important;margin:0!important}
+
+/* provider keys panel, provider-grouped model menu, [识图] tag */
+body .ew .ew-vtag{margin-left:6px;font-size:11px;color:var(--accent,var(--tx-2));white-space:nowrap}
+body .ew .ew-mfeature{padding:2px 10px 4px;font-size:12px}
+body .ew .ew-mfold{width:100%;color:var(--tx-3)}
+body .ew .ew-mfold[aria-expanded="true"] svg{transform:rotate(180deg)}
+body .ew .ew-mpick-set{height:32px;min-width:220px;max-width:340px;justify-content:space-between;border:1px solid var(--border);padding:0 8px;color:var(--tx-1);background:var(--bg-0)}
+body .ew .ew-mpick-set>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body .ew .ew-pkeys-box{margin-bottom:14px}
+/* A row that wraps instead of a five-column grid: in a 300 px settings pane the grid squeezed 已连通 to one character per line (test/e2e/test_settings.py). */
+body .ew .ew-pkey{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)}
+body .ew .ew-pkey > .ew-pname{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+body .ew .ew-pkey > :not(.ew-pname){flex:none;white-space:nowrap}
+body .ew .ew-ptail{color:var(--tx-3);font-size:12px}
+body .ew .ew-pstate{font-size:12px;color:var(--tx-3)}
+body .ew .ew-pstate.ok{color:var(--ok,var(--tx-1))}
+body .ew .ew-pstate.rejected,body .ew .ew-pstate.unreachable,body .ew .ew-pstate.incomplete{color:var(--err,var(--tx-1))}
+body .ew .ew-pkey > .ew-pmissing{flex:1 0 100%;white-space:normal;font-size:12px}
+body .ew .ew-pdialog{margin-top:10px;padding:12px;border:1px solid var(--border);border-radius:8px;display:grid;gap:8px;max-width:420px}
+body .ew .ew-pfield{display:grid;gap:4px;font-size:12.5px;color:var(--tx-2)}
+
+/* a page card's 正在生成 badge (spinner + stage), the goal map's loading line */
+body .ew-learn .ew-elist .ew-pct{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:auto;min-width:64px;white-space:nowrap;flex-shrink:0;padding:0 4px}
+body .ew-learn .cloud-loading,body .ew-learn .ew-cloud-loading{color:var(--tx-3)}
+
+/* 查看详情 lands on the component it made (data-evoui-block set in main.ts) */
+.evowiki-block-flash { border-radius: 8px; animation: evowiki-block-flash 1.6s ease-in-out; }
+@keyframes evowiki-block-flash { 0%,100% { box-shadow: 0 0 0 0 transparent; background-color: transparent; } 30% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--interactive-accent) 35%, transparent); background-color: color-mix(in srgb, var(--interactive-accent) 12%, transparent); } }
+
+/* the running goal's card: 「当前目标」 with 「+ 另起目标」 at its top right */
+body .ew-learn .ew-goalhead{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+body .ew-learn .ew-goalhead .ew-btn.ew-link{font-size:12px;color:var(--tx-3);white-space:nowrap}
+
+/* the activity log's rows share one 3-column grid (text | ? | 56px action), so every ? sits on one line
+   whether the row ends in 撤销, 已撤销 or nothing */
+body .ew .ew-pz-it:not(:has(.ew-pz-acts)){display:grid;grid-template-columns:minmax(0,1fr) auto 56px;column-gap:10px;align-items:center}
+body .ew .ew-pz-it:not(:has(.ew-pz-acts))>.ew-pz-t:only-child{grid-column:1/-1}
+body .ew .ew-pz-it:not(:has(.ew-pz-acts))>.ew-qtip{grid-column:2}
+body .ew .ew-pz-it:not(:has(.ew-pz-acts))>.ew-pz-tag,body .ew .ew-pz-it:not(:has(.ew-pz-acts))>.ew-btn{grid-column:3;justify-self:center;text-align:center;min-width:56px}
+
+/* the chat's wait hint gets its own line; a progress row's timer never wraps */
+body .ew .ew-cbox>.ew-cwait{display:block;white-space:normal}
+body .ew .ew-elapsed{white-space:nowrap;flex-shrink:0;margin-left:auto}
+body .ew .ew-tools>span:not(.ew-elapsed){min-width:0;overflow:hidden;text-overflow:ellipsis}
+
+/* ===== narrow split panes (container query on the settings page) ===== */
+body .ew .ew-side-body.ew-side-set{container-type:inline-size}
+@container (max-width:380px){body .ew .ew-side-set .ew-srow{grid-template-columns:minmax(0,1fr);gap:6px}}
+@media (max-width:420px){body .ew .ew-srow{grid-template-columns:minmax(0,1fr);gap:6px}}
+/* Touch screens have no hover: the actions that only show on hover are always shown. */
+@media (hover:none){
+  body .ew .ew-note h2 .ew-more,body .ew .ew-hitem .ew-more,body .ew .ew-amsg:not(.ew-last) .ew-arow:not(.ew-rated) .ew-rbtns,body .ew-learn .ew-elist .ew-ops,
+  body .ew .ew-amsg pre .ew-copy-code-button,.evowiki-page h2 .ew-more,.evowiki-page .HyperMD-header-2 .ew-more,.evowiki-page .callout[data-callout="evowiki-known"] .ew-more{opacity:1}
+}
+.ew-u-clip{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none}
+/* ===== /M-05 ===== */

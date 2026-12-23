@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from evowiki.content.models import Lang
+from evowiki.schema import Lang
 from evowiki.store.users import UserRow, create_user
 
 T = datetime(2026, 10, 27, 9, tzinfo=UTC)

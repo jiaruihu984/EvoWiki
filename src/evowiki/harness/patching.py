@@ -1,4 +1,4 @@
-"""Code patches from the harness improver (harness 3b, Task 10): the hooks a round needs to hand a
+"""Code patches from the harness improver (harness 3b): the hooks a round needs to hand a
 patch request to the forge, and the request the improver records.
 
 The improver's `propose_patch` tool only records a `PatchProposal` (at most one per run); after the

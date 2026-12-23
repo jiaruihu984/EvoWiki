@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.content.models import Lang
+from evowiki.schema import Lang
 from evowiki.store.users import UserRow, create_user
 from tests.assistant.fakes import INFO, T0
 from tests.pg import drop_database, fresh_database

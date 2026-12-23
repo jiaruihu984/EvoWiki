@@ -1,5 +1,4 @@
-"""Live orchestration: what the supervisor (T11) does at an idle point on `rsi/live` (design
-2026-10-22 §5.3, plan P3 T8). Git and the backend are injected, so this module is testable without
+"""Live orchestration: what the supervisor does at an idle point on `rsi/live`. Git and the backend are injected, so this module is testable without
 processes; it never touches the service's own working tree.
 
 Landing is aider-style: `cherry-pick -x` of the candidate commit, undo = `git revert`. Forge commits
@@ -11,7 +10,7 @@ One `step` = one supervisor tick:
 1. pending work = operator requests, queued landings, queued reverts, a master move; none → nothing;
 2. drain on; wait for `in_flight == 0` (never force: on timeout the requests stay pending, `busy`);
 3. revert-all (one combined commit) or single reverts; rebase if master moved; landings in FIFO
-   order, each re-checked with `check_change` (check 3 of 3 of §5.1) before its cherry-pick;
+   order, each re-checked with `check_change` (check 3 of 3 of) before its cherry-pick;
 4. if the tree changed: restart + canary (`/health` answers with the new commit and one cheap read
    works). On failure the tick's new commits are reverted newest first and the backend restarted;
    when that canary fails too, live is reset to the HEAD before the tick (`detail` starts with
@@ -375,7 +374,7 @@ def _revert_all(t: _Tick, live: Git, reverts: list[ps.PatchRow]) -> None:
 
 
 def _check(live: Git, sha: str, sim: frozenset[str]) -> tuple[str, ...]:
-    """Check 3 of 3 (§5.1): the commit's own change against the live tree it would land on."""
+    """Check 3 of 3: the commit's own change against the live tree it would land on."""
     return check_change(live.diff_raw(f"{sha}^", sha), base_files=live.ls_files("HEAD"),
                         sim_files=sim)
 

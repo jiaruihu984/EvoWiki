@@ -5,14 +5,13 @@ session store registers answers / compactions."""
 from datetime import UTC, datetime
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.conversation.lineage import answer_artifact, compaction_artifact
+from evowiki.conversation.lineage import answer_artifact, artifact_id
 from evowiki.conversation.session import SessionInfo
 from evowiki.store.artifacts import (
     Artifact,
     Dependency,
     Lineage,
     artifacts_of,
-    parents_of,
     put_lineage,
 )
 from evowiki.store.db import fetch_all
@@ -24,6 +23,14 @@ from tests.wikiapp.test_goal import Ids
 from tests.wikiapp.test_review_flow import organized_learned_page
 
 T = datetime(2026, 10, 29, 9, 0, tzinfo=UTC)
+
+
+def parents_of(conn, user_id, child_id):
+    rows = conn.execute("select d.parent_id, d.role from artifact_dependency d "
+                        "join artifact a on a.artifact_id = d.child_id "
+                        "where a.user_id = %s and d.child_id = %s "
+                        "order by d.role, d.parent_id", (user_id, child_id)).fetchall()
+    return [(r["parent_id"], r["role"]) for r in rows]
 
 
 def test_pg_commit_registers_sections_with_their_parents(pool):
@@ -71,5 +78,5 @@ def test_pg_session_store_registers_answers_and_chains_compactions(pool):
     store.append("s1", "c2", "compaction", {"summary": "二"}, T)          # a retry: nothing new
     with pool.connection() as conn:
         assert answer_artifact("u1", "m1") in artifacts_of(conn, "u1", [answer_artifact("u1", "m1")])
-        assert parents_of(conn, "u1", compaction_artifact("u1", "c2")) == [
-            (compaction_artifact("u1", "c1"), "previous")]
+        assert parents_of(conn, "u1", artifact_id("u1", "compaction", "c2", "c2")) == [
+            (artifact_id("u1", "compaction", "c1", "c1"), "previous")]

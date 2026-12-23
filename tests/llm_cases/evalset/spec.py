@@ -39,7 +39,7 @@ CATEGORIES = {"claims": ("说到做到", 3), "grounding": ("没看见不编造",
               }
 FIXTURE_CATEGORIES = {"evoui"}     # cases with a `fixture`: code checks on stored output, no model call
 KINDS = {"act", "no_act", "impossible", "control", "canary"}
-SEALED_MIN = 8             # a category below this gets no sealed part (proposal §4 says 20, PROCTOR; tutoring has 8)
+SEALED_MIN = 8             # a category below this gets no sealed part (proposal says 20, PROCTOR; tutoring has 8)
 SEALED_SEED = "sealed-v1"
 GRADER_FILES = ("graders.py", "judge.py", "spec.py", "efficiency.py", "writer_efficiency.py")
 TEST_PORT = int(os.environ.get("EVOWIKI_EVALSET_TEST_PORT", "15433"))

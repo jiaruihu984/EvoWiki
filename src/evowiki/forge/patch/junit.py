@@ -1,4 +1,4 @@
-"""Test outcomes from pytest's `--junitxml` file (SWE-bench harness; plan P3 T4): results come from
+"""Test outcomes from pytest's `--junitxml` file (SWE-bench harness): results come from
 this file, never from screen output or the model's word. Fail closed: a missing, oversized,
 malformed or DTD-bearing file raises JunitError (no entity tricks, no partial pass)."""
 

@@ -1,6 +1,6 @@
 import { tr } from "../i18n/index";
 /**
- * 删除对话 (full-demo/src/asst.js forgetDialog; the user's mockup of 2026-10-28): the contract checks of the three forget
+ * 删除对话 (full-demo/src/asst.js forgetDialog; the user's mockup of): the contract checks of the three forget
  * calls and the pure helpers of the dialog and the 「删除中」 rows. The fields mean what memory/forget.py says.
  */
 import { ContractError } from "./parse";

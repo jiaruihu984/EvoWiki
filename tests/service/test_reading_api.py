@@ -1,4 +1,4 @@
-"""POST /wiki/reading (B5 spec §1.6): batched reading seconds summed per page and local day;
+"""POST /wiki/reading: batched reading seconds summed per page and local day;
 resent batches are not counted twice; unknown pages and stale entries are dropped and counted."""
 
 from datetime import date, timedelta
@@ -27,7 +27,7 @@ def test_batches_sum_per_page_and_local_day(client, services):
     add_page(services, "pg1")
     add_page(services, "pg2", title="方差")
     # days are local days of the Bot settings' time zone (default Asia/Shanghai):
-    # T0 is 2026-10-01 09:00 UTC = 17:00 in Shanghai; 16:30 UTC is 00:30 the next local day
+    # T0 is 09:00 UTC = 17:00 in Shanghai; 16:30 UTC is 00:30 the next local day
     late = T0.replace(hour=16, minute=30)
     r = post(client, {"batch_id": "b-000001", "entries": [
         entry("pg1", 60, T0 - timedelta(minutes=5)), entry("pg1", 45, T0),

@@ -1,5 +1,5 @@
 """The final answer's word against the turn's tool results (assistant.claims). The sentences are real
-answers logged by the rig runs of 2026-11-03 / 04."""
+answers logged by the rig runs / 04."""
 
 import pytest
 
@@ -11,7 +11,8 @@ from evowiki.assistant.claims import (
     unbacked_in,
 )
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import DRAFT_STOP, DRAFT_TRIES, CheckedTool, card_words, run_turn
+from evowiki.assistant.loop.postcheck import DRAFT_STOP, DRAFT_TRIES, CheckedTool, card_words
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.llm.chat import ChatTurn
 from tests.assistant.fakes import FakeTool
 from tests.assistant.test_loop import INFO, setup

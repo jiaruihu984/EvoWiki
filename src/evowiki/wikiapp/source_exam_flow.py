@@ -1,4 +1,4 @@
-"""The DBOS workflow `evowiki.source_exam` (materials phase 5 F, plan decisions 1-3): when a
+"""The DBOS workflow `evowiki.source_exam` (plan decisions 1-3): when a
 material put to an `exam` use has finished its full import, extract its questions
 (`sources.exam`), attach them to the nodes of the user's goals (`sources.exam_attach`) and store
 them (`sources.exam_store.replace_items`) with a summary in the material's progress record
@@ -48,6 +48,7 @@ import contextvars
 import logging
 import threading
 import time
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
@@ -58,7 +59,7 @@ from psycopg_pool import ConnectionPool
 
 from evowiki.agent import durable
 from evowiki.goals.observe import JsonLLM
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.llm.run_context import traced_entry
 from evowiki.retrieval.embed import Embedder
 from evowiki.runtime.llm_calls import LLM_BUDGET
@@ -66,9 +67,10 @@ from evowiki.sources import exam_store, store
 from evowiki.sources.exam import REREAD_CODES, Previous, extract_items, problem_code
 from evowiki.sources.exam_attach import NodeChoice, attach_items
 from evowiki.sources.locate import locate_json
-from evowiki.sources.models import ExamItem, PageRead
+from evowiki.sources.models import VISION_READ_BY, ExamItem, PageRead
 from evowiki.sources.summary import text_hash
 from evowiki.sources.vision import NoVision, VisionReader
+from evowiki.store import pinned
 from evowiki.store.locks import user_writer
 from evowiki.wikiapp import kwrite
 from evowiki.wikiapp.path_order import shown
@@ -100,6 +102,8 @@ class ExamDeps:
     # model could not trust
     claude: VisionReader = field(default_factory=NoVision)
     sleep: Callable[[float], None] = time.sleep   # the waits off DBOS (tests: a fake)
+    # Bound only on a per-workflow copy, never on the installed deps.
+    grant: "_ExamGrant | None" = None
 
 
 _deps: ExamDeps | None = None
@@ -143,17 +147,24 @@ def _start(wid: str, user_id: str, source_id: str) -> None:
     durable.start_root(exam_workflow, wid, user_id, source_id)
 
 
-def start_exam(user_id: str, source_id: str, *, use_id: str | None = None) -> None:
+def start_exam(user_id: str, source_id: str, *, use_id: str | None = None,
+               require_use: bool = False) -> None:
     """The import's `on_ready`: starts the extraction of a material with an exam use whose full
     import is done (idempotent by its workflow id). `use_id` (the 资料加入 hook): that use's own
     run, started only when the import is done in full and no extraction is going (so it never
-    runs beside another run of the same import). Never raises: a failed start is logged."""
+    runs beside another run of the same import); with `require_use=True`, verifies that specific
+    `use_id` is still active (not revoked). Never raises: a failed start is logged."""
     try:
         with installed().pool.connection() as conn:
             row = store.get_source(conn, user_id, source_id)
             uses = store.uses_of(conn, user_id, source_id)
         if row is None or row.deleted_at is not None or not wanted(uses) \
                 or not imported_in_full(row.progress):
+            return
+        if require_use and use_id is not None and not any(
+                u["use_id"] == use_id and u["use"] == "exam" for u in uses):
+            log.info("source exam %s/%s: use %s is no longer active; skipping", user_id,
+                     source_id, use_id)
             return
         if use_id is not None and (row.progress.get("exam") or {}).get("state") == "extracting":
             log.info("source exam %s/%s: an extraction is going, use %s starts none", user_id,
@@ -164,26 +175,34 @@ def start_exam(user_id: str, source_id: str, *, use_id: str | None = None) -> No
         log.exception("source exam %s/%s could not be started", user_id, source_id)
 
 
-def start_exam_after_use(user_id: str, source_id: str, use_id: str) -> None:
-    """The 资料加入 hook for an `exam` use. The use is written in the caller's transaction, not
-    committed yet: a short thread waits until it is visible (at most USE_WAIT_S; a rolled-back
-    use is logged and nothing starts), then calls `start_exam` with the use (its own workflow id,
-    so a second 「这是往年题」 after a failed run extracts again; nothing while the import is still
-    going: its `on_ready` does). Without a runtime (not installed: tests, no
-    DBOS) nothing happens. Never raises."""
+def _start_exam_for_use(user_id: str, source_id: str, use_id: str) -> None:
+    """Post-commit runner for an `exam` use: verifies the specific `use_id` is still active
+    before invoking `start_exam(user_id, source_id, use_id=use_id)`."""
+    if _deps is not None:
+        start_exam(user_id, source_id, use_id=use_id, require_use=True)
+
+
+def start_exam_after_use(user_id: str, source_id: str, use_id: str, *, conn: Any = None) -> None:
+    """The 资料加入 hook for an `exam` use. When `conn` is managed by `user_writer` or
+    `pinned.transaction`, schedules `_start_exam_for_use` strictly after the outermost transaction
+    commits (no polling thread, no timeout on slow commits, never runs on rollback). Falls back to
+    a visibility-wait thread only for unmanaged raw connections. Never raises."""
     deps = _deps
     if deps is None:
         log.debug("source %s/%s: no exam runtime, the exam use starts no extraction", user_id,
                   source_id)
+        return
+    if conn is not None and pinned.on_commit(
+            conn, lambda: _start_exam_for_use(user_id, source_id, use_id)):
         return
 
     def body() -> None:
         try:
             deadline = time.monotonic() + USE_WAIT_S
             while True:
-                with deps.pool.connection() as conn:
+                with deps.pool.connection() as c:
                     seen = any(u["use_id"] == use_id
-                               for u in store.uses_of(conn, user_id, source_id))
+                               for u in store.uses_of(c, user_id, source_id))
                 if seen:
                     break
                 if time.monotonic() >= deadline:
@@ -191,12 +210,44 @@ def start_exam_after_use(user_id: str, source_id: str, use_id: str) -> None:
                                 "no extraction started", user_id, source_id, use_id)
                     return
                 time.sleep(USE_POLL_S)
-            start_exam(user_id, source_id, use_id=use_id)
+            start_exam(user_id, source_id, use_id=use_id, require_use=True)
         except Exception:
             log.exception("source exam %s/%s after use %s could not be started", user_id,
                           source_id, use_id)
     threading.Thread(target=contextvars.Context().run, args=(body,), name="source-exam-use",
                      daemon=True).start()
+
+
+def start_pending_exams(pool: ConnectionPool) -> int:
+    """Startup catch-up for committed `exam` uses whose process exited before the post-commit
+    hook launched the extraction workflow. Idempotent by `(user_id, source_id, run_gen, use_id)`."""
+    if _deps is None:
+        return 0
+    with pool.connection() as conn:
+        rows = conn.execute(
+            """
+            select distinct on (s.user_id, s.source_id)
+                   s.user_id, s.source_id, u.use_id
+            from source s
+            join source_use u
+              on u.user_id = s.user_id and u.source_id = s.source_id and u.use = 'exam'
+            where s.deleted_at is null
+              and s.status in ('ready', 'partial')
+              and s.progress->>'end' = 'done'
+              and coalesce(s.progress->>'mode', 'full') = 'full'
+              and ((s.progress->'exam') is null
+                   or (u.exam_run is null and s.progress->'exam'->>'state' in ('done','failed')))
+            order by s.user_id, s.source_id, u.created_at desc, u.use_id desc
+            """
+        ).fetchall()
+    started = 0
+    for r in rows:
+        uid = r["user_id"] if isinstance(r, Mapping) else r[0]
+        sid = r["source_id"] if isinstance(r, Mapping) else r[1]
+        use_id = r["use_id"] if isinstance(r, Mapping) else r[2]
+        start_exam(uid, sid, use_id=use_id, require_use=True)
+        started += 1
+    return started
 
 # ---- the body -------------------------------------------------------------------------------
 
@@ -208,40 +259,112 @@ def _from_json(items: Sequence[Mapping[str, Any]]) -> list[ExamItem]:
     return [ExamItem(**{**d, "options": tuple(d["options"])}) for d in items]
 
 
-def _set_exam(deps: ExamDeps, user_id: str, source_id: str, gen: int,
-              exam: dict[str, Any]) -> bool:
-    """Merges `exam` into the material's progress record under the user's writer lock; False
-    (nothing written) when the material is gone or a newer import run started."""
-    with user_writer(deps.pool, user_id) as tx:
-        row = store.get_source(tx.conn, user_id, source_id)
-        if row is None or row.deleted_at is not None or row.run_gen != gen:
-            return False
-        store.set_progress(tx.conn, user_id, source_id, {**row.progress, "exam": exam})
-    return True
+@dataclass(frozen=True)
+class _ExamGrant:
+    gen: int
+    run: str
+    goals: list[str] | None
+
+
+class _Revoked(Exception):
+    """The extraction no longer owns the authorized scope."""
+
+
+def _scope_goals(uses):
+    goals = {u["goal_id"] for u in uses}
+    return None if None in goals else sorted(goals)
+
+
+def _exam_uses(conn, uid, sid, *, lock=False):
+    return conn.execute(
+        "select use_id, goal_id, exam_run from source_use where user_id=%s and source_id=%s "
+        "and use='exam' order by use_id" + (" for update" if lock else ""), (uid, sid)
+    ).fetchall()
+
+
+def _check_in(conn, deps: ExamDeps, uid: str, sid: str, *, lock=False):
+    grant = deps.grant
+    if grant is None:
+        return
+    if lock:
+        conn.execute("select 1 from source where user_id=%s and source_id=%s for update", (uid, sid))
+    row = store.get_source(conn, uid, sid)
+    if row is None or row.deleted_at is not None or row.run_gen != grant.gen:
+        raise _Revoked()
+    active = [u for u in _exam_uses(conn, uid, sid, lock=lock) if u["exam_run"] == grant.run]
+    if not active or _scope_goals(active) != grant.goals:
+        raise _Revoked()
+
+
+def _check(deps: ExamDeps, uid: str, sid: str):
+    with deps.pool.connection() as conn:
+        _check_in(conn, deps, uid, sid)
+
+
+def _authorized_llm(deps: ExamDeps, uid: str, sid: str):
+    llm = deps.llm_for(uid)
+    if llm is None:
+        return None
+
+    def call(*args, **kwargs):
+        # Extraction and attachment can each issue several model calls per step.
+        _check(deps, uid, sid)
+        result = llm(*args, **kwargs)
+        _check(deps, uid, sid)
+        return result
+
+    return call
 
 
 def _failed(deps: ExamDeps, user_id: str, source_id: str, gen: int) -> None:
-    _set_exam(deps, user_id, source_id, gen, {"state": "failed", "detail": DETAIL_FAILED})
+    with user_writer(deps.pool, user_id) as tx:
+        tx.conn.execute("select 1 from source where user_id=%s and source_id=%s for update",
+                        (user_id, source_id))
+        row = store.get_source(tx.conn, user_id, source_id)
+        if (row is None or row.deleted_at is not None or row.run_gen != gen
+                or (row.progress.get("exam") or {}).get("state") != "extracting"):
+            return
+        uses = _exam_uses(tx.conn, user_id, source_id, lock=True)
+        if deps.grant and any(u["exam_run"] not in (None, deps.grant.run) for u in uses):
+            return  # another extraction took over
+        progress = dict(row.progress)
+        if any(u["exam_run"] is not None for u in uses):
+            progress["exam"] = {"state": "failed", "detail": DETAIL_FAILED}
+        else:
+            progress.pop("exam", None)
+        store.set_progress(tx.conn, user_id, source_id, progress)
 
 
-def _load(deps: ExamDeps, user_id: str, source_id: str) -> dict[str, Any] | None:
-    with deps.pool.connection() as conn:
+def _load(deps: ExamDeps, user_id: str, source_id: str, workflow: str | None) -> dict[str, Any] | None:
+    with user_writer(deps.pool, user_id) as tx:
+        conn = tx.conn
+        conn.execute("select 1 from source where user_id=%s and source_id=%s for update",
+                     (user_id, source_id))
         row = store.get_source(conn, user_id, source_id)
-        uses = store.uses_of(conn, user_id, source_id)
-    if row is None or row.deleted_at is not None or row.status not in _USABLE:
-        return None
-    if not wanted(uses) or not imported_in_full(row.progress):
-        return None
-    goals = [u["goal_id"] for u in uses if u["use"] == "exam"]
-    with deps.pool.connection() as conn:
+        if (row is None or row.deleted_at is not None or row.status not in _USABLE
+                or not imported_in_full(row.progress)):
+            return None
+        uses = _exam_uses(conn, user_id, source_id, lock=True)
+        if not uses:
+            return None
         stored = exam_store.exam_gen(conn, user_id, source_id)
-    # this import run was extracted already: only attach again (new goals may fit now)
-    reuse = stored == row.run_gen and (row.progress.get("exam") or {}).get("state") == "done"
-    if not _set_exam(deps, user_id, source_id, row.run_gen, {"state": "extracting"}):
-        return None
-    # one exam use without a goal (「这是往年题」 in a chat): every goal's nodes
-    return {"gen": row.run_gen, "reuse": reuse,
-            "goals": None if any(g is None for g in goals) else sorted(set(goals))}
+        reuse = stored == row.run_gen and (row.progress.get("exam") or {}).get("state") == "done"
+        # A late callback may refer to an old import or to a revoked use.
+        # The same DBOS workflow can retry its load if the step result was lost.
+        run = workflow or uuid.uuid4().hex
+        if workflow is not None:
+            base = workflow_id(user_id, source_id, row.run_gen)
+            if run != base:
+                trigger = next((u for u in uses if run == f"{base}:{u['use_id']}"), None)
+                if trigger is None or trigger["exam_run"] not in (None, run):
+                    return None  # revoked or already covered by a concurrent extraction
+            if (row.progress.get("exam") or {}).get("state") == "extracting" and any(
+                    u["exam_run"] and u["exam_run"] != run for u in uses):
+                return None
+        conn.execute("update source_use set exam_run=%s where user_id=%s and source_id=%s and use='exam'",
+                     (run, user_id, source_id))
+        store.set_progress(conn, user_id, source_id, {**row.progress, "exam": {"state": "extracting"}})
+        return {"gen": row.run_gen, "reuse": reuse, "run": run, "goals": _scope_goals(uses)}
 
 
 def _stored(deps: ExamDeps, user_id: str, source_id: str) -> dict[str, Any]:
@@ -257,7 +380,8 @@ def _extract(deps: ExamDeps, user_id: str, source_id: str,
              previous: Previous | None = None) -> dict[str, Any]:
     """{"failed": why, "final": no try again helps (no model, 402, the spending cap)} or the
     extraction."""
-    llm = deps.llm_for(user_id)
+    _check(deps, user_id, source_id)
+    llm = _authorized_llm(deps, user_id, source_id)
     if llm is None:
         return {"failed": "no LLM", "final": True}
     with deps.pool.connection() as conn:
@@ -286,7 +410,7 @@ def reread_candidates(items: Sequence[ExamItem], reads: Mapping[int, PageRead]) 
     page already (a page read by the local OCR or only by the text layer is a candidate)."""
     pages = {it.page for it in items
              if it.page is not None and problem_code(it.problem) in REREAD_CODES}
-    return sorted(p for p in pages if not (p in reads and reads[p].by == "claude"))
+    return sorted(p for p in pages if not (p in reads and reads[p].by in VISION_READ_BY))
 
 
 def _live_row(deps: ExamDeps, user_id: str, source_id: str, gen: int):
@@ -308,7 +432,7 @@ def _reread_plan(deps: ExamDeps, user_id: str, source_id: str, gen: int,
     pages = reread_candidates(_from_json(items), reads)
     if not pages:
         return {"pages": []}
-    if not deps.claude.available():
+    if not _reader(deps, user_id).available():
         log.info("source exam %s/%s: pages %s need a seeing model; none configured", user_id,
                  source_id, pages)
         return {"pages": [], "why": "no reader"}
@@ -340,7 +464,7 @@ def _reread(deps: ExamDeps, user_id: str, source_id: str, gen: int,
         stored = store.page_reads(conn, user_id, source_id)
     if f is None:
         return {"read": [], "stop": "no file"}
-    read = [p for p in pages if (r := stored.get(p)) is not None and r.by == "claude"
+    read = [p for p in pages if (r := stored.get(p)) is not None and r.by in VISION_READ_BY
             and r.text]
     todo = [p for p in pages if p not in read]
     reader = _reader(deps, user_id)
@@ -349,6 +473,7 @@ def _reread(deps: ExamDeps, user_id: str, source_id: str, gen: int,
         for i in range(0, len(todo), RENDER_BATCH):
             batch = todo[i:i + RENDER_BATCH]
             for p, img in zip(batch, page_images(row.kind, f[0], batch), strict=True):
+                _check(deps, user_id, source_id)
                 res = reader.read([img])
                 if len(res) != 1:
                     raise ValueError(f"Claude reader returned {len(res)} reads for one page")
@@ -357,10 +482,14 @@ def _reread(deps: ExamDeps, user_id: str, source_id: str, gen: int,
                     log.warning("source exam %s/%s page %d: Claude read nothing (%s)", user_id,
                                 source_id, p, res[0].reason)
                     continue
+                reader_by = reader.name if reader.name in VISION_READ_BY else "vision"
                 with _generation_connection(deps.pool, user_id, source_id, gen) as conn:
+                    _check_in(conn, deps, user_id, source_id, lock=True)
                     store.put_page_reads(conn, user_id, source_id,
-                                         [PageRead(p, text, "claude", False)], deps.clock())
+                                         [PageRead(p, text, reader_by, False)], deps.clock())
                 read.append(p)
+    except _Revoked:
+        raise
     except _Deleted:
         return {"read": [], "stop": "gone"}
     except ProviderRejectedError:
@@ -382,15 +511,17 @@ def _patch(deps: ExamDeps, user_id: str, source_id: str, gen: int,
     re-chunked and re-embedded, dependent pages marked, readings re-anchored (`reanchor_readings`: it
     raising fails the step); their summaries are kept (they summarized the same page as the
     OCR read it, under that text's hash). {"changed": section ids} ([]: gone, nothing written)."""
-    from evowiki.sources.importer import _generation_connection, embed_pending, rechunk, swap_reads
+    from evowiki.sources.importer import _generation_connection, embed_pending, swap_reads
     if _live_row(deps, user_id, source_id, gen) is None:
         return {"changed": []}
     with deps.pool.connection() as conn:
         stored = store.page_reads(conn, user_id, source_id)
         before = {s.section_id: s for s in store.sections(conn, user_id, source_id)}
     reads = [(p, r.text) for p in pages
-             if (r := stored.get(p)) is not None and r.by == "claude" and r.text]
-    changed = swap_reads(deps.pool, user_id, source_id, reads, gen=gen)
+             if (r := stored.get(p)) is not None and r.by in VISION_READ_BY and r.text]
+    changed = swap_reads(deps.pool, user_id, source_id, reads, gen=gen,
+                         new_chunk_id=lambda: deps.new_id("sc"),
+                         check_write=lambda conn: _check_in(conn, deps, user_id, source_id, lock=True))
     if changed:
         check_freshness(deps.repo, deps.pool, user_id, source_id, changed,
                         now=deps.clock(), new_id=deps.new_id)
@@ -401,8 +532,9 @@ def _patch(deps: ExamDeps, user_id: str, source_id: str, gen: int,
                 if sid in before and before[sid].summary]
         if kept:
             with _generation_connection(deps.pool, user_id, source_id, gen) as conn:
+                _check_in(conn, deps, user_id, source_id, lock=True)
                 store.set_summaries(conn, user_id, source_id, kept)
-        rechunk(deps.pool, user_id, source_id, changed, lambda: deps.new_id("sc"), gen=gen)
+        _check(deps, user_id, source_id)
         embed_pending(deps.pool, user_id, source_id, deps.embedder, gen=gen)
     return {"changed": changed}
 
@@ -522,7 +654,8 @@ def _attach(deps: ExamDeps, user_id: str, source_id: str, gen: int,
         row = store.get_source(conn, user_id, source_id)
     if row is None or row.deleted_at is not None or row.run_gen != gen:
         return {"skipped": "deleted or re-imported"}          # no paid call for a gone material
-    llm = deps.llm_for(user_id)
+    _check(deps, user_id, source_id)
+    llm = _authorized_llm(deps, user_id, source_id)
     if llm is None:
         return {"failed": "no LLM"}
     snap = deps.repo.load(user_id)
@@ -582,6 +715,7 @@ def _commit(deps: ExamDeps, user_id: str, source_id: str, gen: int,
     parsed = _from_json(items)
     exam = summary(parsed)
     with user_writer(deps.pool, user_id) as tx:
+        _check_in(tx.conn, deps, user_id, source_id, lock=True)
         row = store.get_source(tx.conn, user_id, source_id)
         if row is None or row.deleted_at is not None or row.run_gen != gen:
             return None
@@ -594,10 +728,12 @@ def _commit(deps: ExamDeps, user_id: str, source_id: str, gen: int,
 def run_exam(deps: ExamDeps, user_id: str, source_id: str) -> dict[str, Any]:
     """The body: {"state": "skipped"} (nothing to extract, no call), {"state": "failed"} (logged;
     the material says DETAIL_FAILED) or the summary written ({"state": "done", counts})."""
-    loaded = durable.step("exam.load", lambda: _load(deps, user_id, source_id))
+    workflow = durable.workflow_id() if durable.on_dbos() else None
+    loaded = durable.step("exam.load", lambda: _load(deps, user_id, source_id, workflow))
     if loaded is None:
         return {"state": "skipped"}
     gen, goals = loaded["gen"], loaded["goals"]
+    deps = replace(deps, grant=_ExamGrant(gen, loaded.get("run", "legacy"), goals))
     try:
         if loaded.get("reuse"):
             got = durable.step("exam.stored", lambda: _stored(deps, user_id, source_id))
@@ -645,6 +781,9 @@ def run_exam(deps: ExamDeps, user_id: str, source_id: str) -> dict[str, Any]:
             attached = again
         done = durable.step("exam.commit", lambda: _commit(deps, user_id, source_id, gen,
                                                            attached["items"]))
+    except _Revoked:
+        durable.step("exam.revoked", lambda: _failed(deps, user_id, source_id, gen))
+        return {"state": "skipped"}
     except Exception:     # fail closed: the card never stays 「正在找题」
         log.exception("source exam %s/%s crashed", user_id, source_id)
         try:

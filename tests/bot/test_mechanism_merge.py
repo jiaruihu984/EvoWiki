@@ -1,4 +1,4 @@
-"""Task 10: RSI writes its changes into the action ledger, and the ledger's rows join
+"""RSI writes its changes into the action ledger, and the ledger's rows join
 GET /wiki/rsi/changes (track "G"). Scripted LLM only; real Postgres."""
 
 from datetime import timedelta

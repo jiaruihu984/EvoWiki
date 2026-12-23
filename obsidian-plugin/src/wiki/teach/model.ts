@@ -1,6 +1,6 @@
 /**
  * 样板页 (the teaching spec's exemplars) for the settings section: its state and its requests. A small class of its own,
- * not WikiController state (R6.2): the section holds one per draw, so a new server / user id gets a fresh one and
+ * not WikiController state: the section holds one per draw, so a new server / user id gets a fresh one and
  * whatever the old one still had in flight is dropped (dispose). Adding an exemplar is said in the assistant (照这一页
  *的写法写), not here; the section lists them and deletes one.
  *
@@ -30,8 +30,8 @@ export interface TeachPort {
   demo?: boolean;
 }
 
-export type TeachLoad = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; spec: TeachSpecOut };
-export type TeachBusy = null | "write";
+type TeachLoad = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; spec: TeachSpecOut };
+type TeachBusy = null | "write";
 export interface TeachState {
   spec: TeachLoad;
   /** One request at a time (the buttons are disabled while one runs). */
@@ -39,7 +39,7 @@ export interface TeachState {
   /** The section's result line (a failed 删除). */
   note: ResultNote | null;
 }
-export type TeachResult = { ok: true } | { ok: false; message: string };
+type TeachResult = { ok: true } | { ok: false; message: string };
 
 const bad = (text: string): ResultNote => ({ text, tone: "error" });
 const status = (e: unknown): number | null => (e instanceof ApiError ? e.status : null);

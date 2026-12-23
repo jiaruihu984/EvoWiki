@@ -1,8 +1,7 @@
 import psycopg
 import pytest
 
-APPEND_ONLY = ["extractor_version",
-               "llm_call", "llm_attempt", "content_snapshot", "policy_version",
+APPEND_ONLY = ["llm_call", "llm_attempt", "policy_version",
                "aspect_event", "wiki_event", "rsi_policy_version", "rsi_cycle"]
 
 

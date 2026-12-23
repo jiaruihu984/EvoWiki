@@ -294,3 +294,89 @@ def test_other_section_change_does_not_block_deleting_unchanged_section(env):
     hand_edit_flow(env[0], "u1", pid, deletion, **kw(env))
     page = rec(env, pid).page
     assert "s3" not in page.texts and page.texts["s2"].body == "new other section"
+
+
+def test_other_device_write_conflicts_with_plugin_edit_and_preserves_both(env):
+    """A saved, other device writes B, local edit A->C with plugin fields conflicts; B stays, C recoverable, no undo for C."""
+    from evowiki.wikiapp.hand_edit import STALE
+    from evowiki.wikiapp.views import page_out
+
+    pid = organized(env)
+    snap0 = env[0].load("u1")
+    out0 = page_out(snap0.state, snap0.kview(NOW), snap0.state.pages[pid], user_id="u1")
+    sec_a = next(s for s in out0.sections if s.id == "s3")
+    f1 = sec_a.fingerprint
+    assert f1 != ""
+
+    # Another device legally writes B using F1
+    b_out = hand_edit_flow(
+        env[0], "u1", pid,
+        HandEditIn(sections=[{"section_id": "s3", "body": "other device B", "note_body": "other device B", "fingerprint": f1}],
+                   summary="【s3】\n改：other device B"),
+        **kw(env),
+    )
+    assert b_out.edit_id is not None
+    commits_after_b = len(env[0].commits)
+    edits_after_b = set(env[0].load("u1").state.hand_edits)
+
+    # Local device edited A -> C and submits the exact fields the plugin outputs (with F1 from A)
+    local_c_payload = HandEditIn(
+        sections=[{"section_id": "s3", "body": "local C", "note_body": "local C", "fingerprint": f1}],
+        summary="【s3】\n删：A\n加：local C",
+    )
+    with pytest.raises(WikiConflict, match=STALE) as exc:
+        hand_edit_flow(env[0], "u1", pid, local_c_payload, **kw(env))
+    assert exc.value.error_code == "hand_edit_stale"
+
+    # Server remains B, no new commit, no new undo record for C
+    cur = rec(env, pid)
+    assert cur.page.texts["s3"].body == "other device B"
+    assert len(env[0].commits) == commits_after_b
+    assert set(env[0].load("u1").state.hand_edits) == edits_after_b
+    assert cur.hand_edit is not None and cur.hand_edit.edit_id == b_out.edit_id
+
+    # Empty string fingerprint (malformed / stripped) is also rejected, never bypassing conflict detection
+    empty_fp = HandEditIn(
+        sections=[{"section_id": "s3", "body": "local C", "note_body": "local C", "fingerprint": ""}],
+        summary="【s3】\n加：local C",
+    )
+    with pytest.raises(WikiConflict, match=STALE) as exc_empty:
+        hand_edit_flow(env[0], "u1", pid, empty_fp, **kw(env))
+    assert exc_empty.value.error_code == "hand_edit_stale"
+    assert rec(env, pid).page.texts["s3"].body == "other device B"
+
+    # Local C remains recoverable when explicitly resolved against B's current fingerprint
+    f2 = next(s for s in b_out.page.sections if s.id == "s3").fingerprint
+    resolved = hand_edit_flow(
+        env[0], "u1", pid,
+        HandEditIn(sections=[{"section_id": "s3", "body": local_c_payload.sections[0].body,
+                              "note_body": local_c_payload.sections[0].note_body, "fingerprint": f2}],
+                   summary=local_c_payload.summary),
+        **kw(env),
+    )
+    assert resolved.edit_id is not None
+    assert rec(env, pid).page.texts["s3"].body == "local C"
+
+
+def test_control_plugin_edit_without_other_device_succeeds_once_and_repeat_is_idempotent(env):
+    """Audit #69 control: without B, A->C succeeds once and repeat sync does not rewrite a second time."""
+    from evowiki.wikiapp.views import page_out
+
+    pid = organized(env)
+    snap0 = env[0].load("u1")
+    out0 = page_out(snap0.state, snap0.kview(NOW), snap0.state.pages[pid], user_id="u1")
+    f1 = next(s for s in out0.sections if s.id == "s3").fingerprint
+
+    payload = HandEditIn(
+        sections=[{"section_id": "s3", "body": "local C", "note_body": "local C", "fingerprint": f1}],
+        summary="【s3】\n删：A\n加：local C",
+    )
+    first = hand_edit_flow(env[0], "u1", pid, payload, **kw(env))
+    assert first.edit_id is not None
+    assert rec(env, pid).page.texts["s3"].body == "local C"
+    commits_after_first = len(env[0].commits)
+
+    second = hand_edit_flow(env[0], "u1", pid, payload, **kw(env))
+    assert second.edit_id is None
+    assert len(env[0].commits) == commits_after_first
+    assert rec(env, pid).page.texts["s3"].body == "local C"

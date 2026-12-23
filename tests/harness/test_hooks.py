@@ -1,5 +1,5 @@
 """behavior/hooks.run_hook: an H9 delegate / H11 self-check step run as a small agent on
-agent.loop (spec §3.3, rulings R7 / R8)."""
+agent.loop (R7 / R8)."""
 
 from typing import Any
 
@@ -43,7 +43,7 @@ def _turns(*items: dict | Exception) -> Script:
 def _step(at: str = "deep.before_write", **kw: Any) -> HookStep:
     kind = "self_check" if at == "deep.after_write" else "delegate"
     output_to = "context.must_fix" if kind == "self_check" else "context.notes"
-    d = {"at": at, "kind": kind, "tier": "fast", "tools": ["read_page"],
+    d = {"at": at, "kind": kind, "area": "background", "tools": ["read_page"],
          "instruction": "先读相关页面", "output_to": output_to, "max_tool_calls": 3, **kw}
     return HookStep.model_validate(d)
 

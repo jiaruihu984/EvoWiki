@@ -1,4 +1,4 @@
-"""Tiered trace retention (observability plan 2026-10-29 §8 ruling 5; migration 0092).
+"""Tiered trace retention (migration 0092).
 
 Two tiers, both counted back from the run's own time:
 
@@ -125,6 +125,77 @@ DBOS_PAYLOAD_TABLES = ("workflow_input", "workflow_output", "operation_outputs")
 DBOS_ACTIVE = ("PENDING", "ENQUEUED")
 
 
+def _table_exists(conn: psycopg.Connection, name: str) -> bool:
+    return fetch_all(conn, "select to_regclass(%s) as t", (name,))[0]["t"] is not None
+
+
+def _expire_aux_tables(
+    conn: psycopg.Connection,
+    now: datetime,
+    text_cut: datetime,
+    meta_cut: datetime,
+) -> dict[str, int]:
+    """Physically reclaim expired/orphaned auxiliary records:
+    - `harness_failed_mutation`: expired rows (`expires_at <= now`)
+    - `rsi_weak_signal`: signals older than `text_cut` (>= 30-day corroboration window)
+    - `assistant_prepared_compact`: orphan rows (missing session, forgotten session, stale
+      per-user `forget_generation`, or older than `text_cut`); active valid summaries and other
+      users' records are never touched
+    - `vision_transcript`: TTL-expired rows (`expires_at <= now`) or stale per-user
+      `forget_generation` rows (cascading `vision_transcript_ref`)
+    - `vision_transcript_evict_epoch`: old per-source epochs past `meta_cut`
+    """
+    counts: dict[str, int] = {}
+    if _table_exists(conn, "public.harness_failed_mutation"):
+        counts["expire:harness_failed_mutation"] = conn.execute(
+            "delete from harness_failed_mutation where expires_at <= %s",
+            (now,),
+        ).rowcount
+    if _table_exists(conn, "public.rsi_weak_signal"):
+        counts["expire:rsi_weak_signal"] = conn.execute(
+            "delete from rsi_weak_signal where created_at < %s",
+            (text_cut,),
+        ).rowcount
+    if _table_exists(conn, "public.assistant_prepared_compact"):
+        counts["expire:assistant_prepared_compact"] = conn.execute(
+            """
+            delete from assistant_prepared_compact c
+            where not exists (
+                    select 1 from assistant_session s
+                    where s.session_id = c.session_id and s.user_id = c.user_id
+                  )
+               or exists (
+                    select 1 from forgotten_session fs
+                    where fs.user_id = c.user_id and fs.session_id = c.session_id
+                  )
+               or exists (
+                    select 1 from memory_forget_gen g
+                    where g.user_id = c.user_id and c.forget_generation < g.gen
+                  )
+               or c.created_at < %s
+            """,
+            (text_cut,),
+        ).rowcount
+    if _table_exists(conn, "public.vision_transcript"):
+        counts["expire:vision_transcript"] = conn.execute(
+            """
+            delete from vision_transcript t
+            where t.expires_at <= %s
+               or exists (
+                    select 1 from memory_forget_gen g
+                    where g.user_id = t.user_id and t.forget_generation < g.gen
+                  )
+            """,
+            (now,),
+        ).rowcount
+    if _table_exists(conn, "public.vision_transcript_evict_epoch"):
+        counts["meta:vision_transcript_evict_epoch"] = conn.execute(
+            "delete from vision_transcript_evict_epoch where source_id <> '' and updated_at < %s",
+            (meta_cut,),
+        ).rowcount
+    return counts
+
+
 def _expire_dbos(conn: psycopg.Connection, cutoff: datetime) -> dict[str, int]:
     """Delete every workflow tree (a top-level workflow and its descendants) whose root was created
     before `cutoff` and none of whose members is still PENDING / ENQUEUED. {} when DBOS never
@@ -181,6 +252,27 @@ def run(conn: psycopg.Connection, policy: RetentionPolicy, *, now: datetime,
     return report
 
 
+def forget_bot_evidence(conn: psycopg.Connection, uid: str, sid: str,
+                        messages: list[str], quotes: list[str]) -> dict[str, int]:
+    """Delete suggestions before their triggers, detaching retained run/review records."""
+    refs = [sid, *sorted({m for m in messages if m}), *(q for q in quotes if len(q) >= 4)]
+    triggers = [r["trigger_id"] for r in fetch_all(
+        conn, "select trigger_id from bot_trigger where user_id=%s and exists "
+        "(select 1 from unnest(%s::text[]) ref where strpos(concat_ws(' ', source_key, "
+        "evidence, payload, reason, title), ref)>0) for update", (uid, refs))]
+    n = {}
+    n["bot_suggestion"] = conn.execute(
+        "delete from bot_suggestion where user_id=%s and (trigger_id=any(%s) or exists "
+        "(select 1 from unnest(%s::text[]) ref where strpos(concat_ws(' ', action, why, title), ref)>0))",
+        (uid, triggers, refs)).rowcount
+    for table in ("bot_run", "bot_goal_review"):
+        n[table] = conn.execute(
+            f"update {table} set trigger_id=null where trigger_id=any(%s)", (triggers,)).rowcount
+    n["bot_trigger"] = conn.execute(
+        "delete from bot_trigger where trigger_id=any(%s)", (triggers,)).rowcount
+    return n
+
+
 def _run(conn: psycopg.Connection, policy: RetentionPolicy, now: datetime, text_cut: datetime,
          meta_cut: datetime, signal_cut: datetime, requested_by: str) -> RetentionReport:
     rid = conn.execute("select evowiki_retention_open(%s, %s, %s, %s) as rid",
@@ -223,12 +315,18 @@ def _run(conn: psycopg.Connection, policy: RetentionPolicy, now: datetime, text_
     expired_calls = (f"select c.id from llm_call c where c.ts < %(text)s "
                      f"and c.text_expired_at is null and not ({call_gone}) "
                      f"and c.id <> all(%(kept_calls)s)")
-    note("text:requests", conn.execute(
+    deleted = conn.execute(
         f"delete from llm_request where call_id in ({expired_calls}) "
         "or call_id in (select s.call_id from agent_step s join agent_run r using (run_id) "
-        "where r.text_expired_at is not null)", args).rowcount)
+        "where r.text_expired_at is not null) returning call_id", args).fetchall()
+    note("text:requests", len(deleted))
     conn.execute("update llm_call set raw_output = '', parsed_output = null, replayable = false, "
                  f"text_expired_at = %(now)s where id in ({expired_calls})", args)
+    # A run may expire before its call. Use the cache invalidation allowed by
+    # migration 0106 without expiring that newer call's output prematurely.
+    if deleted:
+        conn.execute("update llm_call set replayable = false, refused_at = %s "
+                     "where replayable and id = any(%s)", (now, [r["call_id"] for r in deleted]))
     conn.execute(
         "update llm_attempt set raw_output = null, error_message = null, text_expired_at = %(now)s "
         "where ts < %(text)s and ts >= %(meta)s and text_expired_at is null and input_hash not in ("
@@ -249,6 +347,10 @@ def _run(conn: psycopg.Connection, policy: RetentionPolicy, now: datetime, text_
     # --- DBOS's records of finished workflows (inputs, step outputs, streams) ---
     for table, rows in _expire_dbos(conn, text_cut).items():
         note(table, rows)
+
+    # --- Auxiliary TTL / orphan tables ---
+    for step, rows in _expire_aux_tables(conn, now, text_cut, meta_cut).items():
+        note(step, rows)
 
     # --- texts nothing live points at any more ---
     # Only this step needs sink writes to wait (trace module doc): the exclusive side is taken here,

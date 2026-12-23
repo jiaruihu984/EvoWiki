@@ -1,5 +1,5 @@
 """The user's approval before an RSI change goes live (teach.approval; Bot level `ask` for
-teaching_params / rsi): track A fit patches and the layer-2 method changes (A2) wait for the
+teaching_params / rsi): track A fit patches and the layer-2 method changes wait for the
 user, approve applies once and only if nothing moved, reject closes them; `auto_undo` is
 unchanged. Memory stores, fake approvals, scripted / stubbed fits only."""
 
@@ -279,3 +279,126 @@ def test_without_approvals_nothing_is_ever_asked(oc):
     events, dom = oc
     c = _cycle(None)
     assert c.run(U, _data(events, dom), trigger="manual", now=NOW).a.startswith("accepted ")
+
+
+# ---- user_rejected FailedMutation recording ----
+
+
+def test_reject_pending_records_user_rejected_failed_mutation_for_track_a_and_a2(oc, a2_on):
+    from evowiki.store.harness_rsi_ledger import InMemoryHarnessRsiStore
+
+    # Track-A patch rejection
+    ledger = InMemoryHarnessRsiStore()
+    events, dom = oc
+    ap = FakeApprovals()
+    c = RsiCycle(
+        MemoryRsiStore(),
+        ASPECT_CONFIG_V1,
+        new_id=Ids(),
+        layer2=MemoryLayer2Store(),
+        approvals=ap,
+        rsi_ledger=ledger,
+    )
+    res = c.run(U, _data(events, dom), trigger="manual", now=NOW)
+    pid = res.a.split()[1]
+    rej_at = NOW + timedelta(hours=2)
+    c.reject_pending(U, pid, now=rej_at)
+
+    muts = ledger.list_failed_mutations(U, now=rej_at)
+    assert len(muts) == 1
+    assert muts[0].mutation_id == f"rej_{pid}"
+    assert muts[0].failed_stage == "user_rejected"
+    assert muts[0].scope.startswith("track_a:")
+    assert muts[0].created_at == rej_at
+    assert USER_REJECTED in muts[0].why
+
+    # A2 method change rejection
+    a2_on([("add evidence_weight.ask", ASK_MODEL, dict(CMP)), None])
+    q_events, q_dom = quiz_log(150)
+    a2_now = q_events[-1].ts + timedelta(minutes=1)
+    c2 = RsiCycle(
+        MemoryRsiStore(),
+        ASPECT_CONFIG_V1,
+        new_id=Ids(),
+        layer2=MemoryLayer2Store(),
+        approvals=FakeApprovals(scopes=(RSI,)),
+        rsi_ledger=ledger,
+    )
+    res2 = c2.run(U, _data(q_events, q_dom), trigger="manual", now=a2_now)
+    cid = res2.a2.split()[1]
+    c2.reject_pending(U, cid, now=a2_now + timedelta(minutes=5))
+
+    muts2 = ledger.list_failed_mutations(U, now=a2_now + timedelta(minutes=5))
+    a2_mut = next(m for m in muts2 if m.mutation_id == f"rej_{cid}")
+    assert a2_mut.failed_stage == "user_rejected"
+    assert a2_mut.scope == "method:A2"
+    assert "提问行为权重" in a2_mut.summary
+
+
+def test_reject_pending_records_harness_rejection_and_is_fail_soft(oc):
+    from evowiki.contracts.h1_rules import FailedMutation
+    from evowiki.store.harness_rsi_ledger import InMemoryHarnessRsiStore
+
+    class FakeHarness:
+        def __init__(self, also_record=None):
+            self.rejected = []
+            self._also_record = also_record
+
+        def owns(self, change_id: str) -> bool:
+            return change_id.startswith("h_")
+
+        def reject(self, user_id: str, change_id: str, *, now: datetime) -> None:
+            self.rejected.append((user_id, change_id, now))
+            if self._also_record is not None:
+                self._also_record.record_failed_mutation(
+                    user_id,
+                    FailedMutation(
+                        mutation_id=f"harness_rej_{change_id}",
+                        scope="H1.write",
+                        summary=f"Rejected {change_id}",
+                        failed_stage="user_rejected",
+                        why="already recorded by harness",
+                        created_at=now,
+                    ),
+                )
+
+    # Case 1: harness.reject does not write ledger -> cycle writes user_rejected entry
+    ledger = InMemoryHarnessRsiStore()
+    h = FakeHarness()
+    c = RsiCycle(
+        MemoryRsiStore(), ASPECT_CONFIG_V1, new_id=Ids(),
+        layer2=MemoryLayer2Store(), harness=h, rsi_ledger=ledger,
+    )
+    c.reject_pending(U, "h_c1", now=NOW)
+    assert h.rejected == [(U, "h_c1", NOW)]
+    muts = ledger.list_failed_mutations(U, now=NOW)
+    assert len(muts) == 1
+    assert muts[0].mutation_id == "rej_h_c1"
+    assert muts[0].failed_stage == "user_rejected"
+    assert muts[0].scope == "harness"
+
+    # Case 2: harness.reject already recorded at `now` -> no duplicate row written
+    ledger2 = InMemoryHarnessRsiStore()
+    h2 = FakeHarness(also_record=ledger2)
+    c2 = RsiCycle(
+        MemoryRsiStore(), ASPECT_CONFIG_V1, new_id=Ids(),
+        layer2=MemoryLayer2Store(), harness=h2, rsi_ledger=ledger2,
+    )
+    c2.reject_pending(U, "h_c2", now=NOW)
+    muts2 = ledger2.list_failed_mutations(U, now=NOW)
+    assert len(muts2) == 1
+    assert muts2[0].mutation_id == "harness_rej_h_c2"
+
+    # Case 3: broken ledger never blocks user rejection (fail-soft)
+    class BrokenLedger:
+        def record_failed_mutation(self, user_id, mutation):
+            raise RuntimeError("db unavailable")
+
+    events, dom = oc
+    c3 = RsiCycle(
+        MemoryRsiStore(), ASPECT_CONFIG_V1, new_id=Ids(),
+        layer2=MemoryLayer2Store(), approvals=FakeApprovals(), rsi_ledger=BrokenLedger(),
+    )
+    pid = c3.run(U, _data(events, dom), trigger="manual", now=NOW).a.split()[1]
+    c3.reject_pending(U, pid, now=NOW + timedelta(hours=1))
+    assert c3.store.patches(U)[0].patch.status == "rejected"

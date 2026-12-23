@@ -1,56 +1,28 @@
 import pytest
 
+from evowiki.llm import usage_control
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.prices import Price, PriceTable
-from evowiki.llm.usage import Account, NullMeter, Usage
-from evowiki.llm.usage_control import (
-    DEFAULT_PURPOSE_TIERS,
-    DEFAULT_TIERS,
-    GROUPS,
-    TIERS,
-    DefaultTiers,
-    UsageControl,
-)
+from evowiki.llm.usage import Account, ModelUnavailableError, NullMeter, Usage
+from evowiki.llm.usage_control import GROUPS, UsageControl
 
 GOOD = GatewayConfig(generator=ModelRef(provider="gen", model="g-1"),
                      verifier=ModelRef(provider="ver", model="v-1"))
-FAST = GatewayConfig(generator=ModelRef(provider="gen", model="g-fast"),
-                     verifier=ModelRef(provider="ver", model="v-fast"))
+BG = GatewayConfig(generator=ModelRef(provider="gen", model="g-bg"),
+                   verifier=ModelRef(provider="ver", model="v-bg"))
 PRICES = PriceTable({"gen:g-1": Price(1.0, 2.0), "gen:g-1-0901": Price(3.0, 3.0),
                      "gen:c-1": Price(1.0, 2.0, 0.1, 1.25)})
 
 
-class Fixed:
-    def __init__(self, tier):
-        self.tier = tier
-
-    def chosen_tier(self, account):
-        return self.tier
+def test_groups_cover_all_purpose_groups_and_tier_shell_retired():
+    assert {"page", "assistant", "planner", "vision", "curator", "diagnostic", "review", "other", "proactive", "rsi"} == set(GROUPS)
+    for retired in ("DEFAULT_TIERS", "DEFAULT_PURPOSE_TIERS", "TierSource", "DefaultTiers", "tier_for"):
+        assert not hasattr(usage_control, retired)
 
 
-def test_default_tiers_cover_every_group():
-    assert set(DEFAULT_TIERS) == set(GROUPS) and set(DEFAULT_TIERS.values()) <= set(TIERS)
-    assert DEFAULT_TIERS["page"] == DEFAULT_TIERS["assistant"] == "good"
-    assert DEFAULT_TIERS["curator"] == DEFAULT_TIERS["review"] == "fast"
-
-
-def test_without_tier_configs_every_account_uses_the_gateway_config():
+def test_without_area_defaults_or_picks_every_account_uses_the_gateway_config():
     uc = UsageControl(NullMeter(), PRICES)
     assert uc.config_for(Account(user_id="u", group="curator"), GOOD) is GOOD
-
-
-def test_tier_configs_route_by_tier():
-    uc = UsageControl(NullMeter(), PRICES, tier_configs={"fast": FAST, "good": GOOD})
-    assert uc.config_for(Account(user_id="u", group="curator"), GOOD) == FAST
-    assert uc.config_for(Account(user_id="u", group="page"), GOOD) == GOOD
-    uc = UsageControl(NullMeter(), PRICES, tier_configs={"fast": FAST, "good": GOOD},
-                      tiers=Fixed("fast"))
-    assert uc.config_for(Account(user_id="u", group="page"), GOOD) == FAST
-
-
-def test_tier_configs_must_cover_both_tiers():
-    with pytest.raises(ValueError, match="fast"):
-        UsageControl(NullMeter(), PRICES, tier_configs={"good": GOOD})
 
 
 def test_usage_of_prices_served_model_version_first_then_configured_model():
@@ -71,44 +43,16 @@ def test_usage_of_unpriced_or_unreported_has_no_cost():
         provider="gen", model="g-1", input_tokens=0, output_tokens=7, cost_usd=None)
 
 
-def test_purpose_tiers_follow_r1():
-    good = {p for p, t in DEFAULT_PURPOSE_TIERS.items() if t == "good"}
-    fast = {p for p, t in DEFAULT_PURPOSE_TIERS.items() if t == "fast"}
-    # planning / splitting purposes are not here: THINKING_PURPOSES routes them (always good)
-    assert good == set()
-    assert fast == {"sources.toc", "sources.summary", "sources.glossary",
-                    "sources.exam", "sources.exam_attach", "reading.keys"}
-
-
-def test_purpose_default_beats_group_default():
-    uc = UsageControl(NullMeter(), PRICES, tier_configs={"fast": FAST, "good": GOOD})
-    assert uc.config_for(Account(user_id="u", group="curator"), GOOD, "graph.group_naming") == GOOD
-    assert uc.config_for(Account(user_id="u", group="assistant"), GOOD, "sources.toc") == FAST
-    assert uc.config_for(Account(user_id="u", group="page"), GOOD, "goals.intake") == GOOD
-    assert uc.config_for(Account(user_id="u", group="page"), GOOD,
-                         "wiki.feedback_understand") == GOOD
-    # unlisted purpose (or none): the group default
-    assert uc.config_for(Account(user_id="u", group="curator"), GOOD, "x.other") == FAST
-    assert uc.config_for(Account(user_id="u", group="other"), GOOD, "x.other") == GOOD
-    assert uc.config_for(Account(user_id="u", group="curator"), GOOD) == FAST
-
-
-def test_user_group_choice_beats_purpose_default():
-    tiers = {"fast": FAST, "good": GOOD}
-    page = Account(user_id="u", group="page")
-    uc = UsageControl(NullMeter(), PRICES, tier_configs=tiers, tiers=Fixed("fast"))
-    assert uc.config_for(page, GOOD, "wiki.feedback_understand") == FAST
-    uc = UsageControl(NullMeter(), PRICES, tier_configs=tiers, tiers=Fixed("good"))
-    assert uc.config_for(page, GOOD, "goals.intake") == GOOD
-    uc = UsageControl(NullMeter(), PRICES, tier_configs=tiers, tiers=Fixed(None))
-    assert uc.config_for(page, GOOD, "sources.toc") == FAST
-    # planning / splitting thinks even when the user chose fast for the group
-    uc = UsageControl(NullMeter(), PRICES, tier_configs=tiers, tiers=Fixed("fast"))
-    assert uc.config_for(page, GOOD, "goals.intake") == GOOD
-
-
-def test_default_tier_source_has_no_user_choice():
-    assert DefaultTiers().chosen_tier(Account(user_id="u", group="page")) is None
+def test_area_defaults_route_strictly_by_account_group_without_magic_regrouping():
+    roled = UsageControl(NullMeter(), PRICES,
+                         area_defaults={"page": GOOD, "assistant": GOOD, "background": BG})
+    assert roled.config_for(Account(user_id="u", group="other"), GOOD, "sources.toc") == BG
+    assert roled.config_for(Account(user_id="u", group="curator"), GOOD, "assistant.compact") == BG
+    # no magic purpose == "assistant.compact" -> curator regrouping; group decides the area.
+    assert roled.config_for(Account(user_id="u", group="assistant"), GOOD, "assistant.compact") == GOOD
+    assert roled.config_for(Account(user_id="u", group="page"), GOOD, "sources.toc") == GOOD
+    with pytest.raises(ModelUnavailableError):
+        roled.config_for(Account(user_id="u", group="vision"), GOOD, "source.vision")
 
 
 def test_usage_of_prices_and_keeps_cache_tokens():
@@ -134,13 +78,10 @@ def test_usage_of_unreported_cache_counts_are_zero():
 
 
 class Picks:
-    """A TierSource + ModelSource: a fixed tier choice and model pick for every account."""
+    """A ModelSource returning a fixed model pick for every account."""
 
-    def __init__(self, model, tier=None):
-        self.model, self.tier = model, tier
-
-    def chosen_tier(self, account):
-        return self.tier
+    def __init__(self, model):
+        self.model = model
 
     def model_pick(self, account):
         return self.model, None
@@ -148,66 +89,48 @@ class Picks:
 
 CLAUDE = GatewayConfig(generator=ModelRef(provider="anthropic", model="claude-sonnet-5-5"),
                        verifier=ModelRef(provider="ver", model="v-1"))
-CLAUDE_FAST = GatewayConfig(generator=ModelRef(provider="anthropic", model="claude-haiku-4-5"),
-                            verifier=ModelRef(provider="ver", model="v-fast"))
-TIER_CONFIGS = {"fast": FAST, "good": GOOD}
 
 
-def test_a_picked_model_routes_every_group_by_its_own_tier():
-    models = {"claude": {"fast": CLAUDE_FAST, "good": CLAUDE}}
-    uc = UsageControl(NullMeter(), PRICES, tier_configs=TIER_CONFIGS, tiers=Picks("claude"),
-                      model_configs=models)
+def test_a_picked_model_uses_single_config():
+    models = {"claude": CLAUDE}
+    uc = UsageControl(NullMeter(), PRICES, tiers=Picks("claude"), model_configs=models)
     assistant = Account(user_id="u", group="assistant")
-    assert uc.config_for(assistant, GOOD) == CLAUDE                   # assistant: good tier
+    assert uc.config_for(assistant, GOOD) == CLAUDE
     assert uc.model_pick(assistant) == ("claude", None)
-    fast = UsageControl(NullMeter(), PRICES, tier_configs=TIER_CONFIGS,
-                        tiers=Picks("claude", "fast"), model_configs=models)
-    assert fast.config_for(assistant, GOOD) == CLAUDE_FAST             # the tier still applies
-    # D27: every group follows the user's pick, each at its own tier (curator: fast by default)
-    for group in ("page", "diagnostic", "review", "proactive", "rsi", "other"):
-        assert uc.model_pick(Account(user_id="u", group=group)) == ("claude", None)
-    assert uc.config_for(Account(user_id="u", group="page"), GOOD) == CLAUDE
-    assert uc.config_for(Account(user_id="u", group="curator"), GOOD) == CLAUDE_FAST
+    for group in ("page", "diagnostic", "review", "proactive", "rsi", "other", "curator"):
+        acct = Account(user_id="u", group=group)
+        assert uc.model_pick(acct) == ("claude", None)
+        assert uc.config_for(acct, GOOD) == CLAUDE
 
 
 def test_a_removed_explicit_pick_fails_closed():
-    ds = {"deepseek": {"fast": FAST, "good": GOOD}}
+    ds = {"deepseek": GOOD}
     a = Account(user_id="u", group="assistant")
-    uc = UsageControl(NullMeter(), PRICES, tier_configs=TIER_CONFIGS, tiers=Picks("claude"),
-                      model_configs=ds)
+    uc = UsageControl(NullMeter(), PRICES, tiers=Picks("claude"), model_configs=ds)
     with pytest.raises(ValueError, match="重新选择模型"):
         uc.config_for(a, GOOD)
-    # without tier configs (anthropic mode) a pick still routes; no pick = the gateway config
     assert UsageControl(NullMeter(), PRICES, tiers=Picks("deepseek"),
                         model_configs=ds).config_for(a, CLAUDE) == GOOD
     assert UsageControl(NullMeter(), PRICES, tiers=Picks(None),
                         model_configs=ds).config_for(a, CLAUDE) is CLAUDE
-    # a tier source without model_pick (DefaultTiers) is never asked for one
     assert UsageControl(NullMeter(), PRICES, model_configs=ds).config_for(a, CLAUDE) is CLAUDE
 
 
-def test_model_configs_must_cover_both_tiers():
-    with pytest.raises(ValueError, match="model_configs"):
-        UsageControl(NullMeter(), PRICES, model_configs={"claude": {"good": CLAUDE}})
-
-
-def test_without_a_pick_the_default_model_routes_by_the_users_tier():
-    models = {"claude": {"fast": CLAUDE_FAST, "good": CLAUDE}}
+def test_without_a_pick_the_default_model_uses_single_config():
+    models = {"claude": CLAUDE}
     a = Account(user_id="u", group="assistant")
-    uc = UsageControl(NullMeter(), PRICES, tiers=Picks(None, "fast"), model_configs=models,
+    uc = UsageControl(NullMeter(), PRICES, tiers=Picks(None), model_configs=models,
                       default_model="claude")
-    assert uc.model_pick(a) == ("claude", None) and uc.config_for(a, GOOD) == CLAUDE_FAST
+    assert uc.model_pick(a) == ("claude", None) and uc.config_for(a, GOOD) == CLAUDE
     with pytest.raises(ValueError, match="默认模型"):
-        UsageControl(NullMeter(), PRICES, tiers=Picks(None, "fast"), model_configs=models,
+        UsageControl(NullMeter(), PRICES, tiers=Picks(None), model_configs=models,
                      default_model="deepseek").config_for(a, GOOD)
 
 
-def test_planning_purposes_keep_the_thinking_tier_whatever_level_was_picked():
-    from evowiki.llm.usage_control import THINKING_PURPOSES
-
-    models = {"claude": {"fast": CLAUDE_FAST, "good": CLAUDE}}
-    uc = UsageControl(NullMeter(), PRICES, tiers=Picks("claude", "fast"), model_configs=models)
+def test_planning_purposes_use_picked_single_config():
+    uc = UsageControl(NullMeter(), PRICES, tiers=Picks("claude"), model_configs={"claude": CLAUDE})
     a = Account(user_id="u", group="assistant")
-    assert uc.config_for(a, GOOD, "assistant.turn") == CLAUDE_FAST
-    for purpose in THINKING_PURPOSES:
+    assert uc.config_for(a, GOOD, "assistant.turn") == CLAUDE
+    for purpose in ("goals.intake", "goals.enter", "goals.reading.unit",
+                    "goals.path", "graph.group_naming"):
         assert uc.config_for(a, GOOD, purpose) == CLAUDE

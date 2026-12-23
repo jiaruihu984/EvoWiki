@@ -1,5 +1,4 @@
-"""How a material is meant to be used when the client does not say (one 「开始」 button, user
-2026-10-21). Pure functions over sources/models.py rows; the word lists are guesses about wording,
+"""How a material is meant to be used when the client does not say (one 「开始」 button, user). Pure functions over sources/models.py rows; the word lists are guesses about wording,
 not content guardrails."""
 
 import re
@@ -34,7 +33,7 @@ QUESTION_LINE = re.compile(r"^\s*(?:(?i:question|problem|exercise)\s+\d+\b|\d+[.
 
 
 def guess_text_use(goal: str) -> Literal["reference", "follow", "understand"] | None:
-    """The use the goal text states plainly (spec 2026-10-28 §2.5): understand (UNDERSTAND_TEXT),
+    """The use the goal text states plainly: understand (UNDERSTAND_TEXT),
     reference (REFERENCE_TEXT), follow (FOLLOW_TEXT), checked in that order; None for a blank goal
     or other wording (the assistant, which reads the sentence anyway, names the use — no keyword
     guess beyond these)."""

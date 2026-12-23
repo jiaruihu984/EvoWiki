@@ -1,4 +1,4 @@
-"""L2 code patches in Postgres (migration 0069, design 2026-10-22 §5.3). The only writer of
+"""L2 code patches in Postgres (migration 0069). The only writer of
 forge_patch / forge_live_event / forge_live_request. Plain functions over a connection; the caller
 owns the transaction. forge_live_event is append-only (trigger)."""
 

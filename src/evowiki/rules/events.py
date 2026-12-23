@@ -16,7 +16,7 @@ DecisionVia = Literal["ui", "chat", "ledger_undo", "ledger_reject", "profile"]
 
 
 class RuleDecided(_M):
-    """A user's decision on a teaching rule (rule provenance contract §1.2). Only user actions write
+    """A user's decision on a teaching rule (rule provenance contract). Only user actions write
     it; RSI's own rollbacks and gate refusals never do. `rule_id` stays after the rule is gone;
     `rule_rev` is the content version decided on; `text_key` = `teach.textsim.normalize(text)`;
     `scope` / `domain` bound the decision (one rejection never becomes a ban on a whole topic).

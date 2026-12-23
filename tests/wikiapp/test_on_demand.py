@@ -1,5 +1,4 @@
-"""On-demand decomposition, stage 1 (spec 2026-10-28-on-demand-decomposition-design §2.2–2.4,
-§6 第 1 阶段): entering a node splits it one level or shows its parts and plans nothing; parts
+"""On-demand decomposition, stage 1 (第 1 阶段): entering a node splits it one level or shows its parts and plans nothing; parts
 that are not atomic are entered again (any depth); an invalid split is asked once more, then
 fails and the node stays unexpanded; opening a point diagnoses only it (and its unlearned
 prerequisites) when K has no evidence, and its path hangs on that point; 继续拆细 (the same
@@ -18,7 +17,9 @@ from evowiki.goals.split_check import Part, check_split
 from evowiki.nodes.model import NodeRec, Relation
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import ConceptName, ConceptsNamed, GoalMapSaved, WikiEvent
-from evowiki.wikiapp.goal import create_goal_from_blocks, enter_region, stop_draft
+from evowiki.wikiapp.goal.blocks import create_goal_from_blocks
+from evowiki.wikiapp.goal.lifecycle import stop_draft
+from evowiki.wikiapp.goal.planning import enter_region
 from evowiki.wikiapp.graph_sync import graph_events
 from evowiki.wikiapp.maps import map_out
 from evowiki.wikiapp.node_split import split_node
@@ -211,12 +212,13 @@ def test_split_marks_not_atomic_writes_only_its_own_map_and_leaves_k_alone(env):
             if isinstance(e.body, GoalMapSaved)] == [map_id]
     kv0, kv1 = before.kview(NOW), repo.load("u1").kview(NOW)
     assert all(kv1.cell(f"c3.{x.value}") == kv0.cell(f"c3.{x.value}") for x in kv0.aspects("c3"))
-    # the other goal does not take these parts: its first entry splits the node itself (one call)
+    # the other goal does not take these parts: its first entry splits the node itself (one call,
+    # and one for whether its parts are the ones that goal already made)
     calls = s.calls()
     assert enter_kind(st, st.maps["map-other"], st.maps["map-other"].node("c3")) == "children"
     s.push(INTAKE, parts(("换水时机", True), ("换水水量", True)))
     enter(env, "map-other", "c3")
-    assert s.calls() == calls + 1
+    assert s.calls() == calls + 2
     theirs = {n.id for n in state(env).maps["map-other"].children("c3")}
     assert len(theirs) == 2 and not theirs & {a, b}
 
@@ -296,7 +298,7 @@ def test_an_older_concept_name_event_without_atomic_replays_unchanged(env):
 
 
 def test_an_atomic_block_is_opened_to_learn_and_never_split(env):
-    """User ruling 2026-10-28 (Q11): atomic is the content's call at any level — a block that
+    """ (Q11): atomic is the content's call at any level — a block that
     is one thing to learn (「学贝叶斯公式」) is learned when opened, with no split call."""
     repo, s, ids = env
     blocks = (Block(name="条件概率", covers=("条件概率",), atomic=True),

@@ -1,4 +1,4 @@
-"""Page layer, lazy and fold-never-cut (plan rev 3.1 Phase 3; Phase 1 「这部分我懂」). Every
+"""Page layer, lazy and fold-never-cut (「这部分我懂」). Every
 function here is 0 LLM calls. K up → a recap / explain / compare section whose cells are all known
 folds (only its recall cue shows; the text stays). A folded section with a shaky / gap cell
 unfolds. Sections the user folded or unfolded by hand (`fold_locked`) and locked ones (`pinned`) are
@@ -42,6 +42,25 @@ class ConflictRef(BaseModel):
     cell: str | None = None
 
 
+class LectureBeat(BaseModel):
+    """One step of 讲课: what the teacher says, what goes on the board with it (Markdown; the page's own
+    figures, tables, formulas and code as the page writes them), the few words on the board pointed at."""
+
+    model_config = ConfigDict(frozen=True)
+
+    section: str
+    say: str
+    board: str = ""
+    point: str = ""
+
+
+class Lecture(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    text_version: str                    # `wikiapp.lecture.text_version` of the text it was written from
+    beats: tuple[LectureBeat, ...]
+
+
 class Page(BaseModel):
     """One page as kept in V: outline, per-section display state, written text, and the K bands
     the page was last brought up to date against. `unresolved_conflicts`: the conflict messages a
@@ -57,6 +76,7 @@ class Page(BaseModel):
     snapshot: dict[str, Band] = Field(default_factory=dict)
     unresolved_conflicts: tuple[str, ...] = ()
     conflicts: tuple[ConflictRef, ...] = ()
+    lecture: Lecture | None = None
 
     def state(self, sid: str) -> SectionState:
         return self.states.get(sid, SectionState(section_id=sid))
@@ -152,7 +172,7 @@ def keep_locked(old: Page | None, new: Page) -> Page:
 def collapse_page(outline: PageOutline, states: Mapping[str, SectionState],
                   k: KView) -> FoldResult:
     """Reference card: every foldable section folded, unless the user locked its fold state or
-    one of its cells is 模糊 / 不会 (WEAK) — a forgotten section stays open (user ruling 2)."""
+    one of its cells is 模糊 / 不会 (WEAK) — a forgotten section stays open."""
     out = states_for(outline, states)
     folded: list[str] = []
     for s in outline.sections:

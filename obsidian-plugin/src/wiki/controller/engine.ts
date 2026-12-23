@@ -7,7 +7,6 @@ import { WIKI_COPY } from "../copy";
 import { PROMPT_COPY } from "../prompt-copy";
 import { errorText } from "../format";
 import { ENGINE_COPY } from "../engine-copy";
-import { conflictViews } from "../memory-conflicts";
 import { rsiErrorText, undoneNotice } from "../rsi-changes";
 import type { PromptStepOut } from "../schema";
 import type { ResultNote, WikiState } from "../state";
@@ -15,23 +14,41 @@ import { refreshText, bad } from "./helpers";
 import type { WikiCore } from "./core";
 import type { Reads } from "./reads";
 
-/** The Bot's and 资料's parts of 个性化, and the materials drafts (the facade wires them). */
-export interface EngineHooks {
+/** The Bot's, 资料's, and memory's parts of 个性化, and the materials drafts (the facade wires them). */
+interface EngineHooks {
   botLoadEngine(): Promise<void>;
   botLoadActions(): Promise<void>;
   sourcesLoad(): Promise<void>;
+  memoryLoad(): Promise<void>;
   reviseRow(id: string): { pageId: string | null } | null;
   reviseDecide(actionId: string, op: "approve" | "reject" | "undo"): Promise<void>;
 }
 
-export type SettingSection = "engine" | "prompts" | "rsiSwitch" | "botSettings";
+export type SettingSection =
+  | "engine"
+  | "prompts"
+  | "rsiSwitch"
+  | "rsiInboxPref"
+  | "botSettings";
+
+const LAB_404_SECTIONS = new Set<Exclude<SettingSection, "botSettings">>([
+  "rsiSwitch",
+  "rsiInboxPref",
+]);
 
 export class Engine {
   constructor(private readonly core: WikiCore, private readonly reads: Reads, private readonly h: EngineHooks) {}
 
   /** Bumped by every 个性化 read: an older read's answer is dropped. */
-  private engineSeq = 0;
-  private settingSeq = { engine: 0, prompts: 0, rsiSwitch: 0 };
+  private settingSeq = {
+    engine: 0,
+    prompts: 0,
+    rsiSwitch: 0,
+    rsiInboxPref: 0,
+  };
+  private rsiSwitchWriteSeq = 0;
+  private rsiInboxWriteSeq = 0;
+  private readonly promptStepSeq = new Map<string, number>();
 
   /** Read only the setting being opened or retried. Concurrent reads of other sections finish independently. */
   async loadSetting(section: Exclude<SettingSection, "botSettings">, keepLoaded = false): Promise<void> {
@@ -50,83 +67,40 @@ export class Engine {
           case "engine": return { engine: { kind: "ready", value: await api.engine() } };
           case "prompts": return { prompts: { kind: "ready", value: await api.prompts() } };
           case "rsiSwitch": return { rsiSwitch: { kind: "ready", value: (await api.rsiSwitch()).on } };
+          case "rsiInboxPref": return { rsiInboxPref: { kind: "ready", value: await api.rsiInboxPreferences() } };
         }
       });
       if (live()) this.core.set(patch);
     } catch (e) {
-      if (live() && this.core.state[section].kind !== "ready") this.core.set({ [section]: { kind: "error", message: errorText(e) } });
+      if (!live()) return;
+      if (e instanceof ApiError && e.status === 404 && LAB_404_SECTIONS.has(section)) {
+        this.core.set({ [section]: { kind: "unavailable" } });
+      } else if (this.core.state[section].kind !== "ready") {
+        this.core.set({ [section]: { kind: "error", message: errorText(e) } });
+      }
     }
   }
 
   /**
-   * 个性化: GET /wiki/engine (prompts + θ_infer) and GET /wiki/teach/spec (the preferences), reads only (no LLM), in
-   * parallel and each failing on its own. Run when the tab is shown and by its 重试 links. What is not shown yet goes to
-   * loading then the value or the error; what is shown stays while it is re-read and stays when the re-read fails.
-   * Unconfigured: nothing is sent, both say so.
+   * 个性化: GET /wiki/engine, prompts, rsiSwitch, rsiInboxPref, memory files, Bot, and sources in parallel.
+   * Unconfigured: nothing is sent.
    */
   async loadEngine(): Promise<void> {
     if (this.core.disposed) return;
     if (!this.core.deps.configured()) {
       const error = { kind: "error" as const, message: WIKI_COPY.needsSettings };
-      this.core.set({ engine: error, prefs: error, prompts: error, conflicts: error });
+      this.core.set({ engine: error, prompts: error, memory: error });
       return;
     }
-    const seq = ++this.engineSeq;
-    if (this.core.state.prefs.kind !== "ready") this.core.set({ prefs: { kind: "loading" } });
-    const live = (): boolean => !this.core.disposed && seq === this.engineSeq;
-    const rules = async (): Promise<void> => {
-      try {
-        const spec = await this.core.call(() => this.core.deps.api.teachSpec());
-        if (live()) this.core.set({ prefs: { kind: "ready", value: spec } });
-      } catch (e) {
-        if (!live()) return;
-        const error = { kind: "error" as const, message: errorText(e) };
-        if (this.core.state.prefs.kind !== "ready") this.core.set({ prefs: error });
-      }
-    };
-    await Promise.all([this.loadSetting("engine", true), rules(), this.loadSetting("prompts", true), this.loadSetting("rsiSwitch", true),
-      this.loadConflicts(live), this.h.botLoadEngine(), this.h.sourcesLoad()]);
-  }
-
-  /**
-   * 待确认的记忆: GET MEMORY_CONFLICTS_PATH with the tab (no LLM). Each read replaces the card (处理 settles groups in
-   * the chat; coming back to the tab shows what is left); a failed read shows the card's 重试 line only while none is shown.
-   */
-  private async loadConflicts(live: () => boolean = () => !this.core.disposed): Promise<void> {
-    try {
-      const groups = await this.core.call(() => this.core.deps.api.memoryConflicts());
-      if (live()) this.core.set({ conflicts: { kind: "ready", value: conflictViews(groups, new Date()) } });
-    } catch (e) {
-      if (live() && this.core.state.conflicts.kind !== "ready") this.core.set({ conflicts: { kind: "error", message: errorText(e) } });
-    }
-  }
-
-  /** A chat card settled or reopened a group (its ledger row moved): the card and 个性化's red count follow, no 加载中 between. */
-  rereadConflicts(): Promise<void> {
-    if (this.core.disposed || !this.core.deps.configured()) return Promise.resolve();
-    return this.loadConflicts();
-  }
-
-  /** The card's 重试. */
-  reloadConflicts(): Promise<void> {
-    if (this.core.disposed || !this.core.deps.configured()) return Promise.resolve();
-    this.core.set({ conflicts: { kind: "loading" } });
-    return this.loadConflicts();
-  }
-
-  /**
-   * 个性化's red count needs the preferences waiting for confirmation before the tab is first shown: one read of the spec
-   * with 今天's (no LLM). A failure is kept only while nothing is shown (the tab reads it again when opened).
-   */
-  async loadPrefs(): Promise<void> {
-    if (this.core.disposed || !this.core.deps.configured()) return;
-    try {
-      const spec = await this.core.call(() => this.core.deps.api.teachSpec());
-      if (!this.core.disposed) this.core.set({ prefs: { kind: "ready", value: spec } });
-    } catch (e) {
-      if (!this.core.disposed && this.core.state.prefs.kind !== "ready") this.core.set({ prefs: { kind: "error", message: errorText(e) } });
-    }
-    await this.loadConflicts();
+    await Promise.all([
+      this.loadSetting("engine", true),
+      this.loadSetting("prompts", true),
+      this.loadSetting("rsiSwitch", true),
+      this.loadSetting("rsiInboxPref", true),
+      this.h.memoryLoad(),
+      this.h.botLoadEngine(),
+      this.h.sourcesLoad(),
+    ]);
   }
 
   /** A failed save's notice: a 422 says its own plain reason (its list of messages joined), anything else the usual line. */
@@ -154,10 +128,14 @@ export class Engine {
     if (this.core.disposed) return false;
     const blocked = this.core.blocked();
     if (blocked) { this.core.deps.notice?.(blocked); return false; }
+    const stepSeq = (this.promptStepSeq.get(step) ?? 0) + 1;
+    this.promptStepSeq.set(step, stepSeq);
+    this.settingSeq.prompts++;
     try {
       const out = await this.core.call(() => this.core.deps.api.putPrompt(step, text));
       if (this.core.disposed) return false;
-      this.setPromptStep(out);
+      this.settingSeq.prompts++;
+      if (this.promptStepSeq.get(step) === stepSeq) this.setPromptStep(out);
       this.core.deps.notice?.(PROMPT_COPY.saved);
       this.rereadChanges();
       return true;
@@ -172,10 +150,14 @@ export class Engine {
     if (this.core.disposed) return null;
     const blocked = this.core.blocked();
     if (blocked) { this.core.deps.notice?.(blocked); return null; }
+    const stepSeq = (this.promptStepSeq.get(step) ?? 0) + 1;
+    this.promptStepSeq.set(step, stepSeq);
+    this.settingSeq.prompts++;
     try {
       const out = await this.core.call(() => this.core.deps.api.resetPrompt(step));
       if (this.core.disposed) return null;
-      this.setPromptStep(out);
+      this.settingSeq.prompts++;
+      if (this.promptStepSeq.get(step) === stepSeq) this.setPromptStep(out);
       this.core.deps.notice?.(PROMPT_COPY.resetDone);
       this.rereadChanges();
       return out.text;
@@ -189,14 +171,78 @@ export class Engine {
 
   /** 设置 · 自动改进: the switch shows only what the server answered (a refused write leaves it as it was, with the notice). */
   async setRsiSwitch(on: boolean): Promise<void> {
-    if (this.core.disposed) return;
+    if (this.core.disposed || this.core.state.rsiSwitch.kind === "unavailable") return;
+    const writeSeq = ++this.rsiSwitchWriteSeq;
+    this.settingSeq.rsiSwitch++;
     try {
       const out = await this.core.call(() => this.core.deps.api.putRsiSwitch(on));
+      if (this.core.disposed || writeSeq !== this.rsiSwitchWriteSeq) return;
+      this.settingSeq.rsiSwitch++;
       this.core.set({ rsiSwitch: { kind: "ready", value: out.on } });
     } catch (e) {
+      if (this.core.disposed || writeSeq !== this.rsiSwitchWriteSeq) return;
+      this.settingSeq.rsiSwitch++;
+      if (e instanceof ApiError && e.status === 404) {
+        this.core.set({ rsiSwitch: { kind: "unavailable" } });
+        return;
+      }
       const missing = e instanceof ApiError && e.code === "rsi_setup_incomplete";
       this.core.deps.notice?.(missing ? ENGINE_COPY.rsiSetupIncomplete : errorText(e));
       this.core.set({ rsiSwitch: { ...this.core.state.rsiSwitch } });
+    }
+  }
+
+  /** 设置 · 静默收件箱: permanently mute a failure_class via POST /wiki/rsi/inbox/mute. */
+  async muteRsiFailureClass(failureClass: string): Promise<boolean> {
+    const clean = failureClass.trim();
+    if (!clean || this.core.disposed || this.core.deps.demo || this.core.state.rsiInboxPref.kind === "unavailable") return false;
+    const blocked = this.core.blocked();
+    if (blocked) { this.core.deps.notice?.(blocked); return false; }
+    const writeSeq = ++this.rsiInboxWriteSeq;
+    this.settingSeq.rsiInboxPref++;
+    try {
+      const out = await this.core.call(() => this.core.deps.api.muteRsiFailureClass(clean));
+      if (this.core.disposed || writeSeq !== this.rsiInboxWriteSeq) return false;
+      this.settingSeq.rsiInboxPref++;
+      this.core.set({ rsiInboxPref: { kind: "ready", value: out } });
+      this.core.deps.notice?.(ENGINE_COPY.rsiInboxMutedNotice(clean));
+      return true;
+    } catch (e) {
+      if (this.core.disposed || writeSeq !== this.rsiInboxWriteSeq) return false;
+      this.settingSeq.rsiInboxPref++;
+      if (e instanceof ApiError && e.status === 404) {
+        this.core.set({ rsiInboxPref: { kind: "unavailable" } });
+        return false;
+      }
+      this.core.deps.notice?.(errorText(e));
+      return false;
+    }
+  }
+
+  /** 设置 · 静默收件箱: remove a failure_class from permanent mute via DELETE /wiki/rsi/inbox/mute/{failure_class}. */
+  async unmuteRsiFailureClass(failureClass: string): Promise<boolean> {
+    const clean = failureClass.trim();
+    if (!clean || this.core.disposed || this.core.deps.demo || this.core.state.rsiInboxPref.kind === "unavailable") return false;
+    const blocked = this.core.blocked();
+    if (blocked) { this.core.deps.notice?.(blocked); return false; }
+    const writeSeq = ++this.rsiInboxWriteSeq;
+    this.settingSeq.rsiInboxPref++;
+    try {
+      const out = await this.core.call(() => this.core.deps.api.unmuteRsiFailureClass(clean));
+      if (this.core.disposed || writeSeq !== this.rsiInboxWriteSeq) return false;
+      this.settingSeq.rsiInboxPref++;
+      this.core.set({ rsiInboxPref: { kind: "ready", value: out } });
+      this.core.deps.notice?.(ENGINE_COPY.rsiInboxUnmutedNotice(clean));
+      return true;
+    } catch (e) {
+      if (this.core.disposed || writeSeq !== this.rsiInboxWriteSeq) return false;
+      this.settingSeq.rsiInboxPref++;
+      if (e instanceof ApiError && e.status === 404) {
+        this.core.set({ rsiInboxPref: { kind: "unavailable" } });
+        return false;
+      }
+      this.core.deps.notice?.(errorText(e));
+      return false;
     }
   }
 
@@ -265,8 +311,7 @@ export class Engine {
     if (this.core.disposed) return;
     if (busy) { /* said in a notice: nothing stays on the row */ } else if (note === null) {
       this.core.deps.notice?.(done);
-      this.core.deps.profileChanged?.();
-      // A decided change may change the preferences and the θ_infer rows: re-read them once they were read.
+      // A decided change may change the θ_infer rows: re-read them once they were read.
       if (this.core.state.engine.kind !== "idle") void this.loadEngine();
     } else {
       this.core.set({ rsiNote: { patchId, note } });

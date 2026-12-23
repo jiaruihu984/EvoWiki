@@ -1,0 +1,137 @@
+body .ew .ew-elapsed{font-variant-numeric:tabular-nums}
+
+/* chat attachments: only what the demo has no markup for (the real thumbnail, and [hidden] beating display:grid and the
+   EXACT block's input reset, which would show the hidden file input as Chromium's own file button). */
+body .ew .ew-asst .ew-clip[hidden],body .ew .ew-asst .ew-cwait[hidden],body .ew .ew-asst input[type="file"][hidden]{display:none}
+body .ew .ew-att .ew-th{overflow:hidden}
+body .ew .ew-att .ew-th img{width:100%;height:100%;object-fit:cover;display:block}
+/* T2 notices: ew-notice.ts puts one div.ew.ew-layer on document.body; the layer itself draws no box (the .ew background
+   would cover the window), its .ew-notices child is position:fixed / z-index:60 per the EXACT block. */
+body .ew.ew-layer{display:contents}
+/* ===== /T2 ===== */
+/* ===== T7 assistant ===== */
+/* The old standalone 陪读助手 view: its .ew wrapper fills the view so the .ew-asst grid (height:100%) has a height. */
+body .ew.ew-asst-host{height:100%}
+/* A finished answer is Obsidian-rendered Markdown inside .ew-answer. The wrapper is transparent, so its blocks are the
+   .ew-amsg's own flex children (gap 8), and each block looks like the demo's `.amsg p`: margin 0, 14px/1.7. */
+body .ew .ew-amsg .ew-answer{display:contents}
+body .ew .ew-amsg .ew-answer>*{margin:0;font-size:14px;line-height:1.7}
+/* a preference the assistant recorded: one quiet line 记下了：… · 撤销 (action-card.ts buildNoteLine) */
+body .ew .ew-noteline{font-size:12.5px;line-height:1.6;color:var(--tx-2);margin:2px 0}
+body .ew .ew-noteline .ew-btn.ew-link{display:inline;padding:0;margin-left:8px;font-size:12.5px;color:var(--tx-3)}
+body .ew .ew-noteline .ew-btn.ew-link:hover{color:var(--tx-1)}
+body .ew .ew-noteline.ew-done .ew-nt{color:var(--tx-3)}
+/* 删除对话's checkboxes: Obsidian's own input[type=checkbox]:checked::after (absolute, a masked white tick) would cover the
+   demo's border-drawn tick; only the demo's rule stays. */
+body .ew .ew-fg-item input:checked::after{position:static;inset:auto;-webkit-mask-image:none;mask-image:none;background:none}
+/* ===== /T7 ===== */
+/* ===== note: a wiki note (cssclasses evowiki-page) = app.js renderNote. Obsidian draws the note, so the demo's
+.note rules are re-created on Obsidian's DOM here (values verbatim from shell.html); plugin-drawn parts sit in
+.ew.ew-inline wrappers and use the EXACT block directly. ===== */
+body .ew.ew-inline{display:contents}
+/* A rendered quiz is a card, not a source-code editor: keep Obsidian's hover frame off it. */
+.markdown-source-view.mod-cm6 .cm-embed-block:has(.evowiki-check){--embed-block-shadow-hover:none}
+/* .note: max-width 680px is its content box (content-box sizing) + 24px side padding, centred, padding 28px top / 80px bottom, text font 16px/1.9 */
+.markdown-preview-view.evowiki-page,.markdown-source-view.is-live-preview.evowiki-page{--file-line-width:680px;--p-spacing:12px;--heading-spacing:30px;--font-text-size:16px;--line-height-normal:1.9;--h2-size:20px;--h2-weight:700;--h2-line-height:1.9;--h2-font:var(--font-ui);--h2-color:var(--tx-1);--h2-letter-spacing:normal;--h2-variant:normal;--h2-style:normal;background:var(--bg-0);color:var(--tx-1)}
+.markdown-preview-view.evowiki-page{font-family:var(--font-text);font-size:16px;line-height:1.9;padding:0 24px}
+.markdown-preview-view.evowiki-page .markdown-preview-sizer{max-width:680px;width:100%;margin:0 auto;padding-top:28px;padding-bottom:80px!important}
+.markdown-source-view.is-live-preview.evowiki-page .cm-content{font-family:var(--font-text);font-size:16px;line-height:1.9}
+.markdown-preview-view.evowiki-page p{margin:12px 0}
+/* .note h2: ui font 20px, bold, margin 30px 0 6px, a flex row (gap 8) so the ⋯ button sits at the right end */
+.markdown-preview-view.evowiki-page h2{font-family:var(--font-ui);font-size:20px;font-weight:700;line-height:1.9;letter-spacing:normal;font-variant:normal;color:var(--tx-1);margin:30px 0 6px;display:flex;align-items:center;gap:8px;position:relative}
+/* No heading fold arrows, collapse indicators or anchors; no inline title and no properties (the header replaces them). */
+.markdown-preview-view.evowiki-page .heading-collapse-indicator,.markdown-preview-view.evowiki-page .collapse-indicator,.is-live-preview.evowiki-page .cm-fold-indicator,.markdown-preview-view.evowiki-page .heading-anchor,
+.markdown-preview-view.evowiki-page .inline-title,.markdown-preview-view.evowiki-page .metadata-container,
+.is-live-preview.evowiki-page .inline-title,.is-live-preview.evowiki-page .metadata-container{display:none}
+/* Source mode is unchanged: no drawn header there (the editor sizer is shared by both editing modes). */
+.markdown-source-view:not(.is-live-preview) .evowiki-note-header{display:none}
+.markdown-preview-view.evowiki-page .mod-header{margin:0;padding:0}
+/* .note code (inline only) and a.inl (Obsidian's internal / external links) */
+.markdown-preview-view.evowiki-page :not(pre)>code,.markdown-source-view.is-live-preview.evowiki-page .cm-inline-code{font-family:var(--font-mono);font-size:.86em;background:var(--bg-1);padding:1px 5px;border-radius:4px;color:inherit}
+.markdown-preview-view.evowiki-page a.internal-link,.markdown-preview-view.evowiki-page a.external-link{color:var(--accent);text-decoration:none;border-bottom:1px solid currentColor;cursor:pointer;background-image:none;padding-inline-end:0}
+/* A page link (`[text](#p:<id>)`, note-links.ts) in Live Preview: the marked link text gets the same a.inl look; Obsidian's
+   own link spans around or inside it (.cm-link / .cm-underline) add no colour or underline of their own. */
+.markdown-source-view.is-live-preview.evowiki-page .evowiki-page-link{color:var(--accent);text-decoration:none;border-bottom:1px solid currentColor;cursor:pointer}
+.markdown-source-view.is-live-preview.evowiki-page .evowiki-page-link :is(.cm-link,.cm-underline),
+.markdown-source-view.is-live-preview.evowiki-page :is(.cm-link,.cm-underline):has(.evowiki-page-link){color:inherit;text-decoration:none}
+/* The header (note-page/header.ts): .note h1 (the dl is .ew-meta from the EXACT block) */
+.evowiki-page .evowiki-note-header h1{font-family:var(--font-ui);font-size:28px;line-height:1.3;margin:0 0 10px;font-weight:700;color:var(--tx-1);letter-spacing:normal;font-variant:normal}
+/* Section heading parts (section-menu.ts): they inherit the heading's font as in app.js; .note h2 .tag / .pin / .more */
+.evowiki-page h2>.ew.ew-inline,.evowiki-page .HyperMD-header-2 .ew.ew-inline{font:inherit;color:inherit}
+.evowiki-page h2 .ew-tag,.evowiki-page .HyperMD-header-2 .ew-tag{font-size:11.5px;font-weight:500;color:var(--accent);border:1px solid var(--accent);border-radius:999px;padding:0 8px}
+.evowiki-page h2 .ew-pin,.evowiki-page .HyperMD-header-2 .ew-pin{font-size:11.5px;font-weight:500;color:var(--tx-3);white-space:nowrap}
+.evowiki-page h2 .ew-more,.evowiki-page .HyperMD-header-2 .ew-more{margin-left:auto;opacity:0;border:0;background:none;color:var(--tx-3);cursor:pointer;border-radius:5px;padding:0 6px;font-size:18px;line-height:1}
+.evowiki-page .HyperMD-header-2 .ew-tag,.evowiki-page .HyperMD-header-2 .ew-pin,.evowiki-page .HyperMD-header-2 .ew-writing{margin-left:8px}
+.evowiki-page .HyperMD-header-2{position:relative;padding-right:30px!important}
+.evowiki-page .HyperMD-header-2 .ew-more{position:absolute;right:0;bottom:.55em;margin:0}
+.evowiki-page h2 .ew-more:hover,.evowiki-page .HyperMD-header-2 .ew-more:hover{background:var(--bg-2)}
+/* .note section:hover h2 .more — Obsidian has no section element: the heading's block, or any later block up to the next
+   heading block (Reading view: .el-h2 blocks; Live Preview: .HyperMD-header-2 lines), is hovered. */
+.evowiki-page h2 .ew-more:focus-visible,.evowiki-page h2 .ew-more[aria-expanded="true"],
+.evowiki-page .HyperMD-header-2 .ew-more:focus-visible,.evowiki-page .HyperMD-header-2 .ew-more[aria-expanded="true"],
+.markdown-preview-view.evowiki-page div:has(>h2):hover .ew-more,
+.markdown-preview-view.evowiki-page .el-h2:has(~ div:hover):not(:has(~ .el-h2:hover)):not(:has(~ .el-h2 ~ div:hover)) .ew-more,
+.markdown-source-view.is-live-preview.evowiki-page .HyperMD-header-2:hover .ew-more,
+.markdown-source-view.is-live-preview.evowiki-page .HyperMD-header-2:has(~ :hover):not(:has(~ .HyperMD-header-2:hover)):not(:has(~ .HyperMD-header-2 ~ :hover)) .ew-more{opacity:1}
+/* 已掌握 (`[!evowiki-known]` callouts) = .known details: ▸/▾ in tx-3, the .lbl pill, the title in tx-2, .full in text font */
+.evowiki-page .callout[data-callout="evowiki-known"]{background:var(--callout);border:0;border-radius:8px;padding:2px 14px;margin:14px 0;font-family:var(--font-ui);font-size:14px;line-height:1.9;color:var(--tx-1);mix-blend-mode:normal;box-shadow:none}
+.evowiki-page .callout[data-callout="evowiki-known"] .callout-title{padding:6px 0;color:var(--tx-2);display:flex;gap:8px;align-items:baseline;cursor:pointer;font-size:inherit;font-weight:normal;line-height:inherit}
+.evowiki-page .callout[data-callout="evowiki-known"] .callout-title::before{content:"▾";color:var(--tx-3);order:-2}
+.evowiki-page .callout[data-callout="evowiki-known"].is-collapsed .callout-title::before{content:"▸"}
+.evowiki-page .callout[data-callout="evowiki-known"] .callout-title::after{content:var(--ew-lbl-known,"");order:-1;font-size:11.5px;color:var(--known);border:1px solid currentColor;border-radius:999px;padding:0 7px;white-space:nowrap}
+.evowiki-page .callout[data-callout="evowiki-known"] .callout-icon,.evowiki-page .callout[data-callout="evowiki-known"] .callout-fold{display:none}
+.evowiki-page .callout[data-callout="evowiki-known"] .callout-title-inner{font-weight:normal;color:var(--tx-2)}
+.evowiki-page .callout[data-callout="evowiki-known"] .evowiki-known-parts{margin-left:auto;display:flex}
+.evowiki-page .callout[data-callout="evowiki-known"] .ew-more{opacity:0;border:0;background:none;color:var(--tx-3);cursor:pointer;border-radius:5px;padding:0 6px;font-size:18px;line-height:1}
+.evowiki-page .callout[data-callout="evowiki-known"] .ew-more:hover{background:var(--bg-2)}
+.evowiki-page .callout[data-callout="evowiki-known"]:hover .ew-more,.evowiki-page .callout[data-callout="evowiki-known"] .ew-more:focus-visible,.evowiki-page .callout[data-callout="evowiki-known"] .ew-more[aria-expanded="true"]{opacity:1}
+.evowiki-page .callout[data-callout="evowiki-known"] .callout-content{font-family:var(--font-text);font-size:15px;padding:0 0 8px;background:none}
+/* Interactive blocks (embedded-html, evoui) in a wiki note: the .ix box; the iframe takes the full width, no border of its own. */
+.evowiki-page .evowiki-embed,.evowiki-page .evowiki-evoui{font-family:var(--font-ui);border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin:18px 0;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.6}
+/* A narrow note (a side pane, a phone): the box gives up its side padding and reaches into the note's margin, so a component laid out for 375 px is not squeezed to ~200 px in a 280 px pane (test/e2e/test_components.py). Percentages are of the note's width. */
+.evowiki-page .evowiki-embed,.evowiki-page .evowiki-evoui{padding-inline:clamp(4px,calc((100% - 232px) * .15 + 4px),16px);margin-inline:clamp(-20px,calc((100% - 300px) * .5),0px)}
+.evowiki-page .evowiki-embed-title{margin:0;font-size:inherit;font-weight:650;color:var(--tx-1)}
+.evowiki-page .evowiki-embed-frame{width:100%;border:0;border-radius:0}
+.evowiki-page .evowiki-evoui .evoui{border:0;border-radius:0;padding:0;background:none}
+/* 我的笔记's hint line = .mynotes .hint (ui 13px tx-3, right under the heading) */
+.evowiki-mine-hint{font-family:var(--font-ui);font-size:13px;color:var(--tx-3)}
+.markdown-preview-view.evowiki-page p:has(>.evowiki-mine-hint:only-child){margin:0;font-family:var(--font-ui);font-size:13px}
+/* Live Preview widget hosts (CodeMirror needs an element of its own; the drawn DOM inside is the same as Reading view). */
+.evowiki-end-widget,.evowiki-topline-widget{display:block}
+.evowiki-heading-host{display:inline}
+.evowiki-note-header,.evowiki-end-host,.evowiki-exam-host,.evowiki-topline-host,.evowiki-heading-parts,.evowiki-menu-layer{display:contents}
+/* fixture/math: a math line in a wiki note (`<span class="ew-math">…</span>`, the demo fixture's pages) = the demo's
+   `.note .math`, values verbatim; --tx-1 comes from the `.ew,.evowiki-page` token block. */
+.evowiki-page .ew-math{font-family:var(--font-mono);font-size:.95em;display:block;text-align:center;margin:10px 0;color:var(--tx-1)}
+/* ===== /T10 ===== */
+/* ===== fixes: differences found side by side in real Obsidian ===== */
+/* Plugin-drawn parts inside a note inherit the note's text (app.js draws them inside .note, not under the .ew body font). */
+body .evowiki-page .ew.ew-inline{font:inherit;color:inherit;background:none}
+/* The `%% evowiki:start %%` comment line leaves an empty first line (a <br>) in the paragraph right after it. */
+.markdown-preview-view.evowiki-page:not(.evowiki-lecture-stage) p>br:first-child{display:none}
+/* The demo has no view header (back / forward / breadcrumb row) above a wiki note or EvoWiki's own tabs. */
+.workspace-leaf-content:has(>.view-content>.markdown-reading-view .evowiki-page)>.view-header,
+.workspace-leaf-content:has(>.view-content>.markdown-source-view.evowiki-page)>.view-header,
+.workspace-leaf-content[data-type="evowiki-starmap"]>.view-header,.workspace-leaf-content[data-type="evowiki-learn"]>.view-header,
+.workspace-leaf-content[data-type="evowiki-settings"]>.view-header{display:none}
+/* Obsidian's floating status bar would cover the bottom of the EvoWiki sidebar (the 助手 composer): hidden while it is open. */
+body:has(.mod-right-split:not(.is-sidedock-collapsed) .workspace-leaf-content[data-type="evowiki-wiki"]) .status-bar{display:none}
+/* Obsidian 1.13 shows properties in Live Preview with `.markdown-source-view.is-live-preview.show-properties
+.metadata-container:not(.mod-error)`, which outranks the T10 rule: the same selector plus.evowiki-page hides them. */
+.markdown-source-view.is-live-preview.show-properties.evowiki-page .metadata-container:not(.mod-error),
+.markdown-preview-view.show-properties.evowiki-page .metadata-container:not(.mod-error){display:none}
+/* Live Preview draws `%% … %%` comments as dimmed text: the evowiki:start / evowiki:end marker lines are hidden. */
+.is-live-preview.evowiki-page .cm-line:has(>.cm-comment-start):not(:has(>:not(.cm-comment))){display:none}
+/* MathJax measures its delimiters and tables for Obsidian's border-box; content-box splits a matrix from its brackets */
+body .ew mjx-container,body .ew mjx-container *{box-sizing:border-box}
+/* a wide formula scrolls sideways only; overflow-x:auto alone also gives it a vertical scrollbar */
+body .ew .ew-amsg mjx-container[display="true"]{overflow-y:hidden}
+/* ===== /T13 ===== */
+
+/* a live interactive the assistant drew in the chat: its title and 插入, the interactive, what came of 插入 */
+body .ew .ew-visual-card{margin:8px 0}
+body .ew .ew-visual-head{display:flex;align-items:center;gap:8px}
+body .ew .ew-visual-title{flex:1 1 auto;min-width:0;font-weight:600;overflow-wrap:anywhere}
+body .ew .ew-visual-insert{flex:none}
+body .ew .ew-visual-body{min-width:0;overflow-x:auto}
+body .ew .ew-visual-note{font-size:12.5px}

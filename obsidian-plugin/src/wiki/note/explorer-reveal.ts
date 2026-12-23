@@ -1,6 +1,6 @@
 /**
  * When a page starts being written, Obsidian's file explorer opens the folders down to its file, so its row 「…生成中」
- * (tree-marker.ts) is in view at once (user request 2026-10-24). Once per write: the first streamed sync of a page; never
+ * (tree-marker.ts) is in view at once (user request). Once per write: the first streamed sync of a page; never
  * for a page only queued, never on every section.
  *
  * Only the explorer's own folder items are used (the file explorer view's `fileItems`, each folder's `setCollapsed`, its

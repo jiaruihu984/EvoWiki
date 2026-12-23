@@ -24,7 +24,7 @@ from evowiki.sources.chat_cite import ChatSource, bare_pages, check_marks, needs
 from evowiki.sources.cite import quote_in, quote_on
 from evowiki.sources.config import PAGE_MARK_RE
 from evowiki.sources.excerpts import pages_of
-from evowiki.sources.models import SectionRow, SourceRow
+from evowiki.sources.models import VISION_READ_BY, SectionRow, SourceRow
 
 log = logging.getLogger(__name__)
 
@@ -68,7 +68,7 @@ class PgCitationReader:
     def page_read(self, user_id: str, source_id: str, page: int) -> str:
         with self._pool.connection() as conn:
             got = store.page_reads(conn, user_id, source_id).get(page)
-        return (got.text or "") if got is not None and got.by == "claude" else ""
+        return (got.text or "") if got is not None and got.by in VISION_READ_BY else ""
 
     def gone(self, user_id: str, ids: set[str]) -> set[str]:
         with self._pool.connection() as conn:

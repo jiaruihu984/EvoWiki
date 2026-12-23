@@ -9,11 +9,11 @@ import { MAX_QUOTE_CHARS } from "../assistant/types";
 import { WIKI_COPY } from "./copy";
 import { CONFIDENCE_CHOICES, WRONG_CHOICES, type FollowupChoice, type FollowupTarget } from "./schema";
 
-/** Where one follow-up stands. `idle` is simply absent from the controller's map. */
+/** Where one follow-up stands. `idle` is simply absent from the controller's map; done with no choice: one was recorded before, which one is not known here. */
 export type FollowupView =
   | { kind: "idle"; error: string | null }
   | { kind: "sending"; choice: FollowupChoice }
-  | { kind: "done"; choice: FollowupChoice; note: string };
+  | { kind: "done"; choice: FollowupChoice | null; note: string };
 
 /** What a row reads and calls: WikiController satisfies it. */
 export interface FollowupHost {
@@ -37,23 +37,25 @@ const LABEL: Record<FollowupChoice, string> = {
 
 /** Which row a question gets: after a right answer 完全掌握 / 有点印象 / 全凭直觉; after a wrong one 粗心答错 / 现已掌握 /
  * 尚未掌握; after 不知道 or a missed cue card no 粗心答错. */
-export type FollowupRow = "right" | "wrong" | "miss";
+type FollowupRow = "right" | "wrong" | "miss";
 const ROW_CHOICES: Record<FollowupRow, readonly FollowupChoice[]> = {
   right: CONFIDENCE_CHOICES, wrong: WRONG_CHOICES, miss: WRONG_CHOICES.filter((c) => c !== "slip"),
 };
 
 /**
  * app.js followups: `div.ew-follow` holding `div.ew-row` with the three `.ew-btn`s (no 粗心答错 after 不知道). Once a
- * choice is noted (user review) there is no confirmation sentence: the row stays, the chosen button pressed
- * (aria-pressed="true") and the other two disabled. 尚未掌握 only hands the question to the assistant (user ruling 2026-10-21):
+ * choice is noted there is no confirmation sentence: the row stays, the chosen button pressed
+ * (aria-pressed="true") and the other two disabled. 尚未掌握 only hands the question to the assistant:
  * no 去复习 link, no 学这个 suggestion. A line the controller put on a noted row (already chosen, no assistant) is one
  * `.ew-muted` line.
  * Blocked / failed: one `.ew-muted` line under the row (fail closed, in the demo's language).
+ * `said`: the choice the server already has for this answer (after a restart the controller has none).
  * `marks`: the review card's data-* hooks (data-role / data-action / data-choice); the note's card draws none.
  */
-export function renderCheckFollow(host: FollowupHost, target: FollowupTarget, marks = false, kind: FollowupRow = target.idk ? "miss" : "wrong"): HTMLElement {
+export function renderCheckFollow(host: FollowupHost, target: FollowupTarget, marks = false, kind: FollowupRow = target.idk ? "miss" : "wrong", said?: FollowupChoice | null): HTMLElement {
   const key = followupKey(target);
-  const v = host.followupView(key);
+  const now = host.followupView(key);
+  const v: FollowupView = said && now.kind === "idle" ? { kind: "done", choice: said, note: "" } : now;
   const mark = <T extends HTMLElement>(e: T, attr: "role" | "action", value: string): T => {
     if (marks) e.dataset[attr] = value;
     return e;

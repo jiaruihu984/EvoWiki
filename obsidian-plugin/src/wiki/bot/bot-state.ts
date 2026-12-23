@@ -30,7 +30,7 @@ export interface BotSlot {
   /** 更新这 N 页 batches by suggestion id: the card stays (the list drops an accepted one) until every draft is decided. */
   revise: Record<string, ReviseBatch>;
 }
-export interface ReviseBatch { suggestion: SuggestionOut; actionIds: string[]; loaded: boolean }
+interface ReviseBatch { suggestion: SuggestionOut; actionIds: string[]; loaded: boolean }
 /**
  * After the first successful ledger read, only rows still present count towards progress.
  * Failed proposals stay open for retry or dismissal.

@@ -1,4 +1,4 @@
-"""Disposable /wiki backend for the materials walkthrough in REAL Obsidian (materials phase 3+4,
+"""Disposable /wiki backend for the materials walkthrough in REAL Obsidian (4,
 task 11b: A 按这份学 and B 读懂这篇; driver obsidian-plugin/scripts/real-obsidian/materials-walkthrough.mjs).
 Test-only, modelled on tests/e2e/wiki_backend.py.
 
@@ -11,7 +11,7 @@ model that answers from its prompt, so the clicks may come in any order:
   left out; intake@v34);
   any other (A) the book reply: the material's first two chapters as blocks (chapter 1 is the
   target), chapter 3 left out, so the graph's bottom line has something to list. An entered block
-  (the same purpose, goals/intake.py's outline): one page per section of an A chapter (§1.1, §1.2 …),
+  (the same purpose, goals/intake.py's outline): one page per section of an A chapter (…),
   B's prerequisite pages, F's pages. Entering a block is goals.enter (S2), answered by the same
   function (tests/wikiapp/script.py routes it to goals.intake's answer).
 - goals.probe: tests.wikiapp.goal_script.write_item (the walkthrough clicks 跳过).
@@ -25,7 +25,7 @@ model that answers from its prompt, so the clicks may come in any order:
   library): the explain section cites one PDF page in the model form 〔名 p.N：「原文片段」〕 with a
   fragment copied from that page, so sources/cite.py verifies it and stores 〔名 p.印码｜N〕.
 
-F (真题, materials phase 5 task 8): a 线性代数 goal is seeded at start over the app's own routes
+F (真题, materials): a 线性代数 goal is seeded at start over the app's own routes
 (`seed_goal`: probe skipped, region 特征值 entered, the path's first page 特征值与特征向量 written)
 and the exam paper 线性代数期末试卷.pdf is generated (`make_exam`). The assistant (chat
 attachments, `mark_source_use`) runs over a scripted chat turn (`assistant_turn`: 「这是往年题」 →
@@ -89,7 +89,7 @@ from evowiki.goals.path import PURPOSE as PATH
 from evowiki.llm.chat import ChatRequest, ChatTurn, ToolCall
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.prices import load_prices
-from evowiki.llm.providers import ProviderBusyError, ProviderTimeoutError
+from evowiki.llm.providers.base import ProviderBusyError, ProviderTimeoutError
 from evowiki.llm.scripted import ScriptedChatProvider, ScriptedProvider
 from evowiki.llm.usage import NullMeter
 from evowiki.retrieval.embed import HashingEmbedder
@@ -200,7 +200,7 @@ def intake_reply(prompt: str) -> dict:
         if _READ_GOAL.search(prompt):
             labels = list(dict.fromkeys(m.group(1) for m in _SECTION_ROW.finditer(prompt)))
             read = [x for x in labels if "参考文献" not in x and "." not in x]
-            # intake@v34 (reading-mode spec §3.2): one reading unit per section, in order
+            # intake@v34: one reading unit per section, in order
             return {"blocks": [{"name": "注意力机制",
                                 "summary": "读这篇之前要先懂的：注意力在算什么"}],
                     "units": [{"title": x, "spans": [{"section": x}]} for x in read],
@@ -217,7 +217,7 @@ def intake_reply(prompt: str) -> dict:
     raise Unscripted(f"goals.intake: {prompt[:80]!r}")
 
 
-# An entered block's pages: (name, the material section it came from; stage 2 links them).
+# An entered block's pages: (name, the material section it came from; links them).
 A_CHAPTERS = {"一、基础": [("切成小节", "§1.1"), ("文字层判定", "§1.2")],
               "二、进阶": [("间隔重复", "§2.1"), ("交错练习", "§2.2")]}
 B_PREREQS = {"注意力机制": [("注意力权重", ""), ("注意力的计算量", "")]}
@@ -446,7 +446,7 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
     """assistant.turn: a message (with an attachment) that says 「这是往年题」 → mark_source_use
     (use=exam) on the attachment the 「本会话的附件」 statement names; after the tool's answer, one
     line. 「帮我整理这一篇」 times out as a streamed reply that stalls after it started
-    (ProviderTimeoutError, the 2026-10-23 report: the plugin shows 「请切换模型重试」); 「这一篇讲了什么」
+    (ProviderTimeoutError, the report: the plugin shows 「请切换模型重试」); 「这一篇讲了什么」
     finds the provider busy (ProviderBusyError: 「请切换模型重试」, 切换模型 opens the composer's
     picker). Anything else is unscripted (fails closed, listed by GET /test/wiki-script)."""
     msgs = request.messages
@@ -597,23 +597,23 @@ def assistant_providers(script: FailClosedScript) -> dict:
 
 
 def routed(script: FailClosedScript, providers: dict, pool, clock) -> Gateway:
-    """A gateway over `providers`, metered and routed by the user's picked model as the service routes (D27): every call
+    """A gateway over `providers`, metered and routed by the user's picked model as the service routes: every call
     with an account goes to the pick's provider (DeepSeek, or Claude with DeepSeek verifying), the
     server default being Claude (GW_CONFIG). The scripted providers answer under either name."""
     from datetime import UTC
 
     from evowiki.llm.models import GatewayConfig, ModelRef
     from evowiki.llm.prices import PriceTable
-    from evowiki.llm.usage_control import TIERS, UsageControl
+    from evowiki.llm.usage_control import UsageControl
     from evowiki.store.usage import PgUsageMeter
     ds = ModelRef(provider="deepseek", model="deepseek-v4-pro")
     cl = ModelRef(provider="anthropic", model="claude-sonnet-5-5")
-    models = {"deepseek": dict.fromkeys(TIERS, GatewayConfig(generator=ds, verifier=ds, allow_single_provider=True)),
-              "claude": dict.fromkeys(TIERS, GatewayConfig(generator=cl, verifier=ds))}
+    models = {"deepseek": GatewayConfig(generator=ds, verifier=ds, allow_single_provider=True),
+              "claude": GatewayConfig(generator=cl, verifier=ds)}
     meter = PgUsageMeter(pool, clock=clock, tz=UTC)
     return Gateway(GW_CONFIG, script.log, mode="record", clock=lambda: T0, providers=providers,
                    record_max_attempts=1,
-                   usage=UsageControl(meter, PriceTable({}), tiers=meter, model_configs=models,
+                   usage=UsageControl(meter, PriceTable({}), model_configs=models,
                                       default_model="claude"))
 
 

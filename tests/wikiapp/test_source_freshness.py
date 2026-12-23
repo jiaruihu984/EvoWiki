@@ -8,6 +8,7 @@ import pytest
 
 from evowiki.service import deps
 from evowiki.service.rsi_runs import stale_rewrite
+from evowiki.service.wiring import page_wiring
 from evowiki.sources import store
 from evowiki.sources.excerpts import MemorySourceExcerpts, PooledSourceExcerpts
 from evowiki.sources.fingerprints import PageSource
@@ -41,13 +42,20 @@ def material(env, monkeypatch):
     data = {"u1": [(source, sections, [LinkRow("c1", "used", "s1", "teaches", "intake")])]}
     reader = MemorySourceExcerpts(data)
     # The writer and the import hook see the same rows. Only SQL access is replaced.
-    monkeypatch.setattr(deps, "PgRepo", lambda pool: env[0])
+    repo_calls = []
+
+    def fake_pg_repo(pool):
+        repo_calls.append(pool)
+        return env[0]
+
+    monkeypatch.setattr(page_wiring, "PgRepo", fake_pg_repo)
     monkeypatch.setattr(deps.pinned, "wiki_transaction", lambda pool: nullcontext())
     monkeypatch.setattr(store, "get_source", lambda conn, uid, sid: data[uid][0][0])
     monkeypatch.setattr(store, "sections", lambda conn, uid, sid: list(sections))
     svc = SimpleNamespace(pool=SimpleNamespace(connection=nullcontext), material_embedder=None,
                           clock=lambda: NOW, new_id=env[2], durable=None)
-    return reader, sections, deps.import_deps(svc)
+    yield reader, sections, deps.import_deps(svc)
+    assert repo_calls, "monkeypatched page_wiring.PgRepo was never invoked"
 
 
 def rewrite(env, pid, excerpts, *, before=None, reader=None):

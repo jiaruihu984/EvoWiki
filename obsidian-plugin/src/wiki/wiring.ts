@@ -6,12 +6,14 @@
  * note text), or builds the
  * interactive asset fetcher (makeAssetFetcher).
  */
+import { safeLocalStorage } from "../ui/safe-storage";
 import type { App } from "obsidian";
 import type { StreamTransport } from "../api/client";
 import { validateNotesFolder } from "../notes/note-format";
 import { ewNotice } from "../ui/ew-notice";
 import type { WikiActions } from "./actions";
 import { HttpWikiClient, type WikiApi, type WikiHttp } from "./api";
+import { MemoryFilesClient } from "./memory-files";
 import { WIKI_COPY } from "./copy";
 import { WikiController, type WikiControllerDeps } from "./controller";
 import { AssetFetcher, obsidianAssetStore } from "./embed/assets";
@@ -19,7 +21,7 @@ import { FakeWikiApi } from "./fake";
 import type { SyncResult, WikiNoteInput } from "./note";
 import { claimsPage } from "./note/format";
 import { notePageIds, writingPageIds } from "./note/migrate";
-import type { Recommendation } from "./starmap";
+import type { Recommendation } from "./graph";
 import { obsidianWikiNoteVault } from "./note/sync";
 import { TreeMarker } from "./note/tree-marker";
 import { RevealOnce, revealInExplorer } from "./note/explorer-reveal";
@@ -36,6 +38,8 @@ export interface WikiWiringDeps {
   changeCursor?: ChangeCursor;
   app: App;
   settings: () => { serverUrl: string; userId: string; notesFolder: string };
+  /** Account generation counter bumped on every identity switch (A→B→A guard). */
+  accountGen?: () => number;
   /** Resolves once the account root is ready (main.ts); notes are read and written only after. */
   folderReady?: () => Promise<void>;
   conn: WikiControllerDeps["conn"];
@@ -54,6 +58,7 @@ export interface WikiWiringDeps {
   pageRoundMemo?: WikiControllerDeps["pageRoundMemo"];
   /** Shows the wiki sidebar. */
   showSidebar?: () => void;
+  sidebarShown?: WikiControllerDeps["sidebarShown"];
   /** A page not written yet was opened: its 开始生成 tab. */
   showStartPage?: WikiControllerDeps["showStartPage"];
   /** 「⋯ → 问助手」 (main.ts: opens the 助手 tab and attaches the quote). */
@@ -62,8 +67,14 @@ export interface WikiWiringDeps {
   revealChange?: WikiControllerDeps["revealChange"];
   /** The Bot's 问助手 / chips (main.ts: opens the 助手 tab, sets the draft and sends). */
   assistantSend?: WikiControllerDeps["assistantSend"];
-  resolveMemoryConflicts?: WikiControllerDeps["resolveMemoryConflicts"];
-  profileChanged?: WikiControllerDeps["profileChanged"];
+  /** Syncs MEMORY.md and topics/*.md to Vault (main.ts MemoryVaultSync); absent = direct API reads. */
+  syncMemoryFiles?: WikiControllerDeps["syncMemoryFiles"];
+  /** Opens MEMORY.md or topics/<slug>.md in Obsidian. */
+  openMemoryFile?: WikiControllerDeps["openMemoryFile"];
+  /** One edit of MEMORY.md from 个性化's list. */
+  editMemory?: WikiControllerDeps["editMemory"];
+  /** Reads legacy 我的背景.md / My background.md for one-click migration (strictly read-only). */
+  readLegacyProfile?: WikiControllerDeps["readLegacyProfile"];
   /** 读完了's 内容太简单 / 理解有困难 (main.ts: opens the 助手 tab in a new conversation and sends). */
   assistantSendFresh?: WikiControllerDeps["assistantSendFresh"];
   /**
@@ -81,7 +92,6 @@ export interface WikiWiringDeps {
   revealInExplorer?: (path: string) => void;
   /** Prompt 设置 (main.ts: opens the centre-pane editor of a step; "rules" = 讲解方式). */
   openPrompt?: (key: string) => void;
-  openProfile?: () => void;
 }
 
 /** The demo never talks to the server, so the real server's connection state must not block it. */
@@ -108,7 +118,7 @@ type SettingsApp = {
  */
 /** Where the next 打开设置 lands: every settings link in a message is the 费用上限 one (budget_exceeded). */
 let settingsFocus: SettingsFocus | undefined;
-export type SettingsFocus = "page-model" | "usage-limit";
+export type SettingsFocus = "page-model" | "assistant-model" | "vision-model" | "usage-limit" | "api-keys";
 export function takeSettingsFocus(): SettingsFocus | undefined { const f = settingsFocus; settingsFocus = undefined; return f; }
 
 export function openEvoWikiSettings(app: App, focus?: SettingsFocus): void {
@@ -133,20 +143,30 @@ export function makeWikiController(d: WikiWiringDeps, demo: boolean): WikiContro
   const learnNew = d.learnNew;
   const continueGoal = d.continueGoal;
   const openPrompt = d.openPrompt;
-  const openProfile = d.openProfile;
   const openSettings = (): void => openEvoWikiSettings(d.app, "usage-limit");
   if (demo && !__EVOWIKI_DEV__) throw new Error("The demo wiki is not part of this build");
   if (__EVOWIKI_DEV__ && demo) {
     return new WikiController({ blockEventStore: null, blockProgressStore: null, api: new FakeWikiApi({ delayMs: 120 }), conn: DEMO_CONN, sync: null,
       openNote: d.openExisting, configured: () => true, demo: true, notice, noticeActions, openSettings,
-      ...(revealChange ? { revealChange } : {}), ...(openPrompt ? { openPrompt } : {}), ...(openProfile ? { openProfile } : {}),
+      ...(revealChange ? { revealChange } : {}), ...(openPrompt ? { openPrompt } : {}),
       ...(showSidebar ? { showSidebar } : {}), ...(askAssistant ? { askAssistant } : {}), ...(assistantSend ? { assistantSend } : {}),
       ...(assistantSendFresh ? { assistantSendFresh } : {}), ...(learnNew ? { learnNew } : {}) });
   }
-  // P2: the wiki notes live in the active account's notes root. Read per call, like the client's server URL and user id; never
-  // before the account root is ready (main.ts).
-  const folder = async (): Promise<string> => { await d.folderReady?.(); return wikiNotesFolder(d.settings()); };
-  const known = async (): Promise<string[]> => notePageIds(obsidianWikiNoteVault(d.app), await folder());
+  const identityKey = (s: { serverUrl: string; userId: string }): string => JSON.stringify([s.serverUrl, s.userId]);
+  // freeze the controller's construction-time identity and generation so in-flight HTTP,
+  // note sync, and source writes never cross into another account (including A→B→A).
+  const identity = { ...d.settings() };
+  const frozenId = identityKey(identity);
+  const startGen = d.accountGen?.();
+  const frozenFolder = userFolder(identity);
+  const sameGen = (): boolean => d.accountGen === undefined || d.accountGen() === startGen;
+  const sameIdentity = (): boolean => identityKey(d.settings()) === frozenId && sameGen();
+  // P2: the wiki notes live in the active account's notes root (frozen to this controller's account).
+  const folder = async (): Promise<string> => { await d.folderReady?.(); return sameIdentity() ? wikiNotesFolder(d.settings()) : frozenFolder; };
+  const known = async (): Promise<string[]> => {
+    const dir = await folder();
+    return sameIdentity() ? notePageIds(obsidianWikiNoteVault(d.app), dir) : [];
+  };
   const dirty = new Set<string>();
   const fixture = d.fixture;
   const marker = d.treeMarker ?? new TreeMarker();
@@ -156,12 +176,18 @@ export function makeWikiController(d: WikiWiringDeps, demo: boolean): WikiContro
   const placed = new Map<string, string>();
   // Streamed writes carry `evowiki-status: writing` and a mark in the file tree; the full sync (or a failure) takes both off.
   const runSync = async (i: WikiNoteInput, opts?: { partial?: boolean; accepted?: string; valid?: () => boolean }): Promise<SyncResult> => {
+    if (opts?.valid?.() === false || !sameIdentity()) return "superseded";
     const partial = opts?.partial === true;
     const at: { path: string; moved: "no" | "yes" | "failed" } = { path: "", moved: "no" };
     try {
-      const r = await d.syncWikiNote(d.app, await folder(), partial ? { ...i, status: "writing" } : i, (path, moved) => { at.path = path; at.moved = moved; }, opts?.accepted, opts?.valid);
-      if (r === "superseded" || opts?.valid?.() === false) return "superseded";
+      const targetFolder = await folder();
+      if (opts?.valid?.() === false || !sameIdentity()) return "superseded";
+      const valid = opts?.valid ? (): boolean => opts.valid!() && sameIdentity() : undefined;
+      const r = await d.syncWikiNote(d.app, targetFolder, partial ? { ...i, status: "writing" } : i, (path, moved) => { at.path = path; at.moved = moved; }, opts?.accepted, valid);
+      if (r === "superseded" || valid?.() === false || !sameIdentity()) return "superseded";
       if (r === "dirty") { dirty.add(i.pageId); return r; }
+      // a note was written for the page (even one the user deletes before the next poll): it is never re-created by itself
+      if (at.path !== "" && r !== "trashed") d.changeCursor?.noteSeen?.([i.pageId]);
       if (!partial && !i.placeOnly && r !== "backup_failed" && r !== "move_failed") dirty.delete(i.pageId);
       if (partial && at.path !== "") { marker.set(i.pageId, at.path); reveal.started(i.pageId, at.path); }
       else if (i.placeOnly !== true) { marker.clear(i.pageId); reveal.ended(i.pageId); }   // a reconcile pass does not end a write
@@ -177,22 +203,29 @@ export function makeWikiController(d: WikiWiringDeps, demo: boolean): WikiContro
       throw e;
     }
   };
-  const client = new HttpWikiClient(() => ({ baseUrl: d.settings().serverUrl, userId: d.settings().userId }), d.http, d.sse);
+  const frozenHttp = { baseUrl: identity.serverUrl, userId: identity.userId };
+  const client = new HttpWikiClient(() => frozenHttp, d.http, d.sse);
+  const memoryClient = fixture ? undefined : new MemoryFilesClient(() => frozenHttp, d.http);
   const api = fixture?.api ?? client;
-  const identity = d.settings();
+  const storage = safeLocalStorage();
+  const hasIdentity = !fixture && identity.serverUrl !== "" && identity.userId !== "";
   return new WikiController({
     ...(!fixture && d.changeCursor ? { noteChanges: { ...d.changeCursor, known, dirty, changesSince: (since) => client.changes(since) } } : {}),
-    blockProgressStore: fixture ? null : localBlockProgressStore(window.localStorage, { server: identity.serverUrl, user: identity.userId }),
-    blockEventStore: fixture ? null : localBlockEventStore(window.localStorage, { server: identity.serverUrl, user: identity.userId }),
+    blockProgressStore: fixture ? null : localBlockProgressStore(storage, { server: identity.serverUrl, user: identity.userId }),
+    blockEventStore: fixture ? null : localBlockEventStore(storage, { server: identity.serverUrl, user: identity.userId }),
+    ...(hasIdentity ? { accountId: frozenId } : {}),
+    ...(hasIdentity && startGen !== undefined ? { noteGeneration: `acct:${startGen}` } : {}),
+    sameIdentity,
     api,
     conn: fixture ? DEMO_CONN : d.conn,
-    sync: { run: runSync, find: async (id) => findWikiNote(d.app, await folder(), id),
+    sync: { run: runSync,
+      find: async (id) => { const dir = await folder(); return sameIdentity() ? findWikiNote(d.app, dir, id) : null; },
       listPages: known,
-      listWriting: async () => writingPageIds(obsidianWikiNoteVault(d.app), await folder()),
-      handEdit: async (i) => wikiHandEdit(obsidianWikiNoteVault(d.app), await folder(), i),
-      edited: async (path, id) => wikiNoteEdited(obsidianWikiNoteVault(d.app), await folder(), path, id),
+      listWriting: async () => { const dir = await folder(); return sameIdentity() ? writingPageIds(obsidianWikiNoteVault(d.app), dir) : []; },
+      handEdit: async (i) => { const dir = await folder(); return sameIdentity() ? wikiHandEdit(obsidianWikiNoteVault(d.app), dir, i) : null; },
+      edited: async (path, id) => { const dir = await folder(); return sameIdentity() ? wikiNoteEdited(obsidianWikiNoteVault(d.app), dir, path, id) : false; },
       isOpen: (path) => d.openWikiNote?.() === path },
-    sourcePort: obsidianSourcePort(d.app, () => userFolder(d.settings())),
+    sourcePort: obsidianSourcePort(d.app, () => (sameIdentity() ? userFolder(d.settings()) : frozenFolder)),
     openNote: d.openExisting,
     configured: () => { if (fixture) return true; const s = d.settings(); return s.serverUrl !== "" && s.userId !== ""; },
     demo: false,
@@ -201,19 +234,22 @@ export function makeWikiController(d: WikiWiringDeps, demo: boolean): WikiContro
     openSettings,
     ...(revealChange ? { revealChange } : {}),
     ...(openPrompt ? { openPrompt } : {}),
-    ...(openProfile ? { openProfile } : {}),
+    ...(memoryClient ? { memory: memoryClient } : {}),
+    ...(d.syncMemoryFiles ? { syncMemoryFiles: d.syncMemoryFiles } : {}),
+    ...(d.openMemoryFile ? { openMemoryFile: d.openMemoryFile } : {}),
+    ...(d.editMemory ? { editMemory: d.editMemory } : {}),
+    ...(d.readLegacyProfile ? { readLegacyProfile: d.readLegacyProfile } : {}),
     ...(fixture ? { recommendations: fixture.recommendations } : {}),
     ...(showSidebar ? { showSidebar } : {}),
     ...(showStartPage ? { showStartPage } : {}),
     ...(askAssistant ? { askAssistant } : {}),
     ...(assistantSend ? { assistantSend } : {}),
-    ...(d.resolveMemoryConflicts ? { resolveMemoryConflicts: d.resolveMemoryConflicts } : {}),
-    ...(d.profileChanged ? { profileChanged: d.profileChanged } : {}),
     ...(assistantSendFresh ? { assistantSendFresh } : {}),
     ...(learnNew ? { learnNew } : {}),
     ...(continueGoal ? { continueGoal } : {}),
     ...(d.assets ? { assets: d.assets } : {}),
     ...(d.decisions ? { decisions: d.decisions } : {}),
+    ...(d.sidebarShown ? { sidebarShown: d.sidebarShown } : {}),
     ...(d.pageRoundMemo ? { pageRoundMemo: d.pageRoundMemo } : {}),
   });
 }
@@ -223,16 +259,25 @@ export function makeWikiController(d: WikiWiringDeps, demo: boolean): WikiContro
  * vault (embed/assets.ts obsidianAssetStore: create never overwrites). It writes only `<notes>/assets/<id>.html`.
  * The demo never gets one: it never writes the vault.
  */
-export function makeAssetFetcher(d: Pick<WikiWiringDeps, "app" | "settings" | "http" | "sse"> & { fixtureApi?: WikiApi },
+export function makeAssetFetcher(d: Pick<WikiWiringDeps, "app" | "settings" | "accountGen" | "http" | "sse"> & { fixtureApi?: WikiApi },
   onWritten: (assetId: string) => void): AssetFetcher {
-  // The dev-only demo fixture fetches from its fake client (fixtures-demo.ts), never the server.
-  const api = d.fixtureApi ?? new HttpWikiClient(() => ({ baseUrl: d.settings().serverUrl, userId: d.settings().userId }), d.http, d.sse);
-  return new AssetFetcher(() => api, obsidianAssetStore(d.app), () => wikiNotesFolder(d.settings()), onWritten,
-    () => `${d.settings().serverUrl} ${d.settings().userId}`);
+  // Snapshot server URL + user id per fetch invocation so mid-fetch account switches never
+  // send assetHtml under the new user's headers; scope includes accountGen for A→B→A isolation.
+  const apiFactory = (): WikiApi => {
+    if (d.fixtureApi) return d.fixtureApi;
+    const s = d.settings();
+    const cfg = { baseUrl: s.serverUrl, userId: s.userId };
+    return new HttpWikiClient(() => cfg, d.http, d.sse);
+  };
+  const scope = (): string => {
+    const s = d.settings();
+    return `${s.serverUrl} ${s.userId}${d.accountGen !== undefined ? ` #${d.accountGen()}` : ""}`;
+  };
+  return new AssetFetcher(apiFactory, obsidianAssetStore(d.app), () => wikiNotesFolder(d.settings()), onWritten, scope);
 }
 
 /** The read side of E3a's WikiNoteVault that finding a note needs. */
-export interface WikiNoteReader {
+interface WikiNoteReader {
   listMarkdown(folder: string): string[];
   read(path: string): Promise<string>;
 }
@@ -255,7 +300,7 @@ export async function findClaimingNote(store: WikiNoteReader, folder: string, pa
 }
 
 /** What reading a hand edit needs: the notes and their written copies (E3a's obsidianWikiNoteVault). */
-export type WikiEditReader = WikiNoteReader & Pick<WrittenStore, "readHidden">;
+type WikiEditReader = WikiNoteReader & Pick<WrittenStore, "readHidden">;
 
 /** The one note claiming the page and what the user changed in its block; null when no single note claims it. Local and read-only. */
 export async function wikiHandEdit(store: WikiEditReader, folder: string, input: WikiNoteInput): Promise<{ path: string; text: string; plan: HandEditPlan } | null> {
@@ -294,23 +339,23 @@ export function wikiActions(c: () => WikiController, reconnect?: () => Promise<v
     openPath: (id) => void c().openPath(id),
     pathNext: () => void c().pathNext(),
     pathDone: (i) => void c().pathDone(i),
-    revealCue: (cell) => c().revealCue(cell),
+    revealCue: (key) => c().revealCue(key),
     // A self-grade shows no result: once it is recorded the review moves straight on (nextReview is a no-op when it failed).
-    gradeReview: (cell, g) => void c().gradeReview(cell, g).then(() => { if (g === "recalled") c().nextReview(cell); }),
-    answerReview: (cell, ch) => void c().answerReview(cell, ch),
-    nextReview: (cell) => c().nextReview(cell),
+    gradeReview: (key, g) => void c().gradeReview(key, g).then(() => { if (g === "recalled") c().nextReview(key); }),
+    answerReview: (key, ch) => void c().answerReview(key, ch),
+    nextReview: (key) => c().nextReview(key),
     startReview: () => c().startReview(),
     pauseReview: () => c().pauseReview(),
     markBar: (done) => c().markBar(done),
     refreshToday: () => void c().refreshToday(),
-    askAboutCard: (cell) => c().askAboutCard(cell),
+    askAboutCard: (key) => c().askAboutCard(key),
     followup: (t, ch) => void c().followup(t, ch),
     answerConfirm: (id, ch) => void c().answerConfirm(id, ch),
     reteach: (id) => void c().reteach(id),
     confirmUnclear: (id) => c().confirmUnclear(id),
     setReviewPerDay: (n) => void c().setReviewPerDay(n),
     reloadReview: () => void c().reloadReview(),
-    moreReview: () => void c().moreReview(),
+    moreReview: () => c().moreReview(),
     reloadCatalog: () => void c().reloadCatalog(),
     organize: () => void c().organize(),
     stop: () => void c().stop(),
@@ -324,7 +369,9 @@ export function wikiActions(c: () => WikiController, reconnect?: () => Promise<v
     retry: (r) => void c().retry(r),
     jumpToSection: (sid) => c().jumpToSection(sid),
     reloadRsi: () => void c().reloadRsi(),
-    setRsiSwitch: (on) => void c().setRsiSwitch(on),
+    setRsiSwitch: (on) => c().setRsiSwitch(on),
+    muteRsiFailureClass: (failureClass) => c().muteRsiFailureClass(failureClass),
+    unmuteRsiFailureClass: (failureClass) => c().unmuteRsiFailureClass(failureClass),
     undoPatch: (id) => void c().undoPatch(id),
     approvePatch: (id) => void c().approvePatch(id),
     discardPatch: (id) => void c().discardPatch(id),
@@ -333,9 +380,13 @@ export function wikiActions(c: () => WikiController, reconnect?: () => Promise<v
     loadEngine: () => void c().loadEngine(),
     openSettings: () => c().openSettings(),
     openPrompt: (key) => c().openPrompt(key),
-    openProfile: () => c().openProfile(),
-    continueLearning: () => void c().continueLearning(),
-    answerReviewFirst: (hint, choice) => void c().answerReviewFirst(hint, choice),
+    openMemoryFile: (slug) => void c().openMemoryFile(slug),
+    reloadMemory: () => void c().reloadMemory(),
+    memoryDraft: (key, text) => c().memoryDraft(key, text),
+    editMemory: (edit) => void c().editMemory(edit),
+    migrateMemory: () => void c().migrateMemory(),
+    continueLearning: () => c().continueLearning(),
+    answerReviewFirst: (hint, choice) => c().answerReviewFirst(hint, choice),
     botStart: (key) => void c().botStart(key),
     botNotInterested: (key) => void c().botNotInterested(key),
     botGoConfirm: (key) => c().botGoConfirm(key),
@@ -362,13 +413,5 @@ export function wikiActions(c: () => WikiController, reconnect?: () => Promise<v
     sourcesReload: () => void c().sourcesReload(),
     sourcesAdd: (files) => void c().sourcesAdd(files),
     personalView: (patch) => c().personalView(patch),
-    prefDraft: (key, text) => c().prefDraft(key, text),
-    prefAdopt: (id, text) => void c().prefAdopt(id, text),
-    prefReject: (id) => void c().prefReject(id),
-    prefSave: (id, text) => void c().prefSave(id, text),
-    prefRemove: (id) => void c().prefRemove(id),
-    prefRestore: (text) => void c().prefRestore(text),
-    resolveConflicts: () => c().resolveConflicts(),
-    reloadConflicts: () => void c().reloadConflicts(),
   };
 }

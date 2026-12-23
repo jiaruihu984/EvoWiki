@@ -1,6 +1,6 @@
 import type { BlockEvent } from "./block-event";
 import { readFromFrame } from "./protocol";
-import { validAssetId } from "../embed/embed-block";
+import { validAssetId } from "./block";
 
 export interface QueuedBlockEvent { assetId: string; event: BlockEvent }
 /** Synchronous durable handoff: a failed save must not be reported as accepted. */

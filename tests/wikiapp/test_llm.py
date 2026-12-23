@@ -21,15 +21,13 @@ class Out(BaseModel):
     x: int
 
 
-def test_verifier_goes_to_deepseek_and_generator_to_anthropic():
-    s = Script().push("goals.enter", {"x": 1}).push("other.check", {"x": 2})
+def test_a_call_carries_its_prompt_version_and_the_style():
+    s = Script().push("goals.enter", {"x": 1})
     llm = GatewayJsonLLM(s.gateway(), subject="u1")
     assert llm("generator", "goals.enter", "p1", Out) == Out(x=1)
-    assert llm("verifier", "other.check", "p2", Out) == Out(x=2)
     assert s.roles("goals.enter") == ["anthropic"]
-    assert s.roles("other.check") == ["deepseek"]
     req = s.requests("goals.enter")[0]
-    assert req.prompt_version == JSON_PROMPT_VERSION["goals.enter"] == "enter@v6"
+    assert req.prompt_version == JSON_PROMPT_VERSION["goals.enter"] == "enter@v7"
     assert req.subject == "u1" and req.prompt == "p1"
     assert req.system == prepend_style("只回复 JSON。", DEFAULT_LANGUAGE_STYLE)
     assert "goals.diagnostic.verify" not in JSON_PROMPT_VERSION      # no verification call
@@ -94,15 +92,7 @@ class SpyMeter:
         self.accounts.append((account, purpose))
 
 
-class Choice:
-    def __init__(self, chosen):
-        self.chosen = chosen
-
-    def chosen_tier(self, account):
-        return self.chosen.get(account.group)
-
-
-def _tiered(meter, tiers=None):
+def _metered(meter):
     served: list[tuple[str, str]] = []
 
     def answer(name):
@@ -111,30 +101,29 @@ def _tiered(meter, tiers=None):
             return '{"x": 1}'
         return respond
 
-    kw = {} if tiers is None else {"tiers": tiers}
     gw = Gateway(GOOD, MemoryCallLog(), mode="record", clock=lambda: T0,
                  providers={n: ScriptedProvider(n, answer(n)) for n in ("good", "fast")},
                  usage=UsageControl(meter, PriceTable({}),
-                                    tier_configs={"fast": FAST, "good": GOOD}, **kw))
+                                    area_defaults={"page": GOOD, "planner": FAST}))
     return gw, served
 
 
 ALL_PURPOSES = {"wiki.feedback_understand": ("page", "good"),
-                "graph.group_naming": ("curator", "good"),
-                "goals.intake": ("diagnostic", "good"),     # planning always thinks
-                "goals.enter": ("diagnostic", "good")}     # planning always thinks
+                "graph.group_naming": ("planner", "fast"),
+                "goals.intake": ("planner", "fast"),
+                "goals.enter": ("planner", "fast")}
 
 
 def test_purpose_groups():
     assert {p: purpose_group(p) for p in ALL_PURPOSES} == {
         p: g for p, (g, _) in ALL_PURPOSES.items()}
-    assert purpose_group("goals.path") == "page"
+    assert purpose_group("goals.path") == "planner"
     assert purpose_group("something.else") == "other"
 
 
-def test_wiki_purposes_land_on_their_tier_with_the_users_account():
+def test_wiki_purposes_land_on_their_roles_model_with_the_users_account():
     meter = SpyMeter()
-    gw, served = _tiered(meter)
+    gw, served = _metered(meter)
     cg = CountingGateway(gw, user_id="u1")
     for i, purpose in enumerate(ALL_PURPOSES):
         GatewayJsonLLM(cg, subject="s")("generator", purpose, f"p{i}", Out)
@@ -142,17 +131,6 @@ def test_wiki_purposes_land_on_their_tier_with_the_users_account():
     assert meter.accounts == [(Account(user_id="u1", group=g), p)
                               for p, (g, _) in ALL_PURPOSES.items()]
     assert cg.calls == len(ALL_PURPOSES)
-
-
-def test_users_group_tier_overrides_the_purpose_default():
-    gw, served = _tiered(SpyMeter(), Choice({"page": "fast", "diagnostic": "good"}))
-    llm = GatewayJsonLLM(CountingGateway(gw, user_id="u1"), subject="s")
-    for purpose in ("wiki.feedback_understand", "goals.path", "goals.intake"):
-        llm("generator", purpose, "p", Out)
-    # the group choice moves the feedback reading (page); planning / splitting thinks whatever
-    # the choice (规划和拆分必须用思考模型)
-    assert served == [("wiki.feedback_understand", "fast"), ("goals.path", "good"),
-                      ("goals.intake", "good")]
 
 
 def test_without_usage_control_no_account_is_passed():
@@ -163,15 +141,28 @@ def test_without_usage_control_no_account_is_passed():
 
 
 def test_require_passes_the_user():
-    gw, served = _tiered(SpyMeter())
+    meter = SpyMeter()
+    served: list[tuple[str, str]] = []
+
+    def answer(name):
+        def respond(model, request):
+            served.append((request.purpose, name))
+            return '{"x": 1}'
+        return respond
+
+    gw = Gateway(GOOD, MemoryCallLog(), mode="record", clock=lambda: T0,
+                 providers={n: ScriptedProvider(n, answer(n)) for n in ("good", "fast")},
+                 usage=UsageControl(meter, PriceTable({}),
+                                    area_defaults={"page": GOOD, "background": FAST}))
     cg = require(gw, "u9")
     assert cg.user_id == "u9"
     GatewayJsonLLM(cg, subject="s")("generator", "sources.toc", "p", Out)
+    assert meter.accounts == [(Account(user_id="u9", group="other"), "sources.toc")]
     assert served == [("sources.toc", "fast")]
 
 
 def test_metered_gateway_without_a_user_fails_closed():
-    gw, served = _tiered(SpyMeter())
+    gw, served = _metered(SpyMeter())
     with pytest.raises(ValueError, match="user"):
         GatewayJsonLLM(CountingGateway(gw), subject="s")("generator", "sources.toc", "p", Out)
     assert served == []

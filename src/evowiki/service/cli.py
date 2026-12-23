@@ -12,14 +12,13 @@ from pathlib import Path
 import psycopg
 
 from evowiki.clock import SystemClock
-from evowiki.llm.providers import ENV_KEYS
+from evowiki.contracts.redact import install_redacting_filter
+from evowiki.llm.providers.registry import ENV_KEYS
 from evowiki.retrieval.embed import embedder_from_env, source_embedder_from_env
 from evowiki.runtime.llm import check_runtime_provider, runtime_gateway_config
-from evowiki.store.content import activate, active_version, import_snapshot_file, load_content
-from evowiki.store.db import admin_database_url, database_url, fetch_all, make_pool, role_problem
+from evowiki.store.db import admin_database_url, database_url, make_pool, role_problem
 from evowiki.store.llm_logs import import_jsonl
 from evowiki.store.migrate import MIGRATIONS_DIR, migrate
-from evowiki.store.vectors import index_segments
 
 __all__ = ["is_loopback", "main"]
 log = logging.getLogger("evowiki.service")
@@ -30,20 +29,17 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m evowiki.service")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("migrate", help="apply pending SQL migrations")
-    ic = sub.add_parser("import-content", help="import a content snapshot (graph.json)")
-    ic.add_argument("path", type=Path)
-    ic.add_argument("--activate", action="store_true")
-    sub.add_parser("index-embeddings", help="embed active-content segments (configured model)")
     sub.add_parser("index-source-embeddings", help="rebuild stale material vectors, preserving source data")
     il = sub.add_parser("import-llm-logs", help="import llm_calls/llm_attempts jsonl files")
     il.add_argument("--calls", type=Path)
     il.add_argument("--attempts", type=Path)
     s = sub.add_parser("serve", help="HTTP API (loopback only unless --unsafe-expose)")
+    s.add_argument("--enable-lab", action="store_true", help="enable optional forge, harness and RSI")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8002)
     s.add_argument("--unsafe-expose", action="store_true",
                    help="allow a non-loopback host although v1 has NO authentication")
-    sub.add_parser("status", help="DB, content, embeddings, LLM config (key set/unset only)")
+    sub.add_parser("status", help="DB, embedders and LLM config (key set/unset only)")
     sub.add_parser("prepare", help="install/check Chromium and register missing built-in components "
                                    "(a missing browser is reported, never fatal)")
     return p
@@ -61,6 +57,7 @@ def is_loopback(host: str) -> bool:
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] = os.environ) -> int:
     args = _parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    install_redacting_filter()
     if args.cmd == "serve" and not is_loopback(args.host):
         if not args.unsafe_expose:
             print(f"refusing to bind {args.host}: v1 has no authentication and X-EvoWiki-User "
@@ -83,6 +80,8 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] = os.environ)
         print(problem, file=sys.stderr)
         return 1
     if args.cmd == "serve":
+        if args.enable_lab:
+            env = {**env, "EVOWIKI_ENABLE_LAB": "1"}
         return _run_services(args, env, clock)
     pool = make_pool(dsn, min_size=1, max_size=4)
     try:
@@ -135,11 +134,21 @@ def _run_services(args, env, clock) -> int:
     from evowiki.llm import live_models
     from evowiki.service.deps import build_services  # imports FastAPI only when needed
 
-    env, _ = live_models.write(env, live_models.DEFAULT_FILE)
-    if live_models.ENV in env:   # code that reads os.environ sees the same catalog
-        os.environ[live_models.ENV] = env[live_models.ENV]
+    path = live_models.DEFAULT_FILE
+    if path.is_file():
+        os.environ[live_models.ENV] = str(path)
+        env = {**env, live_models.ENV: str(path)}
     try:
         svc = build_services(env, clock=clock)
+
+        def updated():
+            os.environ[live_models.ENV] = str(path)
+            svc.refresh_models()
+
+        if svc.durable is not None:
+            svc.durable.after_launch.append(lambda: live_models.write(env, path, on_updated=updated))
+        else:
+            live_models.write(env, path, on_updated=updated)
     except RuntimeError as exc:  # GPU preflight or service wiring failed
         print(f"{args.cmd} failed: {exc}", file=sys.stderr)
         return 1
@@ -222,7 +231,10 @@ def _add_bot_hook(svc, clock) -> None:
     runtime dropped — before DurableRuntime shuts DBOS down and re-raises. Without a durable
     runtime the Bot cannot run: raise (fail closed)."""
     from evowiki.bot import durable
-    from evowiki.service.rsi_runs import bot_rsi_runner
+    rsi = None
+    if getattr(svc, "enable_lab", False):
+        from evowiki.service.rsi_runs import bot_rsi_runner
+        rsi = bot_rsi_runner(svc)
 
     if svc.durable is None:
         raise RuntimeError("no durable runtime (DBOS) to register the Bot on")
@@ -230,7 +242,7 @@ def _add_bot_hook(svc, clock) -> None:
     # the runtime must exist before DBOS launches: launch recovers pending workflows (a bot_tick)
     from evowiki.runtime.llm_calls import CountingGateway
     durable.install(durable.BotRuntime(svc.pool, clock, svc.new_id,
-                                       rsi=bot_rsi_runner(svc),
+                                       rsi=rsi,
                                        actions=getattr(svc, "actions", None),
                                        write_queue=getattr(svc, "write_queue", None),
                                        gateway=lambda uid: CountingGateway(svc.gateway, uid) if svc.gateway is not None else None))
@@ -255,17 +267,6 @@ def _run(args, pool, env, clock) -> int:
             else:
                 _initialize_library(pool)
                 print("浏览器与内置组件已就绪")
-        case "import-content":
-            with pool.connection() as conn:
-                cv = import_snapshot_file(conn, args.path, clock())
-                if args.activate:
-                    activate(conn, cv, clock())
-            print(f"imported {cv}{' (active)' if args.activate else ''}")
-        case "index-embeddings":
-            emb = embedder_from_env(env)
-            with pool.connection() as conn:
-                n = index_segments(conn, load_content(conn), emb)
-            print(f"indexed {n} segments with {emb.id} {emb.model_version}")
         case "index-source-embeddings":
             from evowiki.sources.reembed import reembed_stale
 
@@ -281,28 +282,15 @@ def _run(args, pool, env, clock) -> int:
 
 def _status(pool, env) -> None:
     with pool.connection() as conn:
-        cv = active_version(conn)
-        print(f"database: reachable\ncontent: {cv or 'none'}")
-        rows = fetch_all(
-            conn, "select embedder_id, model_version, dim, count(*) as n "
-                  "from segment_embedding where content_version = %s "
-                  "group by embedder_id, model_version, dim order by 1, 2", (cv,)) if cv else []
+        conn.execute("select 1")
+        print("database: reachable")
     # The configured id only: model_version would load (and maybe download) the model.
     embedder = embedder_from_env(env)
     emb_id = embedder.id
     print(f"embedder: {emb_id}")
     print(f"source embedder: {source_embedder_from_env(env, embedder).id}")
-    for r in rows:
-        print(f"embeddings: {r['embedder_id']} {r['model_version']} dim={r['dim']} "
-              f"segments={r['n']}")
-    if cv and not any(r["embedder_id"] == emb_id for r in rows):
-        print(f"WARNING: no {emb_id} embeddings for {cv}; run index-embeddings")
     config = runtime_gateway_config(env)
     print(f"runtime LLM: generator {config.generator.provider}:{config.generator.model}, "
           f"verifier {config.verifier.provider}:{config.verifier.model}")
-    if config.single_provider:
-        print(f"WARNING: single-provider runtime ({config.generator.provider}) — spec §8 "
-              "downgrade: generator and verifier share one provider; results and recordings "
-              "are not reportable")
     for var in ENV_KEYS.values():
         print(f"{var}: {'set' if env.get(var) else 'unset'}")

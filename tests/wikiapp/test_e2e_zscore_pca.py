@@ -43,7 +43,7 @@ def test_zscore_page_is_built_and_opened_for_free(run):
     out, _s, _repo = run
     assert out["z_draft"].page_id is None
     # the KST diagnosis asks one quiz per round. The description claims 均值 (「我会算平均数」), and a
-    # claim is confirmed by an answer first (user ruling: 对关键知识点用实际答题验证); then 方差
+    # claim is confirmed by an answer first (对关键知识点用实际答题验证); then 方差
     # (closest to 1/2), then z 分数; all right → every node known from answers and it stops
     assert out["z_draft_out"].questions == []           # asked in the chat (ask_check)
     assert out["z_draft"].draft.rounds[0].pick.cell == "c2.procedure"

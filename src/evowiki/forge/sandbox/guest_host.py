@@ -1,4 +1,4 @@
-"""Runs INSIDE the WASI guest: the `host` module a forged tool imports (plan P2 T5). Stdlib only.
+"""Runs INSIDE the WASI guest: the `host` module a forged tool imports. Stdlib only.
 
 `host.call(tool, args)` returns the text result of one of the agent's read-only tools. The guest
 cannot wait for a reply (its stdin is a file), so the tool is re-executed: `guest_runner` fills

@@ -1,12 +1,12 @@
 """Goal map (big-goal design §Contracts): a big goal as regions that the user enters one at a time.
 
-A region IS a curator topic (big-goal reuse ruling 2026-10-11): its `id` is the topic's (hub) id —
+A region IS a curator topic (big-goal reuse): its `id` is the topic's (hub) id —
 the same on every map and in the catalog's topics — and its `members` are its knowledge points (K
 concepts), fixed when the goal is created. A region with no topic (the curator's guardrails refused
 one) keeps a goal-local id. Its colour comes from its members' evidence. A region shows collapsed
 until the user enters it; then its members become concept nodes under it. Older maps' regions are
 K concepts with no members; they stay readable. Whether a block is known is never stored: it is
-read from K every time (`block_known`, user ruling 2026-10-28 「整块已会只按 K 算」). Pure data and
+read from K every time (`block_known` 「整块已会只按 K 算」). Pure data and
 ordering, no IO, no LLM."""
 
 import re
@@ -27,13 +27,12 @@ class MapNode(BaseModel):
     """`prereqs`: same-level edges (siblings under the same parent), acyclic. A node starts
     `collapsed` and becomes `expanded` once this goal entered it (whether a block not entered is
     known is K's call: `block_known`); a concept node of an older map is always `expanded`.
-    Whether a node can be split or learned is not its `kind` (wikiapp/node_state, spec
-    2026-10-28 §2.2). `path_id` / `page_id`: what opening it produced — on any node (a point's
+    Whether a node can be split or learned is not its `kind` (wikiapp/node_state). `path_id` / `page_id`: what opening it produced — on any node (a point's
     path; an older map's region path). `members`: a region's knowledge points (concept ids).
     `reused`: the wiki already had it before this goal (a topic or a concept; same id everywhere:
     one node for one thing). `level`: a chat-first block's level word (基础 / 核心 / 进阶 / 拓展,
     goals/blocks.LEVELS; "" = none: a block added without one, every other node).
-    The goal record per block (S1, D09; written when the goal is made): `diagnose` — whether the
+    The goal record per block (S1; written when the goal is made): `diagnose` — whether the
     diagnosis may ask about it (False: decided *teach*, never asked, also when it is entered);
     `said` — the learner's own words about it, each quote verbatim (() = none). Its covers are
     `scope` (joined by 、)."""
@@ -58,10 +57,9 @@ class MapNode(BaseModel):
 
 
 class GoalMap(BaseModel):
-    """A goal map. The goal record (S1, D09): `words` — the learner's own words the goal was made
+    """A goal map. The goal record (S1): `words` — the learner's own words the goal was made
     from (the goal first), written once; `limits` — his conditions for this goal (「尽快读到第一页」),
-    from those words, editable in chat; `beginner` — his words saying he starts from zero (D07;
-    "" = he did not say so): no block of this goal is diagnosed, also one added after the goal
+    from those words, editable in chat; `beginner` — his words saying he starts from zero ("" = he did not say so): no block of this goal is diagnosed, also one added after the goal
     was made (map_edits' 加一块)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -76,7 +74,7 @@ class GoalMap(BaseModel):
     words: tuple[str, ...] = ()
     limits: tuple[str, ...] = ()
     beginner: str = ""
-    # how this goal uses its materials (spec 2026-10-28 §2.5; "" = no material, or an older map):
+    # how this goal uses its materials ("" = no material, or an older map):
     # reference / follow / understand — the materials' own use rows are kept apart (source_use)
     material_use: Literal["", "reference", "follow", "understand"] = ""
 
@@ -140,7 +138,7 @@ def next_region(m: GoalMap, k: KView, taught: Collection[str] = (), known: Colle
     """The node to enter next: the first top-level block (prerequisite order) not done — known
     (`block_known`), or with a path or page — and inside an entered one, the part in progress
     (begun, not done), at any depth. An entered node with parts left and none in progress is
-    itself the answer: it waits for the learner to pick a part (spec 2026-10-28 §4: never the
+    itself the answer: it waits for the learner to pick a part (never the
     first part by itself); entering it again only shows its parts. Once a part has its page, the
     next part not done is the answer. `taught`: nodes another
     node's path teaches (wikiapp/node_state.taught_on_paths) — not entered, they are no step. `known`: blocks
@@ -182,7 +180,7 @@ def covered(m: GoalMap, n: MapNode) -> tuple[str, ...]:
 def block_known(m: GoalMap, n: MapNode, k: KView) -> bool:
     """Any node not entered yet — collapsed, no path, no page — whose every cell K has
     (`covered`: its own, its members', its descendants') is likely or known: it is skipped.
-    Read from K every time, never stored (user ruling 2026-10-28): a cell K drops (a wrong
+    Read from K every time, never stored: a cell K drops (a wrong
     answer, forgetting) makes it one to learn again. No cells: cannot tell → False. An entered
     node's progress is its path / page / parts' (wikiapp/progress) — unless none of its parts has
     begun and its own cells are learned: he said 这一块我会了 after it was split."""

@@ -1,4 +1,4 @@
-"""Judge routing by writer family and the blind both-order comparison (harness RSI phase 2, Task 4).
+"""Judge routing by writer family and the blind both-order comparison (harness RSI).
 Every judge reply is scripted; nothing reaches a real provider."""
 
 import json
@@ -27,8 +27,6 @@ from evowiki.llm.prices import PriceTable
 from evowiki.llm.scripted import ScriptedProvider
 from evowiki.llm.usage import Account
 from evowiki.llm.usage_control import UsageControl
-from evowiki.runtime.llm import DEEPSEEK_NOTHINK
-from evowiki.runtime.usage import runtime_tier_configs
 from tests.runtime.llm_helpers import MemoryCallLog
 
 DS = ModelRef(provider="deepseek", model="deepseek-v4-pro")
@@ -276,7 +274,7 @@ def test_cmp_id_is_stable_for_the_same_comparison():
 # --- routing -----------------------------------------------------------------------------------
 
 
-BOTH = JudgeConfigs(deepseek=DS, anthropic=HAIKU)
+BOTH = JudgeConfigs(candidates=(DS, HAIKU))
 
 
 def test_anthropic_writer_gets_deepseek_judge():
@@ -291,71 +289,70 @@ def test_deepseek_writer_gets_anthropic_cheap_judge():
 
 def test_missing_judge_config_is_unavailable():
     with pytest.raises(JudgeUnavailable) as e:
-        judge_for("anthropic", JudgeConfigs(deepseek=None, anthropic=HAIKU))
+        judge_for("anthropic", JudgeConfigs(candidates=(HAIKU,)))
     assert e.value.reason
     with pytest.raises(JudgeUnavailable):
-        judge_for("deepseek", JudgeConfigs(deepseek=DS, anthropic=None))
+        judge_for("deepseek", JudgeConfigs(candidates=(DS,)))
 
 
 def test_any_other_configured_provider_judges():
     gpt = ModelRef(provider="openai", model="gpt-5.2")
     assert judge_for("gemini", BOTH) == DS
-    assert judge_for("deepseek", JudgeConfigs(deepseek=DS, anthropic=None, others=(gpt,))) == gpt
-    assert judge_for("openai", JudgeConfigs(deepseek=None, anthropic=None, others=(gpt,
+    assert judge_for("deepseek", JudgeConfigs(candidates=(DS, gpt))) == gpt
+    assert judge_for("openai", JudgeConfigs(candidates=(gpt,
                      ModelRef(provider="glm", model="glm-5.3")))).provider == "glm"
     c = judge_configs({"OPENAI_API_KEY": "k", "DEEPSEEK_API_KEY": "k"})
-    assert [r.provider for r in c.others] == ["openai"] and not c.same_vendor
+    assert {r.provider for r in c.candidates} == {"openai", "deepseek"} and not c.same_vendor
 
 
 def test_same_family_config_is_never_used():
-    bad = JudgeConfigs(deepseek=ModelRef(provider="anthropic", model="x"), anthropic=HAIKU)
+    bad = JudgeConfigs(candidates=(ModelRef(provider="anthropic", model="x"), HAIKU))
     with pytest.raises(JudgeUnavailable):
         judge_for("anthropic", bad)
 
 
 def test_judge_configs_from_env():
     env = {"ANTHROPIC_API_KEY": "k", "DEEPSEEK_API_KEY": "k"}
-    fast = runtime_tier_configs({**env, "EVOWIKI_RUNTIME_PROVIDER": "anthropic"})["fast"]
-    cheap_ds = ModelRef(provider=DEEPSEEK_NOTHINK, model=fast.verifier.model)
     c = judge_configs(env)
-    assert c == JudgeConfigs(deepseek=cheap_ds, anthropic=fast.generator)
-    assert c.anthropic == HAIKU and c.deepseek.model == "deepseek-v4-flash"
-    # the app's own mode does not change the judges
+    assert set(c.candidates) == {
+        ModelRef(provider="deepseek", model="deepseek-v4-pro", reasoning_effort="low"),
+        ModelRef(provider="anthropic", model="claude-sonnet-5-5", reasoning_effort="low"),
+    }
+    assert not c.same_vendor
+    # the app's own mode does not change the configured real-provider judges
     assert judge_configs({**env, "EVOWIKI_RUNTIME_PROVIDER": "deepseek"}) == c
-    c = judge_configs({**env, "EVOWIKI_DEEPSEEK_FAST_MODEL": "ds-x",
-                       "EVOWIKI_RUNTIME_FAST_MODEL": "h-x"})
-    assert c.deepseek == ModelRef(provider=DEEPSEEK_NOTHINK, model="ds-x")
-    assert c.anthropic == ModelRef(provider="anthropic", model="h-x")
+    c = judge_configs({**env, "EVOWIKI_DEEPSEEK_MODEL": "ds-x",
+                       "EVOWIKI_RUNTIME_MODEL": "h-x"})
+    by_prov = {r.provider: r for r in c.candidates}
+    assert by_prov["deepseek"] == ModelRef(provider="deepseek", model="ds-x", reasoning_effort="default")
+    assert by_prov["anthropic"] == ModelRef(provider="anthropic", model="h-x", reasoning_effort="default")
     only_ds = judge_configs({"DEEPSEEK_API_KEY": "k"})
-    assert only_ds.anthropic is None
-    with pytest.raises(JudgeUnavailable):
-        judge_for("deepseek", only_ds)
-    assert judge_configs({}) == JudgeConfigs(deepseek=None, anthropic=None)
+    assert [r.provider for r in only_ds.candidates] == ["deepseek"] and only_ds.same_vendor
+    assert judge_for("deepseek", only_ds) == only_ds.candidates[0]
+    assert judge_configs({}) == JudgeConfigs()
 
 
 def test_a_tier_routing_to_the_writers_family_is_caught_after_the_call():
-    from evowiki.llm.usage_control import TIERS
     same = GatewayConfig(generator=HAIKU, verifier=HAIKU, allow_single_provider=True)
     prov = ScriptedProvider("anthropic", lambda m, r: json.dumps(
         {"better": "same", "quote": "", "reason": ""}))
     gw = Gateway(GatewayConfig(generator=DS, verifier=DS, allow_single_provider=True),
                  MemoryCallLog(), mode="record", providers={"anthropic": prov},
                  usage=UsageControl(meter=_Meter(), prices=PriceTable({}),
-                                    tier_configs={t: same for t in TIERS}),
+                                    area_defaults={"background": same}),
                  clock=lambda: datetime(2026, 10, 21, tzinfo=UTC))
     with pytest.raises(JudgeUnavailable):
         compare(CASE, A, B, signals_text="", asked_for_more=False, gw=gw, account=ACC)
     assert len(prov.calls) == 1          # caught before the second call
 
 
-def test_judge_providers_build_the_thinking_off_deepseek():
+def test_judge_providers_build_real_configured_providers():
     assert judge_providers({}) == {}
     # runtime_providers skips (logs) a provider whose SDK is missing; it never raises ImportError
     pytest.importorskip("anthropic")
     pytest.importorskip("openai")
     out = judge_providers({"ANTHROPIC_API_KEY": "k", "DEEPSEEK_API_KEY": "k"})
-    assert {"anthropic", DEEPSEEK_NOTHINK} <= set(out)
-    assert out[DEEPSEEK_NOTHINK]._thinking is False
+    assert {"anthropic", "deepseek"} <= set(out)
 
 
 def _deep_llm(providers):
@@ -409,13 +406,13 @@ def test_different_tools_tie_after_the_judge_but_different_arguments_alone_do_no
 
 
 def test_one_vendor_app_judges_with_the_users_rsi_model():
-    """Spec §8 single-provider mode: no other vendor is configured, so the user's RSI model judges."""
+    """ single-provider mode: no other vendor is configured, so the user's RSI model judges."""
     own = ModelRef(provider="gemini", model="gemini-4-hydrogen")
-    one = JudgeConfigs(deepseek=None, anthropic=None, same_vendor=True, own=own)
+    one = JudgeConfigs(same_vendor=True, own=own)
     assert judge_for("gemini", one) == own
     with pytest.raises(JudgeUnavailable):               # a writer of another vendor still has no judge
         judge_for("deepseek", one)
     with pytest.raises(JudgeUnavailable):               # two vendors configured: never a same-vendor judge
-        judge_for("gemini", JudgeConfigs(deepseek=None, anthropic=None, own=own))
+        judge_for("gemini", JudgeConfigs(own=own))
     assert judge_configs({"GEMINI_API_KEY": "k", "EVOWIKI_RUNTIME_PROVIDER": "gemini"}).same_vendor
     assert not judge_configs({"ANTHROPIC_API_KEY": "k", "DEEPSEEK_API_KEY": "k"}).same_vendor

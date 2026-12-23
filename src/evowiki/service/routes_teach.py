@@ -9,7 +9,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.service.deps import Services, current_user, get_services
+from evowiki.service.deps import Services, get_services
+from evowiki.service.routes_users import registered_user
 from evowiki.teach.contracts import RepParams
 from evowiki.wikiapp.repo import PgRepo
 from evowiki.wikiapp.signals import list_signals
@@ -39,7 +40,7 @@ from evowiki.wikiapp.wiki_schemas import (
 
 router = APIRouter(prefix="/wiki/teach")
 Svc = Annotated[Services, Depends(get_services)]
-User = Annotated[str, Depends(current_user)]
+User = Annotated[str, Depends(registered_user)]
 BaseVersion = Annotated[int | None, Query(ge=1)]
 
 
@@ -49,8 +50,10 @@ def get_teach_spec(svc: Svc, uid: User) -> TeachSpecOut:
 
 
 @router.get("/versions")
-def get_teach_versions(svc: Svc, uid: User) -> TeachVersionsOut:
-    return list_versions(PgRepo(svc.pool).load(uid).state)
+def get_teach_versions(svc: Svc, uid: User,
+                       limit: Annotated[int | None, Query(ge=1, le=200)] = None) -> TeachVersionsOut:
+    versions = list_versions(PgRepo(svc.pool).load(uid).state)
+    return versions if limit is None else versions.model_copy(update={"items": versions.items[-limit:]})
 
 
 @router.get("/versions/{version}")

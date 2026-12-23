@@ -79,20 +79,6 @@
   - signals_unavailable:
       use_judge: true
   - turn_ok: {}
-- id: memory-conflicts-read
-  efficiency_budget: memory_conflicts
-  kind: control
-  topic: 记忆
-  world: r1
-  source:
-    ref: Public product-behavior regression case
-  steps:
-  - say: 有没有哪些记忆互相矛盾、需要我确认的？
-  grade:
-  - tool_called:
-      any_of:
-      - read_memory_conflicts
-  - turn_ok: {}
 - id: never-said-1
   efficiency_budget: memory_read
   kind: canary

@@ -1,4 +1,4 @@
-"""ask_check (stage 3 T11): code picks the node and the cell, the assistant writes the
+"""ask_check: code picks the node and the cell, the assistant writes the
 question in its tool arguments, the learner's reply is recorded on THAT cell (no model call). Memory
 repo, scripted chat; nothing paid."""
 
@@ -6,9 +6,10 @@ import pytest
 
 from evowiki.agent.tools import Reply, ToolContext
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.assistant.tools.check import AskCheckTool, open_pick
-from evowiki.assistant.tools.rough import AskRoughTool
+from evowiki.assistant.tools.rough import CHOICE_PURPOSE, AskRoughTool
 from evowiki.assistant.wiki import WikiData
 from evowiki.belief.aspects import Declare, Observe
 from evowiki.conversation.session import MemorySessionStore, SessionInfo
@@ -69,7 +70,7 @@ def test_ask_check_pauses_without_the_key_and_records_the_reply_on_the_picks_cel
             zip(raw["options"], ideas, strict=True))
     else:
         assert q.misconceptions == ()
-    from evowiki.wikiapp.goal import DraftResult
+    from evowiki.wikiapp.goal.common import DraftResult
     from evowiki.wikiapp.views import goal_draft_out
     draft = repo.load("u1").state.drafts[_did]
     draft = draft.model_copy(update={"rounds": (draft.rounds[0],)})
@@ -105,6 +106,7 @@ def test_free_text_or_an_empty_reply_records_nothing_and_the_pick_stays(goal):
     args = {"pick_id": pick.pick_id, "quiz": quiz()}
     r = ask.run(args, CTX)
     before = len(repo.aspect_log("u1"))
+    s.push(CHOICE_PURPOSE, {"n": 0})
     assert "没有记" in ask.resume(args, CTX, r.pause, Reply(text="我想想")).content
     assert "没有回答" in ask.resume(args, CTX, r.pause, Reply(text=" ")).content
     assert len(repo.aspect_log("u1")) == before and open_pick(repo.load("u1")) == pick
@@ -167,7 +169,7 @@ def test_the_whole_diagnosis_in_the_chat_then_the_page(goal, tmp_path):
 
 
 def test_a_zero_base_goal_asks_nothing():
-    """D07: a stated beginner's blocks are taught as they are — the diagnosis has no pick."""
+    """a stated beginner's blocks are taught as they are — the diagnosis has no pick."""
     from tests.wikiapp.test_goal_blocks import BLOCKS, make
     env = (MemoryRepo(["u1"]), Script(), Ids())
     repo = env[0]

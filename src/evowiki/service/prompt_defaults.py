@@ -1,4 +1,4 @@
-"""The default guidance of every model step (plan 2026-10-21 参数 redesign, D3): the text between a
+"""The default guidance of every model step (参数 redesign, D3): the text between a
 step's markers in the prompt of its `prompt_of` purpose, rendered by the module's own builder with
 the 〈…〉 placeholders `service/engine.py` uses, so it is exactly what the model reads when the user
 has no override."""
@@ -7,7 +7,7 @@ from collections.abc import Callable
 from functools import cache
 
 from evowiki.assistant import compact as compact_mod
-from evowiki.assistant import loop as loop_mod
+from evowiki.assistant.loop import prompts as loop_mod
 from evowiki.contracts.prompt_steps import STEPS, marked
 from evowiki.deep import agent as deep_agent
 from evowiki.deep.visual import VISUAL_GUIDE
@@ -51,7 +51,6 @@ RENDER: dict[str, Callable[[], str]] = {
     "write": lambda: deep_agent.WRITE_SYSTEM,
     "check": engine._outline,
     "followup": engine._followup,
-    "card": engine._card_cue,
     "assistant": lambda: loop_mod.SYSTEM,
     "compact": lambda: compact_mod.COMPACT_SYSTEM,
     "feedback": engine._understand,

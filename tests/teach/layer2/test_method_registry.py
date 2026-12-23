@@ -44,7 +44,7 @@ def test_commit_shape_and_numbering_fail_closed():
         s.add_method_version(U, MethodVersion(
             kind="A2", version=2, at=T,
             fit_model=mr.DEFAULT_FIT_MODEL.model_copy(update={"version": 2})))
-    with pytest.raises(ValueError):                       # B2 retired (2026-10-29)
+    with pytest.raises(ValueError):                       # B2 retired
         MethodVersion.model_validate({"kind": "B2", "version": 1, "at": T,
                                       "fit_model": mr.DEFAULT_FIT_MODEL.model_dump()})
 

@@ -99,19 +99,19 @@ alter table usage_record add constraint usage_record_grp_check
   check (grp in ('page', 'assistant', 'curator', 'diagnostic', 'review', 'other', 'proactive',
                  'rsi'));
 
--- the new default RSI cycle trigger (RsiSettings.cycle = every_10_feedback, design §5.1)
+-- the new default RSI cycle trigger (RsiSettings.cycle = every_10_feedback)
 alter table rsi_cycle drop constraint rsi_cycle_trigger_check;
 alter table rsi_cycle add constraint rsi_cycle_trigger_check
   check (trigger in ('manual', 'every_5_feedback', 'every_10_feedback', 'weekly', 'bot'));
 
 -- the lazy rewrite of a page a harness change marked has its own run kind
--- (keeps materials 0061's kind source_revise, claude/gifted-euclid-9c22fd)
+-- (keeps materials 0061's kind source_revise)
 alter table page_run drop constraint page_run_kind_check;
 alter table page_run add constraint page_run_kind_check
   check (kind in ('organize','prefetch','feedback','refine','rsi_rewrite','reorder_rewrite',
                   'harness_rewrite','source_revise'));
 
--- the observation of an applied harness change (§5.7): one point each time its after-side evidence
+-- the observation of an applied harness change: one point each time its after-side evidence
 -- grew by MIN_EVENTS (the verdict on the anchor metrics then, `harness.observe`); two harmful points
 -- in a row with growing evidence roll the change back. `lesson_id`: the lesson this point wrote.
 -- `note`: '', 'auto_rollback' (the observation rolled the change back) or 'rollback_refused'

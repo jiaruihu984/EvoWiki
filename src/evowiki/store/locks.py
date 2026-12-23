@@ -11,7 +11,7 @@ from evowiki.store import pinned
 
 @dataclass(frozen=True)
 class UserTx:
-    """A transaction holding the user's single-writer lock (spec §5.7). Only user_writer makes one."""
+    """A transaction holding the user's single-writer lock. Only user_writer makes one."""
 
     conn: psycopg.Connection
     user_id: str
@@ -19,7 +19,7 @@ class UserTx:
 
 # Every advisory lock goes through here: one 64-bit hash of a named key (`hashtextextended(key, 0)`,
 # the SQL fences of migration 0126 use the same), one prefix per purpose (`bot:`, `memory:user:`...).
-# Lock order where two are held together: `memory:user:<uid>` before `trace:prune`.
+# Lock order where two are held together: `memory:user:<uid>` → `evowiki.user:<uid>` → learner_profile row → `trace:prune`.
 _HASH = "hashtextextended(%s, 0)"
 # Trace sinks hold its shared side until they commit, retention / forgetting the exclusive side.
 TRACE_PRUNE = "trace:prune"
@@ -74,7 +74,7 @@ def session_lock(pool: ConnectionPool, key: str) -> Iterator[bool]:
 def user_writer(pool: ConnectionPool, user_id: str) -> Iterator[UserTx]:
     from evowiki.store.wiki import forget_language
     try:
-        with pinned.wiki_connection(pool) as conn, conn.transaction():
+        with pinned.wiki_connection(pool) as conn, pinned.track_commit(conn), conn.transaction():
             xact_lock(conn, f"evowiki.user:{user_id}")
             yield UserTx(conn, user_id)
     finally:

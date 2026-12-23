@@ -3,8 +3,7 @@
 Recording is opt-in (EVOWIKI_RECORD_LIVE=1) and must only be fed hard-coded synthetic test
 strings. Runtime calls from real users are audited in Postgres, never in repo files.
 
-Recordings use the pinned DeepSeek single-provider config (FIXTURE_ENV, the user-approved
-spec §8 downgrade), so record and replay hash identically whatever the caller's env says.
+Recordings use the pinned DeepSeek single-provider config (FIXTURE_ENV downgrade), so record and replay hash identically whatever the caller's env says.
 Each MANIFEST.json entry names the provider/model that produced the call."""
 
 import json
@@ -30,8 +29,7 @@ FIXTURE_ENV = {"EVOWIKI_RUNTIME_PROVIDER": "deepseek"}  # fixed: never read from
 
 
 def write_manifest(fix_dir: Path, *, single_provider: bool) -> None:
-    """single_provider: the recording config's generator and verifier share a provider (spec §8
-    downgrade); such recordings are marked non-reportable."""
+    """single_provider: the recording config's generator and verifier share a provider (downgrade); such recordings are marked non-reportable."""
     entries = sorted(({"input_hash": c.input_hash, "purpose": c.purpose,
                        "prompt_version": c.prompt_version, "provider": c.provider,
                        "model": c.model, "model_version": c.model_version}

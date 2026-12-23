@@ -368,7 +368,7 @@ def test_route_choice_event_bind_rechoose_keys_and_restore(browser):
 
 
 def test_a_bound_state_equal_to_an_option_is_not_a_choice(browser):
-    """Fix round 1: state {mode: "guided"} = the first option's value: nothing is marked before the
+    """state {mode: "guided"} = the first option's value: nothing is marked before the
     reader chooses, and choosing that option still sends the route event with the preference."""
     b = copy.deepcopy(DEMO)
     b["state"]["mode"] = "guided"

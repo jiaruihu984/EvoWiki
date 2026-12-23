@@ -1,4 +1,4 @@
-"""A hand edit in a note becomes the page's text (user ruling 2026-11-04: 「手改内容和那一段直接不改，进正文」).
+"""A hand edit in a note becomes the page's text (「手改内容和那一段直接不改，进正文」).
 
 POST /wiki/pages/{id}/hand-edit: the plugin sends the sections the user changed (the reading text
 `body` and the note text `note_body`, `SectionText`) and those he deleted. Each changed section is
@@ -32,9 +32,10 @@ from evowiki.wikiapp.events import (
     WikiEvent,
 )
 from evowiki.wikiapp.kwrite import Ids
+from evowiki.wikiapp.page import writable_page
 from evowiki.wikiapp.page_version import text_fingerprint
 from evowiki.wikiapp.refine_apply import kept_marks
-from evowiki.wikiapp.repo import Commit, Repo, Snapshot, WikiConflict, WikiInvalid
+from evowiki.wikiapp.repo import Commit, Repo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.sectionlog import partial_write
 from evowiki.wikiapp.signals import signal_event
 from evowiki.wikiapp.views import page_out
@@ -53,13 +54,6 @@ ALL_GONE = "不能删除页面中的所有段落"
 CHECK_EDIT = "确认题不能手动修改，只能整段删除"
 WRITING = "该页面尚未完成写作，完成后方可修改"
 STALE = "该节已在服务器上修改，未覆盖"
-
-
-def _record(snap: Snapshot, page_id: str) -> PageRecord:
-    rec = snap.state.pages.get(page_id)
-    if rec is None:
-        raise LookupError(f"没有这个页面：{page_id}")
-    return rec
 
 
 def _same(s: OutlineSection, t: SectionText | None, e: HandEditSectionIn, pinned: bool,
@@ -96,9 +90,11 @@ def _applied(rec: PageRecord, body: HandEditIn, edit_id: str, now: datetime,
         raise WikiInvalid(CHECK_EDIT)
     # a section with no text yet (a run stopped part-way) is not in the note: its absence there is no deletion
     deletions = {e.section_id: e for e in body.removed}
-    removed = {sid for sid in deletions if sid in by_id and (
-        by_id[sid].role is SectionRole.CHECK or ((t := page.texts.get(sid)) is not None and t.body.strip()))}
-    if len(removed) == len(by_id):
+    visible = {sid for sid, section in by_id.items()
+               if (not page.state(sid).folded if section.role is SectionRole.CHECK
+                   else (t := page.texts.get(sid)) is not None and t.body.strip())}
+    removed = visible.intersection(deletions)
+    if removed and removed == visible:
         raise WikiInvalid(ALL_GONE)
     secs: list[OutlineSection] = []
     texts, states = dict(page.texts), dict(page.states)
@@ -138,10 +134,10 @@ def _applied(rec: PageRecord, body: HandEditIn, edit_id: str, now: datetime,
     written = tuple(c.section_id for c in changes if c.after_text is not None)
     gone = tuple(c.before_section.heading for c in changes if c.after_text is None)
     untouched = {sid for sid in texts if sid not in written}
-    sources, issues = kept_marks(rec, untouched, new_page)
+    _, issues = kept_marks(rec, untouched, new_page)
     touched = {c.section_id for c in changes}
     return rec.model_copy(update={
-        "page": new_page, "sources": tuple(sources), "cite_issues": tuple(issues),
+        "page": new_page, "cite_issues": tuple(issues),
         "changed": {k: v for k, v in rec.changed.items() if k not in touched},
         "hand_edit": HandEditMark(edit_id=edit_id, at=now, sections=written, removed=gone)}), changes
 
@@ -176,7 +172,7 @@ def hand_edit_flow(repo: Repo, user_id: str, page_id: str, body: HandEditIn, *, 
     edit_id = new_id("he")
     for attempt in range(COMMIT_TRIES):
         snap = repo.load(user_id)
-        rec = _record(snap, page_id)
+        rec = writable_page(snap, page_id)
         done = _applied(rec, body, edit_id, now, running is None or running())
         if done is None:
             return HandEditOut(page=page_out(snap.state, snap.kview(now), rec, user_id=user_id))
@@ -248,7 +244,7 @@ def undo_hand_edit(repo: Repo, user_id: str, page_id: str, edit_id: str, *, now:
             raise LookupError(f"没有这次改动：{edit_id}")
         if edit_id in snap.state.hand_edits_undone:
             raise WikiConflict("该改动已撤销", code="already_undone")
-        rec = _record(snap, page_id)
+        rec = writable_page(snap, page_id)
         page = rec.page
         if page is None:
             raise WikiConflict(GONE)
@@ -265,7 +261,7 @@ def undo_hand_edit(repo: Repo, user_id: str, page_id: str, edit_id: str, *, now:
                                         if (s.source_id, s.title) not in cited)),
             "cite_issues": (*rec.cite_issues, *(i for i in ed.prev_issues
                                                 if i not in rec.cite_issues)),
-            "hand_edit": None})
+        "hand_edit": None if rec.hand_edit and rec.hand_edit.edit_id == edit_id else rec.hand_edit})
         try:
             done = repo.commit(snap, Commit(wiki=[
                 WikiEvent(event_id=new_id("wev"), ts=now, body=PageSaved(record=new,

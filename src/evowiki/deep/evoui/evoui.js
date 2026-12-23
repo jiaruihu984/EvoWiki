@@ -894,14 +894,14 @@
                                           key "*": every node's markDone (a gated pager listens so).
        ctx.peek(key)                      a node's live progress, else its restored one not yet taken
                                           (unchecked: check it before use), else null. Read only.
-     Item / summary events (D3): item {type, block, session, node, kind, item, attempt, revision, response,
+     Item / summary events: item {type, block, session, node, kind, item, attempt, revision, response,
      correct, hintUsed, latencyMs}; summary {type, block, session, node, kind, attempt, revision, total, right,
      missed, timeMs (first item shown -> done), hintsUsed[, timerMs]}, emitted once per attempt when
      the node reaches done.
      Motion helpers for nodes (module level, see "motion"): enterEl, leaveEl, swapIn, flipFirst /
      flipLast, tweenSvg, lifeOf; PRACTICE lists the kinds a reveal can wait for (and a gated pager
      waits for); their roots carry data-practice = the node key.
-     Route events (D3): {type: "route", block, session, node, option (the chosen value), next, preference
+     Route events: {type: "route", block, session, node, option (the chosen value), next, preference
      (the node's `preference` or null), revision}. */
   const ICON_PATHS = {
     "arrow-down": "M8 2v10M3.5 7.5 8 12l4.5-4.5", "arrow-up": "M8 14V4M3.5 8.5 8 4l4.5 4.5",
@@ -1434,7 +1434,7 @@
           if (c.el === "plot" && !["opacity", "transform"].includes(a)) continue;
           if (a === "y" && c.el === "rect" && sc.plot) continue;
           if (typeof v === "string" && !v.includes("{") && !(sc.plot && GEO.has(a))) { const x = attrOut(a, v, c, sc, 0); if (x != null) uiAttr(el, a, () => x); continue; }
-          if (typeof v === "number" && !sc.plot) { uiAttr(el, a, () => v); continue; }
+          if (typeof v === "number" && !sc.plot) { const x = attrOut(a, v, c, sc); if (x != null) uiAttr(el, a, () => x); continue; }
           ups.push((E) => { const x = attrOut(a, bound(v, E), c, sc, E); if (x == null) el.removeAttribute(a); else put(el, a, String(x)); });
         }
         if (c.el === "rect" && sc.plot) plotRect(c, el, sc, ups);
@@ -1452,6 +1452,31 @@
       };
       const tspans = (el, ls, x, lh) => { el.replaceChildren(...ls.map((l, i) => { const s = doc.createElementNS(SVGNS, "tspan"); uiAttr(s, "x", () => x); uiAttr(s, "dy", () => i ? lh + "em" : "0"); uiProp(s, "textContent", () => l); return s; })); };
       const GEO = new Set(["x", "cx", "x1", "x2", "y", "cy", "y1", "y2", "width", "height", "points"]);
+      const NONNEG_LEN = new Set(["r", "rx", "ry", "width", "height", "stroke-width", "font-size"]);
+      const NUM_ATTR = new Set(["x", "y", "cx", "cy", "x1", "y1", "x2", "y2", "opacity", "fill-opacity", "stroke-opacity"]);
+      const CSS_LEN = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|vh|vw|pt|pc|in|cm|mm|ex|ch)$/i;
+      const parseLen = (v, nonneg) => {
+        if (typeof v === "boolean") return null;
+        if (typeof v === "string") {
+          const s = v.trim();
+          if (!s) return null;
+          const m = CSS_LEN.exec(s);
+          if (m) {
+            const n = Number(m[1]);
+            if (!isFinite(n)) return null;
+            const out = round2(nonneg ? Math.max(0, n) : n);
+            return String(out === 0 ? 0 : out) + m[2].toLowerCase();
+          }
+          const n = Number(s);
+          if (!isFinite(n)) return null;
+          const out = round2(nonneg ? Math.max(0, n) : n);
+          return out === 0 ? 0 : out;
+        }
+        const n = Number(v);
+        if (!isFinite(n)) return null;
+        const out = round2(nonneg ? Math.max(0, n) : n);
+        return out === 0 ? 0 : out;
+      };
       const pointsOut = (v, sc) => {
         if (Array.isArray(v)) return v.map((p) => (Array.isArray(p) ? `${round2(sc.X(Number(p[0])))},${round2(sc.Y(Number(p[1])))}` : "")).join(" ");
         if (!sc.plot) return String(v);
@@ -1464,12 +1489,16 @@
         if (a === "points") return pointsOut(v, sc);
         if (typeof v === "object") return null;
         if (a === "d" && !PATH_RE.test(String(v))) return null;
-        if (!sc.plot || !GEO.has(a) || c.el === "text" && a !== "x" && a !== "y") return v;
-        const x = Number(v); if (!isFinite(x)) return null;
-        if (a === "x" || a === "cx" || a === "x1" || a === "x2") return round2(sc.X(x));
-        if (a === "width") return round2(Math.abs(sc.X(x) - sc.X(0)));
-        if (a === "height") return round2(Math.abs(sc.Y(x) - sc.Y(0)));
-        return round2(sc.Y(x));
+        if (sc.plot && GEO.has(a) && !(c.el === "text" && a !== "x" && a !== "y")) {
+          const x = Number(v); if (!isFinite(x)) return null;
+          if (a === "x" || a === "cx" || a === "x1" || a === "x2") return round2(sc.X(x));
+          if (a === "width") return round2(Math.abs(sc.X(x) - sc.X(0)));
+          if (a === "height") return round2(Math.abs(sc.Y(x) - sc.Y(0)));
+          return round2(sc.Y(x));
+        }
+        if (NONNEG_LEN.has(a)) return parseLen(v, true);
+        if (NUM_ATTR.has(a)) return parseLen(v, false);
+        return v;
       };
       const round2 = (x) => Math.round(x * 100) / 100;
       /* A plot's rect: y is its lower edge, so bars stand on the axis. */
@@ -1480,7 +1509,8 @@
         uiAttr(line, "fill", () => "none");
         ups.push((E) => {
           const n4 = ["x1", "y1", "x2", "y2"].map((a) => Number(bound(c[a], E))); if (!n4.every(isFinite)) return;
-          const x1 = sc.X(n4[0]), y1 = sc.Y(n4[1]), x2 = sc.X(n4[2]), y2 = sc.Y(n4[3]), sw = Number(has(c, "stroke-width") ? bound(c["stroke-width"], E) : 1.5) || 1.5, L = 5 + 2.2 * sw, bend = Number(has(c, "bend") ? bound(c.bend, E) : 0) || 0;
+          const x1 = sc.X(n4[0]), y1 = sc.Y(n4[1]), x2 = sc.X(n4[2]), y2 = sc.Y(n4[3]);
+          const rawSw = Number(has(c, "stroke-width") ? bound(c["stroke-width"], E) : 1.5), sw = isFinite(rawSw) && rawSw > 0 ? rawSw : 1.5, L = 5 + 2.2 * sw, bend = Number(has(c, "bend") ? bound(c.bend, E) : 0) || 0;
           const mx = (x1 + x2) / 2 - (y2 - y1) * bend, my = (y1 + y2) / 2 + (x2 - x1) * bend;
           const a2 = bend ? Math.atan2(y2 - my, x2 - mx) : Math.atan2(y2 - y1, x2 - x1), a1 = bend ? Math.atan2(y1 - my, x1 - mx) : a2 + Math.PI;
           const ex = x2 - Math.cos(a2) * L * 0.7, ey = y2 - Math.sin(a2) * L * 0.7, sx = head2 ? x1 - Math.cos(a1) * L * 0.7 : x1, sy = head2 ? y1 - Math.sin(a1) * L * 0.7 : y1;
@@ -1503,10 +1533,11 @@
           const nx = Number(bound(c.x ?? 0, E)), ny = Number(bound(c.y ?? 0, E)), nw = Number(bound(c.width, E)), nh = Number(bound(c.height, E)); if (![nx, ny, nw, nh].every(isFinite)) return;
           const X = sc.X(nx), W = Math.abs(sc.X(nx + nw) - X), Y0 = sc.plot ? Math.min(sc.Y(ny), sc.Y(ny + nh)) : sc.Y(ny), H = Math.abs(sc.Y(ny + nh) - sc.Y(ny));
           put2(r, "x", String(round2(X))); put2(r, "y", String(round2(Y0))); put2(r, "width", String(round2(W))); put2(r, "height", String(round2(H)));
-          uiAttr(r, "rx", () => has(c, "rx") ? bound(c.rx, E) : 6);
+          const rxVal = has(c, "rx") ? parseLen(bound(c.rx, E), true) : 6;
+          uiAttr(r, "rx", () => rxVal ?? 6);
           const fillV = has(c, "fill") ? bound(c.fill, E) : "surface";
           uiAttr(r, "fill", () => colorOf(fillV) || "none"); uiAttr(r, "stroke", () => (has(c, "stroke") ? colorOf(bound(c.stroke, E)) : "var(--eu-line)") || "none");
-          if (has(c, "stroke-width")) uiAttr(r, "stroke-width", () => bound(c["stroke-width"], E));
+          if (has(c, "stroke-width")) { const nsw = parseLen(bound(c["stroke-width"], E), true); if (nsw != null) uiAttr(r, "stroke-width", () => nsw); }
           if (has(c, "stroke-dasharray")) uiAttr(r, "stroke-dasharray", () => bound(c["stroke-dasharray"], E));
           if (has(c, "opacity")) uiAttr(el, "opacity", () => bound(c.opacity, E));
           uiAttr(t, "fill", () => has(c, "color") ? colorOf(bound(c.color, E)) || "var(--eu-fg)" : STRONG.has(String(fillV)) ? "var(--eu-bg)" : "var(--eu-fg)");

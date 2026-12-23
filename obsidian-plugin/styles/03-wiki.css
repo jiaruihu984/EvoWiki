@@ -1,0 +1,282 @@
+.evowiki-muted { color: var(--text-muted); }
+.evowiki-row { display: flex; gap: var(--size-4-1); flex-wrap: wrap; align-items: center; }
+.evowiki-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* ---- wiki ---- */
+.evowiki-wiki { display: flex; flex-direction: column; gap: var(--size-4-3); padding: var(--size-4-2); font-size: var(--font-ui-small); }
+.evowiki-wiki h2 { margin: 0; font-size: var(--font-ui-large); }
+.evowiki-wiki h3 { margin: 0 0 var(--size-4-1); font-size: var(--font-ui-medium); }
+.evowiki-wiki h4 { margin: 0 0 var(--size-4-1); font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.evowiki-wiki-page { display: flex; flex-direction: column; gap: var(--size-4-2); }
+/* Result lines and notes may span several lines: keep the line breaks (text only, never markup). */
+.evowiki-wiki-status-line, .evowiki-wiki-inline, .evowiki-wiki-sync, .evowiki-wiki-note, .evowiki-wiki-error, .evowiki-wiki-ok { white-space: pre-line; }
+.evowiki-wiki-error { color: var(--text-error); }
+.evowiki-wiki-status { display: flex; flex-direction: column; gap: var(--size-4-1); }
+.evowiki-wiki-status:not(:empty) { padding: var(--size-4-1) var(--size-4-2); border-radius: var(--radius-s); background: color-mix(in srgb, var(--interactive-accent) 12%, var(--background-secondary)); }
+.evowiki-wiki-status:has(.evowiki-wiki-error) { background: color-mix(in srgb, var(--text-error) 12%, var(--background-secondary)); }
+.evowiki-wiki-collapsed { padding: var(--size-4-1) var(--size-4-2); border-radius: var(--radius-s); background: var(--background-secondary); }
+.evowiki-wiki-related { display: flex; flex-wrap: wrap; gap: var(--size-4-1) var(--size-4-2); align-items: baseline; }
+.evowiki-wiki-link { height: auto; padding: 0; background: none; box-shadow: none; color: var(--text-accent); text-decoration: underline; }
+.evowiki-wiki-chip { display: inline-block; padding: 0 var(--size-4-1); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); font-size: var(--font-ui-smaller); color: var(--text-muted); }
+button.evowiki-wiki-chip { height: auto; box-shadow: none; }
+.evowiki-wiki-chip.is-band-known { color: var(--color-green); border-color: var(--color-green); }
+.evowiki-wiki-chip.is-band-likely { color: var(--color-cyan); border-color: var(--color-cyan); }
+.evowiki-wiki-chip.is-band-shaky { color: var(--color-yellow); border-color: var(--color-yellow); }
+.evowiki-wiki-chip.is-band-gap { color: var(--color-blue); border-color: var(--color-blue); }
+.evowiki-wiki-chip.is-band-none { color: var(--text-muted); }
+.evowiki-wiki-chip.is-stale { color: var(--color-orange); border-color: var(--color-orange); }
+.evowiki-wiki-chip.is-done { color: var(--color-green); }
+.evowiki-wiki-inline { padding: var(--size-4-1) var(--size-4-2); border-radius: var(--radius-s); background: var(--background-secondary); }
+.evowiki-wiki-inline.evowiki-wiki-error { background: color-mix(in srgb, var(--text-error) 12%, var(--background-secondary)); }
+.evowiki-wiki-ask { display: flex; flex-direction: column; gap: var(--size-4-1); }
+.evowiki-wiki-ask input[type=text] { width: 100%; }
+.evowiki-wiki-note { padding: var(--size-4-1) var(--size-4-2); border-radius: var(--radius-s); background: var(--background-secondary); }
+
+/* In the wiki sidebar: the 助手 tab fills the view; the transcript scrolls and the input stays at the bottom. */
+.evowiki-wiki.is-assistant { height: 100%; box-sizing: border-box; }
+/* ---- K4: learning path, review, recap, usage ---- */
+
+/* 和资料不同: the demo's .topline strip (grey card, 13px ui font) in the page text. */
+.evowiki-differs {
+  display: inline-block; padding: 7px 12px; border-radius: 8px; background: var(--background-secondary);
+  color: var(--text-muted); font-family: var(--font-interface); font-size: 13px; line-height: 1.6;
+}
+/* A citation (a wikilink to the original at its page = the demo's a.cite). Page links are not internal links, so this reaches citations only. */
+.markdown-preview-view.evowiki-page a.internal-link, .markdown-source-view.is-live-preview.evowiki-page .cm-hmd-internal-link a {
+  color: var(--interactive-accent); text-decoration: none; border-bottom: 1px solid currentColor; font-size: .9em; white-space: nowrap; margin-left: 4px;
+}
+
+/* 待查证: a small dashed amber pill after the claim; its tooltip says what to check. */
+.evowiki-unverified {
+  display: inline-flex; align-items: center; margin-left: var(--size-4-1); padding: 0 var(--size-4-2);
+  border: 1px dashed rgba(var(--color-orange-rgb), .7); border-radius: var(--radius-xl);
+  background: rgba(var(--color-yellow-rgb), .08); color: var(--color-orange);
+  font-family: var(--font-interface); font-size: var(--font-ui-smaller); line-height: 1.6; white-space: nowrap; vertical-align: .1em; cursor: help;
+}
+/* 交互 (embedded-html block in a note): a small title, then the sandboxed iframe; 「还没取回」 + 取回 when the file is missing. */
+.evowiki-embed { margin: var(--size-4-4) 0; font-family: var(--font-interface); }
+.evowiki-embed-title { margin-bottom: var(--size-4-2); color: var(--text-muted); font-size: var(--font-ui-small); }
+.evowiki-embed-frame {
+  display: block; width: 100%; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m);
+  background: var(--background-primary);
+}
+.evowiki-embed-missing {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-4-2); padding: var(--size-4-3) var(--size-4-4);
+  border: 1px dashed var(--background-modifier-border); border-radius: var(--radius-m);
+}
+.evowiki-embed-hint { color: var(--text-muted); font-size: var(--font-ui-small); }
+.evowiki-embed-error { flex-basis: 100%; color: var(--text-error); font-size: var(--font-ui-small); }
+
+/* 图片 (an `evowiki-image` block in a note) = shell.html `.note figure.img`: the image centred, under it one line of
+   small grey text (title · author · licence · source). Outside a wiki note --tx-3 / --border fall back to Obsidian's. */
+.evowiki-figure { margin: 16px 0; }
+.evowiki-figure-img { display: block; max-width: 100%; max-height: 480px; width: auto; height: auto; margin: 0 auto; border-radius: 4px; }
+.evowiki-figure-caption {
+  margin-top: 6px; font-family: var(--font-ui, var(--font-interface)); font-size: 11px; line-height: 1.5;
+  color: var(--tx-3, var(--text-faint)); text-align: center;
+}
+.evowiki-figure-caption a.evowiki-figure-link {
+  color: inherit; text-decoration: none; border-bottom: 1px solid var(--border, var(--background-modifier-border));
+}
+
+/* 交互块 (an `evoui` block in a note, drawn by D1's evoui.js; its own stylesheet is not used). Everything below restyles the
+   renderer's class names with theme variables: no colors of its own, no external fonts, no motion.
+   Colours: the chrome is monochrome, the data keeps the approved demo's data palette. Inside a wiki note (.evowiki-page)
+   the demo tokens come from the EXACT block; elsewhere each falls back to an Obsidian variable. Tone → token:
+     accent  → --viz-1 (primary series / highlight; also the selected choice and slider / toggle accent-color)
+     warning → --viz-2 in data marks (plot strokes / fills / labels / shapes, chart series 2, legend swatches);
+               --shaky where it is a caution state (text, badge, icon, number, the quiz's partly-right line)
+     success → --known      danger → --gap      quiz option right → --known, wrong → --gap
+     series 1–4 (evoui.js SERIES_TONES) → --viz-1, --viz-2, --known, --gap */
+.evowiki-evoui {
+  margin: var(--size-4-4) 0; font-family: var(--font-interface);
+  --evoui-viz-1: var(--viz-1, var(--interactive-accent)); --evoui-viz-2: var(--viz-2, var(--color-orange));
+  --evoui-known: var(--known, var(--color-green)); --evoui-gap: var(--gap, var(--color-red)); --evoui-shaky: var(--shaky, var(--color-yellow));
+  --evoui-chrome: var(--accent, var(--interactive-accent)); --evoui-chrome-tx: var(--accent-tx, var(--text-on-accent));
+}
+.evowiki-evoui-host { min-width: 0; }
+.evowiki-evoui-offer { display: flex; align-items: center; gap: var(--size-4-2); margin-top: var(--size-4-2); }
+.evowiki-evoui-run { flex: none; }
+.evowiki-evoui-frame { display: block; width: 100%; border: 0; background: transparent; color-scheme: normal; }
+.evowiki-evoui.evowiki-evoui-framed { margin: 0; border: 0; padding: 0; border-radius: 0; }
+.evowiki-evoui-fallback {
+  padding: var(--size-4-3) var(--size-4-4); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m);
+  color: var(--text-muted); font-size: var(--font-ui-small); line-height: var(--line-height-normal); white-space: pre-wrap; max-width: 65ch;
+}
+.evowiki-evoui .evoui {
+  display: flex; flex-direction: column; gap: var(--size-4-3); min-width: 0; max-width: 100%; box-sizing: border-box;
+  padding: var(--size-4-4); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m);
+  background: var(--background-primary); color: var(--text-normal); font-size: var(--font-ui-medium); line-height: var(--line-height-normal);
+}
+.evowiki-evoui .evoui * { box-sizing: border-box; transition: none; animation: none; }
+.evowiki-evoui .evoui-title { font-weight: var(--font-semibold); line-height: var(--line-height-tight); text-wrap: balance; }
+.evowiki-evoui .evoui-box, .evowiki-evoui .evoui-row { display: flex; min-width: 0; }
+.evowiki-evoui .evoui-box { flex-direction: column; }
+.evowiki-evoui .evoui-row { flex-direction: row; align-items: center; }
+.evowiki-evoui .evoui-row.wrap { flex-wrap: wrap; }
+.evowiki-evoui .g0 { gap: 0; }
+.evowiki-evoui .g1 { gap: var(--size-4-1); }
+.evowiki-evoui .g2 { gap: var(--size-4-2); }
+.evowiki-evoui .g3 { gap: var(--size-4-3); }
+.evowiki-evoui .g4 { gap: var(--size-4-4); }
+.evowiki-evoui .j-between { justify-content: space-between; }
+.evowiki-evoui .j-center { justify-content: center; }
+.evowiki-evoui .bordered { padding: var(--size-4-3); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); }
+.evowiki-evoui .surface { padding: var(--size-4-2) var(--size-4-3); border-radius: var(--radius-s); background: var(--background-secondary); }
+.evowiki-evoui .evoui-text { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.evowiki-evoui .evoui-text.s-sm { font-size: var(--font-ui-small); }
+.evowiki-evoui .evoui-text.s-lg { font-size: var(--font-ui-large); }
+.evowiki-evoui .w-bold { font-weight: var(--font-semibold); }
+.evowiki-evoui .t-secondary { color: var(--text-muted); }
+.evowiki-evoui .t-success { color: var(--evoui-known); }
+.evowiki-evoui .t-warning { color: var(--evoui-shaky); }
+.evowiki-evoui .t-danger { color: var(--evoui-gap); }
+.evowiki-evoui .t-accent { color: var(--evoui-viz-1); }
+.evowiki-evoui .evoui-badge {
+  padding: 0 var(--size-4-2); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s);
+  background: var(--background-secondary); font-size: var(--font-ui-smaller); white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.evowiki-evoui .evoui-slider { display: flex; flex-direction: column; gap: var(--size-2-1); min-width: 0; color: var(--text-muted); font-size: var(--font-ui-small); }
+/* only side by side in a row (evoui.css .evoui-row>.evoui-slider): in a column box the basis would be its height (160 px) */
+.evowiki-evoui .evoui-row > .evoui-slider { flex: 1 1 10rem; }
+.evowiki-evoui .evoui-slider input[type="range"] { width: 100%; margin: var(--size-4-1) 0; accent-color: var(--evoui-viz-1); }
+.evowiki-evoui .evoui-choice { display: flex; flex-wrap: wrap; gap: var(--size-4-2); max-width: 100%; }
+.evowiki-evoui .evoui-choice.segmented { gap: 0; width: fit-content; padding: var(--size-2-1); border-radius: var(--radius-m); background: var(--background-secondary); }
+.evowiki-evoui .evoui-choice button { font-size: var(--font-ui-small); }
+.evowiki-evoui .evoui-choice.segmented button { background: transparent; box-shadow: none; }
+.evowiki-evoui .evoui-choice button[aria-pressed="true"], .evowiki-evoui .evoui-choice button[aria-pressed="true"]:hover { background: var(--evoui-viz-1); color: var(--evoui-chrome-tx); }
+.evowiki-evoui .evoui-toggle { display: flex; align-items: center; gap: var(--size-4-2); font-size: var(--font-ui-small); }
+.evowiki-evoui .evoui-toggle input { accent-color: var(--evoui-viz-1); }
+.evowiki-evoui .evoui-plotwrap { display: flex; flex-direction: column; gap: var(--size-4-1); min-width: 0; }
+.evowiki-evoui .evoui-plot { display: block; width: 100%; max-width: 32rem; height: auto; border-radius: var(--radius-s); background: var(--background-secondary); }
+.evowiki-evoui .evoui-plot .grid { stroke: var(--background-modifier-border); stroke-width: 1; }
+.evowiki-evoui .evoui-plot .axis { stroke: var(--text-faint); stroke-width: 1.2; }
+.evowiki-evoui .evoui-plot .stroke { fill: none; stroke-width: 2.4; }
+.evowiki-evoui .evoui-plot .dashed { stroke-dasharray: 6 4; }
+.evowiki-evoui .evoui-plot .nofill { fill: none; }
+.evowiki-evoui .evoui-plot .stroke.t-default { stroke: var(--text-normal); }
+.evowiki-evoui .evoui-plot .stroke.t-accent { stroke: var(--evoui-viz-1); }
+.evowiki-evoui .evoui-plot .stroke.t-warning { stroke: var(--evoui-viz-2); }
+.evowiki-evoui .evoui-plot .stroke.t-success { stroke: var(--evoui-known); }
+.evowiki-evoui .evoui-plot .stroke.t-danger { stroke: var(--evoui-gap); }
+.evowiki-evoui .evoui-plot .stroke.t-secondary { stroke: var(--text-muted); }
+.evowiki-evoui .evoui-plot .fill.t-default { fill: var(--text-normal); }
+.evowiki-evoui .evoui-plot .fill.t-accent { fill: var(--evoui-viz-1); }
+.evowiki-evoui .evoui-plot .fill.t-warning { fill: var(--evoui-viz-2); }
+.evowiki-evoui .evoui-plot .fill.t-success { fill: var(--evoui-known); }
+.evowiki-evoui .evoui-plot .fill.t-danger { fill: var(--evoui-gap); }
+.evowiki-evoui .evoui-plot .fill.t-secondary { fill: var(--text-muted); }
+.evowiki-evoui .evoui-plot .shape { stroke-width: 2; fill: none; }
+.evowiki-evoui .evoui-plot .shape.filled { fill-opacity: .18; }
+.evowiki-evoui .evoui-plot .shape.t-default { stroke: var(--text-normal); }
+.evowiki-evoui .evoui-plot .shape.t-accent { stroke: var(--evoui-viz-1); }
+.evowiki-evoui .evoui-plot .shape.t-warning { stroke: var(--evoui-viz-2); }
+.evowiki-evoui .evoui-plot .shape.t-success { stroke: var(--evoui-known); }
+.evowiki-evoui .evoui-plot .shape.t-danger { stroke: var(--evoui-gap); }
+.evowiki-evoui .evoui-plot .shape.t-secondary { stroke: var(--text-muted); }
+.evowiki-evoui .evoui-plot .shape.filled.t-default { fill: var(--text-normal); }
+.evowiki-evoui .evoui-plot .shape.filled.t-accent { fill: var(--evoui-viz-1); }
+.evowiki-evoui .evoui-plot .shape.filled.t-warning { fill: var(--evoui-viz-2); }
+.evowiki-evoui .evoui-plot .shape.filled.t-success { fill: var(--evoui-known); }
+.evowiki-evoui .evoui-plot .shape.filled.t-danger { fill: var(--evoui-gap); }
+.evowiki-evoui .evoui-plot .shape.filled.t-secondary { fill: var(--text-muted); }
+.evowiki-evoui .evoui-plot .slice { stroke: var(--background-primary); stroke-width: 1.5; }
+.evowiki-evoui .evoui-plot .lbl { fill: var(--text-normal); font-size: 12px; }
+.evowiki-evoui .evoui-plot .lbl.t-accent { fill: var(--evoui-viz-1); }
+.evowiki-evoui .evoui-plot .lbl.t-warning { fill: var(--evoui-viz-2); }
+.evowiki-evoui .evoui-plot .lbl.t-success { fill: var(--evoui-known); }
+.evowiki-evoui .evoui-plot .lbl.t-danger { fill: var(--evoui-gap); }
+.evowiki-evoui .evoui-plot .lbl.t-secondary { fill: var(--text-muted); }
+.evowiki-evoui .evoui-plot .tick { fill: var(--text-muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.evowiki-evoui .evoui-plot .tick.end { text-anchor: end; }
+.evowiki-evoui .evoui-plot .tick.mid { text-anchor: middle; }
+.evowiki-evoui .evoui-legend { display: flex; flex-wrap: wrap; gap: var(--size-4-3); font-size: var(--font-ui-smaller); }
+.evowiki-evoui .evoui-legend i { display: inline-block; width: 10px; height: 10px; margin-inline-end: var(--size-4-1); border-radius: 50%; background: currentcolor; vertical-align: -1px; }
+.evowiki-evoui .evoui-legend .t-default { color: var(--text-normal); }
+.evowiki-evoui .evoui-legend .t-warning { color: var(--evoui-viz-2); }
+.evowiki-evoui .evoui-quiz { display: flex; flex-direction: column; gap: var(--size-4-3); }
+.evowiki-evoui .evoui-quiz fieldset {
+  display: flex; flex-direction: column; gap: var(--size-4-1); min-width: 0; margin: 0;
+  padding: var(--size-4-2) var(--size-4-3); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m);
+}
+.evowiki-evoui .evoui-quiz legend { padding: 0 var(--size-4-1); font-weight: var(--font-semibold); }
+.evowiki-evoui .evoui-quiz .opt { display: flex; align-items: flex-start; gap: var(--size-4-2); font-size: var(--font-ui-medium); }
+.evowiki-evoui .evoui-quiz .opt.right { color: var(--evoui-known); }
+.evowiki-evoui .evoui-quiz .opt.wrong { color: var(--evoui-gap); text-decoration: line-through; }
+.evowiki-evoui .evoui-check, .evowiki-evoui .evoui-check:hover:not(:disabled) { align-self: flex-start; background: var(--evoui-chrome); color: var(--evoui-chrome-tx); }
+.evowiki-evoui .evoui-slot { display: contents; }
+.evowiki-evoui .evoui-error { color: var(--text-error); font-size: var(--font-ui-small); }
+
+/* ---- wiki: 本页 tab ---- */
+.evowiki-wiki-page { gap: var(--size-4-5); }
+.evowiki-wiki .evowiki-wiki-page-title { font-size: var(--font-ui-medium); font-weight: var(--font-semibold); }
+.evowiki-wiki-block { display: flex; flex-direction: column; }
+.evowiki-wiki-block-title { margin-bottom: var(--size-4-2); font-size: var(--font-ui-smaller); color: var(--text-muted); }
+
+/* 这一页: one row per section; the whole row jumps to the section in the note. */
+.evowiki-wiki-toc-list { display: flex; flex-direction: column; gap: var(--size-2-1); }
+.evowiki-wiki-toc-line { display: flex; align-items: center; gap: var(--size-4-1); }
+.evowiki-wiki-toc-row { flex: 1 1 auto; min-width: 0; display: flex; justify-content: space-between; align-items: baseline; gap: var(--size-4-2);
+  height: auto; margin: 0; padding: var(--size-4-1) var(--size-4-2); border: 0; border-radius: var(--radius-s); background: transparent; box-shadow: none;
+  color: var(--text-normal); font-size: var(--font-ui-small); text-align: left; cursor: pointer; }
+.evowiki-wiki-toc-row:hover:not([disabled]) { background: var(--background-modifier-hover); }
+.evowiki-wiki-toc-row[disabled] { cursor: default; opacity: 1; }
+.evowiki-wiki-toc-item.is-folded .evowiki-wiki-toc-name { color: var(--text-muted); }
+.evowiki-wiki-toc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evowiki-wiki-toc-status { flex: none; font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.evowiki-wiki-toc-status.is-folded { color: var(--color-cyan); }
+.evowiki-wiki-toc-status.is-learning { color: var(--text-accent); }
+.evowiki-wiki-toc-status.is-new { color: var(--color-orange); }
+.evowiki-wiki-toc-status.is-writing { color: var(--text-muted); }
+/* 折起 / 展开: quiet, shown on hover or keyboard focus (always on touch screens). */
+.evowiki-wiki-toc-fold { flex: none; height: auto; padding: 0 var(--size-4-1); border: 0; background: none; box-shadow: none;
+  color: var(--text-muted); font-size: var(--font-ui-smaller); opacity: 0; cursor: pointer; }
+.evowiki-wiki-toc-item:hover .evowiki-wiki-toc-fold, .evowiki-wiki-toc-fold:focus-visible { opacity: 1; }
+.evowiki-wiki-toc-fold:hover { color: var(--text-normal); }
+@media (hover: none) { .evowiki-wiki-toc-fold { opacity: 1; } }
+.evowiki-wiki-toc-item .evowiki-wiki-inline { padding: 0 var(--size-4-2) var(--size-4-1); font-size: var(--font-ui-smaller); }
+/* 这页里的概念，你掌握到哪: name + plain sentence, then one bar cell per aspect. */
+.evowiki-wiki-concepts { display: flex; flex-direction: column; gap: var(--size-4-3); }
+.evowiki-wiki-concept-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--size-4-2); }
+.evowiki-wiki-concept-name { font-weight: var(--font-medium, 500); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evowiki-wiki-concept-say { flex: none; max-width: 65%; text-align: right; font-size: var(--font-ui-smaller); }
+.evowiki-wiki-concept-say.is-new { color: var(--color-orange); }
+.evowiki-wiki-concept-say.is-learning { color: var(--text-accent); }
+.evowiki-wiki-concept-say.is-known { color: var(--color-green); }
+.evowiki-wiki-bar { display: flex; gap: var(--size-2-1); margin-top: var(--size-4-1); }
+.evowiki-wiki-bar-cell { flex: 1 1 0; height: var(--size-2-3); border-radius: var(--radius-s); background: var(--background-modifier-border); }
+.evowiki-wiki-bar-cell.is-known, .evowiki-wiki-swatch.is-known { background: var(--color-green); }
+.evowiki-wiki-bar-cell.is-likely { background: rgba(var(--color-green-rgb), .45); }
+.evowiki-wiki-bar-cell.is-fuzzy, .evowiki-wiki-swatch.is-fuzzy { background: var(--color-yellow); }
+.evowiki-wiki-bar-cell.is-unknown, .evowiki-wiki-swatch.is-unknown { background: var(--background-modifier-border); }
+.evowiki-wiki-bar-cell.is-absent { background: transparent; box-shadow: inset 0 0 0 1px var(--background-modifier-border); }
+.evowiki-wiki-bar-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-4-1) var(--size-4-3); font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.evowiki-wiki-bar-legend > span { display: inline-flex; align-items: center; gap: var(--size-2-2); }
+.evowiki-wiki-swatch { display: inline-block; width: var(--size-4-2); height: var(--size-4-2); border-radius: var(--radius-s); }
+.evowiki-wiki-legend-hint { margin-left: auto; }
+.evowiki-wiki-secondary button { font-size: var(--font-ui-smaller); }
+
+.evowiki-wiki-chip.is-shelf { color: var(--color-green); border-color: transparent; }
+
+/* The full change list (render-rsi.ts, used by the 最近为你改了什么 dialog): 改前 / 改后 side by side, stacked when the sidebar is narrow */
+.evowiki-wiki-rsi { display: flex; flex-direction: column; gap: var(--size-4-2); min-width: 0; }
+.evowiki-wiki-rsi-card { display: flex; flex-direction: column; gap: var(--size-4-1); padding: var(--size-4-3); margin-bottom: var(--size-4-2);
+  border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); min-width: 0; }
+.evowiki-wiki-rsi-card.is-busy { opacity: 0.7; }
+.evowiki-wiki-rsi-head { display: flex; align-items: center; gap: var(--size-4-2); font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.evowiki-wiki-rsi-tag.is-waiting { color: var(--text-on-accent); background: var(--interactive-accent); }
+.evowiki-wiki-rsi-tag.is-live { background: rgba(var(--color-green-rgb), 0.15); }
+.evowiki-wiki-rsi-tag.is-declined, .evowiki-wiki-rsi-tag.is-undone { color: var(--text-faint); }
+.evowiki-wiki-rsi-summary { font-weight: var(--font-semibold, 600); overflow-wrap: anywhere; }
+.evowiki-wiki-rsi-why { color: var(--text-muted); font-size: var(--font-ui-smaller); overflow-wrap: anywhere; }
+.evowiki-wiki-rsi-diff { display: flex; flex-wrap: wrap; gap: var(--size-4-2); margin-top: var(--size-4-1); }
+.evowiki-wiki-rsi-side { flex: 1 1 12em; min-width: 0; display: flex; flex-direction: column; gap: var(--size-4-1); }
+.evowiki-wiki-rsi-side-label { font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.evowiki-wiki-rsi-side-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow-y: auto; padding: var(--size-4-2);
+  border-radius: var(--radius-s); background: var(--background-secondary); font-size: var(--font-ui-small); }
+.evowiki-wiki-rsi-card > .evowiki-row { margin-top: var(--size-4-2); }
+
+/* A link-styled button (the wrong-answer follow-up: 去复习 / 学这个): Obsidian variables only, no colors of its own. */
+
+/* 今天 · 想学点新的？ (a card of its own): Obsidian variables only. */
+.evowiki-learn { display: flex; flex-direction: column; gap: var(--size-4-2); padding: var(--size-4-3) var(--size-4-4); background: var(--background-secondary); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); }

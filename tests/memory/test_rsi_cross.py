@@ -1,4 +1,4 @@
-"""Memory recall × RSI (plan Task 15 step 2, spec §3.5): what a turn recalled is logged so a
+"""Memory recall × RSI (plan Task 15 step 2): what a turn recalled is logged so a
 replay can be checked against it, `search(as_of=T)` sees memory as it stood at T, the harness
 pack's H5 never sizes the recall block, and a DBOS replay of a turn reuses the recorded recall
 instead of searching again."""
@@ -11,7 +11,8 @@ from itertools import count
 import pytest
 
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.assistant.service import AssistantService
 from evowiki.contracts.harness_keys import KEYS
 from evowiki.contracts.harness_pack import EMPTY, HarnessPack
@@ -30,6 +31,7 @@ from evowiki.memory.search import episode_text, search
 from evowiki.memory.store import Episode, InMemoryMemoryStore, Item
 from evowiki.retrieval.embed import HashingEmbedder
 from tests.assistant.fakes import INFO, T0, Data, Ids, tools
+from tests.memory.item_vectors import set_item_vector
 
 REF = ModelRef(provider="scripted", model="m")
 CFG = GatewayConfig(generator=REF, verifier=REF, allow_single_provider=True)
@@ -50,7 +52,7 @@ def put_decision(mem, content, *, at=T0 - timedelta(days=1), created=None, sid="
                                             quote="可以，就这样"),),
                       scope_type="global", session_id=sid, valid_from=at,
                       created_at=created or at, status="active"))
-    mem.set_item_vector(iid, E.embed_documents([content])[0], E)
+    set_item_vector(mem, iid, E.embed_documents([content])[0], E)
     return iid
 
 

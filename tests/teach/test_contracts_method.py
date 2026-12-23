@@ -12,7 +12,7 @@ def test_method_version_carries_one_matching_model():
     fm = FitModel(version=2, paths=DEFAULT_FIT_PATHS)
     MethodVersion(kind="A2", version=2, at=T, fit_model=fm)
     with pytest.raises(ValidationError):
-        MethodVersion(kind="B2", version=2, at=T, fit_model=fm)      # B2 retired (2026-10-29)
+        MethodVersion(kind="B2", version=2, at=T, fit_model=fm)      # B2 retired
     with pytest.raises(ValidationError):
         MethodVersion(kind="A2", version=3, at=T, fit_model=fm)       # version mismatch
     with pytest.raises(ValidationError):

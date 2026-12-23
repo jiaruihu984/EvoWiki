@@ -1,7 +1,7 @@
 """Notation and terms of a material, extracted once at import (fast tier, `sources.glossary`).
 The page writer gets them on every page, so notation stays faithful even when only summaries
 fit. The model proposes; the code keeps an entry only when it can be traced back to the text the
-model was given and reads as a term (design 2026-10-29-sources-verifiable-extraction §P0-1):
+model was given and reads as a term:
 
 - the term occurs in that text (`not_in_text`);
 - it is no sentence, property or formula (`sentence`: a relation sign, a clear predicate, a
@@ -118,10 +118,6 @@ def build_input(sections: Sequence[SectionRow]) -> GlossaryInput:
         sent, total = sent + len(body), total + len(s.text)
         cut += len(body) < len(s.text)
     return GlossaryInput("\n\n".join(parts), tuple(pieces), whole, sent, total, cut)
-
-
-def glossary_input(sections: Sequence[SectionRow]) -> str:
-    return build_input(sections).text
 
 
 def _prompt(text: str) -> str:

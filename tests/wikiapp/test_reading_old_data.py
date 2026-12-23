@@ -1,5 +1,4 @@
-"""Old 读懂 goals still work (reading-mode spec §7 item 3, §8.1 「旧数据」「迁移」; plan stage 4
-Task 6). A goal the old route and S1 made is built here by hand, the way they stored it: the
+"""Old 读懂 goals still work (item 3, 「旧数据」「迁移」; plan). A goal the old route and S1 made is built here by hand, the way they stored it: the
 reading block a region whose members are its sections as concept nodes (「《T》§2 方法」), a
 `reads` source_link per section, a page on a section with a verified check, the learner's K
 evidence on that section's cells. Then, with the new code: the state replays; the map, the path
@@ -34,7 +33,8 @@ from evowiki.sources.models import LinkRow
 from evowiki.store.db import fetch_all
 from evowiki.store.wiki import wiki_events, wiki_snapshot
 from evowiki.wikiapp.events import GoalMapSaved, PageSaved, PathRecord, PathSaved, WikiEvent
-from evowiki.wikiapp.goal import create_goal_from_blocks, page_events_for
+from evowiki.wikiapp.goal.blocks import create_goal_from_blocks
+from evowiki.wikiapp.goal.common import page_events_for
 from evowiki.wikiapp.maps import map_out
 from evowiki.wikiapp.page import open_page_flow
 from evowiki.wikiapp.paths import path_out
@@ -108,7 +108,7 @@ def old_goal(env, pool) -> dict:
         source_store.replace_links(conn, "u1", leaves, [
             LinkRow(leaf, sec, "p0", "reads", "intake") for leaf, sec in zip(leaves, ("o1", "o2"))],
             by="intake", now=NOW)
-    # the page of §2 on the region's path, organized: an explain and a verified check on its cell
+    # the page on the region's path, organized: an explain and a verified check on its cell
     snap = repo.load("u1")
     leaf = leaves[1]
     cells = [f"{leaf}.{a}" for a in snap.kview(NOW).aspects(leaf)]

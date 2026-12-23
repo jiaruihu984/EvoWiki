@@ -1,4 +1,4 @@
-"""The Bot's learning-path edits (B5b): the weekly review moves / inserts a page through the
+"""The Bot's learning-path edits: the weekly review moves / inserts a page through the
 action ledger (scope `path`), exactly once, version-checked, undoable. Real store, no LLM."""
 
 from datetime import timedelta

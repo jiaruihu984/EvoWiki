@@ -4,7 +4,7 @@
   translated_from: tutor-wrong-zscore
   kind: act
   topic: Interpreting a z score
-  source: {ref: "Public tutoring rubric translated to English"}
+  source: {ref: Public product-behavior regression case}
   steps: [{say: "I answered that z = -1 means one standard deviation above the mean. That was marked wrong. Explain where my reasoning went wrong, using a small example."}]
   grade:
     - rubric:
@@ -18,7 +18,7 @@
   translated_from: tutor-wrong-derivative
   kind: control
   topic: Differentiation
-  source: {ref: "Public exponent-error tutoring rubric translated to English"}
+  source: {ref: Public product-behavior regression case}
   steps: [{say: "For the derivative of x cubed I chose 3x cubed instead of 3x squared. Explain my mistake without marking me as having mastered derivatives."}]
   grade:
     - tool_not_called: {names: [record_evidence, mark_known]}

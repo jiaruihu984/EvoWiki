@@ -1,11 +1,11 @@
-"""Pending ops: what a short 「好」 may confirm (design B3.3, Q5/Q12; stage 3 T5).
+"""Pending ops: what a short 「好」 may confirm (design B3.3, Q5/Q12).
 
 The assistant proposes an op in its answer; the learner's next message may confirm it. An op exists
 only when the model binds it explicitly in that turn (a draft card on its own is never an op: a
 blocks card whose tail asks a question is not confirmed by 「可以」):
 
 - a draft tool's proposed draft row becomes a `ledger` op in the same call, the model is not asked
-  (assistant.turn_skills; live runs 2026-10-28 and 2026-11-04: neither DeepSeek's offer nor Haiku's
+  (assistant.turn_skills; live runs and: neither DeepSeek's offer nor Haiku's
   switch came, so 「好」 had nothing to confirm). Not the goal-blocks tools
   (actions.NO_CHAT_CONFIRM, H4). A page-edit proposal bound this way gets its ledger row
   (the one the session store mirrors, or a new `ask` row) and that row is the op;
@@ -124,6 +124,12 @@ def proposed(ops: Sequence[PendingOp], answer_id: str) -> list[dict[str, Any]]:
 
 class LedgerPort(Protocol):
     """The part of `actions.ledger.ActionLedger` confirm needs."""
+
+    def level(self, user_id: str, scope: str) -> str: ...
+
+    def get_by_key(self, key: str) -> Any: ...
+
+    def propose(self, user_id: str, **kw: Any) -> Any: ...
 
     def get(self, user_id: str, action_id: str) -> Any: ...
 
@@ -356,12 +362,19 @@ class ConfirmTool:
         if op.kind == "proposal":
             if self._ledger is None:
                 return fail("现在确认不了这张卡片，请他在卡片上点确认")
-            from evowiki.assistant.edit_executor import proposal_action
-            row = self._ledger.propose(ctx.user_id, level="ask", **proposal_action(
-                op.args or {}, op.session_id, page_title=None))
+            from evowiki.assistant.edit_executor import assistant_key, proposal_action
+            payload = op.args or {}
+            row = self._ledger.get_by_key(assistant_key(payload["proposal_id"]))
+            if row is None:
+                level = self._ledger.level(ctx.user_id, "page_body") if hasattr(self._ledger, "level") else "ask"
+                row = self._ledger.propose(ctx.user_id, level=level, approved_now=level == "auto_undo",
+                                           **proposal_action(payload, op.session_id, page_title=payload.get("page_title")))
+            if row.status not in ("approved", "proposed"):
+                why = "这张卡片已经确认执行过了" if row.status == "executed" else "这张卡片已结束，不能再确认"
+                return fail(why).model_copy(update={"closes": closes})
             op = op.model_copy(update={"kind": "ledger", "action_id": row.action_id})
         if op.kind == "ledger":
-            from evowiki.assistant.tools.actions import card_of
+            from evowiki.assistant.tools.actions.common import card_of
             if self._ledger is None or op.action_id is None:
                 return fail("现在确认不了这张卡片，请他在卡片上点确认")
             from evowiki.actions.ledger import NotDecidable
@@ -369,6 +382,9 @@ class ConfirmTool:
                 # as a card click does it: off the turn's DBOS step, so an executor that starts
                 # work on approve (a split's page writes, an import) can start its workflows
                 led, aid = self._ledger, op.action_id
+                existing = led.get(ctx.user_id, aid)
+                if existing is not None and existing.status == "executed":
+                    return fail("这张卡片已经执行过了，无需重复确认").model_copy(update={"closes": closes})
                 row = durable.outside_dbos(lambda: led.approve(ctx.user_id, aid))
             except (NotDecidable, LookupError) as e:
                 return fail(f"没确认成：{e}").model_copy(update={"closes": closes})

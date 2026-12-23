@@ -1,10 +1,10 @@
-"""Writing a page: first generation and explicit reorganize, as a stream of SSE items (plan Task 7; single
-writer 2026-10-10).
+"""Writing a page: first generation and explicit reorganize, as a stream of SSE items (plan; single
+writer).
 
 planning → outline → writer → (section_added? section_delta section_done)* → done, or error at any
 point.
 
-No model call runs before the writer's loop (LLM-call consolidation stage 4): `planning` goes out
+No model call runs before the writer's loop (LLM-call consolidation): `planning` goes out
 first, the page's teaching domain is the embedding's nearest label (`teach_domain.pick_domain`), and
 the writer (`deep.writer.PageWriter`: Claude when an Anthropic key is set, DeepSeek's good tier as its
 fallback / the only writer otherwise) does the rest in one loop:
@@ -27,10 +27,9 @@ follows the page's run (a page the idle Bot wrote ahead, a stream the client los
 A follower that leaves does not cancel the run; 「停止」 does (`POST /wiki/pages/{id}/run/cancel`).
 
 - First time (`record.page is None`) and reorganize alike: the writer plans a new outline.
-- Reorganize (D10 rev 2): the page is replaced whole — pins and fold states are dropped,
+- Reorganize: the page is replaced whole — pins and fold states are dropped,
   `unresolved_conflicts=()`, every stored check answer is cleared (the items are new, I1), and a
-  page shelved as a reference card gets `collapse_applied=False` so its next open folds it again
-  (M3).
+  page shelved as a reference card gets `collapse_applied=False` so its next open folds it again.
 
 Teaching spec (R1): the prompts carry the items in force for the page plus the 4 params lines
 (`wikiapp.teachspec.page_teach`). A page without a current domain gets the embedding's nearest label
@@ -56,9 +55,9 @@ from evowiki.deep.tools import Outlined, Workspace, merge_sections, page_order
 from evowiki.deep.writer import PageWriter, PracticeResult, WriteResult
 from evowiki.goals.contracts import KView, OutlineSection, SectionText
 from evowiki.goals.fold import Page, SectionState
-from evowiki.goals.reading_annotations import annotate_transformed
+from evowiki.goals.reading_annotations import annotate
 from evowiki.llm.budget import JobBudget
-from evowiki.llm.providers import ProviderTransientError, notice_error
+from evowiki.llm.providers.base import ProviderTransientError, notice_error
 from evowiki.llm.usage import BudgetExceededError
 from evowiki.retrieval.embed import Embedder
 from evowiki.runtime.llm_calls import (
@@ -82,6 +81,7 @@ from evowiki.wikiapp.events import (
     WritingMark,
 )
 from evowiki.wikiapp.kwrite import Ids, page_spec
+from evowiki.wikiapp.lineage import check_key
 from evowiki.wikiapp.page_merge import merge_instruction, merge_spec
 from evowiki.wikiapp.page_runs import PageJob, PageRun, PageRuns
 from evowiki.wikiapp.refine_apply import (
@@ -267,10 +267,10 @@ def organize_stream(repo: Repo, gw: CountingGateway, user_id: str, page_id: str,
     snap = repo.load(user_id)
     if page_id not in snap.state.pages:
         raise LookupError(f"没有这个页面：{page_id}")
-    last = runs.store.latest_of(user_id, [page_id]).get(page_id)
+    last = runs.store.latest_of(user_id, [page_id], kind="organize").get(page_id)
     if fresh and last is not None and last.status == "done" and last.consumed_at is None:
         runs.store.consume(last.run_id, now)
-        last = runs.store.latest_of(user_id, [page_id]).get(page_id)
+        last = runs.store.latest_of(user_id, [page_id], kind="organize").get(page_id)
     if (not fresh and last is not None and last.origin == "idle" and last.failure == "after_write"
             and last.consumed_at is None and last.discarded_at is None
             and page_id not in snap.state.trashed_pages
@@ -366,7 +366,7 @@ def locked_instruction(page: Page) -> str:
 
 
 class _Progress:
-    """Commit as you go (stage 4 T3) on a first write (`live`; a page with its finished text keeps
+    """Commit as you go on a first write (`live`; a page with its finished text keeps
     it until the final commit): the outline plan_page accepted, then each section's text as the
     writer writes it, each in its own commit under the run's `WritingMark` (the page is not
     taught, read or done until the final commit clears it).
@@ -409,7 +409,7 @@ class _Progress:
             body = stream_body(ws, sid, blocks=False)
             texts[sid] = SectionText(
                 section_id=sid, cue=s.cue, answer=s.answer, body=body,
-                reading_annotations=annotate_transformed(sid, s.heading, s.body, body, s.keys, s.lecture),
+                reading_annotations=annotate(sid, s.heading, body, s.keys),
                 cache_key=f"writing:{self.mark.job_id}:{sid}")
         if texts == self.texts:
             return
@@ -562,7 +562,7 @@ def write_page(run: PageRun, repo: Repo, gw: CountingGateway, *, now: datetime, 
         fresh = result.outcome.page
         if fresh is None:                    # plan_page sets it before any write: fail closed
             raise RefineFailed("internal", "写作者没有定下大纲")
-        # citations checked against the materials before anything is stored (Task 6b)
+        # citations checked against the materials before anything is stored
         draft, cite_issues = check_citations(result.outcome.draft, inp, writing)
         if draft.needs_assets and writing.assets is None:
             raise RefineFailed("internal", "没有交互资源库，不能提交带交互的页面")
@@ -577,12 +577,18 @@ def write_page(run: PageRun, repo: Repo, gw: CountingGateway, *, now: datetime, 
                                     page=fresh, cost_usd=result.cost_usd,
                                     fallback_reason=result.fallback_reason, kind="page",
                                     sources=sources, cite_issues=cite_issues)
+            # Reorganizing resets earlier attempts. Keep answers submitted during this run
+            # only when the same section still asks the identical question (including option order).
+            assert record.page is not None
+            previous = {s.id: check_key(s.check) for s in cur.page.outline.sections
+                        if s.check and s.id in cur.checks and s.id not in rec.checks} if cur.page else {}
+            checks = {s.id: cur.checks[s.id] for s in record.page.outline.sections
+                      if s.check and s.id in previous and check_key(s.check) == previous[s.id]}
             record = record.model_copy(update={
                 "diff": None, "domain": domain, "writing": None,     # written: taught from now
-                "checks": {},     # check items are new: no stored answer survives (I1)
-                # a reference-card page is folded again on its next open (M3)
+                "checks": checks,
+                # a reference-card page is folded again on its next open
                 "collapse_applied": False if cur.shelved else cur.collapse_applied})
-            assert record.page is not None
             written = set(record.written.sections if record.written else ())
             order = {s.id: i for i, s in enumerate(record.page.outline.sections)}
             logs = sorted(

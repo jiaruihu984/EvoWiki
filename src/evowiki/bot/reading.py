@@ -1,4 +1,4 @@
-"""Reading time (B5 spec §1.6): the plugin reports active reading seconds per wiki page in batches;
+"""Reading time: the plugin reports active reading seconds per wiki page in batches;
 they are summed per user, page and local day (the Bot settings' time zone). A resent batch is
 not counted twice; entries for pages the user does not have, or outside the accepted time
 window, are dropped and counted (never silently). Missing data means unknown, never zero: the
@@ -42,7 +42,8 @@ class ReadingOut(BaseModel):
 
 def record_reading(pool, user_id: str, body: ReadingIn, *, now: datetime) -> ReadingOut:
     with pool.connection() as conn, conn.transaction():
-        pages = load_in(conn, user_id).state.pages
+        state = load_in(conn, user_id).state
+        pages = state.pages.keys() - state.trashed_pages
         tz = store_bot.get_settings(conn, user_id).timezone
         sums: dict[tuple[str, object], int] = {}
         dropped = 0

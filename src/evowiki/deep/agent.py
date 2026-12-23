@@ -1,10 +1,13 @@
-"""The page writer agent (plan rev 3.3 §10.2; deep-refine-2; single writer 2026-10-10): plan → write +
+"""The page writer agent (deep-refine-2; single writer): plan → write +
 self-check → render, in one model ↔ tools loop. It writes every page once (`mode="page"`: every
 non-check section is `required`), and rewrites sections of a written page (`mode="rewrite"`: a user /
 RSI rewrite; `mode="feedback"`: 「讲深一点 / 换个讲法」 with `instruction`). A revision from materials
-(`revise`, materials spec §7 D) adds the fenced material excerpts and the 「按资料改」 rules to the
+(`revise` D) adds the fenced material excerpts and the 「按资料改」 rules to the
 write prompt.
 
+0. text    a new page's text is one plain call before the loop (`deep.compose`: the sample page, the
+           topic, the learner); its pieces are the page's sections, and the loop does the rest around
+           them. Rewrites, revisions and 带读页 are written by the loop itself.
 1. plan    the loop's first tool call, `plan_page` (deep@v28, LLM-call consolidation stage 4: no
            model call runs before the loop). The model answers the planning questions
            (`PlanAnswers`); `known` is never the model's: it is written by code from K's 确定会 /
@@ -24,7 +27,7 @@ write prompt.
            dropped stay out of the next). A round that never
            finishes is retried (at most two more rounds), then the refine fails with `no_draft`.
 3. render  code, and a gate: every component and EvoUI block is render-checked when it is placed
-           (the tool result says how it went, stage 4 T4) and again at the end (errors, network,
+           (the tool result says how it went) and again at the end (errors, network,
            overflow, probes; a pass on the same content is reused). One that still fails is dropped
            from the draft (placeholders removed, `DroppedInteractive` on the outcome) and the text is
            committed without it: an interactive never costs a write round.
@@ -50,9 +53,11 @@ H9 before-write hooks run before the loop with the page brief (`page_brief`; the
 `refine` raises only `RefineFailed` (carrying the last draft when there is one; plus whatever `on_stage`
 raises); LLM, budget and tool errors are mapped to `RefineFailure` codes. Nothing here persists."""
 
+import contextvars
 import json
 import logging
 from collections.abc import Callable, Generator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field, replace
 from functools import wraps
 from threading import Event
@@ -61,19 +66,18 @@ from uuid import uuid4
 
 from evowiki.agent import durable
 from evowiki.agent.errors import Cancelled, classify
-from evowiki.agent.loop import LoopResult, elide, run_loop, run_tool
-from evowiki.agent.spec import ELIDE_OVER_CHARS, AgentSpec, ElidePolicy, LoopLimits, RequestState
+from evowiki.agent.loop import LoopResult, run_loop, run_tool
+from evowiki.agent.spec import AgentSpec, LoopLimits, RequestState
 from evowiki.agent.tool_helpers import clip
 from evowiki.agent.tools import Tool, ToolContext, ToolResult
 from evowiki.agent.trace import NO_TRACE, TraceSink, finish_failed
 from evowiki.behavior import apply
 from evowiki.behavior.apply import pack_for_run
 from evowiki.contracts.fence import fence
-from evowiki.contracts.harness_keys import HOOKS, STEPS_H10
-from evowiki.contracts.harness_pack import HarnessInvalid, HarnessPack
+from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.contracts.harness_steps import HookStep, Preset
 from evowiki.contracts.prompt_steps import apply_marks, keys_of
-from evowiki.deep import pack_apply, skill
+from evowiki.deep import compose, pack_apply, skill
 from evowiki.deep.contracts import (
     DroppedInteractive,
     ImageDraft,
@@ -86,15 +90,13 @@ from evowiki.deep.contracts import (
     RefineStage,
     RenderCheck,
     ReviewFinding,
+    block_images,
 )
-from evowiki.deep.evoui import app_images
 from evowiki.deep.evoui.contracts import BlockDraft
 from evowiki.deep.images import ImageSearch
 from evowiki.deep.language import output_rule
 from evowiki.deep.library import ComponentLibrary, catalog_text
 from evowiki.deep.tools import (
-    READ_STUB,
-    WRITE_STUB,
     Checker,
     Outlined,
     OutlineSetup,
@@ -119,7 +121,6 @@ from evowiki.goals.language import Language
 from evowiki.goals.outline_context import (
     assumable_text,
     check_plan,
-    guidelines_text,
     k_summary,
     other_pages_text,
 )
@@ -129,6 +130,7 @@ from evowiki.goals.scope import ConceptScope
 from evowiki.goals.series import SeriesUpdate
 from evowiki.i18n import language_context
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, ToolDef
+from evowiki.llm.deadline import RequestCancelled, cancel_scope
 from evowiki.llm.gateway import (
     Gateway,
     LLMParseError,
@@ -137,12 +139,13 @@ from evowiki.llm.gateway import (
     ProviderUnavailableError,
 )
 from evowiki.llm.models import LLMCall
-from evowiki.llm.providers import notice_error
+from evowiki.llm.providers.base import notice_error
 from evowiki.llm.usage import Account, BudgetExceededError
 from evowiki.sources.excerpts import SourceExcerpt
 from evowiki.sources.labels import pages_text
-from evowiki.teach.contracts import TeachingSpec
-from evowiki.teach.render import param_lines
+from evowiki.teach.contracts import RepParams, TeachingSpec
+from evowiki.teach.default_spec import untouched
+from evowiki.teach.render import param_lines, writing_item_text
 from evowiki.teach.standard import marker
 
 if TYPE_CHECKING:
@@ -155,95 +158,12 @@ MAX_REWRITES = 2               # write rounds: 0, then at most two more (no fini
 MAX_TOOL_CALLS = 80            # per write round
 MAX_IDENTICAL_FINISH_ERRORS = 3
 MAX_NUDGES = 2                 # replies without a tool call before the round is given up
-KEEP_READS = 3                 # turns a read result stays verbatim in the history (then stubbed)
 READ_TOOLS = frozenset({"read_spec", "read_page", "read_k", "list_sources", "read_source",
                         "search_source"})
-WRITE_TOOLS = frozenset({"write_section", "set_lecture", "place_component"})
-STUB_OVER = 400                # read results shorter than this are kept as they are
 MAX_TRUNCATED = 1              # truncated write replies retried per round
-# v11 (pedagogy self-check, cue asks one point, rewrite knobs) + EvoUI v2 (four tiers incl. app, learning nodes);
-# v14: interactives have three uses (看懂 / 练熟 / 辨析), the plan answers `practice` first
-# v15: v14 (series block: the path's series note in the plan / write prompts, `finish` reports
-#      the series update) merged with master's v14 (practice field)
-# v16 (prompt caching, same content): the write prompt starts with the parts every page shares
-#      (tiers, EvoUI format, component catalog), then the learner's, then the page's; a truncated
-#      reply's "write less" note is a user message after the history, not a system suffix
-# v17 (speed, live run 2026-10-21): the spec items, the first exemplar chunk and the page's K are in
-#      the write prompt (every page began with those reads); the plan is the plan (no re-planning
-#      before the first section), the first reply writes the first section only; the self-check
-#      reads the whole page once; elided history is explained (the writer copied the write stub
-#      as section text and rewrote the page ~7 times, live run 2026-10-21)
-# v17 (materials, branch claude/blissful-gates; not master's v17 above): the page's mapped
-#      material sections (资料, fenced) in the plan / write prompts, the materials' glossary in the cached prefix, read_source / search_source, standard@v10
-#      sources + reading
-# v17 (materials phase 6 D, branch claude/gifted-euclid): a revision from materials
-#      (`RefineInput.revise`) adds the 「按资料改」 block to the write prompt (after the cached part):
-#      the page follows the materials, a material the writer thinks wrong is still followed with a
-#      ⟦和资料不同：…⟧ line
-# v18 (final review #16/#17, branch): every material's name in the citation line (not only the first),
-#      standard@v11 (no citations inside EvoUI blocks / interactives)
-# v18 (phase 6 D, branch claude/gifted-euclid; merge of the materials v17 and D's v17): the
-#      「按资料改」 block's citations use the checked 〔名 p.N：「原文片段」〕 form
-# v19 (merge): master's speed v17 + the materials v17 / v18
-# v20 (live run 2026-10-21): standard@v12 (sources / reading: no later extension as the main
-#      model, count claims match, guided reading links its prerequisite pages)
-# v21 (merge of phase 6 D into master + materials A/B): v20 plus D's 「按资料改」 revise block
-# v22 (fix/writer-read-page-draft, live run 3): read_page reads the draft now, so the self-check
-#      no longer reads sections back to verify (it looped on elided reads: 50 read_page calls);
-#      at most one read per section, only when unsure; READ_STUB says the same
-# v24 (find-image): find_image / place_image — openly licensed images (Commons, Openverse) with their
-#      attribution under the image; when a real photo or diagram helps, never decorative
-#      (IMAGES_RULE, in the stable part when the run has an image search)
-# v25 (EvoUI timeline / deep-dive, after DeepTutor's book blocks): spec.md + two templates in the cached format part,
-#      standard@v13 templates, the write prompt names them when picking a block's structure
-# v27 (fix/goal-scope-record, audit D09 / D10): the page concepts' scopes (`scope_block`) in plan
-#      and write; 「从熟悉的东西讲起」 never by inventing his experience
-# v28 (LLM-call consolidation stage 4): no separate plan call — the loop's first tool call is plan_page
-#      (the plan, and the outline of a page without one: the organizer's two passes are gone too)
-# v29 (stage 4 T4): every text section first, then the interactives one per reply; a placement
-#      reports its render check (the "interactives as you go" lines cut)
-# v30 (stage 4 review): the planning questions live only in plan_page's schema (not in the
-#      system prompt), roles are a schema enum, plan_page's result no longer repeats the review
-# v31 (fix/writer-typed-configs, live run 2026-10-28): place_component's config is typed per library
-#      (each component's config_schema as JSON Schema in the tool; the one-line `? or {...}` shape
-#      notation is gone from the catalog); finish's self_check rule is an enum of the run's rule ids
-# (the writer-prompt-rework branch, folded into v32: the user's draft the product specification
-#      2026-10-28-writer-prompt-candidate.md): WRITE_BASE in six parts (no fixed seven-step shape,
-#      the interaction rules said once), standard@v14, the self-check is six dimensions + the
-#      learner's items, plan observable / contrast optional, the tiers no longer repeated in the
-#      user message, the EvoUI format as an index (`spec_index`) with read_evoui for the details
-#      and templates (~55k → ~9k characters in the cached prefix)
-# v32 (write-page skill + outline rework 2026-10-28): the system prompt is skills/write-page/SKILL.md;
-#      teaching / outline / assessment / sources / the EvoUI index are preloaded references, the
-#      interaction reference and the EvoUI groups are read with read_ref (read_evoui is gone); the
-#      outline part is the user's target text, K without m / u, no role list, no page-boundary
-#      standards; checks only on cells the page teaches; organizer / compare no longer offered;
-#      standard@v15, item rules 14 -> 7
-# v33 (reading mode, spec 2026-10-28-reading-mode-design §4): a reading page is known by its kind
-#      (`RefineInput.page_kind`, or an older page's `reads` material); its input has the unit's
-#      讲解重点 next to the request, the prerequisite pages it may link, and checks only on the page's
-#      targets; standard@v16 (the reading reference says 这一段: a unit may be several sections or
-#      part of one)
-# v34: the body's formulas are LaTeX (live run 2026-11-04: a page of p_k, x^k and x², nothing said how to write them)
-# v35: every section's cue comes with its answer, a review card that stands alone days later (user ruling 2026-11-04:
-#      the answer box showed the whole section; 「朋友网络里，从 1 出发…」 only made sense having just read the page)
-# v36: the render check runs the plugin's guard and returns what the screen shows; the chart's `window` is `visible_points`
-# v37: an array of numbers can be read by index and passed to map (the core reference no longer says to avoid it)
-# v38: a refused block never turns a computed result into fixed numbers (core reference)
-# v39 (evoui-visual): 看懂 goes to draw_visual (`deep.visual`, its own model), which decides section by section whether
-#      to draw; find_image shows thumbnails; plan_page's visual_questions are suggestions
-# v40: a concept's scope decides the layers, the page's goal decides the object (a shared node's definition still named
-#      another goal's object and 「以范围为准」 made the fish page about shrimp, evalset reuse-fish-page-no-shrimp)
-# v41 (evoui-tune): the page's pictures are drawn side by side when the writer calls finish; a decided one needs no draw_visual call
-# v44 (prompt review): the write skill says set_lecture takes kind=narration, names {{image:}}, who draws a 看懂 picture, and checks against the self-check list instead of restating it
-# v45 (prompt review): outline names 可能会 and says the plan is fixed once writing starts; interaction says who draws a 看懂 picture and drops the three-part explanation
-# v46 (prompt review): EvoUI references give the validator's real limits and built-ins, drop soft counts; templates lose 阶段链 (text in boxes) and the app no longer hides a multiple-choice question
-# v47 (prompt review): first-message parts: interactive bias names 「四、交互」 and drops 宁多勿少; a revision from materials teaches the checked claim, not the material's error; a practice run gets no image rule
-# v48 (prompt review): mid-loop notes say what to do next (nudge, a fix round fills unwritten sections, stubs fit every read tool); tool descriptions match the code (plan fixed once writing starts, placement_id, auto render check, who draws)
-# v49 (cache audit): a fix round's first message carries the EvoUI index too, so its stable prefix is the first round's
-PROMPT_VERSION = "deep@v49"
+PROMPT_VERSION = "deep@v52"
 SECTION_IN_PROMPT = 2500       # chars of each written section the hook brief shows
-# Forged tools (coding-agent RSI phase 2, plan T11): a bound `ForgeRun.tools` - the run's forged tools
+# Forged tools (plan): a bound `ForgeRun.tools` - the run's forged tools
 # to append to a round's built-ins, fixed for the whole run (prompt cache). `ForgeOpener(run_id,
 # pack)` is called once per `refine`, after the pack is read: the forge's pin is one recorded step of
 # the page workflow, and None means no forged tools this run (forge off, nothing opted in).
@@ -253,20 +173,15 @@ ForgeOpener = Callable[[str, HarnessPack], "ForgeHook | None"]
 TRUNCATED_ROUND = "上一轮的回复太长，被截断了；已写好的内容都保留着。这次每次回复只写一段或一个交互，写完再写下一个"
 LLM_UNAVAILABLE = (MissingRecordingError, ProviderUnavailableError, ProviderOutputError,
                    LLMParseError)
-# model-facing only (approved 2026-10-21): the H9 before-write notes in every round's write prompt
+# model-facing only (approved): the H9 before-write notes in every round's write prompt
 NOTES_HEAD = "写之前的准备笔记（前置步骤整理好的要点）：\n"
 SELF_CHECK_FIX = "自查："       # an H11 after-write note as a must-fix line
-# the user-visible text when the pack picks a model tier this deployment cannot route to (D2);
+# the user-visible text when the pack picks a model tier this deployment cannot route to;
 # the detail (step, tier) goes only to the log
 UNROUTABLE_TEXT = "这一页现在写不了"
-# every tier any step or hook may name (contracts/harness_keys.py anchors): tells a bad stored value apart
-# from a tier this deployment lacks (step_chain)
 # the teaching-standard parts the write step reads up front when the pack sets none (H8
-# wikiapp.refine_spec.write; H8.deep.spec.plan is a dead knob since the plan call is gone)
+# deep.spec.write)
 WRITE_SPEC_PARTS: tuple[str, ...] = ("items", "exemplar")
-_EVERY_TIER: Mapping[str, Sequence[Any]] = {
-    t: () for t in {*(t for h in HOOKS.values() for t in h.tiers),
-                    *(t for _, tiers in STEPS_H10.values() for t in tiers)}}
 
 
 @dataclass(frozen=True)
@@ -302,7 +217,7 @@ class SnapshotSeqs:
 
 @dataclass(frozen=True)
 class ReviseContext:
-    """A revision of the page from materials (materials spec §7 D; a text or URL the learner pastes
+    """A revision of the page from materials (D; a text or URL the learner pastes
     is imported as a material first). The material sections themselves are `RefineInput.sources`
     (the same 「资料」 block, fence and citation rules as a page written from materials)."""
 
@@ -351,7 +266,7 @@ class RefineInput:
     domain: str | None = None
     revise: ReviseContext | None = None       # a revision from materials (`wikiapp.source_revise`)
     sources: tuple[SourceExcerpt, ...] = ()   # the material sections the page's concepts map to
-    # one scope line per page concept (goals.scope.concept_scope, audit D09): the split's
+    # one scope line per page concept (goals.scope.concept_scope): the split's
     # definition and the layers in / out
     concept_scope: tuple[ConceptScope, ...] = ()
     sources_readable: bool = False   # the writer has read_source / search_source for them
@@ -363,7 +278,7 @@ class RefineInput:
     # too, and the first message carries the outline part. None = the outline of `page` stays.
     spec: PageSpec | None = None
     practice: PracticeAsk | None = None     # mode "practice": what to add (`practice`)
-    # a reading page (reading-mode spec §4; PageRecord.kind): the unit's 讲解重点 (`focus`), the
+    # a reading page (PageRecord.kind): the unit's 讲解重点 (`focus`), the
     # prerequisite pages it may link ((page id, title) of each use that has a page), the unit's
     # material and spans (`with_sources` reads them with `for_spans`)
     page_kind: Literal["learn", "reading"] = "learn"
@@ -371,6 +286,9 @@ class RefineInput:
     prereq_pages: tuple[tuple[str, str], ...] = ()
     unit_source: str = ""
     unit_spans: tuple[UnitSpan, ...] = ()
+    # unified `<memory_snapshot>` (`MEMORY.md` + current goal `topics/<slug>.md` + 3-level priority)
+    memory_snapshot: str = ""
+    memory_current: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
 
     @property
     def needs_outline(self) -> bool:
@@ -526,19 +444,19 @@ def sources_block(inp: RefineInput) -> list[str]:
                   for e in inp.sources if e.text is None]
     if is_reading(inp):
         # deep@v32: the reading reference only on a 带读页 (the sources one on every page with
-        # materials); deep@v33: by the page's kind, or an older page's `reads` link (§7 item 3)
+        # materials); deep@v33: by the page's kind, or an older page's `reads` link (item 3)
         lines += ["这一页是带读页：按下面的带读要求带学习者读懂上面这一段原文。", skill.ref("reading")]
     return ["\n".join(lines)]
 
 
 def is_reading(inp: RefineInput) -> bool:
     """A 带读页: a reading unit's page, or an older guided-reading page (its material linked by
-    `reads`; reading-mode spec §7 item 3, kept until the old data is migrated)."""
+    `reads`; item 3, kept until the old data is migrated)."""
     return inp.page_kind == "reading" or any(e.role == "reads" for e in inp.sources)
 
 
 def reading_block(inp: RefineInput) -> list[str]:
-    """A reading unit's page (deep@v33, reading-mode spec §3.5 / §4), next to the request: what
+    """A reading unit's page (deep@v33), next to the request: what
     the 「看这一段」 call picked to explain closely, the prerequisite pages it may link, and that its
     checks are only on the points the page teaches ([] on any other page)."""
     if inp.page_kind != "reading":
@@ -616,7 +534,7 @@ def outline_part(spec: PageSpec, k: KView, *, goal: str | None = None) -> str:
     """The outline inputs of a page without an outline (first message, before plan_page has
     accepted one): the skill's outline reference (how to plan it, said once), this page's data —
     what it teaches, K (band and evidence), the cells `assumed` may hold, the cells a check must
-    not ask, the related pages, his principles — and the assessment reference (check rules).
+    not ask, the related pages — and the assessment reference (check rules).
     What each outline field means is in plan_page's schema. `goal`: the outline's own goal when it
     is not the page's (a merged page's spec names the originals' sections, `wikiapp.page_merge`).
     The page's concepts and order are the path's (deep@v32: no page-boundary standards here)."""
@@ -634,9 +552,6 @@ def outline_part(spec: PageSpec, k: KView, *, goal: str | None = None) -> str:
 
 他的 Wiki 里的其他页面（相关时正文链接过去，不重讲）：
 {other_pages_text(spec)}
-
-本页的教学原则：
-{guidelines_text(spec)}
 
 {skill.ref("assessment")}"""
 
@@ -718,10 +633,26 @@ def draft_text(ws: Workspace) -> str:
     return "\n\n".join(done)
 
 
+TEXT_READY = """这一页的正文已经写好，一共 {n} 段，原文在下面。你不写正文，也不改它：
+- plan_page 的大纲：正文段正好 {n} 个，role 都用 explain，和下面各段一一对应、顺序相同，标题照用；没有标题的那一段由你起一个短标题。每段标出它讲到的格子，确认题段照常放在最后。
+- write_section：每段调用一次，body 留空，系统会放进原文；你填 cue、answer、depth 和 keys。在一次回复里把所有段都调用完。
+- 图、组件、练习和确认题都按这篇正文来，例子和数字跟它一致；放好的组件和块，系统会接在那一段末尾。
+
+{text}"""
+
+
+def text_part(ws: Workspace) -> list[str]:
+    """The text written before the loop, until every section of it is in the draft."""
+    if not ws.pieces or (ws.plan is not None and not ws.missing()):
+        return []
+    shown = "\n\n".join(f"【第 {i} 段】{p.heading or '（开头，没有标题）'}\n{p.body}" for i, p in enumerate(ws.pieces, 1))
+    return [TEXT_READY.format(n=len(ws.pieces), text=shown)]
+
+
 def page_part(ws: Workspace, outline_first: bool) -> list[str]:
     """The page in the write prompt: before plan_page, a page with written sections shows them
     (the plan is made from the text it rewrites, as the plan call's prompt had it); after it, the
-    outline (the draft is shown separately in a fix round); nothing while the outline is still
+    outline (the draft is shown separately in a); nothing while the outline is still
     to plan."""
     if ws.page is None or outline_first:
         return []
@@ -737,7 +668,7 @@ def write_prompt(inp: RefineInput, must_fix: tuple[str, ...], ws: Workspace, *,
     """`resume`: another writer was interrupted in this round (provider fallback) — the draft is
     shown and the formats are given again (this writer has read nothing yet).
     Order (deep@v16, for prompt caching): the stable part (`write_prompt_stable`), then the
-    learner's parts (interactive bias, params, self-check list), then this page (header, path,
+    learner's parts (interactive bias, params, his spec, self-check list), then this page (header, path,
     series, material sections, plan, outline, scope, the draft and the must-fix items).
     Before plan_page has accepted a plan (`ws.plan` None) the plan part is what he knows (the
     plan's `known`) and, for a page without an outline, `outline_part` (its K summary stands in
@@ -760,10 +691,10 @@ def write_prompt(inp: RefineInput, must_fix: tuple[str, ...], ws: Workspace, *,
                                  glossary=glossary_text(inp)),
              INTERACTIVE_BIAS[inp.teaching.params.interactive_bias],
              params_text(inp),
+             *(["已经替你读好的教学规范（和 read_spec 读到的一样）：\n" + pre] if pre else []),
              f"{marker('self_check')}自查清单（finish 时每条一项，如实填 ok，没满足的写在 note 里，"
              "系统可能让你再改一轮）：\n"
              + "\n".join(f"- {k}: {v}" for k, v in check_rules(inp.teaching).items()),
-             *(["已经替你读好的教学规范（和 read_spec 读到的一样）：\n" + pre] if pre else []),
              f"页面 page_id={inp.page_id}《{inp.title}》 目标：{inp.goal}",
              *([inp.path] if inp.path else []),
              *scope_block(inp),
@@ -771,7 +702,8 @@ def write_prompt(inp: RefineInput, must_fix: tuple[str, ...], ws: Workspace, *,
              *sources_block(inp),
              *plan,
              *([NOTES_HEAD + "\n\n".join(notes)] if notes else []),
-             *page_part(ws, outline_first)]
+             *page_part(ws, outline_first),
+             *text_part(ws)]
     if not outline_first and (k := preread_k(inp.kview, inp.names, inp.page_cells)):
         parts.append("已经替你读好的这一页格子的 K（和 read_k 读到的一样）：\n" + k)
     if ws.required:
@@ -798,6 +730,61 @@ def write_prompt(inp: RefineInput, must_fix: tuple[str, ...], ws: Workspace, *,
     return apply_marks(PROMPT_SEP.join(parts), guidance or {}, keys_of("deep.write"))[0]
 
 
+def composes(inp: RefineInput) -> bool:
+    """A new page is written as one text first. Not a 带读页 (it follows its material sentence by
+    sentence), a revision from materials, nor a page whose materials are too long to be given whole:
+    that one call has no tools, and only the section loop can read them."""
+    return (inp.mode == "page" and inp.needs_outline and inp.revise is None and not is_reading(inp)
+            and not (inp.sources_readable and any(e.text is None for e in inp.sources)))
+
+
+def compose_prompt(inp: RefineInput) -> str:
+    """What the one call for the page's text reads: the sample, the topic, who he is and what he
+    asked for. The product's own default rules stay out: the sample shows them."""
+    rules = [writing_item_text(i) for i in inp.teaching.items if not untouched(i)]
+    defined = [c for c in inp.concept_scope if c.definition and not inp.sources]
+    if inp.teaching.params != RepParams():
+        rules += param_lines(inp.teaching.params)
+    return compose.prompt(
+        [e.text for e in inp.teaching.exemplars],
+        f"给他讲讲「{inp.title}」。这一页的目标：{inp.goal}",
+        # what each concept is, not the layers K tracks on it: those say what is checked, and a page
+        # told 「不讲计算过程」 writes around the thing it is about
+        [*(["这一页讲的概念：\n" + "\n".join(f"- {c.name}：{c.definition}" for c in defined)] if defined else []),
+         f"他已经会什么：\n{inp.known}",
+         *([f"他还不会或没把握的：\n{inp.gaps}"] if inp.gaps else []),
+         *([inp.path] if inp.path else []),
+         *([f"前面各页的约定（例子、术语和记号沿用，讲过的不重讲）：\n{inp.series}"] if inp.path and inp.series else []),
+         *sources_block(inp),
+         *(["他自己定的要求：\n" + "\n".join(f"- {r}" for r in rules)] if rules else []),
+         *([f"这次的要求：{inp.instruction}"] if inp.instruction else [])])
+
+
+def compose_text(inp: RefineInput, gw: Gateway, account: Account | None, calls: list[LLMCall], *,
+                 pack: HarnessPack, cancel: Event | None = None) -> tuple[compose.Piece, ...]:
+    """The page's text in one call, cut at its headings; () when the reply was unusable (cut off,
+    empty): the loop then writes the sections itself, so the page is still written."""
+    _check_cancel(cancel)
+    if inp.memory_current is not None and not inp.memory_current():
+        raise RefineFailed("cancelled", "写作被取消")
+    system = compose.system() + (f"\n\n{inp.memory_snapshot}" if inp.memory_snapshot else "")
+    req = gw.as_sent(ChatRequest(
+        purpose=compose.PURPOSE, prompt_version=PROMPT_VERSION, subject=inp.page_id, system=system,
+        messages=(ChatMessage(role="user", text=compose_prompt(inp)), _language_message(inp))),
+        account, pack.guidance())
+    try:
+        with cancel_scope(lambda: cancel is not None and cancel.is_set()):
+            turn, call = gw.converse("generator", req, account=account)
+    except RequestCancelled as exc:
+        raise RefineFailed("cancelled", "写作被取消") from exc
+    except ProviderOutputError as exc:
+        log.warning("refine %s: the whole-page text was unusable (%s), writing section by section",
+                    inp.page_id, exc)
+        return ()
+    calls.append(call)
+    return compose.pieces(turn.text)
+
+
 # ---- steps ----
 
 def _run_tool(tool: Tool, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -810,15 +797,6 @@ WRITER_LIMITS = LoopLimits(max_tool_calls=MAX_TOOL_CALLS, on_cap="stop", text_is
                            max_truncated=MAX_TRUNCATED, truncated_text=TRUNCATED_NOTE,
                            tool_error_max=2000,
                            refused_text="本轮工具次数用完了。")
-WRITER_ELIDE = ElidePolicy(read_tools=READ_TOOLS, write_tools=WRITE_TOOLS, keep_turns=KEEP_READS,
-                           stub_over=STUB_OVER, read_stub=READ_STUB, write_stub=WRITE_STUB,
-                           over_chars=ELIDE_OVER_CHARS)
-
-
-def _elide(messages: Sequence[ChatMessage], aged: Mapping[int, int],
-           turn: int) -> tuple[ChatMessage, ...]:
-    """The history as sent (agent.loop.elide with WRITER_ELIDE; an Anthropic history is verbatim)."""
-    return elide(messages, aged, turn, WRITER_ELIDE)
 
 
 def _check_cancel(cancel: Event | None) -> None:
@@ -839,8 +817,8 @@ def round_tools(inp: RefineInput, ws: Workspace, checker: Checker,
                 pack: HarnessPack, reader: "SourceReader | None" = None,
                 forge: ForgeHook | None = None,
                 on_outline: Outlined | None = None) -> Sequence[Tool]:
-    """A write round's tools: `build_tools` minus what the pack turns off (H3), then the run's
-    forged tools (`forge`, given those built-ins; None = none), with the pack's tool texts (H2).
+    """A write round's tools: `build_tools` minus what the pack turns off, then the run's
+    forged tools (`forge`, given those built-ins; None = none), with the pack's tool texts.
     The same list object as `build_tools` gives when the pack sets neither and there is no forge.
     `reader`: the material tools' reader (`build_tools(sources=)`); None = no material tools.
     `on_outline`: plan_page's listener for the page it outlines."""
@@ -879,17 +857,107 @@ def write_round(inp: RefineInput, ws: Workspace, gw: Gateway,
     tools = round_tools(inp, ws, checker, pack, reader, forge, on_outline)
     first = write_message(inp, must_fix, ws, resume=resume, notes=notes, skills=skills,
                           guidance=pack.guidance())
-    stop = _run_round(inp, gw, account, tools, first, WRITE_SYSTEM, must_fix, rnd,
+    system = f"{WRITE_SYSTEM}\n\n{inp.memory_snapshot}" if inp.memory_snapshot else WRITE_SYSTEM
+    stop = _run_round(inp, gw, account, tools, first, system, must_fix, rnd,
                       calls, pack=pack, cancel=cancel, trace=trace, run_id=run_id,
-                      finished=lambda: ws.finished is not None)
+                      finished=lambda: ws.finished is not None, workspace=ws)
     return ws.finished if stop == "finished" else None
+
+
+def _parallel_sections(ws: Workspace, gw: Gateway, account: Account | None, request: ChatRequest,
+                       tools: Sequence[Tool], ctx: ToolContext, pending: set[str], calls: list[LLMCall],
+                       cancel: Event | None, memory_current: Callable[[], bool] | None = None) -> str:
+    """One durable fan-out. Each parallel worker shares the FULL read-only prefix
+    (system + request.tools + non-transient prefix messages) to maximize prompt-cache hits, keeping any trailing transient footer strictly AFTER the worker prompt, while strictly
+    enforcing in code that ONLY a `write_section` call for that worker's `sid` is accepted.
+    Both `calls` and `notes` are written back deterministically in planned section order."""
+    tool = next(t for t in tools if t.spec.name == "write_section")
+    planned = [sid for sid in ws.writable_ids() if sid in pending]
+    planned_set = set(planned)
+    ordered_sids = planned + sorted(sid for sid in pending if sid not in planned_set)
+
+    if request.messages and request.messages[-1].transient:
+        prefix_messages = request.messages[:-1]
+        tail_messages: tuple[ChatMessage, ...] = (request.messages[-1],)
+    else:
+        prefix_messages = request.messages
+        tail_messages = ()
+
+    def compose(sid: str) -> tuple[dict[str, Any] | None, LLMCall]:
+        _check_cancel(cancel)
+        message = ChatMessage(role="user", text=f"规划已通过。只调用一次 write_section 写独立段 {sid}。"
+                              "不要生成其他段或调用 finish。")
+        # Keep request.tools and prefix_messages UNCHANGED, with any transient footer strictly last!
+        req = request.model_copy(update={"messages": (*prefix_messages, message, *tail_messages)})
+        if memory_current is not None and not memory_current():
+            raise RequestCancelled()
+        turn, call = gw.converse("generator", req, account=account)
+        for tc in turn.tool_calls:
+            if tc.name == "write_section" and tc.args.get("section_id") == sid and not tc.unparsed:
+                return tc.args, call
+            log.warning("parallel section worker %s rejected out-of-scope tool call: %s", sid, tc.name)
+        return None, call
+
+    notes: list[str] = []
+    applied: set[str] = set()
+
+    def publish(sid: str, args: dict[str, Any]) -> None:
+        _check_cancel(cancel)
+        applied.add(sid)
+        result = _run_tool(tool, args, ctx)
+        if not result.error:
+            notes.append(result.content)
+
+    def run() -> dict[str, dict[str, Any]]:
+        from evowiki.llm.budget import is_constrained
+
+        raw_accepted: dict[str, dict[str, Any]] = {}
+        calls_by_sid: dict[str, LLMCall] = {}
+        if is_constrained(gw):
+            for sid in ordered_sids:
+                try:
+                    args, call = compose(sid)
+                except LLM_UNAVAILABLE:
+                    continue  # the normal writer can retry this section
+                calls_by_sid[sid] = call
+                if args:
+                    raw_accepted[sid] = args
+        else:
+            with ThreadPoolExecutor(max_workers=min(3, len(ordered_sids)), thread_name_prefix="section") as pool:
+                jobs = {pool.submit(contextvars.copy_context().run, compose, sid): sid for sid in ordered_sids}
+                for future in as_completed(jobs):
+                    sid = jobs[future]
+                    try:
+                        args, call = future.result()
+                    except LLM_UNAVAILABLE:
+                        continue  # the normal writer can retry this section
+                    calls_by_sid[sid] = call
+                    if args:
+                        raw_accepted[sid] = args
+        accepted: dict[str, dict[str, Any]] = {}
+        for sid in ordered_sids:
+            if sid in calls_by_sid:
+                calls.append(calls_by_sid[sid])
+            if sid in raw_accepted:
+                accepted[sid] = raw_accepted[sid]
+                publish(sid, raw_accepted[sid])
+        return accepted
+
+    drafts = gw.durable_step("deep.sections", account, run) if hasattr(gw, "durable_step") else run()
+    seen_order = set(ordered_sids)
+    replay_order = (*ordered_sids, *(sid for sid in drafts if sid not in seen_order))
+    for sid in replay_order:
+        if sid in drafts and sid not in applied:  # durable replay
+            publish(sid, drafts[sid])
+    return ("以下独立段已经写入，继续完成其余段和自查：\n" + "\n".join(notes)
+            + "\n" + draft_text(ws)) if notes else ""
 
 
 def _run_round(inp: RefineInput, gw: Gateway, account: Account | None, tools: Sequence[Tool],
                first: ChatMessage, system: str, must_fix: tuple[str, ...], rnd: int,
                calls: list[LLMCall], *, pack: HarnessPack, cancel: Event | None,
                trace: TraceSink, run_id: str, finished: Callable[[], bool],
-               agent: str = "deep.write") -> str:
+               agent: str = "deep.write", workspace: Workspace | None = None) -> str:
     """The model ↔ tools loop of one round (a write round or a practice round) from its first
     message: every model call through `gw` (appended to `calls` at once, purpose deep.write), the
     tools fenced as material; returns the loop's stop reason (logged when it is not `finished`).
@@ -898,18 +966,49 @@ def _run_round(inp: RefineInput, gw: Gateway, account: Account | None, tools: Se
     defs = tuple(ToolDef(name=t.spec.name, description=t.spec.description,
                          parameters=t.spec.parameters) for t in tools)
     ctx = _tool_ctx(inp)
-    params = apply.thinking_params(pack, "deep.write", {"round": rnd})
+    params: dict[str, Any] = {"round": rnd}
     seen_truncated = 0
+    progress_msg: ChatMessage | None = None
+    insertion = 0
 
-    # No per-run salt in the request (user ruling 2026-10-28): 重新写 after 停止 sends the same
+    # No per-run salt in the request: 重新写 after 停止 sends the same
     # requests as the stopped run, so the gateway's llm_call cache answers them and it works
     # like 接着写.
     def request(state: RequestState) -> ChatRequest:
-        nonlocal seen_truncated
+        nonlocal seen_truncated, progress_msg, insertion
         if state.truncated > seen_truncated:
             seen_truncated = state.truncated
             log.warning("refine %s round %d: write reply truncated, retrying smaller",
                         inp.page_id, rnd)
+        base_msgs = state.messages
+        if (progress_msg is None and workspace and workspace.independent
+                and inp.mode == "page"):
+            ids, workspace.independent = workspace.independent, ()
+            pending = (set(ids) & set(workspace.writable_ids())) - workspace.sections.keys()
+            if len(pending) > 1 and any(t.name == "write_section" for t in defs):
+                base_req = gw.as_sent(
+                    ChatRequest(
+                        purpose="deep.write", prompt_version=PROMPT_VERSION, subject=inp.page_id,
+                        system=system, messages=(*base_msgs, _language_message(inp)),
+                        tools=defs, tool_choice="auto", params=dict(params),
+                    ),
+                    account, pack.guidance(),
+                )
+                try:
+                    with cancel_scope(lambda: cancel is not None and cancel.is_set()):
+                        progress = _parallel_sections(
+                            workspace, gw, account, base_req, tools, ctx,
+                            pending, calls, cancel, inp.memory_current,
+                        )
+                except RequestCancelled as exc:
+                    raise Cancelled("cancelled") from exc
+                if progress:
+                    insertion = len(base_msgs)
+                    progress_msg = ChatMessage(role="user", text=progress)
+        msgs = base_msgs
+        if progress_msg is not None:
+            at = min(insertion, len(msgs))
+            msgs = (*msgs[:at], progress_msg, *msgs[at:])
         # a reply that ran out of output tokens is retried once per round with a "write less per
         # reply" note (TRUNCATED_NOTE, appended by the loop as a user message: the system prompt
         # never changes within a round); the next one fails the job
@@ -917,12 +1016,11 @@ def _run_round(inp: RefineInput, gw: Gateway, account: Account | None, tools: Se
             purpose="deep.write", prompt_version=PROMPT_VERSION, subject=inp.page_id,
             # References and tool descriptions are developer instructions, often in Chinese.
             # Reassert the output contract after them on every call, including repair rounds.
-            system=system, messages=(*state.messages, _language_message(inp)), tools=defs, tool_choice="auto",
+            system=system, messages=(*msgs, _language_message(inp)), tools=defs, tool_choice="auto",
             params=dict(params))
 
     spec = AgentSpec(name=agent, tools=tools, fence_reads=True,
                      limits=apply.limits(pack, "deep", WRITER_LIMITS), request=request,
-                     elide=apply.elide(pack, "deep", WRITER_ELIDE),
                      finished=finished,
                      # a practice round has one thing to place: any tool failing the same way that
                      # often is a dead end (the round ends without a draft, retryable)
@@ -930,7 +1028,10 @@ def _run_round(inp: RefineInput, gw: Gateway, account: Account | None, tools: Se
                                              MAX_IDENTICAL_FINISH_ERRORS),
                      cancelled=lambda: cancel is not None and cancel.is_set(),
                      sent=lambda r: gw.as_sent(r, account, pack.guidance()), trace=trace, run_id=run_id)
+
     def converse(req: ChatRequest) -> tuple[ChatTurn, LLMCall]:
+        if inp.memory_current is not None and not inp.memory_current():
+            raise RequestCancelled()
         turn, c = gw.converse("generator", req, account=account)
         calls.append(c)      # at once, so a round that later fails keeps its earlier calls
         return turn, c
@@ -1032,31 +1133,23 @@ def _unroutable(page_id: str, detail: str) -> RefineFailed:
     return RefineFailed("llm_unavailable", UNROUTABLE_TEXT)
 
 
-VISUAL_TIER = "visual"
-
-
-def _visual_step(inp: "RefineInput", roster: Mapping[str, Sequence[Gateway]], writer: Gateway, account: Account | None,
+def _visual_step(inp: "RefineInput", writer: Gateway, account: Account | None,
                  checker: Checker, images: ImageSearch | None, calls: list[LLMCall],
                  cancel: Event | None, components: Mapping[str, LibraryComponent] = {}) -> VisualStep:
-    """draw_visual's step: on its own model when one is configured (`roster["visual"]`), else the writer's."""
-    gw = (roster.get(VISUAL_TIER) or [writer])[0]
-    return VisualStep(gw=gw, account=account, checker=checker, images=images, page_id=inp.page_id, title=inp.title,
+    """draw_visual's step: always uses the page writer's gateway; optional LOOK uses
+    explicit `vision` role routing inside `VisualStep`."""
+    return VisualStep(gw=writer, account=account, checker=checker, images=images, page_id=inp.page_id, title=inp.title,
                       goal=inp.goal, known=inp.known, language=inp.language, calls=calls, cancel=cancel, components=components,
                       page_cells=inp.page_cells)
 
 
-def _write_chain(pack: HarnessPack, roster: Mapping[str, Sequence[Gateway]],
+def _write_chain(roster: Mapping[str, Sequence[Gateway]],
                  page_id: str) -> Sequence[Gateway]:
-    """The writers of the deep.write step (the pack's H10 tier over `roster`)."""
-    try:
-        return apply.chain(pack, "deep.write", roster)
-    except HarnessInvalid as exc:
-        # chain raises HarnessInvalid in two cases: the stored value itself is bad (pack.choice
-        # validates it before the roster is looked at), or the roster lacks the tier. A roster
-        # with every tier tells them apart: a bad value raises again here and stays the pack's
-        # own failure (`internal`); otherwise it is D2's plain llm_unavailable.
-        apply.chain(pack, "deep.write", _EVERY_TIER)
-        raise _unroutable(page_id, str(exc)) from exc
+    """The writers of the deep.write step (R4-04: H10 step tiers retired; always uses `deep`)."""
+    got = roster.get("deep")
+    if not got:
+        raise _unroutable(page_id, "页面写作模型未配置")
+    return got
 
 
 def _attempt[T](step: Callable[[Gateway], T], chain: Sequence[Gateway], st: list,
@@ -1104,6 +1197,7 @@ def refine(inp: RefineInput, gw: Gateway, account: Account | None, checker: Chec
            fallbacks: Sequence[Gateway] = (),
            on_writer: WriterNote = lambda model, fallback, reason: None,
            on_change: Change | None = None,
+           on_section_delta: Callable[[str, str], None] | None = None,
            cancel: Event | None = None,
            trace: TraceSink = NO_TRACE,
            roster: Mapping[str, Sequence[Gateway]] | None = None,
@@ -1117,10 +1211,11 @@ def refine(inp: RefineInput, gw: Gateway, account: Account | None, checker: Chec
     after `gw`, in order (module doc). `trace`: gets each write round of each writer as a run
     `<id>:write:<round>:w<writer index>` (0 = the chain's first), the id the page workflow's
     (stable across replays) or a fresh one; hook steps as `<id>:hook:<point>:...`.
-    `roster`: the gateways per model tier ("deep" = the writer chain, "fast" / "good" one each)
-    for the pack's H10 step tiers and H9 / H11 hook steps; None = {"deep": [gw, *fallbacks]}.
+    `roster`: the gateways per 6-role area ("deep" = the page writer chain, plus optional per-area
+    chains) for H9 / H11 hook steps; None = {"deep": [gw, *fallbacks]}. Each hook step routes and
+    meters on `apply.account_for_area(account, step.area)`.
     A tier the pack picks that the roster lacks fails the refine with `llm_unavailable` and
-    UNROUTABLE_TEXT (D2). `reader`: the material tools' reader (`write_round`). `forge`: opens
+    UNROUTABLE_TEXT. `reader`: the material tools' reader (`write_round`). `forge`: opens
     this refine's forged tools once (`ForgeOpener`, called with the run id and the pack right after
     the pack read), so a `request_tool` result and its per-run cap last across every round and
     writer; None = no forged tools (the tool lists are exactly the built-ins). `images`: the
@@ -1128,8 +1223,15 @@ def refine(inp: RefineInput, gw: Gateway, account: Account | None, checker: Chec
     about images). `on_outline(page)`: plan_page accepted the outline of a page without one
     (`RefineInput.spec`); the outcome's `page` is that page."""
     calls = [] if calls is None else calls
+    def changed(workspace: Workspace, sid: str) -> None:
+        if on_change:
+            on_change(workspace, sid)
+        if on_section_delta and sid in workspace.sections:
+            on_section_delta(sid, workspace.sections[sid].body)
+
     ws = Workspace(inp.page, scope=inp.scope, page_cells=inp.page_cells, required=inp.required,
-                   on_change=on_change, image_search=images)
+                   on_change=changed if on_section_delta else on_change, image_search=images,
+                   memory_snapshot=inp.memory_snapshot)
     roster = roster or {"deep": [gw, *fallbacks]}
     # writer-fallback position per chain object (`cur`; `switched`: set by a switch, cleared when a
     # write round starts on it); the hook steps' chains have their own entries
@@ -1150,17 +1252,17 @@ def refine(inp: RefineInput, gw: Gateway, account: Account | None, checker: Chec
                         (lambda m, r: on_writer(m, True, r)) if chain is write_chain else None)
 
     def hook_chain(step: HookStep) -> Sequence[Gateway]:
-        got = roster.get(step.tier)
+        got = roster.get(step.area) or roster.get("deep")
         if not got:
-            raise _unroutable(inp.page_id, f"{step.at}：档位 {step.tier} 这次运行里没有")
+            raise _unroutable(inp.page_id, f"{step.at}：角色 {step.area} 这次运行里没有")
         return got
 
     def run_hooks(steps: Sequence[HookStep], chains: Sequence[Sequence[Gateway]], brief: str,
                   base_id: str) -> list[apply.HookOutput]:
-        """Each step on its tier's chain through `attempt` (R7: a provider error is handled as
-        the writer's would be — on the "deep" chain the writer fallback switches, and the writer
-        stays switched; a one-gateway fast / good chain re-raises), with the read tools of a write
-        round; their calls go to `calls`. A retried step reruns whole, traced `...:w<index>`."""
+        """Each step runs on its area's chain through `attempt` and routes/meters via
+        `apply.account_for_area(account, step.area)` (honors the user's configured
+        6-role model instead of forcing `page`), with the read tools of a write round; their calls
+        go to `calls`. A retried step reruns whole, traced `...:w<index>`."""
         assert pack is not None
         reads = tuple(t for t in round_tools(inp, ws, checker, pack, reader)
                       if t.spec.name in READ_TOOLS)
@@ -1169,16 +1271,17 @@ def refine(inp: RefineInput, gw: Gateway, account: Account | None, checker: Chec
             def one(g: Gateway, step: HookStep = step, i: int = i,
                     chain: Sequence[Gateway] = chain) -> apply.HookOutput:
                 assert pack is not None
+                hook_account = apply.account_for_area(account, step.area)
 
                 def converse(req: ChatRequest) -> tuple[ChatTurn, LLMCall]:
-                    turn, c = g.converse("generator", req, account=account)
+                    turn, c = g.converse("generator", req, account=hook_account)
                     calls.append(c)
                     return turn, c
 
                 n = state_of(chain)[0]
                 return apply.run_hook(
                     step, brief=brief, tools=reads, converse=converse, ctx=_tool_ctx(inp),
-                    sent=lambda r: g.as_sent(r, account, pack.guidance()), trace=trace,
+                    sent=lambda r: g.as_sent(r, hook_account, pack.guidance()), trace=trace,
                     run_id=f"{base_id}:{i}" + (f":w{n}" if n else ""), user_id=inp.user_id,
                     pack_version=pack.version)
 
@@ -1201,7 +1304,7 @@ def refine(inp: RefineInput, gw: Gateway, account: Account | None, checker: Chec
         if forge is not None:
             hook = forge(runs, pack)              # once per refine: the forge pin (a step)
         rewrites = apply.max_rewrites(pack, MAX_REWRITES)
-        write_chain = _write_chain(pack, roster, inp.page_id)
+        write_chain = _write_chain(roster, inp.page_id)
         before = apply.hook_steps(pack, "deep.before_write")
         after = apply.hook_steps(pack, "deep.after_write")
         apply.check_hook_tools(pack, "deep", (*before, *after))
@@ -1210,20 +1313,17 @@ def refine(inp: RefineInput, gw: Gateway, account: Account | None, checker: Chec
         evoui_extra = pack_apply.evoui_examples(pack)
         catalog: tuple[Mapping[str, str], Mapping[str, tuple[Preset, ...]]] = ({}, {})
         drawing_with: Mapping[str, LibraryComponent] = {}
-        # with a visualization step of its own the writer only says what to show: the step sees the library
-        if library is not None and VISUAL_TIER in roster:
-            drawing_with = {c.component_id: c for c in library.list()}
-        elif library is not None:
+        if library is not None:
             comps = library.list()
             if apply.toolset(pack, "deep", (PlaceComponentTool(ws),)):   # R2: off = empty library
                 ws.components = {c.component_id: c for c in comps}
+                drawing_with = ws.components
                 catalog = pack_apply.components(pack, comps)
         skills = PackSkills(catalog_notes=catalog[0], catalog_presets=catalog[1],
                             evoui_extra=evoui_extra,
-                            write_parts=apply.spec_parts(pack, "deep.write", WRITE_SPEC_PARTS))
+                            write_parts=apply.spec_parts(pack, WRITE_SPEC_PARTS))
         ws.evoui_extra = evoui_extra
-        ws.visual = _visual_step(inp, roster, write_chain[0], account, checker, images, calls, cancel, drawing_with)
-        ws.visual_first = VISUAL_TIER in roster
+        ws.visual = _visual_step(inp, write_chain[0], account, checker, images, calls, cancel, drawing_with)
         on_writer(model_of(write_chain[0]), False, "")
         if before:
             outs = run_hooks(before, before_gws, page_brief(inp), f"{runs}:hook:before_write")
@@ -1236,6 +1336,9 @@ def refine(inp: RefineInput, gw: Gateway, account: Account | None, checker: Chec
             last = rnd == rewrites
             on_stage("write", rnd)
             try:
+                if rnd == 0 and composes(inp):
+                    ws.pieces = attempt(lambda g: compose_text(inp, g, account, calls, pack=pack,
+                                                               cancel=cancel), write_chain)
                 draft = attempt(lambda g: round_on(g, rnd, must_fix),  # noqa: B023 - runs at once
                                 write_chain)
             except (BudgetExceededError, *LLM_UNAVAILABLE) as exc:
@@ -1266,7 +1369,7 @@ def refine(inp: RefineInput, gw: Gateway, account: Account | None, checker: Chec
             on_stage("render", rnd)
             checks, _ = render_all(ws, draft, checker)
             # an interactive that still fails the render check is dropped here, in every round
-            # (stage 4 T4: it never costs a round, and never undoes a round's text; its placement
+            # (it never costs a round, and never undoes a round's text; its placement
             # already told the writer how the check went)
             placed = [(d.interactive_id, d.section_id) for d in draft.interactives]
             placed += [(b.block_id, b.section_id) for b in draft.blocks]
@@ -1288,11 +1391,12 @@ def refine(inp: RefineInput, gw: Gateway, account: Account | None, checker: Chec
             # says, its result is final. The self-check is never a gate and never a source of
             # facts: the code checks (render check; check items are verified by structure,
             # outside this writer) stay the only gates.
-            failing = self_check_fixes(ws.self_check, check_rules(inp.teaching))
+            # A text written first is not rewritten section by section for its self-check.
+            failing = () if ws.pieces else self_check_fixes(ws.self_check, check_rules(inp.teaching))
             if after and kept is None and not last:
                 # H11: the pack's own checks add must-fix lines to that same extra round.
                 # A failing check (its tier chain exhausted, or any other error) is advice
-                # lost, not a failed page (ruled 2026-10-21): the accepted draft is kept,
+                # lost, not a failed page (ruled): the accepted draft is kept,
                 # without the extra round; the failure goes to the log, and run_hook already
                 # finished the check's own trace run as failed. Budget and cancellation still
                 # stop the refine.
@@ -1366,8 +1470,9 @@ def practice_round(inp: RefineInput, ws: Workspace, gw: Gateway, account: Accoun
     tools = apply.describe(pack, "deep", apply.toolset(pack, "deep", practice_tools(
         ws, user_id=inp.user_id, page_id=inp.page_id, title=inp.title, kview=inp.kview,
         names=inp.names, teaching=inp.teaching, checker=checker, guidance=pack.guidance())))
+    system = f"{PRACTICE_SYSTEM}\n\n{inp.memory_snapshot}" if inp.memory_snapshot else PRACTICE_SYSTEM
     stop = _run_round(inp, gw, account, tools, practice_message(inp, ws, must_fix, skills=skills),
-                      PRACTICE_SYSTEM, must_fix, rnd, calls, pack=pack,
+                      system, must_fix, rnd, calls, pack=pack,
                       cancel=cancel, trace=trace, run_id=run_id,
                       finished=lambda: ws.submitted is not None, agent=PRACTICE_AGENT)
     return ws.submitted if stop == "finished" else None
@@ -1393,28 +1498,28 @@ def practice(inp: RefineInput, gw: Gateway, account: Account | None, checker: Ch
     mapping are `refine`'s; raises only RefineFailed."""
     assert inp.mode == "practice" and inp.practice is not None and inp.page is not None
     calls = [] if calls is None else calls
-    ws = Workspace(inp.page, page_cells=inp.page_cells, image_search=images)
+    ws = Workspace(inp.page, page_cells=inp.page_cells, image_search=images,
+                   memory_snapshot=inp.memory_snapshot)
     ws.practice = True
     runs = (durable.workflow_id() if durable.in_workflow()
             else f"practice:{inp.page_id}:{uuid4().hex}")
     try:
         pack = pack_for_run(gw, inp.user_id)
         rewrites = apply.max_rewrites(pack, MAX_REWRITES)
-        chain = _write_chain(pack, roster or {"deep": [gw, *fallbacks]}, inp.page_id)
+        chain = _write_chain(roster or {"deep": [gw, *fallbacks]}, inp.page_id)
         st = [0, False]
         catalog: tuple[Mapping[str, str], Mapping[str, tuple[Preset, ...]]] = ({}, {})
         drawing_with: Mapping[str, LibraryComponent] = {}
-        if library is not None and inp.practice.kind == "interactive" and VISUAL_TIER in (roster or {}):
-            drawing_with = {c.component_id: c for c in library.list()}
-        elif library is not None and inp.practice.kind == "interactive":
+        if library is not None and inp.practice.kind == "interactive":
             comps = library.list()
             if apply.toolset(pack, "deep", (PlaceComponentTool(ws),)):   # R2: off = empty library
                 ws.components = {c.component_id: c for c in comps}
+                drawing_with = ws.components
                 catalog = pack_apply.components(pack, comps)
         skills = PackSkills(catalog_notes=catalog[0], catalog_presets=catalog[1],
                             evoui_extra=pack_apply.evoui_examples(pack))
         ws.evoui_extra = skills.evoui_extra
-        ws.visual = _visual_step(inp, roster or {}, chain[0], account, checker, images, calls, cancel, drawing_with)
+        ws.visual = _visual_step(inp, chain[0], account, checker, images, calls, cancel, drawing_with)
         on_writer(model_of(chain[0]), False, "")
         must_fix: tuple[str, ...] = ()
         for rnd in range(rewrites + 1):
@@ -1437,7 +1542,7 @@ def practice(inp: RefineInput, gw: Gateway, account: Account | None, checker: Ch
                                        check=got, rounds=rnd + 1, interactive=d,
                                        component_id=ws.placements[iid][0], calls=calls)
             assert b is not None
-            inside = {im.get("asset") for im in app_images(b.block)}
+            inside = {im.get("asset") or im.get("id") for im in block_images(b.block)}
             return PracticeOutcome(section_id=b.section_id, why=b.why, check=got, rounds=rnd + 1,
                                    block=b, calls=calls,
                                    images=tuple(m for m in ws.images.values() if m.image_id in inside))

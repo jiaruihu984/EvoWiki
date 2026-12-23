@@ -3,18 +3,22 @@
  * (src/generated/wiki.ts and sources.ts, by scripts/gen_plugin_types.py; tests/service/test_plugin_types_fresh.py fails
  * when they are stale), plus the plugin-side names and helpers below. Nothing here is a hand copy of a Python model.
  */
-import type { Aspect, Band, CellOut, FeedbackIn, QuestionKind, SectionRole, SettingsIOInput } from "../generated/wiki";
+import type { Aspect, Band, CellOut, OrganizeEvent, PageSourceOut as GeneratedPageSourceOut, QuestionKind, SectionRole, SettingsIOInput } from "../generated/wiki";
 import type { SourceUse } from "../generated/sources";
 import { FOLDABLE_ROLE_LIST } from "../generated/wiki";
 
 export * from "../generated/wiki";
 export * from "../generated/sources";
 
+/**
+ * A material a page cites. `page_offset` (PDF page = printed page + offset) is exposed by the server when it knows it; the
+ * note uses it to write back the 「｜PDF页」 part of a citation to a material that has no original file in the notes folder.
+ */
+export type PageSourceOut = GeneratedPageSourceOut & { page_offset?: number | null };
+
 export const FOLDABLE_ROLES: ReadonlySet<SectionRole> = new Set<SectionRole>(FOLDABLE_ROLE_LIST);
 /** CellOut.declared: 「我会」 / 「我不会」. */
-export type Declared = NonNullable<CellOut["declared"]>;
-export type FeedbackKind = FeedbackIn["kind"];
-/** The self-report question kind as a value (the fake goal API builds questions with it). */
+export type Declared = NonNullable<CellOut["declared"]>;/** The self-report question kind as a value (the fake goal API builds questions with it). */
 export const SELF_REPORT_KIND = "self_report" satisfies QuestionKind;
 /** Share per band, summing to 1; {} = no cells. */
 export type BandShares = Partial<Record<Band, number>>;
@@ -50,3 +54,10 @@ export type SourceUploadIn = (
   | { url: string; file?: undefined; text?: undefined }
   | { text: string; file?: undefined; url?: undefined }
 ) & { title?: string; origin?: string; use?: SourceUse; goal_id?: string; page_id?: string; session_id?: string };
+
+/**
+ * Contract C7: the page write's `stage` frame (outline / section_delta / visual / retrying / slow_warning), sent beside the
+ * generated OrganizeEvent frames. Kept here until the wire types are regenerated.
+ */
+interface StageEvent { stage: "outline" | "section_delta" | "visual" | "retrying" | "slow_warning"; page_id?: string; section_id?: string | null; attempt?: number | null }
+export type WriteEvent = OrganizeEvent | { event: "stage"; data: StageEvent };

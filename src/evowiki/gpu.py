@@ -1,5 +1,4 @@
-"""One GPU per process: GPU embedding batches and the local layout worker take turns (design §5,
-T16).
+"""One GPU per process: GPU embedding batches and the local layout worker take turns.
 
 The machine this runs on has one 12 GB card. The local layout worker
 (`layout_client.LayoutWorker`, MinerU or Docling) needs most of it and an ONNX embedding session

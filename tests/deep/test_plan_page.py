@@ -1,4 +1,4 @@
-"""plan_page (deep@v28, LLM-call consolidation stage 4): the writer's first tool call carries the
+"""plan_page (deep@v28, LLM-call consolidation): the writer's first tool call carries the
 plan and, for a page without an outline, the outline, checked by code. Scripted models only."""
 
 from copy import deepcopy

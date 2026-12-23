@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
-  claimsPage, MINE_HINT, normalizeBody, noteBlock, pageLinksInBody, parseWikiFile, parseWikiNote, renderWikiBody, renderWikiNote, sectionLines, unverifiedSpan,
+  comparableNoteBody,
+  claimsPage, MINE_HINT, normalizeBody, noteBlock, pageLinksInBody, parseWikiFile, parseWikiNote, personalRemainder, renderWikiBody, renderWikiNote, sectionLines, TRASHED_LINE, unverifiedSpan,
   updatedAtText, updateWikiNote, visibleBlanks, WIKI_END, WIKI_START, wikiHash,
 } from "./format";
 import type { PageSourceOut } from "../schema";
@@ -145,7 +146,7 @@ describe("renderWikiNote (v2)", () => {
     expect(parseWikiFile(md)).toMatchObject({ kind: "one", version: 2, edited: false });
   });
 
-  it("%% in generated text is neutralized everywhere, code included, so it can open no comment (R1.5)", () => {
+  it("%% in generated text is neutralized everywhere, code included, so it can open no comment", () => {
     const md = renderWikiNote(page({ sections: [
       sec("e", "explain", { heading: "a %% b", body: "100%% 正确 %%隐藏%%\n\n```\n%% evowiki:start %%\n```\n\n`%%x%%`" }),
       sec("l", "line", { body: "%%" }), sec("r", "recap", { folded: true, cue: "%%c%%" }),
@@ -166,7 +167,7 @@ describe("renderWikiNote (v2)", () => {
     for (const id of ["", "a b", "a\nb", "a<b", "x-->"]) expect(() => renderWikiNote(page({ pageId: id }))).toThrow();
   });
 
-  it("is deterministic; the hash follows the body and page id, not the properties (R1.2)", () => {
+  it("is deterministic; the hash follows the body and page id, not the properties", () => {
     expect(renderWikiNote(page())).toEqual(renderWikiNote(page()));
     expect(renderWikiNote(page({ goal: "别的" })).hash).toBe(renderWikiNote(page()).hash);
     expect(renderWikiNote(page(), NOW).hash).toBe(renderWikiNote(page()).hash);
@@ -245,7 +246,7 @@ describe("parseWikiNote / parseWikiFile", () => {
     ]) expect(parseWikiNote(v)).toEqual({ pageId: "p_zscore", hash, edited: false });
   });
 
-  it("ambiguous (R1.4): markers not paired, page id without markers, bad properties, broken frontmatter", () => {
+  it("ambiguous: markers not paired, page id without markers, bad properties, broken frontmatter", () => {
     const { markdown, hash } = renderWikiNote(page());
     for (const bad of [
       markdown + `${WIKI_START}\n`,
@@ -351,7 +352,7 @@ describe("updateWikiNote", () => {
     expect(stale.text).not.toContain("折叠");
   });
 
-  it("evowiki_title (T10, the note page's h1): not hashed; a title change rewrites it; an older note without it gets it", () => {
+  it("evowiki_title (the note page's h1): not hashed; a title change rewrites it; an older note without it gets it", () => {
     const v2 = renderWikiNote(page(), NOW);
     expect(renderWikiNote(page({ title: "别的标题" }), NOW).hash).toBe(v2.hash);
     const u = updateWikiNote(v2.markdown, page({ title: "标准分数" }), NOW);
@@ -391,7 +392,7 @@ describe("updateWikiNote", () => {
   });
 });
 
-describe("claimsPage (R1.3)", () => {
+describe("claimsPage", () => {
   it("v2: the frontmatter evowiki_page_id line, quoted or not", () => {
     const md = renderWikiNote(page()).markdown;
     expect(claimsPage(md, "p_zscore")).toBe(true);
@@ -649,7 +650,7 @@ describe("page links: `[text](#p:<id>)` in block text stays a link (the note's c
 
 describe("citations and the 和资料不同 strip", () => {
   const src = (over: Partial<PageSourceOut> = {}): PageSourceOut =>
-    ({ id: "s1", title: "线性代数讲义", current_title: "线性代数讲义", kind: "pdf", origin: "EvoWiki/资料/线性代数讲义.pdf", deleted: false, ...over });
+    ({ id: "s1", title: "线性代数讲义", current_title: "线性代数讲义", kind: "pdf", origin: "EvoWiki/资料/线性代数讲义.pdf", deleted: false, page_offset: null, ...over });
   const body = (text: string, sources: PageSourceOut[]) =>
     renderWikiBody(page({ sources, sections: [sec("e", "explain", { body: text })] }));
   it("links the original at the PDF page, shown with the printed page", () => {
@@ -671,7 +672,7 @@ describe("citations and the 和资料不同 strip", () => {
     expect(b).toContain("线性代数讲义 p.12");
     expect(b).not.toMatch(/\[\[|〔/);
   });
-  it("a url or pasted-text material is plain 「名 p.N」, never a wikilink (final review #9)", () => {
+  it("a url or pasted-text material is plain 「名 p.N」, never a wikilink", () => {
     for (const s of [src({ kind: "url", origin: "https://example.com/paper" }), src({ kind: "text", origin: "EvoWiki/资料/x.md" }),
       src({ origin: "https://example.com/a.pdf" })]) {
       const b = body("〔线性代数讲义 p.12｜14〕", [s]);
@@ -726,5 +727,75 @@ describe("a fill-in's blank", () => {
     expect(visibleBlanks("第 1 个位置：$4 \\times 2 =$ ____")).toBe("第 1 个位置：$4 \\times 2 =$ \\_\\_\\_\\_");
     expect(visibleBlanks("```evoui\n{\"a\":\"____\"}\n```")).toBe("```evoui\n{\"a\":\"____\"}\n```");
     expect(visibleBlanks(visibleBlanks("____"))).toBe(visibleBlanks("____"));
+  });
+});
+
+describe("blanks, display math and the rest of the markup that reading-view anchoring depends on", () => {
+  it("leaves underscores in inline code, math and a horizontal rule alone", () => {
+    expect(visibleBlanks("用 `a___b` 与 $x___y$ 之间填 ____")).toBe("用 `a___b` 与 $x___y$ 之间填 \\_\\_\\_\\_");
+    expect(visibleBlanks("上文\n\n___\n\n<hr>\n\n下文 ___")).toBe("上文\n\n___\n\n<hr>\n\n下文 \\_\\_\\_");
+  });
+  it("keeps `[` inside a display formula that has a blank line, and closes a `$$` that never closes", () => {
+    expect(noteBlock("$$\na=[1]\n\nb=[2]\n$$\n\n之后 [x]")).toBe("$$\na=[1]\n\nb=[2]\n$$\n\n之后 \\[x]");
+    // Unpaired: the rest of the block is formula (not escaped) and the closing `$$` is added, so what follows is not swallowed.
+    expect(noteBlock("前文 [a]\n\n$$\nb=[2]")).toBe("前文 \\[a]\n\n$$\nb=[2]\n$$");
+    expect(noteBlock("$$$$ 与 [a]")).toBe("$$$$ 与 \\[a]");
+    expect(noteBlock("```\n$$\n```")).toBe("```\n$$\n```");
+  });
+});
+
+describe("comparableNoteBody", () => {
+  const sections = [{ citations: [{ mark: "〔讲义[一]｜p.3〕" }] }];
+  it("reads a citation link, its deleted form and its plain label alike", () => {
+    const plain = comparableNoteBody("见 讲义[一]。\n", sections);
+    expect(comparableNoteBody("见 [[资料/讲义.pdf#第二章|讲义［一］]]。", sections)).toBe(plain);
+    expect(comparableNoteBody("见 讲义[一]（已删除）。", sections)).toBe(plain);
+  });
+  it("reads the 待查证 pill alike in either UI language", () => {
+    expect(comparableNoteBody("一句 `待查证`。", sections)).toBe(comparableNoteBody("一句 `To verify`。", sections));
+  });
+  it("keeps links that are not citations of the page", () => {
+    expect(comparableNoteBody("[[别的笔记#标题|别的]]", sections)).toBe("[[别的笔记#标题|别的]]");
+  });
+});
+
+describe("user YAML properties & cleanup", () => {
+  it("personalRemainder preserves notes with only user-added YAML (tags, Chinese date, nested YAML) and empty user body", () => {
+    const base = renderWikiNote(page(), NOW).markdown;
+    const pure = parseWikiFile(base);
+    expect(pure.kind).toBe("one");
+    expect(personalRemainder(pure as Extract<typeof pure, { kind: "one" }>)).toBeNull();
+
+    for (const extra of [
+      "tags:\n  - 统计\n",
+      "复习日期: 2026-10-15\n",
+      "复习计划:\n  下次日期: 2026-10-20\n  优先级:\n    - 高\n",
+    ]) {
+      const withYaml = base.replace("---\n", `---\n${extra}`);
+      const p = parseWikiFile(withYaml);
+      expect(p.kind).toBe("one");
+      const rem = personalRemainder(p as Extract<typeof p, { kind: "one" }>);
+      expect(rem).not.toBeNull();
+      expect(rem!).toContain(extra.trim());
+      expect(rem!).toContain(TRASHED_LINE);
+      expect(rem!).not.toContain("evowiki_page_id");
+      expect(rem!).not.toContain(WIKI_START);
+      expect(parseWikiFile(rem!).kind).toBe("none");
+    }
+  });
+
+  it("unparseable YAML is treated as ambiguous (preserve path) and valid user YAML survives two consecutive update round-trips", () => {
+    const base = renderWikiNote(page(), NOW).markdown;
+    const broken = base.replace("目标:", ": broken yaml");
+    expect(parseWikiFile(broken).kind).toBe("ambiguous");
+
+    const userYaml = "tags:\n  - 统计\n复习日期: 2026-10-15\n复习计划:\n  下次日期: 2026-10-20\n  标签:\n    - 重点\n";
+    let note = base.replace("---\n", `---\n${userYaml}`);
+    for (const goal of ["目标一", "目标二"]) {
+      const u = updateWikiNote(note, page({ goal }), NOW);
+      expect(u.kind).toBe("write");
+      note = (u as Extract<typeof u, { kind: "write" }>).text;
+      expect(note).toContain(userYaml);
+    }
   });
 });

@@ -1,4 +1,4 @@
-"""Page revisions from materials (materials spec 2026-10-20 §7 D): a whole-page draft the learner
+"""Page revisions from materials (D): a whole-page draft the learner
 confirms before it replaces the page. Pure: no IO, no LLM.
 
 The draft is the action-ledger row itself (`page_revise`, always `ask`): `content["draft"]` holds a
@@ -58,6 +58,7 @@ class RevisionDraft(_M):
     rebuild: bool = False                               # rewritten from the materials (revision cap)
     checks: tuple[RenderCheck, ...] = ()
     cite_issues: tuple[CiteIssue, ...] = ()
+    section_versions: dict[str, str] = Field(default_factory=dict)
     scope: tuple[str, ...] = ()  # A scoped revision preserves every other section.
     preview: dict[str, str] = Field(default_factory=dict)  # Renderable, stored draft assets by section.
 

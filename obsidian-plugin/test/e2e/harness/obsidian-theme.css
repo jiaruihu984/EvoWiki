@@ -1,0 +1,41 @@
+/*
+ * An approximation of Obsidian 1.8's default theme variables (light / dark), only the ones styles.css and the frames read.
+ * Real Obsidian also styles its own chrome (settings modal, workspace); only the boxes the plugin draws into are imitated
+ * here (index.html), so layout under Obsidian's own CSS is not covered (README).
+ */
+body {
+  --font-interface: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  --font-text: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  --font-monospace: ui-monospace, Consolas, monospace;
+  --font-ui-small: 13px; --font-ui-smaller: 12px; --font-text-size: 16px;
+  --size-4-1: 4px; --size-4-2: 8px; --size-4-3: 12px; --size-4-4: 16px; --size-2-1: 2px; --size-2-2: 4px; --size-2-3: 6px;
+  --radius-s: 4px; --radius-m: 8px; --radius-l: 12px;
+  --line-height-normal: 1.5;
+  margin: 0; font-family: var(--font-interface); font-size: 16px;
+  background: var(--background-primary); color: var(--text-normal);
+}
+body.theme-light {
+  --background-primary: #ffffff; --background-primary-alt: #fafafa; --background-secondary: #f6f6f6; --background-secondary-alt: #fcfcfc;
+  --background-modifier-border: #e0e0e0; --background-modifier-hover: rgba(0, 0, 0, 0.067); --background-modifier-form-field: #ffffff;
+  --text-normal: #222222; --text-muted: #5c5c5c; --text-faint: #ababab; --text-on-accent: #ffffff; --text-error: #e93147; --text-accent: #8a5cf5;
+  --interactive-normal: #ffffff; --interactive-hover: #f0f0f0; --interactive-accent: #8a5cf5; --interactive-accent-hover: #7a4ae6;
+  color-scheme: light;
+}
+body.theme-dark {
+  --background-primary: #1e1e1e; --background-primary-alt: #242424; --background-secondary: #262626; --background-secondary-alt: #1e1e1e;
+  --background-modifier-border: #363636; --background-modifier-hover: rgba(255, 255, 255, 0.075); --background-modifier-form-field: #1e1e1e;
+  --text-normal: #dadada; --text-muted: #b3b3b3; --text-faint: #666666; --text-on-accent: #ffffff; --text-error: #fb464c; --text-accent: #a68af9;
+  --interactive-normal: #2a2a2a; --interactive-hover: #303030; --interactive-accent: #8a5cf5; --interactive-accent-hover: #9a70f7;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+#stage { width: 100vw; }
+/* Obsidian's panes: the reading view scrolls inside its leaf */
+.workspace-leaf { height: 100vh; display: flex; flex-direction: column; }
+.markdown-preview-view { flex: 1; overflow-y: auto; overflow-x: hidden; position: relative; }
+/* Obsidian's settings modal, as wide as the window (a narrow window / phone) */
+.modal-container { position: fixed; inset: 0; display: flex; }
+.modal.mod-settings { width: 100vw; height: 100vh; background: var(--background-primary); display: flex; }
+.vertical-tab-content-container { flex: 1; overflow-y: auto; overflow-x: hidden; }
+.vertical-tab-content { padding: 16px 12px; }
+.ew-side { height: 100vh; overflow-y: auto; }

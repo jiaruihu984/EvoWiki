@@ -5,16 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><!--ew-t:%22DNA%20%E5%A4%8D%E5%88%B6%E6%A8%A1%E6%8B%9F%22-->DNA 复制模拟</title>
 <style>
-:root{
-  --bg:#f7f5f0; --panel:#ffffff; --text:#1f2933; --muted:#6b7280;
-  --accent:#2563eb; --good:#15803d; --line:#d1d5db; --old:#fef3c7; --new:#e0f2fe;
-}
-@media (prefers-color-scheme: dark){
-  :root{
-    --bg:#111827; --panel:#1f2937; --text:#f3f4f6; --muted:#9ca3af;
-    --accent:#60a5fa; --good:#4ade80; --line:#374151; --old:#78350f; --new:#0c4a6e;
-  }
-}
+:root{color-scheme:var(--evowiki-scheme,light dark);--bg:var(--evowiki-bg,light-dark(#f7f5f0,#111827));--panel:var(--evowiki-bg-1,light-dark(#ffffff,#1f2937));--text:var(--evowiki-tx,light-dark(#1f2933,#f3f4f6));--muted:var(--evowiki-tx-2,light-dark(#6b7280,#9ca3af));--accent:var(--evowiki-accent,light-dark(#2563eb,#60a5fa));--good:var(--evowiki-good,light-dark(#15803d,#4ade80));--line:var(--evowiki-line,light-dark(#d1d5db,#374151));--old:light-dark(#fef3c7,#78350f);--new:light-dark(#e0f2fe,#0c4a6e)}
 *{box-sizing:border-box}
 body{margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,"Segoe UI",sans-serif;}
 .wrap{max-width:375px; margin:0 auto; padding:12px;}
@@ -115,5 +106,6 @@ document.getElementById('reset-btn').addEventListener('click',()=>{
 render();
 
 EvoWikiLocale.onChange(()=>{render()});</script>
+<script>new ResizeObserver(function(){parent.postMessage({evowikiFrameHeight:Math.ceil(document.body.getBoundingClientRect().height)},"*")}).observe(document.body)</script>
 </body>
 </html>

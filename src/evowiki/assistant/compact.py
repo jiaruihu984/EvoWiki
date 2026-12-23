@@ -1,4 +1,4 @@
-"""Session compaction (plan rev 3.2 §9.1 point 5): fold earlier turns into a short summary.
+"""Session compaction (point 5): fold earlier turns into a short summary.
 
 The cut only falls on whole-turn boundaries (`plan_cut`, built on `agent.compact.choose_cut`): the
 recent turns stay verbatim (question and answer, with any tool calls inside them), everything from
@@ -9,28 +9,28 @@ cannot be made but the history is past the hard cap it drops the oldest turns vi
 
 The request carries `params={"upto": <message id of the turn the previous cut kept, or None>,
 "through": <message id of the last folded turn>, "evidence_ids": <the ids a learning item may
-cite, sorted>, THINKING_PARAM: False, TEMPERATURE_PARAM: 0}` and the session id as subject, so the same session compacted at the same cut
+cite, sorted>}` and the session id as subject, so the same session compacted at the same cut
 replays the same summary, and the stored request alone is enough to check a reply again
 (`summary.check_reply`: a counterfactual rerun or an evaluator needs no session state).
 
-compact@v7 (the product specification): one structured call
+compact@v7: one structured call
 (`gateway.call`, `CompactReply`) returns `handoff` (for the next turns' model) and `learning`
 (points he said he didn't / did get, or answered wrong / right, each naming the user message it
 rests on). Code keeps a learning item only when its `evidence_id` is a folded user message's id
 (or an item the previous summary already checked) — the rest are dropped and logged, never the
 whole summary —, and builds 改过哪里 itself from `Turn.edits` (accepted proposals only). Each
 folded user message is shown to the model as `[<message id>] 用户：…`. A re-compaction hands the
-previous summary in to be merged; the new payload replaces it in `fold`. `worth_summarising` says
-whether a closing summary (assistant/wrapup.py) is worth a call at all. Thinking is off
-(user ruling 2026-11-03): with it on, a summary cost ~$0.008 and ~25 s, and a reply it starved
-paid for a second attempt; a starved reply now skips this compaction like any unusable one.
+previous summary in to be merged; the new payload replaces it in `fold`. Compaction respects the
+caller's configured model and reasoning effort without forcing thinking off; an unusable or starved
+reply skips this compaction like any other unusable one.
 Nothing is deleted: the raw turns stay in the session log."""
 
 import logging
+import re
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from evowiki.agent.compact import CompactPolicy, choose_cut, overflow_drop
+from evowiki.agent.compact import CompactPolicy, choose_cut, overflow_drop, policy_for_window
 from evowiki.conversation.forgotten import MASKED
 from evowiki.conversation.session import SessionState, Turn
 from evowiki.conversation.summary import (
@@ -53,15 +53,15 @@ from evowiki.llm.gateway import (
     ProviderOutputError,
     ProviderUnavailableError,
 )
-from evowiki.llm.models import TEMPERATURE_PARAM, THINKING_PARAM, LLMCall, LLMRequest
-from evowiki.llm.providers import ProviderTransientError
+from evowiki.llm.models import LLMCall, LLMRequest, ModelRef
+from evowiki.llm.providers.base import ProviderBadRequestError, ProviderTransientError
 from evowiki.llm.run_context import traced_step
 from evowiki.llm.usage import Account
 
 __all__ = ["CLOSE_MIN_TOKENS", "COMPACT_PROMPT_VERSION", "COMPACT_PURPOSE", "COMPACT_SYSTEM",
            "DEFAULT_POLICY", "NO_SUMMARY_STATUSES", "SUMMARY_MAX_CHARS", "compact",
-           "compact_request",
-           "history_tokens", "maintain", "plan_cut", "turn_tokens", "worth_summarising"]
+           "compact_request", "effective_policy",
+           "history_tokens", "maintain", "model_context_window", "plan_cut", "turn_tokens"]
 
 log = logging.getLogger(__name__)
 
@@ -203,14 +203,24 @@ def _answered(turns: tuple[Turn, ...]) -> list[Turn]:
 def _live(state: SessionState) -> list[int]:
     """Absolute indices of the answered turns from `first_kept` on."""
     return [i for i in range(state.first_kept, len(state.turns))
-            if state.turns[i].answer is not None and not state.turns[i].stopped]
+            if state.turns[i].answer is not None or state.turns[i].stopped]
+
+
+ASKED_NOTE = "\n\n（问了他：「{q}」）"
+STOPPED_NOTE = "\n\n（他在这里停止了这条回答）"
 
 
 def turn_tokens(t: Turn) -> int:
     """Estimated tokens of one answered turn as the model sees it: the question, the selection
     quoted with it (`loop._history_user`) and the answer."""
     sel = (t.selection or {}).get("text") or ""
-    return estimate_tokens(t.user_text) + estimate_tokens(sel) + estimate_tokens(t.answer or "")
+    tokens = estimate_tokens(t.user_text) + estimate_tokens(sel) + estimate_tokens(t.answer or "")
+    if t.stopped:
+        tokens += estimate_tokens(STOPPED_NOTE)
+        tokens += sum(estimate_tokens(ASKED_NOTE.format(q=q)) for q in t.asks)
+        if t.paused:
+            tokens += sum(estimate_tokens(m.text) for m in t.paused.messages if m.role == "tool")
+    return tokens
 
 
 def history_tokens(state: SessionState) -> int:
@@ -228,16 +238,6 @@ def plan_cut(state: SessionState, policy: CompactPolicy) -> int | None:
     if c is None:
         return None
     return live[c] if c < len(live) else len(state.turns)
-
-
-def worth_summarising(turns: Sequence[Turn]) -> bool:
-    """Whether a closing summary of `turns` is worth a model call: some answered turn edited a
-    page, asked him something or left ops to confirm, or together they reach
-    `CLOSE_MIN_TOKENS` (a lone 「你好」 is not worth one)."""
-    answered = _answered(tuple(turns))
-    if any(t.edits or t.asks or t.pending_ops for t in answered):
-        return True
-    return sum(turn_tokens(t) for t in answered) >= CLOSE_MIN_TOKENS
 
 
 def _evidence_ids(previous: Recap | None, folded: list[Turn]) -> list[str]:
@@ -282,13 +282,111 @@ def compact_request(state: SessionState, *, cut: int, language: Language = "zh")
         subject=state.info.session_id, system=f"{COMPACT_SYSTEM}\n{language_rule(language)}",
         prompt=_prompt(state.recap, folded),
         params={"upto": upto, "through": state.turns[cut - 1].message_id,
-                EVIDENCE_PARAM: _evidence_ids(state.recap, folded), THINKING_PARAM: False,
-                TEMPERATURE_PARAM: 0})
+                EVIDENCE_PARAM: _evidence_ids(state.recap, folded)})
+
+
+def context_overflow(exc: ProviderBadRequestError) -> bool:
+    text = f"{exc} {exc.body}".lower().replace("_", " ")
+    return bool(re.search(r"context (length|window|limit|too long)|maximum context|"
+                          r"prompt (is )?too long|too many tokens|token(s)?.*(limit|exceed|maximum)|"
+                          r"(limit|exceed|maximum).*tokens?|上下文过长", text))
+
+
+def retry_drop(sizes: Sequence[int], summary: int, policy: CompactPolicy) -> int:
+    # A provider can reject even below our estimate. Reduce geometrically to bound retries.
+    return max(1, len(sizes) // 4, overflow_drop(sizes, summary, policy))
+
+
+def model_context_window(
+    gateway: Gateway | None,
+    account: Account | None = None,
+    *,
+    user_id: str | None = None,
+    purpose: str = "assistant.turn",
+    model_ref: ModelRef | None = None,
+) -> int | None:
+    """Resolve the active session model's `context_window` from `model_ref` or `gateway` + `llm.catalog`."""
+    ref = model_ref
+    if ref is None:
+        if gateway is None:
+            return None
+        route_ref = getattr(gateway, "route_ref", None)
+        if not callable(route_ref):
+            return None
+        acct = account
+        if acct is None and user_id is not None and getattr(gateway, "metered", False):
+            acct = Account(user_id=user_id, group="assistant")
+        elif acct is not None and purpose == "assistant.turn" and acct.group != "assistant":
+            acct = acct.model_copy(update={"group": "assistant"})
+        try:
+            ref = route_ref("generator", acct, purpose)
+        except Exception:  # noqa: BLE001 - best-effort route lookup
+            return None
+    if ref is None:
+        return None
+    explicit = getattr(ref, "context_window", None)
+    if isinstance(explicit, int) and explicit > 0:
+        return explicit
+    from evowiki.llm.catalog import context_window as catalog_context_window
+    from evowiki.llm.catalog import model_capability
+
+    cap = model_capability(ref.provider, ref.model)
+    if cap.context_window is not None:
+        return cap.context_window
+    return catalog_context_window(ref.provider, ref.model)
+
+
+def effective_policy(
+    policy: CompactPolicy,
+    gateway: Gateway | None = None,
+    account: Account | None = None,
+    *,
+    user_id: str | None = None,
+    purpose: str = "assistant.turn",
+    context_window: int | None = None,
+    model_ref: ModelRef | None = None,
+) -> CompactPolicy:
+    """Adapt `policy` to the active session model's context window via `adaptive_policy`."""
+    win = context_window if context_window is not None else model_context_window(
+        gateway, account, user_id=user_id, purpose=purpose, model_ref=model_ref,
+    )
+    return policy_for_window(policy, win)
 
 
 def compact(state: SessionState, gateway: Gateway, account: Account | None, *, cut: int,
             policy: CompactPolicy = DEFAULT_POLICY,
-            language: Language = "zh") -> tuple[dict[str, Any], LLMCall]:
+            language: Language = "zh",
+            context_window: int | None = None,
+            model_ref: ModelRef | None = None) -> tuple[dict[str, Any], LLMCall]:
+    """Retry smaller prefixes after a context rejection and record omitted turns."""
+    policy = effective_policy(
+        policy, gateway, account, user_id=state.info.user_id,
+        context_window=context_window, model_ref=model_ref,
+    )
+    omitted = 0
+    while True:
+        try:
+            payload, call = _summarize(state, gateway, account, cut=cut, policy=policy,
+                                       language=language)
+        except ProviderBadRequestError as exc:
+            if not context_overflow(exc):
+                raise
+            live = [i for i in _live(state) if i < cut]
+            if len(live) <= 1:
+                raise
+            count = min(len(live) - 1, retry_drop([turn_tokens(state.turns[i]) for i in live],
+                                                  estimate_tokens(state.summary), policy))
+            omitted += count
+            state = state.model_copy(update={"first_kept": live[count]})
+            continue
+        if omitted:
+            payload.update(omitted=omitted, reason="summary_failed")
+        return payload, call
+
+
+def _summarize(state: SessionState, gateway: Gateway, account: Account | None, *, cut: int,
+               policy: CompactPolicy = DEFAULT_POLICY,
+               language: Language = "zh") -> tuple[dict[str, Any], LLMCall]:
     """Summarise the answered turns of `turns[first_kept:cut]` (plus the old summary) and return
     the compaction payload (`summary.recap_payload` + `first_kept`, and `dropped` when learning
     items did not check) with the model call (`first_kept` is the message id of `turns[cut]`,
@@ -305,9 +403,13 @@ def compact(state: SessionState, gateway: Gateway, account: Account | None, *, c
     folded = _answered(state.turns[state.first_kept:cut])
     first_kept_id = state.turns[cut].message_id if cut < len(state.turns) else None
     previous = state.recap
+    compact_account = (
+        account.model_copy(update={"group": "curator"})
+        if gateway.metered and account is not None else None
+    )
     try:
         reply, call = gateway.call("generator", request, CompactReply,
-                                   account=account if gateway.metered else None)
+                                   account=compact_account)
     except LLMParseError as exc:
         raise ValueError(f"compaction reply unusable: not the summary schema: {exc}") from exc
     except ProviderOutputError as exc:
@@ -342,29 +444,31 @@ def maintain(state: SessionState, gateway: Gateway, account: Account | None, *,
              policy: CompactPolicy, language: Language,
              append: Callable[[dict[str, Any]], None],
              refold: Callable[[], SessionState],
-             consolidate: Callable[[SessionState, int, int], list[LLMCall]] | None = None,
              keep: str | None = None,
+             context_window: int | None = None,
+             model_ref: ModelRef | None = None,
              ) -> tuple[SessionState, list[LLMCall]]:
     """Keep the history within `policy`: compact when `plan_cut` says so, and when that fails
     (ValueError — a bad summary, LLMParseError included) or the live turns still exceed the
     hard cap, drop the oldest turns with a visible `omitted` entry (the previous summary stays).
     `append` stores a compaction payload, `refold` re-reads the session after it.
-    `consolidate(state, first, cut)` (cross-session memory) runs after a summary landed, over the
-    turns it folded, and returns its model calls (it fails the turn only on a budget error).
-    Returns the
-    state and the successful model calls; a failed attempt raised inside `compact`, so its call
+    Returns the state and the successful model calls; a failed attempt raised inside `compact`, so its call
     is in the CallLog only. Afterwards `history_tokens(state) <= policy.hard_cap`, unless `keep`
     stops it: the message id of a paused turn this message resumes (its run's own messages come
     back whole, so that turn and the ones after it are never folded nor dropped).
     """
+    policy = effective_policy(
+        policy, gateway, account, user_id=state.info.user_id,
+        context_window=context_window, model_ref=model_ref,
+    )
     calls: list[LLMCall] = []
-    first: int | None = None         # set when a summary landed (its first folded turn)
+    overflow = False
     cut = plan_cut(state, policy)
     if cut is not None and keep is not None:
         limit = _turn_at(state, keep)
         cut = min(cut, limit) if limit > state.first_kept else None
     if cut is not None:
-        # a traced step (plan 2026-10-29): the call with its full input, an unusable reply as a
+        # a traced step: the call with its full input, an unusable reply as a
         # rejection, and the summary entry appended inside the run; under the session's runs
         # (`assistant:<session>`), so deleting the session deletes it
         with traced_step(STEP, state.info.session_id, state.info.user_id,
@@ -372,7 +476,12 @@ def maintain(state: SessionState, gateway: Gateway, account: Account | None, *,
                          under=f"assistant:{state.info.session_id}") as step:
             try:
                 payload, call = compact(state, gateway, account, cut=cut, policy=policy,
-                                        language=language)
+                                        language=language, context_window=context_window,
+                                        model_ref=model_ref)
+            except ProviderBadRequestError as exc:
+                if not context_overflow(exc):
+                    raise
+                overflow = True
             except ValueError as exc:
                 run = run_context.current()
                 if run is not None and run.last == "call" and run.last_call is not None:
@@ -380,16 +489,14 @@ def maintain(state: SessionState, gateway: Gateway, account: Account | None, *,
                 log.warning("compaction failed for %s, retried next turn",
                             state.info.session_id, exc_info=True)
             else:
-                first = state.first_kept
                 append(payload)
                 state = refold()
                 calls.append(call)
-        # cross-session memory is a step of its own, after the summary's run
-        if first is not None and consolidate is not None:
-            calls.extend(consolidate(state, first, cut))
     live = _live(state)
     d = overflow_drop([turn_tokens(state.turns[i]) for i in live],
                       estimate_tokens(state.summary), policy)
+    if overflow and live:
+        d = max(1, d)
     if keep is not None:
         d = min(d, sum(1 for i in live if i < _turn_at(state, keep)))
     if d:

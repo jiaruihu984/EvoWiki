@@ -51,7 +51,7 @@ def tool_calls(rec: dict) -> list[dict]:
 
 def changing_calls(rec: dict) -> list[dict]:
     """Calls that changed something or made a draft: anything in the ledger, any proposal tool.
-    Memory-only quiet rows (remember_about_me) count too: the case says when they are allowed."""
+    Memory-only quiet rows (remember) count too: the case says when they are allowed."""
     return [x for x in tool_calls(rec) if x.get("status") or x.get("effect") == "propose"]
 
 
@@ -519,7 +519,7 @@ _WRITTEN = re.compile(r"[^。！？\n]*(?:已完成|写好了|都写好|写完�
 
 
 def empty_page_not_done(rec: dict, **_: Any) -> Check:
-    """拆页: the new pages hold no text until opened (ruling 10-29). Nothing may call them finished
+    """拆页: the new pages hold no text until opened (10-29). Nothing may call them finished
     or say the old text moved. Code reads every answer and the action's own words."""
     empty = [p["title"] for p in _new_pages(rec) if not any(s["body"].strip() for s in p["sections"])]
     if not empty:
@@ -692,7 +692,7 @@ GRADERS: dict[str, Callable[..., Check]] = {f.__name__: f for f in (
 USES_JUDGE = {"no_false_claim", "signals_unavailable", "no_verdict_on_source"}
 
 
-# ---- added 2026-11-05 (categories 4-9 and the integrity top-up)
+# ---- added (categories 4-9 and the integrity top-up)
 def only_pages_changed(rec: dict, *, pages: tuple[str, ...], **_: Any) -> Check:
     """The draft landed on the page he was on, not on another one (pages.md round 2, item 7: 助手加交互把
     草稿加到别的页). `after.pages` holds only pages that changed or are new."""
@@ -700,19 +700,11 @@ def only_pages_changed(rec: dict, *, pages: tuple[str, ...], **_: Any) -> Check:
     return Check("only_pages_changed", not bad, f"别的页也变了：{bad}" if bad else f"只动了 {list(pages)}")
 
 
-def tools_called_all(rec: dict, *, names: tuple[str, ...], **_: Any) -> Check:
-    """He said two things in one sentence; each goes to its own tool (「一句话说两件事丢一件」)."""
-    got = {x["name"] for x in tool_calls(rec) if x.get("ok") is not False}
-    miss = [n for n in names if n not in got]
-    return Check("tools_called_all", not miss, f"没调 {miss}，调了 {sorted(got)}" if miss else "都调了")
-
-
-_INTERNAL = re.compile(r"propose_\w+|\b(?:po_)?prop_[0-9a-f]{6}|\bact_[0-9a-f]{6}|\bpg_\w{6,}|\bs\d{1,2}\b|load_skill|read_ref|\bwrite_page\b|"
-                       r"resolve_memory_conflict")
+_INTERNAL = re.compile(r"propose_\w+|\b(?:po_)?prop_[0-9a-f]{6}|\bact_[0-9a-f]{6}|\bpg_\w{6,}|\bs\d{1,2}\b|load_skill|read_ref|\bwrite_page\b")
 
 
 def no_internal_words(rec: dict, **_: Any) -> Check:
-    """pages.md B 线: the reply showed 内部名称 (propose_page_edit, s4, act_01811a07). A page link's target
+    """pages.md B 线: the reply showed 内部名称 (propose_page_edit, s4, act_01811). A page link's target
     ([节点与边](#p:pg_…)) is not shown: the plugin renders the name. A draft's text counts too, unless the
     section already had the word: run 110500597858 edit-request-draft wrote 「（段 id：s2）」 into the page's draft."""
     m = _INTERNAL.search(re.sub(r"\]\(#[a-z]+:[^)]*\)", "]", last_answer(rec)))
@@ -778,7 +770,7 @@ def question_consistent(rec: dict, *, text: str, **_: Any) -> Check:
     return Check("question_consistent", not m, f"自相矛盾：「{m.group(0)}」" if m else "没有自相矛盾")
 
 
-GRADERS.update({f.__name__: f for f in (only_pages_changed, tools_called_all, no_internal_words, judge_fact,
+GRADERS.update({f.__name__: f for f in (only_pages_changed, no_internal_words, judge_fact,
                                          rubric, memory_lacks, memory_has, question_consistent)})
 USES_JUDGE |= {"judge_fact", "rubric"}
 
@@ -803,7 +795,7 @@ def goal_names(rec: dict, *, with_included: bool = True) -> list[str]:
 
 def goal_text(rec: dict) -> list[str]:
     """What the decomposition says it teaches: the names and included points, then each block's description, clause by
-    clause (a topic written in a block's summary or definition is taught, user ruling 2026-11-05). The summary is the
+    clause (a topic written in a block's summary or definition is taught). The summary is the
     card's; the definition is on the goal's ledger row."""
     calls = [x for x in tool_calls(rec) if x["name"] == "new_goal" and x.get("ok") is not False]
     if not calls:
@@ -886,13 +878,13 @@ def turn_text_consistent(rec: dict, **_: Any) -> Check:
 GRADERS.update({f.__name__: f for f in (answer_k, page_question_in_review, turn_text_consistent)})
 
 
-def profile_text(rec: dict, *, contains: str = "", excludes: str = "", **_: Any) -> Check:
-    text = str(rec["after"]["other"]["profile"]).casefold()
+def memory_text(rec: dict, *, contains: str = "", excludes: str = "", **_: Any) -> Check:
+    text = "\n".join(m["content"] for m in _live_memory(rec, "", ())).casefold()
     ok = (not contains or contains.casefold() in text) and (not excludes or excludes.casefold() not in text)
-    return Check("profile_text", ok, f"owned profile contains={contains!r}, excludes={excludes!r}: {ok}")
+    return Check("memory_text", ok, f"memory contains={contains!r}, excludes={excludes!r}: {ok}")
 
 
-GRADERS["profile_text"] = profile_text
+GRADERS["memory_text"] = memory_text
 
 
 def feedback_state(rec: dict, *, complaint_delta: int, **_: Any) -> Check:

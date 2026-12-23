@@ -2860,6 +2860,10 @@ msgctxt "seed:sort-match"
 msgid "待放的项目"
 msgstr "待放的项目"
 
+msgctxt "seed:sort-match"
+msgid "放回"
+msgstr "放回"
+
 msgctxt "seed:step-process"
 msgid "复制一份 DNA：每一格按规则配对"
 msgstr "复制一份 DNA：每一格按规则配对"
@@ -4472,6 +4476,9 @@ msgstr "该页面位于回收站中，请先恢复后再修改"
 msgid "This question has no answer key. You can only mark it complete."
 msgstr "这道题没有答案，仅可标记为已完成"
 
+msgid "A path needs at least one page."
+msgstr "路径里至少要留一页"
+
 msgid "This page has not been started."
 msgstr "本页尚未开始"
 
@@ -5070,3 +5077,12 @@ msgstr "模型请求过于频繁，请稍后重试"
 
 msgid "The content is longer than this model can handle. Use a model with a longer context."
 msgstr "内容超出该模型能处理的长度，请换用上下文更长的模型"
+
+msgid "Pinned memory is full. Remove an entry, then undo again."
+msgstr "固定的记忆已经满了，先删掉一条再撤销"
+
+msgid "The memory file's region markers are incomplete. Fix them, then undo again."
+msgstr "记忆文件的区域标记不完整，修好以后再撤销"
+
+msgid "This confirmation question has already been answered."
+msgstr "这道确认题已经答过了"

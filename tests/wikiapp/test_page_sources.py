@@ -1,5 +1,5 @@
 """Writing a page hands the writer the material sections its concepts map to, and the record keeps
-which materials it used (materials Task 6). ScriptWriter + MemorySourceExcerpts; no LLM."""
+which materials it used (materials). ScriptWriter + MemorySourceExcerpts; no LLM."""
 
 from dataclasses import replace
 
@@ -97,7 +97,7 @@ def test_a_failing_material_read_fails_the_write(env):
     assert env[0].load("u1").state.pages[pid].page is None
 
 
-# ---- Task 6b: citations checked before the page is stored ----
+# ---- citations checked before the page is stored ----
 
 CITED = ("按分量相加〔线性代数讲义 p.2：「就是把对应的分量分别相加」〕；"
          "长度〔线性代数讲义 p.2：「资料里根本没有这一句话」〕。"
@@ -199,7 +199,7 @@ def test_a_rewrite_may_carry_over_the_sections_own_stored_mark(env):
     assert [i.kind for i in rec.cite_issues] == ["verified"]
 
 
-# ---- final review #4: a rename or delete, then a rewrite, keeps the old marks resolvable ----
+# ---- a rename or delete, then a rewrite, keeps the old marks resolvable ----
 
 def renamed_materials(title: str = "新讲义") -> MemorySourceExcerpts:
     m = cited_materials()

@@ -1,16 +1,18 @@
-import { readProfileFields, writeProfileFields, type ProfileFields } from "./wiki/profile-fields";
+import { readMemorySetupFields, writeMemorySetupFields, type MemorySetupFields } from "./wiki/memory-doc";
+import type { MemoryApi } from "./wiki/memory-files";
 import { App, Modal } from "obsidian";
 import { ApiError } from "./api/errors";
 import type { AssistantClient } from "./assistant/client";
 import type { ModelOut, ModelsOut } from "./generated/assistant";
 import { modelReasoning } from "./model-reasoning";
+import { copyText } from "./ui/clipboard";
 import { localizedText, localizedAttribute, onLanguageChange, setUiLanguage, uiLanguage } from "./i18n";
 import { LocalSetupError, type LocalSetupClient, type LocalSetupRequest, type LocalSetupResult } from "./local-setup";
 import { setupLevelName, setupProviderName, setupText as text } from "./setup-copy";
 import { btn, el } from "./ui/ew";
 import { selectBox, settingRow, statusLine, switchButton, textInput, setStatus } from "./ui/settings-rows";
 import type { EvoWikiSettings } from "./settings";
-import type { ProfileClient, WikiApi } from "./wiki/api";
+import type { WikiApi } from "./wiki/api";
 import type { BotSettings } from "./wiki/bot/bot-schema";
 import { qTip } from "./wiki/q-tip";
 import type { UsageClient } from "./wiki/usage";
@@ -24,7 +26,8 @@ const steps = ["language", "api", "background", "budgets", "automation", "summar
 export interface SetupDeps {
   api: WikiApi; usage: UsageClient; assistant: Pick<AssistantClient, "listModels" | "pickModel">;
   setup: SetupService;
-  profile: ProfileClient; native: LocalSetupClient | null;
+  memory: Pick<MemoryApi, "getFile" | "putFile" | "executeMigration">;
+  native: LocalSetupClient | null;
   /** data.json names a launcher entry that fails its safety check (kept, not erased). */
   localSetupInvalid?: boolean;
   /** This vault's folder on disk (null off the desktop): the line that binds it to an EvoWiki instance names it. */
@@ -60,11 +63,12 @@ export class InitialSetupModal extends Modal {
   private snapshot: SetupSnapshot | null = null;
   private budget: UsageSettingsOut | null = null;
   private originalBot: BotSettings | null = null;
-  private profileText = "";
-  private profileVersion: string | null = null;
-  private profileOriginal = "";
-  private profileFields: ProfileFields = { who: "", want: "", how: "" };
-  private profileDirty = false;
+  private memoryOriginal = "";
+  private memoryVersion: number | undefined = undefined;
+  private memoryInitialized = false;
+  private memoryFields: MemorySetupFields = { who: "", want: "", how: "" };
+  private memoryDirty = false;
+  private memoryEditSeq = 0;
   private choices = { rsi: false, confirm: true, proactive: false, idle: false, tool: false, patch: false };
   private originalChoices = { ...this.choices };
   private provider = "";
@@ -98,15 +102,30 @@ export class InitialSetupModal extends Modal {
     });
   }
   private async load(): Promise<void> {
-    const [bot, snapshot, profile, models, budget] = await Promise.all([this.deps.api.botSettings(), this.deps.setup.get(), this.deps.profile.get(), this.deps.assistant.listModels(), this.deps.usage.settings()]);
+    const readMemory = (): Promise<{ content: string; version: number; initialized: boolean }> =>
+      this.deps.memory.getFile("MEMORY").then(
+        (file) => ({ content: file.content ?? "", version: file.version, initialized: true }),
+        (error: unknown) => {
+          if (error instanceof ApiError && error.status === 404) return { content: "", version: 0, initialized: false };
+          throw error;
+        },
+      );
+    const [bot, snapshot, mem, models, budget] = await Promise.all([
+      this.deps.api.botSettings(), this.deps.setup.get(), readMemory(), this.deps.assistant.listModels(), this.deps.usage.settings(),
+    ]);
+    if (!this.live) return;
     this.bot = this.originalBot = bot; this.models = models; this.snapshot = snapshot; this.budget = budget;
-    this.profileText = this.profileOriginal = profile.text; this.profileVersion = profile.version; this.profileFields = readProfileFields(profile.text);
+    this.memoryOriginal = mem.content;
+    this.memoryVersion = mem.initialized ? mem.version : undefined;
+    this.memoryInitialized = mem.initialized;
+    this.memoryFields = readMemorySetupFields(mem.content);
     this.choices = this.required ? { rsi: false, confirm: true, proactive: false, idle: false, tool: false, patch: false }
       : { rsi: snapshot.rsi.on, confirm: bot.levels.rsi !== "auto_undo" || bot.levels.teaching_params !== "auto_undo", proactive: !snapshot.background.paused,
         idle: bot.kinds.idle_write === true, tool: snapshot.forge.tool, patch: snapshot.forge.patch };
     this.originalChoices = { ...this.choices };
     if (this.deps.native) {
       this.nativeStatus = await this.deps.native.request({ op: "status", language: uiLanguage() });
+      if (!this.live) return;
       if (!this.nativeStatus.ok) { this.step = 1; setStatus(this.status, this.helperError(this.nativeStatus)); }
     }
     const providers = this.nativeStatus?.providers ?? [];
@@ -149,7 +168,7 @@ export class InitialSetupModal extends Modal {
     language.dataset.field = "language";
     language.onchange = () => { void this.run(async () => {
       const saved = await this.deps.api.putSettings({ language: language.value === "zh" ? "zh" : "en" });
-      if (!this.profileDirty) { const profile = await this.deps.profile.get(); this.profileText = this.profileOriginal = profile.text; this.profileVersion = profile.version; this.profileFields = readProfileFields(profile.text); }
+      if (!this.live) return;
       setUiLanguage(saved.language);
     }); };
     settingRow(this.stage, () => text("language"), null, language);
@@ -207,7 +226,7 @@ export class InitialSetupModal extends Modal {
     if (!vault) return;
     const line = `EVOWIKI_VAULT="${vault.replace(/\\/g, "/")}"`;
     const row = el("div", "row"); row.dataset.field = "vault-line";
-    const copy = btn(() => text("copy"), "", () => { void navigator.clipboard.writeText(line).then(() => setStatus(this.status, text("copied")), () => setStatus(this.status, text("copyFailed"))); });
+    const copy = btn(() => text("copy"), "", () => { void copyText(line).then((ok) => setStatus(this.status, text(ok ? "copied" : "copyFailed"))); });
     copy.dataset.action = "copy-vault-line";
     row.append(el("code", "", line), copy);
     this.stage.append(row);
@@ -341,9 +360,12 @@ ${endpoint}`, result.model_catalog);
     setStatus(this.status, text("restarting"));
     // The helper waits for the backend restart before returning the saved revision.
     const applied = await native.request({ ...body, op: "apply", expected_revision: checked.revision });
-    if (!applied.ok) {
-      if (applied.restart.state === "failed" && applied.revision !== checked.revision) this.nativeStatus = applied;
-      await this.recoverRevision(applied); throw new Error(this.helperError(applied));
+    const serviceUp = applied.restart?.state === "running" || applied.restart?.state === "restarted";
+    if (!applied.ok || !serviceUp) {
+      const failed: LocalSetupResult = { ...applied, ok: false, restart: { port: applied.restart?.port ?? null, state: "failed" } };
+      if ((applied.restart?.state === "failed" || !serviceUp) && applied.revision !== checked.revision) this.nativeStatus = failed;
+      else if (!serviceUp) this.nativeStatus = failed;
+      await this.recoverRevision(applied); throw new Error(this.helperError(failed));
     }
     this.nativeStatus = applied;
     return applied;
@@ -353,7 +375,8 @@ ${endpoint}`, result.model_catalog);
     const provider = this.nativeStatus?.providers.find((p) => p.id === this.provider);
     if (!provider?.configured && !this.key.trim()) throw new Error(text("invalidKey"));
     const saved = this.savedApi;
-    if (!this.nativeStatus?.ok || this.key || this.provider !== saved.provider || this.endpoint !== saved.endpoint || this.model !== saved.model) {
+    const serviceReady = this.nativeStatus?.ok && (this.nativeStatus.restart?.state === "running" || this.nativeStatus.restart?.state === "restarted");
+    if (!serviceReady || this.key || this.provider !== saved.provider || this.endpoint !== saved.endpoint || this.model !== saved.model) {
       if (!this.model) throw new Error(text("invalidModel"));
       const applied = await this.applyLocal({ provider: this.provider, api_key: this.key, base_url: this.endpoint, model: this.model });
       const canonical = applied.providers.find((p) => p.id === this.provider && p.configured);
@@ -362,7 +385,9 @@ ${endpoint}`, result.model_catalog);
       // A new key or endpoint alone keeps each area's model; only a changed model is applied to every area.
       if (this.provider !== saved.provider || canonical.model !== saved.model) this.pendingModelPick = true;
       this.endpoint = canonical.base_url; this.model = canonical.model; this.key = ""; this.rememberApi();
+      if (!this.live) return;
       this.models = await this.deps.assistant.listModels();
+      if (!this.live) return;
       this.snapshot = await this.deps.setup.get(); this.revalidateChoices();
     }
     if (!this.live) return;
@@ -372,6 +397,7 @@ ${endpoint}`, result.model_catalog);
       || selected?.id !== this.models?.current || !selected?.available) {
       // pickModel returns the refreshed catalog, including the account's effective selection.
       this.models = await this.deps.assistant.pickModel({ area: "all", model: `${this.provider}/${this.model}`, ...(this.reasoning !== null ? { reasoning: this.reasoning } : {}) });
+      if (!this.live) return;
       this.snapshot = await this.deps.setup.get();
       this.revalidateChoices(); this.pendingModelPick = false; this.reasoning = null;
     } else await this.requireModel();
@@ -397,9 +423,9 @@ ${endpoint}`, result.model_catalog);
   }
   private backgroundStep(): void {
     for (const [field, label] of [["who", "priorKnowledge"], ["want", "learningGoal"], ["how", "teachingStyle"]] as const) {
-      const note = el("textarea", "setup-background"); note.value = this.profileFields[field];
+      const note = el("textarea", "setup-background"); note.value = this.memoryFields[field];
       note.dataset.field = `background-${field}`; localizedAttribute(note, "aria-label", () => text(label));
-      note.oninput = () => { this.profileFields[field] = note.value; this.profileDirty = true; };
+      note.oninput = () => { this.memoryFields[field] = note.value; this.memoryDirty = true; this.memoryEditSeq++; };
       settingRow(this.stage, () => text(label), null, note);
     }
   }
@@ -423,7 +449,7 @@ ${endpoint}`, result.model_catalog);
       // Generated tools and code changes are folded under 高级设置.
       const name = settingRow(key === "tool" || key === "patch" ? advanced : this.stage, () => text(key), null, control).left.querySelector(".ew-n")!;
       if (key === "rsi" && !this.snapshot?.rsi.available) name.append(qTip(() => (this.snapshot?.rsi.blockers ?? []).map((code) => this.blocker(code)), () => text("rsi")));
-      if ((key === "tool" || key === "patch") && this.forgeBlocked(key)) name.append(qTip(() => text(key === "tool" ? "toolDisabled" : "patchDisabled"), () => text(key)));
+      if ((key === "tool" || key === "patch") && this.forgeBlocked(key)) name.append(qTip(() => this.snapshot?.forge.blockers.includes("lab_disabled") ? text("labDisabled") : text(key === "tool" ? "toolDisabled" : "patchDisabled"), () => text(key)));
       if (key === "proactive") name.append(qTip(() => text("backgroundWorkHelp"), () => text(key)));
     }
     advanced.open = this.choices.tool || this.choices.patch;
@@ -450,23 +476,59 @@ ${endpoint}`, result.model_catalog);
     }
   }
   private async saveBackground(): Promise<void> {
-    if (!this.profileDirty) return;
-    this.profileText = writeProfileFields(this.profileOriginal, this.profileFields, uiLanguage());
-    const out = await this.deps.profile.put(this.profileText, this.profileVersion);
-    this.profileText = this.profileOriginal = out.text; this.profileVersion = out.version; this.profileFields = readProfileFields(out.text); this.profileDirty = false;
+    if (!this.memoryDirty) return;
+    const seq = this.memoryEditSeq;
+    const fieldsSnapshot: MemorySetupFields = { ...this.memoryFields };
+    if (!this.memoryInitialized) {
+      await this.deps.memory.executeMigration();
+      if (!this.live) return;
+      try {
+        const current = await this.deps.memory.getFile("MEMORY");
+        if (!this.live) return;
+        this.memoryOriginal = current.content ?? "";
+        this.memoryVersion = current.version;
+        this.memoryInitialized = true;
+      } catch (error: unknown) {
+        if (!(error instanceof ApiError && error.status === 404)) throw error;
+      }
+    }
+    const contentToSave = writeMemorySetupFields(this.memoryOriginal, fieldsSnapshot, uiLanguage());
+    const out = await this.deps.memory.putFile("MEMORY", {
+      content: contentToSave,
+      expected_version: this.memoryVersion ?? 0,
+    });
+    this.memoryOriginal = out.content ?? contentToSave;
+    this.memoryVersion = out.version;
+    this.memoryInitialized = true;
+    if (this.memoryEditSeq === seq) {
+      this.memoryFields = readMemorySetupFields(this.memoryOriginal);
+      this.memoryDirty = false;
+    }
   }
   private async move(delta: number): Promise<void> {
     await this.run(async () => {
       await this.settleStep?.();
+      if (!this.live) return;
       if (delta > 0 && this.step === 1) {
         await this.saveApiStep();
         if (!this.live) return;
         setStatus(this.status, "");
       }
-      if (this.step === 2) await this.saveBackground();
+      if (this.step === 2) {
+        await this.saveBackground();
+        if (!this.live) return;
+      }
       const next = Math.max(0, Math.min(5, this.step + delta));
-      await this.deps.saveBookmark(next); this.step = next;
-      if (this.step === 5) { this.budget = await this.deps.usage.settings(); this.snapshot = await this.deps.setup.get(); this.revalidateChoices(); }
+      await this.deps.saveBookmark(next);
+      if (!this.live) return;
+      this.step = next;
+      if (this.step === 5) {
+        this.budget = await this.deps.usage.settings();
+        if (!this.live) return;
+        this.snapshot = await this.deps.setup.get();
+        if (!this.live) return;
+        this.revalidateChoices();
+      }
     });
   }
   private async requireModel(): Promise<void> {
@@ -475,8 +537,16 @@ ${endpoint}`, result.model_catalog);
   }
   private async finish(): Promise<void> {
     await this.run(async () => {
-      await this.requireModel(); this.snapshot = await this.deps.setup.get(); this.revalidateChoices(); await this.saveBackground(); if (!this.bot) throw new Error(text("failed"));
+      await this.requireModel();
+      if (!this.live) return;
+      this.snapshot = await this.deps.setup.get();
+      if (!this.live) return;
+      this.revalidateChoices();
+      await this.saveBackground();
+      if (!this.live) return;
+      if (!this.bot) throw new Error(text("failed"));
       const current = await this.deps.api.botSettings();
+      if (!this.live) return;
       const bot = { ...current, kinds: { ...current.kinds }, levels: { ...current.levels } };
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (zone) bot.timezone = zone;
@@ -485,17 +555,40 @@ ${endpoint}`, result.model_catalog);
       if (this.required || this.choices.idle !== this.originalChoices.idle) bot.kinds.idle_write = this.choices.idle;
       if (this.required || this.choices.confirm !== this.originalChoices.confirm) { bot.levels.rsi = this.choices.confirm ? "ask" : "auto_undo"; bot.levels.teaching_params = bot.levels.rsi; }
       this.bot = await this.deps.api.putBotSettings(bot);
-      if (this.required || this.choices.tool !== this.originalChoices.tool || this.choices.patch !== this.originalChoices.patch) {
+      this.originalBot = this.bot;
+      this.originalChoices = {
+        ...this.originalChoices,
+        proactive: this.bot.paused === "no",
+        idle: this.bot.kinds.idle_write === true,
+        confirm: this.bot.levels.rsi !== "auto_undo" || this.bot.levels.teaching_params !== "auto_undo",
+      };
+      if (!this.live) return;
+      const forgeAvailable = this.snapshot?.forge.global_allowed ?? false;
+      if ((this.required && forgeAvailable) || this.choices.tool !== this.originalChoices.tool || this.choices.patch !== this.originalChoices.patch) {
         const forge = await this.deps.setup.forge({ tool: this.choices.tool, patch: this.choices.patch });
+        this.originalChoices = { ...this.originalChoices, tool: forge.tool, patch: forge.patch };
         if (forge.tool !== this.choices.tool || forge.patch !== this.choices.patch) throw new Error(text("failed"));
       }
-      if (this.required || this.choices.rsi !== this.originalChoices.rsi) { const rsi = await this.deps.api.putRsiSwitch(this.choices.rsi); if (rsi.on !== this.choices.rsi) throw new Error(text("failed")); }
-      const budget = await this.deps.usage.patch({ confirm_budget: true }); if (!budget.budget_confirmed) throw new Error(text("failed"));
-      await this.deps.saveBookmark(0); await this.deps.finished(); this.completed = true; this.resolve(true); this.close();
+      if (!this.live) return;
+      const rsiAvailable = this.snapshot?.rsi.available ?? false;
+      if (!this.snapshot.rsi.blockers.includes("lab_disabled") && ((this.required && rsiAvailable) || this.choices.rsi !== this.originalChoices.rsi)) {
+        const rsi = await this.deps.api.putRsiSwitch(this.choices.rsi);
+        this.originalChoices = { ...this.originalChoices, rsi: rsi.on };
+        if (rsi.on !== this.choices.rsi) throw new Error(text("failed"));
+      }
+      if (!this.live) return;
+      const budget = await this.deps.usage.patch({ confirm_budget: true });
+      if (!budget.budget_confirmed) throw new Error(text("failed"));
+      if (!this.live) return;
+      await this.deps.saveBookmark(0);
+      if (!this.live) return;
+      await this.deps.finished();
+      if (!this.live) return;
+      this.completed = true; this.resolve(true); this.close();
     });
   }
   private blocker(code: string): string {
-    switch (code) { case "learning_model_missing": return text("learningModelMissing"); case "judge_model_missing": return text("judgeModelMissing"); default: return text("failed"); }
+    switch (code) { case "lab_disabled": return text("labDisabled"); case "learning_model_missing": return text("learningModelMissing"); case "judge_model_missing": return text("judgeModelMissing"); default: return text("failed"); }
   }
   private async run(action: () => Promise<void>): Promise<void> {
     if (this.busy || !this.live) return; this.busy = true; setStatus(this.status, "");

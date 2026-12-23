@@ -1,5 +1,5 @@
 """Stage 4a (single writer): a K change writes no section text and no outline (the goals.patch step
-is gone, 2026-10-28). The sections it hands to the page writer wait for it (`stale.patch_pending`,
+is gone). The sections it hands to the page writer wait for it (`stale.patch_pending`,
 derived from the `patch` SectionLogs); a later write of a section ends its wait; the scoped writes are retried like the other lazy rewrites
 (`stale.patch_due`: at most MAX_FAILURES failures on the same waiting set, once per RETRY_AFTER)."""
 

@@ -1,10 +1,9 @@
-"""Aspect K as the replay of the aspect_event log (plan rev 3.1 Phase 1). New events are
+"""Aspect K as the replay of the aspect_event log. New events are
 validated against the replayed state before anything is appended, so the log only ever holds
 events that apply cleanly and replay == the in-memory run. `trusted`: the (prereq, concept) pairs
 K inference may follow (`AspectK`, relation layers); None = every stored prereq."""
 
 from collections.abc import Iterable, Sequence
-from datetime import datetime
 
 import psycopg
 
@@ -12,7 +11,6 @@ from evowiki.belief.aspects import (
     AspectConfig,
     AspectEvent,
     AspectK,
-    AspectKView,
     TrustedPrereqs,
 )
 from evowiki.store.aspects import append_aspect_event, aspect_events
@@ -65,8 +63,3 @@ def record_aspect_events(tx: UserTx, config: AspectConfig, events: Sequence[Aspe
     for ev in fresh:
         append_aspect_event(tx, ev)
     return k
-
-
-def read_kview(conn: psycopg.Connection, user_id: str, config: AspectConfig,
-               as_of: datetime) -> AspectKView:
-    return AspectKView(load_aspects(conn, user_id, config), as_of)

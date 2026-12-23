@@ -1,50 +1,45 @@
 import { pendingKeys } from "./dots";
-import { pageWaitActions } from "./page-waits";
-import { activityItems } from "./personal-rules";
-import { describe, expect, it, vi } from "vitest";
+import { activityItems } from "./activity-log";
+import { describe, expect, it } from "vitest";
 import { WIKI_COPY } from "./copy";
 import type { ActionOut, ActivityOut } from "./bot/bot-schema";
-import { provenanceOf, type RuleKind } from "./fake";
 import { demoRsiLog } from "./fixtures-demo";
+import type { MemoryFilesOut, MemoryMigrationPreviewOut } from "./memory-files";
+import { pinnedEntries } from "./memory-doc";
+import { MEMORY_COPY } from "./personal-copy";
 import { renderPersonal } from "./render-personal";
 import { at, btn, btns, fakeActions } from "./render-test-kit";
-import type { RsiChangeOut, SpecItem, TeachSpecOut } from "./schema";
+import type { RsiChangeOut } from "./schema";
 import { INITIAL_PERSONAL, INITIAL_WIKI_STATE, type PersonalUi, type WikiState } from "./state";
 
 const NOW = new Date(2026, 9, 28, 15, 0);
-const item = (item_id: string, text: string, kind: RuleKind, origin?: SpecItem["origin"]): SpecItem =>
-  ({ item_id, text, scope: "any", domain: null, ...provenanceOf(kind), ...(origin ? { origin } : {}), rev: 1, protected: false, helpful: 0, harmful: 0 });
-const SPEC: TeachSpecOut = {
-  version: 3, stored: true, exemplars: [], params: { recap_max_per_page: 4, analogy_level: 1, fading_level: 1, interactive_bias: 1 },
-  items: [item("u1", "先用具体例子解释新概念", "user", "user_chat"), item("d03", "新词第一次出现时先用一句人话解释", "default"),
-    item("a1", "公式出现前先说明要解决的问题", "rsi"), item("q1", "讲解数学概念时优先使用可计算的小例子", "pending"),
-    item("s1", "一条种子规则", "default", "seed")],
-  evidence: { u1: "你说过「例子不够」", q1: "你在 3 次对话里都要了能算出结果的例子" },
-  decisions: [{ decision_id: "rd1", rule_id: "x9", text: "每页都配一张图", action: "rejected", via: "ui" },
-    { decision_id: "rd2", rule_id: "x8", text: "先讲历史背景", action: "revoked", via: "ui" }],
-  max_items: 30, max_exemplars: 3,
+const MEMORY: MemoryFilesOut = {
+  migrated: true,
+  autodream: {
+    last_run_at: new Date(2026, 9, 28, 11, 30).toISOString(),
+    watermark_seq: 3,
+    watermark_at: new Date(2026, 9, 28, 11, 30).toISOString(),
+    watermark_session_id: "sess1",
+    last_status: "completed",
+    running: false,
+  },
+  files: [
+    { slug: "MEMORY", kind: "index", title: "MEMORY.md", version: 2, sha256: "s1", updated_by: "user", updated_at: new Date(2026, 9, 28, 11, 0).toISOString(), content: "# MEMORY\n\n<!-- user_pinned:start -->\n- 先举例，再讲定义 <!-- sid:s1 -->\n- 早上学习\n<!-- user_pinned:end -->\n" },
+    { slug: "linear-algebra", kind: "topic", title: "线性代数", version: 1, sha256: "s2", updated_by: "autodream", updated_at: new Date(2026, 9, 28, 11, 30).toISOString(), content: "# 线性代数\n" },
+    { slug: "probability", kind: "topic", title: "概率论", version: 1, sha256: "s3", updated_by: "autodream", updated_at: new Date(2026, 9, 28, 11, 30).toISOString(), content: "# 概率论\n" },
+  ],
+};
+const MIGRATION_PREVIEW: MemoryMigrationPreviewOut = {
+  user_id: "u1", vault_id: "default", migrated: false, migration_status: "pending", has_legacy_data: true, uses_autodream: false,
+  source_version: "1", target_baseline_sha: "base", mapped_pinned_lines: ["- 我是工程师", "- 喜欢先看例子"], unknown_sections: [],
+  skipped_derived_sections: [], conflicts: [], candidate_content: "", candidate_sha256: "cand", parity_ok: true,
 };
 const state = (o: Partial<WikiState> = {}, p: Partial<PersonalUi> = {}): WikiState => ({
-  ...INITIAL_WIKI_STATE, conn: "online", tab: "engine", prefs: { kind: "ready", value: SPEC }, rsi: { kind: "ready", value: [] },
-  personal: { ...INITIAL_PERSONAL, rules: true, ...p }, ...o,
+  ...INITIAL_WIKI_STATE, conn: "online", tab: "engine", memory: { kind: "ready", value: MEMORY }, rsi: { kind: "ready", value: [] },
+  personal: { ...INITIAL_PERSONAL, ...p }, ...o,
 });
-const fact = { content_hash: "v1", action_id: "f1", kind: "profile_fact", status: "proposed", summary: "记进档案：「我是谁」我是护士", why: "你说的", created_at: "2026-11-04T00:00:00Z", page_id: null } as unknown as ActionOut;
 const draw = (s: WikiState, a = fakeActions()) => { const b = document.createElement("div"); renderPersonal(b, s, a, NOW); return { a, b }; };
 const tip = (r: Element): string[] => [...r.querySelectorAll(":scope > .ew-qtip .ew-tipbox > span")].map((e) => e.textContent ?? "");
-const rows = (box: Element): HTMLElement[] => [...box.querySelectorAll<HTMLElement>(":scope > .ew-pz-it")];
-
-describe("待确认的档案内容", () => {
-  it("a waiting fact preserves its supplied summary with 确认 / 取消 in 个性化, and not on 知识图谱", () => {
-    const st = state({ bot: { ...INITIAL_WIKI_STATE.bot, actions: { kind: "ready", value: [fact] } } });
-    const { a, b } = draw(st);
-    const card = b.querySelector<HTMLElement>("#pz-facts")!;
-    expect(card.querySelector(".ew-pz-t")?.firstChild?.textContent).toBe(fact.summary);
-    card.querySelector<HTMLButtonElement>("[data-action=bot-approve]")!.click();
-    card.querySelector<HTMLButtonElement>("[data-action=bot-reject]")!.click();
-    expect(vi.mocked(a.botDecide).mock.calls).toEqual([["f1", "approve", "v1"], ["f1", "reject", "v1"]]);
-    expect(pageWaitActions(st, null)).toEqual([]);
-  });
-});
 
 describe("个性化 · 活动记录's red count", () => {
   it("counts the tools he has not seen with the code changes waiting; none: no count", () => {
@@ -55,83 +50,102 @@ describe("个性化 · 活动记录's red count", () => {
   });
 });
 
-describe("个性化 · 我的学习偏好", () => {
-  it("lists the user's rules (我的要求) and EvoWiki's tuned ones (AI 优化); no base, seed or pending rule; the ? is evidence + where it came from", () => {
-    const { a, b } = draw(state());
-    const box = b.querySelector<HTMLElement>("#pz-rules")!;
-    expect(box.className).toBe("ew-pz-box");
-    expect(box.querySelector(":scope > .ew-pz-entry[aria-expanded=true] > b")?.textContent).toBe("我的学习偏好");
-    expect(rows(box).map((r) => [r.querySelector(".ew-pz-t > b")?.textContent, r.querySelector(".ew-pz-tag")?.textContent])).toEqual([
-      ["先用具体例子解释新概念", "我的要求"], ["公式出现前先说明要解决的问题", "AI 优化"]]);
-    expect(tip(at(rows(box), 0))).toEqual(["你说过「例子不够」", "在助手中提及"]);
-    expect(tip(at(rows(box), 1))).toEqual(["由 EvoWiki 根据你的学习记录调整"]);
-    expect(box.querySelector(".ew-pz-foot > span")?.textContent).toBe("共 2 条");
-    btn(box, "[data-action=prefs-manage]").click();
+describe("个性化 · 我的记忆", () => {
+  it("is folded at first; opened, it lists what is remembered with the count, 查看全部记忆 and 管理记忆", () => {
+    const folded = draw(state());
+    const head = folded.b.querySelector<HTMLButtonElement>("#pz-memory > .ew-pz-entry")!;
+    expect(head.textContent).toBe(`${MEMORY_COPY.title}›`);
+    expect(folded.b.querySelector("#pz-memory .ew-pz-it")).toBeNull();
+    head.click();
+    expect(folded.a.personalView).toHaveBeenCalledWith({ memory: true });
+
+    const { a, b } = draw(state({}, { memory: true }));
+    expect([...b.querySelectorAll("#pz-memory .ew-pz-it")].map((e) => e.textContent)).toEqual(["先举例，再讲定义", "早上学习"]);
+    expect(b.querySelector("#pz-memory .ew-pz-foot > span")?.textContent).toBe(MEMORY_COPY.count(2));
+    btn(b, "[data-action=memory-open]").click();
+    expect(a.openMemoryFile).toHaveBeenCalledWith("MEMORY");
+    btn(b, "[data-action=memory-manage]").click();
     expect(a.personalView).toHaveBeenCalledWith({ manage: true });
   });
 
-  it("loading and a failed read say so in the box (重试 → loadEngine)", () => {
-    expect(draw(state({ prefs: { kind: "loading" } })).b.querySelector("#pz-rules .ew-muted")?.textContent).toBe(WIKI_COPY.loading);
-    const { a, b } = draw(state({ prefs: { kind: "error", message: "x" } }));
-    btn(b, "[data-action=prefs-reload]").click();
-    expect(a.loadEngine).toHaveBeenCalledOnce();
+  it("管理记忆 adds, changes and deletes one entry, and keeps typed text over a redraw", () => {
+    const [first] = pinnedEntries(MEMORY.files[0]!.content!);
+    const { a, b } = draw(state({}, { manage: true, drafts: { new: "半句" } }));
+    expect(b.querySelector("#pz-log")).toBeNull();
+    expect(b.querySelector<HTMLTextAreaElement>("[data-draft=new]")!.value).toBe("半句");
+    btn(b, "[data-action=memory-add]").click();
+    expect(a.editMemory).toHaveBeenLastCalledWith({ kind: "add", text: "半句" });
+    b.querySelector<HTMLButtonElement>("[data-action=memory-delete]")!.click();
+    expect(a.editMemory).toHaveBeenLastCalledWith({ kind: "delete", entry: first });
+    b.querySelector<HTMLButtonElement>("[data-action=memory-edit]")!.click();
+    expect(a.personalView).toHaveBeenLastCalledWith({ edit: first!.raw });
+
+    const edit = draw(state({}, { manage: true, edit: first!.raw }));
+    const ta = edit.b.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(ta.value).toBe("先举例，再讲定义");
+    ta.value = "改过"; ta.dispatchEvent(new Event("input"));
+    expect(edit.a.memoryDraft).toHaveBeenCalledWith(first!.raw, "改过");
+    btn(edit.b, "[data-action=memory-save]").click();
+    expect(edit.a.editMemory).toHaveBeenCalledWith({ kind: "change", entry: first, text: "改过" });
+    const offline = draw(state({ conn: "offline" }, { manage: true })).b;
+    expect(btn(offline, "[data-action=memory-add]").disabled).toBe(true);
+  });
+
+  it("loading and error states: loading says so; error offers retry → reloadMemory", () => {
+    const loading = draw(state({ memory: { kind: "loading" } }, { memory: true }));
+    expect(loading.b.querySelector("#pz-memory .ew-muted")?.textContent).toBe(WIKI_COPY.loading);
+
+    const err = draw(state({ memory: { kind: "error", message: "boom" } }, { memory: true }));
+    btn(err.b, "[data-action=memory-reload]").click();
+    expect(err.a.reloadMemory).toHaveBeenCalledOnce();
   });
 });
 
-describe("个性化 · the folding boxes (app.js prefsBox / logBox / sourcesBox, folded by default)", () => {
+describe("个性化 · 一键迁移旧背景 (#pz-migration)", () => {
+  it("shows a read-only local preview after server initialization without importing on open", () => {
+    const { a, b } = draw(state({
+      memory: { kind: "ready", value: { ...MEMORY, migrated: true } },
+      memoryMigration: { kind: "ready", value: { ...MIGRATION_PREVIEW, migrated: true, localPreview: "Local <b>note</b>" } },
+    }));
+    const preview = b.querySelector("#pz-migration details pre");
+    expect(preview?.textContent).toBe("Local <b>note</b>");
+    expect(preview?.childElementCount).toBe(0);
+    expect(a.migrateMemory).not.toHaveBeenCalled();
+  });
+
+  it("renders pending server legacy data and triggers migrateMemory", () => {
+    const notMigrated = state({
+      memory: { kind: "ready", value: { ...MEMORY, migrated: false } },
+      memoryMigration: { kind: "ready", value: MIGRATION_PREVIEW },
+    });
+    const { a, b } = draw(notMigrated);
+    const card = b.querySelector<HTMLElement>("#pz-migration")!;
+    expect(card).not.toBeNull();
+    expect(card.querySelector("h2")?.textContent).toBe(MEMORY_COPY.migrationTitle);
+    expect(card.textContent).toContain(MEMORY_COPY.migrationLines(2));
+    btn(card, "[data-action=memory-migrate]").click();
+    expect(a.migrateMemory).toHaveBeenCalledOnce();
+
+    // Hidden when already migrated or when no legacy data exists
+    expect(draw(state({ memory: { kind: "ready", value: { ...MEMORY, migrated: true } }, memoryMigration: { kind: "ready", value: MIGRATION_PREVIEW } })).b.querySelector("#pz-migration")).toBeNull();
+    expect(draw(state({ memory: { kind: "ready", value: { ...MEMORY, migrated: false } }, memoryMigration: { kind: "ready", value: { ...MIGRATION_PREVIEW, has_legacy_data: false } } })).b.querySelector("#pz-migration")).toBeNull();
+  });
+});
+
+describe("个性化 · the folding boxes (logBox / sourcesBox, folded by default)", () => {
   const entries = (b: HTMLElement): [string, string | null, number][] => [...b.querySelectorAll<HTMLElement>(":scope > .ew-pz-box")]
     .map((x) => [x.querySelector(":scope > .ew-pz-entry > b")?.textContent ?? "", x.querySelector(":scope > .ew-pz-entry")?.getAttribute("aria-expanded") ?? null, x.children.length]);
 
-  it("我的学习偏好, 活动记录 and 资料 show only their entry (bold title, ›) until opened, with content or empty", () => {
-    const empty = { ...SPEC, items: [], decisions: [] };
-    for (const prefs of [SPEC, empty]) {
-      const { a, b } = draw(state({ prefs: { kind: "ready", value: prefs }, sources: { kind: "ready", value: [] } }, { rules: false }));
-      expect(entries(b).filter(([, open]) => open !== null)).toEqual([["我的学习偏好", "false", 1], ["活动记录", "false", 1], ["资料", "false", 2]]);
-      expect([...b.querySelectorAll(".ew-pz-entry > .ew-pz-chev")].map((c) => c.textContent)).toEqual(["›", "›", "›", "›"]);
-      b.querySelector<HTMLButtonElement>("#pz-me")!.click();
-      expect(a.openProfile).toHaveBeenCalled();
-      b.querySelector<HTMLButtonElement>("#pz-rules > .ew-pz-entry")!.click();
-      expect(a.personalView).toHaveBeenCalledWith({ rules: true });
-    }
+  it("我的记忆, 活动记录 and 资料 show only their entry until opened", () => {
+    const { b } = draw(state({ sources: { kind: "ready", value: [] } }));
+    expect(entries(b).filter(([, open]) => open !== null)).toEqual([["我的记忆", "false", 1], ["活动记录", "false", 1], ["资料", "false", 2]]);
   });
 
-  it("opened empty: 暂无偏好 + 共 0 条 / 管理偏好; 活动记录's empty line; 暂无资料", () => {
-    const { b } = draw(state({ prefs: { kind: "ready", value: { ...SPEC, items: [], decisions: [] } }, sources: { kind: "ready", value: [] } },
-      { rules: true, log: true, sources: true }));
-    expect(b.querySelector("#pz-rules > .ew-pz-it.ew-muted")?.textContent).toBe("暂无偏好");
-    expect(b.querySelector("#pz-rules > .ew-pz-foot")?.textContent).toBe("共 0 条管理偏好");
+  it("opened empty: 活动记录's empty line; 暂无资料", () => {
+    const { b } = draw(state({ sources: { kind: "ready", value: [] } }, { log: true, sources: true }));
     expect(b.querySelector(".ew-pz-log > .ew-pz-it.ew-muted")?.textContent).toBe(WIKI_COPY.rsiEmpty);
     expect(b.querySelector(".ew-src-empty")?.textContent).toBe("暂无资料");
-    expect(entries(b).filter(([, open]) => open !== null).map(([, open]) => open)).toEqual(["true", "true", "true"]);
-  });
-});
-
-describe("个性化 · 待确认的偏好", () => {
-  it("only when a rule is pending: ? in the header, the rule as an editable textarea, 设为我的偏好 sends the typed text, 不采用 rejects", () => {
-    const none = draw(state({ prefs: { kind: "ready", value: { ...SPEC, items: SPEC.items.filter((i) => i.authority !== "pending") } } })).b;
-    expect(none.querySelector("#pz-pending")).toBeNull();
-    const { a, b } = draw(state());
-    const box = b.querySelector<HTMLElement>("#pz-pending")!;
-    expect(box.querySelector(".ew-pz-hd > h2")?.textContent).toBe("待确认的偏好");
-    expect(box.querySelector(".ew-pz-hd > .ew-qtip")).not.toBeNull();
-    expect(box.querySelector(".ew-pz-hd .ew-pill, .ew-cnt")).toBeNull();
-    const ta = box.querySelector<HTMLTextAreaElement>("textarea.ew-pz-edit")!;
-    expect(ta.value).toBe("讲解数学概念时优先使用可计算的小例子");
-    ta.value = "讲数学时先给能算的小例子";
-    ta.dispatchEvent(new Event("input"));
-    expect(a.prefDraft).toHaveBeenCalledWith("p:q1", "讲数学时先给能算的小例子");
-    btn(box, "[data-action=pref-adopt]").click();
-    expect(a.prefAdopt).toHaveBeenCalledWith("q1", "讲数学时先给能算的小例子");
-    btn(box, "[data-action=pref-reject]").click();
-    expect(a.prefReject).toHaveBeenCalledWith("q1");
-    expect(btns(box, ".ew-pz-pill").map((x) => [x.textContent, x.className])).toEqual([
-      ["设为我的偏好", "ew-btn ew-pz-pill ew-primary"], ["不采用", "ew-btn ew-pz-pill"]]);
-  });
-
-  it("a typed text survives a redraw (personal.drafts); the buttons are off while blocked", () => {
-    const { b } = draw(state({ busy: { what: "prefs", abortable: false } }, { drafts: { "p:q1": "我自己的说法" } }));
-    expect(b.querySelector<HTMLTextAreaElement>("#pz-pending textarea")!.value).toBe("我自己的说法");
-    expect(btns(b, "#pz-pending .ew-pz-pill").every((x) => x.disabled)).toBe(true);
+    expect(entries(b).filter(([, open]) => open !== null).map(([, open]) => open)).toEqual(["false", "true", "true"]);
   });
 });
 
@@ -142,7 +156,7 @@ const change = (patch_id: string, o: Partial<RsiChangeOut>): RsiChangeOut => ({
 const run = (o: Partial<ActivityOut>): ActivityOut => ({
   trigger_id: "t1", run_id: null, kind: "review_due", title: "复习 5 张", reason: "到期", at: iso(0, 8), gate_outcome: "pass", gate_reason: null,
   gate_detail: null, result: "suggested", suggestion_title: null, suggestion_status: null, cost_usd: 0, write: null, page_id: null, ...o });
-const ledger = (o: Partial<ActionOut> & Pick<ActionOut, "action_id">): ActionOut => ({ content_hash: "v1",
+const ledger = (o: Partial<ActionOut> & Pick<ActionOut, "action_id">): ActionOut => ({ draft_hash: "v1", content_hash: "v1",
   kind: "assistant_edit", scope: "page_body", level: "auto_undo", status: "executed", source: "bot", summary: "s", why: "w", content: {}, page_id: "p2",
   detail: "", created_at: iso(0), decided_at: iso(0), expires_at: null, can_undo: true, diff: [], confirm: false, cost_usd: null, made: [], revise: null,
   result: {}, section_id: "s3", ...o });
@@ -256,56 +270,80 @@ describe("个性化 · 活动记录", () => {
   });
 });
 
-describe("个性化 · 管理偏好", () => {
-  const manage = (p: Partial<PersonalUi> = {}, o: Partial<WikiState> = {}) => draw(state(o, { manage: true, ...p }));
-
-  it("‹ 个性化 goes back; each rule with 修改 / 删除; 删除 removes it", () => {
-    const { a, b } = manage();
-    btn(b, "[data-action=prefs-back]").click();
-    expect(a.personalView).toHaveBeenCalledWith({ manage: false });
-    const box = b.querySelector<HTMLElement>("#pz-manage")!;
-    expect(box.querySelector(".ew-pz-hd > h2")?.textContent).toBe("管理偏好");
-    expect(rows(box).map((r) => r.dataset.rule)).toEqual(["u1", "a1"]);
-    expect(btns(at(rows(box), 1), ".ew-pz-ops > button").map((x) => x.textContent)).toEqual(["修改", "删除"]);
-    btn(at(rows(box), 1), "[data-action=pref-delete]").click();
-    expect(a.prefRemove).toHaveBeenCalledWith("a1");
-    btn(at(rows(box), 1), "[data-action=pref-edit]").click();
-    expect(a.prefDraft).toHaveBeenCalledWith("e:a1", "公式出现前先说明要解决的问题");
-    expect(a.personalView).toHaveBeenCalledWith({ edit: "a1" });
-  });
-
-  it("修改: an inline textarea with 保存 / 取消", () => {
-    const { a, b } = manage({ edit: "a1", drafts: { "e:a1": "公式前先说要解决什么" } });
-    const ta = b.querySelector<HTMLTextAreaElement>("#pz-manage textarea.ew-pz-edit")!;
-    expect([ta.value, ta.getAttribute("aria-label")]).toEqual(["公式前先说要解决什么", "修改这条偏好"]);
-    btn(b, "[data-action=pref-save]").click();
-    expect(a.prefSave).toHaveBeenCalledWith("a1", "公式前先说要解决什么");
-    btn(b, "[data-action=pref-cancel]").click();
-    expect(a.personalView).toHaveBeenCalledWith({ edit: null });
-  });
-
-  it("未采用及已撤回的: the user's decisions (你未采用 / 你已删除), then EvoWiki's automatic rollbacks (AI 撤回); 恢复 adds the text back", () => {
-    const { a, b } = manage({}, { rsi: { kind: "ready", value: CHANGES } });
-    const box = b.querySelector<HTMLElement>("#pz-history")!;
-    expect(box.querySelector(".ew-pz-hd > h2")?.textContent).toBe("未采用及已撤回的");
-    expect(rows(box).map((r) => [r.querySelector("b")?.textContent, r.querySelector(".ew-pz-tag")?.textContent])).toEqual([
-      ["每页都配一张图", "你未采用"], ["先讲历史背景", "你已删除"], ["每页开头先列旧知识", "AI 撤回"]]);
-    expect(rows(box).every((r) => r.querySelector(".ew-pz-t.ew-off") !== null && r.querySelector(".ew-qtip") !== null)).toBe(true);
-    btn(at(rows(box), 2), "[data-action=pref-restore]").click();
-    expect(a.prefRestore).toHaveBeenCalledWith("每页开头先列旧知识");
-  });
-});
-
 describe("an RSI change waiting for his yes", () => {
   const row = {
     action_id: "act_r", kind: "rsi_method", status: "proposed", created_at: "2026-11-04T00:00:00Z", decided_at: null,
     summary: "后续页面：例题每一步都写全", why: "试写了 8 段，5 段更好", page_id: null,
     diff: [{ kind: "ctx", text: "运行设置" }, { kind: "add", text: "后续页面：例题每一步都写全" }, { kind: "add", text: "每节先接上一节。" }],
   } as unknown as ActionOut;
-  const state: WikiState = { ...INITIAL_WIKI_STATE, bot: { ...INITIAL_WIKI_STATE.bot, actions: { kind: "ready", value: [row] } } };
+  const waitState: WikiState = { ...INITIAL_WIKI_STATE, bot: { ...INITIAL_WIKI_STATE.bot, actions: { kind: "ready", value: [row] } } };
 
   it("waits in 活动记录, counted on the tab", () => {
-    expect(activityItems(state).review.map((x) => x.key)).toEqual(["act:act_r"]);
-    expect(pendingKeys(state, new Date()).engine).toContain("ask:act_r");
+    expect(activityItems(waitState).review.map((x) => x.key)).toEqual(["act:act_r"]);
+    expect(pendingKeys(waitState, new Date()).engine).toContain("ask:act_r");
+  });
+
+  it("waitItem renders 「不再提醒此类建议」 when inbox.failure_class is present and calls muteRsiFailureClass", () => {
+    const withInbox: ActionOut = {
+      ...row,
+      action_id: "act_r_inbox",
+      content: { inbox: { failure_class: "verbose_intro", show_badge: true } },
+    };
+    const s = state({ bot: { ...INITIAL_WIKI_STATE.bot, actions: { kind: "ready", value: [withInbox] } } }, { log: true });
+    const { a, b } = draw(s);
+    const muteBtn = btn(b, '[data-chg="act:act_r_inbox"] [data-action="rsi-mute-class"]');
+    expect(muteBtn.textContent).toBe("不再提醒此类建议");
+    expect(muteBtn.dataset.failureClass).toBe("verbose_intro");
+    expect(muteBtn.disabled).toBe(false);
+    muteBtn.click();
+    expect(a.muteRsiFailureClass).toHaveBeenCalledWith("verbose_intro");
+
+    // Without inbox.failure_class: no mute button rendered
+    const sPlain = state({ bot: { ...INITIAL_WIKI_STATE.bot, actions: { kind: "ready", value: [row] } } }, { log: true });
+    expect(draw(sPlain).b.querySelector('[data-action="rsi-mute-class"]')).toBeNull();
+  });
+
+  it("changeItem (review) renders 「不再提醒此类建议」 when linked action has inbox.failure_class and disables once muted", () => {
+    const codeChange = change("forgep:c_inbox", {
+      track: "H", status: "awaiting_user", can_undo: false, summary: "待审阅的代码改动：精简开头", why: "重放更佳", at: iso(0, 9),
+    });
+    const linkedAct = ledger({
+      action_id: "forgep:c_inbox", status: "executed",
+      content: { inbox: { failure_class: "code_boilerplate", show_badge: true } },
+    });
+    const s = state({
+      rsi: { kind: "ready", value: [codeChange] },
+      bot: { ...INITIAL_WIKI_STATE.bot, actions: { kind: "ready", value: [linkedAct] } },
+    }, { log: true });
+    const { a, b } = draw(s);
+    const muteBtn = btn(b, '[data-chg="act:forgep:c_inbox"] [data-action="rsi-mute-class"]');
+    expect(muteBtn.textContent).toBe("不再提醒此类建议");
+    muteBtn.click();
+    expect(a.muteRsiFailureClass).toHaveBeenCalledWith("code_boilerplate");
+
+    // Once muted in rsiInboxPref: button shows muted label, is disabled, and red count on #pz-log hides
+    const mutedState: WikiState = {
+      ...s,
+      rsiInboxPref: {
+        kind: "ready",
+        value: { user_id: "u1", muted_classes: ["code_boilerplate"], last_notified_at: null, cooldown_days: 7, in_cooldown: false, next_notify_at: null },
+      },
+    };
+    const mutedDom = draw(mutedState).b;
+    const mutedBtn = btn(mutedDom, '[data-chg="act:forgep:c_inbox"] [data-action="rsi-mute-class"]');
+    expect(mutedBtn.disabled).toBe(true);
+    expect(mutedDom.querySelector("#pz-log .ew-cnt")).toBeNull();
+  });
+
+  it("show_badge === false hides #pz-log red badge while keeping the suggestion visible inside 活动记录", () => {
+    const silent: ActionOut = {
+      ...row,
+      action_id: "act_silent",
+      content: { inbox: { failure_class: "verbose_intro", show_badge: false } },
+    };
+    const s = state({ bot: { ...INITIAL_WIKI_STATE.bot, actions: { kind: "ready", value: [silent] } } }, { log: true });
+    const { b } = draw(s);
+    expect(b.querySelector("#pz-log .ew-cnt")).toBeNull();
+    expect(b.querySelector('[data-chg="act:act_silent"]')).not.toBeNull();
   });
 });

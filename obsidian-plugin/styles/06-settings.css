@@ -1,0 +1,12 @@
+/* ===== 设置 (app.js renderSettings): the 设置 tab's.view-content has no padding; div.ew fills it and its EXACT
+.ew-scroll (height 100%) scrolls the.ew-set. [hidden] beats the EXACT display of a row (隔几天整理一次 while the mode
+   is not 每隔几天). ===== */
+.workspace-leaf-content[data-type="evowiki-settings"] > .view-content { padding: 0; overflow: hidden; }
+.workspace-leaf-content[data-type="evowiki-settings"] > .view-content > .ew { height: 100%; }
+body .ew .ew-srow[hidden] { display: none; }
+/* ===== /T12 ===== */
+
+/* 引擎设置: a kind of suggestion he switched off, with × to hear of it again */
+body .ew [data-muted-class]{display:inline-flex;align-items:center;gap:4px;margin:2px 6px 2px 0;padding:0 4px 0 8px;border:1px solid var(--border);border-radius:999px;font-size:12px;color:var(--tx-2)}
+body .ew .ew-chip-remove{height:20px;min-width:20px;padding:0;border:0;background:none;box-shadow:none;color:var(--tx-3)}
+body .ew .ew-chip-remove:hover{color:var(--tx-1)}

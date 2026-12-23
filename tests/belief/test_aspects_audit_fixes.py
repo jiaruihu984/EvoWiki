@@ -1,4 +1,4 @@
-"""K fixes from the 2026-12-17 audit (§5.2, §5.3): a miss takes 「会」 back, a refuted claim is taken
+"""K fixes from the audit: a miss takes 「会」 back, a refuted claim is taken
 back from a 「不会」's aside, one answer counts once per cell, right answers never shorten the
 schedule, and FSRS sees the stretched time the schedule uses."""
 

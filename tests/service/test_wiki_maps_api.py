@@ -169,13 +169,14 @@ def test_map_edits_and_undo(wiki):
 
 
 def test_blocks_entered_one_level_then_a_point_opened_over_http(wiki, services):
-    """Spec 2026-10-28 §2.2 over the routes: entering a block shows its parts (`map_id`, each
+    """ over the routes: entering a block shows its parts (`map_id`, each
     node with its computed `atomic` / `enter`, nothing planned); opening a point returns its
     path, hung on that point; 继续拆细 (POST /wiki/nodes/{id}/split with map_id) adds the
     point's parts to that map only."""
     from evowiki.goals.blocks import Block
     from evowiki.runtime.llm_calls import CountingGateway
-    from evowiki.wikiapp.goal import create_goal_from_blocks, stop_draft
+    from evowiki.wikiapp.goal.blocks import create_goal_from_blocks
+    from evowiki.wikiapp.goal.lifecycle import stop_draft
     from evowiki.wikiapp.repo import PgRepo
 
     client, s = wiki

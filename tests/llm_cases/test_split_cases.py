@@ -1,7 +1,7 @@
-"""The 细分 entrances of the shared one-level split (goals.enter, enter@v3; spec 2026-10-29)
-offline cases (graph.merge is gone, user ruling 2026-10-29).
+"""The 细分 entrances of the shared one-level split (goals.enter, enter@v3)
+offline cases (graph.merge is gone).
 
-Information flow (the product specification): a 细分 is the same
+Information flow: a 细分 is the same
 call as entering a block (rules CREATE, OWN_WORDS): it sees the node with where it sits (its level,
 the blocks above it), the whole existing graph with ids and the evidence K has, and in addition
 why it is split now (看不懂 / 答题有对有错 / asked to split), the learner's own words and the node's
@@ -92,7 +92,7 @@ def test_a_good_answer_keeps_every_part_with_its_atomic_and_recommended_only():
     assert all(c.atomic is True for c in res.concepts) and not res.kept
     assert [r.kind for r in res.relations] == ["recommended"]
     [req] = s.requests(ENTER_PURPOSE)
-    assert req.prompt_version == "enter@v6"
+    assert req.prompt_version == "enter@v7"
     many = {"parts": [{"name": f"第 {i} 件事"} for i in range(12)]}
     assert len(_split(many)[1].concepts) == 12                                     # no cap
 

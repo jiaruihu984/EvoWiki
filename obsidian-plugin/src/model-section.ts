@@ -9,80 +9,126 @@ import type { ModelPort } from "./assistant/client";
 import type { AreaModelOut, ModelIn, ModelsOut } from "./generated/assistant";
 import { MODEL_AREAS } from "./generated/service";
 import { i18n, tr } from "./i18n";
+import { broadcastModelsRefreshed } from "./bootstrap/shared";
 import { setupProviderName } from "./setup-copy";
-import { modelReasoning } from "./model-reasoning";
+import { renderProviderKeys } from "./provider-keys";
+import type { ProviderKeyPort } from "./setup-service";
+import { fillModelMenu, menuText } from "./ui/model-menu";
+import { openMenuAt } from "./ui/floating";
+import { s as svg } from "./ui/svg";
 import { btn, el } from "./ui/ew";
 import { ewNotice } from "./ui/ew-notice";
 import { qTip } from "./wiki/q-tip";
-import { selectBox, setStatus, settingRow, statusLine } from "./ui/settings-rows";
+import { setStatus, settingRow, statusLine } from "./ui/settings-rows";
 
 const messages = {
   heading: ["模型", "Models"],
-  page: ["页面撰写", "Page writing"], assistant: ["助手回答", "Assistant answers"],
+  assistant: ["助手回答", "Assistant answers"], planner: ["路径规划", "Path planning"],
+  page: ["页面撰写", "Page writing"], vision: ["图片查看", "Image viewing"],
   background: ["后台处理", "Background work"], rsi: ["RSI 自我改进", "RSI self-improvement"],
   model: ["模型", "Model"], reasoning: ["思考强度", "Reasoning level"],
   removed: ["当前型号已移除，请重新选择。", "The current model was removed. Choose a model."],
   unselected: ["请选择模型", "Choose a model"],
+  unconfigured: ["未配置", "Not configured"],
   needsSettings: ["填写服务地址和用户名后可选择模型。", "Set the server address and user name to choose models."],
   openFailed: ["无法打开模型设置，请重试。", "Could not open model settings. Please retry."],
   readFailed: ["模型列表读取失败。", "Could not read the models."], offline: ["未连接到服务器", "Not connected to the server"],
   reread: ["重试", "Retry"], saving: ["正在保存…", "Saving…"], saveFailed: ["没有保存，请重试。", "Not saved. Try again."],
 } as const;
 for (const [locale, index] of [["zh", 0], ["en", 1]] as const) i18n.addResourceBundle(locale, "translation", Object.fromEntries(Object.entries(messages).map(([key, pair]) => [`models.${key}`, pair[index]])), true, true);
+const menuLabel = (key: "vision"): string => menuText(key);
 export const modelText = (key: keyof typeof messages): string => tr(`models.${key}`);
 
-export interface ModelSectionDeps { client: ModelPort; configured: () => boolean }
+interface ModelSectionDeps { client: ModelPort; configured: () => boolean; providers?: ProviderKeyPort }
 
 export function renderModelSection(sec: HTMLElement, deps: ModelSectionDeps): { dispose(): void; settled(): Promise<void> } {
   sec.dataset.modelSettings = "";
   sec.tabIndex = -1;
   let alive = true;
   let pending: Promise<void> = Promise.resolve();
+  const keysBox = el("div", "pkeys-box");
   const body = el("div");
   const status = statusLine();
-  sec.append(body, status);
-  const handle = { dispose(): void { alive = false; }, settled: () => pending };
-  if (!deps.configured()) { body.append(el("div", "muted", () => modelText("needsSettings"))); return handle; }
+  sec.append(keysBox, body, status);
+  let keys: ReturnType<typeof renderProviderKeys> | null = null;
+  let closeMenu: (() => void) | null = null;
+  const handle = { dispose(): void { alive = false; keys?.dispose(); closeMenu?.(); }, settled: () => Promise.all([pending, keys?.settled()]).then(() => undefined) };
+  if (!deps.configured()) { keysBox.hidden = true; body.append(el("div", "muted", () => modelText("needsSettings"))); return handle; }
 
-  const controls: HTMLSelectElement[] = [];
+  const controls: HTMLButtonElement[] = [];
+  const open = { area: null as string | null, provider: null as string | null, more: false };
   const draw = (out: ModelsOut, pendingChoice?: AreaModelOut): void => {
     controls.length = 0;
+    closeMenu?.();
     body.replaceChildren();
     for (const area of MODEL_AREAS) {
       const pick = pendingChoice?.area === area ? pendingChoice : out.areas.find((a) => a.area === area);
       const current = out.models.find((m) => m.id === pick?.current);
-      const options: (readonly [string, string])[] = out.models.map((m) => [m.id, `${setupProviderName({ id: m.provider, provider_name: m.provider_name })} · ${m.name}${m.vision ? " 🖼" : ""}`] as const);
-      if (!current) options.unshift([pick?.current ?? "", pick?.current ?? modelText("unselected")]);
-      const model = selectBox(options, pick?.current ?? "", () => `${modelText(area)} · ${modelText("model")}`);
-      for (const option of model.options) option.disabled = !out.models.find((m) => m.id === option.value)?.available;
-      model.dataset.area = area;
-      model.onchange = () => {
-        const selected = out.models.find((m) => m.id === model.value)!;
-        const reasoning = modelReasoning(selected.levels, pick?.reasoning);
-        draw(out, { area, current: selected.id, reasoning });
-        save({ area, model: selected.id, reasoning });
-      };
+      const level = current?.levels.find((l) => l.reasoning === pick?.reasoning);
+      const trigger = el("button", "mpick mpick-set");
+      trigger.type = "button";
+      trigger.dataset.area = area;
+      trigger.setAttribute("aria-haspopup", "menu");
+      trigger.setAttribute("aria-label", `${modelText(area)} · ${modelText("model")}`);
+      const emptyLabel = area === "vision" ? modelText("unconfigured") : modelText("unselected");
+      const label = current ? `${setupProviderName({ id: current.provider, provider_name: current.provider_name })} · ${current.name}` : (pick?.current ?? emptyLabel);
+      trigger.append(el("span", "", level && current && current.levels.length > 1 ? `${label} · ${level.name}` : label));
+      if (current?.vision) trigger.append(el("span", "vtag", `[${menuLabel("vision")}]`));
+      trigger.append(svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, svg("path", { d: "M7 10l5 5 5-5" })));
+      trigger.onclick = (e) => { e.stopPropagation(); toggle(trigger, area, out, pick); };
+      controls.push(trigger);
       const row = el("div", "row");
-      row.append(model);
-      controls.push(model);
-      // one level already picked (默认) is no choice; a stored level the model lacks still gets the box to repair it
-      const choice = current !== undefined && (current.levels.length > 1 || !current.levels.some((l) => l.reasoning === pick?.reasoning));
-      if (current?.available && current.levels.length && choice) {
-        const level = selectBox(current.levels.map((l) => [l.reasoning, l.name] as const), pick?.reasoning ?? null, () => `${modelText(area)} · ${modelText("reasoning")}`);
-        if (pick?.reasoning == null) level.selectedIndex = -1;
-        level.dataset.areaReasoning = area;
-        level.onchange = () => { save({ area, reasoning: level.value }); };
-        row.append(level);
-        controls.push(level);
-      }
+      row.append(trigger);
       const why = current?.reason || (pick?.current && !current ? modelText("removed") : "");
       if (why) row.append(qTip(() => current?.reason || modelText("removed"), () => `${modelText(area)} · ${modelText("model")}`));
       settingRow(body, () => modelText(area), null, row);
     }
   };
 
+  /** One area's menu: the same provider-grouped two-level menu the chat composer uses. */
+  const toggle = (trigger: HTMLButtonElement, area: string, out: ModelsOut, pick: AreaModelOut | undefined, keep = false): void => {
+    const was = open.area === area && closeMenu !== null && !keep;
+    closeMenu?.();
+    if (was) { open.area = null; return; }
+    if (open.area !== area) { open.area = area; open.provider = null; open.more = false; }
+    trigger.setAttribute("aria-expanded", "true");
+    const menu = el("div", "mmenu");
+    menu.setAttribute("role", "menu");
+    menu.onclick = (e) => e.stopPropagation();
+    const list = area === "vision" ? out.models.filter((m) => m.vision) : out.models;
+    const cur = list.find((m) => m.id === pick?.current);
+    const redraw = (): void => toggle(trigger, area, out, pick, true);
+    fillModelMenu(menu, { list, current: pick?.current ?? null, reasoning: pick?.reasoning ?? null, provider: open.provider ?? cur?.provider ?? null,
+      pending: trigger.disabled, unconfiguredOpen: open.more, feature: modelText(area as never),
+      ...(area === "vision" ? { clearLabel: modelText("unconfigured") } : {}) }, {
+      browse: (id) => { open.provider = id; redraw(); },
+      pick: (m, reasoning) => { select({ area: area as never, model: m.id, reasoning }, out); },
+      level: (l) => { save({ area: area as never, reasoning: l.reasoning }); },
+      toggleUnconfigured: () => { open.more = !open.more; redraw(); },
+      setupKey: () => { closeMenu?.(); keysBox.scrollIntoView?.({ block: "center" }); keysBox.focus(); },
+      ...(area === "vision" ? { clear: () => { save({ area: "vision", model: null }); } } : {}),
+    });
+    const wrap = trigger.parentElement!;
+    wrap.append(menu);
+    const stop = openMenuAt(trigger, menu, () => { closeMenu?.(); open.area = null; }, false, { placement: "bottom-start", gap: 4 });
+    const away = (): void => { closeMenu?.(); open.area = null; };
+    trigger.ownerDocument.addEventListener("click", away);
+    closeMenu = () => {
+      stop(); menu.remove(); trigger.removeAttribute("aria-expanded");
+      trigger.ownerDocument.removeEventListener("click", away);
+      closeMenu = null;
+    };
+  };
+  const select = (pick: ModelIn, out: ModelsOut): void => {
+    const selected = out.models.find((m) => m.id === pick.model)!;
+    closeMenu?.();
+    draw(out, { area: pick.area as never, current: selected.id, reasoning: pick.reasoning ?? null });
+    save(pick);
+  };
+
   let shown: ModelsOut | null = null;
   const save = (pick: ModelIn): void => {
+    closeMenu?.();
     for (const c of controls) c.disabled = true;
     setStatus(status, modelText("saving"));
     pending = deps.client.pickModel(pick).then((out) => {
@@ -104,6 +150,8 @@ export function renderModelSection(sec: HTMLElement, deps: ModelSectionDeps): { 
       body.replaceChildren(r);
     });
   };
+  if (deps.providers) keys = renderProviderKeys(keysBox, { port: deps.providers, catalog: () => shown, onModels: (out) => { shown = out; draw(out); broadcastModelsRefreshed(out); } });
+  else keysBox.hidden = true;
   read();
   return handle;
 }

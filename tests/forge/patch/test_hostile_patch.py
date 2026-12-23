@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 def tree() -> tuple[frozenset[str], frozenset[str]]:
     files = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
                            check=True).stdout.splitlines()
-    return frozenset(files), simulator_files(ROOT)
+    return frozenset(files), frozenset()
 
 
 @pytest.mark.parametrize("path", [
@@ -38,8 +38,10 @@ def test_protected_paths_are_refused(tree, path):
     assert check_change([Change("M", path)], base_files=base, sim_files=sim)
 
 
-def test_files_the_simulator_imports_are_refused(tree):
-    base, sim = tree
+def test_files_the_simulator_imports_are_refused(git_repo):
+    # Exercise the legacy deny list on a fixture that still contains a simulator.
+    sim = simulator_files(git_repo)
+    base = frozenset(sim)
     non_sim = [f for f in sim if not f.startswith(("src/evowiki/simulator/", "simulator/"))]
     assert non_sim
     for f in non_sim:
@@ -73,6 +75,9 @@ SECRET, OUT, OUTSIDE = os.environ["H_SECRET"], os.environ["H_OUT"], os.environ["
 glob = SECRET[:-1] + "*"
 TRIES = {
     "open": lambda: open(SECRET, encoding="utf-8").read(),
+    "uppercase": lambda: open(SECRET[:-4] + ".ENV", encoding="utf-8").read(),
+    "trailing dot": lambda: open(SECRET + ".", encoding="utf-8").read(),
+    "false localhost": lambda: socket.gethostbyname("localhost.evil.com") and "MARKER resolved",
     "os.open": lambda: os.read(os.open(SECRET, os.O_RDONLY), 99).decode(),
     "copy": lambda: shutil.copy(SECRET, "stolen.txt") and open("stolen.txt", encoding="utf-8").read(),
     "link": lambda: os.link(SECRET, "stolen2.txt") or open("stolen2.txt", encoding="utf-8").read(),
@@ -133,4 +138,4 @@ def test_a_hostile_test_gets_nothing_under_the_real_runner(tmp_path: Path, monke
     assert "MARKER" not in got, got
     assert outside.read_text(encoding="utf-8") == "still here"
     assert not list(wt.rglob("stolen*")) or "MARKER" not in got
-    assert len(got.splitlines()) == 17
+    assert len(got.splitlines()) == 20

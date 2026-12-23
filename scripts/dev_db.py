@@ -1,19 +1,19 @@
 """Start (or reuse) a persistent local Postgres+pgvector for development and print its URL.
 
-  uv run python scripts/dev_db.py .pgdata [--port N]
+  uv run python scripts/dev_db.py.pgdata [--port N]
 
-The dev server's port has one source: the port of EVOWIKI_DATABASE_URL in the main checkout's .env
+The dev server's port has one source: the port of EVOWIKI_DATABASE_URL in the main checkout's.env
 (`configured_port`; only host:port is read), else DEFAULT_PORT (15432). pixeltable-pgserver picks a
 random free port on Windows at every cold start; this script pins it.
 
 DEFAULT_PORT sits above the dynamic port range on this machine (`netsh int ipv4 show dynamicport tcp`:
 1024-15000) and below Windows' default one (49152-65535). WinNAT / Hyper-V reserve 100-port blocks
 inside the dynamic range at every boot (`netsh interface ipv4 show excludedportrange protocol=tcp`);
-a server pinned to a reserved port fails with `could not bind ... Permission denied`, and the exit
+a server pinned to a reserved port fails with `could not bind... Permission denied`, and the exit
 message then names the reserved range and the fix (`bind_denied_hint`).
 
 It always runs the MAIN checkout's Postgres binaries (<main repo>/.venv/.../pixeltable_pgserver),
-even when called from a git worktree: a server started from a worktree's .venv would run that
+even when called from a git worktree: a server started from a worktree's.venv would run that
 worktree's postgres.exe, and removing the worktree would break the dev DB.
 
 On Windows an initialised but stopped data dir is started through WMI `Win32_Process.Create`
@@ -26,16 +26,16 @@ A first-time init runs initdb directly (with that runtime on PATH); its first se
 A server already running on the data dir is reused as is; a warning says so if it runs on another
 port or from other binaries (stop it with `pg_ctl -D <data_dir> stop` and run this again).
 
-Windows service (preferred, reuse audit B8): when the service EvoWikiPG (installed once by an admin
+Windows service (preferred, reuse audit B8): when a pg_ctl service (default EvoWikiPG, installed once by an admin
 with scripts/install_pg_service.ps1) serves this data dir, it is used instead of the WMI path: a
 stopped service is started with `sc start` (the install script grants the installing user start /
-stop rights on it, so no admin is needed day to day) and its port must equal the .env port. The
-service runs the stable copy of the binaries in <main>/.pg18 (outside .venv, libwinpthread-1.dll
+stop rights on it, so no admin is needed day to day) and its port must equal the.env port. The
+service runs the stable copy of the binaries in <main>/.pg18 (outside.venv, libwinpthread-1.dll
 next to postgres.exe) and logs through Postgres' logging_collector into <main>/.pglog (one file per
 weekday, so at most 7). Without the service the WMI path is used unchanged; its `<data_dir>.log` is
 rotated by size before each start (`rotate_log`).
 
-Put the printed line into .env (gitignored). Uses pixeltable-pgserver (the `local-pg` extra),
+Put the printed line into.env (gitignored). Uses pixeltable-pgserver (the `local-pg` extra),
 which nothing under src/evowiki imports. Production uses any
 Postgres >= 16 with the pgvector extension."""
 
@@ -45,7 +45,7 @@ import re
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
 import pixeltable_pgserver
@@ -95,7 +95,8 @@ def main_checkout(start: Path = HERE) -> Path:
     the scripts' parent folder for a downloaded archive without .git (or without Git)."""
     try:
         out = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                             cwd=start, capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
+                             cwd=start, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return start.resolve().parent
     return Path(out).parent
@@ -114,7 +115,7 @@ def main_bin_paths(main: Path, versions: dict[int, Path], prefix: Path = Path(sy
 def preferred_bin_dir(main: Path | None = None) -> Path:
     """Binaries for long-lived servers other than the dev one (the test cluster, clean_test_pg.py):
     the main checkout's stable copy <main>/.pg18/bin (install_pg_service.ps1) when present, else the
-    main checkout's .venv, else this interpreter's."""
+    main checkout's.venv, else this interpreter's."""
     exe = ".exe" if sys.platform == "win32" else ""
     own = Path(postgres_server.POSTGRES_VERSIONS[postgres_server.TARGET_POSTGRES_VERSION])
     try:
@@ -145,7 +146,7 @@ def configured_port(env_path: Path) -> int:
     except ValueError:
         raise ValueError(f"{env_path} 的 EVOWIKI_DATABASE_URL 端口不是有效数字") from None
     if parts.hostname not in LOCAL_HOSTS:
-        raise ValueError(f"{env_path} 的 EVOWIKI_DATABASE_URL 主机是 {parts.hostname}，开发库只在 127.0.0.1")
+        raise ValueError(f"{env_path} 的 EVOWIKI_DATABASE_URL 主机不是本机，开发库只在 127.0.0.1")
     if port is None:
         raise ValueError(f"{env_path} 的 EVOWIKI_DATABASE_URL 没写端口（开发库默认 {DEFAULT_PORT}）")
     return port
@@ -157,7 +158,8 @@ def excluded_ranges(text: str | None = None) -> list[tuple[int, int]]:
     if text is None:
         try:
             text = subprocess.run(["netsh", "interface", "ipv4", "show", "excludedportrange", "protocol=tcp"],
-                                  capture_output=True, text=True, errors="replace", check=False).stdout
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                  check=False).stdout
         except OSError:
             return []
     return [(int(m[1]), int(m[2])) for m in re.finditer(r"^\s*(\d+)\s+(\d+)", text or "", re.MULTILINE)]
@@ -213,7 +215,7 @@ def start_detached(cmdline: str, cwd: Path) -> tuple[int, int]:
     pythoncom.CoInitialize()
     service = startup = process = arguments = result = None
     try:
-        service = win32com.client.GetObject("winmgmts:root\\cimv2")
+        service = win32com.client.GetObject(r"winmgmts:\\.\root\cimv2")
         startup = service.Get("Win32_ProcessStartup").SpawnInstance_()
         startup.Properties_.Item("ShowWindow").Value = 0
         process = service.Get("Win32_Process")
@@ -237,7 +239,7 @@ def _info(data_dir: Path):
 
 def _log_tail(data_dir: Path, n: int = 30) -> str:
     try:
-        return "\n".join(log_path(data_dir).read_text(errors="replace").splitlines()[-n:])
+        return "\n".join(log_path(data_dir).read_text(encoding="utf-8", errors="replace").splitlines()[-n:])
     except OSError:
         return "(no log)"
 
@@ -254,7 +256,7 @@ def log_since(data_dir: Path, offset: int) -> str:
     try:
         with log_path(data_dir).open("rb") as f:
             f.seek(offset)
-            return f.read().decode(errors="replace")
+            return f.read().decode("utf-8", errors="replace")
     except OSError:
         return ""
 
@@ -314,31 +316,62 @@ def rotate_log(path: Path, max_bytes: int = LOG_MAX_BYTES, keep: int = LOG_KEEP)
 # ---------- Windows service (scripts/install_pg_service.ps1) ----------
 
 def _same_dir(a: Path | str, b: Path | str) -> bool:
-    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+    return Path(a).resolve() == Path(b).resolve()
 
 
 def parse_service_binpath(binpath: str) -> tuple[Path | None, int | None]:
     """(data dir, port) of a `pg_ctl register` ImagePath, e.g.
     "<checkout>\\.pg18\\bin\\pg_ctl.exe" runservice -N "EvoWikiPG" -D "<checkout>\\.pgdata" -w -o "-h 127.0.0.1 -p 15432"."""
-    d = re.search(r'\s-D\s+(?:"([^"]+)"|(\S+))', binpath)
+    dirs = list(re.finditer(r'\s(?:-D\s*|--pgdata(?:=|\s+))(?:"([^"]+)"|([^"\s]+))', binpath))
+    d = dirs[0] if len(dirs) == 1 else None
     p = re.search(r"\s-p\s+(\d+)", binpath)
     return (Path(d[1] or d[2]) if d else None), (int(p[1]) if p else None)
 
 
-def service_info(data_dir: Path, name: str = SERVICE_NAME) -> dict | None:
-    """The Windows service `name` when it serves `data_dir` ({name, status, port, binpath}), else None:
-    no such service, not Windows, or a service for another data dir (a test's tmp dir, say)."""
+class ServiceLookupError(RuntimeError):
+    """A failed service query cannot establish that a data directory is unmanaged."""
+
+
+def _service_rows() -> list[tuple[str, str, str]]:
+    """Include stopped services and existing custom registrations without a local marker."""
+    import pythoncom
+    import win32com.client
+
+    pythoncom.CoInitialize()
+    wmi = rows = None
+    try:
+        wmi = win32com.client.GetObject(r"winmgmts:\\.\root\cimv2")
+        rows = wmi.ExecQuery("SELECT Name, State, PathName FROM Win32_Service "
+                             "WHERE PathName LIKE '%pg_ctl%'")
+        return [(row.Name, row.State.lower(), row.PathName) for row in rows]
+    finally:
+        rows = wmi = None
+        pythoncom.CoUninitialize()
+
+
+def service_info(data_dir: Path, name: str | None = None) -> dict | None:
+    """Find the pg_ctl service by registered data directory, optionally requiring its name."""
     if sys.platform != "win32":
         return None
-    import psutil
     try:
-        d = psutil.win_service_get(name).as_dict()
-    except (psutil.Error, OSError):
+        rows = _service_rows()
+    except Exception as exc:
+        raise ServiceLookupError("无法核验 Windows 数据库服务，请检查 WMI 和服务查询权限后重试") from exc
+    matches = []
+    for actual, status, binpath in rows:
+        if not re.match(r'^"?(?:[^"]*[\\/])?pg_ctl(?:\.exe)?"?\s+runservice\b',
+                        binpath.strip(), re.IGNORECASE):
+            continue
+        sdir, port = parse_service_binpath(binpath)
+        if sdir is None or not (sdir.is_absolute() or PureWindowsPath(sdir).is_absolute()):
+            raise ServiceLookupError(f"无法核验 Windows 服务 {actual} 的数据目录")
+        if _same_dir(sdir, data_dir):
+            matches.append({"name": actual, "status": status, "port": port, "binpath": binpath})
+    if len(matches) > 1:
+        raise ServiceLookupError(f"多个 Windows 服务指向 {data_dir}，请先核对服务归属")
+    if not matches or (name is not None and matches[0]["name"].casefold() != name.casefold()):
         return None
-    sdir, port = parse_service_binpath(d.get("binpath") or "")
-    if sdir is None or not _same_dir(sdir, data_dir):
-        return None
-    return {"name": name, "status": d.get("status"), "port": port, "binpath": d.get("binpath")}
+    return matches[0]
 
 
 SC_HINTS = {5: "没有启停这个服务的权限：以管理员身份重新运行 scripts\\install_pg_service.ps1（它会授予你启停权限），"
@@ -349,7 +382,8 @@ SC_OK = {"start": (0, 1056), "stop": (0, 1062)}     # 1056 already running, 1062
 
 
 def _sc(verb: str, name: str) -> None:
-    r = subprocess.run(["sc.exe", verb, name], capture_output=True, text=True, errors="replace", check=False)
+    r = subprocess.run(["sc.exe", verb, name], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       check=False)
     if r.returncode in SC_OK[verb]:
         return
     hint = SC_HINTS.get(r.returncode, "").format(name=name, verb=verb.capitalize())
@@ -369,13 +403,14 @@ def wait_ready(data_dir: Path, timeout: int, port: int | None = None) -> bool:
         time.sleep(1)
 
 
-def ensure_service(data_dir: Path, port: int, timeout: int = START_TIMEOUT, name: str = SERVICE_NAME) -> str:
+def ensure_service(data_dir: Path, port: int, timeout: int = START_TIMEOUT, name: str | None = None) -> str:
     """Start the service when it is stopped and wait until Postgres is ready on `port`: "running" or
     "started"; RuntimeError (Chinese, with the fix) otherwise. The service's port must equal `port`
     (the .env port): a mismatch is refused, never silently used."""
     svc = service_info(data_dir, name)
     if svc is None:
-        raise RuntimeError(f"没有为 {data_dir} 注册的服务 {name}")
+        raise RuntimeError(f"没有为 {data_dir} 注册的匹配服务")
+    name = svc["name"]
     if svc["port"] != port:
         raise RuntimeError(f"服务 {name} 用端口 {svc['port']}，.env 里是 {port}：把 .env 里 EVOWIKI_DATABASE_URL "
                            f"的端口改成 {svc['port']}，或重新运行 scripts\\install_pg_service.ps1")
@@ -428,12 +463,12 @@ def main(argv: list[str] | None = None) -> None:
     want = bins[postgres_server.TARGET_POSTGRES_VERSION]
     if not (want / "pg_ctl.exe").exists() and not (want / "pg_ctl").exists():
         sys.exit(f"no Postgres binaries at {want}: run `uv sync` in the main checkout first")
-    if service_info(args.data_dir) is not None:
+    if (svc := service_info(args.data_dir)) is not None:
         try:
-            how = ensure_service(args.data_dir, args.port, args.start_timeout)
+            how = ensure_service(args.data_dir, args.port, args.start_timeout, svc["name"])
         except RuntimeError as e:
             sys.exit(str(e))
-        print(f"note: Windows service {SERVICE_NAME} {how} on port {args.port}", file=sys.stderr)
+        print(f"note: Windows service {svc['name']} {how} on port {args.port}", file=sys.stderr)
         print(f"EVOWIKI_DATABASE_URL=postgresql://postgres:@127.0.0.1:{args.port}/postgres")
         return
     fresh = not (args.data_dir / "PG_VERSION").exists()
@@ -442,7 +477,8 @@ def main(argv: list[str] | None = None) -> None:
         pg_ctl = want / "pg_ctl.exe"
         if fresh:
             r = subprocess.run([str(want / "initdb.exe"), "--auth=trust", "--auth-local=trust", "--encoding=utf8",
-                                "-U", "postgres", "-D", str(args.data_dir)], capture_output=True, text=True, errors="replace",
+                                "-U", "postgres", "-D", str(args.data_dir)], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace",
                                env={**os.environ, "PATH": os.pathsep.join([*dll_dirs(), os.environ.get("PATH", "")])},
                                check=False)
             if r.returncode != 0:
@@ -461,4 +497,7 @@ def main(argv: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ServiceLookupError as exc:
+        sys.exit(str(exc))

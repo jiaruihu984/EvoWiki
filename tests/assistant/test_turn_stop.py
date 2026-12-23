@@ -7,9 +7,10 @@ import pytest
 
 from evowiki.agent.tools import ToolResult
 from evowiki.assistant import turn_runs
-from evowiki.assistant.compact import _answered
+from evowiki.assistant.compact import STOPPED_NOTE, _answered
 from evowiki.assistant.contracts import Done, ErrorEv, MessageIn, TextDelta
-from evowiki.assistant.loop import STOPPED_NOTE, TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.assistant.service import AssistantService
 from evowiki.assistant.turn_runs import DbosTurnRuns, InlineTurnRuns
 from evowiki.conversation.session import MemorySessionStore, fold
@@ -18,7 +19,6 @@ from evowiki.llm.deadline import RequestCancelled, cancel_requested
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.scripted import ScriptedChatProvider
-from evowiki.memory.consolidate import _messages
 from tests.assistant.fakes import INFO, T0, Data, Ids, tools
 from tests.assistant.test_loop import CFG, call, setup, types
 
@@ -209,5 +209,112 @@ def test_a_stopped_answer_goes_to_no_memory_and_no_summary(tmp_path):
     deps, _, _ = setup(tmp_path, [ChatTurn(tool_calls=(call("read_k", 1),))])
     run_stopping_at(deps, "tool_end")
     entries = deps.store.entries("s1")
-    assert [[m.role for m in turn] for turn in _messages(entries)] == [["user"]]
     assert _answered(fold(INFO, entries).turns) == []
+
+
+def test_t06_65_stop_during_source_wait_exits_on_next_poll_and_next_message_works(
+    pool, tmp_path, monkeypatch
+):
+    """reconstruct the 3600-poll await_layout loop with virtual sleep through real run_turn
+    + durable.outside_dbos. Triggering cancel after poll 1 MUST exit on the very next poll check,
+    return stopped status, launch zero subsequent tools or LLM calls, preserve cancel visibility
+    across thread and async boundaries, and allow the user's next message to succeed."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from evowiki.llm.deadline import cancel_requested
+    from evowiki.service.wiring import page_wiring
+    from evowiki.service.wiring.page_wiring import assistant_await_materials
+    from evowiki.sources import store
+    from evowiki.sources import uses as source_uses
+    from evowiki.sources.models import SourceRow
+    from tests.runtime.helpers import make_user
+
+    make_user(pool, "u1")
+    with pool.connection() as conn:
+        store.insert_source(
+            conn,
+            SourceRow(
+                source_id="src_wait", user_id="u1", kind="pdf", title="长论文",
+                sha256="src_wait", bytes=10, pages=50, status="reading", error=None,
+                unreadable_pages=(), toc_mode=None,
+                progress={"stage": "parse", "done": 1, "total": 50, "message": "正在解析"},
+                origin=None, created_at=T0, updated_at=T0, deleted_at=None,
+            ),
+            b"%PDF-1.4",
+            "application/pdf",
+        )
+
+    # 1. Stop after first poll (virtual sleep — no real 3600s wait)
+    two_tools = ChatTurn(tool_calls=(call("read_k", 1), call("read_k", 2)))
+    deps, prov, ts = setup(tmp_path, [two_tools, ChatTurn(text="下一条正常回复")])
+    stopped = [False]
+    sleeps: list[float] = []
+    second_tool_calls: list[dict] = []
+    boundary_seen: dict[str, bool] = {}
+
+    def virtual_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 1:
+            stopped[0] = True
+            # Verify cancel signal is visible across both thread (outside_dbos) and async boundaries
+            boundary_seen["in_outside_dbos_thread"] = cancel_requested()
+            async def check_async() -> bool:
+                return await asyncio.to_thread(cancel_requested)
+            boundary_seen["across_async_boundary"] = asyncio.run(check_async())
+
+    orig_await_layout = source_uses.await_layout
+    monkeypatch.setattr(
+        page_wiring,
+        "await_layout",
+        lambda *a, **kw: orig_await_layout(*a, sleep=virtual_sleep, **kw),
+    )
+
+    fake_svc = SimpleNamespace(pool=pool, sources=SimpleNamespace())
+    call_idx = [0]
+
+    def tool_run(args, ctx):
+        call_idx[0] += 1
+        if call_idx[0] == 1:
+            assistant_await_materials(fake_svc, None, "u1", ["src_wait"], False, ctx.progress)
+            return ToolResult(content="waited")
+        second_tool_calls.append(args)
+        return ToolResult(content="should never run")
+
+    monkeypatch.setattr(ts[0], "run", tool_run)
+
+    out = list(run_turn(deps, INFO, MessageIn(text="帮我规划这份资料"), stop=lambda: stopped[0]))
+    assert len(sleeps) == 1, f"expected exit on next poll after 1 sleep, got {len(sleeps)} sleeps"
+    assert boundary_seen == {"in_outside_dbos_thread": True, "across_async_boundary": True}
+    assert isinstance(out[-1], Done) and out[-1].stopped is True
+    assert second_tool_calls == []
+    assert len(prov.chat_calls) == 1
+    assert not cancel_requested()
+
+    # Next message in the same session sends and completes normally
+    next_out = list(run_turn(deps, INFO, MessageIn(text="换个简单问题")))
+    assert isinstance(next_out[-1], Done) and next_out[-1].stopped is False
+    assert len(prov.chat_calls) == 2
+
+    # 2. Control A: completes slightly later normally (after 2 virtual polls)
+    sleeps.clear()
+    def finish_after_two(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            with pool.connection() as conn:
+                store.set_status(conn, "u1", "src_wait", status="ready")
+                store.set_progress(conn, "u1", "src_wait", {"end": "done", "mode": "full"})
+
+    orig_await_layout(pool, fake_svc.sources, "u1", ["src_wait"], parse=False,
+                      sleep=finish_after_two)
+    assert len(sleeps) == 2
+
+    # 3. Control B: real timeout when never cancelled and source stays reading
+    with pool.connection() as conn:
+        store.set_status(conn, "u1", "src_wait", status="reading")
+        store.set_progress(conn, "u1", "src_wait", {"stage": "parse", "done": 1, "total": 50, "message": "正在解析"})
+    timeout_sleeps: list[float] = []
+    with pytest.raises(source_uses.MaterialsNotReady):
+        orig_await_layout(pool, fake_svc.sources, "u1", ["src_wait"], parse=False,
+                          sleep=timeout_sleeps.append, timeout_s=3.0)
+    assert len(timeout_sleeps) == 3

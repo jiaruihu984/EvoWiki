@@ -1,6 +1,6 @@
 import { tr } from "../i18n/index";
 /**
- * State of the cards the assistant's tools make (spec 2026-10-15 §2): an action card (a ledger row: a draft to confirm, or a
+ * State of the cards the assistant's tools make: an action card (a ledger row: a draft to confirm, or a
  * finished action with its pages) and a quiz card. Pure data and functions; action-card.ts / quiz-card.ts draw them, the
  * controller changes them. A card is shown once per conversation, whatever turn re-lists its id (an undo turn).
  */
@@ -14,7 +14,7 @@ import { BAND_WORD } from "../wiki/format";
  * One row of the editable draft: a page of the proposal (`key`) or one the learner added (`key` null). `level`: a goal
  * block's level word (基础 / 核心 / 进阶 / 拓展; "" when none, and for an added row).
  */
-export interface DraftRow { key: string | null; title: string; covers: string; level: string; isNew: boolean }
+interface DraftRow { key: string | null; title: string; covers: string; level: string; isNew: boolean }
 /** What the card shows: a draft waiting for 确认, a done action, or the result line of a cancelled / undone / failed one. */
 export type CardPhase = "wait" | "live" | "rejected" | "undone" | "failed";
 export interface ActionCardState {
@@ -37,34 +37,38 @@ export interface ActionCardState {
   retry: "approve" | "reject" | "undo" | "redraft" | null;
   /** A materials draft (kind page_revise): where its draft is, from the ledger (null until a ledger row was read). */
   revise: CardRevise | null;
-  /** Where the row's result is (ActionOut.page_id / section_id / result.map_id), from the ledger; null until read. */
-  at: { pageId: string | null; sectionId: string | null; mapId: string | null } | null;
+  /** Where the row's result is (ActionOut.page_id / section_id / result.map_id / memory_slug), from the ledger; null until read. */
+  at: { pageId: string | null; sectionId: string | null; mapId: string | null; blockId?: string | null; memorySlug?: string | null } | null;
 }
 
-/** 讲解方式 rows: a rule, a preference remembered from the chat. */
-/** A group of 待确认的记忆 settled in the chat (memory/conflicts.py RESOLVE_KIND): 查看详情 opens 管理偏好, as a rule's does. */
-export const CONFLICT_KIND = "memory_conflict_resolve";
-const RULE_KINDS = new Set(["rule", "stated_rule", CONFLICT_KIND]);
+/** Unified Markdown memory writes (`remember` tool). */
+export const REMEMBER_KINDS: ReadonlySet<string> = new Set(["remember", "memory_remember", "memory_write"]);
+export const isRememberKind = (kind: string): boolean => REMEMBER_KINDS.has(kind);
+
+const RULE_KINDS = new Set(["rule", "stated_rule"]);
 /** The RSI log's own rows: their change is what 个性化 · 活动记录 shows. */
 const PARAMS_KINDS = new Set(["rsi_patch", "rsi_method"]);
 
 /**
- * 查看详情 opens the RESULT of the action (user 2026-10-28: 「那肯定是看这个操作的结果」), never the Bot log for its own sake:
- * a goal → 学点新的 on it; a rule or preference → 个性化 · 管理偏好; an RSI change → its row in 个性化 · 活动记录; a page it wrote / changed /
+ * 查看详情 opens the RESULT of the action (user: 「那肯定是看这个操作的结果」), never the Bot log for its own sake:
+ * a goal → 学点新的 on it; a remember write → its MEMORY.md / topics/<slug>.md; a historical rule → 个性化; an RSI change → its row in 个性化 · 活动记录; a page it wrote / changed /
  * split / merged / gave an interactive → that page (at the section, when the row names one). Null: nothing to show (no 查看详情).
  */
-export type CardResult =
+type CardResult =
   | { kind: "goal"; actionId: string; mapId: string | null }
+  | { kind: "memory"; slug: string }
   | { kind: "rules" } | { kind: "params" }
-  | { kind: "page"; pageId: string; sectionId: string | null };
+  /** `blockId`: the interactive component the action made or changed (ActionOut.result.block_id, contract C8): 查看详情 lands on it. */
+  | { kind: "page"; pageId: string; sectionId: string | null; blockId?: string | null };
 
 export function cardResult(c: ActionCardState): CardResult | null {
   if (c.kind === "goal_new") return c.at?.mapId || c.status === "executed" ? { kind: "goal", actionId: c.actionId, mapId: c.at?.mapId ?? null } : null;
+  if (isRememberKind(c.kind)) return { kind: "memory", slug: c.at?.memorySlug || "MEMORY" };
   if (RULE_KINDS.has(c.kind)) return { kind: "rules" };
   if (PARAMS_KINDS.has(c.kind)) return { kind: "params" };
   const page = c.at?.pageId || c.revise?.pageId || c.items.find((i) => i.page_id)?.page_id || null;
   // the page the row changed (its section), else the first page it made or lists (a split's first new page)
-  if (c.at?.pageId && c.at.sectionId) return { kind: "page", pageId: c.at.pageId, sectionId: c.at.sectionId };
+  if (c.at?.pageId && c.at.sectionId) return { kind: "page", pageId: c.at.pageId, sectionId: c.at.sectionId, ...(c.at.blockId ? { blockId: c.at.blockId } : {}) };
   const made = c.items.find((i) => i.page_id)?.page_id ?? null;
   const id = c.kind === "page_split" || c.kind === "page_merge" || c.kind === "page_new" ? made ?? page : page;
   return id ? { kind: "page", pageId: id, sectionId: null } : null;
@@ -77,7 +81,7 @@ export function cardResult(c: ActionCardState): CardResult | null {
 export const LEDGER_STALE = "ledger_stale";
 
 /** `stale`: the page changed where the draft goes, it cannot be put in as it is (the card offers 重试, not 确认替换). */
-export interface CardRevise { state: "writing" | "ready" | "failed"; pageId: string; n: number; newer: boolean; stale: boolean }
+interface CardRevise { state: "writing" | "ready" | "failed"; pageId: string; n: number; newer: boolean; stale: boolean }
 
 /** The page_revise part of a ledger row as the card keeps it (`newer` is the card's own, set by the controller). */
 export function cardRevise(o: ActionOut, newer: boolean): CardRevise | null {
@@ -104,16 +108,29 @@ const itemsOf = (x: { items?: ActionItem[] }): ActionItem[] => (x.items ?? []).m
 
 export function newActionCard(e: ActionEvent | ActionCard): ActionCardState {
   const items = itemsOf(e);
+  const res = "result" in e ? e.result : undefined;
+  const sec = "section_id" in e ? e.section_id ?? null : null;
+  const map = mapOf(res);
+  const slug = memorySlugOf(res);
   return {
     actionId: e.action_id, contentHash: e.content_hash, kind: e.kind, title: e.title, goalTitle: e.goal_title, items, status: e.status ?? "proposed", confirm: e.confirm ?? false,
     canUndo: e.can_undo ?? false, detail: "detail" in e ? e.detail ?? "" : "", replaces: e.replaces ?? "", draft: items.map(rowOf), edited: false, diff: [], busy: null, error: "",
     retry: null, revise: null, ruleText: null,
-    // a card read back with its conversation knows where its change is (ActionCard.page_id / section_id / result)
-    at: "section_id" in e && (e.page_id || e.section_id || mapOf(e.result)) ? { pageId: e.page_id ?? null, sectionId: e.section_id ?? null, mapId: mapOf(e.result) } : null,
+    // a card read back with its conversation (or carrying result metadata) knows where its change is
+    at: e.page_id || sec || map || slug
+      ? { pageId: e.page_id ?? null, sectionId: sec, mapId: map, blockId: blockOf(res), ...(slug ? { memorySlug: slug } : {}) }
+      : null,
   };
 }
 
+const blockOf = (r: Record<string, unknown> | undefined): string | null => (typeof r?.block_id === "string" && r.block_id !== "" ? r.block_id : null);
 const mapOf = (r: Record<string, unknown> | undefined): string | null => (typeof r?.map_id === "string" && r.map_id !== "" ? r.map_id : null);
+const memorySlugOf = (r: Record<string, unknown> | undefined, c?: Record<string, unknown>): string | null => {
+  for (const raw of [r?.memory_slug, r?.slug, c?.memory_slug, c?.slug]) {
+    if (typeof raw === "string" && raw.trim() !== "") return raw.trim();
+  }
+  return null;
+};
 
 /** The same card again (a re-sent `action` event, a replay): the row's new status, title, list; the learner's draft edits survive while it still waits. */
 export function updateActionCard(c: ActionCardState, e: ActionEvent | ActionCard): void {
@@ -127,7 +144,7 @@ export function updateActionCard(c: ActionCardState, e: ActionEvent | ActionCard
 }
 
 /** The ledger row `pages` as card items (service/assistant tools actions.py items_of). */
-export function itemsOfContent(content: Record<string, unknown> | undefined): ActionItem[] | null {
+function itemsOfContent(content: Record<string, unknown> | undefined): ActionItem[] | null {
   const pages = content?.pages;
   if (!Array.isArray(pages)) return null;
   const out: ActionItem[] = [];
@@ -146,7 +163,7 @@ export function itemsOfContent(content: Record<string, unknown> | undefined): Ac
  * An executed row's list with the pages it made (actions.py `_made_items`): each item is matched by its draft key (an item that
  * made no page is not listed); a merge lists its one new page with its folder (asst.js mergeFlow `s`).
  */
-export function madeItems(kind: string, items: ActionItem[], made: readonly MadeOut[], title: string): ActionItem[] {
+function madeItems(kind: string, items: ActionItem[], made: readonly MadeOut[], title: string): ActionItem[] {
   if (made.length === 0) return items;
   if (kind === "page_merge") {
     const m = made[0]!;
@@ -191,7 +208,8 @@ export function applyActionOut(c: ActionCardState, o: ActionOut): void {
   c.items = cardPhase(o.status) === "live" ? madeItems(o.kind, items, o.made ?? [], typeof t === "string" && t !== "" ? t : c.title) : items;
   if (cardPhase(o.status) !== "wait") { c.draft = c.items.map(rowOf); c.edited = false; }
   if (o.revise != null) c.revise = cardRevise(o, c.revise?.newer ?? false);
-  c.at = { pageId: o.page_id ?? null, sectionId: o.section_id ?? null, mapId: mapOf(o.result) };
+  const slug = memorySlugOf(o.result, o.content);
+  c.at = { pageId: o.page_id ?? null, sectionId: o.section_id ?? null, mapId: mapOf(o.result), blockId: blockOf(o.result), ...(slug ? { memorySlug: slug } : {}) };
   c.busy = null; c.error = ""; c.retry = null;
 }
 
@@ -300,9 +318,9 @@ export function cardPageIds(c: ActionCardState): string[] {
 
 // ---- a one-question card (「这个我早会了」's confirm question) ----
 
-export interface QuizItem { stem: string; options: string[]; cell: string }
-export interface QuizMastery { node: string; name: string; band: string }
-export interface QuizAnswer { correct: boolean; answer: number; answered: number; total: number; correct_count: number; mastery: QuizMastery[] }
+interface QuizItem { stem: string; options: string[]; cell: string }
+interface QuizMastery { node: string; name: string; band: string }
+interface QuizAnswer { correct: boolean; answer: number; answered: number; total: number; correct_count: number; mastery: QuizMastery[] }
 
 export interface QuizState {
   quizId: string; items: QuizItem[];
@@ -343,5 +361,3 @@ export function pointRight(q: QuizState, node: string): boolean {
   const own = q.items.map((it, k) => ({ node: it.cell.slice(0, Math.max(0, it.cell.lastIndexOf("."))), k })).filter((x) => x.node === node);
   return own.length > 0 && own.every((x) => q.res[x.k] === true);
 }
-/** The first wrong question's index, or -1. */
-export const firstWrong = (q: QuizState): number => q.res.findIndex((r) => r === false);

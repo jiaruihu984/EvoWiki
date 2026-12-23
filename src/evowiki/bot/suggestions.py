@@ -1,8 +1,8 @@
-"""Suggestion read/react layer (spec 2026-10-14 §3/§7): list, react, badge. Expiry and showing a
+"""Suggestion read/react layer: list, react, badge. Expiry and showing a
 card are not reactions and never touch the learned-suppression counters. A card is started
 (`accepted`, stays listed), declined (`not_interested`), or - once started - marked `done`."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -33,7 +33,9 @@ def _remedial_current(conn, row: SuggestionRow, now: datetime) -> bool:
 
 
 def list_suggestions(pool, user_id: str, *, placement: Literal["today", "page"],
-                     page_id: str | None, now: datetime) -> list[SuggestionRow]:
+                     page_id: str | None, now: datetime, seen: bool = True) -> list[SuggestionRow]:
+    """The cards to list. `seen`: the user sees this list (a background read is not a look, so a card
+    that runs out unseen is not one they ignored)."""
     with pool.connection() as conn, conn.transaction():
         store.expire_suggestions(conn, user_id, now)
         out = []
@@ -42,7 +44,7 @@ def list_suggestions(pool, user_id: str, *, placement: Literal["today", "page"],
             if not _remedial_current(conn, r, now):
                 store.set_suggestion(conn, r.suggestion_id, status="expired", at=now, expected=OPEN)
                 continue
-            if r.status == "pending":
+            if seen and r.status == "pending":
                 store.mark_shown(conn, r.suggestion_id)      # a reaction that won stays
                 r = store.lock_suggestion(conn, r.suggestion_id)
                 if r.status not in (*OPEN, "accepted"):
@@ -88,7 +90,7 @@ def preference_key(suggestion_id: str) -> str:
 
 
 def _record_preference(conn, row: SuggestionRow, count: int, now: datetime) -> None:
-    """The ledger row of a 不感兴趣 click (spec §5 偏好改了), in the reaction's transaction. Its
+    """The ledger row of a 不感兴趣 click (偏好改了), in the reaction's transaction. Its
     undo (`PreferenceExecutor`) takes the counter and the card back."""
     content = {"suggestion_id": row.suggestion_id, "dedup_key": row.dedup_key}
     store.upsert_action_row(conn, _preference_row(
@@ -163,9 +165,10 @@ def review_react(pool, user_id: str, reaction: ReviewReaction, *, now: datetime)
             reminder = linked or f"{user_id}:{local_date(now, store.get_settings(conn, user_id).timezone)}"
             key = f"pref:{REVIEW_DEDUP_KEY}:{reminder}"
             prior = store.get_action_by_key(conn, key)
-            if prior is not None:
-                return ReviewReminder(_review_until(conn, user_id, before, now) is not None,
-                                      prior.action_id if prior.status == "executed" else None)
+            # a repeat while that reaction still holds; undone or cooled down, he reacts anew
+            if (prior is not None and prior.status == "executed"
+                    and _review_until(conn, user_id, before, now) is not None):
+                return ReviewReminder(True, prior.action_id)
         if linked is not None and not store.set_suggestion(
                 conn, linked, status=reaction, at=now, expected=OPEN):
             raise BotConflict("该卡片已处理")
@@ -180,6 +183,8 @@ def review_react(pool, user_id: str, reaction: ReviewReaction, *, now: datetime)
                          "accepted": before.accepted,
                          "previous_at": last.isoformat() if last is not None else None},
                 key=key, now=now)
+            if prior is not None:           # the key's row is updated in place: keep its id
+                row = replace(row, action_id=prior.action_id)
             store.upsert_action_row(conn, row)
             action_id = row.action_id
         return ReviewReminder(_review_until(conn, user_id, counters, now) is not None, action_id)

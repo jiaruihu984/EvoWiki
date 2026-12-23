@@ -15,15 +15,14 @@ Postgres, fail-closed scripted purposes, the scripted page writer), with:
 
 GET /test/s3: model calls (purpose), every assistant request (tools offered, params, prompt
 version, flags), the ledger rows of u1, the profile, unscripted calls, the teaching spec's own
-items with their provenance and the rule decisions (T6). POST /test/h9/{on|off}: the user's
+items with their provenance and the rule decisions. POST /test/h9/{on|off}: the user's
 H9.assistant.before_answer (read_path). GET /test/session/{sid}: the session's entries.
-POST /test/forget/{sid}: the preference step of a session deletion (memory spec §4.2 step 6:
+POST /test/forget/{sid}: the preference step of a session deletion (step 6:
 `wikiapp.preferences.redact_session_evidence` inside an opened forget request; the session itself
 is the memory session's DELETE, not on this branch).
 
-Preferences (T6): 「以后都先给例子再讲定义」 → remember_preference; 「这道题讲简单点」 →
-applies=this_task; 「算了，以后都先讲定义再举例」 → read_rules, then remember_preference with
-replaces (the rule texts keep his words, so they are his at once: rules.drafted).
+Preferences: 「以后都先给例子再讲定义」 → remember; 「这道题讲简单点」 → no
+memory; 「算了，以后都先讲定义再举例」 → read_memory, then remember.
 
   uv run python -m tests.e2e.stage3_backend --port 8833 [--db URL]
 """
@@ -99,12 +98,20 @@ def _said(request: ChatRequest) -> tuple[str, list[str], list[str]]:
     if not users:
         return "", [], []
     after = msgs[users[-1] + 1:]
-    called = [c.name for m in after if m.role == "assistant" for c in m.tool_calls]
+    called = [
+        (c.args.get("name") if c.name == "call_tool" and isinstance(c.args, dict)
+         and isinstance(c.args.get("name"), str) else c.name)
+        for m in after if m.role == "assistant" for c in m.tool_calls
+    ]
     return msgs[users[-1]].text, [m.text for m in after if m.role == "tool"], called
 
 
 def _call(name: str, i: str, **args: Any) -> ChatTurn:
     return ChatTurn(tool_calls=(ToolCall(id=i, name=name, args=args),))
+
+
+def _call_cold(name: str, i: str, **args: Any) -> ChatTurn:
+    return ChatTurn(tool_calls=(ToolCall(id=i, name="call_tool", args={"name": name, "args": args}),))
 
 
 def _ops(said: str) -> list[str]:
@@ -140,26 +147,26 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
     if q in (PLAIN1, PLAIN2, HOOKED):
         return ChatTurn(text="z 分数是离均值有几个标准差。")
     if q == SPLIT:
-        if "split_page" not in offered:
+        if "read_ref" not in called:
             return ChatTurn(text=NARRATION, tool_calls=(
                 ToolCall(id="r1", name="read_ref", args={"path": "edit-wiki/path"}),))
         if "split_page" not in called:
-            return _call("split_page", "s1", page=P2, why="一页讲太多",
-                         parts=[{"title": "z 分数怎么算"}, {"title": "z 分数怎么读"}])
+            return _call_cold("split_page", "s1", page=P2, why="一页讲太多",
+                              parts=[{"title": "z 分数怎么算"}, {"title": "z 分数怎么读"}])
         if called.count("split_page") == 1 and "路径上没有" in results[-1]:
             # p2 was split by an earlier check (3): split p1, still on the path (check 11)
-            return _call("split_page", "s1b", page=P1, why="一页讲太多",
-                         parts=[{"title": "z 分数的意思"}, {"title": "z 分数的用法"}])
+            return _call_cold("split_page", "s1b", page=P1, why="一页讲太多",
+                              parts=[{"title": "z 分数的意思"}, {"title": "z 分数的用法"}])
         return ChatTurn(text="草稿在卡片上，回「好」我就拆。")
     if q == WRITE:                          # write_page bound for 「好」 (its page is written on approve)
-        if "write_page" not in offered:
+        if "read_ref" not in called:
             return _call("read_ref", "r4", path="edit-wiki/path")
         if "write_page" not in called:
-            return _call("write_page", "w1", title="z 分数的用法", covers="z 分数拿来做什么",
-                         path_id="path-demo")
+            return _call_cold("write_page", "w1", title="z 分数的用法", covers="z 分数拿来做什么",
+                              path_id="path-demo")
         return ChatTurn(text="草稿在卡片上，回「好」我就加。")
     if q == EXPLAIN:
-        if "propose_page_edit" not in offered:
+        if "read_ref" not in called:
             return _call("read_ref", "r2", path="edit-wiki/pages")
         if "propose_page_edit" not in called:
             return _call("propose_page_edit", "e1", kind="add_section", page_id=STATE["page"],
@@ -168,13 +175,14 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
                          why="你刚问过怎么读", paragraphs=[])
         return ChatTurn(text="我提了一段修改建议，你点了才会改。")
     if q == TWO:
-        if "split_page" not in offered:
+        if "read_ref" not in called:
             return _call("read_ref", "r3", path="edit-wiki/path")
         if "split_page" not in called:
             return ChatTurn(tool_calls=(
-                ToolCall(id="s2", name="split_page", args={
-                    "page": P1, "why": "太笼统", "parts": [{"title": "甲"}, {"title": "乙"}]}),
-                ToolCall(id="s3", name="postpone", args={"pages": [P3], "why": "先学前面的"})))
+                ToolCall(id="s2", name="call_tool", args={"name": "split_page", "args": {
+                    "page": P1, "why": "太笼统", "parts": [{"title": "甲"}, {"title": "乙"}]}}),
+                ToolCall(id="s3", name="call_tool", args={"name": "postpone", "args": {
+                    "pages": [P3], "why": "先学前面的"}})))
         return ChatTurn(text="两张草稿都在卡片上。")
     if q in (OK, CAN):
         if not called:
@@ -182,35 +190,26 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
             return _call("confirm", "c1", pending_id=ops[0] if ops else "po_none", asked=q)
         return ChatTurn(text="好的。")
     if q == NURSE:
-        if "remember_about_me" not in offered:
+        if "load_skill" not in called:
             return _call("load_skill", "l1", skills=["remember"])
-        if "remember_about_me" not in called:
-            return _call("remember_about_me", "m1", applies="lasting", section="我是谁", quote=NURSE,
-                         text="护士")
+        if "remember" not in called:
+            return _call_cold("remember", "m1", asked=NURSE, content="护士")
         return ChatTurn(text="记下了。")
     if q == PREF:
-        if "remember_preference" not in offered:
+        if "load_skill" not in called:
             return _call("load_skill", "l3", skills=["remember"])
-        if "remember_preference" not in called:
-            return _call("remember_preference", "p1", applies="lasting", scope="global", quote=PREF,
-                         text=PREF_TEXT)
+        if "remember" not in called:
+            return _call_cold("remember", "p1", asked=PREF, content=PREF_TEXT)
         return ChatTurn(text="记下了：以后先给例子再讲定义。")
     if q == THIS_ONCE:
-        if "remember_preference" not in offered:
-            return _call("load_skill", "l4", skills=["remember"])
-        if "remember_preference" not in called:
-            return _call("remember_preference", "p2", applies="this_task", scope="global", quote=THIS_ONCE,
-                         text="讲简单点")
         return ChatTurn(text="好，这道题我讲简单点。")
     if q == PREF_NEW:
-        if "read_rules" not in offered or "remember_preference" not in offered:
+        if "load_skill" not in called:
             return _call("load_skill", "l5", skills=["remember", "settings"])
-        if "read_rules" not in called:
-            return _call("read_rules", "r9")
-        if "remember_preference" not in called:
-            hit = RULE_ID.findall("\n".join(results))
-            return _call("remember_preference", "p3", applies="lasting", scope="global", quote="以后都先讲定义再举例",
-                         text=PREF_NEW_TEXT, replaces=hit[-1] if hit else "")
+        if "read_memory" not in called:
+            return _call_cold("read_memory", "r9")
+        if "remember" not in called:
+            return _call_cold("remember", "p3", asked="以后都先讲定义再举例", content=PREF_NEW_TEXT)
         return ChatTurn(text="改好了：以后先讲定义再举例。")
     if q in (UNDO, UNDO_SHORT):
         if not called:

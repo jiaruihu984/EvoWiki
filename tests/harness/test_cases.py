@@ -5,10 +5,10 @@ from datetime import timedelta
 
 import pytest
 
-from evowiki.content.models import Lang
 from evowiki.deep.agent import SnapshotSeqs
 from evowiki.harness import anchors
 from evowiki.harness.cases import select_cases
+from evowiki.schema import Lang
 from evowiki.store import trace
 from evowiki.store.users import UserRow, create_user
 from evowiki.teach.contracts import Exemplar, Signal, TeachingSpec
@@ -112,7 +112,7 @@ def _save(env, pid, job, sections, page=None) -> int:
 
 
 def test_a_section_the_writer_added_is_a_case_from_the_page_its_job_saved(pool, env):
-    """The live case (§15 真实运行 2026-10-22): round 1 of a page write added s2, so no run's input
+    """The live case (真实运行): round 1 of a page write added s2, so no run's input
     has it; the case rewrites s2 on the run's snapshot with the page that write saved."""
     _user(pool)
     pid = organized(env)

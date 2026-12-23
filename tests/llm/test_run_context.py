@@ -1,4 +1,4 @@
-"""Traced steps (llm/run_context.py, observability plan 2026-10-29 §5 1a): every model call of a
+"""Traced steps (llm/run_context.py 1a): every model call of a
 user is a step of a run; rejections after parsing are steps too; agent loops share their numbers."""
 from datetime import UTC, datetime
 
@@ -167,7 +167,7 @@ def test_a_chat_call_outside_a_loop_keeps_its_messages(tmp_path, store):
 
 
 def test_a_tool_chat_call_inside_a_loop_is_a_step_and_the_loops_own_turn_is_not(tmp_path, store):
-    """Live 2026-11-04: read_source's vision calls had an llm_call and no step, so no input anywhere."""
+    """Live: read_source's vision calls had an llm_call and no step, so no input anywhere."""
     gw = _gw(tmp_path, "这页的文字", "回答")
     run = run_context.loop_run("r1", "u1", "assistant.turn", store)
     req = ChatRequest(purpose="source.vision", prompt_version="v", subject="p1", system="sys",

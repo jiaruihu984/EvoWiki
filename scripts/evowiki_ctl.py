@@ -10,10 +10,10 @@ Open EvoWiki.exe in the repo root to manage services from its tray menu.
 must restart, it drains HTTP/DBOS work before stopping the old owned tree. Dependency syncing is
 performed by evowiki_run.py only after this preflight; use that wrapper for ordinary commands.
 The remaining steps are:
-  1. database   - when the Windows service EvoWikiPG serves the data dir (install_pg_service.ps1):
+  1. database   - when a Windows pg_ctl service serves the data dir (install_pg_service.ps1):
                   start it if stopped (`sc start`; the install script granted you that right) and
-                  check its port against .env. Otherwise start the dev Postgres (scripts/dev_db.py,
-                  WMI-detached) unless it already runs, on the port of .env's EVOWIKI_DATABASE_URL;
+                  check its port against.env. Otherwise start the dev Postgres (scripts/dev_db.py,
+                  WMI-detached) unless it already runs, on the port of.env's EVOWIKI_DATABASE_URL;
                   a port Windows reserved is explained.
   2. migrations - apply pending SQL migrations; a pg_dump backup is taken first and a failed
                   migration stops everything (its transaction is rolled back; the backup path is printed).
@@ -25,7 +25,7 @@ The remaining steps are:
                   manifest.json and styles.css in <vault>/.obsidian/plugins/evowiki one file at a
                   time when they differ, and check settings.serverUrl in its data.json.
 
-Code, .env and the data dir all come from the MAIN checkout (like dev_db.py), also when this script
+Code,.env and the data dir all come from the MAIN checkout (like dev_db.py), also when this script
 is run from a git worktree; pass --root to serve another checkout.
 
 `down` stops only processes this script started (the pid in state.json, checked against its start
@@ -33,10 +33,10 @@ time and directory): never another app's process, never a backend started some o
 also stops a detached Postgres only when `up` started it. Windows PostgreSQL services are retained
 because a cluster can contain other applications' databases; service administrators manage them.
 
-backend.log and supervisor.log keep the stdout capture (`>>` in the .cmd) and are rotated by size
+backend.log and supervisor.log keep the stdout capture (`>>` in the.cmd) and are rotated by size
 (dev_db.rotate_log: 20 MB, 5 old files) each time `up` starts the process, while nothing holds them.
 
-Live mode (plan P3 T11):
+Live mode:
   uv run python scripts/evowiki_ctl.py up --from live [--resume]
   uv run python scripts/evowiki_ctl.py supervise --port N        (started by `up --from live`)
 
@@ -46,7 +46,7 @@ detached. Every SUPERVISE_POLL_S the supervisor runs one `forge.patch.live.step`
 revert-all, rebase; restart only at an idle point, then canary + auto-revert). The kill switch and a
 paused supervisor skip landings but keep serving reverts. A fallback to the pre-tick HEAD (or two
 canary failures in a row) pauses landings until `up --from live --resume`. After a rebase the
-supervisor exits with RESTART_CODE and its .cmd starts it again, so its own forge code matches the
+supervisor exits with RESTART_CODE and its.cmd starts it again, so its own forge code matches the
 new tree. It only ever restarts the backend this script started; `down` stops it first."""
 
 import argparse
@@ -54,13 +54,16 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -69,16 +72,38 @@ import psutil
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import dev_db
-from envfile import NETWORK_ENV, apply_system_proxy
-from evowiki_args import BACKEND_PORT, default_vault, parse_launcher_args
-from evowiki_run import owned_by, owner_record, release_version, runtime_args, vault_ownership_error
+from envfile import DATABASE_KEYS, NETWORK_ENV, apply_system_proxy, database_summary, launcher_env
+from evowiki_args import (
+    BACKEND_PORT,
+    MAX_PORT,
+    MIN_PORT,
+    default_vault,
+    parse_launcher_args,
+    valid_backend_port,
+)
+from evowiki_run import (
+    embed_device,
+    launcher_file_lock,
+    owned_by,
+    owner_record,
+    release_version,
+    runtime_args,
+    vault_ownership_error,
+)
+from evowiki_run import (
+    lifecycle_lock as _run_lifecycle_lock,
+)
 from launcher_i18n import cli_format, cli_text, print
-from uv_args import env_file_arg
 
 PORT_SEARCH = 20
 PLUGIN_FILES = ("main.js", "manifest.json", "styles.css")
 READY_TIMEOUT = 180
 DRAIN_TIMEOUT = 120
+HUNG_AFTER = 20          # seconds without one /health answer: the backend is stuck, no drain can end
+GRACE_TIMEOUT = 30       # seconds a terminated backend gets for its own shutdown before a kill
+# `evowiki_ctl.py --run-with-env <.env> <python args...>`: the child python gets .env parsed by
+# python-dotenv (the backend's own grammar), never uv's --env-file (Rust dotenvy) parser
+ENV_EXEC = "--run-with-env"
 STEPS = 5
 # mirrors of evowiki.forge.limits (a test keeps them equal); `up` must not need the evowiki package
 LIVE_ROOT = dev_db.main_checkout().with_name(dev_db.main_checkout().name + "-live")
@@ -121,27 +146,106 @@ class Paths:
 
 
 def load_state(path: Path) -> dict:
+    if not path.exists():
+        return {}
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        with launcher_file_lock()(path.with_name(path.name + ".lock"), wait=True):
+            value = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
         raise Refused(cli_format('运行记录 {p0} 无法读取；无法核验已有进程，先检查并恢复运行记录，不能继续升级', p0=path)) from exc
-    if not isinstance(value, dict):
-        raise Refused(cli_format('运行记录 {p0} 必须是 JSON 对象；无法核验已有进程，不能继续升级', p0=path))
-    return value
+    return value if isinstance(value, dict) else {}
+
+
+def lifecycle_lock(main: Path, *, wait: bool = True, held_token: str | None = None):
+    """Serialize lifecycle changes across setup, CLI, restore and tray processes."""
+    return _run_lifecycle_lock(main, wait=wait, held_token=held_token)
 
 
 def save_state(path: Path, state: dict) -> None:
+    """Atomic and serialized across processes (tray, setup bridge, supervisor): a random temp file
+    in the same directory, fsync, os.replace, all under .evowiki-run/state.json.lock."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    payload = json.dumps(state, indent=2, ensure_ascii=False).encode("utf-8")
+    with launcher_file_lock()(path.with_name(path.name + ".lock"), wait=True):
+        fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as part:
+                part.write(payload)
+                part.flush()
+                os.fsync(part.fileno())
+            os.replace(name, path)
+        finally:
+            Path(name).unlink(missing_ok=True)
+
+
+def dotenv_file_env(path: Path) -> dict[str, str]:
+    """KEY -> value of `.env` read by python-dotenv, the parser the backend and setup use (BOM
+    tolerated, values literal: no ${VAR} interpolation). A missing file is {}."""
+    from dotenv import dotenv_values
+    if not Path(path).is_file():
+        return {}
+    values = dotenv_values(path, interpolate=False, encoding="utf-8-sig")
+    return {key: value for key, value in values.items() if value is not None}
+
+
+def child_env(env_file: Path, base=None) -> dict[str, str]:
+    """A child process environment: `.env` under the current environment (a variable already set,
+    such as the .cmd's EVOWIKI_BOT=off, wins except for database URLs)."""
+    return launcher_env(dotenv_file_env(env_file), os.environ if base is None else base)
+
+
+def run_with_env(env_file: Path, command: list[str]) -> int:
+    """`--run-with-env`: run `python <command>` with .env injected; its exit code is ours (the
+    supervisor's RESTART_CODE included). A child, not exec: the owned cmd.exe tree stays whole."""
+    env = child_env(env_file)
+    print(database_summary(env), file=sys.stderr, flush=True)
+    default_fastembed_cache(env)
+    env["EVOWIKI_EMBED_PROVIDERS"] = embed_device(env)
+    if command[:4] == ["-m", "evowiki.service", "serve", "--port"] and len(command) == 5:
+        # WMI has no console for Ctrl+C. Deliver SIGINT inside the serving interpreter
+        # so uvicorn can finish its lifespan hooks even on Windows.
+        import _thread
+        import runpy
+        import threading
+
+        for key in DATABASE_KEYS:
+            os.environ.pop(key, None)
+        os.environ.update(env)
+        stop = env_file.parent / ".evowiki-run" / f"stop-{command[-1]}"
+
+        def watch_stop():
+            while not stop.exists():
+                time.sleep(0.25)
+            stop.unlink(missing_ok=True)
+            _thread.interrupt_main()
+
+        threading.Thread(target=watch_stop, daemon=True).start()
+        sys.argv = command[1:]
+        runpy.run_module(command[1], run_name="__main__", alter_sys=True)
+        return 0
+    return subprocess.call([sys.executable, *command], env=env)
+
+
+def default_fastembed_cache(environ=os.environ, configured=None) -> str:
+    """FASTEMBED_CACHE_PATH defaults to a persistent per-user cache, not fastembed's %TEMP% one
+    (cleaned by Windows, so models were downloaded again). A value set in the environment or
+    .env (`configured`) is kept."""
+    current = environ.get("FASTEMBED_CACHE_PATH") or (configured or {}).get("FASTEMBED_CACHE_PATH")
+    if current:
+        return current
+    if sys.platform == "win32":
+        base = Path(environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "EvoWiki"
+    else:
+        base = Path.home() / ".cache" / "evowiki"
+    environ["FASTEMBED_CACHE_PATH"] = str(base / "fastembed")
+    return environ["FASTEMBED_CACHE_PATH"]
 
 
 def owned_process(entry: dict | None) -> psutil.Process | None:
     """The process recorded in `entry` ({pid, create_time}) if it is still that same process."""
-    if not entry or "pid" not in entry:
+    if not isinstance(entry, dict) or "pid" not in entry:
         return None
     try:
         p = psutil.Process(int(entry["pid"]))
@@ -167,6 +271,8 @@ def owned_backend(paths: Paths, state: dict) -> psutil.Process | None:
     try:
         if not _same_path(proc.cwd(), root):
             raise Refused("后端进程的实际运行目录与记录不符，没有停止它")
+    except psutil.NoSuchProcess:
+        return None
     except psutil.Error as exc:
         raise Refused("无法读取后端进程的运行目录，没有停止它") from exc
     return proc
@@ -181,13 +287,14 @@ def runtime_signature(paths: Paths) -> str:
                 name in ("HF_HOME", "HUGGINGFACE_HUB_CACHE", "FASTEMBED_CACHE_PATH", "PLAYWRIGHT_BROWSERS_PATH")):
             h.update(name.encode("utf-8") + b"=" + value.encode("utf-8") + b"\0")
     inputs = [paths.env, paths.root / "pyproject.toml", paths.root / "uv.lock"]
-    for directory in (paths.root / "src" / "evowiki", paths.root / "scripts", paths.plugin_src / "src"):
+    for directory in (paths.root / "src" / "evowiki", paths.root / "scripts"):
         inputs.extend(p for p in directory.rglob("*") if p.is_file() and p.suffix in (".py", ".sql", ".ts", ".css"))
-    inputs.extend(paths.plugin_src / name for name in ("package.json", "package-lock.json", "manifest.json", "styles.css", "esbuild.config.mjs"))
+    h.update(plugin_inputs_digest(paths.plugin_src).encode("ascii"))
     for path in sorted(set(inputs)):
         h.update(str(path).encode("utf-8"))
         if path.is_file():
-            h.update(path.read_bytes())
+            data = path.read_bytes()
+            h.update(str(len(data)).encode("ascii") + b"\0" + data)
     return h.hexdigest()
 
 
@@ -225,8 +332,31 @@ def _git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProc
     return r
 
 
+def _canonical_path(path: Path | str) -> str:
+    """Canonical path string using OS real path semantics (relative segments, symlinks/junctions, case)."""
+    return os.path.normcase(os.path.realpath(os.fspath(path)))
+
+
 def _same_path(a: Path | str, b: Path | str) -> bool:
-    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+    return _canonical_path(a) == _canonical_path(b)
+
+
+def _path_contains(ancestor: Path | str, descendant: Path | str) -> bool:
+    """True when `ancestor` is equal to or contains `descendant` using real path semantics."""
+    a, d = _canonical_path(ancestor), _canonical_path(descendant)
+    try:
+        return os.path.commonpath([a, d]) == a
+    except ValueError:
+        return False
+
+
+def _paths_overlap(a: Path | str, b: Path | str) -> bool:
+    """True when either path equals or contains the other."""
+    return _path_contains(a, b) or _path_contains(b, a)
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
 
 
 def live_worktree_branch(main: Path, live: Path) -> str | None:
@@ -268,6 +398,35 @@ def check_vault(vault: Path, main: Path) -> None:
 
 # ---------- 1. database ----------
 
+def _db_service(data_dir: Path) -> dict | None:
+    try:
+        return dev_db.service_info(data_dir)
+    except dev_db.ServiceLookupError as exc:
+        raise Refused(str(exc)) from exc
+
+
+def move_db_port(paths: Paths, port: int) -> int:
+    """Our stopped database cannot use `port`: another program has it, or Windows reserved it (the reserved ranges
+    change at every boot). `.env` alone says where the database listens and its data does not depend on it, so the
+    next free port goes into .env's database URLs. Returns the port to use; `port` itself when it is free."""
+    if port_free(port):
+        return port
+    new = next((p for p in range(port + 1, min(port + 2000, MAX_PORT + 1)) if port_free(p)), None)
+    if new is None:
+        return port                         # the start below fails and says why
+    raw = paths.env.read_bytes()
+    keys = "|".join(DATABASE_KEYS).encode()
+    moved = re.sub(rb"(?m)^(\s*(?:export\s+)?(?:" + keys + rb")\s*=[^\r\n]*@(?:127\.0\.0\.1|localhost):)" + str(port).encode() + rb"(?=/)",
+                   lambda m: m[1] + str(new).encode(), raw)
+    if moved == raw:
+        return port
+    part = paths.env.with_name(".env.port.part")
+    part.write_bytes(moved)
+    os.replace(part, paths.env)
+    print(cli_format('数据库端口 {p0} 不可用（被其他程序占用或被 Windows 保留），已改用 {p1} 并写入 {p2}', p0=port, p1=new, p2=paths.env), flush=True)
+    return new
+
+
 def step_db(paths: Paths, state: dict) -> str:
     existed = (paths.data_dir / "PG_VERSION").exists()
     url = read_env(paths.env).get("EVOWIKI_DATABASE_URL", "")
@@ -277,13 +436,13 @@ def step_db(paths: Paths, state: dict) -> str:
         port = dev_db.configured_port(paths.env)
     except ValueError as e:
         raise Refused(str(e)) from None
-    svc = dev_db.service_info(paths.data_dir)
+    svc = _db_service(paths.data_dir)
     if svc is not None:                     # the Windows service (install_pg_service.ps1) owns the server
         try:
-            how = dev_db.ensure_service(paths.data_dir, port)
+            how = dev_db.ensure_service(paths.data_dir, port, name=svc["name"])
         except RuntimeError as e:
             raise Refused(str(e)) from None
-        state["db"] = {"service": svc["name"]}
+        state["db"] = {"service": svc["name"], "data_dir": str(paths.data_dir.resolve())}
         say(1, "数据库", "跳过" if how == "running" else "已启动",
             cli_format('Windows 服务 {p0}（127.0.0.1:{p1}）', p0=svc['name'], p1=port))
         return url
@@ -293,6 +452,9 @@ def step_db(paths: Paths, state: dict) -> str:
             raise Refused(cli_format('{p0} 上已有 Postgres 在端口 {p1} 运行，不是 {p2} 里的 {p3}；先停掉它（pg_ctl -D {p4} stop），或把 .env 的端口改成 {p5}', p0=paths.data_dir, p1=info.port, p2=paths.env, p3=port, p4=paths.data_dir, p5=info.port))
         say(1, "数据库", "跳过", cli_format('已在运行（127.0.0.1:{p0}）', p0=port))
         return url
+    if info is None or not info.is_running():
+        port = move_db_port(paths, port)
+        url = read_env(paths.env)["EVOWIKI_DATABASE_URL"]
     offset = dev_db.log_size(paths.data_dir)
     r = subprocess.run([sys.executable, str(HERE / "dev_db.py"), str(paths.data_dir), "--port", str(port)],
                        capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
@@ -345,6 +507,12 @@ def load_migrate(root: Path):
 
 def step_migrate(paths: Paths, url: str, backend_running: bool) -> None:
     import psycopg
+
+    from evowiki.service.backup import same_database_target
+
+    configured_app = read_env(paths.env).get("EVOWIKI_DATABASE_URL", "")
+    if configured_app and not same_database_target(url, configured_app):
+        raise Refused("迁移/管理数据库连接与 .env 的 EVOWIKI_DATABASE_URL 指向不同数据库（主机、端口、库名必须一致）")
 
     mod = load_migrate(paths.root)
     MIGRATIONS_DIR, migrate = mod.MIGRATIONS_DIR, mod.migrate
@@ -424,11 +592,26 @@ def matches_identity(paths: Paths, identity: dict | None) -> bool:
 
 
 def choose_port(preferred: int, free=port_free) -> int:
-    """Choose a free port; occupied listeners are never adopted."""
-    for port in range(preferred, preferred + PORT_SEARCH + 1):
+    """Choose a free valid backend port (within 1..65535 and excluding forbidden ports); occupied listeners are never adopted."""
+    if not (isinstance(preferred, int) and not isinstance(preferred, bool) and MIN_PORT <= preferred <= MAX_PORT):
+        raise Refused(cli_format('端口 {p0} 超出有效范围（1–65535）；用 --port 指定有效端口', p0=preferred))
+    candidates: list[int] = []
+    p = preferred
+    while p <= MAX_PORT and len(candidates) <= PORT_SEARCH:
+        if valid_backend_port(p):
+            candidates.append(p)
+        p += 1
+    p = preferred - 1
+    while p >= MIN_PORT and len(candidates) <= PORT_SEARCH:
+        if valid_backend_port(p):
+            candidates.append(p)
+        p -= 1
+    for port in candidates:
         if free(port):
             return port
-    raise Refused(cli_format('{p0}–{p1} 都被其他程序占用；用 --port 指定一个空闲端口', p0=preferred, p1=preferred + PORT_SEARCH))
+    low = min(candidates) if candidates else preferred
+    high = max(candidates) if candidates else preferred
+    raise Refused(cli_format('{p0}–{p1} 都被其他程序占用；用 --port 指定一个空闲端口', p0=low, p1=high))
 
 
 def backend_proc(state: dict) -> psutil.Process | None:
@@ -451,8 +634,11 @@ def step_port(preferred: int, state: dict, paths: Paths) -> tuple[int, bool]:
 # ---------- 4. backend ----------
 
 def backend_cmdline(paths: Paths, port: int, uv: str, bot: bool) -> str:
-    args = [uv, "run", "--no-sync", "--directory", paths.root.as_posix()]
-    args += ["--env-file", env_file_arg(paths.env), "python", "-m", "evowiki.service", "serve", "--port", str(port)]
+    """The served checkout's environment runs the backend; this script's --run-with-env gives it
+    .env parsed by python-dotenv (no `uv run --env-file`: dotenvy reads quotes differently)."""
+    args = [uv, "run", "--no-sync", "--directory", paths.root.as_posix(), "python",
+            (HERE / "evowiki_ctl.py").as_posix(), ENV_EXEC, str(paths.env),
+            "-m", "evowiki.service", "serve", "--port", str(port)]
     return subprocess.list2cmdline(args)
 
 
@@ -460,19 +646,29 @@ def _esc(s: str) -> str:
     return s.replace("%", "%%")
 
 
+def _set_value(s: str) -> str:
+    """A value inside `set "NAME=value"`: a `"` would end the quoting and let the rest of the
+    value run as batch commands (`&`, `|`), and a line break would start a new command. Neither
+    belongs in a path, proxy or cache setting, so both are dropped; `%` is escaped."""
+    return _esc("".join(c for c in s if c not in '"\r\n\x00'))
+
+
 def write_backend_cmd(paths: Paths, port: int, uv: str, bot: bool, commit: str | None = None,
                       live: bool = False, start_drained: bool = False) -> None:
     """A .cmd run by WMI: the WMI process has neither the user's PATH nor this window's env.
     `commit` → EVOWIKI_COMMIT (what /health reports, checked by the canary); `live` →
     EVOWIKI_LIVE_ROOT = the served root."""
-    esc = _esc
-    env = {**read_env(paths.env), **os.environ}
-    device = env.get("EVOWIKI_EMBED_PROVIDERS", "cpu") or "cpu"
-    if device not in ("cpu", "cuda"):
-        raise Refused("EVOWIKI_EMBED_PROVIDERS 必须是 cpu 或 cuda")
+    esc = _set_value
+    env = launcher_env(read_env(paths.env), os.environ)
+    default_fastembed_cache(env)
+    try:
+        device = embed_device(env)
+    except ValueError:
+        raise Refused("EVOWIKI_EMBED_PROVIDERS 必须是 cpu 或 cuda") from None
     lines = ["@echo off", "chcp 65001 >nul",
              f'set "PATH={esc(os.environ.get("PATH", ""))}"',
              'set "PYTHONIOENCODING=utf-8"',
+             'set "PYTHONUTF8=1"',
              f'set "EVOWIKI_EMBED_PROVIDERS={device}"',
              f'set "EVOWIKI_INSTANCE_ROOT={esc(str(paths.main.resolve()))}"',
              f'set "EVOWIKI_PG_DUMP={esc(env.get("EVOWIKI_PG_DUMP") or str(pg_dump_path()))}"',
@@ -489,8 +685,8 @@ def write_backend_cmd(paths: Paths, port: int, uv: str, bot: bool, commit: str |
         lines.append(f'set "EVOWIKI_LIVE_ROOT={esc(paths.root.as_posix())}"')
     lines += [f'cd /d "{paths.root}"',
              f'echo ==== %date% %time% start port {port} >> "{paths.backend_log}"',
-             f'{esc(backend_cmdline(paths, port, uv, bot))} >> "{paths.backend_log}" 2>&1']
-    paths.backend_cmd.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+             f'{_esc(backend_cmdline(paths, port, uv, bot))} >> "{paths.backend_log}" 2>&1']
+    paths.backend_cmd.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\r\n")
 
 
 def log_tail(path: Path, n: int = 25) -> str:
@@ -503,7 +699,7 @@ def log_tail(path: Path, n: int = 25) -> str:
 def step_backend(paths: Paths, port: int, running: bool, state: dict, bot: bool,
                  commit: str | None = None, live: bool = False) -> None:
     if running:
-        if not matches_identity(paths, backend_identity(port)):
+        if not matches_identity(paths, backend_identity(port)) or not LauncherBackend(paths, port).smoke():
             raise Refused("后端实例或构建不匹配；没有安装新版插件，请先安全 down 再 up")
         say(4, "后端", "跳过", cli_format('已在运行 http://127.0.0.1:{p0}', p0=port))
         return
@@ -520,11 +716,16 @@ def launch_backend(paths: Paths, port: int, state: dict, *, bot: bool, commit: s
     paths.run.mkdir(parents=True, exist_ok=True)
     dev_db.rotate_log(paths.backend_log)    # the backend's stdout is appended to it; rotated while closed
     write_backend_cmd(paths, port, uv, bot, commit=commit, live=live, start_drained=start_drained)
+    (paths.run / f"stop-{port}").unlink(missing_ok=True)
     rv, pid = dev_db.start_detached(f'cmd.exe /d /c "{paths.backend_cmd}"', paths.root)
     if rv != 0 or pid == 0:
         raise Refused(cli_format('WMI 启动后端失败（ReturnValue {p0}）', p0=rv))
-    proc = psutil.Process(pid)
-    state["backend"] = {"pid": pid, "create_time": proc.create_time(), "port": port, "vault": str(paths.vault.resolve()),
+    try:
+        proc = psutil.Process(pid)
+        created = proc.create_time()
+    except psutil.NoSuchProcess:
+        raise Refused(cli_format('后端启动后退出了；日志 {p0}：\n{p1}', p0=paths.backend_log, p1=log_tail(paths.backend_log))) from None
+    state["backend"] = {"pid": pid, "create_time": created, "port": port, "vault": str(paths.vault.resolve()),
                         "head": git_head(paths.root), "root": str(paths.root), "bot": bot,
                         "instance_root": str(paths.main.resolve()), "commit": commit or git_head_full(paths.root),
                         "signature": runtime_signature(paths)}
@@ -533,7 +734,11 @@ def launch_backend(paths: Paths, port: int, state: dict, *, bot: bool, commit: s
     save_state(paths.state, state)
     deadline = time.monotonic() + READY_TIMEOUT
     while not (matches_identity(paths, backend_identity(port)) and LauncherBackend(paths, port).smoke()):
-        if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+        try:
+            exited = not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            exited = True
+        if exited:
             state.pop("backend", None)
             save_state(paths.state, state)
             raise Refused(cli_format('后端启动后退出了；日志 {p0}：\n{p1}', p0=paths.backend_log, p1=log_tail(paths.backend_log)))
@@ -557,13 +762,198 @@ def newest_mtime(paths_: list[Path]) -> float:
     return best
 
 
+def plugin_inputs(src: Path) -> list[Path]:
+    """Every file a plugin build reads: TypeScript sources, the split stylesheets (styles/*.css and
+    their order.json and assemble.mjs), package/lock/build configuration. With styles/ the root styles.css is the
+    build's output, not an input."""
+    files = [f for f in (src / "src").rglob("*") if f.is_file()] if (src / "src").is_dir() else []
+    styles = src / "styles"
+    if styles.is_dir():
+        files += [f for f in styles.rglob("*") if f.is_file() and (f.suffix == ".css" or f.name in {"order.json", "assemble.mjs"})]
+    names = ["manifest.json", "package.json", "package-lock.json", "esbuild.config.mjs", "tsconfig.json"]
+    if not styles.is_dir():
+        names.append("styles.css")
+    files += [src / name for name in names if (src / name).is_file()]
+    return sorted(set(files))
+
+
+def plugin_inputs_digest(src: Path) -> str:
+    """Content identity of the build inputs (relative path, size, bytes): a change with an older
+    or equal mtime (a restored file, a branch switch within the same second) still counts."""
+    h = hashlib.sha256()
+    for f in plugin_inputs(src):
+        data = f.read_bytes()
+        h.update(f.relative_to(src).as_posix().encode("utf-8") + b"\0" + str(len(data)).encode("ascii") + b"\0")
+        h.update(data)
+    return h.hexdigest()
+
+
+BUILD_STAMP = Path("node_modules") / ".evowiki-build-inputs.json"
+BUILD_META = Path("node_modules") / ".evowiki-build-meta.json"
+INSTALL_MARKER = ".evowiki-install.json"
+PENDING_INSTALL_MARKER = ".evowiki-installing.json"
+DEV_BUILD_MARKERS = (b"/* EVOWIKI_DEV_BUILD */", b"//# sourceMappingURL=data:")
+
+
+def _artifact_info(path: Path) -> dict[str, object] | None:
+    try:
+        if not path.is_file():
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+
+
+def _has_dev_build_marker(path: Path) -> bool:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return False
+    return any(marker in data for marker in DEV_BUILD_MARKERS)
+
+
+def _expected_build_outputs(src: Path) -> tuple[str, ...]:
+    names = ["main.js"]
+    if (src / "manifest.json").is_file() or (src / "package.json").is_file():
+        names.append("manifest.json")
+    if (src / "styles").is_dir() or (src / "styles.css").is_file():
+        names.append("styles.css")
+    return tuple(names)
+
+
+def _verify_recorded_outputs(src: Path, outputs: object, *, required: tuple[str, ...] = ("main.js",)) -> list[str]:
+    if not isinstance(outputs, dict) or not outputs:
+        return ["构建产物清单缺失或无效"]
+    problems: list[str] = []
+    for name in required:
+        if name not in outputs:
+            problems.append(f"构建产物清单缺少 {name}")
+    for name, expected in outputs.items():
+        if not isinstance(name, str) or not isinstance(expected, dict):
+            problems.append(f"构建产物记录格式无效：{name}")
+            continue
+        expected_hash = expected.get("sha256")
+        expected_size = expected.get("size")
+        if not isinstance(expected_hash, str) or not expected_hash or not isinstance(expected_size, int) or expected_size <= 0:
+            problems.append(f"构建产物校验字段无效：{name}")
+            continue
+        actual = _artifact_info(src / name)
+        if actual is None:
+            problems.append(f"缺少构建产物 {name}")
+        elif actual["size"] != expected_size or actual["sha256"] != expected_hash:
+            problems.append(f"构建产物 {name} 内容或大小与记录不符")
+    return problems
+
+
+def _verify_build_meta(src: Path) -> list[str]:
+    meta_path = src / BUILD_META
+    if not meta_path.exists():
+        return []
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ["esbuild 构建元数据损坏"]
+    if not isinstance(meta, dict):
+        return ["esbuild 构建元数据格式无效"]
+    if meta.get("mode") != "production":
+        return [f"当前构建模式为 {meta.get('mode') or '未知'}，不是 production"]
+    return _verify_recorded_outputs(src, meta.get("outputs"), required=("main.js",))
+
+
+def verify_build_artifacts(
+    src: Path,
+    *,
+    require_all_plugin_files: bool = True,
+    require_stamp_if_node_modules: bool = False,
+) -> list[str]:
+    """Validate actual plugin build artifacts (presence, non-empty size, hashes, and production mode)."""
+    problems: list[str] = []
+    required = PLUGIN_FILES if require_all_plugin_files else _expected_build_outputs(src)
+    for name in required:
+        info = _artifact_info(src / name)
+        if info is None:
+            problems.append(f"缺少 {name}")
+        elif info["size"] == 0:
+            problems.append(f"{name} 为空文件（可能被截断）")
+    if (src / "main.js").is_file() and _has_dev_build_marker(src / "main.js"):
+        problems.append("main.js 包含开发构建标记或内联 sourcemap，不能作为生产产物使用")
+    problems.extend(_verify_build_meta(src))
+    stamp_path = src / BUILD_STAMP
+    if stamp_path.exists():
+        try:
+            stamp = json.loads(stamp_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            problems.append("构建校验戳损坏")
+        else:
+            if not isinstance(stamp, dict):
+                problems.append("构建校验戳格式无效")
+            else:
+                if stamp.get("mode") != "production":
+                    problems.append(f"构建校验戳模式为 {stamp.get('mode') or '未知'}，不是 production")
+                if stamp.get("inputs") != plugin_inputs_digest(src):
+                    problems.append("构建源码输入已变化，与构建校验戳不符")
+                problems.extend(
+                    _verify_recorded_outputs(
+                        src,
+                        stamp.get("outputs"),
+                        required=_expected_build_outputs(src),
+                    )
+                )
+    elif require_stamp_if_node_modules and (src / "node_modules").is_dir():
+        problems.append("缺少生产构建校验戳")
+    return problems
+
+
+def record_build(src: Path, *, mode: str = "production") -> None:
+    """Remember the inputs, build mode and output artifact hashes/sizes main.js was built from (in
+    node_modules/, which a build has and git ignores); a release without node_modules keeps mtime checks."""
+    if not (src / "node_modules").is_dir():
+        return
+    if mode == "production":
+        meta_problems = _verify_build_meta(src)
+        if meta_problems:
+            raise Refused(cli_format('插件生产构建元数据校验失败：{p0}', p0='；'.join(meta_problems)))
+        if (src / "main.js").is_file() and _has_dev_build_marker(src / "main.js"):
+            raise Refused("main.js 是开发构建产物，拒绝写入生产构建校验戳")
+    outputs: dict[str, dict[str, object]] = {}
+    for name in _expected_build_outputs(src):
+        info = _artifact_info(src / name)
+        if info is None or info["size"] == 0:
+            raise Refused(cli_format('插件构建产物缺失或为空：{p0}', p0=name))
+        outputs[name] = info
+    payload = {
+        "mode": mode,
+        "inputs": plugin_inputs_digest(src),
+        "outputs": outputs,
+    }
+    _replace_file(src / BUILD_STAMP, json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"))
+
+
 def needs_build(src: Path) -> bool:
     out = src / "main.js"
-    if not out.exists():
+    if not out.is_file() or out.stat().st_size == 0 or _has_dev_build_marker(out):
         return True
-    inputs = [src / "src", src / "styles.css", src / "manifest.json", src / "package-lock.json",
-              src / "esbuild.config.mjs", src / "tsconfig.json"]
-    return newest_mtime(inputs) > out.stat().st_mtime
+    if (src / "styles").is_dir():
+        styles = src / "styles.css"
+        if not styles.is_file() or styles.stat().st_size == 0:
+            return True
+    if newest_mtime(plugin_inputs(src)) > out.stat().st_mtime:
+        return True
+    if _verify_build_meta(src):
+        return True
+    stamp_path = src / BUILD_STAMP
+    try:
+        stamp = json.loads(stamp_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return (src / "node_modules").is_dir()  # establish a trustworthy initial digest
+    except (OSError, ValueError):
+        return True
+    if not isinstance(stamp, dict):
+        return True
+    if stamp.get("mode") != "production" or stamp.get("inputs") != plugin_inputs_digest(src):
+        return True
+    return bool(_verify_recorded_outputs(src, stamp.get("outputs"), required=_expected_build_outputs(src)))
 
 
 def needs_install(src: Path) -> bool:
@@ -583,7 +973,7 @@ def sync_settings(data_json: Path, server_url: str, *, local_setup: dict | None 
     Returns "same", "updated" or "created"."""
     if data_json.exists():
         try:
-            data = json.loads(data_json.read_text(encoding="utf-8"))
+            data = json.loads(data_json.read_text(encoding="utf-8-sig"))
         except ValueError as exc:
             raise Refused(cli_format('{p0} 不是合法 JSON，没有改它：{p1}', p0=data_json, p1=exc)) from exc
         settings = data.setdefault("settings", {})
@@ -652,6 +1042,15 @@ def build_plugin(paths: Paths) -> list[str]:
             did.append("npm ci")
         run_npm(["run", "build"], paths.plugin_src)
         did.append("已构建")
+    if did or ((paths.plugin_src / "node_modules").is_dir() and not (paths.plugin_src / BUILD_STAMP).is_file()):
+        record_build(paths.plugin_src)
+    problems = verify_build_artifacts(
+        paths.plugin_src,
+        require_all_plugin_files=True,
+        require_stamp_if_node_modules=(paths.plugin_src / "node_modules").is_dir(),
+    )
+    if problems:
+        raise Refused(cli_format('插件构建产物校验失败，未复制到笔记库：{p0}', p0='；'.join(problems)))
     return did
 
 
@@ -678,7 +1077,104 @@ def clear_stale_install(paths: Paths) -> None:
         shutil.rmtree(stale)
 
 
-def step_plugin(paths: Paths, port: int) -> None:
+def _read_pending_install(pending: Path) -> dict | None:
+    try:
+        value = json.loads(pending.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _pending_matches_instance(pending: Path, main: Path, dest: Path) -> tuple[bool, str]:
+    """Verify a temporary install manifest proves this instance created every existing plugin file."""
+    record = _read_pending_install(pending)
+    if record is None:
+        return False, "corrupt"
+    if not owned_by(record, main):
+        if record.get("instance_root") or record.get("instance_id"):
+            return False, "foreign"
+        return False, "corrupt"
+    target = record.get("target")
+    if not isinstance(target, str) or not target or not _same_path(target, dest):
+        return False, "target-mismatch"
+    expected = record.get("expected_files")
+    if not isinstance(expected, dict) or not all(isinstance(expected.get(f), str) and expected.get(f) for f in PLUGIN_FILES):
+        return False, "corrupt"
+    for name in PLUGIN_FILES:
+        file_path = dest / name
+        if file_path.exists() and digest(file_path) != expected.get(name):
+            return False, f"hash-mismatch:{name}"
+    return True, "ok"
+
+
+def _foreign_plugin_manifest(dest: Path) -> bool:
+    manifest = dest / "manifest.json"
+    if not manifest.exists():
+        return False
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    return not isinstance(data, dict) or data.get("id") != "evowiki"
+
+
+def _classify_plugin_dest(paths: Paths) -> str:
+    """Classify existing plugin directory ownership before any file write."""
+    dest = paths.plugin_dest
+    if dest.exists() and any(_is_link_or_junction(p) for p in dest.rglob("*")):
+        raise Refused("插件目录含外部链接；请先移走链接并保留 data.json，再重试 up")
+    marker = dest / INSTALL_MARKER
+    pending = dest / PENDING_INSTALL_MARKER
+    existing = [name for name in PLUGIN_FILES if (dest / name).exists()]
+
+    if marker.exists():
+        if _owned_marker(marker, paths.main):
+            if pending.exists():
+                pending_rec = _read_pending_install(pending)
+                if (isinstance(pending_rec, dict)
+                        and (pending_rec.get("instance_root") or pending_rec.get("instance_id"))
+                        and not owned_by(pending_rec, paths.main)):
+                    raise Refused(cli_format('插件由另一个目录安装或记录损坏：{p0}；先从原目录卸载插件，再重试 up', p0=dest))
+            return "owned"
+        raise Refused(cli_format('插件由另一个目录安装或记录损坏：{p0}；先从原目录卸载插件，再重试 up', p0=dest))
+
+    if pending.exists():
+        matched, reason = _pending_matches_instance(pending, paths.main, dest)
+        if matched:
+            return "resume"
+        if reason == "foreign":
+            raise Refused(cli_format('插件由另一个目录安装或记录损坏：{p0}；先从原目录卸载插件，再重试 up', p0=dest))
+        if len(existing) < len(PLUGIN_FILES) and not _foreign_plugin_manifest(dest):
+            return "incomplete_unverified"
+        raise Refused(cli_format('插件安装记录与现有文件不匹配，拒绝自动认领：{p0}', p0=dest))
+
+    if not existing:
+        return "fresh"
+
+    if _foreign_plugin_manifest(dest):
+        raise Refused(cli_format('插件由另一个目录安装或记录损坏：{p0}；先从原目录卸载插件，再重试 up', p0=dest))
+    if len(existing) == len(PLUGIN_FILES):
+        return "unknown_complete"
+    return "incomplete_unmarked"
+
+
+def _backup_incomplete_plugin_files(paths: Paths) -> Path:
+    """Back up existing partial plugin files before repair; never move or modify data.json or other user files."""
+    dest = paths.plugin_dest
+    stamp = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{os.getpid()}-{time.time_ns() % 1_000_000:06d}"
+    backup_dir = paths.run / "plugin-backups" / stamp
+    backup_dir.mkdir(parents=True, exist_ok=False)
+    for name in (*PLUGIN_FILES, PENDING_INSTALL_MARKER):
+        src_file = dest / name
+        if src_file.is_file():
+            dst_file = backup_dir / name
+            shutil.copy2(src_file, dst_file)
+            if digest(dst_file) != digest(src_file):
+                raise Refused(cli_format('修复前备份插件文件校验失败，未修改原目录：{p0}', p0=src_file))
+    return backup_dir
+
+
+def step_plugin(paths: Paths, port: int, *, repair_incomplete: bool = False) -> Path | None:
     uv = shutil.which("uv")
     if uv is None:
         raise Refused("找不到 uv")
@@ -687,27 +1183,61 @@ def step_plugin(paths: Paths, port: int) -> None:
                             "python", str(paths.main.resolve() / "scripts" / "evowiki_run.py"), "setup"]}
     check_vault(paths.vault, paths.main)
     _bounded_path(paths.plugin_dest, paths.vault)
-    marker = paths.plugin_dest / ".evowiki-install.json"
-    # A plugin installed from Obsidian's community directory has no marker: this instance takes it over (data.json kept).
-    if ((marker.exists() or any((paths.plugin_dest / name).exists() for name in PLUGIN_FILES))
-            and not _owned_marker(marker, paths.main) and not (not marker.exists() and _directory_install(paths.plugin_dest))):
-        raise Refused(cli_format('插件由另一个目录安装或记录损坏：{p0}；先从原目录卸载插件，再重试 up', p0=paths.plugin_dest))
-    if paths.plugin_dest.exists() and any(p.is_symlink() or p.is_junction() for p in paths.plugin_dest.rglob("*")):
-        raise Refused("插件目录含外部链接；请先移走链接并保留 data.json，再重试 up")
+    status = _classify_plugin_dest(paths)
+    if status == "unknown_complete":
+        raise Refused(cli_format('检测到未知来源的完整插件安装，拒绝自动认领：{p0}；请先手动备份或移走后再重试 up', p0=paths.plugin_dest))
+    if status in {"incomplete_unmarked", "incomplete_unverified"} and not repair_incomplete:
+        raise Refused(cli_format('插件归属无法确认（存在无历史标记或校验失败的残缺安装）：{p0}；请使用安全修复入口先备份现有文件后再修复，data.json 会被保留', p0=paths.plugin_dest))
+
     src = paths.plugin_src
     did = build_plugin(paths)
+    problems = verify_build_artifacts(
+        src,
+        require_all_plugin_files=True,
+        require_stamp_if_node_modules=(src / "node_modules").is_dir(),
+    )
+    if problems:
+        raise Refused(cli_format('插件构建产物校验失败，未复制到笔记库：{p0}', p0='；'.join(problems)))
+
     paths.plugin_dest.parent.mkdir(parents=True, exist_ok=True)
-    copied = [f for f in PLUGIN_FILES if digest(src / f) != digest(paths.plugin_dest / f)]
     clear_stale_install(paths)
+    backup_dir: Path | None = None
+    if status in {"incomplete_unmarked", "incomplete_unverified"}:
+        backup_dir = _backup_incomplete_plugin_files(paths)
+
+    marker = paths.plugin_dest / INSTALL_MARKER
+    pending = paths.plugin_dest / PENDING_INSTALL_MARKER
+    copied = [f for f in PLUGIN_FILES if digest(src / f) != digest(paths.plugin_dest / f)]
     if not copied and _owned_marker(marker, paths.main):
+        pending.unlink(missing_ok=True)
         how = sync_settings(paths.plugin_dest / "data.json", f"http://127.0.0.1:{port}", local_setup=local_setup)
         enable_managed_default_plugin(paths)
         say(5, "插件", "跳过" if how == "same" else "OK", cli_format('已是最新，serverUrl = http://127.0.0.1:{p0}（{p1}）', p0=port, p1=paths.vault))
-        return
+        return backup_dir
+
+    expected_files: dict[str, str] = {}
     for f in PLUGIN_FILES:
-        if not (src / f).is_file():
+        file_digest = digest(src / f)
+        if not (src / f).is_file() or file_digest is None:
             raise Refused(cli_format('插件构建缺少 {p0}；请重新运行 up', p0=f))
+        expected_files[f] = file_digest
+
     paths.plugin_dest.mkdir(exist_ok=True)
+    # Record a temporary install manifest BEFORE copying any file so an interrupted first install
+    # can be cryptographically verified and safely resumed by this instance only.
+    _replace_file(
+        pending,
+        json.dumps(
+            {
+                **owner_record(paths.main),
+                "target": str(paths.plugin_dest.resolve()),
+                "expected_files": expected_files,
+                "started_at": datetime.now(UTC).isoformat(),
+            },
+            indent=2,
+            ensure_ascii=False,
+        ).encode("utf-8"),
+    )
     # One file at a time (temp file + os.replace): Obsidian holding the plugin folder open does not
     # block it, and an interruption leaves complete files only.
     for f in copied:
@@ -715,6 +1245,7 @@ def step_plugin(paths: Paths, port: int) -> None:
     how = sync_settings(paths.plugin_dest / "data.json", f"http://127.0.0.1:{port}", local_setup=local_setup)
     _replace_file(marker, json.dumps({**owner_record(paths.main),
                                       "files": {f: digest(paths.plugin_dest / f) for f in PLUGIN_FILES}}).encode("utf-8"))
+    pending.unlink(missing_ok=True)
     enable_managed_default_plugin(paths)
     if copied:
         did.append(cli_format('已复制 {p0}', p0=', '.join(copied)))
@@ -722,9 +1253,16 @@ def step_plugin(paths: Paths, port: int) -> None:
         did.append(f"serverUrl {cli_text('已改为' if how == 'updated' else '已设为')} http://127.0.0.1:{port}")
     if not did:
         say(5, "插件", "跳过", cli_format('已是最新，serverUrl = http://127.0.0.1:{p0}（{p1}）', p0=port, p1=paths.vault))
-        return
+        return backup_dir
     hint = cli_text("；Obsidian 已开着这个库的话，重新加载插件（或重启 Obsidian）") if copied or how != "same" else ""
     say(5, "插件", "OK", cli_format("{p0}（{p1}）{p2}", p0=cli_text("，").join(did), p1=paths.vault, p2=hint))
+    return backup_dir
+
+
+def repair_plugin_install(paths: Paths, port: int) -> Path | None:
+    """Safe repair entry for an incomplete plugin install lacking an install marker: backs up existing
+    plugin files first, preserves data.json and all other user files, and refuses complete installs of unknown origin."""
+    return step_plugin(paths, port, repair_incomplete=True)
 
 
 # ---------- live: supervisor ----------
@@ -733,18 +1271,19 @@ def write_supervisor_cmd(paths: Paths, port: int, uv: str) -> None:
     """The supervisor's .cmd (run by WMI). It loops while the supervisor exits with RESTART_CODE (its
     re-exec after a rebase), so the recorded cmd.exe pid stays the owner of the whole tree."""
     script = (paths.root / "scripts" / "evowiki_ctl.py").as_posix()
-    run = subprocess.list2cmdline([uv, "run", "--no-sync", "--directory", paths.root.as_posix(), "--env-file",
-                                   env_file_arg(paths.env), "python", script, "supervise", "--port", str(port)])
+    run = subprocess.list2cmdline([uv, "run", "--no-sync", "--directory", paths.root.as_posix(), "python",
+                                   (HERE / "evowiki_ctl.py").as_posix(), ENV_EXEC, str(paths.env),
+                                   script, "supervise", "--port", str(port)])
     lines = ["@echo off", "chcp 65001 >nul",
-             f'set "PATH={_esc(os.environ.get("PATH", ""))}"',
-             'set "PYTHONIOENCODING=utf-8"', 'set "PYTHONUNBUFFERED=1"',
-             *(f'set "{name}={_esc(os.environ[name])}"' for name in NETWORK_ENV if os.environ.get(name)),
+             f'set "PATH={_set_value(os.environ.get("PATH", ""))}"',
+             'set "PYTHONIOENCODING=utf-8"', 'set "PYTHONUTF8=1"', 'set "PYTHONUNBUFFERED=1"',
+             *(f'set "{name}={_set_value(os.environ[name])}"' for name in NETWORK_ENV if os.environ.get(name)),
              f'cd /d "{paths.root}"',
              ":loop",
              f'echo ==== %date% %time% supervise port {port} >> "{paths.supervisor_log}"',
              f'{_esc(run)} >> "{paths.supervisor_log}" 2>&1',
              f"if %errorlevel%=={RESTART_CODE} goto loop"]
-    paths.supervisor_cmd.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+    paths.supervisor_cmd.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\r\n")
 
 
 def step_supervisor(paths: Paths, port: int, state: dict) -> None:
@@ -761,7 +1300,11 @@ def step_supervisor(paths: Paths, port: int, state: dict) -> None:
     rv, pid = dev_db.start_detached(f'cmd.exe /d /c "{paths.supervisor_cmd}"', paths.root)
     if rv != 0 or pid == 0:
         raise Refused(cli_format('WMI 启动监督进程失败（ReturnValue {p0}）', p0=rv))
-    state["supervisor"] = {"pid": pid, "create_time": psutil.Process(pid).create_time(), "port": port,
+    try:
+        created = psutil.Process(pid).create_time()
+    except psutil.NoSuchProcess:
+        raise Refused(cli_format('WMI 启动监督进程失败（ReturnValue {p0}）', p0=rv)) from None
+    state["supervisor"] = {"pid": pid, "create_time": created, "port": port,
                            "instance_root": str(paths.main.resolve()), "root": str(paths.root.resolve())}
     save_state(paths.state, state)
     print(cli_format('监督进程：已启动（pid {p0}），日志 {p1}', p0=pid, p1=paths.supervisor_log), flush=True)
@@ -792,7 +1335,7 @@ class LauncherBackend:
     def __init__(self, paths: Paths, port: int, *, http=None, kill=None, launch=None):
         self.paths, self.port = paths, port
         self._http = http or _http
-        self._kill = kill or kill_tree
+        self._kill = kill
         self._launch = launch or launch_backend
         self._ours: dict | None = None          # the last backend entry this object launched or owned
 
@@ -829,7 +1372,10 @@ class LauncherBackend:
         proc = owned_backend(self.paths, state)
         if proc is not None:
             self._ours = dict(entry)
-            self._kill(proc)
+            if self._kill is None:
+                stop_owned_backend(self.paths, state)
+            else:
+                self._kill(proc)
         elif self._ours is None or is_evowiki(self.port):
             # never started by this script (or another process serves the port now)
             raise Refused("后端不是本脚本启动的，不能自动重启")
@@ -956,10 +1502,24 @@ def queued_count(paths: Paths) -> int | None:
 
 def listener_owned(proc: psutil.Process, port: int) -> bool:
     try:
-        return any(c.status == psutil.CONN_LISTEN and c.laddr.port == port
-                   for p in [proc, *proc.children(recursive=True)] for c in p.net_connections(kind="tcp"))
+        for process in [proc, *proc.children(recursive=True)]:
+            with contextlib.suppress(psutil.NoSuchProcess):
+                if any(c.status == psutil.CONN_LISTEN and c.laddr.port == port
+                       for c in process.net_connections(kind="tcp")):
+                    return True
     except psutil.Error:
         return False
+    return False
+
+
+def _answers(backend: LauncherBackend) -> bool:
+    """Whether the backend answers /health at all within HUNG_AFTER seconds."""
+    deadline = time.monotonic() + HUNG_AFTER
+    while time.monotonic() < deadline:
+        if backend.health() is not None:
+            return True
+        time.sleep(1)
+    return False
 
 
 def stop_owned_backend(paths: Paths, state: dict) -> None:
@@ -970,18 +1530,39 @@ def stop_owned_backend(paths: Paths, state: dict) -> None:
     if not listener_owned(proc, port):
         raise Refused(cli_format('端口 {p0} 不是记录的后端进程在监听；无法安全排空，没有停止任何后端', p0=port))
     backend = LauncherBackend(paths, port)
-    backend.drain(True)
+    hung = False
+    try:
+        backend.drain(True)
+    except Refused:
+        if _answers(backend):
+            raise
+        hung = True
+        print(cli_format('后端 {p0} 秒没有应答，按卡死处理：不再等待排空，直接结束它', p0=HUNG_AFTER), flush=True)
     deadline = time.monotonic() + DRAIN_TIMEOUT
-    while True:
+    while not hung:
         health = backend.health()
+        # /health counts both pending/enqueued DBOS workflows and active requests.
         if health and health.get("drained") is True and health.get("in_flight") == 0:
             break
         if time.monotonic() >= deadline:
-            raise Refused(cli_format('排空等待超过 {p0} 秒；后端仍保留且暂停新请求，请检查 status 和日志后重试 down', p0=DRAIN_TIMEOUT))
+            backend.drain(False)
+            raise Refused(cli_format('排空等待超过 {p0} 秒；后端仍保留，已请求恢复接收新请求，请检查 status 和日志后重试 down', p0=DRAIN_TIMEOUT))
         time.sleep(1)
     proc = owned_backend(paths, state)
     if proc is not None:
-        kill_tree(proc)
+        stop = paths.run / f"stop-{port}"
+        try:
+            stop.touch()
+            proc.wait(timeout=GRACE_TIMEOUT)
+        except psutil.TimeoutExpired:
+            kill_tree(proc)
+        except psutil.NoSuchProcess:
+            pass
+        except OSError:
+            backend.drain(False)
+            raise
+        finally:
+            stop.unlink(missing_ok=True)
     state.pop("backend", None)
     save_state(paths.state, state)
 
@@ -1005,6 +1586,7 @@ def cmd_preflight(paths: Paths, args) -> int:
         if (matches_identity(paths, health) and not health.get("drained") and
                 entry.get("signature") == runtime_signature(paths) and
                 entry.get("bot", True) == (not getattr(args, "no_bot", False)) and
+                (entry.get("from") == "live") == (getattr(args, "from_", "master") == "live") and
                 LauncherBackend(paths, entry["port"]).smoke()):
             return 0
         cmd_down(paths, argparse.Namespace(db=False, port=entry["port"]))
@@ -1022,9 +1604,29 @@ def cmd_preflight(paths: Paths, args) -> int:
 def cmd_up(paths: Paths, args) -> int:
     reusable = cmd_preflight(paths, args) == 0
     state = load_state(paths.state)
+    live = getattr(args, "from_", "master") == "live"
     if reusable:
         port = state["backend"]["port"]
         step_plugin(paths, port)
+        # keep state.json in sync with the vault that `up --vault...` just bound.
+        vault_str = str(paths.vault.resolve())
+        dirty = False
+        if state["backend"].get("vault") != vault_str:
+            state["backend"]["vault"] = vault_str
+            dirty = True
+        if "restart_pending" in state:
+            state.pop("restart_pending", None)
+            dirty = True
+        if dirty:
+            save_state(paths.state, state)
+        # a healthy live backend whose supervisor exited must have its supervisor restarted on reuse.
+        if live:
+            if not _owned_live_backend(paths) or (state.get("backend") or {}).get("from") != "live":
+                raise Refused("后端在运行，但不是本脚本从 live 启动的，监督进程不能重启它；"
+                              "先 down 再 up --from live")
+            step_supervisor(paths, port, state)
+            if state.get("live_paused"):
+                print(cli_format('自动改动：已暂停（{p0}）；up --from live --resume 恢复', p0=state['live_paused']), flush=True)
         print(cli_format('后端与插件文件已就绪：http://127.0.0.1:{p0}；在 Obsidian 打开 {p1} 并启用/重载 EvoWiki', p0=port, p1=paths.vault), flush=True)
         return 0
     url = step_db(paths, state)
@@ -1039,15 +1641,18 @@ def cmd_up(paths: Paths, args) -> int:
         if uv is None:
             raise Refused("找不到 uv")
         prepared = subprocess.run([uv, "run", "--directory", paths.root.as_posix(),
-                                   *runtime_args({**read_env(paths.env), **os.environ}, paths.root),
-                                   "--env-file", env_file_arg(paths.env), "python", "-m", "evowiki.service",
+                                   *runtime_args(launcher_env(read_env(paths.env), os.environ), paths.root),
+                                   "python", str(HERE / "evowiki_ctl.py"), ENV_EXEC, str(paths.env),
+                                   "-m", "evowiki.service",
                                    "prepare"], check=False)
         if prepared.returncode != 0:
             raise Refused("首次准备未完成，请根据上面的错误修复后重新启动")
-    live = getattr(args, "from_", "master") == "live"
-    step_plugin(paths, port)
     step_backend(paths, port, running, state, bot=not args.no_bot,
                  commit=git_head_full(paths.root), live=live)
+    if "restart_pending" in state:
+        state.pop("restart_pending", None)
+        save_state(paths.state, state)
+    step_plugin(paths, port)
     if live:
         state = load_state(paths.state)
         if not _owned_live_backend(paths) or (state.get("backend") or {}).get("from") != "live":
@@ -1076,7 +1681,10 @@ def prepare_live(paths: Paths, args) -> Paths:
 
 
 def kill_tree(p: psutil.Process) -> None:
-    procs = [*p.children(recursive=True), p]
+    try:
+        procs = [*p.children(recursive=True), p]
+    except psutil.NoSuchProcess:
+        return
     for q in procs:
         with contextlib.suppress(psutil.Error):
             q.kill()
@@ -1114,7 +1722,7 @@ def cmd_down(paths: Paths, args) -> int:
     else:
         print("后端：没在运行")
     state.pop("backend", None)
-    svc = dev_db.service_info(paths.data_dir) if args.db else None
+    svc = _db_service(paths.data_dir) if args.db else None
     if svc is not None:
         print(cli_format('数据库：保留 Windows 服务 {p0}；服务可能供其他数据库使用，请由服务管理员单独管理', p0=svc['name']))
     elif args.db:
@@ -1138,14 +1746,6 @@ def cmd_down(paths: Paths, args) -> int:
             state.pop("db", None)
     save_state(paths.state, state)
     return 0
-
-
-def _directory_install(dest: Path) -> bool:
-    """An EvoWiki plugin from Obsidian's community directory: its own manifest, no install marker."""
-    try:
-        return json.loads((dest / "manifest.json").read_text(encoding="utf-8")).get("id") == "evowiki"
-    except (OSError, ValueError, AttributeError):
-        return False
 
 
 def _owned_marker(path: Path, main: Path) -> bool:
@@ -1229,32 +1829,182 @@ def _stop_tray(paths: Paths) -> None:
             raise Refused("无法停止本实例托盘；请退出托盘后重试卸载") from exc
 
 
-def cmd_uninstall(paths: Paths, args) -> int:
-    """Preview is the default; remove only resolved, specifically owned files."""
-    check_vault(paths.vault, paths.main)
-    files, directories = [], []
+def launcher_pids() -> set[int]:
+    """The uv and Python launchers leave the runtime when this command returns."""
+    current = psutil.Process()
+    return {current.pid, *(parent.pid for parent in current.parents())}
+
+
+@dataclass(frozen=True)
+class UninstallPlan:
+    files: tuple[Path, ...]
+    directories: tuple[Path, ...]
+    protected: tuple[tuple[str, Path], ...]
+    disable_plugin: bool
+    enabled_file: Path | None
+    notices: tuple[str, ...]
+
+
+def _protected_paths(paths: Paths, *, deleting_default_vault: bool) -> list[tuple[str, Path]]:
+    protected: list[tuple[str, Path]] = [
+        ("备份目录", paths.backups),
+        ("遗忘账本", paths.run / "forget-ledger.jsonl"),
+    ]
+    if not deleting_default_vault:
+        protected.append(("用户指定笔记库", paths.vault))
+        protected.append(("插件配置 data.json", paths.plugin_dest / "data.json"))
+    return protected
+
+
+def _scan_directory_conflicts(
+    target: Path,
+    protected: list[tuple[str, Path]],
+    *,
+    allow_root_obsidian: bool = False,
+) -> list[str]:
+    """Inspect a deletion target directory against all protected paths, nested vaults, and links."""
+    conflicts: list[str] = []
+    target_real = _canonical_path(target)
+    for label, prot in protected:
+        if _paths_overlap(target, prot):
+            conflicts.append(
+                f"待删目录 {target.resolve()} 与受保护路径（{label}）{Path(os.path.realpath(prot))} 存在包含/重叠关系"
+            )
+    if not target.exists() or not target.is_dir():
+        return conflicts
+    stack = [target]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = list(os.scandir(current))
+        except OSError as exc:
+            conflicts.append(f"无法扫描待删目录 {current}（归属无法确认）：{exc}")
+            continue
+        for entry in entries:
+            entry_path = Path(entry.path)
+            if _is_link_or_junction(entry_path):
+                resolved_link = Path(os.path.realpath(entry_path))
+                matched = False
+                for label, prot in protected:
+                    if _paths_overlap(resolved_link, prot):
+                        conflicts.append(
+                            f"待删目录 {target.resolve()} 内的链接 {entry_path} 指向受保护路径（{label}）{resolved_link}"
+                        )
+                        matched = True
+                if not matched:
+                    conflicts.append(
+                        f"待删目录 {target.resolve()} 包含归属未确认的链接/目录联接：{entry_path} -> {resolved_link}"
+                    )
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name.lower() == ".obsidian":
+                    parent_real = _canonical_path(entry_path.parent)
+                    if not (allow_root_obsidian and parent_real == target_real):
+                        conflicts.append(
+                            f"待删目录 {target.resolve()} 包含嵌套 Obsidian 库：{entry_path.parent.resolve()}"
+                        )
+                        continue
+                stack.append(entry_path)
+            elif entry.name.lower() == ".evowiki-owner.json":
+                if _canonical_path(entry_path.parent) != target_real:
+                    conflicts.append(
+                        f"待删目录 {target.resolve()} 包含子目录归属标记，无法确认归属：{entry_path.parent.resolve()}"
+                    )
+    return conflicts
+
+
+def verify_uninstall_plan(paths: Paths, args, plan: UninstallPlan) -> None:
+    """Verify (and re-verify before execution) that no planned deletion violates boundaries, ownership, or protected paths."""
+    for path in plan.files:
+        boundary = paths.vault if _path_contains(paths.plugin_dest, path) else paths.main
+        _bounded_path(path, boundary)
+    for path in plan.directories:
+        _bounded_path(path, paths.main)
+
+    if getattr(args, "delete_data", False):
+        confirm = getattr(args, "confirm_delete_root", None)
+        if not confirm or not _same_path(confirm, paths.main):
+            raise Refused("删除数据必须同时提供 --confirm-delete-root 本实例的绝对仓库路径；先执行不带 --apply 的预览")
+        if _db_service(paths.data_dir) is not None:
+            raise Refused("数据库由 Windows 服务管理，可能被共用；拒绝删除集群，请由服务管理员单独备份和处理")
+        if any(_same_path(d, paths.data_dir) for d in plan.directories) and paths.data_dir.exists():
+            if not _owned_marker(paths.data_dir / ".evowiki-owner.json", paths.main):
+                raise Refused("数据库缺少本实例创建记录，拒绝删除")
+            info = dev_db._info(paths.data_dir)
+            if info is not None and info.is_running():
+                raise Refused("数据库仍在运行；先执行 down --db，再重新预览卸载")
+        owned_vault = default_vault(paths.main)
+        if (any(_same_path(d, owned_vault) for d in plan.directories)
+                and owned_vault.exists()
+                and not _owned_marker(owned_vault / ".evowiki-owner.json", paths.main)):
+            raise Refused("默认笔记库缺少本实例创建记录，拒绝删除")
+
+    protected = list(plan.protected)
+    conflicts: list[str] = []
+    owned_vault = default_vault(paths.main)
+    for directory in plan.directories:
+        conflicts.extend(
+            _scan_directory_conflicts(
+                directory,
+                protected,
+                allow_root_obsidian=_same_path(directory, owned_vault),
+            )
+        )
+    for file_path in plan.files:
+        is_plugin_file = _path_contains(paths.plugin_dest, file_path)
+        for label, prot in protected:
+            if is_plugin_file and _same_path(prot, paths.vault):
+                continue
+            if _paths_overlap(file_path, prot):
+                conflicts.append(
+                    f"待删文件 {file_path.resolve()} 与受保护路径（{label}）{Path(os.path.realpath(prot))} 冲突"
+                )
+    if conflicts:
+        unique_conflicts = list(dict.fromkeys(conflicts))
+        raise Refused(cli_format('卸载删除目标与受保护路径或嵌套库存在冲突，已停止删除：\n{p0}', p0='\n'.join(f'- {c}' for c in unique_conflicts)))
+
+
+def plan_uninstall(paths: Paths, args) -> UninstallPlan:
+    """Build and verify the uninstall plan shared identically by preview and execution."""
+    if (paths.vault / ".obsidian").is_dir() or (paths.vault / ".evowiki-owner.json").exists():
+        check_vault(paths.vault, paths.main)
+    files: list[Path] = []
+    directories: list[Path] = []
+    notices: list[str] = []
     disable_plugin = False
-    marker = paths.plugin_dest / ".evowiki-install.json"
+    enabled_file: Path | None = None
+    marker = paths.plugin_dest / INSTALL_MARKER
+    pending = paths.plugin_dest / PENDING_INSTALL_MARKER
     if _owned_marker(marker, paths.main):
         owned = json.loads(marker.read_text(encoding="utf-8")).get("files", {})
         if isinstance(owned, dict) and all(not (paths.plugin_dest / f).exists() or digest(paths.plugin_dest / f) == owned.get(f) for f in PLUGIN_FILES):
             files.extend(p for f in PLUGIN_FILES if (p := paths.plugin_dest / f).is_file())
             files.append(marker)
+            if pending.is_file():
+                files.append(pending)
             enabled_file, plugins = enabled_plugins(paths)
             disable_plugin = "evowiki" in plugins
             if disable_plugin:
-                print(cli_format('修改：{p0}（仅从已启用插件中移除 evowiki，其余插件保留）', p0=enabled_file.resolve()))
+                notices.append(cli_format('修改：{p0}（仅从已启用插件中移除 evowiki，其余插件保留）', p0=enabled_file.resolve()))
         else:
-            print(cli_format('插件文件已被外部替换，保留插件文件、安装标记和启用状态：{p0}', p0=paths.plugin_dest))
+            notices.append(cli_format('插件文件已被外部替换，保留插件文件、安装标记和启用状态：{p0}', p0=paths.plugin_dest))
+    elif pending.exists() and _pending_matches_instance(pending, paths.main, paths.plugin_dest)[0]:
+        files.extend(p for f in PLUGIN_FILES if (p := paths.plugin_dest / f).is_file())
+        files.append(pending)
     elif paths.plugin_dest.exists():
-        print(cli_format('插件缺少本实例安装记录，保留：{p0}', p0=paths.plugin_dest))
+        notices.append(cli_format('插件缺少本实例安装记录，保留：{p0}', p0=paths.plugin_dest))
+
     files.extend(p for name in ("backend.cmd", "supervisor.cmd") if (p := paths.run / name).exists())
+    files.extend(p for p in paths.run.glob("EvoWiki-previous-*.exe") if p.is_file())
     if args.remove_runtime:
         directories.extend(p for p in (paths.main / ".venv", paths.plugin_src / "node_modules") if p.exists())
+
+    deleting_default_vault = False
     if args.delete_data:
-        if not args.confirm_delete_root or not _same_path(args.confirm_delete_root, paths.main):
+        confirm = getattr(args, "confirm_delete_root", None)
+        if not confirm or not _same_path(confirm, paths.main):
             raise Refused("删除数据必须同时提供 --confirm-delete-root 本实例的绝对仓库路径；先执行不带 --apply 的预览")
-        if dev_db.service_info(paths.data_dir) is not None:
+        if _db_service(paths.data_dir) is not None:
             raise Refused("数据库由 Windows 服务管理，可能被共用；拒绝删除集群，请由服务管理员单独备份和处理")
         if paths.data_dir.exists():
             if not _owned_marker(paths.data_dir / ".evowiki-owner.json", paths.main):
@@ -1268,16 +2018,29 @@ def cmd_uninstall(paths: Paths, args) -> int:
             if not _owned_marker(owned_vault / ".evowiki-owner.json", paths.main):
                 raise Refused("默认笔记库缺少本实例创建记录，拒绝删除")
             directories.append(owned_vault)
+            deleting_default_vault = _same_path(paths.vault, owned_vault)
         if paths.env.exists():
             files.append(paths.env)
-    for path in files:
-        # The only writable area outside the checkout is this vault's own plugin.
-        boundary = paths.vault if paths.plugin_dest in path.parents else paths.main
-        _bounded_path(path, boundary)
-    for path in directories:
-        _bounded_path(path, paths.main)
+
+    plan = UninstallPlan(
+        files=tuple(files),
+        directories=tuple(directories),
+        protected=tuple(_protected_paths(paths, deleting_default_vault=deleting_default_vault)),
+        disable_plugin=disable_plugin,
+        enabled_file=enabled_file,
+        notices=tuple(notices),
+    )
+    verify_uninstall_plan(paths, args, plan)
+    return plan
+
+
+def cmd_uninstall(paths: Paths, args) -> int:
+    """Preview is the default; preview and execution share one verified plan and re-verify before deletion."""
+    plan = plan_uninstall(paths, args)
+    for notice in plan.notices:
+        print(notice)
     print(cli_format('卸载实例：{p0}', p0=paths.main.resolve()))
-    for path in [*files, *directories]:
+    for path in [*plan.files, *plan.directories]:
         print(cli_format('删除：{p0}', p0=path.resolve()))
     print("保留：用户指定笔记库、插件 data.json、备份、最新遗忘账本、共享下载缓存；未选择删除时保留数据库、.env 和默认库")
     _autostart(paths, False)
@@ -1288,35 +2051,47 @@ def cmd_uninstall(paths: Paths, args) -> int:
     _stop_tray(paths)
     if args.remove_runtime:
         runtime = (paths.main / ".venv").resolve()
+        excluded = launcher_pids()
         for process in psutil.process_iter(["pid", "exe"]):
-            executable = process.info.get("exe")
-            if process.pid != os.getpid() and executable and runtime in Path(executable).resolve().parents:
+            try:
+                executable = process.info.get("exe")
+            except psutil.NoSuchProcess:
+                continue
+            if process.pid not in excluded and executable and runtime in Path(executable).resolve().parents:
                 raise Refused(cli_format('运行环境仍被进程 {p0} 使用；没有删除运行环境，请先从原入口停止后重试卸载', p0=process.pid))
+    # Re-verify the exact plan immediately before any destructive action.
+    verify_uninstall_plan(paths, args, plan)
     _autostart(paths, True)
-    if disable_plugin:
+    if plan.disable_plugin:
         set_plugin_enabled(paths, False)
-    for path in files:
-        path.unlink(missing_ok=True)
-    for path in directories:
+    for path in plan.files:
+        if path != paths.env:
+            path.unlink(missing_ok=True)
+    for path in plan.directories:
         if path != paths.main / ".venv":
+            verify_uninstall_plan(paths, args, plan)
             shutil.rmtree(_bounded_path(path, paths.main))
         else:
             print(cli_format('运行环境：等待控制命令退出后由独立启动器删除 {p0}', p0=path.resolve()))
+    if paths.env in plan.files:
+        paths.env.unlink(missing_ok=True)
     print("卸载完成；重新安装可继续使用保留的数据")
     return 0
 
 
 def cmd_status(paths: Paths, args) -> int:
     state = load_state(paths.state)
+    b = state.get("backend") or {}
+    if getattr(args, "vault", None) is None and backend_proc(state) is not None and b.get("vault"):
+        paths = Paths(paths.main, paths.root, Path(b["vault"]))
     info = dev_db._info(paths.data_dir)
     db_up = info is not None and info.is_running()
-    svc = dev_db.service_info(paths.data_dir)
+    svc = _db_service(paths.data_dir)
     how = (cli_format('（Windows 服务 {p0}，{p1}）', p0=svc['name'], p1=svc['status']) if svc is not None else
            "（本脚本启动）" if db_up and owned_process(state.get("db")) else "")
     print(cli_format('数据库：{p0}{p1}', p0=cli_format('运行中 127.0.0.1:{p0}', p0=info.port) if db_up else '没在运行', p1=how))
     print(cli_format('仓库：{p0}；配置：{p1}；数据库：{p2}', p0=paths.root.resolve(), p1=paths.env.resolve(), p2=paths.data_dir.resolve()))
     print(cli_format('笔记库：{p0}；运行日志：{p1}；迁移备份：{p2}', p0=paths.vault.resolve(), p1=paths.run.resolve(), p2=paths.backups.resolve()))
-    b = state.get("backend") or {}
     if backend_proc(state) is not None:
         print(cli_format('后端：运行中 http://127.0.0.1:{p0}（本脚本启动，pid {p1}，代码 {p2}）', p0=b['port'], p1=b['pid'], p2=b.get('head')))
     elif is_evowiki(args.port):
@@ -1351,19 +2126,18 @@ def main(argv: list[str] | None = None) -> int:
         with contextlib.suppress(AttributeError, ValueError):
             s.reconfigure(errors="replace")
     apply_system_proxy()
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == [ENV_EXEC]:
+        return run_with_env(Path(argv[1]), argv[2:])
     args = parse_launcher_args(argv)
     main_root = dev_db.main_checkout()
-    configured_vault = read_env(main_root / ".env").get("EVOWIKI_VAULT")
+    configured_vault = os.getenv("EVOWIKI_VAULT") or read_env(main_root / ".env").get("EVOWIKI_VAULT")
     vault = getattr(args, "vault", None) or configured_vault or default_vault(main_root)
     default_root = LIVE_ROOT if args.cmd == "supervise" else main_root
     vault = Path(vault)
     vault = vault if vault.is_absolute() else main_root / vault
     paths = Paths(main_root, (args.root or default_root).resolve(), vault)
     try:
-        if args.cmd in ("up", "preflight") and args.from_ == "live":
-            paths = prepare_live(paths, args)
-        elif args.cmd in ("up", "preflight") and args.resume:
-            raise Refused("--resume 只能和 --from live 一起用")
         if args.cmd == "supervise":
             if live_worktree_branch(paths.main, paths.root) != LIVE_BRANCH:
                 raise Refused(cli_format('{p0} 不是 {p1} 的工作树', p0=paths.root, p1=LIVE_BRANCH))
@@ -1371,8 +2145,15 @@ def main(argv: list[str] | None = None) -> int:
             if rc == RESTART_CODE and sys.platform != "win32":
                 os.execv(sys.executable, [sys.executable, *sys.argv])
             return rc
-        return {"up": cmd_up, "preflight": cmd_preflight, "down": cmd_down, "status": cmd_status,
-                "uninstall": cmd_uninstall}[args.cmd](paths, args)
+        if args.cmd == "status":
+            return cmd_status(paths, args)
+        with lifecycle_lock(paths.main):
+            if args.cmd in ("up", "preflight") and args.from_ == "live":
+                paths = prepare_live(paths, args)
+            elif args.cmd in ("up", "preflight") and args.resume:
+                raise Refused("--resume 只能和 --from live 一起用")
+            return {"up": cmd_up, "preflight": cmd_preflight, "down": cmd_down,
+                    "uninstall": cmd_uninstall}[args.cmd](paths, args)
     except Refused as exc:
         print(cli_format('失败：{p0}', p0=exc), file=sys.stderr, flush=True)
         return 1

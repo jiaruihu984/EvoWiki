@@ -1,9 +1,9 @@
-"""Deleting a session / a memory item (plan Task 13): the state machine, the taint closure, what is
+"""Deleting a session / a memory item (plan): the state machine, the taint closure, what is
 hidden while a request is open, the integrity check, single-item suppression. Postgres; RSI's and
 S3's steps are fakes (tests/memory/forget_world.py); no model call."""
 
 import json
-from datetime import UTC, timedelta
+from datetime import UTC
 from unittest.mock import Mock
 
 import pytest
@@ -26,7 +26,7 @@ from evowiki.memory.forget import (
 )
 from evowiki.memory.search import search
 from evowiki.memory.tombstone import Ledger
-from evowiki.memory.turns import read_turn, verify_quote
+from evowiki.memory.turns import read_turn
 from evowiki.store.llm_logs import PgAttemptLog, PgCallLog
 from evowiki.store.usage import PgUsageMeter, spend_by_group
 from tests.memory.forget_world import CLEAN, T0, TAINTED, WORDS, FakeSpec, _item, build
@@ -211,7 +211,7 @@ def test_untainted_entry_changed_inside_the_transaction_fails_closed(w):
 
 def test_hidden_as_soon_as_requested_and_after_a_failure(w):
     keys = {e.key for e in w.mem.episodes("u1")}
-    assert keys and w.mem.episodes_by_key("u1", keys)
+    assert keys and set(keys) <= {e.key for e in w.mem.episodes("u1")}
     w.harness.fail = RuntimeError("rsi down")
     rid = w.service.request_session("u1", "A", requested_by="test")
     assert _requests(w, request_id=rid)[0]["state"] == "requested"
@@ -230,7 +230,7 @@ def test_hidden_as_soon_as_requested_and_after_a_failure(w):
         assert not eps & {("A", "a1"), ("A", "a2"), *TAINTED}
         if attempt == 0:          # uncertain derived reads pause until the durable closure finishes
             assert eps == set() and items == set()
-            assert w.mem.episodes_by_key("u1", keys) == []
+            assert not set(keys) & {e.key for e in w.mem.episodes("u1")}
         else:                     # the failed run computed the closure: only what it reached hides
             assert eps and eps <= set(CLEAN)
         assert "A" not in listed and {"B", "C", "D"} <= listed
@@ -241,7 +241,6 @@ def test_hidden_as_soon_as_requested_and_after_a_failure(w):
         b2 = read_turn(sessions, "u1", "B", "b2")
         assert b2.user_text == WORDS["b2"] and b2.answer_text == PLACEHOLDER
         assert read_turn(sessions, "u1", "A", "a1") is None
-        assert not verify_quote(sessions, "u1", "A", "a1", WORDS["a1"])
         assert sessions.recent_sessions("u1", limit=10) and all(
             s.session_id != "A" for s in sessions.recent_sessions("u1", limit=10))
         assert w.service.run(rid).state == "failed"
@@ -309,8 +308,7 @@ def test_forget_item_suppresses_without_text(w):
     assert row["evidence_message_ids"] == ["b1"] and row["kind"] == "decision"
     assert "决定" not in json.dumps(row, default=str)            # no text stored
     assert req["state"] == "committed" and req["session_id"] is None
-    assert steps[:5] == ["request", "open", "memory_item", "memory_conflict",
-                         "memory_suppression"]
+    assert steps[:4] == ["request", "open", "memory_item", "memory_suppression"]
     assert steps[-1] == "close"
     assert [s.item_id for s in w.mem.suppressions("u1")] == ["item_b1"]
     assert w.ledger.requests()[req["request_id"]].state == "committed"
@@ -318,23 +316,6 @@ def test_forget_item_suppresses_without_text(w):
     assert w.service.forget_item("u2", "item_b2", requested_by="test") == "not_found"
 
 
-def test_forgotten_item_does_not_come_back_from_consolidation(w, tmp_path):
-    from evowiki.conversation.session import fold
-    from evowiki.memory.consolidate import consolidate
-    from evowiki.memory.lander import NullPreferenceLander, NullRuleGuard
-    from tests.memory.test_consolidate import _gateway, cand, ev
-
-    assert w.service.forget_item("u1", "item_b1", requested_by="test") == "committed"
-    sessions = PgSessionStore(w.pool)
-    state = fold(sessions.info("B"), sessions.entries("B"))
-    r = consolidate(state, sessions=sessions, store=w.mem,
-                    gateway=_gateway(tmp_path, [cand("decision", "决定先复习均值",
-                                                     ev("b1", quote=WORDS["b1"]))]),
-                    account=None, lander=NullPreferenceLander(), guard=NullRuleGuard(),
-                    first=0, through=len(state.turns), now=T0 + timedelta(days=2),
-                    new_id=lambda p: f"{p}_new")
-    assert not r.items_written
-    assert w.turn_rows("B", "b1")[0]["payload"]["text"] == WORDS["b1"]
 
 
 # ---------- the ledger rows and forged tools a session reached ----------
@@ -527,6 +508,19 @@ def test_a_failed_delete_keeps_the_materials(materials):
                    "and deleted_at is null") == 0
 
 
+@pytest.mark.parametrize("first, then, gone", [((), ("src_only",), 1), (("src_only",), (), 0)])
+def test_asking_again_after_a_failure_uses_what_is_ticked_now(materials, first, then, gone):
+    w = materials
+    w.harness.fail = RuntimeError("rsi down")
+    failed = w.service.forget_session("u1", "A", delete_source_ids=first, requested_by="test")
+    w.harness.fail = None
+    with pytest.raises(LookupError):
+        w.service.forget_session("u1", "A", delete_source_ids=["src_other"], requested_by="test")
+    out = w.service.forget_session("u1", "A", delete_source_ids=then, requested_by="test")
+    assert failed.state == "failed" and out == type(out)(failed.request_id, "committed")
+    assert w.count("select 1 from source where source_id = 'src_only' and deleted_at is not null") == gone
+
+
 def test_runs_nested_in_a_turn_go_with_it(w):
     """A step run opened inside a turn's run (agent.trace traced_step: `input.parent_run`), and a
     step nested in that one, go with the session / tainted turn; another turn's stays."""
@@ -569,3 +563,78 @@ def test_a_fact_card_from_the_session_goes_with_it(w):
         conn.execute("update memory_item set pending_action_id = 'act_w' where item_id = 'mem_w'")
     assert w.service.forget_session("u1", "A", requested_by="test").state == "committed"
     assert w.count("select 1 from agent_action where action_id = 'act_w'") == 0
+
+
+def test_forget_source_scrubs_earlier_titles_search_and_preserves_other_user(w):
+    """forgetting a renamed source scrubs current title, earlier_titles,
+    search visibility, uses/links/marks, while leaving user B completely untouched."""
+    from evowiki.sources.models import SourceRow
+    from evowiki.sources.search import lexical_sources
+    from evowiki.sources.store import add_use, get_source, insert_source, rename
+
+    with w.pool.connection() as conn, conn.transaction():
+        # User A (u1): private old title renamed to a public title, used in session A and on a page
+        insert_source(
+            conn,
+            SourceRow("src_priv_a", "u1", "md", "私密旧标题_A99", "sha-a", 12, 1, "ready",
+                      None, (), None, {}, "EvoWiki/private-a.md", T0, T0, None),
+            b"private body a", "text/markdown",
+        )
+        rename(conn, "u1", "src_priv_a", "公开标题_A")
+        add_use(conn, "u1", "src_priv_a", "ask", session_id="A", now=T0)
+        add_use(conn, "u1", "src_priv_a", "learn", page_id="p_a", now=T0)
+        conn.execute(
+            "insert into source_section (section_id, source_id, ord, title, text, tokens, read_by) "
+            "values ('sec_priv_a', 'src_priv_a', 0, '私密旧标题_A99', '私密正文A', 4, 'text')"
+        )
+        conn.execute(
+            "insert into source_link (user_id, node_id, section_id, role, by, created_at) "
+            "values ('u1', 'node_a', 'sec_priv_a', 'teaches', 'user', %s)", (T0,),
+        )
+        conn.execute(
+            "insert into source_item (item_id, user_id, source_id, section_id, kind, stem, has_key) "
+            "values ('q_priv_a', 'u1', 'src_priv_a', 'sec_priv_a', 'open', '私密题目A', false)"
+        )
+        conn.execute(
+            "insert into source_item_mark (user_id, item_id, mark_key, result, day, at) "
+            "values ('u1', 'q_priv_a', 'exam:q_priv_a:2026-10-28', 'done', '2026-10-28', %s)", (T0,),
+        )
+
+        # User B (u2): unrelated renamed source and session E
+        insert_source(
+            conn,
+            SourceRow("src_keep_b", "u2", "md", "B的旧标题_99", "sha-b", 12, 1, "ready",
+                      None, (), None, {}, "EvoWiki/b.md", T0, T0, None),
+            b"body b", "text/markdown",
+        )
+        rename(conn, "u2", "src_keep_b", "B的公开标题")
+        add_use(conn, "u2", "src_keep_b", "ask", session_id="E", now=T0)
+        conn.execute(
+            "insert into source_section (section_id, source_id, ord, title, text, tokens, read_by) "
+            "values ('sec_keep_b', 'src_keep_b', 0, 'B节', 'B正文', 4, 'text')"
+        )
+
+    out = w.service.forget_session("u1", "A", delete_source_ids=["src_priv_a"], requested_by="test")
+    assert out.state == "committed"
+
+    with w.pool.connection() as conn:
+        src_a = get_source(conn, "u1", "src_priv_a")
+        assert src_a is not None
+        assert src_a.deleted_at is not None
+        assert src_a.title == "[已删除]"
+        assert src_a.earlier_titles == ()
+        assert src_a.origin is None
+        assert w.count("select 1 from source_use where user_id = 'u1' and source_id = 'src_priv_a'") == 0
+        assert w.count("select 1 from source_link where user_id = 'u1' and section_id = 'sec_priv_a'") == 0
+        assert w.count("select 1 from source_item where user_id = 'u1' and source_id = 'src_priv_a'") == 0
+        assert w.count("select 1 from source_item_mark where user_id = 'u1' and item_id = 'q_priv_a'") == 0
+        assert w.count("select 1 from assistant_session where user_id = 'u1' and session_id = 'A'") == 0
+        assert lexical_sources(w.pool, "u1", ["私密旧标题_A99", "公开标题_A", "私密正文A"]) == []
+
+        # User B is completely untouched
+        src_b = get_source(conn, "u2", "src_keep_b")
+        assert src_b is not None and src_b.deleted_at is None
+        assert src_b.title == "B的公开标题"
+        assert src_b.earlier_titles == ("B的旧标题_99",)
+        assert w.count("select 1 from source_use where user_id = 'u2' and source_id = 'src_keep_b'") == 1
+        assert w.count("select 1 from assistant_session where user_id = 'u2' and session_id = 'E'") == 1

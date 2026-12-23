@@ -9,15 +9,15 @@
 :root{
   --bg:var(--evowiki-bg,#ffffff);--bg-1:var(--evowiki-bg-1,#f6f6f7);--bg-2:var(--evowiki-bg-2,#ececef);
   --line:var(--evowiki-line,#d9d9de);--tx:var(--evowiki-tx,#1f1f24);--tx-2:var(--evowiki-tx-2,#55555e);
-  --tx-3:var(--evowiki-tx-3,#76767f);--accent:var(--evowiki-accent,#6b4fd6);--accent-tx:#ffffff;
-  --accent-soft:var(--evowiki-accent-soft,#eeeafc);--good:#22804d;--warn:#a66a00;--bad:#c23b2e;
+  --tx-3:var(--evowiki-tx-3,#76767f);--accent:var(--evowiki-accent,#6b4fd6);--accent-tx:var(--evowiki-accent-tx,#ffffff);
+  --accent-soft:var(--evowiki-accent-soft,#eeeafc);--good:var(--evowiki-good,#22804d);--warn:var(--evowiki-warn,#a66a00);--bad:var(--evowiki-bad,#c23b2e);
   --font:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-  --mono:ui-monospace,"Cascadia Code",Consolas,monospace;color-scheme:light dark}
+  --mono:ui-monospace,"Cascadia Code",Consolas,monospace;color-scheme:var(--evowiki-scheme,light dark)}
 @media (prefers-color-scheme:dark){:root{
   --bg:var(--evowiki-bg,#1e1e21);--bg-1:var(--evowiki-bg-1,#26262a);--bg-2:var(--evowiki-bg-2,#313136);
   --line:var(--evowiki-line,#3d3d44);--tx:var(--evowiki-tx,#e6e6ea);--tx-2:var(--evowiki-tx-2,#b0b0b8);
-  --tx-3:var(--evowiki-tx-3,#8c8c95);--accent:var(--evowiki-accent,#a48ff2);--accent-tx:#17141f;
-  --accent-soft:var(--evowiki-accent-soft,#2f2945);--good:#5cc98a;--warn:#e0a43a;--bad:#f0786b}}
+  --tx-3:var(--evowiki-tx-3,#8c8c95);--accent:var(--evowiki-accent,#a48ff2);--accent-tx:var(--evowiki-accent-tx,#17141f);
+  --accent-soft:var(--evowiki-accent-soft,#2f2945);--good:var(--evowiki-good,#5cc98a);--warn:var(--evowiki-warn,#e0a43a);--bad:var(--evowiki-bad,#f0786b)}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 var(--font)}
@@ -52,6 +52,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 /* ---- component ---- */
+.back{font-size:12.5px;min-height:28px;padding:2px 8px}
 h2{font-size:14px;line-height:1.4;margin:0;font-weight:650}
 .lb{font-size:13px;color:var(--tx-2);margin:0 0 6px}
 .pool{display:flex;flex-wrap:wrap;gap:8px;min-height:44px;padding:6px;border:1px dashed transparent;border-radius:10px;margin-bottom:14px}
@@ -127,7 +128,7 @@ function render(){
   EvoWikiLocale.prop($('targets'),"innerHTML",()=>T.map((t,k)=>{
     const here=I.map((_,i)=>i).filter(i=>place[i]===k);
     const rows=here.map(i=>{const f=fb[i];const s=f?(f.ok?'ok':'bad'):'';
-      return `<div class="it"><div class="it-top">${chip(i,s)}${f?`<span class="st ${s}">${ICON[s]}${WORD[s]}</span>`:''}</div>${f?`<p class="fb">${esc(f.text)}</p>`:''}</div>`}).join('');
+      return `<div class="it"><div class="it-top">${chip(i,s)}${f?`<span class="st ${s}">${ICON[s]}${WORD[s]}</span>`:''}<button type="button" class="back" data-unplace="${i}" data-probe="back-${i}">${ewt("放回")}</button></div>${f?`<p class="fb">${esc(f.text)}</p>`:''}</div>`}).join('');
     return  ewt("<section class=\"tg\" data-t=\"{0}\" aria-label=\"{1}\"><div class=\"tg-h\"><h2>{2}</h2>{3}</div>\n      <button type=\"button\" class=\"put\" data-probe=\"cat-{4}\" data-put=\"{5}\" aria-label=\"{6}{7}\">{8}</button>{9}</section>", [k,esc(t.label),esc(t.label),t.hint?`<span class="muted">${esc(t.hint)}</span>`:'',k,k,match? ewt("把选中的项目配给"): ewt("把选中的项目放入"),q(esc(t.label)),match? ewt("配到这里"): ewt("放入这一类"),rows])}).join(''));
   const placed=Object.keys(place).length,right=I.filter((it,i)=>place[i]===it.a).length;
   EvoWikiLocale.prop($('cnt'),"textContent",()=> ewt("已放 {0}/{1}，正确 {2}", [placed,I.length,right]));
@@ -143,10 +144,12 @@ function put(i,k){
 }
 function unplace(i){delete place[i];delete fb[i];sel=null;msg= ewt("{0}回到了待放区。", [q(I[i].label)]);render()}
 document.addEventListener('click',e=>{
-  const c=e.target.closest('[data-item]'),p=e.target.closest('[data-put]');
+  const c=e.target.closest('[data-item]'),p=e.target.closest('[data-put]'),u=e.target.closest('[data-unplace]');
+  if(u){unplace(+u.dataset.unplace);return}
   if(c){const i=+c.dataset.item;sel=sel===i?null:i;msg=sel==null? ewt("取消了选择。"): ewt("已选{0}。再点{1}下面的按钮，或把它拖过去。", [q(I[i].label),match? ewt("一个配对对象"): ewt("一类")]);render()}
   else if(p){if(sel==null){msg= ewt("先点选一个项目，再选放到哪里。");render()}else put(sel,+p.dataset.put)}
 });
+document.addEventListener('keydown',e=>{const c=e.target.closest&&e.target.closest('[data-item]');if(c&&(e.key==='Delete'||e.key==='Backspace')&&place[+c.dataset.item]!=null){e.preventDefault();unplace(+c.dataset.item)}});
 document.addEventListener('dragstart',e=>{const c=e.target.closest&&e.target.closest('[data-item]');if(!c)return;drag=+c.dataset.item;e.dataTransfer.setData('text/plain',EvoWikiLocale.string(drag));e.dataTransfer.effectAllowed='move'});
 document.addEventListener('dragover',e=>{if(drag==null)return;const t=e.target.closest&&e.target.closest('.tg,#pool');if(t){e.preventDefault();t.classList.add('over')}});
 document.addEventListener('dragleave',e=>{const t=e.target.closest&&e.target.closest('.tg,#pool');if(t)t.classList.remove('over')});

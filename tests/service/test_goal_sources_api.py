@@ -1,5 +1,5 @@
 """A goal from attached materials as the chat makes it (S1, then 确认: tests.service.conftest
-.chat_goal; materials plan task 5, S1 2026-10-28): the material's table of contents goes to S1, a
+.chat_goal; materials plan task 5, S1): the material's table of contents goes to S1, a
 use row (source_use) and the blocks' section links (source_link, by blocks) are written; a
 material still being read, failed, split only by pages, missing or another user's is refused
 (GoalSourceError) before any LLM call. Materials are markdown files imported inline; scripted LLM
@@ -75,7 +75,7 @@ def test_learn_from_a_material_writes_links_and_a_use(wiki):
         links = store.links_for_sources(conn, "u1", [sid])
         uses = store.uses_of(conn, "u1", sid)
         assert store.links_for_sources(conn, "u2", [sid]) == []
-    # stage 3: the blocks' sections are linked (by "blocks"); the goal's own use is on the map
+    # the blocks' sections are linked (by "blocks"); the goal's own use is on the map
     assert out.map is not None and s.calls("goals.intake") == 1
     ids = [n.id for n in out.map.nodes]
     assert [(x.node_id, x.role, x.by) for x in links] == [
@@ -85,7 +85,7 @@ def test_learn_from_a_material_writes_links_and_a_use(wiki):
 
 
 def test_entering_a_block_writes_its_parts_links_by_enter(wiki):
-    """Stage 3: entering a block passes the TOC trimmed to its linked sections and writes the
+    """entering a block passes the TOC trimmed to its linked sections and writes the
     parts' links in the split's commit."""
     client, s, svc = wiki
     sid = add_source(client)
@@ -209,7 +209,7 @@ def add_attachment(client, text=BOOK, title="线性代数讲义", uid="u1") -> s
 
 
 def test_a_goal_from_a_chat_attachment_starts_its_full_import_after_the_commit(wiki):
-    """apply_use's rule (phase 2): the first learning use of an ask-only material starts the
+    """apply_use's rule: the first learning use of an ask-only material starts the
     full import; the goal's use is that use."""
     client, s, svc = wiki
     sid = add_attachment(client)
@@ -223,7 +223,7 @@ def test_a_goal_from_a_chat_attachment_starts_its_full_import_after_the_commit(w
         links = store.links_for_sources(conn, "u1", [sid])
     assert row.run_gen == 1 and row.progress["end"] == "done" and row.progress["mode"] == "full"
     assert sorted(u["use"] for u in uses) == ["ask", "learn"]
-    assert {x.by for x in links} == {"blocks"}     # stage 3: the blocks' section links
+    assert {x.by for x in links} == {"blocks"}     # the blocks' section links
     # a second goal from it: the full import is done, nothing starts again
     s.push("goals.intake", LEARN)
     assert make(client, "", [sid], use="follow").map is not None

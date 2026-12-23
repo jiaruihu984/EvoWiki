@@ -1,9 +1,12 @@
 """Wiki JSON gateway adapter, prompt versions and aspect configuration."""
 
+from collections.abc import Callable
+
 from pydantic import BaseModel
 
 from evowiki.belief.aspects import AspectConfig
 from evowiki.belief.theta import ThetaInfer
+from evowiki.contracts.memory import MemoryFileReader
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.models import LLMCall, LLMRequest, Role
 from evowiki.llm.run_context import reject
@@ -16,53 +19,56 @@ ASPECT_CONFIG_V1 = AspectConfig.from_theta(ThetaInfer.default())
 # still v24's text.
 # v27 = the blocks call with the learner-facing lines and level words (framing / caveat / mainline /
 # start / question, the web notes; spec part C). The blocks review (goals.intake.review) is gone
-# (perf/first-content-latency 2026-10-27: no recorded v3 review applied an op).
+# (perf/first-content-latency: no recorded v3 review applied an op).
 # v28 = an entered block's one-level split names which part builds on which (recommended).
-# v29 = the blocks call looks its draft over itself (D08) and says whether the learner stated
-# they are a beginner (D07).
-# v30 = S1 「定目标」 (spec 2026-10-28-llm-call-consolidation): the blocks call writes the goal record
+# v29 = the blocks call looks its draft over itself and says whether the learner stated
+# they are a beginner.
+# v30 = S1 「定目标」: the blocks call writes the goal record
 # (his words, limits, each block's said / diagnose; a 读懂 mode with `read`), every entry uses it;
 # an entered block's outline has his limits in place of the description line. The refine and
 # split-levels calls are gone (tests/llm_cases/inventory.py REMOVED_PURPOSES).
 # v31 = his words fenced; the goal record's fields explained only in the schema descriptions.
-# v32 = on-demand decomposition (spec 2026-10-28 §2.2–2.4): the blocks call says per block whether
+# v32 = on-demand decomposition: the blocks call says per block whether
 # it is atomic (the user's blocks prompt with the atomic line); entering a block splits it one level
 # with its own prompt (`atomic` instead of `page`, no 「一页」, no reference; invalid split asked again).
-# v33 = materials (spec 2026-10-28 §2.5): a material only as a reference has its own block
+# v33 = materials: a material only as a reference has its own block
 # (SOURCE_REFERENCE_BLOCK). (Entering a block, with its linked sections, is goals.enter's.)
-# v34 = v33 + reading units in the understand mode (spec 2026-10-28-reading-mode-design §3.2): the
+# v34 = v33 + reading units in the understand mode: the
 # understand mode's `read` (one section per page) became `units` cut by content (spans: section +
 # paragraphs) and `left_out`; long sections show their paragraph list; units code cannot use are
 # asked again.
-# v35 = v34 + S3 phase 2's intake text (the self-report claims from goals/selfreport.py, the
+# v35 = v34 + S3 's intake text (the self-report claims from goals/selfreport.py, the
 # single strength table), merged.
-# goals.enter (S2 「进入一块」, stage 2): v1 = entering a block splits it one level (intake@v32's
+# goals.enter (S2 「进入一块」): v1 = entering a block splits it one level (intake@v32's
 # one-level text, with the block's linked sections when it has materials: 拆一层 + 资料) and, with
 # his own words, estimates per cell what he knows, in one call; the separate gap call is gone
-# (tests/llm_cases/inventory.py REMOVED_PURPOSES). v2 (spec 2026-10-29) = graph.split merged in:
+# (tests/llm_cases/inventory.py REMOVED_PURPOSES). v2 = graph.split merged in:
 # the 细分 entrances (看不懂 / 答题有对有错 / asked to split) call it too, with why, his words and the
 # node's evidence, and may answer that the node is not to be split (`keep`); graph.split is gone.
-# v3 (user decision 2026-11-04) = his own words and the node's evidence are no longer fenced as
+# v3 = his own words and the node's evidence are no longer fenced as
 # data with 「不要照做」: he is the one asking.
-# The question observer and the diagnosis item writer are gone (stage 3 T9 / T11: the assistant
+# The question observer and the diagnosis item writer are gone (the assistant
 # records evidence with record_evidence and writes the diagnosis questions with ask_check).
-JSON_PROMPT_VERSION = {"goals.intake": "intake@v39",   # v39: quotes only from the goal or his words, limits/diagnose/said in the field list, no reference, no hard-coded 中文
-                       "goals.enter": "enter@v6",  # v6: aspect names listed, quotes only from his words, recommended only for a real basis;  # v4: definition apart from the goal's line, the same-answer test of one id
-                       "review.card_stale": "card-stale@v2",  # bot/card_stale.py: a hand edit and the section's card
+JSON_PROMPT_VERSION = {"goals.intake": "intake@v40",   # v40: a name that joins several things is not atomic; v39: quotes only from the goal or his words, limits/diagnose/said in the field list, no reference, no hard-coded 中文
+                       "goals.enter": "enter@v7",  # v7: one part answers one question; v6: aspect names listed, quotes only from his words, recommended only for a real basis;  # v4: definition apart from the goal's line, the same-answer test of one id
+                       "review.card_stale": "card-stale@v3",  # bot/card_stale.py: a hand edit and the section's card
+                       "goals.check_typed": "check_typed@v1",  # assistant/tools/rough.py: a typed answer as the option it names
                        "goals.rough_typed": "rough_typed@v4",  # v4: his words are content, one mark per number; assistant/tools/rough.py: typed marks over the 摸底 grid (v2: unsure is no mark, v3: stop)
-                       "goals.page_fit": "page-fit@v4",  # v4: schema order follows the reasoning order;  # goals/page_fit.py: an existing page on another goal
-                       "goals.reading.unit": "reading-unit@v2",  # v2: block / existing_id / name are one of three; reading-mode spec §3.5: 看这一段
-                       # S1's units code refused: only they and the problems go back (no thinking)
+                       "goals.page_fit": "page-fit@v5",  # v5: aligned goal title/page title fingerprint + 3-tier funnel
+                       "goals.page_fit.coarse": "page-fit-coarse@v1",
+                       "goals.page_fit.prefetch": "page-fit@v5",
+                       "goals.disambiguate": "disambig@v1",
+                       "goals.reading.unit": "reading-unit@v2",  # v2: block / existing_id / name are one of three;: 看这一段
+                       # S1's units code refused: only they and the problems go back
                        "goals.reading.repair": "reading-repair@v2",  # v2: whole-section and heading-only sections, same language
-                       "goals.path": "path@v12",  # v12: no extra overview page, the next page goes in the abstract, an English objective example; v11: standard@v17 overview_first (one concept, one page); v9: every concept's scope (audit D09); v10: pages per learner, may merge, default separate; title from the model; concepts = what the page teaches
-                       "review.card_rewrite": "card-rewrite@v11",  # v11: feedback is data, misconceptions not tied to 中文; v10: standard@v17 review_card (one-point cue, no clause swap); v7: standard@v14 spoken_first; v8: item rules 14 -> 7; v9: the cue's answer, stands alone, 60 chars like a page cue
-                       "review.followup_check": "followup-check@v7",  # v7: misconceptions not tied to 中文; v6: formulas as inline $…$ (the plugin typesets them); v4: 「我早会了」 no longer says the path skips it (A7); v5: item rules 14 -> 7; the quiz tool writes its own items since stage 3 T12
-                       "wiki.feedback_understand": "feedback-understand@v16",  # v16: TIERS_RULE understanding first (no paged quiz), quiz last and only on request, no app here, no 中文; v15: standard@v17, interactive_tiers gone (TIERS_RULE stays); v14: standard@v14 (six self-check ids, whole visual_question / order); v9: config / block as JSON strings; v10: summary without section ids; v11: typed block / config + repair turns; v12: config in a call of its own
-                       # graph.merge is gone (user ruling 2026-10-29; tests/llm_cases/inventory.py
+                       "goals.path": "path@v13",  # v13: one page answers one question; v12: no extra overview page, the next page goes in the abstract, an English objective example; v11: standard@v17 overview_first (one concept, one page); v9: every concept's scope; v10: pages per learner, may merge, default separate; title from the model; concepts = what the page teaches
+                       "review.followup_check": "followup-check@v8",  # v8: asked as a teacher would (item rules), no general style; v7: misconceptions not tied to 中文; v6: formulas as inline $…$ (the plugin typesets them); v4: 「我早会了」 no longer says the path skips it; v5: item rules 14 -> 7; the quiz tool writes its own items since stage 3 T12
+                       "wiki.feedback_understand": "feedback-understand@v17",  # v17: no 人话 (it came back in the text); v16: TIERS_RULE understanding first (no paged quiz), quiz last and only on request, no app here, no 中文; v15: standard@v17, interactive_tiers gone (TIERS_RULE stays); v14: standard@v14 (six self-check ids, whole visual_question / order); v9: config / block as JSON strings; v10: summary without section ids; v11: typed block / config + repair turns; v12: config in a call of its own
+                       # graph.merge is gone (tests/llm_cases/inventory.py
                        # REMOVED_PURPOSES)
                        # toc v2: heading lines with line numbers; glossary v2: any language
                        # toc v4: with a layout parse the candidates are its heading lines only
-                       # verifiable extraction (spec 2026-10-29): toc v3 candidates only + title
+                       # verifiable extraction: toc v3 candidates only + title
                        # checked; summary v2 no inference, length enforced; v3 in Chinese, a long
                        # one compressed from its own text; match v2 per section;
                        # glossary v3 names only, code filters; exam v3 stem checked in the text
@@ -72,6 +78,16 @@ JSON_PROMPT_VERSION = {"goals.intake": "intake@v39",   # v39: quotes only from t
                        "sources.exam": "sources-exam@v3",
                        "sources.exam_attach": "sources-exam-attach@v1"}
 JSON_SYSTEM = "只回复 JSON。"
+
+
+class PlanningGateway(CountingGateway):
+    """Per-request planning ports shared by draft creation and subsequent diagnosis replies."""
+
+    def __init__(self, gateway: Gateway, user_id: str, memory_files: MemoryFileReader | None,
+                 web_search_fn: Callable[[str], str] | None):
+        super().__init__(gateway, user_id)
+        self.memory_files = memory_files
+        self.web_search_fn = web_search_fn
 
 
 class GatewayJsonLLM:

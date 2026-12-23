@@ -39,6 +39,22 @@ def test_review_day_and_followup_sequences():
             self.page_checked = False
             self.followed = False
             self.followups = {}
+            self.right = set()          # (local day, page_round, mode) answered right: no repeat
+
+        def _day(self):
+            return self.now.astimezone(ZoneInfo("Asia/Shanghai")).date()
+
+        def _grade(self, body, mode, positive):
+            key = (self._day(), body.page_round, mode)
+            if positive and key in self.right:      # T-15: a repeat right answer farms evidence
+                with pytest.raises(WikiConflict):
+                    grade_review(self.repo, None, "u1", body, now=self.now, new_id=self.ids)
+                return False
+            grade_review(self.repo, None, "u1", body, now=self.now, new_id=self.ids)
+            if positive:
+                self.right.add(key)
+            self.answers.append((self.now, body.page_round, mode))
+            return True
 
         @rule(hours=st.sampled_from([0, 1, 8, 24, 48]))
         def time_passes(self, hours):
@@ -54,21 +70,20 @@ def test_review_day_and_followup_sequences():
         @rule(grade=st.sampled_from(["recalled", "fuzzy", "forgot"]), page_round=st.booleans(), both=st.booleans())
         def self_grade(self, grade, page_round, both):
             coverage[grade] += 1
-            grade_review(self.repo, None, "u1", ReviewGradeIn(
+            self._grade(ReviewGradeIn(
                 cell="c1.interpret", cells=["c1.procedure"] if both else [], grade=grade,
-                page_id=self.pid, section_id="s2", page_round=page_round), now=self.now, new_id=self.ids)
-            self.answers.append((self.now, page_round, "cue"))
+                page_id=self.pid, section_id="s2", page_round=page_round), "cue",
+                grade == "recalled")
 
         @rule(correct=st.booleans(), page_round=st.booleans())
         def check_grade(self, correct, page_round):
             coverage["check"] += 1
             item = self.repo.load("u1").state.pages[self.pid].page.outline.sections[3].check
             choice = item.answer if correct else (item.answer + 1) % len(item.options)
-            grade_review(self.repo, None, "u1", ReviewGradeIn(
-                cell="c1.interpret", choice=choice, page_id=self.pid, section_id="s4",
-                page_round=page_round), now=self.now, new_id=self.ids)
-            self.answers.append((self.now, page_round, "check"))
-            self.wrong, self.followed = not correct, False
+            if self._grade(ReviewGradeIn(
+                    cell="c1.interpret", choice=choice, page_id=self.pid, section_id="s4",
+                    page_round=page_round), "check", correct):
+                self.wrong, self.followed = not correct, False
 
         @rule()
         def wrong_page_check(self):

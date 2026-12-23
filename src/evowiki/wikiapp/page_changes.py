@@ -7,6 +7,9 @@ from evowiki.store.wiki import last_wiki_seq
 from evowiki.wikiapp.wiki_schemas import PageChangesOut
 
 PAGE_LIMIT = 500
+# UsageAdded already replays on older stores. These two actions carry the source ID in text.
+SOURCE_RENAMED = "重命名资料"
+SOURCE_DELETED = "删除资料"
 # Page snapshots cover body, title and folder, including feedback, hand edits and their undos.
 # Trash/restore names several pages. A graph save can change the parent used in clashing filenames.
 NOTE_EVENTS = {"page_saved", "feedback_applied", "hand_edited", "pages_trashed", "graph_saved"}
@@ -14,7 +17,7 @@ NOTE_EVENTS = {"page_saved", "feedback_applied", "hand_edited", "pages_trashed",
 NON_NOTE_EVENTS = {
     "wiki_started", "language_set", "concepts_named", "draft_created", "draft_closed",
     "probe_answered", "rough_marked", "page_fit_saved", "goal_map_saved", "reading_saved",
-    "hand_edit_undone", "feedback_undone", "page_opened", "usage_added", "guideline_added",
+    "hand_edit_undone", "feedback_undone", "page_opened", "guideline_added",
     "guideline_removed", "guideline_proposed", "guideline_proposal_closed",
     "guideline_proposal_rejected", "path_saved", "review_settings_set", "refine_settings_set",
     "teaching_spec_saved", "rule_decided", "pages_stale_set", "page_rewrite_failed",
@@ -53,8 +56,9 @@ def page_changes(conn: psycopg.Connection, uid: str, since: int) -> PageChangesO
     seq = last_wiki_seq(conn, uid)
     start = since if since <= seq else 0
     if start == seq:
-        return PageChangesOut(seq=seq, pages=[], truncated=False)
+        return PageChangesOut(seq=seq, pages=[], truncated=since > seq)
     pages: set[str] = set()
+    source_ids: set[str] = set()
     parents: dict[str, str] | None = None
     moved_nodes: set[str] = set()
     # From zero, every extant page is already covered by its creation event.
@@ -64,6 +68,7 @@ def page_changes(conn: psycopg.Connection, uid: str, since: int) -> PageChangesO
     with conn.cursor(name="note_changes") as cur:
         cur.execute("""
             select type, case type
+                when 'usage_added' then payload #> '{record,text}'
                 when 'page_saved' then payload #> '{record,page_id}'
                 when 'pages_trashed' then payload->'page_ids'
                 when 'feedback_applied' then payload->'page_id'
@@ -71,11 +76,14 @@ def page_changes(conn: psycopg.Connection, uid: str, since: int) -> PageChangesO
                 when 'graph_saved' then payload->'graph'
                 else payload end as ids
             from wiki_event where user_id = %s and seq > %s and seq <= %s
+              and (type <> 'usage_added' or payload #>> '{record,action}' = any(%s))
               and not (type = any(%s)) order by seq
-            """, (uid, start, seq, list(ignored)))
+            """, (uid, start, seq, [SOURCE_RENAMED, SOURCE_DELETED], list(ignored)))
         for row in cur:
             typ, ids = row["type"], row["ids"]
-            if typ == "graph_saved":
+            if typ == "usage_added":
+                source_ids.add(ids)
+            elif typ == "graph_saved":
                 if parents is None:
                     prev = fetch_one(conn, "select payload->'graph' as graph from wiki_event "
                                      "where user_id = %s and type = 'graph_saved' and seq <= %s "
@@ -94,6 +102,17 @@ def page_changes(conn: psycopg.Connection, uid: str, since: int) -> PageChangesO
             if len(pages) > PAGE_LIMIT:
                 break
 
+    if source_ids and len(pages) <= PAGE_LIMIT:
+        rows = fetch_all(conn, """
+            select pid from (
+                select distinct on (payload #>> '{record,page_id}')
+                    payload #>> '{record,page_id}' as pid, payload #> '{record,sources}' as sources
+                from wiki_event where user_id = %s and type = 'page_saved' and seq <= %s
+                order by pid, seq desc
+            ) p where exists (select from jsonb_array_elements(sources) s
+                              where s->>'source_id' = any(%s)) limit %s
+            """, (uid, seq, list(source_ids), PAGE_LIMIT + 1))
+        pages.update(row["pid"] for row in rows)
     if moved_nodes and len(pages) <= PAGE_LIMIT:
         rows = fetch_all(conn, """
             select pid from (
@@ -106,4 +125,5 @@ def page_changes(conn: psycopg.Connection, uid: str, since: int) -> PageChangesO
             ) p where node = any(%s) limit %s
             """, (uid, seq, list(moved_nodes), PAGE_LIMIT + 1))
         pages.update(row["pid"] for row in rows)
-    return PageChangesOut(seq=seq, pages=sorted(pages)[:PAGE_LIMIT], truncated=len(pages) > PAGE_LIMIT)
+    return PageChangesOut(seq=seq, pages=sorted(pages)[:PAGE_LIMIT],
+                          truncated=since > seq or len(pages) > PAGE_LIMIT)

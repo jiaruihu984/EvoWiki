@@ -37,6 +37,8 @@ def test_suggestions_list_react_badge(client, services):
     put(services, "p", placement="page", page_id="pg1")
     assert client.get("/wiki/bot/badge", headers=H("u1")).json() == {
         "today_new": 1, "pending_actions": 0}
+    [s] = client.get("/wiki/bot/suggestions?placement=today&seen=false", headers=H("u1")).json()
+    assert s["status"] == "pending"                       # a background read
     r = client.get("/wiki/bot/suggestions?placement=today", headers=H("u1"))
     assert r.status_code == 200, r.text
     [s] = r.json()
@@ -111,7 +113,7 @@ def test_pause_tomorrow_forever_off(client):
     assert r.status_code == 200, r.text
     got = r.json()
     assert got["paused"] == "until"
-    # T0 is 17:00 Asia/Shanghai on 2026-10-01: paused until the next daily check,
+    # T0 is 17:00 Asia/Shanghai: paused until the next daily check,
     # 08:00 on 10-02 local = 00:00 UTC (what 「暂停到明天 8:00」 promises)
     assert datetime.fromisoformat(got["paused_until"]) == datetime(2026, 10, 2, 0, tzinfo=UTC)
     assert client.get("/wiki/bot/settings", headers=h).json()["paused"] == "until"
@@ -146,7 +148,7 @@ def test_action_routes(client, services):
     assert set(row) == {"action_id", "kind", "scope", "level", "status", "source", "summary",
                         "why", "content", "page_id", "detail", "created_at", "decided_at",
                         "expires_at", "can_undo", "confirm", "cost_usd", "diff", "made", "revise",
-                        "result", "section_id", "content_hash"}
+                        "result", "section_id", "content_hash", "draft_hash"}
     assert client.get("/wiki/bot/actions?status=executed", headers=h).json() == []
     base = f"/wiki/bot/actions/{a.action_id}"
     assert client.post(f"{base}/draft", headers=h, json={"draft": {}}).status_code == 422
@@ -170,7 +172,7 @@ def test_action_routes(client, services):
 
 
 def test_page_suggestions_make_no_chat_chips(client, services):
-    """Page chips were removed from the UI 2026-10-21: the list stays empty."""
+    """Page chips were removed from the UI: the list stays empty."""
     from evowiki.assistant.pg_store import PgSessionStore
     from evowiki.conversation.session import SessionInfo
     signup(client)
@@ -240,7 +242,7 @@ class _Revising(_Ex):
 
 
 def test_action_draft_route_keeps_a_card_edit_without_approving(client, services):
-    """POST /wiki/bot/actions/{id}/draft (H3): the executor's revise stores the edit on the
+    """POST /wiki/bot/actions/{id}/draft: the executor's revise stores the edit on the
     waiting row (still proposed); a refused edit is 409 with its text and stores nothing; a row
     that is not waiting, or a kind without revise, is 409; another user's row 404."""
     from evowiki.actions.ledger import ActionLedger

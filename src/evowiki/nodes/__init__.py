@@ -1,4 +1,4 @@
-"""Unified node graph (spec 2026-10-13): one node kind, typed relations, evidence, placement,
+"""Unified node graph: one node kind, typed relations, evidence, placement,
 automatic groups and structural changes with undo. Pure: no IO, no LLM."""
 
 from evowiki.nodes.evidence import (

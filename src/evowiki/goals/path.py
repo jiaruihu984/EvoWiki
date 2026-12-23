@@ -1,6 +1,6 @@
-"""Learning path (plan rev 3.2 §9.2, `goals/path.py`): a goal → an ordered list of pages.
+"""Learning path (`goals/path.py`): a goal → an ordered list of pages.
 
-Hybrid (reuse decision 2026-10-11, the product specification 学习路径):
+Hybrid (reuse decision 学习路径):
 code owns the order, the model owns the chunking.
 
 - Code: the KST outer fringe (`fringe`: concepts whose prerequisites are all settled — no new
@@ -10,10 +10,10 @@ code owns the order, the model owns the chunking.
   merges; one page is a valid answer), writes each page's title, abstract, question, concepts and one
   sentence of what the learner can do afterwards (GenMentor's learning-path schema, CC0), and
   leaves out what existing pages already teach. A single concept is one page, no call.
-  path@v9 (audit D09 / D10): every concept comes with its scope (goals.scope.concept_scope: the
+  path@v9: every concept comes with its scope (goals.scope.concept_scope: the
   split's definition, its layers in and out, fenced as data) and every page stays within it. What
   the learner said about himself comes from his profile 「我」 (the gateway, profile.context).
-- Edge confidence (`prereq_edges`, relation layers, user ruling 2026-10-14): an edge is hard
+- Edge confidence (`prereq_edges`, relation layers): an edge is hard
   only when it is a VERIFIED prerequisite (an `IntakeRelation(kind="prerequisite",
   verified=True)` in the goal's `relations`, from the graph); existence is not verification.
   Every other edge is soft — an unverified prerequisite (a concept's `prereqs`, or an unverified
@@ -82,8 +82,7 @@ class PageStatus(StrEnum):
 class PathPage(BaseModel):
     """One page of the path. `targets`: the concepts this page teaches (all their cells are the
     page's target cells); `concepts`: targets plus the prerequisites they use from elsewhere.
-    `kind` "reading": the reading page of unit `unit_id` of a 读懂 goal (reading-mode spec §4:
-    targets = the unit's teaches, concepts − targets = its uses); older paths are "learn"."""
+    `kind` "reading": the reading page of unit `unit_id` of a 读懂 goal (targets = the unit's teaches, concepts − targets = its uses); older paths are "learn"."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -405,7 +404,7 @@ def diagnose_path(draft: DraftPath, goal: IntakeResult, fresh: Mapping[str, tupl
 # --- path data -------------------------------------------------------------------------------
 
 class GoalHub(BaseModel):
-    """The path as V holds it (plan §1 `Goal + path`): a goal hub whose members are the concepts
+    """The path as V holds it (`Goal + path`): a goal hub whose members are the concepts
     in learning order; `pages` marks where each page starts and ends."""
 
     model_config = ConfigDict(frozen=True)
@@ -483,12 +482,6 @@ def _pages(goal: IntakeResult, fresh: Mapping[str, tuple[str, ...]], path_id: st
     return tuple(out)
 
 
-def as_draft(path: LearningPath) -> DraftPath:
-    return DraftPath(pages=[DraftPage(title=p.title, abstract=p.abstract, question=p.question,
-                                      concepts=list(p.targets), objective=p.objective)
-                            for p in path.pages])
-
-
 # --- LLM grouping ----------------------------------------------------------------------------
 
 # Teaching standard injected into the path prompt: page order, overview-first, a short order excerpt
@@ -551,7 +544,7 @@ def path_prompt(goal: IntakeResult, fresh: Mapping[str, tuple[str, ...]],
 2. 页与页之间不能互相依赖。
 
 怎样分页最好：
-⟦g:path⟧- 按这个学习者来组织页：几个概念关系紧、放在一起讲更好懂，可以合成一页；一个大概念可以单独一页。拿不准时分开。
+⟦g:path⟧- 一页只回答一个问题，从头到尾围着它讲。几个概念合起来才答得了同一个问题时，放在一页；只是相关、各答各的，就分开。标题要用「和」「与」或顿号把几件事并起来才说得全（例如「比较、还原与异常判断」），就是几页。拿不准时分开。
 - 按上面的先后来分，一个概念的前置概念放在同一页或更前面的页。
 - 有新格子的概念和每个学习目标概念都放进一页；新格子为 0 的其他概念可以不放；【已有页《…》讲过】的概念不要再放进新页（不是学习目标时），把它当作学过的背景，在摘要里写明接着哪一页往下学。
 
@@ -756,7 +749,7 @@ def page_learned(page: PathPage, k: KView) -> bool:
 
 def refresh(path: LearningPath, k: KView) -> LearningPath:
     """Pages being learned whose target cells K now puts at likely or above become done. Pages not
-    started are left alone (spec §9.2.5: they will simply be written shorter); done is sticky."""
+    started are left alone (they will simply be written shorter); done is sticky."""
     out = path
     for i, p in enumerate(path.pages):
         if p.status is PageStatus.LEARNING and page_learned(p, k):

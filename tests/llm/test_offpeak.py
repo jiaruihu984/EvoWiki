@@ -1,4 +1,4 @@
-"""DeepSeek's off-peak window (spec 2026-10-21-offpeak-writes §1) and off-peak pricing: fixed
+"""DeepSeek's off-peak window and off-peak pricing: fixed
 times, no clock read, no model call."""
 
 from datetime import UTC, date, datetime, timedelta
@@ -18,7 +18,7 @@ def bj(y, mo, d, h, mi=0) -> datetime:
     return datetime(y, mo, d, h, mi, tzinfo=BEIJING)
 
 
-# 2026-10-19 is a Monday, 10-24 a Saturday
+# is a Monday, 10-24 a Saturday
 @pytest.mark.parametrize(("at", "off"), [
     (bj(2026, 10, 19, 8, 59), True),
     (bj(2026, 10, 19, 9, 0), False),
@@ -57,8 +57,7 @@ def test_off_peak_through_needs_the_whole_span():
     assert not off_peak_through(bj(2026, 10, 19, 8, 50), bj(2026, 10, 19, 9, 1))
     assert not off_peak_through(bj(2026, 10, 19, 9, 30), bj(2026, 10, 19, 9, 31))
     assert off_peak_through(bj(2026, 10, 23, 19), bj(2026, 10, 25, 23))       # a weekend
-    with pytest.raises(ValueError):
-        off_peak_through(bj(2026, 10, 19, 9), bj(2026, 10, 19, 8))
+    assert not off_peak_through(bj(2026, 10, 19, 9), bj(2026, 10, 19, 8))
     with pytest.raises(ValueError, match="naive"):
         is_off_peak(datetime(2026, 10, 19, 9))  # noqa: DTZ001  (the naive time is the point)
 
@@ -67,12 +66,11 @@ def test_off_peak_through_needs_the_whole_span():
 
 def test_every_deepseek_entry_is_half_price_off_peak_and_claude_is_not():
     t = load_prices()
-    for provider in ("deepseek", "deepseek-nothink"):
-        for model in ("deepseek-v4-pro", "deepseek-v4-flash"):
-            assert t.price(provider, model).off_peak_factor == 0.5
-            peak = t.cost(provider, model, 5_000, 1_000, 55_000)
-            assert t.cost(provider, model, 5_000, 1_000, 55_000, off_peak=True) == \
-                pytest.approx(peak / 2)
+    for model in ("deepseek-v4-pro", "deepseek-v4-flash"):
+        assert t.price("deepseek", model).off_peak_factor == 0.5
+        peak = t.cost("deepseek", model, 5_000, 1_000, 55_000)
+        assert t.cost("deepseek", model, 5_000, 1_000, 55_000, off_peak=True) == \
+            pytest.approx(peak / 2)
     assert t.price("anthropic", "claude-sonnet-5-5").off_peak_factor is None
     assert t.cost("anthropic", "claude-sonnet-5-5", 1000, 100, off_peak=True) == \
         t.cost("anthropic", "claude-sonnet-5-5", 1000, 100)

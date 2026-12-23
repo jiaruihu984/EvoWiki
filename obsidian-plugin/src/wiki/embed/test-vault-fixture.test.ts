@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEMO_ASSET, DEMO_INTERACTIVE_HTML, embedBlock } from "../fixtures";
 import { assetIdsIn } from "./assets";
-import { parseEmbedBlock } from "./embed-block";
+import { parseEmbedBlock } from "../evoui/block";
 
 /** Resolved from this file, so the test does not depend on the directory vitest runs in. */
 const WIKI = join(__dirname, "..", "..", "..", "test", "fixtures", "embed");

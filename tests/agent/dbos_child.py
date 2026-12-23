@@ -44,8 +44,8 @@ def write_effect() -> dict:
             conn.execute("insert into probe_target values (1)")
             return {"ok": 1}
 
-        out = apply_once(conn, "probe-effect", {"n": 1}, effect)
-        conn.commit()
+        with conn.transaction():
+            out = apply_once(conn, "probe-effect", {"n": 1}, effect)
     log("effect")
     crash_here("after_effect_commit")          # committed, but the step has not returned
     return out

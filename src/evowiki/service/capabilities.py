@@ -1,11 +1,50 @@
 """Report configured product features without sending paid or external requests."""
 
+from __future__ import annotations
+
+import logging
 import os
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from evowiki.forge.sandbox.runtime import available as wasi_available
-from evowiki.service.deps import Services
+from evowiki.llm.catalog import configured as provider_configured
+from evowiki.llm.catalog import model_specs
+
+if TYPE_CHECKING:
+    from evowiki.service.deps import Services
+
+log = logging.getLogger(__name__)
+
+
+def _has_vision_capability(svc: Services, env: Mapping[str, str]) -> bool:
+    """True when scanned-page recognition can run via local layout parsing, an explicitly
+    configured `vision` role model, or any configured provider/model supporting `vision=true`."""
+    local_layout = env.get("EVOWIKI_LAYOUT_PYTHON", "")
+    if local_layout and Path(local_layout).is_file():
+        return True
+    choice = getattr(svc, "models", None)
+    if choice is not None:
+        configs = getattr(choice, "configs", None) or {}
+        catalog = getattr(choice, "catalog", None) or ()
+        if any(spec.vision and spec.id in configs for spec in catalog):
+            return True
+    pool = getattr(svc, "pool", None)
+    if pool is not None:
+        try:
+            with pool.connection() as conn:
+                row = conn.execute(
+                    "select 1 from usage_settings where coalesce(models->>'vision', '') <> '' limit 1"
+                ).fetchone()
+            if row is not None:
+                return True
+        except Exception:
+            log.debug("capabilities vision DB lookup skipped", exc_info=True)
+    for spec in model_specs(env):
+        if spec.vision and provider_configured(spec.provider, env):
+            return True
+    return False
 
 
 def capabilities(svc: Services, env: Mapping[str, str] = os.environ) -> dict:
@@ -15,7 +54,6 @@ def capabilities(svc: Services, env: Mapping[str, str] = os.environ) -> dict:
 
     deep = getattr(svc, "deep", None)
     library = getattr(svc, "library", None)
-    local_layout = env.get("EVOWIKI_LAYOUT_PYTHON", "")
     rows = [
         feature("学习规划与助手", getattr(svc, "gateway", None) is not None,
                 "在 .env 填写供应商密钥（ANTHROPIC_API_KEY、DEEPSEEK_API_KEY、OPENAI_API_KEY、GEMINI_API_KEY、MOONSHOT_API_KEY、ZAI_API_KEY 或 EVOWIKI_COMPATIBLE_API_KEY），检查 EVOWIKI_RUNTIME_PROVIDER 后重新启动"),
@@ -26,9 +64,8 @@ def capabilities(svc: Services, env: Mapping[str, str] = os.environ) -> dict:
                 local_resource=True),
         feature("联网搜索", bool(env.get("TAVILY_API_KEY")), "选配：在 .env 填写 TAVILY_API_KEY"),
         feature("扫描页识别",
-                bool(env.get("ANTHROPIC_API_KEY"))
-                or bool(local_layout and Path(local_layout).is_file()),
-                "选配：填写 ANTHROPIC_API_KEY；或按 docs/runtime.md 安装本地解析，再设置 EVOWIKI_LAYOUT_PYTHON"),
+                _has_vision_capability(svc, env),
+                "选配：配置任意支持视觉的模型（或在「设置 → 模型」中配置图片查看模型）；或按 docs/runtime.md 安装本地解析，再设置 EVOWIKI_LAYOUT_PYTHON"),
         feature("新工具运行环境", wasi_available(),
                 "选配：运行 uv run --no-sync python scripts/fetch_wasi_python.py", local_resource=True),
     ]

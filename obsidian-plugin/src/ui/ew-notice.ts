@@ -10,20 +10,24 @@ export const NOTICE_ACTION_MS = 7000;
 
 export interface EwNoticeAction { label: string; run: () => void }
 
-let layer: HTMLDivElement | null = null;
-let notices: HTMLDivElement | null = null;
+interface Layer { layer: HTMLDivElement; notices: HTMLDivElement }
+/** One notice layer per window: a popout window has its own Document, and a layer appended to another window's body is invisible. */
+const layers = new WeakMap<Document, Layer>();
 
-/** The `.ew-notices` container inside the shared `.ew.ew-layer` on document.body. */
-export function noticeHost(): HTMLDivElement {
-  if (layer === null || notices === null) {
-    layer = createDiv();
+/** The `.ew-notices` container inside the shared `.ew.ew-layer` on the body of `doc` (default: the focused window's). */
+export function noticeHost(doc: Document = activeDocument): HTMLDivElement {
+  let held = layers.get(doc);
+  if (held === undefined) {
+    const layer = doc.createElement("div");
     layer.className = "ew ew-layer";
-    notices = el("div", "notices");
+    const notices = el("div", "notices");
     notices.setAttribute("aria-live", "polite");
     layer.append(notices);
+    held = { layer, notices };
+    layers.set(doc, held);
   }
-  if (!layer.isConnected) activeDocument.body.append(layer);
-  return notices;
+  if (!held.layer.isConnected) doc.body.append(held.layer);
+  return held.notices;
 }
 
 /** app.js `notice(text, action)`: span + one `.ew-lk` button per action (one or a list); clicking an action runs it and removes the notice. */
@@ -37,7 +41,8 @@ export function ewNotice(text: string, action?: EwNoticeAction | readonly EwNoti
     a.onclick = () => { x.run(); n.remove(); };
     n.append(a);
   }
-  noticeHost().append(n);
-  window.setTimeout(() => n.remove(), acts.length ? NOTICE_ACTION_MS : NOTICE_MS);
+  const doc = activeDocument;
+  noticeHost(doc).append(n);
+  (doc.defaultView ?? window).setTimeout(() => n.remove(), acts.length ? NOTICE_ACTION_MS : NOTICE_MS);
   return n;
 }

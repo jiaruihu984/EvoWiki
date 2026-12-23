@@ -24,8 +24,7 @@ def test_numbered_labels():
 def test_title_labels_and_duplicates():
     secs = [_s("a", 0, "前言"), _s("b", 1, "附录 B 证明细节很长很长很长"),
             _s("c", 2, "习题"), _s("d", 3, "习题")]
-    assert section_labels(secs) == {"a": "§前言", "b": "§附录 B 证明细节很长很",
-                                    "c": "§习题", "d": "§习题（2）"}
+    assert section_labels(secs) == {"a": "§S1", "b": "§S2", "c": "§S3", "d": "§S4"}
 
 
 def test_lead():
@@ -38,7 +37,7 @@ def test_source_toc():
             _s("b", 1, "前言", page_from=7, page_to=7, text="x"),
             _s("c", 2, "后记", page_from=None, page_to=None, text="y")]
     toc = source_toc(_src("s1"), secs, prefix="1·")
-    assert [t.label for t in toc.sections] == ["1·§1", "1·§前言", "1·§后记"]
+    assert [t.label for t in toc.sections] == ["1·§1", "1·§S1", "1·§S2"]
     assert [t.pages for t in toc.sections] == ["p.2–5", "p.7", ""]
     assert toc.sections[0].lead == "开头。" and toc.title == "书"
     assert [t.chars for t in toc.sections] == [3, 1, 1]
@@ -56,10 +55,10 @@ def test_uncovered():
             _s("A2", 3, "A2", parent="A"), _s("B", 4, "B")]
     links = [LinkRow("n1", "A1", "s1", "teaches", "intake"),
              LinkRow("n2", "B", "s1", "exercises", "intake")]
-    assert uncovered(secs, links) == [("P", False), ("B", True)]
+    assert uncovered(secs, links) == [("A2", False)]
 
 
 def test_a_cut_title_leaves_no_trailing_space_a_label_differs_by():
-    """Live 2026-11-04: 「§Definitions 」 and 「§Definitions」 were two labels; the model's stripped one named the empty one."""
+    """Live: 「§Definitions 」 and 「§Definitions」 were two labels; the model's stripped one named the empty one."""
     secs = [_s("a", 0, "Definitions - Graph theory"), _s("b", 1, "Definitions")]
-    assert section_labels(secs) == {"a": "§Definitions", "b": "§Definitions（2）"}
+    assert section_labels(secs) == {"a": "§S1", "b": "§S2"}

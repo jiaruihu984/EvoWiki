@@ -1,18 +1,18 @@
-"""The deep tier (plan rev 3.3 §10.2): follows the runtime gateway's provider; every model it can use is priced."""
+"""The page writer config: single real provider factory, explicit reasoning_effort."""
 
 import pytest
 
 from evowiki.llm.prices import load_prices
 from evowiki.llm.usage_control import check_prices
-from evowiki.runtime.llm import DEEPSEEK_NOTHINK, runtime_deep_providers, runtime_providers
+from evowiki.runtime.llm import runtime_providers
 from evowiki.runtime.usage import runtime_deep_config
 
 
-def test_claude_writes_and_deepseek_reviews_when_both_keys_exist():
+def test_claude_writes_with_single_provider_when_both_keys_exist():
     c = runtime_deep_config({"ANTHROPIC_API_KEY": "a", "DEEPSEEK_API_KEY": "d"})
     assert (c.generator.provider, c.generator.model) == ("anthropic", "claude-sonnet-5-5")
-    assert (c.verifier.provider, c.verifier.model) == (DEEPSEEK_NOTHINK, "deepseek-v4-pro")
-    assert not c.single_provider
+    assert c.verifier == c.generator
+    assert c.single_provider
 
 
 def test_claude_only_reviews_with_claude():
@@ -20,11 +20,11 @@ def test_claude_only_reviews_with_claude():
     assert c.generator == c.verifier and c.generator.provider == "anthropic"
 
 
-def test_without_anthropic_key_deepseek_writes_without_thinking():
-    # user ruling 2026-10-28: 「不要开思考，写页面全部开最低就够了吧」
+def test_without_anthropic_key_deepseek_writes_with_real_provider():
     c = runtime_deep_config({"DEEPSEEK_API_KEY": "d"})
     assert c.generator == c.verifier and (c.generator.provider, c.generator.model) == (
-        DEEPSEEK_NOTHINK, "deepseek-v4-pro")
+        "deepseek", "deepseek-v4-pro")
+    assert c.generator.reasoning_effort == "low"
 
 
 @pytest.mark.parametrize("env", [{}, {"ANTHROPIC_API_KEY": "a"},
@@ -40,38 +40,30 @@ def test_an_unpriced_deep_model_fails_the_startup_check():
                      load_prices())
 
 
-def test_deep_providers_follow_the_keys():
-    assert runtime_deep_providers({}) == {}
+def test_providers_follow_the_keys_without_fake_aliases():
+    assert runtime_providers({}) == {}
     pytest.importorskip("openai")
-    got = runtime_deep_providers({"DEEPSEEK_API_KEY": "d"})
-    assert set(got) == {"deepseek", DEEPSEEK_NOTHINK}
-    # the writer: thinking off in its chat turns too (plan_page included)
-    w = got[DEEPSEEK_NOTHINK]
-    assert w._thinking is False and w._chat_thinking is False
-    # kept for a pack that picks the good tier for a deep step (H10)
-    assert got["deepseek"]._thinking is True and got["deepseek"]._chat_thinking is None
+    got = runtime_providers({"DEEPSEEK_API_KEY": "d"})
+    assert set(got) == {"deepseek"}
 
 
-def test_claude_writes_pages_at_the_lowest_effort():
-    pytest.importorskip("anthropic")
-    got = runtime_deep_providers({"ANTHROPIC_API_KEY": "a"})
-    assert got["anthropic"]._effort == "low"
-    assert runtime_deep_providers({"ANTHROPIC_API_KEY": "a", "EVOWIKI_DEEP_EFFORT": "high"}
-                                  )["anthropic"]._effort == "high"
-
-
-def test_deepseek_mode_thinks_at_the_default_effort():
-    pytest.importorskip("openai")
-    got = runtime_providers({"DEEPSEEK_API_KEY": "d", "EVOWIKI_RUNTIME_PROVIDER": "deepseek"})
-    assert got["deepseek"]._effort_for("assistant.turn") is None
-    assert got[DEEPSEEK_NOTHINK]._thinking is False
-    # 快速 does not think in its chat turns either (the composer picker's fast level)
-    assert got[DEEPSEEK_NOTHINK]._chat_thinking is False
-    assert got["deepseek"]._chat_thinking is None          # 思考: the API's default, thinking on
-
-
-def test_anthropic_quick_level_is_the_lowest_effort():
+def test_claude_provider_uses_real_anthropic_key():
     pytest.importorskip("anthropic")
     got = runtime_providers({"ANTHROPIC_API_KEY": "a"})
-    assert got["anthropic"]._effort == "low"                # 快速 (the composer's fast level)
-    assert got["anthropic-think"]._effort == "high"         # 思考
+    assert set(got) == {"anthropic"}
+    assert got["anthropic"]._effort == "low"
+
+
+def test_deepseek_mode_uses_single_real_provider():
+    pytest.importorskip("openai")
+    got = runtime_providers({"DEEPSEEK_API_KEY": "d", "EVOWIKI_RUNTIME_PROVIDER": "deepseek"})
+    assert set(got) == {"deepseek"}
+    assert got["deepseek"]._effort_for("assistant.turn") is None
+    assert got["deepseek"]._chat_thinking is None
+
+
+def test_anthropic_mode_uses_single_real_provider():
+    pytest.importorskip("anthropic")
+    got = runtime_providers({"ANTHROPIC_API_KEY": "a"})
+    assert set(got) == {"anthropic"}
+    assert got["anthropic"]._effort == "low"

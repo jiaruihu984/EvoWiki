@@ -1,12 +1,12 @@
-"""Promote, approve, discard, undo and revert-all of L2 patches (plan P3 T12; Codex CLI: the
+"""Promote, approve, discard, undo and revert-all of L2 patches (Codex CLI: the
 approval policy is kept apart from the sandbox). These functions only move rows: the supervisor's
 `live.step` lands, reverts and restarts. A patch candidate's status follows `live.step`: promoted
 until it is withdrawn / rolled back.
 
-Review mode (ruling 2026-10-23, design §9): the agent writes, tests and archives a patch; the USER
+Review mode: the agent writes, tests and archives a patch; the USER
 reviews it and decides whether it lands. A code patch never reaches `queued` without the user's
-explicit `approve`; there is no setting that turns this off. A patch is global in effect and every
-user sees every patch row, so any user who sees the row may approve, discard or undo it."""
+explicit `approve`; there is no setting that turns this off. Approval requires patch permission for
+both the requesting user and the reviewer."""
 
 from collections.abc import Callable
 from datetime import datetime
@@ -17,9 +17,10 @@ from evowiki.forge import ids, switch
 from evowiki.forge.models import ForgeNotFound, PatchesOff, PromoteRefused
 from evowiki.store import forge as store
 from evowiki.store import forge_patch as ps
+from evowiki.store import harness_rsi
 
 DISCARDED = "你没有采用这项改动"
-_UNDER_REVIEW = ("built", "awaiting_approval")
+_UNDER_REVIEW = ("awaiting_approval",)
 
 
 def needs_approval(conn: psycopg.Connection, user_id: str | None) -> bool:
@@ -55,18 +56,21 @@ def promote_patch(conn: psycopg.Connection, candidate_id: str, *, gate_ref: str,
 
 
 def approve(conn: psycopg.Connection, candidate_id: str, *, by: str, now: datetime) -> None:
-    """The user's explicit approval: a patch under review (built, or awaiting_approval after a
-    gate) → queued; its candidate → promoted. The supervisor lands it at its next tick. Refused
-    (`PromoteRefused`) when the patch is not under review or patches are switched off."""
+    """Queue a reviewed patch after rechecking the gate and both switches."""
     row = ps.lock_patch(conn, candidate_id)
     if row is None:
         raise ForgeNotFound(f"no patch candidate {candidate_id!r}")
     if row.state not in _UNDER_REVIEW:
         raise PromoteRefused("这项改动已不在待审阅状态")
-    if not switch.enabled(conn, row.user_id, "patch"):
+    if not row.gate_ref or not row.gate_ref.strip():
+        raise PromoteRefused("门控检查未通过，不能批准")
+    gate = harness_rsi.get_gate(conn, row.user_id, row.gate_ref)
+    if gate is None or gate.verdict != "pass":
+        raise PromoteRefused("门控检查未通过，不能批准")
+    if not switch.enabled(conn, row.user_id, "patch") or not switch.enabled(conn, by, "patch"):
         raise PatchesOff("代码修改已关闭")
     store.set_status(conn, candidate_id, "promoted", now,
-                     expected="built" if row.state == "built" else "promoted")
+                     expected="promoted")
     ps.set_state(conn, candidate_id, "queued", expected=(row.state,), now=now)
     ps.log_event(conn, "approve", candidate_id=candidate_id,
                  detail={"by": by, "from": row.state}, now=now)
@@ -81,7 +85,7 @@ def discard(conn: psycopg.Connection, candidate_id: str, *, by: str, now: dateti
     if row.state not in _UNDER_REVIEW:
         raise PromoteRefused("这项改动已不在待审阅状态")
     store.set_status(conn, candidate_id, "withdrawn", now,
-                     expected="built" if row.state == "built" else "promoted")
+                     expected="promoted")
     ps.set_state(conn, candidate_id, "withdrawn", expected=(row.state,), now=now, reason=DISCARDED)
     ps.log_event(conn, "discard", candidate_id=candidate_id,
                  detail={"by": by, "from": row.state}, now=now)

@@ -8,13 +8,16 @@ import { AssistantController, type AssistantState, type Conversation, type Histo
 import { FakeAssistantApi } from "./fake-api";
 import { type AssistantActions, AssistantRenderer } from "./render";
 import type { AssistantSessionStore, Target } from "./session-store";
-import type { ModelIn, ModelsOut } from "./types";
+import type { ModelIn, ModelOut, ModelsOut } from "./types";
 
 const LEVELS = [{ reasoning: "none", name: "关闭" }, { reasoning: "high", name: "高" }] as const;
-const MODELS: ModelsOut = { current: "deepseek/deepseek-v4-pro", reasoning: "high", areas: [], models: [
-  { id: "deepseek/deepseek-v4-pro", name: "DeepSeek V4 Pro", provider: "deepseek", provider_name: "DeepSeek", vision: false, priced: true, available: true, reason: "", levels: [...LEVELS] },
-  { id: "openai/gpt-5.4", name: "GPT-5.4", provider: "openai", provider_name: "OpenAI", vision: true, priced: true, available: true, reason: "", levels: [{ reasoning: "minimal", name: "极低" }, { reasoning: "low", name: "低" }] },
-  { id: "anthropic/claude-opus-4-6", name: "Claude Opus 4.6", provider: "anthropic", provider_name: "Claude", vision: true, priced: true, available: false, reason: "未配置 API key", levels: [] }] };
+const MODEL_LIST: ModelOut[] = [
+  { id: "deepseek/deepseek-v4-pro", name: "DeepSeek V4 Pro", label: "DeepSeek V4 Pro", provider: "deepseek", provider_name: "DeepSeek", vision: false, supports_vision: false, priced: true, configured: true, available: true, reason: "", disabled_reason: null, levels: [...LEVELS], reasoning_levels: ["none", "high"] },
+  { id: "openai/gpt-5.4", name: "GPT-5.4", label: "GPT-5.4", provider: "openai", provider_name: "OpenAI", vision: true, supports_vision: true, priced: true, configured: true, available: true, reason: "", disabled_reason: null, levels: [{ reasoning: "minimal", name: "极低" }, { reasoning: "low", name: "低" }], reasoning_levels: ["minimal", "low"] },
+  { id: "anthropic/claude-opus-4-6", name: "Claude Opus 4.6", label: "Claude Opus 4.6", provider: "anthropic", provider_name: "Claude", vision: true, supports_vision: true, priced: true, configured: false, available: false, reason: "未配置 API key", disabled_reason: "未配置 API key", levels: [], reasoning_levels: [] },
+];
+const MODELS: ModelsOut = { current: "deepseek/deepseek-v4-pro", reasoning: "high", areas: [], models: MODEL_LIST,
+  by_provider: { deepseek: [MODEL_LIST[0]!], openai: [MODEL_LIST[1]!], anthropic: [MODEL_LIST[2]!] } };
 const view = (open: boolean) => ({ list: MODELS.models, current: MODELS.current, reasoning: MODELS.reasoning, open });
 
 const actions = (): AssistantActions & Record<string, ReturnType<typeof vi.fn>> => ({
@@ -37,8 +40,11 @@ describe("provider, model and reasoning picker", () => {
     const a = actions(), r = new AssistantRenderer(a, hooks);
     r.update(st(conv(), { models: view(true) }));
     expect(r.root.querySelector(".ew-mpick")!.textContent).toBe("DeepSeek V4 Pro · 高");
-    expect(buttons(r).map((x) => x.textContent)).toEqual(["DeepSeek", "OpenAI", "Claude", "DeepSeek V4 Pro", "关闭", "高"]);
-    expect(byName(r, "Claude").disabled).toBe(true);
+    expect(r.root.querySelector(".ew-mfeature")!.textContent).toBe("当前更改：对话助手");
+    // a provider without a key is folded under one row; opening it lists it with a way to the key setup, not as a dead option
+    expect(buttons(r).map((x) => x.textContent)).toEqual(["DeepSeek", "OpenAI", "未配置的厂商（1）", "DeepSeek V4 Pro", "关闭", "高"]);
+    byName(r, "未配置的厂商（1）").click();
+    expect(r.root.querySelector<HTMLButtonElement>("[data-provider=anthropic]")!.disabled).toBe(true);
     expect(r.root.querySelector(".ew-tipbox")!.textContent).toBe("未配置 API key");
     byName(r, "关闭").click();
     expect(a.pickModel).toHaveBeenCalledWith({ reasoning: "none" });
@@ -49,8 +55,8 @@ describe("provider, model and reasoning picker", () => {
     r.update(st(conv(), { models: view(true) }));
     byName(r, "OpenAI").click();
     expect(a.pickModel).not.toHaveBeenCalled();
-    expect(buttons(r).map((x) => x.textContent)).toEqual(["DeepSeek", "OpenAI", "Claude", "GPT-5.4"]);
-    byName(r, "GPT-5.4").click();
+    expect(buttons(r).map((x) => x.textContent)).toEqual(["DeepSeek", "OpenAI", "未配置的厂商（1）", "GPT-5.4[识图]"]);
+    byName(r, "GPT-5.4[识图]").click();
     expect(a.pickModel).toHaveBeenCalledWith({ model: "openai/gpt-5.4", reasoning: "low" });
     r.update(st(conv(), { models: { ...view(true), current: "openai/gpt-5.4", reasoning: "low" } }));
     expect(byName(r, "低").getAttribute("aria-checked")).toBe("true");

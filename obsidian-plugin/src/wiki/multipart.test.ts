@@ -61,7 +61,7 @@ describe("buildMultipart", () => {
     const p = params(f.headers["content-disposition"]!);
     expect(f.headers["content-disposition"]!.startsWith("form-data; ")).toBe(true);
     expect(p.name).toBe("file");
-    expect(p.filename).toBe("线性代数 讲义.pdf");        // raw UTF-8 (RFC 7578 §4.2; what the backend's parser reads)
+    expect(p.filename).toBe("线性代数 讲义.pdf");        // raw UTF-8 (RFC 7578; what the backend's parser reads)
     expect(p["filename*"]).toBe("线性代数 讲义.pdf");    // RFC 5987 form for parsers that prefer it
     expect(f.headers["content-disposition"]).toContain("filename*=UTF-8''%E7%BA%BF");
     expect(f.headers["content-type"]).toBe("application/pdf");

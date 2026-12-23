@@ -1,4 +1,4 @@
-"""The learning-path step as a traced run (observability plan 2026-10-29 §5 1a): goals.path's
+"""The learning-path step as a traced run (1a): goals.path's
 plan_path (goals/ never imports the LLM layer, so the run is opened here) with each draft it sent
 back recorded as a rejection, naming the call that produced it."""
 

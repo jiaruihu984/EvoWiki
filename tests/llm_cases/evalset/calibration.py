@@ -1,4 +1,4 @@
-"""Judge calibration set (proposal §3): 100 binary questions about a piece of text, which the user marks
+"""Judge calibration set (proposal): 100 binary questions about a piece of text, which the user marks
 by hand so the judge's answers can be compared with his. Nothing here is labelled by the author.
 
   python -m tests.llm_cases.evalset.calibration        writes the configured data directory: local/judge-calib/

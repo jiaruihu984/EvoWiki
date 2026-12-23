@@ -1,4 +1,4 @@
-"""Seeding a user's teaching spec from files (page quality A, 2026-10-13): a style guide the user
+"""Seeding a user's teaching spec from files (page quality A): a style guide the user
 already wrote (one rule per paragraph) and an exemplar note they hold up as good, written into their
 own spec without an LLM call. `scripts/seed_teach_style.py` is the command line.
 
@@ -21,7 +21,7 @@ from evowiki.wikiapp.teach import commit_spec
 
 MAX_EXEMPLAR_TEXT = 60_000
 _FRONT = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
-_EMBED = re.compile(r"^```embedded-html\n(.*?)^```[ \t]*$", re.DOTALL | re.MULTILINE)
+_EMBED = re.compile(r"^```(?:embedded-html|evoui)\n(.*?)^```[ \t]*$", re.DOTALL | re.MULTILINE)
 _TITLE = re.compile(r"^title:\s*(.+?)\s*$", re.MULTILINE)
 _WIKILINK = re.compile(r"!?\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]")
 _BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
@@ -68,7 +68,7 @@ def seed_style(repo: Repo, user_id: str, *, items: Sequence[str], origin: str,
     have = {i.text.strip() for i in spec.items}
     texts = [t.strip() for t in items if t.strip() and t.strip() not in have]
     texts = list(dict.fromkeys(texts))
-    # rule provenance contract §7.1 #13: a script's style pack, not the user's own words
+    # rule provenance #13: a script's style pack, not the user's own words
     new_items = [SpecItem(item_id=new_id("si"), text=tspec._text(t), origin="seed",
                           authority="rsi", rev_by="system",
                           origin_ref=(origin if origin.startswith("seed:") else f"seed:{origin}")[:200])

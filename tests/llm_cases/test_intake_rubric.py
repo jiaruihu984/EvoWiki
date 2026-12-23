@@ -1,6 +1,6 @@
 """tests/llm_cases/intake_rubric.py (offline): the structure text the judge sees has names, parts
 and prerequisites but no ids; one verdict per rubric item or the judge fails loudly; every case
-has the critical false-dependency item and the non-critical leaf item (review 2026-10-14); the
+has the critical false-dependency item and the non-critical leaf item (review); the
 code metrics (duplicate rate, evidence overreach)."""
 
 import pytest

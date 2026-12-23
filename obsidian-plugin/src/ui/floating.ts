@@ -11,7 +11,9 @@
  */
 import { autoUpdate, computePosition, flip, hide, offset, type Placement, shift, size } from "@floating-ui/dom";
 
-export interface FloatOptions {
+interface FloatOptions {
+  /** Called once when the popup or its anchor has left the document (their owner is gone): the caller drops what it holds. */
+  onGone?: () => void;
   /** Where the popup opens (it flips to the other side when there is no room). */
   placement: Placement;
   /** Gap between the anchor and the popup. */
@@ -35,7 +37,12 @@ export function floatAt(anchor: Element, floating: HTMLElement, o: FloatOptions)
   let stopAuto: (() => void) | null = null;
   const st = floating.style;
   const update = (): void => {
-    if (stopped || !floating.isConnected) return;
+    if (stopped) return;
+    if (!floating.isConnected || !anchor.isConnected) {
+      // the block was redrawn or closed while shown: stop following (autoUpdate holds scroll / resize listeners)
+      stopped = true; stopAuto?.(); stopAuto = null; o.onGone?.();
+      return;
+    }
     // the CSS cap (the tooltip's max-width: 240px) still applies: the width there is only lowers it
     st.maxWidth = "";
     const view = floating.ownerDocument.defaultView;
@@ -81,7 +88,7 @@ export function floatAt(anchor: Element, floating: HTMLElement, o: FloatOptions)
 const items = (menu: HTMLElement): HTMLElement[] => [...menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
 
 /** Focuses the menu's first enabled item (the menu was just opened). */
-export function focusFirst(menu: HTMLElement): void { items(menu)[0]?.focus({ preventScroll: true }); }
+function focusFirst(menu: HTMLElement): void { items(menu)[0]?.focus({ preventScroll: true }); }
 
 /** The menu's keys (ARIA menu pattern). `close` closes the menu; with `refocus` it should put the focus back on its button. */
 export function menuKeys(menu: HTMLElement, close: (refocus: boolean) => void): void {

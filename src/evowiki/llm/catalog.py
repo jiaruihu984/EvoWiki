@@ -3,7 +3,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 
-from evowiki.llm.prices import Capability, base_model, load_capabilities
+from evowiki.llm.prices import Capability, canonical_model_key, load_capabilities, lookup_model
 
 
 @dataclass(frozen=True)
@@ -16,11 +16,6 @@ class ProviderSpec:
     models_env: str
     default_model: str
 
-
-# The tier defaults the runtime routes to (runtime.usage) and the picker lists: one source for both.
-DEFAULT_RUNTIME_FAST_MODEL = "claude-haiku-4-5"
-DEFAULT_DEEPSEEK_FAST_MODEL = "deepseek-v4-flash"
-DEFAULT_DEEP_MODEL = "claude-sonnet-5-5"
 
 PROVIDERS = {
     "anthropic": ProviderSpec("Anthropic", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "https://api.anthropic.com", "EVOWIKI_RUNTIME_MODEL", "EVOWIKI_ANTHROPIC_MODELS", "claude-sonnet-5-5"),
@@ -36,7 +31,10 @@ LEVEL_NAMES = {"default": "默认", "none": "关闭", "minimal": "极低", "low"
 
 def configured(provider: str, env: Mapping[str, str]) -> bool:
     s = PROVIDERS[provider]
-    return bool(env.get(s.key_env) and (provider != "openai_compatible" or (env.get(s.base_url_env) and env.get(s.model_env))))
+    required = [s.key_env]
+    if provider == "openai_compatible":
+        required.extend((s.base_url_env, s.model_env))
+    return all(env.get(key, "").strip() for key in required)
 
 
 @cache
@@ -47,16 +45,32 @@ def _capabilities() -> Mapping[str, Capability]:
 def _capability(provider: str, model: str) -> Capability | None:
     """prices.toml's entry for this model: an exact key (a dated Anthropic / OpenAI snapshot ID counts as its
     base model), else the longest `*` prefix key; None for an unknown ID (text-only, default level)."""
-    if provider == "anthropic-think":
-        provider = "anthropic"
-    model = base_model(provider, model)
-    table = _capabilities()
-    exact = table.get(f"{provider}:{model}")
-    if exact is not None:
-        return exact
-    prefixes = [k for k in table if k.startswith(f"{provider}:") and k.endswith("*")
-                and model.startswith(k[len(provider) + 1:-1])]
-    return table[max(prefixes, key=len)] if prefixes else None
+    return lookup_model(_capabilities(), *canonical_model_key(provider, model))
+
+
+def model_capability(provider: str, model: str) -> Capability:
+    """Unified capability lookup backed by prices.toml (never returns None)."""
+    return _capability(provider, model) or Capability()
+
+
+DEFAULT_CONTEXT_WINDOWS: Mapping[str, int] = {
+    "anthropic": 200_000,
+    "deepseek": 128_000,
+    "openai": 128_000,
+    "gemini": 128_000,
+    "kimi": 128_000,
+    "glm": 128_000,
+}
+
+
+def context_window(provider: str, model: str | None = None, *, default: int = 128_000) -> int:
+    """Context window budget from prices.toml when `model` is known, else provider default."""
+    canonical_provider, canonical_model = canonical_model_key(provider, model or "")
+    if canonical_model:
+        cap = _capability(canonical_provider, canonical_model)
+        if cap is not None and cap.context_window is not None:
+            return cap.context_window
+    return DEFAULT_CONTEXT_WINDOWS.get(canonical_provider, default)
 
 
 def reasoning_levels(provider: str, model: str) -> tuple[str, ...]:
@@ -95,12 +109,10 @@ def model_specs(env: Mapping[str, str] | None = None) -> tuple[ModelSpec, ...]:
     live = live_models.load(env)
     out = []
     for provider, s in PROVIDERS.items():
-        names = [env.get(s.model_env) or s.default_model]
-        if provider == "anthropic":
-            names += [env.get("EVOWIKI_RUNTIME_FAST_MODEL", DEFAULT_RUNTIME_FAST_MODEL),
-                      env.get("EVOWIKI_DEEP_MODEL", DEFAULT_DEEP_MODEL), "claude-haiku-5-5", "claude-opus-5-5"]
-        elif provider == "deepseek":
-            names += [env.get("EVOWIKI_DEEPSEEK_FAST_MODEL", DEFAULT_DEEPSEEK_FAST_MODEL)]
+        names = [env.get(s.model_env, "").strip() or s.default_model]
+        if provider != "openai_compatible":
+            names.extend(key.split(":", 1)[1] for key in _capabilities()
+                         if key.startswith(provider + ":") and not key.endswith("*"))
         names += env.get(s.models_env, "").split(",")
         names += live["models"].get(provider, [])
         if provider == "openai_compatible" and not any(n.strip() for n in names):

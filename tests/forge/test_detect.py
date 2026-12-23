@@ -1,9 +1,9 @@
 from datetime import UTC, datetime, timedelta
 
 from evowiki.agent.tools import ToolResult
-from evowiki.content.models import Lang
 from evowiki.forge import detect
 from evowiki.forge.detect import RunTrace, ToolStep
+from evowiki.schema import Lang
 from evowiki.store.trace import PgTraceSink
 from evowiki.store.users import UserRow, create_user
 

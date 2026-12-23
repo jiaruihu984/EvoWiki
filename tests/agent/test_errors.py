@@ -10,7 +10,7 @@ from evowiki.llm.gateway import (
     ProviderOutputError,
     ProviderUnavailableError,
 )
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.llm.usage import Account, BudgetExceededError, ModelUnavailableError
 
 
@@ -34,7 +34,7 @@ def test_classify(exc, info):
 
 def test_anthropic_credit_balance_400_classifies_as_unavailable_not_retryable():
     from evowiki.llm.models import LLMRequest
-    from evowiki.llm.providers import _sdk_call
+    from evowiki.llm.providers.base import _sdk_call
 
     class BadRequestError(Exception):
         status_code = 400
@@ -52,10 +52,9 @@ def test_anthropic_credit_balance_400_classifies_as_unavailable_not_retryable():
 
 
 def test_a_refused_request_says_switch_model_and_never_marks_the_model_unusable():
-    """Live 2026-11-04: a 400 from the provider read 「没能完成，请再试一次。」 (code internal)."""
-    from evowiki.llm.exposure import rejects_tool_change
+    """Live: a 400 from the provider read 「没能完成，请再试一次。」 (code internal)."""
     from evowiki.llm.models import LLMRequest
-    from evowiki.llm.providers import ProviderBadRequestError, _sdk_call
+    from evowiki.llm.providers.base import ProviderBadRequestError, _sdk_call
     from evowiki.runtime.models import refusal_reason
 
     class BadRequestError(Exception):
@@ -70,5 +69,4 @@ def test_a_refused_request_says_switch_model_and_never_marks_the_model_unusable(
     with pytest.raises(ProviderBadRequestError) as ei:
         _sdk_call("anthropic", req, create)
     assert classify(ei.value).code == "llm_unavailable"
-    assert rejects_tool_change(ei.value)
     assert refusal_reason({"error_type": type(ei.value).__name__, "error_message": str(ei.value)}) == ""

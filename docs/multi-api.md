@@ -14,7 +14,7 @@
 
 只配置需要的厂商即可。`EVOWIKI_RUNTIME_PROVIDER=auto` 按表中的顺序选择已配置项，也可显式指定 `anthropic/deepseek/openai/gemini/kimi/glm/openai_compatible`；显式指定缺配置时会报错。不同平台、区域、按量付费和 Coding 服务可能有不同地址，使用你的平台提供的地址和授权型号。
 
-增加型号如 `EVOWIKI_OPENAI_MODELS=gpt-5.2,your-other-model`；默认型号用 `EVOWIKI_OPENAI_MODEL`。其余厂商对应 ANTHROPIC、DEEPSEEK、GEMINI、KIMI、GLM、COMPATIBLE 前缀，完整示例在根目录 `.env.example`。已知厂商的中转服务可设置该厂商的 BASE_URL，沿用其协议与模型能力；协议和能力未知的自定义服务只提供 API 默认思考，不擅自发送高强度或图片参数。
+增加型号如 `EVOWIKI_OPENAI_MODELS=gpt-5.2,your-other-model`；默认型号用 `EVOWIKI_OPENAI_MODEL`。其余厂商对应 ANTHROPIC、DEEPSEEK、GEMINI、KIMI、GLM、COMPATIBLE 前缀（Anthropic 的默认型号变量是 `EVOWIKI_RUNTIME_MODEL`，没有 `EVOWIKI_ANTHROPIC_MODEL`），完整示例在根目录 `.env.example`。已知厂商的中转服务可设置该厂商的 BASE_URL，沿用其协议与模型能力；协议和能力未知的自定义服务只提供 API 默认思考，不擅自发送高强度或图片参数。
 
 设置 → 模型会显示每个型号能否接收图片，以及不可用的具体原因。图片标记表示本项目已接通的聊天图片能力；未知型号不会因名称带有厂商前缀就被认作支持图片，语音、图像生成型号也不使用聊天附件接口。已保存但从目录移除的型号仍显示原选择并要求重新选择，避免界面显示另一型号而实际调用失败。
 

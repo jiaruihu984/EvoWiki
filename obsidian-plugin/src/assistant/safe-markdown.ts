@@ -22,7 +22,7 @@
 import DOMPurify from "dompurify";
 import { h } from "../ui/dom";
 
-export type MarkdownRender = (md: string, into: HTMLElement) => Promise<void>;
+type MarkdownRender = (md: string, into: HTMLElement) => Promise<void>;
 
 const latest = new WeakMap<HTMLElement, number>();
 /** The longest renderMarkdownSafely waits for the renderer's promise before it sanitizes what is there. */
@@ -43,7 +43,7 @@ const SVG_LOADERS = new Set(["image", "feimage", "use", "mpath", "textpath", "sc
 /** Script schemes, and every data: URL but a raster image (an SVG or HTML document can carry script). */
 const BAD_SCHEME = /^(?:javascript:|vbscript:|data:(?!image\/(?:png|gif|jpe?g|webp|avif|bmp)[;,]))/i;
 /** DOMPurify's default URL allow-list plus the schemes Obsidian renders local files and links with. */
-const ALLOWED_URI = /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|app|obsidian):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+const ALLOWED_URI = /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|app|obsidian):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i;
 const CSS_FETCHES = /(?:url|image-set|image|src|cross-fade|element)\s*\(|@import/i;
 const CSS_REMOTE = /(?:^|[\s'"(,])(?:https?:)?\/\//i;
 

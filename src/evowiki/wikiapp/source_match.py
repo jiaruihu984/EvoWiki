@@ -1,12 +1,11 @@
-"""Which of the user's pages a supplement material covers (materials design §7 D): local vectors
+"""Which of the user's pages a supplement material covers (D): local vectors
 pick candidates, one fast-tier call judges "same concept?". Pure logic plus that one call; the
 workflow around it is `wikiapp.source_match_flow`.
 
 Candidates: every page against every section of the material (cosine); a page scores with its
 most similar section and brings its top sections along. Pages are not embedded anywhere, so the
 flow computes their vectors on the fly from `page_text`. The vector score is only a first cut
-(`MIN_SCORE`); the model decides, section by section (sources-match@v2, spec
-2026-10-29-sources-verifiable-extraction §P0-3): for each page it names which of that page's
+(`MIN_SCORE`); the model decides, section by section (sources-match@v2): for each page it names which of that page's
 sections (by their number under the page) are about the same concept, and only those sections are
 linked to the page. A page or section number it made up is dropped; `why` is prompt guidance on
 length, never cut. A call that returns nothing usable is `MatchFailed`: the flow then records

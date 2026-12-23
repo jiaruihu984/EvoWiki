@@ -105,7 +105,7 @@ def test_lookup_items_must_be_well_formed():
     assert _rules(_check(_draft(lambda r: r["sections"][2].update(needs_lookup=["x" * 121])))) == {"lookup"}
 
 
-# no caps: length follows the topic (user ruling 2026-10-10)
+# no caps: length follows the topic
 def test_many_sections_recaps_checks_are_neither_refused_nor_diagnosed():
     chk = {"cell": "z_score.interpret", "stem": "z=1 时？", "options": ["a", "b", "c"], "answer": 0}
 

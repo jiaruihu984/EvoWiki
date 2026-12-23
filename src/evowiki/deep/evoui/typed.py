@@ -1,7 +1,7 @@
 """Typed block templates: the EvoUI blocks a model may write through STRUCTURED OUTPUT. Pure data — no IO, no LLM.
 
 A full EvoUI block is a recursive node tree with open `state` / `derived` maps; Anthropic structured outputs accept
-neither recursion nor open objects, and allow at most 16 union-typed parameters per request (live docs 2026-10-23), so
+neither recursion nor open objects, and allow at most 16 union-typed parameters per request (live docs), so
 the tree cannot be the response schema. These templates can: each is a closed, fully typed object (no nullable field:
 an absent text is ""), the set of them is ONE union (`BlockSpec`, told apart by `kind`), and `compile_block` turns the
 chosen one into the EvoUI block the validators and the renderer already know (`deep.evoui.validate`, evoui.js). So the

@@ -95,8 +95,8 @@ def test_visible_failure_stops_before_holdout():
 def test_propose_hides_holdout_from_coder_and_archives_it(pool):
     from datetime import UTC, datetime
 
-    from evowiki.content.models import Lang
     from evowiki.forge.api import propose
+    from evowiki.schema import Lang
     from evowiki.store.users import UserRow, create_user
     from tests.forge.test_propose import EVI, deps, row, script
 

@@ -3,13 +3,13 @@
  * command and by tests. Every value it returns or emits carries exactly the pydantic field set of
  * wiki_schemas.py (schema-parity.test.ts checks this), and is a fresh copy.
  */
-import type { FileOut } from "./schema";
+import type { FileOut, LectureOut } from "./schema";
 import { AbortedError, ApiError, OfflineError } from "../api/errors";
 import type { WriteOut } from "./schema";
 import type { StreamOpts, WikiApi } from "./api";
 import type { BlockEvent, BlockProgressIn, BlockProgressOut } from "./evoui/block-event";
 import type {
-  ActionOut, ActivityOut, BadgeOut, BotSettings, BotGoalOut, PauseUntil, Reaction, ReadingEntry, ReviewReaction, ReviewReminderOut, BotReadingOut, SourceReviseOut, SuggestionOut, WhyOut,
+  ActionOut, ActivityOut, BotSettings, BotGoalOut, PauseUntil, Reaction, ReadingEntry, ReviewReaction, ReviewReminderOut, BotReadingOut, SourceReviseOut, SuggestionOut, WhyOut,
 } from "./bot/bot-schema";
 import {
   CONCEPTS, DEFAULT_SPEC_ITEMS, embedBlock, ENGINE_PARAMS, ENGINE_PROMPTS, PROMPT_STEPS, DEMO_ASSET, DEMO_INTERACTIVE_HTML, DRAFT_QUESTIONS, FAKE_WRITER,
@@ -18,18 +18,18 @@ import {
   type DraftQuestionFixture, type OutlineFixture, type SectionFixture,
 } from "./fixtures";
 import { FakeSourceStore } from "./fake-source-store";
-import { GraphFixture } from "./graph-page/fixture";
-import type { NodeActionOut } from "./graph-page/parse";
+import { GraphFixture } from "./graph/fixture";
+import type { NodeActionOut } from "./graph/parse";
 import {
   CHIP_LABEL, cellOf, FEEDBACK_CHIPS, FOLDABLE_ROLES, GRADES, IDK, LANGUAGES, MAX_DOMAIN, MAX_EXEMPLAR_REF, MAX_EXEMPLAR_TEXT,
   MAX_EXEMPLAR_TITLE, MAX_EXEMPLARS, MAX_ITEM_TEXT, MAX_NOTE_SUMMARY,
   MAX_PAGE_FEEDBACK_TEXT, MAX_SPEC_ITEMS, SPEC_SCOPES, splitCell,
   type Exemplar, type FeedbackChip, type PatchStatus, type PrefetchOut, type RepParams, type SpecItem,
-  type AnswersIn, type Aspect, type Band, type CatalogOut, type CellBeliefOut, type CellChangeOut, type CellOut,
+  type Aspect, type Band, type CatalogOut, type CellBeliefOut, type CellChangeOut, type CellOut,
   type Changed, type ChangeOut, type CheckAnswerOut, type CheckOut, type ConceptRole,
   type DeclareOut, type Declared, type DiffNoteOut, type DoneOut,
-  type DraftConceptOut, type ErrorEvent, type ShelveOut, type FeedbackOut, type GoalDraftOut, type GuidelineIn,
-  type GuidelineOut, type GuidelinesOut, type KGridOut, type NoteKind, type NoteOut,
+  type DraftConceptOut, type ErrorEvent, type ShelveOut, type FeedbackOut, type GoalDraftOut,
+  type KGridOut, type NoteKind, type NoteOut,
   type OrganizeEvent, type PageCardOut, type PageOut,
   type SectionOut, type SectionRole, type SettingsIO, type EngineOut, type PathNextOut,
   type PathOut, type PathPageDoneOut, type ReviewGradeIn, type ReviewGradeOut, type ReviewTodayOut,
@@ -37,17 +37,18 @@ import {
   type ReviewItemOut, type ReviewMode, type SettingsPut, type GraphOut, type PathEditIn, type PathEditOut, type SplitOut,
   type AssetGeneratedOut, AssetMeta, type ExemplarIn, type HandEditIn, type HandEditOut, type SignalCreatedOut,
   type ComponentOut, type FeedbackMarkOut,
-  type FeedbackUndoOut, type CheckFollowupIn, type CheckFollowupOut, type ConfirmAnswerIn, type ConfirmAnswerOut, type ConfirmCardOut, type ReviewTargetOut, CONFIDENCE_CHOICES, FOLLOWUP_CHOICES, type PageFeedbackOut, type PromptStepOut, type PageFeedbackIn, type RsiChangeOut, type RsiStatus, type RsiSwitch, type SpecItemIn, type SpecItemPatchIn, type TeachSpecOut,
+  type FeedbackUndoOut, type CheckFollowupIn, type CheckFollowupOut, type ConfirmAnswerIn, type ConfirmAnswerOut, type ConfirmCardOut, type ReviewTargetOut, CONFIDENCE_CHOICES, FOLLOWUP_CHOICES, type PageFeedbackOut, type PromptStepOut, type PageFeedbackIn, type RsiChangeOut, type RsiInboxPrefOut, type RsiStatus, type RsiSwitch, type SpecItemIn, type SpecItemPatchIn, type TeachSpecOut,
+
   type SectionEditIn, type SourceDetail, type SourceEvent, type SourceOut, type SourceUploadIn, type SourceUseIn, type SourceUseOut,
   type ExamSelfIn, type ExamSelfOut, type ExamSummaryOut, type PageExamOut, type RuleDecisionOut,
 } from "./schema";
 
-import type { MemoryConflictOut } from "./memory-conflicts";
+import type { ExamSubmitOpts } from "./exam/exam-model";
 import { ExamStore } from "./exam/exam-fixture";
 
 type Failure = ApiError | OfflineError | ErrorEvent;
 
-export interface FakeOptions {
+interface FakeOptions {
   /** ms between streamed events; 0 in tests. */ delayMs?: number;
   /** Next call of the named method fails once with this (then behaves normally). */
   failNext?: Partial<Record<keyof WikiApi, ApiError | OfflineError | ErrorEvent>>;
@@ -67,9 +68,9 @@ const CONCEPT_BY_ID = new Map<string, Concept>(CONCEPT_LIST.map((c) => [c.id, c]
 const STREAMING: ReadonlySet<keyof WikiApi> = new Set<keyof WikiApi>(["organize", "followSource"]);
 /** Methods that never hit the usage limit (reads: no LLM call, nothing written). */
 const READS: ReadonlySet<keyof WikiApi> = new Set<keyof WikiApi>([
-  "openPage", "catalog", "kGrid", "getSettings", "guidelines", "getPath", "reviewToday",
-  "rsiChanges", "rsiSwitch", "teachSpec", "memoryConflicts", "assetMeta", "assetGenerated", "assetHtml", "blockProgress", "components", "engine", "prompts", "graph",
-  "botSuggestions", "botActions", "botWhy", "botRecent", "botBadge", "botSettings", "botGoals", "writes", "files", "runStream", "getPage",
+  "openPage", "catalog", "kGrid", "getSettings", "getPath", "reviewToday",
+  "rsiChanges", "rsiSwitch", "rsiInboxPreferences", "teachSpec", "assetMeta", "assetGenerated", "assetHtml", "blockProgress", "engine", "prompts", "graph",
+  "botSuggestions", "botActions", "botWhy", "botRecent", "botSettings", "botGoals", "writes", "files", "runStream", "getPage",
   "listSources", "getSource", "followSource", "sourceFile", "pageExam",
 ]);
 /**
@@ -77,8 +78,8 @@ const READS: ReadonlySet<keyof WikiApi> = new Set<keyof WikiApi>([
  * the usage limit does not block them either.
  */
 const NO_LLM: ReadonlySet<keyof WikiApi> = new Set<keyof WikiApi>([
-  "pageFeedback", "pageFit", "handEdit", "undoHandEdit", "putRsiSwitch", "undoPatch", "approvePatch", "discardPatch", "addSpecItem", "editSpecItem", "deleteSpecItem", "takeOverSpecItem",
-  "addExemplar", "deleteExemplar", "undoFeedback", "blockEvents", "saveBlockProgress", "confirmAnswer",
+  "pageFeedback", "pageFit", "handEdit", "undoHandEdit", "putRsiSwitch", "muteRsiFailureClass", "unmuteRsiFailureClass", "undoPatch", "approvePatch", "discardPatch", "addSpecItem", "editSpecItem", "deleteSpecItem", "takeOverSpecItem",
+  "deleteExemplar", "undoFeedback", "blockEvents", "saveBlockProgress", "confirmAnswer",
   "wantNode", "editPath", "undoSplitRow",
   "putPrompt", "resetPrompt", "botReact", "botReviewReact", "botDecide", "botRedraft", "putBotSettings", "reviseFromSource", "botPause", "botPark", "postReading",
   // the upload itself never calls the model (the import runs after it)
@@ -141,8 +142,6 @@ const utcDay = (d: Date): string => d.toISOString().slice(0, 10);
 interface SectionRec {
   fx: SectionFixture; role: SectionRole; cue: string; body: string; noteBody?: string; folded: boolean; fold_locked: boolean;
   pinned: boolean; changed: Changed | null; check: CheckOut | null;
-  /** Set by lectureKeys: the section's first sentence as its key, one board beat. */
-  reading?: Pick<SectionOut, "keys" | "lecture_beats">;
 }
 interface PageRec {
   id: string; title: string; goal: string; target: string; outline: OutlineFixture; organized: boolean;
@@ -216,7 +215,7 @@ function change(part: Partial<ChangeOut> = {}): ChangeOut {
     unresolved_conflicts: [], conflicts: [], budget_exceeded: false, ...part };
 }
 /** One recorded page_feedback / note_edit signal (FakeWikiApi.__signals). */
-export interface FakeSignal {
+interface FakeSignal {
   kind: "page_feedback" | "page_fit" | "note_edit" | "card_feedback" | "check_unclear"; page_id: string; section_id: string | null; chips: FeedbackChip[]; text: string;
 }
 /** teach/contracts.py PageFeedbackIn.chips max_length. */
@@ -303,8 +302,7 @@ export class FakeWikiApi implements WikiApi {
   /** Pages written ahead (prefetchNext "ready") whose run organize has not replayed yet. */
   private readonly readyAhead = new Set<string>();
   private settings: SettingsIO = { review_per_day: 10, page_limit_usd: null, language: "zh" };
-  private readonly guidelineList: GuidelineOut[] = [];
-  private seq = { draft: 0, note: 0, guideline: 0, path: 0, signal: 0, specItem: 0, exemplar: 0,
+  private seq = { draft: 0, note: 0, path: 0, signal: 0, specItem: 0, exemplar: 0,
     feedback: 0, feedbackPatch: 0, component: 0, asset: 0, answer: 0, followup: 0 };
   private readonly now: () => Date;
   private readonly paths = new Map<string, PathRec>();
@@ -329,7 +327,7 @@ export class FakeWikiApi implements WikiApi {
   private spec: SpecRec | null = null;
   /** item id → why it was adopted (the migrated feedback guidelines' evidence, fixed at the first write). */
   private specEvidence: Record<string, string> = {};
-  /** The user's decisions in force (teach.spec_out `decisions`), newest first; `reaccepted` (the text added again) drops one. */
+  /** in force (teach.spec_out `decisions`), newest first; `reaccepted` (the text added again) drops one. */
   private specDecisions: RuleDecisionOut[] = [];
   /** Accepted B patch id → the rule it wrote (what an undo must still find to revert it). */
   private readonly acceptedItems = new Map<string, SpecItem>();
@@ -419,36 +417,15 @@ export class FakeWikiApi implements WikiApi {
     })());
   }
 
-  answerDraft(draftId: string, body: AnswersIn): Promise<GoalDraftOut> {
-    return this.run("answerDraft", [draftId, body], () => {
+  stopDraft(draftId: string): Promise<GoalDraftOut> {
+    return this.run("stopDraft", [draftId], () => {
       const d = this.drafts.get(draftId);
       if (!d) throw http(404, "找不到这个草稿");
-      if (!body.skip) {
-        const answers = body.answers ?? [];
-        if (answers.length !== d.questions.length) throw http(422, "答案个数和题目不一致");
-        d.questions.forEach((q, i) => {
-          const a = answers[i] ?? IDK;
-          if (!Number.isInteger(a) || a < IDK || a >= q.options.length) throw http(422, "答案必须是选项序号或 -1");
-        });
-        d.questions.forEach((q, i) => {
-          const a = answers[i] ?? IDK;
-          const ref = `${draftId}/q${i}`;
-          // Note text as the backend writes it (D21): the chosen option, or the stem for 不知道.
-          this.setBand(q.cell, a === IDK ? "gap" : a === q.answer ? "known" : "shaky");
-          this.addNote(q.cell, "quiz", a === IDK ? q.stem : q.options[a] ?? "", ref);
-        });
-      }
       this.drafts.delete(draftId);
-      // One round, then the page (the real backend may ask another round or plan a path / map).
-      const results = body.skip ? [] : d.questions.map((q, index) => {
-        const choice = body.answers?.[index] ?? IDK;
-        return { index, kind: "quiz" as const, choice, answer: q.answer, correct: choice === q.answer, means: null,
-          intent: "goal_use" as const, node_id: splitCell(q.cell).conceptId };
-      });
       return {
         ...NO_ROUND, page_id: this.addPage(P1_TITLE, d.goal, "c1", OUTLINE_P1).id, title: d.goal,
         concepts: ["c1", "c2", "c3", "c4"].map((c) => this.draftConcept(c, c === "c1", false)),
-        questions: [], notes: { from_background: 0, reused_concepts: 0, dropped_questions: 0 }, results,
+        questions: [], notes: { from_background: 0, reused_concepts: 0, dropped_questions: 0 }, results: [],
       };
     });
   }
@@ -462,6 +439,7 @@ export class FakeWikiApi implements WikiApi {
       // A claimed ready prefetch is replayed (its written sections, no LLM call) and consumed: the next organize writes anew.
       const replay = this.readyAhead.delete(p.id);
       const reorganize = p.organized && !replay;
+      const unanswered = new Set(p.sections.filter((s) => s.check?.answered === null).map((s) => s.fx));
       const secs = replay ? p.sections : p.outline.sections.map((fx) => this.freshSection(fx));
       await s.emit({ event: "outline", data: {
         page_id: p.id, source: "organizer", profile: p.outline.profile, assumed: p.outline.assumed.map((c) => this.cellOut(c)),
@@ -481,7 +459,11 @@ export class FakeWikiApi implements WikiApi {
           cost_usd: 0, model: FAKE_WRITER.model, fallback: false, prefetched: true } });
         return;
       }
-      if (reorganize) for (const x of secs) x.changed = "rewritten";
+      if (reorganize) for (const x of secs) {
+        x.changed = "rewritten";
+        const previous = p.sections.find((s) => s.fx === x.fx);
+        if (unanswered.has(x.fx) && previous?.check && previous.check.answered !== null) x.check = previous.check;
+      }
       p.sections = secs;
       p.organized = true;
       p.seen = this.snapshot(p);
@@ -530,15 +512,8 @@ export class FakeWikiApi implements WikiApi {
     });
   }
 
-  lectureKeys(pageId: string, sid: string): Promise<SectionOut> {
-    return this.run("lectureKeys", [pageId, sid], () => {
-      const s = this.section(pageId, sid);
-      const quote = /^[^。！？\n]+[。！？]?/.exec(s.body.trim())?.[0];
-      if (!quote) throw http(422, "这一段没有正文");
-      s.reading = { keys: [{ id: `k-${sid}`, quote, occurrence: 0 }],
-        lecture_beats: [{ id: `b-${sid}`, kind: "board", target_ids: [`k-${sid}`], narration: "", ink: "none", keep: false }] };
-      return this.sectionOut(s);
-    });
+  lecture(pageId: string): Promise<LectureOut> {
+    return this.run("lecture", [pageId], () => ({ beats: [{ section: "s1", say: "先看一个例子。", board: "", point: "" }] }));
   }
 
   pin(pageId: string, sid: string, pinned: boolean): Promise<SectionOut> {
@@ -565,7 +540,7 @@ export class FakeWikiApi implements WikiApi {
         s.changed = "folded";
         folded.push(sid);
       }
-      return { section: this.sectionOut(s), change: change({ folded, other_pages_stale: this.othersUsing(s.fx.cells, pageId) }) };
+      return { section: this.sectionOut(s), change: change({ folded, other_pages_stale: this.othersUsing(s.fx.cells, pageId) }), page: this.pageOut(this.page(pageId), null) };
     });
   }
 
@@ -689,28 +664,6 @@ export class FakeWikiApi implements WikiApi {
       if (limit !== null && !(limit >= 0.05 && limit <= 5)) throw http(422, "每页上限 0.05–5 美元");
       this.settings = { ...this.settings, review_per_day: perDay, language, page_limit_usd: limit };
       return this.settings;
-    });
-  }
-
-  // ---------------- guidelines ----------------
-
-  guidelines(): Promise<GuidelinesOut> { return this.run("guidelines", [], () => ({ items: this.guidelineList })); }
-
-  addGuideline(body: GuidelineIn): Promise<GuidelineOut> {
-    return this.run("addGuideline", [body], () => {
-      const text = body.text;
-      if (!text.trim() || text.length > 300) throw http(422, "原则 1–300 字");
-      const g: GuidelineOut = { guideline_id: `g${++this.seq.guideline}`, text, source: "user", evidence: null };
-      this.guidelineList.push(g);
-      return g;
-    });
-  }
-
-  deleteGuideline(id: string): Promise<void> {
-    return this.run("deleteGuideline", [id], () => {
-      const i = this.guidelineList.findIndex((g) => g.guideline_id === id);
-      if (i < 0) throw http(404, "找不到这条原则");
-      this.guidelineList.splice(i, 1);
     });
   }
 
@@ -897,7 +850,7 @@ export class FakeWikiApi implements WikiApi {
       const p = this.page(pageId);
       const no = (reason: string): PageFeedbackOut => ({ signal_id: sig.signal_id, understood: false, reason, reading: null,
         dropped: [], feedback_id: null, summary: "", sections: [], component: null, missing: [], unfolded: [],
-        rsi: "not_understood", llm_calls: 0 });
+        rsi: "not_understood", llm_calls: 0, page: this.pageOut(p, null) });
       if (this.budget) return no(BUDGET_DETAIL);
       if (!p.organized) return no("页面还没生成");
       if (this.llmUnavailable) return no("现在连不上模型");
@@ -962,7 +915,7 @@ export class FakeWikiApi implements WikiApi {
       const old = spec[spec.length - 1]?.text ?? DEFAULT_STYLE_BEFORE;
       const ruleAfter = quote ? `按你说的「${quote}」来讲。` : `${kind}时，按你的感觉调整讲法。`;
       let rsi: RsiStatus = "not_requested";
-      // No RSI round runs for this one feedback (RSI-B retired 2026-10-29): its signal counts toward the next
+      // No RSI round runs for this one feedback (RSI-B retired): its signal counts toward the next
       // harness round like any other, so no change row appears here.
       if (body.apply !== false) rsi = text.trim() ? "queued" : "no_text";
       return {
@@ -971,7 +924,8 @@ export class FakeWikiApi implements WikiApi {
           page: { summary: rec.summary.replace("本页已按你的反馈修改：", ""), sections: [{ section_id: target.fx.id, add: FEEDBACK_PATCH_SENTENCE }],
             component: comp?.component_id ?? null, component_after: comp ? target.fx.id : null, component_config: null, component_why: "", block: null, block_why: "" },
           style: { kind, before: old, after: ruleAfter } },
-        dropped: [], feedback_id: feedbackId, summary: rec.summary, sections, component, missing, unfolded, rsi, llm_calls: 1 };
+        dropped: [], feedback_id: feedbackId, summary: rec.summary, sections, component, missing, unfolded, rsi, llm_calls: 1,
+        page: this.pageOut(p, null) };
     });
   }
 
@@ -1058,7 +1012,7 @@ export class FakeWikiApi implements WikiApi {
   private promptChange(step: string, before: string | null, after: string | null): void {
     const name = (PROMPT_STEPS.find((p) => p.step === step) as PromptStepOut).name;
     const at = this.now().toISOString();
-    const a: ActionOut = { content_hash: "v1", action_id: `act_prompt_${++this.promptSeq}`, kind: "prompt_override", scope: "teaching_params", level: "auto_undo", status: "executed",
+    const a: ActionOut = { draft_hash: "v1", content_hash: "v1", action_id: `act_prompt_${++this.promptSeq}`, kind: "prompt_override", scope: "teaching_params", level: "auto_undo", status: "executed",
       source: "bot", summary: after === null ? `「${name}」恢复了默认写法` : `改了「${name}」的写法`, why: "你在 Prompt 设置里改的",
       content: { step, before, after }, page_id: null, detail: "", created_at: at, decided_at: at, expires_at: null, can_undo: true, diff: [],
       confirm: false, cost_usd: null, made: [], revise: null, result: {}, section_id: null };
@@ -1079,8 +1033,55 @@ export class FakeWikiApi implements WikiApi {
   rsiChanges(): Promise<RsiChangeOut[]> {
     return this.run("rsiChanges", [], () => [...this.rsi].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)));
   }
+  private rsiInboxMuted: string[] = [];
+  private rsiInboxLastNotifiedAt: string | null = null;
+  private rsiInboxCooldownDays = 7;
+
   rsiSwitch(): Promise<RsiSwitch> { return this.run("rsiSwitch", [], () => ({ on: this.rsiOn })); }
   putRsiSwitch(on: boolean): Promise<RsiSwitch> { return this.run("putRsiSwitch", [on], () => { this.rsiOn = on; return { on }; }); }
+  rsiInboxPreferences(): Promise<RsiInboxPrefOut> {
+    return this.run("rsiInboxPreferences", [], () => this.inboxPrefOut());
+  }
+  muteRsiFailureClass(failureClass: string): Promise<RsiInboxPrefOut> {
+    return this.run("muteRsiFailureClass", [failureClass], () => {
+      const clean = failureClass.trim();
+      if (!clean) throw http(422, "failure_class must not be blank");
+      if (!this.rsiInboxMuted.includes(clean)) this.rsiInboxMuted.push(clean);
+      return this.inboxPrefOut();
+    });
+  }
+  unmuteRsiFailureClass(failureClass: string): Promise<RsiInboxPrefOut> {
+    return this.run("unmuteRsiFailureClass", [failureClass], () => {
+      const clean = failureClass.trim();
+      if (!clean) throw http(422, "failure_class must not be blank");
+      this.rsiInboxMuted = this.rsiInboxMuted.filter((c) => c !== clean);
+      return this.inboxPrefOut();
+    });
+  }
+  private inboxPrefOut(): RsiInboxPrefOut {
+    const last = this.rsiInboxLastNotifiedAt;
+    const days = Math.max(1, this.rsiInboxCooldownDays);
+    if (last === null) {
+      return {
+        user_id: "fake-user",
+        muted_classes: [...this.rsiInboxMuted],
+        last_notified_at: null,
+        cooldown_days: days,
+        in_cooldown: false,
+        next_notify_at: null,
+      };
+    }
+    const nextMs = Date.parse(last) + days * 86_400_000;
+    const inCooldown = Date.now() < nextMs;
+    return {
+      user_id: "fake-user",
+      muted_classes: [...this.rsiInboxMuted],
+      last_notified_at: last,
+      cooldown_days: days,
+      in_cooldown: inCooldown,
+      next_notify_at: inCooldown ? new Date(nextMs).toISOString() : null,
+    };
+  }
 
   /**
    * personal_accepted only (else 409). A track-B undo takes its rule out of the spec (a new version) and appends the
@@ -1172,13 +1173,8 @@ export class FakeWikiApi implements WikiApi {
       }
       p.sections = p.sections.filter((s) => !f.inserted.includes(s.fx.id));
       f.undone = true;
-      return { feedback_id: feedbackId, page_id: pageId };
+      return { feedback_id: feedbackId, page_id: pageId, page: this.pageOut(p, null) };
     });
-  }
-
-
-  components(): Promise<ComponentOut[]> {
-    return this.run("components", [], () => FAKE_COMPONENTS.map((c) => ({ ...c, params: { ...c.params } })));
   }
 
 
@@ -1190,13 +1186,13 @@ export class FakeWikiApi implements WikiApi {
   // ---------------- Bot (service/routes_bot.py) ----------------
 
   /** Pending / shown suggestions of a placement, best first; listing marks them shown (as the backend does). "page" needs a page id (422). */
-  botSuggestions(placement: "today" | "page", pageId?: string): Promise<SuggestionOut[]> {
-    return this.run("botSuggestions", [placement, pageId], () => {
+  botSuggestions(placement: "today" | "page", pageId?: string, seen = true): Promise<SuggestionOut[]> {
+    return this.run("botSuggestions", seen ? [placement, pageId] : [placement, pageId, seen], () => {
       if (placement === "page" && !pageId) throw http(422, "placement=page needs page_id");
       const now = this.now().getTime();
       const rows = this.bot.suggestions.filter((s) => s.placement === placement && (placement === "today" || s.page_id === pageId)
         && Date.parse(s.expires_at) > now && this.botListable(s)).sort((a, b) => b.priority - a.priority || Date.parse(b.created_at) - Date.parse(a.created_at));
-      for (const s of rows) if (s.status === "pending") s.status = "shown";
+      for (const s of rows) if (seen && s.status === "pending") s.status = "shown";
       return rows;
     });
   }
@@ -1223,7 +1219,7 @@ export class FakeWikiApi implements WikiApi {
         const summary = `以后少提醒「${s.title}」`;     // bot/suggestions.py: the ledger row's own summary and why
         this.bot.actions = this.bot.actions.filter((x) => x.action_id !== actionId);
         this.rsi = this.rsi.filter((x) => x.patch_id !== actionId);
-        this.bot.actions.push({ content_hash: "v1", action_id: actionId, kind: "preference", scope: "preference", level: "auto_undo", status: "executed", source: "bot",
+        this.bot.actions.push({ draft_hash: "v1", content_hash: "v1", action_id: actionId, kind: "preference", scope: "preference", level: "auto_undo", status: "executed", source: "bot",
           summary, why: "你点了不感兴趣",
           content: { dedup_key: dedup, suggestion_id: id }, page_id: null, detail: "", created_at: at, decided_at: at, expires_at: null, can_undo: true, diff: [], confirm: false, cost_usd: null, made: [], revise: null, result: {}, section_id: null });
         // The ledger row as the change list shows it (change_source.change_out: the action's own summary and why).
@@ -1263,7 +1259,7 @@ export class FakeWikiApi implements WikiApi {
       this.bot.reviewLessAt = at.getTime();
       const actionId = `act_pref_review_${++this.bot.seq}`;
       const summary = "以后少提醒复习", why = "你已点击「减少提醒」";
-      this.bot.actions.push({ content_hash: "v1", action_id: actionId, kind: "preference", scope: "preference", level: "auto_undo", status: "executed", source: "bot",
+      this.bot.actions.push({ draft_hash: "v1", content_hash: "v1", action_id: actionId, kind: "preference", scope: "preference", level: "auto_undo", status: "executed", source: "bot",
         summary, why, content: { dedup_key: "review_due", suggestion_id: linked?.suggestion_id ?? null, previous_at: previous },
         page_id: null, detail: "", created_at: stamp, decided_at: stamp, expires_at: null, can_undo: true, diff: [], confirm: false, cost_usd: null, made: [], revise: null, result: {}, section_id: null });
       this.rsi.push({ patch_id: actionId, track: "G", status: "personal_accepted", summary, why, signals: [], before: "", after: "", at: stamp, can_undo: true, reading: "", kind: "preference", rule_before: "", rule_after: "",
@@ -1371,12 +1367,6 @@ export class FakeWikiApi implements WikiApi {
   /** POST /wiki/pages/{id}/run/cancel: the fake's runs are its streams, which the caller aborts; nothing else to stop. */
   cancelRun(pageId: string): Promise<void> { return this.run("cancelRun", [pageId], () => undefined); }
 
-  botBadge(): Promise<BadgeOut> {
-    return this.run("botBadge", [], () => ({ today_new: this.bot.suggestions.filter((s) => s.placement === "today" && (s.status === "pending" || s.status === "shown")
-      && Date.parse(s.expires_at) > this.now().getTime()).length,
-      pending_actions: this.bot.actions.filter((a) => a.status === "proposed" || this.botStale(a)).length }));
-  }
-
   botSettings(): Promise<BotSettings> { return this.run("botSettings", [], () => this.bot.settings); }
 
   /**
@@ -1438,7 +1428,23 @@ export class FakeWikiApi implements WikiApi {
       last_review: null, reading_minutes: null };
   }
   replanPath(pathId: string): Promise<PathEditOut> {
-    return this.run("replanPath", [pathId], () => this.graphFx.pathOf(pathId));
+    return this.run("replanPath", [pathId], () => {
+      const rec = this.paths.get(pathId);
+      if (rec) {
+        return {
+          path: rec.pages.map((pg, idx) => ({
+            key: `row-${idx + 1}`, title: pg.aim, summary: pg.aim, question: "",
+            node_ids: [...pg.targets], status: pg.pageId === null ? "not_started" as const : "learning" as const,
+            skipped: false, mine: false, state: pg.pageId === null ? "planned" as const : "written" as const,
+            progress: null, page_id: pg.pageId, trashed: false, skippable: false, opened: pg.pageId !== null,
+            sections: [], exam: 0,
+          })),
+          undo: null,
+          kept: "",
+        };
+      }
+      return this.graphFx.pathOf(pathId);
+    });
   }
   /** Recorded as sent (`reading`); a batch id seen before is a duplicate, like the server. */
   postReading(batchId: string, entries: ReadingEntry[]): Promise<BotReadingOut> {
@@ -1457,12 +1463,12 @@ export class FakeWikiApi implements WikiApi {
     return a.status === "approved" && Date.parse(a.decided_at ?? a.created_at) < this.now().getTime() - BOT_APPROVED_STALE_MS;
   }
 
-  /** pending / shown / accepted: a started card stays listed until its day ends (B3). */
+  /** pending / shown / accepted: a started card stays listed until its day ends. */
   private botListable(s: SuggestionOut): boolean {
     return s.status === "pending" || s.status === "shown" || s.status === "accepted";
   }
 
-  /** The ledger change an executed action leaves (B3 LedgerChangeSource: patch_id === action_id, track G). */
+  /** The ledger change an executed action leaves (B3 LedgerChangeSource: patch_id === action_id). */
   private ledgerRow(a: ActionOut): RsiChangeOut {
     const at = a.decided_at ?? this.now().toISOString();
     return { patch_id: a.action_id, track: "G", status: "personal_accepted", summary: a.summary, why: a.why, signals: [], before: "", after: "", at,
@@ -1509,11 +1515,6 @@ export class FakeWikiApi implements WikiApi {
   // ---------------- teaching spec (wikiapp/teach.py, teachspec.py) ----------------
 
   teachSpec(): Promise<TeachSpecOut> { return this.run("teachSpec", [], () => this.specOut()); }
-
-  /** 待确认的记忆 (memory/conflicts.py): the open groups; tests set them with __setConflicts (settling is the chat's). */
-  private memConflicts: MemoryConflictOut[] = [];
-  memoryConflicts(): Promise<MemoryConflictOut[]> { return this.run("memoryConflicts", [], () => structuredClone(this.memConflicts)); }
-  __setConflicts(groups: MemoryConflictOut[]): void { this.memConflicts = structuredClone(groups); }
 
   addSpecItem(body: SpecItemIn, base?: number): Promise<TeachSpecOut> {
     return this.run("addSpecItem", [body, base], () => {
@@ -1571,40 +1572,38 @@ export class FakeWikiApi implements WikiApi {
       // rules/authority.py: removing a pending rule is `rejected`, any other one the user had is `revoked`
       if (gone !== undefined) {
         this.specDecisions.unshift({ decision_id: `rd${++this.seq.specItem}`, rule_id: gone.item_id, text: gone.text,
-          action: gone.authority === "pending" ? "rejected" : "revoked", via: "ui" });
+          action: gone.authority === "pending" ? "rejected" : "revoked", via: "ui", scope: gone.scope, domain: gone.domain });
       }
       return this.specOut();
     });
   }
 
-  /** wiki_page: the server snapshots the organized page (unknown 404, not organized 422); vault_note: the upload. */
-  addExemplar(body: ExemplarIn, base?: number): Promise<TeachSpecOut> {
-    return this.run("addExemplar", [body, base], () => {
-      const b = body as { kind?: string; ref?: string; title?: string; text?: string };
-      const ref = b.ref ?? "";
-      if (!ref || ref.length > MAX_EXEMPLAR_REF) throw http(422, `ref 1–${MAX_EXEMPLAR_REF} 字`);
-      let ex: Omit<Exemplar, "exemplar_id">;
-      if (b.kind === "wiki_page") {
-        const p = this.pages.get(ref);
-        if (!p) throw http(404, `没有这一页：${ref}`);
-        if (!p.organized) throw http(422, "本页尚未整理完成，暂不可设为范例");
-        const text = this.pageMarkdown(p);
-        if (text.length > MAX_EXEMPLAR_TEXT) throw http(422, `范例最多 ${MAX_EXEMPLAR_TEXT} 字，这一页有 ${text.length} 字`);
-        ex = { kind: "wiki_page", ref, title: p.title.trim().slice(0, MAX_EXEMPLAR_TITLE) || ref.slice(0, MAX_EXEMPLAR_TITLE), text };
-      } else if (b.kind === "vault_note") {
-        const title = b.title ?? "";
-        const text = b.text ?? "";
-        if (!title || title.length > MAX_EXEMPLAR_TITLE) throw http(422, `标题 1–${MAX_EXEMPLAR_TITLE} 字`);
-        if (!text || text.length > MAX_EXEMPLAR_TEXT) throw http(422, `范例 1–${MAX_EXEMPLAR_TEXT} 字`);
-        ex = { kind: "vault_note", ref, title, text };
-      } else {
-        throw http(422, "未知的范例类型");
-      }
-      return this.writeSpec(base, (s) => {
-        if (s.exemplars.length >= MAX_EXEMPLARS) throw http(422, TOO_MANY_EXEMPLARS);
-        return { ...s, exemplars: [...s.exemplars, { exemplar_id: `ex${++this.seq.exemplar}`, ...ex }] };
-      });
-    });
+  /** Test hook: seed an exemplar into the fake spec (the addExemplar client method was removed). */
+  __seedExemplar(body: ExemplarIn, base?: number): TeachSpecOut {
+    const b = body as { kind?: string; ref?: string; title?: string; text?: string };
+    const ref = b.ref ?? "";
+    if (!ref || ref.length > MAX_EXEMPLAR_REF) throw http(422, `ref 1–${MAX_EXEMPLAR_REF} 字`);
+    let ex: Omit<Exemplar, "exemplar_id">;
+    if (b.kind === "wiki_page") {
+      const p = this.pages.get(ref);
+      if (!p) throw http(404, `没有这一页：${ref}`);
+      if (!p.organized) throw http(422, "本页尚未整理完成，暂不可设为范例");
+      const text = this.pageMarkdown(p);
+      if (text.length > MAX_EXEMPLAR_TEXT) throw http(422, `范例最多 ${MAX_EXEMPLAR_TEXT} 字，这一页有 ${text.length} 字`);
+      ex = { kind: "wiki_page", ref, title: p.title.trim().slice(0, MAX_EXEMPLAR_TITLE) || ref.slice(0, MAX_EXEMPLAR_TITLE), text };
+    } else if (b.kind === "vault_note") {
+      const title = b.title ?? "";
+      const text = b.text ?? "";
+      if (!title || title.length > MAX_EXEMPLAR_TITLE) throw http(422, `标题 1–${MAX_EXEMPLAR_TITLE} 字`);
+      if (!text || text.length > MAX_EXEMPLAR_TEXT) throw http(422, `范例 1–${MAX_EXEMPLAR_TEXT} 字`);
+      ex = { kind: "vault_note", ref, title, text };
+    } else {
+      throw http(422, "未知的范例类型");
+    }
+    return structuredClone(this.writeSpec(base, (s) => {
+      if (s.exemplars.length >= MAX_EXEMPLARS) throw http(422, TOO_MANY_EXEMPLARS);
+      return { ...s, exemplars: [...s.exemplars, { exemplar_id: `ex${++this.seq.exemplar}`, ...ex }] };
+    }));
   }
 
   deleteExemplar(exemplarId: string, base?: number): Promise<TeachSpecOut> {
@@ -1743,7 +1742,7 @@ export class FakeWikiApi implements WikiApi {
     });
   }
 
-  // ---------------- the node graph (graph.html's data, graph-page/fixture.ts) ----------------
+  // ---------------- the node graph (graph.html's data, graph/fixture.ts) ----------------
 
   graph(): Promise<GraphOut> { return this.run("graph", [], () => this.graphFx.graph()); }
   splitNode(nodeId: string): Promise<SplitOut> { return this.run("splitNode", [nodeId], () => this.graphFx.split(nodeId)); }
@@ -1803,17 +1802,25 @@ export class FakeWikiApi implements WikiApi {
   pageExam(pageId: string): Promise<PageExamOut> {
     return this.run("pageExam", [pageId], () => this.exams.get(pageId)?.view() ?? { items: [], sources: [], frequent: false });
   }
-  private examOf(itemId: string): ExamStore {
+  private examOf(itemId: string, pageId?: string): ExamStore {
+    if (pageId !== undefined) {
+      const byPage = this.exams.get(pageId);
+      if (byPage === undefined) throw http(404, "找不到这一页");
+      if (!byPage.view().items.some((x) => x.item_id === itemId)) throw http(422, "这道题不属于这一页");
+      return byPage;
+    }
     const s = [...this.exams.values()].find((e) => e.view().items.some((x) => x.item_id === itemId));
     if (s === undefined) throw http(404, "没有这道题");
     return s;
   }
   /** The server's rules (ExamStore): 404 an unknown item, 422 right / wrong without an answer, a second report today is a duplicate. */
-  examSelf(itemId: string, result: ExamSelfIn["result"]): Promise<ExamSelfOut> {
-    return this.run("examSelf", [itemId, result], () => this.examOf(itemId).self(itemId, result));
+  examSelf(itemId: string, result: ExamSelfIn["result"], opts?: ExamSubmitOpts): Promise<ExamSelfOut> {
+    const args: unknown[] = opts === undefined ? [itemId, result] : [itemId, result, opts];
+    return this.run("examSelf", args, () => this.examOf(itemId, opts?.pageId).self(itemId, result));
   }
-  examAnswer(itemId: string, choice: number[]): Promise<ExamSelfOut> {
-    return this.run("examAnswer", [itemId, choice], () => this.examOf(itemId).answer(itemId, choice));
+  examAnswer(itemId: string, choice: number[], opts?: ExamSubmitOpts): Promise<ExamSelfOut> {
+    const args: unknown[] = opts === undefined ? [itemId, choice] : [itemId, choice, opts];
+    return this.run("examAnswer", args, () => this.examOf(itemId, opts?.pageId).answer(itemId, choice));
   }
   /** Test hook: what GET /wiki/pages/{id}/exam answers for a page (null: the empty block again). */
   __setPageExam(pageId: string, exam: PageExamOut | null): void {
@@ -1962,7 +1969,7 @@ export class FakeWikiApi implements WikiApi {
     return {
       fx, role: fx.role, cue: fx.cue, body: fx.body, folded: foldable(fx.role) && this.allKnown(fx.cells), fold_locked: false,
       pinned: false, changed: null,
-      check: fx.check ? { stem: fx.check.stem, options: [...fx.check.options], answered: null, correct_index: null, correct: null, artifact_id: null } : null,
+      check: fx.check ? { stem: fx.check.stem, options: [...fx.check.options], answered: null, correct_index: null, correct: null, artifact_id: null, followup: null } : null,
     };
   }
 
@@ -1985,7 +1992,7 @@ export class FakeWikiApi implements WikiApi {
     return {
       id: s.fx.id, heading: s.fx.heading, role: s.role, cue: s.cue, body: s.body, note_body: s.noteBody ?? null, folded: s.folded, fold_locked: s.fold_locked,
       foldable: foldable(s.role), pinned: s.pinned, changed: s.changed, why: s.fx.why, cells: s.fx.cells.map((c) => this.cellOut(c)),
-      citations: [], keys: [], lecture_beats: [], lecture_targets: [], ...s.reading, lookups: [...(s.fx.lookups ?? [])], fingerprint: `${s.fx.heading}|${s.body}`, artifact_id: fakeArtifactId(`text:${s.fx.id}:${s.body}`), check: s.check ? { ...s.check, artifact_id: fakeArtifactId(`check:${s.fx.id}:${s.check.stem}`), options: [...s.check.options] } : null,
+      citations: [], keys: [], lookups: [...(s.fx.lookups ?? [])], fingerprint: `${s.fx.heading}|${s.body}`, artifact_id: fakeArtifactId(`text:${s.fx.id}:${s.body}`), check: s.check ? { ...s.check, artifact_id: fakeArtifactId(`check:${s.fx.id}:${s.check.stem}`), options: [...s.check.options] } : null,
     };
   }
 
@@ -2018,7 +2025,7 @@ export class FakeWikiApi implements WikiApi {
       collapsed: p.collapsed, can_shelve: this.canShelve(p),
       written_for: "", goal_notes: [], shelf_line: org ? p.sections.find((s) => s.cue.trim() !== "")?.cue ?? "" : "", done: p.done, llm_calls: 0,
       writer: org ? { model: FAKE_WRITER.model, at: FAKE_WRITER.at, cost_usd: 0, fallback_reason: null } : null,
-      feedback: org ? this.feedbackMark(p) : null, hand_edit: null, rewriting: false, source_changed: [], sources: [],
+      feedback: org ? this.feedbackMark(p) : null, hand_edit: null, rewriting: false, source_changed: [], sources: [], page_version: "",
     };
   }
 
@@ -2061,18 +2068,13 @@ export class FakeWikiApi implements WikiApi {
     return c;
   }
 
-  /** teachspec.migrate: the default rules, then the old guidelines (user → user, feedback → rsi); no count cap. */
   private virtualSpec(): SpecRec {
-    const migrated = this.guidelineList.map((g) => specItem({ item_id: g.guideline_id, text: g.text,
-      kind: g.source === "user" ? "user" : "rsi", origin_ref: g.source === "user" ? null : `guideline:${g.guideline_id}` }));
     const defaults = DEFAULT_SPEC_ITEMS.map((d) => specItem({ ...d, kind: "default" }));
-    return { version: 1, items: [...defaults, ...migrated], exemplars: [] };
+    return { version: 1, items: [...defaults], exemplars: [] };
   }
 
   private migrationEvidence(): Record<string, string> {
-    const out: Record<string, string> = {};
-    for (const g of this.guidelineList) if (g.source === "feedback" && g.evidence) out[g.guideline_id] = g.evidence;
-    return out;
+    return {};
   }
 
   private effectiveSpec(): SpecRec { return this.spec ?? this.virtualSpec(); }

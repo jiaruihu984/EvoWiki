@@ -7,11 +7,11 @@
 import { paragraphs, paraDiff, wordDiff, type DiffOp } from "../wiki/revise/model";
 import type { ProposalChange } from "./types";
 
-export type ChangeLine =
+type ChangeLine =
   | { kind: "ctx" | "add" | "del"; text: string }
   | { kind: "mod"; ops: DiffOp[] };
 
-export interface ChangeView { lines: ChangeLine[]; removed: number; added: number }
+interface ChangeView { lines: ChangeLine[]; removed: number; added: number }
 
 /** A kept paragraph is context only: this many characters of it are shown. */
 const CTX_CHARS = 40;

@@ -1,5 +1,5 @@
 /**
- * 学点新的 → 开始 (chat-first blocks, spec 2026-10-23): the assistant splits the goal into a few big blocks and writes a
+ * 学点新的 → 开始 (chat-first blocks): the assistant splits the goal into a few big blocks and writes a
  * `goal_new` ledger row (content `{goal, background, title, blocks, pages: [{key, title, covers}], confirm}`); the card in
  * the chat is that row's draft. The 学点新的 view follows the rows of the conversation it started (the demo's
  * toLearn draft / blocks / unplan messages), through `AssistantController.onGoalRow`:
@@ -16,7 +16,7 @@ export const GOAL_KIND = "goal_new";
 export const REPLACED = "replaced";
 
 /** One block of the draft as the card shows it (a block the learner added on the card has no key yet). */
-export interface GoalBlock { key: string | null; name: string; scope: string; /** 基础 / 核心 / 进阶 / 拓展, "" when none. */ level?: string }
+interface GoalBlock { key: string | null; name: string; scope: string; /** 基础 / 核心 / 进阶 / 拓展, "" when none. */ level?: string }
 /** What the executed row's result says: the open draft (round 1) and the goal's map. */
 export interface GoalResult { draftId: string | null; mapId: string | null }
 export interface PendingGoal { row: GoalChatRow; goal: string }

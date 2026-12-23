@@ -9,8 +9,8 @@ import { el } from "../../ui/ew";
 import type { PageState } from "../schema";
 
 /** Stripes scroll this many px a second (one 32 px cycle ≈ 2.7 s); the wave moves down this many. */
-export const STRIPE_PX_S = 12;
-export const WAVE_PX_S = 9;
+const STRIPE_PX_S = 12;
+const WAVE_PX_S = 9;
 const STRIPE_CYCLE = 32, WAVE_TILE = 48;
 
 /** The fill layer of a page card (`li`): sized and styled for its row's state. */

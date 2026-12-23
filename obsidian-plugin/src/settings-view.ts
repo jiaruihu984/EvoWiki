@@ -26,6 +26,7 @@ import { type EngineSettingsHost, mountEngineSettings } from "./wiki/engine-sett
 import { setupText } from "./setup-copy";
 import type { ModelPort } from "./assistant/client";
 import { modelText, renderModelSection } from "./model-section";
+import type { ProviderKeyPort } from "./setup-service";
 import { btn } from "./ui/ew";
 
 export const SETTINGS_VIEW_TYPE = "evowiki-settings";
@@ -46,6 +47,8 @@ export interface SettingsHost {
   usageClient(): UsageClient;
   /** 模型 (each area's model and reasoning level); absent or null: no such section. */
   modelClient?(): ModelPort | null;
+  /** 设置 → 模型 → API Key 与模型厂商 (contract C2); absent: the panel is not shown. */
+  providerClient?(): ProviderKeyPort | null;
   maintenanceClient?(): MaintenanceClient | null;
   engineSettingsHost(): EngineSettingsHost;
   /** 用量 has something to ask (default: a server and user id are set; the demo fixture answers without them). */
@@ -192,7 +195,7 @@ export function renderSettingsInto(parent: HTMLElement, host: SettingsHost): Dis
     if (slots.models) {
       const models = host.modelClient?.() ?? null;
       slots.models.hidden = models === null;
-      if (models) parts.push(renderModelSection(slots.models, { client: models, configured: () => st.serverUrl !== "" && st.userId !== "" }));
+      if (models) parts.push(renderModelSection(slots.models, { client: models, configured: () => st.serverUrl !== "" && st.userId !== "", ...(host.providerClient?.() ? { providers: host.providerClient()! } : {}) }));
     }
     parts.push(mountExemplarSection(slots.exemplars, host.teachHost()));
     parts.push(renderUsageSection(slots.usage, {

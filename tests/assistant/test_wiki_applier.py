@@ -1,4 +1,4 @@
-"""WikiApplier (assistant/wiki.py): an accepted proposal as a Phase 1 minimal patch on E1's page
+"""WikiApplier (assistant/wiki.py): an accepted proposal as a minimal patch on E1's page
 record - insert after a section / rewrite one section with the assistant's text, guardrails,
 one PageSaved(action="assistant"), WikiConflict retries - and the decision
 endpoint reporting `applied` or the refusal reason."""
@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from evowiki.actions.ledger import STALE_DETAIL
 from evowiki.agent.tools import ProposalDraft
-from evowiki.assistant.loop import TurnDeps
+from evowiki.assistant.loop.context import TurnDeps
 from evowiki.assistant.service import AssistantService
 from evowiki.assistant.wiki import (
     APPLY_ACTION,
@@ -258,7 +258,7 @@ LINE_PAGE = {
 
 
 def test_coverage_never_refuses_the_users_edit(env):
-    """User ruling 2026-10-10: how an edit fits K is not a refusal. c2.term (now 不会) on a line
+    """how an edit fits K is not a refusal. c2.term (now 不会) on a line
     section applies; so does dropping c1.procedure (shaky) from the only section teaching it."""
     repo = env[0]
     pid = page1(env)

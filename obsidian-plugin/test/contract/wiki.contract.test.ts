@@ -53,7 +53,7 @@ import {
 import { loadWireSchema } from "./wire-schema";
 import { type CatalogOut, type GoalDraftOut, type PageOut, type SourceEvent } from "../../src/wiki/schema";
 import { noteSyncLine, type PageView } from "../../src/wiki/state";
-import { buildStarMap, frontier } from "../../src/wiki/starmap";
+import { buildStarMap, frontier } from "../../src/wiki/graph";
 import { findClaimingNote, wikiHandEdit, wikiNoteEdited } from "../../src/wiki/wiring";
 
 const API = process.env.EVOWIKI_WIKI_API;
@@ -470,7 +470,7 @@ describe.skipIf(!API || !USER)("personal-wiki contract against tests/e2e/wiki_ba
     expect(pv().page.sections.map((x) => [x.id, x.role, x.changed, x.pinned]))
       // s1 (钉住 in step 8) and s2 (the hand edit of step 10) stay as they are: a reorganize keeps locked sections
       .toEqual([["s1", "line", null, true], ["s2", "recap", null, true], ["s3", "recap", "rewritten", false],
-        ["s4", "explain", "rewritten", false], ["s5", "check", null, false]]); // the single writer (3d9ba51c) writes every prose section: no per-section cache
+        ["s4", "explain", "rewritten", false], ["s5", "check", null, false]]); // the single writer (3d9b) writes every prose section: no per-section cache
     expect(sec(pv().page, "s5").check).toEqual({ stem: "z = 2 表示什么？", // the inserted check's options are shuffled deterministically (patch._shuffle_inserted / organize), the key is second
       options: ["比均值高 2 分", "比均值高 2 个标准差", "高于 2% 的人", "无法判断"],
       answered: null, correct_index: null, correct: null, artifact_id: ARTIFACT });
@@ -487,7 +487,7 @@ describe.skipIf(!API || !USER)("personal-wiki contract against tests/e2e/wiki_ba
 
     // ---- 15. 确认题 (answered right). 方差's notation is only likely since the PCA goal stopped re-asking it
     // (big-goal-reuse; the check's inference on c3.notation keeps it below known), so the variance recap does NOT
-    // fold: no section changes, only the other page goes stale; no verdict sentence (user review), no note sync.
+    // fold: no section changes, only the other page goes stale; no verdict sentence, no note sync.
     const s5 = sec(pv().page, "s5").check!;
     expect(await click("check s5", () => c.answerCheck("s5", s5.options.indexOf("比均值高 2 个标准差"))))
       .toEqual([`POST /wiki/pages/${z}/checks/s5`, `POST /wiki/pages/${z}/open`, "GET /wiki", "GET /wiki/progress", "GET /wiki/k"]);
@@ -555,29 +555,7 @@ describe.skipIf(!API || !USER)("personal-wiki contract against tests/e2e/wiki_ba
       .toEqual([`DELETE ${itemPath}?base_version=${v2}`]);
     expect(cur.items.map((x) => x.item_id)).not.toContain(added.item_id);
 
-    const plainPath = "读书笔记/我的写法.md";
-    const v4 = cur.version;
-    expect(await click("样板页: an ordinary note", async () => {
-      cur = await tapi.addExemplar({ kind: "vault_note", ref: plainPath, title: "我的写法", text: "先举一个例子，再讲道理。" }, v4);
-    })).toEqual([`POST /wiki/teach/exemplars?base_version=${v4}`]);
     expect(await click("样板页: read again", () => teach.open())).toEqual(["GET /wiki/teach/spec"]);
-    const plainEx = spec().exemplars.find((x) => x.ref === plainPath);
-    expect(plainEx?.kind).toBe("vault_note");
-    const v5 = spec().version;
-    expect(await click("样板页: delete it", () => teach.deleteExemplar(plainEx!.exemplar_id)))
-      .toEqual([`DELETE /wiki/teach/exemplars/${encodeURIComponent(plainEx!.exemplar_id)}?base_version=${v5}`]);
-    expect(spec().exemplars).toEqual([]);
-    const v6 = spec().version;
-    expect(await click("样板页: the z page", async () => { cur = await tapi.addExemplar({ kind: "wiki_page", ref: z }, v6); }))
-      .toEqual([`POST /wiki/teach/exemplars?base_version=${v6}`]);
-    expect(sentBody(`POST /wiki/teach/exemplars?base_version=${v6}`)).toEqual({ kind: "wiki_page", ref: z });
-    expect(cur.exemplars.map((x) => [x.kind, x.ref])).toEqual([["wiki_page", z]]);
-
-    expect(await click("add a rule", async () => {
-      await tapi.addGuideline({ text: "先给数值例子，再给公式" });
-      cur = await tapi.teachSpec();
-    })).toEqual(["POST /wiki/guidelines", "GET /wiki/teach/spec"]);
-    expect(cur.items.map((x) => x.text)).toContain("先给数值例子，再给公式");
     teach.dispose();
 
     // ---- 18b. page feedback on the z page (never a /wiki/guidelines or /wiki/teach request): 读完觉得 太浅了 / 有点难 send

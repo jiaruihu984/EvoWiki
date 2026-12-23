@@ -93,7 +93,7 @@ def test_a_cue_card_needs_the_section_text_and_an_answer():
 
 
 def test_a_cell_graded_fuzzy_or_forgot_comes_back_when_fsrs_says_so():
-    """Live 2026-11-04: 模糊 took the band to shaky and the card never came back, 60 days on."""
+    """Live: 模糊 took the band to shaky and the card never came back, 60 days on."""
     k = k_with(("z", ()))
     quiz(k, "z.term")
     for cell, grade in (("z.term", "~"), ("z.notation", "-")):
@@ -274,7 +274,7 @@ def test_schedule_exam_concept_ranks_first_and_default_is_unchanged():
 
 
 def test_self_grades_are_fsrs_ratings():
-    """想起来了 / 有点模糊 / 没想起来 = Good / Hard / Again (FSRS, 2026-10-24): five days after a
+    """想起来了 / 有点模糊 / 没想起来 = Good / Hard / Again (FSRS): five days after a
     correct answer, Good grows stability most, Hard less (never below the previous value), Again
     lowers it; the next due date moves the same way."""
     out = {}
@@ -290,7 +290,7 @@ def test_self_grades_are_fsrs_ratings():
 
 
 def test_a_card_is_one_section_cue_and_reviews_only_its_due_cells():
-    """D15: two due cells of one cue are one card (the lead = the more important one); a cell
+    """two due cells of one cue are one card (the lead = the more important one); a cell
     shared with a later section goes to the first; a section cell that is not due is not on it,
     and a section whose due cells all went elsewhere is no card."""
     k = k_with(("a", ()), ("b", ("a",)), ("z", ()))

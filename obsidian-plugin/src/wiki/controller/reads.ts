@@ -6,8 +6,8 @@
 import { WIKI_COPY } from "../copy";
 import { errorText } from "../format";
 import type { PageOut, ProgressOut } from "../schema";
-import { graphBus } from "../graph-page/bus";
-import { OfflineError } from "../../api/errors";
+import { graphBus } from "../graph/bus";
+import { ApiError, OfflineError } from "../../api/errors";
 import { type Target, type OnFail, type Ctx, isAbort, bad } from "./helpers";
 
 /** A refresh after a write that failed (not offline: the reconnect re-reads those) is tried once more after this long. */
@@ -15,6 +15,7 @@ export const REFRESH_RETRY_MS = 4000;
 import type { WikiCore } from "./core";
 import type { Notes } from "./notes";
 import { setUiLanguage } from "../../i18n";
+import { localDayKey } from "../../ui/dates";
 
 const goalMembership = (p: ProgressOut): string =>
   JSON.stringify(p.goals.map((g) => [g.goal_id, g.path_ids, g.blocks.map((b) => [b.region_id, b.path_id])]));
@@ -24,8 +25,13 @@ export class Reads {
 
   /** Review list GETs: only the latest one's answer lands (an older one is dropped). */
   reviewSeq = 0;
+  /** The local day the review list shown was read on. */
+  reviewDay = localDayKey(new Date());
   catalogSeq = 0;
+  kSeq = 0;
+  rsiSeq = 0;
   private progressSeq = 0;
+  private readonly pathSeqs = new Map<string, number>();
   private readonly planKeys = new Map<string, string>();
   /**
    * Bumped by every path write (下一页 / 学完) when it starts: a GET path sent before it may be older than it and is
@@ -47,7 +53,7 @@ export class Reads {
     if (this.core.disposed) return;
     const got = Object.fromEntries(plans.flatMap((p) => (p === null ? [] : [[p.path_id, p] as const])));
     if (Object.keys(got).length > 0) this.core.set({ pathPlans: { ...this.core.state.pathPlans, ...got } });
-    // A page in the trash has no file: the row is only a record (Task 14 offers 重新写); the file goes to Obsidian's trash.
+    // A page in the trash has no file: the row is only a record (offers 重新写); the file goes to Obsidian's trash.
     for (const plan of Object.values(got)) {
       for (const row of plan.pages) if (row.trashed === true && row.page_id !== null) this.notes.trashFileOf(row.page_id);
     }
@@ -58,7 +64,7 @@ export class Reads {
    * loaded (a failed GET adds its line under the write's result at `target`); then sync the page when the write
    * changed it (A3-2) or the GET says so (A3-3) / it waits in 「待同步」 (A3-4).
    */
-  async refresh(ctx: Ctx | null, changed: boolean, target: Target, retry = true): Promise<void> {
+  async refresh(ctx: Ctx | null, changed: boolean, target: Target, retry = true, clearBusy = true): Promise<void> {
     if (this.core.disposed) return;
     this.core.watcher?.kick();   // a path edit, 看不懂 or a page action may have queued a write
     const s = this.core.state.page;
@@ -68,14 +74,20 @@ export class Reads {
     let failed: unknown = null;
     const shown = retry ? this.core.refreshFail(target) : null;
     const fail = (e: unknown): void => { failed ??= e; shown?.(e); };
-    const page = ctx !== null && same ? await this.getAndLand(ctx.pageId, ctx.token, false, fail) : null;
+    const epoch = this.core.writeEpoch;
+    if (this.core.state.k.kind !== "idle") this.kSeq++;
+    const canLand = (): boolean => clearBusy || (ctx !== null && epoch === this.core.writeEpoch
+      && !this.core.state.writingPages.has(ctx.pageId) && !this.notes.streaming.has(ctx.pageId)
+      && !this.core.watcher?.snapshot()?.writes.some((w) => w.page_id === ctx.pageId && (w.state === "writing" || w.state === "planning")));
+    const page = ctx !== null && same && canLand() ? await this.getAndLand(ctx.pageId, ctx.token, false, fail, canLand) : null;
     await this.loadCatalog(fail);
     if (this.core.state.k.kind !== "idle") await this.loadK(fail);
-    if (retry) this.core.set({ busy: null });
-    if (page !== null) await this.notes.syncLanded(page, changed || page.diff !== null || page.llm_calls > 0);
+    if (retry && clearBusy) this.core.set({ busy: null });
+    if (!clearBusy && ctx && changed && (!page || !canLand())) this.notes.pendingSync.add(ctx.pageId);
+    if (page !== null && canLand()) await this.notes.syncLanded(page, changed || page.diff !== null || page.llm_calls > 0);
     if (!retry) { if (failed === null) this.core.clearRefreshSub(target); return; }
     if (failed !== null && !(failed instanceof OfflineError)) {
-      void this.core.sleep(REFRESH_RETRY_MS).then(() => this.core.disposed ? undefined : this.refresh(ctx, changed, target, false));
+      void this.core.sleep(REFRESH_RETRY_MS).then(() => this.core.disposed ? undefined : this.refresh(ctx, changed, target, false, false));
     }
   }
 
@@ -84,22 +96,28 @@ export class Reads {
    * otherwise (refresh) the open view keeps its notes and a failure goes to `onFail` (a refresh after a successful
    * write: the write's result line keeps its text) or, without one, to its status line.
    */
-  async getAndLand(pageId: string, token: number, fresh: boolean, onFail: OnFail = null): Promise<PageOut | null> {
+  async getAndLand(pageId: string, token: number, fresh: boolean, onFail: OnFail = null, canLand = () => true): Promise<PageOut | null> {
+    const seq = this.core.bumpPageSeq(pageId);
     let page: PageOut;
     try {
       // only the user's open (`fresh`) may start a waiting RSI page rewrite; refreshes after a write do not
       page = await this.core.call(() => this.core.deps.api.openPage(pageId, fresh ? { rewrite: true } : {}));
     } catch (e) {
-      if (this.core.disposed || token !== this.core.pageToken || isAbort(e)) return null;
+      if (this.core.disposed || token !== this.core.pageToken || seq !== this.core.currentPageSeq(pageId) || isAbort(e)) return null;
       const s = this.core.state.page;
       // A refresh of a page that never got its first view (stopped before the outline) must not stay loading.
-      if (fresh || (s.kind === "loading" && s.pageId === pageId)) this.core.set({ page: { kind: "error", pageId, message: errorText(e) } });
+      if (fresh || (s.kind === "loading" && s.pageId === pageId)) {
+        const permanent = e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;
+        this.core.pageErrorRetryable = !permanent;
+        this.core.set({ page: { kind: "error", pageId, message: errorText(e) } });
+      }
       else if (onFail) onFail(e);
       else this.core.patchView(pageId, () => ({ status: bad(errorText(e)) }));
       return null;
     }
-    if (this.core.disposed || token !== this.core.pageToken) return null;
-    this.notes.land(page, fresh);
+    if (this.core.disposed || token !== this.core.pageToken || seq !== this.core.currentPageSeq(pageId)) return null;
+    if (!canLand()) return null;
+    this.notes.land(page, fresh, true);
     return page;
   }
 
@@ -155,8 +173,10 @@ export class Reads {
       return;
     }
     if (!onFail && here()) this.core.setPath({ view: { kind: "loading" } });
+    const seq = (this.pathSeqs.get(pathId) ?? 0) + 1;
+    this.pathSeqs.set(pathId, seq);
     const epoch = this.pathEpoch;
-    const stale = (): boolean => this.pathEpoch !== epoch && this.core.state.path.view.kind === "ready";
+    const stale = (): boolean => this.pathSeqs.get(pathId) !== seq || (this.pathEpoch !== epoch && this.core.state.path.view.kind === "ready");
     try {
       const p = await this.core.call(() => this.core.deps.api.getPath(pathId));
       if (!here() || stale()) return;
@@ -172,15 +192,18 @@ export class Reads {
 
   /**
    * GET today's review list (a read). `onFail` as in loadCatalog (null = a plain load: loading first, an error replaces
-   * the list). Only the latest call's answer lands. Unconfigured: needsSettings, nothing sent.
+   * the list). Only the latest call's answer lands. Unconfigured: needsSettings, nothing sent. A page's round keeps its
+   * own cards: today's list is read when it ends (leavePageRound).
    */
   async loadReview(onFail: OnFail): Promise<void> {
+    if (this.core.state.review.pageRound !== null) return;
     const seq = ++this.reviewSeq;
     if (!this.core.deps.configured()) { this.core.setReview({ today: { kind: "error", get message() { return WIKI_COPY.needsSettings; } } }); return; }
     if (!onFail) this.core.setReview({ today: { kind: "loading" } });
     try {
       const t = await this.core.call(() => this.core.deps.api.reviewToday());
       if (this.core.disposed || seq !== this.reviewSeq) return;
+      this.reviewDay = localDayKey(new Date());
       this.core.setReview({ today: { kind: "ready", value: t } });
     } catch (e) {
       if (this.core.disposed || seq !== this.reviewSeq) return;
@@ -190,13 +213,16 @@ export class Reads {
   }
 
   async loadK(onFail: OnFail): Promise<void> {
+    const seq = ++this.kSeq;
     if (!this.core.deps.configured()) { this.core.set({ k: { kind: "error", get message() { return WIKI_COPY.needsSettings; } } }); return; }
     if (!onFail) this.core.set({ k: { kind: "loading" } });
     try {
       const k = await this.core.call(() => this.core.deps.api.kGrid());
+      if (this.core.disposed || seq !== this.kSeq) return;
       this.core.names.addK(k);
       this.core.set({ k: { kind: "ready", value: k } });
     } catch (e) {
+      if (this.core.disposed || seq !== this.kSeq) return;
       if (onFail && this.core.state.k.kind === "ready") onFail(e);
       else this.core.set({ k: { kind: "error", message: errorText(e) } });
     }
@@ -204,14 +230,21 @@ export class Reads {
 
   /** `onFail` null = a plain load (loading first; an error replaces the list); otherwise a refresh of a shown list. */
   async loadRsi(onFail: OnFail): Promise<void> {
+    const seq = ++this.rsiSeq;
     if (!this.core.deps.configured()) { this.core.set({ rsi: { kind: "error", get message() { return WIKI_COPY.needsSettings; } } }); return; }
     if (!onFail) this.core.set({ rsi: { kind: "loading" } });
     try {
       const list = await this.core.call(() => this.core.deps.api.rsiChanges());
+      if (this.core.disposed || seq !== this.rsiSeq) return;
       // A line about an earlier failed re-read goes once the list is current again.
       this.core.set(this.core.state.rsiNote?.patchId === null ? { rsi: { kind: "ready", value: list }, rsiNote: null }
         : { rsi: { kind: "ready", value: list } });
     } catch (e) {
+      if (this.core.disposed || seq !== this.rsiSeq) return;
+      if (e instanceof ApiError && e.status === 404) {
+        this.core.set({ rsi: { kind: "ready", value: [] }, ...(this.core.state.rsiNote?.patchId === null ? { rsiNote: null } : {}) });
+        return;
+      }
       if (onFail && this.core.state.rsi.kind === "ready") onFail(e);
       else this.core.set({ rsi: { kind: "error", message: errorText(e) } });
     }

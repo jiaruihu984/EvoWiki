@@ -6,7 +6,6 @@ import { HttpGoalApi } from "./wiki/learn/goal-api";
 import { FakeGoalApi, FixtureGoalApi } from "./wiki/learn/goal-fake";
 import { LearnView } from "./wiki/learn/learn-view";
 import { renderLearn } from "./wiki/render-learn";
-import type { WikiController } from "./wiki/controller";
 import type { KGridOut } from "./wiki/schema";
 import { wikiActions } from "./wiki/wiring";
 import type { AssistantController } from "./assistant/controller";
@@ -32,7 +31,7 @@ function rig(opts: { active?: { path: string; pageId: string | null } | null; pa
     registerView: vi.fn(), addSettingTab: vi.fn(), addCommand, addRibbonIcon, registerEvent: vi.fn(),
     registerMarkdownCodeBlockProcessor: vi.fn(), registerMarkdownPostProcessor: vi.fn(), registerEditorExtension: vi.fn(),
     app: {
-      workspace: { on: vi.fn(() => ({})), onLayoutReady: vi.fn(), getActiveFile: () => file, getLeavesOfType: () => [] },
+      workspace: { on: vi.fn(() => ({})), onLayoutReady: vi.fn(), getActiveFile: () => file, iterateAllLeaves: () => undefined, getLeavesOfType: () => [] },
       metadataCache: { on: vi.fn(() => ({})), resolvedLinks: {},
         getFileCache: () => (active === null ? null : { frontmatter: active.pageId === null ? {} : { evowiki_page_id: active.pageId } }) },
       vault: { on: vi.fn(() => ({})), getMarkdownFiles: () => [] },
@@ -47,7 +46,7 @@ function rig(opts: { active?: { path: string; pageId: string | null } | null; pa
   const stub = { refreshAccountLanguage: () => Promise.resolve(), refreshLocale: () => Promise.resolve(),
     state, followPage: vi.fn(() => Promise.resolve()), openFeedback: vi.fn(), organize: vi.fn(() => Promise.resolve()),
     expand: vi.fn(() => { (state.page as { page: Page }).page.collapsed = false; return Promise.resolve(); }),
-    openLearnNew: vi.fn(), botPause: vi.fn(() => Promise.resolve()), refreshToday: vi.fn(() => Promise.resolve()), setTab: vi.fn(), personalView: vi.fn(), openManagePrefs: vi.fn(), subscribe: vi.fn(() => () => undefined), dispose: vi.fn(), canReportReading: () => false,
+    openLearnNew: vi.fn(), botPause: vi.fn(() => Promise.resolve()), refreshToday: vi.fn(() => Promise.resolve()), setTab: vi.fn(), personalView: vi.fn(), subscribe: vi.fn(() => () => undefined), dispose: vi.fn(), canReportReading: () => false,
   };
   Object.assign(p, { wiki: stub });
   return { p, stub, addCommand, addRibbonIcon };
@@ -63,7 +62,7 @@ const COMMANDS: [string, string][] = [["initial-setup", "首次设置"],
   ["open-starmap", "打开知识图谱"], ["open-engine", "个性化"], ["open-review", "今日复习"], ["new-goal", "学点新的"],
   ["open-assistant", "打开陪读助手"], ["recent-changes", "活动记录"], ["open-settings", "打开设置"]];
 
-describe("palette commands (T12: app.js COMMANDS)", () => {
+describe("palette commands (app.js COMMANDS)", () => {
   it("registers the product commands in palette order with their labels", async () => {
     const r = rig();
     await r.p.onload();
@@ -74,20 +73,20 @@ describe("palette commands (T12: app.js COMMANDS)", () => {
     const r = rig({ active: null });
     const cmds = await load(r);
     const openWiki = vi.fn(() => Promise.resolve());
-    Object.assign(r.p, { openWiki });
+    Object.assign(r.p.viewOpeners, { openWiki });
     cmds.get("open-engine")?.callback?.();
     await vi.waitFor(() => expect(r.stub.setTab).toHaveBeenCalledWith("engine"));
     r.stub.setTab.mockClear();
     cmds.get("recent-changes")?.callback?.();
     await vi.waitFor(() => expect(r.stub.setTab).toHaveBeenCalledWith("engine"));
-    expect(r.stub.personalView.mock.calls).toEqual([[{ manage: false }], [{ manage: false, log: true }]]);
+    expect(r.stub.personalView.mock.calls).toEqual([[{ log: true }]]);
     expect(openWiki).toHaveBeenCalledTimes(2);
   });
 
   it("活动记录 scrolls 个性化 to its 活动记录 entry", async () => {
     const r = rig({ active: null });
     const cmds = await load(r);
-    Object.assign(r.p, { openWiki: vi.fn(() => Promise.resolve()) });
+    Object.assign(r.p.viewOpeners, { openWiki: vi.fn(() => Promise.resolve()) });
     const root = document.createElement("div");
     const log = root.appendChild(document.createElement("button"));
     log.id = "pz-log";
@@ -101,7 +100,7 @@ describe("palette commands (T12: app.js COMMANDS)", () => {
   it("学点新的 opens the 学点新的 tab (no topic), with no note open", async () => {
     const r = rig({ active: null });
     const cmds = await load(r);
-    const openLearn = vi.spyOn(r.p, "openLearn").mockResolvedValue();
+    const openLearn = vi.spyOn(r.p.viewOpeners, "openLearn").mockResolvedValue();
     cmds.get("new-goal")?.callback?.();
     expect(openLearn).toHaveBeenCalledWith("", true);      // the empty form, not the running goal
     expect(r.stub.openLearnNew).not.toHaveBeenCalled();
@@ -114,7 +113,7 @@ describe("palette commands (T12: app.js COMMANDS)", () => {
   });
 });
 
-describe("学点新的 tab (T11)", () => {
+describe("学点新的 tab", () => {
   it("Today and a saved goal card reopen the persistent path when no chat run is in memory", async () => {
     const p = new EvoWikiPlugin(...([] as unknown as ConstructorParameters<typeof EvoWikiPlugin>));
     const showGoal = vi.fn(() => Promise.resolve());
@@ -122,7 +121,7 @@ describe("学点新的 tab (T11)", () => {
     const leaf = { view };
     const workspace = { getLeavesOfType: () => [leaf], revealLeaf: vi.fn(() => Promise.resolve()), setActiveLeaf: vi.fn() };
     Object.assign(p, { app: { workspace }, assistant: { goalRun: () => undefined } });
-    const internal = p as unknown as { goalProgressHost(): { openGoal(id: string): void }; openGoalResult(actionId: string, mapId: string): Promise<void> };
+    const internal = p.viewOpeners;
     internal.goalProgressHost().openGoal("saved-map");
     await vi.waitFor(() => expect(showGoal).toHaveBeenCalledWith("saved-map"));
     await internal.openGoalResult("forgotten-action", "other-map");
@@ -138,13 +137,13 @@ describe("学点新的 tab (T11)", () => {
     const leaves: unknown[] = [];
     const workspace = { getLeavesOfType: vi.fn(() => leaves), getLeaf: vi.fn(() => leaf), revealLeaf: vi.fn(() => Promise.resolve()), setActiveLeaf: vi.fn() };
     Object.assign(p, { app: { workspace } });
-    await p.openLearn("贝叶斯定理");
+    await p.viewOpeners.openLearn("贝叶斯定理");
     expect(workspace.getLeavesOfType).toHaveBeenCalledWith("evowiki-learn");
     expect(workspace.getLeaf).toHaveBeenCalledWith("tab");
     expect(leaf.setViewState).toHaveBeenCalledWith({ type: "evowiki-learn", active: true });
     expect(open).toHaveBeenCalledWith("贝叶斯定理");
     leaves.push(leaf);
-    await p.openLearn("");
+    await p.viewOpeners.openLearn("");
     expect(workspace.getLeaf).toHaveBeenCalledTimes(1);
     expect(workspace.revealLeaf).toHaveBeenCalledTimes(2);
     expect(open).toHaveBeenLastCalledWith("");
@@ -153,7 +152,7 @@ describe("学点新的 tab (T11)", () => {
   it("the goal API: the big-goal routes (HTTP) by default; with plugin data fixture \"demo\" the scripted fake only for the demo goal", async () => {
     const r = rig({ active: null });
     await r.p.onload();
-    const api = (p: EvoWikiPlugin): unknown => (p as unknown as { goalApi(): unknown }).goalApi();
+    const api = (p: EvoWikiPlugin): unknown => p.viewOpeners.goalApi();
     expect(api(r.p)).toBeInstanceOf(HttpGoalApi);
     expect((api(r.p) as HttpGoalApi).live).toBe(true);
     // The old hidden switch is gone: plugin data no longer keeps it.
@@ -174,7 +173,7 @@ describe("学点新的 tab (T11)", () => {
     const leaf = { view: {} as unknown, loadIfDeferred: vi.fn(() => { leaf.view = view; return Promise.resolve(); }) };
     const workspace = { getLeavesOfType: vi.fn(() => [leaf]), revealLeaf: vi.fn(() => Promise.resolve()), setActiveLeaf: vi.fn() };
     Object.assign(p, { app: { workspace } });
-    await p.openLearn("奇异值分解");
+    await p.viewOpeners.openLearn("奇异值分解");
     expect(leaf.loadIfDeferred).toHaveBeenCalledTimes(1);
     expect(open).toHaveBeenCalledWith("奇异值分解");
   });
@@ -194,13 +193,13 @@ describe("学点新的 tab (T11)", () => {
       await r.p.onload();
       const assistant = (r.p as unknown as { assistant: AssistantController }).assistant;
       const start = vi.spyOn(assistant, "startGoalChat").mockReturnValue({ key: "new-goal", done: Promise.resolve(true) });
-      Object.assign(r.p, { openAssistant: vi.fn(async () => {}) });
+      Object.assign(r.p.viewOpeners, { openAssistant: vi.fn(async () => {}) });
       const factory = (r.p.registerView as unknown as { mock: { calls: [string, (leaf: unknown) => LearnView][] } }).mock.calls
         .find((c) => c[0] === "evowiki-learn")![1];
       const leaf: { view: LearnView | null; setViewState: () => Promise<void> } = {
         view: null, setViewState: async () => { leaf.view = factory(leaf); await leaf.view.onOpen(); } };
       Object.assign(r.p.app.workspace, { getLeaf: () => leaf, revealLeaf: () => Promise.resolve(), setActiveLeaf: () => {}, offref: () => {} });
-      const c = (r.p as unknown as { wikiController(): WikiController }).wikiController();
+      const c = r.p.wikiHost.wikiController();
       const k = { kind: "ready" as const, value: { concepts: [] } as unknown as KGridOut };
       const card = renderLearn({ ...c.state, configured: true, conn: "online", k,
         recommendations: [{ conceptId: "svd", name: "奇异值分解", reason: "接着矩阵学", pageId: null }] }, wikiActions(() => c));
@@ -230,7 +229,7 @@ describe("学点新的 tab (T11)", () => {
   });
 });
 
-describe("Bot pull (Task 5): every 5 minutes and on focus", () => {
+describe("Bot pull: every 5 minutes and on focus", () => {
   it("BOT_POLL_MS elapsing refreshes once (forced); a window focus refreshes (forced); unload clears both", async () => {
     vi.useFakeTimers();
     try {
@@ -258,7 +257,7 @@ describe("Bot pull (Task 5): every 5 minutes and on focus", () => {
     try {
       const r = rig();
       Object.assign(r.p, { wiki: null });
-      const make = vi.spyOn(r.p as unknown as { wikiController(): unknown }, "wikiController");
+      const make = vi.spyOn(r.p.wikiHost, "wikiController");
       await r.p.onload();
       make.mockClear();
       vi.advanceTimersByTime(BOT_POLL_MS);

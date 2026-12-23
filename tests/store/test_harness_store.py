@@ -5,8 +5,8 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from evowiki.content.models import Lang
 from evowiki.contracts.harness_pack import HarnessInvalid
+from evowiki.schema import Lang
 from evowiki.store import harness as store
 from evowiki.store import prompts
 from evowiki.store.db import fetch_all
@@ -90,7 +90,6 @@ def test_prompt_store_is_h1(pool):
     with pool.connection() as conn:
         prompts.set_override(conn, "u1", "write", "先举例", T0)
         assert prompts.get_override(conn, "u1", "write") == "先举例"
-        assert prompts.list_overrides(conn, "u1") == {"write": "先举例"}
         assert store.load_pack(conn, "u1").guidance() == {"write": "先举例"}
         assert store.source_of(conn, "u1") == {"H1.write": "user"}
         prompts.set_override(conn, "u1", "write", None, T0)

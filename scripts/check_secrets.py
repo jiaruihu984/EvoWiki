@@ -1,7 +1,7 @@
 """Scan publishable working files and every reachable Git ref; report metadata only.
 
 Run `python scripts/check_secrets.py --download` to install the pinned official Gitleaks
-binary after SHA256 verification. Ignored local files (including .env) are not publishable
+binary after SHA256 verification. Ignored local files (including.env) are not publishable
 working files. History scanning still checks any past tracked version of those files.
 """
 
@@ -84,7 +84,10 @@ def scan(binary: Path, scope: str, output: Path) -> dict:
                     continue
                 target = stage / name
                 target.parent.mkdir(parents=True, exist_ok=True)
-                os.link(source, target)
+                try:
+                    os.link(source, target)
+                except OSError:  # cross-drive or filesystems without hard links
+                    shutil.copy2(source, target)
                 count += 1
             command = ["dir", str(stage)]
         # Never forward scanner diagnostics: even redaction can retain surrounding private prose.

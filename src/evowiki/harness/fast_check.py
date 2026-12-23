@@ -1,4 +1,4 @@
-"""The fast rollback channel of applied harness changes (RSI review 2026-10-28, first gap): clear,
+"""The fast rollback channel of applied harness changes (RSI review, first gap): clear,
 reproducible failures that the new pack version shows and the previous one did not roll the change
 back at once, without waiting for `observe`'s metric points (MIN_EVENTS per side, two harmful
 points in a row). No LLM call and no judge: everything is read from the traces (`agent_run`,
@@ -15,13 +15,13 @@ counts on no side. Its failures, each a signature (`unit_failures`):
   that do not come from the pack (TRANSIENT_JOB: provider busy / timeout / unavailable, the user's
   spending cap, a page changed under it, a cancel);
 - "error:<Type>": a run raised (`agent_run.error`, the exception's type: ProviderOutputError,
-  LLMParseError, ToolLimitExceeded, ...), except TRANSIENT_ERRORS (provider outages and timeouts,
+  LLMParseError, ToolLimitExceeded,...), except TRANSIENT_ERRORS (provider outages and timeouts,
   budget caps, cancels);
 - TOOL_CAP: a run stopped at the H4 tool-call cap, or a tool call was refused by it;
 - "stop:no_tool_calls": a deep run that stopped without calling `finish`;
 - "tool:<name>:crash" (the tool raised), "tool:<name>:unknown" (a tool the pack does not offer),
   "tool:<name>:<refusal>": a tool refused the call (render check, a citation of a missing block,
-  an invalid section, ...), the refusal reduced to its kind (`refusal_kind`: its text up to the
+  an invalid section,...), the refusal reduced to its kind (`refusal_kind`: its text up to the
   first colon, ids and quoted names dropped), so one error with different ids is one signature.
 
 Windows: `observe._windows` (the same before / after bounds, the same pack-version split), with
@@ -60,12 +60,14 @@ from typing import Any
 from psycopg_pool import ConnectionPool
 
 from evowiki.agent.trace import REPLAY_RUN_PREFIX, REPLAY_TRIGGER
+from evowiki.contracts.h1_rules import FailedMutation
 from evowiki.harness import diff as diff_mod
 from evowiki.harness.change_source import undo_change
 from evowiki.harness.observe import _applied_at, _landed_patches, _situation, _Window, _windows
 from evowiki.store import harness as pack_store
 from evowiki.store import harness_rsi, pinned
 from evowiki.store.db import fetch_all, fetch_one
+from evowiki.store.harness_rsi_ledger import HarnessRsiStore
 from evowiki.teach.spec_registry import SpecRegistry
 
 log = logging.getLogger("evowiki.harness.fast_check")
@@ -96,6 +98,7 @@ _ASCII = re.compile(r"[A-Za-z0-9_.\-/]+")
 class FastDeps:
     pool: ConnectionPool
     registry: SpecRegistry | None              # the teaching spec (undo of H7 ops)
+    rsi_ledger: HarnessRsiStore | None = None  # records FailedMutation(L2_canary) on rollback
 
 
 @dataclass(frozen=True)
@@ -331,6 +334,20 @@ def _act(user_id: str, cid: str, found: tuple[Failure, ...], deps: FastDeps,
             harness_rsi.add_fast_check(conn, user_id, cid, "refused", evidence, reason=str(e),
                                        lesson_id=hid, now=now)
             return FastResult(cid, False, found, "harmful" if hid else None, BLOCKED.format(e=e))
+        ops_raw = (row.diff or {}).get("ops") or []
+        eff_scope = str(ops_raw[0].get("name")) if ops_raw and isinstance(ops_raw[0], Mapping) else "H7.teaching_spec"
+    if deps.rsi_ledger is not None:
+        deps.rsi_ledger.record_failed_mutation(
+            user_id,
+            FailedMutation(
+                mutation_id=f"l2_fast_{cid}"[:80],
+                scope=eff_scope[:120],
+                summary=f"L2 fast rollback of {eff_scope} ({cid})"[:240],
+                failed_stage="L2_canary",
+                why="; ".join(f.signature for f in found)[:400] or ROLLED_BACK,
+                created_at=now,
+            ),
+        )
     log.info("harness change %s/%s rolled back by the fast check: %s", user_id, cid,
              ", ".join(f.signature for f in found))
     return FastResult(cid, True, found, "harmful" if hid else None, ROLLED_BACK)

@@ -5,8 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title><!--ew-t:%22%E6%8B%BC%E5%87%BA%E5%AF%B9%E9%9D%A2%E9%82%A3%E6%9D%A1%E9%93%BE%22-->拼出对面那条链</title>
 <style>
-:root{color-scheme:light dark;--bg:#f7f5ef;--panel:#fffdfa;--text:#211f1a;--muted:#5f5a50;--line:#b7afa1;--blue:#1f6f8b;--amber:#a45d05;--green:#247044;--purple:#6d4aa2;--red:#a53a35;--focus:#7c3aed}
-@media(prefers-color-scheme:dark){:root{--bg:#16181d;--panel:#1f2229;--text:#ecebe6;--muted:#a9a79f;--line:#5a5f6b;--blue:#6cc0de;--amber:#e8a94d;--green:#6cc58c;--purple:#b79af0;--red:#f08a84;--focus:#c4b0ff}}
+:root{color-scheme:var(--evowiki-scheme,light dark);--bg:var(--evowiki-bg,light-dark(#f7f5ef,#16181d));--panel:var(--evowiki-bg-1,light-dark(#fffdfa,#1f2229));--text:var(--evowiki-tx,light-dark(#211f1a,#ecebe6));--muted:var(--evowiki-tx-2,light-dark(#5f5a50,#a9a79f));--line:var(--evowiki-line,light-dark(#b7afa1,#5a5f6b));--blue:light-dark(#1f6f8b,#6cc0de);--amber:light-dark(#a45d05,#e8a94d);--green:light-dark(#247044,#6cc58c);--purple:light-dark(#6d4aa2,#b79af0);--red:light-dark(#a53a35,#f08a84);--focus:light-dark(#7c3aed,#c4b0ff)}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,"Microsoft YaHei",sans-serif}
 main{max-width:980px;margin:auto;padding:14px}
@@ -143,7 +142,9 @@ function render(){
       block(svg,b,x,Yb,-1,bad);
       if(isSel)s.appendChild(el('rect',{x:x+1,y:Yb-2*U-3,width:CW-2,height:2*U+6,rx:7,fill:'none',stroke:'var(--purple)','stroke-width':4}));
       const hit=el('rect',{x:x,y:Yb-2*U-4,width:CW,height:2*U+8,fill:'transparent'});s.appendChild(hit);
-      s.addEventListener('click',()=>{sel=i;bot[i]=null;last=i;render();});
+      const back=()=>{sel=i;bot[i]=null;last=i;render();};
+      s.addEventListener('click',back);
+      s.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '||e.key==='Delete'||e.key==='Backspace'){e.preventDefault();back();}});
       svg.appendChild(s);
       const gy=Y0+SIZE[t]*U;
       if(k==='ok'){
@@ -193,5 +194,6 @@ $('answer').onclick=()=>{bot=topS.map(t=>COMP[t]);sel=0;last=0;render();};
 init();
 
 EvoWikiLocale.onChange(()=>{render();result()});</script>
+<script>new ResizeObserver(function(){parent.postMessage({evowikiFrameHeight:Math.ceil(document.body.getBoundingClientRect().height)},"*")}).observe(document.body)</script>
 </body>
 </html>

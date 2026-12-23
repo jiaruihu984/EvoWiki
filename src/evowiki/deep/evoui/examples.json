@@ -73,41 +73,42 @@
       ]
      },
      {
-      "kind": "plot",
-      "xmin": -3,
-      "xmax": 3,
-      "ymin": -3,
-      "ymax": 3,
-      "grid": true,
-      "height": 280,
-      "items": [
+      "kind": "svg",
+      "viewBox": "0 0 280 280",
+      "children": [
        {
-        "shape": "arrow",
+        "el": "line",
         "x1": 0,
+        "y1": 140,
+        "x2": 280,
+        "y2": 140,
+        "stroke": "line"
+       },
+       {
+        "el": "line",
+        "x1": 140,
         "y1": 0,
-        "x2": "vx",
-        "y2": "vy",
-        "tone": "secondary",
+        "x2": 140,
+        "y2": 280,
+        "stroke": "line"
+       },
+       {
+        "el": "arrow",
+        "x1": 140,
+        "y1": 140,
+        "x2": "{140 + vx * 40}",
+        "y2": "{140 - vy * 40}",
+        "stroke": "gray",
         "label": "v"
        },
        {
-        "shape": "arrow",
-        "x1": 0,
-        "y1": 0,
-        "x2": "ax",
-        "y2": "ay",
-        "tone": "accent",
+        "el": "arrow",
+        "x1": 140,
+        "y1": 140,
+        "x2": "{140 + ax * 40}",
+        "y2": "{140 - ay * 40}",
+        "stroke": "blue",
         "label": "Av"
-       }
-      ],
-      "legend": [
-       {
-        "label": "v（原向量）",
-        "tone": "secondary"
-       },
-       {
-        "label": "Av（作用之后）",
-        "tone": "accent"
        }
       ]
      },
@@ -232,62 +233,21 @@
  },
  {
   "name": "步骤动画",
-  "use": "算法或过程一步一步怎么走、两种做法差在哪（排序、查找、递推）：一个播放器同时推进两边，柱子移动、正在比较的一对高亮、计数读数、完成标记，最后揭开结论",
+  "use": "算法或过程一步一步怎么走（排序、查找、递推）：播放器推进，高亮当前比较的一对，读数随步数变，最后揭开结论",
   "block": {
    "type": "evoui",
-   "title": "冒泡排序 vs 插入排序：同一组数，谁比较得少？",
-   "question": "两种排序都靠交换相邻的数，为什么插入排序常常比较得更少？输入越接近有序，差别怎么变？",
+   "title": "冒泡排序：一步一步看谁在换位",
+   "question": "冒泡排序每一步在比较哪两个数，为什么把最大的数一路「冒」到最右边？",
    "state": {
-    "step": 0,
-    "order": "rand"
+    "step": 0
    },
    "derived": {
-    "start": "order == 'near' ? [1, 2, 4, 3, 5, 6] : order == 'up' ? [1, 2, 3, 4, 5, 6] : order == 'down' ? [6, 5, 4, 3, 2, 1] : [4, 2, 6, 1, 5, 3]",
-    "bub": "iterate(step + 1, {a: start, j: 0, p: 0, c: 0, m: 0, w: false, d: false}, s => s.d ? s : {a: s.a[s.j] > s.a[s.j + 1] ? map(range(6), k => k == s.j ? s.a[k + 1] : k == s.j + 1 ? s.a[k - 1] : s.a[k]) : s.a, j: s.j >= 4 - s.p ? 0 : s.j + 1, p: s.j >= 4 - s.p ? s.p + 1 : s.p, c: s.c + 1, m: s.m + (s.a[s.j] > s.a[s.j + 1] ? 1 : 0), w: !(s.j >= 4 - s.p) && (s.w || s.a[s.j] > s.a[s.j + 1]), d: s.j >= 4 - s.p && (s.p >= 4 || !(s.w || s.a[s.j] > s.a[s.j + 1])), q: s.j, x: s.a[s.j] > s.a[s.j + 1]})[step]",
-    "ins": "iterate(step + 1, {a: start, i: 1, j: 1, c: 0, m: 0}, s => s.i > 5 ? s : {a: s.a[s.j - 1] > s.a[s.j] ? map(range(6), k => k == s.j ? s.a[k - 1] : k == s.j - 1 ? s.a[k + 1] : s.a[k]) : s.a, i: s.a[s.j - 1] > s.a[s.j] && s.j > 1 ? s.i : s.i + 1, j: s.a[s.j - 1] > s.a[s.j] && s.j > 1 ? s.j - 1 : s.i + 1, c: s.c + 1, m: s.m + (s.a[s.j - 1] > s.a[s.j] ? 1 : 0), q: s.j, x: s.a[s.j - 1] > s.a[s.j]})[step]",
-    "bdone": "bub.d",
-    "idone": "ins.i > 5",
-    "bact": "step > 0 && step <= bub.c",
-    "iact": "step > 0 && step <= ins.c"
+    "s": "iterate(step + 1, {a: [4, 2, 6, 1, 5, 3], j: 0, p: 0, m: 0}, s => {a: s.a[s.j] > s.a[s.j + 1] ? map(range(6), k => k == s.j ? s.a[k + 1] : k == s.j + 1 ? s.a[k - 1] : s.a[k]) : s.a, j: s.j >= 4 - s.p ? 0 : s.j + 1, p: s.j >= 4 - s.p ? s.p + 1 : s.p, m: s.m + (s.a[s.j] > s.a[s.j + 1] ? 1 : 0)})[step]",
+    "done": "step >= 15"
    },
    "body": {
     "kind": "box",
     "children": [
-     {
-      "kind": "row",
-      "justify": "between",
-      "wrap": true,
-      "children": [
-       {
-        "kind": "choice",
-        "bind": "order",
-        "style": "segmented",
-        "options": [
-         {
-          "label": "随机",
-          "value": "rand"
-         },
-         {
-          "label": "几乎有序",
-          "value": "near"
-         },
-         {
-          "label": "升序",
-          "value": "up"
-         },
-         {
-          "label": "降序",
-          "value": "down"
-         }
-        ]
-       },
-       {
-        "kind": "badge",
-        "tone": "secondary",
-        "text": "{order == 'down' ? '最坏情况' : order == 'up' ? '最好情况' : order == 'near' ? '只有一对反了' : '一般情况'}"
-       }
-      ]
-     },
      {
       "kind": "player",
       "id": "run",
@@ -296,403 +256,110 @@
       "max": 15,
       "step": 1,
       "interval_ms": 800,
-      "label": "第 {step} 步：两边各比较一对相邻的数"
+      "label": "第 {step} 步：比较一对相邻的数"
      },
      {
-      "kind": "grid",
-      "columns": 4,
-      "gap": 3,
+      "kind": "svg",
+      "viewBox": "0 0 300 130",
       "children": [
        {
-        "kind": "grid-item",
-        "span": 2,
-        "tone": "surface",
-        "gap": 2,
+        "kind": "each",
+        "in": "s.a",
+        "as": "d",
+        "index": "i",
         "children": [
          {
-          "kind": "row",
-          "justify": "between",
-          "wrap": true,
-          "children": [
-           {
-            "kind": "text",
-            "text": "冒泡排序",
-            "weight": "bold"
-           },
-           {
-            "kind": "if",
-            "cond": "bdone",
-            "then": {
-             "kind": "badge",
-             "tone": "success",
-             "text": "已完成 · 第 {bub.c} 步排好"
-            },
-            "else": {
-             "kind": "badge",
-             "tone": "secondary",
-             "text": "进行中"
-            }
-           }
-          ]
+          "el": "rect",
+          "x": "{i * 48 + 8}",
+          "y": "{120 - d * 16}",
+          "width": 36,
+          "height": "{d * 16}",
+          "rx": 3,
+          "fill": "{done ? 'green' : i == s.j || i == s.j + 1 ? 'orange' : 'blue-soft'}"
          },
          {
-          "kind": "plot",
-          "xmin": 0,
-          "xmax": 6,
-          "ymin": 0,
-          "ymax": 7,
-          "height": 200,
-          "items": [
-           {
-            "shape": "rect",
-            "x": "bdone ? 0 : 6 - bub.p",
-            "y": 0,
-            "w": "bdone ? 6 : bub.p",
-            "h": 7,
-            "tone": "success",
-            "fill": true,
-            "dashed": true
-           },
-           {
-            "shape": "rect",
-            "x": "bact ? bub.q + 0.04 : -3",
-            "y": 0.06,
-            "w": 1.92,
-            "h": 6.88,
-            "tone": "warning",
-            "dashed": true
-           },
-           {
-            "shape": "rect",
-            "x": 0.12,
-            "y": 0,
-            "w": 0.76,
-            "h": "bub.a[0]",
-            "tone": "accent",
-            "fill": true,
-            "label": "{bub.a[0]}"
-           },
-           {
-            "shape": "rect",
-            "x": 1.12,
-            "y": 0,
-            "w": 0.76,
-            "h": "bub.a[1]",
-            "tone": "accent",
-            "fill": true,
-            "label": "{bub.a[1]}"
-           },
-           {
-            "shape": "rect",
-            "x": 2.12,
-            "y": 0,
-            "w": 0.76,
-            "h": "bub.a[2]",
-            "tone": "accent",
-            "fill": true,
-            "label": "{bub.a[2]}"
-           },
-           {
-            "shape": "rect",
-            "x": 3.12,
-            "y": 0,
-            "w": 0.76,
-            "h": "bub.a[3]",
-            "tone": "accent",
-            "fill": true,
-            "label": "{bub.a[3]}"
-           },
-           {
-            "shape": "rect",
-            "x": 4.12,
-            "y": 0,
-            "w": 0.76,
-            "h": "bub.a[4]",
-            "tone": "accent",
-            "fill": true,
-            "label": "{bub.a[4]}"
-           },
-           {
-            "shape": "rect",
-            "x": 5.12,
-            "y": 0,
-            "w": 0.76,
-            "h": "bub.a[5]",
-            "tone": "accent",
-            "fill": true,
-            "label": "{bub.a[5]}"
-           }
-          ]
+          "el": "text",
+          "x": "{i * 48 + 26}",
+          "y": "{114 - d * 16}",
+          "text": "{d}",
+          "text-anchor": "middle",
+          "font-size": 12
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "kind": "row",
+      "gap": 3,
+      "wrap": true,
+      "children": [
+       {
+        "kind": "box",
+        "gap": 0,
+        "children": [
+         {
+          "kind": "caption",
+          "text": "比较"
          },
          {
-          "kind": "grid",
-          "columns": 2,
-          "gap": 2,
-          "children": [
-           {
-            "kind": "box",
-            "gap": 0,
-            "children": [
-             {
-              "kind": "caption",
-              "text": "比较"
-             },
-             {
-              "kind": "title",
-              "size": "lg",
-              "text": "{bub.c}"
-             }
-            ]
-           },
-           {
-            "kind": "box",
-            "gap": 0,
-            "children": [
-             {
-              "kind": "caption",
-              "text": "交换"
-             },
-             {
-              "kind": "title",
-              "size": "lg",
-              "text": "{bub.m}"
-             }
-            ]
-           }
-          ]
-         },
-         {
-          "kind": "text",
-          "text": "{step == 0 ? '从左往右两两比较，大的往右冒。' : step > bub.c ? '已经排好，后面的步不再变。' : '比较第 ' + (bub.q + 1) + '、' + (bub.q + 2) + ' 个：' + (bub.x ? '左边大，交换。' : '不用换。')}",
-          "size": "sm",
-          "tone": "secondary"
+          "kind": "title",
+          "size": "lg",
+          "text": "{step}"
          }
         ]
        },
        {
-        "kind": "grid-item",
-        "span": 2,
-        "tone": "surface",
-        "gap": 2,
+        "kind": "box",
+        "gap": 0,
         "children": [
          {
-          "kind": "row",
-          "justify": "between",
-          "wrap": true,
-          "children": [
-           {
-            "kind": "text",
-            "text": "插入排序",
-            "weight": "bold"
-           },
-           {
-            "kind": "if",
-            "cond": "idone",
-            "then": {
-             "kind": "badge",
-             "tone": "success",
-             "text": "已完成 · 第 {ins.c} 步排好"
-            },
-            "else": {
-             "kind": "badge",
-             "tone": "secondary",
-             "text": "进行中"
-            }
-           }
-          ]
+          "kind": "caption",
+          "text": "交换"
          },
          {
-          "kind": "plot",
-          "xmin": 0,
-          "xmax": 6,
-          "ymin": 0,
-          "ymax": 7,
-          "height": 200,
-          "items": [
-           {
-            "shape": "rect",
-            "x": 0,
-            "y": 0,
-            "w": "idone ? 6 : ins.j < ins.i ? ins.i + 1 : ins.i",
-            "h": 7,
-            "tone": "success",
-            "fill": true,
-            "dashed": true
-           },
-           {
-            "shape": "rect",
-            "x": "iact ? ins.q - 1 + 0.04 : -3",
-            "y": 0.06,
-            "w": 1.92,
-            "h": 6.88,
-            "tone": "warning",
-            "dashed": true
-           },
-           {
-            "shape": "rect",
-            "x": 0.12,
-            "y": 0,
-            "w": 0.76,
-            "h": "ins.a[0]",
-            "tone": "accent",
-            "fill": true,
-            "label": "{ins.a[0]}"
-           },
-           {
-            "shape": "rect",
-            "x": 1.12,
-            "y": 0,
-            "w": 0.76,
-            "h": "ins.a[1]",
-            "tone": "accent",
-            "fill": true,
-            "label": "{ins.a[1]}"
-           },
-           {
-            "shape": "rect",
-            "x": 2.12,
-            "y": 0,
-            "w": 0.76,
-            "h": "ins.a[2]",
-            "tone": "accent",
-            "fill": true,
-            "label": "{ins.a[2]}"
-           },
-           {
-            "shape": "rect",
-            "x": 3.12,
-            "y": 0,
-            "w": 0.76,
-            "h": "ins.a[3]",
-            "tone": "accent",
-            "fill": true,
-            "label": "{ins.a[3]}"
-           },
-           {
-            "shape": "rect",
-            "x": 4.12,
-            "y": 0,
-            "w": 0.76,
-            "h": "ins.a[4]",
-            "tone": "accent",
-            "fill": true,
-            "label": "{ins.a[4]}"
-           },
-           {
-            "shape": "rect",
-            "x": 5.12,
-            "y": 0,
-            "w": 0.76,
-            "h": "ins.a[5]",
-            "tone": "accent",
-            "fill": true,
-            "label": "{ins.a[5]}"
-           }
-          ]
-         },
-         {
-          "kind": "grid",
-          "columns": 2,
-          "gap": 2,
-          "children": [
-           {
-            "kind": "box",
-            "gap": 0,
-            "children": [
-             {
-              "kind": "caption",
-              "text": "比较"
-             },
-             {
-              "kind": "title",
-              "size": "lg",
-              "text": "{ins.c}"
-             }
-            ]
-           },
-           {
-            "kind": "box",
-            "gap": 0,
-            "children": [
-             {
-              "kind": "caption",
-              "text": "交换"
-             },
-             {
-              "kind": "title",
-              "size": "lg",
-              "text": "{ins.m}"
-             }
-            ]
-           }
-          ]
-         },
-         {
-          "kind": "text",
-          "text": "{step == 0 ? '把右边的数一个个插进左边排好的部分。' : step > ins.c ? '已经排好，后面的步不再变。' : '比较第 ' + ins.q + '、' + (ins.q + 1) + ' 个：' + (ins.x ? (ins.q > 1 ? '左边大，交换，继续往左比。' : '左边大，交换，已经到最左边了。') : '左边不比它大，这个数到位了。')}",
-          "size": "sm",
-          "tone": "secondary"
+          "kind": "title",
+          "size": "lg",
+          "text": "{s.m}"
          }
         ]
        }
       ]
      },
      {
-      "kind": "transition",
-      "key": "(bdone ? 1 : 0) + (idone ? 2 : 0)",
-      "children": [
-       {
-        "kind": "text",
-        "text": "{bdone && idone ? '两边都排好了' : idone ? '插入排序先排好了，冒泡还在比' : bdone ? '冒泡先排好了，插入还在比' : '两种排序同时进行'}",
-        "weight": "bold"
-       }
-      ]
-     },
-     {
-      "kind": "celebrate",
-      "when": "bdone && idone"
-     },
-     {
       "kind": "if",
-      "cond": "bdone && idone",
+      "cond": "done",
       "then": {
        "kind": "animate",
        "children": [
         {
          "kind": "text",
-         "text": "这组数：冒泡比较 {bub.c} 次，插入比较 {ins.c} 次；交换都是 {bub.m} 次。换一组输入再播放，看看比较次数的差别怎么变。"
+         "tone": "success",
+         "weight": "bold",
+         "text": "排好了：6 个数共比较 15 次。每一轮都把剩下的最大数冒到末尾。"
         }
        ]
       },
-      "else": null
-     },
-     {
-      "kind": "divider"
+      "else": {
+       "kind": "text",
+       "tone": "secondary",
+       "text": "按 ▶ 播放：橙色是正在比较的一对，左边更大就交换。"
+      }
      },
      {
       "kind": "reveal",
-      "id": "why",
       "mode": "click",
-      "label": "看结论",
+      "label": "先想：已经有序的输入还要比较 15 次吗？",
       "children": [
        {
         "kind": "text",
-        "text": "交换次数两边总是一样：每交换一次相邻的数，正好消掉一对「前大后小」的数（逆序对），两种算法都要把逆序对全部消掉。",
-        "weight": "bold"
-       },
-       {
-        "kind": "text",
-        "text": "差别在比较：插入排序遇到不比它大的数就停，已经排好的部分不再碰；冒泡每一趟都要从头比到尾，只有一整趟都没交换才能提前结束。"
-       },
-       {
-        "kind": "text",
-        "text": "所以几乎有序时插入排序几乎只比较 n − 1 次；逆序时两者都要比较 n(n − 1)/2 = 15 次。"
+        "text": "要。这种写法不管输入怎样都比较 15 次；加一个「这一轮没交换就停」的判断，有序输入一轮就结束。"
        }
       ]
      }
     ]
    },
-   "fallback": "冒泡排序和插入排序都只交换相邻的数，交换次数都等于逆序对的个数（4 2 6 1 5 3 有 8 对，两者都交换 8 次）。差别在比较次数：这组数冒泡（带提前结束）比较 14 次，插入比较 11 次；几乎有序的 1 2 4 3 5 6 冒泡 9 次、插入 6 次；升序两者都是 5 次；降序两者都是 15 次。"
+   "fallback": "冒泡排序每一步比较相邻两个数，左边更大就交换，每一轮把剩下的最大数冒到末尾。4 2 6 1 5 3 共比较 15 次，排成 1 2 3 4 5 6。"
   },
   "group": "player"
  },
@@ -707,21 +374,12 @@
     "n": 1
    },
    "derived": {
-    "xs": "map(range(361), i => -3.1416 + i * 6.2832 / 360)",
-    "partial": "map(range(361), i => [-3.1416 + i * 6.2832 / 360, sum(map(range(15), k => k < n ? 4 / PI * sin((2 * k + 1) * (-3.1416 + i * 6.2832 / 360)) / (2 * k + 1) : 0))])",
-    "newest": "map(xs, x => [x, 4 / PI * sin((2 * n - 1) * x) / (2 * n - 1)])",
-    "peak": "sum(map(range(n), k => 4 / PI * sin((2 * k + 1) * PI / (2 * n)) / (2 * k + 1)))",
-    "over": "(peak - 1) / 2 * 100"
+    "pts": "map(range(121), i => [10 + i * 2, 70 - 45 * sum(map(range(15), k => k < n ? 4 / PI * sin((2 * k + 1) * (-3.1416 + i * 6.2832 / 120)) / (2 * k + 1) : 0))])",
+    "peak": "sum(map(range(n), k => 4 / PI * sin((2 * k + 1) * PI / (2 * n)) / (2 * k + 1)))"
    },
    "body": {
     "kind": "box",
     "children": [
-     {
-      "kind": "text",
-      "text": "方波 = 4/π × (sin x + sin 3x / 3 + sin 5x / 5 + …)：只有奇数倍频，第 N 项是 2N − 1 倍频。",
-      "size": "sm",
-      "tone": "secondary"
-     },
      {
       "kind": "player",
       "id": "sweep",
@@ -741,62 +399,41 @@
       "label": "项数 N = {n}"
      },
      {
-      "kind": "plot",
-      "xmin": -3.3,
-      "xmax": 3.3,
-      "ymin": -1.6,
-      "ymax": 1.6,
-      "grid": true,
-      "height": 240,
-      "items": [
+      "kind": "svg",
+      "viewBox": "0 0 260 140",
+      "children": [
        {
-        "shape": "polyline",
-        "points": "[[-3.1416, -1], [0, -1], [0, 1], [3.1416, 1]]",
-        "tone": "secondary",
-        "dashed": true
+        "el": "line",
+        "x1": 10,
+        "y1": 70,
+        "x2": 250,
+        "y2": 70,
+        "stroke": "line"
        },
        {
-        "shape": "polyline",
-        "points": "newest",
-        "tone": "warning",
-        "dashed": true
+        "el": "polyline",
+        "points": "{[[10, 115], [130, 115], [130, 25], [250, 25]]}",
+        "stroke": "gray",
+        "fill": "none",
+        "stroke-dasharray": "4 4"
        },
        {
-        "shape": "polyline",
-        "points": "partial",
-        "tone": "accent"
-       },
-       {
-        "shape": "point",
-        "x": "PI / (2 * n)",
-        "y": "peak",
-        "tone": "danger",
-        "label": "最高点"
-       }
-      ],
-      "legend": [
-       {
-        "label": "方波",
-        "tone": "secondary"
-       },
-       {
-        "label": "最新加入的一项",
-        "tone": "warning"
-       },
-       {
-        "label": "前 N 项之和",
-        "tone": "accent"
+        "el": "polyline",
+        "points": "{pts}",
+        "stroke": "blue",
+        "fill": "none",
+        "stroke-width": 2
        }
       ]
      },
      {
-      "kind": "grid",
-      "columns": 3,
-      "gap": 2,
+      "kind": "row",
+      "gap": 3,
+      "wrap": true,
       "children": [
        {
-        "kind": "grid-item",
-        "tone": "surface",
+        "kind": "box",
+        "gap": 0,
         "children": [
          {
           "kind": "caption",
@@ -810,8 +447,8 @@
         ]
        },
        {
-        "kind": "grid-item",
-        "tone": "surface",
+        "kind": "box",
+        "gap": 0,
         "children": [
          {
           "kind": "caption",
@@ -823,21 +460,6 @@
           "text": "{fmt(peak, 3)}"
          }
         ]
-       },
-       {
-        "kind": "grid-item",
-        "tone": "surface",
-        "children": [
-         {
-          "kind": "caption",
-          "text": "过冲（占跳变高度）"
-         },
-         {
-          "kind": "title",
-          "size": "lg",
-          "text": "{fmt(over, 1)}%"
-         }
-        ]
        }
       ]
      },
@@ -845,206 +467,22 @@
       "kind": "if",
       "cond": "n >= 8",
       "then": {
-       "kind": "animate",
-       "children": [
-        {
-         "kind": "text",
-         "text": "已经叠了 {n} 项，过冲还有 {fmt(over, 1)}%：再加项，尖角只是变窄、往跳变处挤，高度停在约 9%。这叫吉布斯现象。",
-         "tone": "success",
-         "weight": "bold"
-        }
-       ]
-      },
-      "else": {
-       "kind": "text",
-       "text": "按 ▶ 播放：平的部分越来越平——盯住跳变旁的尖角，看它会不会消失。",
-       "tone": "secondary"
-      }
-     },
-     {
-      "kind": "divider"
-     },
-     {
-      "kind": "reveal",
-      "mode": "click",
-      "label": "先想：N 足够大时尖角会消失吗？想好再点开",
-      "children": [
-       {
-        "kind": "text",
-        "text": "不会。尖角只会变窄，高度停在跳变高度的约 9%。尖角宽度大约和 1/N 成正比，所以整体误差（均方误差）趋于 0，但最大误差不趋于 0——「平均意义上收敛」和「每一点都收敛」不是一回事。"
-       }
-      ]
-     }
-    ]
-   },
-   "fallback": "方波 = 4/π (sin x + sin 3x / 3 + sin 5x / 5 + …)，只含奇次谐波。项数越多，平的部分越平；但跳变旁总有一个尖角，高出跳变高度的约 9%（N = 1 时约 13.7%，N = 15 时约 9%），只会变窄不会变矮，这叫吉布斯现象。"
-  },
-  "group": "player"
- },
- {
-  "name": "多参数 + 大号结果",
-  "use": "几个参数一起决定一个结论（贝叶斯：患病率、灵敏度、特异度 → 阳性后真患病的概率）",
-  "block": {
-   "type": "evoui",
-   "title": "检测阳性，真的患病的可能有多大？",
-   "question": "「准确率 90%」的检测阳性了，为什么真患病的可能可能远低于 90%？",
-   "state": {
-    "prev": 1,
-    "sens": 90,
-    "spec": 91
-   },
-   "derived": {
-    "tp": "10000 * prev / 100 * sens / 100",
-    "fp": "10000 * (1 - prev / 100) * (1 - spec / 100)",
-    "post": "tp / (tp + fp)"
-   },
-   "body": {
-    "kind": "box",
-    "gap": 3,
-    "children": [
-     {
-      "kind": "grid",
-      "columns": 3,
-      "gap": 3,
-      "children": [
-       {
-        "kind": "grid-item",
-        "children": [
-         {
-          "kind": "row",
-          "justify": "between",
-          "children": [
-           {
-            "kind": "text",
-            "text": "患病率",
-            "weight": "bold"
-           },
-           {
-            "kind": "title",
-            "text": "{prev}%",
-            "size": "md"
-           }
-          ]
-         },
-         {
-          "kind": "slider",
-          "bind": "prev",
-          "min": 0.1,
-          "max": 20,
-          "step": 0.1,
-          "label": "人群里有多少人患病"
-         }
-        ]
-       },
-       {
-        "kind": "grid-item",
-        "children": [
-         {
-          "kind": "row",
-          "justify": "between",
-          "children": [
-           {
-            "kind": "text",
-            "text": "灵敏度",
-            "weight": "bold"
-           },
-           {
-            "kind": "title",
-            "text": "{sens}%",
-            "size": "md"
-           }
-          ]
-         },
-         {
-          "kind": "slider",
-          "bind": "sens",
-          "min": 50,
-          "max": 100,
-          "step": 1,
-          "label": "患病者里查出阳性的比例"
-         }
-        ]
-       },
-       {
-        "kind": "grid-item",
-        "children": [
-         {
-          "kind": "row",
-          "justify": "between",
-          "children": [
-           {
-            "kind": "text",
-            "text": "特异度",
-            "weight": "bold"
-           },
-           {
-            "kind": "title",
-            "text": "{spec}%",
-            "size": "md"
-           }
-          ]
-         },
-         {
-          "kind": "slider",
-          "bind": "spec",
-          "min": 50,
-          "max": 99.9,
-          "step": 0.1,
-          "label": "健康者里查出阴性的比例"
-         }
-        ]
-       }
-      ]
-     },
-     {
-      "kind": "divider"
-     },
-     {
-      "kind": "box",
-      "tone": "surface",
-      "gap": 1,
-      "children": [
-       {
-        "kind": "caption",
-        "text": "阳性的人里真患病的比例"
-       },
-       {
-        "kind": "title",
-        "text": "{fmt(post * 100, 1)}%",
-        "size": "2xl",
-        "tone": "accent"
-       },
-       {
-        "kind": "text",
-        "size": "sm",
-        "text": "1 万人里：真阳性 {fmt(tp, 0)} 人，假阳性 {fmt(fp, 0)} 人"
-       }
-      ]
-     },
-     {
-      "kind": "math",
-      "tex": "P(\\text{患病}\\mid +) = \\frac{P(+\\mid\\text{患病})P(\\text{患病})}{P(+)}",
-      "display": true
-     },
-     {
-      "kind": "if",
-      "cond": "post < 0.5",
-      "then": {
-       "kind": "text",
-       "tone": "warning",
-       "text": "患病的人太少，假阳性比真阳性还多：阳性也多半没病。把患病率调高看看。"
-      },
-      "else": {
        "kind": "text",
        "tone": "success",
-       "text": "患病率够高，阳性的人里多数真的患病。"
+       "weight": "bold",
+       "text": "叠了 {n} 项，最高点仍有 {fmt(peak, 3)}：再加项，尖角只变窄，高度停在约 1.09（过冲约 9%）。"
+      },
+      "else": {
+       "kind": "text",
+       "tone": "secondary",
+       "text": "按 ▶ 播放：盯住跳变旁的尖角，看它会不会消失。"
       }
      }
     ]
    },
-   "fallback": "患病率 1%、灵敏度 90%、特异度 91% 时，1 万人里约 90 个真阳性、891 个假阳性，阳性的人里只有约 9% 真患病。患病率越低，假阳性占比越大。"
+   "fallback": "方波 = 4/π (sin x + sin 3x / 3 + sin 5x / 5 + …)。项数越多，平的部分越平；但跳变旁总有一个尖角，高出跳变高度的约 9%，只会变窄不会变矮，这叫吉布斯现象。"
   },
-  "group": "chart"
+  "group": "player"
  },
  {
   "name": "计算器",
@@ -1210,91 +648,85 @@
       ]
      },
      {
-      "kind": "plot",
-      "xmin": 0,
-      "xmax": 10,
-      "ymin": 0,
-      "ymax": 10,
-      "height": 320,
-      "items": [
+      "kind": "svg",
+      "viewBox": "0 0 320 200",
+      "children": [
        {
-        "shape": "text",
-        "x": 2,
-        "y": 9.5,
+        "el": "text",
+        "x": 50,
+        "y": 16,
         "text": "客户端",
-        "anchor": "middle",
-        "size": "md"
+        "text-anchor": "middle"
        },
        {
-        "shape": "text",
-        "x": 8,
-        "y": 9.5,
+        "el": "text",
+        "x": 270,
+        "y": 16,
         "text": "服务器",
-        "anchor": "middle",
-        "size": "md"
+        "text-anchor": "middle"
        },
        {
-        "shape": "segment",
-        "x1": 2,
-        "y1": 9,
-        "x2": 2,
-        "y2": 0.5,
-        "tone": "secondary",
-        "dashed": true
+        "el": "line",
+        "x1": 50,
+        "y1": 26,
+        "x2": 50,
+        "y2": 196,
+        "stroke": "gray",
+        "stroke-dasharray": "4 4"
        },
        {
-        "shape": "segment",
-        "x1": 8,
-        "y1": 9,
-        "x2": 8,
-        "y2": 0.5,
-        "tone": "secondary",
-        "dashed": true
+        "el": "line",
+        "x1": 270,
+        "y1": 26,
+        "x2": 270,
+        "y2": 196,
+        "stroke": "gray",
+        "stroke-dasharray": "4 4"
        },
        {
-        "shape": "arrow",
-        "x1": 2,
-        "y1": 8,
-        "x2": 8,
-        "y2": 7,
-        "tone": "accent"
-       },
-       {
-        "shape": "text",
-        "x": 5,
-        "y": 7.9,
+        "el": "text",
+        "x": 160,
+        "y": 44,
         "text": "① SYN",
-        "anchor": "middle"
+        "text-anchor": "middle"
        },
        {
-        "shape": "arrow",
-        "x1": 8,
-        "y1": 6,
-        "x2": "lost ? 5 : 2",
-        "y2": "lost ? 5.5 : 5",
-        "tone": "warning"
+        "el": "arrow",
+        "x1": 50,
+        "y1": 52,
+        "x2": 270,
+        "y2": 60,
+        "stroke": "blue"
        },
        {
-        "shape": "text",
-        "x": 5,
-        "y": 6.2,
+        "el": "text",
+        "x": 160,
+        "y": 92,
         "text": "{lost ? '② SYN-ACK ✕ 丢了' : '② SYN-ACK'}",
-        "anchor": "middle"
+        "text-anchor": "middle"
        },
        {
-        "shape": "arrow",
-        "x1": 2,
-        "y1": 4,
-        "x2": 8,
-        "y2": 3,
-        "tone": "accent"
+        "el": "arrow",
+        "x1": 270,
+        "y1": 100,
+        "x2": "{lost ? 160 : 50}",
+        "y2": 100,
+        "stroke": "orange"
        },
        {
-        "shape": "text",
-        "x": 5,
-        "y": 3.9,
+        "el": "text",
+        "x": 160,
+        "y": 140,
         "text": "{lost ? '① 超时重发 SYN' : '③ ACK'}",
-        "anchor": "middle"
+        "text-anchor": "middle"
+       },
+       {
+        "el": "arrow",
+        "x1": 50,
+        "y1": 148,
+        "x2": 270,
+        "y2": 156,
+        "stroke": "blue"
        }
       ]
      },
@@ -1316,7 +748,7 @@
    },
    "fallback": "三次握手：客户端发 SYN，服务器回 SYN-ACK，客户端再回 ACK。若 SYN-ACK 丢失，客户端超时重发 SYN、服务器重发 SYN-ACK，连接延迟建立但不会出错。"
   },
-  "group": "chart"
+  "group": "timeline"
  },
  {
   "name": "练习翻页",
@@ -1815,106 +1247,6 @@
   "group": "practice"
  },
  {
-  "name": "面积图 + 悬停读数",
-  "use": "总量由几部分组成、随时间怎么变（本金和利息、各渠道占比）：堆叠面积图，悬停哪一年，上面的大号数字和说明就换成哪一年",
-  "block": {
-   "type": "evoui",
-   "title": "复利：利息什么时候超过本金？",
-   "question": "复利「越滚越快」到底快在哪？利息从哪一年开始比本金还多？",
-   "state": {
-    "r": 5,
-    "h": -1
-   },
-   "derived": {
-    "d": "map(range(31), t => {t: t, p: 10000, i: round(10000 * (pow(1 + r / 100, t) - 1))})",
-    "k": "h < 0 ? 30 : h",
-    "dbl": "ceil(log(2) / log(1 + r / 100))"
-   },
-   "body": {
-    "kind": "box",
-    "children": [
-     {
-      "kind": "slider",
-      "bind": "r",
-      "min": 3,
-      "max": 12,
-      "step": 0.5,
-      "label": "年利率 {fmt(r, 1)}%（本金 1 万元，每年利滚利）"
-     },
-     {
-      "kind": "row",
-      "justify": "between",
-      "wrap": true,
-      "children": [
-       {
-        "kind": "box",
-        "children": [
-         {
-          "kind": "caption",
-          "text": "{h < 0 ? '第 30 年（把鼠标移到图上看每一年）' : '第 ' + d[k].t + ' 年'}"
-         },
-         {
-          "kind": "title",
-          "size": "xl",
-          "text": "{fmt(d[k].p + d[k].i, 0)} 元"
-         }
-        ],
-        "gap": 0
-       },
-       {
-        "kind": "badge",
-        "tone": "accent",
-        "text": "{d[k].i > d[k].p ? '利息已超过本金' : '本金仍占多数'}"
-       }
-      ]
-     },
-     {
-      "kind": "text",
-      "text": "其中本金 10000 元，利息 {fmt(d[k].i, 0)} 元（占 {fmt(d[k].i / (d[k].p + d[k].i) * 100, 0)}%）",
-      "size": "sm",
-      "tone": "secondary"
-     },
-     {
-      "kind": "chart",
-      "chart": "area",
-      "stack": true,
-      "gradient": true,
-      "curve": "smooth",
-      "hover": "h",
-      "data": "d",
-      "x": "t",
-      "series": [
-       {
-        "key": "p",
-        "label": "本金"
-       },
-       {
-        "key": "i",
-        "label": "利息"
-       }
-      ],
-      "x_label": "年",
-      "y_label": "元",
-      "annotations": [
-       {
-        "x": "dbl",
-        "label": "第 {dbl} 年利息追上本金",
-        "tone": "warning"
-       }
-      ]
-     },
-     {
-      "kind": "text",
-      "text": "利率 {fmt(r, 1)}% 时，第 {dbl} 年起利息超过本金；之后每年新增的利息越来越多——这就是复利「越滚越快」。",
-      "weight": "bold"
-     }
-    ]
-   },
-   "fallback": "本金 1 万元、年利率 5% 利滚利：第 15 年总额约 2.08 万，利息开始超过本金；第 30 年约 4.32 万，利息约 3.32 万，占 77%。利率 10% 时第 8 年利息就超过本金。粗算翻倍年数 ≈ 72 ÷ 利率。"
-  },
-  "group": "chart"
- },
- {
   "name": "时间线",
   "use": "顺序本身就是要记的：历史事件、发展阶段、一个过程的几个环节；关键的一项用 accent",
   "block": {
@@ -2008,11 +1340,11 @@
  },
  {
   "name": "交互小程序",
-  "use": "只在已有声明式节点做不到时用：连续的画布动画、3D、物理模拟、像游戏的动手练习。沙盒里的 HTML，必须调用 evowiki.ready()，作答用 evowiki.item 回报，块要有完整的 fallback",
+  "use": "只在声明式节点做不到时用：连续动画、3D、物理模拟、像游戏的动手练习；必须调用 evowiki.ready()，作答用 evowiki.item 回报，fallback 要完整",
   "block": {
    "type": "evoui",
    "title": "驻波：找出始终不动的波节",
-   "question": "两列反向传播的波叠加后，哪些点始终不动？观察动画，直接在波上点出一个波节。",
+   "question": "两列反向传播的波叠加后，哪些点始终不动？直接在波上点出一个波节。",
    "state": {},
    "derived": {},
    "body": {
@@ -2021,8 +1353,8 @@
      {
       "kind": "app",
       "id": "standing-wave",
-      "height": 300,
-      "html": "<style>\nbody{margin:0;font:14px/1.5 system-ui,-apple-system,sans-serif}\n*{box-sizing:border-box}\ncanvas{display:block;width:100%;height:190px;border-radius:12px;background:var(--surface,#f5f5f7);cursor:crosshair}\n.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}\nbutton{font:inherit;color:inherit;background:var(--bg,#fff);border:1px solid var(--line,#e3e3e3);border-radius:10px;padding:6px 12px;cursor:pointer}\n.ok{color:var(--known,#2f9e5b);font-weight:600}.no{color:var(--gap,#d9483b)}\n.mute{color:var(--text-2,#5c5c5c)}\n</style>\n<canvas id=\"cv\" aria-label=\"两列反向传播的波和它们的叠加，点击波上始终不动的波节\"></canvas>\n<div class=\"bar\"><button id=\"play\">暂停</button><button id=\"parts\">隐藏两列分波</button><span class=\"mute\" id=\"tm\">t = 0.00</span></div>\n<div class=\"mute\" id=\"fb\">在画布上点出一个波节（叠加波始终不动的位置）。</div>\n<script>\n(function () {\n  var cv = document.getElementById(\"cv\"), g = cv.getContext(\"2d\"), play = document.getElementById(\"play\"), partsBtn = document.getElementById(\"parts\"), fb = document.getElementById(\"fb\");\n  var calm = matchMedia(\"(prefers-reduced-motion: reduce)\").matches, t = 0, playing = !calm, parts = true, raf = 0, last = 0, shown = Date.now(), mark = null;\n  function col(n, d) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim() || d; }\n  function draw() {\n    var w = cv.clientWidth, h = cv.clientHeight, r = window.devicePixelRatio || 1;\n    if (cv.width !== Math.round(w * r)) { cv.width = Math.round(w * r); cv.height = Math.round(h * r); }\n    g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);\n    var mid = h / 2, amp = h * 0.2, k = 4 * Math.PI / w;\n    g.strokeStyle = col(\"--line\", \"#e3e3e3\"); g.lineWidth = 1; g.beginPath(); g.moveTo(0, mid); g.lineTo(w, mid); g.stroke();\n    function curve(f, c, lw, dash) { g.beginPath(); for (var x = 0; x <= w; x += 2) { var y = mid - f(x) * amp; if (x) g.lineTo(x, y); else g.moveTo(x, y); } g.strokeStyle = c; g.lineWidth = lw; g.setLineDash(dash); g.stroke(); }\n    if (parts) { curve(function (x) { return Math.sin(k * x - 2 * t); }, col(\"--viz-1\", \"#2f6fdf\"), 1.5, [5, 4]); curve(function (x) { return Math.sin(k * x + 2 * t); }, col(\"--viz-2\", \"#e07b2a\"), 1.5, [5, 4]); }\n    curve(function (x) { return Math.sin(k * x - 2 * t) + Math.sin(k * x + 2 * t); }, col(\"--text\", \"#222\"), 2.5, []);\n    if (mark) { g.fillStyle = mark.ok ? col(\"--known\", \"#2f9e5b\") : col(\"--gap\", \"#d9483b\"); g.beginPath(); g.arc(mark.u * w, mid, 6, 0, 2 * Math.PI); g.fill(); }\n    document.getElementById(\"tm\").textContent = \"t = \" + t.toFixed(2);\n  }\n  function tick(now) { if (!playing) return; if (last) t += Math.min(0.05, (now - last) / 1000); last = now; draw(); raf = requestAnimationFrame(tick); }\n  function setPlaying(p) { playing = p; last = 0; play.textContent = p ? \"暂停\" : \"播放\"; if (p) raf = requestAnimationFrame(tick); else cancelAnimationFrame(raf); }\n  play.onclick = function () { if (calm) { t += 0.25; draw(); } else setPlaying(!playing); };\n  if (calm) play.textContent = \"下一帧\";\n  partsBtn.onclick = function () { parts = !parts; partsBtn.textContent = parts ? \"隐藏两列分波\" : \"显示两列分波\"; draw(); };\n  function judge(u, report) {\n    var dist = Math.min.apply(null, [0, 0.25, 0.5, 0.75, 1].map(function (p) { return Math.abs(u - p); }));\n    var ok = dist <= 0.045;\n    mark = { u: u, ok: ok };\n    fb.className = ok ? \"ok\" : \"no\";\n    fb.textContent = ok ? \"找对了：这里两列分波始终大小相等、方向相反，叠加振幅恒为 0，就是波节。\" : \"这里还在上下摆动：顺着中线找，两列虚线波总是一上一下互相抵消的位置才是波节。\";\n    draw();\n    if (report) { evowiki.item(\"node\", Math.round(u * 100) / 100, ok, false, Date.now() - shown); evowiki.save({ u: u }); }\n    evowiki.resize();\n  }\n  cv.onclick = function (e) { var rect = cv.getBoundingClientRect(); judge((e.clientX - rect.left) / rect.width, true); };\n  evowiki.onInit(function (p) { if (p && typeof p.u === \"number\") judge(p.u, false); });\n  addEventListener(\"evowiki:theme\", draw);\n  addEventListener(\"resize\", draw);\n  draw();\n  if (playing) raf = requestAnimationFrame(tick);\n  evowiki.ready();\n  evowiki.resize();\n})();\n</script>",
+      "height": 240,
+      "html": "<style>canvas{display:block;width:100%;height:120px;border-radius:12px;background:var(--surface);cursor:crosshair}#fb{margin-top:8px}</style><canvas id=\"cv\" aria-label=\"驻波，点击始终不动的波节\"></canvas><div id=\"fb\">点一下波上始终不动的位置（波节）。</div><script>var cv=document.getElementById('cv'),g=cv.getContext('2d'),fb=document.getElementById('fb'),t=0,mark=null;function draw(){var w=cv.width=cv.clientWidth,h=cv.height=cv.clientHeight;g.strokeStyle='#2f6fdf';g.lineWidth=2.5;g.beginPath();for(var x=0;x<=w;x+=2){var y=h/2-2*Math.sin(4*Math.PI*x/w)*Math.cos(2*t)*h*0.2;x?g.lineTo(x,y):g.moveTo(x,y)}g.stroke();if(mark){g.fillStyle=mark.ok?'#2f9e5b':'#d9483b';g.beginPath();g.arc(mark.u*w,h/2,6,0,7);g.fill()}}function judge(u,report){var ok=[0,0.25,0.5,0.75,1].some(function(p){return Math.abs(u-p)<=0.045});mark={u:u,ok:ok};fb.textContent=ok?'找对了：这里两列波始终一上一下抵消，振幅恒为 0。':'这里还在摆动：找始终不动的位置。';draw();if(report){evowiki.item('node',u,ok);evowiki.save({u:u})}}cv.onclick=function(e){var r=cv.getBoundingClientRect();judge((e.clientX-r.left)/r.width,true)};evowiki.onInit(function(p){if(p)judge(p.u,false)});if(!matchMedia('(prefers-reduced-motion: reduce)').matches)setInterval(function(){t+=0.05;draw()},40);draw();evowiki.ready();</script>",
       "items": [
        {
         "id": "node",
@@ -2033,7 +1365,7 @@
      }
     ]
    },
-   "fallback": "两列振幅为 A、频率相同、方向相反的波叠加：y = 2A sin(kx) cos(ωt)。sin(kx) = 0 的点（波节，相隔半个波长）永远不动、振幅为 0；两个波节正中间（波腹）振幅最大，为 2A。整条波只上下摆动，不向前传播，所以叫驻波。"
+   "fallback": "两列反向的波叠加成 y = 2A sin(kx) cos(ωt)：sin(kx) = 0 的点（波节）永远不动，两个波节正中间（波腹）振幅最大。"
   },
   "group": "app"
  }

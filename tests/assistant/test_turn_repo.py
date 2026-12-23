@@ -8,7 +8,8 @@ import pytest
 
 from evowiki.agent.tools import ProposalDraft
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.assistant.tools.evidence import RecordEvidenceTool
 from evowiki.assistant.wiki import WikiApplier, WikiData, WikiTools
 from evowiki.conversation.session import MemorySessionStore, SessionInfo

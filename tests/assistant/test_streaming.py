@@ -1,4 +1,4 @@
-"""Streaming of the reading assistant's answer (spec 2026-10-15): committed text with its position
+"""Streaming of the reading assistant's answer: committed text with its position
 (`TextDelta.at`), text between tool rounds taken back (only the last call answers), live text through
 the in-process bus merged by the follower, resume from a cursor, and an answer that breaks off
 mid-stream (kept, marked interrupted). Scripted providers only."""
@@ -10,14 +10,16 @@ import pytest
 from evowiki.assistant import turn_runs
 from evowiki.assistant.contracts import MessageIn, TextDelta
 from evowiki.assistant.live import LiveBus
-from evowiki.assistant.loop import BUSY_SWITCH, TurnDeps, run_turn
+from evowiki.assistant.loop.attachments_wire import BUSY_SWITCH
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.assistant.service import AssistantService
 from evowiki.assistant.turn_runs import DbosTurnRuns, Follower
 from evowiki.conversation.session import MemorySessionStore
 from evowiki.llm.chat import ChatTurn
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
-from evowiki.llm.providers import (
+from evowiki.llm.providers.base import (
     TIMEOUT_TEXT,
     ProviderBusyError,
     ProviderTimeoutError,
@@ -72,7 +74,7 @@ def logged(deps, type_):
 # ---- the turn's events ----
 
 def test_text_between_tool_rounds_is_taken_back_and_only_the_last_call_answers(tmp_path):
-    """S3 live run 2026-10-28: the narration of every call that went on to call a tool was glued
+    """S3 live run: the narration of every call that went on to call a tool was glued
     into the answer (「这是一条他明确说的……我来记下」, in the third person). It streams live, is
     taken back with an empty text at its position, and only the last call's text is the answer."""
     deps = build(tmp_path, [ChatTurn(text="这是一条他明确说的偏好，我来记下。",
@@ -255,7 +257,7 @@ def test_dbos_an_unknown_turn_cannot_be_resumed(dbos_env):
     svc = dbos_env([ChatTurn(text="答")])
     with pytest.raises(LookupError):
         svc.resume("u1", "s1", "msg_nope", 0)
-    with pytest.raises(PermissionError):
+    with pytest.raises(LookupError):
         svc.resume("u2", "s1", "msg_nope", 0)
 
 

@@ -8,7 +8,7 @@
  * - POST /wiki/goals/{draft_id}/answers {answers} (aligned, −1 = 不知道) or {skip: true} (stop now) → GoalDraftOut
  *   (the next round: same draft_id, round + 1, `results` for the round just answered; finished: map_id / path_id / page_id)
  * - GET /wiki/maps/{map_id} → GoalMapOut (404 unknown)
- * - POST /wiki/maps/{map_id}/regions/{node_id}/enter → GoalDraftOut, any map node (spec 2026-10-28): a block / sub-block
+ * - POST /wiki/maps/{map_id}/regions/{node_id}/enter → GoalDraftOut, any map node: a block / sub-block
  *   split one level or shown (map_id: its parts are on the map), a point opened (a round over it, or its path); 409 known,
  *   404 unknown, 502 the split failed, 503 no model
  * - POST /wiki/nodes/{node_id}/split {map_id} → SplitOut (继续细分 on a point: its parts go under it on that map)

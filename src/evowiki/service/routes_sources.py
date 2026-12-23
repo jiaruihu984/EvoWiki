@@ -10,6 +10,7 @@ summarized is reused, not paid again.
 Every upload ends with the 30-day sweep of chat attachments nobody kept (Q7)."""
 
 import logging
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import asdict
 from typing import Annotated, get_args
@@ -17,13 +18,15 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.sse import EventSourceResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 
-from evowiki.service.deps import Services, current_user, get_services
+from evowiki.service.deps import Services, get_services
+from evowiki.service.routes_users import registered_user
 from evowiki.service.routes_wiki import Events, item_events
 from evowiki.service.source_schemas import (
     SectionEditIn,
@@ -39,7 +42,6 @@ from evowiki.service.source_schemas import (
 from evowiki.sources import config, store
 from evowiki.sources import uses as material_uses
 from evowiki.sources.add_source import (
-    UNTITLED,
     AddRefused,
     TooLarge,
     UnsupportedFile,
@@ -51,14 +53,21 @@ from evowiki.sources.fetch_url import Fetcher
 from evowiki.sources.importer import ImportJob
 from evowiki.sources.models import SourceRow, Use
 from evowiki.sources.parse import default_fetcher
+from evowiki.sources.runs import (
+    MSG_INTERRUPTED,
+    MSG_LAYOUT_INTERRUPTED,
+    MSG_RUN_IN_PROGRESS,
+    MSG_STATUS_UNKNOWN,
+    run_state,
+)
 from evowiki.sources.search import diagnose_search
-from evowiki.sources.titles import clean_title
+from evowiki.sources.titles import TITLE_MAX, clean_title
 from evowiki.store.locks import user_writer
 from evowiki.wikiapp import source_events
 from evowiki.wikiapp.exam_view import exam_summary
 
 Svc = Annotated[Services, Depends(get_services)]
-User = Annotated[str, Depends(current_user)]
+User = Annotated[str, Depends(registered_user)]
 router = APIRouter(prefix="/wiki")
 
 MSG_NOT_FOUND = "未找到该资料"
@@ -92,6 +101,21 @@ def _live(conn, uid: str, source_id: str) -> SourceRow:
     if row is None or row.deleted_at is not None:
         raise HTTPException(404, MSG_NOT_FOUND)
     return row
+
+
+def _reconcile_out[T: SourceOut](svc: Services, uid: str, row: SourceRow, out: T) -> T:
+    """When a live row has no recorded `end`, distinguish active vs terminated vs unknown so the
+    UI exposes retry for terminated or never-submitted jobs, never on active or unknown runs."""
+    if row.deleted_at is not None or row.status == "failed" or (row.status != "reading" and "end" in row.progress):
+        return out
+    state = run_state(uid, row.source_id, row.run_gen, runs=svc.sources)
+    if state in ("terminated", "missing"):
+        note = (MSG_LAYOUT_INTERRUPTED if row.status in ("ready", "partial") and row.text_first
+                else MSG_INTERRUPTED)
+        return out.model_copy(update={"can_retry": True, "note": out.note or note})
+    if state == "unknown":
+        return out.model_copy(update={"can_retry": False, "note": out.note or MSG_STATUS_UNKNOWN})
+    return out
 
 
 @router.post("/sources", response_model=SourceOut, status_code=201)
@@ -129,16 +153,16 @@ async def post_source(request: Request, response: Response, svc: Svc, uid: User,
         log.exception("the chat attachment cleanup after an upload failed")
     response.status_code = 201 if created else 200
     with svc.pool.connection() as conn:
-        return source_out(row, store.uses_of(conn, uid, row.source_id))
+        return _reconcile_out(svc, uid, row, source_out(row, store.uses_of(conn, uid, row.source_id)))
 
 
 def _import(svc: Services, uid: str, fetcher: Fetcher, file: UploadFile | None,
             fields: dict[str, str], use: str | None) -> tuple[SourceRow, bool]:
     """`add_source` with its refusals as HTTP errors (`routes_revise` imports through it too)."""
     try:
-        return add_source(svc.pool, svc.sources, uid, fetcher=fetcher, upload=file,
-                          fields=fields, use=use, clock=svc.clock, new_id=svc.new_id,
-                          source_added=source_events.source_added)
+        row, created = add_source(svc.pool, svc.sources, uid, fetcher=fetcher, upload=file,
+                                  fields=fields, use=use, clock=svc.clock, new_id=svc.new_id,
+                                  source_added=source_events.source_added)
     except TooLarge as e:
         raise HTTPException(413, e.detail) from e
     except UnsupportedFile as e:
@@ -147,16 +171,35 @@ def _import(svc: Services, uid: str, fetcher: Fetcher, file: UploadFile | None,
         raise HTTPException(422, e.detail) from e
     except material_uses.RunNotStarted as e:
         raise HTTPException(503, e.detail) from e
+    # same-content re-upload without a use on a usable source whose layout/import run ended
+    # with error or was confirmed terminated resumes layout while preserving the existing source.
+    if not created and use is None and row.status in ("ready", "partial"):
+        rerun: ImportJob | None = None
+        with user_writer(svc.pool, uid) as tx:
+            cur = store.get_source(tx.conn, uid, row.source_id)
+            if cur is not None and cur.deleted_at is None and cur.status in ("ready", "partial"):
+                end = cur.progress.get("end")
+                interrupted = (end == "error" or (
+                    end is None
+                    and run_state(uid, cur.source_id, cur.run_gen, runs=svc.sources) == "terminated"))
+                if interrupted:
+                    rerun = material_uses.next_run(tx.conn, uid, cur, mode="full")
+        if rerun is not None:
+            _start_next(svc, rerun)
+            with svc.pool.connection() as conn:
+                row = store.get_source(conn, uid, row.source_id) or row
+    return row, created
 
 
 @router.get("/sources", response_model=list[SourceOut])
 def list_sources(svc: Svc, uid: User) -> list[SourceOut]:
     """参数 → 资料: a chat attachment nobody kept (only ever used to ask) stays in its
-    conversation (spec §7 C4); it is listed once it has another use."""
+    conversation (C4); it is listed once it has another use."""
     with svc.pool.connection() as conn:
         uses = store.uses_of_all(conn, uid)
         rows = [(r, uses.get(r.source_id, [])) for r in store.list_sources(conn, uid)]
-    return [source_out(r, u) for r, u in rows if not material_uses.ask_only(u)]
+    return [_reconcile_out(svc, uid, r, source_out(r, u))
+            for r, u in rows if not material_uses.ask_only(u, origin=r.origin)]
 
 
 class SourceSearchIn(BaseModel):
@@ -206,12 +249,12 @@ def get_source(source_id: str, svc: Svc, uid: User) -> SourceDetail:
         secs = store.sections(conn, uid, source_id)
         uses = store.uses_of(conn, uid, source_id)
         exam = exam_summary(conn, uid, source_id)
-    return source_detail(row, uses, secs, exam)
+    return _reconcile_out(svc, uid, row, source_detail(row, uses, secs, exam))
 
 
 @router.get("/sources/{source_id}/preview")
 def preview_source(source_id: str, svc: Svc, uid: User,
-                   offset: Annotated[int, Query(ge=0)] = 0) -> SourcePreview:
+                   offset: Annotated[int, Query(ge=0, le=10_000_000)] = 0) -> SourcePreview:
     limit = 10
     with svc.pool.connection() as conn:
         _live(conn, uid, source_id)
@@ -219,12 +262,49 @@ def preview_source(source_id: str, svc: Svc, uid: User,
     return SourcePreview(chunks=rows[:limit], next_offset=offset + limit if len(rows) > limit else None)
 
 
+def _invalid_title(title: str) -> bool:
+    return (len(title) > TITLE_MAX or not clean_title(title)
+            or any(unicodedata.category(c) in ("Cc", "Cf") for c in title))
+
+
+class RenameSourceIn(SourcePatchIn):
+    @field_validator("title", mode="before")
+    @classmethod
+    def validate_raw_title(cls, value):
+        # The shared schema strips whitespace (including tabs and newlines).
+        if isinstance(value, str):
+            if any(unicodedata.category(c) in ("Cc", "Cf") for c in value):
+                raise ValueError(f"资料名须为 1 至 {TITLE_MAX} 个字符，不能含控制字符。")
+            if not clean_title(value):
+                raise PydanticCustomError("source_title_empty", "A material name cannot be empty.")
+            if len(value) > TITLE_MAX:
+                raise PydanticCustomError(
+                    "source_title_too_long",
+                    "A material name can contain at most {limit} characters.",
+                    {"limit": TITLE_MAX},
+                )
+        return value
+
+
+def _source_changed(tx, svc: Services, source_id: str, *, deleted: bool) -> None:
+    from evowiki.store.wiki import append_wiki_events
+    from evowiki.wikiapp.events import UsageAdded, UsageRecord
+    from evowiki.wikiapp.page_changes import SOURCE_DELETED, SOURCE_RENAMED
+
+    action = SOURCE_DELETED if deleted else SOURCE_RENAMED
+    event = UsageAdded(record=UsageRecord(action=action, text=source_id))
+    append_wiki_events(tx, [(svc.new_id("wev"), svc.clock(), event.type, event.model_dump(mode="json"))])
+
+
 @router.patch("/sources/{source_id}", response_model=SourceOut)
-def patch_source(source_id: str, body: SourcePatchIn, svc: Svc, uid: User) -> SourceOut:
+def patch_source(source_id: str, body: RenameSourceIn, svc: Svc, uid: User) -> SourceOut:
     with user_writer(svc.pool, uid) as tx:
         _live(tx.conn, uid, source_id)
         if body.title is not None:
-            store.rename(tx.conn, uid, source_id, clean_title(body.title) or UNTITLED)
+            if _invalid_title(body.title):
+                raise HTTPException(422, f"资料名须为 1 至 {TITLE_MAX} 个字符，不能含控制字符。")
+            store.rename(tx.conn, uid, source_id, clean_title(body.title))
+            _source_changed(tx, svc, source_id, deleted=False)
         if body.origin is not None:
             store.set_origin(tx.conn, uid, source_id, body.origin)
         row = _live(tx.conn, uid, source_id)
@@ -255,7 +335,7 @@ def patch_sections(source_id: str, body: list[SectionEditIn], svc: Svc,
         if isinstance(svc.material_embedder, PassageEmbedder):
             background.add_task(reembed_source, svc.pool, uid, source_id,
                                 svc.material_embedder, gen=row.run_gen)
-    return source_detail(row, uses, secs, exam)
+    return _reconcile_out(svc, uid, row, source_detail(row, uses, secs, exam))
 
 
 def _progress_events(source_id: str, svc: Svc, uid: User) -> Iterator[Events]:
@@ -312,32 +392,45 @@ def post_use(source_id: str, body: UseIn, svc: Svc, uid: User) -> UseOut:
 
 @router.post("/sources/{source_id}/retry", response_model=SourceOut, status_code=202)
 def retry_source(source_id: str, svc: Svc, uid: User) -> SourceOut:
-    """A failed import, or one that ended with an error after the source became usable (402,
-    spending cap, a late crash), runs again as the next generation; anything else is a 409.
-    The sections stay unless that run ended at its toc (`sources.uses.keeps_sections`)."""
+    """A failed import, one that ended with an error after the source became usable (402,
+    spending cap, a late crash), or one whose active run was confirmed terminated (including
+    text-first layout interruption while `ready`) runs again while preserving the original; an
+    actively running `ready`/`partial` layout attaches to the existing run without starting a
+    duplicate; transient status query failures fail closed with 503."""
+    job: ImportJob | None = None
+    attached: SourceOut | None = None
     with user_writer(svc.pool, uid) as tx:
         row = _live(tx.conn, uid, source_id)
-        late = row.status in ("ready", "partial") and row.progress.get("end") == "error"
-        if row.status != "failed" and not late and not _run_gone(uid, row):
-            raise HTTPException(409, MSG_NO_RETRY)
-        ask = material_uses.ask_only(store.uses_of(tx.conn, uid, source_id))
+        uses = store.uses_of(tx.conn, uid, source_id)
+        ask = material_uses.ask_only(uses, origin=row.origin)
         mode = "ask" if ask else "full"
-        job = material_uses.next_run(tx.conn, uid, row, mode=mode)
+        layout_now = bool(ask and row.text_first)
+        late = row.status in ("ready", "partial") and row.progress.get("end") == "error"
+        if row.status == "failed" or late:
+            job = material_uses.next_run(tx.conn, uid, row, mode=mode, layout_now=layout_now)
+        elif row.status == "reading" or "end" not in row.progress:
+            state = run_state(uid, row.source_id, row.run_gen, runs=svc.sources)
+            if state == "unknown":
+                raise HTTPException(503, MSG_STATUS_UNKNOWN)
+            if state == "active":
+                if row.status == "reading":
+                    raise HTTPException(409, MSG_RUN_IN_PROGRESS)
+                attached = source_out(row, uses).model_copy(
+                    update={"can_retry": False, "note": MSG_RUN_IN_PROGRESS})
+            elif state == "terminated":
+                job = material_uses.next_run(tx.conn, uid, row, mode=mode, layout_now=layout_now)
+            else:
+                # "missing": current run_gen was never submitted; start that exact gen idempotently
+                # without bumping run_gen so double-clicks never launch a duplicate generation.
+                job = ImportJob(user_id=uid, source_id=row.source_id, gen=row.run_gen, mode=mode,
+                                keep_sections=row.run_gen > 0, layout_now=layout_now)
+        else:
+            raise HTTPException(409, MSG_NO_RETRY)
+    if attached is not None:
+        return attached
+    assert job is not None
     _start_next(svc, job)
     return _out(svc, uid, source_id)
-
-
-def _run_gone(uid: str, row) -> bool:
-    """A source still `reading` whose run is no longer queued or running (it crashed past its
-    retries, or an upgrade cancelled it): nothing will finish it, so 重试 may start the next one."""
-    if row.status != "reading":
-        return False
-    from evowiki.agent import dbos_app
-    if not dbos_app.launched():
-        return False
-    from evowiki.sources.runs import workflow_id
-    status = dbos_app.workflow_status(workflow_id(uid, row.source_id, row.run_gen))
-    return status not in ("PENDING", "ENQUEUED")
 
 
 def _start_next(svc: Services, job: ImportJob) -> None:
@@ -350,7 +443,7 @@ def _start_next(svc: Services, job: ImportJob) -> None:
 def _out(svc: Services, uid: str, source_id: str) -> SourceOut:
     with svc.pool.connection() as conn:     # an inline run has progressed already
         row = _live(conn, uid, source_id)
-        return source_out(row, store.uses_of(conn, uid, source_id))
+        return _reconcile_out(svc, uid, row, source_out(row, store.uses_of(conn, uid, source_id)))
 
 
 @router.delete("/sources/{source_id}", status_code=204)
@@ -361,4 +454,5 @@ def delete_source(source_id: str, svc: Svc, uid: User) -> Response:
     with user_writer(svc.pool, uid) as tx:
         if not store.soft_delete(tx.conn, uid, source_id, svc.clock()):
             raise HTTPException(404, MSG_NOT_FOUND)
+        _source_changed(tx, svc, source_id, deleted=True)
     return Response(status_code=204)

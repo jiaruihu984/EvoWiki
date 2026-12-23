@@ -68,7 +68,9 @@ internal static class EvoWikiDesktop
         private Process process;
         private Task<string> output, error;
         private string operation, nextAction, lastStatus;
-        private bool exitAfterStop;
+        private bool exitAfterStop, stopDatabase;
+        // Written by the UI thread and by OwnedBackend() on the health-check worker thread.
+        private readonly object portLock = new object();
         private int servicePort;
         private Task<bool> serviceHealth;
         private DateTime nextHealthCheck = DateTime.MinValue;
@@ -85,6 +87,7 @@ internal static class EvoWikiDesktop
             icon = new NotifyIcon { Icon = stoppedIcon, Text = "EvoWiki" };
             menu = new ProductMenu();
             Item("Start service", "启动服务", delegate { Begin("up"); });
+            // Stop/restart leave Postgres running; only "Stop all and exit" passes down --db.
             Item("Stop service", "停止服务", delegate { Begin("down"); });
             Item("Restart service", "重启服务", delegate {
                 if (Busy()) return; nextAction = "up"; Begin("down");
@@ -98,9 +101,11 @@ internal static class EvoWikiDesktop
             Item("Open desktop log", "查看托盘日志", delegate { OpenLog(log); });
             Item("Open backend log", "查看后台日志", delegate { OpenLog(Path.Combine(runDirectory, "backend.log")); });
             menu.Items.Add(new ToolStripSeparator());
-            Item("Stop service and exit", "停止服务并退出", delegate {
-                if (Busy()) return; exitAfterStop = true; Begin("down");
+            Item("Stop all and exit", "停止全部服务并退出", delegate {
+                if (Busy()) return; exitAfterStop = true; stopDatabase = true; Begin("down");
             });
+            // Always available, also while busy or after a failed stop: services keep running.
+            Item("Exit tray only", "仅退出托盘", delegate { ExitThread(); });
             icon.ContextMenuStrip = menu;
             icon.DoubleClick += delegate { ShowStatus(); };
             icon.Visible = true;
@@ -156,18 +161,58 @@ internal static class EvoWikiDesktop
             var backend = value as Dictionary<string, object>;
             if (backend == null || !backend.TryGetValue("instance_root", out value) ||
                 !String.Equals(Path.GetFullPath(Convert.ToString(value)).TrimEnd(Path.DirectorySeparatorChar), root, StringComparison.OrdinalIgnoreCase)) return null;
-            if (backend.TryGetValue("port", out value)) servicePort = Convert.ToInt32(value, CultureInfo.InvariantCulture);
+            if (backend.TryGetValue("port", out value))
+            {
+                int port = Convert.ToInt32(value, CultureInfo.InvariantCulture);
+                lock (portLock) servicePort = port;
+            }
             return backend;
+        }
+        // --vault as given to this tray (the value `up` was started with), or null.
+        private string LauncherVault()
+        {
+            string vault = null;
+            for (int i = 0; i < launcherArguments.Length; i++)
+            {
+                if (launcherArguments[i] == "--vault" && i + 1 < launcherArguments.Length) vault = launcherArguments[i + 1];
+                else if (launcherArguments[i].StartsWith("--vault=", StringComparison.Ordinal)) vault = launcherArguments[i].Substring(8);
+            }
+            return String.IsNullOrEmpty(vault) ? null : vault;
+        }
+        // The vault without a running backend: --vault, EVOWIKI_VAULT (environment, then .env), else the default vault.
+        private string ConfiguredVault()
+        {
+            string vault = LauncherVault() ?? Environment.GetEnvironmentVariable("EVOWIKI_VAULT");
+            string envFile = Path.Combine(root, ".env");
+            if (String.IsNullOrEmpty(vault) && File.Exists(envFile))
+                foreach (string line in File.ReadAllLines(envFile, Encoding.UTF8))
+                {
+                    var match = Regex.Match(line, @"^\s*(?:export\s+)?EVOWIKI_VAULT\s*=\s*(.*)$");
+                    if (!match.Success) continue;
+                    string raw = match.Groups[1].Value.Trim();
+                    if (raw.StartsWith("\"") || raw.StartsWith("'"))
+                    {
+                        int end = raw.LastIndexOf(raw[0]);
+                        if (end > 0)
+                            vault = raw.Substring(1, end - 1).Replace("\\\\", "\\").Replace("\\'", "'");
+                    }
+                    else vault = Regex.Replace(raw, @"\s+#.*$", "").Trim();
+                }
+            if (String.IsNullOrEmpty(vault))
+                vault = Directory.Exists(Path.Combine(root, ".evowiki-vault")) ? Path.Combine(root, ".evowiki-vault") : Path.Combine(root, "EvoWiki");
+            return Path.IsPathRooted(vault) ? vault : Path.Combine(root, vault);
         }
         private void OpenVault()
         {
             try
             {
+                // Works with the service stopped: the running backend's vault, else the configured one.
                 var backend = OwnedBackend();
-                if (backend == null || !backend.ContainsKey("vault")) throw new InvalidOperationException();
-                Process.Start(new ProcessStartInfo("obsidian://open?path=" + Uri.EscapeDataString(Convert.ToString(backend["vault"]))) { UseShellExecute = true });
+                string vault = backend != null && backend.ContainsKey("vault") ? Convert.ToString(backend["vault"]) : ConfiguredVault();
+                if (!Directory.Exists(vault)) throw new DirectoryNotFoundException();
+                Process.Start(new ProcessStartInfo("obsidian://open?path=" + Uri.EscapeDataString(Path.GetFullPath(vault))) { UseShellExecute = true });
             }
-            catch { Notify(Text("Start this instance first; its configured vault is unavailable.", "请先启动此实例，暂时无法确定它配置的笔记库。"), true); }
+            catch { Notify(Text("The configured vault was not found; start the service once to create it.", "找不到配置的笔记库；请先启动一次服务以创建它。"), true); }
         }
         private void Begin(string action)
         {
@@ -178,11 +223,15 @@ internal static class EvoWikiDesktop
                 if (action == "up") args.AddRange(launcherArguments);
                 else
                 {
-                    var backend = OwnedBackend();
-                    if (backend != null && backend.ContainsKey("port")) servicePort = Convert.ToInt32(backend["port"], CultureInfo.InvariantCulture);
-                    if (servicePort > 0) { args.Add("--port"); args.Add(servicePort.ToString(CultureInfo.InvariantCulture)); }
+                    OwnedBackend();    // refreshes servicePort from state.json under portLock
+                    int port;
+                    lock (portLock) port = servicePort;
+                    if (port > 0) { args.Add("--port"); args.Add(port.ToString(CultureInfo.InvariantCulture)); }
                 }
-                if (action == "down") args.Add("--db");
+                // Only "Stop all and exit" stops Postgres; Stop/Restart service leave it running.
+                if (action == "down" && stopDatabase) args.Add("--db");
+                string launcherVault = action == "update" ? LauncherVault() : null;
+                if (launcherVault != null) { args.Add("--vault"); args.Add(launcherVault); }
                 var info = new ProcessStartInfo("uv", String.Join(" ", args.Select(Quote))) {
                     WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
                     RedirectStandardOutput = true, RedirectStandardError = true,
@@ -215,7 +264,7 @@ internal static class EvoWikiDesktop
                 string result = Protect(output.Result + Environment.NewLine + error.Result);
                 // update prints its outcome (updated, already current, or why not) as its last line
                 string outcome = operation == "update" ? LastLine(code == 0 ? output.Result : error.Result) : null;
-                process.Dispose(); process = null;
+                process.Dispose(); process = null; stopDatabase = false;
                 nextHealthCheck = DateTime.MinValue;
                 lastStatus = ActionName(operation) + Text(" finished; exit code ", "结束，退出码 ") + code + Environment.NewLine + result;
                 WriteLog(lastStatus);
@@ -235,7 +284,7 @@ internal static class EvoWikiDesktop
         }
         private void Fail(string detail, string reason = null)
         {
-            nextAction = null; exitAfterStop = false;
+            nextAction = null; exitAfterStop = false; stopDatabase = false;
             if (process != null && process.HasExited) { process.Dispose(); process = null; }
             lastStatus = Protect(detail);
             try { WriteLog(lastStatus); } catch { }
@@ -294,6 +343,8 @@ internal static class EvoWikiDesktop
             text = Regex.Replace(text, @"(?i)\b(\w*(?:api[_-]?key|authorization|password|secret|token)\w*""?\s*[:=]\s*""?)(?:bearer\s+)?(?!\d+\b)[^\s""',;]+", "$1[redacted]");
             text = Regex.Replace(text, @"(?i)\bbearer\s+[\w.~+/=-]{8,}", "Bearer [redacted]");
             text = Regex.Replace(text, @"\bsk-[\w-]{8,}", "sk-[redacted]");
+            text = Regex.Replace(text, @"AIza[0-9A-Za-z_-]{20,}", "AIza[redacted]");
+            text = Regex.Replace(text, @"(?i)(postgresql://)[^:\s]+:[^@\s]+@", "$1[redacted]@");
             return Regex.Replace(text, @"(?i)(https?://)[^\s/@:]+:[^\s/@]+@", "$1[redacted]@");
         }
         private void WriteLog(string text) { File.AppendAllText(log, "[" + DateTime.Now.ToString("s") + "] " + Protect(text) + Environment.NewLine, Encoding.UTF8); }

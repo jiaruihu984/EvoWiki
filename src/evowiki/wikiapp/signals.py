@@ -64,7 +64,7 @@ def make_signal(state: WikiState, kind: SignalKind, *, at: datetime, signal_id: 
                 chips: Iterable[FeedbackChip] = (), text: str = "",
                 outcome: float | None = None, target: str | None = None) -> Signal:
     """One Signal; versions from `state` (the state the user acted on). Text is capped. `target`:
-    the artifact the user was shown (the id the client sent back; ruling 3: never looked up now);
+    the artifact the user was shown (the id the client sent back; never looked up now);
     the evidence type follows the kind (`teach.contracts.EVIDENCE`)."""
     spec_v, infer_v = (log_versions(state, page_id, section_id) if page_id is not None
                        else (None, None))

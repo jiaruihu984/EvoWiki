@@ -62,7 +62,7 @@ describe("the demo's DOM (app.js assistantView)", () => {
     expect(r.root.className).toBe("ew-asst");
     expect([...r.root.children].map((c) => c.classList[0])).toEqual(["ew-ahead", "ew-thread", "ew-composer"]);
     const box = q(r, ".ew-composer > .ew-cbox")!;
-    expect([...box.children].map((c) => c.tagName === "TEXTAREA" ? "textarea" : c.className).filter((c) => c !== "ew-muted"))
+    expect([...box.children].map((c) => c.tagName === "TEXTAREA" ? "textarea" : c.className).filter((c) => c !== "ew-muted" && c !== "ew-cwait"))
       .toEqual(["ew-atts", "textarea", "ew-cbar"]);
     const ta = q(r, "textarea") as HTMLTextAreaElement;
     expect(ta.rows).toBe(1); expect(ta.placeholder).toBe("这里我不太理解……");
@@ -358,7 +358,7 @@ describe("errors", () => {
     settings.click(); expect(act.openSettings).toHaveBeenCalled();
   });
   it("offline before any answer: the message stays, no typing dots and no line (the panel's 未连接到服务器 · 重试 says it)", () => {
-    // user 2026-10-28: 「未连接到服务器就好了，下面那个删掉」
+    // user: 「未连接到服务器就好了，下面那个删掉」
     const t = newTurn("t", "q", null); failTurn(t, { kind: "offline" });
     const r = new AssistantRenderer(actions(), hooks); r.update(st(conv({ turns: [t] })));
     expect(q(r, ".ew-typing")).toBeNull();
@@ -861,6 +861,7 @@ describe("chat attachments (asst.js, shell.html)", () => {
     r.update(st(conv({ draft: "问", attachments: [draft({ status: "reading" })] })));
     expect(sendBtn(r).disabled).toBe(true);
     expect(q(r, ".ew-cwait")!.textContent).toBe("附件读取完成后才能发送"); expect((q(r, ".ew-cwait") as HTMLElement).hidden).toBe(false);
+    expect((q(r, ".ew-cwait") as HTMLElement).parentElement!.className).toBe("ew-cbox");   // its own line, not squeezed into the button bar
     r.update(st(conv({ draft: "问", attachments: [draft({ status: "failed", error: "x" })] })));
     expect(sendBtn(r).disabled).toBe(false); expect((q(r, ".ew-cwait") as HTMLElement).hidden).toBe(true);
     r.update(st(conv({ draft: "", attachments: [draft({ status: "failed", error: "x" })] })));
@@ -927,11 +928,11 @@ describe("chat attachments (asst.js, shell.html)", () => {
     expect(q(r, ".ew-att .ew-aerr")!.textContent).toBe("资料没能开始整理");
     expect(q(r, ".ew-att button")).toBeNull();
   });
-  it("errors render like other errors: needs_vision says 当前无法查看这张图片; an attachment 409 shows the server's text", () => {
+  it("errors render like other errors: needs_vision prompts to switch or configure vision model; an attachment 409 shows the server's text", () => {
     const t = newTurn("t1", "这张图", null, [sent({ kind: "image" })]);
     failTurn(t, { kind: "event", code: "needs_vision", retryable: false, detail: "x" });
     const r = new AssistantRenderer(actions(), hooks); r.update(st(conv({ turns: [t], busy: false })));
-    expect(q(r, ".ew-amsg .ew-muted")!.textContent).toContain("当前无法查看这张图片");
+    expect(q(r, ".ew-amsg .ew-muted")!.textContent).toContain("当前模型不支持图片查看");
     const t2 = newTurn("t2", "q", null, [sent()]); failTurn(t2, { kind: "attachment", detail: "附件还在读，读完再发。" });
     r.update(st(conv({ turns: [t2] })));
     expect(q(r, ".ew-amsg .ew-muted")!.textContent).toContain("附件还在读，读完再发。");

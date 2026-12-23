@@ -42,6 +42,25 @@ def test_launch_without_schedules_fires_nothing_and_with_schedules_fires(stored_
     assert _fired
 
 
+def test_a_schedule_whose_workflow_is_gone_is_deleted_with_the_runs_it_left(stored_schedule):
+    """After an upgrade that turned a feature off (RSI's feedback sweep) its stored schedule fired every minute into
+    「not a registered workflow function」 and left one unfinished run each time."""
+    import psycopg
+
+    with psycopg.connect(stored_schedule, autocommit=True) as c:
+        c.execute("update dbos.workflow_schedules set workflow_name='gone.sweep', schedule='0 0 1 1 *' "
+                  "where schedule_name='probe:tick'")
+        c.execute("insert into dbos.workflow_status (workflow_uuid, status, name, application_version, created_at, "
+                  "updated_at) values ('sched-probe:tick-1', 'PENDING', 'gone.sweep', 'other', 0, 0)")
+    dbos_app.launch(stored_schedule, app_version="s-test", schedules=True)
+    DBOS.apply_schedules([{"schedule_name": "probe:kept", "workflow_fn": every_second, "schedule": "0 0 1 1 *",
+                           "context": None, "automatic_backfill": False}])
+    assert dbos_app.drop_unknown_schedules() == ["probe:tick"]
+    assert [s["schedule_name"] for s in DBOS.list_schedules()] == ["probe:kept"]
+    assert DBOS.retrieve_workflow("sched-probe:tick-1").get_status().status == "CANCELLED"
+    DBOS.delete_schedule("probe:kept")
+
+
 def test_dbos_version_is_the_one_the_patch_was_written_for():
     """`launch(schedules=False)` swaps a private DBOS name; an upgrade must fail here, loudly."""
     from importlib.metadata import version
@@ -61,8 +80,9 @@ def test_defaults_are_off():
     assert deps.DurableRuntime("postgresql://x", "e").schedules is False
 
 
+@pytest.mark.parametrize("enable_lab", [False, True])
 @pytest.mark.parametrize("bot", [None, "on", "off"])
-def test_service_build_keeps_feedback_recovery_independent_of_bot(db_url, pool, bot):
+def test_service_build_keeps_feedback_recovery_independent_of_bot(db_url, pool, enable_lab, bot):
     from evowiki.bot.durable import QUEUE as BOT_QUEUE
     from evowiki.service.deps import build_services
     from evowiki.service.rsi_feedback import QUEUE as FEEDBACK_QUEUE
@@ -70,15 +90,25 @@ def test_service_build_keeps_feedback_recovery_independent_of_bot(db_url, pool, 
     from tests.wikiapp.test_goal import NOW
     seed_runtime(pool)
     env = {"EVOWIKI_DATABASE_URL": db_url, "EVOWIKI_EMBEDDER": "hash"}
+    if enable_lab:
+        env["EVOWIKI_ENABLE_LAB"] = "1"
     if bot is not None:
         env["EVOWIKI_BOT"] = bot
     svc = build_services(env, clock=FixedClock(NOW))
     try:
+        assert svc.enable_lab is enable_lab
         assert svc.durable.schedules is True
-        assert svc.durable.rsi_services is svc
+        if enable_lab:
+            assert svc.durable.rsi_services is svc
+        else:
+            assert svc.durable.rsi_services is None
         if bot == "off":
-            assert FEEDBACK_QUEUE in svc.durable.queues
+            assert svc.durable.queues is not None
             assert BOT_QUEUE not in svc.durable.queues
+            if enable_lab:
+                assert FEEDBACK_QUEUE in svc.durable.queues
+            else:
+                assert FEEDBACK_QUEUE not in svc.durable.queues
         else:
             assert svc.durable.queues is None
     finally:

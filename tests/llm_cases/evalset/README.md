@@ -35,14 +35,13 @@ uv pip install --python .eval-venv/Scripts/python.exe -e ".[llm,embed]" -r tests
 | --- | --- |
 | 助手办成事了吗？用了哪些工具，走了几轮？ | `scorecard` 按用例列出原始任务判定、每次工具调用、用户轮数、助手模型轮数和有计费记录的调用。缺失轨迹单独计数。 |
 | Agent 是否绕路？ | 加上 `--current-budgets`，按当前用例的工具范围、参考文件和轮数上限复核。预算覆盖中文143个助手任务、2个页面写作任务及英文18个助手任务。任务答对与是否超预算分别报告，旧运行原统计保留。 |
-| 长期记忆记对了吗？ | 用合成对话运行生产整理流程，从测试数据库读回结果，逐项核对内容、范围和证据。单独统计漏记、多记和本应留空的对话。 |
+| 长期记忆记对了吗？ | 用生产助手在测试数据库里跑合成对话，从记忆文件读回他要求记住的内容，再另开会话追问；一次性的要求不应留下。 |
 | RSI 的修改有效吗？ | 让改进者读取合成轨迹和反馈，再用原提示词和候选提示词分别回答开发题、未见题和回归锚点。报告保留两组得分、候选修改和成本。 |
 
 复核历史记录无需模型密钥。将 `RUN_ID` 替换为已有运行编号。
 
 ```powershell
 python -m tests.llm_cases.evalset.run scorecard RUN_ID --current-budgets
-python -m tests.llm_cases.consolidate_eval --reports .live-results --output .run/evaluation/memory-gold-v1.json
 ```
 
 185个公开用例中，163个有Agent工具及轮数预算；16个EvoUI固定输出检查和6个直接答题API检查不计入Agent效率分母。缺材料、缺轨迹、少用户回合或少模型/工具观测不会缩小分母，也不会按零调用算通过。助手只统计`assistant.turn`，页面写作从原生`deep.write`运行和工具步骤聚合，排除`deep.practice`和绘图子模型；逻辑回放计入模型轮数，付费调用仍以usage记录为准。
@@ -60,14 +59,12 @@ python -m tests.llm_cases.consolidate_eval --reports .live-results --output .run
 ```powershell
 $env:EVOWIKI_LIVE='1'
 python -m pytest -q tests/llm_cases/live/test_live_assistant.py::test_split_ask_drafts_the_split_in_the_same_turn
-python -m pytest -q tests/llm_cases/live/test_live_consolidate_synthetic.py
+python -m pytest -q tests/llm_cases/live/test_live_memory.py
 ```
 
-跨会话用例会在测试数据库保存决定、修改和撤回，每一步都另开会话追问。RSI 的自然失败实验读取这次运行的真实轨迹，需要先运行记忆用例。两组工具实验分别检查生产门控拒绝的修改，以及门控允许的连续两轮修改。每组保留原版、开发题、独立未见题和工具执行记录。
+两组工具实验分别检查生产门控拒绝的修改，以及门控允许的连续两轮修改。每组保留原版、开发题、独立未见题和工具执行记录。
 
 ```powershell
-python -m pytest -q tests/llm_cases/live/test_live_memory_lifecycle.py
-python -m pytest -q tests/llm_cases/live/test_live_rsi_memory_natural.py
 python -m pytest -q tests/llm_cases/live/test_live_rsi_tools.py
 python -m pytest -q tests/llm_cases/live/test_live_rsi_tool_limits.py
 ```

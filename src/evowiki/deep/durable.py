@@ -1,4 +1,4 @@
-"""Render checker and component library for page-writing workflows (spec 2026-10-14 §4, B1b).
+"""Render checker and component library for page-writing workflows.
 
 A render check opens a headless browser and a library read sees what other runs wrote, so inside a
 durable workflow each is a checkpointed step returning JSON (`RenderCheck` / `LibraryComponent`

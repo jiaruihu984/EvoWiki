@@ -9,7 +9,7 @@ import type { AssetMeta, Band, EngineParamOut, EnginePromptOut, PromptStepOut, R
 
 /**
  * The demo interactive (one button + one counter): self-contained inline CSS / JS, no network. Colours come from the
- * host's theme variables (Task 8 writes their computed values on :root) with system-colour fallbacks that follow
+ * host's theme variables (writes their computed values on:root) with system-colour fallbacks that follow
  * prefers-color-scheme.
  */
 export const DEMO_INTERACTIVE_HTML = `<!doctype html>
@@ -51,7 +51,7 @@ button {
 </body>
 </html>
 `;
-/** deep/store.py sha256: hex digest of the UTF-8 bytes (computed, never hand-written: R2.2). */
+/** deep/store.py sha256: hex digest of the UTF-8 bytes (computed, never hand-written). */
 export const sha256Hex = (html: string): string => createHash("sha256").update(html, "utf8").digest("hex");
 export const DEMO_ASSET: AssetMeta = {
   asset_id: "demo-z-steps", page_id: "p1", section_id: "s4", interactive_id: "z-steps", title: "点一下，看 z 怎么变",
@@ -68,7 +68,7 @@ export function embedBlock(meta: AssetMeta): string {
 /** The fake's page writer (single writer): the `writer` event's model, PageOut.writer's model / at. */
 export const FAKE_WRITER = { model: "fake:writer", at: "2026-10-08T08:00:00Z" } as const;
 
-export interface CheckFixture { stem: string; options: string[]; answer: number }
+interface CheckFixture { stem: string; options: string[]; answer: number }
 export interface SectionFixture {
   id: string; heading: string; role: SectionRole; cells: string[]; cue: string; body: string; why: string;
   lookups?: string[]; check?: CheckFixture;
@@ -128,11 +128,9 @@ export const OUTLINE_PCA: OutlineFixture = {
     { id: "s3", heading: "主成分怎么求", role: "explain", cells: ["c5.term", "c5.procedure"], cue: "先标准化，再找方差最大的方向",
       body: "先把每列做 z-score 标准化，再算协方差矩阵，它的特征向量就是主成分，特征值越大的方向保留的方差越多。", why: "PCA 的计算尚未测评：仔细讲" },
   ],
-};
-export const DEMO_ANSWER = "（演示回答）除以标准差是为了让单位变成“几个标准差”。";
-/** A goal whose text contains this becomes a learning path (FakeWikiApi.__goal). */
+};/** A goal whose text contains this becomes a learning path (FakeWikiApi.__goal). */
 export const PATH_GOAL_HINT = "统计推断";
-export interface PathPageFixture { aim: string; targets: string[]; uses: string[] }
+interface PathPageFixture { aim: string; targets: string[]; uses: string[] }
 export const PATH_PAGES: PathPageFixture[] = [
   { aim: "学完这页你能说清均值和方差各自算的是什么", targets: ["c2", "c3"], uses: [] },
   { aim: "学完这页你能用标准差把数据换成 z-score", targets: ["c4", "c1"], uses: ["c3"] },
@@ -227,14 +225,6 @@ export const ENGINE_PARAMS: readonly EngineParamOut[] = [
   { path: "inference_strength", ...INFER_PARAM_INFO["inference_strength"], value: "1.0", default: true, tuned_at: null, why: null },
   { path: "start_known", ...INFER_PARAM_INFO["start_known"], value: "0.3", default: true, tuned_at: null, why: null },
 ];
-
-// ---- Bot (/wiki/bot/*): scenario data from the approved demo (app.js freshBot) ----
-/** The task-card / row labels by suggestion kind (app.js KIND); a kind not listed is not shown. */
-export const BOT_KIND_LABEL: Readonly<Record<string, string>> = {
-  review_due: "复习", wrong_answers: "补讲", open_question: "补讲", goal_idle: "继续目标", chat: "陪读建议", idle_write: "空闲时写页面",
-  source_added: "资料更新",
-  card_stale: "复习卡更新",
-};
 const BOT_AT = "2026-10-15T00:00:00Z";
 const BOT_END = "2099-01-01T00:00:00Z";
 const sugg = (part: Pick<SuggestionOut, "suggestion_id" | "kind" | "title" | "why" | "action"> & Partial<SuggestionOut>): SuggestionOut => (
@@ -256,7 +246,7 @@ export const BOT_SUGGESTIONS: readonly SuggestionOut[] = [
     trigger_id: "tr_chat_p2" }),
 ];
 const action = (part: Pick<ActionOut, "action_id" | "kind" | "scope" | "level" | "status" | "source" | "summary" | "why"> & Partial<ActionOut>): ActionOut => (
-  { content_hash: "v1", content: {}, page_id: null, detail: "", created_at: BOT_AT, decided_at: null, expires_at: null, can_undo: false, diff: [], confirm: false, cost_usd: null, made: [], revise: null, result: {}, section_id: null, ...part });
+  { draft_hash: "v1", content_hash: "v1", content: {}, page_id: null, detail: "", created_at: BOT_AT, decided_at: null, expires_at: null, can_undo: false, diff: [], confirm: false, cost_usd: null, made: [], revise: null, result: {}, section_id: null, ...part });
 /** One proposed page merge (diff) and one executed Bot page edit (diff, undoable). */
 export const BOT_ACTIONS: readonly ActionOut[] = [
   action({ action_id: "act_merge1", kind: "page_merge", scope: "delete_merge", level: "ask", status: "proposed", source: "assistant",
@@ -350,7 +340,6 @@ export const PROMPT_STEPS: readonly PromptStepOut[] = [
   PS("write", "每个新词第一次出现前先用人话解释；从学习者熟悉的东西讲起；例子要有能看到的结果。要记的做成闪卡，要练的做成练习。"),
   PS("check", "每题只考这一页的一个点，只有一个正确答案，3–6 个选项，外加「不知道」。"),
   PS("followup", "考同一个点，换题干、换选项，不能和原题太像。"),
-  PS("card", "一张卡只问一件事，问法精确，答案稳定；回想卡问这一段讲的是什么。"),
   PS("assistant", "先给答案，再看情况追问。答错的题先说错在哪，再换个讲法。要改东西时先给草稿，等学习者确认。"),
   PS("compact", "把来龙去脉、定下的事、这次对话里的要求和没做完的事交给后面的回答；只把有原话为证的懂了、没懂记下来。"),
   PS("feedback", "先用一句话复述学习者的意思；判断是不是缺了先修知识，是就只补那个。"),

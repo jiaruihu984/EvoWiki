@@ -289,6 +289,9 @@
      },
      "type": "array"
     },
+    "draft_hash": {
+     "type": "string"
+    },
     "expires_at": {
      "anyOf": [
       {
@@ -375,6 +378,7 @@
     }
    },
    "required": [
+    "draft_hash",
     "content_hash",
     "action_id",
     "kind",
@@ -720,8 +724,10 @@
    "properties": {
     "area": {
      "enum": [
-      "page",
       "assistant",
+      "planner",
+      "page",
+      "vision",
       "background",
       "rsi"
      ],
@@ -1080,6 +1086,116 @@
     "sections",
     "tokens",
     "unseen_pages"
+   ],
+   "type": "object"
+  },
+  "AutoDreamStateOut": {
+   "additionalProperties": false,
+   "properties": {
+    "last_run_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "last_status": {
+     "type": "string"
+    },
+    "running": {
+     "type": "boolean"
+    },
+    "watermark_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "watermark_seq": {
+     "type": "integer"
+    },
+    "watermark_session_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "last_run_at",
+    "watermark_seq",
+    "watermark_at",
+    "watermark_session_id",
+    "last_status",
+    "running"
+   ],
+   "type": "object"
+  },
+  "AutoDreamTriggerOut": {
+   "additionalProperties": false,
+   "properties": {
+    "files_deleted": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "files_written": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "reason": {
+     "type": "string"
+    },
+    "run_id": {
+     "type": "string"
+    },
+    "sessions_scanned": {
+     "type": "integer"
+    },
+    "status": {
+     "type": "string"
+    },
+    "tool_calls": {
+     "type": "integer"
+    },
+    "watermark_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "watermark_seq": {
+     "type": "integer"
+    },
+    "watermark_session_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "status",
+    "run_id",
+    "reason",
+    "sessions_scanned",
+    "files_written",
+    "files_deleted",
+    "tool_calls",
+    "watermark_seq",
+    "watermark_at",
+    "watermark_session_id"
    ],
    "type": "object"
   },
@@ -2159,6 +2275,24 @@
       }
      ]
     },
+    "followup": {
+     "anyOf": [
+      {
+       "enum": [
+        "slip",
+        "learned",
+        "unclear",
+        "sure",
+        "vague",
+        "guess"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "options": {
      "items": {
       "type": "string"
@@ -2175,7 +2309,8 @@
     "answered",
     "correct_index",
     "correct",
-    "artifact_id"
+    "artifact_id",
+    "followup"
    ],
    "type": "object"
   },
@@ -2242,6 +2377,18 @@
     "quote",
     "has_locator",
     "deleted"
+   ],
+   "type": "object"
+  },
+  "CompletedPageOut": {
+   "additionalProperties": false,
+   "properties": {
+    "page": {
+     "$ref": "#/$defs/PageOut"
+    }
+   },
+   "required": [
+    "page"
    ],
    "type": "object"
   },
@@ -2790,7 +2937,14 @@
    "additionalProperties": false,
    "properties": {
     "model": {
-     "type": "string"
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "step": {
      "type": "string"
@@ -2963,6 +3117,16 @@
     "item_id": {
      "type": "string"
     },
+    "item_version": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "kind": {
      "enum": [
       "single",
@@ -3043,7 +3207,8 @@
     "answered",
     "correct",
     "answer_ref",
-    "section_id"
+    "section_id",
+    "item_version"
    ],
    "type": "object"
   },
@@ -3270,13 +3435,17 @@
     "change": {
      "$ref": "#/$defs/ChangeOut"
     },
+    "page": {
+     "$ref": "#/$defs/PageOut"
+    },
     "section": {
      "$ref": "#/$defs/SectionOut"
     }
    },
    "required": [
     "section",
-    "change"
+    "change",
+    "page"
    ],
    "type": "object"
   },
@@ -3340,13 +3509,17 @@
     "feedback_id": {
      "type": "string"
     },
+    "page": {
+     "$ref": "#/$defs/PageOut"
+    },
     "page_id": {
      "type": "string"
     }
    },
    "required": [
     "feedback_id",
-    "page_id"
+    "page_id",
+    "page"
    ],
    "type": "object"
   },
@@ -4375,56 +4548,6 @@
    ],
    "type": "object"
   },
-  "GuidelineOut": {
-   "additionalProperties": false,
-   "properties": {
-    "evidence": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "guideline_id": {
-     "type": "string"
-    },
-    "source": {
-     "enum": [
-      "user",
-      "feedback"
-     ],
-     "type": "string"
-    },
-    "text": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "guideline_id",
-    "text",
-    "source",
-    "evidence"
-   ],
-   "type": "object"
-  },
-  "GuidelinesOut": {
-   "additionalProperties": false,
-   "properties": {
-    "items": {
-     "items": {
-      "$ref": "#/$defs/GuidelineOut"
-     },
-     "type": "array"
-    }
-   },
-   "required": [
-    "items"
-   ],
-   "type": "object"
-  },
   "HandEditMarkOut": {
    "additionalProperties": false,
    "properties": {
@@ -4602,32 +4725,6 @@
    ],
    "type": "object"
   },
-  "KnownRetractedOut": {
-   "additionalProperties": false,
-   "properties": {
-    "action_id": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "lines": {
-     "items": {
-      "type": "string"
-     },
-     "type": "array"
-    }
-   },
-   "required": [
-    "lines",
-    "action_id"
-   ],
-   "type": "object"
-  },
   "Lang": {
    "enum": [
     "en",
@@ -4638,77 +4735,39 @@
   "LectureBeat": {
    "additionalProperties": false,
    "properties": {
-    "id": {
+    "board": {
      "type": "string"
     },
-    "ink": {
-     "enum": [
-      "dot",
-      "line",
-      "box",
-      "hl",
-      "none"
-     ],
+    "point": {
      "type": "string"
     },
-    "keep": {
-     "type": "boolean"
-    },
-    "kind": {
-     "enum": [
-      "board",
-      "narration"
-     ],
+    "say": {
      "type": "string"
     },
-    "narration": {
+    "section": {
      "type": "string"
-    },
-    "target_ids": {
+    }
+   },
+   "required": [
+    "section",
+    "say",
+    "board",
+    "point"
+   ],
+   "type": "object"
+  },
+  "LectureOut": {
+   "additionalProperties": false,
+   "properties": {
+    "beats": {
      "items": {
-      "type": "string"
+      "$ref": "#/$defs/LectureBeat"
      },
      "type": "array"
     }
    },
    "required": [
-    "id",
-    "kind",
-    "target_ids",
-    "narration",
-    "ink",
-    "keep"
-   ],
-   "type": "object"
-  },
-  "LectureTarget": {
-   "additionalProperties": false,
-   "properties": {
-    "id": {
-     "type": "string"
-    },
-    "kind": {
-     "enum": [
-      "heading",
-      "math",
-      "figure",
-      "definition"
-     ],
-     "type": "string"
-    },
-    "occurrence": {
-     "minimum": 0,
-     "type": "integer"
-    },
-    "quote": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "quote",
-    "occurrence",
-    "id",
-    "kind"
+    "beats"
    ],
    "type": "object"
   },
@@ -5352,200 +5411,205 @@
    ],
    "type": "object"
   },
-  "MemoryConflictItemOut": {
+  "MemoryFileOut": {
    "additionalProperties": false,
    "properties": {
-    "category": {
+    "content": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "kind": {
      "enum": [
-      "rule",
-      "profile",
-      "decision"
+      "index",
+      "topic"
      ],
      "type": "string"
     },
-    "date": {
-     "anyOf": [
-      {
-       "format": "date-time",
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "id": {
+    "sha256": {
      "type": "string"
     },
-    "origin_deleted": {
-     "type": "boolean"
-    },
-    "origin_ref": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "origin_title": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "quote": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "section": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "source": {
-     "enum": [
-      "chat",
-      "consolidation",
-      "rule_page",
-      "profile"
-     ],
+    "slug": {
      "type": "string"
     },
-    "text": {
+    "title": {
      "type": "string"
     },
-    "where": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
+    "updated_at": {
+     "format": "date-time",
+     "type": "string"
     },
-    "where_kind": {
-     "anyOf": [
-      {
-       "enum": [
-        "domain",
-        "page",
-        "goal",
-        "concept"
-       ],
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
+    "updated_by": {
+     "type": "string"
+    },
+    "version": {
+     "type": "integer"
     }
    },
    "required": [
-    "id",
-    "category",
-    "text",
-    "date",
-    "source",
-    "where",
-    "where_kind",
-    "section",
-    "origin_ref",
-    "origin_title",
-    "origin_deleted",
-    "quote"
+    "slug",
+    "kind",
+    "title",
+    "version",
+    "sha256",
+    "updated_by",
+    "updated_at",
+    "content"
    ],
    "type": "object"
   },
-  "MemoryConflictListOut": {
+  "MemoryFilesOut": {
+   "additionalProperties": false,
+   "properties": {
+    "autodream": {
+     "$ref": "#/$defs/AutoDreamStateOut"
+    },
+    "files": {
+     "items": {
+      "$ref": "#/$defs/MemoryFileOut"
+     },
+     "type": "array"
+    },
+    "migrated": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "migrated",
+    "autodream",
+    "files"
+   ],
+   "type": "object"
+  },
+  "MemoryMigrationPreviewOut": {
+   "additionalProperties": false,
+   "properties": {
+    "candidate_content": {
+     "type": "string"
+    },
+    "candidate_sha256": {
+     "type": "string"
+    },
+    "conflicts": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "has_legacy_data": {
+     "type": "boolean"
+    },
+    "mapped_pinned_lines": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "migrated": {
+     "type": "boolean"
+    },
+    "migration_status": {
+     "type": "string"
+    },
+    "parity_ok": {
+     "type": "boolean"
+    },
+    "skipped_derived_sections": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "source_version": {
+     "type": "string"
+    },
+    "target_baseline_sha": {
+     "type": "string"
+    },
+    "unknown_sections": {
+     "items": {
+      "$ref": "#/$defs/UnknownSectionOut"
+     },
+     "type": "array"
+    },
+    "user_id": {
+     "type": "string"
+    },
+    "uses_autodream": {
+     "type": "boolean"
+    },
+    "vault_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "user_id",
+    "vault_id",
+    "migrated",
+    "migration_status",
+    "has_legacy_data",
+    "uses_autodream",
+    "source_version",
+    "target_baseline_sha",
+    "mapped_pinned_lines",
+    "unknown_sections",
+    "skipped_derived_sections",
+    "conflicts",
+    "candidate_content",
+    "candidate_sha256",
+    "parity_ok"
+   ],
+   "type": "object"
+  },
+  "MemoryMigrationResultOut": {
    "additionalProperties": false,
    "properties": {
     "conflicts": {
      "items": {
-      "$ref": "#/$defs/MemoryConflictOut"
-     },
-     "type": "array"
-    }
-   },
-   "required": [
-    "conflicts"
-   ],
-   "type": "object"
-  },
-  "MemoryConflictOut": {
-   "additionalProperties": false,
-   "properties": {
-    "conflict_id": {
-     "type": "string"
-    },
-    "detected_at": {
-     "format": "date-time",
-     "type": "string"
-    },
-    "items": {
-     "items": {
-      "$ref": "#/$defs/MemoryConflictItemOut"
+      "type": "string"
      },
      "type": "array"
     },
-    "why": {
+    "memory_sha256": {
      "type": "string"
-    }
-   },
-   "required": [
-    "conflict_id",
-    "why",
-    "detected_at",
-    "items"
-   ],
-   "type": "object"
-  },
-  "MemoryConflictResolveOut": {
-   "additionalProperties": false,
-   "properties": {
-    "action_id": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
     },
-    "conflict_id": {
-     "type": "string"
+    "migrated": {
+     "type": "boolean"
     },
     "status": {
      "enum": [
-      "kept_both",
-      "resolved"
+      "completed",
+      "already_completed",
+      "conflict"
      ],
+     "type": "string"
+    },
+    "unknown_sections": {
+     "items": {
+      "$ref": "#/$defs/UnknownSectionOut"
+     },
+     "type": "array"
+    },
+    "user_id": {
+     "type": "string"
+    },
+    "vault_id": {
      "type": "string"
     }
    },
    "required": [
-    "conflict_id",
     "status",
-    "action_id"
+    "user_id",
+    "vault_id",
+    "migrated",
+    "memory_sha256",
+    "conflicts",
+    "unknown_sections"
    ],
    "type": "object"
   },
@@ -5597,7 +5661,6 @@
         "chat",
         "learn_goal",
         "diagnose",
-        "resolve_memory_conflicts",
         "reteach_section"
        ],
        "type": "string"
@@ -5687,7 +5750,23 @@
     "available": {
      "type": "boolean"
     },
+    "configured": {
+     "type": "boolean"
+    },
+    "disabled_reason": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "id": {
+     "type": "string"
+    },
+    "label": {
      "type": "string"
     },
     "levels": {
@@ -5711,6 +5790,15 @@
     "reason": {
      "type": "string"
     },
+    "reasoning_levels": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "supports_vision": {
+     "type": "boolean"
+    },
     "vision": {
      "type": "boolean"
     }
@@ -5721,9 +5809,14 @@
     "provider",
     "provider_name",
     "available",
+    "configured",
     "reason",
     "levels",
     "vision",
+    "label",
+    "reasoning_levels",
+    "supports_vision",
+    "disabled_reason",
     "priced"
    ],
    "type": "object"
@@ -5736,6 +5829,15 @@
       "$ref": "#/$defs/AreaModelOut"
      },
      "type": "array"
+    },
+    "by_provider": {
+     "additionalProperties": {
+      "items": {
+       "$ref": "#/$defs/ModelOut"
+      },
+      "type": "array"
+     },
+     "type": "object"
     },
     "current": {
      "anyOf": [
@@ -5766,6 +5868,7 @@
    },
    "required": [
     "models",
+    "by_provider",
     "current",
     "reasoning",
     "areas"
@@ -6111,6 +6214,9 @@
      },
      "type": "array"
     },
+    "page": {
+     "$ref": "#/$defs/PageOut"
+    },
     "reading": {
      "anyOf": [
       {
@@ -6168,7 +6274,8 @@
     "missing",
     "unfolded",
     "rsi",
-    "llm_calls"
+    "llm_calls",
+    "page"
    ],
    "type": "object"
   },
@@ -6258,6 +6365,9 @@
      "type": "boolean"
     },
     "page_id": {
+     "type": "string"
+    },
+    "page_version": {
      "type": "string"
     },
     "parent_name": {
@@ -6370,7 +6480,8 @@
     "hand_edit",
     "rewriting",
     "sources",
-    "source_changed"
+    "source_changed",
+    "page_version"
    ],
    "type": "object"
   },
@@ -6487,6 +6598,16 @@
       }
      ]
     },
+    "page_offset": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "title": {
      "type": "string"
     }
@@ -6497,7 +6618,8 @@
     "current_title",
     "kind",
     "origin",
-    "deleted"
+    "deleted",
+    "page_offset"
    ],
    "type": "object"
   },
@@ -6948,6 +7070,8 @@
       "enum": [
        "page",
        "assistant",
+       "planner",
+       "vision",
        "curator",
        "diagnostic",
        "review",
@@ -7009,53 +7133,6 @@
     "index",
     "page_id",
     "status"
-   ],
-   "type": "object"
-  },
-  "ProfileOut": {
-   "additionalProperties": false,
-   "properties": {
-    "format_version": {
-     "const": 2,
-     "type": "integer"
-    },
-    "kept": {
-     "items": {
-      "type": "string"
-     },
-     "type": "array"
-    },
-    "locale": {
-     "enum": [
-      "zh",
-      "en"
-     ],
-     "type": "string"
-    },
-    "retracted": {
-     "anyOf": [
-      {
-       "$ref": "#/$defs/KnownRetractedOut"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "text": {
-     "type": "string"
-    },
-    "version": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "text",
-    "locale",
-    "format_version",
-    "version",
-    "kept",
-    "retracted"
    ],
    "type": "object"
   },
@@ -7209,7 +7286,7 @@
      "type": "array"
     },
     "cue": {
-     "maxLength": 60,
+     "maxLength": 120,
      "type": "string"
     },
     "heading": {
@@ -7358,6 +7435,147 @@
     "detail",
     "action_id",
     "can_undo"
+   ],
+   "type": "object"
+  },
+  "ProviderKeyOut": {
+   "additionalProperties": false,
+   "properties": {
+    "base_url": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "configured": {
+     "type": "boolean"
+    },
+    "connected": {
+     "type": "boolean"
+    },
+    "env_var": {
+     "type": "string"
+    },
+    "id": {
+     "type": "string"
+    },
+    "key_tail": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "masked_key": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "model": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "model_count": {
+     "type": "integer"
+    },
+    "name": {
+     "type": "string"
+    },
+    "provider": {
+     "type": "string"
+    },
+    "provider_name": {
+     "type": "string"
+    },
+    "status": {
+     "enum": [
+      "ok",
+      "rejected",
+      "unreachable",
+      "unchecked",
+      "incomplete",
+      "response_error"
+     ],
+     "type": "string"
+    },
+    "status_detail": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "provider",
+    "name",
+    "env_var",
+    "id",
+    "provider_name",
+    "configured",
+    "key_tail",
+    "masked_key",
+    "status",
+    "status_detail",
+    "base_url",
+    "model",
+    "connected",
+    "model_count"
+   ],
+   "type": "object"
+  },
+  "ProviderKeysOut": {
+   "additionalProperties": false,
+   "properties": {
+    "model_count": {
+     "type": "integer"
+    },
+    "persist_warning": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "persisted": {
+     "type": "boolean"
+    },
+    "providers": {
+     "items": {
+      "$ref": "#/$defs/ProviderKeyOut"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "providers",
+    "model_count",
+    "persisted",
+    "persist_warning"
    ],
    "type": "object"
   },
@@ -7544,6 +7762,9 @@
     "reading_id": {
      "type": "string"
     },
+    "source_deleted": {
+     "type": "boolean"
+    },
     "source_id": {
      "type": "string"
     },
@@ -7558,6 +7779,7 @@
     }
    },
    "required": [
+    "source_deleted",
     "reading_id",
     "source_id",
     "title",
@@ -8526,6 +8748,57 @@
    ],
    "type": "object"
   },
+  "RsiInboxPrefOut": {
+   "additionalProperties": false,
+   "properties": {
+    "cooldown_days": {
+     "type": "integer"
+    },
+    "in_cooldown": {
+     "type": "boolean"
+    },
+    "last_notified_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "muted_classes": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "next_notify_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "user_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "user_id",
+    "muted_classes",
+    "last_notified_at",
+    "cooldown_days",
+    "in_cooldown",
+    "next_notify_at"
+   ],
+   "type": "object"
+  },
   "RsiOutcomeOut": {
    "additionalProperties": false,
    "properties": {
@@ -8589,8 +8862,28 @@
     "decision_id": {
      "type": "string"
     },
+    "domain": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "rule_id": {
      "type": "string"
+    },
+    "scope": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "text": {
      "type": "string"
@@ -8611,7 +8904,9 @@
     "rule_id",
     "text",
     "action",
-    "via"
+    "via",
+    "scope",
+    "domain"
    ],
    "type": "object"
   },
@@ -8785,18 +9080,6 @@
      },
      "type": "array"
     },
-    "lecture_beats": {
-     "items": {
-      "$ref": "#/$defs/LectureBeat"
-     },
-     "type": "array"
-    },
-    "lecture_targets": {
-     "items": {
-      "$ref": "#/$defs/LectureTarget"
-     },
-     "type": "array"
-    },
     "lookups": {
      "items": {
       "type": "string"
@@ -8830,8 +9113,6 @@
     "cue",
     "body",
     "keys",
-    "lecture_beats",
-    "lecture_targets",
     "note_body",
     "folded",
     "fold_locked",
@@ -8845,6 +9126,141 @@
     "check",
     "artifact_id",
     "fingerprint"
+   ],
+   "type": "object"
+  },
+  "SectionPageOut": {
+   "additionalProperties": false,
+   "properties": {
+    "artifact_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "body": {
+     "type": "string"
+    },
+    "cells": {
+     "items": {
+      "$ref": "#/$defs/CellOut"
+     },
+     "type": "array"
+    },
+    "changed": {
+     "anyOf": [
+      {
+       "enum": [
+        "cached",
+        "rewritten",
+        "inserted",
+        "folded",
+        "unfolded"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "check": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/CheckOut"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "citations": {
+     "items": {
+      "$ref": "#/$defs/CitationGroupOut"
+     },
+     "type": "array"
+    },
+    "cue": {
+     "type": "string"
+    },
+    "fingerprint": {
+     "type": "string"
+    },
+    "fold_locked": {
+     "type": "boolean"
+    },
+    "foldable": {
+     "type": "boolean"
+    },
+    "folded": {
+     "type": "boolean"
+    },
+    "heading": {
+     "type": "string"
+    },
+    "id": {
+     "type": "string"
+    },
+    "keys": {
+     "items": {
+      "$ref": "#/$defs/ReadingKey"
+     },
+     "type": "array"
+    },
+    "lookups": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "note_body": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "page": {
+     "$ref": "#/$defs/PageOut"
+    },
+    "pinned": {
+     "type": "boolean"
+    },
+    "role": {
+     "$ref": "#/$defs/SectionRole"
+    },
+    "why": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "heading",
+    "role",
+    "cue",
+    "body",
+    "keys",
+    "note_body",
+    "folded",
+    "fold_locked",
+    "foldable",
+    "pinned",
+    "changed",
+    "why",
+    "cells",
+    "lookups",
+    "citations",
+    "check",
+    "artifact_id",
+    "fingerprint",
+    "page"
    ],
    "type": "object"
   },
@@ -8987,6 +9403,12 @@
     },
     "session_id": {
      "type": "string"
+    },
+    "visuals": {
+     "items": {
+      "$ref": "#/$defs/VisualCard"
+     },
+     "type": "array"
     }
    },
    "required": [
@@ -8997,6 +9419,7 @@
     "decisions",
     "proposals",
     "actions",
+    "visuals",
     "gone_sources"
    ],
    "type": "object"
@@ -9099,6 +9522,7 @@
     "page_limit_usd": {
      "anyOf": [
       {
+       "maximum": 10000.0,
        "minimum": 0.05,
        "type": "number"
       },
@@ -9108,6 +9532,7 @@
      ]
     },
     "review_per_day": {
+     "maximum": 500,
      "minimum": 0,
      "type": "integer"
     }
@@ -10637,6 +11062,25 @@
    ],
    "type": "object"
   },
+  "UnknownSectionOut": {
+   "additionalProperties": false,
+   "properties": {
+    "heading": {
+     "type": "string"
+    },
+    "lines": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "heading",
+    "lines"
+   ],
+   "type": "object"
+  },
   "UsageOut": {
    "additionalProperties": false,
    "properties": {
@@ -10730,6 +11174,141 @@
     "background",
     "condition",
     "lang"
+   ],
+   "type": "object"
+  },
+  "VisualCard": {
+   "additionalProperties": false,
+   "properties": {
+    "block": {
+     "additionalProperties": true,
+     "type": "object"
+    },
+    "fallback": {
+     "type": "string"
+    },
+    "message_id": {
+     "type": "string"
+    },
+    "page_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "section_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "title": {
+     "type": "string"
+    },
+    "visual_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "visual_id",
+    "title",
+    "block",
+    "fallback",
+    "page_id",
+    "section_id",
+    "message_id"
+   ],
+   "type": "object"
+  },
+  "VisualEvent": {
+   "additionalProperties": false,
+   "properties": {
+    "block": {
+     "additionalProperties": true,
+     "type": "object"
+    },
+    "fallback": {
+     "type": "string"
+    },
+    "page_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "section_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "title": {
+     "type": "string"
+    },
+    "type": {
+     "const": "visual",
+     "type": "string"
+    },
+    "visual_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "visual_id",
+    "title",
+    "block",
+    "fallback",
+    "page_id",
+    "section_id"
+   ],
+   "type": "object"
+  },
+  "VisualInsertOut": {
+   "additionalProperties": false,
+   "properties": {
+    "action_id": {
+     "type": "string"
+    },
+    "asset_id": {
+     "type": "string"
+    },
+    "block_id": {
+     "type": "string"
+    },
+    "can_undo": {
+     "type": "boolean"
+    },
+    "page_id": {
+     "type": "string"
+    },
+    "section_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "page_id",
+    "section_id",
+    "block_id",
+    "asset_id",
+    "action_id",
+    "can_undo"
    ],
    "type": "object"
   },

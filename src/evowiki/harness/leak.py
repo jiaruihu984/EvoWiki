@@ -43,10 +43,21 @@ def added_text(before: str, after: str) -> str:
     return "\n".join(s for s in sentences(after) if _norm(s) not in old)
 
 
+def _is_h1_rule_list(value: Value | None) -> bool:
+    return (
+        isinstance(value, (list, tuple))
+        and all(isinstance(it, Mapping) and "rule_id" in it and "text" in it for it in value)
+    )
+
+
 def _as_text(value: Value | None) -> str:
     if value is None:
         return ""
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    if isinstance(value, str):
+        return value
+    if _is_h1_rule_list(value):
+        return "\n".join(str(it["text"]).strip() for it in value if str(it.get("text", "")).strip())
+    return json.dumps(value, ensure_ascii=False)
 
 
 def added_only(diff: PackDiff, before: Mapping[str, Value | None],

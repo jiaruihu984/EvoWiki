@@ -18,7 +18,7 @@ from evowiki.llm.gateway import (
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, LLMCall, LLMRequest, ModelRef, ProviderResponse
 from evowiki.llm.prices import Price, PriceTable
-from evowiki.llm.providers import ProviderRejectedError, ProviderTransientError
+from evowiki.llm.providers.base import ProviderRejectedError, ProviderTransientError
 from evowiki.llm.scripted import ScriptedChatProvider
 from evowiki.llm.usage import Account, BudgetExceededError
 from evowiki.llm.usage_control import UsageControl

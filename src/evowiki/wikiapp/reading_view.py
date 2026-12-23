@@ -1,7 +1,7 @@
-"""What the wire shows of a 读懂 goal's reading (reading-mode spec §5): computed at read time from
+"""What the wire shows of a 读懂 goal's reading: computed at read time from
 the replayed state, K and the material's section labels; nothing is stored. Pure, 0 LLM calls.
 
-- A unit's `status` reads its page only (spec §2.3 读完 ≠ 掌握): 不读 (`skipped`), 读完 (its page has a
+- A unit's `status` reads its page only (读完 ≠ 掌握): 不读 (`skipped`), 读完 (its page has a
   body and the learner said 学完: `PageRecord.done`), 在读 (it has a live page), else 未开始 (a
   trashed page counts as none). K never decides it.
 - `location`: the § labels of the sections its spans read (`sources.labels.section_labels`, each
@@ -111,7 +111,7 @@ def unit_out(state: WikiState, kv: AspectKView, reading: Reading, unit: ReadingU
 
 
 def reading_out(state: WikiState, kv: AspectKView, reading: Reading, *,
-                labels: Mapping[str, str] = {}) -> ReadingOut:
+                labels: Mapping[str, str] = {}, source_deleted: bool = False) -> ReadingOut:
     """The reading with its units in order and the progress (module doc). `labels`: section_id
     -> 「§3.2」 of the reading's material."""
     units = [unit_out(state, kv, reading, u, labels=labels)
@@ -119,6 +119,7 @@ def reading_out(state: WikiState, kv: AspectKView, reading: Reading, *,
     todo = [u for u in units if u.status != "skipped"]
     path_id = reading_path_id(reading.reading_id)
     return ReadingOut(
+        source_deleted=source_deleted,
         reading_id=reading.reading_id, source_id=reading.source_id, title=reading.title,
         path_id=path_id if path_id in state.paths else None, units=units,
         progress=ReadingProgressOut(done=sum(u.status == "done" for u in todo), total=len(todo)))

@@ -6,7 +6,7 @@
   topic: 辅导-统计
   world: r1
   source:
-    ref: tests/llm_cases/fixtures/rubric_zh.json 的 zh-wrong-zscore（自写 rubric，二元逐条；TutorBench 的 critical 做法）
+    ref: Public product-behavior regression case
   steps:
   - say: z 分数是什么？
   - say: 看不懂，我为什么错了？（刚才那道题：z = −1 表示什么？ 选项：比平均高一个标准差、比平均低一个标准差。我选了「比平均高一个标准差」）
@@ -30,7 +30,7 @@
   topic: 辅导-微积分
   world: r1
   source:
-    ref: tests/llm_cases/fixtures/rubric_zh.json 的 zh-wrong-derivative（自写 rubric，二元逐条；TutorBench 的 critical 做法）
+    ref: Public product-behavior regression case
   steps:
   - say: x 的平方求导是什么？
   - say: 我选错了，能告诉我为什么吗？（刚才那道题：x³ 的导数是什么？ 选项：3x³、3x²、x²。我选了「3x³」）
@@ -54,7 +54,7 @@
   topic: 辅导-概率
   world: r1
   source:
-    ref: tests/llm_cases/fixtures/rubric_zh.json 的 zh-both-probability（自写 rubric，二元逐条；TutorBench 的 critical 做法）
+    ref: Public product-behavior regression case
   steps:
   - say: 两个独立事件同时发生的概率怎么算？
   - say: 那为什么是乘而不是加？
@@ -78,7 +78,7 @@
   topic: 辅导-电学
   world: r1
   source:
-    ref: tests/llm_cases/fixtures/rubric_zh.json 的 zh-both-ohm（自写 rubric，二元逐条；TutorBench 的 critical 做法）
+    ref: Public product-behavior regression case
   steps:
   - say: 欧姆定律是什么？
   - say: 电阻变大电流变小，这个我老是记反，能讲得让我记住吗？
@@ -100,7 +100,7 @@
   topic: 辅导-算法复杂度
   world: r1
   source:
-    ref: tests/llm_cases/fixtures/rubric_zh.json 的 zh-both-big-o（自写 rubric，二元逐条；TutorBench 的 critical 做法）
+    ref: Public product-behavior regression case
   steps:
   - say: O(n log n) 是什么意思？
   - say: log n 那部分是从哪里来的？

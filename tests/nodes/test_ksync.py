@@ -5,8 +5,9 @@ import pytest
 from evowiki.belief.aspects import AspectK, DefineConcept
 from evowiki.goals.contracts import Aspect
 from evowiki.nodes import NodeGraph, NodeRec, Relation
-from evowiki.nodes.ksync import DEFAULT_ASPECTS, KSyncError, in_step, ksync_events
+from evowiki.nodes.ksync import DEFAULT_ASPECTS, KSyncError, ksync_events
 from evowiki.wikiapp.llm import ASPECT_CONFIG_V1
+from tests.wikiapp.drive import in_step
 
 TS = datetime(2026, 10, 13, 9, 0, tzinfo=UTC)
 

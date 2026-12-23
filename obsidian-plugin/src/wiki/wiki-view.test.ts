@@ -214,15 +214,24 @@ describe("WikiView: the red dots (app.js pending / updateDots / SEEN)", () => {
     Number(v.contentEl.querySelector(`.ew-seg > button[data-tab=${tab}] .ew-cnt`)?.textContent ?? 0);
   it("new RSI changes raise 个性化 while 今天 is shown (今天's own keys are seen); opening 个性化 clears them, and it stays cleared", async () => {
     const { c, api } = setup();
-    api.__pendingRule("讲数学时先给能算的小例子");
+    const prevActions = api.botActions.bind(api);
+    vi.spyOn(api, "botActions").mockImplementation(async () => [
+      ...(await prevActions()),
+      {
+        action_id: "ask_rsi_1", kind: "rsi_method", scope: "teaching_params", level: "ask", status: "proposed", source: "bot",
+        summary: "后续页面先给例子", why: "效果更好", content: {}, page_id: null, detail: "", created_at: "2026-10-10T08:00:00Z",
+        decided_at: null, expires_at: null, can_undo: false, diff: [], confirm: true, cost_usd: null, made: [], revise: null,
+        result: {}, section_id: null, draft_hash: "v1", content_hash: "v1",
+      },
+    ]);
     let saved: string[] = [];
     const store = { load: () => saved, save: vi.fn((k: string[]) => { saved = k; }) };
     const view = new WikiView({} as WorkspaceLeaf, c, fakeActions(), () => fakeCtx(), null, null, null, store);
     await view.onOpen();
     await flush();
     expect(c.state.rsi.kind === "ready" && c.state.rsi.value.some((x) => x.patch_id === "pm1" && x.status === "personal_accepted")).toBe(true);
-    // what waits for the learner on 个性化: preferences to confirm (a ledger wait waits on its page)
-    const waitingNow = (): number => c.state.prefs.kind === "ready" ? c.state.prefs.value.items.filter((x) => x.authority === "pending").length : 0;
+    // what waits for the learner on 个性化: RSI proposals waiting for review
+    const waitingNow = (): number => c.state.bot.actions.kind === "ready" ? c.state.bot.actions.value.filter((x) => x.kind === "rsi_method" && x.status === "proposed").length : 0;
     expect(dotOf(view, "today")).toBe(0);
     expect(dotOf(view, "engine")).toBeGreaterThan(waitingNow());
     expect(saved.some((k) => k.startsWith("today|attn:"))).toBe(false);

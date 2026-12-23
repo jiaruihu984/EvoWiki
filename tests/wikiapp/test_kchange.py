@@ -1,4 +1,4 @@
-"""Task 9: the one K-change path (feedback, embedded checks, ask, declarations). Covers the
+"""the one K-change path (feedback, embedded checks, ask, declarations). Covers the
 prototype's call-count table: know 0; deeper / other 1; a K change that leaves a conflict 0 (the
 sections that can fix it wait for the page writer); checks 0; ask 1; declare 0 for the current
 page and 0 for every other page."""
@@ -10,13 +10,7 @@ from evowiki.goals.contracts import Aspect, Band, Observation, SectionRole
 from evowiki.goals.diagnostic import IDK
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import PageOpened, PageSaved, UsageAdded
-from evowiki.wikiapp.kchange import (
-    answer_check,
-    declare_flow,
-    feedback_know,
-    feedback_rewrite_stream,
-    k_changed,
-)
+from evowiki.wikiapp.kchange import answer_check, declare_flow, feedback_know, k_changed
 from evowiki.wikiapp.kwrite import apply_in_memory
 from evowiki.wikiapp.page import set_pin
 from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict, WikiInvalid
@@ -30,6 +24,7 @@ from evowiki.wikiapp.wiki_schemas import (
     FeedbackOut,
     RewriteDoneEvent,
 )
+from tests.wikiapp.drive import feedback_rewrite_stream
 from tests.wikiapp.fake_writer import WRITE, writing
 from tests.wikiapp.runs import runs_for
 from tests.wikiapp.script import Script
@@ -102,7 +97,7 @@ def test_know_folds_and_locks_with_zero_calls_and_writes_feedback_observations(e
     assert [(o.cell, o.polarity, o.strength, o.kind) for o in obs] == [
         ("c1.procedure", "+", 0.6, "feedback"), ("c1.interpret", "+", 0.6, "feedback")]
     notes = [e for e in evs if isinstance(e, AddNote)]
-    assert [n.text for n in notes] == ["z 分数怎么读"] * 2          # raw: the heading (D21)
+    assert [n.text for n in notes] == ["z 分数怎么读"] * 2          # raw: the heading
     assert all(n.evidence_ref.startswith("feedback:") for n in notes)
     rec = rec_of(env, pid)
     st = rec.page.state("s2")
@@ -209,7 +204,7 @@ def test_pinned_section_feedback_is_invalid(env):
 
 
 def only_signal_since(env, seq, kind):
-    """Nothing but the click's signal was written after wiki seq `seq` (R1 Task 5)."""
+    """Nothing but the click's signal was written after wiki seq `seq` (R1)."""
     new = [e.body for e in env[0].wiki_log("u1")[seq:]]
     assert [b.type for b in new] == ["signal_recorded"] and new[0].signal.kind == kind
 
@@ -481,3 +476,42 @@ def _done_event(ids, rec):
 
 def sec_of_outline(outline, sid):
     return next(x for x in outline.sections if x.id == sid)
+
+
+# ---- skipping a section with unresolved conflicts must preserve them ----
+
+def test_skip_section_with_unresolved_conflict_preserves_conflict_on_reopen(env):
+    """skipping a section that still has an unresolved conflict and reopening the page must
+    preserve the unresolved conflict; when the conflict is truly resolved, normal path clears it."""
+    from evowiki.goals.page_update import recheck
+    from evowiki.wikiapp.kwrite import page_spec
+    from evowiki.wikiapp.page import open_page_flow
+
+    repo, _, ids = env
+    pid = organized(env, LINE)                     # s3 is a LINE section on c2.term
+    miss(env, "c2.term")                           # c2.term becomes weak -> s3 has line_weak conflict
+
+    # First pass detects and records the unresolved conflict on s3
+    opened1 = open_page_flow(repo, None, "u1", pid, now=NOW, new_id=ids)
+    assert opened1.unresolved_conflicts and [c.section_id for c in opened1.conflicts] == ["s3"]
+
+    # Now run a k_changed pass with skip="s3" while c2.term is STILL weak
+    snap = repo.load("u1")
+    kc = k_changed(snap, snap.k, pid, None, skip="s3", now=NOW, new_id=ids)
+    assert kc.change.unresolved_conflicts, "skip=s3 must not drop s3's still-unresolved conflict"
+    assert [c.section_id for c in kc.change.conflicts] == ["s3"]
+    if kc.wiki:
+        repo.commit(snap, Commit(wiki=kc.wiki))
+
+    # Reopen the page without K changing: conflict must STILL be preserved (matching recheck)
+    opened2 = open_page_flow(repo, None, "u1", pid, now=NOW, new_id=ids)
+    snap2 = repo.load("u1")
+    spec = page_spec(snap2.state, snap2.k, pid, user_id="u1")
+    rechecked = recheck(spec, snap2.state.pages[pid].page, snap2.kview(NOW))
+    assert opened2.unresolved_conflicts == list(rechecked.unresolved_conflicts)
+    assert [c.section_id for c in opened2.conflicts] == ["s3"]
+
+    # Control: when c2.term truly recovers to KNOWN, the normal path clears the conflict prompt
+    decl(env, "c2.term", "know")
+    opened3 = open_page_flow(repo, None, "u1", pid, now=NOW, new_id=ids)
+    assert opened3.unresolved_conflicts == [] and opened3.conflicts == []

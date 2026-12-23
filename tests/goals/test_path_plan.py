@@ -3,8 +3,9 @@ from evowiki.goals.path import (
     MAX_RETRIES,
     OBJECTIVE_MAX,
     PURPOSE,
+    DraftPage,
+    DraftPath,
     PageStatus,
-    as_draft,
     check_path,
     goal_key,
     new_cells,
@@ -25,6 +26,12 @@ from tests.goals.test_path_fakes import (
 
 # pages 1 and 2 depend on each other: with hard edges (verified prerequisites) unusable, so it goes back
 CYCLE_BAD = pages(["vec", "attn"], ["dot", "soft"], ["tf"])
+
+
+def _draft(path):
+    return DraftPath(pages=[DraftPage(title=p.title, abstract=p.abstract, question=p.question,
+                                      concepts=list(p.targets), objective=p.objective)
+                            for p in path.pages])
 
 
 def _fresh(g, k):
@@ -71,7 +78,7 @@ def test_big_goal_is_split_by_the_llm(tmp_path):
     assert path.pages[1].objective == GOOD["pages"][1]["objective"]
     assert path.pages[1].concepts == ("vec", "soft", "dot", "attn")   # support first
     assert all(p.status is PageStatus.NOT_STARTED for p in path.pages)
-    assert check_path(as_draft(path), g, _fresh(g, k_for(g))) == []
+    assert check_path(_draft(path), g, _fresh(g, k_for(g))) == []
 
 
 def test_prompt_carries_concepts_new_cells_and_prereqs_and_no_capacity(tmp_path):
@@ -105,7 +112,7 @@ def test_two_retries_then_rule_version(tmp_path):
     # one page per required concept, in prerequisite topological order
     assert [p.targets for p in path.pages] == [("vec",), ("soft",), ("dot",), ("attn",), ("tf",)]
     assert all(p.objective.startswith("学完这页你能") for p in path.pages)
-    assert check_path(as_draft(path), g, _fresh(g, k_for(g))) == []
+    assert check_path(_draft(path), g, _fresh(g, k_for(g))) == []
     assert "规则版" in path.log[-1]
 
 
@@ -189,7 +196,7 @@ def test_path_prompt_lets_concepts_share_a_page_default_separate(tmp_path):
     plan_path(g, k_for(g), json_llm(script, tmp_path))
     p = script.requests(PURPOSE)[0].prompt
     assert "一个点一页" not in p and "标题就写这个概念的名字" not in p and "一页能讲清" not in p
-    assert "可以合成一页" in p and "拿不准时分开" in p and "（1/3）" in p
+    assert "一页只回答一个问题" in p and "放在一页" in p and "拿不准时分开" in p and "（1/3）" in p
     assert "只是提到或用到的不写" in p          # concepts = what the page teaches
     assert "真正互不相关的两件事才分两页" not in p
 
@@ -201,7 +208,7 @@ def test_each_page_keeps_the_question_it_answers_and_the_prompt_asks_for_it(tmp_
     script = Script().push(PURPOSE, answer)
     path = plan_path(g, k_for(g), json_llm(script, tmp_path))
     assert [p.question for p in path.pages] == questions
-    assert [p.question for p in as_draft(path).pages] == questions
+    assert [p.question for p in path.pages] == questions
     p = script.requests(PURPOSE)[0]
     assert '"question"' in p.prompt and "不写方法和计划" in p.prompt and "过拟合" in p.prompt
     # an older answer without the field still plans (the row shows no line)

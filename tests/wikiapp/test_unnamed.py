@@ -8,7 +8,7 @@ import pytest
 from evowiki.belief.aspects import AspectKView, DefineConcept
 from evowiki.goals.contracts import Aspect
 from evowiki.runtime.llm_calls import CountingGateway
-from evowiki.wiki.catalog import UNNAMED_CONCEPT
+from evowiki.wikiapp.catalog import UNNAMED_CONCEPT
 from evowiki.wikiapp.kwrite import page_spec
 from evowiki.wikiapp.repo import Commit, MemoryRepo
 from evowiki.wikiapp.views import catalog_out, cell_out, k_grid_out
@@ -110,8 +110,8 @@ def test_second_goal_new_prereq_only_concept_is_named(env):
 
 def test_catalog_keeps_a_page_with_no_node(env):
     """An assistant page on a free topic has no node (targets ()): the catalog lists it; before, every page
-    open of that user failed (PageInfo needed a target; 2026-10-27 sweep, regression's 「均值」)."""
-    from evowiki.wikiapp.goal import page_events_for
+    open of that user failed (PageInfo needed a target; sweep, regression's 「均值」)."""
+    from evowiki.wikiapp.goal.common import page_events_for
     repo, _, ids = env
     organized(env)
     snap = repo.load("u1")

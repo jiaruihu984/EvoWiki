@@ -61,7 +61,7 @@ describe("mountExemplarSection: 样板页", () => {
 
   it("删除: DELETE with the version shown, the list follows", async () => {
     const m = mount();
-    await m.api.addExemplar({ kind: "vault_note", ref: "Notes/写法.md", title: "写法", text: "先举例。" });
+    m.api.__seedExemplar({ kind: "vault_note", ref: "Notes/写法.md", title: "写法", text: "先举例。" });
     m.api.calls.length = 0;
     m.sec.dispose();
     const n = mount({ api: m.api });

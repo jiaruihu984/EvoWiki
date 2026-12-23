@@ -1,4 +1,4 @@
-"""`revise_page` (materials phase 6 §7 D): the assistant starts a whole-page draft from materials
+"""`revise_page` (D): the assistant starts a whole-page draft from materials
 through `start_revise` - the `page_revise` row (ask, writing) and a `source_revise` run. Real
 Postgres for the ledger, a memory wiki, recorded (not executed) runs, `MemorySourceReader`; no LLM."""
 
@@ -9,7 +9,8 @@ import pytest
 from evowiki.actions.ledger import ActionLedger
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.tools import revise as revise_mod
-from evowiki.assistant.tools.actions import ActionDeps, build_action_tools
+from evowiki.assistant.tools.actions.common import ActionDeps
+from evowiki.assistant.tools.actions.registry import build_action_tools
 from evowiki.assistant.tools.revise import NO_PAGE, NO_REVISE, RevisePageTool
 from evowiki.sources.reader import MemorySourceReader
 from evowiki.wikiapp.events import PageSaved, WikiEvent

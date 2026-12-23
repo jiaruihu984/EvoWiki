@@ -10,7 +10,7 @@ KEY = {"deep.before_write": "H9.deep.before_write", "deep.after_write": "H11.dee
 
 def _step(at="deep.before_write", **kw):
     h = HOOKS[at]
-    d = {"at": at, "kind": h.kinds[0], "tier": h.tiers[0], "tools": list(h.tools[:2]),
+    d = {"at": at, "kind": h.kinds[0], "area": h.areas[0], "tools": list(h.tools[:2]),
          "instruction": "  先读一下相关页面  ", "output_to": h.output_to, "max_tool_calls": 3}
     d.update(kw)
     return d
@@ -28,8 +28,8 @@ def test_valid_round_trip(at):
     ("H9.deep.before_write", [_step(at="deep.after_write")], "位置要是 deep.before_write"),
     ("H9.deep.before_write", [_step(kind="self_check")], "这里只能是 delegate"),
     ("H11.deep.after_write", [_step("deep.after_write", kind="delegate")], "这里只能是 self_check"),
-    ("H9.assistant.before_answer", [_step("assistant.before_answer", tier="deep")],
-     "这里不能用 deep 这一档"),
+    ("H9.assistant.before_answer", [_step("assistant.before_answer", area="page")],
+     "这里不能用 page 角色"),
     ("H9.deep.before_write", [_step(tools=["write_section"])], "这里不能用工具 write_section"),
     ("H9.deep.before_write", [_step(tools=["read_k", "read_k"])], "工具重复了"),
     ("H9.deep.before_write", [_step(max_tool_calls=HOOK_MAX_TOOL_CALLS + 1)],
@@ -41,7 +41,8 @@ def test_valid_round_trip(at):
     ("H9.deep.before_write", [_step(extra=1)], "多了不认识的字段「extra」"),
     ("H9.deep.before_write", [_step(output_to="context.must_fix")], "结果要放到 context.notes"),
     ("H9.deep.before_write", [_step(max_tool_calls=True)], "「最多调用几次工具」要是整数"),
-    ("H9.deep.before_write", [_step(tier="best")], "「档位」只能是 fast、good、deep 之一"),
+    ("H9.deep.before_write", [_step(area="best")], "「角色」只能是 page、assistant、background 之一"),
+    ("H9.deep.before_write", [_step(tier="fast")], "多了不认识的字段「tier」"),
     ("H9.deep.before_write", [{"at": "deep.before_write"}], "缺少「种类」"),
     ("H9.deep.before_write", ["x"], "每一项都要是键值对象"),
     ("H9.deep.before_write", {"at": "deep.before_write"}, "要是一个不为空的列表"),

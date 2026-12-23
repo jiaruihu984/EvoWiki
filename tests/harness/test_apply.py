@@ -2,7 +2,7 @@ import pytest
 from pydantic import BaseModel, Field
 
 from evowiki.agent.compact import CompactPolicy
-from evowiki.agent.spec import ElidePolicy, LoopLimits
+from evowiki.agent.spec import LoopLimits
 from evowiki.agent.tool_helpers import spec as args_spec
 from evowiki.agent.tools import ToolResult, ToolSpec
 from evowiki.behavior import apply
@@ -11,8 +11,6 @@ from evowiki.contracts.harness_pack import EMPTY, HarnessInvalid, HarnessPack
 
 BASE = LoopLimits(max_tool_calls=80, on_cap="stop", text_is_answer=False, max_nudges=2,
                   nudge_text="继续", max_truncated=1, truncated_text="少写", tool_error_max=2000)
-EL = ElidePolicy(read_tools=frozenset({"read_page"}), write_tools=frozenset(), keep_turns=3,
-                 stub_over=400, read_stub="r", write_stub="w")
 
 
 class _T:
@@ -27,7 +25,6 @@ class _T:
 
 def test_empty_pack_is_identity():
     assert apply.limits(EMPTY, "deep", BASE) is BASE
-    assert apply.elide(EMPTY, "deep", EL) is EL
     p = CompactPolicy()
     assert apply.compact_policy(EMPTY, p) is p
     ctx = AssistantContext(1, 2, 3, 4)
@@ -41,11 +38,6 @@ def test_limits_replaced_only_where_set():
     out = apply.limits(HarnessPack(1, {"H4.deep.max_tool_calls": 100}), "deep", BASE)
     assert out.max_tool_calls == 100
     assert (out.max_nudges, out.nudge_text, out.on_cap) == (2, "继续", "stop")
-
-
-def test_elide_assistant_keys():
-    out = apply.elide(HarnessPack(1, {"H5.assistant.read_keep_calls": 5}), "assistant", EL)
-    assert out.keep_turns == 5 and out.stub_over == 400
 
 
 def test_assistant_context_replaces_one_key():
@@ -150,7 +142,7 @@ class _Pausing(_T):
 
 
 def test_describe_keeps_a_pausing_tools_resume():
-    # constraint 5 (2026-10-28): rewording ask_user must not take away its wait for the reply
+    # constraint 5: rewording ask_user must not take away its wait for the reply
     (w,) = apply.describe(HarnessPack(1, {"H2.assistant.ask_user": "问一句"}), "assistant",
                           (_Pausing(),))
     assert w.spec.description == "问一句" and w.spec.pauses

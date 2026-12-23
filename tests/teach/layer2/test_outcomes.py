@@ -153,7 +153,7 @@ def test_final_point_copies_the_last_measurement_with_who_rolled_back():
     assert undone_by_user([a], legacy_harmful=True) is False      # before the notes existed
 
 
-# ---- anchors (Task 5 leftovers) ----
+# ---- anchors (leftovers) ----
 
 def test_logloss_delta_refuses_unpaired_inputs_and_sandbox_is_read_only():
     with pytest.raises(ValueError):

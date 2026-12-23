@@ -1,5 +1,5 @@
 """Improver H8 examples go through harness.skills (render checked) when a round applies them
-(harness phase 3b Task 4). Uses the phase-2 round fakes; the checker is a fake."""
+(harness ). Uses the phase-2 round fakes; the checker is a fake."""
 
 import json
 from dataclasses import replace

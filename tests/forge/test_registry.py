@@ -4,10 +4,10 @@ from datetime import UTC, datetime
 import pytest
 
 from evowiki.agent.tools import ToolContext
-from evowiki.content.models import Lang
 from evowiki.forge.models import ForgeDisabled, ForgeNotFound, RunOutcome, SandboxStats
 from evowiki.forge.registry import RegistryView, SandboxedTool, view
 from evowiki.forge.sandbox import SandboxUnavailable
+from evowiki.schema import Lang
 from evowiki.store import forge as store
 from evowiki.store.users import UserRow, create_user
 from tests.forge.fakes import InProcessSandbox

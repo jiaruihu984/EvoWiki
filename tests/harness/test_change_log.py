@@ -1,8 +1,6 @@
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import pytest
-
 from evowiki.store import harness_rsi as store
 
 
@@ -17,25 +15,6 @@ def test_finish_round_freezes_expectation():
     expected = calls[0][7].obj["expectation"]
     assert expected == {"feedback": ["s"], "cases": {"problem": [{"case_id": "c"}]},
                         "citations": ["s"], "rationale": "增加例子应能讲清楚"}
-
-
-@pytest.mark.parametrize("verdict", ["pending", "no_effect", "helpful", "harmful"])
-def test_change_log_shows_pending_and_observed_without_writing(monkeypatch, verdict):
-    now = datetime.now(UTC)
-    change = store.ChangeRow("c", "u", "r", 1, {}, "rolled_back", None, None,
-                             "增加例子", now, now)
-    rnd = SimpleNamespace(decision={"expectation": {"rationale": "减少看不懂"}})
-    point = SimpleNamespace(verdict=verdict, deltas=[{"metric": "unclear_rate"}],
-                            note="auto_rollback", reason=None, at=now, dropped={})
-    monkeypatch.setattr(store, "fetch_all", lambda *a: [vars(change)])
-    monkeypatch.setattr(store, "get_round", lambda *a: rnd)
-    monkeypatch.setattr(store, "observations", lambda *a: [point])
-    log = store.change_log(object(), "u", limit=10)
-    assert log[0]["expectation"] == rnd.decision["expectation"]
-    assert log[0]["results"][0]["verdict"] == verdict
-    assert log[0]["rolled_back"] is True
-    monkeypatch.setattr(store, "observations", lambda *a: [])
-    assert store.change_log(object(), "u", limit=10)[0]["results"] == []
 
 
 def test_read_experience_shows_intention_results_and_rollback(monkeypatch):

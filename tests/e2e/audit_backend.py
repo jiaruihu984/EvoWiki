@@ -1,5 +1,4 @@
-"""Disposable /wiki backend for the audit 2026-10-27 walkthrough in REAL Obsidian (D01, D06, D12, D13;
-driver obsidian-plugin/scripts/real-obsidian/audit-walkthrough.mjs). Test-only.
+"""Disposable /wiki backend for the walkthrough in REAL Obsidian (driver obsidian-plugin/scripts/real-obsidian/audit-walkthrough.mjs). Test-only.
 
 Production wiring: `build_services` on a fresh Postgres (bundled pgserver or
 EVOWIKI_TEST_DATABASE_URL; never the dev server) with no API key, so DBOS is launched by the app
@@ -16,7 +15,7 @@ its 2nd section's model call (the 1st section is streamed); an armed `naming` ga
 group naming calls (graph.group_naming, after a graph change; every group asked gets a scripted
 name). Section 1 of every page is the D01 fixture text.
 
-Scripted chat (assistant.turn): QUESTION → recorded, one answer; REMEMBER → remember_preference;
+Scripted chat (assistant.turn): QUESTION → recorded, one answer; REMEMBER → remember;
 UNDO → undo with `asked` copied from the selection (must be refused), then with his own words;
 anything else → blocks_backend.assistant_turn (the 黑壳虾 goal from chat). A compaction gets a
 one-line summary.
@@ -116,7 +115,7 @@ GATES = {"write": Gate(), "naming": Gate()}
 CALLS: list[dict[str, Any]] = []        # every scripted model call
 WRITES: list[dict[str, Any]] = []       # every section the writer's model wrote
 REQUESTS: list[dict[str, Any]] = []     # /wiki and /assistant requests
-CHAT: list[dict[str, Any]] = []         # every assistant.turn request (D01 evidence)
+CHAT: list[dict[str, Any]] = []         # every assistant.turn request (evidence)
 
 
 def _workflow() -> str | None:
@@ -207,9 +206,8 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
     if q == REMEMBER:
         if tools:
             return ChatTurn(text="记下了：讲新东西时先举一个数值例子。")
-        return ChatTurn(tool_calls=(ToolCall(id="p1", name="remember_preference", args={
-            "applies": "lasting", "scope": "global", "quote": "讲新东西时先举一个数值例子",
-            "text": "讲新东西时先举一个数值例子"}),))
+        return ChatTurn(tool_calls=(ToolCall(id="p1", name="remember", args={
+            "asked": "讲新东西时先举一个数值例子", "content": "讲新东西时先举一个数值例子"}),))
     if q == UNDO:
         if not tools:       # copied from the selection: must be refused (Grounded)
             return ChatTurn(tool_calls=(ToolCall(id="u1", name="undo", args={

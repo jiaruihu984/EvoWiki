@@ -46,7 +46,7 @@ def test_idempotent():
     assert place_missing(graph) == graph
 
 
-# ---- islands of groups (bug 2026-10-15: a migrated graph drawn as one blob) ----------------------
+# ---- islands of groups (bug: a migrated graph drawn as one blob) ----------------------
 
 def _screen(g, i):
     r = g.node(i)
@@ -137,7 +137,7 @@ def test_a_split_still_places_only_its_children():
     assert out.node("c5.b").x is None and out.node("c5.a").x is not None
 
 
-# ---- a split's children (bug 2026-10-15, second screenshot: a chain of children across the map) --
+# ---- a split's children (bug, second screenshot: a chain of children across the map) --
 
 def test_split_children_sit_on_an_arc_beside_their_parent_and_nothing_else_moves():
     from tests.nodes.synthetic_split import CHILDREN, PARENT, relaid, split_graph

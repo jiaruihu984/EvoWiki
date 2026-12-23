@@ -1,6 +1,6 @@
 import type { PageRoundMemo, WikiControllerDeps } from "./controller/deps";
-import { describe, expect, it, vi } from "vitest";
-import { ApiError } from "../api/errors";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, OfflineError } from "../api/errors";
 import { WIKI_COPY } from "./copy";
 import type { WikiController } from "./controller";
 import { firstPage, flush, methods, newGoal, setup, type Setup, until, view } from "./controller-test-kit";
@@ -9,7 +9,10 @@ import { currentCard, currentEntry, pendingCount } from "./review-entries";
 import { todayStep } from "./progress";
 import { PCA_GOAL } from "./fixtures";
 import { errorText } from "./format";
+import { localDayKey } from "../ui/dates";
 import type { ReviewItemOut, ReviewTodayOut } from "./schema";
+
+const DAY = localDayKey(new Date());
 
 /** firstPage (p1 open) + 今天's reads (init). */
 async function reviewReady(o: { api?: FakeWikiApi; demo?: boolean } = {}): Promise<Setup> {
@@ -45,6 +48,7 @@ async function foldedS3(s: Setup): Promise<{ p1: string; p2: string }> {
   await newGoal(s.c, PCA_GOAL);
   const p2 = view(s.c).page.page_id;
   await s.api.declare("c3.notation", "know");
+  await s.api.declare("c3.procedure", "know");
   await s.api.declare("c4.procedure", "know");
   await s.c.openWikiPage(p1);
   expect(view(s.c).page.sections.find((x) => x.id === "s3")?.folded).toBe(true);
@@ -52,6 +56,30 @@ async function foldedS3(s: Setup): Promise<{ p1: string; p2: string }> {
 }
 
 describe("今日复习", () => {
+  it.each(["review_already_right", "wiki_conflict"])("only a completed card closes on 409 (%s)", async (code) => {
+    const s = await reviewReady();
+    const item = cueItem(s.c);
+    s.c.revealCue(item.card_id);
+    vi.spyOn(s.api, "gradeReview").mockRejectedValue(new ApiError(409, "conflict", code));
+    await s.c.gradeReview(item.card_id, "recalled");
+    s.c.nextReview(item.card_id);
+    expect(s.c.state.review.seen.includes(item.card_id)).toBe(code === "review_already_right");
+  });
+
+  it("a card the server no longer takes (422) is closed, not a dead end: the round moves on with 下一张", async () => {
+    const s = await reviewReady();
+    const item = cueItem(s.c);
+    s.c.revealCue(item.card_id);
+    vi.spyOn(s.api, "gradeReview").mockRejectedValue(new ApiError(422, "unprocessable", "x"));
+    await s.c.gradeReview(item.card_id, "recalled");
+    const r = s.c.state.review.results[item.card_id];
+    expect(r?.closed).toBe(true);
+    expect(r?.line.text).toBe(WIKI_COPY.reviewCardGone);
+    expect(s.c.state.busy).toBeNull();
+    s.c.nextReview(item.card_id);
+    expect(s.c.state.review.seen).toContain(item.card_id);
+  });
+
   it("再来一批: GET more=true, the next batch reviewed in place; the done card offers it only while cards are due", async () => {
     const { c, api } = setup();
     await firstPage(c);
@@ -99,18 +127,18 @@ describe("今日复习", () => {
     const { c, api } = await reviewReady();
     const item = cueItem(c);
     api.calls.length = 0;
-    await c.gradeReview(item.cell, "recalled");
+    await c.gradeReview(item.card_id, "recalled");
     expect(methods(api)).toEqual([]);
     expect(c.state.review.results).toEqual({});
     let notified = 0;
     c.subscribe(() => { notified++; });
-    c.revealCue(item.cell);
-    expect(c.state.review.revealed).toEqual([item.cell]);
+    c.revealCue(item.card_id);
+    expect(c.state.review.revealed).toEqual([item.card_id]);
     expect(notified).toBe(1);
-    c.revealCue(item.cell); // already revealed: unchanged
-    expect(c.state.review.revealed).toEqual([item.cell]);
+    c.revealCue(item.card_id); // already revealed: unchanged
+    expect(c.state.review.revealed).toEqual([item.card_id]);
     expect(methods(api)).toEqual([]); // 看答案 is local
-    await c.gradeReview(item.cell, "recalled");
+    await c.gradeReview(item.card_id, "recalled");
     expect(api.calls[0]).toEqual({ method: "gradeReview",
       args: [{ cell: item.cell, cells: item.cells, grade: "recalled", page_id: item.page_id, section_id: item.section_id, artifact_id: item.artifact_id }] });
   });
@@ -120,9 +148,9 @@ describe("今日复习", () => {
       const { c } = await reviewReady();
       const item = itemWhere(c, (i) => i.mode === "cue" && i.band === "likely");
       const before = todayOf(c).done_today;
-      c.revealCue(item.cell);
-      await c.gradeReview(item.cell, grade);
-      const r = c.state.review.results[item.cell];
+      c.revealCue(item.card_id);
+      await c.gradeReview(item.card_id, grade);
+      const r = c.state.review.results[item.card_id];
       expect(r?.band).toEqual({ cell: item.cell, from: "likely", to });
       expect(r).toMatchObject({ grade, correct: null, correctIndex: null, choice: null });
       // likely → known is a tier up, likely → shaky / gap a tier down; nothing on the page changed (no fold / rewrite).
@@ -141,15 +169,15 @@ describe("今日复习", () => {
     await s.c.reloadReview();
     const item = itemWhere(s.c, (i) => i.cells.includes("c3.procedure") && i.page_id === p1);
     expect(item.section_id).toBe("s3");
-    s.c.revealCue(item.cell);
+    s.c.revealCue(item.card_id);
     s.api.calls.length = 0;
     const p1Runs = runsFor(s, p1);
-    await s.c.gradeReview(item.cell, "forgot");
+    await s.c.gradeReview(item.card_id, "forgot");
     expect(methods(s.api)).toEqual(["gradeReview", "openPage", "catalog", "kGrid"]);
     expect(s.api.calls[1]?.args).toEqual([p2]); // the refresh GETs the open page, not the graded one
     expect(runsFor(s, p1)).toBe(p1Runs);
     // The card's own section, by its heading, even though p1 is not the shown page.
-    const line = s.c.state.review.results[item.cell]?.line.text ?? "";
+    const line = s.c.state.review.results[item.card_id]?.line.text ?? "";
     expect(line).toContain(WIKI_COPY.reviewUnfoldedHere(item.heading));
     await s.c.openWikiPage(p1);
     expect(runsFor(s, p1)).toBe(p1Runs + 1);
@@ -161,17 +189,17 @@ describe("今日复习", () => {
     await s.c.init();
     await s.c.reloadReview();
     const item = itemWhere(s.c, (i) => i.cells.includes("c3.procedure") && i.page_id === p1);
-    s.c.revealCue(item.cell);
+    s.c.revealCue(item.card_id);
     s.api.calls.length = 0;
     const p1Runs = runsFor(s, p1);
-    await s.c.gradeReview(item.cell, "forgot");
+    await s.c.gradeReview(item.card_id, "forgot");
     expect(methods(s.api)).toEqual(["gradeReview", "openPage", "catalog", "kGrid"]);
     expect(s.api.calls[1]?.args).toEqual([p1]);
     expect(runsFor(s, p1)).toBe(p1Runs + 1);
     expect(view(s.c).page.sections.find((x) => x.id === "s3")?.folded).toBe(false);
     expect(view(s.c).touched.s3).toBe("unfolded");
     const heading = view(s.c).page.sections.find((x) => x.id === "s3")?.heading ?? "";
-    expect(s.c.state.review.results[item.cell]?.line.text).toContain(WIKI_COPY.reviewUnfoldedHere(heading));
+    expect(s.c.state.review.results[item.card_id]?.line.text).toContain(WIKI_COPY.reviewUnfoldedHere(heading));
   });
 
   it("no page open: gradeReview, catalog, K (loaded by init)", async () => {
@@ -182,20 +210,20 @@ describe("今日复习", () => {
     await t.c.init();
     await t.c.reloadReview();
     const item = cueItem(t.c);
-    t.c.revealCue(item.cell);
+    t.c.revealCue(item.card_id);
     s.api.calls.length = 0;
-    await t.c.gradeReview(item.cell, "fuzzy");
+    await t.c.gradeReview(item.card_id, "fuzzy");
     expect(methods(s.api)).toEqual(["gradeReview", "catalog", "kGrid"]);
-    expect(t.c.state.review.results[item.cell]?.band.to).toBe("shaky");
+    expect(t.c.state.review.results[item.card_id]?.band.to).toBe("shaky");
   });
 
   it("a loaded K is refreshed too", async () => {
     const { c, api } = await reviewReady();
     expect(c.state.k.kind).toBe("ready");
     const item = cueItem(c);
-    c.revealCue(item.cell);
+    c.revealCue(item.card_id);
     api.calls.length = 0;
-    await c.gradeReview(item.cell, "fuzzy");
+    await c.gradeReview(item.card_id, "fuzzy");
     expect(methods(api)).toEqual(["gradeReview", "openPage", "catalog", "kGrid"]);
   });
 
@@ -204,35 +232,35 @@ describe("今日复习", () => {
     const item = checkItem(c);
     const before = todayOf(c).done_today;
     api.calls.length = 0;
-    await c.answerReview(item.cell, 0);
+    await c.answerReview(item.card_id, 0);
     expect(api.calls[0]).toEqual({ method: "gradeReview",
       args: [{ cell: item.cell, choice: 0, page_id: item.page_id, section_id: item.section_id, artifact_id: item.artifact_id }] });
-    const r = c.state.review.results[item.cell];
+    const r = c.state.review.results[item.card_id];
     expect(r?.choice).toBe(0);
     expect(typeof r?.correctIndex).toBe("number");
     expect(r?.correct).toBe(r?.correctIndex === 0);
     if (!r) throw new Error("no result");
     expect(r.grade).toBeNull();
     expect(r.line.tone).toBe("ok");
-    // No verdict sentence (user review): only what changed, if anything.
+    // No verdict sentence: only what changed, if anything.
     expect(r.line.text).not.toMatch(/答对|没答对|正确答案/);
     expect(todayOf(c).done_today).toBe(before + 1);
     // 不知道 on a fresh setup: correct null.
     const t = await reviewReady();
     const it2 = checkItem(t.c);
-    await t.c.answerReview(it2.cell, -1);
-    expect(t.c.state.review.results[it2.cell]).toMatchObject({ correct: null, choice: -1 });
-    expect(t.c.state.review.results[it2.cell]?.line.text).not.toMatch(/不知道|正确答案/);
+    await t.c.answerReview(it2.card_id, -1);
+    expect(t.c.state.review.results[it2.card_id]).toMatchObject({ correct: null, choice: -1 });
+    expect(t.c.state.review.results[it2.card_id]?.line.text).not.toMatch(/不知道|正确答案/);
   });
 
   it("answering a cue item or grading a check item sends nothing", async () => {
     const { c, api } = await reviewReady();
     const cue = cueItem(c);
     const chk = checkItem(c);
-    c.revealCue(chk.cell);
+    c.revealCue(chk.card_id);
     api.calls.length = 0;
-    await c.answerReview(cue.cell, 0);
-    await c.gradeReview(chk.cell, "recalled");
+    await c.answerReview(cue.card_id, 0);
+    await c.gradeReview(chk.card_id, "recalled");
     await c.gradeReview("nope.term", "recalled");
     expect(methods(api)).toEqual([]);
   });
@@ -241,35 +269,35 @@ describe("今日复习", () => {
     const { c, api } = await reviewReady();
     const [a, b] = todayOf(c).items.filter((i) => i.mode === "cue");
     if (!a || !b) throw new Error("need two cue items");
-    c.revealCue(a.cell);
-    c.revealCue(b.cell);
+    c.revealCue(a.card_id);
+    c.revealCue(b.card_id);
     api.calls.length = 0;
-    const first = c.gradeReview(a.cell, "recalled");
+    const first = c.gradeReview(a.card_id, "recalled");
     expect(c.state.busy).not.toBeNull();
-    await c.gradeReview(b.cell, "recalled"); // busy: nothing
-    await c.answerReview(checkItem(c).cell, 0); // busy: nothing
+    await c.gradeReview(b.card_id, "recalled"); // busy: nothing
+    await c.answerReview(checkItem(c).card_id, 0); // busy: nothing
     await first;
     expect(methods(api).filter((m) => m === "gradeReview")).toHaveLength(1);
     api.calls.length = 0;
-    await c.gradeReview(a.cell, "forgot"); // already graded
+    await c.gradeReview(a.card_id, "forgot"); // already graded
     expect(methods(api)).toEqual([]);
-    expect(c.state.review.results[a.cell]?.band.to).toBe("known");
+    expect(c.state.review.results[a.card_id]?.band.to).toBe("known");
   });
 
   it("下一张: only an answered card can be moved past, once, locally", async () => {
     const { c, api } = await reviewReady();
     const item = cueItem(c);
     api.calls.length = 0;
-    c.nextReview(item.cell); // not answered: nothing
+    c.nextReview(item.card_id); // not answered: nothing
     expect(c.state.review.seen).toEqual([]);
-    c.revealCue(item.cell);
-    await c.gradeReview(item.cell, "recalled");
+    c.revealCue(item.card_id);
+    await c.gradeReview(item.card_id, "recalled");
     api.calls.length = 0;
     let notified = 0;
     c.subscribe(() => { notified++; });
-    c.nextReview(item.cell);
-    c.nextReview(item.cell); // already moved past: unchanged
-    expect(c.state.review.seen).toEqual([item.cell]);
+    c.nextReview(item.card_id);
+    c.nextReview(item.card_id); // already moved past: unchanged
+    expect(c.state.review.seen).toEqual([item.card_id]);
     expect(notified).toBe(1);
     expect(methods(api)).toEqual([]);
   });
@@ -277,11 +305,11 @@ describe("今日复习", () => {
   it("offline: grade sends nothing and says so", async () => {
     const { c, api, conn } = await reviewReady();
     const item = cueItem(c);
-    c.revealCue(item.cell);
+    c.revealCue(item.card_id);
     conn.emit("offline");
     api.calls.length = 0;
-    await c.gradeReview(item.cell, "recalled");
-    await c.answerReview(checkItem(c).cell, 0);
+    await c.gradeReview(item.card_id, "recalled");
+    await c.answerReview(checkItem(c).card_id, 0);
     expect(methods(api)).toEqual([]);
     expect(c.state.review.note).toEqual({ text: WIKI_COPY.offline, tone: "error" });
     expect(c.state.review.results).toEqual({});
@@ -291,12 +319,12 @@ describe("今日复习", () => {
     const { c, api } = await reviewReady();
     const item = cueItem(c);
     const before = todayOf(c).done_today;
-    c.revealCue(item.cell);
-    api.failNext("gradeReview", new ApiError(422, "这一格不对"));
+    c.revealCue(item.card_id);
+    api.failNext("gradeReview", new ApiError(500, "boom"));
     api.calls.length = 0;
-    await c.gradeReview(item.cell, "recalled");
+    await c.gradeReview(item.card_id, "recalled");
     expect(methods(api)).toEqual(["gradeReview"]);
-    expect(c.state.review.note).toEqual({ text: errorText(new ApiError(422, "x")), tone: "error" });
+    expect(c.state.review.note).toEqual({ text: errorText(new ApiError(500, "x")), tone: "error" });
     expect(c.state.review.results).toEqual({});
     expect(todayOf(c).done_today).toBe(before);
     expect(c.state.busy).toBeNull();
@@ -305,8 +333,8 @@ describe("今日复习", () => {
   it("每天最多: PUT {review_per_day}, then GET catalog and today; invalid sends nothing", async () => {
     const { c, api } = await reviewReady();
     const item = cueItem(c);
-    c.revealCue(item.cell);
-    await c.gradeReview(item.cell, "recalled");
+    c.revealCue(item.card_id);
+    await c.gradeReview(item.card_id, "recalled");
     api.calls.length = 0;
     await c.setReviewPerDay(3);
     expect(methods(api)).toEqual(["putSettings", "catalog", "reviewToday"]);
@@ -315,8 +343,8 @@ describe("今日复习", () => {
     expect(cat.kind === "ready" && cat.value.settings.review_per_day).toBe(3);
     expect(todayOf(c).limit).toBe(3);
     expect(todayOf(c).items.length).toBeLessThanOrEqual(2); // 3 minus the one done today
-    expect(c.state.review.revealed).toEqual([item.cell]); // kept
-    expect(c.state.review.results[item.cell]).toBeDefined(); // kept
+    expect(c.state.review.revealed).toEqual([item.card_id]); // kept
+    expect(c.state.review.results[item.card_id]).toBeDefined(); // kept
     expect(c.state.review.note).toEqual({ text: WIKI_COPY.settingsSaved, tone: "ok" });
     expect(c.state.busy).toBeNull();
     for (const bad of [1.5, -1, Number.NaN]) {
@@ -353,12 +381,12 @@ describe("回顾", () => {
   it("刷新: GET today, clears revealed / results / seen", async () => {
     const { c, api } = await reviewReady();
     const item = cueItem(c);
-    c.revealCue(item.cell);
-    await c.gradeReview(item.cell, "fuzzy");
-    c.revealCue(itemWhere(c, (i) => i.mode === "cue" && i.cell !== item.cell).cell);
+    c.revealCue(item.card_id);
+    await c.gradeReview(item.card_id, "fuzzy");
+    c.revealCue(itemWhere(c, (i) => i.mode === "cue" && i.card_id !== item.card_id).card_id);
     expect(c.state.review.revealed).toHaveLength(2);
-    c.nextReview(item.cell);
-    expect(c.state.review.seen).toEqual([item.cell]);
+    c.nextReview(item.card_id);
+    expect(c.state.review.seen).toEqual([item.card_id]);
     api.calls.length = 0;
     await c.reloadReview();
     expect(methods(api)).toEqual(["reviewToday"]);
@@ -371,8 +399,8 @@ describe("回顾", () => {
   it("刷新 while busy does nothing; unconfigured says needsSettings", async () => {
     const { c, api } = await reviewReady();
     const item = cueItem(c);
-    c.revealCue(item.cell);
-    const write = c.gradeReview(item.cell, "recalled");
+    c.revealCue(item.card_id);
+    const write = c.gradeReview(item.card_id, "recalled");
     api.calls.length = 0;
     await c.reloadReview();
     expect(methods(api)).not.toContain("reviewToday");
@@ -420,7 +448,7 @@ describe("今天 · 下一步 and the in-place review (controller)", () => {
     expect(cardsOf(c)).toContain(item.cell);            // the shown list is stale until a re-read
     await c.refreshToday(true);
     expect(cardsOf(c)).not.toContain(item.cell);
-    expect(c.state.review).toMatchObject({ revealed: [], results: {}, seen: [], removed: [] });
+    expect(c.state.review).toMatchObject({ revealed: [], results: {}, seen: [] });
     api.failNext("reviewToday", new ApiError(500, "boom"));
     const kept = c.state.review.today;
     await c.refreshToday(true);
@@ -528,13 +556,13 @@ describe("今天 · 下一步 and the in-place review (controller)", () => {
     for (let guard = 0; guard < 20 && s.c.state.review.active; guard++) {
       const card = currentCard(s.c.state);
       if (card === null) break;
-      if (card.mode === "cue") { s.c.revealCue(card.cell); await s.c.gradeReview(card.cell, "recalled"); } else await s.c.answerReview(card.cell, 0);
-      expect(s.c.state.review.results[card.cell]).toBeDefined();
+      if (card.mode === "cue") { s.c.revealCue(card.card_id); await s.c.gradeReview(card.card_id, "recalled"); } else await s.c.answerReview(card.card_id, 0);
+      expect(s.c.state.review.results[card.card_id]).toBeDefined();
       // every answered card stays (its result line, and after a wrong answer its follow-ups) until 下一张 / 完成
-      expect(s.c.state.review.seen).not.toContain(card.cell);
-      expect(s.c.state.review.note?.text).toBe(s.c.state.review.results[card.cell]?.line.text);
-      s.c.nextReview(card.cell);
-      expect(s.c.state.review.seen).toContain(card.cell);
+      expect(s.c.state.review.seen).not.toContain(card.card_id);
+      expect(s.c.state.review.note?.text).toBe(s.c.state.review.results[card.card_id]?.line.text);
+      s.c.nextReview(card.card_id);
+      expect(s.c.state.review.seen).toContain(card.card_id);
     }
     expect(s.c.state.review.active).toBe(false);
     expect(s.c.state.review.finished).toBe(true);
@@ -550,9 +578,9 @@ describe("今天 · 下一步 and the in-place review (controller)", () => {
       expect(s.c.state.bot.celebrate).toBeNull();
       const card = currentCard(s.c.state);
       if (card === null) break;
-      if (card.mode === "cue") { s.c.revealCue(card.cell); await s.c.gradeReview(card.cell, "forgot"); } else await s.c.answerReview(card.cell, -1);
+      if (card.mode === "cue") { s.c.revealCue(card.card_id); await s.c.gradeReview(card.card_id, "forgot"); } else await s.c.answerReview(card.card_id, -1);
       n++;
-      s.c.nextReview(card.cell);
+      s.c.nextReview(card.card_id);
     }
     expect(s.c.state.review.finished).toBe(true);
     expect(n).toBeGreaterThan(0);
@@ -568,8 +596,8 @@ describe("今天 · 下一步 and the in-place review (controller)", () => {
     for (let guard = 0; guard < 20 && s.c.state.review.active; guard++) {
       const card = currentCard(s.c.state);
       if (card === null) break;
-      if (card.mode === "cue") { s.c.revealCue(card.cell); await s.c.gradeReview(card.cell, "recalled"); } else await s.c.answerReview(card.cell, 0);
-      s.c.nextReview(card.cell);
+      if (card.mode === "cue") { s.c.revealCue(card.card_id); await s.c.gradeReview(card.card_id, "recalled"); } else await s.c.answerReview(card.card_id, 0);
+      s.c.nextReview(card.card_id);
     }
     await flush();
   }
@@ -627,7 +655,7 @@ describe("今天 · 下一步 and the in-place review (controller)", () => {
       const card = currentCard(s.c.state);
       if (card === null) throw new Error("no card");
       const n = s.api.calls.length;
-      s.c.askAboutCard(card.cell);
+      s.c.askAboutCard(card.card_id);
       const question = card.mode === "check" ? card.check?.stem ?? "" : card.cue;
       expect(s.asked).toEqual([{ pageId: card.page_id, title: card.page_title, quote: { text: `这张卡片：${question}`, heading: card.heading, kind: "wrong_answer" } }]);
       expect(s.api.calls.length).toBe(n);
@@ -652,20 +680,20 @@ describe("「考考我这页」: the page's cards as the round", () => {
     let memo: PageRoundMemo | null = null;
     (s.c as unknown as { core: { deps: WikiControllerDeps } }).core.deps.pageRoundMemo = { load: () => memo, save: (m) => { memo = m; } };
     await s.c.startChatReview("p9");
-    expect(memo).toEqual({ pageId: "p9", answered: [] });
-    s.c.revealCue(pageItem.cell);
-    await s.c.gradeReview(pageItem.cell, "recalled");
-    expect(memo).toEqual({ pageId: "p9", answered: [pageItem.card_id] });
-    s.c.nextReview(pageItem.cell);
+    expect(memo).toEqual({ pageId: "p9", answered: [], day: DAY });
+    s.c.revealCue(pageItem.card_id);
+    await s.c.gradeReview(pageItem.card_id, "recalled");
+    expect(memo).toEqual({ pageId: "p9", answered: [pageItem.card_id], day: DAY });
+    s.c.nextReview(pageItem.card_id);
     await until(() => s.c.state.review.pageRound === null);
     expect(memo).toBeNull();
-    memo = { pageId: "p9", answered: [] };       // a reload: the card not answered shows again
+    memo = { pageId: "p9", answered: [], day: DAY };       // a reload: the card not answered shows again
     await s.c.init();
     expect(s.c.state.review).toMatchObject({ active: true, pageRound: "p9" });
     expect(currentCard(s.c.state)?.cell).toBe(pageItem.cell);
     s.c.pauseReview();
     await until(() => s.c.state.review.pageRound === null);
-    memo = { pageId: "p9", answered: [pageItem.card_id] };   // it was the last one: no round, nothing kept
+    memo = { pageId: "p9", answered: [pageItem.card_id], day: DAY };   // it was the last one: no round, nothing kept
     await s.c.init();
     expect(s.c.state.review.active).toBe(false);
     expect(memo).toBeNull();
@@ -679,11 +707,11 @@ describe("「考考我这页」: the page's cards as the round", () => {
   it("its grade goes through the one grade route with all the card's cells; at the end today's list is back, none of the round left", async () => {
     const { s, pageItem } = await pageRound();
     const gradeReview = vi.spyOn(s.api, "gradeReview");
-    s.c.revealCue(pageItem.cell);
-    await s.c.gradeReview(pageItem.cell, "recalled");
+    s.c.revealCue(pageItem.card_id);
+    await s.c.gradeReview(pageItem.card_id, "recalled");
     expect(gradeReview).toHaveBeenCalledWith(expect.objectContaining({ cell: pageItem.cell, cells: pageItem.cells, grade: "recalled", page_round: true }));
     expect(todayOf(s.c).done_today).toBe(0);                 // outside the daily batch
-    s.c.nextReview(pageItem.cell);
+    s.c.nextReview(pageItem.card_id);
     await flush();
     await until(() => s.c.state.review.pageRoundDone !== null);
     expect(s.c.state.review).toMatchObject({ active: false, seen: [], results: {}, pageRound: null, pageRoundDone: 1 });
@@ -696,6 +724,15 @@ describe("「考考我这页」: the page's cards as the round", () => {
     await until(() => s.c.state.review.pageRound === null && s.c.state.review.today.kind === "ready");
     expect(todayOf(s.c).items).toHaveLength(total);
   });
+  it("an already completed page does not replace the daily list with an empty round", async () => {
+    const s = await reviewReady();
+    const daily = todayOf(s.c).items;
+    expect(daily.length).toBeGreaterThan(0);
+    s.api.reviewPage = vi.fn(() => Promise.resolve({ ...todayOf(s.c), items: [], due: 0 }));
+    await s.c.startChatReview("p9");
+    expect(s.c.state.review).toMatchObject({ pageRound: null, active: false });
+    expect(todayOf(s.c).items).toEqual(daily);
+  });
   it("a failed read says so in the card's place; no round starts", async () => {
     const s = await reviewReady();
     s.api.reviewPage = vi.fn(() => Promise.reject(new ApiError(404, "页面不存在")));
@@ -703,4 +740,283 @@ describe("「考考我这页」: the page's cards as the round", () => {
     expect(s.c.state.review.today.kind).toBe("error");
     expect(s.c.state.review.active).toBe(false);
   });
+});
+
+describe("confidence feedback vs concurrent write", () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+  }
+
+  it("confidence feedback finishing during an active organize stream preserves busy, streaming body, and stop button", async () => {
+    const s = setup();
+    await firstPage(s.c);
+    await s.c.answerCheck("s5", 1);
+
+    const fuGate = deferred<Awaited<ReturnType<typeof s.api.followup>>>();
+    const realFollowup = s.api.followup.bind(s.api);
+    vi.spyOn(s.api, "followup").mockImplementationOnce(async (pid, sid, body) => {
+      const out = await realFollowup(pid, sid, body);
+      await fuGate.promise;
+      return {
+        ...out,
+        change: { rewritten: [], inserted: [], moved: [], folded: [], unfolded: ["s3"], other_pages_stale: [], llm_calls: 0, unresolved_conflicts: [], conflicts: [], budget_exceeded: false },
+      };
+    });
+
+    const orgGate = deferred<void>();
+    s.api.organize = async (id, on) => {
+      const page = view(s.c).page;
+      on({ event: "outline", data: { page_id: id, source: "organizer", profile: "", assumed: [], sections: page.sections.filter((sec) => !sec.check), dropped_checks: [] } });
+      on({ event: "section_delta", data: { section_id: "s1", heading: null, cue: "", body: "streaming-live-body" } });
+      await orgGate.promise;
+      on({ event: "done", data: { page_id: id, llm_calls: 0, cost_usd: 0, model: "fake", fallback: false, prefetched: false } });
+    };
+
+    const target = { kind: "check" as const, pageId: "p1", pageTitle: view(s.c).page.title, sid: "s5", idk: false, artifactId: view(s.c).page.sections.find((x) => x.id === "s5")?.check?.artifact_id ?? null };
+    const fuPromise = s.c.followup(target, "guess");
+
+    const openPageSpy = vi.spyOn(s.api, "openPage");
+    const orgPromise = s.c.organize();
+    await until(() => s.c.state.busy?.what === "organize" && s.c.state.busy.abortable === true && view(s.c).streaming.s1?.body === "streaming-live-body");
+
+    // Feedback finishes while organize stream is still active
+    fuGate.resolve({} as Awaited<ReturnType<typeof s.api.followup>>);
+    await fuPromise;
+
+    expect(s.c.state.busy).toEqual({ what: "organize", abortable: true });
+    expect(s.c.writingPage()).toBe("p1");
+    expect(s.c.writeRun("p1")).toBe("writing");
+    expect(view(s.c).streaming.s1?.body).toBe("streaming-live-body");
+    expect(openPageSpy).not.toHaveBeenCalled();
+
+    orgGate.resolve();
+    await orgPromise;
+    expect(s.c.state.busy).toBeNull();
+    s.c.dispose();
+  });
+
+  it("confidence feedback finishing during an exclusive write (know) does not clear the writer's busy", async () => {
+    const s = setup();
+    await firstPage(s.c);
+    await s.c.answerCheck("s5", 1);
+
+    const fuGate = deferred<void>();
+    const realFollowup = s.api.followup.bind(s.api);
+    vi.spyOn(s.api, "followup").mockImplementationOnce(async (pid, sid, body) => {
+      const out = await realFollowup(pid, sid, body);
+      await fuGate.promise;
+      return {
+        ...out,
+        change: { rewritten: [], inserted: [], moved: [], folded: [], unfolded: ["s3"], other_pages_stale: [], llm_calls: 0, unresolved_conflicts: [], conflicts: [], budget_exceeded: false },
+      };
+    });
+
+    const knowGate = deferred<void>();
+    const realKnow = s.api.feedbackKnow.bind(s.api);
+    vi.spyOn(s.api, "feedbackKnow").mockImplementationOnce(async (...args) => {
+      await knowGate.promise;
+      return realKnow(...args);
+    });
+
+    const target = { kind: "check" as const, pageId: "p1", pageTitle: view(s.c).page.title, sid: "s5", idk: false, artifactId: view(s.c).page.sections.find((x) => x.id === "s5")?.check?.artifact_id ?? null };
+    const fuPromise = s.c.followup(target, "guess");
+    const knowPromise = s.c.know("s3");
+    expect(s.c.state.busy).toEqual({ what: "know", sid: "s3", abortable: false });
+
+    fuGate.resolve();
+    await fuPromise;
+
+    // Feedback refresh MUST NOT clear know's busy
+    expect(s.c.state.busy).toEqual({ what: "know", sid: "s3", abortable: false });
+
+    knowGate.resolve();
+    await knowPromise;
+    expect(s.c.state.busy).toBeNull();
+    s.c.dispose();
+  });
+});
+
+describe("R-24: startup resumePageRound recovery and identity guards", () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+  }
+
+  it("404 on startup resume clears only the stale memo once and preserves today's list", async () => {
+    const s = await reviewReady();
+    let memo: PageRoundMemo | null = { pageId: "trashed-page", answered: [], day: DAY };
+    (s.c as unknown as { core: { deps: WikiControllerDeps } }).core.deps.pageRoundMemo = {
+      load: () => memo,
+      save: (m) => { memo = m; },
+    };
+    const beforeToday = todayOf(s.c);
+    const reviewPage = vi.fn(() => Promise.reject(new ApiError(404, "trashed")));
+    s.api.reviewPage = reviewPage;
+
+    await s.c.init();
+    expect(reviewPage).toHaveBeenCalledTimes(1);
+    expect(memo).toBeNull();
+    expect(s.c.state.review.today.kind).toBe("ready");
+    expect(todayOf(s.c).items).toEqual(beforeToday.items);
+    expect(s.c.state.review.pageRound).toBeNull();
+    expect(s.c.state.review.active).toBe(false);
+    s.c.dispose();
+  });
+
+  it("transient offline/503 failure on startup resume keeps memo intact without retrying 3x and resumes on reconnect", async () => {
+    const s = await reviewReady();
+    const pageItem = cueItem(s.c);
+    let memo: PageRoundMemo | null = { pageId: "p9", answered: [], day: DAY };
+    (s.c as unknown as { core: { deps: WikiControllerDeps } }).core.deps.pageRoundMemo = {
+      load: () => memo,
+      save: (m) => { memo = m; },
+    };
+    const reviewPage = vi.fn<typeof s.api.reviewPage>()
+      .mockRejectedValueOnce(new OfflineError("offline"))
+      .mockResolvedValueOnce({ ...todayOf(s.c), items: [pageItem], due: 1 });
+    s.api.reviewPage = reviewPage;
+
+    await s.c.init();
+    expect(reviewPage).toHaveBeenCalledTimes(1);
+    expect(memo).toEqual({ pageId: "p9", answered: [], day: DAY });
+    expect(s.c.state.review.today.kind).toBe("ready");
+    expect(s.c.state.review.pageRound).toBeNull();
+
+    // Back online: retryConnection retries resumePageRound once and lands the page round.
+    await s.c.retryConnection();
+    expect(reviewPage).toHaveBeenCalledTimes(2);
+    expect(s.c.state.review.pageRound).toBe("p9");
+    expect(s.c.state.review.active).toBe(true);
+    s.c.dispose();
+  });
+
+  it("404 for an old memo does not clear a newer page's memo started while resume was in flight", async () => {
+    const s = await reviewReady();
+    const pageItem = cueItem(s.c);
+    let memo: PageRoundMemo | null = { pageId: "gone", answered: [], day: DAY };
+    (s.c as unknown as { core: { deps: WikiControllerDeps } }).core.deps.pageRoundMemo = {
+      load: () => memo,
+      save: (m) => { memo = m; },
+    };
+    const goneGate = deferred<ReviewTodayOut>();
+    s.api.reviewPage = vi.fn((pid: string) =>
+      pid === "gone" ? goneGate.promise : Promise.resolve({ ...todayOf(s.c), items: [pageItem], due: 1 }));
+
+    const resuming = s.c.init();
+    await until(() => (s.api.reviewPage as ReturnType<typeof vi.fn>).mock.calls.length === 1);
+
+    // User switches to a different live page round while startup resume is still pending.
+    await s.c.startChatReview("live-p2");
+    expect(memo).toEqual({ pageId: "live-p2", answered: [], day: DAY });
+    expect(s.c.state.review.pageRound).toBe("live-p2");
+
+    goneGate.reject(new ApiError(404, "trashed"));
+    await resuming;
+    expect(memo).toEqual({ pageId: "live-p2", answered: [], day: DAY });
+    expect(s.c.state.review.pageRound).toBe("live-p2");
+    expect(s.c.state.review.today.kind).toBe("ready");
+    s.c.dispose();
+  });
+
+  it("account switch during in-flight resume drops late success and never touches the new account's memo", async () => {
+    const s = await reviewReady();
+    const pageItem = cueItem(s.c);
+    let same = true;
+    let memo: PageRoundMemo | null = { pageId: "p9", answered: [], day: DAY };
+    const deps = (s.c as unknown as { core: { deps: WikiControllerDeps } }).core.deps;
+    deps.sameIdentity = () => same;
+    deps.pageRoundMemo = {
+      load: () => memo,
+      save: (m) => { memo = m; },
+    };
+    const gate = deferred<ReviewTodayOut>();
+    s.api.reviewPage = vi.fn(() => gate.promise);
+
+    const resuming = s.c.init();
+    await until(() => (s.api.reviewPage as ReturnType<typeof vi.fn>).mock.calls.length === 1);
+
+    same = false;
+    memo = { pageId: "other-user-page", answered: [], day: DAY };
+    gate.resolve({ ...todayOf(s.c), items: [pageItem], due: 1 });
+    await resuming;
+    expect(s.c.state.review.pageRound).toBeNull();
+    expect(memo).toEqual({ pageId: "other-user-page", answered: [], day: DAY });
+    s.c.dispose();
+  });
+});
+
+describe("a review that meets a new day", () => {
+  const tomorrow = (): void => { vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 24 * 3600_000 }); };
+  afterEach(() => { vi.useRealTimers(); });
+  const serve = (s: Setup, items: ReviewItemOut[]): void => {
+    const t = todayOf(s.c);
+    vi.spyOn(s.api, "reviewToday").mockResolvedValue({ ...t, items, confirms: [], due: items.length });
+  };
+
+  it("a page's round begun yesterday is not gone on with; today's list stays", async () => {
+    const s = await reviewReady();
+    let memo: PageRoundMemo | null = { pageId: "p9", answered: [], day: DAY };
+    (s.c as unknown as { core: { deps: WikiControllerDeps } }).core.deps.pageRoundMemo = { load: () => memo, save: (m) => { memo = m; } };
+    const reviewPage = vi.spyOn(s.api, "reviewPage");
+    tomorrow();
+    await s.c.init();
+    expect(reviewPage).not.toHaveBeenCalled();
+    expect(memo).toBeNull();
+    expect(s.c.state.review).toMatchObject({ active: false, pageRound: null });
+  });
+
+  it("the review left open: the card he is on is finished first, then today's cards come", async () => {
+    const s = await reviewReady();
+    s.c.startReview();
+    const first = currentCard(s.c.state)!;
+    const next = todayOf(s.c).items.find((i) => i.card_id !== first.card_id)!;
+    s.c.revealCue(first.card_id);
+    tomorrow();
+    serve(s, [next]);
+    await s.c.refreshToday(true);
+    expect(currentCard(s.c.state)?.card_id).toBe(first.card_id);      // uncovered: not taken away
+    await s.c.gradeReview(first.card_id, "recalled");
+    s.c.nextReview(first.card_id);
+    await until(() => todayOf(s.c).items.length === 1);
+    expect(currentCard(s.c.state)?.card_id).toBe(next.card_id);
+    expect(s.c.state.review).toMatchObject({ active: true, seen: [], results: {} });
+  });
+
+  it("the review left open and untouched, nothing due today: no old card stays", async () => {
+    const s = await reviewReady();
+    s.c.startReview();
+    tomorrow();
+    serve(s, []);
+    await s.c.refreshToday(true);
+    expect(todayOf(s.c).items).toEqual([]);
+    expect(s.c.state.review.active).toBe(false);
+  });
+
+  it("the same day the cards under him never change", async () => {
+    const s = await reviewReady();
+    s.c.startReview();
+    const n = todayOf(s.c).items.length;
+    serve(s, []);
+    await s.c.refreshToday(true);
+    expect(todayOf(s.c).items).toHaveLength(n);
+  });
+});
+
+it("a page's round keeps its cards when the daily number is changed; today's list is read when it ends", async () => {
+  const s = await reviewReady();
+  const item = cueItem(s.c);
+  const t = todayOf(s.c);
+  s.api.reviewPage = vi.fn(() => Promise.resolve({ ...t, items: [item], confirms: [] }));
+  await s.c.startChatReview("p9");
+  await s.c.setReviewPerDay(5);
+  expect(todayOf(s.c).items.map((i) => i.card_id)).toEqual([item.card_id]);
+  expect(s.c.state.review.pageRound).toBe("p9");
+  const reads = methods(s.api).filter((m) => m === "reviewToday").length;
+  s.c.pauseReview();
+  await until(() => methods(s.api).filter((m) => m === "reviewToday").length > reads);
 });

@@ -27,9 +27,9 @@ def test_defaults_match_spec():
         "rsi": "ask", "suggestion": "auto", "preference": "auto_undo",
         "path": "ask"}
     assert set(s.kinds) >= {"chat", "idle_write"} and not s.kinds["idle_write"]
-    assert s.kinds["chat"] is False       # removed from the UI 2026-10-21
+    assert s.kinds["chat"] is False       # removed from the UI
     assert "prefetch" not in s.kinds
-    # B5 (user 2026-10-15): weekly review on Monday at the daily check; path edits auto + undo
+    # B5 (user): weekly review on Monday at the daily check; path edits auto + undo
     assert s.kinds["goal_review"] and s.review_weekday == 0
     assert BotSettings(levels={"path": "ask"}).levels["path"] == "ask"
     with pytest.raises(ValidationError):

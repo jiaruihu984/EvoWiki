@@ -7,7 +7,6 @@ from psycopg.conninfo import make_conninfo
 from evowiki.service import cli
 from evowiki.service.cli import main
 from tests.runtime.fake_sdks import install_fake_sdks
-from tests.runtime.helpers import SNAP
 
 
 def _db(url: str) -> dict:
@@ -28,27 +27,13 @@ def test_cli_end_to_end(db_url, capsys, monkeypatch):
     env = {**_db(db_url), "EVOWIKI_EMBEDDER": "hash",
            "ANTHROPIC_API_KEY": "sk-test-SECRET-VALUE", "DEEPSEEK_API_KEY": "sk-ds-SECRET-VALUE"}
     assert main(["migrate"], env) == 0
-    assert main(["import-content", str(SNAP), "--activate"], env) == 0
-    assert main(["index-embeddings"], env) == 0
+    assert main(["index-source-embeddings"], env) == 0
     assert main(["status"], env) == 0
     out = capsys.readouterr().out
-    assert "cv_runtimefixture" in out and "ANTHROPIC_API_KEY: set" in out
+    assert "database: reachable" in out and "ANTHROPIC_API_KEY: set" in out
     assert "DEEPSEEK_API_KEY: set" in out
     assert "SECRET" not in out  # never print key values
     assert "embedder: hash" in out
-    assert "WARNING" not in out  # default runtime config is two-provider
-
-
-def test_status_warns_on_single_provider_runtime(db_url, capsys):
-    env = {**_db(db_url), "EVOWIKI_EMBEDDER": "hash",
-           "EVOWIKI_RUNTIME_PROVIDER": "deepseek", "DEEPSEEK_API_KEY": "sk-ds-SECRET-VALUE"}
-    assert main(["status"], env) == 0
-    out = capsys.readouterr().out
-    assert "content: none" in out and "DEEPSEEK_API_KEY: set" in out
-    assert "ANTHROPIC_API_KEY: unset" in out
-    warn = [line for line in out.splitlines() if line.startswith("WARNING")]
-    assert len(warn) == 1 and "single-provider" in warn[0] and "spec §8 downgrade" in warn[0]
-    assert "SECRET" not in out
 
 
 def test_status_rejects_unknown_runtime_provider(db_url, capsys):
@@ -75,10 +60,11 @@ def test_missing_selected_key_keeps_local_setup_available_without_provider_fallb
     assert len(launched) == 1
 
 
-def test_import_content_missing_file_fails(db_url, tmp_path, capsys):
-    env = _db(db_url)
-    assert main(["import-content", str(tmp_path / "nope.json")], env) == 1
-    assert "nope.json" in capsys.readouterr().err
+@pytest.mark.parametrize("command", ["import-content", "index-embeddings"])
+def test_static_content_commands_removed(command):
+    with pytest.raises(SystemExit) as exc:
+        cli._parser().parse_args([command])
+    assert exc.value.code == 2
 
 
 def test_cli_requires_database_url(capsys):
@@ -101,11 +87,13 @@ def test_serve_binds_allowed_hosts(host, extra, monkeypatch):
 
     import evowiki.service.app as app_mod
     import evowiki.service.deps as deps_mod
+    from evowiki.llm import live_models
 
     closed = []
-    fake = SimpleNamespace(pool=SimpleNamespace(close=lambda: closed.append(True)))
+    fake = SimpleNamespace(pool=SimpleNamespace(close=lambda: closed.append(True)), durable=None)
     seen = {}
     monkeypatch.setattr(deps_mod, "build_services", lambda env, **k: fake)
+    monkeypatch.setattr(live_models, "write", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_preflight", lambda dsn: None)
     monkeypatch.setattr(app_mod, "create_app", lambda svc, hosts=(): "APP")
     monkeypatch.setattr(uvicorn, "run", lambda app, **k: seen.update(app=app, **k))
@@ -123,6 +111,7 @@ def _serve_with_fakes(monkeypatch, env_extra, durable=...):
     import evowiki.service.app as app_mod
     import evowiki.service.deps as deps_mod
     from evowiki.agent import dbos_app
+    from evowiki.llm import live_models
 
     events = []
     if durable is ...:
@@ -130,6 +119,7 @@ def _serve_with_fakes(monkeypatch, env_extra, durable=...):
     fake = SimpleNamespace(pool=SimpleNamespace(close=lambda: events.append("pool")),
                            durable=durable, new_id=lambda p: f"{p}_1", bot_notify=None, gateway=None)
     monkeypatch.setattr(deps_mod, "build_services", lambda env, **k: fake)
+    monkeypatch.setattr(live_models, "write", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_preflight", lambda dsn: None)
     # the CLI never launches DBOS itself any more (B1b's lifespan is the one launch point)
     monkeypatch.setattr(dbos_app, "launch", lambda *a, **k: events.append("dbos_launch"))
@@ -149,9 +139,11 @@ def test_serve_registers_the_bot_as_an_after_launch_hook(monkeypatch):
     rc, events, svc = _serve_with_fakes(monkeypatch, {})
     assert rc == 0 and events == ["run", "pool"]       # no launch / shutdown from the CLI
     # the runtime is installed before DBOS launches; the hook only registers queue / schedule
-    assert len(svc.durable.after_launch) == 1 and registered == [] and svc.bot_notify is None
+    # (after_launch[0] is the live_models refresh hook; after_launch[-1] is the bot hook)
+    assert len(svc.durable.after_launch) == 2 and registered == [] and svc.bot_notify is None
     assert len(installed) == 1 and installed[0].pool is svc.pool
-    svc.durable.after_launch[0]()                       # what the lifespan does after launch
+    assert installed[0].rsi is None
+    svc.durable.after_launch[-1]()                      # what the lifespan does after launch
     assert registered == [()]
     assert svc.bot_notify is durable.notify
 
@@ -167,14 +159,14 @@ def test_a_raising_bot_registration_propagates_from_the_hook(monkeypatch):
     rc, _events, svc = _serve_with_fakes(monkeypatch, {})
     assert rc == 0
     with pytest.raises(RuntimeError, match="queue registration failed"):
-        svc.durable.after_launch[0]()    # DurableRuntime.start then stops DBOS and fails startup
+        svc.durable.after_launch[-1]()   # DurableRuntime.start then stops DBOS and fails startup
     assert svc.bot_notify is None
 
 
 def test_serve_with_the_bot_off_adds_no_hook(monkeypatch):
     rc, events, svc = _serve_with_fakes(monkeypatch, {"EVOWIKI_BOT": "off"})
     assert rc == 0 and events == ["run", "pool"]
-    assert svc.durable.after_launch == [] and svc.bot_notify is None
+    assert len(svc.durable.after_launch) == 1 and svc.durable.on_failed_start == [] and svc.bot_notify is None
 
 
 def test_serve_fails_closed_without_a_durable_runtime(monkeypatch, capsys):

@@ -1,4 +1,4 @@
-"""The L2 build cascade (plan P3 T9): one case per stage; each stops there and runs nothing later."""
+"""The L2 build cascade: one case per stage; each stops there and runs nothing later."""
 from pathlib import Path
 
 from evowiki.forge import limits

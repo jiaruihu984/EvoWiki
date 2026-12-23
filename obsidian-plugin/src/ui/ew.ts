@@ -26,3 +26,20 @@ export function btn(txt: Label | null, cls?: string | null, fn?: ((e: MouseEvent
   if (fn) b.onclick = fn;
   return b;
 }
+
+/**
+ * A click handler for a button whose action is async: the button is disabled until the action settles, so a double
+ * click cannot start it twice (「加一块」 twice made two blocks). A synchronous action leaves the button as it is.
+ */
+export function inFlight(fn: (e: MouseEvent) => unknown, settled?: () => void): (e: MouseEvent) => void {
+  return (e) => {
+    const target = e.currentTarget as Node | null;
+    const b = target?.instanceOf(HTMLButtonElement) === true ? target : null;
+    if (b?.disabled) return;
+    const result = fn(e);
+    if (b === null || typeof (result as { then?: unknown } | null)?.then !== "function") return;
+    b.disabled = true;
+    const release = (): void => { b.disabled = false; settled?.(); };
+    (result as PromiseLike<unknown>).then(release, release);
+  };
+}

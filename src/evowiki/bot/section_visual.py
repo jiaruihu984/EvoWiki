@@ -13,7 +13,7 @@ from evowiki.goals.contracts import SectionRole
 from evowiki.llm.budget import JobBudget
 from evowiki.wikiapp.durable_repo import DurableRepo
 from evowiki.wikiapp.page_flows import durable_writing
-from evowiki.wikiapp.page_version import page_fingerprint
+from evowiki.wikiapp.page_version import page_fingerprint, section_fingerprint
 from evowiki.wikiapp.refine_apply import (
     checked_citations,
     make_assets,
@@ -81,8 +81,11 @@ def compose_body(job: VisualJob, repo, writing, new_id) -> dict:
     })
     draft = draft.model_copy(update={"sections": (target,)})
     draft, issues = checked_citations(draft, inp, writing.sources)
-    latest = repo.load(job.user_id).state.pages.get(job.page_id)
-    if latest is None or page_fingerprint(latest) != page_fingerprint(rec):
+    latest_state = repo.load(job.user_id).state
+    latest = latest_state.pages.get(job.page_id)
+    if (latest is None or job.page_id in latest_state.trashed_pages
+            or latest.page is None or latest.page.state(job.section_id).pinned
+            or section_fingerprint(latest, job.section_id) != section_fingerprint(rec, job.section_id)):
         raise ActionRefused("该页面在配图期间已被修改，请基于当前页面重试")
     def store_preview():
         stored = make_assets(draft, out.checks, user_id=job.user_id,
@@ -94,10 +97,13 @@ def compose_body(job: VisualJob, repo, writing, new_id) -> dict:
     body = durable.step("section-visual.preview", store_preview)
     revision = RevisionDraft(
         page_id=job.page_id, base_version=page_fingerprint(rec), draft=draft,
+        section_versions={job.section_id: section_fingerprint(rec, job.section_id)},
         scope=(job.section_id,), checks=tuple(out.checks.values()), cite_issues=issues,
         preview={job.section_id: body},
-        sources=tuple(RevisionSource(source_id=s.source_id, title=s.title,
-                                     page_offset=s.page_offset) for s in rec.sources))
+        sources=tuple(RevisionSource(
+            source_id=s.source_id, title=s.title, page_offset=s.page_offset,
+            fingerprints=tuple(f for f in s.fingerprints if not f.sections or job.section_id in f.sections),
+        ) for s in rec.sources))
     return revision.model_dump(mode="json")
 
 

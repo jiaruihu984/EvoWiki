@@ -1,5 +1,5 @@
 /**
- * Where a wiki note lives (Task 13): `<wiki folder>/<page folder>/<page title>.md`, the names the page has in the graph and
+ * Where a wiki note lives: `<wiki folder>/<page folder>/<page title>.md`, the names the page has in the graph and
  * on the path list (no position number). Pure; sync.ts asks the vault which paths are taken.
  *
  * Names in the order they are tried (deterministic, no model): the title; on a clash in the same folder the title with

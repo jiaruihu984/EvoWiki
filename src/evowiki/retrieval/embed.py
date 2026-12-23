@@ -4,13 +4,25 @@ import logging
 import math
 import os
 import re
+import threading
 from collections.abc import Mapping, Sequence
 from functools import cache
 from itertools import batched, pairwise
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 _TOKEN = re.compile(r"[a-z0-9]+|[㐀-鿿]")  # ASCII words, single CJK characters
-DEFAULT_EMBED_MODEL = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+DEFAULT_EMBED_MODEL = "intfloat/multilingual-e5-small"
+_SHARED_LOCK = threading.Lock()
+_MODEL_REGISTRY = threading.Lock()
+
+def _cache_dir() -> str:
+    local = os.getenv("LOCALAPPDATA")
+    default = Path(local) / "EvoWiki" / "fastembed" if local else Path.home() / ".cache" / "evowiki" / "fastembed"
+    return os.environ.setdefault("FASTEMBED_CACHE_PATH", str(default))
+
+
+_cache_dir()
 ENV_PROVIDERS = "EVOWIKI_EMBED_PROVIDERS"     # unset / "cpu": CPU; "cuda": GPU, CPU when CUDA fails
 ENV_GPU_MEM_MB = "EVOWIKI_EMBED_GPU_MEM_MB"   # optional cap of the CUDA arena (MB)
 GPU_BATCH = 64                                # faster than fastembed's 256 on the GPU (measured)
@@ -111,6 +123,8 @@ class FastEmbedEmbedder:
             raise ValueError(f"unknown {ENV_PROVIDERS}: {providers!r} (expected 'cuda' or 'cpu')")
         self.id = f"fastembed:{model_name}"
         self._name = model_name
+        self.cache_dir = _cache_dir()
+        self._load_lock = threading.Lock()
         self.on_gpu = providers == "cuda"
         self._gpu_mem_mb = gpu_mem_mb
         self._model = None
@@ -124,14 +138,32 @@ class FastEmbedEmbedder:
         if self._dim is None:
             import fastembed  # optional extra `embed` (or `embed-gpu`: same module)
 
-            spec = next(m for m in fastembed.TextEmbedding.list_supported_models()
-                        if m["model"] == self._name)
-            self._dim = int(spec["dim"])
-            # the vector space is named by the model, not the library: a fastembed upgrade that
-            # keeps the same weights must not orphan every stored vector
-            self._version = f"{self._name}@d{self._dim}"
+            with _MODEL_REGISTRY:
+                if self._dim is not None:
+                    return
+                models = fastembed.TextEmbedding.list_supported_models()
+                spec = next((m for m in models if m["model"] == self._name), None)
+                if spec is None and self._name == DEFAULT_EMBED_MODEL:
+                    from fastembed.common.model_description import ModelSource, PoolingType
+
+                    fastembed.TextEmbedding.add_custom_model(
+                        model=self._name, pooling=PoolingType.MEAN, normalization=True,
+                        sources=ModelSource(hf="Xenova/multilingual-e5-small"), dim=384)
+                    dim = 384
+                elif spec is None:
+                    raise ValueError(f"Unsupported FastEmbed model: {self._name}")
+                else:
+                    dim = int(spec["dim"])
+                self._version = f"{self._name}@d{dim}"
+                self._dim = dim
 
     def _load(self):
+        if self._model is None:
+            with self._load_lock:
+                return self._initialize()
+        return self._model
+
+    def _initialize(self):
         if self._model is None:
             import fastembed
 
@@ -144,7 +176,7 @@ class FastEmbedEmbedder:
                                 self._name, exc)
                     self.on_gpu = False
             if self._model is None:
-                self._model = fastembed.TextEmbedding(model_name=self._name)
+                self._model = fastembed.TextEmbedding(model_name=self._name, cache_dir=self.cache_dir)
         return self._model
 
     def _load_cuda(self, fastembed):
@@ -161,7 +193,7 @@ class FastEmbedEmbedder:
         if self._gpu_mem_mb:
             opts = {"gpu_mem_limit": str(self._gpu_mem_mb * 1024 * 1024),
                     "arena_extend_strategy": "kSameAsRequested"}
-        model = fastembed.TextEmbedding(model_name=self._name,
+        model = fastembed.TextEmbedding(model_name=self._name, cache_dir=self.cache_dir,
                                         providers=[("CUDAExecutionProvider", opts)])
         active = model.model.model.get_providers()
         if "CUDAExecutionProvider" not in active:
@@ -199,6 +231,8 @@ class FastEmbedEmbedder:
         return self._dim
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        if self._name == DEFAULT_EMBED_MODEL:
+            texts = [f"passage: {text}" for text in texts]
         if not self.on_gpu:
             return [[float(x) for x in v] for v in self._load().passage_embed(list(texts))]
         from evowiki import gpu
@@ -207,6 +241,8 @@ class FastEmbedEmbedder:
                     for v in self._load().passage_embed(list(texts), batch_size=GPU_BATCH)]
 
     def embed_query(self, text: str) -> list[float]:
+        if self._name == DEFAULT_EMBED_MODEL:
+            text = f"query: {text}"
         if not self.on_gpu:
             return [float(x) for x in next(iter(self._load().query_embed([text])))]
         from evowiki import gpu
@@ -374,7 +410,8 @@ def embedder_from_env(env: Mapping[str, str] = os.environ) -> Embedder:
             raise ValueError(f"{ENV_GPU_MEM_MB} must be a positive number of MB, not {mem!r}")
         key = (env.get("EVOWIKI_EMBED_MODEL", DEFAULT_EMBED_MODEL),
                env.get(ENV_PROVIDERS) or None, int(mem) if mem else None)
-        if key not in _SHARED:
-            _SHARED[key] = FastEmbedEmbedder(key[0], providers=key[1], gpu_mem_mb=key[2])
-        return _SHARED[key]
+        with _SHARED_LOCK:
+            if key not in _SHARED:
+                _SHARED[key] = FastEmbedEmbedder(key[0], providers=key[1], gpu_mem_mb=key[2])
+            return _SHARED[key]
     raise ValueError(f"unknown EVOWIKI_EMBEDDER: {kind!r} (expected 'fastembed' or 'hash')")

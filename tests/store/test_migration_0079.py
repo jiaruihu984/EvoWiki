@@ -1,4 +1,4 @@
-"""0079_drop_map_known: a stored goal map from before the 「整块已会只按 K 算」 ruling (a node with state
+"""0079_drop_map_known: a stored goal map from before the 「整块已会只按 K 算」 rule (a node with state
 "known" and `known_why` on every node, a GoalMapSaved with action "known") loads after the rewrite:
 the known node is collapsed, `known_why` is gone, the action is "diagnosed"; the cached states are
 dropped."""
@@ -11,8 +11,8 @@ import pytest
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
-from evowiki.content.models import Lang
 from evowiki.goals.regions import GoalMap, MapNode
+from evowiki.schema import Lang
 from evowiki.store.migrate import MIGRATIONS_DIR
 from evowiki.store.users import UserRow, create_user
 from evowiki.wikiapp.events import GoalMapSaved

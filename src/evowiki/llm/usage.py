@@ -1,4 +1,4 @@
-"""Usage accounting contract (plan rev 3.2 §9.4). Every model call — plain JSON calls and the
+"""Usage accounting contract. Every model call — plain JSON calls and the
 assistant's tool-calling turns — reports here, and checks the budget here before it starts.
 
 Lane G implements a persistent meter and wires it into `Gateway.call`; lane F1's tool-calling
@@ -9,17 +9,24 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-PurposeGroup = Literal["page", "assistant", "curator", "diagnostic", "review", "other",
-                      "proactive", "rsi"]
-# The four places a user picks a model and reasoning level for (设置 · 模型): writing pages, answering in
-# the assistant, the background work (materials, diagnosis, review, grouping, the Bot's own calls) and
-# the RSI improver. Every purpose group belongs to exactly one.
-Area = Literal["page", "assistant", "background", "rsi"]
-AREAS: tuple[Area, ...] = ("page", "assistant", "background", "rsi")
+PurposeGroup = Literal[
+    "page", "assistant", "planner", "vision",
+    "curator", "diagnostic", "review", "other", "proactive", "rsi",
+]
+# The six roles a user picks a model and reasoning level for (设置 · 模型): assistant answers,
+# path planning, page writing, image viewing, background work (materials, diagnosis, review,
+# compaction, memory, the Bot's own calls) and the RSI improver. Every purpose group maps to one.
+# Batch-selection contract: `POST /assistant/model` with `area="all"` configures all
+# `NON_VISION_AREAS` (`assistant`, `planner`, `page`, `background`, `rsi`), and also sets
+# `vision` when the selected model supports `vision=true` in `llm.catalog`.
+Area = Literal["assistant", "planner", "page", "vision", "background", "rsi"]
+AREAS: tuple[Area, ...] = ("assistant", "planner", "page", "vision", "background", "rsi")
+NON_VISION_AREAS: tuple[Area, ...] = ("assistant", "planner", "page", "background", "rsi")
+_DIRECT_AREAS = frozenset({"assistant", "planner", "page", "vision", "rsi"})
 
 
 def area_of(group: PurposeGroup) -> Area:
-    return group if group in ("page", "assistant", "rsi") else "background"  # type: ignore[return-value]
+    return group if group in _DIRECT_AREAS else "background"  # type: ignore[return-value]
 
 
 class Account(BaseModel):
@@ -27,7 +34,6 @@ class Account(BaseModel):
 
     user_id: str = Field(min_length=1)
     group: PurposeGroup
-    tier_pin: Literal["fast", "good"] | None = None   # H10 (harness pack); the user's own choice still wins
 
 
 class ModelUnavailableError(ValueError):
@@ -60,7 +66,7 @@ class BudgetExceededError(RuntimeError):
         return f"{head}{self.resets}，也可在设置中调高上限。" if self.resets else f"{head}可在设置中调高上限。"
 
 
-class Usage(BaseModel):
+class BillingUsageRecord(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     provider: str
@@ -71,6 +77,9 @@ class Usage(BaseModel):
     cache_write_tokens: int = Field(default=0, ge=0)    # prompt-cache write (5-minute + 1-hour)
     cost_usd: float | None = None       # None when the price table has no entry
     call_id: str | None = None          # the llm_call it paid for (None: a failed call)
+
+
+Usage = UsageRecord = BillingUsageRecord
 
 
 class UsageMeter(Protocol):

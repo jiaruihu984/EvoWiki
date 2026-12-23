@@ -7,7 +7,7 @@
  * Live Preview (end-block-view.ts), never written to the note file. It builds its DOM once and `update()` only changes
  * what the state changed. The state lives in the controller, per page.
  */
-import { btn, el } from "../../ui/ew";
+import { btn, el, inFlight } from "../../ui/ew";
 import { WIKI_COPY } from "../copy";
 import { FEELS, type Feel, type WikiState } from "../state";
 import { reviewFirstRow, type ReviewFirstChoice } from "../review-first";
@@ -15,10 +15,10 @@ import type { ReviewFirstOut } from "../schema";
 import { endModel, shownState } from "./model";
 import { renderCheckBlock } from "../check-block";
 import { isGoalCheck, isMasteredCheck } from "../goal-checks";
-import { tr } from "../../i18n/index";
+import { tr, onLanguageChange } from "../../i18n/index";
 
 /** What the block calls: WikiController satisfies it. */
-export interface EndSource {
+interface EndSource {
   readonly state: WikiState;
   subscribe(fn: () => void): () => void;
   answerCheck(sid: string, choice: number): unknown;
@@ -73,7 +73,7 @@ export function createEndBlock(pageId: string, hub: EndHub): EndBlock {
     return p;
   });
   chips.append(...pills);
-  const next = btn("", "primary round", () => { void hub.current?.finishPage(pageId); });
+  const next = btn("", "primary round", inFlight(() => hub.current?.finishPage(pageId), () => { update(); }));
   next.classList.add("ew-u-push-right");
   const completed = el("span", "end-completed", "✓");
   completed.setAttribute("role", "status");
@@ -82,10 +82,10 @@ export function createEndBlock(pageId: string, hub: EndHub): EndBlock {
   shelve.onclick = () => { void hub.current?.collapse(); };
   const act = el("div", "act");
   act.append(next);
-  // No hint line and no "saved" line (copy guide §3): this one is only for what went wrong or what could not be done.
+  // No hint line and no "saved" line (copy guide): this one is only for what went wrong or what could not be done.
   const saved = el("div", "hint");
   const checks = el("div", "goal-checks");
-  const startChecks = btn(() => tr("wiki.goal.startChecks"), "primary start-goal-checks", () => { void hub.current?.finishPage(pageId); });
+  const startChecks = btn(() => tr("wiki.goal.startChecks"), "primary start-goal-checks", inFlight(() => hub.current?.finishPage(pageId), () => { update(); }));
   saved.setAttribute("role", "status");
   let hintRow: HTMLElement | null = null;
   let hintFor = "";
@@ -150,5 +150,6 @@ export function mountEndBlock(parent: HTMLElement, pageId: string, hub: EndHub, 
   const block = createEndBlock(pageId, hub);
   parent.insertBefore(block.el, before);
   const unsub = hub.subscribe(() => { block.update(); });
-  return () => { unsub(); block.el.remove(); };
+  const offLanguage = onLanguageChange(() => { block.update(); });
+  return () => { unsub(); offLanguage(); block.el.remove(); };
 }

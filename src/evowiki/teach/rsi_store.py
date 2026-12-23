@@ -1,4 +1,4 @@
-"""RSI persistence surface (architecture spec §7.5–7.6): Policy Registry rows, patches, Patch Memory,
+"""RSI persistence surface: Policy Registry rows, patches, Patch Memory,
 cycle log and per-user settings. `RsiStore` is the protocol; `MemoryRsiStore` is the dict-backed
 implementation used by tests and dev mode. `SpecStore` is R1's teaching-spec store protocol;
 `MemorySpecStore` stands in for it until R1 merges."""
@@ -33,7 +33,7 @@ class MemoryRecord:
 
     user_id: str
     entry: PatchMemoryEntry
-    direction: int                               # +1 / -1 / 0 (track B)
+    direction: int                               # +1 / -1 / 0
     from_value: float | None
     to_value: float | None
     counts_at: datetime                          # when entry.online_* were last decayed

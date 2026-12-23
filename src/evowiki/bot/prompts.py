@@ -1,15 +1,17 @@
-"""Per-user prompt guidance (plan 2026-10-21 参数 redesign, D1 / D3): the user's own wording for a
+"""Per-user prompt guidance (参数 redesign, D1 / D3): the user's own wording for a
 model step's guidance span (contracts/prompt_steps.py). Every change also writes an already-executed
 ledger row (kind `prompt_override`, scope `teaching_params`), so it shows in 最近改了什么 under
 讲解习惯 and is undone there (`bot.executors.PromptOverrideExecutor`). The gateway reads them
 through the user's harness pack (`store.harness.pack_reader`)."""
 
+import re
 from collections.abc import Callable
 from datetime import datetime
 
 from evowiki.actions.ledger import ActionLedger
 from evowiki.contracts.prompt_steps import STEP_BY_KEY, Step
 from evowiki.store import prompts as store
+from evowiki.teach import understand_format
 
 KIND = "prompt_override"
 SCOPE = "teaching_params"
@@ -21,7 +23,14 @@ EMPTY = "写法不能为空。"
 TOO_LONG = f"写法过长，最多 {MAX_CHARS} 字。"
 MARKERS = "写法中不能包含 ⟦ 或 ⟧。"
 FORMAT = "此处仅填写执行方式；输出格式固定，不可在此修改。"
-_FORMAT_WORDS = ("json", "字段", "输出格式", "格式要求", "output format", "every field", "each field")
+# Wording that tries to change the output format. A bare "JSON" / "字段" is a legitimate domain
+# term (a lesson on JSON, a database 字段) and passes; asking for JSON output or naming the fields
+# of the answer does not.
+_FORMAT_RE = re.compile(
+    r"输出格式|格式要求|返回格式|output format|response format|every field|each field|all fields"
+    r"|(输出|返回|回复|改成|改为|换成|以|用)\s*json|json\s*(格式|输出|schema)"
+    r"|(output|return|respond|reply|answer)\s+(in|as|with)\s+json|json\s+(format|output|schema)"
+    r"|(每个|所有|每一个|全部)字段|字段名")
 
 
 class PromptInvalid(ValueError):
@@ -45,7 +54,7 @@ def step(key: str) -> Step:
 
 
 def validate(text: str, *, key: str = "") -> str:
-    """The text to store (stripped), or PromptInvalid with the plain reason (plan D1)."""
+    """The text to store (stripped), or PromptInvalid with the plain reason."""
     t = text.strip()
     if not t and key != "language_style":
         raise PromptInvalid(EMPTY)
@@ -53,8 +62,10 @@ def validate(text: str, *, key: str = "") -> str:
         raise PromptInvalid(TOO_LONG)
     if "⟦" in t or "⟧" in t:
         raise PromptInvalid(MARKERS)
+    if key == "understand" and understand_format.is_incompatible(t):
+        raise PromptInvalid(FORMAT)
     low = t.lower()
-    if any(w in low for w in _FORMAT_WORDS):
+    if _FORMAT_RE.search(low):
         raise PromptInvalid(FORMAT)
     return t
 
@@ -76,8 +87,9 @@ def change(pool, ledger: ActionLedger, user_id: str, key: str, text: str | None,
     with pool.connection() as conn, conn.transaction():
         store.lock_step(conn, user_id, s.key)
         before = store.get_override(conn, user_id, s.key)
-        if before == new:
-            return before
+        before_rendered = store.render_override(s.key, before)
+        if before_rendered == new:
+            return before_rendered
         store.set_override(conn, user_id, s.key, new, now)
         ledger.record_in(conn, user_id, kind=KIND, scope=SCOPE, source=SOURCE,
                          summary=summary(s.name, new), why=WHY,

@@ -1,4 +1,4 @@
-"""agent.skills (stage 3 T2): the Skill files, their load-time checks, versions, the two tools and
+"""agent.skills: the Skill files, their load-time checks, versions, the two tools and
 `activate`. No model, no database."""
 
 from pathlib import Path
@@ -129,7 +129,7 @@ def test_the_assistant_library_loads_and_every_assistant_tool_has_a_home():
     homes = {*CORE, *lib.all_tools(), UNDO}
     assert set(TOOLS["assistant"]) <= homes
     assert lib.keys() == ("remember", "plan-goal", "assess", "edit-wiki", "interact", "sources",
-                          "settings", "conflicts")
+                          "settings")
 
 
 def test_load_skill_after_read_ref_still_gives_the_rules(tmp_path):

@@ -48,11 +48,6 @@ class MemoryLedger:
                 if r.user_id == user_id and (status is None or r.status == status)]
         return rows[:limit]
 
-    def waiting_facts(self, user_id: str, section: str) -> list[ActionRow]:
-        return [r for r in reversed(self.rows.values()) if r.user_id == user_id
-                and r.status == "proposed" and r.kind == "profile_fact"
-                and r.content["section"] == section]
-
     def record(self, user_id: str, **kw: Any) -> None:
         kw.pop("wiki_event_ids", None)
         kw.pop("undo", None)

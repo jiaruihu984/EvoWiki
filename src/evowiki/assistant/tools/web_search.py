@@ -5,10 +5,12 @@ TAVILY_API_KEY); an unset key is an explicit error, never a silent empty result.
 import http.client
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -55,8 +57,16 @@ def clean_hit(hit: object) -> SearchHit | None:
     snippet are whitespace-collapsed and clipped. Applied to every provider's output."""
     if not isinstance(hit, SearchHit):
         return None
-    title, url = " ".join(hit.title.split()), hit.url.strip()
+    title = " ".join(hit.title.split())
+    url = hit.url.replace("\r", "").replace("\n", "").strip()
     if not title or not url.startswith(("http://", "https://")) or len(url) > URL_CHARS:
+        return None
+    if not url.isprintable() or " " in url:
+        return None
+    try:
+        if not urlsplit(url).hostname:
+            return None
+    except ValueError:
         return None
     return SearchHit(title=clip(title, TITLE_CHARS), url=url,
                      snippet=clip(" ".join(hit.snippet.split()), HIT_SNIPPET_CHARS))
@@ -82,10 +92,24 @@ def _urllib_post(url: str, headers: dict[str, str], body: dict[str, Any],
                                  method="POST")
     try:
         with _build_opener().open(req, timeout=timeout) as resp:
-            return json.loads(resp.read(_MAX_RESPONSE_BYTES).decode("utf-8"))
+            deadline = time.monotonic() + timeout * 3
+            data = bytearray()
+            while True:
+                chunk = resp.read1(min(65536, _MAX_RESPONSE_BYTES + 1 - len(data)))
+                if time.monotonic() > deadline:
+                    raise SearchError("搜索服务响应超时")
+                if not chunk:
+                    break
+                data.extend(chunk)
+                if len(data) > _MAX_RESPONSE_BYTES:
+                    raise SearchError("搜索服务响应过大")
+            return json.loads(data.decode("utf-8"))
     except urllib.error.HTTPError as e:
+        e.close()
         raise SearchError(f"搜索服务返回 HTTP {e.code}") from None
-    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+    except TimeoutError:
+        raise SearchError("搜索服务响应超时") from None
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
         raise SearchError(f"连不上搜索服务：{type(e).__name__}") from None
     except ValueError:
         raise SearchError("搜索服务返回的不是 JSON") from None

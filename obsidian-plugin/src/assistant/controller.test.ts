@@ -14,11 +14,11 @@ const ROW0 = { done: "", group: "", groupLabel: "", items: [], refs: [] };
 
 const PAGE: Target = { kind: "page", pageId: "page_pca", title: "主成分分析" };
 const NOTE: Target = { kind: "note", path: "ML/PCA.md", conceptId: "pca", title: "PCA" };
-const JERRY: Identity = { server: "http://127.0.0.1:8000", user: "jerry" };
+const ROBIN: Identity = { server: "http://127.0.0.1:8000", user: "robin" };
 const EMPTY = { createSession: [], sendMessage: [], decide: [], getSession: [], listSessions: [] };
 const connectionRefused = () => new OfflineError({ code: "ECONNREFUSED", syscall: "connect" });
 
-function rig(stored: Record<string, string> = {}, start: Identity = JERRY, pageEdited?: (pageId: string, applied: string[]) => void) {
+function rig(stored: Record<string, string> = {}, start: Identity = ROBIN, pageEdited?: (pageId: string, applied: string[]) => void) {
   const api = new FakeAssistantApi(); const mem = { ...stored };
   const writes: [string, string | null][] = [];
   const store: AssistantSessionStore = {
@@ -33,7 +33,7 @@ function rig(stored: Record<string, string> = {}, start: Identity = JERRY, pageE
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 const RESTORED: SessionOut = {
-  gone_sources: [], session_id: "ses_old", page_id: null, recap: { understood: ["方差"], unclear: [], edits: [] },
+  gone_sources: [], visuals: [], session_id: "ses_old", page_id: null, recap: { understood: ["方差"], unclear: [], edits: [] },
   messages: [
     { message_id: "m1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "为什么最大方差", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
     { message_id: "m2", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "因为信息多", sources: [{ title: "主成分分析", page_id: "page_pca", url: null, segment_id: null, source_id: null, source_page: null }], proposals: ["pr_a", "pr_b"], actions: [], selection: null, tools: [], attachments: [], rating: null },
@@ -43,7 +43,7 @@ const RESTORED: SessionOut = {
 
 describe("1. configuration", () => {
   it("is not configured without a server or a user, and send is then a no-op", async () => {
-    for (const id of [{ server: "", user: "jerry" }, { server: "http://x", user: "" }]) {
+    for (const id of [{ server: "", user: "robin" }, { server: "http://x", user: "" }]) {
       const { api, ctl } = rig({}, id);
       ctl.show(NOTE); ctl.setDraft("q");
       expect(ctl.state.configured).toBe(false);
@@ -73,7 +73,7 @@ describe("2. conversations per target and identity", () => {
     const { ctl, who } = rig();
     ctl.show(NOTE); ctl.setDraft("q"); await ctl.send();
     const first = ctl.state.conv!;
-    who.id = { server: JERRY.server, user: "alice" };
+    who.id = { server: ROBIN.server, user: "alice" };
     ctl.show(NOTE);
     expect(ctl.state.conv).not.toBe(first);
     expect(ctl.state.conv?.turns).toEqual([]);
@@ -94,7 +94,7 @@ describe("2. conversations per target and identity", () => {
     expect(ctl.state.conv?.turns).toHaveLength(1);           // the same free conversation: chat always works
   });
   it("no note, with a stored free session (after a plugin reload): that conversation is read and shown", async () => {
-    const free = sessionKey(JERRY, { kind: "free" });
+    const free = sessionKey(ROBIN, { kind: "free" });
     const { api, ctl } = rig({ [free]: "ses_free" });
     api.sessionOuts.set("ses_free", RESTORED);
     expect(ctl.state.conv?.target).toEqual({ kind: "free" });   // the panel drew before any note was shown
@@ -106,7 +106,7 @@ describe("2. conversations per target and identity", () => {
 });
 
 describe("3. restore", () => {
-  const key = sessionKey(JERRY, NOTE);
+  const key = sessionKey(ROBIN, NOTE);
   it("a stored id issues exactly one getSession and builds turns from messages", async () => {
     const { api, ctl } = rig({ [key]: "ses_old" });
     api.sessionOuts.set("ses_old", RESTORED);
@@ -188,6 +188,60 @@ describe("3. restore", () => {
     await flush();
     expect(mem[key]).toBe("ses_newer");
     expect(ctl.state.conv?.restore).toBe("gone");
+  });
+  describe("a read that returns after the conversation was replaced is discarded (restoreConv's stale guard)", () => {
+    /** getSession held open until `release`, answering `out` (or throwing it). */
+    function held(api: FakeAssistantApi, out: SessionOut | { throws: unknown }) {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => { release = r; });
+      api.getSession = async (sid: string) => { api.calls.getSession.push(sid); await gate; if ("throws" in out) throw out.throws; return structuredClone(out); };
+      return release;
+    }
+    it("the learner's account changed meanwhile: the old account's turns do not land, and a gone answer clears no stored id", async () => {
+      for (const reply of [RESTORED, { throws: new ApiError(404, "gone") }]) {
+        const { api, mem, who, ctl } = rig({ [key]: "ses_old" });
+        const release = held(api, reply);
+        ctl.show(NOTE);
+        const old = ctl.state.conv!;
+        expect(old.restore).toBe("loading");
+        who.id = { server: ROBIN.server, user: "other" };
+        ctl.show(NOTE);
+        const next = ctl.state.conv!;
+        expect(next).not.toBe(old);
+        release(); await flush();
+        expect(old.turns).toEqual([]);
+        expect(old.restore).toBe("loading");           // never marked read, never marked gone
+        expect(next).toMatchObject({ turns: [], sessionId: null });
+        expect(mem).toEqual({ [key]: "ses_old" });
+      }
+    });
+    it("a conversation cleared while it was read (a new message starts it anew) gets nothing from the late read", async () => {
+      const { api, ctl } = rig({ [key]: "ses_old" });
+      const release = held(api, RESTORED);
+      ctl.show(NOTE);
+      const c = ctl.state.conv!;
+      c.sessionId = null;                              // clear(): the session id is dropped
+      release(); await flush();
+      expect(c.turns).toEqual([]);
+      expect(c.recap).toBeNull();
+    });
+    it("a controller disposed meanwhile applies nothing", async () => {
+      const { api, ctl } = rig({ [key]: "ses_old" });
+      const release = held(api, RESTORED);
+      ctl.show(NOTE);
+      const c = ctl.state.conv!;
+      ctl.dispose();
+      release(); await flush();
+      expect(c.turns).toEqual([]);
+    });
+    it("control: the same read, undisturbed, does land", async () => {
+      const { api, ctl } = rig({ [key]: "ses_old" });
+      const release = held(api, RESTORED);
+      ctl.show(NOTE);
+      release(); await flush();
+      expect(ctl.state.conv).toMatchObject({ restore: "none" });
+      expect(ctl.state.conv!.turns).toHaveLength(2);
+    });
   });
   it("other errors → failed; reload re-runs one GET", async () => {
     const { api, ctl } = rig({ [key]: "ses_old" });
@@ -272,7 +326,7 @@ describe("4. the selection is sent only when the user clicks 问", () => {
     expect(ctl.state.focusTick).toBe(before + 1);
   });
   it("a quote on a conversation still being read back stays on it: the read lands, the quote is kept", async () => {
-    const { api, ctl } = rig({ [sessionKey(JERRY, NOTE)]: "ses_old" });
+    const { api, ctl } = rig({ [sessionKey(ROBIN, NOTE)]: "ses_old" });
     api.sessionOuts.set("ses_old", RESTORED);
     ctl.show(NOTE);
     ctl.attachQuote(NOTE, { text: "一段", heading: null });
@@ -303,7 +357,7 @@ describe("5. send", () => {
     await ctl.send();
     expect(api.calls.createSession).toEqual([{ note_concept_id: "pca" }]);
     expect(api.calls.sendMessage[0]!.body).toEqual({ message_id: expect.any(String), text: "什么意思", selection: { kind: "text", text: "一段", heading: "推导" } });
-    expect(mem).toEqual({ [sessionKey(JERRY, NOTE)]: "ses_fake_1" });
+    expect(mem).toEqual({ [sessionKey(ROBIN, NOTE)]: "ses_fake_1" });
     const c = ctl.state.conv!;
     expect(c).toMatchObject({ draft: "", quote: null, busy: false, sessionId: "ses_fake_1" });
     expect(c.turns[0]).toMatchObject({ question: "什么意思", status: "done", quote: { text: "一段", heading: "推导" } });
@@ -359,7 +413,7 @@ describe("5. send", () => {
     (ctl as unknown as { deps: { handEditFirst: () => Promise<boolean> } }).deps.handEditFirst = () => synced;
     ctl.show(PAGE); ctl.setDraft("old account's question");
     const sent = ctl.send();
-    who.id = { ...JERRY, user: "next" };
+    who.id = { ...ROBIN, user: "next" };
     ctl.identityChanged();
     finish(true);
     await sent;
@@ -437,7 +491,7 @@ describe("7. errors", () => {
     const t = ctl.state.conv!.turns[1]!;
     expect(t.error).toEqual({ kind: "busy" });
     expect(ctl.state.conv?.sessionId).toBe("ses_fake_1");
-    expect(mem).toEqual({ [sessionKey(JERRY, NOTE)]: "ses_fake_1" });
+    expect(mem).toEqual({ [sessionKey(ROBIN, NOTE)]: "ses_fake_1" });
     await ctl.retry(t.id);
     expect(api.calls.createSession).toHaveLength(1);
     expect(api.calls.sendMessage).toHaveLength(3);
@@ -469,12 +523,12 @@ describe("7. errors", () => {
     await ctl.retry(t.id);
     expect(api.calls.createSession).toHaveLength(2);
     expect(api.calls.sendMessage).toHaveLength(3);
-    expect(mem).toEqual({ [sessionKey(JERRY, NOTE)]: "ses_fake_2" });
+    expect(mem).toEqual({ [sessionKey(ROBIN, NOTE)]: "ses_fake_2" });
   });
   it("session gone does not clear a stored id that was replaced meanwhile", async () => {
     const { api, mem, ctl } = rig();
     ctl.show(NOTE); ctl.setDraft("q"); await ctl.send();
-    const key = sessionKey(JERRY, NOTE);
+    const key = sessionKey(ROBIN, NOTE);
     mem[key] = "ses_other_window";
     api.messageReplies.push({ throws: new ApiError(404, "ended") });
     ctl.setDraft("q2"); await ctl.send();
@@ -620,7 +674,7 @@ describe("9. proposal clicks", () => {
   });
   it("an undo the chat ran calls pageEdited for the row's page: the open note follows", async () => {
     const edited: string[] = [];
-    const { api, ctl } = rig({}, JERRY, (p) => { edited.push(p); });
+    const { api, ctl } = rig({}, ROBIN, (p) => { edited.push(p); });
     api.messageReplies.push({ events: [
       { type: "action", goal_title: null, replaces: "", page_id: "page_pca", content_hash: "v1", action_id: "a1", kind: "assistant_edit", title: "改了一段", status: "undone", confirm: false, can_undo: false, items: [] },
       { type: "done", message_id: "m1", tool_calls: 1, llm_calls: 1 },
@@ -630,7 +684,7 @@ describe("9. proposal clicks", () => {
   });
   it("撤销 on an accepted card undoes its ledger row, the note follows; refused, the card says why and stays accepted", async () => {
     const edited: string[] = [];
-    const { api, ctl } = rig({}, JERRY, (p) => { edited.push(p); });
+    const { api, ctl } = rig({}, ROBIN, (p) => { edited.push(p); });
     ctl.show(PAGE); ctl.setDraft("q"); await ctl.send();
     const turn = ctl.state.conv!.turns[0]!;
     await ctl.decide(turn.id, "pr_fake_1", "accept");
@@ -656,7 +710,7 @@ describe("9. proposal clicks", () => {
   });
   it("accepted calls pageEdited once with the draft's page and the applied sections", async () => {
     const edited: [string, string[]][] = [];
-    const { api, ctl } = rig({}, JERRY, (p, a) => { edited.push([p, a]); });
+    const { api, ctl } = rig({}, ROBIN, (p, a) => { edited.push([p, a]); });
     ctl.show(PAGE); ctl.setDraft("q"); await ctl.send();
     const turn = ctl.state.conv!.turns[0]!;
     api.decisionReplies.push({ proposal_id: "pr_fake_1", status: "accepted", applied: ["s2", "s9"], detail: "", action_id: "", can_undo: false });
@@ -672,7 +726,7 @@ describe("9. proposal clicks", () => {
     ["error", { throws: new OfflineError() }],
   ] as const)("%s never calls pageEdited", async (_n, reply) => {
     const edited: unknown[] = [];
-    const { api, ctl } = rig({}, JERRY, (...a) => { edited.push(a); });
+    const { api, ctl } = rig({}, ROBIN, (...a) => { edited.push(a); });
     ctl.show(PAGE); ctl.setDraft("q"); await ctl.send();
     api.decisionReplies.push(reply);
     await ctl.decide(ctl.state.conv!.turns[0]!.id, "pr_fake_1", "accept");
@@ -680,7 +734,7 @@ describe("9. proposal clicks", () => {
   });
   it("a throwing pageEdited hook does not break the card", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { ctl } = rig({}, JERRY, () => { throw new Error("sync broke"); });
+    const { ctl } = rig({}, ROBIN, () => { throw new Error("sync broke"); });
     ctl.show(PAGE); ctl.setDraft("q"); await ctl.send();
     const turn = ctl.state.conv!.turns[0]!;
     await ctl.decide(turn.id, "pr_fake_1", "accept");
@@ -757,7 +811,7 @@ describe("10. new session", () => {
     expect(Object.values(mem)).toEqual(["ses_fake_2"]);       // the shown conversation's session is the stored one
   });
   it("every message names the open page, in any conversation (a new one, one read back from 历史对话)", async () => {
-    // user report 2026-10-28: a free chat from 历史对话 sent no page, so 「这页没有组件」 could not be read
+    // a free chat from 历史对话 sent no page, so 「这页没有组件」 could not be read
     const { api, ctl } = rig();
     ctl.show(NOTE); ctl.setDraft("先问一个"); await ctl.send();          // a concept note: no page open
     const old = ctl.state.conv!.sessionId!;
@@ -816,17 +870,17 @@ describe("12. store writes use the key captured when the operation started", () 
   it("an identity change during createSession stores under the old key", async () => {
     const { api, mem, who, ctl } = rig();
     const create = api.createSession.bind(api);
-    api.createSession = (body) => { who.id = { server: JERRY.server, user: "alice" }; return create(body); };
+    api.createSession = (body) => { who.id = { server: ROBIN.server, user: "alice" }; return create(body); };
     ctl.show(NOTE); ctl.setDraft("q"); await ctl.send();
-    expect(mem).toEqual({ [sessionKey(JERRY, NOTE)]: "ses_fake_1" });
+    expect(mem).toEqual({ [sessionKey(ROBIN, NOTE)]: "ses_fake_1" });
   });
   it("an identity change mid-stream clears under the old key on session_gone", async () => {
     const { api, mem, who, ctl } = rig();
     ctl.show(NOTE); ctl.setDraft("q"); await ctl.send();
-    const aliceKey = sessionKey({ server: JERRY.server, user: "alice" }, NOTE);
+    const aliceKey = sessionKey({ server: ROBIN.server, user: "alice" }, NOTE);
     mem[aliceKey] = "ses_fake_1";
     const send = api.sendMessage.bind(api);
-    api.sendMessage = (sid, body, onEvent, signal) => { who.id = { server: JERRY.server, user: "alice" }; return send(sid, body, onEvent, signal); };
+    api.sendMessage = (sid, body, onEvent, signal) => { who.id = { server: ROBIN.server, user: "alice" }; return send(sid, body, onEvent, signal); };
     api.messageReplies.push({ throws: new ApiError(404, "ended") });
     ctl.setDraft("q2"); await ctl.send();
     expect(mem).toEqual({ [aliceKey]: "ses_fake_1" });
@@ -834,8 +888,8 @@ describe("12. store writes use the key captured when the operation started", () 
 });
 
 describe("recency: a stored session in use moves to most recent (local write only)", () => {
-  const key = sessionKey(JERRY, NOTE);
-  const other = sessionKey(JERRY, PAGE);
+  const key = sessionKey(ROBIN, NOTE);
+  const other = sessionKey(ROBIN, PAGE);
   it("restoring a stored session re-appends its key, with no extra API call", async () => {
     const { api, mem, writes, ctl } = rig({ [key]: "ses_old", [other]: "ses_page" });
     api.sessionOuts.set("ses_old", RESTORED);
@@ -880,7 +934,7 @@ describe("recency: a stored session in use moves to most recent (local write onl
     ctl.show(NOTE); ctl.setDraft("q"); await ctl.send();
     mem[other] = "ses_page";
     const send = api.sendMessage.bind(api);
-    api.sendMessage = (sid, body, onEvent, signal) => { who.id = { server: JERRY.server, user: "alice" }; return send(sid, body, onEvent, signal); };
+    api.sendMessage = (sid, body, onEvent, signal) => { who.id = { server: ROBIN.server, user: "alice" }; return send(sid, body, onEvent, signal); };
     ctl.setDraft("q2"); await ctl.send();
     expect(Object.keys(mem)).toEqual([other, key]);
   });
@@ -888,16 +942,16 @@ describe("recency: a stored session in use moves to most recent (local write onl
 
 describe("13. identity change", () => {
   it("re-shows the active note under the new identity: configured, a conversation, a notify", async () => {
-    const { api, ctl, who } = rig({ [sessionKey(JERRY, NOTE)]: "ses_old" }, { server: "", user: "" });
+    const { api, ctl, who } = rig({ [sessionKey(ROBIN, NOTE)]: "ses_old" }, { server: "", user: "" });
     ctl.show(NOTE);
     expect(ctl.state.configured).toBe(false);
     let notified = 0; ctl.subscribe(() => { notified++; });
-    who.id = JERRY;
+    who.id = ROBIN;
     expect(ctl.state.conv).toBeNull(); // the old map has no entry under the new key yet
     api.sessionOuts.set("ses_old", RESTORED);
     ctl.identityChanged();
     expect(ctl.state.configured).toBe(true);
-    expect(ctl.state.conv?.key).toBe(sessionKey(JERRY, NOTE));
+    expect(ctl.state.conv?.key).toBe(sessionKey(ROBIN, NOTE));
     expect(notified).toBeGreaterThan(0);
     await flush();
     expect(api.calls.getSession).toEqual(["ses_old"]); // the one allowed restore read
@@ -922,7 +976,7 @@ describe("14. a failing session store never freezes a conversation", () => {
       get: (k) => stored[k] ?? null,
       set: () => Promise.reject(new Error("disk full")),
     };
-    const ctl = new AssistantController({ api, store, identity: () => JERRY, newId: () => `t${++n}` });
+    const ctl = new AssistantController({ api, store, identity: () => ROBIN, newId: () => `t${++n}` });
     return { api, ctl };
   }
   it("send completes and busy is reset when saving the new session id fails; the session is kept for the turn", async () => {
@@ -934,7 +988,7 @@ describe("14. a failing session store never freezes a conversation", () => {
     expect(api.calls.sendMessage).toHaveLength(1);
   });
   it("send completes when touching a stored session fails", async () => {
-    const { api, ctl } = failing({ [sessionKey(JERRY, NOTE)]: "ses_old" });
+    const { api, ctl } = failing({ [sessionKey(ROBIN, NOTE)]: "ses_old" });
     api.sessionOuts.set("ses_old", RESTORED);
     ctl.show(NOTE); await flush();
     expect(ctl.state.conv!.restore).toBe("none");
@@ -943,7 +997,7 @@ describe("14. a failing session store never freezes a conversation", () => {
     expect(ctl.state.conv!.busy).toBe(false);
   });
   it("session gone on send still fails the turn and resets busy when forgetting fails", async () => {
-    const { api, ctl } = failing({ [sessionKey(JERRY, NOTE)]: "ses_old" });
+    const { api, ctl } = failing({ [sessionKey(ROBIN, NOTE)]: "ses_old" });
     api.sessionOuts.set("ses_old", RESTORED);
     ctl.show(NOTE); await flush();
     api.messageReplies.push({ throws: new ApiError(404, "ended") });
@@ -952,12 +1006,12 @@ describe("14. a failing session store never freezes a conversation", () => {
     expect(ctl.state.conv!.busy).toBe(false);
   });
   it("a restore that finds the session gone ends \"gone\" even when forgetting fails", async () => {
-    const { ctl } = failing({ [sessionKey(JERRY, NOTE)]: "ses_missing" });
+    const { ctl } = failing({ [sessionKey(ROBIN, NOTE)]: "ses_missing" });
     ctl.show(NOTE); await flush(); await flush();
     expect(ctl.state.conv!.restore).toBe("gone");
   });
   it("newSession clears the conversation even when the store write fails", async () => {
-    const { api, ctl } = failing({ [sessionKey(JERRY, NOTE)]: "ses_old" });
+    const { api, ctl } = failing({ [sessionKey(ROBIN, NOTE)]: "ses_old" });
     api.sessionOuts.set("ses_old", RESTORED);
     ctl.show(NOTE); await flush();
     expect(ctl.state.conv!.turns).toHaveLength(2);
@@ -971,7 +1025,7 @@ const ROW = (id: string, title: string, over: Partial<SessionSummaryOut> = {}): 
   created_at: "2026-10-14T01:00:00Z", last_activity_at: "2026-10-14T02:00:00Z", message_count: 2, ...over });
 
 describe("11. history (历史对话)", () => {
-  const key = sessionKey(JERRY, NOTE);
+  const key = sessionKey(ROBIN, NOTE);
   it("opening reads the list once (loading first), closing does not read", async () => {
     const { api, ctl } = rig();
     api.sessionList = [ROW("a", "特征值")];
@@ -1120,7 +1174,7 @@ describe("15. sendText (a page chip)", () => {
   });
 });
 
-// ---------------------------------------------------------------- chat attachments (materials phase 2, T8)
+// ---------------------------------------------------------------- chat attachments
 
 /** A scripted AttachmentPort: uploads answer from `replies` (default: a reading source); follows stay open until fed. */
 class FakePort implements AttachmentPort {
@@ -1154,7 +1208,7 @@ function attachRig(stored: Record<string, string> = {}, outs: SessionOut[] = [])
   let n = 0;
   const ctl = new AssistantController({
     api: r.api, store: { get: (k) => r.mem[k] ?? null, set: (k, v) => { delete r.mem[k]; if (v) r.mem[k] = v; return Promise.resolve(); } },
-    identity: () => JERRY, newId: () => `a${++n}`, attachments: port,
+    identity: () => ROBIN, newId: () => `a${++n}`, attachments: port,
   });
   ctl.show(PAGE);
   return { ...r, ctl, port, conv: () => ctl.state.conv! };
@@ -1217,8 +1271,8 @@ describe("12. chat attachments", () => {
   });
 
   it("attachments alone can be sent (empty text); a stored session is reused without a create", async () => {
-    const { ctl, api, port } = attachRig({ [sessionKey(JERRY, PAGE)]: "ses_old" },
-      [{ gone_sources: [], session_id: "ses_old", page_id: "page_pca", messages: [], recap: null, decisions: [], proposals: [], actions: [] }]);
+    const { ctl, api, port } = attachRig({ [sessionKey(ROBIN, PAGE)]: "ses_old" },
+      [{ gone_sources: [], visuals: [], session_id: "ses_old", page_id: "page_pca", messages: [], recap: null, decisions: [], proposals: [], actions: [] }]);
     await flush();
     port.replies = [srcOut({ status: "ready", progress: null })];
     await ctl.addFiles([file()]);
@@ -1378,7 +1432,7 @@ describe("12. chat attachments", () => {
     await ctl.send();
     expect(conv().turns[0]!.attachments[0]).toMatchObject({ expiresAt: "2026-11-20T00:00:00Z", pages: 3 });
 
-    const b = attachRig({ [sessionKey(JERRY, PAGE)]: "ses_r" }, [{ gone_sources: [], session_id: "ses_r", page_id: "page_pca", recap: null, decisions: [], proposals: [],
+    const b = attachRig({ [sessionKey(ROBIN, PAGE)]: "ses_r" }, [{ gone_sources: [], visuals: [], session_id: "ses_r", page_id: "page_pca", recap: null, decisions: [], proposals: [],
       actions: [], messages: [
       { message_id: "u1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "", attachments: [{ ...A, deleted: true, expires_at: null }], sources: [], proposals: [], actions: [], selection: null, tools: [], rating: null },
       { message_id: "a1", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "这是讲义", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null }] }]);
@@ -1438,12 +1492,12 @@ describe("12. chat attachments", () => {
   it("a switched server / user drops an upload in flight: no upload goes out under the new identity", async () => {
     const r = rig();
     const port = new FakePort();
-    const who = { id: JERRY };
+    const who = { id: ROBIN };
     const ctl = new AssistantController({ api: r.api, store: { get: () => null, set: () => Promise.resolve() },
       identity: () => who.id, newId: () => "x", attachments: port });
     ctl.show(PAGE);
     const adding = ctl.addFiles([file()]);
-    who.id = { server: JERRY.server, user: "alice" };
+    who.id = { server: ROBIN.server, user: "alice" };
     await adding;
     expect(port.uploads).toEqual([]);
   });
@@ -1486,7 +1540,7 @@ describe("12. chat attachments", () => {
 
 describe("action cards in a stored session (replay with the live ledger status)", () => {
   const STORED: SessionOut = {
-    gone_sources: [], session_id: "ses_cards", page_id: "page_pca",
+    gone_sources: [], visuals: [], session_id: "ses_cards", page_id: "page_pca",
     messages: [
       { message_id: "m1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "拆一下", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
       { message_id: "m2", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "拆好了草稿", actions: ["a1"], sources: [], proposals: [], selection: null, tools: [], attachments: [], rating: null },
@@ -1499,7 +1553,7 @@ describe("action cards in a stored session (replay with the live ledger status)"
       items: [{ key: "k1", title: "甲", page_id: "pg1", covers: null, n: null, level: null }, { key: "k2", title: "乙", page_id: "pg2", covers: null, n: null, level: null }] }], recap: null, decisions: [], proposals: [],
   };
   const restored = async () => {
-    const r = rig({ [sessionKey(JERRY, PAGE)]: "ses_cards" });
+    const r = rig({ [sessionKey(ROBIN, PAGE)]: "ses_cards" });
     r.api.sessionOuts.set("ses_cards", STORED);
     r.ctl.show(PAGE); await flush();
     return r;
@@ -1526,7 +1580,7 @@ describe("action cards in a stored session (replay with the live ledger status)"
       const api = new FakeAssistantApi();
       api.sessionOuts.set("ses_cards", STORED);
       const watcher = new (class extends WritesClock { override snapshot(): WritesSnapshot | null { return snap; } })();
-      const ctl = new AssistantController({ api, store: { get: () => "ses_cards", set: () => Promise.resolve() }, identity: () => JERRY,
+      const ctl = new AssistantController({ api, store: { get: () => "ses_cards", set: () => Promise.resolve() }, identity: () => ROBIN,
         newId: () => "t", writes: watcher });
       ctl.show(PAGE); await flush(); await flush();
       const asked = api.actionCalls.filter((c) => c.op === "writes").length;
@@ -1553,7 +1607,7 @@ describe("action cards in a stored session (replay with the live ledger status)"
   });
 
   it("an unknown card id in a message is skipped, not guessed", async () => {
-    const r = rig({ [sessionKey(JERRY, PAGE)]: "ses_cards" });
+    const r = rig({ [sessionKey(ROBIN, PAGE)]: "ses_cards" });
     r.api.sessionOuts.set("ses_cards", { ...STORED, actions: [] });
     r.ctl.show(PAGE); await flush();
     expect(r.ctl.state.conv!.turns.flatMap((t) => t.actions)).toEqual([]);
@@ -1577,7 +1631,7 @@ describe("action cards in a stored session (replay with the live ledger status)"
     const api = new FakeAssistantApi();
     api.sessionOuts.set("ses_cards", STORED);
     const hook = vi.fn();
-    const ctl = new AssistantController({ api, store: { get: () => "ses_cards", set: () => Promise.resolve() }, identity: () => JERRY, newId: () => "t", ledgerChanged: hook });
+    const ctl = new AssistantController({ api, store: { get: () => "ses_cards", set: () => Promise.resolve() }, identity: () => ROBIN, newId: () => "t", ledgerChanged: hook });
     ctl.show(PAGE); await flush();
     await ctl.undoAction("a1");
     expect(hook).toHaveBeenCalledTimes(1);
@@ -1587,7 +1641,7 @@ describe("action cards in a stored session (replay with the live ledger status)"
   it("the ledger hook runs when a turn's tool writes a ledger row (参数 lists the same row, 待确认)", async () => {
     const api = new FakeAssistantApi();
     const hook = vi.fn();
-    const ctl = new AssistantController({ api, store: { get: () => null, set: () => Promise.resolve() }, identity: () => JERRY, newId: () => "t", ledgerChanged: hook });
+    const ctl = new AssistantController({ api, store: { get: () => null, set: () => Promise.resolve() }, identity: () => ROBIN, newId: () => "t", ledgerChanged: hook });
     ctl.show(PAGE); await flush();
     api.messageReplies.push({ events: [
       { type: "text_delta", text: "拆成两页。", at: null },
@@ -1606,7 +1660,7 @@ describe("action cards in a stored session (replay with the live ledger status)"
 
 describe("the conversation without a page made before any show (a plugin reload)", () => {
   it("its stored session is read on the first show, and its history row is not a no-op", async () => {
-    const key = sessionKey(JERRY, { kind: "free" });
+    const key = sessionKey(ROBIN, { kind: "free" });
     for (const via of ["show", "history"] as const) {
       const { api, ctl } = rig({ [key]: "ses_old" });
       api.sessionOuts.set("ses_old", RESTORED);
@@ -1616,6 +1670,882 @@ describe("the conversation without a page made before any show (a plugin reload)
       await flush(); await flush();
       expect(api.calls.getSession).toEqual(["ses_old"]);
       expect(ctl.state.conv!.turns.map((t) => t.question)).toEqual(["为什么最大方差", "还有吗"]);
+    }
+  });
+});
+
+describe("T03 #24 & #25 assistant account boundary", () => {
+  const ALICE: Identity = { server: "http://127.0.0.1:8000", user: "alice" };
+  const BOB: Identity = { server: "http://127.0.0.1:8000", user: "bob" };
+  const summary = (session_id: string, title: string): SessionSummaryOut => ({
+    session_id, title, page_id: null, page_title: "", note_concept_id: null,
+    created_at: "2026-12-20T00:00:00Z", last_activity_at: "2026-12-21T01:00:00Z", message_count: 1,
+  });
+  const preview = (note: string) => ({
+    rules: [], facts: [], tainted_sessions: [], memory_counts: {}, materials: [], note,
+  });
+
+  it("#24 (A->B): offline failed session creation for A is never resent under B's identity (before or after identityChanged)", async () => {
+    const { api, ctl, who } = rig({}, ALICE);
+    const createdUnder: string[] = [];
+    const sentUnder: { user: string; text: string }[] = [];
+    const origCreate = api.createSession.bind(api);
+    const origSend = api.sendMessage.bind(api);
+    let failOffline = true;
+    api.createSession = async (body) => {
+      createdUnder.push(who.id.user);
+      if (failOffline) throw connectionRefused();
+      return origCreate(body);
+    };
+    api.sendMessage = async (sid, body, onEvent, signal, onId) => {
+      sentUnder.push({ user: who.id.user, text: body.text ?? "" });
+      return origSend(sid, body, onEvent, signal, onId);
+    };
+
+    ctl.show(NOTE);
+    ctl.setDraft("A的私密离线问题");
+    await ctl.send();
+    expect(ctl.state.conv?.turns[0]?.status).toBe("error");
+    expect(ctl.state.conv?.turns[0]?.error?.kind).toBe("offline");
+
+    // Switch to B and come back online (simulate account.subscribe firing before AND after identityChanged)
+    failOffline = false;
+    who.id = BOB;
+    await ctl.resendOffline();
+    ctl.identityChanged();
+    await ctl.resendOffline();
+
+    expect(createdUnder).toEqual(["alice"]);
+    expect(sentUnder).toEqual([]);
+  });
+
+  it("#24 (A->B->A): paused send for old A generation is aborted after A->B->A and never sends message", async () => {
+    const { api, ctl, who } = rig({}, ALICE);
+    let releaseSync!: (ok: boolean) => void;
+    (ctl as unknown as { deps: { handEditFirst: () => Promise<boolean> } }).deps.handEditFirst =
+      () => new Promise<boolean>((r) => { releaseSync = r; });
+
+    ctl.show(PAGE);
+    ctl.setDraft("旧代次A的问题");
+    const firstSend = ctl.send();
+    await flush();
+
+    // Switch A -> B -> A
+    who.id = BOB;
+    ctl.identityChanged();
+    who.id = ALICE;
+    ctl.identityChanged();
+
+    releaseSync(true);
+    await firstSend;
+
+    expect(api.calls.createSession).toEqual([]);
+    expect(api.calls.sendMessage).toEqual([]);
+  });
+
+  it("#25 (A->B and A->B->A): in-flight history list, forget preview, and restore for A never render in B or overwrite fresh A", async () => {
+    const { api, ctl, who } = rig({}, ALICE);
+    const forgetApi = api as FakeAssistantApi & {
+      forgetRequests?: () => Promise<never[]>;
+      forgetPreview?: (sid: string) => Promise<ReturnType<typeof preview>>;
+    };
+    let releaseListA1!: (items: SessionSummaryOut[]) => void;
+    let releasePreviewA1!: (p: ReturnType<typeof preview>) => void;
+    let listCalls = 0;
+    let previewCalls = 0;
+
+    api.listSessions = async () => {
+      listCalls++;
+      if (listCalls === 1) return new Promise<SessionSummaryOut[]>((r) => { releaseListA1 = r; });
+      return [summary("ses_a_fresh", "新A历史")];
+    };
+    forgetApi.forgetRequests = () => Promise.resolve([]);
+    forgetApi.forgetPreview = async () => {
+      previewCalls++;
+      if (previewCalls === 1) return new Promise<ReturnType<typeof preview>>((r) => { releasePreviewA1 = r; });
+      return preview("新A预览");
+    };
+
+    ctl.show(NOTE);
+    ctl.toggleHistory();
+    const openForgetA1 = ctl.openForget("ses_a_old");
+    await flush();
+
+    // Switch A -> B
+    who.id = BOB;
+    ctl.identityChanged();
+    expect(ctl.state.history.open).toBe(false);
+    expect(ctl.state.history.items).toEqual([]);
+    expect(ctl.state.forget).toBeNull();
+
+    // Release A1's list and forget preview while on B
+    releaseListA1([summary("ses_a_old", "旧A私密历史")]);
+    releasePreviewA1(preview("旧A私密预览"));
+    await openForgetA1;
+    await flush();
+
+    expect(ctl.state.history.open).toBe(false);
+    expect(ctl.state.history.items).toEqual([]);
+    expect(ctl.state.forget).toBeNull();
+
+    // Now test A -> B -> A where old A1 resolves AFTER fresh A2 loaded
+    who.id = ALICE;
+    ctl.identityChanged();
+    let releaseListStale!: (items: SessionSummaryOut[]) => void;
+    let releasePreviewStale!: (p: ReturnType<typeof preview>) => void;
+    let round = 0;
+    api.listSessions = async () => {
+      round++;
+      if (round === 1) return new Promise<SessionSummaryOut[]>((r) => { releaseListStale = r; });
+      return [summary("ses_a_fresh2", "新A列表2")];
+    };
+    let pRound = 0;
+    forgetApi.forgetPreview = async () => {
+      pRound++;
+      if (pRound === 1) return new Promise<ReturnType<typeof preview>>((r) => { releasePreviewStale = r; });
+      return preview("新A预览2");
+    };
+
+    ctl.toggleHistory();
+    const staleForget = ctl.openForget("ses_stale");
+    await flush();
+
+    // Switch A -> B -> A
+    who.id = BOB;
+    ctl.identityChanged();
+    who.id = ALICE;
+    ctl.identityChanged();
+
+    // Fresh A loads list + preview
+    ctl.toggleHistory();
+    await ctl.openForget("ses_a_fresh2");
+    await flush();
+    expect(ctl.state.history.items.map((x) => x.session_id)).toEqual(["ses_a_fresh2"]);
+    expect(ctl.state.forget?.sessionId).toBe("ses_a_fresh2");
+
+    // Release stale A
+    releaseListStale([summary("ses_stale", "过期A")]);
+    releasePreviewStale(preview("过期预览"));
+    await staleForget;
+    await flush();
+
+    expect(ctl.state.history.items.map((x) => x.session_id)).toEqual(["ses_a_fresh2"]);
+    expect(ctl.state.forget?.sessionId).toBe("ses_a_fresh2");
+  });
+});
+
+describe("T08 conversation lifecycle", () => {
+  const ALICE: Identity = { server: "http://127.0.0.1:8000", user: "alice" };
+  const BOB: Identity = { server: "http://127.0.0.1:8000", user: "bob" };
+  const PAGE_A: Target = { kind: "page", pageId: "page_a", title: "页面 A" };
+  const PAGE_B: Target = { kind: "page", pageId: "page_b", title: "页面 B" };
+
+  function deferred<T>() {
+    let resolve!: (v: T) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  }
+
+  function freshFrom(mem: Record<string, string>, id: Identity, apiSetup?: (api: FakeAssistantApi) => void) {
+    const r = rig({ ...mem }, id);
+    apiSetup?.(r.api);
+    return r;
+  }
+
+  const sessionOut = (session_id: string, q: string, a: string, page_id: string | null = null): SessionOut => ({
+    gone_sources: [], visuals: [], session_id, page_id, recap: null,
+    messages: [
+      { message_id: `${session_id}_u1`, role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: q, sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
+      { message_id: `${session_id}_a1`, role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: a, sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null },
+    ],
+    decisions: [], proposals: [], actions: [],
+  });
+
+  const makeFile = (name = "讲义.pdf", type = "application/pdf", body = "pdf-bytes") => new File([body], name, { type });
+
+  const makeSourceOut = (over: Partial<SourceOut> = {}): SourceOut => ({
+    id: "src_t08", title: "讲义.pdf", kind: "pdf", status: "ready", progress: null, pages: 2,
+    uses: [], error: null, error_code: null, deleted: false, unreadable_pages: [],
+    note: null, origin: null, can_retry: false, created_at: "2026-12-21T00:00:00Z", ...over,
+  });
+
+  const makePreview = () => ({ rules: [], facts: [], tainted_sessions: [], memory_counts: {}, materials: [], note: "" });
+
+  it("#21a: switching from page A to page B during paused handEditFirst keeps page A session and page_id consistent", async () => {
+    const { api, mem, ctl } = rig({}, ALICE);
+    const syncGate = deferred<boolean>();
+    const syncedPages: string[] = [];
+    (ctl as unknown as { deps: { handEditFirst: (p: string) => Promise<boolean> } }).deps.handEditFirst = (p: string) => {
+      syncedPages.push(p);
+      return syncGate.promise;
+    };
+
+    ctl.show(PAGE_A);
+    ctl.setDraft("解释这一页");
+    const sending = ctl.send();
+    await flush();
+
+    // User switches to page B while hand-edit sync is still paused
+    ctl.show(PAGE_B);
+    syncGate.resolve(true);
+    await sending;
+
+    expect(syncedPages).toEqual(["page_a"]);
+    expect(api.calls.createSession).toEqual([{ page_id: "page_a" }]);
+    expect(api.calls.sendMessage).toHaveLength(1);
+    expect(api.calls.sendMessage[0]!.sessionId).toBe("ses_fake_1");
+    expect(api.calls.sendMessage[0]!.body.text).toBe("解释这一页");
+    expect(api.calls.sendMessage[0]!.body.page_id).toBe("page_a");
+
+    // Controller state & persisted state
+    expect(ctl.state.conv?.target).toEqual(PAGE_B);
+    expect(ctl.state.conv?.sessionId).toBeNull();
+    expect(ctl.state.conv?.turns).toEqual([]);
+    ctl.show(PAGE_A);
+    expect(ctl.state.conv?.sessionId).toBe("ses_fake_1");
+    expect(ctl.state.conv?.busy).toBe(false);
+    expect(ctl.state.conv?.turns[0]?.status).toBe("done");
+    expect(mem).toEqual({ [sessionKey(ALICE, PAGE_A)]: "ses_fake_1" });
+
+    // Re-create fresh controller from persisted state
+    const reloaded = freshFrom(mem, ALICE, (a) => { a.sessionOuts.set("ses_fake_1", sessionOut("ses_fake_1", "解释这一页", "A的解释", "page_a")); });
+    reloaded.ctl.show(PAGE_A);
+    await flush();
+    expect(reloaded.ctl.state.conv?.sessionId).toBe("ses_fake_1");
+    expect(reloaded.ctl.state.conv?.turns.map((t) => t.question)).toEqual(["解释这一页"]);
+    reloaded.ctl.show(PAGE_B);
+    await flush();
+    expect(reloaded.ctl.state.conv?.sessionId).toBeNull();
+  });
+
+  it("#21b: switching from page A to page B during paused createSession keeps page_id=page_a (never page_b)", async () => {
+    const { api, mem, ctl } = rig({}, ALICE);
+    const createGate = deferred<{ session_id: string }>();
+    api.createSession = (body) => {
+      api.calls.createSession.push(structuredClone(body));
+      return createGate.promise;
+    };
+
+    ctl.show(PAGE_A);
+    const sending = ctl.sendText("解释这一页");
+    await flush();
+
+    ctl.show(PAGE_B);
+    createGate.resolve({ session_id: "ses_a_created" });
+    await sending;
+
+    expect(api.calls.createSession).toEqual([{ page_id: "page_a" }]);
+    expect(api.calls.sendMessage).toHaveLength(1);
+    expect(api.calls.sendMessage[0]!.sessionId).toBe("ses_a_created");
+    expect(api.calls.sendMessage[0]!.body.page_id).toBe("page_a");
+    expect(mem).toEqual({ [sessionKey(ALICE, PAGE_A)]: "ses_a_created" });
+
+    const reloaded = freshFrom(mem, ALICE, (a) => { a.sessionOuts.set("ses_a_created", sessionOut("ses_a_created", "解释这一页", "A的解释", "page_a")); });
+    reloaded.ctl.show(PAGE_A);
+    await flush();
+    expect(reloaded.ctl.state.conv?.sessionId).toBe("ses_a_created");
+    expect(reloaded.ctl.state.conv?.turns).toHaveLength(1);
+  });
+
+  it("#21c: stopping while handEditFirst is still in progress does not leave the next prompt stuck busy and unstoppable", async () => {
+    const { api, mem, ctl } = rig({}, ALICE);
+    const firstSync = deferred<boolean>();
+    const secondStream = deferred<void>();
+    let syncCount = 0;
+    (ctl as unknown as { deps: { handEditFirst: () => Promise<boolean> } }).deps.handEditFirst = () => {
+      syncCount++;
+      return syncCount === 1 ? firstSync.promise : Promise.resolve(true);
+    };
+    const origSend = api.sendMessage.bind(api);
+    api.sendMessage = async (sid, body, onEvent, signal, onId) => {
+      api.calls.sendMessage.push({ sessionId: sid, body: structuredClone(body) });
+      await Promise.race([secondStream.promise, new Promise<void>((r) => { signal?.addEventListener("abort", () => r(), { once: true }); })]);
+      if (signal?.aborted) throw new AbortedError();
+      onEvent({ type: "text_delta", text: "第二个回答", at: 0 });
+      onEvent({ type: "done", message_id: "m2", tool_calls: 0, llm_calls: 1, cost_usd: null, attachments: [], session_attachments: [], stopped: false, confirmed: false });
+      void origSend; void onId;
+    };
+
+    ctl.show(PAGE_A);
+    ctl.setDraft("第一个问题");
+    const first = ctl.send();
+    await flush();
+    expect(ctl.state.conv?.busy).toBe(true);
+    expect(ctl.state.canStop).toBe(true);
+
+    // Stop while first hand-edit sync is still unresolved
+    await ctl.stopTurn();
+    await flush();
+    try {
+      expect(ctl.state.conv?.busy).toBe(false);
+      expect(ctl.state.conv?.turns[0]).toMatchObject({ status: "done", stopped: true });
+      expect(api.calls.createSession).toEqual([]);
+      expect(api.stops).toEqual([]);
+
+      // Immediately send second prompt while firstSync is STILL pending
+      ctl.setDraft("第二个问题");
+      const second = ctl.send();
+      await flush();
+      expect(ctl.state.conv?.busy).toBe(true);
+      expect(ctl.state.canStop).toBe(true);
+      expect(api.calls.sendMessage).toHaveLength(1);
+      expect(api.calls.sendMessage[0]!.body.text).toBe("第二个问题");
+      expect(api.calls.sendMessage[0]!.body.page_id).toBe("page_a");
+
+      // Finish second prompt and release stale firstSync afterwards
+      secondStream.resolve();
+      await second;
+      firstSync.resolve(true);
+      await first;
+      await flush();
+    } finally {
+      secondStream.resolve();
+      firstSync.resolve(true);
+    }
+
+    expect(ctl.state.conv?.busy).toBe(false);
+    expect(ctl.state.conv?.turns[1]).toMatchObject({ status: "done", answer: "第二个回答" });
+    expect(mem[sessionKey(ALICE, PAGE_A)]).toBe("ses_fake_1");
+
+    const reloaded = freshFrom(mem, ALICE, (a) => { a.sessionOuts.set("ses_fake_1", sessionOut("ses_fake_1", "第二个问题", "第二个回答", "page_a")); });
+    reloaded.ctl.show(PAGE_A);
+    await flush();
+    expect(reloaded.ctl.state.conv?.sessionId).toBe("ses_fake_1");
+    expect(reloaded.ctl.state.conv?.turns[0]?.answer).toBe("第二个回答");
+  });
+
+  it("#26a: history load X racing with selecting current session keeps current session when X resolves last", async () => {
+    const key = sessionKey(ALICE, NOTE);
+    const { api, mem, ctl } = rig({ [key]: "ses_cur" }, ALICE);
+    api.sessionOuts.set("ses_cur", sessionOut("ses_cur", "当前问题", "当前回答"));
+    ctl.show(NOTE);
+    await flush();
+    expect(ctl.state.conv?.sessionId).toBe("ses_cur");
+
+    const xGate = deferred<SessionOut>();
+    const origGet = api.getSession.bind(api);
+    api.getSession = (sid: string) => {
+      if (sid === "ses_x") { api.calls.getSession.push(sid); return xGate.promise; }
+      return origGet(sid);
+    };
+
+    const loadX = ctl.resume("ses_x");
+    await flush();
+    // Immediately pick current session again
+    const pickCur = await ctl.resume("ses_cur");
+    expect(pickCur).toBe("ok");
+
+    // X resolves last
+    xGate.resolve(sessionOut("ses_x", "旧历史X", "旧回答X"));
+    const xResult = await loadX;
+    await flush();
+
+    expect(xResult).toBe("failed");
+    expect(ctl.state.conv?.sessionId).toBe("ses_cur");
+    expect(ctl.state.conv?.turns.map((t) => t.question)).toEqual(["当前问题"]);
+    expect(mem[key]).toBe("ses_cur");
+
+    const reloaded = freshFrom(mem, ALICE, (a) => { a.sessionOuts.set("ses_cur", sessionOut("ses_cur", "当前问题", "当前回答")); });
+    reloaded.ctl.show(NOTE);
+    await flush();
+    expect(reloaded.ctl.state.conv?.sessionId).toBe("ses_cur");
+    expect(reloaded.ctl.state.conv?.turns.map((t) => t.question)).toEqual(["当前问题"]);
+  });
+
+  it("#26b: history load X racing with newSession keeps new empty chat when X resolves last", async () => {
+    const key = sessionKey(ALICE, NOTE);
+    const { api, mem, ctl } = rig({ [key]: "ses_cur" }, ALICE);
+    api.sessionOuts.set("ses_cur", sessionOut("ses_cur", "当前问题", "当前回答"));
+    ctl.show(NOTE);
+    await flush();
+
+    const xGate = deferred<SessionOut>();
+    const origGet = api.getSession.bind(api);
+    api.getSession = (sid: string) => {
+      if (sid === "ses_x") { api.calls.getSession.push(sid); return xGate.promise; }
+      return origGet(sid);
+    };
+
+    const loadX = ctl.resume("ses_x");
+    await flush();
+    await ctl.newSession();
+    expect(ctl.state.conv?.sessionId).toBeNull();
+    expect(ctl.state.conv?.turns).toEqual([]);
+    expect(mem[key]).toBeUndefined();
+
+    // X resolves last
+    xGate.resolve(sessionOut("ses_x", "旧历史X", "旧回答X"));
+    const xResult = await loadX;
+    await flush();
+
+    expect(xResult).toBe("failed");
+    expect(ctl.state.conv?.sessionId).toBeNull();
+    expect(ctl.state.conv?.turns).toEqual([]);
+    expect(mem[key]).toBeUndefined();
+
+    const reloaded = freshFrom(mem, ALICE);
+    reloaded.ctl.show(NOTE);
+    await flush();
+    expect(reloaded.ctl.state.conv?.sessionId).toBeNull();
+    expect(reloaded.ctl.state.conv?.turns).toEqual([]);
+  });
+
+  it("earlier history load of deleted session resolving after delete succeeds neither renders nor re-persists deleted ID", async () => {
+    const key = sessionKey(ALICE, NOTE);
+    const { api, mem, ctl } = rig({}, ALICE);
+    const forgetApi = api as FakeAssistantApi & {
+      forgetPreview?: (sid: string) => Promise<ReturnType<typeof makePreview>>;
+      deleteSession?: (sid: string, picks: unknown) => Promise<{ state: "committed"; detail: string }>;
+      forgetRequests?: () => Promise<never[]>;
+    };
+    const deleted: string[] = [];
+    forgetApi.forgetPreview = () => Promise.resolve(makePreview());
+    forgetApi.deleteSession = (sid) => { deleted.push(sid); return Promise.resolve({ state: "committed", detail: "" }); };
+    forgetApi.forgetRequests = () => Promise.resolve([]);
+
+    const xGate = deferred<SessionOut>();
+    api.getSession = (sid: string) => { api.calls.getSession.push(sid); return xGate.promise; };
+
+    ctl.show(NOTE);
+    const loadDeleted = ctl.resume("ses_del");
+    await flush();
+
+    await ctl.openForget("ses_del");
+    await ctl.confirmForget();
+    expect(deleted).toEqual(["ses_del"]);
+
+    // Earlier history load resolves AFTER deletion committed
+    xGate.resolve(sessionOut("ses_del", "已删问题1", "已删回答1"));
+    await loadDeleted;
+    await flush();
+
+    expect(ctl.state.conv?.sessionId).toBeNull();
+    expect(ctl.state.conv?.turns).toEqual([]);
+    expect(mem[key]).toBeUndefined();
+
+    const reloaded = freshFrom(mem, ALICE);
+    reloaded.ctl.show(NOTE);
+    await flush();
+    expect(reloaded.ctl.state.conv?.sessionId).toBeNull();
+    expect(reloaded.api.calls.getSession).toEqual([]);
+  });
+
+  it("deleting B's session never probes A's session under B's identity and keeps A's persisted session link intact", async () => {
+    const keyA = sessionKey(ALICE, NOTE);
+    const keyB = sessionKey(BOB, NOTE);
+    const keyB2 = sessionKey(BOB, PAGE_B);
+    const { api, mem, who, ctl } = rig({ [keyA]: "ses_a", [keyB]: "ses_b", [keyB2]: "ses_b2" }, ALICE);
+    const getLog: { user: string; sid: string }[] = [];
+    const forgetApi = api as FakeAssistantApi & {
+      forgetPreview?: (sid: string) => Promise<ReturnType<typeof makePreview>>;
+      deleteSession?: (sid: string, picks: unknown) => Promise<{ state: "committed"; detail: string }>;
+      forgetRequests?: () => Promise<never[]>;
+    };
+    forgetApi.forgetPreview = () => Promise.resolve(makePreview());
+    forgetApi.deleteSession = () => Promise.resolve({ state: "committed", detail: "" });
+    forgetApi.forgetRequests = () => Promise.resolve([]);
+    api.getSession = (sid: string) => {
+      const user = who.id.user;
+      getLog.push({ user, sid });
+      api.calls.getSession.push(sid);
+      // Backend returns 404 when queried by another user
+      if (sid === "ses_a" && user !== "alice") return Promise.reject(new ApiError(404, "not found"));
+      if ((sid === "ses_b" || sid === "ses_b2") && user !== "bob") return Promise.reject(new ApiError(404, "not found"));
+      return Promise.resolve(sessionOut(sid, `${sid}的问题`, `${sid}的回答`));
+    };
+
+    // A opens NOTE and loads ses_a
+    ctl.show(NOTE);
+    await flush();
+    expect(ctl.state.conv?.sessionId).toBe("ses_a");
+    expect(ctl.state.conv?.turns).toHaveLength(1);
+
+    // Switch to B, open NOTE (ses_b) and PAGE_B (ses_b2), then delete ses_b
+    who.id = BOB;
+    ctl.identityChanged();
+    await flush();
+    ctl.show(PAGE_B);
+    await flush();
+    ctl.show(NOTE);
+    await flush();
+    await ctl.openForget("ses_b");
+    await ctl.confirmForget();
+    await flush();
+
+    // B must NEVER probe ses_a under B's identity
+    expect(getLog.filter((g) => g.user === "bob" && g.sid === "ses_a")).toEqual([]);
+    // B's own ses_b is cleared, B's ses_b2 is intact, A's ses_a is STILL intact in store
+    expect(mem[keyB]).toBeUndefined();
+    expect(mem[keyB2]).toBe("ses_b2");
+    expect(mem[keyA]).toBe("ses_a");
+
+    // Switch back to A: A's session is intact (NOT gone!)
+    who.id = ALICE;
+    ctl.identityChanged();
+    await flush();
+    expect(ctl.state.conv?.sessionId).toBe("ses_a");
+    expect(ctl.state.conv?.restore).toBe("none");
+    expect(ctl.state.conv?.turns.map((t) => t.question)).toEqual(["ses_a的问题"]);
+
+    // Fresh controller under ALICE reads back ses_a cleanly
+    const reloaded = freshFrom(mem, ALICE, (a) => { a.sessionOuts.set("ses_a", sessionOut("ses_a", "ses_a的问题", "ses_a的回答")); });
+    reloaded.ctl.show(NOTE);
+    await flush();
+    expect(reloaded.ctl.state.conv?.sessionId).toBe("ses_a");
+    expect(reloaded.ctl.state.conv?.restore).toBe("none");
+    expect(reloaded.ctl.state.conv?.turns).toHaveLength(1);
+  });
+
+  it("#40a: restore of A interrupted by A->B->A does not stay permanently loading and recovers A's original session", async () => {
+    const keyA = sessionKey(ALICE, NOTE);
+    // Ordering 1: first getSession resolves while on B, then user returns to A
+    {
+      const { api, mem, who, ctl } = rig({ [keyA]: "ses_a" }, ALICE);
+      const firstGet = deferred<SessionOut>();
+      let calls = 0;
+      api.getSession = (sid: string) => {
+        api.calls.getSession.push(sid);
+        calls++;
+        if (calls === 1) return firstGet.promise;
+        return Promise.resolve(sessionOut("ses_a", "原会话问题", "原会话回答"));
+      };
+
+      ctl.show(NOTE);
+      expect(ctl.state.conv?.restore).toBe("loading");
+
+      who.id = BOB;
+      ctl.identityChanged();
+      firstGet.resolve(sessionOut("ses_a", "旧回包", "旧回答"));
+      await flush();
+
+      who.id = ALICE;
+      ctl.identityChanged();
+      await flush();
+
+      expect(api.calls.getSession).toEqual(["ses_a", "ses_a"]);
+      expect(ctl.state.conv?.restore).toBe("none");
+      expect(ctl.state.conv?.sessionId).toBe("ses_a");
+      expect(ctl.state.conv?.turns.map((t) => t.question)).toEqual(["原会话问题"]);
+      expect(mem[keyA]).toBe("ses_a");
+
+      const reloaded = freshFrom(mem, ALICE, (a) => { a.sessionOuts.set("ses_a", sessionOut("ses_a", "原会话问题", "原会话回答")); });
+      reloaded.ctl.show(NOTE);
+      await flush();
+      expect(reloaded.ctl.state.conv?.sessionId).toBe("ses_a");
+      expect(reloaded.ctl.state.conv?.restore).toBe("none");
+    }
+
+    // Ordering 2: A->B->A happens BEFORE first getSession finishes; second resolves first, then first rejects 404 late
+    {
+      const { api, mem, who, ctl } = rig({ [keyA]: "ses_a" }, ALICE);
+      const firstGet = deferred<SessionOut>();
+      const secondGet = deferred<SessionOut>();
+      let calls = 0;
+      api.getSession = (sid: string) => {
+        api.calls.getSession.push(sid);
+        calls++;
+        return calls === 1 ? firstGet.promise : secondGet.promise;
+      };
+
+      ctl.show(NOTE);
+      who.id = BOB;
+      ctl.identityChanged();
+      who.id = ALICE;
+      ctl.identityChanged();
+      await flush();
+
+      expect(api.calls.getSession).toEqual(["ses_a", "ses_a"]);
+      secondGet.resolve(sessionOut("ses_a", "新回包问题", "新回包回答"));
+      await flush();
+      expect(ctl.state.conv?.restore).toBe("none");
+      expect(ctl.state.conv?.turns.map((t) => t.question)).toEqual(["新回包问题"]);
+
+      // Late 404 from old generation must NOT mark gone or wipe mem
+      firstGet.reject(new ApiError(404, "stale 404"));
+      await flush();
+      expect(ctl.state.conv?.restore).toBe("none");
+      expect(ctl.state.conv?.sessionId).toBe("ses_a");
+      expect(mem[keyA]).toBe("ses_a");
+    }
+  });
+
+  it("#40b: restore cleanly distinguishes unauthorized (401), not-found (404 gone), and temporarily unavailable (offline/503)", async () => {
+    const key = sessionKey(ALICE, NOTE);
+    // 401 unauthorized -> failed, preserves sessionId & persisted store, reloadable
+    {
+      const { api, mem, ctl } = rig({ [key]: "ses_a" }, ALICE);
+      api.sessionOuts.set("ses_a", { throws: new ApiError(401, "unauthorized") });
+      ctl.show(NOTE);
+      await flush();
+      expect(ctl.state.conv).toMatchObject({ restore: "failed", sessionId: "ses_a" });
+      expect(mem[key]).toBe("ses_a");
+      api.sessionOuts.set("ses_a", sessionOut("ses_a", "恢复后问题", "恢复后回答"));
+      await ctl.reload();
+      expect(ctl.state.conv).toMatchObject({ restore: "none", sessionId: "ses_a" });
+      expect(ctl.state.conv?.turns).toHaveLength(1);
+      const reloaded = freshFrom(mem, ALICE, (a) => { a.sessionOuts.set("ses_a", sessionOut("ses_a", "恢复后问题", "恢复后回答")); });
+      reloaded.ctl.show(NOTE); await flush();
+      expect(reloaded.ctl.state.conv?.sessionId).toBe("ses_a");
+    }
+    // 404 not-found -> gone, clears sessionId & persisted store
+    {
+      const { api, mem, ctl } = rig({ [key]: "ses_a" }, ALICE);
+      api.sessionOuts.set("ses_a", { throws: new ApiError(404, "not found") });
+      ctl.show(NOTE);
+      await flush();
+      expect(ctl.state.conv).toMatchObject({ restore: "gone", sessionId: null });
+      expect(mem[key]).toBeUndefined();
+      const reloaded = freshFrom(mem, ALICE);
+      reloaded.ctl.show(NOTE); await flush();
+      expect(reloaded.ctl.state.conv?.sessionId).toBeNull();
+    }
+    // Temporarily unavailable (OfflineError & 503) -> failed, preserves persisted store, reloadable
+    for (const err of [connectionRefused(), new ApiError(503, "temporarily unavailable")]) {
+      const { api, mem, ctl } = rig({ [key]: "ses_a" }, ALICE);
+      api.sessionOuts.set("ses_a", { throws: err });
+      ctl.show(NOTE);
+      await flush();
+      expect(ctl.state.conv).toMatchObject({ restore: "failed", sessionId: "ses_a" });
+      expect(mem[key]).toBe("ses_a");
+      api.sessionOuts.set("ses_a", sessionOut("ses_a", "重连问题", "重连回答"));
+      await ctl.reload();
+      expect(ctl.state.conv).toMatchObject({ restore: "none", sessionId: "ses_a" });
+      expect(mem[key]).toBe("ses_a");
+    }
+  });
+
+  it("attachment upload interrupted by A->B->A settles (never permanently uploading) and allows remove/retry", async () => {
+    // Case 1: upload resolves while on B, then user switches back to A
+    {
+      const api = new FakeAssistantApi();
+      const mem: Record<string, string> = {};
+      const store: AssistantSessionStore = {
+        get: (k) => mem[k] ?? null,
+        set: (k, v) => { delete mem[k]; if (v) mem[k] = v; return Promise.resolve(); },
+      };
+      const who = { id: ALICE };
+      const uploadUsers: string[] = [];
+      const followUsers: string[] = [];
+      const uploadGate = deferred<SourceOut>();
+      let uploadCalls = 0;
+      const port: AttachmentPort = {
+        upload: () => {
+          uploadUsers.push(who.id.user);
+          uploadCalls++;
+          if (uploadCalls === 1) return uploadGate.promise;
+          return Promise.resolve(makeSourceOut({ id: "src_retry_ok", status: "ready" }));
+        },
+        follow: () => { followUsers.push(who.id.user); return Promise.resolve(); },
+      };
+      let seq = 0;
+      const ctl = new AssistantController({ api, store, identity: () => who.id, newId: () => `a${++seq}`, attachments: port });
+
+      ctl.show(PAGE_A);
+      const adding = ctl.addFiles([makeFile("讲义.pdf")]);
+      await flush(); await flush();
+      expect(ctl.state.conv?.attachments).toHaveLength(1);
+      expect(ctl.state.conv?.attachments[0]?.status).toBe("uploading");
+
+      // Switch A -> B, upload settles while on B, then switch back B -> A
+      who.id = BOB;
+      ctl.identityChanged();
+      uploadGate.resolve(makeSourceOut({ id: "src_stale", status: "ready" }));
+      await adding;
+      await flush();
+
+      who.id = ALICE;
+      ctl.identityChanged();
+      await flush();
+
+      expect(uploadUsers).toEqual(["alice"]);
+      expect(followUsers).toEqual([]);
+      const att = ctl.state.conv!.attachments[0]!;
+      expect(att.status).toBe("failed");
+
+      // User can remove the failed card, re-upload cleanly, and send
+      ctl.removeAttachment(att.localId);
+      expect(ctl.state.conv?.attachments).toEqual([]);
+      await ctl.addFiles([makeFile("讲义.pdf")]);
+      expect(ctl.state.conv?.attachments[0]?.status).toBe("ready");
+      ctl.setDraft("讲讲这份附件");
+      await ctl.send();
+      expect(api.calls.sendMessage).toHaveLength(1);
+      expect(api.calls.sendMessage[0]!.body.attachments).toEqual(["src_retry_ok"]);
+      expect(mem[sessionKey(ALICE, PAGE_A)]).toBe(ctl.state.conv?.sessionId);
+
+      const reloaded = freshFrom(mem, ALICE, (a) => { a.sessionOuts.set(ctl.state.conv!.sessionId!, sessionOut(ctl.state.conv!.sessionId!, "讲讲这份附件", "回答")); });
+      reloaded.ctl.show(PAGE_A); await flush();
+      expect(reloaded.ctl.state.conv?.sessionId).toBe(ctl.state.conv?.sessionId);
+    }
+
+    // Case 2: A->B->A happens BEFORE upload resolves, then stale upload resolves late (must not start follow or overwrite)
+    {
+      const api = new FakeAssistantApi();
+      const mem: Record<string, string> = {};
+      const store: AssistantSessionStore = {
+        get: (k) => mem[k] ?? null,
+        set: (k, v) => { delete mem[k]; if (v) mem[k] = v; return Promise.resolve(); },
+      };
+      const who = { id: ALICE };
+      const followCalls: string[] = [];
+      const uploadGate = deferred<SourceOut>();
+      const port: AttachmentPort = {
+        upload: () => uploadGate.promise,
+        follow: (id) => { followCalls.push(id); return Promise.resolve(); },
+      };
+      let seq = 0;
+      const ctl = new AssistantController({ api, store, identity: () => who.id, newId: () => `b${++seq}`, attachments: port });
+
+      ctl.show(PAGE_A);
+      const adding = ctl.addFiles([makeFile("晚到.pdf")]);
+      await flush(); await flush();
+      who.id = BOB;
+      ctl.identityChanged();
+      who.id = ALICE;
+      ctl.identityChanged();
+      expect(ctl.state.conv?.attachments[0]?.status).toBe("failed");
+
+      uploadGate.resolve(makeSourceOut({ id: "src_late_gen0", status: "reading" }));
+      await adding;
+      await flush();
+      expect(followCalls).toEqual([]);
+      expect(ctl.state.conv?.attachments[0]?.status).toBe("failed");
+    }
+  });
+
+  it("controls: empty chat remove attachment + newSession prevents delayed createSession hijack; upload/delete failures behave cleanly", async () => {
+    // 1. Empty chat: addFiles pauses in createSession -> removeAttachment + newSession -> delayed createSession must NOT hijack
+    {
+      const api = new FakeAssistantApi();
+      const mem: Record<string, string> = {};
+      const store: AssistantSessionStore = {
+        get: (k) => mem[k] ?? null,
+        set: (k, v) => { delete mem[k]; if (v) mem[k] = v; return Promise.resolve(); },
+      };
+      const firstCreate = deferred<{ session_id: string }>();
+      let creates = 0;
+      api.createSession = (body) => {
+        api.calls.createSession.push(structuredClone(body));
+        creates++;
+        if (creates === 1) return firstCreate.promise;
+        return Promise.resolve({ session_id: `ses_new_${creates}` });
+      };
+      const port: AttachmentPort = {
+        upload: () => Promise.resolve(makeSourceOut()),
+        follow: () => Promise.resolve(),
+      };
+      let n = 0;
+      const ctl = new AssistantController({ api, store, identity: () => ALICE, newId: () => `u${++n}`, attachments: port });
+      ctl.show(PAGE_A);
+      const adding = ctl.addFiles([makeFile()]);
+      await flush();
+      ctl.removeAttachment(ctl.state.conv!.attachments[0]!.localId);
+      await ctl.newSession();
+      expect(ctl.state.conv?.sessionId).toBeNull();
+      expect(ctl.state.conv?.attachments).toEqual([]);
+
+      // Delayed createSession resolves AFTER newSession
+      firstCreate.resolve({ session_id: "ses_hijack" });
+      await adding;
+      await flush();
+
+      expect(ctl.state.conv?.sessionId).toBeNull();
+      expect(mem[sessionKey(ALICE, PAGE_A)]).toBeUndefined();
+
+      // Fresh controller confirms nothing persisted
+      const reloaded = freshFrom(mem, ALICE);
+      reloaded.ctl.show(PAGE_A); await flush();
+      expect(reloaded.ctl.state.conv?.sessionId).toBeNull();
+
+      // Subsequent normal send creates its own fresh session cleanly even while a second create races with the old finally
+      const secondCreate = deferred<{ session_id: string }>();
+      api.createSession = (body) => {
+        api.calls.createSession.push(structuredClone(body));
+        return secondCreate.promise;
+      };
+      ctl.setDraft("新对话问题");
+      const sendingNew = ctl.send();
+      await flush();
+      secondCreate.resolve({ session_id: "ses_new_2" });
+      await sendingNew;
+      expect(ctl.state.conv?.sessionId).toBe("ses_new_2");
+      expect(api.calls.sendMessage[0]!.body.page_id).toBe("page_a");
+      expect(mem[sessionKey(ALICE, PAGE_A)]).toBe("ses_new_2");
+    }
+
+    // 1b. Controls: normal send, intentional cancel during streaming, upload failure
+    {
+      const api = new FakeAssistantApi();
+      const mem: Record<string, string> = {};
+      const store: AssistantSessionStore = {
+        get: (k) => mem[k] ?? null,
+        set: (k, v) => { delete mem[k]; if (v) mem[k] = v; return Promise.resolve(); },
+      };
+      const port: AttachmentPort = {
+        upload: () => Promise.reject(new ApiError(415, "不支持这种文件", "unsupported_file_type")),
+        follow: () => Promise.resolve(),
+      };
+      let n = 0;
+      const ctl = new AssistantController({ api, store, identity: () => ALICE, newId: () => `c${++n}`, attachments: port });
+      ctl.show(PAGE_A);
+
+      // Upload failure settles cleanly and does not block normal text send
+      await ctl.addFiles([makeFile("bad.exe", "application/octet-stream")]);
+      expect(ctl.state.conv?.attachments[0]).toMatchObject({ status: "failed", error: "不支持这种文件" });
+      ctl.setDraft("正常问题");
+      await ctl.send();
+      expect(api.calls.sendMessage).toHaveLength(1);
+      expect(api.calls.sendMessage[0]!.body).toMatchObject({ text: "正常问题", page_id: "page_a" });
+      expect(mem[sessionKey(ALICE, PAGE_A)]).toBe("ses_fake_1");
+
+      // Intentional cancel during streaming
+      const streamGate = deferred<void>();
+      api.sendMessage = async (sid, body, onEvent, signal) => {
+        api.calls.sendMessage.push({ sessionId: sid, body: structuredClone(body) });
+        onEvent({ type: "text_delta", text: "一半", at: 0 });
+        await Promise.race([streamGate.promise, new Promise<void>((r) => { signal?.addEventListener("abort", () => r(), { once: true }); })]);
+        onEvent({ type: "done", message_id: "m_stop", tool_calls: 0, llm_calls: 1, cost_usd: null, attachments: [], session_attachments: [], stopped: true, confirmed: false });
+      };
+      ctl.setDraft("会被取消");
+      const cancelled = ctl.send();
+      await flush();
+      expect(ctl.state.canStop).toBe(true);
+      await ctl.stopTurn();
+      expect(api.stops).toEqual(["ses_fake_1"]);
+      streamGate.resolve();
+      await cancelled;
+      expect(ctl.state.conv?.turns[1]).toMatchObject({ status: "done", stopped: true, answer: "一半" });
+      expect(ctl.state.conv?.busy).toBe(false);
+    }
+
+    // 2. Control: history delete failure keeps dialog open and preserves session & persisted link
+    {
+      const key = sessionKey(ALICE, NOTE);
+      const { api, mem, ctl } = rig({ [key]: "ses_keep" }, ALICE);
+      api.sessionOuts.set("ses_keep", sessionOut("ses_keep", "保留问题", "保留回答"));
+      const forgetApi = api as FakeAssistantApi & {
+        forgetPreview?: (sid: string) => Promise<ReturnType<typeof makePreview>>;
+        deleteSession?: (sid: string, picks: unknown) => Promise<{ state: "committed"; detail: string }>;
+        forgetRequests?: () => Promise<never[]>;
+      };
+      forgetApi.forgetPreview = () => Promise.resolve(makePreview());
+      forgetApi.deleteSession = () => Promise.reject(new ApiError(503, "未能完成删除，请重试"));
+      forgetApi.forgetRequests = () => Promise.resolve([]);
+
+      ctl.show(NOTE);
+      await flush();
+      await ctl.openForget("ses_keep");
+      await ctl.confirmForget();
+
+      expect(ctl.state.forget).toMatchObject({ sessionId: "ses_keep", busy: false });
+      expect(ctl.state.conv?.sessionId).toBe("ses_keep");
+      expect(mem[key]).toBe("ses_keep");
+
+      const reloaded = freshFrom(mem, ALICE, (a) => { a.sessionOuts.set("ses_keep", sessionOut("ses_keep", "保留问题", "保留回答")); });
+      reloaded.ctl.show(NOTE); await flush();
+      expect(reloaded.ctl.state.conv?.sessionId).toBe("ses_keep");
+      expect(reloaded.ctl.state.conv?.turns).toHaveLength(1);
     }
   });
 });

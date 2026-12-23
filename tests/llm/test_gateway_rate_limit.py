@@ -13,12 +13,8 @@ from evowiki.llm.deadline import RequestCancelled, cancel_scope, cancellable_sle
 from evowiki.llm.gateway import RATE_LIMIT_RETRIES, RATE_LIMIT_WAIT_MAX_S, Gateway
 from evowiki.llm.log import AttemptLog, CallLog
 from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef, ProviderResponse
-from evowiki.llm.providers import (
-    DeepSeekProvider,
-    ProviderBusyError,
-    ProviderTransientError,
-    _sdk_call,
-)
+from evowiki.llm.providers.base import ProviderBusyError, ProviderTransientError, _sdk_call
+from evowiki.llm.providers.deepseek import DeepSeekProvider
 from tests.llm.test_providers_transient import _http_error, _Recorder
 
 REF = ModelRef(provider="p", model="m")
@@ -186,7 +182,7 @@ def test_the_provider_reads_retry_after():
 @pytest.mark.parametrize("delay", [-5, 7, 30, 31])
 def test_http_date_retry_after_controls_the_gateway_wait(tmp_path, monkeypatch, delay):
     now = datetime(2026, 11, 27, tzinfo=UTC)
-    monkeypatch.setattr("evowiki.llm.providers.time.time", now.timestamp)
+    monkeypatch.setattr("evowiki.llm.providers.base.time.time", now.timestamp)
     date = format_datetime(now + timedelta(seconds=delay), usegmt=True)
     fake = Fake(sdk_rate_limit(date), ChatTurn(text="答"))
     g, waits, _, _ = gateway(tmp_path, fake)

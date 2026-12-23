@@ -18,7 +18,8 @@ def test_health_reports_in_flight_and_commit(services, monkeypatch):
     app = create_app(services)
     app.state.in_flight = lambda: 2
     r = TestClient(app, base_url="http://127.0.0.1").get("/health").json()
-    assert r == {"ok": True, "commit": "abc123", "app_version": r["app_version"], "in_flight": 2,
+    assert r == {"ok": True, "commit": "abc123", "app_version": r["app_version"],
+                 "code_version": "abc123", "in_flight": 2,
                  "instance_root": "", "protocol_version": 4, "version": VERSION,
                  "drained": False}
 

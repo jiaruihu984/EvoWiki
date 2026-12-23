@@ -1,5 +1,4 @@
-"""Executors of the assistant's page / path / goal actions (assistant-actions spec §1.2, §1.3, §7,
-§11): `page_split`, `page_merge`, `page_new` (incl. the `summary` mode of a cheat sheet),
+"""Executors of the assistant's page / path / goal actions: `page_split`, `page_merge`, `page_new` (incl. the `summary` mode of a cheat sheet),
 `page_practice`, `path_edit` (reorder / postpone), `goal_deadline`, `goal_new`, `goal_pause`.
 (`rewrite` keeps `assistant_edit`.)
 
@@ -8,10 +7,10 @@ ledger's `effect` and the row's `undo` (`Commit.extra`), so it is all-or-nothing
 creates are NOT written by it (page_split, page_merge): each is written when the learner opens it.
 Only `page_new` (write_page / cheat_sheet: an explicit ask for a page now) requests the body writes
 after the commit (`request_write(user_id, page_ids) -> run ids`, in path order, first page first). A failed request does not undo the structure: the result says `write_error` and the
-page's own run shows 「没写成 · 重试」 (§7). Path edits go through `wikiapp.path_edits.commit_paths`
+page's own run shows 「没写成 · 重试」. Path edits go through `wikiapp.path_edits.commit_paths`
 (`source="assistant"`), the single check + commit + notify point.
 
-Content shapes (what Task 5's tools propose; a draft is edited with `revise`, spec §11):
+Content shapes (what Task 5's tools propose; a draft is edited with `revise`):
 - `pages`: `[{"key", "title", "covers"?, "node_id"?, "concepts"?}]` - the draft's page list. A
   draft handle `key` is not the path row's key (rows get theirs at execution); `revise` accepts
   `{"pages":[{"key"|"title", "covers"?}]}`: reorder, drop (a key left out), add (no key = a new
@@ -46,11 +45,10 @@ from evowiki.actions.ledger import (
     ActionRefused,
     ActionRow,
     NotDecidable,
-    strictest,
 )
 from evowiki.agent.effects import payload_hash
 from evowiki.belief.aspects import AspectEvent
-from evowiki.contracts.bot_settings import Level, Scope
+from evowiki.contracts.bot_settings import Scope
 from evowiki.goals.blocks import LEVELS, block_of
 from evowiki.goals.path_edit import (
     AddEdit,
@@ -81,7 +79,8 @@ from evowiki.wikiapp.events import (
     UsageRecord,
     WikiEvent,
 )
-from evowiki.wikiapp.goal import page_events_for, same_goal
+from evowiki.wikiapp.goal.blocks import same_goal
+from evowiki.wikiapp.goal.common import page_events_for
 from evowiki.wikiapp.goal_sources import (
     GoalSourceError,
     create_goal_from_blocks_with_sources,
@@ -91,11 +90,13 @@ from evowiki.wikiapp.graph_sync import graph_events
 from evowiki.wikiapp.kwrite import apply_in_memory
 from evowiki.wikiapp.map_edits import PathBlockOp, edit_blocks, edit_map
 from evowiki.wikiapp.page_merge import merged_text
-from evowiki.wikiapp.page_version import page_fingerprint
+from evowiki.wikiapp.page_version import page_fingerprint, same_page
 from evowiki.wikiapp.path_edits import build_path_edit, commit_paths, map_paths
 from evowiki.wikiapp.path_order import shown, stored_index
 from evowiki.wikiapp.reading import create_reading_goal_with_source, reading_map_id
+from evowiki.wikiapp.reading_view import reading_path_id
 from evowiki.wikiapp.repo import Commit, Repo, Snapshot, WikiConflict, WikiInvalid
+from evowiki.wikiapp.review import goal_path_ids
 from evowiki.wikiapp.state import WikiState, apply_event
 from evowiki.wikiapp.wiki_schemas import MapEditOpIn
 
@@ -114,7 +115,6 @@ __all__ = [
     "PathEditRouter",
     "PracticeWriter",
     "SourceUseExecutor",
-    "action_level",
     "path_fingerprint",
     "register_assistant_executors",
 ]
@@ -125,7 +125,7 @@ RequestWrite = Callable[[str, list[str]], list[str]]
 CancelWrites = Callable[[str, list[str]], None]
 Ids = Callable[[str], str]
 
-# the scopes each kind touches (spec §1.2 / §1.3); the strictest level decides (§1.8)
+# the scopes each kind touches; the strictest level decides
 SCOPES: dict[str, tuple[Scope, ...]] = {
     "page_split": ("new_page", "structure"),
     "page_merge": ("delete_merge", "new_page"),
@@ -146,31 +146,20 @@ SCOPES: dict[str, tuple[Scope, ...]] = {
     "card_new": ("suggestion",),
     "card_fix": ("suggestion",),
     "review_postpone": ("suggestion",),
-    # a preference waiting for his confirmation / one he stated in this message (land_preference)
+    # a preference waiting for his confirmation / one he stated in chat (old rows: he can still undo it)
     "rule": ("teaching_params",),
     "stated_rule": ("teaching_params",),
-    "restyle_pages": ("teaching_params",),  # old pages rewritten under a newer rule (T7)
+    "restyle_pages": ("teaching_params",),  # old pages rewritten under a newer rule
     "settings": ("preference",),
     "exemplar": ("teaching_params",),       # a page / note set as a 样板页 (chat-first)
-    # a chat attachment / material marked as past exam papers or kept to learn (materials phase 2)
+    # a chat attachment / material marked as past exam papers or kept to learn (materials)
     "source_use": ("suggestion",),
-    # a fact he said about himself, written into his profile note (remember_about_me, stage 3)
-    "profile_fact": ("suggestion",),
-    "profile_forget": ("suggestion",),      # a line of 我 to take out, after his 确认
     "memory_forget": ("suggestion",),       # what names a fact stops being recalled, after his 确认
 }
 KINDS = tuple(SCOPES)
 # the goal a cheat sheet's page is written under (the organizer reads `PageRecord.goal`)
 SUMMARY_GOAL = "做一页速查：每个点一两行，附公式，再给一个例子，不展开讲解"
 GOAL_NOT_STARTED = "该目标尚未开始学习，无法设置"
-
-
-def action_level(ledger: ActionLedger, user_id: str, kind: str) -> tuple[Level, Scope]:
-    """The level an action of `kind` runs under now - the strictest of its scopes - and the scope
-    that decided it (the row's `scope`)."""
-    levels = [(ledger.level(user_id, s), s) for s in SCOPES[kind]]
-    level = strictest(lv for lv, _ in levels)
-    return level, next(s for lv, s in levels if lv == level)
 
 
 # --- content helpers ------------------------------------------------------------------------
@@ -246,7 +235,7 @@ def _draft_levels(draft: Any) -> tuple[list[str | None], Any]:
 
 def revise_pages(content: Mapping[str, Any], draft: Any, *, allow_new: bool,
                  rename: bool = False, allow_empty: bool = False) -> dict[str, Any]:
-    """The content after the user's draft edit (spec §11): `draft["pages"]` is the new list - a
+    """The content after the user's draft edit: `draft["pages"]` is the new list - a
     page with a `key` of the proposal keeps it (a `covers` replaces its own; with `rename`, a
     non-empty `title` renames it, everything else kept), a page without one is new (title only;
     refused unless `allow_new`), a proposed page left out is dropped; an empty list only with
@@ -259,6 +248,9 @@ def revise_pages(content: Mapping[str, Any], draft: Any, *, allow_new: bool,
     for d in draft["pages"]:
         if not isinstance(d, Mapping) or set(d) - {"key", "title", "covers", "isNew"}:
             raise ActionRefused("草稿中的页面格式有误")
+        title = d.get("title")
+        if isinstance(title, str) and len(title.strip()) > 120:
+            raise ActionRefused("页面标题不能超过 120 字")
         covers = d.get("covers")
         if covers is not None and not isinstance(covers, str):
             raise ActionRefused("草稿中的页面格式有误")
@@ -271,14 +263,12 @@ def revise_pages(content: Mapping[str, Any], draft: Any, *, allow_new: bool,
             page = dict(old[key])
             if covers is not None:
                 page["covers"] = covers
-            title = d.get("title")
             if rename and title is not None:
                 if not isinstance(title, str) or not title.strip():
                     raise ActionRefused("重命名需要提供名称")
                 page["title"] = title.strip()
             out.append(page)
             continue
-        title = d.get("title")
         if not allow_new:
             raise ActionRefused("该操作只能调整已有页面，不能添加新页面")
         if not isinstance(title, str) or not title.strip():
@@ -348,14 +338,14 @@ class _Base:
 
     @staticmethod
     def _fresh(state: WikiState, action: ActionRow) -> None:
-        """Every page the proposal was made against is still the version it saw (§7)."""
+        """Every page the proposal was made against is still the version it saw."""
         seen = dict(action.content.get("versions") or {})
         if action.page_id is not None and action.page_version is not None:
             seen[action.page_id] = action.page_version
         for page_id, version in seen.items():
             rec = state.pages.get(page_id)
             if rec is None or page_id in state.trashed_pages \
-                    or page_fingerprint(rec) != version:
+                    or not same_page(rec, version):
                 raise ActionRefused("", stale=True)
 
     @staticmethod
@@ -429,7 +419,7 @@ class _Base:
 
     def _request(self, user_id: str, page_ids: list[str]) -> dict[str, Any]:
         """Asks for the body writes (path order, first page first); a failure is reported, not
-        raised: the structure is committed already (§7)."""
+        raised: the structure is committed already."""
         if not page_ids:
             return {"run_ids": []}
         try:
@@ -473,10 +463,34 @@ class _Base:
         if len(rec.edits) < n or _prefix(rec)[:n] != u["edits_prefix"]:
             raise ActionRefused("该路径此后已重新规划，无法撤销")
         keys = set(keys)
+        replaced: dict[str, int] = {}
+        removed: dict[str, int] = {}
         for e in rec.edits[n:]:
-            if (any_order_change and not isinstance(e, SkipEdit)) or e.page_key in keys or (isinstance(e, ReplaceEdit)
-                                      and keys & {i.page_key for i in e.items}):
+            if any_order_change and not isinstance(e, SkipEdit):
                 raise ActionRefused("后续的路径修改使用了这些页面，请先撤销相应修改")
+            if isinstance(e, ReplaceEdit):
+                if keys & {i.page_key for i in e.items}:
+                    raise ActionRefused("后续的路径修改使用了这些页面，请先撤销相应修改")
+                if e.page_key in keys:
+                    replaced[e.page_key] = replaced.get(e.page_key, 0) + 1
+                continue
+            if isinstance(e, UnreplaceEdit) and e.page_key in keys:
+                if replaced.get(e.page_key, 0) > 0:
+                    replaced[e.page_key] -= 1
+                    continue
+                raise ActionRefused("后续的路径修改使用了这些页面，请先撤销相应修改")
+            if isinstance(e, RemoveEdit) and e.page_key in keys:
+                removed[e.page_key] = removed.get(e.page_key, 0) + 1
+                continue
+            if isinstance(e, UnremoveEdit) and e.page_key in keys:
+                if removed.get(e.page_key, 0) > 0:
+                    removed[e.page_key] -= 1
+                    continue
+                raise ActionRefused("后续的路径修改使用了这些页面，请先撤销相应修改")
+            if e.page_key in keys:
+                raise ActionRefused("后续的路径修改使用了这些页面，请先撤销相应修改")
+        if any(v > 0 for v in replaced.values()) or any(v > 0 for v in removed.values()):
+            raise ActionRefused("后续的路径修改使用了这些页面，请先撤销相应修改")
 
     def _trash_event(self, page_ids: Sequence[str], *, trashed: bool) -> list[WikiEvent]:
         return ([_wev(self._new_id, self._clock(), PagesTrashed(page_ids=tuple(page_ids),
@@ -561,10 +575,13 @@ class PageSplitExecutor(_Base):
     """`page_split`: the new pages replace the original row in the path (`ReplaceEdit`); the
     original page stays in the Wiki. The new pages are only created, not written: each one is
     written when the learner opens it (`POST /wiki/pages/{id}/organize`), or by the Bot's idle
-    write-ahead; the executor never requests a write (the learner's ruling 2026-10-29)."""
+    write-ahead; the executor never requests a write (the learner's)."""
+
+    def summary_of(self, action: ActionRow, content: dict[str, Any]) -> str:
+        return f"拆成 {len(content['pages'])} 页：" + "、".join(p["title"] for p in content["pages"])
 
     def revise(self, action: ActionRow, draft: Any) -> dict[str, Any]:
-        return revise_pages(action.content, draft, allow_new=True)
+        return revise_pages(action.content, draft, allow_new=True, rename=True)
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
         c = action.content
@@ -618,8 +635,11 @@ class PageNewExecutor(_Base):
     (at `index`, else the end), otherwise they are pages of their own. `mode="summary"` writes a
     cheat sheet (`SUMMARY_GOAL`)."""
 
+    def summary_of(self, action: ActionRow, content: dict[str, Any]) -> str:
+        return "新建页面：" + "、".join(p["title"] for p in content["pages"])
+
     def revise(self, action: ActionRow, draft: Any) -> dict[str, Any]:
-        return revise_pages(action.content, draft, allow_new=True)
+        return revise_pages(action.content, draft, allow_new=True, rename=True)
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
         c = action.content
@@ -761,6 +781,10 @@ class PageMergeExecutor(_Base):
         snap = self._repo.load(user_id)
         self._fresh(snap.state, action)
         originals = self._originals(snap.state, action)
+        for p in _pages(action.content):
+            seen_title = p.get("title")
+            if isinstance(seen_title, str) and snap.state.pages[p["key"]].title != seen_title:
+                raise ActionRefused("", stale=True)
         recs = [snap.state.pages[p] for p in originals]
         concepts = tuple(dict.fromkeys(x for r in recs for x in r.concepts))
         targets = tuple(dict.fromkeys(x for r in recs for x in r.targets))
@@ -790,12 +814,17 @@ class PageMergeExecutor(_Base):
             return False
         snap = self._repo.load(user_id)
         new = snap.state.pages.get(u["new_page"])
-        if new is None or not new.has_body:      # none yet, or a run is still writing it
+        if new is None or u["new_page"] in snap.state.trashed_pages or not new.has_body:
             return False
         left = [p for p in u["originals"] if p in snap.state.pages
                 and p not in snap.state.trashed_pages]
-        seen = {m.page_id: m.version for m in new.merged_from}
-        changed = [p for p in left if page_fingerprint(snap.state.pages[p]) != seen.get(p)]
+        seen = {m.page_id: m for m in new.merged_from}
+        changed = [
+            p for p in left
+            if (m := seen.get(p)) is None
+            or not same_page(snap.state.pages[p], m.version)
+            or snap.state.pages[p].title != m.title
+        ]
         if changed:
             titles = "、".join(f"「{snap.state.pages[p].title}」" for p in changed)
             self._repo.commit(snap, Commit(
@@ -809,6 +838,8 @@ class PageMergeExecutor(_Base):
         changes, paths = self._path_changes(snap.state, u["originals"], new)
         done = {**u, "settled": True, "trashed": left, "paths": paths}
         trash = self._trash_event(left, trashed=True)
+        if trash:
+            done["trash_event_id"] = trash[0].event_id
         if changes:
             commit_paths(self._repo, snap, changes, now=self._clock(), new_id=self._new_id,
                          source="assistant", wiki=tuple(trash),
@@ -855,6 +886,27 @@ class PageMergeExecutor(_Base):
         u = self._undo_data(action)
         try:
             snap = self._repo.load(user_id)
+            deps = store.dependent_merges(
+                conn, user_id, u["new_page"], exclude_action_id=action.action_id,
+            )
+            if deps:
+                dep = deps[0]
+                label = dep.summary or dep.action_id
+                raise ActionRefused(
+                    f"该合并页已被后续合并「{label}」引用，请先撤销「{label}」（{dep.action_id}）",
+                    code="merge_dependency",
+                    params={"action_id": dep.action_id, "summary": label},
+                )
+            for other_pid, other_rec in snap.state.pages.items():
+                if (
+                    other_pid != u["new_page"]
+                    and other_pid not in snap.state.trashed_pages
+                    and any(m.page_id == u["new_page"] for m in other_rec.merged_from)
+                ):
+                    raise ActionRefused(
+                        f"该合并页已被后续合并页「{other_rec.title}」引用，请先撤销后续合并",
+                        code="merge_dependency",
+                    )
             self._not_finished(snap.state, [u["new_page"]])
             changes: dict[str, list[PathEdit]] = {}
             for p in u.get("paths", []):
@@ -864,7 +916,10 @@ class PageMergeExecutor(_Base):
                                          *(UnremoveEdit(page_key=k) for k in p["removed"])]
             self._cancel(user_id, [u["new_page"]])
             wiki = self._trash_event([u["new_page"]], trashed=True)
-            back = [p for p in u.get("trashed", []) if p in snap.state.trashed_pages]   # only ours
+            # A restore followed by another deletion belongs to the user, even for the same page.
+            origin = u.get("trash_event_id")
+            back = [p for p in u.get("trashed", []) if origin and p in snap.state.trashed_pages
+                    and snap.state.trash_event_ids.get(p) == origin]
             wiki += self._trash_event(back, trashed=False)
             self._commit_undo(user_id, action, snap, changes, wiki)
         except (WikiInvalid, LookupError) as exc:
@@ -931,9 +986,18 @@ class PagePracticeExecutor:
         return ({**c, "draft": draft.model_dump(mode="json")}, draft.base_version)
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
-        from evowiki.bot.practice import PracticeDraft
+        from evowiki.bot.practice import (
+            CONFLICT,
+            NOT_WRITTEN,
+            PAGE_GONE,
+            SECTION_LOCKED,
+            PracticeDraft,
+            practice_mismatch,
+        )
         c = action.content
         page_id, kind = c.get("page_id"), c.get("kind")
+        if action.user_id != user_id:
+            raise ActionRefused("账号不匹配，未保存")
         if kind not in self.KINDS:
             raise ActionRefused(f"无法识别的练习：{kind}")
         if self._practice is None:
@@ -944,21 +1008,31 @@ class PagePracticeExecutor:
             raise ActionRefused("无法读取该练习草稿，未保存") from exc
         if draft.page_id != page_id:
             raise ActionRefused("无法读取该练习草稿，未保存")
-        # no page-version check: an added practice goes onto the page as it is now (the writer's
-        # `add` refuses only when its section is gone or renamed)
+        # Unified pre-check (trash, unwritten, locked, stale); DeepPracticeWriter.add re-checks
+        # inside its optimistic-concurrency commit loop so concurrent trashes/edits are caught too.
         snap = self._repo.load(user_id)
         rec = snap.state.pages.get(page_id)
-        if rec is None or not rec.has_body:
-            raise ActionRefused("该页面尚未完成写作，无法添加练习")
+        mismatch = practice_mismatch(rec, draft, trashed=page_id in snap.state.trashed_pages)
+        if mismatch == "gone":
+            raise ActionRefused(PAGE_GONE)
+        if mismatch == "unwritten":
+            raise ActionRefused(NOT_WRITTEN)
+        if mismatch == "locked":
+            raise ActionRefused(SECTION_LOCKED, code="section_locked")
+        if mismatch is not None:
+            raise ActionRefused("", stale=True)
         try:
             out = self._practice.add(
                 user_id, draft, action.page_version,
                 lambda undo: [effect, _write_undo(action, {"page_id": page_id, "block": undo})])
+        except WikiConflict as exc:
+            raise ActionRefused(CONFLICT) from exc
         except (WikiInvalid, LookupError) as exc:
             raise ActionRefused(str(exc)) from exc
         return {"page_id": page_id, "kind": kind, "block_id": out.get("block_id", draft.block_id)}
 
     def undo(self, conn, user_id: str, action: ActionRow) -> dict:
+        from evowiki.bot.practice import CONFLICT
         if not action.undo:
             raise ActionRefused("该修改未保存撤销数据，无法撤销")
         if self._practice is None:
@@ -970,6 +1044,8 @@ class PagePracticeExecutor:
                                     from_statuses=("executed",))
         try:
             self._practice.remove(user_id, action.undo["page_id"], action.undo["block"], [mark])
+        except WikiConflict as exc:
+            raise ActionRefused(CONFLICT) from exc
         except (WikiInvalid, LookupError) as exc:
             raise ActionRefused(str(exc)) from exc
         return {"removed": action.undo["block"]}
@@ -992,6 +1068,11 @@ class PathEditExecutor(_Base):
     """`path_edit`: `reorder` (the listed rows go first, in that order; the rest keep their
     order) or `postpone` (the listed rows go after the row `after`, else to the end). Rows the
     learner placed themselves are not special: this is the learner asking in chat."""
+
+    def summary_of(self, action: ActionRow, content: dict[str, Any]) -> str:
+        op = "推迟" if content.get("op") == "postpone" else "调整顺序"
+        return f"{op}（{len(content['pages'])} 页）：" + "、".join(
+            p.get("title") or p.get("key", "") for p in content["pages"])
 
     def revise(self, action: ActionRow, draft: Any) -> dict[str, Any]:
         return revise_pages(action.content, draft, allow_new=False)
@@ -1059,14 +1140,19 @@ class _GoalBase:
         return None
 
     @staticmethod
-    def _goal_ids(state: WikiState, goal_id: Any) -> list[str]:
+    def _goal_ids(state: WikiState, goal_id: Any, *, with_map: bool = False) -> list[str]:
         """The settings keys of a goal: its path, or - for a big goal - every path of its map
-        (the setting is fanned out to them, so the review scheduler and the Bot facts, which read
-        paths, see it). A big goal without a path yet is refused (nothing would carry the setting)."""
+        (`review.goal_path_ids`: the setting is fanned out to them, so the review scheduler and
+        the Bot facts, which read paths, see it). `with_map`: the map's own key too, first,
+        so a path made under the map later inherits the setting; a big goal without a path yet
+        then carries it on the map alone. Without `with_map` such a goal is refused (nothing would
+        carry the setting)."""
         if isinstance(goal_id, str) and goal_id in state.paths:
             return [goal_id]
         if isinstance(goal_id, str) and goal_id in state.maps:
-            ids = map_paths(state, goal_id)
+            ids = goal_path_ids(state, goal_id)
+            if with_map:
+                return [goal_id, *ids]
             if not ids:
                 raise ActionRefused(GOAL_NOT_STARTED)
             return ids
@@ -1090,6 +1176,18 @@ class _GoalBase:
 
 def _jsonable(v: Any) -> Any:
     return v.isoformat() if isinstance(v, date) else v
+
+
+MAX_DEADLINE_YEARS = 5      # a further date would pull no review forward and is a typo
+
+
+def _max_deadline(today: date) -> date:
+    """The latest exam date `goal_deadline` accepts: MAX_DEADLINE_YEARS from `today` (29 Feb ->
+    28 Feb)."""
+    try:
+        return today.replace(year=today.year + MAX_DEADLINE_YEARS)
+    except ValueError:
+        return today.replace(year=today.year + MAX_DEADLINE_YEARS, day=28)
 
 
 class GoalDeadlineExecutor(_GoalBase):
@@ -1116,9 +1214,11 @@ class GoalDeadlineExecutor(_GoalBase):
             zone = ZoneInfo(store.get_settings(conn, user_id).timezone)
         if deadline < now.astimezone(zone).date():
             raise ActionRefused("该日期已过")
+        if deadline > _max_deadline(now.astimezone(zone).date()):
+            raise ActionRefused(f"截止日期最多只能设在 {MAX_DEADLINE_YEARS} 年以内")
         try:
             snap = self._repo.load(user_id)
-            ids = self._goal_ids(snap.state, c.get("goal_id"))
+            ids = self._goal_ids(snap.state, c.get("goal_id"), with_map=True)
             new: list[GoalSettings] = []
             goals: dict[str, Any] = {}
             for gid in ids:
@@ -1136,7 +1236,7 @@ class GoalDeadlineExecutor(_GoalBase):
         except (WikiInvalid, LookupError) as exc:
             raise ActionRefused(str(exc)) from exc
         return {"goal_id": c.get("goal_id"), "deadline": deadline.isoformat(),
-                "paths": list(goals)}
+                "paths": [g for g in goals if g in snap.state.paths]}
 
     def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         if not action.undo:
@@ -1283,7 +1383,7 @@ class GoalNewExecutor(_GoalBase):
     chat); the goal's commit carries the ledger's effect. A row with `blocks` (chat-first blocks:
     the assistant's `new_goal` / `edit_goal_blocks` draft, maybe edited on the card through
     `revise`) is made from those blocks with no intake call (`create_goal_from_blocks`, with its
-    materials when `source_ids`). A row with `reading` (读懂这篇, reading-mode spec §3.3–§3.4:
+    materials when `source_ids`). A row with `reading` (读懂这篇:
     its `blocks` are the prerequisites, maybe none) is made by
     `wikiapp.reading.create_reading_goal_with_source` from the plan the chat made — no S1 call at
     confirm. A row with neither is refused (NO_BLOCKS): the chat always proposes one of the two.
@@ -1299,6 +1399,9 @@ class GoalNewExecutor(_GoalBase):
         self._gateway, self._pool = gateway, pool
         self._cancel_writes = cancel_writes
         self._runs = runs or _no_source_runs     # read at use: tests set their runner later
+
+    def summary_of(self, action: ActionRow, content: dict[str, Any]) -> str:
+        return f"学习「{content.get('title') or content.get('goal') or '新目标'}」，共 {len(content['blocks'])} 块"
 
     def revise(self, action: ActionRow, draft: Any) -> dict[str, Any]:
         """The learner's edit of a blocks draft on the card (chat-first blocks): the card's
@@ -1321,7 +1424,7 @@ class GoalNewExecutor(_GoalBase):
         by_key = {b["key"]: b for b in blocks}
         out = []
         for p, level in zip(content["pages"], levels, strict=True):
-            # a block added on the card: a stated beginner's goal never diagnoses it (D07)
+            # a block added on the card: a stated beginner's goal never diagnoses it
             beginner = str(action.content.get("beginner") or "")
             b = dict(by_key.get(p["key"]) or {"key": p["key"], "name": p["title"], "covers": [],
                                               "summary": "", "target": False, "existing_id": "",
@@ -1360,7 +1463,7 @@ class GoalNewExecutor(_GoalBase):
             raise ActionRefused("该目标已存在，无需再确认此卡片")
         reading = c.get("reading")
         plan = None
-        if reading is not None:              # 读懂这篇: the plan the chat made (§3.3)
+        if reading is not None:              # 读懂这篇: the plan the chat made
             try:
                 plan = ReadingPlan.model_validate(reading)
             except ValidationError as exc:
@@ -1423,7 +1526,7 @@ class GoalNewExecutor(_GoalBase):
         except GoalSourceError as exc:
             raise ActionRefused(exc.detail) from exc
         except (WikiInvalid, WikiConflict) as exc:   # two blocks that are one node; the same
-            raise ActionRefused(str(exc)) from exc       # goal already being learned (H4)
+            raise ActionRefused(str(exc)) from exc       # goal already being learned
         except LLMUnavailable as exc:
             raise ActionRefused("请切换模型重试") from exc
         # only a draft that was stored (it is open): a goal that finished at once (no question)
@@ -1460,8 +1563,22 @@ class GoalNewExecutor(_GoalBase):
         for gid in tuple(goal_ids):
             if gid in snap.state.maps:
                 goal_ids.update(map_paths(snap.state, gid))
+        # a reading goal's one path hangs on no map node: archive it with its map, and take back
+        # the unit pages the reading generated (no other live goal uses them)
+        readings = {r.reading_id for r in snap.state.readings.values()
+                    if r.map_id in goal_ids or r.reading_id == action.undo.get("reading_id")}
+        goal_ids.update(rp for rp in (reading_path_id(r) for r in readings)
+                        if rp in snap.state.paths)
         page_ids = sorted({pid for gid in goal_ids if gid in snap.state.paths
                            for pid in snap.state.paths[gid].page_ids if pid is not None})
+        kept = {pid for gid, rec in snap.state.paths.items() if gid not in goal_ids
+                and not (snap.state.goal_settings.get(gid)
+                         and snap.state.goal_settings[gid].archived)
+                for pid in rec.page_ids if pid is not None}
+        reclaim = tuple(pid for pid in page_ids
+                        if pid in snap.state.pages and pid not in kept
+                        and pid not in snap.state.trashed_pages
+                        and snap.state.pages[pid].reading_id in readings)
         wiki: list[WikiEvent] = []
         if draft is not None and draft_id not in snap.state.closed_drafts:
             wiki.append(_wev(self._new_id, self._clock(),
@@ -1470,6 +1587,8 @@ class GoalNewExecutor(_GoalBase):
             cur = snap.state.goal_settings.get(gid) or GoalSettings(goal_id=gid)
             wiki.append(_wev(self._new_id, self._clock(), GoalSettingsSet(
                 settings=cur.model_copy(update={"archived": True}))))
+        if reclaim:
+            wiki.append(_wev(self._new_id, self._clock(), PagesTrashed(page_ids=reclaim)))
         action_id = action.action_id
 
         def mark(conn) -> None:
@@ -1478,12 +1597,13 @@ class GoalNewExecutor(_GoalBase):
         self._repo.commit(snap, Commit(wiki=wiki, extra=[mark]))
         if page_ids:
             self._cancel_writes(user_id, page_ids)
-        return {"archived": sorted(goal_ids)}
+        return {"archived": sorted(goal_ids),
+                **({"trashed": list(reclaim)} if reclaim else {})}
 
 
 # --- registration ---------------------------------------------------------------------------
 
-BOT_PATH_OPS = ("move", "add")       # the Bot's weekly-review path edit (`bot.path_actions`, B5b)
+BOT_PATH_OPS = ("move", "add")       # the Bot's weekly-review path edit (`bot.path_actions`)
 ASSISTANT_PATH_OPS = ("reorder", "postpone")
 
 
@@ -1515,6 +1635,9 @@ class PathEditRouter:
     def undo(self, conn, user_id: str, action: ActionRow) -> dict:
         return self._for(action).undo(conn, user_id, action)
 
+    def summary_of(self, action: ActionRow, content: dict[str, Any]) -> str:
+        return self._for(action).summary_of(action, content)
+
     def revise(self, action: ActionRow, draft: Any) -> dict[str, Any]:
         revise = getattr(self._for(action), "revise", None)
         if revise is None:
@@ -1533,7 +1656,7 @@ def _no_source_runs() -> Any:
 
 
 class SourceUseExecutor:
-    """`source_use`: the assistant's `mark_source_use` (materials phase 2, T15) - a material's use
+    """`source_use`: the assistant's `mark_source_use` (materials) - a material's use
     (exam / learn / understand) through `sources.uses.apply_use`, which also starts the full import
     of a chat attachment; the use and the ledger's effect are ONE transaction. A run that could not
     start leaves the use recorded and says so in the result's `note`. Undo deletes that use row
@@ -1593,7 +1716,7 @@ def register_assistant_executors(
     """Registers the executors of every kind in `KINDS` (the graph / card / rule / settings ones are
     `bot.executors_graph`) on `ledger`; returns them by kind.
     `pool`: the ledger's pool (goal pause shares its transaction with the effect).
-    `bot_path`: the Bot's own `path_edit` executor (B5b); given, the ledger gets a
+    `bot_path`: the Bot's own `path_edit` executor; given, the ledger gets a
     `PathEditRouter` of both for that kind (the returned dict keeps the assistant's).
     `source_runs`: the source import runner `source_use` starts runs on, read at use (None: no
     runner - a use that needs an import is recorded and says the run did not start)."""

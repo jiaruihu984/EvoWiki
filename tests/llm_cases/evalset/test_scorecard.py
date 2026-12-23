@@ -9,7 +9,7 @@ def trial():
             "record": {"turns": [{"tools": [{"name": "read", "ok": False}]}]},
             "checks": [{"grader": "memory_has", "ok": False}],
             "trail": {"llm_calls": [{"purpose": "assistant.turn"}, {"purpose": "assistant.turn"},
-                                    {"purpose": "assistant.consolidate"}],
+                                    {"purpose": "memory.autodream"}],
                       "usage": [{"replayed": False, "cost_usd": 0.03},
                                 {"replayed": True, "cost_usd": 0.03}]}}
 

@@ -59,7 +59,7 @@ export const TEACH_COPY = {
   get conflictRereadFailed() { return tr("copy.TEACH_COPY.conflictRereadFailed.44"); },
   get busy() { return tr("copy.TEACH_COPY.busy.45"); },
   get notReady() { return tr("copy.TEACH_COPY.notReady.46"); },
-  // 样板页 (exemplars, Task 7)
+  // 样板页 (exemplars)
   get exemplarsEmpty() { return tr("copy.TEACH_COPY.exemplarsEmpty.47"); },
   get exemplarWikiPage() { return tr("copy.TEACH_COPY.exemplarWikiPage.48"); },
   exemplarVaultNote: (path: string) => tr("copy.TEACH_COPY.exemplarVaultNote.49", { v0: path }),

@@ -1,5 +1,5 @@
 """The evidence a harness candidate must show before anyone is asked about it: the corrected rule of
-report 2026-10-28-offline-eval-minimal (`offline.stats`), run on the round's own cases.
+report (`offline.stats`), run on the round's own cases.
 
 Order, cheapest veto first, each step stopping the round's spending when it decides:
 1. the current pack writes every case k times (a case it cannot write is unusable);
@@ -177,7 +177,7 @@ def _underpowered(v: Verdict, low_bar: float) -> bool:
     """The judge saw no difference anywhere, or the candidate's mean is above even and only the
     interval's low bound is short: the cases are too few to say. Not a loss: `thin` (no lesson, its signals stay for the next round), never a
     pass. A round of 4 cases can only clear the bound with 3 clear wins; failing the rest wrote
-    「无效」 lessons about changes that restored the regression cases (fault injection 2026-11-05)."""
+    「无效」 lessons about changes that restored the regression cases (fault injection)."""
     return (v.decisive == 0 or v.win[0] > 0.5) and v.win[1] <= low_bar and len(v.reasons) == 1
 
 

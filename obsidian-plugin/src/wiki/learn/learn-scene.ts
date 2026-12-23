@@ -1,6 +1,6 @@
 /**
  * 学点新的's cloud data (pure): the user's existing map (the 知识图谱's scene, GET /wiki/graph) and the goal map growing
- * into it, as one scene for the 知识图谱 renderer (graph-page/sigma-cloud.ts), so this tab and 知识图谱 draw alike.
+ * into it, as one scene for the 知识图谱 renderer (graph/sigma-cloud.ts), so this tab and 知识图谱 draw alike.
  * - the existing map keeps its own groups (his other goals' blocks, the clusters of the points on no goal) and relations;
  * - this goal's blocks are drawn from its map, under its title; what the existing map draws of this goal gives way to them;
  * - a goal region is one point of its own, named as the region; only actual map children grow around it when split;
@@ -11,7 +11,7 @@
  *   (POST /wiki/graph/places: nothing of his moves), actual children round their region's point; links to their neighbours too;
  * - the goal's own groups stand under one title, the goal's (`goalTitle`), as his other goals stand under theirs.
  */
-import { copyId, realId, type Scene, type SceneGroup1, type SceneNode } from "../graph-page/scene";
+import { copyId, realId, type Scene, type SceneGroup1, type SceneNode } from "../graph/scene";
 import type { GoalMapOut, GraphPlacesOut, MapNodeOut } from "../schema";
 import { bandOf, conceptsOf, regionsOf } from "./learn-flow";
 
@@ -75,7 +75,8 @@ export function learnScene(k: Scene | null, map: GoalMapOut | null, places: Grap
       if (c.n > 400 || [...nodes.values(), ...base.nodes.values()].every((n) => Math.hypot(n.x - p.x, n.y - p.y) >= MIN_APART)) return p;
     }
   };
-  const add = (id: string, name: string, band: SceneNode["band"], g: SceneGroup1, pre: string[], r: string): string => {
+  // `up`: the block or point the dot hangs under, a line to draw and no prerequisite (`pre` entries marked `visual`)
+  const add = (id: string, name: string, band: SceneNode["band"], g: SceneGroup1, pre: string[], r: string, up: string | null = null): string => {
     const there = nodes.get(id);
     if (there !== undefined && there.g !== null && !goalGroups.has(there.g) && there.g !== g.id) {
       const from = l1.find((x) => x.id === there.g);
@@ -85,7 +86,7 @@ export function learnScene(k: Scene | null, map: GoalMapOut | null, places: Grap
     const shared = nodes.has(id), key = shared ? copyId(id, g.id) : id;
     const at = shared ? spot(key, r) : spot(id, r);
     nodes.set(key, { id: key, name, band: nodes.get(id)?.band ?? base.nodes.get(id)?.band ?? band, kind: "", evidence: [], parents: [], x: at.x, y: at.y, g: g.id, child: false, from: null,
-      pre: pre.map((p) => ({ id: p, phrase: "" })) });
+      pre: [...(up === null ? [] : [{ id: up, phrase: "", visual: true }]), ...pre.map((p) => ({ id: p, phrase: "" }))] });
     order.push(key);
     g.members.push(key); g.all.push(key);
     goalOf.set(key, r); goalOf.set(id, r); goalDots.add(key);
@@ -109,15 +110,15 @@ export function learnScene(k: Scene | null, map: GoalMapOut | null, places: Grap
       if (standing.length > 0) cloudAt.set(r.id, { x: standing.reduce((t, n) => t + n.x, 0) / standing.length, y: standing.reduce((t, n) => t + n.y, 0) / standing.length, n: 0 });
       const point = add(r.id, r.name, bandOf(r), g, [], r.id);
       fresh.add(point); first.set(r.id, point);
-      for (const c of pts) fresh.add(add(c.id, c.name, bandOf(c), g, [r.id, ...c.prereqs], r.id));
+      for (const c of pts) fresh.add(add(c.id, c.name, bandOf(c), g, c.prereqs, r.id, r.id));
     }
     for (const r of regions.filter((x) => topOf(x) !== x)) {
       const top = topOf(r), g = cloud.get(top.id)!;
       goalOf.set(r.id, top.id);
       // joined to the block it is in, as a point is
-      if (!g.all.some((d) => realId(d) === r.id)) fresh.add(add(r.id, r.name, bandOf(r), g, [holder(r)?.id ?? top.id, ...r.prereqs], top.id));
+      if (!g.all.some((d) => realId(d) === r.id)) fresh.add(add(r.id, r.name, bandOf(r), g, r.prereqs, top.id, holder(r)?.id ?? top.id));
       for (const c of conceptsOf(map, r.id).filter((x) => !byId.has(x.id))) {
-        if (!g.all.some((d) => realId(d) === c.id)) fresh.add(add(c.id, c.name, bandOf(c), g, [r.id, ...c.prereqs], top.id));
+        if (!g.all.some((d) => realId(d) === c.id)) fresh.add(add(c.id, c.name, bandOf(c), g, c.prereqs, top.id, r.id));
       }
     }
     // the points split out of the goal's points: in the cloud of the block they came from
@@ -128,7 +129,7 @@ export function learnScene(k: Scene | null, map: GoalMapOut | null, places: Grap
       const at = m === undefined ? null : byId.get(m.id) ?? (m.parent !== null ? byId.get(m.parent) : undefined) ?? regions.find((x) => x.members.includes(m.id)) ?? null;
       if (at === null) continue;
       const top = topOf(at);
-      fresh.add(add(id, n.name, n.band, cloud.get(top.id)!, [owner], top.id));
+      fresh.add(add(id, n.name, n.band, cloud.get(top.id)!, [], top.id, owner));
     }
     for (const r of regionsOf(map)) for (const p of r.prereqs) {
       const a = first.get(p), b = first.get(r.id);
@@ -148,7 +149,7 @@ export function learnScene(k: Scene | null, map: GoalMapOut | null, places: Grap
     const entry = (id: string): string | undefined => first.get(id) ?? standing.find((g) => g.id === id)?.all[0] ?? standing.find((g) => g.parent === id)?.all[0];
     for (const [a, b] of places.links) {
       const x = entry(a), y = entry(b);
-      if (x !== undefined && y !== undefined && x !== y && !nodes.get(x)!.pre.some((p) => p.id === realId(y)) && !nodes.get(y)!.pre.some((p) => p.id === realId(x))) nodes.get(x)!.pre.push({ id: realId(y), phrase: "" });
+      if (x !== undefined && y !== undefined && x !== y && !nodes.get(x)!.pre.some((p) => p.id === realId(y)) && !nodes.get(y)!.pre.some((p) => p.id === realId(x))) nodes.get(x)!.pre.push({ id: realId(y), phrase: "", visual: true });
     }
   }
   if (goalId !== null && kids.length > 0) {

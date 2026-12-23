@@ -22,6 +22,58 @@ def _held(pool: ConnectionPool) -> psycopg.Connection | None:
     return pinned.get(id(pool))
 
 
+def _conn_callbacks() -> dict[int, list[Callable[[], None]]]:
+    reg = getattr(_local, "conn_callbacks", None)
+    if reg is None:
+        reg = {}
+        _local.conn_callbacks = reg
+    return reg
+
+
+@contextmanager
+def track_commit(conn: psycopg.Connection) -> Iterator[None]:
+    """Track post-commit callbacks for `conn` across a transaction or nested savepoint.
+    Callbacks registered via `on_commit(conn, fn)` run only after the outermost tracked
+    transaction commits cleanly; any exception discards callbacks registered inside that scope."""
+    reg = _conn_callbacks()
+    key = id(conn)
+    existing = reg.get(key)
+    if existing is not None:
+        start = len(existing)
+        try:
+            yield
+        except BaseException:
+            del existing[start:]
+            raise
+        return
+    callbacks: list[Callable[[], None]] = []
+    reg[key] = callbacks
+    failed = False
+    try:
+        yield
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        reg.pop(key, None)
+    if not failed:
+        for callback in callbacks:
+            callback()
+
+
+def on_commit(conn: psycopg.Connection | None, callback: Callable[[], None]) -> bool:
+    """Register `callback` to run once `conn`'s tracked transaction commits.
+    Returns True if `conn` is managed by `pinned.transaction` or `track_commit` (e.g. `user_writer`);
+    returns False for unmanaged raw connections so callers never fire prematurely before commit."""
+    if conn is None:
+        return False
+    callbacks = _conn_callbacks().get(id(conn))
+    if callbacks is None:
+        return False
+    callbacks.append(callback)
+    return True
+
+
 @contextmanager
 def transaction(pool: ConnectionPool) -> Iterator[psycopg.Connection]:
     held = _held(pool)
@@ -39,12 +91,15 @@ def transaction(pool: ConnectionPool) -> Iterator[psycopg.Connection]:
         _local.pinned = {}
         _local.callbacks = {}
     callbacks: list[Callable[[], None]] = []
+    conn_reg = _conn_callbacks()
     with pool.connection() as conn, conn.transaction():
         _local.callbacks[id(pool)] = callbacks
         _local.pinned[id(pool)] = conn
+        conn_reg[id(conn)] = callbacks
         try:
             yield conn
         finally:
+            conn_reg.pop(id(conn), None)
             _local.pinned.pop(id(pool), None)
             _local.callbacks.pop(id(pool), None)
     for callback in callbacks:
@@ -74,7 +129,7 @@ def wiki_connection(pool: ConnectionPool):
 def after_commit(callback: Callable[[], None], *, pool: ConnectionPool | None = None) -> None:
     """External notifications and workflow cancellation must see the committed wiki state."""
     pool = pool or getattr(_local, "wiki_pool", None)
-    if pool is not None and wiki_is_pinned(pool):
+    if pool is not None and is_pinned(pool):
         _local.callbacks[id(pool)].append(callback)
     else:
         callback()

@@ -21,11 +21,12 @@
  */
 import { h } from "../../ui/dom";
 import { WIKI_COPY } from "../copy";
-import { type EmbedHub, validAssetId } from "./embed-block";
+import { validAssetId } from "../evoui/block";
+import type { EmbedHub } from "../evoui/hub";
 
 export const IMAGE_FENCE = "evowiki-image";
 
-export interface ImageBlock {
+interface ImageBlock {
   asset: string; alt: string; title: string; author: string; license: string; licenseUrl: string;
   source: string; sourceUrl: string; width: number; height: number;
 }

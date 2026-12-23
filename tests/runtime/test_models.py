@@ -3,7 +3,7 @@
 import pytest
 
 from evowiki.llm.catalog import PROVIDERS, model_specs, reasoning_levels, supports_images
-from evowiki.llm.usage_control import TIERS
+from evowiki.llm.usage_control import UnsupportedReasoning
 from evowiki.runtime.llm import runtime_gateway_config
 from evowiki.runtime.models import (
     BAD_KEY,
@@ -34,13 +34,11 @@ def test_catalog_separates_provider_and_concrete_models_from_usage_tiers():
     for spec in specs:
         if spec.id not in configs:
             continue
-        assert set(configs[spec.id]) == set(TIERS)
-        for config in configs[spec.id].values():
-            assert config.generator.provider == spec.provider
-            assert config.generator.model == spec.model
-            assert config.generator.reasoning_effort == spec.default_reasoning
-            assert config.verifier == config.generator
-        assert configs[spec.id]["fast"] == configs[spec.id]["good"]
+        config = configs[spec.id]
+        assert config.generator.provider == spec.provider
+        assert config.generator.model == spec.model
+        assert config.generator.reasoning_effort == spec.default_reasoning
+        assert config.verifier == config.generator
     assert runtime_model_configs({}) == {}
 
 
@@ -73,13 +71,14 @@ def test_unknown_models_only_offer_provider_default_reasoning_and_no_false_visio
 
 @pytest.mark.parametrize("provider,model", [("anthropic", "claude-private"),
     ("openai", "gpt-5-private"), ("openai", "gpt-4o-audio-preview"),
-    ("gemini", "gemini-3-private"), ("kimi", "kimi-k2-private"), ("glm", "glm-4.6v-private")])
+    ("gemini", "gemini-9-private"), ("kimi", "kimi-k2-private"), ("glm", "glm-4.6v-private")])
 def test_vendor_prefix_does_not_claim_image_support(provider, model):
     assert not supports_images(provider, model)
     assert reasoning_levels(provider, model) == ("default",)
 
 
 def test_family_prefix_entries_in_prices_toml_cover_new_variants():
+    assert supports_images("gemini", "gemini-3-private")
     assert supports_images("openai", "gpt-6.2") and supports_images("kimi", "kimi-k3-private")
     assert reasoning_levels("kimi", "kimi-k3.2") == ("low", "high", "max")
 
@@ -98,7 +97,8 @@ def test_default_is_canonical_and_explicit_removed_choice_is_preserved_for_rejec
     assert choice.current(None) == default_model(config)
     assert choice.current("removed/model") == "removed/model"
     assert choice.reasoning("removed/model", "high") is None
-    assert choice.reasoning(default_model(config), "not-supported") is None
+    with pytest.raises(UnsupportedReasoning):
+        choice.reasoning(default_model(config), "not-supported")
 
 
 @pytest.mark.parametrize("message,reason", [
@@ -126,6 +126,8 @@ def test_availability_keeps_missing_keys_and_matches_refusals_to_concrete_model(
 
     states = {s.id: s for s in model_states(configs, latest, specs)}
     assert len(states) == len(specs)
+    assert states[rejected_id].configured
+    assert not states["openai/gpt-5.2"].configured
     assert states[rejected_id].reason == NO_BALANCE
     assert states["deepseek/deepseek-v4-flash"].available
     assert states["openai/gpt-5.2"].reason == NO_KEY
@@ -140,4 +142,38 @@ def test_every_configured_model_has_the_same_concrete_writer():
     configs, writers = runtime_model_configs(BOTH), runtime_writer_configs(BOTH)
     assert set(writers) == set(configs)
     for key, writer in writers.items():
-        assert writer == configs[key]["fast"] == configs[key]["good"]
+        assert writer == configs[key]
+
+
+def test_area_default_models_resolves_page_and_assistant_defaults_independently():
+    """shared per-area default resolution reflects runtime vs deep vs improver models."""
+    from evowiki.runtime.usage import (
+        AreaModelChoice,
+        area_default_configs,
+        area_default_models,
+        resolve_area_model,
+    )
+
+    env = {
+        "ANTHROPIC_API_KEY": "fake-a",
+        "EVOWIKI_RUNTIME_MODEL": "claude-opus-5-5",
+        "EVOWIKI_DEEP_MODEL": "claude-sonnet-5-5",
+        "EVOWIKI_IMPROVER_MODEL": "claude-haiku-5-5",
+    }
+    defaults = area_default_models(env)
+    cfgs = area_default_configs(env)
+    assert defaults == {
+        "page": "anthropic/claude-sonnet-5-5",
+        "assistant": "anthropic/claude-opus-5-5",
+        "planner": "anthropic/claude-opus-5-5",
+        "background": "anthropic/claude-opus-5-5",
+        "rsi": "anthropic/claude-opus-5-5",
+    }
+    assert "vision" not in defaults
+    assert cfgs["page"].generator.model == "claude-sonnet-5-5"
+    assert cfgs["assistant"].generator.model == "claude-opus-5-5"
+    choice = AreaModelChoice(runtime_model_configs(env), defaults["assistant"],
+                             catalog=model_specs(env), area_defaults=defaults)
+    assert resolve_area_model(choice, "page", None) == "anthropic/claude-sonnet-5-5"
+    assert resolve_area_model(choice, "assistant", None) == "anthropic/claude-opus-5-5"
+    assert resolve_area_model(choice, "page", "anthropic/claude-opus-5-5") == "anthropic/claude-opus-5-5"

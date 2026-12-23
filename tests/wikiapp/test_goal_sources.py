@@ -1,8 +1,7 @@
-"""A goal with attached materials as the chat makes it (S1, then the map of its blocks; materials
-spec 2026-10-20 §7, plan task 5; S1 2026-10-28): S1 gets the material's table of contents; the
+"""A goal with attached materials as the chat makes it (S1, then the map of its blocks; plan; S1): S1 gets the material's table of contents; the
 draft and the map record which materials the goal was made from. An empty goal becomes
 「按《标题》学」; what he wrote then stays his words (`GoalMap.words`). Learning from a material:
-blocks have no links (stage 2 brings them back on entry). Scripted LLM only."""
+blocks carry links to their sections. Scripted LLM only."""
 
 import pytest
 
@@ -21,8 +20,8 @@ PAPER = SourceToc(source_id="p1", title="论文名", sections=(
     TocSection(id="x0", label="§摘要", title="摘要", lead="一句话"),
     TocSection(id="x1", label="§1", title="1 引言", lead="问题")))
 TWO_BLOCKS = {"title": "向量", "blocks": [
-    {"name": "向量加法", "summary": "两个向量怎么加", "covers": ["加法"], "target": True},
-    {"name": "数乘", "summary": "数乘向量", "covers": ["数乘"]}]}
+    {"name": "向量加法", "summary": "两个向量怎么加", "covers": ["加法"], "target": True, "sections": ["§1.1"]},
+    {"name": "数乘", "summary": "数乘向量", "covers": ["数乘"], "sections": ["§1.2"]}]}
 
 
 @pytest.fixture
@@ -49,7 +48,8 @@ def test_learn_with_a_material_is_one_s1_call_and_records_the_source(env):
     res = _create(env, "我要学向量")
     p = s.requests("goals.intake")[0].prompt
     assert "《线性代数讲义》" in p and "§1.1 1.1 向量加法" in p
-    assert s.calls("goals.intake") == 1 and res.map_id is not None and res.links == ()
+    assert s.calls("goals.intake") == 1 and res.map_id is not None
+    assert [link.section_id for link in res.links] == ["sec11", "sec12"]
     assert res.draft.sources == ("s1",) and res.draft.source_use == "learn"
     assert res.draft.goal == "我要学向量"
     m = _state(repo).maps[res.map_id]

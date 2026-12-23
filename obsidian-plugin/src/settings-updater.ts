@@ -1,7 +1,7 @@
 import { validateNotesFolder } from "./notes/note-format";
 import type { EvoWikiSettings } from "./settings";
 
-export interface SettingsUpdaterDeps {
+interface SettingsUpdaterDeps {
   /** The settings in force right now (the API client reads these at call time). */
   get(): EvoWikiSettings;
   /** Resolve the destination identity's independent vault root before switching settings. */
@@ -12,6 +12,8 @@ export interface SettingsUpdaterDeps {
   reinit(): Promise<void>;
 }
 
+const identityOf = (s: Pick<EvoWikiSettings, "serverUrl" | "userId">): string => JSON.stringify([s.serverUrl, s.userId]);
+
 /**
  * Applies settings patches one at a time. Each patch reads `prev` when it starts running, so overlapping
  * commits (server URL then user id while the first save is in flight) both apply, in order. An identity change (server
@@ -19,6 +21,7 @@ export interface SettingsUpdaterDeps {
  */
 export class SettingsUpdater {
   private queue: Promise<void> = Promise.resolve();
+  private activeIdentity: string | null = null;
   constructor(private readonly d: SettingsUpdaterDeps) {}
 
   update(patch: Partial<EvoWikiSettings>): Promise<void> {
@@ -29,12 +32,16 @@ export class SettingsUpdater {
 
   private async apply(patch: Partial<EvoWikiSettings>): Promise<void> {
     const prev = this.d.get();
+    const prevIdentity = identityOf(prev);
+    if (this.activeIdentity === null) this.activeIdentity = prevIdentity;
     const next = { ...prev, ...patch };
     const folder = validateNotesFolder(next.notesFolder);
     if (!folder.ok) throw new Error(folder.reason);
     next.notesFolder = folder.folder;
-    const identityChanged = next.userId !== prev.userId || next.serverUrl !== prev.serverUrl;
+    const nextIdentity = identityOf(next);
+    const identityChanged = nextIdentity !== prevIdentity || nextIdentity !== this.activeIdentity;
     await this.d.save(await this.d.prepare(next));
     if (identityChanged) await this.d.reinit();
+    this.activeIdentity = nextIdentity;
   }
 }

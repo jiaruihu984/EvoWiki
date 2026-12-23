@@ -1,4 +1,4 @@
-"""Split one node of the graph one level finer from a 细分 entrance (spec 2026-10-29: graph.split
+"""Split one node of the graph one level finer from a 细分 entrance (graph.split
 merged into goals.enter). There is ONE rule of what a part is — `goals.intake.decompose_one_level`,
 the same call (purpose `goals.enter`, enter@v2) that entering a block makes; this module only adds
 what a 细分 knows (`SplitTrigger`: the reason, the learner's words, the evidence lines K has on the
@@ -49,11 +49,12 @@ from evowiki.nodes import ops
 from evowiki.nodes.model import GraphChange, NodeGraph, NodeRec, Relation
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import GoalMapSaved, WikiEvent
-from evowiki.wikiapp.goal import _annotations, _graph_relations, _scope_for, _topics
+from evowiki.wikiapp.goal.common import _annotations, _graph_relations, _topics
+from evowiki.wikiapp.goal.planner_agent import PlannerLLM
+from evowiki.wikiapp.goal.planning import _scope_for
 from evowiki.wikiapp.goal_nodes import entered_nodes
 from evowiki.wikiapp.graph_sync import graph_events
 from evowiki.wikiapp.kwrite import Ids, existing_refs
-from evowiki.wikiapp.llm import GatewayJsonLLM
 from evowiki.wikiapp.node_state import child_nodes, marked
 from evowiki.wikiapp.node_view import node_view
 from evowiki.wikiapp.repo import Commit, Repo, Snapshot
@@ -111,7 +112,7 @@ def split_scope(snap: Snapshot, node_id: str, map_id: str | None = None
 
 def split_step(user_id: str, node_id: str, *, source: SplitSource, reason: SplitReason,
                **extra: str) -> AbstractContextManager[StepRun]:
-    """The 细分's traced run (observability plan §5 1a; step `decompose`, the entrance's `source`
+    """The 细分's traced run (1a; step `decompose`, the entrance's `source`
     and `reason` in its input, so RSI reads each entrance's splits apart). An entrance wraps its
     call and its commit in it (current_run_id() at the commit point); `ask_split` joins it."""
     return traced_step(STEP, f"graph/{node_id}", user_id,
@@ -127,14 +128,17 @@ def ask_split(gw: CountingGateway, snap: Snapshot, node_id: str, *, reason: Spli
     state, k = snap.state, snap.k
     trigger = SplitTrigger(reason=reason, words=" ".join(words.split()),
                            evidence=node_view(snap, node_id, now).notes, question=question)
-    llm = GatewayJsonLLM(gw, subject=f"graph/{node_id}", params={"source": source})
+    llm = PlannerLLM(gw, snap, gw.user_id or snap.user_id, now=now, goal=scope.goal,
+                     subject=f"graph/{node_id}", params={"source": source})
     with split_step(gw.user_id or snap.user_id, node_id, source=source, reason=reason) as step:
         res = decompose_one_level(
             llm, scope.goal, (), existing_refs(state, k), evidence_ref=f"split:{node_id}",
             scope=scope, language=state.language,
             annotations=_annotations(state, AspectKView(k, now)), topics=_topics(state),
             graph_relations=_graph_relations(state), limits=limits, trigger=trigger,
-            shown=entered_nodes(state, _map_of(state, node_id, map_id), node_id, scope))
+            shown=entered_nodes(state, _map_of(state, node_id, map_id), node_id, scope),
+            resolve=lambda points: llm.resolve(points, exclude={
+                node_id, *(i for i, _ in scope.ancestors), *scope.blocked}))
         step.stop("kept" if res.kept else "split")
         return res
 

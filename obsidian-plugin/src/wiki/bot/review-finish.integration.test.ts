@@ -38,8 +38,8 @@ describe("review round through the real controller and renderer", () => {
     for (let guard = 0; guard < 20 && s.c.state.review.active; guard++) {
       const card = currentCard(s.c.state);
       if (card === null) break;
-      if (card.mode === "cue") { s.c.revealCue(card.cell); await s.c.gradeReview(card.cell, "recalled"); } else await s.c.answerReview(card.cell, 0);
-      s.c.nextReview(card.cell);
+      if (card.mode === "cue") { s.c.revealCue(card.card_id); await s.c.gradeReview(card.card_id, "recalled"); } else await s.c.answerReview(card.card_id, 0);
+      s.c.nextReview(card.card_id);
     }
     const cel = s.c.state.bot.celebrate;
     expect(cel).not.toBeNull();
@@ -62,9 +62,9 @@ describe("review round through the real controller and renderer", () => {
     for (let guard = 0; guard < 20 && !right; guard++) {
       const card = currentCard(s.c.state);
       if (card === null) break;
-      if (card.mode === "cue") { s.c.revealCue(card.cell); await s.c.gradeReview(card.cell, "recalled"); s.c.nextReview(card.cell); continue; }
-      await s.c.answerReview(card.cell, 0);
-      right = s.c.state.review.results[card.cell]?.correct === true;
+      if (card.mode === "cue") { s.c.revealCue(card.card_id); await s.c.gradeReview(card.card_id, "recalled"); s.c.nextReview(card.card_id); continue; }
+      await s.c.answerReview(card.card_id, 0);
+      right = s.c.state.review.results[card.card_id]?.correct === true;
     }
     expect(right).toBe(true);
     expect(host().querySelector(".ew-okline")?.className).toBe("ew-okline ew-anim");
@@ -79,8 +79,8 @@ describe("review round through the real controller and renderer", () => {
     for (let guard = 0; guard < 20 && s.c.state.review.active && n < stopAfter; guard++) {
       const card = currentCard(s.c.state);
       if (card === null) break;
-      if (card.mode === "cue") { s.c.revealCue(card.cell); await s.c.gradeReview(card.cell, "recalled"); } else await s.c.answerReview(card.cell, 0);
-      s.c.nextReview(card.cell);
+      if (card.mode === "cue") { s.c.revealCue(card.card_id); await s.c.gradeReview(card.card_id, "recalled"); } else await s.c.answerReview(card.card_id, 0);
+      s.c.nextReview(card.card_id);
       n++;
     }
     return n;

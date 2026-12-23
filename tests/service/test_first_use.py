@@ -17,7 +17,7 @@ def test_first_learning_page_feedback_and_restart_on_empty_database(db_url):
     script = Script()
     svc = build_services(env, clock=FixedClock(T0))
     try:
-        assert not svc.ctx.graph.concept_ids
+        assert svc.ctx.policy is not None
         svc.gateway = script.gateway()
         svc.page_writing = writing(PgRepo(svc.pool), script)
         with TestClient(create_app(svc), base_url="http://127.0.0.1") as client:

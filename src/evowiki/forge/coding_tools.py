@@ -1,4 +1,4 @@
-"""The coder agent's tools over a `Workspace` (design 2026-10-22 §6.2). Names and semantics follow
+"""The coder agent's tools over a `Workspace`. Names and semantics follow
 Claude Code (Read/Edit/Write/Glob/Grep) and SWE-agent's ACI. The workspace edits are pure functions
 of the arguments and the workspace (category "draft"); running anything goes through the `Sandbox`
 (category "read"). Failures come back as error results, never exceptions."""

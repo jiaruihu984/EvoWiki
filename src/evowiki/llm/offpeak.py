@@ -1,6 +1,6 @@
-"""DeepSeek's off-peak pricing window (spec 2026-10-21-offpeak-writes §1).
+"""DeepSeek's off-peak pricing window.
 
-From https://api-docs.deepseek.com/quick_start/pricing/, checked 2026-10-21: peak is Monday to
+From https://api-docs.deepseek.com/quick_start/pricing/, checked: peak is Monday to
 Friday 09:00-12:00 and 14:00-18:00 Beijing time, excluding Chinese public holidays; every other
 hour (weekends and public holidays in full) is off-peak, at half the peak rates. Pure functions of
 an aware datetime (callers pass their injected clock's time). `holidays` are Beijing dates that are
@@ -60,6 +60,5 @@ def next_peak(at: datetime, holidays: Collection[date] | None = None) -> datetim
 
 def off_peak_through(start: datetime, end: datetime, holidays: Collection[date] | None = None) -> bool:
     """No peak instant in [start, end): a call or a write over this span is all off-peak."""
-    if end < start:
-        raise ValueError(f"end {end} before start {start}")
+    end = max(start, end)
     return is_off_peak(start, holidays) and next_peak(start, holidays) >= end

@@ -1,4 +1,4 @@
-"""The L2 command allowlist and child environment (design §4, ruling R4; plan P3 T4). No
+"""The L2 command allowlist and child environment (R4). No
 arbitrary shell: Windows without admin cannot hard-isolate files or network, so only these argv
 shapes run, each rewritten to a fixed real argv (Codex CLI keeps approval and sandbox separate;
 this is the 'what may run at all' half). Nothing here spawns a process: the `Runner` does."""

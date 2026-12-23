@@ -94,7 +94,7 @@ def test_near_duplicate_stem_option_set_and_reused_distractor():
     reused = near_duplicate(item(stem="完全不同的问题在这里", options=("对", "高于均值 2 分", "错")),
                             CLEAN)
     assert reused == ("沿用了原题的错误选项：「高于均值 2 分」",)
-    # live 2026-11-04: "how many components" twice refused for offering 2 and 4 again
+    # live: "how many components" twice refused for offering 2 and 4 again
     counting = item(stem="这个网络有几个连通分量？", options=("3", "1", "2", "4"), answer=0)
     assert near_duplicate(item(stem="另一个网络里最大的分量有几个节点？", options=("5", "2", "4"), answer=0),
                           counting) == ()

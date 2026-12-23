@@ -1,4 +1,4 @@
-"""The harness gate for forge code patches (harness 3b, Task 9; plan P9 / P10).
+"""The harness gate for forge code patches (harness 3b; / P10).
 
 A forge patch round (`forge.patch.round.run_patch`) builds a candidate on branch `forge/<cid>`, then
 asks its gate. `HarnessPatchGate` replays the round's cases twice and judges every pair in the
@@ -10,17 +10,14 @@ parent, with the unmodified judge and gate:
 - `b` = the running code: the same cases replayed in process (`harness.replay.replay` with the
   empty diff).
 
-Both arms run the same pack (`deep_route_pack`): the base pack minus every `H10.*` key (P10: the
-child has one model route, the parent's deep tier) and with every deep hook step (H9 / H11) moved
-to the `deep` tier. The child sends every tier to that one route anyway; rewriting the steps (not
-the baseline's tier map) makes the baseline run them on the same chain the child runs them on:
-the writer chain, with its fallback and the writer's error handling, never a separate fast / good
-gateway. The rewritten pack is what is encoded for the child.
+Both arms run the same pack (`deep_route_pack`): known active keys only, and with every deep hook
+step routed to the `page` area so the baseline runs them on the same writer route the
+child uses. The rewritten pack is what is encoded for the child.
 
 A case is unusable (listed with its reason, never judged) when it cannot be encoded
 (`CaseNotEncodable`, a missing snapshot), the child wrote no text for it, the baseline replay
 failed, the two sides were written by different providers (the judge is picked per writer family,
-`judge.judge_for` of the patched side, as in phase 2), or there is no judge for its writer
+`judge.judge_for` of the patched side, as), or there is no judge for its writer
 (`JudgeUnavailable`). The decision is `gate.decide(problem, anchors, complexity=diff_lines,
 cited=True)` (citations are checked by the improver's tool). A refused child run (no branch, a
 changed child file, the call cap, a timeout) is a `fail` with the forge's reason and no
@@ -62,8 +59,8 @@ from evowiki.harness.replay import Case, ReplayDeps, ReplayResult, replay
 from evowiki.harness.replay_cases import (
     CaseNotEncodable,
     encode_deep_case,
+    known_keys_pack,
     parent_converse,
-    strip_h10,
 )
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.usage import Account
@@ -108,13 +105,14 @@ def plain(text: str, fallback: str = CHILD_FAILED) -> str:
 
 
 def deep_route_pack(pack: HarnessPack) -> HarnessPack:
-    """`pack` as both arms of a patch evaluation run it (module doc): no `H10.*` keys, and every
-    step of a deep hook key on the `deep` tier. A value that is not a list of steps is left as it
-    is (it fails the same way on both sides)."""
+    """`pack` as both arms of a patch evaluation run it (module doc): retired keys stripped, and
+    every step of a deep hook key routed to the `page` area. A value that is not a list of steps is
+    left as it is (it fails the same way on both sides)."""
     values: dict[str, Value] = {}
-    for k, v in strip_h10(pack).values.items():
+    for k, v in known_keys_pack(pack).values.items():
         if k.startswith(DEEP_HOOKS) and isinstance(v, list):
-            v = [{**s, "tier": "deep"} if isinstance(s, dict) else s for s in v]
+            v = [{**{sk: sv for sk, sv in s.items() if sk != "tier"}, "area": "page"}
+                 if isinstance(s, dict) else s for s in v]
         values[k] = v
     return HarnessPack(pack.version, values)
 

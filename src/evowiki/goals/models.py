@@ -6,7 +6,7 @@ from enum import StrEnum
 
 
 class KStatus(StrEnum):
-    """K band of one facet, from (m, u, R) alone (rev 2.1 decision 1)."""
+    """K band of one facet, from (m, u, R) alone."""
 
     MASTERED = "mastered"    # m high and certain → anchor
     LIKELY = "likely"        # m fairly high but uncertain (e.g. one right answer) → anchor_check

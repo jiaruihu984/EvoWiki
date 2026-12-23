@@ -1,7 +1,8 @@
+import { localizedAttribute, localizedText, tr } from "../../i18n";
 import { POINTS_CSS } from "./points-style";
 
-const KEEP = "h1,h2,h3,h4,h5,h6,.ew-math,.math-block,mjx-container[display='true'],.ew-check,.evowiki-check,.evowiki-points-controls,.evowiki-topline-host,.evowiki-heading-host,.callout-title";
-/** Figures and embeds fold away in 要点 like prose; a lecture can still put them on the board. */
+const KEEP = "h1,h2,h3,h4,h5,h6,.ew-math,.math-block,mjx-container[display='true'],.ew-check,.evowiki-check,.evowiki-points-controls,.evowiki-topline-host,.evowiki-heading-host,.evowiki-trk-host,.callout-title";
+/** Figures and embeds fold away in 要点 like prose. */
 const FIGURES = "figure,img,iframe,.internal-embed,.evowiki-embed,.evoui";
 const DEFINITIONS = ".callout[data-callout='definition'],.callout[data-callout='theorem'],.callout[data-callout='lemma'],.callout[data-callout='proposition'],.callout[data-callout='corollary'],.callout[data-callout='axiom']";
 const CLASSES = ["evowiki-points-hide", "evowiki-points-partial", "evowiki-points-keep", "evowiki-points-more", "evowiki-points-open",
@@ -49,8 +50,8 @@ export function preparePoints(root: HTMLElement): void {
   if (!kept && root.children.length) root.classList.add("evowiki-points-folded");
 }
 
-export function clearPoints(root: HTMLElement): void {
-  root.classList.remove("evowiki-points", ...CLASSES);
+function clearPoints(root: HTMLElement): void {
+  root.classList.remove(...CLASSES);
   for (const e of root.querySelectorAll(CLASSES.map((c) => `.${c}`).join(","))) e.classList.remove(...CLASSES);
 }
 
@@ -58,31 +59,41 @@ export interface PointsView {
   controls: HTMLElement;
   /** `keyed` false: the block's sections have no key sentences (yet), so 要点 shows it in full. */
   add(block: HTMLElement, keyed?: boolean): () => void;
+  /** The buttons report 全文 while a lecture stands over the page. */
+  setLecture(active: boolean): void;
+  /** Switches between 全文 (false) and 要点 (true) when 要点 is available. */
+  setPoints(on: boolean): void;
   /** 全文 / 要点 only while some section has key sentences; without them the page shows in full. */
   setAvailable(available: boolean): void;
   destroy(): void;
 }
 
+/** On the preview's stable root (the element the controls sit in): styles.css keys 要点 on it, so blocks Obsidian redraws need no bookkeeping. */
+const POINTS_ON = "evowiki-points-on";
+
 /** One display state per preview, no controller action and no note/vault dependency. */
-export function createPointsView(doc: Document): PointsView {
+export function createPointsView(doc: Document, root?: HTMLElement): PointsView {
   const blocks = new Set<HTMLElement>();
   const controls = doc.createElement("div");
   controls.className = "evowiki-points-controls";
   controls.setAttribute("role", "group");
-  controls.setAttribute("aria-label", "阅读视图");
+  localizedAttribute(controls, "aria-label", () => tr("points.group"));
   const style = doc.createElement("style");
   style.textContent = POINTS_CSS;
   controls.append(style);
-  let points = false;
-  const show = (on: boolean): void => {
-    points = on;
-    buttons.forEach((button, n) => button.setAttribute("aria-pressed", String((n === 1) === points)));
-    for (const block of blocks) block.classList.toggle("evowiki-points", points);
+  let points = false, lecture = false, host: HTMLElement | null = null;
+  const sync = (): void => {
+    const next = root ?? controls.parentElement;
+    if (host && host !== next) host.classList.remove(POINTS_ON);
+    host = next;
+    host?.classList.toggle(POINTS_ON, points);
+    buttons.forEach((button, n) => button.setAttribute("aria-pressed", String((n === 1) === (points && !lecture))));
   };
-  const buttons = ["全文", "要点"].map((label, index) => {
+  const show = (on: boolean): void => { points = on; sync(); };
+  const buttons = (["points.full", "points.points"] as const).map((key, index) => {
     const b = doc.createElement("button");
     b.type = "button";
-    b.textContent = label;
+    localizedText(b, () => tr(key));
     b.className = "evowiki-points-mode";
     b.setAttribute("aria-pressed", String(index === 0));
     b.onclick = () => show(index === 1);
@@ -95,10 +106,9 @@ export function createPointsView(doc: Document): PointsView {
       if (!keyed) return () => undefined;
       preparePoints(block);
       blocks.add(block);
-      block.classList.toggle("evowiki-points", points);
+      sync();
       const toggleMore = (event: MouseEvent): void => {
-        // In a lecture a click advances the beat; it never reveals the rest of a paragraph.
-        if (!points || event.defaultPrevented || !(event.targetNode?.instanceOf(Element)) || block.closest(".evowiki-lecture-on")) return;
+        if (!points || event.defaultPrevented || !(event.targetNode?.instanceOf(Element))) return;
         if (event.targetNode.closest("a, button, input, textarea, select")) return;
         if (block.classList.contains("evowiki-points-folded")) {
           // 「⋯」 opens the whole run of folded blocks it stands for.
@@ -111,10 +121,12 @@ export function createPointsView(doc: Document): PointsView {
       block.addEventListener("click", toggleMore);
       return () => { block.removeEventListener("click", toggleMore); blocks.delete(block); clearPoints(block); };
     },
+    setLecture(active) { lecture = active; sync(); },
+    setPoints(on) { if (!on || !buttons[1]!.hidden) show(on); },
     setAvailable(available) {
       for (const b of buttons) b.hidden = !available;
       if (!available && points) show(false);
     },
-    destroy() { for (const block of blocks) clearPoints(block); blocks.clear(); controls.remove(); },
+    destroy() { for (const block of blocks) clearPoints(block); blocks.clear(); host?.classList.remove(POINTS_ON); host = null; controls.remove(); },
   };
 }

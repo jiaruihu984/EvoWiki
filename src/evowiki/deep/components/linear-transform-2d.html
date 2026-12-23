@@ -9,15 +9,15 @@
 :root{
   --bg:var(--evowiki-bg,#ffffff);--bg-1:var(--evowiki-bg-1,#f6f6f7);--bg-2:var(--evowiki-bg-2,#ececef);
   --line:var(--evowiki-line,#d9d9de);--tx:var(--evowiki-tx,#1f1f24);--tx-2:var(--evowiki-tx-2,#55555e);
-  --tx-3:var(--evowiki-tx-3,#76767f);--accent:var(--evowiki-accent,#6b4fd6);--accent-tx:#ffffff;
-  --accent-soft:var(--evowiki-accent-soft,#eeeafc);--good:#22804d;--warn:#a66a00;--bad:#c23b2e;
+  --tx-3:var(--evowiki-tx-3,#76767f);--accent:var(--evowiki-accent,#6b4fd6);--accent-tx:var(--evowiki-accent-tx,#ffffff);
+  --accent-soft:var(--evowiki-accent-soft,#eeeafc);--good:var(--evowiki-good,#22804d);--warn:var(--evowiki-warn,#a66a00);--bad:var(--evowiki-bad,#c23b2e);
   --font:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-  --mono:ui-monospace,"Cascadia Code",Consolas,monospace;color-scheme:light dark}
+  --mono:ui-monospace,"Cascadia Code",Consolas,monospace;color-scheme:var(--evowiki-scheme,light dark)}
 @media (prefers-color-scheme:dark){:root{
   --bg:var(--evowiki-bg,#1e1e21);--bg-1:var(--evowiki-bg-1,#26262a);--bg-2:var(--evowiki-bg-2,#313136);
   --line:var(--evowiki-line,#3d3d44);--tx:var(--evowiki-tx,#e6e6ea);--tx-2:var(--evowiki-tx-2,#b0b0b8);
-  --tx-3:var(--evowiki-tx-3,#8c8c95);--accent:var(--evowiki-accent,#a48ff2);--accent-tx:#17141f;
-  --accent-soft:var(--evowiki-accent-soft,#2f2945);--good:#5cc98a;--warn:#e0a43a;--bad:#f0786b}}
+  --tx-3:var(--evowiki-tx-3,#8c8c95);--accent:var(--evowiki-accent,#a48ff2);--accent-tx:var(--evowiki-accent-tx,#17141f);
+  --accent-soft:var(--evowiki-accent-soft,#2f2945);--good:var(--evowiki-good,#5cc98a);--warn:var(--evowiki-warn,#e0a43a);--bad:var(--evowiki-bad,#f0786b)}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 var(--font)}
@@ -171,6 +171,10 @@ function draw(announce){
     svg.append(el('text',{x:Math.max(6,Math.min(S-6,X(ex)+(right?-4:4))),y:Math.max(14,Math.min(S-6,Y(ey)+(ey>0?14:-6))),class:'eigTx','text-anchor':right?'end':'start'}, ewt("特征方向 λ = ")+fm(q.lam)))});
   for(let i=-Math.floor(VIEW);i<=Math.floor(VIEW);i++)if(i!==0){svg.append(el('text',{x:X(i),y:Y(0)+15,'text-anchor':'middle',class:'tick'},i));svg.append(el('text',{x:X(0)-5,y:Y(i)+4,'text-anchor':'end',class:'tick'},i))}
   svg.append(el('text',{x:S-6,y:Y(0)-7,'text-anchor':'end',class:'axTx'},ax));svg.append(el('text',{x:X(0)+7,y:14,class:'axTx'},ay));
+  /* labels that land on each other (i/j/v and their images, eigen-direction notes) are pushed apart vertically */
+  (()=>{const mov=[...svg.querySelectorAll('text.lbTx,text.eigTx')],placed=[...svg.querySelectorAll('text.tick,text.axTx')].map(t=>t.getBBox());mov.forEach(t=>{const y0=+t.getAttribute('y'),dir=y0>S/2?-1:1;let b=t.getBBox(),k=0;
+    while(k++<8&&placed.some(p=>b.x<p.x+p.width&&b.x+b.width>p.x&&b.y<p.y+p.height&&b.y+b.height>p.y)){t.setAttribute('y',Math.max(14,Math.min(S-6,y0+dir*k*(b.height+1))));b=t.getBBox()}
+    placed.push(b)})})();
   EvoWikiLocale.prop($('plotDesc'),"textContent",()=> ewt("矩阵 {0}，t = {1}，行列式 {2}", [cur().name,fm(t),fm(A.a*A.d-A.b*A.c)]));
   EvoWikiLocale.prop($('tTx'),"textContent",()=>fm(t));EvoWikiLocale.prop($('angTx'),"textContent",()=>fm(ang,0)+'°');
   // readout

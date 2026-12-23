@@ -1,6 +1,8 @@
+from evowiki.agent.loop import ToolFinished, ToolStarted
 from evowiki.agent.tools import Source, ToolResult
+from evowiki.assistant.loop.attachments_wire import _translate
 from evowiki.conversation.status_line import NO_NAMES, StatusNames
-from evowiki.conversation.tool_rows import done_row
+from evowiki.conversation.tool_rows import HIDDEN_ROWS, done_row
 
 NAMES = StatusNames(pages={"p1": "均值和方差"}, current_page="p2", sections={"s2": 2})
 
@@ -77,3 +79,39 @@ def test_a_precise_read_says_so_when_done():
     r = ToolResult(content="x")
     row = done_row("read_source", {"source_id": "s", "page_from": 7, "precise": True}, r, NO_NAMES)
     assert row.label == "已精确读取资料第 7 页"
+
+
+def test_call_tool_is_hidden_when_unresolved_and_unwraps_in_done_row():
+    assert "call_tool" in HIDDEN_ROWS
+    # Raw unresolved call_tool (e.g. pre-parse / resolution failure) is hidden from live UI rows
+    started: dict[str, dict] = {}
+    assert _translate(ToolStarted("c1", "call_tool", "read", {"name": "read_page"}), started, NAMES) == []
+    assert _translate(
+        ToolFinished("c1", "call_tool", "read", ToolResult(content="bad json", error="arguments are not JSON")),
+        started,
+        NAMES,
+    ) == []
+
+    # Direct done_row calls on call_tool unwrap to the target tool (success & error attribution)
+    r_ok = res(Source(title="均值和方差 › 定义", page_id="p1"))
+    row_zh = done_row("call_tool", {"name": "read_page", "arguments": {"page_id": "p1"}}, r_ok, NAMES)
+    assert row_zh.label == "已读取《均值和方差》"
+    assert row_zh.group == "read_page" and row_zh.refs == (Source(title="均值和方差", page_id="p1"),)
+
+    en_names = StatusNames(language="en", pages={"p1": "Mean and Variance"})
+    row_en = done_row("call_tool", {"name": "read_page", "arguments": '{"page_id": "p1"}'}, r_ok, en_names)
+    assert row_en.label == "Read Mean and Variance"
+    assert row_en.group == "read_page" and row_en.refs == (Source(title="Mean and Variance", page_id="p1"),)
+
+    # Pre-parse failure with known target tool attributes cleanly without exposing raw internal error
+    err = ToolResult(content="arguments 不是合法的 JSON 对象", error="arguments are not JSON")
+    assert done_row("call_tool", {"name": "read_page", "arguments": "{bad"}, err, NO_NAMES).label == "未能读取页面"
+    assert done_row("call_tool", {"name": "read_page", "arguments": "{bad"}, err, en_names).label == (
+        "Could not complete this operation"
+    )
+    assert done_row(
+        "call_tool", {"name": "open_review", "arguments": {"this_page": True}}, err, en_names
+    ).label == "Not enough review cards on this page"
+    # Unknown / missing target falls back cleanly in both languages
+    assert done_row("call_tool", {}, err, NO_NAMES).label == "未能完成"
+    assert done_row("call_tool", {}, err, en_names).label == "Could not complete this operation"

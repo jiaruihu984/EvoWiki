@@ -1,7 +1,7 @@
-"""Wiki-app persistence with optimistic concurrency (D2), scoped per record. A flow loads a
+"""Wiki-app persistence with optimistic concurrency, scoped per record. A flow loads a
 `Snapshot` (wiki state, aspect K and both log seqs), calls the LLM outside any lock, then
 `commit`s under the user's writer lock. Every wiki event writes some records (`scopes`: a page, a
-path, a goal map, a draft, the ledger, the graph, ...). The commit conflicts (`WikiConflict`, 409,
+path, a goal map, a draft, the ledger, the graph,...). The commit conflicts (`WikiConflict`, 409,
 nothing written) iff a wiki event that landed since the snapshot writes a record the commit's own
 wiki events write, or one the flow declared it read (`Commit.depends`; `PAGE_LIST`: a page was
 created since). `ANY` ("*", e.g.
@@ -20,8 +20,7 @@ K is built with the user's θ_infer,u (RSI track A, `evowiki.teach`): `ASPECT_CO
 current track-A version's infer. A user with no version gets `ASPECT_CONFIG_V1` itself, so K is
 exactly what it was before RSI. PgRepo reads the version in the same transaction as the logs.
 
-K inference follows only the node graph's verified prerequisites (relation layers, user ruling
-2026-10-14): every K this module builds — a load, and the K a commit returns — is replayed with
+K inference follows only the node graph's verified prerequisites (relation layers): every K this module builds — a load, and the K a commit returns — is replayed with
 `trusted = state.graph.trusted_pairs()` of the wiki state it goes with (`inference_trust`). K keeps
 every stored prereq (it cannot drop one); the filter is applied at replay, never written. An
 unverified prerequisite (from intake, a split, a merge, the legacy conversion) therefore feeds no
@@ -52,7 +51,7 @@ from evowiki.belief.aspects import (
 )
 from evowiki.rules.events import RuleDecided
 from evowiki.runtime.aspect_beliefs import load_aspects, record_aspect_events, replay_aspects
-from evowiki.store import pinned
+from evowiki.store import pinned, user_settings, wiki_domains
 from evowiki.store.artifacts import MemoryArtifacts, current_run_id, put_lineage
 from evowiki.store.aspects import AspectEventConflict, last_aspect_seq
 from evowiki.store.aspects import aspect_events as stored_aspect_events
@@ -168,7 +167,7 @@ class Snapshot:
     k: AspectK
     wiki_seq: int
     aspect_seq: int
-    infer_version: int = 1       # θ_infer,u version (R2 registry, track A) K was built with
+    infer_version: int = 1       # θ_infer,u version (R2 registry) K was built with
 
     def kview(self, now: datetime) -> AspectKView:
         return AspectKView(self.k, now)
@@ -201,7 +200,7 @@ def commit_payload(c: Commit) -> dict:
 
 
 # wiki events that do not change what an in-flight flow computed from: they write no record
-# (`scopes` is empty), so they never conflict (M4)
+# (`scopes` is empty), so they never conflict
 BENIGN_WIKI_EVENTS = frozenset({"page_opened", "usage_added", "signal_recorded",
                                 "source_matched"})
 
@@ -316,7 +315,11 @@ def _landed(state: WikiState, between: Sequence[WikiEvent]) -> frozenset[str]:
 
 def _check(snap: Snapshot, c: Commit, between: Sequence[WikiEvent], k_moved: bool) -> None:
     """WikiConflict iff an event that landed since the snapshot writes a record the commit
-    writes or depends on, or K moved under a commit computed on K (module doc)."""
+    writes or depends on, or K moved under a commit computed on K (module doc). Two first writes
+    may share the marker that starts the wiki."""
+    if not snap.state.started and any(isinstance(e.body, WikiStarted) for e in between):
+        snap = dataclasses.replace(snap, state=snap.state.model_copy(update={"started": True}))
+        between = [e for e in between if not isinstance(e.body, WikiStarted)]
     landed = _landed(snap.state, between)
     own = _own_scopes(snap, c)
     if _overlap(landed, own):
@@ -455,10 +458,6 @@ class MemoryRepo:
         repo._aspect_ids.update((e.event_id, (user_id, e)) for e in aspect)
         return repo
 
-    def add_user(self, user_id: str) -> None:
-        self._aspect.setdefault(user_id, [])
-        self._wiki.setdefault(user_id, [])
-
     def _require(self, user_id: str) -> None:
         if user_id not in self._aspect:
             raise UnknownUser(f"unknown user {user_id}")
@@ -596,20 +595,61 @@ def reducer_fingerprint() -> str:
 
 
 def _cached_state(conn: Any, user_id: str) -> WikiState:
-    """The user's wiki state: the cached snapshot (spec 2026-10-28-current-state, option B) and
-    the events after it; the whole log when there is no usable snapshot."""
+    """Apply unprojected events on top of a compatible cache (or an empty state)."""
     cached = wiki_snapshot(conn, user_id)
+    base, seq = WikiState(), 0
     if cached is not None and cached.reducer == reducer_fingerprint():
         try:
             base = WikiState.model_validate(cached.state)
+            seq = cached.wiki_seq
         except ValueError:
             log.warning("wiki snapshot of %s does not load; replaying the log", user_id,
                         exc_info=True)
-        else:
-            return _advance(base, [_from_row(e.event_id, e.occurred_at, e.payload)
-                                   for e in wiki_events_after(conn, user_id, cached.wiki_seq)])
-    return replay(_from_row(s.event_id, s.occurred_at, s.payload)
-                  for s in wiki_events(conn, user_id))
+    projections = wiki_domains.domains(conn, user_id)
+    # Trash also clears opened_at. Replay it in order relative to page opens.
+    excluded = {typ for domain in projections if domain != "trashed_pages"
+                for typ in _DOMAIN_EVENTS.get(domain, ())}
+    tail = wiki_domains.unprojected_events(conn, user_id, seq, excluded)
+    state = _advance(base, [_from_row(e["event_id"], e["occurred_at"], e["payload"]) for e in tail])
+    return _overlay(conn, user_id, state, projections)
+
+
+_DOMAIN_EVENTS = {
+    "hidden_cards": {"review_card_hidden", "review_card_restored"},
+    "review_state": {"review_first_answered", "review_postponed"},
+    "user_prefs": {"language_set", "review_settings_set", "refine_settings_set"},
+    "closed_drafts": {"draft_closed"},
+    "trashed_pages": {"pages_trashed"},
+}
+_DOMAIN_FIELDS = {
+    "review_state": {"review_first_answered", "review_postponed"},
+    "user_prefs": {"language", "review", "refine"},
+}
+
+
+def _project(conn, uid, state, events) -> bool:
+    """Return whether the batch also needs a full snapshot."""
+    remaining = {e.body.type for e in events} - {"wiki_started"}
+    projected = False
+    for domain, types in _DOMAIN_EVENTS.items():
+        if remaining & types:
+            projected = True
+            fields = _DOMAIN_FIELDS.get(domain, {domain})
+            wiki_domains.put_domain(conn, uid, domain, state.model_dump(mode="json", include=fields))
+            remaining -= types
+    # Card feedback also records a signal. Replay it from the tail for usage history.
+    return not projected or bool(remaining - BENIGN_WIKI_EVENTS)
+
+
+def _overlay(conn, uid, state, projections):
+    changes = {}
+    for domain, payload in projections.items():
+        if domain in _DOMAIN_EVENTS:
+            changes.update({k: payload[k] for k in _DOMAIN_FIELDS.get(domain, {domain}) if k in payload})
+    for name, row in user_settings.get_all_namespaces(conn, uid).items():
+        if name in _DOMAIN_FIELDS["user_prefs"]:
+            changes[name] = row["payload"]["language"] if name == "language" else row["payload"]
+    return state.with_domains(changes)
 
 
 def load_in(conn: Any, user_id: str) -> Snapshot:
@@ -760,7 +800,7 @@ class PgRepo:
             k = record_aspect_events(tx, k_config(current_infer(tx.conn, uid)), c.aspect,
                                      trusted=trusted)
         seqs = append_wiki_events(tx, [_row(e) for e in evs])
-        if seqs:                            # the cache moves with the log, in this transaction
+        if seqs and _project(tx.conn, uid, state, evs):
             put_wiki_snapshot(tx.conn, uid, seqs[-1], reducer_fingerprint(),
                               state.model_dump(mode="json"))
         put_lineage(tx.conn, lineage)       # what the commit saved, in its transaction (0091)

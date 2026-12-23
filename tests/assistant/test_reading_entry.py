@@ -1,4 +1,4 @@
-"""读懂这篇 from the chat (reading-mode spec §3.1, §3.3, §8.1 「入口」; plan stage 4 Task 7):
+"""读懂这篇 from the chat (「入口」; plan):
 `new_goal` runs S1's understand mode in the assistant's turn (one goals.intake call, the learner's
 metered gateway) and proposes a draft with the prerequisite `blocks` and the `reading` plan;
 `edit_reading` merges / skips / restores units with no call; confirming makes the goal through
@@ -12,32 +12,32 @@ from itertools import count
 
 import pytest
 
-from evowiki.assistant.tools.actions import (
+from evowiki.actions.ledger import REPLACED
+from evowiki.assistant.tools.actions.goal_tools import (
     ASK_USE,
     NO_READING_DRAFT,
     READING_CONFIRMED,
     READING_FAILED,
-    REPLACED,
-    build_action_tools,
 )
+from evowiki.assistant.tools.actions.registry import build_action_tools
 from evowiki.goals.intake import OUTLINE_PURPOSE
 from evowiki.retrieval.embed import HashingEmbedder
 from evowiki.sources import store as source_store
 from evowiki.sources.importer import ImportDeps
 from evowiki.sources.reader import PooledSourceReader
 from evowiki.sources.vision import NoVision
-from evowiki.wikiapp import goal as goal_mod
 from evowiki.wikiapp import goal_sources
 from evowiki.wikiapp.events import GoalMapSaved, ReadingSaved
+from evowiki.wikiapp.goal import blocks as goal_mod
 from evowiki.wikiapp.goal_sources import MSG_UNDERSTAND_ONE
 from tests.assistant.fakes import ungrounded
 from tests.assistant.test_action_tools import CTX
-from tests.assistant.test_goal_blocks_tools import BLOCKS, env  # noqa: F401 - the fixture
+from tests.assistant.test_goal_blocks_tools import LINKED, env  # noqa: F401 - the fixture
 from tests.sources.test_importer import add_source, run
 from tests.wikiapp.goal_script import PROBE
 from tests.wikiapp.test_path_edits import NOW
 
-pytestmark = pytest.mark.usefixtures("every_skill")   # tools called without a load (stage 3)
+pytestmark = pytest.mark.usefixtures("every_skill")   # tools called without a load
 
 PAPER = ("# 摘要\n\n我们提出一种新结构。\n\n# 1 引言\n\n序列建模很重要。\n\n# 2 方法\n\n"
          "模型由编码器组成。\n\n# 参考文献\n\n[1] 某某。\n")
@@ -84,7 +84,7 @@ def propose(env, **args):  # noqa: F811
 
 
 def no_learning_flow(monkeypatch):
-    """A 读懂 goal is never made by the learning goal flow (§8.1 入口)."""
+    """A 读懂 goal is never made by the learning goal flow (入口)."""
     def refuse(*_a, **_k):
         raise AssertionError("a reading goal went through the learning goal flow")
     for mod, names in ((goal_mod, ("create_goal_from_blocks",)),
@@ -121,7 +121,7 @@ def test_understand_with_one_paper_plans_the_reading_in_this_turn(paper):
         (1, "问题和动机", 2), (2, "方法", 1)]
     assert all(u["unit_id"].startswith("ru") for u in r["units"])
     assert "limits" in c and c["mainline"] == "先懂编码器，再读方法。"
-    # the card line (§3.3); reasons only in the ? (why)
+    # the card line; reasons only in the ? (why)
     assert row.summary == "需先学习：编码器；随后按原文分 2 段阅读：1 问题和动机 · 2 方法"
     assert res.action.title == row.summary and "根据《paper》内容编排" in row.why
     assert [i.title for i in res.action.items] == ["编码器"]
@@ -175,7 +175,7 @@ def test_one_paper_and_no_words_asks_then_his_answer_picks_the_draft(paper):
     out = tools(paper)["new_goal"].run({"source_ids": ["paper"], "use": "understand"}, CTX)
     assert out.error is None, out.content
     assert "reading" in paper.ledger.get("u1", out.action.action_id).content
-    s.push(OUTLINE_PURPOSE, BLOCKS)
+    s.push(OUTLINE_PURPOSE, LINKED)
     out = tools(paper)["new_goal"].run({"source_ids": ["paper"], "use": "follow"}, CTX)
     assert out.error is None, out.content
     c = paper.ledger.get("u1", out.action.action_id).content
@@ -283,7 +283,7 @@ def test_confirm_makes_the_reading_goal_with_no_s1_call(paper, monkeypatch):
     done = paper.ledger.approve("u1", row.action_id)
     assert done.status == "executed", done.detail
     # no S1 (goals.intake) at confirm, and no model call at all: the opening diagnosis only picks
-    # (stage 3 T11: the assistant writes its question in the chat)
+    # (the assistant writes its question in the chat)
     assert s.calls() - calls == s.calls(PROBE) - probes
     st = paper.state()
     (reading,) = st.readings.values()
@@ -353,7 +353,8 @@ def test_dropping_the_last_prerequisite_of_a_reading_draft_is_allowed(paper):
 
 def test_a_reading_already_begun_is_refused_before_s1(paper):
     """M4/M3: the same paper's reading with a unit entered — new_goal refuses it with no call."""
-    from evowiki.wikiapp.goal import GOAL_IN_PROGRESS, _Work
+    from evowiki.wikiapp.goal.blocks import GOAL_IN_PROGRESS
+    from evowiki.wikiapp.goal.common import _Work
     _, row = propose(paper)
     assert paper.ledger.approve("u1", row.action_id).status == "executed"
     (reading,) = paper.state().readings.values()

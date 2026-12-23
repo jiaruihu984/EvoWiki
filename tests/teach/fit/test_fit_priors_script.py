@@ -81,7 +81,7 @@ def test_earlier_derived_entries_are_reset():
 
 
 def test_start_known_is_fitted_with_slip_and_guess():
-    """fit-priors-v2: the K's starting mastery is fitted alongside slip / guess_scale (Task 20)."""
+    """fit-priors-v2: the K's starting mastery is fitted alongside slip / guess_scale."""
     assert fp.DERIVATION == "fit-priors-v2"
     assert fp.QUIZ_PATHS == ("slip", "guess_scale", "start_known")
     assert "start_known" in fp.RECALL_PATHS and set(fp.RECALL_PATHS) <= set(ip.PATHS)

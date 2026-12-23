@@ -7,8 +7,8 @@
  * standard does, and `filename*=UTF-8''…` (RFC 5987) for parsers that prefer the extended form.
  */
 
-export interface MultipartFile { field: string; name: string; data: ArrayBuffer; type?: string }
-export interface Multipart { body: ArrayBuffer; contentType: string }
+interface MultipartFile { field: string; name: string; data: ArrayBuffer; type?: string }
+interface Multipart { body: ArrayBuffer; contentType: string }
 
 const enc = new TextEncoder();
 const CRLF = "\r\n";

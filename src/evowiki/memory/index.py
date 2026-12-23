@@ -67,12 +67,6 @@ def _store_answer(store: MemoryStore, embedder: Embedder | None, ep: Episode, te
         store.clear_episode_vector(ep.session_id, ep.message_id)
 
 
-def mark_answer_corrected(store: MemoryStore, embedder: Embedder | None, ep: Episode) -> None:
-    """His correction of this answer: recall no longer repeats what it said (the session log, his
-    own record, keeps it). His words of that turn stay searchable."""
-    _store_answer(store, embedder, ep, CORRECTED_ANSWER)
-
-
 def feedback_line(rating: Mapping[str, Any]) -> str | None:
     """`以前的反馈：👎（问题「…」） 问过了；备注：…` for a rating entry's payload; None for a
     cleared one."""

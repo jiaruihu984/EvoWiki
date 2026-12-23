@@ -1,4 +1,4 @@
-"""The main lines as traced steps (observability plan 2026-10-29 §5 1a): knowledge split (each 细分
+"""The main lines as traced steps (1a): knowledge split (each 细分
 entrance its own run, source in its input) and the learning path record their refused replies on their run."""
 from types import SimpleNamespace
 
@@ -43,7 +43,7 @@ def test_a_split_unusable_twice_is_two_rejections_and_the_run_error(store):
     with pytest.raises(IntakeError):
         split_node(repo, require(s.gateway(), "u1"), "u1", MM, reason="confused",
                    source="dont_get", now=NOW, new_id=ids)
-    assert store.kinds() == ["start", "call", "reject", "call", "reject", "finish"]
+    assert store.kinds() == ["start", "chat", "reject", "chat", "reject", "finish"]
     start = store.rows[0]
     assert start[5] == "decompose" and start[6] == {"source": "dont_get", "reason": "confused"}
     assert "至少要 2 个" in store.rows[2][3]

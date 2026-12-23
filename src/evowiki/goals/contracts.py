@@ -1,4 +1,4 @@
-"""Phase 1/3 shared contracts (plan rev 3 / 3.1). Pure data and one Protocol — no IO, no LLM.
+"""shared contracts. Pure data and one Protocol — no IO, no LLM.
 
 Lanes build against these types in parallel:
   K lane          implements `KView` (concept × aspect cells) and applies `Observation`s;
@@ -12,10 +12,11 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from evowiki.goals.reading_annotations import ReadingAnnotations
+from evowiki.goals.text import CUE_MAX
 
 
 class Aspect(StrEnum):
-    """Fixed aspect list of a concept (plan §8.B). LLM observations may only use these."""
+    """Fixed aspect list of a concept. LLM observations may only use these."""
 
     TERM = "term"              # 术语 / 定义
     PURPOSE = "purpose"        # 用途 / 何时用
@@ -51,14 +52,14 @@ class BandParams(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    # 2026-11-04: one right answer after he said 熟悉 / 掌握 is known; from nothing it takes two (m .533, then .650)
+    # one right answer after he said 熟悉 / 掌握 is known; from nothing it takes two (m.533, then.650)
     known_min_m: float = Field(default=0.60, ge=0.6, le=0.95)
     known_max_u: float = Field(default=0.24, ge=0.05, le=0.3)
     likely_min_m: float = Field(default=0.50, ge=0.4, le=0.7)
     shaky_min_m: float = Field(default=0.28, ge=0.15, le=0.45)
     min_direct_evidence: float = Field(default=0.25, ge=0.0, le=1.0)
     inferred_likely_min: float = Field(default=0.50, ge=0.2, le=1.5)
-    # Forgetting (plan rev 3.2 §9.3): a tested, undeclared cell whose recall probability is below
+    # Forgetting: a tested, undeclared cell whose recall probability is below
     # this drops from known/likely to shaky. Same value as the Tracer mastery bar.
     recall_min: float = Field(default=0.60, ge=0.3, le=0.9)
 
@@ -103,7 +104,7 @@ class KView(Protocol):
 
 class NoteEntry(BaseModel):
     """One line of a concept's natural-language note. Always cites its evidence event; never read
-    for numbers (plan §8.B: the numbers stay authoritative)."""
+    for numbers (the numbers stay authoritative)."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -227,14 +228,14 @@ class PageOutline(BaseModel):
 
 class SectionText(BaseModel):
     """Written text of one section. `cue` is the one-line recall cue shown when the section is folded
-    (plan rev 3.1: K up → fold, never cut) and the question of its review card; `answer` is that
+    (K up → fold, never cut) and the question of its review card; `answer` is that
     card's answer, one or two sentences written with the cue ("": no card, the cue is only the fold
     title)."""
 
     model_config = ConfigDict(frozen=True)
 
     section_id: str
-    cue: str = Field(default="", max_length=60)
+    cue: str = Field(default="", max_length=CUE_MAX)
     answer: str = Field(default="", max_length=200)
     body: str
     cache_key: str

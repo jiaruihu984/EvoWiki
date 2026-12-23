@@ -57,3 +57,24 @@ def test_owing_question_uses_structured_result():
 def test_spending_evidence_requires_an_entire_amount():
     assert unbacked_in("You spent $12.50.", looked=True, known="112.50")
     assert unbacked_in("You spent $1,250.00.", looked=True, known="1250") is None
+
+
+@pytest.mark.parametrize("text", [
+    "A prior is the probability you assign to a hypothesis, written $P(A)$, before you take any new evidence into account.",
+    "abcdefgh" * 500 + " %",
+    "word " * 2000 + "%",
+    "foo()" * 1000 + "%",
+])
+def test_long_english_is_checked_in_no_time(text):
+    # the whole service stands still while a pattern runs, so no answer may make one slow
+    import time
+    began = time.perf_counter()
+    assert claim_in(text) is None
+    assert unbacked_in(text, looked=False, known="") is None
+    assert time.perf_counter() - began < 1
+
+
+@pytest.mark.parametrize("text", ["merge 已经把两个分支合并了", "git merge 已经合并了两个分支",
+                                 "foo()bar 已经更新了列表", "执行 git rebase 会改写历史"])
+def test_what_a_command_does_is_no_claim(text):
+    assert claim_in(text) is None

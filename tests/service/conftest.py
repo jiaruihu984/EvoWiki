@@ -30,7 +30,7 @@ def services(pool) -> Services:
     ctx = seed_runtime(pool)
     emb = HashingEmbedder()
     # pages are written by the scripted page writer (the test's Script), runs inline
-    svc = Services(pool=pool, ctx=ctx, clock=FixedClock(T0), embedder=emb, gateway=None,
+    svc = Services(enable_lab=True, pool=pool, ctx=ctx, clock=FixedClock(T0), embedder=emb, gateway=None,
                    new_id=Ids(),
                    runs=InlinePageRuns(store=PgPageRunStore(pool)),
                    page_writing=writing(PgRepo(pool)))

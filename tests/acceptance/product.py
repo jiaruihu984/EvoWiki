@@ -6,7 +6,7 @@ plugin speaks to it. Only the models are fake:
 - every model call goes through the runtime gateway to scripted DeepSeek providers (the two DeepSeek
   tiers of DeepSeek mode): the assistant's chat turn and the goal / path / outline calls are answered
   by the 黑壳虾 fakes of tests/e2e/blocks_backend.py (the approved demo's six blocks); the diagnosis
-  is the assistant's, in the chat (stage 3 T11): `diagnosis_turn` is the scripted assistant of a
+  is the assistant's, in the chat: `diagnosis_turn` is the scripted assistant of a
   turn with intent diagnose (the turn calls ask_rough; then ask_check per pick, a question per turn);
 - per-answer background consolidation and anchor maintenance receive explicit scripted replies;
 - pages are written by the scripted page writer (tests/wikiapp/fake_writer.ScriptWriter), one call per
@@ -36,7 +36,6 @@ from evowiki.assistant.tools.check import NO_PICK
 from evowiki.deep.store import MemoryAssetStore
 from evowiki.llm.chat import ChatRequest, ChatTurn, ToolCall
 from evowiki.llm.scripted import ScriptedChatProvider
-from evowiki.runtime.llm import DEEPSEEK_NOTHINK
 from evowiki.service import deps
 from evowiki.service.app import create_app
 from evowiki.service.deps import build_services
@@ -111,6 +110,7 @@ class Models:
             "items": [], "corrected": [], "withdrawn": []})
         self.script.always("memory_anchor", anchor_reply)
         self.script.always("goals.rough_typed", lambda _prompt: {"marks": []})   # his typed words state no block
+        self.script.always("goals.check_typed", lambda _prompt: {"n": 0})        # nor an option
         # the scripted writer's sections (one per write call): enough for every page a check writes,
         # including the pages the idle Bot writes ahead
         self.script.push(WRITE, *[{"text": f"回想：第 {i} 段\n\n这一段先用一个具体的例子讲清楚，再说它为什么这样。"}
@@ -133,11 +133,10 @@ class Models:
             time.sleep(SLOW_PIECE_S)
 
     def providers(self) -> dict[str, ScriptedChatProvider]:
-        return {p: ScriptedChatProvider(p, lambda _m, r: self._chat(self.script, r),
-                                        complete=blocks_backend.assistant_json(self.script, p),
-                                        stream_chunk=8,
-                                        on_chunk=self._piece)
-                for p in ("deepseek", DEEPSEEK_NOTHINK)}
+        return {"deepseek": ScriptedChatProvider("deepseek", lambda _m, r: self._chat(self.script, r),
+                                                 complete=blocks_backend.assistant_json(self.script, "deepseek"),
+                                                 stream_chunk=8,
+                                                 on_chunk=self._piece)}
 
     @property
     def unscripted(self) -> list[str]:
@@ -300,7 +299,7 @@ class Product:
         return self.diagnose_in_chat(out["draft_id"], rounds)
 
     def diagnose_in_chat(self, draft_id: str, rounds: list[dict]) -> dict:
-        """What the plugin's GoalRun does when the open round has no question (stage 3 T11): one
+        """What the plugin's GoalRun does when the open round has no question: one
         message with intent diagnose in a chat; the turn ends on a card — the 摸底 grid (ask_rough),
         answered with nothing marked, or a question (ask_check), answered 不知道 (a self-report:
         没学过; the option he clicks is sent as his message) — and his message resumes it, until a turn ends on no card.
@@ -327,7 +326,7 @@ class Product:
 
     def until_first_path(self, out: dict, how: str, rounds: list[dict] | None = None) -> dict:
         """What the chat and the learner do after 确认 (goal-run.ts advance(); on-demand
-        decomposition, spec 2026-10-28 §2.2): each diagnosis round is answered `how`; a finished
+        decomposition): each diagnosis round is answered `how`; a finished
         opening diagnosis enters the next block (`nextRegion`); entering shows its parts and the
         learner picks one (the first one not done yet — the product never picks it); opening a
         point plans its path. Returns that path (GET /wiki/paths/{id}). `rounds` collects every
@@ -416,7 +415,6 @@ def running_product(db_url: str, monkeypatch, *, write_delay: float = 0.0) -> It
     models = Models()
     providers = models.providers()
     monkeypatch.setattr(deps, "runtime_providers", lambda _env: providers)
-    monkeypatch.setattr(deps, "runtime_deep_providers", lambda _env: {})
     env = {"EVOWIKI_DATABASE_URL": db_url, "EVOWIKI_EMBEDDER": "hash",
            "EVOWIKI_RUNTIME_PROVIDER": "deepseek", "DEEPSEEK_API_KEY": "fake-acceptance-key"}
     svc = build_services(env)

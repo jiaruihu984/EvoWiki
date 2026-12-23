@@ -24,18 +24,18 @@ def test_second_apply_returns_first_result_without_running(conn):
         conn.execute("insert into probe_target values (1)")
         return {"rows": 1}
 
-    assert apply_once(conn, "k1", {"page": "p1"}, fn) == {"rows": 1}
-    conn.commit()
-    assert apply_once(conn, "k1", {"page": "p1"}, fn) == {"rows": 1}
-    conn.commit()
+    with conn.transaction():
+        assert apply_once(conn, "k1", {"page": "p1"}, fn) == {"rows": 1}
+    with conn.transaction():
+        assert apply_once(conn, "k1", {"page": "p1"}, fn) == {"rows": 1}
     assert runs == [1]
     assert conn.execute("select count(*) from probe_target").fetchone()[0] == 1
 
 
 def test_same_key_different_payload_conflicts(conn):
-    apply_once(conn, "k2", {"page": "p1"}, dict)
-    conn.commit()
-    with pytest.raises(EffectConflict):
+    with conn.transaction():
+        apply_once(conn, "k2", {"page": "p1"}, dict)
+    with pytest.raises(EffectConflict), conn.transaction():
         apply_once(conn, "k2", {"page": "p2"}, dict)
 
 
@@ -44,7 +44,7 @@ def test_rollback_undoes_effect_and_key(conn):
         conn.execute("insert into probe_target values (2)")
         return {}
 
-    apply_once(conn, "k3", {}, fn)
-    conn.rollback()
+    with conn.transaction(force_rollback=True):
+        apply_once(conn, "k3", {}, fn)
     assert conn.execute("select count(*) from effect_applied where key='k3'").fetchone()[0] == 0
     assert conn.execute("select count(*) from probe_target").fetchone()[0] == 0

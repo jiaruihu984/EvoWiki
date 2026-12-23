@@ -2,7 +2,7 @@ import { localizedAttribute } from "../i18n/index";
 /**
  * 今天's 你想学什么？: `.ew-card.ew-feature` > `.ew-lhead` (title only),
  * a `.ew-row` (no wrap) with the topic box and the primary 开始 (Enter too), then `.ew-rec`: up to three ways forward
- * from what the user already knows (starmap/frontier.ts; the demo fixture fixes them via state.recommendations), each `<b>name</b><span>reason</span>`. 开始 and a
+ * from what the user already knows (graph/frontier.ts; the demo fixture fixes them via state.recommendations), each `<b>name</b><span>reason</span>`. 开始 and a
  * recommendation open the 学点新的 flow with the topic (openLearnNew). K failed → a `.ew-muted` line with 重试 in place of
  * the recommendations. Concept names and reasons are text nodes.
  */
@@ -11,7 +11,7 @@ import { type WikiActions, writeBlockedReason } from "./actions";
 import { failLine } from "./render-common";
 import { mutedLine } from "./render-next";
 import type { KGridOut } from "./schema";
-import { buildStarMap, frontier, type GoalMembership, type Recommendation } from "./starmap";
+import { buildStarMap, frontier, type GoalMembership, type Recommendation } from "./graph";
 import type { WikiState } from "./state";
 import { TODAY_COPY } from "./today-copy";
 import { WIKI_COPY } from "./copy";

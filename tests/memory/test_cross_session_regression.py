@@ -1,14 +1,14 @@
-"""Phase 0 of the cross-session memory plan (the product specification
-Task 1): what the learner sees forgotten today, written as the behaviour the memory layer must
+"""of the cross-session memory plan: what the learner sees forgotten today, written as the behaviour the memory layer must
 give. Each test drives the real assistant loop with a scripted model and is a strict xfail until
-the task that builds it removes the mark (Task 8: recall; Task 9: tools; Task 15: all)."""
+the task that builds it removes the mark (recall; tools; all)."""
 
 from datetime import timedelta
 
 from evowiki.agent.compact import CompactPolicy
 from evowiki.assistant.compact import COMPACT_PURPOSE
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.llm.chat import ChatTurn
 from evowiki.llm.gateway import Gateway
@@ -109,4 +109,4 @@ def test_folded_turn_of_the_same_session_is_recalled(tmp_path):
     list(run_turn(deps, DAY1, MessageIn(text="最开始定的讲方差的办法是什么？")))
 
     recalled = _memory_messages(_turns(prov)[-1])
-    assert recalled and "用具体数字讲方差" in recalled[0].text
+    assert recalled and any("用具体数字讲方差" in m.text for m in recalled)

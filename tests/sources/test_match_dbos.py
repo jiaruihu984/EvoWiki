@@ -68,6 +68,28 @@ def test_a_finished_import_starts_the_match_once(dbos_env):
     assert len(DBOS.list_workflow_steps(mid)) == 4 and len(box["llm"].calls) == 1
 
 
+def test_a_page_written_later_has_a_match_of_its_own_that_goes_with_the_material(dbos_env):
+    from dbos import DBOS
+
+    from evowiki.memory.forget import source_workflow_ids
+
+    pool, repo, box = dbos_env
+    add_source(pool, "s1", MATERIAL, kind="md")
+    runs = DbosSourceRuns(pool)
+    runs.start(ImportJob(user_id="u1", source_id="s1"))
+    assert list(runs.follow("u1", "s1"))[-1][0] == "done"
+    DBOS.retrieve_workflow(workflow_id("u1", "s1")).get_result()
+    save(repo, "u1", PageSaved(record=record("pnew", "Average", "the mean is the sum of the values divided "
+                                             "by how many values there are"), action="add"))
+    box["llm"] = FakeLLM(MatchPlan(verdicts=[MatchVerdict(n=1, sections=[1], why="例子")]))
+    assert source_match_flow.match_new_page("u1", "pnew") == 1
+    mid = source_match_flow.page_workflow_id("u1", "s1", "pnew")
+    DBOS.retrieve_workflow(mid).get_result()
+    assert [e.body.page_id for e in repo.wiki_events_of("u1", ["source_matched"])] == [None, "pnew"]
+    assert source_match_flow.match_new_page("u1", "pnew") == 0
+    assert mid.startswith(tuple(source_workflow_ids("u1", "s1")[1]))      # deleting the material's traces finds it
+
+
 def test_the_durable_runtime_installs_the_match_deps_before_launch(db_url, pool, monkeypatch):
     from evowiki.agent import dbos_app
     from evowiki.service.deps import DurableRuntime

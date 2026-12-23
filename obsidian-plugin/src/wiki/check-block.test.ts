@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { CheckBlockHub, mountCheckBlock, parseCheckBlock, renderCheckBlock } from "./check-block";
+import { ApiError } from "../api/errors";
+import { CheckBlockHub, forgetCurrentChecks, mountCheckBlock, parseCheckBlock, renderCheckBlock } from "./check-block";
 import { firstPage, newGoal, setup, until, view } from "./controller-test-kit";
 import { WIKI_COPY } from "./copy";
 import { btns } from "./render-test-kit";
@@ -19,7 +20,7 @@ async function opened() {
 }
 const options = (el: HTMLElement) => btns(el, ".ew-check > .ew-opts > button.ew-o:not(.ew-idk)");
 const idk = (el: HTMLElement) => btns(el, ".ew-check > .ew-opts > button.ew-o.ew-idk")[0]!;
-/** User review: no result sentence after answering — the options' colours say it. */
+/** no result sentence after answering — the options' colours say it. */
 const verdict = (el: HTMLElement) => el.querySelector(".ew-res")?.textContent ?? null;
 
 describe("parseCheckBlock", () => {
@@ -119,15 +120,78 @@ describe("the check card (app.js checkCard)", () => {
     expect(options(el).every((b) => !b.disabled)).toBe(true);
   });
 
-  it("while another write is in flight the options are disabled, and a line says why", async () => {
-    const { c, el } = await opened();
+  it("hides the draft at the first outline and shows checks on completion", async () => {
+    const { c, api } = setup();
+    const hub = new CheckBlockHub();
+    hub.set(c);
+    const host = document.createElement("div");
+    mountCheckBlock(host, SRC, hub);
+    const original = api.organize.bind(api);
+    let draft = false;
+    api.organize = (id, on, opts) => original(id, (event) => {
+      on(event);
+      if (event.event === "outline") draft = view(c).page.write?.draft === true && host.hidden && !host.querySelector("button");
+    }, opts);
+    await firstPage(c);
+    expect(draft).toBe(true);
+    expect(host.hidden).toBe(false);
+    expect(options(host).length).toBeGreaterThan(0);
+  });
+
+  it.each([false, true])("answers once without interrupting a pin, retained page: %s", async (retained) => {
+    const { c, el, api } = await opened();
+    await c.init();
+    if (retained) await newGoal(c, "另一页");
+    const pin = api.pin.bind(api);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    api.pin = async (...args) => { await gate; return pin(...args); };
     const p = c.togglePin("s3");
-    expect(c.state.busy).not.toBeNull();
-    expect(btns(el, "button").every((b) => b.disabled)).toBe(true);
-    expect(el.querySelector(".ew-check > .ew-muted")?.textContent).toBe(WIKI_COPY.reviewBlockedBusy);
+    expect(c.state.busy?.what).toBe("pin");
+    expect(options(el).every((b) => !b.disabled)).toBe(true);
+    expect(el.textContent).not.toContain(WIKI_COPY.reviewBlockedBusy);
+    const progress = api.progressReads;
+    const start = api.calls.length;
+    const button = options(el)[1]!;
+    button.click();
+    button.click();
+    expect(c.state.answeringChecks.has("p1:s5")).toBe(true);
+    expect(options(el).every((b) => b.disabled)).toBe(true);
+    await until(() => api.calls.slice(start).some((x) => x.method === "kGrid"));
+    const calls = api.calls.slice(start);
+    expect(calls.filter((x) => x.method === "answerCheck")).toHaveLength(1);
+    expect(api.progressReads).toBeGreaterThan(progress);
+    expect(el.querySelector(".ew-right")).not.toBeNull();
+    expect(el.querySelector(".ew-follow")).not.toBeNull();
+    expect(c.state.busy?.what).toBe("pin");
+    release();
     await p;
-    expect(btns(el, "button").every((b) => !b.disabled)).toBe(true);
-    expect(el.querySelector(".ew-check > .ew-muted")).toBeNull();
+  });
+
+  it("answers during reorganization without landing an old snapshot over the stream", async () => {
+    const { c, api, el, sync } = await opened();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    api.organize = async (id, on) => {
+      const page = view(c).page;
+      on({ event: "outline", data: { page_id: id, source: "organizer", profile: "", assumed: [], sections: page.sections.filter((s) => !s.check), dropped_checks: [] } });
+      on({ event: "section_delta", data: { section_id: "s1", heading: null, cue: "", body: "live" } });
+      await gate;
+      on({ event: "done", data: { page_id: id, llm_calls: 0, cost_usd: 0, model: "fake", fallback: false, prefetched: false } });
+    };
+    const writing = c.organize();
+    const before = sync.runs.length;
+    const read = vi.spyOn(api, "openPage");
+    expect(options(el)[1]!.disabled).toBe(false);
+    await c.answerCheck("s5", 1);
+    await until(() => el.querySelector(".ew-right") !== null);
+    expect(view(c).streaming.s1?.body).toBe("live");
+    expect(read).not.toHaveBeenCalled();
+    expect(sync.runs).toHaveLength(before);
+    expect(c.state.busy?.what).toBe("organize");
+    release();
+    await writing;
+    expect(options(el)[1]!.className).toContain("ew-right");
   });
 });
 
@@ -140,7 +204,7 @@ describe("marks edge cases (a fixed check on the open page)", () => {
       sections: v.page.sections.map((x) => (x.id === "s5" ? { ...x, check } : x)) } } };
     return renderCheckBlock(SRC, { state, subscribe: () => () => undefined, answerCheck: () => undefined });
   }
-  const base = { stem: "Q", options: ["x", "y", "z"], artifact_id: null };
+  const base = { stem: "Q", options: ["x", "y", "z"], artifact_id: null, followup: null };
   const v = (el: HTMLElement) => el.querySelector(":scope > .ew-res")?.textContent ?? null;
 
   it("wrong without the key's index: only the pick marked, no sentence; 不知道 without it says nothing", async () => {
@@ -331,5 +395,119 @@ describe("a page's checks are one quiz, one question at a time", () => {
     expect(first.querySelector(".ew-qpg-n")?.textContent).toBe("2/2");
     expect(first.querySelector(".ew-stem")?.textContent).toBe("第二题");
     expect(second.hidden).toBe(true);
+  });
+  it("an answered question stays (verdict, confidence row, 下一题), its feedback too; only 下一题 moves on", async () => {
+    forgetCurrentChecks();
+    const s = setup();
+    const read = s.api.openPage.bind(s.api);
+    s.api.openPage = async (id) => {
+      const page = await read(id);
+      const check = page.sections.find((x) => x.id === "s5")!;
+      return { ...page, sections: [...page.sections, { ...check, id: "s6", check: { ...check.check!, stem: "第二题" } }] };
+    };
+    await firstPage(s.c);
+    const hub = new CheckBlockHub();
+    hub.set(s.c);
+    const first = document.createElement("div");
+    mountCheckBlock(first, SRC, hub);
+    const stem = first.querySelector(".ew-stem")!.textContent;
+    options(first)[1]!.click();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(first.querySelector(".ew-qpg-n")?.textContent).toBe("1/2");          // still the answered one, not question 2
+    expect(first.querySelector(".ew-stem")!.textContent).toBe(stem);
+    expect(first.querySelector(".ew-qpg-next")).not.toBeNull();
+    const confident = first.querySelector<HTMLButtonElement>(".ew-follow .ew-row button")!;
+    confident.click();
+    await new Promise((r) => setTimeout(r, 450));
+    expect(first.querySelector(".ew-qpg-n")?.textContent).toBe("1/2");
+    expect(first.querySelector('.ew-follow [aria-pressed="true"]')).not.toBeNull();
+    first.querySelector<HTMLButtonElement>(".ew-qpg-next")!.click();
+    expect(first.querySelector(".ew-qpg-n")?.textContent).toBe("2/2");
+    expect(first.querySelector(".ew-stem")!.textContent).toBe("第二题");
+  });
+
+  it("a failed confidence feedback is visible and retryable, and neither it nor the retry leaves the question", async () => {
+    forgetCurrentChecks();
+    const s = setup();
+    const read = s.api.openPage.bind(s.api);
+    s.api.openPage = async (id) => {
+      const page = await read(id);
+      const check = page.sections.find((x) => x.id === "s5")!;
+      return {
+        ...page,
+        sections: [
+          ...page.sections,
+          { ...check, id: "s6", check: { ...check.check!, stem: "第二题", artifact_id: "art_000000000000000000000006" } },
+          { ...check, id: "s7", check: { ...check.check!, stem: "第三题", artifact_id: "art_000000000000000000000007" } },
+        ],
+      };
+    };
+    await firstPage(s.c);
+    const hub = new CheckBlockHub();
+    hub.set(s.c);
+    const first = document.createElement("div");
+    mountCheckBlock(first, SRC, hub);
+    const stem1 = first.querySelector(".ew-stem")!.textContent;
+
+    // Answer Q1 right
+    options(first)[1]!.click();
+    await until(() => first.querySelector(".ew-follow .ew-row button") !== null);
+    expect(first.querySelector(".ew-qpg-n")?.textContent).toBe("1/3");
+
+    // Fail the first confidence feedback request
+    s.api.failNext("followup", new ApiError(500, "network boom"));
+
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const btnSure = first.querySelector<HTMLButtonElement>(".ew-follow .ew-row button")!;
+      btnSure.click();
+      // Let the failed followup promise settle
+      await vi.waitFor(() => expect(first.querySelector('.ew-follow [role="alert"]')).not.toBeNull());
+      // Advance >= 300ms — MUST NOT auto-advance!
+      await vi.advanceTimersByTimeAsync(500);
+      expect(first.querySelector(".ew-qpg-n")?.textContent).toBe("1/3");
+      expect(first.querySelector(".ew-stem")?.textContent).toBe(stem1);
+      const alert = first.querySelector('.ew-follow [role="alert"]');
+      expect(alert?.textContent).toBeTruthy();
+      const retryBtn = first.querySelector<HTMLButtonElement>(".ew-follow .ew-row button")!;
+      expect(retryBtn.disabled).toBe(false);
+
+      retryBtn.click();
+      await vi.waitFor(() => expect(first.querySelector('.ew-follow [aria-pressed="true"]')).not.toBeNull());
+      expect(first.querySelector(".ew-qpg-n")?.textContent).toBe("1/3");
+      await vi.advanceTimersByTimeAsync(1300);
+      expect(first.querySelector(".ew-qpg-n")?.textContent).toBe("1/3");
+    } finally {
+      vi.useRealTimers();
+    }
+    s.c.dispose();
+  });
+
+  it("when current page is in error state, check block shows visible error and retry button", async () => {
+    const s = setup();
+    await firstPage(s.c);
+    // Start a fresh controller over the same API where the page hasn't been loaded yet
+    const s2 = setup({ api: s.api });
+    s2.api.failNext("openPage", new ApiError(503, "server down"));
+    const hub = new CheckBlockHub();
+    hub.set(s2.c);
+    const host = document.createElement("div");
+    const openSpy = vi.fn((id: string) => s2.c.followPage(id));
+    mountCheckBlock(host, SRC, hub, openSpy);
+
+    await s2.c.followPage("p1");
+    expect(s2.c.state.page.kind).toBe("error");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    const retryBtn = host.querySelector<HTMLButtonElement>('[data-action="check-retry"]');
+    expect(retryBtn).not.toBeNull();
+    expect(retryBtn!.textContent).toBe(WIKI_COPY.retry);
+
+    retryBtn!.click();
+    await until(() => s2.c.state.page.kind === "open");
+    expect(openSpy).toHaveBeenCalledWith("p1");
+    expect(host.querySelector(".ew-check")).not.toBeNull();
+    s.c.dispose();
+    s2.c.dispose();
   });
 });

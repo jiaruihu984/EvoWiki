@@ -1,16 +1,13 @@
-"""Providers report token counts (plan rev 3.2 §9.4). Never touches the network."""
+"""Providers report token counts. Never touches the network."""
 from types import SimpleNamespace
 
 import pytest
 
 from evowiki.llm.gateway import ProviderOutputError
 from evowiki.llm.models import LLMCall, LLMRequest, ProviderResponse
-from evowiki.llm.providers import (
-    AnthropicProvider,
-    DeepSeekProvider,
-    ProviderEmptyOutputError,
-    ProviderRefusalError,
-)
+from evowiki.llm.providers.anthropic import AnthropicProvider
+from evowiki.llm.providers.base import ProviderEmptyOutputError, ProviderRefusalError
+from evowiki.llm.providers.deepseek import DeepSeekProvider
 
 REQ = LLMRequest(purpose="p", prompt_version="v1", subject="s", system="SYS", prompt="PROMPT")
 SCHEMA = {"type": "object", "properties": {"value": {"type": "integer"}}}

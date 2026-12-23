@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { methods, newGoal, setup, view } from "./controller-test-kit";
 
-describe("学点新的 entry and 生成第一页 (T11)", () => {
+describe("学点新的 entry and 生成第一页", () => {
   it("openLearnNew opens the 学点新的 tab with the topic (learnNew)", () => {
     const learnNew = vi.fn();
     const { c } = setup({ learnNew });

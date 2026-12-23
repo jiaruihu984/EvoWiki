@@ -1,4 +1,4 @@
-"""收为参考卡 / 恢复成完整页 (spec 2026-10-29 retire-curate §4): the learner shelves a page whose
+"""收为参考卡 / 恢复成完整页 (retire-curate): the learner shelves a page whose
 targets are all 确定会 (`views.shelvable`), and takes it off the shelf at any time. Both are one
 `PageSaved` and make no model call; neither changes the graph nor K.
 

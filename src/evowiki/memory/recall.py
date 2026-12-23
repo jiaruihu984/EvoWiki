@@ -1,11 +1,11 @@
-"""Automatic recall (spec §3.1): the turn's question searched in auto mode, rendered as ONE
+"""Automatic recall: the turn's question searched in auto mode, rendered as ONE
 separate `origin="memory"` context message placed right before the question. It is never part of
 the learner's message or of the session log's user entry; what was recalled is logged on the
 answer as ids and content hashes (`recalled`, `retrieval_version`).
 
 What a material says never comes back from here as if it had been read (`recalled_answer`): an
 earlier answer that cites pages comes back without its citations, saying which pages it cited and
-that they were not read this turn. A model that has a citation repeats it without reading (live 2026-11-04: 「讲义第 13 页给出了」 in a turn that read
+that they were not read this turn. A model that has a citation repeats it without reading (live: 「讲义第 13 页给出了」 in a turn that read
 nothing, the page unreadable by then). Mature memory layers keep a pointer back to the canonical
 record for the same reason: derived context is rebuilt from the source, never the other way round.
 
@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 from evowiki.conversation.session import SessionInfo, SessionState
 from evowiki.goals.context import Part, assemble, estimate_tokens
-from evowiki.llm.chat import MEMORY_FENCE_HEAD, ChatMessage, memory_fenced
+from evowiki.llm.chat import ChatMessage, memory_fenced
 from evowiki.memory.index import FEEDBACK_HEAD
 from evowiki.memory.search import AutoMemory, Hit, search
 
@@ -30,16 +30,14 @@ if TYPE_CHECKING:
     from evowiki.memory.ports import MemoryPorts
 
 RECALL_MAX_ITEMS = 5
-RECALL_ANCHOR_MAX = 2               # anchor statements among them: earlier turns keep the rest
 RECALL_BUDGET = 600
 RECALL_LINE_MAX = 240               # characters of one recalled line's text
 RETRIEVAL_VERSION = "memory-recall@v2"
-FENCE_HEAD = MEMORY_FENCE_HEAD      # the providers fence an origin="memory" message with it
 KIND_LABEL = {"decision": "当前有效的决定", "open_question": "当时提出的问题", "episode": "以前的对话"}
 FEEDBACK_LABEL = "以前的反馈"         # an episode carrying his 👍 / 👎 (memory/index.py)
 # what the memory's own head can't say for a material (it is shared with what the simulator imports)
 RECALLED_NOTE = "这些是以前的对话，不是这一轮读到的。要说资料某页写了什么，这一轮先用 read_source 读；没读就说没读。"
-# live 2026-12-03: 「（memory_id:item:mem_…）」 cited as a source after the answer
+# live: 「（memory_id:item:mem_…）」 cited as a source after the answer
 IDS_NOTE = "条目里的编号和 memory_id 只在调用工具时使用，回答里不写。"
 _ANSWER = "助手："
 _PAGE_REF = re.compile(r"p\.\s*\d+(?:\s*[–-]\s*\d+)?|第\s*\d+(?:\s*[–-]\s*\d+)?\s*页")
@@ -102,29 +100,6 @@ def recall_block(ports: "MemoryPorts", *, info: SessionInfo, query: str, page_id
     auto_memory = auto_memory or AutoMemory.read(ports.store, info.user_id, page_id)
     excluded = set(excluded_sources)
     excluded.update(f'turn:{info.session_id}/{turn.message_id}' for turn in state.turns[live:])
-    anchor_lines: list[str] = []
-    anchor_records: list[dict] = []
-    seen_text: set[str] = set()
-    if ports.anchors is not None:
-        rows = ports.anchors.search(info.user_id, query,
-                                    exclude='page:' + page_id if page_id else None)
-        for row in rows:
-            this_row_sources: set[str] = set()
-            for index, statement in enumerate(row.payload.get('statements', [])):
-                if len(anchor_lines) >= RECALL_ANCHOR_MAX:
-                    break
-                sources = set(statement.get('sources', []))
-                text = statement.get('text', '').strip()
-                if not text or not sources or sources & excluded or sources & auto_memory.decision_sources or text in seen_text:
-                    continue
-                snippet = text[:RECALL_LINE_MAX] + ('…' if len(text) > RECALL_LINE_MAX else '')
-                anchor_lines.append(f'- [{row.key} v{row.version}] {snippet} ({row.node})')
-                anchor_records.append({'id': row.node, 'kind': 'anchor', 'fragment': index,
-                                       'content_hash': content_hash(snippet),
-                                       'source_nodes': list(row.sources)})
-                this_row_sources.update(sources)
-                seen_text.add(text)
-            excluded.update(this_row_sources)
     hits = search(ports.store, ports.embedder, info.user_id, query, mode="auto",
                   page_id=page_id, concept_ids=concept_ids,
                   exclude_sessions_from={info.session_id: (
@@ -142,7 +117,7 @@ def recall_block(ports: "MemoryPorts", *, info: SessionInfo, query: str, page_id
     if auto_memory.page_decisions_cleared:
         context_note = (context_note if has_current_decision else "本轮已读取约定记录。") + "本页先前保存的约定都已失效。"
     context_note += IDS_NOTE
-    if not hits and not anchor_lines and not auto_memory.page_decisions_cleared:
+    if not hits and not auto_memory.page_decisions_cleared:
         return NO_RECALL
     tz = ZoneInfo(ports.timezone(info.user_id))
     current, other = [], []
@@ -150,7 +125,7 @@ def recall_block(ports: "MemoryPorts", *, info: SessionInfo, query: str, page_id
         target = current if hit.kind == "decision" and hit.page_scope is not None else other
         target.append((_line(hit, tz, page_titles), {'id': hit.id, 'kind': hit.kind,
                                                      'content_hash': content_hash(hit.text)}))
-    ordered = [*current, *zip(anchor_lines, anchor_records, strict=True), *other][:RECALL_MAX_ITEMS]
+    ordered = [*current, *other][:RECALL_MAX_ITEMS]
     pack = assemble([Part(name='recall', items=tuple(line for line, _ in ordered))],
                     RECALL_BUDGET - estimate_tokens(memory_fenced(context_note)))
     shown = ordered[:pack.kept('recall')]

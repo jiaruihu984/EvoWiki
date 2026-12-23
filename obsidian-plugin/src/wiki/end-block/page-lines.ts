@@ -4,7 +4,7 @@
  * to the note file. Built once; `update()` redraws it from the controller's state. The section tags (已更新 /
  * 已锁定) are drawn with the heading's other parts (section-menu.ts createHeadingParts).
  */
-import { tr } from "../../i18n/index";
+import { tr, onLanguageChange } from "../../i18n/index";
 import { el } from "../../ui/ew";
 import { writeBlockedReason } from "../actions";
 import { WIKI_COPY } from "../copy";
@@ -59,7 +59,7 @@ export function createTopLine(pageId: string, hub: EndHub): Drawn {
     } else if (t.kind === "collapsed") {
       line.append(t.text, " · ", link(WIKI_COPY.expandPage, () => { void src?.expand(); }, t.busy));
     } else if (t.kind === "revised") {
-      // the same 撤销 link as the feedback line (B11); the ledger's undo, then the note follows the page
+      // the same 撤销 link as the feedback line; the ledger's undo, then the note follows the page
       line.append(t.text, " · ", link(REVISE_COPY.undo, () => { void src?.reviseDecide(t.actionId, "undo"); }));
     } else if (t.kind === "hand-failed") {
       line.append(t.text, " ");
@@ -73,6 +73,7 @@ export function createTopLine(pageId: string, hub: EndHub): Drawn {
         line.append(" · ", link(label, () => { void (t.kind === "hand-edited" ? src?.undoHandEdit(pageId, t.editId) : src?.undoPageFeedback(pageId, t.editId)); }, undoing));
       }
     }
+    if (t.restore !== undefined) line.append(" · ", link(WIKI_COPY.expandPage, () => { void src?.expand(); }, t.restore.busy));
     if (line.parentElement !== host) host.prepend(line);
     drawNotes();
   }
@@ -120,5 +121,6 @@ export function createFreshnessLine(pageId: string, hub: EndHub): Drawn {
 export function mountDrawn(parent: HTMLElement, drawn: Drawn, hub: EndHub, before: Node | null = null): () => void {
   parent.insertBefore(drawn.el, before);
   const unsub = hub.subscribe(() => drawn.update());
-  return () => { unsub(); drawn.el.remove(); };
+  const offLanguage = onLanguageChange(() => drawn.update());
+  return () => { unsub(); offLanguage(); drawn.el.remove(); };
 }

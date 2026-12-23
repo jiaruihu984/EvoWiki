@@ -13,7 +13,7 @@ from evowiki.belief.aspects import DefineConcept
 from evowiki.goals.contracts import cell_id
 from evowiki.goals.regions import GoalMap, MapNode
 from evowiki.llm.gateway import LLMParseError
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.llm.usage import Account, BudgetExceededError
 from evowiki.retrieval.embed import HashingEmbedder
 from evowiki.sources import exam_store, store
@@ -307,9 +307,9 @@ def _hook_threads_done(timeout: float = 5.0) -> None:
 def test_an_exam_use_starts_the_extraction_once_committed(flow, monkeypatch):
     from evowiki.wikiapp import source_events
     pool, _repo, deps, _box = flow
-    started: list[tuple[str, str]] = []
+    started: list[tuple[str, str, str]] = []
     monkeypatch.setattr(source_exam_flow, "start_exam",
-                        lambda u, s, *, use_id=None: started.append((u, s, use_id)))
+                        lambda u, s, *, use_id, require_use: started.append((u, s, use_id)) if require_use else None)
     source_exam_flow.install(deps)
     try:
         with pool.connection() as conn:
@@ -324,6 +324,57 @@ def test_an_exam_use_starts_the_extraction_once_committed(flow, monkeypatch):
     finally:
         source_exam_flow.uninstall()
     assert started == [("u1", "s1", uid)]
+
+
+def test_exam_use_in_user_writer_handles_slow_commit_rollback_revoke_and_restart_recovery(
+        flow, monkeypatch):
+    """under user_writer/pinned transactions, exam start waits for actual commit (even when
+    longer than USE_WAIT_S), never fires on rollback or revoked use, and recovers after crash."""
+    from evowiki.store import pinned
+    from evowiki.store.locks import user_writer
+    from evowiki.wikiapp import source_events
+
+    pool, _repo, deps, _box = flow
+    started: list[str] = []
+    monkeypatch.setattr(source_exam_flow, "_start", lambda wid, u, s: started.append(wid))
+    # Shrink legacy wait window to prove user_writer does NOT rely on polling timeout.
+    monkeypatch.setattr(source_exam_flow, "USE_WAIT_S", 0.05)
+    source_exam_flow.install(deps)
+    try:
+        # 1. Slow commit inside user_writer (> USE_WAIT_S): must not start before commit, must
+        #    start right after commit without polling thread timeout.
+        with user_writer(pool, "u1") as tx:
+            uid1 = source_events.source_added(tx.conn, "u1", "s1", "exam", NOW, goal_id="m1")
+            time.sleep(0.15)
+            assert started == []
+        assert started == [workflow_id("u1", "s1", row(pool).run_gen, uid1)]
+
+        # 2. Rollback inside pinned.wiki_transaction + user_writer: must never start.
+        with pytest.raises(RuntimeError), pinned.wiki_transaction(pool), user_writer(pool, "u1") as tx:
+            source_events.source_added(tx.conn, "u1", "s1", "exam", NOW, goal_id="m1")
+            raise RuntimeError("abort tx")
+        assert len(started) == 1
+
+        # 3. Revoked use: deleting the use before start_exam runs starts nothing.
+        with user_writer(pool, "u1") as tx:
+            uid_revoked = store.add_use(tx.conn, "u1", "s1", "exam", now=NOW)
+        with user_writer(pool, "u1") as tx:
+            assert store.delete_use(tx.conn, "u1", uid_revoked) is True
+        start_exam("u1", "s1", use_id=uid_revoked, require_use=True)
+        source_exam_flow._start_exam_for_use("u1", "s1", uid_revoked)
+        assert len(started) == 1
+
+        # 4. Restart catch-up after crash right after commit (no hook ran):
+        add_source(pool, "s_crash", b"# Q1\nWhat is 1+1?\n", kind="md")
+        with pool.connection() as conn:
+            store.set_status(conn, "u1", "s_crash", status="ready")
+            store.set_progress(conn, "u1", "s_crash", {"end": "done", "mode": "full"})
+            uid_crash = store.add_use(conn, "u1", "s_crash", "exam", now=NOW)
+        started.clear()
+        source_exam_flow.start_pending_exams(pool)
+        assert workflow_id("u1", "s_crash", row(pool, "s_crash").run_gen, uid_crash) in started
+    finally:
+        source_exam_flow.uninstall()
 
 
 def test_a_second_exam_use_after_a_failed_run_starts_a_new_run(flow, monkeypatch):
@@ -458,3 +509,56 @@ def test_extracted_items_point_at_the_stored_documents_block(flow):
     by = {it.number: it for it in items(pool)}
     assert by["1"].locator["block_id"] == "p1-b3" and by["1"].locator["page"] == 1
     assert by["2"].locator is None                 # its stem is not in the document
+
+
+@pytest.mark.parametrize("at", ["extract", "commit"])
+@pytest.mark.parametrize("remaining", ["none", "same", "other", "replaced"])
+def test_exam_rechecks_scope_before_attach_and_commit(flow, monkeypatch, at, remaining):
+    pool, _, deps, box = flow
+    with pool.connection() as conn:
+        first = store.add_use(conn, "u1", "s1", "exam", goal_id="m1", now=NOW)
+    if remaining in ("same", "other"):
+        use(pool, "exam", goal_id="m1" if remaining == "same" else "m2")
+    box["llm"] = llm = FakeLLM(ITEMS, PICKS)
+    name = "_extract" if at == "extract" else "_commit"
+    real = getattr(source_exam_flow, name)
+
+    def revoke(*args, **kwargs):
+        if at == "extract":
+            out = real(*args, **kwargs)
+        with pool.connection() as conn:
+            assert store.delete_use(conn, "u1", first)
+            if remaining == "replaced":
+                store.add_use(conn, "u1", "s1", "exam", goal_id="m1", now=NOW)
+        return out if at == "extract" else real(*args, **kwargs)
+
+    monkeypatch.setattr(source_exam_flow, name, revoke)
+    result = go(deps)
+    if remaining == "same":
+        assert result["state"] == "done" and items(pool)
+    else:
+        assert result["state"] == "skipped" and not items(pool)
+        assert len(llm.calls) == (1 if at == "extract" else 2)
+        assert row(pool).progress.get("exam", {}).get("state") != "extracting"
+
+
+def test_exam_restart_recovers_new_use_once_after_failure(flow, monkeypatch):
+    pool, _, deps, box = flow
+    monkeypatch.setattr(source_exam_flow, "_deps", deps)
+    use(pool, "exam", goal_id="m1")
+    assert go(deps)["state"] == "failed"
+    assert source_exam_flow.start_pending_exams(pool) == 0
+    with pool.connection() as conn:
+        retry = store.add_use(conn, "u1", "s1", "exam", goal_id="m1", now=NOW)
+    started = []
+    box["llm"] = llm = FakeLLM(ITEMS, PICKS)
+
+    def launch(wid, uid, sid):
+        started.append(wid)
+        assert go(deps, sid)["state"] == "done"
+
+    monkeypatch.setattr(source_exam_flow, "_start", launch)
+    assert source_exam_flow.start_pending_exams(pool) == 1
+    assert source_exam_flow.start_pending_exams(pool) == 0
+    assert started == [workflow_id("u1", "s1", row(pool).run_gen, retry)]
+    assert len(llm.calls) == 2

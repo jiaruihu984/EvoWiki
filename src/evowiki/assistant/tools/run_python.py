@@ -1,16 +1,19 @@
 """run_python: run a short standard-library Python snippet in the forge's WASI sandbox (read-only,
 no network, no writable files; forge/sandbox/wasi.py) and see what it prints, so code handed to a
-beginner is tried on a small sample first (audit 2026-10-27 D11). Third-party libraries are not
+beginner is tried on a small sample first. Third-party libraries are not
 there: the model is told so and falls back to the library's documented API."""
 
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from evowiki.agent.tool_helpers import clip, fail, run_guarded, spec
 from evowiki.agent.tools import ToolContext, ToolResult
-from evowiki.forge.registry import _LIMIT_TEXT
-from evowiki.forge.sandbox import Sandbox, SandboxUnavailable
+
+if TYPE_CHECKING:
+    from evowiki.forge.sandbox import Sandbox
 
 OUTPUT_CHARS = 4000
 
@@ -50,6 +53,9 @@ class RunPythonTool:
         return run_guarded(Args, args, self._run)
 
     def _run(self, a: Args) -> ToolResult:
+        from evowiki.forge.registry import _LIMIT_TEXT
+        from evowiki.forge.sandbox import SandboxUnavailable
+
         try:
             out = self._sandbox.run_tool({"tool.py": RUNNER}, {"code": a.code})
         except SandboxUnavailable:

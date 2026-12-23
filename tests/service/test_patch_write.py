@@ -1,5 +1,4 @@
-"""Over HTTP and Postgres: an answer or a declaration starts no write and leaves nothing waiting (user
-rulings 2026-11-04). What page feedback handed over is written in one scoped refine (trigger "patch",
+"""Over HTTP and Postgres: an answer or a declaration starts no write and leaves nothing waiting. What page feedback handed over is written in one scoped refine (trigger "patch",
 run kind patch_rewrite) on an explicit open, when nothing else is due (`rsi_runs.stale_rewrite`). A failed write is recorded on the waiting set and retried once a day,
 at most twice. Fake deep service, scripted LLM (no network)."""
 

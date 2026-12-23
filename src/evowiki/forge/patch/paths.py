@@ -1,8 +1,8 @@
-"""The L2 change checks (design §2, §5.1, §5.2 stage 2; plan P3 T3).
+"""The L2 change checks.
 
-`check_change` is the ONE function the edit tools (T6), the build (T9, on the final
+`check_change` is the ONE function the edit tools, the build (on the final
 `git diff --raw`) and the landing step (the supervisor, on the commit before `cherry-pick`) all call:
-the three checks of §5.1. It returns the reasons a change is refused, `()` when it is allowed.
+the three checks. It returns the reasons a change is refused, `()` when it is allowed.
 
 On top of the anchor `forge.policy.violation` (allow/deny lists; the deny list wins) it refuses:
 - deletes and renames of existing files (only adds and modifies are allowed); copies are adds;
@@ -31,6 +31,11 @@ from evowiki.forge import limits, policy
 from evowiki.forge.patch import importgraph
 
 SIM_ROOTS = ("src/evowiki/simulator/", "simulator/")
+SIMULATOR_UNAVAILABLE = (
+    "代码补丁功能不可用：当前发行版未包含可选研究模块模拟器目录"
+    "（src/evowiki/simulator/ 或 simulator/），无法计算模拟器隔离闭包，"
+    "已拒绝进入代码补丁流程；核心学习功能不受影响。"
+)
 _STATUSES = frozenset("AMDRCT")
 _FILE_MODES = frozenset({"100644", "100755"})
 _RESERVED = frozenset({"con", "prn", "aux", "nul", "clock$", "conin$", "conout$",
@@ -47,14 +52,20 @@ class Change:
     new_mode: str = "100644"
 
 
+def has_simulator_files(files: Iterable[str]) -> bool:
+    """Whether `files` (repo-relative POSIX paths) includes at least one `.py` file under
+    `SIM_ROOTS`."""
+    return any(f.startswith(SIM_ROOTS) and f.endswith(".py") for f in files)
+
+
 def simulator_files(root: Path, g: Mapping[str, set[str]] | None = None) -> frozenset[str]:
     """Every repo file the simulator imports, transitively, plus the simulator's own files.
     Raises GraphError when the graph cannot be built or no simulator file is found (a moved
-    simulator must not silently turn the deny set empty)."""
+    or omitted simulator must not silently turn the deny set empty)."""
     g = g if g is not None else importgraph.graph(Path(root))
     roots = [f for f in g if f.startswith(SIM_ROOTS)]
     if not roots:
-        raise importgraph.GraphError("找不到模拟器的文件，无法确定它引用了哪些文件")
+        raise importgraph.GraphError(SIMULATOR_UNAVAILABLE)
     return importgraph.closure(roots, g)
 
 

@@ -2,7 +2,7 @@
  * WikiController: the personal-wiki sidebar's state machine. Owns every /wiki call (always through conn.track) and
  * every note sync. Rules (global-constraints.md): one write in flight (single-flight `busy`), at most one write per
  * click (except the new-page chain), nothing sent while offline or unconfigured, no automatic retries, no page GET on
- * init, and the vault note is synced only when the page content really changed (A3).
+ * init, and the vault note is synced only when the page content really changed.
  *
  * Text setters (setLearnTopic, setAskDraft) update the state without notifying subscribers, so a re-render never steals focus
  * from the field being typed in.
@@ -15,18 +15,20 @@
  * 今天 re-read, the reconnect re-reads, the tabs, dispose). An area calls another one only through the hooks it is
  * given here.
  */
+import type { PinnedEdit } from "./memory-doc";
 import type { DraftDecisions } from "./revise/decisions";
 import { BotController } from "./bot/bot-controller";
 import { paintRunWrites } from "./bot/paint-writes";
 import type { PauseUntil, ReadingEntry, SettingsPatch } from "./bot/bot-schema";
 import { WIKI_COPY } from "./copy";
 import type { BlockEvent, BlockProgressData } from "./evoui/block-event";
+import type { ExamSubmitOpts } from "./exam/exam-model";
 import type { FollowupView } from "./followup";
 import { errorText } from "./format";
 import type { ReviewFirstChoice } from "./review-first";
-import type { ReviewFirstOut } from "./schema";
-import type { GraphSource } from "./graph-page/store";
-import { graphBus } from "./graph-page/bus";
+import type { LectureBeat, ReviewFirstOut } from "./schema";
+import type { GraphSource } from "./graph/store";
+import { graphBus } from "./graph/bus";
 import type { NameBook } from "./names";
 import type {
   Declared, ExamSelfIn, ExamSelfOut, FeedbackChip, FollowupChoice, FollowupTarget, Grade, Language, PageExamOut,
@@ -34,19 +36,20 @@ import type {
   StepOut,
 } from "./schema";
 import { SourcesController, type SourceUpdate } from "./sources/sources-controller";
-import type { StarMapSource, StarMapStore } from "./starmap/store";
-import { type Feel, type LegacyTab, type PageEnd, type PersonalUi, type RetryAction, type Tab, type WikiState, landTab } from "./state";
+import type { StarMapSource, StarMapStore } from "./graph/starmap-store";
+import { type Feel, type LegacyTab, type PageEnd, type PersonalUi, type RetainedCheckPage, type RetryAction, type Tab, type WikiState, landTab } from "./state";
 import type { TeachPort } from "./teach/model";
 import { WritesClock, WritesWatcher, type WritesFeed, type WritesSnapshot } from "./writes-watcher";
 import { Blocks } from "./controller/blocks";
 import { Catalog } from "./controller/catalog";
-import { WikiCore } from "./controller/core";
+import { WikiCore, type WriteProgress } from "./controller/core";
 import type { WikiControllerDeps } from "./controller/deps";
 import { EndBlock } from "./controller/end-block";
 import { Engine, type SettingSection } from "./controller/engine";
 import { Personal } from "./controller/personal";
-import { dayOfKey } from "./personal-rules";
+import { dayOfKey } from "./activity-log";
 import { TODAY_TTL_MS } from "./controller/helpers";
+import { localDayKey } from "../ui/dates";
 
 /** Changes often come together (a run's round, its write starting, a merge settling): one read for a burst. */
 const CHANGED_DEBOUNCE_MS = 300;
@@ -104,9 +107,10 @@ export class WikiController {
     this.catalog = new Catalog(this.core, this.reads);
     this.engine = new Engine(this.core, this.reads, {
       botLoadEngine: () => this.bot.loadEngine(), botLoadActions: () => this.bot.loadActions(), sourcesLoad: () => this.sources.load(),
+      memoryLoad: () => this.personal.loadMemory(),
       reviseRow: (id) => this.revise.reviseRow(id), reviseDecide: (id, op) => this.reviseDecide(id, op),
     });
-    this.personal = new Personal(this.core, { loadEngine: () => this.loadEngine(), rereadChanges: () => this.engine.rereadChanges() });
+    this.personal = new Personal(this.core);
     this.revise = new Revise(this.core, this.notes, {
       ledgerChanged: () => this.bot.ledgerChanged(), openWikiPage: (id) => this.openWikiPage(id),
       jumpToSection: (sid) => this.page.jumpTo(sid),
@@ -133,6 +137,7 @@ export class WikiController {
     this.sources = new SourcesController({
       api: deps.api, get: () => this._state, patch: (p) => this.set(p), configured: () => deps.configured(),
       notice: (t) => deps.notice?.(t), call: (f) => this.core.call(f), disposed: () => this.disposed,
+      ...(deps.sameIdentity ? { sameIdentity: deps.sameIdentity } : {}),
       port: deps.sourcePort ?? null,
       progress: (p) => { this._state = { ...this._state, sourceProgress: p }; for (const l of this.progressListeners) l(); },
     });
@@ -144,7 +149,7 @@ export class WikiController {
           sync: async (id, valid) => await this.notes.syncEdited(id, false, false, valid, true) === "done" } } : {}),
         api: deps.api, call: (f) => this.core.call(f),
         active: () => !this.disposed && deps.configured() && deps.conn.state !== "offline",
-        foreground: (id) => this.notes.streamingPage === id,
+        foreground: (id) => this.notes.streaming.has(id),
         foregroundDone: (id) => this.notes.foregroundResult.get(id) ?? true,
         streamed: (id, page, valid) => { this.notes.streamBackground(sync, id, page, valid); },
         // a write that ended may have settled a page merge on its commit (the originals went to the trash): files follow
@@ -169,7 +174,8 @@ export class WikiController {
       notice: (t) => deps.notice?.(t), noticeActions: (t, a) => { if (deps.noticeActions) deps.noticeActions(t, a); else deps.notice?.(t); },
       call: (f) => this.core.call(f),
       showChange: (key) => { this.showChange(key); },
-      openRevise: (pageId) => { void this.openRevise(pageId); },
+      openRevise: (pageId, actionId) => { void this.openRevise(pageId, actionId); },
+      decided: () => { void this.notes.reconcileFiles(); },
       openWikiPage: (id) => this.openWikiPage(id),
       openPath: (id) => this.openPath(id),
       pathNext: () => this.pathNext(),
@@ -180,8 +186,8 @@ export class WikiController {
         deps.assistantSend?.(text, { pageId, title: pg.kind === "open" && pg.page.page_id === pageId ? pg.page.title : this.names.page(pageId) ?? "" });
       },
       reloadRsi: () => this.rereadRsi(),
-      profileChanged: () => { deps.profileChanged?.(); },
       engineShown: () => this._state.tab === "engine",
+      todayShown: () => this._state.tab === "today" && activeDocument.visibilityState !== "hidden" && (deps.sidebarShown?.() ?? true),
       writes: this.writesFeed(),
       paintWrites: (w) => { paintRunWrites(activeDocument, w); },
     });
@@ -223,8 +229,8 @@ export class WikiController {
     const waiters = this.core.idleWaiters;
     this.core.idleWaiters = [];
     for (const w of waiters) w();
-    this.core.abort?.abort();
-    this.core.abort = null;
+    for (const ac of this.core.aborts.values()) ac.abort();
+    this.core.aborts.clear();
     this.core.pageToken++;
     this.core.disposed = true;
     this.blocks.warnUnsent();
@@ -247,7 +253,7 @@ export class WikiController {
    * each failing on its own (a failure only affects the group that reads it). Never the current page: a page GET may
    * run the lazy patch = LLM calls. Unconfigured: nothing is sent, all four say so.
    */
-  async init(): Promise<void> {
+  async init(resume = true): Promise<void> {
     const configured = this.deps.configured();
     this.set({ configured });
     if (!configured) {
@@ -264,20 +270,21 @@ export class WikiController {
       s.k.kind === "ready" ? Promise.resolve() : this.reads.loadK(null),
       s.review.today.kind === "ready" ? Promise.resolve() : this.reads.loadReview(null),
       s.rsi.kind === "ready" ? Promise.resolve() : this.reads.loadRsi(null),
-      s.prefs.kind === "ready" ? Promise.resolve() : this.engine.loadPrefs(),
     ]);
     await this.reads.loadPathPlans();
+    if (!resume || this.disposed || this.deps.sameIdentity?.() === false) return;
     await this.review.resumePageRound();
   }
 
   /**
    * Re-reads what 今天 shows when the view opens or comes back (init skips what is already loaded, so a long-lived
    * controller would show a stale list): the review list, the catalog's paths and the path plans. Quiet: a failed
-   * re-read keeps what is shown. Does nothing mid-review (the cards under the user must not change), while a write
-   * runs, or unconfigured.
+   * re-read keeps what is shown. Does nothing while a write runs, unconfigured, or mid-review (the cards under the user
+   * must not change), except that a review left open into a new day goes on with that day's cards.
    */
   async refreshToday(force = false): Promise<void> {
-    if (this.disposed || this._state.busy || !this.deps.configured() || this._state.review.active) return;
+    if (this.disposed || this._state.busy || !this.deps.configured()) return;
+    if (this._state.review.active) return this.review.renewIfNewDay();
     if (this.todayRefresh !== null) {
       if (!force) return this.todayRefresh;
       // A forced re-read (a new page was written) must not be answered by a read that began before: one more follows it.
@@ -298,8 +305,9 @@ export class WikiController {
         const t = await this.core.call(() => this.deps.api.reviewToday());
         if (this.disposed || seq !== this.reads.reviewSeq || this._state.review.active) return;
         const r = this._state.review;
+        this.reads.reviewDay = localDayKey(new Date());
         for (const k of Object.keys(this._state.followups)) if (k.startsWith("card:")) this.core.clearFollowup(k);
-        this.core.setReview({ today: { kind: "ready", value: t }, revealed: [], results: {}, confirmResults: {}, seen: [], removed: [], barAt: null,
+        this.core.setReview({ today: { kind: "ready", value: t }, revealed: [], results: {}, confirmResults: {}, seen: [], barAt: null,
           note: null, finished: t.items.length + t.confirms.length > 0 ? false : r.finished });
       } catch (e) {
         if (this.disposed || seq !== this.reads.reviewSeq) return;
@@ -357,7 +365,7 @@ export class WikiController {
     const back = tab === "today" && this._state.tab !== "today";
     if (this._state.tab === "engine" && tab !== "engine") this.sources.leave();
     this.set({ tab });
-    if (back) { void this.refreshToday(); this.wikiChanged(); }
+    if (back) { void this.refreshToday().then(() => this.bot.lookedAt()); this.wikiChanged(); }
     if (tab === "engine") void this.loadEngine();
   }
 
@@ -381,16 +389,24 @@ export class WikiController {
     // The writes watcher waited while offline: it looks at the live writes now (the files catch up).
     this.core.watcher?.kick();
     const reads: Promise<void>[] = [];
-    if (err(s.catalog) || err(s.k) || err(s.review.today) || err(s.rsi) || err(s.prefs)) reads.push(this.init());
-    // /wiki/progress alone (今天's 继续学习): init reads it with the catalog, but only re-runs for the reads above.
-    else if (err(s.progress)) reads.push(this.reads.loadProgress());
+    if (err(s.catalog) || err(s.k) || err(s.review.today) || err(s.rsi)) reads.push(this.init());
+    else {
+      // /wiki/progress alone (今天's 继续学习): init reads it with the catalog, but only re-runs for the reads above.
+      if (err(s.progress)) reads.push(this.reads.loadProgress());
+      // A saved page round whose startup resume failed transiently is retried once back online.
+      if (s.review.pageRound === null && !s.review.active && this.deps.pageRoundMemo?.load() != null) {
+        reads.push(this.review.resumePageRound());
+      }
+    }
     // The Bot's lists (a failed read, or a refresh skipped while offline).
     if (this.bot.needsRead()) reads.push(this.bot.refresh());
     // 个性化 is read when shown: again when any of its reads failed, or it is shown now with a part never read (offline).
-    const engine = [s.engine, s.prefs, b.recent, b.settings, s.sources];
+    const engine = [s.engine, ...(this.deps.memory || this.deps.syncMemoryFiles ? [s.memory] : []), b.recent, b.settings, s.sources];
     if (engine.some(err) || (s.tab === "engine" && engine.some((l) => l.kind !== "ready"))) reads.push(this.loadEngine());
     const store = this.knowledge.starStore;
     if (store !== null && (store.state.status === "error" || store.state.stale)) reads.push(store.refresh());
+    if (s.page.kind === "error" && this.page.canRetryError(s.page.pageId)) reads.push(this.page.retryFailedPage());
+    if (this.notes.needsReconcile()) reads.push(this.reconcileFiles().then(() => undefined));
     reads.push(this.flushBlockEvents());
     reads.push(this.flushBlockProgress());
     await Promise.all(reads);
@@ -420,7 +436,9 @@ export class WikiController {
   }
   sourceAttach(file: File): Promise<SourceOut> { return this.disposed ? Promise.reject(new Error("disposed")) : this.sources.attachFile(file); }
   sourceWatch(id: string, on: (u: SourceUpdate) => void): () => void { return this.disposed ? () => undefined : this.sources.watch(id, on); }
-  openSourceAt(id: string, page: number): Promise<"opened" | "gone" | "failed"> { return this.disposed ? Promise.resolve("failed") : this.sources.openAt(id, page); }
+  openSourceAt(id: string, page: number): Promise<"opened" | "gone" | "failed"> {
+    return this.disposed || this.deps.sameIdentity?.() === false ? Promise.resolve("failed") : this.sources.openAt(id, page);
+  }
   sourceDetail(id: string): Promise<SourceDetail> { return this.disposed ? Promise.reject(new Error("disposed")) : this.sources.detail(id); }
   sourceEditSections(id: string, edits: SectionEditIn[]): Promise<SourceDetail> {
     return this.disposed ? Promise.reject(new Error("disposed")) : this.sources.editSections(id, edits);
@@ -437,17 +455,9 @@ export class WikiController {
     // a materials draft decided in 个性化 (撤销 of a confirmed one): the same path as the page's own buttons
     return this.revise.reviseRow(id) !== null ? this.reviseDecide(id, op, expectedHash) : this.bot.decide(id, op, expectedHash);
   }
-  /** A ledger action was decided or undone (a merge undone restores pages and trashes one): the files follow too. */
-  /** A background wrap-up may have left a preference, a fact or a memory group waiting: what 个性化's count reads, again. */
-  async waitingChanged(): Promise<void> {
-    if (this.disposed) return;
-    await Promise.all([this.engine.loadPrefs(), this.botLedgerChanged()]);
-  }
-
   botLedgerChanged(): Promise<void> {
     if (this.disposed) return Promise.resolve();
     void this.notes.reconcileFiles();
-    void this.engine.rereadConflicts();
     return this.bot.ledgerChanged();
   }
   /** 在个性化里看: 个性化 · 活动记录, the row of this ledger action framed. */
@@ -459,15 +469,9 @@ export class WikiController {
   showChange(key: string): void {
     if (this.disposed) return;
     const older = dayOfKey(this._state, key, new Date()) === "older" || this._state.personal.older;
-    this.personal.view({ manage: false, log: true, older });
+    this.personal.view({ log: true, older });
     this.setTab("engine");
     this.deps.revealChange?.(key);
-  }
-  /** 个性化 · 管理偏好 (a rule's result in the chat, the command). */
-  openManagePrefs(): void {
-    if (this.disposed) return;
-    this.personal.view({ manage: true });
-    this.setTab("engine");
   }
   /** `key`: a trigger id, or "s:" + suggestion id when the row has no trigger. */
   botToggleWhy(key: string): Promise<void> {
@@ -495,15 +499,12 @@ export class WikiController {
     if (!this.disposed) this.deps.openSettings?.();
   }
 
-  /** Opens the centre-pane editor of a step ("rules" = 讲解方式). */
-  openProfile(): void { if (!this.disposed) this.deps.openProfile?.(); }
-
   openPrompt(key: string): void {
     if (!this.disposed) this.deps.openPrompt?.(key);
   }
 
   /**
-   * What the 讲解方式 settings section talks to (R6.2: its state is not here): this controller's client (the fake for
+   * What the 讲解方式 settings section talks to (its state is not here): this controller's client (the fake for
    * the demo) and its gates.
    */
   teachPort(): TeachPort {
@@ -520,6 +521,9 @@ export class WikiController {
     await this.notes.reconcileFiles([pageId]);
   }
   handEditFirst(pageId: string): Promise<boolean> { return this.notes.handEditFirst(pageId); }
+  pageVersions(pageId: string, sectionId: string | null = null): Promise<{ pageVersion: string | null; sectionVersion: string | null } | null> {
+    return this.notes.pageVersions(pageId, sectionId);
+  }
   noteLeft(path: string, pageId: string): Promise<void> { return this.notes.noteLeft(path, pageId); }
 
   // ---------------- page (controller/page.ts) ----------------
@@ -546,9 +550,9 @@ export class WikiController {
   know(sid: string): Promise<void> { return this.page.know(sid); }
   toggleFold(sid: string): Promise<void> { return this.page.toggleFold(sid); }
   togglePin(sid: string): Promise<void> { return this.page.togglePin(sid); }
-  /** The reading view's 讲课: keys and beats for a section that has none for its current body. */
-  prepareLecture(pageId: string, sid: string): Promise<void> { return this.page.lectureKeys(pageId, sid); }
-  answerCheck(sid: string, choice: number): Promise<void> { return this.page.answerCheck(sid, choice); }
+  /** The reading view's 讲课: the page's talk. */
+  prepareLecture(pageId: string): Promise<LectureBeat[]> { return this.page.lecture(pageId); }
+  answerCheck(sid: string, choice: number, retained?: RetainedCheckPage): Promise<void> { return this.page.answerCheck(sid, choice, retained); }
   done(): Promise<void> { return this.page.done(); }
   expand(): Promise<void> { return this.page.expand(); }
   collapse(): Promise<void> { return this.page.collapse(); }
@@ -578,7 +582,7 @@ export class WikiController {
   blocked(): string | null { return this.core.blocked(); }
 
   /** A page's organize stream as it writes (WikiCore.writeProgress); returns the remover. */
-  onWriteProgress(fn: (p: { pageId: string; done: number; of: number; ended: boolean; ok: boolean }) => void): () => void {
+  onWriteProgress(fn: (p: WriteProgress) => void): () => void {
     this.core.writeProgress.add(fn);
     return () => { this.core.writeProgress.delete(fn); };
   }
@@ -594,17 +598,17 @@ export class WikiController {
 
   // ---------------- review, follow-ups, recap (controller/review.ts) ----------------
 
-  revealCue(cell: string): void { this.review.revealCue(cell); }
-  gradeReview(cell: string, grade: Grade): Promise<void> { return this.review.gradeReview(cell, grade); }
-  answerReview(cell: string, choice: number): Promise<void> { return this.review.answerReview(cell, choice); }
-  nextReview(cell: string): void { this.review.nextReview(cell); }
+  revealCue(key: string): void { this.review.revealCue(key); }
+  gradeReview(key: string, grade: Grade): Promise<void> { return this.review.gradeReview(key, grade); }
+  answerReview(key: string, choice: number): Promise<void> { return this.review.answerReview(key, choice); }
+  nextReview(key: string): void { this.review.nextReview(key); }
   startReview(inChat = false): void {
     this.review.startReview(inChat);
     if (!this.disposed && this.state.review.active) void this.bot.reviewStarted();
   }
   /** 「帮我复习」 / 「考考我」 in the chat (`pageId`: 「考考我这页」, that page's cards): today's list read again, the same round as 今天 (same state, same grade route); nothing left: not started. */
   async startChatReview(pageId: string | null = null): Promise<void> {
-    await this.init();
+    await this.init(pageId === null);
     if (this.disposed) return;
     if (pageId !== null) { await this.review.startPageRound(pageId); return; }
     await this.refreshToday(true);
@@ -613,7 +617,7 @@ export class WikiController {
     if (!this.disposed && !this.state.review.active) this.startReview(true);
   }
   pauseReview(): void { this.review.pauseReview(); }
-  askAboutCard(cell: string): void { this.review.askAboutCard(cell); }
+  askAboutCard(key: string): void { this.review.askAboutCard(key); }
   reloadReview(): Promise<void> { return this.review.reloadReview(); }
   moreReview(): Promise<void> { return this.review.moreReview(); }
   followupView(key: string): FollowupView { return this.core.followupView(key); }
@@ -661,6 +665,8 @@ export class WikiController {
     if (was?.kind === "preference") await this.bot.readReviewReminder();   // 以后少提醒复习 taken back: the card follows
   }
   setRsiSwitch(on: boolean): Promise<void> { return this.engine.setRsiSwitch(on); }
+  muteRsiFailureClass(failureClass: string): Promise<boolean> { return this.engine.muteRsiFailureClass(failureClass); }
+  unmuteRsiFailureClass(failureClass: string): Promise<boolean> { return this.engine.unmuteRsiFailureClass(failureClass); }
   /** A page's text taken back from 活动记录 (a hand edit, an assistant's edit): its note follows. */
   private async pageBodyUndone(patchId: string): Promise<void> {
     const actions = this.state.bot.actions;
@@ -672,23 +678,15 @@ export class WikiController {
   approvePatch(patchId: string): Promise<void> { return this.engine.approvePatch(patchId); }
   discardPatch(patchId: string): Promise<void> { return this.engine.discardPatch(patchId); }
 
-  // ---------------- 个性化: preferences (controller/personal.ts) ----------------
+  // ---------------- 个性化: 我的记忆 (controller/personal.ts) ----------------
 
   personalView(patch: Partial<PersonalUi>): void { this.personal.view(patch); }
-  prefDraft(key: string, text: string): void { this.personal.draft(key, text); }
-  prefAdopt(id: string, text: string): Promise<boolean> { return this.personal.adopt(id, text); }
-  prefReject(id: string): Promise<boolean> { return this.personal.reject(id); }
-  prefSave(id: string, text: string): Promise<boolean> { return this.personal.save(id, text); }
-  prefRemove(id: string): Promise<boolean> { return this.personal.remove(id); }
-  prefRestore(text: string): Promise<boolean> { return this.personal.restore(text); }
-  /** 待确认的记忆 · 处理: the 助手 settles the groups in a new chat (deps.resolveMemoryConflicts); nothing offline / unconfigured / in the demo. */
-  resolveConflicts(): void {
-    const blocked = this.core.blocked();
-    if (blocked) { this.core.deps.notice?.(blocked); return; }
-    if (this.core.deps.demo) return;
-    this.core.deps.resolveMemoryConflicts?.();
-  }
-  reloadConflicts(): Promise<void> { return this.engine.reloadConflicts(); }
+  loadMemory(): Promise<void> { return this.personal.loadMemory(); }
+  reloadMemory(): Promise<void> { return this.personal.reloadMemory(); }
+  openMemoryFile(slug: string): Promise<void> { return this.personal.openMemoryFile(slug); }
+  memoryDraft(key: string, text: string): void { this.personal.draft(key, text); }
+  editMemory(edit: PinnedEdit): Promise<boolean> { return this.personal.edit(edit); }
+  migrateMemory(): Promise<boolean> { return this.personal.migrateMemory(); }
 
   // ---------------- materials drafts (controller/revise.ts) ----------------
 
@@ -697,7 +695,7 @@ export class WikiController {
   reviseRedraft(actionId: string, expectedHash: string): Promise<void> { return this.revise.reviseRedraft(actionId, expectedHash); }
   /** The in-page drafts' decisions shared with the chat's cards (the page's bar reads them). */
   get draftDecisions(): DraftDecisions | undefined { return this.core.deps.decisions; }
-  openRevise(pageId: string): Promise<void> { return this.revise.openRevise(pageId); }
+  openRevise(pageId: string, actionId?: string): Promise<void> { return this.revise.openRevise(pageId, actionId); }
 
   // ---------------- K, 知识星图, 知识图谱 (controller/knowledge.ts) ----------------
 
@@ -732,8 +730,8 @@ export class WikiController {
   reportReading(batchId: string, entries: ReadingEntry[]): Promise<void> { return this.blocks.reportReading(batchId, entries); }
   blockEvent(assetId: string, ev: BlockEvent): boolean { return this.blocks.blockEvent(assetId, ev); }
   pageExam(pageId: string): Promise<PageExamOut | null> { return this.blocks.pageExam(pageId); }
-  examSelf(itemId: string, result: ExamSelfIn["result"]): Promise<ExamSelfOut> { return this.blocks.examSelf(itemId, result); }
-  examAnswer(itemId: string, choice: number[]): Promise<ExamSelfOut> { return this.blocks.examAnswer(itemId, choice); }
+  examSelf(itemId: string, result: ExamSelfIn["result"], opts?: ExamSubmitOpts): Promise<ExamSelfOut> { return this.blocks.examSelf(itemId, result, opts); }
+  examAnswer(itemId: string, choice: number[], opts?: ExamSubmitOpts): Promise<ExamSelfOut> { return this.blocks.examAnswer(itemId, choice, opts); }
   examPageTitle(pageId: string): string { const p = this._state.page; return p.kind === "open" && p.page.page_id === pageId ? p.page.title : ""; }
   blockProgress(assetId: string): Promise<BlockProgressData | null> { return this.blocks.blockProgress(assetId); }
   saveBlockProgress(assetId: string, progress: BlockProgressData): boolean { return this.blocks.saveBlockProgress(assetId, progress); }

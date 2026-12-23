@@ -1,6 +1,6 @@
 [project]
 name = "evowiki"
-version = "0.1.3"
+version = "0.1.4"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.13"
@@ -22,7 +22,6 @@ dependencies = [
     "jieba>=0.42",
     "python-multipart>=0.0.20",
     "pillow>=12.0",   # page images for vision (parse_pdf.render_pages)
-    "wasmtime>=25",
     "jsonschema>=4.23",
     "regex>=2024.11.6",
     "python-dotenv>=1.0",   # scripts/envfile.py: the one .env reader of the scripts
@@ -36,6 +35,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+lab = [  # Optional forge / harness lab. Enable with EVOWIKI_ENABLE_LAB=1 or --enable-lab.
+    "wasmtime>=25",
+]
 llm = [  # openai SDK = client for DeepSeek (OpenAI-compatible)
     "anthropic>=1.11.0",
     "openai>=3.22.1",
@@ -84,7 +86,8 @@ dev = [
 
 [tool.uv]
 # fastembed (onnxruntime) and fastembed-gpu (onnxruntime-gpu) both ship the `onnxruntime` module;
-# embed-qwen's torch cu128 brings CUDA 12 runtime wheels, embed-gpu's onnxruntime-gpu needs CUDA 13
+# Qwen3 uses torch cu128 independently of ONNX. The launcher pairs embed-qwen with
+# embed (CPU ONNX) even when cuda is requested, keeping CUDA 13 out of the CUDA 12 environment.
 conflicts = [
     [{ extra = "embed" }, { extra = "embed-gpu" }],
     [{ extra = "embed-qwen" }, { extra = "embed-gpu" }],
@@ -125,6 +128,10 @@ markers = [
 line-length = 100
 target-version = "py313"
 
+[tool.ruff.lint.isort]
+# Use the project namespace for import grouping across source and wheel layouts.
+known-first-party = ["evowiki", "tests"]
+
 [tool.importlinter]
 root_package = "evowiki"
 
@@ -132,9 +139,7 @@ root_package = "evowiki"
 name = "Product packages import only downward"
 type = "layers"
 containers = ["evowiki"]
-# top first; ":" joins packages of one layer that may import each other. Research-side packages
-# (content, evidence, rep, view, render, pipeline, simulator, rsib, experiments, evaluation) and
-# the top-level modules (clock, i18n, ...) are outside the layers.
+# Top first. Packages joined by ":" may import each other.
 layers = [
     "service",
     "harness",
@@ -154,7 +159,7 @@ layers = [
     "runtime",
     "store",
     "agent",
-    "belief : goals : nodes : teach : wiki",
+    "belief : goals : nodes : teach",
     "retrieval",
     "llm",
     "contracts",

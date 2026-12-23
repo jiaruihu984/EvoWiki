@@ -1,4 +1,4 @@
-"""Path edits in the wiki app (plan T7): stored as PathSaved(user_edit), replayed equal, followed by
+"""Path edits in the wiki app: stored as PathSaved(user_edit), replayed equal, followed by
 「下一页」 / the idle page picks / path_out; 「我会了，跳过」 and 「我想学这个」; replanning keeps the
 user's work. Built on a seeded path (no goal flow), 0 LLM calls except the scripted replan."""
 
@@ -27,7 +27,8 @@ from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict, WikiInvalid
 from evowiki.wikiapp.state import replay
 from evowiki.wikiapp.views import file_out
 from evowiki.wikiapp.wiki_schemas import PathAddIn, PathMoveIn, PathRemoveIn, PathRetitleIn
-from evowiki.wikiapp.write_queue import idle_candidates, next_idle
+from evowiki.wikiapp.write_queue import idle_candidates
+from tests.wikiapp.drive import next_idle
 from tests.wikiapp.script import Script
 
 NOW = datetime(2026, 10, 13, 9, 0, tzinfo=UTC)
@@ -119,7 +120,7 @@ def test_edits_are_stored_and_replay_equal(env):
     edit(env, PathRemoveIn(op="remove", page_key=f"{PATH_ID}-p1"))
     shown = edit(env, PathAddIn(op="add", request_id="test-1", title="自己复习一遍"))
     assert keys(shown)[:2] == [f"{PATH_ID}-p3", f"{PATH_ID}-p2"]
-    assert shown[-1].mine and shown[-1].key.startswith("u-") and len(shown[-1].node_ids) == 1   # its own node (D34)
+    assert shown[-1].mine and shown[-1].key.startswith("u-") and len(shown[-1].node_ids) == 1   # its own node
     log = repo.wiki_log("u1")
     assert [e.body.action for e in log if isinstance(e.body, PathSaved)][-3:] == ["user_edit"] * 3
     ta = TypeAdapter(list[WikiEvent])
@@ -285,3 +286,11 @@ def test_two_clients_commit_from_one_snapshot_without_losing_or_duplicating_edit
         assert sum(n.name == "new" for n in repo.load("u1").state.graph.nodes) == 1
     else:
         assert keys(result) == [f"{PATH_ID}-p2"]
+
+
+def test_the_last_page_stays_and_the_refusal_says_why(env):
+    for n in (1, 2):
+        edit(env, PathRemoveIn(op="remove", page_key=f"{PATH_ID}-p{n}"))
+    with pytest.raises(WikiConflict) as refused:
+        edit(env, PathRemoveIn(op="remove", page_key=f"{PATH_ID}-p3"))
+    assert refused.value.error_code == "last_page" and refused.value.public_message

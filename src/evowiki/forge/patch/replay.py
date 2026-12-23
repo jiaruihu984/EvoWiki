@@ -1,4 +1,4 @@
-"""The parent side of patched-code replay (plan P3 T10, spec §5.2.3). The gate's replay must run
+"""The parent side of patched-code replay. The gate's replay must run
 the **patched** code while the judge and the gate stay in the unmodified parent. So the child
 (`python -m evowiki.forge.replay_child`) runs in a Job Object from a fresh worktree of
 `forge/<cid>` with the secret-free test env, and every model call it needs comes back here as one

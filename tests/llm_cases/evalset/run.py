@@ -1,6 +1,6 @@
 """The evaluation set's command line. Paid when it runs the cases; the rest is free.
 
-  python -m tests.llm_cases.evalset.run run [--port 8310] [--only id,id] [--category claims] [--note ...]
+  python -m tests.llm_cases.evalset.run run [--port 8310] [--only id,id] [--category claims] [--note...]
   python -m tests.llm_cases.evalset.run rescore <run_id>      grade the stored records again, no product call
   python -m tests.llm_cases.evalset.run compare [run_id]      per-category table against the previous run
   python -m tests.llm_cases.evalset.run show <run_id> <case> <trial> [--full]    one transcript, for reading

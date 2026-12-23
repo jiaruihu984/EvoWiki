@@ -2912,6 +2912,10 @@ msgctxt "seed:sort-match"
 msgid "待放的项目"
 msgstr "Unplaced items"
 
+msgctxt "seed:sort-match"
+msgid "放回"
+msgstr "Put back"
+
 msgctxt "seed:step-process"
 msgid "复制一份 DNA：每一格按规则配对"
 msgstr "Replicate DNA: follow the pairing rules at each position"
@@ -4540,6 +4544,9 @@ msgstr "Restore this page from the trash before editing it."
 msgid "This question has no answer key. You can only mark it complete."
 msgstr "This question has no answer key. You can only mark it complete."
 
+msgid "A path needs at least one page."
+msgstr "A path needs at least one page."
+
 msgid "This page has not been started."
 msgstr "This page has not been started."
 
@@ -5138,3 +5145,12 @@ msgstr "Too many model requests. Wait a moment and try again."
 
 msgid "The content is longer than this model can handle. Use a model with a longer context."
 msgstr "The content is longer than this model can handle. Use a model with a longer context."
+
+msgid "Pinned memory is full. Remove an entry, then undo again."
+msgstr "Pinned memory is full. Remove an entry, then undo again."
+
+msgid "The memory file's region markers are incomplete. Fix them, then undo again."
+msgstr "The memory file's region markers are incomplete. Fix them, then undo again."
+
+msgid "This confirmation question has already been answered."
+msgstr "This confirmation question has already been answered."

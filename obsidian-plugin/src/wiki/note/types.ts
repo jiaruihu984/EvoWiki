@@ -18,7 +18,7 @@ export interface WikiNoteInput {
   collapsed: boolean; sections: WikiNoteSection[];
   /** The materials the page was written from: what its 〔名 p.N〕 marks point at (PageOut.sources). None: marks stay text. */
   sources?: PageSourceOut[];
-  /** Where the file lives (Task 13): PageOut.folder ("" = the Wiki root). Absent = the root. */
+  /** Where the file lives: PageOut.folder ("" = the Wiki root). Absent = the root. */
   folder?: string;
   /** The graph parent's name, added to the file name when the title is taken in the folder: 「定义（食品添加剂）」. */
   parentName?: string | null;
@@ -27,4 +27,8 @@ export interface WikiNoteInput {
   /** Only put the file where the page belongs (rename / move / trash); its text is not touched (the reconcile pass). */
   placeOnly?: boolean;
   status?: PageWriteOut["state"];
+  /** Optional account identity for scoping hidden written copies (same-account upgrades only). */
+  accountId?: string;
+  /** Optional output generation id for scoping hidden written copies (same-generation upgrades only). */
+  generation?: string;
 }

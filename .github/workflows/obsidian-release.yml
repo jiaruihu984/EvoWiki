@@ -1,7 +1,8 @@
 name: Obsidian plugin release
 
 # A version tag (the manifest version, e.g. 0.2.0) builds the plugin and drafts a GitHub release with the three files
-# Obsidian's community directory installs from. Publish the draft after writing its notes.
+# Obsidian's community directory installs from, plus LICENSE and THIRD_PARTY_NOTICES.md. Publish the draft after
+# writing its notes.
 on:
   push:
     tags: ["[0-9]+.[0-9]+.[0-9]+"]
@@ -31,11 +32,17 @@ jobs:
             const plugin = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
             const root = JSON.parse(fs.readFileSync("../manifest.json", "utf8"));
             const versions = JSON.parse(fs.readFileSync("../versions.json", "utf8"));
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
             if (JSON.stringify(plugin) !== JSON.stringify(root)) throw new Error("manifest.json differs from obsidian-plugin/manifest.json");
             if (plugin.version !== tag) throw new Error(`tag ${tag} is not the manifest version ${plugin.version}`);
+            if (pkg.version !== tag) throw new Error(`package.json version ${pkg.version} is not tag ${tag}`);
             if (versions[tag] !== plugin.minAppVersion) throw new Error(`versions.json has no ${tag} -> ${plugin.minAppVersion}`);
           ' "$tag"
-      - run: npm ci
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npx eslint -c eslint.store.config.mjs src
+      - run: npm test
       - run: npm run build
       - uses: actions/attest-build-provenance@v2
         with:
@@ -43,9 +50,11 @@ jobs:
             obsidian-plugin/main.js
             obsidian-plugin/manifest.json
             obsidian-plugin/styles.css
+            LICENSE
+            THIRD_PARTY_NOTICES.md
       - name: Draft the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${GITHUB_REF#refs/tags/}"
-          gh release create "$tag" --title "$tag" --draft main.js manifest.json styles.css
+          gh release create "$tag" --title "$tag" --draft main.js manifest.json styles.css ../LICENSE ../THIRD_PARTY_NOTICES.md

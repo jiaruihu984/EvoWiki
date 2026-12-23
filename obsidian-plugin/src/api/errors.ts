@@ -12,7 +12,7 @@ export function apiErrorOf(status: number, text: string): ApiError {
 }
 
 /** A JSON body's string `code`, else null. */
-export function codeOf(text: string): string | null {
+function codeOf(text: string): string | null {
   try {
     const c = (JSON.parse(text) as { code?: unknown } | null)?.code;
     return typeof c === "string" && c !== "" ? c : null;

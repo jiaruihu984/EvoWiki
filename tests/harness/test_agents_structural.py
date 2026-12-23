@@ -1,7 +1,7 @@
-"""The deep page writer reads the structural pack keys (phase 3a Task 6): H3 tool toggles, H8 skills,
-H9 before-write delegate notes, H11 after-write self-check must-fix lines and H10 step tiers /
-thinking, through a per-tier gateway roster. An empty pack sends exactly today's requests.
-Scripted providers only: no paid API."""
+"""The deep page writer reads the structural pack keys: H3 tool toggles, H8 skills,
+H9 before-write delegate notes and H11 after-write self-check must-fix lines, under unified 6-role
+routing (R4-01..R4-06: H10 step tiers/thinking and silent cross-vendor fallback retired). An empty
+pack sends identical requests. Scripted providers only: no paid API."""
 
 from dataclasses import replace
 
@@ -10,7 +10,6 @@ import pytest
 from evowiki.contracts.harness_pack import EMPTY, HarnessPack
 from evowiki.deep.agent import (
     NOTES_HEAD,
-    RESUME_NOTE,
     UNROUTABLE_TEXT,
     RefineFailed,
     refine,
@@ -19,7 +18,7 @@ from evowiki.deep.contracts import RefineScope
 from evowiki.deep.library import MemoryLibrary
 from evowiki.deep.store import MemoryAssetStore, MemoryJobStore
 from evowiki.llm.models import THINKING_PARAM, GatewayConfig, ModelRef
-from evowiki.llm.providers import ProviderTransientError
+from evowiki.llm.providers.base import ProviderTransientError
 from evowiki.llm.scripted import ScriptedChatProvider
 from evowiki.llm.usage import Account
 from evowiki.wikiapp.refine_service import DeepService
@@ -51,7 +50,8 @@ FAST = GatewayConfig(generator=ModelRef(provider="deepseek", model="deepseek-v4-
 GOOD = GatewayConfig(generator=ModelRef(provider="deepseek", model="deepseek-v4-pro"),
                      verifier=ModelRef(provider="deepseek", model="deepseek-v4-pro"),
                      allow_single_provider=True)
-TIERS = {"fast": FAST, "good": GOOD}
+MODEL_CONFIGS = {"deepseek/deepseek-v4-flash": FAST, "deepseek/deepseek-v4-pro": GOOD}
+AREA_DEFAULTS = {"background": FAST, "assistant": GOOD}
 EXEMPLAR = "样板页 0《"
 EMPTY_LIBRARY = "交互组件库是空的"
 
@@ -80,21 +80,23 @@ def dumps(requests):
     return [r.model_dump() for r in requests]
 
 
-def run(pack, script, *, tiers=TIERS, roster=True, lib="default", fallback=None, trace=None):
+def run(pack, script, *, area_defaults=AREA_DEFAULTS, model_tiers=MODEL_CONFIGS,
+        roster=True, lib="default", trace=None):
     """One refine of a fresh page under `pack`; (script, outcome, failure, writer notes)."""
     env = (MemoryRepo(["u1"]), Script(), WikiIds())
     inp = outline_input(env, organized(env))
     ds = script(TierScript().plan())
-    llm = replace(ds.llm(), tiers=tiers, fallback=fallback)
+    llm = replace(ds.llm(), area_defaults=area_defaults, model_tiers=model_tiers)
     if pack is not NO_SOURCE:
         llm = replace(llm, harness=lambda uid: pack)
     rost, _ = llm.roster(None)
+    passed_roster = rost if roster is True else (None if roster is False else roster)
     notes = []
     try:
         out = refine(inp, rost["deep"][0], Account(user_id="u1", group="page"), FakeChecker(),
                      library=library() if lib == "default" else lib, fallbacks=rost["deep"][1:],
                      on_writer=lambda m, fb, why: notes.append((m, fb, why)),
-                     roster=rost if roster else None,
+                     roster=passed_roster,
                      **({"trace": trace} if trace is not None else {}))
         failed = None
     except RefineFailed as exc:
@@ -130,7 +132,8 @@ def tool_names(ds):
 # ---- (a) empty pack: byte-identical ----
 
 def test_empty_pack_with_a_roster_sends_identical_requests():
-    plain, o1, f1, n1 = run(NO_SOURCE, two_rounds, tiers=None, roster=False)
+    plain, o1, f1, n1 = run(NO_SOURCE, two_rounds, area_defaults=None, model_tiers=None,
+                            roster=False)
     empty, o2, f2, n2 = run(EMPTY, two_rounds)
     assert f1 is None and f2 is None and o1.rounds == o2.rounds == 2
     assert dumps(plain.requests) == dumps(empty.requests) and len(plain.requests) == 6
@@ -139,10 +142,11 @@ def test_empty_pack_with_a_roster_sends_identical_requests():
 
 
 def test_empty_pack_through_the_service_sends_identical_requests():
-    def dry(ds, tiers):
+    def dry(ds, area_defaults):
         repo, ids = MemoryRepo(["u1"]), WikiIds()
         pid = organized((repo, Script(), ids))
-        llm = replace(ds.llm(), harness=lambda uid: EMPTY, tiers=tiers)
+        llm = replace(ds.llm(), harness=lambda uid: EMPTY, area_defaults=area_defaults,
+                      model_tiers=MODEL_CONFIGS if area_defaults else None)
         svc = DeepService(repo=repo, jobs=MemoryJobStore(), assets=MemoryAssetStore(),
                           specs=WikiSpecSource(repo), checker=FakeChecker(), llm=llm,
                           clock=lambda: NOW, new_id=ids, library=library())
@@ -152,7 +156,7 @@ def test_empty_pack_through_the_service_sends_identical_requests():
     def script():
         return DeepScript().plan().write(turn(section("s2")), turn(finish()))
     a, b = script(), script()
-    ra, rb = dry(a, None), dry(b, TIERS)
+    ra, rb = dry(a, None), dry(b, AREA_DEFAULTS)
     assert ra.job.stage == rb.job.stage == "done"
     assert dumps(a.requests) == dumps(b.requests) and len(a.requests) == 3
 
@@ -176,27 +180,27 @@ def test_place_component_off_is_the_empty_library():
     assert EMPTY_LIBRARY in first_messages(ds)[0]
 
 
-# ---- (d) / (e) H10 step tiers and thinking ----
+# ---- (d) / (e) historical H10 keys are ignored under unified 6-role routing ----
 
-def test_write_tier_good_routes_every_write_turn_plan_page_included():
+def test_legacy_h10_write_tier_in_pack_is_ignored_and_writer_stays_on_page():
     ds, _, failed, notes = run(HarnessPack(1, {"H10.deep.write.tier": "good"}),
                                lambda s: s.write(*write_all()))
     assert failed is None
-    assert {m for m, p in ds.routed} == {"deepseek-v4-pro"}       # no separate plan call
-    assert notes == [("deepseek:deepseek-v4-pro", False, "")]
+    assert {m for m, p in ds.routed} == {DEEP_MODEL}
+    assert notes == [(f"anthropic:{DEEP_MODEL}", False, "")]
 
 
-def test_write_thinking_off_is_on_write_requests_only():
+def test_legacy_h10_write_thinking_in_pack_is_ignored():
     ds, _, failed, _ = run(HarnessPack(1, {"H10.deep.write.thinking": False}),
                            lambda s: s.write(*write_all()))
     assert failed is None
-    assert all(r.params[THINKING_PARAM] is False for r in writes(ds))
+    assert all(THINKING_PARAM not in r.params for r in writes(ds))
     assert all(r.params["round"] == 0 for r in writes(ds))
 
 
 # ---- (f) H9 before-write delegate ----
 
-DELEGATE = {"at": "deep.before_write", "kind": "delegate", "tier": "fast", "tools": ["read_k"],
+DELEGATE = {"at": "deep.before_write", "kind": "delegate", "area": "background", "tools": ["read_k"],
             "instruction": "先读这一页的 K，列出他没把握的格子。", "output_to": "context.notes",
             "max_tool_calls": 2}
 
@@ -231,7 +235,7 @@ def test_before_write_hook_naming_a_tool_turned_off_fails_before_any_call():
 
 # ---- (g) H11 after-write self-check ----
 
-CHECK = {"at": "deep.after_write", "kind": "self_check", "tier": "good", "tools": [],
+CHECK = {"at": "deep.after_write", "kind": "self_check", "area": "page", "tools": [],
          "instruction": "对照规划检查有没有漏讲的格子。", "output_to": "context.must_fix",
          "max_tool_calls": 0}
 
@@ -243,7 +247,8 @@ def test_after_write_self_check_problem_adds_a_must_fix_round():
             "hook.deep.after_write", turn(call("report", ok=False, notes=["x"]))))
     assert failed is None and out.rounds == 2
     assert ds.count("hook.deep.after_write") == 1          # not again after the extra round
-    assert {m for m, p in ds.routed if p == "hook.deep.after_write"} == {"deepseek-v4-pro"}
+    # Legacy tier="good" on deep.after_write resolves to area="page" (the page writer model).
+    assert {m for m, p in ds.routed if p == "hook.deep.after_write"} == {DEEP_MODEL}
     hook = next(r for r in ds.requests if r.purpose == "hook.deep.after_write")
     assert "s2 精修正文" in hook.messages[0].text                  # the draft is the brief
     fix_round = first_messages(ds)[1]
@@ -268,7 +273,7 @@ def test_after_write_self_check_ok_adds_no_round():
     assert ds.count("hook.deep.after_write") == 1
 
 
-# ---- (g2) a failing H11 self-check keeps the accepted draft (ruled 2026-10-21) ----
+# ---- a failing H11 self-check keeps the accepted draft (ruled) ----
 
 def problem_draft(s):
     """Round 0 passes the render check and its own self-check names a problem: without the
@@ -332,21 +337,20 @@ def test_before_write_delegate_unavailable_still_fails_the_refine():
     assert ds.count("deep.write") == 0
 
 
-# ---- (h) D2: a tier the roster lacks ----
+# ---- (h) D2: an unroutable roster / missing hook area fails closed before any write ----
 
-def test_hook_tier_missing_from_the_roster_fails_before_any_call():
+def test_empty_roster_fails_before_any_call():
     ds, _, failed, _ = run(HarnessPack(1, {"H9.deep.before_write": [DELEGATE]}),
-                           lambda s: s, tiers=None)
+                           lambda s: s, roster={"deep": []})
     assert isinstance(failed, RefineFailed) and failed.failure == "llm_unavailable"
     assert failed.detail == UNROUTABLE_TEXT
     assert ds.requests == []
 
 
-def test_step_tier_missing_from_the_roster_is_the_same_plain_failure():
-    ds, _, failed, _ = run(HarnessPack(1, {"H10.deep.write.tier": "good"}), lambda s: s,
-                           tiers=None)
-    assert failed.failure == "llm_unavailable" and failed.detail == UNROUTABLE_TEXT
-    assert "deepseek" not in failed.detail and "good" not in failed.detail
+def test_hook_area_missing_from_model_configs_fails_before_any_write():
+    ds, _, failed, _ = run(HarnessPack(1, {"H9.deep.before_write": [DELEGATE]}),
+                           lambda s: s, area_defaults={"background": FAST}, model_tiers={})
+    assert isinstance(failed, RefineFailed) and failed.failure == "llm_unavailable"
     assert ds.count("deep.write") == 0
 
 
@@ -380,38 +384,29 @@ def test_write_spec_items_only_leaves_out_the_exemplar():
     assert failed is None and EXEMPLAR not in first_messages(ds)[0]
 
 
-# ---- (k) writer fallback with a roster ----
-
-DEEPSEEK_PRO = GatewayConfig(generator=ModelRef(provider="deepseek", model="deepseek-v4-pro"),
-                             verifier=ModelRef(provider="deepseek", model="deepseek-v4-pro"),
-                             allow_single_provider=True)
-
+# ---- (k) no silent cross-vendor writer fallback ----
 
 @pytest.mark.usefixtures("no_transient_retry")
-def test_primary_failing_on_plan_page_falls_back_exactly_as_before():
-    """The first write turn (plan_page) switches to the fallback and the rest stay on it; round 0
-    is no resume (nothing written). Same requests as without a roster."""
+def test_primary_failing_on_plan_page_fails_closed_without_silent_fallback():
+    """R4-05: DeepLLM.roster() exposes only the user's single page writer (no silent Claude ->
+    DeepSeek fallback); a 429 on plan_page fails closed with llm_unavailable."""
     def script(s):
         s.queues["deep.write"].appendleft(ProviderTransientError("429 rate limited"))
         return s.write(*write_all())
-    plain, _, f1, n1 = run(NO_SOURCE, script, tiers=None, roster=False, fallback=DEEPSEEK_PRO)
-    ds, _, f2, n2 = run(EMPTY, script, fallback=DEEPSEEK_PRO)
-    assert f1 is None and f2 is None and n1 == n2
-    assert n2[0] == ("anthropic:claude-sonnet-5-5", False, "")
-    assert n2[1][:2] == ("deepseek:deepseek-v4-pro", True) and "429" in n2[1][2]
-    assert [p for p, _ in ds.served] == ["anthropic"] + ["deepseek"] * 5
-    assert all(RESUME_NOTE not in m for m in first_messages(ds))
-    assert dumps(plain.requests) == dumps(ds.requests)
+    ds, out, failed, notes = run(EMPTY, script)
+    assert out is None and failed is not None and failed.failure == "llm_unavailable"
+    assert notes == [(f"anthropic:{DEEP_MODEL}", False, "")]
+    assert [p for p, _ in ds.served] == ["anthropic"]
 
 
 # ---- PageWriter (the main page-write path) passes the roster ----
 
-def page_write(pack, script, *, tiers=TIERS):
+def page_write(pack, script, *, area_defaults=AREA_DEFAULTS, model_tiers=MODEL_CONFIGS):
     from evowiki.deep.writer import PageWriter, WriteFailed
     env = (MemoryRepo(["u1"]), Script(), WikiIds())
     inp = outline_input(env, organized(env))
     ds = script(TierScript().plan())
-    llm = replace(ds.llm(), tiers=tiers)
+    llm = replace(ds.llm(), area_defaults=area_defaults, model_tiers=model_tiers)
     if pack is not NO_SOURCE:
         llm = replace(llm, harness=lambda uid: pack)
     try:
@@ -421,58 +416,42 @@ def page_write(pack, script, *, tiers=TIERS):
     return ds, res, failed
 
 
-def test_page_writer_empty_pack_with_tiers_sends_identical_requests():
-    plain, r1, f1 = page_write(NO_SOURCE, two_rounds, tiers=None)
+def test_page_writer_empty_pack_with_area_defaults_sends_identical_requests():
+    plain, r1, f1 = page_write(NO_SOURCE, two_rounds, area_defaults=None, model_tiers=None)
     empty, r2, f2 = page_write(EMPTY, two_rounds)
     assert f1 is None and f2 is None and r1.calls == r2.calls == 6
     assert dumps(plain.requests) == dumps(empty.requests) and plain.routed == empty.routed
     assert r1.model == r2.model
 
 
-def test_page_writer_routes_the_write_tier_and_a_fast_hook():
+def test_page_writer_ignores_legacy_h10_and_routes_background_hook():
     pack = HarnessPack(1, {"H10.deep.write.tier": "good", "H9.deep.before_write": [DELEGATE]})
     ds, res, failed = page_write(pack, lambda s: s.write(*write_all()).push(
         "hook.deep.before_write", turn(text="笔记：先讲配对。")))
     assert failed is None and res.calls == 6
     assert [(m, p) for m, p in ds.routed if p != "deep.write"] == [
         ("deepseek-v4-flash", "hook.deep.before_write")]
-    assert {m for m, p in ds.routed if p == "deep.write"} == {"deepseek-v4-pro"}
+    assert {m for m, p in ds.routed if p == "deep.write"} == {DEEP_MODEL}
     assert NOTES_HEAD + "笔记：先讲配对。" in first_messages(ds)[0]
 
 
-# ---- fix round 1: hooks share the writer fallback (R7); only the writing chain is reported ----
-
-FLASH = GatewayConfig(generator=ModelRef(provider="deepseek", model="deepseek-v4-flash"),
-                      verifier=ModelRef(provider="deepseek", model="deepseek-v4-flash"),
-                      allow_single_provider=True)
-
+# ---- page-area hook transient failure also fails closed ----
 
 @pytest.mark.usefixtures("no_transient_retry")
-def test_deep_tier_hook_switches_the_writer_fallback_and_the_writes_follow():
-    from tests.agent.test_loop_trace import Recorder
-    sink = Recorder()
-    step = {**DELEGATE, "tier": "deep"}
-    ds, _, failed, notes = run(
+def test_page_area_hook_429_fails_closed_without_silent_fallback():
+    step = {**DELEGATE, "area": "page"}
+    ds, out, failed, notes = run(
         HarnessPack(1, {"H9.deep.before_write": [step]}),
         lambda s: s.write(*write_all()).push(
-            "hook.deep.before_write", ProviderTransientError("429 rate limited"),
-            turn(text="笔记：先讲配对。")),
-        fallback=DEEPSEEK_PRO, trace=sink)
-    assert failed is None
-    assert notes[0] == ("anthropic:claude-sonnet-5-5", False, "")
-    assert notes[1][:2] == ("deepseek:deepseek-v4-pro", True) and "429" in notes[1][2]
-    assert len(notes) == 2
-    assert [p for p, purpose in ds.served if purpose == "hook.deep.before_write"] == [
-        "anthropic", "deepseek"]
-    assert {p for p, purpose in ds.served if purpose == "deep.write"} == {"deepseek"}
-    assert all(RESUME_NOTE not in m for m in first_messages(ds))        # round 0: nothing written
-    starts = [c[1] for c in sink.calls if c[0] == "start"]
-    hook_ids = [r.split(":hook:")[1] for r in starts if ":hook:" in r]
-    assert hook_ids == ["before_write:0", "before_write:0:w1"]
-    assert [r.rsplit(":", 1)[1] for r in starts if ":write:" in r] == ["w1"]
+            "hook.deep.before_write", ProviderTransientError("429 rate limited")))
+    assert out is None and failed is not None and failed.failure == "llm_unavailable"
+    assert notes == [(f"anthropic:{DEEP_MODEL}", False, "")]
+    assert ds.served == [("anthropic", "hook.deep.before_write")]
+    assert ds.count("deep.write") == 0
 
 
-def test_a_bad_stored_tier_is_the_packs_own_failure_not_d2():
-    ds, _, failed, _ = run(HarnessPack(1, {"H10.deep.write.tier": "fast"}), lambda s: s)
-    assert failed.failure == "internal" and "HarnessInvalid" in failed.detail
+def test_a_bad_stored_hook_area_is_the_packs_own_failure_not_d2():
+    bad_step = {**DELEGATE, "area": "assistant"}
+    ds, _, failed, _ = run(HarnessPack(1, {"H9.deep.before_write": [bad_step]}), lambda s: s)
+    assert failed is not None and failed.failure == "internal" and "HarnessInvalid" in failed.detail
     assert ds.requests == []

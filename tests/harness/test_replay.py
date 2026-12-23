@@ -1,4 +1,4 @@
-"""A one-section replay with a candidate pack and spec (design 2026-10-21 §5.4) on a real `pool`: it
+"""A one-section replay with a candidate pack and spec on a real `pool`: it
 writes nothing but its own trace, the scripted writer sees the candidate, and the snapshot is the
 recorded run's own (`Repo.load_at`), not the page as it is now. Scripted providers only."""
 
@@ -21,7 +21,6 @@ from evowiki.wikiapp.refine_service import DeepService
 from evowiki.wikiapp.refine_spec import WikiSpecSource
 from evowiki.wikiapp.repo import PgRepo
 from tests.deep.fakes import (
-    RULES,
     DeepScript,
     FakeChecker,
     call,
@@ -124,7 +123,7 @@ def candidate_round(i: int, *, with_interactive: bool = False) -> list[dict]:
              section("s2", i, **({"body": body} if body else {}))]
     if with_interactive:
         first.append(interactive(i=i))
-    return [turn(*first), turn(finish(i, self_check(rules=(*RULES, "h1"))))]
+    return [turn(*first), turn(finish(i, self_check()))]
 
 
 def writes(ds: DeepScript) -> list[ChatRequest]:

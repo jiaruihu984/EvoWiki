@@ -1,5 +1,5 @@
 """Test-only: one user's rows of a source database (the dev DB) copied into a throwaway database,
-so a real-Obsidian walkthrough runs over a COPY of that user's real data (chat tails, 2026-10-24).
+so a real-Obsidian walkthrough runs over a COPY of that user's real data (chat tails).
 
 The source is opened read-only (`default_transaction_read_only=on`: a write there fails); only the
 destination is written, with foreign-key triggers off (`session_replication_role = replica`) so
@@ -39,7 +39,7 @@ def _tables(conn: psycopg.Connection) -> set[str]:
 def _fks(conn: psycopg.Connection) -> list[tuple[str, str, str, str]]:
     """(child table, child column, parent table, parent column) of every single-column FK. Read from
     pg_catalog: information_schema shows only the constraints of tables the role owns, and the dev DB
-    is read as evowiki_app since the 2026-10-28 cutover (no FK found: a session's entries were not copied)."""
+    is read as evowiki_app since the cutover (no FK found: a session's entries were not copied)."""
     return [tuple(r) for r in conn.execute("""
         select c.relname, a.attname, p.relname, pa.attname
         from pg_constraint k

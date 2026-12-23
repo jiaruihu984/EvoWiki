@@ -4,7 +4,7 @@ import { AbortedError, ApiError, OfflineError } from "../api/errors";
 import { AssistantClient, TURN_IDLE_MS, writeOut } from "./client";
 import { ContractError } from "./parse";
 
-const cfg = () => ({ baseUrl: "http://127.0.0.1:8000", userId: "jerry" });
+const cfg = () => ({ baseUrl: "http://127.0.0.1:8000", userId: "robin" });
 const json = (status: number, body: unknown): JsonTransport => ({ request: vi.fn(() => Promise.resolve({ status, text: JSON.stringify(body) })) });
 const sse = (chunks: string[], status = 200): StreamTransport & { reqs: HttpRequest[] } => {
   const reqs: HttpRequest[] = [];
@@ -65,7 +65,7 @@ describe("AssistantClient", () => {
     const c = new AssistantClient(cfg, http, sse([]));
     await expect(c.createSession({ page_id: "p1" })).resolves.toEqual({ session_id: "s1" });
     expect((http.request as ReturnType<typeof vi.fn>).mock.calls).toEqual([[{ method: "POST", url: "http://127.0.0.1:8000/assistant/sessions",
-      headers: { "X-EvoWiki-User": "jerry", "Content-Type": "application/json" }, body: '{"page_id":"p1"}' }]]);
+      headers: { "X-EvoWiki-User": "robin", "Content-Type": "application/json" }, body: '{"page_id":"p1"}' }]]);
   });
   it("listSessions GETs /assistant/sessions with q (encoded, omitted when empty) and limit, and parses rows", async () => {
     const row = { session_id: "s1", title: "t", page_id: null, page_title: "", note_concept_id: null,
@@ -75,7 +75,7 @@ describe("AssistantClient", () => {
     await expect(c.listSessions("特征 值&", 50)).resolves.toEqual([row]);
     await c.listSessions("");
     const calls = (http.request as ReturnType<typeof vi.fn>).mock.calls as [HttpRequest][];
-    expect(calls[0]![0]).toMatchObject({ method: "GET", url: "http://127.0.0.1:8000/assistant/sessions?q=%E7%89%B9%E5%BE%81%20%E5%80%BC%26&limit=50", headers: { "X-EvoWiki-User": "jerry" } });
+    expect(calls[0]![0]).toMatchObject({ method: "GET", url: "http://127.0.0.1:8000/assistant/sessions?q=%E7%89%B9%E5%BE%81%20%E5%80%BC%26&limit=50", headers: { "X-EvoWiki-User": "robin" } });
     expect(calls[1]![0].url).toBe("http://127.0.0.1:8000/assistant/sessions?limit=100");
   });
   it("listSessions fails closed: HTTP errors throw ApiError; a malformed row throws ContractError", async () => {
@@ -143,6 +143,18 @@ describe("AssistantClient", () => {
     await new AssistantClient(cfg, http, sse([])).decide("p 1", "reject");
     expect((http.request as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8000/assistant/proposals/p%201/reject" });
     await expect(new AssistantClient(cfg, json(200, { session_id: "s" }), sse([])).getSession("s")).rejects.toBeInstanceOf(ContractError);
+  });
+  it("pickModel preserves explicit null for model and reasoning while omitting undefined fields", async () => {
+    const modelsRes = { models: [], current: null, reasoning: null, areas: [{ area: "vision", current: null, reasoning: null }] };
+    const http = json(200, modelsRes);
+    const c = new AssistantClient(cfg, http, sse([]));
+    await c.pickModel({ area: "vision", model: null });
+    await c.pickModel({ area: "vision", model: "openai/gpt-5.2", reasoning: null });
+    await c.pickModel({ area: "assistant", model: "openai/gpt-5.2" });
+    const calls = (http.request as ReturnType<typeof vi.fn>).mock.calls as [HttpRequest][];
+    expect(JSON.parse(calls[0]![0].body!)).toEqual({ area: "vision", model: null });
+    expect(JSON.parse(calls[1]![0].body!)).toEqual({ area: "vision", model: "openai/gpt-5.2", reasoning: null });
+    expect(JSON.parse(calls[2]![0].body!)).toEqual({ area: "assistant", model: "openai/gpt-5.2" });
   });
 });
 

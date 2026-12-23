@@ -1,4 +1,4 @@
-"""The DBOS entry points of a source import (design §5): `evowiki.source_import`, id
+"""The DBOS entry points of a source import: `evowiki.source_import`, id
 `source:<user>:<source>[:<gen>]` (`runs.workflow_id`), the `ImportJob` JSON its only argument, the
 service's deps from `install`; and `evowiki.source_start`, the durable retries of a run that could
 not start at once (`runs.DbosSourceRuns.start_later`, id `start:<run id>`). Registered by the

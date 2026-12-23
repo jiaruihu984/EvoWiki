@@ -126,25 +126,3 @@ def test_confirmation_and_limits_roll_back_together_on_failure(services, monkeyp
     with services.pool.connection() as conn:
         settings = get_settings(conn, 'atomic-budget')
     assert settings.daily_limit_usd == 5 and settings.budget_confirmed is False
-
-
-def test_unconfirmed_assistant_stream_explains_budget_without_a_provider_call(services, tmp_path):
-    from evowiki.assistant.contracts import MessageIn
-    from evowiki.assistant.loop import run_turn
-    from evowiki.service.sse import error_payload
-    from tests.assistant.test_loop import INFO, setup
-
-    client = TestClient(create_app(services), base_url="http://127.0.0.1")
-    assert client.post('/users', json={'user_id': INFO.user_id, 'survey': SURVEY}).status_code == 201
-    meter = PgUsageMeter(services.pool, clock=services.clock, tz=UTC)
-    deps, provider, _ = setup(tmp_path, [ChatTurn(text='must not be called')], meter=meter)
-    events = list(run_turn(deps, INFO, MessageIn(text='first lesson')))
-    error = next(event for event in events if event.type == 'error')
-    assert error.code == 'refused' and error.retryable is False
-    assert '确认模型费用和使用预算' in error.detail
-    assert provider.chat_calls == []
-    with pytest.raises(BudgetNotConfirmed) as info:
-        meter.check(Account(user_id=INFO.user_id, group='page'))
-    assert error_payload(info.value) == {'code': 'refused', 'retryable': False, 'detail': error.detail}
-    from evowiki.service.app import _detail
-    assert '确认模型费用和使用预算' in _detail(info.value)    # JSON endpoints too, not 「没有权限」

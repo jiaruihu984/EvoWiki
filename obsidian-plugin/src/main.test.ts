@@ -15,7 +15,7 @@ import type { ConnectionMonitor } from "./connection";
 import type { AssistantController } from "./assistant/controller";
 import { COPY } from "./copy";
 import { InitialSetupModal } from "./initial-setup";
-import EvoWikiPlugin from "./main";
+import EvoWikiPlugin, { flashBlock } from "./main";
 import { WikiController } from "./wiki/controller";
 import { CheckBlockHub } from "./wiki/check-block";
 import { firstPage, setup, view } from "./wiki/controller-test-kit";
@@ -33,7 +33,8 @@ it("onunload disposes the account check and stops the connection monitor", () =>
   const p = new EvoWikiPlugin(...([] as unknown as ConstructorParameters<typeof EvoWikiPlugin>));
   const dispose = vi.fn(); const stop = vi.fn();
   const budgetSetup = new AbortController();
-  Object.assign(p, { account: { dispose }, conn: { stop }, budgetSetup });
+  Object.assign(p, { account: { dispose }, conn: { stop } });
+  Object.assign(p.settingsSide, { budgetSetup });   // a budget setup still running (the settings part's)
   p.onunload();
   expect(dispose).toHaveBeenCalledTimes(1);
   expect(stop).toHaveBeenCalledTimes(1);
@@ -45,12 +46,13 @@ it("the account check: GET /me on layout ready; an unknown user is registered on
   onTestFinished(() => p.unload());
   const onLayoutReady = vi.fn();
   Object.assign(p, {
-    manifest: { id: "evowiki" }, loadData: () => Promise.resolve({ settings: { serverUrl: "http://x", userId: "jerry" } }), saveData: () => Promise.resolve(),
+    manifest: { id: "evowiki" }, loadData: () => Promise.resolve({ settings: { serverUrl: "http://x", userId: "robin" } }), saveData: () => Promise.resolve(),
     registerView: vi.fn(), addSettingTab: vi.fn(), addCommand: vi.fn(), registerEvent: vi.fn(), registerMarkdownCodeBlockProcessor: vi.fn(), registerMarkdownPostProcessor: vi.fn(), registerEditorExtension: vi.fn(),
-    registerDomEvent: vi.fn(), registerInterval: vi.fn(), addRibbonIcon: vi.fn(), openWikiOnStart: vi.fn(),
-    app: { workspace: { getLeavesOfType: () => [], on: () => ({}), onLayoutReady, getActiveFile: () => null },
+    registerDomEvent: vi.fn(), registerInterval: vi.fn(), addRibbonIcon: vi.fn(),
+    app: { workspace: { getLeavesOfType: () => [], iterateAllLeaves: () => undefined, on: () => ({}), onLayoutReady, getActiveFile: () => null, getActiveViewOfType: () => null },
       metadataCache: { on: () => ({}), resolvedLinks: {}, getFileCache: () => null }, vault: { on: () => ({}), getMarkdownFiles: () => [], getAbstractFileByPath: () => null } },
   });
+  Object.assign(p.viewOpeners, { openWikiOnStart: vi.fn() });
   await p.onload();
   const resend = vi.spyOn((p as unknown as { assistant: { resendOffline(): Promise<void> } }).assistant,
     "resendOffline").mockResolvedValue();
@@ -63,19 +65,19 @@ it("the account check: GET /me on layout ready; an unknown user is registered on
   await vi.waitFor(() => expect(p.account.state.kind).toBe("error"));
   expect(me).toHaveBeenCalledOnce();
   expect(checkServer).toHaveBeenCalledOnce();
-  expect(createUser.mock.calls).toEqual([[{ user_id: "jerry", survey: { math: "none", ml: "none", dl: "none" }, lang: "en" }]]);
-  expect(ewNotices()).toEqual([COPY.registerFailed("jerry", "bad")]);
+  expect(createUser.mock.calls).toEqual([[{ user_id: "robin", survey: { math: "none", ml: "none", dl: "none" }, lang: "en" }]]);
+  expect(ewNotices()).toEqual([COPY.registerFailed("robin", "bad")]);
   // The connection probe is GET /me too (any HTTP answer = online).
   await (p as unknown as { conn: { retryNow(): Promise<void> } }).conn.retryNow();
   expect(me).toHaveBeenCalledTimes(2);
   expect(createUser).toHaveBeenCalledOnce();                  // a probe alone never registers again
   // 重新连接 / 重试: the failed check runs once more (one more registration attempt, one more notice).
-  await (p as unknown as { reconnect(): Promise<void> }).reconnect();
+  await p.settingsSide.reconnect();
   expect(createUser).toHaveBeenCalledTimes(2);
-  expect(ewNotices()).toEqual([COPY.registerFailed("jerry", "bad"), COPY.registerFailed("jerry", "bad")]);
+  expect(ewNotices()).toEqual([COPY.registerFailed("robin", "bad"), COPY.registerFailed("robin", "bad")]);
   expect(resend).not.toHaveBeenCalled();
   const client = (p as unknown as { client: object }).client;
-  Object.assign(client, { me: () => Promise.resolve({ user_id: "jerry", background: "beginner", condition: "main", lang: "en" }),
+  Object.assign(client, { me: () => Promise.resolve({ user_id: "robin", background: "beginner", condition: "main", lang: "en" }),
     checkServer: () => Promise.reject(new ApiError(409, "请升级插件", "protocol_mismatch")) });
   await p.account.init();
   expect(p.account.state.kind).toBe("error");
@@ -103,7 +105,7 @@ it("the Bot pull: the window-focus refresh runs at most once per 30 s; the inter
       registerView: vi.fn(), addSettingTab: vi.fn(), addCommand: vi.fn(), registerEvent: vi.fn(), registerMarkdownCodeBlockProcessor: vi.fn(), registerMarkdownPostProcessor: vi.fn(), registerEditorExtension: vi.fn(),
       registerDomEvent: (_t: unknown, name: string, fn: () => void) => { dom[name] = fn; },
       registerInterval: (id: number) => id,
-      app: { workspace: { getLeavesOfType: () => [], on: () => ({}), onLayoutReady: vi.fn(), getActiveFile: () => null },
+      app: { workspace: { getLeavesOfType: () => [], iterateAllLeaves: () => undefined, on: () => ({}), onLayoutReady: vi.fn(), getActiveFile: () => null },
         metadataCache: { on: () => ({}), resolvedLinks: {}, getFileCache: () => null }, vault: { on: () => ({}), getMarkdownFiles: () => [], getAbstractFileByPath: () => null } },
     });
     const setInterval = vi.spyOn(window, "setInterval").mockImplementation(((f: () => void) => { tick.push(f); return 1; }) as never);
@@ -142,7 +144,7 @@ it("static: no concept-era wiring is left in main.ts", () => {
   }
 });
 
-// ---- Personal wiki (obsidian-wiki-sidebar Task 11) ----
+// ---- Personal wiki (obsidian-wiki-sidebar) ----
 
 // Plugins a test does not unload would otherwise react to later tests' DOM events (selectionchange timers).
 afterEach(() => { removeDomListeners(); });
@@ -155,7 +157,7 @@ describe("personal wiki wiring", () => {
     Object.assign(p, {
       manifest: { id: "evowiki" }, loadData: () => Promise.resolve({ ...(stored as Record<string, unknown> ?? {}), bootstrapLanguage: "zh" }), saveData: () => Promise.resolve(),
       registerView, addSettingTab: vi.fn(), addCommand, removeCommand, registerEvent: vi.fn(), registerMarkdownCodeBlockProcessor: vi.fn(), registerMarkdownPostProcessor: vi.fn(), registerEditorExtension: vi.fn(),
-      app: { workspace: { getLeavesOfType: () => [], on: vi.fn(() => ({})), onLayoutReady: vi.fn(), getActiveFile: () => null,
+      app: { workspace: { getLeavesOfType: () => [], iterateAllLeaves: () => undefined, on: vi.fn(() => ({})), onLayoutReady: vi.fn(), getActiveFile: () => null,
         getActiveViewOfType: () => null, getRightLeaf: () => ({ setViewState: vi.fn() }), revealLeaf: vi.fn() },
         metadataCache: { on: vi.fn(() => ({})), resolvedLinks: {}, getFileCache: () => null },
         vault: { on: vi.fn(() => ({})), getMarkdownFiles: () => [], getAbstractFileByPath: () => null } },
@@ -163,17 +165,18 @@ describe("personal wiki wiring", () => {
     return { p, registerView, addCommand, removeCommand };
   }
 
-  type WikiPriv = { wiki: { state: { demo: boolean }; dispose(): void } | null; wikiDemo: boolean;
-    openWiki(demo: boolean): Promise<void>; openIfExists(p: string, at?: (text: string) => number | null): boolean };
+  type WikiPriv = { wiki: { state: { demo: boolean }; dispose(): void } | null; wikiDemo: boolean; wikiHost: { wikiController(): unknown };
+    viewOpeners: { openWiki(demo: boolean): Promise<void> }; noteBlocks: { openIfExists(p: string, at?: (text: string) => number | null): boolean } };
 
   it("updates the open composer pill after an assistant model change in settings", async () => {
     const { p, registerView } = loadRig({ settings: { serverUrl: "http://x", userId: "u" } });
-    const models: ModelsOut = { current: "gemini/flash", reasoning: "low", areas: [], models: [
-      { id: "gemini/flash", name: "Flash", provider: "gemini", provider_name: "Gemini", vision: true, priced: true, available: true,
-        reason: "", levels: [{ reasoning: "low", name: "低" }] },
-      { id: "gemini/argon", name: "Argon", provider: "gemini", provider_name: "Gemini", vision: true, priced: true, available: true,
-        reason: "", levels: [{ reasoning: "default", name: "默认" }] },
-    ] };
+    const modelList = [
+      { id: "gemini/flash", name: "Flash", label: "Flash", provider: "gemini", provider_name: "Gemini", vision: true, supports_vision: true, priced: true, configured: true, available: true,
+        reason: "", disabled_reason: null, levels: [{ reasoning: "low", name: "低" }], reasoning_levels: ["low"] },
+      { id: "gemini/argon", name: "Argon", label: "Argon", provider: "gemini", provider_name: "Gemini", vision: true, supports_vision: true, priced: true, configured: true, available: true,
+        reason: "", disabled_reason: null, levels: [{ reasoning: "default", name: "默认" }], reasoning_levels: ["default"] },
+    ];
+    const models: ModelsOut = { current: "gemini/flash", reasoning: "low", areas: [], models: modelList, by_provider: { gemini: modelList } };
     const list = vi.spyOn(AssistantClient.prototype, "listModels").mockResolvedValue(models);
     const post = vi.spyOn(AssistantClient.prototype, "pickModel").mockResolvedValue({ ...models, current: "gemini/argon", reasoning: "default" });
     onTestFinished(() => { list.mockRestore(); post.mockRestore(); });
@@ -203,7 +206,7 @@ describe("personal wiki wiring", () => {
     const { p, registerView } = loadRig({ fixture: "demo" });
     await p.onload();
     const { assistant } = p as unknown as { assistant: AssistantController };
-    const openLearn = vi.spyOn(p, "openLearn").mockResolvedValue();
+    const openLearn = vi.spyOn(p.viewOpeners, "openLearn").mockResolvedValue();
     const makeView = registerView.mock.calls.find(([type]) => type === "evowiki-wiki")![1] as (leaf: unknown) => WikiView;
     const sidebar = makeView({}), secondSidebar = makeView({});
     for (const view of [sidebar, secondSidebar]) Object.assign(view, { miniCloud: null, assistant: null });
@@ -259,7 +262,7 @@ describe("personal wiki wiring", () => {
       evowiki_page_id: "p1", cssclasses: ["evowiki-page"], "evowiki-status": "writing",
     } }) });
     Object.assign(p, { wiki: c });
-    const refresh = () => (p as unknown as { refreshNoteHeaders(): void }).refreshNoteHeaders();
+    const refresh = () => { p.workspaceEvents.refreshNoteHeaders(); };
     try {
       refresh();
       expect(containerEl.querySelector(".ew-spin")).toBeNull();
@@ -311,28 +314,28 @@ describe("personal wiki wiring", () => {
     Object.assign((r.p as unknown as { app: { workspace: object } }).app.workspace, { getLeavesOfType, getRightLeaf, revealLeaf });
     const priv = r.p as unknown as WikiPriv;
 
-    await priv.openWiki(true);
+    await priv.viewOpeners.openWiki(true);
     expect(getRightLeaf).toHaveBeenCalledTimes(1);
     expect(leaves).toHaveLength(1);
     const first = leaves[0]!;
     expect(first.setViewState).toHaveBeenCalledWith({ type: "evowiki-wiki", active: true });
     // the view factory builds the controller lazily; emulate it
-    const demoCtrl = (r.p as unknown as { wikiController(): WikiPriv["wiki"] }).wikiController()!;
+    const demoCtrl = (r.p.wikiHost.wikiController() as WikiPriv["wiki"])!;
     expect(demoCtrl.state.demo).toBe(true);
     const dispose = vi.spyOn(demoCtrl, "dispose");
 
-    await priv.openWiki(true); // same mode: reveal the existing leaf, keep the controller
+    await priv.viewOpeners.openWiki(true); // same mode: reveal the existing leaf, keep the controller
     expect(getRightLeaf).toHaveBeenCalledTimes(1);
     expect(first.detach).not.toHaveBeenCalled();
     expect(priv.wiki).toBe(demoCtrl);
     expect(revealLeaf).toHaveBeenCalledTimes(2);
 
-    await priv.openWiki(false); // switch: close, dispose, reopen on the real client
+    await priv.viewOpeners.openWiki(false); // switch: close, dispose, reopen on the real client
     expect(first.detach).toHaveBeenCalledOnce();
     expect(dispose).toHaveBeenCalledOnce();
     expect(priv.wikiDemo).toBe(false);
     expect(leaves).toHaveLength(1);
-    expect((r.p as unknown as { wikiController(): WikiPriv["wiki"] }).wikiController()!.state.demo).toBe(false);
+    expect((r.p.wikiHost.wikiController() as WikiPriv["wiki"])!.state.demo).toBe(false);
   });
 
   it("registers the evowiki-check processor once; blocks follow the real wiki controller (never the demo) until unloaded", async () => {
@@ -350,15 +353,15 @@ describe("personal wiki wiring", () => {
     expect(el.textContent).toBe("在此处作答");
     expect(addChild).toHaveBeenCalledOnce();
     const child = addChild.mock.calls[0]![0] as { unload(): void };
-    const priv = r.p as unknown as WikiPriv & { wikiController(): WikiPriv["wiki"] };
-    priv.wikiController(); // the real controller, no page open yet
+    const priv = r.p as unknown as WikiPriv;
+    r.p.wikiHost.wikiController(); // the real controller, no page open yet
     expect(el.textContent).toBe("在此处作答");
     priv.wiki!.dispose(); priv.wiki = null; priv.wikiDemo = true;
-    priv.wikiController(); // the demo controller is never offered to note blocks
+    priv.wikiHost.wikiController(); // the demo controller is never offered to note blocks
     expect(el.textContent).toBe("在此处作答");
     child.unload();
     priv.wiki!.dispose(); priv.wiki = null; priv.wikiDemo = false;
-    priv.wikiController();
+    priv.wikiHost.wikiController();
     expect(el.textContent).toBe("在此处作答"); // unloaded: no longer redrawn
   });
 
@@ -379,7 +382,7 @@ describe("personal wiki wiring", () => {
       getLeavesOfType: (type: string) => type === "evowiki-wiki" ? leaves : [],
       getRightLeaf, revealLeaf,
     });
-    Object.assign(p, { wikiController: () => ({ setTab: vi.fn(), refreshToday: vi.fn() }) });
+    Object.assign(p.wikiHost, { wikiController: () => ({ setTab: vi.fn(), refreshToday: vi.fn() }) });
     return { p, leaf, leaves, getRightLeaf, revealLeaf };
   }
 
@@ -462,6 +465,20 @@ describe("personal wiki wiring", () => {
     expect(regOf(r.p).mock.calls.map((c) => c[0] as unknown)).toEqual(["evowiki-check", "embedded-html", "evoui", "evowiki-image"]);
   });
 
+  it("does not claim deferred languages after unloading or register them twice", async () => {
+    const stopped = loadRig();
+    await stopped.p.onload();
+    stopped.p.unload();
+    layoutReady(stopped.p);
+    expect(regOf(stopped.p).mock.calls.map(([lang]) => lang as unknown)).toEqual(["evowiki-check"]);
+
+    const active = loadRig();
+    await active.p.onload();
+    layoutReady(active.p);
+    layoutReady(active.p);
+    expect(regOf(active.p).mock.calls.map(([lang]) => lang as unknown)).toEqual(["evowiki-check", "embedded-html", "evoui", "evowiki-image"]);
+  });
+
   it("embedded-html: already registered by another plugin → caught, one console.debug, no warning or Notice", async () => {
     const r = loadRig();
     const reg = vi.fn((lang: string) => { if (lang === "embedded-html") throw new Error("already registered"); });
@@ -490,6 +507,29 @@ describe("personal wiki wiring", () => {
     info.mockRestore();
   });
 
+  it.each(["embedded-html", "evoui", "evowiki-image"])(
+    "%s: reports an unexpected registration failure and keeps registering the other processors",
+    async (failedFence) => {
+      const r = loadRig();
+      const error = new TypeError(failedFence === "evoui" ? "API already registered but unavailable" : "host API unavailable");
+      const reg = vi.fn((lang: string) => { if (lang === failedFence) throw error; });
+      Object.assign(r.p, { registerMarkdownCodeBlockProcessor: reg });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const debug = vi.spyOn(console, "debug").mockImplementation(() => undefined);
+      try {
+        await r.p.onload();
+        expect(() => layoutReady(r.p)).not.toThrow();
+        expect(reg.mock.calls.map(([lang]) => lang)).toEqual(["evowiki-check", "embedded-html", "evoui", "evowiki-image"]);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(failedFence), error);
+        expect(debug).not.toHaveBeenCalledWith(expect.stringContaining("drawn by another plugin"));
+      } finally {
+        warn.mockRestore();
+        debug.mockRestore();
+        r.p.unload();
+      }
+    },
+  );
+
   it("embedded-html: the vault file (found ignoring case, like the fetch check) in a sandboxed iframe; 取回 only for the real, online wiki", async () => {
     const r = loadRig({ settings: { serverUrl: "http://x", userId: "me", notesFolder: "EvoWiki" } });
     const file = Object.assign(new TFile(), { path: "EvoWiki/Assets/A1.html", name: "A1.html" });  // differs in case from the block's src
@@ -513,7 +553,7 @@ describe("personal wiki wiring", () => {
     await vi.waitFor(() => expect(el.querySelector("button.evowiki-embed-fetch")).not.toBeNull());
     expect(el.textContent).toContain("该交互内容尚未获取。");
     exists = true;
-    (r.p as unknown as { embedHub: { assetWritten(id: string): void } }).embedHub.assetWritten("a1"); // what the fetcher reports
+    (r.p.noteBlocks as unknown as { embedHub: { assetWritten(id: string): void } }).embedHub.assetWritten("a1"); // what the fetcher reports
     await vi.waitFor(() => expect(el.querySelector(".evowiki-evoui-run")).not.toBeNull());   // the server does not answer here
     expect(el.querySelector("iframe")).toBeNull();
     el.querySelector<HTMLButtonElement>(".evowiki-evoui-run")!.click();
@@ -561,16 +601,16 @@ describe("personal wiki wiring", () => {
       vault: { getAbstractFileByPath: (x: string) => (x === f.path ? f : x === "Dir" ? { path: "Dir" } : null) } } });
     const priv = p as unknown as WikiPriv;
     // getActiveFile() names the note (the last one shown) while another tab is in front: it is opened, not skipped
-    expect(priv.openIfExists("EvoWiki/Wiki/A.md")).toBe(true);
-    expect(priv.openIfExists("Gone.md")).toBe(false);
-    expect(priv.openIfExists("Dir")).toBe(false);
+    expect(priv.noteBlocks.openIfExists("EvoWiki/Wiki/A.md")).toBe(true);
+    expect(priv.noteBlocks.openIfExists("Gone.md")).toBe(false);
+    expect(priv.noteBlocks.openIfExists("Dir")).toBe(false);
     expect(openFile.mock.calls).toEqual([[f, { active: true }]]);
     expect(getLeaf).toHaveBeenCalledWith(false);
     expect(openLinkText).not.toHaveBeenCalled();
     // the note open in a tab behind 学点新的: that tab is activated and revealed, nothing opened again
     const tab = { view: Object.assign(Object.create(MarkdownView.prototype) as MarkdownView, { file: f }) };
     leaves = [tab];
-    expect(priv.openIfExists("EvoWiki/Wiki/A.md")).toBe(true);
+    expect(priv.noteBlocks.openIfExists("EvoWiki/Wiki/A.md")).toBe(true);
     expect(setActiveLeaf).toHaveBeenCalledWith(tab, { focus: true });
     expect(revealLeaf).toHaveBeenCalledWith(tab);
     expect(openFile).toHaveBeenCalledOnce();
@@ -578,7 +618,7 @@ describe("personal wiki wiring", () => {
     leaves = [];
     openFile.mockImplementationOnce(() => Promise.reject(new Error("x")));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(priv.openIfExists("EvoWiki/Wiki/A.md")).toBe(true);
+    expect(priv.noteBlocks.openIfExists("EvoWiki/Wiki/A.md")).toBe(true);
     await Promise.resolve(); await Promise.resolve();
     expect(warn).toHaveBeenCalled();
     expect(document.body.textContent).toContain("未能打开笔记「A」");
@@ -604,26 +644,26 @@ describe("personal wiki wiring", () => {
       getActiveFile: () => f }, vault: { cachedRead, getAbstractFileByPath: (x: string) => (x === f.path ? f : null) } } });
     const priv = p as unknown as WikiPriv;
     const at = (text: string): number | null => { const i = text.split("\n").indexOf("TARGET"); return i < 0 ? null : i; };
-    expect(priv.openIfExists(f.path, at)).toBe(true);
+    expect(priv.noteBlocks.openIfExists(f.path, at)).toBe(true);
     await vi.waitFor(() => expect(shown.eStates).toEqual([{ line: 2 }]));
     expect(setActiveLeaf).toHaveBeenCalledWith(leaves[1], { focus: true });
     expect(openFile).not.toHaveBeenCalled();
     expect(other.eStates).toEqual([]);
     leaves = [{ view: other }];
-    expect(priv.openIfExists(f.path, at)).toBe(true);
+    expect(priv.noteBlocks.openIfExists(f.path, at)).toBe(true);
     await vi.waitFor(() => expect(openFile).toHaveBeenCalledWith(f, { active: true, eState: { line: 2 } }));
     expect(getLeaf).toHaveBeenCalledWith(false);
-    expect(priv.openIfExists(f.path, () => null)).toBe(true);
+    expect(priv.noteBlocks.openIfExists(f.path, () => null)).toBe(true);
     await vi.waitFor(() => expect(openFile).toHaveBeenLastCalledWith(f, { active: true, eState: undefined }));
-    expect(priv.openIfExists("Gone.md", at)).toBe(false);
+    expect(priv.noteBlocks.openIfExists("Gone.md", at)).toBe(false);
   });
 
-  it("registers reading-view processors and the five editor extensions", async () => {
+  it("registers reading-view processors and the four editor extensions", async () => {
     const r = loadRig();
     await r.p.onload();
     const p = r.p as unknown as { registerMarkdownPostProcessor: ReturnType<typeof vi.fn>; registerEditorExtension: ReturnType<typeof vi.fn> };
     expect(p.registerMarkdownPostProcessor).toHaveBeenCalledTimes(8);
-    expect(p.registerEditorExtension).toHaveBeenCalledTimes(5);
+    expect(p.registerEditorExtension).toHaveBeenCalledTimes(4);
   });
 
   it("previews a rendered PDF link on hover through the processors registered by onload", async () => {
@@ -636,7 +676,7 @@ describe("personal wiki wiring", () => {
     section.body = "参见" + mark;
     section.citations = [{ id: "cite", mark, passages: [{ source_id: "src", source_title: "讲义",
       page: 12, printed_page: "2", quote, has_locator: true, deleted: false }] }];
-    page.sources = [{ id: "src", title: "讲义", current_title: "讲义", kind: "pdf", origin: "资料/讲义.pdf", deleted: false }];
+    page.sources = [{ id: "src", title: "讲义", current_title: "讲义", kind: "pdf", origin: "资料/讲义.pdf", deleted: false, page_offset: null }];
     const text = renderWikiNote(toWikiNoteInput(page, c.names)).markdown;
     const line = text.split("\n").findIndex((s) => s.includes("[[资料/讲义.pdf#page=12|讲义 p.2]]"));
     expect(line).toBeGreaterThan(0);
@@ -745,11 +785,11 @@ describe("personal wiki wiring", () => {
       return f;
     };
     const leaf = (f: TFile) => ({ view: Object.assign(Object.create(MarkdownView.prototype) as object, { file: f }) });
-    const priv = r.p as unknown as { wiki: WikiController | null; wikiDemo: boolean; openWiki(demo: boolean): Promise<void>;
-      wikiController(): WikiController };
+    const priv = r.p as unknown as { wiki: WikiController | null; wikiDemo: boolean; viewOpeners: { openWiki(demo: boolean): Promise<void> };
+      wikiHost: { wikiController(): WikiController } };
     /** The controller's own state setter (private): what a write sets while it runs. */
     const setState = (c: WikiController, patch: object) => (c as unknown as { set(p: object): void }).set(patch);
-    const busy = (on: boolean) => setState(priv.wiki!, { busy: on ? { what: "organize", abortable: true } : null });
+    const busy = (on: boolean) => setState(priv.wiki!, { busy: on ? { what: "prefs", abortable: false } : null });
     return { r, handler, file, leaf, priv, busy, leaves, setState };
   }
 
@@ -777,7 +817,7 @@ describe("personal wiki wiring", () => {
     expect(priv.wiki!.state.tab).toBe("assistant");
   });
 
-  it("a wiki note opened while a write runs is followed once the write ends (final review I4)", async () => {
+  it("a wiki note opened while a write runs is followed once the write ends (I4)", async () => {
     const { handler, file, leaf, busy } = await followRig();
     const a = file("EvoWiki/A.md", "p2"), b = file("EvoWiki/B.md", "p3"), c = file("EvoWiki/C.md", "p4");
     const out = file("Notes/X.md", null);
@@ -850,11 +890,11 @@ describe("personal wiki wiring", () => {
     try {
       handler("file-open")(a);
       handler("file-open")(out);                       // left A: a report is due in 2 s
-      (priv as unknown as { resetWiki(): void }).resetWiki(); // new server / user id
+      (priv as unknown as { wikiHost: { resetWiki(): void } }).wikiHost.resetWiki(); // new server / user id
       vi.advanceTimersByTime(5000);
       expect(left).not.toHaveBeenCalled();
       handler("file-open")(a);
-      (priv as unknown as { resetWiki(): void }).resetWiki(); // while in A: the watched note is forgotten too
+      (priv as unknown as { wikiHost: { resetWiki(): void } }).wikiHost.resetWiki(); // while in A: the watched note is forgotten too
       handler("file-open")(out);
       vi.advanceTimersByTime(5000);
       expect(left).not.toHaveBeenCalled();
@@ -869,11 +909,11 @@ describe("personal wiki wiring", () => {
     const a = file("EvoWiki/A.md", "p2");
     const follow = vi.spyOn(WikiController.prototype, "followPage").mockResolvedValue(undefined);
     try {
-      await priv.openWiki(true);
-      priv.wikiController();                       // the view factory builds the demo controller
+      await priv.viewOpeners.openWiki(true);
+      priv.wikiHost.wikiController();                       // the view factory builds the demo controller
       handler("file-open")(a);
       expect(follow).not.toHaveBeenCalled();
-      await priv.openWiki(false);
+      await priv.viewOpeners.openWiki(false);
       expect(priv.wikiDemo).toBe(false);
       expect(follow.mock.calls).toEqual([["p2"]]);
       expect(priv.wiki!.state.demo).toBe(false);
@@ -884,7 +924,7 @@ describe("personal wiki wiring", () => {
     }
   });
 
-  it("closing the demo wiki's view leaves demo mode; closing the real one changes nothing (final review M8)", async () => {
+  it("closing the demo wiki's view leaves demo mode; closing the real one changes nothing", async () => {
     const { r, handler, file, leaf, priv } = await followRig();
     const factory = r.registerView.mock.calls.find((c) => c[0] === "evowiki-wiki")![1] as (l: unknown) => { onClose(): Promise<void> };
     const a = file("EvoWiki/A.md", "p2");
@@ -911,12 +951,12 @@ describe("personal wiki wiring", () => {
     }
   });
 
-  it("a new server / user id drops the wiki controller, so the settings rows never show or save the old user's data (final review I1)", async () => {
+  it("a new server / user id drops the wiki controller, so the settings rows never show or save the old user's data (I1)", async () => {
     const { r, priv, leaves, setState } = await followRig();
     const accountInit = vi.fn(() => Promise.resolve());
     Object.assign(r.p, { account: { state: { kind: "loading" }, init: accountInit, dispose: vi.fn() } });
-    await priv.openWiki(false);
-    const old = priv.wikiController();
+    await priv.viewOpeners.openWiki(false);
+    const old = priv.wikiHost.wikiController();
     setState(old, { catalog: { kind: "ready", catalog: { pages: [], settings: { review_per_day: 7, page_limit_usd: null, language: "zh" } } } });
     const dispose = vi.spyOn(old, "dispose");
     const load = vi.spyOn(WikiController.prototype, "loadSettingsCatalog").mockResolvedValue(undefined);
@@ -947,15 +987,15 @@ describe("personal wiki wiring", () => {
   it("the reading assistant's pageEdited (an accepted 加入页面) goes to the real wiki controller; the demo does nothing", async () => {
     const r = loadRig();
     await r.p.onload();
-    const priv = r.p as unknown as WikiPriv & { assistant: { deps: { pageEdited?: (pageId: string, applied: string[]) => void } };
-      wikiController(): { pageEditedElsewhere(pageId: string): Promise<void> } };
+    const priv = r.p as unknown as Omit<WikiPriv, "wikiHost"> & { assistant: { deps: { pageEdited?: (pageId: string, applied: string[]) => void } };
+      wikiHost: { wikiController(): { pageEditedElsewhere(pageId: string): Promise<void> } } };
     const hook = priv.assistant.deps.pageEdited;
     expect(hook).toBeTypeOf("function");
     // no wiki view opened yet: the real controller is built on first use
     expect(priv.wiki).toBeNull();
     hook!("p1", ["s1"]); // unconfigured settings: the controller sends nothing
     expect(priv.wiki).not.toBeNull();
-    const real = priv.wikiController();
+    const real = priv.wikiHost.wikiController();
     expect(real).toBe(priv.wiki);
     expect(priv.wikiDemo).toBe(false);
     const edited = vi.spyOn(real, "pageEditedElsewhere").mockResolvedValue(undefined);
@@ -990,7 +1030,7 @@ describe("the file menu: no 设为 EvoWiki 样板页 and no 交给 EvoWiki (both
       manifest: { id: "evowiki" }, loadData: () => Promise.resolve(null), saveData: () => Promise.resolve(),
       registerView: vi.fn(), addSettingTab: vi.fn(), addCommand, registerEvent: vi.fn(), registerMarkdownCodeBlockProcessor: vi.fn(),
       registerMarkdownPostProcessor: vi.fn(), registerEditorExtension: vi.fn(),
-      app: { workspace: { getLeavesOfType: () => [], on, onLayoutReady: vi.fn(), getActiveFile: () => null },
+      app: { workspace: { getLeavesOfType: () => [], iterateAllLeaves: () => undefined, on, onLayoutReady: vi.fn(), getActiveFile: () => null },
         metadataCache: { on: vi.fn(() => ({})), resolvedLinks: {}, getFileCache: () => null },
         vault: { on: vi.fn(() => ({})), getMarkdownFiles: () => [], cachedRead, getAbstractFileByPath: () => null } },
     });
@@ -1033,4 +1073,17 @@ it("a data.json that cannot be read stops onload: no default server, nothing sav
   expect(registerView).not.toHaveBeenCalled();
   expect(saveData).not.toHaveBeenCalled();
   expect(() => p.onunload()).not.toThrow();
+});
+
+describe("查看详情 on a component", () => {
+  it("flashBlock pulses the block's container once and clears itself", () => {
+    vi.useFakeTimers();
+    try {
+      const box = document.createElement("div");
+      flashBlock(box);
+      expect(box.classList.contains("evowiki-block-flash")).toBe(true);
+      vi.advanceTimersByTime(1900);
+      expect(box.classList.contains("evowiki-block-flash")).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
 });

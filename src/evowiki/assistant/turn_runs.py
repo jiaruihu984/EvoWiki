@@ -1,4 +1,4 @@
-"""A reading-assistant turn as a DBOS workflow (B1c, spec 2026-10-14 §1-§2).
+"""A reading-assistant turn as a DBOS workflow (B1c).
 
 `turn_workflow` runs `loop.run_turn` unchanged over `durable_turn_deps`: the model calls, reads,
 tool runs and session-log writes are recorded steps, so a recovered turn replays to where it
@@ -13,7 +13,7 @@ HTTP response is a follower, so a client that leaves does not cancel the turn.
 `dbos_app.launch` or DBOS cannot find it at recovery. Its deps come from `install` (recovery has
 no caller).
 
-Live text (spec 2026-10-15 §3): the model's tokens are produced inside a step, so they go to the
+Live text: the model's tokens are produced inside a step, so they go to the
 in-process `live.BUS` instead of the stream; the body writes each call's committed text to the
 stream after the step. `Follower` merges both: stream events as they are (its `cursor` = stream
 events read), live text of the call in flight as `TextDelta(at=...)` while `cursor` equals the
@@ -47,7 +47,8 @@ from evowiki.agent import dbos_app
 from evowiki.assistant.contracts import AssistantEvent, ErrorEv, MessageIn, StatusLine, TextDelta
 from evowiki.assistant.durable import durable_turn_deps
 from evowiki.assistant.live import BUS, LiveBus
-from evowiki.assistant.loop import TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.store.locks import xact_lock
 
 if TYPE_CHECKING:
@@ -354,9 +355,6 @@ class DbosTurnRuns:
 
 
 # ---- the follower ---------------------------------------------------------------------------
-
-_POKE = object()
-
 
 class Follower:
     """The events of one turn for one client: the stream from `after` on, merged with the live

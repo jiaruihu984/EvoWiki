@@ -1,4 +1,4 @@
-"""Assistant-turn replays (harness 3b follow-up 3, plan 2026-10-23 §2, rules R1–R3): a traced
+"""Assistant-turn replays (harness 3b follow-up 3, rules R1–R3): a traced
 assistant turn answered again in process under the base pack + a candidate, tools from the trace's
 cassette. The reference replay of a case is `replay_turn(case, PackDiff())`, as for deep replays.
 
@@ -22,23 +22,20 @@ everything else verbatim:
   removing a historical override makes a case unavailable rather than using today's default.
 - **H3**: the tools the pack switches off are dropped from the traced list (`apply.toolset`); a
   tool the trace did not offer is never added (no definition, no cassette).
-- **Skill turns** (stage 3, user ruling 2026-10-28): a turn's tool list changes when a Skill loads
+- **Skill turns**: a turn's tool list changes when a Skill loads
   mid-turn, so the replayed request number k offers the tools the traced request number k offered
   (rebuilt as above; past the traced requests, the last one's), and only those may run (the loop's
   execution gate, as live). load_skill / read_ref / offer / confirm are built-in tools
   (`builtin_specs`), answered from the cassette like every tool.
-- **H4 / H5 elide**: the loop limits and the elide policy are the loop's own builders
-  (`assistant.loop.turn_limits` / `turn_elide`) on the pack.
-- **The model** (spec §4.1): the replay runs on the model the real turn used. The turn's traced
+- **H4**: the loop limits are the loop's own builders (`assistant.loop.turn_limits`) on the pack.
+- **The model**: the replay runs on the model the real turn used. The turn's traced
   model calls name it (`llm_call` provider / model of each traced model step); a turn whose
   calls used more than one model (a fallback) is unusable. The replay account is the round's
-  group "rsi" (its spend is the round's), with the first tier pin (none, good, fast) under which
-  the gateway routes `assistant.turn` to that model; when none does (the user's own rsi-tier
-  choice wins over a pin, or the tier configs changed) the case is unusable
-  (「重放用的模型和那次回答不一样，不能比」; the models go to the log only). A replay call answered by
-  another model (a fallback) fails the replay (ReplayFailed, with its spend). The request params
-  (H10 thinking among them) are the traced ones.
-- H10, H9, the context sizes and H6 are not candidate material (rule R1, `diff.unmeasured`): a
+  group "rsi" (its spend is the round's); when neither `rsi` nor `assistant` routes to that model,
+  the case is unusable (「重放用的模型和那次回答不一样，不能比」; the models go to the log only).
+  A replay call answered by another model (a fallback) fails the replay (ReplayFailed, with its
+  spend). The request params are the traced ones.
+- H9, the context sizes and H6 are not candidate material (rule R1, `diff.unmeasured`): a
   candidate that changes one is refused here too (HarnessInvalid), never replayed as if it had
   been measured.
 
@@ -75,6 +72,7 @@ from evowiki.behavior import apply
 from evowiki.contracts.harness_pack import HarnessInvalid, HarnessPack
 from evowiki.contracts.prompt_steps import apply_marks
 from evowiki.harness.diff import PackDiff, apply_diff, unmeasured
+from evowiki.harness.l0_gate import compute_prefix_hash
 from evowiki.harness.replay import Case, ReplayResult, candidate_ref
 from evowiki.harness.replay_cases import (
     MISSING_RECORD,
@@ -102,7 +100,6 @@ H2_UNKNOWN = "自己造的工具的说明改过，默认说明不明，不能重
 MODEL_MISMATCH = "重放用的模型和那次回答不一样，不能比"
 MODEL_UNKNOWN = "找不到这次回答用的模型，不能重放"
 MODEL_MIXED = "这次回答中途换过模型，不能重放"
-PINS: tuple[str | None, ...] = (None, "good", "fast")   # tier pins tried, in order
 STEP = "assistant"                  # the H1 step whose markers sit in SYSTEM
 SIMULATED = "【模拟】调用 {name}：重放不执行，没有写入"
 SNAPSHOT_UNAVAILABLE = "历史快照没有这次工具读取，不能评估这次回答"
@@ -234,7 +231,7 @@ def load_turn(conn: Any, run_id: str) -> TracedTurn:
     """The traced turn `run_id` (an assistant turn run, not a replay). ReplaySourceMissing when
     the run is gone, is not one or its texts expired (store.retention); LookupError / `agent.trace.NotReplayable` from
     `encode_assistant_case` (no model step, attachments sent)."""
-    from evowiki.assistant.loop import PURPOSE
+    from evowiki.assistant.loop.prompts import PURPOSE
     from evowiki.store.db import fetch_all
     from evowiki.store.trace import run
     row = run(conn, run_id)
@@ -291,14 +288,14 @@ def builtin_specs() -> dict[str, ToolSpec]:
     their deps at construction and read them only when run, so none is given here: nothing here
     can read or write anything (and no tool built here is ever run)."""
     from evowiki.assistant.tools import build_tools
-    from evowiki.assistant.tools.actions import build_action_tools
+    from evowiki.assistant.tools.actions.registry import build_action_tools
     from evowiki.assistant.tools.read_more import ReadDeps, build_read_tools
     inert = object()          # stands in for the search provider / fetcher: never called
     more = [*build_read_tools(ReadDeps(None, None)),  # type: ignore[arg-type]
             *build_action_tools(None)]  # type: ignore[arg-type]
     tools = build_tools(pages=None, kview=None, search=inert, fetcher=inert,  # type: ignore[arg-type]
                         more=more, sources=inert)  # type: ignore[arg-type]
-    # stage 3: the Skill / confirmation tools every action turn adds (assistant.turn_skills)
+    # the Skill / confirmation tools every action turn adds (assistant.turn_skills)
     from evowiki.assistant.turn_skills import inert_tools
     return {**{n: t.spec for n, t in tools.items()}, **{t.spec.name: t.spec for t in inert_tools()}}
 
@@ -317,7 +314,7 @@ def system_of(traced: ChatRequest, recorded: HarnessPack, pack: HarnessPack) -> 
     """(system, prompt_version) of the replayed request: SYSTEM rendered with `recorded`'s
     guidance must follow the recorded writing-style block. Only that SYSTEM prefix is replaced;
     USER_VERSION follows whether the candidate applied an override."""
-    from evowiki.assistant.loop import SYSTEM
+    from evowiki.assistant.loop.prompts import SYSTEM
     from evowiki.llm.writing_style import STYLE_END, STYLE_HEADER
 
     prefix = ""
@@ -366,26 +363,39 @@ def _summary(proposal: ProposalDraft | None, action: ActionCard | None) -> str |
 
 
 def replay_account(gw: Gateway, turn: TracedTurn) -> Account | None:
-    """The account the replay's calls go on (module doc, "The model"): group "rsi" with the
-    first tier pin under which `gw` routes `assistant.turn` to the traced turn's model (None on
-    an unmetered gateway whose model is that one). ReplaySourceMissing when the turn's model is
-    unknown or mixed, or when no pin reaches it."""
-    from evowiki.assistant.loop import PURPOSE
+    """The account the replay's calls go on (module doc, "The model"): group "rsi" when `gw`
+    is metered (None on an unmetered gateway). Matches when the gateway's `rsi` OR `assistant`
+    role routes to the traced turn's model (the caller pins `gw.with_model(want)` when `rsi`
+    differs from `assistant` or is unavailable, so spend stays metered under `rsi` while replaying
+    on the traced turn's exact model). ReplaySourceMissing when the turn's model is unknown,
+    mixed, or unroutable."""
+    from evowiki.assistant.loop.prompts import PURPOSE
+    from evowiki.llm.usage import ModelUnavailableError
     if not turn.models:
         raise ReplaySourceMissing(MODEL_UNKNOWN)
     if len(turn.models) > 1:
         raise ReplaySourceMissing(MODEL_MIXED)
     (want,) = turn.models
-    accounts: list[Account | None] = (
-        [Account(user_id=turn.user_id, group=GROUP, tier_pin=p) for p in PINS]  # type: ignore[arg-type]
-        if gw.metered else [None])
-    routed = [gw.route_ref("generator", a, PURPOSE) for a in accounts]
-    for acct, got in zip(accounts, routed, strict=True):
-        if (got.provider, got.model) == (want.provider, want.model):
+    acct = Account(user_id=turn.user_id, group=GROUP) if gw.metered else None
+    got: ModelRef | None = None
+    try:
+        got = gw.route_ref("generator", acct, PURPOSE)
+    except ModelUnavailableError:
+        got = None
+    if got is not None and (got.provider, got.model) == (want.provider, want.model):
+        return acct
+    if gw.metered:
+        assistant_acct = Account(user_id=turn.user_id, group="assistant")
+        got_asst: ModelRef | None = None
+        try:
+            got_asst = gw.route_ref("generator", assistant_acct, PURPOSE)
+        except ModelUnavailableError:
+            got_asst = None
+        if got_asst is not None and (got_asst.provider, got_asst.model) == (want.provider, want.model):
             return acct
+    got_desc = f"{got.provider}:{got.model}" if got is not None else "unavailable"
     log.info("assistant replay of %s: the turn ran on %s:%s, the replay gateway routes to %s",
-             turn.run_id, want.provider, want.model,
-             sorted({f"{r.provider}:{r.model}" for r in routed}))
+             turn.run_id, want.provider, want.model, got_desc)
     raise ReplaySourceMissing(MODEL_MISMATCH)
 
 
@@ -398,7 +408,7 @@ def check_candidate(candidate: PackDiff) -> None:
 
 
 def _traced(case: Case, deps: AssistantReplayDeps) -> TracedTurn:
-    from evowiki.assistant.loop import PURPOSE
+    from evowiki.assistant.loop.prompts import PURPOSE
     traced = deps.turn(case.run_id)
     if traced.user_id != case.user_id:
         raise ReplaySourceMissing(OTHER_USER)
@@ -432,18 +442,30 @@ def replay_turn(case: Case, candidate: PackDiff, *, base_pack: HarnessPack,
     `agent.trace.NotReplayable` for one that sent attachments, HarnessInvalid for a candidate that
     does not apply or is not measurable, and ReplayFailed (with the spend and the run) when the
     replayed turn fails after a model call was made."""
-    from evowiki.assistant.loop import NEVER_ELIDED, PURPOSE, SEGMENT_SEP, turn_elide, turn_limits
+    from evowiki.assistant.loop.postcheck import UNFENCED_SKILLS, turn_limits
+    from evowiki.assistant.loop.prompts import PURPOSE, SEGMENT_SEP
     from evowiki.assistant.tools.memory import MEMORY_TOOLS
     check_candidate(candidate)
     pack = apply_diff(base_pack, candidate)
     traced = _traced(case, deps)
     recorded = deps.pack_at(traced.user_id, traced.pack_version)
     system, version = system_of(traced.request, recorded, pack)
-    # each traced request's own tools (a Skill turn's list changes mid-turn), rebuilt
+    # each traced request's own tools, rebuilt, PLUS any cold tools recorded in the cassette
+    # (under G4.2 static_epoch, cold tools unlocked by load_skill/read_ref are invoked via
+    # call_tool and do not appear in top-level request.tools).
     lists = traced.tool_lists or (traced.request.tools,)
     per_call = [tool_specs(traced.request.model_copy(update={"tools": ts}), recorded, pack)
                 for ts in lists]
     every = {sp.name: sp for specs in per_call for sp in specs}
+    cassette_names: set[str] = set()
+    builtins = builtin_specs()
+    for step in traced.cassette:
+        name = str(step.get("name") or "")
+        if not name or pack.values.get(f"H3.assistant.{name}") is False:
+            continue
+        cassette_names.add(name)
+        if name not in every and name in builtins:
+            every[name] = builtins[name]
     union = traced.request.model_copy(update={"tools": tuple(_def(sp) for sp in every.values())})
     tools = {t.spec.name: t for t in cassette_tools(union, traced.cassette)}
     notes: list[str] = []
@@ -458,20 +480,33 @@ def replay_turn(case: Case, candidate: PackDiff, *, base_pack: HarnessPack,
         ct = tools[sp.name]
         ct.spec = sp                               # the rebuilt texts; answers stay the cassette's
         offered.append(_ReplayTool(ct, called))
+    offered_by_name = {t.spec.name: t for t in offered}
     defs_of = [tuple(_def(sp) for sp in specs) for specs in per_call]
     shown: list[frozenset[str]] = [frozenset()]    # what the latest request offered (the gate)
     limits = turn_limits(pack)
-    elide = turn_elide(pack, offered)
     params = traced.request.params
 
     replay_id = deps.new_id("hr")
     run_id = f"{REPLAY_RUN_PREFIX}{replay_id}:{case.run_id}"
     gw = deps.gateway.with_harness(lambda _uid: pack).salted(replay_id)
+    from evowiki.llm.usage import ModelUnavailableError
     account = replay_account(gw, traced)          # before any call: the traced turn's model
     (want,) = traced.models
+    if account is not None:
+        try:
+            routed_now = gw.route_ref("generator", account, PURPOSE)
+        except ModelUnavailableError:
+            routed_now = None
+        if routed_now is None or (routed_now.provider, routed_now.model) != (want.provider, want.model):
+            gw = gw.with_model(want)
     calls: list[LLMCall] = []
     parts: list[str] = []
     seen_actions: set[str] = set()
+    prefix_hashes: list[str] = []
+    actual_tools: list[str] = []
+    tool_calls_count = 0
+    tool_errors_count = 0
+    source_chunks: list[str] = []
 
     def request(state: RequestState) -> ChatRequest:
         defs = defs_of[min(state.turn, len(defs_of)) - 1]
@@ -483,16 +518,39 @@ def replay_turn(case: Case, candidate: PackDiff, *, base_pack: HarnessPack,
     def converse(req: ChatRequest) -> tuple[ChatTurn, LLMCall]:
         if deps.validate is not None:
             deps.validate(case.run_id)
+        prefix_hashes.append(compute_prefix_hash(req.system, req.tools))
         turn, c = gw.converse("generator", req, account=account)
         calls.append(c)
         if turn.text.strip():
             parts.append(turn.text)
         return turn, c
 
+    def resolve_call(tc: Any) -> Any:
+        from evowiki.agent.catalog import CALL_TOOL, decode_call_tool_args
+        from evowiki.agent.spec import ResolvedCall
+        from evowiki.agent.tool_helpers import fail
+
+        if tc.name != CALL_TOOL:
+            return None
+        decoded = decode_call_tool_args(tc.args)
+        if isinstance(decoded, ToolResult):
+            return decoded
+        target_name, target_args = decoded
+        target = offered_by_name.get(target_name) if target_name != CALL_TOOL else None
+        if target is None:
+            return fail(f"没有这个工具：{target_name}")
+        return ResolvedCall(
+            effective_call=tc.model_copy(update={"name": target_name, "args": target_args}),
+            tool=target,
+            durable_step=f"tool:{target_name}",
+            check_allowed=True,
+        )
+
     trace = deps.trace
-    spec = AgentSpec(name=PURPOSE, tools=offered, limits=limits, request=request, elide=elide,
-                     fence_reads=True, unfenced=NEVER_ELIDED | MEMORY_TOOLS,
-                     allowed=lambda name: name in shown[0],
+    spec = AgentSpec(name=PURPOSE, tools=offered, limits=limits, request=request,
+                     fence_reads=True, unfenced=UNFENCED_SKILLS | MEMORY_TOOLS,
+                     allowed=lambda name: name in shown[0] or name in cassette_names,
+                     resolve_call=resolve_call,
                      sent=lambda r: gw.as_sent(r, account, pack.guidance()),
                      **({"trace": trace, "run_id": run_id} if trace is not None else {}))
     ctx = ToolContext(user_id=case.user_id, session_id=traced.request.subject, page_id=traced.page_id)
@@ -514,18 +572,25 @@ def replay_turn(case: Case, candidate: PackDiff, *, base_pack: HarnessPack,
             except StopIteration as stop:
                 result = stop.value
                 break
-            if isinstance(ev, ToolFinished) and ev.result.error == "snapshot_unavailable":
-                raise ReplaySourceMissing(SNAPSHOT_UNAVAILABLE)
+            if isinstance(ev, ToolFinished):
+                tool_calls_count += 1
+                actual_tools.append(ev.name)
+                if ev.result.error == "snapshot_unavailable":
+                    raise ReplaySourceMissing(SNAPSHOT_UNAVAILABLE)
+                if ev.result.error is not None:
+                    tool_errors_count += 1
+                else:
+                    if ev.result.content:
+                        source_chunks.append(ev.result.content)
+                    act = ev.result.action
+                    if act is not None and act.action_id in seen_actions:
+                        act = None
+                    if act is not None:
+                        seen_actions.add(act.action_id)
+                    if (line := _summary(ev.result.proposal, act)) is not None:
+                        notes.append(line)
             if isinstance(ev, Paused):
                 notes.append(f"【问他】{ev.pause.payload.get('question', '')}")
-            if isinstance(ev, ToolFinished) and ev.result.error is None:
-                act = ev.result.action
-                if act is not None and act.action_id in seen_actions:
-                    act = None
-                if act is not None:
-                    seen_actions.add(act.action_id)
-                if (line := _summary(ev.result.proposal, act)) is not None:
-                    notes.append(line)
         if deps.validate is not None:
             deps.validate(case.run_id)
     except Exception as exc:
@@ -534,7 +599,7 @@ def replay_turn(case: Case, candidate: PackDiff, *, base_pack: HarnessPack,
         if not calls:
             raise
         code = "snapshot_unavailable" if isinstance(exc, ReplaySourceMissing) else classify(exc).code
-        raise ReplayFailed(code, str(exc)[:300], cost=_cost(calls),
+        raise ReplayFailed(code, str(exc)[:300], cost=_cost(calls) or 0.0,
                            run_ids=(run_id,) if trace is not None else ()) from exc
     if trace is not None:
         trace.finish(run_id, stop=result.stop, error=None)
@@ -542,14 +607,33 @@ def replay_turn(case: Case, candidate: PackDiff, *, base_pack: HarnessPack,
     if other:
         log.info("assistant replay %s: %d call(s) answered by %s, not %s:%s", run_id, len(other),
                  sorted({f"{c.provider}:{c.model}" for c in other}), want.provider, want.model)
-        raise ReplayFailed("model_mismatch", MODEL_MISMATCH, cost=_cost(calls),
+        raise ReplayFailed("model_mismatch", MODEL_MISMATCH, cost=_cost(calls) or 0.0,
                            run_ids=(run_id,) if trace is not None else ())
     answer = SEGMENT_SEP.join(parts) or result.text
     text = SEGMENT_SEP.join(p for p in (answer, *notes) if p)
     return ReplayResult(case_id=case.case_id, text=text, writer_provider=calls[-1].provider,
-                        run_id=run_id, cost=_cost(calls), actions=tuple(actions))
+                        run_id=run_id, cost=_cost(calls), actions=tuple(actions),
+                        latency_s=_latency(calls),
+                        actual_tools=tuple(actual_tools),
+                        tool_calls=tool_calls_count,
+                        tool_errors=tool_errors_count,
+                        prefix_hashes=tuple(prefix_hashes),
+                        source_corpus="\n".join(source_chunks))
 
 
-def _cost(calls: Sequence[LLMCall]) -> float:
-    """What the calls were charged (USD); an unpriced call (cost None) counts 0."""
-    return round(sum(c.cost or 0.0 for c in calls), 6)
+def _cost(calls: Sequence[LLMCall]) -> float | None:
+    """What the calls were charged (USD); returns None when ANY call is unpriced (never masks
+    unpriced calls as 0.0)."""
+    if not calls:
+        return 0.0
+    if any(c.cost is None for c in calls):
+        return None
+    return round(sum(c.cost for c in calls if c.cost is not None), 6)
+
+
+def _latency(calls: Sequence[LLMCall]) -> float | None:
+    """Summed latency in seconds across calls with recorded latency (None if none recorded)."""
+    vals = [c.latency for c in calls if c.latency is not None]
+    if not vals:
+        return None
+    return round(sum(vals), 4)

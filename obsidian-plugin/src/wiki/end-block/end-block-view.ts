@@ -52,6 +52,8 @@ function mountBottom(parent: HTMLElement, pageId: string, hub: EndHub, exam: Exa
 /** Reading view: the end block before the 我的笔记 heading, the top line before the first content. */
 export function endBlockPostProcessor(hub: EndHub, exam: ExamPort | null = null) {
   return (el: HTMLElement, ctx: MarkdownPostProcessorContext): void => {
+    // Another user's notes get no end block (their page ids are not this user's).
+    if (hub.owns?.(ctx.sourcePath) === false) return;
     const info = ctx.getSectionInfo(el);
     if (info === null || !info.text.includes(WIKI_START)) return;
     const layout = layoutOf(info.text);

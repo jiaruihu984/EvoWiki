@@ -1,10 +1,10 @@
-"""Opening a page (lazy update), fold / pin, 「学完了」 (plan Task 8).
+"""Opening a page (lazy update), fold / pin, 「学完了」 (plan).
 
 Opening costs 0 LLM calls: when K moved since the page's snapshot, `page_update.open_page` folds /
 unfolds, takes a new snapshot and records the conflicts (`Page.unresolved_conflicts`); the sections
 that can fix them wait for the page writer (`update_page`, shared with the K-change flow).
 
-「自你上次来」 is structured (D17): `DiffNote(cell_changes, folded, unfolded, patched)` built from
+「自你上次来」 is structured: `DiffNote(cell_changes, folded, unfolded, patched)` built from
 the snapshots, the fold result and the sections handed to the writer — never from the Chinese
 note."""
 
@@ -38,7 +38,7 @@ from evowiki.wikiapp.events import (
 )
 from evowiki.wikiapp.kwrite import (
     Ids,
-    is_page_stale,  # noqa: F401  (re-export, Task 8 API)
+    is_page_stale,  # noqa: F401 (re-export, Task 8 API)
     page_spec,
 )
 from evowiki.wikiapp.repo import K_SCOPE, Commit, Repo, Snapshot, WikiConflict, WikiInvalid
@@ -53,7 +53,7 @@ DONE_USAGE = "这一页我学完了"
 OPEN_TRIES = 3          # open_page_flow: the first commit plus two retries on WikiConflict
 
 
-# ---- shared with the K-change flow (Task 9) ----
+# ---- shared with the K-change flow ----
 
 def update_page(spec: PageSpec, page: Page, k: KView, *, opening: bool,
                 skip: str | None = None, declared_too: bool = False) -> UpdateResult:
@@ -65,7 +65,7 @@ def update_page(spec: PageSpec, page: Page, k: KView, *, opening: bool,
 
 def section_changes(res: UpdateResult) -> tuple[dict[str, SectionChange], tuple[str, ...]]:
     """Per-section change marks of one update and the sections it handed to the writer (marked
-    "rewritten": they wait for it), page order (D17)."""
+    "rewritten": they wait for it), page order."""
     changed: dict[str, SectionChange] = {sid: "folded" for sid in res.folded}
     changed.update({sid: "unfolded" for sid in res.unfolded})
     changed.update({sid: "rewritten" for sid in res.to_write})
@@ -92,7 +92,9 @@ def diff_note(before: dict, res: UpdateResult, patched: tuple[str, ...],
 
 # ---- flows ----
 
-def _record(snap: Snapshot, page_id: str) -> PageRecord:
+def writable_page(snap: Snapshot, page_id: str) -> PageRecord:
+    if page_id in snap.state.trashed_pages:
+        raise WikiConflict("这一页在回收站里，要先重新写", code="page_trashed")
     rec = snap.state.pages.get(page_id)
     if rec is None:
         raise LookupError(f"没有这个页面：{page_id}")
@@ -172,11 +174,8 @@ def open_page_flow(repo: Repo, gw: CountingGateway | None, user_id: str, page_id
     otherwise it is recomputed on the fresh snapshot. After the last try the conflict propagates
     (409)."""
     snap = repo.load(user_id)
-    _record(snap, page_id)
-    if page_id in snap.state.trashed_pages:        # say so: nothing is updated or opened
-        return page_out(snap.state, snap.kview(now), snap.state.pages[page_id], user_id=user_id)
     calls0 = gw.calls if gw is not None else 0
-    rec = _record(snap, page_id)
+    rec = writable_page(snap, page_id)
     # a page a run is writing is shown as committed so far: no fold, no update (its run writes it)
     new_rec, logs = _open_update(snap, rec, now) if rec.has_body else (rec, ())
     wiki = _open_events(rec, new_rec, page_id, now=now, new_id=new_id, logs=logs)
@@ -191,7 +190,7 @@ def open_page_flow(repo: Repo, gw: CountingGateway | None, user_id: str, page_id
             if attempt == OPEN_TRIES - 1:
                 raise
             fresh = repo.load(user_id)
-            fresh_rec = _record(fresh, page_id)
+            fresh_rec = writable_page(fresh, page_id)
             if not (fresh_rec == rec and fresh.aspect_seq == snap.aspect_seq):
                 rec = fresh_rec
                 new_rec, logs = _open_update(fresh, rec, now) if rec.has_body else (rec, ())
@@ -208,7 +207,7 @@ def _section_flow(repo: Repo, user_id: str, page_id: str, sid: str, action: str,
     """0 calls. `change` returns the new section states, or None when nothing changes (no
     event is written). `extra(snapshot)`: more events for the same commit (when it changes)."""
     snap = repo.load(user_id)
-    rec = _record(snap, page_id)
+    rec = writable_page(snap, page_id)
     if rec.page is None or all(s.id != sid for s in rec.page.outline.sections):
         raise LookupError(f"没有这一段：{sid}")
     states = change(rec.page)
@@ -252,30 +251,26 @@ def set_pin(repo: Repo, user_id: str, page_id: str, sid: str, pinned: bool, *, n
 
 
 def mark_done(repo: Repo, user_id: str, page_id: str, *, now: datetime,
-              new_id: Ids, checks: tuple[OutlineSection, ...] = (),
+              new_id: Ids, checks: tuple[OutlineSection, ...] = (), check_due: bool = False,
               expected_page: PageRecord | None = None) -> DoneOut:
     """「这一页我学完了」: done=True and a usage record (WikiConflict: no body yet, or in the
     trash); the page's cards start their schedule (`PageRead`, no evidence). Nothing else runs."""
     from evowiki.wikiapp.review import sources  # review imports kchange, which imports this module
     snap = repo.load(user_id)
-    rec = _record(snap, page_id)
+    rec = writable_page(snap, page_id)
     if expected_page is not None and rec != expected_page:
         raise WikiConflict("这一页在出题时发生了变化，请重试")
-    # only a written page can be finished (D39): a placeholder or a page in the trash is not read
-    if page_id in snap.state.trashed_pages:
-        raise WikiConflict("这一页在回收站里，要先重新写")
     if not rec.has_body:              # not written, or a run is writing it / left it part-way
         raise WikiConflict("这一页还没写好，写好后再学完")
     wiki: list[WikiEvent] = []
-    if rec.done and not checks:
+    if rec.done and not checks and (rec.goal_check_due or not check_due):
         return DoneOut()
     if checks:
         outline = rec.page.outline.model_copy(update={
             "sections": (*rec.page.outline.sections, *checks)})
         rec = rec.model_copy(update={"page": rec.page.model_copy(update={"outline": outline})})
-    if not rec.done or checks:
-        wiki.append(_wev(new_id, now, PageSaved(record=rec.model_copy(update={"done": True}),
-                                                action="done")))
+    wiki.append(_wev(new_id, now, PageSaved(record=rec.model_copy(update={
+        "done": True, "goal_check_due": check_due and not checks}), action="done")))
     if not rec.done:
         wiki.append(_wev(new_id, now, UsageAdded(record=UsageRecord(action=DONE_USAGE,
                                                                     page=page_id))))

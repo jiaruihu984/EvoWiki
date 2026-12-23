@@ -1,4 +1,4 @@
-"""Token streaming of chat turns (spec 2026-10-15 §1). No paid API: the real SDK clients talk to a
+"""Token streaming of chat turns. No paid API: the real SDK clients talk to a
 local HTTP server that speaks each provider's SSE format. The streamed response folds into the same
 ChatResponse as the non-streamed one (tokens, cache tokens, cost); a stream is bounded by progress:
 no first event within the timeout is a queued request (ProviderBusyError; keep-alive comments do
@@ -18,15 +18,15 @@ import pytest
 from evowiki.llm.chat import ChatMessage, ChatRequest, ToolDef
 from evowiki.llm.deadline import on_reply_started
 from evowiki.llm.models import LLMRequest
-from evowiki.llm.providers import (
-    AnthropicProvider,
-    DeepSeekProvider,
+from evowiki.llm.providers.anthropic import AnthropicProvider
+from evowiki.llm.providers.base import (
     ProviderBusyError,
     ProviderEmptyOutputError,
     ProviderTimeoutError,
     ProviderTransientError,
-    anthropic_cost,
 )
+from evowiki.llm.providers.deepseek import DeepSeekProvider
+from evowiki.llm.providers.registry import anthropic_cost
 
 openai = pytest.importorskip("openai")
 anthropic = pytest.importorskip("anthropic")

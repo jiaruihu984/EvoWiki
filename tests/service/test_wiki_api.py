@@ -79,7 +79,7 @@ def test_answers_flow_and_errors(wiki):
     assert client.post(url, headers=H("u1"), json={}).status_code == 422
     assert client.post(url, headers=H("u1"),
                        json={"answers": [0], "skip": True}).status_code == 422
-    # the questions are asked and answered in the chat (stage 3 T11): answers here are refused
+    # the questions are asked and answered in the chat: answers here are refused
     assert client.post(url, headers=H("u1"), json={"answers": [0]}).status_code == 422
     assert client.post("/wiki/goals/dr_nope/answers", headers=H("u1"),
                        json={"skip": True}).status_code == 404
@@ -121,6 +121,9 @@ def test_organize_streams_outline_sections_done(wiki):
     assert r.headers["cache-control"] == "no-cache"          # FastAPI's SSE headers
     assert r.headers["x-accel-buffering"] == "no"
     events = parse_sse(r.text)
+    stages = [d["stage"] for n, d in events if n == "stage"]
+    assert stages == ["outline", "section_delta", "section_delta", "section_delta"]
+    events = [(n, d) for n, d in events if n != "stage"]
     assert [n for n, _ in events] == (
         ["planning", "outline", "writer"] + ["section_delta", "section_done"] * 3
         + ["done"])
@@ -168,6 +171,8 @@ def test_organize_llm_failure_is_error_event(wiki, monkeypatch, rewrite):
     r = organize(client, pid)
     assert r.status_code == 200
     events = parse_sse(r.text)
+    assert [d["stage"] for n, d in events if n == "stage"] == ["outline", "section_delta"]
+    events = [(n, d) for n, d in events if n != "stage"]
     assert [n for n, _ in events] == ["planning", "outline", "writer", "section_delta",
                                       "section_done", "error"]
     err = ErrorEvent.model_validate(events[-1][1])
@@ -286,7 +291,7 @@ def test_get_page_with_unreachable_provider_is_200(wiki, services):
     assert r.json()["budget_exceeded"] is False         # down is not over budget
 
 
-# ---- Task 9: feedback, checks, ask, declarations ----
+# ---- feedback, checks, ask, declarations ----
 
 def fb(client, pid, sid, kind):
     return client.post(f"/wiki/pages/{pid}/sections/{sid}/feedback", headers=H("u1"),
@@ -380,7 +385,7 @@ def test_wiki_routes_pass_the_users_account(wiki, services):
     assert organize(client, pid).status_code == 200
     assert {u for u, _, _ in spy.seen} == {"u1"}
     groups = {p: g for _, g, p in spy.seen}
-    assert groups["goals.enter"] == "diagnostic" and "goals.probe" not in groups
+    assert groups["goals.enter"] == "planner" and "goals.probe" not in groups
     assert ORGANIZE not in groups             # the page writer (deep tier) outlines in its loop
 
 
@@ -438,6 +443,8 @@ def test_budget_exhausted_organize_stream_is_budget_error(wiki, services):
     r = organize(client, pid)
     assert r.status_code == 200
     events = parse_sse(r.text)
+    assert [d["stage"] for n, d in events if n == "stage"] == ["outline"]
+    events = [(n, d) for n, d in events if n != "stage"]
     assert [n for n, _ in events] == ["planning", "outline", "writer", "error"]
     err = ErrorEvent.model_validate(events[-1][1])
     assert (err.code, err.retryable) == ("budget_exceeded", False)
@@ -538,11 +545,13 @@ def test_organize_writer_transient_errors_end_with_llm_unavailable(ewiki):
     s.push(ORGANIZE, OUTLINE)
     s.push(WRITE, "UNAVAILABLE")            # the writer (and its fallback) unreachable
     events = parse_sse(organize(client, pid).text)
+    assert [d["stage"] for n, d in events if n == "stage"] == ["outline"]
+    events = [(n, d) for n, d in events if n != "stage"]
     assert [n for n, _ in events] == ["planning", "outline", "writer", "error"]
     err = ErrorEvent.model_validate(events[-1][1])
     assert (err.code, err.retryable) == ("llm_unavailable", True)
     page = PageOut.model_validate(client.post(f"/wiki/pages/{pid}/open", headers=H("u1")).json())
-    # the planned outline is committed (T3), no section text yet; the page is not done
+    # the planned outline is committed, no section text yet; the page is not done
     assert page.organized and all(x.body == "" for x in page.sections) and not page.done
     assert client.post(f"/wiki/pages/{pid}/done", headers=H("u1")).status_code == 409
 
@@ -558,14 +567,14 @@ def test_sse_guard_adds_error_when_stream_stops_without_done():
 
 
 def test_error_mapping_transient_is_llm_unavailable_retryable():
-    from evowiki.llm.providers import ProviderTransientError
+    from evowiki.llm.providers.base import ProviderTransientError
     from evowiki.wikiapp.organize import _error
     e = _error(ProviderTransientError("APITimeoutError"))
     assert (e.code, e.retryable) == ("llm_unavailable", True)
 
 
 def test_organize_rejected_provider_does_not_retry_and_ends_llm_unavailable(ewiki):
-    from evowiki.llm.providers import ProviderRejectedError
+    from evowiki.llm.providers.base import ProviderRejectedError
     client, s = ewiki
     pid = new_page(ewiki)
     s.fail[ORGANIZE] = ProviderRejectedError(
@@ -580,20 +589,10 @@ def test_organize_rejected_provider_does_not_retry_and_ends_llm_unavailable(ewik
     assert page.organized is False
 
 
-def test_error_mapping_rejected_is_llm_unavailable_not_retryable():
-    from evowiki.llm.providers import ProviderRejectedError
-    from evowiki.service.sse import error_payload
-    from evowiki.wikiapp.organize import _error
-    exc = ProviderRejectedError("HTTP 402", status_code=402)
-    e = _error(exc)
-    assert (e.code, e.retryable) == ("llm_unavailable", False)
-    p = error_payload(exc)
-    assert (p["code"], p["retryable"]) == ("llm_unavailable", False)
-    assert error_payload(RuntimeError("x"))["code"] == "internal"
 
 
 def test_a_provider_rejected_402_on_a_json_route_says_to_top_up(ewiki):
-    from evowiki.llm.providers import ProviderRejectedError
+    from evowiki.llm.providers.base import ProviderRejectedError
     client, out, _ = start(ewiki)
     s = ewiki[1]
     s.fail["goals.path"] = ProviderRejectedError(

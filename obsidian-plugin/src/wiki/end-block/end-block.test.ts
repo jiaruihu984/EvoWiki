@@ -3,7 +3,7 @@ import { WIKI_COPY } from "../copy";
 import { newGoal } from "../controller-test-kit";
 import { createEndBlock } from "./end-block";
 import { harness } from "./test-kit";
-import { graphBus } from "../graph-page/bus";
+import { graphBus } from "../graph/bus";
 import { sectionLines } from "../note/format";
 import { ApiError } from "../../api/errors";
 import { setUiLanguage } from "../../i18n/index";

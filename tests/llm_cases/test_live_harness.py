@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 import pytest
 
 from evowiki.llm.chat import ChatMessage, ChatRequest
-from evowiki.llm.providers import DeepSeekProvider
+from evowiki.llm.providers.deepseek import DeepSeekProvider
 from evowiki.llm.usage import Account, Usage
 from tests.llm.test_providers_chat import _DS, _ds_msg
 from tests.llm_cases.live import harness
@@ -110,11 +110,11 @@ def test_live_page_writer_follows_product_model_defaults(monkeypatch):
     env = {"EVOWIKI_RUNTIME_PROVIDER": "deepseek", "DEEPSEEK_API_KEY": "fake"}
     model = DeepSeekProvider(client=_DS(_ds_msg("回答")))
     monkeypatch.setattr(harness, "dev_env", lambda: env)
-    monkeypatch.setattr("evowiki.runtime.llm.runtime_deep_providers",
-                        lambda _env: {"deepseek": model, "deepseek-nothink": model})
+    monkeypatch.setattr("evowiki.runtime.llm.runtime_providers",
+                        lambda _env: {"deepseek": model})
     live = harness.live_deep("page")
 
     roster, _ = live.llm.roster(None, "u1")
-    assert set(roster) == {"deep", "fast", "good"}
+    assert set(roster) == {"deep"}
     refs = [gateways[0].config.generator for gateways in roster.values()]
     assert {(ref.provider, ref.model, ref.reasoning_effort) for ref in refs} == {("deepseek", "deepseek-v4-pro", "low")}

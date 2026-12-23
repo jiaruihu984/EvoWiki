@@ -8,7 +8,7 @@ log, in compaction or in memory.
 A claim first gets one re-ask (`nudge`, loop.converse): the live text is taken back, the model is
 told what it wrote and may call the tool or rewrite; he sees only the second reply. A second reply
 that still claims goes out with the line after it. The re-ask says he never saw the first reply:
-without that the re-asks of 2026-11-04 apologised for it (「抱歉，上一条消息里我措辞有误」).
+without that the re-asks apologised for it (「抱歉，上一条消息里我措辞有误」).
 
 Internal ids in the reply (`plain_ids.leaked_ids`) share the one re-ask; what a second reply still shows
 goes out as names, and what has no name with `IDS_LEFT` after it. The answer's log says what was asked
@@ -46,8 +46,10 @@ _ACK = re.compile(r"(?:好的?|行|嗯|OK)[，,](?:改|撤|记|删|设|关|加)"
 _DRAFT = re.compile(r"草稿|生成")
 # a clause whose subject is code, a command or a mechanism explains what that thing does
 # (「merge 已经把两个分支合并了」「这段代码生成了新列表」), not what the assistant did
+# Names are split only at a space or after `()`: an optional separator tried every split of an English clause,
+# which held the interpreter lock for good and froze the whole service.
 _EXPLAINS = re.compile(
-    rf"\s*(?:(?:执行|运行|调用)\s*)?(?:[A-Za-z_][\w.]*(?:\(\))?\s*)+(?=已|把|将|会|{_VERBS})|"
+    rf"\s*(?:(?:执行|运行|调用)\s*)?[A-Za-z_][\w.]*(?:\(\))?(?:(?:\s+|(?<=\)))[A-Za-z_][\w.]*(?:\(\))?)*\s*(?=已|把|将|会|{_VERBS})|"
     r"\s*(?:这段|这个|这行|这条|该|此)?(?:代码|函数|方法|命令|程序|脚本|算法|语句|循环|模型|梯度|"
     r"编译器|解释器|数据库|服务器|浏览器)")
 _BLOCKQUOTE = re.compile(r"^\s*>.*$", re.MULTILINE)
@@ -71,11 +73,6 @@ _SPENDING_EXAMPLE = re.compile(
 _ACTUAL_SPENDING = re.compile(
     r"实际|真实|账单|账上|查到|(?:actually|in fact|billing|invoice)\b", re.IGNORECASE)
 _MONEY = re.compile(r"[$＄€£]\s?(\d+(?:,\d{3})*(?:\.\d+)?)|(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:美元|美金|元|USD|EUR|GBP|dollars?|euros?|pounds?)" , re.IGNORECASE)
-
-NOTHING_CHANGED = "（这一轮没有改动任何内容。）"
-NOT_LOOKED = "（这一轮没有查过这一点。）"
-ONLY_DRAFTED = "（这一轮只生成了草稿，确认后才生效。）"
-
 
 _EN_DONE = re.compile(
     r"\bI(?:['’]ve|\s+have)?\s+(?:(?:already|just|successfully)\s+)?"

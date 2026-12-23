@@ -2,7 +2,7 @@
  * The plugin's view of /wiki/bot/*: the wire types generated from bot/*.py (src/generated/bot.ts, by
  * scripts/gen_plugin_types.py) plus the plugin-side names below.
  */
-import type { BotSettings, DiffLine, Level, PauseIn, Scope, SuggestionOut as WireSuggestionOut, BotKind } from "../../generated/bot";
+import type { BotSettings, Level, PauseIn, Scope, SuggestionOut as WireSuggestionOut, BotKind } from "../../generated/bot";
 
 export * from "../../generated/bot";
 
@@ -18,8 +18,6 @@ export type BotAction =
   | { type: "revise_from_source"; source_id: string; page_ids: string[] };
 /** The wire SuggestionOut with `action` read as a BotAction (this local name shadows the generated one). */
 export interface SuggestionOut extends Omit<WireSuggestionOut, "action"> { action: BotAction }
-
-export type DiffKind = DiffLine["kind"];
 export type PauseUntil = PauseIn["until"];
 /** A settings change: only the fields (and the kinds / levels entries) the user touched; the controller merges it onto the latest settings. */
 export type SettingsPatch = Partial<Omit<BotSettings, "kinds" | "levels">>

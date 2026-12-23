@@ -1,4 +1,4 @@
-"""Putting a material to a use (design §8): one place for `POST /wiki/sources/{id}/uses` and the
+"""Putting a material to a use: one place for `POST /wiki/sources/{id}/uses` and the
 assistant's tool. `auto` lets the material decide (`use.guess_material_use`: exam, paper, else
 learn); the use is recorded through `source_added`, and a learning use starts the next
 import run, in mode full (summaries, every page read), when the material has no full import yet:
@@ -18,19 +18,21 @@ even that cannot be scheduled does the source fail at once (RunNotStarted)."""
 
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from psycopg_pool import ConnectionPool
 
+from evowiki.llm.deadline import RequestCancelled, cancel_requested, cancellable_sleep
 from evowiki.sources import store
 from evowiki.sources.importer import MSG_LAYOUT_START, MSG_TOC, ImportJob, SourceProgress
 from evowiki.sources.models import SourceRow, Use
-from evowiki.sources.runs import SourceRuns
+from evowiki.sources.runs import SourceRuns, run_state
 from evowiki.sources.titles import prompt_title
 from evowiki.sources.use import guess_material_use
+from evowiki.store.db import fetch_one
 from evowiki.store.locks import user_writer
 
 log = logging.getLogger(__name__)
@@ -73,9 +75,19 @@ class UseAdded:
     created_at: datetime
 
 
-def ask_only(uses: list[dict]) -> bool:
+def ask_only(uses: list[dict], *, origin: str | None = None) -> bool:
     """Only ever attached in a chat (an upload without a use was imported in full)."""
-    return bool(uses) and all(u["use"] == "ask" for u in uses)
+    return (bool(uses) or origin == "chat_temp") and all(u["use"] == "ask" for u in uses)
+
+
+def match_wanted(uses: Iterable[str | Mapping[str, Any]], *, origin: str | None = None) -> bool:
+    """Whether a material is eligible for automatic supplement matching: explicitly tagged
+    `supplement`, or manually imported with no uses yet (never an untagged `chat_temp`
+    attachment)."""
+    names = {u if isinstance(u, str) else u["use"] for u in uses}
+    if "supplement" in names:
+        return True
+    return not names and origin != "chat_temp"
 
 
 def needs_full_run(row: SourceRow, before: list[dict], use: str) -> bool:
@@ -86,11 +98,11 @@ def needs_full_run(row: SourceRow, before: list[dict], use: str) -> bool:
     without one is from before modes were recorded, when every import was full."""
     if use not in LEARNING:
         return False
-    if ask_only(before):
+    if ask_only(before, origin=row.origin):
         return True
     end = row.progress.get("end")
     if end is None and row.status != "failed":
-        return False                               # a run is going
+        return run_state(row.user_id, row.source_id, row.run_gen) == "terminated"
     return not (end == "done" and row.progress.get("mode", "full") == "full")
 
 
@@ -98,9 +110,10 @@ def keeps_sections(row: SourceRow) -> bool:
     """A later run keeps the sections the source has (`ImportJob.keep_sections`: their ids, the
     user's toc edits and the links to them stay), unless the run before ended with an error at
     its toc: then the sections are the page-group fallback of a 402 or the spending cap (or
-    there are none), and building the toc again is what the new run is for."""
+    there are none), and building the toc again is what the new run is for. User edits
+    always win. The caller also checks for links before scheduling a rebuild."""
     p = row.progress
-    return not (p.get("end") == "error" and p.get("stage") == "toc")
+    return row.toc_edited or not (p.get("end") == "error" and p.get("stage") == "toc")
 
 
 def next_run(conn, uid: str, row: SourceRow, *, mode: Literal["full", "ask"],
@@ -109,7 +122,7 @@ def next_run(conn, uid: str, row: SourceRow, *, mode: Literal["full", "ask"],
     a second request is refused until this run ends) and, for a failed source, status reading.
     `row`: the source before this call (`keeps_sections` reads its last run's end).
     `layout_now`: `ImportJob.layout_now`."""
-    keep = keeps_sections(row)
+    keep = keeps_sections(row) or store.has_links(conn, uid, row.source_id)
     gen = store.bump_run(conn, uid, row.source_id)
     store.set_progress(conn, uid, row.source_id, SourceProgress(
         stage="parse", done=0, total=1, message="正在解析").model_dump())
@@ -203,6 +216,37 @@ def record_use(conn, user_id: str, source_id: str, use: Use | Literal["auto"], n
             raise StillReading(f"source {source_id} has no sections yet")
         use = guess_material_use(row, sections)
         log.info("source %s/%s: auto use is %s", user_id, source_id, use)
+    if session_id is not None and not fetch_one(
+            conn, "select 1 from assistant_session where session_id=%s and user_id=%s for key share",
+            (session_id, user_id)):
+        raise LookupError(f"session {session_id} not found for user {user_id}")
+    # Isolated imports may precede the first wiki snapshot. Never accept another
+    # user's identity, even when the importing user has no snapshot yet.
+    for kind, identity, fields in (("page", page_id, ["pages"]), ("goal", goal_id, ["paths", "maps"])):
+        if identity is None:
+            continue
+        # Forgetting can invalidate the snapshot. In that case consult creation
+        # events, never references from a source_use or another untrusted input.
+        invalid = fetch_one(conn, """
+            with owners as (
+                select s.user_id, exists (
+                    select 1 from unnest(%s::text[]) as f(name)
+                    where jsonb_exists(s.state -> f.name, %s)
+                ) as owns from wiki_snapshot s
+                union all
+                select e.user_id, bool_or(case e.type
+                    when 'page_saved' then %s = 'page' and e.payload #>> '{record,page_id}' = %s
+                    when 'path_saved' then %s = 'goal' and e.payload #>> '{record,path,path_id}' = %s
+                    when 'goal_map_saved' then %s = 'goal' and e.payload #>> '{record,map_id}' = %s
+                    else false end)
+                from wiki_event e
+                where not exists (select 1 from wiki_snapshot s where s.user_id=e.user_id)
+                group by e.user_id
+            )
+            select 1 from owners where (user_id = %s) <> coalesce(owns, false) limit 1
+            """, (fields, identity, kind, identity, kind, identity, kind, identity, user_id))
+        if invalid:
+            raise LookupError(f"{kind} {identity} not found for user {user_id}")
     before = store.uses_of(conn, user_id, source_id)
     use_id = source_added(conn, user_id, source_id, use, now, goal_id=goal_id,
                           page_id=page_id, session_id=session_id)
@@ -231,6 +275,8 @@ def await_layout(pool: ConnectionPool, runs: SourceRuns, user_id: str, source_id
     shown = ""
     for sid in dict.fromkeys(source_ids):
         while True:
+            if cancel_requested():
+                raise RequestCancelled("cancelled while waiting for materials")
             with pool.connection() as conn:
                 row = store.get_source(conn, user_id, sid)
             if row is None or row.deleted_at is not None or row.status == "failed":
@@ -244,23 +290,49 @@ def await_layout(pool: ConnectionPool, runs: SourceRuns, user_id: str, source_id
                 _start_layout(pool, runs, user_id, sid)
                 started.add(sid)
                 continue
-            line = _waiting_line(row)
+            state = None
+            if "end" not in row.progress:
+                from evowiki.agent import dbos_app
+                if dbos_app.launched():
+                    state = run_state(user_id, sid, row.run_gen, runs=runs)
+            if state == "terminated":
+                if pending:
+                    if sid in started:
+                        break              # layout already terminated once: keep text layer
+                    if _start_layout(pool, runs, user_id, sid, allow_terminated=True):
+                        started.add(sid)
+                        continue
+                else:
+                    raise MaterialsNotReady(f"source {sid} import was interrupted")
+            line = (f"暂时无法查询《{prompt_title(row.title)}》的解析状态，等待恢复"
+                    if state == "unknown" else _waiting_line(row))
             if say is not None and line != shown:
                 shown = line
                 say(line)
+            if cancel_requested():
+                raise RequestCancelled("cancelled while waiting for materials")
             if left <= 0:
                 raise MaterialsNotReady(f"source {sid} is still being read")
-            sleep(LAYOUT_POLL_S)
+            if sleep is time.sleep:
+                cancellable_sleep(LAYOUT_POLL_S)
+            else:
+                sleep(LAYOUT_POLL_S)
             left -= LAYOUT_POLL_S
 
 
-def _start_layout(pool: ConnectionPool, runs: SourceRuns, user_id: str, source_id: str) -> None:
+def _start_layout(pool: ConnectionPool, runs: SourceRuns, user_id: str, source_id: str, *,
+                  allow_terminated: bool = False) -> bool:
     with user_writer(pool, user_id) as tx:
         row = store.get_source(tx.conn, user_id, source_id)
-        if row is None or row.deleted_at is not None or "end" not in row.progress:
-            return                         # deleted, or a run started meanwhile: wait for that
+        if row is None or row.deleted_at is not None:
+            return False
+        if ("end" not in row.progress
+                and (not allow_terminated
+                     or run_state(user_id, source_id, row.run_gen, runs=runs) != "terminated")):
+            return False               # a run started meanwhile or status is not confirmed terminated
         job = next_run(tx.conn, user_id, row, mode="ask", layout_now=True)
     start_next(pool, runs, job)
+    return True
 
 
 def _waiting_line(row: SourceRow) -> str:
@@ -286,14 +358,20 @@ def start_unstarted(pool: ConnectionPool, runs: SourceRuns) -> int:
         rows = store.unfinished_runs(conn)
     handed = 0
     for row in rows:
-        if runs.exists(row.user_id, row.source_id, row.run_gen):
+        try:
+            already = runs.exists(row.user_id, row.source_id, row.run_gen)
+        except Exception:
+            log.warning("could not check status of import run %d of %s/%s; skipping",
+                        row.run_gen, row.user_id, row.source_id, exc_info=True)
+            continue
+        if already:
             continue
         with pool.connection() as conn:
-            mode = "ask" if ask_only(store.uses_of(conn, row.user_id, row.source_id)) else "full"
+            mode = "ask" if ask_only(store.uses_of(conn, row.user_id, row.source_id), origin=row.origin) else "full"
         # the run before's end was overwritten when this one was recorded: keep the sections
         # there are (losing the user's toc edits is worse than keeping a page-group toc)
         job = ImportJob(user_id=row.user_id, source_id=row.source_id, gen=row.run_gen, mode=mode,
-                        keep_sections=True)
+                        keep_sections=True, layout_now=bool(mode == "ask" and row.text_first and row.run_gen > 0))
         log.warning("import run %d of %s/%s was never started: starting it", row.run_gen,
                     row.user_id, row.source_id)
         try:

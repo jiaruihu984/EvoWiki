@@ -1,7 +1,7 @@
 """The lazy rewrite of a marked page over HTTP and Postgres (`service.rsi_runs.stale_rewrite`): a page
 marked out of date is rewritten only when it is next opened (`?rewrite=1`), with the trigger of the
 mark (a path-order mark: "reorder"); a failed rewrite counts on its own mark. Also the track-A
-version read the cycle keys on. Kept from the retired RSI-B API tests (2026-10-29); `_Deep`, `_open`
+version read the cycle keys on. Kept from the retired RSI-B API tests; `_Deep`, `_open`
 and `wiki` are shared with `test_patch_write`. A fake deep service (no network)."""
 
 from dataclasses import dataclass, field

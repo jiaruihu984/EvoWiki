@@ -196,7 +196,7 @@ def test_run_daily_twice_same_slot(pool, repo):
         WikiEvent(event_id="wev_o", ts=NOW - timedelta(days=4), body=PageOpened(page_id="pg_1"))]))
     slot = Slot(date(2026, 10, 14), NOW - timedelta(hours=1))
     tid, weekly = run_daily(pool, "u1", slot, now=NOW, new_id=new_id)
-    assert get(pool, weekly).kind == "goal_review"           # the weekly review (B5a)
+    assert get(pool, weekly).kind == "goal_review"           # the weekly review
     t = get(pool, tid)
     assert (t.kind, t.source_key) == ("goal_idle", "goal_idle:path-k:2026-10-14")
     assert run_daily(pool, "u1", slot, now=NOW, new_id=new_id) == []

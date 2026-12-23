@@ -1,12 +1,11 @@
 /**
  * A 参数 change card's jump (app.js goToChange): once the note is scrolled to the changed section, the section gets the
- * travelling-dashes frame (app.js antsFrame on the `section`). Obsidian draws the note, so the frame is an overlay box laid
+ * soft background highlight (fades in and out in about 1.6 s; no marching ants). Obsidian draws the note, so the frame is an overlay box laid
  * over the section's lines inside the view's scroller (it scrolls with the text): from the section's first line to the line
  * before the next heading of the same or a higher level (or the end of the generated block). Editing view (source / Live
  * Preview): CodeMirror's line geometry. Reading view: the rendered blocks from the heading to the next such heading.
  * Nothing found → no frame (the scroll stays).
  */
-import { antsFrame } from "../ui/ants";
 import { FenceScanner } from "./note/fences";
 import { WIKI_END } from "./note/format";
 
@@ -38,13 +37,14 @@ interface Cm {
 }
 
 /** The view as main.ts has it (a MarkdownView): its mode, the editor's CodeMirror, the reading view's element. */
-export interface FrameView {
+interface FrameView {
   getMode(): "source" | "preview";
   editor: unknown;
   previewMode: { containerEl: HTMLElement };
 }
 
-const FRAME_MS = 7000;
+/** The highlight fades in and out over this long (no 7 s marching ants round the whole section). */
+export const FRAME_MS = 1600;
 
 /** A box over `rect` (viewport coordinates) inside `scroller`, framed; gone after the frame fades. */
 function overlay(scroller: HTMLElement, rect: { top: number; left: number; width: number; height: number }): void {
@@ -59,8 +59,7 @@ function overlay(scroller: HTMLElement, rect: { top: number; left: number; width
   box.style.width = `${rect.width}px`;
   box.style.height = `${rect.height}px`;
   scroller.append(box);
-  antsFrame(box);
-  window.setTimeout(() => box.remove(), FRAME_MS + 1000);
+  window.setTimeout(() => box.remove(), FRAME_MS + 200);
 }
 
 function frameEditor(cm: Cm, from: number, to: number): boolean {

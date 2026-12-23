@@ -1,7 +1,7 @@
-"""Ports the reading assistant's turn loop is given (plan rev 3.2 §9.1). The loop never reaches
+"""Ports the reading assistant's turn loop is given. The loop never reaches
 into storage, K or the curator itself; the app wires real implementations in, tests pass fakes.
 
-  AssistantData      read-only views of the user's wiki, K and guidelines (context assembly)
+  AssistantData      read-only views of the user's wiki and K (context assembly)
   ProposalApplier    applies an accepted proposal (called by the decision endpoint, never by
                      the loop — a turn only ever *raises* proposals)"""
 
@@ -59,7 +59,6 @@ class AssistantData(Protocol):
 
     def k_text(self, user_id: str, concept_ids: Sequence[str]) -> str: ...
 
-    def guidelines(self, user_id: str) -> Sequence[str]: ...
 
     def language(self, user_id: str) -> Language:
         """The user's content language (WikiState.language); the system prompt and the

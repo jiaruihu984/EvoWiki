@@ -1,6 +1,6 @@
 import { FakeGoalApi } from "./learn/goal-fake";
 /**
- * Task 12: the whole flow of the Obsidian redesign, on fake data only (FakeWikiApi, an in-memory vault under the real
+ * the whole flow of the Obsidian redesign, on fake data only (FakeWikiApi, an in-memory vault under the real
  * note writer, the obsidian mock). Real renderers, real glue: the 今天 sidebar (WikiView), the end-of-note block, the top
  * line, the section tags and the ⋯ menu through the Reading-view post-processors, the small and the big star map. Only
  * the clock, the canvas and Obsidian itself are stand-ins. One ordered story, each `it` a step of it:
@@ -28,8 +28,8 @@ import type { WikiNoteInput } from "./note-port";
 import { pendingCards, reviewMinutes } from "./review-entries";
 import { noteHeadings } from "./section-menu";
 import { sectionMenuPostProcessor } from "./section-menu-view";
-import { MiniCloud } from "./cloud/mini-cloud";
-import { StarMapView } from "./starmap/starmap-view";
+import { MiniCloud } from "./graph/mini-cloud";
+import { StarMapView } from "./graph/starmap-view";
 import { WikiView } from "./wiki-view";
 import { wikiActions } from "./wiring";
 

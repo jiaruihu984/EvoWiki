@@ -55,7 +55,7 @@ def test_two_fish_goals_stand_next_to_each_other_and_a_third_subject_does_not_co
 
 
 def test_two_goals_stand_as_close_as_the_nearest_pair_of_three():
-    """With two groups there is no range to stretch: they are the nearest pair, not a map's width apart (walkthrough 2026-12-10)."""
+    """With two groups there is no range to stretch: they are the nearest pair, not a map's width apart."""
     def gap(a, b):
         return max(b[0] - a[1], a[0] - b[1], b[2] - a[3], a[2] - b[3])
     shrimp, net, fish = goal("s", "黑壳虾", 12), goal("n", "神经网络", 8), goal("f", "孔雀鱼", 6)

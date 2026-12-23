@@ -18,7 +18,7 @@ def _read(name: str) -> bytes:
 def test_outline_pdf_pages_and_bookmarks() -> None:
     doc = parse_pdf(_read("outline.pdf"), title_hint="outline")
     assert doc.kind == "pdf"
-    assert doc.title == "outline"            # the file name wins over the metadata (review #5)
+    assert doc.title == "outline"            # the file name wins over the metadata (review)
     assert doc.headings_inline is False
     assert [p.page for p in doc.pages] == list(range(1, 13))
     assert all(p.read_by == "text" and p.reason is None for p in doc.pages)
@@ -91,7 +91,7 @@ def test_render_pages_rejects_out_of_range_page() -> None:
 
 
 def test_soft_hyphens_are_dropped_and_a_word_split_by_one_is_joined():
-    """Live run 2026-10-21: the paper's text layer had 126 U+0002 (pdfium's soft hyphen) inside
+    """Live run: the paper's text layer had 126 U+0002 (pdfium's soft hyphen) inside
     words such as 「exceeding」; U+00AD is the same mark in Unicode."""
     from evowiki.sources.parse_pdf import _clean
     assert _clean("ex\x02ceeding and X\x02ray") == "exceeding and Xray"
@@ -101,7 +101,7 @@ def test_soft_hyphens_are_dropped_and_a_word_split_by_one_is_joined():
     assert _clean("well-known") == "well-known"
 
 
-# ---- follow-up B (2026-10-22): an unnamed upload takes the PDF's own title ----
+# ---- follow-up B: an unnamed upload takes the PDF's own title ----
 
 def _bookmarked(first: str, title: str | None = None) -> bytes:
     """A 2-page PDF whose top-level bookmarks are `first` and 「第2章 后面」."""

@@ -1,4 +1,4 @@
-"""Render check (plan rev 3.3 §10.2 step 4): code, not the model, decides whether an interactive works.
+"""Render check (step 4): code, not the model, decides whether an interactive works.
 
 Each interactive is opened in headless Chromium twice, at 375 px and at 1280 px wide (a block: at the narrowest real pane,
 `NARROW_BLOCK`, and at 1280; height = the draft's own height). It is served sandboxed like the asset route (`CHECK_CSP`: the route's

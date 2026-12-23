@@ -3,7 +3,7 @@ from evowiki.llm.usage import Account, BudgetExceededError
 from evowiki.service.app import _detail, _public_error
 from evowiki.service.rsi_runs import CycleBusy
 from tests.service.conftest import H, signup
-from tests.service.test_assistant_models_api import OPENAI, api  # noqa: F401
+from tests.service.test_assistant_models_api import OPENAI, unregistered_api  # noqa: F401
 
 
 def test_public_validation_preserves_semantic_reason_in_both_languages():
@@ -34,9 +34,10 @@ def test_budget_has_period_and_amount_and_rsi_busy_has_stable_code():
     assert CycleBusy().error_code == "rsi_busy"
 
 
-def test_english_validation_hides_raw_input(api):  # noqa: F811
+def test_english_validation_hides_raw_input(unregistered_api):  # noqa: F811
+    api = unregistered_api
     signup(api, lang="en")
-    response = api.post("/wiki/guidelines", headers=H("u1"), json={"text": ""})
+    response = api.post("/wiki/teach/items", headers=H("u1"), json={"text": ""})
     assert response.status_code == 422
     assert response.json()["code"] == "invalid_request"
     assert response.json()["params"] == {"fields": ["text"]}
@@ -48,7 +49,8 @@ def test_english_validation_hides_raw_input(api):  # noqa: F811
     assert secret not in response.text and "input" not in response.json()
 
 
-def test_english_model_reasoning_failure_has_stable_code(api):  # noqa: F811
+def test_english_model_reasoning_failure_has_stable_code(unregistered_api):  # noqa: F811
+    api = unregistered_api
     signup(api, lang="en")
     response = api.post("/assistant/model", headers=H("u1"), json={"model": OPENAI, "reasoning": "max"})
     assert response.status_code == 409

@@ -1,11 +1,12 @@
 """Replayable wiki state: a pure reducer over `WikiEvent`s. Applying events one by one at runtime
-and `replay` over the stored log give byte-identical `to_json()` (D1)."""
+and `replay` over the stored log give byte-identical `to_json()`."""
 
+import functools
 import json
 from collections.abc import Iterable
 from typing import Any
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 from pydantic_core import to_jsonable_python
 
 from evowiki.deep.contracts import RefineSettings
@@ -21,6 +22,7 @@ from evowiki.rules.events import RuleDecided
 from evowiki.teach.contracts import SectionLog, TeachingSpec
 from evowiki.wikiapp.events import (
     WHOLE_PAGE_WRITES,
+    ActivityRecord,
     ConceptName,
     ConceptsNamed,
     Domain,
@@ -79,7 +81,6 @@ from evowiki.wikiapp.events import (
     StaleMark,
     TeachingSpecSaved,
     UsageAdded,
-    UsageRecord,
     WikiEvent,
     WikiStarted,
 )
@@ -89,7 +90,7 @@ USAGE_KEEP = 50
 CARD_FEEDBACK_USAGE = "复习卡反馈"     # usage action derived from a `card_feedback` signal
 
 
-def _card_feedback_usage(s: "WikiState", sig) -> UsageRecord:
+def _card_feedback_usage(s: "WikiState", sig) -> ActivityRecord:
     """Usage record 「复习卡反馈」 for a card_feedback signal: page id, the section heading when
     the page and section are known (else None), the signal text (kind label + the words)."""
     rec = s.pages.get(sig.page_id) if sig.page_id else None
@@ -97,12 +98,12 @@ def _card_feedback_usage(s: "WikiState", sig) -> UsageRecord:
     if rec is not None and rec.page is not None and sig.section_id is not None:
         heading = next((x.heading for x in rec.page.outline.sections if x.id == sig.section_id),
                        None)
-    return UsageRecord(action=CARD_FEEDBACK_USAGE, page=sig.page_id, heading=heading,
+    return ActivityRecord(action=CARD_FEEDBACK_USAGE, page=sig.page_id, heading=heading,
                        text=sig.text.strip())
 
 
 class ReplayMismatch(ValueError):
-    """The stored wiki log was written under a different aspect config (D12: fail closed)."""
+    """The stored wiki log was written under a different aspect config (fail closed)."""
 
 
 def _canon(x: Any) -> Any:
@@ -117,8 +118,20 @@ def _canon(x: Any) -> Any:
     return x
 
 
+@functools.cache
+def _domain_adapter(name: str) -> TypeAdapter:
+    return TypeAdapter(WikiState.model_fields[name].annotation)
+
+
 class WikiState(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+    def with_domains(self, changes: dict[str, Any]) -> "WikiState":
+        """Validate only the small projections, leaving pages and graph untouched."""
+        return self.model_copy(update={
+            name: _domain_adapter(name).validate_python(value)
+            for name, value in changes.items()
+        })
 
     started: bool = False
     names: dict[str, ConceptName] = Field(default_factory=dict)
@@ -128,7 +141,7 @@ class WikiState(BaseModel):
     page_order: tuple[str, ...] = ()
     current_page: str | None = None
     opened_at: dict[str, AwareDatetime] = Field(default_factory=dict)
-    usage: tuple[UsageRecord, ...] = ()                            # last USAGE_KEEP kept
+    usage: tuple[ActivityRecord, ...] = ()                            # last USAGE_KEEP kept
     guidelines: tuple[Guideline, ...] = ()
     guideline_proposals: dict[str, GuidelineProposal] = Field(default_factory=dict)  # open ones
     rejected_guidelines: tuple[str, ...] = ()
@@ -137,7 +150,7 @@ class WikiState(BaseModel):
     paths: dict[str, PathRecord] = Field(default_factory=dict)
     page_fits: dict[str, PageFit] = Field(default_factory=dict)  # map:node:page
     path_order: tuple[str, ...] = ()
-    series: dict[str, SeriesNote] = Field(default_factory=dict)   # path id -> series note (B2)
+    series: dict[str, SeriesNote] = Field(default_factory=dict)   # path id -> series note
     review: ReviewSettings = ReviewSettings()
     language: Language = "zh"
     # teaching spec θ_rep,u (R1). `spec` None = never saved: the effective spec is the virtual v1
@@ -147,7 +160,7 @@ class WikiState(BaseModel):
     item_evidence: dict[str, str] = Field(default_factory=dict)   # item id -> evidence text
     section_logs: dict[str, dict[str, SectionLog]] = Field(default_factory=dict)  # latest per section
     signals_recorded: int = 0                                     # count only; signals stay in the log
-    feedbacks: dict[str, FeedbackApplied] = Field(default_factory=dict)  # page-feedback patches (B1)
+    feedbacks: dict[str, FeedbackApplied] = Field(default_factory=dict)  # page-feedback patches
     feedbacks_undone: frozenset[str] = frozenset()
     hand_edits: dict[str, HandEdited] = Field(default_factory=dict)      # hand edits in notes
     hand_edits_undone: frozenset[str] = frozenset()
@@ -160,14 +173,14 @@ class WikiState(BaseModel):
     maps: dict[str, GoalMap] = Field(default_factory=dict)        # big-goal maps by map id
     map_order: tuple[str, ...] = ()
     readings: dict[str, Reading] = Field(default_factory=dict)    # 读懂 goals' readings by id
-    # the unified node graph (spec 2026-10-13)
+    # the unified node graph
     graph: NodeGraph = NodeGraph()
     graph_layout: int = 0       # the layout version of the graph's positions (GraphSaved.layout)
     domains: tuple[Domain, ...] = ()          # the model's broad domains (`group_domains`) and the top groups they were made for
     domains_for: tuple[str, ...] = ()
     graph_arranged: tuple[str, ...] = ()      # the top groups the map was last arranged for (GraphSaved.arranged)
     groups: dict[str, GroupName] = Field(default_factory=dict)    # member key -> latest name
-    # pages an RSI (track B) change left out of date (`wikiapp.stale`), and the teaching-spec version
+    # pages an RSI change left out of date (`wikiapp.stale`), and the teaching-spec version
     # up to which RSI changes were compared
     stale_marks: dict[str, StaleMark] = Field(default_factory=dict)
     # page id -> the write run whose text is out of date for the path order (`PageMarkedStale`)
@@ -178,6 +191,7 @@ class WikiState(BaseModel):
     goal_settings: dict[str, GoalSettings] = Field(default_factory=dict)   # goal id -> settings
     # points a goal's map edit took off the map, until a map has them again (`graph_out`: left out of the picture while nothing uses them)
     dropped_points: frozenset[str] = frozenset()
+    trash_event_ids: dict[str, str] = Field(default_factory=dict)
     trashed_pages: frozenset[str] = frozenset()   # pages in the trash (still in `pages`)
 
     def open_followups(self) -> list[Followup]:
@@ -186,7 +200,7 @@ class WikiState(BaseModel):
                 if f.item is not None and f.followup_id not in self.followup_outcomes]
 
     def reading_of(self, map_id: str) -> Reading | None:
-        """The reading of goal `map_id` (a 读懂 goal has one; reading-mode spec §2.1), else None."""
+        """The reading of goal `map_id` (a 读懂 goal has one), else None."""
         return next((r for r in self.readings.values() if r.map_id == map_id), None)
 
     def to_json(self) -> str:
@@ -242,12 +256,18 @@ def apply_event(s: WikiState, ev: WikiEvent) -> WikiState:
             up = {"closed_drafts": s.closed_drafts | {b.draft_id}}
         case PageSaved():
             pid = b.record.page_id
-            up = {"pages": {**s.pages, pid: b.record}}
+            rec = b.record
+            if rec.summary_card is not None:
+                from evowiki.wikiapp.page_version import summary_content_version
+                if rec.summary_card.content_version != summary_content_version(rec):
+                    rec = rec.model_copy(update={"summary_card": None})
+            up = {"pages": {**s.pages, pid: rec}}
             if pid not in s.pages:
                 up["page_order"] = (*s.page_order, pid)
-            w = b.record.written
+            w = rec.written
             old = s.reorder_marks.get(pid)
             if (old is not None and w is not None and w.kind in WHOLE_PAGE_WRITES
+                    and rec.has_body and not b.action.endswith("_undo")
                     and w.job_id != old.job_id):          # a new whole-page write ends it
                 up["reorder_marks"] = {p: j for p, j in s.reorder_marks.items() if p != pid}
             if b.action == "created":
@@ -359,7 +379,11 @@ def apply_event(s: WikiState, ev: WikiEvent) -> WikiState:
         case PagesTrashed():
             ids = frozenset(b.page_ids)
             # a trashed page is unread: when it is written again it counts as not opened
-            up = {"trashed_pages": s.trashed_pages | ids if b.trashed else s.trashed_pages - ids,
+            origins = {k: v for k, v in s.trash_event_ids.items() if k not in ids}
+            if b.trashed:
+                origins.update(dict.fromkeys(ids, ev.event_id))
+            up = {"trash_event_ids": origins,
+                  "trashed_pages": s.trashed_pages | ids if b.trashed else s.trashed_pages - ids,
                   "opened_at": {k: v for k, v in s.opened_at.items() if k not in ids}
                   if b.trashed else s.opened_at}
         case SourceMatched():   # a fact for the Bot (`bot.facts`); nothing in the state

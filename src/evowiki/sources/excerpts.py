@@ -1,7 +1,7 @@
-"""The material text a page writer sees for the sections a page's node maps to (spec §6): the
+"""The material text a page writer sees for the sections a page's node maps to: the
 whole section when everything mapped fits FULL_TEXT_TOKENS, else navigation (summary / lead).
 A material with an exam use and extracted items keeps its exercise sections out (they are
-practised as 真题 on the page, not written into its text: materials phase 5, decision 14)."""
+practised as 真题 on the page, not written into its text: , decision 14)."""
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -77,7 +77,7 @@ def pages_of(sections: Sequence[SectionRow], pages: Sequence[int]) -> dict[int, 
 
 def with_parents(links: Sequence[LinkRow], node_ids: Sequence[str],
                  parents: Mapping[str, Sequence[str]]) -> list[LinkRow]:
-    """The links a page's nodes use (stage 3, spec 2026-10-28 §2.5): each node's own; a node with
+    """The links a page's nodes use: each node's own; a node with
     none uses its nearest ancestor's that has some (`parents`: node → its part_of ancestors,
     nearest first — a block's section links serve its parts until entering refines them)."""
     own: dict[str, list[LinkRow]] = {}
@@ -220,7 +220,7 @@ class MemorySourceExcerpts:
         raise LookupError(f"没有这份资料：{source_id}")
 
 
-# --- a reading unit's own text (reading-mode spec §4) --------------------------------------------
+# --- a reading unit's own text --------------------------------------------
 
 @runtime_checkable
 class SpanExcerpts(Protocol):
@@ -265,7 +265,7 @@ def _span_text(sec: SectionRow, span: UnitSpan) -> str:
 
 def excerpts_for_spans(source: SourceRow, sections: Sequence[SectionRow],
                        spans: Sequence[UnitSpan], *, budget: int) -> list[SourceExcerpt]:
-    """One excerpt per span of a reading unit, in span order (reading-mode spec §4: a reading page
+    """One excerpt per span of a reading unit, in span order (a reading page
     reads its unit's paragraphs, never the whole sections its teaches link to): the span's text
     when all of them fit `budget` (tokens), else None with the section's summary (or the part's
     opening) standing in, as `excerpts_for` does; pages from the span (its paragraphs' 〔p.N〕

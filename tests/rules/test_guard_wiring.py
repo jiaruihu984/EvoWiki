@@ -1,4 +1,4 @@
-"""The rule guard in the RSI round (contract §2, §4.1): the harness round never deploys on its own
+"""The rule guard in the RSI round (contract): the harness round never deploys on its own
 a change the guard blocks or is unsure about. Block → the round fails; unsure → the user is asked.
 The guard's records go into the harness round's decision. Fake models only."""
 

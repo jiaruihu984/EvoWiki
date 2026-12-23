@@ -1,4 +1,4 @@
-"""The improver agent (harness RSI phase 2, Task 8): a scripted improver model calls the tools, a
+"""The improver agent (harness RSI): a scripted improver model calls the tools, a
 scripted writer replays (the real one-section replay on a `pool` in one test, a fake `replay`
 elsewhere) and a scripted judge compares. Nothing reaches a real provider."""
 
@@ -179,7 +179,7 @@ def deps(pool, imp: Improver, *, judge=None, sources=None, memory=(), failure=No
         replay=replay_deps or ReplayDeps(deep=None, repo=None),  # type: ignore[arg-type]
         base_pack=EMPTY, sources=sources or {}, defaults=defaults(),
         base_spec=base_spec or TeachingSpec(version=1, items=()),
-        judges=JudgeConfigs(deepseek=DS, anthropic=None), judge_gateway=judge_gateway,
+        judges=JudgeConfigs(candidates=(DS,)), judge_gateway=judge_gateway,
         signals=SIGNALS, memory=tuple(memory), failure=failure,
         trace=store_trace.PgTraceSink(pool, lambda: NOW), now=NOW, round_id="r1")
     imp.judges = judges              # the judge gateways it built, by model
@@ -635,7 +635,7 @@ def test_no_compliant_judge_raises_judge_unavailable(pool, writer):
                    mturn(tc("compare", 1, case_id="case:run-1:s2", x="general", y="current")),
                    mturn(tc("compose", 1, decision="none", ops=[], spec_ops=[],
                             citations=["signal:sig1"], rationale="不该走到这里")))
-    d = replace(deps(pool, imp), judges=JudgeConfigs(deepseek=None, anthropic=None))
+    d = replace(deps(pool, imp), judges=JudgeConfigs())
     with pytest.raises(JudgeUnavailable):
         run_improver("u1", CASES, deps=d)
     assert len(imp.steps) == 1
@@ -696,7 +696,7 @@ def test_read_pack_shows_the_real_h2_default_descriptions(pool, writer):
     (text,) = imp.results[1]
     assert "见执行记录" not in text
     assert "- H2.deep.write_section｜工具说明｜来源 默认｜现在：（未设，用默认）｜默认：\"写一段" in text
-    assert "H2.deep.write_section.cue｜参数说明" in text and "复习题，问一个具体的点" in text
+    assert "H2.deep.write_section.cue｜参数说明" in text and "复习卡的正面：像老师隔了几天随口考他一句那样问" in text
 
 
 def test_run_evals_shows_each_case_against_the_current_pack_and_why_it_failed(pool, writer):
@@ -757,7 +757,7 @@ def test_said_is_what_he_typed_not_the_context_pack():
 
 
 def test_closed_steps_are_neither_listed_nor_writable(pool, writer):
-    # constraint 2 (2026-10-28): the improver never sees a closed H1 step (the evidence: feedback)
+    # constraint 2: the improver never sees a closed H1 step (the evidence: feedback)
     # as changeable, and propose and compose refuse them even when it names them
     make_user(pool, "u1")
     imp = Improver(

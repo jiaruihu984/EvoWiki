@@ -1,4 +1,4 @@
-"""Rubric judging for page / answer quality (spec the product specification
+"""Rubric judging for page / answer quality (
 二 页面质量评估, TutorBench). Test-only harness, not product code (so not in the inventory scan):
 
 - `parse_rubrics`: a TutorBench RUBRICS value → `RubricItem`s. Primary shape (the dataset's): a
@@ -455,7 +455,8 @@ def assistant_answer(gateway, case: Case, *, language: Language, user_id: str,
     message); a wrong-answer quote goes in as the selection (Bridge order). `tools` None: the
     real six tools over an empty page store, network disabled."""
     from evowiki.assistant.contracts import MessageIn
-    from evowiki.assistant.loop import TurnDeps, run_turn
+    from evowiki.assistant.loop.context import TurnDeps
+    from evowiki.assistant.loop.runner import run_turn
     from evowiki.assistant.tools import build_tools
     from evowiki.belief.aspects import AspectConfig, AspectK, AspectKView
     from evowiki.conversation.contracts import Selection

@@ -9,15 +9,15 @@
 :root{
   --bg:var(--evowiki-bg,#ffffff);--bg-1:var(--evowiki-bg-1,#f6f6f7);--bg-2:var(--evowiki-bg-2,#ececef);
   --line:var(--evowiki-line,#d9d9de);--tx:var(--evowiki-tx,#1f1f24);--tx-2:var(--evowiki-tx-2,#55555e);
-  --tx-3:var(--evowiki-tx-3,#76767f);--accent:var(--evowiki-accent,#6b4fd6);--accent-tx:#ffffff;
-  --accent-soft:var(--evowiki-accent-soft,#eeeafc);--good:#22804d;--warn:#a66a00;--bad:#c23b2e;
+  --tx-3:var(--evowiki-tx-3,#76767f);--accent:var(--evowiki-accent,#6b4fd6);--accent-tx:var(--evowiki-accent-tx,#ffffff);
+  --accent-soft:var(--evowiki-accent-soft,#eeeafc);--good:var(--evowiki-good,#22804d);--warn:var(--evowiki-warn,#a66a00);--bad:var(--evowiki-bad,#c23b2e);
   --font:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-  --mono:ui-monospace,"Cascadia Code",Consolas,monospace;color-scheme:light dark}
+  --mono:ui-monospace,"Cascadia Code",Consolas,monospace;color-scheme:var(--evowiki-scheme,light dark)}
 @media (prefers-color-scheme:dark){:root{
   --bg:var(--evowiki-bg,#1e1e21);--bg-1:var(--evowiki-bg-1,#26262a);--bg-2:var(--evowiki-bg-2,#313136);
   --line:var(--evowiki-line,#3d3d44);--tx:var(--evowiki-tx,#e6e6ea);--tx-2:var(--evowiki-tx-2,#b0b0b8);
-  --tx-3:var(--evowiki-tx-3,#8c8c95);--accent:var(--evowiki-accent,#a48ff2);--accent-tx:#17141f;
-  --accent-soft:var(--evowiki-accent-soft,#2f2945);--good:#5cc98a;--warn:#e0a43a;--bad:#f0786b}}
+  --tx-3:var(--evowiki-tx-3,#8c8c95);--accent:var(--evowiki-accent,#a48ff2);--accent-tx:var(--evowiki-accent-tx,#17141f);
+  --accent-soft:var(--evowiki-accent-soft,#2f2945);--good:var(--evowiki-good,#5cc98a);--warn:var(--evowiki-warn,#e0a43a);--bad:var(--evowiki-bad,#f0786b)}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 var(--font)}
@@ -75,7 +75,8 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .barB{fill:url(#hatch);stroke:var(--tx-2);stroke-width:1}
 .win-o{stroke:var(--good);stroke-width:2.5}
 .hl{stroke:var(--tx-2);stroke-width:1.5}
-.dim{opacity:.38}
+.dim>rect{opacity:.38}
+.dim .vl{fill:var(--tx-3);font-weight:400}
 .seg{display:flex;flex-wrap:wrap;gap:6px}
 </style>
 <script data-evowiki-locale="before-after"></script>

@@ -34,7 +34,7 @@ const emptyCatalog = { learning: [], shelf: { pages: [] },
   settings: { review_per_day: 10, page_limit_usd: null, language: "zh" }, current_page: null, names: {}, paths: [], maps: [] };
 
 function rig(o: { settings?: Partial<{ serverUrl: string; userId: string; notesFolder: string }>; files?: Record<string, string> } = {}) {
-  const settings = { serverUrl: "http://srv:9", userId: "jerry", notesFolder: "EvoWiki", ...o.settings };
+  const settings = { serverUrl: "http://srv:9", userId: "robin", notesFolder: "EvoWiki", ...o.settings };
   const requests: WikiHttpRequest[] = [];
   const http: WikiHttp = { request: (r) => { requests.push(r); return Promise.resolve({ status: 200, text: JSON.stringify(emptyCatalog) }); } };
   const sse: StreamTransport = { stream: vi.fn(() => Promise.resolve()) } as unknown as StreamTransport;
@@ -100,6 +100,16 @@ describe("the note's tree row", () => {
     } finally { c.dispose(); }
   });
 
+  it("a page whose note was written is remembered with the cursor (deleted before the next poll, it is not written back)", async () => {
+    const r = rig();
+    const seen: string[] = [];
+    const c = makeWikiController({ ...r.d, changeCursor: { load: () => 4, save: vi.fn(), noteSeen: (ids) => { seen.push(...ids); } } }, false);
+    try {
+      await depsOf(c).sync!.run(INPUT, { partial: true });
+      expect(seen).toContain("p1");
+    } finally { c.dispose(); }
+  });
+
   it("a streamed sync carries the writing status and marks the file's tree row; the full sync clears it", async () => {
     document.body.replaceChildren();
     const row = document.createElement("div");
@@ -141,7 +151,7 @@ describe("makeAssetFetcher", () => {
     Object.assign(r.d.app.vault, { getAllLoadedFiles: () => [], adapter: { exists: () => Promise.resolve(false) }, create });
     expect(await makeAssetFetcher(r.d, () => undefined).retrieve("a1")).toBe("failed"); // the catalog JSON is not meta
     expect(r.requests[0]?.url).toBe("http://srv:9/wiki/assets/a1/meta");
-    expect(r.requests[0]?.headers?.["X-EvoWiki-User"]).toBe("jerry");
+    expect(r.requests[0]?.headers?.["X-EvoWiki-User"]).toBe("robin");
     expect(create).not.toHaveBeenCalled();
     warn.mockRestore();
   });
@@ -177,13 +187,21 @@ describe("makeWikiController", () => {
     expect(depsOf(c).conn).toBe(r.d.conn);
     await c.init();
     expect(r.requests[0]!.url).toBe("http://srv:9/wiki");
-    expect(r.requests[0]!.headers["X-EvoWiki-User"]).toBe("jerry");
-    // settings are read per call: a changed identity is used by the next request
+    expect(r.requests[0]!.headers["X-EvoWiki-User"]).toBe("robin");
+    // controller stays bound to its construction-time identity even if settings change later;
+    // a fresh controller built after switching settings uses the new identity.
     r.settings.serverUrl = "http://other:1"; r.settings.userId = "amy";
     await c.retryConnection(); c.setTab("k");
     await vi.waitFor(() => expect(r.requests.length).toBeGreaterThan(1));
-    expect(r.requests[r.requests.length - 1]!.url.startsWith("http://other:1/wiki")).toBe(true);
-    expect(r.requests[r.requests.length - 1]!.headers["X-EvoWiki-User"]).toBe("amy");
+    expect(r.requests[r.requests.length - 1]!.url.startsWith("http://srv:9/wiki")).toBe(true);
+    expect(r.requests[r.requests.length - 1]!.headers["X-EvoWiki-User"]).toBe("robin");
+    c.dispose();
+    const before = r.requests.length;
+    const c2 = makeWikiController(r.d, false);
+    await c2.init();
+    expect(r.requests.length).toBeGreaterThan(before);
+    expect(r.requests[before]!.url.startsWith("http://other:1/wiki")).toBe(true);
+    expect(r.requests[before]!.headers["X-EvoWiki-User"]).toBe("amy");
   });
 
   it("demo fixture: the real controller (not the demo) on the fixture's client, always online and configured, no HTTP", async () => {
@@ -243,9 +261,11 @@ describe("makeWikiController", () => {
     await expect(sync.run(INPUT)).resolves.toBe("created");
     expect(r.syncWikiNote).toHaveBeenCalledWith(r.d.app, "Notes/Evo", INPUT, expect.any(Function), undefined, undefined);
     r.settings.notesFolder = "Later";
-    r.settings.userId = "amy";
     await sync.run(INPUT);
     expect(r.syncWikiNote).toHaveBeenLastCalledWith(r.d.app, "Later", INPUT, expect.any(Function), undefined, undefined);
+    // switching to another user supersedes stale sync calls on the old controller.
+    r.settings.userId = "amy";
+    await expect(sync.run(INPUT)).resolves.toBe("superseded");
   });
 
   it("real: no note is read or written before the vault is indexed (folderReady)", async () => {
@@ -391,13 +411,13 @@ describe("wikiActions", () => {
     setTab: ["k"], retryConnection: [], continueLearning: [], answerReviewFirst: [{ node_id: "n", name: "x", page_id: null, page_title: "" }, "skip"], setLearnTopic: ["t"], openLearnNew: ["y"], openWikiPage: ["p1"], openRevise: ["p1"], goToChange: ["p1", "s2"], openPath: ["path1"], pathNext: [], pathDone: [2], revealCue: ["c|a"], gradeReview: ["c|a", "fuzzy"],
     answerReview: ["c|a", 1], nextReview: ["c|a"], startReview: [], pauseReview: [], markBar: [2], refreshToday: [], askAboutCard: ["c|a"], setReviewPerDay: [5], reloadReview: [], reloadCatalog: [], organize: [], stop: [], openCurrentNote: [], know: ["s1"],
     toggleFold: ["s1"], togglePin: ["s1"], answerCheck: ["s1", 0], done: [], expand: [],
-    retry: [{ kind: "organize" }], jumpToSection: ["s1"], setRsiSwitch: [true], reloadRsi: [], undoPatch: ["pb3"], approvePatch: ["forgep:c1"], discardPatch: ["forgep:c1"],selectCell: ["c|a"], declareCell: ["c|a", "know"],
-    sourcesAdd: [[]], loadEngine: [], openSettings: [], openPrompt: ["rules"], openProfile: [], moreReview: [],
+    retry: [{ kind: "organize" }], jumpToSection: ["s1"], setRsiSwitch: [true], muteRsiFailureClass: ["verbose_intro"], unmuteRsiFailureClass: ["verbose_intro"], reloadRsi: [], undoPatch: ["pb3"], approvePatch: ["forgep:c1"], discardPatch: ["forgep:c1"],selectCell: ["c|a"], declareCell: ["c|a", "know"],
+    sourcesAdd: [[]], loadEngine: [], openSettings: [], openPrompt: ["rules"], moreReview: [],
     botStart: ["review"], botNotInterested: ["sg1"], botGoConfirm: ["sg1"], botDecide: ["act1", "approve", "v1"], botToggleWhy: ["s:sg1"],
     reviseRedraft: ["act1", "v1"], botSaveSettings: [{ today_cap: 3 }], botPause: ["tomorrow"], botChip: ["sg_chat"], closeCelebrate: [],
     sourceStartRename: ["s1"], sourceSetRenameDraft: ["x"], sourceCommitRename: [],
     sourceCancelRename: [], sourceAskDelete: ["s1"], sourceCancelDelete: [], sourceConfirmDelete: ["s1"], sourceOpen: ["s1"], sourceRetryFollow: ["s1"], sourceRetryImport: ["s1"], sourceRetryExam: ["s1"], sourcesReload: [],
-    personalView: [{ log: true }], prefDraft: ["p:q1", "x"], prefAdopt: ["q1", "x"], prefReject: ["q1"], prefSave: ["a1", "y"], prefRemove: ["a1"], prefRestore: ["z"], resolveConflicts: [], reloadConflicts: [],
+    personalView: [{ log: true }], openMemoryFile: ["MEMORY"], reloadMemory: [], memoryDraft: ["new", "x"], editMemory: [{ kind: "add", text: "x" }], migrateMemory: [],
   };
 
   it("every action calls the controller method of the same name with the same arguments, on the current controller", () => {

@@ -1,4 +1,4 @@
-/** Task 8 (appendix A·6): after a page's note sync, the interactives in its section bodies are fetched into the vault. */
+/** (appendix A·6): after a page's note sync, the interactives in its section bodies are fetched into the vault. */
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, OfflineError } from "../api/errors";
 import { firstPage, flush, setup, until } from "./controller-test-kit";
@@ -106,6 +106,39 @@ describe("evoui block result events", () => {
     expect(posts).toHaveLength(tried + 1);
     expect(s.notices).toEqual([]);
     warn.mockRestore();
+  });
+
+  it("splits refused batches in order, isolates an invalid event, and replays the suffix after 408", async () => {
+    const events = Array.from({ length: 8 }, (_, i) => ({ ...summary, revision: i + 1 }));
+    let kept: import("./evoui/event-store").QueuedBlockEvent[] = events.map(event => ({ assetId: "ia_1", event }));
+    const store = {
+      load: () => structuredClone(kept),
+      save: (rows: readonly import("./evoui/event-store").QueuedBlockEvent[]) => { kept = structuredClone([...rows]); },
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const s = setup({ blockEventStore: store });
+    const accepted: number[] = [];
+    vi.spyOn(s.api, "blockEvents").mockImplementation((_, batch) => {
+      const ids = batch.map(ev => ev.revision);
+      if (ids.length > 4) return Promise.reject(new ApiError(422, "split", "block_signal_too_large"));
+      if (ids.includes(2)) return Promise.reject(new ApiError(422, "invalid node", "wiki_invalid"));
+      if (ids.includes(5)) return Promise.reject(new ApiError(408, "timeout"));
+      accepted.push(...ids);
+      return Promise.resolve({ inK: false });
+    });
+    await flush();
+    expect(accepted).toEqual([1, 3, 4]);
+    expect(s.notices).toHaveLength(1);
+    expect(kept.map(row => row.event)).toEqual(events.slice(4));
+    s.c.dispose();
+    const second = setup({ blockEventStore: store });
+    await flush();
+    expect(sent(second)).toEqual([["ia_1", events.slice(4)]]);
+    expect(kept).toEqual([]);
+    second.c.dispose();
+    warn.mockRestore();
+    err.mockRestore();
   });
 
   it("a post the server refuses (422) is not retried and says so in a notice", async () => {
@@ -305,12 +338,12 @@ it("removes a deleted asset's evidence without discarding another asset's offlin
 });
 
 
-it("replays the newest offline progress after controller reconstruction", async () => {
+it.each([new OfflineError(), new ApiError(408, "timeout")])("replays the newest offline progress after %s", async (failure) => {
   let kept: import("./evoui/progress-store").QueuedBlockProgress[] = [];
   const store = { load: () => structuredClone(kept), save: (progress: readonly import("./evoui/progress-store").QueuedBlockProgress[]) => { kept = structuredClone([...progress]); } };
   const first = setup({ blockProgressStore: store });
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  vi.spyOn(first.api, "saveBlockProgress").mockRejectedValue(new OfflineError());
+  vi.spyOn(first.api, "saveBlockProgress").mockRejectedValue(failure);
   const progress = { v: 2, revision: 9, state: { value: "last before closing" }, nodes: {} };
   first.c.saveBlockProgress("ia_1", { ...progress, revision: 8 });
   first.c.saveBlockProgress("ia_1", progress);

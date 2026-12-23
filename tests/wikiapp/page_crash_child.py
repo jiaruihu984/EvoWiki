@@ -122,7 +122,7 @@ class CrashCallLog(PgCallLog):
 class Ids:
     """Child ids start high: the seed's (test process) are 'x_0001'... They are numbered by the ids
     already handed out in this log (crash and resume children alike), as a unique generator would:
-    the run commits before a crash (its outline and sections, stage 4 T3), so the recovering
+    the run commits before a crash (its outline and sections), so the recovering
     child must not hand out those ids again."""
 
     def __call__(self, prefix: str) -> str:

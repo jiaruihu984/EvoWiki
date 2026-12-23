@@ -8,18 +8,13 @@ from dataclasses import replace
 
 import pytest
 
+from evowiki.actions.ledger import REPLACED
 from evowiki.agent import durable
 from evowiki.agent.tools import ToolContext
-from evowiki.assistant.tools.actions import (
-    ASK_USE,
-    BLOCKS_CONFIRMED,
-    MATERIALS_UNREADABLE,
-    MODEL_UNAVAILABLE,
-    NO_BLOCKS_DRAFT,
-    REPLACED,
-    NewGoalArgs,
-    build_action_tools,
-)
+from evowiki.assistant.tools.actions.common import MATERIALS_UNREADABLE
+from evowiki.assistant.tools.actions.goal_tools import ASK_USE, MODEL_UNAVAILABLE, NewGoalArgs
+from evowiki.assistant.tools.actions.practice_tools import BLOCKS_CONFIRMED, NO_BLOCKS_DRAFT
+from evowiki.assistant.tools.actions.registry import build_action_tools
 from evowiki.bot.bot_schemas import ActionOut
 from evowiki.goals.intake import OUTLINE_PURPOSE
 from evowiki.runtime.llm_calls import CountingGateway
@@ -34,7 +29,7 @@ from tests.wikiapp.goal_script import auto_probe
 from tests.wikiapp.script import Script
 from tests.wikiapp.test_path_edits import NOW, Ids, seed_events
 
-pytestmark = pytest.mark.usefixtures("every_skill")   # tools called without a load (stage 3)
+pytestmark = pytest.mark.usefixtures("every_skill")   # tools called without a load
 
 GOAL = "我想养黑壳虾"
 BLOCKS = {"title": "黑壳虾", "framing": "先把它认清楚，再把它养活。",
@@ -64,6 +59,10 @@ def env(pool):
 REC = {"definition": "", "diagnose": True, "said": [], "said_level": ""}     # a block's part of the goal record
 
 
+# the same blocks as a plan that follows a material names its sections
+LINKED = {**BLOCKS, "blocks": [{**b, "sections": ["§S1", "§1"]} for b in BLOCKS["blocks"]]}
+
+
 def script(env, blocks=BLOCKS):
     env.scripts["s"].push(OUTLINE_PURPOSE, blocks)
 
@@ -81,7 +80,7 @@ def test_new_goal_proposes_the_blocks_as_a_draft_and_writes_nothing_else(env):
     before = env.state()
     res, row = propose(env)
     s = env.scripts["s"]
-    assert s.calls(OUTLINE_PURPOSE) == 1                     # one call (D08: no review call)
+    assert s.calls(OUTLINE_PURPOSE) == 1                     # one call (no review call)
     assert (row.kind, row.status, row.level) == ("goal_new", "proposed", "ask")
     # the exact shape the plugin reads
     assert row.content == {
@@ -127,7 +126,7 @@ def test_new_goal_proposes_the_blocks_as_a_draft_and_writes_nothing_else(env):
         assert s in res.content, s
     assert "自查改过分块" not in res.content           # no review: the lines name the card's blocks
     # the same card the plugin reloads from the row
-    from evowiki.assistant.tools.actions import items_of
+    from evowiki.assistant.tools.actions.common import items_of
     assert [i.level for i in items_of(row.content)] == ["基础", "基础", "核心"]
     after = env.state()                          # nothing in the wiki before the confirm
     assert after.maps == before.maps and after.drafts == before.drafts
@@ -269,7 +268,9 @@ def test_a_card_rename_keeps_the_rows_key_level_covers_and_said(env):
 def test_confirming_the_same_goal_while_it_is_being_learned_fails_the_row(env):
     """H4 (b) through the executor: the row fails with the refusal text."""
     from evowiki.runtime.llm_calls import CountingGateway
-    from evowiki.wikiapp.goal import GOAL_IN_PROGRESS, enter_region, stop_draft
+    from evowiki.wikiapp.goal.blocks import GOAL_IN_PROGRESS
+    from evowiki.wikiapp.goal.lifecycle import stop_draft
+    from evowiki.wikiapp.goal.planning import enter_region
     _, row = propose(env)
     done = env.ledger.approve("u1", row.action_id)
     assert done.status == "executed", done.detail
@@ -299,7 +300,7 @@ def _reader():
 
 def test_new_goal_from_a_material_to_learn_plans_blocks_from_its_table_of_contents(env):
     tools = {t.spec.name: t for t in build_action_tools(replace(env.deps, sources=_reader()))}
-    script(env)
+    script(env, LINKED)
     res = tools["new_goal"].run({"source_ids": ["s1"]}, CTX)
     assert res.error is None, res.content
     row = env.ledger.get("u1", res.action.action_id)
@@ -315,9 +316,8 @@ def test_new_goal_from_a_material_to_learn_plans_blocks_from_its_table_of_conten
 
 
 def test_materials_without_a_reader_are_refused_with_no_call_and_no_row(env):
-    """The blocks (and 读懂这篇's units, reading-mode spec §3.1) are planned from the materials'
-    sections in this turn: no reader, no plan — never a plain row left to the executor (spec
-    2026-10-28 §2.8: no fallback to the old route)."""
+    """The blocks (and 读懂这篇's units) are planned from the materials'
+    sections in this turn: no reader, no plan — never a plain row left to the executor (no fallback to the old route)."""
     for args in ({"goal": "帮我读懂这篇", "source_ids": ["s2"]},
                  {"goal": "注意力", "source_ids": ["s2"], "use": "understand"},
                  {"goal": "学黑壳虾", "source_ids": ["s2"], "use": "follow"}):
@@ -326,7 +326,7 @@ def test_materials_without_a_reader_are_refused_with_no_call_and_no_row(env):
     assert env.scripts["s"].calls() == 0 and env.rows() == []
 
 
-# --- how the goal uses its materials (stage 3, spec 2026-10-28 §2.5) --------------------------
+# --- how the goal uses its materials --------------------------
 
 def _paper_reader():
     titles = ("摘要", "1 引言", "2 方法", "参考文献")
@@ -359,7 +359,7 @@ def test_a_default_use_is_said_in_the_reply_so_he_can_change_it(env):
     row = env.ledger.get("u1", res.action.action_id)
     assert (row.content["use"], row.content["use_default"]) == ("reference", True)
     assert "这本书我先当参考，你想按它的顺序学可以说" in res.content
-    script(env)
+    script(env, LINKED)
     res = _tools(env, _reader())["new_goal"].run(
         {"goal": GOAL, "source_ids": ["s1"], "use": "follow"}, CTX)       # he said: follow it
     row = env.ledger.get("u1", res.action.action_id)
@@ -371,7 +371,7 @@ def test_one_paper_and_no_words_asks_first_with_no_call_and_no_row(env):
     res = _tools(env, _paper_reader())["new_goal"].run({"source_ids": ["s2"]}, CTX)
     assert res.error is not None and ASK_USE in res.content
     assert env.scripts["s"].calls() == 0 and env.rows() == []
-    script(env)
+    script(env, LINKED)
     out = _tools(env, _paper_reader())["new_goal"].run(
         {"source_ids": ["s2"], "use": "follow"}, CTX)          # his answer (understand: test_reading_entry)
     assert out.error is None and env.ledger.get(
@@ -501,7 +501,7 @@ def test_new_goal_passes_the_web_notes_to_the_blocks_call_fenced(env):
 def test_a_bad_level_from_the_blocks_call_is_refused_and_writes_nothing(env):
     bad = {**BLOCKS, "blocks": [{**BLOCKS["blocks"][0], "level": "很重要"}]}
     s = env.scripts["s"]
-    for _ in range(3):                                         # the gateway's parse retries too
+    for _ in range(4):                                         # every submission of the loop
         s.push(OUTLINE_PURPOSE, bad)
     res = env.run("new_goal", goal=GOAL)
     assert res.error is not None and "请切换模型重试" in res.content
@@ -576,7 +576,7 @@ def test_a_first_turn_leads_with_the_blocks_framing_then_the_card_then_the_tail(
     framing + caveat (the tool result's `lead`) → the action card → the model's tail (main line,
     where to start, the question), worded from the tool result, which says the lead was said."""
     from evowiki.assistant.contracts import MessageIn
-    from evowiki.assistant.loop import run_turn
+    from evowiki.assistant.loop.runner import run_turn
     from tests.assistant.test_action_tools import INFO
     script(env)
     prov, deps = first_turn(tmp_path, env)
@@ -604,7 +604,7 @@ def test_a_replayed_first_turn_leads_once_with_the_same_card_at(tmp_path, env):
     once before the card, and logs the same answer and card_at."""
     from evowiki.agent import durable
     from evowiki.assistant.contracts import MessageIn
-    from evowiki.assistant.loop import run_turn
+    from evowiki.assistant.loop.runner import run_turn
     from evowiki.conversation.session import fold
     from tests.assistant.test_action_tools import INFO
     script(env)
@@ -626,7 +626,7 @@ def test_a_replayed_first_turn_leads_once_with_the_same_card_at(tmp_path, env):
 
 def test_card_at_is_none_without_a_lead_or_text_before_the_card(tmp_path, env):
     from evowiki.assistant.contracts import MessageIn
-    from evowiki.assistant.loop import run_turn
+    from evowiki.assistant.loop.runner import run_turn
     from evowiki.conversation.session import fold
     from tests.assistant.test_action_tools import INFO
     script(env, blocks={**BLOCKS, "framing": "", "caveat": ""})
@@ -656,12 +656,13 @@ def learn_turn(tmp_path, env, *, durable_deps=False):
 
 
 def test_a_learn_goal_message_makes_the_blocks_card_with_no_routing_call(tmp_path, env):
-    """The bug (user, 2026-10-24): 开始 sent free text and the model lectured instead of calling
+    """The bug (user): 开始 sent free text and the model lectured instead of calling
     new_goal. A learn_goal message runs new_goal with the form's goal / background before any
     model call; the one model call is the tail (tool_choice="none"), told the tool's result in
     its user message; the lead streams before the card; card_at is the lead's length."""
     from evowiki.assistant.contracts import MessageIn
-    from evowiki.assistant.loop import LEARN_GOAL_HEAD, PROMPT_VERSION, run_turn
+    from evowiki.assistant.loop.prompts import LEARN_GOAL_HEAD, PROMPT_VERSION
+    from evowiki.assistant.loop.runner import run_turn
     from evowiki.conversation.session import fold, session_out
     from tests.assistant.test_action_tools import INFO
     script(env)
@@ -672,7 +673,7 @@ def test_a_learn_goal_message_makes_the_blocks_card_with_no_routing_call(tmp_pat
     assert ev[0].text == LEAD and ev[2].text == "\n\n" + TAIL
     assert len(prov.chat_calls) == 1                        # no routing call: only the tail
     tail = prov.chat_calls[0]
-    # stage 3: the base version + the Skills the system carries (plan-goal preloaded)
+    # the base version + the Skills the system carries (plan-goal preloaded)
     assert tail.tool_choice == "none" and tail.prompt_version.startswith(PROMPT_VERSION + "+core")
     assert "+plan-goal@" in tail.prompt_version
     assert {m.role for m in tail.messages} == {"user"}      # no synthetic tool-call history
@@ -701,7 +702,7 @@ def test_a_replayed_learn_goal_turn_emits_the_card_once(tmp_path, env):
     """The same learn_goal turn run again in the same workflow: the new_goal step is recorded (the
     ledger finds its row: no second blocks call), the same events, one card, the same card_at."""
     from evowiki.assistant.contracts import MessageIn
-    from evowiki.assistant.loop import run_turn
+    from evowiki.assistant.loop.runner import run_turn
     from evowiki.conversation.session import fold
     from tests.assistant.test_action_tools import INFO
     script(env)
@@ -721,10 +722,10 @@ def test_a_replayed_learn_goal_turn_emits_the_card_once(tmp_path, env):
 
 def test_a_refused_learn_goal_fails_closed_with_the_refusal_and_no_model_call(tmp_path, env):
     from evowiki.assistant.contracts import MessageIn
-    from evowiki.assistant.loop import run_turn
+    from evowiki.assistant.loop.runner import run_turn
     from tests.assistant.test_action_tools import INFO
     bad = {**BLOCKS, "blocks": [{**BLOCKS["blocks"][0], "level": "很重要"}]}
-    for _ in range(3):                                         # the gateway's parse retries too
+    for _ in range(4):                                         # every submission of the loop
         env.scripts["s"].push(OUTLINE_PURPOSE, bad)
     prov, deps = learn_turn(tmp_path, env)
     ev = list(run_turn(deps, INFO, MessageIn(**LEARN)))
@@ -739,7 +740,8 @@ def test_a_refused_learn_goal_fails_closed_with_the_refusal_and_no_model_call(tm
 
 def test_a_learn_goal_turn_without_the_new_goal_tool_is_refused(tmp_path, env):
     from evowiki.assistant.contracts import MessageIn
-    from evowiki.assistant.loop import NO_GOAL_TOOL, run_turn
+    from evowiki.assistant.loop.prompts import NO_GOAL_TOOL
+    from evowiki.assistant.loop.runner import run_turn
     from tests.assistant.test_action_tools import INFO, chat_turns, turn_deps
     prov = chat_turns()
     deps = turn_deps(tmp_path, env, prov, [t for n, t in env.tools.items() if n != "new_goal"])
@@ -762,11 +764,11 @@ def test_message_in_learn_goal_shape():
 
 
 def test_goal_and_background_have_no_caps_of_their_own():
-    """D28: the form took a 2,500-char background and MessageIn refused it at 2,000 (and new_goal
+    """the form took a 2,500-char background and MessageIn refused it at 2,000 (and new_goal
     had other caps again). One contract: the goal and background are parts of the message, whose
     one limit is `text`'s (the form holds 开始 back at the same number)."""
     from evowiki.assistant.contracts import MessageIn
-    from evowiki.assistant.tools.actions import NewGoalArgs
+    from evowiki.assistant.tools.actions.goal_tools import NewGoalArgs
     goal, bg = "目" * 1200, "长" * 2500
     assert MessageIn(text="x", intent="learn_goal", goal=goal).goal == goal
     assert NewGoalArgs(goal=goal, words=[bg]).words == [bg]
@@ -804,9 +806,10 @@ def test_a_card_edit_keeps_what_the_model_wrote_as_the_blocks_definition():
 
 
 def test_goal_plan_failure_is_localized_and_coded_without_rewriting_history(env, monkeypatch):
-    from evowiki.assistant.tools.actions import Refused, _plan_blocks
+    from evowiki.assistant.tools.actions import goal_tools as goal_module
+    from evowiki.assistant.tools.actions.common import Refused
+    from evowiki.assistant.tools.actions.goal_tools import _plan_blocks
     from evowiki.contracts.intake import IntakeError
-    from evowiki.wikiapp import goal as goal_module
 
     def refuse(*args, **kwargs):
         raise IntakeError("private provider diagnostic")

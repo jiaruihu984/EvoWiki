@@ -126,7 +126,7 @@ class Command implements fc.AsyncCommand<Model, Real> {
         break;
       case "restore": {
         const sid = `restored${++m.sequence}`;
-        const out: SessionOut = { session_id: sid, page_id: null, messages: [], decisions: [], proposals: [], actions: [], gone_sources: [], recap: null };
+        const out: SessionOut = { session_id: sid, page_id: null, messages: [], decisions: [], proposals: [], actions: [], gone_sources: [], visuals: [], recap: null };
         r.api.sessionOuts.set(sid, out);
         expect(await r.ctl.resume(sid)).toBe("ok");
         m.convs.set(m.current, empty());

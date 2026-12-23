@@ -3,7 +3,7 @@
  * page through followPage (the same GET and note update as a click in the catalog, without opening a note). main.ts
  * only wires the workspace events and reads the note's frontmatter; the decision is here.
  */
-import type { WikiState } from "./state";
+import { exclusiveBusy, type WikiState } from "./state";
 
 /** The active note as main.ts sees it: its path and its frontmatter `evowiki_page_id` (null when it has none). */
 export interface ActiveNote { path: string; pageId: string | null }
@@ -27,7 +27,7 @@ export function isWikiNote(note: ActiveNote | null, folder: string): note is Act
  */
 export function pageToFollow(note: ActiveNote | null, folder: string, s: WikiState): string | null {
   if (!isWikiNote(note, folder)) return null;
-  if (s.demo || s.busy !== null) return null;
+  if (s.demo || exclusiveBusy(s)) return null;
   const p = s.page;
   const shown = p.kind === "none" ? null : p.kind === "open" ? p.page.page_id : p.pageId;
   return shown === note.pageId ? null : note.pageId;

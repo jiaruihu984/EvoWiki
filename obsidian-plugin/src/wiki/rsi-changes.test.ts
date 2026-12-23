@@ -84,7 +84,7 @@ describe("rsiCard", () => {
     expect(rsiCard(change("B", "rejected"))).toMatchObject({ state: "declined", undoable: false });
   });
 
-  it("「N 页将在打开时更新」 only for a ledger rule (track G) with pages still waiting; a track B change keeps it out (redesign)", () => {
+  it("「N 页将在打开时更新」 only for a ledger rule with pages still waiting; a track B change keeps it out (redesign)", () => {
     expect(rsiCard(change("G", "personal_accepted", { pages_waiting: 4 }))?.waiting).toBe("4 页将在打开时更新");
     expect(rsiCard(change("G", "rolled_back", { pages_waiting: 1 }))?.waiting).toBe("1 页将在打开时更新");
     expect(rsiCard(change("G", "personal_accepted"))?.waiting).toBeNull();

@@ -1,4 +1,4 @@
-"""What a diff adds, and text about one case. The sentences are the real ones of the 2026-11-04 audit."""
+"""What a diff adds, and text about one case. The sentences are the real ones of the audit."""
 
 from evowiki.harness.diff import KeyOp, PackDiff
 from evowiki.harness.leak import CaseWords, added_only, added_text, leaks

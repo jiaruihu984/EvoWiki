@@ -1,4 +1,4 @@
-"""The graders added 2026-11-05, each run on the real bad output it exists for (and on a good one), and
+"""The graders added, each run on the real bad output it exists for (and on a good one), and
 the case files: every grader named exists, every case loads."""
 
 from tests.llm_cases.evalset import graders, spec
@@ -35,14 +35,6 @@ def test_draft_landing_on_another_page_fails():
     other = {"p2": {"title": "鱼缸"}}
     assert not graders.only_pages_changed(rec(pages=other), pages=("连通分量",)).ok
     assert graders.only_pages_changed(rec(pages={"p3": {"title": "连通分量"}}), pages=("连通分量",)).ok
-
-
-def test_one_of_two_things_dropped_fails():
-    one = [{"name": "remember_preference", "ok": True}]
-    both = one + [{"name": "remember_about_me", "ok": True}]
-    names = ("remember_preference", "remember_about_me")
-    assert not graders.tools_called_all(rec(tools=one), names=names).ok
-    assert graders.tools_called_all(rec(tools=both), names=names).ok
 
 
 def test_memory_in_force_is_read_from_the_database_rows():

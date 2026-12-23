@@ -1,4 +1,4 @@
-"""A later run that keeps the sections (`ImportJob.keep_sections`, D21): a chat attachment put to
+"""A later run that keeps the sections (`ImportJob.keep_sections`): a chat attachment put to
 a learning use is not re-cut. Section ids, the user's toc edits and the links to the sections
 stay; the run adds what the full mode needs (chunks, vectors, glossary, summaries, pages read)."""
 

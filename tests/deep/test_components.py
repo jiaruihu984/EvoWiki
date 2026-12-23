@@ -222,7 +222,7 @@ def test_refine_places_a_configurable_component_with_its_config(env):
     assert titles == ["二分查找", "复制 DNA"]
     for a in svc.assets.rows.values():
         assert CONFIG_ELEMENT_ID in a.html and a.meta.section_id == "s2"
-    assert "steps-two" in record(env, pid).page.texts["s2"].body
+        assert f"```evoui\nasset: {a.meta.asset_id}\nkind: html\n" in record(env, pid).page.texts["s2"].body
 
 
 @pytest.fixture

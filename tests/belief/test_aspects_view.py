@@ -14,7 +14,6 @@ from evowiki.belief.aspects import (
     Observe,
     RetireNote,
     note_id,
-    render_note,
 )
 from evowiki.belief.theta import ThetaInfer
 from evowiki.goals.contracts import Aspect, Band, KView, Observation
@@ -64,22 +63,6 @@ def test_notes_cite_evidence_have_stable_ids_and_never_touch_numbers():
         k.apply(AddNote(event_id="n3", ts=T0, cell="z.notation", text="x", evidence_ref="e"))
 
 
-def test_render_note_format():
-    k = base()
-    k.apply(AddNote(event_id="n1", ts=T0, cell="z.term", text="把 σ 当成方差", evidence_ref="ev7"))
-    out = render_note(k.notes("z"))
-    nid = note_id("n1")
-    assert out == f"- 把 σ 当成方差 <!--{nid}-->[^1]\n\n[^1]: z.term · ev7\n"
-    assert render_note(()) == ""
-
-
-def test_concept_summary_counts_bands():
-    k = base()
-    k.apply(Observe(event_id="o", ts=T0, observation=Observation(
-        cell="z.term", polarity="+", strength=1.0, kind="quiz", evidence_ref="e")))
-    s = k.concept_summary("z", T0)
-    assert s.bands[Band.LIKELY] == 1 and s.bands[Band.NONE] == 2 and s.bands[Band.GAP] == 0
-    assert s.mean_m == pytest.approx((1.6 / 3 + 0.3 + 0.3) / 3)
 
 
 def test_view_implements_kview():
@@ -111,8 +94,6 @@ def test_naive_as_of_is_rejected():
         AspectKView(k, naive)
     with pytest.raises(ValueError, match="timezone-aware"):
         k.belief("z.term", naive)
-    with pytest.raises(ValueError, match="timezone-aware"):
-        k.concept_summary("z", naive)
 
 
 def test_note_id_collision_is_rejected_fail_closed(monkeypatch):

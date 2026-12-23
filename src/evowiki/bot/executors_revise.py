@@ -1,4 +1,4 @@
-"""`page_revise` executor (materials phase 6, spec 2026-10-20 §7 D): a whole-page draft from
+"""`page_revise` executor: a whole-page draft from
 materials that the learner confirms or rejects as a whole (nothing to pick: the draft follows the
 materials, with a ⟦和资料不同：…⟧ line where the writer thinks a material is wrong).
 
@@ -23,7 +23,7 @@ from evowiki.actions.ledger import ActionRefused, ActionRow, AlreadyExecuted, No
 from evowiki.deep.store import AssetStore
 from evowiki.store import bot as store
 from evowiki.wikiapp.events import PageRecord, PageSaved, UsageAdded, UsageRecord, WikiEvent
-from evowiki.wikiapp.page_version import page_fingerprint
+from evowiki.wikiapp.page_version import page_fingerprint, revision_mismatch, same_page
 from evowiki.wikiapp.refine_apply import current_sources, make_assets, validate_sources
 from evowiki.wikiapp.repo import Commit, Repo, WikiConflict
 from evowiki.wikiapp.revise import (
@@ -42,6 +42,7 @@ WRITING = "草稿仍在生成中"
 FAILED = "该草稿未能生成"
 USER_NOTE = "这是你的个人笔记，EvoWiki 不会修改"
 PAGE_GONE = "该页面已不存在"
+SECTION_LOCKED = "目标段落已固定，请先取消固定再应用"
 NO_ASSETS = "缺少交互资源库，无法提交包含交互的草稿"
 NO_CHECK = "草稿中的交互未通过渲染检查，页面未修改"
 CONFLICT = "该页面正被其他流程修改，本次未修改，请重试"
@@ -108,12 +109,24 @@ class PageReviseExecutor:
         for attempt in range(1, COMMIT_TRIES + 1):
             snap = self._repo.load(user_id)
             rec = snap.state.pages.get(rd.page_id)
-            if rec is None:
+            trashed = rd.page_id in snap.state.trashed_pages
+            if rec is None or trashed:
                 raise ActionRefused(PAGE_GONE)
             if rec.page is None:
                 raise ActionRefused(USER_NOTE, public_message="EvoWiki does not modify your own notes.", code="user_note_readonly")
-            version = page_fingerprint(rec)
-            if version != action.page_version or version != rd.base_version:
+            mismatch = revision_mismatch(
+                rec,
+                base_version=rd.base_version,
+                page_version=action.page_version,
+                scope=rd.scope,
+                section_versions=rd.section_versions,
+                trashed=trashed,
+            )
+            if mismatch == "gone":
+                raise ActionRefused(PAGE_GONE)
+            if mismatch == "locked":
+                raise ActionRefused(SECTION_LOCKED, code="section_locked")
+            if mismatch is not None:
                 raise ActionRefused("", stale=True)
             sources = current_sources(self._repo, user_id, page_sources_of(rd.sources))
             try:
@@ -122,8 +135,10 @@ class PageReviseExecutor:
                     if set(rd.scope) != {s.section_id for s in draft.sections}:
                         raise ValueError("scoped revision changes another section")
                     revised = written_record(rec, draft, stored, now=now, job_id=job_id, model="",
-                                             kind="rewrite", sources=sources,
+                                             kind="revise", sources=sources,
                                              cite_issues=rd.cite_issues)
+                    if not revised.changed:
+                        raise ActionRefused(SECTION_LOCKED, code="section_locked")
                 else:
                     revised = revised_record(rec, draft, stored, now=now, job_id=job_id, model="",
                                              rebuild=rd.rebuild, sources=sources,
@@ -149,7 +164,12 @@ class PageReviseExecutor:
                 if attempt == COMMIT_TRIES:
                     break
                 continue
+            block_id = (draft.blocks[0].block_id if draft.blocks else
+                        draft.interactives[0].interactive_id if draft.interactives else
+                        draft.images[0].image_id if draft.images else
+                        stored[0].meta.interactive_id if stored else None)
             return {"page_id": rec.page_id, "sections": [s.section_id for s in draft.sections],
+                    **({"block_id": block_id} if block_id else {}),
                     "assets": [a.meta.asset_id for a in stored],
                     "wiki_event_ids": [e.event_id for e in events]}
         raise ActionRefused(CONFLICT)
@@ -172,9 +192,9 @@ class PageReviseExecutor:
         for attempt in range(1, COMMIT_TRIES + 1):
             snap = self._repo.load(user_id)
             rec = snap.state.pages.get(prev.page_id)
-            if rec is None:
+            if rec is None or prev.page_id in snap.state.trashed_pages:
                 raise ActionRefused(PAGE_GONE)
-            if page_fingerprint(rec) != data["after_version"]:
+            if not same_page(rec, data["after_version"]):
                 raise ActionRefused(UNDO_STALE)
             # the page's content goes back, with the materials and citation check it came from;
             # what moved beside it since (check answers, done, folder) stays as it is now

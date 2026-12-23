@@ -2,7 +2,7 @@
 its Gate waits in /wiki/bot/actions with its 改动对比; approve applies it exactly once (the ledger's
 effect commits with the RSI write), a second approve is a no-op, a cycle holding the lock answers
 409 and leaves the row to approve again; reject closes it; a θ that moved since the proposal fails
-it with a reason. Real Postgres, no LLM (track A is a statistical fit; no gateway)."""
+it with a reason. Real Postgres, no LLM (is a statistical fit; no gateway)."""
 
 import pytest
 
@@ -161,6 +161,11 @@ def test_a_theta_that_moved_since_the_proposal_fails_with_a_reason(services, cli
     assert _a_versions(services) == n
     (row,) = [c for c in changes(client) if c.patch_id == pid]
     assert row.status == "gate_failed" and "还有几项也调了" in row.summary
+    # Duplicate/repeat approval after stale failure is refused cleanly without applying old params.
+    again = client.post(f"/wiki/bot/actions/{act['action_id']}/approve",
+                        json={"expected_hash": act["content_hash"]}, headers=H("u1"))
+    assert again.status_code == 409
+    assert _a_versions(services) == n
 
 
 def test_auto_undo_applies_at_once_as_before(services, client):

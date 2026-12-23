@@ -1,5 +1,5 @@
 /**
- * The pages that have a note in the wiki folder (Task 13): the reconcile pass looks at these pages (controller
+ * The pages that have a note in the wiki folder: the reconcile pass looks at these pages (controller
  * reconcileFiles), and the one-time migration of the old file names 「X（i-n）.md」 (the plugin's 「X（i/n）」 title with
  * `/` made `-`, flat in the Wiki folder) looks at those among them. Read-only here; the move itself is sync.ts's.
  */
@@ -8,7 +8,7 @@ import { entryString } from "./frontmatter";
 import { FM_KEYS, parseWikiFile, STATUS_WRITING } from "./format";
 import { isLegacyPositionName } from "./placement";
 
-export interface LegacyScanVault {
+interface LegacyScanVault {
   listMarkdown(folder: string): string[];
   read(path: string): Promise<string>;
 }

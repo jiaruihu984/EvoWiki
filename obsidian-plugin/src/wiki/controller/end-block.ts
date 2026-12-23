@@ -17,7 +17,7 @@ import type { Reads } from "./reads";
 import type { HandEditOut, StepOut } from "../schema";
 
 /** The page actions and the learning path this block drives (the facade wires them). */
-export interface EndBlockHooks {
+interface EndBlockHooks {
   done(): Promise<void>;
   /** Does what a server step says (learn.ts followStep). */
   followStep(step: StepOut): Promise<void>;

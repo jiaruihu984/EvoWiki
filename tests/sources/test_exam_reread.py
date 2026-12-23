@@ -1,5 +1,4 @@
-"""Pages the exam model could not trust are re-read by a model that can see (materials phase 5
-F, after the live MathDoc run): candidate pages, Claude's re-read stored and patched into the
+"""Pages the exam model could not trust are re-read by a model that can see (after the live MathDoc run): candidate pages, Claude's re-read stored and patched into the
 sections, only the changed batches extracted again, however many pages (no cost quote). Real
 Postgres, fake page readers, a
 scripted JsonLLM: no model is ever called."""
@@ -9,7 +8,7 @@ from datetime import UTC, datetime
 import pytest
 
 from evowiki.agent import durable
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.retrieval.embed import HashingEmbedder
 from evowiki.sources import exam_store, store
 from evowiki.sources.exam import ExamPlan, RawItem
@@ -283,3 +282,32 @@ def test_the_exam_re_read_uses_the_printed_only_reader(env):
     box["llm"] = FakeLLM(_q(1), _q(2, code="illegible"), _q(3), _q(2, read="看图读清楚了"))
     run(deps)
     assert plain.calls == [] and plain.variant is not None and plain.variant.calls == [2]
+
+
+@pytest.mark.parametrize("phase", ["extract", "reread"])
+def test_exam_revoked_during_batch_or_page_read(env, phase):
+    pool, deps, box, claude, _ = env
+    before = reads(pool)
+
+    def revoke():
+        with pool.connection() as conn:
+            use_id = store.uses_of(conn, "u1", "s1")[0]["use_id"]
+            assert store.delete_use(conn, "u1", use_id)
+
+    class RevokingLLM(FakeLLM):
+        def __call__(self, *args, **kwargs):
+            answer = super().__call__(*args, **kwargs)
+            if phase == "extract":
+                revoke()
+            return answer
+
+    def answer(page):
+        revoke()
+        return _claude(page)
+
+    claude.answer = answer
+    box["llm"] = llm = RevokingLLM(_q(1), _q(2, code="illegible"), _q(3))
+    assert run(deps) == {"state": "skipped"}
+    assert len(llm.calls) == (1 if phase == "extract" else 3)
+    assert claude.calls == ([] if phase == "extract" else [2])
+    assert reads(pool) == before and not items(pool)

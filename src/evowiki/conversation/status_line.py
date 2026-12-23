@@ -9,6 +9,7 @@ generic line (「正在读取页面」), never the raw id. Every built-in assist
 (`tests/assistant/test_status_line.py` keeps `LINES` equal to contracts/tool_names.py's assistant
 tools); anything else (a forged tool, the forge's own tools, an unknown name) says `FALLBACK`."""
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -18,6 +19,8 @@ from evowiki.i18n import tr
 
 FALLBACK = "正在处理…"
 ARG_CHARS = 24                       # a query / title shown in the line is cut to this many characters
+_CALL_TOOL = "call_tool"
+_META_TOOLS = frozenset({"call_tool", "load_skill", "read_ref"})
 
 
 @dataclass(frozen=True)
@@ -145,8 +148,6 @@ LINES: Mapping[str, Callable[[Mapping[str, Any], StatusNames], str]] = {
     "why": _const("正在查询这条提醒的原因"),
     "read_activity": _const("正在查看 Bot 近期记录"),
     "read_usage": _const("正在查看用量"),
-    "read_rules": _const("正在查看讲解规则"),
-    "read_memory_conflicts": _const("正在查看待确认记忆"),
     "list_sources": _const("正在查看资料"),
     "read_source": _read_source,
     "search_source": _search_source,
@@ -157,11 +158,13 @@ LINES: Mapping[str, Callable[[Mapping[str, Any], StatusNames], str]] = {
     "fetch_url": _fetch_url,
     "run_python": _const("正在运行代码"),
     # drafts and actions (the card that follows asks or says what was done)
+    "read_memory": _const("正在查看记忆"),
+    "remember": _const("正在记入记忆"),
+    "show_visual": _const("正在生成交互图示"),
     "propose_page_edit": _const("正在生成页面修改草稿"),
     "illustrate_section": _with_page("正在为{}生成配图草稿", "正在生成配图草稿"),
     "forget_memory": _const("正在查找待删除对话"),
     "cancel_card": _const("正在取消这张卡片"),
-    "forget_about_me": _const("正在准备删除档案条目"),
     "split_page": _with_page("正在准备拆分{}", "正在准备拆分页面"),
     "merge_pages": _with_title("正在准备合并成一页{}", "正在准备合并页面"),
     "add_practice": _with_page("正在准备为{}添加练习", "正在准备添加练习"),
@@ -184,17 +187,14 @@ LINES: Mapping[str, Callable[[Mapping[str, Any], StatusNames], str]] = {
     "drop_card": _const("正在准备删除复习卡"),
     "postpone_reviews": _const("正在准备延后复习"),
     "restyle_pages": _const("正在准备重写旧页面"),
-    "remember_preference": _const("正在保存偏好"),
-    "resolve_memory_conflict": _const("正在处理待确认记忆"),
     "report_problem": _const("正在记录该问题"),
-    "remember_about_me": _const("正在记入档案"),
     "bot_settings": _const("正在准备修改 Bot 设置"),
     "mark_source_use": _const("正在标记资料用途"),
     "set_exemplar": _with_page("正在准备将{}设为样板页", "正在准备设置样板页", "page_id"),
     "undo": _const("正在撤销操作"),
     "add_source": _with_title("正在收录资料{}", "正在收录资料"),
     "revise_page": _with_page("正在准备对照资料改写{}", "正在准备对照资料改写页面", "page_id"),
-    # stage 3: load_skill / read_ref / offer are never shown (tool_rows.HIDDEN_ROWS); the lines
+    # load_skill / read_ref / offer are never shown (tool_rows.HIDDEN_ROWS); the lines
     # exist so every tool has one
     "load_skill": _const("正在想怎么做"),
     "read_ref": _const("正在想怎么做"),
@@ -250,9 +250,6 @@ EN_OPERATIONS = {'search_wiki': ('Searching your Wiki', 'Searched your Wiki'),
  'why': ('Checking this reminder', 'Checked this reminder'),
  'read_activity': ('Checking recent assistant activity', 'Checked recent assistant activity'),
  'read_usage': ('Checking usage', 'Checked usage'),
- 'read_rules': ('Reading your teaching rules', 'Read your teaching rules'),
- 'read_memory_conflicts': ('Reading memories awaiting confirmation',
-                           'Read memories awaiting confirmation'),
  'list_sources': ('Reading your materials', 'Read your materials'),
  'read_source': ('Reading material', 'Read material'),
  'search_source': ('Searching material', 'Searched material'),
@@ -261,11 +258,13 @@ EN_OPERATIONS = {'search_wiki': ('Searching your Wiki', 'Searched your Wiki'),
  'web_search': ('Searching the web', 'Searched the web'),
  'fetch_url': ('Opening a web page', 'Opened the web page'),
  'run_python': ('Running code', 'Ran code'),
+ 'read_memory': ('Reading memory', 'Read memory'),
+ 'remember': ('Saving to memory', 'Saved to memory'),
+ 'show_visual': ('Preparing a visual', 'Prepared a visual'),
  'propose_page_edit': ('Writing a draft', 'Wrote a draft'),
  'illustrate_section': ('Preparing a visual draft', 'Prepared a visual draft'),
  'forget_memory': ('Finding content to forget', 'Found content to forget'),
  'cancel_card': ('Canceling this card', 'Canceled this card'),
- 'forget_about_me': ('Preparing to remove a background entry', 'Prepared background removal'),
  'split_page': ('Preparing to split a page', 'Prepared a page split'),
  'merge_pages': ('Preparing to merge pages', 'Prepared a page merge'),
  'add_practice': ('Preparing practice', 'Prepared practice'),
@@ -288,11 +287,7 @@ EN_OPERATIONS = {'search_wiki': ('Searching your Wiki', 'Searched your Wiki'),
  'drop_card': ('Preparing to delete a review card', 'Prepared review card deletion'),
  'postpone_reviews': ('Preparing to postpone reviews', 'Prepared to postpone reviews'),
  'restyle_pages': ('Preparing to rewrite pages with new rules', 'Prepared page rewrites'),
- 'remember_preference': ('Recording your preference', 'Recorded your preference'),
- 'resolve_memory_conflict': ('Resolving memories awaiting confirmation',
-                             'Resolved memories awaiting confirmation'),
  'report_problem': ('Recording this problem', 'Recorded this problem'),
- 'remember_about_me': ('Recording your background', 'Recorded your background'),
  'bot_settings': ('Preparing assistant settings', 'Prepared assistant settings'),
  'mark_source_use': ('Recording how to use this material', 'Recorded material use'),
  'set_exemplar': ('Preparing an example page', 'Prepared an example page'),
@@ -309,29 +304,76 @@ EN_OPERATIONS = {'search_wiki': ('Searching your Wiki', 'Searched your Wiki'),
  'skip_diagnosis': ('Ending the initial assessment', 'Ended the initial assessment'),
  'edit_path_blocks': ('Editing the learning path', 'Edited the learning path')}
 
+def _decode_inner_args(value: Any) -> Mapping[str, Any] | None:
+    """Decode `call_tool`'s inner `arguments` / `args` payload when it is a dict or JSON object."""
+    if isinstance(value, Mapping):
+        return value
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return None
+        return parsed if isinstance(parsed, Mapping) else None
+    return None
+
+
+def unwrap_call_tool(args: Any) -> tuple[str | None, Mapping[str, Any]]:
+    """Extract `(target_name, inner_args)` from a `call_tool` payload without raising.
+
+    Returns `(None, {})` for missing/empty names or recursive meta-tools (`call_tool`,
+    `load_skill`, `read_ref`). When the target name is valid but inner `arguments`/`args` failed
+    to parse, still returns `(target_name, {})` so status and error rows attribute to the target."""
+    if not isinstance(args, Mapping):
+        return None, {}
+    raw_name = args.get("name") if args.get("name") is not None else args.get("tool")
+    if not isinstance(raw_name, str):
+        return None, {}
+    target = raw_name.strip()
+    if not target or target in _META_TOOLS:
+        return None, {}
+    inner: Mapping[str, Any] | None = None
+    if args.get("arguments") is not None:
+        inner = _decode_inner_args(args["arguments"])
+    if inner is None and args.get("args") is not None:
+        inner = _decode_inner_args(args["args"])
+    return target, inner if inner is not None else {}
+
+
 def english_operation(name: str, args: Mapping[str, Any], names: StatusNames,
                       *, done: bool = False) -> str:
+    safe_args = args if isinstance(args, Mapping) else {}
+    if name == _CALL_TOOL:
+        target, inner = unwrap_call_tool(safe_args)
+        if target is not None:
+            name, safe_args = target, inner
     pair = EN_OPERATIONS.get(name, ("Working…", "Completed"))
     text = tr(pair[1 if done else 0], lang=names.language)
-    if name == "pause_goal" and args.get("paused") is False:
+    if name == "pause_goal" and safe_args.get("paused") is False:
         text = "Prepared to resume a goal" if done else "Preparing to resume a goal"
-    title = _page(args, names, "page" if "page" in args else "page_id")
     if name in ("read_source", "search_source"):
-        title = _source(args, names)
+        title = _source(safe_args, names)
+    elif name == "read_page" or "page" in safe_args or "page_id" in safe_args:
+        title = _page(safe_args, names, "page" if "page" in safe_args else "page_id")
+    else:
+        title = ""
     if not title and name in ("write_page", "merge_pages", "add_source", "cheat_sheet"):
-        title = _clip(args.get("title"))
+        title = _clip(safe_args.get("title"))
     if title:
         text += f": {title}"
     if name in ("search_wiki", "search_source", "search_memory", "web_search"):
-        query = _clip(args.get("query"))
+        query = _clip(safe_args.get("query"))
         if query:
             text += f" — {query}"
     if name == "read_page":
-        section = names.sections.get(args.get("section_id"))
+        sec = safe_args.get("section_id")
+        section = names.sections.get(sec) if isinstance(sec, str) else None
         if section is not None:
             text += f", section {section}"
-    if name == "read_source" and isinstance(args.get("page_from"), int):
-        a, b = args["page_from"], args.get("page_to")
+    if name == "read_source" and isinstance(safe_args.get("page_from"), int):
+        a, b = safe_args["page_from"], safe_args.get("page_to")
         text += f", pages {a}–{b}" if isinstance(b, int) and b > a else f", page {a}"
     return text
 
@@ -339,12 +381,17 @@ def english_operation(name: str, args: Mapping[str, Any], names: StatusNames,
 def status_line(name: str, args: Mapping[str, Any], names: StatusNames) -> str:
     """The line for a tool call that is starting. Never raises: arguments of any shape give at
     worst the tool's plain line, an unknown tool `FALLBACK`."""
+    safe_args = args if isinstance(args, Mapping) else {}
+    if name == _CALL_TOOL:
+        target, inner = unwrap_call_tool(safe_args)
+        if target is not None:
+            name, safe_args = target, inner
     if names.language == "en":
-        return english_operation(name, args if isinstance(args, Mapping) else {}, names)
+        return english_operation(name, safe_args, names)
     line = LINES.get(name)
     if line is None:
         return FALLBACK
     try:
-        return line(args if isinstance(args, Mapping) else {}, names) or FALLBACK
+        return line(safe_args, names) or FALLBACK
     except Exception:  # noqa: BLE001 - a status line never fails a turn
         return FALLBACK

@@ -1,5 +1,4 @@
-"""On-demand decomposition stage 2 (the product specification
-§2.7, §6 第 2 阶段): the path model may merge two points into one page and titles it itself; a
+"""On-demand decomposition stage 2 (第 2 阶段): the path model may merge two points into one page and titles it itself; a
 page's targets are what it teaches (its K cells and checks), its other concepts are only
 mentioned; each check is evidence for its own cell only. Scripted LLM only."""
 

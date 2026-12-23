@@ -57,6 +57,13 @@ describe("assetIdsIn", () => {
     expect(assetIdsIn("no blocks")).toEqual([]);
   });
 
+  it("an evoui `kind: html` reference is an HTML interactive (fetched as html), never an EvoUI block asset", () => {
+    const md = "```evoui\nasset: h_1\nkind: html\nid: h-one\ntitle: t\nheight: 400\n```\n\n```evoui\nasset: ia_9\n```\n"
+      + `${embedBlock(DEMO_ASSET)}\n`;
+    expect(assetIdsIn(md)).toEqual(["h_1", "demo-z-steps"]);
+    expect(evouiAssetIdsIn(md)).toEqual(["ia_9"]);
+  });
+
   it("the assets folder sits under a valid wiki folder only", () => {
     expect(assetsFolder("EvoWiki")).toBe("EvoWiki/assets");
     expect(assetsFolder("/Wiki")).toBeNull();

@@ -53,6 +53,42 @@ describe("WikiRenderer: the shell (shell.html aside.side)", () => {
     expect([...body(r).classList].filter((c) => c !== "ew-fade")).toEqual(["ew-side-body", "ew-pz", "ew-u-full-h"]);
   });
 
+  it("keyboard: Left / Right wrap, Home / End jump, the focused tab is shown, one tab stop (roving tabindex)", () => {
+    const { r, a } = mount();
+    r.update({ ...base, tab: "today" });
+    const press = (i: number, key: string): KeyboardEvent => {
+      const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      tabs(r)[i]!.dispatchEvent(e);
+      return e;
+    };
+    expect(tabs(r).map((t) => t.tabIndex)).toEqual([0, -1, -1]);
+    expect(press(0, "ArrowLeft").defaultPrevented).toBe(true);
+    expect(a.setTab).toHaveBeenLastCalledWith("engine");
+    expect(document.activeElement).toBe(tabs(r)[2]);
+    press(2, "ArrowRight"); expect(a.setTab).toHaveBeenLastCalledWith("today");
+    press(0, "ArrowRight"); expect(a.setTab).toHaveBeenLastCalledWith("assistant");
+    press(1, "End"); expect(a.setTab).toHaveBeenLastCalledWith("engine");
+    press(2, "Home"); expect(a.setTab).toHaveBeenLastCalledWith("today");
+    const calls = a.setTab.mock.calls.length;
+    expect(press(0, "a").defaultPrevented).toBe(false);
+    expect(a.setTab.mock.calls.length).toBe(calls);
+    r.update({ ...base, tab: "engine" });
+    expect(tabs(r).map((t) => t.tabIndex)).toEqual([-1, -1, 0]);
+  });
+
+  it("each shown tab's aria-controls names a role=tabpanel that is labelled by that tab (the assistant's too)", () => {
+    const assistant = document.createElement("div");
+    const { r } = mount(assistant);
+    for (const [tab, i] of [["today", 0], ["assistant", 1], ["engine", 2]] as const) {
+      r.update({ ...base, tab });
+      const panel = r.root.querySelector<HTMLElement>(`[id="${tabs(r)[i]!.getAttribute("aria-controls")!}"]`)!;
+      expect(panel.getAttribute("role")).toBe("tabpanel");
+      expect(panel.getAttribute("aria-labelledby")).toBe(tabs(r)[i]!.id);
+      expect(tabs(r).filter((t) => t.hasAttribute("aria-controls"))).toHaveLength(1);
+      if (tab === "assistant") expect(panel).toBe(assistant);
+    }
+  });
+
   it("the red counts: label, then .ew-cnt with the number (> 0) and an aria-label; 助手 never", () => {
     const { r } = mount();
     r.update({ ...base, tab: "assistant" }, { today: 2, engine: 0, log: 0 });
@@ -139,7 +175,7 @@ describe("WikiRenderer: offline is one line at the top of the sidebar (今天 / 
   const e = { kind: "error" as const, message: WIKI_COPY.offline };
   // Every read of every tab failed.
   const failed: WikiState = {
-    ...base, catalog: e, k: e, rsi: e, engine: e, prefs: e, prompts: e, review: { ...base.review, today: e },
+    ...base, catalog: e, k: e, rsi: e, engine: e, memory: e, prompts: e, review: { ...base.review, today: e },
     bot: { ...base.bot, today: e, actions: e, recent: e, settings: e },
   };
   const banners = (r: WikiRenderer): HTMLElement[] => [...r.root.querySelectorAll<HTMLElement>("[data-role=offline]")];
@@ -184,8 +220,8 @@ describe("WikiRenderer: offline is one line at the top of the sidebar (今天 / 
     expect(r.root.textContent).not.toContain(WIKI_COPY.notConnected);
     const today = [...r.root.querySelectorAll<HTMLElement>("[data-section=next] [data-role=next-error]")];
     expect(today.map((x) => x.textContent)).toEqual(["未能读取，重试"]);
-    // 我的学习偏好 / 活动记录 / 资料 opened (folded by default): their failed reads say so inside
-    r.update({ ...failed, conn: "online", tab: "engine", personal: { ...failed.personal, rules: true, log: true, sources: true } });
+    // 我的记忆 / 活动记录 / 资料 opened: their failed reads say so inside
+    r.update({ ...failed, conn: "online", tab: "engine", personal: { ...failed.personal, log: true, sources: true } });
     expect(banners(r)).toHaveLength(0);
     const lines = [...body(r).querySelectorAll<HTMLElement>(".ew-pz-box .ew-muted:has(> button), .ew-pz-log > .ew-muted:has(> button)")].map((x) => x.textContent);
     expect(lines.length).toBeGreaterThan(0);

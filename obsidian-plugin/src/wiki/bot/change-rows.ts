@@ -8,7 +8,7 @@ import type { RsiChangeOut } from "../schema";
 import type { Load, WikiState } from "../state";
 import type { ActionOut } from "./bot-schema";
 
-export type ChangeRow =
+type ChangeRow =
   | { type: "wait"; key: string; action: ActionOut }
   | { type: "change"; key: string; card: RsiCard; action: ActionOut | null };
 

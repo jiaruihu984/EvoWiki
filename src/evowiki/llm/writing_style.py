@@ -14,6 +14,8 @@ STYLE_BOUNDARY = (
 
 
 def prepend_style(system: str, text: str) -> str:
+    if not text or not text.strip():
+        return system
     if system.startswith(f"{STYLE_HEADER}\n") and f"\n{STYLE_END}" in system:
         return system
     block = f"{STYLE_HEADER}\n{STYLE_BOUNDARY}\n{text}\n{STYLE_END}"
@@ -25,13 +27,22 @@ def prepend_style(system: str, text: str) -> str:
 # outputs are not learner-facing prose. Product purposes keep style during replay.
 _INTERNAL_PURPOSE_PREFIXES = ("rsi.", "forge.", "eval.")
 # Product calls that write no new prose for the learner: verbatim transcription and extraction,
-# judges, and records the next model call reads (prompt review 2026-12-11: a user's style such as
+# judges, and records the next model call reads (a user's style such as
 # 「简短幽默」 must not change a transcription, an extracted quote or a verdict).
 _NO_PROSE_PURPOSES = frozenset({
     "source.vision", "sources.toc", "sources.glossary", "sources.exam", "sources.exam_attach",
-    "sources.match", "reading.keys", "goals.page_fit", "goals.rough_typed", "review.card_stale",
-    "teach.rule_conflict", "profile.fact_judge", "assistant.compact",
-    "memory_anchor"})
+    "sources.match", "reading.keys", "goals.page_fit", "goals.page_fit.prefetch",
+    "goals.page_fit.coarse", "goals.page_fit.backfill", "goals.disambiguate", "goals.rough_typed", "goals.check_typed",
+    "review.card_stale", "teach.rule_conflict", "assistant.compact", "assistant.vision"})
+
+
+# These say themselves how to write (the page from the learner's sample page, a question from the item
+# rules every question call shares); only a style he set himself is put on top.
+_OWN_STYLE_PURPOSES = frozenset({"deep.compose", "deep.write", "review.followup_check"})
+
+
+def default_style(purpose: str) -> str:
+    return "" if purpose in _OWN_STYLE_PURPOSES else DEFAULT_LANGUAGE_STYLE
 
 
 def uses_language_style(purpose: str) -> bool:

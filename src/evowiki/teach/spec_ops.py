@@ -36,7 +36,7 @@ def _param_value(path: str, value: float) -> int:
 
 
 def locked(item: SpecItem) -> str | None:
-    """Why RSI may not change or remove `item` (rule provenance contract §1.3), None when it may."""
+    """Why RSI may not change or remove `item` (rule provenance contract), None when it may."""
     if item.protected:
         return f"item {item.item_id} is a protected base rule; RSI does not change it"
     if item.authority != "rsi":
@@ -95,7 +95,7 @@ def revert(current: TeachingSpec, before: TeachingSpec, body: PatchBody, *,
     """Undo `body` on the CURRENT spec (later accepted patches stay), using the pre-patch spec
     `before` for what the touched item / param was. Raises PatchError when the touched item /
     param no longer holds what this patch wrote (undoing would silently drop a later change), or the
-    item is no longer RSI's (the user took it over, or it became protected: §1.4) — unless the
+    item is no longer RSI's (the user took it over, or it became protected) — unless the
     user undoes it themself (`actor` "user")."""
     if isinstance(body, ParamPatchOp):
         old = getattr(before.params, body.path)
@@ -151,21 +151,6 @@ def describe(body: PatchBody, before: TeachingSpec) -> str:
     if body.op == "remove_item":
         return f"去掉了「{old_text}」这条规则"
     return f"把「{old_text}」改成了「{_clip(body.text or '')}」{where}"
-
-
-def describe_for_model(body: PatchBody, before: TeachingSpec) -> str:
-    """The informative description (verbs and values) the proposer / reviewer prompts show."""
-    if isinstance(body, ParamPatchOp):
-        return (f"调整参数「{PARAM_ZH.get(body.path, body.path)}」："
-                f"{getattr(before.params, body.path, '?')} → {int(body.value)}")
-    where = "" if body.scope == "any" else f"（{SCOPE_ZH[body.scope]}）"
-    if body.op == "add_item":
-        return f"新增教学规范{where}：「{_clip(body.text or '')}」"
-    old = _item(before, body.item_id)
-    old_text = _clip(old.text) if old else body.item_id
-    if body.op == "remove_item":
-        return f"删除教学规范：「{old_text}」"
-    return f"修改教学规范{where}：「{old_text}」→「{_clip(body.text or '')}」"
 
 
 _NOISE = re.compile(r"[\s，。、；：！？,.;:!?“”\"'「」（）()]+")

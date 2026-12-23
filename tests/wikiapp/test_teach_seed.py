@@ -52,7 +52,7 @@ def test_seed_writes_one_version_and_reruns_add_nothing():
     assert v == spec.version
     seeded = [i for i in spec.items if i.origin_ref == "seed:style.md"]
     assert [i.text for i in seeded] == ["不要压缩信息。", "不用比喻代替解释。"]
-    # a script's style pack, not the user's words (rule provenance contract §7.1 #13)
+    # a script's style pack, not the user's words (rule provenance contract)
     assert all((i.origin, i.authority) == ("seed", "rsi") for i in seeded)
     assert [e.ref for e in spec.exemplars] == ["12-投影.md"]
     assert spec.exemplars[0].kind == "vault_note" and "[[" not in spec.exemplars[0].text

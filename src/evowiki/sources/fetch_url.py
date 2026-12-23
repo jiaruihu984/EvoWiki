@@ -14,6 +14,7 @@ import socket
 import time
 import urllib.error
 import urllib.request
+import zlib
 from collections.abc import Callable, Sequence
 from html.parser import HTMLParser
 from typing import Any, Protocol
@@ -47,8 +48,9 @@ _BAD_SUFFIXES = (".localhost", ".local", ".internal")
 # into addresses, so they are refused outright rather than judged as names.
 _NUMERIC_HOST = re.compile(r"^(0x[0-9a-f]*|[0-9]+)(\.(0x[0-9a-f]*|[0-9]+)){0,3}$")
 # IPv6 ranges that carry an IPv4 address in their low 32 bits and can reach it (IPv4-compatible
-# ::/96, NAT64 well-known prefix): judge the embedded IPv4 address, not the IPv6 wrapper.
-_V4_EMBEDDING = (ipaddress.IPv6Network("::/96"), ipaddress.IPv6Network("64:ff9b::/96"))
+#::/96, IPv4-translated, NA). IPv4-mapped addresses have their own accessor.
+_V4_EMBEDDING = (ipaddress.IPv6Network("::/96"), ipaddress.IPv6Network("::ffff:0:0:0/96"),
+                 ipaddress.IPv6Network("64:ff9b::/96"))
 _READ_BUDGET = 3                 # whole-body read deadline, in multiples of the socket timeout
 
 Resolver = Callable[[str], Sequence[str]]
@@ -75,7 +77,19 @@ def _resolve(host: str) -> Sequence[str]:
 
 
 def _public(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    return addr.is_global and not addr.is_multicast
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return _public(addr.ipv4_mapped)
+        if any(addr in net for net in _V4_EMBEDDING):
+            return _public(ipaddress.IPv4Address(addr.packed[12:]))
+        if addr.sixtofour is not None and not _public(addr.sixtofour):
+            return False
+        if addr.teredo is not None and not all(_public(a) for a in addr.teredo):
+            return False
+    return addr.is_global and not (
+        addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast
+        or addr.is_reserved or addr.is_unspecified
+    )
 
 
 def ip_allowed(ip: str) -> bool:
@@ -84,15 +98,6 @@ def ip_allowed(ip: str) -> bool:
         addr = ipaddress.ip_address(ip.split("%", 1)[0])
     except ValueError:
         return False
-    if isinstance(addr, ipaddress.IPv6Address):
-        if addr.ipv4_mapped is not None:
-            return _public(addr.ipv4_mapped)
-        if any(addr in net for net in _V4_EMBEDDING):
-            return _public(ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF))
-        if addr.sixtofour is not None and not _public(addr.sixtofour):
-            return False
-        if addr.teredo is not None and not all(_public(a) for a in addr.teredo):
-            return False
     return _public(addr)
 
 
@@ -118,6 +123,13 @@ def check_url(url: str, resolve: Resolver = _resolve,
     if port == 0 or (allowed_ports is not None and port is not None
                      and port not in allowed_ports):
         raise UrlBlocked(f"不允许端口 {port}")
+    if not host.isascii():
+        try:
+            host = host.encode("idna").decode("ascii").lower().rstrip(".")
+        except UnicodeError as e:
+            raise UrlBlocked("域名格式不合法") from e
+        if not host or any(ch in host for ch in "/?#@:[]"):
+            raise UrlBlocked("域名格式不合法")
     if host == "localhost" or host.endswith(_BAD_SUFFIXES):
         raise UrlBlocked(f"不允许访问本机或内网名字 {host}")
     try:
@@ -129,7 +141,10 @@ def check_url(url: str, resolve: Resolver = _resolve,
     if not ips or not all(ip_allowed(ip) for ip in ips):
         raise UrlBlocked(f"{host} 指向本机或内网地址")
     # 「…/wiki/行列式」 as pasted: the request line takes ASCII only; what is encoded already stays
-    return parts._replace(path=quote(parts.path, safe=_URL_SAFE),
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None:
+        netloc += f":{port}"
+    return parts._replace(netloc=netloc, path=quote(parts.path, safe=_URL_SAFE),
                           query=quote(parts.query, safe=_URL_SAFE + "?")).geturl()
 
 
@@ -151,30 +166,52 @@ def _peer_allowed(ip: str) -> bool:
     return ip_allowed(ip)
 
 
+def _checked_ips(host: str, resolve: Resolver) -> Sequence[str]:
+    try:
+        ips = [str(ipaddress.ip_address(host))]
+    except ValueError:
+        ips = list(resolve(host))
+    if not ips or not all(_peer_allowed(ip) for ip in ips):
+        raise UrlBlocked("实际连接的地址不是公网地址")
+    return ips
+
+
 def _guarded_connections(connect_host: Callable[[str], str] | None,
-                         proxies: frozenset[tuple[str, int]]):
+                         proxies: frozenset[tuple[str, int]], resolve: Resolver = _resolve):
     def open_socket(conn: http.client.HTTPConnection) -> None:
-        # Our own dial instead of HTTPConnection.connect: that one would write a CONNECT line
-        # (proxy tunnel) before we could look at the peer.
-        if getattr(conn, "_tunnel_host", None) or (conn.host, conn.port) in proxies:
-            # through the user's proxy: the target was judged public by check_url already
+        tunnel = getattr(conn, "_tunnel_host", None)
+        origin = getattr(conn, "proxy_origin", None)
+        if tunnel or (origin and (conn.host.lower(), conn.port) in proxies):
+            # Only the configured proxy may be private. Validate this request's destination
+            # before dialing it or sending CONNECT.
+            _checked_ips(tunnel or origin, resolve)
             conn.sock = socket.create_connection((conn.host, conn.port), conn.timeout,
                                                  conn.source_address)
-            if conn._tunnel_host:
+            if tunnel:
                 conn._tunnel()
             return
+
+        def addresses(host: str) -> list[str]:
+            return [str(ai[4][0]) for ai in
+                    socket.getaddrinfo(host, conn.port, type=socket.SOCK_STREAM)]
+
         target = conn.host if connect_host is None else connect_host(conn.host)
-        sock = socket.create_connection((target, conn.port), conn.timeout,
-                                       conn.source_address)
-        try:
-            peer = str(sock.getpeername()[0])
-        except OSError:
-            sock.close()
-            raise
-        if not _peer_allowed(peer):
-            sock.close()
-            raise UrlBlocked("实际连接的地址不是公网地址")   # don't echo internal IPs
-        conn.sock = sock
+        ips = _checked_ips(target, addresses)
+        for index, ip in enumerate(ips):
+            try:
+                sock = socket.create_connection((ip, conn.port), conn.timeout, conn.source_address)
+            except OSError:
+                if index == len(ips) - 1:
+                    raise
+                continue
+            try:
+                if not _peer_allowed(str(sock.getpeername()[0])):
+                    raise UrlBlocked("实际连接的地址不是公网地址")
+            except BaseException:
+                sock.close()
+                raise
+            conn.sock = sock
+            return
 
     class Http(http.client.HTTPConnection):
         def connect(self) -> None:
@@ -183,8 +220,14 @@ def _guarded_connections(connect_host: Callable[[str], str] | None,
     class Https(http.client.HTTPSConnection):
         def connect(self) -> None:
             open_socket(self)                       # TCP only; TLS starts after the check
-            self.sock = self._context.wrap_socket(
-                self.sock, server_hostname=self._tunnel_host or self.host)
+            try:
+                self.sock = self._context.wrap_socket(
+                    self.sock, server_hostname=self._tunnel_host or self.host)
+            except BaseException:
+                if self.sock is not None:
+                    self.sock.close()
+                    self.sock = None
+                raise
 
     return Http, Https
 
@@ -204,8 +247,27 @@ def _proxy_endpoints(proxies: dict[str, str]) -> frozenset[tuple[str, int]]:
             parts = urlsplit(proxies[scheme] if "://" in proxies[scheme]
                              else f"http://{proxies[scheme]}")
             if parts.hostname:
-                out.add((parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)))
+                port = parts.port or (443 if parts.scheme == "https" else 80)
+                out.add((parts.hostname.lower(), port))
     return frozenset(out)
+
+
+def _decompress(data: bytes, encoding: str, limit: int) -> bytes:
+    formats = (16 + zlib.MAX_WBITS,)
+    if encoding == "deflate":
+        formats = (zlib.MAX_WBITS, -zlib.MAX_WBITS)
+    for bits in formats:
+        decoder = zlib.decompressobj(bits)
+        output = bytearray()
+        try:
+            for offset in range(0, len(data), 65536):
+                output.extend(decoder.decompress(data[offset:offset + 65536],
+                                                 max_length=limit - len(output)))
+                if len(output) == limit or decoder.eof:
+                    return bytes(output)
+        except zlib.error:
+            continue
+    raise FetchError("页面解压失败", "failed")
 
 
 class UrlFetcher:
@@ -225,11 +287,18 @@ class UrlFetcher:
         self._max, self._timeout, self._redirects = max_bytes, timeout, max_redirects
         proxies = urllib.request.getproxies() if proxies is None else proxies
         proxies = {k: v for k, v in proxies.items() if k in ("http", "https", "no")}
-        http_cls, https_cls = _guarded_connections(connect_host, _proxy_endpoints(proxies))
+        http_cls, https_cls = _guarded_connections(
+            connect_host, _proxy_endpoints(proxies), resolve)
 
         class H(urllib.request.HTTPHandler):
             def http_open(self, req):
-                return self.do_open(http_cls, req)
+                def connection(*args, **kwargs):
+                    conn = http_cls(*args, **kwargs)
+                    if req.has_proxy():
+                        conn.proxy_origin = urlsplit(req.full_url).hostname
+                    return conn
+
+                return self.do_open(connection, req)
 
         class S(urllib.request.HTTPSHandler):
             def https_open(self, req):
@@ -262,15 +331,15 @@ class UrlFetcher:
         except (OSError, http.client.HTTPException, ValueError) as e:
             raise FetchError(f"连接失败：{type(e).__name__}") from None
 
-    def _read(self, resp: Any) -> bytes:
+    def _read(self, resp: Any, limit: int) -> bytes:
         deadline = time.monotonic() + self._timeout * _READ_BUDGET
         chunks: list[bytes] = []
         size = 0
         try:
-            while size <= self._max:
+            while size < limit:
                 # read1: at most one recv per call (also for chunked bodies), so the deadline
                 # is checked after every recv; read(n) would block until n bytes or EOF.
-                chunk = resp.read1(min(65536, self._max + 1 - size))
+                chunk = resp.read1(min(65536, limit - size))
                 if not chunk:
                     break
                 chunks.append(chunk)
@@ -300,7 +369,12 @@ class UrlFetcher:
                 ctype = resp.headers.get("Content-Type", "")
                 if ctype.split(";")[0].strip().lower() not in self._accept:
                     raise FetchError(f"不支持的内容类型 {ctype or '未知'}", "unsupported")
-                body = self._read(resp)
+                encoding = resp.headers.get("Content-Encoding", "").strip().lower()
+                compressed = encoding in ("gzip", "x-gzip", "deflate")
+                # Allow for framing overhead even when the decoded byte budget is tiny.
+                body = self._read(resp, self._max + (65536 if compressed else 1))
+                if compressed:
+                    body = _decompress(body, encoding, self._max + 1)
             return Fetched(final_url=current, content_type=ctype, body=body[:self._max],
                            truncated=len(body) > self._max)
         raise FetchError("重定向太多")

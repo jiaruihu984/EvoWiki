@@ -1,9 +1,9 @@
-"""Review scheduling, forgetting and the daily / weekly digest (plan rev 3.2 §9.3).
+"""Review scheduling, forgetting and the daily / weekly digest.
 
 Pure and deterministic: no IO, no LLM, no clock (callers pass aware `as_of`). Reads `AspectK`
 only; the digest replays the aspect event log, so the same log always gives the same digest.
 
-Scheduling is FSRS's (user ruling 2026-10-24): K's cell memory is FSRS-6 (`belief.memory`), and
+Scheduling is FSRS's: K's cell memory is FSRS-6 (`belief.memory`), and
 a cell is due when its predicted recall falls below the desired retention (DESIRED_RETENTION,
 FSRS's default 0.9), i.e. once the FSRS interval has passed.
 That target is a scheduling one: a cell's band only drops (to shaky) much later, below
@@ -34,12 +34,13 @@ from evowiki.goals.contracts import (
 
 Grade = Literal["recalled", "fuzzy", "forgot"]     # 想起来了 / 有点模糊 / 没想起来
 GRADE_POLARITY: dict[Grade, Polarity] = {"recalled": "+", "fuzzy": "~", "forgot": "-"}
-RECALL_STRENGTH = 1.0      # same weight as a quiz answer (user ruling: recall updates like quiz)
+RECALL_STRENGTH = 1.0      # same weight as a quiz answer (recall updates like quiz)
 GOAL_BONUS = 1.0
 EXAM_BONUS = 1.0           # a frequently examined node (真题 常考) ranks like a goal concept
 LEARNED = frozenset({Band.KNOWN, Band.LIKELY})
 PAGE_ROUND_ID = "rvp"      # the id prefix of an answer in 「考考我这页」's round (`_in_page_round`)
 DESIRED_RETENTION = 0.9    # FSRS's default target: due once predicted recall is below it
+PRE_EXAM_WINDOW_DAYS = 14.0  # a deadline pulls reviews forward only this close to the exam
 
 
 def recall_observation(cell: str, grade: Grade, evidence_ref: str) -> Observation:
@@ -118,9 +119,11 @@ def fading(k: AspectK, as_of: datetime, settings: ReviewSettings = DEFAULT_SETTI
     """Cells due for review (FSRS): predicted recall at the horizon below the desired retention,
     or relearning.
     Sorted by days_to_threshold, then cell id. `deadline_days` (concept id -> days left until the
-    exam of a goal that uses it): the horizon of those concepts reaches to the deadline when that
-    is further than `horizon_days`, so what would be forgotten before the exam comes up now;
-    the forgetting model itself is untouched, and a deadline in the past changes nothing.
+    exam of a goal that uses it): inside the pre-exam window (`PRE_EXAM_WINDOW_DAYS`) the horizon
+    of those concepts reaches to the deadline when that is further than `horizon_days`, so what
+    would be forgotten before the exam comes up now - but only for a cell last tested at least a
+    day ago (one answered today is not pulled forward again); the forgetting model itself is
+    untouched, and a deadline in the past or further than the window changes nothing.
     `postponed` (cell -> time): a cell is not due before that time (the assistant's
     postpone_reviews); only its due date moves, its stability / recall / band are what they are."""
     if as_of.tzinfo is None:
@@ -141,7 +144,13 @@ def fading(k: AspectK, as_of: datetime, settings: ReviewSettings = DEFAULT_SETTI
             # as_of is checked aware above; last_tested is aware. Inline
             # rather than evowiki.timeutil: goals/ may import only G/K/role modules.
             elapsed = max(0.0, (as_of - mem.last_tested).total_seconds() / 86400.0)
-            horizon = max(settings.horizon_days, (deadline_days or {}).get(c, 0.0))
+            horizon = settings.horizon_days
+            dd = (deadline_days or {}).get(c)
+            # the exam pulls cards forward only in a short pre-exam window, and never a
+            # card answered within the last day (a far deadline would keep every card due forever,
+            # and a card just answered right would come straight back).
+            if dd is not None and 0.0 < dd <= PRE_EXAM_WINDOW_DAYS and elapsed >= 1.0:
+                horizon = max(horizon, dd)
             r_h = retrievability(mem.stability, elapsed + horizon)
             if not mem.relearning and r_h >= target:
                 continue
@@ -295,22 +304,59 @@ def page_cards(k: AspectK, as_of: datetime, sources: tuple[ReviewSource, ...],
                goal_concepts: frozenset[str] = frozenset(),
                exam_concepts: frozenset[str] = frozenset(),
                answered: Mapping[CardKey, datetime] | None = None) -> ReviewPlan:
-    """「考考我这页」: every cell `sources` (one page's) covers on one card, due or not, as in `schedule`:
-    a cell's cards take turns. A grade of a card not yet due is an early review: FSRS sees the short
-    elapsed time and gives little (`belief.memory`)."""
-    cells: list[Fading] = []
+    """「考考我这页」: EVERY card of `sources` (one page's; hidden cards already blanked by the
+    caller), due or not: each section's cue card and its verified check card, each reviewing all
+    of its cells K knows (lead = the most important). Cards rotate: the one answered longest ago
+    first (never answered first), then by score, then page order - so every cue / check card on
+    the page comes up in turn, not only one card per cell. A grade of a card not yet due is an
+    early review: FSRS sees the short elapsed time and gives little (`belief.memory`)."""
     known = {cell_id(c, a) for c in k.concept_ids() for a in k.aspects(c)}
-    for cell in dict.fromkeys(c for s in sources for c in s.cells if c in known):
-        mem = k.memory(cell)
-        b = k.belief(cell, as_of)
-        cells.append(Fading(cell=cell, band=b.band, band_undecayed=k.belief(cell, as_of, decay=False).band,
-                            recall_now=b.recall, recall_at_horizon=b.recall,
-                            days_to_threshold=0.0 if mem.stability is None or mem.last_tested is None
-                            else days_to(mem.stability, DESIRED_RETENTION)
-                            - max(0.0, (as_of - mem.last_tested).total_seconds() / 86400.0),
-                            relearning=mem.relearning))
-    ranked, _ = _cards(k, cells, sources, goal_concepts, exam_concepts, answered or {})
-    return ReviewPlan(items=tuple(ranked), due=len(ranked))
+    answered = answered or {}
+    fades: dict[str, Fading] = {}
+
+    def fade(cell: str) -> Fading:
+        if cell not in fades:
+            mem = k.memory(cell)
+            b = k.belief(cell, as_of)
+            fades[cell] = Fading(
+                cell=cell, band=b.band, band_undecayed=k.belief(cell, as_of, decay=False).band,
+                recall_now=b.recall, recall_at_horizon=b.recall,
+                days_to_threshold=0.0 if mem.stability is None or mem.last_tested is None
+                else days_to(mem.stability, DESIRED_RETENTION)
+                - max(0.0, (as_of - mem.last_tested).total_seconds() / 86400.0),
+                relearning=mem.relearning)
+        return fades[cell]
+
+    deps = dependents(k)
+    rotated: list[tuple[datetime, float, int, ReviewItem]] = []
+    for order, s in enumerate(sources):
+        for mode, covered in (("cue", s.cells if s.cue else ()),
+                              ("check", (s.check.cell,) if s.check is not None else ())):
+            items: list[ReviewItem] = []
+            for cell in dict.fromkeys(c for c in covered if c in known):
+                f = fade(cell)
+                concept, _ = split_cell(cell)
+                in_goal, in_exam = concept in goal_concepts, concept in exam_concepts
+                n_dep = deps.get(concept, 0)
+                urgency = 1.0 if f.relearning else 1.0 - f.recall_at_horizon
+                score = urgency * (1.0 + GOAL_BONUS * in_goal + EXAM_BONUS * in_exam
+                                   + log1p(n_dep))
+                items.append(ReviewItem(
+                    cell=cell, cells=(cell,), mode=mode, page_id=s.page_id,
+                    section_id=s.section_id, heading=s.heading,
+                    cue=s.cue if mode == "cue" else "", answer=s.answer if mode == "cue" else "",
+                    check=s.check if mode == "check" else None, recall_now=f.recall_now,
+                    recall_at_horizon=f.recall_at_horizon, days_to_threshold=f.days_to_threshold,
+                    in_goal=in_goal, dependents=n_dep, score=score, exam=in_exam))
+            if not items:
+                continue
+            items.sort(key=lambda i: (-i.score, i.cell))
+            card = items[0].model_copy(update={"cells": tuple(i.cell for i in items)})
+            last = answered.get((s.page_id, s.section_id, mode), _NEVER)
+            rotated.append((last, -card.score, order, card))
+    rotated.sort(key=lambda r: (r[0], r[1], r[2]))
+    cards = tuple(r[3] for r in rotated)
+    return ReviewPlan(items=cards, due=len(cards))
 
 
 # Tier order for progressed / slipped. NONE ("no evidence") is not a tier: a change from or to it
@@ -374,7 +420,7 @@ def reviews_done(events: Iterable[AspectEvent], start: datetime, end: datetime) 
     (recall evidence) and check-mode review answers (check evidence whose evidence_ref starts
     `review:`; a page's own check answers are not reviews), one per answer: the evidence of a
     card's cells shares the answer's evidence_ref. A page's round (考考我这页) is extra study outside the
-    batch (user ruling 2026-11-04): not counted."""
+    batch: not counted."""
     return len({ev.observation.evidence_ref for ev in events
                 if isinstance(ev, Observe) and start < ev.ts <= end
                 and not _in_page_round(ev.observation.evidence_ref)

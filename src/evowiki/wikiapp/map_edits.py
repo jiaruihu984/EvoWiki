@@ -1,4 +1,4 @@
-"""Editing a goal map's 学习路径 card (chat-first blocks, spec 2026-10-23 §B.5; plan B1.2): drag to
+"""Editing a goal map's 学习路径 card (chat-first blocks §B.5; plan B1.2): drag to
 reorder the blocks, ⋯ 改名 / 删除, 加一块, and 撤销 — POST /wiki/maps/{map_id}/edits.
 
 The ops (wiki_schemas.MapEditIn) apply in order, all or none, as ONE `GoalMapSaved(action=
@@ -19,11 +19,12 @@ The ops (wiki_schemas.MapEditIn) apply in order, all or none, as ONE `GoalMapSav
   (WikiConflict STALE) when its id or its name is on the map again.
 A drop / rename / reorder that touches a block whose diagnosis is still open (a region draft) is
 refused (WikiConflict DIAGNOSING): the draft would be left asking about a block that moved or is
-gone.
+gone. While the opening diagnosis (`region_id` None) is open that is every block. A goal taken
+back (archived) is not edited (WikiConflict ARCHIVED); a block name must not be blank.
 
 `MapEdited.undo` is the inverse ops of what was applied, in reverse order (drop → insert, rename →
 the old name, reorder → the old order, add → drop), each with the relations it took off other
-blocks (`links`, D35): 撤销 undoes exactly that edit, never one made after it (the old whole-map
+blocks (`links`): 撤销 undoes exactly that edit, never one made after it (the old whole-map
 restore did) — a relation is put back only to a block still on the map, and what later edits
 added stays.
 
@@ -47,7 +48,7 @@ from evowiki.goals.blocks import LEVELS
 from evowiki.goals.regions import GoalMap, MapNode
 from evowiki.plain_text import norm_name
 from evowiki.wikiapp.events import GoalMapSaved
-from evowiki.wikiapp.goal import _Work
+from evowiki.wikiapp.goal.common import _Work
 from evowiki.wikiapp.graph_sync import graph_events
 from evowiki.wikiapp.kwrite import Ids
 from evowiki.wikiapp.repo import Repo, WikiConflict, WikiInvalid
@@ -65,6 +66,8 @@ from evowiki.wikiapp.wiki_schemas import (
 DIAGNOSING = "这一块正在摸底，先答完或跳过"
 STARTED = "这一块已经开始学了，不能删"
 STALE = "后面又改过，不能这样撤销"
+ARCHIVED = "这个目标已经撤回，不能再改"
+NO_NAME = "块名不能为空"
 
 
 @dataclass(frozen=True)
@@ -94,11 +97,46 @@ def _name_free(m: GoalMap, name: str, but: str = "") -> None:
         raise WikiInvalid(f"已经有一块叫「{name}」")
 
 
+class _Diagnosing(set):
+    """The blocks a drop refuses (`_diagnosing`); `moving`: the ones a rename / reorder refuses."""
+
+    moving: frozenset[str] = frozenset()
+
+
 def _diagnosing(state: WikiState, m: GoalMap) -> set[str]:
-    """The regions of this map whose diagnosis (a region draft) is still open."""
-    return {d.region_id for d in state.drafts.values()
-            if d.map_id == m.map_id and d.region_id is not None
-            and d.draft_id not in state.closed_drafts}
+    """The regions of this map whose diagnosis (a region draft) is still open: none of them is
+    dropped, renamed or moved. While the opening diagnosis (the map's draft, `region_id` None) is
+    open, a block it already holds an answer on (marked on the grid, or picked for a question) is
+    not dropped either: the answer would be left about a block that is gone (the grid itself is
+    read from the map each time, so a block nobody answered yet, or one added since, may go; a
+    rename or a move keeps the answer's block id)."""
+    open_ = [d for d in state.drafts.values()
+             if d.map_id == m.map_id and d.draft_id not in state.closed_drafts]
+    regions = {d.region_id for d in open_ if d.region_id is not None}
+    out = _Diagnosing(regions)
+    for d in open_:
+        if d.region_id is None:
+            out |= set(d.rough) | {r.pick.node for r in d.rounds if r.pick is not None}
+    out.moving = frozenset(regions)
+    return out
+
+
+def _moving(open_: set[str]) -> set[str]:
+    return set(open_.moving) if isinstance(open_, _Diagnosing) else open_
+
+
+def _live_map(state: WikiState, map_id: str, missing: str) -> GoalMap:
+    """The map to edit. LookupError(missing): no such map; WikiConflict ARCHIVED: a goal taken back (its
+    own settings archived, or every path it has archived: a map nothing lists any more)."""
+    m = state.maps.get(map_id)
+    if m is None:
+        raise LookupError(missing)
+    gs = state.goal_settings.get(map_id)
+    paths = {n.path_id for n in m.nodes if n.path_id is not None}
+    if (gs is not None and gs.archived) or (paths and all(
+            (s := state.goal_settings.get(p)) is not None and s.archived for p in paths)):
+        raise WikiConflict(ARCHIVED)
+    return m
 
 
 def _not_diagnosing(open_: set[str], ids) -> None:
@@ -212,18 +250,22 @@ def _insert(m: GoalMap, op: MapInsertIn) -> tuple[GoalMap, MapEditOpIn]:
 def _rename(m: GoalMap, op: MapRenameIn, renames: dict[str, str],
             open_: set[str]) -> tuple[GoalMap, MapEditOpIn]:
     n = _block(m, op.id)
+    if not op.name.strip():
+        raise WikiInvalid(NO_NAME)
     _not_diagnosing(open_, [n.id])
     _name_free(m, op.name, but=n.id)
     renames[n.id] = op.name
     return (m.replace(n.model_copy(update={"name": op.name})),
-            MapRenameIn(op="rename", id=n.id, name=n.name))
+            MapRenameIn.model_construct(op="rename", id=n.id, name=n.name))
 
 
 def _add(m: GoalMap, op: MapAddIn, new_id: Ids) -> tuple[GoalMap, MapEditOpIn]:
+    if not op.name.strip():
+        raise WikiInvalid(NO_NAME)
     _name_free(m, op.name)
-    node_id = new_id("rg")               # opaque: the name is only shown (D36)
+    node_id = new_id("rg")               # opaque: the name is only shown
     covers = [c.strip() for c in op.covers if c.strip()]
-    # the goal record (D07): a stated beginner's goal never diagnoses a block, an added one too
+    # the goal record: a stated beginner's goal never diagnoses a block, an added one too
     record = {"diagnose": False, "said": (m.beginner,)} if m.beginner else {}
     return (m.replace(MapNode(id=node_id, kind="region", name=op.name,
                               scope="、".join(dict.fromkeys(covers)), **record)),
@@ -233,11 +275,11 @@ def _add(m: GoalMap, op: MapAddIn, new_id: Ids) -> tuple[GoalMap, MapEditOpIn]:
 def _apply(m: GoalMap, op: MapEditOpIn, renames: dict[str, str],
            open_: set[str], new_id: Ids) -> tuple[GoalMap, MapEditOpIn]:
     if isinstance(op, MapReorderIn):
-        return _reorder(m, op, open_)
+        return _reorder(m, op, _moving(open_))
     if isinstance(op, MapDropIn):
         return _drop(m, op, open_)
     if isinstance(op, MapRenameIn):
-        return _rename(m, op, renames, open_)
+        return _rename(m, op, renames, _moving(open_))
     if isinstance(op, MapAddIn):
         return _add(m, op, new_id)
     return _insert(m, op)
@@ -264,9 +306,7 @@ def edit_map(repo: Repo, user_id: str, map_id: str, ops: Sequence[MapEditOpIn], 
              now: datetime, new_id: Ids, extra: Sequence[Callable[[Any], None]] = ()) -> MapEdited:
     """Apply `ops` to the map (module doc) in one commit with `extra`; `MapEdited.undo` is their inverse."""
     snap = repo.load(user_id)
-    m = snap.state.maps.get(map_id)
-    if m is None:
-        raise LookupError(f"没有这张学习地图：{map_id}")
+    m = _live_map(snap.state, map_id, f"没有这张学习地图：{map_id}")
     open_ = _diagnosing(snap.state, m)
     after = m
     renames: dict[str, str] = {}
@@ -362,6 +402,8 @@ def _block_op(m: GoalMap, op: PathBlockOp, go: Callable[[MapEditOpIn], GoalMap])
         go(MapRenameIn(op="rename", id=n.id, name=op.new_name.strip()))
         return f"已将「{n.name}」重命名为「{op.new_name.strip()}」"
     if op.op == "add":
+        if not op.name.strip():
+            raise WikiInvalid(NO_NAME)
         added = go(MapAddIn(op="add", name=op.name.strip(), covers=op.covers))
         if op.position is not None:
             go(placed(added, op.name, op.position))
@@ -391,9 +433,7 @@ class _Trial:
 def fold_blocks(state: WikiState, map_id: str, ops: Sequence[PathBlockOp], new_id: Ids) -> BlocksEdited:
     """`ops` applied to the map one by one, nothing written: an op that cannot be done is reported
     and leaves the map as the op before it did."""
-    m = state.maps.get(map_id)
-    if m is None:
-        raise LookupError(f"没有这个目标：{map_id}")
+    m = _live_map(state, map_id, f"没有这个目标：{map_id}")
     open_ = _diagnosing(state, m)
     after, undo, renames, done, refused = m, [], {}, [], []
     for op in ops:

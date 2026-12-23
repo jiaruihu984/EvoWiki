@@ -11,5 +11,5 @@ create table forge_tool_vec (
   primary key (candidate_id, model_version)
 );
 
--- 'global' is the forge's shared scope name; no user may have it (spec §10).
+-- 'global' is the forge's shared scope name; no user may have it.
 alter table app_user add constraint app_user_not_global check (user_id <> 'global');

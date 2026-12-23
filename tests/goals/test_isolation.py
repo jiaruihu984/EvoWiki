@@ -1,5 +1,5 @@
-"""Anti-circularity (personal-wiki plan §5): goals/ reads G, K and the facet catalog only —
-never the simulator, experiments, storage or V persistence. Plan rev 3 makes page organisation
+"""Anti-circularity: goals/ reads G, K and the facet catalog only —
+never the simulator, experiments, storage or V persistence. makes page organisation
 an LLM job: only the LLM-calling modules may import the LLM layer; guardrails,
 the outline checks and fold stay deterministic and LLM-free."""
 
@@ -10,8 +10,8 @@ import sys
 from pathlib import Path
 
 GOALS = Path(__file__).resolve().parents[2] / "src" / "evowiki" / "goals"
-ALLOWED = ("evowiki.goals", "evowiki.content", "evowiki.schema", "evowiki.belief", "evowiki.view.roles",
-           "evowiki.view.constraints", "evowiki.teach.standard", "evowiki.tokens",
+ALLOWED = ("evowiki.goals", "evowiki.schema", "evowiki.belief",
+           "evowiki.teach.standard", "evowiki.tokens",
            "evowiki.plain_text", "evowiki.teach.textsim", "evowiki.contracts.intake")
 BANNED_AT_RUNTIME = ("evowiki.llm", "evowiki.simulator", "evowiki.experiments", "evowiki.store",
                      "evowiki.service", "evowiki.runtime", "evowiki.pipeline", "evowiki.rsib",

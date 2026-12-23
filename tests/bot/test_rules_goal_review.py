@@ -1,4 +1,4 @@
-"""The weekly goal review rule (B5 spec §1.3): pure, facts in, intents out."""
+"""The weekly goal review rule: pure, facts in, intents out."""
 
 from dataclasses import replace
 from datetime import UTC, date, datetime

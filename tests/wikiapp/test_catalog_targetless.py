@@ -1,9 +1,8 @@
 """An assistant page made without a node (executors_assistant: `targets = ()`, e.g. 「帮我写一篇关于
 均值的文章」) is a legal record; a catalog once crashed on it, so every later new page of that user
-failed (POST /wiki/paths/{id}/next: the chat-tails walkthrough over a copy of the user's real data,
-2026-10-24). The catalog lists it (tests/wikiapp/test_unnamed.py)."""
+failed (POST /wiki/paths/{id}/next: the chat-tails walkthrough over a copy of the user's real data). The catalog lists it (tests/wikiapp/test_unnamed.py)."""
 
-from evowiki.wikiapp.goal import page_events_for
+from evowiki.wikiapp.goal.common import page_events_for
 from evowiki.wikiapp.repo import Commit, MemoryRepo
 from evowiki.wikiapp.views import catalog_out
 from tests.wikiapp.test_goal import NOW, Ids
@@ -26,9 +25,9 @@ def test_a_page_without_targets_is_in_the_catalog_and_new_pages_still_work():
 
 
 def test_a_page_never_written_teaches_nothing():
-    """D04: a page made but not written (its write still running or failed) is not 已经讲过 for
+    """a page made but not written (its write still running or failed) is not 已经讲过 for
     planning another goal (goals.path's `taught`)."""
-    from evowiki.wikiapp.goal import _taught
+    from evowiki.wikiapp.goal.common import _taught
     repo, ids = MemoryRepo(["u1"]), Ids()
     snap = repo.load("u1")
     _, evs = page_events_for(snap.state, snap.k, title="向量与矩阵", goal="向量与矩阵",

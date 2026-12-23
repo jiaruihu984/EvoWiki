@@ -59,10 +59,10 @@ CSS block **unchanged** (tokens, dark scheme, buttons, focus, `.lab` layout, `.r
 ## Check (no database, no LLM)
 
 ```
-uv run python scripts/check_component.py src/evowiki/deep/components/<id>.json --shots the product specification
+uv run python scripts/check_component.py src/evowiki/deep/components/<id>.json --shots .run/component-shots
 ```
 
 It validates the schema and the examples, opens component + each example in headless Chromium at 375 and
 1280 px (0 console/page errors, 0 network requests, 0 overflow, every probe passes) and writes
-`the product specification` and
+`.run/component-shots/<id>/ex<n>-<375|1280>-<before|after>.png` and
 `ex<n>-1280-dark.png`. Look at the screenshots (Read tool) and fix what looks wrong.

@@ -81,3 +81,84 @@ describe("a 今天 refresh", () => {
     expect(c.state.rsi.kind).toBe("ready");
   });
 });
+
+describe("RSI switch and prompt mutation ordering vs background GET", () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+  }
+
+  it("background RSI switch GET1 arriving after user PUT toggle does NOT overwrite PUT result", async () => {
+    const { c, api } = setup();
+    const get1 = deferred<{ on: boolean }>();
+    api.rsiSwitch = () => get1.promise;
+    const putDone = deferred<{ on: boolean }>();
+    api.putRsiSwitch = () => putDone.promise;
+
+    const bgRead = c.loadSetting("rsiSwitch");
+    const put = c.setRsiSwitch(true);
+    putDone.resolve({ on: true });
+    await put;
+    expect(c.state.rsiSwitch).toEqual({ kind: "ready", value: true });
+
+    // Stale GET1 returns { on: false } late -> MUST NOT overwrite!
+    get1.resolve({ on: false });
+    await bgRead;
+    expect(c.state.rsiSwitch).toEqual({ kind: "ready", value: true });
+    c.dispose();
+  });
+
+  it("background RSI switch GET1 failing after user PUT toggle does NOT overwrite PUT result", async () => {
+    const { c, api } = setup();
+    const get1 = deferred<{ on: boolean }>();
+    api.rsiSwitch = () => get1.promise;
+    api.putRsiSwitch = (on) => Promise.resolve({ on });
+
+    const bgRead = c.loadSetting("rsiSwitch");
+    await c.setRsiSwitch(true);
+    expect(c.state.rsiSwitch).toEqual({ kind: "ready", value: true });
+
+    get1.reject(new ApiError(500, "stale failure"));
+    await bgRead;
+    expect(c.state.rsiSwitch).toEqual({ kind: "ready", value: true });
+    c.dispose();
+  });
+
+  it("background prompts GET1 arriving after savePrompt / resetPrompt does NOT overwrite mutated prompt", async () => {
+    const { c, api } = setup();
+    await c.loadSetting("prompts");
+    expect(c.state.prompts.kind).toBe("ready");
+    const initial = c.state.prompts.kind === "ready" ? structuredClone(c.state.prompts.value) : [];
+    const step = initial[0]!.step;
+
+    const get1 = deferred<typeof initial>();
+    api.prompts = () => get1.promise;
+    const bgRead = c.loadEngine(); // background refresh (keepLoaded = true)
+
+    expect(await c.savePrompt(step, "new-prompt-text")).toBe(true);
+    expect(c.state.prompts.kind === "ready" && c.state.prompts.value.find((x) => x.step === step)?.text).toBe("new-prompt-text");
+
+    // Stale GET1 arrives late with old prompt text
+    get1.resolve(initial);
+    await bgRead;
+    expect(c.state.prompts.kind === "ready" && c.state.prompts.value.find((x) => x.step === step)?.text).toBe("new-prompt-text");
+    c.dispose();
+  });
+
+  it("unrelated setting section read (engine) does NOT cancel rsiSwitch read", async () => {
+    const { c, api } = setup();
+    const rsiGet = deferred<{ on: boolean }>();
+    api.rsiSwitch = () => rsiGet.promise;
+
+    const rsiLoad = c.loadSetting("rsiSwitch");
+    await c.loadSetting("engine");
+    expect(c.state.engine.kind).toBe("ready");
+
+    rsiGet.resolve({ on: true });
+    await rsiLoad;
+    expect(c.state.rsiSwitch).toEqual({ kind: "ready", value: true });
+    c.dispose();
+  });
+});

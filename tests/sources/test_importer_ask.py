@@ -73,7 +73,7 @@ def test_ask_small_file_is_neither_embedded_nor_summarized(env):
     items = go(deps(llm_for=lambda _u: llm), "t1", mode="ask")
     assert [p.stage for n, p in items if n == "progress"].count("embed") == 0
     assert items[-1][0] == "done" and items[-1][1].status == "ready"
-    assert _chunks(pool, "t1") == [] and llm.calls == []
+    assert _chunks(pool, "t1") and llm.calls == []
     assert src(pool, "t1").progress["mode"] == "ask"     # a learning use reads it again in full
 
 

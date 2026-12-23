@@ -184,7 +184,7 @@ describe("page lines", () => {
   });
 });
 
-describe("LearnFlow: chat-first blocks (spec 2026-10-23, app.js startBlocks / blocksAct)", () => {
+describe("LearnFlow: chat-first blocks (app.js startBlocks / blocksAct)", () => {
   type Row = import("../../assistant/goal-chat").GoalChatRow;
   const B5 = [["id", "认识黑壳虾", "它是什么虾"], ["wq", "水质", "水温"], ["keep", "养起来", "开缸"], ["br", "繁殖", "公母比例"], ["sick", "生病和出问题", "常见病"]] as const;
   const rowOf = (o: Partial<Row>): Row => ({ key: "conv1", actionId: "g1", phase: "wait", replaced: false, title: "「黑壳虾」分成 5 块",
@@ -393,7 +393,7 @@ describe("a request lost to a backend restart (「为什么点了进入没反应
   });
 });
 
-describe("on-demand decomposition (spec 2026-10-28 §2.2): entering shows a node's parts, the learner picks", () => {
+describe("on-demand decomposition: entering shows a node's parts, the learner picks", () => {
   async function nested() {
     const api = new NestedGoalApi();
     const r = run(api);

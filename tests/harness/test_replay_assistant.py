@@ -21,7 +21,8 @@ from evowiki.agent.tools import (
 )
 from evowiki.agent.trace import REPLAY_RUN_PREFIX, REPLAY_TRIGGER
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import READ_STUB, REFUSED, SYSTEM, run_turn
+from evowiki.assistant.loop.prompts import REFUSED, SYSTEM
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.contracts.fence import fence
 from evowiki.contracts.harness_pack import EMPTY, HarnessInvalid, HarnessPack
 from evowiki.contracts.prompt_steps import apply_marks
@@ -69,7 +70,7 @@ class _Meter:
 
 
 def gateway(tmp_path, name, script, *, prices=FREE, log=None,
-            tiers=None) -> tuple[Gateway, list]:
+            area_defaults=None) -> tuple[Gateway, list]:
     outs = iter(script)
     sent: list = []
 
@@ -81,7 +82,8 @@ def gateway(tmp_path, name, script, *, prices=FREE, log=None,
     gw = Gateway(CFG, log if log is not None else CallLog(tmp_path / f"{name}.jsonl"),
                  mode="record",
                  providers={"scripted": prov},
-                 usage=UsageControl(meter=_Meter(), prices=prices, tier_configs=tiers))
+                 usage=UsageControl(meter=_Meter(), prices=prices,
+                                    area_defaults=area_defaults))
     return gw, sent
 
 
@@ -137,7 +139,7 @@ def world(pool, tmp_path, every_skill):
     assert pack.version == 1
     gw, _ = gateway(tmp_path, "rec", [all_four(), ChatTurn(tool_calls=(tc("read_k", 5),)),
                                       answer("原来的回答")], log=PgCallLog(pool))
-    from evowiki.assistant.loop import TurnDeps
+    from evowiki.assistant.loop.context import TurnDeps
     from evowiki.conversation.session import MemorySessionStore
     store = MemorySessionStore()
     store.create(INFO)
@@ -158,8 +160,8 @@ def case(world) -> Case:
 
 
 def replay(world, diff, script, *, prices=FREE, trace=None, pack_at=None, name="rp",
-           tiers=None):
-    gw, sent = gateway(world["tmp"], name, script, prices=prices, tiers=tiers)
+           area_defaults=None):
+    gw, sent = gateway(world["tmp"], name, script, prices=prices, area_defaults=area_defaults)
     deps = ra.pg_deps(world["pool"], gw, trace=trace)
     if pack_at is not None:
         deps = ra.AssistantReplayDeps(gateway=gw, turn=deps.turn, pack_at=pack_at, trace=trace)
@@ -271,16 +273,7 @@ def _three_reads():
             ChatTurn(tool_calls=(tc("read_k", 3),)), answer("答")]
 
 
-def test_the_candidate_elide_policy_applies(world, monkeypatch):
-    monkeypatch.setattr("evowiki.assistant.loop.ELIDE_OVER_CHARS", 0)   # a short history stubs too
-    diff = PackDiff((KeyOp("H5.assistant.read_keep_calls", 1),
-                     KeyOp("H5.assistant.read_stub_over", 100)))
-    _, sent = replay(world, diff, _three_reads())
-    search = [m for m in sent[2].messages if m.role == "tool" and m.tool_call_id == "c1"]
-    assert search[0].text == READ_STUB
-
-
-def test_the_reference_elide_policy_keeps_the_read(world):
+def test_a_read_result_stays_whole_in_the_history(world):
     _, sent = replay(world, PackDiff(), _three_reads())
     search = [m for m in sent[2].messages if m.role == "tool" and m.tool_call_id == "c1"]
     assert search[0].text == fence(LONG)          # the assistant fences what a read brings back
@@ -289,11 +282,14 @@ def test_the_reference_elide_policy_keeps_the_read(world):
 # ---- unmeasurable candidates --------------------------------------------------------------------
 
 @pytest.mark.parametrize("op", [KeyOp("H5.assistant.top_k_pages", 3), KeyOp("H6.keep_turns", 4),
-                                KeyOp("H10.assistant.turn.tier", "good"),
+                                KeyOp("H5.assistant.context_budget", 5000),
                                 KeyOp("H9.assistant.before_answer", None)])
 def test_an_unmeasurable_candidate_is_never_replayed(world, op):
     with pytest.raises(HarnessInvalid, match="重放无法验证"):
         replay(world, PackDiff((op,)), [answer("x")])
+    # Retired H10 keys are refused outright before replay
+    with pytest.raises(HarnessInvalid):
+        replay(world, PackDiff((KeyOp("H10.assistant.turn.tier", "good"),)), [answer("x")])
 
 
 # ---- result -----------------------------------------------------------------------------------
@@ -373,7 +369,7 @@ def test_a_replay_writes_nothing_and_reaches_no_network(world, monkeypatch):
     assert "read_k" not in {d.name for d in sent[0].tools}
     results = {m.tool_call_id: m for m in sent[1].messages if m.role == "tool"}
     assert results["c1"].text.startswith("已向用户提出修改建议")     # the recorded result
-    # the cassette holds what the model was given (stage 3 adds the offer line to a draft card)
+    # the cassette holds what the model was given (adds the offer line to a draft card)
     assert results["c2"].text.startswith("已生成草稿，等用户确认")
     assert results["c3"].text == fence(LONG) and results["c4"].text == fence("网页正文")
     assert "【模拟修改建议】" in out.text and "【模拟动作】" in out.text
@@ -402,22 +398,23 @@ def test_pack_at_rebuilds_each_past_version(pool):
     assert got[0] == HarnessPack(0, {})
 
 
-# ---- the model (spec §4.1) ---------------------------------------------------------------------
+# ---- the model ---------------------------------------------------------------------
 
 def test_the_traced_turn_names_its_model(world):
     assert traced(world).models == (REF,)
 
 
 def test_a_replay_routed_to_another_model_is_unusable_before_any_call(world):
-    tiers = {"fast": OTHER_CFG, "good": OTHER_CFG}
     with pytest.raises(ra.ReplaySourceMissing) as e:
-        replay(world, PackDiff(), [], tiers=tiers)            # an empty script: no call allowed
+        replay(world, PackDiff(), [],
+               area_defaults={"assistant": OTHER_CFG, "rsi": OTHER_CFG})  # an empty script: no call allowed
     assert e.value.reason == "重放用的模型和那次回答不一样，不能比"
     assert "scripted" not in e.value.reason
 
 
-def test_the_replay_pins_the_tier_that_reaches_the_traced_model(world):
-    out, sent = replay(world, PackDiff(), [answer("答")], tiers={"fast": CFG, "good": OTHER_CFG})
+def test_the_replay_reaches_the_traced_assistant_model_when_rsi_differs(world):
+    out, sent = replay(world, PackDiff(), [answer("答")],
+                       area_defaults={"assistant": CFG, "rsi": OTHER_CFG})
     assert out.text == "答" and len(sent) == 1
 
 
@@ -450,7 +447,7 @@ def test_a_replay_call_answered_by_another_model_fails_with_its_spend(world, mon
     assert e.value.cost == pytest.approx((1000 * 1.0 + 500 * 2.0) / 1e6)
 
 
-# ---- Skill turns (stage 3; the user's ruling: each request rebuilt from its own tools) ----
+# ---- Skill turns (each request rebuilt from its own tools) ----
 
 def _skill_script():
     return [ChatTurn(tool_calls=(tc("read_ref", 1, path="edit-wiki/path"),)),
@@ -466,7 +463,7 @@ def skill_world(pool, tmp_path):
                                 why="t", now=TURN_T0)
         pack = store_harness.load_pack(conn, "u1")
     gw, _ = gateway(tmp_path, "rec", _skill_script(), log=PgCallLog(pool))
-    from evowiki.assistant.loop import TurnDeps
+    from evowiki.assistant.loop.context import TurnDeps
     from evowiki.conversation.session import MemorySessionStore
     store = MemorySessionStore()
     store.create(INFO)
@@ -484,9 +481,10 @@ def test_a_skill_turn_replays_with_each_requests_own_tools(skill_world):
     out, sent = replay(skill_world, PackDiff(), _skill_script())
     names = [[d.name for d in r.tools] for r in sent]
     assert names == [[d.name for d in ts] for ts in t.tool_lists]     # request k = traced k
-    assert "split_page" not in names[0] and "split_page" in names[1]
+    # static epoch keeps top-level tool list unchanged while unlocked cold tool replays cleanly
+    assert names[0] == names[1] == names[2] and "split_page" not in names[0]
     split = [m for m in sent[2].messages if m.role == "tool" and m.tool_call_id == "c2"]
-    assert split and not split[0].is_error                 # loaded mid-turn: callable in replay
+    assert split and not split[0].is_error
     assert "拆分「z 分数」" in out.text
 
 
@@ -509,7 +507,7 @@ def test_a_changed_skill_read_cannot_load_todays_skill(skill_world):
 
 
 def test_a_replay_ends_on_a_question_and_the_text_shows_it(pool, tmp_path):
-    from evowiki.assistant.loop import TurnDeps
+    from evowiki.assistant.loop.context import TurnDeps
     from evowiki.assistant.tools.ask_user import AskUserTool
     from evowiki.conversation.session import MemorySessionStore
     make_user(pool, "u1")

@@ -7,9 +7,9 @@ the question is dropped quietly. Scripted model only (no paid call)."""
 import inspect
 
 from evowiki.agent.tools import Pause, Reply, ToolContext
-from evowiki.assistant import loop as assistant_loop
 from evowiki.assistant import turn_runs
 from evowiki.assistant.contracts import AskEvent, MessageIn
+from evowiki.assistant.loop import runner as assistant_loop
 from evowiki.assistant.service import AssistantService
 from evowiki.assistant.tools.ask_user import REPLIED, AskUserTool
 from evowiki.llm.chat import ChatTurn

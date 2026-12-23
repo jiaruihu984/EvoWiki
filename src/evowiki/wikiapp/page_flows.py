@@ -1,4 +1,4 @@
-"""The page workflows (spec 2026-10-14 §4, B1b): the body of a page run and its two DBOS entry points.
+"""The page workflows: the body of a page run and its two DBOS entry points.
 
 `execute(job, run_id, emit, deps)` is the body, shared by both runners (`page_runs`): inline it runs
 in a virtual workflow with the caller's deps, under DBOS it is `page_workflow`, started with the
@@ -37,7 +37,7 @@ from evowiki.agent import durable
 from evowiki.deep.contracts import RefineJob, RefineScope
 from evowiki.deep.durable import DurableChecker, DurableImages, DurableLibrary
 from evowiki.deep.writer import PageWriter
-from evowiki.llm.providers import BUSY_TEXT, TIMEOUT_TEXT
+from evowiki.llm.providers.base import BUSY_TEXT, TIMEOUT_TEXT
 from evowiki.llm.run_context import traced_entry
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.durable_repo import DurableRepo
@@ -71,6 +71,8 @@ class PageDeps:
     follows a finished page run (the Bot's ledger row, a merge's settle, the stale mark); one
     durable step that may not raise into the run. `after(user_id)`: called once the run is over,
     outside its workflow (the write queue's kick: it starts runs, which a workflow body must not).
+    `on_first_text(user_id, page_id)`: the same, once a page that had no text got it (its match with the
+    older materials).
     `sources` / `ledger`: the materials and the action ledger a `source_revise` run reads and fills
     (None: such a run fails closed); `sleep`: its wait for a material still being read, outside
     DBOS (DBOS sleeps durably)."""
@@ -84,6 +86,7 @@ class PageDeps:
     deep: "DeepService | None" = None
     on_write: Callable[[PageJob, str, RunStatus, BaseModel | None], None] | None = None
     after: Callable[[str], None] | None = None
+    on_first_text: Callable[[str, str], object] | None = None
     sources: "SourceReader | None" = None
     ledger: "ActionLedger | None" = None
     sleep: Callable[[float], None] = time.sleep
@@ -124,7 +127,8 @@ def durable_writing(w: Writing | None, repo: DurableRepo, salt: str | None = Non
             writer, llm=llm, checker=DurableChecker(writer.checker),
             library=DurableLibrary(writer.library) if writer.library is not None else None,
             images=DurableImages(writer.images) if writer.images is not None else None)
-    specs = WikiSpecSource(repo, w.specs.memory) if isinstance(w.specs, WikiSpecSource) else w.specs
+    specs = (WikiSpecSource(repo, w.specs.memory, memory_files=w.specs.memory_files)
+             if isinstance(w.specs, WikiSpecSource) else w.specs)
     return dataclasses.replace(w, writer=writer, specs=specs)
 
 
@@ -362,19 +366,21 @@ def _after(deps: PageDeps, job: PageJob, run_id: str, status: RunStatus,
     return last
 
 
-def _with_predecessors(job: PageJob, deps: PageDeps) -> PageJob:
+def _with_predecessors(job: PageJob, deps: PageDeps) -> tuple[PageJob, bool]:
     """The pages before this one on its path as the writer will see them: taken when the write
     begins (a durable step, so a replay compares against the same pages). A path edit made while
     the page is queued is followed, not stale; one made while it is written is found when it ends
-    (`WriteQueue.after_write`)."""
+    (`WriteQueue.after_write`). Also whether the page has no finished text yet."""
     from evowiki.wikiapp.write_queue import predecessors
 
     def read() -> list:
-        before, path_id = predecessors(deps.repo.load(job.user_id).state, job.page_id)
-        return [None if before is None else list(before), path_id]
-    before, path_id = durable.step("run.before", read)
+        state = deps.repo.load(job.user_id).state
+        before, path_id = predecessors(state, job.page_id)
+        rec = state.pages.get(job.page_id)
+        return [None if before is None else list(before), path_id, rec is None or not rec.has_body]
+    before, path_id, first = durable.step("run.before", read)
     return job.model_copy(update={"before": None if before is None else tuple(before),
-                                  "path_id": path_id})
+                                  "path_id": path_id}), first
 
 
 @traced_entry("write", subject=lambda a: a["job"].page_id,
@@ -403,8 +409,9 @@ def execute(job: PageJob, run_id: str, emit: Callable[[str, BaseModel], None],
 
     began = durable.now(deps.clock)
     durable.step("run.begin", lambda: deps.store.begin(run_id, began) or True)
+    first = False
     if job.kind == "organize":
-        job = _with_predecessors(job, deps)
+        job, first = _with_predecessors(job, deps)
     spent = 0.0
     try:
         if job.kind == "organize":
@@ -451,6 +458,10 @@ def execute(job: PageJob, run_id: str, emit: Callable[[str, BaseModel], None],
         run_id, status, finished, cost_usd=cost, llm_calls=calls, failure=failure) or True)
     for name, payload in held:
         emit(name, payload)
+    if first and done is not None and (hook := deps.on_first_text) is not None:
+        # a thread, as for `after`: it starts workflows
+        threading.Thread(target=_kick, args=(lambda uid: hook(uid, job.page_id), job.user_id, run_id),
+                         name="page-first-text", daemon=True).start()
     return status
 
 

@@ -11,7 +11,6 @@ from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.scripted import ScriptedChatProvider
-from evowiki.runtime.llm import DEEPSEEK_NOTHINK
 from evowiki.service import deps
 from evowiki.service.app import create_app
 from evowiki.service.deps import build_assistant, build_services
@@ -37,9 +36,8 @@ def test_build_services_wires_the_assistant_only_with_a_gateway(db_url, pool, mo
         assert svc.gateway is None and svc.assistant is None
     finally:
         svc.pool.close()
-    # DeepSeek mode needs both tiers: "deepseek" (good) and DEEPSEEK_NOTHINK (fast)
-    monkeypatch.setattr(deps, "runtime_providers",
-                        lambda e: {"deepseek": object(), DEEPSEEK_NOTHINK: object()})
+    # R4-02: single real "deepseek" provider (no fake deepseek-nothink)
+    monkeypatch.setattr(deps, "runtime_providers", lambda e: {"deepseek": object()})
     svc = build_services({**env, "EVOWIKI_RUNTIME_PROVIDER": "deepseek"},
                          clock=FixedClock(NOW))
     try:
@@ -47,18 +45,20 @@ def test_build_services_wires_the_assistant_only_with_a_gateway(db_url, pool, mo
         # cross-session memory is wired: the turn's ports and the three tools
         from evowiki.assistant.durable import durable_turn_deps
         from evowiki.conversation.session import SessionInfo
-        from evowiki.memory.lander import AutoRuleGuard, S3PreferenceLander
+        from evowiki.memory.files_store import PgMemoryFileStore
         from evowiki.memory.store import PgMemoryStore
 
         turn = svc.assistant.turn_deps
         assert turn.memory is not None and isinstance(turn.memory.store, PgMemoryStore)
         assert turn.memory.embedder is svc.embedder and turn.memory.sessions is turn.store
-        assert isinstance(turn.memory.lander, S3PreferenceLander)
-        assert isinstance(turn.memory.guard, AutoRuleGuard)
+        # single shared PgMemoryFileStore wired across Services, assistant, and deep
+        assert isinstance(turn.memory.files, PgMemoryFileStore)
+        assert getattr(svc, "memory_files", None) is turn.memory.files
+        assert svc.deep is not None and svc.deep.specs.memory_files is turn.memory.files
         assert turn.memory.authority is not None
         assert turn.memory.known_concepts is not None
         assert durable_turn_deps(turn).memory.steps is True
-        from evowiki.content.models import Lang
+        from evowiki.schema import Lang
         from evowiki.store.users import UserRow, create_user
         with pool.connection() as conn:
             create_user(conn, UserRow(user_id="u1", background="none", condition="S2",
@@ -66,7 +66,8 @@ def test_build_services_wires_the_assistant_only_with_a_gateway(db_url, pool, mo
         info = SessionInfo(session_id="s", user_id="u1", page_id=None, note_concept_id=None,
                            created_at=NOW)
         names = {t.spec.name for t in turn.tools(info, NOW)}
-        assert {"search_memory", "read_past_turn", "forget_memory", "cancel_card"} <= names
+        assert {"search_memory", "read_past_turn", "read_memory", "remember", "forget_memory", "cancel_card"} <= names
+        assert not ({"remember_about_me", "remember_preference", "forget_about_me", "read_rules"} & names)
     finally:
         svc.pool.close()
 
@@ -107,7 +108,7 @@ def test_assistant_end_to_end_over_postgres(services, tmp_path):
     evs = parse_sse(r.text)
     kinds = [e for e, _ in evs]
     assert kinds[-1:] == ["done"], evs
-    assert asks == []                   # no question observer call after the answer (stage 3 T9)
+    assert asks == []                   # no question observer call after the answer
     pid_prop = next(d for e, d in evs if e == "proposal")["proposal_id"]
 
     s = client.get(f"/assistant/sessions/{sid}", headers=H("u1")).json()
@@ -141,13 +142,11 @@ def test_build_services_wires_chat_attachments(db_url, pool, monkeypatch):
     seed_runtime(pool)
     env = {"EVOWIKI_DATABASE_URL": db_url, "EVOWIKI_EMBEDDER": "hash"}
     acct = Account(user_id="u1", group="assistant")
-    cases = [({"deepseek": object(), DEEPSEEK_NOTHINK: object()}, "deepseek", False, False),
-             ({"deepseek": object(), DEEPSEEK_NOTHINK: object(), "anthropic": object()},
-              "deepseek", False, True),
-             ({"anthropic": object(), "deepseek": object()}, "anthropic", True, True)]
-    for providers, mode, sees, has_eyes in cases:
+    cases = [({"deepseek": object()}, "deepseek", False),
+             ({"deepseek": object(), "anthropic": object()}, "deepseek", False),
+             ({"anthropic": object(), "deepseek": object()}, "anthropic", True)]
+    for providers, mode, sees in cases:
         monkeypatch.setattr(deps, "runtime_providers", lambda e, p=providers: p)
-        monkeypatch.setattr(deps, "runtime_deep_providers", lambda e: {})
         credentials = {"DEEPSEEK_API_KEY": "fake-deepseek"}
         if "anthropic" in providers:
             credentials["ANTHROPIC_API_KEY"] = "fake-anthropic"
@@ -156,14 +155,13 @@ def test_build_services_wires_chat_attachments(db_url, pool, monkeypatch):
             td = svc.assistant.turn_deps
             assert isinstance(td.attachments, PgAttachmentReader), mode
             assert td.sees_images is not None and td.sees_images(acct) is sees, mode
-            assert (td.eyes is not None) is has_eyes, (mode, providers.keys())
-            if has_eyes:
-                assert td.eyes.metered and td.eyes.route_provider("generator") == "anthropic"
-                # the same meter as the main gateway: one budget for the user's assistant
-                assert td.eyes._usage.meter is svc.gateway._usage.meter
-            # recorded-but-unstarted import runs are marked interrupted once DBOS is up
+            # legacy `eyes` field removed; explicit VisionTranscriber is wired
+            assert not hasattr(td, "eyes")
+            assert td.vision_transcriber is not None
+            # recorded-but-unstarted import runs are recovered via durable.source_runs
+            assert svc.durable.source_runs is not None
             hooks = [h.__name__ for h in svc.durable.after_launch]
-            assert "start_unstarted_runs" in hooks
+            assert "sweep_attachments" in hooks
         finally:
             svc.pool.close()
 
@@ -207,7 +205,7 @@ def test_attachment_turn_over_postgres(services, tmp_path):
 
 
 def test_asking_with_an_old_attachment_makes_it_young_again(services, tmp_path):
-    """D20: a 40-day-old chat attachment sent again in a new conversation gets an ask use of
+    """a 40-day-old chat attachment sent again in a new conversation gets an ask use of
     that session, so its expiry moves and the cleanup leaves it."""
     from datetime import timedelta
 

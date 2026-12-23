@@ -8,10 +8,8 @@ import pytest
 
 from evowiki.actions.ledger import STALE_DETAIL, ActionLedger, NotDecidable, can_undo
 from evowiki.bot.bot_schemas import ActionOut
-from evowiki.bot.executors_assistant import SCOPES, action_level, register_assistant_executors
+from evowiki.bot.executors_assistant import SCOPES, register_assistant_executors
 from evowiki.bot.executors_graph import GRAPH_SCOPES, MOVED, graph_fingerprint
-from evowiki.bot.executors_profile import FORGET_KIND
-from evowiki.bot.executors_profile import KIND as PROFILE_FACT
 from evowiki.contracts.bot_settings import BotSettings
 from evowiki.goals.contracts import CheckItem
 from evowiki.goals.review import schedule
@@ -25,6 +23,7 @@ from evowiki.wikiapp.path_order import shown
 from evowiki.wikiapp.repo import Commit, PgRepo, WikiConflict
 from evowiki.wikiapp.review import card_id, goal_concepts, review_today, sources
 from evowiki.wikiapp.revise import KIND as REVISE_KIND
+from tests.bot.levels import action_level
 from tests.runtime.helpers import make_user
 from tests.wikiapp.partial_write_check import assert_partial_write
 from tests.wikiapp.script import Script
@@ -124,7 +123,7 @@ def go(env, kind, content, *, draft=None, seen=True, **kw):
 
 def test_every_kind_is_registered_with_the_scope_of_the_spec_table(env):
     # Profile, forgetting and whole-page revise executors are wired separately by service/deps.
-    assert set(GRAPH_SCOPES) <= set(SCOPES) and set(SCOPES) - {PROFILE_FACT, FORGET_KIND, "memory_forget", REVISE_KIND} == set(env.ex)
+    assert set(GRAPH_SCOPES) <= set(SCOPES) and set(SCOPES) - {"profile_fact", "profile_forget", "memory_forget", REVISE_KIND} == set(env.ex)
     for kind in ("card_new", "card_fix", "review_postpone"):
         assert SCOPES[kind] == ("suggestion",)
     assert SCOPES["rule"] == ("teaching_params",) and SCOPES["settings"] == ("preference",)
@@ -524,6 +523,43 @@ def test_card_fix_puts_the_rows_cue_with_no_call_and_undo_puts_it_back(cards):
     assert _cue(cards, "s2") == old
 
 
+def test_trashed_page_blocks_card_undo_and_card_stale_dispatch(cards):
+    """G1.1 cross-check: trashing a page blocks card_new/card_fix undo and skips card_stale LLM."""
+    from evowiki.bot import card_stale, pipeline
+    from evowiki.wikiapp.events import PagesTrashed
+
+    _blank_cue(cards, "s3")
+    added = go(cards, "card_new", {"page_id": cards.pid,
+                                   "cards": [{"section_id": "s3", "cue": "标准差单位", "answer": "同原数据"}]},
+               page_id=cards.pid, page_version=None)
+    assert added.status == "executed", added.detail
+    cid = card_id(cards.pid, "s2", "cue")
+    fixed = go(cards, "card_fix", {"op": "fix", "card_id": cid, "opinion": "改写",
+                                   "cue": "新问法", "answer": "新答案"})
+    assert fixed.status == "executed", fixed.detail
+
+    # Trash the page before undo or card_stale dispatch
+    cards.repo.commit(cards.repo.load("u1"), Commit(wiki=[WikiEvent(
+        event_id=cards.ids("wev"), ts=LATER, body=PagesTrashed(page_ids=(cards.pid,), trashed=True))]))
+
+    with pytest.raises(NotDecidable, match="已不存在"):
+        cards.ledger.undo("u1", added.action_id)
+    with pytest.raises(NotDecidable, match="已不存在"):
+        cards.ledger.undo("u1", fixed.action_id)
+
+    with cards.pool.connection() as conn:
+        store.insert_trigger(conn, store.TriggerRow(
+            trigger_id="trashed-edit", user_id="u1", kind="card_stale", rule_id="card_stale",
+            rule_version=1, source_key="trashed-edit", dedup_key="trashed-edit", route="direct",
+            evidence=[], payload={"sections": ["s2"]}, priority=30, reason="手改",
+            created_at=LATER, page_id=cards.pid))
+    script = Script()
+    res = pipeline.dispatch(cards.pool, "trashed-edit", now=LATER + timedelta(minutes=20),
+                            new_id=cards.ids, ledger=cards.ledger,
+                            gateway=lambda uid: CountingGateway(script.gateway()))
+    assert res.status == "gated" and script.calls(card_stale.PURPOSE) == 0
+
+
 def test_card_stale_checks_once_after_a_burst_of_edits(cards):
     from evowiki.bot import card_stale, pipeline
 
@@ -545,6 +581,30 @@ def test_card_stale_checks_once_after_a_burst_of_edits(cards):
     with cards.pool.connection() as conn:
         assert store.get_trigger(conn, "edit-2").gate_reason == "busy"
         assert store.get_trigger(conn, "edit-1").gate_detail == card_stale.SUPERSEDED_DETAIL
+
+
+def test_a_failing_card_check_waits_is_given_up_and_stops_nothing_else(cards):
+    from evowiki.bot import card_stale, pipeline
+
+    with cards.pool.connection() as conn:
+        store.insert_trigger(conn, store.TriggerRow(
+            trigger_id="t", user_id="u1", kind="card_stale", rule_id="card_stale", rule_version=1, source_key="t",
+            dedup_key="t", route="direct", evidence=[], payload={"sections": ["s2"]}, priority=30, reason="手改",
+            created_at=LATER, page_id=cards.pid))
+    script, at = Script().always(card_stale.PURPOSE, lambda _p: "not json"), LATER + timedelta(minutes=20)
+
+    def dispatch():
+        return pipeline.dispatch(cards.pool, "t", now=at, new_id=cards.ids, ledger=cards.ledger,
+                                 gateway=lambda uid: CountingGateway(script.gateway())).status
+
+    for wait in card_stale.RETRY_AFTER:
+        assert dispatch() == "new"
+        assert pipeline.undispatched(cards.pool, now=at + wait / 2) == []
+        at += wait
+        assert pipeline.undispatched(cards.pool, now=at) == [("u1", "t")]
+    assert dispatch() == "gated"
+    with cards.pool.connection() as conn:
+        assert store.get_trigger(conn, "t").gate_detail == card_stale.FAILED_DETAIL
 
 
 @pytest.mark.parametrize("executed", [True, False], ids=["after-approval", "before-execution"])

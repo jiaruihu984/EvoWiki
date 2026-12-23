@@ -1,4 +1,4 @@
-"""wikiapp.node_split (spec 2026-10-29: graph.split merged into goals.enter): every 细分 entrance asks
+"""wikiapp.node_split (graph.split merged into goals.enter): every 细分 entrance asks
 the one shared one-level split (scripted, no real LLM) with its reason, the learner's words and the
 node's evidence, under its own source; the answer is parts (new or reused nodes, each with the
 model's atomic, recommended among them) committed as an undoable "split" change, or the node left
@@ -71,7 +71,7 @@ def test_dont_get_prompt_has_why_words_evidence_keep_rule_and_the_graph_place():
     mixed_answers(repo, ids)
     s, _ = run(repo, ids, answer(), words="AB 和 BA 到底为什么不一样")
     req = s.requests(PURPOSE)[0]
-    assert req.prompt_version == "enter@v6" and req.params["source"] == "dont_get"
+    assert req.prompt_version == "enter@v7" and req.params["source"] == "dont_get"
     p = req.prompt
     for want in ("学习者说这个点看不懂", "看不懂只是需要换个讲法", "AB 和 BA 到底为什么不一样",
                  "题目：AB 和 BA 一样吗？；选了「一样」，答错了", "这是他知识图谱里「线性代数」下面的「矩阵乘法」",
@@ -162,7 +162,7 @@ def test_an_unusable_answer_twice_fails_closed_and_writes_nothing():
     with pytest.raises(IntakeError):
         run(repo, ids, parts("一行乘一列"), parts("矩阵 乘法", "一行乘一列"))
     with pytest.raises(LLM_FAILURES):
-        run(repo, ids, "这不是 JSON")
+        run(repo, ids, *["这不是 JSON"] * 4)
     with pytest.raises(LookupError):
         run(repo, ids, answer(), node="nd_nothing")
     assert (len(repo.wiki_log("u1")), len(repo.aspect_log("u1"))) == n

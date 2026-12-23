@@ -10,7 +10,7 @@ import { NameBook } from "../names";
 const mark = "〔讲义 p.2｜12〕";
 const section = (): SectionOut => ({ id: "s", heading: "概念", role: "explain", cue: "回想", body: "正文" + mark,
   folded: false, fold_locked: false, foldable: true, pinned: false, changed: null, why: "", cells: [], lookups: [],
-  note_body: null, check: null, artifact_id: "artifact", fingerprint: "fingerprint", keys: [], lecture_beats: [], lecture_targets: [],
+  note_body: null, check: null, artifact_id: "artifact", fingerprint: "fingerprint", keys: [],
   citations: [{ id: "cite", mark, passages: [{ source_id: "src", source_title: "讲义", page: 12, printed_page: "2",
     quote: "已经核对的原文", has_locator: false, deleted: false }] }],
 });

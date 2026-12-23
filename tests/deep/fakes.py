@@ -21,19 +21,18 @@ from evowiki.deep.library import MemoryLibrary
 from evowiki.deep.llm import DeepLLM
 from evowiki.deep.tools import Workspace
 from evowiki.llm.chat import ChatRequest, ChatTurn
+from evowiki.llm.gateway import ProviderOutputError
 from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef
 from evowiki.llm.prices import load_prices
 from evowiki.llm.scripted import ScriptedChatProvider
 from evowiki.llm.usage import NullMeter
-from evowiki.teach.default_spec import DEFAULT_ITEMS
 from tests.runtime.llm_helpers import MemoryCallLog
 from tests.wikiapp.test_goal import NOW
 
 DEEP_CONFIG = GatewayConfig(generator=ModelRef(provider="anthropic", model="claude-sonnet-5-5"),
                             verifier=ModelRef(provider="deepseek", model="deepseek-v4-pro"))
-# the virtual v1 spec's items in force on a concept page (R1 `teachspec.applicable`)
-RULES = (*BUILTIN_REVIEW_RULES,
-         *(i.item_id for i in DEFAULT_ITEMS if i.scope in ("any", "concept", "exercise")))
+# what `finish` asks a self-check of when the learner has no rules of his own
+RULES = BUILTIN_REVIEW_RULES
 
 PLAN = {"observable": "放错一格就配不回原链", "one_at_a_time": ["印章和凹模", "四种积木", "配对规则"],
         "contrast": "配对正确 vs 错一格", "spoken_answer": "先想一个印章……",
@@ -160,6 +159,9 @@ class DeepScript:
 
     def provider(self, name: str) -> ScriptedChatProvider:
         def chat(model: str, r: ChatRequest) -> ChatTurn:
+            if r.purpose == "deep.compose" and not self.queues.get(r.purpose):
+                # most tests script the loop alone: no whole-page text, the writer writes the sections
+                raise ProviderOutputError("no text scripted", status="empty_output")
             if self.before_write is not None:
                 self.before_write()
             self.requests.append(r)

@@ -1,5 +1,4 @@
-"""Skills: a task's entry text (SKILL.md) and its references, read on demand (design
-claude/assistant-skills-design-8f5dcb:the product specification A4; first user: the page writer).
+"""Skills: a task's entry text (SKILL.md) and its references, read on demand (first user: the page writer).
 
 Files: `src/evowiki/skills/<name>/SKILL.md` and `src/evowiki/skills/<name>/references/<ref>.md`
 (a ref may sit one folder down, e.g. `evoui/chart`). SKILL.md starts with a frontmatter block:
@@ -24,7 +23,7 @@ silently empty prompt.
 
 `ReadRefTool` (`read_ref`) is the model's way in: `names` are refs of the skills it was given
 (`write-page/evoui/chart`, or `evoui/chart` when it has one skill). Its results are rules, not
-material: they are not elided (keep the tool out of an `ElidePolicy.read_tools`)."""
+material: they stay unfenced and verbatim in the epoch history."""
 
 import hashlib
 import re
@@ -50,6 +49,15 @@ Includes = Mapping[str, Callable[..., str]]
 Appendix = Callable[[str], str]          # ref name -> text added after it ("" = none)
 
 
+def _inside(root: Path, rel: str) -> Path:
+    if Path(rel).anchor or ".." in Path(rel).parts:
+        raise ValueError(f"unsafe skill path: {rel!r}")
+    path = (root / rel).resolve()
+    if not path.is_relative_to(root.resolve()):
+        raise ValueError(f"unsafe skill path: {rel!r}")
+    return path
+
+
 class SkillError(RuntimeError):
     """A skill or reference that cannot be read as written (fail closed)."""
 
@@ -64,7 +72,8 @@ class Skill:
     version: str = ""                          # "<name>@<sha256[:12] of SKILL.md and every ref file>"
 
     def ref_path(self, ref: str) -> Path:
-        return self.root / self.name / REF_DIR / f"{ref}.md"
+        directory = _inside(_inside(self.root, self.name), REF_DIR)
+        return _inside(directory, f"{ref}.md")
 
 
 def _frontmatter(text: str, where: str) -> tuple[dict[str, Any], str]:
@@ -95,7 +104,9 @@ def _frontmatter(text: str, where: str) -> tuple[dict[str, Any], str]:
 def load_skill(name: str, root: Path = ROOT) -> Skill:
     """The skill as written; a missing file, a bad frontmatter or a listed ref without its file
     raises SkillError."""
-    path = root / name / "SKILL.md"
+    directory = _inside(root, name)
+    name = directory.relative_to(root.resolve()).as_posix()
+    path = _inside(directory, "SKILL.md")
     if not path.is_file():
         raise SkillError(f"no skill {name!r}")
     meta, body = _frontmatter(path.read_text(encoding="utf-8"), str(path))
@@ -104,9 +115,13 @@ def load_skill(name: str, root: Path = ROOT) -> Skill:
     refs = dict(meta.get("refs") or {})
     skill = Skill(name=name, description=str(meta.get("description", "")), body="", refs=refs,
                   root=root)
-    for r in refs:
-        if not skill.ref_path(r).is_file():
+    canonical = {}
+    for r, label in refs.items():
+        target = skill.ref_path(r)
+        canonical.setdefault(target, (Path(r).as_posix(), label))
+        if not target.is_file():
             raise SkillError(f"{name}: ref {r!r} has no file")
+    refs = dict(canonical.values())
     listing = "\n".join(f"- {r}：{w}" for r, w in refs.items())
     digest = hashlib.sha256(path.read_bytes())
     for r in sorted(refs):
@@ -150,8 +165,13 @@ class ReadRefTool:
 
     def __init__(self, skills: Sequence[Skill], includes: Includes = {},  # noqa: B006 - read only
                  appendix: Appendix | None = None, *, transform: Callable[[str], str] | None = None):
-        self._skills = {s.name: s for s in skills}
-        self._first = skills[0].name if skills else ""
+        self._skills: dict[str, Skill] = {}
+        for skill in skills:
+            directory = _inside(skill.root, skill.name)
+            key = directory.relative_to(skill.root.resolve()).as_posix()
+            self._skills.setdefault(key, skill)
+        self._seen: set[Path] = set()
+        self._first = next(iter(self._skills), "")
         self._includes, self._appendix = includes, appendix
         self._transform = transform
         self.spec = spec("read_ref", "读方法说明（参考）。只读这一步实际要用的。", ReadRefArgs, "read")
@@ -160,7 +180,7 @@ class ReadRefTool:
         return [*(r for r in self._skills[self._first].refs)] if self._first else []
 
     def _split(self, name: str) -> tuple[Skill, str] | None:
-        name = name.strip().removesuffix(".md")
+        name = Path(name.strip().removesuffix(".md")).as_posix()
         head, _, rest = name.partition("/")
         if head in self._skills and rest:
             return self._skills[head], rest
@@ -184,6 +204,9 @@ class ReadRefTool:
         out: list[str] = []
         left: list[str] = []
         for n, skill, ref in found:
+            key = skill.ref_path(ref)
+            if key in self._seen:
+                continue
             body = read_ref(skill, ref, self._includes, self._appendix)
             if self._transform is not None:
                 body = self._transform(body)
@@ -191,7 +214,8 @@ class ReadRefTool:
             if left or (out and sum(map(len, out)) + len(text) > READ_REF_CHARS):
                 left.append(n)
             else:
+                self._seen.add(key)
                 out.append(text if len(text) <= READ_REF_CHARS else
                            text[:READ_REF_CHARS] + f"\n（{n} 太长，后面 {len(text) - READ_REF_CHARS} 字没有读到）")
         more = f"\n\n（太长，这些下次再读：{'、'.join(left)}）" if left else ""
-        return ToolResult(content="\n\n".join(out) + more)
+        return ToolResult(content="\n\n".join(out) + more or "参考已载入。")

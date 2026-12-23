@@ -12,15 +12,12 @@ from evowiki.agent import durable
 from evowiki.agent.tool_helpers import TITLE_CHARS
 from evowiki.agent.tools import ToolContext
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.assistant.service import AssistantService
-from evowiki.assistant.tools.actions import (
-    URL_FAILED,
-    ActionDeps,
-    Imported,
-    ImportFailed,
-    build_action_tools,
-)
+from evowiki.assistant.tools.actions.card_tools import URL_FAILED
+from evowiki.assistant.tools.actions.common import ActionDeps, Imported, ImportFailed
+from evowiki.assistant.tools.actions.registry import build_action_tools
 from evowiki.assistant.tools.read_more import ReadDeps, build_read_tools
 from evowiki.bot.diffs import Names
 from evowiki.bot.executors_assistant import SCOPES, path_fingerprint, register_assistant_executors
@@ -55,7 +52,7 @@ from tests.wikiapp.test_goal import Ids as GoalIds
 from tests.wikiapp.test_path_edits import NOW, PATH_ID, Ids, seed_events
 from tests.wikiapp.test_review_flow import LATER, organized_learned_page
 
-pytestmark = pytest.mark.usefixtures("every_skill")   # tools called without a load (stage 3)
+pytestmark = pytest.mark.usefixtures("every_skill")   # tools called without a load
 
 P1, P2, P3 = (f"{PATH_ID}-p{i}" for i in (1, 2, 3))
 ALL_ASK = BotSettings(levels={s: "ask" for s in ("page_body", "new_page", "delete_merge",
@@ -301,7 +298,7 @@ def test_path_cards_carry_page_id_live_and_after_reload(tmp_path, env):
 
 
 def script_blocks(env, times=1):
-    """A goal to learn is split into blocks inside `new_goal` (plan B2): script those calls."""
+    """A goal to learn is split into blocks inside `new_goal`: script those calls."""
     from evowiki.goals.intake import OUTLINE_PURPOSE
     for _ in range(times):
         env.scripts["s"].push(OUTLINE_PURPOSE, {"title": "线性代数", "blocks": [
@@ -335,7 +332,7 @@ def test_new_goal_carries_the_attached_materials_and_may_have_no_text(env):
     res = tools["new_goal"].run({"source_ids": ["s1"]}, CTX)
     assert res.error is None, res.content
     row = env.ledger.get("u1", res.action.action_id)
-    # a material to learn by: the blocks draft (plan B2), its goal the material's name
+    # a material to learn by: the blocks draft, its goal the material's name
     assert row.kind == "goal_new" and {k: row.content[k] for k in (
         "goal", "words", "source_ids", "confirm")} == {
         "goal": "按《线性代数讲义》学", "words": ["按《线性代数讲义》学"], "source_ids": ["s1"],
@@ -346,10 +343,10 @@ def test_new_goal_carries_the_attached_materials_and_may_have_no_text(env):
     row2 = env.ledger.get("u1", two.action.action_id)
     assert row2.content["source_ids"] == ["s1", "s2"] and row2.content["goal"] == "下周考这个"
     unknown = tools["new_goal"].run({"source_ids": ["nope"]}, CTX).error
-    assert unknown is not None and "nope" not in str(unknown)    # no internal id (review #11)
+    assert unknown is not None and "nope" not in str(unknown)    # no internal id (review)
     assert tools["new_goal"].run({"goal": "  "}, CTX).error is not None     # no text, no material
     assert tools["new_goal"].run({"source_ids": ["s1"] * 6}, CTX).error is not None
-    no_reader = env.run("new_goal", source_ids=["s1", "s2"])     # no reader: nothing proposed (§2.8)
+    no_reader = env.run("new_goal", source_ids=["s1", "s2"])     # no reader: nothing proposed
     assert no_reader.error is not None and len(env.rows()) == 2
 
 
@@ -416,7 +413,7 @@ def test_make_cards_needs_an_answer_and_a_cell(cards):
 
 def test_drop_card_and_postpone_reviews(cards):
     cid = card_id(cards.pid, "s2", "cue")
-    # the new text is the assistant's, checked at draft time (stage 3 T12): no model call later
+    # the new text is the assistant's, checked at draft time: no model call later
     assert cards.run("fix_card", card_id=cid, opinion="看不懂").error is not None       # no cue
     assert cards.run("fix_card", card_id=cid, opinion="x", cue="这一段讲的是什么").error is not None
     fixed = cards.run("fix_card", card_id=cid, opinion="看不懂", cue="z 告诉你离均值几个标准差",
@@ -480,7 +477,7 @@ def test_a_turn_that_calls_split_page_yields_text_an_action_event_and_a_ledger_d
     assert st.messages[-1].actions == (act.action_id,)
     assert [c.action_id for c in st.actions] == [act.action_id]
     # the system prompt of a turn with action tools says drafts are not done
-    assert prov.chat_calls[0].prompt_version.startswith("assistant@v87+core+")   # every Skill
+    assert prov.chat_calls[0].prompt_version.startswith("assistant@v90+core+")   # every Skill
 
 
 def test_a_turn_with_bad_args_has_no_card_and_a_claim_without_a_tool_makes_none(tmp_path, env):
@@ -522,7 +519,7 @@ def test_read_tools_read_and_make_no_model_calls_and_no_ledger_rows(env):
     reads = {t.spec.name: t for t in build_read_tools(ReadDeps(env.repo, lambda: NOW, pool=env.pool))}
     assert set(reads) == {"read_path", "read_goals", "read_graph", "read_reviews", "read_review_digest",
                           "today_plan", "open_review",
-                          "why", "read_activity", "read_usage", "read_rules"}
+                          "why", "read_activity", "read_usage"}
     out = reads["read_path"].run({}, CTX)
     assert out.error is None and P1 in out.content and "第 2 页" in out.content
     # the tool line names what was read: the path's goal, the point
@@ -531,8 +528,6 @@ def test_read_tools_read_and_make_no_model_calls_and_no_ledger_rows(env):
     g = reads["read_graph"].run({"node": "n2"}, CTX)
     assert "抽样分布" in g.content and "前置" in g.content and "先有样本" in g.content
     assert g.summary == "抽样分布"
-    rules = reads["read_rules"].run({}, CTX)
-    assert rules.error is None and "讲解规则" in rules.content and rules.summary == ""
     assert reads["read_graph"].run({"node": "zzz"}, CTX).error is not None
     assert reads["read_reviews"].run({}, CTX).error is None
     assert reads["read_review_digest"].run({}, CTX).error is None
@@ -583,7 +578,7 @@ def test_node_known_confirm_item_is_gone_once_answered_right(env):
         svc.known_item("u1", row.action_id)
 
 
-# --- add_source: a real import (materials phase 6) ---------------------------------------------
+# --- add_source: a real import (materials) ---------------------------------------------
 
 class Importer:
     def __init__(self, *, status="reading", raises=None):

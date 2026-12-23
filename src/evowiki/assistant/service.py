@@ -1,8 +1,8 @@
-"""The reading assistant as one service object (plan rev 3.2 §9.1): sessions, turns and
+"""The reading assistant as one service object: sessions, turns and
 proposal decisions over `run_turn`, for the `/assistant/*` routes.
 
-Every entry point checks ownership before doing anything (unknown session or proposal ->
-LookupError, someone else's -> PermissionError), so the routes answer 404 / 403 instead of
+Every entry point checks ownership before doing anything (unknown or foreign session ->
+LookupError, foreign proposal -> PermissionError), so the routes answer 404 / 403 instead of
 failing inside a stream. One turn or decision at a time per session: a second one while the
 session's lock is held raises `SessionBusy` (HTTP 409) rather than waiting.
 
@@ -14,7 +14,7 @@ import threading
 from collections.abc import Callable, Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
-from evowiki.agent.tools import ProposalDraft, Tool
+from evowiki.agent.tools import ProposalDraft
 from evowiki.assistant.attachments import AttachmentGone, attachment_out, ensure_usable
 from evowiki.assistant.contracts import (
     DETAIL_MAX,
@@ -28,7 +28,7 @@ from evowiki.assistant.contracts import (
     SessionListOut,
     SessionSummaryOut,
 )
-from evowiki.assistant.loop import TurnDeps, turn_tools_of
+from evowiki.assistant.loop.context import TurnDeps
 from evowiki.assistant.ports import ProposalApplier
 from evowiki.assistant.turn_runs import (
     AssistantUnavailable,
@@ -148,6 +148,12 @@ class AssistantService:
         """What the turn workflow runs over (also after a restart: `turn_runs.install`)."""
         return self._deps
 
+    def shutdown(self, *, wait: bool = False) -> None:
+        """Gracefully shut down background worker pools owned by this assistant."""
+        compactor = getattr(self._deps, "async_compactor", None)
+        if compactor is not None:
+            compactor.shutdown(wait=wait)
+
     # ---- helpers ----
 
     def _acquire(self, session_id: str) -> threading.Lock:
@@ -160,7 +166,7 @@ class AssistantService:
     def _own(self, user_id: str, session_id: str) -> SessionInfo:
         info = self._deps.store.info(session_id)          # LookupError -> 404
         if info.user_id != user_id:
-            raise PermissionError(f"assistant session {session_id} is not yours")
+            raise LookupError(f"unknown assistant session {session_id}")
         return info
 
     def _log_decision(self, session_id: str, payload: dict[str, Any], *,
@@ -264,7 +270,7 @@ class AssistantService:
         return out.model_copy(update={"decisions": new}) if new != out.decisions else out
 
     def _with_action_cards(self, user_id: str, out: SessionOut) -> SessionOut:
-        from evowiki.assistant.tools.actions import card_of
+        from evowiki.assistant.tools.actions.common import card_of
         assert self._ledger is not None
         cards = []
         for card in out.actions:
@@ -283,9 +289,10 @@ class AssistantService:
         needle = q.strip().casefold()
         rows: list[SessionSummaryOut] = []
         texts: dict[str, list[str]] = {}
+        lang = self._deps.data.language(user_id)
         for info in self._deps.store.user_sessions(user_id):
             entries = self._deps.store.entries(info.session_id)
-            state = fold(info, entries)
+            state = fold(info, entries, language=lang)
             if not state.turns:
                 continue
             first = state.turns[0]
@@ -313,13 +320,6 @@ class AssistantService:
                     or any(needle in t.casefold() for t in texts[r.session_id])]
         rows.sort(key=lambda r: (r.last_activity_at, r.session_id), reverse=True)
         return SessionListOut(sessions=tuple(rows[:limit]))
-
-    def read_tools(self, session_id: str) -> dict[str, Tool]:
-        """This session's read-only tools as a turn would build them now, by name (a harness replay
-        answers a read the traced turn never made with them, `harness.replay_assistant`)."""
-        from evowiki.contracts.harness_pack import EMPTY
-        tools = turn_tools_of(self._deps.tools, self._deps.store.info(session_id), self._deps.clock(), EMPTY)
-        return {t.spec.name: t for t in tools if t.spec.effect == "read"}
 
     def rate(self, user_id: str, session_id: str, message_id: str, body: RatingIn) -> RatingOut:
         """Store the learner's 👍 / 👎 (or a clear) of one answer as a `rating` entry and return
@@ -387,8 +387,7 @@ class AssistantService:
 
     def resume(self, user_id: str, session_id: str, message_id: str,
                after: int) -> Iterator[AssistantEvent]:
-        """A client that lost a turn's stream follows it again from its cursor `after` (spec
-        2026-10-15 §3). Read-only: no lock (the running turn holds the session busy). Only a
+        """A client that lost a turn's stream follows it again from its cursor `after`. Read-only: no lock (the running turn holds the session busy). Only a
         durable turn can be resumed; anything else is LookupError (404)."""
         self._own(user_id, session_id)
         resume = getattr(self._runs, "resume", None)

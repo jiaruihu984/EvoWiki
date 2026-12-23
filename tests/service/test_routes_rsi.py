@@ -131,3 +131,56 @@ def test_only_the_latest_method_change_is_undoable_over_the_route(client, servic
     r = client.post("/wiki/rsi/patches/mc_1/undo", headers=H("u1"))
     assert r.status_code == 200, r.text
     assert method_registry.current(l2, "u1", "A2").fit_model.paths == DEFAULT.paths
+
+
+def test_inbox_unmute_persists_isolates_users_and_is_idempotent(client, services):
+    """mute two classes for u1 and one for u2, unmute one for u1 via DELETE, verify
+    refresh + fresh store read (restart), user isolation, cooldown preservation, and idempotency."""
+    from evowiki.store.harness_rsi_ledger import PgHarnessRsiStore
+
+    signup(client, "u1")
+    signup(client, "u2")
+
+    # Mute cls_a and cls_b for u1; mute cls_a for u2
+    assert client.post("/wiki/rsi/inbox/mute", headers=H("u1"), json={"failure_class": "cls_a"}).status_code == 200
+    assert client.post("/wiki/rsi/inbox/mute", headers=H("u1"), json={"failure_class": "cls_b"}).status_code == 200
+    assert client.post("/wiki/rsi/inbox/mute", headers=H("u2"), json={"failure_class": "cls_a"}).status_code == 200
+
+    # Record a notification for u1 to verify unmute preserves cooldown state
+    PgHarnessRsiStore(services.pool).record_notification("u1", now=T0)
+
+    # Unmute cls_a for u1
+    r = client.delete("/wiki/rsi/inbox/mute/cls_a", headers=H("u1"))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["user_id"] == "u1"
+    assert body["muted_classes"] == ["cls_b"]
+    assert body["in_cooldown"] is True
+    assert body["last_notified_at"] is not None
+
+    # Refresh via API and fresh store read (simulating service restart)
+    r_u1 = client.get("/wiki/rsi/inbox/preferences", headers=H("u1"))
+    assert r_u1.status_code == 200 and r_u1.json()["muted_classes"] == ["cls_b"]
+    fresh_u1 = PgHarnessRsiStore(services.pool).get_inbox_pref("u1")
+    assert fresh_u1.muted_classes == ("cls_b",)
+    assert fresh_u1.last_notified_at == T0
+
+    # u2's cls_a mute is completely untouched
+    r_u2 = client.get("/wiki/rsi/inbox/preferences", headers=H("u2"))
+    assert r_u2.status_code == 200 and r_u2.json()["muted_classes"] == ["cls_a"]
+    assert PgHarnessRsiStore(services.pool).get_inbox_pref("u2").muted_classes == ("cls_a",)
+
+    # Repeating unmute on cls_a is idempotent (200, cls_b still muted)
+    again = client.delete("/wiki/rsi/inbox/mute/cls_a", headers=H("u1"))
+    assert again.status_code == 200, again.text
+    assert again.json()["muted_classes"] == ["cls_b"]
+
+    # URL-encoded class name (e.g. spaces / colons) roundtrips cleanly
+    assert client.post("/wiki/rsi/inbox/mute", headers=H("u1"), json={"failure_class": "H1:bad tone"}).status_code == 200
+    r_enc = client.delete("/wiki/rsi/inbox/mute/H1%3Abad%20tone", headers=H("u1"))
+    assert r_enc.status_code == 200, r_enc.text
+    assert r_enc.json()["muted_classes"] == ["cls_b"]
+
+    # Unknown user -> 404; blank failure_class -> 422
+    assert client.delete("/wiki/rsi/inbox/mute/cls_a", headers=H("ghost")).status_code == 404
+    assert client.delete("/wiki/rsi/inbox/mute/%20%20", headers=H("u1")).status_code == 422

@@ -4,12 +4,13 @@ worked — the walkthrough then waits for a card that never comes). No LLM, no d
 
 import pytest
 
-from evowiki.assistant.tools.actions import EditGoalBlocksArgs, NewGoalArgs
+from evowiki.assistant.tools.actions.goal_tools import NewGoalArgs
+from evowiki.assistant.tools.actions.practice_tools import EditGoalBlocksArgs
 from evowiki.goals.blocks import Block, BlockOp, apply_block_ops
 from evowiki.llm.chat import ChatMessage, ChatRequest, ToolDef
 from tests.e2e.blocks_backend import assistant_turn, build_script
 
-# stage 3: a plain chat turn offers the core tools; plan-goal's (new_goal, edit_goal_blocks) come
+# a plain chat turn offers the core tools; plan-goal's (new_goal, edit_goal_blocks) come
 # with a load_skill, or up front when code preloads plan-goal (learn_goal, an open blocks draft)
 PLAN_GOAL = ("new_goal", "edit_goal_blocks")
 

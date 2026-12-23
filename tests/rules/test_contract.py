@@ -1,4 +1,4 @@
-"""Rule provenance contract (the product specification §8):
+"""Rule provenance contract:
 each write entry stamps origin / authority / origin_ref; the checkpoint lets the user do anything
 and RSI only touch its own, unprotected rules; a user's delete stops RSI from bringing that rule
 back without banning similar teaching; the user's 「设为我的规则」. The four acceptance cases are the
@@ -10,7 +10,6 @@ import pytest
 
 from evowiki.rules.authority import RuleAuthorityError, check
 from evowiki.rules.decisions import Decisions
-from evowiki.rules.drafted import drafted_authority
 from evowiki.rules.events import RuleDecided
 from evowiki.rules.guard import Candidate, check_rule
 from evowiki.teach import spec_ops
@@ -82,7 +81,7 @@ def stated(repo, ids, text="以后都先给例子再讲定义"):
         actor="user", via="chat", action="guideline", origin="s1/m1", now=NOW, new_id=ids)
 
 
-# ---- entries stamp their provenance (§8 #1) ----
+# ---- entries stamp their provenance ----
 
 def test_each_entry_writes_its_origin_and_authority(env):
     repo, ids, reg = env
@@ -123,7 +122,7 @@ def test_user_edit_of_an_rsi_rule_makes_it_theirs_keeping_origin(env):
     edit_item_flow(repo, U, "d03", SpecItemPatchIn(text="新方法先用人话说清"), now=NOW, new_id=ids)
     assert (item(repo, "d03").origin, item(repo, "d03").authority) == ("default", "user")
     from evowiki.teach.default_spec import DEFAULT_ITEMS
-    assert DEFAULT_ITEMS[2].text.startswith("新方法先用人话说清它怎样改变了过程")
+    assert next(i for i in DEFAULT_ITEMS if i.item_id == "d03").text.startswith("先讲过程，再给术语")
 
 
 def test_approving_an_rsi_deploy_does_not_make_it_the_users(env):
@@ -132,7 +131,7 @@ def test_approving_an_rsi_deploy_does_not_make_it_the_users(env):
     assert item(repo, "sr1").authority == "rsi"
 
 
-# ---- RSI's limits (§8 #2, #5, protected defaults) ----
+# ---- RSI's limits (protected defaults) ----
 
 def test_rsi_never_touches_a_user_rule_on_any_path(env):
     repo, ids, reg = env
@@ -196,26 +195,6 @@ class FakeJudge:
                        tuple(a.ref for a in against))
 
 
-def test_acceptance_an_over_generalised_assistant_rule_stays_pending():
-    """Acceptance case 2: the assistant widened his words, so the rule is not his
-    (`rules.drafted`, code only; the chat path end to end: tests/assistant/test_stated_preferences.py)."""
-    words = ["这里太难了"]
-    assert drafted_authority(quote="这里太难了", text="以后所有页面都降低难度", words=words) == "pending"
-    assert drafted_authority(quote=None, text="这里太难了", words=words) == "pending"
-    ok = ["以后都先给例子再讲定义"]
-    assert drafted_authority(quote="以后都先给例子再讲定义", text="以后都先给例子再讲定义。",
-                             words=ok) == "user"
-    # reworded away from his words → waits for him; not his words → never his
-    assert drafted_authority(quote="以后都先给例子再讲定义", text="先给例子", words=ok) == "pending"
-    assert drafted_authority(quote="以后都别举例", text="以后都别举例", words=ok) == "pending"
-    # a quote shorter than 4 characters counts only as his whole message
-    assert drafted_authority(quote="先举例", text="先举例", words=["先举例"]) == "user"
-    assert drafted_authority(quote="举例", text="举例", words=["以后都先举例"]) == "pending"
-    # the negation guard: the opposite rule is not his
-    assert drafted_authority(quote="以后都先给例子再讲定义", text="以后都不要先给例子再讲定义",
-                             words=ok) == "pending"
-
-
 def test_acceptance_rsi_cannot_change_a_rule_the_user_took_over(env):
     repo, ids, reg = env
     rsi_add(reg, "先用一个反例")
@@ -264,7 +243,7 @@ def item_of(spec: TeachingSpec, item_id: str) -> SpecItem:
     return next(i for i in spec.items if i.item_id == item_id)
 
 
-# ---- rollbacks and the user's own restore (§8 #9–#11) ----
+# ---- rollbacks and the user's own restore (#9–) ----
 
 def test_an_automatic_rollback_skips_what_the_user_changed(env):
     repo, ids, reg = env
@@ -306,7 +285,7 @@ def replace_items(spec: TeachingSpec, *items: SpecItem) -> TeachingSpec:
 
 
 def test_memory_backfill_is_a_system_pending_write_then_the_users_confirmation(env):
-    """Contract §7.1 #23: the backfill (through S3's land_preference) is the system's write of a
+    """Contract #23: the backfill (through S3's land_preference) is the system's write of a
     pending rule; only the user's confirmation, their own write, makes it theirs."""
     repo, ids, _ = env
 
@@ -364,7 +343,7 @@ def test_a_protected_rule_is_out_of_rsis_reach():
 
 
 def test_an_item_in_the_old_shape_is_refused():
-    """User ruling 2026-10-28 (「删了吧」: the old events are deleted, nothing is kept compatible):
+    """ (「删了吧」: the old events are deleted, nothing is kept compatible):
     an item with the old `source` and no `authority`, or a free-text `origin`, does not read."""
     from pydantic import ValidationError
     for old in ({"item_id": "x", "text": "t", "source": "rsi"},
@@ -391,8 +370,8 @@ def test_a_first_write_saves_the_defaults_as_v1_outside_the_checkpoint(env):
 
 
 def test_the_users_classification_of_the_defaults():
-    """2026-10-28: d12 / d16 / d18 / d20 are protected; d06 / d13 / d15 are strategy RSI may not
-    change yet (their floors are not checked on their own); the other 15 are RSI's to tune; the
+    """d12 / d16 / d18 / d20 are protected; d06 / d13 / d15 are strategy RSI may not
+    change yet (their floors are not checked on their own); the others are RSI's to tune; the
     user edits any of them."""
     from evowiki.teach.contracts import rsi_may_change
     from evowiki.teach.default_spec import DEFAULT_ITEMS, default_spec

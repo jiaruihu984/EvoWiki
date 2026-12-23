@@ -1,4 +1,4 @@
-"""The checkpoint over the teaching spec's params (RSI-B retired, 2026-10-29: `set_param` moved to
+"""The checkpoint over the teaching spec's params (RSI-B retired: `set_param` moved to
 the harness loop's H7): the user's own setting is stamped in `user_params` and out of RSI's reach,
 a system write (a seed style pack) only sets a param the user did not, and the user's undo of an RSI param change does not count as his
 setting. Pure, plus the wiki's user write path (MemoryRepo). No model call."""

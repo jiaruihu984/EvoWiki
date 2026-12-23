@@ -1,7 +1,7 @@
-"""Repeated-work detection over agent traces (plan 2026-10-22 P2 T9; design §1 row 4, §7).
+"""Repeated-work detection over agent traces (P2 T9; row 4).
 
 Agent Workflow Memory (AWM, Wang et al. 2024) and Agent Skill Induction (ASI, Wang et al. 2025):
-a sub-trajectory that recurs across successful runs is induced into a reusable program. Phase 2
+a sub-trajectory that recurs across successful runs is induced into a reusable program. 
 mines one pattern, the one the spec names (the page writer calling `read_page` six times per page
 to collect prerequisites): **read fan-out** — one host-readable tool (`HOST_READ_TOOLS[agent]`)
 called with ≥ `DETECT_FANOUT_MIN` different values of its single argument in one run, in

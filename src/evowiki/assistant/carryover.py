@@ -11,7 +11,7 @@ from typing import Any
 
 from evowiki.conversation.forgotten import NOTHING, Forgotten
 from evowiki.conversation.session import Entry, SessionInfo, SessionState, SessionStore, fold
-from evowiki.goals.context import Part, assemble, estimate_tokens
+from evowiki.goals.context import ContextPack, Part, assemble, estimate_tokens
 from evowiki.llm.chat import memory_fenced
 
 __all__ = [
@@ -28,6 +28,7 @@ RECENT_SESSIONS = 5            # earlier sessions looked at
 CARRY_BUDGET = 5000            # tokens for the historical handoff message
 RECENT_TURNS = 3               # raw turns of the last session carried over
 RECENT_CHARS = 1500            # of each message: the end of a long answer is what he reacts to
+RECENT_SHARE = 0.6             # of the budget the recent turns may take; the rolling view keeps the rest
 
 
 @dataclass(frozen=True)
@@ -112,8 +113,7 @@ def carry_over(store: SessionStore, info: SessionInfo, forgotten: Forgotten = NO
                                        'source_nodes': [f'turn:{session.session_id}/{turn.message_id}']})
             if len(recent) == RECENT_TURNS:
                 break
-    packed = assemble(carry_parts(tuple(recent), tuple(statements)),
-                      CARRY_BUDGET - estimate_tokens(memory_fenced('')) - 4)
+    packed = _pack(tuple(recent), tuple(statements))
     kept_recent = packed.kept('recent')
     shown: dict[str, dict] = {}
     for row, item in selected_items[:packed.kept('prev')]:
@@ -133,6 +133,16 @@ def carry_parts(recent: tuple[str, ...], statements: tuple[str, ...]) -> list[Pa
             Part(name='prev', header='本页及以前明确讨论过的目标背景（历史资料，不代表当前选择了某个目标；方括号里的编号仅供定位，回答里不写）', items=statements)]
 
 
+def _pack(recent: tuple[str, ...], statements: tuple[str, ...]) -> ContextPack:
+    """Recent turns take at most RECENT_SHARE of the budget when there is a rolling view to keep,
+    so long last answers never wipe it; the view then gets the rest (and whatever the turns left
+    unused). With no view the turns may use it all."""
+    budget = CARRY_BUDGET - estimate_tokens(memory_fenced('')) - 4
+    if not statements:
+        return assemble(carry_parts(recent, ()), budget)
+    kept = assemble(carry_parts(recent, ()), int(budget * RECENT_SHARE)).kept('recent')
+    return assemble(carry_parts(recent[:kept], statements), budget)
+
+
 def render_carry(carry: CarryOver) -> str:
-    return assemble(carry_parts(carry.page_recent, (carry.page_summary,) if carry.page_summary else ()),
-                    CARRY_BUDGET - estimate_tokens(memory_fenced('')) - 4).render()
+    return _pack(carry.page_recent, (carry.page_summary,) if carry.page_summary else ()).render()

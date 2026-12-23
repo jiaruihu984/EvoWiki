@@ -1,4 +1,4 @@
-"""What happens when a source is put to a use (design §8): one place for the upload route,
+"""What happens when a source is put to a use: one place for the upload route,
 `POST /wiki/sources/{id}/uses` and, later, the Bot (materials D reuses it as is)."""
 
 import logging
@@ -26,8 +26,8 @@ def source_added(conn: psycopg.Connection, user_id: str, source_id: str, use: Us
              source_id, use, goal_id, page_id, session_id, use_id)
     if use == "supplement":      # materials D: find the pages it covers (after the commit)
         from evowiki.wikiapp.source_match_flow import start_match_after_use
-        start_match_after_use(user_id, source_id, use_id)
+        start_match_after_use(user_id, source_id, use_id, conn=conn)
     elif use == "exam":          # materials F: extract and attach its questions (after the commit)
         from evowiki.wikiapp.source_exam_flow import start_exam_after_use
-        start_exam_after_use(user_id, source_id, use_id)
+        start_exam_after_use(user_id, source_id, use_id, conn=conn)
     return use_id

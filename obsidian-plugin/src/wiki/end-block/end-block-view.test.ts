@@ -90,6 +90,15 @@ describe("Reading view", () => {
     expect(other.querySelector(".ew-endb")).toBeNull();
   });
 
+  it("draws nothing in a note that is not the current user's", async () => {
+    const h = await harness();
+    const text = h.text();
+    const el = h2("我的笔记"), addChild = vi.fn();
+    const hub = Object.assign(Object.create(h.hub) as typeof h.hub, { owns: () => false });
+    endBlockPostProcessor(hub)(el, { sourcePath: "别人/笔记.md", getSectionInfo: () => ({ text, lineStart: lineOf(text, MINE_HEADING), lineEnd: lineOf(text, MINE_HEADING) }), addChild } as unknown as Ctx);
+    expect(addChild).not.toHaveBeenCalled(); expect(el.querySelector(".ew-endb")).toBeNull();
+  });
+
   it("with an exam port: 真题练习 goes above the end block (exam host, end host, heading); its cleanup removes both", async () => {
     const h = await harness();
     const text = h.text();

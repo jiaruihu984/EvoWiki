@@ -1,5 +1,5 @@
 """确认 on a goal's card starts the diagnosis whatever the model would do with the word (live
-2026-11-03: DeepSeek called confirm, got 「现在没有等他确认的操作」 and asked him what he wanted): the
+: DeepSeek called confirm, got 「现在没有等他确认的操作」 and asked him what he wanted): the
 diagnose turn calls ask_rough itself, the grid is its card with no model call, each recorded answer
 names the next pick. Memory repo, a scripted chat that behaves like that model; nothing paid."""
 
@@ -10,15 +10,23 @@ from pydantic import ValidationError
 
 from evowiki.agent.tools import ActionCard, ToolContext
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import DIAGNOSE_HEAD, TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.prompts import DIAGNOSE_HEAD
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.assistant.tools.check import AskCheckTool, open_pick
-from evowiki.assistant.tools.rough import NO_DIAGNOSIS, NO_GRID, TYPED_PURPOSE, AskRoughTool
-from evowiki.assistant.turn_skills import WAITING_LINE
+from evowiki.assistant.tools.rough import (
+    CHOICE_PURPOSE,
+    NO_DIAGNOSIS,
+    NO_GRID,
+    TYPED_PURPOSE,
+    AskRoughTool,
+)
+from evowiki.assistant.turn_skills import DIAGNOSING_NOTE, WAITING_LINE
 from evowiki.assistant.wiki import WikiData
 from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.runtime.llm_calls import CountingGateway
-from evowiki.wikiapp.goal import rough_blocks, stop_draft
+from evowiki.wikiapp.goal.lifecycle import rough_blocks, stop_draft
 from evowiki.wikiapp.map_edits import PathBlockOp, edit_blocks, edit_map
 from evowiki.wikiapp.repo import MemoryRepo
 from tests.assistant.test_wiki_adapter import gateway
@@ -134,7 +142,7 @@ def confirm(res):
 
 
 def like_the_real_model():
-    """Live 2026-11-03: confirm on the 「确认」, then text asking what he wants."""
+    """Live: confirm on the 「确认」, then text asking what he wants."""
     turns = iter([ChatTurn(tool_calls=(ToolCall(id="c1", name="confirm", args={
         "pending_id": "act_g", "asked": "确认"}),)), ChatTurn(text="你现在想做什么？")])
     return lambda: next(turns)
@@ -171,16 +179,17 @@ def test_after_the_grid_the_model_writes_the_question_from_the_pick_it_is_told(e
     said = req.messages[-1].text
     assert req.messages[-1].role == "user" and not req.messages[-1].tool_calls
     assert DIAGNOSE_HEAD in said and "他标了" in said and "pick_id：" in said
-    assert "ask_check" in names(req)
-    assert not {"confirm", "offer", "undo", "next_check"} & names(req)
-    assert "用 confirm 执行" not in req.system
+    assert DIAGNOSING_NOTE in said
+    assert "assess" in req.params["skills"]
+    assert "call_tool" in names(req) and "next_check" not in names(req)
 
     chat.seen.clear()
     ev = list(run_turn(deps, info, MessageIn(text=asked[0].payload["options"][0])))
-    req = chat.seen[0]
-    assert req.messages[-1].role == "tool" and "已记下" in req.messages[-1].text
-    assert "pick_id：" in req.messages[-1].text or "摸底结束" in req.messages[-1].text
-    assert "confirm" not in names(req)
+    req2 = chat.seen[0]
+    assert req2.messages[-1].role == "tool" and "已记下" in req2.messages[-1].text
+    assert "pick_id：" in req2.messages[-1].text or "摸底结束" in req2.messages[-1].text
+    assert req2.tools == req.tools and req2.system == req.system
+    assert "assess" in req2.params["skills"]
 
 
 def test_nothing_marked_goes_on_with_the_next_question_and_his_words(env, tmp_path):
@@ -247,6 +256,29 @@ def test_typed_over_the_grid_leaves_the_rest_on_a_grid_and_a_stop_ends_it(env, t
     assert "摸底结束" in chat.seen[0].messages[-1].text
 
 
+def test_a_typed_answer_to_a_question_is_recorded_as_the_option_it_names(env, tmp_path):
+    """The composer says 回答上面的问题: words that mean an option are that answer (the question is not asked again); words
+    that mean none leave it open and record nothing."""
+    repo = env[0]
+    res = opened(env)
+    deps, info, _store, chat = turn_env(env, tmp_path, ask_check_of(repo))
+    ev = list(run_turn(deps, info, confirm(res)))
+    first = next(e for e in ev if e.type == "ask").payload["blocks"][0]["id"]
+    list(run_turn(deps, info, MessageIn(text="标好了", reply_data={"marks": {first: "partly"}})))
+    answered = lambda: [r for r in repo.load("u1").state.drafts[res.draft.draft_id].rounds if r.answers is not None]
+    before = len(answered())
+    chat.seen.clear()
+    env[1].push(CHOICE_PURPOSE, {"n": 0})
+    env[1].push(TYPED_PURPOSE, {"marks": []})
+    list(run_turn(deps, info, MessageIn(text="这题是什么意思？")))
+    assert len(answered()) == before and "这题没有记" in chat.seen[0].messages[-1].text
+    chat.seen.clear()
+    env[1].push(CHOICE_PURPOSE, {"n": 1})
+    list(run_turn(deps, info, MessageIn(text="第一个")))
+    said = chat.seen[0].messages[-1].text
+    assert len(answered()) == before + 1 and "他打字说：「第一个」" in said and "已记下" in said
+
+
 def test_chat_edits_fold_with_the_cards_code_and_report_what_was_refused(env):
     """Place moves the block first, an unknown name is reported next to what was done, and undo brings it back."""
     repo = env[0]
@@ -288,17 +320,30 @@ def test_a_stale_draft_is_a_clear_refusal_not_silence(env, tmp_path):
 
 def test_a_diagnose_turn_with_no_grid_left_has_the_model_write_the_question(env, tmp_path):
     """A draft whose grid is done (the same goes for a block's own diagnosis): no card from code;
-    the one model call gets the pick in his message and writes ask_check, without confirm."""
+    the model gets the pick + DIAGNOSING_NOTE in its tail message, runtime gating refuses confirm
+    even though the static tool list stays cache-stable, and ask_check succeeds."""
     repo = env[0]
     res = opened(env)
-    deps, info, _store, chat = turn_env(env, tmp_path, ask_check_of(repo))
+    deps, info, store, chat = turn_env(env, tmp_path, ask_check_of(repo))
     ev = list(run_turn(deps, info, confirm(res)))
     blocks = next(e for e in ev if e.type == "ask").payload["blocks"]
     list(run_turn(deps, info, MessageIn(text="标好了", reply_data={"marks": {b["id"]: "know" for b in blocks}})))
     chat.seen.clear()
+    seq = iter([
+        ChatTurn(tool_calls=(ToolCall(id="bad_confirm", name="confirm",
+                                      args={"pending_id": "act_g", "asked": "确认"}),)),
+        ask_check_of(repo)(),
+    ])
+    chat.reply = lambda: next(seq)
     ev = list(run_turn(deps, info, confirm(res)))
     said = chat.seen[0].messages[-1].text
-    assert NO_GRID in said and "pick_id：" in said and "confirm" not in names(chat.seen[0])
+    assert NO_GRID in said and "pick_id：" in said and DIAGNOSING_NOTE in said
+    assert "assess" in chat.seen[0].params["skills"]
+    assert chat.seen[0].tools == chat.seen[1].tools
+    assert chat.seen[0].system == chat.seen[1].system
+    refused = next(e.payload for e in store.entries("s1")
+                   if e.type == "tool" and e.payload["call_id"] == "bad_confirm")
+    assert refused["ok"] is False and "当前正在摸底" in refused["content"] and "confirm" in refused["content"]
     assert [e.kind for e in ev if e.type == "ask"] == ["ask_check"]
 
 
@@ -359,7 +404,7 @@ def test_draft_id_belongs_to_a_diagnose_message_which_needs_one(body):
 
 
 def test_a_refused_ask_check_keeps_its_reason_on_the_row_the_log_and_the_trace(env, tmp_path, caplog):
-    """Live 2026-11-03: the first ask_check was refused and nothing said why afterwards."""
+    """Live: the first ask_check was refused and nothing said why afterwards."""
     repo = env[0]
     res = opened(env)
     pick = None
@@ -425,8 +470,11 @@ def test_a_chat_turn_of_a_session_with_a_goal_waiting_says_so_and_can_start_it(e
     session_with_a_confirmed_goal(store)
     ev = list(run_turn(deps, info, MessageIn(text="开始学")))
     line = WAITING_LINE.format(title="将「黑壳虾」分为 6 块", draft_id=did)
-    assert line in chat.seen[0].messages[-1].text
-    assert {"ask_rough", "ask_check"} <= names(chat.seen[0])
+    said = chat.seen[0].messages[-1].text
+    assert line in said
+    assert "assess" in chat.seen[0].params["skills"]
+    assert "ask_rough" in said and "ask_check" in said
+    assert "call_tool" in names(chat.seen[0]) and not {"ask_rough", "ask_check"} & names(chat.seen[0])
     assert [e.kind for e in ev if e.type == "ask"] == ["ask_rough"]
 
 
@@ -439,3 +487,4 @@ def test_no_line_once_the_diagnosis_is_closed(env, tmp_path):
     list(run_turn(deps, info, MessageIn(text="开始学")))
     assert "draft_id：" not in chat.seen[0].messages[-1].text
     assert "ask_rough" not in names(chat.seen[0])
+    assert "assess" not in chat.seen[0].params["skills"]

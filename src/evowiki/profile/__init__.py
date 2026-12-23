@@ -1,4 +1,4 @@
-"""The learner profile (reset plan 2026-10-27 item 5): one plain-Chinese note about the learner,
+"""The learner profile (item 5): one plain-Chinese note about the learner,
 `EvoWiki/我.md` in the vault, sent with every model call made for him.
 
 After DeepTutor's layered memory (https://github.com/HKUDS/DeepTutor, Apache-2.0: a trace, L2

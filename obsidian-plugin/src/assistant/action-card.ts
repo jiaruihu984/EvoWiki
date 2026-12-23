@@ -10,7 +10,7 @@ import { tr } from "../i18n/index";
 import { btn, el } from "../ui/ew";
 import { reorderable } from "../ui/reorder";
 import { s as svg } from "../ui/svg";
-import { cardPhase, cardResult, draftable, LEDGER_STALE, rowWriteLine, type ActionCardState } from "./card-state";
+import { cardPhase, cardResult, draftable, isRememberKind, LEDGER_STALE, rowWriteLine, type ActionCardState } from "./card-state";
 import { ACTION_COPY as T, NOTE_COPY as N, ROW_STATUS, actionWords } from "./copy";
 import { GOAL_KIND, REPLACED } from "./goal-chat";
 import type { DiffLine } from "../wiki/bot/bot-schema";
@@ -32,7 +32,7 @@ export interface ActionCardHooks {
   /** 查看详情: the action's result (cardResult). */
   showResult?: (actionId: string) => void;
   /** 草稿在页面里 ›: open the page in review mode at its first mark (falls back to showPage). */
-  showRevise?: (pageId: string) => void;
+  showRevise?: (pageId: string, actionId?: string) => void;
   /** 重试 of an in-page draft that no longer fits its page (written again for the page as it is now); absent: none. */
   redraft?: (actionId: string) => void;
 }
@@ -128,14 +128,14 @@ const icon = (cls: string, draw: () => SVGElement): HTMLElement => { const s = e
  * open), or 拟修改 N 节的草稿 with 已取消 / 已撤销 / 有新的草稿. While the draft is written: 生成中 with the spinner and 取消.
  * `page`: the page the assistant is on now (null: none).
  */
-export function buildReviseCard(c: ActionCardState, h: ActionCardHooks, page: string | null): HTMLElement {
+function buildReviseCard(c: ActionCardState, h: ActionCardHooks, page: string | null): HTMLElement {
   const r = c.revise, n = r?.n ?? 0, pid = r?.pageId ?? "";
   const phase = cardPhase(c.status);
   if (phase === "wait" && r !== null && r.state === "ready" && !r.newer) {
     const b = el("button", "propcard revmini go");
     b.type = "button";
     b.dataset.action = c.actionId;
-    b.onclick = () => (h.showRevise ?? h.showPage)(pid);
+    b.onclick = () => { if (h.showRevise) h.showRevise(pid, c.actionId); else h.showPage(pid); };
     b.append(icon("ri", FILE_ICON), el("span", "rt", () => (R.inPage(n))), icon("rg", REV_GO));
     return b;
   }
@@ -172,31 +172,47 @@ export function buildReviseCard(c: ActionCardState, h: ActionCardHooks, page: st
   return card;
 }
 
-/** A preference said in the chat, adopted at once (the ledger kind `stated_rule`). */
-export const STATED_KIND = "stated_rule";
+/** Historical stated_rule kind (backward-safe rendering for old session history). */
+const STATED_KIND = "stated_rule";
 
-/** A card drawn as `buildNoteLine` (not while it would wait for a yes, which a stated_rule row never does). */
-export const isNoteLine = (c: Pick<ActionCardState, "kind" | "status">): boolean => c.kind === STATED_KIND && cardPhase(c.status) !== "wait";
+/** A card drawn as `buildNoteLine`: executed/undone/rejected/failed `remember` writes and historical `stated_rule` rows. */
+export const isNoteLine = (c: Pick<ActionCardState, "kind" | "status">): boolean =>
+  (isRememberKind(c.kind) || c.kind === STATED_KIND) && cardPhase(c.status) !== "wait";
 
 /**
- * A preference the assistant recorded from the learner's own words is one quiet line, not a card:
- * 已记录：<principle> · 撤销; after an undo 已撤销：<principle>. The title is the server's 「已记录：…」.
+ * Quiet note line for unified `remember` writes (and backward-safe historical `stated_rule` entries):
+ * - live: `已记住：<text>` + optional 打开记忆 + optional 撤销
+ * - undone: `已撤销记忆：<text>`
+ * - rejected / failed: result reason
  */
 export function buildNoteLine(c: ActionCardState, h: ActionCardHooks): HTMLElement {
   const line = el("div", "noteline");
   line.dataset.action = c.actionId;
   const phase = cardPhase(c.status);
-  const text = c.title.startsWith(N.done) ? c.title.slice(N.done.length) : c.title;
+  const remember = isRememberKind(c.kind);
+  const donePrefix = remember ? N.rememberDone : N.done;
+  const undonePrefix = remember ? N.rememberUndone : N.undone;
+  const text = c.title.startsWith(donePrefix) ? c.title.slice(donePrefix.length)
+    : c.title.startsWith(N.done) ? c.title.slice(N.done.length) : c.title;
   if (phase === "live") {
-    line.append(el("span", "nt", () => (N.done + text)));
+    line.append(el("span", "nt", () => donePrefix + text));
+    if (remember && h.showResult) {
+      const open = btn(() => N.rememberOpen, "link", () => h.showResult!(c.actionId));
+      open.dataset.action = "details";
+      line.append(open);
+    }
     if (c.canUndo) {
-      const u = btn(() => (N.undo), "link", () => h.undo(c.actionId));
+      const u = btn(() => N.undo, "link", () => h.undo(c.actionId));
       u.disabled = c.busy !== null;
       line.append(u);
     }
   } else {
     line.classList.add("ew-done");
-    line.append(el("span", "nt", () => (phase === "undone" ? N.undone + text : c.detail !== "" ? c.detail : N.failed)));
+    line.append(el("span", "nt", () => (
+      phase === "undone" ? undonePrefix + text
+        : phase === "rejected" ? T.result("rejected", c.detail)
+          : c.detail !== "" ? c.detail : N.failed
+    )));
   }
   if (c.error !== "") line.append(el("div", "muted", c.error));
   return line;
@@ -220,7 +236,7 @@ export function buildActionCard(c: ActionCardState, h: ActionCardHooks, page: st
       // the end of the 加交互 line, so the buttons keep their row (确认替换 / 取消 / 请重试) in a narrow sidebar
       if (c.kind === PRACTICE_KIND && c.revise?.state === "ready" && c.revise.pageId !== "") {
         const pid = c.revise.pageId;
-        const go = btn(() => (R.seeInPage), "link", () => (h.showRevise ?? h.showPage)(pid));
+        const go = btn(() => (R.seeInPage), "link", () => { if (h.showRevise) h.showRevise(pid, c.actionId); else h.showPage(pid); });
         go.classList.add("ew-seepage");
         go.dataset.op = "see";
         sub.append(go);

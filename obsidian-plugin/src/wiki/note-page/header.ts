@@ -2,7 +2,7 @@ import { tr, labelNode } from "../../i18n/index";
 /**
  * The note page's header (app.js renderNote: `h1` with the page title, then `dl.meta` 目标 / 更新于 with the divider),
  * drawn by the plugin at the top of a wiki note in Reading view and Live Preview; Obsidian's inline title and
- * properties are hidden for these notes (styles.css T10). The values are the note's own frontmatter: evowiki_title
+ * properties are hidden for these notes (styles.css). The values are the note's own frontmatter: evowiki_title
  * (fallback: the file's base name), 目标, 更新于. Nothing is written to the file.
  *
  * Where it goes: Reading view — Obsidian's `.mod-header` (the first block of `.markdown-preview-sizer`, holding the inline
@@ -14,7 +14,7 @@ import { tr, labelNode } from "../../i18n/index";
  * watchers must never chase each other: the header's place is computed with the bar's hosts skipped (it goes before
  * them), a correct header is never touched, and mutations that only move the bar's hosts are ignored here.
  */
-import { btn, el } from "../../ui/ew";
+import { btn, el, inFlight } from "../../ui/ew";
 import { ASSISTANT_COPY } from "../../assistant/copy";
 import { isModelFailure, writeFailureText } from "../format";
 import { WIKI_COPY } from "../copy";
@@ -25,10 +25,10 @@ import { FM_KEYS, PAGE_CSS_CLASS, STATUS_WRITING } from "../note/format";
  * no mark. The controller supplies the current run and its polled progress. A terminal state stored with
  * the note also gives an inactive tab its recovery controls.
  */
-export interface HeaderProgress { pass: number | null; section: number | null; of: number | null }
+interface HeaderProgress { pass: number | null; section: number | null; of: number | null }
 export interface HeaderInfo { pageId: string; title: string; goal: string; updated: string; writing?: boolean; run?: "writing" | "failed" | "stopped"; progress?: HeaderProgress; failure?: string | null }
 /** What the line's buttons do (main.ts: the wiki controller's stop / restart). */
-export interface HeaderHooks { stop(pageId: string): void; restart(pageId: string): void; switchModel?(): void }
+export interface HeaderHooks { stop(pageId: string): unknown; restart(pageId: string): void; switchModel?(): void }
 
 export const HEADER_CLASS = "evowiki-note-header";
 /** The host of the 用资料改这一页 bar (revise/overlay.ts), which sits right after the header. */
@@ -101,7 +101,7 @@ function writeLine(i: HeaderInfo, hooks: HeaderHooks | null, d: Drawn): HTMLElem
   ws.setAttribute("role", "status");
   ws.setAttribute("aria-live", "polite");
   if ((i.run === "writing" || (!i.run && i.writing === true)) && hooks !== null) {
-    const b = btn(() => (WIKI_COPY.stop), "xs", () => hooks.stop(i.pageId));
+    const b = btn(() => (WIKI_COPY.stop), "xs", inFlight(() => hooks.stop(i.pageId)));
     b.dataset.action = "stop";
     ws.append(el("i", "spin"), progressNode(d), b);
     return ws;

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_ASSISTANT_SESSIONS } from "../settings";
 import { recordStore, sessionKey, type Target } from "./session-store";
 
-const ID = { server: "http://127.0.0.1:8000", user: "jerry" };
+const ID = { server: "http://127.0.0.1:8000", user: "robin" };
 const PAGE: Target = { kind: "page", pageId: "page_pca", title: "主成分分析" };
 const NOTE: Target = { kind: "note", path: "ML/PCA.md", conceptId: "pca", title: "PCA" };
 
@@ -15,8 +15,8 @@ function rig(initial: Record<string, string> = {}) {
 
 describe("sessionKey", () => {
   it("is JSON [server, user, page:<id> | note:<path>]", () => {
-    expect(sessionKey(ID, PAGE)).toBe(JSON.stringify(["http://127.0.0.1:8000", "jerry", "page:page_pca"]));
-    expect(sessionKey(ID, NOTE)).toBe(JSON.stringify(["http://127.0.0.1:8000", "jerry", "note:ML/PCA.md"]));
+    expect(sessionKey(ID, PAGE)).toBe(JSON.stringify(["http://127.0.0.1:8000", "robin", "page:page_pca"]));
+    expect(sessionKey(ID, NOTE)).toBe(JSON.stringify(["http://127.0.0.1:8000", "robin", "note:ML/PCA.md"]));
   });
   it("page and note keys differ even with the same text, and identities differ", () => {
     const p: Target = { kind: "page", pageId: "x", title: "" };

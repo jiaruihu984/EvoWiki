@@ -58,13 +58,21 @@ def test_page_corrections_reach_light_review_with_provenance(monkeypatch):
 
 
 def test_page_feedback_wakes_tick_after_recording(monkeypatch):
+    from evowiki.service import routes_pages
+
     monkeypatch.setattr(routes_wiki, "PgRepo", lambda pool: None)
     monkeypatch.setattr(routes_wiki, "_optional_gateway", lambda *a: None)
-    monkeypatch.setattr(routes_wiki, "page_feedback_loop", lambda *a, **kw: "recorded")
+    monkeypatch.setattr(
+        routes_wiki,
+        "page_feedback_loop",
+        lambda *a, **kw: SimpleNamespace(model_dump=lambda: {"recorded": True}),
+    )
+    monkeypatch.setattr(routes_pages, "get_page", lambda *a, **kw: "page")
+    monkeypatch.setattr(routes_pages, "FeedbackPageOut", lambda **kw: kw)
     svc = SimpleNamespace(deep=None, pool=None, clock=lambda: NOW, new_id=None, bot_notify=None)
     tasks = BackgroundTasks()
     out = routes_wiki.post_page_feedback("p", PageFeedbackIn(text="请先给例子"), svc, "u", tasks)
-    assert out == "recorded"
+    assert out == {"recorded": True, "page": "page"}
     assert [task.func for task in tasks.tasks] == [routes_wiki.rsi_tick]
 
 
@@ -528,7 +536,7 @@ def test_actual_durable_delivery_runs_real_cycle_and_preserves_gates(
 
         deep_script = DeepScript()
         monkeypatch.setattr(
-            judge, "judge_configs", lambda: judge.JudgeConfigs(deepseek=DS, anthropic=None)
+            judge, "judge_configs", lambda: judge.JudgeConfigs(candidates=(DS,))
         )
         monkeypatch.setattr(judge, "judge_providers", deep_script.providers)
         services.deep = DeepService(

@@ -1,6 +1,6 @@
 /**
  * The 今天 tab body (app.js `todayView`): `.ew-side-body` (full height, its own scroller) holding, in order,
- * 待办事项 (render-next.ts), 想学点新的？ (render-learn.ts) and 知识图谱 (user review: no 需要你看的 card; RSI changes
+ * 待办事项 (render-next.ts), 想学点新的？ (render-learn.ts) and 知识图谱 (no 需要你看的 card; RSI changes
  * are in 参数, render-engine.ts). 知识图谱: `.ew-blk` > `.ew-row` (space-between) > h2, then the small cloud's persistent `.ew-mini` (and its failure
  * line). The demo line is the first line of the body; offline is the sidebar header's one banner (wiki-renderer.ts).
  */
@@ -42,7 +42,7 @@ function mapBlock(ctx: RenderCtx): HTMLDivElement {
 export function renderToday(s: WikiState, a: WikiActions, ctx: RenderCtx): HTMLDivElement {
   const b = sideBody("side-body");
   b.dataset.tab = "today";
-  // User review: no 需要你看的 card here; RSI changes live only in 参数 (render-engine.ts).
+  // no 需要你看的 card here; RSI changes live only in 参数 (render-engine.ts).
   b.append(...statusLines(s), renderNext(s, a, ctx), renderLearn(s, a), mapBlock(ctx));
   // app.js todayView: `b.append(mm); b.append(goalsBlock())` - the goal rows are a sibling after the map block.
   if (ctx.cloud?.goals) b.append(ctx.cloud.goals.root, ctx.cloud.goals.line);

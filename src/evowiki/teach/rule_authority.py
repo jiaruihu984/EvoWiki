@@ -1,5 +1,4 @@
-"""The pure core of the teaching-rule write checkpoint (rule provenance contract §1.3 / §1.4;
-the full description is `rules.authority`'s). It lives in `teach/` so teach code
+"""The pure core of the teaching-rule write checkpoint (rule provenance contract; the full description is `rules.authority`'s). It lives in `teach/` so teach code
 (`teach.spec_registry.MemoryRegistry`) can run it without importing the wiki app (teach's import
 isolation). `settle_items` takes the decisions as `blocks(item) -> bool` and returns the user
 decisions it implies as (item, action) pairs; `rules.authority.settle` turns those into
@@ -24,9 +23,9 @@ BAD_HANDOVER = "规则只能交给你自己，不能交出去"
 SYSTEM_ADD = "系统写入只能补记待你确认的规则或写入种子风格包"
 SYSTEM_EDIT = "系统写入不能改动已有的规则"
 USER_PARAM = "是你自己定的讲解设置，自动改动不会改它"
-# what a `system` write may add (contract §7.1 #13 / #23): a script's seed pack (RSI's to tune),
+# what a `system` write may add (contract): a script's seed pack (RSI's to tune),
 # Memory's backfill through S3's land_preference (waits for the user's confirmation), and a rule
-# the assistant drafted without his verified words in this message (§6 decision 1, §7 #5: it
+# the assistant drafted without his verified words in this message (decision 1, #5: it
 # waits for his confirmation too)
 SYSTEM_ADDS = frozenset({("seed", "rsi"), ("memory_backfill", "pending"),
                          ("assistant_drafted", "pending")})
@@ -78,7 +77,7 @@ def settle_items(base: TeachingSpec, new: TeachingSpec, *, actor: Actor,
                  ) -> tuple[TeachingSpec, list[tuple[SpecItem, DecisionAction]]]:
     """(`new` with its provenance stamped, the user decisions it implies), or
     RuleAuthorityError. `blocks(item)`: a decision in force forbids an automatic (re-)add.
-    `undo`: the user undoing an RSI change — an item put back to what it was keeps the authority
+    `undo`: the user restoring a version or undoing an RSI change — an item put back to what it was keeps the authority
     it had then (undoing RSI's edit of a default rule leaves it RSI's to tune, not the user's)."""
     problems: list[str] = []
     events: list[tuple[SpecItem, DecisionAction]] = []
@@ -120,9 +119,9 @@ def settle_items(base: TeachingSpec, new: TeachingSpec, *, actor: Actor,
             items.append(_stamp(it, **fixed, **stamp, authority=o.authority))
             continue
         if changed:
-            owner = it.authority if undo and it.authority != "pending" else "user"
+            owner = it.authority if undo else "user"
             new_item = _stamp(it, **fixed, rev=o.rev + 1, rev_by="user", authority=owner)
-            if o.authority == "pending":
+            if o.authority == "pending" and owner != "pending":
                 decide(new_item, "reaccepted")
         else:
             new_item = _stamp(it, **fixed, rev=o.rev, rev_by=o.rev_by)
@@ -131,7 +130,7 @@ def settle_items(base: TeachingSpec, new: TeachingSpec, *, actor: Actor,
                     decide(new_item, "taken_over")
                 elif it.authority == "user" and o.authority == "pending":
                     decide(new_item, "reaccepted")
-                else:
+                elif not undo:
                     problems.append(f"「{_clip(o.text)}」：{BAD_HANDOVER}")
         items.append(new_item)
     for o in base.items:

@@ -1,6 +1,6 @@
 import type { BlockProgressData } from "./block-event";
 import { readFromFrame } from "./protocol";
-import { validAssetId } from "../embed/embed-block";
+import { validAssetId } from "./block";
 
 export interface QueuedBlockProgress { assetId: string; progress: BlockProgressData }
 /** Latest unsent UI state, separate from immutable result evidence. */

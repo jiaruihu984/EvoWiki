@@ -1,4 +1,4 @@
-"""Chat-first (2026-10-22): the jobs of removed plugin buttons done from the assistant's chat, on
+"""Chat-first: the jobs of removed plugin buttons done from the assistant's chat, on
 real Postgres with the real ledger + executors and a SCRIPTED LLM - nothing here calls a paid API.
 
 - `set_exemplar` (设置 → 样板页 / 设为 EvoWiki 样板页): a ledger row executed at once, undoable;
@@ -12,9 +12,9 @@ import pytest
 
 from evowiki.actions.ledger import NotDecidable
 from evowiki.agent.tools import ToolContext
-from evowiki.assistant.loop import CORE_RULES, PROMPT_VERSION, SYSTEM
+from evowiki.assistant.loop.prompts import CORE_RULES, PROMPT_VERSION, SYSTEM
 from evowiki.assistant.skills import library
-from evowiki.assistant.tools.actions import build_action_tools
+from evowiki.assistant.tools.actions.registry import build_action_tools
 from evowiki.assistant.tools.read_more import ReadDeps, build_read_tools
 from evowiki.contracts.bot_settings import BotSettings
 from evowiki.contracts.prompt_steps import marked, strip_marks
@@ -184,7 +184,7 @@ def test_the_week_digest_is_read_with_no_row_and_no_model_call(env):
 # --- prompt ------------------------------------------------------------------------------------
 
 def _all_rules() -> str:
-    """The general change rules and every Skill's rules and references (stage 3: ACTION_RULES /
+    """The general change rules and every Skill's rules and references (ACTION_RULES /
     GOAL_RULES moved there verbatim)."""
     lib = library()
     return "\n".join([CORE_RULES, *(s.rules for s in lib.skills),
@@ -195,7 +195,7 @@ ACTION_RULES = _all_rules()
 
 
 def test_the_prompt_asks_which_part_first_and_names_the_new_tools():
-    assert PROMPT_VERSION == "assistant@v87"
+    assert PROMPT_VERSION == "assistant@v90"
     guidance = marked(SYSTEM)["assistant"]              # the user's 回答原则 1–9 (assistant@v55)
     assert guidance.startswith("1. **理解用户意图**：先判断学习者是在询问知识")
     assert "只有确实无法判断他卡在哪里时才追问" in guidance
@@ -206,7 +206,7 @@ def test_the_prompt_asks_which_part_first_and_names_the_new_tools():
     assert "每页的标题是点的名字" not in ACTION_RULES      # pages and points are independent
     assert "set_exemplar" in ACTION_RULES
     from evowiki.assistant.skills import CORE
-    assert "read_review_digest" in CORE           # stage 3: a core read tool, its text is enough
+    assert "read_review_digest" in CORE           # a core read tool, its text is enough
     # chat-first blocks: a new goal is split in the chat, its blocks are changed by the tool
     # assistant@v23: look up first, nothing written before new_goal (the card's lead is the
     # blocks call's framing + caveat), the rest after it

@@ -4,8 +4,7 @@ vendor than the writer: `harness.judge.judge_for` of the writer's family, the ex
 
 Verdicts are cached by (prompt version, question, text) in files outside the repo, so grading a run
 again costs nothing unless the question or the text changed. Several runs grade at once, and on Windows an append
-is a seek and a write, so two processes appending to one file interleave their bytes (it broke the shared cache
-2026-11-05): each process appends only to its own file under `<cache>.d`, and a line that does not read is skipped
+is a seek and a write, so two processes appending to one file interleave their bytes (it broke the shared cache): each process appends only to its own file under `<cache>.d`, and a line that does not read is skipped
 and logged, which costs one more judge call and kills nothing. The judge's calls never touch the rig
 database; their cost is the meter here and goes into the run record as `judge`."""
 

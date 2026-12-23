@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.llm.usage import Account, BudgetExceededError
 from evowiki.retrieval.embed import HashingEmbedder
 from evowiki.runtime.llm_calls import LLMUnavailable
@@ -386,7 +386,7 @@ def test_decode_item_with_missing_keys_raises_what_follow_catches():
         decode_item({"type": "SourceFailed"})
 
 
-# ---- materials 3+4 (Task 14): printed pages, bookmark depths, glossary, chunks ----
+# ---- materials 3+4: printed pages, bookmark depths, glossary, chunks ----
 
 def _numbered_pdf() -> bytes:
     """6 pages: two unnumbered front pages, then printed pages 1-4 in the footer; flat
@@ -458,7 +458,7 @@ def test_a_failed_glossary_call_keeps_the_import_and_is_only_logged(env, caplog)
     assert isinstance(done, SourceDone) and done.status == "ready"
     assert done.note is None                       # internal: logged, never shown
     row = src(pool, "s1")
-    assert row.glossary == () and row.page_offset is None and row.progress["end"] == "done"
+    assert row.glossary == () and row.page_offset == 0 and row.progress["end"] == "done"
     assert any("s1" in m and "no glossary" in m and "model down" in m for m in caplog.messages)
 
 

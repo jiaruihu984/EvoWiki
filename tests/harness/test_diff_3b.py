@@ -10,14 +10,13 @@ from evowiki.harness.diff import (
     PackDiff,
     complexity,
     cost_keys,
-    h12_patch,
     h12_tool,
     needs_ask,
     refuse,
 )
 
 D = {"H4.deep.max_tool_calls": 60}
-STEP = {"at": "deep.before_write", "kind": "delegate", "tier": "fast", "tools": ["read_page"],
+STEP = {"at": "deep.before_write", "kind": "delegate", "area": "background", "tools": ["read_page"],
         "instruction": "先读相关页面写摘要", "output_to": "context.notes", "max_tool_calls": 3}
 CLOSED = "所属功能不允许自动修改"
 OUT = "不在可自动修改的范围内"
@@ -29,21 +28,23 @@ def r(*ops, pack=None, sources=None):
 
 def test_structural_deep_keys_open():
     assert r(KeyOp("H3.deep.read_page", False)) is None
-    assert r(KeyOp("H10.deep.write.tier", "good")) is None
-    assert r(KeyOp("H10.deep.plan.thinking", False)) is None
     assert r(KeyOp("H9.deep.before_write", [STEP])) is None
     assert r(KeyOp("H8.deep.spec.write", ["items"])) is None
     assert r(KeyOp("H3.deep.read_page", None)) is None          # back to the default
     assert r(KeyOp("H9.deep.before_write", None)) is None
+    # R4-04: retired H10.* keys are refused as unknown
+    assert "不存在该设置" in r(KeyOp("H10.deep.write.tier", "good"))
+    assert "不存在该设置" in r(KeyOp("H10.deep.plan.thinking", False))
 
 
 def test_other_agents_and_forge_keys_closed():
     # assistant keys follow rule R1 (tests/harness/test_diff_assistant.py)
     assert r(KeyOp("H3.assistant.web_search", False)) is None
     assert UNMEASURABLE in r(KeyOp("H9.assistant.before_answer", []))
-    assert UNMEASURABLE in r(KeyOp("H10.assistant.turn.tier", "good"))
     assert OUT in r(KeyOp("H4.forge.max_tool_calls", 10))
-    assert OUT in r(KeyOp("H10.forge.code.tier", "deep"))
+    # R4-04: retired H10.* keys are refused as unknown
+    assert "不存在该设置" in r(KeyOp("H10.assistant.turn.tier", "good"))
+    assert "不存在该设置" in r(KeyOp("H10.forge.code.tier", "deep"))
 
 
 @pytest.mark.parametrize("op", [
@@ -66,12 +67,18 @@ def test_a_non_deep_forged_tool_is_refused_even_with_its_pair():
     KeyOp("H4.forge.max_tool_calls", 10),
     KeyOp("H4.forge.patch.max_tool_calls", 10),
     KeyOp("H4.forge.max_tool_calls", None),
-    KeyOp("H10.forge.code.tier", "good"),
-    KeyOp("H10.forge.code.thinking", True),
 ])
 def test_forge_keys_are_out_of_reach_not_an_agent(op):
     got = r(op)
     assert OUT in got and CLOSED not in got
+
+
+@pytest.mark.parametrize("op", [
+    KeyOp("H10.forge.code.tier", "good"),
+    KeyOp("H10.forge.code.thinking", True),
+])
+def test_retired_h10_forge_keys_are_refused_as_unknown(op):
+    assert "不存在该设置" in r(op)
 
 
 def test_code_patches_are_never_harness_changes():
@@ -116,15 +123,15 @@ def test_needs_ask_and_cost_keys():
     assert not needs_ask(PackDiff((KeyOp("H3.deep.a_tool", True),
                                    KeyOp("H12.tool.deep.a_tool", {"candidate_id": "fc_a"}))))
     assert not needs_ask(PackDiff((KeyOp("H1.write", "x"),)))
-    assert needs_ask(PackDiff((KeyOp("H1.write", "x"), KeyOp("H10.deep.write.tier", "good"))))
-    assert cost_keys(PackDiff((KeyOp("H10.deep.write.tier", "good"),)))
+    assert needs_ask(PackDiff((KeyOp("H1.write", "x"), KeyOp("H9.deep.before_write", [STEP]))))
+    with pytest.raises(KeyError):
+        needs_ask(PackDiff((KeyOp("H10.deep.write.tier", "good"),)))
+    assert not cost_keys(PackDiff((KeyOp("H10.deep.write.tier", "good"),)))
     assert cost_keys(PackDiff((KeyOp("H4.deep.max_tool_calls", 70),)))
     assert not cost_keys(PackDiff((KeyOp("H3.deep.read_page", False),)))
     assert h12_tool(PackDiff((KeyOp("H12.tool.deep.a_tool", {"candidate_id": "fc_a"}),))) == (
         "deep", "a_tool", "fc_a")
     assert h12_tool(PackDiff((KeyOp("H1.write", "x"),))) is None
-    assert h12_patch(PackDiff((KeyOp("H12.patch.fc_x", None),))) == "fc_x"
-    assert h12_patch(PackDiff()) is None
 
 
 def test_complexity_prices_structured_values_by_their_dump():

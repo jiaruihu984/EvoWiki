@@ -1,4 +1,4 @@
-"""A concept's scope (goals.scope, audit D09): the path is planned inside each concept's scope (the
+"""A concept's scope (goals.scope): the path is planned inside each concept's scope (the
 特征值概念 case: defined without the 计算过程 layer, it became a page about computing eigenvalues)."""
 
 from evowiki.goals.contracts import Aspect

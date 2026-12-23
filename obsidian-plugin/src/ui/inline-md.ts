@@ -9,7 +9,7 @@ import { ewClass } from "./ew";
 const SPAN = /`([^`\n]+)`|\$(?=\S)([^$\n]*?\S)\$(?!\d)/g;
 
 function formula(tex: string): HTMLElement {
-  const span = document.createElement("span");
+  const span = createSpan();
   span.textContent = `$${tex}$`;
   void loadMathJax().then(async () => {
     const m = renderMath(tex, false);
@@ -21,11 +21,11 @@ function formula(tex: string): HTMLElement {
 }
 
 /** `text` appended to `e`: plain runs as text nodes, `code` as <code>, $tex$ typeset. */
-export function appendInline(e: HTMLElement, text: string): void {
+function appendInline(e: HTMLElement, text: string): void {
   let at = 0;
   for (const m of text.matchAll(SPAN)) {
     if (m.index > at) e.append(text.slice(at, m.index));
-    if (m[1] !== undefined) { const c = document.createElement("code"); c.textContent = m[1]; e.append(c); }
+    if (m[1] !== undefined) { const c = createEl("code", { text: m[1] }); e.append(c); }
     else e.append(formula(m[2]!));
     at = m.index + m[0].length;
   }
@@ -34,7 +34,7 @@ export function appendInline(e: HTMLElement, text: string): void {
 
 /** el(tag, cls) with `text` rendered by appendInline. */
 export function inlineEl<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text: string): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
+  const e = createEl(tag);
   e.className = ewClass(cls);
   appendInline(e, text);
   return e;

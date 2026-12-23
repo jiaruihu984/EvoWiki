@@ -1,4 +1,4 @@
-"""The import workflow body (design §5), shared by both runners (`sources.runs`): inline it runs
+"""The import workflow body, shared by both runners (`sources.runs`): inline it runs
 in a virtual workflow, under DBOS it is `sources.flows.source_workflow`. Nothing here knows DBOS.
 
 Every external or nondeterministic thing happens inside a `durable.step` (reads of the stored
@@ -93,7 +93,7 @@ import logging
 import re
 from collections.abc import Callable
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass, field
 from typing import Any, Literal, Protocol
 
 from psycopg_pool import ConnectionPool
@@ -103,7 +103,7 @@ from evowiki.agent import durable
 from evowiki.clock import Clock
 from evowiki.goals.context import estimate_tokens
 from evowiki.goals.observe import JsonLLM
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.llm.run_context import traced_entry
 from evowiki.llm.usage import BudgetExceededError
 from evowiki.retrieval.embed import Embedder, PassageEmbedder, embed_passages
@@ -114,14 +114,21 @@ from evowiki.sources.config import PAGE_MARK, PAGE_MARK_RE
 from evowiki.sources.document import DocPage, SourceDocument, merge_text_layer
 from evowiki.sources.glossary import extract_glossary, with_locators
 from evowiki.sources.headers import strip_running_lines
-from evowiki.sources.models import ChunkRow, PageRead, SectionRow, SourceRow, SourceStatus
+from evowiki.sources.models import (
+    VISION_READ_BY,
+    ChunkRow,
+    PageRead,
+    SectionRow,
+    SourceRow,
+    SourceStatus,
+)
 from evowiki.sources.parsed import LayoutHead, OutlineEntry, PageText, ParsedDoc, ParseError
 from evowiki.sources.printed import find_page_offset
 from evowiki.sources.summary import needs_summaries, summarize, text_hash
 from evowiki.sources.titles import clean_title, generic_title, looks_like_title
-from evowiki.sources.toc import build_toc
+from evowiki.sources.toc import _HEAD_NUMBERED, _key, build_toc
 from evowiki.sources.unreadable import DRAWN_MARKS, OCR_HINTS, PICTURE_AREA, wants_ocr
-from evowiki.sources.vision import FIGURE_MIN_AREA, VisionReader, strip_markup
+from evowiki.sources.vision import FIGURE_MIN_AREA, NoVision, VisionReader, strip_markup
 from evowiki.store.bot import renamed_in_drafts
 
 log = logging.getLogger("evowiki.sources.importer")
@@ -206,12 +213,13 @@ class SourceFailed(BaseModel):
 class ImportDeps:
     pool: ConnectionPool
     embedder: Embedder
-    llm_for: Callable[[str], JsonLLM | None]   # user_id -> fast-tier JsonLLM; None: no gateway
+    llm_for: Callable[[str], JsonLLM | None]   # user_id -> JsonLLM; None: no gateway
     local: VisionReader                        # LayoutWorker, or NoVision
-    claude: VisionReader                       # ClaudePages, or NoVision
-    assistant_sees_images: Callable[[str], bool]   # user_id -> the assistant runs on Claude
+    assistant_sees_images: Callable[[str], bool]   # user_id -> assistant model supports images
     clock: Clock
     new_id: Callable[[], str]
+    vision: VisionReader = field(default_factory=NoVision)   # VisionPages, or NoVision
+    claude: InitVar[VisionReader | None] = None              # legacy kwarg compatibility
     # (user_id, source_id) once the import has finished well: the supplement match
     # (`wikiapp.source_match_flow.start_match`); None: nothing follows an import
     on_ready: Callable[[str, str], None] | None = None
@@ -221,6 +229,10 @@ class ImportDeps:
     on_text_changed: Callable[[str, str, list[str]], None] | None = None
     # parses whole PDFs before the page reading (module doc); None: no layout step
     layout: LayoutParser | None = None
+
+    def __post_init__(self, claude: VisionReader | None) -> None:
+        if claude is not None and isinstance(self.vision, NoVision):
+            self.vision = claude
 
 
 class _Deleted(Exception):
@@ -237,7 +249,7 @@ class _TocBudget(Exception):
 
 
 class _VisionStop(Exception):
-    """Claude stopped reading pages; the durable value carries code/detail/params."""
+    """Vision page reader stopped reading pages; the durable value carries code/detail/params."""
 
     def __init__(self, stop: dict[str, Any]):
         super().__init__(stop["detail"])
@@ -352,12 +364,12 @@ def scanned(doc: ParsedDoc) -> bool:
     return sum(1 for p in doc.pages if p.read_by == "none") * 2 > len(doc.pages)
 
 
-def reads_on_demand(job: ImportJob, doc: ParsedDoc, claude: "VisionReader") -> bool:
+def reads_on_demand(job: ImportJob, doc: ParsedDoc, vision_reader: "VisionReader") -> bool:
     """A short scan attached to a chat: its pages have no text, and a seeing model reads the one
     asked about in about 2 seconds, for less than a cent. The parser's cold start alone is one to
-    two minutes (live 2026-11-04: 3.5 minutes for two pages, with other work on the GPU)."""
+    two minutes (live: 3.5 minutes for two pages, with other work on the GPU)."""
     return (job.mode == "ask" and not job.layout_now and scanned(doc) and bool(_image_pages(doc))
-            and len(doc.pages) <= SCAN_ON_DEMAND_PAGES and claude.available())
+            and len(doc.pages) <= SCAN_ON_DEMAND_PAGES and vision_reader.available())
 
 
 def wants_layout(job: ImportJob, text_layer: ParsedDoc) -> bool:
@@ -367,16 +379,116 @@ def wants_layout(job: ImportJob, text_layer: ParsedDoc) -> bool:
     return not job.keep_sections and scanned(text_layer)
 
 
-def _swap_page(text: str, page: int, new: str) -> str:
+def _swap_page(text: str, page: int, new: str, *, page_from: int | None = None) -> str:
     """Section text with page `page`'s segment (after its 〔p.N〕 mark) replaced by `new`, or
-    put in page order when the section had no text for that page."""
+    put in page order when the section had no text for that page. Text before the first marker
+    belongs to `page_from` (`excerpts.pages_of`), so replacing `page_from` replaces that lead."""
     parts = PAGE_MARK_RE.split(text)       # [lead, page, segment, page, segment, ...]
     lead = parts[0].strip()
+    if lead and page_from is not None and page == page_from:
+        lead = ""
     segs = [(int(parts[i]), parts[i + 1].strip()) for i in range(1, len(parts), 2)]
     segs = sorted([s for s in segs if s[0] != page] + [(page, new.strip())], key=lambda s: s[0])
     blocks = [lead] if lead else []
     blocks += [PAGE_MARK.format(n=n) + "\n" + seg for n, seg in segs if seg]
     return "\n\n".join(blocks)
+
+
+def _page_segment(text: str, page: int, page_from: int | None) -> str:
+    """Existing text of `page` inside a section (matching `excerpts.pages_of` semantics)."""
+    cur, pos = page_from, 0
+    chunks: list[str] = []
+    for m in [*PAGE_MARK_RE.finditer(text), None]:
+        end = m.start() if m is not None else len(text)
+        chunk = text[pos:end].strip()
+        if chunk and cur == page:
+            chunks.append(chunk)
+        if m is not None:
+            cur, pos = int(m.group(1)), m.end()
+    return "\n".join(chunks)
+
+
+def _has_page(sec: SectionRow, text: str, page: int) -> bool:
+    if sec.page_from is not None and sec.page_to is not None and sec.page_from <= page <= sec.page_to:
+        return True
+    return any(int(m.group(1)) == page for m in PAGE_MARK_RE.finditer(text))
+
+
+_MD_PREFIX = re.compile(r"^#{1,6}[ \t]+")
+
+
+def _heading_keys(raw: str) -> tuple[str, ...]:
+    cleaned = _MD_PREFIX.sub("", raw.strip()).strip()
+    k = _key(cleaned)
+    m = _HEAD_NUMBERED.match(cleaned)
+    bare = (m and (m.group("en_title") or m.group("zh_title")
+                   or m.group("num_title") or m.group("roman_title"))) or ""
+    bk = _key(bare)
+    return (k, bk) if bk and bk != k else ((k,) if k else ())
+
+
+def _line_matches(line: str, want: str) -> bool:
+    if not want:
+        return False
+    for got in _heading_keys(line):
+        if got == want or (want.startswith(got) and len(got) * 2 >= len(want) and len(got) >= 4):
+            return True
+    return False
+
+
+def _locate_section_start(lines: list[str], candidates: list[str], start: int) -> int | None:
+    wants = [w for cand in candidates for w in _heading_keys(cand)]
+    for want in dict.fromkeys(wants):
+        for i in range(start, len(lines)):
+            if _line_matches(lines[i], want):
+                return i
+    return None
+
+
+def _split_page_across_sections(holders: list[SectionRow], texts: dict[str, str],
+                                page: int, page_text: str) -> list[str]:
+    """Partition whole-page OCR text across all sections sharing `page`.
+    - Single holder: full page text.
+    - Multiple holders: locate each following section's heading (or old opening line on `page`)
+      in order so each section receives only its own slice.
+    - Unlocatable boundaries: never duplicate the full page into multiple sections and never leave
+      stale segments behind; clear unlocated holders' page segment and assign the unsplit text to
+      the owning section."""
+    clean = page_text.strip()
+    if len(holders) == 1:
+        return [clean]
+    lines = clean.splitlines()
+    if not lines:
+        return [""] * len(holders)
+    first_seg = _page_segment(texts[holders[0].section_id], page, holders[0].page_from)
+    first_cands = [holders[0].title]
+    if first_seg:
+        first_line = next((ln.strip() for ln in first_seg.splitlines() if ln.strip()), "")
+        if first_line:
+            first_cands.append(first_line)
+    cursor = 1 if (first_seg and holders[0].page_from == page
+                   and _locate_section_start(lines[:1], first_cands, 0) == 0) else 0
+    found: list[tuple[int, int]] = []
+    for idx in range(1, len(holders)):
+        h = holders[idx]
+        seg = _page_segment(texts[h.section_id], page, h.page_from)
+        cands = [h.title]
+        if seg:
+            first_line = next((ln.strip() for ln in seg.splitlines() if ln.strip()), "")
+            if first_line:
+                cands.append(first_line)
+        pos = _locate_section_start(lines, cands, cursor)
+        if pos is not None:
+            found.append((idx, pos))
+            cursor = pos + 1 if seg else pos
+    if not found:
+        return [""] * (len(holders) - 1) + [clean]
+    pieces = [""] * len(holders)
+    pieces[0] = "\n".join(lines[:found[0][1]]).strip()
+    for i, (idx, pos) in enumerate(found):
+        end = found[i + 1][1] if i + 1 < len(found) else len(lines)
+        pieces[idx] = "\n".join(lines[pos:end]).strip()
+    return pieces
 
 
 
@@ -416,47 +528,51 @@ def _generation_connection(pool: ConnectionPool, uid: str, sid: str, gen: int | 
 
 
 def swap_reads(pool: ConnectionPool, uid: str, sid: str,
-               reads: list[tuple[int, str]], *, gen: int | None = None) -> list[str]:
-    """Each page read goes into the section that holds it (by its 〔p.N〕 mark, no new toc; a
-    start page shared by sections is the last one's); returns the changed section ids (their
-    summary and vector are dropped by the store)."""
+               reads: list[tuple[int, str]], *, gen: int | None = None,
+               new_chunk_id: Callable[[], str] | None = None,
+               check_write: Callable[[Any], None] | None = None) -> list[str]:
+    """Each page read updates all sections holding that page (splitting on section headings when
+    a page spans multiple sections, and clearing stale segments without duplicating full-page
+    text); returns the changed section ids (their summary and vector are dropped by the store).
+    When `new_chunk_id` is given, section text updates and chunk replacement commit atomically in
+    one transaction so a mid-correction failure leaves no half-old / half-new state."""
     with _generation_connection(pool, uid, sid, gen) as conn:
-        if gen is None:
-            gen = store.get_source(conn, uid, sid).run_gen
+        if check_write is not None:
+            check_write(conn)
         secs = store.sections(conn, uid, sid)
-    texts = {s.section_id: s.text for s in secs}
-    changed: list[str] = []
-    for p, text in reads:
-        holder = None
-        for s in secs:
-            if s.page_from is not None and s.page_to is not None \
-                    and s.page_from <= int(p) <= s.page_to:
-                holder = s
-        if holder is None:
-            log.warning("source %s/%s: no section holds page %s", uid, sid, p)
-            continue
-        texts[holder.section_id] = _swap_page(texts[holder.section_id], int(p), str(text))
-        if holder.section_id not in changed:
-            changed.append(holder.section_id)
-    with _generation_connection(pool, uid, sid, gen) as conn:
+        texts = {s.section_id: s.text for s in secs}
+        changed: list[str] = []
+        for p, text in reads:
+            page = int(p)
+            page_text = str(text)
+            holders = [s for s in secs if _has_page(s, texts[s.section_id], page)]
+            if not holders:
+                log.warning("source %s/%s: no section holds page %s", uid, sid, p)
+                continue
+            pieces = _split_page_across_sections(holders, texts, page, page_text)
+            for holder, piece in zip(holders, pieces, strict=True):
+                old_text = texts[holder.section_id]
+                old_seg = _page_segment(old_text, page, holder.page_from)
+                if len(holders) > 1 and not old_seg and not piece:
+                    continue
+                texts[holder.section_id] = _swap_page(
+                    old_text, page, piece, page_from=holder.page_from)
+                if holder.section_id not in changed:
+                    changed.append(holder.section_id)
         for sec_id in changed:
             t = texts[sec_id]
             store.update_section_text(conn, uid, sid, sec_id, text=t,
                                       tokens=estimate_tokens(t), read_by="text")
+        if changed and new_chunk_id is not None:
+            mine = [s for s in store.sections(conn, uid, sid) if s.section_id in changed]
+            store.put_chunks(conn, uid, sid, section_chunks(mine, new_chunk_id),
+                             section_ids=changed)
     return changed
 
 
 def section_chunks(secs: list[SectionRow], new_id: Callable[[], str]) -> list[ChunkRow]:
     return [c for s in secs if s.read_by != "none" and s.text.strip()
             for c in chunk_section(s, new_id=new_id)]
-
-
-def rechunk(pool: ConnectionPool, uid: str, sid: str, section_ids: list[str],
-            new_id: Callable[[], str], *, gen: int | None = None) -> None:
-    """New chunks (without vectors) for these sections."""
-    with _generation_connection(pool, uid, sid, gen) as conn:
-        mine = [s for s in store.sections(conn, uid, sid) if s.section_id in section_ids]
-        store.put_chunks(conn, uid, sid, section_chunks(mine, new_id), section_ids=section_ids)
 
 
 def embed_pending(pool: ConnectionPool, uid: str, sid: str, emb: Embedder,
@@ -603,7 +719,7 @@ class _Run:
             doc = None
         if doc is None:
             if (layout is None or not wants_layout(self.job, text_layer)
-                    or reads_on_demand(self.job, text_layer, self.deps.claude)):
+                    or reads_on_demand(self.job, text_layer, self._vision_reader())):
                 return {"unchanged": True}
             if not layout.available():
                 log.warning("source %s/%s: layout parser unavailable: text layer only",
@@ -663,15 +779,15 @@ class _Run:
             return not self.deps.assistant_sees_images(self.uid)
         return True
 
-    def _claude(self) -> VisionReader:
-        reader = self.deps.claude
-        for_user = getattr(reader, "for_user", None)    # ClaudePages: meter to this user
+    def _vision_reader(self) -> VisionReader:
+        reader = self.deps.vision
+        for_user = getattr(reader, "for_user", None)    # VisionPages: meter to this user
         return for_user(self.uid) if callable(for_user) else reader
 
     def read_pages(self, doc: ParsedDoc, unread: list[int], hinted: list[int], *, stage: Stage,
-                   claude_ok: bool) -> dict[str, Any]:
+                   vision_ok: bool) -> dict[str, Any]:
         """Reads `unread` (read_by none) and `hinted` pages (module doc). Returns {"reads":
-        [[page, text, by, figure]] with text, "stop": why Claude stopped, or None}."""
+        [[page, text, by, figure]] with text, "stop": why vision reading stopped, or None}."""
         wanted = sorted(set(unread) | set(hinted))
         out: dict[int, list[Any]] = {}
         stop: dict[str, Any] | None = None
@@ -723,52 +839,53 @@ class _Run:
                 if text or blank(p, read):
                     out[p] = [p, text, "local", figure]
 
-        if claude_ok and seen:
-            # unreadable pages only: not read by Claude yet, a figure, or no local read of a page
-            # that shows an image
+        if vision_ok and seen:
+            # unreadable pages only: not read by a vision model yet, a figure, or no local read of a
+            # page that shows an image
             cands = [p for p in unread
-                     if (r.by != "claude" and r.figure if (r := stored.get(p)) is not None
+                     if (r.by not in VISION_READ_BY and r.figure if (r := stored.get(p)) is not None
                          else has_image(p))]
-            reader = self.deps.claude
+            reader = self._vision_reader()
             if cands and not reader.available():
                 log.info("source %s/%s: %d pages need a seeing model; none configured",
                          self.uid, self.sid, len(cands))
             elif cands:
-                stop = self._claude_read(doc, cands, out, file_data, stage)
+                stop = self._vision_read(doc, cands, out, file_data, stage)
         return {"reads": [out[p] for p in sorted(out)], "stop": stop}
 
-    def _claude_read(self, doc: ParsedDoc, pages: list[int], out: dict[int, list[Any]],
+    def _vision_read(self, doc: ParsedDoc, pages: list[int], out: dict[int, list[Any]],
                      file_data: Callable[[], bytes], stage: Stage) -> dict[str, Any] | None:
-        """Claude reads `pages` one by one, each stored as soon as it is back (a 402 halfway
+        """Vision reader reads `pages` one by one, each stored as soon as it is back (a 402 halfway
         keeps what was paid for). Returns why it stopped early, or None."""
-        reader = self._claude()
+        reader = self._vision_reader()
         done = 0
         try:
             for batch in _chunked(pages, RENDER_BATCH):
                 for p, img in zip(batch, self._images(doc.kind, file_data(), batch), strict=True):
                     res = reader.read([img])
                     if len(res) != 1:
-                        raise ValueError(f"Claude reader returned {len(res)} reads for one page")
+                        raise ValueError(f"vision reader returned {len(res)} reads for one page")
                     done += 1
                     self.report(stage, done, len(pages), f"正在识别页面图像 {done}/{len(pages)}")
                     text = (res[0].text or "").strip()
                     if not text:
-                        log.warning("source %s/%s page %d: Claude read nothing (%s)",
+                        log.warning("source %s/%s page %d: vision reader read nothing (%s)",
                                     self.uid, self.sid, p, res[0].reason)
                         continue
-                    self._store_read(PageRead(p, text, "claude", False))
-                    out[p] = [p, text, "claude", False]
+                    reader_by = reader.name if reader.name in VISION_READ_BY else "vision"
+                    self._store_read(PageRead(p, text, reader_by, False))
+                    out[p] = [p, text, reader_by, False]
         except ProviderRejectedError:
-            log.warning("source %s/%s: Claude page reading rejected (402?)", self.uid, self.sid)
+            log.warning("source %s/%s: vision page reading rejected (402?)", self.uid, self.sid)
             return {"code": "provider_rejected", "detail": PROVIDER_REJECTED_DETAIL, "params": {}}
         except BudgetExceededError as exc:
-            log.warning("source %s/%s: Claude page reading over the user's budget",
+            log.warning("source %s/%s: vision page reading over the user's budget",
                         self.uid, self.sid)
             return _budget_stop(exc)
         except Exception:
             if self.gone():
                 raise
-            log.exception("source %s/%s: Claude page reading failed", self.uid, self.sid)
+            log.exception("source %s/%s: vision page reading failed", self.uid, self.sid)
             return {"code": "vision_failed", "detail": MSG_VISION_FAILED, "params": {}}
         return None
 
@@ -779,7 +896,7 @@ class _Run:
         full = self.job.mode == "full"
         unread = [p.page for p in doc.pages if p.read_by == "none"]
         now = unread if read and len(unread) <= PRE_READ_MAX else []
-        res = self.read_pages(doc, now, [], stage="detect", claude_ok=full)
+        res = self.read_pages(doc, now, [], stage="detect", vision_ok=full)
         rest = [p for p in unread + _hinted(doc) if p not in now]
         if rest:
             with _generation_connection(self.deps.pool, self.uid, self.sid, self.job.gen) as conn:
@@ -796,9 +913,9 @@ class _Run:
         return res
 
     def ocr(self, doc: ParsedDoc, unread: list[int], hinted: list[int],
-            claude_ok: bool) -> dict[str, Any]:
+            vision_ok: bool) -> dict[str, Any]:
         full = self.job.mode == "full"
-        return self.read_pages(doc, unread, hinted, stage="ocr", claude_ok=claude_ok and full)
+        return self.read_pages(doc, unread, hinted, stage="ocr", vision_ok=vision_ok and full)
 
     def toc(self, doc: ParsedDoc, turn: list[int], *, quick: bool = False,
             imprecise: tuple[bool, list[int], list[int]] = (False, [], [])) -> dict[str, Any]:
@@ -806,7 +923,8 @@ class _Run:
         back to page groups (the source stays usable; the run ends with that reason). Returns
         metadata only: the later steps read the sections back from the store. `quick`: a
         text-first run, no model. `imprecise`: the row's (`text_first`, `imprecise_pages`,
-        `image_pages`), written with the sections they describe."""
+        `image_pages`), written with the sections they describe. keep_late means a late edit or
+        link requires keeping the existing outline."""
         rejected, budget = False, None
         if not quick:
             self.report("toc", 0, 1, MSG_TOC)
@@ -825,6 +943,13 @@ class _Run:
         status: SourceStatus = "partial" if unreadable else "ready"
         pages = len(doc.pages) if doc.kind in _PAGED else None
         with _generation_connection(self.deps.pool, self.uid, self.sid, self.job.gen) as conn:
+            # The source lock serializes edit_sections. Link inserts take FK key-share
+            # locks on sections, so lock those too before checking links in a fresh snapshot.
+            row = store.get_source(conn, self.uid, self.sid)
+            existing = conn.execute("select section_id from source_section where source_id = %s "
+                                    "order by section_id for update", (self.sid,)).fetchall()
+            if existing and ((row and row.toc_edited) or store.has_links(conn, self.uid, self.sid)):
+                return {"keep_late": True, "rejected": rejected, "budget": budget}
             kept = store.own_summaries(conn, self.uid, self.sid)    # an earlier run's
             store.replace_sections(conn, self.uid, self.sid, list(toc.sections))
             again = [(s.section_id, kept[h], h) for s in toc.sections
@@ -846,7 +971,7 @@ class _Run:
                 "diagnostics": list(toc.diagnostics)}
 
     def keep(self, doc: ParsedDoc, layer: ParsedDoc, *, imprecise: tuple[bool, list[int], list[int]],
-             quick: bool = False) -> dict[str, Any] | None:
+             quick: bool = False, force: bool = False) -> dict[str, Any] | None:
         """The sections there are stay (module doc); None when there are none yet, or text-first
         ones that nothing holds on to and a parsed document can replace. Returns what `toc`
         returns, plus `turn` (as the vision step's), `reads`: the stored page reads that are in
@@ -862,7 +987,7 @@ class _Run:
             stored = store.page_reads(conn, self.uid, self.sid)
             linked = store.has_links(conn, self.uid, self.sid)
         from_layout = row is not None and row.text_first and not imprecise[0]
-        if from_layout and not row.toc_edited and not linked:
+        if from_layout and not force and not row.toc_edited and not linked:
             return None
         texts = {p.page: p.text for p in doc.pages}
         parsed = [[p, texts[p], "local", False] for p in _imprecise(layer)] if from_layout else []
@@ -943,12 +1068,10 @@ class _Run:
         applied."""
         changed = swap_reads(self.deps.pool, self.uid, self.sid,
                              [(int(p), str(text)) for p, text, _by, _figure in reads],
-                             gen=self.job.gen)
+                             gen=self.job.gen, new_chunk_id=self.deps.new_id)
         if changed and self.deps.on_text_changed is not None:
             self.deps.on_text_changed(self.uid, self.sid, changed)
-        if embedded and changed:      # new chunks for these sections, then their vectors
-            rechunk(self.deps.pool, self.uid, self.sid, changed, self.deps.new_id,
-                    gen=self.job.gen)
+        if changed and embedded:
             self.embed("ocr")
         unreadable = [p.page for p in doc.pages if p.read_by == "none" and p.page not in turn]
         status: SourceStatus = "partial" if unreadable else "ready"
@@ -968,7 +1091,7 @@ class _Run:
                 "summaries": self.job.mode == "full" and long}
 
     def summary(self) -> dict[str, Any]:
-        """Cache hits first, then one call per section, each written as soon as it is back
+        """Cache hits first, then one call per batch, each written as soon as it is back
         (a 402 halfway keeps what was paid for). A provider rejection propagates."""
         llm = self.deps.llm_for(self.uid)
         if llm is None:
@@ -987,25 +1110,24 @@ class _Run:
                 store.set_summaries(conn, self.uid, self.sid, hits)
             done = len(hits)
             self.report("summary", done, total, f"正在读取 {done}/{total} 节")
-        for s in todo:
-            h = hashes[s.section_id]
-            if s.section_id in hit_ids:
-                continue
-            if h in cached:            # same text as a section summarized earlier in this run
-                row = (s.section_id, cached[h], h)
-            else:
-                diagnostics: list[str] = []
-                got = summarize([s], llm=llm, cached=cached, on_done=lambda _i, _n: None,
-                                diagnostics=diagnostics)
-                row = (got[0][0], got[0][2], got[0][1]) if got else None
-            if row is None:
-                missing += 1
-            else:
+        pending = [s for s in todo if s.section_id not in hit_ids]
+        unique = {}
+        for s in pending:
+            unique.setdefault(hashes[s.section_id], s)
+
+        def save_batch(values: dict[str, str]) -> None:
+            nonlocal done
+            rows = [(s.section_id, values[h], h) for s in pending
+                    if (h := hashes[s.section_id]) in values]
+            if rows:
                 with _generation_connection(self.deps.pool, self.uid, self.sid, self.job.gen) as conn:
-                    store.set_summaries(conn, self.uid, self.sid, [row])
-                cached[h] = row[1]
-            done += 1
+                    store.set_summaries(conn, self.uid, self.sid, rows)
+            done += len(rows)
             self.report("summary", done, total, f"正在读取 {done}/{total} 节")
+
+        summarize(list(unique.values()), llm=llm, cached=cached,
+                  on_done=lambda _i, _n: None, on_batch=save_batch)
+        missing = total - done
         return {"skipped": False, "missing": missing}
 
     def finish(self, *, failed: bool, error: str | None, end: dict[str, Any]) -> bool:
@@ -1093,7 +1215,7 @@ def execute(job: ImportJob, emit: Callable[[str, BaseModel], None],
         # module doc: the text layer as it is; `quick`: a chat attachment that stays so
         text_first = parsed.kind == "pdf" and "doc" not in laid
         quick = text_first and job.mode == "ask" and (
-            not scanned(layer) or reads_on_demand(job, layer, deps.claude))
+            not scanned(layer) or reads_on_demand(job, layer, r._vision_reader()))
         # a slide's pictures are read as a turn asks about them, in any mode: the text is all a run has
         on_demand = quick or parsed.kind == "pptx"
         imprecise = (text_first, _imprecise(layer) if text_first else [],
@@ -1108,13 +1230,23 @@ def execute(job: ImportJob, emit: Callable[[str, BaseModel], None],
             # pages the chat turn looks at itself
             turn = sorted({*pre.get("turn", []), *(imprecise[2] if on_demand else [])})
             toc = r.step("source.toc", lambda: r.toc(doc, turn, quick=quick, imprecise=imprecise))
+            if toc.get("keep_late"):
+                kept = r.step("source.keep_late", lambda: r.keep(
+                    parsed, layer, imprecise=imprecise, quick=on_demand, force=True))
+                assert kept is not None
+                # Preserve billing stops and apply newly read pages to the retained sections.
+                doc, turn = _with_reads(parsed, kept["reads"]), kept["turn"]
+                toc = kept | toc
+                existing_pages = {int(x[0]) for x in (*kept["reads"], *kept["parsed"])}
+                toc["parsed"] = [*kept["parsed"],
+                                 *(x for x in pre["reads"] if int(x[0]) not in existing_pages)]
+                pre = pre | {"reads": kept["reads"]}
         else:                                      # the sections stay; every page is read later
             pre = {"reads": kept["reads"], "attempted": [], "stop": None}
             doc, turn, toc = _with_reads(parsed, pre["reads"]), kept["turn"], kept
         usable, stage = toc["status"], "embed"     # `stage`: the step a failure is in
-        embedded = toc.get("embed", True)          # absent in step values recorded before it
-        if embedded:                               # text first: usable without vectors
-            r.step("source.chunk", lambda: r.chunk(missing=kept is not None))
+        embedded = toc.get("embed", True) and deps.embedder is not None          # absent in step values recorded before it
+        r.step("source.chunk", lambda: r.chunk(missing=kept is not None))
         if not toc["rejected"] and job.mode == "full":   # 402 / budget at the toc: no more calls
             r.step("source.glossary", r.glossary)
         n = toc["sections"]
@@ -1142,7 +1274,7 @@ def execute(job: ImportJob, emit: Callable[[str, BaseModel], None],
         unreadable, summaries = toc["unreadable"], toc["summaries"]
         later = {"reads": [], "stop": None}
         if unread or hinted:
-            later = r.step("source.ocr", lambda: r.ocr(doc, unread, hinted, claude_ok=stop is None))
+            later = r.step("source.ocr", lambda: r.ocr(doc, unread, hinted, vision_ok=stop is None))
             stop = stop or later["stop"]
         fresh = [*toc.get("parsed", []),
                  *(x for x in later["reads"] if applied.get(int(x[0])) != x[1])]

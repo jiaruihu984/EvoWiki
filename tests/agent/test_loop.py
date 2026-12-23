@@ -4,8 +4,8 @@ from typing import Any
 import pytest
 
 from evowiki.agent.errors import Cancelled, ToolLimitExceeded
-from evowiki.agent.loop import LoopResult, ToolFinished, ToolStarted, elide, run_loop
-from evowiki.agent.spec import AgentSpec, ElidePolicy, LoopLimits, RequestState
+from evowiki.agent.loop import LoopResult, ToolFinished, ToolStarted, run_loop
+from evowiki.agent.spec import AgentSpec, LoopLimits, RequestState
 from evowiki.agent.tools import ToolContext, ToolResult, ToolSpec
 from evowiki.contracts.fence import DATA_NOTE, fence
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, ToolCall
@@ -90,8 +90,9 @@ def drive(gen):
         return events, stop.value
 
 
-def run(spec: AgentSpec, script: Script) -> tuple[list[object], LoopResult]:
-    return drive(run_loop(spec, script, CTX, [ChatMessage(role="user", text="hi")]))
+def run(spec: AgentSpec, script: Script,
+        messages: list[ChatMessage] | None = None) -> tuple[list[object], LoopResult]:
+    return drive(run_loop(spec, script, CTX, messages or [ChatMessage(role="user", text="hi")]))
 
 
 def test_text_reply_is_the_answer():
@@ -304,44 +305,47 @@ def test_after_tool_replaces_result_and_adds_events():
     assert script.requests[1].messages[-1].text == "replaced"
 
 
-def test_elide_stubs_old_long_reads():
-    policy = ElidePolicy(read_tools=frozenset({"echo"}), write_tools=frozenset(), keep_turns=1,
-                         stub_over=3, read_stub="STUB", write_stub="W")
-    spec, _ = make_spec(elide=policy)
-    script = Script(reply(tc("echo", text="long result")), reply(tc("boom")), reply(text="ok"))
-    _, res = run(spec, script)
-    assert script.requests[1].messages[2].text == "long result"      # next call: verbatim
-    assert script.requests[2].messages[2].text == "STUB"             # two calls later: stub
-    assert res.messages[2].text == "long result"                     # history itself untouched
+def test_epoch_history_is_strictly_append_only_for_all_echo_shapes():
+    """within an epoch, long reads and write arguments are NEVER stubbed or rewritten,
+    regardless of provider echo shape (Anthropic list, DeepSeek dict, or plain None)."""
+    spec, _ = make_spec()
+    for echo in (None, {"reasoning_content": "想一想"}, [{"type": "text", "text": "x"}]):
+        script = Script(
+            ChatTurn(tool_calls=(tc("echo", text="long result " * 20),), echo=echo),
+            ChatTurn(tool_calls=(tc("echo", 2, text="second result " * 20),), echo=echo),
+            ChatTurn(tool_calls=(tc("echo", 3, text="third result " * 20),), echo=echo),
+            reply(text="ok"),
+        )
+        _, res = run(spec, script)
+        assert res.stop == "answered"
+        for prev, nxt in zip(script.requests, script.requests[1:], strict=False):
+            assert nxt.messages[: len(prev.messages)] == prev.messages
 
 
-def test_elide_waits_for_the_size_and_then_stubs_in_one_batch():
-    policy = ElidePolicy(read_tools=frozenset({"echo"}), write_tools=frozenset(), keep_turns=1,
-                         stub_over=3, read_stub="STUB", write_stub="W", over_chars=100)
-    spec, _ = make_spec(elide=policy)
-    script = Script(reply(tc("echo", text="a" * 12)), reply(tc("echo", text="b" * 12)),
-                    reply(tc("echo", text="c" * 12)), reply(tc("echo", text="d" * 12)),
+def test_max_tool_result_chars_bounds_before_first_insertion_without_rewriting_later():
+    spec, _ = make_spec(limits=LoopLimits(max_tool_calls=5, on_cap="force_answer",
+                                          text_is_answer=True, max_tool_result_chars=40))
+    script = Script(reply(tc("echo", text="长内容" * 100)), reply(tc("echo", 2, text="短")),
                     reply(text="ok"))
     run(spec, script)
-    tools = [[m.text for m in r.messages if m.role == "tool"] for r in script.requests]
-    assert tools[2] == ["a" * 12, "b" * 12]                     # aged, but the history is short
-    assert tools[3] == ["STUB", "STUB", "c" * 12]               # past the size: all aged at once
-    assert tools[4] == ["STUB", "STUB", "c" * 12, "d" * 12]     # then the prefix stays put
+    first_tool_msg = script.requests[1].messages[2]
+    assert len(first_tool_msg.text) <= 40 and "截断" in first_tool_msg.text
+    # Once inserted, the bounded message stays byte-identical on subsequent calls
+    assert script.requests[2].messages[2] == first_tool_msg
 
 
-def test_elide_stubs_write_bodies_and_keeps_anthropic_history_verbatim():
-    policy = ElidePolicy(read_tools=frozenset(), write_tools=frozenset({"echo"}), keep_turns=1,
-                         stub_over=3, read_stub="R", write_stub="W")
-    call = tc("echo", text="a long body", n=7)
-    msgs = [ChatMessage(role="user", text="hi"),
-            ChatMessage(role="assistant", tool_calls=(call,), echo={"content": None})]
-    out = elide(msgs, {1: 1}, 3, policy)
-    assert out[1].tool_calls[0].args == {"text": "W", "n": 7}
-    # an Anthropic history (list echo), thinking or not: verbatim — signatures + the cache prefix
-    for echo in ([{"type": "tool_use", "id": call.id, "input": dict(call.args)}],
-                 [{"type": "thinking"}]):
-        anthropic = [msgs[0], msgs[1].model_copy(update={"echo": echo})]
-        assert elide(anthropic, {1: 1}, 3, policy) == tuple(anthropic)
+def test_max_context_tokens_rolls_over_only_at_complete_interaction_boundary():
+    """Pre-request window check drops oldest complete turns without splitting tool pairs."""
+    spec, _ = make_spec(max_context_tokens=120)
+    history = [
+        ChatMessage(role="user", text="旧问题一 " * 40),
+        ChatMessage(role="assistant", text="旧回答一 " * 40, echo={"reasoning_content": "stale"}),
+        ChatMessage(role="user", text="新问题"),
+    ]
+    script = Script(reply(text="ok"))
+    run(spec, script, messages=history)
+    sent = script.requests[0].messages
+    assert len(sent) == 1 and sent[0].text == "新问题"
 
 
 def test_read_tools_run_as_steps_in_a_workflow_draft_tools_in_the_body(monkeypatch):
@@ -383,17 +387,22 @@ def test_budget_error_crosses_the_step(monkeypatch):
         run(spec, Script(reply(tc("pricey"))))
 
 
-def test_elide_never_shortens_an_anthropic_history():
-    pol = ElidePolicy(read_tools=frozenset({"r"}), write_tools=frozenset(), keep_turns=1,
-                      stub_over=5, read_stub="STUB", write_stub="W")
-    call = ChatMessage(role="assistant", tool_calls=(ToolCall(id="1", name="r", args={}),),
-                       echo=[{"type": "tool_use", "id": "1", "name": "r", "input": {}}])
-    msgs = [ChatMessage(role="user", text="q"), call,
-            ChatMessage(role="tool", tool_call_id="1", text="x" * 50)]
-    assert elide(msgs, {2: 1}, 5, pol) == tuple(msgs)
-    deepseek = call.model_copy(update={"echo": {"reasoning_content": "r"}})
-    out = elide([msgs[0], deepseek, msgs[2]], {2: 1}, 5, pol)
-    assert out[2].text == "STUB"
+def test_append_only_keeps_tool_pairs_and_echo_intact_across_providers():
+    for echo in (
+        [{"type": "thinking", "thinking": "t", "signature": "sig"},
+         {"type": "tool_use", "id": "1", "name": "echo", "input": {"text": "x" * 60}}],
+        {"reasoning_content": "r"},
+    ):
+        spec, _ = make_spec()
+        script = Script(
+            ChatTurn(tool_calls=(ToolCall(id="1", name="echo", args={"text": "x" * 60}),), echo=echo),
+            ChatTurn(tool_calls=(ToolCall(id="2", name="echo", args={"text": "y" * 60}),), echo=echo),
+            reply(text="done"),
+        )
+        _, res = run(spec, script)
+        assert res.stop == "answered"
+        assert script.requests[2].messages[:3] == script.requests[1].messages[:3]
+        assert script.requests[2].messages[1].echo == echo
 
 
 def test_an_agent_that_reads_material_gets_read_results_fenced_and_errors_plain():
@@ -432,3 +441,155 @@ def test_any_tool_failing_the_same_way_three_times_in_a_row_stops():
     _, res = run(spec, script)
     assert res.stop == "repeated_error" and res.text.startswith("工具出错：")
     assert len(script.items) == 1
+
+
+def test_force_submit_reserves_final_slot_and_allows_submit_tool():
+    """`on_cap='force_submit'` refuses non-submit tools on the last slot without consuming
+    it, so the model can still submit on the next turn; a failed submit DOES consume the slot."""
+    done: list[bool] = []
+
+    class Submit:
+        spec = ToolSpec(name="submit_plan", description="submit", parameters={"type": "object"},
+                        effect="propose", category="draft")
+
+        def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+            if args.get("ok"):
+                done.append(True)
+                return ToolResult(content="accepted")
+            return ToolResult(content="bad plan", error="invalid")
+
+    limits = LoopLimits(max_tool_calls=2, on_cap="force_submit", submit_tool="submit_plan",
+                        text_is_answer=False, max_nudges=1, nudge_text="submit now")
+    spec, _ = make_spec(limits=limits, finished=lambda: bool(done))
+    spec.tools = [Echo(), Submit()]
+
+    # Turn 1: echo (slot 1/2). Turn 2: echo again (refused, slot 2 reserved). Turn 3: submit_plan succeeds.
+    script = Script(
+        reply(tc("echo", 1, text="a")),
+        reply(tc("echo", 2, text="b")),
+        reply(tc("submit_plan", 3, ok=True)),
+    )
+    _, res = run(spec, script)
+    assert res.stop == "finished"
+    assert res.tool_calls == 2
+    assert "submit_plan" in script.requests[2].messages[-1].text
+
+
+def test_force_submit_failed_submit_consumes_final_slot_and_stops():
+    class AlwaysFailSubmit:
+        spec = ToolSpec(name="submit_plan", description="submit", parameters={"type": "object"},
+                        effect="propose", category="draft")
+
+        def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+            return ToolResult(content="invalid", error="invalid")
+
+    limits = LoopLimits(max_tool_calls=2, on_cap="force_submit", submit_tool="submit_plan",
+                        text_is_answer=False, max_nudges=1)
+    spec, _ = make_spec(limits=limits, finished=lambda: False)
+    spec.tools = [Echo(), AlwaysFailSubmit()]
+    script = Script(reply(tc("echo", 1)), reply(tc("submit_plan", 2)))
+    _, res = run(spec, script)
+    assert res.stop == "tool_cap"
+    assert res.tool_calls == 2
+
+
+def test_force_submit_repeated_non_submit_refusals_terminate_with_tool_cap():
+    """Never infinite-loop if a stubborn model keeps ignoring submit-only refusals."""
+    limits = LoopLimits(max_tool_calls=2, on_cap="force_submit", submit_tool="submit_plan",
+                        text_is_answer=False, max_nudges=1)
+    spec, _ = make_spec(limits=limits, finished=lambda: False)
+    script = Script(
+        reply(tc("echo", 1)),
+        reply(tc("echo", 2)),
+        reply(tc("echo", 3)),
+        reply(tc("echo", 4)),
+    )
+    _, res = run(spec, script)
+    assert res.stop == "tool_cap"
+    assert res.tool_calls == 1
+    assert len(script.requests) <= 4
+
+
+def test_single_turn_context_overflow_refuses_without_outbound_call():
+    """when a single turn exceeds `max_context_tokens` with no safe rollover boundary,
+    `run_loop` must stop cleanly with `context_overflow` and make zero calls to `converse`."""
+    from evowiki.agent.loop import CONTEXT_OVERFLOW_TEXT
+
+    spec, states = make_spec(max_context_tokens=100)
+    sent: list[ChatRequest] = []
+
+    def converse(req: ChatRequest):
+        sent.append(req)
+        return reply(text="ok"), fake_call(1)
+
+    huge = ChatMessage(role="user", text="abc " * 10000)
+    _, res = run(spec, converse, messages=[huge])
+    assert sent == []
+    assert states == []
+    assert res.stop == "context_overflow"
+    assert res.text == CONTEXT_OVERFLOW_TEXT
+    assert res.calls == ()
+    assert res.messages == (huge,)
+
+
+def test_latest_turn_overflow_with_prior_history_refuses_without_splitting_tool_pairs():
+    """even when older turns exist, if the latest turn alone exceeds `max_context_tokens`,
+    rollover must NOT split tool_call/tool_result pairs or send an oversized request."""
+    from evowiki.agent.compact import tool_pairs_intact
+
+    spec, _ = make_spec(max_context_tokens=100)
+    sent: list[ChatRequest] = []
+
+    def converse(req: ChatRequest):
+        sent.append(req)
+        return reply(text="ok"), fake_call(1)
+
+    t1 = tc("echo", 1, text="a")
+    history = [
+        ChatMessage(role="user", text="旧问题"),
+        ChatMessage(role="assistant", text="旧回答"),
+        ChatMessage(role="user", text="当前问题"),
+        ChatMessage(role="assistant", text="", tool_calls=(t1,)),
+        ChatMessage(role="tool", tool_call_id="echo-1", text="超大工具输出 " * 1000),
+    ]
+    _, res = run(spec, converse, messages=history)
+    assert sent == []
+    assert res.stop == "context_overflow"
+    assert tool_pairs_intact(res.messages)
+    assert res.messages == tuple(history)
+
+
+def test_truncated_retry_appends_user_message_without_mutating_history_and_is_bounded():
+    """truncated retry is strictly append-only (never mutates earlier user messages in place),
+    preserves tool_call/tool_result pairs, and stays bounded by `max_truncated`."""
+    from evowiki.agent.compact import tool_pairs_intact
+
+    limits = LoopLimits(
+        max_tool_calls=5, on_cap="force_answer", text_is_answer=True,
+        max_truncated=2, truncated_text="shorter please",
+    )
+    spec, states = make_spec(limits=limits)
+    script = Script(truncated(), truncated(), reply(text="ok"))
+    _, res = run(spec, script, messages=[ChatMessage(role="user", text="original")])
+    assert res.stop == "answered" and res.text == "ok"
+    assert len(states) == 3
+    # Original user message stayed verbatim across all retries (strictly append-only)
+    assert states[0].messages[0].text == "original"
+    assert states[1].messages[0].text == "original"
+    assert states[2].messages[0].text == "original"
+    assert [m.text for m in states[1].messages] == ["original", "shorter please"]
+    assert [m.text for m in states[2].messages] == ["original", "shorter please", "shorter please"]
+
+    # After a tool round, truncated retry keeps tool pairs intact and appends a user message
+    spec2, states2 = make_spec(limits=limits)
+    script2 = Script(reply(tc("echo", 1, text="abc")), truncated(), reply(text="done"))
+    _, res2 = run(spec2, script2, messages=[ChatMessage(role="user", text="q")])
+    assert res2.stop == "answered" and res2.text == "done"
+    assert states2[2].messages[: len(states2[1].messages)] == states2[1].messages
+    assert states2[2].messages[-1] == ChatMessage(role="user", text="shorter please")
+    assert tool_pairs_intact(states2[2].messages)
+
+    # Exceeding max_truncated still raises ProviderOutputError
+    spec3, _ = make_spec(limits=limits)
+    with pytest.raises(ProviderOutputError):
+        run(spec3, Script(truncated(), truncated(), truncated()))

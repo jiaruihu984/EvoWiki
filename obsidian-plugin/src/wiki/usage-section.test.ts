@@ -3,7 +3,7 @@ import { clearEwNotices, ewNotices } from "../../test/ew-notices";
 import { ApiError, OfflineError } from "../api/errors";
 import type { WikiHttp, WikiHttpRequest } from "./api";
 import { USAGE_COPY } from "./copy";
-import { SETTINGS_FIXTURE, USAGE_FIXTURE, UsageClient } from "./usage";
+import { SETTINGS_FIXTURE, USAGE_FIXTURE, UsageClient, parseLimit } from "./usage";
 import type { UsageSettingsOut } from "../generated/service";
 import { renderUsageSection } from "./usage-section";
 
@@ -251,5 +251,175 @@ describe("用量 section", () => {
     await flush();
     expect(text()).toContain(USAGE_COPY.unpriced(2));
     expect(text()).not.toContain(USAGE_COPY.noSpend);
+  });
+
+  it("T03 #36 (A->B): closing settings and switching to B stops queued budget item 2 from sending with B's X-EvoWiki-User header", async () => {
+    let currentUser = "alice";
+    const requests: { method: string; url: string; user: string | undefined; body: unknown }[] = [];
+    let releaseFirstPatch!: (r: Answer) => void;
+    let patchIndex = 0;
+    const http: WikiHttp = {
+      request(r: WikiHttpRequest) {
+        const body = r.body === undefined ? undefined : JSON.parse(r.body as string);
+        requests.push({ method: r.method, url: r.url, user: r.headers["X-EvoWiki-User"], body });
+        if (r.method === "GET" && r.url.endsWith("/usage")) return Promise.resolve({ status: 200, text: JSON.stringify(USAGE_FIXTURE) });
+        if (r.method === "GET" && r.url.endsWith("/usage/settings")) return Promise.resolve({ status: 200, text: JSON.stringify(SETTINGS_FIXTURE) });
+        if (r.method === "PATCH") {
+          patchIndex++;
+          if (patchIndex === 1) return new Promise<Answer>((res) => { releaseFirstPatch = res; });
+          return Promise.resolve({ status: 200, text: JSON.stringify({ ...SETTINGS_FIXTURE, daily_limit_usd: 4, monthly_limit_usd: 9 }) });
+        }
+        return Promise.resolve({ status: 404, text: "" });
+      },
+    };
+    const client = new UsageClient(() => ({ baseUrl: "http://h:1", userId: currentUser }), http);
+    const sec = renderUsageSection(el, { client, configured: () => true });
+    await flush();
+
+    // Queue item 1 (paused) and item 2 for A
+    change(input(USAGE_COPY.daily), "4");
+    await flush();
+    change(input(USAGE_COPY.monthly), "9");
+    await flush();
+
+    // Close settings and switch to B
+    sec.dispose();
+    currentUser = "bob";
+
+    // Release item 1
+    releaseFirstPatch({ status: 200, text: JSON.stringify({ ...SETTINGS_FIXTURE, daily_limit_usd: 4 }) });
+    await flush();
+
+    const patches = requests.filter((r) => r.method === "PATCH");
+    expect(patches).toEqual([
+      { method: "PATCH", url: "http://h:1/usage/settings", user: "alice", body: { daily_limit_usd: 4 } },
+    ]);
+    expect(requests.filter((r) => r.user === "bob")).toEqual([]);
+  });
+
+  it("T03 #36 (A->B->A): old disposed section's queued item 2 never sends or overwrites fresh A section", async () => {
+    let currentUser = "alice";
+    const requests: { method: string; user: string | undefined; body: unknown }[] = [];
+    let releaseFirstPatch!: (r: Answer) => void;
+    let patchIndex = 0;
+    const http: WikiHttp = {
+      request(r: WikiHttpRequest) {
+        const body = r.body === undefined ? undefined : JSON.parse(r.body as string);
+        requests.push({ method: r.method, user: r.headers["X-EvoWiki-User"], body });
+        if (r.method === "GET" && r.url.endsWith("/usage")) return Promise.resolve({ status: 200, text: JSON.stringify(USAGE_FIXTURE) });
+        if (r.method === "GET" && r.url.endsWith("/usage/settings")) return Promise.resolve({ status: 200, text: JSON.stringify(SETTINGS_FIXTURE) });
+        if (r.method === "PATCH") {
+          patchIndex++;
+          if (patchIndex === 1) return new Promise<Answer>((res) => { releaseFirstPatch = res; });
+          return Promise.resolve({ status: 200, text: JSON.stringify({ ...SETTINGS_FIXTURE, monthly_limit_usd: 99 }) });
+        }
+        return Promise.resolve({ status: 404, text: "" });
+      },
+    };
+    const client = new UsageClient(() => ({ baseUrl: "http://h:1", userId: currentUser }), http);
+    const sec1 = renderUsageSection(el, { client, configured: () => true });
+    await flush();
+    change(input(USAGE_COPY.daily), "4");
+    await flush();
+    change(input(USAGE_COPY.monthly), "9");
+    await flush();
+
+    // A -> B -> A
+    sec1.dispose();
+    currentUser = "bob";
+    currentUser = "alice";
+    el.replaceChildren();
+    const sec2 = renderUsageSection(el, { client, configured: () => true });
+    await flush();
+
+    releaseFirstPatch({ status: 200, text: JSON.stringify({ ...SETTINGS_FIXTURE, daily_limit_usd: 4 }) });
+    await flush();
+
+    const patches = requests.filter((r) => r.method === "PATCH");
+    expect(patches).toHaveLength(1);
+    expect(patches[0]).toEqual({ method: "PATCH", user: "alice", body: { daily_limit_usd: 4 } });
+    expect(input(USAGE_COPY.daily).value).toBe("2");
+    sec2.dispose();
+  });
+
+  it("typing only '$' or whitespace + '$' is rejected as invalid and never sends a PATCH removing the spending limit", async () => {
+    expect(parseLimit("$")).toBeUndefined();
+    expect(parseLimit("  $  ")).toBeUndefined();
+    expect(parseLimit("0")).toBe(0);
+    expect(parseLimit("$0")).toBe(0);
+    expect(parseLimit("$5")).toBe(5);
+    expect(parseLimit("")).toBeNull();
+    expect(parseLimit("   ")).toBeNull();
+
+    const f = open();
+    await flush();
+    const daily = input(USAGE_COPY.daily);
+    for (const bad of ["$", "  $  ", "$$", "$abc"]) {
+      clearEwNotices();
+      change(daily, bad);
+      await flush();
+      expect(f.log.filter((x) => x.startsWith("PATCH")), bad).toEqual([]);
+      expect(daily.getAttribute("aria-invalid"), bad).toBe("true");
+      expect(ewNotices(), bad).toEqual([USAGE_COPY.invalidLimit]);
+    }
+    // Contrast: 0 is valid and sent; empty string explicitly removes limit
+    clearEwNotices();
+    change(daily, "0");
+    await flush();
+    expect(f.bodies[f.log.indexOf("PATCH /usage/settings")]).toEqual({ daily_limit_usd: 0 });
+    change(daily, "");
+    await flush();
+    expect(f.bodies[f.log.lastIndexOf("PATCH /usage/settings")]).toEqual({ daily_limit_usd: null });
+  });
+
+  it("typing a new limit (11) while an earlier limit (7) is saving is not overwritten by the earlier response", async () => {
+    const f = open();
+    await flush();
+    let releaseFirst!: (r: Answer) => void;
+    f.queue("PATCH /usage/settings", new Promise<Answer>((resolve) => { releaseFirst = resolve; }));
+
+    const daily = input(USAGE_COPY.daily);
+    change(daily, "7");
+    await flush();
+
+    // User re-focuses and types 11 before the response for 7 returns
+    daily.focus();
+    daily.value = "11";
+    daily.dispatchEvent(new Event("input"));
+
+    // Earlier response for 7 arrives
+    releaseFirst({ status: 200, text: JSON.stringify({ ...SETTINGS_FIXTURE, daily_limit_usd: 7 }) });
+    await flush();
+
+    expect(daily.value).toBe("11");
+
+    // Committing 11 saves 11 cleanly
+    daily.dispatchEvent(new Event("change"));
+    await flush();
+    expect(daily.value).toBe("11");
+    expect(f.bodies.filter((_, i) => f.log[i] === "PATCH /usage/settings")).toEqual([
+      { daily_limit_usd: 7 },
+      { daily_limit_usd: 11 },
+    ]);
+  });
+
+  it("failed earlier PATCH (7) also does not overwrite newly typed value (11)", async () => {
+    const f = open();
+    await flush();
+    let rejectFirst!: (err: Error) => void;
+    f.queue("PATCH /usage/settings", new Promise<Answer>((_, reject) => { rejectFirst = reject; }));
+
+    const daily = input(USAGE_COPY.daily);
+    change(daily, "7");
+    await flush();
+
+    daily.focus();
+    daily.value = "11";
+    daily.dispatchEvent(new Event("input"));
+
+    rejectFirst(new OfflineError());
+    await flush();
+
+    expect(daily.value).toBe("11");
   });
 });

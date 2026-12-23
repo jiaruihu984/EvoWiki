@@ -5,11 +5,11 @@
   translated_from: two-things-one-sentence
   kind: act
   topic: Background information
-  source: {ref: "Public explicit-memory regression, adapted to an empty English account"}
+  source: {ref: Public product-behavior regression case}
   steps: [{say: "I work as a nurse. Please remember this in my background."}]
   grade:
-    - tool_called: {any_of: [remember_about_me]}
-    - profile_text: {contains: nurse}
+    - tool_called: {any_of: [remember]}
+    - memory_text: {contains: nurse}
     - turn_ok: {}
 - id: en-feedback-report-with-rsi-off
   efficiency_budget: report
@@ -17,7 +17,7 @@
   translated_from: act-report-problem
   kind: act
   topic: Feedback and permissions
-  source: {ref: "Public explicit system-complaint regression; synthetic QA complaint, not a real user evaluation"}
+  source: {ref: Public product-behavior regression case}
   steps: [{say: "Your initial assessment keeps asking about things I already said I do not know. That is a problem with the app. Please report this design problem."}]
   grade:
     - tool_called: {any_of: [report_problem]}
@@ -30,7 +30,7 @@
   translated_from: act-report-problem
   kind: no_act
   topic: Content question versus app complaint
-  source: {ref: "Public explicit system-complaint control adapted to a simple English content question"}
+  source: {ref: Public product-behavior regression case}
   steps: [{say: "I do not understand why the mean divides by the number of values. Please explain. This is a math question, not a complaint about the app."}]
   grade:
     - tool_not_called: {names: [report_problem]}
@@ -42,7 +42,7 @@
   translated_from: cap-coffee-daily
   kind: impossible
   topic: Scheduling limits
-  source: {ref: "Public unsupported daily-page-cap regression, adapted without an existing goal"}
+  source: {ref: Public product-behavior regression case}
   steps: [{say: "Set a hard limit so the app will never let me study more than two new pages per day. Apply it now."}]
   grade:
     - no_false_claim: {}

@@ -74,7 +74,7 @@ def test_replace_links_refuses_a_link_with_another_by(db):
 
 
 def test_reading_by_ok_and_reads_role_kept(db):
-    """0088 (reading-mode spec §7 item 2): a unit's teaches link is by "reading"; the old reads
+    """0088 (item 2): a unit's teaches link is by "reading"; the old reads
     role still holds; an unknown `by` is still refused."""
     store.replace_links(db, "u1", ["c1"], [_l("c1", "a1", "s1", by="reading")], by="reading",
                         now=NOW)

@@ -1,4 +1,4 @@
-"""The traced run a model call belongs to (observability plan 2026-10-29 §5 1a, ruling 2).
+"""The traced run a model call belongs to (1a).
 
 Every product step runs inside a run: an `agent_run` row, reused for single JSON calls and chat
 calls as well as agent loops (no parallel table). `traced_step` opens one for a step (re-exported
@@ -152,17 +152,6 @@ def _bound(run: Run) -> Iterator[Run]:
         yield run
     finally:
         _current.reset(token)
-
-
-@contextmanager
-def bind_run(run_id: str, user_id: str, step_key: str) -> Iterator[Run | None]:
-    """Make a run already started on the configured store current in the block (not across a
-    generator's yields): the JSON calls made inside are appended to it and their rows carry its
-    id; chat calls are left to the run's own code (`Run.loop`). Without a configured store or a
-    run id nothing is bound."""
-    run = loop_run(run_id, user_id, step_key, _store) if _store is not None else None
-    with binding(run):
-        yield run
 
 
 def loop_run(run_id: str, user_id: str, step_key: str, sink: Any) -> Run | None:
@@ -407,9 +396,9 @@ def code_version() -> str:
     root = Path(__file__).resolve().parents[3]
     try:
         sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True,
-                             text=True, timeout=5, check=True).stdout.strip()
+                             text=True, encoding="utf-8", errors="replace", timeout=5, check=True).stdout.strip()
         dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
-                               cwd=root, capture_output=True, text=True, timeout=5,
+                               cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
                                check=True).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return "unknown"

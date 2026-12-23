@@ -1,4 +1,4 @@
-import { localizedAttribute, localizedText } from "../../i18n/index";
+import { localizedAttribute, localizedText, tr } from "../../i18n/index";
 /**
  * 参数 · 资料 (app.js `sourcesSection` of the approved full demo): `.src-list` holding one `.chg.ci.src[data-src]` card per
  * source: `.ci-top` with the name (or the rename field) and the kind · page count, the status line `.ci-s.src-st` (err /
@@ -16,7 +16,7 @@ import type { SourceOut, SourceProgress } from "../schema";
 import type { WikiState } from "../state";
 import { EXAM_COPY, examLine } from "../exam/exam-model";
 import { qTip } from "../q-tip";
-import { KIND_LABEL, pageRanges, sourceProgressText, SOURCES_COPY } from "./sources-copy";
+import { EXT_KIND, KIND_LABEL, pageRanges, sourceProgressText, SOURCES_COPY } from "./sources-copy";
 
 /** Same rule as the other 参数 sections: off while a write is out, offline, unconfigured, in the demo. */
 /** The server's longest source title (`名称过长，最多 200 字`). */
@@ -67,7 +67,22 @@ function usedTitles(s: WikiState, x: SourceOut): string[] {
   return out;
 }
 
-function card(s: WikiState, x: SourceOut, a: WikiActions, off: boolean): HTMLDivElement {
+/** Structured error codes indicating scanned-page vision / OCR failure or missing vision model. */
+const VISION_ERROR_CODES = new Set(["vision_failed", "needs_vision", "model_no_vision", "vision_unavailable", "no_vision"]);
+const isVisionError = (code: string | null | undefined): boolean => code != null && VISION_ERROR_CODES.has(code);
+
+export type SourcesActions = WikiActions & { openVisionSettings?: () => void };
+
+function withVisionSettingsLink(text: string, a: SourcesActions): (string | HTMLElement)[] {
+  const open = a.openVisionSettings ?? (() => a.openSettings());
+  const link = el("button", "elink", () => tr("sources.openVisionSettings"));
+  link.type = "button";
+  link.dataset.action = "open-vision-settings";
+  link.onclick = (e) => { e.stopPropagation(); open(); };
+  return [text, " · ", link];
+}
+
+function card(s: WikiState, x: SourceOut, a: SourcesActions, off: boolean): HTMLDivElement {
   const ui = s.sourceUi;
   const p = progressOf(s, x);
   const c = el("div", "chg ci src");
@@ -90,7 +105,7 @@ function card(s: WikiState, x: SourceOut, a: WikiActions, off: boolean): HTMLDiv
       updateSave();
     });
     i.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") save.click();
+      if (e.key === "Enter" && !e.isComposing) save.click();
       if (e.key === "Escape") a.sourceCancelRename();
     });
     hd.append(i);
@@ -104,10 +119,13 @@ function card(s: WikiState, x: SourceOut, a: WikiActions, off: boolean): HTMLDiv
     hd.append(t);
   }
   c.append(hd);
+  const hasNote = x.note !== null && x.note.trim() !== "" && x.note !== x.error;
+  const visionErr = isVisionError(x.error_code);
   if (statusText(x, p) !== "") {
     const sl = el("div", "ci-s src-st" + (x.status === "failed" ? " err" : x.status === "partial" ? " warn" : ""));
     const said = el("span");
     if (x.status === "reading") localizedText(said, () => statusText(x, p));
+    else if (visionErr && !hasNote) said.append(...withVisionSettingsLink(statusText(x, p), a));
     else said.append(...withSettingsLink(statusText(x, p), () => a.openSettings(), x.error_code === "budget_exceeded"));
     sl.append(said);
     c.append(sl);
@@ -131,9 +149,10 @@ function card(s: WikiState, x: SourceOut, a: WikiActions, off: boolean): HTMLDiv
   const used = usedTitles(s, x);
   if (used.length > 0) c.append(el("div", "ci-s", () => (SOURCES_COPY.usedIn + used.join("、"))));
   // Late errors and notes from the server (SourceOut.note) are shown, never dropped.
-  if (x.note !== null && x.note.trim() !== "" && x.note !== x.error) {
+  if (hasNote) {
     const n = el("div", "ci-s");
-    n.append(...withSettingsLink(x.note, () => a.openSettings(), x.error_code === "budget_exceeded"));
+    if (visionErr) n.append(...withVisionSettingsLink(x.note!, a));
+    else n.append(...withSettingsLink(x.note!, () => a.openSettings(), x.error_code === "budget_exceeded"));
     n.dataset.role = "src-note";
     c.append(n);
   }
@@ -164,13 +183,24 @@ function card(s: WikiState, x: SourceOut, a: WikiActions, off: boolean): HTMLDiv
     const del = btn(() => (SOURCES_COPY.remove), "sm", () => a.sourceAskDelete(x.id));
     ren.disabled = off;
     del.disabled = off;
-    if (x.can_retry || ex?.failed) {
+    const exam = s.sourceExam[x.id];
+    const examFailed = exam?.state === "failed";
+    const examPending = exam !== undefined && exam.state !== "failed" && exam.state !== "extracting" && exam.pending > 0;
+    if (x.can_retry || examFailed) {
       const again = btn(() => SOURCES_COPY.retry, "sm primary", () => {
         if (x.can_retry) a.sourceRetryImport(x.id);
         else a.sourceRetryExam(x.id);
       });
       again.disabled = off;
       r.append(again);
+    }
+    if (examPending) {
+      const retryPending = btn(() => tr("sources.examRetryPending"), "sm primary", () => {
+        a.sourceRetryExam(x.id);
+      });
+      retryPending.dataset.action = "src-retry-exam-pending";
+      retryPending.disabled = off;
+      r.append(retryPending);
     }
     r.append(btn(() => (SOURCES_COPY.open), "sm", () => a.sourceOpen(x.id)));
     r.append(ren, del);
@@ -184,6 +214,7 @@ export function sourcesAddControl(s: WikiState, a: WikiActions): HTMLElement {
   const pick = createEl("input");      // never in the page: only its file dialog is seen
   pick.type = "file";
   pick.multiple = true;
+  pick.accept = Object.keys(EXT_KIND).map((e) => `.${e}`).join(",");
   pick.onchange = () => { const files = [...(pick.files ?? [])]; pick.value = ""; if (files.length > 0) a.sourcesAdd(files); };
   const plus = el("button", "src-add");
   plus.type = "button";
@@ -197,7 +228,7 @@ export function sourcesAddControl(s: WikiState, a: WikiActions): HTMLElement {
   return plus;
 }
 
-export function sourcesSection(x: HTMLElement, s: WikiState, a: WikiActions): void {
+export function sourcesSection(x: HTMLElement, s: WikiState, a: SourcesActions): void {
   x.id = "sources";
   const off = blockedFor(s);
   const zone = el("div", "src-list");

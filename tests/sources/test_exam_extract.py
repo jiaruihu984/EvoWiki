@@ -1,4 +1,4 @@
-"""sources.exam extraction (materials phase 5 F): batching, answer-key quotes, structure checks,
+"""sources.exam extraction: batching, answer-key quotes, structure checks,
 parents, answer-page matching, batch failures. Fake JsonLLM only."""
 
 from itertools import count
@@ -6,7 +6,7 @@ from itertools import count
 import pytest
 
 from evowiki.llm.gateway import LLMParseError
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.llm.usage import BudgetExceededError
 from evowiki.runtime.llm_calls import LLMUnavailable
 from evowiki.sources.exam import (

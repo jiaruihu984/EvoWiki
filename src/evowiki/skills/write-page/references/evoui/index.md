@@ -4,9 +4,9 @@
 - EvoUI 块用节点拼：闪卡、先遮后揭、拼句、数字输入加条件反馈、翻页、计时、播放器、选择路线这些学习节点，或者状态 → 控件 → chart 或 plot → 实时读数。
 
 EvoUI 块是声明式 JSON，渲染器只认识列出的节点。写块之前用 read_ref 读 evoui/core（通用写法，读一次），再读你要用的那一类（每类带它的模板）：
-- evoui/chart：图表和坐标平面；参数实验室、多参数 + 大号结果、计算器、情景切换 + 时序图、面积图 + 悬停读数
+- evoui/chart：chart / plot 的写法（有配图流程时 write_block 不收带它们的块，画图走 draw_visual）；参数实验室、计算器模板
 - evoui/flashcard：闪卡
-- evoui/timeline：时间线、「深入一点」
+- evoui/timeline：时间线、「深入一点」；情景切换 + 时序图
 - evoui/reveal：先遮后揭、分步揭开例题、动效、计时；限时练习
 - evoui/player：播放器；步骤动画、播放参数扫描
 - evoui/practice：拼句、自己算一个数、翻页练习、选择学习方式

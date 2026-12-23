@@ -235,7 +235,7 @@ def test_unclear_records_dont_signals_the_teaching_section_and_returns_targets(e
 
 
 def test_unclear_after_idk_quotes_idk_as_the_pick(env):
-    """Live 2026-11-04: the quote said 我的选择：<the stem> after 不知道."""
+    """Live: the quote said 我的选择：<the stem> after 不知道."""
     pid = organized(env)
     wrong(env, pid, idk=True)
     assert "我的选择：不知道" in fu(env, pid, "unclear", gw=None).quote.text
@@ -299,6 +299,25 @@ def test_refusals(env):
         fu(env, pid, "unclear", gw=None)
 
 
+def test_the_page_carries_the_choice_already_made_until_its_text_is_written_again(env):
+    from evowiki.wikiapp.views import record_section_out
+    pid = organized(env)
+
+    def said(**changed):
+        snap = env[0].load("u1")
+        rec = snap.state.pages[pid].model_copy(update=changed)
+        return record_section_out(snap.state, snap.kview(NOW), rec, "s4", user_id="u1").check.followup
+
+    wrong(env, pid)
+    assert said() is None
+    fu(env, pid, "unclear", gw=None)
+    assert said() == "unclear"
+    mark = env[0].load("u1").state.pages[pid].written
+    if mark is not None:
+        assert said(written=mark.model_copy(update={"at": NOW + timedelta(hours=1)})) is None
+    assert said(created_at=NOW + timedelta(hours=1), written=None) is None
+
+
 def test_idk_cannot_be_a_slip_and_an_answer_is_followed_up_once(env):
     pid = organized(env)
     wrong(env, pid, idk=True)
@@ -307,3 +326,23 @@ def test_idk_cannot_be_a_slip_and_an_answer_is_followed_up_once(env):
     fu(env, pid, "unclear", gw=None)
     with pytest.raises(WikiConflict):
         fu(env, pid, "unclear", gw=None)
+
+
+def test_a_confirmation_answer_that_meets_another_save_is_saved(env, monkeypatch):
+    pid = organized(env)
+    wrong(env, pid)
+    script_question(env)
+    out = fu(env, pid, "slip")
+    commit, failed = env[0].commit, []
+
+    def busy_once(*a, **k):
+        if not failed:
+            failed.append(1)
+            raise WikiConflict()
+        return commit(*a, **k)
+    monkeypatch.setattr(env[0], "commit", busy_once)
+    res = confirm_answer(env[0], None, "u1", out.followup_id, 0, now=LATER, new_id=env[2])
+    assert failed and res.followup_id in env[0].load("u1").state.followup_outcomes
+    with pytest.raises(WikiConflict) as again:
+        confirm_answer(env[0], None, "u1", out.followup_id, 0, now=LATER, new_id=env[2])
+    assert again.value.error_code == "confirm_answered"

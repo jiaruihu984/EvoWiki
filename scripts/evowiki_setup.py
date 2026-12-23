@@ -170,9 +170,27 @@ def revision(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def decode_env(raw: bytes) -> str:
+    """`.env` text: UTF-8, a leading BOM (Notepad's "UTF-8 with BOM") dropped."""
+    return raw.decode("utf-8-sig")
+
+
+def quote_env_value(value: str) -> str:
+    """One `.env` value both python-dotenv and Rust dotenvy read back unchanged.
+
+    Double quotes with `\\` and `"` escaped mean the same in both grammars. A value with `$`
+    (which dotenvy would substitute inside double quotes) and no `'` or `\\` is single-quoted
+    instead: single-quoted text is literal in both. Line breaks are refused by every caller."""
+    if any(c in value for c in "\r\n\x00"):
+        raise ValueError("a .env value cannot contain a line break")
+    if "$" in value and "'" not in value and "\\" not in value:
+        return f"'{value}'"
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def parse_config(raw: bytes) -> dict[str, str]:
     try:
-        text = raw.decode("utf-8")
+        text = decode_env(raw)
     except UnicodeError:
         raise SetupError("invalid_env", detail=".env is not UTF-8") from None
     bindings = list(parse_stream(StringIO(text)))
@@ -190,7 +208,7 @@ def parse_config(raw: bytes) -> dict[str, str]:
 
 def duplicate_keys(raw: bytes) -> set[str]:
     try:
-        bindings = list(parse_stream(StringIO(raw.decode("utf-8"))))
+        bindings = list(parse_stream(StringIO(decode_env(raw))))
     except UnicodeError:
         return set()
     keys = [b.key for b in bindings if b.key and not b.error]
@@ -200,7 +218,7 @@ def duplicate_keys(raw: bytes) -> set[str]:
 def repair_metadata(raw: bytes) -> dict[str, str]:
     """Recover complete single-line bindings; a repaired candidate must still parse whole."""
     try:
-        text = raw.decode("utf-8")
+        text = decode_env(raw)
     except UnicodeError:
         return {}
     recovered = {}
@@ -331,14 +349,18 @@ def proposed(request: dict, env: dict[str, str], root: Path = ROOT) -> dict[str,
             value = request[field]
             if not isinstance(value, str) or any(c in value for c in "\r\n\x00"):
                 raise SetupError("invalid_value", field)
+            value = value.strip()
+            if field == "api_key" and request[field] and not value:
+                # a pasted blank must not silently wipe the saved key (clear_key does that)
+                raise SetupError("invalid_value", field)
             if field != "api_key" or value:
-                updates[key] = value.strip()
+                updates[key] = value
             if field == "model" and (len(value) > 256 or any(c.isspace() or c == "," for c in value)):
                 raise SetupError("invalid_model", field)
     if "clear_key" in request and not isinstance(request["clear_key"], bool):
         raise SetupError("invalid_value", "clear_key")
     if request.get("clear_key"):
-        if request.get("api_key"):
+        if str(request.get("api_key") or "").strip():
             raise SetupError("conflicting_fields", "api_key")
         updates[spec.key_env] = ""
     if "models" in request:
@@ -351,7 +373,8 @@ def proposed(request: dict, env: dict[str, str], root: Path = ROOT) -> dict[str,
 
 
 def render(raw: bytes, updates: dict[str, str]) -> bytes:
-    lines = raw.decode("utf-8").splitlines(keepends=True)
+    """Keep comments, unrelated lines and the original UTF-8 BOM convention."""
+    lines = decode_env(raw).splitlines(keepends=True)
     remaining = dict(updates)
     out = []
     for line in lines:
@@ -360,7 +383,7 @@ def render(raw: bytes, updates: dict[str, str]) -> bytes:
         if key in updates and key not in remaining:
             continue   # a later duplicate of a key just written: the written value wins
         if key in remaining:
-            value = remaining.pop(key).replace("\\", "\\\\").replace("'", "\\'")
+            value = quote_env_value(remaining.pop(key))
             # Keep comments outside quoted values, including on edited settings.
             quote = None
             escaped = False
@@ -375,15 +398,14 @@ def render(raw: bytes, updates: dict[str, str]) -> bytes:
                 elif char == "#" and quote is None and index and line[index - 1].isspace():
                     comment = " " + line[index:].rstrip("\r\n")
                     break
-            out.append(f"{key}='{value}'{comment}\n")
+            out.append(f"{key}={value}{comment}\n")
         else:
             out.append(line)
     if out and not out[-1].endswith("\n"):
         out.append("\n")
     for key, value in remaining.items():
-        value = value.replace("\\", "\\\\").replace("'", "\\'")
-        out.append(f"{key}='{value}'\n")
-    return "".join(out).encode("utf-8")
+        out.append(f"{key}={quote_env_value(value)}\n")
+    return "".join(out).encode("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8")
 
 
 def write_atomic(path: Path, payload: bytes) -> None:
@@ -437,6 +459,8 @@ def handle(request: dict, root: Path = ROOT, control=runtime) -> dict:
             raise SetupError("unsafe_configuration_path")
         raw = path.read_bytes() if path.exists() else b""
         response.update(revision=revision(raw))
+        if request["op"] in {"check", "apply"} and request.get("expected_revision") != revision(raw):
+            raise SetupError("revision_conflict", "expected_revision")
         if request["op"] == "models":
             catalog = discover_models(request, repair_metadata(raw))
             response.update(ok=True, code="ok", model_catalog=catalog)
@@ -469,11 +493,11 @@ def handle(request: dict, root: Path = ROOT, control=runtime) -> dict:
             new = {**env, **updates}
             validate(new, root)
             if request["op"] == "apply":
-                if request.get("expected_revision") != revision(raw):
-                    raise SetupError("revision_conflict", "expected_revision")
                 restart = control(root, "inspect")
                 run = root / ".evowiki-run"
                 run.mkdir(exist_ok=True)
+                pending_restart = run / "setup-restart-pending.json"
+                need_restart = restart.get("state") in {"running", "restart_pending"} or pending_restart.exists()
                 lock = run / "setup.lock"
                 with file_lock(lock):
                     if (path.read_bytes() if path.exists() else b"") != raw:
@@ -483,13 +507,23 @@ def handle(request: dict, root: Path = ROOT, control=runtime) -> dict:
                         raise SetupError("invalid_env")
                     write_atomic(path, payload)
                     response.update(revision=revision(payload), **summary(new, root))
-                    response["restart"] = control(root, "restart") if restart["state"] == "running" else restart
+                    if need_restart:
+                        pending_restart.write_text(json.dumps({"port": restart.get("port")}), encoding="utf-8")
+                        restarted = control(root, "restart")
+                        if restarted.get("state") not in {"restarted", "running"}:
+                            raise SetupError("restart_failed", "restart")
+                        pending_restart.unlink(missing_ok=True)
+                        response["restart"] = restarted
+                    else:
+                        response["restart"] = restart
             else:
                 response.update(**summary(new, root))
         response.update(ok=True, code="ok")
     except BlockingIOError:
         response.update(code="setup_busy", errors=[{"field": "configuration", "code": "setup_busy"}])
     except SetupError as exc:
+        if exc.code == "revision_conflict":
+            response["status"] = 409
         response.update(code=exc.code, errors=[{"field": exc.field, "code": exc.code}])
         if exc.field == "restart":
             response["restart"] = {"state": "failed", "port": response["restart"].get("port")}

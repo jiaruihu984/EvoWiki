@@ -24,7 +24,7 @@ export type DecisionStatus = (typeof DECISION_STATUSES)[number];
 export const MAX_MESSAGE_CHARS = 4000;
 export const MAX_QUOTE_CHARS = 4000;
 export const MAX_HEADING_CHARS = 300;
-export const MAX_ATTACHMENTS = 50;
+export const MAX_ATTACHMENTS = 10;
 /** Field names per assistant contract class (declaration order): the parser's allowed keys. */
 export const CONTRACT_FIELDS = {
   Source: ["title", "url", "page_id", "segment_id", "source_id", "source_page"],
@@ -40,6 +40,8 @@ export const CONTRACT_FIELDS = {
   ActionEvent: ["type", "content_hash", "action_id", "kind", "title", "goal_title", "items", "status", "confirm",
     "can_undo", "replaces", "page_id"],
   AskEvent: ["type", "call_id", "kind", "payload"],
+  VisualCard: ["visual_id", "title", "block", "fallback", "page_id", "section_id", "message_id"],
+  VisualEvent: ["type", "visual_id", "title", "block", "fallback", "page_id", "section_id"],
   CellChange: ["cell", "from_band", "to_band"],
   Observed: ["type", "observations", "changes"],
   AttachmentRead: ["mode", "pages_total", "pages_read", "sections", "tokens", "unseen_pages"],
@@ -59,7 +61,8 @@ export const CONTRACT_FIELDS = {
     "rating", "asks", "draft_id", "intent", "card_at", "stopped"],
   RatingIn: ["value", "chips", "note"],
   RatingOut: ["message_id", "value", "chips", "note"],
-  SessionOut: ["session_id", "page_id", "recap", "messages", "decisions", "proposals", "actions", "gone_sources"],
+  SessionOut: ["session_id", "page_id", "recap", "messages", "decisions", "proposals", "actions", "visuals",
+    "gone_sources"],
   KnownItemOut: ["stem", "options"],
   KnownAnswerOut: ["correct", "correct_index", "undone", "message"],
   ProposalOut: ["proposal_id", "draft", "change"],
@@ -68,22 +71,20 @@ export const CONTRACT_FIELDS = {
     "last_activity_at", "message_count"],
   SessionListOut: ["sessions"],
   ProposalDecisionOut: ["proposal_id", "status", "applied", "detail", "action_id", "can_undo"],
+  VisualInsertOut: ["page_id", "section_id", "block_id", "asset_id", "action_id", "can_undo"],
 } as const;
 
 /** assistant/contracts.py AssistantEvent */
-export type AssistantEvent = TextDelta | StatusLine | ToolStart | ToolEnd | ProposalEvent | ActionEvent | AskEvent | Observed | Done | ErrorEv;
+export type AssistantEvent = TextDelta | StatusLine | ToolStart | ToolEnd | ProposalEvent | ActionEvent | AskEvent | VisualEvent | Observed | Done | ErrorEv;
 
 /** conversation/contracts.py MessageIntent */
-export type MessageIntent = "chat" | "learn_goal" | "diagnose" | "resolve_memory_conflicts" | "reteach_section";
+export type MessageIntent = "chat" | "learn_goal" | "diagnose" | "reteach_section";
+
+/** contracts/memory.py MemoryFileKind */
+export type MemoryFileKind = "index" | "topic";
 
 /** assistant/contracts.py RoughMark */
 export type RoughMark = "know" | "partly" | "dont";
-
-/** contracts/memory.py MemoryConflictCategory */
-export type MemoryConflictCategory = "rule" | "profile" | "decision";
-
-/** contracts/memory.py MemoryConflictSource */
-export type MemoryConflictSource = "chat" | "consolidation" | "rule_page" | "profile";
 
 /** conversation/contracts.py AskStatus */
 export type AskStatus = "waiting" | "answered";
@@ -105,6 +106,7 @@ export interface SessionCreateOut {
  */
 export interface ModelsOut {
   models: ModelOut[];
+  by_provider: Record<string, ModelOut[]>;
   current: string | null;
   reasoning: string | null;
   areas: AreaModelOut[];
@@ -156,31 +158,6 @@ export interface ForgetOut {
   detail: string;
 }
 
-/** assistant/contracts.py MemoryConflictListOut: GET /assistant/memory/conflicts: the open groups (all of whose entries still exist). */
-export interface MemoryConflictListOut {
-  conflicts: MemoryConflictOut[];
-}
-
-/**
- * assistant/contracts.py MemoryConflictResolveIn: POST /assistant/memory/conflicts/{id}: `keep` one entry (「保留这条」: the others go out of
- * force, each its own normal way; undoable from the activity log), or `keep_both` (「两条都保留」:
- * nothing changes; the group is not raised again).
- */
-export interface MemoryConflictResolveIn {
-  keep?: string | null;
-  keep_both?: boolean;
-}
-
-/**
- * assistant/contracts.py MemoryConflictResolveOut: `action_id`: for `keep`, the activity-log row (kind memory_conflict_resolve) whose undo
- * puts the others back and reopens the group (the usual action undo); None for keep_both.
- */
-export interface MemoryConflictResolveOut {
-  conflict_id: string;
-  status: "kept_both" | "resolved";
-  action_id: string | null;
-}
-
 /**
  * assistant/contracts.py MessageIn: POST /assistant/sessions/{id}/messages → SSE stream of AssistantEvent. `attachments`: the
  * source ids sent with this message (ready or partial; still reading → 409). Text may be empty
@@ -190,8 +167,7 @@ export interface MemoryConflictResolveOut {
  * the turn runs new_goal with `goal` itself and `text` as his words — the form's goal and 背景
  * line, as the chat shows them —, then the model writes the tail) or "diagnose" (a goal's
  * diagnosis starts in the chat: the turn loads the diagnosis tools and calls ask_rough itself on
- * `draft_id`, the diagnosis of the card he clicked, never his newest open one; stage 3 T11) or "resolve_memory_conflicts" (「处理」 on 个性化's 待确认的记忆 card:
- * the turn loads the 冲突 Skill and reads his open groups first) or "reteach_section" (the turn loads
+ * `draft_id`, the diagnosis of the card he clicked, never his newest open one) or "reteach_section" (the turn loads
  * edit-wiki's page reference first, so 重讲 comes out as a draft of the quoted section). `goal` belongs to learn_goal only, which
  * needs a goal and takes no selection or attachments (422 otherwise).
  */
@@ -216,6 +192,7 @@ export interface SessionOut {
   decisions: ProposalStateOut[];
   proposals: ProposalOut[];
   actions: ActionCard[];
+  visuals: VisualCard[];
   gone_sources: string[];
 }
 
@@ -241,7 +218,7 @@ export interface RatingOut {
 
 /**
  * assistant/contracts.py ProposalDecisionOut: POST /assistant/proposals/{id}/accept|reject. On accept the page change goes through the
- * Phase 1 minimal patch; `applied` lists the section ids written; `action_id` / `can_undo`: its
+ * minimal patch; `applied` lists the section ids written; `action_id` / `can_undo`: its
  * ledger row, which the card's 撤销 undoes.
  */
 export interface ProposalDecisionOut {
@@ -276,9 +253,33 @@ export interface KnownAnswerOut {
 }
 
 /**
+ * assistant/contracts.py VisualInsertIn: POST /assistant/visuals/insert: explicitly insert a chat visual preview into a page after
+ * re-checking account, page, trash, section, lock, version, and block validity.
+ */
+export interface VisualInsertIn {
+  page_id: string;
+  section_id?: string | null;
+  title: string;
+  block: Record<string, unknown>;
+  expected_page_version?: string | null;
+  expected_section_version?: string | null;
+  idempotency_key?: string | null;
+}
+
+/** assistant/contracts.py VisualInsertOut */
+export interface VisualInsertOut {
+  page_id: string;
+  section_id: string;
+  block_id: string;
+  asset_id: string;
+  action_id: string;
+  can_undo: boolean;
+}
+
+/**
  * assistant/contracts.py TextDelta: Answer text. `at` (character position in the turn's answer): the client keeps
  * `answer[:at]` and appends `text`, so a resent or corrected piece replaces what was shown
- * from there on (spec 2026-10-15 §3); None appends.
+ * from there on; None appends.
  */
 export interface TextDelta {
   type: "text_delta";
@@ -362,7 +363,21 @@ export interface AskEvent {
   payload: Record<string, unknown>;
 }
 
-/** assistant/contracts.py Observed: After the turn: the deterministic question-as-evidence step (§9.1 point 4). */
+/**
+ * assistant/contracts.py VisualEvent: An interactive EvoUI visual preview emitted by `show_visual` (G4.4b). Rendered in a
+ * dedicated sandboxed card outside answer Markdown; previewing writes nothing to any page.
+ */
+export interface VisualEvent {
+  type: "visual";
+  visual_id: string;
+  title: string;
+  block: Record<string, unknown>;
+  fallback: string;
+  page_id: string | null;
+  section_id: string | null;
+}
+
+/** assistant/contracts.py Observed: After the turn: the deterministic question-as-evidence step (point 4). */
 export interface Observed {
   type: "observed";
   observations: number;
@@ -401,9 +416,14 @@ export interface ModelOut {
   provider: string;
   provider_name: string;
   available: boolean;
+  configured: boolean;
   reason: string;
   levels: LevelOut[];
   vision: boolean;
+  label: string;
+  reasoning_levels: string[];
+  supports_vision: boolean;
+  disabled_reason: string | null;
   priced: boolean;
 }
 
@@ -470,14 +490,6 @@ export interface ForgetMaterialOut {
   title: string;
   in_use_elsewhere: boolean;
   used_by: string[];
-}
-
-/** contracts/memory.py MemoryConflictOut */
-export interface MemoryConflictOut {
-  conflict_id: string;
-  why: string;
-  detected_at: string;
-  items: MemoryConflictItemOut[];
 }
 
 /** conversation/contracts.py Selection */
@@ -562,7 +574,7 @@ export interface ProposalOut {
 }
 
 /**
- * agent/tools.py ActionCard: The ledger row an action tool wrote, as the chat card shows it (spec 2026-10-15 §2). The
+ * agent/tools.py ActionCard: The ledger row an action tool wrote, as the chat card shows it. The
  * card and 参数's row are the SAME ledger record: `action_id`. `confirm`: a draft the learner
  * confirms (确认 / 取消); `status` is the ledger's word at the time the card was made.
  */
@@ -583,6 +595,21 @@ export interface ActionCard {
   section_id: string | null;
 }
 
+/**
+ * agent/tools.py VisualCard: An interactive EvoUI visual preview shown in the assistant chat (G4.4b `show_visual`).
+ * Previewing writes nothing to WikiState or the Vault; the learner may explicitly click
+ * 「插入当前页面」 to insert it after re-checking account/page/section/lock/version.
+ */
+export interface VisualCard {
+  visual_id: string;
+  title: string;
+  block: Record<string, unknown>;
+  fallback: string;
+  page_id: string | null;
+  section_id: string | null;
+  message_id: string;
+}
+
 /** agent/tools.py Source: Where a piece of information came from, with an optional original PDF location. */
 export interface Source {
   title: string;
@@ -595,7 +622,7 @@ export interface Source {
 
 /**
  * agent/tools.py ProposalDraft: A change only the user can apply (effect="propose"). `kind` maps to an existing flow:
- * add_section / rewrite_section → Phase 1 minimal patch on `page_id`.
+ * add_section / rewrite_section → minimal patch on `page_id`.
  */
 export interface ProposalDraft {
   kind: "add_section" | "rewrite_section";
@@ -673,32 +700,6 @@ export interface LevelOut {
 }
 
 /**
- * contracts/memory.py MemoryConflictItemOut: One entry of his memory library (what is in force for him): a rule of his (`rule`), a
- * line he wrote in his profile (`profile`), a decision from a chat (`decision`).
- * `id`: the spec item id / profile line key / memory item id.
- * `where` / `where_kind`: what it is limited to — a rule's domain (`domain`, the bare name: 数学),
- * a decision's page (`page`, its title), goal or concept (`goal` / `concept`, the id); both None
- * for everything (a profile line too; its column is `section`). `origin_ref`:
- * `<session>/<message>` of his words when known (`deleted:…` once that session was deleted:
- * `origin_deleted`); `origin_title`: that conversation's title (None when deleted or unknown);
- * `quote`: his words (or 「你说过「…」」).
- */
-export interface MemoryConflictItemOut {
-  id: string;
-  category: MemoryConflictCategory;
-  text: string;
-  date: string | null;
-  source: MemoryConflictSource;
-  where: string | null;
-  where_kind: "domain" | "page" | "goal" | "concept" | null;
-  section: string | null;
-  origin_ref: string | null;
-  origin_title: string | null;
-  origin_deleted: boolean;
-  quote: string | null;
-}
-
-/**
  * conversation/contracts.py ToolCallOut: One stored tool call of a turn, replayed with GET session (read from the log, no LLM call):
  * the restored turn shows its tool line as a live one did. `summary` is the live ToolStart summary
  * (the query / url), else the title of the one thing the call read.
@@ -730,7 +731,7 @@ export interface AskCardOut {
 
 /**
  * conversation/contracts.py AttachmentRead: How one attachment was given to the model in a turn (what the model was told in its
- * 「本会话的附件」 block). For debugging and tests: the UIs do not show it (user decision: no
+ * 「本会话的附件」 block). For debugging and tests: the UIs do not show it (no
  * process text). `full`: the whole text; `toc`: the table of contents and each section's first
  * line (the model reads more with read_source); `image`: the picture itself; `text_only`: only
  * the text read from the picture; `unseen`: neither. `unseen_pages`: pages the model got nothing

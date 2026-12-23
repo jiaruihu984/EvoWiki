@@ -65,7 +65,7 @@ def test_prompt_change_shows_as_user_value_and_history(client):
     by = {k["name"]: k for k in body["keys"]}
     assert by["H1.write"]["value"] == NEW and by["H1.write"]["source"] == "user"
     assert by["H1.write"]["default"] != NEW
-    assert by["H1.card"]["value"] is None
+    assert by["H1.followup"]["value"] is None
     hist = client.get("/wiki/harness/history", headers=H("u1")).json()
     assert len(hist) == 1
     assert (hist[0]["version"], hist[0]["key"], hist[0]["before"], hist[0]["after"],
@@ -97,7 +97,7 @@ def test_trace_is_returned_to_its_user_only(client, services):
     assert client.get("/wiki/traces/nope", headers=H("u1")).status_code == 404
 
 
-# --- rounds, experience, month cost, manual run (Task 12) ----------------------------------
+# --- rounds, experience, month cost, manual run ----------------------------------
 
 def _round(pool, uid, started, status="applied", cost=0.5, with_change=False):
     with pool.connection() as conn:
@@ -237,3 +237,85 @@ def test_trace_by_otel_id_is_its_users_and_hidden_while_a_forget_is_open(client,
         conn.execute("select evowiki_forget_request('u1', 's1', null, 'api:test')")
     assert client.get(f"/wiki/traces/otel/{tid}", headers=H("u1")).status_code == 404
     assert client.get("/wiki/traces/assistant:s1:m1", headers=H("u1")).status_code == 404
+
+
+def test_failed_mutations_endpoint_shape_isolation_limit_and_ttl(client, services):
+    from evowiki.contracts.h1_rules import FailedMutation
+    from evowiki.store.harness_rsi_ledger import PgHarnessRsiStore
+
+    signup(client, "u2")
+    now = services.clock()
+
+    # Empty for new user; unknown user 404; limit bounds 422
+    assert client.get("/wiki/harness/failed-mutations", headers=H("u1")).json() == []
+    assert client.get("/wiki/harness/failed-mutations", headers=H("ghost")).status_code == 404
+    assert client.get("/wiki/harness/failed-mutations?limit=0", headers=H("u1")).status_code == 422
+    assert client.get("/wiki/harness/failed-mutations?limit=101", headers=H("u1")).status_code == 422
+
+    store = PgHarnessRsiStore(services.pool)
+    store.record_failed_mutation(
+        "u1",
+        FailedMutation(
+            mutation_id="fm_old",
+            scope="H1.write",
+            summary="旧规则尝试",
+            failed_stage="L0_static",
+            why="触发静态门禁",
+            created_at=now - timedelta(hours=2),
+        ),
+    )
+    store.record_failed_mutation(
+        "u1",
+        FailedMutation(
+            mutation_id="fm_new",
+            scope="H1.assistant",
+            summary="用户拒绝的建议",
+            failed_stage="user_rejected",
+            why="你没有批准这条改动",
+            created_at=now - timedelta(minutes=10),
+        ),
+    )
+    # Expired mutation (created 10 days ago with ttl_days=1 -> already expired at `now`)
+    store.record_failed_mutation(
+        "u1",
+        FailedMutation(
+            mutation_id="fm_expired",
+            scope="H1.write",
+            summary="已过期尝试",
+            failed_stage="L1_probe",
+            why="过旧",
+            created_at=now - timedelta(days=10),
+        ),
+        ttl_days=1,
+    )
+    # Another user's mutation must be isolated
+    store.record_failed_mutation(
+        "u2",
+        FailedMutation(
+            mutation_id="fm_u2",
+            scope="H1.write",
+            summary="u2 的失败记录",
+            failed_stage="L2_canary",
+            why="回滚",
+            created_at=now - timedelta(minutes=5),
+        ),
+    )
+
+    r = client.get("/wiki/harness/failed-mutations?limit=20", headers=H("u1"))
+    assert r.status_code == 200, r.text
+    rows = r.json()
+    assert [row["mutation_id"] for row in rows] == ["fm_new", "fm_old"]
+    assert set(rows[0]) == {
+        "mutation_id", "scope", "summary", "failed_stage", "why", "created_at",
+    }
+    assert (rows[0]["scope"], rows[0]["failed_stage"], rows[0]["summary"]) == (
+        "H1.assistant", "user_rejected", "用户拒绝的建议",
+    )
+
+    # Limit parameter respected
+    r_lim = client.get("/wiki/harness/failed-mutations?limit=1", headers=H("u1"))
+    assert r_lim.status_code == 200 and [row["mutation_id"] for row in r_lim.json()] == ["fm_new"]
+
+    # u2 sees only u2's records
+    r_u2 = client.get("/wiki/harness/failed-mutations", headers=H("u2"))
+    assert r_u2.status_code == 200 and [row["mutation_id"] for row in r_u2.json()] == ["fm_u2"]

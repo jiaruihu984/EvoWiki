@@ -1,10 +1,10 @@
-"""Long-term outcome of one applied RSI change on the fixed anchors (RSI design §3, `teach.anchors`).
+"""Long-term outcome of one applied RSI change on the fixed anchors (`teach.anchors`).
 
 - Track A (`outcome_a`): the change's old vs new θ_infer predict the same outcomes dated after it
   was applied (and not after `now`): paired log loss and paired AUC.
 - The harness loop's changes are measured in `harness.observe` (its own anchors; REACTION_KINDS:
   know / deeper / other / page feedback / expand, never check answers or review grades). Track B's
-  own outcome (RSI-B) retired with it on 2026-10-29.
+  own outcome (RSI-B) retired with it.
 - Layer 2 (`outcome_method`): the children of a method version (changes proposed under it) vs the
   children of the version before: child_helpful = share of decided children judged helpful,
   undo_rate = share of children the user undid.

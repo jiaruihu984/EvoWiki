@@ -4,16 +4,14 @@ from pathlib import Path
 import pytest
 
 from evowiki.contracts.fence import DATA_BEGIN, DATA_END
-from evowiki.llm.providers import ProviderRejectedError
+from evowiki.llm.providers.base import ProviderRejectedError
 from evowiki.llm.usage import Account, BudgetExceededError
 from evowiki.runtime.llm_calls import PURPOSE_GROUPS, LLMUnavailable
 from evowiki.sources.glossary import (
-    HEAD_CHARS,
     GlossaryEntry,
     GlossaryPlan,
     _prompt,
     extract_glossary,
-    glossary_input,
     is_sentence,
     is_tautology,
 )
@@ -48,22 +46,6 @@ def test_small_material_goes_whole_and_unfound_terms_are_dropped():
         < prompt.index("<<<资料内容结束>>>")
 
 
-def test_big_material_gets_titles_and_section_heads(monkeypatch):
-    monkeypatch.setenv("EVOWIKI_FULL_TEXT_TOKENS", "10")
-    long = "〔p.3〕" + "甲" * HEAD_CHARS + "尾巴符号 Ω"
-    secs = [sec(1, long, title="一、记号"), sec(2, "", read_by="none"), sec(3, "〔p.4〕短节 μ")]
-    text = glossary_input(secs)
-    assert "一、记号" in text and "短节 μ" in text and "Ω" not in text
-    llm = FakeLLM(GlossaryPlan(terms=[GlossaryEntry(term="Ω", means="全集", page=3),
-                                      GlossaryEntry(term="μ", means="均值", page=4)]))
-    res = extract_glossary(secs, llm=llm)
-    assert res.entries == [{"term": "μ", "means": "均值", "page": 4, "section_id": "s3"}]
-    assert res.dropped == 1 and res.why_dropped == {"not_in_text": 1}
-    assert "Ω" not in llm.calls[0][2]
-    # the glossary says it only covers each section's start
-    assert res.coverage == {"whole": False, "head_chars": HEAD_CHARS,
-                            "sent_chars": HEAD_CHARS + len("〔p.4〕短节 μ"),
-                            "total_chars": len(long) + len("〔p.4〕短节 μ"), "cut_sections": 1}
 
 
 @pytest.mark.parametrize("exc", [
@@ -82,10 +64,8 @@ def test_nothing_readable_makes_no_call():
 
 
 def test_purpose_is_registered_like_the_other_source_calls():
-    from evowiki.llm.usage_control import DEFAULT_PURPOSE_TIERS
     assert JSON_PROMPT_VERSION["sources.glossary"] == "glossary@v3"
     assert PURPOSE_GROUPS["sources.glossary"] == "other"
-    assert DEFAULT_PURPOSE_TIERS["sources.glossary"] == "fast"
 
 
 def test_prompt_takes_any_language_and_names_what_to_list():
@@ -155,7 +135,7 @@ def test_duplicates_sentences_and_tautologies_are_dropped_and_pages_come_from_th
 
 
 def test_recorded_glossary_v2_linear_algebra_reply():
-    """The 2026-10-28 live glossary@v2 reply (llm_c44e…, a linear algebra textbook) replayed:
+    """The live glossary@v2 reply (llm_c44e…, a linear algebra textbook) replayed:
     its whole-sentence terms and the term-repeating explanations do not survive."""
     rec = json.loads((RECORDED / "glossary_v2_linear_algebra.json").read_text(encoding="utf-8"))
     text = rec["prompt"].split(DATA_BEGIN + "\n", 1)[1].split("\n" + DATA_END)[0]

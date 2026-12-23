@@ -10,13 +10,17 @@ from evowiki.llm.chat import ChatMessage, ChatRequest, ImagePart, TextPart, Tool
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef
-from evowiki.llm.openai_compatible import OpenAICompatibleProvider, compatible_messages
-from evowiki.llm.providers import (
+from evowiki.llm.providers.base import (
     ProviderEmptyOutputError,
     ProviderRefusalError,
     ProviderRejectedError,
     ProviderTimeoutError,
     ProviderTransientError,
+)
+from evowiki.llm.providers.openai_compatible import (
+    GLM_NO_TOOLS_INSTRUCTION,
+    OpenAICompatibleProvider,
+    compatible_messages,
 )
 
 REQ = LLMRequest(purpose="p", prompt_version="1", subject="s", system="SYS", prompt="中文")
@@ -257,8 +261,12 @@ def test_glm_tool_stream_and_reasoning_echo():
         "tools": request.tools})
     client.response = None
     provider.chat("glm-5.3", again)
-    assert client.kwargs["messages"][-1]["reasoning_content"] == "original reasoning"
-    assert "tools" not in client.kwargs and "tool_choice" not in client.kwargs
+    # GLM keeps `tools` intact to preserve byte-0 prompt cache and appends a tail instruction.
+    assert client.kwargs["messages"][-2]["reasoning_content"] == "original reasoning"
+    assert client.kwargs["messages"][-1] == {"role": "user", "content": GLM_NO_TOOLS_INSTRUCTION}
+    assert len(client.kwargs["tools"]) == 1
+    assert client.kwargs["tools"][0]["function"]["name"] == "lookup"
+    assert client.kwargs["tool_choice"] == "auto"
 
 
 @pytest.mark.parametrize(("finish", "error"), [

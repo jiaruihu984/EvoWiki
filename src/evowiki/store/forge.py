@@ -1,4 +1,4 @@
-"""The forge archive and tool registry in Postgres (migration 0067, design 2026-10-22). Plain
+"""The forge archive and tool registry in Postgres (migration 0067). Plain
 functions over a connection; the caller owns the transaction. Candidates are never deleted: failed
 builds stay in the archive with their parent (DGM). The registry is append-only versions."""
 

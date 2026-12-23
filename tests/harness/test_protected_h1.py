@@ -1,6 +1,6 @@
-"""P0 (RSI permission audit 2026-10-28) on master's anchor marks (`contracts.prompt_steps.Step.anchor`,
-harness/anchors.H1_CLOSED_STEPS, diff.closed_h1): the harness improver (track H) never rewrites
-the feedback reader nor the teaching import (RSI-B's own prompts retired with it on 2026-10-29). diff.refuse refuses them, read_pack does not list them, and the re-check at apply
+"""P0 (RSI permission) on master's anchor marks (`contracts.prompt_steps.Step.anchor`,
+harness/anchors.H1_CLOSED_STEPS, diff.closed_h1): the harness improver never rewrites
+the feedback reader nor the teaching import (RSI-B's own prompts retired with it on). diff.refuse refuses them, read_pack does not list them, and the re-check at apply
 (round._check) refuses them. The user still sets them. Fake models only."""
 
 import pytest

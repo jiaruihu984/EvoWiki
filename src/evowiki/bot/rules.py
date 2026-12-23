@@ -1,4 +1,4 @@
-"""Pure trigger rules (B3 spec §3): facts in, `Intent`s out. No DB access.
+"""Pure trigger rules: facts in, `Intent`s out. No DB access.
 
 Rule ids, versions, priorities and reason strings are fixed by the plan. Whether a kind is
 enabled is the gate's job (so `kind_off` stays a visible skip reason); `evaluate` runs every
@@ -140,7 +140,7 @@ def _wrong_answers(inp: RuleInput) -> list[Intent]:
 
 
 def _strategy_negative(inp: RuleInput) -> list[Intent]:
-    """v2 (B5 spec §2.1): only signals about the explanation count (`TEACHING_KINDS`); answer
+    """v2: only signals about the explanation count (`TEACHING_KINDS`); answer
     outcomes neither count nor break the streak. Whether the three share one teaching approach is
     left to the RSI round."""
     last = [s for s in inp.facts.signals if s.kind in TEACHING_KINDS][-3:]
@@ -180,9 +180,9 @@ def chip_hash(text: str) -> str:
 
 
 def _chat(inp: RuleInput) -> list[Intent]:
-    """The page's chat chips (spec §5 陪读面板): at most one intent per page and local day, its
+    """The page's chat chips (陪读面板): at most one intent per page and local day, its
     payload the chips (<= `page_cap`, deduplicated): the newest 还没懂的 of the page's sessions
-    (no 「我答错过」 re-explain chips: the user removed them, 2026-10-15)."""
+    (no 「我答错过」 re-explain chips: the user removed them)."""
     page = inp.page
     if page is None:
         return []
@@ -200,7 +200,7 @@ def _chat(inp: RuleInput) -> list[Intent]:
         placement="page", page_id=page.page_id, title=f"{page.label}的 {len(chips)} 条建议")]
 
 
-# --- weekly goal review (B5 spec §1.3) -----------------------------------------------------
+# --- weekly goal review -----------------------------------------------------
 
 Situation = Literal["prereq_gap", "prereq_missing", "stuck_page", "review_debt", "mostly_known",
                     "want_park", "normal"]
@@ -268,7 +268,7 @@ def _review_text(g: GoalWeek, sit: Situation, d: dict) -> tuple[str, str]:
 
 def _goal_review(inp: RuleInput) -> list[Intent]:
     """One intent per goal whose week needs something; every normal goal goes into one quiet
-    intent (no card: at most one line in the Bot's activity list, user 2026-10-15)."""
+    intent (no card: at most one line in the Bot's activity list, user)."""
     week = iso_week(inp.local_date)
     out: list[Intent] = []
     normal: list[str] = []
@@ -298,16 +298,18 @@ def _goal_review(inp: RuleInput) -> list[Intent]:
 
 
 def _source_added(inp: RuleInput) -> list[Intent]:
-    """One 今天 suggestion per new `SourceMatched` event that found pages (资料更新)."""
+    """One 今天 suggestion per new `SourceMatched` event that found pages (资料更新): once per
+    material, and once for each page written since that it covers."""
     out = []
     for m in inp.facts.source_matches:
         if m.event_id not in inp.new_event_ids or not m.pages:
             continue
         n = len(m.pages)
+        key = f"source_added:{m.source_id}" + (f":{m.page_id}" if m.page_id else "")
         head = f"《{m.title}》涉及 {n} 个已有页面的内容"
         out.append(Intent(
             kind="source_added", rule_id="source_added", rule_version=1,
-            source_key=f"source_added:{m.source_id}", dedup_key=f"source_added:{m.source_id}",
+            source_key=key, dedup_key=key,
             route="direct", evidence=(m.event_id,),
             payload={"source_id": m.source_id, "title": m.title,
                      "pages": [{"page_id": pid, "title": t} for pid, t in m.pages]},
@@ -332,7 +334,7 @@ RULES: tuple[Rule, ...] = (
     Rule("wrong_answers", 1, "wrong_answers", "daily", _wrong_answers),
     Rule("strategy_negative", 2, "strategy_negative", "event", _strategy_negative),
     Rule("open_question", 1, "open_question", "daily", _open_question),
-    # removed from the UI 2026-10-21; code kept until the architecture cleanup
+    # removed from the UI; code kept until the architecture cleanup
     # Rule("chat", 1, "chat", "page", _chat),
     Rule("goal_review", 1, "goal_review", "weekly", _goal_review),
     Rule("source_added", 1, "source_added", "event", _source_added),

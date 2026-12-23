@@ -13,7 +13,7 @@ import { appliedLine, appliedRevise } from "../revise/rows";
  * page (start_page / read / writing / failed) → 继续学习; the next block → 下一块：X; the goal done → 该目标已学完;
  * no goal (null) → 本页已学完. `step` is what the button follows after 学完.
  */
-export type PrimaryButton =
+type PrimaryButton =
   | { kind: "next"; label: string; step: StepOut } | { kind: "next-block"; label: string; step: StepOut }
   | { kind: "goal-done"; label: string } | { kind: "page-done"; label: string };
 
@@ -24,7 +24,7 @@ export function primaryOf(step: StepOut | null): PrimaryButton {
   return { kind: "next", label: WIKI_COPY.endNext, step };
 }
 
-export interface EndModel {
+interface EndModel {
   chips: PageEnd["draft"]["chips"];
   phase: EndPhase;
   /** Why 继续学习 cannot be used now (offline / not set up / another write); null = it can. */
@@ -68,7 +68,7 @@ export function endModel(s: WikiState, pageId: string): EndModel | null {
 }
 
 /** What the strip at the top of the page says (one line at a time); null = nothing. */
-export type TopLine =
+type BaseTopLine =
   | { kind: "undo-conflict"; text: string; refreshing: boolean }
   | { kind: "changed"; text: string; editId: string; canUndo: boolean; undo: UndoState }
   /** The hand edit in the note could not go up: the note stays as typed; 恢复 is the way out. */
@@ -83,10 +83,16 @@ export type TopLine =
    */
   | { kind: "collapsed"; text: string; busy: boolean };
 
+/**
+ * `restore`: the page is also a reference card (shelved) while another line speaks (a feedback result, a revise, a hand edit):
+ * 恢复为完整页 stays offered beside it (P1), it is never hidden behind them.
+ */
+type TopLine = BaseTopLine & { restore?: { busy: boolean } };
+
 const PREFIXES = [WIKI_COPY.topChanged(""), WIKI_COPY.topChangedLegacy];
 
 /** The summary without a 「本页已更新：」 / 「本页已按你的反馈修改：」 lead (the server's page-level summary carries one; the plan's does not). */
-export function changeSummary(m: FeedbackMarkOut): string {
+function changeSummary(m: FeedbackMarkOut): string {
   const t = m.summary.trim();
   const lead = PREFIXES.find((x) => t.startsWith(x));
   return lead === undefined ? t : t.slice(lead.length);
@@ -97,6 +103,13 @@ export function changeSummary(m: FeedbackMarkOut): string {
  * draft (撤销), or the collapsed-page line. Which model wrote the page is never shown.
  */
 export function topLine(s: WikiState, pageId: string): TopLine | null {
+  const t = baseTopLine(s, pageId);
+  if (t === null || t.kind === "collapsed") return t;
+  const p = s.page;
+  return p.kind === "open" && p.page.collapsed ? { ...t, restore: { busy: s.busy !== null } } : t;
+}
+
+function baseTopLine(s: WikiState, pageId: string): BaseTopLine | null {
   const p = s.page;
   if (p.kind !== "open" || p.page.page_id !== pageId || !p.page.organized) return null;
   const e = s.pageEnd[pageId] ?? EMPTY_END;

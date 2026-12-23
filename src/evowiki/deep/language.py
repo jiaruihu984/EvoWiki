@@ -7,7 +7,7 @@ from evowiki.llm.chat import ChatMessage
 
 def output_rule(language: Language) -> str:
     return (language_rule(language)
-            + " This applies to every learner-visible field: headings, body text, lecture narration, "
+            + " This applies to every learner-visible field: headings, body text, "
               "simplification notes, review cues and answers, quiz items and explanations, and all "
               "visual/HTML/EvoUI labels, captions, instructions, feedback, fallback and accessibility text. "
               "Developer instructions and reference examples may use another language; follow their "

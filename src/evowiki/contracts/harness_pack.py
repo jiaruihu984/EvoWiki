@@ -1,4 +1,4 @@
-"""A user's harness pack (design 2026-10-21 §3): the values that replace the product's defaults
+"""A user's harness pack: the values that replace the product's defaults
 for that user, and the version they were read at. Immutable; read once per agent run. A getter
 takes the default from the caller (the module's own constant), so an empty pack is exactly
 today's behaviour. Unknown names raise KeyError (a typo in code fails loudly); a stored value
@@ -37,6 +37,17 @@ def validate(name: str, value: object) -> Value:
         if not (k.lo <= value <= k.hi):  # type: ignore[operator]
             raise HarnessInvalid(f"{name} 要在 {k.lo} 到 {k.hi} 之间")
         return value
+    if k.dim == "H1" and isinstance(value, list):
+        from evowiki.contracts.h1_rules import H1RuleError, parse_h1_value, render_h1
+
+        try:
+            items = parse_h1_value(name, value)
+        except (H1RuleError, ValueError) as exc:
+            raise HarnessInvalid(f"{name} 规则条目格式不合法：{exc}") from exc
+        rendered = render_h1(items)
+        if len(rendered) > k.hi:  # type: ignore[operator]
+            raise HarnessInvalid(f"{name} 最多 {k.hi} 个字")
+        return [it.model_dump(mode="json") for it in items]
     if not isinstance(value, str):
         raise HarnessInvalid(f"{name} 要是文字")
     t = value.strip()
@@ -78,7 +89,7 @@ def _steps(k: Key, value: object) -> Value:
     from evowiki.contracts.harness_steps import (
         parse_steps,  # steps imports HarnessInvalid from here
     )
-    return [s.model_dump(mode="json") for s in parse_steps(k.name, value)]
+    return [s.model_dump(mode="json", exclude_none=True) for s in parse_steps(k.name, value)]
 
 
 def _json(k: Key, value: object) -> Value:
@@ -166,8 +177,20 @@ class HarnessPack:
         return self._of_kind(name, ("list", "steps", "json"))  # type: ignore[return-value]
 
     def guidance(self) -> dict[str, str]:
-        """H1 values as {step key: text} — the shape the gateway's `overrides` reads."""
-        return {n[3:]: str(validate(n, v)) for n, v in self.values.items() if n.startswith("H1.")}
+        """H1 values as {step key: text} — the shape the gateway's `overrides` reads.
+        Supports both legacy plain-text H1 values and structured `RuleItem` lists."""
+        from evowiki.contracts.h1_rules import parse_h1_value, render_h1
+
+        out: dict[str, str] = {}
+        for n, v in self.values.items():
+            if not n.startswith("H1."):
+                continue
+            validated = validate(n, v)
+            if isinstance(validated, list):
+                out[n[3:]] = render_h1(parse_h1_value(n, validated))
+            else:
+                out[n[3:]] = str(validated)
+        return out
 
     def with_prefix(self, prefix: str) -> dict[str, Value]:
         """The stored values under `prefix` (stored names: one with no key is HarnessInvalid)."""

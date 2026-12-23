@@ -1,10 +1,9 @@
-"""Every tool, and its arguments, that each agent"s runs can offer the model (design 2026-10-21
-§3.1 H2): the names an H2 key may use. Static, so a pack is checked when it is written (and when it
+"""Every tool, and its arguments, that each agent"s runs can offer the model: the names an H2 key may use. Static, so a pack is checked when it is written (and when it
 is read) without importing an agent; tests/harness/test_tool_names.py keeps it equal to the tools
 the agents really build. A run offers a subset (place_component only with components, the
 assistant"s tools per turn), so an H2 key for a tool absent from one run is skipped there
 (behavior/apply.py), while a name outside this registry is never stored, except a forged tool's
-(phase 3b P3)."""
+(P3)."""
 
 import re
 from collections.abc import Mapping
@@ -21,14 +20,12 @@ TOOLS: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType({
         "find_image": ("limit", "purpose", "query"),
         "draw_visual": ("block_id", "draw", "invisible", "photos", "revise", "section_id", "touch"),
         "place_image": ("alt", "candidate", "image_id", "section_id"),
-        "write_section": ("after", "answer", "body", "cells", "cue", "depth", "heading", "keys", "lecture", "role", "section_id",
-                          "simplifications"),
-        "set_lecture": ("lecture", "section_id"),
+        "write_section": ("after", "answer", "body", "cells", "cue", "depth", "heading", "keys", "role", "section_id"),
         "place_component": ("component_id", "config", "placement_id", "section_id", "why"),
         "read_ref": ("names",),
-        "write_block": ("block", "block_id", "section_id", "why"),
+        "write_block": ("block", "block_id", "fallback", "markup", "question", "section_id", "title", "why"),
         "render_check": ("interactive_id",),
-        "finish": ("self_check", "series"),
+        "finish": ("page_card", "self_check", "series"),
     },
     "assistant": {
         "search_wiki": ("limit", "query"),
@@ -49,10 +46,10 @@ TOOLS: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType({
         "why": ("suggestion_id", "trigger_id"),
         "read_activity": ("days",),
         "read_usage": (),
-        "read_rules": (),
         "split_page": ("page", "parts", "path_id", "why"),
         "merge_pages": ("pages", "title", "why"),
         "add_practice": ("covers", "kind", "page"),
+        "show_visual": ("fallback", "markup", "page_id", "question", "section_id", "title"),
         "illustrate_section": ("page", "request", "section_id"),
         "write_page": ("after", "covers", "node", "path_id", "title"),
         "cheat_sheet": ("pages", "path_id", "title"),
@@ -73,12 +70,7 @@ TOOLS: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType({
         "drop_card": ("asked", "card_id"),
         "postpone_reviews": ("asked", "cells", "days", "goal_id", "scope"),
         "restyle_pages": ("item_id", "page_ids"),
-        "remember_preference": ("applies", "confirmed_by", "domain", "pasted", "quote", "replaces", "scope", "text"),
-        "read_memory_conflicts": (),
-        "resolve_memory_conflict": ("conflict_id", "domain", "keep", "quote", "replace_with",
-                                    "section"),
         "report_problem": ("problem", "quote"),
-        "remember_about_me": ("applies", "quote", "replaces", "section", "text", "topic"),
         "bot_settings": ("asked", "changes"),
         "mark_source_use": ("asked", "source_id", "use"),
         "set_exemplar": ("asked", "page_id", "source_id"),
@@ -89,16 +81,18 @@ TOOLS: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType({
         "read_source": ("offset", "page_from", "page_to", "precise", "section_id", "source_id"),
         "search_source": ("k", "mode", "query", "source_id"),
         "search_memory": ("k", "kinds", "page", "query", "since", "until"),
-        "read_past_turn": ("anchor_id", "cursor", "memory_id", "message_id", "session_id", "version"),
+        "read_past_turn": ("cursor", "memory_id", "message_id", "session_id"),
+        "read_memory": ("topic_slug",),
+        "remember": ("asked", "content", "scope", "topic_slug"),
         "forget_memory": ("keywords", "quote"),
         "cancel_card": ("action_id", "quote"),
-        "forget_about_me": ("line", "quote"),
-        # stage 3 (Skills, pending-op confirmation): built by the turn (assistant.turn_skills)
+        # stage 3 / G4.1 (Skills, unified call_tool, pending-op confirmation): built by the turn (assistant.turn_skills)
         "load_skill": ("skills",),
         "read_ref": ("path",),
+        "call_tool": ("args", "arguments", "name"),
         "offer": ("action_id", "args", "title", "tool"),
         "confirm": ("asked", "pending_id"),
-        # stage 3 phase 2 (K and assessment): evidence and the diagnosis in chat
+        # (K and assessment): evidence and the diagnosis in chat
         "record_evidence": ("events",),
         "ask_check": ("pick_id", "quiz", "self_report"),
         "ask_rough": ("draft_id",),
@@ -117,7 +111,7 @@ def is_builtin(agent: str, tool: str) -> bool:
 
 
 def known(agent: str, tool: str, arg: str | None) -> bool:
-    """A built-in tool / argument of `agent`, or (P3, phase 3b) a forged tool's name by pattern:
+    """A built-in tool / argument of `agent`, or (P3) a forged tool's name by pattern:
     whether a forged tool exists is checked against the registry where the key is applied."""
     if is_builtin(agent, tool):
         return arg is None or arg in TOOLS[agent][tool]

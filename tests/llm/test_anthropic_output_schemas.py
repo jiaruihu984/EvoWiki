@@ -1,7 +1,7 @@
 """Every structured-output schema the product sends through the gateway must be one Anthropic
 structured outputs accept (`output_config.format`, after `providers.strict_schema`): every object
 node closed (`additionalProperties: false`, with `properties`), no other `additionalProperties`
-value, no recursive `$ref`, every property typed. Live 2026-10-20: the Gate judge's
+value, no recursive `$ref`, every property typed. Live: the Gate judge's
 `PairOut.missing_prereq: dict[...]` (an object whose additionalProperties is a schema) was an
 HTTP 400 and the whole RSI-B round failed.
 
@@ -16,7 +16,7 @@ import pathlib
 
 from pydantic import BaseModel
 
-from evowiki.llm.providers import _typeless, strict_schema
+from evowiki.llm.providers.openai_family import _typeless, strict_schema
 
 SRC = pathlib.Path(__file__).resolve().parents[2] / "src"
 ROLES = ("generator", "verifier")
@@ -112,7 +112,7 @@ def test_the_scan_finds_the_known_output_schemas():
                   "evowiki.goals.blocks._BlocksOut", "evowiki.goals.path.DraftPath",
                   "evowiki.wikiapp.graph_groups.GroupNamesReply"):
         assert known in names, known
-    assert len(names) >= 40
+    assert len(names) >= 39
 
 
 def test_every_output_schema_is_accepted_by_anthropic_structured_outputs():

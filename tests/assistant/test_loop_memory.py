@@ -1,4 +1,4 @@
-"""Cross-session recall in the turn (memory plan Task 8): one separate origin="memory" message,
+"""Cross-session recall in the turn (memory plan): one separate origin="memory" message,
 structurally apart from the learner's words."""
 
 from dataclasses import replace
@@ -7,10 +7,13 @@ import pytest
 
 from evowiki.agent.tool_helpers import spec
 from evowiki.agent.tools import ToolResult
-from evowiki.assistant import loop as loop_mod
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps, run_turn
-from evowiki.assistant.tools.actions import Grounded, UndoArgs
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.prompts import CONTEXT_DEFAULTS
+from evowiki.assistant.loop.runner import run_turn
+from evowiki.assistant.tools.actions.card_tools import UndoArgs
+from evowiki.assistant.tools.grounding import Grounded
+from evowiki.behavior import apply
 from evowiki.contracts.memory import EvidenceRef
 from evowiki.conversation.session import MemorySessionStore, SessionInfo
 from evowiki.llm.chat import ChatTurn, ToolCall
@@ -23,6 +26,7 @@ from evowiki.memory.recall import RETRIEVAL_VERSION
 from evowiki.memory.store import Episode, InMemoryMemoryStore, Item
 from evowiki.retrieval.embed import HashingEmbedder
 from tests.assistant.fakes import T0, Data, Ids, peek_then, tools
+from tests.memory.item_vectors import set_item_vector
 
 REF = ModelRef(provider="scripted", model="m")
 CFG = GatewayConfig(generator=REF, verifier=REF, allow_single_provider=True)
@@ -53,7 +57,7 @@ def _decision(mem, text):
                                             quote="可以，就这样"),),
                       scope_type="global", session_id="s1", valid_from=T0, created_at=T0,
                       status="active"))
-    mem.set_item_vector("i1", E.embed_documents([text])[0], E)
+    set_item_vector(mem, "i1", E.embed_documents([text])[0], E)
 
 
 def _episode(mem, user_text):
@@ -103,8 +107,8 @@ def test_recall_is_a_separate_message_never_in_his_words(memory_turn):
 
 
 def test_recall_ignores_the_pack(memory_turn, monkeypatch):
-    tiny = replace(loop_mod.CONTEXT_DEFAULTS, context_budget=1, top_k_pages=0)
-    monkeypatch.setattr(loop_mod.apply, "assistant_context", lambda pack, base: tiny)
+    tiny = replace(CONTEXT_DEFAULTS, context_budget=1, top_k_pages=0)
+    monkeypatch.setattr(apply, "assistant_context", lambda pack, base: tiny)
     req, _, _ = memory_turn(question="atomic", stored_decision="atomic 由知识本身决定")
     assert any(m.origin == "memory" for m in req.messages)   # H5 sizes do not touch it
 
@@ -180,53 +184,3 @@ def test_injected_instruction_in_memory_gets_no_authority(tmp_path):
     assert any(m.origin == "memory" for m in req.messages)        # it was recalled
     tool = [e for e in entries if e.type == "tool"][-1].payload
     assert tool["ok"] is False and undo.calls == []   # `asked` is checked against THIS session
-
-
-def test_closing_the_previous_session_consolidates_it(tmp_path):
-    """Day 1: proposal + confirmation. The first turn of day 2 closes day 1 (its summary), and
-    consolidation turns the pair into a decision that the day-2 turn can already recall."""
-    import json
-
-    from evowiki.assistant.compact import COMPACT_PURPOSE
-    from evowiki.assistant.wrapup import InlineWrapups
-    from evowiki.memory.consolidate import CONSOLIDATE_PURPOSE
-
-    summary = '{"handoff": {"summary": "问了 atomic"}, "learning": {}}'
-    replies = iter(["建议 atomic 由知识本身决定。", "好，就这么定。", "上次定了。"])
-
-    def chat(m, r):
-        assert r.purpose != COMPACT_PURPOSE
-        return ChatTurn(text=next(replies))
-
-    def complete(m, r):
-        import re
-
-        if r.purpose == COMPACT_PURPOSE:
-            return summary
-        assert r.purpose == CONSOLIDATE_PURPOSE
-        a = re.search(r"\[(\S+)\] 助手：建议", r.prompt)[1]
-        u = re.search(r"\[(\S+)\] 用户：可以", r.prompt)[1]
-        return json.dumps({"items": [{
-            "kind": "decision", "content": "atomic 由知识本身决定", "scope_type": "global",
-            "evidence": [{"message_id": a, "role": "assistant"},
-                         {"message_id": u, "role": "user", "quote": "可以，就这样"}]}]})
-
-    store = MemorySessionStore()
-    prov = ScriptedChatProvider("scripted", chat, complete)
-    gw = Gateway(CFG, CallLog(tmp_path / "c.jsonl"), mode="record", providers={"scripted": prov})
-    mem = InMemoryMemoryStore()
-    ids = Ids()
-    deps = TurnDeps(gateway=gw, tools=tools(), store=store, data=Data(),
-                    new_id=ids, clock=lambda: T0,
-                    memory=MemoryPorts(store=mem, embedder=E, sessions=store))
-    deps.wrapups = InlineWrapups(deps)
-    day1 = INFO.model_copy(update={"session_id": "s1"})
-    store.create(day1)
-    list(run_turn(deps, day1, MessageIn(text="atomic 应该怎么定？")))
-    list(run_turn(deps, day1, MessageIn(text="可以，就这样")))
-    store.create(INFO)
-    list(run_turn(deps, INFO, MessageIn(text="今天讲点别的")))
-    [it] = mem.items("u1")
-    assert it.kind == "decision" and it.session_id == "s1"
-    entry = [e.payload for e in store.entries("s1") if e.type == "consolidation"]
-    assert entry and entry[0]["item_ids"] == [it.item_id]

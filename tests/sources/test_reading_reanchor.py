@@ -1,4 +1,4 @@
-"""A material's section text changes under a reading (reading-mode spec §2.1 last rule, §8.1
+"""A material's section text changes under a reading (last rule, 
 「节的文字变了」): a page read again goes into its section (`importer.swap_reads`) and the
 material's readings follow (`wikiapp.reading.reanchor_readings`, what the import's and the exam
 re-read's patch steps call): an anchor found moves the unit's paragraph range; one not found

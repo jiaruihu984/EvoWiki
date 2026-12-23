@@ -15,6 +15,7 @@ from evowiki.sources import config, store
 from evowiki.sources import uses as material_uses
 from evowiki.sources.arxiv import arxiv_pdf_url, arxiv_title
 from evowiki.sources.fetch_url import Fetcher
+from evowiki.sources.images import check_image
 from evowiki.sources.importer import ImportJob, image_pages_of
 from evowiki.sources.models import SourceKind, SourceRow
 from evowiki.sources.parse import detect_kind, fetch_and_parse, parse_text
@@ -95,6 +96,7 @@ def add_source(pool: ConnectionPool, runs: SourceRuns, uid: str, *, fetcher: Fet
     if (upload is not None) + bool(url) + bool(text) != 1:
         raise NotOneInput(MSG_ONE_INPUT)
     cap = config.max_bytes()
+    sha = None
     try:
         if upload is not None:
             data = upload.file.read(cap + 1)
@@ -105,11 +107,19 @@ def add_source(pool: ConnectionPool, runs: SourceRuns, uid: str, *, fetcher: Fet
                 kind = detect_kind(filename, data)
             except ParseError as e:
                 raise UnsupportedFile(str(e)) from e
+            if kind == "image":
+                check_image(data)
+            own = None
             if kind == "pdf":
-                check_pdf(data)        # locked or broken: said now, not after a queue of books
-            # a PDF the user did not name: its own title (metadata / first bookmark) over the
-            # file name (follow-up B: "lecture" / "big" told the model nothing)
-            own = pdf_title(data) if kind == "pdf" and title is None else None
+                sha = hashlib.sha256(data).hexdigest()
+                with pool.connection() as conn:
+                    duplicate = store.find_by_sha(conn, uid, sha)
+                if duplicate is None:
+                    check_pdf(data)
+                    if title is None:
+                        own = pdf_title(data)
+                else:
+                    own = duplicate.title
             mime, name, src_origin = mime_of(kind, filename), title or own or file_stem(filename), origin
             title_source = named_by if title else "document" if own else "fallback"
         elif url:
@@ -132,12 +142,12 @@ def add_source(pool: ConnectionPool, runs: SourceRuns, uid: str, *, fetcher: Fet
             title_source = named_by if title else "document"
     except ParseError as e:
         raise Unreadable(str(e)) from e
-    sha = hashlib.sha256(data).hexdigest()
+    sha = sha or hashlib.sha256(data).hexdigest()
     now = clock()
     created = False
     rerun: ImportJob | None = None
     pictured = None
-    if kind in ("pdf", "pptx"):
+    if kind == "pptx" or (kind == "pdf" and upload is None):
         # the same file again: its picture check may be newer than the row (read outside the lock)
         with pool.connection() as conn:
             if store.find_by_sha(conn, uid, sha) is not None:
@@ -149,14 +159,14 @@ def add_source(pool: ConnectionPool, runs: SourceRuns, uid: str, *, fetcher: Fet
             row = SourceRow(source_id=new_id("src"), user_id=uid, kind=kind,
                             title=clean_title(name) or UNTITLED, sha256=sha, bytes=len(data),
                             pages=None, status="reading", error=None, unreadable_pages=(),
-                            toc_mode=None, progress={}, origin=src_origin, created_at=now,
+                            toc_mode=None, progress={}, origin="chat_temp" if use == "ask" and not origin else src_origin, created_at=now,
                             updated_at=now, deleted_at=None, title_source=title_source)
             store.insert_source(tx.conn, row, data, mime)
             created = True
         if pictured is not None and not created:
             store.set_text_first(tx.conn, uid, row.source_id, text_first=row.text_first,
                                  imprecise_pages=list(row.imprecise_pages), image_pages=pictured)
-        if use is None and not created and material_uses.ask_only(before):
+        if use is None and not created and material_uses.ask_only(before, origin=row.origin):
             # a chat attachment added again without a use (参数 → 资料): kept now, like a plain
             # add (listed, matched, imported in full) instead of staying ask-only
             use = "supplement"

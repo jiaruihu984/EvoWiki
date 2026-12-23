@@ -1,4 +1,4 @@
-"""The one check of a split's parts (on-demand decomposition, spec 2026-10-28 §2.3), shared by
+"""The one check of a split's parts (on-demand decomposition), shared by
 goals/intake.decompose_one_level (entering a block and every 细分 entrance, wikiapp/node_split.py).
 
 A part is unusable when it is the node being split or one of its ancestors (by id, or by

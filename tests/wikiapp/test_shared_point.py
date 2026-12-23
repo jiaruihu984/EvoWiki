@@ -1,4 +1,4 @@
-"""One knowledge point in two goals (user report 2026-11-04: 黑壳虾, then 孔雀鱼): one node, one K, and
+"""One knowledge point in two goals (黑壳虾, then 孔雀鱼): one node, one K, and
 each goal says what the point is about there. The live run wrote 孔雀鱼's 《鱼缸选择》 about 黑壳虾,
 from the definition the first goal gave the node."""
 
@@ -11,7 +11,7 @@ from evowiki.goals.intake import ConceptRef, _known_rows
 from evowiki.goals.regions import GoalMap, MapNode
 from evowiki.nodes.model import NodeGraph, NodeRec
 from evowiki.wikiapp.events import ConceptName, PageRecord
-from evowiki.wikiapp.goal import _reused_page
+from evowiki.wikiapp.goal.planning import _reused_page
 from evowiki.wikiapp.goal_nodes import related_nodes
 from evowiki.wikiapp.kwrite import goal_definition
 from evowiki.wikiapp.node_state import foreign_parts as _foreign_parts
@@ -124,7 +124,7 @@ def _judged(monkeypatch, *verdicts):
     def fake(llm, **kw):
         calls.append(kw)
         return answers.pop(0), "", ("孔雀鱼要 24 度" if verdicts[0] == "partial" else "")
-    monkeypatch.setattr("evowiki.wikiapp.goal.judge_fit", fake)
+    monkeypatch.setattr("evowiki.wikiapp.goal.planning.judge_fit", fake)
     return calls
 
 

@@ -20,7 +20,9 @@ from evowiki.assistant.attachments import (
     MemoryAttachmentReader,
 )
 from evowiki.assistant.contracts import MAX_ATTACHMENTS, MessageIn
-from evowiki.assistant.loop import SYSTEM, TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.prompts import SYSTEM
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.assistant.service import AssistantService
 from evowiki.assistant.turn_runs import AssistantUnavailable
 from evowiki.conversation.session import MemorySessionStore
@@ -28,7 +30,8 @@ from evowiki.llm.chat import ChatTurn
 from evowiki.llm.gateway import Gateway, ProviderUnavailableError
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
-from evowiki.llm.providers import anthropic_messages, cache_marked_messages
+from evowiki.llm.providers.anthropic import anthropic_messages
+from evowiki.llm.providers.registry import cache_marked_messages
 from evowiki.llm.scripted import ScriptedChatProvider
 from evowiki.service.app import create_app
 from tests.assistant.attach_fakes import doc, image, png, reader
@@ -59,19 +62,15 @@ def gateway(tmp_path, ref, script, name):
     return gw, prov
 
 
-def setup(tmp_path, items, *, route="deepseek", script=(), eyes=None,
+def setup(tmp_path, items, *, route="deepseek", script=(),
           wired=True):
     gw, prov = gateway(tmp_path, CL if route == "anthropic" else DS, list(script), "c.jsonl")
-    eyes_gw = eprov = None
-    if eyes is not None:
-        eyes_gw, eprov = gateway(tmp_path, CL, list(eyes), "e.jsonl")
     store = MemorySessionStore()
     store.create(INFO)
-    extra = {"attachments": reader(*items), "sees_images": lambda acct: route == "anthropic",
-             "eyes": eyes_gw} if wired else {}
+    extra = {"attachments": reader(*items), "sees_images": lambda acct: route == "anthropic"} if wired else {}
     deps = TurnDeps(gateway=gw, tools=tools(), store=store, data=NoPageText(),
                     new_id=Ids(), clock=lambda: T0, **extra)
-    return deps, prov, eprov
+    return deps, prov, None
 
 
 def turn(deps, text="这是什么？", ids=()):
@@ -115,21 +114,6 @@ def test_deepseek_route_gets_the_ocr_text_not_the_image(tmp_path):
     assert "只有识别出的文字" in last.text and ev[-1].type == "done"
 
 
-def test_deepseek_route_figure_goes_to_eyes_and_nothing_tells_the_user(tmp_path):
-    deps, prov, eprov = setup(tmp_path, [(image("fig", figure=True, ocr="y"), PNG)],
-                              eyes=[ChatTurn(text="这是一条抛物线")])
-    ev = turn(deps, ids=("fig",))
-    assert prov.chat_calls == [] and len(eprov.chat_calls) == 1
-    assert kinds(eprov.chat_calls[0].messages[-1]) == ["image"]
-    assert ev[-1].type == "done" and "note" not in ev[-1].model_dump()
-    assert "".join(e.text for e in ev if e.type == "text_delta") == "这是一条抛物线"
-    entries = deps.store.entries("s1")
-    assert entries[0].payload["attachments"] == ["fig"]
-    answer = next(e for e in entries if e.type == "assistant")
-    assert answer.payload["reads"]["fig"]["mode"] == "image" and "note" not in answer.payload
-    assert base64.b64encode(PNG).decode()[:40] not in logged(deps)
-
-
 def test_no_eyes_is_needs_vision_without_any_model_call(tmp_path):
     deps, prov, _ = setup(tmp_path, [(image("fig", figure=True), PNG)])
     ev = turn(deps, ids=("fig",))
@@ -139,14 +123,6 @@ def test_no_eyes_is_needs_vision_without_any_model_call(tmp_path):
         "error", "needs_vision", NEEDS_VISION, False)
     te = next(e for e in deps.store.entries("s1") if e.type == "turn_error")
     assert te.payload["code"] == "needs_vision"
-
-
-def test_eyes_failure_is_needs_vision(tmp_path):
-    deps, prov, eprov = setup(tmp_path, [(image("fig", figure=True), PNG)],
-                              eyes=[ProviderUnavailableError("claude down")])
-    ev = turn(deps, ids=("fig",))
-    assert prov.chat_calls == [] and len(eprov.chat_calls) == 1
-    assert ev[-1].code == "needs_vision" and ev[-1].detail == NEEDS_VISION
 
 
 def test_over_budget_the_larger_file_becomes_a_table_of_contents(tmp_path, monkeypatch):
@@ -172,7 +148,7 @@ def test_only_attachments_asks_what_it_is(tmp_path):
     assert "observed" not in [e.type for e in ev] and ev[-1].type == "done"
     turn(deps, "第一章讲什么")
     hist = prov.chat_calls[1].messages[0]
-    assert hist.text == ONLY_FILES_ASK and kinds(hist) == ["doc"]
+    assert hist.text == prov.chat_calls[0].messages[-1].text and ONLY_FILES_ASK in hist.text and kinds(hist) == ["doc"]
 
 
 def test_second_turn_resends_the_same_parts_before_the_cache_breakpoint(tmp_path):
@@ -183,7 +159,7 @@ def test_second_turn_resends_the_same_parts_before_the_cache_breakpoint(tmp_path
     ev = turn(deps, "再问")
     first, second = prov.chat_calls
     assert second.messages[0].parts == first.messages[-1].parts
-    assert second.messages[0].text == "看看" and second.messages[-1].parts == ()
+    assert second.messages[0].text == first.messages[-1].text and "看看" in second.messages[0].text and second.messages[-1].parts == ()
     assert STATEMENT_HEAD in second.messages[-1].text and "source_id=pic" in second.messages[-1].text
     marked = cache_marked_messages(anthropic_messages(second))
     blocks = marked[0]["content"]
@@ -309,18 +285,6 @@ def test_get_session_replays_attachment_cards(tmp_path):
 
 # ---- fix round 1 ----
 
-def test_an_older_figure_does_not_send_later_turns_to_eyes(tmp_path):
-    deps, prov, eprov = setup(tmp_path, [(image("fig", figure=True), PNG)],
-                              script=[ChatTurn(text="还是那条线")],
-                              eyes=[ChatTurn(text="这是一条抛物线")])
-    assert turn(deps, ids=("fig",))[-1].type == "done"
-    ev = turn(deps, "它的顶点在哪？")
-    assert ev[-1].type == "done" and len(eprov.chat_calls) == 1 and len(prov.chat_calls) == 1
-    req = prov.chat_calls[0]
-    assert all(p.kind != "image" for m in req.messages for p in m.parts)
-    assert "图片 · 之前那一轮已经看过，见当时的回答" in req.messages[-1].text
-
-
 def test_older_messages_keep_their_parts_when_new_pictures_arrive(tmp_path):
     pdf = doc("d", ["一", "二"], figures=(1, 2))
     items = [(pdf, FIGURE_PDF.read_bytes()), *((image(f"p{i}"), png()) for i in range(12))]
@@ -402,7 +366,7 @@ def test_budget_follows_the_routed_model_not_the_configured_one(tmp_path, monkey
     assert "整份已给出" in prov.chat_calls[1].messages[-1].text and "assistant.turn" in routed
 
 
-# --- T15: chat-first intent ---------------------------------------------------------------------
+# --- chat-first intent ---------------------------------------------------------------------
 
 class _ActTool:
     """An action tool by name only; `params`: its argument names (a fake ToolSpec)."""
@@ -425,23 +389,27 @@ def _sources_rules() -> str:
 
 
 def test_attachment_rules_only_in_turns_of_a_session_with_attachments(tmp_path):
-    """Stage 3: the attachment rules are the sources Skill's, preloaded in a turn of a session
-    with attachments; a turn without action tools has no Skills (ATTACHMENT_PLAIN is gone)."""
-    from evowiki.assistant.loop import PROMPT_VERSION
+    """the attachment rules are the sources Skill's, delivered in the tail user
+    message (`messages[-1].text`) while `req.system` stays prefix-stable across turns; a turn
+    without action tools has no Skills and falls back to ATTACHMENT_PLAIN."""
+    from evowiki.assistant.loop.prompts import PROMPT_VERSION
     deps, prov, _ = setup(tmp_path, [(doc("a", ["讲义"]), None)],
                           script=[ChatTurn(text="答"), ChatTurn(text="答"), ChatTurn(text="答")])
     deps.tools = [*tools(), _ActTool("new_goal", ("goal", "source_ids")),
                   _ActTool("mark_source_use")]
     turn(deps, "随便问问")                                     # no attachment yet
     assert "用户放了附件时" not in prov.chat_calls[0].system
+    assert "用户放了附件时" not in prov.chat_calls[0].messages[-1].text
     turn(deps, "这份讲义讲什么", ("a",))
-    assert _sources_rules() in prov.chat_calls[1].system
+    assert prov.chat_calls[1].system == prov.chat_calls[0].system
+    assert _sources_rules() in prov.chat_calls[1].messages[-1].text
+    assert _sources_rules() not in prov.chat_calls[1].system
     assert "+sources@" in prov.chat_calls[1].prompt_version
     deps.tools = tools()                                      # no action tools: no Skills
     turn(deps, "再问问", ())
-    from evowiki.assistant.loop import ATTACHMENT_PLAIN  # no Skills: the short rules
+    from evowiki.assistant.loop.prompts import ATTACHMENT_PLAIN
     assert ATTACHMENT_PLAIN in prov.chat_calls[2].system and "mark_source_use" not in prov.chat_calls[2].system
-    assert prov.chat_calls[2].prompt_version == PROMPT_VERSION == "assistant@v87"
+    assert prov.chat_calls[2].prompt_version == PROMPT_VERSION == "assistant@v90"
 
 
 def test_action_turns_get_the_intent_rules_and_the_source_ids_line(tmp_path):
@@ -449,12 +417,14 @@ def test_action_turns_get_the_intent_rules_and_the_source_ids_line(tmp_path):
     deps.tools = [*tools(), _ActTool("new_goal", ("goal", "source_ids")),
                   _ActTool("mark_source_use")]
     turn(deps, "下周考这个", ("a",))
-    system = prov.chat_calls[0].system
-    assert _sources_rules() in system
-    assert "mark_source_use（use=exam）" in system and "不提 OCR、模型切换、导入步骤" in system
-    assert "调 new_goal 时把这些附件的 source_id 放进 source_ids。" in system
+    req = prov.chat_calls[0]
+    tail = req.messages[-1].text
+    assert _sources_rules() in tail
+    assert _sources_rules() not in req.system
+    assert "mark_source_use（use=exam）" in tail and "不提 OCR、模型切换、导入步骤" in tail
+    assert "调 new_goal 时把这些附件的 source_id 放进 source_ids。" in tail
     # the message's own attachments preload plan-goal too (a goal from the file)
-    assert "+plan-goal@" in prov.chat_calls[0].prompt_version
+    assert "+plan-goal@" in req.prompt_version
 
 
 def test_only_attachments_also_asks_what_he_wants_to_do_with_it():
@@ -519,76 +489,13 @@ def test_after_an_action_done_carries_the_sessions_earlier_attachments_as_they_a
     assert plain[-1].session_attachments == ()
 
 
-# ---- follow-up A: the eyes hand-off sends only what the picture turn needs ----
-
-def test_eyes_request_has_the_last_two_turns_as_text_and_only_this_messages_pictures(tmp_path):
-    from evowiki.llm.providers import AnthropicProvider
-    items = [(doc("a", ["讲义正文"]), None), (image("old", ocr="旧图的字"), PNG),
-             (image("fig", figure=True), PNG)]
-    deps, prov, eprov = setup(tmp_path, items,
-                              script=[ChatTurn(text=f"答{i}") for i in range(3)],
-                              eyes=[ChatTurn(text="这是一条抛物线")])
-    turn(deps, "这份讲义讲了什么", ("a",))
-    turn(deps, "这张图呢", ("old",))
-    turn(deps, "再问一句")
-    ev = turn(deps, "这道题怎么做", ("fig",))
-    assert ev[-1].type == "done" and len(prov.chat_calls) == 3 and len(eprov.chat_calls) == 1
-    req = eprov.chat_calls[0]
-    assert req.system == prov.chat_calls[-1].system                    # same system prompt
-    assert [(m.role, m.text) for m in req.messages[:-1]] == [
-        ("user", "这张图呢"), ("assistant", "答1"), ("user", "再问一句"), ("assistant", "答2")]
-    assert all(m.parts == () for m in req.messages[:-1])               # no older attachment parts
-    last = req.messages[-1]
-    assert kinds(last) == ["image"] and last.parts[0].name == "fig.png"
-    assert last.text.startswith(STATEMENT_HEAD)
-    assert "【a.pdf · source_id=a · 在之前的消息里给过，这一轮没有带上" in last.text
-    assert "【old.png · source_id=old · 在之前的消息里给过" in last.text
-    assert "整份已给出" not in last.text
-    assert req.cache is False and all(r.cache for r in prov.chat_calls)
-    assert req.tools == prov.chat_calls[-1].tools                       # tools stay available
-
-    class _Client:
-        def __init__(self):
-            self.kwargs = None
-            self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
-
-        def _create(self, **kw):
-            self.kwargs = kw
-            return SimpleNamespace(model="claude-sonnet-5-5", stop_reason="end_turn",
-                                   content=[SimpleNamespace(type="text", text="好")],
-                                   usage=SimpleNamespace(input_tokens=1, output_tokens=1))
-
-    c = _Client()
-    AnthropicProvider(client=c).chat("claude-sonnet-5-5", req)
-    assert "cache_control" not in json.dumps(c.kwargs, default=str)
-    c2 = _Client()
-    AnthropicProvider(client=c2).chat("claude-sonnet-5-5", prov.chat_calls[-1])
-    assert "cache_control" in json.dumps(c2.kwargs, default=str)       # normal turns: cached
-
-
-def test_eyes_request_is_the_same_on_a_rerun_of_the_same_session(tmp_path):
-    """The reduced history is a pure function of the logged session: building the same turn
-    again over the same log gives the same request (what a durable replay relies on)."""
-    from evowiki.llm.chat import chat_input_hash
-    items = [(doc("a", ["讲义正文"]), None), (image("fig", figure=True), PNG)]
-    reqs = []
-    for k in range(2):
-        (tmp_path / str(k)).mkdir()
-        deps, _, eprov = setup(tmp_path / str(k), items, script=[ChatTurn(text="答0")],
-                                  eyes=[ChatTurn(text="抛物线")])
-        turn(deps, "这份讲义讲了什么", ("a",))
-        turn(deps, "这道题怎么做", ("fig",))
-        reqs.append(eprov.chat_calls[0])
-    assert chat_input_hash(CL, reqs[0]) == chat_input_hash(CL, reqs[1])
-
-
 # ---- follow-up B: which attachment 「这份 / 刚才那份」 means ----
 
 def test_turn_statement_numbers_the_sessions_attachments_and_marks_the_latest(tmp_path):
     items = [(doc("lec", ["讲义"], title="Eigenvalues (lecture notes)"), None),
              (doc("big", ["书"], title="Understanding Linear Algebra"), None)]
     deps, prov, _ = setup(tmp_path, items, script=[ChatTurn(text=f"答{i}") for i in range(3)])
-    # stage 3: the reference rule is the sources Skill's, so the turn has action tools
+    # the reference rule is the sources Skill's, so the turn has action tools
     deps.tools = [*tools(), _ActTool("new_goal", ("goal", "source_ids")),
                   _ActTool("mark_source_use")]
     turn(deps, "这份讲义讲了什么", ("lec",))
@@ -597,11 +504,11 @@ def test_turn_statement_numbers_the_sessions_attachments_and_marks_the_latest(tm
     text = prov.chat_calls[2].messages[-1].text
     assert "#1（随第 1 条消息，PDF）【Eigenvalues (lecture notes) · source_id=lec" in text
     assert "#2（随第 2 条消息，PDF，最近的）【Understanding Linear Algebra · source_id=big" in text
-    system = prov.chat_calls[2].system
+    assert prov.chat_calls[2].system == prov.chat_calls[0].system
     for rule in ("用户说「这份 / 刚才那份 / 这个文件」时，指的是最近一次上传或最近一次提到的那份",
                  "标题或用途（讲义 / 论文 / 往年题）能对上的优先",
                  "先用一句话问是哪一份，不要猜", "只是提问时可以都看"):
-        assert rule in system
+        assert rule in text and rule not in prov.chat_calls[2].system
 
 
 def test_action_turns_carry_the_reference_rule_too(tmp_path):
@@ -609,4 +516,5 @@ def test_action_turns_carry_the_reference_rule_too(tmp_path):
     deps.tools = [*tools(), _ActTool("new_goal", ("goal", "source_ids")),
                   _ActTool("mark_source_use")]
     turn(deps, "按这份学", ("a",))
-    assert "最近一次上传或最近一次提到的那份" in prov.chat_calls[0].system
+    assert "最近一次上传或最近一次提到的那份" in prov.chat_calls[0].messages[-1].text
+    assert "最近一次上传或最近一次提到的那份" not in prov.chat_calls[0].system

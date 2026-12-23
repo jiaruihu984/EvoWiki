@@ -8,11 +8,13 @@ function rig() {
   const controller = () => ({ blockEvent: vi.fn(), saveBlockProgress: vi.fn(), blockProgress: vi.fn((): Promise<BlockProgressData | null> => Promise.resolve({ revision: 1 })) });
   let current = controller();
   const settings = { serverUrl: "https://server-one", userId: "user-one" };
-  const methods = { readVaultText: vi.fn(() => Promise.resolve("cached-one")), canFetchAssets: vi.fn(() => true), isGenerated: vi.fn(() => Promise.resolve(true)), imageBytes: vi.fn(() => Promise.resolve(new ArrayBuffer(1))),
-    assets: { pathFor: vi.fn(() => "Wiki/assets/ia_1.json"), retrieve: vi.fn(() => Promise.resolve("written")) } };
-  Object.assign(plugin, { data: { settings }, wikiDemo: false, wikiController: () => current, ...methods });
-  const port = (plugin as unknown as { evouiPort(): EvouiPort }).evouiPort();
-  return { port, settings, methods, current: () => current, replace: () => { current = controller(); } };
+  const methods = { readVaultText: vi.fn(() => Promise.resolve("cached-one")), canFetchAssets: vi.fn(() => true), isGenerated: vi.fn(() => Promise.resolve(true)), imageBytes: vi.fn(() => Promise.resolve(new ArrayBuffer(1))) };
+  const assets = { pathFor: vi.fn(() => "Wiki/assets/ia_1.json"), retrieve: vi.fn(() => Promise.resolve("written")) };
+  Object.assign(plugin, { data: { settings }, wikiDemo: false, assets });
+  Object.assign(plugin.wikiHost, { wikiController: () => current });
+  Object.assign(plugin.noteBlocks, methods);   // the blocks part's vault and asset reads
+  const port: EvouiPort = plugin.noteBlocks.evouiPort();
+  return { port, settings, methods: { ...methods, assets }, current: () => current, replace: () => { current = controller(); } };
 }
 const event = { type: "item" as const, node: "quiz", revision: 4, session: "original-render" };
 
@@ -32,7 +34,7 @@ describe("EvoUI port identity", () => {
       expect(r.port.assetPath("ia_1")).toBeNull();
       expect(r.port.canFetch()).toBe(false);
       expect(await r.port.retrieve("ia_1")).toBe(false);
-      expect(await r.port.isGenerated!("old block")).toBe(false);
+      expect(await r.port.isGenerated!("old block", "evoui")).toBe(false);
       expect(await r.port.image!("ia_1")).toBeNull();
       expect(r.methods.readVaultText).not.toHaveBeenCalled();
       expect(r.methods.assets.retrieve).not.toHaveBeenCalled();

@@ -4,7 +4,7 @@ Test-only, no paid call: tests/e2e/blocks_backend.py's wiring (fresh Postgres, s
 the goal_new ledger, the scripted page writer) with:
 
 - goals.intake S1 (「把学习目标分成几大块」): the demo's six 黑壳虾 blocks; 零基础 in his words →
-  stated_beginner (D07: no block is diagnosed);
+  stated_beginner (no block is diagnosed);
 - an entered block (S2, one level): its covers as pages (blocks_backend.BLOCK_PAGES);
 - a scripted assistant turn that plays a model following the plan-goal / assess Skills:
   - 开始 (intent learn_goal): the turn ran new_goal itself; the tail is the one line the Skill asks
@@ -29,7 +29,7 @@ import time
 import uvicorn
 
 from evowiki.actions.ledger import ActionLedger
-from evowiki.assistant.loop import DIAGNOSE_HEAD, LEARN_GOAL_HEAD
+from evowiki.assistant.loop.prompts import DIAGNOSE_HEAD, LEARN_GOAL_HEAD
 from evowiki.bot.executors_assistant import GoalNewExecutor
 from evowiki.clock import SystemClock
 from evowiki.goals.intake import OUTLINE_PURPOSE

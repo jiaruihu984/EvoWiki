@@ -17,6 +17,17 @@ _SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|DATABASE_URL", re.IGNORECA
 
 def operate(op: str) -> dict:
     import evowiki_ctl as ctl
+    from envfile import apply_system_proxy
+
+    # A restart started from the plugin (no shell proxy variables) must reach uv/npm/models the
+    # way `evowiki_run.py up` does.
+    apply_system_proxy()
+    with ctl.lifecycle_lock(ROOT):
+        return _operate_locked(op)
+
+
+def _operate_locked(op: str) -> dict:
+    import evowiki_ctl as ctl
     from envfile import read_env_file
     from evowiki_args import default_vault
 
@@ -25,7 +36,8 @@ def operate(op: str) -> dict:
         raise ctl.Refused("wrong instance")
     env = read_env_file(root / ".env")
     state = ctl.load_state(root / ".evowiki-run" / "state.json")
-    entry = state.get("backend") or {}
+    pending = state.get("restart_pending") if isinstance(state.get("restart_pending"), dict) else None
+    entry = state.get("backend") or pending or {}
     served = Path(entry.get("root") or root)
     vault = Path(entry.get("vault") or env.get("EVOWIKI_VAULT") or default_vault(root))
     if not vault.is_absolute():
@@ -36,16 +48,36 @@ def operate(op: str) -> dict:
     identity = ctl.backend_identity(port)
     if identity and (process is None or not ctl.matches_identity(paths, identity)):
         raise ctl.Refused("unknown instance")
-    # A recorded process that is gone (and nothing else serves the port) is simply stopped.
-    if op == "inspect" or process is None:
-        return {"state": "running" if process else "stopped", "port": port}
+    if op == "inspect":
+        if process is not None:
+            return {"state": "running", "port": port}
+        if pending is not None:
+            return {"state": "restart_pending", "port": port}
+        return {"state": "stopped", "port": port}
+    # A recorded process that is gone (and no prior restart failed after down) is genuinely stopped.
+    if process is None and pending is None:
+        return {"state": "stopped", "port": port}
     args = argparse.Namespace(db=False, port=port, no_bot=not entry.get("bot", True),
                               from_=entry.get("from", "master"), resume=False, root=None)
+    # Persist restart intent before cmd_down removes `backend` from state.json so a failed cmd_up
+    # leaves an explicit pending-restart state for retry instead of masquerading as `stopped`.
+    state["restart_pending"] = {
+        "port": port,
+        "vault": str(paths.vault.resolve()),
+        "root": str(paths.root.resolve()),
+        "bot": not args.no_bot,
+        "from": args.from_,
+    }
+    ctl.save_state(paths.state, state)
     # cmd_down verifies/drains the owned process and stops its supervisor first.
-    ctl.cmd_down(paths, args)
+    if process is not None:
+        ctl.cmd_down(paths, args)
     if ctl.cmd_up(paths, args) != 0:
         raise ctl.Refused("restart failed")
     state = ctl.load_state(paths.state)
+    if "restart_pending" in state:
+        state.pop("restart_pending", None)
+        ctl.save_state(paths.state, state)
     return {"state": "restarted", "port": state["backend"]["port"]}
 
 

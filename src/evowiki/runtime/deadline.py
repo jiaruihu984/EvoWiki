@@ -1,8 +1,6 @@
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FuturesTimeout
-
-_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="evowiki-llm")
+from concurrent.futures import Future
+from threading import Thread
 
 
 class DeadlineExceeded(TimeoutError):
@@ -12,8 +10,18 @@ class DeadlineExceeded(TimeoutError):
 def call_with_deadline[T](fn: Callable[[], T], seconds: float) -> T:
     """Run fn on a worker thread; give up waiting after `seconds`. The call itself keeps
     running, so a late LLM result is still logged by the Gateway and cached for next time."""
-    fut = _EXECUTOR.submit(fn)
+    result: Future[T] = Future()
+
+    def run() -> None:
+        try:
+            result.set_result(fn())
+        except BaseException as exc:  # noqa: BLE001 - propagate worker exceptions through the Future
+            result.set_exception(exc)
+
+    Thread(target=run, daemon=True, name="evowiki-llm").start()
     try:
-        return fut.result(timeout=seconds)
-    except FuturesTimeout as exc:
+        return result.result(timeout=seconds)
+    except TimeoutError as exc:
+        if result.done() and result.exception() is exc:
+            raise
         raise DeadlineExceeded(f"no result within {seconds:.2f}s") from exc

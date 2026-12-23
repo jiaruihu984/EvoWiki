@@ -20,7 +20,7 @@ Multiple comparisons: `select_model` tests every neighbour at the Bonferroni lev
 them.
 
 `A2_ENABLED` gates the cycle's A2 runs. On since the offline validation on public data passed
-(the product specification not worse than A1 alone on ASSISTments,
+( not worse than A1 alone on ASSISTments,
 75 % of its changes helped on test, synthetic false-pick rate 0.5 %; the local Eedi check agrees).
 Tests run with it off (tests/conftest.py) unless they turn it on. Applied A2 changes are
 monitored by the cycle either way."""
@@ -37,7 +37,7 @@ from evowiki.teach.fit.priors import PathPrior
 from evowiki.teach.metrics import log_loss, paired_bootstrap, seed_of
 from evowiki.teach.predict import predict_outcomes
 
-A2_ENABLED = True           # Task 14: offline validation on public data passed
+A2_ENABLED = True           # offline validation on public data passed
 A2_MIN_OUTCOMES = 60        # held-out outcomes needed before any structure comparison
 A2_EVERY = 30               # new outcomes between two A2 runs
 ADD_MIN_GAIN = 0.002        # a neighbour that adds a path must gain at least this mean log-loss

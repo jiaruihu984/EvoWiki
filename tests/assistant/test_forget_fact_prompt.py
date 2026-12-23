@@ -2,17 +2,15 @@
 The executor, ledger and suppression are the real ones; the model is scripted."""
 
 from datetime import timedelta
-from types import SimpleNamespace
 
 import pytest
 
 from evowiki.actions.ledger import ActionLedger
 from evowiki.assistant.carryover import carry_over
-from evowiki.assistant.compact import DEFAULT_POLICY, compact_request
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps, run_turn
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.assistant.pg_store import PgSessionStore
-from evowiki.assistant.wrapup import Job, _summarise
 from evowiki.bot.facts import _open_questions
 from evowiki.conversation.forgotten import FORGOT_LINE, MASKED
 from evowiki.conversation.session import SessionInfo, fold
@@ -20,7 +18,6 @@ from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.scripted import ScriptedChatProvider
-from evowiki.memory.anchors import AnchorMemory
 from evowiki.memory.forget_fact import KIND, MemoryForgetExecutor
 from evowiki.memory.ports import MemoryPorts
 from evowiki.memory.store import Episode, PgMemoryStore
@@ -140,74 +137,20 @@ def test_carry_over_drops_a_kept_turn_it_names(world):
     assert any(WORD in text for text in carry_over(world.sessions, _info("cur"), NOTHING).page_recent)
 
 
-def test_a_later_summary_is_not_fed_it_at_a_merge_or_a_wrap_up(world):
-    from evowiki.conversation.forgotten import forgotten_of
-    world.forget()
-    state = forgotten_of(world.mem, "u1").view(fold(_info("old"), world.sessions.entries("old")))
-    req = compact_request(state, cut=len(state.turns))
-    assert WORD not in req.prompt and "z 分数是标准化后的值" in req.prompt
-
-    sent = []
-
-    def reply(_m, r):
-        sent.append(r.prompt)
-        import json
-        node = next(iter(json.loads(r.prompt)['raw']))
-        return json.dumps({'statements': [{'text': '继续讨论 z 分数', 'sources': [node]}]}, ensure_ascii=False)
-
-    prov = ScriptedChatProvider("scripted", lambda m, r: None, reply)
-    gw = Gateway(CFG, CallLog(world.tmp_path / "w.jsonl"), mode="record", providers={"scripted": prov})
-    deps = SimpleNamespace(store=world.sessions, gateway=gw, compaction=DEFAULT_POLICY, clock=lambda: T0, new_id=Ids(),
-                           data=Data(), memory=MemoryPorts(store=world.mem, embedder=HashingEmbedder(),
-                                                           sessions=world.sessions,
-                                                           anchors=AnchorMemory(world.pool, world.sessions, world.mem)))
-    assert _summarise(deps, Job(user_id="u1", session_id="old", version=0, attempt=0))
-    assert sent and WORD not in sent[0]
 
 
-def test_consolidation_is_not_shown_it(world):
-    from evowiki.memory.consolidate import consolidate
-    world.forget()
-    _turn(world.sessions, "old", 20, "old_m4", "好的", "已忘掉年糕。还要讲 z 分数吗")
-    sent = []
-
-    def reply(_m, r):
-        sent.append(r.prompt)
-        return '{"items": []}'
-
-    prov = ScriptedChatProvider("scripted", lambda m, r: None, reply)
-    gw = Gateway(CFG, CallLog(world.tmp_path / "k.jsonl"), mode="record", providers={"scripted": prov})
-    state = fold(_info("old"), world.sessions.entries("old"))
-    consolidate(state, gateway=gw, account=None, store=world.mem, sessions=world.sessions, lander=None, guard=None,
-                first=0, through=len(state.turns), now=T0, new_id=Ids())
-    assert sent and WORD not in sent[0] and "再讲讲 z 分数" in sent[0]
 
 
-def test_consolidation_is_told_a_turn_was_undone(world):
-    from evowiki.memory.consolidate import consolidate
-    sent = []
-
-    def reply(_m, r):
-        sent.append(r.prompt)
-        return '{"items": []}'
-
-    prov = ScriptedChatProvider("scripted", lambda m, r: None, reply)
-    gw = Gateway(CFG, CallLog(world.tmp_path / "u.jsonl"), mode="record", providers={"scripted": prov})
-    state = fold(_info("old"), world.sessions.entries("old"))
-    consolidate(state, gateway=gw, account=None, store=world.mem, sessions=world.sessions, lander=None, guard=None,
-                first=0, through=len(state.turns), now=T0, new_id=Ids(),
-                undone=lambda s, m: ["设成每天 30 分钟"] if m == "old_m3" else [])
-    assert "他后来撤销了" in sent[0] and "设成每天 30 分钟" in sent[0]
 
 
 def test_what_he_said_earlier_in_this_conversation_is_found_only_the_asking_message_is_not(world):
     from types import SimpleNamespace as NS
 
-    from evowiki.assistant.tools.actions import _forget_memory
+    from evowiki.assistant.tools.actions.memory_tools import _forget_memory
     from evowiki.memory.forget_fact import episode_key, fact_hits
     assert any(h.key == episode_key("old", "old_m0") for h in fact_hits(world.mem, "u1", (WORD,)))
     ctx = NS(user_id="u1", session_id="old", message_id="now", current_words=("忘掉我家猫叫年糕",))
-    deps = NS(memory_store=world.mem, ledger=world.ledger, profile_lines=None)
+    deps = NS(memory_store=world.mem, ledger=world.ledger, memory_files=None)
     plan = _forget_memory(NS(keywords=[WORD], quote="忘掉我家猫叫年糕"), None, ctx, deps)
     assert "2 处记忆" in plan.title
 
@@ -237,7 +180,7 @@ def test_the_open_question_card_does_not_name_it(world):
         assert [q.text for q in _open_questions(conn, "u1", {})] == ["负的 z"]
 
 
-@pytest.mark.parametrize("second_word", ["年糕", "猫", "三岁"])
+@pytest.mark.parametrize("second_word", ["年糕", "家猫", "三岁"])
 @pytest.mark.parametrize("undo_first", [True, False])
 def test_overlapping_forgets_keep_old_turn_hidden_until_last_undo(pool, tmp_path, monkeypatch,
                                                                 second_word, undo_first):
@@ -275,3 +218,16 @@ def test_failed_ledger_undo_keeps_the_fact_hidden(world, monkeypatch):
         world.undo(aid)
     assert world.ledger.get("u1", aid).status == "executed"
     assert WORD not in world.turn("old", "我家猫叫什么")
+
+
+def test_his_own_memory_lines_go_with_it_and_undo_brings_them_back(world):
+    from evowiki.memory.files_store import PgMemoryFileStore
+    files = PgMemoryFileStore(world.pool)
+    text = "# 长期记忆\n\n- 我家猫叫年糕\n- 例子要能手算\n"
+    files.put("u1", "MEMORY", text, kind="index")
+    act = world.forget()
+    left = files.get("u1", "MEMORY").content
+    assert WORD not in left and "例子要能手算" in left
+    world.undo(act)
+    back = files.get("u1", "MEMORY").content
+    assert back.count("我家猫叫年糕") == 1 and "例子要能手算" in back

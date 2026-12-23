@@ -5,6 +5,7 @@ import {
   splitFrontmatter,
 } from "./frontmatter";
 import { FenceScanner } from "./fences";
+import { migrateEmbeddedHtmlBlocks } from "./migrate-embedded-html";
 import type { WikiNoteInput, WikiNoteSection } from "./types";
 import type { PageSourceOut } from "../schema";
 import { localDayKey } from "../../ui/dates";
@@ -17,7 +18,7 @@ import { isGoalCheck } from "../goal-checks";
  *   ---
  *   目标: "…"                      ← shown as properties (Chinese keys only; styles.css hides the rest)
  *   折起: "2 段已掌握内容"
- *   更新于: "2026-10-09 10:42"
+ *   更新于: " 10:42"
  *   evowiki_title: "…"             ← the page title, drawn by the plugin as the note's h1 (not hashed, like the others)
  *   evowiki_page_id: "…"
  *   evowiki_format: "evowiki-wiki-note/2"
@@ -31,20 +32,20 @@ import { isGoalCheck } from "../goal-checks";
  *
  *   ## 我的笔记
  *
- * R1.2: the hash covers the body between the markers (normalized), the page id and the format; properties are not
+ * the hash covers the body between the markers (normalized), the page id and the format; properties are not
  * hashed, so the user may add tags or other keys. v1 notes (HTML-comment header) are still read, claimed and, when
  * unedited, migrated to v2 on the next sync.
  */
 export const WIKI_START = "%% evowiki:start %%";
 export const WIKI_END = "%% evowiki:end %%";
-export const WIKI_FORMAT = "evowiki-wiki-note/2";
+const WIKI_FORMAT = "evowiki-wiki-note/2";
 export const WIKI_FORMAT_V1 = "evowiki-wiki-note/1";
 export const PAGE_CSS_CLASS = "evowiki-page";
 export const MINE_HEADING = "## 我的笔记";
 export const isMineHeading = (line: string): boolean => /^##\s+(?:我的笔记|My notes)\s*$/.test(line);
 export let MINE_HINT = `<span class="evowiki-mine-hint">${tr("note.mineHint")}</span>`;
 onLanguageChange(() => { MINE_HINT = `<span class="evowiki-mine-hint">${tr("note.mineHint")}</span>`; });
-/** Frontmatter keys this plugin writes (R1.1). Every other key belongs to the user and is kept. */
+/** Frontmatter keys this plugin writes. Every other key belongs to the user and is kept. */
 export const FM_KEYS = {
   goal: "目标", folded: "折起", updated: "更新于", title: "evowiki_title",
   pageId: "evowiki_page_id", format: "evowiki_format", hash: "evowiki_hash", css: "cssclasses",
@@ -74,10 +75,11 @@ export const wikiHash = (pageId: string, body: string): string => hashOf(pageId,
  * What Obsidian shows verbatim in `s` (LF only), as offsets [from, to): fenced code (``` or ~~~; an unclosed fence runs to
  * the end and is returned as `openFence`), then, outside fences, inline code (a backtick run closed by a run of the same
  * length) and math (`$$…$$`, or `$…$` with no space just inside either `$` and no digit right after the closing one).
- * Spans never cross a blank line, and a backslash escape opens nothing. `fences: false` is for one-line fields, which
+ * Inline spans never cross a blank line (display math `$$…$$` may: Obsidian reads it to the closing `$$`), and a backslash
+ * escape opens nothing. A `$$` with no closing one runs to the end of its block and is returned as `openMath`. `fences: false` is for one-line fields, which
  * keep no block structure.
  */
-function verbatimRanges(s: string, fences: boolean): { ranges: [number, number][]; openFence: string | null } {
+function verbatimRanges(s: string, fences: boolean): { ranges: [number, number][]; openFence: string | null; openMath: boolean } {
   const ranges: [number, number][] = [];
   const prose: [number, number][] = [];
   let pos = 0, from = 0;
@@ -95,6 +97,7 @@ function verbatimRanges(s: string, fences: boolean): { ranges: [number, number][
   else prose.push([from, s.length]);
   const blankLineAt = (j: number) => s[j] === "\n" && /^\n[ \t]*\n/.test(s.slice(j, j + 64));
   const run = (i: number) => { let n = 0; while (s[i + n] === "`") n++; return n; };
+  let openMath = false;
   for (const [a, b] of prose) {
     let i = a;
     while (i < b) {
@@ -109,11 +112,13 @@ function verbatimRanges(s: string, fences: boolean): { ranges: [number, number][
         }
       } else if (s[i + 1] === "$") {
         len = 2;
-        for (j = i + 2; j < b && close < 0 && !blankLineAt(j);) {
+        for (j = i + 2; j < b && close < 0;) {
           if (s[j] === "\\") j += 2;
           else if (s[j] === "$" && s[j + 1] === "$") close = j;
           else j++;
         }
+        // Never closed: Obsidian takes the rest of the block as formula, so nothing in it is escaped.
+        if (close < 0 && fences) { openMath = true; ranges.push([i, b]); i = b; continue; }
       } else {
         len = 1;
         if (/^\s?$/.test(s[i + 1] ?? "")) { i++; continue; }
@@ -126,7 +131,7 @@ function verbatimRanges(s: string, fences: boolean): { ranges: [number, number][
       if (close >= 0) { ranges.push([i, close + len]); i = close + len; } else i += len;
     }
   }
-  return { ranges, openFence: fence ? fence.ch.repeat(fence.n) : null };
+  return { ranges, openFence: fence ? fence.ch.repeat(fence.n) : null, openMath };
 }
 
 /**
@@ -165,13 +170,34 @@ const inVault = (src: PageSourceOut): src is PageSourceOut & { origin: string } 
   && LINKABLE.test(src.origin) && !src.origin.includes("%%");
 /** Characters that could end a wikilink or open a comment become their full-width look-alikes in a link's shown text. */
 export const citationLinkText = (s: string) => s.replace(/[\n\r]+/g, " ").replace(/\[/g, "［").replace(/\]/g, "］").replace(/\|/g, "｜").replace(/%/g, "％");
+
+/**
+ * A wiki body as compared against what the page's sections render to. Deleting a source changes only how its citation
+ * link reads (「…（已删除）」, or the link becomes plain text) while the sections' text stays the same version, so both
+ * sides are compared with every citation link reduced to its plain label. Shared by the reading view (要点 / 讲课) and
+ * the citation previews: when the two disagreed, deleting a source unmounted one of them and not the other.
+ */
+export function comparableNoteBody(text: string, sections: readonly { citations: readonly { mark: string }[] }[]): string {
+  const labels = new Map<string, string>();
+  for (const s of sections) for (const group of s.citations) {
+    const label = group.mark.slice(1, -1).split("｜")[0]!;
+    labels.set(label, label); labels.set(citationLinkText(label), label);
+  }
+  // [[target|label]]: the target may hold 「#」 (a heading) and the label 「[」; the link ends at the first 「]]」.
+  // TODO(remove-after-v1-migration): a note not synced since this release still holds the old embedded-html blocks.
+  let value = migrateEmbeddedHtmlBlocks(text).replace(/\[\[[^\]\n|]+\|(.+?)\]\]/g, (link: string, label: string) => labels.get(label) ?? link);
+  for (const [label, plain] of labels) value = value.replace(new RegExp(escapeRe(label) + DELETED_RE, "g"), () => plain);
+  // The 待查证 pill is written in the UI language of its last write: a zh note read with the UI in en is still the same text.
+  value = value.replace(new RegExp(UNVERIFIED_RE, "g"), "\u0000unverified\u0000");
+  return normalizeBody(value);
+}
 /** A citation's markup, or null when it names no material of the page (the mark then stays as written). */
 function citation(name: string, print: string, pdf: string | undefined, sources: PageSourceOut[]): { md: string; code: string } | null {
   const src = sources.find((x) => x.title === name);
   if (!src) return null;
   const text = `${name} p.${print}`;
   const plain = (t: string) => neutral(t, false).text;
-  if (src.deleted) return { md: plain(`${text}（已删除）`), code: `${text}（已删除）` };
+  if (src.deleted) { const gone = `${text}${tr("note.deletedSuffix")}`; return { md: plain(gone), code: gone }; }
   // Only an uploaded file has an original in the vault: a url or pasted-text material (its origin a web address or
   // nothing) is plain text, never a wikilink that would create a stray note (final review #9).
   if (!inVault(src)) return { md: plain(text), code: text };
@@ -202,9 +228,12 @@ function boldThatShows(s: string, verbatim: [number, number][]): string {
 const SLOT = /(\d+)/g;
 /** Every ASCII punctuation character becomes a numeric entity, so the attribute can neither close nor carry Markdown. */
 const attr = (s: string) => lf(s).replace(/\s+/g, " ").trim().replace(/[!-/:-@[-`{-~]/g, (c) => `&#${c.charCodeAt(0)};`);
+/** The words a note shows (the language it was written in); reading accepts both, so a note written in one language still parses in the other. */
+const UNVERIFIED_RE = "(?:待查证|To verify)";
+const DELETED_RE = "(?:（已删除）| \\(deleted\\))";
 export const unverifiedSpan = (what: string): string => {
-  const t = attr(what);
-  return t ? `<span class="evowiki-unverified" title="${t}">待查证</span>` : "<span class=\"evowiki-unverified\">待查证</span>";
+  const t = attr(what), word = tr("note.unverified");
+  return t ? `<span class="evowiki-unverified" title="${t}">${word}</span>` : `<span class="evowiki-unverified">${word}</span>`;
 };
 
 /**
@@ -212,7 +241,7 @@ export const unverifiedSpan = (what: string): string => {
  * never opens a comment. Each escape is one backslash, so Obsidian shows the same characters. Code and math are left
  * alone, except `<!--` and `%%` (marker safety wins over code fidelity). Lookup marks become pills (in prose only).
  */
-function neutral(input: string, fences: boolean, links = false, sources: PageSourceOut[] = []): { text: string; openFence: string | null } {
+function neutral(input: string, fences: boolean, links = false, sources: PageSourceOut[] = []): { text: string; openFence: string | null; openMath: boolean } {
   const s0 = input.replace(/[]/g, "");
   const r0 = verbatimRanges(s0, fences).ranges;
   /** Per placeholder: what it becomes in prose, and in code (where nothing may be added). */
@@ -220,7 +249,7 @@ function neutral(input: string, fences: boolean, links = false, sources: PageSou
   const s1 = s0.replace(LOOKUP, (m: string, a: string | undefined, b: string | undefined, at: number) => {
     if (r0.some(([x, y]) => at >= x && at < y)) return m;
     const what = a ?? b ?? "";
-    spans.push({ md: unverifiedSpan(what), code: "（待查证）" });
+    spans.push({ md: unverifiedSpan(what), code: tr("note.unverifiedCode") });
     // A backslash right before the pill would escape its `<`.
     const gap = (what || s0.slice(0, at)).endsWith("\\") ? " " : "";
     return `${what}${gap}${spans.length - 1}`;
@@ -249,7 +278,7 @@ function neutral(input: string, fences: boolean, links = false, sources: PageSou
     return `${spans.length - 1}`;
   });
   const s = boldThatShows(sl, verbatimRanges(sl, fences).ranges);
-  const { ranges, openFence } = verbatimRanges(s, fences);
+  const { ranges, openFence, openMath } = verbatimRanges(s, fences);
   const inCode = new Set<number>();
   for (const m of s.matchAll(SLOT)) if (ranges.some(([x, y]) => m.index >= x && m.index < y)) inCode.add(Number(m[1]));
   const text = s.replace(UNSAFE, (m: string, at: number) => {
@@ -261,7 +290,7 @@ function neutral(input: string, fences: boolean, links = false, sources: PageSou
     return `\\${m}`;
   }).replace(/%(?=%)/g, "&#37;")
     .replace(SLOT, (_m: string, n: string) => (inCode.has(Number(n)) ? spans[Number(n)]!.code : spans[Number(n)]!.md));
-  return { text, openFence };
+  return { text, openFence, openMath };
 }
 /**
  * The page links of a written body (the text between the markers), as offsets into it: what PAGE_LINK matches outside
@@ -285,14 +314,16 @@ const oneLine = (s: string, sources: PageSourceOut[] = [], links = false) =>
 /** The same one-line escaper for other generated Markdown (a hand edit's check): one line, no link / tag / comment. */
 export const oneLineMarkdown = oneLine;
 /**
- * Block text. An unclosed fence is closed, so it cannot swallow the rest of the note (END marker, 我的笔记). Page links
+ * Block text. An unclosed fence (or display formula) is closed, so it cannot swallow the rest of the note (END marker, 我的笔记). Page links
  * (PAGE_LINK) stay links here and in a one-line section's text only: the other one-line fields (headings, cues)
  * keep no link of any kind.
  */
 function block(s: string, sources: PageSourceOut[] = []): string {
-  const { text, openFence } = neutral(lf(s), true, true, sources);
+  // TODO(remove-after-v1-migration): old embedded-html blocks are written as evoui (migrate-embedded-html.ts says when and why)
+  const { text, openFence, openMath } = neutral(migrateEmbeddedHtmlBlocks(lf(s)), true, true, sources);
   const t = text.replace(/\n+$/, "");
-  return openFence ? `${t}\n${openFence}` : t;
+  // An unclosed fence or `$$` is closed, so it cannot swallow what follows (END marker, 我的笔记).
+  return openFence ? `${t}\n${openFence}` : openMath ? `${t}\n$$` : t;
 }
 /**
  * A section text as the note writer puts it in a note (citations as their link / text, 和资料不同 strips, page links,
@@ -328,6 +359,12 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const unescaped = (s: string): string => s.replace(/\\([\s\S])/g, (m: string, c: string) => (c === "[" || c === "#" ? c : m));
 const entities = (s: string): string => s.replace(/&#(\d+);/g, (_m, n: string) => String.fromCharCode(Number(n)));
 
+/** The 「｜PDF页」 of a citation whose text shows only the printed page: known when the material has a page offset. */
+const pdfPart = (src: PageSourceOut, print: string): string => {
+  const pdf = typeof src.page_offset === "number" ? Number(/^\d+/.exec(print)![0]) + src.page_offset : 0;
+  return pdf >= 1 ? `｜${pdf}` : "";
+};
+
 function proseBack(prose: string, sources: PageSourceOut[]): string {
   let s = prose.replace(/\[\[([^\]\n|#]+)#page=(\d+)\|([^\]\n]+?) p\.(\d+(?:[–-]\d+)?)\]\]/g, (m: string, origin: string, pdf: string, name: string, print: string) => {
     const src = sources.find((x) => inVault(x) && x.origin === origin && citationLinkText(x.title) === name);
@@ -337,11 +374,11 @@ function proseBack(prose: string, sources: PageSourceOut[]): string {
   for (const src of sources) {
     if (inVault(src) && !src.deleted) continue;
     const name = escapeRe(neutral(src.title, false).text);
-    s = s.replace(new RegExp(`${name} p\\.(\\d+(?:[–-]\\d+)?)(?:（已删除）)?`, "g"), (_m, print: string) => `〔${src.title} p.${print}〕`);
+    s = s.replace(new RegExp(`${name} p\\.(\\d+(?:[–-]\\d+)?)${DELETED_RE}?`, "g"), (_m, print: string) => `〔${src.title} p.${print}${pdfPart(src, print)}〕`);
   }
   s = s.replace(/<span class="evowiki-differs">([^<]*)<\/span>/g, (_m, t: string) => `⟦${unescaped(t).replace(/&lt;/g, "<").replace(/&amp;/g, "&")}⟧`);
   let kept = "", last = 0;
-  for (const m of s.matchAll(/<span class="evowiki-unverified"(?: title="([^"]*)")?>待查证<\/span>/g)) {
+  for (const m of s.matchAll(new RegExp(`<span class="evowiki-unverified"(?: title="([^"]*)")?>${UNVERIFIED_RE}</span>`, "g"))) {
     const what = entities(m[1] ?? "");
     const front = neutral(what, false).text;
     const before = kept + s.slice(last, m.index);
@@ -363,7 +400,7 @@ const CHECK_ID = /^[^\s`]+$/;
  * A check section is an `evowiki-check` code block holding only where its question lives (page and section id): the
  * question, the options and any answer are drawn by the processor and never written (R3.1: the block is hashed).
  */
-export const checkBlockLines = (pageId: string, sid: string): string[] =>
+const checkBlockLines = (pageId: string, sid: string): string[] =>
   CHECK_ID.test(pageId) && CHECK_ID.test(sid) ? [`\`\`\`${CHECK_BLOCK}`, `page: ${pageId}`, `section: ${sid}`, "```", ""] : [];
 
 /**
@@ -386,7 +423,7 @@ export function sectionLines(pageId: string, s: WikiNoteSection, sources: PageSo
     case "line":
       if (!oneLineSection(typed ?? s.body)) return [`## ${heading}`, "", text, ""];
       return [`- **${heading}**：${typed ?? oneLine(s.body, sources, true)}`, ""];
-    // A recap is a normal section (T10: the note page has no 提醒 card).
+    // A recap is a normal section (the note page has no 提醒 card).
     case "recap": case "explain": case "compare": return [`## ${heading}`, "", text, ""];
   }
 }
@@ -419,10 +456,18 @@ function bodyLines(i: WikiNoteInput): { out: string[]; layout: WikiBodyLayout } 
 export const wikiBodyLayout = (i: WikiNoteInput): WikiBodyLayout => bodyLines(i).layout;
 
 /** The generated body between the markers. No H1 (the title is the evowiki_title property, drawn as the h1), no goal line, no disclaimer. */
-/** Outside code fences, a run of underscores is a fill-in's blank: escaped, or markdown draws nothing. */
+/**
+ * Outside code fences, inline code and math, a run of underscores is a fill-in's blank: escaped, or markdown draws
+ * nothing. A line of nothing but underscores is a horizontal rule (and `<hr>` is one too): left as it is.
+ */
 export function visibleBlanks(text: string): string {
-  const scan = new FenceScanner();
-  return text.split("\n").map((line) => (scan.step(line) === "text" ? line.replace(/(?<![\\_])_{3,}/g, (m) => "\\_".repeat(m.length)) : line)).join("\n");
+  const ranges = verbatimRanges(text, true).ranges;
+  let at = 0;
+  return text.split("\n").map((line) => {
+    const from = at; at += line.length + 1;
+    if (/^ {0,3}(?:_[ \t]*){3,}$/.test(line) || /^\s*<hr\s*\/?>\s*$/i.test(line)) return line;
+    return line.replace(/(?<![\\_])_{3,}/g, (m: string, i: number) => (ranges.some(([x, y]) => from + i >= x && from + i < y) ? m : "\\_".repeat(m.length)));
+  }).join("\n");
 }
 
 export function renderWikiBody(i: WikiNoteInput): string {
@@ -447,7 +492,7 @@ const displayValues = (i: WikiNoteInput): [string, string | null][] => {
 };
 
 /**
- * R1.2: rewrites only this plugin's keys (in place; a missing display key goes next to the other display keys in the
+ * rewrites only this plugin's keys (in place; a missing display key goes next to the other display keys in the
  * order 目标, 折起, 更新于, or before the first evowiki_* key; other missing keys are appended) and adds `evowiki-page` to cssclasses;
  * every other key and cssclasses entry is kept line for line. 「更新于」 is set only when `now` is given. Null when an
  * existing cssclasses value cannot be read safely (the caller then writes nothing).
@@ -496,14 +541,14 @@ export function renderWikiNote(i: WikiNoteInput, now: Date | null = null): { mar
   return { markdown, hash };
 }
 
-export interface WikiOne {
+interface WikiOne {
   kind: "one"; version: 1 | 2; pageId: string; hash: string; edited: boolean;
   /** Frontmatter at the top of the file (v1 notes may have one the user added), null if none. */
   fm: Frontmatter | null;
   /** Text between the frontmatter and the START line, the body, the END line's own ending, and everything after. */
   pre: string; body: string; endEol: string; after: string;
 }
-export type WikiFile = { kind: "none" } | { kind: "ambiguous"; reason: string } | WikiOne;
+type WikiFile = { kind: "none" } | { kind: "ambiguous"; reason: string } | WikiOne;
 
 const lineMarkers = (text: string, marker: string) =>
   [...text.matchAll(new RegExp(`(^|\\n)${marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\r?\\n|$)`, "g"))]
@@ -511,7 +556,7 @@ const lineMarkers = (text: string, marker: string) =>
 
 /**
  * Markers count only as whole lines (a quoted marker mid-line is the user's text). v2: frontmatter `evowiki_page_id`
- * plus exactly one START and one END line. Anything half-there is "ambiguous" (R1.4), which callers treat as edited.
+ * plus exactly one START and one END line. Anything half-there is "ambiguous", which callers treat as edited.
  */
 export function parseWikiFile(text: string): WikiFile {
   const sp = splitFrontmatter(text);
@@ -588,7 +633,7 @@ function displayCurrent(fm: Frontmatter | null, i: WikiNoteInput): boolean {
   });
 }
 
-export type WikiUpdate = { kind: "user_edited"; reason: string } | { kind: "unchanged" } | { kind: "write"; text: string; hash: string };
+type WikiUpdate = { kind: "user_edited"; reason: string } | { kind: "unchanged" } | { kind: "write"; text: string; hash: string };
 
 /**
  * The next text of a note that claims this page (pure; sync.ts does the backup and the write). v1 or v2, unedited →
@@ -627,7 +672,6 @@ onLanguageChange(() => { TRASHED_LINE = tr("note.trashed"); });
  */
 export function personalRemainder(p: WikiOne): string | null {
   const mine = p.after.replace(/^##\s+(?:我的笔记|My notes)\s*$/m, "").replace(/<span class="evowiki-mine-hint">[^<]*<\/span>/g, "");
-  if (p.pre.trim() === "" && mine.trim() === "") return null;
   const managed = new Set<string>(Object.values(FM_KEYS));
   const entries = (p.fm?.entries ?? []).flatMap((e): FmEntry[] => {
     if (e.key === FM_KEYS.css) {
@@ -638,12 +682,14 @@ export function personalRemainder(p: WikiOne): string | null {
     }
     return e.key !== null && managed.has(e.key) ? [] : [e];
   });
-  const fm = entries.some((e) => e.key !== null) ? serializeFrontmatter({ entries, eol: p.fm?.eol ?? "\n" }) : "";
+  const hasUserProps = entries.some((e) => e.key !== null);
+  if (!hasUserProps && p.pre.trim() === "" && mine.trim() === "") return null;
+  const fm = hasUserProps ? serializeFrontmatter({ entries, eol: p.fm?.eol ?? "\n" }) : "";
   return `${fm}${p.pre}${TRASHED_LINE}\n${p.after}`;
 }
 
 /**
- * R1.3 / R7: a file claims a page by its frontmatter line `evowiki_page_id: <id>` (v2, also when the rest is broken; an
+ * / R7: a file claims a page by its frontmatter line `evowiki_page_id: <id>` (v2, also when the rest is broken; an
  * unterminated frontmatter is searched up to the START line), or by a line-start v1 START marker immediately followed
  * by the line `page_id=<id>`. The same text anywhere else is someone's text, not a claim.
  */

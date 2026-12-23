@@ -1,12 +1,12 @@
 """Rubric judging for a goal decomposition (`goals.intake`), TutorBench method: a yes / no verdict
 with a one-line reason per rubric item, all items in ONE judge call (purpose
 `llm_cases.rubric_judge`, the same judge purpose and reply schema as tests/llm_cases/rubric.py).
-Test-only harness (user ruling 2026-10-14: held-out goals that appear in no prompt, judged item by
+Test-only harness (held-out goals that appear in no prompt, judged item by
 item: the backbone chain, every part the refined goal names, a beginner's prerequisites, the refine
 step did not narrow the scope).
 
-Review 2026-10-14 (accepted): every case also gets a critical false-dependency item and a
-non-critical leaf-quality item. Relation layers (intake@v20, user ruling 2026-10-14): intake writes
+Review (accepted): every case also gets a critical false-dependency item and a
+non-critical leaf-quality item. Relation layers (intake@v20): intake writes
 no prerequisite, only optional `recommended` edges, so `FALSE_DEPENDENCY` now reads 「recommended
 关系两端都是具体知识点，没有把一整个领域写成另一个点的推荐前置」 (still critical; the old tools /
 deployment extra item of the live cases is dropped) and a non-critical leaf-quality item (`LEAF`: every bottom node can be taught,
@@ -62,7 +62,7 @@ class DecompositionCase:
             *pre,
             RubricItem(f"细化后的目标没有缩小原目标「{self.goal}」的范围：没有限定成其中一部分、"
                        "某一类内容或某一种工具。只多了「基础」「入门」这类说法、内容仍覆盖这个领域的主要部分，"
-                       "不算缩小范围（用户裁定 2026-10-14：「基础乐理」不算缩小「乐理」）。", crit),
+                       "不算缩小范围（「基础乐理」不算缩小「乐理」）。", crit),
             RubricItem(FALSE_DEPENDENCY, crit),
             *(RubricItem(text, crit) for text in self.critical),
             RubricItem(LEAF, minor),

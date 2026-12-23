@@ -1,5 +1,5 @@
 /**
- * RSI observability, ruling 3: every feedback request carries the artifact_id of the object the user was SHOWN
+ * RSI observability: every feedback request carries the artifact_id of the object the user was SHOWN
  * (held in the rendered page / review state), never one looked up at click time; unknown = not sent.
  */
 import { describe, expect, it } from "vitest";
@@ -63,7 +63,7 @@ describe("review and follow-up requests", () => {
     if (t.kind !== "ready") throw new Error("no review");
     const item = t.value.items.find((i) => i.mode === "check")!;
     expect(item.artifact_id).toMatch(ART);
-    await s.c.answerReview(item.cell, 0);
+    await s.c.answerReview(item.card_id, 0);
     expect(last(s.api, "gradeReview").args[0]).toMatchObject({ artifact_id: item.artifact_id });
   });
 });

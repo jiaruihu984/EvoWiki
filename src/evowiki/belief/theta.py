@@ -1,11 +1,23 @@
 from collections.abc import Mapping
+from enum import StrEnum
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from evowiki.content.models import PrereqKind
-from evowiki.evidence.models import EvidenceType
 from evowiki.frozen import ro_dict as _ro
+
+
+class EvidenceType(StrEnum):
+    QUIZ_CORRECT = "quiz_correct"
+    QUIZ_WRONG = "quiz_wrong"
+    CORRECT_APPLICATION = "correct_application"
+    EXPLICIT_CONFUSION = "explicit_confusion"
+    MISCONCEPTION = "misconception"
+    SELF_REPORT_POSITIVE = "self_report_positive"
+    SELF_REPORT_FORGETTING = "self_report_forgetting"
+    EXPAND_PREREQUISITE = "expand_prerequisite"
+    COLLAPSE_REFRESHER = "collapse_refresher"
+
 
 Weight = Annotated[float, Field(ge=0.0, le=3.0)]
 StabilityDays = Annotated[float, Field(ge=0.5, le=365.0)]
@@ -17,13 +29,9 @@ class UpAlpha(BaseModel):
     formal: float = Field(default=0.3, ge=0.0, le=1.0)
     pedagogical: float = Field(default=0.15, ge=0.0, le=1.0)
 
-    def for_kind(self, kind: PrereqKind) -> float:
-        return self.formal if kind is PrereqKind.FORMAL else self.pedagogical
-
-
 class Forgetting(BaseModel):
     """The legacy concept-level Tracer's forgetting (belief/update.py, beta.py, coldstart.py).
-    Aspect K does not use it: its memory is FSRS (belief/memory.py, user ruling 2026-10-24)."""
+    Aspect K does not use it: its memory is FSRS (belief/memory.py)."""
 
     model_config = ConfigDict(frozen=True, validate_default=True)
 

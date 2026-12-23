@@ -59,7 +59,7 @@ def test_block_known_is_every_covered_cell_learned_in_k():
 
 
 def test_expanded_region_waits_for_a_pick_then_hands_over_to_the_part_begun():
-    """Spec 2026-10-28 §4: an entered block whose parts none has begun is itself the next step
+    """an entered block whose parts none has begun is itself the next step
     (the learner picks a part, never the first one by itself); once a part has begun, learning
     goes on in it, at any depth."""
     m = _map(R("la", state="expanded"), R("pr"),
@@ -79,7 +79,7 @@ def test_expanded_region_waits_for_a_pick_then_hands_over_to_the_part_begun():
 
 
 def test_an_entered_block_he_said_he_knows_is_known_until_a_part_begins():
-    """Live 2026-11-04: 这一块我已经会了 on a split block, confirmed and answered right, stayed the next step."""
+    """Live: 这一块我已经会了 on a split block, confirmed and answered right, stayed the next step."""
     m = _map(R("la", state="expanded"), R("pr"), MapNode(id="p1", kind="concept", name="p", parent="la"))
     k = FakeK({"la": (A.TERM,)}, {"la.term": Band.LIKELY})
     assert block_known(m, m.node("la"), k) and next_region(m, k) == "pr"

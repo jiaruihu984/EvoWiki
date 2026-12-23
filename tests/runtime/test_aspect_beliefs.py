@@ -6,6 +6,7 @@ from evowiki.belief.aspects import (
     AddNote,
     AspectConfig,
     AspectK,
+    AspectKView,
     AspectRejected,
     Declare,
     DefineConcept,
@@ -16,7 +17,6 @@ from evowiki.belief.theta import ThetaInfer
 from evowiki.goals.contracts import Aspect, Band, Observation
 from evowiki.runtime.aspect_beliefs import (
     load_aspects,
-    read_kview,
     record_aspect_events,
     replay_aspects,
 )
@@ -65,7 +65,7 @@ def test_replay_equals_in_memory_run(pool):
             record_aspect_events(tx, CFG, SCRIPT[i:i + 3])
     with pool.connection() as conn:
         assert load_aspects(conn, "u1", CFG).to_json() == in_memory().to_json()
-        view = read_kview(conn, "u1", CFG, T0 + timedelta(days=41))
+        view = AspectKView(load_aspects(conn, "u1", CFG), T0 + timedelta(days=41))
     mem = in_memory()
     for c in ("mean", "var", "z"):
         for a in mem.aspects(c):

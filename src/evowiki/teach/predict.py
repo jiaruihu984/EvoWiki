@@ -5,7 +5,7 @@ Before it applies each target it records the K's prediction from the belief at t
 time; only then does it apply the event. A prediction therefore never sees the event it predicts
 or anything after it.
 
-Targets (controller ruling R3): an `Observe` of kind quiz / check / recall whose θ-free weight
+Targets (R3): an `Observe` of kind quiz / check / recall whose θ-free weight
 `effective_weight(o)` (no θ_infer factor, no slip / guess factor) is >= MIN_TEST_WEIGHT, on a cell
 that is not declared at that moment. The set depends on neither the candidate θ nor the event's
 own outcome, so every candidate predicts exactly the same event ids and comparisons pair 1:1.

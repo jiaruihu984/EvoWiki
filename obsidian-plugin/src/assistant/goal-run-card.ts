@@ -11,9 +11,11 @@ import { inlineEl } from "../ui/inline-md";
 import { rowProgress } from "../wiki/learn/page-progress";
 import { fillLayer } from "../wiki/learn/writing-fill";
 import { GOAL_RUN_COPY as T, type GoalRun } from "./goal-run";
+import { ASSISTANT_COPY } from "./copy";
+import { isModelFailureText } from "../wiki/format";
 import { LEARN_COPY } from "../wiki/learn/copy";
 
-export interface GoalRunHooks {
+interface GoalRunHooks {
   pick: (actionId: string, option: number) => void;
   skip: (actionId: string) => void;
   retry: (actionId: string) => void;
@@ -22,6 +24,8 @@ export interface GoalRunHooks {
   /** 停止 on the writing card. */
   stop?: (actionId: string) => void;
   showPage: (pageId: string) => void;
+  /** 切换模型 on a failed model call: opens the page-writing model setting (the write is the page model's). */
+  switchModel?: () => void;
   /** 学点新的 named in a line opens this goal there. */
   showGoal?: (actionId: string) => void;
 }
@@ -57,6 +61,11 @@ export function buildGoalRunCard(run: GoalRun, h: GoalRunHooks): HTMLElement | n
   if (v.kind === "failed") {
     const retry = btn(() => T.retry, "", () => { retry.disabled = true; h.retry(run.actionId); });
     c.append(el("div", "muted", v.text), left(retry));
+    if (h.switchModel !== undefined && isModelFailureText(v.text)) {
+      const model = btn(() => ASSISTANT_COPY.switchModel, "xs", () => h.switchModel?.());
+      model.dataset.action = "switch-model";
+      c.append(left(model));
+    }
     return c;
   }
   if (v.kind === "stopped") {
@@ -99,11 +108,14 @@ export function buildGoalRunCard(run: GoalRun, h: GoalRunHooks): HTMLElement | n
   for (const [label, k] of opts) {
     const b = inlineEl("button", k === -1 ? "o idk" : "o", label);
     b.type = "button"; b.disabled = v.busy;
-    b.onclick = () => h.pick(run.actionId, k);
+    b.onclick = () => { lock(c); h.pick(run.actionId, k); };
     o.append(b);
   }
-  c.append(o, left(btn(() => (T.skip), "link", () => h.skip(run.actionId))));
+  c.append(o, left(btn(() => (T.skip), "link", () => { lock(c); h.skip(run.actionId); })));
   return c;
 }
+
+/** One answer or 跳过 per question: the card is drawn again from the run's next state, so a double click cannot answer twice. */
+function lock(card: HTMLElement): void { for (const b of card.querySelectorAll("button")) b.disabled = true; }
 
 function left(b: HTMLButtonElement): HTMLButtonElement { b.classList.add("ew-u-self-start"); return b; }

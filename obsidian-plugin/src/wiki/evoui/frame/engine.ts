@@ -8,7 +8,7 @@ import "../../../../../src/evowiki/deep/evoui/evoui.js";
 import type { BlockEvent, BlockProgressData } from "../block-event";
 
 export interface EvoUIHandle { state: Record<string, unknown>; set(name: string, value: unknown): void; setLanguage(language: "zh" | "en"): void; destroy(): BlockProgressData }
-export interface EvoUIEngine {
+interface EvoUIEngine {
   /** Replaces `mount`'s children with the block; throws EvoUIError when the block does not validate. */
   /** `blockId` is copied into every event's `block`; `onEvent` gets each result event as it happens. */
   render(block: unknown, mount: HTMLElement, opts?: {

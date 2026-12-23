@@ -21,13 +21,29 @@ def test_default_file_loads_and_covers_runtime_models():
         provider, model = key.split(":")
         assert t.price(provider, model) is not None, key
     # DeepSeek published peak rates (https://api-docs.deepseek.com/quick_start/pricing,
-    # 2026-10-14, rechecked 2026-10-21): cache-miss input, output, cache-hit read; no cache write
+    #, rechecked): cache-miss input, output, cache-hit read; no cache write
     # rate; half of everything off-peak
-    for provider in ("deepseek", "deepseek-nothink"):
-        assert t.price(provider, "deepseek-v4-pro") == Price(1.32, 3.96, cache_read_per_mtok=0.044,
+    assert t.price("deepseek", "deepseek-v4-pro") == Price(1.32, 3.96, cache_read_per_mtok=0.044,
+                                                           off_peak_factor=0.5)
+    assert t.price("deepseek", "deepseek-v4-flash") == Price(0.3, 1.2, cache_read_per_mtok=0.006,
                                                              off_peak_factor=0.5)
-        assert t.price(provider, "deepseek-v4-flash") == Price(0.3, 1.2, cache_read_per_mtok=0.006,
-                                                               off_peak_factor=0.5)
+    # Retired virtual provider aliases no longer silently map to real providers.
+    assert t.price("anthropic-think", "claude-sonnet-5-5") is None
+    assert t.price("deepseek-nothink", "deepseek-v4-pro") is None
+
+    # Unified capability metadata loaded from prices.toml
+    from evowiki.llm.catalog import context_window, model_capability
+
+    sonnet = model_capability("anthropic", "claude-sonnet-5-5")
+    assert sonnet.vision is True
+    assert sonnet.context_window == 200_000
+    assert sonnet.max_output_tokens == 16384
+    assert sonnet.cache_min_tokens == 1024
+    assert model_capability("glm", "glm-5.3").always_thinks is True
+    assert model_capability("kimi", "kimi-k3.1-pro").always_thinks is True
+    assert model_capability("kimi", "kimi-k3.1-pro").fixed_temperature is True
+    assert context_window("anthropic", "claude-sonnet-5-5") == 200_000
+    assert context_window("deepseek", "deepseek-v4-pro") == 128_000
 
 
 CACHE_BASE = '[models."gen:g"]\ninput_per_mtok = 1\noutput_per_mtok = 1\n'
@@ -83,7 +99,7 @@ def test_default_file_prices_cache_tokens_per_model(model):
 
 
 def test_the_provider_helper_is_the_price_table():
-    from evowiki.llm.providers import anthropic_cost
+    from evowiki.llm.providers.registry import anthropic_cost
 
     t = load_prices()
     for model in ANTHROPIC_CACHE:
@@ -124,9 +140,9 @@ DEEPSEEK = {  # (input miss, output, cache hit), USD / MTok, peak
 }
 
 
-@pytest.mark.parametrize("provider", ["deepseek", "deepseek-nothink"])
 @pytest.mark.parametrize("model", sorted(DEEPSEEK))
-def test_deepseek_cache_hits_are_charged_at_the_hit_rate(provider, model):
+def test_deepseek_cache_hits_are_charged_at_the_hit_rate(model):
+    provider = "deepseek"
     inp, out, hit = DEEPSEEK[model]
     t = load_prices()
     p = t.price(provider, model)

@@ -1,4 +1,4 @@
-"""A forged tool through a harness round (harness 3b, Task 7): the improver forges a tool (the real
+"""A forged tool through a harness round (harness 3b): the improver forges a tool (the real
 `forge_tool` on an `ImproverRun`, the forge's `propose` faked with a real built candidate row) and
 composes its H3 opt-in + H12.tool record; the round's final probe and gate decide (fake replays,
 the round's fake judge); the gate row is written before anything applies; a pass promotes the
@@ -101,10 +101,29 @@ def test_forged_tool_auto_promoted(pool):
         change = fstore.registry_history(conn, U)[0].change
     assert change["by"] == f"harness:{r.round_id}" and change["gate_ref"] == g["gate_id"]
     # the forge's calls ran on the round's recording gateway (their cost is the round's), on the
-    # good tier, account group rsi, with the round's base pack
+    # unified rsi role account (no legacy tier_pin), with the round's base pack
     gw, account, pack = forge.bound[0]
     assert isinstance(gw._log, round_mod._RecordingLog) and gw._log.made
-    assert (account.group, account.tier_pin) == ("rsi", "good") and pack.version == 0
+    assert account.group == "rsi" and not hasattr(account, "tier_pin") and pack.version == 0
+
+
+def test_propose_only_blocks_standalone_tool_promotion_until_approval(pool):
+    ap = FakeApprovals(ask=False)
+    env, _ = env_with(pool, PAIR, approvals=ap, propose_only=True)
+    r = env.run()
+    assert r.status == "asked" and len(ap.proposals) == 1
+    assert _cand(pool).status == "built" and env.pack().values == {}
+    with pool.connection() as conn:
+        assert fstore.registry_head(conn, U)[0] == 0
+    HarnessRounds(env.deps).approve(U, "h_" + r.change_id, now=NOW, on_accept=Effect())
+    assert _cand(pool).status == "promoted"
+
+
+def test_propose_only_without_ledger_never_promotes_tool(pool):
+    env, _ = env_with(pool, PAIR, approvals=None, propose_only=True)
+    r = env.run()
+    assert (r.status, r.reason) == ("failed", round_mod.NO_LEDGER)
+    assert _cand(pool).status == "built" and env.pack().values == {}
 
 
 def test_forged_tool_with_ask_key_waits(pool):
@@ -217,13 +236,25 @@ def test_a_diff_without_a_tool_records_a_diff_gate(pool):
 
 
 def test_the_forge_tier_deep_uses_the_deep_writer(pool):
+    """R4-04 retired H10.forge.code.tier: writing it fails closed, and a legacy stored row is
+    ignored so forge still routes on the unified rsi role account."""
+    from psycopg.types.json import Jsonb
+
+    from evowiki.contracts.harness_pack import HarnessInvalid
+    from evowiki.store import harness as pack_store
+
     env, forge = env_with(pool, PAIR, forge=FakeForge(pool))
     with pool.connection() as conn:
-        from evowiki.store import harness as pack_store
-        pack_store.set_value(conn, U, "H10.forge.code.tier", "deep", source="user", why="试",
-                             now=NOW)
+        with pytest.raises(HarnessInvalid):
+            pack_store.set_value(conn, U, "H10.forge.code.tier", "deep", source="user", why="试",
+                                 now=NOW)
+        conn.execute(
+            "insert into harness_value (user_id, key, value, source, version, updated_at) "
+            "values (%s, %s, %s, %s, %s, %s)",
+            (U, "H10.forge.code.tier", Jsonb("deep"), "user", 1, NOW),
+        )
     r = env.run()
     assert r.status == "applied", r.reason
     gw, account, _ = forge.bound[0]
-    assert account.tier_pin is None and account.group == "rsi"
+    assert account.group == "rsi" and not hasattr(account, "tier_pin")
     assert isinstance(gw._log, round_mod._RecordingLog)

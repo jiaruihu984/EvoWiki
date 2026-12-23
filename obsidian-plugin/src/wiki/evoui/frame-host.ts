@@ -20,9 +20,33 @@ import { frameTheme } from "./frame-theme";
 import { onLanguageChange, uiLanguage } from "../../i18n";
 import { isTypeset, typeset } from "./math";
 import { type FromFrame, readFromFrame, type ToFrame } from "./protocol";
+import { attr, childOf, cspMeta, GATE_STYLE, innerFrame, SANDBOX, sandboxFrame, setFrameHeight, usableHeight } from "../frame-sandbox";
 
-const SANDBOX = "allow-scripts";
 const NO_NETWORK = "connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'";
+const plain = (t: string | null | undefined): string => (t ?? "").replace(/\s+/g, "").toLowerCase();
+/**
+ * Whether the block's container already says the block's `title` (an exam question card, or the heading / caption line right
+ * above the block in the note, which an action card's 查看详情 lands on): the title inside the block is then not repeated.
+ */
+export function titleShownOutside(root: HTMLElement, block: unknown): boolean {
+  if (root.closest(".ew-examq, [data-evoui-titled]") !== null) return true;
+  const title = typeof (block as { title?: unknown } | null)?.title === "string" ? plain((block as { title: string }).title) : "";
+  if (title === "") return false;
+  // the markdown block's own container, then what stands right above it
+  const box = root.closest("[data-evoui-block]") ?? root;
+  const above = box.previousElementSibling ?? box.parentElement?.previousElementSibling ?? null;
+  return above !== null && /^(H[1-6]|P)$/.test(above.tagName) && plain(above.textContent) === title;
+}
+
+const HIDE_OUTSIDE_TITLE_CSS = ".evowiki-evoui .evoui-title,.evowiki-evoui .evoui-pq-title{display:none}";
+
+/** Builds the theme payload sent on both initial mount and retheme(), preserving the outside-title suppression rule. */
+export function buildFrameTheme(root: HTMLElement, block: unknown): ReturnType<typeof frameTheme> {
+  const theme = frameTheme(root);
+  const css = titleShownOutside(root, block) ? `${theme.css}\n${HIDE_OUTSIDE_TITLE_CSS}` : theme.css;
+  return { ...theme, css };
+}
+
 export const STRICT_CSP = `default-src 'none'; script-src '${evouiFrame.hash}'; style-src 'unsafe-inline'; img-src data:; font-src data:; ${NO_NETWORK}`;
 const APP_CDNS = "https://cdn.jsdelivr.net/ https://unpkg.com/ https://cdnjs.cloudflare.com/";
 /** evoui.js APP.csp's allowances (frame-host.test.ts compares them); the frame's own script runs through 'unsafe-inline'. */
@@ -41,14 +65,11 @@ const MAX_MATH_PER_WINDOW = 300;
 const MAX_EVENTS = 2_000;
 const FIRST_HEIGHT = 160;
 
-const attr = (s: string): string => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-const csp = (policy: string): string => `<meta http-equiv="Content-Security-Policy" content="${attr(policy)}">`;
 
 /** The two nested documents of a block. */
 export function gateDocument(policy: string, code: string): string {
-  const block = `<!doctype html><html><head>${csp(policy)}</head><body><div id="mount" class="evowiki-evoui evowiki-evoui-framed"></div><script>${code}</script></body></html>`;
-  return `<!doctype html><html><head>${csp(policy)}<style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}iframe{display:block;width:100%;height:100%;border:0}</style></head>`
-    + `<body><iframe sandbox="${SANDBOX}" allow="" referrerpolicy="no-referrer" srcdoc="${attr(block)}"></iframe></body></html>`;
+  const block = `<!doctype html><html><head>${cspMeta(policy)}</head><body><div id="mount" class="evowiki-evoui evowiki-evoui-framed"></div><script>${code}</script></body></html>`;
+  return `<!doctype html><html><head>${cspMeta(policy)}${GATE_STYLE}</head><body>${innerFrame(block, true)}</body></html>`;
 }
 const gates = new Map<string, string>();
 const gateFor = (policy: string): string => {
@@ -87,20 +108,10 @@ export interface FrameTransport {
 }
 export type MakeTransport = (host: HTMLElement, receive: (m: FromFrame) => void, policy: string, height: number) => FrameTransport;
 
-/** The frame inside the gate; a missing index on a cross-origin window throws, so the length is read first. */
-const childOf = (f: HTMLIFrameElement): Window | null => {
-  const w = f.contentWindow;
-  return w !== null && w.length > 0 ? w.frames[0] ?? null : null;
-};
-
 const sandboxTransport: MakeTransport = (host, receive, policy, height) => {
   const win = host.ownerDocument.defaultView ?? window;
-  const f = host.ownerDocument.createElement("iframe");
-  f.className = "evowiki-evoui-frame";
-  f.setAttribute("sandbox", SANDBOX);
-  f.setAttribute("allow", "");
-  f.setAttribute("referrerpolicy", "no-referrer");
-  f.style.height = `${height}px`;
+  const f = sandboxFrame(host.ownerDocument, "evowiki-evoui-frame", true);
+  setFrameHeight(f, height, false);
   const inner = (): Window | null => childOf(f);
   let peer: Window | null = null;
   const onMessage = (e: MessageEvent): void => {
@@ -114,7 +125,7 @@ const sandboxTransport: MakeTransport = (host, receive, policy, height) => {
     post: (m) => { inner()?.postMessage(m, "*"); },
     remove: () => { win.removeEventListener("message", onMessage); f.remove(); },
     connected: () => f.isConnected,
-    setHeight: (h) => { f.style.height = `${h}px`; },
+    setHeight: (h) => { setFrameHeight(f, h, false); },
     start: () => {
       win.addEventListener("message", onMessage);
       f.srcdoc = gateFor(policy);
@@ -123,10 +134,14 @@ const sandboxTransport: MakeTransport = (host, receive, policy, height) => {
   };
 };
 let makeTransport: MakeTransport = sandboxTransport;
-/** Tests only: the runtime without an iframe (frame/inline-transport.ts); such a session has no watchdog. */
-export function useTransportForTests(t: MakeTransport | null): void { makeTransport = t ?? sandboxTransport; }
+let watchdogInTests = false;
+/** Tests only: the runtime without an iframe (frame/inline-transport.ts); pass `withWatchdog=true` to exercise Watchdog. */
+export function useTransportForTests(t: MakeTransport | null, withWatchdog = false): void {
+  makeTransport = t ?? sandboxTransport;
+  watchdogInTests = t !== null && withWatchdog;
+}
 
-export interface FrameOptions {
+interface FrameOptions {
   host: HTMLElement;
   /** The block's `.evowiki-evoui` box in the note: where theme values are read. */
   root: HTMLElement;
@@ -204,11 +219,14 @@ class Session implements BlockFrame {
   private events = 0;
   lastPong = 0;
   wasConnected = true;
+  wasHidden = false;
 
   constructor(private readonly o: FrameOptions) { this.latest = o.progress; }
 
   get running(): boolean { return this.transport !== null; }
   get connected(): boolean { return this.transport?.connected() ?? false; }
+  /** Whether this session's own window/document is hidden (multi-window safe: never reads global activeDocument). */
+  get hidden(): boolean { return this.o.host.ownerDocument.hidden === true; }
 
   start(): void {
     if (this.stopped) return;
@@ -218,6 +236,7 @@ class Session implements BlockFrame {
     this.initialized = false; this.boot = null;
     const generation = ++this.generation;
     this.wasConnected = true;
+    this.wasHidden = this.hidden;
     this.lastCss = null;
     this.o.onStart();
     this.transport = makeTransport(this.o.host, (m) => { if (this.generation === generation) this.receive(m); }, hasAppNode(this.o.block) ? APP_CSP : STRICT_CSP,
@@ -278,9 +297,8 @@ class Session implements BlockFrame {
         if (m.boot === this.boot) break;
         this.boot = m.boot;
         this.initialized = true;
-        const theme = frameTheme(this.o.root);
-        const css = this.o.root.closest(".ew-examq") ? `${theme.css}\n.evowiki-evoui .evoui-title,.evowiki-evoui .evoui-pq-title{display:none}` : theme.css;
-        this.post({ t: "init", locale: uiLanguage(), block: this.o.block, blockId: this.o.blockId, progress: this.latest, theme: { ...theme, css } });
+        this.lastCss = null;    // a reloaded document has none of the MathJax rules sent to the old one
+        this.post({ t: "init", locale: uiLanguage(), block: this.o.block, blockId: this.o.blockId, progress: this.latest, theme: buildFrameTheme(this.o.root, this.o.block) });
         break;
       }
       case "pong": break;
@@ -293,7 +311,7 @@ class Session implements BlockFrame {
         break;
       case "height":
         // 0: drawn in a view that is not showing; keeping the last height spares a jump when it shows again
-        if (m.h > 0) { heights.set(this.o.source, m.h); this.transport.setHeight(m.h); }
+        if (usableHeight(m.h)) { heights.set(this.o.source, m.h); this.transport.setHeight(m.h); }
         break;
       case "event":
         if (this.o.blockId === null || ++this.events > MAX_EVENTS) break;     // an inline block has no stored copy to grade against
@@ -334,7 +352,7 @@ class Session implements BlockFrame {
     }
   }
 
-  retheme(): void { if (this.running) this.post({ t: "theme", theme: frameTheme(this.o.root) }); }
+  retheme(): void { if (this.running) this.post({ t: "theme", theme: buildFrameTheme(this.o.root, this.o.block) }); }
   stop(): Promise<void> {
     this.offLanguage?.(); this.offLanguage = null;
     if (this.stopping !== null) return this.stopping;
@@ -344,6 +362,8 @@ class Session implements BlockFrame {
     if (this.transport === null) return Promise.resolve();
     this.stopping = new Promise<void>((resolve) => {
       this.stoppedResolve = resolve;
+      // A frame that left the document cannot acknowledge: nothing will answer, so do not wait the full second.
+      if (!this.transport?.connected()) { this.halt(); return; }
       // A responsive frame flushes before acknowledging; a killed frame cannot supply a final snapshot.
       this.stopTimer = window.setTimeout(() => {
         this.stopTimer = null;
@@ -390,17 +410,20 @@ class Watchdog {
 
   private tick(): void {
     const now = Date.now();
-    // This window was asleep, busy or hidden (timers throttled): silence proves nothing about the frames.
-    const blind = now - this.lastTick > 2 * TICK_MS + 500 || activeDocument.hidden;
+    // Main timer was asleep or busy (timers throttled): silence proves nothing about any frame.
+    const timerStalled = now - this.lastTick > 2 * TICK_MS + 500;
     this.lastTick = now;
     this.n++;
     const hung: Session[] = [];
     for (const s of this.sessions) {
       if (!s.running) continue;
       const connected = s.connected;
-      if (blind || !connected || !s.wasConnected) s.lastPong = now;   // out of the DOM (the view scrolled it away): it reloads when it returns
+      const hidden = s.hidden;
+      // Check each session's own ownerDocument.hidden independently so an occluded secondary window never kills visible windows.
+      if (timerStalled || hidden || s.wasHidden || !connected || !s.wasConnected) s.lastPong = now;
       s.wasConnected = connected;
-      if (!connected) continue;
+      s.wasHidden = hidden;
+      if (!connected || hidden) continue;
       s.post({ t: "ping", n: this.n });
       if (now - s.lastPong > HANG_MS) hung.push(s);
     }
@@ -423,21 +446,24 @@ class Watchdog {
   private probe(): void {
     if (!this.recovering) return;
     if (++this.probes > MAX_PROBES) { this.recovering = false; this.next(); return; }
-    const f = createEl("iframe");
+    // the probe lives in one window and listens on that same window: a focused popout is not the main window
+    const doc = activeDocument;
+    const win = doc.defaultView ?? window;
+    const f = doc.createElement("iframe");
     f.setAttribute("sandbox", SANDBOX);
     f.classList.add("ew-u-hide");
     f.srcdoc = `<iframe sandbox="${SANDBOX}" srcdoc="${attr("<script>parent.parent.postMessage('evoui-probe','*')</script>")}"></iframe>`;
-    const done = (): void => { window.clearTimeout(timer); window.removeEventListener("message", onMessage); f.remove(); this.probeFrame = null; };
+    const done = (): void => { win.clearTimeout(timer); win.removeEventListener("message", onMessage); f.remove(); this.probeFrame = null; };
     const onMessage = (e: MessageEvent): void => {
       if (e.source === null || e.source !== childOf(f) || e.data !== "evoui-probe") return;
       done();
       this.recovering = false;
       this.next();
     };
-    const timer = window.setTimeout(() => { done(); this.probe(); }, PROBE_MS);
-    window.addEventListener("message", onMessage);
+    const timer = win.setTimeout(() => { done(); this.probe(); }, PROBE_MS);
+    win.addEventListener("message", onMessage);
     this.probeFrame = { remove: done };
-    activeDocument.body.append(f);
+    doc.body.append(f);
   }
 
   private next(): void {
@@ -454,7 +480,7 @@ const watchdog = new Watchdog();
 /** Draws the block in its frame. Returns at once; `onFallback` says when it cannot. */
 export function openBlockFrame(o: FrameOptions): BlockFrame {
   const s = new Session(o);
-  if (makeTransport === sandboxTransport) watchdog.add(s); else s.start();
+  if (makeTransport === sandboxTransport || watchdogInTests) watchdog.add(s); else s.start();
   return s;
 }
 

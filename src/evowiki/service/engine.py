@@ -2,10 +2,9 @@
 
 Nothing here calls an LLM. Prompt texts are rendered by the modules' own prompt builders (so they
 stay verbatim when a prompt changes); the per-call parts (goal, page, K, the learner's words) are
-filled with 〈…〉 placeholders. The model label of a step is derived from the runtime config the
-service builds (`runtime_gateway_config` / `runtime_tier_configs` / `runtime_deep_config`) and the
-tier `tier_for` resolves for this user — the same routing a real call takes. Only key presence is
-read from the environment (as `runtime_deep_config` does), never a key."""
+filled with 〈…〉 placeholders. The model label of a step is derived from the unified 6-role config
+(`area_default_configs` / `resolve_area_model`) — the same routing a real call takes. Only key
+presence is read from the environment, never a key."""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -14,22 +13,25 @@ from types import SimpleNamespace
 
 from evowiki.contracts.prompt_steps import strip_marks
 from evowiki.deep import agent as deep_agent
+from evowiki.deep import compose
 from evowiki.goals import blocks, intake, page_fit, reading_unit
 from evowiki.goals.contracts import CellBelief
 from evowiki.goals.guardrails import PageConcept, PageSpec
+from evowiki.llm.catalog import PROVIDERS
+from evowiki.llm.catalog import configured as provider_configured
 from evowiki.llm.models import ModelRef
-from evowiki.llm.usage import Account, PurposeGroup
-from evowiki.llm.usage_control import Tier, tier_for
-from evowiki.runtime.llm import DEEPSEEK_NOTHINK, runtime_gateway_config
+from evowiki.llm.usage import Area, area_of
+from evowiki.runtime.llm import runtime_gateway_config
 from evowiki.runtime.llm_calls import purpose_group
-from evowiki.runtime.usage import runtime_deep_config, runtime_tier_configs
+from evowiki.runtime.models import ModelChoice
+from evowiki.runtime.usage import area_default_configs, resolve_area_model, runtime_deep_config
 from evowiki.teach import infer_paths
 from evowiki.teach.contracts import InferParams, PageFeedbackIn, ParamPatchOp
 from evowiki.teach.rsi_store import PatchRecord
 from evowiki.wikiapp import followup as followup_mod
-from evowiki.wikiapp import review_cards, understand
+from evowiki.wikiapp import understand
 from evowiki.wikiapp.llm import JSON_PROMPT_VERSION
-from evowiki.wikiapp.wiki_schemas import CardFeedbackIn, EngineParamOut, EnginePromptOut
+from evowiki.wikiapp.wiki_schemas import EngineParamOut, EnginePromptOut
 
 Role = str                       # "generator" | "verifier"
 DEEP = "deep"                    # the deep tier: its own config, no fast / good routing
@@ -57,49 +59,48 @@ class Step:
 # ---- model labels (pure) ----
 
 def ref_label(ref: ModelRef) -> str:
-    """Human label of one configured model."""
-    if ref.provider == "deepseek":
-        return "DeepSeek · 好"
-    if ref.provider == DEEPSEEK_NOTHINK:
-        return "DeepSeek · 快"
-    if ref.provider in ("anthropic", "anthropic-think"):
-        m = ref.model.lower()
-        for family, name in (("sonnet", "Sonnet"), ("haiku", "Haiku"), ("opus", "Opus")):
-            if family in m:
-                return f"Claude {name}"
-        return f"Claude · {ref.model}"
-    return f"{ref.provider} · {ref.model}"
+    """Human label of one configured model (vendor-agnostic via catalog.PROVIDERS)."""
+    spec = PROVIDERS.get(ref.provider)
+    provider_name = spec.name if spec is not None else ref.provider
+    return f"{provider_name} · {ref.model}"
 
 
-def model_label(env: Mapping[str, str], tier: Tier | None, role: Role = "generator") -> str:
-    """The model a call would really use: tier None = the deep tier (`runtime_deep_config`, the
-    same provider as the runtime gateway); otherwise the runtime config, routed by tier only in
-    DeepSeek mode (in anthropic mode every account keeps the one runtime config, as `build_services` wires it)."""
-    if tier is None:
+def model_label(env: Mapping[str, str], area: Area | None, role: Role = "generator",
+                *, configured: bool = True) -> str | None:
+    """The model a call would really use under the unified 6-role area defaults."""
+    if not configured:
+        return None
+    if area is None or area == "page":
         config = runtime_deep_config(env)
     else:
-        config = runtime_gateway_config(env)
-        if config.single_provider:
-            config = runtime_tier_configs(env)[tier]
-    return ref_label(config.verifier if role == "verifier" else config.generator)
-
-
-def call_tier(user_id: str, purpose: str, chosen: Mapping[str, Tier]) -> Tier | None:
-    if purpose.startswith(DEEP):
-        return None
-    group: PurposeGroup = purpose_group(purpose)
-    return tier_for(Account(user_id=user_id, group=group), purpose, chosen.get(group))
+        config = area_default_configs(env).get(area) or runtime_gateway_config(env)
+    ref = config.verifier if role == "verifier" else config.generator
+    return ref_label(ref) if provider_configured(ref.provider, env) else None
 
 
 def step_model(env: Mapping[str, str], user_id: str, calls: Sequence[Call],
-               chosen: Mapping[str, Tier]) -> str:
+               *, picks: Mapping[str, str] | None = None,
+               configured: bool = True, models: ModelChoice | None = None) -> str | None:
     """Distinct labels of the step's calls, in call order, joined with ' / '."""
+    if not configured or not any(provider_configured(p, env) for p in PROVIDERS):
+        return None
     labels: list[str] = []
     for c in calls:
-        label = model_label(env, call_tier(user_id, c.purpose, chosen), c.role)
-        if label not in labels:
+        # The deep writer is metered as page work outside the wiki purpose table.
+        area: Area = "page" if c.purpose.startswith(DEEP) else area_of(purpose_group(c.purpose))
+        picked = (picks or {}).get(area)
+        if models is not None:
+            mid = resolve_area_model(models, area, picked)
+        else:
+            mid = picked
+        if mid:
+            spec = models.spec(mid) if models else None
+            label = spec.model if spec else mid.partition("/")[2] or mid
+        else:
+            label = model_label(env, area, c.role)
+        if label and label not in labels:
             labels.append(label)
-    return " / ".join(labels)
+    return " / ".join(labels) or None
 
 
 # ---- prompt texts (rendered with placeholders) ----
@@ -196,27 +197,6 @@ def _state() -> SimpleNamespace:
     return SimpleNamespace(language=LANG, names={"c1": SimpleNamespace(name=CONCEPT)})
 
 
-def _card(check: bool) -> SimpleNamespace:
-    item = SimpleNamespace(cell="c1.term", stem="〈现在的题干〉", options=["〈选项〉", "〈选项〉", "〈选项〉"],
-                           answer=0)
-    section = SimpleNamespace(id="s1", heading="〈小节标题〉", check=item if check else None)
-    text = SimpleNamespace(body="〈这一段的正文〉", cue="〈现在的回想提示〉", answer="〈现在的答案〉")
-    return SimpleNamespace(rec=SimpleNamespace(title=TITLE), section=section,
-                           page=SimpleNamespace(texts={"s1": text},
-                                                outline=SimpleNamespace(sections=())))
-
-
-def _card_cue() -> str:
-    body = CardFeedbackIn(text="〈他的话〉")                # the card box sends own words only
-    return review_cards._cue_prompt(_state(), _card(False), body)  # type: ignore[arg-type]
-
-
-def _card_check() -> str:
-    body = CardFeedbackIn(text="〈他的话〉")
-    return review_cards._check_prompt(_state(), _card(True), body,  # type: ignore[arg-type]
-                                      EVIDENCE)
-
-
 def _followup() -> str:
     item = SimpleNamespace(stem="〈原题题干〉", options=["〈选项〉", "〈选项〉", "〈选项〉"])
     teach = (SimpleNamespace(page=SimpleNamespace(texts={"s1": SimpleNamespace(body="〈相关正文〉")})),
@@ -229,13 +209,13 @@ def _followup() -> str:
 
 
 def steps() -> tuple[Step, ...]:
-    """The six steps of the 参数 tab, in the demo's order and names."""
+    """The five steps of the 参数 tab, in the demo's order and names."""
     jv = JSON_PROMPT_VERSION
     deep = deep_agent.PROMPT_VERSION
     return (
         # The goal flow (wikiapp/goal.py): S1 (one call per goal: the blocks and the goal
         # record); entering a block: one call (S2) splits it and estimates from his words. The
-        # diagnosis's questions are the assistant's (ask_check in the chat, stage 3 T11): no call
+        # diagnosis's questions are the assistant's (ask_check in the chat): no call
         # of their own.
         Step("拆目标和摸底", (
             Call(intake.OUTLINE_PURPOSE, jv[intake.OUTLINE_PURPOSE], "generator", _blocks(),
@@ -245,10 +225,11 @@ def steps() -> tuple[Step, ...]:
             Call(page_fit.PURPOSE, jv[page_fit.PURPOSE], "generator", _page_fit(), "已有页面能否复用"),
             ),
             (jv[intake.OUTLINE_PURPOSE], jv[intake.ENTER_PURPOSE], jv[page_fit.PURPOSE])),
-        # the writer outlines a page in its own loop (plan_page, stage 4): 列大纲 shows the outline
+        # the writer outlines a page in its own loop (plan_page): 列大纲 shows the outline
         # part of its first message
         Step("列大纲", (Call("deep.write", deep, "generator", _outline()),), (deep,)),
-        Step("写每一段", (Call("deep.write", deep, "generator", deep_agent.WRITE_SYSTEM),),
+        Step("写每一段", (Call(compose.PURPOSE, deep, "generator", compose.system(), "写整页正文"),
+                          Call("deep.write", deep, "generator", deep_agent.WRITE_SYSTEM, "配图、练习和改写")),
              (deep,)),
         Step("出确认题", (
             Call("deep.write", deep, "generator", ""),
@@ -257,11 +238,6 @@ def steps() -> tuple[Step, ...]:
             note="嵌入页面的确认题由写作者在列大纲时一起出（role=check 的段），见上。"),
         Step("理解你的反馈", (Call(understand.PURPOSE, understand.PROMPT_VERSION, "generator",
                                   _understand()),), (understand.PROMPT_VERSION,)),
-        Step("复习卡", (
-            Call(review_cards.PURPOSE, jv[review_cards.PURPOSE], "generator", _card_cue(), "回想提示"),
-            Call(review_cards.PURPOSE, jv[review_cards.PURPOSE], "generator", _card_check(),
-                 "确认题")),
-            (jv[review_cards.PURPOSE],)),
     )
 
 
@@ -277,9 +253,11 @@ def step_text(s: Step) -> str:
 
 
 def prompts_out(env: Mapping[str, str], user_id: str,
-                chosen: Mapping[str, Tier]) -> list[EnginePromptOut]:
+                *, picks: Mapping[str, str] | None = None,
+                configured: bool = True, models: ModelChoice | None = None) -> list[EnginePromptOut]:
     return [EnginePromptOut(step=s.step, ver=" · ".join(s.vers),
-                            model=step_model(env, user_id, s.calls, chosen), text=step_text(s))
+                            model=step_model(env, user_id, s.calls, picks=picks,
+                                             configured=configured, models=models), text=step_text(s))
             for s in steps()]
 
 

@@ -8,7 +8,7 @@
 /** One top-level entry: its key (null for leading blank / comment lines) and its raw lines, without line endings. */
 export interface FmEntry { key: string | null; lines: string[] }
 export interface Frontmatter { entries: FmEntry[]; eol: string }
-export type FmSplit =
+type FmSplit =
   | { kind: "none"; rest: string }
   | { kind: "bad"; reason: string }
   | { kind: "ok"; fm: Frontmatter; rest: string };
@@ -98,13 +98,26 @@ export function entryString(e: FmEntry): string | null {
   return m?.[4] === undefined ? null : parseScalar(m[4]);
 }
 
+/** `text` without a trailing ` # comment`; a ` #` inside quotes is part of a value. */
+function stripComment(text: string): string {
+  let quote = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (quote === '"') { if (c === "\\") i++; else if (c === '"') quote = ""; }
+    else if (quote === "'") { if (c === "'") { if (text[i + 1] === "'") i++; else quote = ""; } }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === "#" && i > 0 && /[ \t]/.test(text[i - 1]!)) return text.slice(0, i).replace(/[ \t]+$/, "");
+  }
+  return text;
+}
+
 /** A string list in any shape Obsidian writes: `k: x`, `k: [a, "b"]`, `k: []`, `k:` with `- a` lines, or `k:` empty. */
 export function entryList(e: FmEntry): string[] | null {
   const inline = KEY_LINE.exec(e.lines[0]!)?.[4];
   const more = e.lines.slice(1).filter((l) => !/^[ \t]*(#.*)?$/.test(l));
   if (inline !== undefined && inline.trim() !== "" && !/^#/.test(inline.trim())) {
     if (more.length) return null;
-    const t = inline.trim().replace(/[ \t]+#[^\]]*$/, "");
+    const t = stripComment(inline.trim());
     if (!t.startsWith("[")) { const one = parseScalar(t); return one === null ? null : [one]; }
     const m = /^\[(.*)\]$/.exec(t);
     if (!m) return null;
@@ -136,7 +149,7 @@ export function entryList(e: FmEntry): string[] | null {
 }
 
 /** A YAML double-quoted scalar: JSON string syntax is valid YAML. */
-export const yamlString = (s: string): string => JSON.stringify(s);
+const yamlString = (s: string): string => JSON.stringify(s);
 
 /** `key: value` lines for a managed entry, or a block list. */
 export function scalarEntry(key: string, value: string): FmEntry { return { key, lines: [`${key}: ${yamlString(value)}`] }; }

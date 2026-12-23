@@ -1,5 +1,5 @@
-"""What the wire shows of a 读懂 goal's reading (reading-mode spec §5, §8.1 「进度和展示」 bullet 1,
-plan stage 4 Task 5): `ReadingOut` on the goal (map and graph), unit status from the page only
+"""What the wire shows of a 读懂 goal's reading (「进度和展示」 bullet 1,
+plan): `ReadingOut` on the goal (map and graph), unit status from the page only
 (读完 ≠ 掌握), progress without skipped units, locations, the 「在《T》的第 N 段里读」 labels and the
 coverage of the sections the units read. Scripted LLM / memory repo only."""
 
@@ -128,11 +128,11 @@ def test_sections_units_read_are_covered_and_labelled(env):
 def test_an_appendix_section_is_labelled_by_its_number():
     secs = [SimpleNamespace(section_id=str(i), ord=i, title=t)
             for i, t in enumerate(["A Model Architecture", "A.1.2 Alignment Model", "Appendix notes"])]
-    assert list(section_labels(secs).values()) == ["§A", "§A.1.2", "§Appendix"]
+    assert list(section_labels(secs).values()) == ["§A", "§A.1.2", "§S1"]
 
 
 def test_a_point_he_marked_familiar_is_not_said_to_be_unlearned():
-    """Live 2026-11-04: 摸底 marked 熟悉, 读这一段 still said 你还没学 and listed 5 prerequisites."""
+    """Live: 摸底 marked 熟悉, 读这一段 still said 你还没学 and listed 5 prerequisites."""
     from types import SimpleNamespace
 
     from evowiki.goals.contracts import Band

@@ -1,4 +1,4 @@
-"""One patch round (plan P3 T12): propose → gate → promote_patch. Until harness 3b wires a real
+"""One patch round: propose → gate → promote_patch. Until harness 3b wires a real
 gate, `NoPatchGate` passes nothing, so every built patch stays `built` (fail closed)."""
 
 from collections.abc import Callable

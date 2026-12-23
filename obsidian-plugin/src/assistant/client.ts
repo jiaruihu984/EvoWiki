@@ -1,11 +1,12 @@
 import { jsonCall, type ClientConfig, type JsonTransport, type StreamTransport } from "../api/client";
 import { apiErrorOf, OfflineError } from "../api/errors";
 import { SseDataError, SseDecoder } from "../api/sse";
+import { trOr } from "../i18n/index";
 import type { ActionOut } from "../wiki/bot/bot-schema";
 import { ContractError, parseDecisionOut, parseEvent, parseKnownAnswerOut, parseKnownItemOut, parseRatingOut, parseSessionCreateOut,
-  parseSessionListOut, parseSessionOut } from "./parse";
+  parseSessionListOut, parseSessionOut, parseVisualInsertOut } from "./parse";
 import { type ActionDraft, type AssistantEvent, type ModelIn, type ModelsOut, type KnownAnswerOut, type KnownItemOut, type MessageIn, type ProposalDecisionOut,
-  type RatingIn, type RatingOut, type SessionCreateIn, type SessionCreateOut, type SessionOut, type SessionSummaryOut } from "./types";
+  type RatingIn, type RatingOut, type SessionCreateIn, type SessionCreateOut, type SessionOut, type SessionSummaryOut, type VisualInsertIn, type VisualInsertOut } from "./types";
 import { WRITE_STATES, type WriteOut } from "../wiki/schema";
 import { SLOW_READ_TIMEOUT_MS } from "../wiki/api";
 import { MODEL_AREAS, type Area } from "../generated/service";
@@ -48,6 +49,8 @@ export interface AssistantApi {
   rate(sessionId: string, messageId: string, body: RatingIn): Promise<RatingOut>;
   /** The composer's model picker (GET /assistant/models). Optional: a fake without it has no picker. */
   listModels?(): Promise<ModelsOut>;
+  /** Re-read every provider's live model list (POST /assistant/models/refresh). Optional: fakes may omit it. */
+  refreshModels?(): Promise<ModelsOut>;
   /** The user's pick (POST /assistant/model) for an area (default: the assistant's turns) or all areas: a concrete model, a reasoning level, or both; a 409 (ApiError,
    *  its detail the reason) when the model cannot be used now. */
   pickModel?(pick: ModelIn): Promise<ModelsOut>;
@@ -59,6 +62,8 @@ export interface AssistantApi {
   forgetRequests?(): Promise<ForgetPendingOut[]>;
   /** The chat's stop: the session's running turn ends as stopped on the stream its sender follows. An ApiError 404: none is running. */
   stopTurn(sessionId: string): Promise<void>;
+  /** Insert a chat visual preview into a wiki page after server-side re-checks. Optional: fakes may omit it. */
+  insertVisual?(body: VisualInsertIn): Promise<VisualInsertOut>;
 }
 
 export type ModelPort = Required<Pick<AssistantApi, "listModels" | "pickModel">>;
@@ -66,8 +71,6 @@ export type ModelPort = Required<Pick<AssistantApi, "listModels" | "pickModel">>
 const enc = encodeURIComponent;
 /** Allow a deep (five-minute) model call plus rate-limit waits between visible events. */
 export const TURN_IDLE_MS = 10 * 60_000;
-/** 个性化's 待确认的记忆 (GET, read by the wiki controller with the tab: wiki/api.ts memoryConflicts; settled only in the chat). */
-export const MEMORY_CONFLICTS_PATH = "/assistant/memory/conflicts";
 
 /** The ledger fields a card reads; anything else on the row is passed through untouched. */
 function actionOut(x: unknown): ActionOut {
@@ -93,14 +96,37 @@ export function writeOut(x: unknown): WriteOut {
   return x as WriteOut;
 }
 
+export function levelName(level: string): string {
+  return trOr(`assistant.level.${level}`, level);
+}
+/** Contract C3 spells a model `label` / `supports_vision` / `disabled_reason` / `reasoning_levels: string[]`; the plugin's ModelOut keeps its own names. */
+function normalizeModel(m: unknown): unknown {
+  if (m === null || typeof m !== "object" || Array.isArray(m)) return m;
+  const r = { ...(m as Record<string, unknown>) };
+  if (r.name === undefined && typeof r.label === "string") r.name = r.label;
+  if (r.vision === undefined && typeof r.supports_vision === "boolean") r.vision = r.supports_vision;
+  if (r.levels === undefined && Array.isArray(r.reasoning_levels)) {
+    r.levels = (r.reasoning_levels as unknown[]).map((l) => {
+      const key = String(l);
+      return { reasoning: l, get name() { return levelName(key); } };
+    });
+  }
+  if (r.reason === undefined && r.disabled_reason !== undefined) r.reason = typeof r.disabled_reason === "string" ? r.disabled_reason : "";
+  if (r.available === undefined && r.disabled_reason !== undefined) r.available = r.disabled_reason === null || r.disabled_reason === "";
+  if (r.configured === undefined) r.configured = r.available;
+  if (r.provider_name === undefined && typeof r.provider === "string") r.provider_name = r.provider;
+  return r;
+}
+
 /** GET /assistant/models, POST /assistant/model (assistant/contracts.py ModelsOut). */
 export function parseModelsOut(x: unknown): ModelsOut {
   if (x === null || typeof x !== "object" || Array.isArray(x)) throw new ContractError("ModelsOut is not an object");
   const o = x as Record<string, unknown>;
   if (!Array.isArray(o.models)) throw new ContractError("ModelsOut.models must be a list");
+  o.models = (o.models as unknown[]).map(normalizeModel);
   for (const m of o.models as unknown[]) {
     const r = (m ?? {}) as Record<string, unknown>;
-    if (typeof r.id !== "string" || typeof r.name !== "string" || typeof r.provider !== "string" || typeof r.provider_name !== "string" || typeof r.vision !== "boolean" || typeof r.available !== "boolean" || typeof r.reason !== "string")
+    if (typeof r.id !== "string" || typeof r.name !== "string" || typeof r.provider !== "string" || typeof r.provider_name !== "string" || typeof r.vision !== "boolean" || typeof r.configured !== "boolean" || typeof r.available !== "boolean" || typeof r.reason !== "string")
       throw new ContractError("ModelsOut.models has a malformed model");
     const levels = r.levels;
     if (!Array.isArray(levels) || levels.some((l) => { const v = (l ?? {}) as Record<string, unknown>; return (typeof v.reasoning !== "string" || !["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"].includes(v.reasoning)) || typeof v.name !== "string"; }))
@@ -188,11 +214,16 @@ export class AssistantClient implements AssistantApi {
     return parseModelsOut(await this.call("GET", "/assistant/models"));
   }
 
+  /** POST /assistant/models/refresh (contract C3): re-read every provider's live model list, clearing old 401/403 locks. */
+  async refreshModels(): Promise<ModelsOut> {
+    return parseModelsOut(await this.call("POST", "/assistant/models/refresh", {}));
+  }
+
   async pickModel(pick: ModelIn): Promise<ModelsOut> {
     const body: ModelIn = {};
     if (pick.area) body.area = pick.area;
-    if (pick.model) body.model = pick.model;
-    if (pick.reasoning) body.reasoning = pick.reasoning;
+    if (pick.model !== undefined) body.model = pick.model;
+    if (pick.reasoning !== undefined) body.reasoning = pick.reasoning;
     return parseModelsOut(await this.call("POST", "/assistant/model", body));
   }
 
@@ -228,8 +259,6 @@ export class AssistantClient implements AssistantApi {
     if (body.intent === "learn_goal") { out.intent = "learn_goal"; out.goal = body.goal ?? ""; }
     // GoalRun's diagnosis in the chat (its 「确认」)
     if (body.intent === "diagnose") { out.intent = "diagnose"; out.draft_id = body.draft_id ?? null; }
-    // 个性化's 待确认的记忆 · 处理: the server reads his open groups first
-    if (body.intent === "resolve_memory_conflicts") out.intent = "resolve_memory_conflicts";
     if (body.intent === "reteach_section") out.intent = "reteach_section";
     // the 摸底 grid's marks: they answer the waiting ask_rough
     if (body.reply_data) out.reply_data = { marks: { ...body.reply_data.marks } };
@@ -240,6 +269,10 @@ export class AssistantClient implements AssistantApi {
     onId?: (id: string) => void): Promise<void> {
     await this.events("GET", `/assistant/sessions/${enc(sessionId)}/events?last_event_id=${enc(lastEventId)}`, undefined,
       onEvent, signal, onId);
+  }
+
+  async insertVisual(body: VisualInsertIn): Promise<VisualInsertOut> {
+    return parseVisualInsertOut(await this.call("POST", "/assistant/visuals/insert", body));
   }
 
   /** A terminal event completes the turn even if the peer keeps the socket open. */

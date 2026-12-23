@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WriteOut } from "../schema";
 import { ApiError } from "../../api/errors";
 import type { BotSettings } from "./bot-schema";
-import { firstPage, flush, methods, newGoal, setup } from "../controller-test-kit";
+import { firstPage, flush, methods, newGoal, setup, until } from "../controller-test-kit";
 import { WIKI_COPY } from "../copy";
 import { FakeWikiApi } from "../fake";
 import type { SuggestionOut } from "./bot-schema";
@@ -473,17 +473,6 @@ describe("Bot re-reads of the change list", () => {
     expect(kinds).not.toContain("loading");
   });
 
-  it("a decided row brings 我的背景 up to date (a fact or a rule may have landed there); a refused one does not", async () => {
-    const profileChanged = vi.fn();
-    const s = setup({ profileChanged });
-    await s.c.refreshToday(true);
-    s.api.failNext("botDecide", new ApiError(409, "moved"));
-    await s.c.botDecide("act_merge1", "approve");
-    expect(profileChanged).not.toHaveBeenCalled();
-    await s.c.botDecide("act_merge1", "approve");
-    expect(profileChanged).toHaveBeenCalledOnce();
-  });
-
   it("refreshes a changed card without approving its replacement", async () => {
     const s = setup();
     await s.c.refreshToday(true);
@@ -866,4 +855,15 @@ describe("page writes in 最近做了什么", () => {
     await s.c.botLedgerChanged();
     expect(s.api.calls.filter((x) => x.method === "botRecent").length).toBe(before + 1);
   });
+});
+
+it("a list read while 今天 is not on screen is not a look; opening 今天 is", async () => {
+  const s = setup();
+  await firstPage(s.c);
+  s.c.setTab("assistant");
+  await s.c.refreshToday(true);
+  const seen = (): unknown[] => s.api.calls.filter((x) => x.method === "botSuggestions").map((x) => x.args[2]);
+  expect(last(seen())).toBe(false);
+  s.c.setTab("today");
+  await until(() => last(seen()) === undefined);
 });

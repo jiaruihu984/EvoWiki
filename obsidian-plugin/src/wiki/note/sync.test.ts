@@ -71,7 +71,7 @@ class FakeVault implements WikiNoteVault {
 
 const NOW = new Date("2026-10-08T08:00:00.123Z");
 const deps = (v: FakeVault) => ({ store: v, now: () => NOW, rand: () => "abcd1234" });
-/** A page whose body differs from page() (the goal alone is a property and does not change the hash, R1.2). */
+/** A page whose body differs from page() (the goal alone is a property and does not change the hash). */
 const changed = (over: Partial<WikiNoteInput> = {}) => page({ sections: [sec("o", "organizer"), sec("e", "explain", { body: "新正文" })], ...over });
 /** A v1 note exactly as the E3a writer produced it. */
 const v1Note = (body = "# z-score 标准化\n\n*目标：看懂 z-score*\n\n正文o\n\n## 标题e\n\n正文e\n\n*EvoWiki 生成的内容。*\n") => {
@@ -613,15 +613,20 @@ describe("the written copy (Q8, revised)", () => {
     expect(v.writes).toEqual([]);
   });
 
-  it("a copy that cannot be written never changes the sync result (logged only)", async () => {
+  it("a copy that cannot be written preserves local content and explicitly reports incomplete sync (backup_failed)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       const v = new FakeVault();
       v.failCreate = /^\.evowiki\/written\//;
+      expect(await syncWithVault(deps(v), "EvoWiki", page())).toBe("backup_failed");
+      expect(v.files.has(NOTE)).toBe(false);
+      v.failCreate = null;
       expect(await syncWithVault(deps(v), "EvoWiki", page())).toBe("created");
-      expect(await syncWithVault(deps(v), "EvoWiki", changed())).toBe("updated");
+      const before = v.files.get(NOTE)!;
+      v.failCreate = /^\.evowiki\/written\//;
+      expect(await syncWithVault(deps(v), "EvoWiki", changed())).toBe("backup_failed");
       expect(warn).toHaveBeenCalled();
-      expect(v.files.get(NOTE)).toContain("新正文");
+      expect(v.files.get(NOTE)).toBe(before);
     } finally { warn.mockRestore(); }
   });
 
@@ -665,6 +670,228 @@ describe("the written copy (Q8, revised)", () => {
     expect(await handEditFor(v, text, page())).toMatchObject({ kind: "ok" });
     expect(await handEditFor(v, text, changed())).toMatchObject({ kind: "unsafe", why: "source" });
     expect(await handEditFor(v, text, { ...page(), pageId: "other" })).toEqual({ kind: "none" });
+  });
+
+  it("streaming draft then official version with identical body upgrades hidden snapshot to server fingerprint F1 across reader reload", async () => {
+    const v = new FakeVault();
+    const draft = page({
+      status: "writing",
+      sections: [sec("o", "organizer", { body: "正文A", fingerprint: "" }), sec("e", "explain", { body: "节正文A", fingerprint: "" })],
+    });
+    const official = page({
+      sections: [sec("o", "organizer", { body: "正文A", fingerprint: "F0" }), sec("e", "explain", { body: "节正文A", fingerprint: "F1" })],
+    });
+    expect(await syncWithVault(deps(v), "EvoWiki", draft)).toBe("created");
+    expect(await syncWithVault(deps(v), "EvoWiki", official)).toBe("updated");
+
+    // Recreate an independent reader object backed only by persisted hidden files
+    const persisted = new Map(v.files);
+    const reader = { readHidden: (p: string) => Promise.resolve(persisted.get(p) ?? null) };
+    const hash = writtenFrom(official).hash;
+    const loaded = await loadWritten(reader, "p_zscore", hash);
+    expect(loaded).not.toBeNull();
+    expect(loaded!.layout.sections.find((s) => s.id === "e")?.src.fingerprint).toBe("F1");
+
+    // Local edit A -> C against server B (F2) must carry F1 so server rejects conflict
+    const editedText = v.files.get(NOTE)!.replace("节正文A", "本地改动C");
+    const serverB = page({
+      sections: [sec("o", "organizer", { body: "正文A", fingerprint: "F0" }), sec("e", "explain", { body: "另一端B", fingerprint: "F2" })],
+    });
+    const plan = await handEditFor(reader, editedText, serverB);
+    expect(plan).toMatchObject({
+      kind: "ok",
+      edit: { sections: [{ section_id: "e", body: "本地改动C", note_body: "本地改动C", fingerprint: "F1" }] },
+    });
+  });
+
+  it("swapped arrival order — late streaming draft must not downgrade official baseline F1", async () => {
+    const v = new FakeVault();
+    const official = page({
+      sections: [sec("o", "organizer", { body: "正文A", fingerprint: "F0" }), sec("e", "explain", { body: "节正文A", fingerprint: "F1" })],
+    });
+    const lateDraft = page({
+      status: "writing",
+      sections: [sec("o", "organizer", { body: "正文A", fingerprint: "" }), sec("e", "explain", { body: "节正文A", fingerprint: "" })],
+    });
+    expect(await syncWithVault(deps(v), "EvoWiki", official)).toBe("created");
+    expect(await syncWithVault(deps(v), "EvoWiki", lateDraft)).toBe("updated");
+
+    const reader = { readHidden: (p: string) => Promise.resolve(v.files.get(p) ?? null) };
+    const loaded = await loadWritten(reader, "p_zscore", writtenFrom(official).hash);
+    expect(loaded).not.toBeNull();
+    expect(loaded!.layout.sections.find((s) => s.id === "e")?.src.fingerprint).toBe("F1");
+  });
+
+  it("same body hash from different account, generation, or section structure cannot substitute snapshot", async () => {
+    // Different account
+    const v1 = new FakeVault();
+    const draftU1 = page({
+      status: "writing",
+      accountId: "u1",
+      sections: [sec("o", "organizer", { body: "正文A", fingerprint: "" })],
+    });
+    const officialU2 = page({
+      accountId: "u2",
+      sections: [sec("o", "organizer", { body: "正文A", fingerprint: "F-u2" })],
+    });
+    expect(await syncWithVault(deps(v1), "EvoWiki", draftU1)).toBe("created");
+    const noteBefore = v1.files.get(NOTE)!;
+    expect(await syncWithVault(deps(v1), "EvoWiki", officialU2)).toBe("backup_failed");
+    expect(v1.files.get(NOTE)).toBe(noteBefore);
+
+    // Different generation
+    const v2 = new FakeVault();
+    const draftG1 = page({
+      status: "writing",
+      generation: "gen-1",
+      sections: [sec("o", "organizer", { body: "正文A", fingerprint: "" })],
+    });
+    const officialG2 = page({
+      generation: "gen-2",
+      sections: [sec("o", "organizer", { body: "正文A", fingerprint: "F-g2" })],
+    });
+    expect(await syncWithVault(deps(v2), "EvoWiki", draftG1)).toBe("created");
+    expect(await syncWithVault(deps(v2), "EvoWiki", officialG2)).toBe("backup_failed");
+
+    // Different section structure producing the exact same rendered Markdown body
+    const v3 = new FakeVault();
+    const draftStruct = page({
+      status: "writing",
+      sections: [sec("o", "organizer", { body: "## 标题e\n\n节正文A", fingerprint: "" })],
+    });
+    const officialOtherStruct = page({
+      sections: [sec("e", "explain", { heading: "标题e", body: "节正文A", fingerprint: "F-other" })],
+    });
+    expect(writtenFrom(draftStruct).hash).toBe(writtenFrom(officialOtherStruct).hash);
+    expect(await syncWithVault(deps(v3), "EvoWiki", draftStruct)).toBe("created");
+    expect(await syncWithVault(deps(v3), "EvoWiki", officialOtherStruct)).toBe("backup_failed");
+  });
+
+  it("old snapshot without trusted baseline — unmodified recovers baseline; user-modified fails closed without stamping server new fingerprint", async () => {
+    // 1. Unmodified note with legacy unfingerprinted snapshot recovers F1 on matching official sync
+    const vUnmod = new FakeVault();
+    const legacy = page({
+      sections: [sec("o", "organizer", { body: "正文A" }), sec("e", "explain", { body: "节正文A" })],
+    });
+    const officialA = page({
+      sections: [sec("o", "organizer", { body: "正文A", fingerprint: "F0" }), sec("e", "explain", { body: "节正文A", fingerprint: "F1" })],
+    });
+    expect(await syncWithVault(deps(vUnmod), "EvoWiki", legacy)).toBe("created");
+    expect(await syncWithVault(deps(vUnmod), "EvoWiki", officialA)).toBe("unchanged");
+    const reader = { readHidden: (p: string) => Promise.resolve(vUnmod.files.get(p) ?? null) };
+    const upgraded = await loadWritten(reader, "p_zscore", writtenFrom(officialA).hash);
+    expect(upgraded?.layout.sections.find((s) => s.id === "e")?.src.fingerprint).toBe("F1");
+
+    // 2. User-modified note with legacy unfingerprinted snapshot: when server moved to B (F2), fail closed (never stamp F2 onto C)
+    const vMod = new FakeVault();
+    expect(await syncWithVault(deps(vMod), "EvoWiki", legacy)).toBe("created");
+    const editedC = vMod.files.get(NOTE)!.replace("节正文A", "本地改动C");
+    vMod.files.set(NOTE, editedC);
+    const serverB = page({
+      sections: [sec("o", "organizer", { body: "正文A", fingerprint: "F0" }), sec("e", "explain", { body: "另一端B", fingerprint: "F2" })],
+    });
+    expect(await handEditFor(vMod, editedC, serverB)).toMatchObject({ kind: "unsafe", why: "source" });
+    expect(await syncWithVault(deps(vMod), "EvoWiki", serverB)).toBe("user_edited");
+    expect(vMod.files.get(NOTE)).toBe(editedC);
+
+    // 3. When server still matches A (F1), user-modified note can recover F1 safely from matching body A
+    expect(await handEditFor(vMod, editedC, officialA)).toMatchObject({
+      kind: "ok",
+      edit: { sections: [{ section_id: "e", body: "本地改动C", fingerprint: "F1" }] },
+    });
+  });
+
+  it("#69 fault test: metadata succeeds & body write fails, or body exists & metadata fails — reopen tells true version and preserves both", async () => {
+    // Fault A: metadata succeeds (H1/fp1), body write (process) fails -> note stays V0 (H0/fp0)
+    const v1 = new FakeVault();
+    const v0Input = page({
+      sections: [sec("o", "organizer", { body: "正文A", fingerprint: "F0" }), sec("e", "explain", { body: "旧版V0", fingerprint: "FP0" })],
+    });
+    const v1Input = page({
+      sections: [sec("o", "organizer", { body: "正文A", fingerprint: "F0" }), sec("e", "explain", { body: "新版V1", fingerprint: "FP1" })],
+    });
+    expect(await syncWithVault(deps(v1), "EvoWiki", v0Input)).toBe("created");
+    const origProcess = v1.process.bind(v1);
+    v1.process = () => Promise.reject(new Error("disk full on note body"));
+    await expect(syncWithVault(deps(v1), "EvoWiki", v1Input)).rejects.toThrow("disk full on note body");
+    v1.process = origProcess;
+
+    // Reopen: note still holds V0 (hash H0), snapshot H0 still holds FP0 (not FP1)
+    const reader1 = { readHidden: (p: string) => Promise.resolve(v1.files.get(p) ?? null) };
+    const noteOnDisk = v1.files.get(NOTE)!;
+    const parsed1 = parseWikiFile(noteOnDisk);
+    expect(parsed1).toMatchObject({ kind: "one", hash: writtenFrom(v0Input).hash });
+    const loaded1 = await loadWritten(reader1, "p_zscore", writtenFrom(v0Input).hash);
+    expect(loaded1?.layout.sections.find((s) => s.id === "e")?.src.fingerprint).toBe("FP0");
+    // Editing V0 -> C reports FP0 (so server at V1/FP1 detects conflict and preserves both)
+    const editedV0 = noteOnDisk.replace("旧版V0", "本地改动C");
+    expect(await handEditFor(reader1, editedV0, v1Input)).toMatchObject({
+      kind: "ok",
+      edit: { sections: [{ section_id: "e", body: "本地改动C", fingerprint: "FP0" }] },
+    });
+
+    // Fault B: draft body exists on disk, official metadata upgrade fails -> explicitly reports backup_failed & preserves both
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const v2 = new FakeVault();
+      const draftA = page({
+        status: "writing",
+        sections: [sec("o", "organizer", { body: "正文A", fingerprint: "" }), sec("e", "explain", { body: "节正文A", fingerprint: "" })],
+      });
+      const officialA = page({
+        sections: [sec("o", "organizer", { body: "正文A", fingerprint: "F0" }), sec("e", "explain", { body: "节正文A", fingerprint: "F1" })],
+      });
+      expect(await syncWithVault(deps(v2), "EvoWiki", draftA)).toBe("created");
+      const draftNote = v2.files.get(NOTE)!;
+      v2.failCreate = /^\.evowiki\/written\//;
+      expect(await syncWithVault(deps(v2), "EvoWiki", officialA)).toBe("backup_failed");
+      expect(v2.files.get(NOTE)).toBe(draftNote);
+
+      // Reopen: if user edited draft A -> C while server moved to B (F2), fail closed preserving local C & server B
+      const reader2 = { readHidden: (p: string) => Promise.resolve(v2.files.get(p) ?? null) };
+      const editedC = draftNote.replace("节正文A", "本地改动C");
+      const serverB = page({
+        sections: [sec("o", "organizer", { body: "正文A", fingerprint: "F0" }), sec("e", "explain", { body: "另一端B", fingerprint: "F2" })],
+      });
+      expect(await handEditFor(reader2, editedC, serverB)).toMatchObject({ kind: "unsafe", why: "source" });
+
+      // Reopen unmodified: once disk failure clears, retry recovers official F1
+      v2.failCreate = null;
+      expect(await syncWithVault({ ...deps(v2), rand: () => "retry001" }, "EvoWiki", officialA)).toBe("updated");
+      const reloaded = await loadWritten(reader2, "p_zscore", writtenFrom(officialA).hash);
+      expect(reloaded?.layout.sections.find((s) => s.id === "e")?.src.fingerprint).toBe("F1");
+    } finally { warn.mockRestore(); }
+  });
+
+  it("trashed page with only user-added YAML (tags, Chinese date, nested YAML) and empty user body is preserved; unparseable YAML preserved; pure generated still trashed", async () => {
+    const v = new FakeVault();
+    await syncWithVault(deps(v), "EvoWiki", page());
+    const base = v.files.get(NOTE)!;
+
+    // 1. Only user-added YAML, empty user body -> kept_mine (NOT trashed)
+    const userYaml = "tags:\n  - 统计\n复习日期: 2026-10-15\n复习计划:\n  下次: 2026-10-20\n  重点:\n    - 概念\n";
+    v.files.set(NOTE, base.replace("---\n", `---\n${userYaml}`));
+    expect(await syncWithVault(deps(v), "EvoWiki", page({ trashed: true }))).toBe("kept_mine");
+    expect(v.files.has(NOTE)).toBe(true);
+    const keptText = v.files.get(NOTE)!;
+    expect(keptText).toContain("  - 统计");
+    expect(keptText).toContain("复习日期: 2026-10-15");
+    expect(keptText).toContain("复习计划:\n  下次: 2026-10-20\n  重点:\n    - 概念");
+    expect(keptText).toContain(TRASHED_LINE);
+    expect(keptText).not.toContain(WIKI_START);
+    expect(keptText).not.toContain("evowiki_page_id");
+    expect(parseWikiFile(keptText).kind).toBe("none");
+
+    // 2. Unparseable YAML -> user_edited (preserved byte-identical)
+    const broken = base.replace("目标:", ": unparseable");
+    v.files.set(NOTE, broken);
+    expect(await syncWithVault(deps(v), "EvoWiki", page({ trashed: true }))).toBe("user_edited");
+    expect(v.files.get(NOTE)).toBe(broken);
+
+    // 3. Control: pure generated note with no extra user YAML or body -> still trashed
+    v.files.set(NOTE, base);
+    expect(await syncWithVault(deps(v), "EvoWiki", page({ trashed: true }))).toBe("trashed");
+    expect(v.files.has(NOTE)).toBe(false);
   });
 
 });

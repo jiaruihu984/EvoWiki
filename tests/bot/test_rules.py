@@ -127,6 +127,13 @@ def test_source_added_one_intent_per_new_match():
     assert i.reason == "《线性代数讲义》涉及 3 个已有页面的内容：特征值、对角化、谱定理。是否据此更新？"
 
 
+def test_a_page_written_later_gets_its_own_card_for_the_same_material():
+    later = replace(match("sm2", (("p9", "谱半径"),)), page_id="p9")
+    [i] = run(facts(source_matches=(match(), later)), {"sm2"})[0]
+    assert i.source_key == i.dedup_key == "source_added:src1:p9"
+    assert i.payload["pages"] == [{"page_id": "p9", "title": "谱半径"}]
+
+
 def test_source_added_needs_a_new_event_and_pages():
     assert run(facts(source_matches=(match(),)), {"other"})[0] == []
     assert run(facts(source_matches=(match(pages=()),)), {"sm1"})[0] == []
@@ -182,7 +189,7 @@ def test_the_unregistered_chat_rule_still_works_when_called_directly():
 
 
 def test_chat_rule_is_not_registered_so_no_suggestions_are_made():
-    """Removed from the UI 2026-10-21: the code stays, the rule is out of RULES."""
+    """Removed from the UI: the code stays, the rule is out of RULES."""
     assert _chat(page_in()) == []
     assert evaluate(page_in(open_text="标准差的含义")) == ([], [])
     assert [r.rule_id for r in RULES if r.mode == "page"] == []

@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 import pytest
 
-from evowiki.content.models import Lang
+from evowiki.schema import Lang
 from evowiki.store import harness_rsi as s
 from evowiki.store.users import UserRow, create_user
 
@@ -187,3 +187,35 @@ def test_observation_points_are_ordered_and_append_only(pool):
         conn.execute("update harness_observation set verdict = 'helpful'")
     with pool.connection() as conn, pytest.raises(psycopg.errors.RaiseException, match="append-only"):
         conn.execute("delete from harness_observation")
+
+
+def test_inbox_unmute_pg_and_memory_parity(pool):
+    from evowiki.store.harness_rsi_ledger import InMemoryHarnessRsiStore, PgHarnessRsiStore
+
+    _user(pool, "u1")
+    _user(pool, "u2")
+
+    for store_factory in (lambda: PgHarnessRsiStore(pool), InMemoryHarnessRsiStore):
+        store = store_factory()
+        # Idempotent on user with no pref row yet
+        empty = store.unmute_failure_class("u1", "cls_a", now=T0)
+        assert empty.muted_classes == ()
+
+        store.mute_failure_class("u1", "cls_a", now=T0)
+        store.mute_failure_class("u1", "cls_b", now=T0)
+        store.mute_failure_class("u2", "cls_a", now=T0)
+        store.record_notification("u1", now=T0)
+
+        after = store.unmute_failure_class("u1", "cls_a", now=T0 + timedelta(minutes=5))
+        assert after.muted_classes == ("cls_b",)
+        assert after.last_notified_at == T0
+
+        # Repeat unmute is idempotent
+        repeat = store.unmute_failure_class("u1", "cls_a", now=T0 + timedelta(minutes=6))
+        assert repeat.muted_classes == ("cls_b",)
+        assert store.get_inbox_pref("u2").muted_classes == ("cls_a",)
+
+        # Removing last class leaves empty tuple
+        cleared = store.unmute_failure_class("u1", "cls_b", now=T0 + timedelta(minutes=7))
+        assert cleared.muted_classes == ()
+        assert cleared.last_notified_at == T0

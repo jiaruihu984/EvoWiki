@@ -1,4 +1,4 @@
-"""Token-budget context assembly (plan rev 3.2 §9.1 point 6). Shared by page generation
+"""Token-budget context assembly (point 6). Shared by page generation
 (organizer / writer) and the reading assistant. Pure and LLM-free: a conservative token estimate
 with no tokenizer, a greedy packer that keeps required parts whole and trims the least important
 items from the tail of each optional part, and short page digests built from recall cues."""

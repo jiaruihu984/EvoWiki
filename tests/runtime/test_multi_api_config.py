@@ -2,16 +2,15 @@ import pytest
 
 from evowiki.llm.catalog import PROVIDERS
 from evowiki.llm.models import GatewayConfig, ModelRef
-from evowiki.llm.openai_compatible import OpenAICompatibleProvider
+from evowiki.llm.providers.openai_compatible import OpenAICompatibleProvider
 from evowiki.runtime.llm import (
     RUNTIME_ENV_KEYS,
     check_runtime_provider,
     provider_config_problem,
-    runtime_deep_providers,
     runtime_gateway_config,
     runtime_providers,
 )
-from evowiki.runtime.usage import runtime_deep_config, runtime_tier_configs
+from evowiki.runtime.usage import area_default_configs, runtime_deep_config
 from tests.runtime.fake_sdks import install_fake_sdks
 
 
@@ -47,23 +46,22 @@ def test_new_provider_gateway_tiers_writer_and_endpoint_are_consistent(monkeypat
     assert config.generator == config.verifier
     assert config.generator.model == model and config.single_provider
     assert config.generator.reasoning_effort is None  # initial gateway lets the API choose
-    tiers = runtime_tier_configs(env)
-    for selected in (*tiers.values(), runtime_deep_config(env)):
+    areas = area_default_configs(env)
+    for selected in (*areas.values(), runtime_deep_config(env)):
         assert selected.generator.provider == name and selected.generator.model == model
         assert selected.generator == selected.verifier
         assert selected.generator.reasoning_effort == ("default" if name == "openai_compatible" else "low")
-    for factories in (runtime_providers, runtime_deep_providers):
-        got = factories(env)
-        assert set(got) == {name}
-        provider = got[name]
-        assert isinstance(provider, OpenAICompatibleProvider)
-        assert provider.name == name
-        assert provider._timeout_for("deep.write") == 300
-        assert provider._timeout_for("assistant.turn") == 180
-        assert provider._http_client_factory is not None
-        assert made["deepseek"]["base_url"] == "https://example.invalid/v1"
-        assert made["deepseek"]["api_key"] == "fake-key"
-        assert made["deepseek"]["max_retries"] == 0
+    got = runtime_providers(env)
+    assert set(got) == {name}
+    provider = got[name]
+    assert isinstance(provider, OpenAICompatibleProvider)
+    assert provider.name == name
+    assert provider._timeout_for("deep.write") == 300
+    assert provider._timeout_for("assistant.turn") == 180
+    assert provider._http_client_factory is not None
+    assert made["deepseek"]["base_url"] == "https://example.invalid/v1"
+    assert made["deepseek"]["api_key"] == "fake-key"
+    assert made["deepseek"]["max_retries"] == 0
     assert RUNTIME_ENV_KEYS[name] == spec.key_env
     assert spec.key_env in provider_config_problem(config, ())
 

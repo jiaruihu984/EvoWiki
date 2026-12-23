@@ -3,9 +3,9 @@ from datetime import UTC, datetime
 
 import pytest
 
-from evowiki.content.models import Lang
 from evowiki.forge import change_source as cs
 from evowiki.forge.registry import promote, view
+from evowiki.schema import Lang
 from evowiki.store import forge as store
 from evowiki.store.users import UserRow, create_user
 from evowiki.teach.change_source import source_for
@@ -64,7 +64,7 @@ def test_global_masking_undo(pool):
 
 
 def test_gated_by_plugin_flag(pool, monkeypatch):
-    assert cs.PLUGIN_ACCEPTS_H is True            # harness phase 2 merged: the plugin shows track H
+    assert cs.PLUGIN_ACCEPTS_H is True            # harness merged: the plugin shows track H
     monkeypatch.setattr(cs, "PLUGIN_ACCEPTS_H", False)
     assert cs.forge_change_sources(pool, lambda: T0) == ()
     monkeypatch.setattr(cs, "PLUGIN_ACCEPTS_H", True)

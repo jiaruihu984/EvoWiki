@@ -31,7 +31,6 @@ def test_inputs_forbid_extra_fields():
                       (ws.FoldIn, {"folded": True}), (ws.PinIn, {"pinned": True}),
                       (ws.CheckAnswerIn, {"choice": 1}),
                       (ws.DeclareIn, {"value": None}), (ws.SettingsIO, {"review_per_day": 3}),
-                      (ws.GuidelineIn, {"text": "先给例子"}),
                       (ws.ReviewGradeIn, {"cell": "c1.term", "grade": "recalled"})]:
         model(**ok)
         with pytest.raises(ValidationError):
@@ -44,12 +43,6 @@ def test_draft_or_page():
     ws.GoalDraftOut(draft_id=None, page_id="p1", title="t", concepts=[], questions=[], notes=notes)
     with pytest.raises(ValidationError):
         ws.GoalDraftOut(draft_id=None, page_id=None, title="t", concepts=[], questions=[], notes=notes)
-
-
-def test_guideline_in_needs_text():
-    ws.GuidelineIn(text="x")
-    with pytest.raises(ValidationError):
-        ws.GuidelineIn()
 
 
 def test_sse_event_names_are_fixed():
@@ -85,11 +78,6 @@ def test_validator_messages_are_chinese():
 def test_degenerate_inputs_rejected():
     with pytest.raises(ValidationError):
         ws.AnswersIn(answers=[])
-    for blank in ["", "   ", "\n\t"]:
-        with pytest.raises(ValidationError):
-            ws.GuidelineIn(text=blank)
-    with pytest.raises(ValidationError, match="原则不能为空"):
-        ws.GuidelineIn(text="  ")
     notes = ws.DraftNotesOut(from_background=0, reused_concepts=0, dropped_questions=0)
     q = ws.QuestionOut(index=0, cell="c.term", concept_id="c", concept_name="n", aspect="term",
                       stem="s", options=["a", "b"])
@@ -146,13 +134,10 @@ def test_diff_note_defaults_empty():
     assert p.model_dump()["diff"]["cell_changes"] == [{"cell": "c", "from": "gap", "to": "shaky"}]
 
 
-def test_done_shelve_guideline_error_shapes():
+def test_done_shelve_error_shapes():
     assert ws.DoneOut().model_dump() == {}
     e = ws.ShelveOut(change=ws.ChangeOut(unfolded=["s1"]))
     assert e.change.unfolded == ["s1"]
-    g = ws.GuidelineOut(guideline_id="g1", text="先给例子", source="feedback", evidence="说过两次")
-    assert g.evidence == "说过两次"
-    assert ws.GuidelineOut(guideline_id="g2", text="x", source="user").evidence is None
     err = ws.ErrorEvent(code="llm_failed", retryable=True)
     assert err.detail == ""
     with pytest.raises(ValidationError):
@@ -176,7 +161,6 @@ def test_no_assembled_text_fields():
                 continue
             assert banned not in m.model_fields, (m.__name__, banned)
     assert "message" not in ws.ErrorEvent.model_fields
-    assert "src" not in ws.GuidelineOut.model_fields
     for m in (ws.ChangeOut, ws.PageOut, ws.OrganizeDoneEvent, ws.RewriteDoneEvent):
         assert "llm_calls" in m.model_fields, m.__name__
 
@@ -191,13 +175,16 @@ def test_module_header_documents_sse_and_endpoints():
     assert "/wiki/guidelines/proposal" not in src
 
 
-def test_guideline_delete_is_listed():
+def test_no_carry_over_note():
     import inspect
 
+    from evowiki.wikiapp.wiki_schemas import common as ws_common
+    from evowiki.wikiapp.wiki_schemas import pages as ws_pages
+
     src = inspect.getsource(ws)
-    assert "# DELETE /wiki/guidelines/{id} → 204" in src
     assert "TODO(carry-over): structured {section, cell, kind} later" not in src
-    assert src.count("# conflicts: structured twin of unresolved_conflicts (K2)") == 2
+    combined = inspect.getsource(ws_common) + inspect.getsource(ws_pages)
+    assert combined.count("# conflicts: structured twin of unresolved_conflicts (K2)") == 2
 
 
 def test_labels_are_structured():
@@ -388,10 +375,11 @@ def test_teach_shapes_and_header():
         model(**good)
         with pytest.raises(ValidationError):
             model(**good, extra_field=1)
+    # Empty / null-only patches are valid no-ops; blank text is still rejected.
+    assert ws.SpecItemPatchIn().model_fields_set == set()
+    assert ws.SpecItemPatchIn(text=None).text is None
     with pytest.raises(ValidationError):
-        ws.SpecItemPatchIn()
-    with pytest.raises(ValidationError):
-        ws.SpecItemPatchIn(text=None)
+        ws.SpecItemPatchIn(text="  ")
     assert ws.SpecItemPatchIn(domain=None).model_fields_set == {"domain"}
     ex = TypeAdapter(ws.ExemplarIn)
     assert isinstance(ex.validate_python({"kind": "wiki_page", "ref": "pg_1"}),

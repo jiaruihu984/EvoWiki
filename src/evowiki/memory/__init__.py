@@ -1,4 +1,4 @@
-"""Cross-session memory (spec the product specification):
+"""Cross-session memory:
 a derived, rebuildable index over the session log. It never writes K; preferences and facts
 about the learner live in the teaching spec and the profile, this package only points at them."""
 

@@ -4,7 +4,7 @@ import { ApiError } from "../api/errors";
 import { HttpWikiClient, type WikiHttp, type WikiHttpRequest } from "./api";
 import { SOURCE_EVENTS, type SourceEvent } from "./schema";
 
-const cfg = () => ({ baseUrl: "http://h:1", userId: "jerry" });
+const cfg = () => ({ baseUrl: "http://h:1", userId: "robin" });
 type Res = { status: number; text: string; bytes?: ArrayBuffer };
 function http(res: Res = { status: 200, text: "{}" }): WikiHttp & { calls: WikiHttpRequest[] } {
   const calls: WikiHttpRequest[] = [];
@@ -35,14 +35,18 @@ describe("sources: JSON calls", () => {
     ["deleteSource", (c: HttpWikiClient) => c.deleteSource("s1"), "DELETE", "/wiki/sources/s1", undefined],
     ["pageExam", (c: HttpWikiClient) => c.pageExam("p/1"), "GET", "/wiki/pages/p%2F1/exam", undefined],
     ["examSelf", (c: HttpWikiClient) => c.examSelf("it/1", "right"), "POST", "/wiki/exam/items/it%2F1/self", { result: "right" }],
+    ["examSelfWithContext", (c: HttpWikiClient) => c.examSelf("it/1", "right", { pageId: "pg_2", itemVersion: "v1:abc" }),
+      "POST", "/wiki/exam/items/it%2F1/self", { result: "right", page_id: "pg_2", item_version: "v1:abc" }],
     ["examAnswer", (c: HttpWikiClient) => c.examAnswer("it/1", [0, 2]), "POST", "/wiki/exam/items/it%2F1/answer", { choice: [0, 2] }],
+    ["examAnswerWithContext", (c: HttpWikiClient) => c.examAnswer("it/1", [0, 2], { pageId: "pg_2", itemVersion: "v2:def" }),
+      "POST", "/wiki/exam/items/it%2F1/answer", { choice: [0, 2], page_id: "pg_2", item_version: "v2:def" }],
   ] as const)("%s", async (_n, run, method, path, body) => {
     const t = http({ status: method === "DELETE" ? 204 : 200, text: method === "DELETE" ? "" : "{}" });
     await run(new HttpWikiClient(cfg, t, noSse));
     expect(t.calls).toHaveLength(1);
     const req = t.calls[0]!;
     expect(req).toMatchObject({ method, url: `http://h:1${path}` });
-    expect(req.headers["X-EvoWiki-User"]).toBe("jerry");
+    expect(req.headers["X-EvoWiki-User"]).toBe("robin");
     if (body === undefined) expect(req.body).toBeUndefined();
     else expect(JSON.parse(req.body as string)).toEqual(body);
   });
@@ -61,7 +65,7 @@ describe("uploadSource (multipart)", () => {
     expect(req.body).toBeInstanceOf(ArrayBuffer);
     expect(req.contentType).toMatch(/^multipart\/form-data; boundary=[A-Za-z0-9-]+$/);
     expect(req.headers["Content-Type"]).toBe(req.contentType);
-    expect(req.headers["X-EvoWiki-User"]).toBe("jerry");
+    expect(req.headers["X-EvoWiki-User"]).toBe("robin");
     const raw = latin(req.body as ArrayBuffer);
     expect(raw).toContain(`name="origin"\r\n\r\n${utf8("资料/讲义.pdf")}\r\n`);
     expect(raw).toContain('name="use"\r\n\r\nlearn\r\n');
@@ -120,7 +124,7 @@ describe("followSource (GET SSE)", () => {
     const seen: SourceEvent[] = [];
     const ac = new AbortController();
     await new HttpWikiClient(cfg, http(), s).followSource("s/1", (e) => seen.push(e), { signal: ac.signal });
-    expect(s.reqs[0]).toMatchObject({ method: "GET", url: "http://h:1/wiki/sources/s%2F1/progress", headers: { "X-EvoWiki-User": "jerry" } });
+    expect(s.reqs[0]).toMatchObject({ method: "GET", url: "http://h:1/wiki/sources/s%2F1/progress", headers: { "X-EvoWiki-User": "robin" } });
     expect(s.reqs[0]!.headers["Content-Type"]).toBeUndefined();
     expect(s.reqs[0]!.body).toBeUndefined();
     expect(s.reqs[0]!.signal).toBe(ac.signal);

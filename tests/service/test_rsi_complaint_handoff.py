@@ -1,11 +1,12 @@
-"""D03b: validated chat complaints use the existing durable correction handoff."""
+"""validated chat complaints use the existing durable correction handoff."""
 
 from types import SimpleNamespace
 
 import pytest
 
 from evowiki.agent.tools import ToolContext
-from evowiki.assistant.tools.actions import ActionDeps, ReportProblemTool
+from evowiki.assistant.tools.actions.common import ActionDeps
+from evowiki.assistant.tools.actions.memory_tools import ReportProblemTool
 from evowiki.service import rsi_feedback
 from evowiki.wikiapp.repo import PgRepo
 from tests.memory.forget_world import T0, build
@@ -188,7 +189,7 @@ def test_native_chat_tool_immediately_delivers_to_real_dbos_cycle(
     from fastapi.testclient import TestClient
 
     from evowiki.agent import dbos_app
-    from evowiki.assistant.loop import TurnDeps
+    from evowiki.assistant.loop.context import TurnDeps
     from evowiki.assistant.pg_store import PgSessionStore
     from evowiki.assistant.service import AssistantService
     from evowiki.llm.chat import ChatTurn, ToolCall
@@ -205,20 +206,30 @@ def test_native_chat_tool_immediately_delivers_to_real_dbos_cycle(
 
     turns = iter(
         [
-            turn
-            for i in range(3)
-            for turn in (
-                ChatTurn(
-                    tool_calls=(
-                        ToolCall(
-                            id=f"call{i}",
-                            name="report_problem",
-                            args={"quote": COMPLAINT, "problem": "重复问"},
-                        ),
-                    )
-                ),
-                ChatTurn(text="已记下这个问题。"),
-            )
+            ChatTurn(
+                tool_calls=(
+                    ToolCall(id="load0", name="load_skill", args={"skills": ["settings"]}),
+                )
+            ),
+            *[
+                turn
+                for i in range(3)
+                for turn in (
+                    ChatTurn(
+                        tool_calls=(
+                            ToolCall(
+                                id=f"call{i}",
+                                name="call_tool",
+                                args={
+                                    "name": "report_problem",
+                                    "args": {"quote": COMPLAINT, "problem": "重复问"},
+                                },
+                            ),
+                        )
+                    ),
+                    ChatTurn(text="已记下这个问题。"),
+                )
+            ],
         ]
     )
     chat = Gateway(
@@ -245,7 +256,7 @@ def test_native_chat_tool_immediately_delivers_to_real_dbos_cycle(
 
         deep_script = DeepScript()
         monkeypatch.setattr(
-            judge, "judge_configs", lambda: judge.JudgeConfigs(deepseek=DS, anthropic=None)
+            judge, "judge_configs", lambda: judge.JudgeConfigs(candidates=(DS,))
         )
         monkeypatch.setattr(judge, "judge_providers", deep_script.providers)
         services.deep = DeepService(

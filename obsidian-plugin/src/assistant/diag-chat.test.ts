@@ -9,7 +9,7 @@ import { cardActions } from "../../test/card-rig";
 import type { AskEvent, AssistantEvent } from "./types";
 
 const NOTE: Target = { kind: "note", path: "ML/PCA.md", conceptId: "pca", title: "PCA" };
-const JERRY: Identity = { server: "http://127.0.0.1:8000", user: "jerry" };
+const ROBIN: Identity = { server: "http://127.0.0.1:8000", user: "robin" };
 const done = (id: string): AssistantEvent =>
   ({ type: "done", message_id: id, tool_calls: 1, llm_calls: 1, cost_usd: null, attachments: [], session_attachments: [], stopped: false, confirmed: false });
 const ROUGH: AskEvent = { type: "ask", call_id: "r1", kind: "ask_rough",
@@ -20,7 +20,7 @@ const CHECK: AskEvent = { type: "ask", call_id: "k1", kind: "ask_check",
 function rig(api: FakeAssistantApi) {
   const store: AssistantSessionStore = { get: () => null, set: () => Promise.resolve() };
   let n = 0;
-  const ctl = new AssistantController({ api, store, identity: () => JERRY, newId: () => `t${++n}` });
+  const ctl = new AssistantController({ api, store, identity: () => ROBIN, newId: () => `t${++n}` });
   const f = (): (() => void) => () => {};
   const actions = { send: f(), sendEdit: f(), setDraft: f(), removeQuote: f(), retry: f(), decide: f(), newSession: f(), reload: f(),
     toggleHistory: f(), searchHistory: f(), reloadHistory: f(), resume: f(), openSource: f(), addFiles: f(), dropLibrary: f(),

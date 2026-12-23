@@ -1,4 +1,4 @@
-"""Tool-calling turns through the Gateway (plan rev 3.2 §9.1): provider-neutral request and
+"""Tool-calling turns through the Gateway: provider-neutral request and
 response shapes. A request is the whole conversation so far plus tool definitions; its hash covers
 all of it, so a recorded turn replays exactly. Accounts never appear here (llm/usage.py)."""
 
@@ -78,7 +78,8 @@ class ChatMessage(BaseModel):
 
     `origin` (user messages only): "memory" = context the system recalled from earlier sessions
     (memory/recall.py), never the learner's words; the providers send it fenced as reference
-    material. "user" (the default) is left out of `chat_input_hash`.
+    material. "task" = a code-built prompt whose guidance markers the gateway applies (the
+    planner's). "user" (the default) is left out of `chat_input_hash`.
 
     `transient` (user messages): a per-call footer that the next request of the loop sends again
     only after its newer messages — a rendering hint like `stable_prefix`: a provider with
@@ -95,7 +96,7 @@ class ChatMessage(BaseModel):
     echo: Any = None
     stable_prefix: int = Field(default=0, ge=0)
     parts: tuple[Part, ...] = ()
-    origin: Literal["user", "memory"] = "user"
+    origin: Literal["user", "memory", "task"] = "user"
     transient: bool = False
 
     @model_validator(mode="after")
@@ -148,7 +149,7 @@ class ChatRequest(BaseModel):
     cache: bool = True
     # Number of initial tools shared with other requests before skill-specific definitions.
     stable_tools: int = Field(default=0, ge=0)
-    # native_deferred tool exposure (llm.exposure, stage 3): the tools the provider may expand on
+    # native_deferred tool exposure (llm.exposure): the tools the provider may expand on
     # demand with its own tool search; () = none, left out of `chat_input_hash`
     deferred: tuple[ToolDef, ...] = ()
 
@@ -195,10 +196,6 @@ class StreamSink(Protocol):
     retries an attempt that streamed text. Called from a provider's worker thread."""
 
     def text(self, chunk: str) -> None: ...
-
-
-def has_images(request: ChatRequest) -> bool:
-    return any(p.kind == "image" for m in request.messages for p in m.parts)
 
 
 def chat_input_hash(ref: ModelRef, request: ChatRequest) -> str:

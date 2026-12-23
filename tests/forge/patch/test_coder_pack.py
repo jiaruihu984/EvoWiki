@@ -1,4 +1,4 @@
-"""The L2 coder's tool-call cap from the user's harness pack (harness 3b, Task 10): the pack's
+"""The L2 coder's tool-call cap from the user's harness pack (harness 3b): the pack's
 H4.forge.patch.max_tool_calls may only lower L2_MAX_TOOL_CALLS; without a pack the forge's own
 limits apply. `PatchDeps.pack` reaches the coder."""
 

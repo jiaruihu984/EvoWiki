@@ -1,7 +1,6 @@
-"""The semantic rule judge (rule provenance contract §2 layer 2, decision 4; §6 decision 1): one
+"""The semantic rule judge (rule provenance, decision 4; decision 1): one
 model call that says whether an automatic rule change really conflicts with the user's rules and
-decisions. (Whether a rule the assistant drafted from his words is his is decided in code, without
-a model: `rules.drafted`.)
+decisions.
 
 The prompts and the criteria live here, in `teach/`, and are not harness steps: no H1 key reaches
 them (`contracts.prompt_steps` has no step for these purposes, so the gateway applies no guidance
@@ -18,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from evowiki.llm.models import LLMRequest
 
 PURPOSE = "teach.rule_conflict"
-# v3 (2026-10-29, RSI-B retired): the harness guard also shows RSI's own and the default rules
+# v3 (RSI-B retired): the harness guard also shows RSI's own and the default rules
 # (kind rsi_rule), which RSI-B's review used to compare with
 PROMPT_VERSION = "rule-conflict@v3"
 SYSTEM = "只回复 JSON。"

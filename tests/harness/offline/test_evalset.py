@@ -6,7 +6,7 @@ import pytest
 
 from evowiki.contracts.harness_pack import EMPTY
 from evowiki.harness.diff import PackDiff
-from evowiki.harness.offline.evalset import OfflineCase, load, profiles, split, stand_in, world
+from evowiki.harness.offline.evalset import OfflineCase, learners, load, split, stand_in, world
 from evowiki.harness.replay import ReplayDeps, replay
 from evowiki.wikiapp.refine_spec import WikiSpecSource
 from tests.deep.fakes import DeepScript
@@ -48,15 +48,14 @@ def test_a_case_replays_through_the_harness_replay():
     assert "新讲解：先说它是什么。" in out.text
     assert out.case_id == "c1" and out.writer_provider == "anthropic"
     assert not ds.pending()
-    # the gateway appended the stand-in's profile to every writer call, as online
-    assert ds.requests and all("## 我是谁" in r.system and "零基础，学过高中数学" in r.system
-                               for r in ds.requests)
+    writes = [r for r in ds.requests if r.purpose == "deep.write"]
+    assert writes and all("零基础，学过高中数学" in r.system for r in writes)   # as online: his memory
 
 
-def test_profiles_give_each_stand_in_its_own_learner():
+def test_each_stand_in_has_its_own_learner():
     cases = [case(1, "a"), OfflineCase(id="c2", topic="b", source="C", heading="h",
                                        learner="研究生，做过机器学习", said="太浅", original="旧")]
-    ctx = profiles(cases, user_id=USER)
-    assert "零基础" in ctx(stand_in(USER, cases[0]), "deep.write")
-    assert "研究生" in ctx(stand_in(USER, cases[1]), "deep.write")
-    assert ctx(USER, "deep.write") == "" and ctx(stand_in(USER, cases[0]), "rsi.h.judge") == ""
+    files = learners(cases, user_id=USER)
+    assert "零基础" in files.get(stand_in(USER, cases[0]), "MEMORY").content
+    assert "研究生" in files.get(stand_in(USER, cases[1]), "MEMORY").content
+    assert files.get(USER, "MEMORY") is None

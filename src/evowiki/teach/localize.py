@@ -1,4 +1,4 @@
-"""Failure localization (plan rev 3.3 §10.4; written for the retired RSI-B, now read by the harness
+"""Failure localization (written for the retired RSI-B, now read by the harness
 loop's cases and judge, `harness.cases` / `harness.judge`): every signal is traced through the SectionLog
 of the section it was given on (the log of that page / section in force when the signal came) to the
 failure class and to the spec item or RepParams path that most plausibly caused it.
@@ -54,7 +54,7 @@ _DIFFICULTY_KINDS = frozenset({"section_deeper"})
 POSITIVE_KINDS = frozenset({"section_know"})
 # about the assistant's answer, not a page section: never traced to a section log
 NOT_PAGE_KINDS = frozenset({"assistant_rejected", "assistant_rated", "user_complaint"})
-# review-card feedback (B4) carries its kind as the text's leading label (wikiapp.review_cards);
+# review-card feedback carries its kind as the text's leading label (wikiapp.review_cards);
 # 答案不对 is a content error and 不想再看到 a preference: neither is a teaching-style failure
 CARD_UNCLEAR = "题目没说清楚"
 CARD_TOO_EASY = "太简单了"

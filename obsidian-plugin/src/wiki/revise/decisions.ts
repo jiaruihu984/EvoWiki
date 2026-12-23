@@ -10,7 +10,7 @@ import type { ActionOut } from "../bot/bot-schema";
 
 /** 确认替换 / 取消, or 重试 (redraft: the draft written again for the page as it is now). */
 export type DraftOp = "approve" | "reject" | "redraft";
-export interface DraftDecision {
+interface DraftDecision {
   /** A decision is being sent (from either place). */
   busy: DraftOp | null;
   /** The last decision did not go through (a transport failure): 请重试 sends this again. */

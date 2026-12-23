@@ -1,5 +1,4 @@
-"""`propose`: the one entry point the improver uses to get a code-level candidate (design
-2026-10-22 §6.1, plan T7). It only builds and tests; it never promotes.
+"""`propose`: the one entry point the improver uses to get a code-level candidate. It only builds and tests; it never promotes.
 
 Order: kill switch → parent load → `building` row (short transaction) → coder inside a virtual
 durable workflow (no connection held) → `build` re-runs lint, schema, tests and the examples
@@ -7,7 +6,7 @@ itself (the host-checked examples are authoritative, never the coder's claims) �
 `built` / `build_failed`. Every candidate is archived, failures too (DGM). A model / sandbox
 exception marks the row `build_failed` with the reason and is re-raised (fail closed, visible).
 
-`kind="patch"` (L2, plan P3 T9) is `_propose_patch`: a git worktree per attempt, the L2 coder,
+`kind="patch"` (L2) is `_propose_patch`: a git worktree per attempt, the L2 coder,
 an attributed commit, then the build cascade on a fresh checkout of that commit."""
 
 import shutil
@@ -46,7 +45,13 @@ from evowiki.forge.patch import testdb
 from evowiki.forge.patch.build import build_patch
 from evowiki.forge.patch.coder import run_patch_coder
 from evowiki.forge.patch.git import Git, GitError
-from evowiki.forge.patch.paths import declared_distributions, env_secret_values, simulator_files
+from evowiki.forge.patch.paths import (
+    SIMULATOR_UNAVAILABLE,
+    declared_distributions,
+    env_secret_values,
+    has_simulator_files,
+    simulator_files,
+)
 from evowiki.forge.patch.tools import PatchHolder
 from evowiki.forge.patch.workspace import PatchWorkspace
 from evowiki.forge.sandbox import Sandbox
@@ -222,7 +227,7 @@ def propose(kind: ForgeKind, spec: ToolRequest | PatchRequest, evidence: Evidenc
     return ForgeResult(candidate_id=cid, kind="tool", build=report)
 
 
-# --- L2 code patches (plan P3 T9) ------------------------------------------------------------
+# --- L2 code patches ------------------------------------------------------------
 
 DIFF_MAX_BYTES = 200 << 10
 
@@ -309,6 +314,8 @@ def _propose_patch(spec: PatchRequest, evidence: Evidence, *, user_id: str,
             base = main.rev_parse(deps.live_branch)
         except GitError:
             base = main.rev_parse("HEAD")   # never served from live: the checkout it runs from
+        if not has_simulator_files(main.ls_files(base)):
+            raise ForgeMisconfigured(SIMULATOR_UNAVAILABLE)
         if spec.parent:
             _patch_parent(conn, spec.parent, user_id)
         store.insert_candidate(conn, store.CandidateRow(

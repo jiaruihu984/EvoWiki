@@ -1,7 +1,6 @@
-"""The improver agent (design 2026-10-21 §4, §5.2–§5.6, §6.3), modelled on Harness²: it reads the
+"""The improver agent, modelled on Harness²: it reads the
 round's signals and the traces behind them, checks the experience book, proposes two pack diffs (one
-general, one specific), probes both on the same cases in the sandbox (Task 3), asks the judge
-(Task 4) and composes a choice that cites what it saw. The procedure around it is fixed: the
+general, one specific), probes both on the same cases in the sandbox, asks the judge and composes a choice that cites what it saw. The procedure around it is fixed: the
 anchors, the judge prompt and the gate rules are not reachable from any tool here, and the round
 (not the improver) runs the final replays and the gate.
 
@@ -104,7 +103,17 @@ from evowiki.harness.anchors import (
     MAX_PROBES,
 )
 from evowiki.harness.cases import CaseSet
-from evowiki.harness.diff import KeyOp, PackDiff, assistant_refusal, closed_h1, op_key, refuse
+from evowiki.harness.diff import (
+    KeyOp,
+    PackDiff,
+    assistant_refusal,
+    closed_h1,
+    h1_delta_texts,
+    is_h1_delta_list,
+    op_key,
+    refuse,
+    resolve_diff,
+)
 from evowiki.harness.forging import FORGE_PER_ROUND, candidate_schema, forge_tool, tool_docs
 from evowiki.harness.improver_prompt import NUDGE, PROMPT_VERSION, PURPOSE, REFUSED, SYSTEM
 from evowiki.harness.judge import Comparison, JudgeConfigs
@@ -127,6 +136,7 @@ from evowiki.rules.authority import RuleAuthorityError
 from evowiki.rules.authority import check as authority_check
 from evowiki.rules.decisions import NO_DECISIONS, Decisions
 from evowiki.store import trace as store_trace
+from evowiki.store.harness_rsi_ledger import HarnessRsiStore
 from evowiki.teach.contracts import (
     CHIP_LABEL,
     ParamPatchOp,
@@ -161,7 +171,6 @@ Decision = Literal["a", "b", "merge", "none"]
 Probed = Literal["current", "general", "specific", "composed"]
 
 NO_COMPOSE = "改进者没有交卷就停下了，这一轮不改"
-VERDICT_ZH = {"effective": "有效", "ineffective": "无效", "harmful": "有害"}
 STATUS_ZH = {"gate_failed": "没通过比较", "rejected": "被拒绝", "rolled_back": "上线后撤回"}
 KIND_ZH = {"general": "通用候选", "specific": "针对性候选", "composed": "合并候选",
            "current": "现在的手册"}
@@ -237,7 +246,7 @@ class ImproverDeps:
     components: Mapping[str, "ComponentInfo"] = field(default_factory=dict)
     # code patches (harness 3b): offered only with hooks and the forge's patch switch on
     patch: "PatchHooks | None" = None
-    # forged tools (harness 3b, Task 7): `forge_tool` offered only with hooks and the forge's tool
+    # forged tools (harness 3b): `forge_tool` offered only with hooks and the forge's tool
     # switch on; `forge_binding()` gives the gateway + account the forge's calls go through (the
     # round: its recording gateway on the forge tier); None = `gateway` / `account`
     forge: "ForgeHooks | None" = None
@@ -253,6 +262,10 @@ class ImproverDeps:
     guard: "Callable[[PackDiff], GuardResult] | None" = None
     # Evaluation under a diff: {cases: case id -> row, cost: recorded usage}; None = no run_evals.
     evals: Callable[[PackDiff], Mapping[str, Any] | None] | None = None
+    # G7 RSI ledger for reading recent FailedMutations in `read_experience`
+    rsi_ledger: HarnessRsiStore | None = None
+    # Corroborated weak implicit signal classes aggregated before the improver runs
+    corroborated_weak_classes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -292,7 +305,7 @@ class _Args(BaseModel):
 
 class _KeyOpIn(_Args):
     name: str = Field(min_length=1, max_length=120)
-    value: Any = None            # any JSON; diff.refuse validates it against the key
+    value: Any = Field(...)      # any JSON (null = back to default); omitting value is rejected
 
     @field_validator("value")
     @classmethod
@@ -319,7 +332,7 @@ class _TraceArgs(_Args):
     offset: int = Field(default=0, ge=0)
 
 
-PackDim = Literal["H1", "H2", "H3", "H4", "H5", "H7", "H8", "H9", "H10", "H11", "H12"]
+PackDim = Literal["H1", "H2", "H3", "H4", "H7", "H8", "H9", "H11", "H12"]
 
 
 class _PackArgs(_Args):
@@ -414,9 +427,12 @@ class _ComposeArgs(_Args):
 RATIONALE_DOC = ("第一行原样给学习者看，让他能判断要不要撤销：一两句大白话，说他遇到了什么问题、这次改了什么、"
                  "以后会有什么不同；不写设置名（H1、H2 这类）、工具的英文名和 id。后面的行可以写技术细节。")
 _OP_SCHEMA = {"type": "array", "items": {"type": "object", "required": ["name", "value"],
-              "properties": {"name": {"type": "string", "description": "设置名，如 H1.write"},
+              "properties": {"name": {"type": "string", "description": "设置名，如 H1.write、H1.assistant"},
                              "value": {"description": "新值，按 read_pack 写的类型给（文字、整数、"
-                                                      "true/false、列表或对象）；null 表示恢复默认"}}}}
+                                                      "true/false、列表或对象）；H1 原子规则请给 DeltaOp 列表"
+                                                      "（每项含 op=add/update/deprecate、scope、reason，"
+                                                      "add/update 含 text，update/deprecate 含 rule_id）；"
+                                                      "null 表示恢复默认（含用户规则的 H1 禁止恢复默认）"}}}}
 _SPEC_OP_SCHEMA = {"type": "array", "items": {"type": "object", "required": ["op"], "properties": {
     "op": {"type": "string", "enum": ["add_item", "edit_item", "remove_item", "set_param"]},
     "item_id": {"type": "string", "description": "改或删时必填；新增时可不填"},
@@ -441,7 +457,7 @@ _CITES = {"type": "array", "items": {"type": "string"},
 
 # --- read_pack: which keys are listed, and how a structural key is described ---------------------
 
-_STRUCTURAL = frozenset({"H3", "H8", "H9", "H10", "H11", "H12"})
+_STRUCTURAL = frozenset({"H3", "H8", "H9", "H11", "H12"})
 _AGENT_ZH = {"deep": "写页面", "assistant": "助手"}
 ASSISTANT_H3 = "只能填 false（助手的工具只能自动关掉，不能自动打开）"
 
@@ -455,9 +471,9 @@ def _assistant_probe(name: str, dim: str) -> KeyOp:
 def _editable(k: Key) -> bool:
     """Whether read_pack lists a static key as changeable: its dim is open, and it is an H1 key
     (not of an RSI judge / review / method step: `diff.closed_h1`),
-    a key of the page writer (`deep`; the forge's own keys, H4.forge.* / H10.forge.*, are not),
+    a key of the page writer (`deep`; the forge's own keys, H4.forge.*, are not),
     or an assistant key an assistant-turn replay measures (harness 3b follow-up 3, rule R1:
-    `diff.assistant_refusal`; H9 / H10 / the context sizes and H6 are not listed)."""
+    `diff.assistant_refusal`; H9 / the context sizes and H6 are not listed)."""
     if k.dim not in IMPROVER_DIMS:
         return False
     if k.dim == "H1":
@@ -471,7 +487,7 @@ def _editable(k: Key) -> bool:
 def _hook_shape(name: str) -> str:
     at = name.split(".", 1)[1]
     h = HOOKS[at]
-    return (f'列表，每一步 {{"at": "{at}", "kind": "{h.kinds[0]}", "tier": {"、".join(h.tiers)} 之一, '
+    return (f'列表，每一步 {{"at": "{at}", "kind": "{h.kinds[0]}", "area": {"、".join(h.areas)} 之一, '
             f'"tools": [从 {"、".join(h.tools)} 里选], "instruction": 说明（最多 {HOOK_TEXT_MAX} 字）, '
             f'"output_to": "{h.output_to}", "max_tool_calls": 0–{HOOK_MAX_TOOL_CALLS}}}')
 
@@ -521,7 +537,6 @@ _DIM_HEAD: dict[str, Callable[[], str]] = {
     "H8": lambda: "H8 技能（写页面时读教学规范的哪几部分、额外的交互块示例）：",
     "H9": lambda: "H9 动笔前的准备步骤（一个小助手先用读取工具找材料，结果放进写作者的上下文）：",
     "H11": lambda: "H11 写完后自查（一个小助手检查写好的内容，发现的问题交给写作者再改一轮）：",
-    "H10": lambda: "H10 模型档和深度思考（换档会改变花费）：",
 }
 _FORGED_HEAD = {"H3": ("自己造的工具的开关（「实际」是这个工具现在用不用。已经上线的工具可以只改这个开关，"
                        "打开或关上都行；这一轮新造的工具打开时要和它的 H12.tool 一起改，一次只能加一个）："),
@@ -748,13 +763,17 @@ class ImproverRun:
                                                        "item_id": item_id}))
             except ValidationError as e:
                 raise _ToolError(f"讲解规则改动不合格：{_problems(e)}") from e
-        diff = PackDiff(tuple(KeyOp(o.name, o.value) for o in ops), tuple(sops))
-        self._check_forged(diff)
+        raw_diff = PackDiff(tuple(KeyOp(o.name, o.value) for o in ops), tuple(sops))
+        self._check_forged(raw_diff)
         # a tool this run built is not in the registry yet: its opt-in needs its H12 op
-        reason = refuse(diff, self.deps.base_pack, self.deps.sources, defaults=self.deps.defaults,
+        reason = refuse(raw_diff, self.deps.base_pack, self.deps.sources, defaults=self.deps.defaults,
                         registered=self.registered - set(self.built))
         if reason is not None:
             raise _ToolError(f"这个改动不能用：{reason}")
+        try:
+            diff = resolve_diff(self.deps.base_pack, raw_diff, sources=self.deps.sources)
+        except HarnessInvalid as e:
+            raise _ToolError(f"这个改动不能用：{e}") from e
         try:
             spec = candidate_spec(self.deps.base_spec, diff.spec_ops)
         except (PatchError, ValueError) as e:
@@ -767,13 +786,24 @@ class ImproverRun:
                                 decisions=self.deps.decisions)
             except RuleAuthorityError as e:
                 raise _ToolError(f"讲解规则改动不允许：{'；'.join(e.problems)}") from e
-        self._check_banned(diff)
-        said = leaks(diff, {o.name: self.deps.base_pack.values.get(o.name) for o in diff.ops},
+        self._check_banned(raw_diff)
+        if diff != raw_diff:
+            self._check_banned(diff)
+        audit_ops: list[KeyOp] = []
+        for raw_op, resolved_op in zip(raw_diff.ops, diff.ops, strict=True):
+            if raw_op.name.startswith("H1.") and is_h1_delta_list(raw_op.value):
+                added = h1_delta_texts(raw_op.name, raw_op.value)
+                if added:
+                    audit_ops.append(KeyOp(raw_op.name, added))
+            else:
+                audit_ops.append(resolved_op)
+        audit_diff = PackDiff(tuple(audit_ops), diff.spec_ops)
+        said = leaks(audit_diff, {o.name: self.deps.base_pack.values.get(o.name) for o in audit_diff.ops},
                      self.deps.defaults, self.deps.words)
         if said:
             raise _ToolError(f"这个改动只针对个别内容，不能当通用设置：{'；'.join(said)}")
         if self.deps.guard is not None:
-            rg = self.deps.guard(diff)
+            rg = self.deps.guard(audit_diff)
             if rg.outcome == "block":
                 why = "；".join(r.why for r in rg.records if r.verdict == "block")
                 raise _ToolError(f"这个改动通不过规则检查：{rg.reason}。{why}".strip())
@@ -839,12 +869,21 @@ class ImproverRun:
                              f"重放时用这次回答当时的请求和工具结果，按候选设置重新回答｜"
                              f"反馈 {'、'.join(c.signal_ids) or '无'}")
                 continue
+            if c.kind == "planner":
+                lines.append(f"- {c.case_id}｜{'anchor' if c.anchor else 'problem'}｜路径规划｜"
+                             f"执行记录 trace:{c.run_id}｜反馈 {'、'.join(c.signal_ids) or '无'}")
+                continue
             saved = ("" if c.page_seq is None
                      else f"这一段不在那次写作的输入里，重放时按那次写作存下的页面"
                           f"（wiki 第 {c.page_seq} 条）改写这一段的原文，不是从头写｜")
             lines.append(f"- {c.case_id}｜{'anchor' if c.anchor else 'problem'}｜页 {c.page_id} "
                          f"段 {c.section_id}｜写作记录 trace:{c.run_id}｜方式 {c.mode}｜{saved}"
                          f"反馈 {'、'.join(c.signal_ids) or '无'}")
+        if self.deps.corroborated_weak_classes:
+            lines.append(
+                "跨日跨会话印证的弱隐式信号类别（仅作辅助佐证，不单独弹窗）："
+                + "、".join(self.deps.corroborated_weak_classes)
+            )
         lines.append(self._budget())
         if self.cases.unusable:
             lines.append("用不上的反馈：")
@@ -985,7 +1024,7 @@ class ImproverRun:
         return _clip("\n".join(lines), a.offset, PACK_CLIP)
 
     def _forged_rows(self, dim: Literal["H3", "H12"], row: Callable[..., str]) -> list[str]:
-        """The opt-in (H3) or the record (H12.tool) keys of the deep forged tools `_forged` lists
+        """The opt-in or the record (H12.tool) keys of the deep forged tools `_forged` lists
         (an assistant forged tool stays closed, rule R1); a name that is not a forged-tool key is
         skipped."""
         out: list[str] = []
@@ -1068,6 +1107,32 @@ class ImproverRun:
                 from evowiki.store import dreaming
                 dreaming.register_consumption(conn, self.user_id, f"round:{self.deps.round_id}",
                                               page["dependency_sources"])
+        if self.deps.rsi_ledger is not None:
+            scope_filter = a.object_id if (a.mode == "object" and a.object_id) else None
+            muts = self.deps.rsi_ledger.list_failed_mutations(
+                self.user_id, scope=scope_filter, now=self.deps.now, limit=a.limit,
+            )
+            if boundary is not None:
+                muts = [m for m in muts if m.created_at <= boundary.cutoff]
+            if a.mode == "search" and a.query.strip():
+                q_low = a.query.strip().casefold()
+                matched = [
+                    m for m in muts
+                    if q_low in f"{m.scope} {m.summary} {m.failed_stage} {m.why}".casefold()
+                ]
+                if matched:
+                    muts = matched
+            page["failed_mutations"] = [
+                {
+                    "mutation_id": m.mutation_id,
+                    "scope": m.scope,
+                    "summary": m.summary,
+                    "failed_stage": m.failed_stage,
+                    "why": m.why,
+                    "created_at": m.created_at.isoformat(),
+                }
+                for m in muts
+            ]
         return _dump(page)
 
     def propose(self, args: dict) -> str:
@@ -1198,7 +1263,7 @@ class ImproverRun:
         text, more, kind = judge_mod.case_inputs(c, self.deps.signals)
         cmp = judge_mod.compare(c, ra, rb, signals_text=text, asked_for_more=more,
                                 gw=gw, account=self.deps.account,  # type: ignore[arg-type]
-                                kind=kind, same_vendor=ref == self.deps.judges.own)
+                                kind=kind, same_vendor=self.deps.judges.same_vendor)
         self.comparisons[cmp.cmp_id] = cmp
         self.cmp_kinds[cmp.cmp_id] = (first, second)
         won = {"a": first, "b": second, "tie": "持平"}[cmp.winner]
@@ -1435,7 +1500,7 @@ class ImproverRun:
                    {"dim": {"type": "string", "enum": list(get_args(PackDim))},
                     "tool": {"type": "string", "description": "dim=H2 时只看这一个助手工具的说明和它每个参数的说明"},
                     "offset": off}), self.read_pack),
-            (_spec("read_experience", "查改动经验。search 按 query 跨对象查问题，不给关键词看最近档案；"
+            (_spec("read_experience", "查改动经验与近期失败变异账本（failed_mutations）。search 按 query 跨对象查问题，不给关键词看最近档案；"
                    "object 按 object_id 看这处改过什么及对比摘要；change/round 按 change_id/round_id "
                    "展开原始心得、门控和每次观察。cursor=next_cursor 接着读，limit 每页条数。"
                    "单条太长时按返回的 entry_cursor、limit=1、text_cursor=next_text_cursor 读后续全文。"
@@ -1528,7 +1593,7 @@ class ImproverRun:
     def cost(self, calls: Sequence[LLMCall]) -> float:
         own = {c.id: c.cost or 0.0 for c in calls}
         return (sum(own.values()) + sum(c.cost or 0.0 for c in self.judge_calls.values())
-                + sum(p.cost for p in self.all_probes) + self.failed_cost + self.forge_cost)
+                + sum(p.cost or 0.0 for p in self.all_probes) + self.failed_cost + self.forge_cost)
 
     def result(self, run_id: str, stop: str, calls: Sequence[LLMCall]) -> Composition:
         cands = tuple(self.candidates[k] for k in ("general", "specific") if k in self.candidates)

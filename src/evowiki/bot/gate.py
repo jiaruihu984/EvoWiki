@@ -1,4 +1,4 @@
-"""The deterministic gate (B3 spec §3): one intent + the user's counters in, a decision out.
+"""The deterministic gate: one intent + the user's counters in, a decision out.
 
 Pure: no DB, no clock reads. Order: paused, kind_off, (route rsi passes here), cap_reached,
 cooldown, suppressed, pass. A one-shot event kind (its event is

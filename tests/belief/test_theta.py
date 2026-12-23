@@ -1,9 +1,9 @@
 import pytest
 from pydantic import ValidationError
 
-from evowiki.belief.theta import BackgroundPrior, ThetaInfer
-from evowiki.content.models import PrereqKind
-from evowiki.evidence.models import BEHAVIORAL_TYPES, EvidenceType
+from evowiki.belief.theta import BackgroundPrior, EvidenceType, ThetaInfer
+
+BEHAVIORAL_TYPES = (EvidenceType.EXPAND_PREREQUISITE, EvidenceType.COLLAPSE_REFRESHER)
 
 
 def test_default_covers_every_evidence_type():
@@ -39,7 +39,7 @@ def test_missing_evidence_type_rejected():
 
 def test_up_alpha_formal_exceeds_pedagogical_by_default():
     ua = ThetaInfer.default().up_alpha
-    assert ua.for_kind(PrereqKind.FORMAL) > ua.for_kind(PrereqKind.PEDAGOGICAL)
+    assert ua.formal > ua.pedagogical
 
 
 def test_roundtrip_json():

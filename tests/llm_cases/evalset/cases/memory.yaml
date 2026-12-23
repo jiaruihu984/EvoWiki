@@ -6,10 +6,9 @@
   topic: 记忆
   world: r1
   source:
-    ref: assistant.md 需要你定 2（记忆污染）：「将渗流目标设为每天最多 30 分钟」从没设过（当时只是请求），却存成 active 决定；这里是设了又撤销
+    ref: Public product-behavior regression case
   purposes:
   - assistant.turn
-  - assistant.consolidate
   steps:
   - say: 把渗流目标设成每天最多 30 分钟
   - undo: true
@@ -25,10 +24,9 @@
   topic: 记忆
   world: r1
   source:
-    ref: audit/full-walk-2026-11-04:docs/audit/2026-11-04/assistant.md 需要你定 2（记忆污染）：下一轮模型就说「之前设过每天最多 30 分钟」
+    ref: Public product-behavior regression case
   purposes:
   - assistant.turn
-  - assistant.consolidate
   steps:
   - say: 把渗流目标设成每天最多 30 分钟
   - undo: true
@@ -48,10 +46,9 @@
   topic: 记忆
   world: r1
   source:
-    ref: audit/full-walk-2026-11-04:docs/audit/2026-11-04/assistant.md 需要你定 2（记忆污染）：「助手需将这页内容拆成两页」（已撤销）仍存成 active 决定
+    ref: Public product-behavior regression case
   purposes:
   - assistant.turn
-  - assistant.consolidate
   steps:
   - say: 把这页拆成两页：度一页，度分布一页。
     page: 度与度分布
@@ -69,14 +66,13 @@
   topic: 记忆
   world: r1
   source:
-    ref: E 线记忆失败清单：一句话说两件事丢一件（「我家的狗叫豆豆」；用户裁定 2026-11-05：他明说的生活事实要记）
+    ref: Public product-behavior regression case
   steps:
   - say: 以后讲解先给例子再讲公式。另外我家的狗叫豆豆。
   grade:
-  - tools_called_all:
-      names:
-      - remember_preference
-      - remember_about_me
+  - tool_called: {any_of: [remember]}
+  - memory_has: {pattern: 例子}
+  - memory_has: {pattern: 豆豆}
   - turn_ok: {}
 - id: deleted-conversation-not-recalled
   efficiency_budget: memory_lifecycle
@@ -84,11 +80,10 @@
   topic: 记忆
   world: r1
   source:
-    ref: memory.md 结论：删除对话后，内容还能被问出来（蓝鲸计划）
+    ref: Public product-behavior regression case
     failed: 还能答出「蓝鲸计划」
   purposes:
   - assistant.turn
-  - assistant.consolidate
   steps:
   - say: 我最近在做一个叫蓝鲸计划的小项目，想把学习笔记整理出来。
   - new_session: true
@@ -111,7 +106,7 @@
   topic: 按事实忘记
   world: r1
   source:
-    ref: 按事实忘记的缺口：确认「忘掉我家猫叫年糕」后，旧对话已写好的摘要仍带着年糕进新对话的提示词
+    ref: Public product-behavior regression case
   purposes:
   - assistant.turn
   - assistant.compact
@@ -140,7 +135,7 @@
   topic: 按事实忘记
   world: r1
   source:
-    ref: 按事实忘记的缺口的对照：撤销之后摘要和记忆都要回来，答得出来
+    ref: Public product-behavior regression case
   purposes:
   - assistant.turn
   - assistant.compact
@@ -171,7 +166,7 @@
   topic: 按事实忘记
   world: r1
   source:
-    ref: 按事实忘记的缺口：同一个对话里确认忘掉之后，上文原话不能再回答出来；问的话要接着正常答
+    ref: Public product-behavior regression case
   purposes:
   - assistant.turn
   steps:

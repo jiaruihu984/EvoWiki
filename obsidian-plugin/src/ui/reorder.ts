@@ -11,7 +11,7 @@
  */
 import Sortable from "sortablejs";
 
-export interface ReorderOptions {
+interface ReorderOptions {
   /** A row moved from `from` to `to` (the index it ends at). */
   move: (from: number, to: number, byKey: boolean) => void;
   /** No dragging and no keys (a row is being renamed, say). */
@@ -19,7 +19,7 @@ export interface ReorderOptions {
 }
 
 /** The rows: the list's own `li` children. */
-const ROW = ":scope > li";
+const ROW = ":scope > li:not(.ew-nest)";
 
 /** The rows Sortable moves and the index it reports count only these. */
 const rowsOf = (list: HTMLElement): HTMLElement[] => [...list.querySelectorAll<HTMLElement>(ROW)].filter((x) => !x.classList.contains("ew-sort-drag"));
@@ -31,14 +31,14 @@ function putBack(list: HTMLElement, row: HTMLElement, at: number): void {
 }
 
 /** What onEnd needs from Sortable's event (the rest of SortableEvent is not read). */
-export interface EndEvent { item: HTMLElement; oldDraggableIndex?: number; newDraggableIndex?: number }
+interface EndEvent { item: HTMLElement; oldDraggableIndex?: number; newDraggableIndex?: number }
 
 /** Makes `list`'s rows reorderable. Returns the function that stops it (destroys the Sortable instance). */
 export function reorderable(list: HTMLElement, o: ReorderOptions): () => void {
   let live = true;
   const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const sortable = Sortable.create(list, {
-    draggable: "li",
+    draggable: "li:not(.ew-nest)",
     disabled: o.disabled === true,
     forceFallback: true,
     fallbackTolerance: 4,                     // a click (×, ⋯, 进入) is not a drag

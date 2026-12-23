@@ -1,5 +1,5 @@
 /**
- * 用资料改这一页 in the page (UI principles 2026-10-21 §三): the character diff, where the marks go in a real wiki note, the
+ * 用资料改这一页 in the page (UI principles §三): the character diff, where the marks go in a real wiki note, the
  * Reading-view and Live-Preview overlay, the sticky bar's 确认替换 / 取消, the top line's 撤销 and the 活动记录 row. The note
  * file is never written before 确认替换; after it, the note sync writes the page the server now has.
  */
@@ -16,6 +16,7 @@ import { REVISE_COPY } from "./copy";
 import { ApiError, OfflineError } from "../../api/errors";
 import { DraftDecisions } from "./decisions";
 import { paraDiff, paragraphs, revisePlan, wordDiff } from "./model";
+import { noteBlock } from "../note/format";
 import { applyHeader } from "../note-page/header";
 import { createHeadingParts, headingView } from "../section-menu";
 import { renderedPart } from "./marks";
@@ -145,7 +146,7 @@ function draftRow(h: Harness, over: Partial<ActionOut> = {}, rv: Partial<ReviseO
   const old = paragraphs(sec.body);
   const nb = [NEW_LINE, ...old.slice(1), `⟦和资料不同：${NOTE}⟧`].join("\n\n");
   return {
-    content_hash: "v1", action_id: "rv1", kind: "page_revise", scope: "page_body", level: "ask", status: "proposed", source: "assistant",
+    draft_hash: "v1", content_hash: "v1", action_id: "rv1", kind: "page_revise", scope: "page_body", level: "ask", status: "proposed", source: "assistant",
     summary: `按资料改「${page.title}」`, why: "", content: {}, page_id: page.page_id, detail: "", created_at: "2026-10-21T08:00:00Z",
     decided_at: null, expires_at: null, can_undo: false, diff: [], confirm: true, cost_usd: null, made: [], section_id: null,
     revise: { state: "ready", page_id: page.page_id, run_id: "run1", detail: "", sources: [{ source_id: "src1", title: "线性代数讲义.pdf", deleted: false }],
@@ -394,12 +395,52 @@ describe("在页面中查看 (the chat's card, 今天's 去确认)", () => {
   });
 });
 
+describe("在页面中查看 names its draft (openRevise(pageId, actionId))", () => {
+  /** A draft of its own for section `sec` (draftRow builds for the first eligible one). */
+  const draftFor = (h: Harness, id: string, sec: SectionOut): ActionOut => {
+    const row = draftRow(h, { action_id: id });
+    return { ...row, revise: { ...row.revise!, sections: [{ ...row.revise!.sections[0]!, section_id: sec.id, heading: sec.heading, old_heading: sec.heading, old_body: sec.body, new_body: `${NEW_LINE}\n\n${sec.body}` }] } };
+  };
+  async function twoDrafts() {
+    const h = await harness();
+    const { page } = target(h);
+    const secs = page.sections.filter((x) => x.body.trim() !== "" && h.text().includes(`\n## ${x.heading}\n`));   // the ones the note shows under a heading
+    expect(secs.length).toBeGreaterThanOrEqual(2);
+    h.api.putBotAction(draftFor(h, "rvA", secs[0]!));
+    h.api.putBotAction(draftFor(h, "rvB", secs[1]!));
+    await h.c.botLedgerChanged();
+    return { h, page, secs };
+  }
+  const jumpedTo = (h: Harness): number => h.locators[h.locators.length - 1]!(h.text()) ?? -2;
+  const headingLine = (h: Harness, sec: SectionOut): number => h.text().split("\n").indexOf(`## ${sec.heading}`);
+
+  it("opens the section of the draft named by the card, not of the first or newest one", async () => {
+    const { h, page, secs } = await twoDrafts();
+    await h.c.openRevise(page.page_id, "rvB");
+    expect(jumpedTo(h)).toBe(headingLine(h, secs[1]!));
+    await h.c.openRevise(page.page_id, "rvA");
+    expect(jumpedTo(h)).toBe(headingLine(h, secs[0]!));
+    expect(headingLine(h, secs[0]!)).not.toBe(headingLine(h, secs[1]!));
+  });
+  it("a card whose draft is no longer waiting falls back to the page's pending draft; with no id it is the first pending one", async () => {
+    const { h, page, secs } = await twoDrafts();
+    const pending = pendingRevise(h.c.state, page.page_id)!.action_id;
+    const section = pending === "rvA" ? secs[0]! : secs[1]!;
+    await h.c.openRevise(page.page_id, "gone");
+    expect(jumpedTo(h)).toBe(headingLine(h, section));
+    await h.c.openRevise(page.page_id);
+    expect(jumpedTo(h)).toBe(headingLine(h, section));
+  });
+});
+
 describe("fix round 1", () => {
   it("确认替换 whose note write fails: the page waits in 待同步 and a notice says 本页笔记更新失败 with 重试 (fail closed)", async () => {
     const h = await withDraft();
     const { page, sec } = target(h);
     const swapped: PageOut = { ...page, sections: page.sections.map((x) => (x.id === sec.id ? { ...x, body: NEW_LINE } : x)) };
-    const peek = vi.spyOn(h.api, "getPage").mockImplementation(() => Promise.reject(new Error("down")));
+    const real = h.api.getPage.bind(h.api);
+    // the hand-edit check before the decision reads the page; the note refresh after it is the read that fails
+    const peek = vi.spyOn(h.api, "getPage").mockImplementationOnce(real).mockImplementation(() => Promise.reject(new Error("down")));
     await h.c.reviseDecide("rv1", "approve");
     expect(h.text()).not.toContain(NEW_LINE);
     const n = h.actionNotices[h.actionNotices.length - 1]!;
@@ -453,7 +494,8 @@ describe("fix round 1", () => {
     const plain = revisePlan(h.c.state, pid, h.text())!;
     expect(plain.pieces.map((x) => x.at.kind)).toEqual(["after"]);
     // the last kept paragraph was edited by hand in the note: its place is not known → the whole section in marked text
-    const edited = h.text().replace(old[old.length - 1]!, "完全不同的一段内容，和原来的说法没有一点关系。");
+    // (as the note shows it: an interactive there is the note writer's evoui form)
+    const edited = h.text().replace(noteBlock(old[old.length - 1]!), "完全不同的一段内容，和原来的说法没有一点关系。");
     const plan = revisePlan(h.c.state, pid, edited)!;
     expect(plan.pieces).toHaveLength(1);
     const p = plan.pieces[0]!;
@@ -494,7 +536,7 @@ describe("fix round 1", () => {
   });
 });
 
-describe("live check 2026-10-21 fixes", () => {
+describe("live check fixes", () => {
   const S1_NEW = "身高用厘米、体重用千克，两列数字不能直接比较。**标准化**把每个数换成“离均值几个标准差”〔线性代数讲义.pdf p.3｜3〕，不同量纲就落到同一把尺子上。";
 
   async function openingDraft(source: ActionOut["source"] = "bot") {
@@ -560,7 +602,7 @@ describe("live check 2026-10-21 fixes", () => {
     expect(math.querySelector("del .math")!.textContent).toBe("x=1");
     expect(math.querySelector("ins .math")!.textContent).toBe("x=2");
     const code = await one("```\nA = [[2, 1],\n     [1, 2]]\n```", "```\nA = [[1, 2],\n     [2, 1]]\n```");
-    // a code block is marked inside, like text (follow-up 2026-10-22): one block, its dropped / added characters marked
+    // a code block is marked inside, like text (follow-up): one block, its dropped / added characters marked
     expect(code.querySelector(".ew-delblk, .ew-insblk")).toBeNull();
     expect(code.querySelectorAll("pre")).toHaveLength(1);
     const side = (drop: string): string => [...code.querySelector("pre code")!.childNodes].map((n) => (n as Element).tagName === drop ? "" : n.textContent).join("");
@@ -632,7 +674,7 @@ describe("live check 2026-10-21 fixes", () => {
   });
 });
 
-describe("follow-up 2026-10-22: blocks that differ only in whitespace", () => {
+describe("follow-up: blocks that differ only in whitespace", () => {
   const F = "```";
   const one = async (a: string | null, b: string | null): Promise<HTMLElement> => {
     const box = renderedPart(a, b, render);

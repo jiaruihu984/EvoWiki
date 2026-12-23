@@ -1,8 +1,8 @@
-"""Page updates when K moves (plan rev 3 Phase 1 「局部修改」 + rev 3.1 Phase 3 page layer), with no
+"""Page updates when K moves (「局部修改」 + page layer), with no
 model call of their own. Deterministic conflict check: a one-line section now holds a shaky / gap
 cell; an assumed cell is no longer known; a shaky / gap cell is covered nowhere. The conflicts are
 recorded on the page (`Page.unresolved_conflicts` / `conflicts`) and nothing is rewritten: an answer,
-right or wrong, never changes the text he reads without his word (user rulings 2026-11-04; the
+right or wrong, never changes the text he reads without his word (the
 assistant offers to re-explain and he confirms the proposal). A conflict stays in the banner:
 「按当前状态重新组织」 is a writer reorganize.
 
@@ -292,27 +292,29 @@ def _bring_up_to_date(spec: PageSpec, page: Page, k: KView, *, skip: str | None,
     """Fold / unfold and a new K snapshot (0 calls); the conflicts are recorded on the page; with
     `declared_too` their `writer_sections` are returned (unfolded: the writer rewrites them; their
     old text stays until then). The `skip` section (the user just asked to deepen / rephrase it) keeps its fold state in
-    this pass; it is not locked, so a later pass without `skip` folds it normally. With no
-    conflicts the recorded ones are cleared, unless `skip` is set (the skipped section may hide
-    them)."""
+    this pass; it is not locked, so a later pass without `skip` folds it normally. The page's
+    persisted `unresolved_conflicts` / `conflicts` always reflect the full conflict check against
+    the latest K (`skip=None`), so skipping a section never hides or drops still-unresolved
+    conflicts while genuinely resolved conflicts are cleared."""
     fold = fold_pass(page.outline, page.states, k)
     if skip is not None and skip in fold.states:
         fold = FoldResult(states={**fold.states, skip: page.state(skip)},
                           folded=tuple(x for x in fold.folded if x != skip),
                           unfolded=tuple(x for x in fold.unfolded if x != skip))
     page = page.model_copy(update={"states": fold.states, "snapshot": k_snapshot(spec, k)})
-    conflicts = find_conflicts(spec, page.outline, page.states,
-                               _conflict_bands(spec, k, declared_too=declared_too), skip=skip)
-    if not conflicts:
-        if skip is None:
-            page = page.model_copy(update={"unresolved_conflicts": (), "conflicts": ()})
+    bands = _conflict_bands(spec, k, declared_too=declared_too)
+    conflicts = find_conflicts(spec, page.outline, page.states, bands, skip=skip)
+    recorded = conflicts if skip is None else find_conflicts(
+        spec, page.outline, page.states, bands, skip=None)
+    if not recorded:
+        page = page.model_copy(update={"unresolved_conflicts": (), "conflicts": ()})
         return page, fold, conflicts, ()
     to_write = writer_sections(page.outline, page.states, conflicts) if declared_too else ()
     states = {**page.states, **{sid: page.state(sid).model_copy(update={"folded": False})
                                 for sid in to_write}}
     return (page.model_copy(update={"states": states,
-                                    "unresolved_conflicts": tuple(c.message for c in conflicts),
-                                    "conflicts": conflict_refs(conflicts)}),
+                                    "unresolved_conflicts": tuple(c.message for c in recorded),
+                                    "conflicts": conflict_refs(recorded)}),
             fold, conflicts, to_write)
 
 

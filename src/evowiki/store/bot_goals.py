@@ -1,4 +1,4 @@
-"""Weekly goal reviews, parked goals and reading time (migration 0054, B5 spec §1 / §1.6). Plain
+"""Weekly goal reviews, parked goals and reading time (migration 0054). Plain
 functions over a connection; the caller owns the transaction."""
 
 from collections.abc import Iterable, Sequence

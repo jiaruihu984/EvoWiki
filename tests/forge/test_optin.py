@@ -4,10 +4,10 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from evowiki.content.models import Lang
 from evowiki.forge import optin, registry, undo
 from evowiki.forge.models import ForgeForbidden, ForgeNotFound, ToolExample, ToolRequest
 from evowiki.forge.registry import view
+from evowiki.schema import Lang
 from evowiki.store import forge as store
 from evowiki.store.users import UserRow, create_user
 from tests.forge.fakes import InProcessSandbox

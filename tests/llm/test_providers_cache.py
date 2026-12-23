@@ -5,18 +5,14 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from evowiki.llm import providers
 from evowiki.llm.chat import ChatMessage, ChatRequest, ChatTurn, ToolCall, ToolDef, chat_input_hash
 from evowiki.llm.gateway import ProviderOutputError
 from evowiki.llm.models import ModelRef, ProviderResponse
 from evowiki.llm.prices import Price, PriceTable
-from evowiki.llm.providers import (
-    AnthropicProvider,
-    ProviderEmptyOutputError,
-    ProviderRefusalError,
-    anthropic_cost,
-    anthropic_messages,
-)
+from evowiki.llm.providers import registry
+from evowiki.llm.providers.anthropic import AnthropicProvider, anthropic_messages
+from evowiki.llm.providers.base import ProviderEmptyOutputError, ProviderRefusalError
+from evowiki.llm.providers.registry import anthropic_cost
 
 MARK = {"type": "ephemeral"}                    # 5 minutes: the moving tail
 MARK_1H = {"type": "ephemeral", "ttl": "1h"}    # the prefixes shared across requests
@@ -150,7 +146,7 @@ def _strip(kw):
 
 def _old_kwargs(req):
     """Exactly what chat() sent before prompt caching."""
-    out = {"model": "claude-sonnet-5-5", "max_tokens": 16000, "system": req.system,
+    out = {"model": "claude-sonnet-5-5", "max_tokens": 16000, "timeout": 60.0, "system": req.system,
            "messages": anthropic_messages(req), "output_config": {"effort": "medium"},
            "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
     if req.tools:
@@ -262,7 +258,7 @@ def test_cost_includes_cache_tokens():
 def test_cost_without_cache_rates_charges_the_input_rate(monkeypatch):
     # anthropic_cost is the PriceTable (llm/prices.toml): a model with no cache rates charges
     # cache tokens at the input rate
-    monkeypatch.setattr(providers, "_default_prices",
+    monkeypatch.setattr(registry, "_default_prices",
                         lambda: PriceTable({"anthropic:m-x": Price(3.0, 9.0)}))
     assert anthropic_cost("m-x", 10, 20, 30, 40) == pytest.approx(
         (10 * 3.0 + 20 * 9.0 + 30 * 3.0 + 40 * 3.0) / 1e6)
@@ -315,7 +311,7 @@ def test_complete_marks_only_a_stable_cacheable_system_and_its_cost_counts_cache
         assert _complete(purpose, LONG)[0]["system"][0]["cache_control"] == MARK_1H
     assert _complete("goals.intake", "SYS")[0]["system"] == "SYS"       # too short to cache
     assert _complete("goals.intakex", LONG)[0]["system"] == LONG        # not a prefix
-    assert _complete("deep.plan", LONG)[0]["system"] == LONG            # gone (stage 4): not stable
+    assert _complete("deep.plan", LONG)[0]["system"] == LONG            # gone: not stable
 
 
 def _usage_1h(write=10000, write_1h=6000):
@@ -436,7 +432,7 @@ def test_deep_write_shares_tools_system_and_stable_block_across_pages_and_turns(
 
 def test_a_truncated_write_retry_keeps_the_system_and_appends_the_note(tmp_path):
     from evowiki.deep.agent import TRUNCATED_NOTE
-    from evowiki.llm.providers import ProviderEmptyOutputError
+    from evowiki.llm.providers.base import ProviderEmptyOutputError
     from tests.deep.test_writer import write_all
 
     def script(i):
@@ -460,7 +456,7 @@ def test_a_truncated_write_retry_keeps_the_system_and_appends_the_note(tmp_path)
 
 def test_assistant_turns_share_one_system_prompt(tmp_path):
     from evowiki.assistant.contracts import MessageIn
-    from evowiki.assistant.loop import run_turn
+    from evowiki.assistant.loop.runner import run_turn
     from evowiki.conversation.contracts import Selection
     from tests.assistant.fakes import INFO
     from tests.assistant.test_loop import setup
@@ -474,9 +470,9 @@ def test_assistant_turns_share_one_system_prompt(tmp_path):
     assert k1["tools"] == k2["tools"]
     system = k1["system"][0]["text"]
     assert "QONE" not in system and "用均值和标准差做单位" not in system
-    # the history holds the plain question (and its quote), not the earlier context pack
-    first = k2["messages"][0]["content"]
-    assert "用均值和标准差做单位" in first[0]["text"] and first[1]["text"] == "QONE"
+    # the first turn stays exactly as it was sent, so the cached prefix still matches
+    texts = [[c["text"] for c in k["messages"][0]["content"]] for k in (k1, k2)]
+    assert texts[0] == texts[1] and "用均值和标准差做单位" in "".join(texts[0])
     assert k2["messages"][-1]["content"][-1]["text"].endswith("他问：\nQTWO")
     assert all(_ttl_order_ok(k) for k in (k1, k2))
 

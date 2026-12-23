@@ -4,20 +4,28 @@
  */
 import { ApiError } from "../../api/errors";
 import { WIKI_COPY } from "../copy";
-import { confirmErrorText, errorText, followupErrorText, reviewNote } from "../format";
+import { CONFIRM_ANSWERED, confirmErrorText, errorText, followupErrorText, reviewNote } from "../format";
 import { followupKey, clip as clipQuote } from "../followup";
 import type {
   ChangeOut, ReviewTargetOut, CheckFollowupOut, ConfirmAnswerOut, FollowupChoice, FollowupTarget, Grade, ReviewGradeIn, ReviewGradeOut,
   ReviewItemOut, ReviewTodayOut,
 } from "../schema";
+import type { ReviewResult } from "../state";
 import { confirmKey, currentEntry, reviewEntries } from "../review-entries";
 import { REVIEW, ok, bad, changeMarks } from "./helpers";
 import type { WikiCore } from "./core";
+import type { PageRoundMemo } from "./deps";
 import type { Notes } from "./notes";
 import type { Reads } from "./reads";
+import { localDayKey } from "../../ui/dates";
+
+const sameMemo = (a: PageRoundMemo | null, b: PageRoundMemo | null): boolean =>
+  a !== null && b !== null && a.pageId === b.pageId && a.day === b.day
+  && a.answered.length === b.answered.length
+  && a.answered.every((id, idx) => b.answered[idx] === id);
 
 /** The Bot's completion card and the page opener (the facade wires them). */
-export interface ReviewHooks {
+interface ReviewHooks {
   botReviewFinished(n: number, ok: number): void;
   closeCelebrate(): void;
   openWikiPage(pageId: string): Promise<void>;
@@ -28,36 +36,70 @@ export class Review {
   constructor(private readonly core: WikiCore, private readonly notes: Notes, private readonly reads: Reads, private readonly h: ReviewHooks) {}
 
   /** 看答案: local only (uncovers the cue; the three self-grades come with it). */
-  revealCue(cell: string): void {
+  revealCue(key: string): void {
     if (this.core.disposed) return;
     const r = this.core.state.review;
-    if (r.revealed.includes(cell)) return;
-    this.core.setReview({ revealed: [...r.revealed, cell] });
+    if (r.revealed.includes(key)) return;
+    this.core.setReview({ revealed: [...r.revealed, key] });
   }
 
   /**
    * 想起来了 / 有点模糊 / 没想起来 (a 回想 item whose cue was uncovered, not answered yet): one POST grade; the result on
    * the item, done_today + 1; then P5 refresh.
    */
-  async gradeReview(cell: string, grade: Grade): Promise<void> {
-    const item = this.reviewItem(cell, "cue");
-    if (item === null || (item.answer !== "" && !this.core.state.review.revealed.includes(cell))) return;
-    await this.sendReview(item, { cell, cells: item.cells, grade, page_id: item.page_id, section_id: item.section_id, artifact_id: item.artifact_id }, null);
+  async gradeReview(key: string, grade: Grade): Promise<void> {
+    const item = this.reviewItem(key, "cue");
+    if (item === null || (item.answer !== "" && !this.core.state.review.revealed.includes(key))) return;
+    await this.sendReview(item, { cell: item.cell, cells: item.cells, grade, page_id: item.page_id, section_id: item.section_id, artifact_id: item.artifact_id }, null);
   }
 
   /** 确认题 in the review list (not answered yet): one POST {choice}; the verdict on the item; then P5 refresh. */
-  async answerReview(cell: string, choice: number): Promise<void> {
-    const item = this.reviewItem(cell, "check");
+  async answerReview(key: string, choice: number): Promise<void> {
+    const item = this.reviewItem(key, "check");
     if (item === null) return;
-    await this.sendReview(item, { cell, choice, page_id: item.page_id, section_id: item.section_id, artifact_id: item.artifact_id }, choice);
+    await this.sendReview(item, { cell: item.cell, choice, page_id: item.page_id, section_id: item.section_id, artifact_id: item.artifact_id }, choice);
   }
 
-  /** 下一张 / 完成: move past an answered card (local; the next unanswered card shows). `cell` is the card's key (a confirmation question's is confirmKey). */
-  nextReview(cell: string): void {
+  /** 下一张 / 完成: move past an answered card (local; the next unanswered card shows). `key`: ReviewEntry.key. */
+  nextReview(key: string): void {
     const r = this.core.state.review;
-    const done = cell.startsWith("confirm:") ? r.confirmResults[cell.slice("confirm:".length)] !== undefined : r.results[cell] !== undefined;
-    if (this.core.disposed || !done || r.seen.includes(cell)) return;
-    this.core.setReview({ seen: [...r.seen, cell] });
+    const done = key.startsWith("confirm:") ? r.confirmResults[key.slice("confirm:".length)] !== undefined : r.results[key] !== undefined;
+    if (this.core.disposed || !done || r.seen.includes(key)) return;
+    this.core.setReview({ seen: [...r.seen, key] });
+    this.endIfDone();
+    if (this.fromAnotherDay()) void this.newDay();
+  }
+
+  /** The review under way shows the list of a day that is over (a page's round is no day's list). */
+  private fromAnotherDay(): boolean {
+    const r = this.core.state.review;
+    return r.active && r.pageRound === null && this.reads.reviewDay !== localDayKey(new Date());
+  }
+
+  /** The view was left open into a new day: today's cards take the place of the old ones, unless he is on a card now. */
+  async renewIfNewDay(): Promise<void> {
+    const entry = currentEntry(this.core.state);
+    if (!this.fromAnotherDay() || (entry !== null && this.touched(entry.key))) return;
+    await this.newDay();
+  }
+
+  private touched(key: string): boolean {
+    const r = this.core.state.review;
+    return r.revealed.includes(key) || r.results[key] !== undefined
+      || (key.startsWith("confirm:") && r.confirmResults[key.slice("confirm:".length)] !== undefined);
+  }
+
+  /** The round goes on with today's list. A failed read keeps the cards shown (the next card, or the next re-read, tries again). */
+  private async newDay(): Promise<void> {
+    const seq = ++this.reads.reviewSeq;
+    let t: ReviewTodayOut;
+    try { t = await this.core.call(() => this.core.deps.api.reviewToday()); } catch { return; }
+    if (this.core.disposed || seq !== this.reads.reviewSeq || this.core.state.busy || !this.fromAnotherDay()) return;
+    const entry = currentEntry(this.core.state);
+    if (entry !== null && this.touched(entry.key)) return;      // he went on meanwhile: after this card
+    this.reads.reviewDay = localDayKey(new Date());
+    for (const k of Object.keys(this.core.state.followups)) if (k.startsWith("card:")) this.core.clearFollowup(k);
+    this.core.setReview({ today: { kind: "ready", value: t }, revealed: [], results: {}, confirmResults: {}, seen: [], roundBase: [], barAt: null, note: null });
     this.endIfDone();
   }
 
@@ -73,31 +115,76 @@ export class Review {
 
   /** 「考考我这页」: the page's cards, due or not, as the round; graded as any card. A failed read says so in the chat's card. */
   async startPageRound(pageId: string, answered: readonly string[] = []): Promise<void> {
+    if (this.core.disposed || this.core.deps.sameIdentity?.() === false) return;
     const seq = ++this.reads.reviewSeq;
     let t: ReviewTodayOut;
     try {
       t = await this.core.call(() => this.core.deps.api.reviewPage(pageId));
     } catch (e) {
-      if (!this.core.disposed && seq === this.reads.reviewSeq) this.core.setReview({ today: { kind: "error", message: errorText(e) } });
+      if (this.core.disposed || this.core.deps.sameIdentity?.() === false) return;
+      if (e instanceof ApiError && e.status === 404) {
+        const cur = this.core.deps.pageRoundMemo?.load() ?? null;
+        if (cur !== null && cur.pageId === pageId) this.core.deps.pageRoundMemo?.save(null);
+      }
+      if (seq === this.reads.reviewSeq) this.core.setReview({ today: { kind: "error", message: errorText(e) } });
       return;
     }
-    if (this.core.disposed || seq !== this.reads.reviewSeq) return;
+    if (this.core.disposed || this.core.deps.sameIdentity?.() === false || seq !== this.reads.reviewSeq) return;
     t = { ...t, items: t.items.filter((i) => !answered.includes(i.card_id)) };
-    this.core.deps.pageRoundMemo?.save(t.items.length > 0 ? { pageId, answered: [...answered] } : null);
+    // No grade or next-card action will run to leave an empty page round.
+    if (t.items.length === 0) {
+      await this.reloadReview();
+      return;
+    }
+    this.core.deps.pageRoundMemo?.save({ pageId, answered: [...answered], day: localDayKey(new Date()) });
     for (const k of Object.keys(this.core.state.followups)) if (k.startsWith("card:")) this.core.clearFollowup(k);
     this.h.closeCelebrate();
-    this.core.setReview({ today: { kind: "ready", value: t }, revealed: [], results: {}, confirmResults: {}, seen: [], removed: [],
-      active: t.items.length > 0, finished: false, roundDone: false, roundBase: [], barAt: null, note: null, pageRound: pageId, pageRoundBase: t.page_round_today, pageRoundDone: null });
+    this.core.setReview({ today: { kind: "ready", value: t }, revealed: [], results: {}, confirmResults: {}, seen: [],
+      active: true, finished: false, roundDone: false, roundBase: [], barAt: null, note: null, pageRound: pageId, pageRoundBase: t.page_round_today, pageRoundDone: null });
   }
 
   /** The round a reload cut off goes on, without the cards already answered. */
   async resumePageRound(): Promise<void> {
+    if (this.core.disposed || this.core.deps.sameIdentity?.() === false) return;
+    if (this.core.state.review.active || this.core.state.review.pageRound !== null) return;
     const m = this.core.deps.pageRoundMemo?.load() ?? null;
     if (m === null) return;
-    // the start's own read of today's list may overtake this one (`reviewSeq`): then read again
-    for (let i = 0; i < 3 && this.core.state.review.pageRound === null && this.core.deps.pageRoundMemo?.load() !== null; i++) {
-      await this.startPageRound(m.pageId, m.answered);
+    if (m.day !== localDayKey(new Date())) { this.core.deps.pageRoundMemo?.save(null); return; }   // begun on another day (init has read today's list)
+    const snap: PageRoundMemo = { pageId: m.pageId, answered: [...m.answered], day: m.day };
+    const seq = ++this.reads.reviewSeq;
+    let t: ReviewTodayOut;
+    try {
+      t = await this.core.call(() => this.core.deps.api.reviewPage(snap.pageId));
+    } catch (e) {
+      if (this.core.disposed || this.core.deps.sameIdentity?.() === false) return;
+      if (e instanceof ApiError && e.status === 404) {
+        if (sameMemo(this.core.deps.pageRoundMemo?.load() ?? null, snap)) {
+          this.core.deps.pageRoundMemo?.save(null);
+        }
+        if (seq === this.reads.reviewSeq && this.core.state.review.today.kind !== "ready"
+            && !this.core.state.review.active && this.core.state.review.pageRound === null
+            && typeof this.reads.loadReview === "function") {
+          await this.reads.loadReview(null);
+        }
+      }
+      return;
     }
+    if (this.core.disposed || this.core.deps.sameIdentity?.() === false) return;
+    if (seq !== this.reads.reviewSeq || this.core.state.review.active || this.core.state.review.pageRound !== null) return;
+    if (!sameMemo(this.core.deps.pageRoundMemo?.load() ?? null, snap)) return;
+    t = { ...t, items: t.items.filter((i) => !snap.answered.includes(i.card_id)) };
+    if (t.items.length === 0) {
+      this.core.deps.pageRoundMemo?.save(null);
+      if (this.core.state.review.today.kind !== "ready" && typeof this.reads.loadReview === "function") {
+        await this.reads.loadReview(null);
+      }
+      return;
+    }
+    this.core.deps.pageRoundMemo?.save({ ...snap, answered: [...snap.answered] });
+    for (const k of Object.keys(this.core.state.followups ?? {})) if (k.startsWith("card:")) this.core.clearFollowup(k);
+    this.h.closeCelebrate?.();
+    this.core.setReview({ today: { kind: "ready", value: t }, revealed: [], results: {}, confirmResults: {}, seen: [],
+      active: true, finished: false, roundDone: false, roundBase: [], barAt: null, note: null, pageRound: snap.pageId, pageRoundBase: t.page_round_today, pageRoundDone: null });
   }
 
   /** A page's round is over or ended: today's list again, nothing of the round left on it. */
@@ -105,7 +192,7 @@ export class Review {
     if (this.core.disposed || this.core.state.review.pageRound === null) return;
     this.core.deps.pageRoundMemo?.save(null);
     const base = this.core.state.review.pageRoundBase;
-    this.core.setReview({ pageRound: null, revealed: [], results: {}, confirmResults: {}, seen: [], removed: [], barAt: null, note: null });
+    this.core.setReview({ pageRound: null, revealed: [], results: {}, confirmResults: {}, seen: [], barAt: null, note: null });
     void this.reads.loadReview(null).then(() => {
       const t = this.core.state.review.today;
       if (this.core.disposed || t.kind !== "ready") return;
@@ -115,7 +202,7 @@ export class Review {
   }
 
   /**
-   * 先不复习了: back to 下一步 with every undone card kept (R4.2: nothing is recorded, 每天最多 is not touched). A card
+   * 先不复习了: back to 下一步 with every undone card kept (nothing is recorded, 每天最多 is not touched). A card
    * answered but not yet moved past counts as done.
    */
   pauseReview(): void {
@@ -167,10 +254,10 @@ export class Review {
   // ---- 反馈 on a review card: the assistant fixes the card (its fix_card tool) ----
 
   /** 反馈 (app.js reviewCard): 助手 opens (a new conversation if this one has questions) with the card quoted; nothing is sent. */
-  askAboutCard(cell: string): void {
+  askAboutCard(key: string): void {
     const r = this.core.state.review;
     if (this.core.disposed || r.today.kind !== "ready") return;
-    const item = r.today.value.items.find((i) => i.cell === cell);
+    const item = r.today.value.items.find((i) => i.card_id === key);
     if (item === undefined) return;
     const question = item.mode === "check" ? item.check?.stem ?? "" : item.cue;
     this.core.deps.askAssistant?.(item.page_id, item.page_title, { text: WIKI_COPY.cardQuote(question), heading: item.heading, kind: "wrong_answer" });
@@ -182,7 +269,7 @@ export class Review {
   async reloadReview(): Promise<void> {
     if (this.core.disposed || this.core.state.busy) return;
     this.core.deps.pageRoundMemo?.save(null);
-    this.core.setReview({ revealed: [], results: {}, confirmResults: {}, seen: [], removed: [], active: false, finished: false, note: null, pageRound: null, pageRoundDone: null });
+    this.core.setReview({ revealed: [], results: {}, confirmResults: {}, seen: [], active: false, finished: false, note: null, pageRound: null, pageRoundDone: null });
     await this.reads.loadReview(null);
   }
 
@@ -206,15 +293,16 @@ export class Review {
     if (t.items.length + t.confirms.length === 0) { this.core.setReview({ today: { kind: "ready", value: { ...t, due: 0 } } }); return; }
     for (const k of Object.keys(this.core.state.followups)) if (k.startsWith("card:")) this.core.clearFollowup(k);
     this.h.closeCelebrate();
-    this.core.setReview({ today: { kind: "ready", value: t }, revealed: [], results: {}, confirmResults: {}, seen: [], removed: [],
+    this.reads.reviewDay = localDayKey(new Date());
+    this.core.setReview({ today: { kind: "ready", value: t }, revealed: [], results: {}, confirmResults: {}, seen: [],
       active: true, finished: false, roundDone: false, roundBase: [], barAt: null, note: null, pageRoundDone: null });
   }
 
-  /** Today's item for `cell` in `mode`, not answered yet; null otherwise (and while a write is in flight). */
-  private reviewItem(cell: string, mode: ReviewItemOut["mode"]): ReviewItemOut | null {
+  /** Today's item with card id `key` in `mode`, not answered yet; null otherwise (and while a write is in flight). */
+  private reviewItem(key: string, mode: ReviewItemOut["mode"]): ReviewItemOut | null {
     const r = this.core.state.review;
-    if (this.core.disposed || this.core.state.busy || r.today.kind !== "ready" || r.results[cell] !== undefined) return null;
-    return r.today.value.items.find((i) => i.cell === cell && i.mode === mode) ?? null;
+    if (this.core.disposed || this.core.state.busy || r.today.kind !== "ready" || r.results[key] !== undefined) return null;
+    return r.today.value.items.find((i) => i.card_id === key && i.mode === mode) ?? null;
   }
 
   /**
@@ -230,12 +318,26 @@ export class Review {
     let out: ReviewGradeOut;
     try {
       out = await this.core.call(() => this.core.deps.api.gradeReview(inPageRound ? { ...body, page_round: true } : body));
-    } catch (e) { this.core.areaFailed("review", e); return; }
+    } catch (e) {
+      // Another view can complete this card after the round was fetched.
+      const completed = e instanceof ApiError && e.status === 409 && e.code === "review_already_right";
+      if (!this.core.disposed && e instanceof ApiError && (completed || e.status === 404 || e.status === 422)) {
+        const note = completed ? ok(WIKI_COPY.reviewAlreadyRight) : bad(WIKI_COPY.reviewCardGone);
+        const r = this.core.state.review;
+        const closed: ReviewResult = { band: { cell: item.cell, from: "none", to: "none" }, grade: null, correct: null, correctIndex: null, choice: null, line: note, closed: true };
+        this.core.setReview({ results: { ...r.results, [item.card_id]: closed }, note });
+        this.core.set({ busy: null });
+        return;
+      }
+      this.core.areaFailed("review", e); return;
+    }
     if (this.core.disposed) return;
-    if (inPageRound) {
+    if (inPageRound && this.core.deps.sameIdentity?.() !== false) {
       const memo = this.core.deps.pageRoundMemo;
       const m = memo?.load() ?? null;
-      if (m !== null) memo?.save({ ...m, answered: [...m.answered, item.card_id] });
+      if (m !== null && m.pageId === this.core.state.review.pageRound) {
+        memo?.save({ ...m, answered: [...m.answered, item.card_id] });
+      }
     }
     const changed = this.notes.noteChange(out.change);
     const onShown = ctx !== null && out.page_id === ctx.pageId;
@@ -253,7 +355,7 @@ export class Review {
     const result = { band: out.band, grade, correct: out.correct, correctIndex: out.correct_index, choice, line: ok(text), misconception: out.misconception };
     // In the in-place review every answered card stays on screen with its result line (app.js reviewCard: the result,
     // the follow-ups after a wrong check answer, then 下一张 / 完成); 下一张 moves on.
-    this.core.setReview({ today, results: { ...r.results, [item.cell]: result }, fresh: { key: item.cell, at: Date.now() }, note: r.active ? result.line : this.core.state.review.note });
+    this.core.setReview({ today, results: { ...r.results, [item.card_id]: result }, fresh: { key: item.card_id, at: Date.now() }, note: r.active ? result.line : this.core.state.review.note });
     await this.reads.refresh(ctx, changed && onShown, REVIEW);
   }
 
@@ -277,12 +379,12 @@ export class Review {
       out = await this.core.call(() => this.core.deps.api.followup(target.pageId, target.sid, { choice, artifact_id: target.artifactId, ...(ref !== undefined && ref !== "" ? { answer_ref: ref } : {}) }));
     } catch (e) {
       if (this.core.disposed) return;
-      if (e instanceof ApiError && e.status === 409 && e.code === "followup_already") { this.core.setFollowup(key, { kind: "done", choice, note: "" }); return; }
+      if (e instanceof ApiError && e.status === 409 && e.code === "followup_already") { this.core.setFollowup(key, { kind: "done", choice: null, note: e.detail }); return; }
       this.core.setFollowup(key, { kind: "idle", error: followupErrorText(e) });
       return;
     }
     if (this.core.disposed) return;
-    // No confirmation sentence (user review): the row shows the chosen button pressed.
+    // No confirmation sentence: the row shows the chosen button pressed.
     this.core.setFollowup(key, { kind: "done", choice, note: "" });
     if (out.change !== null) await this.followupChange(target, out.change);
     if (choice === "unclear" && out.quote !== null) {
@@ -293,12 +395,19 @@ export class Review {
 
   /** A follow-up's K change (e.g. 全凭直觉 unfolds the section a right answer folded), applied as an answer's is. */
   private async followupChange(target: FollowupTarget, change: ChangeOut): Promise<void> {
+    this.core.bumpPageSeq(target.pageId);
     const ctx = this.core.currentCtx();
     const changed = this.notes.noteChange(change);
     const onShown = ctx !== null && ctx.pageId === target.pageId;
     if (onShown) this.core.touch(ctx, changeMarks(change));
     else if (changed) this.notes.pendingSync.add(target.pageId);
-    if (onShown) await this.reads.refresh(ctx, changed, { kind: "page", pageId: ctx.pageId, spot: { kind: "section", sid: target.sid } });
+    // Followup does not hold `busy`: pass clearBusy = false so its refresh neither clears another writer's busy nor bypasses streaming write protection.
+    if (onShown) await this.reads.refresh(ctx, changed, { kind: "page", pageId: ctx.pageId, spot: { kind: "section", sid: target.sid } }, true, false);
+    else if (changed) {
+      // answered from the review (or another page): the cards and the knowledge read now moved
+      void this.reads.loadReview(() => undefined);
+      if (this.core.state.k.kind !== "idle") void this.reads.loadK(() => undefined);
+    }
   }
 
   /** Opens `t.page_id` (read first unless it is the open page) and scrolls to its section; false = it could not be opened. */
@@ -326,8 +435,8 @@ export class Review {
     } catch (e) {
       if (this.core.disposed) return;
       this.core.setAreaNote("review", bad(confirmErrorText(e)));
-      // Gone or already answered: the card cannot be answered again, so it is marked done and 下一张 moves on.
-      if (e instanceof ApiError && (e.status === 404 || e.status === 409)) {
+      // Gone or already answered (not a save that met another one): the card cannot be answered again, so it is marked done and 下一张 moves on.
+      if (e instanceof ApiError && (e.status === 404 || e.code === CONFIRM_ANSWERED)) {
         const out: ConfirmAnswerOut = { followup_id: followupId, correct: null, correct_index: -2, outcome: "refuted",
           band: { cell: card.cell, from: "none", to: "none" }, reteach: null, signal_id: null };
         this.core.setReview({ confirmResults: { ...this.core.state.review.confirmResults, [followupId]: { choice, out, line: bad(confirmErrorText(e)), closed: true } } });
@@ -336,7 +445,7 @@ export class Review {
       return;
     }
     if (this.core.disposed) return;
-    // No verdict sentence (user review): the options' colours say it.
+    // No verdict sentence: the options' colours say it.
     const r = this.core.state.review;
     this.core.setReview({ confirmResults: { ...r.confirmResults, [followupId]: { choice, out, line: null } }, fresh: { key: confirmKey(followupId), at: Date.now() }, note: null });
     await this.reads.refresh(ctx, false, REVIEW);

@@ -57,6 +57,7 @@ export interface ReviewReactIn {
 
 /** bot/bot_schemas.py ActionOut */
 export interface ActionOut {
+  draft_hash: string;
   content_hash: string;
   action_id: string;
   kind: string;

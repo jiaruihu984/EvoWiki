@@ -1,4 +1,4 @@
-"""Chat attachments in an assistant turn (materials phase 2, T6): what of each attached material
+"""Chat attachments in an assistant turn: what of each attached material
 the model gets, decided in code, never by the model.
 
 Placement: an attachment stays in the user message it was sent with and is sent again, with the
@@ -17,7 +17,7 @@ What the model gets:
   of contents with each section's first line (`toc`; the model reads on with read_source). A page
   with a picture (`SourceRow.image_pages`) is left out, down to its first line: its text looks
   complete and is not, and a model that has the text answers from it without calling any tool
-  (live 2026-11-04). With nothing to answer from it calls read_source, which looks at the page.
+  (live). With nothing to answer from it calls read_source, which looks at the page.
 - pictures (image attachments and PDF figure pages, `PageRead.figure`): with a model that can see
   (`sees`), the picture itself, at most MAX_FIGURE_PAGES per message (each message's own pictures,
   so an older message's parts never change when new pictures arrive); without one, the local OCR
@@ -35,7 +35,7 @@ What the model gets:
   it is sent. Pictures over a message's cap were never given, so they are stated as not read,
   never as "seen then".
 - every turn's user message starts with `statement`, one line per attachment telling the model what
-  it got (the user never sees it): numbered in upload order (#1, #2 …) with its kind, the message
+  it got (the user never sees it): numbered in upload order (…) with its kind, the message
   it came with (「随第 N 条消息」, `Order.origin`) and 「最近的」 on the one most recently attached or
   mentioned by title (`Order.recent`, `order`), so 「这份 / 刚才那份」 can be resolved.
 
@@ -65,7 +65,8 @@ from evowiki.sources import store
 from evowiki.sources.agent_tools import IMAGE_LATER, without_image_pages
 from evowiki.sources.config import PAGE_MARK_RE, full_text_tokens
 from evowiki.sources.images import image_part
-from evowiki.sources.models import PageRead, SectionRow, SourceRow
+from evowiki.sources.models import VISION_READ_BY, PageRead, SectionRow, SourceRow
+from evowiki.sources.parsed import ParseError
 from evowiki.sources.reader import page_ranges
 from evowiki.sources.titles import prompt_title
 from evowiki.store.db import fetch_one
@@ -77,10 +78,6 @@ log = logging.getLogger(__name__)
 MAX_FIGURE_PAGES = 10          # pictures (images + figure pages) given to the model per turn
 CLEANUP_DAYS = 30              # an ask-only attachment's original is cleaned up after this
 WINDOW_SHARE = 0.5             # of the model's context window, for attachments + history
-CONTEXT_WINDOWS = {"anthropic": 200_000, "anthropic-think": 200_000,
-                   "deepseek": 128_000, "deepseek-nothink": 128_000,
-                   "openai": 128_000, "gemini": 128_000, "kimi": 128_000,
-                   "glm": 128_000}  # conservative product budget, not a vendor context claim
 DEFAULT_WINDOW = 128_000
 WINDOW_LIMIT = 0.8             # attachments + history never exceed this share of the window
 IMAGE_TOKENS = 1600            # estimated tokens of one picture given to the model
@@ -94,7 +91,7 @@ _CHARS_SQL = ("select count(*) as n, coalesce(sum(char_length(regexp_replace(tex
 
 ONLY_FILES_ASK = ("（用户只放了附件，没有说话）按已读到的内容，用一两句话说这份附件是什么、讲了什么，"
                   "再用一句话问他想拿它做什么。")
-NEEDS_VISION = "当前无法查看这张图片"
+NEEDS_VISION = "当前模型不支持图片查看，请切换支持图片的模型，或在「设置 → 模型」中配置图片查看模型。"
 READING_DETAIL = "附件还在读，读完再发"
 FAILED_DETAIL = "附件没有读出来，去掉它再发"
 GONE_DETAIL = "附件已经删除了，去掉它再发"
@@ -111,6 +108,13 @@ UNREADABLE_SECTION = "（这一节读不出字）"
 
 
 # ---- errors ----
+
+MAX_TURN_ATTACHMENT_BYTES = 20 * 1024 * 1024
+
+
+class AttachmentTooLarge(ValueError):
+    pass
+
 
 class AttachmentGone(LookupError):
     """The attachment is not this user's, unknown, or deleted (HTTP 409 at send, GONE_DETAIL)."""
@@ -221,7 +225,11 @@ def digested(a: Attachment) -> Attachment:
 def ensure_usable(atts: Sequence[Attachment]) -> None:
     """New attachments must be readable now: deleted → AttachmentGone, reading → AttachmentReading,
     failed → AttachmentFailed."""
+    total = 0
     for a in atts:
+        total += a.source.bytes or 0
+        if total > MAX_TURN_ATTACHMENT_BYTES:
+            raise AttachmentTooLarge("单条消息的附件总大小不能超过 20 MB")
         if a.deleted:
             raise AttachmentGone(f"attachment {a.source_id} was deleted")
     for a in atts:
@@ -244,7 +252,7 @@ def attachment_out(a: Attachment, read: AttachmentRead | None = None) -> Attachm
     # the cleanup's rule (`sources.store.stale_ask_only`): only ever asked with, nothing links
     # to it, 30 days after its newest use (a file attached again is young again); without a
     # recorded newest use (step values from before it) the upload's time
-    keeps = a.linked or not a.uses or any(u != "ask" for u in a.uses)
+    keeps = a.linked or (not a.uses and s.origin != "chat_temp") or any(u != "ask" for u in a.uses)
     since = a.last_used or s.created_at
     expires = None if a.deleted or keeps else since + timedelta(days=CLEANUP_DAYS)
     importing = (not a.deleted and s.status != "failed" and bool(s.progress)
@@ -359,24 +367,30 @@ class MemoryAttachmentReader:
 
 # ---- budget ----
 
-def window(provider: str) -> int:
-    """The context window of the turn's model, by provider; EVOWIKI_CONTEXT_WINDOW overrides."""
+def window(provider: str, model: str | None = None) -> int:
+    """The context window of the turn's model (prices.toml / catalog); EVOWIKI_CONTEXT_WINDOW overrides."""
     env = os.environ.get("EVOWIKI_CONTEXT_WINDOW")
     if env:
         return int(env)
-    return CONTEXT_WINDOWS.get(provider, DEFAULT_WINDOW)
+    from evowiki.llm.catalog import context_window
+
+    return context_window(provider, model, default=DEFAULT_WINDOW)
 
 
-def budget(provider: str, history: int) -> int:
+def budget(provider: str, history: int, model: str | None = None, *,
+           window_tokens: int | None = None) -> int:
     """Tokens the attachments may take as full text this turn: the materials threshold, and at
     most half the window less the history (a long history makes attachments give way); never
     below 0."""
-    return max(0, min(full_text_tokens(), int(window(provider) * WINDOW_SHARE) - history))
+    win = window(provider, model) if window_tokens is None else window_tokens
+    return max(0, min(full_text_tokens(), int(win * WINDOW_SHARE) - history))
 
 
-def limit(provider: str, history: int) -> int:
+def limit(provider: str, history: int, model: str | None = None, *,
+          window_tokens: int | None = None) -> int:
     """The hard bound for the attachments as sent (tocs and pictures included)."""
-    return int(window(provider) * WINDOW_LIMIT) - history
+    win = window(provider, model) if window_tokens is None else window_tokens
+    return int(win * WINDOW_LIMIT) - history
 
 
 # ---- texts ----
@@ -505,14 +519,6 @@ def order(messages: Sequence[tuple[Sequence[str], str]],
     return Order(origin=origin, recent=recent)
 
 
-def current_only(placement: Placement) -> Placement:
-    """The placement of a request that carries only the current message's attachments (the eyes
-    hand-off, assistant.loop): every earlier turn's attachments are `away`."""
-    earlier = tuple(i for _, ids in placement.turns[:-1] for i in ids)
-    return Placement(turns=placement.turns[-1:], folded=placement.folded,
-                     away=(*placement.away, *earlier), carried=placement.carried)
-
-
 @dataclass(frozen=True)
 class _Pick:
     """Decisions for one placed attachment."""
@@ -587,7 +593,10 @@ def _decide(placement: Placement, atts: Mapping[str, Attachment], *, sees: bool,
     toc); when the current message's own attachments are still over it → ContextOverBudget
     (not checked while the current message needs eyes: the caller re-plans or fails)."""
     order = [sid for _, ids in placement.turns for sid in ids]
-    live = [sid for sid in order if not atts[sid].deleted]
+    live = [sid for sid in order if not atts[sid].deleted and atts[sid].source.status != "failed"]
+    for sid in placement.turns[-1][1]:
+        if sid not in placement.carried and atts[sid].source.status == "failed":
+            raise AttachmentFailed(FAILED_DETAIL)
     docs = [sid for sid in live if atts[sid].source.kind != "image"]
     sizes = {sid: _sizes(atts[sid])[0] for sid in docs}
     tocs = {sid: _sizes(atts[sid])[1] for sid in docs}
@@ -597,11 +606,11 @@ def _decide(placement: Placement, atts: Mapping[str, Attachment], *, sees: bool,
 
     # pictures: each message's own cap, so older messages keep their parts
     for ti, (_, ids) in enumerate(placement.turns):
-        current = ti == last
         left = MAX_FIGURE_PAGES
         for sid in ids:
             if sid not in st:
                 continue
+            current = ti == last and sid not in placement.carried
             a, x = atts[sid], st[sid]
             # seen (by eyes) in its own turn; a carried one's turn never answered: never seen
             x.earlier = not sees and not current and sid not in placement.carried
@@ -663,7 +672,7 @@ def _decide(placement: Placement, atts: Mapping[str, Attachment], *, sees: bool,
     picks: dict[str, _Pick] = {}
     for sid in order:
         a = atts[sid]
-        if a.deleted:
+        if sid not in st:
             picks[sid] = _Pick(mode="unseen")
             continue
         x = st[sid]
@@ -702,7 +711,7 @@ def _tag(a: Attachment, n: int, ordered: Order) -> str:
 def _text_first_note(a: Attachment) -> str:
     """What a text-first PDF's text is, and what to do about it (`sources.importer`, module doc).
     Tool results do not stay in the history: without the pages read so far, the next turn sees only
-    their opening words and takes back what it read (live 2026-11-04)."""
+    their opening words and takes back what it read (live)."""
     s = a.source
     rest = [p for p in s.imprecise_pages if p not in s.image_pages]
     worst = f"，第 {page_ranges(rest)} 页尤其" if rest else ""
@@ -717,7 +726,7 @@ def _image_note(a: Attachment) -> str:
 
 
 def _read_before(a: Attachment) -> str:
-    seen = [p for p, r in a.reads.items() if r.by == "claude" and p in a.source.image_pages]
+    seen = [p for p, r in a.reads.items() if r.by in VISION_READ_BY and p in a.source.image_pages]
     if not seen:
         return ""
     return f"；第 {page_ranges(sorted(seen))} 页已有读取结果，调 read_source 立刻返回；之前答过的是读了才说的，不用撤回，也不用提读过几次"
@@ -745,6 +754,8 @@ def _line(a: Attachment, pick: _Pick | None, *, away: bool = False,
         what = {"image": "已给出原图", "text_only": "只有识别出的文字",
                 "unseen": "这一轮没给出原图，也没有识别出的文字"}[pick.mode]
         return f"【{' · '.join([*head, '图片', what])}】"
+    if pick.mode == "unseen":
+        return f"【{head[0]} · 未读到附件】"
     if s.pages is not None:
         head.append(f"{s.pages} 页")
     if pick.tokens is not None:
@@ -778,6 +789,20 @@ def plan(placement: Placement, atts: Mapping[str, Attachment], *, sees: bool,
     it, in placement order) and marks the recent one."""
     picks, needs_eyes = _decide(placement, atts, sees=sees, budget_tokens=budget_tokens,
                                 limit_tokens=limit_tokens)
+    parts: dict[str, tuple[Part, ...]] = {}
+    if not needs_eyes:
+        texts = _texts(placement, atts, picks, user_id, reader)
+        for mid, ids in placement.turns:
+            out: list[Part] = []
+            for sid in ids:
+                try:
+                    out.extend(_parts(atts[sid], picks[sid], texts.get(sid), user_id, reader, render))
+                except (ParseError, AttachmentGone):
+                    if sid not in placement.carried:
+                        raise
+                    picks[sid] = _Pick(mode="unseen")
+            if out:
+                parts[mid] = (*parts.get(mid, ()), *out)
     ordered = ordered or Order()
     rows = [(sid, _line(atts[sid], picks[sid])) for _, ids in placement.turns for sid in ids]
     rows += [(sid, _line(atts[sid], None, away=True, unanswered=sid in placement.carried))
@@ -791,14 +816,6 @@ def plan(placement: Placement, atts: Mapping[str, Attachment], *, sees: bool,
     reads = {sid: _read(atts[sid], p) for sid, p in picks.items() if not atts[sid].deleted}
     if needs_eyes:
         return Plan(parts={}, statement=statement, reads=reads, needs_eyes=True)
-    texts = _texts(placement, atts, picks, user_id, reader)
-    parts: dict[str, tuple[Part, ...]] = {}
-    for mid, ids in placement.turns:
-        out: list[Part] = []
-        for sid in ids:
-            out.extend(_parts(atts[sid], picks[sid], texts.get(sid), user_id, reader, render))
-        if out:   # a message's carried attachments, then its own (same message_id)
-            parts[mid] = (*parts.get(mid, ()), *out)
     return Plan(parts=parts, statement=statement, reads=reads, needs_eyes=False)
 
 
@@ -817,7 +834,7 @@ def _texts(placement: Placement, atts: Mapping[str, Attachment], picks: Mapping[
     for _, ids in placement.turns:
         for sid in ids:
             a = atts[sid]
-            if not a.deleted and a.source.kind != "image":
+            if not a.deleted and picks[sid].mode != "unseen" and a.source.kind != "image":
                 wanted[sid] = "full" if picks[sid].mode == "full" else "toc"
     local = {sid: mode for sid, mode in wanted.items() if atts[sid].digest is None}
     out = texts_of([atts[sid] for sid in local], local)
@@ -835,7 +852,7 @@ def _texts(placement: Placement, atts: Mapping[str, Attachment], picks: Mapping[
 def _parts(a: Attachment, pick: _Pick, text: str | None, user_id: str, reader: AttachmentReader,
            render: Callable[[bytes, list[int]], list[bytes]]) -> list[Part]:
     s = a.source
-    if a.deleted:
+    if a.deleted or pick.mode == "unseen":
         return []
     if s.kind == "image":
         if pick.image:

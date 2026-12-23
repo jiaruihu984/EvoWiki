@@ -16,7 +16,7 @@ export function canStart(a: readonly Attached[]): boolean {
 export interface TocRow { id: string; title: string; depth: number; page: number | null }
 
 /** The deepest level ← → can reach (source_schemas.py MAX_SECTION_DEPTH). */
-export const MAX_TOC_DEPTH = 2;
+const MAX_TOC_DEPTH = 2;
 
 export function tocOf(d: SourceDetail): TocRow[] {
   return d.sections.map((s) => ({ id: s.id, title: s.title, depth: s.depth, page: s.page_from }));

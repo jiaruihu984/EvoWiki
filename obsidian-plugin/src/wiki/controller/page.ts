@@ -5,13 +5,13 @@
  */
 import { ApiError, OfflineError } from "../../api/errors";
 import { ewNotice } from "../../ui/ew-notice";
-import { graphBus } from "../graph-page/bus";
+import { graphBus } from "../graph/bus";
 import { WIKI_COPY } from "../copy";
 import { errorText, opLine, opResult } from "../format";
 import { findSectionLine } from "../page-toc";
 import { unfinished } from "../end-block/model";
-import type { CheckAnswerOut, FeedbackChip, FeedbackOut, PageOut, PageWriteOut, SectionOut, ShelveOut } from "../schema";
-import type { RetryAction } from "../state";
+import type { CheckAnswerOut, FeedbackChip, FeedbackOut, LectureBeat, PageOut, PageWriteOut, SectionOut, ShelveOut } from "../schema";
+import type { PageView, RetainedCheckPage, RetryAction } from "../state";
 import {
   type Spot, type Ctx, type Seed, REWRITE_STEP_MS, REWRITE_MAX_MS, ok, bad,
   changeMarks, without,
@@ -23,6 +23,20 @@ import type { Streams } from "./streams";
 
 export class PageActions {
   constructor(private readonly core: WikiCore, private readonly notes: Notes, private readonly reads: Reads, private readonly streams: Streams) {}
+
+  /** Whether each page's last load was a passive follow (so reconnect recovery matches how it was opened). */
+  private readonly lastFollow = new Map<string, boolean>();
+
+  canRetryError(pageId: string): boolean {
+    const p = this.core.state.page;
+    return p.kind === "error" && p.pageId === pageId && this.core.pageErrorRetryable;
+  }
+
+  async retryFailedPage(): Promise<void> {
+    const p = this.core.state.page;
+    if (this.core.disposed || p.kind !== "error" || !this.core.pageErrorRetryable) return;
+    await this.loadPage(p.pageId, this.lastFollow.get(p.pageId) ?? true);
+  }
 
   /** GET the page; sync if A3 says so; then find and open its note. Never organizes. */
   async openWikiPage(pageId: string): Promise<void> {
@@ -37,11 +51,11 @@ export class PageActions {
   }
 
   /**
-   * A page row of 学点新的: its note, also while a page is being written (loadPage does nothing then, by its ruling): the
+   * A page row of 学点新的: its note, also while a page is being written (loadPage does nothing then, by its): the
    * note on disk opens as it is, and a page with no note yet says so.
    */
   async openPageRow(pageId: string): Promise<void> {
-    if (!this.core.state.busy) { await this.openWikiPage(pageId); return; }
+    if (!this.core.realBusy()) { await this.openWikiPage(pageId); return; }
     let path: string | null = null;
     try { path = (await this.core.deps.sync?.find(pageId)) ?? null; } catch { path = null; }
     if (path === null || !this.core.deps.openNote(path)) this.core.deps.notice?.(WIKI_COPY.noteNotYet);
@@ -53,14 +67,14 @@ export class PageActions {
    * e.g. a page that does not exist); a page not written yet opens its 开始生成 tab (loadPage).
    */
   async openPageLink(pageId: string): Promise<void> {
-    if (this.core.state.busy) { this.core.deps.notice?.(WIKI_COPY.attnBlockedBusy); return; }
+    if (this.core.realBusy()) { this.core.deps.notice?.(WIKI_COPY.attnBlockedBusy); return; }
     await this.openWikiPage(pageId);
   }
 
   /** 开始生成 on a page not written yet (start-page-view.ts): written as a new page; its note opens as it is written. */
   async startPage(pageId: string, title: string, goal: string): Promise<void> {
     if (this.core.disposed) return;
-    const err = this.core.state.busy ? WIKI_COPY.attnBlockedBusy : this.core.blocked();
+    const err = this.core.realBusy() || this.core.state.writingPages.has(pageId) ? WIKI_COPY.attnBlockedBusy : this.core.blocked();
     if (err) { this.core.deps.notice?.(err); return; }
     await this.streams.runCreate(pageId, title, goal);
     // the page has no status area of its own (the note is the page): a failed write says so here
@@ -78,12 +92,16 @@ export class PageActions {
   }
 
   private async loadPage(pageId: string, follow: boolean): Promise<void> {
-    // Ruling: while any write is in flight, opening a page does nothing (no request, no state change).
-    if (this.core.disposed || this.core.state.busy) return;
+    // Opening a page is free while pages are being written (a page's write blocks only itself); another kind of write
+    // in flight (settings, a decision …) still holds it.
+    if (this.core.disposed || this.core.realBusy()) return;
     const token = ++this.core.pageToken;
+    this.lastFollow.set(pageId, follow);
+    this.core.pageErrorRetryable = false;
     const pageGoal = this.core.state.pageGoal?.pageId === pageId ? this.core.state.pageGoal : null;
     this.core.set({ page: { kind: "loading", pageId }, pageGoal });
     if (!this.core.deps.configured()) {
+      this.core.pageErrorRetryable = true;
       this.core.set({ page: { kind: "error", pageId, get message() { return WIKI_COPY.needsSettings; } } });
       return;
     }
@@ -94,10 +112,16 @@ export class PageActions {
     if (this.core.state.k.kind === "idle") void this.reads.loadK(null);
     await this.notes.syncLanded(page, page.diff !== null || page.llm_calls > 0);
     // A page whose note is not in this vault (another device, a deleted note) is written into it, then opened.
-    if (!follow && page.organized && token === this.core.pageToken && !(await this.notes.findAndOpen(pageId, token))) await this.writeNote();
+    if (!follow && page.organized && token === this.core.pageToken) {
+      const opened = await this.notes.findAndOpen(pageId, token);
+      if (!opened && !this.core.disposed && token === this.core.pageToken) await this.writeNote();
+    }
     // Not written yet: the note of a write under way opens; with none, its 开始生成 tab (opening never writes it).
-    if (!follow && !page.organized && page.trashed !== true && token === this.core.pageToken && !(await this.notes.findAndOpen(pageId, token))) {
-      this.core.deps.showStartPage?.({ pageId, title: page.title, goal: page.goal });
+    if (!follow && !page.organized && page.trashed !== true && token === this.core.pageToken) {
+      const opened = await this.notes.findAndOpen(pageId, token);
+      if (!opened && !this.core.disposed && token === this.core.pageToken) {
+        this.core.deps.showStartPage?.({ pageId, title: page.title, goal: page.goal });
+      }
     }
     if (page.rewriting === true) void this.watchRewrite(pageId, page.writer?.at ?? null);
   }
@@ -117,11 +141,12 @@ export class PageActions {
       waited += wait;
       if (this.core.disposed || !here()) return;
       if (this.core.state.busy) continue;
+      const seq = this.core.bumpPageSeq(pageId);
       let now: PageOut;
       try { now = await this.core.call(() => this.core.deps.api.getPage(pageId)); } catch { continue; }   // a background read: nothing is opened
-      if (this.core.disposed || !here() || (now.writer?.at ?? null) === stamp) continue;
+      if (this.core.disposed || !here() || seq !== this.core.currentPageSeq(pageId) || (now.writer?.at ?? null) === stamp) continue;
       if (this.core.state.busy) continue;
-      this.notes.land(now, false);
+      this.notes.land(now, false, true);
       await this.notes.syncLanded(now, true);
       this.core.deps.notice?.(WIKI_COPY.pageRewritten);
       return;
@@ -130,15 +155,15 @@ export class PageActions {
 
   /** 生成这一页 / 按当前状态重新组织 / 重试: one POST organize, then GET page + catalog (+ K), sync; no note opening. */
   async organize(): Promise<void> {
-    if (this.core.state.busy) return;
     const s = this.core.state.page;
     if (s.kind !== "open") return;
     const pageId = s.page.page_id;
+    if (this.core.realBusy() || this.core.state.writingPages.has(pageId)) return;
     const token = this.core.pageToken;
     const err = this.core.blocked();
     if (err) { this.core.patchView(pageId, () => ({ status: bad(err) })); return; }
     const seed: Seed = () => s.page;
-    this.core.set({ busy: { what: "organize", abortable: true } });
+    this.core.beginWrite(pageId);
     // Organize-written sections carry no marker: this visit's marks start over.
     this.core.patchView(pageId, () => ({ status: ok(WIKI_COPY.outlining), streaming: {}, touched: {} }));
     // a written page: 重新组织 writes it anew (an earlier run is never replayed); else 生成这一页 / 重试 follow its run
@@ -162,7 +187,7 @@ export class PageActions {
    * writes it on its own). A 404 means the run already ended. Read its actual result into the note.
    */
   async stopPage(pageId: string): Promise<boolean> {
-    const ac = this.writingPage() === pageId ? this.core.abort : null;
+    const ac = this.core.aborts.get(pageId) ?? null;
     const runId = this.core.watcher?.snapshot()?.writes.find((w) => w.page_id === pageId)?.run_id ?? null;
     try {
       await this.core.deps.api.cancelRun(pageId);
@@ -191,7 +216,7 @@ export class PageActions {
    * The local action and the state read when opening or synchronizing this page.
    */
   writeRun(pageId: string): PageWriteOut["state"] | null {
-    if (this.writingPage() === pageId) return "writing";
+    if (this.core.aborts.has(pageId)) return "writing";
     if (this.core.state.stopped?.pageId === pageId) return "stopped";
     const p = this.core.state.page;
     return p.kind === "open" && p.page.page_id === pageId ? p.page.write?.state ?? null : null;
@@ -199,7 +224,9 @@ export class PageActions {
 
   /** The page whose write this controller streams now (「停止」 can end it), else null. */
   writingPage(): string | null {
-    return this.core.state.busy?.abortable === true && this.core.abort !== null ? this.core.abortPage : null;
+    const s = this.core.state.page;
+    if (s.kind === "open" && this.core.aborts.has(s.page.page_id)) return s.page.page_id;
+    return [...this.core.aborts.keys()][0] ?? null;
   }
 
   /**
@@ -208,7 +235,7 @@ export class PageActions {
    */
   async restart(pageId: string): Promise<void> {
     if (this.core.disposed) return;
-    const err = this.core.state.busy ? WIKI_COPY.attnBlockedBusy : this.core.blocked();
+    const err = this.core.realBusy() || this.core.state.writingPages.has(pageId) ? WIKI_COPY.attnBlockedBusy : this.core.blocked();
     if (err) { this.core.deps.notice?.(err); return; }
     const s = this.core.state.page;
     const page = s.kind === "open" && s.page.page_id === pageId ? s.page : null;
@@ -222,7 +249,8 @@ export class PageActions {
   openCurrentNote(): void {
     const s = this.core.state.page;
     if (s.kind !== "open" || this.core.deps.sync === null) return;
-    void this.notes.findAndOpen(s.page.page_id, this.core.pageToken).then((ok) => ok ? undefined : this.writeNote());
+    const token = this.core.pageToken;
+    void this.notes.findAndOpen(s.page.page_id, token).then((ok) => ok || this.core.disposed || token !== this.core.pageToken ? undefined : this.writeNote());
   }
 
   /**
@@ -300,7 +328,8 @@ export class PageActions {
   async writeNote(): Promise<void> {
     const sync = this.core.deps.sync;
     const s = this.core.state.page;
-    if (sync === null || this.core.disposed || this.core.state.busy || s.kind !== "open" || !s.page.organized) return;
+    if (sync === null || this.core.disposed || s.kind !== "open" || !s.page.organized) return;
+    if (this.core.realBusy() || this.core.state.writingPages.has(s.page.page_id)) return;
     if (s.noteSync.kind !== "missing") return;
     const pageId = s.page.page_id;
     const token = this.core.pageToken;
@@ -362,10 +391,9 @@ export class PageActions {
     if (s.kind === "open" && s.page.page_id === ctx.pageId) await this.notes.syncLanded(s.page, true);
   }
 
-  /** 讲课 on a section without current keys: one POST keys, written back locally; keys are display only, so no note sync. */
-  async lectureKeys(pageId: string, sid: string): Promise<void> {
-    const out = await this.core.call(() => this.core.deps.api.lectureKeys(pageId, sid));
-    if (!this.core.disposed) this.core.writeBack(pageId, out);
+  /** 讲课: the page's talk; the server keeps it on the page and answers with that one while the text is the same. */
+  async lecture(pageId: string): Promise<LectureBeat[]> {
+    return (await this.core.call(() => this.core.deps.api.lecture(pageId))).beats;
   }
 
   /** 钉住 / 取消钉住: one POST pin; written back locally; no GET, no sync. */
@@ -389,33 +417,51 @@ export class PageActions {
   }
 
   /** 确认题: only an unanswered check; one POST checks/{sid}; the answer is kept locally; then P5 refresh. */
-  async answerCheck(sid: string, choice: number): Promise<void> {
-    const v = this.core.actionView();
-    const sec = v?.page.sections.find((x) => x.id === sid);
-    if (!v || !sec || sec.check === null || sec.check.answered !== null) return;
+  async answerCheck(sid: string, choice: number, retained?: RetainedCheckPage): Promise<void> {
+    const s = this.core.state;
+    const v = retained?.view ?? (s.page.kind === "open" ? s.page : null);
+    if (this.core.disposed || !v?.page.organized || v.page.write?.draft) return;
+    const check = v.page.sections.find((x) => x.id === sid)?.check;
+    const ctx = { pageId: v.page.page_id, token: this.core.pageToken };
+    const key = `${ctx.pageId}:${sid}`;
+    if (!check || check.answered !== null || s.answeringChecks.has(key)) return;
     const spot: Spot = { kind: "section", sid };
-    const ctx = this.core.begin(v.page.page_id, spot, { what: "check", sid, abortable: false });
-    if (!ctx) return;
+    const patch = (update: (pv: PageView) => Partial<PageView>): void => {
+      const guarded = (pv: PageView) => pv.page.sections.find((x) => x.id === sid)?.check?.artifact_id === check.artifact_id ? update(pv) : {};
+      retained?.patch(guarded);
+      this.core.patchView(ctx.pageId, guarded);
+    };
+    const fail = (message: string): void => patch((pv) => ({ sectionNotes: { ...pv.sectionNotes, [sid]: bad(message) } }));
+    const blocked = this.core.blocked();
+    if (blocked) { fail(blocked); return; }
+    this.core.set({ answeringChecks: new Set(s.answeringChecks).add(key) });
     let out: CheckAnswerOut;
     try {
-      out = await this.core.call(() => this.core.deps.api.answerCheck(ctx.pageId, sid, choice, sec.check?.artifact_id));
-    } catch (e) { this.core.failed(ctx, spot, e); return; }
+      out = await this.core.call(() => this.core.deps.api.answerCheck(ctx.pageId, sid, choice, check.artifact_id));
+    } catch (e) {
+      if (!this.core.disposed) fail(errorText(e));
+      return;
+    } finally {
+      const answeringChecks = new Set(this.core.state.answeringChecks);
+      answeringChecks.delete(key);
+      this.core.set({ answeringChecks });
+    }
     if (this.core.disposed) return;
+    this.core.bumpPageSeq(ctx.pageId);
     this.core.clearFollowup(`check:${ctx.pageId}:${sid}`);
     this.core.answerRefs.set(`check:${ctx.pageId}:${sid}`, out.answer_ref);
-    this.core.patchView(ctx.pageId, (pv) => ({
+    patch((pv) => ({
       page: { ...pv.page, sections: pv.page.sections.map((x) => (x.id !== sid || x.check === null ? x : {
-        ...x, check: { ...x.check, answered: choice, correct_index: out.correct_index, correct: out.correct } })) },
+        ...x, check: { ...x.check, answered: choice, correct_index: out.correct_index, correct: out.correct, followup: null } })) },
       ...(out.misconception ? { misconceptions: { ...pv.misconceptions, [sid]: out.misconception } } : {}),
     }));
     const changed = this.notes.noteChange(out.change);
     this.core.touch(ctx, changeMarks(out.change));
     const hd = this.core.headings(ctx.pageId);
-    // No verdict sentence (user review): only what changed on the page (folds, rewrites) gets a line.
+    // No verdict sentence: only what changed on the page (folds, rewrites) gets a line.
     const line = opLine(opResult("", out.change, hd), true);
-    if (line) this.core.put(ctx.pageId, spot, ok(line));
-    else this.core.patchView(ctx.pageId, (pv) => ({ sectionNotes: without(pv.sectionNotes, sid) }));
-    await this.reads.refresh(ctx, changed, { kind: "page", pageId: ctx.pageId, spot });
+    patch((pv) => ({ sectionNotes: line ? { ...pv.sectionNotes, [sid]: ok(line) } : without(pv.sectionNotes, sid) }));
+    await this.reads.refresh(ctx, changed, { kind: "page", pageId: ctx.pageId, spot }, true, false);
     graphBus.emit();
   }
 
@@ -430,6 +476,7 @@ export class PageActions {
       await this.core.call(() => this.core.deps.api.done(ctx.pageId));
     } catch (e) { this.core.failed(ctx, spot, e); return; }
     if (this.core.disposed) return;
+    this.core.bumpPageSeq(ctx.pageId);
     this.core.put(ctx.pageId, spot, ok(WIKI_COPY.pageDone));
     await this.reads.refresh(ctx, false, { kind: "page", pageId: ctx.pageId, spot });
   }
@@ -454,6 +501,7 @@ export class PageActions {
       out = await this.core.call(() => (what === "expand" ? this.core.deps.api.expand(ctx.pageId) : this.core.deps.api.collapse(ctx.pageId)));
     } catch (e) { this.core.failed(ctx, spot, e); this.core.deps.notice?.(errorText(e)); return; }
     if (this.core.disposed) return;
+    this.core.bumpPageSeq(ctx.pageId);
     this.notes.noteChange(out.change);
     this.core.touch(ctx, changeMarks(out.change));
     const lead = what === "expand" ? WIKI_COPY.expandDone : WIKI_COPY.shelveDone;

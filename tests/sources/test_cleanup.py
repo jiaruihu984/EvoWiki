@@ -72,7 +72,7 @@ def test_an_old_file_attached_again_is_young_again(pool):
 
 
 def test_a_use_or_link_added_after_the_scan_keeps_the_source(pool, monkeypatch):
-    """D18: the scan found them stale; a fresh ask use / a learn use / a link lands before the
+    """the scan found them stale; a fresh ask use / a learn use / a link lands before the
     delete step, which judges again under the lock and keeps each one."""
     make_user(pool, "u1")
     for sid in ("asked", "learned", "linked", "stale"):

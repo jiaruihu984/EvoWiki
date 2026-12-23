@@ -181,7 +181,7 @@ def test_parse_error_attempt_is_recorded_but_not_replayable(tmp_path):
 
 @pytest.mark.parametrize("status", ["truncated", "empty_output", "refusal"])
 def test_provider_output_errors_record_their_status_and_carried_fields(tmp_path, status):
-    from evowiki.llm.providers import ProviderEmptyOutputError, ProviderRefusalError
+    from evowiki.llm.providers.base import ProviderEmptyOutputError, ProviderRefusalError
 
     cls = ProviderRefusalError if status == "refusal" else ProviderEmptyOutputError
     exc = cls("boom", raw_output='{"val', model_version="m-2026", cost=0.25, status=status)
@@ -189,9 +189,9 @@ def test_provider_output_errors_record_their_status_and_carried_fields(tmp_path,
     with pytest.raises(cls):
         gw.call("generator", _req(), Answer)
     atts = attempts.attempts()
-    # refusals: no retry; truncated / empty: once more with thinking off, then it fails
-    assert len(atts) == (1 if status == "refusal" else 2)
-    assert [a.params.get("thinking") for a in atts][1:] == [False] * (len(atts) - 1)
+    # refusals: no retry; truncated / empty: retried up to RECORD_MAX_ATTEMPTS with unchanged params
+    assert len(atts) == (1 if status == "refusal" else RECORD_MAX_ATTEMPTS)
+    assert all("thinking" not in a.params for a in atts)
     for att in atts:
         assert att.status == status and att.raw_output == '{"val'
         assert att.model_version == "m-2026" and att.cost == 0.25
@@ -244,7 +244,7 @@ class _SequenceProvider:
 
 
 def _truncated():
-    from evowiki.llm.providers import ProviderEmptyOutputError
+    from evowiki.llm.providers.base import ProviderEmptyOutputError
 
     return ProviderEmptyOutputError("cut", raw_output='{"val', model_version="seq-1",
                                     status="truncated")
@@ -262,7 +262,7 @@ def test_record_mode_max_attempts_is_three():
 
 @pytest.mark.parametrize("first", ["parse_error", "truncated", "empty_output"])
 def test_failure_then_success_records_one_call_and_two_attempts(tmp_path, first):
-    from evowiki.llm.providers import ProviderEmptyOutputError
+    from evowiki.llm.providers.base import ProviderEmptyOutputError
 
     failure = {"parse_error": "not json", "truncated": _truncated(),
                "empty_output": ProviderEmptyOutputError("empty", status="empty_output")}[first]
@@ -278,7 +278,7 @@ def test_failure_then_success_records_one_call_and_two_attempts(tmp_path, first)
 
 
 def test_three_failures_raise_and_audit_three_attempts(tmp_path):
-    from evowiki.llm.providers import ProviderEmptyOutputError
+    from evowiki.llm.providers.base import ProviderEmptyOutputError
 
     prov = _SequenceProvider(["not json", _truncated(), _truncated(), '{"value": 1}'])
     gw, log, attempts = _gw_with_attempts(_subdir(tmp_path, "a"), {"gen": prov})
@@ -287,17 +287,18 @@ def test_three_failures_raise_and_audit_three_attempts(tmp_path):
     assert prov.calls == 3 and log.calls() == []
     assert [a.status for a in attempts.attempts()] == ["parse_error", "truncated", "truncated"]
 
-    # truncated twice: the second try was the one with thinking off, so it fails there
+    # truncated twice then parse_error: all 3 attempts run with identical params, no thinking-off shortcut
     prov2 = _SequenceProvider([_truncated(), _truncated(), "not json", '{"value": 1}'])
     gw2, log2, attempts2 = _gw_with_attempts(_subdir(tmp_path, "b"), {"gen": prov2})
-    with pytest.raises(ProviderEmptyOutputError):
+    with pytest.raises(LLMParseError):
         gw2.call("generator", _req(), Answer)
-    assert prov2.calls == 2 and log2.calls() == []
-    assert [a.status for a in attempts2.attempts()] == ["truncated", "truncated"]
+    assert prov2.calls == 3 and log2.calls() == []
+    assert [a.status for a in attempts2.attempts()] == ["truncated", "truncated", "parse_error"]
+    assert all("thinking" not in a.params for a in attempts2.attempts())
 
 
 def test_refusal_and_generic_errors_are_not_retried(tmp_path):
-    from evowiki.llm.providers import ProviderRefusalError
+    from evowiki.llm.providers.base import ProviderRefusalError
 
     prov = _SequenceProvider([ProviderRefusalError("no"), '{"value": 1}'])
     gw, _, attempts = _gw_with_attempts(_subdir(tmp_path, "a"), {"gen": prov})

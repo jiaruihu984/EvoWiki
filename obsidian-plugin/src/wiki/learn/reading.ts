@@ -1,5 +1,5 @@
 /**
- * 读懂这一篇 (reading-mode spec §5): what 学点新的 and the chat's goal run show of a goal's reading (`GoalMapOut.reading`,
+ * 读懂这一篇: what 学点新的 and the chat's goal run show of a goal's reading (`GoalMapOut.reading`,
  * computed by the server at read time). Pure.
  *
  * - A unit's status is the server's (its page only): 读完 never means 已掌握; a read unit shows its points' K colour.
@@ -36,10 +36,10 @@ export function unitMix(u: ReadingUnitOut): Partial<Record<Band, number>> {
 }
 
 /**
- * Where a 先补 chip goes: the point's page; else, when another unit of this reading teaches it (never on the map, §2.3),
+ * Where a 先补 chip goes: the point's page; else, when another unit of this reading teaches it (never on the map),
  * that unit (opened as its row opens it); else its node on this goal's map.
  */
-export type UseTarget = { kind: "page"; pageId: string } | { kind: "unit"; unitId: string } | { kind: "node"; nodeId: string };
+type UseTarget = { kind: "page"; pageId: string } | { kind: "unit"; unitId: string } | { kind: "node"; nodeId: string };
 export function useTarget(p: ReadingPointOut, r?: ReadingOut | null): UseTarget {
   if (p.page_id !== null) return { kind: "page", pageId: p.page_id };
   const teller = r?.units.find((u) => u.teaches.some((t) => t.id === p.id));

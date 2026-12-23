@@ -14,7 +14,7 @@ import { WIKI_COPY } from "./copy";
 import { PROMPT_COPY } from "./prompt-copy";
 
 export const PROMPT_VIEW_TYPE = "evowiki-prompt";
-export interface PromptHost {
+interface PromptHost {
   /** The wiki controller in force now (read at call time). */
   controller(): WikiController;
 }
@@ -29,6 +29,7 @@ export class PromptView extends ItemView {
   private ta: HTMLTextAreaElement | null = null;
   private shown = "";
   private headed = false;
+  private noteEl: HTMLElement | null = null;
 
   constructor(leaf: WorkspaceLeaf, private readonly host: PromptHost) { super(leaf); }
 
@@ -84,6 +85,10 @@ export class PromptView extends ItemView {
   }
 
   private refreshText(): void {
+    // the note about the text's format follows the step as the server last said it
+    const p = this.host.controller().state.prompts;
+    const note = p.kind === "ready" ? p.value.find((x) => x.step === this.key)?.format_note ?? "" : null;
+    if (this.noteEl !== null && note !== null && note !== "" && this.noteEl.textContent !== note) this.noteEl.textContent = note;
     const now = this.current();
     if (this.ta === null || now === null || now === this.shown) return;
     if (this.ta.value === this.shown) this.ta.value = now;      // not edited: show the new text
@@ -98,6 +103,7 @@ export class PromptView extends ItemView {
     this.contentEl.replaceChildren(root);
     this.drawn = false;
     this.ta = null;
+    this.noteEl = null;
     this.drawStep(page);
   }
 
@@ -125,13 +131,22 @@ export class PromptView extends ItemView {
     this.shown = step.text;
     localizedAttribute(ta, "aria-label", () => (PROMPT_COPY.promptLabel(PROMPT_COPY.name(step.step))));
     const row = el("div", "row u-mt12");
-    const save = btn(() => (PROMPT_COPY.save), "primary", () => { void this.guard(save, reset, () => c.savePrompt(this.key, ta.value)); });
+    const save = btn(() => (PROMPT_COPY.save), "primary", () => {
+      void this.guard(save, reset, async () => {
+        const typed = ta.value;
+        const ok = await c.savePrompt(this.key, typed);
+        // the server may have stored the text in its own form: the box shows what is stored, unless he typed on meanwhile
+        const stored = this.current();
+        if (ok !== false && stored !== null && ta.value === typed) { ta.value = stored; this.shown = stored; }
+        return ok;
+      });
+    });
     const reset = btn(() => (PROMPT_COPY.reset), "", () => {
       void this.guard(save, reset, async () => { const before = ta.value; const t = await c.resetPrompt(this.key); if (t !== null && (ta.value === before || ta.value === t)) { ta.value = t; this.shown = t; } return t !== null; });
     });
     row.append(save, reset);
     page.append(el("h1", "", () => PROMPT_COPY.name(step.step)));
-    if (step.format_note) { const n = el("div", "muted", step.format_note); n.dataset.role = "format-note"; page.append(n); }
+    if (step.format_note) { const n = el("div", "muted", step.format_note); n.dataset.role = "format-note"; this.noteEl = n; page.append(n); }
     page.append(ta, row);
   }
 

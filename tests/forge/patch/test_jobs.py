@@ -1,4 +1,4 @@
-"""The L2 Job Object runner, for real (plan P3 T4): limits, tree kill, secret-free env, network off,
+"""The L2 Job Object runner, for real: limits, tree kill, secret-free env, network off,
 and the worktree's `src` winning over the editable install. Windows + pywin32 only."""
 
 import importlib.util

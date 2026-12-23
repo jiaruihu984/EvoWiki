@@ -1,7 +1,7 @@
-"""The L2 build cascade (design §5.2; plan P3 T9). AlphaEvolve evaluation cascade, cheap checks
+"""The L2 build cascade. AlphaEvolve evaluation cascade, cheap checks
 first, stopping at the first failing stage:
 
-    changes -> paths (`check_change`, check 2 of 3 of §5.1) -> syntax -> diff size -> ruff
+    changes -> paths (`check_change`, check 2 of 3 of) -> syntax -> diff size -> ruff
     -> secrets -> dependencies -> a new test exists -> SWE FAIL_TO_PASS / PASS_TO_PASS
 
 The coder's claims are never trusted (DGM): everything is re-run here from the tree. `propose`
@@ -22,7 +22,7 @@ from evowiki.forge.patch.paths import check_change, foreign_imports, reach_hits,
 from evowiki.forge.patch.workspace import PatchWorkspace
 from evowiki.forge.sandbox.jobs import Runner
 
-# operator view only (the BuildReport); never in learner text (spec §8)
+# operator view only (the BuildReport); never in learner text
 NOT_HARD = "（Windows 上的测试隔离不是硬隔离：没有秘钥、只允许白名单命令。）"
 RUFF_TAIL = 1500
 _LOCAL_ROOTS = ("tests", "scripts")

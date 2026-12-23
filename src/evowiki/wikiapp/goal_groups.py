@@ -1,4 +1,4 @@
-"""The 知识图谱's groups inside a goal (decision 2026-11-04): a goal's points group by its real blocks, as 学点新的 lists
+"""The 知识图谱's groups inside a goal (decision): a goal's points group by its real blocks, as 学点新的 lists
 them; only the points on no goal are clustered (`nodes.cluster`). Pure, 0 LLM calls.
 
 A knowledge point keeps one id and one mastery state, and may stand on several goals: it is a member of a block of each.

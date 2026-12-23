@@ -1,4 +1,4 @@
-"""POST /wiki/reading: the plugin's batched reading-time heartbeats (B5 spec §1.6)."""
+"""POST /wiki/reading: the plugin's batched reading-time heartbeats."""
 
 from typing import Annotated
 

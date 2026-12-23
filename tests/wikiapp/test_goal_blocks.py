@@ -1,4 +1,4 @@
-"""A goal from confirmed blocks (chat-first blocks, spec 2026-10-23, plan B1.2): no intake call;
+"""A goal from confirmed blocks (chat-first blocks, plan B1.2): no intake call;
 each block is a graph node + K concept and a top-level region with no members; the opening probe
 asks about the blocks only; entering a block runs the scoped intake with every block's covers and
 one level; the 学习路径 card's edits (reorder / drop / rename / add, and the inverse ops 撤销 sends)
@@ -11,12 +11,9 @@ from evowiki.goals.path import goal_key
 from evowiki.nodes.model import NodeRec
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.wikiapp.events import GoalMapSaved, GraphSaved
-from evowiki.wikiapp.goal import (
-    create_goal_from_blocks,
-    draft_status,
-    enter_region,
-    stop_draft,
-)
+from evowiki.wikiapp.goal.blocks import create_goal_from_blocks
+from evowiki.wikiapp.goal.lifecycle import draft_status, stop_draft
+from evowiki.wikiapp.goal.planning import enter_region
 from evowiki.wikiapp.map_edits import PathBlockOp, edit_blocks, edit_map, fold_blocks
 from evowiki.wikiapp.maps import map_out
 from evowiki.wikiapp.repo import MemoryRepo, WikiConflict, WikiInvalid
@@ -204,7 +201,7 @@ def test_a_block_reuses_an_existing_node_and_renames_it(env):
 
 
 def test_entering_a_block_splits_it_one_level_with_every_blocks_covers(env):
-    """Spec 2026-10-28 §2.2: entering a block splits it ONE level (intake@v31: every block's
+    """entering a block splits it ONE level (intake@v31: every block's
     covers, `atomic` per part) and plans nothing; the parts go into the graph under it and onto
     the map, not entered yet; entering again shows them with no call."""
     repo, s, ids = env
@@ -286,7 +283,7 @@ def _rels(m):
 
 
 def test_undo_of_a_drop_or_reorder_puts_the_relations_back_exactly():
-    """D35: dropping A took B→A and C→A off the map, and its 撤销 brought back only the block; a
+    """dropping A took B→A and C→A off the map, and its 撤销 brought back only the block; a
     reorder dropped the backwards A→B and its 撤销 restored only the order. The inverse ops carry
     what the edit took off other blocks; a relation comes back only to a block still on the map."""
     from evowiki.wikiapp.map_edits import _apply
@@ -308,7 +305,7 @@ def test_undo_of_a_drop_or_reorder_puts_the_relations_back_exactly():
 
 
 def test_an_added_block_has_its_own_id_so_a_renamed_away_name_is_free_again(env):
-    """D36: 加一块「复习」, rename it 「考前复习」, 加一块「复习」 again: refused as 「已经有一块叫」 because
+    """加一块「复习」, rename it 「考前复习」, 加一块「复习」 again: refused as 「已经有一块叫」 because
     the id came from the first name."""
     res = make(env)
     map_id = res.draft.map_id
@@ -438,6 +435,10 @@ def test_an_edit_that_cannot_apply_is_refused_whole(env, op):
 
 def test_the_last_block_stays_and_unknown_map(env):
     res = make(env, BLOCKS[:1])
+    with pytest.raises(WikiConflict):       # the opening asks about it
+        edit(env, res.draft.map_id, {"op": "drop", "id": "c1"})
+    repo, _, ids = env
+    stop_draft(repo, gw(env), "u1", res.draft.draft_id, now=NOW, new_id=ids)
     with pytest.raises(WikiInvalid):
         edit(env, res.draft.map_id, {"op": "drop", "id": "c1"})
     with pytest.raises(LookupError):
@@ -482,7 +483,7 @@ def test_a_stated_beginner_is_asked_nothing_at_the_opening_or_on_entering_a_bloc
     assert out.map_id == res.map_id and s.calls("goals.enter") == 1         # split only
     prompt = s.requests("goals.enter")[0].prompt
     assert "他为这个目标提的条件：尽快读到第一页" in prompt
-    assert ESTIMATE_MARK not in prompt and "我完全零基础" not in prompt   # D07: nothing estimated
+    assert ESTIMATE_MARK not in prompt and "我完全零基础" not in prompt   # nothing estimated
     out = enter_region(repo, gw(env), "u1", res.map_id, "c5", now=NOW, new_id=ids)   # a point
     assert s.calls("goals.probe") == 0 and s.calls("goals.enter") == 1
     assert not out.open and out.path_id is not None
@@ -504,7 +505,7 @@ def test_a_said_quote_not_in_his_words_is_no_evidence(env):
     assert kept.draft.from_background == 2 * len(BLOCKS)       # term + purpose per new block
 
 
-# --- the goal record after the confirm (final review 2026-10-28) --------------------------------
+# --- the goal record after the confirm --------------------------------
 
 def test_a_block_added_on_a_stated_beginners_map_is_not_diagnosed(env):
     """D07 after the confirm: the map keeps his beginner words (`GoalMap.beginner`), so 加一块 on
@@ -542,11 +543,11 @@ def test_a_merged_blocks_quotes_are_all_kept_and_count_once(env):
 
 def test_an_older_reading_goals_leaves_are_no_progress(env):
     """An older 读懂 goal's reading block has its sections as concept nodes from the start (no
-    longer generated: reading-mode spec §6, Q6 keeps the data readable): not progress, so the same
+    longer generated: keeps the data readable): not progress, so the same
     goal again replaces an untouched map instead of refusing it."""
     from evowiki.belief.aspects import AspectKView
     from evowiki.goals.regions import MapNode
-    from evowiki.wikiapp.goal import _map_progress
+    from evowiki.wikiapp.goal.blocks import _map_progress
     res = make(env, (BLOCKS[0], Block(name="读懂《论文》", target=True, diagnose=False)))
     snap = env[0].load("u1")
     m = snap.state.maps[(res.map_id or res.draft.map_id)]
@@ -559,7 +560,7 @@ def test_an_older_reading_goals_leaves_are_no_progress(env):
 
 def test_same_goal_sees_his_words_and_the_title_not_an_archived_goal():
     from evowiki.goals.regions import GoalMap
-    from evowiki.wikiapp.goal import same_goal
+    from evowiki.wikiapp.goal.blocks import same_goal
     from evowiki.wikiapp.state import GoalSettings, WikiState
     m = GoalMap(map_id="m1", goal="我要学 Python", title="Python", nodes=(), created_at=NOW)
     st = WikiState(maps={"m1": m})
@@ -571,7 +572,7 @@ def test_same_goal_sees_his_words_and_the_title_not_an_archived_goal():
 
 def test_a_goal_taken_back_and_asked_for_again_is_listed_again(env):
     """The map id comes from the words, so the second confirm lands on the taken-back map: it was
-    saved and stayed hidden, with a card saying it was done (live 2026-11-04)."""
+    saved and stayed hidden, with a card saying it was done (live)."""
     from evowiki.wikiapp.events import GoalSettings, GoalSettingsSet, WikiEvent
     from evowiki.wikiapp.repo import Commit
     repo, _, ids = env

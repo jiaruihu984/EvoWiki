@@ -68,7 +68,7 @@ def test_rollback_to_implicit_v1_on_empty_store_writes_v1_then_v2():
 
 
 def test_track_b_writes_are_closed_here():
-    """Rule provenance contract §7.1 #20: every teaching-spec write passes the rule checkpoint
+    """Rule provenance #20: every teaching-spec write passes the rule checkpoint
     (`wikiapp.teach.commit_spec`); this registry no longer writes track B."""
     s, specs = MemoryRsiStore(), MemorySpecStore()
     spec = TeachingSpec(version=1, items=(SpecItem(item_id="i1", text="先讲人话", origin="rsi_b", authority="rsi"),))

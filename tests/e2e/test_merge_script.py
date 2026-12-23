@@ -1,7 +1,7 @@
 """The merge hook's scripted 助手 turn calls merge_pages with arguments the tool accepts, ids taken
 from the context pack. No LLM, no database."""
 
-from evowiki.assistant.tools.actions import MergePagesArgs
+from evowiki.assistant.tools.actions.page_tools import MergePagesArgs
 from evowiki.llm.chat import ChatMessage, ChatRequest
 from tests.e2e.merge_script import merge_turn
 

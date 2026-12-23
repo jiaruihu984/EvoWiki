@@ -1,4 +1,4 @@
-"""B5c: a strategy_negative trigger runs one RSI cycle of its own (spec 2026-10-15 §2.2 / §2.3)."""
+"""B5c: a strategy_negative trigger runs one RSI cycle of its own."""
 
 from datetime import timedelta
 
@@ -112,7 +112,7 @@ def test_a_raising_runner_fails_the_trigger_and_raises(pool):
 
 
 def test_a_gate_error_fails_the_trigger_instead_of_handing_it_off(pool):
-    """Live 2026-10-20: the Gate judge's request was an HTTP 400. That is not a rejection: the
+    """Live: the Gate judge's request was an HTTP 400. That is not a rejection: the
     trigger is failed with the error line (the run is then recorded failed, failure streak)."""
     put(pool, strategy())
     dispatch(pool, "t1", now=NOW, new_id=new_id)

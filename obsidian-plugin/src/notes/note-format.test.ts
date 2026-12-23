@@ -11,7 +11,7 @@ it("sanitizes file names deterministically, with a concept-id fallback (E1)", ()
   expect(sanitizeFileName("x".repeat(300), "c")).toHaveLength(120);
 });
 
-it("caps at 120 code points first, then trims, so the name never ends in a space/dot or splits a surrogate pair (final review)", () => {
+it("caps at 120 code points first, then trims, so the name never ends in a space/dot or splits a surrogate pair", () => {
   const cps = (s: string) => Array.from(s).length;
   // A space (or dot) exactly at the cut is trimmed after capping.
   expect(sanitizeFileName("x".repeat(119) + " yz", "c")).toBe("x".repeat(119));
@@ -30,7 +30,7 @@ it("caps at 120 code points first, then trims, so the name never ends in a space
   expect(reserved.startsWith("aux.")).toBe(true);
 });
 
-it("validates the notes folder as a safe vault-relative POSIX path (A1)", () => {
+it("validates the notes folder as a safe vault-relative POSIX path", () => {
   expect(validateNotesFolder("")).toEqual({ ok: true, folder: "EvoWiki" });
   expect(validateNotesFolder(" Study/EvoWiki/ ")).toEqual({ ok: true, folder: "Study/EvoWiki" });
   for (const bad of ["/abs", "\\abs", "C:/x", "a\\b", "../x", "a/../b", "./a", ".obsidian", ".Obsidian/plugins", ".evowiki", ".EvoWiki/backups/x"]) {
@@ -38,7 +38,7 @@ it("validates the notes folder as a safe vault-relative POSIX path (A1)", () => 
   }
 });
 
-it("recognises EvoWiki's internal area case-insensitively (A3)", () => {
+it("recognises EvoWiki's internal area case-insensitively", () => {
   expect(isInternalPath(".evowiki/backups/x/PCA.md.bak")).toBe(true);
   expect(isInternalPath(".EvoWiki/a.md")).toBe(true);
   expect(isInternalPath("EvoWiki/PCA.md")).toBe(false);

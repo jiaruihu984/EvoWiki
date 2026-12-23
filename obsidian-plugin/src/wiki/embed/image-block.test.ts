@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { WIKI_COPY } from "../copy";
-import { EmbedHub } from "./embed-block";
+import { EmbedHub } from "../evoui/hub";
 import { captionEl, type ImagePort, mountImageBlock, parseImageBlock, safeUrl } from "./image-block";
 
 /** The fence body exactly as deep/contracts.py image_fence writes it (tests/deep/test_images.py pins the same text). */

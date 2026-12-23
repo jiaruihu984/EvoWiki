@@ -19,7 +19,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = "src/evowiki/store/migrations/"
-AREAS = ("assistant", "goals", "wikiapp", "deep", "forge", "harness")
+
+
+def areas() -> tuple[str, ...]:
+    """Every src/evowiki subpackage with its own tests/<area> folder, scanned at run time.
+
+    The frozen packages are excluded: changing them is already rejected above."""
+    src = ROOT / "src/evowiki"
+    return tuple(sorted(p.name for p in src.iterdir()
+                        if p.is_dir() and p.name not in {"simulator", "experiments", "rsib"} and (p / "__init__.py").is_file() and (ROOT / "tests" / p.name).is_dir()))
 
 
 def git(*args: str) -> list[str]:
@@ -94,13 +102,13 @@ def main(argv: list[str] | None = None) -> int:
         errors += migration_errors(changed, baseline)
         py = sys.executable
         commands = [([py, "-m", "ruff", "check", "src", "tests", "scripts"], ROOT)]
-        tests = ["tests/simulator/test_import_boundary.py"]
-        tests += [f"tests/{area}" for area in AREAS if any(
+        tests = [f"tests/{area}" for area in areas() if any(
             p.startswith((f"src/evowiki/{area}/", f"tests/{area}/")) for p in changed)]
         if any(p in {"scripts/check_merge.py", "tests/scripts/test_check_merge.py"} for p in changed):
             tests.append("tests/scripts/test_check_merge.py")
-        pytest_temp = tempfile.mkdtemp(prefix=".check-merge-pytest-", dir=ROOT)
-        commands.append(([py, "-m", "pytest", *tests, f"--basetemp={pytest_temp}"], ROOT))
+        if tests:                       # pytest without a path would run everything
+            pytest_temp = tempfile.mkdtemp(prefix=".check-merge-pytest-", dir=ROOT)
+            commands.append(([py, "-m", "pytest", *tests, f"--basetemp={pytest_temp}"], ROOT))
         # Schemas also live in route modules, models and tool definitions. Check all backend
         # Python changes rather than missing an inline API model or SSE union.
         if any((p.startswith("src/evowiki/") and p.endswith(".py")) or

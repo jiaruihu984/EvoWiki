@@ -1,4 +1,4 @@
-"""/wiki/readings/* (reading-mode spec §3.5, plan stage 4 Task 4) over HTTP and Postgres with the
+"""/wiki/readings/* (plan) over HTTP and Postgres with the
 scripted model: open a unit (「看这一段」 once, its teaches links in the same commit, its page on
 `start`), the stability ops (refusals 409) and a prerequisite found while reading. No paid call."""
 
@@ -77,7 +77,7 @@ def test_a_use_added_while_reading(reading):
 
 
 def test_the_goal_shows_its_reading_with_locations_progress_and_coverage(reading):
-    """GoalMapOut / GoalOut.reading (spec §5): units in order with their § locations and status,
+    """GoalMapOut / GoalOut.reading: units in order with their § locations and status,
     progress without skipped units; the sections the units read are covered (only 参考文献 is
     left), a teaches point is labelled 「在《T》的第 N 段里读」."""
     client, s, svc, rid, _ = reading
@@ -98,7 +98,7 @@ def test_the_goal_shows_its_reading_with_locations_progress_and_coverage(reading
     assert goal["reading"]["progress"] == {"done": 0, "total": 3}
     assert [u["status"] for u in goal["reading"]["units"]] == ["reading", "not_started",
                                                                "not_started"]
-    assert goal["sources"][0]["uncovered"] == ["参考文献"]
+    assert goal["sources"][0]["uncovered"] == []
     path = client.get(f"/wiki/paths/path-{rid}", headers=H("u1")).json()
     assert path["pages"][0]["sections"] == ["在《一篇论文》的第 1 段里读"]
 

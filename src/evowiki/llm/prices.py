@@ -1,4 +1,4 @@
-"""Price table (plan rev 3.2 §9.4): USD per million tokens, keyed "provider:model".
+"""Price table: USD per million tokens, keyed "provider:model".
 
 A model without an entry gets cost None; its tokens are still recorded. Prompt-cache tokens
 (read from / written to a cache) are charged at the model's cache rates when the file gives them
@@ -23,7 +23,10 @@ _REQUIRED = {"input_per_mtok", "output_per_mtok"}
 _CACHE = {"cache_read_per_mtok", "cache_write_per_mtok", "cache_write_1h_per_mtok"}
 _LONG = {"long_prompt_over_tokens", "long_prompt_factor"}
 _RATES = _REQUIRED | _CACHE | _LONG | {"off_peak_factor"}
-_CAPABILITY = {"vision", "reasoning"}
+_CAPABILITY = {
+    "vision", "reasoning", "context_window", "max_output_tokens",
+    "cache_min_tokens", "always_thinks", "fixed_temperature",
+}
 _FIELDS = _RATES | _CAPABILITY
 
 
@@ -49,16 +52,34 @@ class Capability:
     """What a model can do (llm/catalog.py reads it): `reasoning` None means the single "default" level."""
     vision: bool = False
     reasoning: tuple[str, ...] | None = None
+    context_window: int | None = None
+    max_output_tokens: int | None = None
+    cache_min_tokens: int | None = None
+    always_thinks: bool = False
+    fixed_temperature: bool = False
 
 
 def base_model(provider: str, model: str) -> str:
-    """A dated Anthropic / OpenAI snapshot ID as its base model (`claude-sonnet-5-5-20261001` ->
-    `claude-sonnet-5-5`); any other ID unchanged."""
-    if provider in {"anthropic", "anthropic-think"}:
-        return re.sub(r"-\d{8}$", "", model)
-    if provider == "openai":
-        return re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model)
-    return model
+    """Strip a trailing dated snapshot suffix (`-YYYYMMDD` or `-YYYY-MM-DD`) to its base model."""
+    del provider
+    return re.sub(r"-(?:\d{8}|\d{4}-\d{2}-\d{2})$", "", model)
+
+
+def canonical_model_key(provider: str, model: str) -> tuple[str, str]:
+    return provider, model
+
+
+def lookup_model[T](table: Mapping[str, T], provider: str, model: str) -> T | None:
+    keys = []
+    for name, mid in ((provider, model), canonical_model_key(provider, model)):
+        for candidate in (mid, base_model(name, mid)):
+            key = f"{name}:{candidate}"
+            if key in table:
+                return table[key]
+            keys.append(key)
+    matches = (k for k in table if k.endswith("*") and any(key.startswith(k[:-1]) for key in keys))
+    best = max(matches, key=len, default=None)
+    return table[best] if best else None
 
 
 class PriceTable:
@@ -66,9 +87,7 @@ class PriceTable:
         self._prices = MappingProxyType(dict(prices))
 
     def price(self, provider: str, model: str) -> Price | None:
-        """The model's own entry, else its base model's (a dated snapshot)."""
-        return (self._prices.get(f"{provider}:{model}")
-                or self._prices.get(f"{provider}:{base_model(provider, model)}"))
+        return lookup_model(self._prices, provider, model)
 
     def overlay(self, other: "PriceTable") -> "PriceTable":
         return PriceTable({**self._prices, **other._prices})
@@ -140,8 +159,6 @@ def _entries(path: Path) -> dict[str, dict[str, object]]:
         if _RATES & set(entry):
             for name in sorted(_REQUIRED - set(entry)):
                 raise ValueError(f"{path}: {key} is missing {name}")
-            if model.endswith("*"):
-                raise ValueError(f"{path}: {key} is a prefix key and cannot have a price")
     return data["models"]
 
 
@@ -160,18 +177,38 @@ def load_prices(path: Path = DEFAULT_PRICES_PATH) -> PriceTable:
     return PriceTable(prices)
 
 
+def _pos_int(key: str, name: str, v: object) -> int | None:
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+        raise ValueError(f"{key}.{name} must be a positive integer, got {v!r}")
+    return v
+
+
+def _bool_cap(key: str, name: str, v: object) -> bool:
+    if not isinstance(v, bool):
+        raise ValueError(f"{key}.{name} must be true or false, got {v!r}")  # noqa: TRY004
+    return v
+
+
 def load_capabilities(path: Path = DEFAULT_PRICES_PATH) -> Mapping[str, Capability]:
-    """Every entry's vision / reasoning fields, keyed "provider:model" (a trailing * is a prefix)."""
+    """Every entry's capability fields, keyed "provider:model" (a trailing * is a prefix)."""
     out: dict[str, Capability] = {}
     for key, entry in _entries(path).items():
-        vision = entry.get("vision", False)
+        vision = _bool_cap(key, "vision", entry.get("vision", False))
         levels = entry.get("reasoning")
-        if not isinstance(vision, bool):
-            raise ValueError(f"{key}.vision must be true or false, got {vision!r}")  # noqa: TRY004
         if levels is not None and (not isinstance(levels, list) or not levels
                                    or not all(isinstance(x, str) and x for x in levels)):
             raise ValueError(f"{key}.reasoning must be a non-empty list of level names, got {levels!r}")
-        out[key] = Capability(vision, tuple(levels) if levels else None)
+        out[key] = Capability(
+            vision=vision,
+            reasoning=tuple(levels) if levels else None,
+            context_window=_pos_int(key, "context_window", entry.get("context_window")),
+            max_output_tokens=_pos_int(key, "max_output_tokens", entry.get("max_output_tokens")),
+            cache_min_tokens=_pos_int(key, "cache_min_tokens", entry.get("cache_min_tokens")),
+            always_thinks=_bool_cap(key, "always_thinks", entry.get("always_thinks", False)),
+            fixed_temperature=_bool_cap(key, "fixed_temperature", entry.get("fixed_temperature", False)),
+        )
     return MappingProxyType(out)
 
 

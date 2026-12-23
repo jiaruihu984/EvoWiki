@@ -1,4 +1,4 @@
-"""RSI cycle step 7: A2 (layer 2 of track A). `select_model` itself is tested in
+"""RSI cycle step 7: A2 (layer 2 of). `select_model` itself is tested in
 tests/teach/fit/test_select.py; here it is replaced by a scripted fake (the cycle's wiring,
 due rule, registry commit, change list, monitoring and automatic rollback)."""
 

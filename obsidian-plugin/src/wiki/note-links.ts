@@ -12,7 +12,7 @@ import { editorInfoField, editorLivePreviewField, type MarkdownPostProcessorCont
 import { pageLinksInBody, WIKI_END, WIKI_START } from "./note/format";
 
 /** `notePath`: the note the link is in (null when not known). */
-export type OpenPageLink = (pageId: string, notePath: string | null) => void;
+type OpenPageLink = (pageId: string, notePath: string | null) => void;
 /** The class on a page link (the Reading-view `a`, the Live Preview mark); styles.css gives it the `a.inl` look. */
 export const PAGE_LINK_CLASS = "evowiki-page-link";
 const ID_ATTR = "data-evowiki-page";

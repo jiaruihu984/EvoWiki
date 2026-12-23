@@ -1,4 +1,4 @@
-"""Reading pages that have no text layer from their images (design §5 step 3). `NoVision` reads
+"""Reading pages that have no text layer from their images (step 3). `NoVision` reads
 nothing (those pages stay read_by="none" and the source `partial`); `sources.layout_client.LayoutWorker`
 reads them with the local layout worker (MinerU or Docling) and says which pages need a model that
 can see figures."""
@@ -32,7 +32,7 @@ class PageImageRead:
 
 
 class VisionReader(Protocol):
-    name: Literal["local", "claude", "none"]
+    name: Literal["local", "claude", "vision", "none"]
 
     def available(self) -> bool: ...
 

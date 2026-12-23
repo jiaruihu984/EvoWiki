@@ -6,16 +6,11 @@ import pytest
 
 from evowiki.goals.path_edit import MoveEdit
 from evowiki.wikiapp import path_order
-from evowiki.wikiapp.path_edits import (
-    bot_edited,
-    commit_path_edit,
-    off_path_changed,
-    on_path_changed,
-    save_path,
-)
+from evowiki.wikiapp.path_edits import bot_edited, off_path_changed, on_path_changed, save_path
 from evowiki.wikiapp.paths import next_path_page
 from evowiki.wikiapp.repo import WikiConflict, WikiInvalid
 from evowiki.wikiapp.write_queue import predecessors
+from tests.wikiapp.drive import commit_path_edit
 from tests.wikiapp.test_k1_replay import PAGE1, PAGE2, PAGE3
 from tests.wikiapp.test_path_change_runs import in_flight, keys, move_first
 from tests.wikiapp.test_write_queue import (  # noqa: F401

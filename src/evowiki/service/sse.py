@@ -19,10 +19,6 @@ from typing import Any
 from fastapi.sse import ServerSentEvent
 from starlette.responses import Response
 
-from evowiki.llm.providers import notice_error
-from evowiki.runtime.llm_calls import LLM_FAILURES, LLM_UNAVAILABLE, retryable
-from evowiki.store.usage import BudgetNotConfirmed
-
 
 def event(name: str, data: Mapping[str, Any], id: str | None = None) -> ServerSentEvent:
     """One `event:` line and one JSON `data:` line (UTF-8, not \\u-escaped); `id`: the SSE event id
@@ -60,17 +56,3 @@ class Answered(Exception):
     def __init__(self, response: Response):
         super().__init__(response.status_code)
         self.response = response
-
-
-def error_payload(exc: BaseException) -> dict[str, Any]:
-    """`error` event data for a stream that failed after it opened: LLM failures (including a
-    transient provider error) are `llm_unavailable`, anything else `internal`; both retryable.
-    A busy provider (429 / queued) is `llm_busy`, a request that timed out `llm_timeout`; both
-    retryable, their detail the text to show (「请切换模型重试」 / 「请切换模型重试」)."""
-    if isinstance(exc, BudgetNotConfirmed):
-        return {"code": "refused", "retryable": False, "detail": str(exc)}
-    notice = notice_error(exc)
-    if notice is not None:
-        return {"code": notice.code, "retryable": True, "detail": notice.user_text}
-    code = "llm_unavailable" if isinstance(exc, (*LLM_UNAVAILABLE, *LLM_FAILURES)) else "internal"
-    return {"code": code, "retryable": retryable(exc), "detail": f"{type(exc).__name__}: {exc}"[:500]}

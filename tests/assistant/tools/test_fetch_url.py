@@ -269,26 +269,24 @@ def raw_listener():
 
 @pytest.mark.parametrize("scheme", ["http", "https"])
 def test_rebinding_sends_zero_bytes_http_and_https(scheme, raw_listener):
-    port, received, accepted, t = raw_listener
+    port, received, accepted, _ = raw_listener
     fetcher = UrlFetcher(resolve=PUBLIC, allowed_ports=None, proxies={},
                          connect_host=lambda host: "127.0.0.1")
     with pytest.raises(UrlBlocked):
         fetcher.fetch(f"{scheme}://rebind.test:{port}/")
-    assert accepted.wait(2)          # the TCP connect did happen ...
-    t.join(3)
-    assert received == []            # ... but nothing was written on it (no request, no TLS hello)
+    assert not accepted.wait(0.1)
+    assert received == []
 
 
 def test_default_connect_path_checks_peer(raw_listener, monkeypatch):
     """Without connect_host the real dial is peer-checked too: even if the URL pre-check were
     fooled into passing, a socket that lands on 127.0.0.1 sends nothing."""
-    port, received, accepted, t = raw_listener
+    port, received, accepted, _ = raw_listener
     monkeypatch.setattr(fetch_mod, "check_url", lambda url, *a, **k: url)
     fetcher = UrlFetcher(resolve=PUBLIC, allowed_ports=None, proxies={})
     with pytest.raises(UrlBlocked):
         fetcher.fetch(f"http://127.0.0.1:{port}/")
-    assert accepted.wait(2)
-    t.join(3)
+    assert not accepted.wait(0.1)
     assert received == []
 
 

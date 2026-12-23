@@ -1,5 +1,5 @@
 /**
- * Round-2 final fix (G2): only the user's open of a page sends `open=1` (the backend may then start a page rewrite an
+ * Round-2 final fix: only the user's open of a page sends `open=1` (the backend may then start a page rewrite an
  * RSI rule change left waiting); the re-reads after a write and the reading assistant's edits send nothing.
  */
 import { describe, expect, it } from "vitest";

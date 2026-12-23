@@ -1,0 +1,55 @@
+/* provider keys panel, provider-grouped model menu, [识图] tag */
+body .ew .ew-vtag{margin-left:6px;font-size:11px;color:var(--accent,var(--tx-2));white-space:nowrap}
+body .ew .ew-mfeature{padding:2px 10px 4px;font-size:12px}
+body .ew .ew-mfold{width:100%;color:var(--tx-3)}
+body .ew .ew-mfold[aria-expanded="true"] svg{transform:rotate(180deg)}
+body .ew .ew-mpick-set{height:32px;min-width:220px;max-width:340px;justify-content:space-between;border:1px solid var(--border);padding:0 8px;color:var(--tx-1);background:var(--bg-0)}
+body .ew .ew-mpick-set>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body .ew .ew-pkeys-box{margin-bottom:14px}
+/* A row that wraps instead of a five-column grid: in a 300 px settings pane the grid squeezed 已连通 to one character per line (test/e2e/test_settings.py). */
+body .ew .ew-pkey{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)}
+body .ew .ew-pkey > .ew-pname{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+body .ew .ew-pkey > :not(.ew-pname){flex:none;white-space:nowrap}
+body .ew .ew-ptail{color:var(--tx-3);font-size:12px}
+body .ew .ew-pstate{font-size:12px;color:var(--tx-3)}
+body .ew .ew-pstate.ok{color:var(--ok,var(--tx-1))}
+body .ew .ew-pstate.rejected,body .ew .ew-pstate.unreachable,body .ew .ew-pstate.incomplete{color:var(--err,var(--tx-1))}
+body .ew .ew-pkey > .ew-pmissing{flex:1 0 100%;white-space:normal;font-size:12px}
+body .ew .ew-pdialog{margin-top:10px;padding:12px;border:1px solid var(--border);border-radius:8px;display:grid;gap:8px;max-width:420px}
+body .ew .ew-pfield{display:grid;gap:4px;font-size:12.5px;color:var(--tx-2)}
+
+/* a page card's 正在生成 badge (spinner + stage), the goal map's loading line */
+body .ew-learn .ew-elist .ew-pct{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:auto;min-width:64px;white-space:nowrap;flex-shrink:0;padding:0 4px}
+body .ew-learn .cloud-loading,body .ew-learn .ew-cloud-loading{color:var(--tx-3)}
+
+/* 查看详情 lands on the component it made (data-evoui-block set in main.ts) */
+.evowiki-block-flash { border-radius: 8px; animation: evowiki-block-flash 1.6s ease-in-out; }
+@keyframes evowiki-block-flash { 0%,100% { box-shadow: 0 0 0 0 transparent; background-color: transparent; } 30% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--interactive-accent) 35%, transparent); background-color: color-mix(in srgb, var(--interactive-accent) 12%, transparent); } }
+
+/* the running goal's card: 「当前目标」 with 「+ 另起目标」 at its top right */
+body .ew-learn .ew-goalhead{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+body .ew-learn .ew-goalhead .ew-btn.ew-link{font-size:12px;color:var(--tx-3);white-space:nowrap}
+
+/* the activity log's rows share one 3-column grid (text | ? | 56px action), so every ? sits on one line
+   whether the row ends in 撤销, 已撤销 or nothing */
+body .ew .ew-pz-it:not(:has(.ew-pz-acts)){display:grid;grid-template-columns:minmax(0,1fr) auto 56px;column-gap:10px;align-items:center}
+body .ew .ew-pz-it:not(:has(.ew-pz-acts))>.ew-pz-t:only-child{grid-column:1/-1}
+body .ew .ew-pz-it:not(:has(.ew-pz-acts))>.ew-qtip{grid-column:2}
+body .ew .ew-pz-it:not(:has(.ew-pz-acts))>.ew-pz-tag,body .ew .ew-pz-it:not(:has(.ew-pz-acts))>.ew-btn{grid-column:3;justify-self:center;text-align:center;min-width:56px}
+
+/* the chat's wait hint gets its own line; a progress row's timer never wraps */
+body .ew .ew-cbox>.ew-cwait{display:block;white-space:normal}
+body .ew .ew-elapsed{white-space:nowrap;flex-shrink:0;margin-left:auto}
+body .ew .ew-tools>span:not(.ew-elapsed){min-width:0;overflow:hidden;text-overflow:ellipsis}
+
+/* ===== narrow split panes (container query on the settings page) ===== */
+body .ew .ew-side-body.ew-side-set{container-type:inline-size}
+@container (max-width:380px){body .ew .ew-side-set .ew-srow{grid-template-columns:minmax(0,1fr);gap:6px}}
+@media (max-width:420px){body .ew .ew-srow{grid-template-columns:minmax(0,1fr);gap:6px}}
+/* Touch screens have no hover: the actions that only show on hover are always shown. */
+@media (hover:none){
+  body .ew .ew-note h2 .ew-more,body .ew .ew-hitem .ew-more,body .ew .ew-amsg:not(.ew-last) .ew-arow:not(.ew-rated) .ew-rbtns,body .ew-learn .ew-elist .ew-ops,
+  body .ew .ew-amsg pre .ew-copy-code-button,.evowiki-page h2 .ew-more,.evowiki-page .HyperMD-header-2 .ew-more,.evowiki-page .callout[data-callout="evowiki-known"] .ew-more{opacity:1}
+}
+.ew-u-clip{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none}
+/* ===== /M-05 ===== */

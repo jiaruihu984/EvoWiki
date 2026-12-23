@@ -22,7 +22,7 @@ def test_every_routes_module_is_registered():
     pkg_dir = Path(evowiki.service.__file__).parent
     names = sorted(p.stem for p in pkg_dir.glob("routes_*.py"))
     assert names, "no routes_*.py modules found"
-    originals, app_routes = _mounted(create_app(SimpleNamespace()))
+    originals, app_routes = _mounted(create_app(SimpleNamespace(enable_lab=True)))
     for name in names:
         module = importlib.import_module(f"evowiki.service.{name}")
         router = getattr(module, "router", None)
@@ -31,3 +31,5 @@ def test_every_routes_module_is_registered():
             continue
         missing = _route_keys(router.routes) - app_routes
         assert not missing, f"{name} is not registered in create_app: {sorted(map(str, missing))}"
+    _, default_routes = _mounted(create_app(SimpleNamespace()))
+    assert not any(path.startswith(("/wiki/harness", "/wiki/rsi")) for path, _ in default_routes)

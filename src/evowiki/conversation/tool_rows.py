@@ -16,13 +16,21 @@ from dataclasses import dataclass
 from typing import Any
 
 from evowiki.agent.tools import Source, ToolResult
-from evowiki.conversation.status_line import FALLBACK, StatusNames, english_operation, status_line
+from evowiki.conversation.status_line import (
+    FALLBACK,
+    StatusNames,
+    english_operation,
+    status_line,
+    unwrap_call_tool,
+)
 
 SECTION_SEP = " › "           # read_page / search_wiki write 「页 › 节」 into a source title
 # action tools shown as a quiet row like a read (no card): what they did is one line
-# internal steps never shown in the chat, live or restored (stage 3: no "loading skill" lines)
+# internal steps never shown in the chat, live or restored (no "loading skill" lines; # call_tool: valid calls pre-resolve to their target tool before ToolStarted, so only a raw
+# pre-parse / resolution failure reaches tool rows as "call_tool" — hide it rather than exposing
+# a generic meta-tool error row)
 # record_evidence: what it changed shows as the turn's one `observed` line, never as a tool row
-HIDDEN_ROWS = frozenset({"load_skill", "read_ref", "offer", "record_evidence"})
+HIDDEN_ROWS = frozenset({"load_skill", "read_ref", "call_tool", "offer", "record_evidence"})
 QUIET_ROWS: dict[str, str] = {"report_problem": "已记录该问题",
                                "remember_about_me": "已记入档案「我」",
                                "add_source": "已收录资料",
@@ -90,10 +98,15 @@ def _count(n: int, unit: str) -> str:
 def done_row(name: str, args: Mapping[str, Any], r: ToolResult,
              names: StatusNames) -> DoneRow:
     """The row of a finished read / network call. Never raises."""
+    safe_args = args if isinstance(args, Mapping) else {}
+    if name == "call_tool":
+        target, inner = unwrap_call_tool(safe_args)
+        if target is not None:
+            name, safe_args = target, inner
     if names.language == "en":
-        return _english_done_row(name, args if isinstance(args, Mapping) else {}, r, names)
+        return _english_done_row(name, safe_args, r, names)
     try:
-        return _done_row(name, args if isinstance(args, Mapping) else {}, r, names)
+        return _done_row(name, safe_args, r, names)
     except Exception:  # noqa: BLE001 - a row's wording never fails a turn
         return DoneRow(label=_done(status_line(name, {}, names)))
 

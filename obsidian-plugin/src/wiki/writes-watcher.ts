@@ -20,12 +20,13 @@
  */
 import type { PageChangesOut, WriteOut } from "./schema";
 import type { WikiApi } from "./api";
-import type { FileOut, OrganizeEvent, PageOut, SectionOut } from "./schema";
+import { streamSections } from "./stream-outline";
+import type { FileOut, PageOut, SectionOut, WriteEvent } from "./schema";
 
 export const POLL_MS = 1100;
 export const IDLE_MS = 10_000;
 /** A watcher read this young is used as it is by the panels that show write status (the watcher polls every POLL_MS). */
-export const SHARED_FRESH_MS = 2500;
+const SHARED_FRESH_MS = 2500;
 
 /** A read of GET /wiki/writes (no ids: the live writes) and when it was made. */
 export interface WritesSnapshot { at: number; writes: readonly WriteOut[] }
@@ -46,6 +47,10 @@ const ORGANIZE_KINDS = new Set(["organize", "prefetch"]);
 export interface ChangeCursor {
   load(): number | undefined;
   save(seq: number): Promise<void>;
+  /** The pages that had a note in this vault, kept with the cursor across restarts. */
+  hadNote?(): ReadonlySet<string>;
+  /** These pages have a note now (remembered with the cursor). */
+  noteSeen?(ids: Iterable<string>): void;
 }
 
 export interface NoteChanges extends ChangeCursor {
@@ -88,7 +93,7 @@ export function skeleton(f: FileOut): PageOut {
     page_id: f.page_id, next_step: null, write: null, title: f.title, folder: f.folder, parent_name: f.parent_name, trashed: f.trashed, goal: "",
     organized: true, source: null, profile: "", assumed: [], sections: [], diff: null, unresolved_conflicts: [],
     conflicts: [], budget_exceeded: false, collapsed: false, can_shelve: false, written_for: "", goal_notes: [], shelf_line: "", done: false, llm_calls: 0, writer: null,
-    feedback: null, hand_edit: null, rewriting: false, source_changed: [], sources: [],
+    feedback: null, hand_edit: null, rewriting: false, source_changed: [], sources: [], page_version: "",
   };
 }
 
@@ -249,6 +254,8 @@ export class WritesWatcher extends WritesClock {
   private readingChanges = false;
   /** The graph can follow a new sequence while this batch's note-file sync is still pending. */
   private seenSeq: number | undefined;
+  /** Every page this session saw a note for: told apart from a page the server created since. */
+  private readonly everKnown = new Set<string>();
   private readonly subs = new Set<() => void>();
 
   constructor(private readonly host: WatcherHost, now: () => number = () => Date.now()) { super(now); }
@@ -349,13 +356,23 @@ export class WritesWatcher extends WritesClock {
     const full = since === undefined || batch.truncated;
     if (full || batch.pages.length || feed.dirty.size) {
       const known = new Set(await feed.known());
+      // A changed page with no note: one that never had a note here was created on the server (its note must be
+      // written); one whose note was here and is gone was deleted by the user (not written back). "Here" outlives the
+      // session: the pages that had a note are kept with the cursor, so a restart does not bring a deleted note back.
+      const had = feed.hadNote?.();
+      const fresh = new Set<string>();
+      if (!full) for (const id of batch.pages) if (!known.has(id) && !this.everKnown.has(id) && had?.has(id) !== true) fresh.add(id);
+      for (const id of known) this.everKnown.add(id);
+      feed.noteSeen?.(known);
       for (const id of feed.dirty) if (!known.has(id)) feed.dirty.delete(id);
       const ids = full ? known : new Set([...batch.pages, ...feed.dirty]);
       let ok = true;
       for (const id of ids) {
         if (!active()) return;
         const owned = (): boolean => this.follows.has(id) || this.host.foreground(id);
-        if (!known.has(id) || owned()) continue;
+        if (!known.has(id) && !fresh.has(id)) continue;
+        // a page being written (followed / foreground) is left alone, but the cursor must not pass it: its end sync may not have landed
+        if (owned()) { if (!full) ok = false; continue; }
         // An end read already underway might predate this event. Retry after it settles.
         if (this.pendingEnd.has(id)) { ok = false; continue; }
         const run = this.identities.get(id);
@@ -447,22 +464,23 @@ export class WritesWatcher extends WritesClock {
     }
     // The read-only GET contains a first write's committed draft. Replay must catch up before
     // replacing it, including when the stream reconnects in the middle of the same write.
+    const isFirstWrite = !page.organized || page.write?.draft === true;
     const pending = new Set(page.write?.draft ? page.sections.filter((s) => s.role !== "check" && (s.body || s.cue || s.note_body)).map((s) => s.id) : []);
     if (!this.created.has(pageId) || pending.size > 0) {
       this.created.add(pageId);
-      this.host.streamed(pageId, page.write?.draft ? shown(page, pending) : page, valid);
+      this.host.streamed(pageId, isFirstWrite ? shown(page, pending, false) : page, valid);
     }
     const state = { streaming: new Map<string, { cue: string; body: string; heading: string | null }>(), written: new Set<string>() };
-    const on = (e: OrganizeEvent): void => {
+    const on = (e: WriteEvent): void => {
       if (ac.signal.aborted || this.identities.get(pageId) !== identity || this.stopped) return;
       if (this.host.foreground(pageId)) { this.takenOver(pageId); return; }
       switch (e.event) {
         case "outline": {
           const d = e.data;
-          page = { ...page, organized: true, sections: d.sections, profile: d.profile, assumed: d.assumed, source: d.source };
+          page = { ...page, organized: true, sections: streamSections(page, d.sections, isFirstWrite), profile: d.profile, assumed: d.assumed, source: d.source };
           state.streaming.clear();
           state.written.clear();
-          if (pending.size === 0) this.host.streamed(pageId, shown(page, state.written), valid);
+          if (pending.size === 0) this.host.streamed(pageId, shown(page, state.written, !isFirstWrite), valid);
           return;
         }
         case "section_added": {
@@ -486,7 +504,7 @@ export class WritesWatcher extends WritesClock {
           state.streaming.delete(sid);
           state.written.add(sid);
           pending.delete(sid);
-          if (pending.size === 0) this.host.streamed(pageId, shown(page, state.written), valid);
+          if (pending.size === 0) this.host.streamed(pageId, shown(page, state.written, !isFirstWrite), valid);
           return;
         }
         case "done":
@@ -516,6 +534,6 @@ export class WritesWatcher extends WritesClock {
 }
 
 /** The page as the foreground stream shows the note: the sections written so far plus the check sections, in page order. */
-function shown(page: PageOut, written: ReadonlySet<string>): PageOut {
-  return { ...page, sections: page.sections.filter((x) => x.role === "check" || written.has(x.id)) };
+function shown(page: PageOut, written: ReadonlySet<string>, includeChecks: boolean): PageOut {
+  return { ...page, sections: page.sections.filter((x) => x.role === "check" ? includeChecks : written.has(x.id)) };
 }

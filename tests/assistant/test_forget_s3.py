@@ -10,20 +10,23 @@ import pytest
 from evowiki.goals.profile_note import WHO, line_key
 from evowiki.memory.forget import ForgetService, S3SpecForget
 from evowiki.memory.tombstone import Ledger
+from evowiki.profile.store import PgProfileStore
 from evowiki.wikiapp.preferences import REDACTED
-from tests.assistant.test_stated_preferences import LIKES, RULE, ctx, own_items, prefs_env, remember
+from tests.assistant.old_account import add_profile_fact, add_rule
+from tests.assistant.preference_fakes import own_items
+from tests.assistant.test_chat_first_tools import setup
 from tests.memory.forget_world import FakeHarness
 from tests.wikiapp.test_review_flow import LATER
 
-pytestmark = pytest.mark.usefixtures("every_skill")
+RULE = "我喜欢组件多一点的页面"
 
 
 @pytest.fixture
 def env(pool, tmp_path):
-    e = prefs_env(pool)
-    remember(e, ctx(LIKES), quote=RULE, text=RULE)
-    e.tools["remember_about_me"].run({"applies": "lasting", "section": WHO, "quote": "我是护士",
-                                      "text": "是护士"}, ctx("我是护士", mid="m2"))
+    e = setup(pool)
+    e.profile = PgProfileStore(pool, lambda: LATER)
+    add_rule(e.repo, RULE)
+    add_profile_fact(e.profile, WHO, "是护士", "我是护士")
     with pool.connection() as conn:
         conn.execute("insert into assistant_session (session_id, user_id, created_at) "
                      "values ('s1', 'u1', %s) on conflict do nothing", (LATER,))
@@ -77,8 +80,7 @@ def test_a_failed_delete_revokes_nothing(env):
 def test_two_ticked_rules_are_revoked_in_one_version_and_the_delete_commits(env):
     """Two rules ticked at once: one spec version takes both out (commit_spec takes exactly
     previous + 1; one RemoveRule each used to step it twice and the delete never committed)."""
-    assert remember(env, ctx("每页最后加一个小结", mid="m3"), quote="每页最后加一个小结",
-                    text="每页最后加一个小结").error is None
+    add_rule(env.repo, "每页最后加一个小结", mid="m3")
     rules = [i.item_id for i in own_items(env)]
     assert len(rules) == 2
     out = env.forget.forget_session("u1", "s1", revoke_rule_ids=rules, requested_by="test")

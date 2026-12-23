@@ -1,7 +1,6 @@
-"""Patch Memory (architecture spec §7.6): retrieval, decayed online counts and recursion metrics.
+"""Patch Memory: retrieval, decayed online counts and recursion metrics.
 
-Counts decay with a 14-day half-life, so one noisy outcome never weighs on a patch forever (Stage 0
-HB lesson). Track A no longer has a re-proposal check: its numbers come from the A1 fitter, not
+Counts decay with a 14-day half-life, so one noisy outcome never weighs on a patch forever (HB lesson). Track A no longer has a re-proposal check: its numbers come from the A1 fitter, not
 from a proposer that could repeat itself, and a fit that changes nothing is never recorded."""
 
 from collections.abc import Iterable

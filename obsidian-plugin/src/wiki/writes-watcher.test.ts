@@ -10,7 +10,7 @@ const w = (state: WriteOut["state"], over: Partial<WriteOut> = {}): WriteOut =>
 const file: FileOut = { page_id: "p1", title: "均值", folder: "统计", parent_name: "", trashed: false, organized: false };
 const sec = (id: string, role: SectionOut["role"] = "explain"): SectionOut => ({
   id, heading: `标题${id}`, role, cue: "", body: "", folded: false, fold_locked: false, foldable: true, pinned: false, changed: null,
-  why: "", cells: [], citations: [], keys: [], lecture_beats: [], lecture_targets: [], lookups: [], note_body: null, artifact_id: null, fingerprint: "", check: null,
+  why: "", cells: [], citations: [], keys: [], lookups: [], note_body: null, artifact_id: null, fingerprint: "", check: null,
 });
 
 function rig(o: { events?: OrganizeEvent[]; runError?: Error } = {}) {
@@ -113,13 +113,52 @@ describe("WritesWatcher", () => {
     expect(changed).toHaveBeenCalledTimes(1); // a failed file sync does not delay the graph update
     await tick(POLL_MS);
     expect(next.read).toHaveBeenLastCalledWith(8);
-    expect(next.sync.mock.calls.map(([id]) => id)).toEqual(["b", "b"]);
+    expect(next.sync.mock.calls.map(([id]) => id)).toEqual(["b", "no-file", "b", "no-file"]);
     expect(next.cursor.load()).toBe(10);
     expect(changed).toHaveBeenCalledTimes(1); // same feed sequence on retry
     next.read.mockResolvedValue({ seq: 12, pages: [], truncated: true });
     await tick(POLL_MS);
-    expect(next.sync.mock.calls.map(([id]) => id)).toEqual(["b", "b", "a", "b"]);
+    expect(next.sync.mock.calls.map(([id]) => id)).toEqual(["b", "no-file", "b", "no-file", "a", "b"]);
     next.r.watcher.stop();
+  });
+
+  it("writes a note for a page the server created, not for one whose note the user deleted; an owned changed page holds the cursor", async () => {
+    vi.useFakeTimers();
+    const r = rig();
+    let known = ["a", "gone"];
+    let batch = { seq: 3, pages: [] as string[], truncated: false };
+    const sync = vi.fn((_id: string) => Promise.resolve(true));
+    let saved: number | undefined;
+    r.host.changes = { load: () => saved, save: (n) => { saved = n; return Promise.resolve(); }, changesSince: () => Promise.resolve(batch), sync, dirty: new Set(), known: () => Promise.resolve(known) };
+    r.watcher.start();
+    await tick(0);
+    expect(saved).toBe(3);
+    sync.mockClear();
+    known = ["a"];                                   // the user deleted gone's note
+    batch = { seq: 5, pages: ["gone", "new"], truncated: false };
+    await tick(IDLE_MS);
+    expect(sync.mock.calls.map(([id]) => id)).toEqual(["new"]);
+    r.state.foreground.add("a");
+    batch = { seq: 7, pages: ["a"], truncated: false };
+    await tick(IDLE_MS);
+    expect(saved).toBe(5);                           // not past the page being written
+    r.watcher.stop();
+  });
+
+  it("after a restart, a changed page whose note the user deleted in an earlier session is not written back; a new one is", async () => {
+    vi.useFakeTimers();
+    const r = rig();
+    const had = new Set(["a", "gone"]);              // kept with the cursor: both had a note before the restart
+    const sync = vi.fn((_id: string) => Promise.resolve(true));
+    let saved: number | undefined = 3;
+    r.host.changes = { load: () => saved, save: (n) => { saved = n; return Promise.resolve(); },
+      hadNote: () => had, noteSeen: (ids) => { for (const id of ids) had.add(id); },
+      changesSince: () => Promise.resolve({ seq: 5, pages: ["gone", "new"], truncated: false }), sync, dirty: new Set(), known: () => Promise.resolve(["a"]) };
+    r.watcher.start();
+    await tick(0);
+    expect(sync.mock.calls.map(([id]) => id)).toEqual(["new"]);
+    expect(saved).toBe(5);
+    r.watcher.stop();
   });
 
   it("retries restart recovery when the first stale-file sync fails", async () => {
@@ -216,7 +255,7 @@ describe("WritesWatcher", () => {
     r.watcher.stop();
   });
 
-  it("follows the run stream and hands over the sections as they land", async () => {
+  it.each([true, false])("streams only committed checks (first write: %s)", async (first) => {
     vi.useFakeTimers();
     const events: OrganizeEvent[] = [
       { event: "planning", data: { pass: 1 } },
@@ -225,12 +264,13 @@ describe("WritesWatcher", () => {
       { event: "section_done", data: { section_id: "s1", cached: false } },
     ];
     const r = rig({ events });
+    r.host.api.getPage = () => Promise.resolve({ ...skeleton(file), organized: !first, sections: first ? [] : [sec("old", "check")] });
     r.live.out = [w("writing", { section: 1, of: 2 })];
     r.watcher.start();
     await tick(0);
     await tick(0);
     const last = r.streamed[r.streamed.length - 1]!;
-    expect(last.sections.map((x) => x.id)).toEqual(["s1", "c1"]);          // written + check sections, in page order
+    expect(last.sections.map((x) => x.id)).toEqual(first ? ["s1"] : ["s1", "old"]);
     expect(last.sections[0]!.body).toBe("正文一");
     expect(r.ended).toEqual([]);
     r.watcher.stop();

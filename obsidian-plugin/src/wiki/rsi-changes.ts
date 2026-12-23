@@ -9,7 +9,7 @@
  * attempts that never took effect: listing them would bury the changes that did), A's `rejected` (gate attempts used
  * up) and `awaiting_user` (records from the old confirm flow: nothing can decide them now), except a code change the agent
  * wrote (isCodePatch): it waits for the learner's review (待审阅: 采用 / 不要) and, once discarded, shows as 已取消.
- * A row shows the backend's plain `summary` and `why` as they are (second line), and, for a ledger rule change (track G), how many
+ * A row shows the backend's plain `summary` and `why` as they are (second line), and, for a ledger rule change, how many
  * pages it marked out of date still wait for their rewrite (or failed); no date or effect line.
  */
 import { ApiError, OfflineError } from "../api/errors";
@@ -21,13 +21,13 @@ import type { PatchStatus, RsiChangeOut } from "./schema";
 const APPLIED: readonly PatchStatus[] = ["personal_accepted", "rolled_back"];
 
 /**
- * A code change the agent wrote (track H, id `forgep:<id>`): built, it waits for the learner's review (`awaiting_user`:
+ * A code change the agent wrote (id `forgep:<id>`): built, it waits for the learner's review (`awaiting_user`:
  * 采用 / 不要); once discarded it is `rejected`. The only rows that are still decided here (not in the Bot's ledger).
  */
 export const isCodePatch = (c: Pick<RsiChangeOut, "track" | "patch_id">): boolean => c.track === "H" && c.patch_id.startsWith("forgep:");
 
 /** The plugin's own name for a shown status (also the row's data attribute: never the raw status). */
-export type RsiState = keyof typeof WIKI_COPY.rsiStatus;
+type RsiState = keyof typeof WIKI_COPY.rsiStatus;
 const STATE: Partial<Record<PatchStatus, RsiState>> = {
   personal_accepted: "live", rejected: "declined", rolled_back: "undone", awaiting_user: "review",
 };
@@ -42,7 +42,7 @@ export interface RsiCard {
   why: string | null;
   /** 撤销: only for a change in effect that the backend says can be undone. */
   undoable: boolean;
-  /** A ledger rule change's (track G: the assistant's 讲解规则) pages still out of date / whose rewrite stopped retrying; null when none. */
+  /** A ledger rule change's (the assistant's 讲解规则) pages still out of date / whose rewrite stopped retrying; null when none. */
   waiting: string | null;
   failed: string | null;
 }

@@ -3,7 +3,7 @@ import type { WikiHttp, WikiHttpRequest } from "./api";
 import { PURPOSE_GROUPS } from "../generated/service";
 import { formatUsd, GROUP_LABEL, parseLimit, UsageClient } from "./usage";
 
-const cfg = () => ({ baseUrl: "http://h:1", userId: "jerry" });
+const cfg = () => ({ baseUrl: "http://h:1", userId: "robin" });
 function http(text = "{}"): WikiHttp & { calls: WikiHttpRequest[] } {
   const calls: WikiHttpRequest[] = [];
   return { calls, request: vi.fn((r: WikiHttpRequest) => { calls.push(r); return Promise.resolve({ status: 200, text }); }) };
@@ -21,7 +21,7 @@ it.each([
   const r = h.calls[0];
   expect(r?.method).toBe(method);
   expect(r?.url).toBe("http://h:1" + path);
-  expect(r?.headers["X-EvoWiki-User"]).toBe("jerry");
+  expect(r?.headers["X-EvoWiki-User"]).toBe("robin");
   if (body === undefined) {
     expect(r?.body).toBeUndefined();
   } else {
@@ -42,7 +42,8 @@ it("parseLimit: only numbers", () => {
   expect(parseLimit("0.5")).toBe(0.5);
   expect(parseLimit("0")).toBe(0);
   expect(parseLimit("$5")).toBe(5);
-  for (const bad of ["-1", "abc", "1e3", "NaN", "Infinity", "1,5", "$-2", ".", "1.", "0x10"]) expect(parseLimit(bad), bad).toBeUndefined();
+  expect(parseLimit("10000")).toBe(10000);
+  for (const bad of ["-1", "10000.01", "99999", "abc", "1e3", "NaN", "Infinity", "1,5", "$-2", ".", "1.", "0x10"]) expect(parseLimit(bad), bad).toBeUndefined();
 });
 
 it("formatUsd", () => {

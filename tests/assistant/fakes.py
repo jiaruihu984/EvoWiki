@@ -32,7 +32,7 @@ def run(store: SessionStore) -> SessionStore:
     return store
 
 
-# ---- turn loop fakes (Task 7) ----
+# ---- turn loop fakes ----
 
 PAGE = PageView(page_id="p1", title="z 分数", concepts=("z_score", "mean"), sections=(
     PageSectionView(section_id="s1", heading="公式", body="z = (x − μ)/σ，用均值和标准差做单位。"),
@@ -51,9 +51,6 @@ class Data:
 
     def k_text(self, user_id, concept_ids):
         return "- z_score.interpret 解读结果：不会"
-
-    def guidelines(self, user_id):
-        return ["先给公式再讲直觉"]
 
     def language(self, user_id):
         return "zh"
@@ -108,7 +105,7 @@ class Ids:
 def ungrounded(tools):
     """The action tools without their `Grounded` wrapper: tests of what a tool does, not of the
     learner's-words check (tests/assistant/test_grounded_actions.py)."""
-    from evowiki.assistant.tools.actions import Grounded
+    from evowiki.assistant.tools.grounding import Grounded
     return [t.tool if isinstance(t, Grounded) else t for t in tools]
 
 

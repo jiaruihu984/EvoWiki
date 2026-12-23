@@ -1,21 +1,22 @@
-"""The harness judge (design 2026-10-21 §4.1, §5.5): routed by the writer's provider family, blind,
+"""The harness judge: routed by the writer's provider family, blind,
 both orders, with a quote check.
 
-Routing (`judge_for`): the judge only has to come from another family than the writer of the texts
-it judges. Writer Anthropic → DeepSeek's fast model with thinking off; writer DeepSeek → the
-Anthropic fast tier (Haiku); otherwise (or that one not configured) the first configured judge of
-another family: DeepSeek, Anthropic, then the other providers' configured models. None of another
-family → `JudgeUnavailable` with a plain reason; the round skips and shows it.
-A same-family judge is used only when the app runs on one vendor (the user-approved spec §8
-single-provider downgrade, `JudgeConfigs.same_vendor`): then the judge is the model the user picked
-for RSI (`own`, set per round), since no other vendor is configured; otherwise never.
+Routing (`judge_for`): cross-family blindness is enforced whenever multiple vendors are configured.
+If the user's explicit RSI role model (`JudgeConfigs.own`) comes from a different provider family
+than the writer, it is preferred first (preserving its real provider and `reasoning_effort`);
+otherwise the first configured real-provider candidate of another family is selected. If none of
+another family is available, `JudgeUnavailable` is raised with a plain Chinese reason and the
+round skips.
+A same-family judge is allowed only when the app runs on a single configured vendor (single-provider downgrade, `JudgeConfigs.same_vendor`): then the judge is
+the user's RSI role model (`own`) when set, or else that single configured vendor's default model
+— never an unconfigured vendor.
 
 Comparison (`compare`): the judge sees the learner's signals and the two texts as 「甲」/「乙」,
 twice: (a, b) and (b, a). Each call names the better text (or "same") and copies one sentence of
 it. A side wins only when both orders name it; a flip, or "same" in either order, is a tie. An
 order whose quote is not in the text it names, or is also in the other text (a shared sentence is
 no proof), counts as "same", so the comparison is a tie (both compared after collapsing runs of
-whitespace and stripping; an empty quote never matches). Then the length rule (spec §5.5, as in
+whitespace and stripping; an empty quote never matches). Then the length rule (as in
 `evaluation.page`): when the candidate `a` won and is longer than LENGTH_RATIO × the reference
 `b` (characters, stripped), it is a tie unless the learner asked for more (`asked_for_more`). A
 longer reference that wins stays a reference win.
@@ -23,7 +24,7 @@ Content only: the judge never sees a replay's 【模拟】 lines (`content_of`),
 different things (`ReplayResult.actions`, compared by tool name) are not its to decide: what it says is kept, the comparison
 is a tie with `actions_differ`, and whether the task got done is code's (`gate.layers`). It picked the
 answer that wrote a quiz in the chat over one that called open_review, the very thing the learner
-complained about (fault injection 2026-11-05).
+complained about (fault injection).
 A judge reply that does not parse raises (the gateway's LLMParseError / ProviderOutputError): an
 error, never a silent tie. The caller decides what an error means for its round."""
 
@@ -42,27 +43,30 @@ from evowiki.harness.judge_prompt import (
     ASSISTANT_SYSTEM,
     JUDGE_PURPOSE,
     JUDGE_VERSION,
+    PLANNER_SYSTEM,
     PROMPT_VERSION_ASSISTANT,
+    PROMPT_VERSION_PLANNER,
     SYSTEM,
     assistant_judge_prompt,
     judge_prompt,
+    planner_judge_prompt,
 )
 from evowiki.harness.replay import Case, ReplayResult
 from evowiki.llm.catalog import PROVIDERS, ModelSpec, configured, reasoning_levels
 from evowiki.llm.gateway import Gateway, Provider
 from evowiki.llm.models import GatewayConfig, LLMCall, LLMRequest, ModelRef
-from evowiki.llm.providers import ENV_KEYS, ProviderTimeoutError
+from evowiki.llm.prices import canonical_model_key
+from evowiki.llm.providers.base import ProviderTimeoutError
 from evowiki.llm.usage import Account
 from evowiki.llm.usage_control import UsageControl
-from evowiki.runtime.llm import DEEPSEEK_NOTHINK, runtime_gateway_config, runtime_providers
-from evowiki.runtime.usage import runtime_tier_configs
+from evowiki.runtime.llm import runtime_providers
 from evowiki.teach.contracts import Signal
 from evowiki.teach.localize import asked_for_more as _asked_for_more
 from evowiki.teach.localize import quotes
 
 Winner = Literal["a", "b", "tie"]
 _Side = Literal["a", "b", "same"]
-Kind = Literal["page", "assistant"]
+Kind = Literal["page", "assistant", "planner"]
 
 FLIP_NOTE = "两次判断相反，计为持平"
 QUOTE_NOTE = "引用的句子不在所选段落中，或另一段落中也有，计为持平"
@@ -85,6 +89,8 @@ def case_inputs(case: Case, signals: Sequence[Signal]) -> tuple[str, bool, Kind]
     sigs = [s for s in signals if s.signal_id in case.signal_ids]
     if case.kind == "assistant":
         return "\n".join(s.text.strip() for s in sigs if s.text.strip()), False, "assistant"
+    if case.kind == "planner":
+        return "\n".join(s.text.strip() for s in sigs if s.text.strip()), False, "planner"
     qs = quotes(sigs, len(sigs)) if sigs else ()
     return "\n".join(qs), _asked_for_more(qs), "page"
 
@@ -98,67 +104,76 @@ class JudgeUnavailable(RuntimeError):
 
 
 def family(provider: str) -> str:
-    """The provider family: every mode of one vendor ("deepseek", "deepseek-nothink"; "anthropic",
-    "anthropic-think") is one family."""
-    return next((f for f in ("deepseek", "anthropic") if provider.startswith(f)), provider)
+    """The canonical provider family (normalizes legacy hyphenated provider aliases when reading
+    historical trace records)."""
+    canon, _ = canonical_model_key(provider, "")
+    return canon.partition("-")[0]
 
 
 @dataclass(frozen=True)
 class JudgeConfigs:
-    """The judges that can be used: None = not configured (its API key is missing)."""
+    """Configured real-provider judge candidates (vendor-agnostic)."""
 
-    deepseek: ModelRef | None       # DeepSeek's fast model, thinking off; judges Anthropic writers
-    anthropic: ModelRef | None      # the Anthropic fast tier (Haiku); judges DeepSeek writers
-    same_vendor: bool = False       # the app runs on one vendor (spec §8): `own` judges its writer
-    own: ModelRef | None = None     # the user's RSI model, set per round when `same_vendor`
-    others: tuple[ModelRef, ...] = ()   # the other configured providers' models
+    candidates: tuple[ModelRef, ...] = ()
+    same_vendor: bool = False       # the app runs on one vendor: `own` judges its writer
+    own: ModelRef | None = None     # explicit RSI role model (set per round / caller)
+    others: tuple[ModelRef, ...] = ()   # compatibility alias for legacy callers passing `others=`
+
+    @property
+    def all_candidates(self) -> tuple[ModelRef, ...]:
+        return (*self.candidates, *self.others)
 
 
-# Both families' fast models come from one config: the runtime fast tier as it is built with two
-# providers (Anthropic mode: Haiku generates, DeepSeek's fast model verifies), whatever mode the
-# app itself runs in. The DeepSeek judge runs on DEEPSEEK_NOTHINK, the provider the DeepSeek-mode
-# fast tier uses (thinking off).
-_TWO_FAMILIES = {"EVOWIKI_RUNTIME_PROVIDER": "anthropic"}
-_ALL_PROVIDERS = {"EVOWIKI_RUNTIME_PROVIDER": "deepseek"}    # builds DEEPSEEK_NOTHINK too
+def _configured_ref(name: str, env: Mapping[str, str]) -> ModelRef | None:
+    """Build a real-provider ModelRef for `name` from `PROVIDERS` and `env`, or None."""
+    spec = PROVIDERS[name]
+    if not configured(name, env):
+        return None
+    model = (env.get(spec.model_env) or spec.default_model).strip()
+    if not model:
+        return None
+    level = ModelSpec(name, model, reasoning_levels(name, model)).default_reasoning
+    return ModelRef(provider=name, model=model, reasoning_effort=level)
 
 
 def judge_configs(env: Mapping[str, str] = os.environ) -> JudgeConfigs:
-    """The judges from the app's runtime fast tier (`runtime_tier_configs`, models and their env
-    overrides as it reads them), each only when its family's API key is set. Only key presence
-    is read."""
-    fast = runtime_tier_configs({**env, **_TWO_FAMILIES})["fast"]
-    ds = (ModelRef(provider=DEEPSEEK_NOTHINK, model=fast.verifier.model)
-          if env.get(ENV_KEYS["deepseek"]) else None)
-    an = fast.generator if env.get(ENV_KEYS["anthropic"]) else None
-    others = []
-    for name, spec in PROVIDERS.items():
-        model = (env.get(spec.model_env) or spec.default_model).strip()
-        if name not in ("anthropic", "deepseek") and configured(name, env) and model:
-            level = ModelSpec(name, model, reasoning_levels(name, model)).default_reasoning
-            others.append(ModelRef(provider=name, model=model, reasoning_effort=level))
-    vendors = sum(r is not None for r in (ds, an)) + len(others)
-    one_vendor = runtime_gateway_config(env).single_provider and vendors < 2
-    return JudgeConfigs(deepseek=ds, anthropic=an, same_vendor=one_vendor, others=tuple(others))
+    """Configured real-provider judge candidates from `PROVIDERS` and `env`.
+
+    Each configured provider uses its real provider name, configured/default model, and
+    catalog default reasoning effort (never virtual aliases or legacy fast tiers).
+    """
+    refs: list[ModelRef] = []
+    for name in PROVIDERS:
+        ref = _configured_ref(name, env)
+        if ref is not None:
+            refs.append(ref)
+    return JudgeConfigs(candidates=tuple(refs), same_vendor=len(refs) == 1)
 
 
 def judge_providers(env: Mapping[str, str] = os.environ) -> dict[str, Provider]:
-    """The providers a judge gateway needs (`runtime_providers` with every provider built:
-    Anthropic at the runtime effort, DEEPSEEK_NOTHINK with thinking off and the fast tier's
-    timeout). Providers whose key is missing are left out, as runtime_providers does."""
-    return runtime_providers({**env, **_ALL_PROVIDERS})
+    """Configured real providers for the judge gateway (`runtime_providers`)."""
+    return runtime_providers(env)
 
 
 def judge_for(writer_provider: str, configs: JudgeConfigs) -> ModelRef:
-    """The judge for texts written by `writer_provider` (module doc)."""
+    """Resolve the judge model for texts written by `writer_provider` (module doc)."""
     fam = family(writer_provider)
-    preferred = {"anthropic": configs.deepseek, "deepseek": configs.anthropic}.get(fam)
-    for ref in (preferred, configs.deepseek, configs.anthropic, *configs.others):
-        if ref is not None and family(ref.provider) != fam:
+    configured_refs = configs.all_candidates
+    if not configs.same_vendor and configs.own is not None and family(configs.own.provider) != fam:
+        return configs.own
+    for ref in configured_refs:
+        if family(ref.provider) != fam:
             return ref
-    own = configs.own if configs.same_vendor and configs.own is not None and family(configs.own.provider) == fam else None
-    if own is not None:
-        return own
-    raise JudgeUnavailable("没有和写作模型来自不同提供商的评审模型（需要再配置一个提供商的 API key），本轮跳过")
+    if configs.same_vendor:
+        if configs.own is not None and family(configs.own.provider) == fam:
+            return configs.own
+        for ref in configured_refs:
+            if family(ref.provider) == fam:
+                return ref
+    raise JudgeUnavailable(
+        f"没有与写作模型提供商（{fam}）不同的可用评审模型：请在设置中再配置一个提供商的 API key，"
+        "或为 RSI 角色选择其他提供商的模型，本轮跳过"
+    )
 
 
 def judge_gateway(llm: DeepLLM, judge: ModelRef, *, providers: Mapping[str, Provider],
@@ -169,7 +184,7 @@ def judge_gateway(llm: DeepLLM, judge: ModelRef, *, providers: Mapping[str, Prov
     JudgeUnavailable. The improver's own model is built the same way (`round._Round.improver_gw`),
     with the gateway's usual retries."""
     if judge.provider not in providers:
-        raise JudgeUnavailable(f"评审模型 {judge.provider} 未配置，本轮跳过")
+        raise JudgeUnavailable(f"评审模型 {judge.provider} 未配置或对应 SDK 不可用，本轮跳过")
     kw = {"clock": llm.clock} if llm.clock is not None else {}
     return Gateway(GatewayConfig(generator=judge, verifier=judge, allow_single_provider=True),
                    llm.log, mode="record", providers=providers, attempts=llm.attempts,
@@ -223,6 +238,9 @@ def _ask(case: Case, first: str, second: str, order: str, signals_text: str, gw:
     if kind == "assistant":
         version, system = PROMPT_VERSION_ASSISTANT, ASSISTANT_SYSTEM
         prompt = assistant_judge_prompt(first, second, signals=signals_text)
+    elif kind == "planner":
+        version, system = PROMPT_VERSION_PLANNER, PLANNER_SYSTEM
+        prompt = planner_judge_prompt(first, second, signals=signals_text)
     else:
         version, system = JUDGE_VERSION, SYSTEM
         prompt = judge_prompt(first, second, signals=signals_text, anchor=case.anchor)

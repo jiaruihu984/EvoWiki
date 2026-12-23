@@ -1,6 +1,6 @@
-"""propose_page_edit: draft a page change the USER applies (§9.1 point 3: anything that changes
+"""propose_page_edit: draft a page change the USER applies (point 3: anything that changes
 things only proposes). Validates against the page and returns a `ProposalDraft`; writes nothing.
-Accepting goes through the Phase 1 minimal patch (F1 / the proposals route).
+Accepting goes through the minimal patch (F1 / the proposals route).
 
 Product constraint 3 by construction, not by asking the model to copy: `paragraphs` says which natural
 paragraphs of the section the draft is about, and the rest of the section comes from the page, not from
@@ -26,6 +26,7 @@ from evowiki.agent.tools import ProposalDraft, ToolContext, ToolResult
 from evowiki.goals.contracts import SectionRole, split_cell
 from evowiki.goals.guardrails import section_of
 from evowiki.goals.page_reader import PageStore
+from evowiki.goals.text import CUE_ANSWER, CUE_ASK, CUE_MAX
 
 DESCRIPTION = ("提议修改用户的 Wiki 页面：add_section 在某一节后加一节，rewrite_section 重写某一节或其中几段。"
                "不会直接改，返回一张提议卡片给用户看，由用户在卡片上确认或拒绝。用户说「把这个"
@@ -149,9 +150,8 @@ class Args(BaseModel):
         default_factory=list, max_length=60,
         description="他明说要删或要改掉的公式、链接、图，原样抄；他亲手改过的节整节重写时，他明说要删的句子也写这里。没有就不填")
     why: str = Field(min_length=1, max_length=300)
-    cue: str = Field(min_length=1, max_length=60,
-                     description="这一节的复习题：几天后单独看到也能读懂、能回答，只问一件事，不自带答案")
-    answer: str = Field(min_length=1, max_length=200, description="一两句话回答 cue，和 text 一致")
+    cue: str = Field(min_length=1, max_length=CUE_MAX, description=f"这一节复习卡的正面：{CUE_ASK}")
+    answer: str = Field(min_length=1, max_length=200, description=f"这一节复习卡的背面：{CUE_ANSWER}，和 text 一致")
     cells: list[str] = Field(
         default_factory=list, max_length=12,
         description="这节讲到的格子，格式 概念.层面，如 zscore.procedure，只能用本页概念")

@@ -1,4 +1,4 @@
-"""Stage 3 phase 1 regression suite (T8b): the B9 scenarios, end to end through `run_turn` with a
+"""Stage 3 regression suite (T8b): the B9 scenarios, end to end through `run_turn` with a
 SCRIPTED chat model, the in-memory session store and an in-memory ledger (no paid call, no
 database; the real ledger tools on Postgres are tests/assistant/test_s3_real_ledger.py). Pass
 conditions are checked by data (ledger rows, the session log, the tool lists of the requests),
@@ -12,8 +12,8 @@ never by reply text.
 - S3-4 after a task switch the old Skill's tools are gone, `undo` stays and finds the row;
 - S3-6 a load error is a tool error and the turn answers; two_phase, a provider refusing a changed
   list mid-turn and a tool-search failure all give the same outcome as mid_turn_swap;
-- S3-5: phase 2 (record_evidence + the self-report table);
-- S3-1 / S3-7 on real Postgres (T6: land_preference); S3-2 nothing stored;
+- S3-5: (record_evidence + the self-report table);
+- S3-1 on real Postgres: what `remember` kept reaches the next session and the page writer;
 - the gate (and what it says to load), offer's availability check, H9 hooks under Skills, the
   memory tools by name, a durable turn = the plain one."""
 
@@ -21,27 +21,21 @@ import re
 from types import SimpleNamespace
 from typing import Any
 
+from evowiki.actions.ledger import register_undo
 from evowiki.agent.tools import ActionCard, ProposalDraft, ToolResult, ToolSpec
-from evowiki.assistant import loop as loop_mod
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps, run_turn
-from evowiki.assistant.tools.actions import (
-    ActionDeps,
-    Grounded,
-    RememberAboutMeTool,
-    UndoTool,
-)
-from evowiki.bot.executors_profile import KIND as PROFILE_FACT
-from evowiki.bot.executors_profile import ProfileFactExecutor
+from evowiki.assistant.loop.context import TurnDeps
+from evowiki.assistant.loop.runner import run_turn
+from evowiki.assistant.tools.actions.card_tools import UndoTool
+from evowiki.assistant.tools.actions.common import ActionDeps
+from evowiki.assistant.tools.grounding import Grounded
 from evowiki.contracts.harness_pack import HarnessPack
 from evowiki.conversation.session import MemorySessionStore, fold
 from evowiki.llm.chat import ChatTurn, ToolCall
-from evowiki.llm.exposure import ToolExposure
 from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.scripted import ScriptedChatProvider
-from evowiki.profile.store import MemoryProfileStore
 from tests.assistant.fakes import INFO, Data, FakeTool, Ids
 from tests.assistant.memory_ledger import MemoryLedger, RecordingExecutor
 
@@ -103,6 +97,29 @@ class DirectFake:
         return ToolResult(content="已改")
 
 
+register_undo("note", lambda row: True)
+
+
+class RecordTool:
+    """`remember` as a ledger tool: an executed row he can undo."""
+
+    def __init__(self, ledger: MemoryLedger):
+        self.ledger = ledger
+        self.spec = ToolSpec(name="remember", description="remember 工具", effect="propose",
+                             category="action", acts=True,
+                             parameters={"type": "object",
+                                         "properties": {"content": {"type": "string"}}})
+
+    def run(self, args: dict, ctx) -> ToolResult:
+        title = f"已记录：{args['content']}"
+        self.ledger.record(ctx.user_id, kind="note", scope="structure", source="assistant",
+                           summary=title, content=dict(args),
+                           key=f"assistant:turn:{ctx.session_id}:{ctx.message_id}:1")
+        [row] = [r for r in self.ledger.rows.values() if r.summary == title]
+        return ToolResult(content="已记下", action=ActionCard(
+            action_id=row.action_id, kind="note", title=title, status="executed", can_undo=True))
+
+
 class World:
     def __init__(self, tmp_path, script: list[Any], *, pack: HarnessPack | None = None):
         self.script = list(script)
@@ -111,20 +128,18 @@ class World:
                      providers={"scripted": self.prov})
         self.gw = gw.with_harness(lambda _uid: pack) if pack is not None else gw
         self.splits, self.goals = RecordingExecutor(), RecordingExecutor()
-        self.profile = MemoryProfileStore()
-        self.ledger = MemoryLedger({"page_split": self.splits, "goal_new": self.goals,
-                                    PROFILE_FACT: ProfileFactExecutor(self.profile)})
+        self.ledger = MemoryLedger({"page_split": self.splits, "goal_new": self.goals, "note": RecordingExecutor()})
         self.store = MemorySessionStore()
         self.store.create(INFO)
         adeps = ActionDeps(repo=SimpleNamespace(load=lambda uid: None),  # type: ignore[arg-type]
                            ledger=self.ledger, clock=lambda: INFO.created_at,  # type: ignore[arg-type]
-                           new_id=Ids(), profile_lines=lambda uid: self.profile.get(uid).owned)
+                           new_id=Ids())
         self.bot = DirectFake("bot_settings")
         self.cards = DirectFake("make_cards")
         self.tools = [FakeTool("read_page", "read", ToolResult(content="页面大纲")),
                       FakeTool("read_path", "read", ToolResult(content="路径")),
                       DraftTool(self.ledger), DraftTool(self.ledger, "new_goal", "goal_new"),
-                      RememberAboutMeTool(adeps), Grounded(UndoTool(adeps)),
+                      RecordTool(self.ledger), Grounded(UndoTool(adeps)),
                       Grounded(self.bot), Grounded(self.cards)]
         self.deps = TurnDeps(gateway=self.gw, tools=self.tools, store=self.store, data=Data(),
                              new_id=Ids(), clock=lambda: INFO.created_at,
@@ -161,17 +176,24 @@ def tool_entries(w: World, name: str) -> list[dict]:
 
 # ---- the gate and loading ----
 
-def test_monthly_usage_is_queryable_without_loading_settings(tmp_path):
-    w = World(tmp_path, [call("read_usage", 1), say("本月花费 $1.25。")])
+def test_monthly_usage_loads_settings_and_runs_via_call_tool(tmp_path):
+    """G4.1 moved `read_usage` out of CORE into the `settings` skill (called via `call_tool`)."""
+    w = World(tmp_path, [
+        call("load_skill", 1, skills=["settings"]),
+        ChatTurn(tool_calls=(ToolCall(id="c2", name="call_tool",
+                                      args={"name": "read_usage", "arguments": {}}),)),
+        say("本月花费 $1.25。"),
+    ])
     usage = FakeTool("read_usage", "read", ToolResult(content="本月：$1.25。没设上限。"))
     activity = FakeTool("read_activity", "read", ToolResult(content="最近没有 Bot 活动。"))
     w.tools.extend([usage, activity])
 
     events = w.turn("我这个月花了多少钱？")
 
-    assert "read_usage" in w.sent_tools(0) and "read_activity" not in w.sent_tools(0)
+    assert "read_usage" not in w.sent_tools(0) and "read_activity" not in w.sent_tools(0)
+    assert "call_tool" in w.sent_tools(0)
     assert usage.calls == [{}] and activity.calls == []
-    assert events[-1].tool_calls == 1 and events[-1].llm_calls == 2
+    assert events[-1].tool_calls == 2 and events[-1].llm_calls == 3
 
 
 def test_a_tool_not_offered_is_refused_and_says_which_reference_brings_it(tmp_path):
@@ -183,25 +205,25 @@ def test_a_tool_not_offered_is_refused_and_says_which_reference_brings_it(tmp_pa
     assert not entry["ok"] and "先 read_ref edit-wiki/path" in entry["content"]
 
 
-def test_after_read_ref_the_next_request_carries_the_references_tools(tmp_path):
+def test_after_read_ref_the_next_request_keeps_static_tools_and_unlocks_ref_tools(tmp_path):
     w = World(tmp_path, [call("read_ref", 1, path="edit-wiki/path"),
                          call("split_page", 2, title="甲"), say("草稿在卡片上")])
     w.turn("把这页拆开")
     assert "split_page" not in w.sent_tools(0) and "read_ref" in w.sent_tools(0)
-    assert "split_page" in w.sent_tools(1)
+    assert w.sent_tools(1) == w.sent_tools(0)              # static top-level tool list
     assert [r.status for r in w.ledger.rows.values()] == ["proposed"]
     params = w.prov.chat_calls[1].params
-    assert params["tool_exposure"] == "mid_turn_swap" and "edit-wiki/path" in params["skills"]
+    assert params["tool_exposure"] == "static_epoch" and "edit-wiki/path" in params["skills"]
     assert len(params["skills_library"]) == 8
-    # the reference is the system's own rules: never fenced as material (found in the walk)
+    # the reference is the system's own rules: never fenced as material, and lists its tool sigs
     [ref] = [m for m in w.prov.chat_calls[1].messages if m.role == "tool"]
-    assert ref.text.startswith("【参考·edit-wiki/path】")
+    assert ref.text.startswith("【参考·edit-wiki/path】") and "split_page(" in ref.text
     assert w.state().skills == ("edit-wiki",)              # used this turn: carried
     # the catalog names the reference with its tools: a change behind it is one read_ref away
     assert "edit-wiki/pages（propose_page_edit" in w.prov.chat_calls[0].system
 
 
-def test_page_rewrite_instructions_name_an_offered_tool(tmp_path):
+def test_page_rewrite_instructions_name_an_unlocked_tool(tmp_path):
     from evowiki.assistant.skills import library
 
     w = World(tmp_path, [call("read_ref", 1, path="edit-wiki/pages"), say("请看修改草稿")])
@@ -211,7 +233,8 @@ def test_page_rewrite_instructions_name_an_offered_tool(tmp_path):
     [entry] = tool_entries(w, "read_ref")
     recommended = re.findall(r"用 ([a-z][a-z_]+)", entry["content"])
     assert recommended and set(recommended) <= set(library().ref("edit-wiki/pages").tools)
-    assert set(recommended) <= set(w.sent_tools(1))
+    for name in recommended:
+        assert f"{name}(" in entry["content"]
     assert 'kind="rewrite_section"' in entry["content"]
     assert "载入 settings" in entry["content"]
     assert "用 restyle_pages" not in entry["content"]
@@ -219,13 +242,19 @@ def test_page_rewrite_instructions_name_an_offered_tool(tmp_path):
 
 def test_a_reference_read_in_an_earlier_turn_is_named_not_resent(tmp_path):
     w = World(tmp_path, [call("read_ref", 1, path="edit-wiki/path"),
-                         call("split_page", 2, title="甲"), say("草稿"), say("嗯")])
+                         call("split_page", 2, title="甲"), say("草稿"),
+                         call("split_page", 3, title="乙"), say("嗯")])
     w.turn("把这页拆开")
-    w.turn("这个是什么意思")
-    system = w.prov.chat_calls[3].system
-    assert "读过的参考：edit-wiki/path" in system
-    assert "covers 写这一页回答的那个问题" not in system        # the body is not resent
-    assert "split_page" in w.sent_tools(3)                     # its tools stay registered
+    w.turn("再按另一种方式拆")
+    req3 = w.prov.chat_calls[3]
+    tail = req3.messages[-1].text
+    assert req3.system == w.prov.chat_calls[0].system          # static epoch system prompt
+    assert "读过的参考：edit-wiki/path" in tail
+    assert "读过的参考：edit-wiki/path" not in req3.system
+    assert "covers 写这一页回答的那个问题" not in req3.system    # the body is not resent
+    assert "covers 写这一页回答的那个问题" not in tail
+    assert "edit-wiki/path" in req3.params["skills"]
+    assert len(w.ledger.rows) == 2                             # unlocked ref tool stays callable
 
 
 # ---- S3-3: 「好」 confirms the one bound op ----
@@ -271,7 +300,7 @@ def test_s3_3_a_compaction_before_the_ok_keeps_what_the_op_needs(tmp_path):
 
 
 def test_s3_3_the_draft_call_itself_binds(tmp_path):
-    """S3 live run 2026-10-28: DeepSeek never called offer after split_page, so 「好」 confirmed
+    """S3 live run: DeepSeek never called offer after split_page, so 「好」 confirmed
     nothing. The draft call itself binds it: no second call."""
     w = World(tmp_path, [])
     _propose(w)
@@ -317,16 +346,16 @@ def test_s3_3_a_page_edit_proposal_gets_its_ledger_row_only_at_his_ok(tmp_path):
 
 
 def test_plan_goal_is_preloaded_for_learn_goal_and_an_open_blocks_draft(tmp_path):
-    """The structured signals that offer the blocks tools from the first call: 学点新的 (learn_goal)
+    """The structured signals that preload plan-goal from the first call: 学点新的 (learn_goal)
     and, in the next turns, the session's open blocks draft; a plain 「我要学…」 has neither."""
     w = World(tmp_path, [say("主线是先认识它。"), say("好，合成一块。")])
     w.turn("我要学黑壳虾", intent="learn_goal", goal="黑壳虾")
-    assert "new_goal" in w.sent_tools(0)
+    assert "plan-goal" in w.prov.chat_calls[0].params["skills"]
     w.turn("分类和水质合成一块")                         # the blocks draft is still open
-    assert "new_goal" in w.sent_tools(1)
+    assert "plan-goal" in w.prov.chat_calls[1].params["skills"]
     plain = World(tmp_path / "plain", [say("要我帮你排一下吗？")])
     plain.turn("我要学黑壳虾")
-    assert "new_goal" not in plain.sent_tools(0)
+    assert "plan-goal" not in plain.prov.chat_calls[0].params["skills"]
 
 
 def test_s3_3_a_draft_is_bound_for_ok_without_the_model_asking(tmp_path):
@@ -430,33 +459,31 @@ def test_m1_a_direct_tool_of_a_skill_not_loaded_cannot_be_offered(tmp_path):
 def test_s3_4_after_a_task_switch_the_skill_tools_are_gone_and_undo_finds_the_row(tmp_path):
     w = World(tmp_path, [
         call("load_skill", 1, skills=["remember"]),
-        call("remember_about_me", 2, applies="lasting", section="我是谁", quote="我是护士",
-             text="护士"),
+        call("remember", 2, content="护士"),
         say("记下了。")])
     w.turn("我是护士")
-    assert "remember_about_me" in w.sent_tools(1)
-    assert w.profile.get("u1").owned["我是谁"] == ("护士",)
+    assert "remember" in w.prov.chat_calls[1].params["skills"]
     w.script += [say("z 是标准分。")]
     w.turn("z 是什么")
-    assert "remember_about_me" in w.sent_tools(3)          # carried one more turn (used in turn 1)
+    assert "remember" in w.prov.chat_calls[3].params["skills"]  # carried one more turn (used in turn 1)
     w.script += [call("undo", 5, action_id="last", asked="撤销刚才那个"), say("已撤销。")]
     w.turn("撤销刚才那个")
     turn3 = w.sent_tools(4)
-    assert "remember_about_me" not in turn3 and "undo" in turn3    # task over; undo stays
+    assert "remember" not in w.prov.chat_calls[4].params["skills"]
+    assert "undo" not in turn3 and "call_tool" in turn3  # undo is a cold tool under settings
     assert "act_1" in w.prov.chat_calls[4].messages[-1].text        # the ops line lists it
     assert w.ledger.rows["act_1"].status == "undone"
-    assert w.profile.get("u1").owned.get("我是谁", ()) == ()
 
 
 def test_m6_undo_is_offered_for_any_undoable_row_of_the_user(tmp_path):
-    """A row this session's log never saw (another session's) still makes undo available, but the
-    ops line lists only this session's rows."""
+    """A row this session's log never saw (another session's) still authorizes undo (as a cold
+    tool via call_tool), while the ops line lists only this session's rows."""
     w = World(tmp_path, [say("可以撤销")])
-    w.ledger.record("u1", kind=PROFILE_FACT, scope="suggestion", source="assistant",
+    w.ledger.record("u1", kind="note", scope="structure", source="assistant",
                     summary="记下了：护士", content={"section": "我是谁", "text": "护士"},
                     key="assistant:turn:s0:msg_9:3")
     w.turn("能撤销吗")
-    assert "undo" in w.sent_tools(0)
+    assert "undo" not in w.sent_tools(0) and "call_tool" in w.sent_tools(0)
     assert "act_1" not in w.prov.chat_calls[0].messages[-1].text
 
 
@@ -467,8 +494,7 @@ def test_s3_4_a_bare_undo_acts_only_on_this_sessions_row(tmp_path):
     from evowiki.conversation.session import SessionInfo
     w = World(tmp_path, [
         call("load_skill", 1, skills=["remember"]),
-        call("remember_about_me", 2, applies="lasting", section="我是谁", quote="我是护士",
-             text="护士"),
+        call("remember", 2, content="护士"),
         say("记下了。")])
     w.turn("我是护士")                                     # session s1 writes act_1
     other = SessionInfo(session_id="s2", user_id="u1", page_id="p9", note_concept_id=None,
@@ -481,7 +507,7 @@ def test_s3_4_a_bare_undo_acts_only_on_this_sessions_row(tmp_path):
     assert w.ledger.rows["act_1"].status == "executed"
     first = w.prov.chat_calls[3]                          # s2's first turn call
     assert "act_1" not in first.messages[-1].text         # its ops line
-    assert "undo" in [t.name for t in first.tools]
+    assert "undo" not in [t.name for t in first.tools] and "call_tool" in [t.name for t in first.tools]
     bare, listed = [e.payload for e in w.store.entries("s2")
                     if e.type == "tool" and e.payload["name"] == "undo"]
     assert not bare["ok"] and "这次对话里没有可以撤销的动作" in bare["content"]
@@ -528,18 +554,28 @@ def _outcome(w: World) -> tuple:
     return calls, answer, [r.status for r in w.ledger.rows.values()]
 
 
-def test_s3_6_two_phase_gives_the_same_outcome_as_mid_turn_swap(tmp_path, monkeypatch):
-    swap = World(tmp_path / "a", _scripted_split())
-    swap.turn("把这页拆开")
-    monkeypatch.setattr(loop_mod, "_exposure",
-                        lambda *a, **k: (ToolExposure.two_phase, ""))
-    two = World(tmp_path / "b", _scripted_split())
-    two.turn("把这页拆开")
-    assert _outcome(two) == _outcome(swap)
-    req = two.prov.chat_calls[1]
-    assert req.params["tool_exposure"] == "two_phase" and "split_page" in [t.name for t in req.tools]
-    assert all(m.role != "tool" for m in req.messages)       # the load call was folded
-    assert "已载入：" in req.messages[-1].text and "【参考·edit-wiki/path】" in req.messages[-1].text
+def test_s3_6_static_epoch_keeps_tools_and_prefix_identical_after_read_ref(tmp_path):
+    """loading a ref/skill keeps the top-level tool list and message prefix 100% static
+    (no mid-turn swap, no two_phase fold/restart) while unlocking cold tools via call_tool."""
+    w = World(tmp_path / "a", [
+        call("read_ref", 1, path="edit-wiki/path"),
+        ChatTurn(tool_calls=(ToolCall(id="c2", name="call_tool",
+                                      args={"name": "split_page", "arguments": {"title": "甲"}}),)),
+        say("草稿在卡片上。"),
+    ])
+    ev = w.turn("把这页拆开")
+    assert ev[-1].type == "done"
+    assert len(w.prov.chat_calls) == 3
+    r0, r1, r2 = w.prov.chat_calls
+    assert r0.params["tool_exposure"] == "static_epoch"
+    assert r0.tools == r1.tools == r2.tools                  # 100% static across the whole turn!
+    assert "split_page" not in [t.name for t in r0.tools]    # cold tool stays out of top-level tools
+    assert r1.messages[: len(r0.messages)] == r0.messages    # strictly append-only prefix
+    assert r2.messages[: len(r1.messages)] == r1.messages
+    assert [(e["name"], e["ok"]) for e in (e.payload for e in w.store.entries("s1") if e.type == "tool")] == [
+        ("read_ref", True), ("split_page", True),
+    ]
+    assert [r.status for r in w.ledger.rows.values()] == ["proposed"]
 
 
 class _BadRequest(Exception):
@@ -551,58 +587,11 @@ class _BadRequest(Exception):
         self.body = {"error": {"message": message}}
 
 
-def test_s3_6_a_provider_refusing_a_changed_tool_list_is_downgraded_keeping_the_tools(tmp_path):
-    swap = World(tmp_path / "a", _scripted_split())
-    swap.turn("把这页拆开")
-    refused = _BadRequest("messages.1.content.0: Invalid `signature` in `thinking` block")
-    w = World(tmp_path / "b", [call("read_ref", 1, path="edit-wiki/path"), refused,
-                               call("split_page", 2, title="甲"), say("草稿在卡片上。")])
-    w.turn("把这页拆开")
-    assert _outcome(w) == _outcome(swap)
-    retry = w.prov.chat_calls[-2]
-    assert retry.params["tool_exposure"] == "two_phase"
-    assert retry.params.get("exposure_reason") == "tool_list_rejected"
-    assert "split_page" in [t.name for t in retry.tools]        # given mid-turn, kept (M10)
-
-
-def test_s3_6_a_refused_mixed_batch_is_retried_with_the_list_the_provider_accepted(tmp_path):
-    usage = FakeTool("read_usage", "read", ToolResult(content="本月：$1.25。"))
-    refused = _BadRequest("messages.1.content.0: Invalid `signature` in `thinking` block")
-    mixed = ChatTurn(tool_calls=(ToolCall(id="c1", name="read_ref", args={"path": "edit-wiki/path"}),
-                                 ToolCall(id="c2", name="read_usage", args={})))
-    w = World(tmp_path, [mixed, refused, say("好的")])
-    w.tools.append(usage)
-    ev = w.turn("把这页拆开")
-    assert ev[-1].type == "done"
-    assert "split_page" in [t.name for t in w.prov.chat_calls[1].tools]    # the refused request
-    assert w.sent_tools(2) == w.sent_tools(0)                  # not the refused list again
-
-
-def test_s3_6_a_folded_load_note_goes_before_his_words(tmp_path, monkeypatch):
-    monkeypatch.setattr(loop_mod, "_exposure", lambda *a, **k: (ToolExposure.two_phase, ""))
-    w = World(tmp_path, _scripted_split())
-    w.turn("把这页拆开")
-    last = w.prov.chat_calls[1].messages[-1].text
-    assert last.index("已载入：") < last.rindex("他问：") and last.endswith("把这页拆开")
-
-
-def test_s3_6_an_unrelated_400_is_not_a_downgrade(tmp_path):
+def test_s3_6_an_unrelated_400_is_not_swallowed(tmp_path):
     w = World(tmp_path, [call("read_ref", 1, path="edit-wiki/path"),
                          _BadRequest("max_tokens: must be at most 8192")])
     ev = w.turn("把这页拆开")
     assert ev[-1].type == "error"
-
-
-def test_s3_6_a_tool_search_failure_retries_the_call_two_phase(tmp_path, monkeypatch):
-    swap = World(tmp_path / "a", _scripted_split())
-    swap.turn("把这页拆开")
-    monkeypatch.setattr(loop_mod, "_exposure",
-                        lambda *a, **k: (ToolExposure.native_deferred, ""))
-    w = World(tmp_path / "b", _scripted_split())
-    w.turn("把这页拆开")
-    assert _outcome(w) == _outcome(swap)
-    first = w.prov.chat_calls[0]                 # the deferred request never reached a provider
-    assert first.params["tool_exposure"] == "two_phase" and not first.deferred
 
 
 # ---- the scenarios whose code side is a later task ----
@@ -616,64 +605,76 @@ def _request_text(req) -> str:
 
 
 def test_s3_1_a_preference_remembered_in_one_session_teaches_the_next_once(tmp_path, pool):
-    """Real Postgres + the real tools (tests/assistant/test_stated_preferences.py's env): session
-    s1 remembers it (load the remember Skill, then remember_preference, his words of this
-    message); session s2's request carries it exactly once (the principles list; the profile
-    block leaves 怎么学比较好 to the spec), and the page writer reads it."""
+    """Unified C01/C04 flow: session s1 loads the `remember` Skill and writes via `remember`
+    into canonical `MEMORY.md`; session s2's system prompt carries `<memory_snapshot>` once
+    (zero legacy `为他组织内容的原则` / `<learner_profile_data>`), and the page writer reads it
+    through `WikiSpecSource(..., memory_files=files)`."""
     from dataclasses import replace as dc_replace
 
+    from evowiki.assistant.tools.memory import ReadMemoryTool, RememberTool
     from evowiki.assistant.wiki import WikiData
-    from evowiki.profile.context import context_for
-    from evowiki.profile.derive import derived
+    from evowiki.memory.files_store import InMemoryMemoryFileStore
+    from evowiki.memory.ports import MemoryPorts
+    from evowiki.memory.store import InMemoryMemoryStore
     from evowiki.wikiapp.refine_apply import refine_input
     from evowiki.wikiapp.refine_spec import WikiSpecSource
     from tests.assistant.test_action_tools import INFO as AINFO
     from tests.assistant.test_action_tools import chat_turns, turn_deps
-    from tests.assistant.test_stated_preferences import own_items, prefs_env
+    from tests.assistant.test_chat_first_tools import setup
     from tests.wikiapp.test_review_flow import LATER
-    env = prefs_env(pool)
-    prov = chat_turns(call("load_skill", 1, skills=["remember"]),
-                      call("remember_preference", 2, applies="lasting", scope="global",
-                           quote=RULE, text=RULE), say("记下了。"),
-                      say("z 分数是标准化以后的分数。"))
-    deps = dc_replace(turn_deps(tmp_path, env, prov, list(env.tools.values())),
-                      data=WikiData(env.repo, lambda: LATER))
-    list(run_turn(deps, AINFO, MessageIn(text=LIKES)))
-    [item] = own_items(env)
-    mid = fold(AINFO, deps.store.entries(AINFO.session_id)).turns[-1].message_id
-    assert (item.text, item.origin, item.authority, item.origin_ref) == (
-        RULE, "user_chat", "user", f"s1/{mid}")
+
+    env = setup(pool)
+    files = InMemoryMemoryFileStore()
+    store1 = MemorySessionStore()
+    store1.create(AINFO)
+    ports = MemoryPorts(
+        store=InMemoryMemoryStore(),
+        embedder=None,
+        sessions=store1,
+        clock=lambda: LATER,
+        files=files,
+    )
+    prov = chat_turns(
+        call("load_skill", 1, skills=["remember"]),
+        ChatTurn(tool_calls=(ToolCall(
+            id="c2",
+            name="call_tool",
+            args={"name": "remember", "arguments": {"asked": RULE, "content": RULE, "scope": "global"}},
+        ),)),
+        say("记下了。"),
+        say("z 分数是标准化以后的分数。"),
+    )
+    turn_tools = [*env.tools.values(), ReadMemoryTool(ports), Grounded(RememberTool(ports))]
+    deps = dc_replace(
+        turn_deps(tmp_path, env, prov, turn_tools),
+        store=store1,
+        data=WikiData(env.repo, lambda: LATER),
+        memory=ports,
+    )
+    ev1 = list(run_turn(deps, AINFO, MessageIn(text=LIKES)))
+    assert ev1[-1].type == "done"
+    mem_doc = files.get("u1", "MEMORY")
+    assert mem_doc is not None and RULE in mem_doc.content
+
     s2 = AINFO.model_copy(update={"session_id": "s2"})
-    store2 = MemorySessionStore()             # a session of its own (no carry-over call)
+    store2 = MemorySessionStore()
     store2.create(s2)
-    list(run_turn(dc_replace(deps, store=store2), s2, MessageIn(text="z 分数是什么")))
+    ports2 = dc_replace(ports, sessions=store2)
+    list(run_turn(dc_replace(deps, store=store2, memory=ports2), s2, MessageIn(text="z 分数是什么")))
     req = prov.chat_calls[-1]
     assert req.subject == "s2"
-    # as a rule it reaches the model once: the principles list, not also the profile block (the
-    # ops line names the undoable row 「记下了：…」 by its title, which is no rule)
-    principles = _request_text(req).split("为他组织内容的原则", 1)[1]
-    profile_block = context_for(derived(env.repo.load("u1"), LATER), "assistant.turn")
-    assert principles.count(RULE) == 1 and profile_block.count(RULE) == 0
-    assert _request_text(req).replace(f"记下了：{RULE}", "").count(RULE) == 1
-    inp = refine_input(env.repo.load("u1"), env.pid, LATER, WikiSpecSource(env.repo),
+    assert "<memory_snapshot>" in req.system and req.system.count(RULE) == 1
+    assert "为他组织内容的原则" not in _request_text(req)
+    assert "<learner_profile_data>" not in _request_text(req)
+    inp = refine_input(env.repo.load("u1"), env.pid, LATER, WikiSpecSource(env.repo, memory_files=files),
                        mode="rewrite")
-    assert [i.text for i in inp.teaching.items].count(RULE) == 1
-
-
-def test_s3_2_a_this_task_request_is_never_stored(tmp_path):
-    w = World(tmp_path, [call("load_skill", 1, skills=["remember"]),
-                         call("remember_about_me", 2, section="我是谁", quote="这道题讲简单点",
-                              text="讲简单点", applies="this_task"),
-                         say("好，简单讲。")])
-    w.turn("这道题讲简单点")
-    [entry] = tool_entries(w, "remember_about_me")
-    assert entry["ok"] and w.ledger.rows == {}          # refused politely, nothing written
+    assert "<memory_snapshot>" in inp.memory_snapshot and inp.memory_snapshot.count(RULE) == 1
 
 
 def test_s3_5_i_know_this_records_self_evidence_only(tmp_path):
     """「我会这个」 on a page: the scripted model records ONE typed self-report (can_do) on the cell it
     names; no Declare, no cell becomes known, the other aspects get nothing, no path is touched,
-    and no other model call is made (stage 3 T9 / T10)."""
+    and no other model call is made."""
     from evowiki.assistant.tools.evidence import RecordEvidenceTool
     from evowiki.assistant.wiki import WikiData, WikiTools
     from evowiki.belief.aspects import Declare, Observe
@@ -717,31 +718,6 @@ def test_s3_5_i_know_this_records_self_evidence_only(tmp_path):
     assert len(repo.wiki_log("u1")) == wiki_before                     # no path / page change
 
 
-def test_s3_7_a_conflicting_preference_supersedes_the_old_one(pool):
-    """Old and new conflict: both records and their sources are kept, only the new one teaches,
-    and undo puts the old one back."""
-    from evowiki.wikiapp.teachspec import page_teach
-    from tests.assistant.test_stated_preferences import ctx, own_items, prefs_env, remember
-    env = prefs_env(pool)
-    remember(env, ctx("以后都先给例子再讲定义"), quote="以后都先给例子再讲定义",
-             text="以后都先给例子再讲定义")
-    [old] = own_items(env)
-    res = remember(env, ctx("算了，以后都先讲定义再举例", mid="m2"), quote="以后都先讲定义再举例",
-                   text="以后都先讲定义再举例", replaces=old.item_id)
-    assert res.error is None, res.content
-    st = env.state()
-    rules = page_teach(st, env.pid).guidelines
-    assert "以后都先讲定义再举例" in rules and "以后都先给例子再讲定义" not in rules
-    revoked = st.rule_decisions[-1]
-    assert (revoked.action, revoked.rule_id, revoked.text) == ("revoked", old.item_id, old.text)
-    assert st.item_evidence[old.item_id] == "你说过「以后都先给例子再讲定义」"     # its source
-    [new] = own_items(env)
-    assert st.item_evidence[new.item_id] == "你说过「以后都先讲定义再举例」"
-    assert (old.origin_ref, new.origin_ref) == ("s1/m1", "s1/m2")
-    env.run("undo", action_id=res.action.action_id)
-    assert [i.text for i in own_items(env)] == ["以后都先给例子再讲定义"]
-
-
 # ---- hooks, memory tools, durability ----
 
 STEP = {"at": "assistant.before_answer", "kind": "delegate", "tier": "fast",
@@ -769,12 +745,18 @@ def test_the_memory_tools_bind_by_name_when_built_and_are_absent_otherwise(tmp_p
     assert absent.state().skills == ("settings",)
     assert not {"search_memory", "read_past_turn", "forget_memory"} & {
         *absent.sent_tools(0), *absent.sent_tools(1)}
-    w = World(tmp_path / "b", [call("load_skill", 1, skills=["settings"]), say("好")])
-    w.tools += [_memory_tool("search_memory"), _memory_tool("read_past_turn"),
-                _memory_tool("forget_memory")]
+    w = World(tmp_path / "b", [
+        call("load_skill", 1, skills=["settings"]),
+        ChatTurn(tool_calls=(ToolCall(id="c2", name="call_tool",
+                                      args={"name": "forget_memory", "arguments": {}}),)),
+        say("好"),
+    ])
+    fm = _memory_tool("forget_memory")
+    w.tools += [_memory_tool("search_memory"), _memory_tool("read_past_turn"), fm]
     w.turn("看看设置")
     assert {"search_memory", "read_past_turn"} <= set(w.sent_tools(0))
-    assert "forget_memory" not in w.sent_tools(0) and "forget_memory" in w.sent_tools(1)
+    assert "forget_memory" not in w.sent_tools(0) and w.sent_tools(1) == w.sent_tools(0)
+    assert fm.calls == [{}]
 
 
 def test_a_durable_skill_turn_computes_the_same_tool_sets_as_the_plain_one(tmp_path):

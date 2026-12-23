@@ -13,14 +13,14 @@ from evowiki.wikiapp.group_domains import domain_request
 
 @pytest.mark.parametrize(("builder", "skill_name"), [
     (visual.system_text, "draw-visual"),
-    (visual.decide_text, "decide-visual"),
     (scene.system_text, "draw-scene"),
 ])
 def test_visual_guidance_reaches_each_route_and_preserves_its_protocol(builder, skill_name):
     prompt = builder()
     sent, changed = apply_marks(prompt, {"visual_guide": "先用熟悉的物体展示关系。"})
     assert changed and "先用熟悉的物体展示关系。" in sent
-    assert load_skill(skill_name).body in sent
+    assert all(part in sent for part in load_skill(skill_name).body.split("{markup}"))
+    assert "{markup}" not in sent
     assert marked(visual.VISUAL_GUIDE)["visual_guide"] not in sent
     assert "⟦g:" not in sent and "⟦/g⟧" not in sent
 

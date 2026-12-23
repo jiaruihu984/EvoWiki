@@ -1216,9 +1216,13 @@ def _split_statements(src: str) -> list[str]:
     return out
 
 
+# a model often wraps its source in a Markdown code fence: the two fence lines are not part of the block
+_FENCE = re.compile(r"\A\s*```[\w-]*[ \t]*\n|\n[ \t]*```\s*\Z")
+
+
 def compile_markup(source: str, *, title: str, question: str, fallback: str) -> dict[str, Any]:
     """The block JSON of a markup document. `MarkupError` when it cannot be read; the block's own validators run afterwards."""
-    reader = _Reader(source.strip())
+    reader = _Reader(_FENCE.sub("", source).strip())
     kids, _ = reader.nodes()
     c = _Compiler()
     state: dict[str, Any] = {}
@@ -1251,7 +1255,3 @@ def compile_markup(source: str, *, title: str, question: str, fallback: str) -> 
     body = tops[0] if len(tops) == 1 else {"kind": "box", "gap": 2, "children": tops}
     return {"type": EVOUI_TYPE, "title": title, "question": question, "state": state, "derived": derived, "body": body,
             "fallback": fallback}
-
-
-def size_of(block: dict[str, Any]) -> int:
-    return len(json.dumps(block, ensure_ascii=False, separators=(",", ":")))

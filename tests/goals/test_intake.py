@@ -221,7 +221,7 @@ def test_known_fields_are_strings_and_a_non_string_value_reads_as_empty_never_a_
 
 
 def test_materials_and_his_words_in_the_one_call(tmp_path):
-    """Materials (spec 2026-10-28 §2.5) and the estimate share the one goals.enter call: the
+    """Materials and the estimate share the one goals.enter call: the
     block's sections and his words are both in the prompt; the answer gives links and known."""
     from evowiki.goals.intake import SourceToc, TocSection
     toc = SourceToc(source_id="s1", title="讲义", sections=(

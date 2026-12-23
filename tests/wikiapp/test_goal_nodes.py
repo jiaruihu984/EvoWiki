@@ -1,37 +1,15 @@
-"""A new goal's scope comes from its own words (bug 2026-11-03: `python` with a percolation profile
-came back as seven percolation blocks): the profile block of goals.intake / goals.enter carries no
-other goal's 想学什么 / 还不会的, and the prompt's existing-node rows list what is related to this goal —
+"""A new goal's scope comes from its own words (bug: `python` with a percolation profile
+came back as seven percolation blocks): the prompt's existing-node rows list what is related to this goal —
 while ids and reuse still see every node. A fake embedder (topic words → axes), scripted LLM."""
 
-import pytest
 
 from evowiki.goals.blocks import blocks_prompt
 from evowiki.goals.intake import ConceptRef, IntakeRelation, IntakeScope, _outline_prompt
-from evowiki.goals.profile_note import GAPS, HOW, WANT, WHERE, WHO
 from evowiki.goals.regions import GoalMap, MapNode
 from evowiki.nodes.model import NodeGraph, NodeRec, Relation
-from evowiki.profile.context import HEADER, RULE, context_for
 from evowiki.wikiapp.events import ConceptName
 from evowiki.wikiapp.goal_nodes import entered_nodes, related_nodes
 from evowiki.wikiapp.state import WikiState
-
-SECTIONS = {WHO: ("学过高数，微积分，线性代数",), WANT: ("复杂网络中的渗流",), HOW: ("先给例子",),
-            WHERE: ("渗流：1/7 块",), GAPS: ("巨分量与阈值：还不清楚是什么",)}
-
-
-@pytest.mark.parametrize("purpose", ["goals.intake", "goals.enter"])
-def test_a_decomposition_reads_who_he_is_not_his_other_goals(purpose):
-    block = context_for(SECTIONS, purpose)
-    assert "学过高数" in block and "先给例子" in block
-    assert "渗流" not in block and "巨分量" not in block and "想学什么" not in block
-    assert RULE not in block            # the rule is about 想学什么, which is not here
-
-
-def test_the_other_purposes_keep_their_sections():
-    assert "复杂网络中的渗流" in context_for(SECTIONS, "assistant.turn")
-    assert "复杂网络中的渗流" in context_for(SECTIONS, "goals.reading.unit")
-    write = context_for(SECTIONS, "deep.write")      # no 想学什么 there, so no RULE about it
-    assert write.startswith(HEADER) and RULE not in write
 
 
 class Topics:

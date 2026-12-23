@@ -1,4 +1,4 @@
-"""The reading assistant's Skills (design B2; stage 3 T2/T3): the core tool list, the library under
+"""The reading assistant's Skills: the core tool list, the library under
 `src/evowiki/skills/`, the code signals that preload a Skill, and what stays active across turns.
 
 Which Skills a request carries is a function of the session log and this turn's recorded tool
@@ -9,40 +9,37 @@ and this turn's load_skill / read_ref results (`agent.catalog.Activation`). A Sk
 task ends, as code decides it (`carry`): a turn that neither loaded it nor used one of its tools
 drops it, and so does a compaction (`session.fold`)."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
 from evowiki.agent.catalog import (
+    CALL_TOOL,
     LOAD_SKILL,
     READ_REF,
     Activation,
     SkillLibrary,
+    _signatures_block,
     library_version,
     load_library,
 )
 
-# always offered (when the turn built them): reading, asking, loading, confirming, and make_cards
-# (「考考我这页」 on a page without cards must not wait for a load the model may skip; it stays Grounded).
-# search_memory /
-# read_past_turn are the memory session's (assistant/tools/memory.py, not on master yet); the
-# names are listed so they join the core the day they are registered.
+# always offered (when the turn built them): hot built-ins + 3 meta tools (`load_skill`, `read_ref`,
+# `call_tool`). Low-frequency tools live in loadable Skills and are invoked through `call_tool`.
 CORE: tuple[str, ...] = (
     "search_wiki", "read_page", "read_k", "web_search", "fetch_url", "run_python", "ask_user",
-    LOAD_SKILL, READ_REF, "read_goals", "today_plan", "open_review", "read_review_digest", "offer",
-    "confirm",
-    "record_evidence", "make_cards", "search_memory", "read_past_turn",
-    # a one-sentence change: seen behind a Skill, the model asked 「可以吗」 instead (walk 2026-11-04)
-    "pause_goal", "set_deadline", "set_goal_limits", "postpone_reviews", "mark_known",
-    "report_problem", "read_usage")
-# pending: the memory session's tools (assistant/tools/memory.py); a Skill may name them already
-PENDING_TOOLS = frozenset({"search_memory", "read_past_turn", "forget_memory"})
-S3_TOOLS = (LOAD_SKILL, READ_REF, "offer", "confirm")
+    LOAD_SKILL, READ_REF, CALL_TOOL, "read_goals", "today_plan", "open_review", "read_review_digest",
+    "offer", "confirm", "record_evidence", "make_cards", "search_memory", "read_past_turn",
+    "read_memory")
+# pending: tools reserved for future phases before their concrete implementations land (`read_memory`
+# is intentionally NOT claimed in CORE until G5 wires it).
+PENDING_TOOLS: frozenset[str] = frozenset()
+S3_TOOLS = (LOAD_SKILL, READ_REF, CALL_TOOL, "offer", "confirm")
 # the assistant's Skills (src/evowiki/skills/<key>); write-page is the page writer's, read by
 # `agent.skills` (deep.skill), never loaded by the assistant
 ASSISTANT_SKILLS = ("remember", "plan-goal", "assess", "edit-wiki", "interact", "sources",
-                    "settings", "conflicts")
+                    "settings")
 UNDO = "undo"
 
 
@@ -70,7 +67,7 @@ class Preload:
 
 def preload(*, learn_goal: bool, session_attachments: bool, message_attachments: bool,
             wrong_answer: bool, open_blocks: bool, diagnose: bool = False,
-            conflicts: bool = False, reteach: bool = False) -> Preload:
+            reteach: bool = False) -> Preload:
     """The Skills code loads before the first model call (B2.3 (a)): structured signals only. A
     session with attachments gets plan-goal too (a goal from the file is the common next step)."""
     keys: list[str] = []
@@ -82,30 +79,41 @@ def preload(*, learn_goal: bool, session_attachments: bool, message_attachments:
         keys.append("assess")
     if diagnose and "plan-goal" not in keys:
         keys.insert(0, "plan-goal")
-    if conflicts:                             # 「处理」 on the 待确认的记忆 card
-        keys.append("conflicts")
     if reteach:                               # 「重讲这一节」 after 标记为不会
         keys.append("edit-wiki")
     return Preload(skills=tuple(keys))
 
 
 def turn_rules(lib: SkillLibrary, skills: Collection[str], bodies: Collection[str] = (),
-               names: Collection[str] = ()) -> str:
-    """The rules of `skills` for the system prompt, in catalog order, with the bodies of the
-    references in `bodies` and only the names of those in `names` (read in an earlier turn: a
-    read_ref gives the body again). A Skill's `turn_rule` reference is never here (it goes in the
-    user message of its turn)."""
+               names: Collection[str] = (),
+               *, tool_lookup: Callable[[str], Any] | None = None) -> str:
+    """The rules of `skills` for the turn's dynamic tail notes, in catalog order, with compact
+    cold-tool parameter signatures (`_signatures_block`) attached for every preloaded/carried
+    Skill and reference, the bodies of the references in `bodies`, and the names of those in
+    `names` (read in an earlier turn: a `read_ref` gives the body again). A Skill's `turn_rule`
+    reference is never here (it goes in the user message of its turn)."""
     out: list[str] = []
     for s in lib.skills:
         refs = [r for r in s.refs.values() if r.name != s.turn_rule]
         shown = [r for r in refs if r.path in bodies]
-        named = [r.path for r in refs if r.path in names and r.path not in bodies]
+        named = [r for r in refs if r.path in names and r.path not in bodies]
         if s.key not in skills and not shown and not named:
             continue
-        body = [s.rules] if s.key in skills and s.rules else []
-        body += [r.body for r in shown]
+        body: list[str] = []
+        if s.key in skills:
+            if s.rules:
+                body.append(s.rules)
+            sigs = _signatures_block(s.tools, tool_lookup).lstrip("\n")
+            if sigs:
+                body.append(sigs)
+        for r in shown:
+            r_sigs = _signatures_block(r.tools, tool_lookup)
+            body.append(f"{r.body}{r_sigs}" if r_sigs else r.body)
         if named:
-            body.append(f"（读过的参考：{'、'.join(named)}；要照着做时用 read_ref 再读一次）")
+            named_paths = "、".join(r.path for r in named)
+            named_tools = tuple(dict.fromkeys(t for r in named for t in r.tools))
+            n_sigs = _signatures_block(named_tools, tool_lookup)
+            body.append(f"（读过的参考：{named_paths}；要照着做时用 read_ref 再读一次）{n_sigs}")
         out.append(f"【技能·{s.name}】\n" + "\n".join(body))
     return "\n\n".join(out)
 

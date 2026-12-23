@@ -128,7 +128,7 @@ def test_judge_links_only_the_sections_named_and_drops_made_up_numbers():
 
 
 def test_recorded_v1_reply_has_no_sections_so_nothing_is_linked():
-    """The live sources-match@v1 reply (2026-10-21, llm_160f…) said same=true for whole pages; read
+    """The live sources-match@v1 reply (llm_160f…) said same=true for whole pages; read
     as v2 it names no section, so no page gets material sections it was never matched to."""
     import json
     from pathlib import Path

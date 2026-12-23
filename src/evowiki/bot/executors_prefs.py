@@ -1,5 +1,4 @@
-"""Teaching preferences in the action ledger (stage 3 T6 / T7; rule provenance contract §7 #4 / #5 /
-#17 / #24).
+"""Teaching preferences in the action ledger (/ T7; rule provenance contract).
 
 `PreferenceExecutor` — both preference kinds `wikiapp.preferences.land_preference` writes:
 - `stated_rule`: a rule he stated in this message, landed at once (the row is written executed by
@@ -45,6 +44,9 @@ def _restore(old: SpecItem) -> tspec.AddRule:
 
 
 class PreferenceExecutor(_Graph):
+    def summary_of(self, action: ActionRow, content: dict[str, Any]) -> str:
+        return "讲解规则：" + content["text"]
+
     def revise(self, action: ActionRow, draft: Any) -> dict[str, Any]:
         if action.kind != PENDING_KIND:
             raise ActionRefused("该偏好已记录")
@@ -96,7 +98,7 @@ class PreferenceExecutor(_Graph):
         snap = self._repo.load(user_id)
         cur = _item(tspec.effective_spec(snap.state), item_id) if isinstance(item_id, str) else None
         if cur is None or cur.authority != "pending":
-            return              # already removed elsewhere (the guidelines page)
+            return              # already removed elsewhere
         self._commit(snap, lambda s: tspec.remove_item(s, cur.item_id), action, "ledger_reject",
                      [])
         return
@@ -110,6 +112,8 @@ class PreferenceExecutor(_Graph):
 
         def gone(u: Mapping[str, Any]) -> bool:
             cur = _item(spec, u.get("item_id", ""))
+            if u.get("mode") == "withdraw":
+                return cur is not None
             return cur is None or cur.text != u.get("text")
         return {r.action_id for r in rows if gone(r.undo)}
 
@@ -118,6 +122,13 @@ class PreferenceExecutor(_Graph):
         with _refusing():
             snap = self._repo.load(user_id)
             cur = _item(tspec.effective_spec(snap.state), u["item_id"])
+            if u.get("mode") == "withdraw":
+                if cur is not None:
+                    raise ActionRefused(GONE)
+                restored = SpecItem.model_validate(u["old"])
+                self._commit(snap, lambda s: tspec.append_imported(s, [restored]), action,
+                             "ledger_undo", [self._mark(action)])
+                return {"restored": restored.item_id}
             if cur is None or cur.text != u["text"]:
                 raise ActionRefused(GONE)
             if "old" in u:

@@ -1,4 +1,4 @@
-"""Code patches from the improver (harness 3b, Task 10): `propose_patch` is offered only with patch
+"""Code patches from the improver (harness 3b): `propose_patch` is offered only with patch
 hooks and the forge's patch switch on; after the round's key path the request is built (the forge's
 `propose`, faked here) and evaluated by a `HarnessPatchGate` (its child faked, the baselines and
 the judge the round's own fakes), and a pass waits in the forge's review flow

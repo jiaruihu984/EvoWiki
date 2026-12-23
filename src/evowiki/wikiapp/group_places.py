@@ -63,6 +63,7 @@ def places_with_blocks(graph: NodeGraph, groups: Sequence[GroupOut], names: dict
     new ones compactly packed in free space, on the side of what they are most like, no point of the map moving (the map makes room when the goal is
     confirmed: `graph_layout.arrange`). Each block's links: its nearest groups and blocks, at most LINKS_PER_BLOCK, at least LINK_COSINE.
     Nothing is stored."""
+    blocks = list({b[0]: b for b in blocks}.values())
     placed = place_missing(graph)
     pos = {r.id: (float(r.x), float(r.y)) for r in placed.nodes}
     tops = [g for g in top_groups(groups) if g.id not in {b for b, _, _ in blocks}]
@@ -90,6 +91,7 @@ def places_with_blocks(graph: NodeGraph, groups: Sequence[GroupOut], names: dict
         return places, []
     links: list[tuple[str, str]] = []
     for i in range(len(tops), len(ids)):
-        near = [j for j in np.argsort(sim[i])[::-1] if j != i and sim[i][j] >= LINK_COSINE][:LINKS_PER_BLOCK]
+        near = [j for j in np.argsort(sim[i])[::-1]
+                if ids[i] != ids[j] and sim[i][j] >= LINK_COSINE][:LINKS_PER_BLOCK]
         links += [(ids[i], ids[int(j)]) for j in near]
     return places, links

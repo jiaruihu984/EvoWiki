@@ -259,7 +259,7 @@ def test_refusal_kinds_and_run_signatures():
 
 
 def test_the_assistant_agent_name_is_the_loops():
-    from evowiki.assistant.loop import PURPOSE
+    from evowiki.assistant.loop.prompts import PURPOSE
     assert fc.ASSISTANT_AGENT == PURPOSE
 
 

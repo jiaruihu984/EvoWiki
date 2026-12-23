@@ -61,6 +61,9 @@ def test_path_edit_start_and_undo_sequences():
             if index >= len(self.visible()):
                 with pytest.raises(WikiInvalid):
                     call()
+            elif len(self.visible()) == 1:                 # a path keeps at least one page
+                with pytest.raises(WikiConflict):
+                    call()
             else:
                 key = self.visible()[index]
                 call()
@@ -132,6 +135,9 @@ def test_path_edit_start_and_undo_sequences():
             call = lambda: undo_split_row(self.repo, "u1", PATH_ID, key, ROWS_UNDO, now=NOW, new_id=self.ids)
             if self.children is None:
                 with pytest.raises(WikiInvalid):
+                    call()
+            elif any(kid in self.started for kid in self.children):   # he is learning one of them
+                with pytest.raises(WikiConflict):
                     call()
             else:
                 call()

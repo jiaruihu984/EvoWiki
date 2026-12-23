@@ -9,7 +9,7 @@ import { INITIAL_WIKI_STATE, type ReviewSlot, type WikiState } from "./state";
 afterEach(() => { document.body.replaceChildren(); });
 
 const item: ReviewItemOut = {
-  card_id: "card-1", cell: "c1.term", cells: ["c1.term", "c1.notation"], concept_id: "c1", concept_name: "度", aspect: "term", band: "likely", mode: "cue",
+  card_id: "c1.term", cell: "c1.term", cells: ["c1.term", "c1.notation"], concept_id: "c1", concept_name: "度", aspect: "term", band: "likely", mode: "cue",
   page_id: "p1", page_title: "页一", section_id: "s1", heading: "小节", cue: "度是什么", answer: "连了几条边", check: null, recall_now: 0.5,
   days_to_threshold: -1, in_goal: true, exam: false, artifact_id: null };
 const list = (items: ReviewItemOut[], done = 0): ReviewTodayOut => ({ items, due: items.length, done_today: done, limit: 10, confirms: [], page_round_today: 0, streak_days: 0 });

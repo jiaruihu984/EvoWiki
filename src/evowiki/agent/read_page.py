@@ -6,6 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from evowiki.agent.text_visuals import closes_fence
 from evowiki.agent.tool_helpers import (
     PAGE_OUTLINE_CHARS,
     SECTION_CHARS,
@@ -35,12 +36,12 @@ DESCRIPTION = ("读用户的一页 Wiki。不给 section_id 时返回大纲（�
                "计划拆页、合并、调顺序，大纲就够，不必一段一段读。")
 
 
-# 「手改内容和那一段直接不改」 (ruling 2026-11-04): the writer keeps a pinned section by code (goals.fold.keep_locked); a
+# 「手改内容和那一段直接不改」: the writer keeps a pinned section by code (goals.fold.keep_locked); a
 # draft here he confirms himself, so the model has to know which sections those are
 PINNED = "他亲手改过或锁定了，整页重写时不动这一节，他点名要改才改"
 
 
-_FENCE = re.compile(r"\s*(?:```|~~~|\$\$)")
+_FENCE = re.compile(r"\s*(```+|~~~+|\$\$)")
 
 
 def paragraph_spans(text: str) -> list[tuple[int, int]]:
@@ -49,18 +50,20 @@ def paragraph_spans(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     start = None
     at = 0
-    fenced = False
+    fenced = ""
     for line in text.splitlines(keepends=True):
         fence = _FENCE.match(line)
-        twice = fence is not None and line.count(fence.group(0).strip()) % 2 == 0
         if not line.strip() and not fenced:
             if start is not None:
                 spans.append((start, at))
                 start = None
         elif start is None:
             start = at
-        if fence is not None and not twice:
-            fenced = not fenced
+        if fenced:
+            if closes_fence(line, fenced) or (fenced == "$$" and line.rstrip().endswith("$$")):
+                fenced = ""
+        elif fence and (fence[1] != "$$" or line.count("$$") % 2):
+            fenced = fence[1]
         at += len(line)
     if start is not None:
         spans.append((start, at))

@@ -1,4 +1,4 @@
-"""收为参考卡 / 恢复成完整页 (spec 2026-10-29 retire-curate §4): offered only when every target is
+"""收为参考卡 / 恢复成完整页 (retire-curate): offered only when every target is
 确定会, the learner's own reversible toggle; shelving folds the page (a section with a weak cell stays
 open), taking it off unfolds what is not all 确定会; the card's line is the page's first recall cue;
 no model call, the graph and K untouched; roles are worked out from the pages, never from K."""
@@ -23,7 +23,7 @@ from evowiki.wikiapp.kwrite import concept_roles
 from evowiki.wikiapp.repo import Commit, MemoryRepo, WikiConflict
 from evowiki.wikiapp.state import WikiState
 from evowiki.wikiapp.views import page_out, shelf_line, shelvable
-from tests.wiki.fakes import FakeK
+from tests.wikiapp.test_catalog import FakeK
 
 NOW = datetime(2026, 10, 29, 9, 0, tzinfo=UTC)
 K = Band.KNOWN

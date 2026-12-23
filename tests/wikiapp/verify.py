@@ -1,5 +1,4 @@
-"""Test helper: mark prerequisites of a user's graph verified (relation layers, user ruling
-2026-10-14). Nothing in the product writes `verified=True` yet (an expert review will, source
+"""Test helper: mark prerequisites of a user's graph verified (relation layers). Nothing in the product writes `verified=True` yet (an expert review will, source
 "expert"); a test that needs a prerequisite to feed knowledge inference (KST surmise, K inference,
 hard path order) verifies it here — one `GraphSaved` with its K sync, committed like any graph
 change."""

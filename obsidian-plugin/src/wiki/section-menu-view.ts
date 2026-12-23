@@ -46,7 +46,7 @@ function viewOf(anchor: HTMLElement): HTMLElement {
 export const openSectionMenu: OpenMenu = (button, from, ref) => { showMenu(button, from, () => sectionMenu(from.state, ref)); };
 
 /** The menu of a 已掌握 callout (knownMenu), drawn and placed like the section menu. */
-export function openKnownMenu(button: HTMLElement, from: SectionSource, ref: KnownRef): void {
+function openKnownMenu(button: HTMLElement, from: SectionSource, ref: KnownRef): void {
   showMenu(button, from, () => knownMenu(from.state, ref));
 }
 
@@ -149,7 +149,7 @@ export function knownMenuPostProcessor(hub: SectionHub, open: (b: HTMLElement, f
       title.append(host);
       update();
       // Live Preview draws the callout before it is in the editor: look again once it is.
-      requestAnimationFrame(update);
+      window.requestAnimationFrame(update);
       const child = new MarkdownRenderChild(callout);
       child.register(hub.subscribe(update));
       child.register(() => host.remove());

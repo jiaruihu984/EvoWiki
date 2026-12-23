@@ -139,7 +139,7 @@ def test_grade_writes_recall_evidence(env, grade, polarity):
 
 
 def test_one_card_grade_updates_its_cells_and_counts_once(env):
-    """D15: s2's cue covers both c1 cells; one grade is one answer for each, under one ref; the
+    """s2's cue covers both c1 cells; one grade is one answer for each, under one ref; the
     prompt does not come back and today's count is one card."""
     repo, _, ids = env
     pid = organized_learned_page(env)
@@ -413,3 +413,230 @@ def test_an_archived_goal_gets_no_goal_bonus():
         event_id=ids("wev"), ts=T, body=GoalSettingsSet(settings=GoalSettings(
             goal_id=PATH_ID, archived=True)))]))
     assert not path_concepts & goal_concepts(repo.load("u1").state)
+
+
+# ---- user timezone daily dedup across review list & submit ----
+
+def test_review_dedup_utc_same_day_and_cross_day_via_routes(pool):
+    """list and submit share the same clock and user timezone (UTC, not Asia/Shanghai)."""
+    from datetime import UTC, datetime
+
+    from fastapi.testclient import TestClient
+
+    from evowiki.retrieval.embed import HashingEmbedder
+    from evowiki.service.app import create_app
+    from evowiki.service.deps import Services
+    from evowiki.store import bot as bot_store
+    from evowiki.wikiapp.repo import PgRepo
+    from tests.runtime.helpers import make_user, seed_runtime
+    from tests.service.conftest import H
+
+    ctx = seed_runtime(pool)
+    make_user(pool, "u1")
+    with pool.connection() as conn:
+        bot_store.put_settings(conn, "u1", bot_store.get_settings(conn, "u1").model_copy(
+            update={"timezone": "UTC"}), now=NOW)
+    repo = PgRepo(pool)
+    ids = Ids()
+    env_pg = (repo, Script(), ids)
+    pid = organized_learned_page(env_pg)
+    clock = [datetime(2026, 12, 10, 9, 0, tzinfo=UTC)]
+    svc = Services(pool=pool, ctx=ctx, embedder=HashingEmbedder(), gateway=None,
+                   clock=lambda: clock[0], new_id=ids)
+    client = TestClient(create_app(svc), base_url="http://127.0.0.1")
+
+    # 09:00 UTC -> right answer succeeds
+    first = client.get("/wiki/review/today", headers=H("u1"))
+    assert first.status_code == 200 and first.json()["done_today"] == 0
+    card = first.json()["items"][0]
+    body = {"cell": card["cell"], "cells": card["cells"], "grade": "recalled",
+            "page_id": pid, "section_id": card["section_id"], "artifact_id": card["artifact_id"]}
+    r1 = client.post("/wiki/review/grade", headers=H("u1"), json=body)
+    assert r1.status_code == 200, r1.text
+
+    # 17:00 UTC (01:00 next day in Shanghai, STILL same UTC day) -> must reject as already right today
+    clock[0] = datetime(2026, 12, 10, 17, 0, tzinfo=UTC)
+    same_day = client.get("/wiki/review/today", headers=H("u1"))
+    assert same_day.status_code == 200 and same_day.json()["done_today"] == 1
+    r2 = client.post("/wiki/review/grade", headers=H("u1"), json=body)
+    assert r2.status_code == 409, f"expected 409 same UTC day, got {r2.status_code}: {r2.text}"
+
+    # 23:00 UTC on a later day -> succeeds; 01:00 UTC next day (same Shanghai day!) -> must succeed
+    clock[0] = datetime(2026, 12, 11, 23, 0, tzinfo=UTC)
+    r3 = client.post("/wiki/review/grade", headers=H("u1"), json=body)
+    assert r3.status_code == 200, r3.text
+    clock[0] = datetime(2026, 12, 12, 1, 0, tzinfo=UTC)
+    next_day = client.get("/wiki/review/today", headers=H("u1"))
+    assert next_day.status_code == 200 and next_day.json()["done_today"] == 0
+    r4 = client.post("/wiki/review/grade", headers=H("u1"), json=body)
+    assert r4.status_code == 200, f"expected 200 next UTC day, got {r4.status_code}: {r4.text}"
+
+
+def test_review_dedup_default_tz_and_dst_transitions(env):
+    """#33 control: default Asia/Shanghai and America/New_York spring-forward (23h) / fall-back (25h)
+    use calendar day, never 'past 24 hours'."""
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    from evowiki.wikiapp.repo import WikiConflict
+
+    repo, _, ids = env
+    pid = organized_learned_page(env)
+    ny = ZoneInfo("America/New_York")
+    body = ReviewGradeIn(cell="c1.interpret", cells=["c1.procedure", "c1.interpret"],
+                         grade="recalled", page_id=pid, section_id="s2")
+
+    # Default timezone (Asia/Shanghai): 15:30 UTC (23:30 CST) vs 16:30 UTC (00:30 next CST day)
+    t_sh1 = datetime(2026, 12, 10, 15, 30, tzinfo=UTC)
+    t_sh2 = datetime(2026, 12, 10, 16, 30, tzinfo=UTC)
+    grade_review(repo, None, "u1", body, now=t_sh1, new_id=ids)
+    assert review_today(repo, "u1", now=t_sh2).done_today == 0
+    grade_review(repo, None, "u1", body, now=t_sh2, new_id=ids)
+
+    # Spring-forward in America/New_York (23h calendar day):
+    # 00:30 EST -> 23:30 EDT same day (22h later) must conflict;
+    # 00:30 EDT next day (23h after 00:30 EST, < 24h!) must succeed.
+    t_sp1 = datetime(2026, 3, 8, 0, 30, tzinfo=ny).astimezone(UTC)
+    t_sp2 = datetime(2026, 3, 8, 23, 30, tzinfo=ny).astimezone(UTC)
+    t_sp3 = datetime(2026, 3, 9, 0, 30, tzinfo=ny).astimezone(UTC)
+    assert (t_sp3 - t_sp1) == timedelta(hours=23)
+    grade_review(repo, None, "u1", body, now=t_sp1, new_id=ids, timezone="America/New_York")
+    with pytest.raises(WikiConflict):
+        grade_review(repo, None, "u1", body, now=t_sp2, new_id=ids, timezone="America/New_York")
+    assert review_today(repo, "u1", now=t_sp3, timezone="America/New_York").done_today == 0
+    grade_review(repo, None, "u1", body, now=t_sp3, new_id=ids, timezone="America/New_York")
+
+    # Fall-back in America/New_York (25h calendar day):
+    # 00:30 EDT -> 23:45 EST same day is 24h15m later (> 24h!) and MUST still conflict as same day.
+    t_fb1 = datetime(2026, 11, 1, 0, 30, tzinfo=ny).astimezone(UTC)
+    t_fb2 = datetime(2026, 11, 1, 23, 45, tzinfo=ny).astimezone(UTC)
+    t_fb3 = datetime(2026, 11, 2, 0, 15, tzinfo=ny).astimezone(UTC)
+    assert (t_fb2 - t_fb1) == timedelta(hours=24, minutes=15)
+    grade_review(repo, None, "u1", body, now=t_fb1, new_id=ids, timezone="America/New_York")
+    assert review_today(repo, "u1", now=t_fb2, timezone="America/New_York").done_today == 1
+    with pytest.raises(WikiConflict):
+        grade_review(repo, None, "u1", body, now=t_fb2, new_id=ids, timezone="America/New_York")
+    assert review_today(repo, "u1", now=t_fb3, timezone="America/New_York").done_today == 0
+    grade_review(repo, None, "u1", body, now=t_fb3, new_id=ids, timezone="America/New_York")
+
+
+# ---- review cell ownership validation (single & multi-cell) ----
+
+def test_grade_rejects_unrelated_single_or_multi_cell_with_zero_writes(env):
+    """a valid artifact_id paired with an unrelated single cell OR a multi-cell list
+    containing one unrelated cell must be rejected with zero aspect/wiki records written."""
+    repo, _, ids = env
+    pid = organized_learned_page(env)
+    [card] = review_today(repo, "u1", now=LATER).items
+    assert card.section_id == "s2" and card.artifact_id is not None
+    k = repo.load("u1").k
+    other = next(f"{c}.{a}" for c in k.concept_ids() for a in k.aspects(c)
+                 if f"{c}.{a}" not in CELLS)
+    before_aspect = len(repo.aspect_events("u1"))
+    before_wiki = len(repo.wiki_log("u1"))
+
+    bad_bodies = [
+        # Single unrelated cell with valid artifact_id
+        ReviewGradeIn(cell=other, grade="recalled", page_id=pid,
+                      section_id=card.section_id, artifact_id=card.artifact_id),
+        # Multi-cell: valid lead cell + unrelated extra cell
+        ReviewGradeIn(cell="c1.interpret", cells=[other], grade="recalled", page_id=pid,
+                      section_id=card.section_id, artifact_id=card.artifact_id),
+        # Multi-cell: unrelated lead cell + valid extra cell
+        ReviewGradeIn(cell=other, cells=["c1.interpret"], grade="recalled", page_id=pid,
+                      section_id=card.section_id, artifact_id=card.artifact_id),
+    ]
+    for body in bad_bodies:
+        with pytest.raises(WikiInvalid):
+            grade_review(repo, None, "u1", body, now=LATER, new_id=ids)
+        assert len(repo.aspect_events("u1")) == before_aspect
+        assert len(repo.wiki_log("u1")) == before_wiki
+
+
+# ---- R-23: cue answer included in card artifact fingerprint ----
+
+@pytest.mark.parametrize(
+    "field,new_val,expect_changed",
+    [
+        ("answer", "a completely different answer", True),
+        ("cue", "换一个全新的回想提示", True),
+        ("body", "只改正文不改标题提示和答案", False),
+    ],
+)
+def test_cue_artifact_fingerprint_tracks_answer_and_cue_changes(
+    env, field, new_val, expect_changed
+):
+    from evowiki.wikiapp.events import WikiEvent
+    from evowiki.wikiapp.repo import WikiConflict
+
+    repo, _, ids = env
+    pid = organized_learned_page(env)
+    old = review_today(repo, "u1", now=LATER).items[0]
+    assert old.mode == "cue" and old.artifact_id is not None
+
+    snap = repo.load("u1")
+    rec = snap.state.pages[pid]
+    texts = dict(rec.page.texts)
+    texts["s2"] = texts["s2"].model_copy(update={field: new_val})
+    rec = rec.model_copy(update={"page": rec.page.model_copy(update={"texts": texts})})
+    repo.commit(
+        snap,
+        Commit(
+            wiki=[
+                WikiEvent(
+                    event_id=ids("wev"), ts=LATER, body=PageSaved(record=rec, action="changed")
+                )
+            ]
+        ),
+    )
+
+    new = review_today(repo, "u1", now=LATER).items[0]
+    assert new.card_id == old.card_id  # card_id stays stable across edits
+
+    before_aspect = len(repo.aspect_events("u1"))
+    if expect_changed:
+        assert new.artifact_id != old.artifact_id
+        # Both old and new versions are recorded in lineage under the same stable card_id.
+        assert old.artifact_id in repo.artifacts.rows
+        assert new.artifact_id in repo.artifacts.rows
+        assert repo.artifacts.rows[old.artifact_id].ref == old.card_id
+        assert repo.artifacts.rows[new.artifact_id].ref == old.card_id
+        # Stale card grade is rejected without mutating mastery.
+        with pytest.raises(WikiConflict):
+            grade_review(
+                repo,
+                None,
+                "u1",
+                ReviewGradeIn(
+                    cell=old.cell,
+                    cells=old.cells,
+                    grade="recalled",
+                    page_id=pid,
+                    section_id=old.section_id,
+                    artifact_id=old.artifact_id,
+                ),
+                now=LATER,
+                new_id=ids,
+            )
+        assert len(repo.aspect_events("u1")) == before_aspect
+    else:
+        assert new.artifact_id == old.artifact_id
+
+    # Grading with the current artifact_id succeeds.
+    out = grade_review(
+        repo,
+        None,
+        "u1",
+        ReviewGradeIn(
+            cell=new.cell,
+            cells=new.cells,
+            grade="recalled",
+            page_id=pid,
+            section_id=new.section_id,
+            artifact_id=new.artifact_id,
+        ),
+        now=LATER,
+        new_id=ids,
+    )
+    assert out.band.cell == new.cell
+    assert len(repo.aspect_events("u1")) > before_aspect

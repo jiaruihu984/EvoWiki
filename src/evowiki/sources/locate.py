@@ -2,7 +2,7 @@
 text contains it, found on the page or one page either side. Never guesses a block.
 
 Extraction results store the Locator as JSON (`locator_json`: glossary entries, exam items,
-matched sections — spec 2026-10-29-sources-verifiable-extraction); a result whose quote is not
+matched sections —); a result whose quote is not
 found keeps its page and section and has no locator."""
 
 import dataclasses

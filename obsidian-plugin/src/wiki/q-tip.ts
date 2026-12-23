@@ -1,5 +1,5 @@
 /**
- * The shared "?" tooltip (app.js `qTip(text, label)`, copy guide §2): a round circled-? button whose text shows on hover, keyboard
+ * The shared "?" tooltip (app.js `qTip(text, label)`): a round circled-? button whose text shows on hover, keyboard
  * focus and click (never a visible line). `.ew-qtip` > `button.ew-qbtn` + `span.ew-tipbox[role=tooltip]`; the button is
  * `aria-describedby` the box. First line normal, the others dimmer (`.ew-tipd`). While it shows, the box is placed by
  * @floating-ui/dom (ui/floating.ts): where the demo's CSS puts it (under the ?, its right edge 6px past it; the per-place
@@ -90,7 +90,7 @@ export function attachTip(w: HTMLElement, t: HTMLElement): { show(): void; settl
     if (shown?.w === w) return;
     shown?.dismiss();                    // the other one closes, and hides even if it is still hovered or focused
     shown = { w, dismiss };
-    stop = floatAt(w, t, { placement: tipPlacement(w), gap: TIP_GAP, overhang: TIP_OVERHANG });
+    stop = floatAt(w, t, { placement: tipPlacement(w), gap: TIP_GAP, overhang: TIP_OVERHANG, onGone: hide });
     const doc = w.ownerDocument;
     const onKey = (e: KeyboardEvent): void => { if (e.key === "Escape") dismiss(); };
     const onDown = (e: Event): void => {

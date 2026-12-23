@@ -6,7 +6,6 @@ import pytest
 
 from evowiki.agent.compact import CompactPolicy
 from evowiki.assistant.compact import (
-    CLOSE_MIN_TOKENS,
     COMPACT_SYSTEM,
     SUMMARY_MAX_CHARS,
     compact,
@@ -14,7 +13,6 @@ from evowiki.assistant.compact import (
     maintain,
     plan_cut,
     turn_tokens,
-    worth_summarising,
 )
 from evowiki.contracts.prompt_steps import strip_marks
 from evowiki.conversation.session import MemorySessionStore, SessionInfo, SessionState, Turn, fold
@@ -29,8 +27,8 @@ from evowiki.conversation.summary import (
 )
 from evowiki.llm.gateway import Gateway, LLMParseError, ProviderUnavailableError
 from evowiki.llm.log import CallLog
-from evowiki.llm.models import TEMPERATURE_PARAM, THINKING_PARAM, GatewayConfig, ModelRef
-from evowiki.llm.providers import (
+from evowiki.llm.models import THINKING_PARAM, GatewayConfig, ModelRef
+from evowiki.llm.providers.base import (
     ProviderRefusalError,
     ProviderRejectedError,
     ProviderTransientError,
@@ -153,7 +151,7 @@ def test_compact_stores_handoff_checked_learning_and_code_edits(tmp_path):
     assert "[m0] 用户：问0" in req.prompt and "问6" not in req.prompt
     assert "（这一轮改了页面：改写了小节「均值」；系统已记下）" in req.prompt
     assert req.purpose == "assistant.compact" and req.prompt_version == "compact@v17"
-    assert req.params[THINKING_PARAM] is False       # thinking off (user ruling 2026-11-03)
+    assert THINKING_PARAM not in req.params          # respects user's configured reasoning_effort
     assert call.purpose == "assistant.compact"
 
 
@@ -176,14 +174,12 @@ def test_compact_respects_first_kept_and_skips_errored_turns(tmp_path):
     assert "问1" not in req.prompt and "出错的问题" not in req.prompt and "问5" not in req.prompt
     assert req.subject == "s1"
     # m3 errored: only the answered folded turns may be cited
-    assert req.params == {"upto": "m2", "through": "m4", "evidence_ids": ["m2", "m4"],
-                          THINKING_PARAM: False, TEMPERATURE_PARAM: 0}
+    assert req.params == {"upto": "m2", "through": "m4", "evidence_ids": ["m2", "m4"]}
     # m2 is folded here, so the unclear item citing it is kept
     assert payload["learning"]["unclear"] == [{"concept": "负的 z", "evidence_id": "m2"}]
     compact(state(6, size=5), gw, ACC, cut=3, policy=SMALL)
     assert prov.calls[1].params == {"upto": None, "through": "m2",
-                                    "evidence_ids": ["m0", "m1", "m2"], THINKING_PARAM: False,
-                                    TEMPERATURE_PARAM: 0}
+                                    "evidence_ids": ["m0", "m1", "m2"]}
 
 
 def test_compact_same_cut_replays_the_same_summary(tmp_path):
@@ -339,7 +335,7 @@ def test_compact_passes_the_account_only_to_a_metered_gateway(tmp_path):
                  CallLog(tmp_path / "c.jsonl"), mode="record", providers={"scripted": prov},
                  usage=UsageControl(meter=meter, prices=PriceTable({})))
     compact(state(6, size=5), gw, ACC, cut=3, policy=SMALL)
-    assert meter.checks == [ACC]
+    assert meter.checks == [ACC.model_copy(update={"group": "curator"})]
     _, plain = _gw(tmp_path / "plain")       # unmetered: the account is dropped, no ValueError
     payload, _ = compact(state(6, size=5), plain, ACC, cut=3, policy=SMALL)
     assert payload["handoff"]["summary"] == "讲了 z 分数"
@@ -360,19 +356,6 @@ def test_compact_prompt_states_the_schema_and_the_evidence_rule():
         assert rule in body and rule not in editable
     assert SUMMARY_MAX_CHARS == 2000 and "不超过 2000 字" in COMPACT_SYSTEM
     assert "不按对话顺序复述" in body
-
-
-def test_worth_summarising_skips_a_lone_greeting():
-    hi = Turn(message_id="m0", user_text="你好", selection=None, answer="你好！想聊哪一页？")
-    assert not worth_summarising((hi,))
-    assert not worth_summarising(())
-    assert worth_summarising((hi.model_copy(update={"edits": ("加了小节「例子」",)}),))
-    assert worth_summarising((hi.model_copy(update={"asks": ("你想先看哪个？",)}),))
-    long = Turn(message_id="m1", user_text="z 分数是什么", selection=None,
-                answer="字" * CLOSE_MIN_TOKENS)
-    assert worth_summarising((hi, long))
-    errored = long.model_copy(update={"answer": None})
-    assert not worth_summarising((hi, errored))
 
 
 # ---- maintain (real MemorySessionStore + fold) ----
@@ -497,7 +480,7 @@ def test_maintain_skips_a_reply_that_does_not_fit_the_schema(tmp_path, caplog):
 
 
 def test_a_summary_has_no_field_for_what_waits_and_keeps_his_words():
-    """User ruling 2026-11-04: structure, no literal rule: 「草稿」 in what he studies stays."""
+    """structure, no literal rule: 「草稿」 in what he studies stays."""
     from evowiki.conversation.summary import Handoff, tidy_handoff
 
     assert "pending" not in Handoff.model_fields

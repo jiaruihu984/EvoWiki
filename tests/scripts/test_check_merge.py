@@ -7,7 +7,7 @@ import pytest
 
 @pytest.mark.parametrize("code", [0, 7])
 def test_pytest_uses_fresh_directory_and_cleans_it(monkeypatch, code):
-    calls = fake_git(monkeypatch, code=code)
+    calls = fake_git(monkeypatch, ["src/evowiki/goals/a.py"], code=code)
     original = script.subprocess.run
     paths = []
 
@@ -29,7 +29,7 @@ def test_pytest_uses_fresh_directory_and_cleans_it(monkeypatch, code):
 
 
 def test_pytest_temp_is_cleaned_when_process_cannot_start(monkeypatch):
-    fake_git(monkeypatch)
+    fake_git(monkeypatch, ["src/evowiki/goals/a.py"])
     original = script.subprocess.run
     paths = []
 
@@ -68,7 +68,7 @@ def test_always_checks_and_default_base(monkeypatch):
     commands = [c for c, _ in calls]
     assert any("origin/master" in c for c in commands)
     assert any("ruff" in c for c in commands)
-    assert any("tests/simulator/test_import_boundary.py" in c for c in commands)
+    assert not any("pytest" in c for c in commands)      # nothing changed: no area to test
 
 
 @pytest.mark.parametrize("area", ["assistant", "goals", "wikiapp", "deep", "forge", "harness"])
@@ -89,8 +89,7 @@ def test_plugin_checks_and_failure(monkeypatch):
 
 @pytest.mark.parametrize("path", [
     "src/evowiki/experiments/a.py", "src/evowiki/rsib/a.py", "rsib/a.py",
-    "src/evowiki/simulator/a.py", "src/evowiki/content/models.py",
-    "src/evowiki/evidence/models.py", "src/evowiki/timeutil.py",
+    "src/evowiki/simulator/a.py",
 ])
 def test_protected_changes_fail(monkeypatch, path):
     fake_git(monkeypatch, [path])

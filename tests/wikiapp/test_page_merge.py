@@ -1,10 +1,10 @@
-"""A merged page is written from the originals the merge job carries (D23), and pages in the trash
-are not planning context (D25). Scripted organizer and writer: no model."""
+"""A merged page is written from the originals the merge job carries, and pages in the trash
+are not planning context. Scripted organizer and writer: no model."""
 
 import pytest
 
 from evowiki.wikiapp.events import MergedFrom, PagesTrashed, WikiEvent
-from evowiki.wikiapp.goal import page_events_for
+from evowiki.wikiapp.goal.common import page_events_for
 from evowiki.wikiapp.kwrite import page_spec
 from evowiki.wikiapp.page_merge import merged_text
 from evowiki.wikiapp.page_version import page_fingerprint

@@ -1,8 +1,7 @@
 """goals.probe (probe@v4) offline cases. The diagnosis is Knowledge Space Theory (goals/kst.py, a
 port of mycaas): the algorithm picks every question (half-split), updates on every answer
 (multiplicative rule, a self-report weaker than a quiz) and stops when one knowledge state is
-likely enough; the model only writes the item it is told to. Information flow (the product specification
-specs/2026-10-11-llm-information-flow.md, rule ASK): the prompt carries the goal, the map, K, the
+likely enough; the model only writes the item it is told to. Information flow (specs/.md, rule ASK): the prompt carries the goal, the map, K, the
 learner's description, the answered questions and exactly the picked item — never a choice of
 targets. Fakes only."""
 
@@ -51,7 +50,7 @@ def known_regions(r) -> list[str]:
 
 
 class FakeLLM:
-    """The scripted assistant (stage 3 T11: the assistant writes the picked question with
+    """The scripted assistant (the assistant writes the picked question with
     ask_check): queued outputs in the old probe model's shape (`{"questions": [...]}`; the item for
     the picked node is used), then the default question (goal_script.build_question). It is never
     a model call: `prompts` stays empty."""
@@ -161,7 +160,7 @@ def test_a_self_report_is_weak_evidence():
 
 
 def test_trial_1011_offline_replay_terminates():
-    """The 2026-10-11 trial through the goal flow (ML map, 「…都忘得差不多了」): the learner
+    """The trial through the goal flow (ML map, 「…都忘得差不多了」): the learner
     always picks option 0 after the shuffle. It ran 45 rounds on probe@v3's loop; here every
     node is asked at most once and the diagnosis ends."""
     from evowiki.runtime.llm_calls import CountingGateway
@@ -385,7 +384,7 @@ def test_a_nested_node_is_decided_from_its_leaves_and_its_self_report_reaches_ev
 
 
 def test_a_quizzed_node_with_parts_keeps_its_own_evidence_next_to_its_parts():
-    """Direct and aggregate evidence are both kept (spec §2): the parts all right but the node's
+    """Direct and aggregate evidence are both kept: the parts all right but the node's
     own mastery question wrong → still to teach; without its own question → known."""
     nodes = [LA, M1, M2]
     parts = (_q("m1", "m1.term", 0), _q("m2", "m2.procedure", 0))

@@ -5,7 +5,7 @@ import pytest
 from evowiki.belief.aspects import AddNote, Declare, DefineConcept, Observe
 from evowiki.goals.contracts import Aspect, CheckItem
 from evowiki.goals.diagnostic import IDK
-from evowiki.runtime.llm_calls import CountingGateway
+from evowiki.runtime.llm_calls import CountingGateway, LLMUnavailable
 from evowiki.teach.contracts import RepParams
 from evowiki.teach.render import param_lines
 from evowiki.wikiapp.events import (
@@ -16,7 +16,7 @@ from evowiki.wikiapp.events import (
     GraphSaved,
     PageSaved,
 )
-from evowiki.wikiapp.goal import stop_draft
+from evowiki.wikiapp.goal.lifecycle import answer_check, stop_draft
 from evowiki.wikiapp.kwrite import (
     IDK_LABEL,
     answer_label,
@@ -126,7 +126,7 @@ def test_draft_with_questions_writes_k_and_hides_keys(env):
     repo, s, _ = env
     res, items = goal1(env)
     assert res.page_id is None and res.draft is not None
-    # the diagnosis's question is the assistant's (ask_check, stage 3 T11): no probe call
+    # the diagnosis's question is the assistant's (ask_check): no probe call
     assert res.calls == s.calls() and s.calls(PROBE) == 0
     assert s.calls("goals.diagnostic.verify") == 0
     d = res.draft
@@ -147,7 +147,7 @@ def test_draft_with_questions_writes_k_and_hides_keys(env):
     assert snap.state.drafts[d.draft_id] == d
     assert [type(e.body) for e in repo.wiki_log("u1")[1:]] == [ConceptsNamed, GraphSaved,
                                                                GoalMapSaved, DraftCreated]
-    g = snap.state.graph                 # a flat goal's concepts are graph nodes too (plan T4)
+    g = snap.state.graph                 # a flat goal's concepts are graph nodes too
     assert [(n.id, n.name) for n in g.nodes] == [("c1", "z 分数"), ("c2", "标准差")]
     assert [(r.kind, r.src, r.dst, r.source, r.verified) for r in g.relations] == [
         ("recommended", "c2", "c1", "intake", False)]      # intake@v20 writes no prerequisite
@@ -257,6 +257,26 @@ def test_answers_write_quiz_observations_and_notes(env):
         answer(env, d.draft_id, [0])
     with pytest.raises(WikiConflict):
         stop(env, d.draft_id)
+
+
+def test_the_last_answer_is_kept_when_the_path_cannot_be_planned(env):
+    """No model at the end: the evidence stays, nothing is asked again, and a skip or the same answer plans it."""
+    repo, _s, ids = env
+    res, _items = goal1(env)
+    did = res.draft.draft_id
+    second(env[1])
+    answer(env, did, [IDK])
+    pick, before = repo.load("u1").state.drafts[did].rounds[-1].pick, repo.load("u1").aspect_seq
+    with pytest.raises(LLMUnavailable):
+        answer_round(repo, None, "u1", did, [IDK], now=NOW, new_id=ids)
+    snap = repo.load("u1")
+    draft = snap.state.drafts[did]
+    assert snap.aspect_seq > before and draft.rounds[-1].done and did not in snap.state.closed_drafts
+    again = answer_check(repo, CountingGateway(env[1].gateway()), "u1", did, pick.pick_id,
+                         draft.rounds[-2].questions[0], IDK, now=NOW, new_id=ids)
+    after = repo.load("u1")
+    assert again.path_id in after.state.paths and did in after.state.closed_drafts
+    assert len([e for e in repo.aspect_log("u1")[snap.aspect_seq:] if isinstance(e, Observe)]) == 0
 
 
 def test_quiz_notes_carry_a_stem_label(env):

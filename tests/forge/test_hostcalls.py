@@ -1,4 +1,4 @@
-"""Host read-only RPC by deterministic re-execution (plan P2 T5): fakes only, no runtime needed."""
+"""Host read-only RPC by deterministic re-execution: fakes only, no runtime needed."""
 import json
 import sys
 

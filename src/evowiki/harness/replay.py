@@ -1,4 +1,4 @@
-"""Sandboxed one-section replays (design 2026-10-21 §5.4): a past deep write run's section, rewritten on
+"""Sandboxed one-section replays: a past deep write run's section, rewritten on
 the snapshot that run was built from, under a candidate pack and teaching spec. Writes nothing but the
 replay's own trace (`DeepService.replay_section`: a dry run).
 
@@ -15,18 +15,18 @@ shown when the section is folded) and then its body. The heading is left out: a 
 section's teaching, and the judge compares that.
 
 **The writer's model**: a round's replays use the user's writer now, for both packs. Nothing compares
-them with the traced text any more (2026-11-04: pinning the traced run's model, audit 2026-10-28, made
+them with the traced text any more (pinning the traced run's model, made
 every old case unusable the day the user switched model). `ReplayDeps.writer_models` can still pin
 one: it names the distinct models of a run's `deep.write` calls (`pg_writer_models`); a run that
 wrote with two or with none is unusable (LookupError: MODEL_MIXED / MODEL_UNKNOWN), and so is one
 whose model the deep tier can no longer route (`DeepLLM.pinned`).
 
-**Which pack** (audit 2026-10-28): `apply_diff` keeps the base pack's version, so a replay's trace
+**Which pack**: `apply_diff` keeps the base pack's version, so a replay's trace
 run records the version its candidate is built on (`pack_at` of it is the base pack, never a
 candidate). The replay's job marker (`input.job.candidate`) tells them apart: `candidate_ref` of
 the diff, None for the current pack's reference replay.
 
-**Parallel replays** (2026-10-28: one round was 5 sequential replays of 5–7 minutes each):
+**Parallel replays** (one round was 5 sequential replays of 5–7 minutes each):
 `run_all` runs independent replays on a small thread pool (REPLAY_WORKERS). Every replay builds its
 own gateways, job meter and trace wrapper (`DeepService.replay_section`,
 `replay_assistant.replay_turn`); what they share (the call log, the usage meter, the trace sink,
@@ -35,6 +35,7 @@ the wiki) is what concurrent page jobs share too, and the round's recording log 
 import contextvars
 import hashlib
 import json
+import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -57,6 +58,7 @@ if TYPE_CHECKING:
 CANDIDATE_PATCH = "harness-candidate"     # the `origin` of a spec item a candidate adds or edits
 NO_SEQS = SnapshotSeqs(wiki_seq=0, aspect_seq=0, infer_version=0)   # an assistant case's (unused)
 NO_ASSISTANT = "这一轮没有重放助手回答的条件"
+NO_PLANNER = "这一轮没有重放路径规划的条件"
 MODEL_UNKNOWN = "找不到这次写作用的模型，不能重放"
 MODEL_MIXED = "这次写作中途换过模型，不能重放"
 REPLAY_WORKERS = 3        # replays run at once (`run_all`); each mostly waits on its model
@@ -86,7 +88,7 @@ class Case:
     page: dict | None = None
     domain: Any = KEEP_DOMAIN
     page_seq: int | None = None
-    kind: Literal["deep", "assistant"] = "deep"
+    kind: Literal["deep", "assistant", "planner"] = "deep"
 
 
 @dataclass(frozen=True)
@@ -95,10 +97,19 @@ class ReplayResult:
     text: str                 # module doc: cue line + body
     writer_provider: str      # the provider family that wrote it (after any fallback)
     run_id: str               # the replay's trace run
-    cost: float               # what the replay's calls were charged (USD)
+    cost: float | None        # what the replay's calls were charged (USD); None if any call unpriced
     # tools with an effect the replayed turn called and got no error from. All simulated: nothing is
     # written in a replay, so this says what the text would have done, never that it happened
     actions: tuple[tuple[str, str], ...] = ()    # ordered (tool name, canonical JSON arguments)
+    latency_s: float | None = None               # wall-clock / summed call latency in seconds
+    # L0 deterministic code sensor telemetry
+    expected_tools: tuple[str, ...] = ()
+    actual_tools: tuple[str, ...] = ()
+    tool_calls: int = 0
+    tool_errors: int = 0
+    prefix_hashes: tuple[str, ...] = ()
+    cited_quotes: tuple[str, ...] = ()
+    source_corpus: str = ""
 
 
 @dataclass(frozen=True)
@@ -107,6 +118,8 @@ class ReplayDeps:
     repo: Repo                # the wiki the snapshots are read from (`Repo.load_at`)
     # assistant cases (module doc); None: an assistant case cannot be replayed (LookupError)
     assistant: "AssistantReplayDeps | None" = None
+    # planner cases; None: a planner case cannot be replayed (LookupError NO_PLANNER)
+    planner: Callable[[Case, PackDiff, HarnessPack], ReplayResult] | None = None
     # a deep case's run id -> the distinct models of its `deep.write` calls (module doc, "The
     # writer's model"); None: not pinned (the offline eval's synthetic cases have no traced run)
     writer_models: Callable[[str], tuple[ModelRef, ...]] | None = None
@@ -191,17 +204,25 @@ def replay(case: Case, candidate: PackDiff, *, base_pack: HarnessPack, base_spec
         if deps.assistant is None:
             raise ReplaySourceMissing(NO_ASSISTANT)
         return replay_turn(case, candidate, base_pack=base_pack, deps=deps.assistant)
+    if case.kind == "planner":
+        if deps.planner is None:
+            raise LookupError(NO_PLANNER)
+        pack = apply_diff(base_pack, candidate)
+        return deps.planner(case, candidate, pack)
     writer = writer_of(case, deps)
     pack = apply_diff(base_pack, candidate)
     spec = candidate_spec(base_spec, candidate.spec_ops)
     svc = replace(deps.deep, repo=deps.repo)
     tool = h12_tool(candidate)
     extra = {} if tool is None else {"forge_candidate": tool[2]}
+    t0 = time.perf_counter()
     out = svc.replay_section(case.user_id, snapshot=case.snapshot, page_id=case.page_id,
                              section_id=case.section_id, spec=spec, harness=lambda uid: pack,
                              mode=case.mode, instruction=case.instruction,
                              page=None if case.page is None else Page.model_validate(case.page),
                              domain=case.domain, writer=writer,
                              candidate=candidate_ref(candidate), **extra)
+    elapsed = round(max(0.0, time.perf_counter() - t0), 4)
     return ReplayResult(case_id=case.case_id, text=text_of(out.body, out.cue),
-                        writer_provider=out.writer_provider, run_id=out.run_id, cost=out.cost)
+                        writer_provider=out.writer_provider, run_id=out.run_id, cost=out.cost,
+                        latency_s=elapsed)

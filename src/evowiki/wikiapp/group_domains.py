@@ -1,4 +1,4 @@
-"""The level above goals on the 知识图谱 (ruling 2026-11-04 「大类让模型分」): the model groups the top groups (goals, and the clusters of what
+"""The level above goals on the 知识图谱 (「大类让模型分」): the model groups the top groups (goals, and the clusters of what
 is on no goal) into broad domains such as 生物, 物理. One call, in the graph's background naming job (`group_naming`), when the set of top
 groups changes; never on a read. The result is stored (`DomainsGrouped`) with the top groups it was made for; until a new one lands the last
 one stands, for those of its groups that still exist. A failed call keeps it and is logged.

@@ -16,6 +16,9 @@ import {
 import type { WikiControllerDeps } from "./deps";
 import { type Spot, type Area, type Target, type Ctx, refreshText, bad, type Mark, withMarks, freshView } from "./helpers";
 
+/** `stage` / `attempt`: the stream's own words about what the write is doing now (C7). */
+export interface WriteProgress { pageId: string; done: number; of: number; ended: boolean; ok: boolean; stage?: "outline" | "section_delta" | "visual" | "retrying" | "slow_warning" | null; attempt?: number | null }
+
 export class WikiCore {
   constructor(public deps: WikiControllerDeps) {
     // Own review / bot slots: barAt (renderer) and allDoneSeen (view) are written in place, and the initial state is shared.
@@ -33,16 +36,28 @@ export class WikiCore {
    * A page's organize stream as it writes (the server's own step states: its outline, then each section_done): `done` of
    * `of` sections, `ended` once the stream is over (written, failed or stopped). 学点新的's page cards fill with it.
    */
-  readonly writeProgress = new Set<(p: { pageId: string; done: number; of: number; ended: boolean; ok: boolean }) => void>();
-  emitWriteProgress(p: { pageId: string; done: number; of: number; ended: boolean; ok: boolean }): void {
+  readonly writeProgress = new Set<(p: WriteProgress) => void>();
+  emitWriteProgress(p: WriteProgress): void {
     for (const fn of [...this.writeProgress]) { try { fn(p); } catch (e) { console.warn("EvoWiki: a write progress listener failed", e); } }
   }
   disposed = false;
+  isLive(): boolean { return !this.disposed; }
   /** Bumped by every page switch (openWikiPage, new page) and by dispose; older page results are dropped. */
   pageToken = 0;
-  abort: AbortController | null = null;
-  /** The page whose write run `abort`'s stream follows (「停止」 cancels that run on the server). */
-  abortPage: string | null = null;
+  /** Whether the current `page.kind === "error"` can be retried automatically on reconnect (false on permanent 4xx like 404). */
+  pageErrorRetryable = false;
+  /** Per-page version sequence: bumped by every read and mutation of that page so stale GETs never overwrite newer page state. */
+  private readonly pageSeqs = new Map<string, number>();
+  bumpPageSeq(pageId: string): number {
+    const next = (this.pageSeqs.get(pageId) ?? 0) + 1;
+    this.pageSeqs.set(pageId, next);
+    return next;
+  }
+  currentPageSeq(pageId: string): number {
+    return this.pageSeqs.get(pageId) ?? 0;
+  }
+  /** Each writing page's stream abort (「停止」 cancels that page's run on the server, then aborts its stream). */
+  readonly aborts = new Map<string, AbortController>();
   /** Bumped whenever a write starts (busy goes from null to set): a read started before it may be older than it. */
   writeEpoch = 0;
   /** Resolved when busy goes back to null (or on dispose). */
@@ -108,10 +123,35 @@ export class WikiCore {
     }
   }
 
+  /** A write other than a page's own (settings, prefs, path, feedback, RSI …) is in flight: it blocks every other write. */
+  realBusy(): boolean {
+    const b = this.state.busy;
+    return b !== null && b.what !== "organize";
+  }
+
+  /** A page's write starts: it is shown as writing, it blocks that page's own actions, not reading or writing other pages. */
+  beginWrite(pageId: string): void {
+    this.writeEpoch++;
+    this.bumpPageSeq(pageId);
+    // a write that hands over to the page's stream (下一页: its own busy ran the POST) is the stream's busy from here on
+    this.set({ writingPages: new Set([...this.state.writingPages, pageId]), ...(this.realBusy() ? { busy: null } : {}) });
+  }
+
+  /** A page's write is over (its follow-up reads included). */
+  endWrite(pageId: string): void {
+    if (!this.state.writingPages.has(pageId)) return;
+    const next = new Set(this.state.writingPages);
+    next.delete(pageId);
+    this.set({ writingPages: next });
+  }
+
   set(patch: Partial<WikiState>): void {
     if (this.disposed) return;
     const wasBusy = this.state.busy !== null;
     this.state = { ...this.state, ...patch };
+    // `busy.organize` mirrors the page writes (see Busy): derived here so nothing can clear it from outside
+    if (this.state.writingPages.size > 0 && (this.state.busy === null || (this.state.busy.what === "organize" && this.state.busy.abortable !== this.aborts.size > 0))) this.state = { ...this.state, busy: { what: "organize", abortable: this.aborts.size > 0 } };
+    else if (this.state.writingPages.size === 0 && this.state.busy?.what === "organize") this.state = { ...this.state, busy: null };
     if (!wasBusy && this.state.busy !== null) this.writeEpoch++;
     if (this.state.busy === null && this.idleWaiters.length > 0) {
       const waiters = this.idleWaiters;
@@ -197,6 +237,7 @@ export class WikiCore {
 
   /** Replaces one section of the shown page with the server's copy. */
   writeBack(pageId: string, sec: SectionOut): void {
+    this.bumpPageSeq(pageId);
     this.patchView(pageId, (v) => ({ page: { ...v.page, sections: v.page.sections.map((x) => (x.id === sec.id ? sec : x)) } }));
   }
 

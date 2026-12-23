@@ -7,18 +7,14 @@ from evowiki.llm.catalog import PROVIDERS, configured
 from evowiki.llm.deadline import Hooks
 from evowiki.llm.gateway import Provider
 from evowiki.llm.models import GatewayConfig, ModelRef
-from evowiki.llm.openai_compatible import OpenAICompatibleProvider
-from evowiki.llm.providers import (
-    DEEPSEEK_BASE_URL,
-    ENV_KEYS,
-    AnthropicProvider,
-    DeepSeekProvider,
-    deepseek_strict,
-)
-from evowiki.llm.usage_control import Tier
+from evowiki.llm.providers.anthropic import AnthropicProvider
+from evowiki.llm.providers.deepseek import DeepSeekProvider
+from evowiki.llm.providers.openai_compatible import OpenAICompatibleProvider
+from evowiki.llm.providers.openai_family import DEEPSEEK_BASE_URL, deepseek_strict
+from evowiki.llm.providers.registry import ENV_KEYS
 
 log = logging.getLogger("evowiki.llm")
-DEFAULT_RUNTIME_MODEL = "claude-sonnet-5-5"  # latency budget (spec §5.8) over Opus depth
+DEFAULT_RUNTIME_MODEL = "claude-sonnet-5-5"  # latency budget over Opus depth
 # Per-request timeouts for runtime calls, by tier (deep.* purposes get their own, longer
 # budget). Each request sends its timeout to the SDK (an httpx per-phase timeout, which a
 # server trickling keep-alive bytes never trips) AND runs under the same value as a TOTAL
@@ -31,31 +27,16 @@ DEFAULT_RUNTIME_MODEL = "claude-sonnet-5-5"  # latency budget (spec §5.8) over 
 # 5-minute extraction-job lease (store.evidence.LEASE). Retries (and provider fallbacks, e.g.
 # the deep writer's) are owned by the gateway / caller layer, never the SDK, and each one is a
 # new call with its own deadline.
-RUNTIME_TIMEOUT_FAST_S = 60.0
-RUNTIME_TIMEOUT_GOOD_S = 180.0
+RUNTIME_TIMEOUT_S = 180.0
 RUNTIME_TIMEOUT_DEEP_S = 300.0
 DEEP_PURPOSE_PREFIX = "deep."
 # Runtime gateways never use the pipeline's record-mode retries.
 RUNTIME_RECORD_MAX_ATTEMPTS = 1
 # Runtime DeepSeek output budget, passed explicitly so it ignores the pipeline's
 # EVOWIKI_DEEPSEEK_MAX_TOKENS / 32768 default (bounded latency over long reasoning).
-RUNTIME_DEEPSEEK_MAX_TOKENS = 8192          # fast tier (and the anthropic-mode verifier)
-RUNTIME_DEEPSEEK_GOOD_MAX_TOKENS = 16384    # good tier in DeepSeek mode (thinking on)
-# DeepSeek mode runs two providers over the same API key: "deepseek" with thinking on (good
-# tier) and this one with thinking off (fast tier). The distinct provider name keeps the tiers
-# apart in input hashes, CallLog, usage records and the price table.
-DEEPSEEK_NOTHINK = "deepseek-nothink"
-# The assistant composer's 思考 level for Claude (runtime.models): the same model and key at a higher
-# effort (EVOWIKI_RUNTIME_THINK_EFFORT, default "high"; the plain "anthropic" provider keeps
-# EVOWIKI_RUNTIME_EFFORT, default "low" = 快速). A distinct provider name, as DEEPSEEK_NOTHINK, keeps the
-# levels apart in input hashes, CallLog, usage records and the price table.
-ANTHROPIC_THINK = "anthropic-think"
-RUNTIME_ENV_KEYS: dict[str, str] = {**{name: spec.key_env for name, spec in PROVIDERS.items()},
-                                    DEEPSEEK_NOTHINK: ENV_KEYS["deepseek"],
-                                    ANTHROPIC_THINK: ENV_KEYS["anthropic"]}
-# DeepSeek's reasoning_effort for the thinking providers, by purpose (others: the API's default,
-# "high"). None today: deep.plan (low) is gone since the writer plans in its own loop (stage 4), and
-# the writer (deep.write, a chat) does not think at all (DEEPSEEK_NOTHINK, 2026-10-28).
+RUNTIME_DEEPSEEK_MAX_TOKENS = 16384
+# Unified real provider keys only — no fake provider aliases.
+RUNTIME_ENV_KEYS: dict[str, str] = {name: spec.key_env for name, spec in PROVIDERS.items()}
 EFFORT_BY_PURPOSE: Mapping[str, str] = MappingProxyType({})
 
 
@@ -63,28 +44,23 @@ def effort_for(purpose: str) -> str | None:
     return EFFORT_BY_PURPOSE.get(purpose)
 
 
-def runtime_timeout(purpose: str, tier: Tier) -> float:
+def runtime_timeout(purpose: str) -> float:
     """Per-request SDK timeout in seconds for a runtime call."""
     if purpose.startswith(DEEP_PURPOSE_PREFIX):
         return RUNTIME_TIMEOUT_DEEP_S
-    return RUNTIME_TIMEOUT_GOOD_S if tier == "good" else RUNTIME_TIMEOUT_FAST_S
+    return RUNTIME_TIMEOUT_S
+
+
+def runtime_env(env: Mapping[str, str]) -> dict[str, str]:
+    """Blank overrides have the same meaning as an absent variable."""
+    return {k: v.strip() for k, v in env.items() if v.strip()}
 
 
 def runtime_gateway_config(env: Mapping[str, str] = os.environ) -> GatewayConfig:
-    deepseek = ModelRef(provider="deepseek",
-                        model=env.get("EVOWIKI_DEEPSEEK_MODEL", "deepseek-v4-pro"))
+    env = runtime_env(env)
     mode = env.get("EVOWIKI_RUNTIME_PROVIDER", "auto") or "auto"
     if mode == "auto":
-        mode = next((name for name in PROVIDERS if configured(name, env)), "anthropic")
-    if mode == "anthropic":
-        generator = ModelRef(provider="anthropic", model=env.get("EVOWIKI_RUNTIME_MODEL", DEFAULT_RUNTIME_MODEL))
-        single = bool(env.get("ANTHROPIC_API_KEY")) and not env.get("DEEPSEEK_API_KEY")
-        return GatewayConfig(generator=generator, verifier=generator if single else deepseek,
-                             allow_single_provider=single)
-    if mode == "deepseek":
-        # User-approved spec §8 downgrade (single-provider mode, as in the content pipeline):
-        # generator and verifier share DeepSeek, so verification is weaker evidence.
-        return GatewayConfig(generator=deepseek, verifier=deepseek, allow_single_provider=True)
+        mode = next((name for name in PROVIDERS if configured(name, env)), next(iter(PROVIDERS)))
     if mode in PROVIDERS:
         spec = PROVIDERS[mode]
         model = (env.get(spec.model_env) or spec.default_model).strip()
@@ -100,6 +76,7 @@ def check_runtime_provider(env: Mapping[str, str] = os.environ) -> None:
 
     Missing providers stay absent from runtime_providers, so paid requests fail closed.
     """
+    env = runtime_env(env)
     runtime_gateway_config(env)
     if env.get("EVOWIKI_RUNTIME_PROVIDER") == "openai_compatible":
         spec = PROVIDERS["openai_compatible"]
@@ -108,46 +85,36 @@ def check_runtime_provider(env: Mapping[str, str] = os.environ) -> None:
 
 
 def runtime_providers(env: Mapping[str, str] = os.environ) -> dict[str, Provider]:
-    """Providers whose key is set and whose SDK (extra `llm`) is installed; others are skipped,
-    so the service degrades instead of crashing (spec §5.7).
+    """Single real-provider factory shared by main gateway, page writer, and RSI.
 
-    DeepSeek mode: "deepseek" thinks (good tier, RUNTIME_DEEPSEEK_GOOD_MAX_TOKENS) and
-    DEEPSEEK_NOTHINK does not (fast tier, RUNTIME_DEEPSEEK_MAX_TOKENS). Anthropic mode: the
-    DeepSeek verifier is unchanged (no thinking switch sent, RUNTIME_DEEPSEEK_MAX_TOKENS)."""
-    def timeout_for(tier: Tier) -> Callable[[str], float]:
-        return lambda purpose: runtime_timeout(purpose, tier)
+    Every configured vendor registers once under its real provider name (`anthropic`, `deepseek`,
+    `openai`, `gemini`, `kimi`, `glm`, `openai_compatible`). Per-request `reasoning_effort`
+    controls thinking mode inside each provider adapter; fake provider aliases are retired.
+    """
+    env = runtime_env(env)
 
-    factories = {
-        "anthropic": lambda: AnthropicProvider(client=_anthropic_client(env),
-                                               effort=env.get("EVOWIKI_RUNTIME_EFFORT", "low"),
-                                               timeout_for=timeout_for("good"),
-                                               http_client_factory=_anthropic_http),
-        "deepseek": lambda: DeepSeekProvider(client=_deepseek_client(env),
-                                              max_tokens=RUNTIME_DEEPSEEK_MAX_TOKENS,
-                                              timeout_for=timeout_for("good"),
-                                              http_client_factory=_openai_http,
-                                              strict=deepseek_strict(env)),
-        ANTHROPIC_THINK: lambda: AnthropicProvider(
-            client=_anthropic_client(env), effort=env.get("EVOWIKI_RUNTIME_THINK_EFFORT", "high"),
-            timeout_for=timeout_for("good"), http_client_factory=_anthropic_http),
-    }
-    if runtime_gateway_config(env).generator.provider == "deepseek":
-        factories["deepseek"] = lambda: DeepSeekProvider(
+    def timeout_for(purpose: str) -> float:
+        return runtime_timeout(purpose)
+
+    factories: dict[str, Callable[[], Provider]] = {
+        "anthropic": lambda: AnthropicProvider(
+            client=_anthropic_client(env),
+            effort=env.get("EVOWIKI_RUNTIME_EFFORT", "low"),
+            timeout_for=timeout_for,
+            http_client_factory=_anthropic_http,
+        ),
+        "deepseek": lambda: DeepSeekProvider(
             strict=deepseek_strict(env),
-            client=_deepseek_client(env), max_tokens=RUNTIME_DEEPSEEK_GOOD_MAX_TOKENS,
-            thinking=True, timeout_for=timeout_for("good"), http_client_factory=_openai_http,
-            effort_for=effort_for)
-    # thinking off (DeepSeek mode's fast tier); in anthropic mode too, for a user who picks
-    # DeepSeek in the assistant composer (runtime.models)
-    # chat_thinking=False: its chat turns (the assistant's 快速, the composer picker's fast level)
-    # say thinking "disabled" too; without it chat sent no switch and DeepSeek thought by default
-    factories[DEEPSEEK_NOTHINK] = lambda: DeepSeekProvider(
-        strict=deepseek_strict(env),
-        client=_deepseek_client(env), max_tokens=RUNTIME_DEEPSEEK_MAX_TOKENS,
-        thinking=False, chat_thinking=False, timeout_for=timeout_for("fast"),
-        http_client_factory=_openai_http)
+            client=_deepseek_client(env),
+            max_tokens=RUNTIME_DEEPSEEK_MAX_TOKENS,
+            thinking=True,
+            timeout_for=timeout_for,
+            http_client_factory=_openai_http,
+            effort_for=effort_for,
+        ),
+    }
     for name in PROVIDERS.keys() - {"anthropic", "deepseek"}:
-        factories[name] = lambda name=name: _compatible_provider(name, env, timeout_for("good"))
+        factories[name] = lambda name=name: _compatible_provider(name, env, timeout_for)
     out: dict[str, Provider] = {}
     for name, make in factories.items():
         if not env.get(RUNTIME_ENV_KEYS[name]):
@@ -159,58 +126,6 @@ def runtime_providers(env: Mapping[str, str] = os.environ) -> dict[str, Provider
         except ImportError as exc:
             log.warning("provider %s skipped: SDK not installed (%s); `uv sync --extra llm`",
                         name, exc)
-    return out
-
-
-# Deep refine (plan rev 3.3 §10.2) runs long agent turns (sections, standalone HTML). Its purposes
-# are all "deep.", so each request gets RUNTIME_TIMEOUT_DEEP_S; no SDK retries (as every runtime
-# client): a failed call is a failed attempt of the job.
-DEEP_DEEPSEEK_MAX_TOKENS = 32768
-
-
-DEEP_EFFORT = "low"       # the page writer on Claude: the lowest effort (EVOWIKI_DEEP_EFFORT overrides)
-
-
-def runtime_deep_providers(env: Mapping[str, str] = os.environ) -> dict[str, Provider]:
-    """Providers for the deep tier (`runtime.usage.runtime_deep_config`). The page writer thinks
-    on neither model (user ruling 2026-10-28: 「不要开思考，写页面全部开最低就够了吧」): Anthropic at
-    the lowest effort (DEEP_EFFORT; this model rejects thinking "disabled", low effort is the
-    off switch, `AnthropicProvider._effort_for_request`), DeepSeek on DEEPSEEK_NOTHINK, whose chat
-    requests send thinking "disabled" (`chat_thinking=False`). "deepseek" (thinking on) stays for
-    a harness pack that picks the good tier for a deep step (H10). Same skipping rules as
-    runtime_providers. ANTHROPIC_THINK is available for RSI forge coders that pin the improver
-    model on this gateway; page writing still uses its own no-thinking config."""
-    def deep_timeout(purpose: str) -> float:
-        return runtime_timeout(purpose, "good")
-
-    factories = {
-        "anthropic": lambda: AnthropicProvider(
-            client=_anthropic_client(env), effort=env.get("EVOWIKI_DEEP_EFFORT", DEEP_EFFORT),
-            timeout_for=deep_timeout, http_client_factory=_anthropic_http),
-        ANTHROPIC_THINK: lambda: AnthropicProvider(
-            client=_anthropic_client(env), effort=env.get("EVOWIKI_RUNTIME_THINK_EFFORT", "high"),
-            timeout_for=deep_timeout, http_client_factory=_anthropic_http),
-        "deepseek": lambda: DeepSeekProvider(
-            strict=deepseek_strict(env),
-            client=_deepseek_client(env), max_tokens=DEEP_DEEPSEEK_MAX_TOKENS, thinking=True,
-            timeout_for=deep_timeout, http_client_factory=_openai_http, effort_for=effort_for),
-        DEEPSEEK_NOTHINK: lambda: DeepSeekProvider(
-            strict=deepseek_strict(env),
-            client=_deepseek_client(env), max_tokens=DEEP_DEEPSEEK_MAX_TOKENS, thinking=False,
-            chat_thinking=False, timeout_for=deep_timeout, http_client_factory=_openai_http),
-    }
-    for name in PROVIDERS.keys() - {"anthropic", "deepseek"}:
-        factories[name] = lambda name=name: _compatible_provider(name, env, deep_timeout)
-    out: dict[str, Provider] = {}
-    for name, make in factories.items():
-        if not env.get(RUNTIME_ENV_KEYS[name]):
-            continue
-        if name in PROVIDERS and not configured(name, env):
-            continue
-        try:
-            out[name] = make()
-        except ImportError as exc:
-            log.warning("deep provider %s skipped: SDK not installed (%s)", name, exc)
     return out
 
 
@@ -268,7 +183,4 @@ def provider_config_problem(config: GatewayConfig, available: Collection[str]) -
            f"{config.generator.provider}:{config.generator.model}, verifier "
            f"{config.verifier.provider}:{config.verifier.model}). Set {keys} "
            "(and `uv sync --extra llm`)")
-    if not config.single_provider and "deepseek" in available:
-        msg += (", or set EVOWIKI_RUNTIME_PROVIDER=deepseek for the user-approved "
-                "single-provider dev mode (spec §8 downgrade)")
     return msg + "."

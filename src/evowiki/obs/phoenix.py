@@ -1,5 +1,5 @@
 """Deleting in Phoenix over its REST API (checked against arize-phoenix 20.26.1's
-schemas/openapi.json, 2026-10-29):
+schemas/openapi.json):
 
 - `DELETE /v1/traces/{trace_identifier}`: the identifier may be an OTel trace id (hex); every span
   of the trace goes. 204, or 404 when it is not there (already deleted, or never arrived).

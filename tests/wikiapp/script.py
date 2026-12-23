@@ -40,7 +40,9 @@ class Script:
         # purpose → fn(prompt) -> dict; the rule guard's judge (rule provenance contract, run by
         # every wired RSI round) answers no_conflict unless a test scripts it
         self._always: dict[str, object] = {
-            "teach.rule_conflict": lambda prompt: {"verdict": "no_conflict", "why": "不冲突"}}
+            "teach.rule_conflict": lambda prompt: {"verdict": "no_conflict", "why": "不冲突"},
+            # every new node is new, unless a test scripts a match
+            "goals.disambiguate": lambda prompt: {"decisions": []}}
         self.log = MemoryCallLog()
         self._last: dict[str, str] = {}                     # purpose → last queued reply
         self._raw: deque[object] = deque()                  # goals.intake replies as pushed
@@ -129,5 +131,5 @@ class Script:
 
     def pending(self) -> dict[str, int]:
         """Scripted outputs not consumed yet, per purpose. The scripted assistant's diagnosis items
-        (goal_script.PROBE, no model purpose since stage 3 T11) are asked only when a test answers."""
+        (goal_script.PROBE, no model purpose since) are asked only when a test answers."""
         return {k: len(q) for k, q in self._queues.items() if q and k != "goals.probe"}

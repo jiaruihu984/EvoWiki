@@ -7,7 +7,7 @@ import type { ActionOut, DiffLine, MadeOut } from "./bot/bot-schema";
 import type { ActionDraft, ActionItem, AssistantEvent, MessageIn } from "../assistant/types";
 
 /** asst.js replyFor: which flow a message starts (null = the demo's default answer). */
-export type DemoFlow = "split" | "path" | "review" | "merge" | "rule";
+type DemoFlow = "split" | "path" | "review" | "merge" | "rule";
 export function demoFlowOf(text: string): DemoFlow | null {
   if (/笼统|拆解|拆成|拆开/.test(text)) return "split";
   if (/路径|顺序/.test(text)) return "path";
@@ -31,7 +31,7 @@ const PATH_ORDER: readonly (keyof typeof T)[] = ["p1", "p2", "p3", "p5", "p6", "
 
 interface FlowSpec { tools: [string, string, string?][]; text: string; action?: ActionOut }
 
-const row = (o: Pick<ActionOut, "action_id" | "kind" | "scope" | "summary" | "why"> & Partial<ActionOut>, now: Date): ActionOut => ({ content_hash: "v1",
+const row = (o: Pick<ActionOut, "action_id" | "kind" | "scope" | "summary" | "why"> & Partial<ActionOut>, now: Date): ActionOut => ({ draft_hash: "v1", content_hash: "v1",
   level: "ask", status: "proposed", source: "assistant", content: {}, page_id: null, detail: "", created_at: now.toISOString(), decided_at: null,
   expires_at: null, can_undo: false, diff: [], confirm: true, cost_usd: null, made: [], revise: null, result: {}, section_id: null, ...o,
 });
@@ -64,7 +64,7 @@ function flow(f: DemoFlow, now: Date): FlowSpec {
           diff: [{ kind: "del", text: "页面「方差」" }, { kind: "del", text: "页面「协方差」" },
             { kind: "add", text: "新页面「方差和协方差」：先讲一个量有多分散，再讲两个量怎么一起变" }] }, now) };
     case "rule":
-      return { tools: [["read_rules", "read"]],
+      return { tools: [["read_memory", "read"]],
         text: "你已经有一条「先用具体例子解释新概念」，不过没说公式。我记一条新的：先给一个能算出结果的小例子，再讲公式。",
         action: row({ action_id: "act_asst_rule", kind: "rule", scope: "teaching_params", summary: "新增偏好「先给一个能算出结果的小例子，再讲公式」",
           why: "你在助手里说「以后都先给例子再讲公式」" }, now) };
@@ -78,7 +78,7 @@ function demoStatus(name: string, summary: string | undefined): string {
     case "read_path": return "正在查看学习路径";
     case "read_k": return "正在查看掌握情况";
     case "read_graph": return "正在查看知识图谱";
-    case "read_rules": return "正在查看讲解规则";
+    case "read_memory": return "正在查看记忆";
     default: return "正在处理…";
   }
 }
@@ -136,7 +136,7 @@ export function demoApprove(a: ActionOut, draft: ActionDraft | undefined, now: D
   return out;
 }
 
-// ---- 学点新的 → 开始: the big blocks talked over in the chat (app.js startBlocks / blocksReply / blocksAct, 2026-10-23) ----
+// ---- 学点新的 → 开始: the big blocks talked over in the chat (app.js startBlocks / blocksReply / blocksAct) ----
 
 /** A block of the draft as the fixture's ledger row keeps it (`from`: the demo topic's regions it carries; `level`: 基础 / 核心 / 进阶 / 拓展, "" when none). */
 interface DemoBlock { key: string; name: string; covers: string; level: string; from: string[]; target?: boolean }
@@ -161,7 +161,7 @@ const FIRST_REPLY: Record<string, { paras: string[]; tail: string[] }> = {
       "建议先从「硝化」「开缸」「过水」「喂多少」这四个点开始。",
       "你是想自己把虾养好，还是把它当成一种生物来研究？前一种会把操作排前面，后一种会多讲分类和生理。"] },
 };
-export function firstReply(topic: string, n: number): { paras: string[]; tail: string[] } {
+function firstReply(topic: string, n: number): { paras: string[]; tail: string[] } {
   return FIRST_REPLY[topic] ?? { paras: [`按你说的目标，为「${topic}」拆解学习路径，先安排 ${n} 个学习主题，再逐个细化为学习页面。`],
     tail: ["你是想先能用起来，还是想把原理弄懂？两种排法不一样。"] };
 }
@@ -170,7 +170,7 @@ export function firstReply(topic: string, n: number): { paras: string[]; tail: s
  * The goal of a message: 开始's (intent learn_goal) as it carries it; else a typed message read as `goal`, then 背景：… when
  * given (null: it does not say 我要学 / 想学).
  */
-export function demoGoalOf(body: MessageIn): { goal: string; background: string } | null {
+function demoGoalOf(body: MessageIn): { goal: string; background: string } | null {
   const [goal = "", ...rest] = (body.text ?? "").split("\n");
   const bg = rest.join("\n").replace(/^背景：/, "");
   // 开始's (learn_goal): the form's goal, its 背景 line in the text (the message carries his words)

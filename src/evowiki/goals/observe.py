@@ -1,8 +1,8 @@
-"""Evidence extraction (plan rev 3.1 §2 step 1, §8.B): an LLM reads the user's own words (a
+"""Evidence extraction (step 1): an LLM reads the user's own words (a
 self-description at intake) and reports observations; code keeps only those that cite a real cell
 on the fixed aspect list and quote the user's verbatim words. Numbers are never touched here: the K
 lane's deterministic update applies them. A question asked in chat is evidence through the
-assistant's own `record_evidence` tool (stage 3 T9), not through a separate call.
+assistant's own `record_evidence` tool, not through a separate call.
 
 The LLM is injected (`JsonLLM`): goals/ never imports the LLM layer (tests/goals/test_isolation)."""
 

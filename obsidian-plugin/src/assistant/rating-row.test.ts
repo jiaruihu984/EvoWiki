@@ -254,7 +254,7 @@ describe("the rating row (app.js rateRow)", () => {
   it("a resumed session shows each answer's stored rating (MessageOut.rating)", async () => {
     rig = cardRig();
     const g = rig;
-    const out: SessionOut = { gone_sources: [], session_id: "s9", page_id: "page_pca", messages: [
+    const out: SessionOut = { gone_sources: [], visuals: [], session_id: "s9", page_id: "page_pca", messages: [
       { message_id: "u1", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "一", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null }, { message_id: "a1", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "答一", rating: { message_id: "a1", value: "up", chips: [], note: "" }, sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [] },
       { message_id: "u2", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "二", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null }, { message_id: "a2", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "答二", rating: { message_id: "a2", value: "down", chips: ["太啰嗦"], note: "短一点" }, sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [] },
       { message_id: "u3", role: "user", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "三", sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [], rating: null }, { message_id: "a3", role: "assistant", card_at: null, stopped: false, intent: null, draft_id: null, asks: [], text: "答三", rating: null, sources: [], proposals: [], actions: [], selection: null, tools: [], attachments: [] },
@@ -274,7 +274,7 @@ describe("the rating row (app.js rateRow)", () => {
 });
 
 describe("rating contract", () => {
-  const cfg = () => ({ baseUrl: "http://127.0.0.1:8000", userId: "jerry" });
+  const cfg = () => ({ baseUrl: "http://127.0.0.1:8000", userId: "robin" });
   const sse: StreamTransport = { stream: () => Promise.resolve({ status: 200, text: "" }) };
   const json = (body: unknown): JsonTransport & { reqs: HttpRequest[] } => {
     const reqs: HttpRequest[] = [];

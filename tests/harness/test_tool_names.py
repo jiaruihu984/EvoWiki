@@ -4,7 +4,7 @@ equal to the tools and arguments the agents really build, with every optional to
 from unittest.mock import MagicMock
 
 from evowiki.assistant.tools import build_tools as assistant_tools
-from evowiki.assistant.tools.actions import build_action_tools
+from evowiki.assistant.tools.actions.registry import build_action_tools
 from evowiki.assistant.tools.check import AskCheckTool
 from evowiki.assistant.tools.evidence import RecordEvidenceTool
 from evowiki.assistant.tools.read_more import ReadDeps, build_read_tools
@@ -36,7 +36,7 @@ def _deep():
 
 
 def _assistant(monkeypatch):
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
     more = [*build_read_tools(ReadDeps(MagicMock(), MagicMock())),
             *build_action_tools(MagicMock()),
             RecordEvidenceTool(MagicMock(), MagicMock(), MagicMock()),
@@ -46,7 +46,7 @@ def _assistant(monkeypatch):
     built = assistant_tools(pages=MagicMock(), kview=MagicMock(), more=more,
                             sources=MagicMock(), sandbox=MagicMock(),
                             memory=MagicMock()).values()  # + materials, run_python, memory
-    # stage 3: the Skill / confirmation tools the turn adds (assistant.turn_skills)
+    # the Skill / confirmation tools the turn adds (assistant.turn_skills)
     s3 = inert_tools()
     return [*built, *s3]
 
@@ -55,7 +55,7 @@ def test_registry_matches_the_tools_the_agents_build(monkeypatch):
     # TOOLS still lists the Bot's old planner tools ("bot": suggest, no_action): harness/ is a
     # frozen dir and keys.py names them, but the Bot builds no tools any more
     assert {k: dict(v) for k, v in TOOLS.items() if k != "bot"} == {
-        # plan_page (stage 4) is not in the frozen registry (harness/ is read-only): an H2 key for
+        # plan_page is not in the frozen registry (harness/ is read-only): an H2 key for
         # it cannot be stored, and it has no H3 toggle (it is never off)
         "deep": {k: v for k, v in _names(_deep()).items() if k != "plan_page"},
         "assistant": _names(_assistant(monkeypatch)),

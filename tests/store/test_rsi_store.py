@@ -141,7 +141,7 @@ def test_memory_round_trip_and_upsert(store):
 
 
 def test_fit_patch_and_its_memory_round_trip(store):
-    """A track-A fit patch (A1) and its memory row (path "fit", direction 0, from/to None)."""
+    """A track-A fit patch and its memory row (path "fit", direction 0, from/to None)."""
     loc = Localization(track="A", failure="underconfident", target="infer_param", ref="fit",
                        signals=("o1", "o2"), reason="r")
     body = FitPatchOp(values={"slip": 0.2, "evidence_weight.self": 0.35},

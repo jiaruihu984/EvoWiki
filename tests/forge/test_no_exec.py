@@ -10,7 +10,7 @@ import pytest
 SRC = Path(__file__).resolve().parents[2] / "src" / "evowiki"
 FORGE = SRC / "forge"
 GUEST = FORGE / "sandbox" / "guest_runner.py"
-# Modules that must spawn processes (plan P3 T3/T4/T10): only the `subprocess` import is allowed
+# Modules that must spawn processes: only the `subprocess` import is allowed
 # there; every other banned name stays banned.
 BAD_CALLS = {"exec", "eval", "compile", "__import__", "execfile", "import_module"}
 BAD_ATTRS = {"import_module", "system", "popen", "spawnv", "spawnl", "startfile", "exec_module",
@@ -18,7 +18,7 @@ BAD_ATTRS = {"import_module", "system", "popen", "spawnv", "spawnl", "startfile"
 BAD_MODULES = {"runpy", "subprocess", "ctypes", "multiprocessing", "code", "codeop", "pty",
                "importlib.util", "importlib.machinery", "importlib.import_module", "tests",
                "win32process", "win32job"}
-# Modules that must spawn processes (plan P3 T3/T4/T10), each with exactly the hits it may have.
+# Modules that must spawn processes, each with exactly the hits it may have.
 SPAWN_ALLOWED = {
     "forge/sandbox/jobs.py": {"imports subprocess", "imports win32process", "imports win32job"},
     "forge/patch/git.py": {"imports subprocess"},

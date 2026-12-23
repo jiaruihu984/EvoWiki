@@ -20,7 +20,7 @@ from dbos import DBOS
 from evowiki.agent import dbos_app
 from evowiki.assistant import turn_runs
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import TurnDeps
+from evowiki.assistant.loop.context import TurnDeps
 from evowiki.assistant.pg_store import PgSessionStore
 from evowiki.assistant.service import AssistantService
 from evowiki.assistant.turn_runs import STREAM_KEY, DbosTurnRuns

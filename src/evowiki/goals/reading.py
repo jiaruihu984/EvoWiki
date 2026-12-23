@@ -1,20 +1,20 @@
-"""Reading mode (读懂这一篇, spec the product specification §2):
+"""Reading mode (读懂这一篇):
 a goal to understand one material reads it unit by unit. A unit is cut by content (a chapter, a
 section, a step of the argument, an experiment; short neighbours merged, a long section split by
-paragraphs, §2.2) and located in the material by section + paragraph range + the first words of
+paragraphs) and located in the material by section + paragraph range + the first words of
 its first paragraph; pages only locate and cite (one unit may span pages, one page may hold
 several units). A unit is NOT a knowledge node: it never enters ConceptName, GraphSaved, K or a
-goal map; the points it teaches / uses are ordinary nodes (§2.3).
+goal map; the points it teaches / uses are ordinary nodes.
 
 Stored as a whole snapshot (`wikiapp.events.ReadingSaved`, Q1) so reading progress changes in
-the same commit as the page it starts. Ids, order and locations are stable (§2.1): a unit id is
+the same commit as the page it starts. Ids, order and locations are stable: a unit id is
 made once (`new_unit_id`) and never changed or reused (a merge keeps the first unit's id); order
 changes only by a merge of two adjacent units nobody started; a started unit (`page_id`) is frozen
 (no merge, no skip, no new spans). When a section's text changes (re-OCR) `reanchor` finds each
 split span again by its anchor, else reads the whole section and marks the span `uncertain`
 (「原文位置可能不准」) — never a quiet move.
 
-Code checks only the structure (`check_units`, §2.2); how to cut is the model's (S1's understand
+Code checks only the structure (`check_units`); how to cut is the model's (S1's understand
 mode, goals/blocks.py). Paragraphs come from `sources.labels.paragraphs` (one split for planning,
 excerpt cutting and re-anchoring); the helpers here take its `Para`s, so goals/ stays free of the
 sources layer. Pure: no IO, no LLM."""
@@ -28,7 +28,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 if TYPE_CHECKING:
     from evowiki.goals.intake import TocSection
 
-ANCHOR_CHARS = 15       # the anchor: the first words of a span's first paragraph (§2.1)
+ANCHOR_CHARS = 15       # the anchor: the first words of a span's first paragraph
 
 
 class _M(BaseModel):
@@ -73,7 +73,7 @@ class ReadingUnit(_M):
     """One unit to read (one page of guided reading, Q4). `unit_id` made once, never changed or
     reused; `order` from 1, in the material's order (only for sorting: identity is the id);
     `title` / `about`: the model's short title and one line of what it is about (never built from
-    section numbers). Filled when the unit is entered (the 「看这一段」 call, §3.5), empty from the
+    section numbers). Filled when the unit is entered (the 「看这一段」 call), empty from the
     initial plan: `analyzed`, `teaches` (the points this unit explains: shared-graph concept ids),
     `uses` (the prerequisites it uses without explaining them), `focus` (what the page should
     explain closely). `page_id`: its reading page, once started (its location is frozen from
@@ -99,7 +99,7 @@ class _Units(_M):
 
 
 class ReadingPlan(_Units):
-    """S1's initial plan of a 读懂 goal (`BlocksResult.reading`, §3.2): the units (structure only,
+    """S1's initial plan of a 读懂 goal (`BlocksResult.reading`): the units (structure only,
     fresh ids) and `left_out` (section ids not read — references, acknowledgements; display only),
     for the one material `source_id` titled `title`. The draft card shows it; confirming makes it
     a `Reading`."""
@@ -110,7 +110,7 @@ class ReadingPlan(_Units):
 
 
 class Reading(_Units):
-    """The reading of goal `map_id` over the one material `source_id` (titled `title`), §2.1."""
+    """The reading of goal `map_id` over the one material `source_id` (titled `title`), ."""
 
     reading_id: str
     map_id: str
@@ -125,7 +125,7 @@ RefusedReason = Literal["unknown_unit", "same_unit", "not_adjacent", "started", 
 
 
 class ReadingRefused(ValueError):
-    """A stability op that cannot be done (§2.1); nothing changed. `reason`: unknown_unit,
+    """A stability op that cannot be done; nothing changed. `reason`: unknown_unit,
     same_unit, not_adjacent, started (the unit has a page: its location is frozen), skipped (a
     skipped unit is not merged: restore it first), not_skipped (unskip of a unit read),
     not_analyzed (a page or a use before the unit's 「看这一段」: wikiapp/reading.py)."""
@@ -165,7 +165,7 @@ def span_of(paras: Sequence[Para], section_id: str, para_from: int | None = None
             para_to: int | None = None) -> UnitSpan:
     """The span over paragraphs `para_from`–`para_to` of a section (`paras`: its paragraphs;
     both None: the whole section), with its anchor and pages computed from the paragraphs —
-    never written by the model (§3.2). Range errors are `check_units`' to report first;
+    never written by the model. Range errors are `check_units`' to report first;
     an index outside `paras` here is an IndexError."""
     if (para_from is None) != (para_to is None):
         raise ValueError("a span has both paragraph bounds or neither")
@@ -183,7 +183,7 @@ def span_of(paras: Sequence[Para], section_id: str, para_from: int | None = None
                     page_from=starts[0] if starts else None, page_to=ends[-1] if ends else None)
 
 
-# --- structure check (§2.2) --------------------------------------------------------------------
+# --- structure check --------------------------------------------------------------------
 
 _END = 1 << 30          # a whole section's last paragraph, for ordering
 
@@ -194,7 +194,7 @@ def _name(u: ReadingUnit) -> str:
 
 def check_units(units: Sequence[ReadingUnit], sections: "Sequence[TocSection]",
                 paragraph_counts: Mapping[str, int]) -> list[str]:
-    """The problems of a unit structure (empty: usable), worded for the model's retry (§2.2):
+    """The problems of a unit structure (empty: usable), worded for the model's retry:
     every section is in the material's toc (`sections`, in reading order) and every paragraph
     index within its section (`paragraph_counts`: section id → paragraphs; a section without a
     count can only be read whole); units in the material's order, `order` 1, 2, 3 …; a unit's
@@ -278,7 +278,7 @@ def _contiguous(i: int, last: int, j: int, first: int, sections: "Sequence[TocSe
     return ends and first == 0 and all(s.id in heading_only for s in sections[i + 1:j])
 
 
-# --- stability ops (§2.1, §3.3) ----------------------------------------------------------------
+# --- stability ops ----------------------------------------------------------------
 
 def _at(units: Sequence[ReadingUnit], unit_id: str) -> int:
     i = next((k for k, u in enumerate(units) if u.unit_id == unit_id), None)
@@ -307,9 +307,9 @@ def _once(*parts: Sequence[str]) -> tuple[str, ...]:
 
 
 def merge_units[R: _Units](reading: R, first_id: str, second_id: str, *, title: str = "") -> R:
-    """Units `first_id` and the one right after it (`second_id`) as one unit (§2.1, §3.3): the
+    """Units `first_id` and the one right after it (`second_id`) as one unit: the
     first's id stays, the second's is gone for good; spans in order (a section's neighbouring
-    ranges joined); `title` or both titles joined by 、, the abouts by ；; what the 「看这一段」
+    ranges joined); `title` or both titles joined by 、, the abouts by；; what the 「看这一段」
     call found is kept when both were analyzed; else the merged unit is not analyzed and keeps
     none of it (its 「看这一段」 reads the whole merged text again; the links its old teaches had
     go at that commit: wikiapp.reading.teaches_links). The units after it move up one.

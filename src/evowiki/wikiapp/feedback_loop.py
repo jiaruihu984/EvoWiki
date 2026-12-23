@@ -1,4 +1,4 @@
-"""Page feedback that is understood and answered at once (Obsidian flow design §4.2, B1).
+"""Page feedback that is understood and answered at once.
 
 POST /wiki/pages/{id}/feedback:
 0. the `page_feedback` signal + usage 「整页反馈」 are recorded first (always kept);
@@ -15,7 +15,7 @@ POST /wiki/pages/{id}/feedback:
    (validated by the understanding call, render-checked here, stored as an `evoui` asset and carried
    in the new section as a ```evoui fence); the record gets a `FeedbackMark`, and a
    `feedback_applied` event keeps the record from before steps 2–3 for undo;
-4. No RSI round runs for this one feedback (that retired with RSI-B on 2026-10-29): its signal
+4. No RSI round runs for this one feedback (that retired with RSI-B on): its signal
    counts toward the user's next RSI round like any other (`rsi` still says whether it was asked).
 
 Steps 2–3 go into ONE commit. When it conflicts (a background curate committed between the load
@@ -50,7 +50,6 @@ from evowiki.deep.contracts import (
     LibraryComponent,
     RenderCheck,
     RenderChecker,
-    embed_block,
 )
 from evowiki.deep.evoui import asset_fence, block_json
 from evowiki.deep.evoui.contracts import EvoUIBlock
@@ -83,7 +82,7 @@ from evowiki.wikiapp.kchange import (
 )
 from evowiki.wikiapp.kwrite import Ids, apply_in_memory, concept_name
 from evowiki.wikiapp.organize import PageChanged
-from evowiki.wikiapp.refine_apply import asset_src
+from evowiki.wikiapp.page import writable_page
 from evowiki.wikiapp.repo import Commit, Repo, Snapshot, WikiConflict
 from evowiki.wikiapp.sectionlog import partial_write
 from evowiki.wikiapp.state import apply_event
@@ -140,7 +139,7 @@ class PageFeedbackOut(BaseModel):
     missing: list[FeedbackMissingOut] = []           # marked 「不会」
     unfolded: list[str] = []                         # sections the K change unfolded
     # queued: the feedback counts toward the user's next RSI round (the harness loop, due by
-    # signal count; the round right after the feedback retired with RSI-B on 2026-10-29)
+    # signal count; the round right after the feedback retired with RSI-B on)
     rsi: RsiStatus = "not_requested"
     llm_calls: int = 0
 
@@ -242,8 +241,7 @@ def _patch(rec: PageRecord, reading: FeedbackReading, placed: Placed | None, *,
                          kind=placed.kind)
         assets.append(StoredAsset(user_id=user_id, meta=meta, html=placed.content,
                                   job_id=f"feedback:{fid}", created_at=now))
-        shown = (asset_fence(asset_id) if placed.kind == "evoui"
-                 else embed_block(meta, asset_src(asset_id)))
+        shown = asset_fence(asset_id)
         taught = [s.id for s in secs if s.role is not SectionRole.CHECK]
         after = plan.component_after if plan.component_after in by_id else (
             taught[0] if taught else None)
@@ -286,6 +284,7 @@ def page_feedback_loop(repo: Repo, gw: CountingGateway | None, user_id: str, pag
     `assets`: where a placed component's asset is written (None → components are not placed);
     `checker`: render-checks a configurable component with its config, or the EvoUI block (None →
     only fixed-content components can be placed)."""
+    writable_page(repo.load(user_id), page_id)
     signal_id = page_feedback_flow(repo, user_id, page_id, body, now=now,
                                    new_id=new_id).signal_id
     calls0 = gw.calls if gw is not None else 0
@@ -317,6 +316,7 @@ def _read_and_apply(repo: Repo, gw: CountingGateway, user_id: str, page_id: str,
     commit is retried once without a model call (module doc). PageChanged / WikiConflict when the
     page moved under the reading (the caller reads again)."""
     snap = repo.load(user_id)
+    writable_page(snap, page_id)
     try:
         ctx = context(snap, page_id, now, component_lines(library.values()),
                       component_schemas(library.values()))
@@ -401,7 +401,7 @@ def _apply(snap: Snapshot, first: "_Applied | None", gw: CountingGateway, readin
     the page no longer has are skipped (`_patch`), and the K-change pass follows
     `kchange.k_change_again`: recomputed when the first one made no model call, re-applied with
     the first attempt's K events when it made one and nothing it read changed, else WikiConflict."""
-    original = snap.state.pages[page_id]
+    original = writable_page(snap, page_id)
 
     # 2. K: 「不会」 on the missing concepts, then the K-change pass on this page
     missing_out: list[FeedbackMissingOut] = []
@@ -486,10 +486,15 @@ def undo_feedback(repo: Repo, user_id: str, page_id: str, feedback_id: str, *, n
         raise LookupError(f"没有这条反馈改动：{feedback_id}")
     if feedback_id in snap.state.feedbacks_undone:
         raise WikiConflict("这条反馈的改动已经撤回了", code="already_undone")
-    cur = snap.state.pages[page_id]
+    cur = writable_page(snap, page_id)
     if _content(cur) != _content(fb.after):
         raise WikiConflict("这一页在这条反馈之后又改过，不能直接撤回")
-    restored = fb.before.model_copy(update={"done": cur.done, "checks": cur.checks})
+    before = fb.before.page
+    assert before is not None and cur.page is not None
+    page = cur.page.model_copy(update={
+        "outline": before.outline, "texts": before.texts,
+        "states": states_for(before.outline, {**before.states, **cur.page.states})})
+    restored = cur.model_copy(update={"page": page, "feedback": fb.before.feedback})
     repo.commit(snap, Commit(wiki=[
         WikiEvent(event_id=new_id("wev"), ts=now, body=PageSaved(record=restored,
                                                                  action=UNDO_ACTION)),

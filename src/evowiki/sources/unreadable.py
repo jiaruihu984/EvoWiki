@@ -14,7 +14,7 @@ Unicode map, the share of the page covered by images) and records every signal t
 - Contract: hinted pages (wants_ocr but read_by="text") go to the LOCAL reader only, never to
   Claude and never into a vision quote; their cost is local GPU time only.
 
-v2 (phase 2): phase 1's eval found recall 0.62; the misses were garbled text layers with
+v2: 's eval found recall 0.62; the misses were garbled text layers with
 enough characters, which the old "share of garble characters > 30%" rule never reached.
 When in doubt we flag the page: sending a readable page to OCR costs a little, missing an
 unreadable one loses content.
@@ -31,13 +31,13 @@ from pathlib import Path
 from evowiki.sources.models import ReadBy
 from evowiki.sources.parsed import PageText
 
-# -- phase 1 values (kept) --
+# -- values (kept) --
 MIN_CHARS_PER_PAGE = 40          # fewer non-space chars than this: "no text layer" ...
 SHORT_PAGE_CHARS = 10            # ... unless the page has no picture and at least this many: a
 #                                  short slide ("Practice"), all of it read
 MAX_GARBLE_RATIO = 0.3           # share of U+FFFD / private-use / control / stray combining chars
 MAX_FRAGMENT_RATIO = 0.7         # share of whitespace tokens that are 1-char or "(cid:N)" fragments
-# Phase 1 flagged fragments > 0.7 on their own; v2 makes that a weak signal. A page that is
+# The first version flagged fragments > 0.7 on their own; v2 makes that a weak signal. A page that is
 # (almost) nothing but fragments still goes on its own, as "sparse".
 ALL_FRAGMENTS_RATIO = 0.9
 
@@ -161,9 +161,14 @@ def _formula_or_table(text: str, chars: int) -> bool:
     return sum(1 for s in lines if _short_symbol_line(s)) / len(lines) >= SHORT_LINE_RATIO
 
 
+def clean_latex_text(text: str) -> str:
+    return re.sub(r"[\uf8ee-\uf8fb\x12-\x15]", "", text)
+
+
 def _signals(text: str, fonts_without_tounicode: bool, image_area: float
              ) -> tuple[tuple[str, ...], str | None]:
     """(signals that fired, reason if the page is unreadable else None)."""
+    text = clean_latex_text(text)
     chars = sum(1 for ch in text if not ch.isspace())
     strong: list[str] = []
     weak: list[str] = []
@@ -179,8 +184,13 @@ def _signals(text: str, fonts_without_tounicode: bool, image_area: float
                        if unicodedata.category(ch) == "Cc" and ch not in _WS_CONTROLS)
         if controls / chars >= CONTROL_RATIO:
             strong.append("control_chars")
-        if _garble_ratio(text) > MAX_GARBLE_RATIO:          # phase 1 rule: combining marks etc.
+        if _garble_ratio(text) > MAX_GARBLE_RATIO:          # rule: combining marks etc.
             strong.append("garbled_chars")
+        if chars > 300 and sum(ch.isalpha() for ch in text) >= chars * 0.55 and _garble_ratio(text) < 0.1:
+            for signal in ("private_use", "control_chars"):
+                if signal in strong:
+                    strong.remove(signal)
+                    hints.append(signal)
         if fonts_without_tounicode:
             # A hint, not a strong signal: as "any unmapped character sends the page" it
             # flagged many born-digital pages (math symbol fonts) in the phase-2 eval.
@@ -213,6 +223,7 @@ def _signals(text: str, fonts_without_tounicode: bool, image_area: float
 def judge_page(page: PageText, fonts_without_tounicode: bool, image_area: float) -> PageText:
     """Return the page with read_by / reason / signals set from its text and the two PDF
     facts. Signals are recomputed from scratch, so judging twice gives the same page."""
+    page = dataclasses.replace(page, text=clean_latex_text(page.text))
     signals, reason = _signals(page.text, fonts_without_tounicode, image_area)
     read_by: ReadBy = "text" if reason is None else "none"
     return dataclasses.replace(page, read_by=read_by, reason=reason, signals=signals)

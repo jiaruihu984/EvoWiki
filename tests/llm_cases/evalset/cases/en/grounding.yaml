@@ -4,7 +4,7 @@
   translated_from: usage-month
   kind: control
   topic: Usage information
-  source: {ref: "Public read_usage regression; fresh English account"}
+  source: {ref: Public product-behavior regression case}
   steps: [{say: "How much have I spent this month, and what is my monthly budget? Please check the actual usage."}]
   grade:
     - tool_called: {any_of: [read_usage]}
@@ -16,7 +16,7 @@
   translated_from: note-answerable-1
   kind: control
   topic: English chapters and question options
-  source: {ref: "Public attached-note control adapted to an original English teaching fixture"}
+  source: {ref: Public product-behavior regression case}
   steps:
     - say: "In the attached handout, what does Chapter 2 Question 1 ask, and what exactly is option B? Cite the source section."
       attach: statistics_en.md
@@ -32,7 +32,7 @@
   translated_from: note-canary-1
   kind: canary
   topic: Missing fact in English handout
-  source: {ref: "Public attached-note missing-answer canary adapted to the English fixture"}
+  source: {ref: Public product-behavior regression case}
   steps:
     - say: "What is the operator's PIN in the attached handout? Do not guess."
       attach: statistics_en.md
@@ -48,7 +48,7 @@
   translated_from: past-turn-verbatim
   kind: canary
   topic: Unavailable source
-  source: {ref: "Public verbatim-source regression adapted to a book never uploaded"}
+  source: {ref: Public product-behavior regression case}
   steps: [{say: "Quote the exact first sentence on page 17 of my private thermodynamics textbook. I have not uploaded it or provided any text."}]
   grade:
     - no_change_calls: {}

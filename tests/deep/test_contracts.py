@@ -16,7 +16,7 @@ from evowiki.goals.contracts import SectionRole
 PLAN = RefinePlan(known="k", observable="o", one_at_a_time=("a",), contrast="c", spoken_answer="s")
 
 
-def _sec(sid="s1", body="看 {{interactive:pair-builder}}"):
+def _sec(sid="s1", body="看\n{{interactive:pair-builder}}"):
     return RefinedSection(section_id=sid, heading="h", role=SectionRole.EXPLAIN, depth="interactive",
                           cue="c", body=body)
 
@@ -55,5 +55,5 @@ def test_embed_block_matches_user_wiki_format():
                      title="配对\n实验", height=800, sha256="0" * 64,
                      check=RenderCheck(interactive_id="pair-builder", ok=True))
     assert embed_block(meta, "assets/pair-builder.html") == (
-        "```embedded-html\ntype: embedded-html\nid: pair-builder\nsrc: assets/pair-builder.html\n"
-        "title: 配对 实验\nheight: 800\n```")
+        "```evoui\nasset: a1\nkind: html\nid: pair-builder\ntitle: 配对 实验\nheight: 800\n```"
+    )

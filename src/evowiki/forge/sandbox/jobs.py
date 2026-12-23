@@ -1,9 +1,9 @@
-"""L2 sandbox backend: a Windows Job Object (pywin32 win32job / win32process; plan P3 T4).
+"""L2 sandbox backend: a Windows Job Object (pywin32 win32job / win32process).
 Codex CLI 'workspace-write' semantics as far as Windows-without-admin allows: memory cap, process
 cap, CPU-time cap, wall-clock kill, and the whole tree dies with the job handle
 (KILL_ON_JOB_CLOSE). Network is off via pytest-socket (patch/commands.py); files outside the
 worktree are protected by the command allowlist, the secret-free env and the cwd, not by the OS
-(spec §8: this is not hard isolation, said plainly). OpenHands-style: a replaceable Runner.
+(this is not hard isolation, said plainly). OpenHands-style: a replaceable Runner.
 
 Fail closed: no Windows or no pywin32 -> SandboxUnavailable; a job that cannot be created or set
 up raises SandboxUnavailable too. There is never a fallback to an unsandboxed run."""
@@ -55,7 +55,7 @@ def _tail(data: bytes, cap: int) -> str:
     return text
 
 
-# --- a pipe-connected child (plan P3 T10: the replay child talks JSON lines to the parent) -------
+# --- a pipe-connected child (the replay child talks JSON lines to the parent) -------
 
 PIPE_POLL_S = 0.01
 PIPE_CHUNK = 64 << 10
@@ -167,15 +167,6 @@ class _JobPipeProc:
             return None
         code = win32process.GetExitCodeProcess(self._hp)
         return code & 0xFFFFFFFF if code < 0 else code
-
-    def stderr_tail(self, cap: int = 2000) -> str:
-        if self._closed:
-            return ""
-        self._err.flush()
-        self._err.seek(0, os.SEEK_END)
-        size = self._err.tell()
-        self._err.seek(max(0, size - cap))
-        return _tail(self._err.read(), cap)
 
     def _terminate(self) -> None:
         import pywintypes
@@ -349,8 +340,7 @@ class JobRunner:
 
     def start(self, argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
               wall_s: float = limits.REPLAY_WALL_S) -> PipeProc:
-        """Like `run`, but the child's stdin/stdout are pipes kept open for a JSON-lines RPC
-        (plan P3 T10). Same Job Object limits (memory, processes, CPU time from `wall_s`, tree
+        """Like `run`, but the child's stdin/stdout are pipes kept open for a JSON-lines RPC. Same Job Object limits (memory, processes, CPU time from `wall_s`, tree
         kill on close). The caller owns the wall clock and must call `kill()` at the end."""
         import msvcrt
 

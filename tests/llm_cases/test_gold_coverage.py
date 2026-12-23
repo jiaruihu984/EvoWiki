@@ -3,7 +3,7 @@ tests/llm_cases/live/test_live_gold_coverage.py). Offline: hand-made decompositi
 no LLM. Checks the fixtures follow their documented rule (core recomputed from the stored source
 edges), carry source / license / attribution, and that the scorer matches by alias, honours
 excludes, and ranks a decomposition without 概率论 lower with probability listed as missing. The two
-parts are judged apart (user ruling 2026-10-11): the goal's own core topics (`core_score`, over the
+parts are judged apart: the goal's own core topics (`core_score`, over the
 anchors) and its prerequisites (`prereq_score`), each with its floor; a math-only decomposition
 fails the core floor and a core-only one the prereq floor."""
 
@@ -47,7 +47,7 @@ REGIONS_ONLY_ML = ["线性代数", "微积分", "概率论", "机器学习"]
 # Its two halves: the math regions with their points, and the goal's own ML part.
 MATH_ONLY_ML = REFERENCE_ML[:3] + REFERENCE_ML[7:22]     # 线性代数 微积分 概率论 + 向量 … 最大似然估计
 CORE_ONLY_ML = [n for n in REFERENCE_ML if n not in MATH_ONLY_ML]
-# Live run 2 (intake@v7, the product specification):
+# Live run 2 (intake@v7):
 # regions and members as named. The math is there; the ML core topics and calculus are not.
 LIVE2_ML = ["线性代数（机器学习用到的部分）", "向量和点积", "矩阵和矩阵乘法", "矩阵转置、逆、行列式",
             "概率论（机器学习用到的部分）", "随机变量和概率分布", "条件概率和贝叶斯公式", "期望和方差",

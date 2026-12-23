@@ -1,5 +1,5 @@
 """The page flow of `goals.page_update` (was goals.patch) (feedback 「这部分我懂」, K changed, page opened), verified by call
-counts. Since 2026-10-28 (skill design A7 item 5) it makes no model call at all: a conflict is
+counts. (skill design A7 item 5) it makes no model call at all: a conflict is
 recorded on the page and the sections that can fix it (`to_write`) are handed to the page writer
 (`wikiapp.stale.patch_pending`); the outline and texts stay as they are until the writer writes."""
 
@@ -68,7 +68,7 @@ def test_k_up_folds_and_hands_nothing_to_the_writer(built):   # 「某段不再�
 
 
 def test_a_weak_line_is_recorded_and_nothing_is_rewritten(built):
-    """A wrong answer never rewrites what he reads without his word (user rulings 2026-11-04)."""
+    """A wrong answer never rewrites what he reads without his word."""
     spec, k, page = built
     k.set("z_score.notation", Band.SHAKY)
     r = after_k_change(spec, page, k)
@@ -95,7 +95,7 @@ def test_an_assumed_cell_lost_is_the_banners(built):
 
 
 def test_a_pinned_line_is_never_handed_over(built):
-    """Carried ruling 1: a pinned line holding a now-shaky cell is an "uncovered" conflict; the
+    """a pinned line holding a now-shaky cell is an "uncovered" conflict; the
     pinned section stays as it is and the reminder is a reorganize's (the banner)."""
     spec, k, page = built
     page = page.model_copy(update={"states": set_pinned(page.outline, page.states, "s1")})
@@ -120,7 +120,7 @@ def test_weak_cell_only_in_an_organizer_hands_that_section_over(built):
 
 
 def test_section_just_deepened_is_not_auto_folded_by_the_skip_pass(built):
-    """Final review 2: after 「再讲深一点」 the caller's after_k_change(skip=sid) leaves the
+    """after 「再讲深一点」 the caller's after_k_change(skip=sid) leaves the
     section's fold state alone; a later pass without skip folds it normally."""
     spec, k, page = built
     deepened = page.model_copy(update={"outline": feedback_outline(page, "s1", "deeper")})
@@ -192,15 +192,15 @@ def test_the_writers_instruction_carries_the_conflicts(built):
     assert r.page.unresolved_conflicts[0] in text and "只改写这次范围内的段" in text
 
 
-def test_unresolved_cleared_when_no_conflicts_remain_but_kept_under_skip(built):
+def test_unresolved_cleared_when_no_conflicts_remain_also_under_skip(built):
     spec, k, page = built
     k.set("z_score.notation", Band.SHAKY)
     stuck = after_k_change(spec, page, k).page
     assert stuck.unresolved_conflicts
     k.set("z_score.notation", Band.KNOWN)                 # K moved back: nothing left to fix
-    kept = after_k_change(spec, stuck, k, skip="s3")
-    assert kept.page.unresolved_conflicts == stuck.unresolved_conflicts and kept.banner
-    assert stuck.conflicts and kept.page.conflicts == stuck.conflicts
+    assert stuck.conflicts
+    skipped = after_k_change(spec, stuck, k, skip="s3").page   # the full check runs whatever is skipped
+    assert skipped.unresolved_conflicts == () and skipped.conflicts == ()
     cleared = open_page(spec, stuck, k)
     assert cleared.to_write == () and cleared.page.unresolved_conflicts == ()
     assert cleared.page.conflicts == ()

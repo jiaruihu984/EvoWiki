@@ -2,8 +2,8 @@
  * A wiki note's written copy, and what the user changed against it, as a short summary (the `note_edit` signal's text;
  * note/hand-edit.ts sends it with the edit). Pure: the caller reads the note and the written copy.
  *
- * R4.1 / Q8 (revised): the diff is made against the body the plugin last wrote into the note (`Written`: kept in the
- * vault under .evowiki/written/, see written.ts, and named by the note's own evowiki_hash), so every difference is the
+ * / Q8 (revised): the diff is made against the body the plugin last wrote into the note (`Written`: kept in the
+ * vault under.evowiki/written/, see written.ts, and named by the note's own evowiki_hash), so every difference is the
  * user's even after the page changed on the server. A note written before that copy existed falls back to rendering
  * the current page, used only when that render has exactly the stored hash (writtenFallback).
  */
@@ -13,12 +13,20 @@ import { renderWikiBody, wikiBodyLayout, wikiHash, type WikiBodyLayout } from ".
 import type { WikiNoteInput, WikiNoteSection } from "./types";
 
 /** A section as it was written: what its note lines came from (note/hand-edit.ts reads an edit back with this). */
-export type WrittenSource = Pick<WikiNoteSection, "role" | "heading" | "cue" | "body" | "folded" | "noteBody" | "fingerprint">;
+type WrittenSource = Pick<WikiNoteSection, "role" | "heading" | "cue" | "body" | "folded" | "noteBody" | "fingerprint">;
 export interface WrittenSection { id: string; label: string; from: number; to: number; artifactId?: string; src: WrittenSource }
 /** Where each section sits in a written body, with the section's name as it was when written (sectionLabel). */
-export interface WrittenLayout { sections: WrittenSection[] }
+interface WrittenLayout { sections: WrittenSection[] }
 /** The generated body the plugin wrote into a page's note: its page, its hash (the note's evowiki_hash), its layout. */
-export interface Written { pageId: string; hash: string; body: string; layout: WrittenLayout }
+export interface Written {
+  pageId: string; hash: string; body: string; layout: WrittenLayout;
+  /** True when captured from an in-flight streaming draft (`status === "writing"`). */
+  draft?: boolean;
+  /** Optional account identity; when set, snapshot upgrades and reads stay within the same account. */
+  accountId?: string;
+  /** Optional output generation id; when set, snapshot upgrades stay within the same generation. */
+  generation?: string;
+}
 
 /** The Written for `input`: renderWikiBody, its hash and its layout with each section's name resolved now. */
 export function writtenFrom(input: WikiNoteInput): Written {
@@ -26,6 +34,9 @@ export function writtenFrom(input: WikiNoteInput): Written {
   const l: WikiBodyLayout = wikiBodyLayout(input);
   return {
     pageId: input.pageId, hash: wikiHash(input.pageId, body), body,
+    ...(input.status === "writing" ? { draft: true } : {}),
+    ...(input.accountId !== undefined ? { accountId: input.accountId } : {}),
+    ...(input.generation !== undefined ? { generation: input.generation } : {}),
     layout: { sections: l.sections.map((x, k) => {
       const sec = input.sections[k]!;
       const src: WrittenSource = { role: sec.role, heading: sec.heading, cue: sec.cue, body: sec.body, folded: sec.folded, ...(sec.noteBody ? { noteBody: sec.noteBody } : {}), ...(sec.fingerprint ? { fingerprint: sec.fingerprint } : {}) };
@@ -41,14 +52,14 @@ export function writtenFallback(input: WikiNoteInput, hash: string): Written | n
 }
 
 /** HandEditIn.summary's limit (schema MAX_NOTE_SUMMARY). */
-export const MAX_SUMMARY = 2000;
+const MAX_SUMMARY = 2000;
 /** Each listed line is cut to this many characters. */
 export const MAX_LINE = 200;
 /** Either side longer than this: no line-by-line diff. */
 export const MAX_DIFF_LINES = 3000;
 
 /**
- * R3.2: a section's name, the same as 「哪一部分」 in the feedback dialog (organizer / line / recap / check have no `##`
+ * a section's name, the same as 「哪一部分」 in the feedback dialog (organizer / line / recap / check have no `##`
  * heading of their own; a folded one says so).
  */
 export function sectionLabel(x: Pick<WikiNoteSection, "role" | "heading" | "cue" | "folded">): string {

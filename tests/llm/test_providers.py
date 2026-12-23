@@ -4,22 +4,12 @@ from types import SimpleNamespace
 import pytest
 
 from evowiki.llm.models import (
-    TEMPERATURE_PARAM,
-    THINKING_PARAM,
-    GatewayConfig,
     LLMRequest,
-    ModelRef,
 )
-from evowiki.llm.providers import (
-    AnthropicProvider,
-    DeepSeekProvider,
-    ProviderEmptyOutputError,
-    ProviderRefusalError,
-    deepseek_max_tokens,
-    missing_env_vars,
-    providers_from_env,
-    strict_schema,
-)
+from evowiki.llm.providers.anthropic import AnthropicProvider
+from evowiki.llm.providers.base import ProviderEmptyOutputError, ProviderRefusalError
+from evowiki.llm.providers.deepseek import DeepSeekProvider
+from evowiki.llm.providers.openai_family import deepseek_max_tokens, strict_schema
 
 REQ = LLMRequest(purpose="p", prompt_version="v1", subject="s", system="SYS", prompt="PROMPT")
 SCHEMA = {"type": "object", "properties": {"value": {"type": "integer", "default": 3},
@@ -159,24 +149,6 @@ def test_deepseek_empty_output_raises():
         DeepSeekProvider(client=_deepseek_stub("", {})).complete("deepseek-v4-pro", REQ, SCHEMA)
 
 
-def test_providers_from_env_only_builds_configured(monkeypatch):
-    built = []
-    monkeypatch.setattr("evowiki.llm.providers.AnthropicProvider",
-                        lambda: built.append("anthropic") or "A")
-    monkeypatch.setattr("evowiki.llm.providers.DeepSeekProvider",
-                        lambda: built.append("deepseek") or "D")
-    assert providers_from_env({"ANTHROPIC_API_KEY": "x", "DEEPSEEK_API_KEY": ""}) == {
-        "anthropic": "A"}
-    assert built == ["anthropic"]
-
-
-def test_missing_env_vars_reports_names_only():
-    cfg = GatewayConfig(generator=ModelRef(provider="anthropic", model="claude-opus-5-5"),
-                        verifier=ModelRef(provider="deepseek", model="deepseek-v4-pro"))
-    assert missing_env_vars(cfg, {}) == ["ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY"]
-    assert missing_env_vars(cfg, {"DEEPSEEK_API_KEY": "k"}) == ["ANTHROPIC_API_KEY"]
-
-
 @pytest.mark.skipif(not os.environ.get("ANTHROPIC_API_KEY"), reason="live: needs ANTHROPIC_API_KEY")
 def test_live_anthropic_smoke():
     resp = AnthropicProvider().complete(
@@ -273,20 +245,6 @@ def test_deepseek_thinking_switch_goes_in_extra_body(thinking, body):
     assert seen["extra_body"] == body
 
 
-@pytest.mark.parametrize(("provider_thinking", "params", "sent"), [
-    (None, {THINKING_PARAM: False, TEMPERATURE_PARAM: 0}, 0),   # the request turns thinking off
-    (False, {TEMPERATURE_PARAM: 0.3}, 0.3),                     # the provider has it off
-    (True, {TEMPERATURE_PARAM: 0}, None),                       # DeepSeek ignores it while thinking
-    (None, {TEMPERATURE_PARAM: 0}, None),                       # on by API default
-    (False, {}, None)])                                         # not asked for: the API's default
-def test_deepseek_temperature_only_without_thinking(provider_thinking, params, sent):
-    seen = {}
-    DeepSeekProvider(client=_deepseek_stub('{"value": 2}', seen), env={},
-                     thinking=provider_thinking).complete(
-        "deepseek-v4-pro", REQ.model_copy(update={"params": params}), SCHEMA)
-    assert seen.get("temperature") == sent
-
-
 def test_deepseek_thinking_unset_sends_no_switch():
     seen = {}
     DeepSeekProvider(client=_deepseek_stub('{"value": 2}', seen), env={}).complete(
@@ -320,11 +278,11 @@ def test_deepseek_thinking_must_be_bool_or_none(bad):
 
 
 def test_strict_schema_gives_every_untyped_field_a_scalar_type():
-    """Anthropic structured outputs reject a schema node without a type (live 2026-10-14: the
+    """Anthropic structured outputs reject a schema node without a type (live: the
     goal refiner's `refined_goal: Any`): such a node is sent as any JSON scalar. Every LLM output
     schema of the goal intake and the probe renders with no untyped node left."""
     from evowiki.goals import intake, probe
-    from evowiki.llm.providers import _typeless, strict_schema
+    from evowiki.llm.providers.openai_family import _typeless, strict_schema
 
     def nodes(x):
         if isinstance(x, dict):
@@ -354,10 +312,10 @@ def test_strict_schema_gives_every_untyped_field_a_scalar_type():
                                   SimpleNamespace(model="deepseek-v4-pro", choices=[])],
                          ids=["null-body", "null-choices", "no-choices"])
 def test_a_deepseek_answer_without_choices_is_a_transient_failure(body):
-    """Live harness round 2026-10-28: a 200 with no choices crashed the replay with an
+    """Live harness round: a 200 with no choices crashed the replay with an
     AttributeError; it is one failed attempt, in both the JSON and the chat path."""
     from evowiki.llm.chat import ChatMessage, ChatRequest
-    from evowiki.llm.providers import ProviderTransientError
+    from evowiki.llm.providers.base import ProviderTransientError
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
         create=lambda **kw: body)))
     with pytest.raises(ProviderTransientError, match="no choices"):

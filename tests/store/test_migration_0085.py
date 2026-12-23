@@ -9,10 +9,9 @@ from datetime import UTC, datetime
 
 from psycopg.types.json import Jsonb
 
-from evowiki.content.models import Lang
+from evowiki.schema import Lang
 from evowiki.store.migrate import MIGRATIONS_DIR
 from evowiki.store.users import UserRow, create_user
-from evowiki.teach.default_spec import DEFAULT_ITEMS
 from evowiki.wikiapp.repo import PgRepo
 
 T0 = datetime(2026, 10, 28, tzinfo=UTC)
@@ -24,7 +23,7 @@ def _old(item_id: str, text: str, source: str, origin: str | None = None, **kw) 
             "origin": origin, "helpful": 0.0, "harmful": 0.0, **kw}
 
 
-DEFAULTS = [_old(i.item_id, i.text, "default") for i in DEFAULT_ITEMS]
+DEFAULTS = [_old(f"d{n:02d}", f"默认规则 {n}", "default") for n in range(1, 23)]      # the 22 of the time
 CHAT = _old("si_1", "页面里多配几个能动手的交互组件", "rsi", "gp_1")
 MINE = _old("si_2", "公式后面跟一句人话", "user", helpful=1.5)
 EDITED_BY_RSI = _old("d04", "新词先用大白话说清", "rsi", "harness:r1")
@@ -90,9 +89,9 @@ def test_0085_rewrites_old_items_defaults_rsi_the_rest_the_users(admin_pool, poo
     me = PgRepo(pool).load("me").state.spec               # the log loads again
     assert me is not None and len(me.items) == 23              # same count as before
     by = {i.item_id: i for i in me.items}
-    assert [i.text for i in me.items[:22]] == [i.text for i in DEFAULT_ITEMS]
-    assert all((by[i.item_id].origin, by[i.item_id].authority, by[i.item_id].rev_by)
-               == ("default", "rsi", "system") for i in DEFAULT_ITEMS)
+    assert [i.text for i in me.items[:22]] == [i["text"] for i in DEFAULTS]
+    assert all((by[i["item_id"]].origin, by[i["item_id"]].authority, by[i["item_id"]].rev_by)
+               == ("default", "rsi", "system") for i in DEFAULTS)
     assert {i for i, x in by.items() if x.protected} == {"d12", "d16", "d18", "d20"}
     chat = by["si_1"]
     assert (chat.origin, chat.authority, chat.origin_ref, chat.rev) == ("user_ui", "user", "gp_1", 1)

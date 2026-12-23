@@ -117,7 +117,7 @@ def test_memory_unknown_cell_raises():
         k_with(("z", ())).memory("nope.term")
 
 
-# ---- fix wave 1 (user ruling a): relearning cap; weak tests don't count as a test ----
+# ---- fix wave 1 (a): relearning cap; weak tests don't count as a test ----
 
 def forget_then_miss(kind="recall", pol="-", n_plus=4, days=3650):
     k = k_with(("z", ()))
@@ -198,7 +198,7 @@ def test_copy_and_json_carry_relearning():
     assert cells["z.procedure"]["relearning"] is False
 
 
-# ---- FSRS memory (user ruling 2026-10-24, belief/memory.py) ----
+# ---- FSRS memory (belief/memory.py) ----
 
 def _after(*answers):
     """Stability of z.term after (polarity, ts) answers, each a full-weight quiz."""
@@ -255,7 +255,7 @@ def test_forgetting_scale_stretches_the_curve():
 
 
 
-# ---- what moves the schedule: review cards and page questions (user rulings 2026-11-04) ----
+# ---- what moves the schedule: review cards and page questions ----
 
 PAGE_ANSWERS = ["check:p:s1", "block:p:s1:a:0.0:r"]
 MASTERY_ONLY = ["probe:d:0:0", "known:a1", "quiz:asst:s~m~c:0"]

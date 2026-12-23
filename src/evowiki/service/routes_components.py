@@ -1,4 +1,4 @@
-"""GET /wiki/components — the interactive component library (B5), for UIs and for the prompts' catalog.
+"""GET /wiki/components — the interactive component library, for UIs and for the prompts' catalog.
 
 Lists id, name, description, learning question, adjustable params, height, the topics it fits and,
 for a configurable component, its config schema and example configs; never the html (a placed

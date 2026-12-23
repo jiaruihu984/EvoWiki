@@ -1,4 +1,4 @@
-"""R1 Task 2 routes: /wiki/teach/* over PgRepo, and /wiki/guidelines over the spec."""
+"""R1 Task 2 routes: /wiki/teach/* over PgRepo."""
 
 import pytest
 
@@ -7,7 +7,7 @@ from evowiki.wikiapp import teachspec as tspec
 from evowiki.wikiapp.events import Guideline, GuidelineAdded, TeachingSpecSaved, WikiEvent
 from evowiki.wikiapp.repo import Commit, PgRepo
 from evowiki.wikiapp.teach import commit_spec
-from evowiki.wikiapp.wiki_schemas import GuidelinesOut, TeachSpecOut, TeachVersionsOut
+from evowiki.wikiapp.wiki_schemas import TeachSpecOut, TeachVersionsOut
 from tests.runtime.helpers import T0
 from tests.service.conftest import H, signup
 from tests.service.test_wiki_api import organized_page
@@ -64,7 +64,9 @@ def test_spec_versions_items_params_and_base_version(wiki, services):
 
     out = ok(client.patch(f"/wiki/teach/items/{sid}", headers=H("u1"), json={"domain": None}))
     assert out.items[-1].domain is None and out.version == 3
-    assert client.patch(f"/wiki/teach/items/{sid}", headers=H("u1"), json={}).status_code == 422
+    for patch in ({}, {"text": None, "scope": None, "domain": None}):
+        assert ok(client.patch(f"/wiki/teach/items/{sid}", headers=H("u1"), json=patch)) == out
+    assert spec(client) == out
     assert client.patch("/wiki/teach/items/nope", headers=H("u1"),
                         json={"scope": "any"}).status_code == 404
     out = ok(client.put("/wiki/teach/params", headers=H("u1"),
@@ -85,7 +87,7 @@ def test_restore_reads_the_old_version_from_the_log(wiki, services):
     ok(client.post("/wiki/teach/items", headers=H("u1"), json={"text": "A"}), 201)    # v1, v2
     ok(client.delete("/wiki/teach/items/d01", headers=H("u1")))                       # v3
     v2 = ok(client.get("/wiki/teach/versions/2", headers=H("u1")))
-    assert v2.version == 2 and v2.items[0].item_id == "d01" and v2.items[-1].text == "A"
+    assert v2.version == 2 and "d01" in {i.item_id for i in v2.items} and v2.items[-1].text == "A"
     assert client.get("/wiki/teach/versions/9", headers=H("u1")).status_code == 404
     assert client.post("/wiki/teach/versions/2/restore?base_version=2",
                        headers=H("u1")).status_code == 409
@@ -103,7 +105,6 @@ def test_no_item_count_cap_but_text_caps_are_422(wiki, services):
     for i in range(31 - len(DEFAULT_ITEMS)):
         ok(client.post("/wiki/teach/items", headers=H("u1"), json={"text": f"规则 {i}"}), 201)
     assert client.post("/wiki/teach/items", headers=H("u1"), json={"text": "第 32 条"}).status_code == 201
-    assert client.post("/wiki/guidelines", headers=H("u1"), json={"text": "第 33 条"}).status_code == 201
     assert client.post("/wiki/teach/items", headers=H("u1"),
                        json={"text": "x" * 501}).status_code == 422
     assert client.post("/wiki/teach/items", headers=H("u1"),
@@ -120,29 +121,6 @@ def test_more_than_30_old_guidelines_migrate(wiki, services):
     assert client.post("/wiki/teach/items", headers=H("u1"), json={"text": "x"}).status_code == 201
 
 
-def test_old_guideline_api_on_a_pre_branch_log(wiki, services):
-    client, _ = wiki
-    signup(client, "u1")
-    old_guidelines(services, Guideline(guideline_id="gl_a", text="多用图", source="user"),
-                   Guideline(guideline_id="gl_b", text="先给公式", source="feedback",
-                             evidence="你两次要公式"))
-    before = GuidelinesOut.model_validate(client.get("/wiki/guidelines", headers=H("u1")).json())
-    assert [(g.guideline_id, g.source, g.evidence) for g in before.items] == \
-        [("gl_a", "user", None), ("gl_b", "feedback", "你两次要公式")]
-    r = client.post("/wiki/guidelines", headers=H("u1"), json={"text": "少用表格"})
-    assert r.status_code == 201 and set(r.json()) == {"guideline_id", "text", "source", "evidence"}
-    assert client.delete("/wiki/guidelines/gl_a", headers=H("u1")).status_code == 204
-    after = GuidelinesOut.model_validate(client.get("/wiki/guidelines", headers=H("u1")).json())
-    assert [g.text for g in after.items] == ["先给公式", "少用表格"]
-    assert after.items[0].evidence == "你两次要公式"
-    assert client.delete("/wiki/guidelines/gl_a", headers=H("u1")).status_code == 404
-    types = [e.body.type for e in PgRepo(services.pool).wiki_events_of(
-        "u1", ("guideline_added", "guideline_removed", "teaching_spec_saved"))]
-    assert types == ["guideline_added", "guideline_added", "teaching_spec_saved",
-                     "teaching_spec_saved", "teaching_spec_saved"]
-    assert spec(client).version == 3
-
-
 def test_exemplars_page_snapshot_vault_note_and_4th_rejected(wiki, services):
     client, _ = wiki
     pid = organized_page(wiki)
@@ -154,9 +132,12 @@ def test_exemplars_page_snapshot_vault_note_and_4th_rejected(wiki, services):
     assert client.post("/wiki/teach/exemplars", headers=H("u1"),
                        json={"kind": "wiki_page", "ref": "pg_nope"}).status_code == 404
     note = {"kind": "vault_note", "ref": "notes/a.md", "title": "A", "text": "正文"}
-    ok(client.post("/wiki/teach/exemplars", headers=H("u1"), json=note), 201)
-    ok(client.post("/wiki/teach/exemplars", headers=H("u1"), json=note), 201)
-    r = client.post("/wiki/teach/exemplars", headers=H("u1"), json=note)
+    out = ok(client.post("/wiki/teach/exemplars", headers=H("u1"), json=note), 201)
+    r = client.post("/wiki/teach/exemplars", headers=H("u1"), json={**note, "title": "B"})
+    assert r.status_code == 422 and r.json()["detail"] == "该范例引用已存在"
+    assert spec(client) == out
+    ok(client.post("/wiki/teach/exemplars", headers=H("u1"), json={**note, "ref": "notes/b.md"}), 201)
+    r = client.post("/wiki/teach/exemplars", headers=H("u1"), json={**note, "ref": "notes/c.md"})
     assert r.status_code == 422 and r.json() == {"detail": "范例最多 3 个", "code": "example_limit", "params": {"limit": 3}}
     assert client.post("/wiki/teach/exemplars", headers=H("u1"),
                        json={**note, "text": "x" * 60_001}).status_code == 422

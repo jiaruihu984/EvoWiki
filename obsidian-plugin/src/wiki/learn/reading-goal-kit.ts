@@ -1,5 +1,5 @@
 /**
- * Test kit: a 读懂这一篇 goal (reading-mode spec §5) behind the GoalApi contract, for the 学点新的 / goal-run tests. The map
+ * Test kit: a 读懂这一篇 goal behind the GoalApi contract, for the 学点新的 / goal-run tests. The map
  * is the nested kit's (its blocks A 水质 / B 喂养 are the prerequisites, 先补) with a reading of four units:
  * 1 read (its point known), 2 never looked at (opening it shows it uses A — on the map, no page — and softmax, which has a
  * page), 3 skipped, 4 looked at (it uses a point already known). openUnit records `open:<unit>:<start>`; `start` gives the
@@ -18,7 +18,7 @@ const unit = (order: number, title: string, o: Partial<ReadingUnitOut> = {}): Re
   teaches: [], uses: [], focus: [], uncertain: false, ...o });
 
 /** What opening unit 2 finds it uses: block A of the map (no page yet) and softmax (taught on a page already). */
-export const UNIT2_USES = [point("A", "水质", { on_map: true }), point("sm", "softmax", { page_id: "pg-softmax" })];
+const UNIT2_USES = [point("A", "水质", { on_map: true }), point("sm", "softmax", { page_id: "pg-softmax" })];
 
 export class ReadingGoalApi extends NestedGoalApi {
   units: ReadingUnitOut[] = [
@@ -31,7 +31,7 @@ export class ReadingGoalApi extends NestedGoalApi {
 
   reading(): ReadingOut {
     const todo = this.units.filter((u) => u.status !== "skipped");
-    return { reading_id: READING_ID, source_id: "src-1", title: "注意力就是一切", path_id: null, units: structuredClone(this.units),
+    return { reading_id: READING_ID, source_id: "src-1", title: "注意力就是一切", path_id: null, source_deleted: false, units: structuredClone(this.units),
       progress: { done: todo.filter((u) => u.status === "done").length, total: todo.length } };
   }
 

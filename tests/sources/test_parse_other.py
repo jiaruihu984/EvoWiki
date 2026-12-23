@@ -66,6 +66,42 @@ def test_md_headings_and_code_fence_ignored():
     assert [o.title for o in fenced.outline] == ["A"]
 
 
+def test_md_fences_four_plus_tildes_backticks_indent_unclosed_and_chinese():
+    md_tilde = "~~~~\n~~~\n# Inside\n~~~~\n# Real\n"
+    doc = parse_bytes("md", md_tilde.encode("utf-8"), title_hint="x")
+    assert [o.title for o in doc.outline] == ["Real"]
+
+    md_cases = (
+        "````markdown\n"
+        "```python\n"
+        "# Inside Backtick\n"
+        "```\n"
+        "````\n"
+        "   ~~~\n"
+        "## Indented Inside\n"
+        "   ~~~~~\n"
+        "## 中文标题\n"
+        "~~~~\n"
+        "## 围栏里的中文标题\n"
+        "```\n"
+        "# Still Inside Unclosed\n"
+    )
+    doc2 = parse_bytes("md", md_cases.encode("utf-8"), title_hint="x")
+    assert [(o.title, o.depth) for o in doc2.outline] == [("中文标题", 1)]
+
+    # 4-space indented fence is not a CommonMark fenced code block opener
+    md_four_spaces = "    ~~~\n# Visible After Indented\n"
+    doc3 = parse_bytes("md", md_four_spaces.encode("utf-8"), title_hint="x")
+    assert [o.title for o in doc3.outline] == ["Visible After Indented"]
+
+
+def test_markdown_atx_closing_hashes_and_long_whitespace():
+    gap = " " * 10_000
+    text = f"# ###\n## 标题 ###  \n# C#\n# 甲{gap}乙\t##\n# ### ###\n"
+    doc = parse_bytes("md", text.encode(), title_hint=None)
+    assert [entry.title for entry in doc.outline] == ["标题", "C#", f"甲{gap}乙", "###"]
+
+
 def test_plain_text_bytes_and_gbk():
     doc = parse_bytes("text", "你好，世界".encode("gb18030"), title_hint="note")
     assert doc.pages[0].text == "你好，世界" and doc.kind == "text"

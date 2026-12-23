@@ -182,3 +182,97 @@ def test_has_begun_before_counts_only_runs_that_began(store):
     third, _ = open_(store, attach=False)
     assert store.has_begun_before("u1", "p1", third.n) is True
     assert store.has_begun_before("u1", "p1", second.n) is False
+
+
+def test_begin_does_not_mark_discarded_run_as_begun(store):
+    """once a queued run is discarded, a racing worker's `begin` must not set `began_at`."""
+    row, _ = open_(store, page="p1", origin="idle")
+    assert store.discard(row.run_id, T0, queued_only=True) is True
+    store.begin(row.run_id, T0 + timedelta(seconds=1))
+    got = store.get(row.run_id)
+    assert got.discarded_at == T0
+    assert got.began_at is None
+
+
+def test_demote_queued_idle_spares_run_that_began_after_read(store):
+    """`_demote_queued_idle` reads `began_at is None`, then worker sets `began_at` before
+    `discard` runs. The atomic `queued_only` predicate must prevent discarding the begun run."""
+    from evowiki.wikiapp.page_runs import InlinePageRuns, PageJob, _demote_queued_idle
+
+    row, _ = open_(store, page="p1", origin="idle")
+    runs = InlinePageRuns(store=store)
+    real_live = store.live_of
+
+    def racing_live_of(user_id):
+        rows = real_live(user_id)
+        # Worker begins the idle run AFTER `_demote_queued_idle` reads old queued state
+        store.begin(row.run_id, T0 + timedelta(seconds=1))
+        return rows
+
+    store.live_of = racing_live_of  # type: ignore[method-assign]
+    job = PageJob(kind="organize", user_id="u1", page_id="p1", now=T0 + timedelta(seconds=2),
+                  origin="open")
+    _demote_queued_idle(runs, job, attach=True)
+    after = store.get(row.run_id)
+    assert after.began_at == T0 + timedelta(seconds=1)
+    assert after.discarded_at is None
+    assert after.status == "writing"
+    # Opening a user run with attach=True must reuse :1 rather than creating :2
+    reused, created = open_(store, page="p1", kind="organize", origin="open", attach=True,
+                            now=T0 + timedelta(seconds=2))
+    assert (reused.run_id, created) == (row.run_id, False)
+
+
+def test_pg_concurrent_begin_and_queued_only_discard(pool, admin_pool):
+    """real PostgreSQL race between `begin` and `discard(queued_only=True)` on two connections."""
+    import threading
+
+    with admin_pool.connection() as conn:
+        migrate(conn)
+        conn.execute("truncate page_run")
+    store = PgPageRunStore(pool)
+    for i in range(10):
+        row, _ = open_(store, page=f"p{i}", origin="idle")
+        barrier = threading.Barrier(2)
+        results: dict[str, object] = {}
+
+        def do_begin(rid=row.run_id, b=barrier):
+            b.wait(timeout=5)
+            store.begin(rid, T0 + timedelta(seconds=1))
+
+        def do_discard(rid=row.run_id, b=barrier, res=results):
+            b.wait(timeout=5)
+            res["discarded"] = store.discard(rid, T0 + timedelta(seconds=2), queued_only=True)
+
+        t1 = threading.Thread(target=do_begin)
+        t2 = threading.Thread(target=do_discard)
+        t1.start()
+        t2.start()
+        t1.join(timeout=10)
+        t2.join(timeout=10)
+        got = store.get(row.run_id)
+        if results["discarded"]:
+            assert got.discarded_at is not None and got.began_at is None
+        else:
+            assert got.discarded_at is None and got.began_at is not None
+
+
+def test_same_page_live_refine_conflicts_while_other_pages_and_purposes_stay_allowed(store):
+    """same-page live refine rejects a duplicate refine run; different pages and different
+    purposes on the same page remain allowed."""
+    from evowiki.wikiapp.repo import WikiConflict
+
+    r1, c1 = open_(store, page="p1", kind="refine", origin="background", attach=False)
+    assert c1 is True
+    with pytest.raises(WikiConflict):
+        open_(store, page="p1", kind="refine", origin="background", attach=False)
+    # Control 1: different page can open refine concurrently
+    r2, c2 = open_(store, page="p2", kind="refine", origin="background", attach=False)
+    assert c2 is True and r2.page_id == "p2"
+    # Control 2: same page different purpose queues per existing rules
+    r3, c3 = open_(store, page="p1", kind="source_revise", origin="open", attach=False)
+    assert c3 is True and r3.kind == "source_revise"
+    # Once r1 finishes, p1 can refine again
+    store.finish(r1.run_id, "done", T0 + timedelta(seconds=10))
+    r4, c4 = open_(store, page="p1", kind="refine", origin="background", attach=False)
+    assert c4 is True and r4.n > r1.n

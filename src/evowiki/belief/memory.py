@@ -1,5 +1,5 @@
 """Memory of one K cell: FSRS-6 through py-fsrs (MIT, Open Spaced Repetition,
-https://github.com/open-spaced-repetition/py-fsrs). User ruling 2026-10-24: stability, recall and
+https://github.com/open-spaced-repetition/py-fsrs).: stability, recall and
 review scheduling follow FSRS; Beta mastery, aspects, inference, claims and the relearning cap do
 not change. Pure and deterministic: no clock, no randomness.
 
@@ -40,23 +40,37 @@ def review(stability: float | None, difficulty: float | None, last: datetime | N
            polarity: str, ts: datetime, *, scale: float) -> tuple[float, float]:
     """(stability, difficulty) after one graded test at `ts` (aware). A never-tested cell
     (`stability` None) starts from FSRS's initial state for the grade. The time since `last` is
-    stretched by `scale` (`retrievability`) before FSRS sees it."""
+    stretched by `scale` (`retrievability`) before FSRS sees it. A `last` after `ts` (an event
+    logged out of order) counts as `ts`: elapsed time is never negative."""
+    _positive(scale=scale)
     if stability is None:
         card = Card(card_id=0, due=ts)                       # Learning, no steps: one review
     else:
         if last is not None:             # py-fsrs floors: floor(t / scale + 1/2) whole days
-            last = ts - (ts - last) / scale - HALF_DAY
+            last = ts - max(ts - last, timedelta(0)) / scale - HALF_DAY
         card = Card(card_id=0, state=State.Review, stability=stability, difficulty=difficulty,
                     due=ts, last_review=last)
     out, _ = SCHEDULER.review_card(card, RATING[polarity], ts)
     return float(out.stability), float(out.difficulty)
 
 
+def _positive(**values: float) -> None:
+    """ValueError unless every value is > 0 (a zero / negative stability, scale or target would
+    divide by zero or raise a negative number to a fractional power)."""
+    for name, v in values.items():
+        if not v > 0.0:
+            raise ValueError(f"{name} must be > 0, got {v!r}")
+
+
 def retrievability(stability: float, elapsed_days: float, scale: float = 1.0) -> float:
     """FSRS-6 recall probability `elapsed_days` after the last test (fractional days)."""
+    _positive(stability=stability, scale=scale)
     return (1.0 + FACTOR * max(0.0, elapsed_days) / (stability * scale)) ** -DECAY
 
 
 def days_to(stability: float, target: float, scale: float = 1.0) -> float:
     """Days after the last test at which recall falls to `target` (0 < target < 1)."""
+    _positive(stability=stability, target=target, scale=scale)
+    if target >= 1.0:
+        return 0.0                       # recall is below 1 from the start
     return stability * scale / FACTOR * (target ** (-1.0 / DECAY) - 1.0)

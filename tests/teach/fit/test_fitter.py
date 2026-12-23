@@ -111,7 +111,7 @@ def test_default_paths_on_300_outcomes_within_budget():
 
 
 def test_start_known_takes_the_start_off_slip_and_guess():
-    """Why start_known is in DEFAULT_FIT_PATHS (Task 20). A user who starts out knowing more than
+    """Why start_known is in DEFAULT_FIT_PATHS. A user who starts out knowing more than
     the K's prior: without start_known the fit can only raise P(correct) on fresh cells by pushing
     slip down and guess_scale up; with it, the start takes that share and the fit is better."""
     events, dom = fresh_log(true=InferParams(start_known=0.72, slip=0.15))

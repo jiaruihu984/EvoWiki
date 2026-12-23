@@ -28,7 +28,7 @@ def test_rsi_missing_learning_model_does_not_look_available():
 
 
 def test_rsi_on_one_vendor_needs_no_second_key():
-    """Spec §8 single-provider mode: the user's RSI model improves and judges, so one key is enough."""
+    """ single-provider mode: the user's RSI model improves and judges, so one key is enough."""
     svc = fake_svc()
     svc.gateway = object()
     for provider, env in (("anthropic", {"ANTHROPIC_API_KEY": "fake"}),

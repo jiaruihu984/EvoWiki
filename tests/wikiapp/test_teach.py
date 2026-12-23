@@ -11,7 +11,6 @@ from evowiki.wikiapp.events import (
     GuidelineAdded,
     TeachingSpecSaved,
 )
-from evowiki.wikiapp.guidelines import add_guideline, list_guidelines, remove_guideline
 from evowiki.wikiapp.repo import MemoryRepo, WikiConflict
 from evowiki.wikiapp.teach import (
     add_exemplar_flow,
@@ -29,7 +28,6 @@ from evowiki.wikiapp.teach import (
 )
 from evowiki.wikiapp.teachspec import SpecInvalid, add_item
 from evowiki.wikiapp.wiki_schemas import (
-    GuidelineIn,
     SpecItemIn,
     SpecItemPatchIn,
     VaultNoteExemplarIn,
@@ -109,11 +107,11 @@ def test_write_side_versions_are_previous_plus_one(env):
                                                       text="正文"), **kw(env))
     remove_item_flow(repo, "u1", sid, **kw(env))
     restore_flow(repo, "u1", 2, **kw(env))
-    add_guideline(repo, "u1", GuidelineIn(text="少用表格"), **kw(env))
+    add_item_flow(repo, "u1", SpecItemIn(text="少用表格"), **kw(env))
     versions = [b.spec.version for b in spec_events(env)]
     assert versions == list(range(1, len(versions) + 1)) and len(versions) == 8
     assert [b.action for b in spec_events(env)] == [
-        "migrated", "edit", "edit", "params", "exemplar", "edit", "restore", "guideline"]
+        "migrated", "edit", "edit", "params", "exemplar", "edit", "restore", "edit"]
     # a change that does not produce previous + 1 is refused before anything is written
     n = len(repo.wiki_log("u1"))
     with pytest.raises(RuntimeError):
@@ -138,7 +136,7 @@ def test_no_item_count_cap_but_field_caps_are_spec_invalid(env):
     repo = env[0]
     for i in range(31 - len(DEFAULT_ITEMS)):
         add(env, text=f"规则 {i}")
-    add_guideline(repo, "u1", GuidelineIn(text="第 32 条"), **kw(env))
+    add_item_flow(repo, "u1", SpecItemIn(text="第 32 条"), **kw(env))
     assert len(st(env).spec.items) == 32
     n = len(repo.wiki_log("u1"))
     with pytest.raises(SpecInvalid):
@@ -166,8 +164,8 @@ def test_edit_item_fields_and_domain_keep_or_clear(env):
     out = edit_item_flow(repo, "u1", sid, SpecItemPatchIn(domain=None), **kw(env))
     assert out.items[-1].domain is None
     out = edit_item_flow(repo, "u1", "d01", SpecItemPatchIn(text="  先说人话  "), **kw(env))
-    assert (out.items[0].text, out.items[0].authority, out.items[0].item_id) == \
-        ("先说人话", "user", "d01")
+    d01 = next(i for i in out.items if i.item_id == "d01")
+    assert (d01.text, d01.authority) == ("先说人话", "user")
     with pytest.raises(LookupError):
         edit_item_flow(repo, "u1", "nope", SpecItemPatchIn(scope="any"), **kw(env))
     with pytest.raises(LookupError):
@@ -217,28 +215,6 @@ def test_read_version_uses_the_repo_log_not_state(env):
     assert calls == [("teaching_spec_saved",)]
 
 
-# ---- old /wiki/guidelines API over the spec ----
-
-def test_old_api_round_trip_on_a_pre_branch_log(env):
-    repo = env[0]
-    old_log(env)
-    before = list_guidelines(st(env))
-    assert [(g.guideline_id, g.source, g.evidence) for g in before.items] == \
-        [("gl_old1", "user", None), ("gl_old2", "feedback", "你两次要公式")]
-    g = add_guideline(repo, "u1", GuidelineIn(text="  少用表格 "), **kw(env))
-    assert (g.text, g.source, g.evidence) == ("少用表格", "user", None)
-    after = list_guidelines(st(env))
-    assert after.items == [*before.items, g]                 # defaults are not listed
-    remove_guideline(repo, "u1", "gl_old1", **kw(env))
-    assert [x.guideline_id for x in list_guidelines(st(env)).items] == ["gl_old2", g.guideline_id]
-    assert st(env).principles() == ("先给公式", "少用表格")
-    with pytest.raises(LookupError):
-        remove_guideline(repo, "u1", "gl_old1", **kw(env))
-    types = {type(e.body).__name__ for e in repo.wiki_log("u1")[3:]}   # after started + 2 old
-    # no GuidelineAdded/Removed written; the delete is recorded as the user's decision
-    assert types == {"TeachingSpecSaved", "RuleDecided"}
-    assert [b.action for b in spec_events(env)] == ["migrated", "guideline", "guideline"]
-
 
 # ---- exemplars ----
 
@@ -262,11 +238,13 @@ def test_exemplars_wiki_page_snapshot_vault_note_and_a_4th_rejected(env, monkeyp
     assert "## 确认一下" in ex.text and "- 低一个标准差" in ex.text
     vault = VaultNoteExemplarIn(kind="vault_note", ref="notes/a.md", title="A", text="正文")
     add_exemplar_flow(repo, "u1", vault, **kw(env))
-    out = add_exemplar_flow(repo, "u1", vault, **kw(env))
+    with pytest.raises(SpecInvalid, match="duplicate exemplar"):
+        add_exemplar_flow(repo, "u1", vault, **kw(env))
+    out = add_exemplar_flow(repo, "u1", vault.model_copy(update={"ref": "notes/b.md"}), **kw(env))
     assert [e.kind for e in out.exemplars] == ["wiki_page", "vault_note", "vault_note"]
     n = len(repo.wiki_log("u1"))
     with pytest.raises(SpecInvalid, match="范例最多 3 个"):
-        add_exemplar_flow(repo, "u1", vault, **kw(env))
+        add_exemplar_flow(repo, "u1", vault.model_copy(update={"ref": "notes/c.md"}), **kw(env))
     assert len(repo.wiki_log("u1")) == n
     out = remove_exemplar_flow(repo, "u1", ex.exemplar_id, **kw(env))
     assert [e.kind for e in out.exemplars] == ["vault_note", "vault_note"]

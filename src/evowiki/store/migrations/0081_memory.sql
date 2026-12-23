@@ -59,7 +59,7 @@ create table memory_suppression (
 );
 create index memory_suppression_user on memory_suppression (user_id);
 
--- A deleted session (plan Task 13). No foreign key: it outlives the session row.
+-- A deleted session (plan). No foreign key: it outlives the session row.
 create table forgotten_session (
   user_id    text not null,
   session_id text primary key,

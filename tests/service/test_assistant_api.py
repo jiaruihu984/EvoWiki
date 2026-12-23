@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from evowiki.assistant.contracts import MessageIn, SessionCreateIn
-from evowiki.assistant.loop import TurnDeps
+from evowiki.assistant.loop.context import TurnDeps
 from evowiki.assistant.service import AssistantService, SessionBusy
 from evowiki.assistant.wiki import STALE_DETAIL, ApplyRefused
 from evowiki.conversation.contracts import DECISION_INTERNAL
@@ -174,12 +174,12 @@ def test_budget_exceeded_while_applying_is_429_and_logs_no_decision(tmp_path):
     assert _decisions(c, sid) == []
 
 
-def test_other_users_get_403_unknown_gets_404(tmp_path):
+def test_other_users_and_unknown_sessions_get_404(tmp_path):
     c = make(tmp_path, [])
     sid = c.post("/assistant/sessions", json={}, headers=U1).json()["session_id"]
-    assert c.get(f"/assistant/sessions/{sid}", headers=U2).status_code == 403
+    assert c.get(f"/assistant/sessions/{sid}", headers=U2).status_code == 404
     assert c.post(f"/assistant/sessions/{sid}/messages", json={"text": "x"},
-                  headers=U2).status_code == 403
+                  headers=U2).status_code == 404
     assert c.get("/assistant/sessions/nope", headers=U1).status_code == 404
     assert c.post("/assistant/sessions", json={"page_id": "nope"}, headers=U1).status_code == 404
 
@@ -282,7 +282,7 @@ def test_client_disconnect_mid_stream_closes_the_turn_and_frees_the_session(tmp_
 
 @pytest.mark.usefixtures("no_transient_retry")
 def test_provider_transient_error_ends_turn_with_retryable_llm_unavailable(tmp_path):
-    from evowiki.llm.providers import ProviderTransientError
+    from evowiki.llm.providers.base import ProviderTransientError
     c = make(tmp_path, [ProviderTransientError("deepseek request failed: APITimeoutError")])
     sid = c.post("/assistant/sessions", json={}, headers=U1).json()["session_id"]
     ev = events(c.post(f"/assistant/sessions/{sid}/messages", json={"text": "hi"}, headers=U1))
@@ -291,7 +291,7 @@ def test_provider_transient_error_ends_turn_with_retryable_llm_unavailable(tmp_p
 
 
 def test_provider_rejected_error_ends_turn_with_non_retryable_llm_unavailable(tmp_path):
-    from evowiki.llm.providers import ProviderRejectedError
+    from evowiki.llm.providers.base import ProviderRejectedError
     c = make(tmp_path, [ProviderRejectedError("deepseek rejected: HTTP 402", status_code=402)])
     sid = c.post("/assistant/sessions", json={}, headers=U1).json()["session_id"]
     ev = events(c.post(f"/assistant/sessions/{sid}/messages", json={"text": "hi"}, headers=U1))
@@ -406,7 +406,7 @@ def test_a_durable_assistant_without_a_launched_dbos_is_503(tmp_path):
     assert c.get(f"/assistant/sessions/{sid}", headers=U1).status_code == 200   # reads still work
 
 
-# ---- resume by SSE id (spec 2026-10-15 §3) ----
+# ---- resume by SSE id ----
 
 class _Cursored:
     """A durable turn's follower as the route sees it: events plus a moving `cursor`."""

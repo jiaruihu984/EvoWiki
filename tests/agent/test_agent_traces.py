@@ -9,20 +9,20 @@ import pytest
 
 from evowiki.agent import durable
 from evowiki.assistant.contracts import MessageIn
-from evowiki.assistant.loop import run_turn
+from evowiki.assistant.loop.runner import run_turn
 from evowiki.deep.agent import PROMPT_VERSION, RefineFailed, refine
 from evowiki.deep.skill import version as skill_version
 from evowiki.deep.writer import PageWriter
 from evowiki.llm.chat import ChatTurn, ToolCall
 from evowiki.llm.gateway import ProviderUnavailableError
-from evowiki.llm.providers import ProviderTransientError
+from evowiki.llm.providers.base import ProviderTransientError
 from evowiki.llm.usage import Account
 from evowiki.wikiapp.repo import MemoryRepo
 from tests.agent.test_call_accounting import _Then
 from tests.agent.test_loop_trace import Recorder
 from tests.assistant.test_loop import INFO, setup
-from tests.deep.fakes import DeepScript, FakeChecker, finish, library, section, turn
-from tests.deep.test_writer import FALLBACK, outline_input, write_all
+from tests.deep.fakes import DeepScript, FakeChecker, library, section, turn
+from tests.deep.test_writer import outline_input, write_all
 from tests.wikiapp.script import Script
 from tests.wikiapp.test_goal import Ids
 from tests.wikiapp.test_page import organized
@@ -102,27 +102,29 @@ def test_a_failed_assistant_turn_finishes_with_the_error(tmp_path):
 
 @pytest.mark.usefixtures("no_transient_retry")
 def test_each_writer_of_a_round_is_its_own_run():
+    """After R4-05 retired silent cross-provider fallback, a 429 fails the write run cleanly without silently switching providers."""
+    from evowiki.deep.writer import WriteFailed
     env, pid = _env()
     sink = Recorder()
     ds = DeepScript().plan().write(
         turn(section("s1", role="organizer", depth="quick")),
-        ProviderTransientError("429 rate limited"),          # the primary goes away mid-round
-        turn(section("s2")), turn(section("s3", role="recap", depth="quick")), turn(finish()))
-    llm = replace(ds.llm(), fallback=FALLBACK, trace=sink)
-    PageWriter(llm=llm, checker=FakeChecker(), library=library()).write(outline_input(env, pid))
+        ProviderTransientError("429 rate limited"))
+    llm = replace(ds.llm(), trace=sink)
+    with pytest.raises(WriteFailed) as ei:
+        PageWriter(llm=llm, checker=FakeChecker(), library=library()).write(outline_input(env, pid))
+    assert ei.value.failure == "llm_unavailable"
     runs = {}
     for c in sink.calls:
         runs.setdefault(c[1], []).append(c)
-    primary, fallback = runs
-    assert primary.endswith(":write:0:w0") and fallback == primary[:-1] + "1"
-    p, f = runs[primary], runs[fallback]
+    assert len(runs) == 1
+    [primary] = runs
+    assert primary.endswith(":write:0:w0")
+    p = runs[primary]
     # plan_page and s1 on the primary, then the 429
     assert [(c[0], c[2]) for c in p[1:-1]] == [("model", 1), ("tool", 2), ("model", 3),
                                                ("tool", 4), ("model", 5)]
     assert p[5][4] is None and "429" in p[5][6]
     assert p[-1] == ("finish", primary, None, "ProviderTransientError")
-    assert f[0][0] == "start" and [c[2] for c in f[1:-1]] == list(range(1, 7))
-    assert f[-1] == ("finish", fallback, "finished", None)
 
 
 @pytest.mark.usefixtures("no_transient_retry")

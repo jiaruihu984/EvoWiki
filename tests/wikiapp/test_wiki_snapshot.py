@@ -1,4 +1,4 @@
-"""The wiki state cache (spec 2026-10-28-current-state, option B; migration 0078): a commit stores
+"""The wiki state cache (option B; migration 0078): a commit stores
 the replayed state with its seq in the same transaction; a load reads it and replays only the
 events after it; a snapshot from other code (another reducer fingerprint) is ignored. The event log
 stays the source: every load equals a full replay. Scripted LLM only."""

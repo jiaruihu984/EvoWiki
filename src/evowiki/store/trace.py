@@ -1,5 +1,4 @@
-"""Agent run traces and single-shot request inputs in Postgres (migration 0064, design 2026-10-21
-§9.1). The payload shapes are agent/trace.py's; this module only stores and reads them.
+"""Agent run traces and single-shot request inputs in Postgres (migration 0064). The payload shapes are agent/trace.py's; this module only stores and reads them.
 
 Every insert is `on conflict do nothing` on its key: a DBOS workflow body is re-executed from the
 top on recovery and calls the sink again with the same run ids and step numbers, so the first
@@ -35,7 +34,7 @@ from evowiki.llm.chat import ChatRequest, ChatTurn
 from evowiki.llm.models import LLMCall, LLMRequest
 from evowiki.llm.run_context import code_version, output_hash
 from evowiki.store.db import fetch_all, fetch_one
-from evowiki.store.locks import TRACE_PRUNE, try_xact_lock, xact_lock
+from evowiki.store.locks import TRACE_PRUNE, xact_lock
 
 
 def _sink_lock(conn: psycopg.Connection) -> None:
@@ -156,11 +155,19 @@ class PgRequestLog:
         with self._pool.connection() as conn:
             if source_nodes:
                 from evowiki.contracts.memory import ForgetBusy
-                from evowiki.store.dreaming import sources_visible
+                from evowiki.store.dreaming import paused, sources_visible
                 if source_user_id is None:
                     raise ValueError('request provenance needs its user')
                 # memory:user before trace:prune (_sink_lock below), the order forgetting uses
-                if not try_xact_lock(conn, 'memory:user:' + source_user_id) or not sources_visible(conn, source_user_id, source_nodes):
+                if paused(conn, source_user_id):
+                    raise ForgetBusy("forget in progress")
+                try:
+                    conn.execute("set local lock_timeout = '3000ms'")
+                    xact_lock(conn, "memory:user:" + source_user_id)
+                    conn.execute("set local lock_timeout = default")
+                except psycopg.errors.LockNotAvailable as exc:
+                    raise ForgetBusy("memory lock timed out") from exc
+                if paused(conn, source_user_id) or not sources_visible(conn, source_user_id, source_nodes):
                     raise ForgetBusy('request source is unavailable; retry after memory changes')
                 with conn.cursor() as cur:
                     cur.executemany('insert into memory_dependency(user_id,source,target,owner) '
@@ -219,7 +226,7 @@ def steps(conn: psycopg.Connection, run_id: str) -> list[dict]:
 
 
 def request_at(conn: psycopg.Connection, run_id: str, seq: int) -> ChatRequest:
-    """The full request model step `seq` of the run sent (phase 2 replays it)."""
+    """The full request model step `seq` of the run sent (replays it)."""
     rows = fetch_all(conn, "select seq, kind, payload, call_id, ts from agent_step "
                            "where run_id = %s and seq = %s", (run_id, seq))
     if not rows or rows[0]["kind"] != "model":

@@ -1,4 +1,4 @@
-"""The three rewrite knobs of 「再讲深一点 / 换个讲法」 (the product specification
+"""The three rewrite knobs of 「再讲深一点 / 换个讲法」 (
 二, vocabulary borrowed from small-sample studies of how explanations are adapted, paraphrased):
 
   步骤粒度        how much one step does: split finer / merge into bigger steps

@@ -73,6 +73,7 @@ export const WIKI_COPY = {
   get topUndoFailed() { return tr("wiki.copy.WIKI_COPY.topUndoFailed.75"); },
   get topUndoChanged() { return tr("wiki.copy.WIKI_COPY.topUndoChanged.76"); },
   handEditUnsafe: (label: string, why: UnsafeWhy): string => tr("wiki.copy.WIKI_COPY.handEditUnsafe.77", { v0: label ? tr("wiki.copy.WIKI_COPY.handEditUnsafe.78", { v0: label }) : "", v1: HAND_EDIT_WHY[why] }),
+  get handEditBlocked() { return tr("wiki.copy.WIKI_COPY.handEditBlocked"); },
   handEditRefused: (detail: string): string => tr("wiki.copy.WIKI_COPY.handEditRefused.79", { v0: detail }),
   get handEditRestore() { return tr("wiki.copy.WIKI_COPY.handEditRestore.80"); },
   get handEditKeep() { return tr("wiki.copy.WIKI_COPY.handEditKeep.81"); },
@@ -83,7 +84,7 @@ export const WIKI_COPY = {
   // section feedback (controller.feedback)
   get feedbackPageGone() { return tr("wiki.copy.WIKI_COPY.feedbackPageGone.85"); },
   get feedbackSectionGone() { return tr("wiki.copy.WIKI_COPY.feedbackSectionGone.86"); },
-  /** 「哪一部分」: the whole page, then every section in page order (R3.2; sections without a `##` heading too). */
+  /** 「哪一部分」: the whole page, then every section in page order (sections without a `##` heading too). */
   get feedbackOrganizer() { return tr("wiki.copy.WIKI_COPY.feedbackOrganizer.87"); }, get feedbackCheck() { return tr("wiki.copy.WIKI_COPY.feedbackCheck.88"); },
   feedbackLine: (t: string) => tr("wiki.copy.WIKI_COPY.feedbackLine.89", { v0: t }), feedbackRecap: (t: string) => tr("wiki.copy.WIKI_COPY.feedbackRecap.90", { v0: t }),
   feedbackFolded: (label: string) => tr("wiki.copy.WIKI_COPY.feedbackFolded.91", { v0: label }),
@@ -144,7 +145,7 @@ export const WIKI_COPY = {
   get checkTitle() { return tr("wiki.copy.WIKI_COPY.checkTitle.155"); }, get checkOpen() { return tr("wiki.copy.WIKI_COPY.checkOpen.156"); }, get checkLoading() { return tr("wiki.copy.WIKI_COPY.checkLoading.157"); },
   get checkGone() { return tr("wiki.copy.WIKI_COPY.checkGone.158"); },
   get checkUnreadable() { return tr("wiki.copy.WIKI_COPY.checkUnreadable.159"); },
-  // the embedded-html block (an interactive) in a note (embed/embed-block.ts)
+  // an HTML interactive in a note (the embedded-html fence or an evoui html reference; evoui/evoui-block.ts)
   get embedUnreadable() { return tr("wiki.copy.WIKI_COPY.embedUnreadable.160"); }, get embedMissing() { return tr("wiki.copy.WIKI_COPY.embedMissing.161"); },
   get embedFetch() { return tr("wiki.copy.WIKI_COPY.embedFetch.162"); }, get embedFetching() { return tr("wiki.copy.WIKI_COPY.embedFetching.163"); }, get embedFetchFailed() { return tr("wiki.copy.WIKI_COPY.embedFetchFailed.164"); },
   get embedPaused() { return tr("wiki.copy.WIKI_COPY.embedPaused.165"); },
@@ -199,6 +200,8 @@ export const WIKI_COPY = {
   get learnKFailed() { return tr("wiki.copy.WIKI_COPY.learnKFailed.216"); }, get learnEmpty() { return tr("wiki.copy.WIKI_COPY.learnEmpty.217"); },
   reviewProgress: (i: number, n: number) => tr("wiki.copy.WIKI_COPY.reviewProgress.218", { v0: i, v1: n }),
   reviewFromSection: (page: string, heading: string) => `${page} · ${heading}`,
+  get reviewAlreadyRight() { return tr("wiki.copy.reviewAlreadyRight"); },
+  get reviewCardGone() { return tr("wiki.copy.reviewCardGone"); }, get reviewRefresh() { return tr("wiki.copy.reviewRefresh"); },
   get reviewNext() { return tr("wiki.copy.WIKI_COPY.reviewNext.219"); }, get reviewNextDone() { return tr("wiki.copy.WIKI_COPY.reviewNextDone.220"); }, get reviewRight() { return tr("wiki.copy.WIKI_COPY.reviewRight.221"); },
   get reviewProblem() { return tr("wiki.copy.WIKI_COPY.reviewProblem.222"); }, get reviewEnd() { return tr("wiki.copy.WIKI_COPY.reviewEnd.223"); },
   chatReviewPage: (n: number) => tr("wiki.copy.WIKI_COPY.chatReviewPage.224", { v0: n }), chatReviewLeft: (n: number) => tr("wiki.copy.WIKI_COPY.chatReviewLeft.225", { v0: n }), get chatReviewResume() { return tr("wiki.copy.WIKI_COPY.chatReviewResume.226"); },

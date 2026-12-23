@@ -1,6 +1,6 @@
 /**
- * Task 18: the reading assistant's accepted 加入页面 → WikiController.pageEditedElsewhere (re-read the page, update its
- * wiki note), and the controller ruling that an unknown section heading is 另一页上的一段, never the section id.
+ * the reading assistant's accepted 加入页面 → WikiController.pageEditedElsewhere (re-read the page, update its
+ * wiki note), and the rule that an unknown section heading is 另一页上的一段, never the section id.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
@@ -124,7 +124,7 @@ describe("pageEditedElsewhere", () => {
     expect(warn).toHaveBeenCalledOnce();
   });
 
-  it("busy ruling: while a write is in flight nothing is sent; the GET follows once it is over, then lands + syncs", async () => {
+  it("while a write is in flight nothing is sent; the GET follows once it is over, then lands + syncs", async () => {
     const s = setup({ delayMs: 15 });
     await firstPage(s.c);
     const p = s.c.organize();
@@ -167,6 +167,23 @@ describe("pageEditedElsewhere", () => {
 });
 
 describe("pageEditedElsewhere fix round 1", () => {
+  it("another page's note does not wait for the write: written at once, nothing lands in the view", async () => {
+    const s = setup();
+    await twoPages(s.c);      // p2 shown
+    editOnServer(s, "p1");
+    const { pin, release } = heldPin(s);
+    await until(() => s.c.state.busy !== null);
+    const before = view(s.c).page;
+    const edited = s.c.pageEditedElsewhere("p1");
+    await until(() => last(s.sync.runs)?.pageId === "p1");
+    expect(s.c.state.busy).not.toBeNull();
+    expect(last(s.sync.runs)?.sections.find((x) => x.id === "s1")?.body).toBe(EDITED);
+    expect(view(s.c).page).toBe(before);
+    release();
+    await pin;
+    expect(await edited).toBe(true);
+  });
+
   /** Starts 钉住 on s3 with its POST held until the returned release() is called (busy meanwhile). */
   function heldPin(s: Setup): { pin: Promise<void>; release: () => void } {
     const orig = s.api.pin.bind(s.api);
@@ -241,7 +258,7 @@ describe("pageEditedElsewhere fix round 1", () => {
   });
 });
 
-describe("unknown section headings in result lines (controller ruling)", () => {
+describe("unknown section headings in result lines", () => {
   it("a ChangeOut naming a section the shown page does not have → 另一页上的一段, never the id", async () => {
     const s = setup();
     await firstPage(s.c);
@@ -259,7 +276,7 @@ describe("unknown section headings in result lines (controller ruling)", () => {
 
 describe("a hand edit goes up before the sync writes the note", () => {
   const NOTE = "EvoWiki/p1.md";
-  const EDIT = { sections: [{ section_id: "s1", body: "我改的。", note_body: "我改的。" }], removed: [], summary: "【公式】\n删：a\n加：b" };
+  const EDIT = { sections: [{ section_id: "s1", body: "我改的。", note_body: "我改的。" }], summary: "【公式】\n删：a\n加：b" };
   const sends = (s: Setup) => s.api.calls.filter((x) => x.method === "handEdit");
   const settle = async (): Promise<void> => { for (let i = 0; i < 5; i++) await flush(); };
 
@@ -458,7 +475,7 @@ describe("a hand edit goes up before the sync writes the note", () => {
   });
 });
 
-describe("Task 13: wiki files follow the graph", () => {
+describe("wiki files follow the graph", () => {
   it("a trashed page is synced with trashed: true (its file goes to the trash), once per session", async () => {
     const s = setup();
     await firstPage(s.c);

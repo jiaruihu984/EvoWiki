@@ -1,4 +1,4 @@
-"""DBOS for EvoWiki (spec 2026-10-14 §1): system tables in schema `dbos` of the EvoWiki database,
+"""DBOS for EvoWiki: system tables in schema `dbos` of the EvoWiki database,
 an explicit application version (never DBOS's default source hash, so an edit does not orphan
 pending workflows), JSON serialization (never pickle: renamed classes must not break replay).
 One process launches DBOS; `shutdown` is for tests and orderly exits.
@@ -19,14 +19,8 @@ from psycopg.conninfo import conninfo_to_dict
 log = logging.getLogger(__name__)
 
 SYSTEM_SCHEMA = "dbos"
-# b3-12: agent loops no longer record a cancellation step before each model call and tool.
-# b3-11: agent loops record cancellation checkpoints before model calls and tools.
-# b3-10: a turn's first message no longer closes the last session in its own steps (user decision
-#       11: assistant/wrapup.py); b3-9: every page / turn run records forge.pin (the turn's tool factory gets the turn's one
-#       harness.pack read): coding-agent RSI phase 2; b3-8: harness phase 1 (traces) on top of
-#       b3-7 page-write-speed. Bump only when a workflow's step structure changes (spec §1).
-# b3-11: bot_tick records its skip decision, orphan cleanup and idle-write kick as steps.
-APP_VERSION = "b3-12"
+# Bump only when a workflow's step structure changes: a run started by another version is not resumed.
+APP_VERSION = "b3-13"
 _CONNINFO_KEYS = {"user", "password", "host", "port", "dbname"}
 
 
@@ -199,6 +193,34 @@ def sweep_foreign() -> list[str]:
         return out
     with ThreadPoolExecutor(max_workers=1) as pool:
         return pool.submit(sweep).result()
+
+
+def drop_unknown_schedules() -> list[str]:
+    """After launch, once every workflow of this service is registered: deletes each stored schedule whose workflow this
+    service does not have (a feature an upgrade turned off or removed) and cancels the runs it left. DBOS fires every
+    stored schedule, so it would log an error and leave a run that never ends on every tick, for good. A service that
+    has the workflow again stores its schedule again at start-up. Returns the deleted names; runs in a worker thread
+    as `sweep_foreign` does."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from dbos import DBOS
+
+    known = instance()._registry.workflow_info_map
+
+    def drop() -> list[str]:
+        out = []
+        for s in DBOS.list_schedules():
+            if s["workflow_name"] in known:
+                continue
+            DBOS.delete_schedule(s["schedule_name"])
+            log.warning("schedule %s has no workflow here (%s): deleted", s["schedule_name"], s["workflow_name"])
+            for w in DBOS.list_workflows(status=["PENDING", "ENQUEUED"], name=s["workflow_name"],
+                                         load_input=False, load_output=False):
+                DBOS.cancel_workflow(w.workflow_id)
+            out.append(s["schedule_name"])
+        return out
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(drop).result()
 
 
 def app_version() -> str:

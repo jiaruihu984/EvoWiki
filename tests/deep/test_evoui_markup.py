@@ -109,3 +109,9 @@ def test_text_with_bold_is_rich():
 def test_what_cannot_be_read_says_how_to_fix_it(src: str, says: str):
     with pytest.raises(MarkupError, match=says):
         compile_markup(src, title="t", question="q", fallback="f")
+
+
+def test_a_code_fence_round_the_source_is_not_drawn():
+    words = {"title": "图", "question": "问", "fallback": "文字"}
+    source = '{@state a = 1}\n<slider bind={a} min={0} max={5} label="a"/>'
+    assert compile_markup(f"\n```svelte\n{source}\n```\n", **words) == compile_markup(source, **words)

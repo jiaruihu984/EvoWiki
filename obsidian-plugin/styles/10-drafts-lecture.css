@@ -1,0 +1,134 @@
+/* ===== 「正在写」 in the file tree (the demo's `.item.wr span.ws`: 11px text, no dot) ===== */
+.nav-file-title.ew-writing .ew-writing-mark {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+/* ===== Materials D: a draft in the page as track changes (revise/overlay.ts). The marks, the bar and the 和资料不同 line use
+   the EXACT.trk /.revbar /.srcnote rules; these only give the plugin-drawn parts the note's own type (.note p / h2) and
+   hide the note's blocks the marks replace (Reading view; Live Preview replaces the lines). ===== */
+.markdown-preview-view.evowiki-page .evowiki-rv-off>:not(.evowiki-trk-host){display:none}
+.evowiki-page .evowiki-trk-host p.ew-trk{margin:12px 0;font-family:var(--font-text);font-size:16px;line-height:1.9;color:var(--tx-1)}
+.evowiki-page .evowiki-trk-host h2.ew-trk{margin:30px 0 6px;font-family:var(--font-ui);font-size:20px;font-weight:700;line-height:1.9;color:var(--tx-1)}
+.evowiki-page .evowiki-trk-host .ew-insblk .ew-srcnote{margin:4px 0}
+.evowiki-page .evowiki-trk-host>.ew-srcnote,.evowiki-page .evowiki-srcnote-host .ew-srcnote{margin:6px 0;font-family:var(--font-ui);font-size:13.5px}
+.evowiki-page .evowiki-trk-widget{padding:0}
+/* A changed paragraph rendered as the note renders it (revise/marks.ts): the rendered blocks keep the note's own Markdown
+   styles; a block that cannot carry word marks (code, display math, a table) is shown old struck, then new added. */
+.evowiki-page .evowiki-trk-host div.ew-trk{margin:0}
+body .ew .ew-delblk{display:block;color:var(--tx-2);background:color-mix(in srgb,var(--gap) 10%,var(--bg-0));text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--gap) 75%,var(--tx-1));text-decoration-thickness:1.5px;padding:2px 8px;margin:6px 0;border-radius:3px}
+body .ew .ew-delblk::before{content:var(--ew-lbl-del,"");position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* marks inside a code block: no padding, so the columns stay aligned (the block keeps its monospace and grey box) */
+body .ew .ew-trk pre del,body .ew .ew-trk pre ins{padding:0;border-radius:0}
+/* a code block among the marks keeps the note's own code block look (the .ew reset reverts pre / code to the browser's) */
+.evowiki-page .evowiki-trk-host .evowiki-trk-md pre{background:var(--code-background);padding:12px 16px;border-radius:4px;margin:1em 0;overflow-x:auto}
+.evowiki-page .evowiki-trk-host .evowiki-trk-md pre code{font-family:var(--font-monospace);font-size:var(--code-size);background:none;padding:0}
+body .ew .ew-delblk pre,body .ew .ew-insblk pre{margin:4px 0}
+/* the assistant's practice draft: an added EvoUI block, drawn live (EXACT .note .insblk.prac) */
+.evowiki-page .evowiki-trk-host .ew-trk.ew-prac .ew-insblk{padding:10px 12px;margin:12px 0}
+/* ===== /Materials D ===== */
+
+/* a code block in the chat: Obsidian's copy button sits in its corner and shows on hover, as in a note */
+.ew-asst pre { position: relative; }
+.ew-asst pre .copy-code-button { position: absolute; top: 4px; right: 4px; margin: 0; padding: 2px 4px; height: auto; background: var(--background-secondary); border: none; box-shadow: none; opacity: 0; }
+.ew-asst pre:hover .copy-code-button, .ew-asst pre .copy-code-button:focus-visible { opacity: 1; }
+
+/* Initial setup reuses the existing settings controls. */
+body .ew.ew-setup{display:flex;flex-direction:column;gap:16px;min-width:0}
+body .ew-setup .ew-setup-stage{display:flex;flex-direction:column;gap:10px;min-width:0;max-height:65vh;overflow-y:auto;padding-inline:4px}
+body .ew-setup .ew-srow .ew-n .ew-qtip{margin-left:4px;vertical-align:-2px}
+body .ew-setup .ew-srow .ew-n .ew-qtip .ew-tipbox{right:auto;left:-6px}
+body .ew-setup .ew-setup-progress{font-size:12px;color:var(--text-muted);font-variant-numeric:tabular-nums}
+body .ew-setup .ew-setup-background{width:100%;min-height:88px;resize:vertical;box-sizing:border-box}
+body .ew-setup [data-setup-step=background] .ew-srow{grid-template-columns:minmax(0,1fr);gap:6px}
+body .ew-setup .ew-row{flex-wrap:wrap}
+
+/* Keep the model list inside the available viewport. */
+body .ew .ew-mmenu{max-height:65vh;overflow-y:auto}
+
+/* Citation previews in reading notes and assistant answers. */
+body .evowiki-citation-preview{position:fixed;z-index:var(--layer-popover,1000);width:400px;max-width:calc(100vw - 24px);max-height:min(70vh,650px);overflow:auto;box-sizing:border-box;padding:12px 14px;background:var(--background-primary);color:var(--text-normal);border:1px solid var(--background-modifier-border);border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.12),0 1px 3px rgba(0,0,0,.06);font-family:var(--font-interface);font-size:13px;line-height:1.6}
+.theme-dark .evowiki-citation-preview{box-shadow:0 10px 28px rgba(0,0,0,.45),0 1px 3px rgba(0,0,0,.3)}
+body .evowiki-citation-preview section+section{border-top:1px solid var(--background-modifier-border);margin-top:12px;padding-top:12px}
+body .evowiki-citation-head{display:flex;align-items:center;gap:6px;min-width:0}
+body .evowiki-citation-head svg{flex:none;width:16px;height:16px;fill:none;stroke:var(--text-muted);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+body .evowiki-citation-preview strong{font-size:14px;font-weight:500;color:var(--text-normal);overflow-wrap:anywhere;min-width:0}
+body .evowiki-citation-page{margin-left:auto;padding-left:8px;flex:none;font-size:13px;color:var(--text-muted)}
+body .evowiki-citation-preview blockquote{margin:10px 0;padding:2px 0 2px 12px;border-left:3px solid var(--background-modifier-border);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text-normal);font-family:var(--font-text);font-size:15px;line-height:1.7}
+body .evowiki-citation-preview blockquote[hidden]{display:none}
+body .evowiki-citation-preview img{display:block;width:100%;height:auto;margin:10px 0;box-sizing:border-box;border-radius:4px;border:1px solid var(--background-modifier-border);background:white}
+body .evowiki-citation-actions{display:flex;justify-content:flex-end}
+body .evowiki-citation-preview button{height:28px;min-height:28px;padding:0 11px;margin:0;border-radius:7px;border:1px solid var(--background-modifier-border);background:var(--background-primary);color:var(--text-muted);font-size:13px;font-weight:400;cursor:pointer;box-shadow:none}
+body .evowiki-citation-preview button:hover:not(:disabled){background:var(--background-modifier-hover);color:var(--text-normal)}
+body .evowiki-citation-state{font-size:12px;color:var(--text-muted);margin-bottom:4px}
+body .evowiki-citation-state:empty{display:none}
+body .evowiki-citation-anchor{color:var(--link-color);cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px}
+body .evowiki-citation-anchor:focus-visible,body .ew-cite:focus-visible{outline:2px solid var(--text-normal);outline-offset:2px}
+
+/* Reading-view key-sentence Points mode and Lecture mode (adapted from HarryLuoo/unfold, MIT). */
+body{--evowiki-laser:#e5484d}
+body.theme-dark{--evowiki-laser:#ff6369}
+.evowiki-points-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0 12px;font-family:var(--font-ui,var(--font-interface));font-size:13px;line-height:1}
+.evowiki-points-controls button{box-sizing:border-box;height:28px;min-height:28px;padding:0 11px;margin:0;border-radius:7px;border:1px solid var(--border,var(--background-modifier-border));background:var(--bg-0,var(--background-primary));color:var(--tx-2,var(--text-muted));font-family:var(--font-ui,var(--font-interface));font-size:13px;font-weight:400;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;box-shadow:none}
+.evowiki-points-controls[hidden],.evowiki-points-controls button[hidden]{display:none}
+.evowiki-points-controls button:hover:not(:disabled){background:var(--bg-2,var(--background-modifier-hover));color:var(--tx-1,var(--text-normal))}
+.evowiki-points-controls button:disabled{opacity:.45;cursor:default}
+.evowiki-points-controls button[aria-pressed="true"],.evowiki-lecture-controls .evowiki-lecture-primary:not(:disabled){background:var(--accent,var(--text-normal));border-color:var(--accent,var(--text-normal));color:var(--accent-tx,var(--background-primary))}
+.evowiki-points-controls button[aria-pressed="true"]:hover:not(:disabled),.evowiki-lecture-controls .evowiki-lecture-primary:hover:not(:disabled){background:var(--accent,var(--text-normal));color:var(--accent-tx,var(--background-primary));filter:brightness(1.06)}
+.evowiki-key{font-weight:inherit}
+.evowiki-points-on .evowiki-points-hide:not(.evowiki-points-open .evowiki-points-hide){display:none !important}
+.evowiki-points-on .evowiki-points-partial:not(.evowiki-points-open){font-size:0;line-height:0;visibility:hidden}
+.evowiki-points-on .evowiki-key,.evowiki-points-on .evowiki-points-keep{visibility:visible}
+.evowiki-points-on .evowiki-points-partial:not(.evowiki-points-open) .evowiki-key,.evowiki-points-on .evowiki-points-partial:not(.evowiki-points-open) .evowiki-points-keep{font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5)}
+.evowiki-points-on .evowiki-points-more{cursor:pointer}
+.evowiki-points-on .evowiki-points-lead:not(.evowiki-points-open)::before{content:"⋯ ";font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5);visibility:visible;color:var(--tx-3,var(--text-faint))}
+.evowiki-points-on .evowiki-points-trail:not(.evowiki-points-open)::after{content:" ⋯";font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5);visibility:visible;color:var(--tx-3,var(--text-faint))}
+.evowiki-points-on .evowiki-points-open{font-size:var(--font-text-size,16px);line-height:var(--line-height-normal,1.5);visibility:visible}
+/* A block with nothing kept: one 「⋯」; a run of them shows one. */
+.evowiki-points-on .evowiki-points-folded:not(.evowiki-points-open)::before{content:"⋯";display:inline-block;margin:2px 0;padding:0 8px 2px;border-radius:4px;background:var(--bg-1,var(--background-secondary-alt));color:var(--tx-3,var(--text-faint));font-size:14px;line-height:18px;letter-spacing:1px;cursor:pointer}
+.evowiki-points-on .evowiki-points-folded:not(.evowiki-points-open)+.evowiki-points-folded:not(.evowiki-points-open){display:none}
+
+.evowiki-points-controls:has(.evowiki-lecture-active){position:sticky;top:8px;z-index:45;width:max-content;max-width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid var(--border,var(--background-modifier-border));border-radius:10px;background:var(--bg-0,var(--background-primary));box-shadow:0 8px 24px rgba(0,0,0,.08)}
+.theme-dark .evowiki-points-controls:has(.evowiki-lecture-active){box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.evowiki-points-controls:has(.evowiki-lecture-active)>.evowiki-points-mode{display:none}
+.evowiki-lecture-controls{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 0 4px;padding-left:10px;border-left:1px solid var(--border,var(--background-modifier-border))}
+.evowiki-lecture-controls.evowiki-lecture-active,.evowiki-points-controls:not(:has(>.evowiki-points-mode:not([hidden])))>.evowiki-lecture-controls{margin-left:0;padding-left:0;border-left:0}
+.evowiki-lecture-controls [hidden]{display:none !important}
+.evowiki-lecture-step{font-size:12px;color:var(--tx-3,var(--text-faint));font-variant-numeric:tabular-nums;padding:0 2px}
+.evowiki-lecture-error{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;color:var(--gap,var(--text-error))}
+.evowiki-lecture-pending{display:none !important}
+/* Takes its place while its Markdown is drawn, then is written in. */
+.evowiki-lecture-writing{visibility:hidden}
+/* 讲课 plays on an isolated stage over the reading pane so Obsidian's virtualizer is never touched or zeroed. */
+.evowiki-lecture-pane{position:relative !important}
+.evowiki-lecture-stage{position:absolute !important;inset:0 !important;z-index:40 !important;overflow-y:auto !important;background:var(--background-primary) !important}
+/* The empty stage going away over the page: the page already takes the clicks. */
+.evowiki-lecture-lifting{pointer-events:none}
+/* Room under the last thing written, so it can be read at 38% of the view (a wiki note's own sizer sets 80px !important). */
+.markdown-preview-view.evowiki-lecture-stage .evowiki-lecture-sheet.evowiki-lecture-sheet{min-height:0 !important;padding-bottom:55vh !important}
+.evowiki-lecture-item{transition:opacity .25s ease}
+.evowiki-lecture-busy::before{content:"";display:inline-block;width:10px;height:10px;margin-right:6px;vertical-align:-1px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:evowiki-lecture-spin .8s linear infinite}
+@keyframes evowiki-lecture-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.evowiki-lecture-busy::before{animation:none}}
+@keyframes evowiki-lecture-wipe{from{opacity:0;clip-path:inset(-12px 100% -12px -240px)}to{opacity:1;clip-path:inset(-12px -40% -12px -240px)}}
+.evowiki-lecture-in{animation:evowiki-lecture-wipe .5s ease-out}
+@keyframes evowiki-lecture-fade-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.evowiki-lecture-fade{animation:evowiki-lecture-fade-in .26s ease-out}
+/* The sections already taught fade back. */
+.evowiki-lecture-past{opacity:.45}
+.evowiki-lecture-ink{position:absolute;inset:0;pointer-events:none;z-index:30}
+.evowiki-lecture-dot{position:absolute;width:12px;height:12px;margin:-6px;border-radius:50%;background:var(--evowiki-laser);box-shadow:0 0 12px 3px color-mix(in srgb,var(--evowiki-laser) 55%,transparent)}
+.evowiki-lecture-mark{position:absolute;height:2.5px;transform-origin:left center;pointer-events:none;border-radius:2px;background:var(--evowiki-laser)}
+.evowiki-lecture-narration{display:block !important;visibility:visible !important;font-family:var(--font-text) !important;font-size:15px !important;line-height:1.65 !important;color:var(--text-normal);margin:.6em 0 1em;padding:9px 14px;border-left:2px solid var(--background-modifier-border);border-radius:0 8px 8px 0;background:var(--background-secondary)}
+.evowiki-lecture-narration>p{margin:0}
+@media print{.evowiki-lecture-controls,.evowiki-lecture-stage{display:none !important}}
+
+/* Transitions: only what appears for the first time, or a state he changes (a redraw never replays them) */
+body .ew .ew-thread>.ew-enter{animation:rise .22s ease-out}
+body .ew .ew-hist.ew-fade,body .ew .ew-thread.ew-fade,body .ew .ew-composer.ew-fade{animation:ew-fadein .16s ease-out}
+@keyframes ew-fadein{from{opacity:0}to{opacity:1}}
+body .ew .ew-seg button{transition:background-color .15s ease,color .15s ease,box-shadow .15s ease}
+body .ew .ew-btn,body .ew .ew-iconbtn{transition:background-color .15s ease,border-color .15s ease,color .15s ease}
+body .ew .ew-side .ew-fade{animation:ew-fadein .16s ease-out}
+

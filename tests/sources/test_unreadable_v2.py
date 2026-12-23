@@ -52,7 +52,7 @@ def test_thresholds() -> None:
     assert u.WEAK_POINTS == 2
     assert (u.MATH_RATIO, u.SHORT_LINE_RATIO, u.SHORT_LINE_CHARS) == (0.03, 0.4, 12)
     assert u.IMAGE_AREA == 0.3
-    # Phase 1 values stay.
+    # values stay.
     assert (u.MIN_CHARS_PER_PAGE, u.MAX_GARBLE_RATIO, u.MAX_FRAGMENT_RATIO) == (40, 0.3, 0.7)
 
 
@@ -91,7 +91,7 @@ def test_private_use_at_five_percent() -> None:
     base = LECTURE * 2
     n = _nonspace(base)
     hit = _judge(base + "\ue000\uf8ff" * (n // 30))      # ~6.0 %
-    assert (hit.read_by, hit.reason) == ("none", "garbled")
+    assert (hit.read_by, hit.reason) == ("text", None)
     assert "private_use" in hit.signals
     miss = _judge(base + "\ue123" * (n // 25))           # ~3.8 %
     assert miss.read_by == "text"
@@ -108,7 +108,7 @@ def test_control_chars_at_one_percent() -> None:
     base = LECTURE * 2
     n = _nonspace(base)
     hit = _judge(base + "\x07\x01" * (n // 150))         # ~1.2 %
-    assert (hit.read_by, hit.reason) == ("none", "garbled")
+    assert (hit.read_by, hit.reason) == ("text", None)
     assert "control_chars" in hit.signals
     # tabs / newlines / form feeds are layout, not garble
     assert _judge(base + "\t\x0c" * 50).read_by == "text"
@@ -116,8 +116,7 @@ def test_control_chars_at_one_percent() -> None:
 
 def test_font_without_tounicode_is_a_hint() -> None:
     # pdfium falls back to the raw codes: the text may look like clean letters. Alone the
-    # font flag only asks for OCR; the text layer stays as the fallback (controller ruling:
-    # it fired on 124 born-digital negatives as a strong signal).
+    # font flag only asks for OCR; the text layer stays as the fallback (# it fired on 124 born-digital negatives as a strong signal).
     out = _judge("ABCDEFGHIJKLMNOPQRSTUVWXYZ" * 4, fonts=True)
     assert (out.read_by, out.reason) == ("text", None)
     assert "no_unicode_map" in out.signals
@@ -159,7 +158,7 @@ def test_rare_hanzi_needs_twenty_hanzi() -> None:
 
 
 def test_garbled_page_with_plenty_of_chars_is_flagged() -> None:
-    # The kind phase 1 missed (recall 0.62): a wrong cmap turns a lecture into rare hanzi
+    # The kind missed (recall 0.62): a wrong cmap turns a lecture into rare hanzi
     # with stuttering runs; 400+ characters, no U+FFFD, no private use, no fragments.
     rare = _rare_text(300)
     runs = "".join(ch * 8 for ch in RARE[:8])

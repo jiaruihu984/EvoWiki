@@ -1,15 +1,51 @@
 do $$
 declare
+  n bigint;
+begin
+  if exists (select from wiki_event where type = 'teaching_spec_saved'
+             and payload @> '{"spec":{"items":[{"origin":"import"}]}}') then
+    delete from wiki_snapshot where user_id in (
+      select user_id from wiki_event where type = 'teaching_spec_saved'
+       and payload @> '{"spec":{"items":[{"origin":"import"}]}}');
+    alter table wiki_event disable trigger wiki_event_append_only;
+    update wiki_event e set payload = jsonb_set(e.payload, '{spec,items}', (
+      select jsonb_agg(case when it ->> 'origin' = 'import'
+                            then jsonb_set(it, '{origin}', '"user"'::jsonb)
+                            else it end order by ord)
+        from jsonb_array_elements(e.payload #> '{spec,items}') with ordinality as items(it, ord)
+    ))
+    where e.type = 'teaching_spec_saved'
+      and e.payload @> '{"spec":{"items":[{"origin":"import"}]}}';
+    get diagnostics n = row_count;
+    alter table wiki_event enable trigger wiki_event_append_only;
+    raise notice '0100: migrated % teaching_spec_saved event(s) with origin=import to user', n;
+  end if;
+
+  if exists (select 1 from wiki_event
+              where type in ('spec_import_previewed', 'spec_import_closed')) then
+    delete from wiki_snapshot where user_id in (
+      select distinct user_id from wiki_event
+       where type in ('spec_import_previewed', 'spec_import_closed'));
+    alter table wiki_event disable trigger wiki_event_append_only;
+    delete from wiki_event where type in ('spec_import_previewed', 'spec_import_closed');
+    get diagnostics n = row_count;
+    alter table wiki_event enable trigger wiki_event_append_only;
+    raise notice '0100: % import preview event(s) deleted', n;
+  end if;
+end $$;
+
+do $$
+declare
   stale constant text[] := array['H1.teach_import'];
   reason constant text := '0100：这一项设置对应的步骤已经没有了（贴来的讲解说明改在聊天里记成偏好），已移除并存档';
   r record;
   v integer;
   n integer;
 begin
-  if exists (select 1 from wiki_event e,
-                    jsonb_array_elements(e.payload -> 'spec' -> 'items') it
-              where e.type = 'teaching_spec_saved' and it ->> 'origin' = 'import') then
-    raise exception '0100: a stored teaching rule still has origin import; settle it before this migration';
+  -- 0107 drops both archives.
+  if to_regclass('harness_history_archive') is null
+     and to_regclass('harness_value_archive') is null then
+    return;
   end if;
 
   insert into harness_history_archive (source_table, user_id, key, row, reason, migrated_at)
@@ -45,16 +81,4 @@ begin
     raise notice '0100 %: harness setting % removed (archived; was %)', r.user_id, r.key,
       left(r.value #>> '{}', 80);
   end loop;
-
-  if exists (select 1 from wiki_event
-              where type in ('spec_import_previewed', 'spec_import_closed')) then
-    delete from wiki_snapshot where user_id in (
-      select distinct user_id from wiki_event
-       where type in ('spec_import_previewed', 'spec_import_closed'));
-    alter table wiki_event disable trigger wiki_event_append_only;
-    delete from wiki_event where type in ('spec_import_previewed', 'spec_import_closed');
-    get diagnostics n = row_count;
-    alter table wiki_event enable trigger wiki_event_append_only;
-    raise notice '0100: % import preview event(s) deleted', n;
-  end if;
 end $$;

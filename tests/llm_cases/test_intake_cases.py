@@ -1,9 +1,9 @@
-"""Offline cases for the goal chain after S1 (spec 2026-10-28-llm-call-consolidation): goals.intake
+"""Offline cases for the goal chain after S1: goals.intake
 — S1, one call per goal (goals/blocks.py, intake@v31: the blocks and the goal record), and the
 a block being entered — goals.enter (S2, goals/intake.py, enter@v1): one call that splits it one
 layer and, with his own words, estimates what he knows. The refine, split and gap calls are gone.
 
-Information flow (the product specification): S1 and the entered
+Information flow: S1 and the entered
 outline follow CREATE — they see the whole graph with ids (every node with its parents, parts,
 prerequisites with phrases and the evidence K has) and reuse an existing node by `existing_id`.
 The estimate follows OWN_WORDS — it reads his own words (about the block, for the goal), fenced,
@@ -64,7 +64,7 @@ class FakeLLM:
         return [q for q, _ in self.calls]
 
 
-# User ruling (intake@v15+): no prompt of the chain touches a test goal (machine learning, deep
+# Since intake@v15: no prompt of the chain touches a test goal (machine learning, deep
 # learning, music theory, SVD, correlation, z-scores, linear algebra, math). The one worked example
 # is Metacademy's 哥德尔不完备定理, which shares no concept with the ML / NN / SVD gold sets.
 TEST_GOAL_WORDS = ("机器学习", "深度学习", "乐理", "奇异值", "相关系数", "z-score", "z 分数", "线性代数",
@@ -154,7 +154,7 @@ def test_the_entered_outline_has_no_observations_and_no_teaching_standard():
 
 @pytest.mark.parametrize("call", ["outline_block", "outline_block_known"])
 def test_the_entered_outline_has_the_recommended_rule_with_the_logic_counter_example(call):
-    """Relation layers (user ruling 2026-10-14): specific ends only, never a whole field; the
+    """Relation layers: specific ends only, never a whole field; the
     counter-example (conceptual understanding needs no computational knowledge) is in the worked
     example's domain, not a test goal's (TEST_GOAL_WORDS is checked on every prompt)."""
     p = _all_prompts()[call]
@@ -169,7 +169,7 @@ def test_the_entered_outline_has_the_recommended_rule_with_the_logic_counter_exa
 
 
 def test_the_entered_outline_judges_atomic_not_page_size():
-    """Spec 2026-10-28 §2.4 (intake@v32): a part is atomic when it is one thing that can be
+    """ (intake@v32): a part is atomic when it is one thing that can be
     learned and checked on its own — page size has nothing to do with it; no reference line."""
     p = _all_prompts()["outline_block"]
     assert "atomic（true = 它已经是一件能独立学、独立检验的事" in p

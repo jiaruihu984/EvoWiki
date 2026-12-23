@@ -29,7 +29,9 @@ describe("pageToFollow", () => {
     expect(pageToFollow(note(""), F, st())).toBeNull();
     expect(pageToFollow(note("p2", "Notes/A.md"), F, st())).toBeNull();
     expect(pageToFollow(note("p2"), F, st({ demo: true }))).toBeNull();
-    expect(pageToFollow(note("p2"), F, st({ busy: { what: "organize", abortable: true } }))).toBeNull();
+    expect(pageToFollow(note("p2"), F, st({ busy: { what: "prefs", abortable: false } }))).toBeNull();
+    // a page write holds only its own page: the follow goes on while one runs
+    expect(pageToFollow(note("p2"), F, st({ busy: { what: "organize", abortable: true } }))).toBe("p2");
   });
 
   it("nothing when the controller already shows that page", async () => {

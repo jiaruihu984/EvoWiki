@@ -2,7 +2,7 @@
 `fixture` holds the output (a template name from `deep/evoui/examples.json`, or a text), the grade
 list names checks from here or from graders.py. No model is called; cost $0.
 
-EvoUI, three layers (proposal §6): (1) code: the block validates and renders without error in the
+EvoUI, three layers (proposal): (1) code: the block validates and renders without error in the
 product's own headless Chromium, (2) replay: every probe (a control set to two values) changes what
 the page shows, the check the product runs when a block is written (`deep.render.PlaywrightChecker`),
 (3) human labels: `files/evoui_labels.yaml`, empty until the user fills it, never graded by a model.

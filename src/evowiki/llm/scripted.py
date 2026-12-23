@@ -1,10 +1,31 @@
+import json
 from collections.abc import Callable
 from typing import Any
 
-from evowiki.llm.chat import ChatRequest, ChatResponse, ChatTurn, StreamSink
+from evowiki.llm.chat import ChatRequest, ChatResponse, ChatTurn, StreamSink, ToolCall
 from evowiki.llm.models import LLMRequest, ProviderResponse
 
 Responder = Callable[[str, LLMRequest], str]
+
+
+def _submitted(request: ChatRequest, answer: Callable[[LLMRequest], ProviderResponse]) -> ChatResponse:
+    """A planning loop's turn (`wikiapp/goal/planner_agent`) from a script that answers in JSON: the
+    task and what came back since, answered with one `submit_plan` call."""
+    back = [m.text for m in request.messages if m.role == "tool"]
+    out = answer(LLMRequest(
+        purpose=request.purpose, prompt_version=request.prompt_version, subject=request.subject,
+        system=request.system, prompt="\n".join([request.messages[0].text, *back]),
+        params=request.params))
+    try:
+        args, unparsed = json.loads(out.raw_output), None
+    except ValueError:
+        args, unparsed = {}, out.raw_output
+    call = ToolCall(id=f"submit-{len(back)}", name="submit_plan", args=args, unparsed=unparsed)
+    return ChatResponse(turn=ChatTurn(tool_calls=(call,)), model_version=out.model_version, cost=0.0)
+
+
+def _plans(request: ChatRequest) -> bool:
+    return any(t.name == "submit_plan" for t in request.tools)
 
 
 class ScriptedProvider:
@@ -21,6 +42,12 @@ class ScriptedProvider:
         self.calls.append(request)
         return ProviderResponse(raw_output=self._responder(model, request),
                                 model_version=f"{self.name}-scripted", cost=0.0)
+
+    def chat(self, model: str, request: ChatRequest,
+             stream: StreamSink | None = None) -> ChatResponse:
+        if not _plans(request):
+            raise AssertionError(f"unscripted chat call: {request.purpose}/{request.subject}")
+        return _submitted(request, lambda req: self.complete(model, req, {}))
 
 
 class ScriptedChatProvider:
@@ -58,6 +85,8 @@ class ScriptedChatProvider:
 
     def chat(self, model: str, request: ChatRequest,
              stream: StreamSink | None = None) -> ChatResponse:
+        if self._complete is not None and _plans(request):
+            return _submitted(request, lambda req: self.complete(model, req, {}))
         self.chat_calls.append(request)
         self.streamed.append(stream is not None)
         try:

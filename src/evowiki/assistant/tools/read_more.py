@@ -1,6 +1,6 @@
-"""The assistant's read tools beyond search / read_page / read_k (assistant-actions spec §1.1):
+"""The assistant's read tools beyond search / read_page / read_k:
 `read_path`, `read_goals`, `read_graph`, `read_reviews`, `read_review_digest`, `why`,
-`read_activity`, `read_usage`, `today_plan`, `read_rules`. They read the wiki (a snapshot per call), the Bot tables and the usage
+`read_activity`, `read_usage`, `today_plan`. They read the wiki (a snapshot per call), the Bot tables and the usage
 tables; none writes, none touches the ledger, none calls a model. A tool that read one goal or point
 names it in `ToolResult.summary` (the chat's tool line: 读了「学会 PCA」的学习路径)."""
 
@@ -14,13 +14,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from evowiki.agent.tool_helpers import clip, fail, run_guarded, spec
 from evowiki.agent.tools import Source, ToolContext, ToolResult
+from evowiki.assistant.contracts import PRACTICE_ROUTE
 from evowiki.goals.guardrails import ASPECT_ZH, BAND_WORD
 from evowiki.sources.exam_store import exam_counts, frequent_nodes
 from evowiki.wikiapp.graph_out import evidence_lines
 from evowiki.wikiapp.paths import path_cards, path_items
 from evowiki.wikiapp.repo import Repo
 from evowiki.wikiapp.review import card_id, review_digest, review_page, review_today, sources
-from evowiki.wikiapp.teachspec import effective_spec
 
 CHARS = 4000
 STATUS_ZH = {"not_started": "没开始", "learning": "在学", "done": "学完"}
@@ -119,7 +119,8 @@ def _next_title(snap, path_id: str, now: datetime) -> str | None:
 
 def _diagnosis_lines(snap: Any, now: datetime) -> list[str]:
     """Goals whose opening diagnosis he left open: what is left, and how it comes back."""
-    from evowiki.wikiapp.goal import _open_draft, rough_blocks
+    from evowiki.wikiapp.goal.helpers import _open_draft
+    from evowiki.wikiapp.goal.lifecycle import rough_blocks
     out = []
     for mid, m in snap.state.maps.items():
         draft = _open_draft(snap.state, mid, None)
@@ -454,28 +455,6 @@ def read_usage(a: BaseModel, ctx: ToolContext, d: ReadDeps) -> ToolResult:
     return ToolResult(content="花费（美元，这里没有汇率）" + "；".join(lines) + ("。" + "，".join(lim) if lim else "。没设上限。"))
 
 
-# ---- read_rules ----
-
-SCOPE_ZH = {"any": "所有页面", "concept": "讲概念时", "exercise": "做练习时", "quick": "快速版"}
-AUTHORITY_ZH = {"user": "你定的", "rsi": "自动改进可以调整", "pending": "等你确认"}
-
-
-class RulesArgs(_A):
-    pass
-
-
-def read_rules(a: BaseModel, ctx: ToolContext, d: ReadDeps) -> ToolResult:
-    """The teaching rules in force (the spec's items): text, where it applies, where it came from."""
-    spec = effective_spec(d.repo.load(ctx.user_id).state)
-    if not spec.items:
-        return ToolResult(content="还没有讲解规则。")
-    lines = [f"讲解规则（第 {spec.version} 版）："]
-    for i in spec.items:
-        where = SCOPE_ZH.get(i.scope, i.scope) + (f"，只用在「{i.domain}」" if i.domain else "")
-        lines.append(f"- {i.item_id}：{i.text}（{where}；{AUTHORITY_ZH[i.authority]}）")
-    return ToolResult(content=clip("\n".join(lines), CHARS))
-
-
 def build_read_tools(deps: ReadDeps) -> list[Any]:
     t = lambda *x: _Tool(deps, *x)
     return [
@@ -488,7 +467,7 @@ def build_read_tools(deps: ReadDeps) -> list[Any]:
           "改图谱之前先读它。", ReadGraphArgs, read_graph),
         t("read_reviews", "今天到期的复习卡和其余所有复习卡（card_id、哪一页哪一段、问题）。改或删卡之前先读。",
           ReadReviewsArgs, read_reviews),
-        t("open_review", "他要现在复习（「帮我复习」「开始复习」）或要考考他（「考考我」「出道题考我」）：在这段对话里显示复习卡，"
+        t("open_review", "他要现在复习（「帮我复习」「开始复习」）时用。" + PRACTICE_ROUTE +
           "他在卡上一张张交，题目不写在回答里。「考考我这页」给 this_page，「考考我某一页」给 page，这一页的卡不管到没到期都出。"
           "开始复习也会恢复「今日复习」卡的提醒。", OpenReviewArgs, open_review),
         t("read_review_digest", "「这周学得怎么样」「最近有什么进步」：这一周（或今天）哪些点进步了、"
@@ -503,6 +482,4 @@ def build_read_tools(deps: ReadDeps) -> list[Any]:
           "只有对应日期的金额和预算状态清楚可读时才报告这些值。"
           "若返回失败、空值或金额不可读，说明当前查不到；不要通过 read_activity 或其他工具估算。",
           UsageArgs, read_usage),
-        t("read_rules", "列出用户现在的讲解规则（每条的内容、适用范围、来源）。加或改规则之前先读。",
-          RulesArgs, read_rules),
     ]

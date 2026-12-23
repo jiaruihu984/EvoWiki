@@ -44,6 +44,16 @@ Phoenix 删除失败时，账本里的那一行保留，下一轮再试（日志
 
 这一步需要从 PyPI 下载 arize-phoenix 到 uv 的缓存，不会做系统级安装。是否运行由用户决定：
 
+Windows PowerShell（环境变量不能写在命令前面，要先设置再运行；路径换成你的安装目录）：
+
+```powershell
+$env:PHOENIX_WORKING_DIR = "D:/EvoWiki/.phoenix"
+$env:PHOENIX_DEFAULT_RETENTION_POLICY_DAYS = "7"
+uvx --from arize-phoenix==20.26.1 phoenix serve
+```
+
+bash / zsh：
+
 ```bash
 PHOENIX_WORKING_DIR=D:/EvoWiki/.phoenix PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=7 uvx --from arize-phoenix==20.26.1 phoenix serve
 ```

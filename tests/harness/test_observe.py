@@ -1,4 +1,4 @@
-"""Watching applied harness changes (harness RSI phase 2, Task 11): the anchor metrics before vs
+"""Watching applied harness changes (harness RSI): the anchor metrics before vs
 after a change (signals by time; deep write runs' cost and latency by pack version), the points
 kept in `harness_observation`, the automatic rollback after two harmful points in a row and the
 lessons written from the outcome. Real Postgres; fake signals, `agent_run` / `llm_call` rows."""
@@ -178,7 +178,7 @@ def test_page_cost_and_latency_split_by_pack_version(env):
     assert res.verdict == "harmful" and not res.rolled_back
     (pt,) = _points(pool, cid)
     cost = next(d for d in pt.deltas if d["metric"] == "page_cost")
-    # the unfinished job's partial cost is left out like its latency (final review M4)
+    # the unfinished job's partial cost is left out like its latency
     assert (cost["n_before"], cost["n_after"], cost["before"]) == (12, 12, pytest.approx(0.10))
     lat = next(d for d in pt.deltas if d["metric"] == "page_latency")
     assert (lat["n_before"], lat["n_after"]) == (12, 13)          # the unpriced job has a latency

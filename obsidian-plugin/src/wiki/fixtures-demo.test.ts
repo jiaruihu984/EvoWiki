@@ -12,7 +12,7 @@ import { renderLearn } from "./render-learn";
 import { fakeActions } from "./render-test-kit";
 import { changeRows } from "./bot/change-rows";
 import { whyLines } from "./bot/why-text";
-import { buildStarMap } from "./starmap";
+import { buildStarMap } from "./graph";
 import { DotTracker } from "./dots";
 
 const names = { page: () => null, concept: () => null, hub: () => null };
@@ -249,14 +249,14 @@ describe("demo fixture assistant and usage", () => {
     expect(sessions).toEqual({ [key]: "ses_mine" });
   });
 
-  it("seedSeen: changes from before today were already looked at (app.js boot SEEN.eng), so 个性化 counts 3 like the demo (the preference to confirm, the code change to review, the new tool)", async () => {
+  it("seedSeen: changes from before today were already looked at (app.js boot SEEN.eng), so 个性化 counts 2 (the code change to review and the new tool)", async () => {
     const { fx, c } = rig();
     await c.init();
     await c.loadEngine();
     const keys: string[] = [];
     fx.seedSeen(keys);
     expect(keys).toHaveLength(1);
-    expect(new DotTracker({ load: () => keys, save: () => {} }).update(c.state, "today").engine).toBe(3);
+    expect(new DotTracker({ load: () => keys, save: () => {} }).update(c.state, "today").engine).toBe(2);
     const mine = ["engine@5"];
     fx.seedSeen(mine);
     expect(mine).toEqual(["engine@5"]);
@@ -354,7 +354,7 @@ describe("demo fixture: Bot data (app.js freshBot + ENGINE.log rows 1–2)", () 
     expect((await a.botSuggestions("today")).map((x) => x.suggestion_id)).toEqual(["sg_review"]);
     expect((await a.botWhy({ suggestionId: "sg_wrong" })).reaction?.status).toBe("not_interested");
     expect((await a.botDecide("act_merge1", "approve")).status).toBe("executed");
-    expect((await a.botBadge()).pending_actions).toBe(0);
+    expect((await a.botActions("proposed"))).toEqual([]);
     expect((await a.botPause("forever")).paused).toBe("always");
   });
 });

@@ -1,5 +1,4 @@
-"""Executors of the assistant's graph, review-card, rule and settings actions (assistant-actions
-spec §1.4, §1.5, §1.7, §7, §10): `node_split`, `node_relation`, `node_known`, `node_move`,
+"""Executors of the assistant's graph, review-card, rule and settings actions: `node_split`, `node_relation`, `node_known`, `node_move`,
  `card_new`, `card_fix` (fix / drop), `review_postpone`, `rule`, `settings`,
 `exemplar`.
 (`bot.executors_assistant` has the page / path / goal kinds and `register_assistant_executors`,
@@ -21,11 +20,11 @@ Content shapes (what Task 5's tools propose):
   (refused without it, like `path_seen`).
 - node_relation `{op: "remove"|"add"|"change", kind, src, dst, phrase?, to?: {kind?, src?, dst?,
   phrase?}, graph_seen}`: an added / changed relation has source `user` and stays an UNVERIFIED
-  soft order (unified node graph §7); K cannot forget a prerequisite (`nodes.ksync`).
+  soft order (unified node graph); K cannot forget a prerequisite (`nodes.ksync`).
 - node_move `{node_id, parent, keep_old?, graph_seen}`: a new `part_of` parent (the old ones go
   unless `keep_old`).
 - node_known `{node_id}`: 「这个我早会了」 - K evidence only (a stored path is not touched: 可以跳过
-  is derived from K, skill design A7 #8), then ONE confirm item in
+  is derived from K, skill design A7), then ONE confirm item in
   `result["item"]`; `NodeKnownExecutor.confirm` records the answer and takes the claim back when it
   was wrong.
 - card_new `{page_id, cards: [{section_id, cue, answer}]}` (recall cues for sections that have none; a
@@ -62,6 +61,7 @@ from evowiki.goals.diagnostic import IDK, answer_observation
 from evowiki.goals.fold import Page
 from evowiki.goals.intake import IntakeResult
 from evowiki.goals.review import fading
+from evowiki.goals.text import ANSWER_MAX, CUE_MAX
 from evowiki.nodes import GraphError, NodeGraph, Relation, UndoConflict, restore_relations, rewire
 from evowiki.nodes import undo as graph_undo
 from evowiki.runtime.llm_calls import (
@@ -91,10 +91,8 @@ from evowiki.wikiapp.node_split import ask_split, named_split, split_events, spl
 from evowiki.wikiapp.path_edits import commit_paths, skip_plan
 from evowiki.wikiapp.path_order import shown
 from evowiki.wikiapp.repo import Commit, Repo, Snapshot, WikiConflict, WikiInvalid
-from evowiki.wikiapp.review import card_id, deadline_days
+from evowiki.wikiapp.review import card_id, deadline_days, goal_path_ids
 from evowiki.wikiapp.review_cards import (
-    ANSWER_MAX,
-    CUE_MAX,
     Card,
     find_card,
     summary_cue,
@@ -133,7 +131,7 @@ MOVED = "执行时数据已被其他操作修改，本条未生效，请重新�
 
 Gateway = Callable[[str], CountingGateway | None]
 
-# the scopes each kind touches (spec §1.4 / §1.5 / §1.7); `bot.executors_assistant.SCOPES` has them
+# the scopes each kind touches; `bot.executors_assistant.SCOPES` has them
 GRAPH_SCOPES: dict[str, tuple[Scope, ...]] = {
     "node_split": ("structure",),
     "node_relation": ("structure",),
@@ -240,8 +238,11 @@ class NodeSplitExecutor(_Graph):
     atomic mark, and undo only marks the row. Undo: `nodes.ops.undo` of the graph change; refused
     when a later change touched the parts or a page / path uses a new one."""
 
+    def summary_of(self, action: ActionRow, content: dict[str, Any]) -> str:
+        return f"拆成 {len(content['pages'])} 个子点：" + "、".join(p["title"] for p in content["pages"])
+
     def revise(self, action: ActionRow, draft: Any) -> dict[str, Any]:
-        return revise_pages(action.content, draft, allow_new=True)
+        return revise_pages(action.content, draft, allow_new=True, rename=True)
 
     @staticmethod
     def _named(snap: Snapshot, node_id: str, parts: Sequence[tuple[str, str]]) -> IntakeResult:
@@ -446,17 +447,23 @@ class NodeKnownExecutor(_Graph):
         return {"node_id": node_id, "cells": list(plan.declared),
                 "item": item.model_dump(mode="json")}
 
-    def _retract(self, user_id: str, action: ActionRow, observed: Sequence[AspectEvent] = ()
-                 ) -> None:
+    def _retract(self, user_id: str, action: ActionRow, observed: Sequence[AspectEvent] = (),
+                 *, only_known: bool = False) -> None:
+        """Take the claim back. `only_known` (a wrong confirm answer): only the cells still
+        declared 「会」 go back (a later declaration on a cell stands), and the answer is recorded once
+        - never refused, so the wrong answer is not lost and never applied twice."""
         u = self._undo_data(action)
         now = self._clock()
         snap = self._repo.load(user_id)
-        for cell in u["declared"]:
+        declared = dict(u["declared"])
+        for cell in list(declared):
             if snap.k.belief(cell, now).declared != "know":
-                raise ActionRefused("该知识点的「已会」状态此后已有修改，无法撤销")
+                if not only_known:
+                    raise ActionRefused("该知识点的「已会」状态此后已有修改，无法撤销")
+                del declared[cell]
         aspect: list[AspectEvent] = list(observed)
         aspect += [Declare(event_id=self._new_id("aev"), ts=now, cell=cell, value=prev)
-                   for cell, prev in u["declared"].items()]
+                   for cell, prev in declared.items()]
         aspect += [RetireNote(event_id=self._new_id("aev"), ts=now, entry_id=note_id(eid))
                    for eid in u["notes"]]
         kc = k_changed(snap, apply_in_memory(snap, aspect), snap.state.current_page,
@@ -495,7 +502,7 @@ class NodeKnownExecutor(_Graph):
                 self._repo.commit(self._repo.load(user_id), Commit(aspect=observed))
                 return {"correct": True, "correct_index": item.answer, "undone": False,
                         "message": f"回答正确，已确认「{name}」为「已会」。"}
-            self._retract(user_id, action, observed)
+            self._retract(user_id, action, observed, only_known=True)
         return {"correct": False, "correct_index": item.answer, "undone": True,
                 "message": f"确认题回答错误，已撤回「{name}」的「已会」标记。"}
 
@@ -650,7 +657,7 @@ class CardNewExecutor(_Graph):
         with _refusing():
             snap = self._repo.load(user_id)
             rec = snap.state.pages.get(u["page_id"])
-            if rec is None or rec.page is None:
+            if rec is None or u["page_id"] in snap.state.trashed_pages or rec.page is None:
                 raise ActionRefused("该页面已不存在，无法撤销")
             page = rec.page
             for m in u["cards"]:
@@ -761,7 +768,7 @@ class CardFixExecutor(_Graph):
                     extra=[self._mark(action)]))
                 return {"restored": u["card_id"]}
             rec = snap.state.pages.get(u["page_id"])
-            if rec is None or rec.page is None:
+            if rec is None or u["page_id"] in snap.state.trashed_pages or rec.page is None:
                 raise ActionRefused("该页面已不存在，无法撤销")
             sid, checks = u["section_id"], None
             if u["mode"] == "cue":
@@ -818,9 +825,12 @@ class ReviewPostponeExecutor(_Graph):
                                               state.review_postponed)]
                 if scope == "goal":
                     gid = c.get("goal_id")
-                    if not isinstance(gid, str) or gid not in state.paths:
+                    # a goal map too - every path of it (`goal_path_ids`), as set_deadline
+                    paths = goal_path_ids(state, gid) if isinstance(gid, str) else []
+                    if not paths:
                         raise ActionRefused("该目标已不存在")
-                    wanted = {x for p in state.paths[gid].path.pages for x in p.concepts}
+                    wanted = {x for pid in paths for p in state.paths[pid].path.pages
+                              for x in p.concepts}
                     due = [x for x in due if x.rsplit(".", 1)[0] in wanted]
                 cells = due
                 if not cells:

@@ -149,7 +149,7 @@ def test_default_is_cpu_unchanged(fakes):
     assert fakes.made == []
     with gpu._LOCK:                                   # the CPU embedder never takes the GPU lock
         assert e.embed_documents(["a"]) == [[1.0, 0.0, 0.0]]
-    assert fakes.made == [{"model_name": DEFAULT_EMBED_MODEL}] and fakes.batches == [None]
+    assert [m["model_name"] for m in fakes.made] == [DEFAULT_EMBED_MODEL] and "providers" not in fakes.made[0] and fakes.batches == [None]
     assert fakes.preloaded == 0
 
 

@@ -1,4 +1,4 @@
-"""Wiki-app state -> `wikiapp.wiki_schemas` output shapes. Structured only (D17/D21): no assembled
+"""Wiki-app state -> `wikiapp.wiki_schemas` output shapes. Structured only: no assembled
 labels or sentences; the client formats them."""
 
 import hashlib
@@ -22,12 +22,12 @@ from evowiki.goals.contracts import (
 from evowiki.goals.diagnostic import IDK
 from evowiki.goals.fold import Page
 from evowiki.goals.language import Language
-from evowiki.goals.reading_annotations import current_keys, current_lecture
+from evowiki.goals.reading_annotations import current_keys
 from evowiki.goals.review import ReviewSettings
 from evowiki.goals.text import lookups
-from evowiki.wiki.catalog import UNNAMED_PAGE, all_known, concept_label
+from evowiki.wikiapp.catalog import UNNAMED_PAGE, all_known, concept_label
 from evowiki.wikiapp.events import DiffNote, PageRecord
-from evowiki.wikiapp.goal import DraftResult
+from evowiki.wikiapp.goal.common import DraftResult
 from evowiki.wikiapp.kwrite import concept_name, concept_roles, is_page_stale
 from evowiki.wikiapp.lineage import check_artifact, section_artifact
 from evowiki.wikiapp.page_folder import first_node
@@ -78,7 +78,7 @@ def goal_draft_out(res: DraftResult, *, user_id: str = "",
     """An open draft with its last round's questions (answer keys and option meanings of quizzes
     stay server-side; a self-report's meanings are shown), or what it finished as. `map_out`:
     attached by the caller. No draft (entering a node only showed its parts, or reopened a
-    point's path: spec 2026-10-28 §2.2): the outcome alone."""
+    point's path): the outcome alone."""
     d = res.draft
     if d is None:
         return GoalDraftOut(draft_id=None, page_id=res.page_id, path_id=res.path_id,
@@ -173,12 +173,10 @@ def section_out(state: WikiState, k: KView, section: OutlineSection, st: Section
                 answered: int | None = None, user_id: str = "") -> SectionOut:
     """One section as the client sees it; `text` None = not written yet (empty cue / body)."""
     body = text.body if text is not None else ""
-    beats, targets = current_lecture(section.id, section.heading, body, text.reading_annotations if text else None)
     return SectionOut(
         id=section.id, heading=section.heading, role=section.role,
         cue=text.cue if text is not None else "", body=body,
         keys=current_keys(section.heading, body, text.reading_annotations) if text is not None else [],
-        lecture_beats=beats, lecture_targets=targets,
         note_body=text.note_body if text is not None else None,
         folded=st.folded, fold_locked=st.fold_locked,
         foldable=section.role in FOLDABLE_ROLES, pinned=st.pinned, changed=changed,
@@ -204,6 +202,18 @@ def diff_out(diff: DiffNote | None) -> DiffNoteOut | None:
         folded=list(diff.folded), unfolded=list(diff.unfolded), patched=list(diff.patched))
 
 
+def _followup_said(state: WikiState, record: PageRecord, sid: str, correct: bool | None) -> str | None:
+    """The follow-up already recorded on the page's own answer to `sid`. One from before the text was
+    last written may be about a replaced question, so it is left out."""
+    if sid not in record.checks:
+        return None
+    since = record.written.at if record.written is not None else record.created_at
+    said = [f for f in state.followups.values()
+            if f.answer_ref == f"check:{record.page_id}:{sid}" and f.created_at >= since
+            and (f.choice in ("sure", "vague", "guess")) == (correct is True)]
+    return max(said, key=lambda f: f.created_at).choice if said else None
+
+
 def record_section_out(state: WikiState, k: KView, record: PageRecord,
                        sid: str, *, user_id: str = "") -> SectionOut:
     """One section of an organized page, with its stored state, text, change mark and answer."""
@@ -220,7 +230,8 @@ def record_section_out(state: WikiState, k: KView, record: PageRecord,
     up: dict = {"artifact_id": section_artifact(user_id, page, sid), "citations": citations}
     if out.check is not None and s.check is not None:
         up["check"] = out.check.model_copy(update={
-            "artifact_id": check_artifact(user_id, record.page_id, sid, s.check)})
+            "artifact_id": check_artifact(user_id, record.page_id, sid, s.check),
+            "followup": _followup_said(state, record, sid, out.check.correct)})
     return out.model_copy(update=up)
 
 
@@ -314,9 +325,12 @@ def page_out(state: WikiState, k_view: KView, record: PageRecord, *, calls: int 
     page = record.page
     if page is None or trashed:
         return PageOut(organized=False, **base)
+    from evowiki.wikiapp.page_version import page_fingerprint
+
     o = page.outline
     return PageOut(
         organized=True, source=o.source, profile=o.profile,
+        page_version=page_fingerprint(record),
         source_changed=changed_titles(record) if record.has_body else [],
         assumed=cells_out(state, k_view, o.assumed, user_id=user_id),
         sections=[record_section_out(state, k_view, record, s.id, user_id=user_id)
@@ -327,7 +341,7 @@ def page_out(state: WikiState, k_view: KView, record: PageRecord, *, calls: int 
 
 
 def shelvable(record: PageRecord, k: KView) -> bool:
-    """收为参考卡 is offered (spec 2026-10-29 retire-curate §4): the page is organized, not shelved,
+    """收为参考卡 is offered (retire-curate): the page is organized, not shelved,
     and every cell of every target is 确定会."""
     return record.page is not None and not record.shelved and all_known(k, record.targets)
 
@@ -390,7 +404,7 @@ def writer_out(record: PageRecord) -> WriterOut | None:
     return WriterOut(model=m.model, at=m.at, cost_usd=m.cost_usd, fallback_reason=m.fallback_reason)
 
 
-# ---- catalog, K grid (Task 10) ----
+# ---- catalog, K grid ----
 
 NOTE_KINDS = {"goal": "self", "quiz": "quiz", "check": "check", "feedback": "feedback",
               "ask": "ask", "declare": "declare", "probe": "quiz", "probeself": "self",

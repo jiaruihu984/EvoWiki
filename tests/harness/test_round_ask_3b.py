@@ -1,5 +1,4 @@
-"""A round asks the user whenever the composed diff has a key that needs approval (harness phase 3b
-Task 3), whatever the user's `rsi` approval level; H10 changes carry the replay costs. Uses the
+"""A round asks the user whenever the composed diff has a key that needs approval (harness ), whatever the user's `rsi` approval level; H10 changes carry the replay costs. Uses the
 phase-2 round fakes of tests/harness/test_round.py (scripted improver, fake replays and judge, the
 FakeApprovals ledger); nothing reaches a real provider."""
 
@@ -13,7 +12,7 @@ from tests.harness.test_round import H1, NOW, Env, FakeImprover, FakeReplay, U
 from tests.teach.fake_approvals import Effect, FakeApprovals
 
 H3 = PackDiff(ops=(KeyOp("H3.deep.read_page", False),))
-H10 = PackDiff(ops=(KeyOp("H10.deep.write.tier", "good"),))
+H4_AND_H3 = PackDiff(ops=(KeyOp("H4.deep.max_tool_calls", 70), KeyOp("H3.deep.read_page", False)))
 
 
 def test_an_approval_key_is_asked_even_when_the_level_does_not_ask(pool):
@@ -39,15 +38,15 @@ def test_an_approval_key_is_asked_even_when_the_level_does_not_ask(pool):
     assert (ch["status"], ch["version"]) == ("applied", 1)
 
 
-def test_an_h10_change_is_asked_with_the_replay_costs(pool):
-    env = Env(pool, improver=FakeImprover(H10), approvals=FakeApprovals(ask=False),
+def test_a_cost_key_with_approval_is_asked_with_the_replay_costs(pool):
+    env = Env(pool, improver=FakeImprover(H4_AND_H3), approvals=FakeApprovals(ask=False),
               replay=FakeReplay(cost=(0.010, 0.006)))
     r = env.run()
     assert r.status == "asked"
     (ch,) = env.changes()
     assert ch["cost_before"] == pytest.approx(0.010) and ch["cost_after"] == pytest.approx(0.006)
     (p,) = env.deps.approvals.proposals
-    assert "改为 质量优先" in p["summary"] and "少花 $0.004" in p["summary"], p["summary"]
+    assert "改为 70" in p["summary"] and "少花 $0.004" in p["summary"], p["summary"]
 
 
 def test_an_h1_change_still_applies_when_the_level_does_not_ask(pool):

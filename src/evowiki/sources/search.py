@@ -68,6 +68,9 @@ def tokenize(text: str) -> list[str]:
 
 # --- the two retrievers ---------------------------------------------------------------------
 
+MIN_VECTOR_SCORE = 0.25
+
+
 def vector_hits(conn: psycopg.Connection, user_id: str, query_vec: Sequence[float], *,
                 source_ids: list[str] | None, k: int, embedder: Embedder) -> list[SourceHit]:
     """Exact cosine among chunks embedded by this same (embedder_id, model_version, dim).
@@ -230,37 +233,39 @@ _RERANK_MAX_TEXT_BYTES = 8 * 2**20
 
 
 def _scope_key(conn: psycopg.Connection, user_id: str,
-               source_ids: list[str] | None, *, vectors: bool = False) -> tuple[list[str], tuple]:
+               source_ids: list[str] | None, *, vectors: bool = False
+               ) -> tuple[list[str], tuple, dict[str, str]]:
     # The write-side statement triggers advance these versions transactionally. Warm
     # queries read only source metadata, never chunk bodies or fingerprints of the corpus.
     versions = fetch_all(conn,
-        "select source_id, search_version, embedding_search_version from source "
+        "select source_id, title, search_version, embedding_search_version from source "
         "where user_id = %s and deleted_at is null "
         "and (%s::text[] is null or source_id = any(%s)) order by source_id",
         (user_id, source_ids, source_ids))
     wanted = [r["source_id"] for r in versions]
+    titles = {r["source_id"]: r["title"] for r in versions}
     scope = (conn.info.host, conn.info.port, conn.info.dbname, user_id)
     key = (scope, tuple(
         (r["source_id"], r["search_version"], r["embedding_search_version"] if vectors else 0)
         for r in versions))
-    return wanted, key
+    return wanted, key, titles
 
 
 def _cached_corpus(conn: psycopg.Connection, user_id: str,
                    source_ids: list[str] | None, *, text_bytes_limit: int | None = None
-                   ) -> tuple[list[str], list[ChunkRow], bm25s.BM25 | None, bool]:
-    wanted, key = _scope_key(conn, user_id, source_ids)
+                   ) -> tuple[list[str], list[ChunkRow], bm25s.BM25 | None, bool, dict[str, str]]:
+    wanted, key, titles = _scope_key(conn, user_id, source_ids)
     if not wanted:
-        return [], [], None, False
+        return [], [], None, False, {}
     cached = _lexical_cache.get(key)
     if cached is not None:
         chunks, retriever = cached
-        return wanted, chunks, retriever, True
+        return wanted, chunks, retriever, True, titles
     if text_bytes_limit is not None:
         size = fetch_one(conn, "select coalesce(sum(octet_length(text)), 0) as bytes "
                          "from source_chunk where source_id = any(%s)", (wanted,))
         if size["bytes"] > text_bytes_limit:
-            return wanted, [], None, False
+            return wanted, [], None, False, titles
     # chunks and tokens are cached per source, so another subset of the same sources only
     # rebuilds the index (BM25 statistics are over the subset), not the DB read and jieba
     scope, versions = key
@@ -277,7 +282,7 @@ def _cached_corpus(conn: psycopg.Connection, user_id: str,
     chunks = [c for sid in wanted for c in parts[sid][0]]
     retriever = _index([t for sid in wanted for t in parts[sid][1]])
     _lexical_cache.put(key, (chunks, retriever))
-    return wanted, chunks, retriever, False
+    return wanted, chunks, retriever, False, titles
 
 
 def _vector_coverage(conn: psycopg.Connection, user_id: str, source_ids: list[str] | None,
@@ -297,7 +302,7 @@ def _vector_coverage(conn: psycopg.Connection, user_id: str, source_ids: list[st
 
 def _cached_vector_coverage(conn: psycopg.Connection, user_id: str, source_ids: list[str] | None,
                             embedder: Embedder) -> tuple[int, int, int]:
-    wanted, scope = _scope_key(conn, user_id, source_ids, vectors=True)
+    wanted, scope, _ = _scope_key(conn, user_id, source_ids, vectors=True)
     if not wanted:
         return 0, 0, 0
     key = (scope, embedder.id, embedder.model_version, embedder.dim)
@@ -316,7 +321,7 @@ def _cached_vector_coverage(conn: psycopg.Connection, user_id: str, source_ids: 
 def _rerank_candidates(conn: psycopg.Connection, user_id: str, query: str, source_ids: list[str],
                        dense: list[SourceHit], embedder: PassageEmbedder
                        ) -> tuple[dict[str, SourceHit], dict[str, str], int, bool]:
-    _, chunks, retriever, cache_hit = _cached_corpus(
+    _, chunks, retriever, cache_hit, _ = _cached_corpus(
         conn, user_id, source_ids, text_bytes_limit=_RERANK_MAX_TEXT_BYTES)
     if not chunks:
         return {}, {}, 0, cache_hit
@@ -351,7 +356,7 @@ def diagnose_search(pool: ConnectionPool, user_id: str, query: str, *, embedder:
     candidates: dict[str, SourceHit] = {}
     passages: dict[str, str] = {}
     candidate_lexical_hits = 0
-    if k > 0 and query.strip() and source_ids != []:
+    if k > 0 and any(ch.isalnum() for ch in query) and source_ids != []:
         depth = max(k * 3, 20)
         with pool.connection() as conn:
             # Keep the versions, cached content and vector results in one snapshot when
@@ -376,11 +381,13 @@ def diagnose_search(pool: ConnectionPool, user_id: str, query: str, *, embedder:
                                       source_ids=source_ids,
                                       k=max(k, 20) if reranker is not None else k,
                                       embedder=embedder)
+                    vec = [hit for hit in vec if hit.score >= MIN_VECTOR_SCORE]
                     if reranker is not None:
                         candidates, passages, candidate_lexical_hits, cache_hit = (
                             _rerank_candidates(conn, user_id, query, source_ids, vec, embedder))
             else:
-                wanted, chunks, retriever, cache_hit = _cached_corpus(conn, user_id, source_ids)
+                wanted, chunks, retriever, cache_hit, titles = _cached_corpus(
+                    conn, user_id, source_ids)
                 source_count, chunk_count = len(wanted), len(chunks)
                 if chunks:
                     if not passage_embedder:
@@ -393,9 +400,14 @@ def diagnose_search(pool: ConnectionPool, user_id: str, query: str, *, embedder:
                     if ready:
                         vec = vector_hits(conn, user_id, embedder.embed_query(query),
                                           source_ids=wanted, k=depth, embedder=embedder)
+                        vec = [hit for hit in vec if hit.score >= MIN_VECTOR_SCORE]
                     q = tokenize(query)
-                    if retriever is not None and q:
-                        lex = _ranked(chunks, retriever, q, depth)
+                    if q:
+                        if retriever is not None:
+                            lex = _ranked(chunks, retriever, q, depth)
+                        lex = lex + _title_hits(
+                            conn, user_id, wanted, titles, chunks,
+                            phrases=[query], body_hits=lex, k=depth, phrase_mode=False)
     if dense_only:
         hits = vec[:k]
         if reranker is not None and passages:
@@ -418,21 +430,20 @@ def search_sources(pool: ConnectionPool, user_id: str, query: str, *, embedder: 
                            source_ids=source_ids, k=k).hits
 
 
-def phrase_hits(chunks: Sequence[ChunkRow], phrases: Sequence[str], *, k: int) -> list[SourceHit]:
-    """Lexical only (no vectors): the chunks that contain every token of at least one phrase (a
-    page title, a concept name), ranked by that phrase's best BM25 score. Whether a material
-    talks about something at all: a vector neighbour is always found, so it never counts here."""
-    if not chunks or k <= 0:
-        return []
-    retriever = _index([tokenize(c.text) for c in chunks])
-    if retriever is None:
-        return []
-    return _phrase_hits(chunks, retriever, phrases, k=k)
+def phrase_matches(text: str, phrases: Sequence[str]) -> bool:
+    """Whether `text` contains every token of at least one non-empty phrase."""
+    have = set(tokenize(text))
+    if not have:
+        return False
+    for phrase in phrases:
+        need = set(tokenize(phrase))
+        if need and need <= have:
+            return True
+    return False
 
 
-def _phrase_hits(chunks: Sequence[ChunkRow], retriever: bm25s.BM25,
-                 phrases: Sequence[str], *, k: int) -> list[SourceHit]:
-    best = np.zeros(len(chunks))
+def _phrase_scores(retriever: bm25s.BM25, n: int, phrases: Sequence[str]) -> np.ndarray:
+    best = np.zeros(n)
     for phrase in phrases:
         q = tokenize(phrase)
         need = set(q)
@@ -444,15 +455,93 @@ def _phrase_hits(chunks: Sequence[ChunkRow], retriever: bm25s.BM25,
             for token in need:
                 scores[retriever.get_scores([token]) <= 0] = 0
         np.maximum(best, scores, out=best)
-    return _chunk_hits(chunks, best, k)
+    return best
+
+
+def _phrase_hits(chunks: Sequence[ChunkRow], retriever: bm25s.BM25,
+                 phrases: Sequence[str], *, k: int) -> list[SourceHit]:
+    return _chunk_hits(chunks, _phrase_scores(retriever, len(chunks), phrases), k)
+
+
+def _title_hits(conn: psycopg.Connection, user_id: str, wanted: list[str],
+                titles: dict[str, str], chunks: Sequence[ChunkRow], *,
+                phrases: Sequence[str], body_hits: Sequence[SourceHit],
+                k: int, phrase_mode: bool) -> list[SourceHit]:
+    """Title-only lexical matches (source titles and section titles) for sources/sections not
+    already matched in body chunks. Ranked strictly after `body_hits` so title-only matches never
+    outrank stronger body matches."""
+    remaining = k - len(body_hits)
+    if remaining <= 0 or not wanted or not chunks:
+        return []
+    first_by_source: dict[str, ChunkRow] = {}
+    first_by_section: dict[tuple[str, str], ChunkRow] = {}
+    for c in chunks:
+        first_by_source.setdefault(c.source_id, c)
+        first_by_section.setdefault((c.source_id, c.section_id), c)
+    body_chunks = {h.chunk_id for h in body_hits}
+    body_sources = {h.source_id for h in body_hits}
+    body_sections = {(h.source_id, h.section_id) for h in body_hits}
+    candidates: list[tuple[ChunkRow, str]] = []
+    for sid in wanted:
+        if sid not in body_sources and sid in first_by_source:
+            title = titles.get(sid, "").strip()
+            if title and first_by_source[sid].chunk_id not in body_chunks:
+                candidates.append((first_by_source[sid], title))
+    sec_rows = fetch_all(
+        conn,
+        "select t.source_id, t.section_id, t.title from source_section t "
+        "join source s using (source_id) "
+        "where s.user_id = %s and s.deleted_at is null and t.source_id = any(%s) "
+        "order by t.source_id, t.ord, t.section_id",
+        (user_id, wanted))
+    for r in sec_rows:
+        key = (r["source_id"], r["section_id"])
+        if key not in body_sections and key in first_by_section:
+            stitle = (r["title"] or "").strip()
+            if stitle and first_by_section[key].chunk_id not in body_chunks:
+                candidates.append((first_by_section[key], stitle))
+    if not candidates:
+        return []
+    retriever = _index([tokenize(t) for _, t in candidates])
+    if retriever is None:
+        return []
+    if phrase_mode:
+        scores = _phrase_scores(retriever, len(candidates), phrases)
+    else:
+        q = tokenize(phrases[0]) if phrases else []
+        if not q:
+            return []
+        scores = retriever.get_scores(q)
+    best_by_chunk: dict[str, tuple[ChunkRow, float]] = {}
+    for (chunk, _), raw in zip(candidates, scores, strict=True):
+        s = float(raw)
+        if s <= 0:
+            continue
+        prev = best_by_chunk.get(chunk.chunk_id)
+        if prev is None or s > prev[1]:
+            best_by_chunk[chunk.chunk_id] = (chunk, s)
+    if not best_by_chunk:
+        return []
+    ranked = sorted(best_by_chunk.values(), key=lambda x: (-x[1], x[0].chunk_id))[:remaining]
+    if body_hits:
+        min_body = min(h.score for h in body_hits)
+        max_title = max(s for _, s in ranked)
+        scale = (min_body * 0.5) / max_title if max_title > 0 else 0.0
+        ranked = [(c, s * scale) for c, s in ranked]
+    return [SourceHit(chunk_id=c.chunk_id, source_id=c.source_id, section_id=c.section_id,
+                      page=c.page, text=c.text, score=s) for c, s in ranked]
 
 
 def lexical_sources(pool: ConnectionPool, user_id: str, phrases: Sequence[str], *,
                     source_ids: list[str] | None = None, k: int = 20) -> list[SourceHit]:
-    """`phrase_hits` over this user's live sources (optionally only `source_ids`)."""
+    """`phrase_hits` over this user's live sources (optionally only `source_ids`), including
+    source/section title-only matches ranked strictly after body matches."""
     if k <= 0 or not phrases or source_ids == []:
         return []
     with pool.connection() as conn:
         conn.execute("set transaction isolation level repeatable read")
-        _, chunks, retriever, _ = _cached_corpus(conn, user_id, source_ids)
-    return [] if retriever is None else _phrase_hits(chunks, retriever, phrases, k=k)
+        wanted, chunks, retriever, _, titles = _cached_corpus(conn, user_id, source_ids)
+        body = [] if retriever is None else _phrase_hits(chunks, retriever, phrases, k=k)
+        extra = _title_hits(conn, user_id, wanted, titles, chunks,
+                            phrases=phrases, body_hits=body, k=k, phrase_mode=True)
+    return body + extra

@@ -1,7 +1,7 @@
 /**
  * The old standalone EvoWiki 陪读助手 panel. Still registered (a saved workspace may restore it), but nothing opens it
  * any more: the command and 问陪读助手 open the wiki sidebar's 助手 tab. It mounts the same AssistantPanel on the same
- * controller (Ruling R8.1), so both show one conversation. Closing it only detaches: a running answer keeps streaming.
+ * controller, so both show one conversation. Closing it only detaches: a running answer keeps streaming.
  */
 import { ItemView, type WorkspaceLeaf } from "obsidian";
 import { AssistantPanel } from "./assistant-panel";

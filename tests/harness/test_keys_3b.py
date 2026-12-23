@@ -2,7 +2,8 @@ import pytest
 
 from evowiki.contracts import harness_keys as keys
 from evowiki.contracts import tool_names
-from evowiki.contracts.harness_pack import HarnessInvalid, validate
+from evowiki.contracts.harness_pack import EMPTY, HarnessInvalid, validate
+from evowiki.harness.diff import KeyOp, PackDiff, apply_diff, refuse
 
 
 def test_forged_opt_in_is_auto_bool():
@@ -24,7 +25,6 @@ def test_is_builtin_is_the_static_registry_only():
     assert not tool_names.is_builtin("deep", "check_balanced")
     assert not tool_names.is_builtin("bot", "read_page")
     assert keys.h12_tool_key("deep", "x_y") == "H12.tool.deep.x_y"
-    assert keys.h12_patch_key("fc_1") == "H12.patch.fc_1"
 
 
 def test_reserved_forge_names_are_not_keys():
@@ -58,12 +58,21 @@ def test_forge_limit_keys_only_lower():
 
 
 def test_h10_forge_code():
-    assert keys.STEPS_H10["forge.code"] == ("forge.code", ("good", "deep"))
-    assert keys.needs_approval("H10.forge.code.tier")
+    """R4-04 retired STEPS_H10 and all H10.forge.code.* keys."""
+    assert not hasattr(keys, "STEPS_H10")
+    for name, val in (("H10.forge.code.tier", "deep"), ("H10.forge.code.thinking", False)):
+        assert keys.key_of(name) is None
+        with pytest.raises(KeyError):
+            keys.needs_approval(name)
+        with pytest.raises(HarnessInvalid):
+            validate(name, val)
+        with pytest.raises(HarnessInvalid):
+            apply_diff(EMPTY, PackDiff((KeyOp(name, val),)))
+        assert refuse(PackDiff((KeyOp(name, val),)), EMPTY, {}, defaults={}) is not None
 
 
 def test_a_trailing_newline_is_never_a_key_or_a_name():
-    """`$` with `re.match` accepts a trailing newline; every 3b pattern uses fullmatch (T1)."""
+    """`$` with `re.match` accepts a trailing newline; every 3b pattern uses fullmatch."""
     for name in ("H3.deep.check_balanced\n", "H12.tool.deep.check_balanced\n",
                  "H12.patch.fc_abc\n", "H2.deep.read_page\n", "H2.deep.check_balanced.x\n"):
         assert keys.key_of(name) is None, name

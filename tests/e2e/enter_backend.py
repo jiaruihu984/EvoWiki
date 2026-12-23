@@ -1,5 +1,4 @@
-"""Disposable /wiki backend for the Stage 2 「进入一块」 walkthrough in REAL Obsidian (plan
-the product specification T5; driver obsidian-plugin/scripts/real-obsidian/
+"""Disposable /wiki backend for the Stage 2 「进入一块」 walkthrough in REAL Obsidian (driver obsidian-plugin/scripts/real-obsidian/
 stage2-enter-walkthrough.mjs). Test-only: tests/e2e/blocks_backend.py (fresh test database, the
 scripted chat turn, S1's six 黑壳虾 blocks, probe / path / writer fakes, fail closed on an
 unscripted call) plus a scripted goals.enter (S2: one call per entry splits one level and, with his

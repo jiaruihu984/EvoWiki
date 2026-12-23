@@ -1,5 +1,4 @@
-"""The one-time relayout of a graph placed by an older layout (`wikiapp.graph_layout`, bug
-2026-10-15): recorded as `GraphSaved(action="relayout")`, applied once, replay-exact; a graph made
+"""The one-time relayout of a graph placed by an older layout (`wikiapp.graph_layout`, bug): recorded as `GraphSaved(action="relayout")`, applied once, replay-exact; a graph made
 by the current code is never relaid; a reset starts over."""
 
 from datetime import UTC, datetime

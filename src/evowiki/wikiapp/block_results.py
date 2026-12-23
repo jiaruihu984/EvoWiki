@@ -1,4 +1,4 @@
-"""What a reader did in an EvoUI block comes back as evidence (chatgpt-observations §7.5: the quiz
+"""What a reader did in an EvoUI block comes back as evidence (chatgpt-observations: the quiz
 results ChatGPT never sees, EvoWiki keeps).
 
 POST /wiki/assets/{asset_id}/results {answers?, state?, events?, progress?}: the block is the stored
@@ -71,7 +71,7 @@ from evowiki.wikiapp.wiki_schemas import (
 
 BLOCK_ACTION = "block_result"
 LABEL_MAX = 600
-# node kind -> the item `kind` its events carry (D3)
+# node kind -> the item `kind` its events carry
 ITEM_KINDS = {"quiz": "quiz", "flashcards": "flashcard", "fill-blank": "fill-blank",
               "sentence": "sentence", "app": "app", "component": "component"}
 COMPONENT_NODE = "component"               # the one node of a graded library component
@@ -398,7 +398,8 @@ def block_results(repo: Repo, assets: AssetStore, gw: CountingGateway | None, us
     # may be cut at the limit; event lines that do not fit refuse the post (fail closed)
     head = [f"交互结果《{block.get('title', '')}》", *lines]
     if len("；".join(head)) > SIGNAL_TEXT_MAX:
-        raise WikiInvalid(f"一次回传的总结 / 选择 / 请求太多，记不下（超过 {SIGNAL_TEXT_MAX} 字），请分批发送")
+        raise WikiInvalid(f"一次回传的总结 / 选择 / 请求太多，记不下（超过 {SIGNAL_TEXT_MAX} 字），请分批发送",
+                          code="block_signal_too_large")
 
     signal_id = None
     change = None

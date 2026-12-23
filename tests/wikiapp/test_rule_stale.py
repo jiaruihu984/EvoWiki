@@ -97,12 +97,13 @@ def test_an_edit_marks_only_the_pages_written_with_that_rule(env):  # noqa: F811
     pids = _pages(env)
     snap = env[0].load(U)
     used = {i for g in snap.state.section_logs[pids[0]].values() for i in g.spec_items}
-    assert "d04" in used                                   # an "any" rule every page used
-    assert population(snap, (SpecPatchOp(op="edit_item", item_id="d04", text="x"),)) == pids
+    assert "d13" in used and "d14" not in used             # the sample page shows it
+    assert population(snap, (SpecPatchOp(op="edit_item", item_id="d13", text="x"),)) == pids
+    assert population(snap, (SpecPatchOp(op="remove_item", item_id="d14"),)) == []
     assert population(snap, (SpecPatchOp(op="remove_item", item_id="h-9"),)) == []
     assert population(snap, (PARAM,)) == pids
     ch = Changes(env)
-    ch.apply("r1", SpecPatchOp(op="edit_item", item_id="d04", text="新词先用一个生活里的例子讲清楚。"))
+    ch.apply("r1", SpecPatchOp(op="edit_item", item_id="d14", text="新词先用一个生活里的例子讲清楚。"))
     assert ch.mark() == 3
 
 

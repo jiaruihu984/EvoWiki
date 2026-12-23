@@ -15,12 +15,12 @@ DEEPSEEK = GatewayConfig(generator=ModelRef(provider="deepseek", model="d"),
 USER = Account(user_id="u1", group="assistant")
 
 
-class Tiers:
+class Picks:
     def __init__(self, chosen):
         self.chosen = chosen
 
-    def chosen_tier(self, account):
-        return self.chosen
+    def model_pick(self, account):
+        return self.chosen, None
 
 
 def test_without_usage_control_the_config_decides(tmp_path):
@@ -30,30 +30,31 @@ def test_without_usage_control_the_config_decides(tmp_path):
     assert gw.route_provider("generator", USER, "assistant.turn") == "anthropic"
 
 
-def test_with_tiers_the_account_s_tier_decides(tmp_path):
-    for chosen, want in (("good", "anthropic"), ("fast", "deepseek")):
+def test_with_model_picks_the_account_s_model_decides(tmp_path):
+    configs = {"anthropic/c": CLAUDE, "deepseek/d": DEEPSEEK}
+    for chosen, want in (("anthropic/c", "anthropic"), ("deepseek/d", "deepseek")):
         usage = UsageControl(meter=None, prices=PriceTable({}),   # type: ignore[arg-type]
-                             tier_configs={"fast": DEEPSEEK, "good": CLAUDE},
-                             tiers=Tiers(chosen))
+                             model_configs=configs,
+                             tiers=Picks(chosen))
         gw = Gateway(DEEPSEEK, CallLog(tmp_path / "c.jsonl"), usage=usage)
         assert gw.route_provider("generator", USER, "assistant.turn") == want
-        assert gw.route_provider("generator") == "deepseek"      # no account: no tier
+        assert gw.route_provider("generator") == "deepseek"      # no account: gateway default
 
 
 def test_route_ref_and_route_provider_agree_with_the_call_route(tmp_path):
     """`route_ref` (the provider and model a call would use) agrees with `route_provider` and with
-    the route a real call takes (`_route`), unmetered and metered, for several accounts,
-    purposes and tier pins."""
+    the route a real call takes (`_route`), unmetered and metered, for several accounts and
+    purposes."""
     accounts = (USER, Account(user_id="u1", group="rsi"),
-                Account(user_id="u1", group="rsi", tier_pin="good"),
-                Account(user_id="u1", group="assistant", tier_pin="fast"),
-                Account(user_id="u2", group="page", tier_pin="good"))
+                Account(user_id="u1", group="assistant"),
+                Account(user_id="u2", group="page"))
     purposes = (None, "assistant.turn", "deep.write", "harness.judge")
     gateways = [Gateway(CLAUDE, CallLog(tmp_path / "c.jsonl"))]
-    for chosen in ("good", "fast"):
+    configs = {"anthropic/c": CLAUDE, "deepseek/d": DEEPSEEK}
+    for chosen in ("anthropic/c", "deepseek/d"):
         usage = UsageControl(meter=None, prices=PriceTable({}),   # type: ignore[arg-type]
-                             tier_configs={"fast": DEEPSEEK, "good": CLAUDE},
-                             tiers=Tiers(chosen))
+                             model_configs=configs,
+                             tiers=Picks(chosen))
         gateways.append(Gateway(DEEPSEEK, CallLog(tmp_path / "c.jsonl"), usage=usage))
     seen = set()
     for gw in gateways:

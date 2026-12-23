@@ -1,6 +1,6 @@
 import { localizedAttribute } from "../../i18n/index";
 /**
- * Review mode of a wiki note (UI principles 2026-10-21 §三; full-demo app.js revBar / trackEls): while the page has a ready
+ * Review mode of a wiki note (UI principles §三; full-demo app.js revBar / trackEls): while the page has a ready
  * `page_revise` draft, the note SHOWS the draft as track changes. It is a display overlay only: the note file is never
  * written here (the draft reaches it through the note sync after 确认替换).
  *
@@ -32,10 +32,10 @@ import { pageWaitActions, waitBar } from "../page-waits";
 import { writeBlocked } from "../actions";
 
 /** Renders note Markdown into an element for an owner (main.ts: MarkdownRenderer.render(app, md, into, "", owner)). */
-export type OwnedRender = (md: string, into: HTMLElement, owner: Component) => Promise<void>;
+type OwnedRender = (md: string, into: HTMLElement, owner: Component) => Promise<void>;
 
 /** What the overlay reads and calls: WikiController satisfies it. */
-export interface ReviseSource {
+interface ReviseSource {
   readonly state: WikiState;
   reviseDecide(actionId: string, op: "approve" | "reject" | "undo", expectedHash?: string): unknown;
   /** 重试 of a draft that no longer fits the page (written again for the page as it is now); absent = no 重试. */
@@ -45,7 +45,7 @@ export interface ReviseSource {
   /** A ledger action waiting on this page (page-waits.ts): 确认… / 取消; absent = those bars are not drawn. */
   botDecide?(actionId: string, op: "approve" | "reject", expectedHash?: string): unknown;
 }
-export interface ReviseHub {
+interface ReviseHub {
   readonly current: ReviseSource | null; subscribe(fn: () => void): () => void;
   /** Whether a note (its vault path) is the current user's (CheckBlockHub.owns); absent = every note. */
   owns?(notePath: string | null): boolean;
@@ -72,7 +72,7 @@ export function srcNote(text: string): HTMLParagraphElement {
  * One piece's marked elements (app.js trackEls): headings with marks, paragraphs rendered and marked (marks.ts), an added
  * note as a whole green line.
  */
-export function trackParts(parts: readonly TrackPart[], render: MdRender): HTMLElement[] {
+function trackParts(parts: readonly TrackPart[], render: MdRender): HTMLElement[] {
   return parts.map((x) => {
     if (x.kind === "note") {
       if (!x.added) return srcNote(x.text);
@@ -95,7 +95,7 @@ export function trackParts(parts: readonly TrackPart[], render: MdRender): HTMLE
 }
 
 /** `div.ew.ew-inline.evowiki-trk-host` holding the marked parts. */
-export function trackHost(parts: readonly TrackPart[], render: MdRender): HTMLElement {
+function trackHost(parts: readonly TrackPart[], render: MdRender): HTMLElement {
   const host = el("div");
   host.className = "ew ew-inline evowiki-trk-host";
   host.append(...trackParts(parts, render));
@@ -108,7 +108,7 @@ export function trackHost(parts: readonly TrackPart[], render: MdRender): HTMLEl
  * 重试 that writes it again for the page as it is now (`redraft`; app.js draftBtns `a.dead`). `failed`: the last decision
  * did not go through: a quiet 请重试 after the buttons sends it again.
  */
-export function buildBar(plan: Pick<RevisePlan, "actionId" | "revise" | "why"> & Partial<Pick<RevisePlan, "source">>, busy: boolean,
+function buildBar(plan: Pick<RevisePlan, "actionId" | "revise" | "why"> & Partial<Pick<RevisePlan, "source">>, busy: boolean,
   decide: (op: DraftOp) => void, failed: DraftOp | null = null, redraft = true): HTMLElement {
   const b = el("div", "revbar");
   b.setAttribute("role", "region");
@@ -160,7 +160,7 @@ const pieceKey = (x: TrackPiece): string => JSON.stringify(x);
 // ---- the bar in a Markdown view ----
 
 /** The bar for one view: built on `update()` from the hub; nothing while the page has no ready draft. */
-export interface BarDrawn { el: HTMLElement; update(): void }
+interface BarDrawn { el: HTMLElement; update(): void }
 
 /**
  * `text`: the note the view shows. The draft's bar is drawn exactly when the marks are (a plan for this note text: the open
@@ -333,6 +333,7 @@ const mounted = new WeakMap<HTMLElement, () => void>();
 /** Reading view: every block of a v2 wiki note follows the review mode; ⟦和资料不同⟧ lines get their label. */
 export function reviseReadingPostProcessor(hub: ReviseHub, render: OwnedRender) {
   return (block: HTMLElement, ctx: MarkdownPostProcessorContext): void => {
+    if (hub.owns?.(ctx.sourcePath) === false) return;
     const info = ctx.getSectionInfo(block);
     if (info === null || !info.text.includes(WIKI_START)) return;
     const nh = noteHeadings(info.text);

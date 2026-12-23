@@ -19,7 +19,7 @@ export function revealChange(root: ParentNode, key: string, reduce: boolean, fra
 }
 
 /** What main.ts gives `showChangeOnScreen`: the wiki view's leaf and root, and how to bring that leaf on screen. */
-export interface RevealHost<L> {
+interface RevealHost<L> {
   view: () => { leaf: L; root: ParentNode } | null;
   revealLeaf: (leaf: L) => unknown;
   reduce: () => boolean;

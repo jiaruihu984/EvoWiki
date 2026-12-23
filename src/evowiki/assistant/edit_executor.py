@@ -1,5 +1,5 @@
 """`AssistantEditExecutor`: the reading assistant's page-edit proposals
-(spec 2026-10-14 §4 "合并现有三套确认"). The ledger row is the single source of truth for the
+("合并现有三套确认"). The ledger row is the single source of truth for the
 decision; the executor writes the page with the ledger's effect in the SAME commit
 (`WikiApplier.apply(..., extra=[effect])`, version-checked). The assistant session's `decision`
 entry is written only from the ledger's `decided` hook / `rejected` call, i.e. after the row's
@@ -58,7 +58,7 @@ class AssistantEditExecutor:
         """The session's `decision` entry for the proposal (at most one)."""
         log_decision(self._store, action.content["session_id"], self._new_id("ent"),
                      {"proposal_id": action.content["proposal_id"], "status": status,
-                      "applied": list(applied), "detail": detail}, self._clock(), once=True)
+                      "applied": list(applied), "detail": detail}, self._clock(), once=status != "undone")
 
     def execute(self, user_id: str, action: ActionRow, effect: Callable[[Any], None]) -> dict:
         draft = ProposalDraft.model_validate(action.content)
@@ -121,4 +121,5 @@ class AssistantEditExecutor:
             self._applier.undo_edit(user_id, action.undo, extra=[mark_undone])
         except ApplyRefused as exc:
             raise ActionRefused(str(exc)[:DETAIL_MAX]) from exc
+        self.mirror(action, "undone")
         return {"restored": [action.undo["section_id"]]}

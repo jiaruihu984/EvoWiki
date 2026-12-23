@@ -26,7 +26,7 @@ from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import AttemptLog, CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.prices import Price, PriceTable
-from evowiki.llm.providers import DeepSeekProvider
+from evowiki.llm.providers.deepseek import DeepSeekProvider
 from evowiki.llm.usage import Account
 from evowiki.llm.usage_control import UsageControl
 

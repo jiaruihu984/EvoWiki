@@ -1,6 +1,5 @@
 <!DOCTYPE html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
-:root{--bg:#fff;--fg:#222;--ok:#0a7a3d;--bad:#b3261e;--line:#888;--card:#f3f3f3}
-@media(prefers-color-scheme:dark){:root{--bg:#1c1c1c;--fg:#eee;--ok:#6fd89a;--bad:#ff8a80;--line:#999;--card:#2a2a2a}}
+:root{color-scheme:var(--evowiki-scheme,light dark);--bg:var(--evowiki-bg,light-dark(#fff,#1c1c1c));--fg:var(--evowiki-tx,light-dark(#222,#eee));--ok:var(--evowiki-good,light-dark(#0a7a3d,#6fd89a));--bad:var(--evowiki-bad,light-dark(#b3261e,#ff8a80));--line:var(--evowiki-line,light-dark(#888,#999));--card:var(--evowiki-bg-1,light-dark(#f3f3f3,#2a2a2a))}
 body{margin:0;padding:10px;background:var(--bg);color:var(--fg);font:15px/1.5 sans-serif}
 .cols{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .col{background:var(--card);border-radius:8px;padding:6px;text-align:center;min-width:0}
@@ -50,4 +49,5 @@ function render(){
 document.getElementById('reset').onclick=()=>{for(let i=0;i<4;i++)pick[i]=null;render();};
 render();
 
-EvoWikiLocale.onChange(()=>{render()});</script></body></html>
+EvoWikiLocale.onChange(()=>{render()});</script><script>new ResizeObserver(function(){parent.postMessage({evowikiFrameHeight:Math.ceil(document.body.getBoundingClientRect().height)},"*")}).observe(document.body)</script>
+</body></html>

@@ -186,7 +186,7 @@ describe("K", () => {
     await c.declareCell("c1.interpret", "know");
     expect(since(api, n)).toEqual(["declare", "catalog", "kGrid"]);
     expect(cellOf(c, "c1.interpret")).toEqual(expect.objectContaining({ band: "known", declared: "know" }));
-    // The declare was sent and applied: its line stays, the failed refresh is a second line (final review, Important 1).
+    // The declare was sent and applied: its line stays, the failed refresh is a second line (Important 1).
     expect(c.state.kNote?.text).toMatch(/^你已修改对/);
     expect(c.state.kNote?.tone).toBe("ok");
     expect(c.state.kNote?.sub).toBe(WIKI_COPY.refreshFailed);

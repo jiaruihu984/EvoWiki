@@ -1,4 +1,4 @@
-"""Live orchestration (plan P3 T8): throwaway repos in tmp_path, a fake backend, the test Postgres.
+"""Live orchestration: throwaway repos in tmp_path, a fake backend, the test Postgres.
 Never the real application repository or its rsi/live branch."""
 
 from dataclasses import dataclass
@@ -422,7 +422,7 @@ def test_trailers_parse():
 
 
 def test_landings_off_keeps_queue_but_still_reverts(live_setup):
-    """Kill switch / paused supervisor (plan P3 T11): queued landings stay queued, reverts still run."""
+    """Kill switch / paused supervisor: queued landings stay queued, reverts still run."""
     s = live_setup(queued=2)
     first, second = s.cids
     s.set_state(second, "built")

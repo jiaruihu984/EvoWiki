@@ -1,12 +1,11 @@
-"""Persistent usage meter (plan rev 3.2 §9.4): per-user spend by purpose group, spending
-limits and fast/good tiers. PgUsageMeter is the UsageMeter and TierSource Gateway uses."""
+"""Persistent usage meter: per-user spend by purpose group and spending
+limits. PgUsageMeter is the UsageMeter and ModelSource Gateway uses."""
 
 import math
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
-from types import MappingProxyType
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -15,12 +14,13 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from evowiki.llm.usage import Account, Area, BudgetExceededError, PurposeGroup, Usage, area_of
-from evowiki.llm.usage_control import DEFAULT_TIERS, GROUPS, TIERS, ModelPick, Tier
+from evowiki.llm.usage_control import GROUPS, ModelPick
 from evowiki.store.db import fetch_all, fetch_one
 from evowiki.store.users import UnknownUser
 
 TZ_ENV = "EVOWIKI_USAGE_TZ"
 UNSET: Any = object()
+MAX_LIMIT_USD = 10000.0
 
 
 def usage_tz(env: Mapping[str, str] = os.environ) -> tzinfo:
@@ -58,16 +58,21 @@ def reset_text(period: str, now: datetime, tz: tzinfo) -> str:
 class UsageSettings:
     daily_limit_usd: float | None
     monthly_limit_usd: float | None
-    tiers: Mapping[PurposeGroup, Tier]  # effective: defaults overlaid by the user's choices
     budget_confirmed: bool = True
 
 
-class BudgetNotConfirmed(PermissionError):
+class BudgetNotConfirmed(BudgetExceededError):
     error_code = "budget_confirmation_required"
     public_message = "Confirm model costs and the usage budget before you start learning."
 
-    def __init__(self):
-        super().__init__("请先确认模型费用和使用预算，再开始学习")
+    def __init__(self, account: Account | None = None):
+        super().__init__(account or Account(user_id="unknown", group="other"), "day", 0)
+        self.error_code = type(self).error_code
+        self.public_message = type(self).public_message
+        self.params = {}
+
+    def line(self, outcome: str) -> str:
+        return "请先确认模型费用和使用预算，再开始学习"
 
 
 @dataclass(frozen=True)
@@ -109,7 +114,10 @@ def spend_by_group(conn: psycopg.Connection, user_id: str,
                  as cache_write_tokens,
                count(*) filter (where not replayed) as calls,
                count(*) filter (where replayed) as replayed_calls,
-               count(*) filter (where not replayed and cost_usd is null) as unpriced_calls
+               count(*) filter (where not replayed and cost_usd is null
+                                and (input_tokens > 0 or output_tokens > 0
+                                     or cache_read_tokens > 0 or cache_write_tokens > 0))
+                 as unpriced_calls
           from usage_record where user_id = %s and ts >= %s group by grp""", (user_id, since))
     out: dict[PurposeGroup, GroupSpend] = dict.fromkeys(GROUPS, _ZERO)
     for r in rows:
@@ -129,9 +137,9 @@ def total_cost(conn: psycopg.Connection, user_id: str, since: datetime) -> float
 
 def _settings(row: dict | None) -> UsageSettings:
     if row is None:
-        return UsageSettings(None, None, DEFAULT_TIERS)
-    return UsageSettings(row["daily_limit_usd"], row["monthly_limit_usd"],
-                         MappingProxyType({**DEFAULT_TIERS, **row["tiers"]}), row["budget_confirmed"])
+        return UsageSettings(None, None)
+    # Tolerate existing Postgres `usage_settings.tiers` column on SELECT without reading tier semantics.
+    return UsageSettings(row["daily_limit_usd"], row["monthly_limit_usd"], row["budget_confirmed"])
 
 
 def get_settings(conn: psycopg.Connection, user_id: str) -> UsageSettings:
@@ -139,23 +147,24 @@ def get_settings(conn: psycopg.Connection, user_id: str) -> UsageSettings:
                                (user_id,)))
 
 
+def lock_settings(conn: psycopg.Connection, user_id: str) -> None:
+    conn.execute("select 1 from usage_settings where user_id=%s for update", (user_id,))
+
+
 def _limit(name: str, v: object) -> float | None:
     if v is None:
         return None
-    if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v) or v < 0:
-        raise ValueError(f"{name} limit must be a finite non-negative number or None, got {v!r}")
+    if (isinstance(v, bool) or not isinstance(v, int | float)
+            or not math.isfinite(v) or v < 0 or v > MAX_LIMIT_USD):
+        raise ValueError(
+            f"{name} limit must be a finite number in [0, {MAX_LIMIT_USD:g}] or None, got {v!r}"
+        )
     return float(v)
 
 
 def update_settings(conn: psycopg.Connection, user_id: str, *, now: datetime,
-                    daily_limit_usd: Any = UNSET, monthly_limit_usd: Any = UNSET,
-                    tiers: Mapping[str, str] | None = None) -> UsageSettings:
-    """Partial update: UNSET keeps a limit, None clears it; tiers are merged per group."""
-    for group, tier in (tiers or {}).items():
-        if group not in GROUPS:
-            raise ValueError(f"unknown purpose group {group!r}; expected one of {GROUPS}")
-        if tier not in TIERS:
-            raise ValueError(f"unknown tier {tier!r} for {group}; expected one of {TIERS}")
+                    daily_limit_usd: Any = UNSET, monthly_limit_usd: Any = UNSET) -> UsageSettings:
+    """Partial update: UNSET keeps a limit, None clears it."""
     with conn.transaction():
         conn.execute("insert into usage_settings (user_id, updated_at) values (%s, %s) "
                      "on conflict (user_id) do nothing", (user_id, now))
@@ -166,15 +175,14 @@ def update_settings(conn: psycopg.Connection, user_id: str, *, now: datetime,
             "daily", daily_limit_usd)
         monthly = row["monthly_limit_usd"] if monthly_limit_usd is UNSET else _limit(
             "monthly", monthly_limit_usd)
-        merged = {**row["tiers"], **(tiers or {})}
         conn.execute("update usage_settings set daily_limit_usd = %s, monthly_limit_usd = %s, "
-                     "tiers = %s, updated_at = %s where user_id = %s",
-                     (daily, monthly, Jsonb(merged), now, user_id))
+                     "updated_at = %s where user_id = %s",
+                     (daily, monthly, now, user_id))
     return get_settings(conn, user_id)
 
 
 class PgUsageMeter:
-    """UsageMeter + TierSource on Postgres. Limits apply per user across all groups and are
+    """UsageMeter + ModelSource on Postgres. Limits apply per user across all groups and are
     checked before a provider call; a call already started always finishes and is recorded,
     so concurrent calls can overshoot a limit by at most the calls in flight."""
 
@@ -190,7 +198,7 @@ class PgUsageMeter:
                 raise UnknownUser(account.user_id)
             s = get_settings(conn, account.user_id)
             if not s.budget_confirmed:
-                raise BudgetNotConfirmed()
+                raise BudgetNotConfirmed(account)
             for period, limit, since in (("day", s.daily_limit_usd, day_start(now, self._tz)),
                                          ("month", s.monthly_limit_usd,
                                           month_start(now, self._tz))):
@@ -202,34 +210,13 @@ class PgUsageMeter:
         with self._pool.connection() as conn:
             insert_usage(conn, account, purpose, usage, replayed=replayed, ts=self._clock())
 
-    def tier_for(self, account: Account) -> Tier:
-        with self._pool.connection() as conn:
-            return get_settings(conn, account.user_id).tiers[account.group]
-
-    def chosen_tier(self, account: Account) -> Tier | None:
-        """Only the user's explicit choice for the group (defaults are not a choice), so the
-        per-purpose defaults can sit between it and the group default."""
-        with self._pool.connection() as conn:
-            return chosen_tiers(conn, account.user_id).get(account.group)
-
     def model_pick(self, account: Account) -> ModelPick:
         with self._pool.connection() as conn:
             return area_model_pick(conn, account.user_id, area_of(account.group))
 
 
-def chosen_tiers(conn: psycopg.Connection, user_id: str) -> dict[str, Tier]:
-    """The user's explicit tier choices by purpose group (absent group = never chosen)."""
-    row = fetch_one(conn, "select tiers from usage_settings where user_id = %s", (user_id,))
-    return {} if row is None else dict(row["tiers"])
-
-
 def reasoning_key(area: Area) -> str:
     return f"{area}.reasoning"
-
-
-def model_selection(conn: psycopg.Connection, user_id: str, area: Area) -> tuple[str | None, str | None]:
-    picks = chosen_models(conn, user_id)
-    return picks.get(area), picks.get(reasoning_key(area))
 
 
 def chosen_models(conn: psycopg.Connection, user_id: str) -> dict[str, str]:
@@ -259,6 +246,19 @@ def set_model_choice(conn: psycopg.Connection, user_id: str, areas: Sequence[Are
                      "on conflict (user_id) do nothing", (user_id, now))
         conn.execute("update usage_settings set models = models || %s, updated_at = %s "
                      "where user_id = %s", (Jsonb(picks), now, user_id))
+
+
+def clear_model_choice(conn: psycopg.Connection, user_id: str, areas: Sequence[Area], *,
+                       now: datetime) -> None:
+    """Remove explicit model and reasoning picks for `areas` (e.g. resetting `vision` to unconfigured)."""
+    if not areas:
+        raise ValueError("areas must be non-empty")
+    keys = [k for area in areas for k in (area, reasoning_key(area))]
+    with conn.transaction():
+        conn.execute("insert into usage_settings (user_id, updated_at) values (%s, %s) "
+                     "on conflict (user_id) do nothing", (user_id, now))
+        conn.execute("update usage_settings set models = models - %s::text[], updated_at = %s "
+                     "where user_id = %s", (keys, now, user_id))
 
 
 def latest_attempt(conn: psycopg.Connection, providers: Sequence[str],

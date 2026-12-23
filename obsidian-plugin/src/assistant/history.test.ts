@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { formatWhen, parseWhen } from "../ui/dates";
 import { groupOf, rowSub, titleOf } from "./history";
 
-// Local-time clock: Wed 2026-10-14 12:00 local.
+// Local-time clock: Wed 12:00 local.
 const NOW = new Date(2026, 9, 14, 12, 0);
 const at = (y: number, mo: number, d: number, h = 9, mi = 5): string => new Date(y, mo - 1, d, h, mi).toISOString();
 

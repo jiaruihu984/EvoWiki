@@ -7,7 +7,7 @@ Usage:
       --local-out .data/public/derived
 
 The generated report holds only committable numbers; the committed report
-(the product specification) is maintained by hand from it.
+() is maintained by hand from it.
 
 Per dataset found under --data (see DATASETS):
 (a) students with >= --min-outcomes outcomes, at most --max-students of them (seeded sample,

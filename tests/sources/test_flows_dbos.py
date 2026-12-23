@@ -146,7 +146,7 @@ def test_dbos_follow_waits_for_a_run_that_was_just_asked_for(dbos_env):
 
 
 # A durable assistant turn runs its action executors inside a DBOS step (`agent.durable.step`);
-# `mark_source_use` / a goal from a file start the import from there (found by the T11a walkthrough).
+# `mark_source_use` / a goal from a file start the import from there (found by the T11a).
 _IN_STEP: dict = {}
 
 

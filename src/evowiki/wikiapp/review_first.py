@@ -1,4 +1,4 @@
-"""「建议先复习 X」 (user decision 2026-11-04): a wrong answer on a point the next page builds on.
+"""「建议先复习 X」: a wrong answer on a point the next page builds on.
 
 A suggestion on the next step (`StepOut.review_first`, 今天 and the end of a page read it), 0 calls.
 先复习 and 跳过 both close it for the wrong answers it stood on; a new wrong answer on the point

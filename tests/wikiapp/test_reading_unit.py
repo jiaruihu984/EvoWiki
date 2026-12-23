@@ -1,10 +1,10 @@
-"""Entering a unit of a 读懂 goal (reading-mode spec §3.5, §4, plan stage 4 Task 4): 「看这一段」
+"""Entering a unit of a 读懂 goal (plan): 「看这一段」
 (`analyze_unit`: one call, teaches / uses / focus into the shared graph, the map's top level and
 the unit, teaches links in the same commit; never again once analyzed; an unusable answer asked
 once more, then nothing written), the reading page (`start_unit_page`: no call, one path per
 reading), a prerequisite found while reading (`add_unit_use`), the stability ops, and what the
 writer gets (the unit's own paragraphs, focus, prerequisite pages, checks only on targets). The
-K bullets of §8.1 「诊断和 K」 2–3. Scripted LLM / memory materials only."""
+K bullets 「诊断和 K」 2–3. Scripted LLM / memory materials only."""
 
 from dataclasses import replace
 
@@ -19,11 +19,12 @@ from evowiki.goals.contracts import CheckItem, OutlineSection, PageOutline, Sect
 from evowiki.goals.fold import Page, states_for
 from evowiki.goals.reading import ReadingPlan, ReadingRefused, ReadingUnit, skip_unit, span_of
 from evowiki.goals.reading_unit import PURPOSE
+from evowiki.goals.regions import MapNode
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources.excerpts import MemorySourceExcerpts
 from evowiki.sources.labels import paragraphs, source_toc
-from evowiki.wikiapp import goal as goal_mod
 from evowiki.wikiapp.events import (
+    ConceptName,
     ConceptsNamed,
     GoalMapSaved,
     GraphSaved,
@@ -32,6 +33,8 @@ from evowiki.wikiapp.events import (
     ReadingSaved,
     WikiEvent,
 )
+from evowiki.wikiapp.goal import common as goal_common
+from evowiki.wikiapp.goal import planning
 from evowiki.wikiapp.kchange import answer_check
 from evowiki.wikiapp.kwrite import page_spec
 from evowiki.wikiapp.page import mark_done
@@ -64,7 +67,7 @@ SECS = [replace(_sec("x0", 0, source="p1", text="〔p.1〕序列模型太慢。\
                 page_from=4, page_to=4)]
 TOC = source_toc(SRC, SECS)
 PARAS = {s.section_id: paragraphs(s.text, page=s.page_from) for s in SECS}
-# §2 is split: unit b its first paragraph, unit c the other two (b and c share page 2)
+# is split: unit b its first paragraph, unit c the other two (b and c share page 2)
 UNITS = (ReadingUnit(unit_id="ru_a", order=1, title="要解决什么问题", spans=(span_of(PARAS["x0"], "x0"),)),
          ReadingUnit(unit_id="ru_b", order=2, title="自注意力", about="定义",
                      spans=(span_of(PARAS["x1"], "x1", 0, 0),)),
@@ -178,7 +181,7 @@ def test_the_prompt_reads_only_the_units_paragraphs(env):
     goal(env)
     analyze(env, "ru_b", B_OUT)
     p = s.requests(PURPOSE)[0].prompt
-    assert "自注意力的定义" in p and "缩放点积的公式" not in p      # §2 split: only unit b's part
+    assert "自注意力的定义" in p and "缩放点积的公式" not in p      # split: only unit b's part
     assert "「矩阵乘法」" in p and "← 这一段" in p
 
 
@@ -192,7 +195,7 @@ def test_same_name_and_existing_id_reuse_nodes(env):
     c = st(env).readings[rid(env)].units[2]
     assert c.uses == (b.teaches[0], b.uses[1])       # by id; the same goal's block of that name
     assert [n.name for n in map_of(env).nodes].count("向量点积") == 1
-    # a point another unit of this reading teaches: a use of c only, never on the map (§2.3)
+    # a point another unit of this reading teaches: a use of c only, never on the map
     assert b.teaches[0] not in {n.id for n in map_of(env).nodes}
 
 
@@ -215,9 +218,9 @@ def test_a_teaches_that_is_a_part_of_an_entered_block_is_refused(env):
     goal(env)
     m = map_of(env)
     top = m.nodes[0]
-    part = goal_mod.MapNode(id="c-part", kind="concept", parent=top.id, name="分块矩阵")
-    w = goal_mod._Work(repo.load("u1"), None, "u1", now=NOW, new_id=ids)
-    w.add(ConceptsNamed(names=(goal_mod.ConceptName(concept_id="c-part", name="分块矩阵",
+    part = MapNode(id="c-part", kind="concept", parent=top.id, name="分块矩阵")
+    w = goal_common._Work(repo.load("u1"), None, "u1", now=NOW, new_id=ids)
+    w.add(ConceptsNamed(names=(ConceptName(concept_id="c-part", name="分块矩阵",
                                                     atomic=True),)))
     w.add(GoalMapSaved(record=m.model_copy(update={"nodes": (*m.nodes, part)}),
                        action="edited"))
@@ -355,7 +358,7 @@ def _prereq_page(env, cid) -> str:
     """A learning page that teaches `cid` (the 先补 page of a prerequisite)."""
     repo, _, ids = env
     snap = repo.load("u1")
-    rec, evs = goal_mod.page_events_for(snap.state, snap.k, title="矩阵乘法怎么算", goal="矩阵",
+    rec, evs = goal_common.page_events_for(snap.state, snap.k, title="矩阵乘法怎么算", goal="矩阵",
                                         concepts=(cid,), targets=(cid,), now=NOW, new_id=ids)
     repo.commit(snap, Commit(wiki=evs))
     return rec.page_id
@@ -471,12 +474,12 @@ def test_a_reading_page_whose_unit_is_gone_fails_closed(env):
         reading_fields(st(env), rec)
 
 
-# --- the reading goal's map is stage 1's (§8.1 前置, 诊断和 K) ---------------------------------------
+# --- the reading goal's map is stage 1's (前置, 诊断和 K) ---------------------------------------
 
 def test_prerequisites_open_and_enter_as_stage_1_blocks(env, monkeypatch):
     """An atomic prerequisite opened goes through stage 1's `_open_point`; a non-atomic one
     entered is split one level, its parts on the map under it (the teaches never)."""
-    from evowiki.wikiapp.goal import enter_region
+    from evowiki.wikiapp.goal.planning import enter_region
     repo, s, ids = env
     blocks = (PREREQS[0], Block(name="线性代数", summary="向量和矩阵", atomic=False))
     gw = CountingGateway(s.gateway())
@@ -487,8 +490,8 @@ def test_prerequisites_open_and_enter_as_stage_1_blocks(env, monkeypatch):
     m = map_of(env)
     mat, la = (n.id for n in m.nodes)
     opened: list[str] = []
-    inner = goal_mod._open_point
-    monkeypatch.setattr(goal_mod, "_open_point",
+    inner = planning._open_point
+    monkeypatch.setattr(planning, "_open_point",
                         lambda repo_, snap, gw, uid, m_, node, **kw:
                         opened.append(node.id) or inner(repo_, snap, gw, uid, m_, node, **kw))
     enter_region(repo, CountingGateway(s.gateway()), "u1", m.map_id, mat, now=NOW, new_id=ids)
@@ -505,7 +508,7 @@ def test_prerequisites_open_and_enter_as_stage_1_blocks(env, monkeypatch):
 
 def test_answering_the_opening_probe_is_evidence_on_prerequisites_only(env):
     """The opening's answers land on prerequisite cells; a unit's teaches cells are untouched."""
-    from tests.wikiapp.goal_script import answer_round  # the chat's ask_check (stage 3 T11)
+    from tests.wikiapp.goal_script import answer_round  # the chat's ask_check
 
     repo, s, ids = env
     res = goal(env)

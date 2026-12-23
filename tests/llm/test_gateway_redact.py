@@ -20,7 +20,7 @@ from evowiki.llm.gateway import (
 )
 from evowiki.llm.log import AttemptLog, CallLog
 from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef
-from evowiki.llm.providers import ProviderEmptyOutputError
+from evowiki.llm.providers.base import ProviderEmptyOutputError
 from evowiki.llm.scripted import ScriptedProvider
 from evowiki.llm.writing_style import DEFAULT_LANGUAGE_STYLE, prepend_style
 from evowiki.runtime.llm import RUNTIME_RECORD_MAX_ATTEMPTS
@@ -144,8 +144,8 @@ def test_provider_output_errors_redact_raw_output_and_message(tmp_path, kind):
     with pytest.raises(ProviderEmptyOutputError) as ei:
         _gw(log, attempts, _RaisingProvider(exc)).call("generator", _req(redact=(SEL,)), Echo)
     assert ei.value is exc and SEL in str(ei.value) and SEL in ei.value.raw_output
-    atts = attempts.attempts()          # the retry with thinking off is redacted too
-    assert len(atts) == 2
+    atts = attempts.attempts()          # R4-08: no silent thinking-off retry on truncated
+    assert len(atts) == 1
     for att in atts:
         assert att.status == "truncated" and _clean(att.raw_output) and _clean(att.error_message)
 
@@ -257,7 +257,7 @@ def test_replay_mode_never_serves_redacted_requests(tmp_path, kind):
     assert replay.call("generator", _req(), Echo)[0].sentence == SEL  # plain replay unchanged
 
 
-# --- escaped echoes (review fix round 1): multi-line, quoted, backslash, non-ASCII selections ---
+# --- escaped echoes (review): multi-line, quoted, backslash, non-ASCII selections ---
 
 SEL_ESC = 'first line marmalade\nsecond "quoted" line \\ with a backslash\t中文选段'
 ESC_TOKENS = ("marmalade", "选段", json.dumps("选段")[1:-1])  # fragments only SEL_ESC carries
@@ -313,7 +313,7 @@ def test_escaped_forms_in_error_messages_and_output_errors_are_redacted(tmp_path
         _gw(log, attempts, _RaisingProvider(out_exc)).call(
             "generator", _req(redact=(SEL_ESC,)), Echo)
     atts = attempts.attempts()
-    assert [a.status for a in atts] == ["provider_error", "truncated", "truncated"]
+    assert [a.status for a in atts] == ["provider_error", "truncated"]
     for a in atts:
         assert _leaks(a.error_message) == [] and _leaks(a.raw_output) == []
         assert REDACTED in a.error_message
@@ -397,14 +397,14 @@ def test_redacted_multi_attempt_executions_each_get_their_own_id(tmp_path, kind)
 def test_redacted_requests_respect_record_max_attempts_one(tmp_path, kind):
     log, attempts = _stores(kind, tmp_path)
     prov, _ = _retry_script()
-    # truncated -> the one retry with thinking off (beyond the attempts) -> not json: no more
-    with pytest.raises(LLMParseError):
+    # R4-08: max_attempts=1 stops on the first truncated attempt with no silent thinking-off retry
+    with pytest.raises(ProviderEmptyOutputError):
         _gw(log, attempts, prov, max_attempts=1).call(
             "generator", _req(redact=(SEL, SEL_ESC)), Echo)
-    assert prov.calls == 2 and log.calls() == []
-    att, parsed = attempts.attempts()
-    assert (att.status, parsed.status) == ("truncated", "parse_error")
-    assert _leaks(att.raw_output) == [] and _clean(parsed.raw_output)
+    assert prov.calls == 1 and log.calls() == []
+    [att] = attempts.attempts()
+    assert att.status == "truncated"
+    assert _leaks(att.raw_output) == []
     assert _leaks(att.error_message) == [] and SEL not in att.error_message
 
     log2, attempts2 = _stores("memory", tmp_path)
@@ -441,11 +441,11 @@ def test_exhausted_retryable_output_errors_redact_every_attempt(tmp_path, kind):
     with pytest.raises(ProviderEmptyOutputError) as ei:
         _gw(log, attempts, prov, max_attempts=3).call(
             "generator", _req(redact=(SEL, SEL_ESC)), Echo)
-    # the second try is the one with thinking off: after it, it fails
-    assert ei.value is errs[1] and SEL in str(ei.value) and SEL in ei.value.raw_output
-    assert prov.calls == 2 and log.calls() == []
+    # R4-08: bounded retry runs all max_attempts=3 without silently toggling thinking off
+    assert ei.value is errs[2] and SEL in str(ei.value) and SEL in ei.value.raw_output
+    assert prov.calls == 3 and log.calls() == []
     atts = attempts.attempts()
-    assert [a.status for a in atts] == ["truncated"] * 2
+    assert [a.status for a in atts] == ["truncated"] * 3
     _assert_attempts_clean(atts)
     assert all(REDACTED in a.error_message and REDACTED in a.raw_output for a in atts)
     if kind == "jsonl":

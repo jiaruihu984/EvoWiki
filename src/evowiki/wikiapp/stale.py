@@ -1,4 +1,4 @@
-"""Pages a teaching-spec change left out of date, rewritten lazily (round 2, task 19).
+"""Pages a teaching-spec change left out of date, rewritten lazily (round 2).
 
 A spec change (written for the retired RSI-B; today the Bot's preference executor,
 `bot.executors_prefs`) marks the pages it affects (`PagesStaleSet`); when the learner next

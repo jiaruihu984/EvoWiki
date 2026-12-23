@@ -1,4 +1,4 @@
-"""HarnessPatchGate (harness 3b, Task 9): forge child replays (faked `child`), in-process baselines
+"""HarnessPatchGate (harness 3b): forge child replays (faked `child`), in-process baselines
 (faked `replay`), the round's judge (scripted) and the unmodified gate; the decision is stored as a
 `harness_gate` row and a pass promotes through the real `run_patch` to awaiting_approval. Fakes
 only: no sandbox, no model calls."""
@@ -31,9 +31,9 @@ from tests.forge.patch.test_land import seed
 
 T = datetime(2026, 10, 23, 9, tzinfo=UTC)
 CID = "fc_p1"
-STEP = {"at": "deep.before_write", "kind": "delegate", "tier": "fast", "tools": [],
+STEP = {"at": "deep.before_write", "kind": "delegate", "area": "background", "tools": [],
         "instruction": "先读一下这一页的格子", "output_to": "context.notes", "max_tool_calls": 0}
-CHECK = {**STEP, "at": "deep.after_write", "kind": "self_check", "tier": "good",
+CHECK = {**STEP, "at": "deep.after_write", "kind": "self_check", "area": "page",
          "output_to": "context.must_fix"}
 ASK = {**STEP, "at": "assistant.before_answer"}
 PACK = HarnessPack(3, {"H1.write": "先讲直觉。", "H10.deep.write.thinking": True,
@@ -329,8 +329,8 @@ def test_both_arms_run_the_pack_without_h10_and_hooks_on_the_deep_tier(pool, rou
     sent = [p for _, p in world.encoded]
     for pack in (*sent, *world.base_packs):
         assert not any(k.startswith("H10.") for k in pack.values)
-        assert pack.values["H9.deep.before_write"][0]["tier"] == "deep"
-        assert pack.values["H11.deep.after_write"][0]["tier"] == "deep"
+        assert pack.values["H9.deep.before_write"][0]["area"] == "page"
+        assert pack.values["H11.deep.after_write"][0]["area"] == "page"
         assert pack.values["H9.assistant.before_answer"] == [ASK]        # not a deep hook
         assert pack.values["H1.write"] == "先讲直觉。"
     assert sent[0] == world.base_packs[0]                    # the same pack on both sides
@@ -341,9 +341,9 @@ def test_both_arms_run_the_pack_without_h10_and_hooks_on_the_deep_tier(pool, rou
 def test_deep_route_pack_keeps_valid_hook_steps():
     from evowiki.contracts.harness_steps import parse_steps
     out = deep_route_pack(PACK)
-    assert [s.tier for s in parse_steps("H9.deep.before_write",
-                                        out.values["H9.deep.before_write"])] == ["deep"]
-    assert PACK.values["H9.deep.before_write"][0]["tier"] == "fast"       # not mutated
+    assert [s.area for s in parse_steps("H9.deep.before_write",
+                                        out.values["H9.deep.before_write"])] == ["page"]
+    assert PACK.values["H9.deep.before_write"][0]["area"] == "background"       # not mutated
 
 
 def test_the_wording_is_the_rounds():

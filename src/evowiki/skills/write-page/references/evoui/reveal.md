@@ -1,5 +1,7 @@
 # EvoUI：揭开、动效和计时
 
+字段：`reveal`：`children`（1–12 个节点）、`mode`、`after`、`label`（模板）、`id`；`animate`：`children`、`effect`；`transition`：`key`（表达式）、`children`；`celebrate`：`when`（表达式）；`timer`：`mode`、`seconds`（倒计时 1–3600）、`bind`（可选）、`autostart`(bool)、`label`（模板）、`id`。
+
 - `reveal`（先遮后揭）：`children` 先被一块条纹占位遮住。`mode`：
   - `"click"`（默认）：点一下全部显示，按钮文字是 `label`（默认「显示」）。用于「先自己想，再看答案 / 解释」。
   - `"steps"`：每点一次多显示一个子节点，按钮是「下一步 (k/N)」（写了 `label` 就用它代替「下一步」）。用于分步推导、

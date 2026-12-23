@@ -5,14 +5,10 @@ import pytest
 
 from evowiki.llm.chat import ChatMessage, ChatRequest, ToolCall, ToolDef
 from evowiki.llm.gateway import ProviderOutputError
-from evowiki.llm.providers import (
-    AnthropicProvider,
-    DeepSeekProvider,
-    ProviderEmptyOutputError,
-    ProviderRefusalError,
-    anthropic_messages,
-    deepseek_messages,
-)
+from evowiki.llm.providers.anthropic import AnthropicProvider, anthropic_messages
+from evowiki.llm.providers.base import ProviderEmptyOutputError, ProviderRefusalError
+from evowiki.llm.providers.deepseek import DeepSeekProvider
+from evowiki.llm.providers.openai_family import deepseek_messages
 
 TOOL = ToolDef(name="web_search", description="搜", parameters={"type": "object",
                "properties": {"query": {"type": "string"}}})
@@ -193,7 +189,7 @@ def test_deepseek_drops_a_stray_quote_after_a_closed_list_in_tool_arguments():
 
 
 def test_deepseek_other_broken_arguments_still_fail():
-    from evowiki.llm.providers import deepseek_tool_args
+    from evowiki.llm.providers.openai_family import deepseek_tool_args
     assert deepseek_tool_args('{"a": [1, 2]"}') == {"a": [1, 2]}         # the one repair
     assert deepseek_tool_args('{"a": "x"}') == {"a": "x"}
     assert deepseek_tool_args('{"p": {"a": ["x}\\""]}') == {"p": {"a": ['x}"']}}   # a closer missing

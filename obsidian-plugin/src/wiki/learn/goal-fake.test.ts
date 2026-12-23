@@ -21,7 +21,7 @@ describe("FixtureGoalApi (plugin data fixture \"demo\"): the fake answers only i
       path_id: null, page_id: null, goal: "奇异值分解" };
     return { calls, request: vi.fn((r: WikiHttpRequest) => { calls.push(r); return Promise.resolve({ status: 200, text: JSON.stringify(draft) }); }) };
   };
-  const cfg = { baseUrl: "http://h:1", userId: "jerry" };
+  const cfg = { baseUrl: "http://h:1", userId: "robin" };
 
   it("a draft of the fixture's chat is answered by the scripted fake: nothing is sent; any other goes to the live routes and stays there", async () => {
     const t = recording();

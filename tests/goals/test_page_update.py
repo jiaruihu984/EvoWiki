@@ -27,7 +27,7 @@ def test_line_with_weak_cell_is_a_conflict_unless_skipped():
 
 
 def test_pinned_line_with_weak_cell_is_an_uncovered_conflict():
-    """Carried ruling 1: the pinned line cannot change, so its weak cell needs a reminder section
+    """the pinned line cannot change, so its weak cell needs a reminder section
     (otherwise the coverage guardrail rejects every patch with no conflict explaining why)."""
     k = zscore_k({"z_score.notation": Band.SHAKY})
     o = _outline()
@@ -83,7 +83,7 @@ def _line_weak_setup():
     return spec, o, k, find_conflicts(spec, o, states_for(o), page_bands(spec, k))
 
 
-# ---- what a K change hands to the page writer (goals.patch model step removed 2026-10-28) ----
+# ---- what a K change hands to the page writer (goals.patch model step removed) ----
 
 def test_writer_gets_the_line_weak_section_only():
     _, o, _, cs = _line_weak_setup()
@@ -91,7 +91,7 @@ def test_writer_gets_the_line_weak_section_only():
 
 
 def test_writer_never_gets_a_pinned_section_or_a_stale_pinned_id():
-    """Carried ruling 2: pinned = pinned states ∩ outline section ids; a pinned line is the
+    """pinned = pinned states ∩ outline section ids; a pinned line is the
     banner's (a reorganize), never the scoped writer's."""
     spec, o, k, _ = _line_weak_setup()
     states = {**states_for(o), "gone": SectionState(section_id="gone", pinned=True)}
